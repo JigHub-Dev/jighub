@@ -1,0 +1,220 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/approvals"
+	"jighub/internal/web/ui"
+)
+
+templ approvalsPage(vm ApprovalsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Aprobaciones</h1>
+					<p>Un land que toca una zona protegida no entra hasta que una persona lo aprueba. Es la única aprobación previa que hay: el resto se revisa después de entrar.</p>
+				</div>
+				if !vm.Outsider {
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Historial completo", Icon: "history", Href: vm.Proj.Base() + "/aprobaciones/historial"})
+				}
+			</header>
+			@livePoller(vm.Proj.Base()+"/aprobaciones/vivo", "#aprobaciones-vivo", vm.Proj.Base()+"/eventos")
+			@approvalsLive(vm)
+		</div>
+	}
+}
+
+templ approvalsLive(vm ApprovalsVM) {
+	<div id="aprobaciones-vivo" class="vivo">
+		@statusStatic(*vm.Proj, *vm.Status)
+		if vm.Outsider {
+			@ui.EmptyState("Las aprobaciones son de los miembros", "Quien no es miembro del proyecto no ve la cola de aprobaciones.", nil)
+		} else {
+			<p class="politica">
+				@ui.Icon("shield-check")
+				<span>
+					Las decide una <b>persona autenticada</b>{ puedesTxt(vm.CanApprove) }, aquí o por la API. Nadie decide un cambio que escribió, editó o unió, ni el de un agente suyo o que lanzó con su token. Quien lo escribió, o responde por el agente que lo escribió, sí puede retirarlo.
+				</span>
+			</p>
+			switch vm.Result {
+				case "aprobada":
+					@ui.Flash("ok", "Aprobada: el cambio entró al tronco.")
+				case "rechazada":
+					if jigFolders(ctx) {
+						@ui.Flash("aviso", "Rechazada: el agente puede recuperar el cambio con jig reclaim.")
+					} else {
+						@ui.Flash("aviso", "Rechazada: el cambio no entró al tronco.")
+					}
+				case "retirada":
+					@ui.Flash("ok", "Retirada: el cambio no entró al tronco.")
+				case "tarde":
+					@ui.Flash("aviso", "No se retiró: la decisión de otra persona se registró antes.")
+				case "retirada-antes":
+					@ui.Flash("aviso", "La retiraron antes de tu decisión: no se aprobó ni entró al tronco.")
+				case "ya":
+					@ui.Flash("info", "Esa aprobación ya no estaba pendiente.")
+				case "motivo":
+					@ui.Flash("aviso", "Para rechazar hace falta un motivo.")
+			}
+			if len(vm.Pending) == 0 {
+				@ui.EmptyState("Nada espera tu aprobación", emptyApprovals(jigUnreachable(ctx)), nil)
+			} else {
+				<ul class="aprobaciones" role="list" aria-label="Pendientes">
+					for _, a := range vm.Pending {
+						<li class="aprobacion" id={ a.ID }>
+							<header class="aprobacion-cab">
+								<b class="mono">{ a.ID }</b>
+								@ui.PillIcon("aviso", "clock", "pendiente")
+								if a.Agent != "" {
+									@ui.Agent(a.Agent)
+								}
+								if a.Author != "" && a.Author != a.Agent {
+									<span class="mut">escrito por { ui.NombreVisible(a.Author) }</span>
+								}
+								@ui.TimeEl(a.At)
+							</header>
+							if a.Task != "" {
+								<p class="aprobacion-tarea">{ a.Task }</p>
+							}
+							if a.Motive != "" {
+								<p>{ a.Motive }</p>
+							}
+							if len(a.ZoneNames) > 0 {
+								<p class="aprobacion-zonas">@ui.Icon("shield-check") <span class="mut">Zona:</span> <span class="mono">{ joinNames(a.ZoneNames, nil) }</span></p>
+							}
+							for _, w := range a.Why() {
+								<p class="aprobacion-zonas">@ui.Icon("triangle-alert") <span>{ w }</span></p>
+							}
+							if len(a.Matched) > 0 {
+								<p class="mut panel-nota">Rutas que la dispararon:</p>
+								<ul class="rutas" role="list">
+									for _, p := range a.Matched {
+										<li class="mono">{ p }</li>
+									}
+									if a.MoreMatched > 0 {
+										<li class="mut">… y { strconv.Itoa(a.MoreMatched) } más</li>
+									}
+								</ul>
+							}
+							if a.FilesTotal > 0 {
+								<p class="mut panel-nota">{ plural(a.FilesTotal, "archivo en el cambio", "archivos en el cambio") }{ secretos(a) }</p>
+							}
+							<p class="mut panel-nota">Aquí no se ve el contenido del cambio: solo cuántos archivos son y qué pidió la aprobación.</p>
+							<footer class="aprobacion-pie">
+								if a.Withdraw {
+									@ui.PillIcon("neutro", "lock", "es en parte tuyo: no puedes aprobarla")
+									<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/aprobaciones/" + a.ID + "/retirar") } hx-boost="false">
+										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Retirar esta versión", Icon: "x", Type: "submit", Small: true})
+									</form>
+									<span class="mut">Retirarla no es una revisión: no entra al tronco y lo que subas después pide aprobación otra vez. Para que entre, { approvals.OwnChangeNext }.</span>
+								} else if a.Mine {
+									@ui.PillIcon("neutro", "lock", "es en parte tuyo: no puedes decidirla")
+									<span class="mut">{ capitalize(approvals.OwnChangeNext) }.</span>
+								} else if vm.CanApprove {
+									<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/aprobaciones/" + a.ID + "/aprobar") } hx-boost="false">
+										@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aprobar", Icon: "check", Type: "submit", Small: true})
+									</form>
+									<form class="rechazo" data-visto={ a.ID } method="post" action={ templ.SafeURL(vm.Proj.Base() + "/aprobaciones/" + a.ID + "/rechazar") } hx-boost="false">
+										<input class="entrada" type="text" name="motivo" placeholder="Motivo del rechazo" aria-label={ "Motivo del rechazo de " + a.ID } required/>
+										@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Rechazar", Icon: "x", Type: "submit", Small: true})
+									</form>
+									<span class="mut">El motivo del rechazo queda en la historia del proyecto para siempre.</span>
+								} else {
+									<span class="mut">Necesita a alguien con permiso de aprobar.</span>
+								}
+							</footer>
+						</li>
+					}
+				</ul>
+				<p class="mut panel-nota">Al decidir, jighub se lo dice a jig a tu nombre y lo deja en la auditoría.{ " " }
+					if jigFolders(ctx) {
+						Rechazar devuelve el cambio a quien lo hizo: un agente lo recupera con <code>jig reclaim</code>.
+					} else {
+						Rechazar devuelve el cambio a quien lo hizo.
+					}
+				</p>
+			}
+			if len(vm.Decided) > 0 {
+				@ui.Panel(ui.PanelProps{Title: "Decididas"}) {
+					<ul class="corridas" role="list">
+						for _, a := range vm.Decided {
+							<li id={ a.ID }>
+								<b class="mono">{ a.ID }</b>
+								if a.State == "approved" || a.State == "landed" {
+									@ui.PillIcon("ok", "check", a.StateTxt)
+								} else {
+									@ui.PillIcon("peligro", "circle-x", a.StateTxt)
+								}
+								<span class="reciente-motivo">{ a.Motive }</span>
+								if a.DecidedBy != "" {
+									<span class="mut">por { a.DecidedBy }</span>
+								}
+								if a.Reason != "" {
+									<span class="mut" title={ a.Reason }>«{ a.Reason }»</span>
+								}
+								<span class="corrida-hora">@ui.TimeEl(a.DecidedAt)</span>
+							</li>
+						}
+					</ul>
+				}
+			}
+			@approvalPolicy(vm)
+			<dl class="vivo-datos">
+				<div><dt>Aprobadas</dt><dd>{ strconv.Itoa(vm.Counts.Approved) }</dd></div>
+				<div><dt>Rechazadas</dt><dd>{ strconv.Itoa(vm.Counts.Blocked) }</dd></div>
+				<div><dt>Pendientes</dt><dd>{ strconv.Itoa(vm.Counts.Pending) }</dd></div>
+			</dl>
+		}
+	</div>
+}
+
+func puedesTxt(can bool) string {
+	if can {
+		return " (tú puedes)"
+	}
+	return " (tu rol no lo permite)"
+}
+
+// secretos avisa de archivos que parecen secretos dentro de un cambio retenido.
+func secretos(a ApprovalRow) string {
+	n := 0
+	for _, p := range a.Paths {
+		if p.SecretLike {
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return ", " + plural(n, "parece un secreto", "parecen secretos")
+}
+
+// approvalPolicy enseña qué zonas protege el proyecto (jig.toml de la punta).
+templ approvalPolicy(vm ApprovalsVM) {
+	if vm.Policy != nil {
+		@ui.Panel(ui.PanelProps{Title: "Política de aprobación"}) {
+			if !vm.Policy.Enabled || (len(vm.Policy.Zones) == 0 && len(vm.Policy.SensitiveCommands) == 0) {
+				<p class="mut">Este proyecto no protege ninguna zona: todo entra sin aprobación previa. Se define en <code>[approval]</code> del <code>jig.toml</code>.</p>
+			} else {
+				<ul class="corridas" role="list">
+					for _, z := range vm.Policy.Zones {
+						<li>@ui.Icon("shield-check") <b>{ z.Name }</b> <span class="mono reciente-motivo">{ joinNames(z.Paths, nil) }</span></li>
+					}
+					if len(vm.Policy.SensitiveCommands) > 0 {
+						<li>@ui.Icon("triangle-alert") <b>Comandos sensibles</b> <span class="mono reciente-motivo">{ joinNames(vm.Policy.SensitiveCommands, nil) }</span></li>
+					}
+				</ul>
+			}
+			<p class="mut panel-nota">Leída del <code>{ vm.Policy.Source.File }</code> de <span class="mono">{ "@" + strconv.FormatUint(vm.Policy.Source.Tx, 10) }</span>.</p>
+		}
+	}
+}
+
+// emptyApprovals no nombra órdenes de jig mientras no se pueda conectar una máquina.
+func emptyApprovals(unreachable bool) string {
+	if unreachable {
+		return "Cuando un cambio toque una zona protegida, aparece aquí con la zona, el motivo y su diff, y te avisamos."
+	}
+	return "Cuando un agente haga «jig land» sobre una zona protegida, aparece aquí con la zona, el motivo y su diff, y te avisamos."
+}

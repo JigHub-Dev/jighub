@@ -1,0 +1,48 @@
+package web
+
+import (
+	"log/slog"
+	"net/http"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/auth"
+	"jighub/internal/community"
+	"jighub/internal/onboarding"
+	"jighub/internal/web/ui"
+)
+
+// PortadaVM es la portada de la nube para quien llega sin sesión: solo ofrece lo que esta instalación hace hoy.
+type PortadaVM struct {
+	Meta      ui.Meta
+	Signup    string            // auth.SignupOpen, SignupInvite o SignupClosed
+	Jig       []onboarding.Step // órdenes para usar jig desde la propia máquina; vacío si hoy no funcionan aquí
+	CanCreate bool              // cualquiera con cuenta puede abrir proyectos
+	Projects  bool              // hay proyectos públicos que explorar
+	Terms     string
+	Abuse     bool
+}
+
+func (s *Server) landing(w http.ResponseWriter, r *http.Request) {
+	const desc = "En jighub, personas y agentes de IA cambian el mismo código al mismo tiempo sin pisarse. Cada cambio entra en orden, con su número, su autor y su motivo."
+	vm := PortadaVM{
+		Meta: ui.Meta{Title: "jighub: muchos programan a la vez, el código sigue siendo uno", Description: desc, URL: s.abs("/"), Type: "website",
+			Image: s.abs("/tarjeta.png"), ImageAlt: "jighub"},
+		Signup: s.cfg.Signup, CanCreate: s.cfg.ProjectCreation != "admin", Terms: s.terms(), Abuse: s.cfg.AbuseContact != "",
+	}
+	if vm.Signup != auth.SignupOpen && vm.Signup != auth.SignupClosed {
+		vm.Signup = auth.SignupInvite
+	}
+	if remote := s.jigAccess().remote; s.cfg.LandingJig && remote != "" {
+		st := onboarding.RemoteSteps(s.abs(""), remote, "/mi-organizacion/mi-proyecto", "mi-organizacion.mi-proyecto")
+		vm.Jig = append(st[:5:5], st[6]) // instalar, PATH, entrar, traer, carpeta y «land»
+	}
+	// Si no se puede saber, la portada sale sin el enlace.
+	gq := community.GalleryQuery{Only: []uuid.UUID(nil), Sort: community.SortMoving, Limit: 1}
+	if _, total, err := s.com.Gallery(r.Context(), gq); err != nil {
+		slog.ErrorContext(r.Context(), "portada: proyectos públicos", "error", err)
+	} else {
+		vm.Projects = total > 0
+	}
+	s.render(w, r, http.StatusOK, landingPage(vm))
+}

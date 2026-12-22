@@ -1,0 +1,661 @@
+// Package approvals es la única regla de quién aprueba o rechaza un cambio retenido por una zona de jig. La usan la web
+// (Aprobaciones) y la API: una persona autenticada con permiso de aprobar, que no sea quien escribió el cambio ni responda en persona por
+// el agente que lo escribió (de un agente de una organización deciden sus dueños y los mantenedores). jighub pasa a jigd el nombre de esa persona (`by` y `human`; por red, el token con su identidad), y eso es la
+// constancia de quién decidió; además queda en la auditoría.
+package approvals
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"hash/maphash"
+	"log/slog"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"jighub/internal/audit"
+	"jighub/internal/authz"
+	"jighub/internal/autoria"
+	"jighub/internal/jigd"
+	"jighub/internal/store"
+)
+
+// Errores que las capas de arriba traducen a respuestas.
+var (
+	ErrForbidden = errors.New("las aprobaciones de zona las decide una persona con permiso de aprobar en el proyecto")
+	ErrOwnChange = errors.New("este cambio es en parte tuyo (lo escribiste o editaste, lo uniste, o lo hizo un agente tuyo o que lanzaste con tu token) y nadie aprueba lo suyo ni lo rechaza como revisor: " + OwnChangeNext)
+	// ErrNotYours: ver CanWithdraw.
+	ErrNotYours = errors.New("retira este cambio quien propuso (o responde por el agente que propuso) y aún ve el proyecto, o quien puso algo en él y puede escribir en el proyecto; siempre con su sesión en la web")
+	// ErrWithdrawn: se retiró antes de que llegara la decisión. Es un ErrDecided.
+	ErrWithdrawn = fmt.Errorf("%w: la retiraron antes de tu decisión, así que ni se aprobó ni entró al tronco", ErrDecided)
+	// ErrTrunkClosed: el cambio esperaba en un tronco que se cerró; jig no deja decidir nada en él.
+	ErrTrunkClosed = errors.New("el tronco de este cambio ya está cerrado, así que no se puede aprobar ni rechazar: si el trabajo sigue haciendo falta, vuelve a subirlo (una versión de la propuesta o un cambio nuevo)")
+	ErrReason      = errors.New("para rechazar hay que explicar el motivo (hasta 1000 caracteres)")
+	ErrNotFound    = errors.New("no existe esa aprobación")
+	ErrDecided     = errors.New("esa aprobación ya está decidida")
+)
+
+// WithdrawReason es el motivo con el que jig guarda una retirada: con él se distingue en la historia de un rechazo de otra
+// persona. Decide no lo admite como motivo.
+const WithdrawReason = "retirada sin revisarla por quien puso algo en ella"
+
+// Withdrawn dice si el cambio no entró porque lo retiró quien puso algo en él, no porque alguien lo revisara.
+func Withdrawn(a jigd.Approval) bool {
+	return a.State == "rejected" && a.Decision != nil && a.Decision.Reason == WithdrawReason
+}
+
+// OwnChangeNext es qué hacer con un cambio en el que uno puso algo. Lo dicen la web, la API y la propuesta retenida.
+const OwnChangeNext = "lo decide otra persona con permiso de aprobar en el proyecto; si no hay ninguna, invita a alguien como mantenedor (Ajustes → Acceso del proyecto) y pídeselo"
+
+var idRE = regexp.MustCompile(`^A[0-9]{1,9}$`)
+
+// Los motivos que jighub pone al unir nombran la propuesta, y la nota de una versión hecha con una sugerencia, a quien la sugirió.
+// En los motivos anteriores va además el título, que escribe cualquiera: solo vale lo que jighub pone al final (y detrás, lo que
+// añade jig al injertar), o un título así dejaría sin voto a quien nombre.
+var (
+	propuestaRE  = regexp.MustCompile(`\(propuesta #([0-9]{1,9}) de @[^ ,()]+(?:, unida por @[^ ,()]+)?\)(?: \(injerto de [^()]*\))*$`)
+	sugerenciaRE = regexp.MustCompile(`^Sugerencia de @([^ ]+) en `)
+	// El motivo entero de una sugerencia entrada directa al tronco (proposals.ApplySuggestionToChange), con quienes la editaron.
+	aplicadaRE = regexp.MustCompile(`^Aplica la sugerencia de @[^ ]+ en .+ \(comentada en @[0-9]+, aplicada por @[^ ,()]+\)((?:, editada por @[^ ,()]+)+)(?: \(injerto de [^()]*\))*$`)
+)
+
+// SuggestedBy es quien sugirió lo aplicado en una versión de propuesta, según su nota; vacío si no es una sugerencia.
+func SuggestedBy(note string) string {
+	if m := sugerenciaRE.FindStringSubmatch(note); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// Editors son quienes editaron la sugerencia que se entró directa al tronco con ese motivo.
+func Editors(motive string) []string {
+	var names []string
+	if m := aplicadaRE.FindStringSubmatch(motive); m != nil {
+		for _, part := range strings.Split(m[1], ", editada por @") {
+			if part != "" {
+				names = append(names, part)
+			}
+		}
+	}
+	return names
+}
+
+// ActsForAuthor dice si account es author (quien propuso) o la persona que responde por el agente que propuso.
+func ActsForAuthor(ctx context.Context, q store.Querier, account, author uuid.UUID) (bool, error) {
+	if account == uuid.Nil || author == uuid.Nil {
+		return false, nil
+	}
+	if account == author {
+		return true, nil
+	}
+	a, err := q.GetUser(ctx, author)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return a.Kind == "agent" && a.ResponsibleUserID != nil && *a.ResponsibleUserID == account, nil
+}
+
+// deciding pone en fila lo que se decide sobre una misma aprobación: gana lo primero que se registra. jig deja rechazar una
+// aprobada que no pudo entrar («blocked»), así que sin esto una retirada a la vez pisaría la aprobación.
+//
+// Los candados son fijos y se reparten por huella: el número de la aprobación lo escribe quien pide, así que un candado por
+// cada uno sería memoria sin tope. La semilla es de este proceso: no se puede elegir con quién chocar.
+var (
+	deciding     [256]sync.Mutex
+	decidingSeed = maphash.MakeSeed()
+)
+
+func turnFor(key string) *sync.Mutex {
+	return &deciding[maphash.String(decidingSeed, key)%uint64(len(deciding))]
+}
+
+func oneAtATime(ctx context.Context, p store.Project, id string) (unlock func()) {
+	mu := turnFor(p.JigdProject + "/" + jigd.TrunkOf(ctx) + "/" + id)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// sinCorte suelta ctx de la petición, con plazo propio: una vez mandada la decisión a jig, quien corta no evita que conste.
+func sinCorte(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+}
+
+// lost es el error de quien llegó tarde, cuando lo que ya consta es lo contrario de lo que pedía.
+func lost(a jigd.Approval) error {
+	if Withdrawn(a) {
+		return ErrWithdrawn
+	}
+	return ErrDecided
+}
+
+// Result dice cómo quedó la aprobación.
+type Result struct {
+	ID    string
+	State string // approved | landed | rejected | blocked
+	By    string // quién decidió, según jigd
+	Tx    *uint64
+	// Repeated: ya estaba decidida así; no se volvió a decidir.
+	Repeated bool
+}
+
+// Service decide aprobaciones. OnDecided, si no es nil, se llama tras decidir (cierra los avisos pendientes).
+type Service struct {
+	Q         store.Querier
+	Authz     *authz.Authorizer
+	JD        *jigd.Client
+	OnDecided func(ctx context.Context, p store.Project, id string)
+}
+
+// Standing es la relación de una persona con el autor de un cambio retenido.
+type Standing struct {
+	// Proven: Own por identidad (cuenta, vínculo o una cuenta anterior al carril y al cambio), no solo por el nombre.
+	Proven bool
+	// Own: lo escribió, o responde en persona por el agente que lo escribió. No puede decidirlo.
+	Own bool
+	// Responsible es quién responde por el agente («user:<uuid>» u «org:<uuid>»); vacío si el autor no es un agente con cuenta.
+	Responsible string
+	// Org es la organización responsable del agente, si lo es una organización.
+	Org *uuid.UUID
+}
+
+// Standing dice en qué relación está actor con un cambio retenido. Es la única respuesta a «¿es parte?»: la usan aprobar y rechazar
+// (Decide), los botones de la web y retirar (CanWithdraw, Withdraw). Es parte quien, por sí misma o por un agente suyo (del que
+// responde o que ella lanzó, aunque sea de una organización), escribió, sugirió, editó, subió una versión o unió algo de lo
+// retenido; si sale de una propuesta, también lo de sus versiones. Se compara siempre por la persona, nunca por la cuenta del
+// agente, y todos los nombres pasan por standingOf. Un subagente («sesión/subagente») cuenta como su sesión.
+//
+// De un agente que responde una organización nadie es «el responsable en persona»: decide quien tenga permiso de aprobar en el
+// proyecto (dueños de la organización y mantenedores), que ya lo exige Decide, menos quien es parte.
+func (s *Service) Standing(ctx context.Context, p store.Project, actor authz.Actor, a jigd.Approval) (Standing, error) {
+	st := Standing{Own: a.Responsible != nil && a.Responsible.ID == "user:"+actor.ID.String()}
+	if a.Responsible != nil {
+		st.Responsible = a.Responsible.ID
+	}
+	var held Span
+	if a.CreatedMs > 0 {
+		held = SpanOf(a.CreatedMs, a.CreatedMs)
+	}
+	// a.Agent es quien entró el cambio: cuenta quien le dio la credencial con la que pudo hacerlo entonces.
+	if a.Agent != "" {
+		if err := s.standingOf(ctx, p, actor, a.Agent, &st, held, proof{at: a.CreatedMs}); err != nil {
+			return st, err
+		}
+	}
+	// De lo delegado no consta cuándo se escribió: cuenta cualquier credencial.
+	if a.Author != "" && a.Author != a.Agent {
+		if err := s.standingOf(ctx, p, actor, a.Author, &st, Span{}, proof{at: a.CreatedMs}); err != nil {
+			return st, err
+		}
+	}
+	st.Proven = st.Proven || a.Responsible != nil && a.Responsible.ID == "user:"+actor.ID.String()
+	if st.Proven {
+		return st, nil
+	}
+	return st, s.contributed(ctx, p, actor, a, &st)
+}
+
+// contributed marca como propio el cambio en el que actor puso algo: lo que dicen el motivo y las propuestas de las que sale.
+func (s *Service) contributed(ctx context.Context, p store.Project, actor authz.Actor, a jigd.Approval, st *Standing) error {
+	numbers := proposalNumbers(a.Motive)
+	rows, err := s.Q.ListProposalContributors(ctx, store.ListProposalContributorsParams{ProjectID: p.ID, Approval: a.ID, Numbers: numbers, Trunk: jigd.TrunkOf(ctx), Motive: a.Motive})
+	if err != nil {
+		return err // ante la duda, no se decide
+	}
+	// true: el nombre lo anotó jighub desde una cuenta. El motivo lo escribe quien entra el cambio y solo prueba como el agente.
+	names := map[string]bool{}
+	for _, name := range Editors(a.Motive) {
+		names[name] = false
+	}
+	for _, r := range rows {
+		addProposal(names, r.ByName, r.Note, r.Contributors)
+	}
+	return s.addNames(ctx, p, actor, names, a.CreatedMs, st)
+}
+
+// proposalNumbers son las propuestas que nombra el motivo que pone jighub al unir.
+func proposalNumbers(motive string) []int32 {
+	numbers := []int32{}
+	for _, m := range propuestaRE.FindAllStringSubmatch(motive, -1) {
+		n, _ := strconv.Atoi(m[1])
+		numbers = append(numbers, int32(n))
+	}
+	return numbers
+}
+
+// addProposal anota a quienes pusieron algo en una versión de propuesta.
+func addProposal(names map[string]bool, by, note string, contributors []string) {
+	names[by] = true
+	for _, name := range contributors {
+		names[name] = true
+	}
+	if suggested := SuggestedBy(note); suggested != "" {
+		names[suggested] = true
+	}
+}
+
+// addNames suma a st lo que une a actor con quienes pusieron algo (nombre → lo anotó jighub desde una cuenta); at es cuándo se hizo
+// el cambio.
+func (s *Service) addNames(ctx context.Context, p store.Project, actor authz.Actor, names map[string]bool, at int64, st *Standing) error {
+	for name, recorded := range names {
+		// Una cuenta anotada por su identificador vale con el nombre que tenga hoy.
+		if raw, ok := strings.CutPrefix(name, "user:"); ok {
+			id, err := uuid.Parse(raw)
+			if err != nil {
+				continue
+			}
+			if id == actor.ID {
+				st.Own, st.Proven = true, true
+				continue
+			}
+			u, err := s.Q.GetUser(ctx, id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			} else if err != nil {
+				return err
+			}
+			name = u.Handle
+		}
+		var other Standing
+		// No consta cuándo puso cada cosa: cuenta cualquier credencial.
+		if err := s.standingOf(ctx, p, actor, name, &other, Span{}, proof{at: at, recorded: recorded}); err != nil {
+			return err
+		}
+		st.Own, st.Proven = st.Own || other.Own, st.Proven || other.Proven
+	}
+	return nil
+}
+
+// Span es el rato en que un agente hizo algo; el valor cero es «alguna vez».
+type Span struct{ From, To pgtype.Timestamptz }
+
+// SpanOf es el Span entre dos momentos en milisegundos (los de jig).
+func SpanOf(fromMs, toMs int64) Span {
+	at := func(ms int64) pgtype.Timestamptz { return pgtype.Timestamptz{Time: time.UnixMilli(ms), Valid: true} }
+	return Span{From: at(fromMs), To: at(toMs)}
+}
+
+// accountsOf son las cuentas a las que puede referirse un nombre de jig. La vinculada al nombre (internal/autoria) manda; la que
+// se llama igual se mira también porque aquí el parecido solo quita permisos: nadie aprueba lo que podría ser suyo.
+func accountsOf(ctx context.Context, q store.Querier, org uuid.UUID, name string) ([]store.User, error) {
+	root, _, _ := strings.Cut(name, "/")
+	var accounts []store.User
+	linked, err := autoria.CuentaDeNombre(ctx, q, org, name, "")
+	if err != nil {
+		return nil, err
+	}
+	if linked != nil {
+		u, err := q.GetUser(ctx, *linked)
+		if err != nil {
+			return nil, err
+		}
+		accounts = append(accounts, u)
+	}
+	for _, h := range []string{name, root} {
+		u, err := q.GetUserByHandleLower(ctx, h)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		accounts = append(accounts, u)
+		break
+	}
+	return accounts, nil
+}
+
+// Launchers son quienes lanzaron, en ese rato, al agente que jig llama `name`: lo que hizo es también de quien le dio la
+// credencial, responda por él una organización u otra persona (un administrador puede crearle un token a un agente ajeno). Vacío
+// si `name` no es un agente.
+func Launchers(ctx context.Context, q store.Querier, org uuid.UUID, name string, live Span) ([]uuid.UUID, error) {
+	accounts, err := accountsOf(ctx, q, org, name)
+	if err != nil {
+		return nil, err
+	}
+	var out []uuid.UUID
+	for _, u := range accounts {
+		if u.Kind != "agent" {
+			continue
+		}
+		ids, err := q.ListAgentLaunchers(ctx, store.ListAgentLaunchersParams{Agent: u.ID, Since: live.From, Until: live.To})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ids...)
+	}
+	return out, nil
+}
+
+// proof dice qué basta para atribuir un nombre a una cuenta, y no solo para sospecharlo: at es cuándo se hizo el cambio
+// (milisegundos; 0, no consta) y recorded que el nombre lo anotó jighub desde una cuenta.
+type proof struct {
+	at       int64
+	recorded bool
+}
+
+// provenAccounts son las cuentas a las que un nombre se puede atribuir: la vinculada y la que se llama igual solo si la regla
+// del carril lo admite (autoria.DelCarril). Sin fecha del cambio, por el nombre no se atribuye a nadie.
+func provenAccounts(ctx context.Context, q store.Querier, p store.Project, name string, pr proof) ([]store.User, error) {
+	var accounts []store.User
+	linked, err := autoria.CuentaDeNombre(ctx, q, p.OrgID, name, "")
+	if err != nil {
+		return nil, err
+	}
+	if linked != nil {
+		u, err := q.GetUser(ctx, *linked)
+		if err != nil {
+			return nil, err
+		}
+		accounts = append(accounts, u)
+	}
+	root, _, _ := strings.Cut(name, "/")
+	for _, h := range []string{name, root} {
+		u, err := q.GetUserByHandleLower(ctx, h)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		ok := pr.recorded
+		if !ok && pr.at > 0 {
+			if ok, err = autoria.DelCarril(ctx, q, p.OrgID, p.ID, name, u, time.UnixMilli(pr.at)); err != nil {
+				return nil, err
+			}
+		}
+		if ok {
+			accounts = append(accounts, u)
+		}
+		break
+	}
+	return accounts, nil
+}
+
+// standingOf suma a st lo que une a actor con el nombre `name`: es él, responde por ese agente o lo lanzó (en `live`). Own cuenta
+// cualquier parecido, porque solo quita permisos; Proven, Responsible y Org, que dan algo, solo lo de provenAccounts.
+func (s *Service) standingOf(ctx context.Context, p store.Project, actor authz.Actor, name string, st *Standing, live Span, pr proof) error {
+	root, _, _ := strings.Cut(name, "/")
+	st.Own = st.Own || strings.EqualFold(name, actor.Handle) || strings.EqualFold(root, actor.Handle)
+	ids, err := Launchers(ctx, s.Q, p.OrgID, name, live)
+	if err != nil {
+		return err // ante la duda, no se decide
+	}
+	st.Own = st.Own || slices.Contains(ids, actor.ID)
+	accounts, err := accountsOf(ctx, s.Q, p.OrgID, name)
+	if err != nil {
+		return err // ante la duda, no se decide
+	}
+	for _, u := range accounts {
+		switch {
+		case u.Kind != "agent":
+			st.Own = st.Own || u.ID == actor.ID
+		case u.ResponsibleUserID != nil:
+			st.Own = st.Own || *u.ResponsibleUserID == actor.ID
+		}
+	}
+	proven, err := provenAccounts(ctx, s.Q, p, name, pr)
+	if err != nil {
+		return err
+	}
+	for _, u := range proven {
+		if u.Kind == "agent" {
+			launched, err := s.Q.ListAgentLaunchers(ctx, store.ListAgentLaunchersParams{Agent: u.ID, Since: live.From, Until: live.To})
+			if err != nil {
+				return err
+			}
+			st.Proven = st.Proven || slices.Contains(launched, actor.ID)
+		}
+		switch {
+		case u.Kind != "agent":
+			st.Proven = st.Proven || u.ID == actor.ID
+		case u.ResponsibleUserID != nil:
+			st.Proven = st.Proven || *u.ResponsibleUserID == actor.ID
+			if st.Responsible == "" {
+				st.Responsible = "user:" + u.ResponsibleUserID.String()
+			}
+		case u.ResponsibleOrgID != nil:
+			if st.Responsible == "" {
+				st.Responsible = "org:" + u.ResponsibleOrgID.String()
+			}
+			if st.Org == nil {
+				st.Org = u.ResponsibleOrgID
+			}
+		}
+	}
+	return nil
+}
+
+// capacity dice en calidad de qué decide actor, para la auditoría.
+func (s *Service) capacity(ctx context.Context, p store.Project, actor authz.Actor, st Standing) string {
+	if st.Org != nil {
+		if role, err := s.Authz.OrgRole(ctx, actor, *st.Org); err == nil && role == authz.RoleOwner {
+			return "dueño de la organización responsable del agente"
+		}
+	}
+	if role, err := s.Authz.ProjectRole(ctx, actor, authz.ProjectRes(p)); err == nil && role == authz.RoleOwner {
+		return "dueño del proyecto"
+	}
+	return "mantenedor del proyecto"
+}
+
+// Decide aprueba (approve) o rechaza la aprobación id. Repetir la misma decisión no la cambia y contesta cómo quedó; la contraria
+// da ErrDecided. Lee siempre el estado en jigd, no una caché.
+func (s *Service) Decide(ctx context.Context, actor authz.Actor, p store.Project, id string, approve bool, reason, ip string) (Result, error) {
+	if !actor.IsHuman() || !s.Authz.Can(ctx, actor, authz.ProjectApprove, authz.ProjectRes(p)) {
+		return Result{}, ErrForbidden
+	}
+	if !idRE.MatchString(id) {
+		return Result{}, ErrNotFound
+	}
+	ctx = jigd.WithIdentity(ctx, jigd.Identity{Handle: actor.Handle}) // por red, el token lleva a quien decide
+	defer oneAtATime(ctx, p, id)()
+	a, err := s.JD.Approval(ctx, p.JigdProject, id)
+	if jigd.IsNotFound(err) {
+		return Result{}, ErrNotFound
+	} else if err != nil {
+		return Result{}, err
+	}
+	st, err := s.Standing(ctx, p, actor, a)
+	if err != nil {
+		return Result{}, err
+	}
+	if st.Own {
+		return Result{}, ErrOwnChange
+	}
+	if !a.Pending() {
+		s.settlePulled(ctx, p, id, a)
+		done := approve && (a.State == "approved" || a.State == "landed") || !approve && a.State == "rejected" && !Withdrawn(a)
+		if !done {
+			return Result{}, lost(a)
+		}
+		out := resultOf(a)
+		out.Repeated = true
+		return out, nil
+	}
+	reason = strings.TrimSpace(reason)
+	if !approve && (reason == "" || reason == WithdrawReason || len([]rune(reason)) > 1000) {
+		return Result{}, ErrReason
+	}
+	ctx, cancel := sinCorte(ctx)
+	defer cancel()
+	action := "approval.approve"
+	if approve {
+		_, err = s.JD.Approve(ctx, p.JigdProject, id, actor.Handle)
+	} else {
+		action = "approval.reject"
+		_, err = s.JD.Reject(ctx, p.JigdProject, id, actor.Handle, reason)
+	}
+	result := audit.OK
+	if err != nil {
+		result = audit.Failed
+	}
+	audit.New(s.Q).Log(ctx, audit.Event{OrgID: &p.OrgID, Action: action, ResourceKind: "approval", ResourceID: p.Slug + "/" + id, Result: result, IP: ip,
+		Detail: map[string]any{"proyecto": p.Slug, "agente": a.Agent, "zonas": a.Zones(), "calidad": s.capacity(ctx, p, actor, st), "responsable": st.Responsible}}.By(actor))
+	switch {
+	case jigd.IsOwnApproval(err):
+		return Result{}, ErrOwnChange
+	case jigd.IsClosedTrunk(err):
+		return Result{}, ErrTrunkClosed
+	case err != nil:
+		// jig registró antes lo contrario (desde otro proceso o su CLI): se dice eso, no su error.
+		if now, rerr := s.JD.Approval(ctx, p.JigdProject, id); rerr == nil && (approve && now.State == "rejected" || !approve && (now.State == "approved" || now.State == "landed")) {
+			s.settlePulled(ctx, p, id, now)
+			return Result{}, lost(now)
+		}
+		return Result{}, err
+	}
+	if s.OnDecided != nil {
+		s.OnDecided(ctx, p, id)
+	}
+	// Si otra persona decidió a la vez, jigd contesta bien sin cambiar nada: se relee para decir quién decidió de verdad.
+	after, err := s.JD.Approval(ctx, p.JigdProject, id)
+	if err != nil {
+		state := "approved"
+		if !approve {
+			state = "rejected"
+		}
+		return Result{ID: id, State: state, By: actor.Handle}, nil
+	}
+	s.settlePulled(ctx, p, id, after)
+	if Withdrawn(after) {
+		return Result{}, ErrWithdrawn
+	}
+	return resultOf(after), nil
+}
+
+// settlePulled pone al día, al decidir y no cuando alguien mire, lo apuntado de algo traído del original que una zona retenía
+// (internal/proposals/aldia.go): si entró, con su @N, y desde ahí quien escribió en el original no da el visto bueno a lo suyo
+// (landed.go); si se rechazó o se retiró se borra, o su motivo seguiría quitando ese derecho en cambios que no son este.
+func (s *Service) settlePulled(ctx context.Context, p store.Project, id string, a jigd.Approval) {
+	var err error
+	switch {
+	case a.Tx != nil:
+		err = s.Q.SetUpstreamPullTxByApproval(ctx, store.SetUpstreamPullTxByApprovalParams{ProjectID: p.ID, Approval: id, Tx: int64(*a.Tx)})
+	case a.State == "rejected":
+		err = s.Q.DeleteUpstreamPullByApproval(ctx, store.DeleteUpstreamPullByApprovalParams{ProjectID: p.ID, Approval: id})
+	}
+	if err != nil { // la decisión ya está tomada; queda para cuando alguien mire el derivado
+		slog.ErrorContext(ctx, "no se pudo poner al día lo apuntado de lo traído", "proyecto", p.ID, "aprobación", id, "error", err)
+	}
+}
+
+// CanWithdraw dice si actor puede retirar lo retenido mientras esté pendiente. Retirar no es revisar: solo evita que entre.
+// Siempre con su sesión (ni un token ni un agente) y sin haber perdido de vista el proyecto:
+//   - quien propuso, o responde por el agente que propuso, aunque no pueda escribir;
+//   - cualquier otro que no pueda aprobarlo porque es en parte suyo, solo si puede escribir en el proyecto y lo suyo está
+//     probado (Standing.Proven): un nombre registrado con el carril ya andando deja sin aprobar, pero no deja retirar.
+func (s *Service) CanWithdraw(ctx context.Context, p store.Project, actor authz.Actor, a jigd.Approval) (bool, error) {
+	if !a.Pending() || !s.signedIn(ctx, p, actor) {
+		return false, nil
+	}
+	return s.mayWithdraw(ctx, p, actor, a)
+}
+
+func (s *Service) signedIn(ctx context.Context, p store.Project, actor authz.Actor) bool {
+	return actor.IsHuman() && actor.Token == nil && s.Authz.Can(ctx, actor, authz.ProjectPropose, authz.ProjectRes(p))
+}
+
+// mayWithdraw es la parte de CanWithdraw que depende de qué puso actor en el cambio.
+func (s *Service) mayWithdraw(ctx context.Context, p store.Project, actor authz.Actor, a jigd.Approval) (bool, error) {
+	if jigd.TrunkOf(ctx) == "" { // las aprobaciones de una propuesta son las de principal
+		rows, err := s.Q.ListPendingProposals(ctx, p.ID)
+		if err != nil {
+			return false, err
+		}
+		for _, pr := range rows {
+			if pr.PendingApproval == nil || *pr.PendingApproval != a.ID || pr.AuthorID == nil {
+				continue
+			}
+			if ok, err := ActsForAuthor(ctx, s.Q, actor.ID, *pr.AuthorID); ok || err != nil {
+				return ok, err
+			}
+		}
+	}
+	if !s.Authz.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p)) {
+		return false, nil
+	}
+	st, err := s.Standing(ctx, p, actor, a)
+	return err == nil && st.Proven, err
+}
+
+// Withdraw retira lo retenido por una zona (ver CanWithdraw): en jig queda como no aprobado, a nombre de quien lo retiró. No cuenta
+// como revisión, no toca lo que otra persona ya decidió ni las aprobaciones de otras versiones.
+func (s *Service) Withdraw(ctx context.Context, actor authz.Actor, p store.Project, id, ip string) (Result, error) {
+	if !s.signedIn(ctx, p, actor) {
+		return Result{}, ErrNotYours
+	}
+	if !idRE.MatchString(id) {
+		return Result{}, ErrNotFound
+	}
+	ctx = jigd.WithIdentity(ctx, jigd.Identity{Handle: actor.Handle})
+	defer oneAtATime(ctx, p, id)()
+	a, err := s.JD.Approval(ctx, p.JigdProject, id)
+	if jigd.IsNotFound(err) {
+		return Result{}, ErrNotFound
+	} else if err != nil {
+		return Result{}, err
+	}
+	// Quien ya lo retiró puede repetirlo: la propuesta dejó de esperar y puede no constar ya qué puso en ella.
+	if Withdrawn(a) && a.Decision.By == actor.Handle {
+		s.settlePulled(ctx, p, id, a)
+		out := resultOf(a)
+		out.Repeated = true
+		return out, nil
+	}
+	// Antes que de quién es: la propuesta ya decidida no dice quién la propuso, y a quien llega tarde se le dice eso.
+	if !a.Pending() {
+		s.settlePulled(ctx, p, id, a)
+		return Result{}, ErrDecided
+	}
+	if mine, err := s.mayWithdraw(ctx, p, actor, a); err != nil {
+		return Result{}, err
+	} else if !mine {
+		return Result{}, ErrNotYours
+	}
+	ctx, cancel := sinCorte(ctx)
+	defer cancel()
+	_, err = s.JD.Withdraw(ctx, p.JigdProject, id, actor.Handle, WithdrawReason)
+	result := audit.OK
+	if err != nil {
+		result = audit.Failed
+	}
+	audit.New(s.Q).Log(ctx, audit.Event{OrgID: &p.OrgID, Action: "approval.withdraw", ResourceKind: "approval", ResourceID: p.Slug + "/" + id, Result: result, IP: ip,
+		Detail: map[string]any{"proyecto": p.Slug, "agente": a.Agent, "zonas": a.Zones()}}.By(actor))
+	if jigd.IsClosedTrunk(err) {
+		return Result{}, ErrTrunkClosed
+	}
+	// Se relee siempre: si otra persona decidió a la vez, lo suyo manda.
+	after, rerr := s.JD.Approval(ctx, p.JigdProject, id)
+	if rerr == nil {
+		s.settlePulled(ctx, p, id, after)
+	}
+	switch {
+	case rerr == nil && !after.Pending() && !(Withdrawn(after) && after.Decision.By == actor.Handle):
+		return Result{}, ErrDecided
+	case err != nil:
+		return Result{}, err
+	}
+	if s.OnDecided != nil {
+		s.OnDecided(ctx, p, id)
+	}
+	if rerr != nil {
+		return Result{ID: id, State: "rejected", By: actor.Handle}, nil
+	}
+	return resultOf(after), nil
+}
+
+func resultOf(a jigd.Approval) Result {
+	r := Result{ID: a.ID, State: a.State, Tx: a.Tx}
+	if a.Decision != nil {
+		r.By = a.Decision.By
+	}
+	return r
+}

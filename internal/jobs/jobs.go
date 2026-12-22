@@ -1,0 +1,293 @@
+// Package jobs define los trabajos en segundo plano de jighub sobre River (la cola vive en el mismo PostgreSQL).
+package jobs
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
+
+	"jighub/internal/community"
+	"jighub/internal/conv"
+	"jighub/internal/espacio"
+	"jighub/internal/gallery"
+	"jighub/internal/index"
+	"jighub/internal/jigd"
+	"jighub/internal/migrate"
+	"jighub/internal/notify"
+	"jighub/internal/onboarding"
+	"jighub/internal/store"
+	"jighub/internal/webhooks"
+)
+
+// RefreshTrunkArgs pide poner al día el índice del tronco de un proyecto.
+type RefreshTrunkArgs struct {
+	ProjectID uuid.UUID `json:"project_id"`
+}
+
+// Kind identifica el trabajo en la cola.
+func (RefreshTrunkArgs) Kind() string { return "refresh_trunk_index" }
+
+// QueueRefresh es la cola de los refrescos, para que no retrasen el correo ni lo demás de la cola general.
+const QueueRefresh = "refrescar"
+
+// Colas con sitio propio: el correo no espera detrás de nada; el rescate y la reposición de lo perdido, tampoco; y la
+// autoría y los símbolos, que piden memoria y pueden esperar minutos, no ocupan los puestos de la cola general.
+//
+// Un tipo de trabajo nuevo va en una cola que la versión anterior no atienda (o se despliega en dos pasos: primero quien lo
+// trabaja, después quien lo encola): durante una subida la versión vieja comparte las colas, gasta un intento en un tipo que no
+// conoce y su rescate lo descarta.
+const (
+	QueueMail = "correo"
+	QueueCare = "cuidado"
+	QueueCode = "codigo"
+	// QueueNotices reparte los eventos a avisos y webhooks.
+	QueueNotices = "avisos"
+)
+
+// Puestos de cada cola. Cada puesto usa como mucho una conexión a la base a la vez: TestLasColasCabenEnElPool vigila que todas
+// menos la de webhooks (que entrega sin conexión tomada) dejen conexiones del pool libres para la web.
+const (
+	defaultWorkers = 1 // solo quedan los del reloj, y lo que deje encolado la versión anterior
+	noticeWorkers  = 2
+	mailWorkers    = 2
+	careWorkers    = 1
+	codeWorkers    = 2
+	refreshWorkers = 2
+	// refreshSlots son los minutos que tarda el repaso de todos los proyectos, hayan cambiado o no.
+	refreshSlots = 15
+)
+
+// InsertOpts evita duplicar la misma petición mientras otra espera, corre o reintenta. Los reintentos son pocos y cortos
+// (periodicDefaults), y uno que falla siempre termina descartado, que es lo que avisa.
+func (RefreshTrunkArgs) InsertOpts() river.InsertOpts {
+	o := periodicOpts(QueueRefresh)
+	o.UniqueOpts.ByArgs = true
+	return o
+}
+
+// RefreshAllArgs encola el refresco de los proyectos a los que les toca; lo dispara el reloj de River cada minuto.
+type RefreshAllArgs struct{}
+
+// Kind identifica el trabajo en la cola.
+func (RefreshAllArgs) Kind() string { return "refresh_all_trunks" }
+
+// InsertOpts implementa river.JobArgsWithInsertOpts.
+func (RefreshAllArgs) InsertOpts() river.InsertOpts { return periodicOpts("") }
+
+type refreshTrunkWorker struct {
+	periodicDefaults[RefreshTrunkArgs]
+	q     store.Querier
+	jd    *jigd.Client
+	cards gallery.Cards
+}
+
+func (w *refreshTrunkWorker) Work(ctx context.Context, job *river.Job[RefreshTrunkArgs]) error {
+	p, err := w.q.GetProjectByID(ctx, job.Args.ProjectID)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return river.JobCancel(err)
+		}
+		return err
+	}
+	err = w.refresh(ctx, p)
+	// La tarjeta de la galería del inicio se rehace aunque el índice falle: un proyecto sin índice también tiene la suya.
+	if _, gerr := gallery.Refresh(ctx, w.q, w.cards, w.jd, p); gerr != nil {
+		slog.Warn("tarjeta de la galería sin calcular del todo", "proyecto", p.Slug, "error", gerr)
+	}
+	return err
+}
+
+// refresh pone al día el índice del tronco y lo que cuelga de él.
+func (w *refreshTrunkWorker) refresh(ctx context.Context, p store.Project) error {
+	added, tip, err := index.Refresh(ctx, w.q, w.jd, p)
+	if err != nil {
+		return err
+	}
+	if added > 0 {
+		slog.Info("índice del tronco al día", "proyecto", p.Slug, "añadidos", added, "punta", tip)
+	}
+	return refreshPaths(ctx, w.q, w.jd, p)
+}
+
+type refreshAllWorker struct {
+	periodicDefaults[RefreshAllArgs]
+	q store.Querier
+}
+
+func (w *refreshAllWorker) Work(ctx context.Context, _ *river.Job[RefreshAllArgs]) error {
+	ids, err := w.q.ListProjectsToRefresh(ctx, store.ListProjectsToRefreshParams{Slots: refreshSlots, Slot: int32(time.Now().Unix() / 60 % refreshSlots)})
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	params := make([]river.InsertManyParams, len(ids))
+	for i, id := range ids {
+		params[i] = river.InsertManyParams{Args: RefreshTrunkArgs{ProjectID: id}}
+	}
+	_, err = river.ClientFromContext[pgx.Tx](ctx).InsertMany(ctx, params)
+	return err
+}
+
+// Option ajusta lo opcional de New.
+type Option func(*options)
+
+type options struct {
+	mailer      *notify.Mailer
+	webhooks    *webhooks.Service
+	imports     *onboarding.Service
+	migrations  *migrate.Service
+	hub         *notify.Hub
+	space       *espacio.Service
+	purge       *conv.Service
+	copies      Copier
+	maxImports  int
+	maxIndexing int
+	issuer      string // el `iss` de jighub; vacío: sin repaso de organizaciones
+}
+
+// WithWebhooks activa la entrega de webhooks y la depuración de su historial.
+func WithWebhooks(s *webhooks.Service) Option { return func(o *options) { o.webhooks = s } }
+
+// WithMailer activa el envío periódico de avisos por correo. Sin él (o con el correo sin configurar) los avisos solo van a la web.
+func WithMailer(m *notify.Mailer) Option { return func(o *options) { o.mailer = m } }
+
+// settled es el Querier de los trabajos que indexan lo de jig: una fila en duda o desligada no existe para ellos.
+type settled struct{ store.Querier }
+
+func (s settled) GetProjectByID(ctx context.Context, id uuid.UUID) (store.Project, error) {
+	p, err := s.Querier.GetProjectByID(ctx, id)
+	if err == nil && (p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil) {
+		return p, pgx.ErrNoRows
+	}
+	return p, err
+}
+
+// New crea el cliente de River con sus trabajos. Hay que llamar a Start para que procese.
+func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (*river.Client[pgx.Tx], error) {
+	var o options
+	for _, f := range opts {
+		f(&o)
+	}
+	workers := river.NewWorkers()
+	periodic := []*river.PeriodicJob{}
+	if o.mailer != nil && o.mailer.Cfg.Enabled() {
+		river.AddWorker(workers, &flushMailWorker{m: o.mailer, pool: pool})
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(time.Minute),
+			func() (river.JobArgs, *river.InsertOpts) { return FlushMailArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: false},
+		))
+	}
+	if o.hub != nil {
+		river.AddWorker(workers, &fanoutWorker{hub: o.hub})
+		periodic = append(periodic, registerSecurityNotices(workers, o.hub))
+	}
+	if o.purge != nil {
+		periodic = append(periodic, registerPurge(workers, o.purge, q))
+	}
+	indexQ := settled{q}
+	river.AddWorker(workers, &refreshTrunkWorker{q: indexQ, jd: jd, cards: community.New(pool, q)})
+	river.AddWorker(workers, &refreshAllWorker{q: q})
+	registerCodigo(workers, indexQ, jd)
+	periodic = append(periodic, registerCIExpiry(workers, q))
+	registerBusqueda(workers, indexQ, pool, jd)
+	if o.issuer != "" {
+		periodic = append(periodic, registerProjectOrgs(workers, q, jd, o.issuer))
+	}
+	if o.webhooks != nil {
+		periodic = append(periodic, registerWebhooks(workers, o.webhooks)...)
+	}
+	if o.imports != nil {
+		periodic = append(periodic, registerImports(workers, o.imports)...)
+		periodic = append(periodic, registerMirrors(workers, o.imports)...)
+	}
+	if o.space != nil && o.space.Enforced() {
+		periodic = append(periodic, registerSpace(workers, o.space, pool)...)
+	}
+	queues := map[string]river.QueueConfig{}
+	maxImports := max(o.maxImports, 1)
+	withImports := 0
+	if o.imports != nil {
+		withImports = maxImports
+	}
+	for _, l := range QueueLimits(withImports, o.maxIndexing) {
+		queues[l.Name] = river.QueueConfig{MaxWorkers: l.MaxWorkers}
+	}
+	if o.migrations != nil {
+		periodic = append(periodic, registerMigrations(workers, o.migrations)...)
+		queues[QueueMigrate] = river.QueueConfig{MaxWorkers: maxImports}
+	}
+	if o.copies != nil {
+		river.AddWorker(workers, &copyWorker{c: o.copies})
+		queues[QueueCopy] = river.QueueConfig{MaxWorkers: CopyQueueLimit().MaxWorkers}
+	}
+	periodic = append(periodic, registerOrphans(workers, pool, o.webhooks != nil, o.imports != nil, o.migrations != nil))
+	river.AddWorker(workers, &rescueSilentWorker{pool: pool})
+	periodic = append(periodic, river.NewPeriodicJob(river.PeriodicInterval(revisarCada),
+		func() (river.JobArgs, *river.InsertOpts) { return RescueSilentArgs{}, nil },
+		&river.PeriodicJobOpts{RunOnStart: true}))
+	rc, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
+		// El registro JSON de jighub (con nivel Info): River cuenta ahí cuándo arranca, se detiene o pierde la base.
+		Logger:  slog.Default().With("componente", "river"),
+		Queues:  queues,
+		Workers: workers,
+		// Cada trabajo corre con la organización de su dato (alcance.go); sin esto verían la instalación entera.
+		Middleware: []rivertype.Middleware{&scopeMiddleware{q: q}, &latidoMiddleware{pool: pool}},
+		PeriodicJobs: append(periodic,
+			river.NewPeriodicJob(
+				river.PeriodicInterval(time.Minute),
+				func() (river.JobArgs, *river.InsertOpts) { return RefreshAllArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+		),
+	})
+	if err == nil && o.hub != nil {
+		o.hub.SetOutbox(pool, fanoutQueue{client: rc}) // desde aquí cada evento se guarda con su trabajo
+	}
+	return rc, err
+}
+
+// QueueLimit describe una cola: cuántos trabajos corre a la vez y cuánto puede llevar corriendo uno legítimo (lo usa la sonda
+// de atasco del supervisor para no confundir un trabajo largo con uno zombi).
+type QueueLimit struct {
+	Name          string
+	MaxWorkers    int
+	RunningWindow time.Duration
+	// ByAttempts: en esta cola lo normal es esperar con puestos libres (hay topes por dueño); solo está atascada si no se
+	// intentó nada de ella.
+	ByAttempts bool
+}
+
+// WithMaxImports fija cuántas importaciones, migraciones y espejos corren a la vez, de cada tipo (una si no se usa). Es por
+// proceso: mientras se actualiza jighub puede haber el doble.
+func WithMaxImports(n int) Option { return func(o *options) { o.maxImports = n } }
+
+// WithMaxIndexing fija cuántos proyectos indexa la cola a la vez (uno si no se usa); codesearch.SetMaxIndexing pone el mismo
+// tope a lo que indexan las páginas.
+func WithMaxIndexing(n int) Option { return func(o *options) { o.maxIndexing = n } }
+
+// QueueLimits son las colas de jighub. maxImports > 0 añade las de importaciones desde git y de espejos (las crea el servicio de
+// onboarding), con ese número de trabajos a la vez cada una.
+func QueueLimits(maxImports, maxIndexing int) []QueueLimit {
+	l := []QueueLimit{
+		{Name: river.QueueDefault, MaxWorkers: defaultWorkers, RunningWindow: 15 * time.Minute},
+		{Name: QueueIndex, MaxWorkers: max(maxIndexing, 1), RunningWindow: 15 * time.Minute},
+		{Name: QueueWebhooks, MaxWorkers: webhookWorkers, RunningWindow: 15 * time.Minute, ByAttempts: true},
+		{Name: QueueRefresh, MaxWorkers: refreshWorkers, RunningWindow: 15 * time.Minute},
+		{Name: QueueMail, MaxWorkers: mailWorkers, RunningWindow: 15 * time.Minute},
+		{Name: QueueCare, MaxWorkers: careWorkers, RunningWindow: 15 * time.Minute},
+		{Name: QueueCode, MaxWorkers: codeWorkers, RunningWindow: 15 * time.Minute},
+		{Name: QueueNotices, MaxWorkers: noticeWorkers, RunningWindow: 15 * time.Minute},
+	}
+	if maxImports > 0 {
+		l = append(l, QueueLimit{Name: QueueImport, MaxWorkers: maxImports, RunningWindow: 4 * time.Hour})
+		l = append(l, QueueLimit{Name: QueueMirror, MaxWorkers: maxImports, RunningWindow: 4 * time.Hour})
+	}
+	return l
+}

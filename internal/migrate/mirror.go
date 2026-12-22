@@ -1,0 +1,87 @@
+package migrate
+
+import (
+	"context"
+	"strings"
+
+	"jighub/internal/jigd"
+)
+
+// Mirror es lo que hace falta de jigd para saber qué @N es cada confirmación de git: el índice del espejo (`git_index`, P4.7). *jigd.Client
+// lo cumple.
+type Mirror interface {
+	ProjectInfo(ctx context.Context, project string) (jigd.Info, error)
+	GitCommits(ctx context.Context, project string, from, to uint64) ([]jigd.GitCommit, error)
+	Call(ctx context.Context, op string, args map[string]any, out any) error
+}
+
+// Place es dónde quedó una confirmación en el tronco. Exact: el árbol de ese @N es el suyo; si no, es de una rama fusionada que llegó
+// al tronco en ese @N. Tx 0: no está.
+type Place struct {
+	Tx    uint64
+	Exact bool
+}
+
+// CommitIndex dice a qué @N corresponde cada SHA de git. Se arma una vez por migración, al primer uso, y vale mientras dure.
+type CommitIndex struct {
+	bySHA map[string]Place
+	tip   uint64
+	// Missing es cuántos @N el espejo todavía no había exportado (sin SHA): un tag que caiga ahí no se puede enlazar.
+	Missing int
+}
+
+// BuildIndex recorre el espejo de jigd. Antes le pide ponerse al día (`git_mirror` con `sync`): un proyecto recién importado puede tener
+// el espejo atrasado, y sin eso los últimos @N no tendrían SHA. Si esa petición falla se sigue con lo que haya.
+func BuildIndex(ctx context.Context, m Mirror, project string) (*CommitIndex, error) {
+	_ = m.Call(ctx, "git_mirror", map[string]any{"project": project, "sync": true}, nil)
+	info, err := m.ProjectInfo(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	ix := &CommitIndex{bySHA: map[string]Place{}, tip: info.Tip}
+	for from := uint64(1); from <= info.Tip; {
+		to := from + 999
+		if to > info.Tip {
+			to = info.Tip
+		}
+		entries, err := m.GitCommits(ctx, project, from, to)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			if e.Commit == nil || *e.Commit == "" {
+				ix.Missing++
+				continue
+			}
+			ix.Add(*e.Commit, Place{Tx: e.Tx, Exact: true})
+		}
+		from = to + 1
+	}
+	return ix, nil
+}
+
+// Add anota un SHA conocido; el último gana.
+func (ix *CommitIndex) Add(sha string, at Place) { ix.bySHA[strings.ToLower(sha)] = at }
+
+// Find devuelve dónde quedó un SHA (completo, en minúsculas o mayúsculas), o Place{} si ninguno coincide.
+func (ix *CommitIndex) Find(sha string) Place {
+	if ix == nil {
+		return Place{}
+	}
+	return ix.bySHA[strings.ToLower(strings.TrimSpace(sha))]
+}
+
+// Tip es la punta del tronco cuando se armó el índice.
+func (ix *CommitIndex) Tip() uint64 { return ix.tip }
+
+// Len es cuántos SHA conoce.
+func (ix *CommitIndex) Len() int { return len(ix.bySHA) }
+
+// NewIndex arma un índice con SHA ya conocidos (para pruebas).
+func NewIndex(tip uint64, shas map[string]uint64) *CommitIndex {
+	ix := &CommitIndex{bySHA: map[string]Place{}, tip: tip}
+	for s, tx := range shas {
+		ix.Add(s, Place{Tx: tx, Exact: true})
+	}
+	return ix
+}

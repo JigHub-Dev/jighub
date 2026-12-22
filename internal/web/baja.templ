@@ -1,0 +1,156 @@
+package web
+
+import (
+	"strings"
+
+	"jighub/internal/accounts"
+	"jighub/internal/web/ui"
+)
+
+templ closeAccountPage(vm ClosingVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Borrar la cuenta</h1>
+					<p>{ "@" + vm.Plan.Handle }. No se puede deshacer. Si quieres conservar una copia, <a href="/ajustes/datos">descarga antes tus datos</a>.</p>
+				</div>
+			</header>
+			@settingsTabs("datos")
+			if len(vm.Plan.Blockers) > 0 {
+				<section class="seccion" aria-labelledby="antes-t">
+					<h2 id="antes-t">Antes tienes que resolver esto</h2>
+					<ul>
+						for _, b := range vm.Plan.Blockers {
+							<li>
+								{ b.Msg }
+								if b.Href != "" {
+									<a href={ templ.SafeURL(b.Href) }>{ b.Label }</a>
+								}
+							</li>
+						}
+					</ul>
+				</section>
+			}
+			@closingEffects(vm.Plan)
+			if len(vm.Plan.Blockers) == 0 {
+				@closingForm(vm.Plan)
+			}
+		</div>
+	}
+}
+
+templ closingOffPage(page Page, contact string) {
+	@ui.Shell(shellProps(ctx, page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Borrar la cuenta</h1>
+				</div>
+			</header>
+			@settingsTabs("datos")
+			@closingOffNotice(contact)
+		</div>
+	}
+}
+
+templ closingOffNotice(contact string) {
+	if contact == "" {
+		<p>Borrar la cuenta todavía no está disponible.</p>
+	} else {
+		<p>Todavía no puedes borrar tu cuenta aquí; escríbenos. { "Contacto: " + contact + "." }</p>
+	}
+}
+
+templ closingEffects(p accounts.ClosingPlan) {
+	<section class="seccion" aria-labelledby="borra-t">
+		<h2 id="borra-t">Qué se borra o se revoca en el acto</h2>
+		<ul>
+			<li>Tu perfil, tu nombre y tus correos.</li>
+			<li>
+				Tus formas de entrar y lo abierto: { plural(int(p.Counts.Passkeys), "passkey", "passkeys") },
+				{ " " + plural(int(p.Counts.Entradas), "cuenta externa", "cuentas externas") },
+				{ " " + plural(int(p.Counts.Sesiones), "sesión", "sesiones") },
+				{ " " + plural(int(p.Counts.Tokens), "token", "tokens") },
+				{ " " + plural(int(p.Counts.Aplicaciones), "aplicación", "aplicaciones") } y
+				{ " " + plural(int(p.Counts.Runners), "runner", "runners") }. Un permiso ya entregado a jig caduca en 5 minutos como mucho.
+			</li>
+			if len(p.Agents) > 0 {
+				<li>
+					{ "Tus agentes: " + mentions(p.Agents) + "." }
+				</li>
+			}
+			<li>Tus preferencias, avisos, estrellas, listas y respuestas guardadas.</li>
+			if len(p.Leaves) > 0 {
+				<li>
+					{ "Sales de: " + strings.Join(p.Leaves, ", ") + "." }
+				</li>
+			}
+			if len(p.Orgs) > 0 {
+				<li>
+					{ "Se quedan vacías y ocultas, porque solo tú las administras: " + strings.Join(slugs(p.Orgs), ", ") + "." }
+				</li>
+			}
+		</ul>
+	</section>
+	<section class="seccion" aria-labelledby="queda-t">
+		<h2 id="queda-t">Qué se conserva</h2>
+		<ul>
+			<li>Lo que escribiste en proyectos de otros (issues, comentarios, propuestas, revisiones), firmado como «cuenta borrada». El texto no cambia: si nombra a alguien, sigue ahí. El de los comentarios que habías borrado sigue en su historial, donde solo lo puede leer quien modera el proyecto. Tus propuestas sin unir se cierran y sus archivos se borran.</li>
+			<li>La historia de jig, con el nombre con el que firmaste cada cambio y cada nota de revisión: borrar la cuenta no lo cambia.</li>
+			<li>Tu nombre de usuario donde solo quedó escrito como texto, como quién cerró o resolvió algo en la actividad.</li>
+			<li>El registro de auditoría, que no se puede editar, y las copias de seguridad. Estas no caducan por tiempo: en el servidor se guarda un número de copias, y las que se copian fuera no se borran solas.</li>
+			<li>Nadie podrá volver a usar el nombre { p.Handle }.</li>
+		</ul>
+	</section>
+}
+
+templ closingForm(p accounts.ClosingPlan) {
+	<section class="seccion zona-peligro" aria-labelledby="confirmar-t">
+		<h2 id="confirmar-t">Borrar</h2>
+		@ui.Form(ui.FormProps{Action: "/ajustes/borrar", Attrs: templ.Attributes{"hx-boost": "false"}}) {
+			if len(p.Projects) > 0 {
+				<p>
+					Estos proyectos se borran con su código y su historia. Si quieres que alguno siga, para aquí: invita a otra
+					persona a su organización, hazla dueña cuando acepte y vuelve. Se quedará con la organización entera.
+				</p>
+				<fieldset class="opciones">
+					<legend>Proyectos que se borran (márcalos todos)</legend>
+					for _, pr := range p.Projects {
+						<label class="opcion">
+							<input type="checkbox" name="proyecto" value={ pr.Project.ID.String() }/>
+							<span>
+								Borrar { pr.Name }
+								if pr.Others > 0 {
+									<small>{ plural(pr.Others, "persona más tiene acceso y lo pierde", "personas más tienen acceso y lo pierden") }</small>
+								}
+							</span>
+						</label>
+					}
+				</fieldset>
+				<p class="mut">
+					Organizaciones:
+					for i, o := range p.Orgs {
+						if i > 0 {
+							{ "," }
+						}
+						{ " " }
+						<a href={ templ.SafeURL("/orgs/" + o.Slug + "/miembros") }>miembros de { o.Slug }</a>
+					}
+				</p>
+			}
+			@ui.TextInput(ui.FieldProps{ID: "nombre", Name: "nombre", Label: "Escribe " + p.Handle + " para confirmar", Autocomplete: "off", Required: true})
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar mi cuenta", Type: "submit"})
+			</div>
+		}
+	</section>
+}
+
+templ accountClosedPage(handle string) {
+	@authLayout("Cuenta borrada") {
+		<h1>Cuenta borrada</h1>
+		<p>Tus sesiones y tokens ya no sirven. Lo que escribiste en proyectos de otros queda firmado como { handle }.</p>
+		<p><a href="/">Ir al inicio</a></p>
+	}
+}

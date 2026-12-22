@@ -1,0 +1,174 @@
+package web
+
+import (
+	"jighub/internal/community"
+	"jighub/internal/gallery"
+	"jighub/internal/web/ui"
+)
+
+templ galleryPage(vm GalleryVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina gal">
+			<h1 class="sr">Proyectos</h1>
+			if vm.Visitor {
+				<p class="gal-que">jighub aloja proyectos de jig, el control de versiones para equipos de agentes.</p>
+			}
+			if vm.Invited > 0 {
+				<p class="gal-que">
+					Tienes { plural(vm.Invited, "invitación", "invitaciones") } por contestar. <a href="/orgs#invitaciones">Verlas en Organizaciones</a>
+				</p>
+			}
+			<form class="gal-busca" method="get" action="/" role="search" data-busqueda>
+				<label class="sr" for="gal-q">Buscar proyectos</label>
+				@ui.Icon("search")
+				<input
+					id="gal-q"
+					type="search"
+					name="q"
+					value={ vm.Text }
+					placeholder="Buscar proyectos"
+					autocomplete="off"
+					maxlength="80"
+					hx-get="/"
+					hx-trigger="input changed delay:200ms, search"
+					hx-target="#hallazgos"
+					hx-select="#hallazgos"
+					hx-swap="outerHTML transition:false"
+					hx-replace-url="true"
+				/>
+				<kbd aria-hidden="true">/</kbd>
+				<button type="submit" class="sr" tabindex="-1">Buscar</button>
+			</form>
+			<div id="hallazgos">
+				if vm.First != "" {
+					@pastLastPage("No hay más proyectos", vm.First)
+				} else if vm.Text != "" {
+					@galleryResults(vm)
+				} else {
+					@galleryFilters(vm)
+					if len(vm.Cards) == 0 && vm.Topic != "" {
+						@ui.EmptyState("Ningún proyecto con el tema "+vm.Topic, "Prueba con otro tema.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver todos", Href: vm.All}))
+					} else if len(vm.Cards) == 0 {
+						@ui.EmptyState("Todavía no hay proyectos aquí", "Un proyecto aparece cuando quien lo mantiene lo pide en la pestaña Presentación de sus ajustes.", nil)
+					} else {
+						<ul class="gal-rejilla" role="list">
+							for i, c := range vm.Cards {
+								@galleryCard(c, vm.Covers[i], i)
+							}
+						</ul>
+					}
+				}
+				@galleryPager(vm)
+			</div>
+		</div>
+	}
+}
+
+templ galleryFilters(vm GalleryVM) {
+	<div class="gal-filtros">
+		if len(vm.Topics) > 0 {
+			<nav class="gal-temas" aria-label="Temas">
+				<a class="gal-tema" href={ templ.SafeURL(vm.All) } { actualEn(vm.Topic == "")... }>Todos</a>
+				for _, t := range vm.Topics {
+					<a class="gal-tema" href={ templ.SafeURL(galleryHref(t, vm.Sort, 1)) } { actualEn(vm.Topic == t)... }>{ t }</a>
+				}
+			</nav>
+		}
+		<nav class="gal-orden" aria-label="Orden">
+			for _, o := range gallerySortItems(vm) {
+				<a href={ templ.SafeURL(o.Href) } { actualEn(vm.Sort == o.Key)... }>{ o.Label }</a>
+			}
+		</nav>
+	</div>
+}
+
+templ galleryCard(c community.GalleryCard, cover string, i int) {
+	<li class="gal-item">
+		<div class="gal-portada">
+			if cover != "" {
+				<img
+					src={ cover }
+					alt=""
+					width="640"
+					height="400"
+					decoding="async"
+					if c.CoverVersion == "" {
+						class="gal-entera"
+					}
+					if i >= 3 {
+						loading="lazy"
+					}
+				/>
+			} else {
+				@templ.Raw(gallery.Generated(c.ID))
+			}
+		</div>
+		<a class="gal-nombre" href={ templ.SafeURL("/" + c.Org + "/" + c.Slug + "/") }><span>{ c.Org }/</span><b>{ c.Slug }</b></a>
+		if c.Sentence() != "" {
+			<p class="gal-frase">{ c.Sentence() }</p>
+		}
+		@galleryData(c, false)
+	</li>
+}
+
+templ galleryData(c community.GalleryCard, withTopic bool) {
+	<p class="gal-datos">
+		if withTopic && len(c.Topics) > 0 {
+			<b>{ c.Topics[0] }</b>
+		}
+		if c.Language != "" {
+			<span>{ c.Language }</span>
+		}
+		if c.Stars > 0 {
+			<span>
+				@ui.Icon("star")
+				<span class="sr">Estrellas: </span>{ starsShort(c.Stars) }
+			</span>
+		}
+		if c.ChangedAt != nil {
+			@ui.TimeEl(*c.ChangedAt)
+		}
+	</p>
+}
+
+templ galleryResults(vm GalleryVM) {
+	<div class="gal-resultados">
+		if vm.Total == 0 {
+			<p class="gal-cuenta" data-anuncia>{ "Ningún proyecto con «" + vm.Text + "»" }</p>
+		} else {
+			<h2 class="gal-cuenta" data-anuncia>{ countLabel(vm.Total, "proyecto", "proyectos") }</h2>
+			<ul class="gal-lista" role="list">
+				for _, c := range vm.Cards {
+					<li>
+						<a class="gal-nombre" href={ templ.SafeURL("/" + c.Org + "/" + c.Slug + "/") }><span>{ c.Org }/</span><b>{ c.Slug }</b></a>
+						if c.Sentence() != "" {
+							<p class="gal-frase">{ c.Sentence() }</p>
+						}
+						@galleryData(c, true)
+					</li>
+				}
+			</ul>
+		}
+		if len(vm.People) > 0 {
+			<h2 class="gal-cuenta">Personas</h2>
+			@peopleList(vm.People, "")
+		}
+		if len(vm.Orgs) > 0 {
+			<h2 class="gal-cuenta">Organizaciones</h2>
+			@peopleList(vm.Orgs, "")
+		}
+	</div>
+}
+
+templ galleryPager(vm GalleryVM) {
+	if vm.Prev != "" || vm.Next != "" {
+		<nav class="mas-viejos" aria-label="Páginas">
+			if vm.Prev != "" {
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Href: vm.Prev, Icon: "arrow-left"})
+			}
+			if vm.Next != "" {
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Href: vm.Next, Icon: "arrow-right"})
+			}
+		</nav>
+	}
+}

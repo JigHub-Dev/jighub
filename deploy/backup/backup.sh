@@ -1,0 +1,291 @@
+#!/bin/bash
+# Respaldos de jighub: PostgreSQL (pg_dump), almacén de jigd (`jig backup`, consistente sin parar jigd), datos de jighub
+# (secret.key y claves) y archivos S3 (RustFS local). Cada respaldo es una carpeta autónoma con MANIFEST.sha256.
+#   backup.sh loop       espera a BACKUP_HORA (UTC, por omisión 03:17) y respalda cada día; el comando por omisión del contenedor
+#   backup.sh once       un respaldo ahora
+#   backup.sh list       los respaldos que hay
+#   backup.sh prune      aplica BACKUP_KEEP
+# Variables: PGHOST/PGUSER/PGDATABASE/PGPASSWORD (las de libpq), JIG_HOME (/jigd/home), JIGHUB_DATA (/jighub-data), BACKUP_DIR (/backups),
+#   BACKUP_KEEP (14: cuántas copias como mucho), BACKUP_MIN_FREE_PCT (15: disco que tiene que quedar libre tras copiar) y BACKUP_MAX_PCT (35: parte del disco
+#     que orienta cuántas copias guardar; nunca impide copiar). Antes de copiar solo se borra algo si sin ello la nueva no cabe, sin
+#     bajar de 2 buenas; si ni así cabe no se borra nada ni se copia, y `once` sale con 3. El resto de copias sobrantes se borra
+#     con la nueva ya completa. Si queda poco sitio lo dice el archivo aviso_sitio de BACKUP_STATUS_DIR.
+#   S3_BUCKET y las RCLONE_CONFIG_S3_* (remoto «s3» de rclone; sin RCLONE_CONFIG_S3_TYPE no se copia S3),
+#   OFFSITE_ENDPOINT/OFFSITE_BUCKET/OFFSITE_ACCESS_KEY/OFFSITE_SECRET_KEY (opcionales: copia cada respaldo a un S3 externo, p. ej. R2;
+#     si está configurada y falla, el respaldo local queda pero NO se anota last_success y `once` sale con 2),
+#   BACKUP_HEARTBEAT_URL (opcional: se le hace GET al terminar bien, para un monitor tipo healthchecks.io),
+#   BACKUP_STATUS_DIR (/status; opcional: ahí se escriben last_attempt y last_success, en segundos desde 1970; jighub los monta de
+#   solo lectura y los expone como jighub_backup_last_*_timestamp_seconds; además last_success se copia a BACKUP_DIR).
+# Para rehacer la instalación en otra máquina (opcionales; los pone deploy/linux/jighub-servidor.sh):
+#   BACKUP_INFO (líneas que se añaden a INFO.txt: las versiones de jighub y jig), BACKUP_AJUSTES (contenido de ajustes.env: los
+#   ajustes SIN secretos) y JIGHUB_DESCARGAS (carpeta del instalador de jig publicado, que va como descargas.tar).
+set -euo pipefail
+
+BACKUP_DIR="${BACKUP_DIR:-/backups}"
+KEEP="${BACKUP_KEEP:-14}"
+JIG_HOME="${JIG_HOME:-/jigd/home}"
+JIGHUB_DATA="${JIGHUB_DATA:-/jighub-data}"
+BACKUP_STATUS_DIR="${BACKUP_STATUS_DIR:-/status}"
+LIBRE_PCT="${BACKUP_MIN_FREE_PCT:-15}"
+TOPE_PCT="${BACKUP_MAX_PCT:-35}"
+PARCIAL="" # la copia a medias de esta pasada
+log() { printf '%s backup: %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
+
+# Constancia legible desde fuera: un número por archivo, escrito entero y renombrado (nunca se lee a medias). 0644 para que lo lea
+# jighub (otro usuario) desde un volumen de solo lectura. Con BACKUP_STATUS_DIR inexistente no se hace nada.
+mark() { # nombre epoch
+  [ -d "$BACKUP_STATUS_DIR" ] || return 0
+  printf '%s\n' "$2" > "$BACKUP_STATUS_DIR/.$1.tmp" && chmod 0644 "$BACKUP_STATUS_DIR/.$1.tmp" && mv -f "$BACKUP_STATUS_DIR/.$1.tmp" "$BACKUP_STATUS_DIR/$1" || log "AVISO: no pude escribir $BACKUP_STATUS_DIR/$1"
+}
+# Si ya hay respaldos pero aún no hay constancia (primera actualización con esta función), se toma la hora de la carpeta más nueva.
+seed_status() {
+  local last ts
+  [ -d "$BACKUP_STATUS_DIR" ] && [ ! -e "$BACKUP_STATUS_DIR/last_success" ] || return 0
+  last=""
+  for ts in "$BACKUP_DIR"/jighub-*; do   # el glob sale en orden: queda el más nuevo
+    if [[ -d "$ts" && "$ts" != *.partial ]]; then last="$ts"; fi
+  done
+  [ -n "$last" ] || return 0
+  ts=$(basename "$last"); ts=${ts#jighub-}
+  ts=$(date -u -d "${ts:0:4}-${ts:4:2}-${ts:6:2} ${ts:9:2}:${ts:11:2}:${ts:13:2}" +%s 2>/dev/null) || return 0
+  mark last_success "$ts"
+}
+
+# Ni un fallo ni una señal dejan una copia a medias ocupando disco.
+limpiar_parcial() {
+  [ -z "$PARCIAL" ] || rm -rf "$PARCIAL"
+  PARCIAL=""
+}
+trap limpiar_parcial EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+kb_de() { du -sk "$@" 2>/dev/null | awk '{ s += $1 } END { print s + 0 }'; }
+buenas() { # las copias completas, de la más vieja a la más nueva (el glob sale en orden)
+  local d
+  for d in "$BACKUP_DIR"/jighub-*; do
+    if [[ -d "$d" && "$d" != *.partial ]]; then echo "$d"; fi
+  done
+}
+sobrantes() { buenas | sed '$d' | sed '$d'; } # todas menos las 2 más nuevas: lo único que se puede borrar
+leer_disco() { read -r TOTAL LIBRE < <(df -Pk "$BACKUP_DIR" | awk 'NR == 2 { print $2, $4 }'); }
+
+# Lo que hay que copiar, medido en el origen: así una base o un almacén que se multiplican de un día a otro se ven antes.
+origen_kb() {
+  local kb=0 base s3
+  [ ! -d "$JIG_HOME/projects" ] || kb=$(kb_de "$JIG_HOME/projects")
+  [ ! -f "${JIGHUB_DESCARGAS:-}/install.sh" ] || kb=$((kb + $(kb_de "$JIGHUB_DESCARGAS")))
+  if [ -d "$JIGHUB_DATA" ]; then
+    kb=$((kb + $(kb_de "$JIGHUB_DATA")))
+    [ ! -d "$JIGHUB_DATA/trees" ] || kb=$((kb - $(kb_de "$JIGHUB_DATA/trees")))
+  fi
+  base=$(psql -Atc 'select pg_database_size(current_database()) / 1024' 2>/dev/null) || base=0
+  if [ -n "${RCLONE_CONFIG_S3_TYPE:-}" ]; then
+    s3=$(rclone size --json "s3:${S3_BUCKET:-jighub}" 2>/dev/null | sed -n 's/.*"bytes":\([0-9]*\).*/\1/p') || s3=0
+    kb=$((kb + ${s3:-0} / 1024))
+  fi
+  echo $((kb + ${base:-0}))
+}
+# El peor caso de la copia que viene: lo del origen o la última y un 10 % más, lo que sea mayor.
+estimar_kb() {
+  local peor ultima previa
+  peor=$(origen_kb)
+  ultima=$(buenas | tail -n 1)
+  if [ -n "$ultima" ]; then
+    previa=$(($(kb_de "$ultima") * 11 / 10))
+    [ "$previa" -le "$peor" ] || peor=$previa
+  fi
+  echo "$peor"
+}
+
+# abrir_sitio <KB>: antes de copiar. Primero se calcula: si ni borrando todo lo borrable cabe, no se borra nada y sale 1.
+abrir_sitio() {
+  local peor="$1" reserva liberable=0 d sobra=()
+  leer_disco
+  reserva=$((TOTAL * LIBRE_PCT / 100))
+  [ $((LIBRE - peor)) -lt "$reserva" ] || return 0 # cabe: no se toca nada hasta que la nueva esté completa
+  while IFS= read -r d; do sobra+=("$d"); done < <(sobrantes)
+  [ ${#sobra[@]} = 0 ] || liberable=$(kb_de "${sobra[@]}")
+  if [ $((LIBRE + liberable - peor)) -lt "$reserva" ]; then
+    log "no cabe: harían falta $((peor / 1024)) MB dejando libre el ${LIBRE_PCT} %; libres $((LIBRE / 1024)) de $((TOTAL / 1024)) MB y borrando lo que se puede, $((liberable / 1024)) MB más. No se borró nada"
+    return 1
+  fi
+  for d in ${sobra[@]+"${sobra[@]}"}; do
+    log "sitio: la copia nueva no cabe sin borrar $(basename "$d")"
+    rm -rf "$d"
+    leer_disco
+    [ $((LIBRE - peor)) -lt "$reserva" ] || return 0
+  done
+  return 1
+}
+
+# Avisa antes del límite. La holgura es lo que sobra para tener 2 copias y la siguiente dejando libre el mínimo; los días salen
+# de cuánto ha menguado en las últimas pasadas.
+avisar_sitio() {
+  local ultima holgura ahora t0 h0 dias aviso=""
+  leer_disco
+  ultima=$(kb_de "$(buenas | tail -n 1)")
+  holgura=$((LIBRE + $(kb_de "$BACKUP_DIR") - TOTAL * LIBRE_PCT / 100 - 3 * ultima))
+  ahora=$(date -u +%s)
+  { # una línea por día (la última pasada de cada uno), las dos últimas semanas
+    [ ! -f "$BACKUP_DIR/.holgura" ] || awk -v hoy=$((ahora / 86400)) 'int($1 / 86400) != hoy' "$BACKUP_DIR/.holgura" | tail -n 13
+    echo "$ahora $holgura"
+  } >"$BACKUP_DIR/.holgura.tmp"
+  mv -f "$BACKUP_DIR/.holgura.tmp" "$BACKUP_DIR/.holgura"
+  read -r t0 h0 <"$BACKUP_DIR/.holgura"
+  if [ "$holgura" -gt 0 ] && [ $((ahora - t0)) -ge 86400 ] && [ "$h0" -gt "$holgura" ]; then
+    dias=$((holgura * (ahora - t0) / (h0 - holgura) / 86400))
+    [ "$dias" -ge 14 ] || aviso="quedan $dias días de sitio para respaldos"
+  elif [ "$holgura" -lt "$ultima" ]; then
+    aviso="queda poco sitio para respaldos: casi no caben dos copias y la siguiente"
+  fi
+  if [ -n "$aviso" ]; then
+    log "AVISO: $aviso"
+    mark aviso_sitio "$aviso"
+  else
+    rm -f "$BACKUP_STATUS_DIR/aviso_sitio"
+  fi
+}
+
+do_backup() {
+  local rc=0
+  mkdir -p "$BACKUP_DIR" || return 1
+  if command -v flock >/dev/null; then # dos a la vez se borrarían la copia a medias
+    exec 8>"$BACKUP_DIR/.candado"
+    flock -n 8 || { log "ya hay otro respaldo en marcha"; return 1; }
+  fi
+  rm -rf "$BACKUP_DIR"/jighub-*.partial
+  mark last_attempt "$(date -u +%s)"
+  if abrir_sitio "$(estimar_kb)"; then
+    copiar || rc=$?
+  else
+    rc=3
+  fi
+  limpiar_parcial
+  exec 8>&-
+  return "$rc"
+}
+
+# OJO: `do_backup || ...` (más abajo) desactiva `set -e` dentro de la función; por eso cada paso que puede fallar lleva su `|| return 1`.
+# Sin ellos un pg_dump caído seguía adelante, escribía «listo» y daba por bueno un respaldo vacío.
+copiar() {
+  local ts dir now
+  ts=$(date -u +%Y%m%dT%H%M%SZ)
+  dir="$BACKUP_DIR/jighub-$ts"
+  PARCIAL="$dir.partial"
+  mkdir -p "$dir.partial/jigd"
+
+  # Lo purgado, también fuera de cada respaldo: restaurar uno anterior no debe devolverlo (restore.sh).
+  if [ -f "$JIGHUB_DATA/purgados" ] && [ ! -L "$JIGHUB_DATA/purgados" ]; then
+    cat "$JIGHUB_DATA/purgados" "$BACKUP_DIR/purgados" 2>/dev/null | LC_ALL=C sort -u >"$BACKUP_DIR/purgados.tmp" || true
+    mv -f "$BACKUP_DIR/purgados.tmp" "$BACKUP_DIR/purgados" || { log "FALLÓ guardar la lista de lo purgado"; return 1; }
+  fi
+
+  log "PostgreSQL → jighub.pgdump"
+  pg_dump --format=custom --compress=6 --no-owner --file="$dir.partial/jighub.pgdump" || { log "FALLÓ pg_dump"; return 1; }
+  pg_restore --list "$dir.partial/jighub.pgdump" >/dev/null || { log "FALLÓ: el volcado no se puede leer"; return 1; }   # que el archivo se pueda leer
+
+  # `jig backup` exige un hogar con projects/ (un jigd recién instalado, sin proyectos, aún no lo tiene).
+  if [ -d "$JIG_HOME/projects" ]; then
+    log "jigd → jig backup (verifica cada blob por hash)"
+    JIG_HOME="$JIG_HOME" jig backup "$dir.partial/jigd" >&2 || { log "FALLÓ jig backup"; return 1; }
+  else
+    log "jigd: el hogar $JIG_HOME aún no tiene proyectos; se omite"
+  fi
+
+  if [ -d "$JIGHUB_DATA" ]; then
+    log "datos de jighub → jighub-data.tar.gz (sin la caché de árboles, que se reconstruye)"
+    tar -C "$JIGHUB_DATA" --exclude=./trees --exclude=./recepcion -czf "$dir.partial/jighub-data.tar.gz" . || { log "FALLÓ tar de los datos de jighub"; return 1; }
+  fi
+
+  if [ -f "${JIGHUB_DESCARGAS:-}/install.sh" ]; then
+    log "instalador de jig publicado → descargas.tar"
+    tar -C "$JIGHUB_DESCARGAS" -cf "$dir.partial/descargas.tar" . || { log "FALLÓ tar del instalador publicado"; return 1; }
+  fi
+  if [ -n "${BACKUP_AJUSTES:-}" ]; then
+    printf '%s\n' "$BACKUP_AJUSTES" >"$dir.partial/ajustes.env" || { log "FALLÓ ajustes.env"; return 1; }
+  fi
+
+  if [ -n "${RCLONE_CONFIG_S3_TYPE:-}" ]; then
+    log "archivos S3 → s3/"
+    mkdir -p "$dir.partial/s3"
+    rclone sync --quiet "s3:${S3_BUCKET:-jighub}" "$dir.partial/s3" >&2 || { log "FALLÓ rclone sync de S3"; return 1; }
+  fi
+
+  {
+    echo "jighub-backup 1"
+    echo "creado: $ts"
+    echo "postgres: $(psql -Atc 'show server_version' 2>/dev/null || echo desconocido)"
+    echo "migraciones: $(psql -Atc 'select max(version_id) from goose_db_version' 2>/dev/null || echo desconocido)"
+    # «usuarios: 0» es una instalación recién hecha: restore.sh no la toma como «latest».
+    echo "usuarios: $(psql -Atc 'select count(*) from users' 2>/dev/null || echo desconocido)"
+    [ -z "${BACKUP_INFO:-}" ] || printf '%s\n' "$BACKUP_INFO"
+  } > "$dir.partial/INFO.txt"
+  (cd "$dir.partial" && find . -type f ! -name MANIFEST.sha256 -print0 | sort -z | xargs -0 sha256sum > MANIFEST.sha256) || { log "FALLÓ el MANIFEST"; return 1; }
+  mv "$dir.partial" "$dir" || return 1
+  PARCIAL=""
+  log "listo: $dir ($(du -sh "$dir" | cut -f1))"
+
+  if [ -n "${OFFSITE_ENDPOINT:-}" ]; then
+    log "copia externa → S3"
+    RCLONE_CONFIG_OFFSITE_TYPE=s3 RCLONE_CONFIG_OFFSITE_PROVIDER=Other RCLONE_CONFIG_OFFSITE_ENDPOINT="$OFFSITE_ENDPOINT" \
+      RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID="$OFFSITE_ACCESS_KEY" RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY="$OFFSITE_SECRET_KEY" \
+      rclone copy --quiet "$dir" "offsite:$OFFSITE_BUCKET/$(basename "$dir")" >&2 || {
+        log "FALLÓ la copia externa; el respaldo local quedó en $dir, pero no se anota como bueno"
+        prune
+        avisar_sitio
+        return 2
+      }
+  fi
+  # last_success es «hay un respaldo completo»: con copia externa configurada, solo si también salió.
+  now=$(date -u +%s)
+  mark last_success "$now"
+  printf '%s\n' "$now" > "$BACKUP_DIR/last_success"
+  prune
+  avisar_sitio
+  if [ -n "${BACKUP_HEARTBEAT_URL:-}" ]; then curl -fsS -m 10 "$BACKUP_HEARTBEAT_URL" >/dev/null || true; fi
+}
+
+# Cuántas se guardan, ya con la nueva completa: hasta BACKUP_KEEP, y menos si pasan de BACKUP_MAX_PCT o no dejan el mínimo
+# libre. Nunca menos de 2.
+prune() {
+  local vieja
+  rm -rf "$BACKUP_DIR"/jighub-*.partial
+  while [ "$(buenas | wc -l)" -gt 2 ]; do
+    leer_disco
+    if [ "$(buenas | wc -l)" -le "$KEEP" ] && [ "$(kb_de "$BACKUP_DIR")" -le $((TOTAL * TOPE_PCT / 100)) ] &&
+      [ "$LIBRE" -ge $((TOTAL * LIBRE_PCT / 100)) ]; then
+      return 0
+    fi
+    vieja=$(buenas | sed -n 1p)
+    log "borrando el viejo $(basename "$vieja")"
+    rm -rf "$vieja"
+  done
+}
+
+seconds_until() { # HH:MM UTC
+  local now target
+  now=$(date -u +%s)
+  target=$(date -u -d "today ${1}" +%s)
+  [ "$target" -le "$now" ] && target=$((target + 86400))
+  echo $((target - now))
+}
+
+case "${1:-loop}" in
+  once) do_backup || exit $? ;; # con `set -e` y la trampa EXIT, el bash 3.2 de macOS perdería el código
+  list) ls -1d "$BACKUP_DIR"/jighub-* 2>/dev/null | sort || true ;;
+  prune) prune ;;
+  loop)
+    seed_status
+    log "programado cada día a las ${BACKUP_HORA:-03:17} UTC; se conservan $KEEP"
+    [ "${BACKUP_ON_START:-1}" = 1 ] && [ -z "$(ls -d "$BACKUP_DIR"/jighub-* 2>/dev/null | head -1)" ] && {
+      log "no hay respaldos: hago el primero ahora"
+      # PostgreSQL puede estar aún terminando su primer arranque («recovery mode»): se reintenta unas veces antes de rendirse hasta mañana.
+      for i in 1 2 3 4; do do_backup && break; log "FALLÓ el respaldo inicial (intento $i de 4)"; sleep 30; done
+    }
+    while true; do
+      sleep "$(seconds_until "${BACKUP_HORA:-03:17}")"
+      do_backup || log "FALLÓ el respaldo (se reintenta mañana)"
+    done ;;
+  *) echo "uso: backup.sh loop|once|list|prune" >&2; exit 2 ;;
+esac

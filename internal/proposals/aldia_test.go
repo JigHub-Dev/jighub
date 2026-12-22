@@ -1,0 +1,379 @@
+package proposals_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"jighub/internal/conv"
+	"jighub/internal/dbtest"
+	"jighub/internal/jigd"
+	"jighub/internal/proposals"
+	"jighub/internal/store"
+)
+
+type pullEnv struct {
+	ctx        context.Context
+	pool       *pgxpool.Pool
+	svc        *proposals.Service
+	jig        *fakeJig
+	orig, fork store.Project
+	ana        store.User
+}
+
+// newPullEnv deja un derivado cortado en @1 y el original en @2: cambió «a» y añadió «nuevo».
+func newPullEnv(t *testing.T) pullEnv {
+	t.Helper()
+	pool := dbtest.Pool(t)
+	ctx := context.Background()
+	q := store.New(pool)
+	org, err := q.UpsertOrg(ctx, store.UpsertOrgParams{Slug: "equipo", Name: "Equipo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ensure := func(slug string) store.Project {
+		p, err := q.EnsureProject(ctx, store.EnsureProjectParams{OrgID: org.ID, Slug: slug, Name: slug, JigdProject: slug, Visibility: "public"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	orig, fork := ensure("app"), ensure("app-ana")
+	cut := int64(1)
+	if err := q.SetProjectOrigin(ctx, store.SetProjectOriginParams{ID: fork.ID, OriginProjectID: &orig.ID, OriginTx: &cut}); err != nil {
+		t.Fatal(err)
+	}
+	fork.OriginProjectID, fork.OriginTx = &orig.ID, &cut
+	ana, err := q.CreateUser(ctx, store.CreateUserParams{Handle: "ana", DisplayName: "Ana"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fj := newFake(t)
+	fj.seed("app", map[string]string{"a": "1\n2\n3\n", "b": "x\n"})
+	fj.seed("app", map[string]string{"a": "1\n2\ntres\n", "b": "x\n", "nuevo": "del original\n"})
+	fj.seed("app-ana", map[string]string{"a": "1\n2\n3\n", "b": "x\n"})
+	fj.diffs["app"] = jigd.Diff{Files: []jigd.FileDiff{{Path: "a", Op: "modify"}, {Path: "nuevo", Op: "add"}}}
+	cs := conv.New(pool, q)
+	svc := proposals.New(pool, q, fj, cs, nil)
+	cs.Register(svc.Kind())
+	return pullEnv{ctx: ctx, pool: pool, svc: svc, jig: fj, orig: orig, fork: fork, ana: ana}
+}
+
+// request es la orden de traer @1..@2; allowed nil deja pasar siempre.
+func request(allowed func() error) proposals.PullRequest {
+	return proposals.PullRequest{From: 1, To: 2, Agent: "ana", Human: "ana", Motive: "Trae @1..@2 de equipo/app",
+		Allowed: func(context.Context) error {
+			if allowed == nil {
+				return nil
+			}
+			return allowed()
+		},
+		Hold: func(context.Context, int64) (func(bool), error) { return func(bool) {}, nil },
+	}
+}
+
+func (e pullEnv) synced(t *testing.T) proposals.PullState {
+	t.Helper()
+	st, err := e.svc.Synced(e.ctx, e.fork, e.orig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func TestTraerDosVecesSoloEntraUna(t *testing.T) {
+	e := newPullEnv(t)
+	out, err := e.svc.ApplyPull(e.ctx, e.fork, e.orig, request(nil))
+	if err != nil || out.Tx != 2 {
+		t.Fatalf("traer: %+v %v", out, err)
+	}
+	if st := e.synced(t); st.Synced != 2 {
+		t.Fatalf("al día: %+v", st)
+	}
+	_, err = e.svc.ApplyPull(e.ctx, e.fork, e.orig, request(nil))
+	if !proposals.IsUserError(err) || len(e.jig.lands) != 1 {
+		t.Fatalf("repetir: %v, %d land", err, len(e.jig.lands))
+	}
+}
+
+// El permiso se retira mientras se calcula: la comprobación de justo antes de entrar lo corta.
+func TestTraerSeCortaSiElPermisoSeRetiraAMitad(t *testing.T) {
+	e := newPullEnv(t)
+	revoked := errors.New("ya no")
+	calls := 0
+	_, err := e.svc.ApplyPull(e.ctx, e.fork, e.orig, request(func() error {
+		if calls++; calls > 1 {
+			return revoked
+		}
+		return nil
+	}))
+	if !errors.Is(err, revoked) || len(e.jig.lands) != 0 {
+		t.Fatalf("revocado: %v, %d land", err, len(e.jig.lands))
+	}
+	if st := e.synced(t); st.Synced != 1 {
+		t.Fatalf("no debía avanzar: %+v", st)
+	}
+}
+
+func TestTraerConChoqueDiceLosArchivos(t *testing.T) {
+	e := newPullEnv(t)
+	e.jig.seed("app-ana", map[string]string{"a": "1\n2\nTRES\n", "b": "x\n"})
+	plan, err := e.svc.PreviewPull(e.ctx, e.fork, e.orig, 0)
+	if err != nil || len(plan.Clashes) != 1 || plan.Clashes[0] != "a" || len(plan.Files) != 0 {
+		t.Fatalf("ensayo: %+v %v", plan, err)
+	}
+	_, err = e.svc.ApplyPull(e.ctx, e.fork, e.orig, request(nil))
+	var clash *proposals.ClashError
+	if !errors.As(err, &clash) || len(e.jig.lands) != 0 {
+		t.Fatalf("choque: %v, %d land", err, len(e.jig.lands))
+	}
+}
+
+// La punta del derivado se mueve entre mirar y pulsar: al pulsar se calcula otra vez contra la de ese momento.
+func TestTraerCalculaContraLaPuntaDelMomento(t *testing.T) {
+	e := newPullEnv(t)
+	plan, err := e.svc.PreviewPull(e.ctx, e.fork, e.orig, 0)
+	if err != nil || len(plan.Clashes) != 0 {
+		t.Fatalf("ensayo: %+v %v", plan, err)
+	}
+	e.jig.seed("app-ana", map[string]string{"a": "1\n2\n3\n", "b": "suyo\n"})
+	if _, err := e.svc.ApplyPull(e.ctx, e.fork, e.orig, request(nil)); err != nil || len(e.jig.lands) != 1 || e.jig.lands[0].Base != 2 {
+		t.Fatalf("punta movida: %v, %+v", err, e.jig.lands)
+	}
+}
+
+func TestTraerNoEntraSiLaPuntaMovidaYaChoca(t *testing.T) {
+	e := newPullEnv(t)
+	plan, err := e.svc.PreviewPull(e.ctx, e.fork, e.orig, 0)
+	if err != nil || len(plan.Clashes) != 0 {
+		t.Fatalf("ensayo: %+v %v", plan, err)
+	}
+	e.jig.seed("app-ana", map[string]string{"a": "1\n2\nTRES\n", "b": "x\n"})
+	_, err = e.svc.ApplyPull(e.ctx, e.fork, e.orig, request(nil))
+	var clash *proposals.ClashError
+	if !errors.As(err, &clash) || len(e.jig.lands) != 0 {
+		t.Fatalf("punta movida: %v, %d land", err, len(e.jig.lands))
+	}
+}
+
+// Las rutas que una propuesta rechaza tampoco entran al traer: en macOS `Jig.toml` sería el jig.toml que decide qué se
+// ejecuta, y `readme.md` junto a `README.md` serían el mismo archivo.
+func TestTraerNoEntraRutasQueUnaPropuestaRechaza(t *testing.T) {
+	for _, bad := range []string{"Jig.toml", "readme.md"} {
+		t.Run(bad, func(t *testing.T) {
+			e := newPullEnv(t)
+			for _, tree := range []map[string]string{e.jig.trees["app"][1], e.jig.trees["app"][2], e.jig.trees["app-ana"][1]} {
+				tree["README.md"] = "léeme\n"
+			}
+			e.jig.trees["app"][2][bad] = "del original\n"
+			e.jig.diffs["app"] = jigd.Diff{Files: []jigd.FileDiff{{Path: bad, Op: "add"}}}
+			refused := func(err error) {
+				t.Helper()
+				if !proposals.IsUserError(err) || !strings.Contains(err.Error(), "No se puede traer") || !strings.Contains(err.Error(), bad) || strings.Contains(err.Error(), "proponer") {
+					t.Fatalf("debía rechazarse sin hablar de proponer: %v", err)
+				}
+			}
+			_, err := e.svc.PreviewPull(e.ctx, e.fork, e.orig, 0)
+			refused(err)
+			_, err = e.svc.ApplyPull(e.ctx, e.fork, e.orig, request(nil))
+			refused(err)
+			if len(e.jig.lands) != 0 {
+				t.Fatalf("no debía entrar nada: %+v", e.jig.lands)
+			}
+		})
+	}
+}
+
+// foreignConfig hace que el original cambie además jig.toml y lo devuelve como de otra organización.
+func (e pullEnv) foreignConfig() store.Project {
+	e.jig.trees["app"][2]["jig.toml"] = "[check]\ncommand = \"sh x.sh\"\n"
+	e.jig.diffs["app"] = jigd.Diff{Files: []jigd.FileDiff{{Path: "a", Op: "modify"}, {Path: "jig.toml", Op: "add"}}}
+	o := e.orig
+	o.OrgID = uuid.New()
+	return o
+}
+
+func landedPaths(in jigd.LandInput) []string {
+	var out []string
+	for _, f := range in.Files {
+		out = append(out, f.Path)
+	}
+	return out
+}
+
+// De otra organización, un jig.toml no entra sin pedirlo: sin [approval], su check correría sin que nadie lo aprobara. Lo demás
+// entra, se dice qué quedó fuera y proponer de vuelta no lo revierte en el original.
+func TestTraerDeOtraOrganizacionDejaFueraJigToml(t *testing.T) {
+	e := newPullEnv(t)
+	foreign := e.foreignConfig()
+	if plan, err := e.svc.PreviewPull(e.ctx, e.fork, e.orig, 0); err != nil || len(plan.Excluded) != 0 || len(plan.Files) != 2 {
+		t.Fatalf("de la misma organización entra: %+v %v", plan, err)
+	}
+	plan, err := e.svc.PreviewPull(e.ctx, e.fork, foreign, 0)
+	if err != nil || !slices.Equal(plan.Excluded, []string{"jig.toml"}) || len(plan.Files) != 1 ||
+		len(plan.Config) != 1 || !strings.Contains(plan.Config[0].After, "sh x.sh") {
+		t.Fatalf("ensayo: %+v %v", plan, err)
+	}
+	out, err := e.svc.ApplyPull(e.ctx, e.fork, foreign, request(nil))
+	if err != nil || !slices.Equal(out.Excluded, []string{"jig.toml"}) || len(e.jig.lands) != 1 {
+		t.Fatalf("traer: %+v %v", out, err)
+	}
+	if in := e.jig.lands[0]; !slices.Equal(landedPaths(in), []string{"a"}) || !strings.HasSuffix(in.Motive, "(sin jig.toml)") {
+		t.Fatalf("land: %v %q", landedPaths(in), in.Motive)
+	}
+	if plan, err = e.svc.PreviewPull(e.ctx, e.fork, foreign, 0); err != nil || !slices.Equal(plan.Left, []string{"jig.toml"}) {
+		t.Fatalf("lo que quedó fuera se sigue diciendo: %+v %v", plan, err)
+	}
+	e.jig.seed("app-ana", map[string]string{"a": "uno\n2\ntres\n", "b": "x\n"})
+	e.jig.diffs["app-ana"] = jigd.Diff{Files: []jigd.FileDiff{{Path: "a", Op: "modify"}}}
+	back := proposals.Input{Title: "De vuelta", Source: &proposals.SourceInput{Project: e.fork, From: 1, To: 3}}
+	pr, err := e.svc.Create(e.ctx, e.orig, e.ana, back)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, err := e.svc.Changes(e.ctx, pr, 0)
+	if err != nil || len(changes) != 1 || changes[0].Path != "a" {
+		t.Fatalf("no debía tocar jig.toml del original: %+v %v", changes, err)
+	}
+	// Con un jig.toml propio en el derivado, el del original no se da por traído: es un choque, no un reemplazo callado.
+	e.jig.seed("app-ana", map[string]string{"a": "uno\n2\ntres\n", "b": "x\n", "jig.toml": "[check]\ncommand = \"mio\"\n"})
+	e.jig.diffs["app-ana"] = jigd.Diff{Files: []jigd.FileDiff{{Path: "a", Op: "modify"}, {Path: "jig.toml", Op: "add"}}}
+	back.Title, back.Source.To = "Otra", 4
+	if _, err := e.svc.Create(e.ctx, e.orig, e.ana, back); !proposals.IsUserError(err) || !strings.Contains(err.Error(), "jig.toml") {
+		t.Fatalf("debía chocar: %v", err)
+	}
+}
+
+func TestTraerJigTomlDeOtraOrganizacionSiSeMarca(t *testing.T) {
+	e := newPullEnv(t)
+	foreign := e.foreignConfig()
+	in := request(nil)
+	in.WithConfig = true
+	out, err := e.svc.ApplyPull(e.ctx, e.fork, foreign, in)
+	if err != nil || len(out.Excluded) != 0 || len(e.jig.lands) != 1 || !slices.Contains(landedPaths(e.jig.lands[0]), "jig.toml") {
+		t.Fatalf("marcado: %+v %v", out, err)
+	}
+}
+
+// Lo excluido antes del tramo que se propone ya está en su punto de partida: no puede convertir en choque lo que sí se trajo
+// dentro del tramo.
+func TestProponerDeVueltaNoChocaPorUnaExclusionAnterior(t *testing.T) {
+	e := newPullEnv(t)
+	config := func(check, test string) string {
+		return "[check]\ncommand = \"" + check + "\"\n\n# uno\n# dos\n# tres\n\n[test]\ncommand = \"" + test + "\"\n"
+	}
+	origin := func(a, toml string) map[string]string {
+		return map[string]string{"a": a, "b": "x\n", "nuevo": "del original\n", "jig.toml": toml}
+	}
+	e.jig.trees["app"][1]["jig.toml"] = config("v0", "v0")
+	e.jig.trees["app"][2]["jig.toml"] = config("v1", "v0")
+	e.jig.trees["app-ana"][1]["jig.toml"] = config("v0", "v0")
+	e.jig.diffs["app"] = jigd.Diff{Files: []jigd.FileDiff{{Path: "a", Op: "modify"}, {Path: "jig.toml", Op: "modify"}}}
+	foreign := e.orig
+	foreign.OrgID = uuid.New()
+	if _, err := e.svc.ApplyPull(e.ctx, e.fork, foreign, request(nil)); err != nil {
+		t.Fatal(err)
+	}
+	e.jig.seed("app", origin("1\n2\ntres\n", config("v1", "v2")))
+	e.jig.diffs["app"] = jigd.Diff{Files: []jigd.FileDiff{{Path: "jig.toml", Op: "modify"}}}
+	in := request(nil)
+	in.From, in.To, in.WithConfig = 2, 3, true
+	if _, err := e.svc.ApplyPull(e.ctx, e.fork, foreign, in); err != nil {
+		t.Fatal(err)
+	}
+	e.jig.seed("app", origin("1\n2\ntres\n", config("v1", "v3")))
+	e.jig.seed("app-ana", map[string]string{"a": "uno\n2\ntres\n", "b": "x\n", "jig.toml": config("v0", "v2")})
+	e.jig.diffs["app-ana"] = jigd.Diff{Files: []jigd.FileDiff{{Path: "a", Op: "modify"}, {Path: "jig.toml", Op: "modify"}}}
+	pr, err := e.svc.Create(e.ctx, e.orig, e.ana, proposals.Input{Title: "De vuelta", Source: &proposals.SourceInput{Project: e.fork, From: 2, To: 4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, err := e.svc.Changes(e.ctx, pr, 0)
+	if err != nil || len(changes) != 1 || changes[0].Path != "a" {
+		t.Fatalf("solo lo propio: %+v %v", changes, err)
+	}
+}
+
+// Si solo cambia jig.toml y no se marca, no entra nada y no queda apuntado como al día.
+func TestTraerSoloJigTomlSinMarcarNoQuedaAlDia(t *testing.T) {
+	e := newPullEnv(t)
+	foreign := e.foreignConfig()
+	e.jig.diffs["app"] = jigd.Diff{Files: []jigd.FileDiff{{Path: "jig.toml", Op: "add"}}}
+	_, err := e.svc.ApplyPull(e.ctx, e.fork, foreign, request(nil))
+	if !proposals.IsUserError(err) || len(e.jig.lands) != 0 {
+		t.Fatalf("solo jig.toml: %v, %d land", err, len(e.jig.lands))
+	}
+	if st := e.synced(t); st.Synced != 1 {
+		t.Fatalf("no debía avanzar: %+v", st)
+	}
+}
+
+// Lo apuntado antes del `land` solo se quita si consta que no entró nada.
+func TestTraerSoloOlvidaLoApuntadoSiConstaQueNoEntro(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		rows int
+	}{{&jigd.Error{Op: "land", Code: "InvalidArgument", Message: "no"}, 0}, {errors.New("cortado a medias"), 1}} {
+		e := newPullEnv(t)
+		e.jig.landErr = c.err
+		if _, err := e.svc.ApplyPull(e.ctx, e.fork, e.orig, request(nil)); err == nil {
+			t.Fatal("debía fallar")
+		}
+		rows, err := store.New(e.pool).ListUpstreamContributorsByTx(e.ctx, store.ListUpstreamContributorsByTxParams{ProjectID: e.fork.ID, Tx: 2, Motive: request(nil).Motive})
+		if err != nil || len(rows) != c.rows {
+			t.Errorf("%v: %d filas, %v", c.err, len(rows), err)
+		}
+	}
+}
+
+// Retenido por una zona: no cuenta como traído hasta que entra, y quien escribió lo del original no lo aprueba.
+func TestTraerRetenidoPorUnaZona(t *testing.T) {
+	e := newPullEnv(t)
+	e.jig.records = map[string][]jigd.Record{"app": {{Tx: 2, Agent: "autor-del-original"}}}
+	e.jig.holdBy = "A1"
+	out, err := e.svc.ApplyPull(e.ctx, e.fork, e.orig, request(nil))
+	if err != nil || out.Approval != "A1" {
+		t.Fatalf("retenido: %+v %v", out, err)
+	}
+	if st := e.synced(t); st.Synced != 1 || st.Waiting != "A1" {
+		t.Fatalf("esperando: %+v", st)
+	}
+	rows, err := store.New(e.pool).ListProposalContributors(e.ctx, store.ListProposalContributorsParams{ProjectID: e.fork.ID, Approval: "A1", Numbers: []int32{}})
+	if err != nil || len(rows) != 1 || len(rows[0].Contributors) == 0 {
+		t.Fatalf("quienes pusieron algo: %+v %v", rows, err)
+	}
+	// Aprobado y sin apuntar aún su @N, ya consta por el motivo quién puso algo.
+	byTx, err := store.New(e.pool).ListUpstreamContributorsByTx(e.ctx, store.ListUpstreamContributorsByTxParams{ProjectID: e.fork.ID, Tx: 2, Motive: request(nil).Motive})
+	if err != nil || len(byTx) != 1 || len(byTx[0]) == 0 {
+		t.Fatalf("sin @N apuntado: %+v %v", byTx, err)
+	}
+	tx := uint64(2)
+	e.jig.approvals["A1"] = jigd.Approval{ID: "A1", State: "landed", Tx: &tx}
+	if st := e.synced(t); st.Synced != 2 || st.Waiting != "" {
+		t.Fatalf("aprobado: %+v", st)
+	}
+}
+
+// Proponer de vuelta después de traer: solo va lo propio, aunque el original haya vuelto a cambiar lo que se trajo.
+func TestProponerDeVueltaNoIncluyeLoTraido(t *testing.T) {
+	e := newPullEnv(t)
+	if _, err := e.svc.ApplyPull(e.ctx, e.fork, e.orig, request(nil)); err != nil {
+		t.Fatal(err)
+	}
+	e.jig.seed("app-ana", map[string]string{"a": "uno\n2\ntres\n", "b": "x\n", "nuevo": "del original\n"})
+	e.jig.seed("app", map[string]string{"a": "1\n2\ntres\n", "b": "x\n", "nuevo": "cambiado después\n"})
+	e.jig.diffs["app-ana"] = jigd.Diff{Files: []jigd.FileDiff{{Path: "a", Op: "modify"}, {Path: "nuevo", Op: "add"}}}
+	pr, err := e.svc.Create(e.ctx, e.orig, e.ana, proposals.Input{Title: "De vuelta", Source: &proposals.SourceInput{Project: e.fork, From: 1, To: 3}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, err := e.svc.Changes(e.ctx, pr, 0)
+	if err != nil || len(changes) != 1 || changes[0].Path != "a" {
+		t.Fatalf("solo lo propio: %+v %v", changes, err)
+	}
+}

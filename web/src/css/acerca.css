@@ -1,0 +1,85 @@
+/* Panel «Acerca de» de la portada del proyecto (internal/web/code_acerca.templ) y utilidades de la barra de archivo. */
+
+/* Portada: listado y README a la izquierda, «Acerca de» a la derecha si hay sitio (por el ancho del contenido, no de la ventana). */
+.portada-cols { container-type: inline-size }
+.portada-grid { display: grid; gap: var(--e6); grid-template-columns: minmax(0, 1fr) }
+.portada-main { min-width: 0 }
+.portada-main > .caja + .caja { margin-top: var(--e6) }
+@container (min-width: 780px) {
+  .portada-grid.con-acerca { grid-template-columns: minmax(0, 1fr) 288px; align-items: start }
+}
+
+.acerca {
+  --lg-0: light-dark(oklch(.56 .17 258), oklch(.74 .13 252));
+  --lg-1: light-dark(oklch(.56 .14 150), oklch(.76 .14 150));
+  --lg-2: light-dark(oklch(.58 .13 70), oklch(.8 .13 80));
+  --lg-3: light-dark(oklch(.58 .17 28), oklch(.75 .14 28));
+  --lg-4: light-dark(oklch(.56 .17 305), oklch(.76 .12 305));
+  --lg-5: light-dark(oklch(.58 .11 205), oklch(.78 .09 205));
+  --lg-otros: light-dark(oklch(.62 .012 265), oklch(.6 .012 265));
+  border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel); overflow: clip; min-width: 0;
+}
+.acerca-t { display: flex; align-items: center; min-height: 44px; padding: var(--e2) var(--e4); background: var(--sup-panel-2); border-bottom: 1px solid var(--borde); font: 600 var(--t-cuerpo)/1.3 var(--f-ui); letter-spacing: -.005em }
+.acerca-b { padding: var(--e4); min-width: 0 }
+.acerca-b + .acerca-b { border-top: 1px solid var(--borde) }
+.acerca-b h3 { font: 600 var(--t-pequeno)/1.3 var(--f-ui); color: var(--texto-2); margin-bottom: var(--e2) }
+.acerca-nota { margin-top: var(--e2); font-size: var(--t-pequeno); line-height: 1.5; color: var(--texto-3); text-wrap: pretty }
+.acerca-b > p:first-of-type.acerca-nota { margin-top: 0 }
+.acerca .mut { color: var(--texto-3) }
+
+.acerca-chip {
+  display: inline-flex; align-items: center; gap: var(--e2); max-width: 100%; min-height: 28px; padding: 0 var(--e3);
+  border: 1px solid var(--borde-fuerte); border-radius: var(--r-control); color: var(--texto); font-size: var(--t-pequeno); font-weight: 500;
+  text-decoration: none; overflow-wrap: anywhere;
+}
+.acerca-chip:hover { background: var(--sup-hover) }
+.acerca-chip .i { width: 14px; height: 14px; flex: none; color: var(--texto-3) }
+
+.acerca-dl > div { display: flex; justify-content: space-between; gap: var(--e3); padding: var(--e1) 0; font-size: var(--t-cuerpo) }
+.acerca-dl dt { color: var(--texto-3) }
+.acerca-dl dd { display: flex; align-items: baseline; gap: var(--e2); font-variant-numeric: tabular-nums; text-align: right }
+.acerca-dl .mono { font-size: var(--t-micro); color: var(--texto-3) }
+
+/* Lenguajes: barra apilada (color y trama) y lista con los números. */
+.lg-barra { display: block; width: 100%; height: auto; margin-bottom: var(--e3) }
+.lg-seg { fill: var(--lg-0) }
+.lg-0 .lg-seg, .lg-seg.lg-0 { fill: var(--lg-0) }
+.lg-1 .lg-seg, .lg-seg.lg-1 { fill: var(--lg-1) }
+.lg-2 .lg-seg, .lg-seg.lg-2 { fill: var(--lg-2) }
+.lg-3 .lg-seg, .lg-seg.lg-3 { fill: var(--lg-3) }
+.lg-4 .lg-seg, .lg-seg.lg-4 { fill: var(--lg-4) }
+.lg-5 .lg-seg, .lg-seg.lg-5 { fill: var(--lg-5) }
+.lg-otros .lg-seg, .lg-seg.lg-otros { fill: var(--lg-otros) }
+.lg-trama { fill: light-dark(oklch(1 0 0 / .7), oklch(0 0 0 / .5)) }
+.lg-lista { display: grid; gap: var(--e1) }
+.lg-lista li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; gap: var(--e2); font-size: var(--t-cuerpo); min-height: 24px }
+.lg-marca { width: 10px; height: 10px }
+.lg-nombre { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.lg-pct { color: var(--texto-2); font-variant-numeric: tabular-nums }
+.lg-espera .lg-barra-vacia { display: block; height: 8px; margin-bottom: var(--e3); border-radius: 2px; background: var(--neutro-fondo) }
+
+/* Agentes que más aportaron. */
+.acerca-ag { display: grid; gap: var(--e1) }
+.acerca-ag li { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); min-height: 32px }
+.acerca-ag-nombre { min-width: 0; color: var(--texto); text-decoration: none }
+.acerca-ag-nombre:hover { text-decoration: underline }
+.acerca-ag-nombre .agente { display: flex } /* el nombre largo se recorta; la cifra nunca se tapa */
+.acerca-ag-datos { display: flex; align-items: baseline; gap: var(--e2); flex: none; font-size: var(--t-pequeno); color: var(--texto-3); font-variant-numeric: tabular-nums }
+
+/* El resaltado de variables (.env) usa el color de los nombres. */
+.l .hl-nv, .l .hl-vc, .l .hl-vg, .l .hl-vi, .l .hl-vm { color: var(--sx-nombre) }
+
+/* Ajustar líneas: las filas dejan de medir 24 px, el texto se parte en el ancho disponible y el navegador deja de omitir los trozos
+   (content-visibility necesita una altura conocida). La selección #L10-L20 y la autoría siguen igual: van por fila, no por altura. */
+html[data-ajuste='si'] .cuerpo { width: auto; min-width: 100% }
+html[data-ajuste='si'] .trozo { content-visibility: visible; contain-intrinsic-block-size: auto }
+html[data-ajuste='si'] .f { height: auto; min-height: 24px }
+html[data-ajuste='si'] .codigo .f > .l { flex: 1 1 0; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4 }
+html[data-ajuste='si'] .bl { align-items: flex-start }
+html[data-ajuste='si'] .bl-n { margin-top: 3px }
+
+/* Modo ancho: la vista de un archivo usa todo el ancho de la ventana (sin el máximo de .pagina ni el de .pagina-con-arbol, y con menos
+   margen lateral, para que se note también en pantallas que no llegan al máximo). En pantallas estrechas no hay nada que ganar. */
+html[data-ancho='si'] .pagina-archivo { max-width: none; padding-inline: var(--e4) }
+@media (max-width: 900px) { .pagina-archivo [data-ancho-conmutar] { display: none } }
+.portada-archivos { margin: 0 0 var(--e3) }

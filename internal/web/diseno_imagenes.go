@@ -1,0 +1,164 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"image"
+	"image/jpeg"
+	"image/png"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"jighub/internal/diseno"
+	"jighub/internal/espacio"
+	"jighub/internal/imaging"
+	"jighub/internal/quota"
+	"jighub/internal/store"
+)
+
+// Las imágenes de un diseño se traen al guardarlo, pasan por internal/imaging (solo JPEG y PNG, recodificadas: no queda ningún
+// dato de cámara) y cuentan en el espacio de la persona.
+
+const (
+	maxDesignSource = 2 << 20 // lo que se admite de cada imagen de origen
+	maxDesignImage  = 1 << 20 // y lo que ocupa ya recodificada
+	maxDesignTotal  = 8 << 20 // todas las de un perfil
+	designSide      = 1600    // el lado mayor de lo que se guarda
+)
+
+var (
+	errDesignImageFormat = errors.New("solo JPG y PNG")
+	errDesignImageSize   = errors.New("pasa de 2 MB o, ya reducida, de 1 MB")
+)
+
+// Traer imágenes ocupa huecos del proxy, que son de todos: cada cuenta tiene una descarga a la vez y diez por minuto.
+var (
+	designFetches  = newLimiter(10, time.Minute)
+	designFetching sync.Map // cuentas con una descarga en curso
+)
+
+// recodeDesignImage valida una imagen ajena y la vuelve a escribir desde sus píxeles.
+func recodeDesignImage(ctx context.Context, data []byte) ([]byte, string, error) {
+	if len(data) > maxDesignSource {
+		return nil, "", errDesignImageSize
+	}
+	img, err := imaging.Open(ctx, data, imaging.Limits{MaxSide: 4096, MaxPixels: 4096 * 4096, Output: designSide * designSide})
+	if errors.Is(err, imaging.ErrFormat) {
+		return nil, "", errDesignImageFormat
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	defer img.Close()
+	w, h := img.Size()
+	if long := max(w, h); long > designSide {
+		w, h = max(w*designSide/long, 1), max(h*designSide/long, 1)
+	}
+	out := img.Render(image.Rectangle{}, w, h, false)
+	var b bytes.Buffer
+	ctype := "image/jpeg"
+	if out.Opaque() {
+		err = jpeg.Encode(&b, out, &jpeg.Options{Quality: 82})
+	} else {
+		ctype = "image/png"
+		err = png.Encode(&b, out)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	if b.Len() > maxDesignImage {
+		return nil, "", errDesignImageSize
+	}
+	return b.Bytes(), ctype, nil
+}
+
+// fetchDesignImages trae y guarda las imágenes que un diseño pide y todavía no están. Devuelve lo que se quitó o no se pudo.
+func (s *Server) fetchDesignImages(ctx context.Context, who store.User, d savedDesign) (removed, failed []string, err error) {
+	body, css := d.source()
+	page, err := diseno.Clean(ctx, body, css, s.designRules())
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := s.q.ListProfileDesignImages(ctx, who.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	have, total := map[string]bool{}, int64(0)
+	for _, r := range rows {
+		have[r.Src], total = true, total+int64(r.Size)
+	}
+	var fresh []store.PutProfileDesignImageParams
+	add := int64(0)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	busy, waiting := false, 0
+	if slices.ContainsFunc(page.Images, func(src string) bool { return !have[src] }) {
+		if _, busy = designFetching.LoadOrStore(who.ID, true); !busy {
+			defer designFetching.Delete(who.ID)
+		}
+	}
+	for _, src := range page.Images {
+		if have[src] {
+			continue
+		}
+		fail := func(why string) { failed = append(failed, "La imagen "+clip(src, 60)+": "+why) }
+		// El perfil solo enseña copias guardadas, y el proxy no llega a la propia máquina.
+		if _, own := s.img.Own(src); own {
+			fail("las imágenes de este mismo sitio no se copian al perfil")
+			continue
+		}
+		if busy || !designFetches.allow(who.ID.String()) {
+			waiting++
+			continue
+		}
+		data, _, err := s.img.Fetch(ctx, who.ID.String(), src) // el tope de descargas es por cuenta
+		if err != nil {
+			fail("no se pudo traer")
+			continue
+		}
+		out, ctype, err := recodeDesignImage(ctx, data)
+		switch {
+		case err != nil:
+			fail(imageError(err).Error())
+		case total+add+int64(len(out)) > maxDesignTotal:
+			fail("no cabe: las imágenes de un perfil suman como mucho 8 MB")
+		default:
+			sum := sha256.Sum256(append(who.ID[:], out...))
+			fresh = append(fresh, store.PutProfileDesignImageParams{UserID: who.ID, Hash: hex.EncodeToString(sum[:16]), Src: src, ContentType: ctype, Data: out})
+			add += int64(len(out))
+		}
+	}
+	if waiting > 0 { // un solo aviso: van en la cookie de la respuesta
+		failed = append([]string{"Imágenes que quedan para después: " + strconv.Itoa(waiting) + " (una descarga a la vez y diez por minuto); guarda otra vez en un minuto"}, failed...)
+	}
+	if len(fresh) == 0 {
+		return page.Removed, failed, nil
+	}
+	put := func(ctx context.Context, q store.Querier) error {
+		for _, p := range fresh {
+			if err := q.PutProfileDesignImage(ctx, p); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if !s.space.Enforced() {
+		return page.Removed, failed, put(ctx, s.q)
+	}
+	_, err = s.space.Balance(ctx, espacio.Person(who.ID), add, func(ctx context.Context, q store.Querier) error {
+		return put(ctx, q)
+	})
+	var full *quota.Exceeded
+	if errors.As(err, &full) && full.Installation {
+		return page.Removed, failed, errString("No se guardó: " + full.Error() + ".")
+	}
+	if errors.As(err, &full) {
+		return page.Removed, failed, errString("No queda espacio para las imágenes del diseño. Libera sitio en Ajustes → Espacio.")
+	}
+	return page.Removed, failed, err
+}

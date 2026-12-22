@@ -1,0 +1,75 @@
+/* README ricos (internal/md: RenderReadme). El HTML permitido y los bloques jh-* que GitHub ignora. Solo tokens del sistema. */
+
+/* Lo que flota (img align) no se sale del README. :where no gana a nada, y lo oculto sigue oculto. */
+:where(.prosa:not([hidden])) { display: flow-root }
+
+.prosa [align='left'] { text-align: left }
+.prosa [align='center'] { text-align: center }
+.prosa [align='right'] { text-align: right }
+.prosa [align='justify'] { text-align: justify }
+.prosa img[align='left'] { float: left; margin: 0 var(--e4) var(--e3) 0 }
+.prosa img[align='right'] { float: right; margin: 0 0 var(--e3) var(--e4) }
+/* En línea, como en GitHub: así se centran con align y una fila de insignias queda en una fila. */
+.prosa img { display: inline-block; vertical-align: middle }
+/* Hueco reservado para lo que no dice su tamaño (insignias), y que la página no salte. */
+.prosa img:not([height]):not([width]) { min-width: 1.25em; min-height: 1.25em }
+.prosa picture { display: inline-block; max-width: 100% }
+.prosa video { max-width: 100%; height: auto; border-radius: var(--r-fila); background: var(--sup-panel-2) }
+.prosa kbd { padding: 1px 6px; border: 1px solid var(--borde-fuerte); border-bottom-width: 2px; border-radius: 5px; background: var(--sup-panel-2); font: 500 .8em/1.6 var(--f-codigo) }
+.prosa mark { padding: 0 2px; border-radius: 3px; background: var(--aviso-fondo); color: var(--aviso-texto) }
+.prosa dt { font-weight: 600 }
+.prosa dd { margin: 0 0 .6em var(--e4) }
+.prosa figure { margin: 0 0 1em }
+.prosa figcaption { font-size: var(--t-pequeno); color: var(--texto-2) }
+
+/* ---------- portada ---------- */
+.prosa .jh-hero { display: flex; flex-direction: column; align-items: center; gap: var(--e3); margin: 0 0 var(--e8); padding: var(--e8) var(--e4); text-align: center; border-bottom: 1px solid var(--borde) }
+.prosa .jh-hero > * { margin: 0; max-width: 100% }
+.prosa .jh-hero img:not([width]):not([height]) { max-height: 112px; width: auto }
+.prosa .jh-hero h1, .prosa .jh-hero h2 { font-size: clamp(28px, 6vw, 40px); border: 0; padding: 0; margin: 0 }
+.prosa .jh-hero p { max-width: 56ch; color: var(--texto-2) }
+.prosa .jh-hero .jh-buttons { margin: var(--e2) 0 0 }
+
+/* ---------- botones: enlaces, el primero destaca ---------- */
+/* Solo los enlaces sueltos del bloque (o de su párrafo): nada más de dentro toma su color. */
+.prosa .jh-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--e2); margin: 0 0 1em }
+.prosa .jh-buttons > p { display: contents }
+.prosa :is(.jh-buttons, .jh-buttons > p) > a { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 var(--e4); border: 1px solid var(--borde-fuerte); border-radius: var(--r-control); background: var(--sup-panel); color: var(--texto); font-weight: 500; font-size: var(--t-cuerpo); line-height: 1; text-decoration: none }
+.prosa :is(.jh-buttons, .jh-buttons > p) > a:hover { background: var(--sup-hover); text-decoration: none }
+.prosa :is(.jh-buttons, .jh-buttons > p) > a:first-of-type { border-color: transparent; background: var(--accion); color: var(--accion-sobre) }
+.prosa :is(.jh-buttons, .jh-buttons > p) > a:first-of-type:hover { background: color-mix(in oklab, var(--accion) 88%, var(--texto)) }
+.prosa :is(.jh-buttons, .jh-buttons > p) > a > img { min-height: 0; min-width: 0; height: 16px; width: auto }
+@media (pointer: coarse) { .prosa :is(.jh-buttons, .jh-buttons > p) > a { min-height: 44px } }
+/* Un botón que sale a otro sitio no se viste de acción de jighub: sin el relleno de acento, y con su flecha. */
+.prosa :is(.jh-buttons, .jh-buttons > p) > a:is([href^='http' i], [href^='mailto:' i]):first-of-type { border-color: var(--borde-fuerte); background: var(--sup-panel); color: var(--texto) }
+.prosa :is(.jh-buttons, .jh-buttons > p) > a:is([href^='http' i], [href^='mailto:' i]):first-of-type:hover { background: var(--sup-hover) }
+.prosa :is(.jh-buttons, .jh-buttons > p) > a:is([href^='http' i], [href^='mailto:' i])::after { content: '↗' / '(otro sitio)'; color: var(--texto-2) }
+
+/* ---------- bloques que se pueden copiar: se ve todo lo que «Copiar» se lleva ---------- */
+/* Las líneas largas se parten (nada queda a la derecha, fuera de vista), nada de dentro encoge, se desplaza ni se vuelve caja, y
+   ninguna imagen flotante los estrecha. */
+/* Por encima de lo demás del texto: nada que venga detrás se pinta sobre él. */
+.prosa .bloque-copiable { min-width: 12rem; clear: both; position: relative; z-index: 1 }
+.prosa .bloque-copiable pre { white-space: pre-wrap; overflow-wrap: anywhere }
+.prosa .bloque-copiable pre :not(br) { display: inline; white-space: pre-wrap; font-size: inherit; line-height: inherit; vertical-align: baseline }
+/* En táctil el botón mide 44 px: un bloque de una línea tiene que contenerlo. */
+@media (pointer: coarse) { .prosa .bloque-copiable pre { box-sizing: border-box; min-height: calc(44px + var(--e2) * 2) } }
+.car-oculto { padding: 0 3px; border: 1px solid var(--borde-control); border-radius: 3px; background: var(--aviso-fondo); color: var(--aviso-texto); user-select: none }
+
+/* ---------- columnas y tarjetas ---------- */
+.prosa .jh-columns, .prosa .jh-cards { display: grid; gap: var(--e4); margin: 0 0 var(--e6) }
+.prosa .jh-columns { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)) }
+.prosa .jh-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)) }
+.prosa .jh-columns > *, .prosa .jh-cards > * { min-width: 0 }
+.prosa .jh-cards > div { padding: var(--e4); border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.prosa .jh-cards > div > :first-child, .prosa .jh-columns > div > :first-child { margin-top: 0 }
+.prosa .jh-cards > div > :last-child, .prosa .jh-columns > div > :last-child { margin-bottom: 0 }
+.prosa .jh-cards h3, .prosa .jh-cards h4 { margin: 0 0 var(--e2); font-size: 17px; border: 0; padding: 0 }
+
+/* ---------- galería de capturas ---------- */
+.prosa .jh-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--e3); margin: 0 0 var(--e6) }
+.prosa .jh-gallery p { display: contents }
+.prosa .jh-gallery > a, .prosa .jh-gallery p > a { display: block; min-width: 0 }
+.prosa .jh-gallery img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border: 1px solid var(--borde); border-radius: var(--r-control) }
+
+.prosa .img-ausente { display: inline-block; padding: var(--e1) var(--e2); border: 1px dashed var(--borde-control); border-radius: var(--r-control); background: var(--aviso-fondo); color: var(--aviso-texto); font-size: var(--t-pequeno) }

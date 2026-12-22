@@ -1,0 +1,130 @@
+package notebook
+
+import (
+	"encoding/base64"
+	"strings"
+	"testing"
+)
+
+// png1 es un PNG de 1x1 válido.
+const png1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+
+func TestParseEmptyNotebook(t *testing.T) {
+	nb, err := Parse([]byte(`{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}`))
+	if err != nil || len(nb.Cells) != 0 || nb.Version != "4.5" {
+		t.Fatalf("vacío: %v %+v", err, nb)
+	}
+}
+
+func TestParseErrors(t *testing.T) {
+	for name, in := range map[string]string{
+		"no es json":  `no`,
+		"sin formato": `{"cells": []}`,
+		"v3":          `{"nbformat": 3, "worksheets": []}`,
+	} {
+		if _, err := Parse([]byte(in)); err == nil {
+			t.Errorf("%s: debía fallar", name)
+		}
+	}
+}
+
+func TestParseCellsAndOutputs(t *testing.T) {
+	in := `{"nbformat": 4, "nbformat_minor": 2,
+	"metadata": {"kernelspec": {"name": "python3", "language": "python"}, "language_info": {"name": "Python"}},
+	"cells": [
+	 {"cell_type": "markdown", "source": ["# Título\n", "texto"]},
+	 {"cell_type": "code", "execution_count": 3, "source": "print(1)", "outputs": [
+	   {"output_type": "stream", "name": "stdout", "text": ["1\n"]},
+	   {"output_type": "execute_result", "execution_count": 3, "data": {"text/plain": "42", "text/html": "<b>42</b>"}},
+	   {"output_type": "display_data", "data": {"image/png": "` + png1 + `", "text/plain": "<Figure>"}},
+	   {"output_type": "display_data", "data": {"text/html": "<script>alert(1)</script>"}},
+	   {"output_type": "error", "ename": "ValueError", "evalue": "\u001b[31mmal\u001b[0m", "traceback": ["\u001b[0;31m---\u001b[0m", "ValueError: mal"]}
+	 ]},
+	 {"cell_type": "raw", "source": "x"}
+	]}`
+	nb, err := Parse([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nb.Lang != "python" || len(nb.Cells) != 3 {
+		t.Fatalf("lang=%q celdas=%d", nb.Lang, len(nb.Cells))
+	}
+	if nb.Cells[0].Source != "# Título\ntexto" {
+		t.Errorf("source en lista: %q", nb.Cells[0].Source)
+	}
+	c := nb.Cells[1]
+	if c.Exec != 3 || len(c.Outputs) != 5 {
+		t.Fatalf("exec=%d salidas=%d", c.Exec, len(c.Outputs))
+	}
+	if o := c.Outputs[0]; o.Kind != OutText || o.Text != "1\n" || o.Stream != "stdout" {
+		t.Errorf("stream: %+v", o)
+	}
+	if o := c.Outputs[1]; o.Kind != OutText || o.Text != "42" || o.Exec != 3 || !strings.Contains(o.Note, "HTML") {
+		t.Errorf("resultado: %+v", o)
+	}
+	if o := c.Outputs[2]; o.Kind != OutImage || o.Mime != "image/png" || !strings.HasPrefix(o.DataURI(), "data:image/png;base64,") {
+		t.Errorf("imagen: %+v", o)
+	}
+	if o := c.Outputs[3]; o.Kind != OutHTML || o.Text != "" {
+		t.Errorf("html no se muestra: %+v", o)
+	}
+	if o := c.Outputs[4]; o.Kind != OutError || o.Name != "ValueError" || o.Value != "mal" || strings.Contains(o.Text, "\x1b") || !strings.Contains(o.Text, "ValueError: mal") {
+		t.Errorf("error: %+v", o)
+	}
+}
+
+func TestImagesAreValidated(t *testing.T) {
+	notPNG := base64.StdEncoding.EncodeToString([]byte("<svg onload=alert(1)>"))
+	in := `{"nbformat": 4, "cells": [{"cell_type": "code", "source": "", "outputs": [
+	 {"output_type": "display_data", "data": {"image/png": "` + notPNG + `"}},
+	 {"output_type": "display_data", "data": {"image/png": "%%%no es base64"}}
+	]}]}`
+	nb, err := Parse([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, o := range nb.Cells[0].Outputs {
+		if o.Kind != OutOmit || o.B64 != "" {
+			t.Errorf("imagen %d: debía omitirse: %+v", i, o)
+		}
+	}
+}
+
+func TestLongOutputIsClipped(t *testing.T) {
+	long := strings.Repeat("é", MaxText) // 2 bytes por carácter
+	in := `{"nbformat": 4, "cells": [{"cell_type": "code", "source": "", "outputs": [{"output_type": "stream", "name": "stdout", "text": "` + long + `"}]}]}`
+	nb, err := Parse([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := nb.Cells[0].Outputs[0]
+	if !o.Truncated || len(o.Text) > MaxText || !strings.Contains(o.Note, "200 KB") {
+		t.Errorf("recorte: truncated=%v len=%d nota=%q", o.Truncated, len(o.Text), o.Note)
+	}
+	if strings.ContainsRune(o.Text, '\uFFFD') {
+		t.Error("el recorte partió un carácter")
+	}
+}
+
+func TestStripANSI(t *testing.T) {
+	got := StripANSI("\x1b[1;31mrojo\x1b[0m y \x1b]0;título\x07normal")
+	if got != "rojo y normal" {
+		t.Errorf("ansi: %q", got)
+	}
+}
+
+func TestCellLimit(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"nbformat": 4, "cells": [`)
+	for i := 0; i < MaxCells+5; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`{"cell_type": "markdown", "source": "x"}`)
+	}
+	b.WriteString(`]}`)
+	nb, err := Parse([]byte(b.String()))
+	if err != nil || len(nb.Cells) != MaxCells || nb.Total != MaxCells+5 {
+		t.Fatalf("tope de celdas: %v %d %d", err, len(nb.Cells), nb.Total)
+	}
+}

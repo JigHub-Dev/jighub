@@ -1,0 +1,158 @@
+// Que no se pierda lo escrito. Dos piezas:
+//  - Un envío que falla no cambia la página: se enseña el motivo (el servidor lo manda en X-Jighub-Aviso, internal/web/envio.go).
+//    Las páginas de error de una navegación sí se pintan.
+//  - Los borradores de los campos de texto con data-enviar-con-cmd y un id sobreviven a recargar la página: localStorage, siete
+//    días, separados por cuenta, hasta que el envío entra o se cierra la sesión.
+
+const AVISO = 'X-Jighub-Aviso'
+const DESTINO = 'X-Jighub-Destino'
+export const PREFIJO = 'jighub:borrador:'
+const DIAS = 7
+
+const POR_ESTADO = {
+  401: 'Tu sesión venció. Entra en otra pestaña y vuelve a enviarlo.',
+  403: 'No tienes permiso para hacer esto. Pídeselo a quien administra el proyecto.',
+  404: 'Eso ya no está, o ya no puedes verlo.',
+  409: 'Algo cambió mientras tanto. Copia lo que escribiste y recarga.',
+  413: 'Es demasiado grande para enviarlo. Acórtalo y vuelve a enviar.',
+  429: 'Demasiadas peticiones seguidas. Espera un minuto y vuelve a intentarlo.',
+}
+
+const decodifica = (s) => {
+  try {
+    return s ? decodeURIComponent(s) : ''
+  } catch {
+    return ''
+  }
+}
+
+// estado 0: no hubo respuesta.
+export function explica({ estado, aviso, escritura, escrito }) {
+  let msg = decodifica(aviso) || POR_ESTADO[estado]
+  if (!msg && !estado)
+    msg = escritura
+      ? 'Sin respuesta del servidor. No sabemos si se hizo: compruébalo en otra pestaña antes de repetirlo.'
+      : 'Sin conexión con el servidor. Reintenta cuando vuelva.'
+  if (!msg)
+    msg =
+      escritura && estado >= 500
+        ? `El servidor falló (${estado}). No sabemos si se hizo: compruébalo en otra pestaña antes de repetirlo.`
+        : `El servidor respondió ${estado}. Reintenta en unos segundos.`
+  return escritura && escrito ? msg + ' Lo que escribiste sigue aquí.' : msg
+}
+
+export const clave = (ruta, id, usuario) => (usuario && id ? `${PREFIJO}${ruta}:${id}:${usuario}` : null)
+
+export function olvidaTodo(almacen, prefijo) {
+  for (const k of Array.from({ length: almacen.length }, (_, i) => almacen.key(i))) if (k.startsWith(prefijo)) almacen.removeItem(k)
+}
+
+function arranca() {
+  const usuario = () => document.querySelector('[data-island=paleta]')?.dataset.usuario || ''
+  const claveDe = (t) => clave(location.pathname, t.id, usuario())
+  const CAMPOS = 'textarea[data-enviar-con-cmd][id]'
+  const base = (t) => t.form?.querySelector('input[name=base]')?.value // sobre qué revisión se escribió
+  const temporizadores = new Map()
+
+  const guardaYa = (t) => {
+    clearTimeout(temporizadores.get(t))
+    const k = claveDe(t)
+    if (!k) return
+    try {
+      if (t.value === t.defaultValue || !t.value.trim() || t.value.length > 40000) localStorage.removeItem(k)
+      else localStorage.setItem(k, JSON.stringify({ v: t.value, base: base(t), hasta: Date.now() + DIAS * 864e5 }))
+    } catch {}
+  }
+  const borra = (form) => {
+    for (const t of form.querySelectorAll(CAMPOS)) {
+      clearTimeout(temporizadores.get(t))
+      try {
+        const k = claveDe(t)
+        if (k) localStorage.removeItem(k)
+      } catch {}
+    }
+  }
+  const repone = (raiz) => {
+    for (const t of raiz.querySelectorAll(CAMPOS)) {
+      if (t.dataset.borrador) continue
+      const k = claveDe(t)
+      if (!k) continue
+      t.dataset.borrador = '1'
+      try {
+        const d = JSON.parse(localStorage.getItem(k) || 'null')
+        if (!d || d.hasta < Date.now()) {
+          if (d) localStorage.removeItem(k)
+          continue
+        }
+        if (t.value === t.defaultValue && d.v !== t.defaultValue) {
+          t.value = d.v
+          if (d.base !== undefined && d.base !== base(t)) {
+            const p = document.createElement('p')
+            p.className = 'prop-alerta'
+            p.setAttribute('role', 'status')
+            p.textContent = 'Este borrador se escribió sobre una versión anterior del texto. Compáralo con el actual: al guardar lo reemplazas.'
+            t.before(p)
+          }
+          const det = t.closest('details')
+          if (det) det.open = true // el editor desplegable donde se dejó el borrador vuelve a verse abierto
+        }
+      } catch {}
+    }
+  }
+
+  document.addEventListener('input', (e) => {
+    const t = e.target
+    if (!t || !t.matches || !t.matches(CAMPOS)) return
+    clearTimeout(temporizadores.get(t))
+    temporizadores.set(t, setTimeout(() => guardaYa(t), 400))
+  })
+  document.addEventListener('submit', (e) => {
+    const f = e.target
+    if (!f || !f.querySelectorAll) return
+    if (new URL(f.action, location.href).pathname === '/salir') {
+      try {
+        olvidaTodo(localStorage, PREFIJO)
+        olvidaTodo(localStorage, 'jighub:conserva:')
+      } catch {}
+      return
+    }
+    // htmx ya detuvo el envío: se guarda al momento y se borra solo si entra. Un envío del navegador no dice cómo acabó.
+    if (e.defaultPrevented) f.querySelectorAll(CAMPOS).forEach(guardaYa)
+    else borra(f)
+  })
+  document.addEventListener('htmx:beforeOnLoad', (e) => {
+    const { elt, xhr, requestConfig } = e.detail
+    if (elt?.matches?.('form') && requestConfig?.verb !== 'get' && xhr.status < 400) borra(elt)
+  })
+  document.addEventListener('htmx:load', (e) => repone(e.target && e.target.querySelectorAll ? e.target : document))
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => repone(document))
+  else repone(document)
+
+  // Una navegación que acaba en una página de error de jighub la enseña; lo demás que trae motivo no toca la página.
+  document.addEventListener('htmx:beforeSwap', (e) => {
+    const { xhr, requestConfig, boosted, target } = e.detail
+    if (xhr.status < 400 || !xhr.getResponseHeader(AVISO)) return
+    const pagina = /^\s*text\/html\s*(;|$)/i.test(xhr.getResponseHeader('Content-Type') || '')
+    const navega = requestConfig.verb === 'get' && boosted && target === document.body && pagina
+    e.detail.shouldSwap = navega
+    e.detail.isError = !navega
+  })
+
+  const falla = (e, estado) => {
+    const { elt, xhr, requestConfig } = e.detail
+    const escritura = !!requestConfig && requestConfig.verb !== 'get'
+    const campos = elt?.closest?.('form')?.querySelectorAll('textarea, input[type=text], input:not([type])') || []
+    const escrito = [...campos].some((c) => c.value !== c.defaultValue && c.value.trim())
+    const destino = decodifica(xhr?.getResponseHeader(DESTINO))
+    let enlace = null
+    if (estado === 401) enlace = { texto: 'Entrar', href: '/entrar' }
+    else if (/^\/(?![/\\])/.test(destino) && new URL(destino, location.href).pathname !== location.pathname)
+      enlace = { texto: 'Ver', href: destino }
+    window.jighub.toast(explica({ estado, aviso: xhr?.getResponseHeader(AVISO), escritura, escrito }), 'peligro', enlace)
+  }
+  document.addEventListener('htmx:responseError', (e) => falla(e, e.detail.xhr.status))
+  document.addEventListener('htmx:sendError', (e) => falla(e, 0))
+  document.addEventListener('htmx:timeout', (e) => falla(e, 0))
+}
+
+if (typeof document !== 'undefined') arranca()

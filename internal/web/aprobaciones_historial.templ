@@ -1,0 +1,146 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+templ approvalsHistoryFilters(vm AprobHistoryVM) {
+	<form class="filtros" method="get" action={ templ.SafeURL(vm.Base) } role="search" aria-label="Filtrar el historial de aprobaciones">
+		<div class="filtros-fila">
+			@ui.TextInput(ui.FieldProps{ID: "ah-q", Name: "q", Type: "search", Label: "Buscar", Value: vm.Q.Q, Placeholder: "motivo, tarea o A3"})
+			@ui.Field(ui.FieldProps{ID: "ah-estado", Label: "Estado"}) {
+				@auditSelect("ah-estado", "estado", vm.Q.Estado, histStateOptions())
+			}
+			@ui.Field(ui.FieldProps{ID: "ah-zona", Label: "Zona"}) {
+				@auditSelect("ah-zona", "zona", vm.Q.Zona, histOptions("Todas las zonas", vm.Q.Zona, vm.Hist.Zonas))
+			}
+			@ui.Field(ui.FieldProps{ID: "ah-agente", Label: "Agente"}) {
+				@auditSelect("ah-agente", "agente", vm.Q.Agente, histOptions("Todos los agentes", vm.Q.Agente, vm.Hist.Agentes))
+			}
+			@ui.Field(ui.FieldProps{ID: "ah-decidio", Label: "Decidió"}) {
+				@auditSelect("ah-decidio", "decidio", vm.Q.Decidio, histOptions("Cualquiera", vm.Q.Decidio, vm.Hist.Decididores))
+			}
+		</div>
+		<div class="filtros-acciones">
+			@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Filtrar", Type: "submit", Icon: "funnel"})
+			if vm.Q.Active() {
+				@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Quitar filtros", Href: vm.ClearHref()})
+			}
+		</div>
+	</form>
+}
+
+templ approvalsHistoryRow(vm AprobHistoryVM, a AprobHistRow) {
+	<li class="aprob-fila" id={ a.ID }>
+		<header class="aprob-cab">
+			<b class="mono">{ a.ID }</b>
+			{{ kind, icon, text := histPill(a.Approval) }}
+			@ui.PillIcon(kind, icon, text)
+			if a.Agent != "" {
+				@ui.Agent(a.Agent)
+			}
+			@ui.TimeEl(a.At)
+		</header>
+		if a.Motive != "" {
+			<p class="aprob-motivo">{ a.Motive }</p>
+		}
+		<dl class="aprob-datos">
+			if a.Task != "" {
+				<dt>Tarea</dt>
+				<dd>{ a.Task }</dd>
+			}
+			if len(a.ZoneNames) > 0 {
+				<dt>Zona</dt>
+				<dd class="mono">{ joinNames(a.ZoneNames, nil) }</dd>
+			}
+			for _, w := range a.Why() {
+				<dt>Retenida por</dt>
+				<dd>{ w }</dd>
+			}
+			if len(a.Matched) > 0 {
+				<dt>Rutas</dt>
+				<dd>
+					<ul class="aprob-rutas" role="list">
+						for _, p := range a.Matched {
+							<li class="mono">{ p }</li>
+						}
+						if a.MoreMatched > 0 {
+							<li class="mut">… y { strconv.Itoa(a.MoreMatched) } más</li>
+						}
+					</ul>
+				</dd>
+			}
+			if a.Decided {
+				if a.DecidedBy != "" {
+					<dt>Decidió</dt>
+					<dd>{ a.DecidedBy }</dd>
+				}
+				if !a.DecidedAt.IsZero() {
+					<dt>Decidida</dt>
+					<dd>@ui.TimeEl(a.DecidedAt)</dd>
+				}
+				if a.Reason != "" {
+					<dt>Motivo</dt>
+					<dd>{ a.Reason }</dd>
+				}
+				if a.Report != "" {
+					<dt>No entró porque</dt>
+					<dd>{ a.Report }</dd>
+				}
+				if a.WaitTxt != "" {
+					<dt>Tardó</dt>
+					<dd>{ a.WaitTxt } en decidirse</dd>
+				}
+				if a.Entered != "" {
+					<dt>Entró como</dt>
+					<dd><a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + a.Entered[1:]) }>{ a.Entered }</a></dd>
+				}
+			}
+		</dl>
+	</li>
+}
+
+templ approvalsHistoryPage(vm AprobHistoryVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-ancha aprob-hist">
+			<header class="pagina-cab">
+				<div>
+					<h1>Historial de aprobaciones</h1>
+					<p>Todo lo que una zona protegida retuvo y cómo acabó: quién lo decidió, con qué motivo, cuánto tardó y con qué { "@N" } entró.</p>
+				</div>
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Aprobaciones", Icon: "arrow-left", Href: vm.Proj.Base() + "/aprobaciones"})
+			</header>
+			if vm.Outsider {
+				@ui.EmptyState("El historial es de los miembros", "Quien no es miembro del proyecto no ve las aprobaciones.", nil)
+			} else if vm.Hist.Total == 0 {
+				@ui.EmptyState("Aún no hay aprobaciones", "Cuando un land toque una zona protegida y espere a una persona, queda aquí con su decisión.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver la política de zonas", Href: vm.Proj.Base() + "/aprobaciones"}))
+			} else {
+				@approvalsHistoryFilters(vm)
+				if len(vm.Hist.Rows) == 0 {
+					if vm.Q.Antes > 0 && vm.Hist.Matching > 0 {
+						@ui.EmptyState("No hay más antiguas", "Ya viste todas las que cumplen los filtros.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver a las más nuevas", Href: vm.FirstHref}))
+					} else {
+						@ui.EmptyState("Ninguna aprobación cumple esos filtros", "Prueba con otro estado, con otra zona o sin texto de búsqueda.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Quitar filtros", Href: vm.ClearHref()}))
+					}
+				} else {
+					<p class="mut aprob-resumen" role="status">{ histSummary(vm) }</p>
+					<ul class="aprob-lista" role="list" aria-label="Aprobaciones">
+						for _, a := range vm.Hist.Rows {
+							@approvalsHistoryRow(vm, a)
+						}
+					</ul>
+					<nav class="aprob-pager" aria-label="Páginas del historial">
+						if vm.FirstHref != "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Volver a las más nuevas", Icon: "arrow-left", Href: vm.FirstHref})
+						}
+						if vm.NextHref != "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Más antiguas", Icon: "arrow-right", Href: vm.NextHref})
+						}
+					</nav>
+				}
+			}
+		</div>
+	}
+}

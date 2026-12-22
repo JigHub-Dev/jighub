@@ -1,0 +1,223 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/accounts"
+	"jighub/internal/auth"
+	"jighub/internal/authz"
+	"jighub/internal/community"
+	"jighub/internal/config"
+	"jighub/internal/espacio"
+	"jighub/internal/jigd"
+	"jighub/internal/onboarding"
+	"jighub/internal/rls"
+	"jighub/internal/store"
+)
+
+func (s *Server) registerDerivados(p *http.ServeMux) {
+	p.HandleFunc("GET /{org}/{proj}/derivados", s.project(s.forksPage))
+	p.HandleFunc("GET /{org}/{proj}/derivar", s.project(s.openingProject(s.growing(s.forkForm))))
+	p.HandleFunc("POST /{org}/{proj}/derivar", s.project(s.openingProject(s.growing(s.forkPost))))
+	p.HandleFunc("GET /{org}/{proj}/derivar/{id}", s.project(s.copyState))
+	p.HandleFunc("GET /{org}/{proj}/traer", s.project(s.openingProject(s.pullForm)))
+	p.HandleFunc("POST /{org}/{proj}/traer", s.project(s.openingProject(s.growing(s.writer(authz.ProjectLand, s.pullPost)))))
+}
+
+// ForksVM es la página de derivados de un proyecto: su origen (si es un derivado) y sus derivados.
+type ForksVM struct {
+	Page
+	Ref       ProjectRef
+	Origin    *OriginVM
+	Forks     []CardVM
+	CanDerive bool
+	Total     int
+}
+
+func (s *Server) forksPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	ctx := r.Context()
+	vm := ForksVM{Ref: ref}
+	vm.Page = s.lite(w, r, ref, u, "comunidad", "Derivados", Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, Crumb{Label: "Derivados"})
+	vm.Origin = s.socialFor(ctx, ref, u, 0).Origin
+	var viewer uuid.UUID
+	if u != nil {
+		viewer = u.ID
+	}
+	rows, _ := s.com.ForksAcross(ctx, ref.Project.ID, viewer)
+	var ids []uuid.UUID
+	for _, f := range rows {
+		if s.canViewThere(ctx, store.Project{ID: f.ID, OrgID: f.OrgID, Visibility: f.Visibility, JigdDoubtMs: f.JigdDoubtMs}, u) {
+			ids = append(ids, f.ID)
+		}
+	}
+	vm.Total = len(ids)
+	// Las tarjetas son de los que ya pasaron authz, cada uno en su organización.
+	cards, _ := s.com.CardsOf(rls.Maintenance(ctx, "derivados: tarjetas de los que quien mira puede ver"), ids)
+	vm.Forks = cardVMs(cards)
+	vm.CanDerive = true
+	s.render(w, r, http.StatusOK, forksPageView(vm))
+}
+
+// ForkFormVM es el formulario «Derivar».
+type ForkFormVM struct {
+	Page
+	Ref     ProjectRef
+	Orgs    []store.Organization
+	Slug    string
+	Name    string
+	Tx      string
+	Error   string
+	Private bool
+}
+
+// canViewThere y canWriteThere deciden con los permisos de la organización del proyecto, sea cual sea la de la petición: en
+// la nube la RLS la fija a la de la dirección y un derivado y su original suelen estar en dos.
+func (s *Server) canViewThere(ctx context.Context, p store.Project, u *store.User) bool {
+	return s.canView(rls.WithOrg(ctx, p.OrgID), p, u)
+}
+
+func (s *Server) canWriteThere(ctx context.Context, p store.Project, u *store.User) bool {
+	return u != nil && s.can(rls.WithOrg(ctx, p.OrgID), u, authz.ProjectLand, ProjectRef{Project: p})
+}
+
+// visibleOrigin es el original de p si quien mira puede verlo; si no (o no existe), nil: las dos cosas se responden igual.
+func (s *Server) visibleOrigin(ctx context.Context, p store.Project, u *store.User) (*store.Project, *store.Organization) {
+	o, org, err := s.com.Origin(ctx, p)
+	if err != nil || o == nil || !s.canViewThere(ctx, *o, u) {
+		return nil, nil
+	}
+	return o, org
+}
+
+// derivableOrgs son las organizaciones donde u puede dejar un derivado. Lo que no es público no sale de la suya.
+func (s *Server) derivableOrgs(ctx context.Context, u store.User) []store.Organization {
+	var out []store.Organization
+	all, err := s.q.ListAllOrgs(ctx)
+	if err != nil {
+		return nil
+	}
+	actor := authz.ActorOf(u)
+	for _, o := range all {
+		// Cada organización se mira con su propio contexto: con el del origen la RLS oculta las demás membresías.
+		if s.authz.Can(rls.WithOrg(ctx, o.ID), actor, authz.OrgProjectCreate, authz.OrgRes(o.ID)) {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+func (s *Server) canDerive(ctx context.Context, u store.User, ref ProjectRef) bool {
+	act := authz.ProjectRead
+	if ref.Project.Visibility != authz.VisPublic {
+		act = authz.ProjectLand // derivar de un proyecto no público exige permiso de escritura
+	}
+	return s.can(ctx, &u, act, ref)
+}
+
+func (s *Server) forkForm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	if u == nil {
+		s.toLogin(w, r)
+		return
+	}
+	ctx := r.Context()
+	if !s.canDerive(ctx, *u, ref) {
+		s.fail(w, r, http.StatusForbidden, "Derivar un proyecto no público pide permiso de escritura", "Pídeselo a quien lo mantiene.")
+		return
+	}
+	orgs := s.derivableOrgs(ctx, *u)
+	if ref.Project.Visibility != authz.VisPublic {
+		orgs = slices.DeleteFunc(orgs, func(o store.Organization) bool { return o.ID != ref.Org.ID })
+	}
+	vm := ForkFormVM{Ref: ref, Orgs: orgs, Slug: ref.Project.Slug, Name: ref.Project.Name}
+	vm.Page = s.lite(w, r, ref, u, "comunidad", "Derivar", Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, Crumb{Label: "Derivar"})
+	if names, err := s.jd.Projects(ctx); err == nil {
+		for _, n := range names {
+			if n == s.jigdName(ref.Org, vm.Slug) {
+				vm.Slug = ref.Project.Slug + "-" + u.Handle // el nombre del proyecto de jig es global
+			}
+		}
+	}
+	s.render(w, r, http.StatusOK, forkFormView(vm))
+}
+
+func (s *Server) forkPost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	if u == nil {
+		s.toLogin(w, r)
+		return
+	}
+	ctx := r.Context()
+	to := ref.Base() + "/derivar"
+	if !s.formOrFail(w, r) {
+		return
+	}
+	if !s.canDerive(ctx, *u, ref) {
+		s.fail(w, r, http.StatusForbidden, "Derivar un proyecto no público pide permiso de escritura", "Pídeselo a quien lo mantiene.")
+		return
+	}
+	org, err := s.q.GetOrgBySlug(ctx, formVal(r, "org"))
+	// El origen se leyó arriba con su contexto; lo del destino (permisos, cuota, alta, auditoría) va con el suyo.
+	dest := rls.WithOrg(ctx, org.ID)
+	if err != nil || !s.authz.Can(dest, authz.ActorOf(*u), authz.OrgProjectCreate, authz.OrgRes(org.ID)) {
+		s.finish(w, r, to, errString("No puedes crear proyectos en esa organización."), "")
+		return
+	}
+	var tx int64
+	if v := strings.TrimPrefix(formVal(r, "corte"), "@"); v != "" {
+		if tx, err = strconv.ParseInt(v, 10, 64); err != nil || tx < 1 {
+			s.finish(w, r, to, errString("El corte es un número de @N, por ejemplo 40. Vacío usa la punta."), "")
+			return
+		}
+	}
+	list, err := s.jd.ProjectList(ctx)
+	if _, busy := queuedIfBusy(err); err != nil && !busy {
+		s.finish(w, r, to, copyError(err), "")
+		return
+	}
+	in := community.DeriveInput{Origin: ref.Project, Target: org, Slug: formVal(r, "nombre"), Name: formVal(r, "titulo"), OriginTx: tx, JigdProjects: list.Projects, By: u.ID}
+	in.JigdName = s.jigdName(org, strings.ToLower(strings.TrimSpace(in.Slug)))
+	noNotes := r.PostFormValue("sin_notas") == "on"
+	p, err := s.copyNow(dest, ref, *u, org, in, noNotes, clientIP(r))
+	var ae *accounts.Error
+	var q copyQueued
+	switch {
+	case errors.As(err, &q):
+		at, err := s.queueCopy(ctx, ref, in, noNotes, clientIP(r), auth.SessionHash(sessionToken(r)))
+		if err != nil {
+			s.finish(w, r, to, err, "")
+			return
+		}
+		http.Redirect(w, r, at, http.StatusSeeOther)
+	case errors.As(err, &ae):
+		s.finish(w, r, to, ae, "")
+	case community.IsUser(err):
+		s.finish(w, r, to, comErr(err), "")
+	case err != nil:
+		s.finish(w, r, to, copyError(err), "")
+	default:
+		s.finish(w, r, "/"+org.Slug+"/"+p.Slug+"/derivados", nil, "Derivado creado: jig copió el proyecto con su historia. Nace privado y sin verificar.")
+	}
+}
+
+// jigdName es el nombre en jig de un proyecto `slug` de la organización.
+func (s *Server) jigdName(org store.Organization, slug string) string {
+	return onboarding.JigdName(s.cfg.Mode == config.ModeCloud, org.Slug, slug)
+}
+
+// copyError traduce lo que jig contesta a `project_copy` en un mensaje que la persona entiende.
+func copyError(err error) error {
+	var je *jigd.Error
+	switch {
+	case errors.Is(err, espacio.ErrUnmeasured):
+		return errString("No se pudo comprobar el espacio porque jig no responde. Inténtalo de nuevo en un momento.")
+	case errors.As(err, &je):
+		return errString("No se pudo copiar el proyecto. " + jigd.Plain(err))
+	}
+	return err
+}

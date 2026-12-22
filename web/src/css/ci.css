@@ -1,0 +1,24 @@
+/* Identidad de CI: lista de políticas, ejemplos para copiar y resultado de la prueba. */
+
+.ci-intro { max-width: var(--medida-lectura) }
+
+.ci-fila .fila-id { align-items: flex-start }
+.ci-fila .fila-id > .i { margin-top: 3px; flex: none }
+.ci-fila code { font: 400 var(--t-codigo)/1.5 var(--f-codigo); overflow-wrap: anywhere }
+.ci-patrones { list-style: none; margin: var(--e1) 0; padding: 0; display: grid; gap: 2px; color: var(--texto-2); font-size: var(--t-pequeno) }
+.ci-claim { color: var(--texto-3); font: 500 var(--t-pequeno)/1.4 var(--f-codigo) }
+.ci-nota { margin: var(--e1) 0 0; font-size: var(--t-pequeno) }
+
+
+.ci-resultado { margin-top: var(--e5); display: grid; gap: var(--e3); max-width: 52rem }
+.ci-resultado > p { margin: 0 }
+.ci-resultado-cab { display: flex; flex-wrap: wrap; gap: var(--e2) }
+.ci-sub { font: 600 var(--t-cuerpo)/1.4 var(--f-titulo); margin: var(--e4) 0 0 }
+.ci-claims { display: grid; grid-template-columns: minmax(7rem, 12rem) minmax(0, 1fr); gap: var(--e1) var(--e4); margin: 0; font-size: var(--t-pequeno) }
+.ci-claims dt { color: var(--texto-3) }
+.ci-claims dd { margin: 0; overflow-wrap: anywhere }
+
+@media (max-width: 560px) {
+  .ci-claims { grid-template-columns: minmax(0, 1fr); gap: 0 }
+  .ci-claims dd { margin-bottom: var(--e2) }
+}

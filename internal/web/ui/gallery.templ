@@ -1,0 +1,214 @@
+package ui
+
+import "time"
+
+// GalleryProps elige el fixture del diff de la galería: DiffSrc y WhySrc son URLs que sirve cmd/uigallery.
+type GalleryProps struct {
+	DiffSrc string
+	WhySrc  string
+	Grande  bool
+	Tema    string // lo que diga la cookie jighub_tema
+}
+
+var rolesColor = []string{
+	"sup-lienzo", "sup-panel", "sup-panel-2", "sup-elevada", "borde", "borde-fuerte", "texto", "texto-2", "texto-3",
+	"accion", "accion-suave", "ok-fondo", "ok-texto", "aviso-fondo", "aviso-texto", "peligro-fondo", "peligro-texto",
+	"info-fondo", "info-texto", "diff-add-fondo", "diff-add-gutter", "diff-del-fondo", "diff-del-gutter",
+}
+
+func galeriaFilas() []TrunkRowProps {
+	h := func(min int) time.Time { return Ahora().Add(-time.Duration(min) * time.Minute) }
+	return []TrunkRowProps{
+		{Tx: 74, Agent: "diff-mejoras", Motive: "Diff incremental: reutiliza el árbol de la base cuando solo cambió una carpeta", Href: "#", When: h(4), Files: 6, Added: 212, Removed: 41, State: "sin-probar"},
+		{Tx: 73, Agent: "espejo-git", Motive: "El espejo exporta la historia completa con trailers Jig-Tx", Href: "#", When: h(19), Files: 3, Added: 58, Removed: 2, State: "sin-probar"},
+		{Tx: 72, Agent: "jigd", Motive: "Revierte @70: rompía la prueba de renombres", Href: "#", When: h(46), Files: 2, Added: 3, Removed: 19, State: "reversion", RevertOf: 70},
+		{Tx: 71, Agent: "verificacion", Motive: "Marca la corrida como completa cuando el alcance es total", Href: "#", When: h(95), Files: 1, Added: 9, Removed: 1, State: "probado", Green: true},
+		{Tx: 70, Agent: "revisor-ia", Motive: "Compara por similitud los archivos renombrados con cambios", Href: "#", When: h(180), Files: 4, Added: 120, Removed: 33, State: "revertido"},
+		{Tx: 69, Agent: "carmen", Motive: "Respaldo y servicio con salud en un solo comando", Href: "#", When: h(60 * 26), Files: 8, Added: 340, Removed: 12, State: "probado"},
+	}
+}
+
+func galeriaArchivos() []FileRowProps {
+	h := func(min int) time.Time { return Ahora().Add(-time.Duration(min) * time.Minute) }
+	return []FileRowProps{
+		{Name: "crates", Href: "#", Dir: true, Motive: "Diff incremental: reutiliza el árbol de la base", Tx: 74, TxHref: "#", When: h(4)},
+		{Name: "docs", Href: "#", Dir: true, Motive: "Guía de cómo trabajar con jig", Tx: 61, TxHref: "#", When: h(60 * 50)},
+		{Name: "jig.toml", Href: "#", Motive: "Verificación manual hasta que el dueño la encienda", Tx: 68, TxHref: "#", When: h(60 * 5)},
+		{Name: "README.md", Href: "#", Motive: "Texto largo de un motivo que se corta con puntos suspensivos cuando no cabe en la fila del listado", Tx: 12, TxHref: "#", When: h(60 * 24 * 40)},
+	}
+}
+
+func galeriaShell(g GalleryProps) ShellProps {
+	return ShellProps{
+		Title:   "Galería de componentes",
+		Tema:    g.Tema,
+		Crumbs:  []Crumb{{Label: "jighub", Href: "/"}, {Label: "jig", Href: "/p/jig"}, {Label: "Galería"}},
+		Active:  "tronco",
+		Island:  "diff",
+		Flash:   "Esto es la galería del sistema de diseño. Prueba el conmutador de tema del menú de la cuenta.",
+		Project: &ProjectNav{Owner: "commonrisk", Name: "jig", OwnerRef: "commonrisk", Base: "/p/jig", Sections: ProjectSections("/p/jig")},
+		User:    &UserChip{Name: "carmen", CSRF: "demo"},
+	}
+}
+
+func galeriaTabs() []TabItem {
+	return []TabItem{{Key: "tronco", Label: "Tronco", Href: "#", Count: "74"}, {Key: "archivos", Label: "Archivos", Href: "#", Count: "39"}, {Key: "notas", Label: "Notas", Href: "#"}}
+}
+
+func galeriaRuta() []Crumb {
+	return []Crumb{{Label: "jig", Href: "#"}, {Label: "crates", Href: "#"}, {Label: "jig-core", Href: "#"}, {Label: "merge.rs"}}
+}
+
+func galeriaErrores() []FormError {
+	return []FormError{{FieldID: "f-nombre", Message: "El nombre del proyecto ya existe."}}
+}
+
+const proseMuestra = `<h1>jig</h1>
+<p>Control de versiones para enjambres de agentes de IA. El tronco es lineal: cada cambio entra como <code>@N</code> y el servidor decide si queda en verde.</p>
+<h2>Cómo empezar</h2>
+<ol><li>Pide una carpeta con <code>jig start "tarea"</code>.</li><li>Edita solo ahí.</li><li>Entra con <code>jig land "por qué"</code>.</li></ol>
+<pre><code>$ jig land "Diff incremental" --follows @60
+Entró como @74. Tronco: 2 sin verificar.</code></pre>
+<h3>Estados</h3>
+<table><thead><tr><th>Estado</th><th>Qué significa</th><th>Quién actúa</th></tr></thead><tbody>
+<tr><td>sin probar</td><td>Entró, falta la batería</td><td>servidor</td></tr>
+<tr><td>revertido</td><td>La batería falló y el servidor lo deshizo</td><td>servidor</td></tr></tbody></table>
+<blockquote>Unir primero, probar después.</blockquote>
+<p>Más en la <a href="#">guía de trabajo</a>. Los atajos usan <kbd>j</kbd> y <kbd>k</kbd>.</p>`
+
+templ Muestra(rol string) {
+	<div class="muestra"><i class={ "m-" + rol }></i><span class="mono">--{ rol }</span></div>
+}
+
+templ accionReintentar() {
+	@Button(ButtonProps{Label: "Reintentar", Icon: "refresh-cw"})
+}
+
+// Gallery es la página que muestra todos los componentes. Solo para desarrollo (cmd/uigallery).
+templ Gallery(g GalleryProps) {
+	@Shell(galeriaShell(g)) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Sistema de diseño</h1>
+					<p>Cada componente en sus estados. Cambia entre claro, oscuro y sistema con el conmutador del menú de la cuenta.</p>
+				</div>
+				<div class="pagina-acciones">
+					@LinkButton(ButtonProps{Variant: "primario", Label: "Acción principal", Icon: "plus", Href: "#"})
+				</div>
+			</header>
+			<section class="seccion" aria-labelledby="g-color">
+				<h2 id="g-color">Color por rol</h2>
+				<div class="galeria-muestras">
+					for _, r := range rolesColor {
+						@Muestra(r)
+					}
+				</div>
+			</section>
+			<section class="seccion" aria-labelledby="g-tipo">
+				<h2 id="g-tipo">Tipografía</h2>
+				<div class="prosa" hx-disable>
+					<h1>Título de página en Bricolage Grotesque</h1>
+					<p>Texto de lectura en Geist a 16 píxeles, con la medida limitada a 70 caracteres para que la línea no se alargue. Las cifras son tabulares: 1.234.567 y 0,05. El código usa <code>Geist Mono</code> y los cambios se nombran <code>{ "@74" }</code>.</p>
+				</div>
+			</section>
+			<section class="seccion" aria-labelledby="g-btn">
+				<h2 id="g-btn">Botones</h2>
+				<div class="galeria-rejilla">
+					@Button(ButtonProps{Variant: "primario", Label: "Primario", Icon: "check"})
+					@Button(ButtonProps{Label: "Secundario"})
+					@Button(ButtonProps{Variant: "fantasma", Label: "Fantasma"})
+					@Button(ButtonProps{Variant: "peligro", Label: "Revertir @74", Icon: "undo-2"})
+					@Button(ButtonProps{Label: "Pequeño", Small: true})
+					@Button(ButtonProps{Label: "Deshabilitado", Disabled: true})
+					@LinkButton(ButtonProps{Label: "Enlace", Href: "#", Icon: "arrow-right"})
+					@LinkButton(ButtonProps{Label: "Pronto", Disabled: true})
+				</div>
+			</section>
+			<section class="seccion" aria-labelledby="g-pill">
+				<h2 id="g-pill">Píldoras de estado</h2>
+				<div class="galeria-rejilla">
+					@Pill("neutro", "Sin probar")
+					@Pill("accion", "En curso")
+					@Pill("ok", "Probado")
+					@Pill("aviso", "Pendiente de aprobación")
+					@Pill("peligro", "Revertido")
+					@Pill("info", "Solo lectura")
+				</div>
+			</section>
+			<section class="seccion" aria-labelledby="g-av">
+				<h2 id="g-av">Agentes</h2>
+				<div class="galeria-rejilla">
+					@Avatar("diff-mejoras")
+					@Avatar("espejo-git")
+					@Avatar("revisor-ia")
+					@Avatar("verificacion")
+					@Avatar("carmen")
+					@Avatar("jigd")
+					@Agent("diff-mejoras")
+					@Agent("un-agente-con-un-nombre-muy-largo-que-no-cabe")
+				</div>
+			</section>
+			<section class="seccion" aria-labelledby="g-fr">
+				<h2 id="g-fr">Franja de estado del proyecto</h2>
+				@StatusStrip(StatusProps{Tip: 74, Green: 71, Unverified: 3, Working: 4})
+				<hr/>
+				@StatusStrip(StatusProps{Tip: 74, Green: 71, Verifying: true, Incident: "culpable @70, reversión en curso", Working: 1})
+				<hr/>
+				@StatusStrip(StatusProps{Tip: 3})
+			</section>
+			<section class="seccion" aria-labelledby="g-tr">
+				<h2 id="g-tr">Tronco</h2>
+				@Tabs(galeriaTabs(), "tronco")
+				@TrunkList(galeriaFilas())
+			</section>
+			<section class="seccion" aria-labelledby="g-ar">
+				<h2 id="g-ar">Código</h2>
+				@Breadcrumb(galeriaRuta())
+				<hr/>
+				<div class="caja">
+					@FileTree(galeriaArchivos())
+				</div>
+			</section>
+			<section class="seccion" aria-labelledby="g-pa">
+				<h2 id="g-pa">Panel, vacío y error</h2>
+				@Panel(PanelProps{Title: "Aprobaciones pendientes", Actions: accionReintentar()}) {
+					<p class="mut">Contenido del panel. Un panel no se anida dentro de otro.</p>
+				}
+				@EmptyState("Nada por aprobar", "Cuando un cambio toque una zona delicada, aparecerá aquí para que una persona lo decida.", nil)
+				@ErrorState("No se pudo leer el tronco", "jigd no respondió. Revisa que el servidor esté en marcha y reintenta.", accionReintentar())
+			</section>
+			<section class="seccion" aria-labelledby="g-fo">
+				<h2 id="g-fo">Formulario con error</h2>
+				@Form(FormProps{Action: "#", CSRF: "demo", Errors: galeriaErrores()}) {
+					@TextInput(FieldProps{ID: "f-nombre", Label: "Nombre del proyecto", Value: "jig", Hint: "Minúsculas, números y guiones.", Error: "Ya existe un proyecto con este nombre. Elige otro.", Required: true})
+					@TextInput(FieldProps{ID: "f-url", Label: "Enlace al espejo", Type: "url", Placeholder: "https://github.com/…", Optional: true})
+					@TextArea(FieldProps{ID: "f-desc", Label: "Descripción", Rows: 3, Optional: true})
+					<div class="form-acciones">
+						@Button(ButtonProps{Variant: "primario", Label: "Crear proyecto", Type: "submit"})
+						@Button(ButtonProps{Variant: "fantasma", Label: "Cancelar"})
+					</div>
+				}
+				<hr/>
+				@Flash("ok", "Proyecto creado.")
+				@Flash("aviso", "El respaldo tiene más de 24 horas.")
+				@Flash("peligro", "No se pudo guardar el cambio.")
+			</section>
+			<section class="seccion" aria-labelledby="g-pr">
+				<h2 id="g-pr">Prosa (README)</h2>
+				@Prose(proseMuestra)
+			</section>
+			<section class="seccion" aria-labelledby="g-di">
+				<h2 id="g-di">Diff virtualizado</h2>
+				<p class="mut">
+					Fixture:
+					<a href="?diff=chico">cambio pequeño</a>, <a href="?diff=grande">cambio grande (miles de líneas)</a>, <a href="?diff=error">error</a>, <a href="?diff=vacio">vacío</a>.
+				</p>
+				<hr/>
+				<div class="galeria-diff">
+					@DiffIsland(DiffIslandProps{Src: g.DiffSrc, Tx: 80, Why: g.WhySrc})
+				</div>
+			</section>
+		</div>
+	}
+}

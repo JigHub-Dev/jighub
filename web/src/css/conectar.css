@@ -1,0 +1,14 @@
+/* Ajustes → Conectar agente, y el bloque de código con botón de copiar (también en Identidad de CI). */
+.con-texto { max-width: var(--medida-lectura) }
+.con-texto code { overflow-wrap: anywhere }
+.ejemplo { margin: 0 0 var(--e5); max-width: 52rem }
+.ejemplo-cab { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); margin-bottom: var(--e2) }
+.ejemplo-cab h3 { margin: 0; font: 600 var(--t-cuerpo)/1.4 var(--f-titulo) }
+.ejemplo pre { margin: 0; padding: var(--e3) var(--e4); border: 1px solid var(--borde-fuerte); border-radius: var(--r-control); background: var(--sup-panel-2); overflow-x: auto }
+.ejemplo pre:focus-visible { outline: 2px solid var(--accion); outline-offset: 2px }
+.ejemplo code { font: 400 var(--t-codigo)/1.55 var(--f-codigo); white-space: pre-wrap; overflow-wrap: anywhere; background: none; border: 0; padding: 0 }
+.con-lista { max-width: 52rem; margin: 0 }
+.con-lista div { display: grid; grid-template-columns: 11rem 1fr; gap: var(--e1) var(--e4); padding: var(--e2) 0; border-top: 1px solid var(--borde) }
+.con-lista dd { margin: 0 }
+@media (max-width: 36rem) { .con-lista div { grid-template-columns: 1fr } }
+@media (pointer: coarse) { .ejemplo-cab .btn { min-height: 44px } }

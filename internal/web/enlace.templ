@@ -1,0 +1,62 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+templ jigLinkPage(vm JigLinkVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					if vm.Held {
+						<h1>{ vm.Ref.Project.Name } perdió su proyecto de jig</h1>
+						<p>En jig, <span class="mono">{ vm.JigName }</span> se borró y se volvió a crear fuera de jighub: el que hay ahora es otro proyecto.</p>
+					} else {
+						<h1>{ vm.Ref.Project.Name } está desligado de jig</h1>
+						<p>Ya no apunta a ningún proyecto de jig. El suyo se llamaba <span class="mono">{ vm.JigName }</span>.</p>
+					}
+				</div>
+			</header>
+			<section class="seccion">
+				<p>Un proyecto de jighub es para siempre de un solo proyecto de jig, porque su historia, sus revisiones y sus issues hablan de ese. Para usar otro, crea un proyecto nuevo.</p>
+			</section>
+			if vm.Held {
+				<section class="seccion">
+					<p>El registro es privado, solo lo ven sus dueños, jighub no escribe en jig y el espejo está pausado. No se ha borrado nada. Si en jig vuelve el proyecto original (por ejemplo, desde un respaldo), jighub lo reconoce solo; el espejo se reanuda a mano.</p>
+					<p class="mut">Creado ahora en jig: { vm.CreatedInJig }. Registrado en jighub: { vm.Registered }.</p>
+				</section>
+				<section class="seccion" aria-labelledby="otro-t">
+					<h2 id="otro-t">Es otro proyecto</h2>
+					<p class="mut">Este registro se desliga de jig y conserva sus conversaciones y accesos. El proyecto que hay ahora en jig no se toca. Solo se podrá volver a enlazar con el original, y lo hace la administración de la instalación.</p>
+					@jigLinkForm(vm, "otro", "Desligar")
+				</section>
+			}
+			<section class="seccion" aria-labelledby="mismo-t">
+				<h2 id="mismo-t">Volver a enlazar</h2>
+				if !vm.CanRelink {
+					<p>Solo la administración de la instalación puede volver a enlazarlo, y solo con su proyecto original.</p>
+				} else if vm.Seen == 0 {
+					<p>jig no tiene ahora ningún proyecto con ese nombre, o no contesta.</p>
+				} else if !vm.Same {
+					<p>El proyecto que hay hoy en jig con ese nombre no es el de este registro, así que no se puede enlazar.</p>
+				} else {
+					<p class="mut">jig tiene otra vez el proyecto original. El registro sigue privado y el espejo pausado hasta que alguien los cambie.</p>
+					@jigLinkForm(vm, "mismo", "Volver a enlazar")
+				}
+			</section>
+		</div>
+	}
+}
+
+templ jigLinkForm(vm JigLinkVM, decision, label string) {
+	<form class="form" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/enlace") }>
+		<input type="hidden" name="decision" value={ decision }/>
+		<input type="hidden" name="visto" value={ strconv.FormatInt(vm.Seen, 10) }/>
+		<div class="form-acciones">
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: label, Type: "submit"})
+		</div>
+	</form>
+}

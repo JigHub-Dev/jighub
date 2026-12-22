@@ -1,0 +1,52 @@
+/* Para mirar: filtros por tipo y proyecto, pospuestos, guardado y menú de posponer. */
+.bandeja-columna { display: grid; gap: var(--e5); min-width: 0 }
+
+.bandeja-filtros { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e2) var(--e4); margin-bottom: var(--e4) }
+.filtros-tipos { list-style: none; display: flex; flex-wrap: wrap; gap: var(--e1); margin: 0; padding: 0 }
+a.filtro { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; border-radius: var(--r-pildora); color: var(--texto-2); font: 500 var(--t-pequeno)/1 var(--f-ui); text-decoration: none; white-space: nowrap }
+a.filtro:hover { background: var(--sup-hover); color: var(--texto) }
+a.filtro[aria-current='true'] { background: var(--accion-suave); color: var(--accion-texto) }
+.filtro-cuenta { font-size: var(--t-micro); font-variant-numeric: tabular-nums; color: var(--texto-3) }
+.filtro[aria-current='true'] .filtro-cuenta { color: inherit }
+
+.menu-filtro > summary .i:last-child { color: var(--texto-3) }
+/* En pantallas estrechas los tipos pasan de pestañas a un menú: no caben en una fila. */
+.menu-filtro-tipo { display: none }
+@media (max-width: 700px) {
+  .bandeja-filtros { justify-content: flex-start }
+  .bandeja-filtros nav { display: none }
+  .menu-filtro-tipo { display: block }
+}
+.menu-filtro .menu-mas-cuerpo { left: 0; right: auto; min-width: 15rem; max-width: calc(100vw - var(--e8)) }
+.opcion-fila { display: flex; align-items: center; justify-content: space-between; gap: var(--e4) }
+.menu-mas-cuerpo a[aria-current='true'] { background: var(--accion-suave); color: var(--accion-texto) }
+
+.bandeja-vacia { display: flex; align-items: center; gap: var(--e3); margin: 0; padding: var(--e4); border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel); color: var(--texto-2) }
+.bandeja-vacia .i { color: var(--ok-texto) }
+.bandeja-vacia a { color: var(--accion-texto) }
+
+.bandeja-pospuestos { display: grid; gap: var(--e2) }
+.bandeja-pospuestos h2 { display: flex; align-items: center; gap: var(--e2); margin: 0; font: 600 var(--t-pequeno)/1.3 var(--f-ui); color: var(--texto-2) }
+.bandeja-pospuestos .bandeja-icono { color: var(--texto-3) }
+
+.bandeja-estados { display: flex; flex-wrap: wrap; gap: 0 var(--e3); margin-top: 2px }
+.estado-fila { display: inline-flex; align-items: center; gap: var(--e1); font-size: var(--t-micro); color: var(--texto-2) }
+.estado-fila .i { width: 12px; height: 12px }
+
+.vista-aviso { display: flex; align-items: center; gap: var(--e2); margin: 0; padding: var(--e2) var(--e3); border-radius: var(--r-control); background: var(--aviso-fondo); color: var(--aviso-texto); font-size: var(--t-pequeno) }
+.vista-pie { flex-direction: column; align-items: flex-start; gap: var(--e2) }
+.vista-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) }
+.vista-acciones-2 { margin-left: calc(var(--e2) * -1) }
+.vista-pie form { margin: 0 }
+.vista-pie [aria-pressed='true'] { background: var(--accion-suave); color: var(--accion-texto); border-color: transparent }
+
+.menu-posponer .menu-mas-cuerpo { top: auto; bottom: calc(100% + 4px); left: 0; right: auto; min-width: 17rem }
+.opcion-hora { display: flex; align-items: baseline; justify-content: space-between; gap: var(--e4) }
+.opcion-hora small { font-variant-numeric: tabular-nums; white-space: nowrap }
+@media (pointer: coarse) { .menu-mas-cuerpo .opcion-menu, .opcion-fila { min-height: 44px } a.filtro { min-height: 40px } }
+@media (max-width: 860px) { .menu-posponer .menu-mas-cuerpo { min-width: min(17rem, calc(100vw - var(--e8))) } }
+
+/* La vista previa no se ensancha con una ruta larga: las rutas se parten donde haga falta. */
+.vista { grid-template-columns: minmax(0, 1fr) }
+.vista-archivos .mono, .vista-cambio .mono { overflow-wrap: anywhere }
+.menu-filtro { min-width: 0; max-width: 100% }

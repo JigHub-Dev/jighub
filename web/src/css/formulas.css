@@ -1,0 +1,59 @@
+/* Fórmulas: MathML que pinta el navegador (internal/md/tex.go). La CSP no admite los estilos en línea de Temml, así que aquí
+   están sus clases (adaptadas de Temml-Local.css, MIT, © Ron Kok) y las jm-*, en que internal/md traduce esos estilos.
+   Todo cuelga de <math>: ninguna clase puede salirse de la fórmula. Y ninguna fórmula puede pintar fuera de su caja
+   (.formula, .formula-linea): con \raisebox y \rule de color taparía otros renglones de la página. */
+math { font-family: 'STIX Two Math', 'Cambria Math', 'Noto Sans Math', math; font-style: normal; font-weight: normal; letter-spacing: normal; line-height: normal; text-indent: 0; text-transform: none; font-feature-settings: 'dtls' off }
+math.tml-display { display: block; display: block math; width: 100% }
+.formula { display: block; overflow-x: auto; overflow-y: hidden; padding: var(--e1) 0; contain: paint }
+/* El relleno es para los trazos de una letra cursiva o un acento que rozan el borde: es sitio propio, no de un vecino. */
+.formula-linea { display: inline-block; overflow: clip; contain: paint; padding: 1px 2px }
+div.formula { margin: 0 0 1em }
+span.formula { margin: .5em 0 }
+.formula-fallo { font-family: var(--f-codigo); font-size: .875em; text-decoration: underline dotted var(--aviso-texto); text-underline-offset: 3px }
+
+math * { border-color: currentColor }
+math mfrac > :nth-child(2), math msqrt, math mover > :first-child { math-shift: compact }
+math .mathcal { font-feature-settings: 'ss01' }
+
+/* celdas: alineación, separación y líneas de matrices, casos y sistemas */
+math .tml-left { text-align: left; text-align: -webkit-left }
+math .tml-right { text-align: right; text-align: -webkit-right }
+math mtable.tml-jot > mtr > mtd { padding-top: .7ex; padding-bottom: .7ex }
+math mtable.tml-small mtd { padding-top: .35ex; padding-bottom: .35ex }
+math .jm-pl0 { padding-left: 0 } math .jm-pr0 { padding-right: 0 }
+math .jm-pl1 { padding-left: 1em } math .jm-pr1 { padding-right: 1em }
+math .jm-pla { padding-left: .5em } math .jm-pra { padding-right: .5em }
+math .jm-bl { border-left: .06em solid } math .jm-br { border-right: .06em solid }
+math .jm-bt { border-top: .06em solid } math .jm-bb { border-bottom: .06em solid }
+math .jm-dl { border-left: .06em dashed } math .jm-dr { border-right: .06em dashed }
+math .jm-dt { border-top: .06em dashed } math .jm-db { border-bottom: .06em dashed }
+math .jm-w50 { width: 50% } math .jm-w100 { width: 100% }
+math .jm-caja { border: 1px solid; padding: 3pt }
+math .jm-pad { padding: .3em }
+
+/* MathML Core no dibuja <menclose> (tachados) */
+math menclose { display: inline-block; position: relative; padding: .5ex 0 }
+math menclose > .tml-cancel { display: inline-block; position: absolute; left: .5px; bottom: 0; width: 100%; height: 100%; background-color: currentColor }
+math .upstrike { clip-path: polygon(.05em 100%, 0 calc(100% - .05em), calc(100% - .05em) 0, 100% .05em) }
+math .downstrike { clip-path: polygon(0 .05em, .05em 0, 100% calc(100% - .05em), calc(100% - .05em) 100%) }
+math .sout { clip-path: polygon(0 calc(55% + .0333em), 0 calc(55% - .0333em), 100% calc(55% - .0333em), 100% calc(55% + .0333em)) }
+math .tml-xcancel { clip-path: polygon(.05em 0, 0 .05em, calc(50% - .05em) 50%, 0 calc(100% - .05em), .05em 100%, 50% calc(50% + .05em), calc(100% - .05em) 100%, 100% calc(100% - .05em), calc(50% + .05em) 50%, 100% .05em, calc(100% - .05em) 0, 50% calc(50% - .05em)) }
+math .tml-fbox { border: 1px solid; padding: 3pt }
+
+/* corrección de cursiva en exponentes y acentos */
+@supports not (-moz-appearance: none) {
+  math .tml-sml-pad { padding-left: .05em }
+  math .tml-med-pad { padding-left: .1em }
+  math .tml-lrg-pad { padding-left: .15em }
+}
+@supports (-moz-appearance: none) {
+  math .tml-vec { transform: scale(.75) }
+}
+@supports (not (-webkit-backdrop-filter: blur(1px))) and (not (-moz-appearance: none)) {
+  math .chr-sml { transform: translate(.07em, 0) }
+  math .chr-sml-vec { transform: scale(.75) translate(.07em, 0) }
+  math .chr-med { transform: translate(.14em, 0) }
+  math .chr-med-vec { transform: scale(.75) translate(.14em, 0) }
+  math .chr-lrg { transform: translate(.21em, 0) }
+  math .chr-lrg-vec { transform: scale(.75) translate(.21em, 0) }
+}

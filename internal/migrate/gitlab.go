@@ -1,0 +1,424 @@
+package migrate
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"jighub/internal/issueimport"
+)
+
+// El origen GitLab: la API REST v4 de gitlab.com o de una instalación propia (dirección https), con el mismo cliente que usa la importación
+// de issues (internal/issueimport): paginación por X-Next-Page, límite de peticiones por RateLimit-* y Retry-After, y el token en la cabecera
+// PRIVATE-TOKEN, nunca en la dirección. Sin token vale el límite anónimo del servidor; para un proyecto privado hace falta un token con
+// permiso read_api. El proyecto es `grupo/subgrupo/proyecto`: su ruta con «/» viaja codificada (%2F) en la API.
+//
+// Lo que GitLab llama merge request entra por la misma pieza que los pull requests de GitHub, con su número propio (`!12`). Cuesta una
+// petición por página de cada lista y una por cada merge request (sus notas).
+
+func init() {
+	Register("gitlab", func(repo, token, base string) (Provider, error) {
+		p, err := issueimport.ParseGitLab("", repo)
+		if err != nil {
+			return nil, &PermanentError{Code: CodeInvalid, Msg: err.Error()}
+		}
+		gl := issueimport.NewGitLab(token, p)
+		if base != "" {
+			gl.Base = base
+		}
+		return &GitLab{gl: gl}, nil
+	})
+	RegisterServer("gitlab", func(server, repo string) (string, error) {
+		p, err := issueimport.ParseGitLab(server, repo)
+		if err != nil {
+			return "", err
+		}
+		// El repositorio se guarda como dirección completa y se reabre sacando de ella solo el servidor: una instalación bajo una subruta
+		// («https://empresa.com/gitlab») perdería esa subruta.
+		if u, err := url.Parse(p.Server); err != nil || u.Path != "" {
+			return "", errors.New("la dirección del servidor no lleva ruta: una instalación de GitLab bajo una subruta todavía no se admite")
+		}
+		return (&GitLab{gl: issueimport.NewGitLab("", p)}).RepoRef(), nil
+	})
+}
+
+// BlockPrivate deja al origen hablar solo con direcciones públicas (Service.openProvider).
+func (g *GitLab) BlockPrivate() { g.gl.BlockPrivate() }
+
+// GitLab es el Provider de GitLab.
+type GitLab struct {
+	gl *issueimport.GitLab
+
+	mu   sync.Mutex
+	info *glInfo
+}
+
+// Oversized es cuántos elementos saltó el cliente por tamaño.
+func (g *GitLab) Oversized() int { return g.gl.Oversized() }
+
+// NewGitLab arma el Provider con un cliente ya hecho (las pruebas cambian su base y su reloj).
+func NewGitLab(gl *issueimport.GitLab) *GitLab { return &GitLab{gl: gl} }
+
+var (
+	_ Provider      = (*GitLab)(nil)
+	_ IssueImporter = (*GitLab)(nil)
+	_ RepoRefer     = (*GitLab)(nil)
+	_ CustomServer  = (*GitLab)(nil)
+)
+
+func (g *GitLab) Name() string   { return "gitlab" }
+func (g *GitLab) Source() string { return g.gl.Origin().Source }
+func (g *GitLab) Requests() int  { return g.gl.Requests() }
+
+// CloneURL es la dirección https desde la que git trae el código.
+func (g *GitLab) CloneURL() string {
+	p := g.gl.Project()
+	return p.Server + "/" + p.Path + ".git"
+}
+
+// RepoRef es lo que hace falta para volver a abrir este origen: la ruta sola si el servidor es gitlab.com, y la dirección completa del
+// proyecto si es una instalación propia.
+func (g *GitLab) RepoRef() string {
+	p := g.gl.Project()
+	if p.Server == issueimport.DefaultGitLabServer {
+		return p.Path
+	}
+	return p.Server + "/" + p.Path
+}
+
+// ServerURL es la dirección del servidor si no es gitlab.com.
+func (g *GitLab) ServerURL() string {
+	if s := g.gl.Project().Server; s != issueimport.DefaultGitLabServer {
+		return s
+	}
+	return ""
+}
+
+type glInfo struct {
+	Path          string `json:"path_with_namespace"`
+	WebURL        string `json:"web_url"`
+	Visibility    string `json:"visibility"`
+	IssuesEnabled *bool  `json:"issues_enabled"`
+	MREnabled     *bool  `json:"merge_requests_enabled"`
+}
+
+// projectInfo lee el proyecto una sola vez por migración.
+func (g *GitLab) projectInfo(ctx context.Context) (glInfo, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.info != nil {
+		return *g.info, nil
+	}
+	var in glInfo
+	if err := g.gl.GetJSON(ctx, "", nil, &in); err != nil {
+		return glInfo{}, wrap(err)
+	}
+	g.info = &in
+	return in, nil
+}
+
+func (g *GitLab) Describe(ctx context.Context) (Repo, error) {
+	in, err := g.projectInfo(ctx)
+	if err != nil {
+		return Repo{}, err
+	}
+	name := in.Path
+	if name == "" {
+		name = g.gl.Project().Path
+	}
+	return Repo{FullName: name, URL: in.WebURL, Private: in.Visibility != "public"}, nil
+}
+
+type glUser struct {
+	Username string `json:"username"`
+}
+
+func glLogin(u *glUser) string {
+	if u == nil {
+		return ""
+	}
+	return u.Username
+}
+
+// glLabel es una etiqueta: con `with_labels_details` llega como objeto, y sin él, como texto.
+type glLabel struct{ Name, Color, Description string }
+
+func (l *glLabel) UnmarshalJSON(b []byte) error {
+	var name string
+	if json.Unmarshal(b, &name) == nil {
+		*l = glLabel{Name: name}
+		return nil
+	}
+	var o struct {
+		Name        string `json:"name"`
+		Color       string `json:"color"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(b, &o); err != nil {
+		return err
+	}
+	*l = glLabel{Name: o.Name, Color: o.Color, Description: o.Description}
+	return nil
+}
+
+func (l glLabel) label() Label {
+	return Label{Name: l.Name, Color: issueimport.GitLabColor(l.Color), Description: l.Description}
+}
+
+// glEach decodifica cada elemento de una lista paginada como T y lo entrega.
+func glEach[T any](ctx context.Context, g *GitLab, rest string, q url.Values, fn func(T) error) error {
+	return wrap(g.gl.Items(ctx, rest, q, func(raw json.RawMessage) error {
+		var it T
+		if err := json.Unmarshal(raw, &it); err != nil {
+			return issueimport.Unreadable("GitLab", err)
+		}
+		return fn(it)
+	}))
+}
+
+func (g *GitLab) Labels(ctx context.Context, fn func(Label) error) error {
+	return glEach(ctx, g, "/labels", url.Values{}, func(x glLabel) error { return fn(x.label()) })
+}
+
+func (g *GitLab) Milestones(ctx context.Context, fn func(Milestone) error) error {
+	type m struct {
+		Title       string  `json:"title"`
+		Description string  `json:"description"`
+		State       string  `json:"state"` // active | closed
+		DueDate     *string `json:"due_date"`
+	}
+	return glEach(ctx, g, "/milestones", url.Values{}, func(x m) error {
+		out := Milestone{Title: x.Title, Description: x.Description, Closed: x.State == "closed"}
+		if x.DueDate != nil {
+			if d, err := time.Parse("2006-01-02", *x.DueDate); err == nil {
+				out.Due = &d
+			}
+		}
+		return fn(out)
+	})
+}
+
+// tagCommit lee el commit al que apunta un tag. GitLab da el del objeto al que apunta el tag, ya sin la capa de un tag anotado.
+func (g *GitLab) tagCommit(ctx context.Context, tag string) (string, error) {
+	var t struct {
+		Commit struct {
+			ID string `json:"id"`
+		} `json:"commit"`
+	}
+	if err := g.gl.GetJSON(ctx, "/repository/tags/"+url.PathEscape(tag), nil, &t); err != nil {
+		if errors.Is(err, issueimport.ErrNotFound) { // el tag ya no existe: la versión queda sin marcador, y el motor lo dice
+			return "", nil
+		}
+		return "", wrap(err)
+	}
+	return t.Commit.ID, nil
+}
+
+func (g *GitLab) Releases(ctx context.Context, fn func(Release) error) error {
+	type r struct {
+		TagName     string    `json:"tag_name"`
+		Name        string    `json:"name"`
+		Description string    `json:"description"`
+		CreatedAt   time.Time `json:"created_at"`
+		ReleasedAt  time.Time `json:"released_at"`
+		Upcoming    bool      `json:"upcoming_release"`
+		Author      *glUser   `json:"author"`
+		Commit      struct {
+			ID string `json:"id"`
+		} `json:"commit"`
+		Links struct {
+			Self string `json:"self"`
+		} `json:"_links"`
+	}
+	p := g.gl.Project()
+	q := url.Values{"order_by": {"released_at"}, "sort": {"asc"}}
+	var list releaseList
+	err := glEach(ctx, g, "/releases", q, func(x r) error {
+		link := x.Links.Self
+		if link == "" {
+			link = p.Server + "/" + p.Path + "/-/releases/" + url.PathEscape(x.TagName)
+		}
+		// GitLab no tiene borradores: la «próxima versión» (fecha de publicación futura) es lo más parecido, y no se migra como publicada.
+		return list.add(Release{Tag: x.TagName, Title: x.Name, Body: x.Description, Author: glLogin(x.Author), URL: link, CommitSHA: x.Commit.ID,
+			Draft: x.Upcoming, CreatedAt: x.CreatedAt, PublishedAt: x.ReleasedAt})
+	})
+	over := err
+	if err != nil && !errors.Is(err, issueimport.ErrLimit) {
+		return err
+	}
+	all := list.all
+	sort.SliceStable(all, func(i, j int) bool { return when(all[i]).Before(when(all[j])) })
+	for _, rel := range all {
+		if rel.CommitSHA == "" && !rel.Draft {
+			if rel.CommitSHA, err = g.tagCommit(ctx, rel.Tag); err != nil {
+				return err
+			}
+		}
+		if err := fn(rel); err != nil {
+			return err
+		}
+	}
+	return over
+}
+
+// mrURL es la dirección de un merge request.
+func (g *GitLab) mrURL(number int) string {
+	p := g.gl.Project()
+	return p.Server + "/" + p.Path + "/-/merge_requests/" + strconv.Itoa(number)
+}
+
+func (g *GitLab) PullRequests(ctx context.Context, fn func(PullRequest) error) error {
+	in, err := g.projectInfo(ctx)
+	if err != nil {
+		return err
+	}
+	if in.MREnabled != nil && !*in.MREnabled { // sin merge requests: no hay nada que traer, y la API contestaría 403
+		return nil
+	}
+	type mr struct {
+		IID         int                          `json:"iid"`
+		Title       string                       `json:"title"`
+		Description string                       `json:"description"`
+		State       string                       `json:"state"` // opened | closed | merged | locked
+		WebURL      string                       `json:"web_url"`
+		Author      *glUser                      `json:"author"`
+		MergeSHA    string                       `json:"merge_commit_sha"`
+		SquashSHA   string                       `json:"squash_commit_sha"`
+		HeadSHA     string                       `json:"sha"`
+		MergedAt    *time.Time                   `json:"merged_at"`
+		ClosedAt    *time.Time                   `json:"closed_at"`
+		CreatedAt   time.Time                    `json:"created_at"`
+		UpdatedAt   time.Time                    `json:"updated_at"`
+		Source      string                       `json:"source_branch"`
+		Target      string                       `json:"target_branch"`
+		Labels      issueimport.Bounded[glLabel] `json:"labels"`
+		Milestone   *struct {
+			Title string `json:"title"`
+		} `json:"milestone"`
+	}
+	q := url.Values{"state": {"all"}, "order_by": {"created_at"}, "sort": {"asc"}, "with_labels_details": {"true"}}
+	return glEach(ctx, g, "/merge_requests", q, func(x mr) error {
+		if x.State != "merged" && x.State != "closed" { // los abiertos (y los que se están uniendo) no son historia todavía
+			return nil
+		}
+		p := PullRequest{Number: x.IID, Ref: "!" + strconv.Itoa(x.IID), Title: x.Title, Body: x.Description, Author: glLogin(x.Author), URL: x.WebURL,
+			HeadRef: x.Source, BaseRef: x.Target, CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt, Merged: x.State == "merged"}
+		if p.URL == "" {
+			p.URL = g.mrURL(x.IID)
+		}
+		if x.ClosedAt != nil {
+			p.ClosedAt = *x.ClosedAt
+		}
+		if p.Merged {
+			switch {
+			case x.MergedAt != nil:
+				p.MergedAt = *x.MergedAt
+			case x.ClosedAt != nil:
+				p.MergedAt = *x.ClosedAt
+			default:
+				p.MergedAt = x.UpdatedAt
+			}
+			// Fusión con commit de fusión; si no, el squash; si no, la fusión fue «fast-forward» y el último commit del MR es ya el del tronco.
+			for _, sha := range []string{x.MergeSHA, x.SquashSHA, x.HeadSHA} {
+				if sha != "" {
+					p.MergeSHA = sha
+					break
+				}
+			}
+		}
+		if x.Milestone != nil {
+			p.Milestone = x.Milestone.Title
+		}
+		for _, l := range x.Labels {
+			p.Labels = append(p.Labels, l.label())
+		}
+		return fn(p)
+	})
+}
+
+// Conversation lee las notas de un merge request, sin las que escribe el sistema («cambió la etiqueta», «unió») ni las internas. Las que
+// comentan una línea del diff van como comentarios de línea; GitLab no guarda las reseñas como textos aparte, así que no hay de ese tipo.
+func (g *GitLab) Conversation(ctx context.Context, number int) ([]Comment, error) {
+	type note struct {
+		ID        int64     `json:"id"`
+		Body      string    `json:"body"`
+		Author    *glUser   `json:"author"`
+		CreatedAt time.Time `json:"created_at"`
+		System    bool      `json:"system"`
+		Internal  bool      `json:"internal"`
+		Type      string    `json:"type"`
+		Position  *struct {
+			NewPath string `json:"new_path"`
+			OldPath string `json:"old_path"`
+			NewLine *int   `json:"new_line"`
+			OldLine *int   `json:"old_line"`
+		} `json:"position"`
+	}
+	base := g.mrURL(number)
+	t := conversation{max: g.gl.Limits()}
+	q := url.Values{"order_by": {"created_at"}, "sort": {"asc"}}
+	err := glEach(ctx, g, "/merge_requests/"+strconv.Itoa(number)+"/notes", q, func(x note) error {
+		if x.System || x.Internal || strings.TrimSpace(x.Body) == "" {
+			return nil
+		}
+		c := Comment{Kind: CommentIssue, ID: x.ID, Author: glLogin(x.Author), Body: x.Body, URL: base + "#note_" + strconv.FormatInt(x.ID, 10), CreatedAt: x.CreatedAt}
+		if x.Type == "DiffNote" && x.Position != nil {
+			c.Kind = CommentLine
+			c.Path = x.Position.NewPath
+			if c.Path == "" {
+				c.Path = x.Position.OldPath
+			}
+			switch {
+			case x.Position.NewLine != nil:
+				c.Line = *x.Position.NewLine
+			case x.Position.OldLine != nil:
+				c.Line = *x.Position.OldLine
+			}
+		}
+		return t.add(c)
+	})
+	var pe *PermanentError
+	if !g.gl.Authenticated() && errors.As(err, &pe) && pe.Code == CodeAuth { // las notas de un merge request piden token
+		return nil, nil
+	}
+	if err != nil && !errors.Is(err, issueimport.ErrLimit) {
+		return nil, err
+	}
+	out := t.all
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, err
+}
+
+// ImportIssues trae los issues con internal/issueimport (el mismo trabajo de «Importar issues»), con el mismo cliente. Los issues
+// confidenciales no se traen: el proyecto de jighub puede tener más lectores que el de GitLab.
+func (g *GitLab) ImportIssues(ctx context.Context, env IssueEnv, progress func(IssueProgress)) (IssueProgress, error) {
+	if env.Manager == nil {
+		return IssueProgress{}, &PermanentError{Code: CodeInvalid, Msg: "El gestor de issues no está conectado."}
+	}
+	in, err := g.projectInfo(ctx)
+	if err != nil {
+		return IssueProgress{}, err
+	}
+	if in.IssuesEnabled != nil && !*in.IssuesEnabled { // sin issues: no hay nada que traer, y el cliente de issues lo daría por error
+		return IssueProgress{}, nil
+	}
+	neutral := func(x issueimport.Run) IssueProgress {
+		out := IssueProgress{Total: x.Total, Created: x.Created, Updated: x.Updated, Unchanged: x.Unchanged, Failed: x.Failed, Skipped: x.Skipped, Errors: x.Errors, Omitted: x.Omitted}
+		if x.Skipped > 0 {
+			out.SkippedNote = strconv.Itoa(x.Skipped) + " issues confidenciales no se traen"
+		}
+		return out
+	}
+	run, err := env.Manager.ImportIssues(ctx, g.gl, env.Project, env.IncludeClosed, env.By, env.Check, func(x issueimport.Run) {
+		if progress != nil {
+			progress(neutral(x))
+		}
+	})
+	return neutral(run), wrap(err)
+}

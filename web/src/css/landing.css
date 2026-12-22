@@ -1,0 +1,119 @@
+/* La portada de jighub.dev sin sesión (portada.templ). Oscura siempre; la app conserva sus colores.
+   El roble de noche. Tinta sobre un fondo liso: el grabado siempre más tenue que el texto y un solo color para los
+   cambios que llegan. */
+@font-face { font-family: 'Caslon'; font-weight: 400; font-display: swap; src: url('../fonts/libre-caslon-display-400.woff2') format('woff2') }
+@font-face { font-family: 'Geist'; font-weight: 100 900; font-display: swap; src: url('../fonts/geist.woff2') format('woff2-variations') }
+@font-face { font-family: 'Geist Mono'; font-weight: 100 900; font-display: swap; src: url('../fonts/geist-mono.woff2') format('woff2-variations') }
+:root {
+  --titulo: 'Caslon', 'Iowan Old Style', Georgia, serif; --texto: 'Geist', system-ui, sans-serif; --mono: 'Geist Mono', ui-monospace, monospace;
+  --margen: clamp(20px, 4.4vw, 64px);
+}
+/* verde casi negro, el árbol en verde apagado, texto hueso y los cambios en azul claro */
+:root { color-scheme: dark; --fondo: #1e231f; --letra: #e2e7e0; --letra-2: #b9c2b8; --arbol: #4c5c51; --acento: #9db9f2; --linea: #343c35; --boton: #dde4da; --boton-letra: #171d18; --marco: #3a433b }
+
+* { box-sizing: border-box }
+html { scroll-behavior: auto }
+body { margin: 0; background: var(--fondo); color: var(--letra); font: 16px/1.55 var(--texto); -webkit-font-smoothing: antialiased }
+a { color: inherit }
+:focus-visible { outline: 2px solid var(--acento); outline-offset: 3px }
+code { font-family: var(--mono); font-size: .9em }
+.salto { position: absolute; left: -999px }
+.salto:focus { left: 16px; top: 16px; z-index: 9; background: var(--boton); color: var(--boton-letra); padding: 10px 14px }
+
+.cab { position: absolute; z-index: 3; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between; padding: 16px var(--margen) }
+.nombre { font: 400 32px/1 var(--titulo); text-decoration: none; min-height: 44px; display: flex; align-items: center }
+.cab nav { display: flex; align-items: center; gap: 28px }
+.enlace { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: var(--letra-2) }
+.enlace:hover { color: var(--letra); text-decoration: underline; text-underline-offset: 4px }
+
+.boton { display: inline-flex; align-items: center; justify-content: center; min-height: 54px; padding: 0 32px; border-radius: 4px; background: var(--boton); color: var(--boton-letra); font-size: 17px; font-weight: 600; text-decoration: none; cursor: pointer }
+.boton:hover { filter: brightness(1.18) }
+.boton:active { transform: translateY(1px) }
+
+/* la primera pantalla: texto a la izquierda, árbol a la derecha y debajo asoma jighub */
+.portada { --alto-pantalla: max(100svh, 760px); --asoma: clamp(190px, 29vh, 290px); position: relative; overflow-x: clip; height: calc(var(--alto-pantalla) - var(--asoma)) }
+.texto { position: absolute; z-index: 2; left: var(--margen); top: 0; bottom: 0; width: min(590px, 43vw); display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding-top: 72px }
+h1 { margin: 0; font: 400 clamp(46px, min(5.7vw, 9.6vh), 92px)/.99 var(--titulo); letter-spacing: -.014em; text-wrap: balance }
+.texto p { margin: clamp(16px, 2.6vh, 28px) 0 0; max-width: 29em; font-size: clamp(16px, 1.3vw, 19px); color: var(--letra-2) }
+
+/* los nudos del tronco quedan por encima de la pantalla: el más bajo está al 83 % del alto del grabado */
+.arbol { --alto: min(calc((var(--alto-pantalla) - var(--asoma) - 84px) / .85), 50vw); position: absolute; right: calc(var(--alto) * -.04); bottom: calc(var(--alto) * -.12); width: calc(var(--alto) * 1.239); aspect-ratio: 1530 / 1235 }
+.tinta { background: var(--arbol); -webkit-mask: url('../landing/roble-tinta.webp') center / contain no-repeat; mask: url('../landing/roble-tinta.webp') center / contain no-repeat }
+.arbol .tinta, .hebras { position: absolute; inset: 0; width: 100%; height: 100% }
+.hebras { fill: none; stroke: var(--acento); stroke-width: 5.5; stroke-linecap: round; overflow: visible }
+.hebras circle { fill: var(--fondo); stroke-width: 7 }
+
+/* cada cambio es el nombre en la punta de su hebra, sin caja */
+.llegan { list-style: none; margin: 0; padding: 0 }
+.llegan li { position: absolute; white-space: nowrap; font-size: 14px; line-height: 1.3; padding: 3px 8px; border-radius: 4px; background: var(--fondo); color: var(--letra-2) }
+.llegan code { color: var(--acento); font-weight: 600 }
+.llegan b { color: var(--letra); font-weight: 600 }
+.c1 { left: 11.1%; top: 26.7%; transform: translate(-12px, -135%) }
+.c2 { left: 68%; top: 7.3%; transform: translate(-36px, -100%) }
+.c3 { left: 93.5%; top: 53.4%; transform: translate(-97%, -140%) }
+
+/* debajo: el producto. La primera pantalla de jighub continúa el tronco */
+.seccion { position: relative; max-width: 1360px; margin: 0 auto; padding: 160px var(--margen) 0 }
+.primera { padding-top: 0 }
+.pantalla { margin: 0; border: 1px solid var(--marco); border-radius: 12px; overflow: hidden; box-shadow: 0 30px 60px -40px rgb(10 20 14 / .55) }
+.pantalla img { display: block; width: 100%; height: auto }
+h2 { margin: 0; font: 400 clamp(34px, 4vw, 58px)/1.06 var(--titulo); letter-spacing: -.01em; text-wrap: balance }
+.dice { text-align: center }
+.dice p { margin: 16px auto 0; max-width: 32em; font-size: clamp(17px, 1.3vw, 19px); color: var(--letra-2) }
+.primera .dice { margin-top: 56px }
+.dice + .pantalla { margin-top: 44px }
+.lado { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: clamp(32px, 5vw, 80px); align-items: center }
+.lado .dice { text-align: left } .lado .dice p { margin-left: 0 }
+
+/* las órdenes de jig: una lista, no una ventana de adorno */
+.ordenes { list-style: none; margin: 44px auto 0; padding: 0; max-width: 780px; border-top: 1px solid var(--linea) }
+.ordenes li { display: grid; grid-template-columns: 11em minmax(0, 1fr); gap: 4px 24px; align-items: baseline; padding: 14px 0; border-bottom: 1px solid var(--linea) }
+.ordenes span { color: var(--letra-2) }
+.ordenes code { overflow-wrap: anywhere; color: var(--letra) }
+
+.cierre { text-align: center; padding: 176px 20px 0; overflow: hidden }
+.cierre .tinta { margin: 24px auto 0; width: min(880px, 100%); aspect-ratio: 1530 / 1235 }
+
+.pie { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 32px; padding: 20px var(--margen) 84px; border-top: 1px solid var(--linea); color: var(--letra-2); font-size: 14px }
+.pie p { margin: 0 }
+.pie a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px }
+.acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px }
+.texto .acciones { margin-top: clamp(20px, 3.2vh, 34px) }
+.cierre .acciones { justify-content: center; margin-top: 32px }
+
+/* los rótulos están desde el principio; solo se trazan las líneas, una vez y en menos de 2 s */
+@media (prefers-reduced-motion: no-preference) {
+  .llega .hebras path:not(.tronco) { stroke-dasharray: 1000 2000; animation: traza 1.2s cubic-bezier(.5, 0, .2, 1) backwards }
+  .llega .hebras path.h2 { animation-delay: .3s } .llega .hebras path.h3 { animation-delay: .6s }
+}
+@keyframes traza { from { stroke-dashoffset: 1000 } to { stroke-dashoffset: 0 } }
+
+/* tabletas en vertical y móvil: una columna */
+@media (max-width: 760px), (max-aspect-ratio: 1/1) {
+  .portada { height: auto; padding-top: 88px }
+  .texto { position: static; width: auto; padding: 0 var(--margen) }
+  .arbol { position: relative; --alto: auto; width: 100%; right: auto; bottom: auto; margin: 12px 0 -5% }
+  .c1 { left: 6%; top: 24%; transform: translate(0, -100%) }
+  .c2 { left: 68%; top: 6%; transform: translate(-30%, -60%) }
+  .c3 { left: 97%; top: 55%; transform: translate(-100%, -130%) }
+}
+@media (max-width: 760px) {
+  .ancla { display: none !important }
+  .cab { padding: 10px 16px } .nombre { font-size: 28px }
+  .portada { padding-top: 68px }
+  h1 { font-size: clamp(36px, 10.6vw, 56px) }
+  .texto p { margin-top: 12px }
+  .texto .acciones { margin-top: 16px } .texto .boton { min-height: 50px }
+  .tinta { -webkit-mask-image: url('../landing/roble-movil-tinta.webp'); mask-image: url('../landing/roble-movil-tinta.webp') }
+  .arbol { margin-top: 4px }
+  .llegan li { font-size: 12px; padding: 2px 5px }
+  .llegan span { display: none }
+  .seccion { padding: 112px 16px 0 } .primera { padding-top: 0 }
+  .ordenes { margin-top: 28px } .ordenes li { grid-template-columns: minmax(0, 1fr) }
+  .lado { display: flex; flex-direction: column-reverse; gap: 28px }
+  .dice, .lado .dice, .cierre { text-align: left } .cierre .acciones { justify-content: flex-start } .dice p { margin-inline: 0 }
+  .primera .dice { margin-top: 40px }
+  .dice + .pantalla { margin-top: 28px }
+  .cierre { padding: 112px 16px 0 }
+  .pie { padding-inline: 16px }
+}

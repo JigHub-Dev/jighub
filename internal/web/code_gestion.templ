@@ -1,0 +1,257 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+// Las acciones sobre la carpeta que se mira, en una fila encima de la lista (code_edicion.go: editAccess).
+templ folderActions(a EditAccess) {
+	if a.Closed {
+		@closedNote()
+	}
+	if a.Show && a.Editable && a.CreateHref != "" {
+		<div class="cod-gestion" role="group" aria-label="Cambiar esta carpeta">
+			<a class="btn" href={ templ.SafeURL(a.UploadHref) } title={ editButtonTitle(a) }>
+				@ui.Icon("upload")
+				<span>Subir archivos</span>
+			</a>
+			<a class="btn" href={ templ.SafeURL(a.CreateHref) } title={ editButtonTitle(a) }>
+				@ui.Icon("file-plus")
+				<span>Crear archivo</span>
+			</a>
+			<a class="btn" href={ templ.SafeURL(a.FolderHref) }>
+				@ui.Icon("folder")
+				<span>Nueva carpeta</span>
+			</a>
+			if a.MoveHref != "" {
+				<a class="btn" href={ templ.SafeURL(a.MoveHref) }>
+					@ui.Icon("corner-down-right")
+					<span>Renombrar o mover</span>
+				</a>
+			}
+			if a.DeleteHref != "" {
+				<a class="btn" href={ templ.SafeURL(a.DeleteHref) }>
+					@ui.Icon("trash-2")
+					<span>Eliminar carpeta</span>
+				</a>
+			}
+			if a.Proposes {
+				<span class="ed-aviso-punta">Tus cambios entran como propuesta.</span>
+			}
+		</div>
+	}
+}
+
+templ gestionPage(vm GestionVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-edicion pagina-angosta" hx-boost="false">
+			<header class="pagina-cab">
+				<div>
+					<h1 class="mono-titulo">{ vm.Heading() }</h1>
+					<p>{ vm.Intro() }</p>
+				</div>
+			</header>
+			@zoneNoteView(vm.Zone)
+			if vm.Config {
+				<p class="nota-zona" role="note">
+					@ui.Icon("info")
+					<span>Esto toca <span class="mono">jig.toml</span>, la configuración del proyecto: jig puede retenerlo hasta que alguien lo apruebe.</span>
+				</p>
+			}
+			if vm.Alert != "" {
+				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
+			}
+			if vm.Conflict != nil {
+				@gestionConflictView(vm)
+			}
+			if vm.Dir && !vm.Gone && vm.Count > 0 {
+				<section class="caja ges-caja" aria-labelledby="ges-toca">
+					<header class="caja-cab"><h2 id="ges-toca">{ vm.Affected() }</h2></header>
+					if len(vm.Paths) > 0 {
+						@gestionPaths(vm.Paths, "Archivos que toca", vm.More)
+					}
+				</section>
+			}
+			if vm.Gone {
+				<div class="ed-form">
+					if vm.Move {
+						<div class="campo">
+							<label for="ges-destino">La ruta nueva que escribiste</label>
+							<input class="entrada mono" id="ges-destino" type="text" value={ vm.Form.Dest } readonly/>
+						</div>
+					}
+					<div class="campo">
+						<label for="ed-motivo">El motivo que escribiste</label>
+						<input class="entrada" id="ed-motivo" type="text" value={ vm.Form.Motive } readonly/>
+					</div>
+					<p><a class="btn" href={ templ.SafeURL(vm.CancelHref) }>Volver al código</a></p>
+				</div>
+			} else if vm.Blocked != "" {
+				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Blocked }</span></p>
+				<p><a class="btn" href={ templ.SafeURL(vm.CancelHref) }>Volver</a></p>
+			} else {
+				@gestionFormView(vm)
+			}
+		</div>
+	}
+}
+
+templ gestionFormView(vm GestionVM) {
+	<form class="ed-form" method="post" action={ templ.SafeURL(vm.Action()) } data-conserva={ vm.Form.Orig }>
+		<input type="hidden" name="base" value={ strconv.FormatUint(vm.Form.Base, 10) }/>
+		<input type="hidden" name="huella" value={ vm.Form.Stamp }/>
+		<input type="hidden" name="ruta_orig" value={ vm.Form.Orig }/>
+		if vm.Move {
+			<div class="campo">
+				<label for="ges-destino">Ruta nueva</label>
+				<input class="entrada mono" id="ges-destino" type="text" name="ruta" value={ vm.Form.Dest } required maxlength="1024" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus aria-describedby="ges-destino-ayuda"/>
+				<p id="ges-destino-ayuda" class="campo-ayuda">
+					La ruta completa desde la raíz del proyecto, con el nombre. Si termina en «/», entra en esa carpeta sin cambiar de nombre. Las carpetas que falten se crean.
+				</p>
+			</div>
+		} else if !vm.Dir {
+			<p class="ed-confirma">
+				Vas a eliminar <span class="mono">{ vm.Form.Orig }</span>
+				if vm.Size > 0 {
+					({ humanSize(vm.Size) })
+				}
+				del tronco.
+			</p>
+		}
+		<fieldset class="ed-guardar">
+			<legend>
+				if vm.Move {
+					Guardar el cambio
+				} else {
+					Confirmar
+				}
+			</legend>
+			<div class="campo">
+				<label for="ed-motivo">{ vm.MotiveLabel() }</label>
+				<input class="entrada" id="ed-motivo" type="text" name="motivo" value={ vm.Form.Motive } required maxlength="200" autocomplete="off" placeholder="Qué cambia y por qué, en una frase"/>
+				if vm.Direct {
+					<p class="campo-ayuda">El motivo y las notas quedan en la historia del proyecto para siempre: no se pueden editar ni borrar.</p>
+				}
+			</div>
+			<div class="campo">
+				<label for="ed-notas">Notas <span class="opcional">(opcional, markdown)</span></label>
+				<textarea class="entrada" id="ed-notas" name="notas" rows="3" maxlength="20000">{ vm.Form.Notes }</textarea>
+			</div>
+			if vm.Mass != nil {
+				<p class="prop-alerta" role="alert">
+					@ui.Icon("triangle-alert")
+					<span>jig frena los borrados grandes y este quita { strconv.Itoa(vm.Mass.Lost) } de los { strconv.Itoa(vm.Mass.Total) } archivos del proyecto. No se hizo nada. Si es lo que quieres, marca la casilla y confirma otra vez.</span>
+				</p>
+				<label class="ges-masivo">
+					<input type="checkbox" name="masivo" value="1" required/>
+					<span>Sí, quiero quitar { strconv.Itoa(vm.Mass.Lost) } archivos de una vez</span>
+				</label>
+			} else if vm.Form.Mass {
+				<input type="hidden" name="masivo" value="1"/>
+			}
+			<div class="form-acciones">
+				<button class={ "btn", templ.KV("btn-primario", vm.Move), templ.KV("btn-peligro", !vm.Move) } type="submit">
+					if vm.Move {
+						@ui.Icon("corner-down-right")
+					} else {
+						@ui.Icon("trash-2")
+					}
+					<span>{ vm.Button() }</span>
+				</button>
+				<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>Cancelar</a>
+			</div>
+		</fieldset>
+	</form>
+}
+
+templ gestionPaths(paths []string, label string, more int) {
+	<ul class="ges-lista" role="list" aria-label={ label } tabindex="0">
+		for _, p := range paths {
+			<li class="mono">{ p }</li>
+		}
+		if more > 0 {
+			<li class="ges-mas">y { plural(more, "archivo más", "archivos más") }</li>
+		}
+	</ul>
+}
+
+// ---------- el tronco cambió mientras tanto ----------
+
+templ gestionConflictView(vm GestionVM) {
+	<section class="caja ed-conflicto" aria-labelledby="ges-conf-t">
+		<header class="caja-cab">
+			<h2 id="ges-conf-t">
+				if vm.Gone {
+					Ya no está en el tronco
+				} else {
+					El tronco cambió mientras tanto
+				}
+			</h2>
+		</header>
+		<div class="caja-cuerpo ed-conf-cuerpo">
+			<p>
+				Abriste la página en <span class="mono">{ at(vm.Conflict.Base) }</span> y el tronco ya va en <span class="mono">{ at(vm.Conflict.Tip) }</span>.
+				No se hizo nada.
+				if vm.Gone {
+					Alguien eliminó o movió <span class="mono">{ vm.Form.Orig }</span>.
+				} else {
+					Mira estas rutas y confirma otra vez si sigues queriendo hacerlo: lo que escribiste sigue abajo.
+				}
+			</p>
+			@gestionChanged("Archivos nuevos", vm.Conflict.Added)
+			@gestionChanged("Archivos que cambiaron", vm.Conflict.Changed)
+			@gestionChanged("Archivos que ya no están", vm.Conflict.Removed)
+		</div>
+	</section>
+}
+
+templ gestionChanged(title string, paths []string) {
+	if len(paths) > 0 {
+		<div>
+			<h3 class="ges-conf-t">{ title }</h3>
+			@gestionPaths(paths[:min(len(paths), gestionListMax)], title, len(paths)-min(len(paths), gestionListMax))
+		</div>
+	}
+}
+
+// ---------- nueva carpeta ----------
+
+templ newFolderPage(vm NewFolderVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-edicion pagina-angosta" hx-boost="false">
+			<header class="pagina-cab">
+				<div>
+					<h1>Nueva carpeta</h1>
+					<p>jig no guarda carpetas vacías: una carpeta existe cuando tiene al menos un archivo. Ponle nombre a la carpeta y a su primer archivo; después lo escribes y lo guardas con su motivo.</p>
+				</div>
+			</header>
+			if vm.Alert != "" {
+				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
+			}
+			<form class="ed-form" method="get" action={ templ.SafeURL(vm.Action) }>
+				<div class="campo">
+					<label for="ges-carpeta">Nombre de la carpeta</label>
+					<input class="entrada mono" id="ges-carpeta" type="text" name="carpeta" value={ vm.Folder } required maxlength="255" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus aria-describedby="ges-carpeta-ayuda"/>
+					<p id="ges-carpeta-ayuda" class="campo-ayuda">
+						if vm.Dir == "" {
+							Se crea en la raíz del proyecto.
+						} else {
+							Se crea dentro de <span class="mono">{ vm.Dir }/</span>.
+						}
+						Puedes anidar varias, como guias/api.
+					</p>
+				</div>
+				<div class="campo">
+					<label for="ges-archivo">Primer archivo</label>
+					<input class="entrada mono" id="ges-archivo" type="text" name="archivo" value={ vm.File } required maxlength="255" autocomplete="off" autocapitalize="off" spellcheck="false"/>
+				</div>
+				<div class="form-acciones">
+					<button class="btn btn-primario" type="submit">Seguir en el editor</button>
+					<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>Cancelar</a>
+				</div>
+			</form>
+		</div>
+	}
+}

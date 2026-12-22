@@ -1,0 +1,888 @@
+// Package authz decide qué puede hacer cada quien en jighub. Hay una sola puerta: Can(actor, acción, recurso).
+//
+// Todas las rutas web, la API y los tokens pasan por aquí; nadie compara roles por su cuenta.
+//
+// Roles (misma escala en la organización y en el proyecto): reader < contributor < maintainer < owner.
+//
+// Visibilidad de un proyecto:
+//   - public: lo lee cualquiera, incluso sin cuenta; comentar y proponer pide cuenta.
+//   - internal: lo lee toda la organización (cualquier rol); fuera de ella, nadie.
+//   - private: solo quien tiene un rol en el proyecto (directo o por un equipo) y los dueños de la organización.
+//
+// El rol de una persona en la organización vale también como rol base en los proyectos públicos e internos de esa
+// organización; en uno privado no cuenta (salvo el dueño de la organización, que es dueño de todo lo suyo).
+// Las acciones que deciden sobre permisos (acceso, visibilidad, borrar, miembros, agentes, tokens) son de personas:
+// un agente nunca las hace, tenga el rol que tenga. Un token solo puede lo que su titular puede Y lo que su alcance
+// declara (permisos y, si los hay, proyectos concretos).
+package authz
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/store"
+)
+
+// Role es un nivel de acceso.
+type Role string
+
+const (
+	RoleNone        Role = ""
+	RoleReader      Role = "reader"
+	RoleContributor Role = "contributor"
+	RoleMaintainer  Role = "maintainer"
+	RoleOwner       Role = "owner"
+)
+
+// Roles lista los roles de menor a mayor.
+var Roles = []Role{RoleReader, RoleContributor, RoleMaintainer, RoleOwner}
+
+// Rank ordena los roles; 0 es «ninguno».
+func (r Role) Rank() int {
+	switch r {
+	case RoleReader:
+		return 1
+	case RoleContributor:
+		return 2
+	case RoleMaintainer:
+		return 3
+	case RoleOwner:
+		return 4
+	}
+	return 0
+}
+
+// AtLeast dice si r alcanza el rol min.
+func (r Role) AtLeast(min Role) bool { return r.Rank() >= min.Rank() && r.Rank() > 0 }
+
+// Valid dice si es uno de los cuatro roles.
+func (r Role) Valid() bool { return r.Rank() > 0 }
+
+// Label es el nombre que ve la persona.
+func (r Role) Label() string {
+	switch r {
+	case RoleReader:
+		return "Lector"
+	case RoleContributor:
+		return "Contribuidor"
+	case RoleMaintainer:
+		return "Mantenedor"
+	case RoleOwner:
+		return "Dueño"
+	}
+	return "Sin acceso"
+}
+
+// Describe dice en una frase qué permite el rol (para los formularios).
+func (r Role) Describe() string {
+	switch r {
+	case RoleReader:
+		return "Ve el código, la historia y las conversaciones."
+	case RoleContributor:
+		return "Además entra cambios al tronco."
+	case RoleMaintainer:
+		return "Además aprueba zonas protegidas y ajusta el proyecto."
+	case RoleOwner:
+		return "Además decide el acceso, la visibilidad y el borrado."
+	}
+	return ""
+}
+
+// ParseRole valida un texto como rol.
+func ParseRole(s string) (Role, error) {
+	r := Role(strings.TrimSpace(s))
+	if !r.Valid() {
+		return RoleNone, fmt.Errorf("el rol %q no existe: usa reader, contributor, maintainer u owner", s)
+	}
+	return r, nil
+}
+
+// MaxRole devuelve el mayor de dos roles.
+func MaxRole(a, b Role) Role {
+	if b.Rank() > a.Rank() {
+		return b
+	}
+	return a
+}
+
+// Visibility de un proyecto.
+const (
+	VisPrivate  = "private"
+	VisInternal = "internal"
+	VisPublic   = "public"
+)
+
+// VisibilityLabel es el nombre que ve la persona.
+func VisibilityLabel(v string) string {
+	switch v {
+	case VisPublic:
+		return "Público"
+	case VisInternal:
+		return "Interno"
+	}
+	return "Privado"
+}
+
+// Action es algo que se puede hacer. Los nombres son estables: los usan los tokens, la API y la auditoría.
+type Action string
+
+const (
+	ProjectRead       Action = "project.read"
+	ProjectComment    Action = "project.comment"
+	ProjectPropose    Action = "project.propose"
+	ProjectLand       Action = "project.land"
+	ProjectChecks     Action = "project.checks" // reportar estados de CI sobre un @N
+	ProjectApprove    Action = "project.approve"
+	ProjectSettings   Action = "project.settings"
+	ProjectAccess     Action = "project.access"
+	ProjectVisibility Action = "project.visibility"
+	ProjectDelete     Action = "project.delete"
+
+	OrgRead          Action = "org.read"
+	OrgProjectCreate Action = "org.project.create"
+	OrgTeamsManage   Action = "org.teams.manage"
+	OrgMembersManage Action = "org.members.manage"
+	OrgSettings      Action = "org.settings"
+	OrgAudit         Action = "org.audit.read"
+	OrgAgentCreate   Action = "org.agent.create"
+	OrgBillingRead   Action = "org.billing.read" // ver el plan, el uso y las facturas
+	OrgBilling       Action = "org.billing"      // cambiar de plan, cancelar y elegir el método de pago de prueba
+	OrgSecurity      Action = "org.security"     // la política «exigir 2FA o passkey»; no la frena la propia política (fuerte.go)
+
+	UserRead    Action = "user.read"
+	UserReplies Action = "user.saved_replies" // leer y editar las respuestas guardadas propias (recurso: el propio usuario; solo personas)
+	// Destacar, observar y seguir con la propia cuenta (recurso: el propio usuario). Observar es además solo de personas.
+	UserCommunity Action = "user.community"
+	AgentCreate   Action = "agent.create" // un agente propio (recurso: el propio usuario)
+	AgentManage   Action = "agent.manage" // perfil, tokens y baja de un agente (recurso: el agente)
+	TokenManage   Action = "token.manage" // tokens propios (recurso: el propio usuario)
+	InstanceRead  Action = "instance.admin"
+)
+
+// projectMin es el rol mínimo de cada acción de proyecto; humanOnly las reserva a personas.
+var projectMin = map[Action]struct {
+	role      Role
+	humanOnly bool
+	needsUser bool // pide cuenta aunque el proyecto sea público
+	orgOwner  bool // lo decide un dueño de la organización: ser dueño del proyecto no basta
+}{
+	ProjectRead:       {role: RoleReader},
+	ProjectComment:    {role: RoleReader, needsUser: true},
+	ProjectPropose:    {role: RoleReader, needsUser: true},
+	ProjectLand:       {role: RoleContributor, needsUser: true},
+	ProjectChecks:     {role: RoleContributor, needsUser: true},
+	ProjectApprove:    {role: RoleMaintainer, needsUser: true},
+	ProjectSettings:   {role: RoleMaintainer, needsUser: true},
+	ProjectAccess:     {role: RoleOwner, humanOnly: true, needsUser: true},
+	ProjectVisibility: {role: RoleOwner, humanOnly: true, needsUser: true},
+	ProjectDelete:     {role: RoleOwner, humanOnly: true, needsUser: true, orgOwner: true},
+}
+
+// orgMin es el rol mínimo en la organización de cada acción de organización.
+var orgMin = map[Action]struct {
+	role      Role
+	humanOnly bool
+}{
+	OrgRead:          {role: RoleReader},
+	OrgProjectCreate: {role: RoleMaintainer},
+	OrgTeamsManage:   {role: RoleMaintainer, humanOnly: true},
+	OrgMembersManage: {role: RoleOwner, humanOnly: true},
+	OrgSettings:      {role: RoleOwner, humanOnly: true},
+	OrgAudit:         {role: RoleOwner, humanOnly: true},
+	OrgAgentCreate:   {role: RoleMaintainer, humanOnly: true},
+	OrgBillingRead:   {role: RoleMaintainer, humanOnly: true},
+	OrgBilling:       {role: RoleOwner, humanOnly: true},
+	OrgSecurity:      {role: RoleOwner, humanOnly: true},
+}
+
+// TokenGrantable son las acciones que un token puede llevar en su alcance. Las que deciden permisos, agentes y tokens
+// quedan fuera: se hacen con la sesión de una persona.
+var TokenGrantable = []Action{ProjectRead, ProjectComment, ProjectPropose, ProjectLand, ProjectChecks, ProjectApprove, ProjectSettings, OrgProjectCreate, OrgRead, UserRead, UserReplies, UserCommunity}
+
+// ActionLabel es la descripción corta de una acción de token.
+func ActionLabel(a Action) string {
+	switch a {
+	case ProjectRead:
+		return "Leer código e historia"
+	case ProjectComment:
+		return "Comentar"
+	case ProjectPropose:
+		return "Proponer cambios"
+	case ProjectLand:
+		return "Entrar cambios al tronco"
+	case ProjectChecks:
+		return "Reportar estados de CI"
+	case ProjectApprove:
+		return "Aprobar zonas protegidas"
+	case ProjectSettings:
+		return "Ajustar el proyecto"
+	case OrgProjectCreate:
+		return "Crear proyectos"
+	case OrgRead:
+		return "Ver la organización y sus miembros"
+	case UserRead:
+		return "Ver el perfil propio"
+	case UserReplies:
+		return "Leer y editar tus respuestas guardadas"
+	case UserCommunity:
+		return "Destacar, observar y seguir"
+	}
+	return string(a)
+}
+
+// IsTokenGrantable dice si una acción puede ir en un token.
+func IsTokenGrantable(a Action) bool {
+	for _, g := range TokenGrantable {
+		if g == a {
+			return true
+		}
+	}
+	return false
+}
+
+// TokenScope es el alcance de un token: lo que declara, no lo que su titular puede (eso se intersecta al decidir).
+type TokenScope struct {
+	ID          uuid.UUID
+	Permissions map[Action]bool
+	// ProjectIDs vacío (nil) significa «todos los proyectos a los que el titular tiene acceso».
+	ProjectIDs map[uuid.UUID]bool
+	// OrgIDs (solo tokens de aplicaciones OAuth) limita el token a esas organizaciones enteras, sumadas a ProjectIDs: un proyecto
+	// vale si está en ProjectIDs o es de una de estas organizaciones. Con ambos vacíos el token vale en todo lo del titular.
+	OrgIDs map[uuid.UUID]bool
+	// DenyOrgs son organizaciones donde el token nunca vale: las que exigen aprobar aplicaciones y no aprobaron la de este token.
+	DenyOrgs map[uuid.UUID]bool
+	// Issuer es quién emitió un token largo (uuid.Nil: ya no se sabe); nil en los demás tokens. Solo importa en el de un agente
+	// de una organización (agentes.go).
+	Issuer *uuid.UUID
+}
+
+// Actor es quien actúa: nadie (anónimo), una persona o un agente, con o sin token.
+type Actor struct {
+	ID       uuid.UUID // uuid.Nil es un anónimo
+	Kind     string    // person o agent
+	Handle   string
+	Admin    bool // administrador de la instalación
+	Disabled bool
+	Token    *TokenScope
+}
+
+// Anonymous es quien no ha entrado.
+func Anonymous() Actor { return Actor{} }
+
+// ActorOf arma el actor de una cuenta (sesión web, sin token).
+func ActorOf(u store.User) Actor {
+	return Actor{ID: u.ID, Kind: u.Kind, Handle: u.Handle, Admin: u.IsInstanceAdmin, Disabled: u.DisabledAt.Valid}
+}
+
+// IsAnonymous dice si no hay cuenta.
+func (a Actor) IsAnonymous() bool { return a.ID == uuid.Nil }
+
+// IsHuman dice si es una persona (no un agente).
+func (a Actor) IsHuman() bool { return !a.IsAnonymous() && a.Kind != "agent" }
+
+// WithToken devuelve el actor limitado por el alcance de un token.
+func (a Actor) WithToken(t TokenScope) Actor { a.Token = &t; return a }
+
+// Kind de recurso.
+type Kind string
+
+const (
+	KindInstance Kind = "instance"
+	KindOrg      Kind = "org"
+	KindProject  Kind = "project"
+	KindAgent    Kind = "agent"
+	KindUser     Kind = "user"
+)
+
+// Resource es sobre qué se actúa. Los campos que ya se conocen evitan consultas; el resto se carga al decidir.
+type Resource struct {
+	Kind       Kind
+	OrgID      uuid.UUID
+	ProjectID  uuid.UUID
+	Visibility string // del proyecto, si ya se leyó
+	// Held: el proyecto de jig se volvió a crear por fuera y nadie ha decidido si es el mismo (accounts/identidad.go). Solo lo
+	// ven sus dueños.
+	Held   bool
+	UserID uuid.UUID
+	// Del agente (KindAgent): su responsable.
+	ResponsibleUser uuid.UUID
+	ResponsibleOrg  uuid.UUID
+}
+
+// ProjectRes es el recurso de un proyecto ya leído.
+func ProjectRes(p store.Project) Resource {
+	return Resource{Kind: KindProject, OrgID: p.OrgID, ProjectID: p.ID, Visibility: p.Visibility, Held: p.JigdDoubtMs != nil}
+}
+
+// OrgRes es el recurso de una organización.
+func OrgRes(id uuid.UUID) Resource { return Resource{Kind: KindOrg, OrgID: id} }
+
+// UserRes es el recurso de una cuenta (tokens y agentes propios).
+func UserRes(id uuid.UUID) Resource { return Resource{Kind: KindUser, UserID: id} }
+
+// AgentRes es el recurso de un agente ya leído.
+func AgentRes(u store.User) Resource {
+	r := Resource{Kind: KindAgent, UserID: u.ID}
+	if u.ResponsibleUserID != nil {
+		r.ResponsibleUser = *u.ResponsibleUserID
+	}
+	if u.ResponsibleOrgID != nil {
+		r.ResponsibleOrg = *u.ResponsibleOrgID
+	}
+	return r
+}
+
+// Decision es el veredicto y su razón (la auditoría y los mensajes la usan).
+type Decision struct {
+	Allowed bool
+	Reason  string
+	Role    Role // rol efectivo sobre el proyecto o la organización, si se calculó
+}
+
+// Authorizer decide con los datos de la base.
+type Authorizer struct {
+	q store.Querier
+}
+
+// New crea el Authorizer.
+func New(q store.Querier) *Authorizer { return &Authorizer{q: q} }
+
+// Can es la única puerta de permisos. Un error de lectura niega y se anota: ante la duda, no.
+func (a *Authorizer) Can(ctx context.Context, actor Actor, act Action, res Resource) bool {
+	d, err := a.Decide(ctx, actor, act, res)
+	if err != nil {
+		slog.Error("authz: no se pudo decidir; se niega", "acción", act, "recurso", res.Kind, "error", err)
+		return false
+	}
+	return d.Allowed
+}
+
+// Decide es Can con la razón. Devuelve error solo si falla la base.
+func (a *Authorizer) Decide(ctx context.Context, actor Actor, act Action, res Resource) (Decision, error) {
+	deny := func(why string) (Decision, error) { return Decision{Reason: why}, nil }
+	if actor.Disabled {
+		return deny("la cuenta está desactivada")
+	}
+	// Ver el perfil propio es como se pregunta si la cuenta sigue activa (cerrar la propia propuesta): no es de ninguna
+	// organización, así que no se recorta. Las demás acciones sobre la cuenta (tokens, agentes, respuestas, comunidad), sí.
+	ownProfile := act == UserRead && res.Kind == KindUser && res.UserID == actor.ID
+	if actor.Token == nil && !ownProfile && Narrowed(ctx, actor.ID) { // sesión nacida del SSO de una organización (sesion_sso.go)
+		org, err := a.resourceOrg(ctx, res)
+		if err != nil {
+			return Decision{}, err
+		}
+		if res.Kind == KindAgent {
+			org = res.ResponsibleOrg
+		}
+		actor = seenFrom(ctx, actor, org)
+	}
+	if actor.Token != nil && !tokenAllows(actor.Token, act, res) {
+		return deny("el alcance del token no incluye esto")
+	}
+	if ok, err := a.Usable(ctx, actor); err != nil {
+		return Decision{}, err
+	} else if !ok {
+		return deny("quien responde por este agente ya no tiene acceso")
+	}
+	if codeActions[act] && !actor.IsAnonymous() && CodeRestricted() {
+		// No poder comprobarlo es un error, no un no: quien caduca o pausa con un no tiene que distinguirlos.
+		if ok, err := reachJigd(ctx, a.q, actor); err != nil {
+			return Decision{}, err
+		} else if !ok {
+			return deny(CodeClosed)
+		}
+	}
+	if act != OrgSecurity && !actor.IsAnonymous() {
+		org, err := a.resourceOrg(ctx, res)
+		if err != nil {
+			return Decision{}, err
+		}
+		blocked, err := a.StrongAuthBlocked(ctx, actor, org)
+		if err != nil {
+			return Decision{}, err
+		}
+		if blocked {
+			return deny("la organización exige verificación en dos pasos o una passkey")
+		}
+		if blocked, err = a.SSOBlocked(ctx, actor, org); err != nil { // política «exigir SSO» (ver sso.go)
+			return Decision{}, err
+		} else if blocked {
+			return deny("la organización exige iniciar sesión con su inicio de sesión único (SSO)")
+		}
+	}
+	d, err := a.decide(ctx, actor, act, res)
+	if err != nil {
+		return Decision{}, err
+	}
+	return d, nil
+}
+
+func tokenAllows(t *TokenScope, act Action, res Resource) bool {
+	if !t.Permissions[act] {
+		return false
+	}
+	if res.OrgID != uuid.Nil && t.DenyOrgs[res.OrgID] {
+		return false
+	}
+	if len(t.ProjectIDs) > 0 || len(t.OrgIDs) > 0 {
+		switch {
+		case res.Kind == KindProject:
+			return t.ProjectIDs[res.ProjectID] || t.OrgIDs[res.OrgID]
+		case res.Kind == KindOrg:
+			return t.OrgIDs[res.OrgID]
+		case act == UserRead || act == UserReplies || act == UserCommunity:
+			return true
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Resource) (Decision, error) {
+	allow := func(why string, r Role) (Decision, error) { return Decision{Allowed: true, Reason: why, Role: r}, nil }
+	deny := func(why string) (Decision, error) { return Decision{Reason: why}, nil }
+
+	if rule, ok := projectMin[act]; ok {
+		if res.Kind != KindProject {
+			return Decision{}, fmt.Errorf("la acción %s pide un proyecto", act)
+		}
+		if rule.needsUser && actor.IsAnonymous() {
+			return deny("hay que entrar con una cuenta")
+		}
+		if rule.humanOnly && !actor.IsHuman() {
+			return deny("solo una persona decide esto")
+		}
+		if rule.orgOwner {
+			org, err := a.OrgRole(ctx, actor, res.OrgID)
+			if err != nil {
+				return Decision{}, err
+			}
+			if !org.AtLeast(RoleOwner) {
+				return deny("solo un dueño de la organización decide esto")
+			}
+		}
+		role, err := a.ProjectRole(ctx, actor, res)
+		if err != nil {
+			return Decision{}, err
+		}
+		if role.AtLeast(rule.role) {
+			return allow("rol "+string(role), role)
+		}
+		if role == RoleNone {
+			return deny("sin acceso al proyecto")
+		}
+		return deny(fmt.Sprintf("hace falta el rol %s y el actual es %s", rule.role, role))
+	}
+	if rule, ok := orgMin[act]; ok {
+		if res.Kind != KindOrg {
+			return Decision{}, fmt.Errorf("la acción %s pide una organización", act)
+		}
+		if actor.IsAnonymous() {
+			return deny("hay que entrar con una cuenta")
+		}
+		if rule.humanOnly && !actor.IsHuman() {
+			return deny("solo una persona decide esto")
+		}
+		role, err := a.OrgRole(ctx, actor, res.OrgID)
+		if err != nil {
+			return Decision{}, err
+		}
+		if role.AtLeast(rule.role) {
+			return allow("rol "+string(role), role)
+		}
+		if role == RoleNone {
+			return deny("no eres de la organización")
+		}
+		return deny(fmt.Sprintf("hace falta el rol %s y el actual es %s", rule.role, role))
+	}
+	switch act {
+	case UserRead:
+		if actor.IsAnonymous() {
+			return deny("hay que entrar con una cuenta")
+		}
+		return allow("perfil propio", RoleNone)
+	case UserCommunity:
+		if actor.IsAnonymous() {
+			return deny("hay que entrar con una cuenta")
+		}
+		if res.Kind != KindUser || res.UserID != actor.ID {
+			return deny("solo sobre tu propia cuenta")
+		}
+		return allow("cuenta propia", RoleNone)
+	case UserReplies:
+		if actor.IsAnonymous() || !actor.IsHuman() {
+			return deny("las respuestas guardadas son de una persona")
+		}
+		if res.Kind != KindUser || res.UserID != actor.ID {
+			return deny("solo sobre tu propia cuenta")
+		}
+		return allow("cuenta propia", RoleNone)
+	case AgentCreate, TokenManage:
+		if actor.IsAnonymous() || !actor.IsHuman() {
+			return deny("solo una persona decide esto")
+		}
+		if res.Kind != KindUser || (res.UserID != actor.ID && !actor.Admin) {
+			return deny("solo sobre tu propia cuenta")
+		}
+		return allow("cuenta propia", RoleNone)
+	case AgentManage:
+		if res.Kind != KindAgent {
+			return Decision{}, fmt.Errorf("la acción %s pide un agente", act)
+		}
+		if !actor.IsHuman() {
+			return deny("solo una persona decide esto")
+		}
+		if actor.Admin {
+			return allow("administrador de la instalación", RoleOwner)
+		}
+		if res.ResponsibleUser != uuid.Nil && res.ResponsibleUser == actor.ID {
+			return allow("es su responsable", RoleOwner)
+		}
+		if res.ResponsibleOrg != uuid.Nil {
+			role, err := a.OrgRole(ctx, actor, res.ResponsibleOrg)
+			if err != nil {
+				return Decision{}, err
+			}
+			if role.AtLeast(RoleMaintainer) {
+				return allow("mantenedor del responsable", role)
+			}
+		}
+		return deny("no es el responsable del agente")
+	case InstanceRead:
+		if actor.Admin {
+			return allow("administrador de la instalación", RoleOwner)
+		}
+		return deny("solo el administrador de la instalación")
+	}
+	return Decision{}, fmt.Errorf("acción desconocida %q", act)
+}
+
+// OrgRole es el rol de un actor en una organización (RoleNone si no es de ella). El administrador de la instalación
+// cuenta como dueño. Un agente no pasa del rol de la persona que responde por él (agentes.go).
+func (a *Authorizer) OrgRole(ctx context.Context, actor Actor, org uuid.UUID) (Role, error) {
+	s, err := a.standing(ctx, actor)
+	if err != nil || !s.ok {
+		return RoleNone, err
+	}
+	role, err := a.ownOrgRole(ctx, actor, org)
+	if err != nil || s.sponsor == nil || role == RoleNone {
+		return role, err
+	}
+	top, err := a.ownOrgRole(ctx, *s.sponsor, org)
+	return minRole(role, top), err
+}
+
+// ownOrgRole es el rol que la cuenta tiene por sí misma, sin mirar quién responde por ella.
+func (a *Authorizer) ownOrgRole(ctx context.Context, actor Actor, org uuid.UUID) (Role, error) {
+	actor = seenFrom(ctx, actor, org)
+	if actor.IsAnonymous() {
+		return RoleNone, nil
+	}
+	if actor.Admin {
+		return RoleOwner, nil
+	}
+	r, err := a.q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org, UserID: actor.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RoleNone, nil
+	}
+	if err != nil {
+		return RoleNone, err
+	}
+	return Role(r), nil
+}
+
+// ProjectRole es el rol efectivo de un actor en un proyecto: el mayor entre el acceso directo, el de sus equipos, el
+// rol base de la organización (si el proyecto no es privado) y el piso de lector que da la visibilidad. No mira el alcance
+// del token. Un agente no pasa del rol de la persona que responde por él (agentes.go).
+func (a *Authorizer) ProjectRole(ctx context.Context, actor Actor, res Resource) (Role, error) {
+	s, err := a.standing(ctx, actor)
+	if err != nil || !s.ok {
+		return RoleNone, err
+	}
+	role, err := a.ownProjectRole(ctx, actor, res)
+	if err != nil || s.sponsor == nil || role == RoleNone {
+		return role, err
+	}
+	top, err := a.ownProjectRole(ctx, *s.sponsor, res)
+	return minRole(role, top), err
+}
+
+// HasRole dice si el actor tiene un rol asignado en el proyecto (directo, de equipo o el base de la organización). El piso
+// de lector que da un proyecto público no cuenta.
+func (a *Authorizer) HasRole(ctx context.Context, actor Actor, res Resource) (bool, error) {
+	if res.Visibility == VisPublic {
+		res.Visibility = VisInternal // los mismos roles, sin el piso de lector
+	}
+	r, err := a.ProjectRole(ctx, actor, res)
+	return r != RoleNone, err
+}
+
+// ownProjectRole es el rol que la cuenta tiene por sí misma, sin mirar quién responde por ella.
+func (a *Authorizer) ownProjectRole(ctx context.Context, actor Actor, res Resource) (Role, error) {
+	vis := res.Visibility
+	org := res.OrgID
+	held := res.Held
+	if vis == "" || org == uuid.Nil {
+		p, err := a.q.GetProjectByID(ctx, res.ProjectID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return RoleNone, nil
+			}
+			return RoleNone, err
+		}
+		vis, org, held = p.Visibility, p.OrgID, p.JigdDoubtMs != nil
+	}
+	if held {
+		vis = VisPrivate
+	}
+	best := RoleNone
+	if vis == VisPublic {
+		best = RoleReader
+	}
+	actor = seenFrom(ctx, actor, org)
+	if actor.IsAnonymous() {
+		return best, nil
+	}
+	orgRole, err := a.ownOrgRole(ctx, actor, org)
+	if err != nil {
+		return RoleNone, err
+	}
+	if orgRole == RoleOwner {
+		return RoleOwner, nil
+	}
+	if vis != VisPrivate && orgRole != RoleNone {
+		best = MaxRole(best, orgRole)
+	}
+	roles, err := a.q.RolesOfUserOnProject(ctx, store.RolesOfUserOnProjectParams{ProjectID: res.ProjectID, UserID: &actor.ID})
+	if err != nil {
+		return RoleNone, err
+	}
+	for _, r := range roles {
+		best = MaxRole(best, Role(r))
+	}
+	if held && best != RoleOwner {
+		return RoleNone, nil
+	}
+	return best, nil
+}
+
+// CanGrant dice si el actor puede dar `role` a `target` en el proyecto. El dueño del proyecto da cualquiera; el
+// responsable de un agente (persona) puede darle a su agente hasta el rol que él mismo tiene.
+func (a *Authorizer) CanGrant(ctx context.Context, actor Actor, project store.Project, target store.User, role Role) bool {
+	if !role.Valid() {
+		return false
+	}
+	res := ProjectRes(project)
+	if a.Can(ctx, actor, ProjectAccess, res) {
+		return true
+	}
+	if target.Kind != "agent" || target.ResponsibleUserID == nil || *target.ResponsibleUserID != actor.ID || !actor.IsHuman() {
+		return false
+	}
+	if actor.Token != nil {
+		return false
+	}
+	mine, err := a.ProjectRole(ctx, actor, res)
+	return err == nil && mine.AtLeast(RoleContributor) && mine.AtLeast(role)
+}
+
+// VisibleProjects lista los proyectos que el actor puede leer; coincide con Can(ProjectRead) proyecto por proyecto.
+func (a *Authorizer) VisibleProjects(ctx context.Context, actor Actor) ([]store.Project, error) {
+	if actor.Disabled {
+		return nil, nil
+	}
+	s, err := a.standing(ctx, actor)
+	if err != nil || !s.ok {
+		return nil, err
+	}
+	var rows []store.Project
+	switch {
+	case actor.IsAnonymous():
+		rows, err = a.q.ListPublicProjects(ctx)
+	case actor.Admin:
+		rows, err = a.q.ListAllProjects(ctx)
+	default:
+		rows, err = a.q.ListProjectsVisibleTo(ctx, actor.ID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return a.narrowVisible(ctx, actor, s, rows, &visibility{blocked: map[uuid.UUID]bool{}})
+}
+
+// VisibleAmong es VisibleProjects limitado a esos proyectos: las mismas reglas sin cargar la lista entera ni preguntar uno por
+// uno. En modo cloud, ctx tiene que ver las organizaciones de todos (rls).
+func (a *Authorizer) VisibleAmong(ctx context.Context, actor Actor, ids []uuid.UUID) ([]store.Project, error) {
+	if actor.Disabled || len(ids) == 0 {
+		return nil, nil
+	}
+	s, err := a.standing(ctx, actor)
+	if err != nil || !s.ok {
+		return nil, err
+	}
+	rows, err := a.q.ListProjectsVisibleAmong(ctx, store.ListProjectsVisibleAmongParams{Ids: ids, Everyone: actor.Admin && !actor.IsAnonymous(), UserID: actor.ID})
+	if err != nil {
+		return nil, err
+	}
+	return a.narrowVisible(ctx, actor, s, rows, &visibility{blocked: map[uuid.UUID]bool{}})
+}
+
+// pageBatch es cuántos proyectos se leen de una vez al armar una página.
+const pageBatch = 200
+
+// VisibleProjectsPage es VisibleProjects de a páginas: los primeros limit que van después de (afterOrg, afterSlug), en orden de
+// organización y proyecto. Lee de la base por tandas y no carga la lista entera (salvo, para un agente, la de su responsable).
+func (a *Authorizer) VisibleProjectsPage(ctx context.Context, actor Actor, afterOrg, afterSlug string, limit int) ([]store.Project, error) {
+	if actor.Disabled {
+		return nil, nil
+	}
+	s, err := a.standing(ctx, actor)
+	if err != nil || !s.ok {
+		return nil, err
+	}
+	var out []store.Project
+	seen := &visibility{blocked: map[uuid.UUID]bool{}}
+	for {
+		var rows []store.Project
+		switch {
+		case actor.IsAnonymous():
+			rows, err = a.q.PagePublicProjects(ctx, store.PagePublicProjectsParams{AfterOrg: afterOrg, AfterSlug: afterSlug, MaxRows: pageBatch})
+		case actor.Admin:
+			rows, err = a.q.PageAllProjects(ctx, store.PageAllProjectsParams{AfterOrg: afterOrg, AfterSlug: afterSlug, MaxRows: pageBatch})
+		default:
+			rows, err = a.q.PageProjectsVisibleTo(ctx, store.PageProjectsVisibleToParams{AfterOrg: afterOrg, AfterSlug: afterSlug, UserID: actor.ID, MaxRows: pageBatch})
+		}
+		if err != nil {
+			return nil, err
+		}
+		kept, err := a.narrowVisible(ctx, actor, s, rows, seen)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, kept...)
+		if len(out) >= limit {
+			return out[:limit], nil
+		}
+		if len(rows) < pageBatch {
+			return out, nil
+		}
+		last := rows[len(rows)-1]
+		org, err := a.q.GetOrg(ctx, last.OrgID)
+		if err != nil {
+			return nil, err
+		}
+		afterOrg, afterSlug = org.Slug, last.Slug
+	}
+}
+
+// visibility es lo que ya se averiguó al filtrar, para no repetirlo en cada tanda.
+type visibility struct {
+	blocked map[uuid.UUID]bool // organizaciones que exigen algo que el actor no tiene
+	sponsor map[uuid.UUID]bool // lo que ve quien responde por el agente
+}
+
+// narrowVisible quita de lo que la base da por visible lo que además niegan las políticas, el responsable y el token.
+func (a *Authorizer) narrowVisible(ctx context.Context, actor Actor, s standing, rows []store.Project, v *visibility) ([]store.Project, error) {
+	var err error
+	// En duda no sale en ninguna lista: ni en búsquedas ni en tokens ni en lo que jighub guardó leído de jig. Sus dueños entran
+	// por su dirección, a decidir.
+	if slices.ContainsFunc(rows, func(p store.Project) bool { return p.JigdDoubtMs != nil }) {
+		rows = slices.DeleteFunc(slices.Clone(rows), func(p store.Project) bool { return p.JigdDoubtMs != nil })
+	}
+	if Narrowed(ctx, actor.ID) && actor.Token == nil { // sesión de una organización: de las demás, solo lo que ve cualquiera
+		rows = slices.DeleteFunc(slices.Clone(rows), func(p store.Project) bool {
+			return p.Visibility != VisPublic && seenFrom(ctx, actor, p.OrgID).IsAnonymous()
+		})
+	}
+	if !actor.IsAnonymous() { // política «exigir 2FA o passkey»: lo de esas organizaciones no se ve (ver fuerte.go)
+		blocked := v.blocked
+		kept := rows[:0:0]
+		for _, p := range rows {
+			b, seen := blocked[p.OrgID]
+			if !seen {
+				if b, err = a.StrongAuthBlocked(ctx, actor, p.OrgID); err != nil {
+					return nil, err
+				}
+				if !b {
+					if b, err = a.SSOBlocked(ctx, actor, p.OrgID); err != nil { // política «exigir SSO» (ver sso.go)
+						return nil, err
+					}
+				}
+				blocked[p.OrgID] = b
+			}
+			if !b {
+				kept = append(kept, p)
+			}
+		}
+		rows = kept
+	}
+	if s.sponsor != nil { // un agente no ve lo que no ve la persona que responde por él
+		if v.sponsor == nil {
+			theirs, err := a.VisibleProjects(ctx, *s.sponsor)
+			if err != nil {
+				return nil, err
+			}
+			v.sponsor = make(map[uuid.UUID]bool, len(theirs))
+			for _, p := range theirs {
+				v.sponsor[p.ID] = true
+			}
+		}
+		kept := rows[:0:0]
+		for _, p := range rows {
+			if v.sponsor[p.ID] {
+				kept = append(kept, p)
+			}
+		}
+		rows = kept
+	}
+	if actor.Token == nil {
+		return rows, nil
+	}
+	out := rows[:0:0]
+	for _, p := range rows {
+		if tokenAllows(actor.Token, ProjectRead, ProjectRes(p)) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// Member dice si el actor es miembro de un proyecto: puede leerlo y además tiene un permiso propio sobre él, sea un rol en su
+// organización o un acceso directo o por equipo (un colaborador de solo lectura cuenta). El piso de lector que da la visibilidad
+// pública no cuenta, ni tener cuenta: lo que es «de los miembros» se esconde a quien no lo es.
+func (a *Authorizer) Member(ctx context.Context, actor Actor, res Resource) bool {
+	if actor.IsAnonymous() || !a.Can(ctx, actor, ProjectRead, res) {
+		return false
+	}
+	if res.OrgID == uuid.Nil {
+		p, err := a.q.GetProjectByID(ctx, res.ProjectID)
+		if err != nil {
+			return false
+		}
+		res.OrgID = p.OrgID
+	}
+	if seenFrom(ctx, actor, res.OrgID).IsAnonymous() {
+		return false
+	}
+	s, err := a.standing(ctx, actor)
+	if err != nil || !s.ok || !a.ownMember(ctx, actor, res) {
+		return false
+	}
+	return s.sponsor == nil || a.ownMember(ctx, *s.sponsor, res)
+}
+
+func (a *Authorizer) ownMember(ctx context.Context, actor Actor, res Resource) bool {
+	if role, err := a.ownOrgRole(ctx, actor, res.OrgID); err == nil && role != RoleNone {
+		return true
+	}
+	roles, err := a.q.RolesOfUserOnProject(ctx, store.RolesOfUserOnProjectParams{ProjectID: res.ProjectID, UserID: &actor.ID})
+	return err == nil && len(roles) > 0
+}

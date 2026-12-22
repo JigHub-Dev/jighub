@@ -1,0 +1,14 @@
+/* Administración de la instalación: panel, cuentas y organizaciones. */
+
+.datos { margin: 0; max-width: 44rem; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel); overflow: hidden }
+.datos > div { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); padding: var(--e3) var(--e4); border-bottom: 1px solid var(--borde) }
+.datos > div:last-child { border-bottom: 0 }
+.datos dt { color: var(--texto-2); font-size: var(--t-pequeno) }
+.datos dd { margin: 0; font-weight: 500; text-align: right; overflow-wrap: anywhere }
+.datos dd a { color: inherit }
+.admin-clave { gap: var(--e3) var(--e4) }
+.admin-clave form { display: contents }
+.paginas { display: flex; gap: var(--e2); margin-top: var(--e4) }
+.admin-correo > summary { cursor: pointer; font-size: var(--t-pequeno); color: var(--texto-2) }
+.admin-correo[open] { flex-basis: 100% }
+.fila-acciones .admin-correo form { display: grid; gap: var(--e3); justify-items: start; margin-top: var(--e3); max-width: 28rem }

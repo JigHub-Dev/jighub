@@ -1,0 +1,35 @@
+-- name: ListReleaseAttachments :many
+SELECT a.*, COALESCE(d.count, 0)::bigint AS downloads
+FROM release_attachments a
+LEFT JOIN release_downloads d ON d.release_id = a.release_id AND d.name = a.name
+WHERE a.release_id = $1
+ORDER BY lower(a.name);
+
+-- name: GetReleaseAttachmentByName :one
+SELECT a.*, COALESCE(d.count, 0)::bigint AS downloads
+FROM release_attachments a
+LEFT JOIN release_downloads d ON d.release_id = a.release_id AND d.name = a.name
+WHERE a.release_id = $1 AND lower(a.name) = lower($2);
+
+-- name: ReleaseAttachmentsUsage :one
+SELECT COALESCE(sum(size), 0)::bigint AS used, count(*)::bigint AS n FROM release_attachments WHERE release_id = $1;
+
+-- name: InsertReleaseAttachment :one
+INSERT INTO release_attachments (id, release_id, name, mime, size, sha256, storage_key, uploaded_by, uploaded_by_id)
+SELECT sqlc.arg(id)::uuid, sqlc.arg(release_id)::uuid, sqlc.arg(name)::text, sqlc.arg(mime)::text, sqlc.arg(size)::bigint, sqlc.arg(sha256)::text,
+       sqlc.arg(storage_key)::text, sqlc.arg(uploaded_by)::text, sqlc.narg(uploaded_by_id)::uuid
+WHERE (SELECT COALESCE(sum(a.size), 0) FROM release_attachments a WHERE a.release_id = sqlc.arg(release_id)::uuid) + sqlc.arg(size)::bigint <= sqlc.arg(max_total)::bigint
+RETURNING *;
+
+-- name: DeleteReleaseAttachment :one
+DELETE FROM release_attachments WHERE release_id = $1 AND id = $2 RETURNING *;
+
+-- name: CountReleaseDownload :exec
+INSERT INTO release_downloads (release_id, name, count) VALUES ($1, $2, 1)
+ON CONFLICT (release_id, name) DO UPDATE SET count = release_downloads.count + 1, last_at = now();
+
+-- name: ReleaseDownloadCounts :many
+SELECT name, count FROM release_downloads WHERE release_id = $1;
+
+-- name: DeleteReleaseDownload :exec
+DELETE FROM release_downloads WHERE release_id = $1 AND name = $2;

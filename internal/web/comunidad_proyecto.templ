@@ -1,0 +1,232 @@
+package web
+
+import (
+	"jighub/internal/web/ui"
+)
+
+func watchLabel(level string) string {
+	switch level {
+	case "todo":
+		return "Observando todo"
+	case "excepciones":
+		return "Observando lo importante"
+	case "silencio":
+		return "Sin avisos"
+	}
+	return "Observar"
+}
+
+func modLabel(n int) string {
+	if n > 0 {
+		return "Moderación (" + itoaC(n) + ")"
+	}
+	return "Moderación"
+}
+
+// originTail cierra la frase «derivado de …»: el corte, si lo hay, y el punto.
+func originTail(o *OriginVM) string {
+	if o.Tx > 0 {
+		return ", cortado en " + atTx(o.Tx) + "."
+	}
+	return "."
+}
+
+func atTx(n int64) string { return "@" + itoaC(int(n)) }
+
+func boolStr(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}
+
+templ watchOption(v SocialVM, level, label, help string) {
+	<form method="post" action={ templ.SafeURL(v.Ref.Base() + "/observar") }>
+		<input type="hidden" name="nivel" value={ level }/>
+		<input type="hidden" name="volver" value={ v.Back }/>
+		<button type="submit" class="opcion-menu" aria-pressed={ boolStr(v.Watch == level) }>
+			<span class="opcion-menu-t">
+				if v.Watch == level {
+					@ui.Icon("check")
+				}
+				{ label }
+			</span>
+			if help != "" {
+				<small>{ help }</small>
+			}
+		</button>
+	</form>
+}
+
+// ---------- página Comunidad ----------
+
+templ communityPageView(vm CommunityVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Comunidad de { vm.Ref.Project.Name }</h1>
+					<p>Quién lo sigue de cerca y qué reglas tiene para quien quiera aportar.</p>
+				</div>
+				<div class="pagina-acciones">
+					if vm.CanModerate {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: modLabel(vm.OpenReports), Href: vm.Ref.Base() + "/moderacion", Icon: "shield-check"})
+					}
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Reportar el proyecto", Href: vm.Ref.Base() + "/reportar", Icon: "flag"})
+				</div>
+			</header>
+			if vm.Sanctioned {
+				<p class="bloqueo-hilo">
+					<span>@ui.Icon("gavel") Tienes sanciones en este proyecto. Lee la nota de quien lo mantiene y, si no estás de acuerdo, apela.</span>
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver mi situación", Href: vm.Ref.Base() + "/sancion", Small: true})
+				</p>
+			}
+			<section class="seccion" aria-labelledby="std-t">
+				<h2 id="std-t">Estándares de comunidad</h2>
+				<p class="mut">
+					Lo que suele tener un proyecto para recibir aportes de gente que no conoce. Cada ítem se comprueba en el tronco o en los ajustes del proyecto.
+					if vm.ShowSummary && !vm.PathsPending {
+						<b>Cumple { itoaC(vm.StdDone) } de { itoaC(vm.StdTotal) }.</b> Este resumen lo ves tú, que lo mantienes; no sale en la portada pública.
+					}
+				</p>
+				if vm.PathsPending {
+					@ui.Flash("aviso", "El índice de rutas todavía se está armando: aún no sabemos qué archivos tiene el tronco. Recarga en unos segundos.")
+				}
+				<ul class="filas std-lista" role="list">
+					for _, st := range vm.Standards {
+						<li class={ "fila", templ.KV("std-hecho", st.Done) }>
+							<div class="fila-id">
+								if st.Done {
+									@ui.Icon("circle-check")
+								} else {
+									@ui.Icon("circle-dashed")
+								}
+								<div>
+									<b>
+										if st.Done && st.SeeHref != "" {
+											<a href={ templ.SafeURL(st.SeeHref) }>{ st.Label }</a>
+										} else {
+											{ st.Label }
+										}
+									</b>
+									<small>{ st.Help }</small>
+								</div>
+							</div>
+							<div class="fila-datos">
+								if st.Done {
+									if st.Inherited {
+										<span>heredado de <a href={ templ.SafeURL(st.FromHref) } class="mono">{ st.From }</a></span>
+									} else if st.Detail != "" {
+										<span class="mono">{ st.Detail }</span>
+									} else {
+										<span>Hecho</span>
+									}
+								} else if vm.PathsPending {
+									@ui.Pill("neutro", "Comprobando")
+								} else {
+									@ui.Pill("neutro", "Falta")
+									<a href={ templ.SafeURL(st.FixHref) }>{ st.FixLabel }</a>
+								}
+							</div>
+						</li>
+					}
+				</ul>
+			</section>
+			<section class="seccion" aria-labelledby="sal-t">
+				<h2 id="sal-t">Archivos de comunidad</h2>
+				<p class="mut">
+					Viven en el tronco como cualquier archivo, con su historia por { "@N" }. Un agente los recibe con <span class="mono">jig cat</span> antes de proponer.
+					if vm.ProfileHref != "" {
+						La guía, la conducta, la seguridad y el soporte que falten aquí se toman de <a class="mono" href={ templ.SafeURL(vm.ProfileHref) }>{ vm.ProfileName }</a>, sin copiarse.
+					}
+					if vm.Missing > 0 && !vm.PathsPending {
+						Faltan { itoaC(vm.Missing) }.
+					}
+				</p>
+				<ul class="filas" role="list">
+					for _, f := range vm.Files {
+						<li class="fila">
+							<div class="fila-id">
+								if f.Present {
+									@ui.Icon("circle-check")
+								} else {
+									@ui.Icon("circle-dashed")
+								}
+								<div>
+									<b>
+										if f.Present {
+											<a href={ templ.SafeURL(f.Href) }>{ f.Label }</a>
+										} else {
+											{ f.Label }
+										}
+									</b>
+									<small>{ f.Help }</small>
+								</div>
+							</div>
+							<div class="fila-datos">
+								if f.Present {
+									if f.Inherited {
+										<span>heredado de <a href={ templ.SafeURL(f.FromHref) } class="mono">{ f.From }</a></span>
+									}
+									<a href={ templ.SafeURL(f.Raw) } class="mono">ver archivo</a>
+								} else if vm.PathsPending {
+									@ui.Pill("neutro", "Comprobando")
+								} else {
+									@ui.Pill("neutro", "Falta")
+								}
+							</div>
+						</li>
+					}
+				</ul>
+			</section>
+			if vm.AgentFilter.On || hasAgent(vm.Stargazers) || hasAgent(vm.Watching) {
+				@agentFilterChip(vm.AgentFilter)
+			}
+			<div class="perfil-cols">
+				<section class="seccion" aria-labelledby="est-t">
+					<h2 id="est-t">Estrellas <span class="mut">{ itoaC(vm.Stars) }</span></h2>
+					@peopleList(vm.Stargazers, emptyPeople(vm.Stars, vm.AgentFilter.On, "Nadie ha destacado este proyecto todavía."))
+				</section>
+				<section class="seccion" aria-labelledby="obs-t">
+					<h2 id="obs-t">Observadores <span class="mut">{ itoaC(vm.Watchers) }</span></h2>
+					@peopleList(vm.Watching, emptyPeople(vm.Watchers, vm.AgentFilter.On, "Nadie lo observa todavía."))
+				</section>
+			</div>
+			<section class="seccion" aria-labelledby="der-t">
+				<h2 id="der-t">Derivados <span class="mut">{ itoaC(vm.Forks) }</span></h2>
+				<p class="mut">Un derivado es un proyecto completo de otra persona que recuerda de dónde viene.</p>
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver derivados", Href: vm.Ref.Base() + "/derivados", Icon: "git-fork"})
+			</section>
+		</div>
+	}
+}
+
+templ communityFileView(vm CommunityFileVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ vm.File.Label }</h1>
+					if vm.Path != "" {
+						<p>Leído del tronco en <span class="mono">{ atTx(int64(vm.Tx)) }</span>, archivo <a class="mono" href={ templ.SafeURL(vm.File.Raw) }>{ vm.Path }</a>.</p>
+					}
+				</div>
+			</header>
+			if vm.Inherited {
+				<p class="aviso-heredado">
+					@ui.Icon("info")
+					<span>Heredado de <a class="mono" href={ templ.SafeURL(vm.FromHref) }>{ vm.From }</a>: este proyecto no tiene su propio archivo y vale el de la organización. Para tener uno propio, añádelo al tronco de este proyecto.</span>
+				</p>
+			}
+			if vm.HTML != "" {
+				@ui.Readme(vm.HTML)
+			} else if vm.Path != "" {
+				@ui.EmptyState("No se pudo mostrar ese archivo", "Puede que no sea texto o que sea muy grande. Ábrelo en el código.", nil)
+			} else if vm.PathsPending {
+				@ui.EmptyState("Todavía no sabemos si hay "+vm.File.Label, "El índice de rutas se está armando. Recarga en unos segundos.", nil)
+			} else {
+				@ui.EmptyState("Este proyecto no tiene "+vm.File.Label, vm.File.Help+" Quien lo mantiene puede añadirlo como un archivo más del tronco."+missingProfileNote(vm), nil)
+			}
+		</div>
+	}
+}

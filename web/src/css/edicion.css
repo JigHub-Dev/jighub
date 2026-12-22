@@ -1,0 +1,101 @@
+/* Edición de archivos desde la web: editor, vista previa de cambios, choque con el tronco y confirmación de borrar.
+   Marcado en internal/web/code_edicion.templ; la isla (tabulación y atajos) en web/src/islands/edicion.js. */
+.pagina-edicion { max-width: 1040px }
+.pagina-edicion.pagina-angosta { max-width: 760px }
+.pagina-edicion .form-acciones { flex-wrap: wrap }
+.pagina-edicion .prop-alerta, .pagina-edicion .nota-zona { margin-top: 0 }
+
+/* Gestión de archivos y carpetas (code_gestion.templ): la fila de acciones de una carpeta, la lista de lo que se toca y la casilla. */
+.cod-gestion { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) }
+@media (max-width: 700px) { .cod-gestion .btn { min-height: 40px } }
+.ges-caja { margin-bottom: var(--e4) }
+.ges-lista { max-height: 40vh; margin: 0; padding: var(--e2) var(--e4); overflow: auto; list-style: none; border-top: 1px solid var(--borde); font-size: var(--t-pequeno); line-height: 1.7; overflow-wrap: anywhere }
+.ges-lista:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px }
+.ges-mas { color: var(--texto-3) }
+.ges-conf-t { margin: 0 0 var(--e1); font: 600 var(--t-pequeno)/1.4 var(--f-ui) }
+.ed-conf-cuerpo .ges-lista { border: 1px solid var(--borde); border-radius: var(--r-control) }
+.ges-masivo { display: flex; align-items: center; gap: var(--e2); min-height: 40px }
+
+.ed-aviso-punta { align-self: center; color: var(--texto-3); font-size: var(--t-pequeno) }
+.ed-aviso-punta a { color: var(--accion-texto) }
+
+.ed-form { display: flex; flex-direction: column; gap: var(--e4) }
+.ed-ruta .entrada { max-width: 100% }
+
+/* Pestañas «Editar | Cambios»: cada una es un envío del formulario, así que funcionan sin JavaScript. */
+.ed-pestanas { display: inline-flex; align-self: flex-start; gap: 2px; padding: 2px; border-radius: var(--r-control); background: var(--sup-hover) }
+.ed-pestana { display: inline-flex; align-items: center; min-height: 32px; padding: 3px var(--e4); border: 0; border-radius: var(--r-fila); background: transparent; color: var(--texto-3); font: 500 var(--t-pequeno)/1.4 var(--f-ui) }
+button.ed-pestana { cursor: pointer }
+button.ed-pestana:hover { color: var(--texto) }
+button.ed-pestana:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px }
+.ed-pestana[aria-current] { background: var(--sup-panel); color: var(--texto); box-shadow: 0 0 0 1px var(--borde) }
+
+.ed-texto { min-height: 50vh; max-height: 78vh; font-family: var(--f-codigo); font-size: 13.5px; line-height: 1.55; tab-size: 4; white-space: pre; overflow: auto; resize: vertical }
+@media (max-width: 700px) { .ed-texto { min-height: 40vh; font-size: 16px } }
+
+/* README: plantillas, botones de bloques y vista previa al lado (code_readme_editor.templ). Sin la clase «activo» (la ruta no es
+   .md) no se ve nada de esto, salvo las plantillas al crear. */
+.pagina-edicion.pagina-doble { max-width: var(--ancho-marco) }
+.ed-readme { display: flex; flex-direction: column; gap: var(--e3); min-width: 0 }
+.ed-plantillas, .ed-bloques { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) }
+.ed-plantillas[hidden], .ed-bloques[hidden], .ed-conmutador[hidden] { display: none }
+.ed-ayuda { padding: var(--e1) 0; color: var(--accion-texto); font-size: var(--t-pequeno) }
+.ed-grupo-t { margin-right: var(--e1); color: var(--texto-2); font-size: var(--t-pequeno); font-weight: 500 }
+.ed-doble, .ed-col-escribir { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--e3); min-width: 0 }
+.ed-readme:not(.ed-readme-activo) :is(.ed-vista, .ed-bloques, .ed-conmutador) { display: none }
+.ed-readme-activo .ed-texto { white-space: pre-wrap; overflow-wrap: anywhere }
+.ed-vista { display: flex; flex-direction: column; min-width: 0; margin: 0; scroll-margin-top: var(--e8) }
+.ed-vista .caja-cab { gap: var(--e3); flex-wrap: wrap }
+.ed-vista .caja-cab h2 { margin-right: auto }
+.ed-vista-estado { color: var(--texto-3); font-size: var(--t-pequeno) }
+.ed-vista [data-vista-enviar][hidden] { display: none }
+.ed-vista-salida { min-width: 0; max-height: 78vh; padding: var(--e4); overflow: auto; overflow-wrap: anywhere; border-top: 1px solid var(--borde) }
+.ed-vista-salida:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px }
+.ed-vista-salida:not(:empty) + .ed-vista-vacia, .ed-vista-salida:empty { display: none }
+.ed-conmutador { display: none }
+@media (min-width: 960px) { .ed-readme-activo .ed-doble { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start } }
+@media (max-width: 959px) {
+  .ed-vista-salida { max-height: none }
+  .ed-readme-activo .ed-conmutador:not([hidden]) { display: inline-flex }
+  .ed-readme-activo .ed-conmutador:not([hidden]) ~ .ed-doble > .ed-col-escribir { display: none }
+  .ed-readme-activo[data-ver='escribir'] .ed-conmutador:not([hidden]) ~ .ed-doble > .ed-col-escribir { display: grid }
+  .ed-readme-activo[data-ver='escribir'] .ed-conmutador:not([hidden]) ~ .ed-doble > .ed-vista { display: none }
+}
+.ed-conmutador .ed-pestana[aria-pressed='true'] { background: var(--sup-panel); color: var(--texto); box-shadow: 0 0 0 1px var(--borde) }
+
+/* Diff: el signo va dentro del texto de cada línea, así que no depende del color. */
+.ed-cambios .caja-cab, .ed-conf-cols h3 { gap: var(--e3) }
+.ed-diff { overflow-x: auto; padding: var(--e1) 0; font: 400 13px/1.55 var(--f-codigo); border-top: 1px solid var(--borde) }
+.ed-diff:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px }
+.ed-cambios > .ed-diff:first-child, .ed-conf-cols .ed-diff { border-top: 0 }
+.ed-l { display: block; min-height: 1.55em; padding: 0 var(--e4); color: var(--texto); white-space: pre }
+.ed-add { background: var(--diff-add-fondo) }
+.ed-del { background: var(--diff-del-fondo) }
+.ed-hunk { background: var(--info-fondo); color: var(--info-texto) }
+.ed-fin { color: var(--texto-3); font-style: italic }
+.ed-cuenta { display: inline-flex; gap: var(--e2); font: 500 var(--t-pequeno)/1.4 var(--f-codigo) }
+.ed-mas { color: var(--diff-add-texto) }
+.ed-menos { color: var(--diff-del-texto) }
+.ed-renombre { display: flex; align-items: flex-start; gap: var(--e2); margin: 0; padding: var(--e3) var(--e4); border-bottom: 1px solid var(--borde); color: var(--texto-2); font-size: var(--t-pequeno) }
+.ed-renombre .i { flex: none; margin-top: 3px }
+.ed-vacio { margin: 0; padding: var(--e3) var(--e4); color: var(--texto-3); font-size: var(--t-pequeno) }
+
+/* Guardar */
+.ed-guardar { display: flex; flex-direction: column; gap: var(--e4); min-width: 0; margin: 0; padding: var(--e4); border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.ed-guardar legend { padding: 0 var(--e2); font: 600 var(--t-cuerpo)/1.3 var(--f-ui) }
+.ed-confirma { margin: 0; color: var(--texto); line-height: 1.55 }
+
+/* El archivo cambió en el tronco mientras se editaba */
+.ed-conflicto { margin-bottom: var(--e4); border-color: color-mix(in oklab, var(--aviso-texto) 45%, var(--borde)) }
+.ed-conflicto .caja-cab { background: var(--aviso-fondo); color: var(--aviso-texto) }
+.ed-conf-cuerpo { display: flex; flex-direction: column; gap: var(--e4) }
+.ed-conf-cuerpo p { margin: 0; line-height: 1.55 }
+.ed-conf-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--e4) }
+.ed-conf-cols section { min-width: 0; border: 1px solid var(--borde); border-radius: var(--r-control); overflow: clip }
+.ed-conf-cols h3 { margin: 0; padding: var(--e3) var(--e4) 0; font: 600 var(--t-pequeno)/1.4 var(--f-ui) }
+.ed-conf-cols .ed-cuenta { padding: var(--e1) var(--e4) var(--e2) }
+.ed-actual summary { cursor: pointer; color: var(--accion-texto); font-size: var(--t-pequeno) }
+.ed-actual summary:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px }
+.ed-actual-texto { max-height: 40vh; margin: var(--e2) 0 0; padding: var(--e3) var(--e4); overflow: auto; border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel-2); font: 400 13px/1.55 var(--f-codigo); tab-size: 4 }
+.ed-actual-texto:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px }
+@media (max-width: 800px) { .ed-conf-cols { grid-template-columns: minmax(0, 1fr) } }

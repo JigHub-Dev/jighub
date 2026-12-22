@@ -1,0 +1,25 @@
+/* Ajustes → Autoría: listas de nombres que se marcan y se vinculan o se quitan juntos. */
+.au-lote .filas { overflow: clip }
+.au-lote li + li { border-top: 1px solid var(--borde) }
+.au-fila { display: grid; grid-template-columns: auto minmax(0, 16rem) minmax(0, 1fr); align-items: baseline; gap: var(--e1) var(--e3); padding: var(--e2) var(--e4); min-height: 40px; cursor: pointer }
+.au-fila:hover { background: var(--sup-hover) }
+.au-fila:has(:checked) { background: var(--accion-suave) }
+.au-fila input { align-self: center; width: 16px; height: 16px; margin: 0; accent-color: var(--accion) }
+.au-fila b { font-weight: 500; overflow-wrap: anywhere }
+.au-datos { color: var(--texto-2); font-size: var(--t-pequeno); overflow-wrap: anywhere }
+.au-marcas { display: flex; justify-content: space-between; gap: var(--e3); margin-bottom: var(--e2); color: var(--texto-2); font-size: var(--t-pequeno) }
+/* La cuenta y el botón quedan a mano aunque la lista tenga cientos de nombres. */
+.au-barra { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; flex-wrap: wrap; gap: var(--e3); padding: var(--e3) 0; border-top: 1px solid var(--borde); background: var(--sup-panel) }
+.au-barra select.entrada { width: auto; min-width: 12rem; max-width: 100% }
+.au-otro { margin-top: var(--e3) }
+.au-otro > summary { color: var(--accion-texto); font-size: var(--t-pequeno) }
+.au-otro > form { margin-top: var(--e4) }
+
+@media (max-width: 640px) {
+  .au-fila { grid-template-columns: auto minmax(0, 1fr); padding: var(--e2) var(--e3) }
+  .au-datos { grid-column: 2 }
+  /* En una sola línea, para no comerse la pantalla: la etiqueta queda solo para el lector de pantalla. */
+  .au-barra { flex-wrap: nowrap }
+  .au-barra label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap }
+  .au-barra select.entrada { flex: 1; min-width: 0 }
+}

@@ -1,0 +1,57 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+// countersSwap es la respuesta fuera de banda que actualiza las cifras de la cabecera. data nil: fuera de un proyecto.
+templ countersSwap(data map[string]string, inbox bool) {
+	if data != nil {
+		@ui.CounterSwap("tronco", data["tronco"], "es la punta")
+		@ui.CounterSwap("cambios", data["tronco"], "")
+		@ui.CounterSwap("verde", data["verde"], "")
+		@ui.CounterSwap("issues", data["issues"], "abiertos")
+		@ui.CounterSwap("propuestas", data["propuestas"], "abiertas")
+		@ui.CounterSwap("enjambre", data["enjambre"], "agentes trabajando")
+	}
+	if inbox {
+		if n := badgeOf(ctx); n > 0 {
+			@ui.CounterSwap("parami", ui.Tally(n), "pendientes")
+		} else {
+			@ui.CounterSwap("parami", "", "")
+		}
+	}
+}
+
+templ switcherList(items []SwitchItem, q string, rest int) {
+	if len(items) == 0 && q == "" {
+		<p class="conm-nota">Todavía no hay proyectos que puedas ver.</p>
+	} else if len(items) == 0 {
+		<p class="conm-nota" role="status">Ningún proyecto coincide.</p>
+	} else {
+		<ul role="list">
+			for _, it := range items {
+				<li>
+					<a class="cab-op conm-op" href={ templ.SafeURL(it.Href) } if it.Current { aria-current="true" }>
+						<span class="conm-nombre"><span class="mut">{ it.Owner }/</span>{ it.Name }</span>
+						if it.Tip > 0 {
+							<span class="conm-dato mono">
+								{ "@" + strconv.FormatUint(it.Tip, 10) }
+								if it.Green > 0 {
+									<span class="conm-verde"><span class="sr">, verde </span>{ "@" + strconv.FormatUint(it.Green, 10) }</span>
+								}
+							</span>
+						}
+					</a>
+				</li>
+			}
+		</ul>
+		if rest > 0 && q == "" {
+			<p class="conm-nota" role="status">Hay { plural(rest, "proyecto más", "proyectos más") }: escribe para buscar.</p>
+		} else if rest > 0 {
+			<p class="conm-nota" role="status">Hay { plural(rest, "coincidencia más", "coincidencias más") }: escribe algo más.</p>
+		}
+	}
+}

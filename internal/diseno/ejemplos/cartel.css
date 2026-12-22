@@ -1,0 +1,13 @@
+:root { --jh-fondo: #ffffff; --jh-texto: #111111; --jh-texto-2: #333333; --jh-linea: #111111; --jh-panel: #ffffff; --jh-acento: #1d1d8f; --jh-fuente: 'Bricolage Grotesque', 'Geist', sans-serif; --jh-radio: 0; }
+body { padding: 0; }
+.cartel > section { padding: clamp(1.5rem, 5vw, 4rem); }
+.cartel > section:not(:has(*)) { display: none; }
+.quien { background: #ffd23f; display: flex; flex-wrap: wrap; gap: 2rem; align-items: end; }
+.quien .jh-foto-img { width: 12rem; border-radius: 0; }
+.jh-datos h2 { font-size: clamp(3rem, 12vw, 9rem); line-height: .9; font-weight: 800; letter-spacing: -.03em; margin: 0 0 .15em; }
+.obra { background: #111111; color: #ffffff; --jh-texto-2: #d0d0d0; --jh-linea: #ffffff; --jh-acento: #ffd23f; }
+.obra h2 { font-size: 2.5rem; }
+.jh-proyecto { border-width: 3px; }
+.relato { font-size: 1.2rem; max-width: 46rem; }
+.ritmo { background: #cfe4ff; --jh-fondo: #cfe4ff; --jh-linea: #ffffff; }
+.pie { background: #ff8f70; display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 2rem; --jh-acento: #111111; }

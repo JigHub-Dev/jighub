@@ -1,0 +1,92 @@
+/* Árbol de archivos lateral y carpetas compactadas del explorador (internal/web/code_navegacion.templ, web/src/islands/arbol.js). */
+
+/* ---------- carpetas compactadas: a/b/c/ con un enlace por tramo ---------- */
+.archivo-cadena { display: block }
+.cadena-tramo { color: inherit; text-decoration: none }
+.cadena-tramo:not(.cadena-ultimo) { position: relative; z-index: 1 }
+.cadena-tramo:hover { text-decoration: underline; text-underline-offset: 3px }
+.cadena-ultimo::after { content: ''; position: absolute; inset: 0 }
+.cadena-sep { color: var(--texto-3) }
+
+/* ---------- página con árbol ---------- */
+.con-arbol { display: grid; grid-template-columns: var(--ancho-arbol, 17rem) minmax(0, 1fr); gap: var(--e5); align-items: start }
+.con-arbol.sin-arbol { display: block }
+.con-arbol-main { min-width: 0 }
+html[data-arbol='cerrado'] .con-arbol { grid-template-columns: minmax(0, 1fr) }
+html[data-arbol='cerrado'] .arbol-lateral { display: none }
+
+/* el botón y las ayudas de teclado solo existen cuando la isla está montada; sin ella el panel es una lista de enlaces */
+.arbol-conmutar, .arbol-filtro, .arbol-asa, .arbol-cerrar { display: none }
+html[data-arbol-js] .arbol-conmutar { display: inline-flex }
+html[data-arbol-js] .arbol-filtro { display: block }
+html[data-arbol-js] .arbol-asa { display: block }
+.arbol-fondo { display: none }
+
+/* ---------- panel ---------- */
+.arbol-lateral {
+  position: sticky; top: var(--e4); display: flex; flex-direction: column; min-width: 0; max-height: calc(100dvh - var(--alto-superior) - var(--e8)); margin-top: var(--e3);
+  border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel);
+}
+.arbol-cab { flex: none; display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 var(--e3) 0 var(--e4); border-bottom: 1px solid var(--borde); background: var(--sup-panel-2) }
+.arbol-cab h2 { font: 600 var(--t-pequeno)/1.3 var(--f-ui); color: var(--texto-2) }
+.arbol-filtro { flex: none; padding: var(--e2) var(--e3); border-bottom: 1px solid var(--borde) }
+.arbol-filtro .entrada { width: 100%; height: 30px; font-size: var(--t-pequeno) }
+.arbol-nota { flex: none; margin: 0; padding: var(--e2) var(--e4); border-bottom: 1px solid var(--borde); font-size: var(--t-pequeno); color: var(--texto-2) }
+.arbol-nota[hidden] { display: none }
+.arbol-ul, .arbol-grupo { list-style: none; margin: 0; padding: 0 }
+.arbol-ul { flex: 1; min-height: 0; overflow: auto; padding: var(--e1) 0; overscroll-behavior: contain; font-size: var(--t-pequeno) }
+.arbol-nodo[hidden] { display: none }
+.arbol-nodo:focus { outline: none }
+.arbol-fila { display: flex; align-items: center; gap: var(--e1); min-height: 28px; padding-right: var(--e3); padding-left: calc(var(--e2) + (var(--nivel, 16) - 1) * 14px); border-radius: var(--r-fila); margin: 0 var(--e1); cursor: default }
+.arbol-fila:hover { background: var(--sup-hover) }
+.arbol-fila .i { flex: none; width: 15px; height: 15px; color: var(--texto-3) }
+.arbol-dir > .arbol-fila > .i { color: var(--accion-texto) }
+.arbol-flecha { flex: none; display: inline-grid; place-items: center; width: 18px; height: 22px }
+.arbol-flecha .i { width: 13px; height: 13px; transition: transform var(--dur-rapida) var(--ease) }
+.arbol-dir[aria-expanded='true'] > .arbol-fila .arbol-flecha .i { transform: rotate(90deg) }
+.arbol-enlace { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 0; color: var(--texto); font-family: var(--f-codigo); text-decoration: none }
+.arbol-enlace:hover { text-decoration: underline; text-underline-offset: 3px }
+.arbol-nodo:focus-visible > .arbol-fila { outline: 2px solid var(--foco); outline-offset: -2px }
+.arbol-nodo[aria-current='page'] > .arbol-fila { background: var(--accion-suave) }
+.arbol-nodo[aria-current='page'] > .arbol-fila .arbol-enlace { color: var(--accion-texto); font-weight: 600 }
+.arbol-dir[aria-expanded='false'] > .arbol-grupo { display: none }
+.arbol-aviso .arbol-fila, .arbol-mas .arbol-fila { color: var(--texto-3) }
+.arbol-aviso .arbol-fila { padding-left: calc(var(--e2) + var(--nivel, 1) * 14px + 4px) }
+.arbol-mas .arbol-enlace { font-family: var(--f-ui); color: var(--texto-2) }
+.arbol-carga { padding: var(--e1) var(--e3); color: var(--texto-3); list-style: none }
+.arbol-error { display: flex; align-items: center; gap: var(--e2); padding: var(--e1) var(--e3); list-style: none; color: var(--peligro-texto) }
+.arbol-error .btn { height: 24px }
+
+/* la sangría sale de aria-level: no hay estilos en línea */
+.arbol-nodo[aria-level='1'] { --nivel: 1 } .arbol-nodo[aria-level='2'] { --nivel: 2 } .arbol-nodo[aria-level='3'] { --nivel: 3 } .arbol-nodo[aria-level='4'] { --nivel: 4 }
+.arbol-nodo[aria-level='5'] { --nivel: 5 } .arbol-nodo[aria-level='6'] { --nivel: 6 } .arbol-nodo[aria-level='7'] { --nivel: 7 } .arbol-nodo[aria-level='8'] { --nivel: 8 }
+.arbol-nodo[aria-level='9'] { --nivel: 9 } .arbol-nodo[aria-level='10'] { --nivel: 10 } .arbol-nodo[aria-level='11'] { --nivel: 11 } .arbol-nodo[aria-level='12'] { --nivel: 12 }
+.arbol-nodo[aria-level='13'] { --nivel: 13 } .arbol-nodo[aria-level='14'] { --nivel: 14 } .arbol-nodo[aria-level='15'] { --nivel: 15 } .arbol-nodo[aria-level='16'] { --nivel: 16 }
+
+/* asa para cambiar el ancho: línea fina que se ensancha al apuntarla o enfocarla */
+.arbol-asa { position: absolute; top: 0; right: -4px; bottom: 0; width: 8px; cursor: col-resize; touch-action: none }
+.arbol-asa::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; border-radius: 1px; background: transparent; transition: background-color var(--dur-rapida) var(--ease) }
+.arbol-asa:hover::after, .arbol-asa:focus-visible::after, .arbol-asa[data-arrastrando]::after { background: var(--accion) }
+.arbol-asa:focus-visible { outline: none }
+.arbol-lateral > .arbol-cab { border-radius: var(--r-panel) var(--r-panel) 0 0 }
+.arbol-lateral > .arbol-ul { border-radius: 0 0 var(--r-panel) var(--r-panel) }
+
+/* ---------- móvil: el árbol es una hoja que se abre con el botón «Archivos» ---------- */
+@media (max-width: 900px) {
+  .con-arbol, html[data-arbol='cerrado'] .con-arbol { display: block }
+  .arbol-lateral, html[data-arbol='cerrado'] .arbol-lateral {
+    position: fixed; z-index: 60; inset: 0 auto 0 0; display: flex; width: min(88vw, 22rem); max-height: none; margin: 0; border-width: 0 1px 0 0; border-radius: 0; overflow: clip;
+    box-shadow: var(--sombra-flotante); transform: translateX(-102%); visibility: hidden; transition: transform var(--dur-lenta) var(--ease), visibility 0s linear var(--dur-lenta);
+  }
+  .arbol-lateral[data-abierto] { transform: none; visibility: visible; transition-delay: 0s }
+  .arbol-fondo { display: block; position: fixed; inset: 0; z-index: 55; background: var(--sup-velo); opacity: 0; pointer-events: none; transition: opacity 200ms var(--ease) }
+  .arbol-lateral[data-abierto] + .arbol-fondo { opacity: 1; pointer-events: auto }
+  html[data-arbol-js] .arbol-cerrar { display: inline-grid }
+  .arbol-asa, html[data-arbol-js] .arbol-asa { display: none }
+  .arbol-lateral > .arbol-cab, .arbol-lateral > .arbol-ul { border-radius: 0 }
+  .arbol-fila { min-height: 40px }
+  .arbol-flecha { width: 28px; height: 36px }
+}
+@media (prefers-reduced-motion: reduce) {
+  .arbol-lateral, .arbol-fondo, .arbol-flecha .i { transition: none }
+}

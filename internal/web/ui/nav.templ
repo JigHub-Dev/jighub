@@ -1,0 +1,296 @@
+package ui
+
+import "jighub/internal/web/static"
+
+// Header es la cabecera de todas las páginas con sesión de navegación: la ruta y lo personal, las pestañas y, donde la sección
+// lo tiene, el segundo nivel. Los contadores llevan id para refrescarse en vivo (Counter).
+templ Header(p ShellProps) {
+	if p.Visitante {
+		@visitorHeader(p)
+	} else {
+		@appHeader(p)
+	}
+}
+
+// visitorHeader es la cabecera de quien llega al inicio sin cuenta: qué es, la documentación y la entrada.
+templ visitorHeader(p ShellProps) {
+	<header class="cab">
+		<div class="cab-fila">
+			<a class="marca" href={ templ.SafeURL(RutaInicio) } aria-label="jighub, inicio">
+				@Icon("tronco")
+			</a>
+			<div class="cab-der">
+				<a class="btn btn-pequeno btn-fantasma" href="/ayuda">Documentación</a>
+				<a class="btn btn-pequeno" href={ templ.SafeURL(RutaEntrar) } hx-boost="false">Entrar</a>
+				@accountMenu(p)
+			</div>
+		</div>
+	</header>
+}
+
+templ appHeader(p ShellProps) {
+	{{ cur := currentNav(p) }}
+	<header class="cab">
+		<div class="cab-fila">
+			<a class="marca" href={ templ.SafeURL(RutaInicio) } aria-label="jighub, inicio">
+				@Icon("tronco")
+			</a>
+			@route(p, cur)
+			<div class="cab-der">
+				<button type="button" class="paleta-boton" data-paleta aria-keyshortcuts="Meta+K Control+K" title="Buscar o saltar ( ⌘K )">
+					@Icon("search")
+					<span>Buscar o saltar…</span>
+					<kbd>⌘K</kbd>
+				</button>
+				<div data-island="paleta" data-perezosa data-proyecto={ paletteProject(p) } data-usuario={ paletteUser(p) } data-buscar={ paletteSearch(p) } data-destinos={ destinations(p) } data-iconos={ static.URL("iconos.svg") }></div>
+				if p.User != nil {
+					<a class="cab-mirar" href="/para-mirar" { actual(p.Active == "para-mirar" && p.Project != nil)... }>
+						@Icon("eye")
+						<span class="cab-mirar-t">Para mirar</span>
+						@Counter("parami", Tally(p.Inbox), "pendientes")
+					</a>
+				} else {
+					<a class="btn btn-pequeno" href={ templ.SafeURL(RutaEntrar) } hx-boost="false">Entrar</a>
+				}
+				<button type="button" class="boton-icono cab-atajos" data-ayuda aria-label="Atajos de teclado" title="Atajos de teclado ( ? )">
+					@Icon("keyboard")
+				</button>
+				@accountMenu(p)
+			</div>
+		</div>
+		@tabs(p, cur)
+		if p.Project != nil {
+			for _, s := range p.Project.Sections {
+				if s.Key == cur.section && len(s.Sub) > 0 {
+					<nav class="cab-sub" aria-label={ "Apartados de " + s.Label } data-tira>
+						<ul class="cab-marco">
+							for _, it := range s.Sub {
+								<li>
+									<a class="subtab" href={ templ.SafeURL(it.Href) } { currentAttrs(it.Key == cur.sub, cur.subValue)... }>
+										<span data-t={ it.Label }>{ it.Label }</span>
+										if it.Key == "verificacion" {
+											@Counter("verde", p.Project.Data["verde"], "")
+										} else if it.Key == "tronco" {
+											@Counter("cambios", p.Project.Data["tronco"], "")
+										}
+									</a>
+								</li>
+							}
+						</ul>
+					</nav>
+				}
+			}
+			<div hidden hx-get={ p.Project.Base + "/contadores" } hx-trigger="jighub:vivo from:document" hx-swap="none transition:false"></div>
+			if cur.section != "tronco" {
+				// sin segunda línea del Tronco, sus cifras no tienen sitio: estos huecos reciben la respuesta
+				<span hidden>
+					@Counter("cambios", "", "")
+					@Counter("verde", "", "")
+				</span>
+			}
+		} else if p.User != nil {
+			<div hidden hx-get="/para-mirar/contadores" hx-trigger="jighub:vivo from:document" hx-swap="none transition:false"></div>
+		}
+	</header>
+}
+
+// Counter es un contador de la cabecera. Vacío no se ve.
+templ Counter(id, value, says string) {
+	<span id={ "nc-" + id } class={ "cifra", templ.KV("cifra-verde", id == "verde") }>
+		if value != "" {
+			{ value }
+			if says != "" {
+				<span class="sr">{ " " + says }</span>
+			}
+		}
+	</span>
+}
+
+// CounterSwap es Counter fuera de banda: la respuesta del refresco en vivo.
+templ CounterSwap(id, value, says string) {
+	<span id={ "nc-" + id } class={ "cifra", templ.KV("cifra-verde", id == "verde") } hx-swap-oob="true">
+		if value != "" {
+			{ value }
+			if says != "" {
+				<span class="sr">{ " " + says }</span>
+			}
+		}
+	</span>
+}
+
+// route es la ruta de arriba: quién / proyecto (con selector) y lo que las pestañas no dicen.
+templ route(p ShellProps, cur navCurrent) {
+	<nav class="migas" aria-label="Ubicación">
+		<ol>
+			if p.Project != nil {
+				<li class="miga-org"><a href={ templ.SafeURL("/" + p.Project.OwnerRef) }>{ p.Project.Owner }</a></li>
+				<li class="miga-proy">
+					<a href={ templ.SafeURL(p.Project.Base + "/") }>{ p.Project.Name }</a>
+					@switcher(p.Project.Name)
+				</li>
+			} else {
+				<li class="miga-proy">
+					@switcher("")
+				</li>
+			}
+			for i, c := range cur.tail {
+				<li class="miga-cola">
+					if c.Href != "" && i < len(cur.tail)-1 {
+						<a href={ templ.SafeURL(c.Href) } class={ templ.KV("mono", c.Mono) }>{ c.Label }</a>
+					} else {
+						<span aria-current="page" class={ templ.KV("mono", c.Mono) }>{ c.Label }</span>
+					}
+				</li>
+			}
+		</ol>
+	</nav>
+}
+
+// switcher cambia de proyecto. La lista se pide al abrirlo.
+templ switcher(current string) {
+	<details class="menu-mas cab-menu cab-conmutador">
+		if current == "" {
+			<summary class="conm-boton conm-vacio">
+				<span>Elegir proyecto</span>
+				@Icon("chevrons-up-down")
+			</summary>
+		} else {
+			<summary class="conm-boton" aria-label={ "Cambiar de proyecto, ahora " + current }>
+				@Icon("chevrons-up-down")
+			</summary>
+		}
+		<div class="menu-mas-cuerpo conm-cuerpo">
+			<label class="sr" for="conm-filtro">Buscar proyecto</label>
+			<input id="conm-filtro" type="search" class="entrada" name="q" placeholder="Buscar proyecto" autocomplete="off" spellcheck="false" hx-get="/proyectos/conmutador" hx-trigger="input changed delay:250ms" hx-target="next .conm-lista" hx-swap="innerHTML" hx-sync="this:replace"/>
+			<div class="conm-lista" hx-get="/proyectos/conmutador" hx-include="#conm-filtro" hx-trigger="toggle from:closest details" hx-target="this" hx-swap="innerHTML" hx-disinherit="hx-include hx-target">
+				<p class="conm-nota">Cargando proyectos…</p>
+			</div>
+			<p class="conm-titulo">Navegar</p>
+			for _, it := range ExploreNav() {
+				@menuItem(it, "")
+			}
+		</div>
+	</details>
+}
+
+templ menuItem(it NavItem, active string) {
+	<a class="cab-op" href={ templ.SafeURL(it.Href) } { actual(it.Key == active)... }>
+		@Icon(it.Icon)
+		<span>{ it.Label }</span>
+		if it.Badge != "" {
+			<span class="cifra">{ it.Badge }<span class="sr">{ " pendientes" }</span></span>
+		}
+	</a>
+}
+
+templ accountMenu(p ShellProps) {
+	<details class="menu-mas cab-menu cab-cuenta">
+		<summary
+			class="cab-cuenta-boton"
+			if p.User != nil {
+				aria-label={ accountLabel(p) }
+				title={ p.User.Name }
+			} else {
+				aria-label="Ayuda y tema"
+			}
+		>
+			if p.User != nil {
+				@Avatar(p.User.Handle)
+				if p.ModBadge > 0 {
+					<span class="cifra cab-cuenta-cifra">{ Tally(p.ModBadge) }</span>
+				}
+			} else {
+				@Icon("ellipsis")
+			}
+		</summary>
+		<div class="menu-mas-cuerpo">
+			if p.User != nil {
+				<p class="conm-titulo">{ p.User.Name }</p>
+				@menuItem(NavItem{Label: "Tu perfil", Icon: "users", Href: "/u/" + p.User.Handle}, "")
+				for _, it := range PersonalNav() {
+					@menuItem(it, p.Active)
+				}
+				<hr/>
+			}
+			for _, it := range accountNav(p) {
+				if p.User != nil || it.Key == "ayuda" {
+					@menuItem(it, p.Active)
+				}
+			}
+			<hr/>
+			@ThemeSwitch()
+			if p.User != nil {
+				<form method="post" action={ templ.SafeURL(RutaSalir) } hx-boost="false">
+					if p.User.CSRF != "" {
+						<input type="hidden" name="_csrf" value={ p.User.CSRF }/>
+					}
+					<button type="submit" class="cab-op">
+						@Icon("log-out")
+						<span>Salir</span>
+					</button>
+				</form>
+			}
+		</div>
+	</details>
+}
+
+templ tabs(p ShellProps, cur navCurrent) {
+	if p.Project != nil {
+		<nav class="cab-tabs" aria-label={ "Secciones de " + p.Project.Name } data-tira>
+			<div class="cab-marco">
+				<ul>
+					for _, s := range p.Project.Sections {
+						<li>
+							<a class="pestana" href={ templ.SafeURL(s.Href) } { currentAttrs(s.Key == cur.section, cur.secValue)... }>
+								<span data-t={ s.Label }>{ s.Label }</span>
+								switch s.Key {
+									case "tronco":
+										@Counter("tronco", p.Project.Data["tronco"], "es la punta")
+									case "issues":
+										@Counter("issues", p.Project.Data["issues"], "abiertos")
+									case "propuestas":
+										@Counter("propuestas", p.Project.Data["propuestas"], "abiertas")
+									case "enjambre":
+										@Counter("enjambre", p.Project.Data["enjambre"], "agentes trabajando")
+								}
+								if s.Badge != "" {
+									<span class="cifra cifra-aviso">{ s.Badge }<span class="sr">{ " por moderar" }</span></span>
+								}
+							</a>
+						</li>
+					}
+				</ul>
+				if p.Project.Settings {
+					<ul class="cab-fin">
+						<li>
+							<a class="pestana" href={ templ.SafeURL(p.Project.Base + "/ajustes") } { currentAttrs(cur.section == "ajustes", cur.secValue)... }><span data-t="Ajustes">Ajustes</span></a>
+						</li>
+					</ul>
+				}
+			</div>
+		</nav>
+	} else {
+		<nav class="cab-tabs" aria-label="Tu espacio" data-tira>
+			<div class="cab-marco">
+				<ul>
+					if p.User != nil {
+						for _, it := range PersonalNav() {
+							@personalTab(it, p.Active, cur.secValue)
+						}
+					}
+				</ul>
+				<ul class="cab-fin">
+					for _, it := range ExploreNav() {
+						@personalTab(it, p.Active, cur.secValue)
+					}
+				</ul>
+			</div>
+		</nav>
+	}
+}
+
+templ personalTab(it NavItem, active, value string) {
+	<li>
+		<a class="pestana" href={ templ.SafeURL(it.Href) } { currentAttrs(it.Key == active, value)... }><span data-t={ it.Label }>{ it.Label }</span></a>
+	</li>
+}

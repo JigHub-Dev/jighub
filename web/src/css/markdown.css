@@ -1,0 +1,81 @@
+/* Markdown de las conversaciones (internal/md): código resaltado, alertas, desplegables, casillas, notas al pie, emoji y diagramas. Las fórmulas están en formulas.css.
+   Solo tokens del sistema; el estado nunca va solo en color: cada alerta lleva icono y título. */
+
+/* ---------- código resaltado: las mismas clases cortas que la vista de archivo (codigo.css) ---------- */
+.prosa pre .hl-k, .prosa pre .hl-kd, .prosa pre .hl-kn, .prosa pre .hl-kp, .prosa pre .hl-kr, .prosa pre .hl-ow { color: var(--sx-clave) }
+.prosa pre .hl-kc, .prosa pre .hl-m, .prosa pre .hl-mb, .prosa pre .hl-mf, .prosa pre .hl-mh, .prosa pre .hl-mi, .prosa pre .hl-il, .prosa pre .hl-mo, .prosa pre .hl-no { color: var(--sx-numero) }
+.prosa pre .hl-kt, .prosa pre .hl-nc, .prosa pre .hl-nn { color: var(--sx-tipo) }
+.prosa pre .hl-nf, .prosa pre .hl-fm, .prosa pre .hl-nd, .prosa pre .hl-nl { color: var(--sx-funcion) }
+.prosa pre .hl-nb, .prosa pre .hl-bp, .prosa pre .hl-nt, .prosa pre .hl-na, .prosa pre .hl-ne, .prosa pre .hl-ni, .prosa pre .hl-nx, .prosa pre .hl-py { color: var(--sx-nombre) }
+.prosa pre .hl-s, .prosa pre .hl-sa, .prosa pre .hl-sb, .prosa pre .hl-sc, .prosa pre .hl-dl, .prosa pre .hl-sd, .prosa pre .hl-s2, .prosa pre .hl-se, .prosa pre .hl-sh, .prosa pre .hl-si, .prosa pre .hl-sx, .prosa pre .hl-sr, .prosa pre .hl-s1, .prosa pre .hl-ss { color: var(--sx-cadena) }
+.prosa pre .hl-c, .prosa pre .hl-ch, .prosa pre .hl-cm, .prosa pre .hl-cp, .prosa pre .hl-cpf, .prosa pre .hl-c1, .prosa pre .hl-cs { color: var(--sx-comentario); font-style: italic }
+.prosa pre .hl-o { color: var(--sx-operador) }
+
+/* ---------- diagrama (mermaid): el texto con su etiqueta; dibujado, el marco aislado y el texto en un desplegable ---------- */
+.diagrama { position: relative; margin: 0 0 1em }
+.diagrama-etiqueta { display: inline-block; padding: 2px var(--e3); border: 1px solid var(--borde); border-bottom: 0; border-radius: var(--r-control) var(--r-control) 0 0; background: var(--sup-panel-2); color: var(--texto-2); font-size: var(--t-pequeno); font-weight: 500 }
+.prosa .diagrama pre { margin: 0; border-top-left-radius: 0 }
+.diagrama:not([data-diagrama='dibujado']) .diagrama-marco { position: absolute; visibility: hidden; width: 100%; height: 0; border: 0 }
+.diagrama[data-diagrama='dibujado'] .diagrama-marco { display: block; width: 100%; border: 1px solid var(--borde); border-radius: 0 var(--r-control) var(--r-control) var(--r-control); background: var(--sup-panel) }
+.prosa .diagrama-texto { margin: var(--e2) 0 0; font-size: var(--t-pequeno) }
+.diagrama-texto > summary { color: var(--texto-2) }
+.prosa .diagrama-texto pre { margin-top: var(--e2); border-top-left-radius: var(--r-control) }
+.diagrama-fallo { margin: var(--e1) 0; color: var(--aviso-texto); font-size: var(--t-pequeno) }
+
+/* ---------- alertas: > [!NOTE] ---------- */
+.alerta { --a-texto: var(--info-texto); --a-fondo: var(--info-fondo); margin: 0 0 1em; padding: var(--e3) var(--e4); border: 1px solid var(--borde); border-left: 3px solid var(--a-texto); border-radius: var(--r-control); background: var(--a-fondo); color: var(--texto) }
+.alerta-consejo { --a-texto: var(--ok-texto); --a-fondo: var(--ok-fondo) }
+.alerta-importante { --a-texto: var(--accion-texto); --a-fondo: var(--accion-suave) }
+.alerta-aviso { --a-texto: var(--aviso-texto); --a-fondo: var(--aviso-fondo) }
+.alerta-precaucion { --a-texto: var(--peligro-texto); --a-fondo: var(--peligro-fondo) }
+.alerta > :last-child { margin-bottom: 0 }
+.alerta-titulo { display: flex; align-items: center; gap: var(--e2); margin: 0 0 .4em; color: var(--a-texto); font-weight: 600 }
+.alerta-titulo:last-child { margin-bottom: 0 }
+.alerta .alerta-titulo .i { flex: none }
+
+/* ---------- desplegables: :::details Título ---------- */
+.prosa .desplegable { border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel) }
+.desplegable > summary { padding: var(--e2) var(--e3); border-radius: var(--r-control) }
+.desplegable[open] > summary { border-bottom: 1px solid var(--borde); border-bottom-left-radius: 0; border-bottom-right-radius: 0 }
+.desplegable-cuerpo { padding: var(--e3) var(--e4) }
+.desplegable-cuerpo > :first-child { margin-top: 0 }
+.desplegable-cuerpo > :last-child { margin-bottom: 0 }
+
+/* ---------- listas de tareas ---------- */
+.prosa li:has(> .casilla), .prosa li:has(> input[type='checkbox']) { list-style: none; margin-left: -1.5em }
+.tareas-form { display: none }
+.casilla { position: relative; display: inline-grid; place-items: center; width: 18px; height: 18px; margin: 0 .5em 0 0; padding: 0; border: 1.5px solid var(--borde-control); border-radius: 4px; background: var(--sup-panel); color: transparent; vertical-align: -3px; cursor: pointer }
+.casilla::after { content: ''; position: absolute; inset: -8px }
+.casilla .i { width: 14px; height: 14px; stroke-width: 3 }
+.casilla:hover { border-color: var(--accion) }
+.casilla[aria-checked='true'] { border-color: var(--accion); background: var(--accion); color: var(--accion-sobre) }
+.tareas-resumen { display: inline-flex; align-items: center; gap: var(--e2); color: var(--texto-2); font-size: var(--t-pequeno); font-variant-numeric: tabular-nums; white-space: nowrap }
+.tareas-barra { appearance: none; width: 72px; height: 6px; border: 0; border-radius: 3px; background: var(--borde); overflow: hidden }
+.tareas-barra::-webkit-progress-bar { background: var(--borde) }
+.tareas-barra::-webkit-progress-value { background: var(--accion) }
+.tareas-barra::-moz-progress-bar { background: var(--accion) }
+
+/* ---------- notas al pie y emoji ---------- */
+.prosa .footnotes { margin-top: 1.6em; color: var(--texto-2); font-size: .9em }
+.footnotes hr { margin: 0 0 .75em }
+.footnotes ol { padding-left: 1.5em }
+.footnotes li:target { background: var(--accion-suave) }
+.footnotes p { margin: 0 0 .4em }
+.prosa .footnote-ref, .prosa .footnote-backref { text-decoration: none }
+.prosa sup:has(> a.footnote-ref) { line-height: 0 }
+.emoji { font-style: normal }
+
+/* ---------- cambio sugerido (bloque suggestion de un comentario por línea) ---------- */
+.sugerencia { margin: 0 0 1em; border: 1px solid var(--borde); border-radius: var(--r-control); overflow: clip; background: var(--sup-panel) }
+.sugerencia-cab { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e1) var(--e3); padding: var(--e1) var(--e2) var(--e1) var(--e3); background: var(--sup-panel-2); border-bottom: 1px solid var(--borde); font-size: var(--t-pequeno) }
+.sugerencia-titulo { display: inline-flex; align-items: center; gap: 6px; font-weight: 600 }
+.sugerencia-donde { flex: 1; min-width: min(100%, 16ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto-3) }
+.sugerencia .sugerencia-diff { direction: ltr; unicode-bidi: isolate; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; overflow-x: auto; font: 400 var(--t-codigo)/22px var(--f-codigo); tab-size: 4 }
+.sugerencia .sugerencia-diff code { display: flex; flex-direction: column; padding: 0 } /* flex: los saltos entre líneas no pintan renglones vacíos */
+.sg-lin { display: block; padding: 0 var(--e4) 0 2.5ch; text-indent: -2.5ch; white-space: pre-wrap; overflow-wrap: anywhere }
+.sugerencia-aplicar { display: contents }
+.sugerencia .sugerencia-pie { margin: 0; padding: var(--e1) var(--e3); border-top: 1px solid var(--borde); color: var(--texto-3); font-size: var(--t-pequeno) }
+.sg-signo { display: inline-block; width: 2.5ch; text-indent: 0; text-align: center; user-select: none }
+.sg-del { background: var(--diff-del-fondo) } .sg-del .sg-signo { color: var(--diff-del-texto); background: var(--diff-del-gutter) }
+.sg-add { background: var(--diff-add-fondo) } .sg-add .sg-signo { color: var(--diff-add-texto); background: var(--diff-add-gutter) }
+.sg-nada { color: var(--texto-3); font-style: italic }

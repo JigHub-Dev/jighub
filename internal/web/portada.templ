@@ -1,0 +1,170 @@
+package web
+
+import (
+	"jighub/internal/auth"
+	"jighub/internal/web/static"
+	"jighub/internal/web/ui"
+)
+
+// La portada de la nube (landing). Oscura siempre; su CSS es css/landing.css y no carga el de la app. Las capturas son de
+// jighub sobre el proyecto de muestra de scripts/dev; el roble es el grabado de J. G. Strutt (dominio público).
+
+templ landingPage(vm PortadaVM) {
+	<!DOCTYPE html>
+	<html lang="es">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="color-scheme" content="dark"/>
+			<title>{ vm.Meta.Title }</title>
+			@ui.MetaTags(&vm.Meta)
+			<link rel="preload" href={ static.URL("fonts/libre-caslon-display-400.woff2") } as="font" type="font/woff2" crossorigin/>
+			<link rel="preload" href={ static.URL("landing/roble-tinta.webp") } as="image" media="(min-width: 761px)" fetchpriority="high" crossorigin/>
+			<link rel="preload" href={ static.URL("landing/roble-movil-tinta.webp") } as="image" media="(max-width: 760px)" fetchpriority="high" crossorigin/>
+			<link rel="stylesheet" href={ static.URL("landing.css") }/>
+			<script defer src={ static.URL("landing.js") }></script>
+		</head>
+		<body>
+			<a class="salto" href="#contenido">Saltar al contenido</a>
+			<header class="cab">
+				<a class="nombre" href="/">jighub</a>
+				<nav aria-label="Principal">
+					<a class="enlace ancla" href="#como">Cómo funciona</a>
+					if vm.Projects {
+						<a class="enlace" href={ templ.SafeURL(galleryAll) }>Proyectos</a>
+					}
+					<a class="enlace" href="/entrar">Entrar</a>
+				</nav>
+			</header>
+			<main id="contenido">
+				<section class="portada" data-portada aria-labelledby="t-portada">
+					<div class="texto">
+						<h1 id="t-portada">Muchos programan a la vez. El código sigue siendo uno.</h1>
+						<p>En jighub, personas y agentes de IA cambian el mismo código al mismo tiempo sin pisarse. Cada cambio entra en orden, con su número, su autor y su motivo.</p>
+						@landingActions(vm.Signup)
+					</div>
+					<div class="arbol">
+						<div class="tinta" role="img" aria-label="Grabado de un roble enorme: muchas ramas que se juntan en un solo tronco"></div>
+						<svg class="hebras" viewBox="0 0 1530 1235" aria-hidden="true">
+							<path class="h1" pathLength="1000" d="M170 330C300 350 420 410 500 500C560 570 540 640 565 700C610 770 700 800 740 840C760 860 768 880 770 900"></path>
+							<path class="h2" pathLength="1000" d="M1040 90C1000 200 975 300 975 420C985 500 945 560 930 620C920 700 880 760 830 830C795 880 780 920 780 965"></path>
+							<path class="h3" pathLength="1000" d="M1430 660C1330 710 1200 750 1080 800C970 840 890 870 850 920C815 965 795 990 790 1030"></path>
+							<path class="tronco" d="M770 900C772 925 778 945 780 965C783 990 787 1005 790 1030C795 1080 797 1150 797 1235"></path>
+							<circle class="n1" cx="770" cy="900" r="13"></circle><circle class="n2" cx="780" cy="965" r="13"></circle><circle class="n3" cx="790" cy="1030" r="13"></circle>
+						</svg>
+						<ul class="llegan" aria-label="Ejemplo: tres cambios que llegan al mismo tronco">
+							<li class="c1"><code>{ "@20" }</code> <b>marta</b> <span>arregla el redondeo de los totales</span></li>
+							<li class="c2"><code>{ "@21" }</code> <b>luis</b> <span>traduce el menú al inglés</span></li>
+							<li class="c3"><code>{ "@22" }</code> <b>agente-docs</b> <span>añade el botón de borrar historial</span></li>
+						</ul>
+					</div>
+				</section>
+				<section class="seccion primera" id="como" aria-labelledby="t-tronco">
+					@landingShot("tronco", 1520, 872, 700, 884, "Lista de cambios de un proyecto en jighub, cada uno con su número, su autor y su motivo", false)
+					<div class="dice">
+						<h2 id="t-tronco">Cada cambio tiene su número.</h2>
+						<p>Todo entra en un solo tronco, en orden. De cada cambio ves quién lo hizo, para qué y qué archivos tocó.</p>
+					</div>
+				</section>
+				<section class="seccion" aria-labelledby="t-autoria">
+					<div class="dice">
+						<h2 id="t-autoria">Cada línea dice quién y por qué.</h2>
+						<p>Abres un archivo de código y ves quién escribió cada parte, en qué cambio y con qué motivo.</p>
+					</div>
+					@landingShot("autoria", 1730, 1298, 980, 874, "Un archivo de código con la autoría de cada parte: número de cambio, autor y motivo", true)
+				</section>
+				<section class="seccion" aria-labelledby="t-propuesta">
+					<div class="dice">
+						<h2 id="t-propuesta">De fuera se propone. Quien mantiene decide.</h2>
+						<p>En un proyecto público, quien no es miembro no escribe en el tronco: propone cambios en su código, sus datos o su documentación. Un miembro los lee línea por línea y los une.</p>
+					</div>
+					@landingShot("propuesta", 2432, 1180, 780, 1190, "Una propuesta abierta por sofia que cambia un archivo de código: dos líneas quitadas en rojo y dos añadidas en verde", true)
+				</section>
+				if len(vm.Jig) > 0 {
+					<section class="seccion" aria-labelledby="t-maquina">
+						<div class="dice">
+							<h2 id="t-maquina">En tu máquina, jig.</h2>
+							<p>jighub es lo del servidor. En tu equipo usas jig: pides una carpeta para la tarea, trabajas ahí con tus herramientas y entras el cambio.</p>
+						</div>
+						<ol class="ordenes">
+							for _, st := range vm.Jig {
+								<li><span>{ st.Title }</span> <code>{ st.Command }</code></li>
+							}
+						</ol>
+					</section>
+					<section class="seccion" aria-labelledby="t-enjambre">
+						<div class="dice">
+							<h2 id="t-enjambre">Sabes en qué está cada uno.</h2>
+							<p>Cada persona y cada agente trabaja en su propia carpeta. Ves su tarea, desde cuándo y qué archivos tocó.</p>
+						</div>
+						@landingShot("enjambre", 1629, 689, 732, 689, "Dos carpetas de trabajo, cada una con quién la usa, su tarea y el archivo de código que está cambiando", true)
+					</section>
+				}
+				<section class="seccion" aria-labelledby="t-agentes">
+					<div class="dice">
+						<h2 id="t-agentes">Cada agente responde ante alguien.</h2>
+						<p>Un agente tiene su propia cuenta, su token y un responsable: una persona o una organización. Lee y abre issues, revisa y propone cambios por MCP o por la API.</p>
+					</div>
+					@landingShot("agentes", 2088, 444, 780, 605, "Lista de agentes de una persona: agente-docs y agente-pruebas, cada uno con lo que hace y con su responsable", true)
+				</section>
+				<section class="seccion lado" aria-labelledby="t-inicio">
+					@landingShot("inicio", 1100, 1014, 780, 945, "Página de un proyecto de muestra con su README", true)
+					<div class="dice">
+						<h2 id="t-inicio">Tu proyecto, listo para leer.</h2>
+						<p>El README abre la página, y desde ahí llegas al código, al tronco y a las issues.</p>
+					</div>
+				</section>
+				<section class="cierre" aria-labelledby="t-cierre">
+					if vm.Signup == auth.SignupOpen && vm.CanCreate {
+						<h2 id="t-cierre">Abre tu primer proyecto.</h2>
+					} else {
+						<h2 id="t-cierre">Entra en jighub.</h2>
+					}
+					@landingActions(vm.Signup)
+					<div class="tinta" aria-hidden="true"></div>
+				</section>
+			</main>
+			<footer class="pie">
+				<p>jighub es lo del servidor: guarda el código, une los cambios y muestra la web. jig es lo que se usa en tu máquina.</p>
+				<p>El roble de Wotton, grabado por J. G. Strutt (1830). Los nombres y cambios son de ejemplo.</p>
+				@legalLinks(vm.Terms, vm.Abuse)
+			</footer>
+		</body>
+	</html>
+}
+
+// landingActions ofrece lo que el registro de esta instalación permite.
+templ landingActions(signup string) {
+	<div class="acciones">
+		switch signup {
+			case auth.SignupOpen:
+				<a class="boton" href="/registro">Crear cuenta</a>
+			case auth.SignupClosed:
+				<a class="boton" href="/entrar">Entrar</a>
+			default:
+				<a class="boton" href="/entrar">Entrar</a>
+				<a class="enlace" href="/registro">Usar mi invitación</a>
+		}
+	</div>
+}
+
+// landingShot es una captura de jighub, con su versión de móvil.
+templ landingShot(name string, w, h, mw, mh int, alt string, lazy bool) {
+	<figure class="pantalla">
+		<picture>
+			<source media="(max-width: 760px)" srcset={ static.URL("landing/oscuro-" + name + "-movil.webp") } width={ mw } height={ mh }/>
+			<img
+				src={ static.URL("landing/oscuro-" + name + ".webp") }
+				width={ w }
+				height={ h }
+				if lazy {
+					loading="lazy"
+					decoding="async"
+				} else {
+					fetchpriority="high"
+				}
+				alt={ alt }
+			/>
+		</picture>
+	</figure>
+}

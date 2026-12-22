@@ -1,0 +1,74 @@
+/* Crear, importar, primeros pasos y borrar proyectos (docs/PROYECTOS.md). Solo lo que el sistema no trae ya: la barra de avance, los
+   pasos de una importación, el estado de un nombre, la bitácora y la zona de borrado. */
+
+.campo-estado { display: flex; align-items: center; gap: 6px; min-height: 1.4em; margin: 0; font-size: var(--t-pequeno) }
+.campo-estado:empty { min-height: 0 }
+.campo-estado .i { flex: none; width: 14px; height: 14px }
+.estado-ok { color: var(--ok-texto) }
+.estado-mal { color: var(--peligro-texto) }
+.campo-estado:has(.estado-ok) .i { color: var(--ok-texto) }
+.campo-estado:has(.estado-mal) .i { color: var(--peligro-texto) }
+
+/* Importación en curso */
+.imp-cab { display: flex; align-items: center; gap: var(--e3); flex-wrap: wrap; margin-bottom: var(--e3) }
+.imp-estado { margin: 0; color: var(--texto-2); font-size: var(--t-cuerpo); overflow-wrap: anywhere }
+progress.progreso { appearance: none; -webkit-appearance: none; display: block; width: 100%; max-width: 46rem; height: 8px; margin-bottom: var(--e5); border: 0; border-radius: var(--r-pildora); background: var(--sup-activa); overflow: hidden; color: var(--accion) }
+progress.progreso::-webkit-progress-bar { background: var(--sup-activa) }
+progress.progreso::-webkit-progress-value { background: var(--accion); border-radius: var(--r-pildora); transition: width var(--dur-media) var(--ease) }
+progress.progreso::-moz-progress-bar { background: var(--accion); border-radius: var(--r-pildora) }
+
+.imp-pasos { list-style: none; margin: 0 0 var(--e5); padding: 0; max-width: 46rem; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.imp-paso { display: grid; grid-template-columns: 1.25rem minmax(0, 1fr); gap: var(--e1) var(--e3); align-items: start; padding: var(--e3) var(--e4) }
+.imp-paso + .imp-paso { border-top: 1px solid var(--borde) }
+.imp-paso .i { margin-top: 2px }
+.imp-paso small { grid-column: 2; color: var(--texto-2); font-size: var(--t-pequeno); overflow-wrap: anywhere }
+.imp-paso[data-estado='pendiente'] { color: var(--texto-3) }
+.imp-paso[data-estado='pendiente'] small { color: var(--texto-3) }
+.imp-paso[data-estado='hecho'] .i { color: var(--ok-texto) }
+.imp-paso[data-estado='curso'] .i { color: var(--accion-texto) }
+.imp-paso[data-estado='fallo'] .i { color: var(--peligro-texto) }
+.imp-paso[data-estado='fallo'] small { color: var(--peligro-texto) }
+@media (prefers-reduced-motion: no-preference) {
+  .imp-paso[data-estado='curso'] .i { animation: imp-girar 1.4s linear infinite }
+  @keyframes imp-girar { to { transform: rotate(360deg) } }
+}
+.imp-acciones { display: flex; align-items: center; gap: var(--e2); margin: 0 0 var(--e5) }
+.imp-reanudar { margin-bottom: var(--e6) }
+.imp .seccion { margin-top: var(--e8) }
+
+.bitacora { margin-top: var(--e8); max-width: 46rem; font-size: var(--t-pequeno) }
+.bitacora summary { cursor: pointer; color: var(--texto-2); font-weight: 500; padding: var(--e1) 0 }
+.bitacora ul { list-style: none; margin: var(--e2) 0 0; padding: 0; display: grid; gap: var(--e1) }
+.bitacora li { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: var(--e3); color: var(--texto-2) }
+.bitacora li time { color: var(--texto-3); font-family: var(--f-codigo); font-size: var(--t-micro) }
+.bitacora li span { overflow-wrap: anywhere }
+
+/* Primeros pasos: el jig.toml sugerido */
+.bloque-config { max-width: 46rem; margin: 0 0 var(--e5); padding: var(--e3) var(--e4); border: 1px solid var(--borde-fuerte); border-radius: var(--r-control); background: var(--sup-panel-2); overflow-x: auto; font: 400 var(--t-codigo)/1.55 var(--f-codigo) }
+.bloque-config code { background: none; border: 0; padding: 0 }
+
+/* Borrar un proyecto */
+.zona-peligro { display: grid; gap: var(--e3); max-width: 46rem; padding: var(--e4) var(--e5); border: 1px solid var(--peligro-texto); border-radius: var(--r-panel); background: var(--sup-panel) }
+.zona-peligro p { margin: 0 }
+.zona-peligro .form { max-width: 28rem }
+
+.imp-pend { margin-bottom: var(--e8) }
+
+/* Migración desde otro sistema (docs/MIGRACION.md): se apoya en los pasos de una importación */
+.imp-paso[data-estado='espera'] .i { color: var(--aviso-texto) }
+.imp-paso[data-estado='espera'] small { color: var(--aviso-texto) }
+.imp-paso[data-estado='omitida'] { color: var(--texto-3) }
+.imp-paso progress.progreso { grid-column: 2; max-width: none; height: 6px; margin: var(--e1) 0 0 }
+.nota-origen { margin-top: var(--e2) }
+.nota-origen summary { cursor: pointer; color: var(--texto-2); font-size: var(--t-pequeno) }
+.nota-origen pre { max-height: 14rem; margin: var(--e2) 0 0; padding: var(--e3); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel-2); font-size: var(--t-codigo) }
+
+/* Nuevo proyecto: elegir plantilla y ver sus archivos sin JavaScript */
+.plantillas > p { margin: 0 0 var(--e1) }
+.plantilla { display: grid; gap: 0; padding: var(--e1) 0; border-top: 1px solid var(--borde) }
+.plantilla:first-of-type { border-top: 0 }
+.plantilla-arbol { margin: 0 0 var(--e1) calc(13px + var(--e3)) }
+.plantilla-arbol summary { cursor: pointer; width: fit-content; color: var(--accion-texto); font-size: var(--t-pequeno); min-height: 24px }
+.plantilla-arbol ul { list-style: none; margin: var(--e1) 0 0; padding: 0 0 0 var(--e3); border-left: 2px solid var(--borde); display: grid; gap: 2px; font-size: var(--t-codigo); color: var(--texto-2) }
+.plantilla-arbol li { overflow-wrap: anywhere }
+@media (pointer: coarse) { .plantilla-arbol summary { min-height: 44px; display: inline-flex; align-items: center } }

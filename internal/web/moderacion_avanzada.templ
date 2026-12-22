@@ -1,0 +1,411 @@
+package web
+
+import (
+	"strconv"
+	"strings"
+
+	"jighub/internal/community"
+	"jighub/internal/web/ui"
+)
+
+// Paneles de moderación avanzada de un proyecto: límites de interacción, interruptor general, conversaciones y sanciones.
+// Se pintan dentro de la cola del proyecto (moderacion.templ).
+
+templ advancedPanels(vm ModerationVM) {
+	@appealsPanel(vm.Adv)
+	@sanctionsPanel(vm.Adv)
+	@switchPanel(vm.Adv)
+	@limitPanel(vm.Adv)
+}
+
+func stepLabelOf(k string) string { return community.StepLabel(k) }
+
+func stepPill(level string) string {
+	switch level {
+	case "bloqueo":
+		return "peligro"
+	case "limite":
+		return "aviso"
+	}
+	return "neutro"
+}
+
+// sanctionStatus dice en una palabra cómo está una sanción.
+func sanctionStatus(s SanctionView) string {
+	switch s.State {
+	case "vigente":
+		return "Vigente"
+	case "vencida":
+		return "Vencida"
+	case "levantada":
+		return "Levantada"
+	}
+	return "Registrada"
+}
+
+// durationSelect son los plazos de un límite, para cualquier formulario que ponga uno.
+templ durationSelect(name, id string, durations []community.LimitDuration) {
+	<label class="campo campo-corto">
+		<span class="campo-etiqueta">Plazo del límite</span>
+		<select class="entrada" id={ id } name={ name }>
+			for _, d := range durations {
+				<option value={ d.Key } selected?={ d.Key == "7d" }>{ d.Label }</option>
+			}
+		</select>
+	</label>
+}
+
+templ appealsPanel(a *AdvVM) {
+	if len(a.Appeals) > 0 {
+		<section class="seccion" aria-labelledby="ap-t">
+			<h2 id="ap-t">Apelaciones <span class="mut">{ itoaC(a.OpenAppeals) + " abiertas" }</span></h2>
+			<p class="mut">Una persona sancionada puede apelar una vez. La resuelve otra persona que modere el proyecto, nunca quien puso la sanción. Si se acepta, la sanción se levanta y se devuelve la reputación.</p>
+			<ul class="filas" role="list">
+				for _, ap := range a.Appeals {
+					@appealItem(ap, a.Action+"/apelaciones/"+ap.ID+"/resolver")
+				}
+			</ul>
+		</section>
+	}
+}
+
+// appealItem es una apelación en una cola: la del proyecto o la de la instalación (action es donde se resuelve).
+templ appealItem(ap AppealRowVM, action string) {
+	<li class="fila" id={ "a-" + ap.ID }>
+		<div class="fila-id">
+			<div>
+				<div class="reporte-cab">
+					if ap.State == "abierta" {
+						@ui.PillIcon("aviso", "gavel", "Abierta")
+					} else if ap.State == "aceptada" {
+						@ui.PillIcon("ok", "check", "Aceptada")
+					} else {
+						@ui.PillIcon("neutro", "x", "Rechazada")
+					}
+					<b>{ "@" + ap.Handle + " apela " + strings.ToLower(ap.LevelLabel) }</b>
+				</div>
+				<small class="datos-linea">
+					if ap.Project != "" {
+						<span>en <a href={ templ.SafeURL(ap.ProjectHref) }>{ ap.Project }</a></span>
+					}
+					if ap.SanctionBy != "" {
+						<span>{ "puesta por @" + ap.SanctionBy }</span>
+					}
+					<span>apelada @ui.TimeEl(ap.At)</span>
+				</small>
+				<p class="reporte-detalle"><b>Su nota de sanción:</b> { ap.SanctionNote }</p>
+				<p class="reporte-detalle"><b>Su apelación:</b> { ap.Body }</p>
+				if ap.State != "abierta" {
+					<p class="mut">
+						{ "Resuelta por @" + ap.ResolvedBy + ": " + ap.Note }
+					</p>
+				}
+			</div>
+		</div>
+		if ap.State == "abierta" {
+			if ap.CanResolve {
+				<form class="reporte-resolver" method="post" action={ templ.SafeURL(action) }>
+					<label class="campo">
+						<span class="campo-etiqueta">Decisión</span>
+						<select class="entrada" name="decision">
+							<option value="aceptar">Aceptar: levantar la sanción</option>
+							<option value="rechazar">Rechazar: mantenerla</option>
+						</select>
+					</label>
+					<label class="campo">
+						<span class="campo-etiqueta">Motivo (lo lee la persona)</span>
+						<input class="entrada" type="text" name="nota" maxlength="1000" required/>
+					</label>
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Resolver", Small: true, Type: "submit"})
+				</form>
+				if ap.Alone {
+					<p class="mod-nota">No hay otra persona que modere este proyecto: la resuelves tú. Si puedes, pide a alguien más que lo mantenga.</p>
+				}
+			} else if ap.OwnSanction {
+				<p class="mod-nota">La puso quien mira: la resuelve otra persona que modera el proyecto o quien administra la instalación.</p>
+			}
+		}
+	</li>
+}
+
+templ sanctionsPanel(a *AdvVM) {
+	<section class="seccion" aria-labelledby="sa-t">
+		<h2 id="sa-t">Escala de sanciones</h2>
+		<p class="mut">Lo que este proyecto hace ante una conducta que no cabe en su código de conducta, de menos a más. Lo aplicas desde un reporte o con «Sancionar a una cuenta» arriba. La persona lee tu nota y puede apelar.</p>
+		<ol class="escala" aria-label="Escala de sanciones">
+			for _, st := range a.Steps {
+				<li class={ "escala-paso", templ.KV("escala-apagado", !a.Conduct.Has(st.Key)) }>
+					<b>{ st.Label }</b>
+					<span>{ st.Help }</span>
+					if !a.Conduct.Has(st.Key) {
+						<small>No lo usa este proyecto.</small>
+					}
+				</li>
+			}
+		</ol>
+		<details class="editor">
+			<summary class="btn btn-fantasma btn-pequeno">Elegir los pasos y escribir la nota</summary>
+			<form class="mod-form" method="post" action={ templ.SafeURL(a.Action + "/conducta") }>
+				<fieldset class="opciones">
+					<legend>Pasos que usa el proyecto</legend>
+					for _, st := range a.Steps {
+						<label class="opcion">
+							<input type="checkbox" name="paso" value={ st.Key } checked?={ a.Conduct.Has(st.Key) }/>
+							<span>{ st.Label }<small>{ st.Help }</small></span>
+						</label>
+					}
+				</fieldset>
+				<label class="campo">
+					<span class="campo-etiqueta">Cómo lo aplicamos (lo lee quien sea sancionado)</span>
+					<textarea class="entrada" name="nota" rows="4" maxlength="1000">{ a.Conduct.Note }</textarea>
+				</label>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar la escala", Type: "submit"})
+				</div>
+			</form>
+		</details>
+		if len(a.Sanctions) > 0 {
+			<h3 class="sub-t">Últimas sanciones</h3>
+			<ul class="filas" role="list">
+				for _, s := range a.Sanctions {
+					<li class="fila">
+						<div class="fila-id">
+							<div>
+								<div class="reporte-cab">
+									@ui.Pill(stepPill(s.Level), s.Label)
+									<b><a href={ templ.SafeURL("/u/" + s.Target) }>{ "@" + s.Target }</a></b>
+									<span class="mut">{ sanctionStatus(s.SanctionView) }</span>
+								</div>
+								<small class="datos-linea">
+									if s.By != "" {
+										<span>{ "por @" + s.By }</span>
+									}
+									if s.Until != nil {
+										<span>{ "hasta " + untilLabel(s.Until) }</span>
+									}
+									if s.AppealState != "" {
+										<span>{ "apelación " + s.AppealState }</span>
+									}
+								</small>
+								<p class="reporte-detalle">{ s.Note }</p>
+								if s.Why != "" {
+									<p class="mut">{ "Levantada: " + s.Why }</p>
+								}
+							</div>
+						</div>
+						if s.State == "vigente" || s.State == "aviso" {
+							<form class="fila-acciones" method="post" action={ templ.SafeURL(a.Action + "/sanciones/" + s.ID + "/levantar") }>
+								<input type="hidden" name="nota" value="Levantada por quien modera"/>
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Levantar", Small: true, Type: "submit"})
+							</form>
+						}
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}
+
+templ switchPanel(a *AdvVM) {
+	<section class="seccion" aria-labelledby="sw-t">
+		<h2 id="sw-t">Interruptor general</h2>
+		<p class="mut">Qué puede hacer quien no tiene un rol en el proyecto. Quien lo tiene, y sus agentes, siguen como siempre. Los reportes quedan abiertos.</p>
+		<ul class="filas" role="list">
+			<li class="fila">
+				<div class="fila-id">
+					<div>
+						<div class="reporte-cab">
+							if a.Policy.SwitchedOff() {
+								@ui.PillIcon("peligro", "ban", "Apagado")
+								<b>Lo de fuera está apagado</b>
+							} else if a.Policy.Customized {
+								@ui.PillIcon("aviso", "sliders-horizontal", "Ajustado")
+								<b>{ switchSummary(a.Policy) }</b>
+							} else {
+								@ui.PillIcon("neutro", "check", "Por defecto")
+								<b>{ switchSummary(a.Policy) }</b>
+							}
+						</div>
+						<small class="datos-linea">
+							<span>{ "Propuestas: " + whoText(a.Policy.ProposalsWho) }</span>
+							if a.Policy.RequiresAcceptedIssue {
+								<span>con issue aceptada</span>
+							}
+							<span>{ "Discusiones de fuera: " + onOff(a.Policy.DiscussionsNonMembers) }</span>
+							<span>{ "Comentarios de fuera: " + onOff(a.Policy.CommentsNonMembers) }</span>
+						</small>
+					</div>
+				</div>
+				<div class="fila-acciones">
+					if a.Policy.SwitchedOff() || a.Policy.Customized {
+						<form method="post" action={ templ.SafeURL(a.Action + "/interruptor") }>
+							<input type="hidden" name="accion" value="restaurar"/>
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Volver a lo normal", Small: true, Type: "submit"})
+						</form>
+					}
+					if !a.Policy.SwitchedOff() {
+						<form method="post" action={ templ.SafeURL(a.Action + "/interruptor") }>
+							<input type="hidden" name="accion" value="apagar"/>
+							@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Apagar lo de fuera", Small: true, Icon: "ban", Type: "submit"})
+						</form>
+					}
+				</div>
+			</li>
+		</ul>
+		<details class="editor">
+			<summary class="btn btn-fantasma btn-pequeno">Ajuste fino</summary>
+			<form class="mod-form" method="post" action={ templ.SafeURL(a.Action + "/interruptor") }>
+				<input type="hidden" name="accion" value="guardar"/>
+				<fieldset class="opciones">
+					<legend>Quién puede proponer cambios desde fuera</legend>
+					for _, o := range a.WhoOptions {
+						<label class="opcion">
+							<input type="radio" name="quien" value={ o.Key } checked?={ o.Key == a.Policy.ProposalsWho }/>
+							<span>{ o.Label }<small>{ o.Help }</small></span>
+						</label>
+					}
+				</fieldset>
+				<fieldset class="opciones">
+					<legend>Además</legend>
+					<label class="opcion">
+						<input type="checkbox" name="exige_issue" value="1" checked?={ a.Policy.RequiresAcceptedIssue }/>
+						<span>Exigir una issue aceptada<small>La propuesta de fuera debe nombrar con #N una issue que quien mantiene marcó como aceptada.</small></span>
+					</label>
+					<label class="opcion">
+						<input type="checkbox" name="discusiones" value="1" checked?={ a.Policy.DiscussionsNonMembers }/>
+						<span>Dejar abrir discusiones a quien no es del proyecto</span>
+					</label>
+					<label class="opcion">
+						<input type="checkbox" name="comentarios" value="1" checked?={ a.Policy.CommentsNonMembers }/>
+						<span>Dejar comentar y abrir issues a quien no es del proyecto<small>Si lo apagas, tampoco abren discusiones.</small></span>
+					</label>
+				</fieldset>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar el ajuste", Type: "submit"})
+				</div>
+			</form>
+		</details>
+	</section>
+}
+
+func switchSummary(p community.Policy) string {
+	if !p.Customized {
+		return "Política por defecto"
+	}
+	return "Política ajustada"
+}
+
+func whoText(k string) string { return community.WhoLabel(k) }
+
+func onOff(b bool) string {
+	if b {
+		return "abiertas"
+	}
+	return "apagadas"
+}
+
+templ limitPanel(a *AdvVM) {
+	<section class="seccion" aria-labelledby="li-t">
+		<h2 id="li-t">Límite de interacción</h2>
+		<p class="mut">Durante un plazo, quien no tiene un rol en el proyecto y cae en la categoría elegida no puede participar, proponer, abrir discusiones ni destacarlo. Leer y reportar siguen abiertos. Quien tiene un rol, y todas las personas que mantienen el proyecto, quedan fuera del límite.</p>
+		if a.Limit != nil {
+			<ul class="filas" role="list">
+				<li class="fila">
+					<div class="fila-id">
+						<div>
+							<div class="reporte-cab">
+								@ui.PillIcon("aviso", "clock", "Vigente")
+								<b>{ a.Limit.Label }</b>
+							</div>
+							<small class="datos-linea">
+								<span>hasta @ui.TimeEl(a.Limit.Until)</span>
+								if a.Limit.Kind == "recien-llegados" {
+									<span>{ "cuentas de menos de " + strconv.Itoa(a.Limit.NewDays) + " días o con reputación «nuevo»" }</span>
+								}
+								if a.Limit.By != "" {
+									<span>{ "puesto por @" + a.Limit.By }</span>
+								}
+							</small>
+							if a.Limit.Reason != "" {
+								<p class="reporte-detalle">{ a.Limit.Reason }</p>
+							}
+						</div>
+					</div>
+					<div class="fila-acciones">
+						<form method="post" action={ templ.SafeURL(a.Action + "/limite/quitar") }>
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar el límite", Small: true, Type: "submit"})
+						</form>
+					</div>
+				</li>
+			</ul>
+		}
+		<details class="editor" open?={ a.Limit == nil }>
+			<summary class="btn btn-fantasma btn-pequeno">
+				if a.Limit == nil {
+					Poner un límite
+				} else {
+					Cambiar el límite
+				}
+			</summary>
+			<form class="mod-form" method="post" action={ templ.SafeURL(a.Action + "/limite") }>
+				<fieldset class="opciones">
+					<legend>A quién alcanza</legend>
+					for i, k := range a.LimitKinds {
+						<label class="opcion">
+							<input type="radio" name="tipo" value={ k.Key } checked?={ i == 0 }/>
+							<span>{ k.Label }<small>{ k.Help }</small></span>
+						</label>
+					}
+				</fieldset>
+				<div class="en-linea">
+					<label class="campo campo-corto">
+						<span class="campo-etiqueta">Durante</span>
+						<select class="entrada" name="plazo">
+							for _, d := range a.LimitDurations {
+								<option value={ d.Key } selected?={ d.Key == "7d" }>{ d.Label }</option>
+							}
+						</select>
+					</label>
+					<label class="campo campo-corto">
+						<span class="campo-etiqueta">Cuenta nueva: menos de (días)</span>
+						<input class="entrada" type="number" name="dias" min="1" max="365" value={ strconv.Itoa(a.DefaultNewDays) }/>
+					</label>
+					<label class="campo">
+						<span class="campo-etiqueta">Motivo (opcional, lo ven quienes moderan)</span>
+						<input class="entrada" type="text" name="motivo" maxlength="300"/>
+					</label>
+				</div>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Poner el límite", Icon: "clock", Type: "submit"})
+				</div>
+			</form>
+		</details>
+		if len(a.LimitHistory) > 0 {
+			<details class="editor">
+				<summary class="btn btn-fantasma btn-pequeno">Límites anteriores</summary>
+				<ul class="filas" role="list">
+					for _, h := range a.LimitHistory {
+						<li class="fila">
+							<div class="fila-id">
+								<div>
+									<b>{ h.Label }</b>
+									<small class="datos-linea">
+										<span>{ "desde " }@ui.TimeEl(h.At)</span>
+										if h.Lifted != "" {
+											<span>{ h.Lifted }</span>
+										} else {
+											<span>venció</span>
+										}
+										if h.By != "" {
+											<span>{ "puesto por @" + h.By }</span>
+										}
+									</small>
+								</div>
+							</div>
+						</li>
+					}
+				</ul>
+			</details>
+		}
+	</section>
+}

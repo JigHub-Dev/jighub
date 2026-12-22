@@ -1,0 +1,352 @@
+package symbols
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/authz"
+	"jighub/internal/jigd"
+	"jighub/internal/store"
+)
+
+// Service indexa las versiones de archivo de un proyecto y responde preguntas sobre el índice. Un @N se resuelve con la última
+// versión de cada ruta (path_touch), así que el índice no se copia ni se recorre el árbol cuando el tronco avanza.
+type Service struct {
+	Q  store.Querier
+	JD *jigd.Client
+}
+
+const (
+	maxSymbolsPerFile = 5000
+	maxWordsPerFile   = 20000
+	// searchCandidates es cuántas coincidencias se miran para ordenar una búsqueda por nombre: un prefijo común tiene cientos de
+	// miles en un proyecto grande.
+	searchCandidates = 1000
+)
+
+// IndexContent indexa una versión de archivo cuyo contenido ya se tiene. Si ya estaba indexada no hace nada.
+func (s *Service) IndexContent(ctx context.Context, p store.Project, path string, tx uint64, data []byte) error {
+	if authz.DiskFull() { // derivado: se calcula cuando vuelva a haber sitio (tampoco al mirar un archivo)
+		return nil
+	}
+	lang := LangOf(path)
+	skip := Skip(path, data)
+	var syms []Symbol
+	var words []string
+	if skip == "" && lang != "" {
+		syms = Extract(lang, data)
+		if len(syms) > maxSymbolsPerFile {
+			syms = syms[:maxSymbolsPerFile]
+		}
+		words = Words(Idents(lang, data))
+		if len(words) > maxWordsPerFile {
+			words = words[:maxWordsPerFile]
+		}
+	}
+	type def struct {
+		Ord   int    `json:"ord"`
+		Name  string `json:"name"`
+		Kind  string `json:"kind"`
+		Line  int    `json:"line"`
+		Col   int    `json:"col"`
+		Scope string `json:"scope"`
+		Sig   string `json:"sig"`
+	}
+	defs := make([]def, len(syms))
+	for i, sy := range syms {
+		defs[i] = def{Ord: i, Name: sy.Name, Kind: sy.Kind, Line: sy.Line, Col: sy.Col, Scope: sy.Scope, Sig: sy.Sig}
+	}
+	raw, err := json.Marshal(defs)
+	if err != nil {
+		return err
+	}
+	if words == nil {
+		words = []string{}
+	}
+	return s.Q.SymbolIndexFile(ctx, store.SymbolIndexFileParams{
+		ProjectID: p.ID, Path: path, Tx: int64(tx), Lang: lang, Skip: skip, NSymbols: int32(len(syms)), Words: words, Defs: raw,
+	})
+}
+
+// IndexFile lee una versión de jigd y la indexa. Una versión demasiado grande se marca como saltada sin leerla.
+func (s *Service) IndexFile(ctx context.Context, p store.Project, path string, tx uint64, size int64) error {
+	if size > MaxBytes {
+		return s.markSkipped(ctx, p, path, tx, "grande")
+	}
+	data, _, err := s.JD.ReadFile(ctx, p.JigdProject, tx, path, MaxBytes)
+	if err != nil {
+		// lo que jig contesta mal por culpa del archivo (enlace simbólico, binario, borrado) se salta; un fallo de conexión se reintenta
+		var je *jigd.Error
+		if ctx.Err() == nil && (errors.As(err, &je) || strings.Contains(err.Error(), "no es un archivo") || strings.Contains(err.Error(), "pesa más de")) {
+			return s.markSkipped(ctx, p, path, tx, "ilegible")
+		}
+		return err
+	}
+	return s.IndexContent(ctx, p, path, tx, data)
+}
+
+func (s *Service) markSkipped(ctx context.Context, p store.Project, path string, tx uint64, why string) error {
+	if authz.DiskFull() {
+		return nil
+	}
+	return s.Q.SymbolIndexFile(ctx, store.SymbolIndexFileParams{ProjectID: p.ID, Path: path, Tx: int64(tx), Lang: LangOf(path), Skip: why, Words: []string{}, Defs: []byte("[]")})
+}
+
+// MissingFile es una versión vigente de un archivo de código que todavía no está en el índice.
+type MissingFile struct {
+	Path string
+	Tx   uint64
+	Size int64
+}
+
+// Missing lista hasta limit archivos de @tx sin indexar.
+func (s *Service) Missing(ctx context.Context, p store.Project, tx uint64, limit int) ([]MissingFile, error) {
+	rows, err := s.Q.SymbolMissingAt(ctx, store.SymbolMissingAtParams{ProjectID: p.ID, Tx: int64(tx), Exts: Extensions(), Lim: int32(limit)})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MissingFile, len(rows))
+	for i, r := range rows {
+		out[i] = MissingFile{Path: r.Path, Tx: uint64(r.Tx), Size: r.Size}
+	}
+	return out, nil
+}
+
+// MissingCount dice cuántos archivos de @tx faltan por indexar.
+func (s *Service) MissingCount(ctx context.Context, p store.Project, tx uint64) (int, error) {
+	n, err := s.Q.SymbolMissingCount(ctx, store.SymbolMissingCountParams{ProjectID: p.ID, Tx: int64(tx), Exts: Extensions()})
+	return int(n), err
+}
+
+// IndexUpTo indexa, en tandas, los archivos de @tx que faltan hasta indexar maxFiles o agotar el tiempo. Devuelve cuántos indexó y
+// cuántos quedan.
+func (s *Service) IndexUpTo(ctx context.Context, p store.Project, tx uint64, maxFiles int, budget time.Duration) (indexed, remaining int, err error) {
+	if authz.DiskFull() { // sin esto la vuelta repetiría la misma tanda, que no se guarda
+		remaining, err = s.MissingCount(ctx, p, tx)
+		return 0, remaining, err
+	}
+	deadline := time.Now().Add(budget)
+	for indexed < maxFiles && time.Now().Before(deadline) {
+		batch, err := s.Missing(ctx, p, tx, min(50, maxFiles-indexed))
+		if err != nil {
+			return indexed, 0, err
+		}
+		if len(batch) == 0 {
+			return indexed, 0, nil
+		}
+		for _, f := range batch {
+			if time.Now().After(deadline) || ctx.Err() != nil {
+				break
+			}
+			if err := s.IndexFile(ctx, p, f.Path, f.Tx, f.Size); err != nil {
+				return indexed, 0, err
+			}
+			indexed++
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	remaining, err = s.MissingCount(ctx, p, tx)
+	return indexed, remaining, err
+}
+
+// Def es una definición hallada en el índice.
+type Def struct {
+	Name  string
+	Kind  string
+	Lang  string
+	Path  string
+	Tx    uint64 // versión del archivo (el @N que lo escribió)
+	Line  int
+	Col   int
+	Scope string
+	Sig   string
+}
+
+// Defs devuelve dónde se define un nombre en @tx.
+func (s *Service) Defs(ctx context.Context, p store.Project, tx uint64, name string, limit int) ([]Def, error) {
+	rows, err := s.Q.SymbolDefsByName(ctx, store.SymbolDefsByNameParams{ProjectID: p.ID, Name: name, Tx: int64(tx), Lim: int32(limit)})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Def, len(rows))
+	for i, r := range rows {
+		out[i] = Def{Name: r.Name, Kind: r.Kind, Lang: r.Lang, Path: r.Path, Tx: uint64(r.Tx), Line: int(r.Line), Col: int(r.Col), Scope: r.Scope, Sig: r.Sig}
+	}
+	return out, nil
+}
+
+// Known devuelve, de una lista de nombres, los que tienen alguna definición en @tx.
+func (s *Service) Known(ctx context.Context, p store.Project, tx uint64, names []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(names) == 0 {
+		return out, nil
+	}
+	rows, err := s.Q.SymbolKnownNames(ctx, store.SymbolKnownNamesParams{ProjectID: p.ID, Names: names, Tx: int64(tx)})
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range rows {
+		out[n] = true
+	}
+	return out, nil
+}
+
+// Query es una búsqueda de símbolos por nombre.
+type Query struct {
+	Text     string
+	Contains bool // false: por prefijo
+	Kinds    []string
+	Langs    []string
+	Limit    int
+}
+
+// likeEscape escapa lo que LIKE entiende como comodín.
+func likeEscape(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
+}
+
+// Search busca símbolos por nombre en @tx. Primero va la coincidencia exacta, luego los que empiezan por el texto y, con
+// Contains, los que lo llevan dentro; en cada grupo, los nombres más cortos antes. Con más de searchCandidates coincidencias en un
+// grupo se ordenan solo esas: siempre son más que Limit, así que quien pide una de más sabe que hay más.
+func (s *Service) Search(ctx context.Context, p store.Project, tx uint64, q Query) ([]Def, error) {
+	text := strings.ToLower(strings.TrimSpace(q.Text))
+	if text == "" {
+		return nil, nil
+	}
+	if q.Kinds == nil {
+		q.Kinds = []string{}
+	}
+	if q.Langs == nil {
+		q.Langs = []string{}
+	}
+	if q.Limit <= 0 {
+		q.Limit = 50
+	}
+	high := text + "\U0010FFFF" // cota del rango de los que empiezan por text
+	cand := int32(max(searchCandidates, q.Limit))
+	rows, err := s.Q.SymbolSearchPrefix(ctx, store.SymbolSearchPrefixParams{ProjectID: p.ID, Tx: int64(tx), Low: text, High: high,
+		Kinds: q.Kinds, Langs: q.Langs, Candidates: cand, Lim: int32(q.Limit)})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Def, len(rows))
+	for i, r := range rows {
+		out[i] = Def{Name: r.Name, Kind: r.Kind, Lang: r.Lang, Path: r.Path, Tx: uint64(r.Tx), Line: int(r.Line), Col: int(r.Col), Scope: r.Scope, Sig: r.Sig}
+	}
+	if !q.Contains || len(out) >= q.Limit {
+		return out, nil
+	}
+	rest, err := s.Q.SymbolSearchContains(ctx, store.SymbolSearchContainsParams{ProjectID: p.ID, Tx: int64(tx), Pattern: "%" + likeEscape(text) + "%",
+		Low: text, High: high, Kinds: q.Kinds, Langs: q.Langs, Candidates: cand, Lim: int32(q.Limit - len(out))})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rest {
+		out = append(out, Def{Name: r.Name, Kind: r.Kind, Lang: r.Lang, Path: r.Path, Tx: uint64(r.Tx), Line: int(r.Line), Col: int(r.Col), Scope: r.Scope, Sig: r.Sig})
+	}
+	return out, nil
+}
+
+// FileSymbols son los símbolos de una versión de archivo. Indexed es false si esa versión todavía no está en el índice.
+type FileSymbols struct {
+	Symbols []Symbol
+	Lang    string
+	Skip    string
+	Indexed bool
+}
+
+// InFile devuelve el esquema de un archivo: sus símbolos por orden de aparición.
+func (s *Service) InFile(ctx context.Context, p store.Project, path string, versionTx uint64) (FileSymbols, error) {
+	f, err := s.Q.SymbolFileGet(ctx, store.SymbolFileGetParams{ProjectID: p.ID, Path: path, Tx: int64(versionTx)})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return FileSymbols{}, nil
+		}
+		return FileSymbols{}, err
+	}
+	out := FileSymbols{Lang: f.Lang, Skip: f.Skip, Indexed: true}
+	rows, err := s.Q.SymbolsInFile(ctx, store.SymbolsInFileParams{ProjectID: p.ID, Path: path, Tx: int64(versionTx)})
+	if err != nil {
+		return out, err
+	}
+	for _, r := range rows {
+		out.Symbols = append(out.Symbols, Symbol{Name: r.Name, Kind: r.Kind, Line: int(r.Line), Col: int(r.Col), Scope: r.Scope, Sig: r.Sig})
+	}
+	return out, nil
+}
+
+// RefFile es un archivo de @tx donde aparece una palabra.
+type RefFile struct {
+	Path string
+	Tx   uint64
+	Lang string
+}
+
+// RefFiles lista los archivos de @tx donde aparece la palabra completa (hasta limit, por ruta).
+func (s *Service) RefFiles(ctx context.Context, p store.Project, tx uint64, word string, limit int) ([]RefFile, error) {
+	rows, err := s.Q.SymbolRefFiles(ctx, store.SymbolRefFilesParams{ProjectID: p.ID, Tx: int64(tx), Word: word, Lim: int32(limit)})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RefFile, len(rows))
+	for i, r := range rows {
+		out[i] = RefFile{Path: r.Path, Tx: uint64(r.Tx), Lang: r.Lang}
+	}
+	return out, nil
+}
+
+// Occurrence es una aparición de una palabra en una versión de archivo.
+type Occurrence struct {
+	Line int
+	Col  int
+	Text string // la línea, sin sangría y cortada
+}
+
+// Occurrences lee una versión de archivo y devuelve dónde aparece la palabra completa, fuera de comentarios y cadenas.
+func (s *Service) Occurrences(ctx context.Context, p store.Project, f RefFile, word string) ([]Occurrence, error) {
+	data, _, err := s.JD.ReadFile(ctx, p.JigdProject, f.Tx, f.Path, MaxBytes)
+	if err != nil {
+		return nil, err
+	}
+	return OccurrencesIn(f.Lang, data, word), nil
+}
+
+// OccurrencesIn es la parte pura de Occurrences: busca la palabra en un texto.
+func OccurrencesIn(lang string, data []byte, word string) []Occurrence {
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	lines := strings.Split(text, "\n")
+	var out []Occurrence
+	for _, id := range Idents(lang, data) {
+		if id.Name != word || id.Line < 1 || id.Line > len(lines) {
+			continue
+		}
+		t := strings.TrimSpace(lines[id.Line-1])
+		if utf8.RuneCountInString(t) > 200 {
+			t = string([]rune(t)[:199]) + "…"
+		}
+		out = append(out, Occurrence{Line: id.Line, Col: id.Col, Text: strings.Clone(t)})
+	}
+	return out
+}
+
+// Totals son las definiciones y los archivos con definiciones de @tx.
+type Totals struct {
+	Symbols int
+	Files   int
+}
+
+// TotalsAt cuenta lo indexado en @tx.
+func (s *Service) TotalsAt(ctx context.Context, p store.Project, tx uint64) (Totals, error) {
+	r, err := s.Q.SymbolTotals(ctx, store.SymbolTotalsParams{ProjectID: p.ID, Tx: int64(tx)})
+	return Totals{Symbols: int(r.Symbols), Files: int(r.Files)}, err
+}

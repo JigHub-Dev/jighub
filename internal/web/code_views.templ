@@ -1,0 +1,902 @@
+package web
+
+import (
+	"jighub/internal/onboarding"
+	"strconv"
+	"strings"
+
+	"jighub/internal/web/ui"
+)
+
+// ---------- piezas comunes ----------
+
+func rowName(r EntryRow) string {
+	if r.Dir {
+		return r.Name + "/"
+	}
+	return r.Name
+}
+
+func at(tx uint64) string { return "@" + strconv.FormatUint(tx, 10) }
+
+// pathHref lleva a la carpeta o archivo rel en este @N sin saber cuál es: la ruta de archivo redirige si es carpeta.
+func (l codeLinks) pathHref(rel string) string {
+	if rel == "" {
+		return l.Tree("")
+	}
+	return l.File(rel)
+}
+
+templ lastChangeLine(proj ProjectRef, lc *LastChange) {
+	if lc != nil {
+		<span class="ultimo">
+			@ui.Agent(lc.Agent)
+			<span class="ultimo-motivo" title={ lc.Motive }>{ lc.Motive }</span>
+			<a class="via-n" href={ templ.SafeURL(proj.TxHref(lc.Tx)) }>{ at(lc.Tx) }</a>
+			@ui.TimeEl(lc.At)
+		</span>
+	}
+}
+
+// ---------- carpeta ----------
+
+templ codePage(vm CodeVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class={ "pagina", "pagina-codigo", templ.KV("pagina-portada", vm.Front != nil) }>
+			if vm.Front != nil {
+				@projectHead(*vm.Front)
+			} else if vm.Path == "" {
+				<h1 class="sr">Código de { vm.Proj.Project.Name }</h1>
+			} else {
+				<h1 class="sr">Carpeta { vm.Path }</h1>
+			}
+			@troncoAviso(vm.Tronco)
+			<div class="portada-cols">
+				<div class={ "portada-grid", templ.KV("con-acerca", vm.Front != nil && vm.Front.Acerca != nil) }>
+					<div class="portada-main">
+						@codeBar(vm)
+						if vm.Front != nil && vm.Front.Write != "" {
+							<p class="cod-sin-readme"><a href={ templ.SafeURL(vm.Front.Write + "?readme=1") }>Añade un README para presentar el proyecto</a></p>
+						}
+						if len(vm.Rows) > 0 || vm.Path != "" {
+							@folderActions(vm.Create)
+						}
+						if len(vm.Rows) == 0 && vm.Path == "" && vm.Ref.AtTip {
+							@ui.EmptyState("Este proyecto todavía no tiene archivos", emptyProjectHint(jigFolders(ctx), vm.Create.Show && vm.Create.CreateHref != ""), raizVacia(vm))
+							<p class="mut"><a href="/ayuda/cambios">Cómo hacer el primer cambio</a></p>
+						} else if len(vm.Rows) == 0 {
+							@ui.EmptyState("Esta carpeta está vacía", "jig no guarda carpetas sin contenido salvo que alguien las haya creado a propósito.", nil)
+						} else {
+							if vm.Pag.ByName {
+								<p class="mut">Carpeta muy grande: los tramos van por nombre, las mayúsculas primero; en cada uno, las carpetas arriba.</p>
+							}
+							if vm.Pag.Total > 0 {
+								@folderPager(vm.Pag)
+							}
+							<section class="caja cod-lista" aria-label="Archivos">
+								<ul class="archivos" role="list">
+									if vm.Path != "" {
+										<li>
+											<div class="archivo-fila dir">
+												@ui.Icon("folder")
+												<a class="archivo-nombre" href={ templ.SafeURL(vm.L.Tree(vm.Parent)) }>..</a>
+											</div>
+										</li>
+									}
+									for _, row := range vm.Rows {
+										<li>
+											<div class={ "archivo-fila", templ.KV("dir", row.Dir) }>
+												if row.Dir {
+													@ui.Icon("folder")
+												} else {
+													@ui.Icon("file")
+												}
+												if len(row.Chain) > 1 {
+													@cadenaNombre(row)
+												} else {
+													<a class="archivo-nombre" href={ templ.SafeURL(row.Href) }>{ rowName(row) }</a>
+												}
+												<span class="archivo-meta">
+													if row.Symlink {
+														<span>enlace simbólico</span>
+													}
+													@zonaInsignia(row.Zone, row.Dir, false)
+												</span>
+											</div>
+										</li>
+									}
+								</ul>
+							</section>
+							if vm.Pag.Total > 0 {
+								@folderPager(vm.Pag)
+							}
+						}
+						if vm.Readme != "" {
+							@ui.Panel(ui.PanelProps{Title: vm.ReadmeName}) {
+								@ui.Readme(vm.Readme)
+							}
+						}
+					</div>
+					if vm.Front != nil && vm.Front.Acerca != nil {
+						@acercaPanel(*vm.Front.Acerca) {
+							@acercaExtra(vm.Front.Social, vm.Front.Home)
+						}
+					}
+				</div>
+			</div>
+		</div>
+	}
+}
+
+// folderPager dice qué entradas de una carpeta grande se ven, de cuántas, y lleva al resto.
+templ folderPager(p FolderPage) {
+	@rangePager(p, "Páginas de la carpeta", "Entradas")
+}
+
+templ rangePager(p FolderPage, label, what string) {
+	<nav class="cod-paginas" aria-label={ label }>
+		<p class="mut">{ what } { miles(p.From) } a { miles(p.To) } de { miles(p.Total) }</p>
+		if p.Prev != "" {
+			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Href: p.Prev, Small: true})
+		}
+		if p.Next != "" {
+			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Href: p.Next, Small: true})
+		}
+	</nav>
+}
+
+// ---------- archivo ----------
+
+func colsClass(c int) string {
+	for _, b := range []int{80, 100, 120, 160, 200, 300, 400, 600, 800, 1200, 2000, 4000} {
+		if c <= b {
+			return "cols-" + strconv.Itoa(b)
+		}
+	}
+	return "cols-4000"
+}
+
+func lineID(i int) string  { return "L" + strconv.Itoa(i+1) }
+func lineNum(i int) string { return strconv.Itoa(i + 1) }
+
+func chunkBounds(vm FileVM, c int) (int, int) {
+	a := c * chunkLines
+	b := min(a+chunkLines, len(vm.Lines))
+	return a, b
+}
+
+func chunkRange(n int) []int {
+	out := make([]int, n)
+	for i := range out {
+		out[i] = i
+	}
+	return out
+}
+
+func blameAt(vm FileVM, i int) (BlameLine, bool) {
+	if vm.BState != BlameReady || i >= len(vm.Blame) {
+		return BlameLine{}, false
+	}
+	return vm.Blame[i], true
+}
+
+func lineClass(vm FileVM, i int) string {
+	if b, ok := blameAt(vm, i); ok && b.Head {
+		return "f f-cab"
+	}
+	return "f"
+}
+
+func lineTx(vm FileVM, i int) string {
+	if b, ok := blameAt(vm, i); ok {
+		return strconv.FormatUint(b.Tx, 10)
+	}
+	return ""
+}
+
+func blameTitle(b BlameLine) string {
+	return at(b.Tx) + " · " + b.Agent + " · " + b.Motive
+}
+
+func fileKindLabel(vm FileVM) string {
+	if vm.Lang != "" {
+		return vm.Lang
+	}
+	return "Texto"
+}
+
+templ filePage(vm FileVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class={ "pagina", "pagina-archivo", templ.KV("pagina-con-arbol", vm.Arbol != nil) }>
+			<header class="pagina-cab">
+				<div>
+					<h1 class="mono-titulo">{ vm.Name }</h1>
+					<p>
+						{ humanSize(vm.Size) }
+						if vm.NLines > 0 && vm.Kind != KindHuge {
+							· { plural(vm.NLines, "línea", "líneas") }
+						}
+						· en <span class="mono">{ at(vm.Ref.Tx) }</span>
+						@zonaInsignia(vm.Zone, false, true)
+					</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Carpeta", Href: vm.L.Tree(vm.Parent), Icon: "folder"})
+					@fileEditActions(vm.Edit)
+				</div>
+			</header>
+			@troncoAviso(vm.Tronco)
+			<div class="cod-barra">
+				if vm.Arbol != nil {
+					@arbolBoton()
+				}
+				@codeSelector(vm.Proj.Base(), vm.Proj.Trunk, vm.Ref, vm.Path)
+				<div class="cod-ruta">
+					@ui.Breadcrumb(append([]ui.Crumb{{Label: vm.Proj.Project.Name, Href: vm.L.Tree("")}}, toUICrumbs(vm.Crumbs[1:])...))
+				</div>
+				if !vm.Ref.AtTip {
+					<span class="cod-viejo">Miras <span class="mono">{ at(vm.Ref.Tx) }</span>; el tronco va en <span class="mono">{ at(vm.Ref.Tip) }</span></span>
+				}
+			</div>
+			@conArbol(vm.Arbol) {
+			if vm.AuthorPending {
+				@ui.Flash("aviso", "El índice de rutas todavía no llega a este @N: quién escribió esta versión y su historia aparecen al recargar.")
+			}
+			if vm.Author != nil {
+				<section class="caja autor-franja" aria-label="Quién escribió esta versión">
+					@lastChangeLine(*vm.Proj, vm.Author)
+					<span class="autor-der">
+						if vm.Touches > 0 {
+							<a href={ templ.SafeURL(vm.L.History(vm.Path)) }>
+								@ui.Icon("history")
+								{ plural(vm.Touches, "cambio", "cambios") }
+							</a>
+						}
+					</span>
+				</section>
+			}
+			<section class="caja caja-archivo">
+				<header class="barra-archivo">
+					<div class="barra-izq">
+						if vm.hasSwitch() {
+							<nav class="conmutador" aria-label="Cómo ver el archivo">
+								<a href={ templ.SafeURL(vm.L.File(vm.Path)) } { ariaActual(!vm.Source)... }>Vista</a>
+								<a href={ templ.SafeURL(vm.L.File(vm.Path) + "?fuente=1") } { ariaActual(vm.Source)... }>Código</a>
+							</nav>
+						} else if vm.Kind == KindText || vm.Kind == KindHuge {
+							<span class="barra-dato">{ fileKindLabel(vm) }</span>
+						}
+						@visorMeta(vm)
+						if vm.Kind == KindText || vm.Kind == KindHuge {
+							<span class="barra-dato">{ plural(vm.NLines, "línea", "líneas") }</span>
+						}
+					</div>
+					<div class="barra-der">
+						if vm.Syms {
+							<button type="button" class="btn btn-pequeno btn-fantasma" data-sim-abrir aria-haspopup="dialog" aria-controls="panel-sim" title="Definiciones del archivo. Con una línea elegida, la tecla . muestra los nombres que tiene">
+								@ui.Icon("list-tree")
+								<span>Símbolos</span>
+							</button>
+						}
+						if vm.BState == BlameReady {
+							<button type="button" class="btn btn-pequeno btn-fantasma" data-autoria-conmutar aria-pressed="true" title="Mostrar u ocultar quién escribió cada línea y por qué">
+								@ui.Icon("users")
+								<span>Autoría</span>
+							</button>
+						}
+						<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-copiar-enlace data-base={ vm.Perma } data-copiado="Enlace permanente copiado" title="Copia el enlace a @N/ruta con las líneas elegidas ( y )">
+							@ui.Icon("link")
+							<span>Enlace permanente</span>
+						</button>
+						@fileTools(vm)
+						<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(vm.L.Raw(vm.Path)) } target="_blank" rel="noopener" data-sin-impulso hx-boost="false">
+							@ui.Icon("file")
+							<span>Crudo</span>
+						</a>
+						<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(vm.L.History(vm.Path)) }>
+							@ui.Icon("history")
+							<span>Historia</span>
+						</a>
+					</div>
+				</header>
+				@fileBody(vm)
+			</section>
+			if vm.Syms {
+				@symPanel(vm)
+			}
+			if vm.Touches > 1 {
+				<form class="comparar-ficha" action={ templ.SafeURL(vm.Proj.Base() + "/comparar") } method="get">
+					@ui.Icon("git-compare")
+					<span>Comparar este archivo entre</span>
+					<label class="sr" for="cmp-de">Desde</label>
+					<input id="cmp-de" class="entrada ref-campo" name="de" placeholder="@N" size="6" autocomplete="off" spellcheck="false"/>
+					<span>y</span>
+					<label class="sr" for="cmp-a">Hasta</label>
+					<input id="cmp-a" class="entrada ref-campo" name="a" value={ at(vm.Ref.Tx) } size="6" autocomplete="off" spellcheck="false"/>
+					<input type="hidden" name="ruta" value={ vm.Path }/>
+					if vm.Proj.Trunk != "" {
+						<input type="hidden" name="tronco" value={ vm.Proj.Trunk }/>
+					}
+					<button type="submit" class="btn btn-pequeno">Comparar</button>
+				</form>
+			}
+			}
+		</div>
+	}
+}
+
+func isMarkdown(p string) bool {
+	l := strings.ToLower(p)
+	return strings.HasSuffix(l, ".md") || strings.HasSuffix(l, ".markdown")
+}
+
+func ariaActual(on bool) templ.Attributes {
+	if on {
+		return templ.Attributes{"aria-current": "page"}
+	}
+	return nil
+}
+
+// fileBody es lo que cambia mientras se calcula la autoría: el contenido del archivo. Es también el fragmento que htmx pide al sondear.
+templ fileBody(vm FileVM) {
+	switch vm.Kind {
+		case KindLink:
+			<div class="cuerpo-aviso">
+				@ui.Icon("link")
+				if vm.TargetHref != "" {
+					<p>Enlace simbólico a <a href={ templ.SafeURL(vm.TargetHref) }><code>{ vm.Target }</code></a></p>
+				} else {
+					<p>Enlace simbólico a <code>{ vm.Target }</code></p>
+				}
+			</div>
+		case KindImage, KindSVG, KindTable, KindNotebook, KindJSON:
+			@visorBody(vm)
+		case KindBinary:
+			<div class="cuerpo-aviso" id="vista-codigo">
+				@ui.Icon("file")
+				<div>
+					<p><b>Archivo binario</b> de { humanSize(vm.Size) }. No se muestra como texto.</p>
+					<p class="mut">Huella <code>{ shortHash(vm.Info.Hash) }</code>. <a href={ templ.SafeURL(vm.L.Raw(vm.Path) + "?descargar=1") } hx-boost="false">Descargar</a></p>
+				</div>
+			</div>
+		case KindMarkdown:
+			@ui.Lectura(false) {
+				<div class="prosa-marco" id="vista-codigo">
+					@ui.Prose(vm.Rendered)
+				</div>
+			}
+		default:
+			if vm.Waiting {
+				@ui.Lectura(true) {
+					@codeView(vm)
+				}
+			} else {
+				@codeView(vm)
+			}
+	}
+}
+
+func shortHash(h string) string {
+	if len(h) > 12 {
+		return h[:12]
+	}
+	return h
+}
+
+templ codeView(vm FileVM) {
+	<div
+		id="vista-codigo"
+		class="vista-codigo"
+		data-perma={ vm.Perma }
+		data-autoria={ string(vm.BState) }
+		if vm.BState == BlameReady {
+			data-anuncia="Autoría lista"
+		}
+		if vm.BPoll != "" {
+			hx-get={ vm.BPoll }
+			hx-trigger="load delay:50ms"
+			hx-target="this"
+			hx-swap="outerHTML"
+		}
+	>
+		switch vm.BState {
+			case BlameWaiting:
+				<p class="aviso-autoria" role="status">
+					@ui.Icon("loader")
+					Calculando quién escribió cada línea… La autoría aparece sola cuando esté lista.
+				</p>
+			case BlameFailed, BlameNone:
+				if vm.BNote != "" {
+					<p class="aviso-autoria" role="note">
+						@ui.Icon("info")
+						{ vm.BNote }
+					</p>
+				}
+			case BlameReady:
+				<p class="aviso-autoria autoria-pista">
+					@ui.Icon("users")
+					Toca una línea para ver quién la escribió y por qué.
+				</p>
+				if vm.BNote != "" {
+					<p class="aviso-autoria" role="note">
+						@ui.Icon("info")
+						{ vm.BNote }
+					</p>
+				}
+		}
+		@visorNote(vm)
+		if vm.Kind == KindHuge {
+			<p class="aviso-autoria" role="note">
+				@ui.Icon("triangle-alert")
+				El archivo pesa { humanSize(vm.Size) }: se muestran las primeras { plural(vm.Shown, "línea", "líneas") } sin autoría. <a href={ templ.SafeURL(vm.L.Raw(vm.Path)) } target="_blank" rel="noopener" hx-boost="false">Ver el archivo crudo</a>.
+			</p>
+		}
+		<div class={ "codigo", colsClass(vm.Cols) } role="region" aria-label={ "Contenido de " + vm.Name } tabindex="0" data-lineas={ strconv.Itoa(len(vm.Lines)) }>
+			<div class="cuerpo">
+				for _, c := range chunkRange(vm.Chunks) {
+					{{ a, b := chunkBounds(vm, c) }}
+					<div class="trozo">
+						for i := a; i < b; i++ {
+							<div id={ lineID(i) } class={ lineClass(vm, i) } data-tx={ lineTx(vm, i) }>
+								if vm.BState == BlameReady {
+									{{ bl, _ := blameAt(vm, i) }}
+									<span class={ "bl", templ.KV("bl-cont", !bl.Head) } { blameAttrs(bl)... }>
+										if bl.Head || i%chunkLines == 0 {
+											<a class="bl-n" href={ templ.SafeURL(bl.Href) }>{ at(bl.Tx) }</a>
+											<span class="bl-ag">{ ui.NombreVisible(bl.Agent) }</span>
+											<span class="bl-mo">{ bl.Motive }</span>
+											@ui.TimeEl(bl.At)
+											@blamePrior(bl)
+										}
+									</span>
+								}
+								<a class="n" href={ templ.SafeURL("#" + lineID(i)) } aria-label={ "Línea " + lineNum(i) } data-n={ lineNum(i) }>{ lineNum(i) }</a>
+								<span class="l">
+									@templ.Raw(vm.Lines[i])
+								</span>
+							</div>
+						}
+					</div>
+				}
+			</div>
+		</div>
+	</div>
+}
+
+func blameAttrs(b BlameLine) templ.Attributes {
+	return templ.Attributes{"title": blameTitle(b)}
+}
+
+// ---------- historia ----------
+
+templ historyPageView(vm CodeHistoryVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1 class="mono-titulo">
+						if vm.Path == "" {
+							Historia del proyecto
+						} else {
+							{ vm.Path }
+						}
+					</h1>
+					<p>
+						if vm.none() {
+							Ningún archivo ni carpeta con esa ruta.
+						} else if vm.Pending {
+							El índice de rutas todavía se está armando. Recarga en unos segundos.
+						} else if vm.IsDir {
+							Cambios que tocaron algo dentro de esta carpeta, del más nuevo al más viejo.
+						} else {
+							Cambios que tocaron este archivo, del más nuevo al más viejo. «Qué cambió» compara con la versión anterior.
+						}
+					</p>
+				</div>
+				<div class="pagina-acciones">
+					if vm.Path != "" && !vm.IsDir && !vm.none() {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver el archivo", Href: vm.L.File(vm.Path), Icon: "file"})
+					} else if vm.Path != "" && !vm.none() {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver la carpeta", Href: vm.L.Tree(vm.Path), Icon: "folder"})
+					}
+				</div>
+			</header>
+			@troncoAviso(vm.Tronco)
+			if !vm.Pending {
+				if vm.Note != "" {
+					if vm.NoteHref != "" {
+						@ui.EmptyState("No hay historia que mostrar", vm.Note, ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver su historia en principal", Href: vm.NoteHref, Icon: "history"}))
+					} else {
+						@ui.EmptyState("No hay historia que mostrar", vm.Note, nil)
+					}
+				} else if len(vm.Rows) == 0 {
+					@ui.EmptyState("Ningún cambio tocó esa ruta", "Revisa que esté bien escrita: la ruta se compara tal cual está en el tronco.", nil)
+				} else {
+					<ol class="hist" aria-label="Historia">
+						for _, row := range vm.Rows {
+							<li class="hist-fila">
+								<a class="via-n" href={ templ.SafeURL(vm.Proj.TxHref(row.Tx)) }>{ at(row.Tx) }</a>
+								<div class="hist-cuerpo">
+									<p class="hist-motivo">{ row.Motive }</p>
+									<p class="hist-meta">
+										@ui.Agent(row.Agent)
+										@ui.TimeEl(row.At)
+										if row.Task != "" {
+											<span>tarea: { row.Task }</span>
+										}
+										if vm.IsDir && row.Files > 0 {
+											<span>{ plural(row.Files, "archivo suyo", "archivos suyos") }</span>
+										}
+										if row.RevertOf > 0 {
+											<span>revierte { at(row.RevertOf) }</span>
+										}
+										if row.Git != "" {
+											<span title="Confirmación del espejo Git de este cambio">git <code>{ row.Git }</code></span>
+										}
+									</p>
+								</div>
+								<div class="hist-der">
+									if !vm.IsDir && row.Op != "" {
+										@ui.Pill(opKind(row.Op), opText(row.Op))
+									}
+									@ui.Pill(pillKind(row.State.Kind), row.State.Label)
+									<span class="hist-enlaces">
+										if !vm.IsDir && row.Op != "delete" {
+											<a href={ templ.SafeURL(vm.L.codeAt(row.Tx).File(vm.Path)) }>Ver en { at(row.Tx) }</a>
+										}
+										if !vm.IsDir && row.Prev > 0 && row.Op != "delete" {
+											<a href={ templ.SafeURL(vm.Proj.Base() + "/comparar/" + rangeSeg(vm.Proj.Trunk, row.Prev, row.Tx) + "?ruta=" + escQuery(vm.Path)) }>Qué cambió</a>
+										}
+									</span>
+								</div>
+							</li>
+						}
+					</ol>
+					if vm.NextTo > 0 {
+						<div class="mas-viejos">
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Cambios más antiguos", Href: vm.L.codeAt(vm.NextTo).History(vm.Path), Icon: "arrow-down"})
+						</div>
+					}
+				}
+			}
+		</div>
+	}
+}
+
+func (l codeLinks) codeAt(tx uint64) codeLinks { return codeLinks{Base: l.Base, Trunk: l.Trunk, Tx: tx} }
+
+func opKind(op string) string {
+	switch op {
+	case "add":
+		return "ok"
+	case "delete":
+		return "peligro"
+	}
+	return "neutro"
+}
+
+func opText(op string) string {
+	switch op {
+	case "add":
+		return "creado"
+	case "delete":
+		return "borrado"
+	}
+	return "editado"
+}
+
+// ---------- comparar ----------
+
+// compareForm son los dos campos «de» y «a» de una comparación; en otro tronco los dos @N son de él.
+templ compareForm(base, trunk, de, a, path string) {
+	<form class="comparar-ficha" action={ templ.SafeURL(base + "/comparar") } method="get">
+		@ui.Icon("git-compare")
+		<span>Comparar</span>
+		<label class="sr" for="cmp-de">Desde</label>
+		<input id="cmp-de" class="entrada ref-campo" name="de" value={ de } placeholder="@N" size="6" autocomplete="off" spellcheck="false"/>
+		<span>con</span>
+		<label class="sr" for="cmp-a">Hasta</label>
+		<input id="cmp-a" class="entrada ref-campo" name="a" value={ a } placeholder="@N" size="6" autocomplete="off" spellcheck="false"/>
+		<input type="hidden" name="ruta" value={ path }/>
+		if trunk != "" {
+			<input type="hidden" name="tronco" value={ trunk }/>
+		}
+		<button type="submit" class="btn btn-pequeno">Comparar</button>
+	</form>
+}
+
+templ comparePickView(vm ComparePickVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Comparar dos cambios</h1>
+					<p>El diff neto entre dos puntos del tronco. <span class="mono">{ "@0" }</span> es el árbol vacío.</p>
+				</div>
+			</header>
+			@troncoAviso(vm.Tronco)
+			if vm.Error != "" {
+				@ui.Flash("aviso", vm.Error)
+			}
+			@compareForm(vm.Base, vm.Proj.Trunk, vm.De, vm.A, vm.Path)
+		</div>
+	}
+}
+
+// compareResumen son las cifras y las zonas de la comparación; mientras jig cuenta, se pide a sí mismo.
+templ compareResumen(vm CompareVM) {
+	<div
+		id="cmp-resumen"
+		if vm.Poll != "" {
+			hx-get={ vm.Poll }
+			hx-trigger="load"
+			hx-target="this"
+			hx-swap="outerHTML"
+			aria-busy="true"
+		}
+	>
+		<p class="cambio-meta" data-anuncia?={ vm.Poll == "" }>
+			if vm.Poll != "" {
+				<span>Contando los archivos que cambiaron…</span>
+			} else {
+				<span>{ plural(vm.NFiles, "archivo", "archivos") }</span>
+				<span class="delta"><span class="mas">+{ strconv.Itoa(vm.Added) }</span><span class="menos">−{ strconv.Itoa(vm.Removed) }</span></span>
+			}
+			if !vm.PathsPending {
+				<span>{ plural(int(vm.NChanges), "cambio", "cambios") } en medio</span>
+			}
+			if vm.Swapped {
+				<span>(se pusieron en orden: el más viejo primero)</span>
+			}
+		</p>
+		@zonaFranja(vm.Zones)
+	</div>
+}
+
+templ comparePageView(vm CompareVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "diff")) {
+		<div class="pagina">
+			<header class="pagina-cab cambio-cab">
+				<div>
+					<p class="cambio-id">
+						<a class="via-n" href={ templ.SafeURL(vm.Proj.TxHref(vm.A)) }>{ at(vm.A) }</a>
+						<span aria-hidden="true">..</span>
+						<a class="via-n" href={ templ.SafeURL(vm.Proj.TxHref(vm.B)) }>{ at(vm.B) }</a>
+					</p>
+					<h1>
+						if vm.Path != "" {
+							Qué cambió en <span class="mono">{ vm.Path }</span>
+						} else {
+							Qué cambió entre { at(vm.A) } y { at(vm.B) }
+						}
+					</h1>
+					@compareResumen(vm)
+				</div>
+				<div class="pagina-acciones">
+					if vm.Path != "" {
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Ver todos los archivos", Href: vm.Base + "/comparar/" + rangeSeg(vm.Proj.Trunk, vm.A, vm.B), Icon: "x", Small: true})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Historia del archivo", Href: codeLinks{Base: vm.Base, Trunk: vm.Proj.Trunk, AtTip: true}.History(vm.Path), Icon: "history", Small: true})
+					} else {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Código en " + at(vm.B), Href: codeLinks{Base: vm.Base, Trunk: vm.Proj.Trunk, Tx: vm.B}.Tree(""), Icon: "code", Small: true})
+					}
+				</div>
+			</header>
+			@troncoAviso(vm.Tronco)
+			@compareForm(vm.Base, vm.Proj.Trunk, at(vm.A), at(vm.B), vm.Path)
+			if vm.A == vm.B {
+				@ui.EmptyState("Es el mismo punto", "Elige dos @N distintos para ver qué cambió entre ellos.", nil)
+			} else {
+				<div class="diff-marco">
+					@ui.DiffIsland(ui.DiffIslandProps{Src: vm.Src, Tx: int(vm.B), Why: vm.Why})
+				</div>
+			}
+			if vm.PathsPending {
+				@ui.Flash("aviso", "El índice de rutas todavía se está armando: la lista de cambios que tocaron este archivo aparece al recargar en unos segundos.")
+			}
+			if len(vm.Changes) > 0 {
+				<section class="seccion" aria-labelledby="inc">
+					<h2 id="inc">Cambios incluidos</h2>
+					@ui.TrunkList(compareRows(vm))
+					if vm.MoreHidden > 0 {
+						<p class="mut">y { plural(int(vm.MoreHidden), "cambio más", "cambios más") }. <a href={ templ.SafeURL(vm.Proj.TroncoHref(vm.B)) }>Ver el tronco</a>.</p>
+					}
+				</section>
+			}
+		</div>
+	}
+}
+
+// ---------- búsqueda ----------
+
+templ searchForm(base, q string, big bool) {
+	<form class={ "buscador", templ.KV("buscador-grande", big) } action={ templ.SafeURL(base + "/buscar") } method="get" role="search">
+		<label class="sr" for="buscar-q">Buscar en el proyecto</label>
+		<input type="hidden" name="modo" value="significado"/>
+		@ui.Icon("search")
+		<input id="buscar-q" class="entrada" type="search" name="q" value={ q } placeholder="Buscar código, archivos y cambios…" autocomplete="off" spellcheck="false"/>
+		<button type="submit" class="btn btn-primario">Buscar</button>
+	</form>
+}
+
+templ searchPageView(vm SearchVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Buscar</h1>
+					<p>En el código, los archivos y los cambios de { vm.Proj.Project.Name } en <span class="mono">{ at(vm.Tip) }</span>.</p>
+				</div>
+			</header>
+			@soloPrincipalAviso(vm.Otro, "La búsqueda", vm.Base, vm.Tip)
+			@searchTabs(vm.Base, vm.Q, "significado")
+			@searchForm(vm.Base, vm.Q, true)
+			<p class="buscador-ayuda">
+				Filtros: <code>ruta:src/web</code> <code>ruta:*.go</code> <code>agente:ana</code> <code>etiqueta:urgente</code> <code>tarea:"nombre de tarea"</code>. Pulsa <kbd>⌘K</kbd> en cualquier página para saltar.
+			</p>
+			if vm.Q == "" {
+				@ui.EmptyState("Escribe qué buscas", "Busca por una palabra del código, el nombre de un archivo, un @N, un agente o una tarea.", nil)
+			} else {
+				@searchResults(vm)
+			}
+		</div>
+	}
+}
+
+templ searchResults(vm SearchVM) {
+	{{ r := vm.Res }}
+	if r.Err != "" {
+		@ui.Flash("aviso", r.Err)
+	}
+	if len(r.Unknown) > 0 {
+		@ui.Flash("aviso", "No existe la etiqueta «"+strings.Join(r.Unknown, "», «")+"» en este proyecto: no se muestra nada que la lleve.")
+	}
+	if r.Pending {
+		@ui.Flash("aviso", "El índice de archivos todavía se está armando: pueden faltar archivos y resultados filtrados. Recarga en unos segundos.")
+	}
+	if r.Note != "" {
+		<p class="buscador-nota">{ r.Note }</p>
+	}
+	if r.Jump > 0 {
+		<section class="seccion">
+			<h2>Ir a</h2>
+			<ul class="res-lista">
+				<li class="res-fila"><a class="via-n" href={ templ.SafeURL(txHref(vm.Base, r.Jump)) }>{ at(r.Jump) }</a> <span>Abrir el cambio</span></li>
+				<li class="res-fila"><a href={ templ.SafeURL(codeLinks{Base: vm.Base, Tx: r.Jump}.Tree("")) }>Código en { at(r.Jump) }</a></li>
+			</ul>
+		</section>
+	}
+	if len(r.Files) > 0 || r.FileCut {
+		<section class="seccion">
+			<h2>Archivos <span class="cuenta">{ strconv.Itoa(len(r.Files)) }{ moreSuffix(r.FileMore, r.FileCut) }</span></h2>
+			if r.FileCut {
+				<p class="buscador-nota">Puede haber más archivos que no se muestran: escribe más del nombre o usa ruta: para acotar.</p>
+			}
+			<ul class="res-lista">
+				for _, f := range r.Files {
+					<li class="res-fila">
+						@ui.Icon("file")
+						<a class="mono" href={ templ.SafeURL(codeLinks{Base: vm.Base, Tx: vm.Tip}.PermaFile(f.Path)) }>{ f.Path }</a>
+						if f.Last != nil {
+							<span class="res-meta mut">{ ui.NombreVisible(f.Last.Agent) }: { f.Last.Motive }</span>
+						}
+					</li>
+				}
+			</ul>
+		</section>
+	}
+	if len(r.Code) > 0 {
+		<section class="seccion">
+			<h2>Código <span class="cuenta">{ strconv.Itoa(len(r.Code)) }</span></h2>
+			<ul class="res-codigo">
+				for _, c := range r.Code {
+					<li class="res-bloque">
+						<a class="res-ruta mono" href={ templ.SafeURL(c.Href) }>{ c.Path }<span class="res-lineas">:{ strconv.Itoa(c.Start) }–{ strconv.Itoa(c.End) }</span></a>
+						if c.Last != nil {
+							<span class="res-meta mut">{ ui.NombreVisible(c.Last.Agent) }, { at(c.Last.Tx) }</span>
+						}
+						<pre class="res-pre"><code>
+							for i, l := range c.Snippet {
+								<span class="res-n">{ strconv.Itoa(c.Start + i) }</span>
+								@markedLine(l, vm.Res.Query.Terms())
+								{ "\n" }
+							}
+						</code></pre>
+					</li>
+				}
+			</ul>
+		</section>
+	}
+	if len(r.Changes) > 0 {
+		<section class="seccion">
+			<h2>Cambios <span class="cuenta">{ strconv.Itoa(len(r.Changes)) }</span></h2>
+			<ul class="res-lista">
+				for _, c := range r.Changes {
+					<li class="res-fila">
+						<a class="via-n" href={ templ.SafeURL(c.Href) }>{ at(c.Tx) }</a>
+						<span class="res-motivo">{ c.Motive }</span>
+						<span class="res-meta mut">
+							@ui.Agent(c.Agent)
+							@ui.TimeEl(c.At)
+						</span>
+					</li>
+				}
+			</ul>
+		</section>
+	}
+	if len(r.Agents) > 0 || len(r.Tasks) > 0 {
+		<section class="seccion">
+			<h2>Agentes y tareas</h2>
+			<ul class="res-lista">
+				for _, a := range r.Agents {
+					<li class="res-fila">
+						@ui.Agent(a)
+						<a href={ templ.SafeURL(vm.Base + "/tronco?agente=" + escQuery(a)) }>Ver su trabajo en el tronco</a>
+					</li>
+				}
+				for _, t := range r.Tasks {
+					<li class="res-fila">
+						@ui.Icon("list")
+						<a href={ templ.SafeURL(vm.Base + "/buscar?q=" + escQuery("tarea:\""+t+"\"")) }>{ t }</a>
+					</li>
+				}
+			</ul>
+		</section>
+	}
+	if !r.Pending && r.Err == "" && r.Jump == 0 && len(r.Files) == 0 && !r.FileCut && len(r.Code) == 0 && len(r.Changes) == 0 && len(r.Agents) == 0 && len(r.Tasks) == 0 {
+		@ui.EmptyState("No encontramos nada", searchEmptyHelp(vm), nil)
+	}
+}
+
+// moreSuffix acompaña a la cuenta de archivos: cuántos quedan fuera o, si no se miraron todos, solo que hay más.
+func moreSuffix(n int, cut bool) string {
+	if cut {
+		return " (hay más)"
+	}
+	if n > 0 {
+		return " (+" + strconv.Itoa(n) + ")"
+	}
+	return ""
+}
+
+func searchEmptyHelp(vm SearchVM) string {
+	if vm.Res.Query.Filtered() {
+		return "Quita algún filtro (ruta:, agente:, etiqueta: o tarea:) o prueba con otras palabras."
+	}
+	return "Prueba con menos palabras, otra forma de escribirlas o el nombre de un archivo."
+}
+
+templ markedLine(line string, terms []string) {
+	for _, seg := range markSegments(line, terms) {
+		if seg.Hit {
+			<mark>{ seg.Text }</mark>
+		} else {
+			{ seg.Text }
+		}
+	}
+}
+
+func emptyProjectHint(folders, canCreate bool) string {
+	switch {
+	case canCreate && onboarding.GitImportOpen():
+		return "Sube tu carpeta desde aquí, sin instalar nada. Importar desde git crea otro proyecto con su historia."
+	case canCreate:
+		return "Sube tu carpeta desde aquí, sin instalar nada."
+	case folders:
+		return "Se suben con jig: los primeros pasos traen los comandos."
+	}
+	return "Quien puede escribir en él aún no ha entrado ninguno."
+}
+
+// raizVacia son las formas de meter el primer archivo.
+templ raizVacia(vm CodeVM) {
+	if vm.Create.Show && vm.Create.UploadHref != "" {
+		@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Subir archivos", Href: vm.Create.UploadHref, Icon: "upload"})
+		if onboarding.GitImportOpen() {
+			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Importar desde git", Href: "/importar", Icon: "arrow-down"})
+		}
+	}
+	@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Primeros pasos", Href: vm.Proj.Base() + "/primeros-pasos", Icon: "book-open"})
+	if vm.Create.Show && vm.Create.CreateHref != "" {
+		@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Crear archivo", Href: vm.Create.CreateHref, Icon: "file-plus"})
+	}
+}

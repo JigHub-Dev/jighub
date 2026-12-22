@@ -1,0 +1,172 @@
+/*
+ * Shell: cabecera (ruta y lo personal, pestañas y, donde la sección lo tiene, un segundo nivel) sobre el contenido, que es lo que se
+ * desplaza. La cabecera y las páginas comparten el mismo marco, así que sus márgenes coinciden a cualquier ancho.
+ */
+
+.app { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--sup-panel) }
+
+/* ---------- cabecera ---------- */
+.cab { flex: none; min-width: 0; border-bottom: 1px solid var(--borde) }
+.cab-fila, .cab-marco { max-width: var(--ancho-marco); margin-inline: auto; padding-inline: var(--margen) }
+.cab-fila { display: flex; align-items: center; gap: var(--e3); height: var(--alto-cab) }
+.marca { display: grid; place-items: center; flex: none; width: 24px; height: 32px; border-radius: var(--r-control); color: var(--texto) }
+.marca .i { width: 22px; height: 22px; color: var(--accion-texto) }
+.cab-der { display: flex; align-items: center; gap: var(--e2); margin-left: auto; flex: none }
+.cab-mirar { display: inline-flex; align-items: center; gap: var(--e2); height: 32px; padding: 0 var(--e3); border-radius: var(--r-control); color: var(--texto-2); text-decoration: none; font-weight: 500; white-space: nowrap }
+.cab-mirar:hover { background: var(--sup-hover); color: var(--texto) }
+.cab-mirar[aria-current] { background: var(--sup-activa); color: var(--texto) }
+.cab-mirar .cifra { color: var(--texto); font-weight: 600 }
+
+.boton-icono {
+  display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--r-control); flex: none;
+  background: transparent; color: var(--texto-2); transition: background-color var(--dur-media) var(--ease), color var(--dur-media) var(--ease);
+}
+.boton-icono:hover { background: var(--sup-hover); color: var(--texto) }
+.boton-icono[aria-pressed='true'], .boton-icono[aria-expanded='true'] { background: var(--sup-activa); color: var(--texto) }
+
+.cifra { font: 500 var(--t-micro)/1 var(--f-codigo); color: var(--texto-3); font-variant-numeric: tabular-nums }
+.cifra:empty { display: none }
+.cifra-verde { color: var(--ok-texto) }
+.cifra-aviso { color: var(--aviso-texto); font-weight: 700 }
+
+/* Pestañas y segundo nivel. El peso de la activa se reserva con ::after para que las demás no se muevan. */
+.cab-tabs ul, .cab-sub ul { list-style: none; margin: 0 }
+.cab-tabs > .cab-marco { display: flex; justify-content: space-between; gap: var(--e6); overflow-x: auto; scrollbar-width: none }
+.cab-tabs ul { display: flex; gap: var(--e5); padding: 0 }
+.cab-sub { border-top: 1px solid var(--borde) }
+.cab-sub > .cab-marco { display: flex; gap: var(--e1); margin: 0 auto; width: 100%; padding-block: 6px; overflow-x: auto; scrollbar-width: none }
+.pestana { position: relative; display: flex; align-items: center; gap: var(--e2); height: 40px; color: var(--texto-2); text-decoration: none; font-weight: 500; white-space: nowrap }
+.pestana:hover { color: var(--texto) }
+.pestana:hover::after { content: ''; position: absolute; inset: auto 0 0; height: 2px; background: var(--borde-fuerte) }
+.pestana[aria-current] { color: var(--texto); font-weight: 650 }
+.pestana[aria-current]::after { content: ''; position: absolute; inset: auto 0 0; height: 2px; background: var(--accion) }
+.pestana > span[data-t]::after, .subtab > span[data-t]::after { content: attr(data-t); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 650 }
+.subtab { display: flex; align-items: center; gap: var(--e2); height: 28px; padding: 0 var(--e3); border-radius: var(--r-fila); color: var(--texto-2); font-size: var(--t-pequeno); text-decoration: none; white-space: nowrap }
+/* el primer apartado arranca en el margen: su relleno sale hacia fuera */
+.cab-sub li:first-child { margin-left: calc(-1 * var(--e3)) }
+.subtab:hover { background: var(--sup-hover); color: var(--texto) }
+.subtab[aria-current] { background: var(--sup-activa); color: var(--texto); font-weight: 650 }
+[data-mas~='despues'] > .cab-marco { mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent) }
+[data-mas~='antes'] > .cab-marco { mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent) }
+[data-mas='antes despues'] > .cab-marco { mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent) }
+
+/* Menús de la cabecera: el de la cuenta y el selector de proyecto (details.menu-mas; shell.js los cierra). */
+.cab-menu > summary { display: inline-flex; align-items: center; justify-content: center; gap: var(--e2); min-height: 32px; min-width: 32px; border-radius: var(--r-control); color: var(--texto-2) }
+.cab-menu > summary:hover, .cab-menu[open] > summary { background: var(--sup-hover); color: var(--texto) }
+.cab-menu .menu-mas-cuerpo { width: 17rem; max-height: min(70vh, 34rem); overflow-y: auto; z-index: 60; align-content: start }
+.cab-menu .menu-mas-cuerpo hr { width: 100%; height: 1px; margin: var(--e1) 0; border: 0; background: var(--borde) }
+.cab-menu .menu-mas-cuerpo a.cab-op, .cab-menu .menu-mas-cuerpo button.cab-op { display: flex; align-items: center; gap: var(--e3); width: 100%; min-height: 32px; padding: var(--e1) var(--e3); border: 0; border-radius: var(--r-fila); background: none; color: var(--texto); font: 400 var(--t-cuerpo)/1.3 var(--f-ui); text-align: left; text-decoration: none }
+.cab-menu .menu-mas-cuerpo .cab-op:hover { background: var(--sup-hover) }
+.cab-menu .menu-mas-cuerpo .cab-op[aria-current] { background: var(--sup-activa); font-weight: 600 }
+.cab-op .i { color: var(--texto-3) }
+.cab-op .cifra { margin-left: auto }
+.cab-cuenta-boton { position: relative; padding: 0 var(--e1) }
+.cab-cuenta-cifra { position: absolute; top: -2px; right: -4px; padding: 2px 4px; border-radius: var(--r-pildora); background: var(--aviso-fondo); color: var(--aviso-texto) }
+.conm-cuerpo { left: 0; right: auto }
+.conm-cuerpo .entrada { width: 100%; margin-bottom: var(--e1) }
+.conm-lista ul { list-style: none; margin: 0; padding: 0 }
+.conm-nombre { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500 }
+.conm-dato { display: inline-flex; gap: var(--e2); margin-left: auto; font-size: var(--t-micro); color: var(--texto-3) }
+.conm-verde { color: var(--ok-texto) }
+.conm-titulo { padding: var(--e2) var(--e3) var(--e1); color: var(--texto-3); font-size: var(--t-micro); font-weight: 500 }
+.conm-nota { padding: var(--e2) var(--e3); color: var(--texto-3); font-size: var(--t-pequeno) }
+
+.tema-modo { display: flex; padding: 2px; gap: 2px; border-radius: var(--r-control); background: var(--sup-hover) }
+.tema-modo button {
+  flex: 1; display: grid; place-items: center; height: 28px; border: 0; border-radius: var(--r-fila); background: none; color: var(--texto-3);
+  transition: background-color var(--dur-media) var(--ease), color var(--dur-media) var(--ease);
+}
+.tema-modo button:hover { color: var(--texto) }
+.tema-modo button[aria-pressed='true'] { background: var(--sup-panel); color: var(--texto); box-shadow: 0 0 0 1px var(--borde) }
+/* ---------- ruta ---------- */
+.migas { min-width: 0 }
+.migas ol { display: flex; align-items: center; list-style: none; margin: 0; padding: 0; white-space: nowrap }
+.migas > ol > li { display: flex; align-items: center; min-width: 0 }
+.migas > ol > li + li::before { content: '/'; margin: 0 9px; color: var(--texto-3); opacity: .7 }
+.migas a { color: var(--texto-2); text-decoration: none; border-radius: 4px; overflow: hidden; text-overflow: ellipsis }
+.migas a:hover { color: var(--texto); text-decoration: underline; text-underline-offset: 3px }
+.miga-proy > a { color: var(--texto); font-weight: 600; font-size: 15px }
+.miga-cola > * { overflow: hidden; text-overflow: ellipsis; max-width: 28ch }
+.migas [aria-current] { color: var(--texto); font-weight: 500 }
+.migas .mono { font-size: .95em }
+.conm-vacio { padding: 0 var(--e2); margin-left: calc(-1 * var(--e2)); color: var(--texto-3) }
+/* En un teléfono el selector se encoge con puntos suspensivos en vez de montarse sobre la miga siguiente. */
+.miga-proy > .cab-conmutador { min-width: 0 }
+.cab-conmutador > .conm-vacio { max-width: calc(100% + var(--e2)) }
+.conm-vacio > span { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.conm-vacio > .i { flex: none }
+
+#contenido { flex: 1; min-height: 0; overflow: auto; outline: none }
+
+/* Aviso de la sesión (flash): arriba del contenido, no flota. */
+.flash { display: flex; align-items: flex-start; gap: var(--e3); width: min(calc(var(--ancho-marco) - 2 * var(--margen)), calc(100% - 2 * var(--margen))); margin: var(--e4) auto 0; padding: var(--e3) var(--e4); border-radius: var(--r-control); font-size: var(--t-cuerpo) }
+.flash .i { margin-top: 2px }
+.flash.ok { background: var(--ok-fondo); color: var(--ok-texto) }
+.flash.aviso { background: var(--aviso-fondo); color: var(--aviso-texto) }
+.flash.peligro { background: var(--peligro-fondo); color: var(--peligro-texto) }
+.flash.info { background: var(--info-fondo); color: var(--info-texto) }
+
+/* Notificaciones de la interfaz (errores de red, copiado). Flotan: solo sombra. */
+.toasts { position: fixed; z-index: 90; left: var(--e4); right: var(--e4); bottom: var(--e6); display: flex; flex-direction: column; gap: var(--e2); align-items: center; pointer-events: none }
+.toast { display: flex; align-items: center; gap: var(--e3); padding: 10px var(--e4) 10px var(--e3); border-radius: 10px; background: var(--sup-elevada); box-shadow: var(--sombra-flotante); font-size: var(--t-cuerpo); animation: toast-entra var(--dur-lenta) var(--ease) }
+.toast.ok .i { color: var(--ok-texto) }
+.toast.peligro .i { color: var(--peligro-texto) }
+.toast.peligro { max-width: min(40rem, calc(100vw - 2 * var(--margen))); pointer-events: auto }
+.toast[data-sale] { animation: toast-sale var(--dur-media) var(--ease) forwards }
+@keyframes toast-entra { from { opacity: 0; transform: translateY(10px) } }
+@keyframes toast-sale { to { opacity: 0; transform: translateY(6px) } }
+
+/* Diálogo de atajos */
+.dialogo { padding: 0; border: 0; border-radius: 14px; background: var(--sup-elevada); color: var(--texto); box-shadow: var(--sombra-flotante); max-width: 92vw }
+.dialogo::backdrop { background: var(--sup-velo) }
+.dialogo[open] { animation: dialogo-entra var(--dur-media) var(--ease) }
+.dialogo-cab { display: flex; align-items: center; justify-content: space-between; padding: var(--e3) var(--e3) var(--e1) var(--e5) }
+.dialogo-cab h2 { font: 600 var(--t-subtitulo)/1.3 var(--f-titulo); letter-spacing: -.015em }
+.atajos { margin: 0; padding: var(--e2) var(--e5) var(--e5); min-width: min(480px, 86vw) }
+.atajos > div { display: grid; grid-template-columns: 110px 1fr; gap: var(--e3); padding: 7px 0; align-items: baseline }
+.atajos dt { display: flex; gap: var(--e1) }
+.atajos dd { color: var(--texto-2) }
+.atajos-opcion { padding: var(--e3) var(--e5) var(--e5); border-top: 1px solid var(--borde) }
+.atajos-opcion label { display: flex; align-items: center; gap: var(--e2); min-height: 24px; font-weight: 500 }
+.atajos-opcion p { margin-top: var(--e1); font-size: var(--t-pequeno) }
+@keyframes dialogo-entra { from { opacity: 0; transform: translateY(6px) scale(.985) } }
+
+/* ---------- movimiento entre páginas: View Transitions solo en el contenido ---------- */
+#contenido { view-transition-name: contenido }
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal }
+::view-transition-old(contenido) { animation: vt-sale 110ms var(--ease) both }
+::view-transition-new(contenido) { animation: vt-entra var(--dur-lenta) var(--ease) both }
+::view-transition-group(indicador-tab), ::view-transition-group(indicador-subtab) { animation-duration: var(--dur-lenta); animation-timing-function: var(--ease) }
+@keyframes vt-sale { to { opacity: 0; transform: translateY(-3px) } }
+@keyframes vt-entra { from { opacity: 0; transform: translateY(6px) } }
+
+/* ---------- responsive ---------- */
+@media (max-width: 1100px) {
+  .cab .paleta-boton { min-width: 0; width: 32px; padding: 0; justify-content: center }
+  .cab .paleta-boton span, .cab .paleta-boton kbd { display: none }
+}
+@media (max-width: 700px) {
+  .cab-fila { gap: var(--e1) }
+  .cab-der { gap: 0 }
+  .migas :is(.miga-org, .miga-cola:not(:last-child)), .cab-atajos { display: none }
+  .migas > ol > .miga-org + li::before { content: none }
+  /* sin proyecto elegido y con algo detrás, el selector queda en su icono: el texto se montaba sobre la barra separadora */
+  .miga-proy:has(+ .miga-cola) .conm-vacio > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .migas .miga-proy > a { display: block; min-width: 0; line-height: 44px; white-space: nowrap }
+  /* las zonas de toque no se pisan: el selector sin proyecto no sube sobre la marca y el de flechas no se encoge bajo su ancho */
+  .conm-vacio { margin-left: 0 }
+  .miga-proy > .cab-conmutador:not(:has(.conm-vacio)) { flex: none }
+  .cab-mirar { padding: 0 var(--e2); gap: var(--e1) }
+  .cab-mirar-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .conm-cuerpo, .cab-cuenta .menu-mas-cuerpo { position: fixed; top: 52px; left: var(--e2); right: var(--e2); width: auto; max-height: calc(100dvh - 64px) }
+}
+/* En un teléfono no caben el proyecto y la página: la página ya la dicen las pestañas y el título. */
+@media (max-width: 480px) { .miga-proy:not(:has(.conm-vacio)) ~ .miga-cola { display: none } }
+@media (max-width: 700px), (pointer: coarse) {
+  .boton-icono, .tema-modo button, .cab .paleta-boton, .cab-menu > summary { min-width: 44px; min-height: 44px }
+  .cab-mirar, .migas a, .cab-menu .menu-mas-cuerpo .cab-op { min-height: 44px }
+  .migas a { display: block; line-height: 44px } /* en bloque, no flex: así un nombre largo se recorta con puntos suspensivos */
+  .pestana { height: 44px }
+  .subtab { height: 36px }
+  .flash { width: calc(100% - 2 * var(--margen)) }
+}

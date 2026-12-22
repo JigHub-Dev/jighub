@@ -1,0 +1,561 @@
+// Package releases son las Versiones de jighub (las «releases» de GitHub): un marcador fijo del tronco más notas de jighub y
+// archivos descargables.
+//
+// El marcador fijo es el `tag` (P2: hoy lo guarda jighub mientras jig no tiene marcadores propios, ver internal/trunks). Las notas
+// juntan lo que el usuario escribe con un resumen generado de los cambios incluidos desde la versión anterior (agrupados por tarea y
+// por etiqueta, con los agentes y las personas) que se congela al publicar. Los archivos salen de `export` del @N de la versión,
+// empaquetados en tar.gz y zip con su suma SHA-256.
+package releases
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"jighub/internal/conv"
+	"jighub/internal/jigd"
+	"jighub/internal/labels"
+	"jighub/internal/store"
+	"jighub/internal/trunks"
+)
+
+// MaxItems es cuántos cambios entran en el resumen de una versión; más allá se cuentan pero no se listan.
+const MaxItems = 2000
+
+// ReservedTags son las etiquetas que chocarían con las páginas de `/versiones/...`.
+var ReservedTags = map[string]bool{"nueva": true, "comparar": true}
+
+// Jig es lo que Versiones necesita de jigd.
+type Jig interface {
+	Tree(ctx context.Context, project string, tx uint64, path string) (jigd.Tree, error)
+	Cat(ctx context.Context, project string, tx uint64, path string) (jigd.CatInfo, error)
+	OpenContent(ctx context.Context, project string, tx uint64, path string) (jigd.ReadSeekCloser, jigd.CatInfo, error)
+}
+
+// Storage aparta sitio para un adjunto y corre insert solo si cabe (*espacio.Service).
+type Storage interface {
+	ReserveStorage(ctx context.Context, q store.Querier, org uuid.UUID, add int64, insert func(context.Context, store.Querier) error) error
+	// Reserve aparta sitio antes de escribir en disco; la función que devuelve lo suelta.
+	Reserve(ctx context.Context, org uuid.UUID, bytes int64) (release func(), err error)
+}
+
+// unlimited es el Storage de quien no conecta ninguno.
+type unlimited struct{}
+
+func (unlimited) ReserveStorage(ctx context.Context, q store.Querier, _ uuid.UUID, _ int64, insert func(context.Context, store.Querier) error) error {
+	return insert(ctx, q)
+}
+
+func (unlimited) Reserve(context.Context, uuid.UUID, int64) (func(), error) { return func() {}, nil }
+
+// Service es el servicio de versiones.
+type Service struct {
+	q      store.Querier
+	jig    Jig
+	trunks *trunks.Service
+	labels *labels.Service
+	dir    string // carpeta de datos de jighub (JIGHUB_DATA_DIR): aquí viven los archivos de las versiones
+
+	tags   [64]sync.Mutex // ver lockTag
+	mu     sync.Mutex
+	active map[uuid.UUID]bool // archivos en construcción en este proceso
+	builds sync.WaitGroup
+	slots  chan struct{} // construcciones a la vez (SetMaxBuilds)
+	now    func() time.Time
+	// Storage aplica el tope de espacio del dueño a los adjuntos (internal/espacio).
+	Storage Storage
+	// OnPublish se llama con cada versión que se publica (también al crearla ya publicada). Nil no hace nada; los webhooks se enganchan aquí.
+	OnPublish func(ctx context.Context, p store.Project, rel Release)
+}
+
+// New crea el servicio. dir es la carpeta de datos donde se guardan los archivos descargables.
+func New(q store.Querier, jig Jig, tr *trunks.Service, ls *labels.Service, dir string) *Service {
+	return &Service{Storage: unlimited{}, q: q, jig: jig, trunks: tr, labels: ls, dir: dir, active: map[uuid.UUID]bool{}, slots: make(chan struct{}, 1), now: time.Now}
+}
+
+// lockTag deja de una en una las operaciones sobre una versión (crear, publicar, borrar y guardar un adjunto): comprueban y después
+// escriben, con jig o el disco en medio. Devuelve la función que suelta. Los candados son un número fijo: dos versiones distintas
+// pueden esperarse, pero no crecen en memoria.
+func (s *Service) lockTag(projectID uuid.UUID, tag string) func() {
+	h := fnv.New32a()
+	_, _ = h.Write(projectID[:])
+	_, _ = h.Write([]byte(strings.ToLower(tag)))
+	m := &s.tags[h.Sum32()%uint32(len(s.tags))]
+	m.Lock()
+	return m.Unlock
+}
+
+// Error es un fallo con un texto para la persona.
+type Error struct{ Msg string }
+
+func (e *Error) Error() string { return e.Msg }
+
+func fail(format string, a ...any) error { return &Error{Msg: fmt.Sprintf(format, a...)} }
+
+// IsUserError dice si el fallo es de los que se muestran tal cual.
+func IsUserError(err error) bool {
+	var e *Error
+	return errors.As(err, &e)
+}
+
+// ---------- resumen de cambios ----------
+
+// Item es un cambio incluido en la versión.
+type Item struct {
+	Tx       uint64   `json:"tx"`
+	Motive   string   `json:"motive"`
+	Agent    string   `json:"agent"`
+	Human    string   `json:"human,omitempty"`
+	Labels   []string `json:"labels,omitempty"`
+	Reverted bool     `json:"reverted,omitempty"`
+}
+
+// TaskGroup son los cambios de una misma tarea.
+type TaskGroup struct {
+	Task  string `json:"task"` // vacío: cambios sin tarea declarada
+	Items []Item `json:"items"`
+}
+
+// LabelCount cuenta los cambios con una etiqueta.
+type LabelCount struct {
+	Name  string `json:"name"`
+	Color string `json:"color"`
+	Count int    `json:"count"`
+}
+
+// Contributor es un agente o una persona que entró cambios.
+type Contributor struct {
+	Name    string `json:"name"`
+	Changes int    `json:"changes"`
+}
+
+// Summary es el resumen generado de lo que entró entre la versión anterior (excluida) y esta (incluida).
+type Summary struct {
+	FromTx    uint64        `json:"from_tx"`
+	ToTx      uint64        `json:"to_tx"`
+	Total     int           `json:"total"`
+	Reverted  int           `json:"reverted"`
+	Truncated bool          `json:"truncated,omitempty"`
+	Tasks     []TaskGroup   `json:"tasks"`
+	Labels    []LabelCount  `json:"labels"`
+	Agents    []Contributor `json:"agents"`
+	People    []Contributor `json:"people"`
+}
+
+// Summarize arma el resumen de los cambios (from, to]. Excluye las reversiones (se cuentan en `Reverted` los cambios que sí fueron
+// revertidos) y los imports. Los cambios sin tarea van al final.
+func (s *Service) Summarize(ctx context.Context, p store.Project, cp conv.Project, from, to uint64) (Summary, error) {
+	sum := Summary{FromTx: from, ToTx: to, Tasks: []TaskGroup{}, Labels: []LabelCount{}, Agents: []Contributor{}, People: []Contributor{}}
+	if to <= from {
+		return sum, nil
+	}
+	rows, err := s.q.ListTrunkRange(ctx, store.ListTrunkRangeParams{ProjectID: p.ID, Tx: int64(from + 1), Tx_2: int64(to)})
+	if err != nil {
+		return sum, err
+	}
+	f, t := int64(from), int64(to)
+	rev, err := s.q.RevertedInRange(ctx, store.RevertedInRangeParams{ProjectID: p.ID, OfTx: &f, OfTx_2: &t})
+	if err != nil {
+		return sum, err
+	}
+	reverted := map[int64]bool{}
+	for _, r := range rev {
+		if r != nil {
+			reverted[*r] = true
+		}
+	}
+	var keys []string
+	var lands []store.TrunkIndex
+	for i := len(rows) - 1; i >= 0; i-- { // del más viejo al más nuevo
+		r := rows[i]
+		if r.Kind != "land" {
+			continue
+		}
+		sum.Total++
+		if reverted[r.Tx] {
+			sum.Reverted++
+		}
+		if len(lands) < MaxItems {
+			lands = append(lands, r)
+			keys = append(keys, strconv.FormatInt(r.Tx, 10))
+		} else {
+			sum.Truncated = true
+		}
+	}
+	lbl := map[string][]labels.Label{}
+	if s.labels != nil {
+		if lbl, err = s.labels.ForSubjects(ctx, cp, "land", keys); err != nil {
+			return sum, err
+		}
+	}
+	byTask := map[string]*TaskGroup{}
+	var order []string
+	agents, people := map[string]int{}, map[string]int{}
+	labelN := map[string]*LabelCount{}
+	for _, r := range lands {
+		it := Item{Tx: uint64(r.Tx), Motive: r.Motive, Agent: r.Agent, Reverted: reverted[r.Tx]}
+		if r.Human != nil {
+			it.Human = *r.Human
+		}
+		for _, l := range lbl[strconv.FormatInt(r.Tx, 10)] {
+			it.Labels = append(it.Labels, l.Name)
+			c := labelN[l.Name]
+			if c == nil {
+				c = &LabelCount{Name: l.Name, Color: l.Color}
+				labelN[l.Name] = c
+			}
+			c.Count++
+		}
+		g := byTask[r.Task]
+		if g == nil {
+			g = &TaskGroup{Task: r.Task}
+			byTask[r.Task] = g
+			order = append(order, r.Task)
+		}
+		g.Items = append(g.Items, it)
+		agents[r.Agent]++
+		if it.Human != "" {
+			people[it.Human]++
+		}
+	}
+	for _, t := range order {
+		sum.Tasks = append(sum.Tasks, *byTask[t])
+	}
+	// Las tareas con más cambios primero; los sueltos (sin tarea) al final.
+	sort.SliceStable(sum.Tasks, func(i, j int) bool {
+		a, b := sum.Tasks[i], sum.Tasks[j]
+		if (a.Task == "") != (b.Task == "") {
+			return b.Task == ""
+		}
+		return len(a.Items) > len(b.Items)
+	})
+	for _, c := range labelN {
+		sum.Labels = append(sum.Labels, *c)
+	}
+	sort.Slice(sum.Labels, func(i, j int) bool {
+		if sum.Labels[i].Count != sum.Labels[j].Count {
+			return sum.Labels[i].Count > sum.Labels[j].Count
+		}
+		return strings.ToLower(sum.Labels[i].Name) < strings.ToLower(sum.Labels[j].Name)
+	})
+	contribs := func(m map[string]int) []Contributor {
+		out := make([]Contributor, 0, len(m))
+		for n, c := range m {
+			out = append(out, Contributor{Name: n, Changes: c})
+		}
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].Changes != out[j].Changes {
+				return out[i].Changes > out[j].Changes
+			}
+			return out[i].Name < out[j].Name
+		})
+		return out
+	}
+	sum.Agents, sum.People = contribs(agents), contribs(people)
+	return sum, nil
+}
+
+// ---------- versiones ----------
+
+// reservedTags son etiquetas que chocan con direcciones fijas (/versiones/nueva, /versiones/ultima, /releases/latest).
+var reservedTags = map[string]bool{"nueva": true, "ultima": true, "latest": true}
+
+// Release es una versión.
+type Release struct {
+	ID         uuid.UUID
+	Tag        string
+	Tx         uint64
+	Trunk      string
+	PrevTag    string
+	PrevTx     uint64
+	Title      string
+	NotesMD    string
+	Summary    Summary
+	Draft      bool
+	Prerelease bool
+	CreatedBy  string
+	CreatedAt  time.Time
+	Published  time.Time
+}
+
+// Asset es un archivo descargable.
+type Asset struct {
+	ID      uuid.UUID
+	Format  string
+	Name    string
+	State   string // pending | ready | failed
+	Size    int64
+	SHA256  string
+	Error   string
+	BuiltAt time.Time
+
+	Downloads int64 // descargas completas contadas
+}
+
+func fromRow(r store.Release) Release {
+	rel := Release{
+		ID: r.ID, Tag: r.Tag, Tx: uint64(r.Tx), Trunk: r.Trunk, PrevTag: r.PrevTag, PrevTx: uint64(r.PrevTx), Title: r.Title, NotesMD: r.NotesMd,
+		Draft: r.State == "draft", Prerelease: r.Prerelease, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt.Time, Published: r.PublishedAt.Time,
+	}
+	_ = json.Unmarshal(r.Summary, &rel.Summary)
+	return rel
+}
+
+// ErrNotFound dice que la versión no existe.
+var ErrNotFound = errors.New("versión no encontrada")
+
+// List devuelve las versiones del proyecto, las más nuevas primero. Los borradores solo con drafts = true.
+func (s *Service) List(ctx context.Context, projectID uuid.UUID, drafts bool) ([]Release, error) {
+	rows, err := s.q.ListReleases(ctx, store.ListReleasesParams{ProjectID: projectID, Column2: drafts})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Release, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, fromRow(r))
+	}
+	return out, nil
+}
+
+// Heads es List sin las notas ni el resumen (NotesMD y Summary van vacíos): para quien no los enseña, no se traen.
+func (s *Service) Heads(ctx context.Context, projectID uuid.UUID, drafts bool) ([]Release, error) {
+	rows, err := s.q.ListReleaseHeads(ctx, store.ListReleaseHeadsParams{ProjectID: projectID, Column2: drafts})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Release, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Release{
+			ID: r.ID, Tag: r.Tag, Tx: uint64(r.Tx), Trunk: r.Trunk, PrevTag: r.PrevTag, PrevTx: uint64(r.PrevTx), Title: r.Title,
+			Draft: r.State == "draft", Prerelease: r.Prerelease, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt.Time, Published: r.PublishedAt.Time,
+		})
+	}
+	return out, nil
+}
+
+// Latest es la última versión publicada que no es preliminar (nil si no hay).
+func (s *Service) Latest(ctx context.Context, projectID uuid.UUID) (*Release, error) {
+	r, err := s.q.LatestRelease(ctx, projectID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rel := fromRow(r)
+	return &rel, nil
+}
+
+// Get lee una versión por su etiqueta.
+func (s *Service) Get(ctx context.Context, projectID uuid.UUID, tag string) (Release, error) {
+	r, err := s.q.GetRelease(ctx, store.GetReleaseParams{ProjectID: projectID, Lower: tag})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Release{}, ErrNotFound
+	}
+	if err != nil {
+		return Release{}, err
+	}
+	return fromRow(r), nil
+}
+
+// Assets lista los archivos descargables de una versión.
+func (s *Service) Assets(ctx context.Context, relID uuid.UUID) ([]Asset, error) {
+	rows, err := s.q.ListReleaseAssets(ctx, relID)
+	if err != nil {
+		return nil, err
+	}
+	counts := s.DownloadCounts(ctx, relID)
+	out := make([]Asset, 0, len(rows))
+	for _, a := range rows {
+		out = append(out, Asset{ID: a.ID, Format: a.Format, Name: a.Name, State: a.State, Size: a.Size, SHA256: a.Sha256, Error: a.Error, BuiltAt: a.BuiltAt.Time, Downloads: counts[a.Name]})
+	}
+	return out, nil
+}
+
+// Input es lo que pide crear una versión.
+type Input struct {
+	Tag        string
+	Title      string
+	Notes      string
+	Tx         uint64 // 0 = la punta
+	Prerelease bool
+	Publish    bool
+	// Imported marca una versión que ya existía en otro sistema (internal/migrate): se guarda con sus fechas de origen
+	// (CreatedAt, PublishedAt; cero = ahora) y no dispara los webhooks de «versión publicada», porque no es una versión nueva.
+	Imported    bool
+	CreatedAt   time.Time
+	PublishedAt time.Time
+}
+
+// Create crea una versión (borrador o publicada) apuntando a @tx de `principal`. Al publicar crea su marcador fijo.
+func (s *Service) Create(ctx context.Context, p store.Project, cp conv.Project, who trunks.Actor, tip uint64, in Input) (Release, error) {
+	tag := strings.TrimSpace(in.Tag)
+	if err := trunks.ValidMarkerName(tag); err != nil {
+		return Release{}, fail("%v", err)
+	}
+	if reservedTags[tag] {
+		return Release{}, fail("«%s» no se puede usar como etiqueta: es una dirección de jighub.", tag)
+	}
+	if ReservedTags[tag] {
+		return Release{}, fail("«%s» no se puede usar como etiqueta de versión: es una página de Versiones.", tag)
+	}
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		title = tag
+	}
+	if len([]rune(title)) > 200 {
+		return Release{}, fail("El título admite hasta 200 caracteres.")
+	}
+	if len(in.Notes) > 100000 {
+		return Release{}, fail("Las notas admiten hasta 100 000 caracteres.")
+	}
+	tx := in.Tx
+	if tx == 0 {
+		tx = tip
+	}
+	if tx < 1 || tx > tip {
+		return Release{}, fail("El @N de la versión debe existir en el tronco (el último es @%d).", tip)
+	}
+	// Sin esto, dos altas de la misma etiqueta a la vez dejan el marcador fijo en el @N de una y la versión con el de la otra.
+	defer s.lockTag(p.ID, tag)()
+	if _, err := s.q.GetRelease(ctx, store.GetReleaseParams{ProjectID: p.ID, Lower: tag}); err == nil {
+		return Release{}, fail("Ya hay una versión «%s».", tag)
+	}
+	if n, err := s.q.CountReleases(ctx, p.ID); err != nil {
+		return Release{}, err
+	} else if n >= MaxPerProject {
+		return Release{}, fail("Un proyecto admite hasta %d versiones, contando borradores.", MaxPerProject)
+	}
+	var prevTag string
+	var prevTx uint64
+	if prev, err := s.q.PreviousRelease(ctx, store.PreviousReleaseParams{ProjectID: p.ID, Trunk: trunks.Principal, Tx: int64(tx)}); err == nil {
+		prevTag, prevTx = prev.Tag, uint64(prev.Tx)
+	}
+	sum, err := s.Summarize(ctx, p, cp, prevTx, tx)
+	if err != nil {
+		return Release{}, err
+	}
+	raw, _ := json.Marshal(sum)
+	state := "draft"
+	if in.Publish {
+		state = "published"
+		// Con el marcador puesto, la versión se guarda aunque la petición se corte: si no, la etiqueta queda gastada.
+		var cancel context.CancelFunc
+		ctx, cancel = jigd.Uncut(ctx)
+		defer cancel()
+		if err := s.trunks.EnsureFixedTag(ctx, p, who, tag, tx, "Versión "+tag); err != nil {
+			return Release{}, fail("%v", err)
+		}
+	}
+	row, err := s.q.InsertRelease(ctx, store.InsertReleaseParams{
+		ProjectID: p.ID, Trunk: trunks.Principal, Tag: tag, Tx: int64(tx), PrevTag: prevTag, PrevTx: int64(prevTx), Title: title, NotesMd: in.Notes, Summary: raw,
+		State: state, Prerelease: in.Prerelease, CreatedBy: who.Name, CreatedByID: who.ID,
+	})
+	if err != nil {
+		return Release{}, err
+	}
+	if in.Imported && !in.CreatedAt.IsZero() {
+		pub := in.PublishedAt
+		if pub.IsZero() {
+			pub = in.CreatedAt
+		}
+		if row, err = s.q.SetReleaseDates(ctx, store.SetReleaseDatesParams{ID: row.ID, CreatedAt: pgtype.Timestamptz{Time: in.CreatedAt, Valid: true},
+			PublishedAt: pgtype.Timestamptz{Time: pub, Valid: state == "published"}}); err != nil {
+			return Release{}, err
+		}
+	}
+	rel := fromRow(row)
+	if state == "published" && s.OnPublish != nil && !in.Imported {
+		s.OnPublish(ctx, p, rel)
+	}
+	return rel, nil
+}
+
+// Publish publica un borrador: crea el marcador fijo y vuelve a calcular el resumen con lo que haya entrado hasta su @N.
+func (s *Service) Publish(ctx context.Context, p store.Project, cp conv.Project, who trunks.Actor, tag string) (Release, error) {
+	defer s.lockTag(p.ID, tag)()
+	rel, err := s.Get(ctx, p.ID, tag)
+	if err != nil {
+		return Release{}, err
+	}
+	if !rel.Draft {
+		return Release{}, fail("«%s» ya está publicada.", tag)
+	}
+	sum, err := s.Summarize(ctx, p, cp, rel.PrevTx, rel.Tx)
+	if err != nil {
+		return Release{}, err
+	}
+	ctx, cancel := jigd.Uncut(ctx) // como al crearla ya publicada
+	defer cancel()
+	if err := s.trunks.EnsureFixedTag(ctx, p, who, rel.Tag, rel.Tx, "Versión "+rel.Tag); err != nil {
+		return Release{}, fail("%v", err)
+	}
+	raw, _ := json.Marshal(sum)
+	row, err := s.q.PublishRelease(ctx, store.PublishReleaseParams{ID: rel.ID, Summary: raw})
+	if err != nil {
+		return Release{}, err
+	}
+	out := fromRow(row)
+	if s.OnPublish != nil {
+		s.OnPublish(ctx, p, out)
+	}
+	return out, nil
+}
+
+// Update cambia el título, las notas y si es preliminar; lo que venga en nil se queda como está. La etiqueta y el @N no cambian
+// nunca: un marcador fijo no se mueve.
+func (s *Service) Update(ctx context.Context, p store.Project, tag string, title, notes *string, pre *bool) (Release, error) {
+	rel, err := s.Get(ctx, p.ID, tag)
+	if err != nil {
+		return Release{}, err
+	}
+	if title != nil {
+		t := strings.TrimSpace(*title)
+		if t == "" || len([]rune(t)) > 200 {
+			return Release{}, fail("El título es obligatorio y admite hasta 200 caracteres.")
+		}
+		title = &t
+	}
+	if notes != nil && len(*notes) > 100000 {
+		return Release{}, fail("Las notas admiten hasta 100 000 caracteres.")
+	}
+	row, err := s.q.UpdateRelease(ctx, store.UpdateReleaseParams{ID: rel.ID, Title: title, NotesMd: notes, Prerelease: pre})
+	if errors.Is(err, pgx.ErrNoRows) { // el borrador se borró entretanto
+		return Release{}, ErrNotFound
+	}
+	if err != nil {
+		return Release{}, err
+	}
+	return fromRow(row), nil
+}
+
+// DeleteDraft borra un borrador (una versión publicada no se borra: su marcador es para siempre).
+func (s *Service) DeleteDraft(ctx context.Context, p store.Project, tag string) error {
+	defer s.lockTag(p.ID, tag)() // no borra un borrador que se está publicando: su marcador quedaría suelto
+	rel, err := s.Get(ctx, p.ID, tag)
+	if err != nil {
+		return err
+	}
+	n, err := s.q.DeleteDraftRelease(ctx, rel.ID)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fail("Una versión publicada no se borra: su marcador fijo no se reutiliza.")
+	}
+	_ = os.RemoveAll(filepath.Join(s.dir, "releases", p.ID.String(), rel.ID.String())) // adjuntos subidos al borrador
+	return nil
+}

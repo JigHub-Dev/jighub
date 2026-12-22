@@ -1,0 +1,204 @@
+/*
+ * Isla del diff. Lista de archivos a la izquierda, diff unificado virtualizado a la derecha (filas de 24 px).
+ * Se carga bajo demanda junto con diff.js. Agregado y borrado llevan signo y gutter además del color.
+ */
+
+.diff { position: relative; display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); height: 100%; min-height: 360px; background: var(--sup-panel); color: var(--texto) }
+
+/* ---------- lista de archivos ---------- */
+.dl { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--borde) }
+.dl-cab { flex: none; display: flex; flex-direction: column; gap: var(--e2); padding: var(--e3) var(--e3) var(--e2) }
+.dl-titulo { display: flex; align-items: center; gap: var(--e2); flex-wrap: wrap; min-height: 22px; font-size: var(--t-pequeno); color: var(--texto-2) }
+.dl-titulo b { color: var(--texto); font-weight: 600 }
+.dl-cerrar { display: none; margin-left: auto }
+.dl-rango { padding: 1px 6px; border-radius: 5px; background: var(--sup-hover); font: 500 12.5px/1.4 var(--f-codigo); color: var(--texto-2) }
+.dl-filtro { position: relative; display: flex; align-items: center }
+.dl-filtro .i { position: absolute; left: 10px; color: var(--texto-3); pointer-events: none }
+.dl-filtro input { width: 100%; height: 32px; padding: 0 var(--e3) 0 32px; border: 1px solid var(--borde-control); border-radius: var(--r-control); background: var(--sup-panel); font-size: var(--t-pequeno) }
+.dl-filtro input::placeholder { color: var(--texto-3) }
+.dl-filtro input:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px; border-color: var(--foco) }
+.dl-lista { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; outline: none; padding: 0 var(--e2) }
+.dl-lista:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; border-radius: var(--r-control) }
+.dl-lienzo { position: relative }
+.dl-item {
+  position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: var(--e2); height: 32px; padding: 0 var(--e2); border-radius: var(--r-fila);
+  color: var(--texto-2); font-size: var(--t-pequeno); cursor: pointer; transition: background-color var(--dur-rapida) var(--ease);
+}
+.dl-item:hover { background: var(--sup-hover); color: var(--texto) }
+.dl-item[aria-selected='true'] { background: var(--accion-suave); color: var(--texto) }
+.dl-lista:focus-visible .dl-item[aria-selected='true'] { box-shadow: inset 0 0 0 2px var(--foco) }
+.dl-item .i { width: 14px; height: 14px; color: var(--texto-3) }
+.dl-item[data-op='add'] .i { color: var(--diff-add-texto) }
+.dl-item[data-op='delete'] .i { color: var(--diff-del-texto) }
+.dl-item[aria-selected='true'] .i { color: var(--accion-texto) }
+.dl-ruta { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--e1); overflow: hidden; white-space: nowrap }
+.dl-nom { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-weight: 500; color: var(--texto) }
+.dl-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--texto-3); font-size: var(--t-micro) }
+.dl-delta { flex: none; display: inline-flex; gap: 5px; font: 500 12px var(--f-ui) }
+/* Archivos vistos: la casilla es el estado (y lleva su texto); el nombre pierde peso, no contraste. */
+.dl-vistos { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--texto-2) }
+.dl-vistos + .dl-cerrar { margin-left: var(--e2) }
+.dl-visto, .dv-visto input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accion); cursor: pointer }
+/* La de la lista va dentro de una fila pulsable: 24 px para no abrir el archivo al fallar (WCAG 2.5.8). */
+.dl-visto { width: 24px; height: 24px }
+.dl-item[data-visto='si'] .dl-nom { font-weight: 400; color: var(--texto-2) }
+.dv-visto { flex: none; display: inline-flex; align-items: center; gap: var(--e2); min-height: 32px; padding: 0 var(--e3); border: 1px solid var(--borde-control); border-radius: var(--r-control); background: var(--sup-panel); font-size: var(--t-pequeno); cursor: pointer; user-select: none }
+.dv-visto:hover { background: var(--sup-hover) }
+.dv-visto:has(input:checked) { background: var(--accion-suave); color: var(--accion-texto); border-color: transparent }
+.dv-visto:has(:focus-visible) { outline: 2px solid var(--foco); outline-offset: 1px }
+.dl-nada { padding: var(--e4) var(--e3); color: var(--texto-3); font-size: var(--t-pequeno) }
+
+/* ---------- vista del archivo ---------- */
+.dv { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0 }
+.dv-barra { flex: none; display: flex; align-items: center; gap: var(--e3); min-height: 44px; padding: var(--e1) var(--e3); border-bottom: 1px solid var(--borde); background: var(--sup-panel-2) }
+.dv-archivos { display: none }
+.dv-ruta { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--e2); overflow: hidden; white-space: nowrap; font: 400 13px var(--f-codigo) }
+.dv-ruta b { flex: none; max-width: 100%; font-weight: 500; overflow: hidden; text-overflow: ellipsis }
+.dv-ruta span { min-width: 0; color: var(--texto-3); overflow: hidden; text-overflow: ellipsis }
+.dv-busca { position: relative; display: flex; align-items: center; flex: none }
+.dv-busca input { width: 200px; height: 30px; padding: 0 var(--e2) 0 30px; border: 1px solid var(--borde-control); border-radius: var(--r-control); background: var(--sup-panel); font-size: var(--t-pequeno) }
+.dv-busca input::placeholder { color: var(--texto-3) }
+.dv-busca input:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px; border-color: var(--foco) }
+.dv-busca .i { position: absolute; left: 9px; color: var(--texto-3); pointer-events: none }
+.dv-cuenta { display: inline-flex; align-items: center; gap: 2px; margin-left: var(--e1); font-size: var(--t-pequeno); color: var(--texto-2); white-space: nowrap }
+.dv-cuenta .boton-icono { width: 28px; height: 28px }
+.dv-aviso { flex: none; display: flex; align-items: flex-start; gap: var(--e2); padding: var(--e2) var(--e4); border-bottom: 1px solid var(--borde); background: var(--aviso-fondo); color: var(--aviso-texto); font-size: var(--t-pequeno) }
+.dv-aviso .i { margin-top: 2px }
+
+.dv-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; outline: none; overscroll-behavior: contain }
+.dv-scroll:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; border-radius: 0 }
+.dv-lienzo { position: relative; width: var(--w); min-width: 100% }
+.dv-ventana { position: absolute; left: 0; top: 0; width: 100% }
+
+/* ---------- filas ---------- */
+.f { display: flex; width: 100%; height: 24px; font: 400 var(--t-codigo)/24px var(--f-codigo); tab-size: 4; background: var(--sup-panel) }
+.f:hover { background-image: linear-gradient(var(--sup-hover), var(--sup-hover)) }
+.f-add { background-color: var(--diff-add-fondo) }
+.f-del { background-color: var(--diff-del-fondo) }
+.f.cur { box-shadow: inset 0 0 0 2px var(--foco) }
+.g { position: sticky; left: 0; z-index: 2; display: flex; flex: none; background-color: inherit }
+.f-ctx .g { background-color: var(--sup-panel) }
+.no { width: 52px; padding-right: 12px; text-align: right; color: var(--texto-3); font-size: 12px; user-select: none; -webkit-user-select: none }
+.sg { width: 20px; text-align: center; font-weight: 600; user-select: none; -webkit-user-select: none }
+.f-add .no, .f-add .sg { background: var(--diff-add-gutter); color: var(--diff-add-texto) }
+.f-del .no, .f-del .sg { background: var(--diff-del-gutter); color: var(--diff-del-texto) }
+.f-add .no.v, .f-del .no.v { color: transparent }
+.c { flex: 1; min-width: 0; padding: 0 var(--e4) 0 8px; white-space: pre; color: var(--texto) }
+/* Color de sintaxis (lo manda el servidor por tramos): los mismos tokens que la vista de archivo (codigo.css). */
+.c .hl-k { color: var(--sx-clave) } .c .hl-m { color: var(--sx-numero) } .c .hl-kt { color: var(--sx-tipo) }
+.c .hl-nf { color: var(--sx-funcion) } .c .hl-nb { color: var(--sx-nombre) } .c .hl-s { color: var(--sx-cadena) }
+.c .hl-c { color: var(--sx-comentario); font-style: italic } .c .hl-o { color: var(--sx-operador) }
+/* Sobre la marca de la búsqueda algunos colores no llegan a 4.5:1: ahí el texto va con el color normal. */
+.c mark [class^='hl-'] { color: inherit }
+.c mark { background: var(--diff-coincide); color: inherit; border-radius: 2px }
+.c mark.act { outline: 2px solid var(--foco); outline-offset: -1px }
+.f-meta .c { color: var(--texto-3); font: italic 400 12.5px/24px var(--f-ui) }
+
+.hk { display: flex; align-items: center; gap: var(--e3); width: 100%; height: 24px; padding: 0 var(--e4); background: var(--accion-suave); color: var(--texto-2); font: 500 12.5px/24px var(--f-ui); white-space: nowrap; overflow: hidden }
+.hk > span:first-child { position: sticky; left: var(--e4); flex: none }
+.hk .sec { font-family: var(--f-codigo); font-weight: 400; color: var(--texto-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis }
+.pl {
+  display: flex; align-items: center; gap: var(--e2); width: 100%; height: 24px; padding: 0 0 0 76px; border: 0; background: var(--sup-panel-2); color: var(--accion-texto);
+  font: 500 12.5px/24px var(--f-ui); text-align: left; cursor: pointer;
+}
+.pl > span { position: sticky; left: 76px; display: inline-flex; align-items: center; gap: var(--e2) }
+.pl:hover { background: var(--sup-activa) }
+.pl .i { width: 14px; height: 14px }
+
+/* ---------- etiqueta de motivo por línea (flotante: solo sombra) ---------- */
+.dv-why {
+  position: absolute; z-index: 10; max-width: min(460px, calc(100% - 24px)); padding: var(--e2) var(--e3); border-radius: var(--r-control);
+  background: var(--sup-elevada); box-shadow: var(--sombra-flotante); font-size: var(--t-pequeno); line-height: 1.45; pointer-events: none;
+}
+.dv-why b { font: 600 12.5px var(--f-codigo) }
+.dv-why .ag { color: var(--texto-2); margin-left: var(--e2) }
+.dv-why p { margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
+/* Sin puntero o en estrecho, tocar un número abre la hoja de autoría (hoja-autoria.js): --autoria-al-tocar se lo dice a la isla. */
+@media (pointer: coarse), (max-width: 900px) {
+  .dv-scroll[data-why] { --autoria-al-tocar: 1 }
+  .dv-scroll[data-why] .no { cursor: pointer }
+}
+
+/* ---------- estados: cargando, error, vacío, binario ---------- */
+.dv-estado { display: flex; flex-direction: column; align-items: flex-start; gap: var(--e2); max-width: 440px; margin: var(--e12) auto; padding: 0 var(--e4) }
+.dv-estado .i { width: 24px; height: 24px; color: var(--texto-3) }
+.dv-estado.error .i { color: var(--peligro-texto) }
+.dv-estado h2 { font: 600 var(--t-subtitulo)/1.3 var(--f-titulo); letter-spacing: -.015em }
+.dv-estado p { color: var(--texto-2) }
+.diff-cargando { display: flex; flex-direction: column; gap: var(--e2); padding: var(--e4) }
+.diff-cargando i { display: block; height: 10px; border-radius: 5px; background: var(--sup-hover); animation: diff-pulso 1.4s ease-in-out infinite }
+.diff-cargando i:nth-child(odd) { width: 70% }
+.diff-cargando i:nth-child(3n) { width: 45% }
+@keyframes diff-pulso { 50% { opacity: .45 } }
+
+/* ---------- estrecho: la lista pasa a ser una hoja sobre la vista ---------- */
+@container diff (max-width: 760px) {
+  .diff { grid-template-columns: minmax(0, 1fr) }
+  .dl { position: absolute; z-index: 20; inset: 0; background: var(--sup-panel); border-right: 0 }
+  .diff:not([data-lista='abierta']) .dl { display: none }
+  .dv-archivos { display: inline-flex }
+  .dl-cerrar { display: inline-grid }
+  .dv-busca input { width: 130px }
+  .no { width: 40px; padding-right: 8px }
+  .pl { padding-left: 60px } .pl > span { left: 60px }
+}
+@media (max-width: 700px), (pointer: coarse) {
+  .dl-item { height: 44px }
+  .dv-visto input { width: 22px; height: 22px }
+  .dv-visto { min-height: 44px }
+  .dl-filtro input, .dv-busca input { height: 44px }
+}
+
+/* Teléfono: el nombre del archivo en su propia línea y un solo número por fila (el nuevo; en lo borrado, el viejo). */
+@container diff (max-width: 520px) {
+  .dv-barra { flex-wrap: wrap; row-gap: 0 }
+  .dv-ruta { order: -1; flex: 1 0 100%; flex-direction: column; align-items: flex-start; gap: 0; padding-top: var(--e1) }
+  .dv-ruta b, .dv-ruta span { max-width: 100% }
+  .dv-ruta span { font-size: var(--t-micro) }
+  .dv-visto { margin-left: auto }
+  .dv-busca { flex: 1 0 100%; padding-bottom: var(--e1) }
+  .dv-busca input { flex: 1; min-width: 0; width: auto }
+  .f:not(.f-del) .g > .no:nth-of-type(1), .f-del .g > .no:nth-of-type(2) { display: none }
+}
+
+/* El contenedor de las @container es el padre de .diff: una consulta no puede cambiar el estilo de su propio contenedor. */
+.isla-diff, .diff-raiz { height: 100% }
+.diff-raiz { container: diff / inline-size }
+.isla-diff { min-height: 360px }
+.diff.plano { grid-template-columns: minmax(0, 1fr); align-content: start }
+
+/* ---------- comentarios por línea (comentarios.jsx): bloques que cuelgan de una fila del diff ---------- */
+.cm-mas { position: absolute; left: 3px; top: 2px; z-index: 3; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--r-fila); background: var(--accion); color: var(--accion-sobre); opacity: 0; cursor: pointer; transition: opacity var(--dur-rapida) var(--ease) }
+.cm-mas .i { width: 13px; height: 13px }
+.cm-mas::after { content: ''; position: absolute; inset: -2px } /* área de 24 px (WCAG 2.5.8) con el botón de 20 */
+.f:hover .cm-mas, .cm-mas:focus-visible { opacity: 1 }
+@media (pointer: coarse) {
+  .cm-mas { opacity: 1; width: 24px; height: 24px; top: 0; background: transparent; color: var(--accion-texto); box-shadow: inset 0 0 0 1px var(--borde-fuerte) }
+  .dv:has(.cm-mas) .g { padding-left: 30px } /* sitio propio: el botón siempre visible no tapa el número */
+}
+.cm-col { position: sticky; left: 0; box-sizing: border-box; display: grid; gap: var(--e2); padding: var(--e2) var(--e3) var(--e3) 76px; background: var(--sup-panel-2); border-block: 1px solid var(--borde); font: 400 var(--t-cuerpo)/1.5 var(--f-ui); white-space: normal; tab-size: 4 }
+@container diff (max-width: 760px) { .cm-col { padding-left: var(--e3) } }
+.cm-col .hilo { background: var(--sup-panel) }
+.cm-col .hilo-resuelto { background: var(--sup-panel-2) }
+.cm-resuelto { display: flex; align-items: center; gap: var(--e2); padding: var(--e1) var(--e4); border-bottom: 1px solid var(--borde); color: var(--ok-texto); font-size: var(--t-pequeno) }
+.cm-form { display: flex; flex-direction: column; gap: var(--e2); width: 100% }
+.cm-form textarea { min-height: 72px }
+.cm-form .composer-ayuda { font-size: var(--t-micro); color: var(--texto-3) }
+.cm-form .form-acciones { flex-wrap: wrap }
+.cm-nuevo .hilo-pie { border-top: 0 }
+/* revisión por lotes: comentario pendiente (solo lo ve su autor) y el panel fijo para enviarla */
+.com-pendiente { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: var(--r-pildora); background: var(--aviso-fondo); color: var(--aviso-texto); font-size: var(--t-micro); font-weight: 600 }
+.com-pendiente .i { width: 12px; height: 12px }
+.cm-col .hilo-pendiente { border-style: dashed; border-color: var(--borde-fuerte) }
+.lote { position: absolute; z-index: 25; right: var(--e3); bottom: var(--e3); display: flex; flex-direction: column; gap: var(--e2); box-sizing: border-box; width: min(380px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow-y: auto; padding: var(--e3); border: 1px solid var(--borde-fuerte); border-radius: var(--r-panel); background: var(--sup-elevada); color: var(--texto); box-shadow: var(--sombra-flotante); font-size: var(--t-pequeno) }
+.lote-cuenta { display: flex; align-items: center; gap: var(--e2); margin: 0 }
+.lote-cuenta .i { width: 14px; height: 14px; color: var(--aviso-texto) }
+.lote-form { display: flex; flex-direction: column; gap: var(--e2) }
+.lote-tipos { display: flex; flex-direction: column; gap: var(--e1); min-width: 0; margin: 0; padding: 0; border: 0 }
+.lote-tipo { display: flex; align-items: flex-start; gap: var(--e2); padding: var(--e1) 0; cursor: pointer }
+.lote-tipo input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accion) }
+.lote-tipo span { display: flex; flex-direction: column }
+.lote-tipo:has(input:focus-visible) { outline: 2px solid var(--foco); outline-offset: 2px; border-radius: var(--r-control) }
+.lote textarea { min-height: 72px }
+@container diff (max-width: 760px) { .lote { right: var(--e2); bottom: var(--e2); width: calc(100% - 16px) } }
+.cm-aviso { position: absolute; z-index: 30; top: var(--e3); right: var(--e3); display: flex; align-items: center; gap: var(--e2); max-width: min(420px, calc(100% - 24px)); padding: var(--e2) var(--e3); border-radius: var(--r-control); background: var(--peligro-fondo); color: var(--peligro-texto); box-shadow: var(--sombra-flotante); font-size: var(--t-pequeno) }

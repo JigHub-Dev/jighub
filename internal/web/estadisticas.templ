@@ -1,0 +1,345 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+templ statsPage(vm StatsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Estadísticas</h1>
+					<p>El tronco visto en el tiempo: cuánto estuvo en verde, qué se revirtió, cuánto tardó en recuperarse y qué pruebas fallan. Son hechos del tronco, no una puntuación.</p>
+				</div>
+				<nav class="rango" aria-label="Rango de días">
+					for _, r := range vm.Rangos {
+						<a href={ templ.SafeURL(r.Href) } { actualRango(r.Actual)... }>{ strconv.Itoa(r.Dias) } días</a>
+					}
+				</nav>
+			</header>
+			<div class="vivo">
+				@statusStatic(*vm.Proj, *vm.Status)
+				@statsCifras(vm)
+				if vm.Enabled {
+					@statsVerde(vm)
+				} else {
+					@ui.EmptyState("El verificador está apagado en este proyecto", "Sin verificador no hay verde, incidentes ni pruebas que seguir. Se enciende en [verify] del jig.toml del proyecto. Los lands, las reversiones y los agentes se ven igual.", nil)
+				}
+				@statsLands(vm)
+				if vm.Enabled {
+					@statsPruebas(vm)
+				}
+				@statsReversion(vm)
+			</div>
+		</div>
+	}
+}
+
+// lineaLabel describe la franja del verde para un lector de pantalla.
+func lineaLabel(vm StatsVM) string {
+	roto := "sin incidentes"
+	if vm.NIncidentes > 0 {
+		roto = vm.Roto + " roto"
+	}
+	return "Línea de tiempo del tronco: " + vm.VerdePct + " en verde, " + roto
+}
+
+func actualRango(activo bool) templ.Attributes {
+	if activo {
+		return templ.Attributes{"aria-current": "true"}
+	}
+	return nil
+}
+
+templ statsCifras(vm StatsVM) {
+	<dl class="vivo-datos" aria-label={ "Cifras de los últimos " + strconv.Itoa(vm.Dias) + " días" }>
+		if vm.Enabled {
+			<div>
+				<dt>En verde</dt>
+				<dd>
+					if vm.Verde.Hay {
+						{ vm.VerdePct }
+						if vm.Verde.Desde.After(vm.Inicio) {
+							<small>desde el primer land, { fmtDur(vm.Verde.Total.Milliseconds()) } de tronco</small>
+						} else {
+							<small>de los últimos { strconv.Itoa(vm.Dias) } días</small>
+						}
+					} else if vm.SinVerde {
+						<span class="mut">ninguno todavía</span>
+					} else {
+						<span class="mut">sin tronco todavía</span>
+					}
+				</dd>
+			</div>
+			<div>
+				<dt>Tiempo roto</dt>
+				<dd>
+					{ vm.Roto }
+					if vm.NIncidentes > 0 {
+						<small>{ plural(vm.NIncidentes, "incidente", "incidentes") }</small>
+					}
+				</dd>
+			</div>
+			<div>
+				<dt>Recuperación media</dt>
+				<dd>
+					if vm.Recup.N > 0 {
+						{ vm.RecupMedia }
+						<small>{ plural(vm.Recup.N, "incidente cerrado", "incidentes cerrados") } · el más largo, { vm.RecupMax }</small>
+					} else {
+						<span class="mut">sin incidentes cerrados</span>
+					}
+				</dd>
+			</div>
+		}
+		if !vm.SinJig {
+			<div>
+				<dt>Reversiones</dt>
+				<dd>
+					{ burbuja(vm.Jig.Totals.Reverted) }
+					<small>de { plural(vm.Jig.Totals.Entered, "cambio entrado", "cambios entrados") }
+						if vm.Jig.Totals.Reapplied > 0 {
+							· { burbuja(vm.Jig.Totals.Reapplied) } reaplicadas
+						}
+					</small>
+				</dd>
+			</div>
+		}
+	</dl>
+}
+
+templ statsVerde(vm StatsVM) {
+	@ui.Panel(ui.PanelProps{Title: "Tiempo en verde"}) {
+		if vm.SinVerde {
+			<p class="mut">Ningún cambio ha pasado las pruebas todavía, así que no hay verde que medir.</p>
+		} else if !vm.Verde.Hay {
+			<p class="mut">Todavía no hay tronco en este rango, así que no hay verde que medir.</p>
+		} else {
+			<div class="linea-verde">
+				<svg class="linea-verde" viewBox="0 0 1000 14" preserveAspectRatio="none" role="img" aria-label={ lineaLabel(vm) }>
+					<rect class="tramo-verde" x="0" y="0" width="1000" height="14"></rect>
+					for _, t := range vm.Linea {
+						<rect class="tramo-roto" x={ burbuja(t.X) } y="0" width={ burbuja(t.W) } height="14"><title>{ t.Titulo }</title></rect>
+					}
+				</svg>
+				<div class="grafico-ejes">
+					<span>{ diaCorto(vm.Verde.Desde) }</span>
+					<span>ahora</span>
+				</div>
+			</div>
+			<p class="leyenda">
+				@ui.PillIcon("ok", "circle-check", "en verde")
+				@ui.PillIcon("peligro", "triangle-alert", "roto")
+				if vm.Verde.Abierto {
+					@ui.PillIcon("aviso", "triangle-alert", "hay un incidente abierto")
+				}
+			</p>
+			if len(vm.Incidentes) > 0 {
+				<h3 class="subtitulo">Incidentes del rango</h3>
+				<ul class="corridas" role="list">
+					for _, in := range vm.Incidentes {
+						<li>
+							<span class="mono">#{ strconv.FormatInt(in.ID, 10) }</span>
+							<span class="reciente-motivo">{ in.Razon }</span>
+							if in.Cerrado {
+								<span class="mut">roto { in.Duracion }</span>
+								if in.ClosedBy != 0 {
+									<span class="mut">cerrado por <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(in.ClosedBy, 10)) }>{ "@" + strconv.FormatUint(in.ClosedBy, 10) }</a></span>
+								}
+							} else {
+								@ui.PillIcon("peligro", "triangle-alert", "abierto desde hace "+in.Duracion)
+							}
+							<span class="corrida-hora">@ui.TimeEl(in.Abierto)</span>
+						</li>
+					}
+				</ul>
+				<p class="panel-nota"><a href={ templ.SafeURL(vm.Proj.Base() + "/verificacion") }>Ver Verificación</a></p>
+			}
+		}
+	}
+}
+
+templ grafico(g Grafico, clase string) {
+	<svg class={ "grafico", clase } viewBox={ "0 0 " + burbuja(g.W) + " " + burbuja(g.H) } preserveAspectRatio="none" role="img" aria-label={ g.Resumen }>
+		<rect class="eje" x="0" y={ burbuja(g.H - 1) } width={ burbuja(g.W) } height="1"></rect>
+		for _, b := range g.Barras {
+			if b.H > 0 {
+				<rect class={ b.Clase } x={ burbuja(b.X) } y={ burbuja(b.Y) } width={ burbuja(b.W) } height={ burbuja(b.H) }><title>{ b.Titulo }</title></rect>
+			}
+		}
+	</svg>
+	if len(g.Valores) > 0 {
+		<ol class="grafico-valores" role="list" aria-hidden="true">
+			for _, v := range g.Valores {
+				<li>{ burbuja(v) }</li>
+			}
+		</ol>
+	}
+	if g.Desde != "" {
+		<div class="grafico-ejes">
+			<span>{ g.Desde }</span>
+			<span>{ g.Hasta }</span>
+		</div>
+	}
+}
+
+templ statsLands(vm StatsVM) {
+	@ui.Panel(ui.PanelProps{Title: "Lands por día"}) {
+		if vm.Lands == 0 {
+			<p class="mut">Nadie entró nada en estos { strconv.Itoa(vm.Dias) } días.</p>
+		} else {
+			<p class="panel-nota">{ plural(vm.Lands, "land", "lands") } en { strconv.Itoa(vm.Dias) } días{ porDia(vm.Lands, vm.Dias) }.
+				if vm.LandsDia.Pico != "" {
+					El máximo fue { vm.LandsDia.Pico }.
+				}
+			</p>
+			@grafico(vm.LandsDia, "grafico-lands")
+		}
+	}
+}
+
+// porDia es «, a un promedio de N por día», o nada si el promedio se quedaría en cero.
+func porDia(n, dias int) string {
+	if p := promedio(n, dias); p != "0" {
+		return ", a un promedio de " + p + " por día"
+	}
+	return ""
+}
+
+func promedio(n, dias int) string {
+	if dias <= 0 {
+		return "0"
+	}
+	x := float64(n) / float64(dias)
+	if x >= 10 {
+		return strconv.Itoa(int(x + .5))
+	}
+	return pctSinSigno(x)
+}
+
+templ statsPruebas(vm StatsVM) {
+	@ui.Panel(ui.PanelProps{Title: "Pruebas inestables y las que más fallan"}) {
+		if vm.Corridas.Hay {
+			<p class="panel-nota">
+				{ plural(vm.Corridas.Total, "corrida", "corridas") } en el rango: { burbuja(vm.Corridas.Rojas) } en rojo y { burbuja(vm.Corridas.ConFlaky) } con pruebas inestables.
+				if vm.Corridas.TendenciaOK {
+					Con inestables: { burbuja(vm.Corridas.Mitad1) } % en la primera mitad del rango y { burbuja(vm.Corridas.Mitad2) } % en la segunda.
+				}
+				if vm.Truncadas {
+					Solo cuentan las últimas 200 corridas que guarda jig.
+				}
+			</p>
+			@grafico(vm.CorridasG, "grafico-corridas")
+			<p class="leyenda">
+				@ui.PillIcon("peligro", "circle-x", "corrida en rojo")
+				@ui.PillIcon("aviso", "triangle-alert", "en verde con inestables")
+				<span class="mut">Cada barra es una corrida con fallos o inestables, de la más antigua (izquierda) a la más reciente; las limpias no dejan barra.</span>
+			</p>
+		} else {
+			<p class="panel-nota mut">Sin corridas en el rango.</p>
+		}
+		if len(vm.Pruebas) == 0 {
+			<p class="mut">Ninguna prueba falló en el rango.</p>
+		} else {
+			<div class="tabla-envoltura">
+				<table class="tabla">
+					<thead>
+						<tr>
+							<th scope="col">Prueba</th>
+							<th scope="col">Estado</th>
+							<th scope="col">Fallos</th>
+							<th scope="col">Pasó al reintentar</th>
+							<th scope="col">Última vez</th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, t := range vm.Pruebas {
+							<tr>
+								<th scope="row"><span class="mono prueba-nombre" title={ t.Name }>{ t.Name }</span></th>
+								<td>
+									if t.Unstable {
+										@ui.PillIcon("aviso", "triangle-alert", "inestable")
+									} else {
+										@ui.PillIcon("neutro", "circle-x", "falla")
+									}
+								</td>
+								<td class="num">{ burbuja(t.Fails) }</td>
+								<td class="num">{ burbuja(t.Flaky) }</td>
+								<td>@ui.TimeEl(t.Last)</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+			if vm.PruebasMas > 0 {
+				<p class="panel-nota mut">y { plural(vm.PruebasMas, "prueba más", "pruebas más") }. La lista completa está en <a href={ templ.SafeURL(vm.Proj.Base() + "/verificacion") }>Verificación</a>.</p>
+			}
+		}
+	}
+}
+
+templ statsReversion(vm StatsVM) {
+	if vm.SinJig {
+		@ui.Panel(ui.PanelProps{Title: "Reversión por agente"}) {
+			<p class="mut">jig no respondió las estadísticas. Vuelve a cargar en un momento.</p>
+		}
+	} else {
+		@statsTabla(vm, "agent", "Reversión por agente", "Agente")
+		@statsTabla(vm, "model", "Reversión por modelo", "Modelo")
+	}
+}
+
+templ statsTabla(vm StatsVM, dim, titulo, columna string) {
+	@ui.Panel(ui.PanelProps{Title: titulo}) {
+		{{ filas, mas := vm.filasTasa(dim) }}
+		if len(filas) == 0 {
+			<p class="mut">Nadie entró cambios en estos { strconv.Itoa(vm.Dias) } días.</p>
+		} else {
+			if vm.hayReversiones() {
+				<p class="panel-nota">Cambios que el verificador sacó del tronco, según jig. La tendencia compara los últimos 7 días con los 30 anteriores. Con menos de { strconv.Itoa(minCambiosTasa) } cambios no hay porcentaje.</p>
+			} else {
+				<p class="panel-nota">Ningún cambio revertido ni incidente anotado en estos { strconv.Itoa(vm.Dias) } días: con esto no hay tasa ni tendencia que comparar.</p>
+			}
+			<div class="tabla-envoltura">
+				<table class="tabla">
+					<thead>
+						<tr>
+							<th scope="col">{ columna }</th>
+							<th scope="col">Entraron</th>
+							if vm.hayReversiones() {
+								<th scope="col">Revertidos</th>
+								<th scope="col">Incidentes</th>
+								<th scope="col">Tendencia</th>
+							}
+						</tr>
+					</thead>
+					<tbody>
+						for _, f := range filas {
+							<tr>
+								<th scope="row">
+									if dim == "agent" {
+										<a href={ templ.SafeURL(vm.enlaceAgente(vm.Proj.Base(), f.Key)) }>@ui.Agent(f.Key)</a>
+									} else {
+										<span class="mono">{ f.Key }</span>
+									}
+								</th>
+								<td class="num">{ burbuja(f.Entered) }</td>
+								if vm.hayReversiones() {
+									<td class="num">{ revertidosTexto(f.Reverted, f.Entered) }</td>
+									<td class="num">{ burbuja(f.Incidents) }</td>
+									<td>{ tendenciaTexto(f.Trend.Direction) }</td>
+								}
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+			if mas > 0 {
+				<p class="panel-nota mut">y { burbuja(mas) } más.</p>
+			}
+		}
+	}
+}

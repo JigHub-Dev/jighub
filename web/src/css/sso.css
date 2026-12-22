@@ -1,0 +1,23 @@
+/* Inicio de sesión único: dominios con su reto TXT, resultado de la prueba y acciones de la conexión. */
+
+.sso-vuelta { margin: calc(var(--e2) * -1) 0 var(--e5); color: var(--texto-3); font-size: var(--t-pequeno) }
+.sso-estado { margin-bottom: var(--e4) }
+.sso-acciones form { display: contents }
+
+/* La lista de dominios, la dirección copiable y una fila de botones no traen aire propio: se separan de lo que sigue. */
+[aria-labelledby^="sso-"] > :is(.filas, .secreto, .form-acciones) + * { margin-top: var(--e4) }
+[aria-labelledby^="sso-"] > :is(dl.sso-hechos, form) + :is(form, div, h3) { margin-top: var(--e6) }
+
+.fila .sso-reto { flex: 1 1 100%; min-width: 0; padding-top: var(--e3); border-top: 1px dashed var(--borde) }
+.sso-reto > p { margin-bottom: var(--e2); max-width: var(--medida-lectura) }
+.sso-reto-datos, .sso-hechos { display: grid; gap: var(--e2); margin: 0 }
+.sso-reto-datos > div { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: var(--e3); align-items: baseline }
+.sso-hechos > div { display: grid; grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr); gap: var(--e3); align-items: baseline }
+.sso-reto-datos dt, .sso-hechos dt { color: var(--texto-3); font-size: var(--t-pequeno) }
+.sso-reto-datos dd, .sso-hechos dd { margin: 0; min-width: 0; overflow-wrap: anywhere }
+.sso-reto-datos code { font: 500 var(--t-codigo)/1.5 var(--f-codigo); user-select: all; padding: var(--e1) var(--e2); border: 1px solid var(--borde-fuerte); border-radius: var(--r-control); background: var(--sup-panel-2) }
+.sso-hechos { margin-top: var(--e3) }
+
+@media (max-width: 560px) {
+  .sso-reto-datos > div, .sso-hechos > div { grid-template-columns: 1fr; gap: var(--e1) }
+}

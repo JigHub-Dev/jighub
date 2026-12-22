@@ -1,0 +1,8 @@
+{
+  "nombre": "calculadora",
+  "version": "0.3.0",
+  "historial": { "limite": 20, "persistente": false },
+  "operadores": ["+", "-", "*", "/"],
+  "regiones": ["norte", "sur", "este", "oeste"],
+  "ui": { "tema": "sistema", "idioma": "es", "atajos": { "evaluar": "Enter", "limpiar": "Escape" } }
+}

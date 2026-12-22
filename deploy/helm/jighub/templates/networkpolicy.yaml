@@ -1,0 +1,86 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+# Pod de jighub y jigd: entra solo el controlador de ingress (8080 y 7080) y, si se indica, el espacio de nombres de monitoreo (8080).
+# Sale solo a DNS, PostgreSQL y HTTPS. Los dos contenedores se hablan por 127.0.0.1 y no pasan por la política.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  podSelector:
+    matchLabels: { app: {{ .Release.Name }} }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ $np.ingressControllerNamespace | quote }} }
+          {{- if $np.ingressControllerPodSelector }}
+          podSelector:
+            matchLabels: {{ toYaml $np.ingressControllerPodSelector | nindent 14 }}
+          {{- end }}
+      ports:
+        - { protocol: TCP, port: 8080 }
+        - { protocol: TCP, port: 7080 }
+    {{- if $np.monitoringNamespace }}
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ $np.monitoringNamespace | quote }} }
+      ports:
+        - { protocol: TCP, port: 8080 }
+    {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ $np.dnsNamespace | quote }} }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    # PostgreSQL (externo al pod)
+    - ports:
+        - { protocol: TCP, port: {{ $np.databasePort }} }
+      {{- if $np.databaseCidrs }}
+      to:
+        {{- range $np.databaseCidrs }}
+        - ipBlock: { cidr: {{ . | quote }} }
+        {{- end }}
+      {{- end }}
+    # HTTPS saliente: OAuth de GitHub y Google, importar repositorios, copia externa de respaldos
+    - ports:
+        - { protocol: TCP, port: 443 }
+        {{- range $np.extraEgressPorts }}
+        - { protocol: TCP, port: {{ . }} }
+        {{- end }}
+    {{- with $np.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- if .Values.backup.enabled }}
+---
+# Pod del respaldo: nadie entra; sale a DNS, PostgreSQL y HTTPS (copia externa y latido).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-backup
+spec:
+  podSelector:
+    matchLabels: { app: {{ .Release.Name }}-backup }
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ $np.dnsNamespace | quote }} }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - ports:
+        - { protocol: TCP, port: {{ $np.databasePort }} }
+      {{- if $np.databaseCidrs }}
+      to:
+        {{- range $np.databaseCidrs }}
+        - ipBlock: { cidr: {{ . | quote }} }
+        {{- end }}
+      {{- end }}
+    - ports:
+        - { protocol: TCP, port: 443 }
+{{- end }}
+{{- end }}

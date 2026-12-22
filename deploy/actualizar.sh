@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Actualiza sin perder datos: respaldo previo, imágenes nuevas, migraciones al arrancar (goose) y comprobación de /listo.
+#   deploy/actualizar.sh            construye jighub y backup desde este código (para un jigd nuevo, antes: deploy/construir-jigd.sh)
+#   JIGHUB_IMAGE=registro/jighub:1.2.0 JIGD_IMAGE=... deploy/actualizar.sh   usa imágenes publicadas (en .env o en el entorno)
+# Marcha atrás (las migraciones solo suben): antes de tocar nada guarda las imágenes en marcha como localhost/jighub/…:antes-<UTC> y
+# dice cómo volver a ellas; después se restaura el respaldo del principio con deploy/restaurar.sh <nombre> (docs/ACTUALIZAR.md).
+source "$(dirname "$0")/lib.sh"
+echo "== respaldo previo"
+dc exec -T backup /usr/local/bin/backup.sh once
+echo "== guardando las imágenes en marcha; para volver a ellas:"
+# Se toman de los contenedores, no de las etiquetas: construir-jigd.sh ya pudo mover la de jigd. Cada pasada usa su propia marca,
+# así repetir la actualización no pisa las imágenes guardadas antes.
+marca="antes-$(date -u +%Y%m%dT%H%M%SZ)"
+for s in jighub jigd backup; do
+  cid="$(dc ps -aq "$s" | head -1)"
+  [ -n "$cid" ] || continue
+  docker_cmd tag "$(docker_cmd inspect -f '{{.Image}}' "$cid")" "localhost/jighub/$s:$marca"
+  nombre="$(docker_cmd inspect -f '{{.Config.Image}}' "$cid")"
+  case "$nombre" in
+    *@*) echo "   $s: pon otra vez en .env $nombre" ;;
+    *) echo "   docker tag localhost/jighub/$s:$marca $nombre" ;;
+  esac
+done
+echo "   (si cambiaste nombres de imagen en .env, pon además los de antes)"
+echo "== imágenes"
+# `backup` lleva el binario `jig` de la imagen de jigd: si es local se reconstruye también, para que no quede con uno viejo.
+preparar_imagenes siempre
+echo "== recreando (jighub migra la base al arrancar; PostgreSQL, S3 y los volúmenes no se tocan)"
+dc up -d --no-build
+esperar_listo 300
+echo "actualizado."
+# esperar_listo ya comprobó jighub. La dirección pública es aparte: con una CA propia, o un nombre que este servidor no resuelve,
+# que falle aquí no dice nada de la actualización.
+base="$(env_get JIGHUB_BASE_URL http://localhost:8080)"
+curl -fsS -m 10 "$base/listo" >/dev/null 2>&1 ||
+  echo "Aviso: desde este servidor no pude comprobar $base/listo (nombre, certificado o proxy): míralo desde otra máquina." >&2

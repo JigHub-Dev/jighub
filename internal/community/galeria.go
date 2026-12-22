@@ -1,0 +1,116 @@
+package community
+
+// La galería del inicio (`/`): proyectos para descubrir. Lee lo precalculado (project_gallery, project_facets, project_covers)
+// para no recorrer troncos ni corridas en cada visita. Quién ve qué lo decide quien llama: `Only`.
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// GalleryQuery pide una página de la galería.
+type GalleryQuery struct {
+	// Only, si no es nil, limita a esos proyectos (lo que la persona puede ver en una instalación de empresa; vacío: nada).
+	// Con nil salen los públicos que piden aparecer.
+	Only   []uuid.UUID
+	Text   string
+	Topic  string
+	Sort   string // SortMoving o SortNew
+	Limit  int
+	Offset int
+}
+
+// GalleryCard es un proyecto en la galería.
+type GalleryCard struct {
+	ID           uuid.UUID
+	Org, Slug    string
+	Name         string
+	Description  string // la del proyecto; vacía, se usa Summary
+	Summary      string // primera frase del README
+	Image        string // primera imagen útil del README
+	CoverVersion string // portada subida; vacía si no hay
+	Language     string
+	Topics       []string
+	ChangedAt    *time.Time
+	Stars        int
+}
+
+// Sentence es la frase de la tarjeta: la descripción, si no la primera del README, y si no nada.
+func (c GalleryCard) Sentence() string {
+	if d := strings.TrimSpace(c.Description); d != "" {
+		return d
+	}
+	return c.Summary
+}
+
+// galleryScope filtra por quién ve qué; $1 es GalleryQuery.Only.
+const galleryScope = `($1::uuid[] IS NULL AND p.visibility = 'public' AND p.listed OR p.id = ANY($1::uuid[]))`
+
+// Gallery devuelve la página pedida y cuántos proyectos coinciden. Los vacíos o rotos van al final, sin marca.
+func (s *Service) Gallery(ctx context.Context, q GalleryQuery) ([]GalleryCard, int, error) {
+	text := strings.ToLower(strings.TrimSpace(q.Text))
+	order := `coalesce(g.sunk, true), coalesce(g.score, 0) DESC, g.changed_at DESC NULLS LAST, p.created_at DESC, p.id`
+	if q.Sort == SortNew {
+		order = `coalesce(g.sunk, true), p.created_at DESC, p.id`
+	}
+	rows, err := s.pool.Query(ctx, `
+		WITH pagina AS (
+			SELECT p.id, row_number() OVER (ORDER BY `+order+`) AS puesto, count(*) OVER () AS total
+			FROM projects p
+			JOIN organizations o ON o.id = p.org_id
+			LEFT JOIN project_gallery g ON g.project_id = p.id
+			WHERE `+galleryScope+`
+			  AND ($2::text = '' OR $2::text = ANY(p.topics))
+			  AND ($3::text = '' OR p.name ILIKE '%' || $3 || '%' OR p.slug ILIKE '%' || $3 || '%' OR o.slug ILIKE '%' || $3 || '%'
+			       OR p.description ILIKE '%' || $3 || '%' OR g.summary ILIKE '%' || $3 || '%' OR $4::text = ANY(p.topics))
+			ORDER BY puesto
+			LIMIT $5 OFFSET $6
+		)
+		SELECT p.id, o.slug, p.slug, p.name, p.description, coalesce(g.summary, ''), coalesce(g.image, ''), coalesce(c.version, ''),
+		       coalesce(f.languages[1], ''), p.topics, g.changed_at, (SELECT count(*) FROM stars s WHERE s.project_id = p.id), pagina.total
+		FROM pagina
+		JOIN projects p ON p.id = pagina.id
+		JOIN organizations o ON o.id = p.org_id
+		LEFT JOIN project_gallery g ON g.project_id = p.id
+		LEFT JOIN project_facets f ON f.project_id = p.id
+		LEFT JOIN project_covers c ON c.project_id = p.id
+		ORDER BY pagina.puesto`,
+		q.Only, strings.ToLower(strings.TrimSpace(q.Topic)), likeEscape(text), text, q.Limit, q.Offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []GalleryCard
+	total := 0
+	for rows.Next() {
+		var c GalleryCard
+		if err := rows.Scan(&c.ID, &c.Org, &c.Slug, &c.Name, &c.Description, &c.Summary, &c.Image, &c.CoverVersion,
+			&c.Language, &c.Topics, &c.ChangedAt, &c.Stars, &total); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, c)
+	}
+	return out, total, rows.Err()
+}
+
+// GalleryTopics son los temas más usados entre los proyectos que la galería puede mostrar.
+func (s *Service) GalleryTopics(ctx context.Context, only []uuid.UUID, limit int) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT t FROM projects p, unnest(p.topics) AS t WHERE `+galleryScope+`
+		GROUP BY t ORDER BY count(*) DESC, t LIMIT $2`, only, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}

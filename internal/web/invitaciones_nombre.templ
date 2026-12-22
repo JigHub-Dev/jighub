@@ -1,0 +1,144 @@
+package web
+
+import (
+	"jighub/internal/authz"
+	"jighub/internal/web/ui"
+)
+
+// myInvites son las invitaciones por contestar, arriba en Organizaciones.
+templ myInvites(rows []NamedInvite) {
+	if len(rows) > 0 {
+		<section class="seccion" id="invitaciones" aria-labelledby="mis-inv-t">
+			<h2 id="mis-inv-t">Invitaciones por contestar</h2>
+			<p class="mut">No eres de la organización ni apareces en ella hasta que aceptes. Si no esperabas la invitación, recházala.</p>
+			<ul class="filas" role="list">
+				for _, i := range rows {
+					<li class="fila">
+						<div class="fila-id">
+							@ui.AvatarOrg(i.OrgName)
+							<div>
+								<b>{ i.OrgName }</b>
+								<small>
+									<span class="mono">{ i.OrgSlug }</span>
+									if i.Project != "" {
+										· proyecto { i.Project }
+									}
+									if i.Agent {
+										· para tu agente <span class="mono">{ "@" + i.Handle }</span>
+									}
+									if i.By != "" {
+										· de <span class="mono">{ "@" + i.By }</span>
+									}
+									if !i.Expires.IsZero() {
+										· vence { fecha(i.Expires) }
+									}
+								</small>
+							</div>
+						</div>
+						<div class="fila-datos">
+							@rolePill(i.Role)
+						</div>
+						<div class="fila-acciones">
+							<form method="post" action={ templ.SafeURL("/orgs/" + i.OrgSlug + "/responder-invitacion") } class="en-linea">
+								<input type="hidden" name="id" value={ i.ID.String() }/>
+								<input type="hidden" name="rol" value={ string(i.Role) }/>
+								@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aceptar", Small: true, Type: "submit", Attrs: templ.Attributes{"name": "respuesta", "value": "aceptar"}})
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rechazar", Small: true, Type: "submit", Attrs: templ.Attributes{"name": "respuesta", "value": "rechazar"}})
+							</form>
+						</div>
+					</li>
+				}
+			</ul>
+		</section>
+	}
+}
+
+// sentInvites son las que mandó quien administra; base es la ruta a la que cuelga «retirar».
+templ sentInvites(rows []NamedInvite, base string) {
+	if len(rows) > 0 {
+		<section class="seccion" aria-labelledby="inv-pend-t">
+			<h2 id="inv-pend-t">Invitaciones sin contestar</h2>
+			<p class="mut">Todavía no tienen acceso ni ocupan plaza.</p>
+			<ul class="filas" role="list">
+				for _, i := range rows {
+					<li class="fila">
+						<div class="fila-id">
+							@ui.AvatarCuenta(i.Handle, i.Agent)
+							<div>
+								<b class="mono">{ "@" + i.Handle }</b>
+								if i.Expires.IsZero() {
+									<small>La pidió el directorio</small>
+								} else {
+									<small>Vence { fecha(i.Expires) }</small>
+								}
+							</div>
+						</div>
+						<div class="fila-acciones">
+							@rolePill(i.Role)
+							<form method="post" action={ templ.SafeURL(base + "/" + i.ID.String() + "/retirar") }>
+								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Retirar", Small: true, Type: "submit"})
+							</form>
+						</div>
+					</li>
+				}
+			</ul>
+		</section>
+	}
+}
+
+// joinAskPage: entrar por SSO (por un enlace, desde el proveedor o desde jighub) no suma a nadie; aceptar es este botón, o el
+// de Organizaciones, con la propia cuenta.
+templ joinAskPage(vm JoinAskVM) {
+	@authLayout(vm.Title) {
+		<h1>{ vm.Title }</h1>
+		if vm.Invite == nil {
+			<p>Todavía no eres de { vm.Org.Name } y no hay ninguna invitación que aceptar: la rechazaste hace poco o la retiraron. Si quieres entrar, pídeselo a quien gestiona la organización.</p>
+			<p class="mut acceso-pie"><a href="/">Volver al inicio</a></p>
+		} else {
+			<p class="mut">Todavía no eres de { vm.Org.Name }. Te ofrecen entrar con el rol de <strong>{ authz.Role(vm.Invite.Role).Label() }</strong>. Entrar en una organización se acepta antes, y pasar por tu proveedor no cuenta como aceptar.</p>
+			if vm.Other != "" {
+				<p>Tienes abierta la sesión de <strong>{ "@" + vm.Other }</strong>, que no es la cuenta invitada. Ciérrala y entra con la tuya.</p>
+				@ui.Form(ui.FormProps{Action: "/salir", Attrs: templ.Attributes{"hx-boost": "false"}}) {
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Cerrar la sesión de @" + vm.Other, Type: "submit"})
+				}
+			} else if vm.Mine {
+				<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/responder-invitacion") } hx-boost="false">
+					<input type="hidden" name="id" value={ vm.Invite.ID.String() }/>
+					<input type="hidden" name="rol" value={ vm.Invite.Role }/>
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Entrar en " + vm.Org.Name + " como " + authz.Role(vm.Invite.Role).Label(), Type: "submit", Attrs: templ.Attributes{"name": "respuesta", "value": "aceptar"}})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rechazar", Type: "submit", Attrs: templ.Attributes{"name": "respuesta", "value": "rechazar"}})
+					</div>
+				</form>
+			} else {
+				<div class="proveedores">
+					@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Entrar en jighub para aceptar", Href: loginHref("/orgs#invitaciones"), Attrs: templ.Attributes{"hx-boost": "false"}})
+				</div>
+				<p class="mut acceso-pie">
+					Si solo entrabas con este inicio de sesión, tu cuenta no se recupera por correo: pide a quien administra esta instalación un enlace de acceso para { "@" + vm.Handle }.
+					if vm.Contact != "" {
+						Contacto: { vm.Contact }.
+					}
+				</p>
+			}
+		}
+	}
+}
+
+// invitedNotice avisa, donde se aterriza, de las invitaciones por contestar.
+templ invitedNotice(n int) {
+	if n > 0 {
+		<div class="flash info" role="status">
+			<p>Tienes { plural(n, "invitación", "invitaciones") } por contestar. <a href="/orgs#invitaciones">Verlas en Organizaciones</a></p>
+		</div>
+	}
+}
+
+// noProjectAccess dice por qué alguien de una organización no ve sus proyectos y a quién pedirlos.
+templ noProjectAccess(orgs []string) {
+	for _, name := range orgs {
+		<div class="flash info" role="status">
+			<p>Todavía no ves ningún proyecto de { name }. El rol en la organización no abre sus proyectos privados: pide a quien te invitó, o a un dueño de la organización, que te dé acceso.</p>
+		</div>
+	}
+}

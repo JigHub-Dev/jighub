@@ -1,0 +1,69 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// ---------- Ajustes → Sesiones ----------
+
+templ sessionsPage(vm SessionsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Sesiones</h1>
+					<p>Los navegadores y dispositivos donde tu cuenta tiene la sesión abierta. Cierra los que no reconozcas.</p>
+				</div>
+			</header>
+			@settingsTabs("sesiones")
+			if vm.NewCount > 0 {
+				@ui.Flash("aviso", newDevicesText(vm.NewCount))
+			}
+			<section class="seccion" aria-labelledby="sesiones-t">
+				<div class="sesiones-cab">
+					<div>
+						<h2 id="sesiones-t">Sesiones activas</h2>
+						<p class="mut">Cada sesión vence a los 30 días. Al cerrar una, quien la usaba tiene que volver a entrar.</p>
+					</div>
+					if vm.Others > 0 {
+						<form method="post" action="/ajustes/sesiones/cerrar-otras">
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cerrar todas las demás", Icon: "log-out", Type: "submit"})
+						</form>
+					}
+				</div>
+				<ul class="filas sesiones" role="list">
+					for _, r := range vm.Sessions {
+						<li class="fila" id={ "sesion-" + r.ID }>
+							<div class="fila-id">
+								@ui.Icon("monitor")
+								<div>
+									<b>{ r.Device }</b>
+									if ips := sessionIPs(r.IP, r.LastIP); ips != "" {
+										<small>{ ips }</small>
+									}
+									<small>Abierta @ui.TimeEl(r.Created) · activa @ui.TimeEl(r.LastSeen)</small>
+								</div>
+							</div>
+							<div class="fila-datos">
+								if r.Current {
+									@ui.PillIcon("accion", "", "Esta sesión")
+								}
+								if r.New {
+									@ui.PillIcon("aviso", "triangle-alert", "Dispositivo nuevo")
+								}
+							</div>
+							<div class="fila-acciones">
+								if !r.Current {
+									<form method="post" action={ templ.SafeURL("/ajustes/sesiones/" + r.ID + "/cerrar") }>
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Cerrar", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Cerrar la sesión de " + r.Device}})
+									</form>
+								}
+							</div>
+						</li>
+					}
+				</ul>
+				if vm.Others == 0 {
+					<p class="mut sesiones-nota">No tienes otras sesiones abiertas.</p>
+				}
+			</section>
+		</div>
+	}
+}

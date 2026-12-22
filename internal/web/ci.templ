@@ -1,0 +1,334 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+// ---------- Identidad de CI ----------
+
+templ ciProjectView(vm ciProjectVM) {
+	@ui.Shell(shellProps(ctx, vm.PS.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de { vm.PS.Ref.Project.Name }</h1>
+					<p>Identidad de CI: tus trabajos de CI piden un token corto a jighub con su propio token OIDC. No guardas ningún secreto.</p>
+				</div>
+			</header>
+			@projSettingsTabs(vm.PS)
+			@ciBody(vm.CI)
+		</div>
+	}
+}
+
+templ ciOrgView(vm ciOrgVM) {
+	@ui.Shell(shellProps(ctx, vm.OrgVM.Page, "")) {
+		<div class="pagina">
+			@orgHeader(vm.OrgVM, "Identidad de CI", "Los trabajos de CI de la organización piden un token corto a jighub con su propio token OIDC, como un agente. No guardas ningún secreto.")
+			@ciBody(vm.CI)
+		</div>
+	}
+}
+
+templ ciBody(vm CIVM) {
+	<section class="seccion" aria-labelledby="ci-pol-t">
+		<h2 id="ci-pol-t">Políticas de confianza</h2>
+		<p class="mut ci-intro">
+			Una política dice qué trabajos de CI se convierten en qué agente de jighub.
+			if vm.Project != nil {
+				Esta vale para el proyecto { vm.Project.Name }.
+			} else {
+				Las de aquí valen para todos los proyectos de la organización o para uno solo.
+			}
+			El token que reciben dura minutos, solo puede lo que la política y el propio agente permiten, y se cambia una sola vez.
+		</p>
+		if len(vm.Policies) == 0 {
+			@ui.EmptyState("Todavía no hay ninguna política", "Crea la primera abajo y copia el ejemplo de tu plataforma de CI.", nil)
+		} else {
+			<ul class="filas" role="list">
+				for _, p := range vm.Policies {
+					<li class="fila ci-fila">
+						<div class="fila-id">
+							@ui.Icon("shield-check")
+							<div>
+								<b>{ p.Name }</b>
+								<small>{ p.KindLabel } · audiencia <span class="mono">{ p.Audience }</span></small>
+								<small>
+									se convierte en <span class="mono">{ "@" + p.Agent }</span> ·
+									if p.ScopeHref != "" && vm.Project == nil {
+										proyecto <a class="mono" href={ templ.SafeURL(p.ScopeHref) }>{ p.Scope }</a>
+									} else if p.ScopeHref != "" {
+										este proyecto
+									} else {
+										{ p.Scope }
+									}
+									· { strconv.Itoa(p.TTL / 60) } min
+								</small>
+								<ul class="ci-patrones" aria-label={ "Condiciones de " + p.Name }>
+									for _, s := range p.Subjects {
+										<li><span class="ci-claim">sub</span> <code>{ s }</code></li>
+									}
+									for _, e := range p.Extra {
+										<li><code>{ e }</code></li>
+									}
+								</ul>
+								<small>
+									Puede: <span class="mono">{ joinList(p.Perms) }</span>
+								</small>
+							</div>
+						</div>
+						<div class="fila-datos">
+							if p.Inherited {
+								@ui.Pill("info", "De toda la organización")
+							}
+							if !p.Enabled {
+								@ui.Pill("aviso", "Pausada")
+							}
+							if p.Stale != "" {
+								@ui.Pill("aviso", p.Stale)
+							} else {
+								<span>
+									Caduca el { p.Expires.Format("02/01/2006") }
+								</span>
+							}
+							<span>
+								if p.LastUsed.IsZero() {
+									Sin usar
+								} else {
+									Usada @ui.TimeEl(p.LastUsed)
+								}
+							</span>
+						</div>
+						if !p.Inherited {
+							<div class="fila-acciones">
+								<form method="post" action={ templ.SafeURL(vm.Base + "/" + p.ID.String() + "/estado") }>
+									if p.Enabled {
+										<input type="hidden" name="activa" value="no"/>
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Pausar", Small: true, Type: "submit"})
+									} else {
+										<input type="hidden" name="activa" value="si"/>
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Reactivar", Small: true, Type: "submit"})
+									}
+								</form>
+								<form method="post" action={ templ.SafeURL(vm.Base + "/" + p.ID.String() + "/confirmar") }>
+									if p.Stale != "" {
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Confirmar", Small: true, Type: "submit"})
+									} else {
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Renovar", Small: true, Type: "submit"})
+									}
+								</form>
+								<form method="post" action={ templ.SafeURL(vm.Base + "/" + p.ID.String() + "/borrar") }>
+									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Borrar", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Borrar la política «" + p.Name + "»? Los trabajos de CI que la usan dejarán de poder pedir tokens."}})
+								</form>
+							</div>
+						}
+					</li>
+				}
+			</ul>
+		}
+		if vm.Project != nil && vm.HasOrgTab {
+			<p class="mut">Las políticas de toda la organización se administran en <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/identidad-ci") }>Organización → Agentes → Identidad de CI</a>.</p>
+		}
+	</section>
+	<section class="seccion" aria-labelledby="ci-nueva-t">
+		<h2 id="ci-nueva-t">Crear una política</h2>
+		if len(vm.Agents) == 0 {
+			<p class="mut">
+				Hace falta un agente al que convertir el trabajo de CI, con una persona u organización responsable.
+				if vm.Project != nil {
+					Créalo en <a href="/ajustes/agentes">Ajustes → Agentes</a> y dale un rol en <a href={ templ.SafeURL(vm.AccessHref) }>Acceso</a>.
+				} else {
+					Créalo en <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/agentes") }>Agentes</a>.
+				}
+			</p>
+		} else {
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) } autocomplete="off" novalidate>
+				@ui.TextInput(ui.FieldProps{ID: "ci-nombre", Name: "nombre", Label: "Nombre", Value: vm.Val["nombre"], Required: true, Placeholder: "Despliegue desde main", Hint: "Para reconocerla en la lista y en la auditoría."})
+				@ui.Field(ui.FieldProps{ID: "ci-emisor", Label: "Emisor del token de CI"}) {
+					<select class="entrada" id="ci-emisor" name="emisor">
+						for _, k := range vm.Issuers {
+							<option value={ k.Key } selected?={ vm.Val["emisor"] == k.Key }>{ k.Label }</option>
+						}
+						<option value="custom" selected?={ vm.Val["emisor"] == "custom" }>Otro emisor OIDC</option>
+					</select>
+				}
+				@ui.TextInput(ui.FieldProps{ID: "ci-emisor-url", Name: "emisor_url", Type: "url", Label: "Dirección del otro emisor", Optional: true, Value: vm.Val["emisor_url"], Placeholder: "https://ci.ejemplo.com", Hint: "Solo con «Otro emisor». Debe ser https y publicar /.well-known/openid-configuration."})
+				@ui.TextInput(ui.FieldProps{ID: "ci-aud", Name: "audiencia", Label: "Audiencia (aud) que pedirá el trabajo", Value: ciVal(vm, "audiencia", vm.Audience), Required: true, Hint: "El trabajo debe pedirla igual. Por defecto, la dirección de esta instalación."})
+				@ui.TextArea(ui.FieldProps{ID: "ci-sub", Name: "sub", Label: "Qué trabajos valen (claim sub), uno por línea", Value: vm.Val["sub"], Required: true, Rows: 3, Placeholder: "repo:acme/app:ref:refs/heads/main",
+					Hint: "Texto exacto o un prefijo que acabe en «:» o «/» y luego «*», como repo:acme/*. Un «*» suelto o en medio se rechaza: aceptaría casi cualquier trabajo."})
+				@ui.TextArea(ui.FieldProps{ID: "ci-extra", Name: "extra", Label: "Otras condiciones", Optional: true, Value: vm.Val["extra"], Rows: 2, Placeholder: "environment = produccion",
+					Hint: "Una por línea, como claim = patrón. Deben cumplirse todos los claims; varias líneas del mismo claim son alternativas."})
+				@ui.Field(ui.FieldProps{ID: "ci-agente", Label: "Se convierte en el agente", Hint: "Solo agentes que tú puedes manejar. El token nunca puede más que el propio agente."}) {
+					<select class="entrada" id="ci-agente" name="agente" required>
+						for _, a := range vm.Agents {
+							<option value={ a } selected?={ vm.Val["agente"] == a }>{ "@" + a }</option>
+						}
+					</select>
+				}
+				<fieldset class="opciones">
+					<legend>Lo máximo que puede hacer el token</legend>
+					for _, p := range vm.Perms {
+						<label class="opcion">
+							<input type="checkbox" name="permiso" value={ p.Action } checked?={ p.Checked }/>
+							<span>{ p.Label }<small class="mono">{ p.Action }</small></span>
+						</label>
+					}
+					<p class="mut ci-nota">Aprobar zonas protegidas y ajustar el proyecto no se pueden dar a un trabajo de CI.</p>
+				</fieldset>
+				@ui.Field(ui.FieldProps{ID: "ci-seg", Label: "Cuánto dura el token", Hint: "Hasta " + strconv.Itoa(vm.TTLMax/60) + " minutos: es lo que jigd admite."}) {
+					<select class="entrada entrada-corta" id="ci-seg" name="segundos">
+						for _, m := range []int{1, 2, 3, 4, 5} {
+							<option value={ strconv.Itoa(m * 60) } selected?={ ciSecs(vm, m) }>{ strconv.Itoa(m) } min</option>
+						}
+					</select>
+				}
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear política", Type: "submit"})
+				</div>
+			</form>
+		}
+	</section>
+	<section class="seccion" aria-labelledby="ci-prueba-t">
+		<h2 id="ci-prueba-t">Probar con un token de muestra</h2>
+		<p class="mut ci-intro">Pega un token OIDC de un trabajo real (por ejemplo el que imprime un paso de depuración) y mira qué políticas casarían. No se guarda, no se gasta y no entrega ningún token.</p>
+		<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/probar") } autocomplete="off" novalidate>
+			@ui.Field(ui.FieldProps{ID: "ci-muestra", Label: "Token de muestra", Hint: "Tres partes separadas por puntos. Vale uno ya vencido; no se vuelve a mostrar."}) {
+				<textarea class="entrada mono" id="ci-muestra" name="token" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="ci-muestra-ayuda" required></textarea>
+			}
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Probar políticas", Type: "submit"})
+			</div>
+		</form>
+		if vm.Test != nil {
+			@ciTestResult(vm)
+		}
+	</section>
+	<section class="seccion" aria-labelledby="ci-ej-t">
+		<h2 id="ci-ej-t">Ejemplos para copiar</h2>
+		<p class="mut ci-intro">
+			El trabajo pide su token OIDC a la plataforma con la audiencia de la política y lo cambia aquí. El token de jighub queda en <code>JIGHUB_TOKEN</code>; no lo guardes en ningún secreto.
+			if vm.DPoP {
+				Esta instalación exige DPoP: el cambio necesita además la cabecera <code>DPoP</code>, que curl no genera.
+			}
+		</p>
+		<div class="ejemplo">
+			<div class="ejemplo-cab">
+				<h3 id="ci-gh-t">GitHub Actions</h3>
+				<button type="button" class="btn btn-pequeno" data-copiar={ vm.GitHubYML } data-copiado="Ejemplo copiado">
+					@ui.Icon("copy")
+					<span>Copiar</span>
+				</button>
+			</div>
+			<pre tabindex="0" role="region" aria-labelledby="ci-gh-t"><code>{ vm.GitHubYML }</code></pre>
+		</div>
+		<div class="ejemplo">
+			<div class="ejemplo-cab">
+				<h3 id="ci-gl-t">GitLab CI</h3>
+				<button type="button" class="btn btn-pequeno" data-copiar={ vm.GitLabYML } data-copiado="Ejemplo copiado">
+					@ui.Icon("copy")
+					<span>Copiar</span>
+				</button>
+			</div>
+			<pre tabindex="0" role="region" aria-labelledby="ci-gl-t"><code>{ vm.GitLabYML }</code></pre>
+		</div>
+		<p class="mut ci-intro">Dirección del intercambio: <span class="mono">{ vm.TokenURL }</span></p>
+	</section>
+	<section class="seccion" aria-labelledby="ci-ev-t">
+		<h2 id="ci-ev-t">Últimos eventos</h2>
+		if len(vm.Events) == 0 {
+			<p class="mut">Todavía no hay actividad de identidad de CI en los últimos 30 días.</p>
+		} else {
+			<ul class="filas" role="list">
+				for _, e := range vm.Events {
+					<li class="fila">
+						<div class="fila-id">
+							<div>
+								<b>{ e.Label }</b>
+								<small>
+									if e.Policy != "" {
+										{ e.Policy }
+									}
+									if e.Subject != "" {
+										· <span class="mono">{ e.Subject }</span>
+									}
+								</small>
+							</div>
+						</div>
+						<div class="fila-datos">
+							if e.Denied {
+								@ui.Pill("peligro", "Rechazado")
+							}
+							@ui.TimeEl(e.At)
+						</div>
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}
+
+templ ciTestResult(vm CIVM) {
+	<div class="ci-resultado" role="status" aria-live="polite">
+		<div class="ci-resultado-cab">
+			if vm.Test.SignedOK {
+				@ui.Pill("ok", "Firma verificada")
+			} else {
+				@ui.Pill("aviso", "Firma sin verificar")
+			}
+			if vm.Test.Expired {
+				@ui.Pill("aviso", "Vencido")
+			}
+			if vm.Test.Matches == 1 {
+				@ui.Pill("ok", "Una política casa")
+			} else if vm.Test.Matches > 1 {
+				@ui.Pill("peligro", "Varias políticas casan")
+			} else {
+				@ui.Pill("peligro", "Ninguna política casa")
+			}
+		</div>
+		<p class="mut">{ vm.Test.Signature }.</p>
+		if vm.Test.Matches > 1 {
+			<p>Si más de una política casa con el mismo token, el intercambio se rechaza: haz que las políticas no se solapen.</p>
+		}
+		if vm.Test.NoPolicies {
+			<p>Ninguna política de aquí es del emisor <span class="mono">{ vm.Test.Issuer }</span>.</p>
+		}
+		if len(vm.Test.Policies) > 0 {
+			<ul class="filas" role="list">
+				for _, p := range vm.Test.Policies {
+					<li class="fila">
+						<div class="fila-id">
+							<div>
+								<b>{ p.Name }</b>
+								for _, why := range p.Reasons {
+									<small>{ why }</small>
+								}
+							</div>
+						</div>
+						<div class="fila-datos">
+							if p.Paused {
+								@ui.Pill("aviso", "Pausada")
+							}
+							if p.Match {
+								@ui.Pill("ok", "Casa")
+							} else {
+								@ui.Pill("peligro", "No casa")
+							}
+						</div>
+					</li>
+				}
+			</ul>
+		}
+		if len(vm.Test.Claims) > 0 {
+			<h3 class="ci-sub">Lo que trae el token</h3>
+			<dl class="ci-claims">
+				for _, c := range vm.Test.Claims {
+					<dt class="mono">{ c.Name }</dt>
+					<dd class="mono">{ c.Value }</dd>
+				}
+			</dl>
+		}
+	</div>
+}

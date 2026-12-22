@@ -1,0 +1,181 @@
+// Package ui reúne los componentes templ del sistema de diseño de jighub. Las páginas se arman con Shell y estos componentes;
+// los estilos y la isla del diff salen de web/src (se compilan a ../static/dist). Guía de uso: docs/diseno/SISTEMA-DE-DISENO.md.
+package ui
+
+import (
+	"hash/fnv"
+	"strconv"
+	"strings"
+	"time"
+
+	"jighub/internal/fecha"
+	"unicode"
+
+	"github.com/a-h/templ"
+)
+
+// Rutas fijas que usa el shell. Cámbialas al arrancar si el servidor monta otras.
+var (
+	RutaInicio    = "/"
+	RutaProyectos = "/proyectos"
+	RutaEntrar    = "/entrar"
+	RutaSalir     = "/salir" // el shell la pide con POST y el token _csrf
+)
+
+// Ahora es el reloj de los componentes; las pruebas y la galería pueden sustituirlo.
+var Ahora = time.Now
+
+// Crumb es un tramo de las migas. Sin Href es el tramo actual. Mono pinta el texto en la fuente de código (para @N y rutas).
+type Crumb struct {
+	Label string
+	Href  string
+	Mono  bool
+}
+
+// UserChip es el bloque de usuario. CSRF es el token que el formulario de salida manda como _csrf.
+type UserChip struct {
+	Name   string
+	Handle string
+	CSRF   string
+}
+
+// Banner es un aviso del shell con un enlace (por ejemplo, un acceso nuevo a la cuenta). Kind como en Flash.
+type Banner struct {
+	Kind string
+	Text string
+	Href string
+	Link string
+}
+
+// ShellProps son los datos del documento completo.
+type ShellProps struct {
+	Title     string      // título de la pestaña; el shell añade «| jighub»
+	Crumbs    []Crumb     // ruta de la cabecera
+	Active    string      // Key del NavItem abierto
+	Inbox     int         // cuántas cosas esperan en «Para mirar»
+	Admin     bool        // administra la instalación: ve Moderación y Administración
+	ModBadge  int         // reportes abiertos de la instalación
+	Project   *ProjectNav // nil fuera de un proyecto
+	Privado   bool        // el proyecto no es público: la pestaña se vigila y se vacía si se pierde el permiso
+	User      *UserChip   // nil muestra «Entrar»
+	Visitante bool        // inicio sin cuenta: la cabecera es solo marca, Documentación y Entrar
+	Island    string      // "diff" o "": precarga el JS y CSS de la isla de esta página
+	Banner    *Banner     // aviso con enlace, encima del Flash (nil: ninguno)
+	Flash     string      // aviso de la sesión (se muestra arriba del contenido)
+	FlashKind string      // ok | aviso | peligro | info (por defecto info)
+	FeedHref  string      // feed Atom de la página (<link rel="alternate">); vacío no pone ninguno
+	FeedTitle string      // título del feed
+	Tema      string      // "claro" | "oscuro" | "" (lo que diga la cookie jighub_tema); evita el parpadeo del primer pintado
+	Meta      *Meta       // SEO y tarjeta social; nil = la página no se indexa (noindex y nada más)
+}
+
+// Meta son los metadatos de una página que puede ver cualquiera (internal/web/seo.go decide cuándo existe). Las URL van absolutas:
+// salen de JIGHUB_BASE_URL. Sin Meta el shell solo pide que no se indexe: lo privado y lo que lleva sesión nunca filtra nada.
+type Meta struct {
+	Title       string // og:title y twitter:title
+	Description string
+	URL         string // canónica
+	Type        string // og:type: website | article | profile
+	Image       string // tarjeta social 1200 por 630
+	ImageAlt    string
+	NoIndex     bool // página pública pero no indexable (por ejemplo un proyecto que no pidió aparecer en Explorar)
+}
+
+// ---------- auxiliares ----------
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+func tituloPagina(t string) string {
+	if t == "" {
+		return "jighub"
+	}
+	return t + " | jighub"
+}
+
+func htmlAttrs(tema string) templ.Attributes {
+	if tema == "claro" || tema == "oscuro" {
+		return templ.Attributes{"data-tema": tema}
+	}
+	return nil
+}
+
+// iniciales: dos letras de un nombre de agente («diff-mejoras» da DM, «carmen» da CA).
+func iniciales(nombre string) string {
+	partes := strings.FieldsFunc(nombre, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	var rs []rune
+	switch {
+	case len(partes) == 0:
+		return "?"
+	case len(partes) == 1:
+		rs = []rune(partes[0])
+		if len(rs) > 2 {
+			rs = rs[:2]
+		}
+	default:
+		rs = []rune{[]rune(partes[0])[0], []rune(partes[1])[0]}
+	}
+	return strings.ToUpper(string(rs))
+}
+
+// claseAvatar: color estable (8 tonos) por hash del nombre.
+func claseAvatar(nombre string) string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(strings.ToLower(nombre)))
+	return "av-" + itoa(int(h.Sum32()%8))
+}
+
+// Rel da la hora relativa en español («hace 5 min», «ayer», «12 dic 2026»).
+func Rel(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	d := Ahora().Sub(t)
+	switch {
+	case d < 0:
+		return "ahora"
+	case d < time.Minute:
+		return "hace un momento"
+	case d < time.Hour:
+		return "hace " + itoa(int(d.Minutes())) + " min"
+	case d < 24*time.Hour:
+		return "hace " + itoa(int(d.Hours())) + " h"
+	case d < 48*time.Hour:
+		return "ayer"
+	case d < 30*24*time.Hour:
+		return "hace " + itoa(int(d.Hours()/24)) + " d"
+	}
+	return Fecha(t.Local())
+}
+
+// Fecha y FechaHora son las dos formas visibles de una fecha en la web: «21 dic 2026» y «21 dic 2026, 18:29».
+// No cambian de zona: quien pinta un instante pasa t.Local(); un día sin hora se pasa tal cual.
+func Fecha(t time.Time) string     { return fecha.Dia(t) }
+func FechaHora(t time.Time) string { return fecha.DiaHora(t) }
+
+func fechaCompleta(t time.Time) string { return FechaHora(t.Local()) }
+func fechaISO(t time.Time) string      { return t.UTC().Format(time.RFC3339) }
+
+func actual(activo bool) templ.Attributes {
+	if activo {
+		return templ.Attributes{"aria-current": "page"}
+	}
+	return nil
+}
+
+func flashKind(k string) string {
+	switch k {
+	case "ok", "aviso", "peligro", "info":
+		return k
+	}
+	return "info"
+}
+
+func flashIcon(k string) string {
+	switch flashKind(k) {
+	case "ok":
+		return "circle-check"
+	case "aviso", "peligro":
+		return "triangle-alert"
+	}
+	return "info"
+}

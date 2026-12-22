@@ -1,0 +1,141 @@
+package ui
+
+import "jighub/internal/web/static"
+
+// Shell es el documento completo: <html>, cabecera, contenido y diálogos.
+//
+// Navegación: el <body> lleva hx-boost con hx-swap="morph:innerHTML transition:true". Los enlaces y formularios internos piden la
+// página completa y htmx la fusiona con idiomorph sobre el body (el foco y las islas montadas no se reinician)
+// dentro de una View Transition. <main id="contenido"> es la zona que se desplaza y recibe el foco tras navegar.
+// El script en línea de <head> aplica el tema antes de pintar; lleva el nonce de templ.GetNonce(ctx) (CSP).
+templ Shell(p ShellProps) {
+	<!DOCTYPE html>
+	<html lang="es" { htmlAttrs(p.Tema)... }>
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="color-scheme" content="light dark"/>
+			<title>{ tituloPagina(p.Title) }</title>
+			@metaTags(p.Meta)
+			<script nonce={ templ.GetNonce(ctx) }>
+				(function(){var d=document.documentElement;try{var t=localStorage.getItem('jighub_tema');if(t==='claro'||t==='oscuro')d.dataset.tema=t}catch(e){}})()
+			</script>
+			<link rel="preload" href={ static.URL("fonts/geist.woff2") } as="font" type="font/woff2" crossorigin/>
+			<link rel="stylesheet" href={ static.URL("app.css") }/>
+			if p.Island == "diff" {
+				<link rel="stylesheet" href={ static.URL("diff.css") }/>
+				<link rel="modulepreload" href={ static.URL("diff.js") }/>
+			}
+			if p.FeedHref != "" {
+				<link rel="alternate" type="application/atom+xml" href={ p.FeedHref } title={ p.FeedTitle }/>
+			}
+			<meta name="jighub-islas" content={ static.Islands() }/>
+			<script defer src={ static.URL("app.js") }></script>
+		</head>
+		<body hx-boost="true" hx-ext="morph" hx-swap="morph:innerHTML transition:true">
+			<a class="salto" href="#contenido">Saltar al contenido</a>
+			<div class="app">
+				@Header(p)
+				<main
+					id="contenido"
+					tabindex="-1"
+					if p.Project != nil {
+						data-acceso={ p.Project.Base + "/acceso" }
+					}
+					data-privado?={ p.Privado }
+				>
+					if p.Banner != nil {
+						@bannerView(*p.Banner)
+					}
+					if p.Flash != "" {
+						@Flash(p.FlashKind, p.Flash)
+					}
+					{ children... }
+					if p.Privado && p.Project != nil {
+						// Al final: si la página ya sigue un flujo propio, manda el suyo. Este solo está para notar que se cortó.
+						<div hidden aria-hidden="true" data-island="vivo-sse" data-vivo-sse={ p.Project.Base + "/eventos" }></div>
+					}
+				</main>
+			</div>
+			@ayuda()
+			<div id="toasts" class="toasts" role="status" aria-live="polite" data-iconos={ static.URL("iconos.svg") }></div>
+			<div id="anuncios" class="sr" role="status" aria-live="polite" aria-atomic="true"></div>
+		</body>
+	</html>
+}
+
+// bannerView es un Flash con un enlace al final del texto.
+templ bannerView(b Banner) {
+	<div class={ "flash", flashKind(b.Kind) } role="status">
+		@Icon(flashIcon(b.Kind))
+		<p>{ b.Text } <a href={ templ.SafeURL(b.Href) }>{ b.Link }</a></p>
+	</div>
+}
+
+// MetaTags pone las etiquetas de compartir en una página que no usa Shell.
+templ MetaTags(m *Meta) {
+	@metaTags(m)
+}
+
+// metaTags pone la descripción, la URL canónica, Open Graph y la tarjeta de Twitter. Sin Meta (o con NoIndex) pide no indexar.
+templ metaTags(m *Meta) {
+	if m == nil {
+		<meta name="robots" content="noindex"/>
+	} else {
+		if m.NoIndex {
+			<meta name="robots" content="noindex"/>
+		}
+		<meta name="description" content={ m.Description }/>
+		<link rel="canonical" href={ m.URL }/>
+		<meta property="og:site_name" content="jighub"/>
+		<meta property="og:locale" content="es"/>
+		<meta property="og:type" content={ m.Type }/>
+		<meta property="og:title" content={ m.Title }/>
+		<meta property="og:description" content={ m.Description }/>
+		<meta property="og:url" content={ m.URL }/>
+		<meta property="og:image" content={ m.Image }/>
+		<meta property="og:image:width" content="1200"/>
+		<meta property="og:image:height" content="630"/>
+		<meta property="og:image:alt" content={ m.ImageAlt }/>
+		<meta name="twitter:card" content="summary_large_image"/>
+		<meta name="twitter:title" content={ m.Title }/>
+		<meta name="twitter:description" content={ m.Description }/>
+		<meta name="twitter:image" content={ m.Image }/>
+	}
+}
+
+// ThemeSwitch es el conmutador sistema, claro, oscuro. Lo gestiona shell.js (data-tema-set).
+templ ThemeSwitch() {
+	<div class="tema-modo" role="group" aria-label="Tema de color">
+		<button type="button" data-tema-set="sistema" aria-pressed="false" aria-label="Tema del sistema" title="Seguir al sistema">@Icon("monitor")</button>
+		<button type="button" data-tema-set="claro" aria-pressed="false" aria-label="Tema claro" title="Claro">@Icon("sun")</button>
+		<button type="button" data-tema-set="oscuro" aria-pressed="false" aria-label="Tema oscuro" title="Oscuro">@Icon("moon")</button>
+	</div>
+}
+
+templ ayuda() {
+	<dialog id="ayuda" class="dialogo" aria-labelledby="ayuda-t">
+		<div class="dialogo-cab">
+			<h2 id="ayuda-t">Atajos de teclado</h2>
+			<button type="button" class="boton-icono" data-cerrar-dialogo aria-label="Cerrar">@Icon("x")</button>
+		</div>
+		<dl class="atajos">
+			<div><dt><kbd>?</kbd></dt><dd>Mostrar esta ayuda</dd></div>
+			<div><dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>En un diff: archivo siguiente o anterior</dd></div>
+			<div><dt><kbd>/</kbd></dt><dd>En un diff: buscar en el archivo</dd></div>
+			<div><dt><kbd>j</kbd> <kbd>k</kbd> <kbd>e</kbd></dt><dd>En Para mirar: aviso siguiente, anterior, marcar como hecho</dd></div>
+			<div><dt><kbd>s</kbd> <kbd>g</kbd> <kbd>u</kbd></dt><dd>En Para mirar: posponer, guardar, marcar como no leído</dd></div>
+			<div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>En un diff: moverse por las líneas (sale quién escribió cada una y por qué)</dd></div>
+			<div><dt><kbd>j</kbd> <kbd>k</kbd> <kbd>x</kbd> <kbd>↵</kbd></dt><dd>En Issues: issue siguiente, anterior, marcar, abrir</dd></div>
+			<div><dt><kbd>c</kbd> <kbd>/</kbd> <kbd>e</kbd></dt><dd>En Issues: nuevo issue, buscar, cerrar los marcados (en un issue, <kbd>c</kbd> comenta)</dd></div>
+			<div><dt><kbd>Esc</kbd></dt><dd>Cerrar esta ayuda o un menú</dd></div>
+		</dl>
+		<div class="atajos-opcion">
+			<label>
+				<input type="checkbox" data-atajos-toggle checked/>
+				<span>Atajos de una sola tecla</span>
+			</label>
+			<p class="mut">Apágalos si chocan con tu lector de pantalla o con la entrada por voz. Los atajos con ⌘ o Ctrl siguen activos.</p>
+		</div>
+	</dialog>
+}

@@ -1,0 +1,30 @@
+# Prometheus de ejemplo para una instalación de jighub con dominio público (detrás de Traefik o Coolify).
+# Para el compose del repositorio usa `docker compose --profile observabilidad up -d` (prometheus.compose.yml, ya enlazado).
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+rule_files:
+  - jighub.rules.yml
+
+# Avisos: apunta a tu Alertmanager (plantilla en alertmanager.yml, en esta misma carpeta).
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]   # cambia por su dirección
+
+scrape_configs:
+  - job_name: jighub
+    scheme: https
+    metrics_path: /metrics
+    # El token es el valor de JIGHUB_METRICS_TOKEN. Guárdalo en un archivo (chmod 600), no en este YAML.
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/jighub-metrics-token
+    static_configs:
+      - targets: ["jighub.dev"]   # cambia por tu dominio
+
+  # Para que `AlertmanagerCaido` y `AlertmanagerNoEntrega` (jighub.rules.yml) funcionen:
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]

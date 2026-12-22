@@ -1,0 +1,898 @@
+package ui
+
+import (
+	"context"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/md"
+	"jighub/internal/web/static"
+)
+
+// Icon pinta un icono del sprite (iconos.svg). Nombres propios: code, tronco, enjambre, ajustes, verde; el resto es Lucide.
+// Hereda el color del texto y mide 16 px; es decorativo (aria-hidden), así que el significado va en el texto vecino.
+templ Icon(name string) {
+	<svg class="i" aria-hidden="true" focusable="false"><use href={ static.URL("iconos.svg") + "#" + name }></use></svg>
+}
+
+// ---------- píldoras ----------
+
+// Pill es una etiqueta de estado con icono y texto. kind: neutro | accion | ok | aviso | peligro | info.
+// Úsala solo para estados reales (probado, pendiente, revertido), no como adorno.
+templ Pill(kind, text string) {
+	@PillIcon(kind, pillIcono(kind), text)
+}
+
+// PillIcon es Pill con un icono elegido. icon "" no pinta icono.
+templ PillIcon(kind, icon, text string) {
+	<span class={ "pill", pillClase(kind) }>
+		if icon != "" {
+			@Icon(icon)
+		}
+		<span>{ text }</span>
+	</span>
+}
+
+func pillClase(kind string) string {
+	switch kind {
+	case "accion", "ok", "aviso", "peligro", "info":
+		return "pill-" + kind
+	}
+	return ""
+}
+
+func pillIcono(kind string) string {
+	switch kind {
+	case "accion":
+		return "circle-dot"
+	case "ok":
+		return "circle-check"
+	case "aviso":
+		return "clock"
+	case "peligro":
+		return "circle-x"
+	case "info":
+		return "info"
+	}
+	return ""
+}
+
+// ---------- botones ----------
+
+// ButtonProps sirve a Button y LinkButton. Variant: primario | secundario | fantasma | peligro (por defecto secundario).
+// Attrs permite pasar atributos htmx (hx-post, hx-confirm…) o data-*. Href solo lo usa LinkButton.
+type ButtonProps struct {
+	Variant  string
+	Label    string
+	Icon     string
+	Type     string // button (por defecto) | submit
+	Href     string
+	Small    bool
+	Disabled bool
+	Attrs    templ.Attributes
+}
+
+func btnClases(p ButtonProps) []string {
+	c := []string{"btn"}
+	switch p.Variant {
+	case "primario", "fantasma", "peligro":
+		c = append(c, "btn-"+p.Variant)
+	}
+	if p.Small {
+		c = append(c, "btn-pequeno")
+	}
+	return c
+}
+
+func btnTipo(t string) string {
+	if t == "submit" {
+		return "submit"
+	}
+	return "button"
+}
+
+// Button es un <button>. Un botón primario por pantalla; el texto dice la acción («Aprobar», no «OK»).
+templ Button(p ButtonProps) {
+	<button type={ btnTipo(p.Type) } class={ btnClases(p) } disabled?={ p.Disabled } { p.Attrs... }>
+		if p.Icon != "" {
+			@Icon(p.Icon)
+		}
+		<span>{ p.Label }</span>
+	</button>
+}
+
+// LinkButton es un enlace con aspecto de botón. Deshabilitado se pinta como texto con aria-disabled.
+templ LinkButton(p ButtonProps) {
+	if p.Disabled || p.Href == "" {
+		<span class={ btnClases(p) } aria-disabled="true">
+			if p.Icon != "" {
+				@Icon(p.Icon)
+			}
+			<span>{ p.Label }</span>
+		</span>
+	} else {
+		<a href={ templ.SafeURL(p.Href) } class={ btnClases(p) } { p.Attrs... }>
+			if p.Icon != "" {
+				@Icon(p.Icon)
+			}
+			<span>{ p.Label }</span>
+		</a>
+	}
+}
+
+// ---------- pestañas ----------
+
+// TabItem es una pestaña de navegación (cada una es una página). Count es texto opcional, por ejemplo "39".
+type TabItem struct {
+	Key   string
+	Label string
+	Href  string
+	Count string
+}
+
+// Tabs son pestañas de navegación entre páginas hermanas (enlaces con aria-current), no paneles dentro de una página.
+templ Tabs(items []TabItem, active string) {
+	<nav class="tabs" aria-label="Secciones">
+		for _, it := range items {
+			<a class="tab" href={ templ.SafeURL(it.Href) } { actual(it.Key == active)... }>
+				{ it.Label }
+				if it.Count != "" {
+					<span class="tab-n">{ it.Count }</span>
+				}
+			</a>
+		}
+	</nav>
+}
+
+// ---------- agentes ----------
+
+// Avatar es un círculo con la foto de la cuenta o, sin ella, las iniciales y un color estable por hash del nombre. Lleva el
+// nombre para lectores de pantalla.
+templ Avatar(cuenta string) {
+	<span class={ "avatar", claseAvatar(cuenta) } title={ cuenta }>
+		@cara(cuenta, foto(ctx, cuenta, nil))
+		<span class="sr">{ cuenta }</span>
+	</span>
+}
+
+// AvatarOrg es el de una organización, que no tiene foto: así nunca toma la de una persona que se llame igual.
+templ AvatarOrg(nombre string) {
+	<span class={ "avatar", claseAvatar(nombre) } title={ nombre }>
+		@cara(nombre, "")
+		<span class="sr">{ nombre }</span>
+	</span>
+}
+
+// FotoGrande es la de la cabecera de un perfil o la de quien la está cambiando.
+templ FotoGrande(nombre string, agente bool, hash string) {
+	<span class={ "avatar", "avatar-xl", templ.KV("avatar-agente", agente), claseAvatar(nombre) }>
+		@cara(nombre, FotoURL(hash, true))
+	</span>
+}
+
+// cara es lo que se ve dentro del círculo: la foto o las iniciales.
+templ cara(nombre, src string) {
+	if src == "" {
+		<span aria-hidden="true">{ iniciales(nombre) }</span>
+	} else {
+		<img class="avatar-foto" src={ src } alt="" loading="lazy" decoding="async"/>
+	}
+}
+
+// ---------- cuentas: persona o agente ----------
+//
+// Donde se sabe el tipo de la cuenta se usan estas tres piezas. Los nombres de jig (tronco, historia, código) no tienen
+// tipo y van con Avatar y Agent.
+
+// AvatarCuenta es el avatar de una cuenta: círculo para una persona, cuadrado redondeado para un agente.
+templ AvatarCuenta(nombre string, agente bool) {
+	<span class={ "avatar", templ.KV("avatar-agente", agente), claseAvatar(nombre) } title={ nombre }>
+		@cara(nombre, foto(ctx, nombre, &agente))
+		<span class="sr">{ nombre }</span>
+	</span>
+}
+
+// AgenteDe es «agente de @responsable», con enlace al responsable. No lo metas dentro de otro enlace.
+templ AgenteDe(agente string) {
+	@AgenteDeCuenta(agente, nil)
+}
+
+// AgenteDeCuenta es AgenteDe de algo firmado por una cuenta: la identidad va por su id, no por el nombre.
+templ AgenteDeCuenta(agente string, cuenta *uuid.UUID) {
+	if r := ResponsableDeCuenta(ctx, agente, cuenta); r.Nombre == "" {
+		<span class="agente-de">agente</span>
+	} else if r.Href == "" {
+		<span class="agente-de">agente de { "@" + r.Nombre }</span>
+	} else {
+		<span class="agente-de">agente de <a href={ templ.SafeURL(r.Href) }>{ "@" + r.Nombre }</a></span>
+	}
+}
+
+// Cuenta es el avatar pequeño y el nombre; de un agente, además, de quién es. Para filas y metadatos.
+templ Cuenta(nombre string, agente bool) {
+	@CuentaFirmada(nombre, agente, nil)
+}
+
+// CuentaFirmada es Cuenta de algo firmado por una cuenta (ver AgenteDeCuenta).
+templ CuentaFirmada(nombre string, agente bool, cuenta *uuid.UUID) {
+	<span class="cuenta">
+		<span class="agente">
+			<span class={ "avatar", "avatar-xs", templ.KV("avatar-agente", agente), claseAvatar(nombre) } aria-hidden="true">
+				@cara(nombre, foto(ctx, nombre, &agente))
+			</span>
+			<span>{ NombreVisible(nombre) }</span>
+		</span>
+		if agente {
+			@AgenteDeCuenta(nombre, cuenta)
+		}
+	</span>
+}
+
+// Agent es Avatar pequeño más el nombre visible, para filas y metadatos.
+templ Agent(agent string) {
+	<span class="agente">
+		<span class={ "avatar", "avatar-xs", claseAvatar(agent) } aria-hidden="true">
+			// Un nombre de jig solo toma la foto de una cuenta de agente, nunca la de una persona que se llame igual.
+			@cara(agent, foto(ctx, agent, esAgente))
+		</span>
+		<span>{ NombreVisible(agent) }</span>
+	</span>
+}
+
+// TimeEl es un <time datetime> con hora relativa y la fecha completa en el título.
+templ TimeEl(t time.Time) {
+	if !t.IsZero() {
+		<time datetime={ fechaISO(t) } title={ fechaCompleta(t) }>{ Rel(t) }</time>
+	}
+}
+
+// ---------- franja de estado vivo ----------
+
+// StatusProps describe el estado de un proyecto. Green 0 = todavía sin @verde. Incident "" = sin incidente.
+// PollURL activa el sondeo: la franja se vuelve a pedir cada Every (por defecto "4s") y se fusiona con idiomorph.
+// El handler de PollURL debe responder solo con StatusStrip(props) (un fragmento, no una página). El sondeo se pausa con la
+// pestaña oculta. Events es la URL del flujo SSE del proyecto (/{org}/{proj}/eventos): con ella web/src/islands/vivo-sse.js vuelve a pedir
+// la franja cuando llega una señal (hx-trigger «vivo»), el sondeo baja a 30 s y solo corre con el flujo caído, y la franja muestra
+// el estado de la conexión («En vivo» / «Reconectando…»).
+type StatusProps struct {
+	Tip        int
+	Green      int
+	Unverified int
+	Verifying  bool
+	Incident   string
+	Working    int
+	SinRunner  bool // no hay ningún runner: lo que falta por probar no está en cola
+	PollURL    string
+	Every      string
+	Events     string
+}
+
+func LiveAttrs(p StatusProps) templ.Attributes {
+	if p.PollURL == "" {
+		return nil
+	}
+	cada := p.Every
+	if cada == "" {
+		cada = "4s"
+	}
+	trigger := "every " + cada
+	if p.Events != "" {
+		trigger = "every 30s, vivo"
+	}
+	a := templ.Attributes{
+		"hx-get": p.PollURL, "hx-trigger": trigger, "hx-swap": "morph:outerHTML", "hx-target": "this", "data-pausa-oculta": true,
+	}
+	if p.Events != "" {
+		a["data-vivo-sse"] = p.Events
+		a["data-island"] = "vivo-sse"
+	}
+	return a
+}
+
+func pluralN(n int, uno, varios string) string {
+	if n == 1 {
+		return "1 " + uno
+	}
+	return itoa(n) + " " + varios
+}
+
+func sufijoSinRunner(sin bool) string {
+	if sin {
+		return ", sin runner"
+	}
+	return ""
+}
+
+// StatusStrip es la franja de estado del tronco: punta @N, @verde (y cuántos @N sin probar), incidente y agentes trabajando.
+templ StatusStrip(p StatusProps) {
+	<section class="franja" id="franja-estado" aria-label="Estado del tronco" { LiveAttrs(p)... }>
+		<dl>
+			<div class="fr-it fr-punta">
+				<dt>@Icon("tronco")<span>Punta</span></dt>
+				<dd class="mono">{ "@" + itoa(p.Tip) }</dd>
+			</div>
+			<div class={ "fr-it", templ.KV("fr-ok", p.Green > 0) }>
+				<dt>@Icon("verde")<span>Verde</span></dt>
+				<dd>
+					if p.Green > 0 {
+						<span class="mono">{ "@" + itoa(p.Green) }</span>
+						if p.Verifying {
+							<small>probando ahora</small>
+						} else if p.Unverified > 0 {
+							<small class="fr-sinprobar">{ itoa(p.Unverified) } sin probar{ sufijoSinRunner(p.SinRunner) }</small>
+						} else {
+							<small>al día</small>
+						}
+					} else {
+						<small>ninguno todavía{ sufijoSinRunner(p.SinRunner) }</small>
+					}
+				</dd>
+			</div>
+			if p.Incident != "" {
+				<div class="fr-it fr-peligro" role="status">
+					<dt>@Icon("triangle-alert")<span>Incidente</span></dt>
+					<dd>{ p.Incident }</dd>
+				</div>
+			}
+			<div class={ "fr-it", "fr-enjambre", templ.KV("fr-activo", p.Working > 0) }>
+				<dt>@Icon("enjambre")<span>Enjambre</span></dt>
+				<dd>
+					if p.Working > 0 {
+						{ pluralN(p.Working, "agente trabajando", "agentes trabajando") }
+					} else {
+						<small>nadie trabajando</small>
+					}
+				</dd>
+			</div>
+		</dl>
+		if p.Events != "" {
+			@LiveState()
+		}
+	</section>
+}
+
+// LiveState es el estado discreto del flujo en vivo. Nace oculto: vivo-sse.js lo muestra y le pone data-vivo-estado.
+templ LiveState() {
+	<span class="franja-en-vivo" data-vivo-estado="" role="status" hidden>
+		<span class="fv fv-vivo">@Icon("activity")<span>En vivo</span></span>
+		<span class="fv fv-caido">@Icon("refresh-cw")<span>Reconectando…</span></span>
+	</span>
+}
+
+// ---------- el tronco ----------
+
+// TrunkRowProps es una fila del tronco. State: probado | sin-probar | revertido | reversion (la propia entrada de
+// reversión; RevertOf es el @N que revierte). Green marca el @verde. Href lleva al cambio @N.
+type TrunkRowProps struct {
+	Tx       int
+	Agent    string
+	Motive   string
+	Href     string
+	When     time.Time
+	Files    int
+	Added    int
+	Removed  int
+	State    string
+	RevertOf int
+	Green    bool
+	Task     string // tarea del land; se muestra si no está vacía
+	Chain    string // cadena de reversión: «revertido por @34 → arregla @42»
+	// Lo que jighub añade: etiquetas, comentarios y revisión posterior (todo opcional).
+	Labels   []LabelProps
+	Comments int
+	Review   string // revisado | con-reparos
+	// Marcadores (propios de jig y personalizados) que apuntan a este @N, salvo @verde (que ya tiene su marca).
+	Markers []MarkerChip
+}
+
+// MarkerChip es un marcador que se pinta junto a un @N. Kind: auto | fixed | moving.
+type MarkerChip struct {
+	Name string
+	Kind string
+}
+
+func markerIcon(kind string) string {
+	switch kind {
+	case "moving":
+		return "flag"
+	case "auto":
+		return "verde"
+	}
+	return "tag"
+}
+
+func viaClase(s string) string {
+	switch s {
+	case "probado", "sin-probar", "revertido", "reversion":
+		return "e-" + s
+	}
+	return "e-sin-probar"
+}
+
+func viaIcono(s string) string {
+	switch s {
+	case "probado":
+		return "check"
+	case "revertido", "reversion":
+		return "undo-2"
+	}
+	return ""
+}
+
+// TrunkList envuelve filas en la lista ordenada del tronco (la más nueva arriba).
+templ TrunkList(rows []TrunkRowProps) {
+	<ol class="via" aria-label="Tronco">
+		for _, r := range rows {
+			@TrunkRow(r)
+		}
+	</ol>
+}
+
+// TrunkRow es una entrada del tronco: nodo en la vía @N, motivo, agente, hora relativa, archivos y estado respecto al verde.
+templ TrunkRow(r TrunkRowProps) {
+	<li class={ "via-fila", viaClase(r.State) }>
+		<span class="via-nodo" aria-hidden="true">
+			if viaIcono(r.State) != "" {
+				@Icon(viaIcono(r.State))
+			}
+		</span>
+		<div>
+			<div class="via-linea">
+				if r.Href != "" {
+					<a class="via-n" href={ templ.SafeURL(r.Href) }>{ "@" + itoa(r.Tx) }</a>
+				} else {
+					<span class="via-n">{ "@" + itoa(r.Tx) }</span>
+				}
+				<span class="via-motivo">{ r.Motive }</span>
+			</div>
+			<div class="via-sub">
+				@Agent(r.Agent)
+				@TimeEl(r.When)
+				if r.Task != "" {
+					<span class="via-tarea" title="Tarea">{ r.Task }</span>
+				}
+				if r.Files > 0 {
+					<span>{ pluralN(r.Files, "archivo", "archivos") }</span>
+				}
+				if r.Comments > 0 {
+					<span class="via-com" title={ pluralN(r.Comments, "comentario", "comentarios") }>@Icon("message-square")<span>{ itoa(r.Comments) }</span></span>
+				}
+				switch r.Review {
+					case "revisado":
+						@PillIcon("ok", "clipboard-check", "revisado")
+					case "con-reparos":
+						@PillIcon("aviso", "triangle-alert", "con reparos")
+				}
+				switch r.State {
+					case "probado":
+						@Pill("ok", "probado")
+					case "revertido":
+						@Pill("peligro", "revertido")
+					case "reversion":
+						@PillIcon("neutro", "undo-2", "reversión de @"+itoa(r.RevertOf))
+					default:
+						@PillIcon("neutro", "circle-dashed", "sin probar")
+				}
+			</div>
+			if r.Chain != "" {
+				<p class="via-cadena mono">{ r.Chain }</p>
+			}
+			if len(r.Labels) > 0 {
+				<div class="etqs">
+					for _, l := range r.Labels {
+						@LabelChip(l)
+					}
+				</div>
+			}
+		</div>
+		<div class="via-der">
+			if r.Green {
+				@PillIcon("ok", "verde", "@verde")
+			}
+			for _, m := range r.Markers {
+				@PillIcon("neutro", markerIcon(m.Kind), "@"+m.Name)
+			}
+			if r.Added > 0 || r.Removed > 0 {
+				<span class="delta">
+					if r.Added > 0 {
+						<span class="mas">+{ itoa(r.Added) }</span>
+					}
+					if r.Removed > 0 {
+						<span class="menos">−{ itoa(r.Removed) }</span>
+					}
+				</span>
+			}
+		</div>
+	</li>
+}
+
+// ---------- contenedores ----------
+
+// PanelProps: Title vacío omite la cabecera; Actions son botones o enlaces a la derecha del título.
+type PanelProps struct {
+	Title   string
+	Actions templ.Component
+}
+
+// Panel agrupa contenido con borde y cabecera. No lo anides dentro de otro Panel.
+templ Panel(p PanelProps) {
+	<section class="caja">
+		if p.Title != "" {
+			<header class="caja-cab">
+				<h2>{ p.Title }</h2>
+				if p.Actions != nil {
+					<div class="pagina-acciones">@p.Actions</div>
+				}
+			</header>
+		}
+		<div class="caja-cuerpo">
+			{ children... }
+		</div>
+	</section>
+}
+
+// EmptyState explica por qué no hay nada y ofrece el siguiente paso (action puede ser nil). Sin ilustración.
+templ EmptyState(title, body string, action templ.Component) {
+	<div class="vacio">
+		@Icon("inbox")
+		<h2>{ title }</h2>
+		if body != "" {
+			<p>{ body }</p>
+		}
+		if action != nil {
+			<div class="acciones">@action</div>
+		}
+	</div>
+}
+
+// ErrorState es EmptyState para fallos: dice qué pasó y cómo salir (action suele ser «Reintentar»).
+templ ErrorState(title, body string, action templ.Component) {
+	<div class="vacio vacio-error" role="alert">
+		@Icon("triangle-alert")
+		<h2>{ title }</h2>
+		if body != "" {
+			<p>{ body }</p>
+		}
+		if action != nil {
+			<div class="acciones">@action</div>
+		}
+	</div>
+}
+
+// Flash es un aviso en línea. kind: ok | aviso | peligro | info. Los peligros se anuncian como alerta.
+templ Flash(kind, text string) {
+	<div class={ "flash", flashKind(kind) } role={ flashRol(kind) }>
+		@Icon(flashIcon(kind))
+		<p>
+			{ flashTexto(text) }
+			if href := flashEnlace(text); href != "" {
+				<a href={ templ.SafeURL(href) }>{ flashEnlaceTexto(href) }</a>
+			}
+		</p>
+	</div>
+}
+
+// FlashLinkSep separa, dentro del texto de un aviso, el texto de la dirección de un enlace que lo cierra («Ir a Plan y facturación»
+// cuando se agotó una cuota). Los avisos viajan en una cookie y por Page.Flash como un solo texto.
+const FlashLinkSep = "\x1f"
+
+// flashTexto es lo que se lee: los errores del dominio empiezan en minúscula (costumbre de Go) y en pantalla son una frase.
+func flashTexto(t string) string {
+	s, _, _ := strings.Cut(t, FlashLinkSep)
+	r, n := utf8.DecodeRuneInString(s)
+	if n == 0 || strings.HasPrefix(s, "jig") {
+		return s
+	}
+	return string(unicode.ToUpper(r)) + s[n:]
+}
+
+func flashEnlace(t string) string { _, l, _ := strings.Cut(t, FlashLinkSep); return l }
+
+func flashEnlaceTexto(href string) string {
+	if href == "/ajustes/espacio" {
+		return "Ir a Ajustes → Espacio."
+	}
+	return "Ir a Plan y facturación."
+}
+
+func flashRol(k string) string {
+	if k == "peligro" {
+		return "alert"
+	}
+	return "status"
+}
+
+// ---------- formularios ----------
+
+// FieldProps describe un campo. Error se muestra junto al campo y lo marca aria-invalid. Optional añade «(opcional)» a la etiqueta.
+type FieldProps struct {
+	ID           string
+	Name         string // por defecto, ID
+	Label        string
+	Type         string // text (por defecto), email, password, search, url…
+	Value        string
+	Placeholder  string
+	Hint         string
+	Error        string
+	Autocomplete string
+	Rows         int // solo TextArea
+	Required     bool
+	Optional     bool
+	Disabled     bool
+	AutoFocus    bool
+}
+
+func campoAttrs(p FieldProps) templ.Attributes {
+	a := templ.Attributes{"id": p.ID, "name": p.Name}
+	if p.Name == "" {
+		a["name"] = p.ID
+	}
+	if p.Placeholder != "" {
+		a["placeholder"] = p.Placeholder
+	}
+	if p.Autocomplete != "" {
+		a["autocomplete"] = p.Autocomplete
+	}
+	if p.Required {
+		a["required"] = true
+	}
+	if p.Disabled {
+		a["disabled"] = true
+	}
+	if p.AutoFocus {
+		a["autofocus"] = true
+	}
+	var ids string
+	if p.Hint != "" {
+		ids = p.ID + "-ayuda"
+	}
+	if p.Error != "" {
+		a["aria-invalid"] = "true"
+		if ids != "" {
+			ids += " "
+		}
+		ids += p.ID + "-error"
+	}
+	if ids != "" {
+		a["aria-describedby"] = ids
+	}
+	return a
+}
+
+func campoTipo(t string) string {
+	if t == "" {
+		return "text"
+	}
+	return t
+}
+
+// Field es la envoltura de un control: etiqueta visible, el control (children), ayuda y error junto al campo.
+// Para entradas de una línea usa TextInput; Field sirve para select, casillas u otros controles (dales id=p.ID).
+templ Field(p FieldProps) {
+	<div class="campo">
+		<label for={ p.ID }>
+			{ p.Label }
+			if p.Optional {
+				<span class="opcional">(opcional)</span>
+			}
+		</label>
+		{ children... }
+		if p.Hint != "" {
+			<p class="campo-ayuda" id={ p.ID + "-ayuda" }>{ p.Hint }</p>
+		}
+		if p.Error != "" {
+			<p class="campo-error" id={ p.ID + "-error" }>@Icon("circle-x")<span>{ p.Error }</span></p>
+		}
+	</div>
+}
+
+// TextInput es un campo de una línea.
+templ TextInput(p FieldProps) {
+	@Field(p) {
+		<input class="entrada" type={ campoTipo(p.Type) } value={ p.Value } { campoAttrs(p)... }/>
+	}
+}
+
+// TextArea es un campo de varias líneas.
+templ TextArea(p FieldProps) {
+	@Field(p) {
+		<textarea class="entrada" rows={ itoa(max(p.Rows, 3)) } { campoAttrs(p)... }>{ p.Value }</textarea>
+	}
+}
+
+// FormError es una línea del resumen de errores; FieldID enlaza al campo.
+type FormError struct {
+	FieldID string
+	Message string
+}
+
+// FormProps: Method por defecto "post". CSRF va como _csrf oculto. Con Errors se muestra un resumen con enlaces a los campos.
+type FormProps struct {
+	Action string
+	Method string
+	CSRF   string
+	Errors []FormError
+	Attrs  templ.Attributes
+}
+
+func formMetodo(m string) string {
+	if m == "" {
+		return "post"
+	}
+	return m
+}
+
+// Form envuelve campos y acciones. Valida también en el servidor: pasa los errores con sus campos y vuelve a pintar el formulario con lo escrito.
+templ Form(p FormProps) {
+	<form class="form" method={ formMetodo(p.Method) } action={ templ.SafeURL(p.Action) } novalidate { p.Attrs... }>
+		if p.CSRF != "" {
+			<input type="hidden" name="_csrf" value={ p.CSRF }/>
+		}
+		if len(p.Errors) > 0 {
+			<div class="form-errores" role="alert">
+				<h2>Revisa { pluralN(len(p.Errors), "campo", "campos") }</h2>
+				<ul>
+					for _, e := range p.Errors {
+						<li>
+							if e.FieldID != "" {
+								<a href={ templ.SafeURL("#" + e.FieldID) }>{ e.Message }</a>
+							} else {
+								{ e.Message }
+							}
+						</li>
+					}
+				</ul>
+			</div>
+		}
+		{ children... }
+	</form>
+}
+
+// ---------- contenido ----------
+
+// Prose contiene el HTML ya renderizado de un README o una descripción en markdown.
+// ATENCIÓN: es el único lugar donde se usa templ.Raw. El html debe venir de un renderizador que ya lo haya saneado
+// (lista blanca de etiquetas y atributos, enlaces sin javascript:). Nunca le pases texto de un usuario sin sanear.
+//
+// hx-disable: htmx no procesa nada de lo que hay dentro (ni atributos hx-* ni el hx-boost del <body>), aunque el saneador
+// fallara. Los enlaces y formularios de dentro navegan como los de cualquier página.
+templ Prose(html string) {
+	<div class="prosa" hx-disable>
+		@templ.Raw(md.ForTheme(html, TemaDe(ctx)))
+	</div>
+}
+
+// Lectura envuelve un README (uno por página). Con waiting, el pintor no tuvo sitio y la página lo vuelve a pedir una sola vez:
+// el disparador va aparte, para que nadie herede sus atributos, y el reintento solo cambia lo envuelto, así que no se repite.
+templ Lectura(waiting bool) {
+	<div id="lectura-readme">
+		{ children... }
+	</div>
+	if waiting {
+		<div hidden hx-get="" hx-trigger="load delay:2s" hx-target="#lectura-readme" hx-select="#lectura-readme > *" hx-swap="innerHTML"></div>
+	}
+}
+
+// Readme es Prose para lo que sale de md.RenderReadme.
+templ Readme(html string) {
+	@Lectura(md.Waiting(html)) {
+		@Prose(html)
+	}
+}
+
+// FileRowProps es una fila del listado de archivos: Dir pinta carpeta; Tx/TxHref el último cambio que lo tocó y Motive su motivo.
+type FileRowProps struct {
+	Name   string
+	Href   string
+	Dir    bool
+	Motive string
+	Tx     int
+	TxHref string
+	When   time.Time
+}
+
+func nombreArchivo(r FileRowProps) string {
+	if r.Dir {
+		return r.Name + "/"
+	}
+	return r.Name
+}
+
+// FileTree es el listado de una carpeta del proyecto.
+templ FileTree(rows []FileRowProps) {
+	<ul class="archivos" role="list">
+		for _, r := range rows {
+			<li>@FileRow(r)</li>
+		}
+	</ul>
+}
+
+// FileRow es una fila: icono, nombre (enlace que ocupa toda la fila), motivo del último cambio, @N y hora.
+templ FileRow(r FileRowProps) {
+	<div class={ "archivo-fila", templ.KV("dir", r.Dir) }>
+		if r.Dir {
+			@Icon("folder")
+		} else {
+			@Icon("file")
+		}
+		<a class="archivo-nombre" href={ templ.SafeURL(r.Href) }>{ nombreArchivo(r) }</a>
+		<span class="archivo-motivo" title={ r.Motive }>{ r.Motive }</span>
+		<span class="archivo-meta">
+			if r.Tx > 0 {
+				if r.TxHref != "" {
+					<a href={ templ.SafeURL(r.TxHref) }>{ "@" + itoa(r.Tx) }</a>
+				} else {
+					<span class="mono">{ "@" + itoa(r.Tx) }</span>
+				}
+			}
+			@TimeEl(r.When)
+		</span>
+	</div>
+}
+
+// Breadcrumb es la ruta de un archivo dentro de la página (en fuente de código); distinta de las migas de la barra superior.
+templ Breadcrumb(crumbs []Crumb) {
+	<nav aria-label="Ruta del archivo">
+		<ol class="ruta">
+			for i, c := range crumbs {
+				<li>
+					if c.Href != "" && i < len(crumbs)-1 {
+						<a href={ templ.SafeURL(c.Href) }>{ c.Label }</a>
+					} else {
+						<span aria-current="page">{ c.Label }</span>
+					}
+				</li>
+			}
+		</ol>
+	</nav>
+}
+
+// ---------- isla del diff ----------
+
+// DiffIslandProps: Src es la URL del JSON del diff (contrato en SISTEMA-DE-DISENO.md); Tx el @N que se mira (opcional);
+// Why es la plantilla de «motivo por línea», con {path}, {line} y, si el servidor sabe de las líneas anteriores, {side}
+// (opcional: sin ella la isla no muestra motivos).
+type DiffIslandProps struct {
+	Src string
+	Tx  int
+	Why string
+	// Comments es la ruta base del proyecto (por ejemplo /equipo/jig): con ella la isla pide y escribe los comentarios por línea.
+	Comments string
+}
+
+type colorDeDiffKey struct{}
+
+// ConColorDeDiff deja dicho que esta instalación colorea los diffs (JIGHUB_DIFF_COLOR): sin esto la isla no pide el color.
+func ConColorDeDiff(ctx context.Context) context.Context {
+	return context.WithValue(ctx, colorDeDiffKey{}, true)
+}
+
+func islaAttrs(ctx context.Context, p DiffIslandProps) templ.Attributes {
+	a := templ.Attributes{"data-src": p.Src, "data-iconos": static.URL("iconos.svg")}
+	if on, _ := ctx.Value(colorDeDiffKey{}).(bool); on {
+		a["data-sintaxis"] = "1"
+	}
+	if p.Tx > 0 {
+		a["data-tx"] = itoa(p.Tx)
+	}
+	if p.Why != "" {
+		a["data-why"] = p.Why
+	}
+	if p.Comments != "" {
+		a["data-comentarios"] = p.Comments
+	}
+	return a
+}
+
+// DiffIsland deja el montaje de la isla del diff. Ocupa el alto de su contenedor (mínimo 360 px): dale un padre con alto
+// definido. Usa ShellProps.Island = "diff" en la página para precargar su JS y CSS.
+templ DiffIsland(p DiffIslandProps) {
+	<div class="isla-diff" data-island="diff" { islaAttrs(ctx, p)... }>
+		<p class="mut" role="status">Cargando el diff…</p>
+		<noscript><p>El diff necesita JavaScript.</p></noscript>
+	</div>
+}

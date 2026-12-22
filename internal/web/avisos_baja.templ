@@ -1,0 +1,21 @@
+package web
+
+import "jighub/internal/web/ui"
+
+templ unsubscribePage(vm UnsubscribeVM) {
+	@authLayout("Correo de avisos") {
+		if vm.Done {
+			<h1>Baja hecha</h1>
+			<p role="status">La cuenta <b>{ "@" + vm.Handle }</b> ya no recibirá correo de { vm.Label }. En jighub los sigues viendo.</p>
+		} else {
+			<h1>Dejar de recibir este correo</h1>
+			<p>Vas a apagar el correo de { vm.Label } de la cuenta <b>{ "@" + vm.Handle }</b>. En jighub los sigues viendo.</p>
+			<form method="post" action={ templ.SafeURL("/avisos/baja?t=" + vm.Token) } hx-boost="false">
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Dejar de recibirlo", Type: "submit"})
+				</div>
+			</form>
+		}
+		<p class="mut acceso-pie"><a href="/ajustes/avisos">Elegir qué llega por correo</a> (pide iniciar sesión).</p>
+	}
+}

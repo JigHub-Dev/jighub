@@ -1,0 +1,19 @@
+{{- if .Values.prometheusRule.enabled }}
+# Requiere el CRD de Prometheus Operator (monitoring.coreos.com/v1). Las reglas son files/jighub.rules.yml, una copia exacta de
+# deploy/observabilidad/jighub.rules.yml (scripts/helm-sync-reglas.sh la actualiza). El archivo se incluye tal cual, SIN pasarlo por tpl:
+# así las llaves de las anotaciones (`{{ "{{ $labels.instance }}" }}`) llegan intactas a Prometheus y Helm no las interpreta.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Release.Name }}
+  {{- if .Values.prometheusRule.namespace }}
+  namespace: {{ .Values.prometheusRule.namespace }}
+  {{- end }}
+  labels:
+    app: {{ .Release.Name }}
+    {{- with .Values.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  {{- .Files.Get "files/jighub.rules.yml" | nindent 2 }}
+{{- end }}

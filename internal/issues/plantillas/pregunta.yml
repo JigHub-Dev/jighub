@@ -1,0 +1,12 @@
+name: Una pregunta
+about: Algo que no queda claro en el código o en la documentación.
+kind: pregunta
+body:
+  - type: textarea
+    id: pregunta
+    label: Qué quieres saber
+    required: true
+  - type: textarea
+    id: miraste
+    label: Qué miraste ya
+    description: Documentos, archivos o cambios donde buscaste la respuesta.

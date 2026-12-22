@@ -1,0 +1,417 @@
+package web
+
+import (
+	"strconv"
+	"time"
+
+	"jighub/internal/jigd"
+	"jighub/internal/web/ui"
+)
+
+templ verifyPage(vm VerifyVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Verificación</h1>
+					<p>
+						switch vm.Status.Prueba {
+							case jigd.PruebasSolas:
+								Cada cambio entra primero y se prueba después.
+							case jigd.PruebasAlConectar:
+								{ jigd.ProbaraAlConectar }
+							case jigd.PruebasNadie:
+								{ jigd.NadiePrueba }
+								@conectarMaquina(vm.CanSettings)
+						}
+						Aquí ves hasta cuál está en verde (pasó las pruebas), qué se está probando y qué se deshizo.
+					</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Incidentes", Icon: "triangle-alert", Href: vm.Proj.Base() + "/incidentes"})
+				</div>
+			</header>
+			@livePoller(vm.Proj.Base()+"/verificacion/vivo", "#verificacion-vivo", vm.Proj.Base()+"/eventos")
+			@verifyLive(vm)
+		</div>
+	}
+}
+
+templ verifyLive(vm VerifyVM) {
+	<div id="verificacion-vivo" class="vivo">
+		@statusStatic(*vm.Proj, *vm.Status)
+		if !vm.Verify.Enabled {
+			@ui.EmptyState("El verificador está apagado en este proyecto", "Sin verificador no hay verde ni reversiones automáticas: los cambios entran y nadie corre la batería. Se enciende en [verify] del jig.toml del proyecto.", nil)
+		} else {
+			@verifyOutcome(vm)
+			if u := vm.Verify.Untested; u != nil && u.Reason == "needs_run_approval" && vm.CanApproveRun {
+				@verifyApproveRun(vm)
+			}
+			@verifyNow(vm)
+			if vm.Running && vm.CanCancel && (vm.Cancel == nil || !vm.Cancel.Stopping) {
+				@verifyCancel(vm)
+			}
+			if vm.Incident != nil {
+				@verifyIncident(vm)
+			}
+			if len(vm.Reverts) > 0 {
+				@verifyReverts(vm)
+			}
+			<div class="vivo-dos">
+				@verifyRuns(vm)
+				@verifyTests(vm)
+			</div>
+			if len(vm.Past) > 0 {
+				@verifyPast(vm)
+			}
+		}
+	</div>
+}
+
+templ verifyNow(vm VerifyVM) {
+	<dl class="vivo-datos" aria-label="Estado del verde">
+		<div>
+			<dt>{ "@verde" }</dt>
+			<dd>
+				if vm.Verify.Green != nil {
+					<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(vm.Verify.Green.Tx, 10)) }>{ "@" + strconv.FormatUint(vm.Verify.Green.Tx, 10) }</a>
+					<small>{ vm.Verify.Green.Scope } · @ui.TimeEl(vm.GreenAge)</small>
+				} else {
+					<span class="mut">ninguno todavía</span>
+				}
+			</dd>
+		</div>
+		<div>
+			<dt>{ "@verde-completo" }</dt>
+			<dd>
+				if vm.Verify.GreenFull != nil {
+					<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(vm.Verify.GreenFull.Tx, 10)) }>{ "@" + strconv.FormatUint(vm.Verify.GreenFull.Tx, 10) }</a>
+				} else {
+					<span class="mut">ninguno</span>
+				}
+			</dd>
+		</div>
+		<div>
+			<dt>Sin probar</dt>
+			<dd>
+				{ burbuja(vm.Verify.Unverified) }
+				if vm.Verify.Unfull != vm.Verify.Unverified {
+					<small>{ burbuja(vm.Verify.Unfull) } sin la batería completa</small>
+				}
+				if u := vm.Verify.Untested; u != nil {
+					<small>
+						{ untestedReason(u.Reason) }
+						if u.SinceMs > 0 {
+							, desde @ui.TimeEl(time.UnixMilli(u.SinceMs))
+						}
+					</small>
+					if u.Reason != "needs_run_approval" && vm.User != nil {
+						<small><a href={ templ.SafeURL(machinesPath) }>Tus runners</a></small>
+					}
+				}
+			</dd>
+		</div>
+		<div>
+			<dt>Corrida</dt>
+			<dd>
+				if vm.Cancel != nil {
+					if vm.Cancel.Stopping {
+						@ui.PillIcon("aviso", "loader", "deteniéndose")
+					} else {
+						@ui.PillIcon("neutro", "x", "cancelada")
+					}
+					<small>
+						if vm.Cancel.Who != "" {
+							por { vm.Cancel.Who } ·
+						}
+						@ui.TimeEl(vm.Cancel.At)
+					</small>
+					<small>no cuenta como fallo</small>
+				} else if vm.Running {
+					@ui.PillIcon("accion", "loader", "en marcha")
+					if !vm.RunSince.IsZero() {
+						<small>desde @ui.TimeEl(vm.RunSince)</small>
+					}
+				} else if vm.LastRun != nil {
+					if vm.LastRun.OK {
+						@ui.PillIcon("ok", "circle-check", "última en verde")
+					} else {
+						@ui.PillIcon("peligro", "circle-x", "última en rojo")
+					}
+					<small>{ vm.LastRun.Duration } · @ui.TimeEl(vm.LastRun.At)</small>
+				} else {
+					<span class="mut">ninguna</span>
+				}
+			</dd>
+		</div>
+		<div>
+			<dt>Modo</dt>
+			<dd>{ modoLabel(vm.Mode) }</dd>
+		</div>
+		<div>
+			<dt>Tiempo roto, en total</dt>
+			<dd>
+				{ vm.BrokenTot }
+				<small>
+					if vm.Verify.Stats.Incidents > 0 {
+						{ burbuja(vm.Verify.Stats.Incidents) } incidentes ·
+					}
+					{ burbuja(vm.Verify.Stats.Reverts) } reversiones
+				</small>
+			</dd>
+		</div>
+	</dl>
+}
+
+// verifyApproveRun deja probar lo retenido: es código que correrá en la máquina de quien presta el runner.
+templ verifyApproveRun(vm VerifyVM) {
+	<details id="aprobar-prueba" class="cancelar-corrida" data-recuerda>
+		<summary>Aprobar y probar</summary>
+		<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/verificacion/probar") } hx-disabled-elt="find button">
+			<p>Estos cambios van a ejecutarse en un runner. Revísalos antes: se aprueba hasta { txRef(vm.Verify.Tip) } y lo que entre después vuelve a esperar.</p>
+			<input type="hidden" name="tx" value={ strconv.FormatUint(vm.Verify.Tip, 10) }/>
+			@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Sí, probar hasta " + txRef(vm.Verify.Tip), Icon: "check", Type: "submit", Small: true})
+		</form>
+	</details>
+}
+
+// verifyOutcome confirma lo que pasó al pedir cancelar.
+templ verifyOutcome(vm VerifyVM) {
+	switch vm.Outcome {
+		case "cancelada":
+			@ui.Flash("ok", "Corrida cancelada. No cuenta como fallo, no se revierte nada y el verde no se mueve.")
+		case "nada":
+			@ui.Flash("aviso", "No había ninguna corrida en marcha: ya había terminado.")
+	}
+}
+
+// verifyCancel pide confirmación antes de detener la corrida. Lo desplegado no se cierra con la actualización en vivo.
+templ verifyCancel(vm VerifyVM) {
+	<details id="cancelar-corrida" class="cancelar-corrida" data-recuerda>
+		<summary>Cancelar la corrida</summary>
+		<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/verificacion/cancelar") } hx-disabled-elt="find button">
+			<p>
+				Se detiene lo que el verificador está ejecutando ahora. No cuenta como fallo, no se revierte nada y el verde no se mueve.
+				if vm.Mode == "manual" {
+					No se vuelve a lanzar sola: alguien tendrá que pedir otra
+					if jigFolders(ctx) {
+						con «jig verify --now».
+					} else {
+						a mano.
+					}
+				}
+			</p>
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Sí, cancelar la corrida", Icon: "x", Type: "submit", Small: true})
+				<span class="htmx-indicator mut" role="status">Deteniendo…</span>
+			</div>
+		</form>
+	</details>
+}
+
+func modoLabel(m string) string {
+	switch m {
+	case "manual":
+		return "manual (se corre a pedido)"
+	case "idle":
+		return "al quedar en calma"
+	case "continuous":
+		return "continuo"
+	case "":
+		return "—"
+	}
+	return m
+}
+
+templ verifyIncident(vm VerifyVM) {
+	<section class="incidente" aria-labelledby="inc-t">
+		<header class="incidente-cab">
+			@ui.Icon("triangle-alert")
+			<h2 id="inc-t">El tronco está roto desde hace { vm.Incident.Broken }</h2>
+			<span class="mut">Incidente #{ strconv.FormatInt(vm.Incident.ID, 10) } · { plural(vm.Incident.Runs, "corrida", "corridas") }</span>
+		</header>
+		<p>{ vm.Incident.Explain() }</p>
+		<p><b>Qué hacer:</b> arréglalo en un cambio nuevo. Los demás cambios siguen entrando. { vm.NextRun(jigFolders(ctx)) }</p>
+		if vm.Incident.ShowSummary() {
+			<p class="incidente-resumen mono">{ vm.Incident.Summary }</p>
+		}
+		if len(vm.Incident.Fails) > 0 {
+			<h3>Pruebas que fallan ({ strconv.Itoa(len(vm.Incident.Fails)) })</h3>
+			@failList(vm.Incident.Fails[:min(len(vm.Incident.Fails), failsShown)])
+			if len(vm.Incident.Fails) > failsShown {
+				<details id="inc-fallos" data-recuerda>
+					<summary>Ver las otras { strconv.Itoa(len(vm.Incident.Fails) - failsShown) }</summary>
+					@failList(vm.Incident.Fails[failsShown:])
+				</details>
+			}
+		}
+		if len(vm.Incident.Suspects) > 0 {
+			<h3>Cambios sospechosos ({ strconv.Itoa(len(vm.Incident.Suspects)) }), del más probable al menos</h3>
+			@suspectList(vm, 0, min(len(vm.Incident.Suspects), suspectsShown))
+			if len(vm.Incident.Suspects) > suspectsShown {
+				<details id="inc-sospechosos" data-recuerda>
+					<summary>Ver los otros { strconv.Itoa(len(vm.Incident.Suspects) - suspectsShown) }</summary>
+					@suspectList(vm, suspectsShown, len(vm.Incident.Suspects))
+				</details>
+			}
+		}
+		<footer class="incidente-pie">
+			if vm.Incident.Claimed {
+				@ui.PillIcon("info", "users", "lo lleva "+ui.NombreVisible(vm.Incident.OwnerName))
+			} else {
+				@ui.PillIcon("aviso", "eye", "sin dueño")
+				if vm.Incident.CanClaim {
+					<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/verificacion/incidente/" + strconv.FormatInt(vm.Incident.ID, 10) + "/tomar") }>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Tomar el incidente", Icon: "check", Type: "submit", Small: true})
+					</form>
+				}
+			}
+			<a href={ templ.SafeURL(vm.Proj.Base() + "/incidentes/" + strconv.FormatInt(vm.Incident.ID, 10)) }>Línea de tiempo y notas</a>
+		</footer>
+	</section>
+}
+
+templ failList(fails []jigd.TestFailure) {
+	<ul class="rutas" role="list">
+		for _, f := range fails {
+			<li class="mono">
+				{ f.Test }
+				if f.File != "" {
+					<span class="mut"> { f.File }:{ strconv.Itoa(f.Line) }</span>
+				}
+				if f.Flaky {
+					<span class="mut"> (inestable)</span>
+				}
+			</li>
+		}
+	</ul>
+}
+
+templ suspectList(vm VerifyVM, from, to int) {
+	<ol class="sospechosos" start={ strconv.Itoa(from + 1) }>
+		for i := from; i < to; i++ {
+			<li>
+				<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(vm.Incident.Suspects[i].Tx, 10)) }>{ "@" + strconv.FormatUint(vm.Incident.Suspects[i].Tx, 10) }</a>
+				if vm.Incident.Suspects[i].Known {
+					@ui.Agent(vm.Incident.Suspects[i].Agent)
+					<span class="reciente-motivo">{ vm.Incident.Suspects[i].Motive }</span>
+					@ui.TimeEl(vm.Incident.Suspects[i].At)
+				}
+				if i == 0 && vm.Incident.Reason != "multiple_culprits" {
+					@ui.Pill("peligro", "culpable más probable")
+				}
+			</li>
+		}
+	</ol>
+}
+
+templ verifyReverts(vm VerifyVM) {
+	@ui.Panel(ui.PanelProps{Title: "Reversiones y cómo recuperarlas"}) {
+		<ul class="reversiones" role="list">
+			for _, r := range vm.Reverts {
+				<li class="reversion">
+					<p class="reversion-cadena mono">{ r.Chain }</p>
+					<p class="reversion-motivo">
+						@ui.Agent(r.Agent)
+						<span>{ r.Motive }</span>
+						@ui.TimeEl(r.At)
+					</p>
+					if r.Summary != "" {
+						<p class="mut reversion-resumen mono">{ r.Summary }</p>
+					}
+					<p class="reversion-acciones">
+						<a href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(r.RevertTx, 10)) }>Informe de la reversión</a>
+						if r.FixTx != 0 {
+							@ui.PillIcon("ok", "check", "arreglado en @"+strconv.FormatUint(r.FixTx, 10))
+						} else if r.Reapply != "" && jigFolders(ctx) {
+							<span class="mut">Recuperarlo:</span>
+							<code>{ r.Reapply }</code>
+						}
+					</p>
+				</li>
+			}
+		</ul>
+	}
+}
+
+templ verifyRuns(vm VerifyVM) {
+	@ui.Panel(ui.PanelProps{Title: "Corridas"}) {
+		if vm.Quality != "" {
+			<p class="mut panel-nota">{ vm.Quality }. jig guarda las últimas { burbuja(vm.RunsKept) } corridas.</p>
+		}
+		if len(vm.Runs) == 0 {
+			<p class="mut">Todavía no hay corridas.</p>
+		} else {
+			<ul class="corridas" role="list">
+				for _, r := range vm.Runs {
+					<li>
+						if r.OK {
+							@ui.PillIcon("ok", "circle-check", "verde")
+						} else {
+							@ui.PillIcon("peligro", "circle-x", "rojo")
+						}
+						<span class="mono">{ "@" + strconv.FormatUint(r.Tip, 10) }</span>
+						<span class="mut reciente-motivo">
+							{ scopeTxt(r.Scope) } · { r.Duration }
+							if r.To > 0 && r.From != 0 {
+								· cubre { "@" + strconv.FormatUint(r.From, 10) }..{ "@" + strconv.FormatUint(r.To, 10) }
+							}
+							if r.Fail > 0 {
+								· { plural(r.Fail, "fallo", "fallos") }
+							}
+							if r.Flaky > 0 {
+								· { plural(r.Flaky, "inestable", "inestables") }
+							}
+						</span>
+						<span class="corrida-hora">@ui.TimeEl(r.At)</span>
+					</li>
+				}
+			</ul>
+			if vm.RunsOlder != "" {
+				<p class="panel-nota"><a href={ templ.SafeURL(vm.RunsOlder) }>Corridas anteriores</a></p>
+			}
+		}
+	}
+}
+
+templ verifyTests(vm VerifyVM) {
+	@ui.Panel(ui.PanelProps{Title: "Pruebas que han fallado"}) {
+		if len(vm.Tests) == 0 {
+			<p class="mut">Ninguna prueba ha fallado.</p>
+		} else {
+			<ul class="corridas" role="list">
+				for _, t := range vm.Tests {
+					<li>
+						if t.Unstable {
+							@ui.PillIcon("aviso", "triangle-alert", "inestable")
+						} else {
+							@ui.PillIcon("neutro", "circle-x", burbuja(t.Fails)+" fallos")
+						}
+						<span class="mono reciente-motivo" title={ t.Name }>{ t.Name }</span>
+						<span class="corrida-hora">@ui.TimeEl(t.Last)</span>
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+templ verifyPast(vm VerifyVM) {
+	@ui.Panel(ui.PanelProps{Title: "Incidentes anteriores"}) {
+		<ul class="corridas" role="list">
+			for _, p := range vm.Past {
+				<li>
+					<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/incidentes/" + strconv.FormatInt(p.ID, 10)) }>#{ strconv.FormatInt(p.ID, 10) }</a>
+					<span class="reciente-motivo">{ p.Reason }</span>
+					if p.Length != "" {
+						<span class="mut">roto { p.Length }</span>
+					}
+					if p.ClosedBy != 0 {
+						<span class="mut">cerrado por <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(p.ClosedBy, 10)) }>{ "@" + strconv.FormatUint(p.ClosedBy, 10) }</a></span>
+					}
+					<span class="corrida-hora">@ui.TimeEl(p.Opened)</span>
+				</li>
+			}
+		</ul>
+	}
+}

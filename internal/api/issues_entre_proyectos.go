@@ -1,0 +1,129 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"sync"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/audit"
+	"jighub/internal/authz"
+	"jighub/internal/conv"
+	"jighub/internal/store"
+)
+
+// Issues entre proyectos en la API (docs/ISSUES.md, «Entre proyectos»). Todo es de la misma organización.
+//
+//	GET  .../issues/{n}           los lands de otro proyecto (`fixes otro#12`) traen `project`; si quien llama no puede leer ese
+//	                              proyecto, el land sale con `hidden: true` y sin agente ni motivo. `closed_by_project` dice de
+//	                              qué proyecto fue el land que lo cerró, y `moved_to` a dónde se transfirió (si se puede leer).
+//	POST .../issues/{n}/transfer  {"project": "<slug>"}: lo lleva a otro proyecto de la organización. Pide project.land en los dos.
+
+// readable pone en el contexto de la petición qué proyectos puede leer quien llama (conv.WithReadable): sin eso, una referencia o
+// un land de otro proyecto sale oculto. Es la misma regla que projectFor: un proyecto que no se puede leer es como uno que no existe.
+func (a *API) readable(h handler) handler {
+	return func(w http.ResponseWriter, r *http.Request, c caller) {
+		var mu sync.Mutex
+		known := map[uuid.UUID]bool{}
+		f := func(ctx context.Context, id uuid.UUID) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			if v, found := known[id]; found {
+				return v
+			}
+			good := false
+			if p, err := a.d.Q.ProjectByID(ctx, id); err == nil {
+				good = a.d.Authz.Can(ctx, c.actor, authz.ProjectRead, authz.ProjectRes(p))
+			}
+			known[id] = good
+			return good
+		}
+		h(w, r.WithContext(conv.WithReadable(r.Context(), f)), c)
+	}
+}
+
+type transferIn struct {
+	Project string `json:"project"` // slug del proyecto de destino, de la misma organización
+}
+
+type movedJSON struct {
+	Project string `json:"project"`
+	Number  int    `json:"number"`
+	URL     string `json:"url"`
+}
+
+type transferOut struct {
+	issueJSON
+	Org             string   `json:"org"`
+	Project         string   `json:"project"`
+	LostLabels      []string `json:"lost_labels,omitempty"`    // etiquetas del origen que el destino no tiene
+	LostMilestone   string   `json:"lost_milestone,omitempty"` // hito del origen que el destino no tiene (por título)
+	CarriedComments int      `json:"carried_comments"`
+	TransferredFrom string   `json:"transferred_from"` // «proyecto#n» de origen
+}
+
+// issueTransfer: POST /issues/{number}/transfer. Pide project.land en el proyecto de origen y en el de destino; el destino debe
+// ser de la misma organización, no estar archivado y poder leerse (si no, 404 como si no existiera). Responde 201 con el issue
+// nuevo, que es el que vale desde ahora: el de origen queda cerrado como «no se hará» y su dirección lleva al nuevo.
+func (a *API) issueTransfer(w http.ResponseWriter, r *http.Request, c caller) {
+	org, p, cp, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	n, good := a.issueNumber(w, r)
+	if !good {
+		return
+	}
+	ctx := r.Context()
+	if !a.can(ctx, c, authz.ProjectLand, p) {
+		a.deny(w, r, c, authz.ProjectLand, "project", p.ID.String())
+		return
+	}
+	if _, err := a.iss.Issues.Load(ctx, cp, n); err != nil {
+		a.failIssue(w, err)
+		return
+	}
+	var in transferIn
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Project == "" {
+		fail(w, http.StatusUnprocessableEntity, "invalid", "Falta `project`: el proyecto al que se transfiere.")
+		return
+	}
+	dest, err := a.d.Q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: in.Project})
+	if err != nil || !a.can(ctx, c, authz.ProjectRead, dest) {
+		fail(w, http.StatusNotFound, "not_found", "No existe ese proyecto en la organización o no tienes acceso.")
+		return
+	}
+	if !a.can(ctx, c, authz.ProjectLand, dest) {
+		a.deny(w, r, c, authz.ProjectLand, "project", dest.ID.String())
+		return
+	}
+	dcp := conv.Project{ID: dest.ID, OrgID: org.ID, OrgSlug: org.Slug, Slug: dest.Slug}
+	res, err := a.iss.Issues.Transfer(ctx, cp, n, dcp, c.convActor())
+	if err != nil {
+		a.failIssue(w, err)
+		return
+	}
+	a.au.Log(ctx, audit.Event{
+		OrgID: &org.ID, Action: audit.IssueTransferred, ResourceKind: "issue", IP: c.ip,
+		ResourceID: org.Slug + "/" + p.Slug + "#" + strconv.Itoa(n),
+		Detail:     map[string]any{"destino": org.Slug + "/" + dest.Slug + "#" + strconv.Itoa(res.Issue.Number), "origen": "api"},
+	}.By(c.actor))
+	full, err := a.iss.Issues.Load(ctx, dcp, res.Issue.Number)
+	if err != nil {
+		a.failIssue(w, err)
+		return
+	}
+	out := transferOut{
+		issueJSON: issueView(a.base(org, dest), full), Org: org.Slug, Project: dest.Slug,
+		LostLabels: res.LostLabels, LostMilestone: res.LostMilestone, CarriedComments: res.Comments,
+		TransferredFrom: p.Slug + "#" + strconv.Itoa(n),
+	}
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(out)
+}

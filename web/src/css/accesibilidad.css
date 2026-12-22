@@ -1,0 +1,45 @@
+/*
+ * Preferencias de accesibilidad del sistema que no son un tema más: colores forzados (alto contraste de Windows y de Chromium),
+ * más contraste y menos movimiento. Va al final de app.css. Estándar y método: docs/ACCESIBILIDAD.md.
+ */
+
+/* ---------- colores forzados ----------
+ * El navegador sustituye colores por los del sistema y quita fondos, sombras y degradados. Todo lo que solo se distinguía por uno
+ * de ellos (estado actual o seleccionado, anillo de foco hecho con box-shadow, indicador de pestaña) recibe un contorno o un borde,
+ * que sí sobreviven. El anillo global :focus-visible (outline) se conserva tal cual. */
+@media (forced-colors: active) {
+  /* Estado actual, pulsado o seleccionado: contorno del color de resalte, salvo si el control tiene el foco (ya lleva el suyo). */
+  :is(
+    .pestana[aria-current], .subtab[aria-current], .cab-mirar[aria-current], .cab-op[aria-current], .tema-modo button[aria-pressed='true'], .boton-icono[aria-pressed='true'], .boton-icono[aria-expanded='true'],
+    .conmutador a[aria-current='page'], .rango a[aria-current='true'], .ayuda-nav li a[aria-current='true'],
+    .tema[aria-current='true'], .disc-cat[aria-current='true'], .chip-filtro[aria-current='true'], .sin-agentes[aria-pressed='true'], .bandeja-fila[aria-current='true'], .filtro[aria-current='true'],
+    .menu-mas-cuerpo a[aria-current='true'], .vista-pie [aria-pressed='true'], .reac[aria-pressed='true'], .iss-menu-panel a[aria-current='true'],
+    .opcion-menu[aria-pressed='true'], .paleta-op[aria-selected='true'], .dl-item[aria-selected='true']
+  ):not(:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px }
+
+  /* Línea bajo la pestaña activa: era un fondo. */
+  .tab[aria-current='page']::after { background: Highlight; forced-color-adjust: none }
+
+  /* Foco que se pintaba con box-shadow. */
+  .paleta-campo:focus-within { outline: 2px solid Highlight; outline-offset: -2px }
+  .dl-lista:focus-visible .dl-item[aria-selected='true'] { outline: 2px solid Highlight; outline-offset: -2px }
+
+  /* Botones cuyo borde era transparente (la forma la daba el fondo). */
+  .btn-primario, .btn-peligro { border-color: ButtonText }
+  .cm-mas { border: 1px solid ButtonText }
+
+  /* Casilla marcada de las listas de tareas: el relleno desaparece, queda el icono y el borde. */
+  .casilla[aria-checked='true'] { border-color: Highlight; color: Highlight }
+}
+
+/* ---------- más contraste ---------- */
+@media (prefers-contrast: more) {
+  :root { --borde: var(--borde-control); --borde-fuerte: var(--borde-control) }
+}
+
+/* ---------- menos movimiento ----------
+ * La regla general (animaciones y transiciones a 0,01 ms, sin View Transitions) está en base.css; aquí lo que le faltaba. */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-delay: 0s !important; transition-delay: 0s !important }
+  .btn:active { transform: none }
+}

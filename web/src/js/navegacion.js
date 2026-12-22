@@ -1,0 +1,54 @@
+// Navegar con hx-boost no recarga: el <body> se funde sobre la página anterior. Lo de la página que se va no puede seguir
+// escribiendo en la nueva, y aquí se cortan los dos caminos por los que lo hacía:
+//  1. Una petición en vuelo (sondeo o refresco por SSE) responde después de navegar y pinta sobre el mismo selector: al fundir
+//     el <body> se abortan las lecturas de la página anterior.
+//  2. El morph conservaba el elemento que sondea, con la URL y el flujo de la página anterior, y seguía pidiendo lo de otro
+//     proyecto para siempre: una isla montada solo se conserva si la nueva es la misma isla con la misma fuente.
+
+// Lo usa morph.js: verdadero si el nodo viejo es una isla montada que el nuevo repite tal cual (nombre, data-src y hx-get). Solo
+// una isla con fuente (data-src o hx-get) es dueña de su DOM; las demás mejoran HTML del servidor, que hay que repintar.
+export const conservaIsla = (viejo, nuevo) =>
+  Boolean(viejo.dataset && viejo.dataset.montada && nuevo.dataset) &&
+  (nuevo.dataset.src !== undefined || nuevo.getAttribute('hx-get') !== null) &&
+  nuevo.dataset.island === viejo.dataset.island &&
+  nuevo.dataset.src === viejo.dataset.src &&
+  nuevo.getAttribute('hx-get') === viejo.getAttribute('hx-get')
+
+export function creaNavegacion(doc) {
+  const enVuelo = new Set() // lecturas htmx de la página actual que no son navegaciones
+  const corta = () => {
+    for (const xhr of enVuelo) xhr.abort()
+    enVuelo.clear()
+  }
+  return {
+    // htmx:beforeSend (ya no se puede cancelar: lo que llega aquí sale a la red).
+    enviada(e) {
+      const { xhr, target, requestConfig } = e.detail
+      if (target === doc.body || !requestConfig || requestConfig.verb !== 'get') return
+      enVuelo.add(xhr)
+      xhr.addEventListener('loadend', () => enVuelo.delete(xhr))
+    },
+    // htmx:beforeSwap: el que reemplaza el <body> es el cambio de página.
+    cambia(e) {
+      if (e.detail.shouldSwap && e.detail.target === doc.body) corta()
+    },
+    corta,
+    pendientes: () => enVuelo.size,
+  }
+}
+
+// Un formulario que vuelve a la misma pantalla puede quitar el botón pulsado («Reabrir», «Aceptar»): el foco cae al <body> y
+// quien usa teclado o lector de pantalla se queda sin sitio. Las lecturas (sondeos y refrescos) no mueven el foco.
+export function devuelveFoco(e, doc) {
+  const verbo = e.detail?.requestConfig?.verb
+  if (!verbo || verbo === 'get' || doc.activeElement !== doc.body) return
+  doc.getElementById('contenido')?.focus({ preventScroll: true })
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('htmx:afterSettle', (e) => devuelveFoco(e, document))
+  const n = creaNavegacion(document)
+  document.addEventListener('htmx:beforeSend', n.enviada)
+  document.addEventListener('htmx:beforeSwap', n.cambia)
+  addEventListener('popstate', n.corta) // atrás y adelante (antes de que htmx pida la página)
+}

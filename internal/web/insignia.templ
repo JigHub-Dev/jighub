@@ -1,0 +1,32 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// badgeSection es «Insignia para tu README» en Ajustes del proyecto: la vista previa, el markdown y un botón para copiarlo.
+templ badgeSection(b BadgeVM) {
+	<section class="seccion" aria-labelledby="ins-t">
+		<h2 id="ins-t">Insignia para tu README</h2>
+		<p class="mut">Dice si el tronco está en verde, sin probar, con incidente o sin verificador. Se actualiza sola: las copias en caché duran como mucho un minuto.</p>
+		if b.Public {
+			<p class="insignia-vista">
+				<img src={ b.Preview } alt="Vista previa de la insignia de estado" height="20"/>
+				<span class="mut">Vista previa con el estado de ahora mismo.</span>
+			</p>
+			<div class="insignia-md">
+				<div class="campo">
+					<label for="ins-md">Markdown</label>
+					<textarea class="entrada" id="ins-md" rows="5" readonly spellcheck="false">{ b.Markdown }</textarea>
+				</div>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Copiar", Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar": b.Markdown, "data-copiado": "Markdown copiado"}})
+				</div>
+			</div>
+			<p class="mut insignia-nota">Añade <code>?estilo=plano-cuadrado</code> a la dirección de la imagen para esquinas rectas.</p>
+		} else {
+			<div class="insignia-nota insignia-aviso">
+				@ui.PillIcon("aviso", "lock", b.Visib)
+				<span>La insignia solo la sirve un proyecto público y este no lo es: quien no tiene acceso no puede ver ni su estado. Cambia la visibilidad arriba si quieres usarla.</span>
+			</div>
+		}
+	</section>
+}

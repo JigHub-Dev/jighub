@@ -1,0 +1,186 @@
+package web
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"jighub/internal/blame"
+)
+
+// arbolDePrueba arma un lector de carpetas sobre un mapa ruta de carpeta -> entradas.
+func tArbol(m map[string][]Entry) func(rel string) ([]Entry, error) {
+	return func(rel string) ([]Entry, error) {
+		es, ok := m[rel]
+		if !ok {
+			return nil, os.ErrNotExist
+		}
+		return es, nil
+	}
+}
+
+func tCarpeta(path string) Entry {
+	return Entry{Name: path[strings.LastIndex(path, "/")+1:], Path: path, Dir: true, Files: 1}
+}
+
+func tArchivo(path string) Entry {
+	return Entry{Name: path[strings.LastIndex(path, "/")+1:], Path: path}
+}
+
+func tRutas(es []Entry) string {
+	var out []string
+	for _, e := range es {
+		out = append(out, e.Path)
+	}
+	return strings.Join(out, " > ")
+}
+
+func TestCompactChainSigueCarpetasDeUnSoloHijo(t *testing.T) {
+	list := tArbol(map[string][]Entry{
+		"a":     {tCarpeta("a/b")},
+		"a/b":   {tCarpeta("a/b/c")},
+		"a/b/c": {tArchivo("a/b/c/x.go"), tArchivo("a/b/c/y.go")},
+	})
+	if got := tRutas(compactChain(tCarpeta("a"), list, maxCadena)); got != "a > a/b > a/b/c" {
+		t.Errorf("cadena: %q", got)
+	}
+}
+
+func TestCompactChainSeParaDondeDebe(t *testing.T) {
+	casos := []struct {
+		nombre string
+		arbol  map[string][]Entry
+		quiere string
+	}{
+		{"un solo archivo", map[string][]Entry{"a": {tArchivo("a/x.go")}}, "a"},
+		{"una carpeta y un archivo", map[string][]Entry{"a": {tCarpeta("a/b"), tArchivo("a/x.go")}}, "a"},
+		{"dos carpetas", map[string][]Entry{"a": {tCarpeta("a/b"), tCarpeta("a/c")}}, "a"},
+		{"un enlace simbólico", map[string][]Entry{"a": {{Name: "l", Path: "a/l", Symlink: true}}}, "a"},
+		{"carpeta vacía", map[string][]Entry{"a": {}}, "a"},
+		{"el hijo no se puede leer", map[string][]Entry{"a": {tCarpeta("a/b")}}, "a > a/b"},
+	}
+	for _, c := range casos {
+		if got := tRutas(compactChain(tCarpeta("a"), tArbol(c.arbol), maxCadena)); got != c.quiere {
+			t.Errorf("%s: %q, quería %q", c.nombre, got, c.quiere)
+		}
+	}
+}
+
+func TestCompactChainTieneTope(t *testing.T) {
+	m := map[string][]Entry{}
+	ruta := "p0"
+	for i := 1; i <= 10; i++ {
+		hijo := ruta + "/p" + string(rune('0'+i%10))
+		m[ruta] = []Entry{tCarpeta(hijo)}
+		ruta = hijo
+	}
+	m[ruta] = []Entry{tArchivo(ruta + "/f.txt")}
+	ch := compactChain(tCarpeta("p0"), tArbol(m), maxCadena)
+	if len(ch) != maxCadena {
+		t.Fatalf("la cadena debe cortarse en %d tramos, tiene %d: %s", maxCadena, len(ch), tRutas(ch))
+	}
+	if ch[0].Path != "p0" || ch[maxCadena-1].Path != "p0/p1/p2/p3/p4/p5" {
+		t.Errorf("tramos: %s", tRutas(ch))
+	}
+}
+
+func TestCompactChainConErrorDeLista(t *testing.T) {
+	list := func(rel string) ([]Entry, error) { return nil, errors.New("jigd no responde") }
+	if ch := compactChain(tCarpeta("a"), list, maxCadena); len(ch) != 1 {
+		t.Errorf("con error la fila queda como estaba: %s", tRutas(ch))
+	}
+}
+
+func TestExistedBefore(t *testing.T) {
+	hist := []priorTouch{{Tx: 7, Op: "modify"}, {Tx: 5, Op: "add"}, {Tx: 4, Op: "delete"}, {Tx: 1, Op: "add"}}
+	casos := []struct {
+		tx        uint64
+		truncated bool
+		quiere    bool
+	}{
+		{7, false, true},  // lo anterior es el add de @5
+		{5, false, false}, // lo anterior es un borrado
+		{4, false, true},  // lo anterior es el add de @1
+		{1, false, false}, // nada antes: el cambio creó el archivo
+		{1, true, true},   // la historia leída pudo recortarse: no se afirma que lo creó
+		{9, false, true},
+	}
+	for _, c := range casos {
+		if got := existedBefore(hist, c.tx, c.truncated); got != c.quiere {
+			t.Errorf("existedBefore(@%d, truncada=%v) = %v", c.tx, c.truncated, got)
+		}
+	}
+	if existedBefore(nil, 3, false) {
+		t.Error("sin toques anteriores no existía")
+	}
+}
+
+func TestFillPriorEnlazaCadaBloqueAlAnterior(t *testing.T) {
+	vm := FileVM{Path: "src/a.go", L: codeLinks{Base: "/equipo/jig", Tx: 3},
+		Hist:  []priorTouch{{Tx: 2, Op: "modify"}, {Tx: 1, Op: "add"}},
+		Blame: []BlameLine{{Tx: 1}, {Tx: 1}, {Tx: 2}, {Tx: 2}, {Tx: 1}}}
+	vm.fillPrior(blame.Result{})
+	// el bloque de @1 (dos líneas) creó el archivo; el de @2 (líneas 3 y 4) se ve en @1 desde su primera línea
+	for _, i := range []int{0, 1} {
+		if vm.Blame[i].Prior != "" || !strings.Contains(vm.Blame[i].NoPrior, "creó el archivo") {
+			t.Errorf("línea %d: %+v", i+1, vm.Blame[i])
+		}
+	}
+	for _, i := range []int{2, 3} {
+		if vm.Blame[i].Prior != "/equipo/jig/archivo/@1/src/a.go#L3" || vm.Blame[i].NoPrior != "" {
+			t.Errorf("línea %d: %+v", i+1, vm.Blame[i])
+		}
+	}
+	// el último bloque vuelve a ser de @1: su ancla es su propia primera línea (la 5)
+	if vm.Blame[4].NoPrior == "" || vm.Blame[4].Prior != "" {
+		t.Errorf("línea 5: %+v", vm.Blame[4])
+	}
+}
+
+func TestFillPriorDiceLaVerdadSiElArchivoSeRenombro(t *testing.T) {
+	vm := FileVM{Path: "src/b.go", L: codeLinks{Base: "/equipo/jig", Tx: 3}, Hist: []priorTouch{{Tx: 2, Op: "add"}}, Blame: []BlameLine{{Tx: 1}, {Tx: 2}}}
+	vm.fillPrior(blame.Result{RenamedFrom: []string{"viejo.go"}})
+	if !strings.Contains(vm.Blame[0].NoPrior, "antes se llamaba distinto") || strings.Contains(vm.Blame[0].NoPrior, "creó el archivo") {
+		t.Errorf("con renombres no se puede decir que el cambio creó el archivo: %q", vm.Blame[0].NoPrior)
+	}
+	if vm.Blame[1].Prior != "" || vm.Blame[1].NoPrior == "" {
+		t.Errorf("@2 creó la ruta actual: %+v", vm.Blame[1])
+	}
+}
+
+func TestFillPriorTrasUnBorrado(t *testing.T) {
+	vm := FileVM{Path: "x.go", L: codeLinks{Base: "/e/p", Tx: 9}, Hist: []priorTouch{{Tx: 5, Op: "add"}, {Tx: 4, Op: "delete"}, {Tx: 1, Op: "add"}}, Blame: []BlameLine{{Tx: 5}}}
+	vm.fillPrior(blame.Result{})
+	if vm.Blame[0].Prior != "" || vm.Blame[0].NoPrior == "" {
+		t.Errorf("en @4 el archivo ya no existía: %+v", vm.Blame[0])
+	}
+}
+
+func TestZoneNoteTitleDiceZonaPatronesYQuienDecide(t *testing.T) {
+	n := ZoneNote{Zones: []string{"pagos"}, Rules: []string{"pagos/**"}}
+	t1 := n.Title(false)
+	for _, quiere := range []string{"Zona protegida «pagos»", "patrones: pagos/**", "esta ruta", "persona con permiso para aprobar", "política de zonas vigente"} {
+		if !strings.Contains(t1, quiere) {
+			t.Errorf("falta %q en %q", quiere, t1)
+		}
+	}
+	if t2 := n.Title(true); !strings.Contains(t2, "algo dentro de esta carpeta") {
+		t.Errorf("una carpeta se describe como carpeta: %q", t2)
+	}
+	if t3 := (ZoneNote{Zones: []string{"a", "b"}}).Title(false); !strings.Contains(t3, "Zonas protegidas «a, b»") || strings.Contains(t3, "patrones") {
+		t.Errorf("varias zonas, sin patrones: %q", t3)
+	}
+}
+
+func TestChainCrumbsLlevanElEnlaceDeCadaTramo(t *testing.T) {
+	l := codeLinks{Base: "/equipo/jig", Tx: 4}
+	got := chainCrumbs(l, []Entry{tCarpeta("a"), tCarpeta("a/b")})
+	if len(got) != 2 || got[0].Label != "a" || got[0].Href != "/equipo/jig/arbol/@4/a" || got[1].Href != "/equipo/jig/arbol/@4/a/b" {
+		t.Errorf("tramos: %+v", got)
+	}
+	row := EntryRow{Entry: tCarpeta("a"), Chain: got}
+	if row.ChainPath() != "a/b" {
+		t.Errorf("ruta de la cadena: %q", row.ChainPath())
+	}
+}

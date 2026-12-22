@@ -1,0 +1,335 @@
+package webhooks
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/netguard"
+	"jighub/internal/store"
+)
+
+// Cabeceras de cada entrega.
+const (
+	HeaderEvent     = "Jighub-Event"
+	HeaderDelivery  = "Jighub-Delivery"
+	HeaderEventID   = "Jighub-Event-Id"
+	HeaderSignature = "Jighub-Signature"
+)
+
+// Sign firma un cuerpo: `t=<segundos>,v1=<hex>` con v1 = HMAC-SHA256(secreto, "<t>.<cuerpo>"). La marca de tiempo va dentro
+// de lo firmado, así quien reciba puede rechazar entregas viejas (repetición).
+func Sign(secret string, at time.Time, body []byte) string {
+	t := strconv.FormatInt(at.Unix(), 10)
+	m := hmac.New(sha256.New, []byte(secret))
+	m.Write([]byte(t))
+	m.Write([]byte("."))
+	m.Write(body)
+	return "t=" + t + ",v1=" + hex.EncodeToString(m.Sum(nil))
+}
+
+// Verify comprueba la cabecera de firma de una entrega recibida. `tolerance` es lo más viejo que se acepta (5 minutos es lo
+// habitual); 0 no comprueba la hora. Quien recibe webhooks de jighub puede copiar esta función.
+func Verify(secret, header string, body []byte, now time.Time, tolerance time.Duration) error {
+	var ts string
+	var sigs []string
+	for _, part := range strings.Split(header, ",") {
+		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "t":
+			ts = v
+		case "v1":
+			sigs = append(sigs, v)
+		}
+	}
+	sec, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil || len(sigs) == 0 {
+		return errors.New("firma mal formada")
+	}
+	at := time.Unix(sec, 0)
+	if tolerance > 0 {
+		if d := now.Sub(at); d > tolerance || d < -tolerance {
+			return errors.New("la marca de tiempo está fuera de la tolerancia")
+		}
+	}
+	want := Sign(secret, at, body)
+	_, wantSig, _ := strings.Cut(want, ",v1=")
+	for _, s := range sigs {
+		if hmac.Equal([]byte(s), []byte(wantSig)) {
+			return nil
+		}
+	}
+	return errors.New("la firma no coincide")
+}
+
+// Backoff es la espera antes del reintento que sigue a `failed` intentos fallidos: 30 s, 2 min, 8 min, 32 min, 2 h 8 min…
+// con tope de 6 horas.
+func Backoff(failed int) time.Duration {
+	if failed < 1 {
+		failed = 1
+	}
+	d := 30 * time.Second
+	for i := 1; i < failed; i++ {
+		d *= 4
+		if d > 6*time.Hour {
+			return 6 * time.Hour
+		}
+	}
+	return d
+}
+
+// deliverClient es el cliente HTTP de las entregas: el común de salida (netguard), sin seguir redirecciones.
+type deliverClient struct {
+	http         *http.Client
+	allowPrivate bool
+}
+
+func newClient(allowPrivate bool) *deliverClient {
+	return &deliverClient{allowPrivate: allowPrivate, http: netguard.NewClient(netguard.Options{AllowPrivate: allowPrivate, Timeout: requestTimeout})}
+}
+
+func (c *deliverClient) checkURL(raw string) error {
+	if len(raw) > 2048 {
+		return errors.New("demasiado larga")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil {
+		return errors.New("dirección inválida")
+	}
+	if u.Scheme != "https" && !(c.allowPrivate && u.Scheme == "http") {
+		return errors.New("debe ser https")
+	}
+	if !c.allowPrivate {
+		h := u.Hostname()
+		if ip := net.ParseIP(h); ip != nil && netguard.Internal(ip) {
+			return errors.New("red privada")
+		}
+		if netguard.LocalName(h) {
+			return errors.New("nombre local")
+		}
+	}
+	return nil
+}
+
+// Result dice qué pasó con un intento.
+type Result struct {
+	Delivered bool
+	Retry     bool // volver a intentar más tarde
+	Status    int
+	Err       string
+}
+
+// Deliver hace un intento de entrega. `attempt` es el número de este intento (desde 1) y `max` el último permitido. Cuando el
+// intento falla y no quedan más, cuenta el fallo del webhook y lo pausa al llegar a MaxFailures.
+func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (Result, error) {
+	d, err := s.q.GetDelivery(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Result{}, nil
+	} else if err != nil {
+		return Result{Retry: true}, err
+	}
+	if d.State == "delivered" {
+		return Result{Delivered: true}, nil
+	}
+	w, err := s.q.GetWebhook(ctx, d.WebhookID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Result{}, nil
+	} else if err != nil {
+		return Result{Retry: true}, err
+	}
+	// Un reenvío manual sale aunque el webhook esté pausado; lo automático no.
+	if d.RedeliveryOf == nil && d.EventType != Ping && (!w.Active || w.PausedAt.Valid) {
+		s.record(ctx, d.ID, "failed", 0, "el webhook estaba pausado", "", 0, attempt)
+		return Result{}, nil
+	}
+	if err := s.withdraw(ctx, &d); err != nil { // reintentos y reenvíos: el comentario pudo borrarse después
+		return Result{Retry: true}, err
+	}
+	body, err := s.body(w, d)
+	if err != nil {
+		slog.Warn("webhooks: no se pudo preparar el cuerpo", "entrega", d.ID, "error", err) // el detalle, solo aquí
+		s.record(ctx, d.ID, "failed", 0, "no se pudo preparar el mensaje para este formato", "", 0, attempt)
+		return Result{}, nil
+	}
+	sec, err := open(s.master, w.SecretSealed)
+	if err != nil {
+		s.record(ctx, d.ID, "failed", 0, "no se pudo leer el secreto", "", 0, attempt)
+		return Result{}, nil
+	}
+	if err := s.client.checkURL(w.Url); err != nil {
+		s.record(ctx, d.ID, "failed", 0, "la dirección ya no es válida: "+err.Error(), "", 0, attempt)
+		s.fail(ctx, w, "La dirección no es válida con la política de esta instalación.", true)
+		return Result{}, nil
+	}
+
+	switch over, err := s.overDay(ctx, w.ID); {
+	case err != nil:
+		return Result{Retry: true}, err
+	case over != "": // no es fallo del destino: no cuenta para pausar el webhook
+		s.record(ctx, d.ID, "failed", 0, over, "", 0, attempt)
+		return Result{Err: over}, nil
+	}
+
+	start := time.Now()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, w.Url, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	req.Header.Set("User-Agent", "jighub-webhooks/1")
+	req.Header.Set(HeaderEvent, d.EventType)
+	req.Header.Set(HeaderDelivery, d.ID.String())
+	req.Header.Set(HeaderEventID, d.EventID.String())
+	req.Header.Set(HeaderSignature, Sign(sec, s.now(), body))
+	resp, err := s.client.http.Do(req)
+	ms := int(time.Since(start).Milliseconds())
+	if err != nil {
+		msg := cleanErr(err)
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err // sin la dirección, que puede llevar un secreto en la ruta
+		}
+		slog.Info("webhooks: la entrega no salió", "entrega", d.ID, "error", err)
+		return s.afterFailure(ctx, w, d, attempt, max, 0, msg, "", ms), nil
+	}
+	defer resp.Body.Close()
+	excerpt, _ := io.ReadAll(io.LimitReader(resp.Body, excerptMaxBytes))
+	ex := strings.ToValidUTF8(strings.TrimSpace(string(excerpt)), "")
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		s.record(ctx, d.ID, "delivered", resp.StatusCode, "", ex, ms, attempt)
+		_ = s.q.ResetWebhookFailures(ctx, w.ID)
+		return Result{Delivered: true, Status: resp.StatusCode}, nil
+	}
+	msg := "respondió " + strconv.Itoa(resp.StatusCode)
+	if resp.StatusCode == http.StatusGone {
+		s.record(ctx, d.ID, "failed", resp.StatusCode, msg, ex, ms, attempt)
+		s.fail(ctx, w, "El destino respondió 410 (ya no existe).", true)
+		return Result{Status: resp.StatusCode, Err: msg}, nil
+	}
+	return s.afterFailure(ctx, w, d, attempt, max, resp.StatusCode, msg, ex, ms), nil
+}
+
+func (s *Service) afterFailure(ctx context.Context, w store.Webhook, d store.WebhookDelivery, attempt, max, status int, msg, excerpt string, ms int) Result {
+	last := attempt >= max
+	state := "pending"
+	if last {
+		state = "failed"
+	}
+	s.record(ctx, d.ID, state, status, msg, excerpt, ms, attempt)
+	if last {
+		s.fail(ctx, w, "", false)
+	}
+	return Result{Retry: !last, Status: status, Err: msg}
+}
+
+// fail cuenta una entrega agotada y pausa el webhook al llegar al tope (o de inmediato con `now`).
+func (s *Service) fail(ctx context.Context, w store.Webhook, reason string, now bool) {
+	n, err := s.q.BumpWebhookFailures(ctx, w.ID)
+	if err != nil {
+		return
+	}
+	if now || int(n) >= MaxFailures {
+		if reason == "" {
+			reason = fmt.Sprintf("%d entregas seguidas fallaron.", n)
+		}
+		if err := s.q.PauseWebhook(ctx, store.PauseWebhookParams{ID: w.ID, PausedReason: reason}); err == nil {
+			slog.Warn("webhooks: pausado por fallos", "webhook", w.ID, "motivo", reason)
+			s.tellPaused(ctx, w, reason)
+		}
+	}
+}
+
+// tellPaused deja en la bandeja de quien creó el webhook que se pausó: si no, solo se entera si entra a mirarlo.
+func (s *Service) tellPaused(ctx context.Context, w store.Webhook, reason string) {
+	if w.CreatedBy == nil || w.PausedAt.Valid {
+		return
+	}
+	if _, err := s.q.InsertNotification(ctx, store.InsertNotificationParams{UserID: *w.CreatedBy, Kind: "webhook-pausado", Urgency: "inmediata",
+		Subject: "webhook:" + w.ID.String(), Title: "Se pausó tu webhook «" + w.Name + "»", Body: reason, Href: "/avisos", Detail: []byte("{}")}); err != nil {
+		slog.Warn("webhooks: no se pudo avisar de la pausa", "webhook", w.ID, "error", err)
+	}
+}
+
+func (s *Service) record(ctx context.Context, id uuid.UUID, state string, status int, errMsg, excerpt string, ms, attempt int) {
+	entry, _ := json.Marshal([]Attempt{{N: attempt, At: s.now().UTC(), Status: status, Ms: ms, Error: errMsg}})
+	p := store.RecordDeliveryAttemptParams{ID: id, State: state, Error: errMsg, ResponseExcerpt: excerpt, Entry: entry}
+	if status > 0 {
+		v := int32(status)
+		p.StatusCode = &v
+	}
+	m := int32(ms)
+	p.DurationMs = &m
+	if err := s.q.RecordDeliveryAttempt(ctx, p); err != nil {
+		slog.Warn("webhooks: no se pudo anotar el intento", "entrega", id, "error", err)
+	}
+}
+
+// Lo que ve la persona cuando la petición no sale. Son textos fijos: el error de red lleva direcciones internas y del
+// resolutor. Un nombre que no existe y uno que apunta a una red interna se dicen igual.
+const (
+	errAddress = "no se pudo usar la dirección: el nombre no existe o apunta a una red que no se permite"
+	errTimeout = "no respondió a tiempo (10 s)"
+	errTLS     = "falló la conexión segura (certificado o TLS)"
+	errConnect = "no se pudo conectar con el destino"
+	errCut     = "la conexión se cortó antes de recibir la respuesta"
+	errOther   = "no se pudo completar la petición"
+)
+
+func cleanErr(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	var dns *net.DNSError
+	var slow net.Error
+	var cert *tls.CertificateVerificationError
+	var op *net.OpError
+	switch m := err.Error(); { // el texto solo sirve para clasificar
+	case errors.Is(err, netguard.ErrBlocked), errors.As(err, &dns):
+		return errAddress
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &slow) && slow.Timeout():
+		return errTimeout
+	case errors.As(err, &cert), strings.Contains(m, "tls:"), strings.Contains(m, "x509:"), strings.Contains(m, "HTTP response to HTTPS client"):
+		return errTLS
+	case errors.As(err, &op) && op.Op == "dial":
+		return errConnect
+	case errors.As(err, &op), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return errCut
+	}
+	return errOther
+}
+
+// body arma lo que se envía según el formato del webhook.
+func (s *Service) body(w store.Webhook, d store.WebhookDelivery) ([]byte, error) {
+	if w.Format == "json" {
+		return d.Payload, nil
+	}
+	var env Envelope
+	if err := json.Unmarshal(d.Payload, &env); err != nil {
+		return nil, err
+	}
+	switch w.Format {
+	case "slack":
+		return SlackBody(env), nil
+	case "discord":
+		return DiscordBody(env), nil
+	}
+	return nil, fmt.Errorf("formato desconocido %q", w.Format)
+}

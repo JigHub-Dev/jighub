@@ -1,0 +1,33 @@
+/* Servidor OAuth 2.1: consentimiento, aplicaciones autorizadas, aplicaciones de quien desarrolla. */
+
+.app-logo { width: 40px; height: 40px; border-radius: var(--r-control); object-fit: cover; flex: none; background: var(--sup-panel-2) }
+.app-logo-vacio { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--borde); color: var(--texto-2); font: 600 17px/1 var(--f-titulo) }
+.app-logo-grande { width: 56px; height: 56px; font-size: 22px }
+
+.consent-cab, .app-cab { display: flex; align-items: flex-start; gap: var(--e4) }
+.consent-cab { margin-bottom: var(--e6) }
+.consent-cab h1 { font: 600 var(--t-pagina)/1.15 var(--f-titulo); letter-spacing: -.022em; overflow-wrap: anywhere }
+.consent-cab p, .app-cab p { margin-top: var(--e1); color: var(--texto-2); max-width: var(--medida-lectura) }
+.app-cab h1 { font: 600 var(--t-pagina)/1.15 var(--f-titulo); letter-spacing: -.022em; overflow-wrap: anywhere }
+.consent-cab > div, .app-cab > div { min-width: 0 }
+
+.consent-form > .seccion + .seccion { margin-top: var(--e6) }
+.consent-permisos { list-style: none; margin: 0 0 var(--e3); padding: 0; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.consent-permisos li { display: flex; align-items: center; justify-content: space-between; gap: var(--e3) var(--e4); flex-wrap: wrap; padding: var(--e3) var(--e4) }
+.consent-permisos li + li { border-top: 1px solid var(--borde) }
+.consent-lista { margin-top: var(--e3) }
+.consent-form .form-acciones { flex-wrap: wrap; margin-top: var(--e4) }
+
+.oauth-datos { display: grid; grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr); gap: var(--e3) var(--e5); align-items: baseline; margin: 0 }
+.oauth-datos dt { color: var(--texto-2); font-size: var(--t-pequeno) }
+.oauth-datos dd { margin: 0; min-width: 0; overflow-wrap: anywhere }
+.oauth-datos code { font: 500 var(--t-codigo)/1.5 var(--f-codigo) }
+.oauth-datos .secreto { max-width: 40rem }
+.oauth-en-linea { display: inline-block; margin-left: var(--e3) }
+.oauth-aprobar { margin-top: var(--e5) }
+
+@media (max-width: 560px) {
+  .oauth-datos { grid-template-columns: minmax(0, 1fr); gap: var(--e1) }
+  .oauth-datos dd + dt { margin-top: var(--e3) }
+  .consent-cab { gap: var(--e3) }
+}

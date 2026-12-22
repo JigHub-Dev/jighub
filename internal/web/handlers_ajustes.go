@@ -1,0 +1,766 @@
+package web
+
+import (
+	"context"
+	"encoding/base64"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/accounts"
+	"jighub/internal/audit"
+	"jighub/internal/auth"
+	"jighub/internal/authz"
+	"jighub/internal/social"
+	"jighub/internal/store"
+	"jighub/internal/tokens"
+	"jighub/internal/web/ui"
+)
+
+// ---- perfil ----
+
+func (s *Server) profileView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	s.render(w, r, http.StatusOK, profilePage(s.profileVM(w, r, u)))
+}
+
+// profileAgain devuelve «Editar perfil» con lo que la persona escribió y por qué no se guardó.
+func (s *Server) profileAgain(w http.ResponseWriter, r *http.Request, u store.User, err error) {
+	vm := s.profileVM(w, r, u)
+	f := r.PostForm
+	if f.Has("display_name") {
+		in := profileInput(r, "display_name")
+		vm.Account.DisplayName, vm.Account.Bio, vm.Account.Company, vm.Account.Location = in.DisplayName, in.Bio, in.Company, in.Location
+	}
+	if f.Has("visibilidad_perfil") {
+		vm.Account.ProfileHidden = f.Get("oculto") == "on"
+	}
+	keepPresentation(&vm.Present, r)
+	vm.FlashKind, vm.Flash = "peligro", keptText(messageFor(r.Context(), err, formNotSaved))
+	s.render(w, r, http.StatusUnprocessableEntity, profilePage(vm))
+}
+
+func (s *Server) profileVM(w http.ResponseWriter, r *http.Request, u store.User) ProfileVM {
+	vm := ProfileVM{Page: s.pageFor(w, r, u, "Perfil", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Perfil"}), Account: u}
+	vm.PhotoHash = s.photosNow(r.Context())[strings.ToLower(u.Handle)].Hash
+	if t, ok := s.personTarget(r.Context(), u, u.Handle); ok {
+		vm.Present = s.presentationVM(r, t)
+	}
+	return vm
+}
+
+// profileSave guarda la página «Editar perfil»: se valida todo antes de guardar nada. Un envío parcial solo toca lo que trae.
+func (s *Server) profileSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	if !s.formOrFail(w, r) {
+		return
+	}
+	const back = "/ajustes/perfil"
+	ctx := r.Context()
+	var apply func(context.Context) error
+	if r.PostForm.Has("readme") || r.PostForm.Has("fijado1") || r.PostForm.Has("estado") || r.PostForm.Has("enlace_url") {
+		t, ok := s.personTarget(ctx, u, u.Handle)
+		if !ok {
+			s.notFound(w, r)
+			return
+		}
+		var err error
+		if apply, err = s.presentationParse(r, t); err != nil {
+			s.profileAgain(w, r, u, err)
+			return
+		}
+	}
+	if r.PostForm.Has("display_name") {
+		if _, err := s.accounts.UpdateOwnProfile(ctx, c, profileInput(r, "display_name")); err != nil {
+			s.profileAgain(w, r, u, err)
+			return
+		}
+	}
+	if apply != nil {
+		if err := apply(ctx); err != nil {
+			s.profileAgain(w, r, u, err)
+			return
+		}
+	}
+	var err error
+	if r.PostForm.Has("visibilidad_perfil") {
+		err = s.q.SetUserProfileFlags(ctx, store.SetUserProfileFlagsParams{ID: u.ID, ProfileHidden: r.PostFormValue("oculto") == "on", AgentPublic: u.AgentPublic, DeclaredModel: u.DeclaredModel})
+	}
+	if err != nil {
+		s.profileAgain(w, r, u, err)
+		return
+	}
+	s.finish(w, r, back, nil, "Perfil guardado.")
+}
+
+// ---- seguridad: passkeys y formas de entrada ----
+
+// viasDeEntrada nombra, sin repetir, las cuentas externas vinculadas: «GitHub o Google».
+func viasDeEntrada(ids []IdentityRow) string {
+	var v []string
+	for _, i := range ids {
+		if !slices.Contains(v, i.Label) {
+			v = append(v, i.Label)
+		}
+	}
+	return strings.Join(v, " o ")
+}
+
+func (s *Server) securityView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	ctx := r.Context()
+	vm := SecurityVM{Page: s.pageFor(w, r, u, "Seguridad", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Seguridad"})}
+	creds, err := s.q.ListCredentials(ctx, u.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus passkeys", err.Error())
+		return
+	}
+	ids, err := s.q.ListIdentities(ctx, u.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus formas de entrada", err.Error())
+		return
+	}
+	for _, cr := range creds {
+		vm.Passkeys = append(vm.Passkeys, PasskeyRow{ID: base64.RawURLEncoding.EncodeToString(cr.CredentialID), Name: cr.Name, Created: cr.CreatedAt.Time, LastUsed: cr.LastUsedAt.Time})
+	}
+	linked := map[string]bool{}
+	for _, id := range ids {
+		linked[id.Provider] = true
+		label := id.Provider
+		if p, ok := s.social.Get(id.Provider); ok {
+			label = p.Label()
+		} else if l, ok := s.ssoIdentityLabel(ctx, id.Provider); ok {
+			label = l
+		}
+		email := ""
+		if id.Email != nil {
+			email = *id.Email
+		}
+		vm.Identities = append(vm.Identities, IdentityRow{ID: id.ID, Provider: id.Provider, Label: label, Login: id.Login, Email: email, Last: id.LastLoginAt.Time})
+	}
+	for _, p := range s.social.All() {
+		if !linked[p.Name()] {
+			vm.Linkable = append(vm.Linkable, ProviderLink{Name: p.Name(), Label: p.Label(), Href: "/ajustes/seguridad/vincular/" + p.Name()})
+		}
+	}
+	vm.CanRemove = len(creds)+len(ids) > 1
+	if rows, err := s.q.ListAuditForActor(ctx, store.ListAuditForActorParams{ActorID: &u.ID, ID: 1 << 62, Limit: 12}); err == nil {
+		for _, a := range rows {
+			label := auditLabels[a.Action]
+			if label == "" {
+				label = a.Action
+			}
+			vm.Activity = append(vm.Activity, AuditRow{At: a.At.Time, Action: label, Resource: auditResource(a.ResourceKind, a.ResourceID), Result: a.Result, IP: a.Ip, Detail: auditDetail(a.Detail)})
+		}
+	}
+	s.render(w, r, http.StatusOK, securityPage(vm))
+}
+
+func (s *Server) passkeyBegin(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	if s.rateLimited(w, r) {
+		return
+	}
+	id, creation, err := s.auth.BeginAddPasskey(r.Context(), u.ID)
+	if err != nil {
+		s.ceremonyFail(w, r, http.StatusInternalServerError, err, ceremonyNotStarted)
+		return
+	}
+	s.auth.SetCookie(w, auth.CeremonyCookie, id.String(), 5*time.Minute)
+	s.writeJSON(w, http.StatusOK, creation)
+}
+
+func (s *Server) passkeyFinish(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	if s.rateLimited(w, r) {
+		return
+	}
+	id, err := s.ceremonyID(r)
+	if err != nil {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.auth.FinishAddPasskey(r.Context(), id, u.ID, r.URL.Query().Get("nombre"), c.IP, r); err != nil {
+		s.ceremonyFail(w, r, http.StatusBadRequest, err, ceremonyNotDone)
+		return
+	}
+	s.auth.SetCookie(w, auth.CeremonyCookie, "", -1)
+	// Acaba de usar la passkey nueva en una sesión confirmada: no se le pide al instante siguiente.
+	if err := s.auth.RaiseConfirmation(r.Context(), u.ID, sessionToken(r), auth.ProofPasskey); err != nil {
+		slog.ErrorContext(r.Context(), "confirmar: no se pudo anotar la passkey nueva", "error", err)
+	}
+	s.avisoSet(w, "ok", "Passkey añadida.")
+	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": "/ajustes/seguridad"})
+}
+
+func (s *Server) passkeyRemove(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	raw, err := base64.RawURLEncoding.DecodeString(r.PathValue("id"))
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	s.finish(w, r, "/ajustes/seguridad", s.auth.RemovePasskey(r.Context(), u.ID, raw, c.IP), "Passkey quitada.")
+}
+
+func (s *Server) identityRemove(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	s.finish(w, r, "/ajustes/seguridad", s.auth.RemoveIdentity(r.Context(), u.ID, id, c.IP), "Forma de entrada desvinculada.")
+}
+
+// ---- tokens ----
+
+var ttlChoices = []int{7, 30, 60, 90}
+
+// projectOpts son los proyectos que la cuenta que pide puede leer (para limitar un token a algunos).
+func (s *Server) projectOpts(r *http.Request, u store.User) ([]ProjectOpt, map[uuid.UUID]string) {
+	names := map[uuid.UUID]string{}
+	var opts []ProjectOpt
+	visible, _ := s.authz.VisibleProjects(r.Context(), authz.ActorOf(u))
+	orgs := map[uuid.UUID]string{}
+	for _, p := range visible {
+		slug, ok := orgs[p.OrgID]
+		if !ok {
+			if o, err := s.q.GetOrg(r.Context(), p.OrgID); err == nil {
+				slug = o.Slug
+			}
+			orgs[p.OrgID] = slug
+		}
+		label := ui.FullName(slug, p.Slug)
+		names[p.ID] = label
+		opts = append(opts, ProjectOpt{ID: p.ID, Label: label})
+	}
+	return opts, names
+}
+
+func permOpts(checked map[string]bool) []PermOpt {
+	var out []PermOpt
+	for _, a := range authz.TokenGrantable {
+		out = append(out, PermOpt{Action: string(a), Label: authz.ActionLabel(a), Checked: checked[string(a)]})
+	}
+	return out
+}
+
+// tokensVM arma la lista de tokens de `owner`; base es donde cuelgan los formularios.
+func (s *Server) tokensVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, owner store.User, base string, pg Page) (TokensVM, error) {
+	rows, err := s.tokens.List(r.Context(), c, owner)
+	if err != nil {
+		return TokensVM{}, err
+	}
+	opts, names := s.projectOpts(r, u)
+	vm := TokensVM{Page: pg, Owner: owner, Base: base, Perms: permOpts(map[string]bool{string(authz.ProjectRead): true}), Projects: opts, TTLDays: ttlChoices}
+	replaced := map[uuid.UUID]bool{} // los que ya tienen sucesor y solo esperan a apagarse
+	for _, t := range rows {
+		if t.RotatedFrom != nil {
+			replaced[*t.RotatedFrom] = true
+		}
+	}
+	for _, t := range rows {
+		row := TokenRow{ID: t.ID, Name: t.Name, Prefix: t.Prefix, Created: t.CreatedAt.Time, Expires: t.ExpiresAt.Time, LastUsed: t.LastUsedAt.Time, Replaced: replaced[t.ID]}
+		have := map[string]bool{}
+		for _, p := range t.Permissions {
+			have[p] = true
+		}
+		for _, a := range authz.TokenGrantable { // en el orden del formulario, no el alfabético
+			if have[string(a)] {
+				row.Perms = append(row.Perms, authz.ActionLabel(a))
+			}
+		}
+		for _, id := range t.ProjectIds {
+			if n, ok := names[id]; ok {
+				row.Projects = append(row.Projects, n)
+			} else {
+				row.Projects = append(row.Projects, "un proyecto al que no ves")
+			}
+		}
+		vm.Rows = append(vm.Rows, row)
+	}
+	return vm, nil
+}
+
+func (s *Server) tokensView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	pg := s.pageFor(w, r, u, "Tokens", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Tokens"})
+	vm, err := s.tokensVM(w, r, u, c, u, "/ajustes/tokens", pg)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus tokens", err.Error())
+		return
+	}
+	vm.ShowAgents = true
+	preloadTokenForm(&vm, r)
+	s.render(w, r, http.StatusOK, tokensPage(vm))
+}
+
+// preloadTokenForm deja el formulario de un token nuevo marcado según la URL: ?nombre=…&permiso=project.read&permiso=project.propose&proyecto=org/proyecto.
+// Solo marca; crear el token sigue siendo un envío de la persona. Los permisos que un token no puede llevar se ignoran.
+func preloadTokenForm(vm *TokensVM, r *http.Request) {
+	q := r.URL.Query()
+	if n := strings.TrimSpace(q.Get("nombre")); n != "" && len(n) <= 80 {
+		vm.Form.Name = n
+	}
+	if want := q["permiso"]; len(want) > 0 {
+		set := map[string]bool{}
+		for _, p := range want {
+			if authz.IsTokenGrantable(authz.Action(p)) {
+				set[p] = true
+			}
+		}
+		if len(set) > 0 {
+			vm.Perms = permOpts(set)
+		}
+	}
+	for _, label := range q["proyecto"] {
+		for i := range vm.Projects {
+			if vm.Projects[i].Label == label {
+				vm.Projects[i].Checked, vm.Some = true, true
+			}
+		}
+	}
+}
+
+// parseTokenForm lee el formulario de un token nuevo.
+func parseTokenForm(r *http.Request) tokens.CreateInput {
+	in := tokens.CreateInput{Name: formVal(r, "nombre")}
+	if d, err := strconv.Atoi(formVal(r, "dias")); err == nil && d > 0 {
+		in.TTL = time.Duration(d) * 24 * time.Hour
+	}
+	for _, p := range r.PostForm["permiso"] {
+		in.Permissions = append(in.Permissions, authz.Action(p))
+	}
+	if formVal(r, "alcance") == "algunos" {
+		for _, p := range r.PostForm["proyecto"] {
+			if id, err := uuid.Parse(p); err == nil {
+				in.ProjectIDs = append(in.ProjectIDs, id)
+			}
+		}
+		if len(in.ProjectIDs) == 0 {
+			in.ProjectIDs = []uuid.UUID{uuid.Nil} // «algunos» sin elegir ninguno es un error, no «todos»
+		}
+	}
+	return in
+}
+
+func (s *Server) tokenCreate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	if !s.formOrFail(w, r) {
+		return
+	}
+	in := parseTokenForm(r)
+	in.Owner = u
+	raw, tok, err := s.tokens.Create(r.Context(), c, in)
+	if err != nil {
+		s.finish(w, r, "/ajustes/tokens", err, "")
+		return
+	}
+	s.showTokenSecret(w, r, u, c, u, raw, tok.Name, "/ajustes/tokens")
+}
+
+func (s *Server) tokenRevoke(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	s.finish(w, r, "/ajustes/tokens", s.tokens.Revoke(r.Context(), c, id), "Token revocado.")
+}
+
+func (s *Server) tokenRotate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	raw, tok, err := s.tokens.Rotate(r.Context(), c, id, 0)
+	if err != nil {
+		s.finish(w, r, "/ajustes/tokens", err, "")
+		return
+	}
+	s.showTokenSecret(w, r, u, c, u, raw, tok.Name, "/ajustes/tokens")
+}
+
+// showTokenSecret muestra el secreto una sola vez (nunca se guarda en claro ni queda en caché).
+func (s *Server) showTokenSecret(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, owner store.User, raw, name, base string) {
+	noStore(w)
+	if owner.ID == u.ID {
+		pg := Page{Title: "Token nuevo", User: &u, Active: "ajustes", Crumbs: []Crumb{{Label: "Ajustes", Href: "/ajustes/perfil"}, {Label: "Tokens", Href: base}, {Label: "Token nuevo"}}}
+		vm, err := s.tokensVM(w, r, u, c, owner, base, pg)
+		if err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus tokens", err.Error())
+			return
+		}
+		vm.Secret, vm.SecretName, vm.ShowAgents = raw, name, true
+		s.render(w, r, http.StatusOK, tokensPage(vm))
+		return
+	}
+	vm, ok := s.agentVMFor(w, r, u, c, owner, "")
+	if !ok {
+		return
+	}
+	vm.Tokens.Secret, vm.Tokens.SecretName = raw, name
+	s.render(w, r, http.StatusOK, agentPage(vm))
+}
+
+// ---- agentes ----
+
+func (s *Server) agentsView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	ctx := r.Context()
+	vm := AgentsVM{Page: s.pageFor(w, r, u, "Agentes", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Agentes"}), Base: "/ajustes/agentes",
+		Roles: []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer}}
+	agents, err := s.q.ListAgentsOfUser(ctx, &u.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus agentes", err.Error())
+		return
+	}
+	for _, a := range agents {
+		vm.Agents = append(vm.Agents, AgentRow{User: a, Responsible: "tú", Href: "/ajustes/agentes/" + a.Handle})
+	}
+	orgs, _ := s.q.ListOrgsForUser(ctx, u.ID)
+	for _, o := range orgs {
+		if s.authz.Can(ctx, c.Actor, authz.OrgAgentCreate, authz.OrgRes(o.ID)) {
+			vm.Orgs = append(vm.Orgs, store.Organization{ID: o.ID, Slug: o.Slug, Name: o.Name})
+		}
+	}
+	s.render(w, r, http.StatusOK, agentsPage(vm))
+}
+
+func (s *Server) agentCreate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	if !s.formOrFail(w, r) {
+		return
+	}
+	in := accounts.AgentInput{Handle: formVal(r, "handle"), DisplayName: formVal(r, "nombre"), Bio: formVal(r, "bio")}
+	back, next := "/ajustes/agentes", "/ajustes/agentes/"
+	if slug := formVal(r, "responsable"); slug != "" && slug != "yo" {
+		org, err := s.q.GetOrgBySlug(r.Context(), slug)
+		if err != nil {
+			s.notFound(w, r)
+			return
+		}
+		in.Org = &org
+		in.OrgRole = authz.Role(formVal(r, "rol"))
+		next = "/orgs/" + org.Slug + "/agentes/"
+	}
+	a, err := s.accounts.CreateAgent(r.Context(), c, in)
+	if err != nil {
+		s.finish(w, r, back, err, "")
+		return
+	}
+	s.finish(w, r, next+a.Handle, nil, "Agente creado. Crea su primer token abajo.")
+}
+
+// loadAgent resuelve el agente de la ruta (de /ajustes/agentes/{handle} o /orgs/{org}/agentes/{handle}) y comprueba que
+// quien pide lo gestiona. Un agente ajeno responde 404, no 403.
+func (s *Server) loadAgent(w http.ResponseWriter, r *http.Request, c accounts.Caller) (store.User, string, bool) {
+	a, err := s.q.GetUserByHandle(r.Context(), r.PathValue("handle"))
+	if err != nil || a.Kind != "agent" || !s.authz.Can(r.Context(), c.Actor, authz.AgentManage, authz.AgentRes(a)) {
+		s.notFound(w, r)
+		return a, "", false
+	}
+	base := "/ajustes/agentes/" + a.Handle
+	if slug := r.PathValue("org"); slug != "" {
+		base = "/orgs/" + slug + "/agentes/" + a.Handle
+	}
+	return a, base, true
+}
+
+func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, a store.User, base string) (AgentVM, bool) {
+	ctx := r.Context()
+	if base == "" {
+		base = "/ajustes/agentes/" + a.Handle
+		if a.ResponsibleOrgID != nil {
+			if o, err := s.q.GetOrg(ctx, *a.ResponsibleOrgID); err == nil {
+				base = "/orgs/" + o.Slug + "/agentes/" + a.Handle
+			}
+		}
+	}
+	crumbs := []Crumb{{Label: "Ajustes", Href: "/ajustes/perfil"}, {Label: "Agentes", Href: "/ajustes/agentes"}, {Label: a.Handle}}
+	vm := AgentVM{Agent: a, Base: base}
+	switch {
+	case a.ResponsibleOrgID != nil:
+		o, err := s.q.GetOrg(ctx, *a.ResponsibleOrgID)
+		if err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la organización responsable", err.Error())
+			return vm, false
+		}
+		vm.Org, vm.Resp = &o, "La organización "+o.Name
+		vm.OrgBound = s.orgBound(ctx, a)
+		vm.PhotoHash = s.photosNow(ctx)[strings.ToLower(a.Handle)].Hash
+		crumbs = []Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: o.Name, Href: "/orgs/" + o.Slug}, {Label: "Agentes", Href: "/orgs/" + o.Slug + "/agentes"}, {Label: a.Handle}}
+	case a.ResponsibleUserID != nil:
+		vm.Resp = "Tú"
+		if *a.ResponsibleUserID != u.ID {
+			if ru, err := s.q.GetUser(ctx, *a.ResponsibleUserID); err == nil {
+				vm.Resp = "@" + ru.Handle
+			}
+		}
+	}
+	vm.Page = s.pageFor(w, r, u, "Agente "+a.Handle, "ajustes", crumbs...)
+	access, err := s.q.ListProjectAccessOfUser(ctx, &a.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los accesos del agente", err.Error())
+		return vm, false
+	}
+	for _, ac := range access {
+		vm.Access = append(vm.Access, AgentRoleRow{Project: ui.FullName(ac.OrgSlug, ac.ProjectSlug), Href: "/" + ac.OrgSlug + "/" + ac.ProjectSlug, Role: authz.Role(ac.Role), Via: ac.Via})
+	}
+	tv, err := s.tokensVM(w, r, u, c, a, base+"/tokens", vm.Page)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los tokens del agente", err.Error())
+		return vm, false
+	}
+	vm.Tokens = tv
+	return vm, true
+}
+
+func (s *Server) agentView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	a, base, ok := s.loadAgent(w, r, c)
+	if !ok {
+		return
+	}
+	vm, ok := s.agentVMFor(w, r, u, c, a, base)
+	if !ok {
+		return
+	}
+	s.render(w, r, http.StatusOK, agentPage(vm))
+}
+
+func (s *Server) agentSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	a, base, ok := s.loadAgent(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	_, err := s.accounts.UpdateAgent(r.Context(), c, a, profileInput(r, "nombre"))
+	s.finish(w, r, base, err, "Perfil del agente guardado.")
+}
+
+func (s *Server) agentToggle(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	a, base, ok := s.loadAgent(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	off := formVal(r, "estado") == "desactivar"
+	msg := "Agente reactivado."
+	if off {
+		msg = "Agente desactivado: sus tokens se revocaron."
+	}
+	s.finish(w, r, base, s.accounts.SetAgentDisabled(r.Context(), c, a, off), msg)
+}
+
+func (s *Server) agentTokenCreate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	a, base, ok := s.loadAgent(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	in := parseTokenForm(r)
+	in.Owner = a
+	raw, tok, err := s.tokens.Create(r.Context(), c, in)
+	if err != nil {
+		s.finish(w, r, base, err, "")
+		return
+	}
+	s.showTokenSecret(w, r, u, c, a, raw, tok.Name, base)
+}
+
+func (s *Server) agentTokenRevoke(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	_, base, ok := s.loadAgent(w, r, c)
+	id, err := uuid.Parse(r.PathValue("id"))
+	if !ok || err != nil {
+		if ok {
+			s.notFound(w, r)
+		}
+		return
+	}
+	s.finish(w, r, base, s.tokens.Revoke(r.Context(), c, id), "Token revocado.")
+}
+
+func (s *Server) agentTokenRotate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	a, base, ok := s.loadAgent(w, r, c)
+	id, err := uuid.Parse(r.PathValue("id"))
+	if !ok || err != nil {
+		if ok {
+			s.notFound(w, r)
+		}
+		return
+	}
+	raw, tok, err := s.tokens.Rotate(r.Context(), c, id, 0)
+	if err != nil {
+		s.finish(w, r, base, err, "")
+		return
+	}
+	s.showTokenSecret(w, r, u, c, a, raw, tok.Name, base)
+}
+
+// ---- entrada social ----
+
+func (s *Server) providerOr404(w http.ResponseWriter, r *http.Request) (social.Provider, bool) {
+	p, ok := s.social.Get(r.PathValue("provider"))
+	if !ok {
+		s.notFound(w, r)
+	}
+	return p, ok
+}
+
+func (s *Server) beginSocial(w http.ResponseWriter, r *http.Request, p social.Provider, link *uuid.UUID, invitation string) {
+	st := social.NewState()
+	id, err := s.auth.BeginOAuth(r.Context(), auth.OAuthData{Provider: p.Name(), State: st.State, Nonce: st.Nonce, Verifier: st.Verifier, LinkUser: link, Invitation: invitation})
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos empezar la entrada", err.Error())
+		return
+	}
+	to, err := p.AuthURL(r.Context(), social.RedirectURL(s.cfg.BaseURL, p.Name()), st)
+	if err != nil {
+		s.fail(w, r, http.StatusBadGateway, "No pudimos hablar con "+p.Label(), err.Error())
+		return
+	}
+	s.auth.SetCookie(w, auth.CeremonyCookie, id.String(), 10*time.Minute)
+	s.sendOut(w, r, to, "Te llevamos a "+p.Label())
+}
+
+// SocialAskVM es la pantalla que ve quien llega a /entrar/{provider} por un enlace.
+type SocialAskVM struct {
+	AuthPage
+	Provider ProviderLink
+	Creates  bool // al volver puede crearse una cuenta
+}
+
+// socialAsk no empieza nada: un enlace (de un correo o de otra web) no puede abrir sesión ni crear una cuenta. La ceremonia la
+// empieza el botón, que envía un formulario desde jighub.
+func (s *Server) socialAsk(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.providerOr404(w, r)
+	if !ok {
+		return
+	}
+	invitation := strings.TrimSpace(r.URL.Query().Get("invitacion"))
+	vm := SocialAskVM{AuthPage: AuthPage{Title: "Entrar con " + p.Label(), Origin: s.origin, Terms: s.terms()},
+		Creates: s.cfg.Signup == auth.SignupOpen || invitation != ""}
+	for _, l := range s.providerLinks(invitation) {
+		if l.Name == p.Name() {
+			vm.Provider = l
+		}
+	}
+	noStore(w)
+	s.render(w, r, http.StatusOK, socialAskPage(vm))
+}
+
+func (s *Server) socialStart(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.providerOr404(w, r)
+	if !ok {
+		return
+	}
+	if s.entryLimited(w, r) {
+		return
+	}
+	s.beginSocial(w, r, p, nil, strings.TrimSpace(r.URL.Query().Get("invitacion")))
+}
+
+func (s *Server) socialLink(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	p, ok := s.providerOr404(w, r)
+	if !ok || !s.confirmedFor(w, r, u, "/ajustes/seguridad") { // lo que sigue sale del sitio: no hay envío que guardar
+		return
+	}
+	s.beginSocial(w, r, p, &u.ID, "")
+}
+
+// loginFailed registra una entrada fallida y vuelve a la pantalla de entrada con el motivo.
+func (s *Server) loginFailed(w http.ResponseWriter, r *http.Request, provider string, why error) {
+	s.audit.Log(r.Context(), audit.Event{Action: audit.LoginFailed, ResourceKind: "auth", ResourceID: provider, Result: audit.Denied, IP: clientIP(r), ActorKind: "person",
+		Detail: map[string]any{"motivo": why.Error()}})
+	msg := why.Error()
+	if !isUserFacing(why) {
+		msg = "No pudimos completar la entrada con " + provider + ". Inténtalo de nuevo."
+	}
+	s.avisoSet(w, "peligro", msg)
+	http.Redirect(w, r, "/entrar", http.StatusSeeOther)
+}
+
+func (s *Server) socialCallback(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.providerOr404(w, r)
+	if !ok {
+		return
+	}
+	if s.entryLimited(w, r) {
+		return
+	}
+	ctx := r.Context()
+	id, err := s.ceremonyID(r)
+	if err != nil {
+		s.loginFailed(w, r, p.Label(), err)
+		return
+	}
+	d, err := s.auth.TakeOAuth(ctx, id)
+	s.auth.SetCookie(w, auth.CeremonyCookie, "", -1)
+	if err == nil && d.Confirm != nil { // «confirma que eres tú»: ni entra ni vincula
+		s.socialConfirm(w, r, p, d)
+		return
+	}
+	q := r.URL.Query()
+	switch {
+	case err != nil:
+		s.loginFailed(w, r, p.Label(), err)
+		return
+	case d.Provider != p.Name() || d.State == "" || q.Get("state") != d.State:
+		s.loginFailed(w, r, p.Label(), errString("la respuesta no corresponde a tu petición (state); empieza de nuevo"))
+		return
+	case q.Get("error") != "":
+		s.avisoSet(w, "aviso", p.Label()+" no autorizó la entrada.")
+		http.Redirect(w, r, "/entrar", http.StatusSeeOther)
+		return
+	case q.Get("code") == "":
+		s.loginFailed(w, r, p.Label(), errString("falta el código de autorización"))
+		return
+	}
+	if d.LinkUser != nil {
+		if cu, ok := s.currentUser(r); !ok || cu.ID != *d.LinkUser {
+			s.loginFailed(w, r, p.Label(), errString("la vinculación empezó con otra cuenta: entra y vuelve a intentarlo"))
+			return
+		}
+	}
+	prof, err := p.Profile(ctx, social.RedirectURL(s.cfg.BaseURL, p.Name()), q.Get("code"), social.State{State: d.State, Nonce: d.Nonce, Verifier: d.Verifier})
+	if err != nil {
+		s.loginFailed(w, r, p.Label(), err)
+		return
+	}
+	out, err := s.auth.LoginWithProfile(ctx, prof, d, auth.SocialOptions{
+		Policy: s.cfg.Signup, UserAgent: r.UserAgent(), IP: clientIP(r), NoFirst: true, AllowNew: s.auth.AllowNewAccount,
+		OnCreate: func(ctx context.Context, q *store.Queries, u store.User, first bool) error {
+			if first { // el primero de la instalación es dueño de su organización
+				return q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: s.org.ID, UserID: u.ID, Role: string(authz.RoleOwner)})
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		if d.LinkUser != nil {
+			s.finish(w, r, "/ajustes/seguridad", err, "")
+			return
+		}
+		s.loginFailed(w, r, p.Label(), err)
+		return
+	}
+	if out.Linked {
+		s.finish(w, r, "/ajustes/seguridad", nil, p.Label()+" vinculado a tu cuenta.")
+		return
+	}
+	if out.Pending != uuid.Nil { // la cuenta tiene verificación en dos pasos: sin sesión hasta presentar el código
+		s.beginSecondFactorPage(w, r, out.Pending)
+		return
+	}
+	s.startSession(w, out.Token)
+	if out.Created {
+		s.newAccount(r, out.User, viaSignupProvider)
+	}
+	if out.Created && s.needsOrg(ctx, out.User) {
+		s.avisoSet(w, "info", "Tu cuenta está lista. Crea tu organización para empezar.")
+		http.Redirect(w, r, "/orgs", http.StatusSeeOther)
+		return
+	}
+	dest := "/proyectos" // que devuelve a lo que se venía a abrir
+	if out.Created {
+		dest = newAccountDest(r)
+	}
+	http.Redirect(w, r, dest, http.StatusSeeOther)
+}
+
+type errString string
+
+func (e errString) Error() string { return string(e) }

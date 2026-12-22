@@ -1,0 +1,13 @@
+/* Estado del flujo en vivo en la franja del proyecto: icono y texto, nunca solo color. Solo tokens. */
+.franja-en-vivo { display: inline-flex; align-items: center }
+.franja-en-vivo[hidden] { display: none }
+.franja-en-vivo .fv { display: none; align-items: center; gap: var(--e1) }
+.franja-en-vivo[data-vivo-estado='en-vivo'] .fv-vivo { display: inline-flex }
+.franja-en-vivo[data-vivo-estado='reconectando'] .fv-caido { display: inline-flex }
+.fv-vivo .i { color: var(--ok-texto) }
+.fv-caido { color: var(--aviso-texto) }
+.fv-caido .i { color: var(--aviso-texto) }
+@keyframes vivo-girar { to { transform: rotate(360deg) } }
+@media (prefers-reduced-motion: no-preference) {
+  .fv-caido .i { animation: vivo-girar 1.2s linear infinite }
+}

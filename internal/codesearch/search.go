@@ -1,0 +1,426 @@
+package codesearch
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/obs"
+	"jighub/internal/tope"
+)
+
+// Topes de una búsqueda: el motor es RE2 (lineal), pero un patrón grande sobre todo un árbol sigue costando minutos de núcleo.
+const (
+	// maxSearchTime es el plazo de una petición; se mira antes de cada línea.
+	maxSearchTime = 10 * time.Second
+	// maxSearchWork es el trabajo de una petición, en bytes mirados por instrucciones del programa.
+	maxSearchWork = 4_000_000_000
+	// Cada persona (o dirección, sin sesión) gasta como mucho budgetTime de búsqueda cada budgetWindow.
+	budgetWindow = time.Minute
+	budgetTime   = 30 * time.Second
+)
+
+// ErrQuota dice que quien busca ya gastó su tiempo de búsqueda de este rato.
+var ErrQuota = errors.New("has gastado mucho tiempo de búsqueda: espera un minuto")
+
+type spending struct {
+	from time.Time
+	used time.Duration
+}
+
+var spent = struct {
+	sync.Mutex
+	m map[uuid.UUID]spending
+}{m: map[uuid.UUID]spending{}}
+
+// overBudget dice si who ya gastó lo suyo en este rato.
+func overBudget(who uuid.UUID, now time.Time) bool {
+	spent.Lock()
+	defer spent.Unlock()
+	s := spent.m[who]
+	return now.Sub(s.from) < budgetWindow && s.used >= budgetTime
+}
+
+// charge apunta a who el tiempo que duró una búsqueda.
+func charge(who uuid.UUID, from, to time.Time) {
+	spent.Lock()
+	defer spent.Unlock()
+	if len(spent.m) > 10_000 {
+		for k, s := range spent.m {
+			if to.Sub(s.from) >= budgetWindow {
+				delete(spent.m, k)
+			}
+		}
+	}
+	s := spent.m[who]
+	if to.Sub(s.from) >= budgetWindow {
+		s = spending{from: from}
+	}
+	s.used += to.Sub(from)
+	spent.m[who] = s
+}
+
+// ErrBusy dice que no quedó hueco para buscar.
+var ErrBusy = errors.New("hay demasiadas búsquedas a la vez: espera unos segundos y vuelve a intentarlo")
+
+// Memoria de la búsqueda. Cada una aparta MemoryPerSearch del reparto de los trabajos pesados (tope.Heavy; lo hace la web antes de
+// leer nada) y no corren más de las que caben en MemoryAll ni en lo más que el reparto da a las peticiones (tope.Heavy.Max).
+// MemoryPerSearch es lo peor medido redondeado hacia arriba: con archivos de 1 MiB, lo vivo no pasa de 16 MB por búsqueda y lo que el
+// proceso toma de más llega a 38 MB por búsqueda con tres a la vez (azar_ataque_test.go, TestAzarVivo).
+const (
+	MemoryPerSearch = 40 << 20
+	MemoryAll       = 128 << 20
+)
+
+// slotsFor es cuántas búsquedas corren a la vez cuando el reparto da room a las peticiones; nunca menos de una.
+func slotsFor(room int64) int {
+	return max(1, min(tope.Half(), int(min(MemoryAll, room)/MemoryPerSearch)))
+}
+
+// searchSlots limita las búsquedas a la vez en la instalación; cada persona, una. Se arma en el primer uso (slots), con el reparto
+// ya configurado al arrancar.
+var (
+	slotsMu     sync.Mutex
+	searchSlots *tope.Pool
+)
+
+func slots() *tope.Pool {
+	slotsMu.Lock()
+	defer slotsMu.Unlock()
+	if searchSlots == nil {
+		searchSlots = tope.New(slotsFor(tope.Heavy.Max()), 1, 10*time.Second)
+	}
+	return searchSlots
+}
+
+// Request es una búsqueda sobre una lista de archivos ya filtrada por ruta, lenguaje y agente.
+type Request struct {
+	Project    uuid.UUID
+	Files      []File // en el orden en que se quieren los resultados
+	Matcher    *Matcher
+	Context    int // líneas de contexto a cada lado (2)
+	MaxMatches int // se deja de buscar al llegar a tantas líneas coincidentes (1000)
+}
+
+// FileResult es un archivo con coincidencias.
+type FileResult struct {
+	File
+	Found *Found
+}
+
+// Result es lo hallado.
+type Result struct {
+	Files      []FileResult
+	Lines      int  // líneas coincidentes en total (cuando Cut, al menos tantas)
+	Cut        bool // se dejó de buscar al llegar al tope
+	Slow       bool // se cortó por plazo o por trabajo: otra vez, con el servidor más libre, puede dar más
+	Considered int  // archivos entre los que se buscó
+	Candidates int  // los que pasaron la preselección del índice
+	Broken     int  // archivos en los que buscar falló: el resultado está incompleto y no se guarda
+	Unindexed  int  // archivos cuyo texto no está en el índice (tope del proyecto o limpieza): no se buscó en ellos
+	Elapsed    time.Duration
+}
+
+// DefaultMaxMatches es el tope de líneas coincidentes por búsqueda.
+const DefaultMaxMatches = 1000
+
+// Una tanda es lo que se trae y se tiene en memoria a la vez: hasta batchFiles archivos y batchBytes de contenido (un archivo
+// indexado nunca pasa de MaxIndexBytes). Así los archivos grandes van de uno en uno, en un solo hilo.
+const (
+	batchFiles = 64
+	batchBytes = MaxIndexBytes
+)
+
+// Esperan hueco como mucho maxWaiting peticiones en toda la instalación y waitingEach por persona; las demás reciben
+// ErrBusy al momento.
+var maxWaiting = 2 * tope.Half()
+
+const waitingEach = 1
+
+var waiting = struct {
+	sync.Mutex
+	n  int
+	by map[uuid.UUID]int
+}{by: map[uuid.UUID]int{}}
+
+// enqueue apunta a who en la cola de espera si cabe.
+func enqueue(who uuid.UUID, known bool) bool {
+	waiting.Lock()
+	defer waiting.Unlock()
+	if waiting.n >= maxWaiting || (known && waiting.by[who] >= waitingEach) {
+		return false
+	}
+	waiting.n++
+	if known {
+		waiting.by[who]++
+	}
+	return true
+}
+
+func dequeue(who uuid.UUID, known bool) {
+	waiting.Lock()
+	defer waiting.Unlock()
+	waiting.n--
+	if known {
+		if waiting.by[who]--; waiting.by[who] <= 0 {
+			delete(waiting.by, who)
+		}
+	}
+}
+
+// slot toma un hueco de búsqueda, esperando solo si hay sitio en la cola. La cuota se mira antes y otra vez tras esperar.
+func slot(ctx context.Context) (release func(), err error) {
+	who, known, _ := tope.Who(ctx)
+	if known && overBudget(who, time.Now()) {
+		return nil, ErrQuota
+	}
+	all := slots()
+	release, ok := all.TryAcquire(ctx)
+	if ok {
+		return release, nil
+	}
+	if enqueue(who, known) {
+		release, ok = all.Acquire(ctx)
+		dequeue(who, known)
+	}
+	if !ok {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, ErrBusy
+	}
+	if known && overBudget(who, time.Now()) {
+		release()
+		return nil, ErrQuota
+	}
+	return release, nil
+}
+
+type heldKey struct{}
+
+// held es el hueco que una petición tomó con Enter, o por qué no lo consiguió.
+type held struct {
+	release func()
+	left    atomic.Bool
+	err     error
+	worked  atomic.Int64 // lo que esta petición lleva trabajando con hueco: filtrar y buscar comparten un plazo
+	visitor bool         // sin sesión: su plazo es VisitorSearchTime
+}
+
+// timeLeft es lo que queda del plazo de la búsqueda de esta petición.
+func timeLeft(ctx context.Context) time.Duration {
+	if h, ok := ctx.Value(heldKey{}).(*held); ok {
+		limit := maxSearchTime
+		if h.visitor {
+			limit = VisitorSearchTime
+		}
+		return limit - time.Duration(h.worked.Load())
+	}
+	return maxSearchTime
+}
+
+// Enter toma el hueco de búsqueda de una petición antes de que aparte memoria, para no esperar con ella apartada: Select y
+// Search con el contexto devuelto no piden otro. Si no lo consigue, Refused dice por qué y esas llamadas fallan con lo mismo.
+// Quien llama a Enter llama siempre a Leave.
+func Enter(ctx context.Context) context.Context {
+	release, err := slot(ctx)
+	return context.WithValue(ctx, heldKey{}, &held{release: release, err: err})
+}
+
+// Refused es la negativa que recibió Enter; nil si hay hueco o no se llamó.
+func Refused(ctx context.Context) error {
+	if h, ok := ctx.Value(heldKey{}).(*held); ok {
+		return h.err
+	}
+	return nil
+}
+
+// Leave suelta el hueco de Enter. Se puede llamar más de una vez, y sin Enter no hace nada.
+func Leave(ctx context.Context) {
+	if h, ok := ctx.Value(heldKey{}).(*held); ok && h.err == nil {
+		h.left.Store(true)
+		h.release()
+	}
+}
+
+// turn toma un hueco de búsqueda para quien pide (o usa el de Enter) y le apunta, al soltarlo, el tiempo que trabajó con él.
+func turn(ctx context.Context) (done func(), err error) {
+	who, known, _ := tope.Who(ctx)
+	release := func() {}
+	if h, ok := ctx.Value(heldKey{}).(*held); ok && !h.left.Load() {
+		if h.err != nil {
+			return nil, h.err
+		}
+		if known && overBudget(who, time.Now()) {
+			return nil, ErrQuota
+		}
+	} else if release, err = slot(ctx); err != nil {
+		return nil, err
+	}
+	from := time.Now()
+	return func() {
+		if h, ok := ctx.Value(heldKey{}).(*held); ok {
+			h.worked.Add(int64(time.Since(from)))
+		}
+		// Primero la cuota: quien espera el hueco la vuelve a mirar en cuanto se suelta.
+		if known {
+			charge(who, from, time.Now())
+		}
+		release()
+	}, nil
+}
+
+// Search busca en los archivos que el índice sabe. Los omitidos no aparecen (Progress los cuenta) y los que no están en el índice
+// se cuentan en Result.Unindexed.
+func Search(ctx context.Context, db DB, req Request) (Result, error) {
+	done, err := turn(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	defer done()
+	start := time.Now()
+	deadline := start.Add(timeLeft(ctx))
+	var work atomic.Int64
+	over := func() bool { return ctx.Err() != nil || work.Load() > maxSearchWork || time.Now().After(deadline) }
+	cost := int64(max(req.Matcher.cost, 1))
+	stop := func(scanned int) bool {
+		work.Add(int64(scanned) * cost)
+		return over()
+	}
+	// Una expresión regular usa un solo núcleo por búsqueda: con los huecos, nunca más de la mitad de la máquina.
+	workers := 4
+	if req.Matcher.Literal == "" {
+		workers = 1
+	}
+	res := Result{Considered: len(req.Files)}
+	maxMatches := req.MaxMatches
+	if maxMatches <= 0 {
+		maxMatches = DefaultMaxMatches
+	}
+	seen := map[string]bool{}
+	var hashes []string
+	for _, f := range req.Files {
+		if f.Hash != "" && !seen[f.Hash] {
+			seen[f.Hash] = true
+			hashes = append(hashes, f.Hash)
+		}
+	}
+	// Qué hay en el índice se mira antes y después de la preselección: un archivo que no salió en ella solo se da por mirado si
+	// estaba en los dos momentos (entre medias se puede borrar o indexar).
+	before, err := indexed(ctx, db, req.Project, hashes)
+	if err != nil {
+		return res, err
+	}
+	cands, err := candidates(ctx, db, req.Project, hashes, req.Matcher.Need)
+	if err != nil {
+		return res, err
+	}
+	after, err := indexed(ctx, db, req.Project, hashes)
+	if err != nil {
+		return res, err
+	}
+	isCand := make(map[string]bool, len(cands))
+	for _, h := range cands {
+		isCand[h] = true
+	}
+	var todo []File
+	for _, f := range req.Files {
+		if isCand[f.Hash] {
+			todo = append(todo, f)
+			continue
+		}
+		_, was := before[f.Hash]
+		_, is := after[f.Hash]
+		if f.Hash != "" && !(was && is) { // sin huella no se indexa nunca: Progress lo cuenta entre los omitidos
+			res.Unindexed++
+		}
+	}
+	res.Candidates = len(todo)
+	for len(todo) > 0 && !res.Cut {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		if over() {
+			res.Cut, res.Slow = true, true
+			break
+		}
+		n, size := 1, todo[0].Size
+		for n < min(batchFiles, len(todo)) && size+todo[n].Size <= batchBytes {
+			size += todo[n].Size
+			n++
+		}
+		batch := todo[:n]
+		todo = todo[n:]
+		var need []string
+		dup := map[string]bool{}
+		for _, f := range batch {
+			if !dup[f.Hash] {
+				dup[f.Hash] = true
+				need = append(need, f.Hash)
+			}
+		}
+		texts, err := contents(ctx, db, req.Project, need)
+		if err != nil {
+			return res, err
+		}
+		found := make([]*Found, len(batch))
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, workers)
+		// Lo ya hallado en la tanda: con el tope cubierto no se abren más archivos, para no retener líneas que se van a tirar.
+		var got, broken atomic.Int64
+		for i, f := range batch {
+			text, ok := texts[f.Hash]
+			if !ok { // era candidato y ya no está
+				res.Unindexed++
+				continue
+			}
+			sem <- struct{}{}
+			if res.Lines+int(got.Load()) >= maxMatches {
+				break
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() { <-sem }()
+				done := false
+				defer func() {
+					if !done {
+						broken.Add(1)
+					}
+				}()
+				defer obs.Rescue("codesearch.busqueda")
+				if !over() {
+					if found[i] = find(req.Matcher, text, req.Context, stop); found[i] != nil {
+						got.Add(int64(found[i].Matches))
+					}
+				}
+				done = true
+			}()
+		}
+		wg.Wait()
+		res.Broken += int(broken.Load())
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		if over() {
+			res.Cut, res.Slow = true, true // puede que a esta tanda le falten archivos
+		}
+		for i, f := range batch {
+			if found[i] == nil {
+				continue
+			}
+			res.Files = append(res.Files, FileResult{File: f, Found: found[i]})
+			res.Lines += found[i].Matches
+			if res.Lines >= maxMatches {
+				res.Cut = true
+				break
+			}
+		}
+	}
+	res.Elapsed = time.Since(start)
+	return res, nil
+}

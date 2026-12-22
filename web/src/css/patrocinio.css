@@ -1,0 +1,15 @@
+/* Patrocinio simulado. Solo tokens del sistema; sin estilos en línea. Lo simulado se ve siempre: aviso fijo y etiqueta. */
+.simulado { display: flex; align-items: flex-start; gap: var(--e3); padding: var(--e3) var(--e4); margin-bottom: var(--e5); border: 1px solid var(--aviso-borde, var(--borde-fuerte)); border-radius: var(--r-control); background: var(--aviso-fondo, var(--sup-panel-2)); color: var(--aviso-texto, var(--texto)) }
+.simulado > .i { margin-top: 3px; flex: none }
+.simulado p { max-width: var(--medida-lectura) }
+.btn-patrocinar .i { color: var(--aviso-texto) }
+.btn-simulado { padding: 1px 6px; border-radius: var(--r-pildora); background: var(--aviso-fondo, var(--neutro-fondo)); color: var(--aviso-texto, var(--texto-2)); font-size: var(--t-micro) }
+.patrocinio-titular { font: 600 var(--t-subtitulo)/1.3 var(--f-titulo); letter-spacing: -.015em; margin-bottom: var(--e3); max-width: var(--medida-lectura) }
+.patrocinio-texto { max-width: var(--medida-lectura); white-space: pre-line; color: var(--texto-2); margin-bottom: var(--e5); overflow-wrap: anywhere }
+.patrocinio-form { display: grid; gap: var(--e5); max-width: none; margin-bottom: var(--e6) }
+.patrocinio-form fieldset { display: grid; gap: var(--e3); padding: var(--e4) var(--e5); border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.patrocinio-form legend { padding: 0 var(--e2); font-weight: 600 }
+.nivel-fila { display: grid; grid-template-columns: minmax(0, 1fr) 7rem minmax(0, 1.4fr); gap: var(--e3); align-items: end }
+@media (max-width: 640px) { .nivel-fila { grid-template-columns: minmax(0, 1fr) } }
+.patrocinio-mio { margin-bottom: var(--e5) }
+.patrocinio-mio form { margin-top: var(--e3) }

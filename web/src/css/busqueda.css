@@ -1,0 +1,65 @@
+/* ---------- búsqueda de texto exacto y expresiones regulares (/buscar?modo=texto) ---------- */
+.pagina-busqueda .tabs { margin: 0 0 var(--e5); padding: 0 }
+.busq-form { display: grid; gap: var(--e3); margin-bottom: var(--e5) }
+.busq-form .buscador .entrada { font-family: var(--f-codigo); font-size: var(--t-cuerpo) }
+.buscador-error { border-color: var(--peligro-texto) }
+.busq-opciones { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e5) }
+.busq-opciones .marca-fila { gap: var(--e2); font-size: var(--t-pequeno); color: var(--texto-2); min-height: 32px; cursor: pointer }
+.busq-opciones input[type='checkbox'] { width: 16px; height: 16px; margin: 0; accent-color: var(--accion) }
+.busq-en { display: inline-flex; align-items: center; gap: var(--e2); margin-left: auto; font-size: var(--t-pequeno); color: var(--texto-2) }
+.busq-ayuda { font-size: var(--t-pequeno); color: var(--texto-2) }
+.busq-ayuda summary { display: inline-block; padding: var(--e1) 0; color: var(--accion-texto); cursor: pointer; font-weight: 500 }
+.busq-ayuda summary:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; border-radius: var(--r-fila) }
+.busq-ayuda-cuerpo { margin-top: var(--e2); padding: var(--e4); border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel); display: grid; gap: var(--e3) }
+.busq-ayuda dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--e2) var(--e5); margin: 0 }
+.busq-ayuda dt { font-weight: 600; color: var(--texto) }
+.busq-ayuda dd { margin: 0; line-height: 1.7; max-width: 75ch }
+.busq-ayuda code { font-size: 12.5px }
+.busq-ejemplos-t { font-weight: 600; color: var(--texto) }
+.busq-ejemplos { list-style: none; display: grid; gap: var(--e1) }
+.busq-ejemplos li { display: flex; flex-wrap: wrap; gap: var(--e1) var(--e3); align-items: baseline }
+.busq-ejemplos a { color: var(--accion-texto) }
+
+.busq-res { min-width: 0 }
+.busq-error, .busq-indexando { display: flex; gap: var(--e3); align-items: flex-start; padding: var(--e4); border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.busq-error { border-color: var(--peligro-texto); background: var(--peligro-fondo); color: var(--peligro-texto) }
+.busq-error .mut { color: inherit; opacity: .9 }
+.busq-error-t { font-weight: 600; color: var(--texto) }
+.busq-error .busq-error-t { color: inherit }
+.busq-indexando > .i, .busq-error > .i { flex: none; margin-top: 2px }
+.busq-indexando > div { display: grid; gap: var(--e2); min-width: 0 }
+.busq-indexando progress { width: min(360px, 100%); height: 6px; accent-color: var(--accion) }
+
+.busq-resumen { display: grid; gap: var(--e1); margin-bottom: var(--e4) }
+.busq-resumen strong { font-weight: 600 }
+.busq-nota { font-size: var(--t-pequeno); max-width: 75ch }
+.busq-nota a { color: var(--accion-texto) }
+
+.busq-lista { gap: var(--e4) }
+.busq-archivo-cab { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); min-height: 40px; padding: 0 var(--e4); background: var(--sup-panel-2) }
+.busq-archivo-cab .res-ruta { padding: var(--e2) 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.busq-archivo-cab .res-meta { float: none; padding: 0; flex: none }
+.busq-dir { color: var(--texto-3); font-weight: 400 }
+.busq-codigo { padding: var(--e1) 0 }
+.busq-l { display: flex; align-items: baseline; width: max-content; min-width: 100% }
+.busq-l .res-n { flex: none; color: var(--texto-3); text-decoration: none }
+.busq-l .res-n:hover { color: var(--accion-texto); text-decoration: underline }
+.busq-t { white-space: pre; padding-right: var(--e4) }
+.busq-l:not(.busq-l-hit) .busq-t { color: var(--texto-3) }
+.busq-l-hit { background: var(--sup-activa) }
+.busq-l-hit .res-n { color: var(--texto); font-weight: 600 }
+.busq-corte { margin: var(--e1) 0; border-top: 1px dashed var(--borde-fuerte) }
+.busq-elipsis { color: var(--texto-3); user-select: none }
+.busq-pagina { display: flex; align-items: center; justify-content: center; gap: var(--e4); margin-top: var(--e6) }
+.busq-pagina [aria-disabled='true'] { opacity: .45; pointer-events: none }
+
+@media (max-width: 700px) {
+  .busq-en { margin-left: 0 }
+  .busq-ayuda dl { grid-template-columns: minmax(0, 1fr); gap: var(--e1) }
+  .busq-ayuda dd { margin-bottom: var(--e2) }
+  .busq-archivo-cab { flex-wrap: wrap; padding: var(--e1) var(--e3) }
+  .busq-archivo-cab .res-meta { white-space: normal }
+  .busq-opciones .marca-fila { min-height: 44px }
+  .busq-l { width: auto; min-width: 0 }
+  .busq-t { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere }
+}

@@ -1,0 +1,61 @@
+package web
+
+import "jighub/internal/web/ui"
+
+templ moderationActionsSection(vm ModerationVM) {
+	<section class="seccion" id="acciones" aria-labelledby="ac-t">
+		<h2 id="ac-t">Ocultos y vaciados <span class="mut">{ itoaC(len(vm.Acciones)) }</span></h2>
+		<p class="mut">No se elimina nada: deshacer devuelve lo que había.</p>
+		if len(vm.Acciones) > 0 {
+			<ul class="filas" role="list">
+				for _, a := range vm.Acciones {
+					<li class="fila">
+						<div class="fila-id">
+							<div>
+								<b><a href={ templ.SafeURL(a.Href) }>{ a.Label }</a></b>
+								<small class="datos-linea">
+									<span>{ clipStr(a.Reason, 120) }</span>
+									if a.By != "" {
+										<span>{ "por @" + a.By }</span>
+									}
+									@ui.TimeEl(a.At)
+								</small>
+							</div>
+						</div>
+						<div class="fila-acciones">
+							<form method="post" action={ templ.SafeURL("/moderacion/acciones/" + a.ID.String() + "/deshacer") }>
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Deshacer", Small: true, Type: "submit"})
+							</form>
+						</div>
+					</li>
+				}
+			</ul>
+		}
+		<details class="editor" open?={ vm.OcultarProyecto != "" }>
+			<summary class="btn btn-fantasma btn-pequeno">
+				@ui.Icon("eye-off")
+				<span>Ocultar un proyecto</span>
+			</summary>
+			<form class="mod-form" method="post" action="/moderacion/ocultar-proyecto">
+				@ui.TextInput(ui.FieldProps{ID: "oc-proyecto", Name: "proyecto", Label: "Proyecto", Value: vm.OcultarProyecto, Placeholder: "organización/proyecto", Required: true})
+				@ui.TextArea(ui.FieldProps{ID: "oc-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "Queda en la auditoría junto a tu nombre."})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Ocultar el proyecto", Type: "submit"})
+				</div>
+			</form>
+		</details>
+		<details class="editor" open?={ vm.VaciarPerfil != "" }>
+			<summary class="btn btn-fantasma btn-pequeno">
+				@ui.Icon("eye-off")
+				<span>Vaciar un perfil</span>
+			</summary>
+			<form class="mod-form" method="post" action="/moderacion/vaciar-perfil">
+				@ui.TextInput(ui.FieldProps{ID: "va-cuenta", Name: "cuenta", Label: "Cuenta", Value: vm.VaciarPerfil, Placeholder: "nombre de usuario", Required: true})
+				@ui.TextArea(ui.FieldProps{ID: "va-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "Quita nombre visible, presentación, enlaces, foto, estado y diseño del perfil."})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Vaciar el perfil", Type: "submit"})
+				</div>
+			</form>
+		</details>
+	</section>
+}

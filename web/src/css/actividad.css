@@ -1,0 +1,11 @@
+/* Actividad de lo que sigues. Solo tokens del sistema; sin estilos en línea. */
+.actividad-filtros { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--e3) var(--e5); margin: var(--e4) 0 var(--e5) }
+.actividad-filtros .campo-fila { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: var(--e1) }
+.actividad-filtros .campo-fila > span { font-size: var(--t-micro); color: var(--texto-3) }
+.actividad-filtros .campo-fila select { max-width: 18rem }
+.actividad-quitar { align-self: center; font-size: var(--t-pequeno); color: var(--accion-texto) }
+.actividad-fila .fila-id > .i { flex: none; color: var(--texto-3) }
+.actividad-fila .fila-id b a { color: var(--accion-texto); text-decoration: none }
+.actividad-fila .fila-id b a:hover { text-decoration: underline }
+.actividad-paginas { gap: var(--e3) }
+.actividad-fila .fila-id { flex-basis: 24rem }

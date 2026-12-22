@@ -1,0 +1,78 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// ---------- Ajustes → Conectar agente ----------
+
+templ connectPage(vm ConnectVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Conectar un agente</h1>
+					<p>Por MCP tu agente ve lo que tienes asignado, lee y abre issues, comenta, revisa cambios y propone. Aprobar zonas, publicar y cambiar permisos se hace solo en la web.</p>
+				</div>
+			</header>
+			@settingsTabs("conectar")
+			<section class="seccion" aria-labelledby="con-tok-t">
+				<h2 id="con-tok-t">1. Crea un token</h2>
+				<p class="con-texto">
+					Con leer, comentar y proponer basta. Para que firme revisiones, marca también «Entrar cambios al tronco». Créalo en <a href="/ajustes/tokens">Tokens</a>, o en <a href="/ajustes/agentes">Agentes</a> si el agente tiene cuenta propia, y guárdalo en la variable <code>JIGHUB_TOKEN</code>.
+				</p>
+			</section>
+			<section class="seccion" aria-labelledby="con-cli-t">
+				<h2 id="con-cli-t">2. Añade el servidor a tu cliente</h2>
+				@copyExample("con-claude", "Claude Code", vm.ClaudeToken)
+				@copyExample("con-codex", "Codex, en ~/.codex/config.toml", vm.Codex)
+				@copyExample("con-cursor", "Cursor, en ~/.cursor/mcp.json", vm.Cursor)
+				<p class="con-texto">Otro cliente: transporte HTTP, dirección <code>{ vm.URL }</code> y la cabecera <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+			</section>
+			<section class="seccion" aria-labelledby="con-oauth-t">
+				<h2 id="con-oauth-t">Sin token: autorizar en el navegador</h2>
+				if vm.Registration {
+					<p class="con-texto">Añade el servidor sin cabecera y, dentro de Claude Code, ejecuta <code>/mcp</code> para autorizarlo.</p>
+				} else {
+					<p class="con-texto">
+						Esta instalación no registra aplicaciones sola. Registra una en <a href="/ajustes/desarrollador/aplicaciones">Desarrollador</a>, pública, con la dirección de retorno <code>{ "http://localhost:" + callbackPort + "/callback" }</code>. Después ejecuta <code>/mcp</code> dentro de Claude Code.
+					</p>
+				}
+				@copyExample("con-claude-oauth", "Claude Code", vm.ClaudeOAuth)
+			</section>
+			<section class="seccion" aria-labelledby="con-her-t">
+				<h2 id="con-her-t">Herramientas que recibe</h2>
+				<dl class="con-lista">
+					@connectTool("my_work", "Quién es, sus issues abiertos, avisos y proyectos.")
+					@connectTool("get_issue", "Un issue con comentarios, dependencias y los cambios que lo mencionan.")
+					@connectTool("issue_templates", "Lista las plantillas de issue de un proyecto.")
+					@connectTool("open_issue", "Abre un issue.")
+					@connectTool("comment", "Comenta en un issue, una propuesta o un cambio.")
+					@connectTool("trunk_status", "Estado del tronco, corridas y la ficha de un cambio.")
+					@connectTool("get_review", "La revisión de un cambio o una propuesta, con el diff de un archivo.")
+					@connectTool("answer_review", "Marca un cambio como correcto, abre un reparo o lo resuelve.")
+					@connectTool("propose_change", "Crea o actualiza una propuesta, sin entrar al tronco.")
+				</dl>
+			</section>
+		</div>
+	}
+}
+
+templ connectTool(name, what string) {
+	<div>
+		<dt><code>{ name }</code></dt>
+		<dd>{ what }</dd>
+	</div>
+}
+
+// copyExample es un bloque de código con su botón de copiar.
+templ copyExample(id, title, code string) {
+	<div class="ejemplo">
+		<div class="ejemplo-cab">
+			<h3 id={ id }>{ title }</h3>
+			<button type="button" class="btn btn-pequeno" data-copiar={ code } data-copiado="Copiado" aria-describedby={ id }>
+				@ui.Icon("copy")
+				<span>Copiar</span>
+			</button>
+		</div>
+		<pre tabindex="0" role="region" aria-labelledby={ id }><code>{ code }</code></pre>
+	</div>
+}

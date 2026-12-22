@@ -1,0 +1,116 @@
+/* La página de perfil: quién es a la izquierda, lo que hace a la derecha; en estrecho, quién es arriba. */
+.perfil { display: grid; grid-template-columns: 17.5rem minmax(0, 1fr); grid-template-rows: auto 1fr; grid-template-areas: "quien principal" "extra principal"; column-gap: var(--e8); align-items: start }
+.perfil-quien { grid-area: quien; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e3) }
+.perfil-extra { grid-area: extra; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e6); margin-top: var(--e6); padding-top: var(--e5); border-top: 1px solid var(--borde) }
+.perfil-principal { grid-area: principal; min-width: 0 }
+.perfil-principal > .tabs { margin-bottom: var(--e5); padding: 0 }
+.perfil-principal > .seccion:first-child, .perfil-principal > section:first-child { margin-top: 0 }
+.perfil-principal .seccion + .seccion, .perfil-principal > * + .seccion, .perfil-principal > .seccion + * { margin-top: var(--e8) }
+
+.avatar.avatar-xl { width: 100%; max-width: 17.5rem; height: auto; aspect-ratio: 1; font-size: 64px }
+.avatar-org-xl > .avatar { width: 96px; height: 96px; font-size: 32px; border-radius: var(--r-panel) }
+.perfil-nombre h1 { font: 600 var(--t-pagina)/1.15 var(--f-titulo); letter-spacing: -.022em; overflow-wrap: anywhere }
+.perfil-usuario { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2); margin-top: var(--e1); color: var(--texto-2); overflow-wrap: anywhere }
+.perfil-quien .perfil-bio { margin: 0; color: var(--texto); overflow-wrap: anywhere }
+.perfil-responsable { display: flex; align-items: flex-start; gap: var(--e2); font-size: var(--t-pequeno); color: var(--texto-2) }
+.perfil-responsable > .i { flex: none; margin-top: 2px; color: var(--accion-texto) }
+.perfil-responsable a { color: var(--accion-texto); text-decoration: underline; text-underline-offset: 2px }
+.perfil-acciones { display: flex; flex-wrap: wrap; gap: var(--e2) }
+.perfil-acciones > form { display: contents }
+.perfil-acciones > .btn, .perfil-acciones > form > .btn { flex: 1 1 auto; justify-content: center }
+.perfil-red { display: flex; flex-wrap: wrap; gap: var(--e1) var(--e4); font-size: var(--t-pequeno); color: var(--texto-2) }
+.perfil-red a { color: inherit; text-decoration: none }
+.perfil-red a:hover { color: var(--accion-texto); text-decoration: underline }
+.perfil-red b { color: var(--texto); font-variant-numeric: tabular-nums }
+.perfil-datos { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e2); font-size: var(--t-pequeno); color: var(--texto-2) }
+.perfil-datos li { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2); min-width: 0; overflow-wrap: anywhere }
+.perfil-datos .i { flex: none; color: var(--texto-3) }
+.perfil-datos a { color: var(--accion-texto); text-decoration: none; min-width: 0 }
+.perfil-datos a:hover { text-decoration: underline }
+.perfil-datos small { color: var(--texto-3); font-size: var(--t-micro) }
+
+.perfil-extra h2 { font: 600 var(--t-cuerpo)/1.3 var(--f-titulo); margin-bottom: var(--e2) }
+.perfil-extra .logros { margin: 0; display: grid; gap: var(--e2); justify-items: start }
+.perfil-extra .logros ul { display: grid; gap: var(--e2) }
+.perfil-extra .logro { display: grid; padding: 0; border: 0; border-radius: 0 }
+.perfil-nota { margin-top: var(--e2); font-size: var(--t-pequeno) }
+.perfil-chips { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e2) }
+.perfil-chips a { display: inline-flex; align-items: center; gap: var(--e2); min-height: 24px; color: var(--texto); text-decoration: none; overflow-wrap: anywhere }
+.perfil-chips a:hover span:last-child { text-decoration: underline }
+.perfil-chips small, .perfil-chip-estado { display: block; margin-left: calc(24px + var(--e2)); font-size: var(--t-pequeno) }
+
+.perfil-principal .tarjetas { grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)) }
+.perfil-readme + * { margin-top: var(--e8) }
+.perfil-principal .trabajo small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+/* En cada fila el título ya se distingue por el peso: el subrayado sale al pasar o con el foco. */
+.perfil-principal .trabajo b a { color: var(--texto); text-decoration: none }
+.perfil-principal .trabajo small a { text-decoration: none }
+.perfil-principal .trabajo :is(b, small) a:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 2px }
+
+/* Lo que le falta a una cuenta nueva: una lista, no huecos ni ceros. */
+.perfil-pasos { border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.perfil-pasos h2 { font: 600 var(--t-subtitulo)/1.3 var(--f-titulo); padding: var(--e4) var(--e4) var(--e2) }
+.perfil-pasos ul { list-style: none; margin: 0; padding: 0 }
+.perfil-pasos li { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2) var(--e3); padding: var(--e3) var(--e4); border-top: 1px solid var(--borde) }
+.perfil-pasos li > .i { flex: none; color: var(--texto-3) }
+.perfil-pasos li > div { flex: 1 1 14rem; min-width: 0 }
+.perfil-pasos b { display: block; font-weight: 600 }
+.perfil-pasos small { display: block; color: var(--texto-3); font-size: var(--t-pequeno) }
+.perfil-nada { display: grid; justify-items: start; gap: var(--e3); padding: var(--e5) 0; color: var(--texto-2) }
+
+/* El calendario se desliza si no cabe, y empieza por lo último: el contenedor va de derecha a izquierda, el dibujo no. */
+.calendario { overflow-x: auto; direction: rtl; text-align: left; margin-top: var(--e3); padding-bottom: var(--e1) }
+.calendario svg { display: inline-block; direction: ltr; width: 100%; min-width: 36rem; height: auto }
+.calendario text { font: 400 9px var(--f-ui); fill: var(--texto-3) }
+.cal-n0 { fill: var(--sup-hover); stroke: var(--borde) }
+.cal-n1 { fill: color-mix(in oklab, var(--accion) 30%, transparent) }
+.cal-n2 { fill: color-mix(in oklab, var(--accion) 52%, transparent) }
+.cal-n3 { fill: color-mix(in oklab, var(--accion) 76%, transparent) }
+.cal-n4 { fill: var(--accion) }
+.calendario-pie { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--e2) var(--e4); margin-top: var(--e2); font-size: var(--t-pequeno); color: var(--texto-2) }
+.calendario-pie > p:first-child { display: flex; flex-wrap: wrap; gap: 0 var(--e4) }
+.calendario-escala { display: flex; align-items: center; gap: var(--e2); color: var(--texto-3); margin-left: auto }
+.calendario-lista, .perfil-rep { margin-top: var(--e2); font-size: var(--t-pequeno) }
+.calendario-lista summary, .perfil-rep summary { cursor: pointer; color: var(--texto-2) }
+.calendario-lista ul { list-style: none; margin: var(--e2) 0 0; padding: 0; max-height: 16rem; overflow: auto }
+.perfil-cifras { display: flex; flex-wrap: wrap; gap: var(--e1) var(--e5); margin-top: var(--e8); padding-top: var(--e3); border-top: 1px solid var(--borde); font-size: var(--t-pequeno); color: var(--texto-3) }
+.perfil-rep { margin-top: var(--e4) }
+
+/* Las secciones de «Editar perfil» y «Presentación» separan sus campos como el resto de formularios. */
+.form > .seccion { display: grid; gap: var(--e4) }
+.form > .seccion > .mut { margin-bottom: 0 }
+#foto { margin-bottom: var(--e8) }
+#foto > h2 { margin-bottom: var(--e3) }
+
+/* Foto y su recorte. */
+.foto-fila { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--e5) }
+.foto-fila > .avatar.avatar-xl { width: 128px; flex: none; font-size: 40px }
+.foto-controles { flex: 1 1 16rem; min-width: 0; display: grid; justify-items: start; gap: var(--e3) }
+.foto-controles .form { width: 100% }
+/* El botón propio del archivo: el campo del navegador sigue ahí para el teclado y el lector de pantalla. */
+.foto-elegir { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3) }
+.foto-elegir label { cursor: pointer }
+.foto-elegir input:focus-visible + label { outline: 2px solid var(--foco); outline-offset: 2px }
+.foto-nombre { min-width: 0; font-size: var(--t-pequeno); color: var(--texto-2); overflow-wrap: anywhere }
+.recorte-panel { display: grid; gap: var(--e2); max-width: 17.5rem }
+.recorte-panel[hidden] { display: none }
+.recorte-lienzo { display: block; width: 100%; aspect-ratio: 1; height: auto; border-radius: 50%; border: 1px solid var(--borde-fuerte); cursor: grab; touch-action: none }
+.recorte-lienzo:active { cursor: grabbing }
+.recorte-zoom { display: flex; align-items: center; gap: var(--e3); font-size: var(--t-pequeno) }
+.recorte-zoom input { flex: 1; min-width: 0; accent-color: var(--accion) }
+
+@media (max-width: 900px) {
+  .perfil { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "quien" "principal" "extra" }
+  .perfil-quien { grid-template-columns: auto minmax(0, 1fr); align-items: center; margin-bottom: var(--e5) }
+  .perfil-quien > * { grid-column: 1 / -1 }
+  .perfil-quien > .avatar.avatar-xl, .perfil-quien > .avatar-org-xl { grid-column: 1; width: 72px; font-size: 24px }
+  .avatar-org-xl > .avatar { width: 72px; height: 72px; font-size: 24px }
+  .perfil-quien > .perfil-nombre { grid-column: 2 }
+  .perfil-acciones > .btn, .perfil-acciones > form > .btn { flex: 0 1 auto }
+}
+
+@media (max-width: 900px) {
+  .perfil-acciones { position: relative }
+  .perfil-acciones .menu-mas { position: static }
+  .perfil-acciones .menu-mas-cuerpo { left: 0; right: auto; max-width: 100% }
+}

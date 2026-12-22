@@ -1,0 +1,11 @@
+/* Insignia del estado del tronco para el README (Ajustes del proyecto). */
+
+.insignia-vista { display: flex; align-items: center; gap: var(--e3); flex-wrap: wrap; min-height: 44px; padding: var(--e3) var(--e4); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel) }
+.insignia-vista img { display: block; height: 20px }
+.insignia-vista .mut { font-size: var(--t-pequeno) }
+.insignia-md { display: grid; gap: var(--e2); max-width: 720px; margin-top: var(--e4) }
+.insignia-md textarea { font-family: var(--f-codigo); font-size: var(--t-codigo); min-height: 0 }
+.insignia-md .form-acciones { justify-content: flex-start }
+.insignia-nota { margin-top: var(--e3); font-size: var(--t-pequeno); max-width: var(--medida-lectura) }
+.insignia-aviso { display: flex; align-items: flex-start; flex-wrap: wrap; gap: var(--e2) var(--e3); margin-top: 0; font-size: var(--t-cuerpo) }
+.insignia-aviso > span:last-child { flex: 1 1 18rem; min-width: 0 }

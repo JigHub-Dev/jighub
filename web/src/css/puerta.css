@@ -1,0 +1,20 @@
+/* La puerta: crear cuenta, invitación y recuperar el acceso. */
+.puerta-nueva { display: grid; gap: var(--e2); justify-self: stretch; border-top: 1px solid var(--borde); padding-top: var(--e4) }
+.puerta-nueva .btn { width: 100%; justify-content: center }
+.puerta-invitacion { justify-self: stretch }
+.puerta-invitacion summary { cursor: pointer; color: var(--accion-texto) }
+.puerta-invitacion .form { margin-top: var(--e3) }
+.puerta-codigo { font-family: var(--f-codigo); font-size: var(--t-seccion); letter-spacing: .3em; max-width: 12ch }
+.puerta-sub { font: 600 var(--t-seccion)/1.2 var(--f-titulo); margin-top: var(--e3) }
+.acceso b { overflow-wrap: anywhere }
+
+/* Textos legales: la columna de entrada, algo más ancha para leer. */
+.acceso:has(> .legal) { max-width: 68ch; align-content: start }
+.legal { display: grid; gap: var(--e3); justify-self: stretch; min-width: 0; overflow-wrap: anywhere }
+.legal h2 { font: 600 var(--t-seccion)/1.3 var(--f-titulo); margin-top: var(--e3) }
+.legal ul { display: grid; gap: var(--e2); padding-left: var(--e5) }
+.legal-nota { font-size: var(--t-pequeno) }
+.puerta-nombre { justify-self: stretch; display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) }
+.puerta-nombre p { margin: 0; color: var(--texto-2); font-size: var(--t-pequeno) }
+.puerta-nombre p[data-error="true"] { color: var(--peligro-texto) }
+.puerta-nombre:has(p:empty) { display: none }

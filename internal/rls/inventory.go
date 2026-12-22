@@ -1,0 +1,180 @@
+package rls
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Scoped son las tablas con datos de una organización: llevan `org_id`, RLS activada y forzada, y una política. Cada tabla
+// nueva con datos de una organización se añade aquí y en su migración con jighub_rls_aplicar (docs/CUENTAS-Y-PERMISOS.md).
+var Scoped = []string{
+	"appeals", "audit_events", "blame_cache", "change_authorship", "change_marks", "board_fields", "board_items", "board_iterations", "board_numbers",
+	"board_options", "board_rules", "board_values", "board_views", "boards", "change_check_history", "change_checks",
+	"code_file", "code_index_state", "collection_items", "collections", "deleted_backups", "conv_comments", "conv_events", "conv_links",
+	"conv_moderation", "conv_notices", "conv_reactions", "conv_refs", "conv_revisions", "conv_subscriptions",
+	"discussion_categories", "discussion_poll_options", "discussion_poll_votes", "discussion_votes", "discussions", "events",
+	"file_views", "imported_authors", "incident_notes", "incident_owners", "interaction_limits", "invoices", "issue_assignees", "issue_blocks",
+	"issue_import_comments", "issue_imports", "issue_land_links", "issue_parents", "issue_scan_state", "issue_transfers", "issues", "jig_name_links",
+	"label_applications", "labels", "labels_seeded", "land_check_skips", "land_reviews", "migration_notes", "migration_steps",
+	"migrations", "milestones", "notifications", "org_blocks", "org_domains", "org_invitations", "org_member_invites", "org_members", "org_quota_overrides",
+	"oauth_org_apps", "oauth_org_requests", "oauth_org_settings", "org_subscriptions", "path_current", "path_touch", "profile_pins", "project_blocks", "project_conduct", "project_covers", "project_deploy_keys", "project_facets", "project_figures", "project_gallery", "project_import_authors",
+	"project_imports", "project_interaction", "project_lists", "project_mirror_runs", "project_mirrors", "project_numbers", "project_reservations", "project_roles",
+	"project_storage", "storage_holds", "project_subscriptions", "projects", "proposal_changes", "proposal_checks", "proposal_revisions",
+	"proposal_settings", "proposal_trunks", "proposals", "pull_import_comments", "pull_imports", "purge_requests", "release_assets",
+	"release_attachments", "release_downloads", "releases", "reports", "review_requests", "runner_projects", "runners", "sanctions", "scim_bajas", "scim_resources", "scim_team_pending",
+	"scim_tokens", "source_commits", "sponsor_profiles", "sponsor_tiers", "sponsorships", "sso_connections", "sso_saml_assertions", "stars", "symbol_def",
+	"symbol_file", "team_members", "teams", "trunk_counts", "trunk_index", "trunk_index_state", "trunk_owners", "trunk_settings",
+	"trust_policies", "trust_token_uses", "upstream_pulls", "verify_runs", "webhook_deliveries", "webhooks",
+}
+
+// Global son las tablas de la instalación, de una persona o de varias organizaciones a la vez: no tienen `org_id` y no
+// llevan política. docs/diseno/RLS-INVENTARIO.md dice por qué cada una es global.
+var Global = []string{
+	"event_marks", "jig_pending_closes", "jig_visibility_turns", "storage_alerts", "storage_grants", "agent_backings", "agent_grants", "project_creations", "proposal_attempts", "project_text", "text_writes", "account_emails", "account_suspensions", "terms_acceptances", "api_tokens", "auth_ceremonies", "auth_throttle", "device_code_attempts", "device_codes", "dpop_proofs", "email_authorship_optouts", "email_codes", "email_confirmations", "follows", "former_security_addresses", "identities", "instance_settings", "known_devices", "login_alerts", "mail_days", "moderation_actions", "muted_agents", "notice_sends",
+	"avatars", "oauth_apps", "oauth_codes", "org_origins", "oauth_grants", "oauth_tokens", "notification_prefs", "organizations", "plans", "profile_design_images", "profile_designs", "profile_links", "profile_status", "project_list_items",
+	"member_invites_sent", "recovery_codes", "reputation", "reputation_marks", "saved_replies", "second_factor_challenges", "security_mails", "sessions", "signing_keys",
+	"mail_retries", "mail_suppressed",
+	"topic_info", "user_blocks", "user_handles", "user_totp", "users", "webauthn_credentials",
+}
+
+// infraPrefixes son tablas de las bibliotecas (goose, River): no son de jighub.
+var infraPrefixes = []string{"goose_", "river_"}
+
+// Querier es lo mínimo de un pool de pgx que necesitan las comprobaciones.
+type Querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// VerifyRole comprueba que el rol de la aplicación obedece a la RLS: un superusuario o un rol con BYPASSRLS la salta entera,
+// y en modo cloud eso es no tener aislamiento. El arranque en modo cloud falla si lo es.
+func VerifyRole(ctx context.Context, db Querier) error {
+	var user string
+	var super, bypass bool
+	if err := db.QueryRow(ctx, `SELECT current_user::text, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&user, &super, &bypass); err != nil {
+		return fmt.Errorf("rls: leyendo el rol de la base: %w", err)
+	}
+	if super || bypass {
+		return fmt.Errorf("rls: el rol %q es superusuario o tiene BYPASSRLS: se salta el aislamiento por organización. En modo cloud usa un rol sin esos atributos (docs/DESPLIEGUE.md)", user)
+	}
+	return nil
+}
+
+// VerifyActive comprueba en la base que la política rige: una conexión entregada sin organización en el contexto no ve una fila
+// ajena y una de mantenimiento sí. Falla si el pool se abrió sin el gancho de Install o si los ajustes de sesión no llegan.
+func VerifyActive(ctx context.Context, db Querier) error {
+	const q = `SELECT coalesce(jighub_rls_ok(gen_random_uuid()), false)`
+	var seen bool
+	if err := db.QueryRow(WithOrgs(ctx), q).Scan(&seen); err != nil {
+		return fmt.Errorf("rls: comprobando la política: %w", err)
+	}
+	if seen {
+		return fmt.Errorf("rls: una conexión sin organización ve filas ajenas: la seguridad por filas no está encendida en el pool")
+	}
+	if err := db.QueryRow(Maintenance(ctx, "comprobación de arranque"), q).Scan(&seen); err != nil {
+		return fmt.Errorf("rls: comprobando la política: %w", err)
+	}
+	if !seen {
+		return fmt.Errorf("rls: el contexto de mantenimiento no ve las filas: las renovaciones, la administración y las tareas de fondo no funcionarían")
+	}
+	return nil
+}
+
+// VerifySchema comprueba que todas las tablas del esquema actual están clasificadas y que las de organización tienen la RLS
+// puesta. Devuelve todos los fallos juntos.
+//
+// Con adelantada (la base tiene migraciones que este binario no trae: es de una versión posterior, y esta sigue atendiendo o ha
+// vuelto a arrancar, docs/ACTUALIZAR.md) se admiten las tablas que no conoce, salvo las que tienen org_id sin RLS forzada y
+// política. Lo demás falla igual, también una tabla del inventario que ya no existe.
+func VerifySchema(ctx context.Context, db Querier, adelantada bool) error {
+	rows, err := db.Query(ctx, `
+		SELECT c.relname::text, c.relrowsecurity, c.relforcerowsecurity,
+		       EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid),
+		       EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'org_id' AND NOT a.attisdropped AND a.attnum > 0)
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+		ORDER BY 1`)
+	if err != nil {
+		return fmt.Errorf("rls: leyendo el catálogo: %w", err)
+	}
+	defer rows.Close()
+	scoped, global := set(Scoped), set(Global)
+	var bad []string
+	seen := map[string]bool{}
+	for rows.Next() {
+		var name string
+		var enabled, forced, policy, hasOrg bool
+		if err := rows.Scan(&name, &enabled, &forced, &policy, &hasOrg); err != nil {
+			return err
+		}
+		seen[name] = true
+		switch {
+		case isInfra(name):
+		case scoped[name]:
+			if !hasOrg || !enabled || !forced || !policy {
+				bad = append(bad, fmt.Sprintf("%s: es de organización pero le falta %s", name, missing(hasOrg, enabled, forced, policy)))
+			}
+		case global[name]:
+			if enabled || hasOrg {
+				bad = append(bad, name+": está en Global pero tiene org_id o RLS (¿debería estar en Scoped?)")
+			}
+		case adelantada:
+			if hasOrg && (!enabled || !forced || !policy) {
+				bad = append(bad, fmt.Sprintf("%s: tabla de una versión posterior con org_id a la que le falta %s", name, missing(hasOrg, enabled, forced, policy)))
+			}
+		default:
+			bad = append(bad, name+": sin clasificar (añádela a rls.Scoped con jighub_rls_aplicar, o a rls.Global con su porqué en docs/diseno/RLS-INVENTARIO.md)")
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, t := range append(append([]string{}, Scoped...), Global...) {
+		if !seen[t] {
+			bad = append(bad, t+": está en el inventario pero no existe en la base")
+		}
+	}
+	if len(bad) > 0 {
+		sort.Strings(bad)
+		return fmt.Errorf("rls: inventario de tablas con fallos:\n  %s", strings.Join(bad, "\n  "))
+	}
+	return nil
+}
+
+func missing(hasOrg, enabled, forced, policy bool) string {
+	var m []string
+	if !hasOrg {
+		m = append(m, "la columna org_id")
+	}
+	if !enabled {
+		m = append(m, "ENABLE ROW LEVEL SECURITY")
+	}
+	if !forced {
+		m = append(m, "FORCE ROW LEVEL SECURITY")
+	}
+	if !policy {
+		m = append(m, "la política")
+	}
+	return strings.Join(m, ", ")
+}
+
+func isInfra(name string) bool {
+	for _, p := range infraPrefixes {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func set(l []string) map[string]bool {
+	m := make(map[string]bool, len(l))
+	for _, t := range l {
+		m[t] = true
+	}
+	return m
+}

@@ -1,0 +1,22 @@
+node_modules/
+/bin/
+/jighub
+/tmp/
+/data/
+*.test
+*.out
+.env
+.env.*
+!.env.example
+.DS_Store
+.idea/
+
+# Generado: lo produce `bash scripts/generar.sh` y no entra al tronco.
+*_templ.go
+/internal/store/*.sql.go
+/internal/store/db.go
+/internal/store/models.go
+/internal/store/querier.go
+/internal/web/static/dist/
+/internal/md/temml/
+/prototipos/*/static/

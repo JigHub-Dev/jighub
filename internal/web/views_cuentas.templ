@@ -1,0 +1,1246 @@
+package web
+
+import (
+	"jighub/internal/authz"
+	"jighub/internal/web/ui"
+)
+
+// ---------- piezas comunes ----------
+
+templ roleSelect(id, name string, selected authz.Role, roles []authz.Role) {
+	<select class="entrada entrada-corta" id={ id } name={ name }>
+		for _, r := range roles {
+			<option value={ string(r) } selected?={ r == selected }>{ r.Label() }</option>
+		}
+	</select>
+}
+
+templ rolePill(r authz.Role) {
+	@ui.Pill(pillaRol(r), r.Label())
+}
+
+templ settingsTabs(active string) {
+	@ui.Tabs([]ui.TabItem{
+		{Key: "perfil", Label: "Perfil", Href: "/ajustes/perfil"},
+		{Key: "seguridad", Label: "Seguridad", Href: "/ajustes/seguridad"},
+		{Key: "dos-pasos", Label: "Dos pasos", Href: "/ajustes/dos-pasos"},
+		{Key: "sesiones", Label: "Sesiones", Href: "/ajustes/sesiones"},
+		{Key: "tokens", Label: "Tokens", Href: "/ajustes/tokens"},
+		{Key: "espacio", Label: "Espacio", Href: "/ajustes/espacio"},
+		{Key: "agentes", Label: "Agentes", Href: "/ajustes/agentes"},
+		{Key: "maquinas", Label: "Máquinas", Href: "/ajustes/maquinas"},
+		{Key: "conectar", Label: "Conectar agente", Href: "/ajustes/conectar"},
+		{Key: "autoria", Label: "Autoría", Href: "/ajustes/autoria"},
+		{Key: "aplicaciones", Label: "Aplicaciones", Href: "/ajustes/aplicaciones"},
+		{Key: "desarrollador", Label: "Desarrollador", Href: "/ajustes/desarrollador/aplicaciones"},
+		{Key: "avisos", Label: "Avisos", Href: "/ajustes/avisos"},
+		{Key: "respuestas", Label: "Respuestas", Href: "/ajustes/respuestas"},
+		{Key: "bloqueados", Label: "Bloqueados", Href: "/ajustes/bloqueados"},
+		{Key: "patrocinio", Label: "Patrocinio", Href: "/ajustes/patrocinio"},
+		{Key: "datos", Label: "Tus datos", Href: "/ajustes/datos"},
+	}, active)
+}
+
+templ secretBox(secret, title, note string) {
+	<section class="seccion" aria-labelledby="secreto-t">
+		@ui.Flash("aviso", note)
+		<h2 id="secreto-t" class="aviso-bloque">{ title }</h2>
+		<div class="secreto">
+			<code>{ secret }</code>
+			<button type="button" class="btn btn-pequeno" data-copiar={ secret } data-copiado="Copiado">
+				@ui.Icon("copy")
+				Copiar
+			</button>
+		</div>
+	</section>
+}
+
+// ---------- Ajustes → Perfil ----------
+
+templ profilePage(vm ProfileVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de la cuenta</h1>
+					<p>{ "@" + vm.Account.Handle }. Tu nombre de usuario no cambia: aparece en las direcciones, las menciones y la autoría.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver tu perfil", Href: "/u/" + vm.Account.Handle, Icon: "eye"})
+				</div>
+			</header>
+			@settingsTabs("perfil")
+			@photoEditor("/ajustes/perfil/foto", vm.Account.Handle, false, vm.PhotoHash)
+			// Sin hx-boost: un rechazo responde 422 con el motivo y lo escrito, y htmx no pinta un 4xx.
+			<form class="form form-ancho" method="post" action="/ajustes/perfil" hx-boost="false" data-conserva novalidate>
+				<section class="seccion" id="datos" aria-labelledby="datos-t">
+					<h2 id="datos-t">Sobre ti</h2>
+					@ui.TextInput(ui.FieldProps{ID: "display_name", Name: "display_name", Label: "Nombre", Value: vm.Account.DisplayName, Autocomplete: "name", Required: true})
+					@ui.TextArea(ui.FieldProps{ID: "bio", Name: "bio", Label: "Biografía", Value: vm.Account.Bio, Optional: true, Rows: 3, Hint: "Hasta 500 caracteres."})
+					@ui.TextInput(ui.FieldProps{ID: "organizacion", Name: "organizacion", Label: "Organización", Value: vm.Account.Company, Optional: true, Autocomplete: "organization"})
+					@ui.TextInput(ui.FieldProps{ID: "lugar", Name: "lugar", Label: "Lugar", Value: vm.Account.Location, Optional: true, Autocomplete: "off"})
+					if vm.Account.Email != nil {
+						<p class="mut">Correo verificado: { *vm.Account.Email }. No se muestra en tu perfil.</p>
+					}
+				</section>
+				@presentationFields(vm.Present)
+				<section class="seccion" aria-labelledby="vis-t">
+					<h2 id="vis-t">Visibilidad</h2>
+					<input type="hidden" name="visibilidad_perfil" value="1"/>
+					<label class="marca-fila"><input type="checkbox" name="oculto" checked?={ vm.Account.ProfileHidden }/> <span>Ocultar mi perfil a quien no administra la instalación</span></label>
+				</section>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar perfil", Type: "submit"})
+				</div>
+			</form>
+		</div>
+	}
+}
+
+// ---------- Ajustes → Seguridad ----------
+
+templ securityPage(vm SecurityVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Seguridad</h1>
+					<p>Las formas de entrar a tu cuenta. Siempre te queda al menos una.</p>
+				</div>
+			</header>
+			@settingsTabs("seguridad")
+			<section class="seccion" aria-labelledby="passkeys-t">
+				<h2 id="passkeys-t">Passkeys</h2>
+				<p class="mut">Touch ID, una llave de seguridad o el administrador de contraseñas del navegador. Registra una por cada dispositivo que uses.</p>
+				if len(vm.Passkeys) == 0 {
+					if len(vm.Identities) > 0 {
+						<p class="mut">Todavía no tienes ninguna: hoy entras con { viasDeEntrada(vm.Identities) }. Crea una y no dependerás de esa cuenta.</p>
+					} else {
+						<p class="mut aviso-bloque">Todavía no tienes ninguna y no hay otra cuenta vinculada: cuando se cierre tu sesión, necesitarás que quien administra el servidor te dé un enlace de recuperación. Crea tu passkey ahora.</p>
+					}
+				}
+				<ul class="filas" role="list" hidden?={ len(vm.Passkeys) == 0 }>
+					for _, k := range vm.Passkeys {
+						<li class="fila">
+							<div class="fila-id">
+								@ui.Icon("key-round")
+								<div>
+									<b>{ k.Name }</b>
+									<small>Creada { fecha(k.Created) }
+										if !k.LastUsed.IsZero() {
+											· usada @ui.TimeEl(k.LastUsed)
+										} else {
+											· sin usar
+										}
+									</small>
+								</div>
+							</div>
+							<div class="fila-acciones">
+								<form method="post" action={ templ.SafeURL("/ajustes/seguridad/passkey/" + k.ID + "/quitar") }>
+									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar", Small: true, Type: "submit", Disabled: !vm.CanRemove})
+								</form>
+							</div>
+						</li>
+					}
+				</ul>
+				if !vm.CanRemove && len(vm.Passkeys) > 0 {
+					<p class="mut aviso-bloque">Es tu única forma de entrar: para quitarla, añade antes otra.</p>
+				}
+				<div class="aviso-bloque"></div>
+				<form class="en-linea" method="post" action="/ajustes/seguridad/passkey/inicio" data-passkey="agregar" data-inicio="/ajustes/seguridad/passkey/inicio" data-fin="/ajustes/seguridad/passkey/fin" hx-boost="false" novalidate>
+					@ui.TextInput(ui.FieldProps{ID: "nombre", Name: "nombre", Label: "Nombre de la passkey", Optional: true, Placeholder: "MacBook de casa"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Añadir passkey", Icon: "plus", Type: "submit"})
+					<p class="acceso-estado" data-passkey-estado role="status" aria-live="polite"></p>
+				</form>
+			</section>
+			<section class="seccion" aria-labelledby="entradas-t">
+				<h2 id="entradas-t">GitHub y Google</h2>
+				<p class="mut">Vincula una cuenta externa para entrar con ella. Solo tú puedes vincularla desde aquí: jighub nunca une cuentas por coincidencia de correo.</p>
+				if len(vm.Identities) == 0 && len(vm.Linkable) == 0 {
+					<p class="mut">Esta instalación no tiene configurado el inicio con GitHub ni Google.
+						if vm.Page.User != nil && vm.Page.User.IsInstanceAdmin {
+							Se enciende con las variables <span class="mono">JIGHUB_GITHUB_CLIENT_ID</span> y <span class="mono">JIGHUB_GOOGLE_CLIENT_ID</span>.
+						}
+					</p>
+				}
+				if len(vm.Identities) > 0 {
+					<ul class="filas" role="list">
+						for _, i := range vm.Identities {
+							<li class="fila">
+								<div class="fila-id">
+									@ui.Icon("link")
+									<div>
+										<b>{ i.Label }</b>
+										<small>
+											{ i.Login }
+											if i.Email != "" {
+												· { i.Email }
+											}
+										</small>
+									</div>
+								</div>
+								<div class="fila-acciones">
+									<form method="post" action={ templ.SafeURL("/ajustes/seguridad/identidad/" + i.ID.String() + "/quitar") }>
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Desvincular", Small: true, Type: "submit", Disabled: !vm.CanRemove})
+									</form>
+								</div>
+							</li>
+						}
+					</ul>
+				}
+				if len(vm.Linkable) > 0 {
+					<div class="en-linea aviso-bloque">
+						for _, p := range vm.Linkable {
+							<form method="post" action={ templ.SafeURL(p.Href) } hx-boost="false">
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Vincular " + p.Label, Icon: "link", Type: "submit"})
+							</form>
+						}
+					</div>
+				}
+			</section>
+			<section class="seccion auditoria" aria-labelledby="act-t">
+				<h2 id="act-t">Actividad reciente de tu cuenta</h2>
+				<p class="mut">Entradas, tokens y cambios hechos con tu cuenta. Si ves algo que no reconoces, revoca el token o quita esa forma de entrar.</p>
+				if len(vm.Activity) == 0 {
+					<p class="mut">Todavía no hay actividad registrada.</p>
+				} else {
+					<ul class="filas" role="list">
+						for _, a := range vm.Activity {
+							<li class="fila">
+								<div class="fila-id">
+									<div>
+										<b>{ a.Action }</b>
+										<small>{ a.Resource }
+											if a.Detail != "" {
+												· { a.Detail }
+											}
+										</small>
+									</div>
+								</div>
+								<div class="fila-datos">
+									if a.Result != "ok" {
+										@ui.Pill("peligro", "denegado")
+									}
+									<span class="mono">{ a.IP }</span>
+									<time datetime={ a.At.UTC().Format("2006-01-02T15:04:05Z") } title={ fechaHora(a.At) }>{ fechaHora(a.At) }</time>
+								</div>
+							</li>
+						}
+					</ul>
+				}
+			</section>
+		</div>
+	}
+}
+
+// ---------- Ajustes → Tokens ----------
+
+templ tokensPage(vm TokensVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Tokens de acceso</h1>
+					<p>
+						if jigFolders(ctx) {
+							Para la API, la CLI de jig y
+						} else {
+							Para la API y
+						}
+						<a href="/ajustes/conectar">tus agentes</a>. Cada token lleva solo los permisos y proyectos que elijas, vence y se puede revocar. Nunca pueden más que tú. <a href="/api/">Referencia de la API</a>.</p>
+				</div>
+			</header>
+			@settingsTabs("tokens")
+			if vm.Secret != "" {
+				@secretBox(vm.Secret, "Token «"+vm.SecretName+"»", "Copia el token ahora: jighub solo guarda su huella y no se vuelve a mostrar.")
+			}
+			@tokenList(vm)
+			@tokenForm(vm, "Crear un token")
+		</div>
+	}
+}
+
+templ tokenList(vm TokensVM) {
+	<section class="seccion" aria-labelledby="tokens-t">
+		<h2 id="tokens-t">Tokens vigentes</h2>
+		if len(vm.Rows) == 0 {
+			<p class="mut">Todavía no hay ninguno.</p>
+		} else {
+			<ul class="filas" role="list">
+				for _, t := range vm.Rows {
+					<li class="fila">
+						<div class="fila-id">
+							@ui.Icon("key-round")
+							<div>
+								<b>{ t.Name }</b>
+								<small class="mono">{ t.Prefix }…
+									if t.Replaced {
+										<span class="mut"> · reemplazado</span>
+									}
+								</small>
+								<small>{ joinList(t.Perms) }</small>
+								<small>
+									if len(t.Projects) == 0 {
+										Todos tus proyectos
+									} else {
+										{ joinList(t.Projects) }
+									}
+								</small>
+							</div>
+						</div>
+						<div class="fila-datos">
+							<span>Vence { fecha(t.Expires) }</span>
+							<span>
+								if t.LastUsed.IsZero() {
+									Sin usar
+								} else {
+									Usado @ui.TimeEl(t.LastUsed)
+								}
+							</span>
+						</div>
+						<div class="fila-acciones">
+							if !t.Replaced {
+								<form method="post" action={ templ.SafeURL(vm.Base + "/" + t.ID.String() + "/rotar") } hx-boost="false">
+									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rotar", Small: true, Type: "submit"})
+								</form>
+							}
+							<form method="post" action={ templ.SafeURL(vm.Base + "/" + t.ID.String() + "/revocar") }>
+								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Revocar", Small: true, Type: "submit"})
+							</form>
+						</div>
+					</li>
+				}
+			</ul>
+			<p class="campo-ayuda aviso-bloque">Rotar crea otro token igual, que dura lo mismo, y deja el viejo funcionando 24 horas como mucho para que cambies el secreto sin cortes.</p>
+		}
+	</section>
+}
+
+templ tokenForm(vm TokensVM, title string) {
+	<section class="seccion" aria-labelledby="nuevo-t">
+		<h2 id="nuevo-t">{ title }</h2>
+		<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) } hx-boost="false" novalidate>
+			@ui.TextInput(ui.FieldProps{ID: "t-nombre", Name: "nombre", Label: "Nombre", Value: vm.Form.Name, Required: true, Placeholder: "CI de producción", Hint: "Para reconocerlo después."})
+			@ui.Field(ui.FieldProps{ID: "t-dias", Label: "Vence en"}) {
+				<select class="entrada entrada-corta" id="t-dias" name="dias">
+					for _, d := range vm.TTLDays {
+						<option value={ itoaN(d) } selected?={ d == 30 }>{ itoaN(d) } días</option>
+					}
+				</select>
+			}
+			<fieldset class="opciones">
+				<legend>Permisos</legend>
+				for _, p := range vm.Perms {
+					<label class="opcion">
+						<input type="checkbox" name="permiso" value={ p.Action } checked?={ p.Checked }/>
+						<span>{ p.Label }<small class="mono">{ p.Action }</small></span>
+					</label>
+				}
+			</fieldset>
+			<fieldset class="opciones">
+				<legend>Proyectos</legend>
+				<label class="opcion">
+					<input type="radio" name="alcance" value="todos" checked?={ !vm.Some }/>
+					<span>Todos los proyectos a los que tiene acceso<small>El token sigue las altas y bajas de acceso de su titular.</small></span>
+				</label>
+				<label class="opcion">
+					<input type="radio" name="alcance" value="algunos" checked?={ vm.Some }/>
+					<span>Solo los que marque aquí</span>
+				</label>
+				<div class="opciones-lista">
+					for _, p := range vm.Projects {
+						<label class="opcion">
+							<input type="checkbox" name="proyecto" value={ p.ID.String() } checked?={ p.Checked }/>
+							<span class="mono">{ p.Label }</span>
+						</label>
+					}
+				</div>
+			</fieldset>
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear token", Type: "submit"})
+			</div>
+		</form>
+	</section>
+}
+
+// ---------- Agentes ----------
+
+templ agentsPage(vm AgentsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Agentes</h1>
+					<p>Un agente es una cuenta propia con perfil, siempre a cargo de un responsable. Los límites, bloqueos y la reputación se aplican al responsable.</p>
+				</div>
+			</header>
+			@settingsTabs("agentes")
+			@agentList(vm)
+			@agentCreateForm(vm)
+		</div>
+	}
+}
+
+templ agentList(vm AgentsVM) {
+	<section class="seccion" aria-labelledby="ag-t">
+		<h2 id="ag-t">
+			if vm.Org != nil {
+				Agentes de { vm.Org.Name }
+			} else {
+				Tus agentes
+			}
+		</h2>
+		if len(vm.Agents) == 0 {
+			<p class="mut">Todavía no hay agentes.</p>
+		} else {
+			<ul class="filas" role="list">
+				for _, a := range vm.Agents {
+					<li class="fila">
+						<div class="fila-id">
+							@ui.AvatarCuenta(a.User.Handle, true)
+							<div>
+								<b>
+									if a.Href != "" {
+										<a href={ templ.SafeURL(a.Href) }>{ a.User.DisplayName }</a>
+									} else {
+										{ a.User.DisplayName }
+									}
+								</b>
+								<small class="mono">{ "@" + a.User.Handle }</small>
+								if a.User.Bio != "" {
+									<small>{ a.User.Bio }</small>
+								}
+							</div>
+						</div>
+						<div class="fila-datos">
+							<span>
+								Responsable:
+								{ " " }
+								@responsableTexto(a.User.Handle, a.Responsible)
+							</span>
+							if a.User.DisabledAt.Valid {
+								@ui.Pill("peligro", "desactivado")
+							}
+						</div>
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}
+
+// responsableTexto es el nombre del responsable de un agente, con enlace a él cuando quien mira puede abrirlo.
+templ responsableTexto(agente, nombre string) {
+	if r := ui.ResponsableDe(ctx, agente); r.Href != "" {
+		<a href={ templ.SafeURL(r.Href) }>{ nombre }</a>
+	} else {
+		{ nombre }
+	}
+}
+
+templ agentCreateForm(vm AgentsVM) {
+		<section class="seccion" aria-labelledby="ag-nuevo-t">
+			<h2 id="ag-nuevo-t">Crear un agente</h2>
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) } novalidate>
+				@ui.TextInput(ui.FieldProps{ID: "ag-handle", Name: "handle", Label: "Usuario", Required: true, Placeholder: "claude-revisor", Hint: "De 2 a 39 letras minúsculas, números o guiones."})
+				@ui.TextInput(ui.FieldProps{ID: "ag-nombre", Name: "nombre", Label: "Nombre", Optional: true, Placeholder: "Revisor de Claude"})
+				@ui.TextArea(ui.FieldProps{ID: "ag-bio", Name: "bio", Label: "Qué hace", Optional: true, Rows: 2, Hint: "Se ve en su perfil."})
+				if vm.Org == nil {
+					@ui.Field(ui.FieldProps{ID: "ag-resp", Label: "Responsable", Hint: "Quien responde por lo que haga el agente."}) {
+						<select class="entrada" id="ag-resp" name="responsable">
+							<option value="yo" selected>Yo</option>
+							for _, o := range vm.Orgs {
+								<option value={ o.Slug }>La organización { o.Name }</option>
+							}
+						</select>
+					}
+				}
+				@ui.Field(ui.FieldProps{ID: "ag-rol", Label: "Rol si es de una organización", Hint: "Solo cuenta cuando el responsable es una organización."}) {
+					<select class="entrada entrada-corta" id="ag-rol" name="rol">
+						for _, r := range vm.Roles {
+							<option value={ string(r) } selected?={ r == authz.RoleContributor }>{ r.Label() }</option>
+						}
+					</select>
+				}
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear agente", Type: "submit"})
+				</div>
+			</form>
+		</section>
+}
+
+templ agentPage(vm AgentVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div class="fila-id">
+					@ui.AvatarCuenta(vm.Agent.Handle, true)
+					<div>
+						<h1>{ vm.Agent.DisplayName }</h1>
+						@nameMark(vm.Agent.DisplayName)
+						<p><span class="mono">{ "@" + vm.Agent.Handle }</span> · Responsable:{ " " }
+							@responsableTexto(vm.Agent.Handle, vm.Resp)
+							if vm.Agent.DisabledAt.Valid {
+								@ui.Pill("peligro", "desactivado")
+							}
+						</p>
+					</div>
+				</div>
+				<div class="pagina-acciones">
+					<form method="post" action={ templ.SafeURL(vm.Base + "/estado") }>
+						if vm.Agent.DisabledAt.Valid {
+							<input type="hidden" name="estado" value="activar"/>
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Reactivar", Type: "submit"})
+						} else {
+							<input type="hidden" name="estado" value="desactivar"/>
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Desactivar", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Se revocan todos sus tokens y deja de poder entrar a todo. ¿Desactivar?"}})
+						}
+					</form>
+				</div>
+			</header>
+			if vm.Tokens.Secret != "" {
+				@secretBox(vm.Tokens.Secret, "Token «"+vm.Tokens.SecretName+"»", "Copia el token ahora: jighub solo guarda su huella y no se vuelve a mostrar.")
+			}
+			if vm.OrgBound {
+				<p class="mut">Responde por una organización privada: solo actúa dentro de ella. Para participar en otros proyectos hace falta otro agente con un responsable público. <a href="/ajustes/agentes">Crear un agente público</a></p>
+			}
+			@photoEditor(vm.Base+"/foto", vm.Agent.Handle, true, vm.PhotoHash)
+			<section class="seccion" aria-labelledby="perfil-t">
+				<h2 id="perfil-t">Perfil</h2>
+				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/perfil") } novalidate>
+					@ui.TextInput(ui.FieldProps{ID: "ag-nombre", Name: "nombre", Label: "Nombre", Value: vm.Agent.DisplayName, Required: true})
+					@ui.TextArea(ui.FieldProps{ID: "ag-bio", Name: "bio", Label: "Qué hace", Value: vm.Agent.Bio, Optional: true, Rows: 2})
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar perfil", Type: "submit"})
+					</div>
+				</form>
+			</section>
+			<section class="seccion" aria-labelledby="vis-t">
+				<h2 id="vis-t">Perfil público</h2>
+				<p><a href={ templ.SafeURL("/u/" + vm.Agent.Handle) }>Ver su perfil</a> · <a href={ templ.SafeURL("/u/" + vm.Agent.Handle + "/presentacion") }>Editar presentación</a></p>
+				<form class="form form-ancho" method="post" action={ templ.SafeURL("/u/" + vm.Agent.Handle + "/ajustes") }>
+					if !vm.OrgBound || vm.Agent.AgentPublic {
+						<label class="marca-fila"><input type="checkbox" name="publico" checked?={ vm.Agent.AgentPublic }/> <span>Perfil público: cualquiera lo ve, con su responsable y sus cifras</span></label>
+					}
+					@ui.TextInput(ui.FieldProps{ID: "modelo", Name: "modelo", Label: "Modelo declarado", Value: vm.Agent.DeclaredModel, Optional: true, Hint: "Lo que el agente dice de sí. Si lo dejas vacío se usa el de sus últimos lands."})
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar visibilidad", Type: "submit"})
+					</div>
+				</form>
+			</section>
+			<section class="seccion" aria-labelledby="acc-t">
+				<h2 id="acc-t">Acceso a proyectos</h2>
+				<p class="mut">Un agente solo entra donde se le dio acceso (o a lo que no es privado en su organización). Quien es dueño de un proyecto se lo da en Ajustes → Acceso.</p>
+				if len(vm.Access) == 0 {
+					<p class="mut">Todavía no tiene acceso directo a ningún proyecto.</p>
+				} else {
+					<ul class="filas" role="list">
+						for _, a := range vm.Access {
+							<li class="fila">
+								<div class="fila-id"><div><b><a href={ templ.SafeURL(a.Href) }>{ a.Project }</a></b><small>{ a.Via }</small></div></div>
+								<div class="fila-acciones">@rolePill(a.Role)</div>
+							</li>
+						}
+					</ul>
+				}
+			</section>
+			@tokenList(vm.Tokens)
+			@tokenForm(vm.Tokens, "Crear un token para el agente")
+		</div>
+	}
+}
+
+// ---------- Organizaciones ----------
+
+templ orgsPage(vm OrgsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Organizaciones</h1>
+					<p>Los equipos con los que trabajas: miembros, equipos, roles y agentes.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Colecciones", Href: "/colecciones"})
+				</div>
+			</header>
+			@myInvites(vm.Invited)
+			if len(vm.Rows) == 0 {
+				if vm.CanCreate {
+					@ui.EmptyState("Todavía no eres de ninguna organización", "Crea la tuya aquí abajo, o pide una invitación a quien administra la que ya existe.", nil)
+				} else if len(vm.Invited) == 0 {
+					@ui.EmptyState("No eres de ninguna organización", "Pídele a quien administra la tuya una invitación.", nil)
+				}
+			} else {
+				<ul class="filas" role="list">
+					for _, o := range vm.Rows {
+						<li class="fila">
+							<div class="fila-id">
+								@ui.AvatarOrg(o.Org.Name)
+								<div>
+									<b><a href={ templ.SafeURL("/orgs/" + o.Org.Slug) }>{ o.Org.Name }</a></b>
+									<small class="mono">{ o.Org.Slug }</small>
+								</div>
+							</div>
+							<div class="fila-datos">
+								<span>{ plural(o.Projects, "proyecto", "proyectos") }</span>
+								@rolePill(o.Role)
+							</div>
+							<div class="fila-acciones">
+								if o.OwnerOffered {
+									<span>
+										if o.OfferedBy != "" {
+											{ "@" + o.OfferedBy } te propone como dueño
+										} else {
+											Te proponen como dueño
+										}
+									</span>
+									<form method="post" action={ templ.SafeURL("/orgs/" + o.Org.Slug + "/ser-duena") } class="en-linea">
+										@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aceptar", Small: true, Type: "submit", Attrs: templ.Attributes{"name": "respuesta", "value": "aceptar"}})
+										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rechazar", Small: true, Type: "submit", Attrs: templ.Attributes{"name": "respuesta", "value": "rechazar"}})
+									</form>
+								}
+								<form method="post" action={ templ.SafeURL("/orgs/" + o.Org.Slug + "/en-mi-perfil") }>
+									if o.OnProfile {
+										<input type="hidden" name="mostrar" value="no"/>
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar de mi perfil", Small: true, Type: "submit"})
+									} else {
+										<input type="hidden" name="mostrar" value="si"/>
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Mostrar en mi perfil", Small: true, Type: "submit"})
+									}
+								</form>
+							</div>
+						</li>
+					}
+				</ul>
+			}
+			if vm.CanCreate {
+				<section class="seccion" aria-labelledby="org-nueva-t">
+					<h2 id="org-nueva-t">Crear una organización</h2>
+					<form class="form form-ancho" method="post" action="/orgs" novalidate>
+						@ui.TextInput(ui.FieldProps{ID: "org-slug", Name: "slug", Label: "Nombre corto", Required: true, Placeholder: "acme", Hint: "Va en las direcciones: jighub/acme/proyecto."})
+						@ui.TextInput(ui.FieldProps{ID: "org-nombre", Name: "nombre", Label: "Nombre", Optional: true, Placeholder: "Acme S. A."})
+						@orgVisibilityChoice(true)
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear organización", Type: "submit"})
+						</div>
+					</form>
+				</section>
+			}
+		</div>
+	}
+}
+
+templ orgHeader(vm OrgVM, title, desc string) {
+	<header class="pagina-cab">
+		<div>
+			<h1>{ vm.Org.Name }</h1>
+			@nameMark(vm.Org.Name)
+			<p>{ desc }</p>
+		</div>
+		<div class="pagina-acciones">@rolePill(vm.Role)</div>
+	</header>
+	@ui.Tabs(orgTabs(vm), vm.Tab)
+}
+
+func orgTabs(vm OrgVM) []ui.TabItem {
+	base := "/orgs/" + vm.Org.Slug
+	t := []ui.TabItem{
+		{Key: "proyectos", Label: "Proyectos", Href: base + "/proyectos"},
+		{Key: "miembros", Label: "Miembros", Href: base + "/miembros"},
+		{Key: "equipos", Label: "Equipos", Href: base + "/equipos"},
+		{Key: "agentes", Label: "Agentes", Href: base + "/agentes"},
+	}
+	if vm.CanBilling {
+		t = append(t, ui.TabItem{Key: "facturacion", Label: "Plan y facturación", Href: base + "/facturacion"})
+	}
+	if vm.CanManage {
+		t = append(t, ui.TabItem{Key: "webhooks", Label: "Webhooks", Href: base + "/webhooks"})
+		t = append(t, ui.TabItem{Key: "aplicaciones", Label: "Aplicaciones", Href: base + "/aplicaciones"})
+		t = append(t, ui.TabItem{Key: "patrocinio", Label: "Patrocinio", Href: base + "/patrocinio"})
+		t = append(t, ui.TabItem{Key: "moderacion", Label: "Moderación", Href: base + "/moderacion"})
+		t = append(t, ui.TabItem{Key: "auditoria", Label: "Auditoría", Href: base + "/auditoria"})
+		t = append(t, ui.TabItem{Key: "seguridad", Label: "Seguridad", Href: base + "/seguridad"})
+	}
+	return t
+}
+
+templ orgProjectsPage(vm OrgVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@orgHeader(vm, "Proyectos", "Los proyectos de jig de esta organización que puedes ver.")
+			if len(vm.Projects) == 0 {
+				if codeClosed(ctx) {
+					@ui.EmptyState("No hay proyectos que ver", closedPhrase, nil)
+				} else if vm.CanNewProject {
+					@ui.EmptyState("No hay proyectos que ver", newProjectHint("Crea uno desde cero o trae un repositorio de git con su historia."), ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nuevo proyecto", Href: "/nuevo?org=" + vm.Org.Slug, Icon: "plus"}))
+					<p class="mut"><a href="/ayuda/crear-proyecto">Cómo crear o traer un proyecto</a></p>
+				} else {
+					@ui.EmptyState("No ves ningún proyecto aquí", "Los proyectos privados solo los ven quienes tienen acceso. Pide acceso al dueño del proyecto.", nil)
+				}
+			} else {
+				<ul class="filas" role="list">
+					for _, p := range vm.Projects {
+						<li class="fila">
+							<div class="fila-id"><div><b><a href={ templ.SafeURL(p.Href) }>{ p.Name }</a></b></div></div>
+							<div class="fila-datos">
+								@ui.Pill(visPill(p.Visibility), visLabel(ctx, p.Visibility, p.Jig))
+								@rolePill(p.Role)
+							</div>
+						</li>
+					}
+				</ul>
+			}
+			if len(vm.Unregister) > 0 {
+				<section class="seccion" aria-labelledby="reg-t">
+					<h2 id="reg-t">Registrar un proyecto de jig</h2>
+					<p class="mut">Hay proyectos en jig que jighub todavía no muestra aquí. Empiezan privados: tú quedas como dueño.</p>
+					<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/proyectos") } novalidate>
+						@ui.Field(ui.FieldProps{ID: "reg-jigd", Label: "Proyecto de jig"}) {
+							<select class="entrada" id="reg-jigd" name="jigd">
+								for _, n := range vm.Unregister {
+									<option value={ n }>{ n }</option>
+								}
+							</select>
+						}
+						@ui.TextInput(ui.FieldProps{ID: "reg-nombre", Name: "nombre", Label: "Nombre", Optional: true})
+						@ui.Field(ui.FieldProps{ID: "reg-vis", Label: "Visibilidad"}) {
+							<select class="entrada entrada-corta" id="reg-vis" name="visibilidad">
+								<option value="private" selected>Privado</option>
+								<option value="internal">Interno</option>
+								<option value="public">Público</option>
+							</select>
+						}
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Registrar proyecto", Type: "submit"})
+						</div>
+					</form>
+				</section>
+			}
+		</div>
+	}
+}
+
+// orgRoleIsNotAccess se dice antes de invitar: el acceso a un proyecto privado se da aparte, proyecto por proyecto.
+templ orgRoleIsNotAccess(org string) {
+	<p class="mut">Salvo el de dueño, el rol no da acceso a los proyectos privados. Después, dáselo en cada uno de los <a href={ templ.SafeURL("/orgs/" + org + "/proyectos") }>proyectos</a> que elijas: Ajustes, Acceso.</p>
+}
+
+// signupWith nombra con qué se puede crear la cuenta aquí.
+func signupWith(providers []ProviderLink) string {
+	out := "passkey"
+	for i, p := range providers {
+		if i == len(providers)-1 {
+			out += " o " + p.Label
+		} else {
+			out += ", " + p.Label
+		}
+	}
+	return out
+}
+
+templ orgMembersPage(vm OrgVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@orgHeader(vm, "Miembros", "Quién es de la organización y con qué rol. El rol vale como base en sus proyectos públicos e internos; en uno privado hace falta acceso propio.")
+			if vm.NewInvite != "" {
+				@secretBox(vm.NewInvite, "Enlace de invitación", "Copia el enlace ahora: no se vuelve a mostrar. Vale una sola vez y vence en 7 días.")
+			}
+			<section class="seccion" aria-label="Miembros">
+			<ul class="filas" role="list">
+				for _, m := range vm.Members {
+					<li class="fila">
+						<div class="fila-id">
+							@ui.AvatarCuenta(m.Handle, m.Kind == "agent")
+							<div>
+								<b>{ m.Name }</b>
+								<small><span class="mono">{ "@" + m.Handle }</span>
+									if m.Kind == "agent" {
+										@ui.AgenteDe(m.Handle)
+									}
+									· desde { fecha(m.Joined) }
+								</small>
+							</div>
+						</div>
+						<div class="fila-acciones">
+							if m.OwnerPending {
+								@ui.Pill("aviso", "Dueño sin aceptar")
+							}
+							if vm.CanManage {
+								<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/miembros/" + m.UserID.String() + "/rol") } class="en-linea">
+									<label class="sr" for={ "rol-" + m.Handle }>Rol de { m.Handle }</label>
+									@roleSelect("rol-"+m.Handle, "rol", m.Role, vm.Roles)
+									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cambiar", Small: true, Type: "submit"})
+								</form>
+							} else {
+								@rolePill(m.Role)
+							}
+							if vm.CanManage || m.Self {
+								<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/miembros/" + m.UserID.String() + "/quitar") }>
+									if m.Self {
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Salir", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Salir de la organización?"}})
+									} else {
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Quitar a @" + m.Handle + " de la organización?"}})
+									}
+								</form>
+							}
+						</div>
+					</li>
+				}
+			</ul>
+			</section>
+			if vm.CanManage {
+				<section class="seccion" aria-labelledby="add-t">
+					if vm.ByInvite {
+						<h2 id="add-t">Invitar a alguien que ya tiene cuenta</h2>
+						<p class="mut">Entra cuando lo acepte en su página de Organizaciones. La invitación vence en 7 días.</p>
+					} else {
+						<h2 id="add-t">Añadir a alguien que ya tiene cuenta</h2>
+					}
+					@orgRoleIsNotAccess(vm.Org.Slug)
+					<form class="en-linea" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/miembros") } novalidate>
+						@ui.TextInput(ui.FieldProps{ID: "add-usuario", Name: "usuario", Label: "Usuario", Required: true, Placeholder: "nombre de usuario"})
+						@ui.Field(ui.FieldProps{ID: "add-rol", Label: "Rol"}) {
+							@roleSelect("add-rol", "rol", authz.RoleContributor, vm.Roles)
+						}
+						if vm.ByInvite {
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Invitar", Type: "submit"})
+						} else {
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Añadir", Type: "submit"})
+						}
+					</form>
+				</section>
+				@sentInvites(vm.Pending, "/orgs/"+vm.Org.Slug+"/invitados")
+				<section class="seccion" aria-labelledby="inv-t">
+					<h2 id="inv-t">Invitar por enlace</h2>
+					<p class="mut">Un enlace de un solo uso, válido 7 días. Quien lo abre crea su cuenta (con { signupWith(vm.Providers) }) y entra con el rol que elijas.</p>
+					@orgRoleIsNotAccess(vm.Org.Slug)
+					<form class="en-linea" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/invitaciones") } hx-boost="false" novalidate>
+						@ui.Field(ui.FieldProps{ID: "inv-rol", Label: "Rol"}) {
+							@roleSelect("inv-rol", "rol", authz.RoleContributor, vm.Roles[:3])
+						}
+						@ui.TextInput(ui.FieldProps{ID: "inv-nota", Name: "nota", Label: "Nota", Optional: true, Placeholder: "Para Ana, del equipo de pagos"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Crear invitación", Icon: "link", Type: "submit"})
+					</form>
+					if len(vm.Invites) > 0 {
+						<ul class="filas aviso-bloque" role="list">
+							for _, i := range vm.Invites {
+								<li class="fila">
+									<div class="fila-id"><div><b>
+										if i.Note != "" {
+											{ i.Note }
+										} else {
+											Invitación sin nota
+										}
+									</b><small>Vence { fecha(i.Expires) }</small></div></div>
+									<div class="fila-acciones">
+										@rolePill(i.Role)
+										<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/invitaciones/" + i.ID.String() + "/revocar") }>
+											@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Anular", Small: true, Type: "submit"})
+										</form>
+									</div>
+								</li>
+							}
+						</ul>
+					}
+				</section>
+			}
+		</div>
+	}
+}
+
+templ orgTeamsPage(vm OrgVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@orgHeader(vm, "Equipos", "Grupos de miembros. Un equipo recibe un rol en un proyecto y todos sus miembros lo tienen.")
+			if len(vm.Teams) == 0 {
+				@ui.EmptyState("Todavía no hay equipos", "Crea uno para dar acceso a un grupo de personas de una sola vez.", nil)
+			} else {
+				<ul class="filas" role="list">
+					for _, t := range vm.Teams {
+						<li class="fila">
+							<div class="fila-id"><div><b><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/equipos/" + t.Slug) }>{ t.Name }</a></b>
+								@nameMark(t.Name)
+								if t.Desc != "" {
+									<small>{ t.Desc }</small>
+								}
+							</div></div>
+							<div class="fila-datos"><span>{ plural(t.Members, "miembro", "miembros") }</span></div>
+						</li>
+					}
+				</ul>
+			}
+			if vm.CanTeams {
+				<section class="seccion" aria-labelledby="eq-nuevo-t">
+					<h2 id="eq-nuevo-t">Crear un equipo</h2>
+					<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/equipos") } novalidate>
+						@ui.TextInput(ui.FieldProps{ID: "eq-slug", Name: "slug", Label: "Nombre corto", Required: true, Placeholder: "pagos"})
+						@ui.TextInput(ui.FieldProps{ID: "eq-nombre", Name: "nombre", Label: "Nombre", Optional: true})
+						@ui.TextInput(ui.FieldProps{ID: "eq-desc", Name: "descripcion", Label: "Descripción", Optional: true})
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear equipo", Type: "submit"})
+						</div>
+					</form>
+				</section>
+			}
+		</div>
+	}
+}
+
+templ orgTeamPage(vm OrgVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ vm.Team.Team.Name }</h1>
+					@nameMark(vm.Team.Team.Name)
+					<p>
+						if vm.Team.Team.Description != "" {
+							{ vm.Team.Team.Description }
+						} else {
+							Equipo de la organización { vm.Org.Name }.
+						}
+					</p>
+				</div>
+				if vm.CanTeams {
+					<div class="pagina-acciones">
+						<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/equipos/" + vm.Team.Team.Slug + "/borrar") }>
+							@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar equipo", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Se borra el equipo y los accesos que daba a proyectos. ¿Borrarlo?"}})
+						</form>
+					</div>
+				}
+			</header>
+			<section class="seccion" aria-label="Miembros del equipo">
+			<ul class="filas" role="list">
+				for _, m := range vm.Team.Members {
+					<li class="fila">
+						<div class="fila-id">
+							@ui.AvatarCuenta(m.Handle, m.Kind == "agent")
+							<div>
+								<b>{ m.DisplayName }</b>
+								@nameMark(m.DisplayName)
+								<small>
+									<span class="mono">{ "@" + m.Handle }</span>
+									if m.Kind == "agent" {
+										@ui.AgenteDe(m.Handle)
+									}
+								</small>
+							</div>
+						</div>
+						if vm.CanTeams {
+							<div class="fila-acciones">
+								<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/equipos/" + vm.Team.Team.Slug + "/miembros/" + m.ID.String() + "/quitar") }>
+									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar", Small: true, Type: "submit"})
+								</form>
+							</div>
+						}
+					</li>
+				}
+				if len(vm.Team.Members) == 0 {
+					<li class="fila-vacia">Nadie todavía.</li>
+				}
+			</ul>
+			</section>
+			if vm.CanTeams {
+				<section class="seccion" aria-labelledby="eq-add-t">
+					<h2 id="eq-add-t">Añadir al equipo</h2>
+					<p class="mut">Tiene que ser miembro de la organización.</p>
+					<form class="en-linea" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/equipos/" + vm.Team.Team.Slug + "/miembros") } novalidate>
+						@ui.TextInput(ui.FieldProps{ID: "eq-usuario", Name: "usuario", Label: "Usuario", Required: true})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Añadir", Type: "submit"})
+					</form>
+				</section>
+			}
+		</div>
+	}
+}
+
+templ orgAgentsPage(vm OrgVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@orgHeader(vm, "Agentes", "Agentes a cargo de la organización: entran con el rol que se les dé y los gestionan sus mantenedores.")
+			@agentList(vm.Agents)
+			if vm.CanManage {
+				<p class="mut">Los trabajos de CI pueden entrar como uno de estos agentes sin guardar ningún secreto: <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/identidad-ci") }>Identidad de CI</a>.</p>
+			}
+			if vm.CanTeams {
+				@agentCreateForm(vm.Agents)
+			}
+		</div>
+	}
+}
+
+// ---------- Ajustes de proyecto ----------
+
+templ projSettingsTabs(vm ProjectSettingsVM) {
+	@ui.Tabs([]ui.TabItem{
+		{Key: "general", Label: "General", Href: vm.Ref.Base() + "/ajustes"},
+		{Key: "acceso", Label: "Acceso", Href: vm.Ref.Base() + "/ajustes/acceso"},
+		{Key: "presentacion", Label: "Presentación", Href: vm.Ref.Base() + "/ajustes/presentacion"},
+		{Key: "discusiones", Label: "Discusiones", Href: vm.Ref.Base() + "/ajustes/discusiones"},
+		{Key: "avanzado", Label: "Avanzado", Href: vm.Ref.Base() + "/ajustes/avanzado"},
+		{Key: "borrado", Label: "Texto eliminado", Href: vm.Ref.Base() + "/ajustes/borrado"},
+		{Key: "webhooks", Label: "Webhooks", Href: vm.Ref.Base() + "/ajustes/webhooks"},
+		{Key: "espejo", Label: "Espejo", Href: vm.Ref.Base() + "/ajustes/espejo"},
+		{Key: "ci", Label: "Identidad de CI", Href: vm.Ref.Base() + "/ajustes/ci"},
+	}, vm.Tab)
+}
+
+templ projSettingsPage(vm ProjectSettingsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de { vm.Ref.Project.Name }</h1>
+					<p>Tu rol aquí: { vm.MyRole.Label() }.</p>
+				</div>
+			</header>
+			@projSettingsTabs(vm)
+			<section class="seccion" aria-labelledby="gen-t">
+				<h2 id="gen-t">General</h2>
+				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes") } novalidate>
+					@ui.TextInput(ui.FieldProps{ID: "p-nombre", Name: "nombre", Label: "Nombre", Value: vm.Ref.Project.Name, Required: true})
+					@ui.TextArea(ui.FieldProps{ID: "p-desc", Name: "descripcion", Label: "Descripción", Value: vm.Ref.Project.Description, Optional: true, Rows: 3})
+					<p class="mut">Proyecto de jig: <span class="mono">{ vm.Ref.Project.JigdProject }</span>. <a href={ templ.SafeURL(vm.Ref.Base() + "/primeros-pasos") }>Primeros pasos</a>
+						if jigFolders(ctx) {
+							con los comandos
+						}
+						de este proyecto.</p>
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit"})
+					</div>
+				</form>
+			</section>
+			<section class="seccion" aria-labelledby="vis-t">
+				<h2 id="vis-t">Visibilidad</h2>
+				if vm.Closing != "" {
+					<p class="mut" role="status">{ vm.Closing }</p>
+				}
+				if vm.JigLink != "" {
+					<p><a href={ templ.SafeURL(vm.JigLink) }>Ver el enlace con jig</a></p>
+				}
+				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/visibilidad") } novalidate>
+					<fieldset class="opciones" disabled?={ !vm.CanAccess }>
+						<legend>Quién puede leer este proyecto</legend>
+						for _, v := range vm.Visibility {
+							<label class="opcion">
+								<input type="radio" name="visibilidad" value={ v.Value } checked?={ v.Checked } disabled?={ v.Disabled }/>
+								<span>{ v.Label }<small>{ v.Hint }</small></span>
+							</label>
+							@visLink(v)
+						}
+					</fieldset>
+					<p class="campo-ayuda">Sus derivados nunca son más visibles que él: al bajarla, bajan con él. Un derivado no puede subir por encima de su original.</p>
+					if vm.CanAccess {
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cambiar visibilidad", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Cambiar la visibilidad cambia quién puede leer el código y su historia. ¿Continuar?"}})
+						</div>
+					} else {
+						<p class="mut">Solo el dueño del proyecto cambia la visibilidad.</p>
+					}
+				</form>
+			</section>
+			@badgeSection(vm.Badge)
+		</div>
+	}
+}
+
+templ projAccessPage(vm ProjectSettingsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Acceso a { vm.Ref.Project.Name }</h1>
+					<p>
+						@ui.Pill(visPill(vm.Ref.Project.Visibility), visLabel(ctx, vm.Ref.Project.Visibility, vm.Ref.Project.JigdProject))
+						{ visExplain(vm.Ref.Project.Visibility, vm.Ref.Org.Name) }
+					</p>
+				</div>
+			</header>
+			@projSettingsTabs(vm)
+			<section class="seccion" aria-labelledby="acc-lista-t">
+				<h2 id="acc-lista-t">Con acceso directo</h2>
+				<ul class="filas" role="list">
+					for _, x := range vm.Roles {
+						<li class="fila">
+							<div class="fila-id">
+								if x.Kind == "team" {
+									@ui.Icon("users")
+								} else {
+									@ui.AvatarCuenta(x.Handle, x.Kind == "agent")
+								}
+								<div>
+									<b>{ x.Name }</b>
+									<small class="mono">
+										if x.Kind == "team" {
+											equipo { x.Handle }
+										} else {
+											{ "@" + x.Handle }
+											if x.Kind == "agent" {
+												@ui.AgenteDe(x.Handle)
+											}
+										}
+									</small>
+								</div>
+							</div>
+							<div class="fila-acciones">
+								@rolePill(x.Role)
+								if vm.CanAccess {
+									<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso/" + x.ID.String() + "/quitar") }>
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar", Small: true, Type: "submit"})
+									</form>
+								}
+							</div>
+						</li>
+					}
+					if len(vm.Roles) == 0 {
+						<li class="fila-vacia">Nadie tiene acceso directo todavía.</li>
+					}
+				</ul>
+			</section>
+			if vm.CanAccess {
+				<section class="seccion" aria-labelledby="acc-user-t">
+					<h2 id="acc-user-t">Dar acceso a una cuenta</h2>
+					<p class="mut">
+						Sirve también para colaboradores externos y agentes: no hace falta que sean de la organización.
+						if vm.ByInvite {
+							Quien no es de ella tiene acceso cuando acepta la invitación.
+						}
+					</p>
+					if vm.SignupURL != "" {
+						<p class="mut">Si todavía no tiene cuenta, primero tiene que registrarse: mándale <span class="mono">{ vm.SignupURL }</span> y pídele su nombre de usuario.</p>
+					} else {
+						<p class="mut">Si todavía no tiene cuenta, primero tiene que registrarse; aquí las cuentas nuevas entran con invitación.</p>
+					}
+					<form class="en-linea" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso/usuario") } novalidate>
+						@ui.TextInput(ui.FieldProps{ID: "acc-usuario", Name: "usuario", Label: "Usuario", Required: true, Placeholder: "ana o claude-revisor"})
+						@ui.Field(ui.FieldProps{ID: "acc-rol", Label: "Rol"}) {
+							@roleSelect("acc-rol", "rol", authz.RoleContributor, vm.AllRoles)
+						}
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Dar acceso", Type: "submit"})
+					</form>
+				</section>
+				@sentInvites(vm.Pending, vm.Ref.Base()+"/ajustes/acceso/invitacion")
+				if len(vm.Teams) > 0 {
+					<section class="seccion" aria-labelledby="acc-team-t">
+						<h2 id="acc-team-t">Dar acceso a un equipo</h2>
+						<form class="en-linea" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso/equipo") } novalidate>
+							@ui.Field(ui.FieldProps{ID: "acc-equipo", Label: "Equipo"}) {
+								<select class="entrada" id="acc-equipo" name="equipo">
+									for _, t := range vm.Teams {
+										<option value={ t.ID.String() }>{ t.Name }</option>
+									}
+								</select>
+							}
+							@ui.Field(ui.FieldProps{ID: "acc-eq-rol", Label: "Rol"}) {
+								@roleSelect("acc-eq-rol", "rol", authz.RoleContributor, vm.AllRoles)
+							}
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Dar acceso", Type: "submit"})
+						</form>
+					</section>
+				}
+			} else {
+				<p class="mut">Solo el dueño del proyecto cambia los accesos.</p>
+			}
+		</div>
+	}
+}
+
+// ---------- Invitación (pública) ----------
+
+templ invitePage(vm InvitePage) {
+	@authLayout(vm.Title) {
+		<h1>Te invitaron a { vm.Org.Name }</h1>
+		<p class="mut">
+			Entrarás como { vm.Role.Label() }.
+			if vm.Note != "" {
+				Nota: { vm.Note }
+			}
+		</p>
+		if vm.Flash != "" {
+			@ui.Flash("peligro", vm.Flash)
+		}
+		if vm.Current != nil {
+			<form method="post" action={ templ.SafeURL("/invitacion/" + vm.Token + "/aceptar") } hx-boost="false">
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Unirme como @" + vm.Current.Handle, Type: "submit"})
+				</div>
+			</form>
+			<p class="mut acceso-pie">¿Otra cuenta? Sal primero y abre el enlace de nuevo.</p>
+		} else {
+			if vm.Closed != "" {
+				<p>{ vm.Closed }</p>
+			} else {
+				@inviteSignup(vm)
+			}
+			<p class="mut acceso-pie">¿Ya tienes cuenta? <a href={ templ.SafeURL(loginHref("/invitacion/" + vm.Token)) }>Entra</a> y vuelves a esta invitación.</p>
+		}
+	}
+}
+
+// inviteSignup es el alta de quien no tiene cuenta.
+templ inviteSignup(vm InvitePage) {
+	@termsNote(vm.Terms)
+	if len(vm.Providers) > 0 {
+		<div class="proveedores">
+			for _, p := range vm.Providers {
+				@providerButton(p, "Continuar con ", "secundario")
+			}
+		</div>
+		if !vm.NeedsEmail {
+			<p class="separador">o crea tu cuenta con una passkey</p>
+		} else if vm.Mail {
+			<p class="separador">o crea tu cuenta con tu correo</p>
+		}
+	}
+	switch {
+		case vm.NeedsEmail && !vm.Mail:
+			if len(vm.Providers) == 0 {
+				<p>Desde esta invitación no se puede crear una cuenta: la instalación no tiene cómo comprobar tu correo. Pídele el alta a quien administra la instalación.</p>
+			}
+		case vm.Step == inviteStepEmail:
+			@ui.Form(ui.FormProps{Action: "/invitacion/" + vm.Token + "/correo", Attrs: templ.Attributes{"hx-boost": "false"}}) {
+				@ui.TextInput(ui.FieldProps{ID: "email", Name: "email", Type: "email", Label: "Correo", Hint: "Te mandamos un código para confirmar que es tuyo.", Autocomplete: "email", Value: vm.Email, Error: vm.Error, Required: true})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Mandarme el código", Type: "submit"})
+				</div>
+			}
+		case vm.Step == inviteStepCode:
+			<p class="mut">Te escribimos a <b>{ vm.Email }</b>. Copia aquí el código de 6 números; vale 10 minutos. Si esa dirección ya tenía cuenta, el correo te dice cómo entrar.</p>
+			@ui.Form(ui.FormProps{Action: "/invitacion/" + vm.Token + "/codigo", Attrs: templ.Attributes{"hx-boost": "false"}}) {
+				@ui.Field(ui.FieldProps{ID: "codigo", Label: "Código", Error: vm.Error}) {
+					<input
+						class="entrada puerta-codigo"
+						id="codigo"
+						name="codigo"
+						type="text"
+						inputmode="numeric"
+						autocomplete="one-time-code"
+						maxlength="12"
+						required
+						autofocus
+						if vm.Error != "" {
+							aria-invalid="true"
+							aria-describedby="codigo-error"
+						}
+					/>
+				}
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Continuar", Type: "submit"})
+				</div>
+			}
+			<p class="mut acceso-pie">¿No llega? Mira en correo no deseado o <a href={ templ.SafeURL("/invitacion/" + vm.Token + "?otro=1") }>pide otro</a>.</p>
+		default:
+			if vm.Email != "" {
+				<p class="mut">Correo confirmado: <b>{ vm.Email }</b>.</p>
+			}
+			@ui.Form(ui.FormProps{Action: "/invitacion/" + vm.Token + "/inicio", Attrs: templ.Attributes{"data-passkey": "invitado", "data-inicio": "/invitacion/" + vm.Token + "/inicio", "data-fin": "/invitacion/" + vm.Token + "/fin", "hx-boost": "false"}}) {
+				@ui.TextInput(ui.FieldProps{ID: "handle", Name: "handle", Label: "Usuario", Hint: "De 2 a 39 letras minúsculas, números o guiones.", Autocomplete: "username", Required: true, AutoFocus: true})
+				@ui.TextInput(ui.FieldProps{ID: "display_name", Name: "display_name", Label: "Nombre", Autocomplete: "name", Optional: true})
+				<p class="acceso-estado" data-passkey-estado role="status" aria-live="polite"></p>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear cuenta con passkey", Icon: "key-round", Type: "submit"})
+				</div>
+			}
+	}
+}

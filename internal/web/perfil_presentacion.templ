@@ -1,0 +1,245 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/community"
+	"jighub/internal/web/ui"
+)
+
+func slotLabel(i int) string { return "Fijado " + strconv.Itoa(i+1) }
+
+func slotID(i int) string { return "fijado" + strconv.Itoa(i+1) }
+
+// AvailOpt es una disponibilidad que se puede elegir en el editor.
+type AvailOpt struct{ Value, Label string }
+
+func availOptions() []AvailOpt {
+	out := make([]AvailOpt, 0, len(community.Availabilities))
+	for _, a := range community.Availabilities {
+		out = append(out, AvailOpt{Value: a, Label: community.AvailabilityLabel(a)})
+	}
+	return out
+}
+
+func linkNums() []int {
+	out := make([]int, community.MaxProfileLinks)
+	for i := range out {
+		out[i] = i
+	}
+	return out
+}
+
+func linkID(kind string, i int) string { return "enlace-" + kind + "-" + strconv.Itoa(i+1) }
+
+func linkLabelText(i int) string { return "Etiqueta del enlace " + strconv.Itoa(i+1) }
+
+func linkURLText(i int) string { return "Dirección del enlace " + strconv.Itoa(i+1) }
+
+func slotNums() []int {
+	out := make([]int, community.MaxPins)
+	for i := range out {
+		out[i] = i
+	}
+	return out
+}
+
+// profileIntro es el README y lo fijado de un perfil de organización.
+templ profileIntro(vm ProfileIntroVM) {
+	if vm.HTML != "" {
+		<section class="perfil-readme" aria-label="Presentación">
+			@ui.Readme(vm.HTML)
+		</section>
+	}
+	if len(vm.Pins) > 0 {
+		<section class="seccion perfil-fijados" aria-labelledby="fij-t">
+			<h2 id="fij-t">Fijados</h2>
+			@projectCards(vm.Pins, "")
+		</section>
+	}
+}
+
+templ presentationEditPage(vm ProfileEditVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Presentación de { vm.Title }</h1>
+					if vm.Account {
+						<p>Lo que se ve arriba del perfil público: un estado, un README, hasta 5 enlaces y hasta 6 proyectos fijados.</p>
+					} else {
+						<p>Lo que se ve arriba del perfil público: un README y hasta 6 proyectos fijados.</p>
+					}
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver el perfil", Href: vm.Back, Icon: "arrow-left"})
+				</div>
+			</header>
+			// Sin hx-boost: un rechazo responde 422 con el motivo y lo escrito, y htmx no pinta un 4xx.
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Action) } hx-boost="false" data-conserva novalidate>
+				@presentationFields(vm)
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar presentación", Type: "submit"})
+				</div>
+			</form>
+			if vm.Visibility != nil {
+				@orgVisibilitySection(*vm.Visibility)
+			}
+		</div>
+	}
+}
+
+// presentationFields son el estado, los enlaces, el README y lo fijado de un perfil.
+templ presentationFields(vm ProfileEditVM) {
+	if vm.Account {
+		<section class="seccion" aria-labelledby="es-t">
+			<h2 id="es-t">Estado</h2>
+			<p class="mut">
+				Un mensaje corto y si hay disponibilidad. Se ve en el perfil y junto al nombre en las listas de personas.
+				if vm.Kind == "agent" {
+					La disponibilidad de un agente se muestra como declarada: jig no la comprueba.
+				}
+			</p>
+			@ui.TextInput(ui.FieldProps{ID: "estado", Name: "estado", Label: "Mensaje", Value: vm.StatusMsg, Optional: true, Hint: "Hasta 80 caracteres, en una línea.", Autocomplete: "off"})
+			<div class="campo">
+				<label for="disponibilidad">Disponibilidad <span class="opcional">(opcional)</span></label>
+				<select class="entrada" id="disponibilidad" name="disponibilidad">
+					<option value="">Sin decir</option>
+					for _, a := range availOptions() {
+						<option value={ a.Value } selected?={ a.Value == vm.StatusAvail }>{ a.Label }</option>
+					}
+				</select>
+			</div>
+			<div class="campo">
+				<label for="vence">Cuándo vence</label>
+				<select class="entrada" id="vence" name="vence">
+					if !vm.StatusUntil.IsZero() {
+						<option value={ community.KeepExpiry(vm.StatusUntil) } selected>{ "Como está: " + community.UntilText(vm.StatusUntil) }</option>
+					}
+					<option value={ community.ExpiryNever } selected?={ vm.StatusUntil.IsZero() }>Nunca</option>
+					<option value={ community.ExpiryHour }>En 1 hora</option>
+					<option value={ community.ExpiryToday }>Hoy, hasta las 00:00 UTC</option>
+					<option value={ community.ExpiryWeek }>Esta semana, hasta el lunes a las 00:00 UTC</option>
+				</select>
+			</div>
+		</section>
+		<section class="seccion" aria-labelledby="en-t">
+			<h2 id="en-t">Enlaces</h2>
+			<p class="mut">Hasta 5, con una etiqueta y una dirección que empiece por https://. Se muestran en el perfil como enlaces externos sin seguimiento para buscadores.</p>
+			<div class="enlaces-campos">
+				for _, i := range linkNums() {
+					<div class="enlace-par">
+						@ui.TextInput(ui.FieldProps{ID: linkID("etiqueta", i), Name: "enlace_etiqueta", Label: linkLabelText(i), Value: vm.Links[i].Label, Optional: true, Autocomplete: "off"})
+						@ui.TextInput(ui.FieldProps{ID: linkID("url", i), Name: "enlace_url", Label: linkURLText(i), Type: "url", Value: vm.Links[i].URL, Optional: true, Placeholder: "https://", Autocomplete: "off"})
+					</div>
+				}
+			</div>
+		</section>
+	}
+	<section class="seccion" aria-labelledby="pr-t">
+		<h2 id="pr-t">README</h2>
+		if vm.Project != "" {
+			<p>
+				Sale del <span class="mono">README.md</span> del proyecto
+				<a href={ templ.SafeURL(vm.Project) }><span class="mono">{ vm.ProjectRef }</span></a>,
+				versionado con { "@N" }. Para cambiarlo, aterriza un cambio ahí. Mientras ese proyecto exista, el texto guardado en jighub no se usa.
+			</p>
+		} else {
+			@ui.TextArea(ui.FieldProps{ID: "readme", Name: "readme", Label: "Texto en markdown", Value: vm.Readme, Optional: true, Rows: 12, Hint: readmeHint(vm)})
+		}
+	</section>
+	<section class="seccion" aria-labelledby="fi-t">
+		<h2 id="fi-t">Fijados</h2>
+		if len(vm.Options) == 0 {
+			<p class="mut">Todavía no hay proyectos públicos que puedas fijar. { pinSource(vm.Kind) }</p>
+		} else {
+			<p class="mut">Hasta 6 proyectos públicos, en este orden. Si uno deja de ser público, deja de mostrarse.</p>
+			<div class="fijados-campos">
+				for _, i := range slotNums() {
+					<div class="campo">
+						<label for={ slotID(i) }>{ slotLabel(i) }</label>
+						<select class="entrada" id={ slotID(i) } name={ slotID(i) }>
+							<option value="">Ninguno</option>
+							for _, o := range vm.Options {
+								<option value={ o.ID } selected?={ o.ID == vm.Slots[i] }>{ o.Title }</option>
+							}
+						</select>
+					</div>
+				}
+			</div>
+		}
+	</section>
+}
+
+templ orgVisibilitySection(v OrgVisibilityVM) {
+	<section class="seccion" aria-labelledby="ov-t">
+		<h2 id="ov-t">Visibilidad de la organización</h2>
+		if v.Private {
+			<p>Esta organización es <strong>privada</strong>. { orgPrivateHint }</p>
+		} else {
+			<p>Esta organización es <strong>pública</strong>. { orgPublicHint }</p>
+		}
+		if len(v.Blockers) > 0 {
+			<p role="alert">No se ha cambiado nada. Antes de hacerla privada hay que resolver esto:</p>
+			for _, g := range v.Blockers {
+				<h3>{ g.Title }</h3>
+				@orgBlockers(g.Items)
+			}
+		}
+		<form class="form form-ancho" method="post" action={ templ.SafeURL(v.Action) }>
+			if v.Back != "" {
+				<input type="hidden" name="volver" value={ v.Back }/>
+			}
+			@orgVisibilityChoice(v.Private)
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar visibilidad", Type: "submit"})
+			</div>
+		</form>
+	</section>
+}
+
+// orgVisibilityChoice es la elección entre pública y privada, al crear la organización y al cambiarla.
+templ orgVisibilityChoice(private bool) {
+	<fieldset class="opciones">
+		<legend>Visibilidad</legend>
+		<label class="opcion">
+			<input type="radio" name="visibilidad" value="privada" checked?={ private }/>
+			<span>Privada<small>{ orgPrivateHint }</small></span>
+		</label>
+		<label class="opcion">
+			<input type="radio" name="visibilidad" value="publica" checked?={ !private }/>
+			<span>Pública<small>{ orgPublicHint }</small></span>
+		</label>
+	</fieldset>
+}
+
+templ orgBlockers(items []OrgBlockerVM) {
+	<ul class="lista-simple" role="list">
+		for _, it := range items {
+			<li><a class="mono" href={ templ.SafeURL(it.Href) }>{ it.Label }</a></li>
+		}
+	</ul>
+}
+
+// pinSource dice de dónde salen los proyectos que se pueden fijar (pinOptions).
+func pinSource(kind string) string {
+	switch kind {
+	case "org":
+		return "Se pueden fijar los proyectos públicos de esta organización."
+	case "agent":
+		return "Se pueden fijar los proyectos públicos de las organizaciones de su responsable y aquellos donde el agente ya tiene lands."
+	}
+	return "Se pueden fijar los públicos de tus organizaciones y aquellos donde ya tienes lands."
+}
+
+func readmeHint(vm ProfileEditVM) string {
+	base := "Markdown, hasta 10000 caracteres. "
+	if vm.Kind == "org" {
+		return base + "Para versionarlo con jig, crea un proyecto llamado perfil en esta organización: su README.md pasa a ser el de la organización y este campo se deja de usar."
+	}
+	member, whose := "seas miembro", "tu perfil"
+	if vm.Kind == "agent" {
+		member, whose = "el agente sea miembro", "su perfil"
+	}
+	return base + "Para versionarlo con jig, crea un proyecto llamado perfil en una organización que se llame " + vm.Handle + " y de la que " + member + ": su README.md pasa a ser el de " + whose + " y este campo se deja de usar."
+}

@@ -1,0 +1,48 @@
+package api
+
+import "jighub/internal/authz"
+
+// Documentación OpenAPI de las rutas de comunidad (comunidad_publica.go), en su propio archivo como la de los tableros.
+
+const tCommunity = "Comunidad"
+
+func init() {
+	last := tagDescs[len(tagDescs)-1]
+	tagDescs = append(tagDescs[:len(tagDescs)-1:len(tagDescs)-1], struct{ Tag, Desc string }{tCommunity,
+		"Destacar, observar y seguir, perfiles públicos, proyectos públicos y temas. Lo que escribe pide `user.community`."}, last)
+	pathParamDocs["user"] = "Nombre de usuario de una persona o un agente."
+	p := projectGroup
+	for k, v := range map[string]opDoc{
+		"GET /api/v1/user/stars": {Tag: tCommunity, Summary: "Tus destacados", Perm: authz.UserRead, List: true, Resp: projectJSON{}, Query: paged(),
+			Desc: "Los proyectos que destacaste y todavía puedes leer, el más reciente primero."},
+		"PUT " + p + "/star": {Tag: tCommunity, Summary: "Destacar un proyecto", Perm: authz.UserCommunity, Resp: starJSON{},
+			Desc: "Idempotente. Pide además `project.read`. Pasa por la moderación del proyecto: 403 `blocked_in_project`, `blocked_in_org`, `interaction_limited` o `participation_closed`."},
+		"DELETE " + p + "/star": {Tag: tCommunity, Summary: "Quitar la estrella", Perm: authz.UserCommunity, Resp: starJSON{}, Desc: "Idempotente y nunca se frena."},
+		"GET " + p + "/watch":   {Tag: tCommunity, Summary: "Cómo observas un proyecto", Perm: authz.UserRead, Resp: watchJSON{}},
+		"PUT " + p + "/watch": {Tag: tCommunity, Summary: "Observar un proyecto", Perm: authz.UserCommunity, Body: watchIn{}, Resp: watchJSON{},
+			Desc: "`level`: `todo` (además, un resumen por tarea), `excepciones` (lo importante) o `silencio` (solo menciones). Solo personas: un agente recibe 403."},
+		"DELETE " + p + "/watch": {Tag: tCommunity, Summary: "Dejar de observar", Perm: authz.UserCommunity, Resp: watchJSON{}, Desc: "Conserva tus ajustes de avisos. Solo personas."},
+		"GET /api/v1/users/{user}": {Tag: tCommunity, Summary: "Perfil público de una cuenta", Public: true, Resp: profileJSON{},
+			Desc: "De una persona o un agente, con las cifras sobre los proyectos que quien llama puede leer (las de una persona suman sus agentes). 404 si no existe o su perfil no es público."},
+		"PUT /api/v1/users/{user}/follow": {Tag: tCommunity, Summary: "Seguir a una cuenta", Perm: authz.UserCommunity, Resp: followJSON{},
+			Desc: "Idempotente. No genera avisos: lo que haga aparece en Actividad y en el resumen semanal. Seguirte a ti responde 422; con un bloqueo entre las dos cuentas, 403."},
+		"DELETE /api/v1/users/{user}/follow": {Tag: tCommunity, Summary: "Dejar de seguir a una cuenta", Perm: authz.UserCommunity, Resp: followJSON{}},
+		"GET /api/v1/orgs/{org}/profile":     {Tag: tCommunity, Summary: "Perfil público de una organización", Public: true, Resp: orgProfileJSON{}},
+		"PUT /api/v1/orgs/{org}/follow":      {Tag: tCommunity, Summary: "Seguir a una organización", Perm: authz.UserCommunity, Resp: followJSON{}},
+		"DELETE /api/v1/orgs/{org}/follow":   {Tag: tCommunity, Summary: "Dejar de seguir a una organización", Perm: authz.UserCommunity, Resp: followJSON{}},
+		"GET /api/v1/explore": {Tag: tCommunity, Summary: "Buscar proyectos públicos", Public: true, List: true, Resp: exploreProjectJSON{},
+			Query: paged(
+				Param{Name: "orden", In: "query", Type: "string", Enum: []string{"movimiento", "enjambres", "nuevos", "estrellas"}, Desc: "`movimiento` (por defecto): salud del tronco, no estrellas."},
+				Param{Name: "q", In: "query", Type: "string", Desc: "Texto en el nombre, la descripción, los temas o la organización."},
+				Param{Name: "tema", In: "query", Type: "string", Desc: "Solo ese tema."},
+				Param{Name: "lenguaje", In: "query", Type: "string", Desc: "Por ejemplo `Go`."},
+				Param{Name: "licencia", In: "query", Type: "string", Desc: "Un identificador SPDX, `otra` o `ninguna`."},
+				Param{Name: "verde", In: "query", Type: "string", Enum: []string{"1"}, Desc: "`1`: solo con la última verificación en verde."},
+				Param{Name: "trabajando", In: "query", Type: "string", Enum: []string{"con", "sin"}, Desc: "Con o sin lands de agentes en las últimas 24 horas."}),
+			Desc: "Proyectos públicos que piden aparecer."},
+		"GET /api/v1/topics": {Tag: tCommunity, Summary: "Temas", Public: true, List: true, Resp: topicJSON{}, Query: paged(),
+			Desc: "Los temas de los proyectos que aparecen en el inicio, los más usados primero."},
+	} {
+		docs[k] = v
+	}
+}

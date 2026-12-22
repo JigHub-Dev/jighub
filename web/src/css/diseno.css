@@ -1,0 +1,43 @@
+/* El perfil con diseño propio y su editor (internal/web/diseno.templ). El documento del marco trae sus estilos aparte. */
+.diseno-barra { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e4) }
+.diseno-barra > .avatar.avatar-xl { width: 4.5rem; height: 4.5rem; max-width: 4.5rem; flex: none; font-size: 1.5rem }
+.diseno-barra .perfil-acciones { margin-inline-start: auto }
+.diseno-pestanas { margin-block: var(--e4) var(--e2) }
+.diseno-salida { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e2) var(--e4); padding-block: var(--e2); background: var(--sup-lienzo); border-bottom: 1px solid var(--borde) }
+.diseno-salida p { margin: 0; color: var(--texto-2) }
+.diseno-salida div { display: flex; flex-wrap: wrap; gap: var(--e2) }
+/* Sin scripts dentro no se puede medir el contenido: el marco ocupa la ventana y se desliza por dentro. */
+.diseno-marco { display: block; width: 100%; height: calc(100vh - 6rem); min-height: 30rem; margin-top: var(--e2); border: 1px solid var(--borde); border-radius: var(--e2) }
+.diseno-destino { overflow-wrap: anywhere }
+.diseno-salir { display: grid; gap: var(--e3); justify-items: start; align-content: start }
+.diseno-salir > * { margin: 0 }
+.diseno-aviso { padding: var(--e3) var(--e4); border-radius: var(--r-control); background: var(--aviso-fondo); color: var(--aviso-texto); overflow-wrap: anywhere }
+
+.disenar { display: grid; grid-template-columns: minmax(0, 26rem) minmax(0, 1fr); gap: var(--e6); align-items: start }
+.disenar-controles { display: grid; gap: var(--e5); min-width: 0 }
+.disenar-vista { position: sticky; top: var(--e4); min-width: 0 }
+.disenar-acciones, .disenar-mover, .disenar-forma, .disenar-ocultos { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) }
+/* Guardar y publicar siguen a mano mientras se baja por los bloques o el código. */
+.disenar-acciones { position: sticky; top: 0; z-index: 2; padding-block: var(--e2); background: var(--sup-lienzo) }
+.disenar-temas { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e2) }
+.disenar-miniaturas { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)) }
+.disenar-temas li { display: grid }
+.disenar-tema { display: grid; align-content: start; gap: var(--e1); padding: var(--e2); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel); color: var(--texto); font: inherit; text-align: left; cursor: pointer }
+.disenar-tema:hover { border-color: var(--texto-3) }
+.disenar-tema:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px }
+.disenar-tema svg { display: block; width: 100%; height: auto; border: 1px solid var(--borde); border-radius: var(--r-fila) }
+.disenar-tema small { color: var(--texto-3); font-size: var(--t-pequeno) }
+.disenar-aspecto { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--e3) }
+.disenar-aspecto h2, .disenar-aspecto p { grid-column: 1 / -1 }
+.disenar-color { display: flex; align-items: center; justify-content: space-between; gap: var(--e2) }
+.disenar-color input[type=color] { flex: none; width: 2.75rem; height: 2rem; padding: 2px; border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel); cursor: pointer }
+.disenar-bloques { list-style: none; margin: 0; padding: 0; border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel) }
+.disenar-bloques:empty { display: none }
+.disenar-bloques li { display: grid; gap: var(--e2); padding: var(--e3) }
+.disenar-bloques li + li { border-top: 1px solid var(--borde) }
+.disenar-codigo { width: 100%; font-size: .85rem; white-space: pre; overflow: auto }
+textarea.disenar-codigo[readonly] { white-space: pre-wrap }
+@media (max-width: 60rem) {
+  .disenar { grid-template-columns: minmax(0, 1fr) }
+  .disenar-vista { position: static }
+}

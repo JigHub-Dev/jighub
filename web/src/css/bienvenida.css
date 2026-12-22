@@ -1,0 +1,25 @@
+/* Primeros pasos (`/bienvenida`) y el aviso de Para mirar. Solo tokens; sin estilos en línea (CSP). */
+
+.bienvenida-avance { margin-bottom: var(--e6); color: var(--texto-2) }
+.bienvenida-avance .num { font-weight: 600; color: var(--texto) }
+.bienvenida-grupo { margin-top: var(--e8) }
+.bienvenida-grupo h2 { font: 600 var(--t-seccion)/1.25 var(--f-titulo); letter-spacing: -.015em; margin-bottom: var(--e3) }
+.bv-lista { list-style: none; display: grid; gap: 0; padding: 0; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.bv-paso { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--e3); padding: var(--e4) var(--e4) var(--e4) var(--e4) }
+.bv-paso + .bv-paso { border-top: 1px solid var(--borde) }
+.bv-paso-marca { margin-top: 2px; color: var(--texto-3) }
+.bv-paso-marca .i { width: 20px; height: 20px }
+.bv-paso-hecho .bv-paso-marca { color: var(--ok-texto) }
+.bv-paso-cuerpo { min-width: 0; display: grid; gap: var(--e1) }
+.bv-paso h3 { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2); font: 600 var(--t-subtitulo)/1.35 var(--f-ui) }
+.bv-paso p { max-width: 62ch }
+.bv-paso-check { font-size: var(--t-pequeno) }
+.bv-paso-accion { display: flex; flex-wrap: wrap; gap: var(--e3); margin-top: var(--e1) }
+.enlace-accion { color: var(--accion-texto); font-weight: 500; text-underline-offset: 3px }
+.lista-conocer { list-style: none; display: grid; gap: var(--e3); padding: 0; max-width: 64ch; color: var(--texto-2) }
+.lista-conocer a { color: var(--accion-texto); text-underline-offset: 3px }
+
+.bienvenida-aviso { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e3) var(--e6); margin-bottom: var(--e6); padding: var(--e4) var(--e5); border: 1px solid var(--borde-fuerte); border-radius: var(--r-panel); background: var(--accion-suave) }
+.bienvenida-aviso h2 { font: 600 var(--t-subtitulo)/1.3 var(--f-ui) }
+.bienvenida-aviso p { margin-top: var(--e1); max-width: 62ch; color: var(--texto-2) }
+.bienvenida-aviso-acciones { display: flex; align-items: center; gap: var(--e2) }

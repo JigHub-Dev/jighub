@@ -1,0 +1,527 @@
+package web
+
+import (
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/accounts"
+	"jighub/internal/audit"
+	"jighub/internal/authz"
+	"jighub/internal/oauthsrv"
+	"jighub/internal/runners"
+	"jighub/internal/store"
+	"jighub/internal/web/ui"
+)
+
+// Máquinas conectadas (docs/CUENTAS-Y-PERMISOS.md): /dispositivo aprueba el código de `jig login` y `jig runner login`, y
+// Ajustes → Máquinas lista las sesiones y los runners. Las reglas están en internal/oauthsrv e internal/runners.
+
+const (
+	devicePath   = "/dispositivo"
+	machinesPath = "/ajustes/maquinas"
+)
+
+func init() {
+	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
+		g.HandleFunc("POST /oauth/device_authorization", s.oauth.HandleDeviceAuthorization)
+		g.HandleFunc("GET "+devicePath, s.acct(s.deviceForm))
+		g.HandleFunc("POST "+devicePath, s.acct(s.deviceLookup))
+		g.HandleFunc("POST "+devicePath+"/aprobar", s.acct(s.fresh(s.deviceApprove)))
+		g.HandleFunc("POST "+devicePath+"/rechazar", s.acct(s.deviceDeny))
+
+		g.HandleFunc("GET "+machinesPath, s.acct(s.machinesView))
+		g.HandleFunc("POST "+machinesPath+"/sesiones/{id}/revocar", s.acct(s.machineRevoke))
+		g.HandleFunc("GET "+machinesPath+"/runners/{id}", s.acct(s.runnerView))
+		g.HandleFunc("POST "+machinesPath+"/runners/{id}/proyectos", s.acct(s.fresh(s.runnerAssign)))
+		g.HandleFunc("POST "+machinesPath+"/runners/{id}/proyectos/{project}/quitar", s.acct(s.runnerUnassign))
+		g.HandleFunc("POST "+machinesPath+"/runners/{id}/revocar", s.acct(s.runnerRevoke))
+	})
+	for k, v := range map[string]string{
+		audit.DeviceApproved:       "Conectó una máquina",
+		audit.DeviceDenied:         "Rechazó conectar una máquina",
+		audit.DeviceRevoked:        "Cerró la sesión de una máquina",
+		audit.DeviceReuse:          "Se cerró una máquina por usar un token ya usado",
+		audit.DeviceRejected:       "Se rechazó una petición de una máquina",
+		audit.RunnerRegistered:     "Registró un runner",
+		audit.RunnerProjectAdded:   "Asignó un proyecto a un runner",
+		audit.RunnerProjectRemoved: "Quitó un proyecto a un runner",
+		audit.RunnerRevoked:        "Revocó un runner",
+	} {
+		auditLabels[k] = v
+	}
+}
+
+// ---------- /dispositivo ----------
+
+// DeviceCodeVM es la pantalla donde se escribe el código.
+type DeviceCodeVM struct {
+	Page
+	Code, Error string
+}
+
+// ProjectOption es un proyecto marcable.
+type ProjectOption struct {
+	ID      uuid.UUID
+	Label   string // organización/proyecto
+	Checked bool
+}
+
+// DeviceApproveVM es la pantalla que aprueba o rechaza una petición.
+type DeviceApproveVM struct {
+	Page
+	Code        string
+	Req         oauthsrv.DeviceRequest
+	MyIP        string
+	Handle      string
+	Agents      []store.User
+	Agent       string // id del agente elegido; vacío: en nombre propio
+	Land        bool
+	All         bool
+	Projects    []ProjectOption
+	Name        string
+	Error       string
+	Fingerprint string
+}
+
+// DeviceDoneVM es la pantalla de después de decidir.
+type DeviceDoneVM struct {
+	Page
+	Denied, Runner bool
+	Name, As       string
+	Left           int  // proyectos que no caben en la sesión
+	ReadOnly       bool // se aprobó sin «Entrar cambios al tronco»
+}
+
+func (s *Server) devicePage(w http.ResponseWriter, r *http.Request, u store.User, title string) Page {
+	noStore(w)
+	return s.pageFor(w, r, u, title, "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Máquinas", Href: machinesPath}, Crumb{Label: "Conectar"})
+}
+
+// deviceForm solo enseña la caja del código: nada de lo que venga en la dirección se rellena ni se busca.
+func (s *Server) deviceForm(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
+	s.render(w, r, http.StatusOK, deviceCodePage(DeviceCodeVM{Page: s.devicePage(w, r, u, "Conectar una máquina")}))
+}
+
+// deviceFail vuelve a la caja del código con el motivo.
+func (s *Server) deviceFail(w http.ResponseWriter, r *http.Request, u store.User, code string, err error) {
+	if accounts.KindOf(err) == 0 {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos atender la petición", "Es un fallo nuestro; mira el registro del servidor.")
+		return
+	}
+	status := http.StatusBadRequest
+	switch {
+	case errors.Is(err, oauthsrv.ErrTooManyGuesses):
+		status = http.StatusTooManyRequests
+	case errors.Is(err, oauthsrv.ErrNoSuchCode):
+		status = http.StatusNotFound
+	}
+	s.render(w, r, status, deviceCodePage(DeviceCodeVM{Page: s.devicePage(w, r, u, "Conectar una máquina"), Code: code, Error: err.Error()}))
+}
+
+func (s *Server) deviceLookup(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	if !s.formOrFail(w, r) {
+		return
+	}
+	code := formVal(r, "user_code")
+	req, err := s.oauth.FindDevice(r.Context(), c, code)
+	if err != nil {
+		s.deviceFail(w, r, u, code, err)
+		return
+	}
+	s.deviceAsk(w, r, u, c, req, code, "", http.StatusOK)
+}
+
+// deviceAsk pinta lo que pide la máquina y las opciones; con msg, lo que hubo que corregir y lo ya marcado.
+func (s *Server) deviceAsk(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, req oauthsrv.DeviceRequest, code, msg string, status int) {
+	ctx := r.Context()
+	code, _ = oauthsrv.NormalizeUserCode(code)
+	title := "Conectar una máquina"
+	if req.Runner {
+		title = "Registrar un runner"
+	}
+	vm := DeviceApproveVM{Page: s.devicePage(w, r, u, title), Code: oauthsrv.FormatUserCode(code), Req: req, MyIP: c.IP, Handle: u.Handle, Error: msg,
+		Agent: formVal(r, "como"), All: formVal(r, "alcance") == "todo", Name: formVal(r, "nombre")}
+	// La primera vez sale marcado para jig: sin él no se puede entrar nada. Al volver por un error manda lo que se marcó.
+	vm.Land = !req.Runner && (msg == "" || slices.Contains(r.PostForm["permiso"], string(authz.ProjectLand)))
+	var projects []store.Project
+	var err error
+	if req.Runner {
+		projects, err = s.runners.Administered(ctx, c.Actor)
+		if msg == "" {
+			vm.Name = req.Machine
+		}
+	} else {
+		if vm.Agents, err = s.oauth.MyAgents(ctx, c.Actor); err == nil {
+			projects, err = s.authz.VisibleProjects(ctx, c.Actor)
+		}
+		if msg == "" { // lo que la máquina propone, si es un agente tuyo; la persona decide
+			for _, a := range vm.Agents {
+				if strings.EqualFold(a.Handle, req.AgentHint) {
+					vm.Agent = a.ID.String()
+				}
+			}
+		}
+	}
+	if err == nil {
+		vm.Projects, err = s.projectOptions(r, projects, r.PostForm["proyecto"])
+	}
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus proyectos", "Es un fallo nuestro; mira el registro del servidor.")
+		return
+	}
+	s.render(w, r, status, deviceApprovePage(vm))
+}
+
+// projectOptions son los proyectos con su organización, en orden.
+func (s *Server) projectOptions(r *http.Request, projects []store.Project, checked []string) ([]ProjectOption, error) {
+	ids := make([]uuid.UUID, len(projects))
+	for i, p := range projects {
+		ids[i] = p.ID
+	}
+	rows, err := s.q.GetProjectNamesByID(r.Context(), ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ProjectOption, len(rows))
+	for i, p := range rows {
+		out[i] = ProjectOption{ID: p.ID, Label: ui.FullName(p.OrgSlug, p.Slug), Checked: slices.Contains(checked, p.ID.String())}
+	}
+	return out, nil
+}
+
+func formIDs(values []string) []uuid.UUID {
+	var out []uuid.UUID
+	for _, v := range values {
+		if id, err := uuid.Parse(v); err == nil {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (s *Server) deviceApprove(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	if !s.formOrFail(w, r) {
+		return
+	}
+	in := oauthsrv.DeviceApproval{Code: formVal(r, "user_code"), Scopes: r.PostForm["permiso"], All: formVal(r, "alcance") == "todo",
+		ProjectIDs: formIDs(r.PostForm["proyecto"]), RunnerName: formVal(r, "nombre")}
+	if raw := formVal(r, "como"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			s.deviceFail(w, r, u, "", &accounts.Error{Kind: accounts.KindInvalid, Msg: "Elige en nombre de quién actúa la máquina."})
+			return
+		}
+		in.AgentID = id
+	}
+	done, err := s.oauth.ApproveDevice(r.Context(), c, in)
+	if err != nil {
+		if accounts.KindOf(err) != 0 && !errors.Is(err, oauthsrv.ErrNoSuchCode) && !errors.Is(err, oauthsrv.ErrTooManyGuesses) {
+			// algo de lo marcado: la petición sigue viva, así que se vuelve a la misma pantalla
+			if req, ferr := s.oauth.FindDevice(r.Context(), c, in.Code); ferr == nil {
+				s.deviceAsk(w, r, u, c, req, in.Code, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		s.deviceFail(w, r, u, "", err)
+		return
+	}
+	s.render(w, r, http.StatusOK, deviceDonePage(DeviceDoneVM{Page: s.devicePage(w, r, u, "Máquina aprobada"), Runner: done.Runner, Name: done.Name, As: done.As, Left: done.Left,
+		ReadOnly: !done.Runner && !slices.Contains(in.Scopes, string(authz.ProjectLand))}))
+}
+
+func (s *Server) deviceDeny(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	if !s.formOrFail(w, r) {
+		return
+	}
+	if err := s.oauth.DenyDevice(r.Context(), c, formVal(r, "user_code")); err != nil {
+		s.deviceFail(w, r, u, "", err)
+		return
+	}
+	s.render(w, r, http.StatusOK, deviceDonePage(DeviceDoneVM{Page: s.devicePage(w, r, u, "Petición rechazada"), Denied: true}))
+}
+
+// ---------- Ajustes → Máquinas ----------
+
+// MachineRow es una sesión de `jig login`.
+type MachineRow struct {
+	ID                uuid.UUID
+	Name, OS          string
+	As, ApprovedBy    string
+	Permissions       string
+	Reach             string
+	Created, LastUsed time.Time
+	LastIP            string
+}
+
+// RunnerRow es un runner en la lista.
+type RunnerRow struct {
+	ID              uuid.UUID
+	Name, Org       string
+	Owner           string
+	Projects        string
+	Created, LastOn time.Time
+}
+
+// MachinesVM es la lista.
+type MachinesVM struct {
+	Page
+	Sessions []MachineRow
+	Runners  []RunnerRow
+	Others   []RunnerRow // de otras personas, en organizaciones que la persona dirige
+}
+
+var machinePermLabel = map[string]string{
+	string(authz.ProjectRead): "leer", string(authz.ProjectLand): "entrar cambios",
+}
+
+func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	ctx := r.Context()
+	vm := MachinesVM{Page: s.pageFor(w, r, u, "Máquinas conectadas", "ajustes", Crumb{Label: "Ajustes"}, Crumb{Label: "Máquinas"})}
+	err := func() error {
+		grants, err := s.oauth.MachinesOf(ctx, c)
+		if err != nil {
+			return err
+		}
+		for _, g := range grants {
+			row := MachineRow{ID: g.ID, Name: g.Machine, OS: g.MachineOs, As: g.Handle, Created: g.CreatedAt.Time, LastUsed: g.LastUsedAt.Time}
+			if g.ApproverHandle != g.Handle {
+				row.ApprovedBy = g.ApproverHandle
+			}
+			if g.LastUsedIp != nil {
+				row.LastIP = *g.LastUsedIp
+			}
+			var perms []string
+			for _, p := range g.Scopes {
+				if label := machinePermLabel[p]; label != "" {
+					perms = append(perms, label)
+				}
+			}
+			row.Permissions = joinList(perms)
+			row.Reach = "Todos los proyectos en los que tiene un rol"
+			if len(g.ProjectIds) > 0 {
+				names, err := s.q.GetProjectNamesByID(ctx, g.ProjectIds)
+				if err != nil {
+					return err
+				}
+				var l []string
+				for _, p := range names {
+					l = append(l, p.OrgSlug+"/"+p.Slug)
+				}
+				row.Reach = joinList(l)
+				if len(l) == 0 {
+					row.Reach = "Sus proyectos ya no existen"
+				}
+			}
+			vm.Sessions = append(vm.Sessions, row)
+		}
+		mine, err := s.q.ListRunnersOfOwner(ctx, u.ID)
+		if err != nil {
+			return err
+		}
+		for _, x := range mine {
+			row := RunnerRow{ID: x.ID, Name: x.Name, Org: x.OrgName, Owner: x.OwnerHandle, Created: x.CreatedAt.Time, LastOn: x.LastSeenAt.Time}
+			if row.Projects, err = s.runnerProjectList(r, x.ID); err != nil {
+				return err
+			}
+			vm.Runners = append(vm.Runners, row)
+		}
+		others, err := s.q.ListRunnersOfMyOrgs(ctx, u.ID)
+		if err != nil {
+			return err
+		}
+		for _, x := range others {
+			row := RunnerRow{ID: x.ID, Name: x.Name, Org: x.OrgName, Owner: x.OwnerHandle, Created: x.CreatedAt.Time, LastOn: x.LastSeenAt.Time}
+			if row.Projects, err = s.runnerProjectList(r, x.ID); err != nil {
+				return err
+			}
+			vm.Others = append(vm.Others, row)
+		}
+		return nil
+	}()
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus máquinas", "Es un fallo nuestro; mira el registro del servidor.")
+		return
+	}
+	s.render(w, r, http.StatusOK, machinesPage(vm))
+}
+
+func (s *Server) runnerProjectList(r *http.Request, id uuid.UUID) (string, error) {
+	ps, err := s.q.ListRunnerProjects(r.Context(), id)
+	if err != nil {
+		return "", err
+	}
+	var l []string
+	for _, p := range ps {
+		l = append(l, p.OrgSlug+"/"+p.Slug)
+	}
+	if len(l) == 0 {
+		return "Sin proyectos: no recibe trabajo", nil
+	}
+	return joinList(l), nil
+}
+
+func (s *Server) machineRevoke(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	s.finish(w, r, machinesPath, s.oauth.RevokeMachine(r.Context(), c, id), "Sesión revocada. El token que la máquina ya tenga vale como mucho 5 minutos.")
+}
+
+// RunnerProjectRow es un proyecto de un runner; CanRemove, si quien mira puede quitarlo.
+type RunnerProjectRow struct {
+	ID        uuid.UUID
+	Label     string
+	CanRemove bool
+}
+
+// RunnerVM es el detalle de un runner.
+type RunnerVM struct {
+	Page
+	Runner      store.Runner
+	Org, Owner  string
+	Fingerprint string
+	Mine        bool
+	Projects    []RunnerProjectRow
+	Addable     []ProjectOption
+}
+
+// runnerVisible lee un runner vivo que la persona puede ver: el suyo o el de una organización que dirige.
+func (s *Server) runnerVisible(w http.ResponseWriter, r *http.Request, c accounts.Caller) (store.Runner, bool) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		s.notFound(w, r)
+		return store.Runner{}, false
+	}
+	x, err := s.q.GetRunner(r.Context(), id)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		s.notFound(w, r)
+		return x, false
+	case err != nil:
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el runner", "Es un fallo nuestro; mira el registro del servidor.")
+		return x, false
+	case x.RevokedAt.Valid || x.OwnerUserID != c.Actor.ID && !s.authz.Can(r.Context(), c.Actor, authz.OrgSettings, authz.OrgRes(x.OrgID)):
+		s.notFound(w, r)
+		return x, false
+	}
+	return x, true
+}
+
+func (s *Server) runnerView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	x, ok := s.runnerVisible(w, r, c)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	vm := RunnerVM{Runner: x, Mine: x.OwnerUserID == u.ID, Fingerprint: oauthsrv.Fingerprint(x.Jkt),
+		Page: s.pageFor(w, r, u, x.Name, "ajustes", Crumb{Label: "Ajustes"}, Crumb{Label: "Máquinas", Href: machinesPath}, Crumb{Label: x.Name})}
+	err := func() error {
+		org, err := s.q.GetOrg(ctx, x.OrgID)
+		if err != nil {
+			return err
+		}
+		vm.Org = org.Name
+		owner, err := s.q.GetUser(ctx, x.OwnerUserID)
+		if err != nil {
+			return err
+		}
+		vm.Owner = owner.Handle
+		ps, err := s.q.ListRunnerProjects(ctx, x.ID)
+		if err != nil {
+			return err
+		}
+		mine, err := s.runners.Administered(ctx, c.Actor)
+		if err != nil {
+			return err
+		}
+		admin := map[uuid.UUID]bool{}
+		for _, p := range mine {
+			admin[p.ID] = true
+		}
+		assigned := map[uuid.UUID]bool{}
+		for _, p := range ps {
+			assigned[p.ID] = true
+			vm.Projects = append(vm.Projects, RunnerProjectRow{ID: p.ID, Label: ui.FullName(p.OrgSlug, p.Slug), CanRemove: vm.Mine && admin[p.ID]})
+		}
+		if vm.Mine {
+			free := slices.DeleteFunc(mine, func(p store.Project) bool { return p.OrgID != x.OrgID || assigned[p.ID] })
+			vm.Addable, err = s.projectOptions(r, free, nil)
+		}
+		return err
+	}()
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el runner", "Es un fallo nuestro; mira el registro del servidor.")
+		return
+	}
+	s.render(w, r, http.StatusOK, runnerPage(vm))
+}
+
+func runnerURL(id uuid.UUID) string { return machinesPath + "/runners/" + id.String() }
+
+func (s *Server) runnerAssign(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil || !s.formOrFail(w, r) {
+		if err != nil {
+			s.notFound(w, r)
+		}
+		return
+	}
+	project, err := uuid.Parse(formVal(r, "proyecto"))
+	if err != nil {
+		s.finish(w, r, runnerURL(id), errString("Elige un proyecto."), "")
+		return
+	}
+	s.finish(w, r, runnerURL(id), s.runners.Assign(r.Context(), c, id, project), "Proyecto asignado. Lo recibe con su próximo token, en 5 minutos como mucho.")
+}
+
+func (s *Server) runnerUnassign(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
+	id, err1 := uuid.Parse(r.PathValue("id"))
+	project, err2 := uuid.Parse(r.PathValue("project"))
+	if err1 != nil || err2 != nil {
+		s.notFound(w, r)
+		return
+	}
+	s.finish(w, r, runnerURL(id), s.runners.Unassign(r.Context(), c, id, project), "Proyecto quitado. El token que ya tiene vale como mucho 5 minutos.")
+}
+
+func (s *Server) runnerRevoke(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	_, notice, err := s.runners.Revoke(r.Context(), c, id)
+	msg := "Runner revocado: no se le renueva el token."
+	switch notice {
+	case runners.NoticeSent:
+		msg += " jigd ya no le acepta resultados."
+	case runners.NoticeUnsupported:
+		msg += " jigd no lo corta al momento: puede seguir pidiendo y entregando trabajo hasta que caduque su token, como mucho 5 minutos."
+	case runners.NoticeFailed:
+		msg += " No se pudo avisar a jigd: puede seguir pidiendo y entregando trabajo hasta que caduque su token, como mucho 5 minutos."
+	}
+	s.finish(w, r, machinesPath, err, msg)
+}
+
+// orDash pone una raya donde la máquina no dijo nada.
+func orDash(v string) string {
+	if v == "" {
+		return "—"
+	}
+	return v
+}
+
+func machineName(v string) string {
+	if v == "" {
+		return "Máquina sin nombre"
+	}
+	return v
+}

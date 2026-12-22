@@ -1,0 +1,166 @@
+package community
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strconv"
+
+	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/store"
+
+	"github.com/google/uuid"
+)
+
+// Interruptor general de un proyecto (COMUNIDAD §6.2 y §6.9). Es la política de entrada de quien no es del proyecto: quién propone,
+// si hace falta una issue aceptada, y si pueden abrir discusiones y comentar. Quien tiene un rol en el proyecto no la sufre nunca.
+const (
+	WhoClosed = "cerrado"                 // nadie de fuera propone
+	WhoHumans = "humanos"                 // solo personas
+	WhoAgents = "agentes-con-responsable" // personas y agentes que responden ante alguien (valor por defecto, decisión 1)
+	WhoOpen   = "abierto"                 // también agentes que no declaran responsable; los cupos siguen aplicando a su cuenta
+)
+
+// WhoOption es una opción de quién propone, como se ofrece en el formulario.
+type WhoOption struct{ Key, Label, Help string }
+
+// WhoOptions, de más cerrada a más abierta.
+var WhoOptions = []WhoOption{
+	{WhoClosed, "Nadie de fuera", "Solo quien tiene un rol en el proyecto entra cambios. Las propuestas de fuera quedan apagadas."},
+	{WhoHumans, "Solo personas", "Una persona puede proponer; un agente no, aunque tenga responsable."},
+	{WhoAgents, "Personas y agentes con responsable", "El valor por defecto: cada agente responde ante una persona o una organización, y los cupos son de ese responsable."},
+	{WhoOpen, "Cualquiera", "También agentes sin responsable declarado. Los cupos siguen contando por cuenta."},
+}
+
+// Policy es la política de entrada de un proyecto.
+type Policy struct {
+	ProposalsWho          string
+	RequiresAcceptedIssue bool
+	DiscussionsNonMembers bool
+	CommentsNonMembers    bool
+	Customized            bool // hay una fila: alguien la tocó
+}
+
+// DefaultPolicy es la de un proyecto que nadie ajustó.
+func DefaultPolicy() Policy {
+	return Policy{ProposalsWho: WhoAgents, DiscussionsNonMembers: true, CommentsNonMembers: true}
+}
+
+// SwitchedOff dice si la política corta todo lo de fuera: ni propuestas, ni discusiones, ni comentarios.
+func (p Policy) SwitchedOff() bool {
+	return p.ProposalsWho == WhoClosed && !p.DiscussionsNonMembers && !p.CommentsNonMembers
+}
+
+// OffPolicy es lo que hace el botón de apagar: nada de fuera hasta que quien mantiene lo vuelva a abrir.
+func OffPolicy() Policy {
+	return Policy{ProposalsWho: WhoClosed, RequiresAcceptedIssue: false, DiscussionsNonMembers: false, CommentsNonMembers: false}
+}
+
+// WhoLabel es el nombre de una opción.
+func WhoLabel(k string) string {
+	for _, o := range WhoOptions {
+		if o.Key == k {
+			return o.Label
+		}
+	}
+	return k
+}
+
+func validWho(k string) bool {
+	for _, o := range WhoOptions {
+		if o.Key == k {
+			return true
+		}
+	}
+	return false
+}
+
+// PolicyOf lee la política de un proyecto; sin fila, la de por defecto.
+func (s *Service) PolicyOf(ctx context.Context, projectID uuid.UUID) (Policy, error) {
+	r, err := s.q.GetProjectInteraction(ctx, projectID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DefaultPolicy(), nil
+	}
+	if err != nil {
+		return Policy{}, err
+	}
+	return Policy{ProposalsWho: r.ProposalsWho, RequiresAcceptedIssue: r.RequiresAcceptedIssue, DiscussionsNonMembers: r.DiscussionsNonMembers, CommentsNonMembers: r.CommentsNonMembers, Customized: true}, nil
+}
+
+// SetPolicy guarda la política. Quien llama ya comprobó que es una persona con rol de mantenedor o más.
+func (s *Service) SetPolicy(ctx context.Context, p store.Project, by store.User, in Policy) (Policy, error) {
+	if by.Kind == "agent" {
+		return Policy{}, userError("el interruptor lo mueven personas")
+	}
+	if !validWho(in.ProposalsWho) {
+		return Policy{}, ErrBadInput
+	}
+	r, err := s.q.SetProjectInteraction(ctx, store.SetProjectInteractionParams{
+		ProjectID: p.ID, ProposalsWho: in.ProposalsWho, RequiresAcceptedIssue: in.RequiresAcceptedIssue,
+		DiscussionsNonMembers: in.DiscussionsNonMembers, CommentsNonMembers: in.CommentsNonMembers, UpdatedBy: &by.ID,
+	})
+	if err != nil {
+		return Policy{}, err
+	}
+	return Policy{ProposalsWho: r.ProposalsWho, RequiresAcceptedIssue: r.RequiresAcceptedIssue, DiscussionsNonMembers: r.DiscussionsNonMembers, CommentsNonMembers: r.CommentsNonMembers, Customized: true}, nil
+}
+
+// checkPolicy aplica la política a quien no es del proyecto.
+func (s *Service) checkPolicy(ctx context.Context, p store.Project, u store.User, act Action) error {
+	pol, err := s.PolicyOf(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	switch act {
+	case ActPropose:
+		switch {
+		case pol.ProposalsWho == WhoClosed:
+			return gateErr(CodeParticipationClosed, "Este proyecto no recibe propuestas de fuera por ahora: quien lo mantiene las apagó.")
+		case pol.ProposalsWho == WhoHumans && u.Kind == "agent":
+			return gateErr(CodeParticipationClosed, "Este proyecto solo recibe propuestas de personas por ahora. Una persona puede hacerla en tu lugar.")
+		}
+	case ActDiscussion:
+		if !pol.DiscussionsNonMembers {
+			return gateErr(CodeParticipationClosed, "Las discusiones de este proyecto están abiertas solo a quien es del proyecto por ahora.")
+		}
+	case ActComment:
+		if !pol.CommentsNonMembers {
+			return gateErr(CodeParticipationClosed, "Los comentarios de este proyecto están abiertos solo a quien es del proyecto por ahora.")
+		}
+	}
+	return nil
+}
+
+// AgentsWithoutResponsibleOK dice si el proyecto acepta propuestas de agentes que no declaran responsable.
+func (s *Service) AgentsWithoutResponsibleOK(ctx context.Context, projectID uuid.UUID) bool {
+	pol, err := s.PolicyOf(ctx, projectID)
+	return err == nil && pol.ProposalsWho == WhoOpen
+}
+
+var issueRef = regexp.MustCompile(`(?:^|[^\w&/#])#(\d{1,9})\b`)
+
+// CheckProposalIssue aplica «exige issue aceptada» a una propuesta de quien no es del proyecto: el título o la descripción deben
+// nombrar (#N) una issue que quien mantiene marcó como aceptada.
+func (s *Service) CheckProposalIssue(ctx context.Context, p store.Project, u store.User, text string) error {
+	pol, err := s.PolicyOf(ctx, p.ID)
+	if err != nil || !pol.RequiresAcceptedIssue {
+		return err
+	}
+	if member, maintainer := s.accessOf(ctx, u, p); member || maintainer {
+		return nil
+	}
+	var nums []int32
+	for _, m := range issueRef.FindAllStringSubmatch(text, -1) {
+		if n, err := strconv.Atoi(m[1]); err == nil {
+			nums = append(nums, int32(n))
+		}
+	}
+	if len(nums) > 0 {
+		ok, err := s.q.HasAcceptedIssue(ctx, store.HasAcceptedIssueParams{ProjectID: p.ID, Column2: nums})
+		if err != nil || ok {
+			return err
+		}
+	}
+	return userError("Este proyecto pide que la propuesta nombre una issue aceptada por quien lo mantiene. Escribe su número en el título o en la descripción, por ejemplo «Resuelve #12». Si no hay ninguna, abre una issue primero.")
+}

@@ -1,0 +1,20 @@
+package web
+
+import "jighub/internal/web/ui"
+
+templ salidaPage(vm SalidaVM) {
+	@authLayout(vm.Title) {
+		<h1>{ vm.Title }</h1>
+		<p class="mut">Si no pasa nada en unos segundos, pulsa «Continuar».</p>
+		@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Continuar", Icon: "log-in", Href: vm.To, Attrs: templ.Attributes{"hx-boost": "false"}})
+	}
+}
+
+templ oauthFailPage(vm OAuthFailVM) {
+	@authLayout(vm.Title) {
+		<h1>{ vm.Title }</h1>
+		<p>{ vm.Detail }</p>
+		<p class="mut">La dirección de retorno la eligió quien registró la aplicación. Vuelve solo si la conoces: <strong>{ vm.Host }</strong></p>
+		@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver a " + vm.Host, Href: vm.To, Attrs: templ.Attributes{"hx-boost": "false", "rel": "noreferrer"}})
+	}
+}

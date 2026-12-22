@@ -1,0 +1,518 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"sort"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/accounts"
+	"jighub/internal/authz"
+	"jighub/internal/community"
+	"jighub/internal/config"
+	"jighub/internal/notify"
+	"jighub/internal/store"
+	"jighub/internal/web/ui"
+)
+
+func (s *Server) orgsView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	ctx := r.Context()
+	vm := OrgsVM{Page: s.pageFor(w, r, u, "Organizaciones", "orgs", Crumb{Label: "Organizaciones"}), CanCreate: u.IsInstanceAdmin || s.cfg.OpenOrgs}
+	rows, err := s.q.ListOrgsForUser(ctx, u.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus organizaciones", err.Error())
+		return
+	}
+	flags, err := s.q.ListMyOrgFlags(ctx, u.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus organizaciones", err.Error())
+		return
+	}
+	mine := map[uuid.UUID]store.ListMyOrgFlagsRow{}
+	for _, f := range flags {
+		mine[f.OrgID] = f
+	}
+	for _, o := range rows {
+		n, _ := s.q.CountOrgProjects(ctx, o.ID)
+		f := mine[o.ID]
+		vm.Rows = append(vm.Rows, OrgRow{Org: store.Organization{ID: o.ID, Slug: o.Slug, Name: o.Name, CreatedAt: o.CreatedAt}, Role: authz.Role(o.Role), Projects: int(n),
+			OnProfile: f.OnProfile, OwnerOffered: f.OwnerOffered, OfferedBy: f.OfferedBy})
+	}
+	if vm.Invited, err = s.myInvites(ctx, u.ID); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus invitaciones", err.Error())
+		return
+	}
+	s.render(w, r, http.StatusOK, orgsPage(vm))
+}
+
+func (s *Server) orgCreate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	if !s.formOrFail(w, r) {
+		return
+	}
+	org, err := s.accounts.CreateOrg(r.Context(), c, formVal(r, "slug"), formVal(r, "nombre"), orgPrivateChoice(r))
+	if err != nil {
+		s.finish(w, r, "/orgs", err, "")
+		return
+	}
+	if s.billing.Enabled() { // en la nube nace en el plan Gratis: el aviso enlaza sus límites
+		s.finish(w, r, "/orgs/"+org.Slug+"/proyectos", nil, "Organización creada en el plan Gratis."+ui.FlashLinkSep+s.billingBack(org))
+		return
+	}
+	s.finish(w, r, "/orgs/"+org.Slug+"/proyectos", nil, "Organización creada.")
+}
+
+// needsOrg dice si, en la nube, a esta cuenta le falta crear su organización para poder tener proyectos. ctx tiene que ver
+// todas las organizaciones (rutas de mantenimiento).
+func (s *Server) needsOrg(ctx context.Context, u store.User) bool {
+	if s.cfg.Mode != config.ModeCloud || !(s.cfg.OpenOrgs || u.IsInstanceAdmin) {
+		return false
+	}
+	orgs, err := s.q.ListOrgsForUser(ctx, u.ID)
+	return err == nil && len(orgs) == 0
+}
+
+func (s *Server) loadOrg(w http.ResponseWriter, r *http.Request, c accounts.Caller) (store.Organization, authz.Role, bool) {
+	ctx := r.Context()
+	org, err := s.q.GetOrgBySlug(ctx, r.PathValue("org"))
+	if err != nil {
+		s.notFound(w, r)
+		return org, authz.RoleNone, false
+	}
+	if s.strongAuthWall(w, r, org, c.Actor) { // política «exigir 2FA o passkey» (dospasos.go)
+		return org, authz.RoleNone, false
+	}
+	if !s.authz.Can(ctx, c.Actor, authz.OrgRead, authz.OrgRes(org.ID)) {
+		s.notFound(w, r)
+		return org, authz.RoleNone, false
+	}
+	role, _ := s.authz.OrgRole(ctx, c.Actor, org.ID)
+	return org, role, true
+}
+
+func (s *Server) orgBase(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, role authz.Role, tab, title string) OrgVM {
+	ctx := r.Context()
+	return OrgVM{
+		Page: s.pageFor(w, r, u, title+" · "+org.Name, "orgs", Crumb{Label: "Organizaciones", Href: "/orgs"}, Crumb{Label: org.Name, Href: "/orgs/" + org.Slug}, Crumb{Label: title}),
+		Org:  org, Role: role, Tab: tab,
+		CanManage:  s.authz.Can(ctx, c.Actor, authz.OrgMembersManage, authz.OrgRes(org.ID)),
+		CanTeams:   s.authz.Can(ctx, c.Actor, authz.OrgTeamsManage, authz.OrgRes(org.ID)),
+		CanBilling: s.billing.Enabled() && s.authz.Can(ctx, c.Actor, authz.OrgBillingRead, authz.OrgRes(org.ID)),
+		Roles:      []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer, authz.RoleOwner},
+	}
+}
+
+func (s *Server) orgHome(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	// Sin esto, la redirección contestaría también por una organización que no se ve o que no existe.
+	if _, _, err := s.com.OrgTarget(r.Context(), c.Actor, r.PathValue("org"), community.TieNone); err != nil {
+		s.targetFail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/orgs/"+escape(r.PathValue("org"))+"/proyectos", http.StatusSeeOther)
+}
+
+// ---- proyectos de la organización ----
+
+func (s *Server) orgProjects(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, role, ok := s.loadOrg(w, r, c)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	vm := s.orgBase(w, r, u, c, org, role, "proyectos", "Proyectos")
+	visible, err := s.authz.VisibleProjects(ctx, c.Actor)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los proyectos", err.Error())
+		return
+	}
+	registered := map[string]bool{}
+	for _, p := range visible {
+		if p.OrgID != org.ID {
+			continue
+		}
+		pr, _ := s.authz.ProjectRole(ctx, c.Actor, authz.ProjectRes(p))
+		vm.Projects = append(vm.Projects, OrgProjectRow{Jig: p.JigdProject, Name: p.Name, Href: "/" + org.Slug + "/" + p.Slug, Visibility: p.Visibility, Role: pr})
+	}
+	all, _ := s.q.ListProjects(ctx, org.ID)
+	for _, p := range all {
+		registered[p.JigdProject] = true
+	}
+	if s.authz.Can(ctx, c.Actor, authz.OrgProjectCreate, authz.OrgRes(org.ID)) && s.mayRegisterProjects(c) {
+		if names, err := s.jd.Projects(ctx); err == nil {
+			for _, n := range names {
+				if !registered[n] {
+					vm.Unregister = append(vm.Unregister, n)
+				}
+			}
+			sort.Strings(vm.Unregister)
+		}
+	}
+	vm.CanNewProject = s.authz.Can(ctx, c.Actor, authz.OrgProjectCreate, authz.OrgRes(org.ID))
+	s.render(w, r, http.StatusOK, orgProjectsPage(vm))
+}
+
+// mayRegisterProjects: registrar un proyecto que jigd ya tiene es poder leerlo, así que solo lo hace (y solo ve la lista) la
+// administración de la instalación, en los dos modos.
+func (s *Server) mayRegisterProjects(c accounts.Caller) bool {
+	return c.Actor.Admin
+}
+
+func (s *Server) orgProjectCreate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, _, ok := s.loadOrg(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	back := "/orgs/" + org.Slug + "/proyectos"
+	if !s.mayRegisterProjects(c) {
+		s.finish(w, r, back, &accounts.Error{Kind: accounts.KindForbidden, Msg: accounts.RegisterOnlyAdmin}, "")
+		return
+	}
+	if !s.confirmedPublic(w, r, u) {
+		return
+	}
+	jigd := formVal(r, "jigd")
+	exists := false
+	if names, err := s.jd.Projects(r.Context()); err == nil {
+		for _, n := range names {
+			exists = exists || n == jigd
+		}
+	}
+	if !exists {
+		s.finish(w, r, back, &accounts.Error{Kind: accounts.KindInvalid, Msg: "Ese proyecto de jig no existe en jigd."}, "")
+		return
+	}
+	slug := formVal(r, "slug")
+	if slug == "" {
+		slug = jigd
+	}
+	p, err := s.accounts.CreateProject(r.Context(), c, org, slug, formVal(r, "nombre"), formVal(r, "descripcion"), jigd, formVal(r, "visibilidad"))
+	if err != nil {
+		s.finish(w, r, back, err, "")
+		return
+	}
+	s.finish(w, r, "/"+org.Slug+"/"+p.Slug+"/ajustes/acceso", nil, "Proyecto registrado. Revisa quién tiene acceso.")
+}
+
+// ---- miembros e invitaciones ----
+
+func (s *Server) orgMembers(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, role, ok := s.loadOrg(w, r, c)
+	if !ok {
+		return
+	}
+	s.renderMembers(w, r, u, c, org, role, "")
+}
+
+func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, role authz.Role, newInvite string) {
+	ctx := r.Context()
+	vm := s.orgBase(w, r, u, c, org, role, "miembros", "Miembros")
+	rows, err := s.q.ListOrgMembers(ctx, org.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los miembros", err.Error())
+		return
+	}
+	for _, m := range rows {
+		vm.Members = append(vm.Members, MemberRow{UserID: m.UserID, Handle: m.Handle, Name: m.DisplayName, Kind: m.Kind, Role: authz.Role(m.Role), Joined: m.CreatedAt.Time, Self: m.UserID == u.ID, OwnerPending: m.OwnerPending})
+	}
+	vm.ByInvite = s.invitesAccepted()
+	vm.Providers = s.providerLinks("")
+	if vm.CanManage {
+		pending, _ := s.q.ListOrgMemberInvites(ctx, org.ID)
+		for _, i := range pending {
+			vm.Pending = append(vm.Pending, sentInvite(i.ID, i.Handle, i.Kind, i.Role, i.ExpiresAt.Time))
+		}
+		invs, _ := s.q.ListInvitations(ctx, org.ID)
+		for _, i := range invs {
+			vm.Invites = append(vm.Invites, InviteRow{ID: i.ID, Role: authz.Role(i.Role), Note: i.Note, Created: i.CreatedAt.Time, Expires: i.ExpiresAt.Time})
+		}
+	}
+	vm.NewInvite = newInvite
+	if newInvite != "" {
+		noStore(w)
+	}
+	s.render(w, r, http.StatusOK, orgMembersPage(vm))
+}
+
+func (s *Server) orgMemberAdd(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, _, ok := s.loadOrg(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	handle, role := strings.TrimPrefix(formVal(r, "usuario"), "@"), authz.Role(formVal(r, "rol"))
+	target, _ := s.q.GetUserByHandle(r.Context(), handle)
+	if s.ownerChange(r.Context(), org.ID, target.ID, role) && !s.requireConfirmed(w, r, u) {
+		return
+	}
+	msg := "Miembro añadido."
+	if role == authz.RoleOwner && target.ID != u.ID {
+		msg = "Añadido como mantenedor: será dueño cuando lo acepte en Organizaciones."
+	}
+	err := s.accounts.AddMember(r.Context(), c, org, handle, role)
+	if n, invited := s.pendingNotice(r.Context(), u, org, nil, handle); err == nil && invited {
+		msg = invitedMessage(n.Invitee)
+		// El aviso de acceso es la invitación: decir «Te añadieron» a quien solo está invitado sería falso.
+		s.evAccess(r.Context(), u, n.To, org.ID, n.Dest, n.Event)
+	} else if err == nil && role == authz.RoleOwner { // entra como mantenedor y el cargo de dueño lo acepta
+		s.evOwnerOffer(r.Context(), u, org, handle, "Te añadieron a la organización @"+org.Slug)
+	} else if err == nil {
+		s.evAccess(r.Context(), u, handle, org.ID, "organizacion:"+org.ID.String(), notify.Event{Href: "/" + org.Slug,
+			Title: "Te añadieron a la organización @" + org.Slug, Body: "@" + u.Handle + " te dio el rol de " + role.Label() + "."})
+	}
+	s.finish(w, r, "/orgs/"+org.Slug+"/miembros", err, msg)
+}
+
+func (s *Server) orgMemberRole(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, _, ok := s.loadOrg(w, r, c)
+	uid, err := uuid.Parse(r.PathValue("uid"))
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	role := authz.Role(formVal(r, "rol"))
+	if s.ownerChange(r.Context(), org.ID, uid, role) && !s.requireConfirmed(w, r, u) {
+		return
+	}
+	msg := "Rol cambiado."
+	if old, _ := s.q.GetOrgMemberRole(r.Context(), store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: uid}); role == authz.RoleOwner && uid != u.ID && old != string(authz.RoleOwner) {
+		msg = "Propuesta enviada: será dueño cuando lo acepte en Organizaciones."
+	}
+	err = s.accounts.SetMemberRole(r.Context(), c, org, uid, role)
+	if err == nil && role == authz.RoleOwner { // si ya era dueño no quedó propuesta y no avisa
+		if to, toErr := s.q.GetUser(r.Context(), uid); toErr == nil {
+			s.evOwnerOffer(r.Context(), u, org, to.Handle, "Te proponen ser dueño de la organización @"+org.Slug)
+		}
+	}
+	s.finish(w, r, "/orgs/"+org.Slug+"/miembros", err, msg)
+}
+
+// orgAnswerOwnership es la respuesta de la persona a «te proponen como dueña».
+func (s *Server) orgAnswerOwnership(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
+	org, err := s.q.GetOrgBySlug(r.Context(), r.PathValue("org"))
+	if !s.formOrFail(w, r) {
+		return
+	}
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	// Quien no es de la organización ve lo mismo que si no existiera.
+	if _, err := s.q.GetOrgMemberRole(r.Context(), store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: c.Actor.ID}); err != nil {
+		s.notFound(w, r)
+		return
+	}
+	accept := formVal(r, "respuesta") == "aceptar"
+	msg := "Propuesta rechazada."
+	if accept {
+		msg = "Ahora eres dueño de " + org.Name + "."
+	}
+	s.finish(w, r, "/orgs", s.accounts.AnswerOwnership(r.Context(), c, org, accept), msg)
+}
+
+// orgOnProfile pone o quita una organización del perfil de quien lo pide.
+func (s *Server) orgOnProfile(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
+	org, err := s.q.GetOrgBySlug(r.Context(), r.PathValue("org"))
+	if !s.formOrFail(w, r) {
+		return
+	}
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	show := formVal(r, "mostrar") == "si"
+	n, err := s.q.SetOrgOnProfile(r.Context(), store.SetOrgOnProfileParams{OrgID: org.ID, UserID: u.ID, OnProfile: show})
+	if err == nil && n == 0 { // no es de ella: como si no existiera
+		s.notFound(w, r)
+		return
+	}
+	msg := "Ya no sale en tu perfil."
+	if show {
+		msg = org.Name + " sale ahora en tu perfil."
+	}
+	s.finish(w, r, "/orgs", err, msg)
+}
+
+func (s *Server) orgMemberRemove(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, _, ok := s.loadOrg(w, r, c)
+	uid, err := uuid.Parse(r.PathValue("uid"))
+	if !ok {
+		return
+	}
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	if s.ownerChange(r.Context(), org.ID, uid, "") && !s.requireConfirmed(w, r, u) {
+		return
+	}
+	to, msg := "/orgs/"+org.Slug+"/miembros", "Miembro quitado."
+	err = s.accounts.RemoveMember(r.Context(), c, org, uid)
+	if uid == u.ID && err == nil { // si no pudo salir, el motivo se lee donde pulsó
+		to, msg = "/orgs", "Saliste de la organización."
+	}
+	s.finish(w, r, to, err, msg)
+}
+
+func (s *Server) orgInviteCreate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, role, ok := s.loadOrg(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	token, _, err := s.accounts.CreateInvitation(r.Context(), c, org, authz.Role(formVal(r, "rol")), formVal(r, "nota"))
+	if err != nil {
+		s.finish(w, r, "/orgs/"+org.Slug+"/miembros", err, "")
+		return
+	}
+	s.renderMembers(w, r, u, c, org, role, strings.TrimRight(s.cfg.BaseURL, "/")+"/invitacion/"+token)
+}
+
+func (s *Server) orgInviteRevoke(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, _, ok := s.loadOrg(w, r, c)
+	id, err := uuid.Parse(r.PathValue("id"))
+	if !ok {
+		return
+	}
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	s.finish(w, r, "/orgs/"+org.Slug+"/miembros", s.accounts.RevokeInvitation(r.Context(), c, org, id), "Invitación anulada.")
+}
+
+// ---- equipos ----
+
+func (s *Server) orgTeams(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, role, ok := s.loadOrg(w, r, c)
+	if !ok {
+		return
+	}
+	vm := s.orgBase(w, r, u, c, org, role, "equipos", "Equipos")
+	rows, err := s.q.ListTeams(r.Context(), org.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los equipos", err.Error())
+		return
+	}
+	for _, t := range rows {
+		vm.Teams = append(vm.Teams, TeamRow{ID: t.ID, Slug: t.Slug, Name: t.Name, Desc: t.Description, Members: int(t.Members)})
+	}
+	s.render(w, r, http.StatusOK, orgTeamsPage(vm))
+}
+
+func (s *Server) orgTeamCreate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, _, ok := s.loadOrg(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	t, err := s.accounts.CreateTeam(r.Context(), c, org, formVal(r, "slug"), formVal(r, "nombre"), formVal(r, "descripcion"))
+	if err != nil {
+		s.finish(w, r, "/orgs/"+org.Slug+"/equipos", err, "")
+		return
+	}
+	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, nil, "Equipo creado. Añade a sus miembros.")
+}
+
+func (s *Server) loadTeam(w http.ResponseWriter, r *http.Request, c accounts.Caller) (store.Organization, authz.Role, store.Team, bool) {
+	org, role, ok := s.loadOrg(w, r, c)
+	if !ok {
+		return org, role, store.Team{}, false
+	}
+	t, err := s.q.GetTeamBySlug(r.Context(), store.GetTeamBySlugParams{OrgID: org.ID, Slug: r.PathValue("team")})
+	if err != nil {
+		s.notFound(w, r)
+		return org, role, t, false
+	}
+	return org, role, t, true
+}
+
+func (s *Server) orgTeam(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, role, t, ok := s.loadTeam(w, r, c)
+	if !ok {
+		return
+	}
+	vm := s.orgBase(w, r, u, c, org, role, "equipos", "Equipos")
+	vm.Crumbs = []Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: "Equipos", Href: "/orgs/" + org.Slug + "/equipos"}, {Label: t.Name}}
+	members, err := s.q.ListTeamMembers(r.Context(), t.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el equipo", err.Error())
+		return
+	}
+	vm.Team = &TeamVM{Team: t, Members: members}
+	s.render(w, r, http.StatusOK, orgTeamPage(vm))
+}
+
+func (s *Server) orgTeamMemberAdd(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, _, t, ok := s.loadTeam(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	err := s.accounts.AddTeamMember(r.Context(), c, org, t.ID, strings.TrimPrefix(formVal(r, "usuario"), "@"))
+	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, err, "Añadido al equipo.")
+}
+
+func (s *Server) orgTeamMemberRemove(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, _, t, ok := s.loadTeam(w, r, c)
+	uid, err := uuid.Parse(r.PathValue("uid"))
+	if !ok {
+		return
+	}
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, s.accounts.RemoveTeamMember(r.Context(), c, org, t.ID, uid), "Quitado del equipo.")
+}
+
+func (s *Server) orgTeamDelete(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, _, t, ok := s.loadTeam(w, r, c)
+	if !ok {
+		return
+	}
+	err := s.accounts.DeleteTeam(r.Context(), c, org, t.ID)
+	if err != nil {
+		s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, err, "")
+		return
+	}
+	s.finish(w, r, "/orgs/"+org.Slug+"/equipos", nil, "Equipo borrado.")
+}
+
+// ---- agentes de la organización ----
+
+func (s *Server) orgAgents(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, role, ok := s.loadOrg(w, r, c)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	vm := s.orgBase(w, r, u, c, org, role, "agentes", "Agentes")
+	vm.Agents = AgentsVM{Base: "/orgs/" + org.Slug + "/agentes", Org: &org, Roles: []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer}}
+	agents, err := s.q.ListAgentsOfOrg(ctx, &org.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los agentes", err.Error())
+		return
+	}
+	for _, a := range agents {
+		row := AgentRow{User: a, Responsible: org.Name}
+		if s.authz.Can(ctx, c.Actor, authz.AgentManage, authz.AgentRes(a)) {
+			row.Href = "/orgs/" + org.Slug + "/agentes/" + a.Handle
+		}
+		vm.Agents.Agents = append(vm.Agents.Agents, row)
+	}
+	vm.CanTeams = s.authz.Can(ctx, c.Actor, authz.OrgAgentCreate, authz.OrgRes(org.ID))
+	s.render(w, r, http.StatusOK, orgAgentsPage(vm))
+}
+
+func (s *Server) orgAgentCreate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, _, ok := s.loadOrg(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	a, err := s.accounts.CreateAgent(r.Context(), c, accounts.AgentInput{Handle: formVal(r, "handle"), DisplayName: formVal(r, "nombre"), Bio: formVal(r, "bio"), Org: &org, OrgRole: authz.Role(formVal(r, "rol"))})
+	if err != nil {
+		s.finish(w, r, "/orgs/"+org.Slug+"/agentes", err, "")
+		return
+	}
+	s.finish(w, r, "/orgs/"+org.Slug+"/agentes/"+a.Handle, nil, "Agente creado. Crea su primer token abajo.")
+}

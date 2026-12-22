@@ -1,0 +1,43 @@
+package web
+
+import (
+	"net/http"
+	"strings"
+
+	"jighub/internal/accounts"
+	"jighub/internal/store"
+)
+
+// «Conectar agente»: los datos para que un cliente MCP use jighub.
+
+// ConnectVM es la pantalla de Ajustes → Conectar agente.
+type ConnectVM struct {
+	Page
+	URL string
+	// ClaudeToken, Codex y Cursor son la configuración lista para pegar, con el token en la variable JIGHUB_TOKEN.
+	ClaudeToken, Codex, Cursor string
+	// ClaudeOAuth autoriza desde el navegador; con el registro automático cerrado hace falta un client_id.
+	ClaudeOAuth  string
+	Registration bool
+}
+
+// callbackPort es el puerto de retorno que se propone para autorizar Claude Code con una aplicación registrada a mano.
+const callbackPort = "8787"
+
+func (s *Server) connectView(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
+	url := strings.TrimRight(s.cfg.BaseURL, "/") + "/mcp"
+	add := "claude mcp add --transport http jighub " + url
+	vm := ConnectVM{
+		Page:         s.pageFor(w, r, u, "Conectar agente", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Conectar agente"}),
+		URL:          url,
+		ClaudeToken:  add + ` --header "Authorization: Bearer $JIGHUB_TOKEN"`,
+		Codex:        "[mcp_servers.jighub]\nurl = \"" + url + "\"\nbearer_token_env_var = \"JIGHUB_TOKEN\"",
+		Cursor:       "{\n  \"mcpServers\": {\n    \"jighub\": {\n      \"url\": \"" + url + "\",\n      \"headers\": { \"Authorization\": \"Bearer ${env:JIGHUB_TOKEN}\" }\n    }\n  }\n}",
+		Registration: s.oauth.DynamicRegistrationOpen(r.Context()),
+	}
+	vm.ClaudeOAuth = add
+	if !vm.Registration {
+		vm.ClaudeOAuth += " --client-id TU_CLIENT_ID --callback-port " + callbackPort
+	}
+	s.render(w, r, http.StatusOK, connectPage(vm))
+}

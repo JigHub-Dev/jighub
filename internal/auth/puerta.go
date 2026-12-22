@@ -1,0 +1,799 @@
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/big"
+	"net/http"
+	"net/mail"
+	"net/netip"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/webauthn"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/accounts"
+	"jighub/internal/audit"
+	"jighub/internal/authz"
+	"jighub/internal/store"
+	"jighub/internal/tope"
+)
+
+// La puerta para gente nueva y para quien perdió el acceso (docs/CUENTAS-Y-PERMISOS.md, «Alta y recuperación»): un código
+// al correo, un nombre de usuario y una passkey. jighub no tiene contraseñas. Ninguna respuesta dice si una dirección ya
+// tiene cuenta: en los dos casos se guarda un código y sale un correo (o ninguno) después de contestar.
+
+// Propósitos de un código por correo.
+const (
+	CodeSignup  = "alta"
+	CodeRecover = "recuperar"
+)
+
+const (
+	// CodeTTL es lo que vale un código; VerifiedTTL, lo que se tiene para terminar después de escribirlo.
+	CodeTTL      = 10 * time.Minute
+	VerifiedTTL  = 15 * time.Minute
+	codeAttempts = 5
+)
+
+// Frenos. Van en la base: valen entre réplicas. Los de envío tienen tope por hora y por día, por IP, por red (/24 en IPv4;
+// en IPv6 la IP ya es su /64 y la red, el /48) y por dirección de correo, y van por separado para altas y recuperaciones.
+const (
+	mailPerIP         = 4
+	mailPerIPDay      = 6
+	mailPerNet        = 8
+	mailPerNetDay     = 12
+	mailPerAddress    = 3
+	mailPerAddressDay = 5
+	// Recuperar es raro y su reserva es pequeña: menos al día, para que tres IP con cuentas propias no la gasten.
+	recoverPerIPDay  = 3
+	recoverPerNetDay = 6
+	// recoverGuaranteed son los códigos de recuperación que una cuenta recibe al día aunque el techo esté gastado.
+	recoverGuaranteed   = 2
+	codesPerIP          = 30
+	accountsPerIP       = 5
+	accountsPerNet      = 10
+	nameChecksPerSignup = 40
+	nameChecksPerIP     = 120
+)
+
+var (
+	ErrThrottled    = errors.New("demasiados intentos seguidos")
+	ErrNoMoreCodes  = errors.New("hoy ya no se pueden mandar más códigos desde esta instalación")
+	ErrPasskey      = errors.New("la passkey no se pudo verificar")
+	ErrBadEmail     = errors.New("esa dirección de correo no parece válida")
+	ErrDisposable   = errors.New("no se admiten direcciones de correo temporales: usa una que vayas a conservar")
+	ErrBadCode      = errors.New("ese código no es correcto o venció")
+	ErrCodeExpired  = errors.New("el código venció: pide otro")
+	ErrNeedOwner    = errors.New("la primera cuenta de esta instalación se crea en /registro, por quien la instala")
+	errStartAgain   = errors.New("el alta venció: empieza de nuevo")
+	errRecoverAgain = errors.New("la recuperación venció: empieza de nuevo")
+	// ErrFull no dice cuántas cuentas hay ni cuál es el tope.
+	ErrFull = errors.New("ahora mismo no se pueden crear cuentas nuevas: vuelve a probar más adelante")
+	// ErrDayFull es ErrFull por el tope de altas del día: viene en un *Throttled, que dice cuándo vuelve a haber sitio.
+	ErrDayFull error = dayFull{}
+)
+
+type dayFull struct{}
+
+func (dayFull) Error() string     { return "hoy ya no se pueden crear más cuentas nuevas" }
+func (dayFull) Is(err error) bool { return err == ErrFull }
+
+//go:embed desechables.txt
+var disposableList string
+
+var disposable = func() map[string]bool {
+	m := map[string]bool{}
+	for _, d := range strings.Fields(disposableList) {
+		m[d] = true
+	}
+	return m
+}()
+
+// Throttled es un freno alcanzado: Of dice cuál (ErrThrottled, ErrNoMoreCodes o ErrDayFull) y Wait, cuánto falta. Max, What y
+// Window dicen qué tope es (Max 0: no se dice, como los topes de la instalación).
+type Throttled struct {
+	Of     error
+	Wait   time.Duration
+	Max    int32
+	What   string
+	Window time.Duration
+}
+
+func (t *Throttled) Error() string {
+	limit := ""
+	if t.Max > 0 {
+		limit = " (" + t.limit() + ")"
+	}
+	return t.Of.Error() + limit + ": vuelve a probar " + within(t.Wait)
+}
+
+// limit es el tope escrito: «el máximo es 5 cuentas nuevas desde tu conexión por hora».
+func (t *Throttled) limit() string {
+	return fmt.Sprintf("el máximo es %d %s %s", t.Max, t.What, tope.Every(t.Window))
+}
+
+func (t *Throttled) Unwrap() error          { return t.Of }
+func (t *Throttled) RetryIn() time.Duration { return t.Wait }
+
+func within(d time.Duration) string {
+	switch m := int((d + time.Minute - 1) / time.Minute); {
+	case m <= 1:
+		return "dentro de un minuto"
+	case m <= 90:
+		return fmt.Sprintf("dentro de %d minutos", m)
+	default:
+		return fmt.Sprintf("dentro de %d horas", (m+59)/60)
+	}
+}
+
+// DoorReason es el código corto de por qué se rechazó un paso de la puerta, para el registro del servidor: nunca lleva lo
+// escrito ni el correo. Vacío: no es culpa de lo pedido, es un fallo nuestro.
+func DoorReason(err error) string {
+	for _, k := range []struct {
+		err    error
+		reason string
+	}{
+		{ErrNoMoreCodes, "sin-cupo"}, {ErrThrottled, "frecuencia"}, {ErrBadEmail, "correo-invalido"}, {ErrDisposable, "correo-desechable"},
+		{ErrBadCode, "codigo"}, {ErrCodeExpired, "vencido"}, {errStartAgain, "vencido"}, {errRecoverAgain, "vencido"},
+		{ErrNeedOwner, "sin-dueno"}, {ErrDayFull, "lleno-hoy"}, {ErrFull, "lleno"}, {ErrInviteClosed, "cerrado"}, {ErrNeedProvenEmail, "sin-correo"}, {ErrHandleUnavailable, accounts.HandleTaken}, {ErrPasskey, "passkey"}, {ErrAccountDisabled, "desactivada"},
+	} {
+		if errors.Is(err, k.err) {
+			return k.reason
+		}
+	}
+	return accounts.HandleReason(err)
+}
+
+// PasskeyDetail es la clase de fallo que da la biblioteca de WebAuthn (sin datos de la persona).
+func PasskeyDetail(err error) string {
+	var e *protocol.Error
+	if errors.As(err, &e) {
+		return e.Type
+	}
+	return ""
+}
+
+// NormalizeEmail valida una dirección escrita a mano y la deja en minúsculas.
+func NormalizeEmail(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	a, err := mail.ParseAddress(raw)
+	if err != nil || a.Address != raw || len(raw) > 254 {
+		return "", ErrBadEmail
+	}
+	_, domain, _ := strings.Cut(raw, "@")
+	if !strings.Contains(domain, ".") || strings.HasSuffix(domain, ".") {
+		return "", ErrBadEmail
+	}
+	return strings.ToLower(raw), nil
+}
+
+// DisposableEmail dice si el dominio (o uno por encima) es de correo de usar y tirar: la lista embebida más extra.
+func DisposableEmail(email string, extra []string) bool {
+	_, domain, _ := strings.Cut(email, "@")
+	for domain != "" && strings.Contains(domain, ".") {
+		if disposable[domain] {
+			return true
+		}
+		for _, e := range extra {
+			if strings.EqualFold(e, domain) {
+				return true
+			}
+		}
+		_, domain, _ = strings.Cut(domain, ".")
+	}
+	return false
+}
+
+// throttleNet es la clave de la red de una IP: /24 en IPv4 y /48 en IPv6.
+func throttleNet(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap()
+	bits := 24
+	if a.Is6() {
+		bits = 48
+	}
+	p, err := a.Prefix(bits)
+	if err != nil {
+		return ip
+	}
+	return p.String()
+}
+
+// throttleAddress resume la dirección sin su etiqueta «+algo» (y en Gmail sin puntos, que no cuentan): el freno no se salta
+// con ana+1, ana+2 ni con a.n.a.
+func throttleAddress(email string) string {
+	local, domain, _ := strings.Cut(email, "@")
+	local, _, _ = strings.Cut(local, "+")
+	if domain == "gmail.com" || domain == "googlemail.com" {
+		local, domain = strings.ReplaceAll(local, ".", ""), "gmail.com"
+	}
+	sum := sha256.Sum256([]byte(local + "@" + domain))
+	return hex.EncodeToString(sum[:16])
+}
+
+// throttle cuenta una petición contra el freno key; what dice qué se cuenta, para quien lo pasa.
+func (s *Service) throttle(ctx context.Context, key, what string, max int32) error {
+	return s.throttleIn(ctx, key, what, time.Hour, max)
+}
+
+func (s *Service) throttleIn(ctx context.Context, key, what string, window time.Duration, max int32) error {
+	row, err := s.q.HitThrottle(ctx, store.HitThrottleParams{Key: key, WindowSeconds: window.Seconds()})
+	if err != nil {
+		return err
+	}
+	if row.Hits > max {
+		return &Throttled{Of: ErrThrottled, Wait: row.WindowStart.Time.Add(window).Sub(s.now()), Max: max, What: what, Window: window}
+	}
+	return nil
+}
+
+// AllowNewAccount cuenta un alta desde esa IP y la frena si ya van demasiadas, de ella o de su red, en la última hora.
+func (s *Service) AllowNewAccount(ctx context.Context, ip string) error {
+	if err := s.throttle(ctx, "alta-ip:"+tope.OriginKey(ip), "cuentas nuevas desde tu conexión", accountsPerIP); err != nil {
+		return err
+	}
+	return s.throttle(ctx, "alta-red:"+throttleNet(ip), "cuentas nuevas desde tu red", accountsPerNet)
+}
+
+// roomFor es el tope total de cuentas (MaxAccounts) y el de altas por día (SignupsPerDay) para quien se da de alta por su
+// cuenta; a quien invita la administración de la instalación no lo frenan. Dentro de inTx su candado hace que dos altas a la
+// vez no pasen las dos por el último hueco.
+func (s *Service) roomFor(ctx context.Context, q store.Querier, invitedBy *uuid.UUID) error {
+	if authz.DiskFull() { // tampoco las invitadas
+		return ErrFull
+	}
+	if s.MaxAccounts <= 0 && s.SignupsPerDay <= 0 {
+		return nil
+	}
+	if admin, err := s.fromAdmin(ctx, q, invitedBy); err != nil || admin {
+		return err
+	}
+	if err := q.LockAccountCreation(ctx); err != nil {
+		return err
+	}
+	if s.MaxAccounts > 0 {
+		n, err := q.CountPeople(ctx)
+		if err != nil {
+			return err
+		}
+		if n >= int64(s.MaxAccounts) {
+			return ErrFull
+		}
+	}
+	if s.SignupsPerDay <= 0 {
+		return nil
+	}
+	const day = 24 * time.Hour
+	at, err := q.SignupSlotTakenAt(ctx, store.SignupSlotTakenAtParams{Since: ts(s.now().Add(-day)), Pos: int32(s.SignupsPerDay - 1)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return &Throttled{Of: ErrDayFull, Wait: at.Time.Add(day).Sub(s.now())}
+}
+
+// Full dice si el alta por cuenta propia ya llegó al tope: la pantalla lo cuenta antes de pedir nada.
+func (s *Service) Full(ctx context.Context) (bool, error) {
+	err := s.roomFor(ctx, s.q, nil)
+	if errors.Is(err, ErrFull) {
+		return true, nil
+	}
+	return false, err
+}
+
+// Mail es un correo por enviar.
+type Mail struct {
+	To, Subject, Body string
+	// First: es de los primeros códigos del día para una cuenta que existe, y puede usar lo último del cupo de correo.
+	First bool
+}
+
+// EmailRequest es lo que se pide al escribir la dirección.
+type EmailRequest struct {
+	Purpose, Email, IP string
+	BaseURL            string
+	BlockedDomains     []string // además de la lista embebida (solo para altas)
+	// Tight, si no es nil, queda en true al recuperar con el techo de la instalación gastado. No depende de la dirección.
+	Tight *bool
+}
+
+// StartEmailCode deja un código para la dirección y devuelve el correo que hay que mandar (nil: ninguno). Lo que devuelve
+// y lo que tarda no dependen de que la dirección tenga cuenta: quien llama contesta igual y envía después.
+func (s *Service) StartEmailCode(ctx context.Context, r EmailRequest) (uuid.UUID, *Mail, error) {
+	email, err := NormalizeEmail(r.Email)
+	if err != nil {
+		return uuid.Nil, nil, err
+	}
+	if r.Purpose == CodeSignup && DisposableEmail(email, r.BlockedDomains) {
+		return uuid.Nil, nil, ErrDisposable
+	}
+	if r.Purpose == CodeSignup { // antes de mirar la dirección: la respuesta es la misma para todas
+		if err := s.roomFor(ctx, s.q, nil); err != nil {
+			return uuid.Nil, nil, err
+		}
+	}
+	// Al recuperar desde donde la cuenta ya se usó, la dirección se cuenta aparte: pidiendo códigos desde fuera no se gastan
+	// los suyos, ni los frenos ni los garantizados. Se consulta tenga cuenta o no.
+	who := throttleAddress(email)
+	if r.Purpose == CodeRecover {
+		known, err := s.q.KnownOriginForEmail(ctx, store.KnownOriginForEmailParams{Email: email, Ip: r.IP})
+		if err != nil {
+			return uuid.Nil, nil, err
+		}
+		if known {
+			who = "conocido:" + who
+		}
+	}
+	if err := s.throttleMail(ctx, r.Purpose, r.IP, who); err != nil {
+		return uuid.Nil, nil, err
+	}
+	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if err != nil {
+		return uuid.Nil, nil, err
+	}
+	id, code := uuid.New(), fmt.Sprintf("%06d", n.Int64())
+	sum := codeHash(id, code)
+
+	used, err := s.q.EmailInUse(ctx, email)
+	if err != nil {
+		return uuid.Nil, nil, err
+	}
+	accounts, err := s.q.ListAccountsByProvenEmail(ctx, email)
+	if err != nil {
+		return uuid.Nil, nil, err
+	}
+	base := strings.TrimRight(r.BaseURL, "/")
+	host := base
+	if u, err := url.Parse(base); err == nil {
+		host = u.Host
+	}
+	ignore := "Si no lo pediste, no hagas nada: sin el código nadie puede seguir."
+	var msg *Mail
+	switch {
+	case r.Purpose == CodeSignup && used:
+		msg = &Mail{Subject: "Ya tienes una cuenta en " + host, Body: "Alguien pidió crear una cuenta con esta dirección, y ya hay una.\n\nPara entrar: " + base +
+			"/entrar\nSi no puedes entrar: " + base + "/recuperar\n\nSi no fuiste tú, no hagas nada."}
+		sum = randomHash() // ningún código vale
+	case r.Purpose == CodeSignup:
+		msg = &Mail{Subject: "Tu código para crear tu cuenta en " + host, Body: "Tu código es " + code + "\n\nVale 10 minutos y una sola vez.\n\n" + ignore}
+	case len(accounts) > 0:
+		msg = &Mail{Subject: "Tu código para recuperar el acceso a " + host, Body: "Tu código es " + code + "\n\nVale 10 minutos y una sola vez.\n\n" + ignore}
+	default:
+		sum = randomHash()
+	}
+	if msg != nil {
+		msg.To = email
+	}
+	// Al recuperar, los primeros códigos del día de cada dirección salen aunque el techo esté gastado: quien lo gasta pidiendo
+	// para sus cuentas no deja sin entrar a las demás. Se cuenta tenga cuenta o no, igual que el techo: así ni el tiempo ni
+	// el aviso de «quedan pocos envíos» dicen si la dirección la tiene.
+	first := false
+	if r.Purpose == CodeRecover {
+		err := s.throttleIn(ctx, "envio:"+CodeRecover+":primero:"+who, "códigos para esta dirección", 24*time.Hour, recoverGuaranteed)
+		var full *Throttled
+		if err != nil && !errors.As(err, &full) {
+			return uuid.Nil, nil, err
+		}
+		first = err == nil
+	}
+	if s.CodesPerDay > 0 {
+		key, limit := s.codeCeiling(r.Purpose)
+		err := s.throttleIn(ctx, key, "códigos en toda la instalación", 24*time.Hour, limit)
+		var full *Throttled
+		switch {
+		case err == nil:
+		case !errors.As(err, &full):
+			return uuid.Nil, nil, err
+		case r.Purpose == CodeSignup: // toda alta manda un correo: decirlo no dice nada de la dirección
+			full.Of, full.Max = ErrNoMoreCodes, 0 // el techo de la instalación no se dice
+			return uuid.Nil, nil, full
+		default:
+			if r.Tight != nil {
+				*r.Tight = true
+			}
+			if !first && msg != nil {
+				slog.WarnContext(ctx, "correo: el techo diario de recuperaciones está gastado; no se envía el código")
+				msg, sum = nil, randomHash()
+			}
+		}
+	}
+	if msg != nil {
+		msg.First = first
+	}
+	// Los códigos anteriores siguen vivos (quien pide otro puede no ser quien pidió el primero). No se acumulan sin tope: cada
+	// uno vence solo y throttleMail limita cuántos se piden por dirección.
+	if err := s.q.CreateEmailCode(ctx, store.CreateEmailCodeParams{ID: id, Purpose: r.Purpose, Email: email, CodeHash: sum, ExpiresAt: ts(s.now().Add(CodeTTL))}); err != nil {
+		return uuid.Nil, nil, err
+	}
+	return id, msg, nil
+}
+
+// codeCeiling es el techo diario de la instalación para un propósito: una cuarta parte queda para recuperar, de modo que
+// quien agota las altas no deja sin recuperar a nadie, ni al revés.
+func (s *Service) codeCeiling(purpose string) (key string, limit int32) {
+	reserve := max(s.CodesPerDay/4, 1)
+	if purpose == CodeRecover {
+		return "envio:" + CodeRecover + ":total", int32(reserve)
+	}
+	return "envio:" + CodeSignup + ":total", int32(max(s.CodesPerDay-reserve, 1))
+}
+
+// throttleMail cuenta una petición de código contra los frenos de quien la hace y de la dirección pedida. Van en orden y se
+// paran en el primero lleno: una IP frenada no gasta el de la red ni el de la dirección de otra persona.
+func (s *Service) throttleMail(ctx context.Context, purpose, ip, address string) error {
+	own, net := tope.OriginKey(ip), throttleNet(ip)
+	day := 24 * time.Hour
+	k := "envio:" + purpose + ":"
+	perIPDay, perNetDay := int32(mailPerIPDay), int32(mailPerNetDay)
+	if purpose == CodeRecover {
+		perIPDay, perNetDay = recoverPerIPDay, recoverPerNetDay
+	}
+	const mine, ours, theirs = "códigos pedidos desde tu conexión", "códigos pedidos desde tu red", "códigos para esta dirección"
+	for _, l := range []struct {
+		key, what string
+		window    time.Duration
+		max       int32
+	}{
+		{k + "ip:" + own, mine, time.Hour, mailPerIP},
+		{k + "ip-dia:" + own, mine, day, perIPDay},
+		{k + "red:" + net, ours, time.Hour, mailPerNet},
+		{k + "red-dia:" + net, ours, day, perNetDay},
+		{k + "correo:" + address, theirs, time.Hour, mailPerAddress},
+		{k + "correo-dia:" + address, theirs, day, mailPerAddressDay},
+	} {
+		if err := s.throttleIn(ctx, l.key, l.what, l.window, l.max); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func codeHash(id uuid.UUID, code string) []byte {
+	h := sha256.Sum256(append(id[:], code...))
+	return h[:]
+}
+
+func randomHash() []byte {
+	b := make([]byte, sha256.Size)
+	if _, err := rand.Read(b); err != nil {
+		panic("sin aleatoriedad del sistema: " + err.Error())
+	}
+	return b
+}
+
+// PendingEmail es la dirección a la que se mandó el código y si ya se escribió.
+func (s *Service) PendingEmail(ctx context.Context, id uuid.UUID, purpose string) (email string, verified bool, err error) {
+	row, err := s.q.GetEmailCode(ctx, store.GetEmailCodeParams{ID: id, Purpose: purpose})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, ErrCodeExpired
+	}
+	return row.Email, row.VerifiedAt.Valid, err
+}
+
+// CheckEmailCode compara el código. Cada comparación gasta un intento; al acertar, la dirección queda demostrada.
+func (s *Service) CheckEmailCode(ctx context.Context, id uuid.UUID, purpose, code, ip string) error {
+	if err := s.throttle(ctx, "codigo-ip:"+tope.OriginKey(ip), "códigos comprobados desde tu conexión", codesPerIP); err != nil {
+		return err
+	}
+	row, err := s.q.AttemptEmailCode(ctx, store.AttemptEmailCodeParams{ID: id, Purpose: purpose, MaxAttempts: codeAttempts})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrCodeExpired
+	}
+	if err != nil {
+		return err
+	}
+	code = strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, code)
+	if subtle.ConstantTimeCompare(row.CodeHash, codeHash(id, code)) != 1 {
+		if row.Attempts >= codeAttempts {
+			return ErrCodeExpired
+		}
+		return ErrBadCode
+	}
+	n, err := s.q.VerifyEmailCode(ctx, store.VerifyEmailCodeParams{ID: id, ExpiresAt: ts(s.now().Add(VerifiedTTL))})
+	if err == nil && n == 0 {
+		return ErrCodeExpired
+	}
+	return err
+}
+
+// ---- alta con correo ----
+
+// HandleCheck es lo que se contesta mientras alguien escribe su usuario.
+type HandleCheck struct {
+	Name       string // como quedará, ya corregido
+	Reason     string // vacío: está libre
+	Suggestion string // un nombre libre, si el pedido no vale
+}
+
+// CheckHandle comprueba un nombre antes de enviarlo. Solo contesta con un alta en curso (correo ya confirmado) y con tope por
+// alta y por IP, para que no sirva para recorrer qué nombres existen.
+func (s *Service) CheckHandle(ctx context.Context, code uuid.UUID, raw, ip string) (HandleCheck, error) {
+	email, verified, err := s.PendingEmail(ctx, code, CodeSignup)
+	if err != nil || !verified {
+		return HandleCheck{}, errStartAgain
+	}
+	if err := s.throttle(ctx, "nombre-alta:"+code.String(), "nombres comprobados en esta alta", nameChecksPerSignup); err != nil {
+		return HandleCheck{}, err
+	}
+	if err := s.throttle(ctx, "nombre-ip:"+tope.OriginKey(ip), "nombres comprobados desde tu conexión", nameChecksPerIP); err != nil {
+		return HandleCheck{}, err
+	}
+	out := HandleCheck{Name: accounts.NormalizeHandle(raw)}
+	err = accounts.CheckNewHandle(ctx, s.q, out.Name)
+	if out.Reason = accounts.HandleReason(err); out.Reason == "" {
+		return out, err
+	}
+	local, _, _ := strings.Cut(email, "@")
+	out.Suggestion, err = accounts.SuggestHandle(ctx, s.q, out.Reason, out.Name, local)
+	return out, err
+}
+
+type emailAccountData struct {
+	registroData
+	Code uuid.UUID `json:"code"`
+}
+
+// BeginEmailAccount empieza la passkey de quien ya demostró su dirección y elige su nombre de usuario.
+func (s *Service) BeginEmailAccount(ctx context.Context, code uuid.UUID, handle, displayName string) (uuid.UUID, *protocol.CredentialCreation, error) {
+	if _, verified, err := s.PendingEmail(ctx, code, CodeSignup); err != nil || !verified {
+		return uuid.Nil, nil, errStartAgain
+	}
+	if open, err := s.SetupOpen(ctx); err != nil || open {
+		return uuid.Nil, nil, errors.Join(err, ErrNeedOwner)
+	}
+	if err := s.roomFor(ctx, s.q, nil); err != nil {
+		return uuid.Nil, nil, err
+	}
+	handle = accounts.NormalizeHandle(handle)
+	if err := accounts.CheckNewHandle(ctx, s.q, handle); err != nil {
+		return uuid.Nil, nil, err
+	}
+	if displayName = strings.TrimSpace(displayName); displayName == "" || len(displayName) > 100 {
+		displayName = handle
+	}
+	if err := accounts.CheckAccountName(ctx, s.q, displayName, handle); err != nil {
+		return uuid.Nil, nil, err
+	}
+	pending := store.User{ID: uuid.New(), Handle: handle, DisplayName: displayName}
+	creation, session, err := s.newPasskeyOptions(waUser{u: pending})
+	if err != nil {
+		return uuid.Nil, nil, err
+	}
+	data, _ := json.Marshal(emailAccountData{registroData{Handle: handle, DisplayName: displayName, UserID: pending.ID, Session: *session}, code})
+	id, err := s.q.CreateCeremony(ctx, store.CreateCeremonyParams{Kind: "registro-correo", Data: data, ExpiresAt: ts(s.now().Add(ceremonyTTL))})
+	return id, creation, err
+}
+
+func (s *Service) newPasskeyOptions(u waUser, extra ...webauthn.RegistrationOption) (*protocol.CredentialCreation, *webauthn.SessionData, error) {
+	return s.wa.BeginRegistration(u, append([]webauthn.RegistrationOption{
+		webauthn.WithResidentKeyRequirement(protocol.ResidentKeyRequirementRequired),
+		webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{ResidentKey: protocol.ResidentKeyRequirementRequired, UserVerification: protocol.VerificationRequired}),
+	}, extra...)...)
+}
+
+// FinishEmailAccount valida la passkey, gasta el código, crea la cuenta y abre sesión.
+func (s *Service) FinishEmailAccount(ctx context.Context, ceremony uuid.UUID, r *http.Request, c Client, onCreate func(context.Context, *store.Queries, store.User) error) (store.User, string, error) {
+	row, err := s.q.TakeCeremony(ctx, store.TakeCeremonyParams{ID: ceremony, Kind: "registro-correo"})
+	if err != nil {
+		return store.User{}, "", errStartAgain
+	}
+	var d emailAccountData
+	if err := json.Unmarshal(row.Data, &d); err != nil {
+		return store.User{}, "", err
+	}
+	cred, err := s.wa.FinishRegistration(waUser{u: store.User{ID: d.UserID, Handle: d.Handle, DisplayName: d.DisplayName}}, d.Session, r)
+	if err != nil {
+		return store.User{}, "", fmt.Errorf("%w: %w", ErrPasskey, err)
+	}
+	if err := s.AllowNewAccount(ctx, c.IP); err != nil {
+		return store.User{}, "", err
+	}
+	credJSON, _ := json.Marshal(cred)
+	var user store.User
+	err = s.inTx(ctx, func(q *store.Queries) error {
+		if n, err := q.CountUsers(ctx); err != nil || n == 0 {
+			return errors.Join(err, ErrNeedOwner)
+		}
+		if err := s.roomFor(ctx, q, nil); err != nil {
+			return err
+		}
+		email, err := takeProvenEmail(ctx, q, d.Code)
+		if err != nil {
+			return err
+		}
+		if err := accounts.CheckNewHandle(ctx, q, d.Handle); err != nil {
+			return err
+		}
+		if user, err = q.CreateUserWithID(ctx, store.CreateUserWithIDParams{ID: d.UserID, Handle: d.Handle, DisplayName: d.DisplayName}); err != nil {
+			return err
+		}
+		if err := setProvenEmail(ctx, q, &user, email); err != nil {
+			return err
+		}
+		if err := q.AddCredential(ctx, store.AddCredentialParams{CredentialID: cred.ID, UserID: user.ID, Name: "Primera passkey", Credential: credJSON}); err != nil {
+			return err
+		}
+		if onCreate != nil {
+			if err := onCreate(ctx, q, user); err != nil {
+				return err
+			}
+		}
+		return audit.Write(ctx, q, audit.Event{ActorID: user.ID, ActorKind: "person", Action: audit.SignUp, ResourceKind: "user", ResourceID: user.Handle, IP: c.IP,
+			Detail: map[string]any{"proveedor": "correo"}})
+	})
+	if err != nil {
+		if isUniqueViolation(err) {
+			return store.User{}, "", ErrHandleUnavailable
+		}
+		return store.User{}, "", err
+	}
+	c.Proof = ProofPasskey
+	tok, err := s.NewSession(ctx, user.ID, c)
+	return user, tok, err
+}
+
+// ---- recuperar el acceso ----
+
+// RecoveryCandidates son las cuentas que la dirección de ese código, ya escrito, permite recuperar.
+func (s *Service) RecoveryCandidates(ctx context.Context, code uuid.UUID) ([]store.User, error) {
+	email, verified, err := s.PendingEmail(ctx, code, CodeRecover)
+	if err != nil || !verified {
+		return nil, errRecoverAgain
+	}
+	return s.q.ListAccountsByProvenEmail(ctx, email)
+}
+
+type recoveryGrant struct {
+	UserID uuid.UUID `json:"user_id"`
+}
+
+// GrantRecovery gasta el código y deja un permiso de diez minutos cuyo único uso es registrar una passkey nueva. No es una
+// sesión: con TOTP, quien llama exige antes el segundo factor.
+func (s *Service) GrantRecovery(ctx context.Context, user uuid.UUID) (uuid.UUID, error) {
+	data, _ := json.Marshal(recoveryGrant{UserID: user})
+	return s.q.CreateCeremony(ctx, store.CreateCeremonyParams{Kind: "recuperar", UserID: &user, Data: data, ExpiresAt: ts(s.now().Add(10 * time.Minute))})
+}
+
+// SpendRecoveryCode gasta el código de recuperación y comprueba que demuestra la cuenta elegida.
+func (s *Service) SpendRecoveryCode(ctx context.Context, code, user uuid.UUID) (store.User, error) {
+	list, err := s.RecoveryCandidates(ctx, code)
+	if err != nil {
+		return store.User{}, err
+	}
+	for _, u := range list {
+		if u.ID != user {
+			continue
+		}
+		err := s.inTx(ctx, func(q *store.Queries) error {
+			used, err := q.TakeVerifiedEmailCode(ctx, store.TakeVerifiedEmailCodeParams{ID: code, Purpose: CodeRecover})
+			if err != nil {
+				return errRecoverAgain
+			}
+			if err := q.DeleteEmailCodes(ctx, used.Email); err != nil {
+				return err
+			}
+			return q.DeleteRecoveryEmailCodesOfUser(ctx, u.ID)
+		})
+		if err != nil {
+			return store.User{}, err
+		}
+		return u, nil
+	}
+	return store.User{}, errRecoverAgain
+}
+
+// TakeSecondFactor gasta un reto de segundo factor sin abrir sesión (la recuperación por correo abre la suya después).
+func (s *Service) TakeSecondFactor(ctx context.Context, id uuid.UUID) error {
+	if _, err := s.q.TakeSecondFactorChallenge(ctx, id); err != nil {
+		return ErrNoChallenge
+	}
+	return nil
+}
+
+// RecoveryGrant es la cuenta de un permiso de recuperación vivo.
+func (s *Service) RecoveryGrant(ctx context.Context, grant uuid.UUID) (store.User, error) {
+	row, err := s.q.GetCeremony(ctx, store.GetCeremonyParams{ID: grant, Kind: "recuperar"})
+	if err != nil || row.UserID == nil {
+		return store.User{}, errRecoverAgain
+	}
+	u, err := s.q.GetUser(ctx, *row.UserID)
+	if err == nil && u.DisabledAt.Valid {
+		return store.User{}, ErrAccountDisabled
+	}
+	return u, err
+}
+
+type recoveryPasskeyData struct {
+	Grant   uuid.UUID            `json:"grant"`
+	Session webauthn.SessionData `json:"session"`
+}
+
+// BeginRecoveryPasskey empieza la passkey nueva de quien recupera su cuenta.
+func (s *Service) BeginRecoveryPasskey(ctx context.Context, grant uuid.UUID) (uuid.UUID, *protocol.CredentialCreation, error) {
+	owner, err := s.RecoveryGrant(ctx, grant)
+	if err != nil {
+		return uuid.Nil, nil, err
+	}
+	u, err := s.loadUser(ctx, owner.ID)
+	if err != nil {
+		return uuid.Nil, nil, err
+	}
+	creation, session, err := s.newPasskeyOptions(u, webauthn.WithExclusions(webauthn.Credentials(u.creds).CredentialDescriptors()))
+	if err != nil {
+		return uuid.Nil, nil, err
+	}
+	data, _ := json.Marshal(recoveryPasskeyData{Grant: grant, Session: *session})
+	id, err := s.q.CreateCeremony(ctx, store.CreateCeremonyParams{Kind: "recuperar-passkey", UserID: &owner.ID, Data: data, ExpiresAt: ts(s.now().Add(ceremonyTTL))})
+	return id, creation, err
+}
+
+// FinishRecoveryPasskey guarda la passkey, avisa a la cuenta y abre una sesión sin confirmar: los cambios sensibles piden
+// «confirma que eres tú», como siempre. No quita passkeys ni toca los dos pasos.
+func (s *Service) FinishRecoveryPasskey(ctx context.Context, ceremony, grant uuid.UUID, r *http.Request, c Client) (store.User, string, error) {
+	row, err := s.q.TakeCeremony(ctx, store.TakeCeremonyParams{ID: ceremony, Kind: "recuperar-passkey"})
+	if err != nil {
+		return store.User{}, "", errRecoverAgain
+	}
+	var d recoveryPasskeyData
+	if err := json.Unmarshal(row.Data, &d); err != nil {
+		return store.User{}, "", err
+	}
+	owner, err := s.RecoveryGrant(ctx, grant)
+	if err != nil || d.Grant != grant {
+		return store.User{}, "", errors.Join(err, errRecoverAgain)
+	}
+	u, err := s.loadUser(ctx, owner.ID)
+	if err != nil {
+		return store.User{}, "", err
+	}
+	cred, err := s.wa.FinishRegistration(u, d.Session, r)
+	if err != nil {
+		return store.User{}, "", fmt.Errorf("%w: %w", ErrPasskey, err)
+	}
+	credJSON, _ := json.Marshal(cred)
+	err = s.inTx(ctx, func(q *store.Queries) error {
+		if _, err := q.TakeCeremony(ctx, store.TakeCeremonyParams{ID: grant, Kind: "recuperar"}); err != nil {
+			return errRecoverAgain
+		}
+		name := "Passkey de recuperación"
+		if err := q.AddCredential(ctx, store.AddCredentialParams{CredentialID: cred.ID, UserID: owner.ID, Name: name, Credential: credJSON}); err != nil {
+			return err
+		}
+		if _, err := q.RevokeAllSessionsOfUser(ctx, owner.ID); err != nil { // recuperar la cuenta cierra lo que hubiera abierto
+			return err
+		}
+		if err := audit.Write(ctx, q, audit.Event{ActorID: owner.ID, ActorKind: owner.Kind, Action: audit.LoginEmailRecovery, ResourceKind: "user", ResourceID: owner.Handle, IP: c.IP}); err != nil {
+			return err
+		}
+		return audit.Write(ctx, q, audit.Event{ActorID: owner.ID, ActorKind: owner.Kind, Action: audit.PasskeyAdded, ResourceKind: "passkey", ResourceID: name, IP: c.IP})
+	})
+	if err != nil {
+		return store.User{}, "", err
+	}
+	c.Proof = ProofNone
+	tok, err := s.NewSession(ctx, owner.ID, c)
+	return owner, tok, err
+}

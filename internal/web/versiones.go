@@ -1,0 +1,580 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"jighub/internal/authz"
+	"jighub/internal/jigd"
+	"jighub/internal/md"
+	"jighub/internal/releases"
+	"jighub/internal/store"
+	"jighub/internal/trunks"
+)
+
+func init() {
+	for k, v := range map[string][2]string{
+		"version-creada":    {"ok", "Versión guardada."},
+		"version-publicada": {"ok", "Versión publicada: su marcador fijo ya apunta a ese cambio y los archivos se están preparando."},
+		"version-editada":   {"ok", "Versión actualizada."},
+		"version-borrada":   {"ok", "Borrador borrado."},
+		"version-archivos":  {"ok", "Preparando los archivos de la versión."},
+	} {
+		flashTexts[k] = v
+	}
+}
+
+func (s *Server) registerVersiones(p *http.ServeMux) {
+	const v = "/{org}/{proj}/versiones"
+	p.HandleFunc("GET "+v, s.project(s.relList))
+	p.HandleFunc("GET "+v+"/nueva", s.project(s.relNew))
+	p.HandleFunc("POST "+v, s.project(s.writer(authz.ProjectLand, s.relCreate)))
+	p.HandleFunc("GET "+v+"/comparar", s.project(s.relCompare))
+	p.HandleFunc("GET "+v+"/{tag}", s.project(s.relPage))
+	p.HandleFunc("POST "+v+"/{tag}/editar", s.project(s.writer(authz.ProjectLand, s.relEdit)))
+	p.HandleFunc("POST "+v+"/{tag}/publicar", s.project(s.writer(authz.ProjectLand, s.relPublish)))
+	p.HandleFunc("POST "+v+"/{tag}/borrar", s.project(s.writer(authz.ProjectLand, s.relDelete)))
+	p.HandleFunc("POST "+v+"/{tag}/archivos", s.project(s.writer(authz.ProjectLand, s.relBuild)))
+	p.HandleFunc("GET "+v+"/{tag}/descargar/{name}", sinCopia(s.projectBearer(s.relDownload)))
+	s.registerAdjuntos(p)
+}
+
+// relMtime es la fecha fija de los archivos de una versión: cuando entró su @N (así el empaquetado es reproducible).
+func (s *Server) relMtime(ctx context.Context, p store.Project, tx uint64) time.Time {
+	if rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(tx)}); err == nil && rec.LandedAt.Valid {
+		return rec.LandedAt.Time.UTC().Truncate(time.Second)
+	}
+	return time.Unix(0, 0).UTC()
+}
+
+// ---------- lista ----------
+
+// RelRow es una versión en la lista.
+type RelRow struct {
+	R           releases.Release
+	Assets      []releases.Asset
+	Attachments []releases.Attachment
+	Latest      bool // la última versión (publicada y no preliminar)
+	Href        string
+	Notes       string // HTML corto de las notas escritas
+}
+
+// RelListVM es la lista de versiones.
+type RelListVM struct {
+	Page
+	Base    string
+	Items   []RelRow
+	CanLand bool
+	Order   string // "nuevas" (por defecto) | "antiguas"
+}
+
+func (s *Server) relList(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	ctx := r.Context()
+	pg, err := s.dbPage(ctx, ref, u, "versiones", "Versiones", Crumb{Label: "Versiones"})
+	if err != nil {
+		s.jigdFail(w, r, err)
+		return
+	}
+	vm := RelListVM{Page: pg, Base: ref.Base() + "/versiones", CanLand: s.can(ctx, u, authz.ProjectLand, ref)}
+	rels, err := s.rels.List(ctx, ref.Project.ID, vm.CanLand)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las versiones", err.Error())
+		return
+	}
+	vm.Order = "nuevas"
+	if r.URL.Query().Get("orden") == "antiguas" {
+		vm.Order = "antiguas"
+		for i, j := 0, len(rels)-1; i < j; i, j = i+1, j-1 {
+			rels[i], rels[j] = rels[j], rels[i]
+		}
+	}
+	latest, _ := s.rels.Latest(ctx, ref.Project.ID)
+	for _, rel := range rels {
+		row := RelRow{R: rel, Href: vm.Base + "/" + rel.Tag, Latest: latest != nil && latest.ID == rel.ID}
+		row.Assets, _ = s.rels.Assets(ctx, rel.ID)
+		row.Attachments, _ = s.rels.Attachments(ctx, rel.ID)
+		vm.Items = append(vm.Items, row)
+	}
+	if kind, text := s.takeFlash(w, r); text != "" {
+		vm.Flash, vm.FlashKind = text, kind
+	}
+	s.render(w, r, http.StatusOK, relListView(vm))
+}
+
+// ---------- formulario ----------
+
+// RelFormVM es el formulario de una versión nueva.
+type RelFormVM struct {
+	Page
+	Base              string
+	Tag, Title, Notes string
+	Tx                string
+	Pre               bool
+	Alert             string
+	Tip, Green, Full  uint64
+	PrevTag           string
+	Tags              []string
+}
+
+func (s *Server) relFormVM(ctx context.Context, ref ProjectRef, u *store.User) (RelFormVM, error) {
+	pg, err := s.projectPage(ctx, ref, u, "versiones", "Nueva versión", Crumb{Label: "Versiones", Href: ref.Base() + "/versiones"}, Crumb{Label: "Nueva"})
+	if err != nil {
+		return RelFormVM{}, err
+	}
+	vm := RelFormVM{Page: pg, Base: ref.Base() + "/versiones", Tip: pg.Status.Tip, Green: pg.Status.Green, Full: pg.Status.GreenFull}
+	vm.Tx = strconv.FormatUint(vm.Tip, 10)
+	switch {
+	case vm.Full > 0:
+		vm.Tx = strconv.FormatUint(vm.Full, 10)
+	case vm.Green > 0:
+		vm.Tx = strconv.FormatUint(vm.Green, 10)
+	}
+	if rels, err := s.rels.List(ctx, ref.Project.ID, false); err == nil {
+		for _, r := range rels {
+			vm.Tags = append(vm.Tags, r.Tag)
+		}
+		if len(rels) > 0 {
+			vm.PrevTag = rels[0].Tag
+		}
+	}
+	return vm, nil
+}
+
+func (s *Server) relNew(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	ctx := r.Context()
+	if u == nil {
+		s.toLogin(w, r)
+		return
+	}
+	if !s.can(ctx, u, authz.ProjectLand, ref) {
+		s.deny(w, r, ref)
+		return
+	}
+	vm, err := s.relFormVM(ctx, ref, u)
+	if err != nil {
+		s.jigdFail(w, r, err)
+		return
+	}
+	if t := r.URL.Query().Get("cambio"); t != "" {
+		vm.Tx = strings.TrimPrefix(t, "@")
+	}
+	s.render(w, r, http.StatusOK, relFormView(vm))
+}
+
+func (s *Server) relCreate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	ctx := r.Context()
+	vm, err := s.relFormVM(ctx, ref, &u)
+	if err != nil {
+		s.jigdFail(w, r, err)
+		return
+	}
+	vm.Tag, vm.Title, vm.Notes = strings.TrimSpace(strings.TrimPrefix(r.FormValue("etiqueta"), "@")), strings.TrimSpace(r.FormValue("titulo")), r.FormValue("notas")
+	vm.Tx, vm.Pre = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(r.FormValue("cambio")), "@")), r.FormValue("preliminar") == "1"
+	publish := r.FormValue("accion") == "publicar"
+	tx, ok := s.txFromForm(vm.Tx, vm.Tip)
+	if !ok {
+		vm.Alert = "El cambio de la versión debe ser un @N que exista (el último es @" + strconv.FormatUint(vm.Tip, 10) + ")."
+		s.render(w, r, http.StatusUnprocessableEntity, relFormView(vm))
+		return
+	}
+	s.refreshInline(ctx, ref.Project, vm.Tip)
+	rel, err := s.rels.Create(ctx, ref.Project, convProject(ref), trunkActor(u), vm.Tip, releases.Input{Tag: vm.Tag, Title: vm.Title, Notes: vm.Notes, Tx: tx, Prerelease: vm.Pre, Publish: publish})
+	if err != nil {
+		if releases.IsUserError(err) {
+			vm.Alert = err.Error()
+			s.render(w, r, http.StatusUnprocessableEntity, relFormView(vm))
+			return
+		}
+		s.logErr(r, err)
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos crear la versión", err.Error())
+		return
+	}
+	code := "version-creada"
+	if publish {
+		code = "version-publicada"
+		_ = s.rels.StartBuild(ref.Project, rel, s.relMtime(ctx, ref.Project, rel.Tx))
+	}
+	s.setFlash(w, code)
+	http.Redirect(w, r, ref.Base()+"/versiones/"+rel.Tag, http.StatusSeeOther)
+}
+
+// ---------- una versión ----------
+
+// RelVM es la página de una versión.
+type RelVM struct {
+	Page
+	Base      string
+	R         releases.Release
+	NotesHTML string
+	Assets    []releases.Asset
+	Attach    []releases.Attachment
+	Latest    bool
+	CanLand   bool
+	Alert     string
+	Building  bool
+	Marker    *trunks.Marker
+	CodeHref  string
+	DiffHref  string // comparar con la versión anterior (página de Versiones)
+	Total     int
+	Others    int       // cambios sin listar por el tope
+	Edit      *relDraft // lo escrito en las notas que no se guardó
+}
+
+func (s *Server) relPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	s.relRender(w, r, ref, u, "", http.StatusOK)
+}
+
+// relDraft es lo de «Editar las notas»: lo que hay en los campos y lo que se le enseñó a la persona al abrirlos.
+type relDraft struct {
+	Title, Notes string
+	Pre          bool
+	// SeenTitle y SeenNotes son huellas (textHash) y SeenPre es "1" o "0"; vacíos, manda quien guarda.
+	SeenTitle, SeenNotes, SeenPre string
+}
+
+// changes son los campos que la persona cambió (nil: se queda lo guardado, también si otra lo cambió entretanto). clash nombra
+// el que además cambió otra persona: ahí no se guarda nada.
+func (d relDraft) changes(cur releases.Release) (title, notes *string, pre *bool, clash string) {
+	if write, c := fieldChange(d.Title, d.SeenTitle, cur.Title); c {
+		clash = "el título"
+	} else if write {
+		title = &d.Title
+	}
+	if write, c := fieldChange(d.Notes, d.SeenNotes, cur.NotesMD); c {
+		clash = "las notas"
+	} else if write {
+		notes = &d.Notes
+	}
+	if d.SeenPre == "" || d.Pre != (d.SeenPre == "1") {
+		pre = &d.Pre
+	}
+	return title, notes, pre, clash
+}
+
+// editFields son los valores del formulario de las notas: lo escrito, si vuelve de un rechazo, o lo guardado.
+func (vm RelVM) editFields() relDraft {
+	if vm.Edit != nil {
+		return *vm.Edit
+	}
+	seenPre := "0"
+	if vm.R.Prerelease {
+		seenPre = "1"
+	}
+	return relDraft{Title: vm.R.Title, Notes: vm.R.NotesMD, Pre: vm.R.Prerelease,
+		SeenTitle: textHash(vm.R.Title), SeenNotes: textHash(vm.R.NotesMD), SeenPre: seenPre}
+}
+
+func (s *Server) relRender(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, alert string, status int, edit ...*relDraft) {
+	ctx := r.Context()
+	rel, err := s.rels.Get(ctx, ref.Project.ID, r.PathValue("tag"))
+	canLand := s.can(ctx, u, authz.ProjectLand, ref)
+	if err != nil || (rel.Draft && !canLand) {
+		s.notFound(w, r)
+		return
+	}
+	pg, err := s.dbPage(ctx, ref, u, "versiones", rel.Title, Crumb{Label: "Versiones", Href: ref.Base() + "/versiones"}, Crumb{Label: rel.Tag})
+	if err != nil {
+		s.jigdFail(w, r, err)
+		return
+	}
+	vm := RelVM{Page: pg, Base: ref.Base() + "/versiones", R: rel, CanLand: canLand, Alert: alert}
+	if len(edit) > 0 {
+		vm.Edit = edit[0]
+	}
+	links := codeLinks{Base: ref.Base(), Tx: rel.Tx}
+	if html, err := md.RenderReadme([]byte(rel.NotesMD), md.HTMLOptions{Ctx: r.Context(), FileBase: links.fileBase(rel.Tx), RawBase: links.rawBase(rel.Tx)}); err == nil || errors.Is(err, md.ErrBusy) {
+		vm.NotesHTML = html
+	}
+	vm.Assets, _ = s.rels.Assets(ctx, rel.ID)
+	vm.Attach, _ = s.rels.Attachments(ctx, rel.ID)
+	if latest, _ := s.rels.Latest(ctx, ref.Project.ID); latest != nil {
+		vm.Latest = latest.ID == rel.ID
+	}
+	s.titleSummary(ctx, ref.Project.ID, rel.Summary)
+	if pg.Status != nil { // reanudar la construcción lee el árbol
+		s.rels.Resume(ref.Project, rel, vm.Assets, s.relMtime(ctx, ref.Project, rel.Tx))
+	}
+	vm.Building = s.rels.Building(rel.ID)
+	vm.CodeHref = ref.Base() + "/ir?ref=@" + strconv.FormatUint(rel.Tx, 10)
+	if rel.PrevTag != "" {
+		vm.DiffHref = vm.Base + "/comparar?de=" + qs(rel.PrevTag) + "&a=" + qs(rel.Tag)
+	}
+	if pg.Status != nil {
+		if ms, err := s.trunks.Markers(ctx, ref.Project, s.principalState(ctx, ref, *pg.Status)); err == nil {
+			for i := range ms {
+				if strings.EqualFold(ms[i].Name, rel.Tag) {
+					vm.Marker = &ms[i]
+				}
+			}
+		}
+	}
+	vm.Total = rel.Summary.Total
+	vm.Others = summaryOthers(rel.Summary)
+	if kind, text := s.takeFlash(w, r); text != "" {
+		vm.Flash, vm.FlashKind = text, kind
+	}
+	s.render(w, r, status, relPageView(vm))
+}
+
+func (s *Server) relEdit(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	tag := r.PathValue("tag")
+	typed := relDraft{Title: r.FormValue("titulo"), Notes: r.FormValue("notas"), Pre: r.FormValue("preliminar") == "1",
+		SeenTitle: r.FormValue("titulo_antes"), SeenNotes: r.FormValue("notas_antes"), SeenPre: r.FormValue("preliminar_antes")}
+	cur, err := s.rels.Get(r.Context(), ref.Project.ID, tag)
+	if err == nil {
+		title, notes, pre, clash := typed.changes(cur)
+		if clash != "" {
+			why := "Alguien cambió " + clash + " mientras editabas. Copia lo que escribiste, recarga la página para ver la versión nueva y vuelve a guardar."
+			if htmxWrite(r) {
+				s.fail(w, r, http.StatusConflict, "No se guardó", why)
+				return
+			}
+			s.relRender(w, r, ref, &u, keptText(why), http.StatusConflict, &typed)
+			return
+		}
+		_, err = s.rels.Update(r.Context(), ref.Project, tag, title, notes, pre)
+	}
+	if err != nil {
+		if errors.Is(err, releases.ErrNotFound) {
+			s.notFound(w, r)
+			return
+		}
+		if htmxWrite(r) { // repintar traería lo guardado encima de lo escrito
+			code := http.StatusInternalServerError
+			if releases.IsUserError(err) {
+				code = http.StatusUnprocessableEntity
+			}
+			s.fail(w, r, code, "No se guardó", err.Error())
+			return
+		}
+		why := ""
+		if releases.IsUserError(err) {
+			why = err.Error()
+		} else {
+			why = ownFault(r.Context(), formNotSaved, err)
+		}
+		s.relRender(w, r, ref, &u, keptText(why), http.StatusUnprocessableEntity, &typed)
+		return
+	}
+	s.setFlash(w, "version-editada")
+	http.Redirect(w, r, ref.Base()+"/versiones/"+tag, http.StatusSeeOther)
+}
+
+func (s *Server) relPublish(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	ctx := r.Context()
+	tag := r.PathValue("tag")
+	if lr, err := s.loadStatus(ctx, ref.Project); err == nil {
+		s.refreshInline(ctx, ref.Project, lr.Tip)
+	}
+	rel, err := s.rels.Publish(ctx, ref.Project, convProject(ref), trunkActor(u), tag)
+	if err != nil {
+		if releases.IsUserError(err) {
+			s.relRender(w, r, ref, &u, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		s.notFound(w, r)
+		return
+	}
+	_ = s.rels.StartBuild(ref.Project, rel, s.relMtime(ctx, ref.Project, rel.Tx))
+	s.setFlash(w, "version-publicada")
+	http.Redirect(w, r, ref.Base()+"/versiones/"+tag, http.StatusSeeOther)
+}
+
+func (s *Server) relDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	if err := s.rels.DeleteDraft(r.Context(), ref.Project, r.PathValue("tag")); err != nil {
+		if releases.IsUserError(err) {
+			s.relRender(w, r, ref, &u, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		s.notFound(w, r)
+		return
+	}
+	s.setFlash(w, "version-borrada")
+	http.Redirect(w, r, ref.Base()+"/versiones", http.StatusSeeOther)
+}
+
+func (s *Server) relBuild(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	ctx := r.Context()
+	rel, err := s.rels.Get(ctx, ref.Project.ID, r.PathValue("tag"))
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	if rel.Draft {
+		s.relRender(w, r, ref, &u, "Los archivos se preparan al publicar la versión.", http.StatusUnprocessableEntity)
+		return
+	}
+	if err := s.rels.Rebuild(ctx, ref.Project, rel, s.relMtime(ctx, ref.Project, rel.Tx)); err != nil {
+		s.logErr(r, err)
+		s.relRender(w, r, ref, &u, "jig no pudo hacerlo. "+jigd.Plain(err), http.StatusBadGateway)
+		return
+	}
+	s.setFlash(w, "version-archivos")
+	http.Redirect(w, r, ref.Base()+"/versiones/"+rel.Tag, http.StatusSeeOther)
+}
+
+func (s *Server) relDownload(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	ctx := r.Context()
+	rel, err := s.rels.Get(ctx, ref.Project.ID, r.PathValue("tag"))
+	if err != nil || (rel.Draft && !s.can(ctx, u, authz.ProjectLand, ref)) {
+		s.notFound(w, r)
+		return
+	}
+	name := r.PathValue("name")
+	sumOnly := false
+	if strings.HasSuffix(name, ".sha256") {
+		name, sumOnly = strings.TrimSuffix(name, ".sha256"), true
+	}
+	f, a, err := s.rels.OpenAsset(ctx, ref.Project, rel, name)
+	if err != nil {
+		if errors.Is(err, releases.ErrNotFound) {
+			s.attachmentDownload(w, r, ref.Project, rel, name, sumOnly) // no es de los generados: puede ser un adjunto
+			return
+		}
+		s.fail(w, r, http.StatusConflict, "Ese archivo no está disponible", err.Error())
+		return
+	}
+	defer f.Close()
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	relCache(h, ref.Project, rel.Draft)
+	if sumOnly {
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+		h.Set("Content-Disposition", `attachment; filename="`+a.Name+`.sha256"`)
+		_, _ = w.Write([]byte(a.SHA256 + "  " + a.Name + "\n"))
+		return
+	}
+	ct := "application/gzip"
+	if a.Format == "zip" {
+		ct = "application/zip"
+	}
+	h.Set("Content-Type", ct)
+	h.Set("Content-Disposition", `attachment; filename="`+a.Name+`"`)
+	h.Set("ETag", `"`+a.SHA256+`"`)
+	h.Set("X-Checksum-SHA256", a.SHA256)
+	if countsAsDownload(r) && r.Header.Get("If-None-Match") != h.Get("ETag") {
+		s.rels.CountDownload(ctx, rel.ID, a.Name)
+	}
+	http.ServeContent(w, r, a.Name, a.BuiltAt, f)
+}
+
+// summaryOthers cuenta los cambios que el resumen no lista por el tope.
+func summaryOthers(sum releases.Summary) int {
+	if !sum.Truncated {
+		return 0
+	}
+	listed := 0
+	for _, g := range sum.Tasks {
+		listed += len(g.Items)
+	}
+	return sum.Total - listed
+}
+
+// ---------- comparar dos versiones ----------
+
+// RelCompareVM es la página de «comparar dos versiones».
+type RelCompareVM struct {
+	Page
+	Base     string
+	Choices  []releases.Release // más nuevas primero
+	De, A    string             // etiquetas elegidas
+	From, To *releases.Release  // de la más vieja a la más nueva, si hay comparación
+	Swapped  bool
+	Sum      releases.Summary
+	Alert    string
+	DiffHref string
+}
+
+func (s *Server) relCompare(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	ctx := r.Context()
+	pg, err := s.projectPage(ctx, ref, u, "versiones", "Comparar versiones", Crumb{Label: "Versiones", Href: ref.Base() + "/versiones"}, Crumb{Label: "Comparar"})
+	if err != nil {
+		s.jigdFail(w, r, err)
+		return
+	}
+	canLand := s.can(ctx, u, authz.ProjectLand, ref)
+	vm := RelCompareVM{Page: pg, Base: ref.Base() + "/versiones"}
+	if vm.Choices, err = s.rels.List(ctx, ref.Project.ID, canLand); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las versiones", err.Error())
+		return
+	}
+	vm.De, vm.A = strings.TrimSpace(strings.TrimPrefix(r.URL.Query().Get("de"), "@")), strings.TrimSpace(strings.TrimPrefix(r.URL.Query().Get("a"), "@"))
+	if vm.De == "" && vm.A == "" && len(vm.Choices) > 0 {
+		// Sin elegir nada: la última versión contra la anterior.
+		pick := vm.Choices[0]
+		for _, c := range vm.Choices {
+			if !c.Draft && !c.Prerelease {
+				pick = c
+				break
+			}
+		}
+		vm.A, vm.De = pick.Tag, pick.PrevTag
+	}
+	status := http.StatusOK
+	if vm.De != "" && vm.A != "" {
+		status = s.relCompareRun(ctx, ref, &vm, canLand)
+	} else if vm.De != "" || vm.A != "" {
+		vm.Alert = "Elige las dos versiones que quieres comparar."
+	}
+	s.render(w, r, status, relCompareView(vm))
+}
+
+func (s *Server) relCompareRun(ctx context.Context, ref ProjectRef, vm *RelCompareVM, canLand bool) int {
+	a, errA := s.rels.Get(ctx, ref.Project.ID, vm.De)
+	b, errB := s.rels.Get(ctx, ref.Project.ID, vm.A)
+	if errA != nil || errB != nil || ((a.Draft || b.Draft) && !canLand) {
+		vm.Alert = "No encuentro una de las dos versiones."
+		return http.StatusUnprocessableEntity
+	}
+	if a.Tx > b.Tx {
+		a, b, vm.Swapped = b, a, true
+	}
+	if a.Tx == b.Tx {
+		vm.Alert = "«" + a.Tag + "» y «" + b.Tag + "» apuntan al mismo cambio, " + txs(a.Tx) + ": no hay nada que comparar."
+		return http.StatusUnprocessableEntity
+	}
+	sum, err := s.rels.Summarize(ctx, ref.Project, convProject(ref), a.Tx, b.Tx)
+	if err != nil {
+		if releases.IsUserError(err) {
+			vm.Alert = err.Error()
+		} else {
+			vm.Alert = ownFault(ctx, "No pudimos armar el resumen. Vuelve a comparar en un momento.", err)
+		}
+		return http.StatusBadGateway
+	}
+	vm.From, vm.To, vm.Sum = &a, &b, sum
+	s.titleSummary(ctx, ref.Project.ID, sum)
+	vm.DiffHref = ref.Base() + "/comparar/@" + strconv.FormatUint(a.Tx, 10) + "..@" + strconv.FormatUint(b.Tx, 10)
+	return http.StatusOK
+}
+
+// ---------- portada ----------
+
+// HomeExtra es lo que la portada de un proyecto añade: la última versión.
+type HomeExtra struct {
+	Latest *releases.Release
+	Files  []releases.Asset // los archivos listos de la última versión
+	Base   string
+}
+
+func (s *Server) homeExtra(ctx context.Context, ref ProjectRef, st Status) *HomeExtra {
+	h := &HomeExtra{Base: ref.Base()}
+	if rel, err := s.rels.Latest(ctx, ref.Project.ID); err == nil && rel != nil { // sin versiones, Latest devuelve (nil, nil)
+		h.Latest = rel
+		if as, err := s.rels.Assets(ctx, rel.ID); err == nil {
+			for _, a := range as {
+				if a.State == "ready" {
+					h.Files = append(h.Files, a)
+				}
+			}
+		}
+	}
+	if h.Latest == nil {
+		return nil
+	}
+	return h
+}

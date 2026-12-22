@@ -1,0 +1,415 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"jighub/internal/authz"
+	"jighub/internal/jigd"
+	"jighub/internal/store"
+)
+
+// Suspect es un cambio al que el verificador mira como posible culpable de un incidente abierto.
+type Suspect struct {
+	Tx     uint64
+	Agent  string
+	Motive string
+	At     time.Time
+	Known  bool
+}
+
+// IncidentVM es el incidente abierto.
+type IncidentVM struct {
+	jigd.Incident
+	Opened    time.Time
+	Broken    string // tiempo roto hasta ahora
+	Suspects  []Suspect
+	Culprit   *Suspect
+	Fails     []jigd.TestFailure // pruebas rotas, con archivo y línea si el proyecto los configura
+	OwnerName string
+	CanClaim  bool
+	Claimed   bool
+}
+
+// RevertVM es una reversión con su cadena: el cambio, la reversión y, si ya existe, el arreglo.
+type RevertVM struct {
+	jigd.Revert
+	At      time.Time
+	FixTx   uint64 // @N que arregla el revertido (enlace `fixes`), 0 si todavía no
+	Chain   string
+	Reapply string
+}
+
+// RunVM es una corrida del verificador.
+type RunVM struct {
+	ID       uint64
+	At       time.Time
+	OK       bool
+	Scope    string
+	Tip      uint64
+	Duration string
+	From, To uint64 // cambios que cubrió (los posteriores a la última corrida que pasó, hasta la suya)
+	Fail     int
+	Flaky    int
+}
+
+func scopeTxt(s string) string {
+	switch s {
+	case "full":
+		return "completa"
+	case "affected":
+		return "solo lo afectado"
+	case "narrow":
+		return "estrecha"
+	case "receipt":
+		return "comprobante guardado"
+	case "unchanged":
+		return "árbol ya probado"
+	}
+	return s
+}
+
+// PastIncident es un incidente cerrado.
+type PastIncident struct {
+	ID       int64
+	Reason   string
+	Opened   time.Time
+	Length   string
+	ClosedBy uint64
+}
+
+// TestRow es una prueba que falló alguna vez.
+type TestRow struct {
+	Name     string
+	Fails    int
+	Flaky    int
+	Unstable bool
+	Streak   int
+	Last     time.Time
+}
+
+// VerifyVM es el dato de la pantalla Verificación.
+type VerifyVM struct {
+	Page
+	Verify    jigd.VerifyFull
+	Mode      string
+	Running   bool
+	CanCancel bool
+	// CanApproveRun: quien puede aprobar cambios también aprueba que un runner pruebe los retenidos.
+	CanApproveRun bool
+	Cancel        *CancelNote
+	Outcome       string // ?corrida= tras cancelar: "cancelada" o "nada"
+	RunSince      time.Time
+	LastRun       *RunVM
+	GreenAge      time.Time
+	Incident      *IncidentVM
+	Reverts       []RevertVM
+	Runs          []RunVM
+	Past          []PastIncident
+	Tests         []TestRow
+	BrokenTot     string
+	Quality       string // «6 de 7 corridas en verde»
+	RunsKept      int
+	RunsOlder     string // enlace a las corridas anteriores
+}
+
+func fmtDur(ms int64) string {
+	d := time.Duration(ms) * time.Millisecond
+	switch {
+	case d < time.Second:
+		return "menos de 1 s"
+	case d < time.Minute:
+		return fmt.Sprintf("%d s", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%d min", int(d.Minutes()))
+	case d < 48*time.Hour:
+		h, m := int(d.Hours()), int(d.Minutes())%60
+		if m == 0 {
+			return fmt.Sprintf("%d h", h)
+		}
+		return fmt.Sprintf("%d h %d min", h, m)
+	}
+	return fmt.Sprintf("%d días", int(d.Hours()/24))
+}
+
+// fmtRoto es el tiempo roto que se enseña: sin ningún incidente no hay duración que redondear a «menos de 1 s».
+func fmtRoto(ms int64, incidentes int) string {
+	if incidentes == 0 {
+		return "Sin incidentes"
+	}
+	return fmtDur(ms)
+}
+
+func (s *Server) verify(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	vm, ok := s.verifyVM(w, r, ref, u)
+	if ok {
+		s.render(w, r, http.StatusOK, verifyPage(vm))
+	}
+}
+
+func (s *Server) verifyFragment(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	vm, ok := s.verifyVM(w, r, ref, u)
+	if ok {
+		s.render(w, r, http.StatusOK, verifyLive(vm))
+	}
+}
+
+// fixOf devuelve el @N que arregla a tx (enlace entrante `fixes`), con ttl corto porque los enlaces entrantes se añaden después.
+func (s *Server) fixOf(ctx context.Context, p store.Project, tx uint64) uint64 {
+	fix, _ := memo(s.cache, fmt.Sprintf("fix:%s:%d", jigKey(p), tx), 20*time.Second, func() (uint64, error) {
+		sh, err := s.jd.Show(ctx, p.JigdProject, tx)
+		if err != nil {
+			return 0, err
+		}
+		for _, l := range sh.LinkSet.In {
+			if l.Kind == "fixes" {
+				return l.Tx, nil
+			}
+		}
+		return 0, nil
+	})
+	return fix
+}
+
+func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (VerifyVM, bool) {
+	ctx := r.Context()
+	pg, err := s.projectPage(ctx, ref, u, "verificacion", "Verificación", Crumb{Label: "Verificación"})
+	if err != nil {
+		s.jigdFail(w, r, err)
+		return VerifyVM{}, false
+	}
+	s.touch(ref)
+	p := ref.Project
+	v, err := memo(s.cache, "verifyfull:"+jigKey(p), 3*time.Second, func() (jigd.VerifyFull, error) { return s.jd.VerifyFull(ctx, p.JigdProject) })
+	if err != nil {
+		s.jigdFail(w, r, err)
+		return VerifyVM{}, false
+	}
+	vm := VerifyVM{Page: pg, Verify: v, Mode: v.Mode}
+	if on, since, _ := v.Running(); on {
+		vm.Running = true
+		if since > 0 {
+			vm.RunSince = time.UnixMilli(since)
+		}
+	}
+	if v.LastRun != nil {
+		vm.LastRun = &RunVM{At: time.UnixMilli(v.LastRun.TimeMs), OK: v.LastRun.OK, Scope: v.LastRun.Scope, Tip: v.LastRun.Tip, Duration: fmtDur(v.LastRun.DurationMs)}
+	}
+	actor := actorOf(u)
+	vm.CanApproveRun = u != nil && s.authz.Can(ctx, actor, authz.ProjectApprove, authz.ProjectRes(p))
+	vm.CanCancel = u != nil && s.authz.Can(ctx, actor, authz.ProjectSettings, authz.ProjectRes(p))
+	vm.Cancel = s.cancelNote(ctx, p, vm, u != nil && s.authz.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p)))
+	vm.Outcome = r.URL.Query().Get("corrida")
+	if v.Green != nil {
+		vm.GreenAge = time.UnixMilli(v.Green.TimeMs)
+	}
+	incidents := v.Stats.Incidents
+	if v.Incident != nil {
+		incidents = max(incidents, 1)
+	}
+	vm.BrokenTot = fmtRoto(brokenMs(v, time.Now().UnixMilli()), int(incidents))
+	if v.Stats.Runs > 0 {
+		vm.Quality = fmt.Sprintf("%d de %d corridas en verde", v.Stats.GreenRuns, v.Stats.Runs)
+	}
+	s.refreshInline(ctx, p, pg.Status.Tip)
+	if in := v.Incident; in != nil {
+		iv := &IncidentVM{Incident: *in, Opened: time.UnixMilli(in.OpenedMs), Broken: fmtDur(time.Now().UnixMilli() - in.OpenedMs)}
+		for _, tx := range in.Suspects {
+			sp := Suspect{Tx: tx}
+			if rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(tx)}); err == nil {
+				sp.Agent, sp.Motive, sp.At, sp.Known = rec.Agent, rec.Motive, rec.LandedAt.Time, true
+			}
+			iv.Suspects = append(iv.Suspects, sp)
+		}
+		if rs := in.Responsible; rs != nil {
+			iv.Culprit = &Suspect{Tx: rs.Tx, Agent: rs.Agent, Motive: rs.Motive, Known: true}
+		}
+		if o, err := s.q.GetIncidentOwner(ctx, store.GetIncidentOwnerParams{ProjectID: p.ID, IncidentID: in.ID}); err == nil {
+			iv.OwnerName, iv.Claimed = o.DisplayName, true
+		}
+		if len(in.Suspects) > 0 {
+			if cov, err := memo(s.cache, fmt.Sprintf("tests:%s:%d", jigKey(p), in.Suspects[0]), 10*time.Second, func() (jigd.Coverage, error) { return s.jd.Tests(ctx, p.JigdProject, in.Suspects[0]) }); err == nil {
+				iv.Fails = cov.Failures
+			}
+		}
+		iv.Fails = failures(in.Tests, iv.Fails)
+		iv.CanClaim = u != nil && !iv.Claimed && s.authz.Can(ctx, actorOf(u), authz.ProjectLand, authz.ProjectRes(p))
+		vm.Incident = iv
+	}
+	for _, rv := range v.Reverts {
+		x := RevertVM{Revert: rv, At: time.UnixMilli(rv.TimeMs), Reapply: rv.Recover}
+		x.FixTx = s.fixOf(ctx, p, rv.Tx)
+		x.Chain = fmt.Sprintf("@%d → revertido por @%d", rv.Tx, rv.RevertTx)
+		if x.FixTx != 0 {
+			x.Chain += fmt.Sprintf(" → arreglado por @%d", x.FixTx)
+		}
+		vm.Reverts = append(vm.Reverts, x)
+	}
+	motives := motiveFields(vm.Reverts, func(r *RevertVM) *string { return &r.Motive })
+	if iv := vm.Incident; iv != nil {
+		motives = append(motives, motiveFields(iv.Suspects, func(sp *Suspect) *string { return &sp.Motive })...)
+		if iv.Culprit != nil {
+			motives = append(motives, &iv.Culprit.Motive)
+		}
+	}
+	s.titleMotives(ctx, p.ID, motives...)
+	before, _ := strconv.ParseUint(r.URL.Query().Get("antes"), 10, 64)
+	if rs, err := memo(s.cache, fmt.Sprintf("runs:%s:%d", jigKey(p), before), 3*time.Second, func() (jigd.Runs, error) { return s.jd.Runs(ctx, p.JigdProject, 12, before) }); err == nil {
+		for _, ru := range rs.Runs {
+			vm.Runs = append(vm.Runs, RunVM{ID: ru.RunID, At: time.UnixMilli(ru.FinishedMs), OK: ru.OK, Scope: ru.Scope, Tip: ru.Tip, Duration: fmtDur(ru.FinishedMs - ru.StartedMs),
+				From: ru.Covers.From, To: ru.Covers.To, Fail: ru.Counts.Fail, Flaky: ru.Counts.Flaky})
+		}
+		vm.RunsKept = rs.Kept
+		if rs.NextBefore != nil {
+			vm.RunsOlder = ref.Base() + "/verificacion?antes=" + strconv.FormatUint(*rs.NextBefore, 10)
+		}
+	}
+	for _, h := range v.History {
+		pi := PastIncident{ID: h.ID, Reason: reasonLabel(h.Reason), Opened: time.UnixMilli(h.OpenedMs)}
+		if h.ClosedMs > 0 {
+			pi.Length = fmtDur(h.ClosedMs - h.OpenedMs)
+		}
+		if h.ClosedBy != nil {
+			pi.ClosedBy = *h.ClosedBy
+		}
+		vm.Past = append(vm.Past, pi)
+	}
+	for _, t := range v.TestHistory {
+		vm.Tests = append(vm.Tests, TestRow{Name: t.Test, Fails: t.Fails, Flaky: t.FlakyPasses, Unstable: t.Unstable, Streak: t.Consecutive, Last: time.UnixMilli(t.LastMs)})
+	}
+	return vm, true
+}
+
+// reasonLabel dice en una frase por qué jig abrió el incidente (los mismos textos que da `jig verify`).
+func reasonLabel(r string) string {
+	switch r {
+	case "multiple_culprits":
+		return "más de un cambio rompe las pruebas"
+	case "interaction":
+		return "dos cambios que pasan por separado fallan juntos"
+	case "no_baseline":
+		return "todavía no hay un verde con el que comparar"
+	case "search_exhausted":
+		return "se agotaron las corridas de la búsqueda"
+	case "revert_not_clean":
+		return "el culpable no se puede deshacer sin chocar con cambios posteriores"
+	case "culprit_not_revertible":
+		return "el culpable no se puede revertir"
+	case "unstable_failure":
+		return "el fallo no se repitió con el culpable"
+	case "tip_moving":
+		return "el tronco avanzaba demasiado rápido para revertir"
+	case "auto_revert_off":
+		return "la reversión automática está apagada"
+	case "tests_failed", "failed":
+		return "las pruebas fallaron"
+	}
+	return "sin señal fiable de quién lo rompió"
+}
+
+const (
+	failsShown    = 5
+	suspectsShown = 3
+)
+
+// brokenMs es el tiempo roto total, contando lo que lleva el incidente abierto.
+func brokenMs(v jigd.VerifyFull, now int64) int64 {
+	var ms int64
+	if v.Incident != nil {
+		ms = now - v.Incident.OpenedMs
+		for _, h := range v.History {
+			if h.ID != v.Incident.ID && h.ClosedMs > h.OpenedMs {
+				ms += h.ClosedMs - h.OpenedMs
+			}
+		}
+	}
+	return max(ms, v.Stats.MsBrokenTotal)
+}
+
+// Explain cuenta qué pasó: un incidente es justo el caso en que el servidor no puede arreglarlo solo.
+func (in IncidentVM) Explain() string {
+	why := reasonLabel(in.Reason)
+	return strings.ToUpper(why[:1]) + why[1:] + ", así que el servidor no revierte nada por su cuenta. El incidente se cierra con la primera corrida en verde."
+}
+
+// ShowSummary: el resumen de jig suele ser «prueba y 19 más», que la lista ya cuenta; se enseña cuando dice algo más.
+func (in IncidentVM) ShowSummary() bool {
+	for _, f := range in.Fails {
+		if strings.HasPrefix(in.Summary, f.Test+" y ") || in.Summary == f.Test {
+			return false
+		}
+	}
+	return in.Summary != ""
+}
+
+// NextRun dice si alguien va a volver a probar: en modo manual, sin nadie que lo pida, el incidente no se cierra.
+func (vm VerifyVM) NextRun(folders bool) string {
+	switch {
+	case vm.Running:
+		return "Ahora hay una corrida en marcha: si sale en verde, se cierra solo."
+	case vm.Mode == "manual" && folders:
+		return "El verificador está en modo manual y no hay ninguna corrida en marcha: alguien tiene que pedirla con «jig verify --now»."
+	case vm.Mode == "manual":
+		return "El verificador está en modo manual y no hay ninguna corrida en marcha: alguien tiene que pedirla."
+	}
+	return "El servidor vuelve a probar por su cuenta."
+}
+
+// failures junta las pruebas que jig da por rotas con el archivo y la línea que la cobertura conozca.
+func failures(tests []string, seen []jigd.TestFailure) []jigd.TestFailure {
+	if len(tests) == 0 {
+		return seen
+	}
+	out := make([]jigd.TestFailure, 0, len(tests))
+	for _, t := range tests {
+		f := jigd.TestFailure{Test: t}
+		for _, s := range seen {
+			if s.Test == t || strings.HasSuffix(t, "::"+s.Test) {
+				f.File, f.Line, f.Flaky = s.File, s.Line, s.Flaky
+				break
+			}
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// claimIncident deja al usuario como dueño del incidente abierto. Es de jighub (no de jig): quien lo toma deja de verlo como «sin dueño».
+func (s *Server) claimIncident(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	ctx := r.Context()
+	if u == nil || !s.authz.Can(ctx, actorOf(u), authz.ProjectLand, authz.ProjectRes(ref.Project)) {
+		s.fail(w, r, http.StatusForbidden, "No puedes tomar este incidente", "Hace falta ser miembro del proyecto con permiso de escritura.")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	v, err := s.verifyFor(ctx, ref.Project)
+	if err != nil {
+		s.jigdFail(w, r, err)
+		return
+	}
+	if !slices.ContainsFunc(incidentRows(v, time.Now().UnixMilli()), func(row IncidentRow) bool { return row.ID == id }) {
+		s.notFound(w, r)
+		return
+	}
+	if err := s.q.ClaimIncident(ctx, store.ClaimIncidentParams{ProjectID: ref.Project.ID, IncidentID: id, UserID: u.ID}); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar que tomas el incidente", err.Error())
+		return
+	}
+	if s.vivo.hub != nil {
+		s.vivo.hub.Resolve(ctx, ref.Project, "incidente", "incidente "+strconv.FormatInt(id, 10))
+	}
+	if r.PostFormValue("volver") == "incidente" {
+		http.Redirect(w, r, incidentHref(ref, id), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, ref.Base()+"/verificacion", http.StatusSeeOther)
+}

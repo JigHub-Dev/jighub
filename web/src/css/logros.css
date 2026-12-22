@@ -1,0 +1,9 @@
+/* Insignias de logros: una fila discreta de hechos, sin iconos ni colores de juego. Solo tokens del sistema. */
+.logros { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--e2) var(--e4); margin: calc(var(--e3) * -1) 0 var(--e6) }
+.logros ul { list-style: none; display: flex; flex-wrap: wrap; gap: var(--e2); padding: 0 }
+.logro { display: inline-flex; flex-wrap: wrap; gap: 0 var(--e2); padding: 2px var(--e3); border: 1px solid var(--borde); border-radius: var(--r-pildora); font-size: var(--t-pequeno); color: var(--texto-2) }
+.logro b { font-weight: 600; color: var(--texto) }
+.logros-ayuda { font-size: var(--t-pequeno); color: var(--accion-texto) }
+.logros-reglas { display: grid; gap: var(--e5) }
+.logros-reglas dt { font-weight: 600 }
+.logros-reglas dd { margin-top: var(--e1); max-width: var(--medida-lectura); color: var(--texto-2) }

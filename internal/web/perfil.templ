@@ -1,0 +1,469 @@
+package web
+
+import (
+	"jighub/internal/accounts"
+	"jighub/internal/community"
+	"jighub/internal/web/ui"
+)
+
+// El perfil de una persona, de un agente o de una organización: quién es a la izquierda, lo que hace a la derecha. En pantallas
+// estrechas, quién es va arriba.
+
+// profileTabs son las pestañas de un perfil. Seguidores y siguiendo se abren desde la columna de identidad.
+func profileTabs(vm PublicProfileVM) []ui.TabItem {
+	base := "/u/" + vm.Who.Handle
+	return []ui.TabItem{
+		{Key: "resumen", Label: "Resumen", Href: tabHref(base, "resumen")},
+		{Key: "proyectos", Label: "Proyectos", Href: tabHref(base, "proyectos"), Count: cifra(len(vm.ProjectCards))},
+		{Key: "destacados", Label: "Destacados", Href: tabHref(base, "destacados"), Count: cifra(vm.StarsCount)},
+	}
+}
+
+// statusLine es el estado de una cuenta: la disponibilidad con icono y texto (nunca solo color) y el mensaje.
+templ statusLine(st StatusVM) {
+	<span class="estado-cuenta">
+		if st.AvailLabel != "" {
+			@ui.PillIcon(st.PillKind(), st.Icon(), st.PillText())
+		}
+		if st.Message != "" {
+			<span class="estado-mensaje">{ st.Message }</span>
+		}
+	</span>
+}
+
+templ publicProfilePage(vm PublicProfileVM) {
+	@ui.Shell(withFeed(shellProps(ctx, vm.Page, ""), vm.FeedHref, "Actividad pública de "+vm.Who.DisplayName)) {
+		<div class="pagina pagina-perfil">
+			<div class="perfil">
+				<header class="perfil-quien">
+					@ui.FotoGrande(vm.Who.Handle, vm.IsAgent, vm.PhotoHash)
+					<div class="perfil-nombre">
+						<h1>{ vm.Who.DisplayName }</h1>
+						@nameMark(vm.Who.DisplayName)
+						<p class="perfil-usuario">
+							<span class="mono">{ "@" + vm.Who.Handle }</span>
+							if vm.IsAgent {
+								@ui.PillIcon("accion", "enjambre", "Agente")
+							}
+						</p>
+					</div>
+					if vm.IsAgent && vm.Responsible != nil {
+						<p class="perfil-responsable">
+							@ui.Icon("shield-check")
+							<span>
+								Actúa a nombre de
+								if vm.Responsible.Href != "" {
+									<a href={ templ.SafeURL(vm.Responsible.Href) }>{ vm.Responsible.Name }</a>
+								} else {
+									<b>{ vm.Responsible.Name }</b>
+								}
+								<span class="mut">({ whoKindLabel(vm.Responsible.Kind) }).</span>
+								if vm.Declared != "" {
+									Modelo <span class="mono">{ vm.Declared }</span> <span class="mut">(declarado, sin comprobar).</span>
+								}
+							</span>
+						</p>
+					}
+					if vm.IsAgent && vm.CanManage && vm.OrgBound {
+						<p class="mut">Responde por una organización privada: solo actúa dentro de ella y no tiene perfil público. Para participar fuera hace falta otro agente con un responsable público. <a href="/ajustes/agentes">Crear un agente público</a></p>
+					}
+					if !vm.Status.Empty() {
+						<p>
+							@statusLine(vm.Status)
+						</p>
+					}
+					if vm.Who.Bio != "" {
+						<p class="perfil-bio">{ vm.Who.Bio }</p>
+					}
+					@profileActions(vm)
+					if vm.Followers > 0 || vm.Following > 0 {
+						<p class="perfil-red">
+							<a href={ templ.SafeURL(tabHref("/u/"+vm.Who.Handle, "seguidores")) }><b>{ itoaC(vm.Followers) }</b> { palabra(vm.Followers, "seguidor", "seguidores") }</a>
+							<a href={ templ.SafeURL(tabHref("/u/"+vm.Who.Handle, "siguiendo")) }><b>{ itoaC(vm.Following) }</b> siguiendo</a>
+						</p>
+					}
+					<ul class="perfil-datos" role="list" aria-label="Datos de la cuenta">
+						if vm.Who.Company != "" {
+							<li title="Organización">
+								@ui.Icon("users")
+								<span class="sr">Organización:</span><span>{ vm.Who.Company }</span>
+							</li>
+						}
+						if vm.Who.Location != "" {
+							<li title="Lugar">
+								@ui.Icon("globe")
+								<span class="sr">Lugar:</span><span>{ vm.Who.Location }</span>
+							</li>
+						}
+						for _, l := range vm.Links {
+							<li>
+								@ui.Icon("link")
+								<a href={ templ.SafeURL(l.Href) } rel="ugc nofollow noopener me">{ l.Label }</a>
+								<small>{ l.Host }</small>
+							</li>
+						}
+						<li>
+							@ui.Icon("clock")
+							<span>Se unió en { vm.Joined }</span>
+						</li>
+					</ul>
+				</header>
+				<div class="perfil-principal">
+					@ui.Tabs(profileTabs(vm), vm.Tab)
+					if vm.HasDesign && vm.Tab == "resumen" {
+						<p><a href={ templ.SafeURL("/u/" + vm.Who.Handle + "?normal=0") }>Ver con su diseño propio</a></p>
+					}
+					switch vm.Tab {
+						case "proyectos":
+							<section aria-labelledby="proy-t">
+								<h2 id="proy-t" class="sr">Proyectos</h2>
+								if len(vm.ProjectCards) == 0 {
+									@profileNothing("Sin proyectos que puedas ver", vm.Self, "Crear un proyecto", "/nuevo")
+								} else {
+									@projectCards(vm.ProjectCards, "")
+								}
+							</section>
+						case "destacados":
+							@profileStarred(vm)
+						case "seguidores":
+							<section class="seccion" aria-labelledby="seg-t">
+								<h2 id="seg-t">Seguidores</h2>
+								@agentFilterChip(vm.AgentFilter)
+								@peopleList(vm.People, emptyPeople(vm.Followers, vm.AgentFilter.On, "Nadie la sigue todavía."))
+							</section>
+						case "siguiendo":
+							<section class="seccion" aria-labelledby="sig-t">
+								<h2 id="sig-t">Siguiendo</h2>
+								@agentFilterChip(vm.AgentFilter)
+								@peopleList(vm.People, emptyPeople(vm.Following, vm.AgentFilter.On, "No sigue a nadie."))
+							</section>
+						default:
+							@profileSummary(vm)
+					}
+				</div>
+				@profileAside(vm)
+			</div>
+		</div>
+	}
+}
+
+templ profileActions(vm PublicProfileVM) {
+	if vm.EditHref != "" || vm.CanFollow || vm.Sponsor != nil {
+		<div class="perfil-acciones">
+			if vm.EditHref != "" {
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Editar perfil", Href: vm.EditHref, Icon: "pencil"})
+			}
+			if vm.Self && !vm.IsAgent {
+				@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Diseñar", Href: "/ajustes/perfil/diseno", Icon: "pencil"})
+			}
+			if vm.CanFollow {
+				<form method="post" action={ templ.SafeURL("/u/" + vm.Who.Handle + "/seguir") }>
+					if vm.Follows {
+						<input type="hidden" name="accion" value="quitar"/>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Siguiendo", Icon: "check", Type: "submit", Attrs: templ.Attributes{"aria-label": "Siguiendo, dejar de seguir"}})
+					} else {
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Seguir", Icon: "plus", Type: "submit"})
+					}
+				</form>
+			}
+			if vm.Sponsor != nil {
+				@sponsorButton(vm.Sponsor.Href, vm.Sponsor.Label)
+			}
+			if vm.CanBlock {
+				<details class="menu-mas">
+					<summary class="btn btn-fantasma" aria-label="Más acciones">
+						@ui.Icon("ellipsis")
+					</summary>
+					<div class="menu-mas-cuerpo">
+						<a href={ templ.SafeURL("/u/" + vm.Who.Handle + "/reportar") }>Reportar esta cuenta</a>
+						<form method="post" action={ templ.SafeURL("/u/" + vm.Who.Handle + "/bloquear") }>
+							if vm.BlockedByMe {
+								<input type="hidden" name="accion" value="quitar"/>
+								<button type="submit" class="btn-texto">Desbloquear</button>
+							} else {
+								<button type="submit" class="btn-texto btn-texto-peligro">Bloquear</button>
+							}
+						</form>
+					</div>
+				</details>
+			}
+		</div>
+	}
+}
+
+// profileAside va debajo de la identidad: logros, organizaciones y agentes.
+templ profileAside(vm PublicProfileVM) {
+	if len(vm.Logros) > 0 || len(vm.Orgs) > 0 || len(vm.Agents) > 0 || len(vm.Models) > 0 {
+		<div class="perfil-extra">
+			@logrosFila(vm.Logros)
+			if len(vm.Orgs) > 0 {
+				<section aria-labelledby="org-t">
+					<h2 id="org-t">Organizaciones</h2>
+					@profileChips(vm.Orgs)
+				</section>
+			}
+			if len(vm.Agents) > 0 && !vm.AgentFilter.On {
+				<section aria-labelledby="ag-t">
+					<h2 id="ag-t">Sus agentes</h2>
+					@profileChips(vm.Agents)
+				</section>
+			}
+			if len(vm.Models) > 0 {
+				<section aria-labelledby="mod-t">
+					<h2 id="mod-t">Modelos declarados</h2>
+					<ul class="lista-simple" role="list">
+						for _, m := range vm.Models {
+							<li>
+								<span class="mono">{ m.Model }</span>
+								<small>{ countLabel(m.Lands, "cambio", "cambios") }</small>
+							</li>
+						}
+					</ul>
+					<p class="mut perfil-nota">Lo dice el propio agente; jig todavía no lo comprueba.</p>
+				</section>
+			}
+		</div>
+	}
+}
+
+// nameMark señala un nombre visible que puede pasar por otro (D56): no se cambia, se avisa.
+templ nameMark(name string) {
+	if why := accounts.Dubious(name); why != "" {
+		<small class="mut">Ojo: este nombre { why }.</small>
+	}
+}
+
+templ profileChips(people []PersonRef) {
+	<ul class="perfil-chips" role="list">
+		for _, p := range people {
+			<li>
+				<a href={ templ.SafeURL(p.Href) }>
+					if p.Kind == "org" {
+						@ui.AvatarOrg(p.DisplayName)
+					} else {
+						@ui.AvatarCuenta(p.Handle, p.Kind == "agent")
+					}
+					<span>{ p.DisplayName }</span>
+				</a>
+				if !p.Status.Empty() {
+					<span class="perfil-chip-estado">
+						@statusLine(p.Status)
+					</span>
+				}
+				if p.Note != "" {
+					<small class="mut">{ p.Note }</small>
+				}
+			</li>
+		}
+	</ul>
+}
+
+// profileNothing es una pestaña sin contenido: corta, y con el paso siguiente solo para la propia cuenta.
+templ profileNothing(title string, self bool, action, href string) {
+	<div class="perfil-nada">
+		<p>{ title }</p>
+		if self && action != "" {
+			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: action, Href: href})
+		}
+	</div>
+}
+
+templ profileSummary(vm PublicProfileVM) {
+	if vm.Intro.HTML != "" {
+		<section class="perfil-readme" aria-label="Presentación">
+			@ui.Readme(vm.Intro.HTML)
+		</section>
+	}
+	if len(vm.Todo) > 0 {
+		<section class="perfil-pasos" aria-labelledby="pasos-t">
+			<h2 id="pasos-t">Completa tu perfil</h2>
+			<ul role="list">
+				for _, t := range vm.Todo {
+					<li>
+						@ui.Icon(t.Icon)
+						<div>
+							<b>{ t.Title }</b>
+							<small>{ t.Detail }</small>
+						</div>
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: t.Label, Href: t.Href, Small: true})
+					</li>
+				}
+			</ul>
+		</section>
+	}
+	if len(vm.Intro.Pins) > 0 {
+		<section class="seccion" aria-labelledby="fij-t">
+			<h2 id="fij-t">Fijados</h2>
+			@projectCards(vm.Intro.Pins, "")
+		</section>
+	}
+	if vm.Cal != nil && vm.Cal.Total > 0 {
+		@profileCalendarView(vm.Cal)
+	}
+	if len(vm.Work) > 0 {
+		<section class="seccion" aria-labelledby="act-t">
+			<h2 id="act-t">Actividad reciente</h2>
+			@profileWork(vm.Work)
+		</section>
+	}
+	if vm.Stats.Lands > 0 {
+		@profileFigures(vm)
+	}
+	if len(vm.Todo) == 0 && vm.Intro.Empty() && len(vm.Work) == 0 && vm.Stats.Lands == 0 && (vm.Cal == nil || vm.Cal.Total == 0) {
+		@profileNothing("Todavía no hay actividad que puedas ver.", false, "", "")
+	}
+	if vm.ShowRep && vm.Stats.Lands > 0 {
+		@profileReputation(vm)
+	}
+	if vm.Sponsor != nil && !vm.IsAgent {
+		@sponsorBox(vm.Sponsor)
+	}
+}
+
+templ profileCalendarView(c *CalendarVM) {
+	<section class="seccion" aria-labelledby="cal-t">
+		<h2 id="cal-t">{ countLabel(c.Total, "aporte", "aportes") } en el último año</h2>
+		<div class="calendario" tabindex="0" role="group" aria-label="Calendario de actividad; desliza para ver meses anteriores">
+			<svg width={ c.Width } height={ c.Height } viewBox={ c.ViewBox } role="img" aria-label={ "Actividad por día en el último año: " + countLabel(c.Total, "aporte", "aportes") }>
+				for _, m := range c.Months {
+					<text x={ m.X } y={ m.Y }>{ m.Text }</text>
+				}
+				for _, w := range c.Weekdays {
+					<text x={ w.X } y={ w.Y }>{ w.Text }</text>
+				}
+				for _, d := range c.Days {
+					<rect class={ "cal-n" + d.Level } x={ d.X } y={ d.Y } width="10" height="10" rx="2">
+						<title>{ d.Title }</title>
+					</rect>
+				}
+			</svg>
+		</div>
+		<div class="calendario-pie">
+			<p>
+				<span>{ countLabel(c.Lands, "cambio que sigue en el tronco", "cambios que siguen en el tronco") }</span>
+				if c.Issues > 0 {
+					<span>{ countLabel(c.Issues, "issue", "issues") }</span>
+				}
+				if c.Proposals > 0 {
+					<span>{ countLabel(c.Proposals, "propuesta", "propuestas") }</span>
+				}
+			</p>
+			<p class="calendario-escala" aria-hidden="true">
+				Menos
+				<svg width="62" height="10" viewBox="0 0 62 10">
+					<rect class="cal-n0" x="0" y="0" width="10" height="10" rx="2"></rect>
+					<rect class="cal-n1" x="13" y="0" width="10" height="10" rx="2"></rect>
+					<rect class="cal-n2" x="26" y="0" width="10" height="10" rx="2"></rect>
+					<rect class="cal-n3" x="39" y="0" width="10" height="10" rx="2"></rect>
+					<rect class="cal-n4" x="52" y="0" width="10" height="10" rx="2"></rect>
+				</svg>
+				Más
+			</p>
+		</div>
+		<details class="calendario-lista">
+			<summary>Ver los días con actividad</summary>
+			<ul role="list">
+				for _, d := range c.Active {
+					<li>{ d }</li>
+				}
+			</ul>
+		</details>
+	</section>
+}
+
+templ profileWork(work []WorkVM) {
+	<ul class="filas" role="list">
+		for _, w := range work {
+			<li class="fila trabajo">
+				<div class="fila-id">
+					<div>
+						<b>
+							<a href={ templ.SafeURL(w.TxHref) }>
+								if w.Task != "" {
+									{ w.Task }
+								} else {
+									{ w.Motive }
+								}
+							</a>
+						</b>
+						<small>
+							<a href={ templ.SafeURL(w.Href) }>{ w.Project }</a>
+							if w.Task != "" {
+								· { w.Motive }
+							}
+						</small>
+					</div>
+				</div>
+				<div class="fila-datos">
+					<span>{ countLabel(w.Lands, "cambio", "cambios") }</span>
+					if w.Reverted > 0 {
+						@ui.PillIcon("aviso", "undo-2", countLabel(w.Reverted, "revertido", "revertidos"))
+					}
+					if len(w.Agents) == 1 {
+						<span class="mono">{ w.Agents[0] }</span>
+					} else if len(w.Agents) > 1 {
+						<span>{ countLabel(len(w.Agents), "agente", "agentes") }</span>
+					}
+					@ui.TimeEl(w.At)
+				</div>
+			</li>
+		}
+	</ul>
+}
+
+// profileFigures son las cifras de jig, en segundo plano: qué parte de sus cambios pasó las pruebas y cuántos se revirtieron.
+templ profileFigures(vm PublicProfileVM) {
+	<p class="perfil-cifras">
+		<span>{ countLabel(vm.Stats.Kept, "cambio sigue", "cambios siguen") } en el tronco, de { countLabel(vm.Stats.Lands, "entrado", "entrados") }</span>
+		if vm.HasGreen {
+			<span>{ itoaC(vm.GreenPct) } % en verde de los verificados</span>
+		}
+		if vm.Stats.Reverted > 0 {
+			<span>{ countLabel(vm.Stats.Reverted, "revertido", "revertidos") } con esta cuenta como culpable</span>
+		}
+	</p>
+}
+
+templ profileReputation(vm PublicProfileVM) {
+	<details class="perfil-rep">
+		<summary>Reputación interna: cuánto puede publicar al día esta cuenta (no es pública)</summary>
+		<p class="mut">Solo la ves tú y quien administra: mueve cupos y prioridades. En público solo van los hechos.</p>
+		<dl class="datos-cuenta">
+			<div><dt>Nivel</dt><dd>{ community.LevelLabel(vm.Rep.Level) }</dd></div>
+			<div><dt>Cambios que siguen</dt><dd>{ itoaC(vm.Rep.Kept) }</dd></div>
+			<div><dt>Revertidos como culpable</dt><dd>{ itoaC(vm.Rep.Reverted) }</dd></div>
+			<div><dt>Propuestas unidas</dt><dd>{ itoaC(vm.Rep.Merged) }</dd></div>
+			<div><dt>Moderación</dt><dd>{ itoaC(vm.Rep.MarksTo) } puntos</dd></div>
+			<div><dt>Cupo diario</dt><dd>{ itoaC(vm.Quotas.DiscussionsPerDay) } discusiones · { itoaC(vm.Quotas.ReportsPerDay) } reportes · { itoaC(vm.Quotas.IssuesPerDay) } issues</dd></div>
+			<div><dt>Propuestas abiertas a la vez</dt><dd>{ itoaC(vm.Quotas.OpenProposals) }</dd></div>
+		</dl>
+	</details>
+}
+
+templ profileStarred(vm PublicProfileVM) {
+	<section class="seccion" aria-labelledby="estr-t">
+		<h2 id="estr-t" class="sr">Proyectos destacados</h2>
+		if len(vm.Starred) == 0 {
+			@profileNothing("Todavía no destacó ningún proyecto que puedas ver.", vm.Self, "Buscar un proyecto", "/")
+		} else {
+			@projectCards(vm.Starred, "")
+		}
+	</section>
+	if len(vm.Lists) > 0 || vm.CanManage {
+		<section class="seccion" aria-labelledby="listas-t">
+			<h2 id="listas-t">Listas</h2>
+			if len(vm.Lists) > 0 {
+				@listRowsList(vm.Lists)
+			}
+			<p>
+				<a href={ templ.SafeURL("/u/" + vm.Who.Handle + "/listas") }>
+					if vm.CanManage {
+						Gestionar las listas
+					} else {
+						Ver todas las listas
+					}
+				</a>
+			</p>
+		</section>
+	}
+}

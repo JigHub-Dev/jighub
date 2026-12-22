@@ -1,0 +1,368 @@
+# jighub completo: web + PostgreSQL + jigd (con su red P5) + S3 local (archivos) + respaldos programados.
+#
+#   ./deploy/instalar.sh                  de cero a «abre /registro y crea al dueño» en un comando
+#   docker compose up -d                  arranque normal después de la primera vez
+#
+# Variables: deploy/.env.example (instalar.sh crea .env con secretos nuevos). Guía: docs/DESPLIEGUE.md.
+# La imagen de jigd (JIGD_IMAGE) no se construye aquí: jig aún no publica la suya. `deploy/construir-jigd.sh` la compila desde el
+# código de jig; con una imagen publicada solo hay que apuntar JIGD_IMAGE a ella.
+# Las imágenes locales se llaman `localhost/jighub/…`: así ni `docker compose pull` ni un arranque sin construir las buscan en
+# Docker Hub, donde el nombre `jighub` no es nuestro.
+# Para Coolify usa deploy/coolify/docker-compose.yml (mismo contenido, con dominio y TLS gestionados por Coolify).
+# Nombre del proyecto de compose (prefijo de contenedores, redes y volúmenes: jighub_pgdata...): ya no está fijo aquí. Lo fija
+# COMPOSE_PROJECT_NAME (.env.example lo trae como «jighub»; los scripts de deploy/ lo exportan con ese valor por omisión). Para tener
+# dos instalaciones en la misma máquina, dale a cada una su carpeta, su .env con otro COMPOSE_PROJECT_NAME, otros puertos y
+# otra red (JIGHUB_SUBNET y JIGHUB_GATEWAY).
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "5" }
+
+services:
+  db:
+    image: postgres:17@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jighub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?define POSTGRES_PASSWORD en .env (deploy/instalar.sh lo crea)}
+      POSTGRES_DB: jighub
+    # Memoria acotada para caber en mem_limit: shared_buffers + work_mem × consultas en curso + pg_dump de los respaldos. Con 256MB de
+    # shared_buffers y 1g de tope PostgreSQL se cayó con exit code 2 bajo carga (probable OOM; docs/OBSERVABILIDAD.md, «Resiliencia»).
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=100", "-c", "work_mem=4MB", "-c", "maintenance_work_mem=64MB", "-c", "effective_cache_size=512MB", "-c", "log_min_duration_statement=1000", "-c", "log_timezone=UTC"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jighub -d jighub"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 1536m
+    shm_size: 256mb # el /dev/shm de Docker (64 MB) no alcanza para consultas en paralelo
+    cpus: 2
+    logging: *logging
+
+  # Almacenamiento S3 local. MinIO dejó de publicar imágenes (2025), así que usamos RustFS (Apache-2.0, API S3). jighub todavía no
+  # guarda archivos de usuarios aquí: está reservado para ellos; los respaldos ya lo copian. En producción puede ser R2 o B2 (ver docs).
+  s3:
+    image: ${S3_IMAGE:-rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620}
+    restart: unless-stopped
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-jighub}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:?define S3_SECRET_KEY en .env (deploy/instalar.sh lo crea)}
+      RUSTFS_CONSOLE_ENABLE: "true"
+    volumes:
+      - s3-data:/data
+    ports:
+      - "${S3_CONSOLE_BIND:-127.0.0.1}:${S3_CONSOLE_PORT:-9001}:9001"
+    mem_limit: 512m
+    cpus: 1
+    logging: *logging
+
+  s3-init:
+    image: rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
+    depends_on: [s3]
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for i in $$(seq 1 60); do rclone mkdir "s3:$${S3_BUCKET}" 2>/dev/null && exit 0; sleep 1; done
+        rclone mkdir "s3:$${S3_BUCKET}"
+    environment: &rclone-env
+      RCLONE_CONFIG_S3_TYPE: s3
+      RCLONE_CONFIG_S3_PROVIDER: Other
+      RCLONE_CONFIG_S3_ENDPOINT: http://s3:9000
+      RCLONE_CONFIG_S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-jighub}
+      RCLONE_CONFIG_S3_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
+      S3_BUCKET: ${S3_BUCKET:-jighub}
+    logging: *logging
+
+  jigd:
+    image: ${JIGD_IMAGE:-localhost/jighub/jigd:dev}
+    restart: unless-stopped
+    environment:
+      JIGD_PUBLIC_URL: ${JIGD_PUBLIC_URL:-http://jigd:7080}
+      JIGHUB_BASE_URL: ${JIGHUB_BASE_URL:-http://localhost:8080}
+      JIGD_DPOP: ${JIGD_DPOP:-required}
+      JIGD_APPROVERS: ${JIGD_APPROVERS:-human}
+      JIGD_HOST_ONLY: ${JIGD_HOST_ONLY:-true}
+      JIGD_JWKS_MODE: ${JIGD_JWKS_MODE:-file}
+      JIGD_JWKS_FETCH: http://jighub:8080/.well-known/jwks.json
+      JIGD_TRUSTED_PROXIES: ${JIGD_TRUSTED_PROXIES:-}
+      JIGHUB_IMPORT_DIR: /importaciones
+    volumes:
+      - jigd-data:/data
+      - importaciones:/importaciones:ro # jigd solo lee lo que jighub clona
+    ports:
+      - "${JIGD_BIND:-127.0.0.1}:${JIGD_PORT:-7080}:7080"
+    stop_grace_period: 30s
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 512
+    logging: *logging
+
+  jighub:
+    image: ${JIGHUB_IMAGE:-localhost/jighub/jighub:dev}
+    build:
+      context: .
+      args:
+        VERSION: ${JIGHUB_VERSION:-dev}
+        GO_BUILD_JOBS: ${GO_BUILD_JOBS:-}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      JIGHUB_MODE: single
+      GOMEMLIMIT: ${GOMEMLIMIT:-350MiB} # el resto de mem_limit es para los procesos que pintan (jighub pintar)
+      JIGHUB_BASE_URL: ${JIGHUB_BASE_URL:-http://localhost:8080}
+      JIGHUB_DATABASE_URL: postgres://jighub:${POSTGRES_PASSWORD}@db:5432/jighub?sslmode=disable
+      JIGHUB_SECRET_KEY: ${JIGHUB_SECRET_KEY:?define JIGHUB_SECRET_KEY en .env (openssl rand -base64 32; deploy/instalar.sh lo crea)}
+      JIGHUB_JIGD_URL: http://jigd:7080
+      JIGHUB_JIGD_PUBLIC_URL: ${JIGD_PUBLIC_URL:-http://jigd:7080}
+      JIGHUB_JIGD_AUDIENCE: ${JIGD_PUBLIC_URL:-http://jigd:7080}
+      JIGHUB_REQUIRE_DPOP: ${JIGHUB_REQUIRE_DPOP:-true}
+      JIGHUB_OAUTH_DYNAMIC_REGISTRATION: ${JIGHUB_OAUTH_DYNAMIC_REGISTRATION:-}
+      JIGHUB_ORG_SLUG: ${JIGHUB_ORG_SLUG:-equipo}
+      JIGHUB_ORG_NAME: ${JIGHUB_ORG_NAME:-Equipo}
+      JIGHUB_ORG_VISIBILITY: ${JIGHUB_ORG_VISIBILITY:-private}
+      JIGHUB_SIGNUP: ${JIGHUB_SIGNUP:-invite}
+      JIGHUB_DB_MAX_CONNS: ${JIGHUB_DB_MAX_CONNS:-20}
+      JIGHUB_METRICS_TOKEN: ${JIGHUB_METRICS_TOKEN:-}
+      JIGHUB_BACKUP_STATUS_DIR: /backup-status   # la hora del último respaldo (jighub_backup_last_success_timestamp_seconds)
+      JIGHUB_OWNER_STORAGE_MB: ${JIGHUB_OWNER_STORAGE_MB:-}
+      JIGHUB_MERGED_FREE_MB: ${JIGHUB_MERGED_FREE_MB:-}
+      JIGHUB_STORAGE_TOTAL_MB: ${JIGHUB_STORAGE_TOTAL_MB:-}
+      JIGHUB_PROJECTS_PER_DAY: ${JIGHUB_PROJECTS_PER_DAY:-}
+      JIGHUB_ANON_REPORTS_PER_HOUR: ${JIGHUB_ANON_REPORTS_PER_HOUR:-}
+      JIGHUB_AGENTS_PER_DAY: ${JIGHUB_AGENTS_PER_DAY:-}
+      JIGHUB_LABELS_PER_HOUR: ${JIGHUB_LABELS_PER_HOUR:-}
+      JIGHUB_LABELS_PER_DAY: ${JIGHUB_LABELS_PER_DAY:-}
+      JIGHUB_INCIDENT_NOTES_PER_HOUR: ${JIGHUB_INCIDENT_NOTES_PER_HOUR:-}
+      JIGHUB_INCIDENT_NOTES_PER_DAY: ${JIGHUB_INCIDENT_NOTES_PER_DAY:-}
+      JIGHUB_IMPORT_DIR: /importaciones
+      JIGHUB_IMPORT_MAX_MB: ${JIGHUB_IMPORT_MAX_MB:-1024}
+      JIGHUB_IMPORT_ALLOW_PRIVATE: ${JIGHUB_IMPORT_ALLOW_PRIVATE:-false}
+      JIGHUB_IMPORT_ALLOW_HTTP: ${JIGHUB_IMPORT_ALLOW_HTTP:-false}
+      JIGHUB_GIT_IMPORT: ${JIGHUB_GIT_IMPORT:-} # on | off; vacío: on en una empresa, off en cloud
+      JIGHUB_GIT_MIRROR: ${JIGHUB_GIT_MIRROR:-} # espejos entrantes; vacío: on en una empresa, off en cloud
+      JIGHUB_MIGRATE: ${JIGHUB_MIGRATE:-} # migrar desde GitHub o GitLab; vacío: on
+      JIGHUB_GITHUB_CLIENT_ID: ${JIGHUB_GITHUB_CLIENT_ID:-}
+      JIGHUB_GITHUB_CLIENT_SECRET: ${JIGHUB_GITHUB_CLIENT_SECRET:-}
+      JIGHUB_GOOGLE_CLIENT_ID: ${JIGHUB_GOOGLE_CLIENT_ID:-}
+      JIGHUB_GOOGLE_CLIENT_SECRET: ${JIGHUB_GOOGLE_CLIENT_SECRET:-}
+      JIGHUB_SMTP_ADDR: ${JIGHUB_SMTP_ADDR:-}
+      JIGHUB_SMTP_FROM: ${JIGHUB_SMTP_FROM:-}
+      JIGHUB_SMTP_USER: ${JIGHUB_SMTP_USER:-}
+      JIGHUB_SMTP_PASS: ${JIGHUB_SMTP_PASS:-}
+      # El proxy de este servidor llega por la puerta de enlace de la red (abajo). Con el proxy en otra máquina, su dirección.
+      JIGHUB_TRUSTED_PROXIES: ${JIGHUB_TRUSTED_PROXIES:-${JIGHUB_GATEWAY:-10.213.87.1}}
+      JIGHUB_CLIENT_IP_HEADER: ${JIGHUB_CLIENT_IP_HEADER:-}
+      JIGHUB_SSO_ALLOW_PRIVATE: ${JIGHUB_SSO_ALLOW_PRIVATE:-}
+      JIGHUB_WEBHOOKS_ALLOW_PRIVATE: ${JIGHUB_WEBHOOKS_ALLOW_PRIVATE:-}
+      JIGHUB_PROJECT_CREATION: ${JIGHUB_PROJECT_CREATION:-}
+      JIGHUB_MAX_ACCOUNTS: ${JIGHUB_MAX_ACCOUNTS:-}
+      JIGHUB_SECURITY_CONTACT: ${JIGHUB_SECURITY_CONTACT:-}
+      JIGHUB_LEGAL_OWNER: ${JIGHUB_LEGAL_OWNER:-}
+      JIGHUB_LEGAL_ADDRESS: ${JIGHUB_LEGAL_ADDRESS:-}
+      JIGHUB_LEGAL_LAW: ${JIGHUB_LEGAL_LAW:-}
+      JIGHUB_MAIL_DAILY_LIMIT: ${JIGHUB_MAIL_DAILY_LIMIT:-}
+      JIGHUB_MAIL_RESERVE: ${JIGHUB_MAIL_RESERVE:-}
+      JIGHUB_MAIL_GROUP_MINUTES: ${JIGHUB_MAIL_GROUP_MINUTES:-}
+      # Vacías: el valor por omisión del código (.env.example dice cuál es). Sin estar aquí, lo puesto en .env no llega.
+      JIGHUB_ABUSE_CONTACT: ${JIGHUB_ABUSE_CONTACT:-}
+      JIGHUB_ACCESS_CODES_PER_DAY: ${JIGHUB_ACCESS_CODES_PER_DAY:-}
+      JIGHUB_AGENTS_PER_PERSON: ${JIGHUB_AGENTS_PER_PERSON:-}
+      JIGHUB_BILLING: ${JIGHUB_BILLING:-}
+      JIGHUB_DIFF_COLOR: ${JIGHUB_DIFF_COLOR:-}
+      JIGHUB_DOWNLOAD_MAX_MB: ${JIGHUB_DOWNLOAD_MAX_MB:-}
+      JIGHUB_DRAIN_TIMEOUT: ${JIGHUB_DRAIN_TIMEOUT:-}
+      JIGHUB_FOTO_SUBIDA: ${JIGHUB_FOTO_SUBIDA:-}
+      JIGHUB_HEAVY_MEMORY_MB: ${JIGHUB_HEAVY_MEMORY_MB:-}
+      JIGHUB_IMG_PER_HOST_PER_MINUTE: ${JIGHUB_IMG_PER_HOST_PER_MINUTE:-}
+      JIGHUB_LANDING_JIG: ${JIGHUB_LANDING_JIG:-}
+      JIGHUB_MAX_DOWNLOADS: ${JIGHUB_MAX_DOWNLOADS:-}
+      JIGHUB_MAX_IMPORTS: ${JIGHUB_MAX_IMPORTS:-}
+      JIGHUB_MAX_INDEXING: ${JIGHUB_MAX_INDEXING:-}
+      JIGHUB_MAX_RELEASE_BUILDS: ${JIGHUB_MAX_RELEASE_BUILDS:-}
+      JIGHUB_MENTIONS_PER_COMMENT: ${JIGHUB_MENTIONS_PER_COMMENT:-}
+      JIGHUB_NOTICES_PER_DAY: ${JIGHUB_NOTICES_PER_DAY:-}
+      JIGHUB_OPEN_ORG_CREATION: ${JIGHUB_OPEN_ORG_CREATION:-}
+      JIGHUB_ORG_AGENTS_PER_MINUTE: ${JIGHUB_ORG_AGENTS_PER_MINUTE:-}
+      JIGHUB_POLL_EVERY: ${JIGHUB_POLL_EVERY:-}
+      JIGHUB_PURGA: ${JIGHUB_PURGA:-}
+      JIGHUB_SEARCH_INDEX_MB: ${JIGHUB_SEARCH_INDEX_MB:-}
+      JIGHUB_SEARCH_INDEX_TOTAL_MB: ${JIGHUB_SEARCH_INDEX_TOTAL_MB:-}
+      JIGHUB_SEARCH_VISITOR_QUEUE: ${JIGHUB_SEARCH_VISITOR_QUEUE:-}
+      JIGHUB_SEARCH_VISITOR_SECONDS: ${JIGHUB_SEARCH_VISITOR_SECONDS:-}
+      JIGHUB_SEARCH_VISITOR_WAIT_SECONDS: ${JIGHUB_SEARCH_VISITOR_WAIT_SECONDS:-}
+      JIGHUB_SIGNUPS_PER_DAY: ${JIGHUB_SIGNUPS_PER_DAY:-}
+      JIGHUB_SIGNUP_BLOCKED_DOMAINS: ${JIGHUB_SIGNUP_BLOCKED_DOMAINS:-}
+      JIGHUB_WEBHOOK_PER_DAY: ${JIGHUB_WEBHOOK_PER_DAY:-}
+      JIGHUB_WEBHOOK_PER_HOST_PER_MINUTE: ${JIGHUB_WEBHOOK_PER_HOST_PER_MINUTE:-}
+    volumes:
+      - jighub-data:/data
+      - backup-status:/backup-status:ro
+      - importaciones:/importaciones
+    ports:
+      - "${JIGHUB_BIND:-127.0.0.1}:${JIGHUB_PORT:-8080}:8080"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 90s
+    mem_limit: 768m
+    cpus: 1
+    pids_limit: 256
+    logging: *logging
+
+  backup:
+    build:
+      context: ./deploy/backup
+      args:
+        JIGD_IMAGE: ${JIGD_IMAGE:-localhost/jighub/jigd:dev}
+    image: ${BACKUP_IMAGE:-localhost/jighub/backup:dev}
+    restart: unless-stopped
+    user: "0:0"   # lee los volúmenes de jigd y de jighub (uid 10001 los dos) y escribe los respaldos
+    depends_on:
+      db:
+        condition: service_healthy
+    environment: &backup-env
+      PGHOST: db
+      PGUSER: jighub
+      PGDATABASE: jighub
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      JIG_HOME: /jigd/home
+      JIGHUB_DATA: /jighub-data
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      BACKUP_HORA: ${BACKUP_HORA:-03:17}
+      BACKUP_MIN_FREE_PCT: ${BACKUP_MIN_FREE_PCT:-15}   # disco que debe quedar libre tras copiar (si no cabe, no copia)
+      BACKUP_MAX_PCT: ${BACKUP_MAX_PCT:-35}             # orienta cuántas copias se guardan, sin bajar de 2
+      <<: *rclone-env
+      OFFSITE_ENDPOINT: ${OFFSITE_ENDPOINT:-}
+      OFFSITE_BUCKET: ${OFFSITE_BUCKET:-}
+      OFFSITE_ACCESS_KEY: ${OFFSITE_ACCESS_KEY:-}
+      OFFSITE_SECRET_KEY: ${OFFSITE_SECRET_KEY:-}
+      BACKUP_HEARTBEAT_URL: ${BACKUP_HEARTBEAT_URL:-}
+    volumes:
+      - ${BACKUP_PATH:-backups}:/backups
+      - jigd-data:/jigd
+      - jighub-data:/jighub-data:ro
+      - backup-status:/status
+    mem_limit: 512m
+    cpus: 1
+    logging: *logging
+
+  # Solo para restaurar (deploy/restaurar.sh): como `backup`, pero con los volúmenes en escritura. No arranca solo.
+  restaurar:
+    image: ${BACKUP_IMAGE:-localhost/jighub/backup:dev}
+    profiles: ["restaurar"]
+    user: "0:0"
+    entrypoint: ["/usr/local/bin/restore.sh"]
+    environment: *backup-env
+    volumes:
+      - ${BACKUP_PATH:-backups}:/backups
+      - jigd-data:/jigd
+      - jighub-data:/jighub-data
+
+  # Observabilidad (perfil opcional, no arranca por defecto): `docker compose --profile observabilidad up -d`.
+  # Prometheus raspa a jighub por la red interna con las reglas de deploy/observabilidad; Grafana trae el panel ya cargado.
+  # Ambos escuchan solo en 127.0.0.1 (PROMETHEUS_BIND / GRAFANA_BIND para cambiarlo). Guía: docs/OBSERVABILIDAD.md.
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c}
+    profiles: ["observabilidad"]
+    restart: unless-stopped
+    depends_on: [jighub]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        printf '%s' "$$JIGHUB_METRICS_TOKEN" > /tmp/jighub-metrics-token
+        exec /bin/prometheus --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=$${PROMETHEUS_RETENTION:-30d}
+    environment:
+      JIGHUB_METRICS_TOKEN: ${JIGHUB_METRICS_TOKEN:-}
+      PROMETHEUS_RETENTION: ${PROMETHEUS_RETENTION:-30d}
+    volumes:
+      - ./deploy/observabilidad/prometheus.compose.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/observabilidad/jighub.rules.yml:/etc/prometheus/jighub.rules.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "${PROMETHEUS_BIND:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
+    mem_limit: 512m
+    cpus: 1
+    logging: *logging
+
+  grafana:
+    image: ${GRAFANA_IMAGE:-grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2}
+    profiles: ["observabilidad"]
+    restart: unless-stopped
+    depends_on: [prometheus]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}   # cámbiala en .env antes de abrir GRAFANA_BIND fuera de este equipo
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./deploy/observabilidad/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/observabilidad/grafana-jighub.json:/var/lib/grafana/dashboards/grafana-jighub.json:ro
+    ports:
+      - "${GRAFANA_BIND:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
+    mem_limit: 512m
+    cpus: 1
+    logging: *logging
+
+  # Recibe los avisos de Prometheus y los manda por correo (SMTP) y/o a un webhook. La plantilla (deploy/observabilidad/alertmanager.yml)
+  # lleva marcadores `<...>` y no trae secretos: se rellenan al arrancar con ALERTMANAGER_* de .env (docs/OBSERVABILIDAD.md, "Avisos").
+  # La contraseña SMTP y la URL del webhook van por archivos (smtp_auth_password_file, url_file): nunca se sustituyen con sed.
+  alertmanager:
+    image: ${ALERTMANAGER_IMAGE:-prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36}
+    profiles: ["observabilidad"]
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        sed -e "s|<smtp-host:puerto>|$${ALERTMANAGER_SMTP_HOST:-localhost:25}|" \
+            -e "s|<remitente@ejemplo.com>|$${ALERTMANAGER_FROM:-alertas@localhost}|" \
+            -e "s|<destino@ejemplo.com>|$${ALERTMANAGER_TO:-root@localhost}|" \
+            -e "s|<usuario-smtp>|$${ALERTMANAGER_SMTP_USER:-}|" \
+            /etc/alertmanager/alertmanager.yml > /tmp/alertmanager.yml
+        printf '%s' "$$ALERTMANAGER_SMTP_PASSWORD" > /tmp/smtp-password
+        printf '%s' "$${ALERTMANAGER_WEBHOOK_URL:-http://127.0.0.1:9/sin-webhook}" > /tmp/webhook-url
+        exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager
+    environment:
+      ALERTMANAGER_SMTP_HOST: ${ALERTMANAGER_SMTP_HOST:-}
+      ALERTMANAGER_SMTP_USER: ${ALERTMANAGER_SMTP_USER:-}
+      ALERTMANAGER_SMTP_PASSWORD: ${ALERTMANAGER_SMTP_PASSWORD:-}
+      ALERTMANAGER_FROM: ${ALERTMANAGER_FROM:-}
+      ALERTMANAGER_TO: ${ALERTMANAGER_TO:-}
+      ALERTMANAGER_WEBHOOK_URL: ${ALERTMANAGER_WEBHOOK_URL:-}
+    volumes:
+      - ./deploy/observabilidad/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - "${ALERTMANAGER_BIND:-127.0.0.1}:${ALERTMANAGER_PORT:-9093}:9093"
+    mem_limit: 128m
+    cpus: 0.5
+    logging: *logging
+
+# Direcciones fijas: así se sabe por dónde llega el proxy que corre en este servidor (la puerta de enlace) y se declara en
+# JIGHUB_TRUSTED_PROXIES. Si choca con una red tuya, o montas otra instalación en la misma máquina, cambia en .env
+# JIGHUB_SUBNET y JIGHUB_GATEWAY.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${JIGHUB_SUBNET:-10.213.87.0/24}
+          gateway: ${JIGHUB_GATEWAY:-10.213.87.1}
+
+volumes:
+  pgdata:
+  s3-data:
+  jigd-data:
+  jighub-data:
+  importaciones:
+  backups:
+  backup-status:
+  prometheus-data:
+  grafana-data:
+  alertmanager-data:

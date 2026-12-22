@@ -1,0 +1,238 @@
+/* Componentes. Una técnica de elevación por capa: paneles con borde, flotantes con sombra. Nunca los dos. */
+
+/* ---------- página ---------- */
+/* La página empieza en el margen izquierdo de la cabecera aunque sea más estrecha que el marco. */
+.pagina { max-width: var(--ancho-marco); margin: 0 auto 0 max(0px, calc(50% - var(--ancho-marco) / 2)); padding: var(--e8) var(--margen) var(--e16) }
+.pagina-estrecha { max-width: 720px }
+.pagina-cab { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--e4) var(--e6); flex-wrap: wrap; margin-bottom: var(--e6) }
+.pagina-cab h1 { font: 600 var(--t-pagina)/1.15 var(--f-titulo); letter-spacing: -.022em }
+.pagina-cab > div:first-child { min-width: 0 }
+.pagina-cab h1 { overflow-wrap: anywhere }
+.pagina-cab p { margin-top: var(--e1); color: var(--texto-2); max-width: var(--medida-lectura) }
+.pagina-acciones { display: flex; align-items: center; gap: var(--e2) }
+.seccion + .seccion { margin-top: var(--e10) }
+/* Un botón, o el formulario que lo trae, nunca va pegado al párrafo o recuadro que lo explica. */
+:where(.seccion, .pagina) > :where(p, .prosa, .flash) + :where(form, .form-acciones), :where(.pagina) > .seccion + :where(form) { margin-top: var(--e4) }
+:where(.seccion) > p + .prosa { margin-top: var(--e3) }
+.seccion > .prosa > :last-child { margin-bottom: 0 }
+.seccion > h2 { font: 600 var(--t-subtitulo)/1.3 var(--f-titulo); letter-spacing: -.015em; margin-bottom: var(--e3) }
+@media (max-width: 700px) { .pagina { padding: var(--e5) var(--margen) var(--e12) } .pagina-cab h1 { font-size: 24px } }
+
+/* ---------- botones ---------- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 var(--e3);
+  border: 1px solid var(--borde-fuerte); border-radius: var(--r-control); background: var(--sup-panel); color: var(--texto);
+  font: 500 13.5px/1 var(--f-ui); text-decoration: none; white-space: nowrap;
+  transition: background-color var(--dur-media) var(--ease), border-color var(--dur-media) var(--ease), color var(--dur-media) var(--ease), transform 80ms var(--ease);
+}
+.btn:hover { background: var(--sup-hover) }
+/* Un nombre largo (proyecto, cuenta) no ensancha la página: el texto del botón se corta con puntos suspensivos. */
+.btn { max-width: 100% }
+.btn > span:not(.btn-cuenta) { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.btn:active { transform: translateY(.5px) }
+.btn-primario { background: var(--accion); color: var(--accion-sobre); border-color: transparent }
+.btn-primario:hover { background: color-mix(in oklab, var(--accion) 88%, var(--texto)) }
+.btn-fantasma { border-color: transparent; background: transparent; color: var(--texto-2) }
+.btn-fantasma:hover { color: var(--texto) }
+.btn-peligro { background: var(--peligro-solido); color: var(--peligro-solido-sobre); border-color: transparent }
+.btn-peligro:hover { background: color-mix(in oklab, var(--peligro-solido) 88%, var(--texto)) }
+.btn-pequeno { height: 28px; padding: 0 var(--e2); font-size: var(--t-pequeno) }
+.btn:disabled, .btn[aria-disabled='true'] { opacity: .5; cursor: not-allowed; transform: none }
+.btn.htmx-request { opacity: .7; pointer-events: none }
+
+/* ---------- píldoras de estado: icono + texto, el color acompaña ---------- */
+.pill {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px 0 7px; border-radius: var(--r-pildora);
+  font: 500 12.5px/1 var(--f-ui); background: var(--neutro-fondo); color: var(--texto-2); white-space: nowrap;
+}
+.pill .i { width: 13px; height: 13px }
+.pill-accion { background: var(--accion-suave); color: var(--accion-texto) }
+.pill-ok { background: var(--ok-fondo); color: var(--ok-texto) }
+.pill-aviso { background: var(--aviso-fondo); color: var(--aviso-texto) }
+.pill-peligro { background: var(--peligro-fondo); color: var(--peligro-texto) }
+.pill-info { background: var(--info-fondo); color: var(--info-texto) }
+
+/* ---------- avatar de agente ---------- */
+.avatar {
+  display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; font: 600 10.5px/1 var(--f-ui); letter-spacing: .02em;
+  background: light-dark(oklch(.94 .045 var(--h, 265)), oklch(.34 .07 var(--h, 265)));
+  color: light-dark(oklch(.36 .1 var(--h, 265)), oklch(.92 .06 var(--h, 265)));
+}
+.avatar-xs { width: 18px; height: 18px; font-size: 8.5px }
+.agente { display: inline-flex; align-items: center; gap: 6px; min-width: 0 }
+.agente > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.avatar-agente { border-radius: 28% }
+.avatar-foto { width: 100%; height: 100%; border-radius: inherit; object-fit: cover }
+.cuenta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--e1) var(--e2); min-width: 0 }
+.agente-de { color: var(--texto-3); font-size: var(--t-micro); font-weight: 400 }
+.agente-de a { color: var(--accion-texto) }
+
+/* ---------- pestañas de navegación: enlaces con aria-current, no un tablist falso ---------- */
+.tabs { display: flex; gap: 2px; padding: 0 var(--e3); border-bottom: 1px solid var(--borde); overflow-x: auto; overflow-y: hidden }
+.tab {
+  position: relative; display: flex; align-items: center; gap: var(--e2); height: 40px; padding: 0 var(--e3); color: var(--texto-2); font-weight: 500; text-decoration: none; white-space: nowrap;
+  transition: color var(--dur-media) var(--ease);
+}
+.tab:hover { color: var(--texto) }
+@media (max-width: 420px) { .tabs { padding: 0 } .tab { padding: 0 var(--e2) } }
+.tab[aria-current='page'] { color: var(--texto) }
+.tab::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 0; height: 2px; border-radius: 2px; background: var(--accion); opacity: 0 }
+.tab[aria-current='page']::after { opacity: 1; view-transition-name: indicador-tab }
+/* Una fila secundaria (protocolo del SSO, tronco de los marcadores) puede compartir página con la principal: su indicador lleva nombre propio, o el navegador cancela la transición. */
+.tabs-sub .tab[aria-current='page']::after { view-transition-name: indicador-subtab }
+.tab-n { padding: 1px 7px; border-radius: var(--r-pildora); background: var(--sup-hover); color: var(--texto-2); font-size: var(--t-micro); font-weight: 500 }
+
+/* ---------- caja: agrupa contenido con borde y cabecera. Sin sombra, sin anidar. ---------- */
+.caja { border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel); overflow: clip }
+.caja-cab { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); min-height: 44px; padding: var(--e2) var(--e4); border-bottom: 1px solid var(--borde); background: var(--sup-panel-2) }
+.caja-cab h2, .caja-cab h3 { font: 600 var(--t-cuerpo)/1.3 var(--f-ui); letter-spacing: -.005em }
+.caja-cuerpo { padding: var(--e4) }
+
+/* ---------- estado vacío: texto y una acción; sin ilustración ni resplandor ---------- */
+.vacio { display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--e2); max-width: 460px; margin: var(--e12) auto; padding: 0 var(--e4) }
+.vacio > .i { width: 24px; height: 24px; color: var(--texto-3); margin-bottom: var(--e1) }
+.vacio h1, .vacio h2 { font: 600 var(--t-subtitulo)/1.3 var(--f-titulo); letter-spacing: -.015em }
+.vacio p { color: var(--texto-2); max-width: 60ch }
+.vacio .acciones { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--e2); margin-top: var(--e2) }
+.pagina .flash { width: auto; margin: 0 0 var(--e2) }
+.vacio-error > .i { color: var(--peligro-texto) }
+.vacio .error-dato { font-size: var(--t-pequeno); overflow-wrap: anywhere }
+
+/* ---------- formularios ---------- */
+.form { display: flex; flex-direction: column; gap: var(--e5); max-width: 520px }
+.form-errores { padding: var(--e3) var(--e4); border-radius: var(--r-control); background: var(--peligro-fondo); color: var(--peligro-texto) }
+.form-errores h2 { font: 600 var(--t-cuerpo)/1.4 var(--f-ui) }
+.form-errores ul { margin: var(--e1) 0 0; padding-left: var(--e5) }
+.form-errores a { color: inherit; text-underline-offset: 2px }
+.form-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) }
+.campo { display: flex; flex-direction: column; gap: 6px }
+.campo label { font-weight: 500; font-size: 13.5px }
+.campo .opcional { color: var(--texto-3); font-weight: 400 }
+.campo-ayuda { color: var(--texto-3); font-size: var(--t-pequeno) }
+.campo-error { display: flex; align-items: flex-start; gap: 6px; color: var(--peligro-texto); font-size: var(--t-pequeno) }
+.campo-error .i { margin-top: 2px; width: 14px; height: 14px }
+.entrada {
+  width: 100%; height: 36px; padding: 0 10px; border: 1px solid var(--borde-control); border-radius: var(--r-control); background: var(--sup-panel); color: var(--texto);
+  font: 400 var(--t-cuerpo)/1.4 var(--f-ui); transition: border-color var(--dur-media) var(--ease), box-shadow var(--dur-media) var(--ease);
+}
+textarea.entrada { height: auto; min-height: 96px; padding: 8px 10px; resize: vertical; line-height: 1.5 }
+.entrada::placeholder { color: var(--texto-3) }
+.entrada:hover { border-color: var(--texto-3) }
+.entrada:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px; border-color: var(--foco) }
+.entrada[aria-invalid='true'] { border-color: var(--peligro-texto) }
+.entrada:disabled { opacity: .6; cursor: not-allowed; background: var(--sup-panel-2) }
+@media (max-width: 700px), (pointer: coarse) { .entrada { height: 44px } .btn { min-height: 44px } .btn-pequeno { min-height: 36px } }
+/* iOS amplía la página al enfocar un campo de menos de 16 px. Solo en táctiles estrechas (también el teléfono apaisado); gana a las
+ * reglas de cada pantalla, por eso el !important. Quedan fuera los campos de código, que ya son más grandes. */
+@media (pointer: coarse) and (max-width: 950px) {
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], .entrada-dispositivo, .puerta-codigo), select, textarea { font-size: 16px !important }
+}
+
+/* ---------- franja de estado vivo del proyecto ---------- */
+.franja { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e1) var(--e5); padding: var(--e2) var(--e4); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel-2); font-size: var(--t-pequeno) }
+.franja dl { display: contents }
+.fr-it { display: inline-flex; align-items: center; gap: var(--e2); min-height: 28px; min-width: 0 }
+.fr-it .i { color: var(--texto-3) }
+.fr-it dt { display: inline-flex; align-items: center; gap: 6px; color: var(--texto-3) }
+.fr-it dd { margin: 0; display: inline-flex; align-items: baseline; gap: var(--e2); color: var(--texto); font-weight: 500 }
+.fr-it dd small { font-size: var(--t-pequeno); font-weight: 400; color: var(--texto-2) }
+.fr-ok .i { color: var(--ok-texto) }
+.fr-peligro { padding: 0 var(--e2); border-radius: var(--r-fila); background: var(--peligro-fondo); color: var(--peligro-texto) }
+.fr-peligro .i, .fr-peligro dt, .fr-peligro dd, .fr-peligro dd small { color: var(--peligro-texto) }
+.fr-activo .i { color: var(--accion-texto) }
+.franja-en-vivo { margin-left: auto; color: var(--texto-3); font-size: var(--t-micro) }
+
+/* ---------- el tronco: la línea @N es el único motivo propio de jighub ---------- */
+.via { list-style: none; margin: 0; padding: 0 }
+.via-fila { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: var(--e4); padding: var(--e3) var(--e3) var(--e3) 0; border-radius: var(--r-control) }
+.via-fila:not(:last-child)::before { content: ''; position: absolute; left: 9px; top: 36px; bottom: -14px; width: 2px; background: var(--borde-fuerte); border-radius: 2px }
+.via-nodo { display: grid; place-items: center; width: 20px; height: 20px; margin-top: 2px; border: 2px solid var(--borde-control); border-radius: 4px; background: var(--sup-panel); color: var(--texto-3) }
+.via-nodo .i { width: 12px; height: 12px; stroke-width: 2 }
+.via-fila.e-probado .via-nodo { border-color: var(--ok-texto); background: var(--ok-fondo); color: var(--ok-texto) }
+.via-fila.e-sin-probar .via-nodo { border-style: dashed }
+.via-fila.e-revertido .via-nodo { border-color: var(--peligro-texto); background: var(--peligro-fondo); color: var(--peligro-texto) }
+.via-fila.e-reversion .via-nodo { border-style: dashed; color: var(--texto-2) }
+.via-linea { display: flex; align-items: baseline; gap: var(--e3); min-width: 0 }
+.via-n { flex: none; padding: 1px 6px; border-radius: 5px; background: var(--sup-hover); font: 600 13px/1.4 var(--f-codigo); text-decoration: none }
+a.via-n:hover { background: var(--sup-activa) }
+.via-motivo { font-size: 15px; line-height: 1.45; font-weight: 500; text-wrap: pretty; min-width: 0; overflow-wrap: anywhere }
+.via-sub { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e1) var(--e4); margin-top: 6px; font-size: var(--t-pequeno); color: var(--texto-2) }
+.via-sub time { color: var(--texto-3) }
+.via-der { display: flex; align-items: flex-start; gap: var(--e2); padding-top: 1px }
+@media (max-width: 700px) { .via-fila { grid-template-columns: 20px minmax(0, 1fr) } .via-der { grid-column: 2 } }
+
+/* ---------- listado de archivos ---------- */
+.archivos { list-style: none; margin: 0; padding: 0 }
+.archivo-fila {
+  position: relative; display: grid; grid-template-columns: 20px minmax(120px, 280px) minmax(0, 1fr) 150px; align-items: center; gap: var(--e3);
+  min-height: 40px; padding: 0 var(--e4); border-top: 1px solid var(--borde);
+  transition: background-color var(--dur-rapida) var(--ease);
+}
+.archivos > li:first-child .archivo-fila { border-top: 0 }
+.archivo-fila:hover { background: var(--sup-hover) }
+.archivo-fila .i { color: var(--texto-3) }
+.archivo-fila.dir .i { color: var(--accion-texto) }
+.archivo-nombre { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; text-decoration: none }
+.archivo-nombre::after { content: ''; position: absolute; inset: 0 }
+.archivo-nombre:hover { text-decoration: underline; text-underline-offset: 3px }
+.archivo-motivo { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto-2) }
+.archivo-meta { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--e3); color: var(--texto-3); font-size: var(--t-pequeno); white-space: nowrap }
+.archivo-meta a { position: relative; z-index: 1; color: var(--texto-2); font: 500 12.5px var(--f-codigo); text-decoration: none }
+.archivo-meta a:hover { text-decoration: underline }
+@media (max-width: 700px) { .archivo-fila { grid-template-columns: 20px minmax(0, 1fr) auto; padding: 0 var(--e3) } .archivo-motivo { display: none } }
+
+/* ---------- cifras de diff ---------- */
+.mas { color: var(--diff-add-texto); font-weight: 500 }
+.menos { color: var(--diff-del-texto); font-weight: 500 }
+.delta { display: inline-flex; gap: 6px; font: 500 13px/1 var(--f-ui) }
+
+/* ---------- migas dentro de página (Breadcrumb) ---------- */
+.ruta { display: flex; flex-wrap: wrap; align-items: center; list-style: none; margin: 0; padding: 0; gap: 0; font: 400 15px var(--f-codigo) }
+.ruta li { display: flex; align-items: center }
+.ruta li + li::before { content: '/'; margin: 0 var(--e2); color: var(--texto-3) }
+.ruta a { color: var(--accion-texto); text-decoration: none }
+.ruta a:hover { text-decoration: underline; text-underline-offset: 3px }
+.ruta [aria-current] { font-weight: 600 }
+
+/* ---------- galería (solo desarrollo) ---------- */
+.galeria-rejilla { display: flex; flex-wrap: wrap; gap: var(--e3); align-items: center }
+.galeria-muestras { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: var(--e2) var(--e3) }
+.muestra { display: flex; align-items: center; gap: var(--e2); font-size: var(--t-pequeno) }
+.muestra i { flex: none; width: 28px; height: 28px; border-radius: var(--r-fila); border: 1px solid var(--borde-fuerte) }
+.galeria-diff { height: min(640px, 80dvh); border: 1px solid var(--borde); border-radius: var(--r-panel); overflow: hidden }
+
+/* ---------- indicadores de htmx (el CSS en línea de htmx está apagado por la CSP) ---------- */
+.htmx-indicator { opacity: 0; transition: opacity var(--dur-media) var(--ease) }
+.htmx-request .htmx-indicator, .htmx-request.htmx-indicator { opacity: 1 }
+
+/* muestras de la galería: un color por rol */
+.m-sup-lienzo { background: var(--sup-lienzo) }
+.m-sup-panel { background: var(--sup-panel) }
+.m-sup-panel-2 { background: var(--sup-panel-2) }
+.m-sup-elevada { background: var(--sup-elevada) }
+.m-borde { background: var(--borde) }
+.m-borde-fuerte { background: var(--borde-fuerte) }
+.m-texto { background: var(--texto) }
+.m-texto-2 { background: var(--texto-2) }
+.m-texto-3 { background: var(--texto-3) }
+.m-accion { background: var(--accion) }
+.m-accion-suave { background: var(--accion-suave) }
+.m-ok-fondo { background: var(--ok-fondo) }
+.m-ok-texto { background: var(--ok-texto) }
+.m-aviso-fondo { background: var(--aviso-fondo) }
+.m-aviso-texto { background: var(--aviso-texto) }
+.m-peligro-fondo { background: var(--peligro-fondo) }
+.m-peligro-texto { background: var(--peligro-texto) }
+.m-info-fondo { background: var(--info-fondo) }
+.m-info-texto { background: var(--info-texto) }
+.m-diff-add-fondo { background: var(--diff-add-fondo) }
+.m-diff-add-gutter { background: var(--diff-add-gutter) }
+.m-diff-del-fondo { background: var(--diff-del-fondo) }
+.m-diff-del-gutter { background: var(--diff-del-gutter) }
+
+/* Táctil: enlaces y controles sueltos con área suficiente para el dedo. */
+@media (pointer: coarse) {
+  .acceso-pie a, .conmutador a, .iss-estados a, .ruta a { display: inline-flex; align-items: center; min-height: 44px }
+  .acceso summary { padding-block: 12px }
+  .reac, .disc-cat, .rango a, .iss-menu-panel a { min-height: 40px }
+}

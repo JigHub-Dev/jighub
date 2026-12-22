@@ -1,0 +1,22 @@
+package ui
+
+// LabelProps es una etiqueta lista para pintar. Color son seis cifras hexadecimales sin #.
+type LabelProps struct {
+	Name        string
+	Color       string
+	Description string
+}
+
+// LabelChip es el punto de color y el nombre. El color va en un fill SVG (la CSP no admite style en línea) y nunca es lo único
+// que dice cuál es la etiqueta: el nombre siempre se escribe.
+templ LabelChip(l LabelProps) {
+	<span class="etq" title={ l.Description }>
+		<svg class="etq-punto" viewBox="0 0 8 8" aria-hidden="true" focusable="false"><circle cx="4" cy="4" r="4" fill={ "#" + l.Color }></circle></svg>
+		<span>{ l.Name }</span>
+	</span>
+}
+
+// ColorDot es solo el punto, para selectores y listas donde el nombre ya está al lado.
+templ ColorDot(color string) {
+	<svg class="etq-punto" viewBox="0 0 8 8" aria-hidden="true" focusable="false"><circle cx="4" cy="4" r="4" fill={ "#" + color }></circle></svg>
+}

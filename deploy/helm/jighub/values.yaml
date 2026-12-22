@@ -1,0 +1,115 @@
+# Valores del esqueleto. Los secretos NO van aquí: crea un Secret con las claves de abajo y pon su nombre en existingSecret.
+image:
+  jighub: ghcr.io/commonriskpro/jighub
+  jigd: ghcr.io/commonriskpro/jigd
+  backup: ghcr.io/commonriskpro/jighub-backup   # solo si backup.enabled
+  tag: dev
+  pullSecret: ""        # imagePullSecret si el registro es privado
+
+baseUrl: https://jighub.dev          # JIGHUB_BASE_URL; es también la dirección pública de jigd (mismo origen)
+jigdTrustedProxies: ""  # redes de las que jigd cree X-Forwarded-For (el ingress); vacío: las privadas
+jighubTrustedProxies: ""  # JIGHUB_TRUSTED_PROXIES: red de los pods del ingress; vacío: las privadas con ingress, ninguna sin él
+# JIGHUB_CLIENT_IP_HEADER. Vacío: X-Real-IP solo con ingress.className nginx o traefik, que la sobrescriben; con cualquier otro
+# (ALB, clase vacía o renombrada), X-Forwarded-For. Pon una cabecera solo si tu ingress sobrescribe la que traiga el visitante.
+jighubClientIpHeader: ""
+org: { slug: equipo, name: Equipo, visibility: private } # visibility: public | private, solo al crearla
+signup: invite
+dbMaxConns: 20          # JIGHUB_DB_MAX_CONNS: conexiones máximas a PostgreSQL
+
+# Importar proyectos desde git (JIGHUB_IMPORT_*). jighub clona en /importaciones y le pasa a jigd la ruta; el volumen es un emptyDir
+# compartido por los dos contenedores del pod (se vacía al reprogramar el pod: solo es zona de trabajo, el proyecto ya importado vive en jigd).
+import:
+  maxMB: 1024            # tope de un repositorio clonado, en MB (0 = sin tope)
+  allowPrivate: false    # true: admite repositorios en la red interna (un GitLab de la empresa); por omisión no, protege de SSRF
+  allowHttp: false       # true: admite direcciones http:// sin cifrar
+  sizeLimit: 4Gi         # tope del emptyDir (almacenamiento efímero del nodo); "" = sin tope
+
+# Secret existente con: JIGHUB_SECRET_KEY, JIGHUB_DATABASE_URL, JIGHUB_METRICS_TOKEN (y opcionales de OAuth y SMTP)
+existingSecret: jighub-secrets
+
+ingress:
+  enabled: true
+  className: ""
+  jighubHost: jighub.dev
+  tlsSecret: jighub-tls
+
+persistence:
+  jigd: { size: 20Gi, storageClass: "" }
+  jighub: { size: 1Gi, storageClass: "" }
+
+resources:
+  jighub: { requests: { cpu: 100m, memory: 128Mi }, limits: { cpu: "1", memory: 768Mi } }
+  jigd: { requests: { cpu: 100m, memory: 256Mi }, limits: { cpu: "2", memory: 1Gi } }
+
+# Tiempo que se da a jighub y jigd para cerrar limpio al parar el pod (jigd termina lo que escribe en disco). Más que el drenado
+# de jighub (JIGHUB_DRAIN_TIMEOUT, 30 s): si no, Kubernetes lo mata a medias.
+terminationGracePeriodSeconds: 90
+
+# Respaldos programados (CronJob). PostgreSQL es externo, así que hace falta decir dónde está y dónde está su contraseña.
+# El CronJob monta el PVC de jigd (jigd-data-<release>-0), el de jighub y dos PVC nuevos: `<release>-backups` (los respaldos) y
+# `<release>-backup-status` (la hora del último respaldo, que jighub lee y expone como jighub_backup_last_success_timestamp_seconds).
+# LIMITACIÓN: los PVC de jigd y de jighub son ReadWriteOnce, y un volumen así solo se monta en un nodo. Por eso el pod del respaldo lleva
+# podAffinity al pod de jighub (sameNode) y queda Pending si jighub no está corriendo. Con almacenamiento RWX pon sameNode: false.
+backup:
+  enabled: false
+  schedule: "17 3 * * *"           # cron; la zona horaria está en timeZone
+  timeZone: Etc/UTC                # "" = la del kube-controller-manager (CronJob.spec.timeZone exige Kubernetes 1.27 o más)
+  keep: 14                         # BACKUP_KEEP: respaldos que se conservan
+  minFreePct: 15                   # BACKUP_MIN_FREE_PCT: volumen que debe quedar libre tras copiar
+  maxPct: 35                       # BACKUP_MAX_PCT: orienta cuántas copias se guardan (nunca menos de 2)
+  activeDeadlineSeconds: 7200
+  sameNode: true
+  # Monta el PVC de jigd en solo lectura. Si `jig backup` pide escribir en el hogar (un candado, por ejemplo), pon false.
+  jigdReadOnly: true
+  database:
+    host: ""                       # obligatorio con backup.enabled
+    port: 5432
+    user: jighub
+    name: jighub
+    sslmode: require
+    # Secret con la contraseña de la base (clave PGPASSWORD). Vacío = el de existingSecret, que entonces debe llevar también PGPASSWORD.
+    passwordSecret: { name: "", key: PGPASSWORD }
+  # Secret opcional con OFFSITE_ENDPOINT, OFFSITE_BUCKET, OFFSITE_ACCESS_KEY, OFFSITE_SECRET_KEY (copia a un S3 externo, p. ej. R2)
+  # y BACKUP_HEARTBEAT_URL (monitor tipo healthchecks.io). Vacío = sin copia externa ni latido.
+  extraSecret: ""
+  persistence:
+    backups: { size: 20Gi, storageClass: "", existingClaim: "" }
+    status: { size: 64Mi, storageClass: "" }
+  resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { cpu: "1", memory: 512Mi } }
+
+# Solo ingress desde el controlador de ingress (8080 y 7080), egress a DNS, a PostgreSQL y a HTTPS. Necesita un CNI que aplique
+# NetworkPolicy. Apagado por omisión: el espacio de nombres del controlador cambia de un clúster a otro y una selección equivocada
+# deja la instalación sin tráfico.
+networkPolicy:
+  enabled: false
+  ingressControllerNamespace: ingress-nginx   # kubernetes.io/metadata.name del espacio de nombres del controlador (Traefik: kube-system o traefik)
+  ingressControllerPodSelector: {}            # opcional, p. ej. { app.kubernetes.io/name: ingress-nginx }
+  monitoringNamespace: ""                     # si no es vacío, ese espacio de nombres puede raspar /metrics (8080); Prometheus Operator: monitoring
+  dnsNamespace: kube-system
+  databasePort: 5432
+  databaseCidrs: []                           # vacío = cualquier destino en databasePort; mejor acotarlo: ["10.0.12.0/24"]
+  extraEgressPorts: []                        # p. ej. [587] para SMTP; el 443 (OAuth, importar por https, copia externa) ya va
+  extraEgress: []                             # reglas de egress completas, en crudo
+
+# Con un solo pod, minAvailable: 1 impide vaciar el nodo (kubectl drain se queda esperando). Apagado por omisión; actívalo si prefieres
+# que un drain no se lleve jighub sin que lo decidas tú.
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+
+# Prometheus Operator (CRD monitoring.coreos.com/v1). Raspa /metrics con JIGHUB_METRICS_TOKEN del Secret existingSecret.
+serviceMonitor:
+  enabled: false
+  namespace: ""         # vacío = el de la instalación
+  interval: 30s
+  scrapeTimeout: 10s
+  labels: {}            # p. ej. { release: kube-prometheus-stack }
+
+# Reglas de alerta para Prometheus Operator (CRD monitoring.coreos.com/v1 PrometheusRule): las mismas reglas de
+# deploy/observabilidad/jighub.rules.yml, cargadas de files/jighub.rules.yml (copia exacta; la actualiza scripts/helm-sync-reglas.sh y CI
+# comprueba que coincida). Las reglas filtran por `job="jighub"`: el ServiceMonitor de este chart fija ese job con un relabeling, así que
+# activa también serviceMonitor.enabled (sin él, Prometheus no raspa jighub y las alertas no tienen datos).
+prometheusRule:
+  enabled: false
+  namespace: ""         # vacío = el de la instalación
+  labels: {}            # p. ej. { release: kube-prometheus-stack }: la etiqueta con la que tu Prometheus selecciona los PrometheusRule

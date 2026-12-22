@@ -1,0 +1,31 @@
+/* Estadísticas del proyecto: selector de rango, gráficos de barras en SVG sin librerías y tablas de hechos. Solo tokens. */
+.rango { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--borde-fuerte); border-radius: var(--r-control); background: var(--sup-panel-2) }
+.rango a { display: flex; align-items: center; height: 28px; padding: 0 var(--e3); border: 1px solid transparent; border-radius: var(--r-fila); color: var(--texto-2); font-size: var(--t-pequeno); font-weight: 500; text-decoration: none; white-space: nowrap }
+.rango a:hover { color: var(--texto); background: var(--sup-hover) }
+.rango a[aria-current='true'] { background: var(--sup-panel); color: var(--texto); border-color: var(--borde-fuerte) }
+
+.grafico { display: block; width: 100%; height: 72px; overflow: visible }
+.grafico-corridas { height: 40px; margin-bottom: var(--e1) }
+.grafico .eje { fill: var(--borde-fuerte) }
+.grafico .barra { fill: var(--accion) }
+.grafico .barra-rev { fill: var(--peligro-solido) }
+.grafico .barra-aviso { fill: var(--aviso-texto) }
+.grafico rect:not(.eje):hover { opacity: .75 }
+.grafico-valores { display: flex; margin: var(--e1) 0 0; padding: 0; list-style: none; font-size: var(--t-micro); font-weight: 500; color: var(--texto-2); font-variant-numeric: tabular-nums }
+.grafico-valores li { flex: 1; text-align: center }
+.grafico-ejes { display: flex; justify-content: space-between; gap: var(--e3); margin-top: var(--e2); font-size: var(--t-micro); color: var(--texto-3); font-variant-numeric: tabular-nums }
+
+.linea-verde { margin-bottom: var(--e3) }
+.linea-verde { display: block; width: 100%; height: 14px; border-radius: var(--r-fila); overflow: hidden }
+.linea-verde .tramo-verde { fill: var(--ok-texto) }
+.linea-verde .tramo-roto { fill: var(--peligro-solido) }
+.corridas + .panel-nota { margin-top: var(--e3) }
+.leyenda { display: flex; flex-wrap: wrap; gap: var(--e2); margin: 0 0 var(--e2) }
+
+.tabla .num { font-variant-numeric: tabular-nums; white-space: nowrap }
+.prueba-nombre { display: block; max-width: 38ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+
+@media (max-width: 640px) {
+  .rango { order: 2 }
+  .prueba-nombre { max-width: 22ch }
+}

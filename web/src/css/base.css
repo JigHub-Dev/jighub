@@ -1,0 +1,50 @@
+/* Base: reinicio mínimo, tipografía, enlaces, foco, selección y utilidades. */
+
+*, ::before, ::after { box-sizing: border-box }
+* { scrollbar-width: thin; scrollbar-color: var(--borde-fuerte) transparent }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; accent-color: var(--accion) }
+body {
+  margin: 0; height: 100dvh; display: flex; flex-direction: column;
+  font: 400 var(--t-cuerpo)/var(--alto-linea-cuerpo) var(--f-ui); color: var(--texto); background: var(--sup-lienzo);
+  overflow: hidden; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; font-variant-numeric: tabular-nums;
+}
+::selection { background: var(--seleccion) }
+h1, h2, h3, h4, p, ul, ol, dl, dd, figure { margin: 0 }
+ul, ol { padding: 0 }
+h1, h2, h3, h4 { text-wrap: balance }
+p { text-wrap: pretty }
+a { color: inherit }
+button, input, select, textarea { font: inherit; color: inherit }
+button { cursor: pointer }
+button:disabled, [aria-disabled='true'] { cursor: not-allowed }
+a[href], summary, label[for], select { cursor: pointer }
+img, svg { display: block; max-width: 100% }
+code, kbd, samp, .mono { font-family: var(--f-codigo) }
+code { font-size: .88em; padding: .1em .35em; border-radius: 5px; background: var(--sup-hover) }
+kbd {
+  display: inline-block; font-size: 11.5px; line-height: 1; padding: 3px 5px; border: 1px solid var(--borde-fuerte); border-bottom-width: 2px;
+  border-radius: 5px; color: var(--texto-2); background: var(--sup-panel-2); min-width: 20px; text-align: center;
+}
+hr { border: 0; border-top: 1px solid var(--borde); margin: var(--e6) 0 }
+
+/* El foco se ve siempre (≥ 3:1) y no se recorta. */
+:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; border-radius: 4px }
+:focus:not(:focus-visible) { outline: none }
+
+.sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; padding: 0 }
+.mut { color: var(--texto-3) }
+.num { font-variant-numeric: tabular-nums }
+
+/* Iconos: sprite con trazo recto de 1,5 px. El tamaño lo da el contexto. */
+.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: square; stroke-linejoin: miter }
+
+.salto {
+  position: fixed; left: var(--e2); top: -64px; z-index: 100; padding: var(--e2) var(--e3); border-radius: var(--r-control);
+  background: var(--sup-elevada); box-shadow: var(--sombra-flotante); transition: top var(--dur-media) var(--ease);
+}
+.salto:focus { top: var(--e2) }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important }
+}

@@ -1,0 +1,55 @@
+package web
+
+import (
+	"jighub/internal/migrate"
+	"jighub/internal/onboarding"
+)
+
+// Lo que cambia de un origen a otro en el asistente «Migrar desde …»: el vocabulario (pull request o merge request), el texto del token y,
+// si el origen admite una instalación propia (GitLab), el campo de su dirección. El resto de la pantalla es el mismo para todos.
+
+// migrateTerms son los textos propios de un origen.
+type migrateTerms struct {
+	Pulls       string // «pull requests» | «merge requests»
+	RepoHint    string
+	RepoExample string
+	TokenHint   string
+	ServerHint  string
+}
+
+const tokenKept = " Se guarda cifrado, se borra al terminar la migración y nunca se vuelve a mostrar."
+
+func termsFor(origin, label string) migrateTerms {
+	switch origin {
+	case "gitlab":
+		return migrateTerms{
+			Pulls:       "merge requests",
+			RepoExample: "grupo/proyecto",
+			RepoHint:    "Como grupo/proyecto o grupo/subgrupo/proyecto, o con la dirección completa.",
+			TokenHint: "Sin token, " + label + " aplica su límite anónimo y la migración se detiene a esperar cada vez que se agota; los proyectos privados no se ven. " +
+				"Un token de acceso de solo lectura (permiso read_api) quita ese tope y trae los privados." + tokenKept,
+			ServerHint: "Vacío es gitlab.com. Para una instalación propia, su dirección https, como https://git.empresa.com. Solo se conecta a direcciones públicas.",
+		}
+	}
+	return migrateTerms{
+		Pulls:       "pull requests",
+		RepoExample: "organizacion/proyecto",
+		RepoHint:    "Como dueño/repo o con la dirección completa.",
+		TokenHint: "Sin token, " + label + " deja 60 peticiones por hora y la migración se detiene a esperar cada vez que se agotan. Un token de solo lectura quita ese tope y trae los repositorios privados." +
+			tokenKept,
+	}
+}
+
+// onboardingPolicy es la política de direcciones del servicio de proyectos, o la más estricta si ese servicio no está conectado.
+func (s *Server) onboardingPolicy() onboarding.Policy {
+	if s.onb == nil {
+		return onboarding.Policy{}
+	}
+	return s.onb.Policy
+}
+
+// pullHint es lo que se explica de la pieza de pull requests en el formulario de cada origen.
+func pullHint(origin string) string {
+	word := migrate.PullWord(origin)
+	return "Los unidos cuelgan del @N de su fusión, con su descripción y su conversación. Los cerrados sin unir quedan como issues cerrados con la etiqueta «" + word + "»."
+}

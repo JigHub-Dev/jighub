@@ -1,0 +1,16 @@
+name: Una idea
+about: Algo que el proyecto podría hacer y todavía no hace.
+kind: idea
+body:
+  - type: textarea
+    id: problema
+    label: Qué problema resuelve
+    description: Quién lo sufre hoy y cómo.
+    required: true
+  - type: textarea
+    id: propuesta
+    label: Cómo lo imaginas
+    required: true
+  - type: textarea
+    id: alternativas
+    label: Alternativas que pensaste

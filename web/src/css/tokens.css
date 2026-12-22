@@ -1,0 +1,117 @@
+/*
+ * Tokens de jighub, por rol (no por valor). Un solo archivo de verdad para claro y oscuro.
+ * - Claro y oscuro están diseñados por separado con light-dark(); el oscuro no es una inversión.
+ * - Sigue a prefers-color-scheme; <html data-tema="claro|oscuro"> lo fuerza.
+ * - Neutros con matiz 265 y croma mínimo; un solo acento (cobalto, matiz 258).
+ * - Los pares texto/fondo se miden con web/medir-contraste.mjs (mínimo 4,5:1 texto, 3:1 controles).
+ */
+
+@font-face { font-family: 'Geist'; font-style: normal; font-weight: 100 900; font-display: swap; src: url('../fonts/geist.woff2') format('woff2-variations') }
+@font-face { font-family: 'Geist Mono'; font-style: normal; font-weight: 100 900; font-display: swap; src: url('../fonts/geist-mono.woff2') format('woff2-variations') }
+@font-face { font-family: 'Bricolage Grotesque'; font-style: normal; font-weight: 200 800; font-display: swap; src: url('../fonts/bricolage.woff2') format('woff2-variations') }
+
+:root {
+  color-scheme: light dark;
+
+  /* ---------- tipografía por función ---------- */
+  --f-ui: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --f-titulo: 'Bricolage Grotesque', 'Geist', ui-sans-serif, system-ui, sans-serif;
+  --f-codigo: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  --t-micro: 12px;      /* insignias, cifras auxiliares */
+  --t-pequeno: 13px;    /* controles densos, metadatos */
+  --t-cuerpo: 14px;     /* interfaz */
+  --t-lectura: 16px;    /* prosa (README, descripciones largas) */
+  --t-subtitulo: 16px;  /* título de sección */
+  --t-seccion: 20px;    /* título de página secundaria */
+  --t-pagina: 28px;     /* título de página */
+  --t-codigo: 13px;
+  --alto-linea-cuerpo: 1.5;
+  --alto-linea-lectura: 1.65;
+  --medida-lectura: 70ch;
+
+  /* ---------- escala de espacio (base 4 px) ---------- */
+  --e0: 2px; --e1: 4px; --e2: 8px; --e3: 12px; --e4: 16px; --e5: 20px; --e6: 24px;
+  --e8: 32px; --e10: 40px; --e12: 48px; --e16: 64px;
+
+  /* ---------- radios: fila 6, control 8, panel 12 ---------- */
+  --r-fila: 6px; --r-control: 8px; --r-panel: 12px; --r-pildora: 999px;
+
+  /* ---------- movimiento ---------- */
+  --dur-rapida: 100ms;   /* feedback de hover y pulsación */
+  --dur-media: 160ms;    /* cambios de estado */
+  --dur-lenta: 240ms;    /* capas y vistas */
+  --ease: cubic-bezier(.22, 1, .36, 1);
+
+  /* ---------- superficies ---------- */
+  --sup-lienzo: light-dark(oklch(.968 .003 265), oklch(.155 .005 265));
+  --sup-panel: light-dark(oklch(1 0 0), oklch(.195 .005 265));
+  --sup-panel-2: light-dark(oklch(.982 .002 265), oklch(.225 .006 265));
+  --sup-elevada: light-dark(oklch(1 0 0), oklch(.255 .007 265));
+  --sup-hover: light-dark(oklch(.2 .01 265 / .05), oklch(1 0 0 / .06));
+  --sup-activa: light-dark(oklch(.2 .01 265 / .08), oklch(1 0 0 / .1));
+  --sup-velo: oklch(0 0 0 / .4);
+
+  /* ---------- bordes ---------- */
+  --borde: light-dark(oklch(.925 .004 265), oklch(.285 .006 265));          /* separadores y paneles */
+  --borde-fuerte: light-dark(oklch(.87 .005 265), oklch(.37 .008 265));     /* botones con texto */
+  --borde-control: light-dark(oklch(.62 .012 265), oklch(.58 .014 265));    /* campos: ≥ 3:1 */
+
+  /* ---------- texto en tres niveles ---------- */
+  --texto: light-dark(oklch(.2 .01 265), oklch(.965 .003 265));
+  --texto-2: light-dark(oklch(.4 .012 265), oklch(.8 .008 265));
+  --texto-3: light-dark(oklch(.5 .012 265), oklch(.7 .01 265));
+
+  /* ---------- acción: cobalto, el único acento ---------- */
+  --accion: light-dark(oklch(.55 .19 258), oklch(.72 .14 252));
+  --accion-sobre: light-dark(oklch(1 0 0), oklch(.18 .04 258));              /* texto sobre --accion */
+  --accion-texto: light-dark(oklch(.5 .18 258), oklch(.8 .11 252));          /* enlaces y estados activos */
+  --accion-suave: light-dark(oklch(.962 .022 258), oklch(.285 .05 258));
+  --accion-anillo: light-dark(oklch(.55 .19 258 / .45), oklch(.72 .14 252 / .55));
+
+  /* ---------- estados: siempre con icono y texto además del color ---------- */
+  --ok-texto: light-dark(oklch(.47 .13 150), oklch(.8 .15 150));
+  --ok-fondo: light-dark(oklch(.955 .045 150), oklch(.3 .06 150));
+  --aviso-texto: light-dark(oklch(.48 .11 65), oklch(.83 .13 85));
+  --aviso-fondo: light-dark(oklch(.965 .05 90), oklch(.31 .06 80));
+  --peligro-texto: light-dark(oklch(.49 .17 25), oklch(.78 .14 25));
+  --peligro-fondo: light-dark(oklch(.955 .035 20), oklch(.3 .06 22));
+  --peligro-solido: light-dark(oklch(.5 .18 25), oklch(.72 .15 25));          /* botón destructivo */
+  --peligro-solido-sobre: light-dark(oklch(1 0 0), oklch(.2 .04 25));
+  --info-texto: light-dark(oklch(.46 .09 215), oklch(.8 .09 215));
+  --info-fondo: light-dark(oklch(.96 .03 215), oklch(.29 .045 215));
+  --neutro-fondo: light-dark(oklch(.95 .006 265), oklch(.3 .01 265));
+
+  /* ---------- diff: signo y gutter además del color ---------- */
+  --diff-add-fondo: light-dark(oklch(.968 .035 150), oklch(.245 .04 150));
+  --diff-add-gutter: light-dark(oklch(.925 .06 150), oklch(.295 .06 150));
+  --diff-add-texto: light-dark(oklch(.45 .13 150), oklch(.8 .15 150));
+  --diff-del-fondo: light-dark(oklch(.968 .028 20), oklch(.245 .045 20));
+  --diff-del-gutter: light-dark(oklch(.93 .05 20), oklch(.3 .07 20));
+  --diff-del-texto: light-dark(oklch(.48 .16 25), oklch(.8 .13 25));
+  --diff-coincide: light-dark(oklch(.9 .12 95), oklch(.42 .09 90));          /* resultado de búsqueda */
+
+  /* ---------- foco y selección ---------- */
+  --foco: light-dark(oklch(.55 .19 258), oklch(.78 .13 252));                 /* anillo ≥ 3:1 sobre cualquier superficie */
+  --seleccion: color-mix(in oklab, var(--accion) 28%, transparent);
+
+  /* ---------- flotantes: única capa con sombra ---------- */
+  --sombra-flotante: 0 0 0 1px light-dark(oklch(0 0 0 / .08), oklch(1 0 0 / .11)),
+    0 12px 32px -6px light-dark(oklch(0 0 0 / .16), oklch(0 0 0 / .6)),
+    0 2px 6px light-dark(oklch(0 0 0 / .06), oklch(0 0 0 / .35));
+
+  /* ---------- medidas del shell ---------- */
+  --alto-cab: 52px;
+  --alto-superior: 93px;          /* cabecera: ruta y pestañas; con segundo nivel, ver :has(.cab-sub) */
+  --ancho-marco: 1280px;          /* lo que ocupan, como máximo, la cabecera y las páginas */
+  --margen: var(--e8);            /* margen lateral de la cabecera y de las páginas */
+}
+
+:root:has(.cab-sub) { --alto-superior: 134px }
+@media (max-width: 700px) { :root { --margen: var(--e4) } }
+:root[data-tema='claro'] { color-scheme: light }
+:root[data-tema='oscuro'] { color-scheme: dark }
+
+/* Avatares: 8 tonos suaves estables por hash del nombre. Llevan iniciales y nombre, nunca solo color. */
+.av-0 { --h: 235 } .av-1 { --h: 350 } .av-2 { --h: 80 } .av-3 { --h: 190 }
+.av-4 { --h: 130 } .av-5 { --h: 25 } .av-6 { --h: 55 } .av-7 { --h: 165 }

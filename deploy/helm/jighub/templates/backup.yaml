@@ -1,0 +1,122 @@
+{{- if .Values.backup.enabled }}
+# Respaldos programados: CronJob con la imagen de deploy/backup/ (pg_dump, `jig backup`, tar de los datos de jighub, rclone opcional).
+# Monta los PVC del StatefulSet (jigd-data-<release>-0 y jighub-data-<release>-0), que son ReadWriteOnce: el pod va al mismo nodo que
+# jighub (podAffinity, backup.sameNode). Corre con el uid 10001, el mismo de jigd y jighub, y con el fsGroup del pod.
+{{- $db := .Values.backup.database }}
+{{- $pass := $db.passwordSecret }}
+{{- $backupsClaim := .Values.backup.persistence.backups.existingClaim | default (printf "%s-backups" .Release.Name) }}
+{{- if not .Values.backup.persistence.backups.existingClaim }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-backups
+  labels: { app: {{ .Release.Name }}-backup }
+  annotations:
+    helm.sh/resource-policy: keep   # un helm uninstall no borra los respaldos
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- if .Values.backup.persistence.backups.storageClass }}
+  storageClassName: {{ .Values.backup.persistence.backups.storageClass | quote }}
+  {{- end }}
+  resources: { requests: { storage: {{ .Values.backup.persistence.backups.size | quote }} } }
+---
+{{- end }}
+# Estado de los respaldos (last_attempt y last_success): lo escribe el CronJob y jighub lo monta de solo lectura (JIGHUB_BACKUP_STATUS_DIR).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-backup-status
+  labels: { app: {{ .Release.Name }}-backup }
+  annotations:
+    helm.sh/resource-policy: keep   # sin él, tras reinstalar jighub marcaría «nunca hubo respaldo» hasta el siguiente
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- if .Values.backup.persistence.status.storageClass }}
+  storageClassName: {{ .Values.backup.persistence.status.storageClass | quote }}
+  {{- end }}
+  resources: { requests: { storage: {{ .Values.backup.persistence.status.size | quote }} } }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-backup
+  labels: { app: {{ .Release.Name }}-backup }
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  {{- if .Values.backup.timeZone }}
+  timeZone: {{ .Values.backup.timeZone | quote }}
+  {{- end }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: {{ .Values.backup.activeDeadlineSeconds }}
+      ttlSecondsAfterFinished: 604800
+      template:
+        metadata:
+          labels: { app: {{ .Release.Name }}-backup }
+        spec:
+          restartPolicy: Never
+          {{- if .Values.image.pullSecret }}
+          imagePullSecrets: [{ name: {{ .Values.image.pullSecret }} }]
+          {{- end }}
+          securityContext: { fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+          {{- if .Values.backup.sameNode }}
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels: { app: {{ .Release.Name }} }
+          {{- end }}
+          containers:
+            - name: backup
+              image: "{{ .Values.image.backup }}:{{ .Values.image.tag }}"
+              args: ["once"]
+              env:
+                - { name: PGHOST, value: {{ required "backup.database.host es obligatorio con backup.enabled" $db.host | quote }} }
+                - { name: PGPORT, value: {{ $db.port | int64 | quote }} }
+                - { name: PGUSER, value: {{ $db.user | quote }} }
+                - { name: PGDATABASE, value: {{ $db.name | quote }} }
+                - { name: PGSSLMODE, value: {{ $db.sslmode | quote }} }
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: { name: {{ $pass.name | default .Values.existingSecret | quote }}, key: {{ $pass.key | quote }} }
+                - { name: JIG_HOME, value: /jigd/home }
+                - { name: JIGHUB_DATA, value: /jighub-data }
+                - { name: BACKUP_DIR, value: /backups }
+                - { name: BACKUP_STATUS_DIR, value: /status }
+                - { name: BACKUP_KEEP, value: {{ .Values.backup.keep | int64 | quote }} }
+                - { name: BACKUP_MIN_FREE_PCT, value: {{ .Values.backup.minFreePct | int64 | quote }} }
+                - { name: BACKUP_MAX_PCT, value: {{ .Values.backup.maxPct | int64 | quote }} }
+                - { name: HOME, value: /tmp }
+              {{- if .Values.backup.extraSecret }}
+              envFrom: [{ secretRef: { name: {{ .Values.backup.extraSecret | quote }}, optional: true } }]
+              {{- end }}
+              resources: {{ toYaml .Values.backup.resources | nindent 16 }}
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                runAsNonRoot: true
+                runAsUser: 10001
+                capabilities: { drop: [ALL] }
+              volumeMounts:
+                - { name: jigd-data, mountPath: /jigd, readOnly: {{ .Values.backup.jigdReadOnly }} }
+                - { name: jighub-data, mountPath: /jighub-data, readOnly: true }
+                - { name: backups, mountPath: /backups }
+                - { name: backup-status, mountPath: /status }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: jigd-data
+              persistentVolumeClaim: { claimName: jigd-data-{{ .Release.Name }}-0, readOnly: {{ .Values.backup.jigdReadOnly }} }
+            - name: jighub-data
+              persistentVolumeClaim: { claimName: jighub-data-{{ .Release.Name }}-0, readOnly: true }
+            - name: backups
+              persistentVolumeClaim: { claimName: {{ $backupsClaim }} }
+            - name: backup-status
+              persistentVolumeClaim: { claimName: {{ .Release.Name }}-backup-status }
+            - { name: tmp, emptyDir: {} }
+{{- end }}

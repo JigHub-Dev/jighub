@@ -1,0 +1,67 @@
+/* El inicio: galería para descubrir proyectos. */
+
+.gal-que { max-width: 46ch; margin: 0 auto var(--e5); text-align: center; color: var(--texto-2); font-size: var(--t-cuerpo); text-wrap: balance }
+
+.gal-busca { position: relative; display: flex; align-items: center; max-width: 720px; margin: var(--e4) auto var(--e10) }
+.gal-busca > .i { position: absolute; left: var(--e5); color: var(--texto-3); pointer-events: none }
+.gal-busca input {
+  width: 100%; height: 60px; padding: 0 56px; border: 1px solid var(--borde-fuerte); border-radius: var(--r-panel);
+  background: var(--fondo); color: var(--texto); font: inherit; font-size: 20px;
+}
+.gal-busca input::placeholder { color: var(--texto-3) }
+.gal-busca kbd { position: absolute; right: var(--e4) }
+.gal-busca input:focus + kbd { visibility: hidden }
+.gal-busca input::-webkit-search-cancel-button { width: 14px; height: 14px; cursor: pointer }
+
+.gal-filtros { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--e3) var(--e5); margin-bottom: var(--e6) }
+.gal-temas { display: flex; flex: 1; flex-wrap: wrap; gap: var(--e2); min-width: 0 }
+.gal-tema {
+  display: inline-flex; align-items: center; min-height: 32px; padding: 0 var(--e3); border: 1px solid var(--borde-fuerte); border-radius: var(--r-pildora);
+  color: var(--texto-2); font-size: var(--t-pequeno); text-decoration: none; white-space: nowrap;
+}
+.gal-tema:hover { background: var(--sup-hover); color: var(--texto) }
+.gal-tema[aria-current] { border-color: var(--accion-texto); background: var(--accion-suave); color: var(--accion-texto); font-weight: 600 }
+.gal-orden { display: inline-flex; gap: 2px; margin-left: auto; padding: 2px; border-radius: var(--r-control); background: var(--sup-hover) }
+.gal-orden a { display: inline-flex; align-items: center; min-height: 28px; padding: 0 var(--e3); border-radius: var(--r-fila); color: var(--texto-2); font-size: var(--t-pequeno); text-decoration: none; white-space: nowrap }
+.gal-orden a:hover { color: var(--texto) }
+.gal-orden a[aria-current] { background: var(--fondo); color: var(--texto); font-weight: 600; box-shadow: 0 0 0 1px var(--borde) }
+
+.gal-rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: var(--e10) var(--e6); margin: 0; padding: 0; list-style: none }
+.gal-item { position: relative; display: flex; flex-direction: column; gap: var(--e2); min-width: 0 }
+.gal-portada { aspect-ratio: 8 / 5; overflow: hidden; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-hover) }
+.gal-portada > * { display: block; width: 100%; height: 100%; object-fit: cover }
+.gal-portada > .gal-entera { object-fit: contain } /* una imagen del README (un rótulo ancho) se ve entera, no recortada */
+.gal-nombre { overflow-wrap: anywhere; color: var(--texto); font-size: 16px; text-decoration: none }
+.gal-nombre span { color: var(--texto-3) }
+.gal-nombre:hover b { text-decoration: underline; text-underline-offset: 3px }
+/* La tarjeta entera abre el proyecto; el nombre del enlace sigue siendo solo autor/proyecto. */
+.gal-item .gal-nombre::after { content: ''; position: absolute; inset: 0; border-radius: var(--r-panel) }
+.gal-item .gal-nombre:focus-visible { outline: none }
+.gal-item .gal-nombre:focus-visible::after { outline: 2px solid var(--accion-texto); outline-offset: 4px }
+.gal-frase { margin: 0; color: var(--texto-2); line-height: 1.5; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+.gal-datos { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e1) var(--e4); margin: 0; color: var(--texto-3); font-size: var(--t-micro) }
+.gal-datos span { display: inline-flex; align-items: center; gap: var(--e1) }
+.gal-datos .i { width: 12px; height: 12px }
+.gal-datos b { color: var(--texto-2) }
+
+.gal-resultados { max-width: 780px; margin: 0 auto }
+.gal-cuenta { margin: var(--e6) 0 var(--e3); font-size: 16px }
+.gal-cuenta:first-child { margin-top: 0 }
+.gal-lista { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--borde) }
+.gal-lista li { position: relative; display: flex; flex-direction: column; gap: var(--e2); padding: var(--e4) var(--e3); border-bottom: 1px solid var(--borde) }
+.gal-lista li:hover { background: var(--sup-hover) }
+.gal-lista .gal-nombre::after { content: ''; position: absolute; inset: 0 }
+
+@media (max-width: 700px) {
+  .gal-filtros { flex-direction: column; align-items: stretch }
+  .gal-busca { margin: 0 0 var(--e6) }
+  .gal-busca input { height: 52px; font-size: 16px }
+  .gal-busca kbd { display: none }
+  .gal-temas { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; padding-bottom: var(--e1); scrollbar-width: none }
+  .gal-orden { align-self: flex-start; margin-left: 0 }
+  .gal-rejilla { gap: var(--e8) var(--e4) }
+}
+@media (max-width: 700px), (pointer: coarse) {
+  .gal-tema { min-height: 44px }
+  .gal-orden a { min-height: 40px }
+}

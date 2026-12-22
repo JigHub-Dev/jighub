@@ -1,0 +1,62 @@
+/* Visores de archivo: tablas CSV/TSV, notebooks, SVG, JSON e imágenes. Solo tokens del sistema; claro y oscuro salen de los mismos valores. */
+
+/* ---------- tabla ---------- */
+.tabla-marco { overflow: auto; max-height: 74vh; background: var(--sup-panel) }
+.tabla-marco:focus-visible { outline-offset: -2px }
+.tabla-datos { border-collapse: separate; border-spacing: 0; min-width: 100%; font: 400 var(--t-cuerpo)/1.45 var(--f-ui); font-variant-numeric: tabular-nums }
+.tabla-datos th, .tabla-datos td { max-width: 36ch; padding: 6px var(--e3); border-bottom: 1px solid var(--borde); border-right: 1px solid var(--borde); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left }
+.tabla-datos thead th { position: sticky; top: 0; z-index: 2; background: var(--sup-panel-2); font-weight: 600; color: var(--texto); border-bottom-color: var(--borde-fuerte) }
+.tabla-datos th.vacia { color: var(--texto-3); font-weight: 500; font-style: italic }
+.tabla-datos .num { text-align: right }
+.tabla-datos td { color: var(--texto) }
+.tabla-datos tbody tr:hover > * { background: var(--sup-hover) }
+.tabla-datos .tn { position: sticky; left: 0; z-index: 1; width: 4.5rem; min-width: 4.5rem; text-align: right; background: var(--sup-panel-2); color: var(--texto-3); font: 500 var(--t-pequeno)/1.45 var(--f-codigo); font-variant-numeric: tabular-nums }
+.tabla-datos thead .tn { z-index: 3 }
+.tabla-pie { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--e2) var(--e4); min-height: 44px; padding: var(--e1) var(--e3); border-top: 1px solid var(--borde); background: var(--sup-panel-2); color: var(--texto-2); font-size: var(--t-pequeno) }
+.tabla-paginas { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e1) var(--e2) }
+.tabla-pagina { padding: 0 var(--e2); color: var(--texto) ; font-weight: 500 }
+
+/* ---------- imágenes y SVG ---------- */
+.imagen-marco img { background: none }
+.imagen-marco img.sin-medidas { width: min(100%, 480px) }
+.imagen-svg img { min-width: min(100%, 256px) }
+.aviso-visor { background: var(--aviso-fondo); color: var(--aviso-texto) }
+
+/* ---------- JSON formateado: las mismas filas de 24 px que el código, sin autoría ni enlaces ---------- */
+.vista-json .f > .n { cursor: default }
+.vista-json .f > .n:hover { color: var(--texto-3) }
+
+/* ---------- notebook ---------- */
+.cuaderno { padding: var(--e4) var(--e5) var(--e6); background: var(--sup-panel) }
+.cuaderno > .aviso-autoria { margin: calc(-1 * var(--e4)) calc(-1 * var(--e5)) var(--e4) }
+.nb-celda + .nb-celda { margin-top: var(--e4) }
+.nb-fila { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: var(--e3); align-items: start }
+.nb-fila + .nb-fila { margin-top: var(--e2) }
+.nb-etq { padding-top: var(--e2); text-align: right; font: 500 var(--t-pequeno)/1.5 var(--f-codigo); color: var(--texto-3); white-space: nowrap }
+.nb-codigo { margin: 0; padding: var(--e3) var(--e4); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel-2); overflow: auto; font: 400 var(--t-codigo)/1.6 var(--f-codigo); tab-size: 4 }
+.nb-codigo code { padding: 0; border: 0; background: none; font: inherit; white-space: pre }
+.nb-codigo:focus-visible, .nb-texto-salida:focus-visible { outline-offset: 0 }
+.nb-cruda { color: var(--texto-2); white-space: pre-wrap }
+.nb-texto { min-width: 0; padding: 0 var(--e1) }
+.nb-texto .prosa { max-width: none; font-size: var(--t-cuerpo); line-height: var(--alto-linea-cuerpo) }
+.nb-texto .prosa h1 { font-size: 24px }
+.nb-texto .prosa h2 { font-size: 20px }
+.nb-cuerpo-salida { min-width: 0 }
+.nb-texto-salida { margin: 0; padding: var(--e2) var(--e3); overflow: auto; max-height: 28rem; font: 400 var(--t-codigo)/1.55 var(--f-codigo); white-space: pre; color: var(--texto) }
+.nb-stderr { background: var(--aviso-fondo); color: var(--aviso-texto); border-radius: var(--r-fila) }
+.nb-error { background: var(--peligro-fondo); color: var(--peligro-texto); border-radius: var(--r-fila) }
+.nb-error-titulo { padding: var(--e2) var(--e3) 0; color: var(--peligro-texto); font-weight: 600 }
+.nb-imagen { display: block; max-width: 100%; height: auto; border: 1px solid var(--borde); border-radius: var(--r-fila); background: oklch(1 0 0) } /* los gráficos de matplotlib suelen traer fondo transparente y tinta oscura */
+.nb-nota { padding: var(--e1) var(--e3); color: var(--texto-3); font-size: var(--t-pequeno) }
+@media (max-width: 700px) {
+  .cuaderno { padding: var(--e3) }
+  .cuaderno > .aviso-autoria { margin: calc(-1 * var(--e3)) calc(-1 * var(--e3)) var(--e3) }
+  .nb-fila { grid-template-columns: minmax(0, 1fr); gap: var(--e1) }
+  .nb-etq { padding-top: 0; text-align: left }
+  .nb-salida .nb-etq { display: none }
+}
+
+/* ---------- markdown: casillas de tarea de solo lectura, tablas y código anchos ---------- */
+.prosa li:has(> input[type='checkbox']) { list-style: none; margin-left: -1.3em }
+.prosa input[type='checkbox'][disabled] { vertical-align: -1px; accent-color: var(--accion) }
+.prosa table:focus-visible, .prosa pre:focus-visible { outline-offset: 0 }

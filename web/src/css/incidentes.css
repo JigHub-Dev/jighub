@@ -1,0 +1,47 @@
+/* Incidentes: lista, página de un incidente, línea de tiempo y notas de postmortem. Solo tokens. */
+.tabla-incidentes th[scope='row'] { min-width: 12rem }
+.tabla-incidentes td.num { font-variant-numeric: tabular-nums; white-space: nowrap }
+.inc-motivo { display: block; margin-top: var(--e1); font-size: var(--t-micro); font-weight: 400; color: var(--texto-3) }
+.inc-pie { margin-top: var(--e3); max-width: var(--medida-lectura); font-size: var(--t-pequeno); color: var(--texto-2) }
+
+.inc-grid { display: grid; gap: var(--e5); grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem); align-items: start }
+.inc-col { display: grid; gap: var(--e5); min-width: 0 }
+.inc-col > * { min-width: 0 }
+@media (max-width: 860px) {
+  .inc-grid { grid-template-columns: minmax(0, 1fr) }
+}
+
+.inc-datos { margin: 0; display: grid; gap: var(--e3) }
+.inc-datos dt { font-size: var(--t-micro); color: var(--texto-3) }
+.inc-datos dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3); margin: 2px 0 0; font-size: var(--t-cuerpo) }
+.inc-culpable, .inc-culpable-datos { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3) }
+.inc-culpable-datos { margin-top: var(--e2); font-size: var(--t-pequeno) }
+.inc-salida { margin-bottom: var(--e3); padding: var(--e3); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel-2); font-size: var(--t-codigo); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto }
+.inc-huecos ul { margin: var(--e2) 0 0; padding-left: var(--e4); display: grid; gap: var(--e1) }
+
+/* Línea de tiempo: un riel con un nodo por hito; el icono y el título dicen el estado, el color solo lo refuerza. */
+.linea { list-style: none; margin: 0; padding: 0; display: grid }
+.linea-hito { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: var(--e3); padding-bottom: var(--e4) }
+.linea-hito:last-child { padding-bottom: 0 }
+.linea-hito::before { content: ''; position: absolute; left: 13px; top: 30px; bottom: 2px; width: 2px; background: var(--borde) }
+.linea-hito:last-child::before { display: none }
+.linea-nodo { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid currentColor; border-radius: 50%; background: var(--sup-panel-2); color: var(--texto-2) }
+.linea-peligro .linea-nodo { background: var(--peligro-fondo); color: var(--peligro-texto) }
+.linea-ok .linea-nodo { background: var(--ok-fondo); color: var(--ok-texto) }
+.linea-aviso .linea-nodo { background: var(--aviso-fondo); color: var(--aviso-texto) }
+.linea-info .linea-nodo { background: var(--info-fondo); color: var(--info-texto) }
+.linea-cuerpo { min-width: 0; padding-top: var(--e1) }
+.linea-titulo { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--e1) var(--e3); font-size: var(--t-cuerpo) }
+.linea-hora { font-size: var(--t-pequeno); font-variant-numeric: tabular-nums; color: var(--texto-3) }
+.linea-detalle { margin-top: 2px; font-size: var(--t-pequeno); overflow-wrap: anywhere }
+.linea-enlaces { display: flex; flex-wrap: wrap; gap: var(--e1) var(--e3); margin-top: var(--e1); font-size: var(--t-pequeno) }
+
+/* Notas de postmortem: una debajo de otra, separadas por una línea; las más antiguas arriba. */
+.notas { list-style: none; margin: 0; padding: 0; display: grid }
+.nota { display: grid; gap: var(--e2); padding: var(--e4) 0 }
+.nota:first-child { padding-top: 0 }
+.nota + .nota { border-top: 1px solid var(--borde) }
+.nota:target { outline: 2px solid var(--foco); outline-offset: var(--e2); border-radius: var(--r-fila) }
+.nota-cab { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--e1) var(--e3); font-size: var(--t-pequeno) }
+.nota-cab time { color: var(--texto-3); font-variant-numeric: tabular-nums }
+.nota-form { margin-top: var(--e4); padding-top: var(--e4); border-top: 1px solid var(--borde) }

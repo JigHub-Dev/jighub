@@ -1,0 +1,307 @@
+// Package issueimport importa issues desde GitHub o GitLab a un proyecto de jighub con sus API REST públicas.
+//
+// El motor (paginación, límites, idempotencia, progreso, autoría «sistema» y neutralización de `#N` y `@usuario`) es
+// común; cada origen es un Provider (github.go, gitlab.go) que lee su API y entrega issues y comentarios en un modelo
+// neutro (model.go).
+//
+// Sin token usa el límite anónimo del origen. Con token (modo prueba) sube el límite: el token vive solo en memoria, en el
+// cliente de una importación; no se guarda en la base, no va en la URL y no se escribe en registros ni en mensajes de error.
+package issueimport
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"jighub/internal/netguard"
+)
+
+// UserAgent no lleva datos de nadie.
+const UserAgent = "jighub-import"
+
+// Familias de error que la web distingue con errors.Is. Cada origen les pone su propio texto (originErr).
+var (
+	ErrRepoName = errors.New("nombre de repositorio no válido")
+	ErrServer   = errors.New("servidor no válido")
+	ErrOrigin   = errors.New("origen no válido")
+	ErrNotFound = errors.New("no encontrado")
+	ErrAuth     = errors.New("token rechazado")
+)
+
+// originErr es un error con el texto de un origen que cuenta como una de las familias de arriba.
+type originErr struct {
+	kind error
+	msg  string
+}
+
+func (e *originErr) Error() string { return e.msg }
+func (e *originErr) Unwrap() error { return e.kind }
+
+func newErr(kind error, msg string) error { return &originErr{kind: kind, msg: msg} }
+
+// RateLimitError es el límite de peticiones agotado: Reset es cuándo se libera.
+type RateLimitError struct {
+	Origin        string // GitHub, GitLab
+	Anonymous     string // cómo se describe el límite sin token
+	Reset         time.Time
+	Authenticated bool
+	now           time.Time
+}
+
+func (e *RateLimitError) Error() string {
+	limite := e.Anonymous
+	if e.Authenticated {
+		limite = "el límite de peticiones del token"
+	}
+	if e.Reset.IsZero() {
+		return e.Origin + " agotó el límite de peticiones (" + limite + "). Espera un rato y vuelve a importar"
+	}
+	return fmt.Sprintf("%s agotó el límite de peticiones (%s). Se libera a las %s UTC (%s)", e.Origin, limite, e.Reset.UTC().Format("15:04"), humanWait(e.Reset.Sub(e.now)))
+}
+
+func humanWait(d time.Duration) string {
+	switch {
+	case d <= 0:
+		return "ya"
+	case d < 90*time.Second:
+		return "en menos de un minuto"
+	case d < 90*time.Minute:
+		return fmt.Sprintf("en %d min", int(d.Round(time.Minute)/time.Minute))
+	}
+	return fmt.Sprintf("en %d h", int(d.Round(time.Hour)/time.Hour))
+}
+
+// Limit es lo que una respuesta dice del cupo de peticiones.
+type Limit struct {
+	Remaining int       // -1 si la respuesta no lo dice
+	Reset     time.Time // cero si no lo dice
+	Ignore    bool      // la respuesta tiene cupo aparte (la búsqueda de GitHub): no cuenta
+}
+
+// spec es lo que cambia de un origen a otro en la capa HTTP.
+type spec struct {
+	headers   func(h http.Header, token string)
+	limits    func(h http.Header) Limit
+	notFound  error
+	auth      error
+	forbidden bool // un 403 que no es de límite es de acceso: se informa como token rechazado
+	anonymous string
+}
+
+// Core es la capa HTTP común: guarda el token, lleva la cuenta del cupo y traduce los fallos. Un Core es de una importación.
+type Core struct {
+	// Base es la dirección de la API; las pruebas la apuntan a un servidor local.
+	Base string
+	HTTP *http.Client
+	// Now es el reloj (las pruebas lo cambian).
+	Now func() time.Time
+	// Max son los topes (topes.go).
+	Max Limits
+
+	name  string
+	token string
+	spec  spec
+
+	mu        sync.Mutex
+	remaining int // -1 si no se conoce
+	reset     time.Time
+	requests  int
+	bytes     int64 // descargados
+	oversized int
+}
+
+func newCore(name, base, token string, s spec) *Core {
+	c := &Core{Base: base, Now: time.Now, Max: DefaultLimits, name: name, token: strings.TrimSpace(token), spec: s, remaining: -1}
+	// El cliente común de salida (netguard): admite la red interna porque la dirección es la fija del origen; con un servidor que
+	// escribe quien importa se llama a BlockPrivate. El token solo viaja a la base: una redirección a otro sitio, o de https a
+	// http, no se sigue.
+	c.HTTP = netguard.NewClient(netguard.Options{AllowPrivate: true, Timeout: 30 * time.Second, MaxRedirects: 4})
+	c.setTransport(netguard.Transport(true))
+	return c
+}
+
+var errPrivateServer = newErr(ErrServer, "ese servidor está en una red interna; quien administra la instalación lo puede permitir con JIGHUB_IMPORT_ALLOW_PRIVATE")
+
+// BlockPrivate deja al cliente hablar solo con direcciones públicas, comprobadas al conectar. Es para un servidor que escribe
+// quien importa.
+func (c *Core) BlockPrivate() { c.setTransport(netguard.Transport(false)) }
+
+func (c *Core) setTransport(tr *http.Transport) {
+	tr.MaxResponseHeaderBytes = maxHeaders
+	c.HTTP.Transport = tr
+}
+
+// Authenticated dice si hay token.
+func (c *Core) Authenticated() bool { return c.token != "" }
+
+// Requests es cuántas peticiones se hicieron.
+func (c *Core) Requests() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.requests
+}
+
+// String no deja ver el token si alguien imprime el cliente.
+func (c *Core) String() string { return "issueimport.Core{" + c.Base + "}" }
+
+// GoString idem para %#v.
+func (c *Core) GoString() string { return c.String() }
+
+func (c *Core) rateLimit(reset time.Time) *RateLimitError {
+	return &RateLimitError{Origin: c.name, Anonymous: c.spec.anonymous, Reset: reset, Authenticated: c.Authenticated(), now: c.Now()}
+}
+
+func (c *Core) checkLimit() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.remaining == 0 && c.Now().Before(c.reset) {
+		return c.rateLimit(c.reset)
+	}
+	return nil
+}
+
+// get hace una petición GET y decodifica el JSON en out. Devuelve las cabeceras para paginar.
+func (c *Core) get(ctx context.Context, rawURL string, out any) (http.Header, error) {
+	h, body, err := c.fetch(ctx, rawURL)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return nil, c.unreadable(err)
+	}
+	return h, nil
+}
+
+// fetch hace la petición y devuelve el cuerpo, con sus topes.
+// fetch suelta el turno y la memoria mientras espera al origen y los vuelve a pedir antes de procesar lo que llegó.
+func (c *Core) fetch(ctx context.Context, rawURL string) (http.Header, []byte, error) {
+	l := leaseOf(ctx)
+	l.drop()
+	h, body, err := c.download(ctx, rawURL)
+	if herr := l.hold(ctx); herr != nil && err == nil {
+		return nil, nil, herr
+	}
+	return h, body, err
+}
+
+type smallKey struct{}
+
+// checkBytes es lo más que se lee al comprobar un origen antes de tener turno.
+const checkBytes = 1 << 20
+
+func (c *Core) download(ctx context.Context, rawURL string) (http.Header, []byte, error) {
+	if err := c.checkLimit(); err != nil {
+		return nil, nil, err
+	}
+	c.mu.Lock()
+	spent := c.bytes
+	c.mu.Unlock()
+	if spent > c.Max.Bytes {
+		return nil, nil, &budgetError{fmt.Sprintf("lo descargado de %s pasa de %d MiB", c.name, c.Max.Bytes>>20)}
+	}
+	u, err := url.Parse(rawURL)
+	base, berr := url.Parse(c.Base)
+	if err != nil || berr != nil || u.Host != base.Host || u.Scheme != base.Scheme {
+		return nil, nil, errors.New("la dirección no es de la API de " + c.name)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, nil, c.unreadable(err)
+	}
+	req.Header.Set("User-Agent", UserAgent)
+	c.spec.headers(req.Header, c.token)
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		// El error de net/http lleva la URL, que nunca lleva el token; aun así no se pasa el error tal cual.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		if errors.Is(err, netguard.ErrBlocked) {
+			return nil, nil, fmt.Errorf("no pude hablar con %s: %w", c.name, errPrivateServer)
+		}
+		return nil, nil, c.transport(ctx, err)
+	}
+	defer resp.Body.Close()
+	lim := c.spec.limits(resp.Header)
+	c.mu.Lock()
+	c.requests++
+	if !lim.Ignore {
+		if lim.Remaining >= 0 {
+			c.remaining = lim.Remaining
+		}
+		if !lim.Reset.IsZero() {
+			c.reset = lim.Reset
+		}
+	}
+	remaining, reset := c.remaining, c.reset
+	c.mu.Unlock()
+	// De una respuesta que no es 200 solo interesa el mensaje.
+	page := c.Max.PageBytes
+	if ctx.Value(smallKey{}) != nil {
+		page = min(page, checkBytes)
+	}
+	read := int64(page) + 1
+	if resp.StatusCode != http.StatusOK {
+		read = maxErrorBody
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, read))
+	if err != nil {
+		return nil, nil, c.transport(ctx, err)
+	}
+	c.mu.Lock()
+	c.bytes += int64(len(body))
+	c.mu.Unlock()
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		if len(body) > c.Max.PageBytes {
+			return nil, nil, &pageError{fmt.Sprintf("una respuesta de %s pasa de %d MiB", c.name, c.Max.PageBytes>>20)}
+		}
+	case resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && (remaining == 0 || resp.Header.Get("Retry-After") != "")):
+		rl := c.rateLimit(reset)
+		if ra, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
+			rl.Reset = c.Now().Add(time.Duration(ra) * time.Second)
+		}
+		return nil, nil, rl
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, nil, c.spec.notFound
+	case resp.StatusCode == http.StatusUnauthorized || (resp.StatusCode == http.StatusForbidden && c.spec.forbidden):
+		if c.token == "" { // no hay token que rechazar
+			return nil, nil, newErr(ErrAuth, c.name+" pide un token para leer esto")
+		}
+		return nil, nil, c.spec.auth
+	default:
+		return nil, nil, &plainErr{msg: fmt.Sprintf("%s respondió %d: %s", c.name, resp.StatusCode, Clip(scrub(apiMessage(body), c.token), 200))}
+	}
+	return resp.Header, body, nil
+}
+
+func apiMessage(body []byte) string {
+	var m struct {
+		Message json.RawMessage `json:"message"` // sin construirlo si no es un texto
+	}
+	var s string
+	if json.Unmarshal(body, &m) == nil && json.Unmarshal(m.Message, &s) == nil && s != "" {
+		return s // se recorta después de quitarle el token: cortado a la mitad no se reconocería
+	}
+	return "sin detalle"
+}
+
+// isLoopback dice si el servidor es de esta misma máquina (el único caso en que se acepta http).
+func isLoopback(host string) bool {
+	host = strings.ToLower(host)
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}

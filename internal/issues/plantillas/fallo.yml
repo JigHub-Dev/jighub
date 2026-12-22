@@ -1,0 +1,42 @@
+name: Algo no funciona
+about: Cuenta qué hiciste, qué esperabas y qué pasó.
+kind: issue
+labels:
+  - bug
+body:
+  - type: markdown
+    value: Cuanto más concreto sea el paso a paso, antes lo puede arreglar una persona o un agente.
+  - type: textarea
+    id: que-paso
+    label: Qué pasó
+    description: Lo que ves, con el mensaje de error si hay uno.
+    required: true
+  - type: textarea
+    id: esperaba
+    label: Qué esperabas que pasara
+    required: true
+  - type: textarea
+    id: reproducir
+    label: Cómo reproducirlo
+    description: Los pasos, uno por línea.
+    placeholder: |
+      1. Abro un cambio con tres archivos
+      2. Pulso «Aprobar»
+      3. ...
+  - type: input
+    id: version
+    label: Versión
+    description: El cambio del tronco donde lo viste, por ejemplo @81.
+    placeholder: "@81"
+  - type: dropdown
+    id: gravedad
+    label: Cuánto molesta
+    options:
+      - Me bloquea
+      - Hay un rodeo
+      - Es un detalle
+  - type: checkboxes
+    id: comprobado
+    label: Antes de enviar
+    options:
+      - Busqué un issue igual y no lo encontré

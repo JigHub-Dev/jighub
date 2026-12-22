@@ -1,0 +1,40 @@
+package web
+
+import (
+	"jighub/internal/gallery"
+	"jighub/internal/web/ui"
+)
+
+// ---------- Ajustes de proyecto → Presentación → Portada ----------
+
+templ coverSection(vm PresentationVM) {
+	<section class="seccion" aria-labelledby="portada-t">
+		<h2 id="portada-t">Portada</h2>
+		<p class="mut">La imagen de la tarjeta del proyecto en el inicio. Sin una subida aquí se usa la primera imagen del README y, si no tiene, una generada.</p>
+		<figure class="portada-previa">
+			<div class="portada-marco">
+				if vm.CoverSrc != "" {
+					<img src={ vm.CoverSrc } alt="Portada actual del proyecto" width="320" height="200"/>
+				} else {
+					@templ.Raw(gallery.Generated(vm.Ref.Project.ID))
+				}
+			</div>
+			<figcaption>{ vm.CoverFrom }</figcaption>
+		</figure>
+		<form class="form form-ancho rel-subir" method="post" enctype="multipart/form-data" hx-boost="false" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes" + gallery.CoverPath) }>
+			<div class="campo">
+				<label for="portada-archivo">Imagen nueva</label>
+				<input class="entrada" id="portada-archivo" type="file" name="portada" accept="image/png,image/jpeg,image/webp,image/gif" required/>
+				<p class="campo-ayuda">JPG, PNG, WebP o GIF de hasta 4 MB. Se ve mejor apaisada, en proporción 8 a 5 (1280 por 800). Se guarda como JPEG, sin los datos de la cámara. De un GIF animado se usa el primer fotograma; el WebP animado no se admite.</p>
+			</div>
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Subir portada", Type: "submit"})
+			</div>
+		</form>
+		if vm.CoverUploaded {
+			<form class="portada-quitar" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes" + gallery.CoverPath + "/quitar") }>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar la imagen subida", Type: "submit"})
+			</form>
+		}
+	</section>
+}

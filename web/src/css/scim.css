@@ -1,0 +1,16 @@
+/* Aprovisionamiento SCIM: datos de conexión, reglas y subtítulo de formulario. */
+
+.scim-datos { display: grid; grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr); gap: var(--e3) var(--e5); align-items: baseline; margin: 0 }
+.scim-datos dt { color: var(--texto-2); font-size: var(--t-pequeno) }
+.scim-datos dd { margin: 0; min-width: 0 }
+.scim-datos dd > code, .scim-datos dd code { font: 500 var(--t-codigo)/1.5 var(--f-codigo) }
+.scim-datos .secreto { max-width: 40rem }
+
+.scim-sub { font: 600 var(--t-cuerpo)/1.4 var(--f-titulo); margin: var(--e6) 0 var(--e3) }
+
+.scim-reglas { margin: 0; padding-left: 1.2em; display: grid; gap: var(--e2); max-width: var(--medida-lectura) }
+
+@media (max-width: 560px) {
+  .scim-datos { grid-template-columns: minmax(0, 1fr); gap: var(--e1) }
+  .scim-datos dd + dt { margin-top: var(--e3) }
+}

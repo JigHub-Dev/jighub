@@ -1,0 +1,344 @@
+package accounts
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/audit"
+	"jighub/internal/candado"
+	"jighub/internal/rls"
+	"jighub/internal/store"
+)
+
+// Borrar la propia cuenta (docs/CUENTAS-Y-PERMISOS.md, «Tus datos y borrar la cuenta»). La fila de la cuenta se queda sin datos
+// personales y con un nombre «cuenta-borrada-…», para que lo escrito en proyectos ajenos siga teniendo autor; todo lo que sirve
+// para entrar o actuar se borra o se revoca.
+
+// DeletedHandlePrefix empieza el nombre que queda en una cuenta borrada. Nadie puede elegir uno así.
+const DeletedHandlePrefix = "cuenta-borrada"
+
+// ClosingBlocker es algo que la persona tiene que resolver antes. Href vacío: no hay pantalla a la que ir.
+type ClosingBlocker struct{ Msg, Href, Label string }
+
+// ClosingProject es un proyecto que desaparece con la cuenta.
+type ClosingProject struct {
+	Project store.Project
+	Name    string // org/proyecto
+	Others  int    // otras personas con acceso directo, que lo pierden
+}
+
+// ClosingPlan es lo que pasará si la persona borra su cuenta.
+type ClosingPlan struct {
+	Handle   string
+	Blockers []ClosingBlocker
+	Projects []ClosingProject
+	Orgs     []store.Organization // las que se quedan vacías
+	Leaves   []string             // las que siguen sin ella
+	Agents   []string
+	Counts   store.BajaRecuentoRow
+}
+
+// ClosingInput es lo que la persona confirmó.
+type ClosingInput struct {
+	Typed       string             // su nombre de usuario, escrito
+	Delete      map[uuid.UUID]bool // proyectos que marcó para borrar
+	InstanceOrg uuid.UUID          // la organización de la instalación: no se vacía
+	// DeleteProject borra un proyecto por el camino de siempre (jig primero).
+	DeleteProject func(context.Context, store.Project) error
+}
+
+// Closed es lo que quedó hecho.
+type Closed struct {
+	Handle   string // el nombre que queda en lo que escribió
+	Projects int
+	Runners  []uuid.UUID // hay que avisar a jigd de estos
+}
+
+type closing struct {
+	user    store.User
+	orgs    []store.Organization
+	agents  []store.User // suyos y de las organizaciones que se vacían
+	ids     []uuid.UUID  // la persona y esos agentes
+	orgIDs  []uuid.UUID
+	members []store.BajaMembresiasRow
+}
+
+func crossOrg(ctx context.Context) context.Context {
+	return rls.Maintenance(ctx, "borrar una cuenta toca todas las organizaciones donde estuvo; cada consulta filtra por sus ids")
+}
+
+func (s *Service) closingOf(ctx context.Context, q *store.Queries, id uuid.UUID) (closing, error) {
+	var out closing
+	var err error
+	if out.user, err = q.GetUser(ctx, id); err != nil {
+		return out, err
+	}
+	if out.orgs, err = q.BajaOrgsPropias(ctx, id); err != nil {
+		return out, err
+	}
+	out.orgIDs = []uuid.UUID{}
+	for _, o := range out.orgs {
+		out.orgIDs = append(out.orgIDs, o.ID)
+	}
+	if out.agents, err = q.ListAgentsOfUser(ctx, &id); err != nil {
+		return out, err
+	}
+	ofOrgs, err := q.BajaAgentesDeOrgs(ctx, out.orgIDs)
+	if err != nil {
+		return out, err
+	}
+	out.agents = append(out.agents, ofOrgs...)
+	out.ids = []uuid.UUID{id}
+	for _, a := range out.agents {
+		out.ids = append(out.ids, a.ID)
+	}
+	out.members, err = q.BajaMembresias(ctx, id)
+	return out, err
+}
+
+// blockers son los motivos por los que la cuenta todavía no se puede borrar.
+func (s *Service) blockers(ctx context.Context, q *store.Queries, cl closing, instanceOrg uuid.UUID) ([]ClosingBlocker, error) {
+	var out []ClosingBlocker
+	if cl.user.IsInstanceAdmin {
+		err := lastAdminGuard(ctx, q, cl.user.ID, "borrar")
+		if KindOf(err) == KindConflict {
+			out = append(out, ClosingBlocker{Msg: err.Error(), Href: "/admin/cuentas", Label: "Cuentas de la instalación"})
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	for _, o := range cl.orgs {
+		others, err := q.BajaOtrasPersonas(ctx, store.BajaOtrasPersonasParams{OrgID: o.ID, UserID: cl.user.ID})
+		if err != nil {
+			return nil, err
+		}
+		members := "/orgs/" + o.Slug + "/miembros"
+		switch {
+		case others > 0:
+			out = append(out, ClosingBlocker{Msg: "Eres la única dueña de " + o.Slug + " y hay más personas en ella: propón a otra como dueña y espera a que lo acepte.", Href: members, Label: "Miembros de " + o.Slug})
+		case o.ID == instanceOrg:
+			out = append(out, ClosingBlocker{Msg: o.Slug + " es la organización de esta instalación: propón a otra persona como dueña y espera a que lo acepte.", Href: members, Label: "Miembros de " + o.Slug})
+		}
+		paid, err := q.BajaPlanDePago(ctx, o.ID)
+		if err != nil {
+			return nil, err
+		}
+		if paid {
+			out = append(out, ClosingBlocker{Msg: o.Slug + " tiene un plan de pago activo: cancélalo antes.", Href: "/orgs/" + o.Slug + "/facturacion", Label: "Facturación de " + o.Slug})
+		}
+	}
+	waiting, err := q.BajaPropuestasEsperando(ctx, store.BajaPropuestasEsperandoParams{Ids: cl.ids, Orgs: cl.orgIDs})
+	if err != nil {
+		return nil, err
+	}
+	if waiting > 0 {
+		out = append(out, ClosingBlocker{Msg: "Hay una propuesta tuya, o con algo que subiste, esperando la aprobación de jig: espera a que se resuelva."})
+	}
+	busy, err := q.BajaImportacionesEnMarcha(ctx, store.BajaImportacionesEnMarchaParams{UserID: cl.user.ID, Orgs: cl.orgIDs})
+	if err != nil {
+		return nil, err
+	}
+	if busy > 0 {
+		out = append(out, ClosingBlocker{Msg: "Hay una importación o una migración tuya sin terminar: espera a que acabe o cancélala."})
+	}
+	return out, nil
+}
+
+// PlanClosing dice qué pasará al borrar la cuenta de quien lo pide.
+func (s *Service) PlanClosing(ctx context.Context, c Caller, instanceOrg uuid.UUID) (ClosingPlan, error) {
+	if !c.Actor.IsHuman() {
+		return ClosingPlan{}, s.denied(ctx, c, nil, "account.delete", "user", c.Actor.Handle)
+	}
+	ctx = crossOrg(ctx)
+	cl, err := s.closingOf(ctx, s.q, c.Actor.ID)
+	if err != nil {
+		return ClosingPlan{}, err
+	}
+	p := ClosingPlan{Handle: cl.user.Handle, Orgs: cl.orgs}
+	if p.Blockers, err = s.blockers(ctx, s.q, cl, instanceOrg); err != nil {
+		return p, err
+	}
+	closed := map[uuid.UUID]bool{}
+	for _, o := range cl.orgs {
+		closed[o.ID] = true
+		projects, err := s.q.ListProjects(ctx, o.ID)
+		if err != nil {
+			return p, err
+		}
+		for _, pr := range projects {
+			others, err := s.q.BajaPersonasConAcceso(ctx, store.BajaPersonasConAccesoParams{ProjectID: pr.ID, Ids: cl.ids})
+			if err != nil {
+				return p, err
+			}
+			p.Projects = append(p.Projects, ClosingProject{Project: pr, Name: o.Slug + "/" + pr.Slug, Others: int(others)})
+		}
+	}
+	for _, m := range cl.members {
+		if !closed[m.ID] {
+			p.Leaves = append(p.Leaves, m.Slug)
+		}
+	}
+	for _, a := range cl.agents {
+		p.Agents = append(p.Agents, a.Handle)
+	}
+	p.Counts, err = s.q.BajaRecuento(ctx, store.BajaRecuentoParams{UserID: c.Actor.ID, Ids: cl.ids})
+	return p, err
+}
+
+// CloseAccount borra la cuenta de quien lo pide. Primero los proyectos marcados (jig no entra en la transacción: si uno falla,
+// la cuenta sigue y repetir lo termina) y después todo lo demás en una sola transacción.
+func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (Closed, error) {
+	var done Closed
+	plan, err := s.PlanClosing(ctx, c, in.InstanceOrg)
+	if err != nil {
+		return done, err
+	}
+	if len(plan.Blockers) > 0 {
+		return done, conflict("%s", plan.Blockers[0].Msg)
+	}
+	if typed := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(in.Typed)), "@"); typed != plan.Handle {
+		return done, invalid("Para borrar la cuenta escribe tu nombre de usuario: %s.", plan.Handle)
+	}
+	for _, p := range plan.Projects {
+		if !in.Delete[p.Project.ID] {
+			return done, invalid("Marca %s para borrarlo, o dale otra dueña a su organización para que siga.", p.Name)
+		}
+	}
+	ctx = context.WithoutCancel(ctx) // cerrar la pestaña no deja la cuenta a medio borrar
+	for _, p := range plan.Projects {
+		if in.DeleteProject == nil {
+			return done, conflict("Esta instalación no puede borrar proyectos ahora mismo.")
+		}
+		if err := in.DeleteProject(ctx, p.Project); err != nil {
+			return done, err
+		}
+		done.Projects++
+	}
+
+	all := crossOrg(ctx)
+	err = s.tx(all, nil, func(q *store.Queries) error {
+		if err := lockOut(all, q, c.Actor.ID); err != nil {
+			return err
+		}
+		locked, err := q.BajaBloquearCuenta(all, c.Actor.ID)
+		if err != nil {
+			return err
+		}
+		if locked.DeletedAt.Valid {
+			return conflict("Esta cuenta ya está borrada.")
+		}
+		if _, err := q.BajaBloquearOrgs(all, c.Actor.ID); err != nil {
+			return err
+		}
+		cl, err := s.closingOf(all, q, c.Actor.ID)
+		if err != nil {
+			return err
+		}
+		// Con el cerrojo de cada propuesta abierta: ni se une ni recibe otra versión mientras la cuenta se borra. Se toma antes
+		// de mirar los impedimentos, para ver lo que una unión dejara esperando a jig.
+		open, err := q.BajaPropuestasAbiertas(all, cl.ids)
+		if err != nil {
+			return err
+		}
+		for _, id := range open {
+			free, err := q.BajaCerrojo(all, candado.Propuesta(candado.VersionDePropuesta(id)))
+			if err != nil {
+				return err
+			}
+			if !free {
+				return conflict("Una propuesta tuya se está uniendo o actualizando: vuelve a intentarlo en un momento.")
+			}
+		}
+		if b, err := s.blockers(all, q, cl, in.InstanceOrg); err != nil {
+			return err
+		} else if len(b) > 0 {
+			return conflict("%s", b[0].Msg)
+		}
+		// Solo se vacía lo que la pantalla enseñó: si otra dueña se fue entretanto, se vuelve a revisar.
+		shown := map[uuid.UUID]bool{}
+		for _, o := range plan.Orgs {
+			shown[o.ID] = true
+		}
+		closed := map[uuid.UUID]bool{}
+		for _, o := range cl.orgs {
+			if !shown[o.ID] {
+				return conflict("Ahora eres la única dueña de %s: vuelve a revisar lo que se borra.", o.Slug)
+			}
+			closed[o.ID] = true
+			if left, err := q.ListProjects(all, o.ID); err != nil {
+				return err
+			} else if len(left) > 0 {
+				return conflict("%s tiene un proyecto nuevo: vuelve a revisar lo que se borra.", o.Slug)
+			}
+		}
+		// El corte común a salir, ser desactivada y borrar la cuenta (cortar.go); después, lo que solo pasa al borrarla.
+		cut, err := RevokeAccess(all, q, Cut{User: c.Actor.ID, By: &c.Actor.ID, Reason: "cuenta borrada"})
+		if err != nil {
+			return err
+		}
+		done.Runners, err = q.BajaRevocarRunners(all, store.BajaRevocarRunnersParams{UserID: c.Actor.ID, Ids: cl.ids, Orgs: cl.orgIDs})
+		if err != nil {
+			return err
+		}
+		done.Runners = append(done.Runners, cut.Runners...)
+		if err := q.BajaAccesos(all, store.BajaAccesosParams{UserID: c.Actor.ID, Ids: cl.ids, Orgs: cl.orgIDs, Runners: done.Runners}); err != nil {
+			return err
+		}
+		if err := q.BajaPreferencias(all, store.BajaPreferenciasParams{Ids: cl.ids, Orgs: cl.orgIDs}); err != nil {
+			return err
+		}
+		if err := q.BajaPertenencias(all, store.BajaPertenenciasParams{Ids: cl.ids, Orgs: cl.orgIDs}); err != nil {
+			return err
+		}
+		// Sus archivos subidos a propuestas salen del disco: desde ahora no los pagaría nadie.
+		if err := q.BajaPropuestas(all, cl.ids); err != nil {
+			return err
+		}
+		for i, u := range append([]store.User{cl.user}, cl.agents...) {
+			name := DeletedHandlePrefix + "-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:10]
+			if i == 0 {
+				done.Handle = name
+			}
+			if err := q.BajaFirmas(all, store.BajaFirmasParams{UserID: u.ID, Nuevo: name}); err != nil {
+				return err
+			}
+			if err := q.BajaAnonimizarCuenta(all, store.BajaAnonimizarCuentaParams{UserID: u.ID, Nuevo: name}); err != nil {
+				return err
+			}
+		}
+		if err := q.BajaCorreos(all, cl.ids); err != nil {
+			return err
+		}
+		for _, o := range cl.orgs {
+			if err := q.BajaVaciarOrganizacion(all, o.ID); err != nil {
+				return err
+			}
+		}
+		if err := q.BajaNombreDelEspacio(all, c.Actor.ID); err != nil {
+			return err
+		}
+		// Lo que ven las dueñas de donde estaba: que salió. Sin el nombre que tenía.
+		actor := c.Actor
+		actor.Handle = done.Handle
+		for _, m := range cl.members {
+			if closed[m.ID] {
+				continue
+			}
+			org := m.ID
+			if err := audit.Write(all, q, audit.Event{OrgID: &org, Action: audit.MemberRemoved, ResourceKind: "user", ResourceID: done.Handle, IP: c.IP,
+				Detail: map[string]any{"rol": m.Role, "motivo": "cuenta borrada"}}.By(actor)); err != nil {
+				return err
+			}
+		}
+		return audit.Write(all, q, audit.Event{Action: audit.AccountDeleted, ResourceKind: "user", ResourceID: done.Handle, IP: c.IP,
+			Detail: map[string]any{"proyectos_borrados": done.Projects, "organizaciones_vaciadas": len(cl.orgs), "agentes": len(cl.agents)}}.By(actor))
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return done, notFound("La cuenta no existe.")
+	}
+	return done, err
+}

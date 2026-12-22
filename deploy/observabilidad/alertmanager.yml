@@ -1,0 +1,63 @@
+# Alertmanager de ejemplo para jighub: recibe las alertas de Prometheus (jighub.rules.yml) y las entrega por correo SMTP y por un
+# webhook genérico. Sin secretos en este archivo.
+#
+# Con el compose del repositorio (`docker compose --profile observabilidad up -d`) el servicio `alertmanager` sustituye al arrancar los
+# marcadores de abajo con las variables ALERTMANAGER_* de .env (SMTP_HOST, SMTP_USER, FROM, TO) y escribe la contraseña SMTP y la URL
+# del webhook en archivos, que es como los lee Alertmanager (smtp_auth_password_file, url_file). Con un Alertmanager propio, cambia a
+# mano cada `<...>` y crea esos dos archivos (chmod 600) o usa smtp_auth_password / url, según prefieras.
+# Validar: amtool check-config alertmanager.yml   (con marcadores sin cambiar da error de dirección: normal)
+global:
+  smtp_smarthost: "<smtp-host:puerto>"          # p. ej. smtp.ejemplo.com:587
+  smtp_from: "<remitente@ejemplo.com>"
+  smtp_auth_username: "<usuario-smtp>"
+  smtp_auth_password_file: /tmp/smtp-password   # el compose lo escribe desde ALERTMANAGER_SMTP_PASSWORD
+  smtp_require_tls: true
+  resolve_timeout: 5m
+
+route:
+  receiver: correo
+  group_by: [alertname]
+  group_wait: 30s        # espera a que lleguen juntas las alertas del mismo incidente
+  group_interval: 5m
+  repeat_interval: 12h
+  routes:
+    # Críticas (jighub o jigd caídos, 5xx, cola atascada, respaldo viejo): correo y webhook, y se repiten cada hora hasta que se resuelvan.
+    - matchers: [severity="critical"]
+      receiver: correo-y-webhook
+      group_wait: 10s
+      repeat_interval: 1h
+    # Avisos (latencia, reintentos, consultas lentas...): solo correo, dos veces al día como mucho.
+    - matchers: [severity="warning"]
+      receiver: correo
+      repeat_interval: 12h
+
+receivers:
+  - name: correo
+    email_configs:
+      - to: "<destino@ejemplo.com>"
+        send_resolved: true
+  - name: correo-y-webhook
+    email_configs:
+      - to: "<destino@ejemplo.com>"
+        send_resolved: true
+    webhook_configs:
+      # Cuerpo JSON estándar de Alertmanager (https://prometheus.io/docs/alerting/latest/configuration/#webhook_config).
+      # Sirve para ntfy, Slack mediante un puente, Mattermost, un script propio... La URL va en un archivo porque suele llevar un token.
+      - url_file: /tmp/webhook-url   # el compose lo escribe desde ALERTMANAGER_WEBHOOK_URL
+        send_resolved: true
+
+inhibit_rules:
+  # Si jighub no responde al raspado, todo lo demás (latencia, cola, pool...) es consecuencia: solo se avisa de JighubCaido.
+  - source_matchers: [alertname="JighubCaido"]
+    target_matchers: [alertname!="JighubCaido"]
+    # Sin `equal`: jighub es una sola instalación por Prometheus. Con varias, añade equal: [instance].
+  # Una alerta crítica tapa la versión de aviso de la misma alerta (si algún día una regla existe con las dos gravedades).
+  - source_matchers: [severity="critical"]
+    target_matchers: [severity="warning"]
+    equal: [alertname]
+  # Un respaldo con más de 36 h sin éxito ya incluye el último intento fallido: un solo mensaje.
+  - source_matchers: [alertname="RespaldoViejo"]
+    target_matchers: [alertname="RespaldoUltimoIntentoFallo"]
+  # Si jigd está caído, sus errores y su latencia no aportan nada más.
+  - source_matchers: [alertname="JigdCaido"]
+    target_matchers: [alertname=~"JigdErrores|JigdLentoP95"]

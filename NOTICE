@@ -1,0 +1,17 @@
+jighub
+Copyright 2026 Los autores de jighub
+
+Este producto se distribuye bajo la licencia Apache, versión 2.0 (ver LICENSE).
+
+Material de terceros incluido en el árbol, con su propia licencia:
+
+- third_party/gosaml2: github.com/russellhaering/gosaml2 v0.12.0, Apache-2.0. Copia con un parche, descrito en
+  third_party/gosaml2/PARCHES.md. Licencia en third_party/gosaml2/LICENSE.
+- web/src/fonts: Bricolage Grotesque, Geist, Geist Mono y Libre Caslon Display, SIL Open Font License 1.1.
+  Textos en web/src/licencias/.
+- web/src/iconos.svg: iconos de Lucide, licencia ISC. Texto en web/src/licencias/lucide-ISC.txt.
+- web/src/landing/roble-*.webp: «El roble de Wotton», grabado de J. G. Strutt (1830), dominio público.
+
+El front compilado incluye además Preact, htmx, idiomorph, Mermaid y Temml, cada uno con su licencia. Las
+dependencias de Go están declaradas en go.mod. Quien distribuya binarios o imágenes debe acompañarlos de los avisos
+de esas dependencias.

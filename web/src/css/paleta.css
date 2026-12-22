@@ -1,0 +1,50 @@
+/* Isla de la paleta ⌘K. Capa flotante: sombra, sin borde de panel. */
+.paleta {
+  position: fixed; inset: 0; margin: 12vh auto auto; width: min(640px, calc(100vw - 2 * var(--e4))); max-height: min(560px, 76vh); padding: 0; overflow: hidden;
+  border: 0; border-radius: var(--r-panel); background: var(--sup-elevada); color: var(--texto); box-shadow: var(--sombra-flotante);
+}
+.paleta::backdrop { background: var(--sup-velo) }
+.paleta[open] { display: flex; animation: paleta-entra var(--dur-media) var(--ease) }
+@keyframes paleta-entra { from { opacity: 0; transform: translateY(-6px) } }
+.paleta-caja { display: flex; flex-direction: column; width: 100%; min-height: 0 }
+.paleta-campo { display: flex; align-items: center; gap: var(--e3); padding: 0 var(--e4); height: 52px; border-bottom: 1px solid var(--borde) }
+.paleta-campo .i { color: var(--texto-3) }
+/* El campo no lleva contorno propio (ocupa toda la fila): el foco se ve con una barra inferior (WCAG 2.4.7). */
+.paleta-campo:focus-within { box-shadow: inset 0 -2px 0 var(--foco) }
+.paleta-campo input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; font: 400 16px/1.4 var(--f-ui) }
+.paleta-campo input::placeholder { color: var(--texto-3) }
+.paleta-cerrar { display: inline-flex; align-items: center; min-height: 32px; padding: 0; border: 0; border-radius: var(--r-control); background: transparent; color: var(--texto-3); font-size: var(--t-pequeno); cursor: pointer }
+.paleta-cerrar span { display: none }
+/* Mientras llega la respuesta, una línea bajo el campo; solo se ve si tarda. */
+.paleta-caja[data-cargando] .paleta-campo { border-bottom-color: var(--accion); transition: border-color 0s 200ms }
+.paleta-caja[data-cargando] .paleta-lista { opacity: .65; transition: opacity 0s 300ms }
+.paleta-fallo { display: flex; align-items: center; justify-content: center; gap: var(--e3); padding: var(--e4); color: var(--texto) }
+.paleta-lista { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--e2) }
+.paleta-vacio { padding: var(--e6) var(--e4); color: var(--texto-3); text-align: center }
+.paleta-grupo + .paleta-grupo { margin-top: var(--e1) }
+.paleta-titulo { padding: var(--e2) var(--e3) var(--e1); color: var(--texto-3); font-size: var(--t-micro); font-weight: 500 }
+.paleta-op { display: flex; align-items: center; gap: var(--e3); min-height: 36px; padding: var(--e1) var(--e3); border-radius: var(--r-fila); color: var(--texto); text-decoration: none; min-width: 0 }
+.paleta-op[aria-selected='true'] { background: var(--sup-activa) }
+.paleta-op .i { color: var(--texto-3) }
+.paleta-op[aria-selected='true'] .i { color: var(--accion-texto) }
+.paleta-t { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.paleta-mono { font: 500 var(--t-pequeno) var(--f-codigo) }
+.paleta-t b { font-weight: 700; color: var(--accion-texto) }
+.paleta-s { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto-3); font-size: var(--t-pequeno) }
+.paleta-pie { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e1) var(--e4); padding: var(--e2) var(--e4); border-top: 1px solid var(--borde); background: var(--sup-panel-2); color: var(--texto-3); font-size: var(--t-micro) }
+.paleta-pie kbd { margin-right: 2px }
+.paleta-atajos { margin-left: auto }
+.paleta-atajos code { margin-left: var(--e2); font-family: var(--f-codigo) }
+@media (max-width: 700px), (pointer: coarse) {
+  .paleta-pie, .paleta-cerrar kbd { display: none }
+  .paleta-cerrar { min-width: 44px; min-height: 44px; justify-content: flex-end }
+  .paleta-cerrar span { display: inline }
+  .paleta-op { min-height: 44px }
+}
+/* En el móvil la paleta va arriba y no pasa de la altura que deja el teclado. */
+@media (max-width: 700px) {
+  .paleta { margin-top: var(--e2); width: calc(100vw - 2 * var(--e2)); max-height: min(560px, 72dvh) }
+  .paleta-op { flex-wrap: wrap; row-gap: 0; align-content: center }
+  .paleta-t { max-width: calc(100% - 16px - var(--e3)) }
+  .paleta-s { flex-basis: 100%; padding-left: calc(16px + var(--e3)) }
+}

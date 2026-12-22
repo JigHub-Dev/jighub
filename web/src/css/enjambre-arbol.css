@@ -1,0 +1,15 @@
+/* Enjambre: árbol de subagentes (P14) dentro de la tarjeta de la sesión. Solo tokens; filas con filetes, sin tarjetas anidadas. */
+.tarjeta-linaje { font-size: var(--t-pequeno) }
+.subagentes { display: grid; gap: var(--e1); padding-top: var(--e3); border-top: 1px solid var(--borde) }
+.subagentes .subtitulo { margin: 0 }
+.hijos { list-style: none; margin: 0; padding: 0; display: grid }
+.hijo { display: grid; gap: var(--e1); padding: var(--e3) 0; min-width: 0 }
+.hijo + .hijo { border-top: 1px solid var(--borde) }
+.hijo .hijos { margin: var(--e2) 0 0 var(--e4); padding-left: var(--e3); border-left: 1px solid var(--borde-fuerte) }
+.hijo-cab { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2) var(--e3); min-width: 0; font-size: var(--t-pequeno) }
+.hijo-quien { display: inline-flex; align-items: center; gap: var(--e2); min-width: 0; overflow-wrap: anywhere }
+.hijo-quien > .i { flex: none; color: var(--texto-3) }
+.hijo-tarea { font-size: var(--t-cuerpo); font-weight: 500; text-wrap: balance }
+.hijo-datos { display: flex; flex-wrap: wrap; gap: var(--e1) var(--e3); font-size: var(--t-micro) }
+.hijo-land { display: flex; align-items: baseline; gap: var(--e3); min-width: 0; font-size: var(--t-pequeno) }
+.hijo-parado .hijo-tarea { color: var(--texto-2) }

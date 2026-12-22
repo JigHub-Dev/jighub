@@ -1,0 +1,203 @@
+package web
+
+import (
+	"strconv"
+	"strings"
+
+	"jighub/internal/web/ui"
+)
+
+// ---------- carpetas compactadas ----------
+
+// ChainPath es la ruta de la carpeta más honda de una cadena compactada.
+func (r EntryRow) ChainPath() string {
+	if len(r.Chain) < 2 {
+		return r.Path
+	}
+	labels := make([]string, 0, len(r.Chain)-1)
+	for _, c := range r.Chain[1:] {
+		labels = append(labels, c.Label)
+	}
+	return r.Path + "/" + strings.Join(labels, "/")
+}
+
+// cadenaNombre es el nombre de una carpeta compactada: `a/b/c/` con un enlace por tramo. El último tramo estira su enlace por toda
+// la fila, como el nombre de cualquier otra entrada; los demás quedan por encima para poder pulsarse.
+templ cadenaNombre(r EntryRow) {
+	<span class="archivo-nombre archivo-cadena" title={ r.ChainPath() + "/" }>
+		for i, c := range r.Chain {
+			if i > 0 {
+				<span class="cadena-sep">/</span>
+			}
+			<a class={ "cadena-tramo", templ.KV("cadena-ultimo", i == len(r.Chain)-1) } href={ templ.SafeURL(c.Href) }>{ c.Label }</a>
+		}
+		<span class="cadena-sep">/</span>
+	</span>
+}
+
+// ---------- zonas protegidas ----------
+
+// zonaInsignia es la insignia sobria «zona protegida». El texto largo (patrones y quién decide) va en el title; con conNombre la zona
+// también se lee en la propia insignia.
+templ zonaInsignia(n *ZoneNote, dir bool, conNombre bool) {
+	if n != nil {
+		<span class="zona-ins" title={ n.Title(dir) }>
+			@ui.Icon("shield-check")
+			<span class="zona-ins-t">zona protegida</span>
+			if conNombre {
+				<b class="zona-ins-n">{ n.Name() }</b>
+			}
+		</span>
+	}
+}
+
+// zonaFranja resume, en la página de comparar, qué zonas protegidas tocan los archivos del rango.
+templ zonaFranja(z RangeZones) {
+	if len(z.Groups) > 0 {
+		<p class="zona-franja" role="note">
+			@ui.Icon("shield-check")
+			<span>Toca { plural(len(z.Groups), "zona protegida", "zonas protegidas") }:</span>
+			for _, g := range z.Groups {
+				<span class="zona-grupo" title={ g.Note.Title(false) }><b>{ g.Note.Name() }</b><span class="mut">{ plural(g.Files, "archivo", "archivos") }</span></span>
+			}
+			<span class="mut">Un cambio así espera a una persona antes de entrar.</span>
+		</p>
+	}
+	if z.Pending {
+		<p class="zona-franja" role="status">
+			@ui.Icon("info")
+			<span>Todavía se están mirando las zonas protegidas de los archivos del rango.</span>
+		</p>
+	} else if z.Note != "" {
+		<p class="zona-franja" role="note">
+			@ui.Icon("triangle-alert")
+			<b>{ z.Note }</b>
+		</p>
+	}
+}
+
+// ---------- árbol lateral ----------
+
+// arbolBoton abre y cierra el panel: en escritorio lo pliega, en móvil abre la hoja. Sin JavaScript no se ve.
+templ arbolBoton() {
+	<button type="button" class="btn btn-pequeno arbol-conmutar" data-arbol-conmutar aria-controls="arbol-lateral" aria-expanded="false" title="Mostrar u ocultar el árbol de archivos">
+		@ui.Icon("panel-left")
+		<span>Archivos</span>
+	</button>
+}
+
+// conArbol pone el árbol lateral a la izquierda del contenido de la página.
+templ conArbol(a *ArbolVM) {
+	<div class={ "con-arbol", templ.KV("sin-arbol", a == nil) }>
+		@arbolLateral(a)
+		<div class="con-arbol-main">
+			{ children... }
+		</div>
+	</div>
+}
+
+// arbolLateral es el panel. Lo monta la isla `arbol` (web/src/islands/arbol.js): sin ella es una lista de enlaces que ya sirve para
+// navegar. El panel lleva data-src estable entre páginas del mismo @N para que la navegación no lo rehaga (web/src/js/morph.js).
+templ arbolLateral(vm *ArbolVM) {
+	if vm != nil {
+		<aside id="arbol-lateral" class="arbol-lateral" aria-label="Archivos del proyecto" data-island="arbol" data-src={ vm.Src } data-base={ vm.Base }>
+			<div class="arbol-cab">
+				<h2>Archivos</h2>
+				<button type="button" class="boton-icono arbol-cerrar" data-arbol-conmutar aria-label="Cerrar el árbol de archivos">
+					@ui.Icon("x")
+				</button>
+			</div>
+			<div class="arbol-filtro">
+				<label class="sr" for="arbol-filtro">Filtrar por nombre entre las carpetas ya abiertas</label>
+				<input id="arbol-filtro" type="search" class="entrada" placeholder="Filtrar lo abierto" autocomplete="off" spellcheck="false" data-arbol-filtro/>
+			</div>
+			<p class="arbol-nota" data-arbol-nota hidden></p>
+			<p class="sr" role="status" aria-live="polite" data-arbol-aviso></p>
+			<ul class="arbol-ul" role="tree" aria-label="Carpetas y archivos" data-arbol>
+				@arbolItems(vm.Root, 1)
+			</ul>
+			<div class="arbol-asa" role="separator" aria-orientation="vertical" aria-label="Ancho del árbol de archivos" aria-valuemin="200" aria-valuemax="480" aria-valuenow="272" tabindex="0" data-arbol-asa></div>
+		</aside>
+		<div class="arbol-fondo" data-arbol-conmutar aria-hidden="true"></div>
+	}
+}
+
+// arbolNivelView es el fragmento que pide la isla al abrir una carpeta: solo los `<li>` de sus entradas.
+templ arbolNivelView(nv ArbolNivel, nivel int) {
+	@arbolItems(nv, nivel)
+}
+
+templ arbolItems(nv ArbolNivel, nivel int) {
+	if nv.Missing != "" {
+		<li role="treeitem" class="arbol-nodo arbol-aviso" aria-disabled="true" aria-level={ strconv.Itoa(nivel) } aria-label={ nv.Missing }>
+			<div class="arbol-fila"><span>{ nv.Missing }</span></div>
+		</li>
+	} else if len(nv.Nodes) == 0 {
+		<li role="treeitem" class="arbol-nodo arbol-aviso" aria-disabled="true" aria-level={ strconv.Itoa(nivel) } aria-label="Sin contenido">
+			<div class="arbol-fila"><span>Sin contenido</span></div>
+		</li>
+	}
+	for _, n := range nv.Nodes {
+		@arbolNodoView(n, nivel)
+	}
+	if nv.More > 0 {
+		<li role="treeitem" class="arbol-nodo arbol-mas" aria-level={ strconv.Itoa(nivel) } aria-label={ "Ver las " + strconv.Itoa(nv.More) + " entradas restantes" }>
+			<div class="arbol-fila"><a class="arbol-enlace" href={ templ.SafeURL(nv.MoreHref) }>y { plural(nv.More, "entrada más", "entradas más") }</a></div>
+		</li>
+	}
+}
+
+templ arbolNodoView(n ArbolNodo, nivel int) {
+	<li
+		role="treeitem"
+		class={ "arbol-nodo", templ.KV("arbol-dir", n.Dir) }
+		data-ruta={ n.Path }
+		data-nombre={ strings.ToLower(n.Name) }
+		aria-level={ strconv.Itoa(nivel) }
+		aria-label={ n.Name }
+		if n.Dir {
+			aria-expanded={ strconv.FormatBool(n.Open) }
+			data-url={ n.URL }
+		}
+		if n.Open && n.Nivel != nil {
+			data-cargado="1"
+		}
+		if n.Current {
+			aria-current="page"
+		}
+	>
+		<div class="arbol-fila">
+			if n.Dir {
+				<span class="arbol-flecha" aria-hidden="true">@ui.Icon("chevron-right")</span>
+				@ui.Icon("folder")
+			} else {
+				<span class="arbol-flecha" aria-hidden="true"></span>
+				@ui.Icon("file")
+			}
+			<a class="arbol-enlace" href={ templ.SafeURL(n.Href) }>{ n.Name }</a>
+		</div>
+		if n.Dir {
+			<ul class="arbol-grupo" role="group">
+				if n.Open && n.Nivel != nil {
+					@arbolItems(*n.Nivel, nivel+1)
+				}
+			</ul>
+		}
+	</li>
+}
+
+// ---------- autoría anterior ----------
+
+// blamePrior es el enlace de un bloque de la columna de autoría al mismo archivo en el @N anterior al cambio del bloque. Si ese @N no
+// tiene el archivo, no hay enlace: queda el icono apagado con el motivo.
+templ blamePrior(bl BlameLine) {
+	if bl.Prior != "" {
+		<a class="bl-prev" href={ templ.SafeURL(bl.Prior) } title={ "Ver la autoría antes de este cambio, en " + at(bl.Tx-1) } aria-label={ "Ver el archivo con su autoría en " + at(bl.Tx-1) + ", antes del cambio " + at(bl.Tx) }>
+			@ui.Icon("history")
+		</a>
+	} else if bl.NoPrior != "" {
+		<span class="bl-prev bl-prev-no" role="img" title={ bl.NoPrior } aria-label={ bl.NoPrior }>
+			@ui.Icon("history")
+		</span>
+	}
+}

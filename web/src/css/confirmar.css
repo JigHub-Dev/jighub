@@ -1,0 +1,5 @@
+/* «Confirma que eres tú»: la forma de confirmar y el envío que quedó pendiente. */
+
+.conf-passkey, .conf-seguir { display: grid; gap: var(--e3); justify-items: start }
+.conf-seguir[hidden] { display: none }
+.conf-proveedores { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e2); justify-items: start }

@@ -1,0 +1,675 @@
+package webhooks
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"jighub/internal/labels"
+	"jighub/internal/secret"
+	"jighub/internal/secretbox"
+	"jighub/internal/store"
+)
+
+// Errores de validación que las capas de arriba traducen a respuestas.
+var (
+	ErrName     = errors.New("el nombre debe tener entre 1 y 80 caracteres")
+	ErrURL      = errors.New("la dirección debe ser https:// con un nombre público (sin usuario ni contraseña)")
+	ErrFormat   = errors.New("el formato debe ser json, slack o discord")
+	ErrEvents   = errors.New("elige al menos un evento, o «*» para todos")
+	ErrLabels   = errors.New("las etiquetas son hasta 10, de 1 a 50 caracteres, sin comillas, comas ni saltos de línea")
+	ErrNotFound = errors.New("no existe ese webhook")
+	ErrLimit    = errors.New("ya hay demasiados webhooks aquí (máximo 20): borra alguno para crear otro; esperar no libera sitio")
+)
+
+// UnknownEventError dice que un tipo de evento pedido no existe.
+type UnknownEventError struct{ Name string }
+
+func (e *UnknownEventError) Error() string { return fmt.Sprintf("el evento %q no existe", e.Name) }
+
+// Límites.
+const (
+	MaxPerScope     = 20
+	MaxLabels       = 10 // etiquetas del filtro de un webhook
+	MaxFailures     = 5  // entregas seguidas que agotaron sus reintentos antes de pausar
+	MaxAttempts     = 6  // intentos por entrega
+	RetentionDays   = 30
+	requestTimeout  = 10 * time.Second
+	excerptMaxBytes = 1024
+)
+
+// Enqueuer encola el trabajo de entregar una entrega ya guardada. Lo implementa jobs (River).
+type Enqueuer interface {
+	// Enqueue encola con prioridad 1 (la más alta) a 4.
+	Enqueue(ctx context.Context, deliveryID uuid.UUID, priority int) error
+}
+
+// Service guarda webhooks y entregas, y las despacha.
+type Service struct {
+	q       store.Querier
+	master  []byte
+	baseURL string
+	enq     Enqueuer
+	client  *deliverClient
+	now     func() time.Time
+	manual  manualQuota // pruebas y reenvíos por webhook (cupo.go)
+	// Inline entrega en el acto, sin cola: solo para pruebas.
+	Inline bool
+	// Ritmo por destino y tope diario por dueño (Config).
+	perHost, perOwnerDay int
+}
+
+// Config son los ajustes de despliegue del servicio.
+type Config struct {
+	// MasterKey cifra los secretos en la base (32 bytes).
+	MasterKey []byte
+	BaseURL   string
+	// AllowPrivate permite destinos http y de red privada (desarrollo, instalaciones internas). Por defecto no.
+	AllowPrivate bool
+	// PerHostPerMinute es cuántas entregas por minuto recibe un destino, sean de quien sean (las demás esperan), y
+	// PerOwnerPerDay, cuántos intentos al día salen por dueño de organizaciones. 0: sin tope.
+	PerHostPerMinute, PerOwnerPerDay int
+}
+
+// New crea el servicio.
+func New(q store.Querier, cfg Config) *Service {
+	return &Service{q: q, master: cfg.MasterKey, baseURL: strings.TrimRight(cfg.BaseURL, "/"), now: time.Now, client: newClient(cfg.AllowPrivate),
+		perHost: cfg.PerHostPerMinute, perOwnerDay: cfg.PerOwnerPerDay}
+}
+
+// SetEnqueuer conecta la cola de trabajos (nace después que el servicio).
+func (s *Service) SetEnqueuer(e Enqueuer) { s.enq = e }
+
+// Hook es un webhook tal como lo ven las capas de arriba (sin el secreto).
+type Hook struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	ProjectID    *uuid.UUID
+	Name         string
+	URL          string
+	Format       string
+	Events       []string
+	Labels       []string // filtro: solo eventos de sujetos con alguna de estas etiquetas; vacío: sin filtro
+	SecretHint   string
+	Active       bool
+	PausedAt     *time.Time
+	PausedReason string
+	Failures     int
+	CreatedAt    time.Time
+}
+
+// Paused dice si el webhook está pausado por fallos.
+func (h Hook) Paused() bool { return h.PausedAt != nil }
+
+func hookOf(w store.Webhook) Hook {
+	h := Hook{ID: w.ID, OrgID: w.OrgID, ProjectID: w.ProjectID, Name: w.Name, URL: w.Url, Format: w.Format, Events: w.Events, Labels: append([]string{}, w.Labels...), SecretHint: w.SecretHint,
+		Active: w.Active, PausedReason: w.PausedReason, Failures: int(w.Failures), CreatedAt: w.CreatedAt.Time}
+	if w.PausedAt.Valid {
+		t := w.PausedAt.Time
+		h.PausedAt = &t
+	}
+	return h
+}
+
+// Input es lo que se pide para crear o editar un webhook.
+type Input struct {
+	Name   string
+	URL    string
+	Format string
+	Events []string
+	// Labels filtra por etiqueta (nombres del proyecto); vacío recibe todos los eventos del webhook.
+	Labels []string
+}
+
+// Scope dice dónde vive un webhook: en un proyecto, o en toda la organización si ProjectID es nil.
+type Scope struct {
+	OrgID     uuid.UUID
+	ProjectID *uuid.UUID
+}
+
+func (s *Service) clean(in Input) (Input, error) {
+	in.Name = strings.Join(strings.Fields(in.Name), " ")
+	if n := len([]rune(in.Name)); n < 1 || n > 80 {
+		return in, ErrName
+	}
+	if in.Format == "" {
+		in.Format = "json"
+	}
+	if in.Format != "json" && in.Format != "slack" && in.Format != "discord" {
+		return in, ErrFormat
+	}
+	if err := s.client.checkURL(in.URL); err != nil {
+		return in, ErrURL
+	}
+	seen := map[string]bool{}
+	var ev []string
+	for _, e := range in.Events {
+		e = strings.TrimSpace(e)
+		if e == "" || seen[e] {
+			continue
+		}
+		if e == Ping || !KnownType(e) {
+			return in, &UnknownEventError{Name: e}
+		}
+		seen[e] = true
+		ev = append(ev, e)
+	}
+	if len(ev) == 0 {
+		return in, ErrEvents
+	}
+	if seen[Wildcard] {
+		ev = []string{Wildcard}
+	}
+	in.Events = ev
+	labels, err := cleanLabels(in.Labels)
+	if err != nil {
+		return in, err
+	}
+	in.Labels = labels
+	return in, nil
+}
+
+// cleanLabels recorta los nombres, descarta los vacíos y los repetidos (sin distinguir mayúsculas) y valida lo que queda.
+func cleanLabels(in []string) ([]string, error) {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, l := range in {
+		l = strings.TrimSpace(l)
+		if l == "" || seen[strings.ToLower(l)] {
+			continue
+		}
+		if !labels.ValidName(l) { // la misma regla que el nombre de una etiqueta
+			return nil, ErrLabels
+		}
+		seen[strings.ToLower(l)] = true
+		out = append(out, l)
+	}
+	if len(out) > MaxLabels {
+		return nil, ErrLabels
+	}
+	return out, nil
+}
+
+// labelsMatch dice si un webhook con ese filtro de etiquetas recibe un evento cuyo sujeto lleva esas etiquetas: sin filtro
+// recibe todo; con filtro, solo si hay al menos una etiqueta en común (sin distinguir mayúsculas).
+func labelsMatch(filter, subject []string) bool {
+	if len(filter) == 0 {
+		return true
+	}
+	for _, f := range filter {
+		for _, l := range subject {
+			if strings.EqualFold(strings.TrimSpace(f), strings.TrimSpace(l)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// labelable dice si el sujeto de ese tipo de evento puede llevar etiquetas (y por tanto el filtro por etiqueta aplica).
+func labelable(typ string) bool {
+	switch typ {
+	case LandCreated, CheckReported, IssueOpened, IssueClosed, IssueReopened, CommentCreated,
+		ProposalOpened, ProposalUpdated, ProposalMerged, ProposalClosed, ProposalReopened:
+		return true
+	}
+	return false
+}
+
+// Create crea un webhook y devuelve su secreto de firma, que no se vuelve a mostrar.
+func (s *Service) Create(ctx context.Context, sc Scope, by *uuid.UUID, in Input) (Hook, string, error) {
+	in, err := s.clean(in)
+	if err != nil {
+		return Hook{}, "", err
+	}
+	if n, err := s.countScope(ctx, sc); err != nil {
+		return Hook{}, "", err
+	} else if n >= MaxPerScope {
+		return Hook{}, "", ErrLimit
+	}
+	sec := secret.New("whsec_", 32)
+	sealed, err := seal(s.master, sec)
+	if err != nil {
+		return Hook{}, "", err
+	}
+	w, err := s.q.InsertWebhook(ctx, store.InsertWebhookParams{
+		OrgID: sc.OrgID, ProjectID: sc.ProjectID, Name: in.Name, Url: in.URL, Format: in.Format, Events: in.Events,
+		SecretSealed: sealed, SecretHint: sec[len(sec)-4:], CreatedBy: by, Labels: in.Labels,
+	})
+	if err != nil {
+		return Hook{}, "", err
+	}
+	return hookOf(w), sec, nil
+}
+
+func (s *Service) countScope(ctx context.Context, sc Scope) (int, error) {
+	var list []store.Webhook
+	var err error
+	if sc.ProjectID != nil {
+		list, err = s.q.ListProjectWebhooks(ctx, sc.ProjectID)
+	} else {
+		list, err = s.q.ListOrgWebhooks(ctx, sc.OrgID)
+	}
+	return len(list), err
+}
+
+// List devuelve los webhooks de un proyecto o de una organización.
+func (s *Service) List(ctx context.Context, sc Scope) ([]Hook, error) {
+	var list []store.Webhook
+	var err error
+	if sc.ProjectID != nil {
+		list, err = s.q.ListProjectWebhooks(ctx, sc.ProjectID)
+	} else {
+		list, err = s.q.ListOrgWebhooks(ctx, sc.OrgID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Hook, 0, len(list))
+	for _, w := range list {
+		out = append(out, hookOf(w))
+	}
+	return out, nil
+}
+
+// Get devuelve un webhook; ErrNotFound si no existe.
+func (s *Service) Get(ctx context.Context, id uuid.UUID) (Hook, error) {
+	w, err := s.q.GetWebhook(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Hook{}, ErrNotFound
+	} else if err != nil {
+		return Hook{}, err
+	}
+	return hookOf(w), nil
+}
+
+// Update cambia nombre, dirección, formato, eventos y filtro de etiquetas.
+func (s *Service) Update(ctx context.Context, id uuid.UUID, in Input) (Hook, error) {
+	in, err := s.clean(in)
+	if err != nil {
+		return Hook{}, err
+	}
+	w, err := s.q.UpdateWebhook(ctx, store.UpdateWebhookParams{ID: id, Name: in.Name, Url: in.URL, Format: in.Format, Events: in.Events, Labels: in.Labels})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Hook{}, ErrNotFound
+	} else if err != nil {
+		return Hook{}, err
+	}
+	return hookOf(w), nil
+}
+
+// Delete borra el webhook y su historial.
+func (s *Service) Delete(ctx context.Context, id uuid.UUID) error { return s.q.DeleteWebhook(ctx, id) }
+
+// RotateSecret emite un secreto nuevo (el anterior deja de valer ya) y lo devuelve.
+func (s *Service) RotateSecret(ctx context.Context, id uuid.UUID) (string, error) {
+	if _, err := s.Get(ctx, id); err != nil {
+		return "", err
+	}
+	sec := secret.New("whsec_", 32)
+	sealed, err := seal(s.master, sec)
+	if err != nil {
+		return "", err
+	}
+	return sec, s.q.SetWebhookSecret(ctx, store.SetWebhookSecretParams{ID: id, SecretSealed: sealed, SecretHint: sec[len(sec)-4:]})
+}
+
+// SetActive enciende o apaga el webhook; encender también quita una pausa por fallos y reinicia la cuenta.
+func (s *Service) SetActive(ctx context.Context, id uuid.UUID, on bool) (Hook, error) {
+	w, err := s.q.SetWebhookActive(ctx, store.SetWebhookActiveParams{ID: id, Active: on})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Hook{}, ErrNotFound
+	} else if err != nil {
+		return Hook{}, err
+	}
+	return hookOf(w), nil
+}
+
+// Delivery es una entrega tal como la ven las capas de arriba.
+type Delivery struct {
+	ID              uuid.UUID
+	WebhookID       uuid.UUID
+	EventID         uuid.UUID
+	EventType       string
+	Payload         json.RawMessage
+	State           string // pending | delivered | failed
+	Attempts        int
+	StatusCode      int
+	Error           string
+	ResponseExcerpt string
+	DurationMs      int
+	Log             []Attempt
+	RedeliveryOf    *uuid.UUID
+	CreatedAt       time.Time
+	LastAttemptAt   *time.Time
+	DeliveredAt     *time.Time
+}
+
+// Attempt es un intento de entrega.
+type Attempt struct {
+	N      int       `json:"n"`
+	At     time.Time `json:"at"`
+	Status int       `json:"status,omitempty"`
+	Ms     int       `json:"ms"`
+	Error  string    `json:"error,omitempty"`
+}
+
+func deliveryOf(d store.WebhookDelivery) Delivery {
+	o := Delivery{ID: d.ID, WebhookID: d.WebhookID, EventID: d.EventID, EventType: d.EventType, Payload: d.Payload, State: d.State, Attempts: int(d.Attempts),
+		Error: d.Error, ResponseExcerpt: d.ResponseExcerpt, RedeliveryOf: d.RedeliveryOf, CreatedAt: d.CreatedAt.Time}
+	if d.StatusCode != nil {
+		o.StatusCode = int(*d.StatusCode)
+	}
+	if d.DurationMs != nil {
+		o.DurationMs = int(*d.DurationMs)
+	}
+	if d.LastAttemptAt.Valid {
+		t := d.LastAttemptAt.Time
+		o.LastAttemptAt = &t
+	}
+	if d.DeliveredAt.Valid {
+		t := d.DeliveredAt.Time
+		o.DeliveredAt = &t
+	}
+	_ = json.Unmarshal(d.AttemptLog, &o.Log)
+	return o
+}
+
+// Deliveries devuelve el historial del más nuevo al más viejo. `before` es el cursor (vacío: desde el principio); la
+// segunda salida es el cursor de la página siguiente, vacío si no hay más.
+func (s *Service) Deliveries(ctx context.Context, id uuid.UUID, before Cursor, limit int) ([]Delivery, *Cursor, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	at := before.At
+	if at.IsZero() {
+		at = s.now().Add(time.Hour)
+	}
+	bid := before.ID
+	if bid == uuid.Nil {
+		bid = uuid.MustParse("ffffffff-ffff-ffff-ffff-ffffffffffff")
+	}
+	rows, err := s.q.ListDeliveries(ctx, store.ListDeliveriesParams{WebhookID: id, BeforeAt: pgtype.Timestamptz{Time: at, Valid: true}, BeforeID: bid, MaxRows: int32(limit + 1)})
+	if err != nil {
+		return nil, nil, err
+	}
+	var next *Cursor
+	if len(rows) > limit {
+		rows = rows[:limit]
+		last := rows[len(rows)-1]
+		next = &Cursor{At: last.CreatedAt.Time, ID: last.ID}
+	}
+	out := make([]Delivery, 0, len(rows))
+	for _, r := range rows {
+		if err := s.withdraw(ctx, &r); err != nil {
+			return nil, nil, err
+		}
+		out = append(out, deliveryOf(r))
+	}
+	return out, next, nil
+}
+
+// Cursor de una página del historial: la entrega desde la que sigue (excluida).
+type Cursor struct {
+	At time.Time
+	ID uuid.UUID
+}
+
+// GetDelivery devuelve una entrega.
+func (s *Service) GetDelivery(ctx context.Context, id uuid.UUID) (Delivery, error) {
+	d, err := s.q.GetDelivery(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Delivery{}, ErrNotFound
+	} else if err != nil {
+		return Delivery{}, err
+	}
+	if err := s.withdraw(ctx, &d); err != nil {
+		return Delivery{}, err
+	}
+	return deliveryOf(d), nil
+}
+
+// Redeliver crea una entrega nueva con el mismo evento y la encola. Sirve también si el webhook estaba pausado.
+func (s *Service) Redeliver(ctx context.Context, deliveryID uuid.UUID) (Delivery, error) {
+	old, err := s.q.GetDelivery(ctx, deliveryID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Delivery{}, ErrNotFound
+	} else if err != nil {
+		return Delivery{}, err
+	}
+	if err := s.withdraw(ctx, &old); err != nil {
+		return Delivery{}, err
+	}
+	w, err := s.q.GetWebhook(ctx, old.WebhookID)
+	if err != nil {
+		return Delivery{}, err
+	}
+	if err := s.room(ctx, w.ID); err != nil {
+		return Delivery{}, err
+	}
+	if !s.manual.take(w.OrgID, w.ID, s.now()) {
+		return Delivery{}, ErrTooMany
+	}
+	d, err := s.insertAndEnqueue(ctx, store.InsertDeliveryParams{WebhookID: old.WebhookID, EventID: old.EventID, EventType: old.EventType, Payload: old.Payload, RedeliveryOf: &old.ID, ProjectID: old.ProjectID})
+	if err != nil {
+		return Delivery{}, err
+	}
+	return deliveryOf(d), nil
+}
+
+// SendPing manda un evento de prueba y devuelve su entrega.
+func (s *Service) SendPing(ctx context.Context, id uuid.UUID, org store.Organization, p *store.Project, actor string) (Delivery, error) {
+	w, err := s.q.GetWebhook(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Delivery{}, ErrNotFound
+	} else if err != nil {
+		return Delivery{}, err
+	}
+	if err := s.room(ctx, w.ID); err != nil {
+		return Delivery{}, err
+	}
+	if !s.manual.take(w.OrgID, w.ID, s.now()) {
+		return Delivery{}, ErrTooMany
+	}
+	env := s.envelope(Ping, org, p, actor, map[string]any{"hook_id": w.ID.String(), "message": "Prueba de jighub"})
+	raw, _ := json.Marshal(env)
+	d, err := s.insertAndEnqueue(ctx, store.InsertDeliveryParams{WebhookID: w.ID, EventID: uuid.MustParse(env.ID), EventType: Ping, Payload: raw})
+	if err != nil {
+		return Delivery{}, err
+	}
+	return deliveryOf(d), nil
+}
+
+// Event es un hecho que puede disparar webhooks.
+type Event struct {
+	Org     store.Organization
+	Project store.Project
+	Type    string
+	Actor   string
+	Data    map[string]any
+	// Labels son los nombres de las etiquetas del sujeto (cambio, issue o propuesta), para el filtro por etiqueta de los
+	// webhooks. LabelsUnknown dice que no se pudieron leer: el evento se entrega igual, sin filtrar por etiqueta.
+	Labels        []string
+	LabelsUnknown bool
+}
+
+func (s *Service) envelope(typ string, org store.Organization, p *store.Project, actor string, data map[string]any) Envelope {
+	if data == nil {
+		data = map[string]any{}
+	}
+	e := Envelope{ID: uuid.NewString(), Type: typ, CreatedAt: s.now().UTC(), Org: org.Slug, Actor: actor, Data: data}
+	if p != nil {
+		e.Project = &ProjectRef{Slug: p.Slug, Name: p.Name, URL: s.baseURL + "/" + org.Slug + "/" + p.Slug}
+	}
+	return e
+}
+
+// ProjectURL arma la dirección de una página del proyecto.
+func (s *Service) ProjectURL(org store.Organization, p store.Project, path string) string {
+	return s.baseURL + "/" + org.Slug + "/" + p.Slug + path
+}
+
+// Emit crea una entrega por cada webhook que recibe el evento y las encola. Nunca falla hacia quien emite: un problema se
+// anota en el registro del servidor (un webhook roto no debe tumbar un land ni un comentario).
+func (s *Service) Emit(ctx context.Context, ev Event) {
+	// Lo que se avisa ya pasó: apagar no puede dejar una entrega sin anotar o anotada y sin encolar.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	p, err := s.pending(ev)
+	if err == nil {
+		err = s.RegisterPending(ctx, p)
+	}
+	if err == nil {
+		return
+	}
+	slog.Warn("webhooks: no se pudo emitir", "tipo", ev.Type, "proyecto", ev.Project.Slug, "error", err)
+	// Lo que no se pudo registrar se reintenta en la cola; los webhooks que ya tienen su entrega no la repiten.
+	if d, ok := s.enq.(Deferrer); ok && p.Payload != nil {
+		if err := d.Defer(ctx, p); err != nil {
+			slog.Error("webhooks: el evento se pierde, tampoco se pudo encolar", "tipo", ev.Type, "proyecto", ev.Project.Slug, "error", err)
+		}
+	}
+}
+
+// Record registra las entregas de un evento dentro de la transacción que lleve ctx, y dice si algo falló.
+func (s *Service) Record(ctx context.Context, ev Event) error {
+	p, err := s.pending(ev)
+	if err != nil {
+		return err
+	}
+	return s.RegisterPending(ctx, p)
+}
+
+// Atomic lo implementa la cola que puede meter el trabajo en la misma transacción que la entrega.
+type Atomic interface {
+	Atomically(ctx context.Context, fn func(context.Context) error) error
+}
+
+// insertAndEnqueue guarda una entrega y su trabajo a la vez. Lo que aun así quede sin trabajo lo repone jobs (huerfanos.go).
+func (s *Service) insertAndEnqueue(ctx context.Context, params store.InsertDeliveryParams) (store.WebhookDelivery, error) {
+	var d store.WebhookDelivery
+	save := func(ctx context.Context) error {
+		var err error
+		if d, err = s.q.InsertDelivery(ctx, params); err != nil {
+			return err
+		}
+		s.enqueue(ctx, d.WebhookID, d.ID)
+		return nil
+	}
+	if a, ok := s.enq.(Atomic); ok && !s.Inline {
+		err := a.Atomically(ctx, save)
+		return d, err
+	}
+	err := save(ctx)
+	return d, err
+}
+
+// Pending es un evento ya armado cuyas entregas faltan por registrar.
+type Pending struct {
+	OrgID         uuid.UUID       `json:"org_id"`
+	ProjectID     uuid.UUID       `json:"project_id"`
+	EventID       uuid.UUID       `json:"event_id"`
+	Type          string          `json:"type"`
+	Payload       json.RawMessage `json:"payload"`
+	At            time.Time       `json:"at"`
+	Labels        []string        `json:"labels,omitempty"`
+	LabelsUnknown bool            `json:"labels_unknown,omitempty"`
+}
+
+// Deferrer es la cola que sabe reintentar el registro de un evento. La implementa jobs.
+type Deferrer interface {
+	Defer(ctx context.Context, p Pending) error
+}
+
+func (s *Service) pending(ev Event) (Pending, error) {
+	env := s.envelope(ev.Type, ev.Org, &ev.Project, ev.Actor, ev.Data)
+	raw, err := json.Marshal(env)
+	if err != nil {
+		return Pending{}, err
+	}
+	return Pending{OrgID: ev.Org.ID, ProjectID: ev.Project.ID, EventID: uuid.MustParse(env.ID), Type: ev.Type, Payload: raw,
+		At: env.CreatedAt, Labels: ev.Labels, LabelsUnknown: ev.LabelsUnknown}, nil
+}
+
+// RegisterPending crea la entrega de cada webhook que recibe el evento y aún no la tiene, y las encola.
+func (s *Service) RegisterPending(ctx context.Context, p Pending) error {
+	hooks, err := s.q.ListWebhooksForEvent(ctx, store.ListWebhooksForEventParams{OrgID: p.OrgID, ProjectID: &p.ProjectID})
+	if err != nil || len(hooks) == 0 {
+		return err
+	}
+	// Un comentario borrado, oculto o editado mientras el registro esperaba no viaja.
+	late := store.WebhookDelivery{EventType: p.Type, Payload: p.Payload, CreatedAt: pgtype.Timestamptz{Time: p.At, Valid: true}}
+	if err := s.withdraw(ctx, &late); err != nil {
+		return err
+	}
+	var failed []error // el fallo de un webhook no deja sin el evento a los demás
+	for _, h := range hooks {
+		if !Matches(h.Events, p.Type) {
+			continue
+		}
+		if labelable(p.Type) && !p.LabelsUnknown && !labelsMatch(h.Labels, p.Labels) {
+			continue
+		}
+		if done, err := s.q.DeliveryExists(ctx, store.DeliveryExistsParams{WebhookID: h.ID, EventID: p.EventID}); err != nil {
+			failed = append(failed, fmt.Errorf("webhook %s: %w", h.ID, err))
+			continue
+		} else if done {
+			continue
+		}
+		if _, err := s.insertAndEnqueue(ctx, store.InsertDeliveryParams{WebhookID: h.ID, EventID: p.EventID, EventType: p.Type, Payload: late.Payload, ProjectID: &p.ProjectID}); err != nil {
+			failed = append(failed, fmt.Errorf("webhook %s: %w", h.ID, err))
+		}
+	}
+	return errors.Join(failed...)
+}
+
+func (s *Service) dispatch(ctx context.Context, id uuid.UUID, priority int) {
+	switch {
+	case s.Inline:
+		_, _ = s.Deliver(ctx, id, 1, MaxAttempts)
+	case s.enq != nil:
+		if err := s.enq.Enqueue(ctx, id, priority); err != nil {
+			slog.Warn("webhooks: no se pudo encolar la entrega", "entrega", id, "error", err)
+		}
+	default:
+		slog.Warn("webhooks: sin cola de trabajos, la entrega queda pendiente", "entrega", id)
+	}
+}
+
+// Purge borra las entregas de más de RetentionDays días, por tandas hasta que no queden.
+func (s *Service) Purge(ctx context.Context) (int64, error) {
+	before := pgtype.Timestamptz{Time: s.now().AddDate(0, 0, -RetentionDays), Valid: true}
+	var total int64
+	for {
+		n, err := s.q.PurgeDeliveries(ctx, before)
+		total += n
+		if err != nil || n == 0 {
+			return total, err
+		}
+	}
+}
+
+// ---- cifrado del secreto ----
+
+// aad ata el secreto cifrado a su uso: no se abre como otro secreto de la base.
+const secretAAD = "webhook-secret"
+
+func seal(master []byte, plain string) ([]byte, error) {
+	return secretbox.Seal(master, secretAAD, []byte(plain))
+}
+
+func open(master, sealed []byte) (string, error) {
+	b, err := secretbox.Open(master, secretAAD, sealed)
+	return string(b), err
+}
+
+// ValidURL dice si una dirección sirve como destino con la política de esta instalación.
+func (s *Service) ValidURL(raw string) error { return s.client.checkURL(raw) }

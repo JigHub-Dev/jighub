@@ -1,0 +1,682 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/jigd"
+	"jighub/internal/migrate"
+	"jighub/internal/onboarding"
+	"jighub/internal/web/ui"
+)
+
+// ---------- piezas ----------
+
+func projectNameHint(folders bool) string {
+	const rules = "Minúsculas, números, punto, guion y guion bajo; sin «:»."
+	if !folders {
+		return rules + " Va en la dirección del proyecto."
+	}
+	return rules + " Es el nombre que usa la CLI: jig start --project nombre."
+}
+
+templ cmdBlock(cmd string) {
+	<div class="bloque-codigo">
+		<code>{ cmd }</code>
+		<button type="button" class="btn btn-pequeno" data-copiar={ cmd } data-copiado="Comando copiado">
+			@ui.Icon("copy")
+			<span>Copiar</span>
+		</button>
+	</div>
+}
+
+templ stepList(steps []onboarding.Step) {
+	<ol class="pasos">
+		for _, st := range steps {
+			<li>
+				<b>{ st.Title }</b>
+				if st.Command != "" {
+					@cmdBlock(st.Command)
+				}
+				if st.Note != "" {
+					<span class="mut">{ st.Note }</span>
+				}
+			</li>
+		}
+	</ol>
+}
+
+templ orgSelect(orgs []OrgChoice) {
+	@ui.Field(ui.FieldProps{ID: "n-org", Label: "Dónde vive", Hint: "El proyecto es de una organización; quien lo crea queda como su dueño."}) {
+		<select class="entrada" id="n-org" name="org">
+			for _, o := range orgs {
+				<option value={ o.Slug } selected?={ o.Selected }>{ o.Name }</option>
+			}
+		</select>
+	}
+}
+
+templ visFieldset(vis []VisOpt) {
+	<fieldset class="opciones">
+		<legend>Quién puede leerlo</legend>
+		for _, v := range vis {
+			<label class="opcion">
+				<input type="radio" name="visibilidad" value={ v.Value } checked?={ v.Checked } disabled?={ v.Disabled }/>
+				<span>{ v.Label }<small>{ v.Hint }</small></span>
+			</label>
+			@visLink(v)
+		}
+	</fieldset>
+}
+
+// visLink lleva al interruptor de la organización cuando es lo que impide elegir «Público».
+templ visLink(v VisOpt) {
+	if v.Link != "" {
+		<p class="campo-ayuda"><a href={ templ.SafeURL(v.Link) }>{ v.LinkText }</a></p>
+	}
+}
+
+// nameStatus es el fragmento que se actualiza mientras se escribe el nombre.
+templ nameStatus(kind, text string) {
+	<p id="n-nombre-estado" class="campo-estado" aria-live="polite">
+		if kind == "ok" {
+			@ui.Icon("circle-check")
+			<span class="estado-ok">{ text }</span>
+		} else if kind == "peligro" {
+			@ui.Icon("circle-x")
+			<span class="estado-mal">{ text }</span>
+		}
+	</p>
+}
+
+templ nameField(id, value, hint string) {
+	@ui.Field(ui.FieldProps{ID: id, Label: "Nombre", Hint: hint, Required: true}) {
+		<input class="entrada mono" id={ id } name="nombre" type="text" value={ value } required autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="61" aria-describedby={ id + "-ayuda " + id + "-estado" } hx-get="/nuevo/nombre" hx-trigger="input changed delay:400ms, change" hx-target="#n-nombre-estado" hx-swap="outerHTML" hx-include="[name='org']"/>
+		@nameStatus("", "")
+	}
+}
+
+// ---------- Nuevo proyecto ----------
+
+templ newProjectPage(vm NewProjectVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Nuevo proyecto</h1>
+					<p>
+						Crea un proyecto en jig con los archivos con los que quieras empezar.
+						if onboarding.GitImportOpen() {
+							¿Ya tienes el código en git?
+							<a href="/importar">Impórtalo con toda su historia.</a>
+						} else if migrate.Offered() {
+							¿Vienes de GitHub? Crea el proyecto y después <a href="/migrar/github">trae sus issues y versiones</a>.
+						}
+					</p>
+				</div>
+			</header>
+			if len(vm.Orgs) == 0 {
+				@ui.EmptyState("No tienes dónde crearlo", "Un proyecto vive en una organización donde seas mantenedor. Crea la tuya o pide que te hagan mantenedor de una.", ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Organizaciones", Href: "/orgs"}))
+			} else {
+				if vm.Error != "" {
+					@ui.Flash("peligro", vm.Error)
+				}
+				<form class="form form-ancho" method="post" action="/nuevo" novalidate>
+					@orgSelect(vm.Orgs)
+					@nameField("n-nombre", vm.Val["nombre"], projectNameHint(jigFolders(ctx)))
+					@ui.TextArea(ui.FieldProps{ID: "n-desc", Name: "descripcion", Label: "Descripción", Value: vm.Val["descripcion"], Optional: true, Rows: 3, Hint: "Una o dos frases. Sale en el README y en las listas."})
+					@visFieldset(vm.Vis)
+					<fieldset class="opciones plantillas">
+						<legend>Plantilla</legend>
+						<p class="mut">Decide el código con el que nace el proyecto, el lenguaje del .gitignore y los comandos del jig.toml.
+							if jigFolders(ctx) {
+								El código compila y pasa el check desde el primer land.
+							} else {
+								Un proyecto recién creado no se compila ni se prueba: hace falta una máquina de pruebas conectada.
+							}
+						</p>
+						for _, t := range vm.Templates {
+							<div class="plantilla">
+								<label class="opcion">
+									<input type="radio" name="plantilla" value={ t.ID } checked?={ vm.Val["plantilla"] == t.ID }/>
+									<span>{ t.Label }<small>{ t.Summary }</small></span>
+								</label>
+								if files := t.Preview(); len(files) > 0 {
+									<details class="plantilla-arbol">
+										<summary>Archivos de la plantilla ({ strconv.Itoa(len(files)) })</summary>
+										<ul class="mono">
+											for _, f := range files {
+												<li>{ f }</li>
+											}
+										</ul>
+									</details>
+								}
+							</div>
+						}
+					</fieldset>
+					<fieldset class="opciones">
+						<legend>Archivos comunes</legend>
+						<label class="opcion">
+							<input type="checkbox" name="readme" value="1" checked?={ vm.Checked["readme"] }/>
+							<span>README.md<small>Nombre, descripción y el ciclo start → land.</small></span>
+						</label>
+						<label class="opcion">
+							<input type="checkbox" name="gitignore" value="1" checked?={ vm.Checked["gitignore"] }/>
+							<span>.gitignore<small>Según el lenguaje; deja fuera .env y lo generado. jig y el espejo git lo respetan.</small></span>
+						</label>
+						<label class="opcion">
+							<input type="checkbox" name="jigtoml" value="1" checked?={ vm.Checked["jigtoml"] }/>
+							<span>jig.toml<small>
+								if jigFolders(ctx) {
+									El check de cada land y la verificación del servidor, con los comandos del lenguaje.
+								} else {
+									Los comandos del lenguaje, guardados para cuando una máquina pueda probar el proyecto.
+								}
+							</small></span>
+						</label>
+					</fieldset>
+					@ui.Field(ui.FieldProps{ID: "n-lic", Label: "Licencia", Hint: "Se escribe como LICENSE. Si no estás seguro, déjala para más tarde."}) {
+						<select class="entrada" id="n-lic" name="licencia">
+							for _, l := range vm.Lic {
+								<option value={ l.ID } selected?={ vm.Val["licencia"] == l.ID }>{ l.Label }</option>
+							}
+						</select>
+					}
+					@ui.TextInput(ui.FieldProps{ID: "n-titular", Name: "titular", Label: "Titular de la licencia", Value: vm.Val["titular"], Optional: true, Hint: "Vacío usa el nombre de la organización."})
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear proyecto", Icon: "plus", Type: "submit"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: "/proyectos"})
+					</div>
+				</form>
+			}
+		</div>
+	}
+}
+
+// ---------- Importar desde git ----------
+
+// importMeanwhile no nombra jig mientras no se pueda conectar una máquina.
+func importMeanwhile(unreachable bool) string {
+	if unreachable {
+		return "Mientras tanto puedes crear un proyecto y subir su carpeta desde el navegador."
+	}
+	return "Mientras tanto puedes crear un proyecto, subir su carpeta desde el navegador o entrar tu código con jig."
+}
+
+// newProjectHint es el texto de una lista sin proyectos: solo nombra git si se puede importar.
+func newProjectHint(withGit string) string {
+	if onboarding.GitImportOpen() {
+		return withGit
+	}
+	return "Crea uno desde cero."
+}
+
+templ importFormPage(vm ImportFormVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Importar desde git</h1>
+					<p>
+						Trae un repositorio de GitHub, GitLab o cualquier servidor git, por https o ssh, con su historia: un &#64;N por confirmación, con su autor y su motivo.
+						¿Empiezas de cero? <a href="/nuevo">Crea un proyecto nuevo.</a>
+						if onboarding.GitImportOpen() && migrate.Offered() {
+							¿Vienes de GitHub? <a href="/migrar/github">Migra desde GitHub</a>: además del código trae etiquetas, hitos, issues, versiones y pull requests cerrados.
+						}
+						<a href="/ayuda/de-github-a-jighub">Lee qué cambia y cómo migrar un equipo.</a>
+					</p>
+				</div>
+			</header>
+			if vm.Soon {
+				@ui.EmptyState(onboarding.GitImportSoon, importMeanwhile(jigUnreachable(ctx)), ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Crear un proyecto", Href: "/nuevo"}))
+			} else if len(vm.Orgs) == 0 {
+				@ui.EmptyState("No tienes dónde importarlo", "Un proyecto vive en una organización donde seas mantenedor. Crea la tuya o pide que te hagan mantenedor de una.", ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Organizaciones", Href: "/orgs"}))
+			} else {
+				if !vm.GitOK {
+					@ui.Flash("aviso", "Este servidor no tiene git instalado, así que la importación va a fallar. Pide a quien administra jighub que lo instale.")
+				}
+				if vm.Error != "" {
+					@ui.Flash("peligro", vm.Error)
+				}
+				<form class="form form-ancho" method="post" action="/importar" novalidate autocomplete="off">
+					@ui.TextInput(ui.FieldProps{ID: "i-url", Name: "url", Label: "Dirección del repositorio", Value: vm.Val["url"], Required: true, Placeholder: "https://github.com/organizacion/proyecto", Hint: "https sin usuario ni contraseña, o ssh (git@host:organizacion/proyecto.git). Por ssh, la pantalla siguiente te da una clave pública para añadirla al repositorio."})
+					@ui.Field(ui.FieldProps{ID: "i-token", Label: "Token de acceso", Optional: true, Hint: "Solo para repositorios privados por https, con permiso de lectura. Se guarda cifrado, se borra al terminar de traer el repositorio (y en todo caso a las 24 horas) y nunca se vuelve a mostrar."}) {
+						<input class="entrada mono" id="i-token" name="token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="i-token-ayuda"/>
+					}
+					@orgSelect(vm.Orgs)
+					@ui.Field(ui.FieldProps{ID: "i-nombre", Label: "Nombre del proyecto", Optional: true, Hint: "Vacío usa el último tramo de la dirección. Minúsculas, números, punto, guion y guion bajo; sin «:»."}) {
+						<input class="entrada mono" id="i-nombre" name="nombre" type="text" value={ vm.Val["nombre"] } autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="61" aria-describedby="i-nombre-ayuda"/>
+					}
+					@ui.TextArea(ui.FieldProps{ID: "i-desc", Name: "descripcion", Label: "Descripción", Value: vm.Val["descripcion"], Optional: true, Rows: 2})
+					@visFieldset(vm.Vis)
+					<fieldset class="opciones">
+						<legend>Qué traer</legend>
+						<label class="opcion">
+							<input type="checkbox" name="historia" value="1" checked?={ vm.History }/>
+							<span>Toda la historia<small>Un &#64;N por confirmación de la rama (las fusiones entran como un solo cambio). Sin esto, jig guarda solo el árbol de la punta como &#64;1.</small></span>
+						</label>
+					</fieldset>
+					@ui.TextInput(ui.FieldProps{ID: "i-rama", Name: "rama", Label: "Rama", Value: vm.Val["rama"], Optional: true, Hint: "Vacío trae la rama por defecto del repositorio."})
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Importar", Icon: "arrow-down", Type: "submit"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: "/proyectos"})
+					</div>
+				</form>
+			}
+		</div>
+	}
+}
+
+// ---------- una importación en curso ----------
+
+func importPill(state string) (kind, label string) {
+	switch state {
+	case onboarding.StDone:
+		return "ok", "Lista"
+	case onboarding.StFailed:
+		return "peligro", "Falló"
+	case onboarding.StCanceled:
+		return "neutro", "Cancelada"
+	case onboarding.StQueued:
+		return "aviso", "En cola"
+	case onboarding.StAwaitingKey:
+		return "aviso", "Falta la llave"
+	}
+	return "accion", "En curso"
+}
+
+// pollAttrs hace que el panel se pida solo cada segundo mientras la importación sigue viva; terminada, deja de pedirlo.
+func pollAttrs(vm ImportVM) templ.Attributes {
+	if !vm.Live {
+		return nil
+	}
+	return templ.Attributes{"hx-get": vm.PollHref, "hx-trigger": "every 1s", "hx-swap": "morph:outerHTML", "data-pausa-oculta": true}
+}
+
+templ importStatePill(state string) {
+	{{ kind, label := importPill(state) }}
+	@ui.Pill(kind, label)
+}
+
+func stepIcon(state string) string {
+	switch state {
+	case "hecho":
+		return "circle-check"
+	case "curso":
+		return "loader"
+	case "fallo":
+		return "circle-x"
+	}
+	return "circle-dashed"
+}
+
+templ importPageView(vm ImportVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ "Importación de " + vm.Imp.Name }</h1>
+					<p>
+						Desde <span class="mono">{ vm.Source }</span>
+						if vm.Imp.Branch != "" {
+							<span>, rama </span><span class="mono">{ vm.Imp.Branch }</span>
+						}
+						if vm.AwaitingKey && !vm.Closed {
+							<span>. Puedes salir a añadir la clave y volver: esta página espera un día.</span>
+						} else if vm.Live {
+							<span>. Puedes cerrar esta página: la importación sigue en el servidor.</span>
+						}
+					</p>
+				</div>
+			</header>
+			@importPanel(vm)
+		</div>
+	}
+}
+
+templ importPanel(vm ImportVM) {
+	<div id="imp-panel" class="imp" { pollAttrs(vm)... }>
+		<div class="imp-cab">
+			@importStatePill(vm.Imp.State)
+			<p class="imp-estado" role="status" aria-live="polite">
+				if vm.Imp.State != "failed" && !vm.AwaitingKey {
+					{ vm.Imp.Detail }
+				}
+			</p>
+		</div>
+		if vm.Live || vm.Imp.State == "done" {
+			<progress class="progreso" max="100" value={ itoaC(int(vm.Imp.Progress)) } aria-label="Avance de la importación">{ itoaC(int(vm.Imp.Progress)) } %</progress>
+		}
+		if vm.Imp.State == "failed" {
+			@ui.Flash("peligro", vm.Imp.Error)
+		}
+		if vm.PublicKey != "" && !vm.Closed {
+			@deployKeySection(vm)
+		}
+		<ol class="imp-pasos">
+			for _, st := range vm.Steps {
+				<li class="imp-paso" data-estado={ st.State }>
+					@ui.Icon(stepIcon(st.State))
+					<b>{ st.Title }</b>
+					if st.Detail != "" {
+						<small>{ st.Detail }</small>
+					}
+				</li>
+			}
+		</ol>
+		if vm.Imp.State == "done" {
+			<div class="form-acciones imp-acciones">
+				if vm.ProjectHref != "" {
+					@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Abrir el proyecto", Href: vm.ProjectHref, Icon: "arrow-right"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Primeros pasos", Href: vm.StepsHref})
+				}
+			</div>
+		}
+		if vm.CanCancel {
+			<form method="post" action={ templ.SafeURL(vm.Href + "/cancelar") } class="imp-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar la importación", Type: "submit"})
+			</form>
+		}
+		if vm.Closed && (vm.CanResume || vm.AwaitingKey) {
+			// Reanudar y lanzar responden 403 con importar cerrado: solo queda descartar.
+			<p class="mut">Por ahora no se puede continuar: importar desde una dirección de git está cerrado.</p>
+			if vm.PublicKey != "" {
+				@discardImport(vm)
+			}
+		} else if vm.CanResume {
+			<form method="post" action={ templ.SafeURL(vm.Href + "/reanudar") } class="form form-ancho imp-reanudar" autocomplete="off">
+				if vm.NeedToken {
+					@ui.Field(ui.FieldProps{ID: "r-token", Label: "Token nuevo", Hint: "Con permiso de lectura sobre el repositorio. Se guarda cifrado solo hasta traerlo."}) {
+						<input class="entrada mono" id="r-token" name="token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="r-token-ayuda"/>
+					}
+				}
+				<p class="mut">Reanudar sigue donde se quedó: lo que ya se trajo no se vuelve a bajar.</p>
+				if vm.PublicKey != "" {
+					<p class="mut">Descartar borra la llave; para volver a intentarlo habría que empezar otra importación.</p>
+				}
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Reanudar", Icon: "refresh-cw", Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Empezar otra", Href: "/importar"})
+				</div>
+			</form>
+			if vm.PublicKey != "" {
+				@discardImport(vm)
+			}
+		}
+		if len(vm.Authors) > 0 {
+			<section class="seccion" aria-labelledby="aut-t">
+				<h2 id="aut-t">Autores de la historia</h2>
+				<p class="mut">
+					jig guarda el nombre que traían las confirmaciones. Aquí se relacionan con cuentas de jighub por correo verificado:
+					{ itoaC(vm.Matched) } de { itoaC(len(vm.Authors)) } ya tienen cuenta.
+				</p>
+				@authorsTable(vm.Authors)
+			</section>
+		}
+		if len(vm.Log) > 0 {
+			<details class="bitacora">
+				<summary>Bitácora ({ itoaC(len(vm.Log)) })</summary>
+				<ul>
+					for _, l := range vm.Log {
+						<li>@ui.TimeEl(l.At)<span>{ l.Text }</span></li>
+					}
+				</ul>
+			</details>
+		}
+	</div>
+}
+
+// deployKeySection es lo que hay que hacer en el servidor de git antes de importar por ssh.
+templ deployKeySection(vm ImportVM) {
+	<section class="seccion imp" aria-labelledby="llave-t">
+		<h2 id="llave-t">Clave pública para el repositorio</h2>
+		<p>
+			Añádela en { vm.KeyPlace }.
+			if vm.KeyHref != "" {
+				<a href={ templ.SafeURL(vm.KeyHref) } rel="noreferrer" target="_blank">Abrir esa pantalla</a>
+			}
+		</p>
+		@ssoAddress(vm.PublicKey, "la clave pública", "Clave copiada")
+		if vm.AwaitingKey {
+			<form method="post" action={ templ.SafeURL(vm.Href + "/lanzar") } class="form-acciones imp-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Ya la añadí: importar", Icon: "arrow-down", Type: "submit"})
+			</form>
+			@discardImport(vm)
+		}
+	</section>
+}
+
+templ discardImport(vm ImportVM) {
+	<form method="post" action={ templ.SafeURL(vm.Href + "/cancelar") } class="imp-acciones">
+		@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Descartar la importación", Type: "submit"})
+	</form>
+}
+
+templ authorsTable(rows []ImportAuthorRow) {
+	<div class="tabla-envoltura">
+		<table class="tabla">
+			<thead>
+				<tr><th scope="col">Autor</th><th scope="col">Correo</th><th scope="col">Cambios</th><th scope="col">Cuenta</th></tr>
+			</thead>
+			<tbody>
+				for _, a := range rows {
+					<tr>
+						<th scope="row">{ a.Name }</th>
+						<td class="mono">{ a.Email }</td>
+						<td>{ itoaC(a.Commits) }</td>
+						<td>
+							if a.Handle != "" {
+								<a href={ templ.SafeURL(a.ProfileHref) }>{ "@" + a.Handle }</a>
+							} else {
+								<span class="mut">Sin cuenta todavía</span>
+							}
+						</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	</div>
+}
+
+func landsText(n int) string {
+	if n == 1 {
+		return "1 cambio indexado"
+	}
+	return itoaC(n) + " cambios indexados"
+}
+
+// pendingImportsList lista, arriba de los proyectos, las importaciones que siguen en marcha o fallaron.
+templ pendingImportsList(rows []ImportRow) {
+	if len(rows) > 0 {
+		<section class="seccion imp-pend" aria-labelledby="imp-pend-t">
+			<h2 id="imp-pend-t">Importaciones</h2>
+			<ul class="filas" role="list">
+				for _, r := range rows {
+					<li class="fila">
+						<div class="fila-id"><div><b><a href={ templ.SafeURL("/importaciones/" + r.ID.String()) }>{ r.Name }</a></b><small>{ r.Detail }</small></div></div>
+						<div class="fila-datos">
+							@importStatePill(r.State)
+							@ui.TimeEl(r.Updated)
+						</div>
+					</li>
+				}
+			</ul>
+		</section>
+	}
+}
+
+// ---------- Primeros pasos ----------
+
+templ firstStepsPage(vm FirstStepsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ "Primeros pasos en " + vm.Ref.Project.Name }</h1>
+					if !vm.WebOnly {
+						<p>
+							Cómo trabajar en este proyecto con jig. Los comandos llevan su nombre real: <span class="mono">{ vm.Ref.Project.JigdProject }</span>.
+						</p>
+					}
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver el código", Href: vm.Ref.Base() + "/arbol/", Icon: "code"})
+				</div>
+			</header>
+			if vm.Fresh {
+				@ui.Flash("ok", "Proyecto creado. Ya está en jig como @1, y tú eres su dueño.")
+			}
+			if vm.WebOnly {
+				<section class="seccion" aria-labelledby="fp-web">
+					<h2 id="fp-web">Qué puedes hacer ahora</h2>
+					<ul class="lista-conocer" role="list">
+						if vm.CanLand {
+							<li><a href={ templ.SafeURL(vm.Ref.Base() + "/subir/") }>Sube tus archivos o tu carpeta</a> desde el navegador, sin instalar nada.</li>
+							<li><a href={ templ.SafeURL(vm.Ref.Base() + "/arbol/") }>Abre el código</a>: entra en un archivo y pulsa Editar, o crea uno. Al guardar, el cambio entra con el motivo que escribas.</li>
+						} else {
+							<li><a href={ templ.SafeURL(vm.Ref.Base() + "/arbol/") }>Abre el código</a>: puedes proponer un cambio, y no entra hasta que quien mantiene el proyecto lo acepte.</li>
+						}
+						<li><a href={ templ.SafeURL(vm.Ref.Base() + "/issues") }>Anota un issue</a> con lo que falta o lo que falla.</li>
+						<li><a href={ templ.SafeURL(vm.Ref.Base() + "/discusiones") }>Abre una discusión</a> si primero quieres hablarlo.</li>
+						if vm.CanAccess {
+							<li><a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso") }>Da acceso</a> a otra persona.</li>
+						}
+					</ul>
+				</section>
+				@fromYourMachine(vm.Ref.Base(), vm.Ref.Project.JigdProject)
+			} else {
+				<section class="seccion" aria-labelledby="fp-trabajo">
+					<h2 id="fp-trabajo">Trabajar con jig</h2>
+					<p class="mut">
+						No hay ramas ni pull requests: cada tarea tiene su carpeta, y lo que entra al tronco entra como &#64;N.
+						switch vm.Prueba {
+							case jigd.PruebasSolas:
+								Las pruebas largas las corre el servidor después.
+							case jigd.PruebasAlConectar:
+								{ jigd.ProbaraAlConectar }
+							case jigd.PruebasNadie:
+								{ jigd.NadiePrueba }
+								@conectarMaquina(vm.CanSettings)
+						}
+					</p>
+					@stepList(vm.Guide.Work)
+				</section>
+				if vm.Guide.Config != nil {
+					<section class="seccion" aria-labelledby="fp-toml">
+						<h2 id="fp-toml">Falta un jig.toml</h2>
+						<p class="mut">Sin él, jig land no prueba nada antes de entrar el cambio. Esta es una sugerencia para { onboarding.LangLabel(vm.Guide.Config.Lang) }; ajusta los comandos a tu proyecto.</p>
+						<pre class="bloque-config"><code>{ vm.Guide.Config.Content }</code></pre>
+						@stepList(vm.Guide.Config.Steps)
+					</section>
+				}
+				<section class="seccion" aria-labelledby="fp-git">
+					<h2 id="fp-git">Si prefieres git</h2>
+					<p class="mut">El puente <span class="mono">git-remote-jig</span> deja usar git sin salir de jig: cada confirmación que empujas entra como su propio land.</p>
+					@stepList(vm.Guide.Git)
+				</section>
+				<section class="seccion" aria-labelledby="fp-agentes">
+					<h2 id="fp-agentes">Para tus agentes</h2>
+					<p class="mut">
+						Un agente tiene su propia cuenta, siempre a cargo de una persona u organización. Créalo en
+						<a href="/ajustes/agentes">Ajustes → Agentes</a>, dale acceso a este proyecto en
+						<a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso") }>Ajustes → Acceso</a> y emite su token en
+						<a href="/ajustes/tokens">Ajustes → Tokens</a>.
+						if !jigUnreachable(ctx) {
+							El kit de jig (AGENTS.md, reglas y hooks de Claude Code) llega solo a cada carpeta con jig start.
+						}
+					</p>
+				</section>
+			}
+			if vm.Import != nil {
+				<section class="seccion" aria-labelledby="fp-imp">
+					<h2 id="fp-imp">Lo que trajo la importación</h2>
+					<p class="mut">
+						Desde <span class="mono">{ vm.Import.SourceUrl }</span>
+						if vm.Import.CommitsImported != nil {
+							<span>: { itoaC(int(*vm.Import.CommitsImported)) } confirmaciones como &#64;N.</span>
+						}
+						{ itoaC(vm.Matched) } de { itoaC(len(vm.Authors)) } autores ya tienen cuenta.
+						<a href={ templ.SafeURL("/importaciones/" + vm.Import.ID.String()) }>Ver la importación.</a>
+					</p>
+					if len(vm.Authors) > 0 {
+						@authorsTable(vm.Authors)
+					}
+				</section>
+			}
+		</div>
+	}
+}
+
+// ---------- Ajustes → Avanzado ----------
+
+templ advancedPage(vm AdvancedVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de { vm.Ref.Project.Name }</h1>
+					<p>Archivar lo decide quien es dueño del proyecto; borrar, un dueño de la organización.</p>
+				</div>
+			</header>
+			@projSettingsTabs(vm.ProjectSettingsVM)
+			<section class="seccion" aria-labelledby="arc-t">
+				<h2 id="arc-t">Archivar</h2>
+				<p class="mut">
+					Un proyecto archivado es de solo lectura en jighub: se puede leer, pero no abrir issues, comentar ni proponer cambios. Se puede reabrir cuando quieras.
+					if !jigUnreachable(ctx) {
+						No detiene a jig: quien tenga permiso de escritura puede seguir entrando cambios con la CLI; para frenarlo de verdad, quita esos permisos en Acceso.
+					}
+				</p>
+				if vm.Archived {
+					@ui.Flash("aviso", "Este proyecto está archivado.")
+				}
+				if vm.CanDanger {
+					<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/archivar") } class="form">
+						if vm.Archived {
+							<input type="hidden" name="accion" value="reabrir"/>
+							<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Reabrir el proyecto", Type: "submit"})</div>
+						} else {
+							<input type="hidden" name="accion" value="archivar"/>
+							<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Archivar el proyecto", Type: "submit"})</div>
+						}
+					</form>
+				} else {
+					<p class="mut">Solo el dueño del proyecto lo archiva o lo reabre.</p>
+				}
+			</section>
+			<section class="seccion" aria-labelledby="bor-t">
+				<h2 id="bor-t">Borrar</h2>
+				<div class="zona-peligro">
+					<p>
+						<strong>Se pierde:</strong> el código y su historia en jig ({ landsText(vm.Lands) }), con sus troncos y su espejo git, y todo lo que jighub guarda: issues,
+						propuestas, conversaciones, etiquetas, versiones, accesos y webhooks. <strong>No se puede deshacer.</strong>
+					</p>
+					<p>
+						if jigFolders(ctx) {
+							<strong>Queda:</strong> si hay sitio, jig guarda un respaldo 7 días en la carpeta <span class="mono">backups-before-delete</span> de su servidor; puede
+							quitarse antes si el servidor necesita espacio, y si no cabe se borra sin respaldo. Recuperarlo es cosa de quien administra ese servidor.
+						} else {
+							<strong>Queda:</strong> si hay sitio, guardamos un respaldo 7 días; puede quitarse antes si falta espacio, y si no cabe se borra sin respaldo.
+							¿Lo necesitas de vuelta?
+							@askSupport()
+						}
+						Mientras se guarde, ese respaldo sigue contando en el espacio del dueño del proyecto. Las copias (derivados) del proyecto no se tocan.
+					</p>
+					<p>
+						Antes de borrar puedes <a href={ templ.SafeURL(vm.Ref.Base() + "/descargar/punta.zip") } download hx-boost="false">descargar los archivos de ahora (zip)</a>.
+						No llevan la historia ni las conversaciones.
+					</p>
+					if vm.CanDelete {
+						<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/borrar") } class="form" autocomplete="off">
+							@ui.Field(ui.FieldProps{ID: "b-conf", Label: "Escribe " + vm.Ref.Project.Slug + " para confirmar"}) {
+								<input class="entrada mono" id="b-conf" name="confirmar" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required/>
+							}
+							<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar el proyecto", Icon: "trash-2", Type: "submit"})</div>
+						</form>
+					} else {
+						<p class="mut">Solo un dueño de la organización lo borra, y tiene que ser una persona.</p>
+					}
+				</div>
+			</section>
+		</div>
+	}
+}

@@ -1,0 +1,112 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+// ---------- Ajustes → Espacio ----------
+templ spacePage(vm EspacioVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Espacio</h1>
+					<p class="mut">Cuenta el código, el historial y todo archivo subido: adjuntos de versiones, contenido de propuestas, portadas, logos y espejos. Borrar archivos del código no encoge el historial: para liberar, quita adjuntos o espejos, o borra la copia de tus propuestas cerradas o unidas (la conversación y la historia se quedan). Si borras un proyecto, la copia que se guarda de él sigue contando hasta que caduca. Nada se borra solo.</p>
+				</div>
+			</header>
+			@settingsTabs("espacio")
+			for _, c := range vm.Cuentas {
+				@spaceAccountSection(c)
+			}
+		</div>
+	}
+}
+
+templ spaceAccountSection(c EspacioCuenta) {
+	<section class="seccion" aria-labelledby={ "espacio-" + c.ID }>
+		<h2 id={ "espacio-" + c.ID }>{ c.Title }</h2>
+		<p class="espacio-total">{ c.Total }</p>
+		if c.HasLimit {
+			<progress class={ "uso-barra", "uso-" + c.State() } value={ strconv.Itoa(c.Bar()) } max="100" aria-label={ c.Title + ": " + c.Total }>{ strconv.Itoa(c.Percent) } %</progress>
+		} else {
+			<p class="mut">Esta instalación no pone tope de espacio.</p>
+		}
+		if c.Note != "" {
+			<p class="mut">{ c.Note }</p>
+		}
+		if c.Unidas != "" {
+			<p class="mut">{ c.Unidas }</p>
+		}
+		if c.Aviso != "" {
+			@ui.Flash(c.Kind, c.Aviso)
+		}
+		if c.Stale {
+			@ui.Flash("aviso", "jig no responde: las cifras de código e historial son las de la última medida.")
+		}
+		if c.NoRepos {
+			@ui.Flash("aviso", "El jig instalado todavía no informa cuánto ocupa el código: por ahora solo cuentan los adjuntos.")
+		}
+		<ul class="filas" role="list">
+			for _, f := range c.Filas {
+				<li class="fila">
+					<div class="fila-id">
+						<div>
+							if f.Href != "" {
+								<b><a href={ templ.SafeURL(f.Href) }>{ f.Name }</a></b>
+							} else {
+								<b>{ f.Name }</b>
+							}
+							<small>{ f.Detail }</small>
+						</div>
+					</div>
+					<span class="espacio-cifra">{ f.Size() }</span>
+					<div class="fila-acciones">
+						if f.Action != "" {
+							<a href={ templ.SafeURL(f.ActionHref) } aria-label={ f.Action + ": " + f.Name }>{ f.Action }</a>
+						}
+						if f.PurgeID != "" {
+							<details>
+								if f.Earlier {
+									<summary aria-label={ "Borrar lo que no entró: " + f.Name }>Borrar lo que no entró</summary>
+									<p class="mut">Se borran los archivos de las versiones anteriores. La versión que entró, su diff y la conversación se quedan. No se puede deshacer.</p>
+								} else {
+									<summary aria-label={ "Borrar contenido: " + f.Name }>Borrar contenido</summary>
+									<p class="mut">Se borran los archivos propuestos; la conversación se queda. No se puede deshacer.</p>
+								}
+								<form method="post" action={ templ.SafeURL("/ajustes/espacio/propuestas/" + f.PurgeID + "/borrar") }>
+									@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar para siempre", Type: "submit"})
+								</form>
+							</details>
+						}
+						if f.EnteredID != "" {
+							<details>
+								<summary aria-label={ "Borrar la copia de lo que entró: " + f.Name }>Borrar la copia de lo que entró</summary>
+								<p class="mut">Se borran de aquí los archivos y diffs que se propusieron, también los de versiones anteriores que pagues. Se quedan la conversación, las versiones, quién aprobó y unió, la lista de archivos y el cambio en el historial. Con sesión, el diff de cada archivo se rearma desde el tronco al abrirlo; si el tronco había cambiado al unir puede no ser idéntico al revisado, y la página lo dice. Sin sesión se enlaza el cambio. No se puede deshacer.</p>
+								<form method="post" action={ templ.SafeURL("/ajustes/espacio/propuestas/" + f.EnteredID + "/borrar-copia") }>
+									@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar la copia para siempre", Type: "submit"})
+								</form>
+							</details>
+						}
+					</div>
+				</li>
+			}
+			if c.Otros != "" {
+				<li class="fila">
+					<div class="fila-id">
+						<div>
+							<b>El resto</b>
+							<small>Del mismo espacio, en lo que no puedes abrir desde aquí.</small>
+						</div>
+					</div>
+					<span class="espacio-cifra">{ c.Otros }</span>
+					<div class="fila-acciones"></div>
+				</li>
+			}
+			if len(c.Filas) == 0 && c.Otros == "" {
+				<li class="fila-vacia">Todavía no hay nada que ocupe espacio.</li>
+			}
+		</ul>
+	</section>
+}

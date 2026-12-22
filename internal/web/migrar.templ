@@ -1,0 +1,245 @@
+package web
+
+import (
+	"jighub/internal/migrate"
+	"jighub/internal/onboarding"
+	"jighub/internal/web/ui"
+)
+
+// ---------- formulario ----------
+
+templ migrateFormPage(vm MigrateFormVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ "Migrar desde " + vm.Label }</h1>
+					<p>
+						if onboarding.GitImportOpen() {
+							Trae de una vez el código con su historia y lo que lo rodea: etiquetas, hitos, issues, versiones y { vm.Terms.Pulls } cerrados.
+							Solo el código con historia: <a href="/importar">Importar desde git</a>.
+						} else {
+							Trae a un proyecto que ya está en jighub sus etiquetas, hitos, issues, versiones y { vm.Terms.Pulls } cerrados.
+							{ onboarding.GitImportSoon } Por ahora el código no se trae.
+						}
+					</p>
+				</div>
+			</header>
+			if len(vm.Orgs) == 0 && onboarding.GitImportOpen() {
+				@ui.EmptyState("No tienes dónde migrarlo", "Un proyecto vive en una organización donde seas mantenedor. Crea la tuya o pide que te hagan mantenedor de una.", ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Organizaciones", Href: "/orgs"}))
+			} else {
+				if vm.Error != "" {
+					@ui.Flash("peligro", vm.Error)
+				}
+				<form class="form form-ancho" method="post" action={ templ.SafeURL("/migrar/" + vm.Origin) } novalidate autocomplete="off">
+					@ui.TextInput(ui.FieldProps{ID: "m-repo", Name: "repo", Label: "Repositorio de " + vm.Label, Value: vm.Val["repo"], Required: true, Placeholder: vm.Terms.RepoExample, Hint: vm.Terms.RepoHint})
+					if vm.Server {
+						@ui.TextInput(ui.FieldProps{ID: "m-servidor", Name: "servidor", Label: "Servidor de " + vm.Label, Value: vm.Val["servidor"], Optional: true, Placeholder: "https://git.empresa.com", Hint: vm.Terms.ServerHint})
+					}
+					@ui.Field(ui.FieldProps{ID: "m-token", Label: "Token de acceso", Optional: true, Hint: vm.Terms.TokenHint}) {
+						<input class="entrada mono" id="m-token" name="token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="m-token-ayuda"/>
+					}
+					if onboarding.GitImportOpen() {
+						<fieldset class="opciones">
+							<legend>Adónde va</legend>
+							<label class="opcion">
+								<input type="radio" name="destino" value="new" checked?={ vm.Target == "new" }/>
+								<span>Un proyecto nuevo<small>jig escribe el código con su historia (un &#64;N por confirmación) y después se enlaza lo demás.</small></span>
+							</label>
+							<label class="opcion">
+								<input type="radio" name="destino" value="existing" checked?={ vm.Target == "existing" }/>
+								<span>Un proyecto que ya está en jighub<small>Por ejemplo uno que importaste con historia. Se migra todo menos el código. Pide poder cambiar sus ajustes.</small></span>
+							</label>
+						</fieldset>
+						@orgSelect(vm.Orgs)
+						@ui.Field(ui.FieldProps{ID: "m-nombre", Label: "Nombre del proyecto nuevo", Optional: true, Hint: "Vacío usa el nombre del repositorio. Minúsculas, números, punto, guion y guion bajo."}) {
+							<input class="entrada mono" id="m-nombre" name="nombre" type="text" value={ vm.Val["nombre"] } autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="61" aria-describedby="m-nombre-ayuda"/>
+						}
+						@ui.TextArea(ui.FieldProps{ID: "m-desc", Name: "descripcion", Label: "Descripción", Value: vm.Val["descripcion"], Optional: true, Rows: 2})
+						@visFieldset(vm.Vis)
+						@migrateExisting(vm.Val["existente"], "Como organización/proyecto. Solo si elegiste «Un proyecto que ya está en jighub».", true)
+						@ui.TextInput(ui.FieldProps{ID: "m-rama", Name: "rama", Label: "Rama del código", Value: vm.Val["rama"], Optional: true, Hint: "Vacío trae la rama por defecto del repositorio."})
+					} else {
+						<input type="hidden" name="destino" value="existing"/>
+						@migrateExisting(vm.Val["existente"], "Como organización/proyecto. Pide poder cambiar sus ajustes.", false)
+					}
+					<fieldset class="opciones">
+						<legend>Qué migrar</legend>
+						for _, p := range vm.Pieces {
+							<label class="opcion">
+								<input type="checkbox" name={ "pieza-" + p.Key } value="1" checked?={ p.Checked } disabled?={ p.Locked }/>
+								<span>{ p.Title }<small>{ p.Hint }</small></span>
+							</label>
+						}
+						<label class="opcion">
+							<input type="checkbox" name="cerrados" value="1" checked?={ vm.Closed }/>
+							<span>Issues cerrados también<small>Sin esto, solo los abiertos.</small></span>
+						</label>
+					</fieldset>
+					<p class="mut">Repetir la migración no duplica nada: lo que ya está se salta, y lo que cambió en el origen se pone al día.</p>
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Migrar", Icon: "arrow-down", Type: "submit"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: "/proyectos"})
+					</div>
+				</form>
+			}
+		</div>
+	}
+}
+
+templ migrateExisting(value, hint string, optional bool) {
+	@ui.Field(ui.FieldProps{ID: "m-existente", Label: "Proyecto que ya existe", Optional: optional, Required: !optional, Hint: hint}) {
+		<input class="entrada mono" id="m-existente" name="existente" type="text" value={ value } autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="m-existente-ayuda"/>
+	}
+}
+
+// ---------- progreso ----------
+
+templ migrationPageView(vm MigrationVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ "Migración de " + vm.M.Name }</h1>
+					<p>
+						Desde <span class="mono">{ vm.Source }</span>
+						if vm.Live {
+							<span>. Puedes cerrar esta página: la migración sigue en el servidor.</span>
+						}
+					</p>
+				</div>
+			</header>
+			@migrationPanel(vm)
+		</div>
+	}
+}
+
+templ migrationPanel(vm MigrationVM) {
+	<div id="mig-panel" class="imp" { migPollAttrs(vm)... }>
+		<div class="imp-cab">
+			{{ kind, label := migPill(vm.M.State) }}
+			@ui.Pill(kind, label)
+			<p class="imp-estado" role="status" aria-live="polite">
+				if vm.M.State != "failed" {
+					{ vm.M.Detail }
+				}
+			</p>
+		</div>
+		if vm.Live || vm.M.State == "done" {
+			<progress class="progreso" max="100" value={ itoaC(vm.Percent) } aria-label="Avance de la migración">{ itoaC(vm.Percent) } %</progress>
+		}
+		if vm.M.State == "failed" {
+			@ui.Flash("peligro", vm.M.Error)
+		}
+		<ol class="imp-pasos">
+			for _, st := range vm.Steps {
+				<li class="imp-paso" data-estado={ st.State }>
+					@ui.Icon(migIcon(st.State))
+					<b>{ st.Title }</b>
+					if st.Detail != "" {
+						<small>{ st.Detail }</small>
+					}
+					if st.Progress {
+						<progress class="progreso progreso-paso" max="100" value={ itoaC(st.Percent) } aria-label={ "Avance de " + st.Title }>{ itoaC(st.Percent) } %</progress>
+					}
+					if st.Counts != "" {
+						<small>{ st.Counts }</small>
+					}
+					if st.Error != "" && st.State == "fallo" {
+						<small>{ st.Error }</small>
+					}
+					if st.Notes > 0 {
+						<small><a href="#mig-notas">{ itoaC(st.Notes) } { pluralWord(st.Notes, "nota", "notas") }</a></small>
+					}
+				</li>
+			}
+		</ol>
+		if vm.ImportHref != "" {
+			<p class="mut">El código se importa por su cuenta: <a href={ templ.SafeURL(vm.ImportHref) }>ver su importación</a>.</p>
+		}
+		if vm.M.State == "done" && vm.ProjectHref != "" {
+			<div class="form-acciones imp-acciones">
+				@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Abrir el proyecto", Href: vm.ProjectHref, Icon: "arrow-right"})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Issues", Href: vm.ProjectHref + "/issues"})
+			</div>
+		}
+		if vm.CanCancel {
+			<form method="post" action={ templ.SafeURL(vm.Href + "/cancelar") } class="imp-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar la migración", Type: "submit"})
+			</form>
+		}
+		if vm.CanResume {
+			<form method="post" action={ templ.SafeURL(vm.Href + "/reanudar") } class="form form-ancho imp-reanudar" autocomplete="off">
+				@ui.Field(ui.FieldProps{ID: "r-token", Label: "Token nuevo", Optional: true, Hint: "El anterior se borró al fallar. Con permiso de lectura sobre el repositorio; se guarda cifrado solo mientras dure la migración."}) {
+					<input class="entrada mono" id="r-token" name="token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="r-token-ayuda"/>
+				}
+				<p class="mut">Reanudar sigue donde se quedó: lo ya traído se salta y no se duplica.</p>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Reanudar", Icon: "refresh-cw", Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Empezar otra", Href: "/migrar/" + vm.M.Provider})
+				</div>
+			</form>
+		} else if vm.M.State == "failed" && migrate.Offered() {
+			<div class="form-acciones imp-acciones">
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Empezar otra", Href: "/migrar/" + vm.M.Provider})
+			</div>
+		}
+		if len(vm.Notes) > 0 {
+			<section class="seccion" id="mig-notas" aria-labelledby="mig-notas-t">
+				<h2 id="mig-notas-t">Lo que quedó sin enlazar</h2>
+				<p class="mut">Cada nota dice por qué. El texto de origen se guarda por si quieres pasarlo a mano.</p>
+				if len(vm.Notes) > 8 {
+					<details class="bitacora">
+						<summary>Ver las { itoaC(len(vm.Notes)) } notas</summary>
+						@migrationNotes(vm.Notes)
+					</details>
+				} else {
+					@migrationNotes(vm.Notes)
+				}
+			</section>
+		}
+		if len(vm.Log) > 0 {
+			<details class="bitacora">
+				<summary>Bitácora ({ itoaC(len(vm.Log)) })</summary>
+				<ul>
+					for _, l := range vm.Log {
+						<li>@ui.TimeEl(l.At)<span>{ l.Text }</span></li>
+					}
+				</ul>
+			</details>
+		}
+	</div>
+}
+
+templ migrationNotes(notes []MigNote) {
+	<div class="tabla-envoltura">
+		<table class="tabla">
+			<thead>
+				<tr><th scope="col">Pieza</th><th scope="col">Qué</th><th scope="col">Por qué</th></tr>
+			</thead>
+			<tbody>
+				for _, n := range notes {
+					<tr>
+						<td>{ n.PieceTitle }</td>
+						<th scope="row" class="mono">
+							if n.URL != "" {
+								<a href={ templ.SafeURL(n.URL) } rel="noopener noreferrer nofollow">{ n.Ref }</a>
+							} else {
+								{ n.Ref }
+							}
+						</th>
+						<td>
+							{ n.Message }
+							if n.Body != "" {
+								<details class="nota-origen">
+									<summary>Texto de origen</summary>
+									<pre class="mono">{ n.Body }</pre>
+								</details>
+							}
+						</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	</div>
+}

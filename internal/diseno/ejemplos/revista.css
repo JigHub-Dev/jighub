@@ -1,0 +1,13 @@
+:root { --jh-fondo: #fbfaf7; --jh-texto: #1b1a17; --jh-texto-2: #5c574d; --jh-linea: #d9d4c7; --jh-panel: #f2efe7; --jh-acento: #9a2a1c; --jh-fuente: ui-serif, Georgia, serif; }
+.portada { max-width: 70rem; margin: 0 auto; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 2.5rem; }
+header { grid-column: 1 / -1; border-bottom: 4px double var(--jh-texto); padding-bottom: 1.5rem; }
+h1 { font-size: clamp(2.6rem, 9vw, 6rem); line-height: .95; letter-spacing: -.02em; margin: .2em 0 .4em; }
+.jh-datos h2 { display: none; }
+.jh-readme { grid-column: 1 / 8; font-size: 1.1rem; }
+.jh-readme > p:first-child::first-letter { float: left; font-size: 3.4em; line-height: .85; padding: .05em .1em 0 0; color: var(--jh-acento); }
+.jh-fijados { grid-column: 8 / -1; }
+.jh-proyectos { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.jh-proyecto { border: 0; border-top: 1px solid var(--jh-linea); border-radius: 0; padding: 1rem 0; }
+.jh-reciente { grid-column: 1 / -1; columns: 2 18rem; column-gap: 2.5rem; border-top: 1px solid var(--jh-texto); padding-top: 1rem; }
+.jh-reciente li { break-inside: avoid; }
+@media (max-width: 760px) { .portada { grid-template-columns: minmax(0, 1fr); gap: 2rem; } .jh-readme, .jh-fijados { grid-column: 1 / -1; } }

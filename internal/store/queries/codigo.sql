@@ -1,0 +1,130 @@
+-- Consultas de la experiencia de Código: índice de rutas tocadas, caché de autoría y listas para la paleta.
+
+-- name: DeletePathTouchesAt :exec
+DELETE FROM path_touch WHERE project_id = $1 AND tx = $2;
+
+-- name: InsertPathTouches :exec
+-- Los archivos que tocó un @N, de una vez (touches es un arreglo json de {path, op, size}). No es COPY: PostgreSQL no admite
+-- `COPY FROM` en una tabla con seguridad por filas, aunque el rol sea su dueño y la política deje pasar la fila. Si la web y
+-- la cola indexan el mismo @N a la vez, la segunda escritura no choca.
+INSERT INTO path_touch (project_id, path, tx, op, size)
+SELECT @project_id::uuid, t.path, @tx::bigint, t.op, t.size
+FROM jsonb_to_recordset(@touches::jsonb) AS t(path text, op text, size bigint)
+ON CONFLICT (project_id, path, tx) DO NOTHING;
+
+-- name: CutPathTouchTxs :many
+-- Los @N de los que se guardaron solo las 1000 rutas que lista `show` de jig (`files` dice cuántas tocó cada uno).
+SELECT i.tx FROM trunk_index i
+WHERE i.project_id = $1 AND i.files > 1000
+  AND (SELECT count(*) FROM path_touch t WHERE t.project_id = i.project_id AND t.tx = i.tx) = 1000
+ORDER BY i.tx;
+
+-- name: SetTouchTip :exec
+UPDATE trunk_index_state SET touch_tip = $2 WHERE project_id = $1;
+
+-- name: LastTouchByEntry :many
+-- Por cada entrada hija de una carpeta (prefijo "" o "dir/"), el último @N ≤ tx que tocó algo dentro de ella.
+SELECT split_part(substr(path, length(@prefix::text) + 1), '/', 1)::text AS name, max(tx)::bigint AS tx
+FROM path_touch
+WHERE project_id = @project_id AND tx <= @tx AND starts_with(path, @prefix::text)
+GROUP BY 1;
+
+-- name: LatestTouch :one
+SELECT tx, op, size FROM path_touch WHERE project_id = $1 AND path = $2 AND tx <= $3 ORDER BY tx DESC LIMIT 1;
+
+-- name: LatestTouches :many
+-- LatestTouch de muchas rutas a la vez, para filtrar resultados por quién las tocó.
+SELECT DISTINCT ON (path) path, tx FROM path_touch
+WHERE project_id = @project_id AND path = ANY(@paths::text[]) AND tx <= @tx
+ORDER BY path, tx DESC;
+
+-- name: FileHistory :many
+SELECT t.tx, t.op, t.size, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, i.has_notes, i.landed_at
+FROM path_touch t
+JOIN trunk_index i ON i.project_id = t.project_id AND i.tx = t.tx
+WHERE t.project_id = $1 AND t.path = $2 AND t.tx <= $3
+ORDER BY t.tx DESC
+LIMIT $4;
+
+-- Buscar archivos por nombre sale de path_current (una fila por ruta, la mantiene un disparador de path_touch): los que existen
+-- según lo último indexado. Lo que tiene un toque posterior a @tx (se restauró jig a un @N anterior, o el índice va por delante de
+-- quien pregunta) solo sale si ya existía en @tx.
+
+-- name: PathsByNamePrefix :many
+-- Archivos cuyo nombre (sin carpeta, en minúsculas) empieza por el texto; high es low seguido de U+10FFFF. El rango usa
+-- path_current_name también con seguridad por filas (`LIKE` no es «leakproof»). El nombre exacto sale el primero.
+SELECT c.path FROM path_current c
+WHERE c.project_id = @project_id AND c.live AND c.name_lower ~>=~ @low::text AND c.name_lower ~<~ @high::text
+  AND (c.tx <= @tx::bigint OR (SELECT t.op FROM path_touch t WHERE t.project_id = c.project_id AND t.path = c.path AND t.tx <= @tx::bigint ORDER BY t.tx DESC LIMIT 1) <> 'delete')
+ORDER BY c.name_lower USING ~<~
+LIMIT @lim::int;
+
+-- name: PathsMatching :many
+-- Archivos cuya ruta en minúsculas cumple todos los patrones LIKE. Recorre los del proyecto hasta juntar @lim.
+SELECT c.path FROM path_current c
+WHERE c.project_id = @project_id AND c.live AND lower(c.path) LIKE ALL(@patterns::text[])
+  AND (c.tx <= @tx::bigint OR (SELECT t.op FROM path_touch t WHERE t.project_id = c.project_id AND t.path = c.path AND t.tx <= @tx::bigint ORDER BY t.tx DESC LIMIT 1) <> 'delete')
+LIMIT @lim::int;
+
+-- name: PathsLoose :many
+-- Como PathsMatching con expresiones regulares: las letras sueltas en el nombre («pltgo» encuentra paleta.go).
+SELECT c.path FROM path_current c
+WHERE c.project_id = @project_id AND c.live AND lower(c.path) ~ ALL(@patterns::text[])
+  AND (c.tx <= @tx::bigint OR (SELECT t.op FROM path_touch t WHERE t.project_id = c.project_id AND t.path = c.path AND t.tx <= @tx::bigint ORDER BY t.tx DESC LIMIT 1) <> 'delete')
+LIMIT @lim::int;
+
+-- name: GetTrunkRecords :many
+SELECT * FROM trunk_index WHERE project_id = $1 AND tx = ANY(@txs::bigint[]);
+
+-- name: ListTrunkBetween :many
+SELECT * FROM trunk_index WHERE project_id = $1 AND tx > $2 AND tx <= $3 ORDER BY tx DESC LIMIT $4;
+
+-- name: CountTrunkRange :one
+SELECT count(*) FROM trunk_index WHERE project_id = $1 AND tx > $2 AND tx <= $3;
+
+-- name: ListAgentsByUse :many
+-- De trunk_counts (disparadores de trunk_index): no suma la historia en cada visita.
+SELECT name AS agent, changes, last_tx FROM trunk_counts
+WHERE project_id = $1 AND kind = 'agent' ORDER BY last_tx DESC LIMIT $2;
+
+-- name: ListTasksByUse :many
+SELECT name AS task, changes, last_tx FROM trunk_counts
+WHERE project_id = $1 AND kind = 'task' ORDER BY last_tx DESC LIMIT $2;
+
+-- name: SearchChanges :many
+-- Cambios cuyo motivo o tarea contienen el texto (sin distinguir mayúsculas), con filtros opcionales de agente, tarea y de un
+-- conjunto de @N (los que llevan una etiqueta: only = true y txs). after_tx deja fuera los @N hasta él (0: ninguno).
+SELECT * FROM trunk_index
+WHERE project_id = @project_id AND tx > @after_tx::bigint
+  AND (@agent::text = '' OR agent = @agent)
+  AND (@task::text = '' OR task ILIKE '%' || @task || '%')
+  AND (NOT @restrict::boolean OR tx = ANY(@txs::bigint[]))
+  AND (@q::text = '' OR motive ILIKE '%' || @q || '%' OR task ILIKE '%' || @q || '%' OR agent ILIKE '%' || @q || '%')
+ORDER BY tx DESC
+LIMIT @lim;
+
+-- name: GetBlame :one
+SELECT * FROM blame_cache WHERE project_id = $1 AND path = $2 AND tx = $3;
+
+-- name: PutBlame :exec
+INSERT INTO blame_cache (project_id, path, tx, n_lines, runs, truncated, renamed_from)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (project_id, path, tx) DO UPDATE SET n_lines = EXCLUDED.n_lines, runs = EXCLUDED.runs,
+    truncated = EXCLUDED.truncated, renamed_from = EXCLUDED.renamed_from, computed_at = now();
+
+-- name: DirHistory :many
+-- Cambios que tocaron algo dentro de una carpeta (prefijo "dir/"; "" es la raíz), con cuántos archivos suyos tocaron. Se recorre
+-- el tronco del más nuevo al más viejo y se para al llenar la página: agrupar path_touch entero costaba lo que pese la historia.
+-- Lo que empieza por el prefijo es lo que va desde él hasta él con «0» en lugar de la última «/», y ese rango usa los índices.
+SELECT i.tx, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, i.has_notes, i.landed_at,
+    (CASE WHEN $2::text = '' THEN i.files ELSE (
+        SELECT count(*) FROM path_touch c
+        WHERE c.project_id = i.project_id AND c.tx = i.tx AND c.path ~>=~ $2::text AND c.path ~<~ (left($2::text, -1) || '0')
+    ) END)::int AS files
+FROM trunk_index i
+WHERE i.project_id = $1 AND i.tx <= $3
+  AND ($2::text = '' OR EXISTS (
+        SELECT 1 FROM path_touch t
+        WHERE t.project_id = i.project_id AND t.tx = i.tx AND t.path ~>=~ $2::text AND t.path ~<~ (left($2::text, -1) || '0')))
+ORDER BY i.tx DESC
+LIMIT $4;

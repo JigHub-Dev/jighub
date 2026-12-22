@@ -1,0 +1,19 @@
+/* Historial de aprobaciones: filtros (los de la auditoría), lista y paginación por cursor. */
+
+.aprob-hist .aprob-resumen { margin: 0 0 var(--e3); font-size: var(--t-pequeno) }
+.aprob-lista { list-style: none; margin: 0; padding: 0; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel); overflow: hidden }
+.aprob-fila { display: grid; gap: var(--e2); padding: var(--e4) var(--e5); scroll-margin-top: var(--e8) }
+.aprob-fila + .aprob-fila { border-top: 1px solid var(--borde) }
+.aprob-fila:target { background: var(--sup-panel-2); outline: 2px solid var(--foco); outline-offset: -2px }
+.aprob-cab { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2) var(--e3) }
+.aprob-motivo { margin: 0; overflow-wrap: anywhere }
+.aprob-datos { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--e1) var(--e4); margin: 0; font-size: var(--t-pequeno) }
+.aprob-datos dt { color: var(--texto-3) }
+.aprob-datos dd { margin: 0; min-width: 0; overflow-wrap: anywhere }
+.aprob-rutas { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--e1) var(--e3); font-size: var(--t-codigo) }
+.aprob-pager { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--e3); margin-top: var(--e4) }
+@media (max-width: 700px) {
+  .aprob-fila { padding: var(--e4) }
+  .aprob-datos { grid-template-columns: minmax(0, 1fr); gap: 0 }
+  .aprob-datos dd { margin-bottom: var(--e2) }
+}

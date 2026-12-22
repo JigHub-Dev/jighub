@@ -1,0 +1,1205 @@
+package web
+
+import (
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"jighub/internal/authz"
+	"jighub/internal/boards"
+	"jighub/internal/web/ui"
+)
+
+// Pantallas de los Tableros de planificación: lista, tablero (tabla, tablero de tarjetas, hoja de ruta) y ajustes.
+// El color nunca va solo: cada opción se escribe con su nombre y el color es un punto al lado.
+
+func tbVisIcon(v string) string {
+	switch v {
+	case authz.VisPublic:
+		return "globe"
+	case authz.VisInternal:
+		return "users"
+	}
+	return "lock"
+}
+
+func tbVisHelp(v string) string {
+	switch v {
+	case authz.VisPublic:
+		return "Lo ve cualquiera, incluso sin cuenta. Cada issue solo se ve si su proyecto es legible."
+	case authz.VisInternal:
+		return "Lo ve toda la organización."
+	}
+	return "Lo ven los mantenedores y dueños de la organización, y quien lo creó."
+}
+
+// ---------- lista de tableros ----------
+
+templ boardsListView(vm BoardsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina" data-tableros>
+			<header class="pagina-cab">
+				<div>
+					<h1>Tableros de planificación</h1>
+					<p>Reúnen issues de varios proyectos de { vm.Org.Name } en una tabla, un tablero o una hoja de ruta, con campos propios como prioridad, puntos o iteración.</p>
+				</div>
+				if vm.CanCreate {
+					<div class="pagina-acciones">
+						@tbNewButton()
+					</div>
+				}
+			</header>
+			if vm.CanCreate {
+				<div class="tb-dialogo" id="nuevo-tablero" popover role="dialog" aria-labelledby="nuevo-tablero-t">
+					<h2 id="nuevo-tablero-t">Nuevo tablero</h2>
+					<form class="form" method="post" action={ templ.SafeURL(vm.Base) }>
+						<div class="campo">
+							<label for="tb-titulo">Título</label>
+							<input class="entrada" id="tb-titulo" name="titulo" type="text" required maxlength="80" autocomplete="off" autofocus placeholder="Camino a la versión 1"/>
+						</div>
+						<div class="campo">
+							<label for="tb-desc">Descripción <span class="opcional">(opcional)</span></label>
+							<input class="entrada" id="tb-desc" name="descripcion" type="text" maxlength="2000" autocomplete="off"/>
+						</div>
+						<div class="campo">
+							<label for="tb-vis">Quién lo ve</label>
+							<select class="entrada" id="tb-vis" name="visibilidad">
+								<option value="internal" selected>Interno: toda la organización</option>
+								<option value="private">Privado: mantenedores y dueños</option>
+								if !vm.Org.Private {
+									if vm.CanPublish {
+										<option value="public">Público: cualquiera</option>
+									}
+								}
+							</select>
+						</div>
+						<div class="form-acciones">
+							<button class="btn btn-primario" type="submit">Crear tablero</button>
+							<button class="btn btn-fantasma" type="button" popovertarget="nuevo-tablero" popovertargetaction="hide">Cancelar</button>
+						</div>
+					</form>
+				</div>
+			}
+			if len(vm.Items) == 0 {
+				if vm.CanCreate {
+					@ui.EmptyState("Todavía no hay tableros", "Un tablero junta los issues de varios proyectos y les da campos propios. Crea el primero y añade issues con #12 o proyecto#12.", tbNewButton())
+				} else {
+					@ui.EmptyState("Todavía no hay tableros", "Un tablero junta los issues de varios proyectos y les da campos propios. Los crean los mantenedores de la organización.", nil)
+				}
+			} else {
+				<ul class="tb-lista" role="list">
+					for _, b := range vm.Items {
+						<li class="tb-fila">
+							<div class="tb-fila-cab">
+								<h2><a href={ templ.SafeURL(b.Path(vm.Org.Slug)) }>{ b.Title }</a></h2>
+								@ui.PillIcon("", tbVisIcon(b.Visibility), authz.VisibilityLabel(b.Visibility))
+								if b.Closed() {
+									@ui.PillIcon("", "circle-check", "cerrado")
+								}
+							</div>
+							if b.Description != "" {
+								<p class="mut">{ b.Description }</p>
+							}
+							<p class="tb-fila-meta mut">
+								<span>{ plural(b.Items, "ítem", "ítems") }</span>
+								<span>{ "actualizado " + ui.Rel(b.UpdatedAt) }</span>
+								<span>{ "por " + b.CreatedByName }</span>
+							</p>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}
+
+// tbNewButton abre el formulario de tablero nuevo (un popover, sin JavaScript): va en la cabecera y en el estado vacío.
+templ tbNewButton() {
+	<button type="button" class="btn btn-primario" popovertarget="nuevo-tablero">@ui.Icon("plus")<span>Nuevo tablero</span></button>
+}
+
+// ---------- el tablero ----------
+
+templ boardView(vm BoardVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-ancha" data-tableros>
+			<header class="pagina-cab">
+				<div>
+					<h1>{ vm.Data.Board.Title }</h1>
+					if vm.Data.Board.Description != "" {
+						<p>{ vm.Data.Board.Description }</p>
+					}
+					<p class="tb-meta mut">
+						@ui.PillIcon("", tbVisIcon(vm.Data.Board.Visibility), authz.VisibilityLabel(vm.Data.Board.Visibility))
+						if vm.Data.Board.Closed() {
+							@ui.PillIcon("", "circle-check", "cerrado")
+						}
+						<span>{ tbCount(vm) }</span>
+if vm.Mine {
+<span>Solo los ítems asignados a ti</span>
+}
+						if vm.Data.Hidden > 0 {
+							<span>{ plural(vm.Data.Hidden, "ítem oculto", "ítems ocultos") + " de proyectos que no puedes leer" }</span>
+						}
+					</p>
+				</div>
+				<div class="pagina-acciones">
+					if vm.Edit {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ajustes", Href: vm.Base + "/ajustes", Icon: "ajustes"})
+					}
+				</div>
+			</header>
+			@boardTabs(vm)
+			if vm.Data.Board.Closed() {
+				<p class="tb-cerrado" role="note">@ui.Icon("info")<span>Este tablero está cerrado: se puede leer, pero no cambia. Reábrelo en Ajustes.</span></p>
+			}
+			@boardBar(vm)
+			if vm.Edit && !vm.Data.Board.Closed() {
+				@boardAdd(vm)
+			}
+			<p class="tb-estado" role="status" aria-live="polite" data-tb-estado></p>
+			if vm.View.Layout == "table" {
+				<div hidden id="tablero-celdas" data-island="tablero"></div>
+			}
+			switch vm.View.Layout {
+				case "board":
+					@boardCards(vm)
+				case "roadmap":
+					@boardRoadmap(vm)
+				default:
+					@boardTable(vm)
+			}
+		</div>
+	}
+}
+
+func tbCount(vm BoardVM) string {
+	if vm.Total == 0 {
+		return "Sin ítems"
+	}
+	return plural(vm.Total, "ítem", "ítems") + ", " + strconv.Itoa(vm.Closed) + " cerrados"
+}
+
+templ boardTabs(vm BoardVM) {
+	<div class="tb-vistas">
+		@ui.Tabs(tbViewTabs(vm), vm.View.ID.String())
+if vm.Me != "" {
+<a class="btn btn-fantasma btn-pequeno tb-mios" href={ templ.SafeURL(tbMineHref(vm)) }>
+if vm.Mine {
+<span>Ver todos los ítems</span>
+} else {
+<span>Ver mis ítems</span>
+}
+</a>
+}
+if vm.Edit && !vm.Data.Board.Closed() {
+<details class="iss-menu iss-menu-der tb-vista-nueva">
+				<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("plus")<span>Nueva vista</span></summary>
+				<div class="iss-menu-panel iss-menu-chico">
+					<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/vistas") }>
+						<div class="campo">
+							<label for="vista-nombre">Nombre</label>
+							<input class="entrada" id="vista-nombre" name="nombre" type="text" required maxlength="40" autocomplete="off" placeholder="Prioridades"/>
+						</div>
+						<div class="campo">
+							<label for="vista-tipo">Tipo</label>
+							<select class="entrada" id="vista-tipo" name="tipo">
+								for _, l := range boards.Layouts {
+									<option value={ l }>{ boards.LayoutLabel(l) }</option>
+								}
+							</select>
+						</div>
+						<button class="btn btn-secundario" type="submit">Crear vista</button>
+					</form>
+				</div>
+			</details>
+		}
+	</div>
+}
+
+// tbMineHref alterna «Mis ítems» conservando lo que la pantalla muestra sin guardar.
+func tbMineHref(vm BoardVM) string {
+	q := url.Values{}
+	q.Set("v", vm.View.ID.String())
+	if vm.Dirty {
+		q.Set("f", "1")
+		q.Set("q", vm.Cfg.Filter)
+		q.Set("orden", vm.Cfg.Sort)
+		if vm.Cfg.Desc {
+			q.Set("desc", "1")
+		}
+		q.Set("agrupar", vm.Cfg.Group)
+		q.Set("campo", vm.Cfg.Field)
+		q.Set("fechas", vm.Cfg.Dates)
+		q.Set("escala", vm.Cfg.Scale)
+		for _, c := range vm.Cfg.Columns {
+			q.Add("col", c)
+		}
+	}
+	if !vm.Mine {
+		q.Set("mios", "1")
+	}
+	return vm.Base + "?" + q.Encode()
+}
+
+// tbEmpty es el título y el texto de «no hay nada que mostrar»: distingue un filtro que no deja nada de un tablero vacío.
+func tbEmpty(vm BoardVM) (string, string) {
+	switch {
+	case vm.Mine && vm.Q == "":
+		return "No tienes ítems en este tablero", "Ningún issue de este tablero está asignado a ti. Pulsa «Ver todos los ítems» para ver el resto."
+	case vm.Mine || vm.Q != "":
+		return "Ningún ítem coincide", "Prueba con menos filtros o con otro texto."
+	}
+	return "El tablero está vacío", "Añade issues de cualquier proyecto con #12 o proyecto#12, o escribe un borrador."
+}
+
+func tbViewTabs(vm BoardVM) []ui.TabItem {
+	out := make([]ui.TabItem, 0, len(vm.Data.Views))
+	for _, v := range vm.Data.Views {
+		out = append(out, ui.TabItem{Key: v.ID.String(), Label: v.Name, Href: vm.Base + "?v=" + v.ID.String()})
+	}
+	return out
+}
+
+// boardBar es el filtro, el orden, las columnas y el agrupar de la vista. Lo que se cambia aquí viaja en la dirección; «Guardar
+// en la vista» lo hace permanente.
+templ boardBar(vm BoardVM) {
+	<form class="filtro tb-barra" method="get" action={ templ.SafeURL(vm.Base) } role="search">
+		<input type="hidden" name="v" value={ vm.View.ID.String() }/>
+		<input type="hidden" name="f" value="1"/>
+if vm.Mine {
+<input type="hidden" name="mios" value="1"/>
+}
+<label class="sr" for="tb-q">Filtrar los ítems</label>
+		<div class="filtro-campo">
+			@ui.Icon("search")
+			<input class="entrada" id="tb-q" name="q" type="search" value={ vm.Q } placeholder="is:open prioridad:alta asignado:ana puntos:>3" autocomplete="off" spellcheck="false"/>
+		</div>
+		switch vm.View.Layout {
+			case "table":
+				<label class="sr" for="tb-orden">Ordenar por</label>
+				<select class="entrada" id="tb-orden" name="orden">
+					<option value="">Orden manual</option>
+					for _, c := range vm.AllCols {
+						<option value={ c.Key } selected?={ vm.Cfg.Sort == c.Key }>{ "Orden: " + c.Label }</option>
+					}
+				</select>
+				<label class="tb-desc"><input type="checkbox" name="desc" value="1" checked?={ vm.Cfg.Desc }/><span>Descendente</span></label>
+				<label class="sr" for="tb-agrupar">Agrupar por</label>
+				<select class="entrada" id="tb-agrupar" name="agrupar">
+					<option value="">Sin agrupar</option>
+					for _, c := range vm.AllCols {
+						if c.Key != "titulo" {
+							<option value={ c.Key } selected?={ vm.Cfg.Group == c.Key }>{ "Agrupar: " + c.Label }</option>
+						}
+					}
+				</select>
+				<details class="iss-menu">
+					<summary class="btn btn-fantasma">@ui.Icon("columns-2")<span>Columnas</span></summary>
+					<div class="iss-menu-panel iss-menu-chico">
+						<h3>Columnas visibles</h3>
+						<ul role="list">
+							for _, c := range vm.AllCols {
+								<li>
+									if c.Key == "titulo" {
+										<label class="tb-col"><input type="checkbox" checked disabled/><span>{ c.Label }</span></label>
+									} else {
+										<label class="tb-col"><input type="checkbox" name="col" value={ c.Key } checked?={ tbHasCol(vm, c.Key) }/><span>{ c.Label }</span></label>
+									}
+								</li>
+							}
+						</ul>
+					</div>
+				</details>
+			case "board":
+<label class="sr" for="tb-campo">Columnas por</label>
+<select class="entrada" id="tb-campo" name="campo">
+for _, f := range vm.Fields {
+<option value={ f.ID.String() } selected?={ vm.ColField != nil && vm.ColField.ID == f.ID }>{ tbColumnsBy(vm.View.Layout, f) }</option>
+}
+</select>
+case "roadmap":
+if vm.ColField != nil {
+<label class="sr" for="tb-campo">Iteraciones por</label>
+<select class="entrada" id="tb-campo" name="campo">
+for _, f := range vm.Fields {
+if f.Kind == "iteration" {
+<option value={ f.ID.String() } selected?={ vm.ColField.ID == f.ID }>{ tbColumnsBy(vm.View.Layout, f) }</option>
+}
+}
+</select>
+}
+if len(vm.DateFields) > 0 {
+<label class="sr" for="tb-fechas">Hitos por fecha</label>
+<select class="entrada" id="tb-fechas" name="fechas">
+<option value="ninguno" selected?={ vm.DateField == nil }>Sin hitos</option>
+for _, f := range vm.DateFields {
+<option value={ f.ID.String() } selected?={ vm.DateField != nil && vm.DateField.ID == f.ID }>{ "Hitos: " + f.Name }</option>
+}
+</select>
+}
+<label class="sr" for="tb-escala">Escala</label>
+<select class="entrada" id="tb-escala" name="escala">
+<option value="weeks" selected?={ vm.Scale == "weeks" }>Escala: semanas</option>
+<option value="months" selected?={ vm.Scale == "months" }>Escala: meses</option>
+</select>
+		}
+		<button class="btn btn-secundario" type="submit">Aplicar</button>
+	</form>
+	if vm.Dirty && vm.Edit && !vm.Data.Board.Closed() {
+		<form class="tb-guardar" method="post" action={ templ.SafeURL(vm.Base + "/vistas/" + vm.View.ID.String()) }>
+			<input type="hidden" name="q" value={ vm.Cfg.Filter }/>
+			<input type="hidden" name="orden" value={ vm.Cfg.Sort }/>
+			if vm.Cfg.Desc {
+				<input type="hidden" name="desc" value="1"/>
+			}
+			<input type="hidden" name="agrupar" value={ vm.Cfg.Group }/>
+			<input type="hidden" name="campo" value={ vm.Cfg.Field }/>
+<input type="hidden" name="fechas" value={ vm.Cfg.Dates }/>
+<input type="hidden" name="escala" value={ vm.Cfg.Scale }/>
+for _, c := range vm.Cfg.Columns {
+				<input type="hidden" name="col" value={ c }/>
+			}
+			<span class="mut">La pantalla muestra cambios que la vista guardada no tiene.</span>
+			<button class="btn btn-secundario btn-pequeno" type="submit">Guardar en la vista</button>
+			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Small: true, Label: "Descartar", Href: vm.Base + "?v=" + vm.View.ID.String()})
+		</form>
+	}
+}
+
+func tbColumnsBy(layout string, f boards.Field) string {
+	if layout == "roadmap" {
+		return "Iteraciones: " + f.Name
+	}
+	return "Columnas por " + strings.ToLower(f.Name)
+}
+
+func tbHasCol(vm BoardVM, key string) bool {
+	for _, c := range vm.Cols {
+		if c.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
+// boardAdd son las tres formas de añadir: buscar un issue de la organización, pegar referencias o direcciones, y un borrador.
+templ boardAdd(vm BoardVM) {
+	<details class="tb-anadir" id="anadir">
+		<summary class="btn btn-secundario">@ui.Icon("plus")<span>Añadir ítems</span></summary>
+		<div class="caja-cuerpo tb-anadir-cuerpo">
+			<div class="campo">
+				<label for="tb-buscar">Buscar un issue de cualquier proyecto</label>
+				<input class="entrada" id="tb-buscar" name="q" type="search" autocomplete="off" placeholder="Título, #12, acuario#12 o la dirección de un issue" hx-get={ vm.Base + "/buscar" } hx-trigger="input changed delay:250ms, search" hx-target="#tb-res" hx-swap="innerHTML" hx-push-url="false"/>
+				<div id="tb-res" class="tb-res" aria-live="polite"></div>
+			</div>
+			<form class="tb-linea" method="post" action={ templ.SafeURL(vm.Base + "/items") }>
+				<input type="hidden" name="volver" value={ vm.Base + "?v=" + vm.View.ID.String() }/>
+				<label class="sr" for="tb-refs">Referencias a issues</label>
+				<input class="entrada" id="tb-refs" name="refs" type="text" autocomplete="off" placeholder="#12, acuario#3, jighub#40"/>
+				<button class="btn btn-secundario" type="submit">Añadir issues</button>
+			</form>
+			<form class="tb-linea" method="post" action={ templ.SafeURL(vm.Base + "/items") }>
+				<input type="hidden" name="volver" value={ vm.Base + "?v=" + vm.View.ID.String() }/>
+				<label class="sr" for="tb-borrador">Título del borrador</label>
+				<input class="entrada" id="tb-borrador" name="borrador" type="text" maxlength="200" autocomplete="off" placeholder="Una idea que todavía no es un issue"/>
+				<button class="btn btn-secundario" type="submit">Añadir borrador</button>
+			</form>
+		</div>
+	</details>
+}
+
+templ boardSearchResults(vm BoardSearchVM) {
+	if vm.Q == "" {
+	} else if len(vm.Results) == 0 {
+		<p class="mut">Ningún issue coincide con «{ vm.Q }» en los proyectos que puedes leer.</p>
+	} else {
+		<ul class="tb-res-lista" role="list">
+			for _, m := range vm.Results {
+				<li>
+					<span class="mono">{ m.Ref() }</span>
+					<span class="tb-res-titulo">{ m.Title }</span>
+					if m.State == "closed" {
+						@ui.PillIcon("ok", "circle-check", "cerrado")
+					}
+					if vm.OnBoard[m.Ref()] {
+						<span class="mut">Ya está en el tablero</span>
+					} else {
+						<form method="post" action={ templ.SafeURL(vm.Base + "/items") }>
+							<input type="hidden" name="proyecto" value={ m.ProjectSlug }/>
+							<input type="hidden" name="numero" value={ strconv.Itoa(m.Number) }/>
+							<button class="btn btn-secundario btn-pequeno" type="submit">{ "Añadir " + m.Ref() }</button>
+						</form>
+					}
+				</li>
+			}
+		</ul>
+	}
+}
+
+// ---------- vista tabla ----------
+
+templ boardTable(vm BoardVM) {
+	if len(vm.Items) == 0 {
+		{{ title, text := tbEmpty(vm) }}
+if vm.Mine || vm.Q != "" {
+@ui.EmptyState(title, text, tbClearAction(vm))
+} else {
+@ui.EmptyState(title, text, nil)
+}
+	} else {
+		if vm.Capped {
+			<p class="mut">Se muestran los primeros 500 ítems; filtra para ver el resto.</p>
+		}
+		<div class="tbl-scroll" tabindex="0" role="region" aria-label="Tabla de ítems">
+			<table class="tbl">
+				<thead>
+					<tr>
+						for _, c := range vm.Cols {
+							<th scope="col">{ c.Label }</th>
+						}
+						<th scope="col"><span class="sr">Acciones</span></th>
+					</tr>
+				</thead>
+				for gi, g := range vm.Groups {
+<tbody>
+						if g.Title != "" {
+							<tr class="tbl-grupo">
+								<th scope="colgroup" colspan={ strconv.Itoa(len(vm.Cols) + 1) }>
+									<span class="tbl-grupo-cab">
+										if g.Color != "" {
+											@ui.ColorDot(g.Color)
+										}
+										<b>{ g.Title }</b>
+if g.Load != nil {
+<span class="mut num">{ tbLoadText(g.Load) }</span>
+}
+@tbProgressText(g.Items)
+									</span>
+								</th>
+							</tr>
+						}
+						for _, it := range g.Items {
+							@boardRow(vm, it, gi)
+						}
+					</tbody>
+				}
+			</table>
+		</div>
+	}
+}
+
+templ tbClearAction(vm BoardVM) {
+	@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Quitar el filtro", Href: vm.Base + "?v=" + vm.View.ID.String(), Icon: "x"})
+}
+
+// tbProgressText es «3 de 5 cerrados» con su barra.
+templ tbProgressText(items []boards.Item) {
+	{{ total, closed := boards.Totals(items) }}
+	<span class="mut num">{ strconv.Itoa(closed) + " de " + strconv.Itoa(total) + " cerrados" }</span>
+	<span class="tb-barra-mini hito-barra" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={ strconv.Itoa(tbPercent(closed, total)) } aria-label="Avance del grupo">
+		<svg viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="hito-fondo" width="100" height="4"></rect><rect class="hito-avance" width={ strconv.Itoa(tbPercent(closed, total)) } height="4"></rect></svg>
+	</span>
+}
+
+func tbPercent(closed, total int) int {
+	if total == 0 {
+		return 0
+	}
+	return closed * 100 / total
+}
+
+templ boardRow(vm BoardVM, it boards.Item, gi int) {
+	<tr class={ "tbl-fila", templ.KV("tbl-cerrada", !it.Open()) }>
+		for i, c := range vm.Cols {
+			<td data-col={ c.Key } if i > 0 {
+				data-etiqueta={ c.Label }
+			}>
+				@boardCell(vm, it, c, gi)
+			</td>
+		}
+		<td class="tbl-acc">
+			if vm.Edit && !vm.Data.Board.Closed() {
+				@boardRowMenu(vm, it, gi)
+			}
+		</td>
+	</tr>
+}
+
+templ boardCell(vm BoardVM, it boards.Item, c ColDef, gi int) {
+	switch c.Key {
+		case "titulo":
+			if it.Draft {
+				<span class="tbl-titulo">{ it.Title }</span>
+				@ui.PillIcon("", "pencil", "borrador")
+			} else {
+				<a class="tbl-titulo" href={ templ.SafeURL(it.Path(vm.Org.Slug)) }>{ it.Title }</a>
+				<span class="mono mut tbl-ref">{ it.Ref() }</span>
+			}
+		case "estado":
+			if it.Draft {
+				<span class="mut">—</span>
+			} else if it.Open() {
+				@ui.PillIcon("accion", "circle-dot", "Abierto")
+			} else {
+				@ui.PillIcon("ok", "circle-check", "Cerrado · "+reasonText(it.CloseReason))
+			}
+		case "asignados":
+			<span class="tbl-lista">
+				for _, a := range it.Assignees {
+					if a.Kind == "agent" {
+						@ui.Cuenta(a.Name, true)
+					} else {
+						<span>{ a.Name }</span>
+					}
+				}
+			</span>
+		case "etiquetas":
+			<span class="tbl-lista">
+				for _, l := range it.Labels {
+					@ui.LabelChip(ui.LabelProps{Name: l.Name, Color: l.Color, Description: l.Description})
+				}
+			</span>
+		case "hito":
+			{ it.Milestone }
+		case "proyecto":
+			if !it.Draft {
+				<a href={ templ.SafeURL("/" + vm.Org.Slug + "/" + it.ProjectSlug) }>{ it.ProjectName }</a>
+			}
+		case "tipo":
+			if !it.Draft {
+				{ kindLabelEs(it.Kind) }
+			}
+		case "columna":
+			if !it.Draft && it.Open() {
+				{ boards.StatusTitle(it.Status) }
+			}
+		default:
+			if c.Field != nil {
+				@boardFieldCell(vm, it, *c.Field, gi)
+			}
+	}
+}
+
+// boardFieldCell es un campo propio: editable en la celda para quien puede cambiar el tablero (htmx), texto para los demás.
+templ boardFieldCell(vm BoardVM, it boards.Item, f boards.Field, gi int) {
+	{{ v, has := it.Values[f.ID] }}
+	if vm.Edit && !vm.Data.Board.Closed() {
+		<form class="tbl-celda" method="post" action={ templ.SafeURL(vm.Base + "/items/" + it.ID.String() + "/valor") } hx-post={ vm.Base + "/items/" + it.ID.String() + "/valor" } hx-trigger="change" hx-swap="none" hx-target="this" data-celda data-recarga?={ vm.Cfg.Group == f.ID.String() || vm.Cfg.Sort == f.ID.String() }>
+			<input type="hidden" name="campo" value={ f.ID.String() }/>
+			<input type="hidden" name="volver" value={ vm.Base + "?v=" + vm.View.ID.String() }/>
+			<label class="sr" for={ tbCellID(gi, it, f) }>{ f.Name + " de " + it.Ref() }</label>
+			switch f.Kind {
+				case "select":
+					@tbDot(f, v, has)
+					<select class="entrada tbl-ctl" id={ tbCellID(gi, it, f) } name="valor">
+						<option value="">—</option>
+						for _, o := range f.Options {
+							<option value={ o.ID.String() } data-color={ o.Color } selected?={ has && v.OptionID == o.ID }>{ o.Name }</option>
+						}
+					</select>
+				case "iteration":
+					<select class="entrada tbl-ctl" id={ tbCellID(gi, it, f) } name="valor">
+						<option value="">—</option>
+						for _, i := range f.Iterations {
+							<option value={ i.ID.String() } selected?={ has && v.IterationID == i.ID }>{ i.Title }</option>
+						}
+					</select>
+				case "date":
+					<input class="entrada tbl-ctl" id={ tbCellID(gi, it, f) } name="valor" type="date" value={ tbShow(f, v, has) }/>
+				case "number":
+					<input class="entrada tbl-ctl tbl-num" id={ tbCellID(gi, it, f) } name="valor" type="text" inputmode="decimal" autocomplete="off" value={ tbShow(f, v, has) }/>
+				default:
+					<input class="entrada tbl-ctl" id={ tbCellID(gi, it, f) } name="valor" type="text" maxlength="2000" autocomplete="off" value={ tbShow(f, v, has) }/>
+			}
+		</form>
+	} else if has {
+		if f.Kind == "select" {
+			if o, ok := f.Option(v.OptionID); ok {
+				@ui.LabelChip(ui.LabelProps{Name: o.Name, Color: o.Color, Description: o.Description})
+			}
+		} else {
+			{ tbShow(f, v, has) }
+		}
+	}
+}
+
+// tbCellID es el id de un control de celda. Al agrupar por asignado un ítem sale en varios grupos: el número de grupo lo hace único.
+func tbCellID(gi int, it boards.Item, f boards.Field) string {
+	return "c" + strconv.Itoa(gi) + "-" + it.ID.String() + f.ID.String()
+}
+
+// tbLoadText es la carga de una persona en la cabecera de su grupo: «3 abiertos · Puntos pendientes: 11 (1 sin estimar)».
+func tbLoadText(l *boards.Load) string {
+	t := plural(l.Open, "abierto", "abiertos")
+	if l.EffortName != "" {
+		t += " · " + l.EffortName + " pendientes: " + strconv.FormatFloat(l.Effort, 'f', -1, 64)
+		if l.Unestimated > 0 {
+			t += " (" + strconv.Itoa(l.Unestimated) + " sin estimar)"
+		}
+	}
+	return t
+}
+
+func tbShow(f boards.Field, v boards.Value, has bool) string {
+	if !has {
+		return ""
+	}
+	return showValue(f, v)
+}
+
+// boardRowMenu son las acciones de una fila: convertir un borrador, editarlo y quitar el ítem del tablero.
+templ boardRowMenu(vm BoardVM, it boards.Item, gi int) {
+	<div class="tbl-menu">
+		<button type="button" class="boton-icono" popovertarget={ tbMenuID(gi, it) } aria-label={ "Acciones de " + it.Ref() }>@ui.Icon("ellipsis")</button>
+		<div class="tbl-menu-panel" id={ tbMenuID(gi, it) } popover role="dialog" aria-label={ "Acciones de " + it.Ref() }>
+			<h2>{ it.Ref() }</h2>
+			if it.Draft {
+				<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/items/" + it.ID.String() + "/convertir") }>
+					<input type="hidden" name="volver" value={ vm.Base + "?v=" + vm.View.ID.String() }/>
+					<div class="campo">
+						<label for={ "cv" + strconv.Itoa(gi) + "-" + it.ID.String() }>Abrir como issue en</label>
+						<select class="entrada" id={ "cv" + strconv.Itoa(gi) + "-" + it.ID.String() } name="proyecto" required>
+							for _, p := range vm.Commentable {
+								<option value={ p.Slug }>{ p.Name }</option>
+							}
+						</select>
+					</div>
+					<button class="btn btn-secundario btn-pequeno" type="submit" disabled?={ len(vm.Commentable) == 0 }>Convertir en issue</button>
+				</form>
+				<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/items/" + it.ID.String() + "/borrador") }>
+					<input type="hidden" name="volver" value={ vm.Base + "?v=" + vm.View.ID.String() }/>
+					<div class="campo">
+						<label for={ "bt" + strconv.Itoa(gi) + "-" + it.ID.String() }>Título</label>
+						<input class="entrada" id={ "bt" + strconv.Itoa(gi) + "-" + it.ID.String() } name="titulo" type="text" maxlength="200" required value={ it.Title }/>
+					</div>
+					<div class="campo">
+						<label for={ "bx" + strconv.Itoa(gi) + "-" + it.ID.String() }>Texto <span class="opcional">(opcional)</span></label>
+						<textarea class="entrada" id={ "bx" + strconv.Itoa(gi) + "-" + it.ID.String() } name="texto" rows="3">{ it.Body }</textarea>
+					</div>
+					<button class="btn btn-secundario btn-pequeno" type="submit">Guardar borrador</button>
+				</form>
+			}
+			<form method="post" action={ templ.SafeURL(vm.Base + "/items/" + it.ID.String() + "/quitar") }>
+				<input type="hidden" name="volver" value={ vm.Base + "?v=" + vm.View.ID.String() }/>
+				<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ tbRemoveAsk(it) }>@ui.Icon("trash-2")<span>Quitar del tablero</span></button>
+			</form>
+		</div>
+	</div>
+}
+
+func tbMenuID(gi int, it boards.Item) string { return "m" + strconv.Itoa(gi) + "-" + it.ID.String() }
+
+// tbDot es el punto de color de una selección; sin valor queda vacío (la isla lo rellena al elegir).
+templ tbDot(f boards.Field, v boards.Value, has bool) {
+	if o, ok := f.Option(v.OptionID); has && ok {
+		@ui.ColorDot(o.Color)
+	} else {
+		<svg class="etq-punto" viewBox="0 0 8 8" aria-hidden="true" focusable="false"><circle cx="4" cy="4" r="4" fill="none"></circle></svg>
+	}
+}
+
+func tbRemoveAsk(it boards.Item) string {
+	if it.Draft {
+		return "¿Borrar el borrador «" + it.Title + "»? No se puede deshacer."
+	}
+	return "¿Quitar " + it.Ref() + " del tablero? El issue no se toca."
+}
+
+// ---------- vista tablero ----------
+
+templ boardCards(vm BoardVM) {
+	if vm.ColField == nil {
+		@ui.EmptyState("Esta vista necesita un campo de selección", "Las columnas salen de un campo de selección o de iteración, por ejemplo Estado. Créalo en Ajustes.", tbSettingsAction(vm))
+	} else if len(vm.Items) == 0 {
+{{ title, text := tbEmpty(vm) }}
+@ui.EmptyState(title, text, nil)
+} else {
+<div class="tablero" data-island="tablero" data-src={ islandVersion() } data-iconos={ iconosURL() } data-datos={ templ.JSONString(vm.Island) }>
+			@boardStatic(vm.Island)
+		</div>
+	}
+}
+
+templ tbSettingsAction(vm BoardVM) {
+	if vm.Edit {
+		@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Abrir los ajustes", Href: vm.Base + "/ajustes", Icon: "ajustes"})
+	}
+}
+
+// ---------- hoja de ruta ----------
+
+// La hoja de ruta tiene tres partes que dicen lo mismo de tres maneras: la línea de tiempo (visual, oculta a lectores de
+// pantalla), la lista de iteraciones con sus ítems y, si hay un campo de fecha, la lista de hitos. Las listas son la versión
+// que lee un lector de pantalla y la que se usa donde la línea no cabe.
+templ boardRoadmap(vm BoardVM) {
+	if vm.ColField == nil && vm.DateField == nil {
+		@ui.EmptyState("Esta vista necesita un campo de iteración o de fecha", "La hoja de ruta dibuja las iteraciones como barras y los ítems con fecha como hitos. Crea un campo de tipo iteración o de tipo fecha en Ajustes.", tbSettingsAction(vm))
+	} else {
+		@tbTimeline(vm)
+		if vm.ColField != nil {
+			<section aria-labelledby="ruta-iter">
+				<h2 class="tb-sec" id="ruta-iter">Iteraciones</h2>
+				<ol class="tb-ruta" role="list">
+					for _, row := range vm.Road {
+						<li class={ "caja", "tb-iter", templ.KV("tb-iter-actual", row.Current) }>
+							<header class="caja-cab">
+								<h3>{ row.Title }</h3>
+								if !row.Start.IsZero() {
+									<span class="mut">{ dayRange(row.Start, row.End) }</span>
+								}
+								if row.Current {
+									@ui.PillIcon("accion", "clock", "en curso")
+								}
+								<span class="tb-iter-avance">
+									<span class="mut num">{ strconv.Itoa(row.Closed) + " de " + strconv.Itoa(row.Total) + " cerrados" }</span>
+									<span class="tb-barra-mini hito-barra" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={ strconv.Itoa(tbPercent(row.Closed, row.Total)) } aria-label={ "Avance de " + row.Title }>
+										<svg viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="hito-fondo" width="100" height="4"></rect><rect class="hito-avance" width={ strconv.Itoa(tbPercent(row.Closed, row.Total)) } height="4"></rect></svg>
+									</span>
+								</span>
+							</header>
+							<div class="caja-cuerpo">
+								if len(row.Items) == 0 {
+									<p class="mut">Nada en esta iteración.</p>
+								} else {
+									<ul class="tb-iter-items" role="list">
+										for _, it := range row.Items {
+											<li class={ templ.KV("tbl-cerrada", !it.Open()) }>
+												@tbRoadItem(vm, it)
+											</li>
+										}
+									</ul>
+								}
+								if row.Rest > 0 {
+									@tbRest(len(row.Items), row.Rest, vm.More)
+								}
+							</div>
+						</li>
+					}
+				</ol>
+			</section>
+		}
+		if vm.DateField != nil {
+			<section aria-labelledby="ruta-hitos">
+				<h2 class="tb-sec" id="ruta-hitos">{ "Hitos por " + strings.ToLower(vm.DateField.Name) }</h2>
+				if len(vm.Marks) == 0 {
+					<p class="mut">{ "Ningún ítem tiene fecha en «" + vm.DateField.Name + "». Ponla en la tabla y aparece aquí y en la línea de tiempo." }</p>
+				} else {
+					<ul class="tb-iter-items tb-hitos" role="list">
+						for _, m := range vm.Marks {
+							<li class={ templ.KV("tbl-cerrada", !m.Item.Open()) }>
+								<time class="mono num" datetime={ m.Date.Format("2006-01-02") }>{ ui.Fecha(m.Date) }</time>
+								@tbRoadItem(vm, m.Item)
+							</li>
+						}
+					</ul>
+				}
+				if vm.MarksRest > 0 {
+					@tbRest(len(vm.Marks), vm.MarksRest, vm.More)
+				}
+			</section>
+		}
+	}
+}
+
+// tbRest dice cuántos quedaron fuera de una lista topada y cómo verlos.
+templ tbRest(shown, rest int, more string) {
+	<p class="mut">
+		{ "Se muestran " + strconv.Itoa(shown) + " de " + strconv.Itoa(shown+rest) + "." }
+		if more != "" {
+			<a href={ templ.SafeURL(more) }>Mostrar más</a>
+		} else {
+			Filtra para ver el resto.
+		}
+	</p>
+}
+
+templ tbRoadItem(vm BoardVM, it boards.Item) {
+	if it.Draft {
+		<span>{ it.Title }</span>
+		@ui.PillIcon("", "pencil", "borrador")
+	} else {
+		<span class="mono mut">{ it.Ref() }</span>
+		<a href={ templ.SafeURL(it.Path(vm.Org.Slug)) }>{ it.Title }</a>
+		if !it.Open() {
+			@ui.PillIcon("ok", "circle-check", "cerrado")
+		}
+	}
+	<span class="tb-iter-quien mut">{ tbAssignees(it) }</span>
+}
+
+// tbTimeline es la línea de tiempo: una tabla con una columna por semana. Es solo visual (aria-hidden): lo mismo está en las listas.
+templ tbTimeline(vm BoardVM) {
+	<section aria-labelledby="ruta-tl">
+		<h2 class="tb-sec" id="ruta-tl">Línea de tiempo</h2>
+		if vm.TL.Empty() {
+			<p class="mut">Todavía no hay nada que dibujar: las iteraciones necesitan fechas y los hitos, un ítem con fecha en el campo elegido.</p>
+		} else {
+			<p class="sr">La línea de tiempo es solo visual. Las iteraciones y los hitos están en las listas de abajo.</p>
+			<p class="mut tb-tl-nota">{ tbTimelineNote(vm) }</p>
+			<div class="tb-tl" aria-hidden="true">
+				<table class={ "tb-tl-tabla", templ.KV("tb-tl-meses", vm.TL.Scale == "months") }>
+					<thead>
+						<tr>
+							<th class="tb-tl-quien" rowspan="2"></th>
+							for _, m := range vm.TL.Months {
+								<th class="tb-tl-mes" colspan={ strconv.Itoa(m.Span) }>{ m.Label }</th>
+							}
+						</tr>
+						<tr>
+							for _, w := range vm.TL.Weeks {
+								<th class={ "tb-tl-sem", templ.KV("tb-tl-hoy", w.Today) }>
+									<span>{ w.Label }</span>
+									if w.Today {
+										<span class="tb-tl-hoy-etq">hoy</span>
+									}
+								</th>
+							}
+						</tr>
+					</thead>
+					<tbody>
+						for _, r := range vm.TL.Rows {
+							@tbTLRow(r)
+						}
+						if len(vm.TL.Marks) > 0 {
+							<tr class="tb-tl-grupo">
+								<th class="tb-tl-quien" scope="row">{ "Hitos por " + vm.DateField.Name }</th>
+								<td colspan={ strconv.Itoa(len(vm.TL.Weeks)) }></td>
+							</tr>
+							for _, r := range vm.TL.Marks {
+								@tbTLRow(r)
+							}
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+	</section>
+}
+
+templ tbTLRow(r boards.TLRow) {
+	<tr>
+		<th class="tb-tl-quien" scope="row">
+			<span class="tb-tl-tit">{ r.Title }</span>
+			if r.End.IsZero() {
+				<span class="mut">{ ui.Fecha(r.Start) }</span>
+			} else {
+				<span class="mut">{ dayRange(r.Start, r.End) }</span>
+			}
+			if r.Current {
+				<span class="tb-tl-en-curso">en curso</span>
+			}
+		</th>
+		for _, c := range r.Cells {
+			<td colspan={ strconv.Itoa(c.Span) } class={ "tb-tl-celda", templ.KV("tb-tl-hoy", c.Today), templ.KV("tb-tl-barra", c.Bar), templ.KV("tb-tl-actual", c.Current) }>
+				if c.Mark {
+					<svg class="tb-tl-rombo" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 0L10 5L5 10L0 5Z"></path></svg>
+				} else if c.Bar {
+					<span class="tb-tl-relleno"><span class="tb-tl-pct">{ c.Text }</span></span>
+				}
+			</td>
+		}
+	</tr>
+}
+
+// tbTimelineNote explica la rejilla: qué es una columna, dónde está hoy y qué quedó fuera.
+func tbTimelineNote(vm BoardVM) string {
+	t := "Cada columna es una semana"
+	if vm.TL.Scale == "months" {
+		t += ", agrupadas por mes"
+	} else {
+		t += " y su número es el día del lunes"
+	}
+	t += ". "
+	if vm.TL.TodayIn {
+		t += "Hoy es " + ui.Fecha(vm.Now) + ": la columna marcada."
+	} else {
+		t += "Hoy (" + ui.Fecha(vm.Now) + ") queda fuera de este rango."
+	}
+	if vm.TL.Outside > 0 {
+		t += " " + plural(vm.TL.Outside, "elemento queda", "elementos quedan") + " fuera de la ventana; están en las listas."
+	}
+	if vm.TL.Cut > 0 {
+		t += " La línea muestra los " + strconv.Itoa(boards.MaxMarks) + " primeros hitos."
+	}
+	return t
+}
+
+func tbAssignees(it boards.Item) string {
+	n := make([]string, 0, len(it.Assignees))
+	for _, a := range it.Assignees {
+		n = append(n, a.Name)
+	}
+	return strings.Join(n, ", ")
+}
+
+// ---------- ajustes ----------
+
+templ boardSettingsView(vm BoardSettingsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina tb-ajustes" data-tableros>
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de { vm.Board.Title }</h1>
+					<p>Quién lo ve, qué campos tiene, qué hace solo y qué vistas guarda.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver al tablero", Href: vm.Base, Icon: "arrow-left"})
+				</div>
+			</header>
+			<section class="caja" id="general">
+				<header class="caja-cab"><h2>General</h2></header>
+				<div class="caja-cuerpo">
+					<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/ajustes") }>
+						<input type="hidden" name="volver" value={ vm.Base + "/ajustes" }/>
+						<div class="campo">
+							<label for="aj-titulo">Título</label>
+							<input class="entrada" id="aj-titulo" name="titulo" type="text" required maxlength="80" value={ vm.Board.Title } autocomplete="off"/>
+						</div>
+						<div class="campo">
+							<label for="aj-desc">Descripción <span class="opcional">(opcional)</span></label>
+							<input class="entrada" id="aj-desc" name="descripcion" type="text" maxlength="2000" value={ vm.Board.Description } autocomplete="off"/>
+						</div>
+						<div class="campo">
+							<label for="aj-vis">Quién lo ve</label>
+							<select class="entrada" id="aj-vis" name="visibilidad" aria-describedby="aj-vis-ayuda">
+								<option value="internal" selected?={ vm.Board.Visibility == "internal" }>Interno</option>
+								<option value="private" selected?={ vm.Board.Visibility == "private" }>Privado</option>
+								if !vm.Org.Private {
+									if vm.CanPublish || vm.Board.Visibility == authz.VisPublic {
+										<option value="public" selected?={ vm.Board.Visibility == "public" }>Público</option>
+									}
+								}
+							</select>
+							<p class="campo-ayuda" id="aj-vis-ayuda">Interno: toda la organización. Privado: mantenedores, dueños y quien lo creó. Público: cualquiera (lo publica quien es dueño de la organización). Un issue solo se ve si su proyecto es legible, sea cual sea la visibilidad del tablero.</p>
+						</div>
+						<div class="form-acciones">
+							<button class="btn btn-primario" type="submit">Guardar</button>
+						</div>
+					</form>
+					<div class="tb-peligro">
+						if vm.Board.Closed() {
+							<form method="post" action={ templ.SafeURL(vm.Base + "/reabrir") }>
+								<button class="btn btn-secundario" type="submit">Reabrir el tablero</button>
+							</form>
+						} else {
+							<form method="post" action={ templ.SafeURL(vm.Base + "/cerrar") }>
+								<button class="btn btn-secundario" type="submit">Cerrar el tablero</button>
+							</form>
+						}
+						<form method="post" action={ templ.SafeURL(vm.Base + "/borrar") }>
+							<button class="btn btn-peligro" type="submit" hx-confirm={ "¿Borrar «" + vm.Board.Title + "» con sus campos y vistas? Los issues no se tocan." }>@ui.Icon("trash-2")<span>Borrar el tablero</span></button>
+						</form>
+					</div>
+				</div>
+			</section>
+			<section class="caja" id="campos">
+				<header class="caja-cab"><h2>Campos propios</h2></header>
+				<div class="caja-cuerpo">
+					<p class="mut">Siempre están el título, el estado (abierto o cerrado), los asignados, las etiquetas, el hito, el proyecto, el tipo y la columna del issue. Aquí van los tuyos.</p>
+					if len(vm.Data.Fields) == 0 {
+						<p class="mut">Todavía no hay campos propios.</p>
+					}
+					for _, f := range vm.Data.Fields {
+						@fieldEditor(vm, f)
+					}
+					@fieldNew(vm)
+				</div>
+			</section>
+			<section class="caja" id="automatizacion">
+				<header class="caja-cab"><h2>Automatización</h2></header>
+				<div class="caja-cuerpo">
+					<p class="mut">Un campo de selección cambia solo cuando el issue cambia. Un issue cerrado por un «fixes #N» del tronco también cuenta; si ese cambio se revierte y el issue se reabre, la regla de reabrir lo devuelve.</p>
+					if len(vm.SelectFields) == 0 {
+						<p class="mut">Crea un campo de selección para poder automatizarlo.</p>
+					} else {
+						for _, t := range boards.Triggers {
+							<form class="tb-regla" method="post" action={ templ.SafeURL(vm.Base + "/reglas") }>
+								<input type="hidden" name="volver" value={ vm.Base + "/ajustes#automatizacion" }/>
+								<input type="hidden" name="evento" value={ t }/>
+								<label for={ "regla-" + t }>{ boards.TriggerLabel(t) }</label>
+								<select class="entrada" id={ "regla-" + t } name="opcion">
+									<option value="">No hacer nada</option>
+									for _, f := range vm.SelectFields {
+										<optgroup label={ f.Name }>
+											for _, o := range f.Options {
+												<option value={ f.ID.String() + "|" + o.ID.String() } selected?={ tbRuleIs(vm, t, f, o) }>{ f.Name + " pasa a " + o.Name }</option>
+											}
+										</optgroup>
+									}
+								</select>
+								<button class="btn btn-secundario btn-pequeno" type="submit">Guardar</button>
+							</form>
+						}
+					}
+				</div>
+			</section>
+			<section class="caja" id="vistas">
+				<header class="caja-cab"><h2>Vistas guardadas</h2></header>
+				<div class="caja-cuerpo">
+					<ul class="tb-vistas-lista" role="list">
+						for _, v := range vm.Data.Views {
+							<li>
+								<form method="post" action={ templ.SafeURL(vm.Base + "/vistas/" + v.ID.String()) }>
+									<input type="hidden" name="q" value={ v.Config.Filter }/>
+									<input type="hidden" name="orden" value={ v.Config.Sort }/>
+									if v.Config.Desc {
+										<input type="hidden" name="desc" value="1"/>
+									}
+									<input type="hidden" name="agrupar" value={ v.Config.Group }/>
+									<input type="hidden" name="campo" value={ v.Config.Field }/>
+									<input type="hidden" name="fechas" value={ v.Config.Dates }/>
+									<input type="hidden" name="escala" value={ v.Config.Scale }/>
+									for _, c := range v.Config.Columns {
+										<input type="hidden" name="col" value={ c }/>
+									}
+									<label class="sr" for={ "vn-" + v.ID.String() }>Nombre de la vista</label>
+									<input class="entrada" id={ "vn-" + v.ID.String() } name="nombre" type="text" maxlength="40" required value={ v.Name }/>
+									<span class="mut">{ boards.LayoutLabel(v.Layout) }</span>
+									<button class="btn btn-secundario btn-pequeno" type="submit">Renombrar</button>
+								</form>
+								if len(vm.Data.Views) > 1 {
+									<form method="post" action={ templ.SafeURL(vm.Base + "/vistas/" + v.ID.String() + "/borrar") }>
+										<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ "¿Borrar la vista «" + v.Name + "»?" }>@ui.Icon("trash-2")<span>Borrar</span></button>
+									</form>
+								}
+							</li>
+						}
+					</ul>
+				</div>
+			</section>
+		</div>
+	}
+}
+
+func tbRuleIs(vm BoardSettingsVM, trigger string, f boards.Field, o boards.Option) bool {
+	for _, r := range vm.Data.Rules {
+		if r.Trigger == trigger && r.FieldID == f.ID && r.OptionID == o.ID {
+			return true
+		}
+	}
+	return false
+}
+
+func tbDate(t time.Time) string { return t.Format("2006-01-02") }
+
+templ fieldEditor(vm BoardSettingsVM, f boards.Field) {
+	<div class="tb-campo" id={ "campo-" + f.ID.String() }>
+		<div class="tb-campo-cab">
+			<form method="post" action={ templ.SafeURL(vm.Base + "/campos/" + f.ID.String() + "/renombrar") }>
+				<input type="hidden" name="volver" value={ vm.Base + "/ajustes#campos" }/>
+				<label class="sr" for={ "cn-" + f.ID.String() }>Nombre del campo</label>
+				<input class="entrada" id={ "cn-" + f.ID.String() } name="nombre" type="text" maxlength="40" required value={ f.Name }/>
+				<span class="pill">{ boards.KindLabel(f.Kind) }</span>
+				<button class="btn btn-secundario btn-pequeno" type="submit">Renombrar</button>
+			</form>
+			<form method="post" action={ templ.SafeURL(vm.Base + "/campos/" + f.ID.String() + "/borrar") }>
+				<input type="hidden" name="volver" value={ vm.Base + "/ajustes#campos" }/>
+				<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ "¿Borrar el campo «" + f.Name + "» con todos sus valores?" }>@ui.Icon("trash-2")<span>Borrar el campo</span></button>
+			</form>
+		</div>
+		if f.Kind == "select" {
+			<ul class="tb-opciones" role="list">
+				for _, o := range f.Options {
+					<li>
+						<form class="tb-edit tb-edit-opcion" method="post" action={ templ.SafeURL(vm.Base + "/opciones/" + o.ID.String() + "/editar") }>
+							<input type="hidden" name="volver" value={ vm.Base + "/ajustes#campo-" + f.ID.String() }/>
+							@ui.ColorDot(o.Color)
+							<label class="sr" for={ "on-" + o.ID.String() }>Nombre de la opción</label>
+							<input class="entrada" id={ "on-" + o.ID.String() } name="nombre" type="text" maxlength="40" required value={ o.Name }/>
+							<label class="sr" for={ "oc-" + o.ID.String() }>Color</label>
+							<input class="entrada tb-color" id={ "oc-" + o.ID.String() } name="color" type="color" value={ "#" + o.Color }/>
+							<label class="sr" for={ "od-" + o.ID.String() }>Descripción</label>
+							<input class="entrada" id={ "od-" + o.ID.String() } name="descripcion" type="text" maxlength="200" value={ o.Description } placeholder="Descripción (opcional)"/>
+							<button class="btn btn-secundario btn-pequeno" type="submit">Guardar</button>
+						</form>
+						<form method="post" action={ templ.SafeURL(vm.Base + "/opciones/" + o.ID.String() + "/borrar") }>
+							<input type="hidden" name="volver" value={ vm.Base + "/ajustes#campo-" + f.ID.String() }/>
+							<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ "¿Borrar la opción «" + o.Name + "»? Los ítems que la tenían quedan sin valor." }>@ui.Icon("trash-2")<span>Borrar</span></button>
+						</form>
+					</li>
+				}
+			</ul>
+			<form class="tb-linea" method="post" action={ templ.SafeURL(vm.Base + "/campos/" + f.ID.String() + "/opciones") }>
+				<input type="hidden" name="volver" value={ vm.Base + "/ajustes#campo-" + f.ID.String() }/>
+				<label class="sr" for={ "no-" + f.ID.String() }>Nueva opción</label>
+				<input class="entrada" id={ "no-" + f.ID.String() } name="nombre" type="text" maxlength="40" required placeholder="Nueva opción"/>
+				<button class="btn btn-secundario btn-pequeno" type="submit">Añadir opción</button>
+			</form>
+		}
+		if f.Kind == "iteration" {
+			<p class="mut">Cada iteración dura { plural(f.IterDays, "día", "días") }; las nuevas empiezan al terminar la última.</p>
+			<ul class="tb-opciones" role="list">
+				for _, it := range f.Iterations {
+					<li>
+						<form class="tb-edit tb-edit-iter" method="post" action={ templ.SafeURL(vm.Base + "/iteraciones/" + it.ID.String() + "/editar") }>
+							<input type="hidden" name="volver" value={ vm.Base + "/ajustes#campo-" + f.ID.String() }/>
+							<label class="sr" for={ "it-" + it.ID.String() }>Título de la iteración</label>
+							<input class="entrada" id={ "it-" + it.ID.String() } name="titulo" type="text" maxlength="60" required value={ it.Title }/>
+							<label class="sr" for={ "ii-" + it.ID.String() }>Primer día</label>
+							<input class="entrada" id={ "ii-" + it.ID.String() } name="inicio" type="date" required value={ tbDate(it.Start) }/>
+							<label class="sr" for={ "id-" + it.ID.String() }>Días</label>
+							<input class="entrada tb-dias" id={ "id-" + it.ID.String() } name="dias" type="number" min="1" max="90" required value={ strconv.Itoa(it.Days) }/>
+							<span class="mut">días</span>
+							<button class="btn btn-secundario btn-pequeno" type="submit">Guardar</button>
+						</form>
+						<form method="post" action={ templ.SafeURL(vm.Base + "/iteraciones/" + it.ID.String() + "/borrar") }>
+							<input type="hidden" name="volver" value={ vm.Base + "/ajustes#campo-" + f.ID.String() }/>
+							<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ "¿Borrar «" + it.Title + "»? Los ítems quedan sin iteración." }>@ui.Icon("trash-2")<span>Borrar</span></button>
+						</form>
+					</li>
+				}
+			</ul>
+			<form class="tb-linea" method="post" action={ templ.SafeURL(vm.Base + "/campos/" + f.ID.String() + "/iteraciones") }>
+				<input type="hidden" name="volver" value={ vm.Base + "/ajustes#campo-" + f.ID.String() }/>
+				<label for={ "ic-" + f.ID.String() }>Añadir</label>
+				<input class="entrada tb-dias" id={ "ic-" + f.ID.String() } name="cantidad" type="number" min="1" max="26" value="4"/>
+				<span class="mut">iteraciones más</span>
+				<button class="btn btn-secundario btn-pequeno" type="submit">Añadir iteraciones</button>
+			</form>
+		}
+	</div>
+}
+
+templ fieldNew(vm BoardSettingsVM) {
+	<form class="form tb-campo-nuevo" method="post" action={ templ.SafeURL(vm.Base + "/campos") }>
+		<input type="hidden" name="volver" value={ vm.Base + "/ajustes#campos" }/>
+		<h3>Campo nuevo</h3>
+		<div class="en-linea">
+			<div class="campo">
+				<label for="cf-nombre">Nombre</label>
+				<input class="entrada" id="cf-nombre" name="nombre" type="text" required maxlength="40" autocomplete="off" placeholder="Prioridad"/>
+			</div>
+			<div class="campo">
+				<label for="cf-tipo">Tipo</label>
+				<select class="entrada" id="cf-tipo" name="tipo">
+					for _, k := range boards.Kinds {
+						<option value={ k }>{ boards.KindLabel(k) }</option>
+					}
+				</select>
+			</div>
+		</div>
+		<div class="campo">
+			<label for="cf-opciones">Opciones <span class="opcional">(solo selección; una por línea)</span></label>
+			<textarea class="entrada" id="cf-opciones" name="opciones" rows="3" placeholder="Alta&#10;Media&#10;Baja"></textarea>
+		</div>
+		<div class="en-linea">
+			<div class="campo">
+				<label for="cf-inicio">Primer día <span class="opcional">(solo iteración)</span></label>
+				<input class="entrada" id="cf-inicio" name="inicio" type="date"/>
+			</div>
+			<div class="campo">
+				<label for="cf-dias">Días por iteración</label>
+				<input class="entrada" id="cf-dias" name="dias" type="number" min="1" max="90" value="14"/>
+			</div>
+			<div class="campo">
+				<label for="cf-cantidad">Cuántas crear</label>
+				<input class="entrada" id="cf-cantidad" name="cantidad" type="number" min="1" max="26" value="6"/>
+			</div>
+		</div>
+		<div class="form-acciones">
+			<button class="btn btn-primario" type="submit">Crear campo</button>
+		</div>
+	</form>
+}

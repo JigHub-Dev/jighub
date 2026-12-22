@@ -1,0 +1,120 @@
+package issueimport
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"jighub/internal/issues"
+	"jighub/internal/md"
+)
+
+// mdText escapa lo que rompería un texto de enlace en markdown.
+func mdText(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`, "*", `\*`, "_", `\_`, "`", "\\`", "<", `\<`)
+	return r.Replace(s)
+}
+
+// webURL deja pasar solo una dirección web que no pueda cerrar el enlace de markdown ni seguir fuera de él: la da el origen, que
+// puede ser un servidor cualquiera, y lo que se saliera no iría neutralizado. Con otra cosa devuelve "".
+func webURL(s string) string {
+	if !strings.HasPrefix(s, "https://") && !strings.HasPrefix(s, "http://") {
+		return ""
+	}
+	if strings.ContainsAny(s, "()<>[]\\`\"") || strings.IndexFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return ""
+	}
+	return s
+}
+
+// userLink es `[@login](página de la cuenta en el origen)`. El `@login` va dentro del texto de un enlace, y ahí jighub nunca
+// lo trata como mención: no avisa a nadie que se llame igual aquí.
+func userLink(o Origin, login string) string {
+	login = strings.Join(strings.Fields(login), "") // un salto de línea partiría el enlace y dejaría la mención suelta
+	return "[@" + mdText(login) + "](" + o.UserURL(login) + ")"
+}
+
+// sourceLink es `[github.com/dueño/repo#12](url)`: la nota al pie de cada issue.
+func sourceLink(o Origin, number int, href string) string {
+	if href = webURL(href); href == "" {
+		href = o.IssueURL(number)
+	}
+	return "[" + mdText(o.Label) + "#" + strconv.Itoa(number) + "](" + href + ")"
+}
+
+func refsNote(o Origin) string {
+	return " Los `#N` y `@usuario` del texto original son de " + o.Name + ": aquí no enlazan a nada."
+}
+
+// IssueBody arma la descripción del issue importado: el texto original con sus referencias neutralizadas, y una nota al
+// pie con el origen. Los asignados que no tienen cuenta con ese nombre en jighub se anotan en la nota.
+func IssueBody(o Origin, i Issue, unmatched []string) (string, error) {
+	orig := strings.ReplaceAll(i.Body, "\r\n", "\n")
+	body, err := md.Neutralize(context.Background(), orig)
+	if err != nil {
+		return "", err // sin neutralizar no se guarda
+	}
+	var foot strings.Builder
+	foot.WriteString("Importado de " + sourceLink(o, i.Number, i.URL))
+	if i.Author != "" {
+		foot.WriteString(", abierto por " + userLink(o, i.Author))
+	}
+	foot.WriteString(" en " + o.Name + " el " + i.CreatedAt.UTC().Format("2006-01-02") + ".")
+	if body != orig {
+		foot.WriteString(refsNote(o))
+	}
+	if len(unmatched) > 0 {
+		var l []string
+		for _, u := range unmatched {
+			l = append(l, userLink(o, u))
+		}
+		foot.WriteString(" Asignado en " + o.Name + " a " + strings.Join(l, ", ") + ".")
+	}
+	if strings.TrimSpace(body) == "" {
+		return "*" + foot.String() + "*", nil
+	}
+	return strings.TrimSpace(body) + "\n\n---\n\n*" + foot.String() + "*", nil
+}
+
+// CommentBody arma un comentario importado: una línea de procedencia con enlace al original y el texto neutralizado.
+func CommentBody(o Origin, c Comment) (string, error) {
+	head := "*Importado de " + o.Name
+	if c.Author != "" {
+		head = "*Importado de " + userLink(o, c.Author) + " en " + o.Name
+	}
+	if u := webURL(c.URL); u != "" {
+		head += " · [ver el original](" + u + ")"
+	}
+	head += "*"
+	body, err := md.Neutralize(context.Background(), strings.ReplaceAll(c.Body, "\r\n", "\n"))
+	if err != nil {
+		return "", err
+	}
+	return head + "\n\n" + strings.TrimSpace(body), nil
+}
+
+// ToInput convierte un issue de origen (con sus comentarios ya leídos) en lo que guarda issues.Service.Import.
+func ToInput(o Origin, i Issue, comments []Comment, matched, unmatched []string, by string) (issues.ImportInput, error) {
+	body, err := IssueBody(o, i, unmatched)
+	if err != nil {
+		return issues.ImportInput{}, err
+	}
+	in := issues.ImportInput{
+		Source: o.Source, SourceNumber: i.Number, SourceUpdated: i.UpdatedAt, Title: i.Title,
+		Body: body, Open: i.Open, CreatedAt: i.CreatedAt, ClosedAt: i.ClosedAt,
+		Assignees: matched, By: by, Author: o.AuthorName(i.Author), Labels: i.Labels, Milestone: i.Milestone,
+	}
+	if !in.Open {
+		in.Reason = i.Reason
+		in.ClosedBy = o.AuthorName(i.ClosedBy)
+	}
+	for _, c := range comments {
+		text, err := CommentBody(o, c)
+		if err != nil {
+			return issues.ImportInput{}, err
+		}
+		in.Comments = append(in.Comments, issues.ImportComment{SourceID: c.ID, Author: o.AuthorName(c.Author), Body: issues.TrimBody(text), CreatedAt: c.CreatedAt})
+	}
+	return in, nil
+}

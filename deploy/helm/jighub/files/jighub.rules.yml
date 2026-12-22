@@ -1,0 +1,218 @@
+# Reglas de alerta de jighub para Prometheus. Se cargan con `rule_files` (ver prometheus.yml).
+# Validar: promtool check rules jighub.rules.yml
+# Las expresiones usan solo métricas de GET /metrics (docs/OBSERVABILIDAD.md). `job="jighub"` es el nombre del scrape de prometheus.yml.
+groups:
+  - name: jighub-disponibilidad
+    rules:
+      - alert: JighubCaido
+        expr: up{job="jighub"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "jighub no responde al raspado de métricas"
+          description: "Prometheus no pudo leer /metrics de {{ $labels.instance }} en 2 minutos: el proceso está caído, no es alcanzable o el token del raspado no coincide con JIGHUB_METRICS_TOKEN."
+
+      - alert: JigdCaido
+        expr: jighub_jigd_up == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "jigd no contesta a jighub"
+          description: "El `ping` de jighub a jigd falla desde hace 2 minutos. Las páginas de código, historia y revisión no cargan. Mira `docker compose logs jigd` y `jig health`."
+
+      - alert: JighubReiniciandose
+        expr: resets(jighub_uptime_seconds[15m]) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: "jighub se reinició {{ $value }} veces en 15 minutos"
+          description: "Un bucle de reinicios suele ser una migración que falla, falta de memoria (límite de 512 MB) o la base caída. Mira `docker compose logs --tail 100 jighub`."
+
+  - name: jighub-peticiones
+    rules:
+      - alert: JighubErrores5xx
+        # Con el tráfico mínimo de 0,05 peticiones/s (unas 30 en 10 minutos) para que un solo error en una instalación callada no dispare.
+        expr: |
+          sum(rate(jighub_http_requests_total{code="5xx"}[10m])) / sum(rate(jighub_http_requests_total[10m])) > 0.02
+          and sum(rate(jighub_http_requests_total[10m])) > 0.05
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "Más del 2 % de las peticiones terminan en 5xx"
+          description: "{{ $value | humanizePercentage }} de las peticiones de los últimos 10 minutos fallaron del lado del servidor. Busca `\"código\":5` en el registro JSON y el request_id de una de ellas."
+
+      - alert: JighubLatenciaP95Alta
+        # Los flujos SSE no entran en este histograma (ver ObserveStream), así que no inflan el percentil.
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(jighub_http_request_duration_seconds_bucket[10m]))) > 1
+          and sum(rate(jighub_http_requests_total[10m])) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "El percentil 95 de latencia de la web pasa de 1 s"
+          description: "p95 = {{ $value | humanizeDuration }} en los últimos 10 minutos. Mira la latencia por operación de jigd y las consultas lentas en el panel."
+
+      - alert: JighubMuchos4xx
+        # jighub_http_requests_total agrupa el código por clase (4xx): aquí un 429 no se distingue de un 404 o un 401. Los rechazos por límite
+        # de uso tienen su propia alerta exacta (JighubLimiteDeUsoActivo, jighub_rate_limited_total); esta mira el conjunto de los 4xx.
+        expr: |
+          sum(rate(jighub_http_requests_total{code="4xx"}[10m])) / sum(rate(jighub_http_requests_total[10m])) > 0.3
+          and sum(rate(jighub_http_requests_total{code="4xx"}[10m])) > 0.2
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Más del 30 % de las peticiones terminan en 4xx"
+          description: "{{ $value | humanizePercentage }} de las peticiones de los últimos 10 minutos son errores del cliente. Mira si JighubLimiteDeUsoActivo también dispara (entonces son 429: un cliente o una IP topa con el límite de uso; busca `\"código\":429` y la IP en el registro JSON); si no, son 401 o 404 y suele ser un barrido o un token vencido."
+
+  - name: jighub-limites
+    # jighub_rate_limited_total{limiter} cuenta los 429 por límite de uso; jighub_body_too_large_total, los 413 por cuerpo demasiado grande.
+    # Con más de 10 rechazos/s sostenidos disparan las dos reglas (warning y critical): es lo esperado, la critical es la escalada de la primera.
+    rules:
+      - alert: JighubLimiteDeUsoActivo
+        expr: sum by (limiter) (rate(jighub_rate_limited_total[5m])) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "El limitador {{ $labels.limiter }} rechaza más de 1 petición por segundo"
+          description: "{{ $value | humanize }} rechazos/s (429) del limitador `{{ $labels.limiter }}` en los últimos 5 minutos. `global` y `api` son una IP o un token que topa con su cupo por minuto (busca `\"código\":429` y la IP en el registro JSON); `ceremonias`, `codigos`, `bloqueo` y `token` son intentos repetidos de acceso (fuerza bruta o un cliente mal configurado); `edicion` y `descargas`, un uso intenso del editor o de las descargas."
+
+      - alert: JighubLimiteDeUsoSostenido
+        expr: sum by (limiter) (rate(jighub_rate_limited_total[5m])) > 10
+        for: 15m
+        labels: { severity: critical }
+        annotations:
+          summary: "El limitador {{ $labels.limiter }} lleva 15 minutos rechazando más de 10 peticiones por segundo"
+          description: "{{ $value | humanize }} rechazos/s (429) del limitador `{{ $labels.limiter }}`, sostenidos. Es un ataque, un robot sin freno o un cupo mal dimensionado para el tráfico real. Identifica la IP o el token en el registro JSON y bloquéalo en el proxy, o sube el cupo si es tráfico legítimo."
+
+  - name: jighub-jigd
+    rules:
+      - alert: JigdLentoP95
+        expr: histogram_quantile(0.95, sum by (le, op) (rate(jighub_jigd_call_duration_seconds_bucket[10m]))) > 2.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "La operación {{ $labels.op }} de jigd tarda más de 2,5 s (p95)"
+          description: "p95 = {{ $value | humanizeDuration }} para `{{ $labels.op }}`. Si es `diff` o `search` sobre un proyecto enorme puede ser normal; si son todas, jigd está saturado (límites de CPU y memoria del compose)."
+
+      - alert: JigdErrores
+        # NotFound es una respuesta normal (alguien abrió un @N que no existe); Unauthenticated y Forbidden sí merecen mirarse.
+        expr: sum by (type) (rate(jighub_jigd_errors_total{type!="NotFound"}[10m])) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Errores de jigd de tipo {{ $labels.type }}"
+          description: "jighub recibe {{ $value | humanize }} errores por segundo de tipo `{{ $labels.type }}` desde jigd. `unavailable` es conexión o proxy; `Unauthenticated` es un token o una clave de firma que no coincide."
+
+  - name: jighub-cola
+    rules:
+      - alert: ColaRiverConFallidos
+        expr: jighub_river_jobs_discarded_last_hour > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "La cola {{ $labels.queue }} descartó {{ $value }} trabajos en la última hora"
+          description: "Un trabajo descartado agotó sus reintentos y no se volverá a intentar solo. La tabla river_job conserva el error en la columna `errors`."
+
+      - alert: ColaRiverAtascada
+        expr: jighub_river_oldest_available_age_seconds > 600
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "La cola {{ $labels.queue }} tiene un trabajo esperando hace más de 10 minutos"
+          description: "Hay trabajos disponibles que nadie toma: los trabajadores están parados o saturados. Mira `docker compose logs jighub` y los reinicios."
+
+      - alert: TrabajosPesadosRechazados
+        expr: increase(jighub_heavy_rejected_total[15m]) > 20
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "jighub rechaza trabajos pesados por memoria ({{ $labels.reason }})"
+          description: "Hay más trabajo grande del que cabe (`jighub_heavy_memory_bytes`). Con `busy`, mira quién lo pide en el registro o da más memoria al proceso; con `too_big`, hay un trabajo que no cabe en la parte de una persona."
+
+      - alert: ColaRiverCaida
+        expr: jighub_river_up == 0
+        for: 3m
+        labels: { severity: critical }
+        annotations:
+          summary: "La cola de trabajos de jighub lleva más de 3 minutos caída"
+          description: "El supervisor no logra mantener arrancado el cliente de River: casi siempre PostgreSQL no responde o rechaza conexiones (`too many clients`). Busca `componente=cola` en `docker compose logs jighub`; `/listo` da 503 mientras tanto."
+
+      - alert: ColaRiverReiniciandose
+        expr: increase(jighub_river_restarts_total[30m]) >= 5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "El supervisor reinició la cola de trabajos 5 veces o más en 30 minutos"
+          description: "La base se cae a ratos o la cola se atasca una y otra vez. Mira `docker compose logs db` (¿OOM?) y `jighub_db_pool_acquired` contra `jighub_db_pool_max`."
+
+      - alert: ColaRiverReintentando
+        expr: jighub_river_jobs{state="retryable"} > 20
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} trabajos de la cola {{ $labels.queue }} esperan un reintento"
+          description: "Muchos trabajos fallan y se reintentan: suele ser jigd o el servidor de correo caído."
+
+  - name: jighub-base-de-datos
+    rules:
+      - alert: PoolDeBaseDeDatosSaturado
+        expr: jighub_db_pool_acquired / jighub_db_pool_max > 0.9
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "El pool de conexiones a PostgreSQL está al {{ $value | humanizePercentage }}"
+          description: "Casi todas las conexiones están en uso: las peticiones empiezan a esperar una libre. Mira las consultas lentas; subir el máximo (pool_max_conns en la URL) solo si PostgreSQL tiene margen."
+
+      - alert: BaseDeDatosSinMetricas
+        expr: jighub_db_stats_ok == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Las consultas de métricas a PostgreSQL fallan"
+          description: "jighub no pudo leer la cola ni las sesiones: PostgreSQL está caído, lento o falta una migración de River. Revisa también /listo."
+
+      - alert: ConsultasLentas
+        expr: increase(jighub_db_slow_queries_total[10m]) > 5
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanize }} consultas SQL de tipo {{ $labels.kind }} tardaron más de 1 s en 10 minutos"
+          description: "PostgreSQL ya las anota en su registro (`log_min_duration_statement=1000`): `docker compose logs db | grep duration`."
+
+  - name: jighub-avisos
+    # Solo disparan si Prometheus raspa a Alertmanager (job «alertmanager», ya incluido en prometheus.compose.yml); sin ese job no hacen nada.
+    rules:
+      - alert: AlertmanagerCaido
+        expr: up{job="alertmanager"} == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Alertmanager no responde: las alertas no llegan a nadie"
+          description: "Prometheus no puede leer las métricas de Alertmanager. Mira `docker compose --profile observabilidad logs alertmanager`. Esta alerta tampoco se entregará: se ve en la pestaña Alerts de Prometheus."
+
+      - alert: AlertmanagerNoEntrega
+        expr: sum by (integration) (rate(alertmanager_notifications_failed_total[10m])) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Alertmanager no logra entregar avisos por {{ $labels.integration }}"
+          description: "Fallan las entregas por `{{ $labels.integration }}` (correo o webhook): servidor SMTP, usuario o contraseña, o URL del webhook. Mira los registros de Alertmanager."
+
+  - name: jighub-respaldos
+    rules:
+      - alert: RespaldoViejo
+        # 36 horas: el respaldo es diario a las 03:17 UTC, así que un día fallido todavía no dispara y dos seguidos sí.
+        expr: time() - jighub_backup_last_success_timestamp_seconds > 36 * 3600
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "El último respaldo bueno tiene más de 36 horas"
+          description: "Edad: {{ $value | humanizeDuration }} (0 de constancia significa que nunca terminó uno). Mira `docker compose logs backup`; para forzar uno: `deploy/respaldar.sh`."
+
+      - alert: RespaldoUltimoIntentoFallo
+        # El intento más reciente empezó hace más de 3 h y no hay un éxito posterior: el respaldo falló a medias.
+        expr: |
+          (jighub_backup_last_attempt_timestamp_seconds - jighub_backup_last_success_timestamp_seconds > 3 * 3600)
+          and (time() - jighub_backup_last_attempt_timestamp_seconds > 3 * 3600)
+        labels: { severity: warning }
+        annotations:
+          summary: "El último intento de respaldo no terminó bien"
+          description: "Un intento empezó y no hay un éxito después. Mira `docker compose logs backup`."

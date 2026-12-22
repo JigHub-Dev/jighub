@@ -1,0 +1,49 @@
+package web
+
+import (
+	"encoding/json"
+	"io"
+
+	"jighub/internal/jigd"
+)
+
+type islandFile struct {
+	Path      string `json:"path"`
+	OldPath   string `json:"old_path,omitempty"`
+	Op        string `json:"op"`
+	Added     int    `json:"added"`
+	Removed   int    `json:"removed"`
+	Diff      string `json:"diff,omitempty"`
+	Binary    bool   `json:"binary,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+	// Pending: tiene líneas cambiadas pero su texto no viajó; la isla lo pide con ?archivo= al elegirlo.
+	Pending bool   `json:"pending,omitempty"`
+	Note    string `json:"note,omitempty"`
+	// Gone: el diff ya no está guardado y no se pudo rearmar (Note dice por qué). Aviso: se enseña, pero no es el que se revisó.
+	Gone  bool   `json:"gone,omitempty"`
+	Aviso string `json:"aviso,omitempty"`
+	// Hash identifica este diff: lo que la persona marcó como visto vale mientras el hash sea el mismo (vistos.go).
+	Hash string `json:"hash"`
+}
+
+// diffJSON escribe el diff con el contrato de la isla del diff (docs/diseno/SISTEMA-DE-DISENO.md).
+func diffJSON(w io.Writer, d jigd.Diff) error {
+	out := struct {
+		Files   []islandFile   `json:"files"`
+		Added   int            `json:"added"`
+		Removed int            `json:"removed"`
+		Label   jigd.DiffLabel `json:"label"`
+	}{Added: d.Added, Removed: d.Removed, Label: d.Label, Files: make([]islandFile, 0, len(d.Files))}
+	for _, f := range d.Files {
+		file := islandFile{Path: f.Path, OldPath: f.OldPath, Op: f.Op, Added: f.Added, Removed: f.Removed, Diff: f.Diff, Note: f.Note, Binary: f.Binary, Hash: fileHash(f)}
+		if f.Note == "archivo binario" {
+			file.Binary = true
+		}
+		if f.Note == "diff omitido por tamaño" || f.Note == "archivo demasiado grande para mostrar su diff" {
+			file.Truncated = true
+		}
+		file.Pending = f.Diff == "" && !file.Binary && !file.Truncated && f.Added+f.Removed > 0
+		out.Files = append(out.Files, file)
+	}
+	return json.NewEncoder(w).Encode(out)
+}

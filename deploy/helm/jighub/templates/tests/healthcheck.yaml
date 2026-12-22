@@ -1,0 +1,28 @@
+# `helm test <release>`: un pod de un solo uso con la imagen de jighub (sin curl ni shell) que corre `jighub healthcheck` contra el Service.
+# healthcheck hace GET /salud en JIGHUB_ADDR (host:puerto) y sale con 1 si no recibe 200. /listo (base y jigd) no lo cubre: se mira a mano (NOTES.txt).
+# Con networkPolicy.enabled el pod de prueba queda fuera de las reglas de ingress y la prueba falla; ver el README del chart.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ .Release.Name }}-test
+  labels:
+    app: {{ .Release.Name }}-test
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  {{- if .Values.image.pullSecret }}
+  imagePullSecrets: [{ name: {{ .Values.image.pullSecret }} }]
+  {{- end }}
+  securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+  containers:
+    - name: healthcheck
+      image: "{{ .Values.image.jighub }}:{{ .Values.image.tag }}"
+      command: ["/usr/local/bin/jighub", "healthcheck"]
+      env:
+        - { name: JIGHUB_ADDR, value: "{{ .Release.Name }}:80" }
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { cpu: 100m, memory: 64Mi }
+      securityContext: { readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }

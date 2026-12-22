@@ -1,0 +1,20 @@
+.git
+.jig
+.claude
+.env
+.env.*
+!.env.example
+node_modules
+prototipos
+docs/*
+!docs/docs.go
+!docs/GUIA-DE-GITHUB-A-JIGHUB.md
+bin
+tmp
+data
+*.test
+deploy/helm
+# Lo generado de la carpeta local no entra: la imagen genera el suyo.
+**/*_templ.go
+internal/web/static/dist
+internal/md/temml

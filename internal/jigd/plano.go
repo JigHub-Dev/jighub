@@ -1,0 +1,60 @@
+package jigd
+
+import (
+	"errors"
+	"log/slog"
+)
+
+// Plain dice, para quien usa la web, qué pasó y qué puede hacer cuando jig contesta un error o no contesta. El mensaje de jig
+// habla de alcances, sockets y operaciones: va al registro del servidor, no a la pantalla. La única excepción es la salida de la
+// comprobación del proyecto, que es lo que necesita quien escribió el cambio para arreglarlo.
+func Plain(err error) string {
+	if err == nil {
+		return ""
+	}
+	slog.Warn("jig devolvió un error", "error", err)
+	var own interface{ UserMessage() string } // una negativa de jighub que ya viene escrita para la persona (tope.MemoryError)
+	if errors.As(err, &own) {
+		return own.UserMessage()
+	}
+	if MaybeDone(err) {
+		return "Se cortó la conexión con el proyecto y no sabemos si llegó a hacerse. Compruébalo antes de repetirlo."
+	}
+	if errors.Is(err, ErrUnavailable) {
+		return "El proyecto no responde ahora mismo. Prueba otra vez en unos minutos."
+	}
+	var je *Error
+	if !errors.As(err, &je) {
+		return plainFailed
+	}
+	if je.Limited {
+		return "Hay demasiadas peticiones a la vez y no se pudo completar. Espera un momento y prueba otra vez."
+	}
+	switch je.Code {
+	case "Forbidden", "Unauthorized":
+		return "No tienes permiso para hacer esto en este proyecto. Pídeselo a quien lo administra."
+	case "Conflict":
+		return "Otro cambio entró antes y no se pueden unir solos. Vuelve a abrirlo y repite tu cambio."
+	case "CheckFailed":
+		return "La comprobación del proyecto falló con este cambio, así que no entró. Esto es lo que dijo: " + je.Message
+	case "Busy":
+		return "El proyecto está ocupado con otros cambios. Espera unos segundos y prueba otra vez."
+	case "BlockedPath", "CaseCollision":
+		return "Ese nombre de archivo o carpeta no se puede usar en este proyecto. Elige otro."
+	case "InvalidArgument":
+		return "El proyecto no aceptó esos datos. Revísalos y prueba otra vez."
+	case "NotFound", "Gone":
+		return "Eso ya no está en el proyecto. Recarga la página."
+	case "Closed":
+		return "Esto ya está cerrado y no admite más cambios."
+	case "TrunkLimit":
+		return "El proyecto ya tiene demasiadas propuestas abiertas a la vez. Cierra o une alguna y prueba otra vez."
+	case "QuotaExceeded":
+		return "No queda espacio en el proyecto. Borra lo que no uses o pide más a quien administra esta instalación."
+	case "Unsupported", CodeOutdated:
+		return "Esta instalación todavía no puede hacer esto. Avisa a quien la administra."
+	}
+	return plainFailed
+}
+
+const plainFailed = "Algo falló y no se hizo nada. Prueba otra vez; si se repite, avisa a quien administra esta instalación."

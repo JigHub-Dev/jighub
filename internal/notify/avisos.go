@@ -1,0 +1,414 @@
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"jighub/internal/store"
+)
+
+// El correo de avisos (docs/NOTIFICACIONES.md, «Correo»): junta lo de `notifications` y lo de la conversación
+// (`conv_notices`) en un correo por persona.
+
+// maxEntries es cuántos avisos se detallan en un correo; el resto se cuenta y se ve en «Para mirar».
+const maxEntries = 25
+
+// entry es un aviso pendiente, venga de donde venga.
+type entry struct {
+	id       int64     // de notifications; 0 si es de la conversación
+	noticeID uuid.UUID // de conv_notices
+	// kind y subject son los de notifications: con ellos se mira al enviar si lo que dice sigue siendo cierto (vigencia.go).
+	kind, subject string
+
+	category string
+	project  string // «organización/proyecto»; vacío si el aviso no es de un proyecto
+	// needs son los proyectos que hay que poder leer, ahora, para recibirlo.
+	needs []uuid.UUID
+	// unchecked es un resumen de seguidos sin sus proyectos anotados: no sale nunca.
+	unchecked bool
+	title     string
+	body      string
+	link      string
+	since     time.Time
+	// lands y reverted son lo que un resumen de tarea llevaba al leerlo.
+	lands, reverted int32
+	// same marca dos avisos que cuentan lo mismo (el mismo comentario, o el mismo reparo): se escribe uno.
+	same string
+}
+
+type recipient struct {
+	user   uuid.UUID
+	handle string
+	name   string
+	email  string
+	last   pgtype.Timestamptz // su último correo de avisos
+	list   []entry
+}
+
+type mailQueue struct {
+	byUser map[uuid.UUID]*recipient
+	order  []uuid.UUID
+}
+
+func (q *mailQueue) add(r recipient, e entry) {
+	have, ok := q.byUser[r.user]
+	if !ok {
+		have = &r
+		q.byUser[r.user] = have
+		q.order = append(q.order, r.user)
+	}
+	have.list = append(have.list, e)
+}
+
+func entryOfRow(base string, r store.ListPendingEmailRow) entry {
+	e := entry{id: r.ID, kind: r.Kind, subject: r.Subject, category: r.Category, title: sinEnlaces(r.Title), body: sinEnlaces(r.Body), since: r.UpdatedAt.Time}
+	if r.Href != "" {
+		e.link = base + r.Href
+	}
+	if r.ProjectID != nil && r.OrgSlug != nil && r.ProjectSlug != nil {
+		e.project = *r.OrgSlug + "/" + *r.ProjectSlug
+		if !AboutAccount(Kind(r.Kind)) {
+			e.needs = []uuid.UUID{*r.ProjectID}
+		}
+	}
+	if r.Kind == string(KindDigest) {
+		var d Digest
+		if json.Unmarshal(r.Detail, &d) == nil {
+			e.lands, e.reverted = int32(d.Lands), int32(d.Revertidos)
+			if d.Antes > 0 || d.AntesRevertidos > 0 {
+				d.Lands, d.Revertidos = d.Lands-d.Antes, d.Revertidos-d.AntesRevertidos
+				e.title = sinEnlaces(DigestTitle(d))
+			}
+		}
+	}
+	if r.Kind == string(KindFollowDigest) {
+		e.needs = followProjects(r.Detail)
+		e.unchecked = len(e.needs) == 0
+	}
+	if r.Category == CatInvite { // retirar y volver a invitar antes de que salga el correo: una sola línea
+		e.same = "invitacion:" + r.Title
+		// El nombre del proyecto lo elige quien invita y admite puntos: sin esto, «www.ejemplo.com» sería un enlace en el correo.
+		e.title = strings.ReplaceAll(e.title, ".", "[.]")
+	}
+	if _, comment, ok := strings.Cut(r.Href, "#c-"); ok {
+		e.same = "comentario:" + comment
+	} else if r.Kind == string(KindConcern) && r.Tx != nil && r.ProjectID != nil {
+		e.same = "reparo:" + r.ProjectID.String() + ":" + strconv.FormatInt(*r.Tx, 10)
+	}
+	return e
+}
+
+func noticeVerb(kind string) string {
+	switch kind {
+	case "mention":
+		return "te mencionó en"
+	case "reply":
+		return "te respondió en"
+	case "review":
+		return "dejó un reparo en"
+	case "review_ok":
+		return "revisó sin reparos"
+	case "purge_request":
+		return "pidió eliminar para siempre un texto tuyo en"
+	case "purge_confirm":
+		return "pide que confirmes eliminar un texto en"
+	}
+	return "te pidió revisar"
+}
+
+func (m *Mailer) entryOfNotice(n store.ListPendingNoticeMailRow) entry {
+	project := n.OrgSlug + "/" + n.ProjectSlug
+	ref, link := n.SubjectKind+" "+n.SubjectKey, m.Cfg.BaseURL+"/avisos"
+	if m.Subject != nil {
+		if r, path := m.Subject(n.SubjectKind, n.SubjectKey); r != "" {
+			ref, link = r, m.Cfg.BaseURL+"/"+project+path
+			if n.CommentID != nil {
+				link += "#c-" + n.CommentID.String()
+			}
+		}
+	}
+	if n.Kind == "purge_request" || n.Kind == "purge_confirm" { // se ven y se reportan en la página de eliminaciones
+		link = m.Cfg.BaseURL + "/" + project + "/eliminaciones"
+	}
+	e := entry{noticeID: n.ID, category: n.Category, project: project, needs: []uuid.UUID{n.ProjectID},
+		title: sinEnlaces(n.FromName + " " + noticeVerb(n.Kind) + " " + ref), body: sinEnlaces(n.Excerpt), link: link, since: n.CreatedAt.Time}
+	switch {
+	case n.CommentID != nil:
+		e.same = "comentario:" + n.CommentID.String()
+	case n.Kind == "review" && n.SubjectKind == "land":
+		e.same = "reparo:" + n.ProjectID.String() + ":" + n.SubjectKey
+	}
+	return e
+}
+
+// flushNotices envía a cada persona un correo con sus avisos pendientes, cuando el más antiguo lleva la ventana esperando y
+// desde su último correo de avisos pasó al menos otro tanto.
+func (m *Mailer) flushNotices(ctx context.Context, rows []store.ListPendingEmailRow) (int, error) {
+	notices, err := m.Q.ListPendingNoticeMail(ctx, 2000)
+	if err != nil {
+		return 0, err
+	}
+	if len(rows) == 0 && len(notices) == 0 {
+		return 0, nil
+	}
+	if len(m.Cfg.UnsubKey) == 0 {
+		slog.Error("correo: sin clave para firmar los enlaces de baja; no sale ningún aviso")
+		return 0, nil
+	}
+	queue := &mailQueue{byUser: map[uuid.UUID]*recipient{}}
+	for _, n := range notices {
+		queue.add(recipient{user: n.UserID, handle: n.Handle, name: n.DisplayName, email: n.Email, last: n.LastNoticeAt}, m.entryOfNotice(n))
+	}
+	for _, r := range rows {
+		queue.add(recipient{user: r.UserID, handle: r.Handle, name: r.DisplayName, email: r.Email, last: r.LastNoticeAt}, entryOfRow(m.Cfg.BaseURL, r))
+	}
+	readers := NewReader(m.Q)
+	sent, deferred := 0, 0
+	for _, id := range queue.order {
+		if err := ctx.Err(); err != nil {
+			return sent, err
+		}
+		r := queue.byUser[id]
+		var list, gone []entry
+	entries:
+		for _, e := range r.list {
+			if e.unchecked {
+				gone = append(gone, e)
+				continue
+			}
+			for _, p := range e.needs {
+				ok, err := readers.User(ctx, r.user, p)
+				if err != nil {
+					slog.Warn("correo: no se pudo comprobar el permiso; el aviso espera", "usuario", r.handle, "error", err)
+					continue entries
+				}
+				if !ok {
+					gone = append(gone, e)
+					continue entries
+				}
+			}
+			if ok, err := m.sigueEnPie(ctx, readers, r.user, e); err != nil {
+				slog.Warn("correo: no se pudo comprobar el acceso; el aviso espera", "usuario", r.handle, "error", err)
+				continue
+			} else if !ok {
+				gone = append(gone, e)
+				continue
+			}
+			list = append(list, e)
+		}
+		// Lo que ya no puede leer no saldrá nunca: se da por cerrado.
+		if err := m.markSent(ctx, gone); err != nil {
+			return sent, err
+		}
+		if len(list) == 0 || !m.ripe(r.last, list) {
+			continue
+		}
+		class, devolver := ClassActivity, func() {}
+		account := func(e entry) bool { return e.category == CatAccount }
+		if slices.ContainsFunc(list, account) {
+			back, fits, err := m.take(ctx, capKey{key: "correo:cuenta:" + r.user.String(), window: oneDay, max: accountPerDay})
+			if err != nil {
+				return sent, err
+			}
+			if fits {
+				class, devolver = ClassSecurity, back // no se queda detrás del cupo de la actividad
+			} else if list = slices.DeleteFunc(list, account); len(list) == 0 {
+				continue // queda pendiente y en la web
+			}
+		}
+		subject, body, unsubscribe := m.compose(r, list)
+		err := m.deliver(ctx, class, r.email, subject, body, unsubscribe, hiloDe(list))
+		if errors.Is(err, ErrDailyLimit) {
+			deferred++
+		}
+		if err != nil {
+			devolver()
+		}
+		if !tratado(err, r.handle) {
+			continue
+		}
+		if merr := m.markSent(ctx, list); merr != nil {
+			return sent, merr
+		}
+		if err != nil {
+			continue
+		}
+		mark, cancel := anotar(ctx)
+		if err := m.Q.TouchNoticeMail(mark, store.TouchNoticeMailParams{UserID: r.user, At: pgtype.Timestamptz{Time: m.now(), Valid: true}}); err != nil {
+			slog.Warn("correo: no se pudo anotar el último envío", "usuario", r.handle, "error", err)
+		}
+		cancel()
+		sent++
+	}
+	if deferred > 0 {
+		slog.Info("correo: avisos aplazados por el cupo del día", "personas", deferred)
+	}
+	return sent, nil
+}
+
+// ripe dice si ya toca escribir: la ventana junta lo que llega seguido y separa dos correos a la misma persona.
+func (m *Mailer) ripe(last pgtype.Timestamptz, list []entry) bool {
+	if m.Cfg.Window <= 0 {
+		return true
+	}
+	now := m.now()
+	if last.Valid && now.Sub(last.Time) < m.Cfg.Window {
+		return false
+	}
+	return slices.ContainsFunc(list, func(e entry) bool { return now.Sub(e.since) >= m.Cfg.Window })
+}
+
+func (m *Mailer) markSent(ctx context.Context, list []entry) error {
+	mark, cancel := anotar(ctx)
+	defer cancel()
+	var notices []uuid.UUID
+	var failed []error // lo que quede sin marcar se reenvía: se intenta marcar todo lo demás
+	for _, e := range list {
+		if e.id == 0 {
+			notices = append(notices, e.noticeID)
+			continue
+		}
+		if err := m.Q.MarkEmailed(mark, store.MarkEmailedParams{ID: e.id, Seen: pgtype.Timestamptz{Time: e.since, Valid: true}, Lands: e.lands, Reverted: e.reverted}); err != nil {
+			failed = append(failed, err)
+		}
+	}
+	if len(notices) > 0 {
+		if err := m.Q.MarkNoticeMailDone(mark, notices); err != nil {
+			failed = append(failed, err)
+		}
+	}
+	return errors.Join(failed...)
+}
+
+// names dice si el texto ya nombra ese «organización/proyecto» (los avisos en vivo lo llevan en el título), para no ponerlo
+// dos veces. «org/app» no cuenta dentro de «org/app-web».
+func names(text, project string) bool {
+	slug := func(c byte) bool {
+		return c == '-' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	for i := 0; project != ""; {
+		j := strings.Index(text[i:], project)
+		if j < 0 {
+			break
+		}
+		from, to := i+j, i+j+len(project)
+		if (from == 0 || !slug(text[from-1])) && (to == len(text) || !slug(text[to])) {
+			return true
+		}
+		i = from + 1
+	}
+	return false
+}
+
+func writeEntry(b *strings.Builder, project, title, body, link string) {
+	b.WriteString("• ")
+	if project != "" && !names(title, project) {
+		b.WriteString(project + " · ")
+	}
+	b.WriteString(title + "\n")
+	if body = strings.TrimSpace(body); body != "" {
+		b.WriteString("  " + strings.ReplaceAll(body, "\n", "\n  ") + "\n")
+	}
+	if link != "" {
+		b.WriteString("  " + link + "\n")
+	}
+	b.WriteString("\n")
+}
+
+// mailSubject nombra siempre los proyectos de lo que lleva el correo.
+func mailSubject(list []entry) string {
+	var projects []string
+	for _, e := range list {
+		if e.project != "" && !slices.Contains(projects, e.project) {
+			projects = append(projects, e.project)
+		}
+	}
+	if len(list) == 1 {
+		switch e := list[0]; {
+		case e.project == "":
+			return "jighub: " + e.title
+		case names(e.title, e.project):
+			return e.title
+		default:
+			return e.project + ": " + e.title
+		}
+	}
+	count := strconv.Itoa(len(list)) + " avisos"
+	switch len(projects) {
+	case 0:
+		return "jighub: " + count + " para ti"
+	case 1:
+		return projects[0] + ": " + count + " para ti"
+	case 2:
+		return count + " en " + projects[0] + " y " + projects[1]
+	}
+	return fmt.Sprintf("%s en %s, %s y %d más", count, projects[0], projects[1], len(projects)-2)
+}
+
+// compose arma el asunto, el cuerpo y la dirección de baja de un correo de avisos. La cabecera da de baja de la categoría del
+// correo, o de todo si lleva varias; el cuerpo ofrece cada una por separado.
+func (m *Mailer) compose(r *recipient, list []entry) (subject, body, unsubscribe string) {
+	var shown []entry
+	seen := map[string]bool{}
+	var cats []string
+	for _, e := range list {
+		if !slices.Contains(cats, e.category) {
+			cats = append(cats, e.category)
+		}
+		if e.same != "" {
+			if seen[e.same] {
+				continue
+			}
+			seen[e.same] = true
+		}
+		shown = append(shown, e)
+	}
+	cats = slices.DeleteFunc(cats, func(c string) bool { return c == CatAccount }) // no tiene baja
+	var b strings.Builder
+	b.WriteString("Hola " + r.name + ",\n\n")
+	for i, e := range shown {
+		if i == maxEntries {
+			b.WriteString(fmt.Sprintf("Y %d más: %s/para-mirar\n\n", len(shown)-maxEntries, m.Cfg.BaseURL))
+			break
+		}
+		writeEntry(&b, e.project, e.title, e.body, e.link)
+	}
+	if len(cats) == 0 {
+		b.WriteString("Te llega porque afecta a tu cuenta; no se puede apagar.\n")
+		return mailSubject(shown), b.String(), ""
+	}
+	switch {
+	case len(cats) == 1 && cats[0] == CatInvite:
+		b.WriteString("Te llega porque alguien te invitó y espera tu respuesta.\n")
+	case slices.ContainsFunc(cats, func(c string) bool { return slices.Contains(PersonalCategories, c) }):
+		b.WriteString("Te llega porque te mencionaron, te respondieron, revisaron o unieron algo tuyo.\n")
+	case slices.Contains(cats, CatDigest) && len(cats) == 1:
+		b.WriteString("Es un resumen que pediste. El resumen semanal de las cuentas que sigues solo llega si hubo algo.\n")
+	default:
+		b.WriteString("Te llega porque encendiste el correo de avisos de operación de tus proyectos.\n")
+	}
+	link := func(cat string) string {
+		return m.Cfg.BaseURL + UnsubscribePath + "?t=" + UnsubscribeToken(m.Cfg.UnsubKey, r.user, cat)
+	}
+	b.WriteString("\nPara dejar de recibirlo, sin iniciar sesión:\n")
+	for _, c := range cats {
+		b.WriteString("  " + CategoryLabel(c) + ": " + link(c) + "\n")
+	}
+	header := cats[0]
+	if len(cats) > 1 {
+		header = CatAll
+		b.WriteString("  " + CategoryLabel(CatAll) + ": " + link(CatAll) + "\n")
+	}
+	b.WriteString("Elige qué llega en " + m.Cfg.BaseURL + "/ajustes/avisos\n")
+	return mailSubject(shown), b.String(), link(header)
+}

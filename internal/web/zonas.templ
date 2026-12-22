@@ -1,0 +1,98 @@
+package web
+
+import (
+	"strconv"
+	"strings"
+
+	"jighub/internal/web/ui"
+)
+
+// zonesPanel enseña las zonas protegidas de un cambio y quién lo aprobó. La aprobación es de los miembros
+// (COMUNIDAD §7): a un anónimo se le enseñan las zonas y no que esperó a una persona.
+templ zonesPanel(vm ChangeVM) {
+	if len(vm.Zones) > 0 || vm.Approval != nil {
+		@ui.Panel(ui.PanelProps{Title: "Zonas protegidas"}) {
+			if len(vm.Zones) > 0 {
+				<ul class="zonas" role="list">
+					for _, z := range vm.Zones {
+						<li class="zona">
+							<p class="zona-nombre">@ui.Icon("shield-check") <b>{ z.Name }</b></p>
+							if len(z.Patterns) > 0 {
+								<ul class="zona-patrones" role="list" aria-label={ "Patrones de la zona " + z.Name }>
+									for _, p := range z.Patterns {
+										<li class="mono">{ p }</li>
+									}
+								</ul>
+							}
+							if len(z.Matched) > 0 {
+								<p class="mut zona-dato">Rutas de este cambio que la dispararon:</p>
+								<ul class="zona-patrones" role="list" aria-label={ "Rutas que dispararon la zona " + z.Name }>
+									for _, m := range z.Matched {
+										<li class="mono">{ m }</li>
+									}
+									if z.More > 0 {
+										<li class="mut">{ zoneMore(z.More) }</li>
+									}
+								</ul>
+							}
+							if z.Checked {
+								<p class="zona-dato">@ui.Icon("circle-check") Su comprobación propia pasó en { zoneMs(z.CheckMs) }.</p>
+							}
+						</li>
+					}
+				</ul>
+			}
+			if vm.Approval != nil {
+				<p class="zona-aprobo">
+					@ui.Icon("check")
+					<span>
+						if vm.Approval.By != "" {
+							Lo aprobó <b>{ vm.Approval.By }</b>
+							if !vm.Approval.At.IsZero() {
+								@ui.TimeEl(vm.Approval.At)
+							}
+						} else {
+							Esperó a una persona antes de entrar.
+							if !vm.Approval.At.IsZero() {
+								@ui.TimeEl(vm.Approval.At)
+							}
+						}
+					</span>
+				</p>
+				for _, w := range vm.Approval.Why {
+					<p class="zona-dato">@ui.Icon("triangle-alert") <span>{ w }</span></p>
+				}
+				if vm.Approval.Reason != "" {
+					<p class="mut zona-dato">«{ vm.Approval.Reason }»</p>
+				}
+				if vm.Approval.ID != "" {
+					<p class="zona-dato"><a href={ templ.SafeURL(vm.Proj.Base() + "/aprobaciones#" + vm.Approval.ID) }>Ver la aprobación <span class="mono">{ vm.Approval.ID }</span></a></p>
+				}
+			}
+		}
+	}
+}
+
+func zoneMore(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return "y " + strconv.Itoa(n) + " más"
+}
+
+func zoneMs(ms int64) string {
+	if ms < 1000 {
+		return strconv.FormatInt(ms, 10) + " ms"
+	}
+	return strings.Replace(strconv.FormatFloat(float64(ms)/1000, 'f', 1, 64), ".", ",", 1) + " s"
+}
+
+// zoneNoteView es la nota de las páginas de edición: la ruta está en una zona protegida y el cambio espera a una persona.
+templ zoneNoteView(n *ZoneNote) {
+	if n != nil {
+		<p class="nota-zona" role="note">
+			@ui.Icon("shield-check")
+			<span>Esta ruta está en la zona protegida <b>{ n.Name() }</b>: un cambio que la toque espera a una persona.</span>
+		</p>
+	}
+}

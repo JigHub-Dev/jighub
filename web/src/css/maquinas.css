@@ -1,0 +1,13 @@
+/* Máquinas conectadas: aprobar un dispositivo y la lista. Las filas y las casillas son las de cuentas.css. */
+
+.entrada-dispositivo { max-width: 16rem; font: 600 20px/1.4 var(--f-codigo); letter-spacing: .08em; text-transform: uppercase }
+.entrada-dispositivo::placeholder { color: var(--texto-3); font-weight: 400 }
+.maq-datos .maq-otra { color: var(--texto); font-weight: 600 }
+.maq-datos dd > span + span { margin-left: var(--e3) }
+.maq-form { margin-top: var(--e8) }
+.maq-sin-land { display: none; margin: var(--e2) 0 0; color: var(--texto); font-weight: 600 }
+.maq-form:has(input[name="permiso"]:not(:checked)) .maq-sin-land { display: block }
+.maq-proyectos { border-top: 1px solid var(--borde); margin-top: var(--e1); padding-top: var(--e1) }
+.maq-proyectos:empty { display: none }
+.maq-form .form-acciones { flex-wrap: wrap }
+.maq-anadir { margin-top: var(--e4); max-width: 28rem }

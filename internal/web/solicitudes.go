@@ -1,0 +1,288 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/authz"
+	"jighub/internal/codeowners"
+	"jighub/internal/jigd"
+	"jighub/internal/review"
+	"jighub/internal/store"
+)
+
+// Solicitar revisión a personas o agentes y revisores sugeridos por CODEOWNERS (docs/CONVERSACION.md, «Solicitar revisión»).
+
+const (
+	maxZoneChecks   = 60 // rutas del cambio que se preguntan a jig por zona delicada
+	pathsPerOwner   = 4  // rutas que se ven de cada responsable antes de «y N más»
+	codeownersLimit = 256 << 10
+)
+
+// OwnerPath es una ruta del cambio con la zona delicada que la cubre, si hay una.
+type OwnerPath struct {
+	Path string
+	Zone string
+}
+
+// SuggestedOwner es un responsable que CODEOWNERS asigna a rutas de este cambio.
+type SuggestedOwner struct {
+	Name   string
+	Kind   string // user | agent; vacío si no es nadie del proyecto
+	Paths  []OwnerPath
+	Status string // "" (se puede pedir) | pendiente | revisó | tu (eres tú) | parte (no puede dar el visto bueno) | sin-cuenta
+	Resp   string // quien responde por el agente
+}
+
+// Shown son las rutas que se ven; Rest las que quedan tras «y N más».
+func (o SuggestedOwner) Shown() []OwnerPath {
+	if len(o.Paths) <= pathsPerOwner+1 {
+		return o.Paths
+	}
+	return o.Paths[:pathsPerOwner]
+}
+
+func (o SuggestedOwner) Rest() []OwnerPath {
+	if len(o.Paths) <= pathsPerOwner+1 {
+		return nil
+	}
+	return o.Paths[pathsPerOwner:]
+}
+
+// SolicitudesVM es lo que la página de un cambio pinta de solicitudes de revisión y revisores sugeridos.
+type SolicitudesVM struct {
+	Pending   []review.Request
+	People    []review.Person  // a quien aún se puede pedir (quien puede pedir ve el selector)
+	Suggested []SuggestedOwner // responsables de CODEOWNERS de las rutas tocadas
+	Unowned   int              // rutas del cambio sin responsable
+	HasFile   bool             // el proyecto tiene CODEOWNERS
+	Partial   bool             // el cambio pasa de los topes: las sugerencias salen de una parte
+	// CODEOWNERS no se leyó entero: no se sugiere a nadie y se dice por qué (CutWhy) y, si se sabe, en qué línea.
+	CutWhy     string
+	CutLine    int
+	LeftCut    *codeowners.File // este cambio toca CODEOWNERS y lo deja sin poder leerse entero
+	Zoned      []OwnerPath      // rutas del cambio que caen en una zona delicada de jig
+	ZonesAfter int              // rutas del cambio por las que no se preguntó si caen en una zona
+	CanAsk     bool
+	NoOne      bool // todos los que quedan tienen parte en el cambio: no hay a quién pedírsela
+}
+
+// cutText dice dónde y por qué no se leyó entero un CODEOWNERS.
+func cutText(line int, why string) string {
+	if line == 0 {
+		return why
+	}
+	return why + " (se pasa en la línea " + strconv.Itoa(line) + ")"
+}
+
+// PendingNames son los nombres de quienes tienen una solicitud pendiente.
+func (v SolicitudesVM) PendingNames() []string {
+	out := make([]string, len(v.Pending))
+	for i, r := range v.Pending {
+		out[i] = r.Name
+	}
+	return out
+}
+
+// codeownersOf lee el CODEOWNERS de la raíz en @tx; nil solo si no existe. Lo que no se puede leer entero sale con Cut, nunca
+// como si no hubiera archivo.
+func (s *Server) codeownersOf(ctx context.Context, p store.Project, tx uint64) *codeowners.File {
+	f, err := memo(s.cache, "codeowners:"+jigKey(p)+":"+strconv.FormatUint(tx, 10), 2*time.Minute, func() (*codeowners.File, error) {
+		b, info, err := s.jd.ReadHead(ctx, p.JigdProject, tx, "CODEOWNERS", codeownersLimit)
+		switch {
+		case jigd.IsNotFound(err):
+			return nil, nil
+		case err != nil:
+			return nil, err
+		case info.Size > codeownersLimit || len(b) > codeownersLimit:
+			line := 1 + bytes.Count(b[:min(len(b), codeownersLimit)], []byte("\n"))
+			return codeowners.Unread(line, "pesa más de "+strconv.Itoa(codeownersLimit>>10)+" KB"), nil
+		case int64(len(b)) < info.Size:
+			return codeowners.Unread(0, "llegó incompleto"), nil
+		}
+		return codeowners.Parse(string(b)), nil
+	})
+	if err != nil {
+		return codeowners.Unread(0, "no se pudo leer ahora") // memo no guarda el error: la siguiente visita lo vuelve a intentar
+	}
+	return f
+}
+
+// zonesOf dice qué rutas del cambio caen en una zona delicada de jig ([approval.zones]); vacío si el proyecto no protege ninguna.
+// unasked son las rutas que pasan del tope de preguntas. Es solo lo que se pinta: retener el cambio es cosa de jig.
+func (s *Server) zonesOf(ctx context.Context, p store.Project, paths []string) (zones map[string]string, unasked int) {
+	pol, err := memo(s.cache, "policy:"+scopeKey(ctx, p), 30*time.Second, func() (jigd.ApprovalPolicy, error) { return s.jd.ApprovalPolicy(ctx, p.JigdProject) })
+	if err != nil || !pol.Enabled || len(pol.Zones) == 0 {
+		return nil, 0
+	}
+	out := map[string]string{}
+	for i, path := range paths {
+		if i >= maxZoneChecks {
+			break
+		}
+		z, err := memo(s.cache, "zonefor:"+scopeKey(ctx, p)+":"+path, 30*time.Second, func() (jigd.ZoneFor, error) { return s.jd.ZoneFor(ctx, p.JigdProject, path) })
+		if err != nil || len(z.Zones) == 0 {
+			continue
+		}
+		names := make([]string, 0, len(z.Zones))
+		for _, h := range z.Zones {
+			names = append(names, h.Zone)
+		}
+		out[path] = strings.Join(names, ", ")
+	}
+	return out, max(len(paths)-maxZoneChecks, 0)
+}
+
+// loadSolicitudes arma las solicitudes y los revisores sugeridos de un cambio para quien mira.
+func (s *Server) loadSolicitudes(ctx context.Context, ref ProjectRef, u *store.User, c Change, reviews []review.Item) (SolicitudesVM, error) {
+	var vm SolicitudesVM
+	cp := convProject(ref)
+	reqs, err := s.reviews.Requests(ctx, cp, c.Show.Tx)
+	if err != nil {
+		return vm, err
+	}
+	pending := map[string]bool{}
+	for _, r := range reqs {
+		if r.Pending() {
+			vm.Pending = append(vm.Pending, r)
+			pending[strings.ToLower(r.Name)] = true
+		}
+	}
+	vm.CanAsk = u != nil && s.can(ctx, u, authz.ProjectLand, ref)
+	if !vm.CanAsk {
+		return vm, nil
+	}
+	people, err := s.reviews.Candidates(ctx, cp)
+	if err != nil {
+		return vm, err
+	}
+	me := strings.ToLower(u.Handle)
+	party, err := s.reviews.Parties(ctx, cp, c.Show.Tx, people)
+	if errors.Is(err, review.ErrNoLand) { // todavía sin indexar: pedirla tampoco se puede
+		party = nil
+	} else if err != nil {
+		return vm, err
+	}
+	excluded := false // alguien a quien se podría pedir se quedó fuera por tener parte
+	known := map[string]review.Person{}
+	for _, p := range people {
+		key := strings.ToLower(p.Name)
+		known[key] = p
+		switch {
+		case key == me || pending[key]:
+		case party[key]:
+			excluded = true
+		default:
+			vm.People = append(vm.People, p)
+		}
+	}
+	vm.NoOne = len(vm.People) == 0 && excluded
+	reviewed := map[string]bool{}
+	for _, it := range reviews {
+		reviewed[strings.ToLower(it.Reviewer)] = true
+	}
+
+	paths := make([]string, 0, len(c.Files))
+	for _, f := range c.Files {
+		paths = append(paths, f.Path)
+	}
+	zones, unasked := s.zonesOf(ctx, ref.Project, paths)
+	vm.ZonesAfter = unasked
+	// El cambio que agranda el archivo lo dice en su propia página, aunque después se haya arreglado en la punta.
+	if slices.Contains(paths, "CODEOWNERS") {
+		if after := s.codeownersOf(ctx, ref.Project, c.Show.Tx); after != nil && after.Cut {
+			vm.LeftCut = after
+		}
+	}
+	for _, p := range paths {
+		if z := zones[p]; z != "" {
+			vm.Zoned = append(vm.Zoned, OwnerPath{Path: p, Zone: z})
+		}
+	}
+	co := s.codeownersOf(ctx, ref.Project, c.Tip)
+	if co == nil {
+		return vm, nil
+	}
+	vm.HasFile = true
+	if co.Cut {
+		vm.CutWhy, vm.CutLine = co.CutWhy, co.CutLine
+		return vm, nil
+	}
+	groups, unowned, partial := co.Suggest(paths)
+	vm.Unowned, vm.Partial = len(unowned), partial
+	for _, g := range groups {
+		o := SuggestedOwner{Name: g.Owner}
+		for _, p := range g.Paths {
+			o.Paths = append(o.Paths, OwnerPath{Path: p, Zone: zones[p]})
+		}
+		key := strings.ToLower(g.Owner)
+		who, isKnown := known[key]
+		if isKnown {
+			o.Kind, o.Resp = who.Kind, who.Responsible
+		}
+		switch {
+		case key == me:
+			o.Status = "tu"
+		case pending[key]:
+			o.Status = "pendiente"
+		case reviewed[key]:
+			o.Status = "revisó"
+		case party[key]:
+			o.Status = "parte"
+		case !isKnown:
+			o.Status = "sin-cuenta"
+		}
+		vm.Suggested = append(vm.Suggested, o)
+	}
+	// Quien más rutas toca, primero; a igualdad, por nombre.
+	sort.SliceStable(vm.Suggested, func(i, j int) bool {
+		if len(vm.Suggested[i].Paths) != len(vm.Suggested[j].Paths) {
+			return len(vm.Suggested[i].Paths) > len(vm.Suggested[j].Paths)
+		}
+		return strings.ToLower(vm.Suggested[i].Name) < strings.ToLower(vm.Suggested[j].Name)
+	})
+	return vm, nil
+}
+
+// ---------- escrituras ----------
+
+func (s *Server) postReviewRequest(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	tx, ok := parseTx(r)
+	if !ok || !s.landExists(r.Context(), ref, tx) {
+		s.notFound(w, r)
+		return
+	}
+	_, created, err := s.reviews.Request(r.Context(), convProject(ref), tx, convActor(u), r.FormValue("quien"), r.FormValue("nota"))
+	switch {
+	case errors.Is(err, review.ErrNoLand):
+		s.notFound(w, r)
+	case err != nil:
+		s.done(w, r, ref, flashFor(err), "solicitudes")
+	case !created:
+		s.done(w, r, ref, "ya-pedida", "solicitudes")
+	default:
+		s.done(w, r, ref, "pedida", "solicitudes")
+	}
+}
+
+func (s *Server) withdrawReviewRequest(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	if err := s.reviews.Withdraw(r.Context(), convProject(ref), id, convActor(u)); err != nil {
+		s.done(w, r, ref, flashFor(err), "solicitudes")
+		return
+	}
+	s.done(w, r, ref, "retirada", "solicitudes")
+}

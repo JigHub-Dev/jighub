@@ -1,0 +1,30 @@
+/* Zonas protegidas: panel de la ficha de un cambio y nota en la vista de archivo. */
+
+.zonas { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e3) }
+.zona + .zona { padding-top: var(--e3); border-top: 1px solid var(--borde) }
+.zona-nombre { display: flex; align-items: center; gap: var(--e2); margin: 0 }
+.zona-nombre .i { color: var(--aviso-texto) }
+.zona-patrones { list-style: none; margin: var(--e2) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--e1) var(--e2) }
+.zona-patrones li { padding: 1px var(--e2); border-radius: var(--r-fila); background: var(--neutro-fondo); font-size: var(--t-pequeno); overflow-wrap: anywhere }
+.zona-dato { display: flex; align-items: flex-start; gap: 6px; margin: var(--e2) 0 0; font-size: var(--t-pequeno); overflow-wrap: anywhere }
+.zona-dato .i { flex: none; width: 14px; height: 14px; margin-top: 2px; color: var(--texto-3) }
+.zona-aprobo { display: flex; align-items: center; gap: var(--e2); margin: var(--e3) 0 0; padding-top: var(--e3); border-top: 1px solid var(--borde) }
+.zona:first-child + .zona-aprobo, .zonas + .zona-aprobo { margin-top: var(--e3) }
+.zona-aprobo .i { flex: none; color: var(--ok-texto) }
+.zona-aprobo span { display: inline-flex; align-items: baseline; gap: var(--e2); flex-wrap: wrap }
+.zona-aprobo time { color: var(--texto-3); font-size: var(--t-pequeno) }
+
+.nota-zona { display: flex; align-items: flex-start; gap: var(--e2); margin: 0 0 var(--e3); font-size: var(--t-pequeno); color: var(--texto-2) }
+.nota-zona .i { flex: none; width: 14px; height: 14px; margin-top: 2px; color: var(--aviso-texto) }
+
+/* Insignia «zona protegida": en las filas del explorador, en la cabecera de un archivo o carpeta y en la comparación. Neutra, sin color de alarma. */
+.zona-ins { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: var(--e1); padding: 1px var(--e2); border: 1px solid var(--borde); border-radius: var(--r-fila); background: var(--sup-panel-2); color: var(--texto-2); font: 500 var(--t-micro)/1.5 var(--f-ui); white-space: nowrap; vertical-align: middle; cursor: help }
+.zona-ins .i { flex: none; width: 13px; height: 13px; color: var(--aviso-texto) }
+.zona-ins-n { font-weight: 600; color: var(--texto) }
+.pagina-cab p .zona-ins { margin-left: var(--e2) }
+@media (max-width: 700px) { .archivo-fila .zona-ins-t { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap } .archivo-fila .zona-ins { padding: 2px } }
+.zona-franja { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e1) var(--e3); margin: 0 0 var(--e4); font-size: var(--t-pequeno); color: var(--texto-2) }
+.zona-franja .i { flex: none; width: 14px; height: 14px; color: var(--aviso-texto) }
+.zona-grupo { display: inline-flex; align-items: baseline; gap: var(--e2); padding: 1px var(--e2); border: 1px solid var(--borde); border-radius: var(--r-fila); background: var(--sup-panel-2); cursor: help }
+.zona-grupo b { color: var(--texto) }
+.zona-franja .mut { color: var(--texto-3) }

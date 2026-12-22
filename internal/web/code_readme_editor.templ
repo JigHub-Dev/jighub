@@ -1,0 +1,69 @@
+package web
+
+import (
+	"jighub/internal/md"
+	"jighub/internal/web/ui"
+)
+
+// El cuadro de un README: plantillas, botones de bloques y vista previa al lado. Sin JavaScript quedan las plantillas y el
+// botón «Vista previa», que envían el formulario; la isla «edicion» añade lo demás y refresca la vista al escribir.
+templ readmeEditor(vm EditVM) {
+	{{ html, problem := vm.Preview(ctx) }}
+	<div class={ "ed-readme", templ.KV("ed-readme-activo", vm.ReadmeActive()) } data-readme data-modo={ vm.Mode } data-vista-url={ vm.RefBase + "/vista-previa-readme" } data-ver="escribir">
+		<div class="ed-plantillas" role="group" aria-labelledby="ed-plantillas-t" data-plantillas hidden?={ !vm.ShowTemplates() }>
+			<span id="ed-plantillas-t" class="ed-grupo-t">Partir de una plantilla de README</span>
+			for _, t := range readmeTemplates {
+				<button class="btn" type="submit" name="plantilla" value={ t.ID } formnovalidate>{ t.Label }</button>
+			}
+		</div>
+		<div class="ed-pestanas ed-conmutador" role="group" aria-label="Escribir o ver" data-conmutador hidden>
+			<button class="ed-pestana" type="button" data-ver-boton="escribir" aria-pressed="true">Escribir</button>
+			<button class="ed-pestana" type="button" data-ver-boton="vista" aria-pressed="false">Vista previa</button>
+		</div>
+		<div class="ed-doble">
+			<div class="ed-col-escribir">
+				<div class="ed-bloques" role="group" aria-labelledby="ed-bloques-t" data-bloques hidden>
+					<span id="ed-bloques-t" class="ed-grupo-t">Insertar</span>
+					for _, b := range readmeBlocks {
+						<button class="btn btn-pequeno" type="button" data-bloque={ b.Text }>{ b.Label }</button>
+					}
+					<a class="ed-ayuda" href="/ayuda/readme" target="_blank" rel="noopener">Guía del README (otra pestaña)</a>
+				</div>
+				@editTextArea(vm)
+			</div>
+			<section class="caja ed-vista" id="ed-vista" aria-labelledby="ed-vista-t" data-vista>
+				<header class="caja-cab">
+					<h2 id="ed-vista-t">Vista previa</h2>
+					<span class="ed-vista-estado" role="status" data-vista-estado></span>
+					<button class="btn btn-pequeno" type="submit" name="accion" value="vista" formaction={ templ.SafeURL(vm.Action + "#ed-vista") } formnovalidate data-vista-enviar>
+						@ui.Icon("eye")
+						<span>Vista previa</span>
+					</button>
+				</header>
+				<div class="prosa ed-vista-salida" tabindex="0" data-vista-salida hx-disable>
+					if problem != "" {
+						<p>{ problem }</p>
+					} else {
+						@templ.Raw(md.ForTheme(html, ui.TemaDe(ctx)))
+					}
+				</div>
+				<p class="ed-vacio ed-vista-vacia">Lo que escribas se verá aquí como en la página del archivo.</p>
+			</section>
+		</div>
+	</div>
+}
+
+templ editTextArea(vm EditVM) {
+	<div class="campo">
+		<label class="sr" for="ed-texto">Contenido del archivo</label>
+		<textarea class="entrada mono ed-texto" id="ed-texto" name="contenido" rows="26" wrap={ editWrap(vm) } spellcheck="false" autocomplete="off" autocapitalize="off" autofocus?={ vm.Mode == "editar" } data-edicion-texto aria-describedby="ed-teclas">{ "\n" + vm.Content }</textarea>
+		<p id="ed-teclas" class="campo-ayuda" data-edicion-teclas hidden>Tab inserta sangría; para salir del cuadro con el teclado, pulsa Esc y después Tab. Ctrl+Intro o ⌘+Intro guarda.</p>
+	</div>
+}
+
+func editWrap(vm EditVM) string {
+	if vm.ReadmeActive() {
+		return "soft"
+	}
+	return "off"
+}

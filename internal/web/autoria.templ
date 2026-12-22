@@ -1,0 +1,256 @@
+package web
+
+import (
+	"jighub/internal/autoria"
+	"jighub/internal/jigd"
+	"jighub/internal/store"
+	"jighub/internal/web/ui"
+)
+
+// autorDeCambio es la firma de la ficha: la cuenta, cuando hay prueba de cuál es; si no, el nombre que declara jig, sin enlace.
+templ autorDeCambio(r jigd.Record, a AutoriaCambio) {
+	if a.Autor.Handle == "" {
+		@ui.Agent(r.Agent)
+		<span class="mut" title="Es el nombre que declara jig. No está enlazado a ninguna cuenta de jighub.">sin cuenta</span>
+	} else {
+		if mismoNombre(r.Agent, a.Autor) {
+			if a.Autor.Href != "" {
+				<a href={ templ.SafeURL(a.Autor.Href) }>@ui.Agent(a.Autor.Handle)</a>
+			} else {
+				@ui.Agent(a.Autor.Handle)
+			}
+		} else {
+			@ui.Agent(r.Agent)
+			<span>
+				de{ " " }
+				@cuentaDeCambio(a.Autor)
+			</span>
+		}
+		if a.Autor.Agente {
+			@ui.AgenteDe(a.Autor.Handle)
+		}
+	}
+}
+
+// firmasDeCambio es quién más firma: quien lo unió y, sin cuenta enlazada, la persona que declaró el agente.
+templ firmasDeCambio(r jigd.Record, a AutoriaCambio) {
+	if a.Unio.Handle != "" {
+		if a.Unio.Handle != a.Autor.Handle {
+			<span>
+				unido por{ " " }
+				@cuentaDeCambio(a.Unio)
+			</span>
+		}
+	} else if r.MergedBy != nil && *r.MergedBy != "" {
+		<span title="Autoría delegada: el autor lo declaró quien unió el cambio, con el permiso act_as; jig comprobó quién lo unió">
+			if a.Autor.Handle == "" && r.Human != nil {
+				autor { *r.Human } ·
+			}
+			unido por { *r.MergedBy }
+		</span>
+	} else if a.Autor.Handle == "" && r.Human != nil && *r.Human != "" {
+		<span title="Declarado por el agente al entrar el cambio; no cuenta como aprobación">responsable { *r.Human }</span>
+	}
+}
+
+templ cuentaDeCambio(c CuentaFirma) {
+	if c.Href != "" {
+		<a href={ templ.SafeURL(c.Href) }>{ "@" + c.Handle }</a>
+	} else {
+		{ "@" + c.Handle }
+	}
+}
+
+// ---------- Ajustes → Autoría ----------
+templ authorshipPage(vm AutoriaVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Autoría</h1>
+					<p>Lo que haces desde jighub ya queda a tu nombre. Aquí se decide lo que llega por fuera: agentes que entran en jig directamente y cambios traídos de git.</p>
+				</div>
+			</header>
+			@settingsTabs("autoria")
+			@unlinkedNames(vm)
+			@linkedNames(vm)
+			@emailAuthorship(vm)
+		</div>
+	}
+}
+
+templ unlinkedNames(vm AutoriaVM) {
+	if len(vm.Orgs) == 0 {
+		<section class="seccion" aria-labelledby="sueltos-t">
+			<h2 id="sueltos-t">Nombres en jig sin vincular</h2>
+			<p class="mut">Los vincula quien administra la organización.</p>
+		</section>
+	}
+	for _, o := range vm.Orgs {
+		@unlinkedOrg(vm, o)
+	}
+}
+
+// Los formularios de lote cargan la página entera: con hx-boost se quedaban a media lista y el aviso del resultado no se veía.
+templ unlinkedOrg(vm AutoriaVM, o autoria.OrgNombres) {
+	<section class="seccion" id={ "sueltos-" + o.Org.Slug } aria-labelledby={ "sueltos-t-" + o.Org.Slug }>
+		<h2 id={ "sueltos-t-" + o.Org.Slug }>
+			if len(vm.Orgs) == 1 {
+				Nombres en jig sin vincular
+			} else {
+				Sin vincular en { o.Org.Name }
+			}
+		</h2>
+		if len(o.Sueltos) == 0 {
+			<p class="mut">No queda ningún nombre de sus troncos sin vincular.</p>
+		} else {
+			<p class="mut">Sin un token de jighub, jig solo sabe el nombre que se declara. Marca los que sean tuyos o de un agente tuyo: sus cambios pasan a contar en ese perfil. Ninguno se vincula solo por llamarse igual.</p>
+			<form class="au-lote" method="post" hx-boost="false" action="/ajustes/autoria/nombres/lote">
+				<input type="hidden" name="organizacion" value={ o.Org.ID.String() }/>
+				@marcas(vm, "sueltos", o.Org.Slug, len(o.Sueltos))
+				<ul class="filas" role="list">
+					for _, n := range o.Sueltos {
+						<li>
+							<label class="au-fila">
+								<input type="checkbox" name="nombre" value={ n.Name } checked?={ vm.marcada("sueltos", o.Org.Slug) }/>
+								<b class="mono">{ n.Name }</b>
+								<span class="au-datos">
+									{ plural(int(n.Changes), "cambio", "cambios") } en { proyectosDe(n.Projects) } · último{ " " }
+									@ui.TimeEl(n.LastAt.Time)
+									if !n.AsAgent {
+										{ " " }· solo como persona responsable
+									}
+								</span>
+							</label>
+						</li>
+					}
+				</ul>
+				<div class="au-barra">
+					<label for={ "au-cuenta-" + o.Org.Slug }>Cuenta</label>
+					@targetSelect("au-cuenta-"+o.Org.Slug, o.Targets)
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Vincular marcados", Type: "submit"})
+				</div>
+			</form>
+		}
+		<details class="au-otro">
+			<summary>Vincular un nombre que no está en la lista</summary>
+			<form class="form form-ancho" method="post" action="/ajustes/autoria/nombres">
+				<input type="hidden" name="organizacion" value={ o.Org.ID.String() }/>
+				@ui.TextInput(ui.FieldProps{ID: "au-nombre-" + o.Org.Slug, Name: "nombre", Label: "Nombre en jig", Required: true, Placeholder: "claude-revisor", Hint: "Por ejemplo, el de un agente que aún no ha entrado nada. Sin la parte de después de «/»."})
+				@ui.Field(ui.FieldProps{ID: "au-otra-cuenta-" + o.Org.Slug, Label: "Cuenta", Hint: "Tú o un agente del que respondes."}) {
+					@targetSelect("au-otra-cuenta-"+o.Org.Slug, o.Targets)
+				}
+				<div>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Vincular", Type: "submit"})
+				</div>
+			</form>
+		</details>
+	</section>
+}
+
+templ targetSelect(id string, targets []store.User) {
+	<select class="entrada" id={ id } name="cuenta">
+		for _, t := range targets {
+			<option value={ t.ID.String() }>
+				{ "@" + t.Handle }
+				if t.Kind == "agent" {
+					(agente)
+				}
+			</option>
+		}
+	</select>
+}
+
+// marcas es «Marcar todos»: un enlace que vuelve a pedir la pantalla con la lista marcada.
+templ marcas(vm AutoriaVM, lista, org string, n int) {
+	<p class="au-marcas">
+		<span>{ plural(n, "nombre", "nombres") }</span>
+		if n > 1 {
+			<a href={ templ.SafeURL(vm.marcarHref(lista, org)) } hx-boost="false">
+				if vm.marcada(lista, org) {
+					Quitar las marcas
+				} else {
+					Marcar todos
+				}
+			</a>
+		}
+	</p>
+}
+
+templ linkedNames(vm AutoriaVM) {
+	if len(vm.Vinculados) == 0 {
+		<section class="seccion" aria-labelledby="vinculados-t">
+			<h2 id="vinculados-t">Nombres vinculados</h2>
+			<p class="mut">No hay ningún nombre vinculado.</p>
+		</section>
+	}
+	for _, g := range vm.Vinculados {
+		<section class="seccion" id={ "vinculados-" + g.Slug } aria-labelledby={ "vinculados-t-" + g.Slug }>
+			<h2 id={ "vinculados-t-" + g.Slug }>
+				if len(vm.Vinculados) == 1 && len(vm.Orgs) <= 1 {
+					Nombres vinculados
+				} else {
+					Vinculados en { g.Name }
+				}
+			</h2>
+			<form class="au-lote" method="post" hx-boost="false" action="/ajustes/autoria/nombres/quitar">
+				<input type="hidden" name="organizacion" value={ g.ID.String() }/>
+				@marcas(vm, "vinculados", g.Slug, len(g.Links))
+				<ul class="filas" role="list">
+					for _, l := range g.Links {
+						<li>
+							<label class="au-fila">
+								<input type="checkbox" name="nombre" value={ l.Name } checked?={ vm.marcada("vinculados", g.Slug) }/>
+								<b class="mono">{ l.Name }</b>
+								<span class="au-datos">cuenta como <a href={ templ.SafeURL("/u/" + l.Handle) }>{ "@" + l.Handle }</a></span>
+							</label>
+						</li>
+					}
+				</ul>
+				<div class="au-barra">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar marcados", Type: "submit"})
+				</div>
+			</form>
+		</section>
+	}
+}
+
+templ emailAuthorship(vm AutoriaVM) {
+	<section class="seccion" aria-labelledby="correos-t">
+		<h2 id="correos-t">Correos de git</h2>
+		<p class="mut">Un cambio traído de git es tuyo si su autor usa un correo que tu cuenta tiene verificado.</p>
+		if len(vm.Emails) == 0 {
+			<p class="mut">No tienes ningún correo verificado. Aparecen al entrar con un proveedor que lo confirma; se añade en <a href="/ajustes/seguridad">Seguridad</a>.</p>
+		} else {
+			<ul class="filas" role="list">
+				for _, e := range vm.Emails {
+					<li class="fila">
+						<div class="fila-id">
+							<div>
+								<b>{ e.Email }</b>
+								<small>
+									{ plural(int(e.Changes), "cambio importado", "cambios importados") }
+									if e.Disowned {
+										· dijiste que no son tuyos
+									}
+								</small>
+							</div>
+						</div>
+						<div class="fila-acciones">
+							<form method="post" action="/ajustes/autoria/correos">
+								<input type="hidden" name="correo" value={ e.Email }/>
+								if e.Disowned {
+									<input type="hidden" name="mio" value="si"/>
+									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Volver a enlazar", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Volver a enlazar los cambios de " + e.Email}})
+								} else {
+									<input type="hidden" name="mio" value="no"/>
+									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "No son míos", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Los cambios de " + e.Email + " no son míos"}})
+								}
+							</form>
+						</div>
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}

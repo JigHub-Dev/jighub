@@ -1,0 +1,127 @@
+#!/bin/sh
+# Arranque de jigd en contenedor: escribe jigd.toml desde variables de entorno, espera las claves públicas de jighub y sirve.
+#   JIGD_PUBLIC_URL    lo que ven los clientes de jigd (htu de DPoP y audience del token). Obligatoria.
+#   JIGHUB_BASE_URL    emisor (iss) de los tokens: la dirección pública de jighub. Obligatoria.
+#   JIGD_JWKS_MODE     file (por omisión) o url. file: un bucle baja las claves públicas de jighub (JIGD_JWKS_FETCH, por la red interna,
+#                      aunque sea HTTP) a un archivo que jigd relee; sirve igual con localhost que con dominio. url: jigd las baja él
+#                      mismo de JIGD_JWKS_URL, que debe ser https (por omisión <JIGHUB_BASE_URL>/.well-known/jwks.json).
+#   JIGD_JWKS_FETCH    URL interna de las claves (por omisión http://jighub:8080/.well-known/jwks.json)
+#   JIGD_JWKS_WAIT_S   segundos que espera a jighub al arrancar (por omisión 180): jigd no arranca si las claves no están
+#   JIGD_HOST_ONLY     true (por omisión): jigd solo aloja y no ejecuta comandos de ningún jig.toml; las pruebas van en
+#                      runners. false: jigd ejecuta aquí, con su usuario, lo que diga el jig.toml de cualquiera que pueda
+#                      escribir en un proyecto. Solo si confías en todos ellos (docs/ABRIR-REGISTRO.md §1).
+#   JIGD_TRUSTED_PROXIES direcciones o redes, separadas por comas, de las que se cree X-Forwarded-For (por omisión las
+#                      privadas). Si tienes un proxy delante de jigd, la suya tiene que estar.
+#   JIGHUB_IMPORT_DIR    la carpeta compartida con jighub, la única del disco de la que jigd importa (/importaciones).
+set -eu
+
+HOME_DIR="${JIG_HOME:-/data/home}"
+WORK_DIR="${JIGD_WORK:-/data/work}"
+CONF="${JIGD_CONFIG:-/data/jigd.toml}"
+JWKS="${JIGD_JWKS_FILE:-/data/jwks.json}"
+FETCH="${JIGD_JWKS_FETCH:-http://jighub:8080/.well-known/jwks.json}"
+MODE="${JIGD_JWKS_MODE:-file}"
+
+if [ "${1:-}" = "healthcheck" ]; then
+  # `jig health`: 0 sano, 1 atención (por ejemplo, sin respaldos todavía), 2 crítico o jigd caído. Solo el 2 cuenta como caído.
+  rc=0
+  JIG_HOME="$HOME_DIR" jig health >/dev/null 2>&1 || rc=$?
+  [ "$rc" -le 1 ]
+  exit $?
+fi
+
+: "${JIGD_PUBLIC_URL:?define JIGD_PUBLIC_URL}"
+: "${JIGHUB_BASE_URL:?define JIGHUB_BASE_URL}"
+HOST_ONLY="${JIGD_HOST_ONLY:-true}"
+case "$HOST_ONLY" in true | false) ;; *) echo "jigd: JIGD_HOST_ONLY es true o false, no «$HOST_ONLY»" >&2; exit 1 ;; esac
+
+mkdir -p "$HOME_DIR" "$WORK_DIR"
+ISS=$(printf %s "$JIGHUB_BASE_URL" | sed 's:/*$::')
+PUB=$(printf %s "$JIGD_PUBLIC_URL" | sed 's:/*$::')
+
+# Un jigd rechaza las claves que no conoce y no arranca: cada bloque se escribe solo si su binario lo entiende.
+conoce() { grep -qa "$1" "$(command -v jigd)"; }
+NET_LIMITS=""
+NET_EXTRA=""
+if conoce per_identity_requests; then
+  PROXIES=$(printf %s "${JIGD_TRUSTED_PROXIES:-127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}" |
+    tr -d ' ' | sed 's/,/", "/g')
+  NET_EXTRA="trusted_proxies = [\"$PROXIES\"]
+max_connections = 2560
+max_in_flight = 256
+max_sse_streams = 1152"
+  # jighub usa un solo token para todos sus proyectos, con un flujo de eventos por cada uno.
+  NET_LIMITS="
+[net.limits]
+per_identity_requests = 32
+per_identity_streams = 16
+reserve_requests = 32
+reserve_streams = 16
+per_ip_public = 16
+per_ip_requests = 80
+per_ip_streams = 64
+
+[[net.limits.identity]]
+issuer = \"$ISS\"
+client_id = \"jighub-server\"
+sub = \"jighub\"
+requests = 96
+streams = 1024"
+fi
+# Solo para un jig con límites por identidad: el mismo que ya no escribe fuera de su almacén con un árbol con «../».
+INTAKE=""
+if conoce per_identity_requests; then
+  INTAKE="
+[intake]
+import_roots = [\"${JIGHUB_IMPORT_DIR:-/importaciones}\"]"
+fi
+
+# jigd se detiene si las claves de jighub no se pueden leer al arrancar: se esperan (jighub arranca en paralelo).
+fetch_jwks() {
+  curl -fsS -m 5 "$FETCH" -o "$JWKS.tmp" && [ -s "$JWKS.tmp" ] && mv -f "$JWKS.tmp" "$JWKS"
+}
+if [ "$MODE" = file ]; then
+  n=0
+  max="${JIGD_JWKS_WAIT_S:-180}"
+  until fetch_jwks 2>/dev/null; do
+    n=$((n + 1))
+    if [ "$n" -gt "$max" ]; then echo "jigd: no pude bajar las claves de $FETCH en ${max}s: ¿arrancó jighub?" >&2; exit 1; fi
+    [ "$n" = 1 ] && echo "jigd: esperando las claves de jighub en $FETCH" >&2
+    sleep 1
+  done
+  JWKS_SPEC="file://$JWKS"
+  # Rotación: jighub publica la clave nueva y la vieja 24 h más; el bucle las trae cada minuto (jigd relee el archivo al ver un kid nuevo).
+  ( while sleep 60; do fetch_jwks 2>/dev/null || true; done ) &
+else
+  JWKS_SPEC="${JIGD_JWKS_URL:-$ISS/.well-known/jwks.json}"
+fi
+
+cat > "$CONF" <<TOML
+# Generado por el entrypoint desde variables de entorno en cada arranque: no lo edites, cambia las variables.
+[net]
+listen_http = "0.0.0.0:7080"
+behind_proxy = true
+public_url = "$PUB"
+$NET_EXTRA
+$NET_LIMITS
+
+[server]
+host_only = $HOST_ONLY
+$INTAKE
+
+[auth]
+approvers = "${JIGD_APPROVERS:-human}"
+
+[auth.issuers.principal]
+iss = "$ISS"
+audience = "$PUB"
+jwks = "$JWKS_SPEC"
+algs = ["Ed25519"]
+dpop = "${JIGD_DPOP:-required}"
+typ = ["at+jwt"]
+max_lifetime_s = 300
+require_client_id = true
+TOML
+
+echo "jigd: sirviendo $HOME_DIR (trabajo $WORK_DIR) con red en 0.0.0.0:7080, emisor $ISS" >&2
+exec jigd --home "$HOME_DIR" --work "$WORK_DIR" --net-config "$CONF"

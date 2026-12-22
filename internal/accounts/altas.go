@@ -1,0 +1,141 @@
+package accounts
+
+// El cupo diario de proyectos por persona (JIGHUB_PROJECTS_PER_DAY). Cuenta cada vez que se le pide a jig que escriba un proyecto
+// (crear, importar y con él migrar, derivar) y el registro por la API de uno que ya estaba. Borrar no devuelve el cupo: cada borrado
+// deja en jig un respaldo que no cuenta en el espacio, y crear y borrar en bucle llenaría el disco.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"jighub/internal/store"
+)
+
+// dailyWindow es «un día»: las últimas 24 horas, no el día del calendario de nadie.
+const dailyWindow = 24 * time.Hour
+
+// DailyLimit es el cupo. Un *DailyLimit nil, o con PerDay 0, no limita. La administración de la instalación está exenta.
+type DailyLimit struct {
+	Pool   *pgxpool.Pool
+	PerDay int
+	Now    func() time.Time // nil: time.Now
+}
+
+func (l *DailyLimit) now() time.Time {
+	if l.Now != nil {
+		return l.Now()
+	}
+	return time.Now()
+}
+
+// subject es contra quién cuenta lo que hace by. false: no tiene cupo.
+func (l *DailyLimit) subject(ctx context.Context, by uuid.UUID) (uuid.UUID, bool, error) {
+	if l == nil || l.PerDay <= 0 || by == uuid.Nil {
+		return uuid.Nil, false, nil
+	}
+	return quotaSubject(ctx, store.New(l.Pool), by)
+}
+
+// quotaSubject es la cuenta contra la que cuentan los cupos de by: un agente, contra quien responde por él. false: está exenta
+// (la administración de la instalación).
+func quotaSubject(ctx context.Context, q store.Querier, by uuid.UUID) (uuid.UUID, bool, error) {
+	u, err := q.GetUser(ctx, by)
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	if u.Kind == "agent" {
+		switch {
+		case u.ResponsibleUserID != nil:
+			if u, err = q.GetUser(ctx, *u.ResponsibleUserID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return uuid.Nil, false, err
+			}
+		case u.ResponsibleOrgID != nil:
+			return *u.ResponsibleOrgID, true, nil
+		}
+	}
+	return u.ID, !u.IsInstanceAdmin, nil
+}
+
+// Check dice, sin gastar nada, si by ya llegó a su cupo. Es el aviso temprano: quien decide es Spend.
+func (l *DailyLimit) Check(ctx context.Context, by uuid.UUID) error {
+	return l.apply(ctx, by, uuid.Nil)
+}
+
+// Spend gasta una plaza del cupo de by para el proyecto ref (el id de su reserva o de su importación): repetirlo con el mismo ref,
+// como un reintento, no gasta otra. Devuelve un *Error KindRate si no queda.
+func (l *DailyLimit) Spend(ctx context.Context, by, ref uuid.UUID) error {
+	return l.apply(ctx, by, ref)
+}
+
+// Refund devuelve la plaza de ref: solo cuando es seguro que jig no escribió nada.
+func (l *DailyLimit) Refund(ctx context.Context, ref uuid.UUID) error {
+	if l == nil || l.PerDay <= 0 {
+		return nil
+	}
+	return store.New(l.Pool).DropCreation(context.WithoutCancel(ctx), ref)
+}
+
+func (l *DailyLimit) apply(ctx context.Context, by, ref uuid.UUID) error {
+	subject, limited, err := l.subject(ctx, by)
+	if err != nil || !limited {
+		return err
+	}
+	tx, err := l.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	q := store.New(tx)
+	if err := q.LockCreations(ctx, subject); err != nil {
+		return err
+	}
+	now := l.now()
+	since := pgtype.Timestamptz{Time: now.Add(-dailyWindow), Valid: true}
+	if err := q.PruneCreations(ctx, store.PruneCreationsParams{Subject: subject, Before: since}); err != nil {
+		return err
+	}
+	if ref != uuid.Nil {
+		if done, err := q.CreationExists(ctx, ref); err != nil || done {
+			return err
+		}
+	}
+	times, err := q.ListCreationTimes(ctx, store.ListCreationTimesParams{Subject: subject, Since: since})
+	if err != nil {
+		return err
+	}
+	if len(times) >= l.PerDay {
+		// Vuelve a caber cuando salgan de la ventana las que sobran.
+		return tooMany(l.PerDay, times[len(times)-l.PerDay].Time.Add(dailyWindow), now)
+	}
+	if ref == uuid.Nil {
+		return nil
+	}
+	if err := q.AddCreation(ctx, store.AddCreationParams{Ref: ref, Subject: subject, CreatedAt: pgtype.Timestamptz{Time: now, Valid: true}}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// waitFor es cuánto falta para retry y a qué hora UTC, hacia arriba: pasado ese rato ya cabe.
+func waitFor(retry, now time.Time) (in, at string) {
+	mins := int((retry.Sub(now) + time.Minute - 1) / time.Minute)
+	in = fmt.Sprintf("%d min", mins)
+	if mins >= 60 {
+		in = fmt.Sprintf("%d h %d min", mins/60, mins%60)
+	}
+	return in, retry.Add(time.Minute - 1).Truncate(time.Minute).UTC().Format("15:04")
+}
+
+func tooMany(limit int, retry, now time.Time) error {
+	in, at := waitFor(retry, now)
+	return &Error{Kind: KindRate, Retry: retry.Sub(now), Msg: fmt.Sprintf("Llegaste al máximo de %d proyectos creados, importados o derivados en 24 horas (los de tus agentes cuentan). "+
+		"Borrar un proyecto no devuelve el cupo. Puedes volver a intentarlo dentro de %s (a las %s UTC). "+
+		"Es el mismo para todas las cuentas; solo lo puede subir la administración de esta instalación.", limit, in, at)}
+}

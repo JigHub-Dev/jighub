@@ -1,0 +1,317 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/codesearch"
+	"jighub/internal/web/ui"
+)
+
+// ---------- pestañas Texto | Por significado (las comparten las dos páginas de /buscar) ----------
+
+templ searchTabs(base, q, active string) {
+	@ui.Tabs([]ui.TabItem{
+		{Key: "texto", Label: "Texto", Href: base + "/buscar?modo=texto&q=" + escQuery(q)},
+		{Key: "significado", Label: "Por significado", Href: base + "/buscar?modo=significado&q=" + escQuery(q)},
+	}, active)
+}
+
+// ---------- página de búsqueda de texto ----------
+
+templ textSearchPage(vm TextVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-busqueda">
+			<header class="pagina-cab">
+				<div>
+					<h1>Buscar</h1>
+					<p>
+						Texto exacto y expresiones regulares en el código de { vm.Proj.Project.Name } en
+						<span class="mono">{ at(vm.Tx) }</span>{ textTipNote(vm) }.
+					</p>
+				</div>
+			</header>
+			@soloPrincipalAviso(vm.Otro, "La búsqueda", vm.Base, vm.Tx)
+			@searchTabs(vm.Base, vm.Q, "texto")
+			@textForm(vm)
+			@textBody(vm)
+		</div>
+	}
+}
+
+func textTipNote(vm TextVM) string {
+	if vm.Tx == vm.Tip {
+		return " (la punta)"
+	}
+	return " (la punta es " + at(vm.Tip) + ")"
+}
+
+templ textForm(vm TextVM) {
+	<form class="busq-form" action={ templ.SafeURL(vm.Base + "/buscar") } method="get" role="search" data-busqueda>
+		<input type="hidden" name="modo" value="texto"/>
+		<div class={ "buscador", "buscador-grande", templ.KV("buscador-error", vm.State == "error") }>
+			<label class="sr" for="buscar-q">Texto o expresión regular</label>
+			@ui.Icon("search")
+			<input
+				id="buscar-q"
+				class="entrada mono"
+				type="search"
+				name="q"
+				value={ vm.Q }
+				placeholder="Texto, «frase exacta» o expresión regular…"
+				autocomplete="off"
+				autocapitalize="off"
+				spellcheck="false"
+				enterkeyhint="search"
+				if vm.State == "error" {
+					aria-invalid="true"
+					aria-describedby="busq-error"
+				}
+			/>
+			<button type="submit" class="btn btn-primario">Buscar</button>
+		</div>
+		<div class="busq-opciones">
+			<label class="marca-fila"><input type="checkbox" name="re" value="1" checked?={ vm.Regex }/> <span>Expresión regular</span></label>
+			<label class="marca-fila"><input type="checkbox" name="may" value="1" checked?={ vm.Case }/> <span>Distinguir mayúsculas</span></label>
+			<label class="marca-fila"><input type="checkbox" name="pal" value="1" checked?={ vm.Word }/> <span>Palabra completa</span></label>
+			<label class="busq-en">
+				<span>En</span>
+				<input class="entrada ref-campo mono" name="en" value={ vm.En } size="6" placeholder={ at(vm.Tip) } autocomplete="off" spellcheck="false" aria-describedby="busq-en-ayuda"/>
+			</label>
+			<span id="busq-en-ayuda" class="sr">Número de cambio del tronco donde buscar. Vacío busca en la punta.</span>
+		</div>
+		<details class="busq-ayuda">
+			<summary>Sintaxis, filtros y ejemplos</summary>
+			<div class="busq-ayuda-cuerpo">
+				<dl>
+					<dt>Texto</dt>
+					<dd>Se busca tal cual, línea por línea. Con comillas dobles se delimita una frase: <code>"func main"</code>.</dd>
+					<dt>Expresión regular</dt>
+					<dd>Sintaxis RE2 de Go: <code>\bid\b</code>, <code>(foo|bar)_\d+</code>, <code>^func </code>. No hay referencias hacia atrás ni anticipación. Una coincidencia no cruza saltos de línea.</dd>
+					<dt>Filtros</dt>
+					<dd>
+						<code>ruta:src/web</code> <code>ruta:*.go</code> <code>ruta:src/**/*.ts</code> <code>-ruta:vendor</code>
+						<code>lenguaje:go</code> <code>agente:ana</code>. Sin <code>ruta:</code>, el código generado y las dependencias quedan fuera.
+					</dd>
+					<dt>Teclado</dt>
+					<dd><kbd>/</kbd> enfoca el buscador; <kbd>⌘K</kbd> abre la paleta.</dd>
+				</dl>
+				<p class="busq-ejemplos-t">Prueba con</p>
+				<ul class="busq-ejemplos">
+					for _, e := range vm.Examples {
+						<li><a href={ templ.SafeURL(e.Href) } class="mono">{ e.Label }</a> <span class="mut">{ e.Note }</span></li>
+					}
+				</ul>
+			</div>
+		</details>
+	</form>
+}
+
+// textBody es lo que cambia con la consulta; el sondeo de «indexando» lo vuelve a pedir y lo reemplaza entero.
+templ textBody(vm TextVM) {
+	<div
+		id="busq-res"
+		class="busq-res"
+		if vm.State == "indexando" {
+			hx-get={ vm.PollURL }
+			hx-trigger="load delay:1500ms"
+			hx-target="this"
+			hx-swap="outerHTML"
+			hx-push-url="false"
+			aria-busy="true"
+		}
+	>
+		switch vm.State {
+			case "vacio":
+				@ui.EmptyState("Busca texto exacto en el código", "Escribe una palabra, una frase entre comillas o una expresión regular. Se busca línea por línea en todos los archivos de texto del proyecto.", nil)
+			case "error":
+				<div id="busq-error" class="busq-error" role="alert">
+					@ui.Icon("triangle-alert")
+					<div>
+						<p class="busq-error-t">{ vm.ErrReason }</p>
+						if vm.ErrHint != "" {
+							<p class="mut">{ vm.ErrHint }</p>
+						}
+					</div>
+				</div>
+			case "indexando":
+				<div class="busq-indexando" role="status">
+					@ui.Icon("loader")
+					<div>
+						<p class="busq-error-t">Indexando { at(vm.Tx) }…</p>
+						<p class="mut">
+							{ textIndexed(vm) } Se está leyendo el contenido de los archivos de este punto del tronco; lo que no cambió de un cambio a otro se reutiliza. La página se actualiza sola.
+						</p>
+						<progress max={ strconv.Itoa(max(vm.Prog.Unique, 1)) } value={ strconv.Itoa(vm.Prog.Unique - vm.Prog.Missing) }></progress>
+					</div>
+				</div>
+			case "parcial":
+				@textSummary(vm)
+			case "sin":
+				@textSummary(vm)
+				@ui.EmptyState("No hay coincidencias", textNoneHelp(vm), textNoneAction(vm))
+			case "resultados":
+				@textSummary(vm)
+				<ul class="res-codigo busq-lista">
+					for _, f := range vm.Files {
+						@textFile(f)
+					}
+				</ul>
+				if vm.Pages > 1 {
+					<nav class="busq-pagina" aria-label="Páginas de resultados">
+						if vm.PrevURL != "" {
+							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.PrevURL) } rel="prev">Anterior</a>
+						} else {
+							<span class="btn btn-pequeno" aria-disabled="true">Anterior</span>
+						}
+						<span class="mut">Página { strconv.Itoa(vm.Pg) } de { strconv.Itoa(vm.Pages) }</span>
+						if vm.NextURL != "" {
+							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) } rel="next">Siguiente</a>
+						} else {
+							<span class="btn btn-pequeno" aria-disabled="true">Siguiente</span>
+						}
+					</nav>
+				}
+		}
+	</div>
+}
+
+// textPollAgain contesta a un sondeo de «indexando» de una visita que no consiguió turno: vuelve a preguntar más tarde.
+templ textPollAgain(url string) {
+	<div id="busq-res" class="busq-res" hx-get={ url } hx-trigger="load delay:4000ms" hx-target="this" hx-swap="outerHTML" hx-push-url="false" aria-busy="true">
+		<div class="busq-indexando" role="status">
+			@ui.Icon("loader")
+			<div>
+				<p class="busq-error-t">Esperando turno…</p>
+				<p class="mut">Hay muchas búsquedas a la vez. La página lo vuelve a intentar sola.</p>
+			</div>
+		</div>
+	</div>
+}
+
+func textIndexed(vm TextVM) string {
+	done := vm.Prog.Unique - vm.Prog.Missing
+	return milesEs(done) + " de " + milesEs(vm.Prog.Unique) + " contenidos."
+}
+
+func textNoneHelp(vm TextVM) string {
+	switch {
+	case vm.Considered == 0:
+		return "Los filtros no dejan ningún archivo en " + at(vm.Tx) + ". Revisa ruta:, -ruta:, lenguaje: o agente:."
+	case !vm.Case && vm.Word:
+		return "Prueba sin «palabra completa» o con otra forma de escribirlo."
+	case vm.Case:
+		return "Prueba sin distinguir mayúsculas, con otra forma de escribirlo o en otro @N."
+	}
+	return "Prueba con menos palabras, otra forma de escribirlo o en otro @N."
+}
+
+templ textNoneAction(vm TextVM) {
+	<a class="btn btn-pequeno" href={ templ.SafeURL(vm.MeaningURL) }>Buscar por significado</a>
+}
+
+templ textSummary(vm TextVM) {
+	<div class="busq-resumen" role="status">
+		<p>
+			<strong>{ textHeadline(vm) }</strong>
+			<span class="mut">en <span class="mono">{ at(vm.Tx) }</span>, entre { plural(vm.Considered, "archivo", "archivos") } · { textElapsed(vm.Elapsed) }</span>
+		</p>
+		if vm.ParseHint {
+			<p class="busq-nota">
+				Parece una expresión regular, pero se busca como texto.
+				<a href={ templ.SafeURL(vm.RegexURL) }>Buscar como expresión regular</a>
+			</p>
+		}
+		if vm.Slow {
+			<p class="busq-nota busq-parcial">
+				La búsqueda se cortó antes de mirar todos los archivos. Acótala a una carpeta, por ejemplo con <code>ruta:src/web</code>.
+				if vm.LoginURL != "" {
+					<a href={ templ.SafeURL(vm.LoginURL) }>Entra con tu cuenta</a> para que busque durante más tiempo.
+				}
+			</p>
+		}
+		if vm.Behind > 0 {
+			<p class="busq-nota busq-parcial">No se pudo comprobar <code>agente:</code> en { plural(vm.Behind, "archivo", "archivos") }: la historia del tronco aún no está indexada del todo. Vuelve a buscar en unos segundos.</p>
+		}
+		if vm.Broken > 0 {
+			<p class="busq-nota busq-parcial">No se pudo buscar en { plural(vm.Broken, "archivo", "archivos") } por un fallo del servidor: el resultado está incompleto. Vuelve a buscar.</p>
+		}
+		if vm.Unindexed > 0 {
+			<p class="busq-nota busq-parcial">{ textUnindexed(vm) }</p>
+		}
+		if vm.Prog.Omitted.Total() > 0 {
+			<p class="busq-nota mut">Se omitieron { plural(vm.Prog.Omitted.Total(), "archivo", "archivos") } de este árbol: { textOmitted(vm) }.</p>
+		}
+		if vm.Noise > 0 {
+			<p class="busq-nota mut">{ plural(vm.Noise, "archivo generado o de dependencias queda", "archivos generados o de dependencias quedan") } fuera. Añade <code>ruta:</code> para incluirlos.</p>
+		}
+	</div>
+}
+
+func textOmitted(vm TextVM) string {
+	var parts []string
+	if n := vm.Prog.Omitted.Binary; n > 0 {
+		parts = append(parts, plural(n, "binario", "binarios"))
+	}
+	if n := vm.Prog.Omitted.Minified; n > 0 {
+		parts = append(parts, plural(n, "minificado", "minificados"))
+	}
+	if n := vm.Prog.Omitted.Large; n > 0 {
+		parts = append(parts, plural(n, "de más de 1 MiB", "de más de 1 MiB"))
+	}
+	if n := vm.Prog.Omitted.NoHash; n > 0 {
+		parts = append(parts, plural(n, "sin huella", "sin huella"))
+	}
+	out := ""
+	for i, p := range parts {
+		if i > 0 {
+			out += ", "
+		}
+		out += p
+	}
+	return out
+}
+
+templ textFile(f TextFileVM) {
+	<li class="res-bloque busq-archivo">
+		<header class="busq-archivo-cab">
+			<a class="res-ruta mono" href={ templ.SafeURL(f.Href) }><span class="busq-dir">{ f.Dir }</span>{ f.Name }</a>
+			<span class="res-meta mut">
+				{ plural(f.Matches, "línea", "líneas") }{ textCapped(f) }
+				if f.Last != nil {
+					· { ui.NombreVisible(f.Last.Agent) }, { at(f.Last.Tx) }
+				}
+			</span>
+		</header>
+		<div class="res-pre busq-codigo">
+			for i, b := range f.Blocks {
+				if i > 0 {
+					<div class="busq-corte" aria-hidden="true"></div>
+				}
+				for _, l := range b {
+					<div class={ "busq-l", templ.KV("busq-l-hit", l.Hit) }>
+						<a class="res-n" href={ templ.SafeURL(f.LineHref(l.N)) } aria-label={ lineLabel(l.N, l.Hit) }>{ strconv.Itoa(l.N) }</a>
+						<span class="busq-t">@templ.Raw(lineHTML(l))</span>
+					</div>
+				}
+			}
+		</div>
+	</li>
+}
+
+func textCapped(f TextFileVM) string {
+	out := ""
+	if f.Capped {
+		out = " (se muestran las primeras 500)"
+	}
+	if f.Trimmed {
+		out += " (se marcan como mucho " + strconv.Itoa(codesearch.MaxKeptSpans) + " coincidencias por línea)"
+	}
+	return out
+}
+
+func lineLabel(n int, hit bool) string {
+	if hit {
+		return "Línea " + strconv.Itoa(n) + ", coincidencia"
+	}
+	return "Línea " + strconv.Itoa(n)
+}

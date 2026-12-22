@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "Valores del chart de jighub",
+  "description": "Valida lo más importante (tipos y enumeraciones). Permisivo a propósito: additionalProperties queda en true para no romper valores nuevos.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "image": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "jighub": { "type": "string", "minLength": 1 },
+        "jigd": { "type": "string", "minLength": 1 },
+        "backup": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string", "minLength": 1 },
+        "pullSecret": { "type": "string" }
+      }
+    },
+    "baseUrl": { "type": "string", "format": "uri", "pattern": "^https?://[^/\\s]+", "description": "JIGHUB_BASE_URL" },
+    "org": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "slug": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "visibility": { "type": "string", "enum": ["public", "private"], "description": "JIGHUB_ORG_VISIBILITY" }
+      }
+    },
+    "signup": { "type": "string", "enum": ["invite", "open", "closed"] },
+    "dbMaxConns": { "type": "integer", "minimum": 1, "description": "JIGHUB_DB_MAX_CONNS" },
+    "import": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "maxMB": { "type": "integer", "minimum": 0 },
+        "allowPrivate": { "type": "boolean" },
+        "allowHttp": { "type": "boolean" },
+        "sizeLimit": { "type": "string" }
+      }
+    },
+    "existingSecret": { "type": "string", "minLength": 1 },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "className": { "type": "string" },
+        "jighubHost": { "type": "string" },
+        "tlsSecret": { "type": "string" }
+      }
+    },
+    "persistence": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "jigd": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": { "size": { "type": "string", "minLength": 1 }, "storageClass": { "type": "string" } }
+        },
+        "jighub": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": { "size": { "type": "string", "minLength": 1 }, "storageClass": { "type": "string" } }
+        }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "jighub": { "type": "object" },
+        "jigd": { "type": "object" }
+      }
+    },
+    "terminationGracePeriodSeconds": { "type": "integer", "minimum": 0 },
+    "backup": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "schedule": { "type": "string", "minLength": 1 },
+        "timeZone": { "type": "string" },
+        "keep": { "type": "integer", "minimum": 1 },
+        "minFreePct": { "type": "integer", "minimum": 0, "maximum": 90 },
+        "maxPct": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "activeDeadlineSeconds": { "type": "integer", "minimum": 1 },
+        "sameNode": { "type": "boolean" },
+        "jigdReadOnly": { "type": "boolean" },
+        "database": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "host": { "type": "string" },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "user": { "type": "string" },
+            "name": { "type": "string" },
+            "sslmode": { "type": "string", "enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"] },
+            "passwordSecret": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": { "name": { "type": "string" }, "key": { "type": "string" } }
+            }
+          }
+        },
+        "extraSecret": { "type": "string" },
+        "persistence": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "backups": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "size": { "type": "string", "minLength": 1 },
+                "storageClass": { "type": "string" },
+                "existingClaim": { "type": "string" }
+              }
+            },
+            "status": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": { "size": { "type": "string", "minLength": 1 }, "storageClass": { "type": "string" } }
+            }
+          }
+        },
+        "resources": { "type": "object" }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "ingressControllerNamespace": { "type": "string" },
+        "ingressControllerPodSelector": { "type": "object" },
+        "monitoringNamespace": { "type": "string" },
+        "dnsNamespace": { "type": "string" },
+        "databasePort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "databaseCidrs": { "type": "array", "items": { "type": "string" } },
+        "extraEgressPorts": { "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 65535 } },
+        "extraEgress": { "type": "array" }
+      }
+    },
+    "podDisruptionBudget": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "minAvailable": { "type": ["integer", "string"] }
+      }
+    },
+    "serviceMonitor": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "namespace": { "type": "string" },
+        "interval": { "type": "string", "pattern": "^[0-9]+(ms|s|m|h)$" },
+        "scrapeTimeout": { "type": "string", "pattern": "^[0-9]+(ms|s|m|h)$" },
+        "labels": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "prometheusRule": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "namespace": { "type": "string" },
+        "labels": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    }
+  }
+}

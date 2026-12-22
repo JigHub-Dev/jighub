@@ -1,0 +1,102 @@
+package web
+
+// Las propuestas que alguien paga, en Ajustes → Espacio, con su botón para borrar el contenido.
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"strconv"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/accounts"
+	"jighub/internal/authz"
+	"jighub/internal/proposals"
+	"jighub/internal/quota"
+	"jighub/internal/store"
+)
+
+func init() {
+	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
+		g.HandleFunc("POST /ajustes/espacio/propuestas/{id}/borrar", s.acct(s.spacePurge))
+		g.HandleFunc("POST /ajustes/espacio/propuestas/{id}/borrar-copia", s.acct(s.spacePurgeEntered))
+	})
+}
+
+// proposalRows son las filas de lo que paga esa persona (nil: ninguna) o esas organizaciones. El título solo lo ve quien puede
+// abrir el proyecto. exempt es lo que no cuenta de lo unido: se descuenta de las unidas, de la más antigua en adelante.
+func (s *Server) proposalRows(ctx context.Context, u store.User, person *uuid.UUID, orgs []uuid.UUID, exempt int64) ([]EspacioFila, error) {
+	rows, err := s.props.Charged(ctx, person, orgs)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(rows, func(a, b store.ListChargedProposalsRow) int { return a.MergedAt.Time.Compare(b.MergedAt.Time) })
+	out := make([]EspacioFila, 0, len(rows))
+	for _, r := range rows {
+		free := min(r.Entered, exempt)
+		exempt -= free
+		f := EspacioFila{Name: "Propuesta en un proyecto que no puedes abrir", Detail: "Su contenido", Bytes: r.Bytes - free}
+		if p, err := s.q.GetProjectByID(ctx, r.ProjectID); err == nil && s.authz.Can(ctx, authz.ActorOf(u), authz.ProjectRead, authz.ProjectRes(p)) {
+			org, err := s.q.GetOrg(ctx, p.OrgID)
+			if err != nil {
+				return nil, err
+			}
+			n := strconv.Itoa(int(r.Number))
+			f.Name, f.Href = org.Slug+"/"+p.Slug+" #"+n, "/"+org.Slug+"/"+p.Slug+"/propuestas/"+n
+			f.Detail = r.Title
+		}
+		switch r.State {
+		case proposals.StateMerged:
+			switch {
+			case r.EnteredPurged && !r.EnteredKept:
+				f.Detail += " (unida: la copia de lo que entró ya se borró)"
+			case free == r.Entered:
+				f.Detail += " (unida: los archivos que entraron no cuentan)"
+			case free == 0:
+				f.Detail += " (unida: cuenta entera)"
+			default:
+				f.Detail += " (unida: parte de los archivos que entraron sí cuenta)"
+			}
+			if r.Earlier {
+				f.PurgeID, f.Earlier = r.ID.String(), true
+			}
+			if r.EnteredKept {
+				f.EnteredID = r.ID.String()
+			}
+		case proposals.StateClosed:
+			f.PurgeID = r.ID.String()
+		default:
+			f.PurgeID, f.Detail = r.ID.String(), f.Detail+" (abierta: al borrar se retira)"
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+func (s *Server) spacePurge(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
+	s.purgeProposal(w, r, u, s.props.Purge, "Contenido borrado.")
+}
+
+func (s *Server) spacePurgeEntered(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
+	s.purgeProposal(w, r, u, s.props.PurgeEntered, "Copia borrada. La conversación y la historia se quedan.")
+}
+
+func (s *Server) purgeProposal(w http.ResponseWriter, r *http.Request, u store.User, purge func(context.Context, store.User, uuid.UUID) error, done string) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	err = purge(r.Context(), u, id)
+	switch {
+	case err == proposals.ErrNotFound:
+		s.notFound(w, r)
+		return
+	case proposals.IsUserError(err):
+		s.avisoSet(w, "peligro", err.Error())
+		http.Redirect(w, r, quota.StoragePath, http.StatusSeeOther)
+		return
+	}
+	s.finish(w, r, quota.StoragePath, err, done)
+}

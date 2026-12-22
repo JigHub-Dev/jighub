@@ -1,0 +1,46 @@
+/* Webhooks: lista, detalle, historial de entregas y referencia de la API. Reutiliza .filas, .fila, .opciones, .secreto y .form. */
+.hook-url { font: 400 var(--t-codigo)/1.4 var(--f-codigo); color: var(--texto-2); overflow-wrap: anywhere }
+.hook-eventos { max-height: 22rem; overflow: auto; margin-top: var(--e2); padding: var(--e1) var(--e3); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel) }
+.hook-eventos .opcion { padding: var(--e1) 0 }
+@media (min-width: 900px) { .hook-eventos { columns: 2; column-gap: var(--e8) } .hook-eventos .opcion { break-inside: avoid } }
+.hook-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) }
+.hook-acciones form { display: contents }
+.entrega { align-items: flex-start }
+.entrega-detalle { flex: 1 1 100%; min-width: 0; margin-top: var(--e1) }
+.entrega-detalle summary { cursor: pointer; color: var(--accion-texto); font-size: var(--t-pequeno); width: fit-content }
+.entrega-detalle pre code { background: none; border: 0; padding: 0; font: inherit }
+.entrega-detalle pre { margin-top: var(--e2); padding: var(--e3); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel-2); font: 400 var(--t-codigo)/1.5 var(--f-codigo); overflow: auto; max-height: 24rem }
+.entrega-intentos { display: block; max-width: 100%; overflow-x: auto; margin-top: var(--e2); border-collapse: collapse; font-size: var(--t-pequeno) }
+.entrega-intentos th, .entrega-intentos td { text-align: left; padding: var(--e1) var(--e4) var(--e1) 0; font-weight: 400 }
+.entrega-intentos th { color: var(--texto-3) }
+.entrega-intentos td:first-child, .entrega-intentos td:nth-child(3) { font-family: var(--f-codigo) }
+
+/* Referencia de la API */
+.apiref { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e8) }
+.ref-caja { overflow-x: auto; max-width: 100% }
+.ref-bloque { max-width: 100% }
+@media (min-width: 1400px) { .apiref { grid-template-columns: 15rem minmax(0, 1fr); align-items: start } .ref-indice { position: sticky; top: var(--e6); max-height: calc(100vh - var(--e12)); overflow: auto } .ref-indice ul { display: block } }
+.ref-indice h2 { font: 600 var(--t-pequeno)/1.3 var(--f-ui); color: var(--texto-3); margin: var(--e4) 0 var(--e1) }
+.ref-indice h2:first-child { margin-top: 0 }
+.ref-indice ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--e1) var(--e2) }
+.ref-indice a { display: block; padding: var(--e1) var(--e2); border-radius: var(--r-fila); color: var(--texto-2); text-decoration: none; font-size: var(--t-pequeno); overflow-wrap: anywhere }
+.ref-indice a:hover { background: var(--sup-hover); color: var(--texto) }
+.ref-cuerpo { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e10) }
+.ref-cuerpo h2 { font: 600 var(--t-seccion)/1.25 var(--f-titulo); letter-spacing: -.018em; scroll-margin-top: var(--e6) }
+.ref-cuerpo h3 { font: 600 var(--t-subtitulo)/1.3 var(--f-titulo); margin: var(--e6) 0 var(--e2) }
+.ref-cuerpo p, .ref-cuerpo li { max-width: var(--medida-lectura) }
+.ref-cuerpo p + p { margin-top: var(--e3) }
+.ref-cuerpo ul.lista { margin: var(--e2) 0 0 var(--e5); list-style: disc }
+.ref-op { padding: var(--e5) 0; border-top: 1px solid var(--borde); scroll-margin-top: var(--e6) }
+.ref-op-cab { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2) var(--e3) }
+.ref-op-cab code { font: 500 var(--t-codigo)/1.4 var(--f-codigo); overflow-wrap: anywhere }
+.ref-op h4 { font: 600 var(--t-cuerpo)/1.4 var(--f-ui); margin-top: var(--e2) }
+.ref-op .perm { color: var(--texto-3); font-size: var(--t-pequeno) }
+.ref-tabla { width: 100%; border-collapse: collapse; margin-top: var(--e2); font-size: var(--t-pequeno) }
+.ref-tabla th { text-align: left; color: var(--texto-3); font-weight: 500; padding: var(--e1) var(--e3) var(--e1) 0; border-bottom: 1px solid var(--borde) }
+.ref-tabla td { padding: var(--e1) var(--e3) var(--e1) 0; vertical-align: top; border-bottom: 1px solid var(--borde) }
+.ref-tabla td:first-child { font-family: var(--f-codigo); white-space: nowrap }
+.ref-tabla td:nth-child(2) { font-family: var(--f-codigo); color: var(--texto-2) }
+.ref-bloque { margin-top: var(--e2); padding: var(--e3) var(--e4); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel-2); font: 400 var(--t-codigo)/1.55 var(--f-codigo); overflow: auto; white-space: pre }
+.ref-lenguajes { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e4) }
+@media (min-width: 900px) { .ref-lenguajes { grid-template-columns: repeat(2, minmax(0, 1fr)) } }

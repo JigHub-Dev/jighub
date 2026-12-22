@@ -1,0 +1,148 @@
+package web
+
+import (
+	"jighub/internal/auth"
+	"jighub/internal/web/ui"
+)
+
+templ confirmPage(vm ConfirmVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Confirma que eres tú</h1>
+					<p>Vas a cambiar algo que protege tu cuenta o que da acceso a tus proyectos. jighub lo comprueba para que una sesión abierta no baste; vale 10 minutos en este navegador.</p>
+				</div>
+			</header>
+			if vm.Error != "" {
+				@ui.Flash("peligro", vm.Error)
+			}
+			if vm.Done {
+				@ui.Flash("ok", "Confirmado.")
+				if vm.Action != "" {
+					@confirmContinue(vm, false)
+				} else {
+					@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Continuar", Href: vm.Return, Attrs: templ.Attributes{"hx-boost": "false"}})
+				}
+			} else {
+				<section class="seccion" aria-labelledby="confirmar-t">
+					switch vm.Method {
+						case auth.ProofPasskey:
+							@confirmWithPasskey(vm)
+						case auth.ProofTOTP:
+							@confirmWithCode(vm)
+						default:
+							@confirmWithProvider(vm)
+					}
+				</section>
+				if vm.Action != "" && vm.Method == auth.ProofPasskey {
+					@confirmContinue(vm, true)
+				}
+			}
+		</div>
+	}
+}
+
+templ confirmWithPasskey(vm ConfirmVM) {
+	<h2 id="confirmar-t">Con tu passkey</h2>
+	if vm.Action != "" {
+		<p class="mut">Lo que escribiste se conserva en esta página: después de confirmar, pulsa «Continuar».</p>
+	}
+	<form class="conf-passkey" method="post" action={ templ.SafeURL(confirmPath) } data-passkey="confirmar" data-inicio={ confirmPath + "/passkey/inicio" } data-fin={ confirmPasskeyFinURL(vm.Return) } hx-boost="false">
+		@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Confirmar con passkey", Icon: "key-round", Type: "submit"})
+		<p class="acceso-estado" data-passkey-estado role="status" aria-live="polite"></p>
+	</form>
+	if selfService(ctx).cloud {
+		<p class="mut">
+			¿Perdiste la passkey?
+			if selfService(ctx).mail {
+				<a href="/recuperar">Recupera el acceso por correo</a>.
+			}
+			@askSupport()
+		</p>
+	} else {
+		<p class="mut">¿Perdiste la passkey? Quien administra el servidor puede darte un enlace de recuperación con <code>jighub admin enlace { vm.User.Handle }</code>.</p>
+	}
+}
+
+templ confirmWithCode(vm ConfirmVM) {
+	<h2 id="confirmar-t">Con tu app de autenticación</h2>
+	@ui.Form(ui.FormProps{Action: confirmPath, Attrs: templ.Attributes{"hx-boost": "false"}}) {
+		<input type="hidden" name="volver" value={ vm.Return }/>
+		if vm.Action != "" {
+			<input type="hidden" name="accion" value={ vm.Action }/>
+			for _, f := range vm.Fields {
+				if f.Secret != "" {
+					<input type="hidden" name={ secretPrefix + f.Name } value="1"/>
+				} else {
+					<input type="hidden" name={ pendingPrefix + f.Name } value={ f.Value }/>
+				}
+			}
+		}
+		@ui.Field(ui.FieldProps{ID: "codigo", Label: "Código", Hint: "El de 6 dígitos de tu app, o uno de recuperación.", Required: true}) {
+			<input class="entrada entrada-codigo" id="codigo" name="codigo" type="text" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" required autofocus aria-describedby="codigo-ayuda"/>
+		}
+		<div class="form-acciones">
+			@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Confirmar", Type: "submit"})
+		</div>
+	}
+	if selfService(ctx).cloud {
+		<p class="mut aviso-bloque">
+			¿Sin teléfono ni códigos?
+			@askSupport()
+		</p>
+	} else {
+		<p class="mut aviso-bloque">¿Sin teléfono ni códigos? Quien administra el servidor puede quitar la verificación con <code>jighub admin dos-pasos-quitar { vm.User.Handle }</code>.</p>
+	}
+}
+
+templ confirmWithProvider(vm ConfirmVM) {
+	<h2 id="confirmar-t">Volviendo a entrar</h2>
+	if len(vm.Providers) == 0 {
+		if selfService(ctx).cloud {
+			<p class="mut">
+				Ninguna de tus formas de entrar está disponible ahora.
+				@askSupport()
+			</p>
+		} else {
+			<p class="mut">Ninguna de tus formas de entrar está disponible ahora. Quien administra el servidor puede darte un enlace de recuperación con <code>jighub admin enlace { vm.User.Handle }</code>.</p>
+		}
+	} else {
+		<p class="mut">Vuelve a identificarte con la misma cuenta con la que entras.</p>
+		if vm.Action != "" {
+			<p class="mut">Vas a salir de jighub: al volver tendrás que rellenar el formulario otra vez.</p>
+		}
+		<ul class="conf-proveedores" role="list">
+			for _, p := range vm.Providers {
+				<li>
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Entrar de nuevo con " + p.Label, Icon: "key-round", Href: p.Href, Attrs: templ.Attributes{"hx-boost": "false"}})
+				</li>
+			}
+		</ul>
+	}
+}
+
+// confirmContinue envía lo que quedó pendiente. Lo pulsa la persona: nada se reenvía solo.
+templ confirmContinue(vm ConfirmVM, waiting bool) {
+	<form class="conf-seguir" method="post" action={ templ.SafeURL(vm.Action) } hidden?={ waiting } data-confirmar-seguir?={ waiting } hx-boost="false">
+		for _, f := range vm.Fields {
+			if f.Secret == "" {
+				<input type="hidden" name={ f.Name } value={ f.Value }/>
+			}
+		}
+		<p>
+			if waiting {
+				<b>Confirmado.</b>
+			}
+			Falta enviar lo que estabas haciendo.
+		</p>
+		for _, f := range vm.Fields {
+			if f.Secret != "" {
+				@ui.Field(ui.FieldProps{ID: "conf-" + f.Name, Label: f.Secret, Hint: "No se guardó en la página: escríbelo otra vez.", Required: true}) {
+					<input class="entrada mono" id={ "conf-" + f.Name } name={ f.Name } type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby={ "conf-" + f.Name + "-ayuda" }/>
+				}
+			}
+		}
+		@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Continuar", Type: "submit"})
+	</form>
+}

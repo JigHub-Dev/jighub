@@ -1,0 +1,312 @@
+-- name: NextProjectNumber :one
+INSERT INTO project_numbers (project_id, last_number) VALUES ($1, 1)
+ON CONFLICT (project_id) DO UPDATE SET last_number = project_numbers.last_number + 1
+RETURNING last_number;
+
+-- name: InsertIssue :one
+INSERT INTO issues (project_id, number, title, kind, author_kind, author_id, author_name, milestone_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *;
+
+-- name: GetIssue :one
+SELECT * FROM issues WHERE project_id = $1 AND number = $2;
+
+-- name: GetIssueForUpdate :one
+SELECT * FROM issues WHERE project_id = $1 AND number = $2 FOR UPDATE;
+
+-- name: IssueExists :one
+SELECT EXISTS (SELECT 1 FROM issues WHERE project_id = $1 AND number = $2);
+
+-- name: IssueTitle :one
+SELECT title FROM issues WHERE project_id = $1 AND number = $2;
+
+-- name: SetIssueTitle :one
+UPDATE issues SET title = $3, updated_at = now() WHERE project_id = $1 AND number = $2 RETURNING *;
+
+-- name: SetIssueKind :exec
+UPDATE issues SET kind = $3, updated_at = now() WHERE project_id = $1 AND number = $2;
+
+-- La fila queda bloqueada hasta que acabe la transacción: la regla de D36 se comprueba y se escribe sin que cambie en medio.
+-- name: LockIssue :one
+SELECT * FROM issues WHERE project_id = $1 AND number = $2 FOR UPDATE;
+
+-- name: CloseIssue :one
+UPDATE issues SET state = 'closed', close_reason = $3, duplicate_of = $4, closed_at = now(), closed_by = $5, closed_by_tx = $6, closed_by_project_id = $7, pinned_at = NULL, updated_at = now()
+WHERE project_id = $1 AND number = $2 AND state = 'open' RETURNING *;
+
+-- name: ReopenIssue :one
+UPDATE issues SET state = 'open', close_reason = NULL, duplicate_of = NULL, closed_at = NULL, closed_by = NULL, closed_by_tx = NULL, closed_by_project_id = NULL, status = 'todo', updated_at = now()
+WHERE project_id = $1 AND number = $2 AND state = 'closed' RETURNING *;
+
+-- name: SetIssueStatus :exec
+UPDATE issues SET status = $3, updated_at = now() WHERE project_id = $1 AND number = $2 AND state = 'open';
+
+-- name: SetIssueAccepted :exec
+UPDATE issues SET accepted = $3, updated_at = now() WHERE project_id = $1 AND number = $2;
+
+-- name: SetIssueMilestone :exec
+UPDATE issues SET milestone_id = $3, updated_at = now() WHERE project_id = $1 AND number = $2;
+
+-- name: SetIssueLock :exec
+UPDATE issues SET locked = $3, lock_reason = $4, updated_at = now() WHERE project_id = $1 AND number = $2;
+
+-- name: TouchIssue :exec
+UPDATE issues SET updated_at = now() WHERE project_id = $1 AND number = $2;
+
+-- `subject_key = (SELECT i.number::text)` y no `= i.number::text`: la conversión de entero a texto no es «leakproof», y en una tabla
+-- con RLS eso impide usar la clave del índice (project_id, subject_kind, subject_key): se recorrían todos los comentarios del
+-- proyecto por cada fila. Envuelta en una subconsulta llega como parámetro y el índice la usa.
+-- Primero se filtra, se ordena y se corta (la subconsulta); las cifras de cada fila se calculan solo para la página. Cuántos hay
+-- en total lo dice CountIssuesFiltered: contar aquí obligaba a leer y ordenar todos. Sin `sort`, el orden por defecto sale de
+-- issues_recent_idx e issues_default_idx cuando hay un solo proyecto. El ORDER BY de fuera repite el de dentro.
+-- name: ListIssues :many
+SELECT i.*, m.title AS milestone_title,
+       (SELECT count(*) FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text)
+          AND c.role = 'comment' AND c.thread_id IS NULL AND c.deleted_at IS NULL)::bigint AS comment_count,
+       COALESCE((SELECT pp.number FROM issue_parents ip JOIN issues pp ON pp.id = ip.parent_id WHERE ip.child_id = i.id), 0)::integer AS parent_number,
+       (SELECT count(*) FROM issue_parents ip WHERE ip.parent_id = i.id)::integer AS sub_total,
+       (SELECT count(*) FROM issue_parents ip JOIN issues cc ON cc.id = ip.child_id WHERE ip.parent_id = i.id AND cc.state = 'closed')::integer AS sub_closed,
+       (SELECT count(*) FROM issue_blocks x JOIN issues bb ON bb.id = x.blocker_id WHERE x.blocked_id = i.id AND bb.state = 'open')::integer AS open_blockers
+FROM (
+  SELECT i.*
+  FROM issues i
+  WHERE i.project_id = ANY(sqlc.arg(project_ids)::uuid[])
+    AND (cardinality(sqlc.arg(project_ids)::uuid[]) <> 1 OR i.project_id = (sqlc.arg(project_ids)::uuid[])[1])
+    AND (sqlc.arg(state)::text = '' OR i.state = sqlc.arg(state))
+    AND (sqlc.arg(reason)::text = '' OR i.close_reason = sqlc.arg(reason))
+    AND (sqlc.arg(kind)::text = '' OR i.kind = sqlc.arg(kind))
+    AND (sqlc.arg(status)::text = '' OR i.status = sqlc.arg(status))
+    AND (sqlc.arg(author)::text = '' OR lower(i.author_name) = lower(sqlc.arg(author)))
+    AND (sqlc.arg(author_kind)::text = '' OR i.author_kind = sqlc.arg(author_kind))
+    AND (sqlc.arg(milestone)::text = '' OR (sqlc.arg(milestone) = '*' AND i.milestone_id IS NOT NULL) OR (sqlc.arg(milestone) = 'ninguno' AND i.milestone_id IS NULL) OR EXISTS (SELECT 1 FROM milestones mf WHERE mf.id = i.milestone_id AND lower(mf.title) = lower(sqlc.arg(milestone))))
+    AND (sqlc.arg(assignee)::text = '' OR (sqlc.arg(assignee) = 'ninguno' AND NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id))
+         OR (sqlc.arg(assignee) = '*' AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id))
+         OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = lower(sqlc.arg(assignee))))
+    AND (sqlc.arg(assignee_kind)::text = '' OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.kind = sqlc.arg(assignee_kind)))
+    AND (sqlc.arg(no_label)::boolean = false OR NOT EXISTS (SELECT 1 FROM label_applications la WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text)))
+    AND (cardinality(sqlc.arg(label_names)::text[]) = 0 OR NOT EXISTS (
+          SELECT 1 FROM unnest(sqlc.arg(label_names)::text[]) AS want(name)
+          WHERE NOT EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
+                            WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text) AND lower(l.name) = lower(want.name))))
+    -- Los avisos de mención se leen una vez (el IN sin correlación se resuelve con una tabla hash), no una vez por issue.
+    AND (sqlc.arg(mentioned_user)::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR (i.project_id, i.number::text) IN (
+          SELECT n.project_id, n.subject_key FROM conv_notices n WHERE n.recipient_user_id = sqlc.arg(mentioned_user)::uuid
+            AND n.kind = 'mention' AND n.subject_kind = 'issue'))
+    AND (sqlc.arg(text)::text = '' OR i.title ILIKE '%' || sqlc.arg(text) || '%'
+         OR EXISTS (SELECT 1 FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text)
+                    AND c.deleted_at IS NULL AND c.pending_by IS NULL AND c.body ILIKE '%' || sqlc.arg(text) || '%'
+                    AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden'))
+         OR i.number::text = ltrim(sqlc.arg(text), '#'))
+    AND (sqlc.arg(parent)::integer = 0 OR EXISTS (SELECT 1 FROM issue_parents ip JOIN issues pp ON pp.id = ip.parent_id WHERE ip.child_id = i.id AND pp.number = sqlc.arg(parent)))
+    AND (sqlc.arg(children)::text = '' OR ((sqlc.arg(children) = '*') = EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.parent_id = i.id)))
+    AND (sqlc.arg(no_parent)::boolean = false OR NOT EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.child_id = i.id))
+    AND (sqlc.arg(blocked)::text = '' OR ((sqlc.arg(blocked) = 'si') = (i.state = 'open' AND EXISTS (SELECT 1 FROM issue_blocks x JOIN issues bb ON bb.id = x.blocker_id WHERE x.blocked_id = i.id AND bb.state = 'open'))))
+    AND (sqlc.arg(only_numbers)::integer[] IS NULL OR i.number = ANY(sqlc.arg(only_numbers)::integer[]))
+    AND (sqlc.arg(pinned_only)::boolean = false OR i.pinned_at IS NOT NULL)
+  ORDER BY
+    (NOT sqlc.arg(pinned_first)::boolean OR i.pinned_at IS NULL),
+    CASE WHEN sqlc.arg(pinned_first)::boolean THEN i.pinned_at END DESC,
+    CASE WHEN sqlc.arg(sort)::text = 'antiguos' THEN i.created_at END ASC,
+    CASE WHEN sqlc.arg(sort)::text = 'actualizados' THEN i.updated_at END DESC,
+    CASE WHEN sqlc.arg(sort)::text = 'comentados' THEN (SELECT count(*) FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text) AND c.deleted_at IS NULL) END DESC,
+    i.created_at DESC, i.id -- el último desempata: sin él, dos páginas pueden repetir o saltarse issues
+  LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip_rows)
+) i
+LEFT JOIN milestones m ON m.id = i.milestone_id
+ORDER BY
+  (NOT sqlc.arg(pinned_first)::boolean OR i.pinned_at IS NULL),
+  CASE WHEN sqlc.arg(pinned_first)::boolean THEN i.pinned_at END DESC,
+  CASE WHEN sqlc.arg(sort)::text = 'antiguos' THEN i.created_at END ASC,
+  CASE WHEN sqlc.arg(sort)::text = 'actualizados' THEN i.updated_at END DESC,
+  CASE WHEN sqlc.arg(sort)::text = 'comentados' THEN (SELECT count(*) FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text) AND c.deleted_at IS NULL) END DESC,
+  i.created_at DESC, i.id;
+
+-- Cuántos cumplen la búsqueda de ListIssues, por estado. Los filtros son los mismos, sin el de estado, el orden ni la página:
+-- lo que se cambie allí se cambia aquí.
+-- name: CountIssuesFiltered :many
+SELECT i.state, count(*)::bigint AS n
+FROM issues i
+WHERE i.project_id = ANY(sqlc.arg(project_ids)::uuid[])
+  AND (sqlc.arg(reason)::text = '' OR i.close_reason = sqlc.arg(reason))
+  AND (sqlc.arg(kind)::text = '' OR i.kind = sqlc.arg(kind))
+  AND (sqlc.arg(status)::text = '' OR i.status = sqlc.arg(status))
+  AND (sqlc.arg(author)::text = '' OR lower(i.author_name) = lower(sqlc.arg(author)))
+  AND (sqlc.arg(author_kind)::text = '' OR i.author_kind = sqlc.arg(author_kind))
+  AND (sqlc.arg(milestone)::text = '' OR (sqlc.arg(milestone) = '*' AND i.milestone_id IS NOT NULL) OR (sqlc.arg(milestone) = 'ninguno' AND i.milestone_id IS NULL) OR EXISTS (SELECT 1 FROM milestones mf WHERE mf.id = i.milestone_id AND lower(mf.title) = lower(sqlc.arg(milestone))))
+  AND (sqlc.arg(assignee)::text = '' OR (sqlc.arg(assignee) = 'ninguno' AND NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id))
+       OR (sqlc.arg(assignee) = '*' AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id))
+       OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = lower(sqlc.arg(assignee))))
+  AND (sqlc.arg(assignee_kind)::text = '' OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.kind = sqlc.arg(assignee_kind)))
+  AND (sqlc.arg(no_label)::boolean = false OR NOT EXISTS (SELECT 1 FROM label_applications la WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text)))
+  AND (cardinality(sqlc.arg(label_names)::text[]) = 0 OR NOT EXISTS (
+        SELECT 1 FROM unnest(sqlc.arg(label_names)::text[]) AS want(name)
+        WHERE NOT EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
+                          WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text) AND lower(l.name) = lower(want.name))))
+  -- Los avisos de mención se leen una vez (el IN sin correlación se resuelve con una tabla hash), no una vez por issue.
+  AND (sqlc.arg(mentioned_user)::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR (i.project_id, i.number::text) IN (
+        SELECT n.project_id, n.subject_key FROM conv_notices n WHERE n.recipient_user_id = sqlc.arg(mentioned_user)::uuid
+          AND n.kind = 'mention' AND n.subject_kind = 'issue'))
+  AND (sqlc.arg(text)::text = '' OR i.title ILIKE '%' || sqlc.arg(text) || '%'
+       OR EXISTS (SELECT 1 FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text)
+                  AND c.deleted_at IS NULL AND c.pending_by IS NULL AND c.body ILIKE '%' || sqlc.arg(text) || '%'
+                  AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden'))
+       OR i.number::text = ltrim(sqlc.arg(text), '#'))
+  AND (sqlc.arg(parent)::integer = 0 OR EXISTS (SELECT 1 FROM issue_parents ip JOIN issues pp ON pp.id = ip.parent_id WHERE ip.child_id = i.id AND pp.number = sqlc.arg(parent)))
+  AND (sqlc.arg(children)::text = '' OR ((sqlc.arg(children) = '*') = EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.parent_id = i.id)))
+  AND (sqlc.arg(no_parent)::boolean = false OR NOT EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.child_id = i.id))
+  AND (sqlc.arg(blocked)::text = '' OR ((sqlc.arg(blocked) = 'si') = (i.state = 'open' AND EXISTS (SELECT 1 FROM issue_blocks x JOIN issues bb ON bb.id = x.blocker_id WHERE x.blocked_id = i.id AND bb.state = 'open'))))
+  AND (sqlc.arg(only_numbers)::integer[] IS NULL OR i.number = ANY(sqlc.arg(only_numbers)::integer[]))
+  AND (sqlc.arg(pinned_only)::boolean = false OR i.pinned_at IS NOT NULL)
+GROUP BY i.state;
+
+-- name: CountIssues :many
+SELECT state, count(*)::bigint AS n FROM issues WHERE project_id = $1 GROUP BY state;
+
+-- ---- asignados ----
+
+-- name: AssignIssue :execrows
+INSERT INTO issue_assignees (issue_id, name, kind, user_id, assigned_by) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING;
+
+-- name: UnassignIssue :execrows
+DELETE FROM issue_assignees WHERE issue_id = $1 AND lower(name) = lower($2);
+
+-- name: ListAssignees :many
+SELECT * FROM issue_assignees WHERE issue_id = $1 ORDER BY assigned_at;
+
+-- name: ListAssigneesForIssues :many
+SELECT * FROM issue_assignees WHERE issue_id = ANY($1::uuid[]) ORDER BY assigned_at;
+
+-- name: AssigneeUser :one
+SELECT u.* FROM users u WHERE lower(u.handle) = lower($1) AND u.disabled_at IS NULL;
+
+-- ---- hitos ----
+
+-- name: InsertMilestone :one
+INSERT INTO milestones (project_id, title, description, due_on, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING *;
+
+-- name: UpdateMilestone :one
+UPDATE milestones SET title = $3, description = $4, due_on = $5 WHERE project_id = $1 AND id = $2 RETURNING *;
+
+-- name: SetMilestoneState :exec
+UPDATE milestones SET state = $3, closed_at = CASE WHEN $3 = 'closed' THEN now() ELSE NULL END WHERE project_id = $1 AND id = $2;
+
+-- name: DeleteMilestone :execrows
+DELETE FROM milestones WHERE project_id = $1 AND id = $2;
+
+-- name: GetMilestone :one
+SELECT * FROM milestones WHERE project_id = $1 AND id = $2;
+
+-- name: GetMilestoneByTitle :one
+SELECT * FROM milestones WHERE project_id = $1 AND lower(title) = lower($2);
+
+-- name: ListMilestones :many
+SELECT m.*,
+  (SELECT count(*) FROM issues i WHERE i.milestone_id = m.id AND i.state = 'open')::bigint AS open_count,
+  (SELECT count(*) FROM issues i WHERE i.milestone_id = m.id AND i.state = 'closed')::bigint AS closed_count
+FROM milestones m WHERE m.project_id = $1 ORDER BY (m.state = 'closed'), m.due_on NULLS LAST, m.created_at;
+
+-- ---- enlace con los lands de jig ----
+
+-- name: GetIssueScanState :one
+SELECT scanned_tx FROM issue_scan_state WHERE project_id = $1;
+
+-- name: SetIssueScanState :exec
+INSERT INTO issue_scan_state (project_id, scanned_tx) VALUES ($1, $2)
+ON CONFLICT (project_id) DO UPDATE SET scanned_tx = EXCLUDED.scanned_tx;
+
+-- `project_id` es el proyecto del land; `issue_project_id`, el del issue (el mismo, salvo en `fixes otro#12`).
+
+-- name: InsertIssueLandLink :exec
+INSERT INTO issue_land_links (project_id, issue_project_id, issue_number, tx, rel, close_when, not_closed) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING;
+
+-- Los que ya toca cerrar: los de `entrar` y, hasta el @verde (`$2`), los que lo esperan. Los `sin_decidir` no salen.
+-- name: PendingFixLinks :many
+SELECT * FROM issue_land_links WHERE project_id = $1 AND rel = 'fixes' AND state = 'pending'
+    AND (close_when = 'entrar' OR (close_when IN ('previo', 'verde') AND tx <= $2))
+ORDER BY tx, issue_number;
+
+-- name: DecideFixLinks :exec
+UPDATE issue_land_links SET close_when = $2 WHERE project_id = $1 AND rel = 'fixes' AND state = 'pending' AND close_when = 'sin_decidir';
+
+-- Cierre «sin esperar las pruebas»: queda atado a ese cambio mientras el cierre sea el mismo (`applied_at` = `closed_at`).
+-- name: MarkFixClosedByHand :exec
+UPDATE issue_land_links SET state = 'closed', close_when = 'a_mano', applied_at = $6
+WHERE project_id = $1 AND issue_project_id = $2 AND issue_number = $3 AND tx = $4 AND rel = $5;
+
+-- name: AppliedFixLinks :many
+SELECT * FROM issue_land_links WHERE project_id = $1 AND rel = 'fixes' AND state = 'closed' ORDER BY tx, issue_number;
+
+-- Un `fixes` de quien no puede cerrar ese issue se queda como mención.
+-- name: DemoteFixLink :exec
+UPDATE issue_land_links SET rel = 'refs', not_closed = $5 WHERE project_id = $1 AND issue_project_id = $2 AND issue_number = $3 AND tx = $4 AND rel = 'fixes';
+
+-- Alguien con permiso cierra el issue por un `fixes` que se quedó en mención: desde aquí es un cierre de ese cambio hecho a mano.
+-- name: CloseNotClosedFix :exec
+UPDATE issue_land_links SET rel = 'fixes', state = 'closed', close_when = 'a_mano', applied_at = $5
+WHERE project_id = $1 AND issue_project_id = $2 AND issue_number = $3 AND tx = $4 AND rel = 'refs' AND not_closed <> '';
+
+-- name: SetIssueLandLinkState :exec
+UPDATE issue_land_links SET state = $6, applied_at = now()
+WHERE project_id = $1 AND issue_project_id = $2 AND issue_number = $3 AND tx = $4 AND rel = $5;
+
+-- name: ListIssueLandLinks :many
+SELECT l.*, lp.slug AS land_project_slug, t.agent, t.motive, t.task, t.kind AS land_kind, t.landed_at,
+       COALESCE((SELECT r.tx FROM trunk_index r WHERE r.project_id = l.project_id AND r.kind = 'revert' AND r.of_tx = l.tx ORDER BY r.tx LIMIT 1), 0)::bigint AS reverted_by
+FROM issue_land_links l
+JOIN projects lp ON lp.id = l.project_id
+LEFT JOIN trunk_index t ON t.project_id = l.project_id AND t.tx = l.tx
+WHERE l.issue_project_id = $1 AND l.issue_number = $2 ORDER BY t.landed_at DESC NULLS LAST, l.tx DESC;
+
+-- name: RevertsOf :many
+SELECT tx, of_tx FROM trunk_index WHERE project_id = $1 AND kind = 'revert' AND of_tx = ANY($2::bigint[]);
+
+-- name: TrunkRange :many
+SELECT * FROM trunk_index WHERE project_id = $1 AND tx > $2 AND tx <= $3 ORDER BY tx LIMIT $4;
+
+-- name: TrunkTip :one
+SELECT COALESCE(max(tx), 0)::bigint FROM trunk_index WHERE project_id = $1;
+
+-- name: IssuesOfLand :many
+SELECT l.issue_project_id, ip.slug AS issue_project_slug, l.issue_number, l.rel, l.state, l.close_when, l.not_closed, i.title, i.state AS issue_state, i.close_reason
+FROM issue_land_links l
+JOIN issues i ON i.project_id = l.issue_project_id AND i.number = l.issue_number
+JOIN projects ip ON ip.id = l.issue_project_id
+WHERE l.project_id = $1 AND l.tx = $2 ORDER BY l.rel, (l.issue_project_id <> l.project_id), ip.slug, l.issue_number;
+
+-- name: IssueNoticeRecipients :many
+SELECT user_id FROM conv_subscriptions
+WHERE project_id = $1 AND subject_kind = 'issue' AND subject_key = $2 AND state = 'subscribed'
+ORDER BY created_at, user_id;
+
+-- name: AssignableUsers :many
+SELECT u.id, u.handle, u.display_name, u.kind FROM users u
+WHERE u.disabled_at IS NULL AND (
+    EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = $1 AND m.user_id = u.id)
+    OR (u.kind = 'agent' AND (u.responsible_org_id = $1 OR EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = $1 AND m.user_id = u.responsible_user_id))))
+ORDER BY u.kind, u.handle;
+
+-- name: KnownAgentNames :many
+SELECT name AS agent FROM trunk_counts WHERE project_id = $1 AND kind = 'agent' AND name <> '' ORDER BY name;
+
+-- name: MarkClosedNoticesRead :exec
+UPDATE conv_notices SET read_at = now() WHERE project_id = $1 AND subject_kind = 'issue' AND subject_key = $2 AND kind = 'closed' AND read_at IS NULL;
+
+-- name: InsertChangeMark :exec
+INSERT INTO change_marks (project_id, token, proposal, merger_id, closes, expect) VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: SetChangeMarkApproval :exec
+UPDATE change_marks SET approval = $3 WHERE project_id = $1 AND token = $2;
+
+-- La unión que se rechazó ya no cierra nada, aunque alguien copie su motivo en un cambio directo.
+-- name: VoidChangeMarks :exec
+UPDATE change_marks SET closes = '[]' WHERE project_id = $1 AND proposal = $2 AND tx IS NULL;
+
+-- La marca vale para un solo @N: el primero que la trae.
+-- name: ClaimChangeMark :one
+UPDATE change_marks SET tx = sqlc.arg(tx)::bigint
+WHERE project_id = sqlc.arg(project_id) AND token = sqlc.arg(token) AND (tx IS NULL OR tx = sqlc.arg(tx)::bigint) RETURNING *;
+
+-- name: GetChangeMark :one
+SELECT * FROM change_marks WHERE project_id = $1 AND token = $2;
+
+-- name: ChangeMarkByTx :one
+SELECT * FROM change_marks WHERE project_id = $1 AND tx = sqlc.arg(tx)::bigint LIMIT 1;

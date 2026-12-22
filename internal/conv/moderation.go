@@ -1,0 +1,278 @@
+package conv
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/store"
+)
+
+// Moderación de una conversación (COMUNIDAD §6.8): ocultar un comentario con su motivo y bloquear el hilo de un sujeto. Como el resto
+// del módulo, no decide permisos: quien llama ya comprobó que la persona modera. Ocultar no borra nada; quien modera ve el texto y
+// puede restaurarlo, y el resto solo ve que hubo un comentario oculto.
+
+// ErrLocked: el hilo está bloqueado y quien comenta no modera.
+var ErrLocked = errors.New("la conversación está bloqueada")
+
+// ErrBadReason: el motivo no es de la lista.
+var ErrBadReason = errors.New("motivo desconocido")
+
+// Reason es un motivo para ocultar un comentario o bloquear un hilo.
+type Reason struct{ Key, Label string }
+
+// HideReasons son los motivos para ocultar un comentario, como en GitHub.
+var HideReasons = []Reason{
+	{"spam", "Spam"},
+	{"abuso", "Abuso"},
+	{"fuera-de-tema", "Fuera de tema"},
+	{"resuelto", "Resuelto"},
+}
+
+// LockReasons son los motivos para bloquear un hilo. Vacío vale: se bloquea sin explicar.
+var LockReasons = []Reason{
+	{"", "Sin motivo"},
+	{"acalorado", "Demasiado acalorado"},
+	{"fuera-de-tema", "Fuera de tema"},
+	{"resuelto", "Resuelto"},
+	{"ruido", "Ruido o spam"},
+}
+
+func inReasons(list []Reason, k string) bool {
+	for _, r := range list {
+		if r.Key == k {
+			return true
+		}
+	}
+	return false
+}
+
+// ReasonLabel es el nombre de un motivo (de ocultar o de bloquear).
+func ReasonLabel(k string) string {
+	for _, l := range [][]Reason{HideReasons, LockReasons} {
+		for _, r := range l {
+			if r.Key == k && k != "" {
+				return r.Label
+			}
+		}
+	}
+	return ""
+}
+
+// Hidden dice que un comentario está oculto por moderación.
+type Hidden struct {
+	Reason string
+	By     string
+	At     time.Time
+}
+
+// Lock dice que el hilo de un sujeto está bloqueado.
+type Lock struct {
+	Reason string
+	By     string
+	At     time.Time
+}
+
+type moderatorKey struct{}
+
+// WithModerator marca el contexto de quien modera el proyecto: puede comentar en un hilo bloqueado. Lo pone la capa web, que es
+// la que sabe de permisos.
+func WithModerator(ctx context.Context) context.Context {
+	return context.WithValue(ctx, moderatorKey{}, true)
+}
+
+func isModerator(ctx context.Context) bool { v, _ := ctx.Value(moderatorKey{}).(bool); return v }
+
+type guardKey struct{}
+
+// WithGuard ata a la escritura una comprobación que corre dentro de su misma transacción, antes de escribir: si la regla de quién
+// puede escribir mira otra fila, la bloquea ahí (issues.Service.RewriteGuard).
+func WithGuard(ctx context.Context, guard func(context.Context, store.Querier) error) context.Context {
+	return context.WithValue(ctx, guardKey{}, guard)
+}
+
+func guarded(ctx context.Context, q store.Querier) error {
+	if g, ok := ctx.Value(guardKey{}).(func(context.Context, store.Querier) error); ok {
+		return g(ctx, q)
+	}
+	return nil
+}
+
+// Writable dice si se puede escribir en el sujeto: en una conversación o un objeto bloqueado (Kind.Locked) solo quien el contexto
+// marca con WithModerator (quien modera o hace triaje). Comentar, editar, marcar casillas, reescribir la descripción y revisar
+// pasan por aquí; borrar lo propio, no.
+func (s *Service) Writable(ctx context.Context, sub Subject) error {
+	if isModerator(ctx) {
+		return nil
+	}
+	if err := s.checkLocked(ctx, sub); err != nil {
+		return err
+	}
+	if k, ok := s.KindOf(sub.Kind); ok && k.Locked != nil {
+		locked, err := k.Locked(ctx, s.q, sub.Project.ID, sub.Key)
+		if err != nil {
+			return err
+		}
+		if locked {
+			return ErrLocked
+		}
+	}
+	return nil
+}
+
+func subjectOf(c store.ConvComment) Subject {
+	return Subject{Project: Project{ID: c.ProjectID}, Kind: c.SubjectKind, Key: c.SubjectKey}
+}
+
+// HideComment oculta un comentario o una descripción: con las mismas reglas (ReadsText). changed dice si cambió algo (ocultar dos veces no hace nada); devuelve el comentario para que
+// quien llama anote lo que corresponda (por ejemplo la reputación de quien lo escribió si el motivo es spam).
+func (s *Service) HideComment(ctx context.Context, id uuid.UUID, actor Actor, reason string) (c store.ConvComment, changed bool, err error) {
+	if !inReasons(HideReasons, reason) {
+		return c, false, ErrBadReason
+	}
+	if !actor.valid() {
+		return c, false, errors.New("conv: falta quién modera")
+	}
+	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		var err error
+		// La fila queda bloqueada: una eliminación en curso termina antes, y la que venga ya lo ve oculto.
+		if c, err = q.LockComment(ctx, id); err != nil || c.PendingBy != nil {
+			return ErrNotFound
+		}
+		chain, err := q.CommentChain(ctx, id)
+		if err != nil {
+			return err
+		}
+		// Si se trasladó, se oculta también donde se ve ahora.
+		for _, x := range forward(chain, id) {
+			row, err := q.LockComment(ctx, x)
+			if err != nil {
+				return err
+			}
+			if _, err = q.GetConvHidden(ctx, &x); err == nil {
+				continue
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if _, err = q.InsertConvHidden(ctx, store.InsertConvHiddenParams{ProjectID: row.ProjectID, SubjectKind: row.SubjectKind, SubjectKey: row.SubjectKey, CommentID: &x, Reason: reason, ByID: actor.UserID, ByName: actor.Name}); err != nil {
+				return err
+			}
+			changed = true
+		}
+		return nil
+	})
+	return c, changed, err
+}
+
+// ShowComment restaura un comentario oculto, con sus traslados, y devuelve cómo estaba (nil si no estaba oculto). by es quien lo
+// restaura: si escribió en el texto y lo ocultó otra persona, no puede (ErrOwnRestore): restaurar y eliminar después sería
+// deshacer solo lo que hizo otro (D111).
+func (s *Service) ShowComment(ctx context.Context, id, by uuid.UUID) (*Hidden, error) {
+	var prev *Hidden
+	if by != uuid.Nil {
+		if err := s.restorable(ctx, id, by); err != nil {
+			return nil, err
+		}
+	}
+	err := s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		chain, err := q.CommentChain(ctx, id)
+		if err != nil {
+			return err
+		}
+		ids := []uuid.UUID{id}
+		for _, x := range chain {
+			if x.ID != id {
+				ids = append(ids, x.ID)
+			}
+		}
+		for _, x := range ids {
+			h, err := q.GetConvHidden(ctx, &x)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if _, err := q.DeleteConvHidden(ctx, &x); err != nil {
+				return err
+			}
+			if prev == nil {
+				prev = &Hidden{Reason: h.Reason, By: h.ByName, At: h.CreatedAt.Time}
+			}
+		}
+		return nil
+	})
+	return prev, err
+}
+
+// IsHidden dice si el comentario está oculto por moderación.
+func (s *Service) IsHidden(ctx context.Context, id uuid.UUID) (bool, error) {
+	_, err := s.q.GetConvHidden(ctx, &id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// LockSubject bloquea el hilo: desde ahora solo comenta quien modera. Registra el hecho en la línea de tiempo.
+func (s *Service) LockSubject(ctx context.Context, sub Subject, actor Actor, reason string) error {
+	if err := s.subjectOK(sub); err != nil {
+		return err
+	}
+	if !inReasons(LockReasons, reason) {
+		return ErrBadReason
+	}
+	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		if _, err := q.InsertConvLock(ctx, store.InsertConvLockParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key, Reason: reason, ByID: actor.UserID, ByName: actor.Name}); err != nil {
+			return err
+		}
+		return s.event(ctx, q, sub, actor, "locked", map[string]any{"reason": reason})
+	})
+}
+
+// UnlockSubject abre el hilo otra vez. Dice si estaba bloqueado.
+func (s *Service) UnlockSubject(ctx context.Context, sub Subject, actor Actor) (bool, error) {
+	if err := s.subjectOK(sub); err != nil {
+		return false, err
+	}
+	var was bool
+	err := s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		n, err := q.DeleteConvLock(ctx, store.DeleteConvLockParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key})
+		if err != nil || n == 0 {
+			return err
+		}
+		was = true
+		return s.event(ctx, q, sub, actor, "unlocked", nil)
+	})
+	return was, err
+}
+
+// LockOf dice si el hilo del sujeto está bloqueado (nil si no).
+func (s *Service) LockOf(ctx context.Context, sub Subject) (*Lock, error) {
+	r, err := s.q.GetConvLock(ctx, store.GetConvLockParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &Lock{Reason: r.Reason, By: r.ByName, At: r.CreatedAt.Time}, nil
+}
+
+// checkLocked frena un comentario nuevo en un hilo bloqueado, salvo si quien lo escribe modera.
+func (s *Service) checkLocked(ctx context.Context, sub Subject) error {
+	if isModerator(ctx) {
+		return nil
+	}
+	lk, err := s.LockOf(ctx, sub)
+	if err != nil {
+		return err
+	}
+	if lk != nil {
+		return ErrLocked
+	}
+	return nil
+}

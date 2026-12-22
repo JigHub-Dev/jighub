@@ -1,0 +1,102 @@
+// Package index mantiene el índice reconstruible del tronco: una copia de los metadatos del `log` de jigd en la base
+// de jighub para listar y buscar sin llamar a jigd. La verdad sigue siendo jigd; el índice se puede borrar y rehacer.
+package index
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"jighub/internal/autoria"
+	"jighub/internal/jigd"
+	"jighub/internal/store"
+)
+
+const batch = 200
+
+// Refresh trae del tronco de jigd los @N que el índice no tiene y devuelve cuántos añadió y la punta. Va de los más viejos a los
+// nuevos y guarda el avance por tanda: con una historia larga, un corte (el plazo de la página o del trabajo) no pierde lo hecho.
+func Refresh(ctx context.Context, q store.Querier, jd *jigd.Client, project store.Project) (added int, tip uint64, err error) {
+	head, err := jd.Log(ctx, project.JigdProject, 0, 0, 1)
+	if err != nil {
+		return 0, 0, fmt.Errorf("índice de %s: %w", project.Slug, err)
+	}
+	tip = head.Tip
+	state, err := q.GetIndexState(ctx, project.ID)
+	var done int64
+	switch {
+	case err == nil:
+		done = state.IndexedTip
+	case !errors.Is(err, pgx.ErrNoRows): // empezar de cero por un fallo de lectura haría retroceder el avance guardado
+		return 0, tip, fmt.Errorf("índice de %s: %w", project.Slug, err)
+	}
+	if int64(tip) <= done {
+		return 0, tip, nil
+	}
+	// Con mucho atraso, antes los más nuevos: la lista del tronco los enseña mientras se pone al día el resto. No cuentan como
+	// avance ni como añadidos; su tanda los vuelve a guardar.
+	if tip-uint64(done) > batch {
+		if _, err := indexRange(ctx, q, jd, project, tip-batch+1, tip); err != nil {
+			return 0, tip, err
+		}
+	}
+	for from := uint64(done) + 1; from <= tip; from += batch {
+		end := min(from+batch-1, tip)
+		n, err := indexRange(ctx, q, jd, project, from, end)
+		added += n
+		if err != nil {
+			return added, tip, err
+		}
+		if err := q.SetIndexState(ctx, store.SetIndexStateParams{ProjectID: project.ID, IndexedTip: int64(end)}); err != nil {
+			return added, tip, err
+		}
+	}
+	return added, tip, nil
+}
+
+// indexRange guarda los registros de @from a @to y devuelve cuántos fueron. jig los da del más nuevo al más viejo.
+func indexRange(ctx context.Context, q store.Querier, jd *jigd.Client, project store.Project, from, to uint64) (n int, err error) {
+	for {
+		res, err := jd.Log(ctx, project.JigdProject, from, to, batch)
+		if err != nil {
+			return n, fmt.Errorf("índice de %s: %w", project.Slug, err)
+		}
+		if len(res.Records) == 0 {
+			return n, nil
+		}
+		lowest := res.Records[0].Tx
+		for _, r := range res.Records {
+			if err := upsert(ctx, q, project.ID, r); err != nil {
+				return n, err
+			}
+			if err := autoria.Observar(ctx, q, project.ID, r); err != nil {
+				return n, fmt.Errorf("autoría de %s: %w", project.Slug, err)
+			}
+			n++
+			lowest = min(lowest, r.Tx)
+		}
+		if lowest <= from {
+			return n, nil
+		}
+		to = lowest - 1
+	}
+}
+
+func upsert(ctx context.Context, q store.Querier, project uuid.UUID, r jigd.Record) error {
+	var of *int64
+	if r.Kind.Of != nil {
+		v := int64(*r.Kind.Of)
+		of = &v
+	}
+	return q.UpsertTrunkRecord(ctx, store.UpsertTrunkRecordParams{
+		ProjectID: project, Tx: int64(r.Tx), Parent: int64(r.Parent), Kind: r.Kind.Type, OfTx: of,
+		Agent: r.Agent, Model: r.Model, Human: r.Human, Motive: r.Motive, Task: r.Task, Folder: r.Folder,
+		Files: int32(r.Files), HasNotes: r.HasNotes,
+		LandedAt: pgtype.Timestamptz{Time: time.UnixMilli(r.TimeUnixMs), Valid: true},
+	})
+}

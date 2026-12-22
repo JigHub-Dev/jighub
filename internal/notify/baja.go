@@ -1,0 +1,106 @@
+package notify
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/store"
+)
+
+// Categorías del correo de avisos: cada una tiene su interruptor y su enlace de baja.
+const (
+	CatMention = "mencion"
+	CatReply   = "respuesta"
+	CatReview  = "revision"
+	CatMerge   = "union"
+	CatProject = "proyecto" // excepciones de operación; apagadas salvo que se enciendan los inmediatos
+	CatDigest  = "resumen"
+	// CatInvite es una invitación por contestar: alguien espera respuesta, así que sale aunque no haya encendido los inmediatos. Se
+	// apaga como lo demás dirigido a la persona.
+	CatInvite = "invitacion"
+	CatAll    = "todos" // solo existe en los enlaces de baja
+)
+
+// PersonalCategories es lo dirigido a la persona: llega por correo salvo que lo apague. En el orden de sus ajustes.
+var PersonalCategories = []string{CatMention, CatReply, CatReview, CatMerge, CatInvite}
+
+var categoryLabels = map[string]string{
+	CatMention: "menciones",
+	CatReply:   "respuestas",
+	CatReview:  "revisiones de lo tuyo",
+	CatMerge:   "uniones de lo tuyo",
+	CatInvite:  "invitaciones",
+	CatProject: "avisos de operación de tus proyectos",
+	CatDigest:  "resúmenes",
+	CatAll:     "todos los avisos",
+}
+
+// CategoryLabel es cómo se nombra una categoría a la persona.
+func CategoryLabel(cat string) string { return categoryLabels[cat] }
+
+// UnsubscribePath es la página de baja: se abre sin sesión y la autoriza el token.
+const UnsubscribePath = "/avisos/baja"
+
+// UnsubscribeKey deriva de la clave maestra de la instalación la que firma los enlaces de baja.
+func UnsubscribeKey(master []byte) []byte {
+	mac := hmac.New(sha256.New, master)
+	mac.Write([]byte("jighub:baja-correo:v1"))
+	return mac.Sum(nil)
+}
+
+var tokenEncoding = base64.RawURLEncoding
+
+func sign(key, payload []byte) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write(payload)
+	return mac.Sum(nil)
+}
+
+// UnsubscribeToken firma «esta persona no quiere más esta categoría». No caduca (el enlace de un correo viejo tiene que
+// seguir sirviendo) y no da acceso a nada: solo apaga.
+func UnsubscribeToken(key []byte, user uuid.UUID, category string) string {
+	payload := append(user[:], category...)
+	return tokenEncoding.EncodeToString(payload) + "." + tokenEncoding.EncodeToString(sign(key, payload))
+}
+
+// ParseUnsubscribeToken comprueba la firma y devuelve de quién y de qué es el enlace.
+func ParseUnsubscribeToken(key []byte, token string) (uuid.UUID, string, bool) {
+	head, tail, ok := strings.Cut(token, ".")
+	if !ok || len(key) == 0 || len(token) > 200 {
+		return uuid.Nil, "", false
+	}
+	payload, err1 := tokenEncoding.DecodeString(head)
+	mac, err2 := tokenEncoding.DecodeString(tail)
+	if err1 != nil || err2 != nil || len(payload) <= 16 || !hmac.Equal(mac, sign(key, payload)) {
+		return uuid.Nil, "", false
+	}
+	cat := string(payload[16:])
+	if categoryLabels[cat] == "" {
+		return uuid.Nil, "", false
+	}
+	return uuid.UUID(payload[:16]), cat, true
+}
+
+// Unsubscribe apaga el correo de una categoría. Solo apaga: no cambia la dirección ni los avisos de la web.
+func Unsubscribe(ctx context.Context, q store.Querier, user uuid.UUID, category string) error {
+	p := store.UnsubscribeMailParams{UserID: user, Off: []string{}}
+	switch {
+	case slices.Contains(PersonalCategories, category):
+		p.Off = []string{category}
+	case category == CatProject:
+		p.StopImmediate = true
+	case category == CatDigest:
+		p.StopDigest = true
+	case category == CatAll:
+		p.Off, p.StopImmediate, p.StopDigest = PersonalCategories, true, true
+	default:
+		return nil
+	}
+	return q.UnsubscribeMail(ctx, p)
+}

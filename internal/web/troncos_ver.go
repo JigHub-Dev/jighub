@@ -1,0 +1,100 @@
+package web
+
+import (
+	"net/http"
+	"regexp"
+	"strings"
+
+	"jighub/internal/authz"
+	"jighub/internal/jigd"
+	"jighub/internal/store"
+	"jighub/internal/trunks"
+)
+
+// La página de un tronco que no es `principal`: resumen, cambios recientes, marcadores e injertos. Lee de jig con `trunk`
+// (jigd.WithTrunk). Su código, su historia y su lista de cambios son las pantallas de Código, Tronco e Historia con el tronco en la
+// dirección (code_troncos.go); esta página enlaza a ellas.
+
+// trunkLogRows son los cambios recientes que enseña la página de un tronco.
+const trunkLogRows = 30
+
+var trunkNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]{0,63}$`)
+
+// trunkParam devuelve el tronco que pide un `?tronco=` o un campo `tronco`: "" es `principal` (o un valor que no es un nombre de tronco).
+func trunkParam(v string) string {
+	v = strings.TrimSpace(v)
+	if v == trunks.Principal || !trunkNameRE.MatchString(v) {
+		return ""
+	}
+	return v
+}
+
+// trunkHref es el enlace al resumen de un tronco (o a la portada del proyecto, si es principal).
+func trunkHref(base, name string) string {
+	if name == "" || name == trunks.Principal {
+		return base + "/"
+	}
+	return base + "/troncos/ver?tronco=" + qs(name)
+}
+
+// TrunkViewVM es la página de un tronco.
+type TrunkViewVM struct {
+	Page
+	Base    string
+	T       trunks.Trunk
+	Ov      trunks.Overview
+	Changes []jigd.Record
+	Markers []MarkerRow
+	CanLand bool
+	Alert   string
+	// Aviso de lectura: lo que no se pudo leer de jig sin que la página deje de servir.
+	Notes []string
+}
+
+func (s *Server) trunkView(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	ctx := r.Context()
+	name := trunkParam(r.URL.Query().Get("tronco"))
+	if name == "" { // `principal` se mira con las pantallas de siempre
+		http.Redirect(w, r, trunkHref(ref.Base(), ""), http.StatusSeeOther)
+		return
+	}
+	pg, err := s.projectPage(ctx, ref, u, "troncos", name, Crumb{Label: "Troncos", Href: ref.Base() + "/troncos"}, Crumb{Label: name})
+	if err != nil {
+		s.jigdFail(w, r, err)
+		return
+	}
+	ts, ov, _, err := s.trunks.List(ctx, ref.Project, s.principalState(ctx, ref, *pg.Status))
+	if err != nil {
+		s.jigdFail(w, r, err)
+		return
+	}
+	vm := TrunkViewVM{Page: pg, Base: ref.Base(), Ov: ov, CanLand: s.can(ctx, u, authz.ProjectLand, ref)}
+	found := false
+	for _, t := range ts {
+		if t.Name == name {
+			vm.T, found = t, true
+			break
+		}
+	}
+	if !found {
+		s.fail(w, r, http.StatusNotFound, "Ese tronco no existe", "No hay un tronco llamado «"+name+"» en este proyecto. Mira la lista de troncos para ver cuáles hay.")
+		return
+	}
+	s.titleMotives(ctx, ref.Project.ID, &vm.T.Purpose)
+	if kind, text := s.takeFlash(w, r); text != "" {
+		vm.Flash, vm.FlashKind = text, kind
+	}
+	tctx := jigd.WithTrunk(ctx, name)
+	if recs, err := s.jd.Log(tctx, ref.Project.JigdProject, 0, 0, trunkLogRows); err == nil {
+		vm.Changes = recs.Records
+		s.titleMotives(ctx, ref.Project.ID, motiveFields(vm.Changes, func(r *jigd.Record) *string { return &r.Motive })...)
+	} else {
+		vm.Notes = append(vm.Notes, ownFault(ctx, "No pudimos leer los cambios del tronco. Recarga en un momento.", err))
+	}
+	if ms, err := s.trunks.Markers(tctx, ref.Project, trunks.PrincipalState{}); err == nil {
+		for _, m := range ms {
+			vm.Markers = append(vm.Markers, s.markerRow(ctx, ref, name, m))
+		}
+	}
+	s.render(w, r, http.StatusOK, trunkViewPage(vm))
+}

@@ -1,0 +1,108 @@
+package web
+
+import (
+	"jighub/internal/web/ui"
+)
+
+templ forksPageView(vm ForksVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Derivados de { vm.Ref.Project.Name }</h1>
+					<p>Un derivado es un proyecto completo, de otra persona u organización, que recuerda de dónde viene. Evoluciona solo; no es una rama.</p>
+				</div>
+				<div class="pagina-acciones">
+					if codeClosed(ctx) {
+						@closedNote()
+					} else {
+						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Derivar este proyecto", Href: vm.Ref.Base() + "/derivar", Icon: "git-fork"})
+					}
+				</div>
+			</header>
+			if vm.Origin != nil {
+				<section class="seccion" aria-labelledby="or-t">
+					<h2 id="or-t">Origen</h2>
+					<p>
+						Este proyecto es un derivado de
+						if vm.Origin.Href != "" {
+							<a href={ templ.SafeURL(vm.Origin.Href) }>{ vm.Origin.Title }</a>
+						} else {
+							<b>un proyecto que no está a la vista</b>
+						}
+						<span>{ originTail(vm.Origin) }</span>
+					</p>
+					@originAheadLine(vm.Origin)
+				</section>
+			}
+			<section class="seccion" aria-labelledby="de-t">
+				<h2 id="de-t">Derivados <span class="mut">{ itoaC(vm.Total) }</span></h2>
+				@projectCards(vm.Forks, "Todavía nadie derivó este proyecto, o los derivados no son públicos.")
+			</section>
+		</div>
+	}
+}
+
+templ forkFormView(vm ForkFormVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Derivar { vm.Ref.Project.Name }</h1>
+					<p>Creas un proyecto tuyo que recuerda de dónde viene. Nace privado: un derivado nunca es más visible que su origen, y tú decides cuándo abrirlo si el original es público.</p>
+				</div>
+			</header>
+			if len(vm.Orgs) == 0 {
+				@ui.EmptyState("No tienes dónde crearlo", "Para derivar necesitas ser mantenedor de una organización. Crea la tuya en Organizaciones.", ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Organizaciones", Href: "/orgs"}))
+			} else {
+				<form class="form" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/derivar") } novalidate>
+					<label class="campo">
+						<span class="campo-etiqueta">Organización</span>
+						<select class="entrada" name="org">
+							for _, o := range vm.Orgs {
+								<option value={ o.Slug }>{ o.Name }</option>
+							}
+						</select>
+					</label>
+					@ui.TextInput(ui.FieldProps{ID: "d-nombre", Name: "nombre", Label: "Nombre del proyecto de jig", Value: vm.Slug, Required: true, Hint: "Letras minúsculas, números, punto, guion y guion bajo. El nombre del proyecto de jig es único en todo el servidor."})
+					@ui.TextInput(ui.FieldProps{ID: "d-titulo", Name: "titulo", Label: "Título", Value: vm.Name, Optional: true})
+					@ui.TextInput(ui.FieldProps{ID: "d-corte", Name: "corte", Label: "Cortar en @N", Value: vm.Tx, Optional: true, Hint: "Vacío: la punta del tronco cuando se copie."})
+					<label class="marca-fila"><input type="checkbox" name="sin_notas"/> <span>No copiar las notas largas de los cambios (cada cambio conserva el hash y el tamaño de las suyas)</span></label>
+					@ui.Flash("info", "jig copia el proyecto con su historia, sus notas y sus enlaces, y comparte el almacén con el original, así que casi no ocupa. El derivado nace sin verificar y sin carpetas, aprobaciones ni marcadores. Hasta ahora solo se copia el tronco principal.")
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear el derivado", Icon: "git-fork", Type: "submit"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: vm.Ref.Base()})
+					</div>
+				</form>
+			}
+		</div>
+	}
+}
+
+templ copyStateView(vm CopyStateVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Derivar { vm.Ref.Project.Name }</h1>
+				</div>
+			</header>
+			<div id="copia" { copyPoll(vm)... }>
+				switch {
+					case vm.Waiting:
+						@ui.Flash("info", "En cola: tu copia empieza sola en cuanto haya sitio. Puedes cerrar esta página: si sale bien, el derivado aparece entre tus proyectos.")
+					case vm.Result.Error != "":
+						@ui.Flash("peligro", vm.Result.Error)
+						<div class="form-acciones">
+							@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Volver a pedirla", Href: vm.Ref.Base() + "/derivar"})
+						</div>
+					default:
+						@ui.Flash("info", "Derivado creado. Nace privado y sin verificar.")
+						<div class="form-acciones">
+							@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Abrir el derivado", Href: vm.Result.URL})
+						</div>
+				}
+			</div>
+		</div>
+	}
+}

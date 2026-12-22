@@ -1,0 +1,70 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+// testsTab es la pestaña Pruebas de un cambio: dónde está respecto al verde y qué fallos le atribuye el verificador.
+templ testsTab(vm ChangeVM) {
+	if vm.Cov != nil {
+		{{ kind, label, detail := positionTxt(*vm.Cov, vm.Status) }}
+		<section class="seccion" aria-labelledby="pr-t">
+			<h2 id="pr-t">Cómo lo cubrió el verificador</h2>
+			<p>
+				@ui.Pill(kind, label)
+				<span class="mut">{ detail }</span>
+				if label == "sin probar" && vm.Status != nil && vm.Status.sinRunner() {
+					@conectarMaquina(vm.CanSettings)
+				}
+			</p>
+			if vm.Cov.CoveredBy != nil || vm.Cov.FailedIn != nil || vm.Cov.RevertedBy != nil {
+			<dl class="vivo-datos">
+				if vm.Cov.CoveredBy != nil {
+					<div><dt>Corrida que lo cubre</dt><dd class="mono">{ runTxt(*vm.Cov.CoveredBy) }</dd></div>
+				}
+				if vm.Cov.FailedIn != nil {
+					<div><dt>Corrida que falló</dt><dd class="mono">{ runTxt(*vm.Cov.FailedIn) }</dd></div>
+				}
+				if vm.Cov.RevertedBy != nil {
+					<div><dt>Revertido por</dt><dd><a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(*vm.Cov.RevertedBy, 10)) }>{ "@" + strconv.FormatUint(*vm.Cov.RevertedBy, 10) }</a></dd></div>
+				}
+				<div><dt>Fallos</dt><dd>{ strconv.Itoa(vm.Cov.Counts.Fail) }</dd></div>
+				<div><dt>Inestables</dt><dd>{ strconv.Itoa(vm.Cov.Counts.Flaky) }</dd></div>
+				<div><dt>Pasaron</dt><dd>{ countTxt(vm.Cov.Counts.Pass) }</dd></div>
+			</dl>
+			}
+		</section>
+		<section class="seccion" aria-labelledby="fa-t">
+			<h2 id="fa-t">Pruebas que fallaron</h2>
+			if len(vm.Cov.Failures) == 0 {
+				<p class="mut">Ninguna prueba fallada atribuida a este cambio.</p>
+			} else {
+				<ul class="corridas" role="list">
+					for _, f := range vm.Cov.Failures {
+						<li>
+							if f.Flaky {
+								@ui.PillIcon("aviso", "triangle-alert", "inestable")
+							} else {
+								@ui.PillIcon("peligro", "circle-x", "falló")
+							}
+							<span class="mono reciente-motivo" title={ f.Package }>{ f.Test }</span>
+							if f.File != "" {
+								<span class="mono mut">{ f.File }:{ strconv.Itoa(f.Line) }</span>
+							}
+						</li>
+					}
+				</ul>
+			}
+			<p class="mut panel-nota">jig solo sabe qué pruebas fallaron, no cuáles pasaron: no hay una lista completa por prueba. El archivo y la línea salen si el proyecto configura <code>[verify] failure_format</code>.</p>
+		</section>
+	}
+}
+
+func countTxt(n *int) string {
+	if n == nil {
+		return "no se sabe"
+	}
+	return strconv.Itoa(*n)
+}

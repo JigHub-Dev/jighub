@@ -1,0 +1,693 @@
+package migrate
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/issueimport"
+	"jighub/internal/issues"
+	"jighub/internal/labels"
+	"jighub/internal/md"
+	"jighub/internal/motivo"
+	"jighub/internal/releases"
+	"jighub/internal/store"
+	"jighub/internal/trunks"
+)
+
+// Las piezas que no son el código. Todas son idempotentes: lo que ya está en el proyecto se cuenta como «ya estaba» y no se toca (en
+// jighub alguien pudo editarlo), y lo que no se pudo traer o enlazar queda anotado en migration_notes con su porqué.
+
+func (r *runner) addNote(ctx context.Context, piece, ref, message, body, link string) {
+	err := r.s.Q.AddMigrationNote(ctx, store.AddMigrationNoteParams{MigrationID: r.m.ID, Piece: piece, Ref: ref, Message: motivo.Limpio(message), Body: clip(body, 100000), Url: link})
+	if err != nil {
+		slog.Warn("migrar: no se pudo anotar", "migración", r.m.ID, "referencia", ref, "error", err)
+		r.s.note(ctx, r.m.ID, "No se pudo anotar «%s».", ref)
+	}
+}
+
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
+// label es el nombre del origen para la persona.
+func (r *runner) label() string {
+	switch r.m.Provider {
+	case "github":
+		return "GitHub"
+	case "gitlab":
+		return "GitLab"
+	}
+	return r.m.Provider
+}
+
+// ---- etiquetas ----
+
+var hexColor = regexp.MustCompile(`^[0-9a-f]{6}$`)
+
+func normColor(c string) string {
+	c = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(c), "#"))
+	if !hexColor.MatchString(c) {
+		return "6b7280"
+	}
+	return c
+}
+
+// labelIDs devuelve el id de cada etiqueta de origen en el proyecto, creándola con su color y su descripción si no está. El nombre se
+// compara sin distinguir mayúsculas contra las del proyecto y las heredadas de la organización. created cuenta las que creó.
+func (r *runner) labelIDs(ctx context.Context, in []Label) (ids []uuid.UUID, created int, err error) {
+	if r.labelCache == nil {
+		have, err := r.s.Labels.Effective(ctx, r.cp)
+		if err != nil {
+			return nil, 0, err
+		}
+		r.labelCache = map[string]uuid.UUID{}
+		for _, l := range have {
+			r.labelCache[strings.ToLower(l.Name)] = l.ID
+		}
+	}
+	seen := map[uuid.UUID]bool{}
+	for _, l := range in {
+		name := issues.CleanLabelName(l.Name)
+		if name == "" {
+			continue
+		}
+		id, ok := r.labelCache[strings.ToLower(name)]
+		if !ok {
+			desc := strings.TrimSpace(l.Description)
+			if utf8.RuneCountInString(desc) > 200 {
+				desc = string([]rune(desc)[:200])
+			}
+			made, err := r.s.Labels.Create(ctx, r.cp, false, labels.Input{Name: name, Color: normColor(l.Color), Description: desc})
+			if err != nil {
+				if errors.Is(err, labels.ErrTaken) { // otra sesión la creó entre una consulta y otra
+					r.labelCache = nil
+					return r.labelIDs(ctx, in)
+				}
+				return nil, created, err
+			}
+			id = made.ID
+			r.labelCache[strings.ToLower(name)] = id
+			created++
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return ids, created, nil
+}
+
+func (r *runner) labelsPiece(ctx context.Context, pr *progress) error {
+	return r.prov.Labels(ctx, func(l Label) error {
+		if pr.total >= issueimport.DefaultLimits.Labels {
+			return overLimit("solo se traen %d etiquetas", pr.total)
+		}
+		l.Name, l.Color, l.Description = issueimport.Clip(l.Name, 200), issueimport.Clip(l.Color, 10), issueimport.Clip(l.Description, 1000)
+		pr.total++
+		_, n, err := r.labelIDs(ctx, []Label{l})
+		switch {
+		case err == nil && n > 0:
+			pr.created++
+		case err == nil:
+			pr.existing++
+		case errors.Is(err, labels.ErrName), errors.Is(err, labels.ErrColor), errors.Is(err, labels.ErrDesc):
+			pr.failed++
+			r.addNote(ctx, PieceLabels, l.Name, "jighub no admite esa etiqueta: "+err.Error(), "", "")
+		default:
+			return err
+		}
+		return pr.tick(ctx)
+	})
+}
+
+// ---- hitos ----
+
+func (r *runner) milestonesPiece(ctx context.Context, pr *progress) error {
+	return r.prov.Milestones(ctx, func(m Milestone) error {
+		if pr.total >= issueimport.DefaultLimits.Milestones {
+			return overLimit("solo se traen %d hitos", pr.total)
+		}
+		m.Title, m.Description = issueimport.Clip(m.Title, 500), issueimport.Clip(m.Description, maxBodyText)
+		pr.total++
+		created, err := r.s.Issues.EnsureMilestone(ctx, r.cp, issues.ImportMilestone{Title: m.Title, Description: m.Description, Due: m.Due, Closed: m.Closed}, r.by)
+		switch {
+		case err != nil:
+			return err
+		case created:
+			pr.created++
+		default:
+			pr.existing++
+		}
+		return pr.tick(ctx)
+	})
+}
+
+// ---- issues ----
+
+func (r *runner) issuesPiece(ctx context.Context, pr *progress) error {
+	ii, ok := r.prov.(IssueImporter)
+	if !ok {
+		return &failure{code: "issues", permanent: true, msg: "Este origen todavía no sabe traer issues."}
+	}
+	apply := func(x IssueProgress) {
+		pr.total, pr.created, pr.existing, pr.failed = x.Total, x.Created, x.Unchanged+x.Updated, x.Failed
+		pr.detail = ""
+		if x.Skipped > 0 {
+			pr.detail = fmt.Sprintf("%d de la lista eran pull requests: se traen en su paso", x.Skipped)
+			if x.SkippedNote != "" {
+				pr.detail = x.SkippedNote
+			}
+		}
+		pr.flush(ctx, false)
+	}
+	res, err := ii.ImportIssues(ctx, IssueEnv{Project: r.cp, IncludeClosed: r.m.IncludeClosed, By: r.by, Manager: r.s.IssueMgr, Check: r.canceled}, apply)
+	pr.total, pr.created, pr.existing, pr.failed = res.Total, res.Created, res.Unchanged+res.Updated, res.Failed
+	if res.Skipped > 0 { // el aviso de progreso solo sale cada segundo: una importación corta lo dejaría sin decir
+		pr.detail = fmt.Sprintf("%d de la lista eran pull requests: se traen en su paso", res.Skipped)
+		if res.SkippedNote != "" {
+			pr.detail = res.SkippedNote
+		}
+	}
+	if r.m.Provider == "gitlab" && r.m.TokenSealed == nil && res.Total > 0 {
+		if pr.detail != "" {
+			pr.detail += "; "
+		}
+		pr.detail += "Sin token, GitLab no da los comentarios"
+	}
+	for _, e := range res.Errors {
+		ref, msg, _ := strings.Cut(e, ": ")
+		r.addNote(ctx, PieceIssues, ref, "No se pudo traer: "+msg, "", "")
+	}
+	for _, e := range res.Omitted {
+		r.addNote(ctx, PieceIssues, "", "Quedó fuera: "+e, "", "")
+	}
+	return err
+}
+
+// ---- versiones ----
+
+var tagRE = regexp.MustCompile(`[^a-z0-9._-]`)
+
+// NormalizeTag deja el nombre de una versión como lo admite el marcador de jig: minúsculas, números y «._-», empezando por una letra
+// (si no, se le antepone «v») y de hasta 64 caracteres. «V1.0-RC1» queda «v1.0-rc1»; «2024.1» queda «v2024.1».
+func NormalizeTag(t string) string {
+	t = tagRE.ReplaceAllString(strings.ToLower(strings.TrimSpace(t)), "-")
+	if t == "" {
+		return ""
+	}
+	if t[0] < 'a' || t[0] > 'z' {
+		t = "v" + t
+	}
+	if len(t) > 64 {
+		t = t[:64]
+	}
+	return t
+}
+
+// index arma, la primera vez que hace falta, la tabla de SHA a @N: los del espejo de jig y, por encima, los del origen que guardó la
+// importación del proyecto (tras una fusión, el espejo ya no tiene los mismos SHA que el origen).
+func (r *runner) index(ctx context.Context) (*CommitIndex, error) {
+	if r.ix != nil {
+		return r.ix, nil
+	}
+	if r.s.Mirror == nil {
+		return nil, &failure{code: "sin-espejo", permanent: true, msg: "jighub no tiene conexión con jigd para ubicar los commits."}
+	}
+	ix, err := BuildIndex(ctx, r.s.Mirror, r.proj.JigdProject)
+	if err != nil {
+		return nil, err
+	}
+	imported, err := r.s.Q.ListSourceCommits(ctx, r.proj.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range imported {
+		ix.Add(c.Sha, Place{Tx: uint64(c.Tx), Exact: c.Exact})
+	}
+	r.ix = ix
+	return ix, nil
+}
+
+func short(sha string) string {
+	if len(sha) > 8 {
+		return sha[:8]
+	}
+	return sha
+}
+
+func fmtDay(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02")
+}
+
+// releaseNotes son las notas de origen con sus referencias neutralizadas y una nota al pie con el origen.
+func (r *runner) releaseNotes(rel Release, tag string) (string, error) {
+	body, err := md.Neutralize(context.Background(), strings.ReplaceAll(rel.Body, "\r\n", "\n"))
+	if err != nil {
+		return "", err // sin neutralizar no se guarda
+	}
+	body = strings.TrimSpace(body)
+	foot := "Importada de " + r.label()
+	if rel.URL != "" {
+		foot = "Importada de [" + r.m.Source + " " + escMD(rel.Tag) + "](" + rel.URL + ")"
+	}
+	if rel.Author != "" {
+		foot += ", publicada por " + escMD(rel.Author)
+	}
+	if d := fmtDay(when(rel)); d != "" {
+		foot += " el " + d
+	}
+	foot += "."
+	if tag != rel.Tag {
+		foot += " La etiqueta era `" + rel.Tag + "`; jig pide minúsculas, así que quedó `" + tag + "`."
+	}
+	if body == "" {
+		return "*" + foot + "*", nil
+	}
+	return body + "\n\n---\n\n*" + foot + "*", nil
+}
+
+// escMD escapa lo que rompería un texto de enlace o de énfasis en markdown.
+func escMD(s string) string {
+	return strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`, "*", `\*`, "_", `\_`, "`", "\\`", "<", `\<`).Replace(s)
+}
+
+func (r *runner) releasesPiece(ctx context.Context, pr *progress) error {
+	ix, err := r.index(ctx)
+	if err != nil {
+		return err
+	}
+	who := trunks.Actor{Kind: "user", ID: r.user, Name: r.by, ResponsibleID: r.user}
+	return r.prov.Releases(ctx, func(rel Release) error {
+		pr.total++
+		tag := NormalizeTag(rel.Tag)
+		unlink := func(why string) error {
+			pr.unlinked++
+			notes, err := r.releaseNotes(rel, tag)
+			if err != nil {
+				return err
+			}
+			r.addNote(ctx, PieceReleases, rel.Tag, why, notes, rel.URL)
+			return pr.tick(ctx)
+		}
+		switch {
+		case rel.Draft:
+			return unlink("Es un borrador en " + r.label() + ": no tiene versión publicada que migrar. Sus notas quedan aquí.")
+		case tag == "":
+			return unlink("El nombre de la etiqueta no sirve como marcador de jig.")
+		}
+		if _, err := r.s.Releases.Get(ctx, r.proj.ID, tag); err == nil {
+			pr.existing++
+			return pr.tick(ctx)
+		} else if !errors.Is(err, releases.ErrNotFound) {
+			return err
+		}
+		at := ix.Find(rel.CommitSHA)
+		switch {
+		case rel.CommitSHA == "":
+			return unlink(r.label() + " no dijo a qué commit apunta la etiqueta «" + rel.Tag + "»: la versión queda sin marcador.")
+		case at.Tx == 0:
+			why := "La etiqueta apunta al commit " + short(rel.CommitSHA) + ", que no aparece en el tronco de jig"
+			if ix.Missing > 0 {
+				why += fmt.Sprintf(" (el espejo git de jig no había exportado %d cambios)", ix.Missing)
+			}
+			return unlink(why + ": la versión queda sin marcador.")
+		case !at.Exact: // un marcador en la fusión diría que la versión tiene lo que además había en el tronco
+			return unlink(fmt.Sprintf("La etiqueta apunta al commit %s, de una rama que llegó al tronco de jig en @%d. El contenido de @%d no es el de la etiqueta: la versión queda sin marcador.",
+				short(rel.CommitSHA), at.Tx, at.Tx))
+		}
+		title := strings.TrimSpace(rel.Title)
+		if title == "" {
+			title = rel.Tag
+		}
+		if len([]rune(title)) > 200 {
+			title = string([]rune(title)[:200])
+		}
+		notes, nerr := r.releaseNotes(rel, tag)
+		if nerr != nil {
+			return nerr
+		}
+		_, err := r.s.Releases.Create(ctx, r.proj, r.cp, who, ix.Tip(), releases.Input{Tag: tag, Title: title, Notes: clip(notes, 100000), Tx: at.Tx,
+			Prerelease: rel.Prerelease, Publish: true, Imported: true, CreatedAt: rel.CreatedAt, PublishedAt: rel.PublishedAt})
+		switch {
+		case err == nil:
+			pr.created++
+			return pr.tick(ctx)
+		case releases.IsUserError(err), trunks.IsUserError(err):
+			return unlink(err.Error())
+		}
+		return err
+	})
+}
+
+// ---- pull requests ----
+
+// kindOffset separa los ids de los comentarios de un mismo pull request cuando se guardan como comentarios de un issue: los ids de
+// reseñas y de comentarios de línea no tienen por qué ser distintos de los de la conversación.
+func kindOffset(kind string) int64 {
+	switch kind {
+	case CommentReview:
+		return 1 << 50
+	case CommentLine:
+		return 2 << 50
+	}
+	return 0
+}
+
+func capital(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+func (r *runner) person(login string) string {
+	if login == "" {
+		return r.label()
+	}
+	return strings.ToLower(r.m.Provider) + ":" + login
+}
+
+func verdictText(v string) string {
+	switch v {
+	case "approved":
+		return "aprobó"
+	case "changes_requested":
+		return "pidió cambios"
+	}
+	return "comentó"
+}
+
+// commentBody arma un comentario importado: una línea de procedencia con enlace al original y el texto con sus referencias neutralizadas.
+func (r *runner) commentBody(c Comment) (string, error) {
+	who := escMD(c.Author)
+	if who == "" {
+		who = r.label()
+	}
+	var head string
+	switch c.Kind {
+	case CommentReview:
+		head = "*Reseña de " + who + ": " + verdictText(c.Verdict)
+	case CommentLine:
+		where := c.Path
+		if c.Line > 0 {
+			where += fmt.Sprintf(":%d", c.Line)
+		}
+		head = "*Comentario de " + who + " sobre `" + strings.ReplaceAll(where, "`", "'") + "`"
+	default:
+		head = "*Comentario de " + who
+	}
+	head += " en " + r.label()
+	if c.URL != "" {
+		head += " · [ver el original](" + c.URL + ")"
+	}
+	head += "*"
+	body, err := md.Neutralize(context.Background(), strings.ReplaceAll(c.Body, "\r\n", "\n"))
+	if err != nil {
+		return "", err
+	}
+	return head + "\n\n" + strings.TrimSpace(body), nil
+}
+
+// commentBodies son los comentarios ya armados y recortados: el pintor se llama antes de escribir nada.
+func (r *runner) commentBodies(comments []Comment) ([]string, error) {
+	out := make([]string, len(comments))
+	for i, c := range comments {
+		text, err := r.commentBody(c)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = issues.TrimBody(text)
+	}
+	return out, nil
+}
+
+const refsNote = " Los `#N` y `@usuario` del texto original son de %s: aquí no enlazan a nada."
+
+// pullBody arma la descripción: el título en negrita, el texto con sus referencias neutralizadas y una nota al pie con el origen.
+func (r *runner) pullBody(pr PullRequest, extra string) (string, error) {
+	orig := strings.ReplaceAll(pr.Body, "\r\n", "\n")
+	body, err := md.Neutralize(context.Background(), orig)
+	if err != nil {
+		return "", err
+	}
+	var foot strings.Builder
+	link := r.m.Source + pr.Display()
+	if pr.URL != "" {
+		foot.WriteString("Importado de [" + escMD(link) + "](" + pr.URL + ")")
+	} else {
+		foot.WriteString("Importado de " + escMD(link))
+	}
+	if pr.Author != "" {
+		foot.WriteString(", abierto por " + escMD(pr.Author))
+	}
+	foot.WriteString(" en " + r.label() + " el " + fmtDay(pr.CreatedAt))
+	switch {
+	case pr.Merged:
+		foot.WriteString(", unido el " + fmtDay(pr.MergedAt))
+	case !pr.ClosedAt.IsZero():
+		foot.WriteString(", cerrado sin unir el " + fmtDay(pr.ClosedAt))
+	}
+	if pr.HeadRef != "" && pr.BaseRef != "" {
+		foot.WriteString(" (rama `" + strings.ReplaceAll(pr.HeadRef, "`", "'") + "` hacia `" + strings.ReplaceAll(pr.BaseRef, "`", "'") + "`)")
+	}
+	foot.WriteString(".")
+	if body != orig {
+		foot.WriteString(fmt.Sprintf(refsNote, r.label()))
+	}
+	if extra != "" {
+		foot.WriteString(" " + extra)
+	}
+	head := "**" + escMD(strings.TrimSpace(pr.Title)) + "**"
+	if strings.TrimSpace(body) == "" {
+		return head + "\n\n*" + foot.String() + "*", nil
+	}
+	return head + "\n\n" + strings.TrimSpace(body) + "\n\n---\n\n*" + foot.String() + "*", nil
+}
+
+func (r *runner) pullsPiece(ctx context.Context, pr *progress) error {
+	ix, err := r.index(ctx)
+	if err != nil {
+		return err
+	}
+	return r.prov.PullRequests(ctx, func(p PullRequest) error {
+		if pr.created+pr.unlinked+pr.failed >= maxPulls {
+			return overLimit("una migración trae como mucho %d %s (vuelve a migrar para seguir)", maxPulls, PullWord(r.m.Provider))
+		}
+		p.Title, p.Body, p.Author = issueimport.Clip(p.Title, 1000), issueimport.Clip(p.Body, maxBodyText), issueimport.Clip(p.Author, 100)
+		pr.total++
+		var at Place
+		if p.Merged {
+			at = ix.Find(p.MergeSHA)
+		}
+		var res pullResult
+		var err error
+		if at.Tx != 0 {
+			res, err = r.importMerged(ctx, p, at)
+		} else {
+			res, err = r.importAsIssue(ctx, p)
+		}
+		if err != nil {
+			var we *WaitError
+			var pe *PermanentError
+			if errors.As(err, &we) || errors.As(err, &pe) || errors.Is(err, issueimport.ErrBudget) || ctx.Err() != nil {
+				return err
+			}
+			pr.failed++
+			r.addNote(ctx, PiecePulls, p.Display(), "No se pudo traer: "+oneLine(issueimport.Reason(err)), "", p.URL)
+			return pr.tick(ctx)
+		}
+		switch {
+		case res.unchanged:
+			pr.existing++
+		case res.created && res.unlinked != "":
+			pr.unlinked++
+			r.addNote(ctx, PiecePulls, p.Display(), res.unlinked, "", p.URL)
+		case res.created:
+			pr.created++
+		default:
+			pr.existing++
+		}
+		return pr.tick(ctx)
+	})
+}
+
+type pullResult struct {
+	created   bool
+	unchanged bool
+	unlinked  string // por qué no quedó enlazado a un @N
+}
+
+// importMerged cuelga el pull request unido del @N en el que llegó al tronco (si su commit de fusión es de una rama fusionada después, lo
+// dice): su descripción es la del cambio (si el cambio no tenía una; si la tenía, entra como
+// comentario), sus etiquetas se aplican al cambio y su conversación va a la del cambio, con las fechas y los autores de origen.
+func (r *runner) importMerged(ctx context.Context, p PullRequest, at Place) (pullResult, error) {
+	source, tx := r.m.Source, at.Tx
+	through := ""
+	if !at.Exact {
+		through = fmt.Sprintf("Su commit de fusión %s está en una rama que llegó al tronco en @%d.", short(p.MergeSHA), tx)
+	}
+	st, err := r.s.Q.GetPullImport(ctx, store.GetPullImportParams{ProjectID: r.proj.ID, Source: source, SourceNumber: int32(p.Number)})
+	known := err == nil
+	if err != nil && !isNoRows(err) {
+		return pullResult{}, err
+	}
+	if known && !p.UpdatedAt.After(st.SourceUpdatedAt.Time) {
+		return pullResult{unchanged: true}, nil
+	}
+	comments, err := r.conversationOf(ctx, p)
+	if err != nil {
+		return pullResult{}, err
+	}
+	labelIDs, _, err := r.labelIDs(ctx, p.Labels)
+	if err != nil {
+		return pullResult{}, err
+	}
+	key := fmt.Sprint(tx)
+	author := r.person(p.Author)
+	var res pullResult
+	var description string
+	if !known {
+		text, err := r.pullBody(p, through)
+		if err != nil {
+			return pullResult{}, err
+		}
+		description = issues.TrimBody(text)
+	}
+	texts, err := r.commentBodies(comments)
+	if err != nil {
+		return pullResult{}, err
+	}
+	err = r.s.inTx(ctx, func(q *store.Queries) error {
+		res = pullResult{created: !known}
+		if !known {
+			d, err := q.EnsureDescription(ctx, store.EnsureDescriptionParams{ProjectID: r.proj.ID, SubjectKind: "land", SubjectKey: key})
+			if err != nil {
+				return err
+			}
+			body := description
+			if d.Body == "" {
+				if err := q.SetImportedDescription(ctx, store.SetImportedDescriptionParams{ID: d.ID, Body: body, AuthorName: author, CreatedAt: tstz(p.CreatedAt)}); err != nil {
+					return err
+				}
+			} else if _, err := q.InsertImportedConvComment(ctx, store.InsertImportedConvCommentParams{ProjectID: r.proj.ID, SubjectKind: "land", SubjectKey: key,
+				AuthorName: author, Body: body, CreatedAt: tstz(p.CreatedAt)}); err != nil {
+				return err
+			}
+			if err := q.InsertPullImport(ctx, store.InsertPullImportParams{ProjectID: r.proj.ID, Source: source, SourceNumber: int32(p.Number), Tx: int64(tx),
+				Title: clip(strings.TrimSpace(p.Title), 300), SourceUpdatedAt: tstz(p.UpdatedAt), ImportedBy: r.by}); err != nil {
+				return err
+			}
+		} else if err := q.TouchPullImport(ctx, store.TouchPullImportParams{ProjectID: r.proj.ID, Source: source, SourceNumber: int32(p.Number), SourceUpdatedAt: tstz(p.UpdatedAt), ImportedBy: r.by}); err != nil {
+			return err
+		}
+		for _, id := range labelIDs {
+			if _, err := q.ApplyLabel(ctx, store.ApplyLabelParams{LabelID: id, ProjectID: r.proj.ID, SubjectKind: "land", SubjectKey: key, AppliedBy: author}); err != nil {
+				return err
+			}
+		}
+		done := map[string]bool{}
+		rows, err := q.ListPullImportedComments(ctx, store.ListPullImportedCommentsParams{ProjectID: r.proj.ID, Source: source, SourceNumber: int32(p.Number)})
+		if err != nil {
+			return err
+		}
+		for _, d := range rows {
+			done[fmt.Sprintf("%s/%d", d.Kind, d.SourceCommentID)] = true
+		}
+		for i, c := range comments {
+			if done[fmt.Sprintf("%s/%d", c.Kind, c.ID)] || strings.TrimSpace(c.Body) == "" {
+				continue
+			}
+			row, err := q.InsertImportedConvComment(ctx, store.InsertImportedConvCommentParams{ProjectID: r.proj.ID, SubjectKind: "land", SubjectKey: key,
+				AuthorName: r.person(c.Author), Body: texts[i], CreatedAt: tstz(c.CreatedAt)})
+			if err != nil {
+				return err
+			}
+			if err := q.InsertPullImportComment(ctx, store.InsertPullImportCommentParams{ProjectID: r.proj.ID, Source: source, SourceNumber: int32(p.Number),
+				Kind: c.Kind, SourceCommentID: c.ID, CommentID: row.ID}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return res, err
+}
+
+// importAsIssue guarda como issue cerrado el pull request que no tiene un @N al que colgar: el cerrado sin unir, y el unido cuyo commit no
+// está en el tronco. Un pull request no es una propuesta de jighub: una propuesta necesita su parche contra un @N y una cuenta, y de un
+// pull request cerrado el origen ya no entrega ninguna de las dos cosas de forma fiable.
+// conversationOf lee la conversación de un pull request. Si no cabe entera se guardan las primeras intervenciones y queda anotado.
+func (r *runner) conversationOf(ctx context.Context, p PullRequest) ([]Comment, error) {
+	comments, err := r.prov.Conversation(ctx, p.Number)
+	if errors.Is(err, issueimport.ErrLimit) && !errors.Is(err, issueimport.ErrBudget) { // con el tope global no se guarda a medias
+		r.addNote(ctx, PiecePulls, p.Display(), "Quedó fuera: "+oneLine(err.Error()), "", p.URL)
+		return comments, nil
+	}
+	return comments, err
+}
+
+func (r *runner) importAsIssue(ctx context.Context, p PullRequest) (pullResult, error) {
+	source := r.m.Source + "/pulls"
+	st, err := r.s.Issues.ImportStateOf(ctx, r.cp, source, p.Number)
+	if err != nil {
+		return pullResult{}, err
+	}
+	if st.Known && (st.Moved || !p.UpdatedAt.After(st.SourceUpdated)) {
+		return pullResult{unchanged: true}, nil
+	}
+	comments, err := r.conversationOf(ctx, p)
+	if err != nil {
+		return pullResult{}, err
+	}
+	why := ""
+	extra := capital(PullWord(r.m.Provider)) + " cerrado sin unir."
+	reason := issues.NotPlanned
+	if p.Merged {
+		reason = issues.Resolved
+		why = "Se unió en " + r.label() + ", pero su commit de fusión " + short(p.MergeSHA) + " no aparece en el tronco de jig: queda como issue cerrado."
+		extra = capital(PullWord(r.m.Provider)) + " unido en " + r.label() + ", sin @N al que colgarlo."
+	}
+	body, err := r.pullBody(p, extra)
+	if err != nil {
+		return pullResult{}, err
+	}
+	texts, err := r.commentBodies(comments)
+	if err != nil {
+		return pullResult{}, err
+	}
+	in := issues.ImportInput{Source: source, SourceNumber: p.Number, SourceUpdated: p.UpdatedAt, Title: p.Title, Body: body, Author: r.person(p.Author),
+		Open: false, Reason: reason, ClosedBy: r.label(), CreatedAt: p.CreatedAt, By: r.by}
+	if !p.ClosedAt.IsZero() {
+		t := p.ClosedAt
+		in.ClosedAt = &t
+	}
+	for _, l := range p.Labels {
+		in.Labels = append(in.Labels, issues.ImportLabel{Name: l.Name, Color: l.Color, Description: l.Description})
+	}
+	in.Labels = append(in.Labels, issues.ImportLabel{Name: PullWord(r.m.Provider), Color: "6b7280", Description: "Venía de un " + PullWord(r.m.Provider) + " del origen"})
+	for i, c := range comments {
+		in.Comments = append(in.Comments, issues.ImportComment{SourceID: c.ID + kindOffset(c.Kind), Author: r.person(c.Author), Body: texts[i], CreatedAt: c.CreatedAt})
+	}
+	out, err := r.s.Issues.Import(ctx, r.cp, in)
+	if err != nil {
+		return pullResult{}, err
+	}
+	return pullResult{created: out.Created, unlinked: why}, nil
+}

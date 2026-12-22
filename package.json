@@ -1,0 +1,19 @@
+{
+  "name": "jighub-web",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Fuentes del front de jighub (CSS, shell y la isla del diff). La salida (internal/web/static/dist) no entra al tronco: la genera scripts/generar.sh.",
+  "type": "module",
+  "scripts": {
+    "build": "bash scripts/generar.sh web"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "htmx.org": "^2.0.11",
+    "idiomorph": "^0.8.0",
+    "mermaid": "13.0.0",
+    "preact": "^11.3.0",
+    "temml": "0.14.1"
+  }
+}

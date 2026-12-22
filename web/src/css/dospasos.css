@@ -1,0 +1,20 @@
+/* Verificación en dos pasos: alta con clave, códigos de recuperación y pantalla de entrada. */
+
+.dp-pasos { list-style: none; counter-reset: paso; margin: 0; padding: 0; display: grid; gap: var(--e6) }
+.dp-pasos > li { counter-increment: paso; display: grid; gap: var(--e3); min-width: 0 }
+.dp-pasos > li > h3 { display: flex; align-items: center; gap: var(--e3); font: 600 var(--t-cuerpo)/1.4 var(--f-titulo) }
+.dp-pasos > li > h3::before { content: counter(paso); display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 50%; background: var(--sup-panel-2); border: 1px solid var(--borde-fuerte); font: 600 var(--t-micro)/1 var(--f-codigo); color: var(--texto-2) }
+.dp-pasos > li > .mut { max-width: var(--medida-lectura) }
+.en-linea-texto { display: flex; align-items: center; gap: var(--e2) var(--e4); flex-wrap: wrap }
+
+.entrada-codigo { font-family: var(--f-codigo); font-size: 16px; letter-spacing: .08em; max-width: 16rem }
+
+.codigos-recuperacion { list-style: none; margin: 0 0 var(--e4); padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(14.5rem, 1fr)); gap: var(--e2) }
+.codigos-recuperacion li { padding: var(--e2) var(--e3); border: 1px solid var(--borde-fuerte); border-radius: var(--r-control); background: var(--sup-panel-2) }
+.codigos-recuperacion code { font: 500 var(--t-codigo)/1.5 var(--f-codigo); letter-spacing: .03em; background: none; padding: 0; border: 0; user-select: all; overflow-wrap: anywhere }
+
+.seccion > h2 .pill { margin-left: var(--e2); vertical-align: middle }
+
+@media (max-width: 560px) {
+  .entrada-codigo { max-width: none }
+}

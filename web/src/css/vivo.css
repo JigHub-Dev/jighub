@@ -1,0 +1,169 @@
+/* Pantallas «vivas»: Enjambre, Verificación, Aprobaciones y Para mirar. Solo tokens; nada de colores sueltos. */
+.vivo { display: grid; gap: var(--e5); grid-template-columns: minmax(0, 1fr) }
+.vivo > * { min-width: 0 }
+.vivo-cifra { display: flex; align-items: baseline; gap: var(--e3) }
+.vivo-cifra strong { font: 600 var(--t-pagina)/1 var(--f-titulo); letter-spacing: -.02em }
+.vivo-anonimo .caja-cuerpo { display: grid; gap: var(--e3) }
+.vivo-datos { display: flex; flex-wrap: wrap; gap: var(--e3) var(--e8); margin: 0 }
+.vivo-datos dt { font-size: var(--t-micro); color: var(--texto-3) }
+.vivo-datos dd { margin: 2px 0 0; font-size: var(--t-cuerpo); font-weight: 500 }
+.vivo-datos dd small { margin-left: var(--e2); font-weight: 400; color: var(--texto-2) }
+
+.aviso-zonas { display: flex; gap: var(--e3); padding: var(--e3) var(--e4); border-radius: var(--r-control); background: var(--aviso-fondo); color: var(--aviso-texto); font-size: var(--t-pequeno) }
+.aviso-zonas .i { flex: none; margin-top: 2px }
+.aviso-zonas ul { list-style: none; margin: var(--e2) 0 0; padding: 0; display: grid; gap: var(--e1) }
+.aviso-zonas .mut { color: inherit; opacity: .85 }
+
+.tarjetas { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)) }
+.filas { list-style: none; margin: 0; padding: 0; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.filas > li + li { border-top: 1px solid var(--borde) }
+.filas summary { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e1) var(--e3); padding: var(--e3) var(--e4); cursor: pointer; font-size: var(--t-pequeno) }
+.filas summary::before { content: "▸"; color: var(--texto-3) }
+.filas details[open] > summary::before { content: "▾" }
+.filas .fila-tarea { flex: 1 1 16rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.filas .fila-dato { white-space: nowrap }
+.filas .tarjeta-cab > :first-child { display: none }
+.filas .tarjeta { border: 0; border-top: 1px solid var(--borde); border-radius: 0; background: none }
+.tarjeta { display: grid; gap: var(--e3); align-content: start; height: 100%; padding: var(--e4) var(--e5); border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.tarjeta-parada { border-style: dashed; border-color: var(--borde-fuerte) }
+.tarjeta-cab { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2) var(--e3) }
+.tarjeta-tarea { font: 600 var(--t-subtitulo)/1.35 var(--f-titulo); letter-spacing: -.01em; text-wrap: balance }
+.tarjeta-datos { display: grid; grid-template-columns: 1fr 1fr; gap: var(--e3) var(--e4); margin: 0 }
+.tarjeta-datos dt { font-size: var(--t-micro); color: var(--texto-3) }
+.tarjeta-datos dd { margin: 2px 0 0; font-size: var(--t-pequeno); display: flex; flex-direction: column }
+.tarjeta-datos dd small { color: var(--texto-2) }
+.tarjeta-rutas .mut { font-size: var(--t-pequeno); margin-bottom: var(--e1) }
+.rutas { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: var(--t-codigo) }
+.rutas li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.tarjeta-recientes { list-style: none; margin: 0; padding: var(--e3) 0 0; border-top: 1px solid var(--borde); display: grid; gap: var(--e2) }
+.tarjeta-recientes li { display: flex; align-items: baseline; gap: var(--e3); min-width: 0; font-size: var(--t-pequeno) }
+.reciente-motivo { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto-2) }
+
+.lista-agentes { list-style: none; margin: 0; padding: 0; display: grid }
+.lista-agentes > li { padding: var(--e3) 0 }
+.lista-agentes > li + li { border-top: 1px solid var(--borde) }
+.agente-fila { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e3); font-size: var(--t-pequeno) }
+.agente-enlace { margin-left: auto }
+.lista-agentes .tarjeta-recientes { border-top: 0; padding: var(--e2) 0 0 }
+.panel-nota { font-size: var(--t-pequeno); margin-bottom: var(--e2) }
+
+@media (max-width: 640px) {
+  .tarjeta-datos { grid-template-columns: 1fr }
+}
+
+.vivo-dos { display: grid; gap: var(--e5); grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); align-items: start }
+.cancelar-corrida summary { cursor: pointer; width: fit-content; font-size: var(--t-pequeno); color: var(--texto-2) }
+.cancelar-corrida form { display: grid; gap: var(--e3); max-width: 40rem; padding-top: var(--e3); font-size: var(--t-pequeno) }
+.incidente { display: grid; gap: var(--e3); padding: var(--e4) var(--e5); border: 1px solid var(--peligro-texto); border-radius: var(--r-panel); background: var(--peligro-fondo); color: var(--texto) }
+.incidente-cab { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2) var(--e3) }
+.incidente-cab .i { color: var(--peligro-texto) }
+.incidente-cab h2 { font: 600 var(--t-subtitulo)/1.3 var(--f-titulo); color: var(--peligro-texto) }
+.incidente summary { cursor: pointer; font-size: var(--t-pequeno); color: var(--texto-2) }
+.incidente details[open] > summary { margin-bottom: var(--e2) }
+.incidente h3 { font-size: var(--t-pequeno); font-weight: 600; margin-top: var(--e2) }
+.incidente-resumen { padding: var(--e3); border-radius: var(--r-control); background: var(--sup-panel); font-size: var(--t-codigo); overflow-wrap: anywhere; max-height: 9rem; overflow: auto }
+.sospechosos { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e2) }
+.sospechosos li { display: flex; align-items: center; gap: var(--e3); min-width: 0; font-size: var(--t-pequeno) }
+.sospechosos li > * { flex: none }
+.sospechosos li > .reciente-motivo { flex: 1 1 0; min-width: 0 }
+.sospechosos li { flex-wrap: wrap }
+.incidente-pie { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e3); font-size: var(--t-pequeno) }
+
+.reversiones { list-style: none; margin: 0; padding: 0; display: grid }
+.reversion { display: grid; gap: var(--e2); padding: var(--e3) 0 }
+.reversion + .reversion { border-top: 1px solid var(--borde) }
+.reversion-cadena { font-weight: 500; font-size: var(--t-cuerpo) }
+.reversion-motivo, .reversion-acciones { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e3); font-size: var(--t-pequeno) }
+.reversion-resumen { font-size: var(--t-codigo); overflow-wrap: anywhere }
+.reversion-acciones code { padding: 2px var(--e2); border-radius: var(--r-fila); background: var(--sup-panel-2); border: 1px solid var(--borde) }
+
+.corridas { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e2) }
+.corridas li { display: flex; align-items: center; gap: var(--e3); min-width: 0; font-size: var(--t-pequeno) }
+.corrida-hora { margin-left: auto; white-space: nowrap; color: var(--texto-3) }
+
+.politica { display: flex; gap: var(--e3); align-items: flex-start; padding: var(--e3) var(--e4); border-radius: var(--r-control); background: var(--sup-panel-2); border: 1px solid var(--borde); font-size: var(--t-pequeno); color: var(--texto-2) }
+.politica .i { flex: none; margin-top: 2px }
+.aprobaciones { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e4) }
+.aprobacion { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e3); padding: var(--e4) var(--e5); border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.aprobacion-cab { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e3) }
+.aprobacion-tarea { font: 600 var(--t-subtitulo)/1.35 var(--f-titulo) }
+.aprobacion-zonas { display: flex; align-items: center; gap: var(--e2); font-size: var(--t-pequeno) }
+.aprobacion-pie { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e3); padding-top: var(--e3); border-top: 1px solid var(--borde); font-size: var(--t-pequeno) }
+.aprobacion-pie code { padding: 2px var(--e2); border-radius: var(--r-fila); background: var(--sup-panel-2); border: 1px solid var(--borde) }
+
+/* Para mirar: lista a la izquierda, vista previa a la derecha (la Bandeja de la v3). */
+.bandeja { display: grid; grid-template-columns: minmax(17rem, 23rem) minmax(0, 1fr); gap: var(--e5); align-items: start }
+.bandeja-lista { list-style: none; margin: 0; padding: 0; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel); overflow: hidden }
+.bandeja-lista li + li { border-top: 1px solid var(--borde) }
+.bandeja-fila { display: grid; grid-template-columns: 20px minmax(0, 1fr) 8px; gap: var(--e3); align-items: start; padding: var(--e3) var(--e4); color: var(--texto); text-decoration: none }
+.bandeja-fila:hover { background: var(--sup-hover) }
+.bandeja-fila[aria-current='true'] { background: var(--accion-suave) }
+.bandeja-icono { color: var(--texto-3); margin-top: 2px }
+.bandeja-nueva .bandeja-icono { color: var(--accion-texto) }
+.bandeja-texto { display: grid; gap: 2px; min-width: 0 }
+.bandeja-titulo { font-size: var(--t-cuerpo); font-weight: 500; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical }
+.bandeja-hecha .bandeja-titulo { font-weight: 400; color: var(--texto-2) }
+.bandeja-sub { display: flex; flex-wrap: wrap; gap: 0 var(--e1); font-size: var(--t-micro); color: var(--texto-3) }
+.punto { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--accion) }
+.bandeja-vista { position: sticky; top: var(--e4) }
+.vista { overflow-wrap: anywhere; display: grid; gap: var(--e4); padding: var(--e5) var(--e6); border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.vista-tipo { display: flex; align-items: center; gap: var(--e2); font-size: var(--t-micro); font-weight: 500; color: var(--texto-3) }
+.vista-cab h2 { font: 600 var(--t-seccion)/1.3 var(--f-titulo); letter-spacing: -.015em; margin: var(--e1) 0 var(--e2); text-wrap: balance }
+.vista-cuerpo { white-space: pre-line; color: var(--texto-2); max-width: var(--medida-lectura) }
+.vista-cambio { display: grid; gap: var(--e2); padding: var(--e3) var(--e4); border-radius: var(--r-control); background: var(--sup-panel-2); border: 1px solid var(--borde); font-size: var(--t-pequeno) }
+.vista-cambio > p:first-child { display: flex; align-items: center; gap: var(--e3) }
+.vista-archivos { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px }
+.vista-archivos li { display: flex; gap: var(--e3); align-items: baseline; min-width: 0 }
+.vista-pie { display: flex; gap: var(--e3); align-items: center }
+.vista-pie kbd { margin-left: var(--e2) }
+.bandeja-volver { display: none; justify-self: start; align-items: center; gap: var(--e2); min-height: 44px; color: var(--accion-texto); font-size: var(--t-cuerpo); font-weight: 500; text-decoration: none }
+@media (max-width: 860px) {
+  .bandeja { grid-template-columns: minmax(0, 1fr) }
+  .bandeja-vista { position: static }
+  .bandeja-volver { display: inline-flex }
+}
+
+/* Tronco: filtros extra, banda del verde y cadena de reversión */
+.filtro-extra select { height: 32px; max-width: 16rem; padding: 0 var(--e3); border: 1px solid var(--borde-control); border-radius: var(--r-control); background: var(--sup-panel); color: var(--texto); font: inherit; font-size: var(--t-pequeno) }
+.filtro-extra input { max-width: 12rem }
+.nota-filtro { margin: var(--e3) 0 var(--e2); font-size: var(--t-pequeno) }
+.via-banda { display: flex; align-items: center; gap: var(--e2); margin: var(--e2) 0 var(--e2) 30px; padding: var(--e2) var(--e3); border-radius: var(--r-fila); font-size: var(--t-pequeno) }
+.via-banda-verde { background: var(--ok-fondo); color: var(--ok-texto) }
+.via-banda-pendiente { background: var(--sup-panel-2); color: var(--texto-2); border: 1px dashed var(--borde-fuerte) }
+.via-banda .mut { color: inherit; opacity: .8 }
+.via-tarea { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto-3) }
+.via-cadena { margin-top: var(--e1); font-size: var(--t-codigo); color: var(--peligro-texto) }
+.via-fila.e-reversion .via-cadena { color: var(--texto-2) }
+
+.ajustes-avisos { display: grid; gap: var(--e6) }
+.ajustes-avisos fieldset { display: grid; gap: var(--e3); padding: var(--e4) var(--e5); border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.ajustes-avisos legend { padding: 0 var(--e2); font-weight: 600 }
+.campo-fila { display: flex; align-items: center; justify-content: space-between; gap: var(--e4); font-size: var(--t-cuerpo) }
+.campo-fila select { height: 32px; padding: 0 var(--e3); border: 1px solid var(--borde-control); border-radius: var(--r-control); background: var(--sup-panel); color: var(--texto); font: inherit; font-size: var(--t-pequeno) }
+.marca-fila { display: flex; align-items: center; gap: var(--e3); font-size: var(--t-cuerpo) }
+.rechazo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) }
+.rechazo input { width: 15rem; height: 32px }
+
+.lote-ahora { display: flex; align-items: center; gap: var(--e3); margin-bottom: var(--e2); font-size: var(--t-pequeno) }
+.subtitulo { margin: var(--e4) 0 var(--e2); font-size: var(--t-pequeno); font-weight: 600; color: var(--texto-2) }
+
+/* En las páginas del proyecto la punta ya está en la pestaña Tronco y los agentes en Enjambre: la franja queda como una línea de texto
+ * con el verde (o el incidente), y la conexión solo se anuncia cuando falla. */
+.pagina > .franja, .pagina > .vivo > .franja { min-height: 0; margin: 0 0 var(--e3); padding: 0; border: 0; background: none; font-size: var(--t-pequeno) }
+.pagina > .franja :is(.fr-punta, .fr-enjambre, [data-vivo-estado='en-vivo']), .pagina > .vivo > .franja :is(.fr-punta, .fr-enjambre, [data-vivo-estado='en-vivo']) { display: none }
+/* Si la lista ya dice cuántos faltan por probar, la línea del verde no lo repite. */
+.pagina-tronco:has(.via-banda-pendiente) > .franja .fr-sinprobar { display: none }
+
+.tropiezos { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e3) }
+.tropiezos li + li { border-top: 1px solid var(--borde); padding-top: var(--e3) }
+.tropiezo { display: grid; gap: var(--e2); min-width: 0; font-size: var(--t-pequeno) }
+.tropiezo p { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e1) var(--e3); margin: 0; min-width: 0; overflow-wrap: anywhere }
+.tropiezo ul { list-style: none; margin: var(--e2) 0 0; padding: 0; display: grid; gap: var(--e2); overflow-wrap: anywhere }
+.tropiezo li + li { border-top: 0; padding-top: 0 }
+.tropiezo summary { cursor: pointer; color: var(--texto-2) }
+.tropiezo form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--e3); margin-top: var(--e2) }
+.tropiezo label { display: grid; gap: var(--e1); min-width: 0 }
+.tropiezo input { height: 32px; max-width: 100% }
+.autores { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e3); font-size: var(--t-pequeno); overflow-wrap: anywhere }
+.autores > li { display: grid; gap: var(--e1); justify-items: start; min-width: 0 }
+.sub-hecho { display: flex; flex-wrap: wrap; gap: var(--e1) var(--e3); margin: var(--e1) 0 0; min-width: 0; overflow-wrap: anywhere }

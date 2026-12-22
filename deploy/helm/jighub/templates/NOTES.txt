@@ -1,0 +1,34 @@
+jighub {{ .Release.Name }} instalado en el espacio de nombres {{ .Release.Namespace }}.
+
+1. Espera a que el pod esté listo (jighub y jigd van en el mismo pod; PostgreSQL es externo):
+     kubectl -n {{ .Release.Namespace }} rollout status statefulset/{{ .Release.Name }}
+   El estado fino está en {{ .Values.baseUrl }}/listo (200 cuando la base y jigd responden) y {{ .Values.baseUrl }}/salud (el proceso vive).
+   Para mirarlo sin pasar por el ingress:
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Release.Name }} 8080:80   y abre http://127.0.0.1:8080/listo
+
+2. Registra al dueño de la instalación (la primera cuenta, con una passkey) en:
+     {{ .Values.baseUrl }}/registro
+   La primera cuenta se admite siempre, sea cual sea signup. Después, con signup={{ .Values.signup }}: {{ if eq .Values.signup "open" }}cualquiera puede registrarse{{ else }}solo con invitación{{ end }}.
+   Hazlo pronto: mientras no haya cuenta, quien llegue primero a /registro se queda con la instalación.
+
+3. Comprueba la instalación: helm -n {{ .Release.Namespace }} test {{ .Release.Name }}
+   (un pod con la imagen de jighub corre `jighub healthcheck` contra el servicio; mira «Probar» en deploy/helm/jighub/README.md).
+{{- if not .Values.ingress.enabled }}
+
+El ingress está apagado (ingress.enabled=false): expón el servicio {{ .Release.Name }} (puertos 80 y 7080) con tu propio ingress o Gateway.
+{{- end }}
+{{- if .Values.backup.enabled }}
+
+Respaldos: CronJob «{{ .Release.Name }}-backup», «{{ .Values.backup.schedule }}» ({{ .Values.backup.timeZone | default "zona del clúster" }}); se conservan {{ .Values.backup.keep }}.
+  Lanzar uno ahora: kubectl -n {{ .Release.Namespace }} create job --from=cronjob/{{ .Release.Name }}-backup {{ .Release.Name }}-backup-ahora
+  Restaurar: para jighub (kubectl scale statefulset/{{ .Release.Name }} --replicas=0), monta el PVC «{{ .Release.Name }}-backups» en un pod con la imagen
+  {{ .Values.image.backup }}:{{ .Values.image.tag }} y los PVC de jigd y jighub en escritura, y corre «restore.sh /backups/jighub-<UTC>» (nombra el respaldo) desde una terminal (kubectl exec -it): dice qué se pierde y desde qué hora, y pide escribir «perder desde AAAA-MM-DD HH:MM». Detalle en docs/DESPLIEGUE.md, sección 4.
+{{- else }}
+
+Los respaldos programados están apagados (backup.enabled=false). Sin ellos no hay copia de la base ni del almacén de jigd: actívalos con
+backup.enabled=true y backup.database.host (ver README del chart).
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+
+networkPolicy.enabled=true: el pod solo admite tráfico del espacio de nombres «{{ .Values.networkPolicy.ingressControllerNamespace }}»{{ if .Values.networkPolicy.monitoringNamespace }} y «{{ .Values.networkPolicy.monitoringNamespace }}» (solo 8080){{ end }}. `helm test` fallará mientras no lo permitas (ver README).
+{{- end }}

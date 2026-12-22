@@ -1,0 +1,756 @@
+// Package notify es el modelo de eventos y notificaciones de jighub: qué hechos se registran, a quién le avisan y cómo se
+// agrupan. Es por excepción (docs/diseno/COMUNIDAD.md §8): una persona recibe menciones, aprobaciones de zona pendientes,
+// incidentes, reversiones de lo suyo y reparos de revisión; los lands de agentes solo llegan como un resumen por tarea y
+// solo a quien se suscribió a «todo».
+//
+// Cómo lo usan los demás módulos:
+//
+//	hub.Publish(ctx, notify.Event{Project: p, Kind: notify.KindMention, Targets: []uuid.UUID{u.ID}, Title: "…", Href: "…", Key: "mencion:<id>"})
+//
+// `Key` hace idempotente el evento: publicar dos veces lo mismo no avisa dos veces. Quien publica no decide el destinatario
+// (salvo en las menciones, donde ya lo sabe): lo decide la política de este paquete con la `Directory` de la instalación.
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"jighub/internal/autoria"
+	"jighub/internal/store"
+)
+
+// Kind es el tipo de un evento.
+type Kind string
+
+const (
+	// KindMention: alguien (persona o agente) fue mencionado. Va a esa persona, inmediata.
+	KindMention Kind = "mencion"
+	// KindApproval: un land quedó pendiente de aprobación en una zona protegida (A3). Va a quienes pueden aprobar.
+	KindApproval Kind = "aprobacion"
+	// KindDecision: una persona aprobó o rechazó una aprobación de zona (A3) que ya no está pendiente (o, si se aprobó, entró o se
+	// bloqueó). Va a quien responde por el agente autor y a quien la pidió si se conoce (`Data["human"]`), más `Targets`; nunca a quien
+	// decidió (`Except`). Cierra el aviso de pendiente del mismo asunto.
+	KindDecision Kind = "decision"
+	// KindIncident: el verificador abrió un incidente. Una sola vez por incidente.
+	KindIncident Kind = "incidente"
+	// KindIncidentClosed: el incidente se cerró (vuelve el verde). Cierra los avisos del incidente; no avisa a nadie.
+	KindIncidentClosed Kind = "incidente-cerrado"
+	// KindRevert: el servidor revirtió un cambio. Va a quien responde por el agente autor.
+	KindRevert Kind = "reversion"
+	// KindRepair: jig pide reparar un choque o una rotura (P16). Va a quien responde por el agente autor; sustituye al aviso de
+	// la reversión del mismo cambio.
+	KindRepair Kind = "reparacion"
+	// KindConcern: una nota de revisión con reparos (`review-concern`) abierta sobre un cambio. Va a quien responde por su autor.
+	KindConcern Kind = "reparo"
+	// KindProposal: una propuesta espera a quien la una (abierta, actualizada) o tuvo respuesta (unida, cerrada). Va a `Targets` si los
+	// hay (la autora, tras unirla) y si no a quienes aprueban en el proyecto.
+	KindProposal Kind = "propuesta"
+	// KindStalled: una carpeta ocupada lleva más de StalledAfter sin foto: el agente parece parado. Va a quien responde por el
+	// agente (si no se sabe, a quienes administran). Una sola vez por parada; se cierra cuando vuelve la actividad o se libera la carpeta.
+	KindStalled Kind = "parado"
+	// KindStuck: la cola de land se atascó: el lote en curso lleva más de StuckAfter uniéndose o compilando, o un land espera ese
+	// tiempo su turno. Va a quienes administran y a quien responde por los agentes afectados (`Data["agents"]`, o `Actor`). Una sola
+	// vez por lote o por espera; se cierra cuando el lote termina o el land sale de la espera.
+	KindStuck Kind = "atascado"
+	// KindReport, KindAppeal: llegó un reporte o una apelación a la cola de moderación de un proyecto. Van a `Targets` (quien lo modera),
+	// inmediatas y una vez por reporte o apelación; se cierran cuando alguien las resuelve (moderación avanzada).
+	KindReport Kind = "reporte"
+	KindAppeal Kind = "apelacion"
+	// KindSanction, KindAppealResult: la persona sancionada lee la nota que le dejaron y, después, la respuesta a su apelación.
+	KindSanction     Kind = "sancion"
+	KindAppealResult Kind = "apelacion-resuelta"
+	// KindOrgBlock: la organización bloqueó a una persona en todos sus proyectos; lee el motivo. Va solo a `Targets`, sin proyecto.
+	KindOrgBlock Kind = "bloqueo-org"
+	// KindIssueOpened: se abrió un issue. No avisa a nadie: es el hecho que sale por webhook.
+	KindIssueOpened Kind = "issue-abierto"
+	// KindAccess: alguien le dio a una persona acceso a un proyecto o a una organización. Va solo a `Targets`.
+	KindAccess Kind = "acceso"
+	// KindLand: un land de un agente entró. Nunca avisa solo: se acumula en un resumen por tarea.
+	KindLand Kind = "land"
+	// KindStorage: un dueño se acerca a su tope de espacio. No es de ningún proyecto; lo escribe internal/espacio.
+	KindStorage Kind = "espacio"
+	// KindFollowDigest: el resumen semanal de lo que hicieron las cuentas que una persona sigue (COMUNIDAD §8). Va solo a
+	// `Targets`, una vez por semana, y solo si hubo algo que contar. Una estrella o un seguidor nuevo no tienen tipo: no avisan.
+	KindFollowDigest Kind = "digest-seguidos"
+	// KindDigest es el tipo de la notificación agrupada (no es un evento).
+	KindDigest Kind = "resumen-tarea"
+)
+
+// StalledAfter es el tiempo sin foto tras el cual una carpeta ocupada avisa de que su agente está parado.
+const StalledAfter = 2 * time.Hour
+
+// StuckAfter es el tiempo que puede llevar un lote en curso, o un land esperando su turno, antes de avisar de que la cola está atascada.
+const StuckAfter = 10 * time.Minute
+
+// MailKinds son los tipos de aviso inmediato de los que cada persona puede apagar el correo, en el orden de sus ajustes.
+var MailKinds = []Kind{KindApproval, KindIncident, KindRevert, KindRepair, KindStalled, KindStuck, KindProposal, KindAppRequest}
+
+// Urgency dice cómo se entrega.
+type Urgency string
+
+const (
+	Immediate Urgency = "inmediata"
+	Summary   Urgency = "resumen"
+)
+
+// Level es la suscripción de una persona a un proyecto.
+type Level string
+
+const (
+	LevelExceptions Level = "excepciones"
+	LevelAll        Level = "todo"
+	LevelSilent     Level = "silencio"
+)
+
+// Event es un hecho que jighub registra y del que puede avisar.
+type Event struct {
+	Project store.Project
+	OrgSlug string // para armar el enlace; vacío usa Href tal cual
+	Kind    Kind
+	Tx      uint64
+	Actor   string // agente o persona que lo causó
+	Task    string
+	Subject string // A3, N1, incidente 2: lo que identifica el asunto dentro del proyecto
+	Title   string
+	Body    string
+	Href    string
+	Data    map[string]any
+	Key     string // clave de idempotencia; obligatoria
+	// Targets son destinatarios explícitos (menciones). Para el resto la política decide.
+	Targets []uuid.UUID
+	// Except son personas a quienes no se avisa aunque la política las alcance (quien causó el evento).
+	Except []uuid.UUID
+	// Coalesce suma el aviso a uno abierto del mismo tipo y asunto de la última hora, en lugar de crear otro: un humano no
+	// recibe más de un aviso por hilo y hora (COMUNIDAD §8).
+	Coalesce bool
+	// Resolves cierra los avisos abiertos de ese tipo y asunto (por ejemplo, el incidente cerrado cierra el aviso del incidente).
+	Resolves Kind
+	// Mail dice que el aviso es de algo dirigido a quien lo recibe (CatReply, CatReview, CatMerge): sale por correo salvo que
+	// apague esa categoría. Vacío, es una excepción de operación y solo sale a quien encendió los inmediatos. Las menciones,
+	// decisiones y reparos ya se sabe cuáles son.
+	Mail string
+}
+
+// Directory responde las preguntas de «quién» que dependen de las cuentas de la instalación. La implementación por
+// defecto (OrgDirectory) usa los miembros de la organización; cuando existan agentes con responsable (P13) y `Can()`,
+// se sustituye sin tocar la política.
+type Directory interface {
+	// Members son las personas del proyecto.
+	Members(ctx context.Context, p store.Project) ([]uuid.UUID, error)
+	// Approvers son las personas que pueden aprobar zonas protegidas del proyecto (humanos autenticados).
+	Approvers(ctx context.Context, p store.Project) ([]uuid.UUID, error)
+	// Responsible son las personas que responden por un agente; vacío si no se sabe.
+	Responsible(ctx context.Context, p store.Project, agent, human string) ([]uuid.UUID, error)
+}
+
+// Sink recibe cada evento nuevo ya guardado: la capa en vivo (SSE, o el sondeo de hoy) se engancha aquí.
+type Sink interface {
+	Emit(ctx context.Context, ev store.Event)
+}
+
+// Sinks reparte cada evento a varios Sink (la capa en vivo y los webhooks).
+type Sinks []Sink
+
+// Emit implementa Sink.
+func (ss Sinks) Emit(ctx context.Context, ev store.Event) {
+	for _, s := range ss {
+		s.Emit(ctx, ev)
+	}
+}
+
+// Hub registra eventos y reparte notificaciones.
+type Hub struct {
+	q    store.Querier
+	dir  Directory
+	sink Sink // webhooks (o, en las pruebas, la capa en vivo)
+	live Sink // señales en vivo de este proceso
+	// pool y queue hacen durable el reparto (SetOutbox).
+	pool  *pgxpool.Pool
+	queue Queue
+}
+
+// New crea el Hub. dir puede ser nil (se usa OrgDirectory); sink puede ser nil.
+func New(q store.Querier, dir Directory, sink Sink) *Hub {
+	if dir == nil {
+		dir = OrgDirectory{Q: q}
+	}
+	return &Hub{q: q, dir: dir, sink: sink}
+}
+
+// SetSink conecta los webhooks después de crear el Hub.
+func (h *Hub) SetSink(s Sink) { h.sink = s }
+
+// fanoutTimeout es lo más que dura guardar un evento y, sin cola, repartirlo.
+const fanoutTimeout = 30 * time.Second
+
+// Publish guarda el evento y el trabajo que reparte sus notificaciones (sin cola, las reparte en el acto). Devuelve false si ya
+// existía (misma Key). Si ctx lleva una transacción (db.WithTx), todo entra con ella.
+func (h *Hub) Publish(ctx context.Context, ev Event) (bool, error) {
+	if ev.Key == "" {
+		return false, fmt.Errorf("notify: el evento %q no trae Key", ev.Kind)
+	}
+	data := ev.Data
+	if data == nil {
+		data = map[string]any{}
+	}
+	if ev.Subject != "" {
+		data["subject"] = ev.Subject
+	}
+	if ev.Mail != "" {
+		data["correo"] = ev.Mail
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return false, err
+	}
+	var tx *int64
+	if ev.Tx > 0 {
+		v := int64(ev.Tx)
+		tx = &v
+	}
+	var pid *uuid.UUID // un resumen de seguidos no es de un proyecto
+	if ev.Project.ID != uuid.Nil {
+		pid = &ev.Project.ID
+	}
+	params := store.InsertHubEventParams{
+		ProjectID: pid, Kind: string(ev.Kind), Tx: tx, Actor: ev.Actor, Task: ev.Task, Subject: ev.Subject,
+		Title: ev.Title, Body: ev.Body, Data: raw, DedupeKey: ev.Key,
+	}
+	// El hecho ya pasó: que se corte la petición o se apague el proceso no puede perder su aviso.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fanoutTimeout)
+	defer cancel()
+	if h.queue != nil {
+		f := Fanout{ProjectID: ev.Project.ID, Security: ev.Kind == KindSecurity, Href: ev.Href, Targets: ev.Targets, Except: ev.Except,
+			Coalesce: ev.Coalesce, Resolves: ev.Resolves}
+		row, fresh, nested, err := h.save(ctx, params, f)
+		if err != nil || !fresh {
+			return false, err
+		}
+		// Dentro de la transacción de otro aún no se ve nada: la señal sale al terminar el reparto.
+		if h.live != nil && !nested {
+			h.live.Emit(ctx, row)
+		}
+		return true, nil
+	}
+	row, err := h.q.InsertHubEvent(ctx, params)
+	if err != nil {
+		if isNoRows(err) {
+			return false, nil // ya estaba
+		}
+		return false, err
+	}
+	if err := h.fanout(ctx, ev, row); err != nil {
+		slog.Error("notify: no se pudo repartir el evento", "evento", row.ID, "error", err)
+	}
+	if h.live != nil {
+		h.live.Emit(ctx, row)
+	}
+	return true, nil
+}
+
+// ResolveExcept cierra los avisos abiertos de un tipo cuyo asunto no está en `keep`: tras un reinicio, quien observa no recuerda
+// cuáles abrió, y así lo que ya terminó mientras tanto no queda abierto.
+func (h *Hub) ResolveExcept(ctx context.Context, p store.Project, kind Kind, keep []string) {
+	pid := p.ID
+	if keep == nil {
+		keep = []string{}
+	}
+	err := h.q.SettleHubEventsExcept(ctx, store.SettleHubEventsExceptParams{ProjectID: pid, Kind: string(kind), Subjects: keep})
+	if err == nil {
+		err = h.q.ResolveNotificationsExcept(ctx, store.ResolveNotificationsExceptParams{ProjectID: &pid, Kind: string(kind), Subjects: keep})
+	}
+	if err != nil {
+		slog.Warn("notify: no se pudieron cerrar los avisos", "tipo", kind, "error", err)
+	}
+}
+
+// Resolve cierra los avisos abiertos de un asunto (la aprobación ya se decidió, el reparo se cerró, el incidente terminó).
+func (h *Hub) Resolve(ctx context.Context, p store.Project, kind Kind, subject string) {
+	if err := h.settle(ctx, p.ID, kind, subject, math.MaxInt64); err != nil {
+		slog.Warn("notify: no se pudieron cerrar los avisos", "tipo", kind, "asunto", subject, "error", err)
+	}
+}
+
+// Retitle reescribe el texto de los avisos abiertos de un asunto sin volver a avisar.
+func (h *Hub) Retitle(ctx context.Context, p store.Project, kind Kind, subject, title, body string) {
+	pid := p.ID
+	if err := h.q.RetitleHubEvents(ctx, store.RetitleHubEventsParams{ProjectID: pid, Kind: string(kind), Subject: subject, Title: title, Body: body}); err != nil {
+		slog.Warn("notify: no se pudo reescribir el evento", "tipo", kind, "asunto", subject, "error", err)
+	}
+	if err := h.q.RetitleNotifications(ctx, store.RetitleNotificationsParams{ProjectID: &pid, Kind: string(kind), Subject: subject, Title: title, Body: body}); err != nil {
+		slog.Warn("notify: no se pudo reescribir el aviso", "tipo", kind, "asunto", subject, "error", err)
+	}
+}
+
+// Delivery es una entrega decidida por la política: a quién y cómo.
+type Delivery struct {
+	User    uuid.UUID
+	Urgency Urgency
+	Group   string // no vacío: se acumula en un resumen
+}
+
+// Plan decide a quién avisa un evento. Es la política de COMUNIDAD §8, aislada para poder probarla sin base de datos
+// (recibe ya resueltas las personas de cada rol).
+func Plan(ev Event, who Who) []Delivery {
+	seen := map[uuid.UUID]bool{}
+	var out []Delivery
+	add := func(u uuid.UUID, urg Urgency, group string) {
+		if seen[u] {
+			return
+		}
+		seen[u] = true
+		out = append(out, Delivery{User: u, Urgency: urg, Group: group})
+	}
+	switch ev.Kind {
+	case KindMention, KindReport, KindAppeal, KindSanction, KindAppealResult, KindOrgBlock, KindSecurity, KindAppRequest, KindAccess:
+		for _, u := range ev.Targets {
+			add(u, Immediate, "")
+		}
+	case KindApproval:
+		for _, u := range who.Approvers {
+			add(u, Immediate, "")
+		}
+	case KindFollowDigest:
+		for _, u := range ev.Targets {
+			add(u, Summary, "")
+		}
+	case KindDecision:
+		for _, u := range ev.Targets {
+			add(u, Immediate, "")
+		}
+		for _, u := range who.Responsible {
+			add(u, Immediate, "")
+		}
+	case KindProposal:
+		targets := ev.Targets
+		if len(targets) == 0 {
+			targets = who.Approvers
+		}
+		for _, u := range targets {
+			add(u, Immediate, "")
+		}
+	case KindIncident:
+		for _, u := range who.Responsible {
+			add(u, Immediate, "")
+		}
+		for _, u := range who.Members {
+			if who.Level[u] == LevelSilent {
+				continue
+			}
+			add(u, Immediate, "")
+		}
+	case KindStuck:
+		for _, u := range who.Approvers {
+			add(u, Immediate, "")
+		}
+		for _, u := range who.Responsible {
+			add(u, Immediate, "")
+		}
+	case KindRevert, KindRepair, KindConcern, KindStalled:
+		if ev.Kind == KindRevert && ev.Data["repair"] == true {
+			break // lo cuenta el aviso de reparación
+		}
+		targets := who.Responsible
+		if len(targets) == 0 {
+			targets = who.Approvers // sin responsable conocido, lo ve quien administra
+		}
+		for _, u := range targets {
+			add(u, Immediate, "")
+		}
+	case KindLand:
+		for _, u := range who.Members {
+			if who.Level[u] == LevelAll && !who.Muted[u] {
+				add(u, Summary, GroupKey(ev.Project.ID, ev.Task, ev.Actor))
+			}
+		}
+	}
+	return out
+}
+
+// Who reúne las personas de cada rol para un evento, ya resueltas.
+type Who struct {
+	Members     []uuid.UUID
+	Approvers   []uuid.UUID
+	Responsible []uuid.UUID
+	Level       map[uuid.UUID]Level
+	Muted       map[uuid.UUID]bool
+}
+
+// GroupKey es la clave del resumen por tarea: una fila abierta por (proyecto, tarea). Sin tarea, por agente.
+func GroupKey(project uuid.UUID, task, actor string) string {
+	k := strings.TrimSpace(task)
+	if k == "" {
+		k = "agente:" + actor
+	}
+	return "tarea:" + project.String() + ":" + k
+}
+
+func (h *Hub) deliver(ctx context.Context, ev Event, row store.Event) error {
+	who, err := h.who(ctx, ev)
+	if err != nil {
+		return err
+	}
+	pid := row.ProjectID
+	readers := NewReader(h.q)
+	by, _ := ev.Data["by"].(string)
+	// El fallo de una persona no deja sin aviso a las demás; a quien falte se le deja al repetir.
+	var failed []error
+	for _, d := range Plan(ev, who) {
+		if containsID(ev.Except, d.User) {
+			continue
+		}
+		// Venga de Targets o de un rol, el aviso de un proyecto solo llega a quien lo lee ahora.
+		if pid != nil && !AboutAccount(ev.Kind) {
+			if ok, err := readers.User(ctx, d.User, *pid); err != nil {
+				failed = append(failed, fmt.Errorf("permiso de %s: %w", d.User, err))
+				continue
+			} else if !ok {
+				continue
+			}
+		}
+		if ev.Kind != KindMention && ev.Kind != KindApproval && ev.Actor != "" {
+			if muted, _ := h.q.IsAgentMuted(ctx, store.IsAgentMutedParams{UserID: d.User, Agent: ev.Actor}); muted {
+				continue
+			}
+		}
+		// En un reparo el actor es el autor del cambio; quien lo dejó también se puede silenciar.
+		if ev.Kind == KindConcern && by != "" {
+			if muted, _ := h.q.IsAgentMuted(ctx, store.IsAgentMutedParams{UserID: d.User, Agent: by}); muted {
+				continue
+			}
+		}
+		if err := h.deliverOne(ctx, d, ev, row); err != nil {
+			failed = append(failed, err)
+		}
+	}
+	return errors.Join(failed...)
+}
+
+// deliverOne deja el aviso de una persona y su marca, juntos.
+func (h *Hub) deliverOne(ctx context.Context, d Delivery, ev Event, row store.Event) error {
+	return h.atomically(ctx, func(ctx context.Context, q store.Querier) error {
+		if h.pool != nil {
+			// En este orden: primero la persona, después el evento.
+			if err := q.LockNotices(ctx, d.User.String()); err != nil {
+				return err
+			}
+			if _, err := q.LockHubEvent(ctx, row.ID); isNoRows(err) {
+				return nil
+			} else if err != nil {
+				return err
+			}
+		}
+		if n, err := q.MarkHubEvent(ctx, store.MarkHubEventParams{EventID: row.ID, Mark: d.User.String()}); err != nil || n == 0 {
+			return err
+		}
+		if settled, err := q.HubEventMarked(ctx, store.HubEventMarkedParams{EventID: row.ID, Mark: markSettled}); err != nil || settled {
+			return err
+		}
+		return h.write(ctx, q, d, ev, row)
+	})
+}
+
+func (h *Hub) write(ctx context.Context, q store.Querier, d Delivery, ev Event, row store.Event) error {
+	pid := row.ProjectID
+	var txp *int64
+	if ev.Tx > 0 {
+		v := int64(ev.Tx)
+		txp = &v
+	}
+	if d.Group != "" {
+		return h.upsertDigest(ctx, q, d, ev, row, txp)
+	}
+	// Un reparo, una fila: si ya está en la conversación no se repite como aviso.
+	if by, _ := ev.Data["by"].(string); ev.Kind == KindConcern && by != "" && pid != nil && ev.Tx > 0 {
+		if has, err := q.HasReviewNotice(ctx, store.HasReviewNoticeParams{UserID: d.User, ProjectID: *pid, Tx: strconv.FormatUint(ev.Tx, 10), Author: by}); err != nil || has {
+			return err
+		}
+	}
+	if ev.Coalesce && ev.Subject != "" {
+		if _, err := q.BumpRecentNotification(ctx, store.BumpRecentNotificationParams{
+			UserID: d.User, ProjectID: pid, Kind: string(ev.Kind), Subject: ev.Subject, EventID: &row.ID, Title: ev.Title, Body: ev.Body, Href: ev.Href, Detail: row.Data,
+		}); !isNoRows(err) {
+			return err
+		}
+	}
+	_, err := q.InsertNotification(ctx, store.InsertNotificationParams{
+		UserID: d.User, ProjectID: pid, EventID: &row.ID, Kind: string(ev.Kind), Urgency: string(d.Urgency), Subject: ev.Subject,
+		Title: ev.Title, Body: ev.Body, Href: ev.Href, Tx: txp, Detail: row.Data,
+	})
+	return err
+}
+
+// Detail del resumen por tarea.
+type Digest struct {
+	Lands      int      `json:"lands"`
+	Verdes     int      `json:"verdes"`
+	Revertidos int      `json:"revertidos"`
+	Agents     []string `json:"agentes"`
+	First      uint64   `json:"desde"`
+	Last       uint64   `json:"hasta"`
+	Task       string   `json:"tarea"`
+	// Antes y AntesRevertidos son lo que el resumen ya contó en un correo (o llevaba al actualizar a la versión que lo envía):
+	// el correo siguiente no lo cuenta.
+	Antes           int `json:"antes,omitempty"`
+	AntesRevertidos int `json:"antes_revertidos,omitempty"`
+}
+
+func (h *Hub) upsertDigest(ctx context.Context, q store.Querier, d Delivery, ev Event, row store.Event, tx *int64) error {
+	pid := ev.Project.ID
+	cur := Digest{Task: ev.Task}
+	switch old, err := q.GetOpenDigest(ctx, store.GetOpenDigestParams{UserID: d.User, GroupKey: d.Group}); {
+	case err == nil:
+		_ = json.Unmarshal(old.Detail, &cur)
+	case !isNoRows(err):
+		return err // sin saber lo que llevaba no se reescribe: se perdería la cuenta
+	}
+	cur.Lands++
+	if ev.Actor != "" && !contains(cur.Agents, ev.Actor) {
+		cur.Agents = append(cur.Agents, ev.Actor)
+	}
+	if cur.First == 0 || (ev.Tx > 0 && ev.Tx < cur.First) {
+		cur.First = ev.Tx
+	}
+	if ev.Tx > cur.Last {
+		cur.Last = ev.Tx
+	}
+	raw, _ := json.Marshal(cur)
+	title := DigestTitle(cur)
+	_, err := q.UpsertDigest(ctx, store.UpsertDigestParams{
+		UserID: d.User, ProjectID: &pid, EventID: &row.ID, GroupKey: d.Group, Title: title, Body: ev.Body, Href: ev.Href, Tx: tx, Detail: raw,
+	})
+	return err
+}
+
+// MarkRevertedInDigests suma una reversión a los resúmenes abiertos de la tarea (el land se contó como verde o pendiente).
+func (h *Hub) MarkRevertedInDigests(ctx context.Context, p store.Project, task, actor string) {
+	members, err := h.dir.Members(ctx, p)
+	if err != nil {
+		return
+	}
+	key := GroupKey(p.ID, task, actor)
+	for _, u := range members {
+		_ = h.atomically(ctx, func(ctx context.Context, q store.Querier) error {
+			if h.pool != nil {
+				if err := q.LockNotices(ctx, u.String()); err != nil {
+					return err
+				}
+			}
+			old, err := q.GetOpenDigest(ctx, store.GetOpenDigestParams{UserID: u, GroupKey: key})
+			if err != nil {
+				return err
+			}
+			var cur Digest
+			_ = json.Unmarshal(old.Detail, &cur)
+			cur.Revertidos++
+			raw, _ := json.Marshal(cur)
+			pid := p.ID
+			_, err = q.UpsertDigest(ctx, store.UpsertDigestParams{
+				UserID: u, ProjectID: &pid, EventID: old.EventID, GroupKey: key, Title: DigestTitle(cur), Body: old.Body, Href: old.Href, Tx: old.Tx, Detail: raw,
+			})
+			return err
+		})
+	}
+}
+
+// DigestTitle es la frase del resumen: «12 lands de la tarea X».
+func DigestTitle(d Digest) string {
+	n := strconv.Itoa(d.Lands)
+	what := n + " lands"
+	if d.Lands == 1 {
+		what = "1 land"
+	}
+	t := what
+	if d.Task != "" {
+		t += " de la tarea «" + d.Task + "»"
+	} else if len(d.Agents) == 1 {
+		t += " de " + d.Agents[0]
+	}
+	if d.Revertidos > 0 {
+		t += ", " + strconv.Itoa(d.Revertidos) + " revertido"
+		if d.Revertidos > 1 {
+			t += "s"
+		}
+	}
+	return t
+}
+
+func (h *Hub) who(ctx context.Context, ev Event) (Who, error) {
+	w := Who{Level: map[uuid.UUID]Level{}, Muted: map[uuid.UUID]bool{}}
+	var err error
+	needMembers := ev.Kind == KindIncident || ev.Kind == KindLand
+	if needMembers {
+		if w.Members, err = h.dir.Members(ctx, ev.Project); err != nil {
+			return w, err
+		}
+		subs, err := h.q.ListSubscriptions(ctx, ev.Project.ID)
+		if err != nil {
+			return w, err
+		}
+		isMember := map[uuid.UUID]bool{}
+		for _, m := range w.Members {
+			isMember[m] = true
+		}
+		for _, s := range subs {
+			w.Level[s.UserID] = Level(s.Level)
+			// Quien pulsó «Observar» en un proyecto público recibe lo mismo que un miembro, aunque no lo sea (capa de comunidad).
+			if s.Explicit && Level(s.Level) != LevelSilent && !isMember[s.UserID] {
+				isMember[s.UserID] = true
+				w.Members = append(w.Members, s.UserID)
+			}
+		}
+		for _, m := range w.Members {
+			if _, ok := w.Level[m]; !ok {
+				w.Level[m] = LevelExceptions
+			}
+		}
+	}
+	switch ev.Kind {
+	case KindApproval, KindRevert, KindRepair, KindConcern, KindProposal, KindStalled, KindStuck:
+		if w.Approvers, err = h.dir.Approvers(ctx, ev.Project); err != nil {
+			return w, err
+		}
+	}
+	switch ev.Kind {
+	case KindIncident, KindRevert, KindRepair, KindConcern, KindStalled:
+		human, _ := ev.Data["human"].(string)
+		if w.Responsible, err = h.responsible(ctx, ev, human); err != nil {
+			return w, err
+		}
+	case KindDecision:
+		// Quien responde por el agente y, aparte, la persona que declaró el land (la Directory devuelve solo el primer acierto).
+		if w.Responsible, err = h.dir.Responsible(ctx, ev.Project, ev.Actor, ""); err != nil {
+			return w, err
+		}
+		if human, _ := ev.Data["human"].(string); human != "" {
+			extra, err := h.dir.Responsible(ctx, ev.Project, "", human)
+			if err != nil {
+				return w, err
+			}
+			for _, u := range extra {
+				if !containsID(w.Responsible, u) {
+					w.Responsible = append(w.Responsible, u)
+				}
+			}
+		}
+	case KindStuck:
+		// Un lote atascado afecta a varios agentes: responde por cada uno su responsable.
+		agents := stringList(ev.Data["agents"])
+		if len(agents) == 0 && ev.Actor != "" {
+			agents = []string{ev.Actor}
+		}
+		verified, _ := ev.Data["verified"].(map[string]any)
+		for _, a := range agents {
+			one := Event{Project: ev.Project, Actor: a, Data: map[string]any{"responsible": verified[a]}}
+			rs, err := h.responsible(ctx, one, "")
+			if err != nil {
+				return w, err
+			}
+			for _, r := range rs {
+				if !containsID(w.Responsible, r) {
+					w.Responsible = append(w.Responsible, r)
+				}
+			}
+		}
+	}
+	return w, nil
+}
+
+// responsible es quién responde por lo que pasó: el que jig comprobó con su token (P13, `Data["responsible"]`, «user:<uuid>» u
+// «org:<uuid>») si puede leer el proyecto; si no, el de la cuenta autora del @N o el vinculado al nombre (internal/autoria).
+func (h *Hub) responsible(ctx context.Context, ev Event, human string) ([]uuid.UUID, error) {
+	id, _ := ev.Data["responsible"].(string)
+	if org, _ := strings.CutPrefix(id, "org:"); org != id {
+		return h.dir.Approvers(ctx, ev.Project)
+	}
+	if user, ok := strings.CutPrefix(id, "user:"); ok {
+		if u, err := uuid.Parse(user); err == nil {
+			members, err := h.dir.Members(ctx, ev.Project)
+			if err != nil || containsID(members, u) {
+				return []uuid.UUID{u}, err
+			}
+		}
+	}
+	if rs, err := h.responsibleOfChange(ctx, ev); err != nil || len(rs) > 0 {
+		return rs, err
+	}
+	return h.dir.Responsible(ctx, ev.Project, ev.Actor, human)
+}
+
+// responsibleOfChange es quién responde por la cuenta que jighub tiene como autora del @N del aviso (lo que entró por jighub).
+// Solo vale si el @N es de quien se habla: en una reversión el @N es el de la reversión y el actor, otro.
+func (h *Hub) responsibleOfChange(ctx context.Context, ev Event) ([]uuid.UUID, error) {
+	if ev.Tx == 0 {
+		return nil, nil
+	}
+	rec, err := h.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: ev.Project.ID, Tx: int64(ev.Tx)})
+	if isNoRows(err) || err == nil && ev.Actor != "" && rec.Agent != ev.Actor {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	c, err := autoria.DeCambio(ctx, h.q, ev.Project.ID, ev.Tx)
+	if err != nil || c.Autor == nil {
+		return nil, err
+	}
+	u, err := h.q.GetUser(ctx, *c.Autor)
+	if err != nil {
+		return nil, err
+	}
+	if u.Kind == "agent" {
+		if u.ResponsibleUserID == nil {
+			return h.dir.Approvers(ctx, ev.Project)
+		}
+		u.ID = *u.ResponsibleUserID
+	}
+	members, err := h.dir.Members(ctx, ev.Project)
+	if err != nil || !containsID(members, u.ID) {
+		return nil, err
+	}
+	return []uuid.UUID{u.ID}, nil
+}
+
+// stringList lee una lista de textos de los datos de un evento, que según de dónde vengan son []string o []any.
+func stringList(v any) []string {
+	switch l := v.(type) {
+	case []string:
+		return l
+	case []any:
+		var out []string
+		for _, x := range l {
+			if s, ok := x.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func containsID(l []uuid.UUID, u uuid.UUID) bool {
+	for _, x := range l {
+		if x == u {
+			return true
+		}
+	}
+	return false
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}

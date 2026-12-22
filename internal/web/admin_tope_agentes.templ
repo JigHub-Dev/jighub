@@ -1,0 +1,45 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+templ adminAgentLimitPage(vm AdminAgentLimitVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina admin">
+			@adminHeader("cuentas", "Agentes de @"+vm.Handle, "Cuántos agentes activos puede tener. Los desactivados no cuentan.")
+			if vm.Base <= 0 {
+				<p>Tiene { strconv.Itoa(vm.Active) } activos. Esta instalación no tiene tope de agentes.</p>
+			} else if vm.Confirm != "" {
+				<p><b>{ vm.Confirm }</b></p>
+				<form method="post" action={ templ.SafeURL("/admin/cuentas/" + vm.Handle + "/agentes") }>
+					<input type="hidden" name="tope" value={ vm.ConfirmN }/>
+					<input type="hidden" name="confirmar" value="si"/>
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Confirmar el cambio", Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: "/admin/cuentas/" + vm.Handle + "/agentes"})
+				</form>
+			} else {
+				<p>
+					Tiene { strconv.Itoa(vm.Active) } activos de { strconv.Itoa(vm.Limit) }.
+					if vm.Granted {
+						El tope de la instalación es { strconv.Itoa(vm.Base) }; el suyo lo puso la administración.
+					} else {
+						Es el tope de la instalación.
+					}
+				</p>
+				<form method="post" action={ templ.SafeURL("/admin/cuentas/" + vm.Handle + "/agentes") }>
+					@ui.TextInput(ui.FieldProps{ID: "tope", Type: "number", Label: "Tope nuevo", Value: vm.Value, Error: vm.Error, Required: true, Hint: "Mayor que " + strconv.Itoa(vm.Base) + "."})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Revisar el cambio", Type: "submit"})
+				</form>
+				if vm.Granted {
+					<form method="post" action={ templ.SafeURL("/admin/cuentas/" + vm.Handle + "/agentes") }>
+						<input type="hidden" name="tope" value="0"/>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Volver al tope de la instalación", Type: "submit"})
+					</form>
+				}
+			}
+		</div>
+	}
+}

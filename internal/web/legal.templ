@@ -1,0 +1,160 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// Textos legales. Solo se enseñan con responsable, dirección y ley aplicable configurados (legal.go). Describen lo que hace el
+// código; quien cambie qué se guarda, cuánto tiempo o a quién va, cambia esto y legalVersion.
+
+// termsNote va junto a todo botón que puede crear una cuenta: crearla es aceptar, y la versión queda registrada.
+templ termsNote(version string) {
+	if version != "" {
+		<p class="mut legal-nota">
+			Al crear una cuenta aceptas las <a href="/legal/condiciones">condiciones de uso</a> y la <a href="/legal/privacidad">política de privacidad</a> (versión { version }).
+		</p>
+	}
+}
+
+// legalLinks es el pie de las pantallas de entrada: solo lo que hay.
+templ legalLinks(version string, abuse bool) {
+	if version != "" || abuse {
+		<p class="mut acceso-pie">
+			if version != "" {
+				<a href="/legal/condiciones">Condiciones</a>
+				<span aria-hidden="true">·</span>
+				<a href="/legal/privacidad">Privacidad</a>
+			}
+			if version != "" && abuse {
+				<span aria-hidden="true">·</span>
+			}
+			if abuse {
+				<a href="/legal/abuso">Denunciar un abuso</a>
+			}
+		</p>
+	}
+}
+
+templ legalResponsible(vm LegalVM) {
+	<p class="mut">Versión { vm.Version }. Responsable de { vm.Host }: <b>{ vm.Owner }</b>, { vm.Address }.</p>
+}
+
+templ legalContact(vm LegalVM) {
+	<p>
+		Escribe a <b>{ vm.Owner }</b>, { vm.Address }.
+		if vm.Contact != "" {
+			También a <b>{ vm.Contact }</b>.
+		}
+	</p>
+}
+
+templ acceptPage(vm LegalVM) {
+	@authLayout("Antes de seguir") {
+		<h1>Antes de seguir</h1>
+		<p class="mut">{ vm.Host } te pide que aceptes sus condiciones: todavía no lo habías hecho con esta versión.</p>
+		<p>
+			Al continuar aceptas las <a href="/legal/condiciones">condiciones de uso</a> y la <a href="/legal/privacidad">política de privacidad</a> (versión { vm.Version }).
+		</p>
+		<form method="post" action="/legal/aceptar" hx-boost="false">
+			<input type="hidden" name="volver" value={ vm.Back }/>
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Continuar", Type: "submit"})
+			</div>
+		</form>
+		<p class="mut acceso-pie">Si todavía no quieres, tus tokens y jig siguen funcionando y puedes ir a <a href="/ajustes/seguridad">tus ajustes</a>.</p>
+		<form method="post" action="/salir" hx-boost="false">
+			@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Salir", Small: true, Type: "submit"})
+		</form>
+	}
+}
+
+templ termsPage(vm LegalVM) {
+	@authLayout("Condiciones de uso") {
+		<article class="legal">
+			<h1>Condiciones de uso</h1>
+			@legalResponsible(vm)
+			<h2>Qué es</h2>
+			<p>{ vm.Host } es un servicio para alojar proyectos de jig, un control de versiones: código, su historia, issues, discusiones y revisiones. Puede cambiar, interrumpirse o dejar de existir. Guarda tu propia copia de lo que te importe.</p>
+			<h2>Tu cuenta</h2>
+			<p>Una cuenta es de una persona. Cuida tus formas de entrar. Respondes de lo que se haga con tu cuenta y con los agentes y programas a los que des acceso.</p>
+			<h2>Lo que subes</h2>
+			<p>Lo que subes sigue siendo tuyo. Nos das permiso para guardarlo, copiarlo y mostrarlo en la medida necesaria para prestar el servicio. Sube solo lo que tengas derecho a subir. Lo de un proyecto público lo puede ver y copiar cualquiera, según la licencia que le pongas.</p>
+			<h2>Lo que no se permite</h2>
+			<ul>
+				<li>Contenido ilegal, o que infrinja derechos de otros.</li>
+				<li>Programas dañinos, engaños para robar datos o credenciales, o alojar contraseñas y claves ajenas.</li>
+				<li>Acoso, amenazas, suplantación o publicar datos personales de otras personas.</li>
+				<li>Spam, cuentas creadas en masa o para esquivar límites o una suspensión.</li>
+				<li>Atacar el servicio, saltarse sus límites o usarlo para atacar a terceros.</li>
+			</ul>
+			<h2>Límites y planes</h2>
+			<p>Hay límites de uso (proyectos, miembros, espacio, peticiones, correos), que pueden cambiar. Un plan de pago tiene las condiciones que se muestren al contratarlo.</p>
+			<h2>Suspensión</h2>
+			<p>Quien administra el servicio puede ocultar contenido, limitar o suspender una cuenta que incumpla estas condiciones o ponga en riesgo a otros. Una suspensión cierra la cuenta y sus agentes y deja de mostrar sus proyectos; no los borra.</p>
+			<h2>Sin garantías</h2>
+			<p>El servicio se presta tal como está, con la responsabilidad que permita la ley aplicable.</p>
+			<h2>Ley aplicable</h2>
+			<p>{ vm.Law }</p>
+			<h2>Cambios</h2>
+			<p>Cada versión de este texto lleva su número, y guardamos cuál aceptaste, cuándo y desde qué IP.</p>
+			<h2>Contacto</h2>
+			@legalContact(vm)
+		</article>
+		@legalLinks(vm.Version, vm.Contact != "")
+	}
+}
+
+templ privacyPage(vm LegalVM) {
+	@authLayout("Política de privacidad") {
+		<article class="legal">
+			<h1>Privacidad</h1>
+			@legalResponsible(vm)
+			<h2>Qué guardamos</h2>
+			<ul>
+				<li><b>Tu cuenta:</b> nombre de usuario, nombre visible, lo que pongas en tu perfil y tu correo, si te registras con él o lo confirmas para avisos.</li>
+				<li><b>Para entrar:</b> la clave pública de cada passkey (tu huella y la clave privada no salen de tu dispositivo). Si entras con GitHub o Google: tu identificador y usuario allí, tu correo, tu nombre y la dirección de tu foto; no guardamos sus tokens de acceso.</li>
+				<li><b>Seguridad:</b> la dirección IP y el navegador de cada sesión mientras dura (30 días); los dispositivos conocidos, hasta un año sin usarse; los avisos de acceso nuevo, 90 días. Para frenar abusos contamos intentos por IP y por una huella de la dirección de correo, alrededor de un día.</li>
+				<li><b>Auditoría:</b> qué se hizo, cuándo, desde qué cuenta y desde qué IP. No se borra ni se edita, tampoco al borrar una cuenta: sus entradas anteriores pueden seguir nombrándola.</li>
+				<li><b>Lo que haces:</b> código y su historia, issues, discusiones, comentarios, revisiones, reportes y ajustes. En jig la historia conserva versiones anteriores aunque edites un archivo. Editar un comentario no elimina su texto anterior, y borrarlo tampoco lo elimina en ese momento: queda en su historial (salvo un comentario pendiente que borras antes de enviarlo, que se elimina). Que lo borrado se elimine más adelante depende de cómo esté configurada esta instalación. Las versiones anteriores de un texto y los títulos anteriores de un issue se pueden eliminar a mano: lo hace quien modera y, salvo en lo oculto, lo reportado o lo que otra persona borró o cambió, quien lo escribió. Las versiones anteriores de un texto editado (comentario, descripción o título) las pueden leer quien lo escribió y quienes tienen un rol en el proyecto; los demás solo ven que se editó y cuándo. Las de uno borrado, solo quien lo escribió y quienes moderan; las de uno oculto por moderación, solo quien modera. Los correos, avisos o webhooks que ya salieron no se pueden retirar.</li>
+				<li><b>Claves que nos das</b> para importar o conectar otro servicio: cifradas, y las de una importación se borran al terminar.</li>
+				<li><b>Copias de seguridad:</b> contienen todo lo anterior, así que algo borrado puede seguir en ellas. En el servidor se guarda un número de copias y las más viejas se quitan al hacer nuevas. Las que se copian fuera del servidor no se borran solas.</li>
+			</ul>
+			<h2>Cookies y lo que queda en tu navegador</h2>
+			<p>Solo las necesarias para funcionar: tu sesión, los pasos del alta y de la recuperación, a dónde volver y los avisos en pantalla. El tema y los textos a medio escribir se guardan en tu navegador. No hay publicidad ni programas de analítica.</p>
+			<h2>A quién le llega</h2>
+			<ul>
+				<li>Lo público (tu perfil si no lo ocultas, proyectos públicos y lo que escribas en ellos) lo ve cualquiera, también los buscadores.</li>
+				<li>El proveedor de correo recibe tu dirección y el texto de cada mensaje.</li>
+				<li>El proveedor del servidor y de las copias aloja los datos.</li>
+				<li>GitHub o Google, solo si eliges entrar o importar con ellos.</li>
+				<li>Quien administra un proyecto puede enviar sus cambios a otros destinos (webhooks, espejos, integraciones).</li>
+				<li>Las imágenes externas de los textos las pide jighub por ti, para que su servidor no vea tu dirección.</li>
+			</ul>
+			<h2>Lo que puedes hacer</h2>
+			<p>Cambiar u ocultar tu perfil, ver y cerrar tus sesiones, quitar passkeys y borrar proyectos donde seas dueño. En Ajustes → Tus datos puedes descargar lo que guardamos de ti.</p>
+			if closingOpen {
+				<p>Allí mismo puedes borrar tu cuenta.</p>
+			} else if vm.Contact == "" {
+				<p>Borrar la cuenta todavía no está disponible.</p>
+			} else {
+				<p>Todavía no puedes borrar tu cuenta aquí; escríbenos (contacto, abajo).</p>
+			}
+			<h2>Al borrar tu cuenta</h2>
+			<p>Se borran en el acto tu perfil, tus correos, tus formas de entrar, sesiones, tokens, aplicaciones, preferencias y avisos; tus agentes se cierran y tus runners se revocan. Los proyectos que solo tú administrabas se borran o, antes, los dejas a otra persona.</p>
+			<p>Se queda, firmado como «cuenta borrada», lo que escribiste en proyectos de otros, también el texto que se conserva en el historial de los comentarios que habías borrado, que solo puede leer quien modera el proyecto. También la historia de jig con el nombre con el que firmaste cada cambio, el texto de otras personas que te nombre, tu nombre de usuario donde solo quedó escrito como texto (quién cerró o resolvió algo en la actividad), la auditoría, las condiciones que aceptaste (sin la IP), tu antiguo nombre de usuario para que nadie lo vuelva a usar, el respaldo que jig hace de un proyecto al borrarlo y las copias de seguridad: no caducan por tiempo, y las que están fuera del servidor no se borran solas.</p>
+			<h2>Contacto</h2>
+			@legalContact(vm)
+		</article>
+		@legalLinks(vm.Version, vm.Contact != "")
+	}
+}
+
+templ abusePage(vm LegalVM) {
+	@authLayout("Denunciar un abuso") {
+		<article class="legal">
+			<h1>Denunciar un abuso</h1>
+			<p>Con una cuenta, usa «Reportar» en el proyecto, el comentario o el perfil: llega a quien modera, con el enlace a lo reportado.</p>
+			<h2>Sin cuenta</h2>
+			<p>Usa el <a href="/reportar">formulario de reporte</a> o escribe a <b>{ vm.Contact }</b> con la dirección de la página y qué pasa en ella.</p>
+		</article>
+		@legalLinks(vm.Version, true)
+	}
+}

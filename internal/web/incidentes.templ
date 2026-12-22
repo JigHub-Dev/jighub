@@ -1,0 +1,438 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+templ incidentsPage(vm IncidentsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Incidentes</h1>
+					<p>Un incidente se abre cuando una corrida rompe el verde y se cierra al recuperarlo. Aquí ves cuánto duró cada uno, qué cambio lo cerró, cuál fue el culpable y si hubo reversión.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Verificación", Icon: "verde", Href: vm.Proj.Base() + "/verificacion"})
+				</div>
+			</header>
+			@livePoller(vm.Proj.Base()+"/incidentes/vivo", "#incidentes-vivo", vm.Proj.Base()+"/eventos")
+			@incidentsLive(vm)
+		</div>
+	}
+}
+
+templ incidentsLive(vm IncidentsVM) {
+	<div id="incidentes-vivo" class="vivo">
+		@statusStatic(*vm.Proj, *vm.Status)
+		if !vm.Enabled {
+			@ui.EmptyState("El verificador está apagado en este proyecto", "Sin verificador no hay verde y jig no abre incidentes. Se enciende en [verify] del jig.toml del proyecto.", nil)
+		} else if len(vm.Rows) == 0 {
+			@ui.EmptyState("Todavía no hubo ningún incidente", "Cuando una corrida rompa el verde, el incidente queda aquí con su línea de tiempo, sus sospechosos y las notas del postmortem.", nil)
+		} else {
+			@incidentsSummary(vm.Sum)
+			@incidentsTable(vm)
+		}
+	</div>
+}
+
+templ incidentsSummary(sm IncidentSummary) {
+	<dl class="vivo-datos" aria-label="Resumen de incidentes">
+		<div>
+			<dt>Incidentes</dt>
+			<dd>{ strconv.Itoa(sm.Total) }<small>{ plural(sm.Open, "abierto", "abiertos") } · { plural(sm.Closed, "cerrado", "cerrados") }</small></dd>
+		</div>
+		<div>
+			<dt>Tiempo medio de recuperación</dt>
+			<dd>
+				if sm.MTTR != "" {
+					{ sm.MTTR }
+					<small>el más largo, { sm.Longest }</small>
+				} else {
+					<span class="mut">sin incidentes cerrados con hora</span>
+				}
+			</dd>
+		</div>
+		<div>
+			<dt>Con reversión</dt>
+			<dd>{ strconv.Itoa(sm.Reverted) }<small>de { strconv.Itoa(sm.Total) }</small></dd>
+		</div>
+	</dl>
+}
+
+templ incidentsTable(vm IncidentsVM) {
+	@ui.Panel(ui.PanelProps{Title: "Del más reciente al más antiguo"}) {
+		<div class="tabla-envoltura">
+			<table class="tabla tabla-incidentes" aria-label="Incidentes del proyecto">
+				<thead>
+					<tr>
+						<th scope="col">Incidente</th>
+						<th scope="col">Estado</th>
+						<th scope="col">Tiempo roto</th>
+						<th scope="col">Lo cerró</th>
+						<th scope="col">Culpable</th>
+						<th scope="col">Reversión</th>
+						<th scope="col">Lo lleva</th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, r := range vm.Rows {
+						<tr>
+							<th scope="row">
+								<a class="mono" href={ templ.SafeURL(r.Href) }>{ "#" + strconv.FormatInt(r.ID, 10) }</a>
+								<span class="inc-motivo">
+									{ r.Reason }
+									if !vm.NotesHidden {
+										· { notesLabel(r.Notes) }
+									}
+								</span>
+							</th>
+							<td>
+								@incState(r)
+								<span class="inc-motivo">@ui.TimeEl(r.Opened)</span>
+							</td>
+							<td class="num">{ r.Length }</td>
+							<td>
+								if r.ClosedBy != 0 {
+									<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(r.ClosedBy, 10)) }>{ txRef(r.ClosedBy) }</a>
+								} else if r.Open {
+									<span class="mut">sigue abierto</span>
+								} else if r.Dismissed != nil {
+									<span class="mut">{ ui.NombreVisible(r.Dismissed.Agent) }</span>
+								} else {
+									<span class="mut">sin dato</span>
+								}
+							</td>
+							<td>
+								if c := r.Culprit; c != nil {
+									<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(c.Tx, 10)) }>{ txRef(c.Tx) }</a>
+									<span class="inc-motivo">{ ui.NombreVisible(c.Agent) }</span>
+								} else {
+									<span class="mut">sin señalar</span>
+								}
+							</td>
+							<td>
+								if r.Revert != nil {
+									<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(r.Revert.RevertTx, 10)) }>
+										if r.Revert.Tx != 0 {
+											{ txRef(r.Revert.Tx) + " → " }
+										}
+										{ txRef(r.Revert.RevertTx) }
+									</a>
+								} else {
+									<span class="mut">ninguna</span>
+								}
+							</td>
+							<td>
+								if r.Owner != "" {
+									{ r.Owner }
+								} else if r.Open {
+									<span class="mut">sin dueño</span>
+								} else {
+									<span class="mut">—</span>
+								}
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+		if vm.Hidden > 0 {
+			<p class="inc-pie">jig cuenta { plural(vm.Hidden, "incidente más", "incidentes más") } en sus estadísticas que ya no conserva en su historia.</p>
+		}
+	}
+}
+
+templ incState(r IncidentRow) {
+	switch {
+		case r.Open:
+			@ui.PillIcon("peligro", "triangle-alert", "abierto")
+		case r.Dismissed != nil:
+			@ui.PillIcon("info", "x", "descartado")
+		default:
+			@ui.PillIcon("ok", "circle-check", "cerrado")
+	}
+}
+
+templ incidentDetailPage(vm IncidentPageVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ "Incidente #" + strconv.FormatInt(vm.Row.ID, 10) }</h1>
+					<p>
+						if vm.Gone {
+							jig ya no guarda este incidente.
+						} else {
+							{ vm.Row.Reason }. { rotoTxt(vm.Row) }
+						}
+					</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Todos los incidentes", Icon: "triangle-alert", Href: vm.Proj.Base() + "/incidentes"})
+				</div>
+			</header>
+			@statusStatic(*vm.Proj, *vm.Status)
+			<div class="inc-grid">
+				<div class="inc-col">
+					if !vm.Gone {
+						@incTimeline(vm)
+					}
+					if len(vm.Gaps) > 0 {
+						@incGaps(vm)
+					}
+					@incNotes(vm)
+				</div>
+				if !vm.Gone {
+					<div class="inc-col">
+						@incFacts(vm)
+						@incCulprit(vm)
+						@incFailures(vm)
+					</div>
+				}
+			</div>
+		</div>
+	}
+}
+
+templ incTimeline(vm IncidentPageVM) {
+	@ui.Panel(ui.PanelProps{Title: "Línea de tiempo"}) {
+		<ol class="linea" aria-label="Línea de tiempo del incidente">
+			for _, ev := range vm.Timeline {
+				<li class={ "linea-hito", "linea-" + ev.Tone }>
+					<span class="linea-nodo">@ui.Icon(ev.Icon)</span>
+					<div class="linea-cuerpo">
+						<p class="linea-titulo">
+							<b>{ ev.Title }</b>
+							if !ev.NoTime {
+								<time class="linea-hora" datetime={ isoUTC(ev.At) } title={ ui.Rel(ev.At) }>{ horaAbs(ev.At) }</time>
+							}
+						</p>
+						if ev.Detail != "" {
+							<p class="mut linea-detalle">{ ev.Detail }</p>
+						}
+						if len(ev.Links) > 0 {
+							<p class="linea-enlaces">
+								for _, l := range ev.Links {
+									<a class="mono" href={ templ.SafeURL(l.Href) }>{ l.Label }</a>
+								}
+							</p>
+						}
+					</div>
+				</li>
+			}
+		</ol>
+	}
+}
+
+templ incGaps(vm IncidentPageVM) {
+	<div class="politica inc-huecos" role="note">
+		@ui.Icon("info")
+		<div>
+			<b>Lo que jig no guarda de este incidente</b>
+			<ul>
+				for _, g := range vm.Gaps {
+					<li>{ g }</li>
+				}
+			</ul>
+		</div>
+	</div>
+}
+
+templ incFacts(vm IncidentPageVM) {
+	@ui.Panel(ui.PanelProps{Title: "Datos"}) {
+		<dl class="inc-datos">
+			<div>
+				<dt>Estado</dt>
+				<dd>
+					@incState(vm.Row)
+				</dd>
+			</div>
+			<div>
+				<dt>Abierto</dt>
+				<dd>{ horaAbs(vm.Row.Opened) }</dd>
+			</div>
+			<div>
+				<dt>Tiempo roto</dt>
+				<dd>{ vm.Row.Length }</dd>
+			</div>
+			if !vm.Row.Open {
+				<div>
+					<dt>Lo cerró</dt>
+					<dd>
+						if vm.Row.Dismissed != nil {
+							<span>descartado por { ui.NombreVisible(vm.Row.Dismissed.Agent) }</span>
+						} else if vm.Row.ClosedBy != 0 {
+							<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(vm.Row.ClosedBy, 10)) }>{ txRef(vm.Row.ClosedBy) }</a>
+						} else {
+							<span class="mut">sin dato</span>
+						}
+					</dd>
+				</div>
+			}
+			<div>
+				<dt>Lo lleva</dt>
+				<dd>
+					if vm.Claimed {
+						@ui.PillIcon("info", "users", ui.NombreVisible(vm.OwnerName))
+					} else if vm.Row.Open {
+						@ui.PillIcon("aviso", "eye", "sin dueño")
+						if vm.CanClaim {
+							<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/verificacion/incidente/" + strconv.FormatInt(vm.Row.ID, 10) + "/tomar") }>
+								<input type="hidden" name="volver" value="incidente"/>
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Tomar el incidente", Icon: "check", Type: "submit", Small: true})
+							</form>
+						}
+					} else {
+						<span class="mut">nadie lo tomó</span>
+					}
+				</dd>
+			</div>
+		</dl>
+	}
+}
+
+templ incCulprit(vm IncidentPageVM) {
+	@ui.Panel(ui.PanelProps{Title: "Responsable y sospechosos"}) {
+		if vm.Culprit != nil {
+			<p class="inc-culpable">
+				<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(vm.Culprit.Tx, 10)) }>{ txRef(vm.Culprit.Tx) }</a>
+				@ui.Pill("peligro", "culpable")
+			</p>
+			<p class="inc-culpable-datos">
+				if vm.Culprit.Agent != "" {
+					@ui.Agent(vm.Culprit.Agent)
+				}
+				<span>{ vm.Culprit.Motive }</span>
+			</p>
+		} else if vm.Row.Open {
+			<p class="mut">El verificador todavía no señala a un culpable.</p>
+		} else {
+			<p class="mut">El verificador no señaló a un culpable.</p>
+		}
+		if len(vm.Suspects) > 0 {
+			<h3 class="subtitulo">Sospechosos, del más probable al menos</h3>
+			<ol class="sospechosos">
+				for _, sp := range vm.Suspects {
+					<li>
+						<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(sp.Tx, 10)) }>{ txRef(sp.Tx) }</a>
+						if sp.Known {
+							@ui.Agent(sp.Agent)
+							<span class="reciente-motivo" title={ sp.Motive }>{ sp.Motive }</span>
+						}
+					</li>
+				}
+			</ol>
+		}
+	}
+}
+
+templ incFailures(vm IncidentPageVM) {
+	@ui.Panel(ui.PanelProps{Title: "Pruebas que fallaron"}) {
+		if vm.Summary != "" {
+			<p class="inc-salida mono">{ vm.Summary }</p>
+		}
+		if len(vm.Failures) > 0 {
+			<p class="mut panel-nota">Fallos de { txRef(vm.FailuresOf) }.</p>
+			<ul class="rutas" role="list">
+				for _, f := range vm.Failures {
+					<li class="mono">
+						{ f.Test }
+						if f.File != "" {
+							<span class="mut">{ f.File }:{ strconv.Itoa(f.Line) }</span>
+						}
+						if f.Flaky {
+							<span class="mut">(inestable)</span>
+						}
+					</li>
+				}
+			</ul>
+		} else if len(vm.FailedTests) > 0 {
+			<ul class="rutas" role="list">
+				for _, t := range vm.FailedTests {
+					<li class="mono">{ t }</li>
+				}
+			</ul>
+		} else {
+			<p class="mut">jig no dejó qué pruebas fallaron en este incidente.</p>
+		}
+	}
+}
+
+templ incNotes(vm IncidentPageVM) {
+	<section id="notas" aria-labelledby="notas-t" class="caja">
+		<header class="caja-cab">
+			<h2 id="notas-t">Notas de postmortem</h2>
+		</header>
+		<div class="caja-cuerpo">
+			if vm.NotesHidden {
+				if vm.Anonymous {
+					<p class="mut">Las notas son de los miembros del proyecto o de su organización. Entra con tu cuenta para leerlas.</p>
+				} else {
+					<p class="mut">Las notas son de los miembros del proyecto o de su organización. Tu cuenta no lo es.</p>
+				}
+			} else {
+				<p class="mut panel-nota">Cada nota lleva su autor y su hora y no se edita: una corrección va en otra nota, y quien la escribió puede borrarla. Se escriben en markdown.</p>
+				if len(vm.Notes) == 0 {
+					<p class="mut">Nadie escribió el postmortem todavía. Lo útil: qué pasó, por qué la batería no lo vio antes y qué cambia para que no se repita.</p>
+				} else {
+					<ol class="notas" aria-label="Notas, de la más antigua a la más reciente">
+						for _, n := range vm.Notes {
+							<li class="nota" id={ "nota-" + strconv.FormatInt(n.ID, 10) }>
+								<header class="nota-cab">
+									<b>{ n.Author }</b>
+									if n.Handle != "" {
+										<span class="mono mut">{ "@" + n.Handle }</span>
+									}
+									<time datetime={ isoUTC(n.At) } title={ ui.Rel(n.At) }>{ horaAbs(n.At) }</time>
+								</header>
+								@ui.Prose(n.HTML)
+								if n.Mine {
+									<details>
+										<summary>Borrar esta nota</summary>
+										<p class="mut">Se borra para siempre y no se puede deshacer.</p>
+										@ui.Form(ui.FormProps{Action: vm.Base + "/notas/" + strconv.FormatInt(n.ID, 10) + "/borrar"}) {
+											@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar la nota", Icon: "trash-2", Type: "submit", Small: true})
+										}
+									</details>
+								}
+							</li>
+						}
+					</ol>
+				}
+				if vm.NotePages > 1 {
+					<nav class="panel-nota" aria-label="Páginas de notas">
+						if vm.NotePage > 1 {
+							<a href={ templ.SafeURL(notePageHref(vm.Base, vm.NotePage-1) + "#notas") }>Notas anteriores</a>
+						}
+						<span class="mut">Página { strconv.Itoa(vm.NotePage) } de { strconv.Itoa(vm.NotePages) }</span>
+						if vm.NotePage < vm.NotePages {
+							<a href={ templ.SafeURL(notePageHref(vm.Base, vm.NotePage+1) + "#notas") }>Notas siguientes</a>
+						}
+					</nav>
+				}
+				if vm.CanWrite {
+					<div class="nota-form">
+						@ui.Form(ui.FormProps{Action: vm.Base + "/notas", Errors: noteErrors(vm.DraftErr)}) {
+							@ui.TextArea(ui.FieldProps{ID: "nota", Label: "Nueva nota", Value: vm.Draft, Rows: 8, Required: true, Hint: "Markdown. Queda con tu nombre y la hora.", Error: vm.DraftErr})
+							<div>
+								@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar la nota", Icon: "message-square", Type: "submit"})
+							</div>
+						}
+					</div>
+				} else if !vm.Gone {
+					<p class="mut nota-form">Escribir notas pide permiso de escritura en el proyecto.</p>
+				}
+			}
+		</div>
+	</section>
+}
+
+func noteErrors(msg string) []ui.FormError {
+	if msg == "" {
+		return nil
+	}
+	return []ui.FormError{{FieldID: "nota", Message: msg}}
+}

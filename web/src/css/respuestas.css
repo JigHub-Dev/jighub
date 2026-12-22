@@ -1,0 +1,33 @@
+/* Respuestas guardadas: el selector del cuadro de comentario y Ajustes → Respuestas. Solo tokens del sistema. */
+
+.resp { position: relative }
+.resp > summary { list-style: none; cursor: pointer }
+.resp > summary::-webkit-details-marker { display: none }
+.resp-panel { position: absolute; z-index: 20; left: 0; top: calc(100% + 4px); display: grid; gap: var(--e1); width: min(26rem, 90vw); max-height: min(22rem, 60vh); overflow: auto; padding: var(--e2); border-radius: var(--r-panel); background: var(--sup-elevada); box-shadow: var(--sombra-flotante) }
+.resp-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px }
+.resp-item { display: grid; gap: 2px; width: 100%; padding: var(--e2) var(--e3); border: 0; border-radius: var(--r-fila); background: none; color: var(--texto); font: inherit; text-align: left; cursor: pointer }
+.resp-item:hover { background: var(--sup-hover) }
+.resp-item b { font-weight: 600; overflow-wrap: anywhere }
+.resp-item small { color: var(--texto-3); font-size: var(--t-pequeno); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.resp-vacio { margin: 0; padding: var(--e2) var(--e3); color: var(--texto-2); font-size: var(--t-pequeno) }
+.resp-pie { display: block; padding: var(--e2) var(--e3); border-top: 1px solid var(--borde); color: var(--accion-texto); font-size: var(--t-pequeno) }
+
+/* En el móvil el panel se ancla al cuadro de comentario entero: desde el botón se salía por un lado de la pantalla. */
+@media (max-width: 480px) {
+  form:has(> .form-acciones > .resp) { position: relative }
+  .form-acciones > .resp { position: static }
+  .form-acciones > .resp > .resp-panel { left: var(--e3); right: var(--e3); top: auto; width: auto }
+}
+
+/* Ajustes: cada fila se abre para editarla. */
+.resp-fila { padding: 0 }
+.resp-editar { flex: 1 1 100% }
+.resp-editar > summary { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e3) var(--e5); padding: var(--e3) var(--e4); list-style: none; cursor: pointer }
+.resp-editar > summary::-webkit-details-marker { display: none }
+.resp-editar > summary:hover { background: var(--sup-hover) }
+.resp-editar-etiqueta { display: inline-flex; align-items: center; gap: var(--e1); margin-left: auto; color: var(--accion-texto); font-size: var(--t-pequeno) }
+.resp-editar[open] > summary { border-bottom: 1px solid var(--borde) }
+.resp-editar-cuerpo { display: grid; gap: var(--e3); padding: var(--e4) }
+.resp-editar-cuerpo .form-acciones { margin-top: var(--e1) }
+.resp-fila .fila-id { flex: 1 1 15rem }
+.resp-fila .fila-id > span { min-width: 0 }

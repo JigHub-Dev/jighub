@@ -1,0 +1,305 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// ---------- Ajustes → Dos pasos ----------
+
+templ dosPasosPage(vm DosPasosVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Verificación en dos pasos
+						if vm.Status.Enabled {
+							@ui.Pill("ok", "Activada")
+						} else {
+							@ui.Pill("neutro", "Desactivada")
+						}
+					</h1>
+					<p>Al entrar con GitHub, Google o un enlace de recuperación, jighub pide además un código de tu app de autenticación. Una passkey ya cuenta como dos factores y no lo pide.</p>
+				</div>
+			</header>
+			@settingsTabs("dos-pasos")
+			if len(vm.Codes) > 0 {
+				@recoveryCodes(vm.Codes, vm.CodesTitle)
+			}
+			if vm.Status.Enabled {
+				@dosPasosActiva(vm)
+			} else if vm.Enrollment != nil {
+				@dosPasosAlta(vm)
+			} else {
+				@dosPasosInicio(vm)
+			}
+		</div>
+	}
+}
+
+templ recoveryCodes(codes []string, title string) {
+	<section class="seccion" aria-labelledby="codigos-t">
+		@ui.Flash("aviso", "Guarda estos códigos ahora, en un gestor de contraseñas o impresos. No se vuelven a mostrar. Cada uno sirve una sola vez si pierdes el teléfono.")
+		<h2 id="codigos-t" class="aviso-bloque">{ title }</h2>
+		<ul class="codigos-recuperacion" role="list">
+			for _, c := range codes {
+				<li><code>{ c }</code></li>
+			}
+		</ul>
+		<p>
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Copiar los códigos", Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar-lista": true, "data-copiado": "Códigos copiados"}})
+		</p>
+	</section>
+}
+
+templ dosPasosInicio(vm DosPasosVM) {
+	<section class="seccion" aria-labelledby="activar-t">
+		<h2 id="activar-t">Activar</h2>
+		<p class="mut">Necesitas una app de autenticación en el teléfono (1Password, Aegis, Google Authenticator, Authy…). Te daremos una clave para añadir a jighub y diez códigos de recuperación para el día que pierdas el teléfono.</p>
+		if vm.Passkeys > 0 {
+			<p class="mut">Ya tienes passkeys: entran sin pedir código. La verificación en dos pasos protege las entradas con GitHub, Google y el enlace de recuperación.</p>
+		}
+		@ui.Form(ui.FormProps{Action: "/ajustes/dos-pasos/iniciar"}) {
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Activar verificación en dos pasos", Icon: "shield-check", Type: "submit"})
+			</div>
+		}
+	</section>
+}
+
+// El QR va siempre oscuro sobre blanco, también en tema oscuro: es lo que leen las cámaras.
+templ qrAlta(q qrDibujo) {
+	if q.Path != "" {
+		<svg class="dp-qr" role="img" aria-label="Código QR para añadir la cuenta a tu app de autenticación" viewBox={ q.Box } width="196" height="196" shape-rendering="crispEdges">
+			<rect width="100%" height="100%" fill="#fff"></rect>
+			<path d={ q.Path } fill="#000"></path>
+		</svg>
+	}
+}
+
+templ dosPasosAlta(vm DosPasosVM) {
+	<section class="seccion" aria-labelledby="alta-t">
+		<h2 id="alta-t">Configura tu app</h2>
+		<ol class="dp-pasos">
+			<li>
+				<h3>Añade jighub a tu app</h3>
+				<p class="mut">Escanea el código con la app. Si no puedes escanearlo, elige «Introducir clave» y escribe la de abajo; si estás en el teléfono, abre el enlace.</p>
+				@qrAlta(qrDe(vm.Enrollment.URI))
+				<div class="secreto"><code aria-label="Clave de configuración" translate="no">{ claveAgrupada(vm.Enrollment.Secret) }</code></div>
+				<p class="en-linea-texto">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Abrir en mi app de autenticación", Icon: "key-round", Href: vm.Enrollment.URI, Small: true})
+					<span class="mut">Cuenta <span class="mono">{ vm.Account }</span>, códigos de 6 dígitos que cambian cada 30 segundos.</span>
+				</p>
+			</li>
+			<li>
+				<h3>Escribe el código que muestra</h3>
+				@ui.Form(ui.FormProps{Action: "/ajustes/dos-pasos/confirmar"}) {
+					@ui.Field(ui.FieldProps{ID: "codigo", Label: "Código de 6 dígitos", Hint: "Cambia cada 30 segundos.", Required: true}) {
+						<input class="entrada entrada-codigo" id="codigo" name="codigo" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" required autofocus aria-describedby="codigo-ayuda"/>
+					}
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Confirmar y activar", Type: "submit"})
+					</div>
+				}
+				@ui.Form(ui.FormProps{Action: "/ajustes/dos-pasos/cancelar"}) {
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Type: "submit", Small: true})
+					</div>
+				}
+			</li>
+		</ol>
+	</section>
+}
+
+templ dosPasosActiva(vm DosPasosVM) {
+	<section class="seccion" aria-labelledby="estado-t">
+		<h2 id="estado-t">Estado</h2>
+		<p class="mut">Activada el { fecha(vm.Status.EnabledAt) }. Te quedan { itoaN(vm.Status.RecoveryLeft) } { pluralDP(vm.Status.RecoveryLeft) } de recuperación sin usar.</p>
+		if vm.Status.RecoveryLeft <= 2 {
+			@ui.Flash("aviso", "Te quedan pocos códigos de recuperación. Genera otros antes de que se acaben.")
+		}
+	</section>
+	<section class="seccion" aria-labelledby="regen-t">
+		<h2 id="regen-t">Códigos de recuperación</h2>
+		<p class="mut">Cada código sirve una vez en lugar del de la app. Generar otros deja sin efecto los anteriores.</p>
+		@ui.Form(ui.FormProps{Action: "/ajustes/dos-pasos/codigos"}) {
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Generar códigos nuevos", Icon: "key-round", Type: "submit"})
+			</div>
+		}
+	</section>
+	<section class="seccion" aria-labelledby="apagar-t">
+		<h2 id="apagar-t">Desactivar</h2>
+		<p class="mut">Vuelves a entrar con GitHub, Google o el enlace de recuperación sin pedir código.</p>
+		if len(vm.PolicyOrgs) > 0 {
+			@ui.Flash("info", "Solo puedes desactivarla si tienes una passkey: "+joinList(vm.PolicyOrgs)+" exige verificación en dos pasos o una passkey.")
+		}
+		@ui.Form(ui.FormProps{Action: "/ajustes/dos-pasos/desactivar"}) {
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Desactivar verificación en dos pasos", Type: "submit"})
+			</div>
+		}
+	</section>
+}
+
+// ---------- Entrada: segundo factor ----------
+
+templ segundoFactorPage(vm SegundoFactorVM) {
+	@authLayout(vm.Title) {
+		<h1>Verificación en dos pasos</h1>
+		<p class="mut">Vas a entrar como <b>{ "@" + vm.Handle }</b>{ vm.ViaText }. Falta un paso: escribe el código de 6 dígitos de tu app de autenticación, o uno de tus códigos de recuperación.</p>
+		if vm.Error != "" {
+			@ui.Flash("peligro", vm.Error)
+		}
+		@ui.Form(ui.FormProps{Action: "/entrar/verificar", Attrs: templ.Attributes{"hx-boost": "false"}}) {
+			@ui.Field(ui.FieldProps{ID: "codigo", Label: "Código", Required: true}) {
+				<input class="entrada entrada-codigo" id="codigo" name="codigo" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" required autofocus/>
+			}
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Verificar y entrar", Type: "submit"})
+			</div>
+		}
+		@ui.Form(ui.FormProps{Action: "/entrar/verificar/cancelar", Attrs: templ.Attributes{"hx-boost": "false"}}) {
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Usar otra forma de entrar", Type: "submit", Small: true})
+			</div>
+		}
+		if selfService(ctx).cloud {
+			<p class="mut acceso-pie">
+				¿Sin teléfono ni códigos?
+				@askSupport()
+			</p>
+		} else {
+			<p class="mut acceso-pie">¿Sin teléfono ni códigos? Quien administra el servidor puede quitar la verificación con <code>jighub admin dos-pasos-quitar</code>.</p>
+		}
+	}
+}
+
+// ---------- Política de la organización ----------
+
+// strongAuthNotice dice al entrar por qué no llega nada de las organizaciones que exigen un factor que la cuenta no tiene.
+templ strongAuthNotice(orgs []string) {
+	if len(orgs) > 0 {
+		<div class="flash aviso" role="status">
+			@ui.Icon("shield-check")
+			<p>
+				{ joinList(orgs) }
+				if len(orgs) == 1 {
+					exige
+				} else {
+					exigen
+				}
+				verificación en dos pasos o una passkey. Mientras tanto no recibes avisos ni correos de sus proyectos.
+				<a href="/ajustes/dos-pasos">Activar dos pasos</a> o <a href="/ajustes/seguridad">registrar una passkey</a>.
+			</p>
+		</div>
+	}
+}
+
+templ strongAuthWallPage(vm StrongAuthWallVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<div class="vacio vacio-error" role="alert">
+				@ui.Icon("shield-check")
+				<h2>Esta organización exige verificación en dos pasos</h2>
+				<p>Para abrir los proyectos de { vm.Org.Name } necesitas una passkey o la verificación en dos pasos en tu cuenta. Mientras tanto no recibes avisos ni correos de sus proyectos. Tardas un minuto y después vuelves aquí.</p>
+				switch {
+					case vm.SSOEnrol:
+						<p>Tu cuenta solo entra por el inicio de sesión único de { vm.Org.Name }: activa aquí la verificación en dos pasos. Desde la próxima entrada te pedirá también el código.</p>
+						<div class="acciones">
+							@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Activar verificación en dos pasos", Icon: "shield-check", Href: "/ajustes/dos-pasos"})
+						</div>
+					case vm.SSO:
+						<p>Entraste con el inicio de sesión único y esa sesión no abre los ajustes de tu cuenta. Entra con GitHub, Google o «No puedo entrar», activa la verificación en dos pasos o registra una passkey y vuelve.</p>
+					default:
+						<div class="acciones">
+							@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Activar verificación en dos pasos", Icon: "shield-check", Href: "/ajustes/dos-pasos"})
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Registrar una passkey", Icon: "key-round", Href: "/ajustes/seguridad"})
+						</div>
+				}
+				if vm.CanTurnOff {
+					<p class="mut">Eres dueño de la organización: también puedes <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad") }>cambiar la política</a>.</p>
+				}
+			</div>
+		</div>
+	}
+}
+
+templ orgSecurityPage(vm OrgSecurityVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@orgHeader(vm.OrgVM, "Seguridad", "Qué se exige a quienes entran a los proyectos de la organización.")
+			<section class="seccion" aria-labelledby="politica-t">
+				<h2 id="politica-t">Exigir verificación en dos pasos o passkey
+					if vm.Report.Required {
+						@ui.Pill("ok", "Encendida")
+					} else {
+						@ui.Pill("neutro", "Apagada")
+					}
+				</h2>
+				<p class="mut">Quien sea miembro y no tenga una passkey ni la verificación en dos pasos no abre los proyectos de la organización, ni en la web ni con la API (un token no cuenta como segundo factor). A los agentes se les exige a su responsable. Nadie queda expulsado: al activar un factor, vuelve a entrar.</p>
+				if !vm.Report.Required && !vm.Report.CallerOK {
+					@ui.Flash("aviso", "Para encender la política tienes que cumplirla tú primero: activa la verificación en dos pasos o registra una passkey.")
+				}
+				@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/seguridad"}) {
+					if vm.Report.Required {
+						<input type="hidden" name="exigir" value="no"/>
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Apagar la política", Type: "submit"})
+						</div>
+					} else {
+						<input type="hidden" name="exigir" value="si"/>
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Exigir a todos los miembros", Icon: "shield-check", Type: "submit", Disabled: !vm.Report.CallerOK})
+						</div>
+					}
+				}
+			</section>
+			<section class="seccion" aria-labelledby="sso-t">
+				<h2 id="sso-t">Inicio de sesión único</h2>
+				<p class="mut">Que las personas entren con el proveedor de identidad de la empresa (OIDC), con dominios verificados y alta al primer acceso.</p>
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Configurar inicio de sesión único", Icon: "key-round", Href: "/orgs/" + vm.Org.Slug + "/seguridad/sso"})
+			</section>
+			<section class="seccion" aria-labelledby="cumplimiento-t">
+				<h2 id="cumplimiento-t">Quién cumple</h2>
+				<p class="mut">
+					if vm.Report.Missing == 0 {
+						Todas las personas de la organización tienen una passkey o la verificación en dos pasos.
+					} else {
+						{ itoaN(vm.Report.Missing) } { pluralPersonas(vm.Report.Missing) } sin passkey ni verificación en dos pasos.
+						if vm.Report.Required {
+							No pueden abrir los proyectos hasta que activen una.
+						}
+					}
+					if vm.Report.Agents > 0 {
+						{ agentesFuera(vm.Report.Agents) }
+					}
+				</p>
+				<ul class="filas" role="list">
+					for _, m := range vm.Report.Members {
+						<li class="fila">
+							<div class="fila-id">
+								@ui.Avatar(m.User.Handle)
+								<div>
+									<b>{ m.User.DisplayName }</b>
+									<small><span class="mono">{ "@" + m.User.Handle }</span> · { m.Role.Label() }</small>
+								</div>
+							</div>
+							<div class="fila-datos">
+								if m.HasPasskey {
+									@ui.PillIcon("ok", "key-round", "Passkey")
+								}
+								if m.HasTOTP {
+									@ui.PillIcon("ok", "shield-check", "Dos pasos")
+								}
+								if m.Unknown {
+									<small class="mut">Sin confirmar: la sumaron sin invitación</small>
+								} else if !m.Complies() {
+									@ui.Pill("aviso", "Falta")
+								}
+							</div>
+						</li>
+					}
+				</ul>
+			</section>
+			@scimLink(vm.Org.Slug)
+		</div>
+	}
+}

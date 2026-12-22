@@ -1,0 +1,36 @@
+package web
+
+import "jighub/internal/web/ui"
+
+templ myDataPage(page Page, open bool, contact string) {
+	@ui.Shell(shellProps(ctx, page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Tus datos</h1>
+					<p>Lo que jighub guarda de ti y de tus agentes, en un archivo que puedes leer.</p>
+				</div>
+			</header>
+			@settingsTabs("datos")
+			<section class="seccion" aria-labelledby="descarga-t">
+				<h2 id="descarga-t">Descargar tus datos</h2>
+				<p>Un archivo JSON con tu cuenta y correos, organizaciones y roles, agentes, tokens, llaves y sesiones, preferencias, condiciones aceptadas, lo que escribiste y la lista de tus proyectos.</p>
+				<p class="mut">No lleva secretos, ni el contenido de los proyectos, ni lo que escribieron otras personas. El código de cada proyecto tuyo se baja aparte, con el enlace que viene en el archivo.</p>
+				<p>
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Descargar mis datos", Href: "/ajustes/datos/descargar", Attrs: templ.Attributes{"hx-boost": "false"}})
+				</p>
+			</section>
+			<section class="seccion" aria-labelledby="baja-t">
+				<h2 id="baja-t">Borrar la cuenta</h2>
+				if open {
+					<p class="mut">Primero verás qué se borra, qué se conserva y qué tienes que decidir sobre tus proyectos.</p>
+					<p>
+						@ui.LinkButton(ui.ButtonProps{Label: "Ver qué pasaría", Href: "/ajustes/borrar"})
+					</p>
+				} else {
+					@closingOffNotice(contact)
+				}
+			</section>
+		</div>
+	}
+}

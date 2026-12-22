@@ -1,0 +1,219 @@
+package web
+
+import (
+	"jighub/internal/community"
+	"jighub/internal/web/ui"
+)
+
+// Piezas de las discusiones avanzadas: voto a favor, encuesta y pantalla de categorías (discusiones_avanzadas.go).
+
+func voteTitle(voted bool) string {
+	if voted {
+		return "Quitar tu voto a favor"
+	}
+	return "Votar a favor"
+}
+
+// voteControl es el botón de voto a favor de la discusión (target vacío) o de una respuesta (id de su comentario).
+// Solo votan personas: un agente o una discusión bloqueada ven la cuenta sin botón; sin sesión, un enlace para entrar.
+templ voteControl(vm DiscussionVM, target string, count int, voted bool) {
+	if vm.CanVote {
+		<form class="voto" method="post" action={ templ.SafeURL(vm.Base + "/voto") }>
+			if target != "" {
+				<input type="hidden" name="comentario" value={ target }/>
+			}
+			if voted {
+				<input type="hidden" name="accion" value="quitar"/>
+			} else {
+				<input type="hidden" name="accion" value="votar"/>
+			}
+			<button type="submit" class="btn btn-pequeno btn-voto" aria-pressed={ boolStr(voted) } title={ voteTitle(voted) }>
+				@ui.Icon("chevron-up")
+				<span>A favor</span>
+				<span class="btn-cuenta">{ itoaC(count) }</span>
+			</button>
+		</form>
+	} else if !vm.LoggedIn {
+		<a class="btn btn-pequeno btn-voto" href="/entrar" title="Entra para votar a favor">
+			@ui.Icon("chevron-up")
+			<span>A favor</span>
+			<span class="btn-cuenta">{ itoaC(count) }</span>
+		</a>
+	} else {
+		<span class="voto-cuenta" title="Votos a favor">
+			@ui.Icon("chevron-up")
+			<span class="btn-cuenta">{ itoaC(count) }</span>
+			<span class="sr">{ pluralWord(count, "voto a favor", "votos a favor") }</span>
+		</span>
+	}
+}
+
+// pollView es la encuesta: opciones con su barra SVG, el voto de quien mira y, para quien mantiene, cerrar o reabrir.
+templ pollView(p PollVM) {
+	<section class="caja encuesta" id="encuesta" aria-labelledby="encuesta-t">
+		<div class="caja-cab">
+			<h2 id="encuesta-t">Encuesta</h2>
+			if p.Closed {
+				@ui.PillIcon("neutro", "lock", "Cerrada")
+			} else {
+				@ui.PillIcon("ok", "circle-dot", "Abierta")
+			}
+		</div>
+		<div class="caja-cuerpo">
+			if p.CanVote {
+				<form class="encuesta-form" method="post" action={ templ.SafeURL(p.Base + "/encuesta") }>
+					<fieldset class="encuesta-campos">
+						<legend class="sr">Elige una opción</legend>
+						<ul class="encuesta-lista" role="list">
+							for _, o := range p.Options {
+								<li>@pollOption(o, true)</li>
+							}
+						</ul>
+					</fieldset>
+					<div class="form-acciones">
+						<button type="submit" class="btn btn-primario" name="accion" value="votar">
+							if p.Voted {
+								<span>Cambiar mi voto</span>
+							} else {
+								<span>Votar</span>
+							}
+						</button>
+						if p.Voted {
+							<button type="submit" class="btn btn-fantasma" name="accion" value="quitar" formnovalidate>
+								<span>Quitar mi voto</span>
+							</button>
+						}
+					</div>
+				</form>
+			} else {
+				<ul class="encuesta-lista" role="list">
+					for _, o := range p.Options {
+						<li>@pollOption(o, false)</li>
+					}
+				</ul>
+			}
+			<p class="mut encuesta-resumen">{ p.Summary() }</p>
+			if !p.CanVote && !p.Closed {
+				if !p.LoggedIn {
+					<p class="mut"><a href="/entrar">Entra</a> para votar.</p>
+				} else if p.Agent {
+					<p class="mut">Los agentes no votan: vota la persona que los dirige.</p>
+				} else if p.Locked {
+					<p class="mut">La discusión está bloqueada: ya no admite votos.</p>
+				} else {
+					<p class="mut">Tu rol o un bloqueo en este proyecto no permite votar.</p>
+				}
+			}
+			if p.CanClose {
+				<form class="disc-acciones" method="post" action={ templ.SafeURL(p.Base + "/encuesta") }>
+					if p.Closed {
+						<input type="hidden" name="accion" value="reabrir"/>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Reabrir la encuesta", Icon: "lock-open", Small: true, Type: "submit"})
+					} else {
+						<input type="hidden" name="accion" value="cerrar"/>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cerrar la encuesta", Icon: "lock", Small: true, Type: "submit"})
+					}
+				</form>
+			}
+		</div>
+	</section>
+}
+
+// pollOption es una opción: su texto (con radio si se puede votar), sus cifras y una barra. La barra es un SVG sin estilos propios:
+// el ancho va en el atributo y el color en la clase. El texto repite la cifra, así que la barra no es la única señal.
+templ pollOption(o community.PollOption, radio bool) {
+	<div class={ "encuesta-opcion", templ.KV("encuesta-lider", o.Leads) }>
+		<div class="encuesta-linea">
+			if radio {
+				<label class="encuesta-etiqueta">
+					<input type="radio" name="opcion" value={ o.ID.String() } checked?={ o.Mine } required/>
+					<span>{ o.Label }</span>
+				</label>
+			} else {
+				<span class="encuesta-etiqueta">
+					<span>{ o.Label }</span>
+					if o.Mine {
+						@ui.PillIcon("accion", "check", "Tu voto")
+					}
+				</span>
+			}
+			<span class="encuesta-cifras">{ countLabel(o.Votes, "voto", "votos") } · { itoaC(o.Percent) } %</span>
+		</div>
+		<svg class="encuesta-barra" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+			<rect class="encuesta-fondo" x="0" y="0" width="100" height="6"></rect>
+			<rect class="encuesta-valor" x="0" y="0" width={ itoaC(o.Percent) } height="6"></rect>
+		</svg>
+	</div>
+}
+
+// discussionCategoriesPage es la pantalla «Discusiones» de los ajustes del proyecto: crear, renombrar, ordenar, archivar y borrar.
+templ discussionCategoriesPage(vm DiscussionCategoriesVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de { vm.Ref.Project.Name }</h1>
+					<p>Las categorías en que se ordenan las discusiones del proyecto.</p>
+				</div>
+			</header>
+			@projSettingsTabs(vm.ProjectSettingsVM)
+			<section class="seccion" aria-labelledby="cat-t">
+				<h2 id="cat-t">Categorías</h2>
+				<p class="mut">Las de origen no se borran, solo se archivan. Una archivada no admite discusiones nuevas y las que ya tiene se siguen viendo. Hasta { itoaC(vm.Max) } categorías.</p>
+				<ul class="filas disc-admin" role="list">
+					for _, c := range vm.Rows {
+						<li class="fila disc-admin-fila">
+							<form class="disc-admin-form" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/discusiones/" + c.Slug) }>
+								<div class="disc-admin-campos">
+									@ui.TextInput(ui.FieldProps{ID: "cn-" + c.Slug, Name: "nombre", Label: "Nombre", Value: c.Name, Required: true})
+									@ui.TextInput(ui.FieldProps{ID: "cd-" + c.Slug, Name: "descripcion", Label: "Descripción", Value: c.Help, Optional: true})
+								</div>
+								<p class="datos-linea disc-admin-datos">
+									<span class="mono">{ c.Slug }</span>
+									<span>{ c.KindLabel }</span>
+									<span>{ countLabel(c.Discussions, "discusión", "discusiones") }</span>
+									if c.Default {
+										@ui.PillIcon("neutro", "lock", "De origen")
+									}
+									if c.Archived {
+										@ui.PillIcon("aviso", "folder", "Archivada")
+									}
+								</p>
+								<div class="disc-admin-acciones">
+									<button type="submit" class="btn btn-pequeno btn-primario" name="accion" value="renombrar"><span>Guardar</span></button>
+									<button type="submit" class="btn btn-pequeno" name="accion" value="subir" formnovalidate disabled?={ c.First }>@ui.Icon("chevron-up")<span>Subir</span></button>
+									<button type="submit" class="btn btn-pequeno" name="accion" value="bajar" formnovalidate disabled?={ c.Last }>@ui.Icon("chevron-down")<span>Bajar</span></button>
+									if c.Archived {
+										<button type="submit" class="btn btn-pequeno" name="accion" value="restaurar" formnovalidate><span>Restaurar</span></button>
+									} else {
+										<button type="submit" class="btn btn-pequeno" name="accion" value="archivar" formnovalidate><span>Archivar</span></button>
+									}
+									if !c.Default && c.Discussions == 0 {
+										<button type="submit" class="btn btn-pequeno btn-peligro" name="accion" value="borrar" formnovalidate>@ui.Icon("trash-2")<span>Borrar</span></button>
+									}
+								</div>
+							</form>
+						</li>
+					}
+				</ul>
+			</section>
+			<section class="seccion" aria-labelledby="cat-nueva-t">
+				<h2 id="cat-nueva-t">Categoría nueva</h2>
+				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/discusiones") } novalidate>
+					@ui.TextInput(ui.FieldProps{ID: "cn-nueva", Name: "nombre", Label: "Nombre", Required: true, Hint: "Hasta 40 caracteres. La dirección sale del nombre."})
+					@ui.TextInput(ui.FieldProps{ID: "cd-nueva", Name: "descripcion", Label: "Descripción", Optional: true, Hint: "Una línea que se ve al pasar el puntero por la categoría."})
+					@ui.Field(ui.FieldProps{ID: "ck-nueva", Label: "Tipo"}) {
+						<select class="entrada" id="ck-nueva" name="tipo">
+							for _, k := range vm.Kinds {
+								<option value={ k.Value }>{ k.Label }</option>
+							}
+						</select>
+					}
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear la categoría", Type: "submit"})
+					</div>
+				</form>
+			</section>
+		</div>
+	}
+}

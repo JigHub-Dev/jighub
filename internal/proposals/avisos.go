@@ -1,0 +1,146 @@
+package proposals
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/notify"
+	"jighub/internal/store"
+)
+
+// Avisos de propuestas (docs/PROPUESTAS-TRONCOS-VERSIONES.md, «Avisos»). Todos son `notify.KindProposal`: llevan `Subject`
+// «propuesta #N», `Data.number` (para la vista previa de «Para mirar») y un `Href` completo, con organización y proyecto.
+
+// Href es el enlace de una propuesta: /{org}/{proyecto}/propuestas/N.
+func (s *Service) Href(ctx context.Context, p store.Project, number int) string {
+	org := s.cp(ctx, p).OrgSlug
+	return fmt.Sprintf("/%s/%s/propuestas/%d", url.PathEscape(org), url.PathEscape(p.Slug), number)
+}
+
+func subjectOf(number int32) string { return fmt.Sprintf("propuesta #%d", number) }
+
+// Resumen de lo que cambia una propuesta, para el cuerpo del aviso: «3 archivos, +12 −4».
+func summary(files, added, removed int) string {
+	w := "archivos"
+	if files == 1 {
+		w = "archivo"
+	}
+	return fmt.Sprintf("%d %s, +%d −%d", files, w, added, removed)
+}
+
+func (s *Service) notifyOpened(ctx context.Context, p store.Project, row store.Proposal, changes []Change) {
+	if s.hub == nil {
+		return
+	}
+	var added, removed int
+	for _, c := range changes {
+		added += c.Added
+		removed += c.Removed
+	}
+	s.publish(ctx, row.AuthorID, notify.Event{
+		Project: p, Kind: notify.KindProposal, Actor: row.AuthorName, Subject: subjectOf(row.Number),
+		Title: fmt.Sprintf("@%s propone: %s", row.AuthorName, row.Title), Body: summary(len(changes), added, removed),
+		Href: s.Href(ctx, p, int(row.Number)), Key: fmt.Sprintf("propuesta:%s:%d:abierta", p.ID, row.Number),
+		Data: map[string]any{"number": row.Number},
+	})
+}
+
+// publish publica el aviso de algo que hizo la cuenta by (nil: nadie con cuenta): a quien la bloqueó no le llega.
+func (s *Service) publish(ctx context.Context, by *uuid.UUID, ev notify.Event) {
+	if by == nil {
+		_, _ = s.hub.Publish(ctx, ev)
+		return
+	}
+	_, _ = s.hub.PublishFrom(ctx, *by, ev)
+}
+
+// recipientOf es a quien se le avisa de lo que le pasa a la propuesta: su responsable si la subió un agente; si no, la autora.
+func recipientOf(row store.Proposal) (uuid.UUID, bool) {
+	if row.ResponsibleID != nil {
+		return *row.ResponsibleID, true
+	}
+	if row.AuthorID != nil {
+		return *row.AuthorID, true
+	}
+	return uuid.UUID{}, false
+}
+
+func (s *Service) notifyAuthor(ctx context.Context, p store.Project, row store.Proposal, by *uuid.UUID, who, what, kind string) {
+	if s.hub == nil {
+		return
+	}
+	t, ok := recipientOf(row)
+	if !ok {
+		return
+	}
+	s.publish(ctx, by, notify.Event{
+		Project: p, Kind: notify.KindProposal, Targets: []uuid.UUID{t}, Actor: who, Subject: subjectOf(row.Number),
+		Title: fmt.Sprintf("%s %s: #%d %s", who, what, row.Number, row.Title), Href: s.Href(ctx, p, int(row.Number)),
+		Key:  fmt.Sprintf("propuesta:%s:%d:%s", p.ID, row.Number, kind),
+		Data: map[string]any{"number": row.Number}, Mail: mailCategory(kind),
+	})
+}
+
+// mailCategory es la categoría de correo de lo que se le cuenta a la autora: unida es una unión; cerrada, una revisión.
+func mailCategory(kind string) string {
+	if kind == "merged" {
+		return notify.CatMerge
+	}
+	return notify.CatReview
+}
+
+// NotifyComment avisa de un comentario nuevo en una propuesta (COMUNIDAD §8, por excepción): si lo escribe alguien que no es la
+// autora, le llega a la autora (o a su responsable, si es un agente); si lo escribe la autora, a quienes aprueban. Nunca a
+// quien comenta, y solo mientras la propuesta siga abierta. Varios comentarios seguidos suman a un mismo aviso abierto.
+func (s *Service) NotifyComment(ctx context.Context, p store.Project, pr Proposal, by store.User, c store.ConvComment) {
+	if s.hub == nil || pr.State != StateOpen {
+		return
+	}
+	row, err := s.q.GetProposal(ctx, store.GetProposalParams{ProjectID: p.ID, Number: int32(pr.Number)})
+	if err != nil {
+		return
+	}
+	t, hasTarget := recipientOf(row)
+	byAuthor := row.AuthorID != nil && *row.AuthorID == by.ID || row.ResponsibleID != nil && *row.ResponsibleID == by.ID
+	ev := notify.Event{
+		Project: p, Kind: notify.KindProposal, Actor: by.Handle, Subject: subjectOf(row.Number), Body: excerpt(c.Body, 200),
+		Href: s.Href(ctx, p, int(row.Number)) + "#c-" + c.ID.String(), Key: fmt.Sprintf("propuesta:%s:%d:comentario:%s", p.ID, row.Number, c.ID),
+		Data: map[string]any{"number": row.Number}, Except: []uuid.UUID{by.ID}, Coalesce: true,
+	}
+	if byAuthor {
+		if pr.Draft {
+			return // un borrador no avisa a quienes aprueban hasta que se marque lista
+		}
+		ev.Title = fmt.Sprintf("@%s respondió en #%d %s", by.Handle, row.Number, row.Title) // sin Targets: quienes aprueban
+	} else {
+		if !hasTarget {
+			return
+		}
+		ev.Targets, ev.Mail = []uuid.UUID{t}, notify.CatReply
+		ev.Title = fmt.Sprintf("@%s comentó en tu propuesta #%d %s", by.Handle, row.Number, row.Title)
+		mail, text, err := s.conv.Allowance(ctx, by.ID, t, p.ID)
+		if err != nil {
+			return
+		}
+		if !mail {
+			ev.Mail = "" // queda en la web; por correo, solo a quien pidió los avisos inmediatos de sus proyectos
+		}
+		if !text {
+			ev.Body = ""
+		}
+	}
+	s.publish(ctx, &by.ID, ev)
+}
+
+func excerpt(s string, max int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
+}

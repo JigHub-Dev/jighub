@@ -1,0 +1,15 @@
+/* Ajustes → Sesiones y aviso de acceso nuevo. */
+
+.sesiones .fila-id .i { flex: none; color: var(--texto-3) }
+.sesiones .fila-datos { flex: 0 1 auto }
+.sesiones-nota { margin-top: var(--e3) }
+.sesiones-cab { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--e3) var(--e5); flex-wrap: wrap; margin-bottom: var(--e4) }
+.sesiones-cab > div { flex: 1 1 20rem; min-width: 0 }
+.sesiones-cab h2 { font: 600 var(--t-subtitulo)/1.3 var(--f-titulo); letter-spacing: -.015em; margin-bottom: var(--e1) }
+.sesiones-cab p { margin: 0; max-width: var(--medida-lectura) }
+.sesiones small time { color: inherit }
+.pagina > .flash { margin-bottom: var(--e5) }
+
+/* Enlace dentro de un aviso (banner de acceso nuevo): hereda el color del aviso y se subraya para que se reconozca. */
+.flash a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px }
+.flash a:hover { text-decoration-thickness: 2px }

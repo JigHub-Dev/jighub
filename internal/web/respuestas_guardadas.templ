@@ -1,0 +1,126 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+// ---------- Ajustes → Respuestas ----------
+
+templ repliesPage(vm RepliesVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Respuestas guardadas</h1>
+					<p>Textos que repites al comentar. En el cuadro de comentario de un issue o de una propuesta, «Respuestas guardadas» (o <kbd>Ctrl</kbd> <kbd>.</kbd>) inserta el que elijas donde está el cursor.</p>
+				</div>
+			</header>
+			@settingsTabs("respuestas")
+			<section class="seccion" aria-labelledby="resp-lista-t">
+				<h2 id="resp-lista-t">Tus respuestas</h2>
+				<p class="mut">{ charsText(len(vm.Rows), vm.Max) } guardadas. Cada una admite Markdown, <code>{ "@nombre" }</code> y <code>#7</code> como un comentario normal.</p>
+				if len(vm.Rows) == 0 {
+					<p class="fila-vacia">Todavía no guardaste ninguna. Escribe la primera abajo, por ejemplo «Pedir más datos» o «Duplicado».</p>
+				} else {
+					<ul class="filas resp-filas" role="list">
+						for _, r := range vm.Rows {
+							@replyRowView(vm, r)
+						}
+					</ul>
+				}
+			</section>
+			<section class="seccion" aria-labelledby="resp-nueva-t">
+				<h2 id="resp-nueva-t">Guardar una respuesta</h2>
+				if vm.Full {
+					<p class="mut">Llegaste al máximo de { strconv.Itoa(vm.Max) } respuestas. Borra alguna para guardar otra.</p>
+				} else {
+					<form class="form form-ancho" method="post" action="/ajustes/respuestas" novalidate>
+						if vm.NewError != "" {
+							@ui.Flash("aviso", vm.NewError)
+						}
+						@ui.Field(ui.FieldProps{ID: "resp-nuevo-titulo", Label: "Título", Required: true, Hint: "Hasta " + strconv.Itoa(vm.MaxTitle) + " caracteres. Es lo que ves en el selector; no puede repetirse."}) {
+							<input class="entrada" type="text" id="resp-nuevo-titulo" name="titulo" value={ vm.NewTitle } aria-describedby="resp-nuevo-titulo-ayuda" maxlength={ strconv.Itoa(vm.MaxTitle) } required autocomplete="off"/>
+						}
+						@ui.Field(ui.FieldProps{ID: "resp-nuevo-texto", Label: "Texto", Required: true, Hint: "Hasta " + strconv.Itoa(vm.MaxBody) + " caracteres."}) {
+							<textarea class="entrada" id="resp-nuevo-texto" name="texto" rows="5" data-enviar-con-cmd aria-describedby="resp-nuevo-texto-ayuda" maxlength={ strconv.Itoa(vm.MaxBody) } required>{ vm.NewBody }</textarea>
+						}
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar respuesta", Type: "submit"})
+						</div>
+					</form>
+				}
+			</section>
+		</div>
+	}
+}
+
+templ replyRowView(vm RepliesVM, r ReplyRow) {
+	<li class="fila resp-fila" id={ "resp-" + r.ID }>
+		<details class="resp-editar" open?={ vm.EditError[r.ID] != "" }>
+			<summary>
+				<span class="fila-id">
+					@ui.Icon("message-square")
+					<span>
+						<b>{ r.Title }</b>
+						<small>{ r.Preview }</small>
+					</span>
+				</span>
+				<span class="fila-datos">{ charsText(r.Chars, vm.MaxBody) } caracteres</span>
+				<span class="resp-editar-etiqueta">@ui.Icon("pencil")<span>Editar</span></span>
+			</summary>
+			<div class="resp-editar-cuerpo">
+				<form class="form form-ancho" method="post" action={ templ.SafeURL("/ajustes/respuestas/" + r.ID) } novalidate>
+					if vm.EditError[r.ID] != "" {
+						@ui.Flash("aviso", vm.EditError[r.ID])
+					}
+					@ui.Field(ui.FieldProps{ID: "resp-t-" + r.ID, Label: "Título", Required: true}) {
+						<input class="entrada" type="text" id={ "resp-t-" + r.ID } name="titulo" value={ r.Title } maxlength={ strconv.Itoa(vm.MaxTitle) } required autocomplete="off"/>
+					}
+					@ui.Field(ui.FieldProps{ID: "resp-x-" + r.ID, Label: "Texto", Required: true}) {
+						<textarea class="entrada" id={ "resp-x-" + r.ID } name="texto" rows="5" data-enviar-con-cmd maxlength={ strconv.Itoa(vm.MaxBody) } required>{ r.Body }</textarea>
+					}
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar cambios", Type: "submit", Small: true})
+					</div>
+				</form>
+				<form method="post" action={ templ.SafeURL("/ajustes/respuestas/" + r.ID + "/borrar") }>
+					@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Borrar respuesta", Icon: "trash-2", Type: "submit", Small: true, Attrs: templ.Attributes{"hx-confirm": "¿Borrar la respuesta «" + r.Title + "»? No se puede deshacer."}})
+				</form>
+			</div>
+		</details>
+	</li>
+}
+
+// ---------- selector del cuadro de comentario ----------
+
+// savedRepliesControl es el botón «Respuestas guardadas» del cuadro de comentario. La lista se pide al abrirlo (respuestas.js) y
+// el texto que se elige se inserta donde está el cursor del cuadro de su formulario.
+templ savedRepliesControl() {
+	<details class="resp" data-resp data-resp-url="/ajustes/respuestas/selector">
+		<summary class="btn btn-fantasma" aria-keyshortcuts="Control+.">@ui.Icon("message-square")<span>Respuestas guardadas</span></summary>
+		<div class="resp-panel" role="group" aria-label="Respuestas guardadas" aria-live="polite">
+			<p class="resp-vacio">Cargando tus respuestas…</p>
+		</div>
+	</details>
+}
+
+templ repliesPickerList(vm RepliesPickerVM) {
+	if len(vm.Rows) == 0 {
+		<p class="resp-vacio">Todavía no tienes respuestas guardadas.</p>
+		<a class="resp-pie" href="/ajustes/respuestas">Guardar tu primera respuesta</a>
+	} else {
+		<ul class="resp-lista" role="list">
+			for _, r := range vm.Rows {
+				<li>
+					<button class="resp-item" type="button" data-resp-texto={ r.Body }>
+						<b>{ r.Title }</b>
+						<small>{ r.Preview }</small>
+					</button>
+				</li>
+			}
+		</ul>
+		<a class="resp-pie" href="/ajustes/respuestas">Administrar respuestas guardadas</a>
+	}
+}

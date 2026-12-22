@@ -1,0 +1,14 @@
+/* Auditoría: filtros, barra de descarga y filas. */
+
+.filtros { display: grid; gap: var(--e3); margin-bottom: var(--e5) }
+.filtros-fila { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: var(--e3) var(--e4); align-items: end }
+.filtros-fila .campo { min-width: 0 }
+.filtros-mas > summary { cursor: pointer; width: fit-content; padding: var(--e1) 0; color: var(--texto-2); font-size: var(--t-pequeno); font-weight: 500 }
+.filtros-mas > summary:hover { color: var(--texto) }
+.filtros-mas[open] > summary { margin-bottom: var(--e3) }
+.filtros-acciones { display: flex; align-items: center; gap: var(--e2); flex-wrap: wrap }
+
+.auditoria-barra { display: flex; align-items: center; justify-content: space-between; gap: var(--e3) var(--e5); flex-wrap: wrap; margin-bottom: var(--e1) }
+.auditoria-barra .mut { margin: 0 }
+.auditoria-nota { margin: 0 0 var(--e4); font-size: var(--t-pequeno); max-width: var(--medida-lectura) }
+.auditoria .fila-datos .mut { white-space: nowrap }

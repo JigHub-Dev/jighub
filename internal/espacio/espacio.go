@@ -1,0 +1,1020 @@
+// Package espacio mide y reparte el tope de almacenamiento de cada dueño: código e historia de todos sus proyectos más los
+// adjuntos de sus versiones (docs/CUENTAS-Y-PERMISOS.md, «Espacio por dueño»).
+//
+// El dueño de una organización en un plan base (gratis, o el propio de la instalación) es quien la creó: su espacio personal y sus
+// organizaciones gratis suman contra el mismo tope. Una de pago, o con un límite de espacio puesto a mano, tiene el suyo.
+//
+// jig no suma por persona, solo tiene un tope por proyecto (`project_quota`). jighub reparte el hueco libre del dueño entre los
+// topes de sus proyectos, con un invariante: lo que cada proyecto puede llegar a ocupar, más los adjuntos, no pasa del tope del
+// dueño. Así dos subidas a la vez no lo pasan, y jighub no tiene que estar en el camino de un `land`. Por encima de los dueños
+// hay un tope para la instalación entera (instalacion.go).
+package espacio
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"jighub/internal/db"
+	"jighub/internal/jigd"
+	"jighub/internal/notify"
+	"jighub/internal/quota"
+	"jighub/internal/rls"
+	"jighub/internal/store"
+)
+
+// Jig es lo que hace falta de jigd (*jigd.Client).
+type Jig interface {
+	Usage(ctx context.Context, project string) (jigd.ProjectUsage, error)
+	SetProjectQuota(ctx context.Context, project string, bytes int64) error
+}
+
+// Mailer es el envío de correo de la instalación (*notify.Mailer): cuenta contra el cupo del día.
+type Mailer interface {
+	Deliver(ctx context.Context, class notify.Class, to, subject, body string) error
+}
+
+// ErrUnmeasured es no poder saber cuánto ocupa un dueño porque jig no contesta.
+var ErrUnmeasured = errors.New("no se pudo comprobar el espacio porque jig no responde; inténtalo de nuevo en un momento")
+
+// errNoQuotas es que jig no deja a jighub poner topes (su token no alcanza `project_quota`): el tope se sigue comprobando en lo
+// que pasa por jighub, pero un `land` no tiene freno.
+var errNoQuotas = errors.New("jig no deja poner topes por proyecto")
+
+// Service es el tope de espacio.
+type Service struct {
+	// Incremental hace que Sweep reparta solo a quien le cambió algo (ListOrgsToSweep) en vez de a todos en cada vuelta.
+	Incremental bool
+	pool        *pgxpool.Pool
+	jig         Jig
+	quota       *quota.Service
+	// CanRead dice si una persona puede ver un proyecto, para no nombrarle en un aviso los que no. nil: no se nombra ninguno.
+	CanRead func(ctx context.Context, user uuid.UUID, p store.Project) bool
+	// Mail nil: los avisos solo van a la web.
+	Mail    Mailer
+	BaseURL string
+	Now     func() time.Time
+	// Total es el tope de todo el contenido de la instalación, en bytes (0: sin él; instalacion.go). Se fija antes de usarlo.
+	Total int64
+
+	mu      sync.Mutex
+	gates   map[Owner]*gate // turno.go
+	global  chan struct{}   // con Total, el turno de la instalación (instalacion.go)
+	pledges map[Owner]int64 // hueco que un reparto en marcha va a poner en jig y aún no anotó; con mu
+	spread  atomic.Bool     // este proceso ya repasó a todos dos veces (Sweep)
+}
+
+// New crea el servicio y lo conecta a las cuotas, para que «Plan y facturación» enseñe el total del dueño.
+func New(pool *pgxpool.Pool, jig Jig, q *quota.Service) *Service {
+	s := &Service{pool: pool, jig: jig, quota: q, gates: map[Owner]*gate{}, global: make(chan struct{}, 1), pledges: map[Owner]int64{}}
+	q.StorageUsed = s.usedByOwnerOf
+	return s
+}
+
+// Enforced dice si el espacio tiene tope en esta instalación: por dueño o para toda ella.
+func (s *Service) Enforced() bool { return s != nil && (s.quota.StorageEnforced() || s.Total > 0) }
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// Owner es de quién es un tope: una persona (con sus organizaciones de plan base) o una organización sola.
+type Owner struct {
+	Person bool
+	ID     uuid.UUID
+}
+
+// Kind es `persona` u `org`.
+func (o Owner) Kind() string {
+	if o.Person {
+		return "persona"
+	}
+	return "org"
+}
+
+func (o Owner) key() string { return o.Kind() + ":" + o.ID.String() }
+
+// Person es el dueño que es la persona.
+func Person(id uuid.UUID) Owner { return Owner{Person: true, ID: id} }
+
+// Project es un proyecto con lo que ocupa (lo que cuenta contra el tope) y el tope que tiene en jig.
+type Project struct {
+	ID, OrgID           uuid.UUID
+	OrgSlug, Slug, Name string
+	JigdProject         string
+	Bytes               int64
+	Quota               int64 // en jig; 0: sin tope
+
+	saved     int64 // el tope que jighub dejó anotado (0: ninguno)
+	held      int64 // apartado para sus `land` en marcha; ya va en State.Held
+	deleting  bool  // se pidió borrarlo y jig no lo confirmó
+	gone      bool  // jig ya no lo tiene: no lleva tope
+	tip       int64
+	changedAt pgtype.Timestamptz
+	measured  bool
+}
+
+// Files es lo que jighub guarda fuera de jig y de las versiones.
+type Files struct {
+	Proposals, Covers, Logos, Mirrors, Photos, Checks int64
+	// Texts es la conversación, los issues, las notas de incidente y las de versión.
+	Texts int64
+	// Merged son los archivos que entraron con las propuestas unidas, y Exempt cuánto de ellos no está en Proposals.
+	Merged, Exempt int64
+}
+
+// State es el espacio de un dueño.
+type State struct {
+	Owner       Owner
+	Orgs        []uuid.UUID
+	Limit       *int64 // nil: sin tope
+	Projects    []Project
+	Attachments int64 // adjuntos y descargables de versiones
+	Other       Files
+	Held        int64 // apartado por importaciones que jig está escribiendo
+	Backups     int64 // copias de proyectos borrados que jig aún guarda
+	ExemptMax   int64 // cuánto de lo unido puede dejar de contar este dueño (JIGHUB_MERGED_FREE_MB)
+	// WithoutRepos: el jigd instalado no sabe medir, así que los proyectos no cuentan.
+	WithoutRepos bool
+	// Stale: jig no contestó y las cifras de los proyectos son las de la última vez.
+	Stale bool
+
+	global *installation // nil: sin tope de instalación (instalacion.go)
+}
+
+// fixed es lo que cuenta sin ser de un proyecto medido: no entra en ningún tope de jig.
+func (st State) fixed() int64 {
+	return st.Attachments + st.Other.Proposals + st.Other.Covers + st.Other.Logos + st.Other.Mirrors + st.Other.Photos + st.Other.Checks + st.Other.Texts + st.Held + st.Backups
+}
+
+// Used es lo que cuenta contra el tope.
+func (st State) Used() int64 {
+	n := st.fixed()
+	for _, p := range st.Projects {
+		n += p.Bytes
+	}
+	return n
+}
+
+// Percent es cuánto del tope está usado (0 sin tope).
+func (st State) Percent() int {
+	if st.Limit == nil {
+		return 0
+	}
+	if *st.Limit <= 0 {
+		return 100
+	}
+	return int(st.Used() * 100 / *st.Limit)
+}
+
+func cross(ctx context.Context) context.Context {
+	return rls.Maintenance(ctx, "espacio: el total de un dueño suma varias organizaciones")
+}
+
+// OwnerOf dice de quién es el espacio que gasta una organización.
+func (s *Service) OwnerOf(ctx context.Context, org uuid.UUID) (Owner, error) {
+	ctx = cross(ctx)
+	q := store.New(s.pool)
+	l, err := s.quota.Limits(ctx, q, org)
+	if err != nil {
+		return Owner{}, err
+	}
+	if l.Manual[quota.StorageMB] || !slices.Contains(s.quota.BasePlans(), l.Plan.Key) {
+		return Owner{ID: org}, nil
+	}
+	creator, err := q.GetOrgCreator(ctx, org)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Owner{ID: org}, nil
+	}
+	if err != nil {
+		return Owner{}, err
+	}
+	return Person(creator), nil
+}
+
+// account son las organizaciones que gastan el espacio de un dueño y su tope en bytes.
+func (s *Service) account(ctx context.Context, q *store.Queries, o Owner) ([]uuid.UUID, *int64, error) {
+	var orgs []uuid.UUID
+	var limitMB *int
+	if o.Person {
+		var err error
+		orgs, err = q.ListOrgsSharingStorage(ctx, store.ListOrgsSharingStorageParams{CreatedBy: o.ID, DefaultPlan: s.quota.DefaultPlan(), BasePlans: s.quota.BasePlans()})
+		if err != nil {
+			return nil, nil, err
+		}
+		if base := s.quota.StorageBaseMB; base > 0 {
+			n := int(base)
+			grant, err := q.GetStorageGrant(ctx, o.ID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return nil, nil, err
+			}
+			if err == nil {
+				n = int(grant)
+			}
+			limitMB = &n
+		}
+	} else {
+		l, err := s.quota.Limits(ctx, q, o.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		orgs, limitMB = []uuid.UUID{o.ID}, l.Limit[quota.StorageMB]
+	}
+	if limitMB == nil || !s.Enforced() {
+		return orgs, nil, nil
+	}
+	n := int64(*limitMB) << 20
+	return orgs, &n, nil
+}
+
+// read es el estado anotado en la base, sin preguntar a jig.
+func (s *Service) read(ctx context.Context, q *store.Queries, o Owner) (State, error) {
+	orgs, limit, err := s.account(ctx, q, o)
+	if err != nil {
+		return State{}, err
+	}
+	st := State{Owner: o, Orgs: orgs, Limit: limit}
+	rows, err := q.ListStorageProjects(ctx, orgs)
+	if err != nil {
+		return State{}, err
+	}
+	for _, r := range rows {
+		st.Projects = append(st.Projects, Project{ID: r.ID, OrgID: r.OrgID, OrgSlug: r.OrgSlug, Slug: r.Slug, Name: r.Name, JigdProject: r.JigdProject,
+			Bytes: r.Bytes, Quota: r.QuotaBytes, saved: r.QuotaBytes, tip: r.Tip, changedAt: r.ChangedAt, measured: r.Measured,
+			deleting: r.Deleting})
+	}
+	files := store.SumStoredFileBytesParams{OrgIds: orgs}
+	if o.Person {
+		files.PersonID = &o.ID
+	}
+	sum, err := q.SumStoredFileBytes(ctx, files)
+	if err != nil {
+		return State{}, err
+	}
+	st.Attachments = sum.Releases
+	// Lo que entró ya está en el tronco: no cuenta hasta el máximo del dueño. Se deriva del estado, sin saldo que restar.
+	st.ExemptMax = s.quota.MergedFreeMB << 20
+	exempt := min(sum.Merged, st.ExemptMax)
+	st.Other = Files{Proposals: sum.Proposals - exempt, Covers: sum.Covers, Logos: sum.Logos, Mirrors: sum.Mirrors, Photos: sum.Photos, Checks: sum.Checks, Texts: sum.Texts,
+		Merged: sum.Merged, Exempt: exempt}
+	if st.Backups, err = q.SumDeletedBackups(ctx, store.SumDeletedBackupsParams{OwnerKind: o.Kind(), OwnerID: o.ID, OrgIds: orgs, NowMs: s.now().UnixMilli()}); err != nil {
+		return State{}, err
+	}
+	holds, err := q.ListStorageHolds(ctx, orgs)
+	if err != nil {
+		return State{}, err
+	}
+	for _, h := range holds {
+		st.Held += h.Bytes
+		if i := slices.IndexFunc(st.Projects, func(p Project) bool { return p.ID == h.ProjectID }); i >= 0 {
+			st.Projects[i].held = h.Bytes
+		}
+	}
+	if err := s.loadInstallation(ctx, q, &st); err != nil {
+		return State{}, err
+	}
+	return st, nil
+}
+
+// usedByOwnerOf es lo que cuenta contra el límite de una organización, con lo último medido.
+func (s *Service) usedByOwnerOf(ctx context.Context, org uuid.UUID) (int64, error) {
+	ctx = cross(ctx)
+	o, err := s.OwnerOf(ctx, org)
+	if err != nil {
+		return 0, err
+	}
+	st, err := s.read(ctx, store.New(s.pool), o)
+	return st.Used(), err
+}
+
+// Fits dice si al dueño de la organización le caben add bytes más con lo último medido, sin preguntar a jig ni apartar nada: es
+// la puerta de las escrituras pequeñas y frecuentes (los estados de CI), que se cuentan por sus filas. Devuelve *quota.Exceeded si
+// no caben. Sin tope en la instalación no consulta nada. Llamar sin transacción abierta.
+func (s *Service) Fits(ctx context.Context, org uuid.UUID, add int64) error {
+	if !s.Enforced() {
+		return nil
+	}
+	ctx = cross(ctx)
+	o, err := s.OwnerOf(ctx, org)
+	if err != nil {
+		return err
+	}
+	q := store.New(s.pool)
+	st, err := s.read(ctx, q, o)
+	if err != nil {
+		return err
+	}
+	if st.Limit != nil && st.Used()+add > *st.Limit {
+		return s.exceeded(ctx, q, st, add)
+	}
+	if st.InstallationFull(add) {
+		return s.installationExceeded(ctx, q, st, add)
+	}
+	return nil
+}
+
+// measure pregunta a jig cuánto ocupa cada proyecto y qué tope tiene.
+func (s *Service) measure(ctx context.Context, st *State) error {
+	for i := range st.Projects {
+		p := &st.Projects[i]
+		u, err := s.jig.Usage(ctx, p.JigdProject)
+		var je *jigd.Error
+		switch {
+		case errors.As(err, &je) && je.Code == jigd.CodeOutdated:
+			st.WithoutRepos = true
+			for j := range st.Projects {
+				st.Projects[j].Bytes, st.Projects[j].Quota = 0, 0
+			}
+			return nil
+		case jigd.IsNotFound(err): // registrado en jighub y ya no está en jig: no ocupa, salvo la copia de un borrado sin confirmar
+			if !p.deleting {
+				p.Bytes = 0
+			}
+			p.Quota, p.saved, p.gone = 0, 0, true // sin proyecto no hay tope que anotar: su hueco viejo no cuenta
+			continue
+		case err != nil:
+			return fmt.Errorf("%w: %s: %w", ErrUnmeasured, p.JigdProject, err)
+		}
+		bytes, tip := u.Billable(), int64(u.Changes)
+		if !p.measured || tip != p.tip || bytes != p.Bytes {
+			p.changedAt = pgtype.Timestamptz{Time: s.now(), Valid: true}
+		}
+		p.Bytes, p.tip, p.Quota, p.measured = bytes, tip, u.Quota(), true
+	}
+	return nil
+}
+
+// Measure es lo que ocupa un dueño ahora, preguntando a jig: no reparte topes, no toma el cerrojo del dueño ni deja una
+// transacción abierta mientras jig contesta. Es para mirar antes de escribir («Unir»); no aparta nada.
+func (s *Service) Measure(ctx context.Context, o Owner) (State, error) {
+	ctx = cross(ctx)
+	st, err := s.read(ctx, store.New(s.pool), o)
+	if err != nil {
+		return State{}, err
+	}
+	return st, s.measure(ctx, &st)
+}
+
+// Balance mide lo que ocupa un dueño y reparte su hueco entre los topes de sus proyectos, de uno en uno por dueño.
+//
+// Con add > 0 antes aparta esos bytes: si no caben devuelve *quota.Exceeded; si caben, corre then (el alta del adjunto) dentro de
+// la misma transacción, con el dueño aún bloqueado. Sin add ni then es una lectura y puede compartir el cálculo (turno.go).
+//
+// No se llama con una transacción abierta: espera el turno del dueño y pide sus propias conexiones.
+func (s *Service) Balance(ctx context.Context, o Owner, add int64, then func(context.Context, store.Querier) error) (State, error) {
+	if add <= 0 && then == nil {
+		return s.shared(ctx, o)
+	}
+	return s.reserve(ctx, o, add, uuid.Nil, then)
+}
+
+// reserve es Balance cuando aparta: espera el turno del dueño. to: el proyecto en el que jig contará lo apartado (uuid.Nil: en
+// ninguno, se resta del hueco).
+func (s *Service) reserve(ctx context.Context, o Owner, add int64, to uuid.UUID, then func(context.Context, store.Querier) error) (State, error) {
+	ctx = cross(ctx)
+	leave, err := s.enter(ctx, o)
+	if err != nil {
+		return State{}, err
+	}
+	defer leave()
+	return s.balance(ctx, o, add, to, then)
+}
+
+// errMoved es que lo apuntado en la base cambió mientras se preguntaba a jig y hay que volver a repartir.
+var errMoved = errors.New("el espacio cambió mientras se medía")
+
+// balance es Balance con el turno tomado: primero jig, sin transacción ni conexión tomada, y después la base en una sola.
+func (s *Service) balance(ctx context.Context, o Owner, add int64, to uuid.UUID, then func(context.Context, store.Querier) error) (State, error) {
+	defer s.unpledge(o)
+	for try := 0; ; try++ {
+		w, err := s.weigh(ctx, o, add, to)
+		if err != nil {
+			s.noteQuotas(ctx, w.st)
+			return w.st, err
+		}
+		st, err := s.settle(ctx, o, add, then, w, try < 2)
+		if err != nil {
+			s.noteQuotas(ctx, w.st)
+		}
+		if !errors.Is(err, errMoved) {
+			return st, err
+		}
+	}
+}
+
+// weighed es lo que se sacó de jig.
+type weighed struct {
+	st        State
+	before    map[uuid.UUID]int64 // los topes anotados antes de preguntar: si cambian, repartió otro proceso
+	committed int64               // lo más que pueden llegar a ocupar los proyectos con los topes puestos
+	shared    bool                // se repartieron topes
+	full      bool                // ya no cabía antes de repartir
+	noRoom    bool                // ya no cabía en la instalación antes de repartir
+	// Una subida a un dueño sin tope, y sin topes que quitar, no necesita preguntar a jig.
+	idle bool
+}
+
+// weigh mide cada proyecto y pone los topes en jig, dejando libres add bytes. Cada consulta toma y suelta su conexión.
+func (s *Service) weigh(ctx context.Context, o Owner, add int64, to uuid.UUID) (weighed, error) {
+	st, err := s.read(ctx, store.New(s.pool), o)
+	if err != nil {
+		return weighed{}, err
+	}
+	w := weighed{st: st, before: map[uuid.UUID]int64{}}
+	for _, p := range st.Projects {
+		w.before[p.ID] = p.saved
+	}
+	w.idle = st.Limit == nil && st.global == nil && add > 0 && !slices.ContainsFunc(st.Projects, func(p Project) bool { return p.saved > 0 })
+	if w.idle {
+		return w, nil
+	}
+	if err := s.measure(ctx, &w.st); err != nil {
+		return w, err
+	}
+	w.full = w.st.Limit != nil && add > 0 && w.st.Used()+add > *w.st.Limit
+	w.noRoom = add > 0 && w.st.InstallationFull(add)
+	if w.full || w.noRoom {
+		return w, nil
+	}
+	if w.st.WithoutRepos {
+		return w, nil
+	}
+	w.committed, err = s.share(ctx, &w.st, add, to)
+	if errors.Is(err, errNoRoom) { // no se tocó ningún tope; settle lo rechaza
+		w.noRoom = true
+		return w, nil
+	}
+	if errors.Is(err, errNoQuotas) {
+		slog.ErrorContext(ctx, "espacio: los `land` no tienen tope; falta el permiso de project_quota en jig", "error", err)
+		w.committed, err = w.st.Used()-w.st.fixed(), nil
+	}
+	w.shared = err == nil
+	return w, err
+}
+
+// settle decide y anota en una sola transacción, con el dueño bloqueado y lo de la base leído de nuevo: la reserva es atómica.
+func (s *Service) settle(ctx context.Context, o Owner, add int64, then func(context.Context, store.Querier) error, w weighed, retry bool) (State, error) {
+	// Comprobar que cabe en la instalación y guardarlo es atómico: de uno en uno, solo con la base.
+	leave, err := s.enterInstallation(ctx)
+	if err != nil {
+		return State{}, err
+	}
+	defer leave()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return State{}, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	ctx, end := db.WithTx(ctx, tx) // lo que consulta then va por esta conexión
+	defer end()
+	q := store.New(tx)
+	if err := q.LockStorageOwner(ctx, o.key()); err != nil {
+		return State{}, err
+	}
+	st, err := s.read(ctx, q, o)
+	if err != nil {
+		return State{}, err
+	}
+	// Los topes que hay en jig pueden ser los que puso otro proceso sin contar lo de este.
+	other := slices.ContainsFunc(st.Projects, func(p Project) bool { saved, ok := w.before[p.ID]; return ok && saved != p.saved })
+	st.adopt(w.st)
+	moved := st.fixed() != w.st.fixed() || (st.Limit == nil) != (w.st.Limit == nil) || st.Limit != nil && *st.Limit != *w.st.Limit
+	// Un proyecto pudo crecer mientras se bajaban los topes, o apartarse sitio mientras se repartían.
+	squeezed := w.shared && !st.WithoutRepos && st.Limit != nil && st.fixed()+add+w.committed > *st.Limit
+	over := add > 0 && st.Limit != nil && (w.full || squeezed || st.Used()+add > *st.Limit)
+	noRoom := add > 0 && st.global != nil && (w.noRoom || st.InstallationFull(add))
+	if retry && (other || moved && (over || squeezed || w.idle && st.Limit != nil)) {
+		return State{}, errMoved
+	}
+	if over || noRoom {
+		// Deja anotado lo medido (y los topes ya puestos) antes de rechazar, para que la pantalla lo enseñe. Manda el tope del
+		// dueño: es lo que puede arreglar quien lo lee.
+		var full *quota.Exceeded
+		if over {
+			full = s.exceeded(ctx, q, st, add)
+		} else {
+			full = s.installationExceeded(ctx, q, st, add)
+		}
+		if err := save(ctx, q, st); err != nil {
+			return st, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return st, err
+		}
+		s.unpledge(o)
+		return st, full
+	}
+	if then != nil {
+		if err := then(ctx, q); err != nil {
+			return st, err
+		}
+		st.Attachments += add
+	}
+	if !w.idle {
+		if err := save(ctx, q, st); err != nil {
+			return st, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return st, err
+	}
+	s.unpledge(o) // ya anotado: seguir prometiéndolo lo contaría dos veces
+	return st, nil
+}
+
+// adopt pone en los proyectos recién leídos lo que se midió de ellos. Uno dado de alta entretanto conserva lo anotado y no se
+// vuelve a guardar.
+func (st *State) adopt(measured State) {
+	byID := make(map[uuid.UUID]Project, len(measured.Projects))
+	for _, p := range measured.Projects {
+		byID[p.ID] = p
+	}
+	st.WithoutRepos = measured.WithoutRepos
+	for i := range st.Projects {
+		p := &st.Projects[i]
+		if m, ok := byID[p.ID]; ok {
+			p.Bytes, p.Quota, p.saved, p.tip, p.changedAt, p.measured, p.gone = m.Bytes, m.Quota, m.saved, m.tip, m.changedAt, m.measured, m.gone
+		} else {
+			p.measured = false
+		}
+		if st.WithoutRepos {
+			p.Bytes, p.Quota = 0, 0
+		}
+	}
+}
+
+// save anota lo medido y los topes puestos.
+func save(ctx context.Context, q *store.Queries, st State) error {
+	if st.WithoutRepos {
+		return nil
+	}
+	for _, p := range st.Projects {
+		if !p.measured {
+			continue
+		}
+		err := q.SaveProjectStorage(ctx, store.SaveProjectStorageParams{ProjectID: p.ID, Bytes: p.Bytes, QuotaBytes: p.saved, Tip: p.tip, ChangedAt: p.changedAt})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// activeFor es cuánto se sigue considerando «en marcha» un proyecto que cambió, y activeWeight cuántas partes del hueco recibe
+// frente a la única de uno quieto.
+const (
+	activeFor    = 24 * time.Hour
+	activeWeight = 8
+)
+
+// commit es lo más que un proyecto puede llegar a ocupar con su tope. Un tope de 1 byte es «nada más» (0 lo quitaría).
+func commit(quotaBytes, used int64) int64 {
+	if quotaBytes <= 1 {
+		return used
+	}
+	return max(quotaBytes, used)
+}
+
+// share reparte entre los topes de los proyectos lo que queda libre tras reservar reserve bytes, y devuelve lo comprometido.
+//
+// Primero baja los que sobran y vuelve a medirlos, y solo entonces sube los demás con lo que de verdad queda: en ningún momento
+// intermedio la suma de los topes puestos en jig pasa del tope del dueño.
+func (s *Service) share(ctx context.Context, st *State, reserve int64, to uuid.UUID) (int64, error) {
+	if st.Limit == nil && st.global == nil {
+		// Se quitan solo los topes que puso jighub: uno puesto a mano en jig se respeta.
+		for i := range st.Projects {
+			p := &st.Projects[i]
+			if p.saved > 0 && p.Quota > 0 {
+				if err := s.jig.SetProjectQuota(ctx, p.JigdProject, 0); err != nil {
+					return 0, fmt.Errorf("%w: quitando el tope de %s: %w", ErrUnmeasured, p.JigdProject, err)
+				}
+				p.Quota = 0
+			}
+			p.saved = 0
+		}
+		return 0, nil
+	}
+	n := len(st.Projects)
+	weight := make([]int64, n)
+	// grant es lo apartado para los `land` de un proyecto, más lo que se aparta ahora para to: jig lo contará dentro de su tope.
+	grant := make([]int64, n)
+	var used, weights, held int64
+	pool := reserve // lo que se resta del hueco sin dárselo a nadie
+	for i, p := range st.Projects {
+		used += p.Bytes
+		if !p.gone {
+			grant[i] = p.held
+			held += p.held
+			if p.ID == to {
+				grant[i], pool = p.held+reserve, 0
+			}
+		}
+		weight[i] = 1
+		if p.changedAt.Valid && s.now().Sub(p.changedAt.Time) < activeFor {
+			weight[i] = activeWeight
+		}
+		if !p.gone { // uno que jig ya no tiene no se lleva parte del hueco
+			weights += weight[i]
+		}
+	}
+	others := st.fixed() - held // lo que no es de jig ni está apartado para un `land`
+	ceiling := int64(noCeiling)
+	if st.Limit != nil {
+		ceiling = *st.Limit
+	}
+	free := max(ceiling-others-pool-used, 0)
+	// Lo apartado no pasa de lo que queda (un `land` ya entrado y sin soltar cuenta dos veces un momento); primero, lo de ahora.
+	var granted int64
+	give := func(i int) {
+		grant[i] = min(grant[i], free)
+		free -= grant[i]
+		granted += grant[i]
+	}
+	now := slices.IndexFunc(st.Projects, func(p Project) bool { return p.ID == to })
+	if now >= 0 {
+		give(now)
+	}
+	for i := range st.Projects {
+		if i != now {
+			give(i)
+		}
+	}
+	// Con tope de instalación, lo que se deja crecer a ciegas (un `land` directo) no pasa de la parte de este dueño.
+	if st.global != nil {
+		var err error
+		if free, err = s.claim(ctx, st, reserve, free, granted+pool); err != nil {
+			return 0, err
+		}
+	}
+	target := make([]int64, n)
+	committed := make([]int64, n)
+	set := func(p *Project, bytes int64) error {
+		if err := s.jig.SetProjectQuota(ctx, p.JigdProject, bytes); err != nil {
+			var je *jigd.Error
+			if errors.As(err, &je) && (je.Code == "Forbidden" || je.Code == jigd.CodeOutdated) {
+				return fmt.Errorf("%w: %s: %w", errNoQuotas, p.JigdProject, err)
+			}
+			p.saved = max(p.saved, bytes) // jig puede haberlo puesto sin llegar a contestar
+			return fmt.Errorf("%w: poniendo el tope de %s: %w", ErrUnmeasured, p.JigdProject, err)
+		}
+		p.Quota, p.saved = bytes, bytes
+		return nil
+	}
+	for i := range st.Projects {
+		p := &st.Projects[i]
+		if p.gone {
+			target[i], committed[i] = p.Bytes, p.Bytes
+			continue
+		}
+		// En dos pasos para no desbordar con topes grandes.
+		target[i] = max(p.Bytes+grant[i]+free/weights*weight[i]+free%weights*weight[i]/weights, 1)
+		if p.Quota != 0 && p.Quota <= target[i] {
+			p.saved = p.Quota
+			committed[i] = commit(p.Quota, p.Bytes)
+			continue
+		}
+		if err := set(p, target[i]); err != nil {
+			return 0, err
+		}
+		u, err := s.jig.Usage(ctx, p.JigdProject)
+		if err != nil && !jigd.IsNotFound(err) {
+			return 0, fmt.Errorf("%w: %s: %w", ErrUnmeasured, p.JigdProject, err)
+		}
+		if err == nil {
+			p.Bytes = u.Billable()
+		}
+		committed[i] = commit(target[i], p.Bytes)
+	}
+	room := ceiling - others - pool
+	for _, c := range committed {
+		room -= c
+	}
+	for i := range st.Projects {
+		p := &st.Projects[i]
+		more := min(target[i]-committed[i], room)
+		if p.gone || more <= 0 || committed[i]+more <= p.Quota {
+			continue
+		}
+		if err := set(p, committed[i]+more); err != nil {
+			return 0, err
+		}
+		committed[i] += more
+		room -= more
+	}
+	total := -granted // quien decide ya suma lo apartado y lo de ahora (settle)
+	for _, c := range committed {
+		total += c
+	}
+	return total, nil
+}
+
+// exceeded arma el rechazo por falta de espacio.
+func (s *Service) exceeded(ctx context.Context, q *store.Queries, st State, add int64) *quota.Exceeded {
+	const mb = 1 << 20
+	e := &quota.Exceeded{Resource: quota.StorageMB, Limit: int(*st.Limit / mb), Used: int((st.Used() + mb - 1) / mb), Add: int((add + mb - 1) / mb)}
+	org := st.Owner.ID
+	if st.Owner.Person {
+		if len(st.Orgs) == 0 {
+			return e
+		}
+		org = st.Orgs[0]
+	}
+	e.OrgID = org
+	if o, err := q.GetOrg(ctx, org); err == nil {
+		e.OrgSlug = o.Slug
+	}
+	return e
+}
+
+// installationExceeded arma el rechazo porque la instalación entera no tiene sitio. Va sin Limit ni Used: acaban en la auditoría
+// de la organización, y cuánto ocupa la instalación no es cosa suya.
+func (s *Service) installationExceeded(ctx context.Context, q *store.Queries, st State, add int64) *quota.Exceeded {
+	const mb = 1 << 20
+	e := &quota.Exceeded{Resource: quota.StorageMB, Installation: true, Add: int((add + mb - 1) / mb)}
+	org := st.Owner.ID
+	if st.Owner.Person {
+		if len(st.Orgs) == 0 {
+			return e
+		}
+		org = st.Orgs[0]
+	}
+	e.OrgID = org
+	if o, err := q.GetOrg(ctx, org); err == nil {
+		e.OrgSlug = o.Slug
+	}
+	return e
+}
+
+// ReserveStorage corre insert solo si el dueño de la organización puede guardar add bytes más de adjuntos (releases.Storage). Sin
+// tope en la instalación solo corre insert sobre q.
+func (s *Service) ReserveStorage(ctx context.Context, q store.Querier, org uuid.UUID, add int64, insert func(context.Context, store.Querier) error) error {
+	if !s.Enforced() {
+		return insert(ctx, q)
+	}
+	o, err := s.OwnerOf(ctx, org)
+	if err != nil {
+		return err
+	}
+	_, err = s.Balance(ctx, o, max(add, 1), insert)
+	return err
+}
+
+// CheckRoom dice si al dueño de la organización le caben add bytes más (al menos uno: en el tope no entra nada). Es la puerta de
+// lo que escribe un proyecto nuevo, que aún no tiene tope en jig: crear, importar y derivar.
+func (s *Service) CheckRoom(ctx context.Context, org uuid.UUID, add int64) error {
+	if !s.Enforced() {
+		return nil
+	}
+	o, err := s.OwnerOf(ctx, org)
+	if err != nil {
+		return err
+	}
+	_, err = s.Balance(ctx, o, max(add, 1), nil)
+	return err
+}
+
+// holdTTL es cuánto vale un apartado si quien lo tomó desaparece: más que la importación más larga que admite jig.
+const holdTTL = 2 * time.Hour
+
+// Hold aparta el sitio que va a ocupar una importación antes de que jig la escriba. Devuelve *quota.Exceeded si no cabe. Repetirlo
+// con el mismo id (un reintento) cambia lo apartado.
+func (s *Service) Hold(ctx context.Context, org, id uuid.UUID, bytes int64) error {
+	return s.HoldFor(ctx, org, id, bytes, holdTTL)
+}
+
+// HoldFor es Hold con otra vigencia: lo que se queda un tiempo en el disco.
+func (s *Service) HoldFor(ctx context.Context, org, id uuid.UUID, bytes int64, ttl time.Duration) error {
+	if !s.Enforced() {
+		return nil
+	}
+	o, err := s.OwnerOf(ctx, org)
+	if err != nil {
+		return err
+	}
+	if err := s.Unhold(ctx, id); err != nil {
+		return err
+	}
+	_, err = s.Balance(ctx, o, max(bytes, 1), func(ctx context.Context, q store.Querier) error {
+		return q.PutStorageHold(cross(ctx), store.PutStorageHoldParams{ImportID: id, OrgID: org, Bytes: bytes, TtlSeconds: int32(ttl / time.Second)})
+	})
+	return err
+}
+
+// Unhold suelta lo apartado: el proyecto ya está registrado (y se mide) o la importación no siguió.
+func (s *Service) Unhold(ctx context.Context, id uuid.UUID) error {
+	return store.New(s.pool).DropStorageHold(cross(ctx), id)
+}
+
+// Reserve es la forma de meter un archivo en el disco de jighub contra el tope de su dueño: se llama ANTES de leerlo o
+// construirlo, con lo que va a ocupar (o su máximo), y devuelve la función que suelta lo apartado, que se llama siempre al terminar.
+// Lo guardado cuenta desde entonces por su fila: la tabla tiene que estar sumada en la consulta `SumStoredFileBytes`; si no, deja de
+// contar al soltar. Devuelve *quota.Exceeded si no cabe (y una función que no hace nada). Vale para organizaciones; un archivo de
+// una persona va contra su espacio personal.
+func (s *Service) Reserve(ctx context.Context, org uuid.UUID, bytes int64) (release func(), err error) {
+	none := func() {}
+	if !s.Enforced() {
+		return none, nil
+	}
+	id := uuid.New()
+	if err := s.Hold(ctx, org, id, bytes); err != nil {
+		return none, err
+	}
+	return func() {
+		if err := s.Unhold(context.WithoutCancel(ctx), id); err != nil {
+			slog.WarnContext(ctx, "espacio: no se pudo soltar lo apartado; vence solo", "error", err)
+		}
+	}, nil
+}
+
+// HoldLand aparta lo que un `land` va a meter en project; a done se le llama siempre, al terminar, diciendo si entró:
+// si no, el hueco que se le dio a ese proyecto vuelve a repartirse ya. A diferencia de Reserve, lo
+// apartado se le da al tope de ese proyecto: jig contará esos bytes, y restarlos del hueco los contaría dos veces. Los repartos
+// que haya entretanto lo respetan. Devuelve *quota.Exceeded si no cabe (y una función que no hace nada).
+func (s *Service) HoldLand(ctx context.Context, org, project uuid.UUID, bytes int64) (done func(entered bool), err error) {
+	none := func(bool) {}
+	if !s.Enforced() {
+		return none, nil
+	}
+	o, err := s.OwnerOf(ctx, org)
+	if err != nil {
+		return none, err
+	}
+	id := uuid.New()
+	_, err = s.reserve(ctx, o, max(bytes, 1), project, func(ctx context.Context, q store.Querier) error {
+		return q.PutLandHold(cross(ctx), store.PutLandHoldParams{
+			ImportID: id, OrgID: org, ProjectID: project, Bytes: max(bytes, 1), TtlSeconds: int32(holdTTL / time.Second)})
+	})
+	if err != nil {
+		return none, err
+	}
+	return func(entered bool) {
+		if err := s.Unhold(context.WithoutCancel(ctx), id); err != nil {
+			slog.WarnContext(ctx, "espacio: no se pudo soltar lo apartado; vence solo", "error", err)
+		}
+		if !entered {
+			s.Rebalance(context.WithoutCancel(ctx), org)
+		}
+	}, nil
+}
+
+// HoldCopy es Hold para derivar: la copia ocupará lo que ocupa el original.
+func (s *Service) HoldCopy(ctx context.Context, org, id uuid.UUID, from string) error {
+	if !s.Enforced() {
+		return nil
+	}
+	var add int64
+	u, err := s.jig.Usage(ctx, from)
+	var je *jigd.Error
+	switch {
+	case err == nil:
+		add = u.Billable()
+	case errors.As(err, &je) && je.Code == jigd.CodeOutdated: // no sabe medir: solo cuenta que quede algo libre
+	default:
+		return fmt.Errorf("%w: %s: %w", ErrUnmeasured, from, err)
+	}
+	return s.Hold(ctx, org, id, add)
+}
+
+// ProjectAdded pone su tope a un proyecto recién registrado. Si falla, lo pone la vuelta siguiente de Sweep.
+func (s *Service) ProjectAdded(ctx context.Context, p store.Project) {
+	if !s.Enforced() {
+		return
+	}
+	o, err := s.OwnerOf(ctx, p.OrgID)
+	if err == nil {
+		_, err = s.Balance(ctx, o, 0, nil)
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "espacio: el proyecto nuevo aún no tiene tope", "proyecto", p.Slug, "error", err)
+	}
+}
+
+// ReleaseSize es lo que ocupan los adjuntos de una versión.
+type ReleaseSize struct {
+	ProjectID uuid.UUID
+	Tag       string
+	Files     int
+	Bytes     int64
+}
+
+// Overview es el espacio de un dueño con sus versiones, para Ajustes → Espacio.
+type Overview struct {
+	State
+	Releases []ReleaseSize
+}
+
+// Overview mide y reparte al momento; si jig no contesta enseña lo último anotado.
+func (s *Service) Overview(ctx context.Context, o Owner) (Overview, error) {
+	ctx = cross(ctx)
+	q := store.New(s.pool)
+	st, err := s.Balance(ctx, o, 0, nil)
+	if errors.Is(err, ErrUnmeasured) {
+		slog.WarnContext(ctx, "espacio: se muestran las cifras anteriores", "error", err)
+		if st, err = s.read(ctx, q, o); err == nil {
+			st.Stale = true
+		}
+	}
+	if err != nil {
+		return Overview{}, err
+	}
+	out := Overview{State: st}
+	rows, err := q.ListReleaseStorage(ctx, st.Orgs)
+	if err != nil {
+		return Overview{}, err
+	}
+	for _, r := range rows {
+		out.Releases = append(out.Releases, ReleaseSize{ProjectID: r.ProjectID, Tag: r.Tag, Files: int(r.Files), Bytes: r.Bytes})
+	}
+	return out, nil
+}
+
+// Sweep es la vuelta periódica: reparte el hueco de cada dueño y avisa a quien se acerca al tope. El fallo de un dueño no corta
+// a los demás.
+func (s *Service) Sweep(ctx context.Context) error {
+	ctx = cross(ctx)
+	var orgs []uuid.UUID
+	var err error
+	// Con tope de instalación la parte de cada dueño depende de todos los demás, y quien se quedó sin hueco en jig no puede cambiar
+	// nada que lo señale: cada tanto se repasan todos.
+	// Además, la primera vuelta del proceso pasa dos veces por todos: los topes de antes de poner el de la instalación cuentan
+	// enteros hasta que se bajan (primera pasada), y solo entonces queda hueco que repartir (segunda).
+	first := s.Total > 0 && !s.spread.Load()
+	everyone := first || s.Total > 0 && s.now().Unix()/60%installationEvery == 0
+	if s.Incremental && !everyone {
+		orgs, err = store.New(s.pool).ListOrgsToSweep(ctx, int32(s.now().Unix()/60%1440))
+	} else {
+		orgs, err = store.New(s.pool).ListOrgsWithStorage(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	passes := 1
+	if first {
+		passes = 2
+	}
+	var failed []error
+	for pass := range passes {
+		last := pass == passes-1
+		seen := map[Owner]bool{}
+		for _, org := range orgs {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			o, err := s.OwnerOf(ctx, org)
+			if err != nil {
+				if last {
+					failed = append(failed, err)
+				}
+				continue
+			}
+			if seen[o] {
+				continue
+			}
+			seen[o] = true
+			st, err := s.Balance(ctx, o, 0, nil)
+			if !last {
+				continue // lo que falle aquí vuelve a fallar en la segunda y se cuenta allí
+			}
+			if err == nil {
+				err = s.markFull(ctx, st)
+			}
+			if err == nil {
+				err = s.alert(ctx, st)
+			}
+			if err != nil {
+				failed = append(failed, fmt.Errorf("%s: %w", o.key(), err))
+			}
+		}
+	}
+	s.spread.Store(true)
+	// Al final: que jig tarde en listar las copias no retrasa el reparto.
+	if err := s.reconcileCopies(ctx); err != nil {
+		failed = append(failed, fmt.Errorf("copias de proyectos borrados: %w", err))
+	}
+	if err := s.alertInstallation(ctx); err != nil {
+		failed = append(failed, fmt.Errorf("aviso del tope de la instalación: %w", err))
+	}
+	return errors.Join(failed...)
+}
+
+// markFull anota en los proyectos del dueño si llegó a su tope: es lo que frena el texto nuevo sin sumar en cada escritura.
+func (s *Service) markFull(ctx context.Context, st State) error {
+	ids := make([]uuid.UUID, len(st.Projects))
+	for i, p := range st.Projects {
+		ids[i] = p.ID
+	}
+	return store.New(s.pool).SetStorageOwnerFull(ctx, store.SetStorageOwnerFullParams{OwnerFull: st.Limit != nil && st.Used() >= *st.Limit, ProjectIds: ids})
+}

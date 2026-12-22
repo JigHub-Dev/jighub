@@ -1,0 +1,140 @@
+# jighub (web) y jigd corren como dos contenedores del MISMO pod: jigd baja las claves públicas de jighub por 127.0.0.1.
+# jigd es de una sola réplica y escribe en disco: StatefulSet de 1. La base de datos es externa (PostgreSQL gestionado o un chart aparte).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  serviceName: {{ .Release.Name }}
+  replicas: 1
+  selector:
+    matchLabels: { app: {{ .Release.Name }} }
+  template:
+    metadata:
+      labels: { app: {{ .Release.Name }} }
+    spec:
+      {{- if .Values.image.pullSecret }}
+      imagePullSecrets: [{ name: {{ .Values.image.pullSecret }} }]
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext: { fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: jighub
+          image: "{{ .Values.image.jighub }}:{{ .Values.image.tag }}"
+          ports: [{ containerPort: 8080, name: http }]
+          envFrom: [{ secretRef: { name: {{ .Values.existingSecret }} } }]
+          env:
+            - { name: GOMEMLIMIT, value: "350MiB" } # el resto del límite es para los procesos que pintan (jighub pintar)
+            - { name: JIGHUB_BASE_URL, value: {{ .Values.baseUrl | quote }} }
+            - { name: JIGHUB_JIGD_URL, value: "http://127.0.0.1:7080" }
+            - { name: JIGHUB_JIGD_PUBLIC_URL, value: {{ .Values.baseUrl | quote }} }
+            - { name: JIGHUB_JIGD_AUDIENCE, value: {{ .Values.baseUrl | quote }} }
+            - { name: JIGHUB_ORG_SLUG, value: {{ .Values.org.slug | quote }} }
+            - { name: JIGHUB_ORG_NAME, value: {{ .Values.org.name | quote }} }
+            - { name: JIGHUB_ORG_VISIBILITY, value: {{ .Values.org.visibility | default "private" | quote }} }
+            - { name: JIGHUB_SIGNUP, value: {{ .Values.signup | quote }} }
+            - { name: JIGHUB_REQUIRE_DPOP, value: "true" }
+            - { name: JIGHUB_DB_MAX_CONNS, value: {{ .Values.dbMaxConns | default 20 | int64 | quote }} }
+            - { name: JIGHUB_IMPORT_DIR, value: /importaciones }
+            - { name: JIGHUB_IMPORT_MAX_MB, value: {{ .Values.import.maxMB | int64 | quote }} }
+            - { name: JIGHUB_IMPORT_ALLOW_PRIVATE, value: {{ .Values.import.allowPrivate | toString | quote }} }
+            - { name: JIGHUB_IMPORT_ALLOW_HTTP, value: {{ .Values.import.allowHttp | toString | quote }} }
+            {{- with .Values.jighubTrustedProxies | default (ternary "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7" "" .Values.ingress.enabled) }}
+            - { name: JIGHUB_TRUSTED_PROXIES, value: {{ . | quote }} }
+            {{- end }}
+            {{- with .Values.jighubClientIpHeader | default (ternary "X-Real-IP" "" (and .Values.ingress.enabled (has .Values.ingress.className (list "nginx" "traefik")))) }}
+            - { name: JIGHUB_CLIENT_IP_HEADER, value: {{ . | quote }} }
+            {{- end }}
+            {{- if .Values.backup.enabled }}
+            - { name: JIGHUB_BACKUP_STATUS_DIR, value: /backup-status }
+            {{- end }}
+          readinessProbe: { httpGet: { path: /listo, port: http }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /salud, port: http }, periodSeconds: 20, failureThreshold: 6 }
+          resources: {{ toYaml .Values.resources.jighub | nindent 12 }}
+          securityContext: { readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, runAsNonRoot: true, runAsUser: 10001 }
+          volumeMounts:
+            - { name: jighub-data, mountPath: /data }
+            - { name: importaciones, mountPath: /importaciones }
+            - { name: tmp, mountPath: /tmp }
+            {{- if .Values.backup.enabled }}
+            - { name: backup-status, mountPath: /backup-status, readOnly: true }
+            {{- end }}
+        - name: jigd
+          image: "{{ .Values.image.jigd }}:{{ .Values.image.tag }}"
+          ports: [{ containerPort: 7080, name: jigd }]
+          env:
+            - { name: JIGD_PUBLIC_URL, value: {{ .Values.baseUrl | quote }} }
+            - { name: JIGHUB_BASE_URL, value: {{ .Values.baseUrl | quote }} }
+            - { name: JIGD_JWKS_MODE, value: file }
+            - { name: JIGD_JWKS_FETCH, value: "http://127.0.0.1:8080/.well-known/jwks.json" }
+            - { name: JIGD_TRUSTED_PROXIES, value: {{ .Values.jigdTrustedProxies | default "" | quote }} }
+            - { name: JIGHUB_IMPORT_DIR, value: /importaciones }
+          resources: {{ toYaml .Values.resources.jigd | nindent 12 }}
+          securityContext: { allowPrivilegeEscalation: false, runAsNonRoot: true, runAsUser: 10001, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: jigd-data, mountPath: /data }
+            - { name: importaciones, mountPath: /importaciones, readOnly: true }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        - name: importaciones
+          emptyDir:
+            {{- if .Values.import.sizeLimit }}
+            sizeLimit: {{ .Values.import.sizeLimit | quote }}
+            {{- else }}
+            {}
+            {{- end }}
+        {{- if .Values.backup.enabled }}
+        - name: backup-status
+          persistentVolumeClaim: { claimName: {{ .Release.Name }}-backup-status, readOnly: true }
+        {{- end }}
+  volumeClaimTemplates:
+    - metadata: { name: jigd-data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- if .Values.persistence.jigd.storageClass }}
+        storageClassName: {{ .Values.persistence.jigd.storageClass }}
+        {{- end }}
+        resources: { requests: { storage: {{ .Values.persistence.jigd.size }} } }
+    - metadata: { name: jighub-data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- if .Values.persistence.jighub.storageClass }}
+        storageClassName: {{ .Values.persistence.jighub.storageClass }}
+        {{- end }}
+        resources: { requests: { storage: {{ .Values.persistence.jighub.size }} } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  labels: { app: {{ .Release.Name }} }
+spec:
+  selector: { app: {{ .Release.Name }} }
+  ports:
+    - { name: http, port: 80, targetPort: http }
+    - { name: jigd, port: 7080, targetPort: jigd }
+{{- if .Values.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  tls:
+    - hosts: [{{ .Values.ingress.jighubHost }}]
+      secretName: {{ .Values.ingress.tlsSecret }}
+  rules:
+    - host: {{ .Values.ingress.jighubHost }}
+      http:
+        # jigd va en el mismo host que jighub: «jig clone» solo sigue a un servidor del mismo origen. Solo estas rutas, exactas:
+        # las demás no llegan a jigd (administrar, crear y borrar proyectos, carpetas de trabajo). Es la lista de
+        # deploy/linux/jighub-servidor.sh (JIGD_OPS), más health, auth-info y el flujo de eventos.
+        paths:
+          {{- range list "health" "auth-info" "trunk_tree" "trunk_records" "trunk_blobs" "blob_missing" "blob_put" "land" "log" "show" "diff" "cat" "tree" "blame" "why" "ping" "events" "runner_claim" "runner_heartbeat" "job_tree" "blob_get" "runner_result" }}
+          - { path: /v1/{{ . }}, pathType: Exact, backend: { service: { name: {{ $.Release.Name }}, port: { name: jigd } } } }
+          {{- end }}
+          - { path: /, pathType: Prefix, backend: { service: { name: {{ .Release.Name }}, port: { name: http } } } }
+{{- end }}

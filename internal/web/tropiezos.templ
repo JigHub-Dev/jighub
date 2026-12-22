@@ -1,0 +1,126 @@
+package web
+
+import (
+	"strconv"
+	"strings"
+
+	"jighub/internal/web/ui"
+)
+
+templ cutsPageView(vm TropiezosVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Tropiezos de los agentes</h1>
+					<p>Los errores que jig devolvió a los agentes en este proyecto, agrupados, el más repetido primero.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Enjambre", Icon: "arrow-left", Href: vm.Proj.Base() + "/enjambre"})
+				</div>
+			</header>
+			if vm.Flash != "" {
+				<p role="status">{ vm.Flash }</p>
+			}
+			if vm.Outsider {
+				@ui.EmptyState("Los tropiezos son de los miembros", "Enseñan rutas y mensajes de trabajo sin terminar, así que solo los ve quien es miembro del proyecto.", nil)
+			} else if vm.Hidden {
+				@ui.EmptyState("Los tropiezos no están disponibles", "Esta instalación todavía no puede enseñar los de un solo proyecto. El resto del enjambre funciona igual.", nil)
+			} else {
+				@ui.Panel(ui.PanelProps{Title: "Abiertos"}) {
+					if len(vm.Abiertos) == 0 {
+						<p class="mut">No hay ningún tropiezo abierto.</p>
+					} else {
+						<ul class="tropiezos" role="list">
+							for _, t := range vm.Abiertos {
+								<li>@tropiezoItem(vm, t)</li>
+							}
+						</ul>
+					}
+					if vm.Total > len(vm.Abiertos)+len(vm.Resueltos) {
+						<p class="panel-nota mut">jig tiene { burbuja(vm.Total) } grupos en este proyecto; aquí salen los más repetidos.</p>
+					}
+				}
+				if len(vm.Resueltos) > 0 {
+					@ui.Panel(ui.PanelProps{Title: "Resueltos"}) {
+						<ul class="tropiezos" role="list">
+							for _, t := range vm.Resueltos {
+								<li>@tropiezoItem(vm, t)</li>
+							}
+						</ul>
+					}
+				}
+			}
+		</div>
+	}
+}
+
+// vecesTexto es «3 veces» o «3 veces (5 contando otros proyectos)».
+func vecesTexto(t Tropiezo) string {
+	v := plural(t.Here, "vez", "veces")
+	if t.Total > t.Here {
+		v += " (" + strconv.Itoa(t.Total) + " contando otros proyectos)"
+	}
+	return v
+}
+
+templ tropiezoItem(vm TropiezosVM, t Tropiezo) {
+	<article class="tropiezo">
+		<p>
+			<span class="mono">{ t.Op }</span>
+			<span class="mut mono">{ t.Code }</span>
+			<strong>{ vecesTexto(t) }</strong>
+			<span class="mut">última @ui.TimeEl(t.Last)</span>
+			if t.Reopened {
+				@ui.PillIcon("aviso", "triangle-alert", "volvió a pasar")
+			}
+		</p>
+		<p class="mono">{ t.Message }</p>
+		if len(t.Agents) > 0 {
+			<p class="mut">{ "Les pasó a " + strings.Join(t.Agents, ", ") }</p>
+		}
+		if len(t.Examples) > 0 {
+			<details>
+				<summary>Ejemplos</summary>
+				<ul role="list">
+					for _, e := range t.Examples {
+						<li>
+							<span class="mono">{ e.Message }</span>
+							<span class="mut">
+								{ ui.NombreVisible(e.Agent) }
+								@ui.TimeEl(e.At)
+							</span>
+						</li>
+					}
+				</ul>
+			</details>
+		}
+		if t.Resolved != nil {
+			<p class="mut">
+				Resuelto en <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(t.Resolved.Tx, 10)) }>{ "@" + strconv.FormatUint(t.Resolved.Tx, 10) }</a>
+				if t.Resolved.Note != nil {
+					{ *t.Resolved.Note }
+				}
+			</p>
+		}
+		if t.AdminOnly {
+			<p class="mut">{ tropiezoFueraDelProyecto }</p>
+		}
+		if t.CanResolve {
+			<details>
+				<summary>Marcar como resuelto</summary>
+				<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/enjambre/tropiezos/" + t.ID + "/resuelto") } hx-boost="false">
+					<label>
+						Cambio que lo arregló
+						<input class="entrada" type="text" name="tx" inputmode="numeric" required placeholder={ strconv.FormatUint(vm.Tip, 10) }/>
+					</label>
+					<label>
+						Nota (opcional)
+						<input class="entrada" type="text" name="nota" maxlength="500"/>
+					</label>
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Resuelto", Icon: "check", Type: "submit", Small: true})
+				</form>
+			</details>
+		}
+	</article>
+}

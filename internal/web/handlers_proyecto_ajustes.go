@@ -1,0 +1,225 @@
+package web
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/accounts"
+	"jighub/internal/authz"
+	"jighub/internal/notify"
+	"jighub/internal/store"
+	"jighub/internal/web/ui"
+)
+
+// projectCaller exige una cuenta que ya entró (los ajustes nunca son anónimos) y devuelve quien pide.
+func (s *Server) projectCaller(w http.ResponseWriter, r *http.Request, u *store.User) (accounts.Caller, bool) {
+	if u == nil {
+		s.toLogin(w, r)
+		return accounts.Caller{}, false
+	}
+	return accounts.Caller{Actor: authz.ActorOf(*u), IP: clientIP(r)}, true
+}
+
+// settingsBase arma lo común de las pantallas de ajustes de proyecto. Pide el rol de mantenedor para verlas.
+func (s *Server) settingsBase(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, tab, title string) (ProjectSettingsVM, accounts.Caller, bool) {
+	c, ok := s.projectCaller(w, r, u)
+	if !ok {
+		return ProjectSettingsVM{}, c, false
+	}
+	ctx := r.Context()
+	res := authz.ProjectRes(ref.Project)
+	if !s.authz.Can(ctx, c.Actor, authz.ProjectSettings, res) {
+		s.fail(w, r, http.StatusForbidden, "Los ajustes son de mantenedores", "Pídele el rol de mantenedor a quien es dueño del proyecto.")
+		return ProjectSettingsVM{}, c, false
+	}
+	vm := ProjectSettingsVM{Ref: ref, Tab: tab, AllRoles: authz.Roles}
+	vm.Page = Page{Title: title + " · " + ref.Project.Name, User: u, Proj: &ref, Active: "ajustes", CanSettings: true,
+		Crumbs: []Crumb{{Label: ref.Project.Name, Href: ref.Base()}, {Label: "Ajustes", Href: ref.Base() + "/ajustes"}, {Label: title}}}
+	vm.FlashKind, vm.Flash = s.avisoTake(w, r)
+	vm.MyRole, _ = s.authz.ProjectRole(ctx, c.Actor, res)
+	vm.CanAccess = s.authz.Can(ctx, c.Actor, authz.ProjectAccess, res)
+	vm.OrgRole, _ = s.authz.OrgRole(ctx, c.Actor, ref.Org.ID)
+	return vm, c, true
+}
+
+// closingInJig se avisa mientras jig no confirma un cierre.
+const closingInJig = closingLabel + "."
+
+// Lo que se dice cuando en jig no es como dice la visibilidad de este registro.
+const (
+	replacedNote      = "Este registro está desligado de jig: se decidió que el proyecto que hay ahora con su nombre es otro. Puedes borrarlo sin tocar ese."
+	closedByOtherNote = "Aquí es público, pero en jig sigue cerrado: otra organización de esta instalación registró el mismo proyecto de jig y no lo tiene público."
+	openByOtherNote   = "Aquí no es público, pero en jig está abierto: otra organización de esta instalación registró el mismo proyecto de jig y lo tiene público."
+)
+
+// jigNote es lo que hay que saber de cómo está el proyecto en jig; vacío si coincide con lo que dice este registro.
+func (s *Server) jigNote(ctx context.Context, p store.Project) string {
+	switch {
+	case accounts.Replaced(p.JigdProject):
+		return replacedNote
+	case p.Visibility != authz.VisPublic && s.accounts.ClosePending(ctx, p.JigdProject):
+		return closingInJig
+	}
+	public, err := s.accounts.JigPublic(ctx, p.JigdProject)
+	switch {
+	case err != nil:
+		slog.ErrorContext(ctx, "visibilidad: no se pudo leer cómo está en jig", "proyecto", p.JigdProject, "error", err)
+	case p.Visibility == authz.VisPublic && !public:
+		return closedByOtherNote
+	case p.Visibility != authz.VisPublic && public:
+		return openByOtherNote
+	}
+	return ""
+}
+
+func (s *Server) projSettings(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	vm, _, ok := s.settingsBase(w, r, ref, u, "general", "General")
+	if !ok {
+		return
+	}
+	for _, v := range []VisOpt{
+		{Value: authz.VisPrivate, Label: "Privado", Hint: "Solo quien tiene acceso al proyecto (y los dueños de la organización)."},
+		{Value: authz.VisInternal, Label: "Interno", Hint: "Toda la organización lo lee; fuera de ella, nadie."},
+		{Value: authz.VisPublic, Label: "Público", Hint: "Cualquiera lo lee, también sin cuenta. Comentar y proponer cambios pide cuenta. Solo en organizaciones públicas."},
+	} {
+		v.Checked = v.Value == ref.Project.Visibility
+		if v.Value == authz.VisPublic && ref.Org.Private && !v.Checked {
+			v.Disabled, v.Hint = true, "Cualquiera lo lee, también sin cuenta. Antes hay que hacer pública la organización "+ref.Org.Name+"."
+			s.visSwitchLink(r.Context(), &v, *u, ref.Org, ref.Base()+"/ajustes")
+		}
+		vm.Visibility = append(vm.Visibility, v)
+	}
+	vm.Badge = s.badgeVM(r.Context(), ref, visLabel(r.Context(), ref.Project.Visibility, ref.Project.JigdProject))
+	vm.Closing = s.jigNote(r.Context(), ref.Project)
+	if accounts.Replaced(ref.Project.JigdProject) {
+		vm.JigLink = ref.Base() + "/enlace"
+	}
+	s.render(w, r, http.StatusOK, projSettingsPage(vm))
+}
+
+func (s *Server) projSettingsSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	c, ok := s.projectCaller(w, r, u)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	_, err := s.accounts.UpdateProject(r.Context(), c, ref.Project, formVal(r, "nombre"), formVal(r, "descripcion"))
+	s.finish(w, r, ref.Base()+"/ajustes", err, "Ajustes guardados.")
+}
+
+func (s *Server) projVisibility(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	c, ok := s.projectCaller(w, r, u)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	vis := formVal(r, "visibilidad")
+	if vis != ref.Project.Visibility && !s.confirmedPublic(w, r, *u) {
+		return
+	}
+	out, err := s.accounts.SetVisibility(r.Context(), c, ref.Project, vis)
+	if err == nil {
+		if note := s.jigNote(r.Context(), out); note != "" {
+			s.avisoSet(w, "aviso", note)
+			http.Redirect(w, r, ref.Base()+"/ajustes", http.StatusSeeOther)
+			return
+		}
+	}
+	s.finish(w, r, ref.Base()+"/ajustes", err, "Visibilidad cambiada.")
+}
+
+func (s *Server) projAccess(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	vm, _, ok := s.settingsBase(w, r, ref, u, "acceso", "Acceso")
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	rows, err := s.q.ListProjectRoles(ctx, ref.Project.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los accesos", err.Error())
+		return
+	}
+	for _, x := range rows {
+		row := ProjectRoleRow{ID: x.ID, Role: authz.Role(x.Role)}
+		if x.TeamID != nil {
+			row.Kind, row.Handle, row.Name = "team", x.TeamSlug, x.TeamName
+		} else {
+			row.Kind, row.Handle, row.Name = x.UserKind, x.UserHandle, x.UserName
+			if row.Kind == "person" {
+				row.Kind = "user"
+			}
+		}
+		vm.Roles = append(vm.Roles, row)
+	}
+	teams, err := s.q.ListTeams(ctx, ref.Org.ID)
+	if err == nil {
+		for _, t := range teams {
+			vm.Teams = append(vm.Teams, store.Team{ID: t.ID, OrgID: t.OrgID, Slug: t.Slug, Name: t.Name, Description: t.Description})
+		}
+	}
+	vm.ByInvite = s.invitesAccepted()
+	if s.cfg.Signup == "open" {
+		vm.SignupURL = strings.TrimRight(s.cfg.BaseURL, "/") + "/registro"
+	}
+	if vm.CanAccess {
+		pending, _ := s.q.ListProjectMemberInvites(ctx, ref.Project.ID)
+		for _, i := range pending {
+			vm.Pending = append(vm.Pending, sentInvite(i.ID, i.Handle, i.Kind, i.Role, i.ExpiresAt.Time))
+		}
+	}
+	s.render(w, r, http.StatusOK, projAccessPage(vm))
+}
+
+func (s *Server) projAccessUser(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	c, ok := s.projectCaller(w, r, u)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	handle, role := strings.TrimPrefix(formVal(r, "usuario"), "@"), authz.Role(formVal(r, "rol"))
+	err := s.accounts.SetProjectUserRole(r.Context(), c, ref.Project, handle, role)
+	msg := "Acceso guardado."
+	if n, invited := s.pendingNotice(r.Context(), *u, ref.Org, &ref.Project, handle); err == nil && invited {
+		msg = invitedMessage(n.Invitee)
+		s.evAccess(r.Context(), *u, n.To, ref.Org.ID, n.Dest, n.Event)
+	} else if err == nil {
+		s.evAccess(r.Context(), *u, handle, ref.Org.ID, "proyecto:"+ref.Project.ID.String(), notify.Event{Href: ref.Base(),
+			Title: "Te dieron acceso a " + ui.FullName(ref.Org.Slug, ref.Project.Slug), Body: "@" + u.Handle + " te dio el rol de " + role.Label() + "."})
+	}
+	s.finish(w, r, ref.Base()+"/ajustes/acceso", err, msg)
+}
+
+func (s *Server) projAccessTeam(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	c, ok := s.projectCaller(w, r, u)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	id, err := uuid.Parse(formVal(r, "equipo"))
+	if err != nil {
+		s.finish(w, r, ref.Base()+"/ajustes/acceso", &accounts.Error{Kind: accounts.KindInvalid, Msg: "Elige un equipo."}, "")
+		return
+	}
+	s.finish(w, r, ref.Base()+"/ajustes/acceso", s.accounts.SetProjectTeamRole(r.Context(), c, ref.Project, id, authz.Role(formVal(r, "rol"))), "Acceso guardado.")
+}
+
+func (s *Server) projLeave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	c, ok := s.projectCaller(w, r, u)
+	if !ok {
+		return
+	}
+	s.finish(w, r, "/proyectos", s.accounts.LeaveProject(r.Context(), c, ref.Project), "Dejaste el proyecto.")
+}
+
+func (s *Server) projAccessRemove(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	c, ok := s.projectCaller(w, r, u)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	s.finish(w, r, ref.Base()+"/ajustes/acceso", s.accounts.RemoveProjectRole(r.Context(), c, ref.Project, id), "Acceso quitado.")
+}

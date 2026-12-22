@@ -1,0 +1,27 @@
+/* Cola de land: el lote en curso, quién espera por orden y los últimos lotes. Solo tokens; se apoya en .vivo, .vivo-datos y .tabla. */
+.cola-vacia { display: flex; align-items: center; gap: var(--e3); padding: var(--e3) var(--e4); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--ok-fondo); color: var(--ok-texto); font-size: var(--t-pequeno) }
+.cola-vacia .i { flex: none }
+.cola-vacia .mut { color: inherit; opacity: .85 }
+
+.cola-bloque { scroll-margin-top: var(--e6) }
+.cola-espera { list-style: none; margin: 0; padding: 0; display: grid }
+.cola-fila { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto; align-items: start; gap: var(--e3); padding: var(--e3) 0; font-size: var(--t-pequeno) }
+.cola-fila + .cola-fila { border-top: 1px solid var(--borde) }
+.cola-fila-atascada .cola-pos { color: var(--aviso-texto) }
+.cola-pos { font-weight: 600; color: var(--texto-2); font-variant-numeric: tabular-nums }
+.cola-cuerpo { display: grid; gap: var(--e1); min-width: 0 }
+.cola-linea { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2) var(--e3); margin: 0 }
+.cola-tarea { margin: 0; overflow-wrap: anywhere }
+.cola-datos { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2) var(--e3); margin: 0 }
+
+.tabla-lotes tbody tr { scroll-margin-top: var(--e6) }
+.tabla-lotes tbody tr:target { background: var(--accion-suave) }
+.tabla-lotes th[scope='row'] { white-space: nowrap }
+.cola-problema { display: grid; gap: var(--e1); max-width: 40ch }
+.cola-problema + .cola-problema { margin-top: var(--e3) }
+.cola-porque { margin: 0; color: var(--texto-2); overflow-wrap: anywhere }
+
+@media (max-width: 640px) {
+  .cola-fila { grid-template-columns: 2rem minmax(0, 1fr) }
+  .cola-fila .corrida-hora { grid-column: 2; margin-left: 0 }
+}
