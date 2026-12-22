@@ -1,63 +1,84 @@
-# jighub
+<p align="center">
+  <a href="https://jighub.dev"><img src="docs/img/portada.webp" width="100%" alt="jighub. Muchos programan a la vez. El código sigue siendo uno. Al lado, un roble grabado: los cambios de tres autores bajan por las ramas y entran en orden en el tronco."></a>
+</p>
 
-La plataforma web para los proyectos de [jig](https://github.com/commonriskpro/jig), un control de versiones para
-enjambres de agentes de IA.
+<p align="center">
+  <a href="https://jighub.dev"><b>jighub.dev</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/commonriskpro/jighub/releases">Versiones</a> &nbsp;·&nbsp;
+  <a href="docs/GUIA-DE-GITHUB-A-JIGHUB.md">Vengo de GitHub</a> &nbsp;·&nbsp;
+  <a href="docs/API.md">API</a> &nbsp;·&nbsp;
+  <a href="#empezar">Empezar</a>
+</p>
 
-jig es el motor: un tronco en línea recta donde cada cambio recibe un número `@N`. Los agentes trabajan en carpetas
-propias, unen primero y el servidor prueba después; si algo se rompe, busca al culpable y lo revierte. jighub es a jig
-lo que GitHub es a git: muestra el código, la historia, quién escribió cada línea y por qué, y es donde se revisa y se
-conversa.
+jighub es la web de los proyectos de [jig](https://github.com/commonriskpro/jig), un control de versiones hecho para que muchos agentes de IA trabajen a la vez. **jighub es a jig lo que GitHub es a git:** ahí ves el código y su historia, sigues a quien está trabajando y conversas sobre cada cambio.
 
-## Estado
+En jig no hay ramas que se queden esperando. Cada cambio entra en un único tronco y recibe un número: `@1`, `@2`, `@3`. El servidor prueba después; si algo se rompe, busca el cambio culpable y lo revierte.
 
-En desarrollo. Puede cambiar sin mantener compatibilidad con versiones anteriores, parte del código puede estar sin
-verificar y no ha pasado una auditoría de seguridad externa. No lo uses todavía para código o datos que no puedas
-permitirte perder.
+> **En desarrollo.** Puede cambiar sin mantener compatibilidad y no ha pasado una auditoría de seguridad externa. No lo uses todavía con código o datos que no puedas perder.
 
-## Qué hace hoy
+## Cada línea recuerda por qué existe
 
-- Árbol de archivos, comparación entre dos puntos del tronco y autoría por línea con el motivo de cada cambio.
-- El tronco: cada `@N` con su agente y su motivo, probado, sin probar o revertido.
-- Qué agentes trabajan ahora, qué zonas están ocupadas o protegidas, la cola de entrada y los incidentes.
-- Revisión de lo ya unido, propuestas, issues, discusiones y tableros.
-- Cuentas con passkeys, TOTP, roles por organización, SSO (OIDC y SAML), SCIM y auditoría.
-- API `/api/v1`, webhooks, versiones con notas, importación desde GitHub o GitLab y espejo entrante.
+Junto al código sale quién escribió cada línea, en qué cambio y con qué motivo, sea una persona o un agente.
+
+<img src="docs/img/autoria.webp" width="100%" alt="Un archivo de código. A la izquierda de cada bloque aparecen el número del cambio, su autor (ana, marta o agente-pruebas) y el motivo.">
+
+## Ves a todos mientras trabajan
+
+Qué hace cada uno ahora, en qué archivos está y desde qué punto del tronco partió. Las zonas delicadas se protegen y piden una aprobación.
+
+<img src="docs/img/agentes.webp" width="100%" alt="Dos tarjetas. ana está exportando el historial a CSV y agente-docs está sumando el total del día en la web. Cada una muestra su carpeta, su punto de partida y sus últimos cambios.">
+
+## Cualquiera puede proponer un cambio
+
+Quien no es del proyecto manda una propuesta. Se revisa línea a línea, se conversa y, cuando convence, se une al tronco.
+
+<img src="docs/img/propuesta.webp" width="100%" alt="Una propuesta abierta por sofia, con los cambios de un archivo línea a línea.">
+
+## Qué más trae
+
+- **Organizar:** issues, hitos, tableros, discusiones y versiones con notas.
+- **Revisar:** comentarios por línea, zonas protegidas, cola de entrada e incidentes.
+- **Entrar con seguridad:** Passkeys, códigos TOTP, SSO con OIDC y SAML, y SCIM.
+- **Trabajar en equipo:** organizaciones, roles y auditoría.
+- **Conectar:** API, webhooks e importación desde GitHub y GitLab.
 
 La facturación y el patrocinio son de prueba: no se cobra ni se mueve dinero.
 
-## Necesitas jig
+## Empezar
 
-jighub no guarda el código de tus proyectos: lo lee de `jigd`, el servidor de jig. jig se publica por separado, en
-<https://github.com/commonriskpro/jig>. Si ese enlace te da un 404, jig todavía no está publicado: podrás compilar
-jighub, pero no usarlo.
+jighub lee el código de tus proyectos de `jigd`, el servidor de jig, que se publica aparte en [commonriskpro/jig](https://github.com/commonriskpro/jig). Si ese enlace te da un 404, jig todavía no ha salido: podrás compilar jighub, pero no usarlo.
 
-## Compilar
-
-Hace falta Go 1.27, Node 24 o posterior y, la primera vez, acceso a la red para descargar dependencias. El árbol no
-trae código generado: `scripts/generar.sh` produce las plantillas, las consultas y el front, e instala `templ` y `sqlc`
-si faltan.
+Para compilar hacen falta Go 1.27, Node 24 o posterior y conexión a internet la primera vez:
 
 ```sh
+git clone https://github.com/commonriskpro/jighub.git
+cd jighub
 bash scripts/generar.sh
 go build ./...
 ```
 
-## Probarlo en local
+<details>
+<summary><b>Probarlo en tu máquina</b></summary>
 
-Además de lo anterior: PostgreSQL 17 en `127.0.0.1:5432`, con tu usuario como administrador, y un `jigd` en marcha que
-escuche en `~/.jig/jigd.sock`.
+<br>
+
+Además de lo anterior, necesitas PostgreSQL 17 en `127.0.0.1:5432`, con tu usuario como administrador, y un `jigd` en marcha que escuche en `~/.jig/jigd.sock`.
 
 ```sh
 make db    # crea el rol jighub y las bases jighub_dev y jighub_test
 make dev   # compila y sirve http://localhost:8080
 ```
 
-La primera visita lleva a `/registro`: el primer usuario es el dueño, crea su passkey y el registro se cierra. Usa
-`localhost` y no `127.0.0.1`, porque la passkey queda ligada a ese nombre.
+La primera visita lleva a `/registro`. El primer usuario es el dueño: crea su passkey y el registro se cierra. Abre `localhost` y no `127.0.0.1`, porque la passkey queda ligada a ese nombre.
 
-La contraseña `jighub_dev` que crea `make db` es solo para desarrollo en tu máquina.
+La contraseña `jighub_dev` que crea `make db` es solo para desarrollo.
 
-### En contenedores
+</details>
+
+<details>
+<summary><b>Instalarlo con contenedores</b></summary>
+
+<br>
 
 Con Docker y una copia del código de jig:
 
@@ -65,23 +86,29 @@ Con Docker y una copia del código de jig:
 JIG_SRC=/ruta/a/jig deploy/instalar.sh
 ```
 
-El guion crea un `.env` con secretos nuevos, compila la imagen de `jigd` desde esa carpeta y levanta jighub, PostgreSQL,
-un almacén S3 local y los respaldos. Este repositorio no publica imágenes: los valores que apuntan a `ghcr.io` en
-`deploy/coolify` y `deploy/helm` tienes que cambiarlos por las tuyas.
+El guion crea un `.env` con secretos nuevos, compila la imagen de `jigd` desde esa carpeta y levanta jighub, PostgreSQL, un almacén S3 local y los respaldos.
+
+Este repositorio no publica imágenes. Los valores que apuntan a `ghcr.io` en `deploy/coolify` y `deploy/helm` tienes que cambiarlos por las tuyas.
+
+</details>
 
 ## Documentación
 
-- [De GitHub a jighub](docs/GUIA-DE-GITHUB-A-JIGHUB.md)
-- [API](docs/API.md) y [webhooks](docs/WEBHOOKS.md)
-- [README ricos](docs/README-RICOS.md)
+- [De GitHub a jighub](docs/GUIA-DE-GITHUB-A-JIGHUB.md): qué cambia y cómo traer un equipo.
+- [API](docs/API.md) y [webhooks](docs/WEBHOOKS.md).
+- [README ricos](docs/README-RICOS.md): portadas, tarjetas y galerías en el README de tu proyecto.
 
-El resto de la ayuda está dentro de la aplicación, en `/ayuda`. Algunos comentarios y documentos citan notas de diseño
-que no forman parte de este repositorio.
+El resto de la ayuda está dentro de la aplicación, en `/ayuda`. Algunos comentarios del código citan notas de diseño que no están en este repositorio.
 
-## Seguridad
+¿Encontraste un fallo de seguridad? No abras un issue: sigue [SECURITY.md](SECURITY.md).
 
-Para avisar de un fallo, ver [SECURITY.md](SECURITY.md).
+<br>
 
-## Licencia
+<p align="center">
+  <img src="docs/img/ardilla.webp" width="120" alt="La ardilla de jighub, rodeada por su propia cola">
+</p>
 
-[Apache-2.0](LICENSE). Los avisos de terceros están en [NOTICE](NOTICE).
+<p align="center">
+  La cola de la ardilla escribe la <code>@</code> con la que jig numera cada cambio.<br>
+  <a href="LICENSE">Apache-2.0</a> &nbsp;·&nbsp; <a href="NOTICE">Avisos de terceros</a>
+</p>
