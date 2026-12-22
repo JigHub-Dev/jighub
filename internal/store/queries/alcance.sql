@@ -13,5 +13,11 @@ SELECT org_id FROM project_imports WHERE id = $1;
 -- name: OrgOfMirror :one
 SELECT org_id FROM project_mirrors WHERE id = $1;
 
+-- name: OrgOfPushMirror :one
+SELECT org_id FROM project_push_mirrors WHERE id = $1;
+
 -- name: OrgOfMigration :one
 SELECT org_id FROM migrations WHERE id = $1;
+
+-- name: OrgOfAccountImport :one
+SELECT org_id FROM account_imports WHERE id = $1;

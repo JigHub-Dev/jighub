@@ -190,6 +190,13 @@ templ arbolNodoView(n ArbolNodo, nivel int) {
 
 // blamePrior es el enlace de un bloque de la columna de autoría al mismo archivo en el @N anterior al cambio del bloque. Si ese @N no
 // tiene el archivo, no hay enlace: queda el icono apagado con el motivo.
+// blameRangeLink lleva de un bloque de la autoría a la historia de sus líneas; from es su primera línea.
+templ blameRangeLink(l codeLinks, path string, from, count int) {
+	<a class="bl-prev" href={ templ.SafeURL(l.LineHistory(path) + "?l=" + blockSpan(from, count)) } title="Historia de estas líneas" aria-label={ "Por qué cambios pasaron las líneas " + blockSpan(from, count) }>
+		@ui.Icon("list")
+	</a>
+}
+
 templ blamePrior(bl BlameLine) {
 	if bl.Prior != "" {
 		<a class="bl-prev" href={ templ.SafeURL(bl.Prior) } title={ "Ver la autoría antes de este cambio, en " + at(bl.Tx-1) } aria-label={ "Ver el archivo con su autoría en " + at(bl.Tx-1) + ", antes del cambio " + at(bl.Tx) }>

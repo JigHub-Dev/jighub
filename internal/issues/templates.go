@@ -31,6 +31,7 @@ import (
 //	about: Cuenta qué hiciste, qué esperabas y qué pasó
 //	title: "[fallo] "
 //	kind: issue            # issue | pregunta | idea
+//	type: Error            # tipo de issue de la organización
 //	labels: bug, apto para agentes
 //	---
 //	## Qué pasó
@@ -47,6 +48,7 @@ type Template struct {
 	About  string
 	Title  string // prefijo del título
 	Kind   string
+	Type   string // tipo de issue (tipos.go); si la organización no lo tiene, no se pone
 	Labels []string
 	Body   string // plantilla de markdown: el texto inicial de la descripción
 	Source string // ruta en el proyecto, vacío si es de fábrica
@@ -384,7 +386,9 @@ func ParseTemplate(slug, src string) Template {
 					t.About = v
 				case "title", "titulo", "título":
 					t.Title = v
-				case "kind", "tipo":
+				case "type", "tipo":
+					t.Type = v
+				case "kind":
 					if has(Kinds, strings.ToLower(v)) {
 						t.Kind = strings.ToLower(v)
 					}

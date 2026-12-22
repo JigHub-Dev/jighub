@@ -1,0 +1,10 @@
+/* Fragmentos sueltos (internal/web/fragmentos.templ). Los nombres y las descripciones los escribe cualquiera: parten donde
+   haga falta, y los botones de cada archivo bajan de línea antes que salirse. */
+.frag .pagina-cab p, .frag .fila p { overflow-wrap: anywhere }
+.frag .fila-id > div { min-width: 0 }
+.frag .pagina-acciones { flex-wrap: wrap }
+.frag .caja-cab { flex-wrap: wrap }
+.frag .caja-cab h2 { min-width: 0; margin-right: auto; overflow-wrap: anywhere }
+.frag fieldset.campo { border: 0; padding: 0; margin: 0; min-width: 0 }
+.frag fieldset.campo legend { font-weight: 600; margin-bottom: var(--e2) }
+.frag > .seccion { margin-top: var(--e8) }

@@ -1,0 +1,88 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/apiusage"
+	"jighub/internal/web/ui"
+)
+
+func usageNumber(n int64) string { return strconv.FormatInt(n, 10) }
+
+templ usagePage(vm UsageVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ vm.Heading }</h1>
+					<p>{ vm.Intro }</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver", Href: vm.Back, Icon: "arrow-left"})
+				</div>
+			</header>
+			<p class="mut">
+				Últimos { strconv.Itoa(vm.Days) } días, desde el { fecha(vm.Since) } (UTC). Ver <a href="?dias=1">hoy</a> · <a href="?dias=7">7 días</a> · <a href="?dias=30">30 días</a>. Las cifras llegan con hasta 30 segundos de retraso.
+			</p>
+			if vm.App != nil {
+				<section class="seccion" aria-labelledby="uso-app-t">
+					<h2 id="uso-app-t">{ plural(int(vm.App.Users), "persona la usó", "personas la usaron") }</h2>
+					@usageFigures(vm.App.Totals)
+					@usageRoutesTable(vm.App.Routes)
+				</section>
+			} else {
+				if len(vm.Subjects) == 0 {
+					@ui.EmptyState("Sin peticiones en estos días", "Aquí aparece cada token o aplicación en cuanto haga una petición.", nil)
+				}
+				for _, s := range vm.Subjects {
+					<section class="seccion">
+						<h2>
+							{ s.Name }
+							if s.Kind == apiusage.KindApp {
+								@ui.Pill("neutro", "aplicación")
+							}
+							if s.Ended {
+								@ui.Pill("neutro", "ya no vale")
+							}
+						</h2>
+						@usageFigures(s.Totals)
+						@usageRoutesTable(s.Routes)
+					</section>
+				}
+			}
+		</div>
+	}
+}
+
+templ usageFigures(t apiusage.Totals) {
+	<p>
+		<b>{ usageNumber(t.Requests) }</b> peticiones · <b>{ usageNumber(t.Errors) }</b> con error · <b>{ usageNumber(t.Limited) }</b> rechazadas por el límite
+	</p>
+}
+
+templ usageRoutesTable(rows []apiusage.Route) {
+	if len(rows) > 0 {
+		<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Rutas más usadas">
+			<table class="tabla tabla-apilable">
+				<thead>
+					<tr>
+						<th scope="col">Ruta</th>
+						<th scope="col">Peticiones</th>
+						<th scope="col">Errores</th>
+						<th scope="col">Por límite</th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, x := range rows {
+						<tr>
+							<th scope="row"><code>{ x.Route }</code></th>
+							<td data-label="Peticiones">{ usageNumber(x.Requests) }</td>
+							<td data-label="Errores">{ usageNumber(x.Errors) }</td>
+							<td data-label="Por límite">{ usageNumber(x.Limited) }</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}

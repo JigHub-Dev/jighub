@@ -23,8 +23,8 @@ func TestRepasoDeOrganizaciones(t *testing.T) {
 	pool := dbtest.Pool(t)
 	q := store.New(pool)
 	server := jigdtest.Start(t)
-	server.Import("con-jig", map[string]string{"a.txt": "a\n"})
-	server.Import("en-duda", map[string]string{"a.txt": "a\n"})
+	server.Create("con-jig", map[string]string{"a.txt": "a\n"})
+	server.Create("en-duda", map[string]string{"a.txt": "a\n"})
 	authz.RestrictCode(q) // como con JIGHUB_PROJECT_CREATION=admin: sin decir que es tarea de jighub, nada sale hacia jig
 	t.Cleanup(func() { authz.RestrictCode(nil) })
 
@@ -49,8 +49,8 @@ func TestRepasoDeOrganizaciones(t *testing.T) {
 	if err := json.Unmarshal(server.Call("ping", nil), &ping); err != nil {
 		t.Fatal(err)
 	}
-	supported := slices.Contains(ping.Capabilities, jigd.CapProjectOrg)
-	t.Logf("jigd sabe project_org: %v", supported)
+	supported := slices.Contains(ping.Capabilities, jigd.CapProjectGroup)
+	t.Logf("jigd sabe project_group: %v", supported)
 
 	w := &projectOrgsWorker{q: q, jd: jigd.New(server.Socket), issuer: issuer}
 	told := func(name string) string {
@@ -64,11 +64,11 @@ func TestRepasoDeOrganizaciones(t *testing.T) {
 		return *p.JigOrg
 	}
 	inJig := func() string {
-		var out struct{ Issuer, Organization string }
-		if err := json.Unmarshal(server.Call("project_org", map[string]any{"project": "con-jig"}), &out); err != nil {
+		var out struct{ Group string }
+		if err := json.Unmarshal(server.Call("project_group", map[string]any{"project": "con-jig"}), &out); err != nil {
 			t.Fatal(err)
 		}
-		return out.Issuer + " " + out.Organization
+		return out.Group
 	}
 	run := func(want string) {
 		t.Helper()

@@ -31,11 +31,12 @@ func TestTheLogNeverCarriesSecretsFromAddresses(t *testing.T) {
 		log.Info("vuelta", "a", "/legal/aceptar?volver="+url.QueryEscape("/ajustes/avisos/confirmar?t="+secret))
 		log.Info("sso", "a", "/sso/x/entrar?clave="+secret+"&invitacion="+secret)
 		log.Info("retorno", "a", "/entrar/google/retorno?code=4%2F"+secret+"&state="+secret)
+		log.Warn("502", "uri", "/.jighub/entrar?a=%2F&pase="+secret+"."+secret)
 		log.With("enlace", u).WithGroup("g").Info("url", slog.Group("h", "u", u), "lista", []string{u.String()})
 		if strings.Contains(out.String(), secret) {
 			t.Errorf("%s: el registro lleva el secreto:\n%s", format, out.String())
 		}
-		for _, keep := range []string{"/invitacion/***/aceptar", "/avisos/baja?t=***", "clave=***", "corte"} {
+		for _, keep := range []string{"/invitacion/***/aceptar", "/avisos/baja?t=***", "clave=***", "pase=***", "corte"} {
 			if !strings.Contains(out.String(), keep) {
 				t.Errorf("%s: falta %q:\n%s", format, keep, out.String())
 			}

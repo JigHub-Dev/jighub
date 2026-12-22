@@ -3,15 +3,19 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"jighub/internal/approvals"
 	"jighub/internal/authz"
+	"jighub/internal/jigd"
 )
 
 // Aprobar y rechazar zonas. La regla (persona con project.approve que no sea autora ni responsable) está en internal/approvals, la
 // misma que usa la web; un token de agente nunca decide.
 
 type decisionJSON struct {
+	// Trunk es el tronco donde esperaba; falta si es principal.
+	Trunk     string  `json:"trunk,omitempty"`
 	ID        string  `json:"id"`
 	State     string  `json:"state"` // approved | landed | rejected | blocked
 	DecidedBy string  `json:"decided_by"`
@@ -37,15 +41,22 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request, c caller, approve b
 	if !good {
 		return
 	}
+	if approve && !a.canEnter(w, r, c, p) { // aprobar entra el cambio retenido
+		return
+	}
 	var in rejectIn
 	if !approve && !readJSON(w, r, &in) {
 		return
 	}
 	svc := approvals.Service{Q: a.d.Q, Authz: a.d.Authz, JD: a.t.JD, OnDecided: a.t.OnApproval}
-	res, err := svc.Decide(r.Context(), c.actor, p, r.PathValue("id"), approve, in.Reason, c.ip)
+	trunk := strings.TrimSpace(r.URL.Query().Get("trunk"))
+	if trunk == jigd.Principal {
+		trunk = ""
+	}
+	res, err := svc.Decide(jigd.WithTrunk(r.Context(), trunk), c.actor, p, r.PathValue("id"), approve, in.Reason, c.ip)
 	switch {
 	case err == nil:
-		ok(w, decisionJSON{ID: res.ID, State: res.State, DecidedBy: res.By, Tx: res.Tx, Already: res.Repeated})
+		ok(w, decisionJSON{Trunk: trunk, ID: res.ID, State: res.State, DecidedBy: res.By, Tx: res.Tx, Already: res.Repeated})
 	case errors.Is(err, approvals.ErrForbidden):
 		a.deny(w, r, c, authz.ProjectApprove, "project", p.ID.String())
 	case errors.Is(err, approvals.ErrOwnChange):

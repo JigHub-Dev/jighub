@@ -270,6 +270,10 @@ func Walk(ctx context.Context, jd TreeReader, project string, tx uint64, prev *S
 
 // listLimit es lo más que puede pesar una lista leída con memory: nunca más de lo que se puede llegar a tomar de ella con una
 // búsqueda ya apartada, o en vez de «no cabe» se contestaría «ocupado» siempre.
+// ListLimit es lo más que puede pesar la lista de un proyecto con el reparto memory: lo que puede llegar a tener tomado de él
+// quien la usa.
+func ListLimit(memory *tope.Memory) int64 { return listLimit(memory) }
+
 func listLimit(memory *tope.Memory) int64 {
 	lists.Lock()
 	one := lists.one

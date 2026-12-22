@@ -1,0 +1,17 @@
+/* Llevar un cambio a una versión: los troncos de destino y lo que contesta jig. Marcado en internal/web/llevar.templ. */
+.llevar .form-acciones { flex-wrap: wrap }
+.llevar .pagina-cab p { overflow-wrap: anywhere } /* el motivo citado puede ser una palabra sin cortes */
+.llevar-lista { margin: 0; padding: 0; list-style: none }
+.llevar-lista li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e2) var(--e3); min-height: 44px; padding: var(--e3) var(--e4); font-size: var(--t-pequeno) }
+.llevar-lista li + li { border-top: 1px solid var(--borde) }
+.llevar-lista li[aria-current] { background: var(--sup-panel-2) }
+.llevar-tronco { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--e1) var(--e3); min-width: 0; overflow-wrap: anywhere }
+.llevar-esta { display: inline-flex; align-items: center; gap: var(--e2) }
+.llevar-esta .i { flex: none; width: 14px; height: 14px }
+.llevar-resultado { margin-top: var(--e5) }
+.llevar-resultado h2 { margin: 0 0 var(--e3); font: 600 var(--t-cuerpo)/1.3 var(--f-ui); overflow-wrap: anywhere }
+.llevar-resultado code { overflow-wrap: anywhere }
+.llevar-nota, .llevar-sin { margin: 0 0 var(--e3); font-size: var(--t-pequeno); line-height: 1.55 }
+.llevar-sin { margin-top: var(--e5); color: var(--texto-2) }
+.llevar-ordenes { overflow-x: auto; margin: 0 0 var(--e3); padding: var(--e3) var(--e4); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel-2); font: 400 var(--t-codigo)/1.6 var(--f-codigo) }
+.llevar-ordenes code { padding: 0; border: 0; background: none }

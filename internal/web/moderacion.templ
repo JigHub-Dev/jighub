@@ -61,6 +61,9 @@ templ reportCard(vm ModerationVM, r ReportRow) {
 							<span><a href={ templ.SafeURL("/moderacion?vaciar=" + r.Target + "#acciones") }>Vaciar su perfil</a></span>
 						}
 					}
+					if r.Kind == "org" && r.Href != "" && vm.Scope == "instalacion" {
+						<span><a href={ templ.SafeURL("/moderacion?vaciarorg=" + r.Href[1:] + "#acciones") }>Retirar su diseño</a></span>
+					}
 					if r.Project != "" {
 						<span>{ "en " + r.Project }</span>
 					}

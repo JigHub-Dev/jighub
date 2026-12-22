@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/purgados"
 	"jighub/internal/store"
 )
 
@@ -338,6 +339,19 @@ func (s *Service) PurgeTitle(ctx context.Context, p conv.Project, number int, ev
 		if err != nil {
 			return err
 		}
+		// Cuándo estuvo puesto, para la lista de lo eliminado: antes de quitarlo de los eventos.
+		var gone []purgados.Entry
+		for _, l := range chain {
+			link, err := q.GetIssueForUpdate(ctx, store.GetIssueForUpdateParams{ProjectID: l.project, Number: int32(l.number)})
+			if err != nil {
+				return err
+			}
+			found, err := purgados.TitleEntries(purgados.IssueTitle, l.project, l.number, link.CreatedAt.Time, link.Title, l.events, title)
+			if err != nil {
+				return err
+			}
+			gone = append(gone, found...)
+		}
 		// Un issue que llegó por un traslado dejó el título también en la historia del de origen.
 		for _, l := range chain {
 			if err := scrubTitle(ctx, q, l.project, l.number, title); err != nil {
@@ -357,7 +371,7 @@ func (s *Service) PurgeTitle(ctx context.Context, p conv.Project, number int, ev
 				return err
 			}
 		}
-		return nil
+		return s.conv.Purged.Record(ctx, q, gone...) // lo último antes de confirmar
 	})
 	if err == nil && pending != nil {
 		if pending.New {
@@ -413,6 +427,10 @@ func firstSeen(events []store.ConvEvent, title string) (int64, string, error) {
 
 // scrubTitle quita title de los cambios, avisos y entregas guardadas de un issue.
 func scrubTitle(ctx context.Context, q *store.Queries, project uuid.UUID, number int, title string) error {
+	// El de un issue convertido en discusión se copió al de la discusión.
+	if err := q.ScrubDiscussionIssueTitle(ctx, store.ScrubDiscussionIssueTitleParams{ProjectID: project, Issue: int32(number), Title: title, Placeholder: purgados.TitlePlaceholder}); err != nil {
+		return err
+	}
 	n := strconv.Itoa(number)
 	events, err := q.LockRenamedEvents(ctx, store.LockRenamedEventsParams{ProjectID: project, SubjectKind: "issue", SubjectKey: n})
 	if err != nil {
@@ -450,4 +468,35 @@ func scrubTitle(ctx context.Context, q *store.Queries, project uuid.UUID, number
 		return err
 	}
 	return q.ScrubSubjectTitleDeliveries(ctx, store.ScrubSubjectTitleDeliveriesParams{ProjectID: project, Number: n, Title: title})
+}
+
+// ReapplyTitle vuelve a eliminar, en una base restaurada, el título que dice la línea e de la lista de lo eliminado
+// (internal/purgados), sin pedir la segunda persona: la firmó quien lo eliminó. Si allí todavía era el vigente queda
+// «(título eliminado)». Lo que devolvió a la cuota no se vuelve a devolver: son bytes de un título. Solo lo llama el arranque.
+func (s *Service) ReapplyTitle(ctx context.Context, p conv.Project, e purgados.Entry) error {
+	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		number := int(e.Number)
+		row, err := q.GetIssueForUpdate(ctx, store.GetIssueForUpdateParams{ProjectID: p.ID, Number: int32(number)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		sub := Subject(p, number)
+		events, err := q.LockRenamedEvents(ctx, store.LockRenamedEventsParams{ProjectID: p.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key})
+		if err != nil {
+			return err
+		}
+		title, err := purgados.TitleOf(e, row.CreatedAt.Time, row.Title, events)
+		if err != nil || title == "" {
+			return err
+		}
+		if title == row.Title {
+			if err := q.ReapplyIssueTitle(ctx, store.ReapplyIssueTitleParams{ProjectID: p.ID, Number: row.Number, Title: purgados.TitlePlaceholder}); err != nil {
+				return err
+			}
+		}
+		return scrubTitle(ctx, q, p.ID, number, title)
+	})
 }

@@ -197,6 +197,7 @@ func (s *Service) Reopen(ctx context.Context, p store.Project, actor authz.Actor
 		return err
 	}
 	_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), number), convActor(u), "proposal_reopened", nil)
+	s.forgetAuto(ctx, pr.ID) // una unión pedida antes de cerrarla no revive con ella
 	// Jig no reabre un tronco cerrado: la propuesta reabierta sube sus cambios a uno nuevo (`propuesta/N-r2`).
 	s.kickTrunk(ctx, p, u, number, true)
 	return nil

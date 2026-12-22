@@ -10,12 +10,15 @@
 #     que orienta cuántas copias guardar; nunca impide copiar). Antes de copiar solo se borra algo si sin ello la nueva no cabe, sin
 #     bajar de 2 buenas; si ni así cabe no se borra nada ni se copia, y `once` sale con 3. El resto de copias sobrantes se borra
 #     con la nueva ya completa. Si queda poco sitio lo dice el archivo aviso_sitio de BACKUP_STATUS_DIR.
+#   BACKUP_REQUEST_FILE (JIGHUB_DATA/pedir-respaldo): lo escribe jighub al pedir un respaldo desde la web. `loop` mira cada
+#     BACKUP_POLL (60) segundos y, si es más nuevo que el último atendido, respalda. Solo cuenta su fecha: no se lee.
 #   S3_BUCKET y las RCLONE_CONFIG_S3_* (remoto «s3» de rclone; sin RCLONE_CONFIG_S3_TYPE no se copia S3),
 #   OFFSITE_ENDPOINT/OFFSITE_BUCKET/OFFSITE_ACCESS_KEY/OFFSITE_SECRET_KEY (opcionales: copia cada respaldo a un S3 externo, p. ej. R2;
 #     si está configurada y falla, el respaldo local queda pero NO se anota last_success y `once` sale con 2),
 #   BACKUP_HEARTBEAT_URL (opcional: se le hace GET al terminar bien, para un monitor tipo healthchecks.io),
-#   BACKUP_STATUS_DIR (/status; opcional: ahí se escriben last_attempt y last_success, en segundos desde 1970; jighub los monta de
-#   solo lectura y los expone como jighub_backup_last_*_timestamp_seconds; además last_success se copia a BACKUP_DIR).
+#   BACKUP_STATUS_DIR (/status; opcional: ahí se escriben last_attempt, last_success y last_failure, en segundos desde 1970, y
+#   last_success_info: «<last_success> <bytes> comprobado». jighub los monta de solo lectura: los enseña en /admin/respaldos y
+#   expone los dos primeros como jighub_backup_last_*_timestamp_seconds; además last_success se copia a BACKUP_DIR).
 # Para rehacer la instalación en otra máquina (opcionales; los pone deploy/linux/jighub-servidor.sh):
 #   BACKUP_INFO (líneas que se añaden a INFO.txt: las versiones de jighub y jig), BACKUP_AJUSTES (contenido de ajustes.env: los
 #   ajustes SIN secretos) y JIGHUB_DESCARGAS (carpeta del instalador de jig publicado, que va como descargas.tar).
@@ -28,6 +31,7 @@ JIGHUB_DATA="${JIGHUB_DATA:-/jighub-data}"
 BACKUP_STATUS_DIR="${BACKUP_STATUS_DIR:-/status}"
 LIBRE_PCT="${BACKUP_MIN_FREE_PCT:-15}"
 TOPE_PCT="${BACKUP_MAX_PCT:-35}"
+PEDIDO="${BACKUP_REQUEST_FILE:-$JIGHUB_DATA/pedir-respaldo}"
 PARCIAL="" # la copia a medias de esta pasada
 log() { printf '%s backup: %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
 
@@ -162,6 +166,7 @@ do_backup() {
     rc=3
   fi
   limpiar_parcial
+  [ "$rc" = 0 ] || mark last_failure "$(date -u +%s)"
   exec 8>&-
   return "$rc"
 }
@@ -177,7 +182,9 @@ copiar() {
 
   # Lo purgado, también fuera de cada respaldo: restaurar uno anterior no debe devolverlo (restore.sh).
   if [ -f "$JIGHUB_DATA/purgados" ] && [ ! -L "$JIGHUB_DATA/purgados" ]; then
-    cat "$JIGHUB_DATA/purgados" "$BACKUP_DIR/purgados" 2>/dev/null | LC_ALL=C sort -u >"$BACKUP_DIR/purgados.tmp" || true
+    # Si la unión falla (disco lleno), la guardada se queda como estaba.
+    { awk 1 "$JIGHUB_DATA/purgados" && { [ ! -f "$BACKUP_DIR/purgados" ] || awk 1 "$BACKUP_DIR/purgados"; }; } |
+      LC_ALL=C sort -u >"$BACKUP_DIR/purgados.tmp" || { rm -f "$BACKUP_DIR/purgados.tmp"; log "FALLÓ guardar la lista de lo purgado"; return 1; }
     mv -f "$BACKUP_DIR/purgados.tmp" "$BACKUP_DIR/purgados" || { log "FALLÓ guardar la lista de lo purgado"; return 1; }
   fi
 
@@ -194,8 +201,8 @@ copiar() {
   fi
 
   if [ -d "$JIGHUB_DATA" ]; then
-    log "datos de jighub → jighub-data.tar.gz (sin la caché de árboles, que se reconstruye)"
-    tar -C "$JIGHUB_DATA" --exclude=./trees --exclude=./recepcion -czf "$dir.partial/jighub-data.tar.gz" . || { log "FALLÓ tar de los datos de jighub"; return 1; }
+    log "datos de jighub → jighub-data.tar.gz (sin la caché de árboles, que se reconstruye, ni las exportaciones e importaciones de issues, que caducan)"
+    tar -C "$JIGHUB_DATA" --exclude='./pedir-respaldo*' --exclude=./trees --exclude=./recepcion --exclude=./exportaciones --exclude=./importaciones-issues --exclude=./packages/tmp -czf "$dir.partial/jighub-data.tar.gz" . || { log "FALLÓ tar de los datos de jighub"; return 1; }
   fi
 
   if [ -f "${JIGHUB_DESCARGAS:-}/install.sh" ]; then
@@ -222,6 +229,8 @@ copiar() {
     [ -z "${BACKUP_INFO:-}" ] || printf '%s\n' "$BACKUP_INFO"
   } > "$dir.partial/INFO.txt"
   (cd "$dir.partial" && find . -type f ! -name MANIFEST.sha256 -print0 | sort -z | xargs -0 sha256sum > MANIFEST.sha256) || { log "FALLÓ el MANIFEST"; return 1; }
+  # Se relee lo escrito: un respaldo que no coincide con sus sumas no cuenta.
+  (cd "$dir.partial" && sha256sum -c --quiet MANIFEST.sha256) >&2 || { log "FALLÓ la comprobación de las sumas"; return 1; }
   mv "$dir.partial" "$dir" || return 1
   PARCIAL=""
   log "listo: $dir ($(du -sh "$dir" | cut -f1))"
@@ -239,6 +248,8 @@ copiar() {
   fi
   # last_success es «hay un respaldo completo»: con copia externa configurada, solo si también salió.
   now=$(date -u +%s)
+  # Antes que last_success: quien lee solo cree este dato si lleva la misma hora.
+  mark last_success_info "$now $(($(kb_de "$dir") * 1024)) comprobado"
   mark last_success "$now"
   printf '%s\n' "$now" > "$BACKUP_DIR/last_success"
   prune
@@ -271,6 +282,17 @@ seconds_until() { # HH:MM UTC
   echo $((target - now))
 }
 
+# Hay un pedido de la web sin atender. Lo atendido se recuerda en BACKUP_DIR: el pedido puede estar en un volumen de solo lectura.
+pedido_pendiente() {
+  [ -f "$PEDIDO" ] || return 1
+  [ ! -e "$BACKUP_DIR/.pedido_atendido" ] || [ "$PEDIDO" -nt "$BACKUP_DIR/.pedido_atendido" ]
+}
+# Se anota antes de copiar: lo que se pida mientras tanto pide otro.
+atender_pedido() {
+  [ -f "$PEDIDO" ] || return 0
+  mkdir -p "$BACKUP_DIR" && touch -r "$PEDIDO" "$BACKUP_DIR/.pedido_atendido" || log "AVISO: no pude anotar el pedido"
+}
+
 case "${1:-loop}" in
   once) do_backup || exit $? ;; # con `set -e` y la trampa EXIT, el bash 3.2 de macOS perdería el código
   list) ls -1d "$BACKUP_DIR"/jighub-* 2>/dev/null | sort || true ;;
@@ -284,7 +306,11 @@ case "${1:-loop}" in
       for i in 1 2 3 4; do do_backup && break; log "FALLÓ el respaldo inicial (intento $i de 4)"; sleep 30; done
     }
     while true; do
-      sleep "$(seconds_until "${BACKUP_HORA:-03:17}")"
+      siguiente=$(($(date -u +%s) + $(seconds_until "${BACKUP_HORA:-03:17}")))
+      # Primero se espera: aunque no se pudiera anotar un pedido, entre dos respaldos pasa al menos BACKUP_POLL.
+      while sleep "${BACKUP_POLL:-60}"; [ "$(date -u +%s)" -lt "$siguiente" ] && ! pedido_pendiente; do :; done
+      ! pedido_pendiente || log "respaldo pedido desde jighub"
+      atender_pedido
       do_backup || log "FALLÓ el respaldo (se reintenta mañana)"
     done ;;
   *) echo "uso: backup.sh loop|once|list|prune" >&2; exit 2 ;;

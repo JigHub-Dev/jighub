@@ -222,6 +222,14 @@ func Select(ctx context.Context, f Filters, all []File) (files []File, noise int
 		}
 		pass = f.pathFilter(langs)
 	}
+	// Sin nada fuera se devuelve all, sin copiarla (con 190 000 archivos son megas). La copia crece con lo que queda: un filtro
+	// que deja pocos no retiene el sitio de todos.
+	copied := false
+	drop := func(i int) {
+		if !copied {
+			copied, files = true, append([]File(nil), all[:i]...)
+		}
+	}
 	for i, file := range all {
 		if i%64 == 0 {
 			if err := ctx.Err(); err != nil {
@@ -232,13 +240,20 @@ func Select(ctx context.Context, f Filters, all []File) (files []File, noise int
 			}
 		}
 		if !pass(file.Path) {
+			drop(i)
 			continue
 		}
 		if len(f.Paths) == 0 && IsNoise(file.Path) {
 			noise++
+			drop(i)
 			continue
 		}
-		files = append(files, file)
+		if copied {
+			files = append(files, file)
+		}
+	}
+	if !copied {
+		files = all[:len(all):len(all)]
 	}
 	return files, noise, nil
 }
@@ -326,5 +341,14 @@ func IsNoise(p string) bool {
 			return true
 		}
 	}
-	return strings.Contains(l, "/dist/") || strings.HasPrefix(l, "dist/") || strings.Contains(l, "/node_modules/") || strings.Contains(l, "/fixtures/")
+	if strings.Contains(l, "/fixtures/") {
+		return true
+	}
+	// Carpetas de salida y de dependencias, en la raíz o dentro de otra.
+	for _, dir := range []string{"dist/", "node_modules/", "vendor/"} {
+		if strings.HasPrefix(l, dir) || strings.Contains(l, "/"+dir) {
+			return true
+		}
+	}
+	return false
 }

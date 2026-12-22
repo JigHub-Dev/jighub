@@ -48,13 +48,14 @@ func (s *Server) bye(w io.Writer, flush func()) {
 	}
 }
 
-// Wait espera, hasta que venza ctx, el trabajo que las peticiones dejaron corriendo (subidas a troncos, archivos de versiones) y
-// dice si terminó todo.
+// Wait espera, hasta que venza ctx, el trabajo que las peticiones dejaron corriendo (subidas a troncos, archivos de versiones,
+// intentos de entrada fallidos por anotar) y dice si terminó todo.
 func (s *Server) Wait(ctx context.Context) bool {
 	done := make(chan struct{})
 	go func() {
 		s.props.Wait()
 		s.rels.Wait()
+		s.auth.WaitNotes()
 		close(done)
 	}()
 	select {

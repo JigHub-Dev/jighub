@@ -236,6 +236,14 @@ func Explain(err error) *Error {
 	if errors.As(err, &clash) {
 		return failf(http.StatusConflict, "conflict", "%s", clash.Error())
 	}
+	var review *jigd.ReviewError
+	if errors.As(err, &review) {
+		return failf(http.StatusForbidden, "forbidden", "%s", review.UserMessage())
+	}
+	var shut *jigd.ClosedGate
+	if errors.As(err, &shut) {
+		return failf(http.StatusForbidden, "cannot_land_now", "%s", shut.Motivo)
+	}
 	var je *jigd.Error
 	if !errors.As(err, &je) {
 		return nil

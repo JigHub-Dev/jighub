@@ -19,6 +19,7 @@ import (
 	"jighub/internal/dbtest"
 	"jighub/internal/issueimport"
 	"jighub/internal/issues"
+	"jighub/internal/jigd"
 	"jighub/internal/labels"
 	"jighub/internal/migrate"
 	"jighub/internal/onboarding"
@@ -26,6 +27,7 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/trunks"
 )
 
 // Estas pruebas necesitan PostgreSQL (JIGHUB_TEST_DATABASE_URL, scripts/jig/env.sh). No necesitan jigd ni git: GitHub es un servidor
@@ -114,7 +116,7 @@ func newEnv(t *testing.T) *env {
 	// El tronco de jig tiene 6 cambios; solo el @5 tiene el SHA del pull request #1.
 	e.mirror = &fakeMirror{tip: 6, shas: map[uint64]string{5: shaPull1}}
 	e.code = &fakeCode{e: e}
-	e.svc = &migrate.Service{Pool: pool, Q: q, Authz: authz.New(q), Code: e.code, Labels: lab, Issues: iss, Releases: releases.New(q, nil, nil, lab, t.TempDir()),
+	e.svc = &migrate.Service{Pool: pool, Q: q, Authz: authz.New(q), Code: e.code, Labels: lab, Issues: iss, Releases: releases.New(q, nil, trunks.New(q, &fakeMarks{}), lab, t.TempDir()),
 		IssueMgr: issueimport.NewManager(iss), Mirror: e.mirror, MasterKey: bytes.Repeat([]byte{7}, 32), Bases: map[string]string{"github": e.gh.url()},
 		Enqueue: func(_ context.Context, _ pgx.Tx, id uuid.UUID) error {
 			e.enqueue = append(e.enqueue, id)
@@ -122,6 +124,24 @@ func newEnv(t *testing.T) *env {
 		}}
 	return e
 }
+
+// fakeMarks es lo justo de jigd para poner el marcador de una versión.
+type fakeMarks struct{ markers []jigd.MarkerInfo }
+
+func (*fakeMarks) Trunks(context.Context, string) (jigd.TrunksResult, error) {
+	return jigd.TrunksResult{}, nil
+}
+func (*fakeMarks) TrunkCreate(context.Context, string, jigd.TrunkCreateInput) error { return nil }
+func (*fakeMarks) TrunkClose(context.Context, string, jigd.TrunkCloseInput) error   { return nil }
+func (m *fakeMarks) Markers(context.Context, string) (jigd.MarkersResult, error) {
+	return jigd.MarkersResult{Markers: m.markers}, nil
+}
+func (m *fakeMarks) MarkCreate(_ context.Context, _, name, kind string, tx uint64, _, by string) error {
+	m.markers = append(m.markers, jigd.MarkerInfo{Name: name, Kind: kind, Tx: tx, CreatedBy: by})
+	return nil
+}
+func (*fakeMarks) MarkDelete(context.Context, string, string, string, string) error       { return nil }
+func (*fakeMarks) MarkMove(context.Context, string, string, uint64, string, string) error { return nil }
 
 func (e *env) caller(u store.User) accounts.Caller {
 	return accounts.Caller{Actor: authz.ActorOf(u), IP: "203.0.113.7"}
@@ -260,7 +280,7 @@ func TestStartRechazaLoQueNoSePuedeHacer(t *testing.T) {
 		kind accounts.Kind
 	}{
 		"sin piezas":                 {func(r *migrate.StartRequest) { r.Pieces = nil }, admin, accounts.KindInvalid},
-		"pieza que no existe":        {func(r *migrate.StartRequest) { r.Pieces = []string{"wiki"} }, admin, accounts.KindInvalid},
+		"pieza que no existe":        {func(r *migrate.StartRequest) { r.Pieces = []string{"paquetes"} }, admin, accounts.KindInvalid},
 		"solo el código en uno vivo": {func(r *migrate.StartRequest) { r.Pieces = []string{migrate.PieceCode} }, admin, accounts.KindInvalid},
 		"token con espacios":         {func(r *migrate.StartRequest) { r.Token = "dos palabras" }, admin, accounts.KindInvalid},
 		"repositorio mal escrito":    {func(r *migrate.StartRequest) { r.Repo = "no es un repo" }, admin, accounts.KindInvalid},

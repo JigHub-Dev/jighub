@@ -202,7 +202,7 @@ func TrunkOf(ctx context.Context) string {
 // notRouted son las operaciones que hablan del proyecto entero o de los troncos mismos: `trunk` no les sirve (jig las atiende
 // sin apuntarlas a un tronco).
 var notRouted = map[string]bool{
-	"ping": true, "projects": true, "health": true, "git_import": true, "import_status": true, "gc": true, "dash": true,
+	"ping": true, "projects": true, "git_import": true, "import_status": true, "gc": true,
 	"project_create": true, "project_delete": true, "project_copy": true, "derivatives": true, "project_info": true, "project_access": true,
 	"trunks": true, "trunk_create": true, "trunk_close": true,
 }

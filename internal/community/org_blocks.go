@@ -10,13 +10,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/accounts"
+	"jighub/internal/db"
 	"jighub/internal/store"
 )
 
 // Bloqueo por organización (docs/COMUNIDAD-WEB.md, «Moderación de la instalación»). Quien es dueña de una organización bloquea a una
 // cuenta para todos los proyectos de la organización: no comenta, no propone, no abre discusiones ni destaca. El bloqueo recae en la
 // persona responsable (la raíz) y alcanza a todos sus agentes, como el de un proyecto. Lleva motivo y fecha, y los lee la persona.
-// Quien tiene un rol en la organización o en el proyecto no queda fuera nunca (como con los límites), y por eso no se bloquea a un miembro.
+// El bloqueo es un veto: quien lo recibe pierde ahí los roles en proyectos que tuviera, como persona de fuera, y no recibe ninguno
+// mientras dure (la base lo niega). A un miembro se le veta desde los miembros o los equipos (accounts.VetoMember).
 
 // OrgBlock es un bloqueo de una organización.
 type OrgBlock struct {
@@ -56,7 +59,35 @@ func (s *Service) BlockInOrg(ctx context.Context, by store.User, org store.Organ
 			return userError("esa cuenta es miembro de la organización: quítala de sus miembros antes, o sanciónala en un proyecto")
 		}
 	}
-	return s.q.BlockInOrg(ctx, store.BlockInOrgParams{OrgID: org.ID, UserID: root, Reason: reason, CreatedBy: &by.ID})
+	// El veto y el corte de lo que ya tenía, las dos cosas o ninguna.
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SELECT set_config('jighub.org_id', $1, true)", org.ID.String()); err != nil {
+		return err
+	}
+	in, end := db.WithTx(ctx, tx)
+	defer end()
+	q := store.New(tx)
+	if err := accounts.LockAccess(in, q, []uuid.UUID{org.ID}, nil, root); err != nil {
+		return err
+	}
+	if err := q.BlockInOrg(in, store.BlockInOrgParams{OrgID: org.ID, UserID: root, Reason: reason, CreatedBy: &by.ID}); err != nil {
+		return err
+	}
+	runners, err := accounts.CutVetoed(in, q, org, root, by.ID)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if s.Revoked != nil {
+		s.Revoked(context.WithoutCancel(ctx), runners, "veto en la organización")
+	}
+	return nil
 }
 
 // UnblockInOrg quita el bloqueo de una persona (la raíz) en la organización.

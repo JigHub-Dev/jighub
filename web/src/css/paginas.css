@@ -28,6 +28,7 @@
 .cambio-id .mono { font-size: var(--t-subtitulo); color: var(--texto); font-weight: 500 }
 .cambio-meta { display: flex; align-items: center; gap: var(--e4); flex-wrap: wrap; font-size: var(--t-pequeno) }
 .cambio-meta > span { min-width: 0; overflow-wrap: anywhere } /* la tarea puede ser una palabra sin cortes */
+.salida { display: flex; flex-wrap: wrap; gap: var(--e1) var(--e3); margin-top: var(--e1); font-size: var(--t-pequeno) }
 .tabs + .cambio-cols, .tabs + .diff-marco { margin-top: var(--e6) }
 .cambio-cols { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--e6); align-items: start }
 .cambio-col { display: grid; gap: var(--e6); min-width: 0 }
@@ -53,10 +54,23 @@
 /* ---------- acceso (entrar y registro) ---------- */
 .acceso { min-height: 100vh; display: grid; align-content: center; justify-items: start; gap: var(--e4); max-width: 440px; margin: 0 auto; padding: var(--e8) var(--e5); background: var(--sup-lienzo) }
 body:has(> .acceso) { background: var(--sup-lienzo) }
-.acceso-marca { font: 600 var(--t-seccion)/1 var(--f-titulo); letter-spacing: -.022em; color: var(--accion-texto) }
+.acceso-marca { display: flex; color: var(--texto) }
 .acceso h1 { font: 600 var(--t-pagina)/1.15 var(--f-titulo); letter-spacing: -.022em; text-wrap: balance }
+/* Un nombre de proyecto o de organización largo parte, no ensancha la página (invitación). */
+.acceso h1, .acceso p { overflow-wrap: anywhere; max-width: 100% }
 .acceso .form { width: 100%; margin-top: var(--e2) }
 .acceso .proveedores .form { margin-top: 0 }
 .acceso-estado { min-height: 1.5em; font-size: var(--t-pequeno); color: var(--texto-2) }
 .acceso-estado[data-error='true'] { color: var(--peligro-texto) }
 .acceso-pie { font-size: var(--t-pequeno); margin-top: var(--e4) }
+
+/* Dependencias: a «quién depende de quién» se llega por el ancla; la caja no se pega a la tabla de debajo. */
+.deps-detalle { margin-bottom: var(--e5) }
+.deps-detalle, #deps-paquetes { scroll-margin-top: var(--e6) }
+@media (max-width: 640px) {
+  /* Apilada, una celda sin dato no deja su etiqueta ni su hueco. */
+  .tabla-deps td:empty { display: none }
+}
+a.tocado-ruta { color: var(--texto); min-height: 24px }
+a.tocado-ruta:hover .tocado-nom { text-decoration: underline }
+.tocado-ver { flex: none }

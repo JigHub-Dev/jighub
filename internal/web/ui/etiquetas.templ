@@ -16,6 +16,14 @@ templ LabelChip(l LabelProps) {
 	</span>
 }
 
+// TypeChip es el tipo de un issue: un cuadrado de su color y el nombre, para no confundirlo con una etiqueta.
+templ TypeChip(name, color string) {
+	<span class="etq etq-tipo">
+		<svg class="etq-punto" viewBox="0 0 8 8" aria-hidden="true" focusable="false"><rect width="8" height="8" rx="1.5" fill={ "#" + color }></rect></svg>
+		<span><span class="sr">Tipo: </span>{ name }</span>
+	</span>
+}
+
 // ColorDot es solo el punto, para selectores y listas donde el nombre ya está al lado.
 templ ColorDot(color string) {
 	<svg class="etq-punto" viewBox="0 0 8 8" aria-hidden="true" focusable="false"><circle cx="4" cy="4" r="4" fill={ "#" + color }></circle></svg>

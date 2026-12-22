@@ -26,6 +26,7 @@ import (
 	"jighub/internal/dbtest"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/tokens"
 	"jighub/internal/web"
 )
 
@@ -359,7 +360,11 @@ func TestCodigoVencidoRechazadoYAdivinado(t *testing.T) {
 	for i := 0; i < 9; i++ {
 		expect(t, e.cpost(t, "/dispositivo", url.Values{"user_code": {"BBBB-BBB" + string("CDFGHJKLM"[i])}}), 404)
 	}
-	expect(t, e.cpost(t, "/dispositivo", url.Values{"user_code": {user}}), 429, "Demasiados códigos")
+	spent := e.cpost(t, "/dispositivo", url.Values{"user_code": {user}})
+	expect(t, spent, 429, "Demasiados códigos", "el máximo es de 10 cada 15 minutos con tu cuenta")
+	if spent.Header().Get("Retry-After") == "" {
+		t.Error("el tope de códigos no dice cuánto esperar")
+	}
 }
 
 func TestRunnerRegistroProyectosYRevocacion(t *testing.T) {
@@ -391,6 +396,11 @@ func TestRunnerRegistroProyectosYRevocacion(t *testing.T) {
 	sub, _ := c["sub"].(string)
 	if !strings.HasPrefix(sub, "runner:") || c["scope"] != "project:jig:run" || c["responsible"] != "org:"+e.jig.OrgID.String() || c["responsible_kind"] != "org" || c["human"] != "ana" || c["human_id"] != ana.ID.String() || c["runner_name"] != "mini" || c["kind"] != "runner" {
 		t.Fatalf("reclamaciones: %v", c)
+	}
+	// El `group` es el que jig compara con el del proyecto (tokens.JigGroup arma los dos).
+	iss, _ := c["iss"].(string)
+	if want := iss + " org:org:" + e.jig.OrgID.String(); c["group"] != want || tokens.JigGroup(iss, "org:"+e.jig.OrgID.String()) != want {
+		t.Fatalf("group del runner: %v, se esperaba %q", c["group"], want)
 	}
 	id := strings.TrimPrefix(sub, "runner:")
 	base := "/ajustes/maquinas/runners/" + id
@@ -523,5 +533,35 @@ func TestAgenteDeOrganizacion(t *testing.T) {
 	}
 	if c := jwtClaims(t, out); c["responsible"] != "org:"+e.equipo.ID.String() || c["responsible_kind"] != "org" || c["human"] != nil || c["scope"] != "project:jig:land project:jig:read" {
 		t.Fatalf("reclamaciones: %v", c)
+	}
+}
+
+// Pasado el tope de días, la sesión de máquina no se renueva sin alcances: pide volver a entrar y no gasta el refresco.
+func TestRefrescoPasadoElTopeDeDiasPideEntrarOtraVez(t *testing.T) {
+	e := newDeviceEnv(t)
+	m := nuevaMaquina(t, "203.0.113.7")
+	device, user := e.begin(t, m, "jig")
+	expect(t, e.cpost(t, "/dispositivo", url.Values{"user_code": {user}}), 200, "equipo/jig")
+	form := url.Values{"user_code": {user}, "permiso": {"project.land"}, "alcance": {"algunos"}, "proyecto": {e.jig.ID.String()}}
+	expect(t, e.cpost(t, "/dispositivo/aprobar", form), 200, "Máquina conectada")
+	got, out := e.poll(t, m, "jig", device)
+	if got != 200 {
+		t.Fatalf("recoger: %d %v", got, out)
+	}
+	token := out["refresh_token"].(string)
+
+	e.sql(t, `UPDATE oauth_grants SET created_at = now() - interval '10 days' WHERE jkt <> ''`)
+	e.sql(t, `INSERT INTO org_rules (org_id, max_token_days, tokens_since) VALUES ($1, 7, now() - interval '9 days')`, e.equipo.ID)
+	for range 2 {
+		got, out = e.refresh(t, m, "jig", token)
+		want(t, got, out, 400, "invalid_grant")
+		if why, _ := out["error_description"].(string); !strings.Contains(why, "vuelve a iniciar la sesión") {
+			t.Fatalf("sin decir qué hacer: %v", out)
+		}
+	}
+
+	e.sql(t, `DELETE FROM org_rules WHERE org_id = $1`, e.equipo.ID)
+	if got, out = e.refresh(t, m, "jig", token); got != 200 {
+		t.Fatalf("sin el tope: %d %v", got, out)
 	}
 }

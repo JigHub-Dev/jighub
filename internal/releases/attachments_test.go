@@ -124,8 +124,27 @@ func TestAttachments(t *testing.T) {
 		t.Fatalf("los rechazos dejaron archivos: %v", entries)
 	}
 
+	// Reemplazar: uno que no cabe deja el viejo como estaba; uno que cabe lo cambia, aunque la versión ya esté en sus topes.
+	if _, err := svc.ReplaceAttachmentLimits(ctx, p, rel, who, att.Name, bytes.NewReader(big), 1000, 50, 1); !releases.IsUserError(err) {
+		t.Fatalf("reemplazo que no cabe: %v", err)
+	}
+	if _, err := os.Stat(onDisk); err != nil {
+		t.Fatalf("un reemplazo rechazado se llevó el viejo: %v", err)
+	}
+	next, err := svc.ReplaceAttachmentLimits(ctx, p, rel, who, "APP-linux-amd64.zip", bytes.NewReader(big), 1000, used, 1)
+	if err != nil {
+		t.Fatalf("reemplazar: %v", err)
+	}
+	if list, _ = svc.Attachments(ctx, rel.ID); len(list) != 1 || list[0].ID != next.ID || list[0].Size != 100 || list[0].Downloads != 2 {
+		t.Fatalf("queda uno, el nuevo: %+v", list)
+	}
+	if _, err := os.Stat(onDisk); !os.IsNotExist(err) {
+		t.Fatalf("el archivo viejo sigue: %v", err)
+	}
+	att, onDisk = next, filepath.Join(filepath.Dir(onDisk), next.ID.String())
+
 	// Borrar quita fila, archivos y contador; de un borrador borrado se va toda la carpeta.
-	if err := svc.DeleteAttachment(ctx, rel, att.ID); err != nil {
+	if err := svc.DeleteAttachment(ctx, p, who, rel, att.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(onDisk); !os.IsNotExist(err) {
@@ -134,13 +153,13 @@ func TestAttachments(t *testing.T) {
 	if n := svc.DownloadCounts(ctx, rel.ID)[att.Name]; n != 0 {
 		t.Fatalf("el contador sigue: %d", n)
 	}
-	if err := svc.DeleteAttachment(ctx, rel, att.ID); err != releases.ErrNotFound {
+	if err := svc.DeleteAttachment(ctx, p, who, rel, att.ID); err != releases.ErrNotFound {
 		t.Fatalf("borrar dos veces: %v", err)
 	}
 	if _, err := svc.AddAttachment(ctx, p, rel, who, "otra.sig", bytes.NewReader(payload)); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.DeleteDraft(ctx, p, "v1.0"); err != nil {
+	if err := svc.DeleteDraft(ctx, p, who, "v1.0"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "releases", p.ID.String(), rel.ID.String())); !os.IsNotExist(err) {

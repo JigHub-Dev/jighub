@@ -35,6 +35,26 @@ type Record struct {
 	TimeUnixMs int64   `json:"time_unix_ms"`
 }
 
+// UploadTask es la tarea con la que jig anota cada @N de `jig git upload` sobre un proyecto que ya existía (operación
+// `git_bundle_apply`, jig @298). La pone el servidor, y el SHA de origen que la acompaña no lo puede declarar nadie por la red:
+// jigd quita `git` de toda petición que le llega así.
+const UploadTask = "subida desde git"
+
+// Uploaded dice si el registro es historia que alguien trajo de su máquina y no un cambio nuevo: no avisa, no cierra issues, no
+// suma actividad a nadie (docs/WEBHOOKS.md, «Historia subida desde git»). Lo que entra por `git push` al espejo trae SHA de origen pero no esta tarea.
+func (r Record) Uploaded() bool {
+	return r.Kind.Type == "land" && r.OriginCommit != nil && r.Task == UploadTask
+}
+
+// IndexKind es la clase con la que el índice de jighub guarda el registro: la historia traída es `import`, igual que el @1 de
+// una importación, y así ninguna cuenta de actividad, aviso ni `fixes`, que miran los `land`, la toma por un cambio nuevo.
+func (r Record) IndexKind() string {
+	if r.Uploaded() {
+		return "import"
+	}
+	return r.Kind.Type
+}
+
 // Time devuelve la hora del registro.
 func (r Record) Time() time.Time { return time.UnixMilli(r.TimeUnixMs) }
 
@@ -351,6 +371,7 @@ type VerifyStatus struct {
 	GreenFull  *GreenMark      `json:"green_full"`
 	Incident   json.RawMessage `json:"incident"`
 	Running    json.RawMessage `json:"running"`
+	Held       []Held          `json:"held"`
 	Reverts    []Revert        `json:"reverts"`
 	Tip        uint64          `json:"tip"`
 	Unfull     int             `json:"unfull"`
@@ -358,6 +379,18 @@ type VerifyStatus struct {
 	// CanRun: algo puede probar este proyecto ahora (el servidor o una máquina conectada). nil si jigd no lo dice.
 	CanRun   *bool     `json:"can_run"`
 	Untested *Untested `json:"untested"`
+}
+
+// Held es un cambio del que el verificador sospecha sin que un segundo ejecutor lo confirme: no lo revierte y decide una
+// persona. No abre incidente. Said es lo que dijo jig; StillRed, que ningún verde llega todavía al cambio.
+type Held struct {
+	Tx       uint64   `json:"tx"`
+	Agent    string   `json:"agent"`
+	Tests    []string `json:"tests"`
+	Said     []string `json:"said"`
+	StillRed bool     `json:"still_red"`
+	Green    *uint64  `json:"green"`
+	TimeMs   int64    `json:"time_ms"`
 }
 
 // HasIncident dice si hay un incidente abierto.

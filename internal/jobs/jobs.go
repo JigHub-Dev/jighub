@@ -13,6 +13,9 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 
+	"jighub/internal/auditstream"
+	"jighub/internal/automations"
+	"jighub/internal/claves"
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/espacio"
@@ -22,6 +25,7 @@ import (
 	"jighub/internal/migrate"
 	"jighub/internal/notify"
 	"jighub/internal/onboarding"
+	"jighub/internal/push"
 	"jighub/internal/store"
 	"jighub/internal/webhooks"
 )
@@ -52,14 +56,14 @@ const (
 )
 
 // Puestos de cada cola. Cada puesto usa como mucho una conexión a la base a la vez: TestLasColasCabenEnElPool vigila que todas
-// menos la de webhooks (que entrega sin conexión tomada) dejen conexiones del pool libres para la web.
+// menos las de webhooks y de auditoría (que envían sin conexión tomada) dejen conexiones del pool libres para la web.
 const (
 	defaultWorkers = 1 // solo quedan los del reloj, y lo que deje encolado la versión anterior
 	noticeWorkers  = 2
 	mailWorkers    = 2
 	careWorkers    = 1
 	codeWorkers    = 2
-	refreshWorkers = 2
+	refreshWorkers = 1
 	// refreshSlots son los minutos que tarda el repaso de todos los proyectos, hayan cambiado o no.
 	refreshSlots = 15
 )
@@ -86,6 +90,8 @@ type refreshTrunkWorker struct {
 	q     store.Querier
 	jd    *jigd.Client
 	cards gallery.Cards
+	// secrets pide revisar claves filtradas tras cada repaso (claves.go).
+	secrets bool
 }
 
 func (w *refreshTrunkWorker) Work(ctx context.Context, job *river.Job[RefreshTrunkArgs]) error {
@@ -97,6 +103,9 @@ func (w *refreshTrunkWorker) Work(ctx context.Context, job *river.Job[RefreshTru
 		return err
 	}
 	err = w.refresh(ctx, p)
+	if w.secrets {
+		enqueueSecrets(ctx, p.ID) // no depende del índice: un fallo suyo no deja sin revisar
+	}
 	// La tarjeta de la galería del inicio se rehace aunque el índice falle: un proyecto sin índice también tiene la suya.
 	if _, gerr := gallery.Refresh(ctx, w.q, w.cards, w.jd, p); gerr != nil {
 		slog.Warn("tarjeta de la galería sin calcular del todo", "proyecto", p.Slug, "error", gerr)
@@ -138,17 +147,32 @@ func (w *refreshAllWorker) Work(ctx context.Context, _ *river.Job[RefreshAllArgs
 type Option func(*options)
 
 type options struct {
-	mailer      *notify.Mailer
-	webhooks    *webhooks.Service
-	imports     *onboarding.Service
-	migrations  *migrate.Service
-	hub         *notify.Hub
-	space       *espacio.Service
-	purge       *conv.Service
-	copies      Copier
-	maxImports  int
-	maxIndexing int
-	issuer      string // el `iss` de jighub; vacío: sin repaso de organizaciones
+	mailer     *notify.Mailer
+	webhooks   *webhooks.Service
+	imports    *onboarding.Service
+	migrations *migrate.Service
+	hub        *notify.Hub
+	space      *espacio.Service
+	secrets    *claves.Service
+	access     AccessExpirer
+	purge      *conv.Service
+	copies     Copier
+	autoMerge  AutoMerger
+	osv        OSVSyncer
+	exports    IssueExporter
+	loads      IssueLoader
+
+	projectExports ProjectExporter
+	automations    *automations.Service
+	push           *push.Service
+	tasks          TaskClock
+	maxImports     int
+	maxIndexing    int
+	issuer         string // el `iss` de jighub; vacío: sin repaso de organizaciones
+	audit          *auditstream.Service
+	updateURL      string // vacía: no se pregunta por versiones nuevas
+	alerts         *AdminAlerts
+	queueSweep     QueueSweeper
 }
 
 // WithWebhooks activa la entrega de webhooks y la depuración de su historial.
@@ -186,26 +210,44 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 	}
 	if o.hub != nil {
 		river.AddWorker(workers, &fanoutWorker{hub: o.hub})
-		periodic = append(periodic, registerSecurityNotices(workers, o.hub))
+		periodic = append(periodic, registerSecurityNotices(workers, o.hub, q, o.alerts, o.queueSweep))
+		periodic = append(periodic, registerExpiryNotices(workers, o.hub, pool))
 	}
 	if o.purge != nil {
 		periodic = append(periodic, registerPurge(workers, o.purge, q))
 	}
+	if o.automations != nil {
+		periodic = append(periodic, registerAutomations(workers, o.automations))
+	}
 	indexQ := settled{q}
-	river.AddWorker(workers, &refreshTrunkWorker{q: indexQ, jd: jd, cards: community.New(pool, q)})
+	river.AddWorker(workers, &refreshTrunkWorker{q: indexQ, jd: jd, cards: community.New(pool, q), secrets: o.secrets != nil})
+	if o.secrets != nil {
+		river.AddWorker(workers, &scanSecretsWorker{q: indexQ, svc: o.secrets})
+	}
 	river.AddWorker(workers, &refreshAllWorker{q: q})
+	periodic = append(periodic, registerMarkerWatch(workers, q, pool, jd))
+	periodic = append(periodic, registerPathWatch(workers, q, pool))
+	periodic = append(periodic, registerNotes(workers, pool, jd))
 	registerCodigo(workers, indexQ, jd)
 	periodic = append(periodic, registerCIExpiry(workers, q))
+	if o.access != nil {
+		periodic = append(periodic, registerAccessExpiry(workers, o.access))
+	}
 	registerBusqueda(workers, indexQ, pool, jd)
+	periodic = append(periodic, registerDeps(workers, indexQ, pool, jd, o.hub))
 	if o.issuer != "" {
 		periodic = append(periodic, registerProjectOrgs(workers, q, jd, o.issuer))
 	}
 	if o.webhooks != nil {
 		periodic = append(periodic, registerWebhooks(workers, o.webhooks)...)
 	}
+	if o.audit != nil {
+		periodic = append(periodic, registerAudit(workers, o.audit))
+	}
 	if o.imports != nil {
 		periodic = append(periodic, registerImports(workers, o.imports)...)
 		periodic = append(periodic, registerMirrors(workers, o.imports)...)
+		periodic = append(periodic, registerPushMirrors(workers, o.imports)...)
 	}
 	if o.space != nil && o.space.Enforced() {
 		periodic = append(periodic, registerSpace(workers, o.space, pool)...)
@@ -226,6 +268,39 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 	if o.copies != nil {
 		river.AddWorker(workers, &copyWorker{c: o.copies})
 		queues[QueueCopy] = river.QueueConfig{MaxWorkers: CopyQueueLimit().MaxWorkers}
+	}
+	if o.autoMerge != nil {
+		river.AddWorker(workers, &autoMergeWorker{m: o.autoMerge})
+		queues[QueueAutoMerge] = river.QueueConfig{MaxWorkers: AutoMergeQueueLimit().MaxWorkers}
+	}
+	if o.tasks != nil {
+		periodic = append(periodic, registerTasks(workers, o.tasks)...)
+		queues[QueueTasks] = river.QueueConfig{MaxWorkers: TaskQueueLimit().MaxWorkers}
+	}
+	turns := &orgTurns{}
+	if o.exports != nil {
+		periodic = append(periodic, registerExports(workers, o.exports, turns))
+		queues[QueueExport] = river.QueueConfig{MaxWorkers: ExportQueueLimit().MaxWorkers}
+	}
+	if o.projectExports != nil {
+		periodic = append(periodic, registerProjectExports(workers, o.projectExports, turns))
+		queues[QueueExport] = river.QueueConfig{MaxWorkers: ExportQueueLimit().MaxWorkers}
+	}
+	if o.loads != nil {
+		periodic = append(periodic, registerLoads(workers, o.loads, turns))
+		queues[QueueExport] = river.QueueConfig{MaxWorkers: ExportQueueLimit().MaxWorkers}
+	}
+	if o.push != nil {
+		periodic = append(periodic, registerPush(workers, o.push, pool))
+	}
+	if o.push != nil {
+		periodic = append(periodic, registerPush(workers, o.push, pool))
+	}
+	if o.osv != nil {
+		periodic = append(periodic, registerOSV(workers, o.osv))
+	}
+	if o.updateURL != "" {
+		periodic = append(periodic, registerUpdateCheck(workers, pool, o.updateURL))
 	}
 	periodic = append(periodic, registerOrphans(workers, pool, o.webhooks != nil, o.imports != nil, o.migrations != nil))
 	river.AddWorker(workers, &rescueSilentWorker{pool: pool})
@@ -282,12 +357,14 @@ func QueueLimits(maxImports, maxIndexing int) []QueueLimit {
 		{Name: QueueRefresh, MaxWorkers: refreshWorkers, RunningWindow: 15 * time.Minute},
 		{Name: QueueMail, MaxWorkers: mailWorkers, RunningWindow: 15 * time.Minute},
 		{Name: QueueCare, MaxWorkers: careWorkers, RunningWindow: 15 * time.Minute},
-		{Name: QueueCode, MaxWorkers: codeWorkers, RunningWindow: 15 * time.Minute},
+		{Name: QueueCode, MaxWorkers: codeWorkers, RunningWindow: time.Hour}, // la descarga de OSV tarda hasta osvTimeout (osv.go)
 		{Name: QueueNotices, MaxWorkers: noticeWorkers, RunningWindow: 15 * time.Minute},
+		{Name: QueueAudit, MaxWorkers: auditWorkers, RunningWindow: 15 * time.Minute},
 	}
 	if maxImports > 0 {
 		l = append(l, QueueLimit{Name: QueueImport, MaxWorkers: maxImports, RunningWindow: 4 * time.Hour})
 		l = append(l, QueueLimit{Name: QueueMirror, MaxWorkers: maxImports, RunningWindow: 4 * time.Hour})
+		l = append(l, QueueLimit{Name: QueuePush, MaxWorkers: pushWorkers, RunningWindow: time.Hour})
 	}
 	return l
 }

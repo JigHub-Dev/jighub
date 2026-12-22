@@ -210,7 +210,9 @@ func ciKindLabel(kind string) string {
 	return "Emisor propio"
 }
 
-// ciExamples son los trabajos de ejemplo, listos para copiar. El token de jighub vive minutos y no se guarda en ningún secreto.
+// ciExamples son los trabajos de ejemplo, listos para copiar. El token vive minutos y no se guarda en ningún secreto. Es un token
+// para jigd: la API de jighub no lo acepta, por eso la variable se llama JIGD_TOKEN. pipefail: sin él, un canje rechazado dejaba
+// la variable vacía y el paso en verde.
 func ciExamples(hub, aud, org, project string) (github, gitlab string) {
 	// La petición nombra lo que pide: la organización y, para una política de proyecto, el proyecto.
 	what := "-d jighub_org=" + org
@@ -225,8 +227,9 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - name: Token de jighub
+      - name: Token para jigd
         run: |
+          set -o pipefail
           OIDC=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=` + aud + `" | jq -r .value)
           TOKEN=$(curl -sSf ` + hub + `/oauth/token \
@@ -235,19 +238,20 @@ jobs:
             ` + what + ` \
             --data-urlencode "subject_token=$OIDC" | jq -r .access_token)
           echo "::add-mask::$TOKEN"
-          echo "JIGHUB_TOKEN=$TOKEN" >> "$GITHUB_ENV"`
+          echo "JIGD_TOKEN=$TOKEN" >> "$GITHUB_ENV"`
 	gitlab = `checks:
   id_tokens:
     JIGHUB_OIDC:
       aud: ` + aud + `
   script:
     - |
-      JIGHUB_TOKEN=$(curl -sSf ` + hub + `/oauth/token \
+      set -o pipefail
+      JIGD_TOKEN=$(curl -sSf ` + hub + `/oauth/token \
         -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
         -d subject_token_type=urn:ietf:params:oauth:token-type:jwt \
         ` + what + ` \
         --data-urlencode "subject_token=$JIGHUB_OIDC" | jq -r .access_token)
-      export JIGHUB_TOKEN`
+      export JIGD_TOKEN`
 	return github, gitlab
 }
 

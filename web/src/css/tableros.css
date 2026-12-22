@@ -69,6 +69,11 @@ a.tbl-titulo:hover { color: var(--accion-texto); text-decoration: underline; tex
 .tbl-ctl { height: 30px; font-size: var(--t-pequeno); width: auto; min-width: 6.25rem; max-width: 12rem }
 .tbl-num { min-width: 4rem; width: 6rem; text-align: right; font-variant-numeric: tabular-nums }
 .tbl-acc { width: 1%; white-space: nowrap; text-align: right }
+.tb-asa { touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab }
+.tbl-acc .tb-asa, .tbl-acc .tbl-menu { display: inline-grid; vertical-align: middle }
+.tbl-fila[data-moviendo] > td { opacity: .5 }
+.tbl-fila[data-cae='antes'] > td { box-shadow: inset 0 2px 0 var(--accion) }
+.tbl-fila[data-cae='despues'] > td { box-shadow: inset 0 -2px 0 var(--accion) }
 .tbl-menu-panel { width: min(22rem, calc(100vw - 2rem)); max-height: 85dvh; margin: auto; padding: var(--e4); overflow: auto; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-elevada); color: var(--texto); box-shadow: var(--sombra-flotante); text-align: left; white-space: normal }
 .tbl-menu-panel:popover-open { display: grid; gap: var(--e4) }
 .tbl-menu-panel::backdrop { background: rgb(0 0 0 / .35) }
@@ -91,9 +96,33 @@ a.tbl-titulo:hover { color: var(--accion-texto); text-decoration: underline; tex
   [data-tableros] .tbl td.tbl-acc { display: block; grid-column: 2; grid-row: 1; width: auto }
   [data-tableros] .tbl-celda { flex: 1; min-width: 0 }
   [data-tableros] .tbl-ctl { flex: 1; min-width: 0; height: 40px; max-width: none; text-align: left }
+  [data-tableros] .tbl-marcable .tbl-fila { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--e2) }
+  [data-tableros] .tbl-marcable td.tbl-marca { display: block; grid-column: 1; grid-row: 1; width: auto }
+  [data-tableros] .tbl-marcable td[data-col='titulo'] { grid-column: 2 }
+  [data-tableros] .tbl-marcable td.tbl-acc { grid-column: 3 }
 }
 
-/* ---------- hoja de ruta ---------- */
+/* ---------- cambiar varios a la vez ----------
+   La barra solo se ve con algo marcado y queda pegada abajo mientras se recorre la tabla o las columnas. */
+[data-tableros] { counter-reset: tb-marcas }
+.tbl-marca { width: 1% }
+.tbl-marca input, .tab-marca, .tb-todos input { width: 18px; height: 18px; flex: none; accent-color: var(--accion); cursor: pointer }
+.tab-marca { margin-top: 2px }
+@media (pointer: coarse) { .tbl-marca input, .tab-marca, .tb-todos input { width: 24px; height: 24px } }
+input[name='i'][form='tb-lote']:checked { counter-increment: tb-marcas }
+.tb-todos { display: inline-flex; align-items: center; gap: var(--e2); min-height: 32px; margin-top: var(--e3); font-size: var(--t-pequeno); cursor: pointer }
+.tb-lote { display: none; position: sticky; bottom: var(--e2); z-index: 5; align-items: center; flex-wrap: wrap; gap: var(--e2); margin-top: var(--e3); padding: var(--e2) var(--e3); border: 1px solid var(--borde-fuerte); border-radius: var(--r-panel); background: var(--sup-elevada); box-shadow: var(--sombra-flotante); font-size: var(--t-pequeno) }
+[data-tableros]:has(input[name='i'][form='tb-lote']:checked) .tb-lote { display: flex }
+.tb-lote-cuenta::after { content: 'Marcados: ' counter(tb-marcas); font-weight: 600 }
+.tb-lote .entrada { width: auto; flex: 0 1 14rem; min-width: 0 }
+.tb-lote-valor { display: contents }
+.tb-lote [hidden] { display: none }
+@media (max-width: 40rem) {
+  .tb-lote .entrada { flex: 1 1 100%; height: 40px }
+  .tb-lote .btn { min-height: 44px }
+}
+
+/* ---------- cronograma ---------- */
 .tb-ruta { list-style: none; display: grid; gap: var(--e3); margin-top: var(--e5); margin-bottom: var(--e8) }
 .tb-sec { margin: var(--e6) 0 var(--e2); font: 600 var(--t-subtitulo)/1.3 var(--f-titulo) }
 .tb-iter .caja-cab { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2) var(--e3) }
@@ -106,6 +135,10 @@ a.tbl-titulo:hover { color: var(--accion-texto); text-decoration: underline; tex
 .tb-iter-items a:hover { color: var(--accion-texto); text-decoration: underline; text-underline-offset: 3px }
 .tb-iter-quien { margin-left: auto; font-size: var(--t-pequeno) }
 .tb-hitos time { min-width: 6.5rem; color: var(--texto-2); font-size: var(--t-pequeno) }
+.tb-hitos { margin-bottom: var(--e5) }
+.tb-espera { display: inline-flex; flex-wrap: wrap; gap: var(--e1) var(--e2); font-size: var(--t-pequeno) }
+.tb-cuando[open] { flex-basis: 100% }
+.tb-cuando form { margin-top: var(--e2) }
 
 /* ---------- línea de tiempo ----------
    Una tabla con una columna por semana: las barras son celdas con colspan y no hay estilos en línea (style-src 'self').
@@ -120,6 +153,7 @@ a.tbl-titulo:hover { color: var(--accion-texto); text-decoration: underline; tex
 .tb-tl-tabla .tb-tl-quien span { display: block; overflow-wrap: anywhere }
 .tb-tl-tabla .tb-tl-tit { color: var(--texto); font-weight: 600 }
 .tb-tl-tabla .tb-tl-en-curso { color: var(--accion-texto); font-weight: 600 }
+.tb-tl-tabla .tb-tl-aviso { color: var(--texto-2); font-weight: 600 }
 .tb-tl-tabla .tb-tl-mes { padding: var(--e1) var(--e2); background: var(--sup-panel-2); border-bottom: 1px solid var(--borde); border-left: 1px solid var(--borde); color: var(--texto-2); white-space: nowrap }
 .tb-tl-tabla .tb-tl-sem { min-width: 3.25rem; padding: var(--e1) 0; background: var(--sup-panel-2); border-bottom: 1px solid var(--borde); color: var(--texto-3); font-size: var(--t-micro); text-align: center; font-variant-numeric: tabular-nums }
 .tb-tl-tabla.tb-tl-meses .tb-tl-sem { min-width: 1.75rem }
@@ -134,6 +168,18 @@ a.tbl-titulo:hover { color: var(--accion-texto); text-decoration: underline; tex
 .tb-tl-tabla .tb-tl-actual .tb-tl-relleno { background: var(--accion); color: var(--accion-sobre) }
 .tb-tl-tabla .tb-tl-pct { font-weight: 600; font-variant-numeric: tabular-nums }
 .tb-tl-tabla .tb-tl-rombo { width: 12px; height: 12px; fill: var(--accion); vertical-align: middle }
+.tb-tl-tabla .tb-tl-relleno .tb-tl-rombo { fill: var(--accion-texto) }
+/* Flechas de dependencia: trozos de línea en las celdas por las que pasan. Discontinua = las fechas no cuadran. */
+.tb-tl-tabla .tb-tl-celda { position: relative }
+.tb-tl-v, .tb-tl-h { position: absolute; left: 0; z-index: 1; pointer-events: none }
+.tb-tl-v { width: 0; border-left: 2px solid var(--texto-2) }
+.tb-tl-v-entera { top: -1px; bottom: 0 }
+.tb-tl-v-arriba { top: -1px; bottom: 50% }
+.tb-tl-v-abajo { top: 50%; bottom: 0 }
+.tb-tl-h { right: 0; top: 50%; border-top: 2px solid var(--texto-2) }
+.tb-tl-v.tb-tl-choca { border-left-style: dashed }
+.tb-tl-h.tb-tl-choca { border-top-style: dashed }
+.tb-tl-tabla .tb-tl-punta { position: absolute; left: 0; top: 50%; z-index: 1; width: 8px; height: 10px; transform: translateY(-50%); fill: var(--texto-2); pointer-events: none }
 @media (max-width: 40rem) {
   .tb-tl-tabla .tb-tl-quien { min-width: 7.5rem; max-width: 9rem }
 }
@@ -171,3 +217,36 @@ a.tbl-titulo:hover { color: var(--accion-texto); text-decoration: underline; tex
 .tb-campo-nuevo { padding-top: var(--e4); border-top: 1px solid var(--borde) }
 .tb-campo-nuevo h3 { font: 600 var(--t-cuerpo)/1.3 var(--f-ui) }
 .tab-titulo { color: var(--texto); font-weight: 600; font-size: var(--t-cuerpo); line-height: 1.35; overflow-wrap: anywhere }
+
+/* ---------- gráficas: cerrado relleno, abierto solo contorno ---------- */
+.gr-tabla th[scope='row'] { min-width: 8rem; overflow-wrap: anywhere }
+.gr-tabla .num, .gr-dias .num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap }
+.gr-tabla .gr-col-barra { width: 45%; min-width: 6rem; vertical-align: middle }
+.gr-fechas { display: block; font-weight: 400 }
+.gr-barra { display: block; width: 100%; height: 12px }
+.gr-cerrado { fill: var(--accion) }
+.gr-abierto { fill: var(--neutro-fondo); stroke: var(--texto-3); stroke-width: 1; vector-effect: non-scaling-stroke }
+.gr-leyenda { display: flex; flex-wrap: wrap; gap: var(--e2) var(--e4); margin-bottom: var(--e2); font-size: var(--t-pequeno) }
+.gr-leyenda span { display: inline-flex; align-items: center; gap: var(--e2) }
+.gr-muestra { width: 24px; height: 8px }
+.gr-figura { display: grid; gap: var(--e1); max-width: 56rem; margin: 0 0 var(--e3); font-size: var(--t-pequeno) }
+.gr-lineas { display: block; width: 100%; height: 12rem }
+.gr-hechos { fill: none; stroke: var(--accion); stroke-width: 2; vector-effect: non-scaling-stroke }
+.gr-total { fill: none; stroke: var(--texto-3); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke }
+.gr-base { stroke: var(--borde); stroke-width: 1; vector-effect: non-scaling-stroke }
+.gr-dia { fill: transparent }
+.gr-dia:hover { fill: var(--neutro-fondo); fill-opacity: .5 }
+.gr-fechas-eje { display: flex; justify-content: space-between }
+
+/* ---------- columnas: añadir aquí y límite ---------- */
+.tab-nuevo { padding: var(--e2) var(--e3) var(--e3); border-top: 1px solid var(--borde) }
+.tab-nuevo > summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--texto-2); font-weight: 500 }
+.tab-nuevo form, .tab-nuevo label { display: grid; gap: var(--e1) }
+.tab-nuevo form { gap: var(--e3) }
+.tab-nuevo .entrada { width: 100%; min-width: 0 }
+.tab-pasado { color: var(--peligro-texto); font-weight: 600 }
+.tab-pestanas .tab-pasado { font-size: var(--t-micro) }
+.tb-limites > summary { cursor: pointer; min-height: 32px }
+.tb-limites form { display: grid; gap: var(--e2); justify-items: start; padding-top: var(--e2) }
+.tb-limite { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); width: min(24rem, 100%) }
+.tb-limite label { min-width: 0; overflow-wrap: anywhere }

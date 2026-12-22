@@ -124,6 +124,25 @@ func (s *Service) AddAttachment(ctx context.Context, p store.Project, rel Releas
 	return s.addAttachment(ctx, p, rel, who, rawName, r, attachmentLimits{MaxAttachmentSize, MaxAttachmentsPerRelease, MaxAttachmentCount})
 }
 
+// ReplaceAttachment es AddAttachment, pero si ya hay un adjunto con ese nombre lo cambia por el que llega. El viejo se sigue
+// bajando hasta que el nuevo está entero y guardado: una subida que falla no deja la versión sin archivo. El adjunto conserva su
+// nombre, aunque el nuevo llegue con otras mayúsculas: el contador de descargas va por nombre.
+func (s *Service) ReplaceAttachment(ctx context.Context, p store.Project, rel Release, who trunks.Actor, rawName string, r io.Reader) (Attachment, error) {
+	return s.putAttachment(ctx, p, rel, who, rawName, r, attachmentLimits{MaxAttachmentSize, MaxAttachmentsPerRelease, MaxAttachmentCount}, true)
+}
+
+// AttachmentNamed es el adjunto de la versión con ese nombre (sin distinguir mayúsculas); ErrNotFound si no hay.
+func (s *Service) AttachmentNamed(ctx context.Context, rel Release, name string) (Attachment, error) {
+	row, err := s.q.GetReleaseAttachmentByName(ctx, store.GetReleaseAttachmentByNameParams{ReleaseID: rel.ID, Lower: name})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Attachment{}, ErrNotFound
+	}
+	if err != nil {
+		return Attachment{}, err
+	}
+	return s.attachmentFromRow(row.ID, row.Name, row.Mime, row.Size, row.Sha256, row.UploadedBy, row.UploadedAt.Time, row.Downloads), nil
+}
+
 // attachmentLimits son los topes que aplica addAttachment (las pruebas usan unos chicos).
 type attachmentLimits struct {
 	file, total int64
@@ -131,8 +150,16 @@ type attachmentLimits struct {
 }
 
 func (s *Service) addAttachment(ctx context.Context, p store.Project, rel Release, who trunks.Actor, rawName string, r io.Reader, lim attachmentLimits) (Attachment, error) {
+	return s.putAttachment(ctx, p, rel, who, rawName, r, lim, false)
+}
+
+func (s *Service) putAttachment(ctx context.Context, p store.Project, rel Release, who trunks.Actor, rawName string, r io.Reader, lim attachmentLimits, replace bool) (Attachment, error) {
 	if authz.DiskFull() {
 		return Attachment{}, authz.ErrDiskFull
+	}
+	// Antes de recibir, para no gastar la subida; la comprobación que manda es la de abajo, con el archivo ya entero.
+	if err := s.guardPublished(ctx, p, who, rel); err != nil {
+		return Attachment{}, err
 	}
 	name, err := CleanAttachmentName(rawName)
 	if err != nil {
@@ -143,17 +170,22 @@ func (s *Service) addAttachment(ctx context.Context, p store.Project, rel Releas
 			return Attachment{}, fail("«%s» es el nombre de un archivo que jighub genera de esta versión: usa otro.", name)
 		}
 	}
-	if _, err := s.q.GetReleaseAttachmentByName(ctx, store.GetReleaseAttachmentByNameParams{ReleaseID: rel.ID, Lower: name}); err == nil {
-		return Attachment{}, fail("Ya hay un adjunto llamado «%s»: bórralo antes de subir otro igual.", name)
+	var oldSize int64 // lo que ocupa el que se va a reemplazar
+	replacing := false
+	if old, err := s.q.GetReleaseAttachmentByName(ctx, store.GetReleaseAttachmentByNameParams{ReleaseID: rel.ID, Lower: name}); err == nil {
+		if !replace {
+			return Attachment{}, fail("Ya hay un adjunto llamado «%s»: bórralo antes de subir otro igual.", name)
+		}
+		replacing, oldSize = true, old.Size
 	}
 	use, err := s.q.ReleaseAttachmentsUsage(ctx, rel.ID)
 	if err != nil {
 		return Attachment{}, err
 	}
-	if use.N >= lim.count {
+	if use.N >= lim.count && !replacing {
 		return Attachment{}, fail("Una versión admite hasta %d adjuntos.", lim.count)
 	}
-	room := lim.total - use.Used
+	room := lim.total - use.Used + oldSize
 	if room <= 0 {
 		return Attachment{}, fail("Los adjuntos de esta versión ya ocupan el tope de %s.", HumanBytes(lim.total))
 	}
@@ -214,15 +246,54 @@ func (s *Service) addAttachment(ctx context.Context, p store.Project, rel Releas
 	// Otras subidas a esta versión pueden haber entrado mientras llegaba esta. De una en una: el tope de cantidad se mira otra vez
 	// y la suma de InsertReleaseAttachment ve las anteriores ya escritas.
 	defer s.lockTag(p.ID, rel.Tag)()
+	// Mientras llegaba, el borrador pudo publicarse, o cambiar los nombres protegidos o el papel de quien sube.
+	cur, err := s.Get(ctx, p.ID, rel.Tag)
+	if err == nil && cur.ID != rel.ID {
+		err = ErrNotFound
+	}
+	if err == nil {
+		err = s.guardPublished(ctx, p, who, cur)
+	}
+	if err != nil {
+		removeFiles()
+		return Attachment{}, err
+	}
 	if use, err = s.q.ReleaseAttachmentsUsage(ctx, rel.ID); err != nil {
 		removeFiles()
 		return Attachment{}, err
 	}
-	if use.N >= lim.count {
+	// Lo que haya ahora con ese nombre: pudo entrar o borrarse mientras llegaba este. Con lockTag puesto ya no cambia.
+	var oldKey string
+	replacing, oldSize = false, 0
+	if replace {
+		old, err := s.q.GetReleaseAttachmentByName(ctx, store.GetReleaseAttachmentByNameParams{ReleaseID: rel.ID, Lower: name})
+		switch {
+		case err == nil:
+			replacing, oldSize, oldKey = true, old.Size, old.StorageKey
+			if old.Name != name {
+				name = old.Name
+				if err := os.WriteFile(final+".sha256", []byte(sum+"  "+name+"\n"), 0o644); err != nil {
+					removeFiles()
+					return Attachment{}, err
+				}
+			}
+		case !errors.Is(err, pgx.ErrNoRows):
+			removeFiles()
+			return Attachment{}, err
+		}
+	}
+	if use.N >= lim.count && !replacing {
 		removeFiles()
 		return Attachment{}, fail("Una versión admite hasta %d adjuntos.", lim.count)
 	}
-	err = s.Storage.ReserveStorage(ctx, s.q, p.OrgID, n, func(ctx context.Context, q store.Querier) (err error) {
+	// Al reemplazar solo se apunta lo que crece.
+	err = s.Storage.ReserveStorage(ctx, s.q, p.OrgID, max(n-oldSize, 0), func(ctx context.Context, q store.Querier) (err error) {
+		if replacing {
+			row, err = q.ReplaceReleaseAttachment(ctx, store.ReplaceReleaseAttachmentParams{
+				ID: id, ReleaseID: rel.ID, Name: name, Mime: AttachmentMime(name), Size: n, Sha256: sum, StorageKey: key, UploadedBy: who.Name, UploadedByID: who.ID, MaxTotal: lim.total,
+			})
+			return err
+		}
 		row, err = q.InsertReleaseAttachment(ctx, store.InsertReleaseAttachmentParams{
 			ID: id, ReleaseID: rel.ID, Name: name, Mime: AttachmentMime(name), Size: n, Sha256: sum, StorageKey: key, UploadedBy: who.Name, UploadedByID: who.ID, MaxTotal: lim.total,
 		})
@@ -238,6 +309,11 @@ func (s *Service) addAttachment(ctx context.Context, p store.Project, rel Releas
 			return Attachment{}, fail("Ya hay un adjunto llamado «%s».", name)
 		}
 		return Attachment{}, err
+	}
+	if oldKey != "" { // la fila ya apunta al nuevo: lo viejo no lo alcanza nadie
+		gone := filepath.Join(s.dir, oldKey)
+		_ = os.Remove(gone)
+		_ = os.Remove(gone + ".sha256")
 	}
 	return s.attachmentFromRow(row.ID, row.Name, row.Mime, row.Size, row.Sha256, row.UploadedBy, row.UploadedAt.Time, 0), nil
 }
@@ -260,7 +336,15 @@ func (s *Service) OpenAttachment(ctx context.Context, rel Release, name string) 
 }
 
 // DeleteAttachment borra un adjunto (su fila, sus archivos y su contador de descargas).
-func (s *Service) DeleteAttachment(ctx context.Context, rel Release, id uuid.UUID) error {
+func (s *Service) DeleteAttachment(ctx context.Context, p store.Project, who trunks.Actor, rel Release, id uuid.UUID) error {
+	defer s.lockTag(p.ID, rel.Tag)()
+	rel, err := s.Get(ctx, p.ID, rel.Tag) // pudo publicarse desde que la leyó quien llama
+	if err != nil {
+		return err
+	}
+	if err := s.guardPublished(ctx, p, who, rel); err != nil {
+		return err
+	}
 	row, err := s.q.DeleteReleaseAttachment(ctx, store.DeleteReleaseAttachmentParams{ReleaseID: rel.ID, ID: id})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -268,9 +352,9 @@ func (s *Service) DeleteAttachment(ctx context.Context, rel Release, id uuid.UUI
 		}
 		return err
 	}
-	p := filepath.Join(s.dir, row.StorageKey)
-	_ = os.Remove(p)
-	_ = os.Remove(p + ".sha256")
+	file := filepath.Join(s.dir, row.StorageKey)
+	_ = os.Remove(file)
+	_ = os.Remove(file + ".sha256")
 	_ = s.q.DeleteReleaseDownload(ctx, store.DeleteReleaseDownloadParams{ReleaseID: rel.ID, Name: row.Name})
 	return nil
 }

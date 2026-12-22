@@ -89,7 +89,7 @@ func dobleRespuestas(t *testing.T, real string, over map[string]func() any) stri
 
 func TestSwarmTellsWorkingStalledAndNoSignalApart(t *testing.T) {
 	jd := jigdtest.Start(t)
-	jd.Import("jig", map[string]string{"a.txt": "a\n"})
+	jd.Create("jig", map[string]string{"a.txt": "a\n"})
 	socket := dobleRespuestas(t, jd.Socket, map[string]func() any{
 		"folders": func() any {
 			return map[string]any{"project": "jig", "tip": 1, "folders": filasPresencia(), "trunk": map[string]any{"tip": 1, "green": 1}}

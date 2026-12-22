@@ -136,6 +136,9 @@ func (s *Server) standardVMs(ctx context.Context, ref ProjectRef, set communityS
 			switch {
 			case st.Setting && maintainer:
 				vm.FixLabel, vm.FixHref = "Abrir Presentación", ref.Base()+"/ajustes/presentacion"
+				if st.Key == "discusiones" {
+					vm.FixLabel, vm.FixHref = "Abrir Secciones", ref.Base()+"/ajustes/secciones"
+				}
 			default:
 				vm.FixLabel, vm.FixHref = "Cómo añadirlo", standardsHelp
 			}

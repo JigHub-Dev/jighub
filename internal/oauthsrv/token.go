@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -76,11 +77,16 @@ func (s *Service) TokenRoute(next http.Handler) http.Handler {
 }
 
 func (s *Service) allow(w http.ResponseWriter, r *http.Request) bool {
-	if s.Allow != nil && !s.Allow(clientIP(r)) {
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow_down", "error_description": "demasiadas peticiones; espera un minuto"})
-		return false
+	if s.Allow == nil {
+		return true
 	}
-	return true
+	over, retry, ok := s.Allow(clientIP(r))
+	if !ok {
+		e := oerr(http.StatusTooManyRequests, "slow_down", over)
+		e.Retry = retry
+		writeError(w, e)
+	}
+	return ok
 }
 
 func (s *Service) handleToken(w http.ResponseWriter, r *http.Request) {
@@ -141,8 +147,10 @@ func (s *Service) authClient(r *http.Request, ip string) (store.OauthApp, *Error
 	}
 	now := s.now()
 	failKey := id + "|" + tope.OriginKey(ip) // por cliente y dirección: quien adivina secretos no puede dejar fuera al cliente de verdad
-	if s.fails.blocked(failKey, now) {
-		return store.OauthApp{}, oerr(http.StatusTooManyRequests, "invalid_client", "demasiados intentos fallidos de este cliente; espera unos minutos")
+	if d := s.fails.wait(failKey, now); d > 0 {
+		e := oerr(http.StatusTooManyRequests, "invalid_client", fmt.Sprintf("demasiados intentos fallidos de este cliente (el máximo es de %d %s); espera %s", s.fails.max, tope.Every(s.fails.window), tope.Wait(d)))
+		e.Retry = d
+		return store.OauthApp{}, e
 	}
 	reject := func(why string, app *store.OauthApp) (store.OauthApp, *Error) {
 		s.fails.fail(failKey, now)

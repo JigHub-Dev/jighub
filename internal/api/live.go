@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/approvals"
 	"jighub/internal/authz"
 	"jighub/internal/conv"
 	"jighub/internal/jigd"
@@ -201,6 +203,8 @@ func (a *API) failReview(w http.ResponseWriter, err error) {
 		fail(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, review.ErrOwnChange):
 		fail(w, http.StatusForbidden, "own_change", err.Error())
+	case errors.Is(err, review.ErrNotYourConcern):
+		fail(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, review.ErrNotOpen):
 		fail(w, http.StatusConflict, "conflict", err.Error())
 	case errors.Is(err, review.ErrState), errors.Is(err, review.ErrNeedBody):
@@ -223,15 +227,23 @@ func (a *API) reviewList(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese cambio.")
 		return
 	}
-	size, entries, err := a.t.Reviews.Size(r.Context(), cp, tx)
+	limit, cursor, good := params(w, r)
+	if !good {
+		return
+	}
+	after, err := commentCursor(cursor)
+	var plan review.Plan
+	if err == nil {
+		plan, err = a.t.Reviews.PlanList(r.Context(), cp, tx, after, limit)
+	}
 	if err != nil {
-		a.failReview(w, err)
+		failPage(w, err)
 		return
 	}
-	if r, good = a.talkSized(w, r, size, entries); !good {
+	if r, good = a.talkSized(w, r, plan.Bytes, int64(len(plan.IDs))); !good {
 		return
 	}
-	items, err := a.t.Reviews.List(r.Context(), cp, tx)
+	items, err := a.t.Reviews.Read(r.Context(), cp, tx, plan.IDs)
 	if err != nil {
 		a.failReview(w, err)
 		return
@@ -241,9 +253,13 @@ func (a *API) reviewList(w http.ResponseWriter, r *http.Request, c caller) {
 		out = append(out, reviewJSON{ID: it.ID.String(), State: it.State, Reviewer: it.Reviewer, Body: it.Raw, HiddenText: hiddenMarkdown(it.Raw, it.HTML) || hiddenLines(it.Resolution), CreatedAt: it.At, Open: it.Open,
 			ResolvedBy: it.ResolvedBy, ResolvedAt: it.ResolvedAt, Resolution: it.Resolution})
 	}
-	if pg, good := paginate(w, r, out, func(x reviewJSON) string { return x.ID }, seqKey); good {
-		ok(w, pg)
+	pg := Page[reviewJSON]{Data: out}
+	if plan.Next != "" {
+		c := encodeCursor(plan.Next)
+		pg.NextCursor = &c
+		setNextLink(w, r, c)
 	}
+	ok(w, pg)
 }
 
 func (a *API) reviewAdd(w http.ResponseWriter, r *http.Request, c caller) {
@@ -485,6 +501,8 @@ type approvalDecisionJSON struct {
 }
 
 type approvalJSON struct {
+	// Trunk es el tronco donde espera; falta si es principal. Cada tronco numera sus aprobaciones.
+	Trunk      string                `json:"trunk,omitempty"`
 	ID         string                `json:"id"`
 	State      string                `json:"state"` // pending | approved | landed | rejected | blocked
 	Agent      string                `json:"agent"`
@@ -515,18 +533,19 @@ func (a *API) approvals(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusForbidden, "forbidden", "Las aprobaciones de zona son de los miembros del proyecto.")
 		return
 	}
-	list, err := a.t.JD.Approvals(r.Context(), p.JigdProject)
+	held, err := a.heldApprovals(r.Context(), p, strings.TrimSpace(r.URL.Query().Get("trunk")))
 	if err != nil {
 		a.failJD(w, err)
 		return
 	}
 	state := r.URL.Query().Get("state")
-	out := make([]approvalJSON, 0, len(list))
-	for _, x := range list {
+	out := make([]approvalJSON, 0, len(held))
+	for _, h := range held {
+		x := h.Approval
 		if state != "" && x.State != state {
 			continue
 		}
-		j := approvalJSON{ID: x.ID, State: x.State, Agent: x.Agent, Task: x.Task, Motive: x.Motive, Zones: append([]string{}, x.Zones()...), Why: append([]string{}, x.Why()...),
+		j := approvalJSON{Trunk: h.Trunk, ID: x.ID, State: x.State, Agent: x.Agent, Task: x.Task, Motive: x.Motive, Zones: append([]string{}, x.Zones()...), Why: append([]string{}, x.Why()...),
 			BaseTx: x.BaseTx, FilesTotal: x.FilesTotal, Paths: []approvalPathJSON{}, Tx: x.Tx, CreatedAt: time.UnixMilli(x.CreatedMs).UTC()}
 		for _, pa := range x.Paths {
 			j.Paths = append(j.Paths, approvalPathJSON{Path: pa.Path, Op: pa.Op, SecretLike: pa.SecretLike})
@@ -536,9 +555,38 @@ func (a *API) approvals(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		out = append(out, j)
 	}
-	if pg, good := paginate(w, r, out, func(x approvalJSON) string { return x.ID }, seqKey); good {
+	if pg, good := paginate(w, r, out, func(x approvalJSON) string { return approvals.Subject(x.Trunk, x.ID) }, seqKey); good {
 		ok(w, pg)
 	}
+}
+
+// heldApprovals son las aprobaciones de un tronco o, sin trunk, las de principal y las de los demás troncos abiertos.
+func (a *API) heldApprovals(ctx context.Context, p store.Project, trunk string) ([]approvals.Held, error) {
+	if trunk == jigd.Principal {
+		list, err := a.t.JD.Approvals(jigd.WithTrunk(ctx, ""), p.JigdProject)
+		return onTrunk("", list), err
+	}
+	if trunk != "" {
+		list, err := a.t.JD.Approvals(jigd.WithTrunk(ctx, trunk), p.JigdProject)
+		return onTrunk(trunk, list), err
+	}
+	list, err := a.t.JD.Approvals(ctx, p.JigdProject)
+	if err != nil {
+		return nil, err
+	}
+	others, err := approvals.Others(ctx, a.t.JD, p.JigdProject)
+	if err != nil { // lo de principal no se pierde porque otro tronco no conteste
+		slog.WarnContext(ctx, "api: aprobaciones de otros troncos", "proyecto", p.Slug, "error", err)
+	}
+	return append(onTrunk("", list), others...), nil
+}
+
+func onTrunk(trunk string, list []jigd.Approval) []approvals.Held {
+	out := make([]approvals.Held, 0, len(list))
+	for _, x := range list {
+		out = append(out, approvals.Held{Approval: x, Trunk: trunk})
+	}
+	return out
 }
 
 // ---- eventos del proyecto (para quien prefiere sondear a recibir webhooks) ----
@@ -552,6 +600,8 @@ type eventJSON struct {
 	Body      string         `json:"body,omitempty"`
 	Data      map[string]any `json:"data"`
 	CreatedAt time.Time      `json:"created_at"`
+	// HiddenText: el título o el texto llevan algo que la web no enseña.
+	HiddenText bool `json:"hidden_text,omitempty"`
 }
 
 // events es la fuente de eventos para quien no puede recibir un webhook (un bot en la máquina de una persona): del más viejo al
@@ -622,7 +672,8 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, c caller) {
 				delete(data, "path")
 			}
 		}
-		out.Data = append(out.Data, eventJSON{ID: e.ID, Type: typ, Actor: actor, Tx: e.Tx, Title: e.Title, Body: e.Body, Data: data, CreatedAt: e.CreatedAt.Time})
+		out.Data = append(out.Data, eventJSON{ID: e.ID, Type: typ, Actor: actor, Tx: e.Tx, Title: e.Title, Body: e.Body, Data: data, CreatedAt: e.CreatedAt.Time,
+			HiddenText: hiddenLines(e.Title, e.Body) || typ == webhooks.ReviewConcern && hiddenMarkdownText(r.Context(), e.Body)})
 	}
 	next := encodeCursor(strconv.FormatInt(last, 10))
 	out.NextCursor = &next
@@ -661,6 +712,7 @@ type notificationJSON struct {
 	// Posponer y guardar (Para mirar): un aviso pospuesto no es «abierto» hasta que vence `snoozed_until`.
 	SnoozedUntil *time.Time `json:"snoozed_until,omitempty"`
 	Saved        bool       `json:"saved"`
+	HiddenText   bool       `json:"hidden_text,omitempty"` // el título o el texto llevan algo que la web no enseña
 }
 
 func (a *API) notifications(w http.ResponseWriter, r *http.Request, c caller) {
@@ -688,7 +740,7 @@ func (a *API) notifications(w http.ResponseWriter, r *http.Request, c caller) {
 		if isSnoozed && !snoozed {
 			continue
 		}
-		j := notificationJSON{Saved: n.SavedAt.Valid, ID: n.ID, Kind: n.Kind, Urgency: n.Urgency, State: n.State, Title: n.Title, Body: n.Body, Tx: n.Tx, Count: int(n.Count), UpdatedAt: n.UpdatedAt.Time}
+		j := notificationJSON{HiddenText: hiddenLines(n.Title, n.Body), Saved: n.SavedAt.Valid, ID: n.ID, Kind: n.Kind, Urgency: n.Urgency, State: n.State, Title: n.Title, Body: n.Body, Tx: n.Tx, Count: int(n.Count), UpdatedAt: n.UpdatedAt.Time}
 		if n.Href != "" {
 			j.URL = base + n.Href
 		}

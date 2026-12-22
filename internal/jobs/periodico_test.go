@@ -11,12 +11,13 @@ import (
 	"jighub/internal/dbtest"
 )
 
-// Todas las colas menos la de webhooks, con la configuración por omisión, dejan conexiones del pool para la web.
+// Todas las colas menos las de webhooks y auditoría (envían sin conexión tomada), con la configuración por omisión, dejan conexiones del pool para la web.
 func TestLasColasCabenEnElPool(t *testing.T) {
-	const webReserve = 4
-	sum := CopyQueueLimit().MaxWorkers + 1 // migraciones
+	const webReserve = 3
+	sum := CopyQueueLimit().MaxWorkers + ExportQueueLimit().MaxWorkers + AutoMergeQueueLimit().MaxWorkers +
+		TaskQueueLimit().MaxWorkers + 1 // y migraciones
 	for _, l := range QueueLimits(1, 1) {
-		if l.Name != QueueWebhooks {
+		if l.Name != QueueWebhooks && l.Name != QueueAudit {
 			sum += l.MaxWorkers
 		}
 	}
@@ -32,7 +33,9 @@ func TestLosDelRelojNoSeAcumulan(t *testing.T) {
 	}
 	for _, a := range []args{RefreshAllArgs{}, FlushMailArgs{}, SecurityNoticesArgs{}, PurgeWebhooksArgs{},
 		SweepImportsArgs{}, SweepMigrationsArgs{}, MirrorTickArgs{}, SweepSpaceArgs{}, ProjectOrgsArgs{}, ExpireCIArgs{},
-		PurgeTrashArgs{}, SweepOrphansArgs{}} {
+		PurgeTrashArgs{}, SweepOrphansArgs{}, SendPushArgs{}, RunAutomationsArgs{}, SweepExportsArgs{}, SweepLoadsArgs{},
+		TickTasksArgs{}, CleanTasksArgs{}, AuditTickArgs{}, AuditSendArgs{}, ExpiryNoticesArgs{}, RetireAccessArgs{},
+		UpdateCheckArgs{}} {
 		o := a.InsertOpts()
 		if o.MaxAttempts != periodicAttempts || len(o.UniqueOpts.ByState) != 5 || !late(a.Kind()) {
 			t.Errorf("%s: %+v", a.Kind(), o)

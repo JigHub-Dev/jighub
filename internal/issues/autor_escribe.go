@@ -48,6 +48,7 @@ func (s *Service) inRow(ctx context.Context, p conv.Project, number int, actor c
 // ReopenAs reabre un issue si D36 deja a actor. `explained` es si con la petición llegó un comentario que diga qué sigue fallando.
 func (s *Service) ReopenAs(ctx context.Context, p conv.Project, number int, actor conv.Actor, triage, explained bool) error {
 	var row store.Issue
+	var wasDuplicateOf int
 	err := s.inRow(ctx, p, number, actor, triage, func(ctx context.Context, q store.Querier, r Rights) error {
 		if r.Reopen != nil {
 			return r.Reopen
@@ -55,7 +56,11 @@ func (s *Service) ReopenAs(ctx context.Context, p conv.Project, number int, acto
 		if r.NeedsReason && !explained {
 			return ErrAuthorReason
 		}
-		var err error
+		before, err := q.GetIssue(ctx, store.GetIssueParams{ProjectID: p.ID, Number: int32(number)})
+		if err != nil {
+			return err
+		}
+		wasDuplicateOf = fromRow(before).DuplicateOf
 		row, err = q.ReopenIssue(ctx, store.ReopenIssueParams{ProjectID: p.ID, Number: int32(number)})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrState
@@ -65,7 +70,7 @@ func (s *Service) ReopenAs(ctx context.Context, p conv.Project, number int, acto
 	if err != nil {
 		return err
 	}
-	return s.afterReopen(ctx, p, fromRow(row), actor, nil, landRef{})
+	return s.afterReopen(ctx, p, fromRow(row), actor, nil, landRef{}, wasDuplicateOf)
 }
 
 // SetTitleAs cambia el título si D36 deja a actor.

@@ -1,5 +1,9 @@
+-- Sin filas mientras el proyecto tiene un archivo confirmado por entrar (internal/issueload): quien lo mete tiene cerrada la fila
+-- de la numeración hasta el final y aquí no se la espera.
 -- name: NextProjectNumber :one
-INSERT INTO project_numbers (project_id, last_number) VALUES ($1, 1)
+INSERT INTO project_numbers (project_id, last_number)
+SELECT sqlc.arg(project_id)::uuid, 1
+WHERE NOT EXISTS (SELECT 1 FROM issue_file_imports f WHERE f.project_id = sqlc.arg(project_id)::uuid AND f.state = 'confirmed')
 ON CONFLICT (project_id) DO UPDATE SET last_number = project_numbers.last_number + 1
 RETURNING last_number;
 
@@ -44,7 +48,7 @@ UPDATE issues SET status = $3, updated_at = now() WHERE project_id = $1 AND numb
 UPDATE issues SET accepted = $3, updated_at = now() WHERE project_id = $1 AND number = $2;
 
 -- name: SetIssueMilestone :exec
-UPDATE issues SET milestone_id = $3, updated_at = now() WHERE project_id = $1 AND number = $2;
+UPDATE issues SET milestone_id = $3, milestone_rank = NULL, updated_at = now() WHERE project_id = $1 AND number = $2;
 
 -- name: SetIssueLock :exec
 UPDATE issues SET locked = $3, lock_reason = $4, updated_at = now() WHERE project_id = $1 AND number = $2;
@@ -71,9 +75,14 @@ FROM (
   FROM issues i
   WHERE i.project_id = ANY(sqlc.arg(project_ids)::uuid[])
     AND (cardinality(sqlc.arg(project_ids)::uuid[]) <> 1 OR i.project_id = (sqlc.arg(project_ids)::uuid[])[1])
+    AND i.project_id NOT IN (SELECT x.id FROM projects x WHERE x.issues_off) -- sección apagada: no sale en ninguna lista
     AND (sqlc.arg(state)::text = '' OR i.state = sqlc.arg(state))
     AND (sqlc.arg(reason)::text = '' OR i.close_reason = sqlc.arg(reason))
     AND (sqlc.arg(kind)::text = '' OR i.kind = sqlc.arg(kind))
+    -- El tipo se busca por su nombre en la organización del proyecto de cada issue; `ninguno`, sin tipo.
+    AND (sqlc.arg(type_name)::text = '' OR (sqlc.arg(type_name) = 'ninguno') <> EXISTS (
+          SELECT 1 FROM issue_types ty JOIN projects tp ON tp.org_id = ty.org_id
+          WHERE ty.id = i.type_id AND tp.id = i.project_id AND (sqlc.arg(type_name) = 'ninguno' OR lower(ty.name) = lower(sqlc.arg(type_name)))))
     AND (sqlc.arg(status)::text = '' OR i.status = sqlc.arg(status))
     AND (sqlc.arg(author)::text = '' OR lower(i.author_name) = lower(sqlc.arg(author)))
     AND (sqlc.arg(author_kind)::text = '' OR i.author_kind = sqlc.arg(author_kind))
@@ -87,6 +96,22 @@ FROM (
           SELECT 1 FROM unnest(sqlc.arg(label_names)::text[]) AS want(name)
           WHERE NOT EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
                             WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text) AND lower(l.name) = lower(want.name))))
+    -- `-etiqueta:`: ninguna de estas puesta (llegan en minúsculas).
+    AND (cardinality(sqlc.arg(not_labels)::text[]) = 0 OR NOT EXISTS (
+          SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
+          WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text) AND lower(l.name) = ANY(sqlc.arg(not_labels)::text[])))
+    -- `comenta:`: tiene un comentario suyo a la vista.
+    AND (sqlc.arg(commenter)::text = '' OR EXISTS (
+          SELECT 1 FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text)
+            AND c.role = 'comment' AND lower(c.author_name) = lower(sqlc.arg(commenter)) AND c.deleted_at IS NULL AND c.pending_by IS NULL AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')))
+    -- `participa:`: lo abrió, lo tiene asignado, comentó o la mencionaron.
+    AND (sqlc.arg(involves)::text = '' OR lower(i.author_name) = lower(sqlc.arg(involves))
+         OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = lower(sqlc.arg(involves)))
+         OR EXISTS (SELECT 1 FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text)
+                      AND c.role = 'comment' AND lower(c.author_name) = lower(sqlc.arg(involves)) AND c.deleted_at IS NULL AND c.pending_by IS NULL AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden'))
+         OR (i.project_id, i.number::text) IN (
+              SELECT n.project_id, n.subject_key FROM conv_notices n WHERE n.kind = 'mention' AND n.subject_kind = 'issue'
+                AND (n.recipient_user_id = sqlc.arg(involves_user)::uuid OR lower(n.recipient_agent) = lower(sqlc.arg(involves)))))
     -- Los avisos de mención se leen una vez (el IN sin correlación se resuelve con una tabla hash), no una vez por issue.
     AND (sqlc.arg(mentioned_user)::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR (i.project_id, i.number::text) IN (
           SELECT n.project_id, n.subject_key FROM conv_notices n WHERE n.recipient_user_id = sqlc.arg(mentioned_user)::uuid
@@ -100,6 +125,24 @@ FROM (
     AND (sqlc.arg(children)::text = '' OR ((sqlc.arg(children) = '*') = EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.parent_id = i.id)))
     AND (sqlc.arg(no_parent)::boolean = false OR NOT EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.child_id = i.id))
     AND (sqlc.arg(blocked)::text = '' OR ((sqlc.arg(blocked) = 'si') = (i.state = 'open' AND EXISTS (SELECT 1 FROM issue_blocks x JOIN issues bb ON bb.id = x.blocker_id WHERE x.blocked_id = i.id AND bb.state = 'open'))))
+    -- Varios valores, negaciones y fechas (docs/diseno/CALIFICADORES-DE-BUSQUEDA.md). Las listas llegan vacías, no nulas, y en
+    -- minúsculas salvo any_labels (cada elemento, nombres separados por coma: basta una de ellas).
+    AND (cardinality(sqlc.arg(any_labels)::text[]) = 0 OR NOT EXISTS (
+          SELECT 1 FROM unnest(sqlc.arg(any_labels)::text[]) AS grp(names)
+          WHERE NOT EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
+                            WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text)
+                              AND lower(l.name) = ANY(string_to_array(lower(grp.names), ',')))))
+    AND (cardinality(sqlc.arg(any_authors)::text[]) = 0 OR lower(i.author_name) = ANY(sqlc.arg(any_authors)::text[]))
+    AND (cardinality(sqlc.arg(not_authors)::text[]) = 0 OR lower(i.author_name) <> ALL(sqlc.arg(not_authors)::text[]))
+    AND (cardinality(sqlc.arg(any_assignees)::text[]) = 0 OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = ANY(sqlc.arg(any_assignees)::text[])))
+    AND (cardinality(sqlc.arg(not_assignees)::text[]) = 0 OR NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = ANY(sqlc.arg(not_assignees)::text[])))
+    AND (cardinality(sqlc.arg(not_milestones)::text[]) = 0 OR NOT EXISTS (SELECT 1 FROM milestones mf WHERE mf.id = i.milestone_id AND lower(mf.title) = ANY(sqlc.arg(not_milestones)::text[])))
+    AND (sqlc.narg(created_from)::timestamptz IS NULL OR i.created_at >= sqlc.narg(created_from)::timestamptz)
+    AND (sqlc.narg(created_to)::timestamptz IS NULL OR i.created_at < sqlc.narg(created_to)::timestamptz)
+    AND (sqlc.narg(updated_from)::timestamptz IS NULL OR i.updated_at >= sqlc.narg(updated_from)::timestamptz)
+    AND (sqlc.narg(updated_to)::timestamptz IS NULL OR i.updated_at < sqlc.narg(updated_to)::timestamptz)
+    AND (sqlc.narg(closed_from)::timestamptz IS NULL OR i.closed_at >= sqlc.narg(closed_from)::timestamptz)
+    AND (sqlc.narg(closed_to)::timestamptz IS NULL OR i.closed_at < sqlc.narg(closed_to)::timestamptz)
     AND (sqlc.arg(only_numbers)::integer[] IS NULL OR i.number = ANY(sqlc.arg(only_numbers)::integer[]))
     AND (sqlc.arg(pinned_only)::boolean = false OR i.pinned_at IS NOT NULL)
   ORDER BY
@@ -126,8 +169,12 @@ ORDER BY
 SELECT i.state, count(*)::bigint AS n
 FROM issues i
 WHERE i.project_id = ANY(sqlc.arg(project_ids)::uuid[])
+  AND i.project_id NOT IN (SELECT x.id FROM projects x WHERE x.issues_off)
   AND (sqlc.arg(reason)::text = '' OR i.close_reason = sqlc.arg(reason))
   AND (sqlc.arg(kind)::text = '' OR i.kind = sqlc.arg(kind))
+  AND (sqlc.arg(type_name)::text = '' OR (sqlc.arg(type_name) = 'ninguno') <> EXISTS (
+        SELECT 1 FROM issue_types ty JOIN projects tp ON tp.org_id = ty.org_id
+        WHERE ty.id = i.type_id AND tp.id = i.project_id AND (sqlc.arg(type_name) = 'ninguno' OR lower(ty.name) = lower(sqlc.arg(type_name)))))
   AND (sqlc.arg(status)::text = '' OR i.status = sqlc.arg(status))
   AND (sqlc.arg(author)::text = '' OR lower(i.author_name) = lower(sqlc.arg(author)))
   AND (sqlc.arg(author_kind)::text = '' OR i.author_kind = sqlc.arg(author_kind))
@@ -141,6 +188,22 @@ WHERE i.project_id = ANY(sqlc.arg(project_ids)::uuid[])
         SELECT 1 FROM unnest(sqlc.arg(label_names)::text[]) AS want(name)
         WHERE NOT EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
                           WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text) AND lower(l.name) = lower(want.name))))
+  -- `-etiqueta:`: ninguna de estas puesta (llegan en minúsculas).
+  AND (cardinality(sqlc.arg(not_labels)::text[]) = 0 OR NOT EXISTS (
+        SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
+        WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text) AND lower(l.name) = ANY(sqlc.arg(not_labels)::text[])))
+  -- `comenta:`: tiene un comentario suyo a la vista.
+  AND (sqlc.arg(commenter)::text = '' OR EXISTS (
+        SELECT 1 FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text)
+          AND c.role = 'comment' AND lower(c.author_name) = lower(sqlc.arg(commenter)) AND c.deleted_at IS NULL AND c.pending_by IS NULL AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')))
+  -- `participa:`: lo abrió, lo tiene asignado, comentó o la mencionaron.
+  AND (sqlc.arg(involves)::text = '' OR lower(i.author_name) = lower(sqlc.arg(involves))
+       OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = lower(sqlc.arg(involves)))
+       OR EXISTS (SELECT 1 FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text)
+                    AND c.role = 'comment' AND lower(c.author_name) = lower(sqlc.arg(involves)) AND c.deleted_at IS NULL AND c.pending_by IS NULL AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden'))
+       OR (i.project_id, i.number::text) IN (
+            SELECT n.project_id, n.subject_key FROM conv_notices n WHERE n.kind = 'mention' AND n.subject_kind = 'issue'
+              AND (n.recipient_user_id = sqlc.arg(involves_user)::uuid OR lower(n.recipient_agent) = lower(sqlc.arg(involves)))))
   -- Los avisos de mención se leen una vez (el IN sin correlación se resuelve con una tabla hash), no una vez por issue.
   AND (sqlc.arg(mentioned_user)::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR (i.project_id, i.number::text) IN (
         SELECT n.project_id, n.subject_key FROM conv_notices n WHERE n.recipient_user_id = sqlc.arg(mentioned_user)::uuid
@@ -154,6 +217,24 @@ WHERE i.project_id = ANY(sqlc.arg(project_ids)::uuid[])
   AND (sqlc.arg(children)::text = '' OR ((sqlc.arg(children) = '*') = EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.parent_id = i.id)))
   AND (sqlc.arg(no_parent)::boolean = false OR NOT EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.child_id = i.id))
   AND (sqlc.arg(blocked)::text = '' OR ((sqlc.arg(blocked) = 'si') = (i.state = 'open' AND EXISTS (SELECT 1 FROM issue_blocks x JOIN issues bb ON bb.id = x.blocker_id WHERE x.blocked_id = i.id AND bb.state = 'open'))))
+  -- Varios valores, negaciones y fechas (docs/diseno/CALIFICADORES-DE-BUSQUEDA.md). Las listas llegan vacías, no nulas, y en
+  -- minúsculas salvo any_labels (cada elemento, nombres separados por coma: basta una de ellas).
+  AND (cardinality(sqlc.arg(any_labels)::text[]) = 0 OR NOT EXISTS (
+        SELECT 1 FROM unnest(sqlc.arg(any_labels)::text[]) AS grp(names)
+        WHERE NOT EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
+                          WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text)
+                            AND lower(l.name) = ANY(string_to_array(lower(grp.names), ',')))))
+  AND (cardinality(sqlc.arg(any_authors)::text[]) = 0 OR lower(i.author_name) = ANY(sqlc.arg(any_authors)::text[]))
+  AND (cardinality(sqlc.arg(not_authors)::text[]) = 0 OR lower(i.author_name) <> ALL(sqlc.arg(not_authors)::text[]))
+  AND (cardinality(sqlc.arg(any_assignees)::text[]) = 0 OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = ANY(sqlc.arg(any_assignees)::text[])))
+  AND (cardinality(sqlc.arg(not_assignees)::text[]) = 0 OR NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = ANY(sqlc.arg(not_assignees)::text[])))
+  AND (cardinality(sqlc.arg(not_milestones)::text[]) = 0 OR NOT EXISTS (SELECT 1 FROM milestones mf WHERE mf.id = i.milestone_id AND lower(mf.title) = ANY(sqlc.arg(not_milestones)::text[])))
+  AND (sqlc.narg(created_from)::timestamptz IS NULL OR i.created_at >= sqlc.narg(created_from)::timestamptz)
+  AND (sqlc.narg(created_to)::timestamptz IS NULL OR i.created_at < sqlc.narg(created_to)::timestamptz)
+  AND (sqlc.narg(updated_from)::timestamptz IS NULL OR i.updated_at >= sqlc.narg(updated_from)::timestamptz)
+  AND (sqlc.narg(updated_to)::timestamptz IS NULL OR i.updated_at < sqlc.narg(updated_to)::timestamptz)
+  AND (sqlc.narg(closed_from)::timestamptz IS NULL OR i.closed_at >= sqlc.narg(closed_from)::timestamptz)
+  AND (sqlc.narg(closed_to)::timestamptz IS NULL OR i.closed_at < sqlc.narg(closed_to)::timestamptz)
   AND (sqlc.arg(only_numbers)::integer[] IS NULL OR i.number = ANY(sqlc.arg(only_numbers)::integer[]))
   AND (sqlc.arg(pinned_only)::boolean = false OR i.pinned_at IS NOT NULL)
 GROUP BY i.state;
@@ -222,6 +303,7 @@ INSERT INTO issue_land_links (project_id, issue_project_id, issue_number, tx, re
 -- name: PendingFixLinks :many
 SELECT * FROM issue_land_links WHERE project_id = $1 AND rel = 'fixes' AND state = 'pending'
     AND (close_when = 'entrar' OR (close_when IN ('previo', 'verde') AND tx <= $2))
+    AND issue_project_id NOT IN (SELECT x.id FROM projects x WHERE x.issues_off) -- apagados: queda pendiente hasta encenderlos
 ORDER BY tx, issue_number;
 
 -- name: DecideFixLinks :exec
@@ -233,7 +315,9 @@ UPDATE issue_land_links SET state = 'closed', close_when = 'a_mano', applied_at 
 WHERE project_id = $1 AND issue_project_id = $2 AND issue_number = $3 AND tx = $4 AND rel = $5;
 
 -- name: AppliedFixLinks :many
-SELECT * FROM issue_land_links WHERE project_id = $1 AND rel = 'fixes' AND state = 'closed' ORDER BY tx, issue_number;
+SELECT * FROM issue_land_links WHERE project_id = $1 AND rel = 'fixes' AND state = 'closed'
+    AND issue_project_id NOT IN (SELECT x.id FROM projects x WHERE x.issues_off)
+ORDER BY tx, issue_number;
 
 -- Un `fixes` de quien no puede cerrar ese issue se queda como mención.
 -- name: DemoteFixLink :exec
@@ -270,7 +354,7 @@ SELECT l.issue_project_id, ip.slug AS issue_project_slug, l.issue_number, l.rel,
 FROM issue_land_links l
 JOIN issues i ON i.project_id = l.issue_project_id AND i.number = l.issue_number
 JOIN projects ip ON ip.id = l.issue_project_id
-WHERE l.project_id = $1 AND l.tx = $2 ORDER BY l.rel, (l.issue_project_id <> l.project_id), ip.slug, l.issue_number;
+WHERE l.project_id = $1 AND l.tx = $2 AND NOT ip.issues_off ORDER BY l.rel, (l.issue_project_id <> l.project_id), ip.slug, l.issue_number;
 
 -- name: IssueNoticeRecipients :many
 SELECT user_id FROM conv_subscriptions

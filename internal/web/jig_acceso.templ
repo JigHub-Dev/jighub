@@ -12,7 +12,7 @@ templ fromYourMachine(page, jigdProject string) {
 			<section class="seccion desde-maquina" aria-labelledby="maquina-t">
 				<h2 id="maquina-t">Desde tu máquina</h2>
 				<p class="mut">
-					Con <span class="mono">jig</span> trabajas en tu equipo y lo que entras llega al tronco del proyecto.
+					<span class="mono">jig</span> es el programa para trabajar desde tu equipo: lo que entras con él llega al tronco, la historia del proyecto.
 				</p>
 				@stepList(onboarding.RemoteSteps(jigSite(ctx), jigRemote(ctx), page, jigdProject))
 			</section>

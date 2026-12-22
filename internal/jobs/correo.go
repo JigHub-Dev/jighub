@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"jighub/internal/caducidad"
 	"jighub/internal/candado"
 	"jighub/internal/notify"
 )
@@ -46,6 +47,7 @@ func (w *flushMailWorker) Timeout(*river.Job[FlushMailArgs]) time.Duration { ret
 func (w *flushMailWorker) Work(ctx context.Context, _ *river.Job[FlushMailArgs]) error {
 	return candado.ASolas(ctx, w.pool, "jighub:correo", func(ctx context.Context) error {
 		m, failed := *w.m, 0
+		m.Status = w.pool
 		var last error
 		if send := w.m.Transport; send != nil {
 			m.Transport = func(to, subject, body, unsubscribe, hilo string) error {
@@ -56,6 +58,10 @@ func (w *flushMailWorker) Work(ctx context.Context, _ *river.Job[FlushMailArgs])
 				}
 				return err
 			}
+		}
+		// Lo revocado o renovado desde que se anotó el aviso no sale.
+		if err := caducidad.Settle(ctx, w.pool, time.Now()); err != nil {
+			slog.Warn("correo: no se pudieron cerrar los avisos de caducidad", "error", err)
 		}
 		tanda, cancel := context.WithTimeout(ctx, tandaCorreo)
 		defer cancel()

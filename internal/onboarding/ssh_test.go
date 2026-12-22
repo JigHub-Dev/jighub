@@ -288,7 +288,7 @@ func TestImportAndMirrorBySSH(t *testing.T) {
 	}
 	noKeysOnDisk(t, keys, "tras sincronizar")
 
-	if _, err := m.svc.Delete(m.ctx, owner, m.project, m.project.Slug); err != nil {
+	if _, err := m.svc.Delete(m.ctx, owner, m.project, m.project.Slug, m.visto(m.project)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.q.GetDeployKey(m.ctx, m.project.ID); !errors.Is(err, pgx.ErrNoRows) {

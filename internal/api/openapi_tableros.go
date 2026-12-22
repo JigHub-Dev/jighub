@@ -13,6 +13,12 @@ type boardCreateIn struct {
 	Visibility  string `json:"visibility,omitempty"` // private | internal (por defecto); public solo desde la web (403 web_only)
 }
 
+type boardCopyIn struct {
+	Title  string `json:"title,omitempty"` // sin él, «Copia de …»
+	Drafts bool   `json:"drafts,omitempty"`
+	Issues bool   `json:"issues,omitempty"`
+}
+
 type boardPatchIn struct {
 	Title       *string `json:"title,omitempty"`
 	Description *string `json:"description,omitempty"`
@@ -48,6 +54,37 @@ type boardPositionIn struct {
 	After  string `json:"after,omitempty"`
 }
 
+type boardMyViewIn struct {
+	Name    string   `json:"name"`
+	Layout  string   `json:"layout"` // table | board | roadmap
+	Filter  string   `json:"filter,omitempty"`
+	Sort    string   `json:"sort,omitempty"`
+	Desc    bool     `json:"desc,omitempty"`
+	Group   string   `json:"group,omitempty"`
+	Columns []string `json:"columns,omitempty"`
+	Field   string   `json:"field,omitempty"`
+	Dates   string   `json:"dates,omitempty"`
+	Start   string   `json:"start,omitempty"`
+	Scale   string   `json:"scale,omitempty"` // weeks | months
+}
+
+type boardMyViewPatch struct {
+	Name    *string   `json:"name,omitempty"`
+	Filter  *string   `json:"filter,omitempty"`
+	Sort    *string   `json:"sort,omitempty"`
+	Desc    *bool     `json:"desc,omitempty"`
+	Group   *string   `json:"group,omitempty"`
+	Columns *[]string `json:"columns,omitempty"`
+	Field   *string   `json:"field,omitempty"`
+	Dates   *string   `json:"dates,omitempty"`
+	Start   *string   `json:"start,omitempty"`
+	Scale   *string   `json:"scale,omitempty"`
+}
+
+type boardDefaultViewIn struct {
+	View string `json:"view"` // id de una vista del tablero o propia; vacío quita la elegida
+}
+
 type boardFieldsOut struct {
 	Data []boardFieldJSON `json:"data"`
 }
@@ -61,8 +98,18 @@ func init() {
 		"GET " + g: {Tag: tBoards, Summary: "Tableros de una organización", Public: true, Perm: authz.OrgRead, List: true, Resp: boardJSON{}, Query: paged(), Desc: "Solo los que puedes leer."},
 		"POST " + g: {Tag: tBoards, Summary: "Crear un tablero", Perm: authz.OrgProjectCreate, Body: boardCreateIn{}, Resp: boardJSON{}, Status: 201,
 			Desc: "Nace con el campo «Estado» y las vistas Tabla y Tablero."},
-		"GET " + g + "/{number}":        {Tag: tBoards, Summary: "Un tablero", Public: true, Perm: authz.OrgRead, Resp: boardDetailJSON{}, Desc: "Con sus campos, vistas, reglas y el avance de cada opción o iteración."},
-		"PATCH " + g + "/{number}":      {Tag: tBoards, Summary: "Cambiar un tablero", Perm: authz.OrgProjectCreate, Body: boardPatchIn{}, Resp: boardJSON{}, Desc: "Título, descripción, visibilidad, o cerrarlo y reabrirlo con `closed`. Hacerlo público responde 403 `web_only`: se hace en la web, con la identidad confirmada."},
+		"POST " + g + "/{number}/copy": {Tag: tBoards, Summary: "Copiar un tablero", Perm: authz.OrgProjectCreate, Body: boardCopyIn{}, Resp: boardJSON{}, Status: 201,
+			Desc: "Copia privada en la misma organización: campos, opciones, iteraciones, límites de columna, vistas y reglas; con `drafts`, los borradores; con `issues`, los issues de proyectos que puedes leer. Hasta 500 tarjetas (422 si hay más). `items` dice cuántas lleva."},
+		"GET " + g + "/{number}":   {Tag: tBoards, Summary: "Un tablero", Public: true, Perm: authz.OrgRead, Resp: boardDetailJSON{}, Desc: "Con sus campos, vistas, reglas y el avance de cada opción o iteración."},
+		"PATCH " + g + "/{number}": {Tag: tBoards, Summary: "Cambiar un tablero", Perm: authz.OrgProjectCreate, Body: boardPatchIn{}, Resp: boardJSON{}, Desc: "Título, descripción, visibilidad, o cerrarlo y reabrirlo con `closed`. Hacerlo público responde 403 `web_only`: se hace en la web, con la identidad confirmada."},
+		"POST " + g + "/{number}/my-views": {Tag: tBoards, Summary: "Guardar una vista propia", Perm: authz.OrgRead, Body: boardMyViewIn{}, Resp: viewJSON{}, Status: 201,
+			Desc: "Solo la ve quien la guarda; no cambia las del tablero. Para una persona que puede leer el tablero (un agente recibe 403). `name` de 1 a 40; hasta 20 por tablero y 200 por organización, y 4 KiB de configuración (422)."},
+		"PATCH " + g + "/{number}/my-views/{id}": {Tag: tBoards, Summary: "Cambiar una vista propia", Perm: authz.OrgRead, Body: boardMyViewPatch{}, Resp: viewJSON{},
+			Desc: "Lo que no va se queda; el tipo no cambia. La de otra persona o una del tablero responde 404."},
+		"DELETE " + g + "/{number}/my-views/{id}": {Tag: tBoards, Summary: "Borrar una vista propia", Perm: authz.OrgRead, NoContent: true,
+			Desc: "Si era la elegida para abrir el tablero, deja de haber elegida. La de otra persona responde 404."},
+		"PUT " + g + "/{number}/default-view": {Tag: tBoards, Summary: "Elegir en qué vista se me abre el tablero", Perm: authz.OrgRead, Body: boardDefaultViewIn{}, NoContent: true,
+			Desc: "Vale una vista del tablero o una propia, y solo para quien llama. `view` vacío vuelve a la primera."},
 		"GET " + g + "/{number}/fields": {Tag: tBoards, Summary: "Campos de un tablero", Public: true, Perm: authz.OrgRead, Resp: boardFieldsOut{}},
 		"POST " + g + "/{number}/fields": {Tag: tBoards, Summary: "Crear un campo", Perm: authz.OrgProjectCreate, Body: boardFieldIn{}, Resp: boardFieldJSON{}, Status: 201,
 			Desc: "Un campo `iteration` genera `count` iteraciones consecutivas de `days` días desde `starts_on`."},
@@ -73,6 +120,23 @@ func init() {
 				Param{Name: "sort", In: "query", Type: "string", Desc: "Columna o nombre de campo por el que ordenar. Sin `sort`, el orden manual del tablero."},
 				Param{Name: "order", In: "query", Type: "string", Enum: []string{"asc", "desc"}, Desc: "Sentido del orden."}),
 			Desc: "Solo los ítems cuyo proyecto puedes leer. La cabecera `X-Total-Count` trae el total tras el filtro."},
+		"GET " + g + "/{number}/schedule": {Tag: tBoards, Summary: "Cronograma de un tablero", Public: true, Perm: authz.OrgRead, Resp: scheduleJSON{},
+			Query: []Param{
+				{Name: "q", In: "query", Type: "string", Desc: "El mismo filtro que en los ítems."},
+				{Name: "iteration", In: "query", Type: "string", Desc: "Campo de iteración (id o nombre). Sin él, el primero; `none`, ninguno."},
+				{Name: "start", In: "query", Type: "string", Desc: "Campo de fecha de inicio (id o nombre). Sin él, ninguno."},
+				{Name: "date", In: "query", Type: "string", Desc: "Campo de fecha de fin (id o nombre). Sin él, el primero que no sea el de inicio; `none`, ninguno."},
+				{Name: "limit", In: "query", Type: "integer", Desc: "Ítems, de 1 a 500 (100 si no dices nada)."},
+			},
+			Desc: "Ítems por fecha (campo de fecha, iteración o hito del issue, y el inicio propio si se pide), lo que esperan y los hitos con fecha. Solo lo que puedes leer. `truncated` dice que hubo recorte."},
+		"GET " + g + "/{number}/charts": {Tag: tBoards, Summary: "Cifras de las gráficas de un tablero", Public: true, Perm: authz.OrgRead, Resp: chartsJSON{},
+			Query: []Param{
+				{Name: "by", In: "query", Type: "string", Desc: "Reparto: `apertura`, `persona`, `tipo`, `proyecto`, `hito` o un campo de selección o iteración (id o nombre). Sin él, el primer campo."},
+				{Name: "q", In: "query", Type: "string", Desc: "El mismo filtro que en los ítems (500 caracteres como mucho)."},
+				{Name: "iteration_field", In: "query", Type: "string", Desc: "Campo de iteración (id o nombre). Sin él, el primero; `none`, ninguno."},
+				{Name: "iteration", In: "query", Type: "string", Desc: "Id de la iteración del día a día. Sin él, la de hoy o la última empezada."},
+			},
+			Desc: "Reparto de ítems, hechos frente a total por iteración y el día a día de una. Solo lo que puedes leer. Las personas van por nombre, no por cantidad."},
 		"POST " + g + "/{number}/items": {Tag: tBoards, Summary: "Añadir un ítem", Perm: authz.OrgProjectCreate, Body: boardItemIn{}, Resp: boardItemJSON{}, Status: 201,
 			Desc: "Un issue por su referencia `proyecto#12`, o un borrador con título. Aplica la regla «al añadir»."},
 		"DELETE " + g + "/{number}/items/{item}": {Tag: tBoards, Summary: "Quitar un ítem", Perm: authz.OrgProjectCreate, NoContent: true, Desc: "El issue no se toca; un borrador se pierde."},

@@ -1,7 +1,9 @@
 package web
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -23,5 +25,19 @@ func TestDescargasTopeTotal(t *testing.T) {
 	g.salir(a)
 	if !g.entrar(c) {
 		t.Fatal("al salir una debe entrar otra")
+	}
+}
+
+// /oauth niega diciendo cuántas peticiones caben y cuánto falta.
+func TestOAuthAllowDiceElTope(t *testing.T) {
+	l := newLimiter(2, time.Minute)
+	for i := 0; i < 2; i++ {
+		if _, _, ok := l.oauthAllow("203.0.113.9"); !ok {
+			t.Fatal("caben dos")
+		}
+	}
+	over, retry, ok := l.oauthAllow("203.0.113.9")
+	if ok || retry <= 0 || retry > time.Minute || !strings.Contains(over, "máximo de 2 peticiones de OAuth") {
+		t.Fatalf("%v %v %q", ok, retry, over)
 	}
 }

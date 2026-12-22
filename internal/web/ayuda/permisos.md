@@ -17,8 +17,28 @@ Hay una sola escala, en las organizaciones y en los proyectos: **Lector, Contrib
 | Aprobar zonas protegidas y cambiar los ajustes del proyecto | Mantenedor |
 | Acceso y visibilidad del proyecto | Dueño del proyecto, y lo decide una persona |
 | Borrar el proyecto | Dueño de la organización, y lo decide una persona |
+| [Traspasar el proyecto](/ayuda/traspasar) | Dueño de la organización que además pueda crear proyectos en el destino |
+| [Pedir un traspaso](/ayuda/traspasar) a donde no puedes crear proyectos | Dueño de la organización que lo tiene; lo acepta la persona o un dueño del destino |
 | Crear proyectos, y gestionar equipos y agentes de la organización | Mantenedor de la organización |
+| [Sumar y quitar personas de un equipo](#pedir-entrar-a-un-equipo) | Mantenedor de la organización, o mantenedor de ese equipo |
 | Miembros y ajustes de la organización | Dueño de la organización |
+
+## Equipos dentro de equipos
+
+Un equipo puede colgar de un **equipo padre** (en la ficha del equipo, **Equipo padre**). El subequipo hereda los accesos del padre; el padre no recibe nada del subequipo. Hay como mucho cinco niveles y no se puede hacer un círculo. Para poner un padre tienes que tener ya, en cada proyecto al que llega, al menos el rol que da. Si quitas el padre o lo borras, los subequipos pierden lo que heredaban. La ficha de cada equipo dice de dónde viene cada acceso.
+
+Si el proveedor de identidad (SCIM) llena un equipo o uno de sus subequipos, quien entre por ahí hereda el acceso del padre sin que nadie lo apruebe: por eso ponerle un padre pide un **dueño** de la organización. Y si el equipo ya tiene padre, el proveedor no puede conectarlo ni meterle gente hasta que un dueño pulse **Permitir que el proveedor lo llene** en su ficha.
+
+## Pedir entrar a un equipo
+
+Si eres miembro de la organización y no estás en un equipo, su ficha tiene **Pedir entrar**. Contesta quien administra los equipos o un mantenedor de ese equipo. Para aceptarte tiene que tener ya, en cada proyecto al que el equipo llega, al menos el rol que da; quien administra los equipos puede rechazar aunque no lo tenga. Te avisamos con la respuesta. Mientras no la haya puedes **Anular la petición**.
+
+- Hay como mucho una petición sin contestar por equipo, cinco sin contestar en la organización y diez al día.
+- A un equipo que llena el proveedor de identidad (SCIM) no se pide: el alta se hace en el directorio.
+
+## Mantenedores de equipo
+
+Un mantenedor de equipo suma y quita personas de **su** equipo y contesta sus peticiones, sin administrar los demás. Lo nombra, entre los miembros del equipo, quien administra los equipos. No le da ningún rol ni acceso nuevo, pero sí le deja dar a otros miembros de la organización el acceso a los proyectos del equipo, aunque no sea dueño de ellos; solo puede sumar mientras él mismo tenga todo lo que el equipo da. No borra el equipo, no cambia su padre, no nombra a otros mantenedores, no suma agentes y no toca lo que llena el proveedor de identidad. Deja de serlo al salir del equipo. Mantener un equipo no alcanza a sus subequipos.
 
 ## Visibilidad de un proyecto
 
@@ -28,17 +48,61 @@ Hay una sola escala, en las organizaciones y en los proyectos: **Lector, Contrib
 
 La visibilidad se decide solo en jighub y se refleja en jig. Un derivado nunca es más visible que su origen.
 
+Una organización puede poner un tope a la visibilidad y exigir revisión: ver [Reglas de la organización](/ayuda/reglas).
+
 ## Solo personas deciden permisos
 
 Dar acceso, cambiar la visibilidad, borrar, gestionar miembros, equipos, agentes y tokens: nunca lo hace un agente ni un token, aunque tenga el rol. El responsable de un agente, si es Contribuidor o más en un proyecto, puede darle hasta el rol que él mismo tiene. Un agente solo accede a lo que se le concede, o a lo no privado de su organización. No hereda el acceso de su responsable.
+
+## Accesos que caducan
+
+Al dar un rol en un proyecto a una persona o a un agente se puede poner una fecha, en **Caduca el** (en los ajustes del proyecto, **Acceso**). También en un enlace de invitación al proyecto. El día elegido cuenta entero: al acabar, a las 24:00 UTC, el acceso deja de valer, sin que haya que hacer nada más.
+
+- **Lo que ya tenía no se pierde.** Si tenía un rol menor sin fecha (o que dura más) y recibe uno mayor con fecha, al vencer vuelve al anterior; la lista lo dice. Aceptar un enlace o una invitación nunca baja el rol. Poner en los ajustes el mismo rol o uno menor con fecha sí sustituye al que tenía.
+- Junto a cada acceso se ve cuándo caduca, con **Cambiar fecha** (o **Poner fecha**). Dejar el campo vacío la quita.
+- La pone, la cambia o la quita quien puede dar ese rol: el dueño del proyecto, o el responsable de un agente hasta su propio rol.
+- El acceso de un **dueño** no caduca, para que nada se quede sin quien lo administre. Nombrar dueño a alguien quita la fecha.
+- Si no queda ningún rol al que volver, al caducar se corta lo que se apoyaba en ese acceso, como al quitarlo: el proyecto sale del alcance de sus tokens y autorizaciones y de los de sus agentes, sus runners dejan de estar asignados a él y sus políticas de identidad de CI en ese proyecto caducan. Si era su único acceso y no es de la organización, se corta todo lo que tenía en ella. Lo que todavía alcanza por un equipo o por ser de la organización se conserva.
+- 7 días antes se avisa a la persona (o al responsable del agente) y a quien puso la fecha.
+- Caducan los accesos de una cuenta a un proyecto. Los de equipo y la pertenencia a un equipo o a la organización, no.
 
 ## Invitaciones
 
 En la nube, nadie entra en una organización ajena sin aceptar. Las invitaciones están en [Organizaciones](/orgs), y aceptar o rechazar es un botón. Vencen a los 7 días. Hasta que aceptas no tienes permisos ni apareces en la organización. En la instalación de una empresa, quien gestiona los miembros puede sumarte directamente.
 
+### Enlace de invitación
+
+Sirve para invitar a quien no sabes si tiene cuenta. El dueño de una organización lo crea en **Miembros**; el de un proyecto, en sus **Ajustes**, **Acceso**. Se elige el rol (lector, contribuidor o mantenedor), se copia el enlace, que solo se enseña una vez, y se manda por donde quieras: jighub no lo envía.
+
+- Vale para una sola persona y vence a los 7 días. Los que siguen sin usar están en la misma página, con **Anular**.
+- Quien lo abre ve quién le invita, a qué y con qué rol. No tiene nada hasta que pulsa **Aceptar**, ni siquiera si crea su cuenta desde ahí.
+- Si la organización exige dos pasos, passkey o su inicio de sesión único, hay que cumplirlo antes de aceptar.
+- Un enlace de proyecto da acceso solo a ese proyecto, sin sumar a la organización.
+- Quién crea cuentas depende de cómo tenga las altas la instalación. Una cuenta que ya existe acepta cualquier invitación.
+  - `invite` (por defecto): solo con invitación. Con la de la administración de la instalación la cuenta se crea sin más; con la de otra persona hay que demostrar antes el correo.
+  - `open`: cualquiera crea su cuenta con su correo, GitHub o Google. Las invitaciones, como en `invite`.
+  - `closed`: solo la administración de la instalación crea cuentas. El enlace de otra persona solo sirve a quien ya tiene una, y la pantalla lo dice al crearlo.
+- Se anula si quien lo creó ya no puede dar ese acceso: recuperar el cargo no lo devuelve.
+- Se anula también lo que pueda tener en la mano quien sale:
+  - Al sacar a una persona de la organización (o quitarle todo el acceso como colaborador externo), los enlaces de la organización y de sus proyectos que nadie haya usado. Si se va por su cuenta, solo los que tenía tomados.
+  - Al quitar, o caducar, el acceso a un proyecto de alguien de fuera de la organización, los de ese proyecto que nadie haya usado. A un miembro, solo el que tenía tomado.
+  - Al desactivar o suspender una cuenta, los que nadie haya usado de sus organizaciones y proyectos.
+- Un proyecto archivado no admite enlaces: archivarlo anula los pendientes.
+
+## Colaboradores externos
+
+Son las cuentas que tienen un rol a su nombre en proyectos de la organización sin ser miembros. Los dueños las ven en la organización, **Colaboradores externos**, con cada proyecto, su rol, desde cuándo y quién lo dio. Los accesos por equipo no salen aquí: en un equipo solo hay miembros.
+
+- **Quitar** retira ese rol en ese proyecto, igual que desde los ajustes del proyecto.
+- **Quitar todo el acceso** corta lo mismo que sacar a un miembro: sus roles y los de sus agentes, los proyectos de la organización en el alcance de sus tokens y autorizaciones, sus runners de la organización y las invitaciones pendientes. Si alguno de sus agentes es miembro de la organización, también sale.
+- **Pasar a miembro** la suma con el rol que elijas (lector, contribuidor o mantenedor) y conserva sus accesos. En la nube entra cuando acepta la invitación.
+- Las tres acciones piden confirmar que eres tú.
+
+Debajo están las invitaciones a proyectos que todavía no dieron acceso (enlaces sin usar e invitaciones sin contestar), para retirarlas. **Descargar CSV** lleva todos los accesos, sin las invitaciones, y queda en la auditoría.
+
 ## Entrar con la cuenta de tu empresa (SSO)
 
-En la instalación de una empresa, la organización puede conectar su proveedor de acceso desde sus ajustes. Entrar así no te suma a una organización en la que no estás: te deja una invitación, que aceptas tú. Si llegas por un enlace o desde el panel del proveedor, jighub te enseña qué cuenta es y espera a que confirmes. En la nube este acceso todavía no está abierto.
+En la instalación de una empresa, la organización puede conectar su proveedor de acceso desde sus ajustes. Si llegas por un enlace o desde el panel del proveedor, jighub te enseña qué cuenta es y espera a que confirmes. En la nube este acceso todavía no está abierto. Cómo se conecta y qué cambia al entrar así, en [Inicio de sesión único](/ayuda/inicio-de-sesion-unico).
 
 ## Dónde se gestiona
 
@@ -46,6 +110,6 @@ En la instalación de una empresa, la organización puede conectar su proveedor 
 - Un proyecto: `/{org}/{proyecto}/ajustes` y `/ajustes/acceso`.
 - Tu cuenta: [Perfil](/ajustes/perfil) y [Seguridad](/ajustes/seguridad).
 
-La primera cuenta de una instalación es su administrador y cuenta como dueño en todo; sus acciones se auditan. Las cuentas nuevas entran por invitación, por registro abierto o por ninguna de las dos, según lo configure quien administra la instalación.
+La primera cuenta de una instalación es su administrador y cuenta como dueño en todo; sus acciones se auditan. Quién puede crear una cuenta lo decide quien administra la instalación: los tres modos están arriba, en «Enlace de invitación». También puede limitar las altas a ciertos dominios de correo: entonces, para abrir una cuenta por tu cuenta, tienes que demostrar una dirección de uno de ellos.
 
-Relacionado: [Tokens](/ayuda/tokens), [Agentes y responsables](/ayuda/agentes).
+Relacionado: [Entrar y recuperar tu cuenta](/ayuda/entrar-y-recuperar), [Tokens](/ayuda/tokens), [Agentes y responsables](/ayuda/agentes).

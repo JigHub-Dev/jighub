@@ -34,6 +34,7 @@ func (s *Server) registerRevertir(p *http.ServeMux) {
 	p.HandleFunc("GET "+b, s.project(s.revertOpen))
 	// writer(project.propose) pone el tope del cuerpo y los bloqueos de la comunidad, como al editar; revertGate exige `project.land`.
 	p.HandleFunc("POST "+b, s.project(s.writer(authz.ProjectPropose, s.revertPost)))
+	s.registerRevertirVarios(p)
 }
 
 // forgetReverted olvida lo guardado al revertir @tx: la punta se movió y sin ello la página del cambio nuevo diría que «todavía no
@@ -75,6 +76,8 @@ type RevertirVM struct {
 	Later              []uint64 // los @N posteriores que chocan, del más nuevo al más viejo
 	Zones              []string
 	Files              []RevertirFile
+	// Blocked dice por qué aquí no se revierte solo (revisión exigida); vacío si se puede.
+	Blocked string
 }
 
 // OpenFiles dice si los diffs salen desplegados: con pocos archivos.
@@ -232,6 +235,16 @@ func (s *Server) revertPreview(w http.ResponseWriter, r *http.Request, ref Proje
 		return
 	}
 	vm.Reason, vm.Alert, vm.Nothing, vm.Zones = reason, alert, nothing, preview.Zones
+	if shown != nil {
+		var review *jigd.ReviewError
+		switch err := s.jd.CheckRevert(ctx, ref.Project.JigdProject, tx); {
+		case errors.As(err, &review):
+			vm.Blocked, vm.Alert = review.UserMessage(), ""
+		case err != nil:
+			s.jigdFail(w, r, err)
+			return
+		}
+	}
 	vm.showClashes(preview.Clashes)
 	s.render(w, r, status, revertPage(vm))
 }
@@ -261,6 +274,17 @@ func (s *Server) revertPost(w http.ResponseWriter, r *http.Request, ref ProjectR
 	}
 	if msg := revert.CheckReason(reason); msg != "" {
 		s.revertPreview(w, r, ref, u, tx, http.StatusUnprocessableEntity, reason, msg)
+		return
+	}
+	// Los frenos de entrada (tokens/puerta.go): `revert` no pasa por la guardia de `land`, se pregunta aquí.
+	if err := s.entryAllowed(ctx, ref.Project.JigdProject, "", 0); err != nil {
+		var shut *jigd.ClosedGate
+		if !errors.As(err, &shut) {
+			s.logErr(r, err)
+			s.revertFail(w, r, err)
+			return
+		}
+		s.revertPreview(w, r, ref, u, tx, http.StatusForbidden, reason, shut.Motivo)
 		return
 	}
 	svc := s.reverter()

@@ -131,6 +131,9 @@ func (s *Service) CreateMarker(ctx context.Context, p store.Project, who Actor, 
 	if err := needReason(reason); err != nil {
 		return err
 	}
+	if err := s.GuardName(ctx, p, who, name); err != nil {
+		return err
+	}
 	return markerError(s.jig.MarkCreate(ctx, p.JigdProject, name, kind, tx, reason, who.Name), name)
 }
 
@@ -162,6 +165,9 @@ func (s *Service) MoveMarker(ctx context.Context, p store.Project, who Actor, na
 	if err := needReason(reason); err != nil {
 		return err
 	}
+	if err := s.GuardName(ctx, p, who, name); err != nil {
+		return err
+	}
 	return markerError(s.jig.MarkMove(ctx, p.JigdProject, name, tx, reason, who.Name), name)
 }
 
@@ -174,6 +180,9 @@ func (s *Service) DeleteMarker(ctx context.Context, p store.Project, who Actor, 
 	if err := needReason(reason); err != nil {
 		return err
 	}
+	if err := s.GuardName(ctx, p, who, name); err != nil {
+		return err
+	}
 	return markerError(s.jig.MarkDelete(ctx, p.JigdProject, name, reason, who.Name), name)
 }
 
@@ -183,6 +192,10 @@ func (s *Service) EnsureFixedTag(ctx context.Context, p store.Project, who Actor
 	ctx = signedBy(ctx, who)
 	if err := ValidMarkerName(name); err != nil {
 		return &Error{Msg: err.Error()}
+	}
+	// Antes de mirar si ya existe: publicar sobre un marcador protegido puesto por otro también pide mantener.
+	if err := s.GuardName(ctx, p, who, name); err != nil {
+		return err
 	}
 	res, err := s.jig.Markers(ctx, p.JigdProject)
 	if err != nil {

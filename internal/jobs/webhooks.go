@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,6 +32,7 @@ type deliverWebhookWorker struct {
 	river.WorkerDefaults[DeliverWebhookArgs]
 	svc   *webhooks.Service
 	turns *turns
+	waits sync.Map // id del trabajo -> espera que pidió el destino (429), para NextRetry
 }
 
 func (w *deliverWebhookWorker) Work(ctx context.Context, job *river.Job[DeliverWebhookArgs]) error {
@@ -50,14 +52,21 @@ func (w *deliverWebhookWorker) Work(ctx context.Context, job *river.Job[DeliverW
 		return err
 	}
 	if res.Retry {
+		if res.After > 0 && job.Attempt < job.MaxAttempts {
+			w.waits.Store(job.ID, res.After)
+		}
 		return &retryError{msg: res.Err}
 	}
 	return nil
 }
 
-// NextRetry da la espera exponencial entre intentos.
+// NextRetry da la espera exponencial entre intentos, o la que pidió el destino si es más larga.
 func (w *deliverWebhookWorker) NextRetry(job *river.Job[DeliverWebhookArgs]) time.Time {
-	return time.Now().Add(webhooks.Backoff(job.Attempt))
+	wait := webhooks.Backoff(job.Attempt)
+	if asked, ok := w.waits.LoadAndDelete(job.ID); ok {
+		wait = max(wait, asked.(time.Duration))
+	}
+	return time.Now().Add(wait)
 }
 
 // Timeout deja un margen sobre el tope de la petición HTTP.

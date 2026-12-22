@@ -38,7 +38,7 @@ func notesOf(t *testing.T, c *jigd.Client, project string, tx uint64) (out []str
 // Por el socket la nota sale a nombre de quien se diga, y resolver el reparo la cierra.
 func TestRealNotaPorElSocket(t *testing.T) {
 	jd := jigdtest.Start(t)
-	jd.Import("notas", map[string]string{"a.txt": "a\n"})
+	jd.Create("notas", map[string]string{"a.txt": "a\n"})
 	ctx := context.Background()
 	c := jigd.New(jd.Socket)
 	id, err := c.Note(ctx, "notas", 1, "review-concern", "ojo con esto", "bea")
@@ -72,7 +72,7 @@ func TestRealNotaPorRed(t *testing.T) {
 		t.Fatal(err)
 	}
 	jd, public, cert := netJigd(t, keys)
-	jd.Import("notas", map[string]string{"a.txt": "a\n"})
+	jd.Create("notas", map[string]string{"a.txt": "a\n"})
 	c, err := jigd.NewNet(jigd.NetConfig{URL: public, CAFile: cert, Auth: scopedAuth{keys: keys, aud: public, ana: ana, grant: func(asked string) string { return asked }}})
 	if err != nil {
 		t.Fatal(err)

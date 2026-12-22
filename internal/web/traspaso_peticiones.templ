@@ -1,0 +1,128 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/store"
+	"jighub/internal/web/ui"
+)
+
+// incomingTransfers son las peticiones de traspaso por contestar, en Organizaciones.
+templ incomingTransfers(rows []store.ListIncomingTransferRequestsRow) {
+	if len(rows) > 0 {
+		<section class="seccion" id="traspasos" aria-labelledby="tra-rec-t">
+			<h2 id="tra-rec-t">Proyectos que te quieren pasar</h2>
+			<p class="mut">Hasta que aceptes no tienes acceso a ellos. Abre la petición para ver qué llega y qué se pierde.</p>
+			<ul class="filas" role="list">
+				for _, t := range rows {
+					<li class="fila">
+						<div class="fila-id">
+							<div>
+								<b class="mono">{ t.OriginSlug }/{ t.ProjectSlug }</b>
+								<small>
+									para <span class="mono">{ "@" + t.DestSlug }</span> · de <span class="mono">{ "@" + t.RequestedBy }</span> · vence { fecha(t.ExpiresAt.Time) }
+								</small>
+							</div>
+						</div>
+						<div class="fila-acciones">
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver la petición", Small: true, Href: transferRequestURL(t.DestSlug, t.ID)})
+						</div>
+					</li>
+				}
+			</ul>
+		</section>
+	}
+}
+
+templ incomingTransferPage(vm IncomingTransferVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Recibir { vm.T.Origin }/{ vm.T.Slug }</h1>
+					<p>{ "@" + vm.T.RequestedBy } quiere pasarlo a { "@" + vm.T.Dest.Slug }. La petición vence el { fecha(vm.T.Expires) }.</p>
+				</div>
+			</header>
+			<section class="seccion" aria-labelledby="lle-t">
+				<h2 id="lle-t">Lo que llega</h2>
+				<p>
+					Código, historia, issues, propuestas, discusiones, wiki, versiones y sus ajustes. Cuenta en el cupo de proyectos y de espacio de
+					{ vm.T.Dest.Slug }, desde ese momento mandan sus reglas y tú quedas como dueño del proyecto.
+				</p>
+				<p>
+					switch vm.T.Visibility {
+						case "public":
+							<strong>Es público y seguirá público.</strong>
+						case "internal":
+							<strong>Hoy es interno y llegará privado.</strong>
+						default:
+							Es privado y llegará privado.
+					}
+				</p>
+				<p>{ vm.Keeps() }</p>
+				<p class="mut">Hasta que aceptes no ves nada de dentro. Después puedes quitar accesos en los ajustes del proyecto.</p>
+			</section>
+			<section class="seccion" aria-labelledby="pie-t">
+				<h2 id="pie-t">Lo que se borra o se quita</h2>
+				<ul>
+					for _, line := range vm.Losses() {
+						<li>{ line }</li>
+					}
+				</ul>
+			</section>
+			<section class="seccion" aria-labelledby="res-t">
+				<h2 id="res-t">Tu respuesta</h2>
+				<form method="post" action={ templ.SafeURL(transferRequestURL(vm.T.Dest.Slug, vm.T.ID)) } class="form">
+					<input type="hidden" name="visibilidad" value={ vm.T.Visibility }/>
+					<input type="hidden" name="accesos" value={ strconv.Itoa(vm.T.Kept) }/>
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aceptar el proyecto", Type: "submit", Attrs: templ.Attributes{"name": "respuesta", "value": "aceptar"}})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rechazar", Type: "submit", Attrs: templ.Attributes{"name": "respuesta", "value": "rechazar"}})
+					</div>
+				</form>
+			</section>
+		</div>
+	}
+}
+
+// transferAskSection es pedir el traspaso a quien no se administra, en la pantalla de traspaso del proyecto.
+templ transferAskSection(vm TransferVM) {
+	if vm.Preview.Pending != nil {
+		<section class="seccion" aria-labelledby="ped-t">
+			<h2 id="ped-t">Petición sin contestar</h2>
+			<p>
+				Pedida a <span class="mono">{ "@" + vm.Preview.Pending.DestSlug }</span>, vence el { fecha(vm.Preview.Pending.ExpiresAt.Time) }.
+				El proyecto no cambia hasta que la acepten.
+			</p>
+			if vm.Preview.Pending.RequestedBy != "" {
+				<p class="mut">La mandó <span class="mono">{ "@" + vm.Preview.Pending.RequestedBy }</span>.</p>
+			}
+			<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/traspasar/anular") } class="form">
+				<input type="hidden" name="id" value={ vm.Preview.Pending.ID.String() }/>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Anular la petición", Type: "submit"})
+				</div>
+			</form>
+		</section>
+	} else if !vm.Archived {
+		<section class="seccion" aria-labelledby="ped-t">
+			<h2 id="ped-t">Pedírselo a otra persona u organización</h2>
+			<p>
+				Para donde no puedes crear proyectos. La persona, o un dueño de la organización, lo acepta o lo rechaza en 7 días y hasta
+				entonces no gana ningún acceso. Si acepta, pasa lo mismo que en un traspaso directo: pierdes el acceso que tienes por ser de
+				{ vm.Ref.Org.Slug }.
+			</p>
+			<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/traspasar/pedir") } class="form" autocomplete="off">
+				@ui.Field(ui.FieldProps{ID: "p-dest", Label: "Nombre de la persona u organización"}) {
+					<input class="entrada mono" id="p-dest" name="destino" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required/>
+				}
+				@ui.Field(ui.FieldProps{ID: "p-conf", Label: "Escribe " + vm.Ref.Project.Slug + " para confirmar"}) {
+					<input class="entrada mono" id="p-conf" name="confirmar" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required/>
+				}
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Pedir el traspaso", Type: "submit"})
+				</div>
+			</form>
+		</section>
+	}
+}

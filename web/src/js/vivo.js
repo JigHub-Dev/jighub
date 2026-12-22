@@ -48,6 +48,13 @@ document.addEventListener('htmx:beforeRequest', (e) => {
     if (t.value !== t.defaultValue) guardados.set(t.id, { v: t.value, base: t.form?.querySelector('input[name=base]')?.value })
 })
 
+// El refresco pide el mismo tramo de la conversación que se está leyendo, no el de partida.
+document.addEventListener('htmx:configRequest', (e) => {
+  if (!e.detail?.elt?.matches?.('[data-vivo-pagina]')) return
+  const q = new URLSearchParams(location.search)
+  for (const p of ['tras', 'hilo', 'desde', 'comentario', 'rtras', 'revision']) if (q.has(p)) e.detail.parameters[p] = q.get(p)
+})
+
 document.addEventListener('htmx:afterSettle', (e) => {
   const reg = region()
   if (!reg || !e.detail || !e.detail.elt || e.detail.elt.id !== 'cambio-vivo') return

@@ -22,6 +22,17 @@ const named = 3
 const installationSays = "No queda sitio en el servidor para esto. No es por tu cuenta y lo tuyo no se toca: se puede leer, " +
 	"descargar y borrar. Vuelve a probar más tarde o avisa a quien administra la instalación."
 
+// UploadsRule es lo que hay que saber de una subida que no entró. jig no dice cuándo la suelta: no se promete un plazo.
+const UploadsRule = "Lo que se sube cuenta en el espacio del proyecto mientras está en el servidor. Un cambio rechazado puede ocuparlo hasta la siguiente limpieza."
+
+// UploadsNote dice cuánto de lo ocupado son subidas que no entraron. Vacío si no hay o no se sabe.
+func UploadsNote(bytes int64) string {
+	if bytes <= 0 {
+		return ""
+	}
+	return "De lo que ocupa, " + quota.Size(bytes) + " son subidas que todavía no entraron."
+}
+
 // Explain es el aviso de «no queda sitio» para quien lo recibe: cuánto ocupa el dueño del espacio que gasta org, qué proyectos
 // pesan más (solo los que viewer puede ver) y cómo salir. need es lo que se quería meter (0: no se sabe). Vacío si ahí no hay
 // tope o no se puede leer: quien llama deja entonces su mensaje.
@@ -50,11 +61,30 @@ func (s *Service) Explain(ctx context.Context, org, viewer uuid.UUID, need int64
 		msg += " y esto necesita unos " + quota.Size(need)
 	}
 	msg += "."
+	if note := UploadsNote(s.visibleUploads(ctx, ov, viewer)); note != "" {
+		msg += " " + note
+	}
 	if heavy := s.heaviest(ctx, ov, viewer); heavy != "" {
 		msg += " Lo que más pesa: " + heavy + "."
 	}
-	return msg + " Para hacer sitio, borra adjuntos de versiones o la copia de tus propuestas cerradas o unidas en Ajustes → Espacio. Si borras un proyecto, la copia que se guarda de él sigue " +
-		"contando hasta que caduca. Quitar archivos del código no libera nada: el historial los conserva. La administración de la instalación puede subir el tope."
+	return msg + " Para hacer sitio, borra adjuntos de versiones, retira versiones de paquetes o borra la copia de tus propuestas cerradas o unidas en Ajustes → Espacio. Si borras un proyecto, la copia que se guarda de él sigue " +
+		"contando hasta que caduca. Quitar archivos del código no libera nada: el historial los conserva. " + UploadsRule + " La administración de la instalación puede subir el tope."
+}
+
+// sees dice si viewer puede ver el proyecto.
+func (s *Service) sees(ctx context.Context, viewer uuid.UUID, p Project) bool {
+	row, err := store.New(s.pool).GetProjectByID(rls.WithOrg(ctx, p.OrgID), p.ID)
+	return err == nil && s.CanRead != nil && s.CanRead(ctx, viewer, row)
+}
+
+// visibleUploads suma las subidas sin entrar de los proyectos que viewer puede ver; las de los demás van solo en el total.
+func (s *Service) visibleUploads(ctx context.Context, ov Overview, viewer uuid.UUID) (n int64) {
+	for _, p := range ov.Projects {
+		if p.Uploads() > 0 && s.sees(ctx, viewer, p) {
+			n += p.Uploads()
+		}
+	}
+	return n
 }
 
 // heaviest enumera los proyectos que más pesan (código, historial y adjuntos) y cuenta aparte los que viewer no puede ver.
@@ -66,9 +96,11 @@ func (s *Service) heaviest(ctx context.Context, ov Overview, viewer uuid.UUID) s
 	for _, r := range ov.Releases {
 		size[r.ProjectID] += r.Bytes
 	}
+	for _, k := range ov.Packages {
+		size[k.ProjectID] += k.Bytes
+	}
 	projects := slices.Clone(ov.Projects)
 	slices.SortStableFunc(projects, func(a, b Project) int { return cmp.Compare(size[b.ID], size[a.ID]) })
-	q := store.New(s.pool)
 	var parts []string
 	var hidden int
 	var hiddenBytes int64
@@ -76,8 +108,7 @@ func (s *Service) heaviest(ctx context.Context, ov Overview, viewer uuid.UUID) s
 		if size[p.ID] == 0 || len(parts) == named {
 			break
 		}
-		row, err := q.GetProjectByID(rls.WithOrg(ctx, p.OrgID), p.ID)
-		if err != nil || s.CanRead == nil || !s.CanRead(ctx, viewer, row) {
+		if !s.sees(ctx, viewer, p) {
 			hidden, hiddenBytes = hidden+1, hiddenBytes+size[p.ID]
 			continue
 		}

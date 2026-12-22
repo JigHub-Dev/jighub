@@ -12,6 +12,10 @@ type LogQuery struct {
 	Kind string
 	// Since deja solo lo posterior: "2h", "3d", "@N" o milisegundos.
 	Since string
+	// Until deja solo hasta ahí, con los mismos formatos que Since.
+	Until string
+	// Human es la persona detrás del cambio, exacta.
+	Human string
 	// To es el último @N que entra (incluido); 0 es la punta.
 	To uint64
 	// Before es el cursor: solo los @N menores que este; 0 no limita.
@@ -29,7 +33,7 @@ type LogPage struct {
 // LogQuery pide hasta q.Limit registros que cumplen los filtros de q, del más nuevo al más viejo.
 func (c *Client) LogQuery(ctx context.Context, project string, q LogQuery) (LogPage, error) {
 	args := map[string]any{"project": project, "limit": q.Limit, "order": "desc"}
-	for k, v := range map[string]string{"path": q.Path, "agent": q.Agent, "kind": q.Kind, "since": q.Since} {
+	for k, v := range map[string]string{"path": q.Path, "agent": q.Agent, "kind": q.Kind, "since": q.Since, "until": q.Until, "human": q.Human} {
 		if v != "" {
 			args[k] = v
 		}

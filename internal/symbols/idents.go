@@ -1,12 +1,10 @@
 package symbols
 
 import (
-	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 )
-
-var reIdent = regexp.MustCompile(`[\p{L}_$][\p{L}\p{N}_$]*`)
 
 func maskOf(lang string) (maskCfg, bool) {
 	switch lang {
@@ -36,21 +34,56 @@ func maskOf(lang string) (maskCfg, bool) {
 
 // Idents devuelve todos los identificadores del archivo fuera de comentarios y cadenas, con su posición.
 func Idents(lang string, src []byte) []Ident {
+	var out []Ident
+	eachIdent(lang, normalize(src), func(name string, line, col int) { out = append(out, Ident{Name: name, Line: line, Col: col}) })
+	return out
+}
+
+// normalize deja los finales de línea en `\n`.
+func normalize(src []byte) string {
 	text := strings.ReplaceAll(string(src), "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
+	return strings.ReplaceAll(text, "\r", "\n")
+}
+
+// eachIdent recorre los identificadores uno a uno: un archivo de 1 MiB puede tener medio millón, y juntarlos en una lista
+// cuesta decenas de MB.
+func eachIdent(lang, text string, yield func(name string, line, col int)) {
 	if lang == Go {
-		return goIdents(text)
+		goIdents(text, yield)
+		return
 	}
 	if cfg, ok := maskOf(lang); ok {
 		text = mask(text, cfg)
 	}
-	var out []Ident
-	for i, line := range strings.Split(text, "\n") {
-		for _, m := range reIdent.FindAllStringIndex(line, -1) {
-			out = append(out, Ident{Name: line[m[0]:m[1]], Line: i + 1, Col: runeCol(line, m[0])})
+	for n := 1; ; n++ {
+		line, rest, more := strings.Cut(text, "\n")
+		start, startCol, col := -1, 0, 0
+		for i, r := range line {
+			col++
+			letter := r == '_' || r == '$' || unicode.IsLetter(r)
+			switch {
+			case start < 0 && letter:
+				start, startCol = i, col
+			case start >= 0 && !letter && !unicode.IsNumber(r):
+				yield(line[start:i], n, startCol)
+				start = -1
+			}
 		}
+		if start >= 0 {
+			yield(line[start:], n, startCol)
+		}
+		if !more {
+			return
+		}
+		text = rest
 	}
-	return out
+}
+
+// WordsIn son las palabras distintas de un archivo: lo mismo que Words(Idents(…)) sin la lista intermedia.
+func WordsIn(lang string, src []byte) []string {
+	seen := map[string]struct{}{}
+	eachIdent(lang, normalize(src), func(name string, _, _ int) { seen[name] = struct{}{} })
+	return sortedKeys(seen)
 }
 
 // Words son los identificadores distintos de una lista, ordenados. Es lo que se guarda para buscar referencias.
@@ -59,6 +92,10 @@ func Words(ids []Ident) []string {
 	for _, id := range ids {
 		seen[id.Name] = struct{}{}
 	}
+	return sortedKeys(seen)
+}
+
+func sortedKeys(seen map[string]struct{}) []string {
 	out := make([]string, 0, len(seen))
 	for w := range seen {
 		out = append(out, w)

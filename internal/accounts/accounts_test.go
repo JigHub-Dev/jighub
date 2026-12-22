@@ -330,22 +330,18 @@ func TestInvitaciones(t *testing.T) {
 	if string(inv.TokenHash) == token || len(inv.TokenHash) != 32 {
 		t.Fatal("la invitación solo se guarda como hash")
 	}
-	got, org, err := e.svc.LookupInvitation(ctx, token)
-	if err != nil || org.ID != e.org.ID || got.Role != "contributor" {
-		t.Fatalf("buscar invitación: %v %v", got, err)
+	got, err := e.svc.LookupInvitation(ctx, token, uuid.Nil)
+	if err != nil || got.Org.ID != e.org.ID || got.Inv.Role != "contributor" || got.Project != nil || got.Inviter.ID != e.owner.ID {
+		t.Fatalf("buscar invitación: %+v %v", got, err)
 	}
 	// Se usa una sola vez.
-	tx, _ := e.pool.Begin(ctx)
-	if err := accounts.ConsumeInvitation(ctx, store.New(tx), nil, got, e.outsider, "203.0.113.9"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(ctx); err != nil {
+	if _, err := e.svc.AcceptInvitation(ctx, e.caller(e.outsider), token); err != nil {
 		t.Fatal(err)
 	}
 	if role, _ := authz.New(e.q).OrgRole(ctx, authz.ActorOf(e.outsider), e.org.ID); role != authz.RoleContributor {
 		t.Fatalf("el invitado entra como contribuidor: %q", role)
 	}
-	if _, _, err := e.svc.LookupInvitation(ctx, token); accounts.KindOf(err) != accounts.KindNotFound {
+	if _, err := e.svc.LookupInvitation(ctx, token, e.outsider.ID); accounts.KindOf(err) != accounts.KindNotFound {
 		t.Fatalf("una invitación usada no se vuelve a ver: %v", err)
 	}
 	// Revocar.

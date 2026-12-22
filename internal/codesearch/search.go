@@ -3,6 +3,7 @@ package codesearch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,13 +38,33 @@ var spent = struct {
 	m map[uuid.UUID]spending
 }{m: map[uuid.UUID]spending{}}
 
-// overBudget dice si who ya gastó lo suyo en este rato.
-func overBudget(who uuid.UUID, now time.Time) bool {
+// overTime es ErrQuota diciendo cuánto cabe y cuándo vuelve a caber.
+type overTime struct{ retry time.Duration }
+
+func (e overTime) Error() string {
+	return fmt.Sprintf("has gastado mucho tiempo de búsqueda: caben %s %s; espera %s", tope.Wait(budgetTime), tope.Every(budgetWindow), tope.Wait(e.retry))
+}
+func (e overTime) Unwrap() error          { return ErrQuota }
+func (e overTime) RetryIn() time.Duration { return e.retry }
+
+// QuotaHint dice cuánto tiempo de búsqueda cabe y, según err, cuánto falta para volver a buscar.
+func QuotaHint(err error) string {
+	return fmt.Sprintf("Cada persona puede gastar %s de búsqueda %s. Vuelve a intentarlo dentro de %s.", tope.Wait(budgetTime), tope.Every(budgetWindow), tope.Wait(tope.RetryIn(err)))
+}
+
+// budgetWait es cuánto le falta a who para poder volver a buscar; 0 si aún le cabe.
+func budgetWait(who uuid.UUID, now time.Time) time.Duration {
 	spent.Lock()
 	defer spent.Unlock()
 	s := spent.m[who]
-	return now.Sub(s.from) < budgetWindow && s.used >= budgetTime
+	if now.Sub(s.from) >= budgetWindow || s.used < budgetTime {
+		return 0
+	}
+	return s.from.Add(budgetWindow).Sub(now)
 }
+
+// overBudget dice si who ya gastó lo suyo en este rato.
+func overBudget(who uuid.UUID, now time.Time) bool { return budgetWait(who, now) > 0 }
 
 // charge apunta a who el tiempo que duró una búsqueda.
 func charge(who uuid.UUID, from, to time.Time) {
@@ -104,6 +125,8 @@ type Request struct {
 	Matcher    *Matcher
 	Context    int // líneas de contexto a cada lado (2)
 	MaxMatches int // se deja de buscar al llegar a tantas líneas coincidentes (1000)
+	// Limit, si no es cero, acorta el plazo de esta llamada: la búsqueda entre proyectos reparte el suyo (global.go).
+	Limit time.Duration
 }
 
 // FileResult es un archivo con coincidencias.
@@ -134,6 +157,10 @@ const (
 	batchFiles = 64
 	batchBytes = MaxIndexBytes
 )
+
+// filesChunk es cuántos archivos se preseleccionan a la vez: sus huellas, mapas y consultas pasan de 100 MB con un árbol de
+// 190 000 archivos preparado de una vez, mucho más que MemoryPerSearch.
+const filesChunk = 8192
 
 // Esperan hueco como mucho maxWaiting peticiones en toda la instalación y waitingEach por persona; las demás reciben
 // ErrBusy al momento.
@@ -175,8 +202,8 @@ func dequeue(who uuid.UUID, known bool) {
 // slot toma un hueco de búsqueda, esperando solo si hay sitio en la cola. La cuota se mira antes y otra vez tras esperar.
 func slot(ctx context.Context) (release func(), err error) {
 	who, known, _ := tope.Who(ctx)
-	if known && overBudget(who, time.Now()) {
-		return nil, ErrQuota
+	if d := budgetWait(who, time.Now()); known && d > 0 {
+		return nil, overTime{d}
 	}
 	all := slots()
 	release, ok := all.TryAcquire(ctx)
@@ -193,9 +220,9 @@ func slot(ctx context.Context) (release func(), err error) {
 		}
 		return nil, ErrBusy
 	}
-	if known && overBudget(who, time.Now()) {
+	if d := budgetWait(who, time.Now()); known && d > 0 {
 		release()
-		return nil, ErrQuota
+		return nil, overTime{d}
 	}
 	return release, nil
 }
@@ -209,6 +236,7 @@ type held struct {
 	err     error
 	worked  atomic.Int64 // lo que esta petición lleva trabajando con hueco: filtrar y buscar comparten un plazo
 	visitor bool         // sin sesión: su plazo es VisitorSearchTime
+	work    atomic.Int64 // trabajo del motor, de todas las llamadas de la petición (maxSearchWork)
 }
 
 // timeLeft es lo que queda del plazo de la búsqueda de esta petición.
@@ -255,8 +283,8 @@ func turn(ctx context.Context) (done func(), err error) {
 		if h.err != nil {
 			return nil, h.err
 		}
-		if known && overBudget(who, time.Now()) {
-			return nil, ErrQuota
+		if d := budgetWait(who, time.Now()); known && d > 0 {
+			return nil, overTime{d}
 		}
 	} else if release, err = slot(ctx); err != nil {
 		return nil, err
@@ -283,8 +311,15 @@ func Search(ctx context.Context, db DB, req Request) (Result, error) {
 	}
 	defer done()
 	start := time.Now()
-	deadline := start.Add(timeLeft(ctx))
-	var work atomic.Int64
+	limit := timeLeft(ctx)
+	if req.Limit > 0 {
+		limit = min(limit, req.Limit)
+	}
+	deadline := start.Add(limit)
+	work := new(atomic.Int64)
+	if h, ok := ctx.Value(heldKey{}).(*held); ok {
+		work = &h.work
+	}
 	over := func() bool { return ctx.Err() != nil || work.Load() > maxSearchWork || time.Now().After(deadline) }
 	cost := int64(max(req.Matcher.cost, 1))
 	stop := func(scanned int) bool {
@@ -301,123 +336,137 @@ func Search(ctx context.Context, db DB, req Request) (Result, error) {
 	if maxMatches <= 0 {
 		maxMatches = DefaultMaxMatches
 	}
-	seen := map[string]bool{}
-	var hashes []string
-	for _, f := range req.Files {
-		if f.Hash != "" && !seen[f.Hash] {
-			seen[f.Hash] = true
-			hashes = append(hashes, f.Hash)
-		}
-	}
-	// Qué hay en el índice se mira antes y después de la preselección: un archivo que no salió en ella solo se da por mirado si
-	// estaba en los dos momentos (entre medias se puede borrar o indexar).
-	before, err := indexed(ctx, db, req.Project, hashes)
-	if err != nil {
-		return res, err
-	}
-	cands, err := candidates(ctx, db, req.Project, hashes, req.Matcher.Need)
-	if err != nil {
-		return res, err
-	}
-	after, err := indexed(ctx, db, req.Project, hashes)
-	if err != nil {
-		return res, err
-	}
-	isCand := make(map[string]bool, len(cands))
-	for _, h := range cands {
-		isCand[h] = true
-	}
-	var todo []File
-	for _, f := range req.Files {
-		if isCand[f.Hash] {
-			todo = append(todo, f)
-			continue
-		}
-		_, was := before[f.Hash]
-		_, is := after[f.Hash]
-		if f.Hash != "" && !(was && is) { // sin huella no se indexa nunca: Progress lo cuenta entre los omitidos
-			res.Unindexed++
-		}
-	}
-	res.Candidates = len(todo)
-	for len(todo) > 0 && !res.Cut {
-		if err := ctx.Err(); err != nil {
-			return res, err
-		}
-		if over() {
-			res.Cut, res.Slow = true, true
-			break
-		}
-		n, size := 1, todo[0].Size
-		for n < min(batchFiles, len(todo)) && size+todo[n].Size <= batchBytes {
-			size += todo[n].Size
-			n++
-		}
-		batch := todo[:n]
-		todo = todo[n:]
-		var need []string
-		dup := map[string]bool{}
-		for _, f := range batch {
-			if !dup[f.Hash] {
-				dup[f.Hash] = true
-				need = append(need, f.Hash)
+	// Lo que se prepara para preseleccionar pesa según cuántos archivos son, así que va por tramos de filesChunk.
+	for rest := req.Files; len(rest) > 0 && !res.Cut; {
+		if len(rest) < len(req.Files) {
+			if err := ctx.Err(); err != nil {
+				return res, err
+			}
+			if over() {
+				res.Cut, res.Slow = true, true
+				break
 			}
 		}
-		texts, err := contents(ctx, db, req.Project, need)
+		part := rest[:min(filesChunk, len(rest))]
+		rest = rest[len(part):]
+		seen := map[string]bool{}
+		var hashes []string
+		for _, f := range part {
+			if f.Hash != "" && !seen[f.Hash] {
+				seen[f.Hash] = true
+				hashes = append(hashes, f.Hash)
+			}
+		}
+		// Qué hay en el índice se mira antes y después de la preselección: un archivo que no salió en ella solo se da por mirado si
+		// estaba en los dos momentos (entre medias se puede borrar o indexar).
+		before, err := indexed(ctx, db, req.Project, hashes)
 		if err != nil {
 			return res, err
 		}
-		found := make([]*Found, len(batch))
-		var wg sync.WaitGroup
-		sem := make(chan struct{}, workers)
-		// Lo ya hallado en la tanda: con el tope cubierto no se abren más archivos, para no retener líneas que se van a tirar.
-		var got, broken atomic.Int64
-		for i, f := range batch {
-			text, ok := texts[f.Hash]
-			if !ok { // era candidato y ya no está
-				res.Unindexed++
-				continue
-			}
-			sem <- struct{}{}
-			if res.Lines+int(got.Load()) >= maxMatches {
-				break
-			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				defer func() { <-sem }()
-				done := false
-				defer func() {
-					if !done {
-						broken.Add(1)
-					}
-				}()
-				defer obs.Rescue("codesearch.busqueda")
-				if !over() {
-					if found[i] = find(req.Matcher, text, req.Context, stop); found[i] != nil {
-						got.Add(int64(found[i].Matches))
-					}
-				}
-				done = true
-			}()
-		}
-		wg.Wait()
-		res.Broken += int(broken.Load())
-		if err := ctx.Err(); err != nil {
+		cands, err := candidates(ctx, db, req.Project, hashes, req.Matcher.Need)
+		if err != nil {
 			return res, err
 		}
-		if over() {
-			res.Cut, res.Slow = true, true // puede que a esta tanda le falten archivos
+		after, err := indexed(ctx, db, req.Project, hashes)
+		if err != nil {
+			return res, err
 		}
-		for i, f := range batch {
-			if found[i] == nil {
+		isCand := make(map[string]bool, len(cands))
+		for _, h := range cands {
+			isCand[h] = true
+		}
+		var todo []File
+		for _, f := range part {
+			if isCand[f.Hash] {
+				todo = append(todo, f)
 				continue
 			}
-			res.Files = append(res.Files, FileResult{File: f, Found: found[i]})
-			res.Lines += found[i].Matches
-			if res.Lines >= maxMatches {
-				res.Cut = true
+			_, was := before[f.Hash]
+			_, is := after[f.Hash]
+			if f.Hash != "" && !(was && is) { // sin huella no se indexa nunca: Progress lo cuenta entre los omitidos
+				res.Unindexed++
+			}
+		}
+		res.Candidates += len(todo)
+		for len(todo) > 0 && !res.Cut {
+			if err := ctx.Err(); err != nil {
+				return res, err
+			}
+			if over() {
+				res.Cut, res.Slow = true, true
 				break
+			}
+			n, size := 1, todo[0].Size
+			for n < min(batchFiles, len(todo)) && size+todo[n].Size <= batchBytes {
+				size += todo[n].Size
+				n++
+			}
+			batch := todo[:n]
+			todo = todo[n:]
+			var need []string
+			dup := map[string]bool{}
+			for _, f := range batch {
+				if !dup[f.Hash] {
+					dup[f.Hash] = true
+					need = append(need, f.Hash)
+				}
+			}
+			texts, err := contents(ctx, db, req.Project, need)
+			if err != nil {
+				return res, err
+			}
+			found := make([]*Found, len(batch))
+			var wg sync.WaitGroup
+			sem := make(chan struct{}, workers)
+			// Lo ya hallado en la tanda: con el tope cubierto no se abren más archivos, para no retener líneas que se van a tirar.
+			var got, broken atomic.Int64
+			for i, f := range batch {
+				text, ok := texts[f.Hash]
+				if !ok { // era candidato y ya no está
+					res.Unindexed++
+					continue
+				}
+				sem <- struct{}{}
+				if res.Lines+int(got.Load()) >= maxMatches {
+					break
+				}
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					defer func() { <-sem }()
+					done := false
+					defer func() {
+						if !done {
+							broken.Add(1)
+						}
+					}()
+					defer obs.Rescue("codesearch.busqueda")
+					if !over() {
+						if found[i] = find(req.Matcher, text, req.Context, stop); found[i] != nil {
+							got.Add(int64(found[i].Matches))
+						}
+					}
+					done = true
+				}()
+			}
+			wg.Wait()
+			res.Broken += int(broken.Load())
+			if err := ctx.Err(); err != nil {
+				return res, err
+			}
+			if over() {
+				res.Cut, res.Slow = true, true // puede que a esta tanda le falten archivos
+			}
+			for i, f := range batch {
+				if found[i] == nil {
+					continue
+				}
+				res.Files = append(res.Files, FileResult{File: f, Found: found[i]})
+				res.Lines += found[i].Matches
+				if res.Lines >= maxMatches {
+					res.Cut = true
+					break
+				}
 			}
 		}
 	}

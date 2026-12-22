@@ -15,6 +15,11 @@ templ Shell(p ShellProps) {
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
 			<meta name="color-scheme" content="light dark"/>
+			<link rel="manifest" href="/manifest.webmanifest"/>
+			@Iconos()
+			// --sup-lienzo en claro y en oscuro (web/src/css/tokens.css)
+			<meta name="theme-color" content="#f3f4f6" data-esquema="light" media={ mediaEsquema(p.Tema, "light") }/>
+			<meta name="theme-color" content="#0b0c0e" data-esquema="dark" media={ mediaEsquema(p.Tema, "dark") }/>
 			<title>{ tituloPagina(p.Title) }</title>
 			@metaTags(p.Meta)
 			<script nonce={ templ.GetNonce(ctx) }>
@@ -44,11 +49,22 @@ templ Shell(p ShellProps) {
 					}
 					data-privado?={ p.Privado }
 				>
+					@AnnouncementBar()
+					if p.Aviso != "" {
+						@Flash("aviso", p.Aviso)
+					}
 					if p.Banner != nil {
 						@bannerView(*p.Banner)
 					}
+					if p.Frozen != nil {
+						@bannerView(*p.Frozen)
+					}
 					if p.Flash != "" {
-						@Flash(p.FlashKind, p.Flash)
+						if p.FlashFijo {
+							@Flash(p.FlashKind, p.Flash)
+						} else {
+							@FlashResultado(p.FlashKind, p.Flash)
+						}
 					}
 					{ children... }
 					if p.Privado && p.Project != nil {
@@ -121,13 +137,25 @@ templ ayuda() {
 		</div>
 		<dl class="atajos">
 			<div><dt><kbd>?</kbd></dt><dd>Mostrar esta ayuda</dd></div>
+			<div><dt><kbd>t</kbd></dt><dd>En un proyecto: ir a un archivo por su nombre</dd></div>
+			<div><dt><kbd>l</kbd> <kbd>e</kbd></dt><dd>En un archivo: ir a una línea, editarlo</dd></div>
+			<div><dt><kbd>b</kbd> <kbd>y</kbd></dt><dd>En un archivo: mostrar u ocultar la autoría, fijar la dirección a este { "@N" }</dd></div>
+			<div><dt><kbd>⌘</kbd> <kbd>B</kbd> <kbd>I</kbd> <kbd>E</kbd> <kbd>K</kbd></dt><dd>En un cuadro de texto: negrita, cursiva, código, enlace (con <kbd>Ctrl</kbd> fuera del Mac)</dd></div>
+			<div><dt><kbd>r</kbd></dt><dd>En una conversación: citar lo seleccionado en tu respuesta</dd></div>
 			<div><dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>En un diff: archivo siguiente o anterior</dd></div>
 			<div><dt><kbd>/</kbd></dt><dd>En un diff: buscar en el archivo</dd></div>
+			<div><dt><kbd>d</kbd></dt><dd>En un diff: unificado o dos columnas</dd></div>
 			<div><dt><kbd>j</kbd> <kbd>k</kbd> <kbd>e</kbd></dt><dd>En Para mirar: aviso siguiente, anterior, marcar como hecho</dd></div>
 			<div><dt><kbd>s</kbd> <kbd>g</kbd> <kbd>u</kbd></dt><dd>En Para mirar: posponer, guardar, marcar como no leído</dd></div>
 			<div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>En un diff: moverse por las líneas (sale quién escribió cada una y por qué)</dd></div>
-			<div><dt><kbd>j</kbd> <kbd>k</kbd> <kbd>x</kbd> <kbd>↵</kbd></dt><dd>En Issues: issue siguiente, anterior, marcar, abrir</dd></div>
-			<div><dt><kbd>c</kbd> <kbd>/</kbd> <kbd>e</kbd></dt><dd>En Issues: nuevo issue, buscar, cerrar los marcados (en un issue, <kbd>c</kbd> comenta)</dd></div>
+			<div><dt><kbd>c</kbd> <kbd>↵</kbd></dt><dd>En un diff: comentar la línea o las líneas elegidas</dd></div>
+			<div><dt><kbd>⇧</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>En un diff: elegir varias líneas seguidas (con el ratón, arrastra por los números o usa <kbd>⇧</kbd> y clic)</dd></div>
+			<div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>En un diff en dos columnas: cambiar de columna (con <kbd>⇧</kbd>, ver el resto de las líneas largas)</dd></div>
+			<div><dt><kbd>j</kbd> <kbd>k</kbd> <kbd>x</kbd> <kbd>↵</kbd></dt><dd>En la lista de issues: siguiente, anterior, marcar, abrir (también <kbd>o</kbd>)</dd></div>
+			<div><dt><kbd>c</kbd> <kbd>/</kbd> <kbd>e</kbd></dt><dd>En la lista de issues: nuevo issue, buscar, cerrar los marcados</dd></div>
+			<div><dt><kbd>l</kbd> <kbd>a</kbd> <kbd>m</kbd></dt><dd>En la lista de issues: etiqueta, asignado o hito para los marcados; sin marcados, filtrar</dd></div>
+			<div><dt><kbd>c</kbd> <kbd>l</kbd> <kbd>a</kbd> <kbd>m</kbd></dt><dd>En un issue: comentar, ir a sus etiquetas, asignados o hito</dd></div>
+			<div><dt><kbd>n</kbd> <kbd>u</kbd> <kbd>/</kbd></dt><dd>En un issue: abrir otro, volver a la lista, buscar</dd></div>
 			<div><dt><kbd>Esc</kbd></dt><dd>Cerrar esta ayuda o un menú</dd></div>
 		</dl>
 		<div class="atajos-opcion">

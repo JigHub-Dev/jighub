@@ -19,7 +19,7 @@ import (
 // dicen; marcar como resuelto tampoco acaba en 403 ni en 500.
 func TestCutsRefusedByJigStillOpensThePages(t *testing.T) {
 	jd := jigdtest.Start(t)
-	jd.Import("jig", map[string]string{"a.txt": "a\n"})
+	jd.Create("jig", map[string]string{"a.txt": "a\n"})
 	refuse := func() any { return &jigd.Error{Code: "Forbidden", Message: "hace falta el alcance all:read"} }
 	socket := dobleRespuestas(t, jd.Socket, map[string]func() any{"cuts": refuse, "cuts_resolve": refuse})
 

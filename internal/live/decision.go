@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -59,21 +60,34 @@ func DecisionTitle(a jigd.Approval, proposal string) string {
 
 // decisionEvent avisa de que una aprobación que se vio pendiente ya tiene resultado. Va a quien responde por el agente autor y,
 // si el cambio entró y su land declaró a una persona, a ella; nunca a quien decidió. Cierra el aviso de pendiente.
-func (w *Watcher) decisionEvent(ctx context.Context, p store.Project, a jigd.Approval) error {
+func (w *Watcher) decisionEvent(ctx context.Context, p store.Project, h approvals.Held) error {
+	a, subject := h.Approval, approvals.Subject(h.Trunk, h.ID)
 	human := ""
 	var tx uint64
-	if a.Tx != nil {
+	if a.Tx != nil && h.Trunk == "" { // el índice y los enlaces de un @N son de principal
 		tx = *a.Tx
 		if rec, err := w.Q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(tx)}); err == nil && rec.Human != nil {
 			human = *rec.Human
 		}
 	}
-	href, proposal := w.approvalHref(ctx, p, a.ID)
+	var href, proposal, title string
+	if h.Trunk == "" {
+		href, proposal = w.approvalHref(ctx, p, a.ID)
+		title = DecisionTitle(a, proposal)
+	} else {
+		href = w.base(p) + "/aprobaciones/historial?destino=" + url.QueryEscape(h.Trunk)
+		title = DecisionTitle(a, "")
+		if strings.Contains(title, "como @") {
+			title = strings.Replace(title, "como @", "como "+h.Trunk+"@", 1)
+		} else {
+			title += " en " + h.Trunk
+		}
+	}
 	ev := notify.Event{
-		Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindDecision, Tx: tx, Actor: a.Agent, Task: a.Task, Subject: a.ID,
-		Title: DecisionTitle(a, proposal), Body: clip(a.Motive, 300), Href: href,
+		Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindDecision, Tx: tx, Actor: a.Agent, Task: a.Task, Subject: subject,
+		Title: title, Body: clip(a.Motive, 300), Href: href,
 		Data:     map[string]any{"human": human, "estado": a.State, "decidio": DecidedBy(a)},
-		Key:      fmt.Sprintf("decision:%s:%s:%d", p.ID, a.ID, a.CreatedMs),
+		Key:      fmt.Sprintf("decision:%s:%s:%d", p.ID, subject, a.CreatedMs),
 		Resolves: notify.KindApproval,
 	}
 	if by := DecidedBy(a); by != "" {
@@ -99,8 +113,8 @@ func (w *Watcher) approvalHref(ctx context.Context, p store.Project, approval st
 }
 
 // pendingKey es la clave del aviso de «espera aprobación».
-func pendingKey(p store.Project, a jigd.Approval) string {
-	return fmt.Sprintf("aprobacion:%s:%s:%d", p.ID, a.ID, a.CreatedMs)
+func pendingKey(p store.Project, h approvals.Held) string {
+	return fmt.Sprintf("aprobacion:%s:%s:%d", p.ID, approvals.Subject(h.Trunk, h.ID), h.CreatedMs)
 }
 
 // decisionGap es cuánto atrás mira la primera lectura: lo que se decidió entre que el proceso anterior dejó de mirar y este
@@ -109,8 +123,9 @@ const decisionGap = 15 * time.Minute
 
 // recentDecisions avisa de lo decidido hace poco sobre aprobaciones que sí se anunciaron (la clave del aviso evita repetirlo) y
 // deja en cur las aprobadas que todavía están entrando, para avisar de cómo acaban.
-func (w *Watcher) recentDecisions(ctx context.Context, p store.Project, list []jigd.Approval, cur map[string]bool) {
+func (w *Watcher) recentDecisions(ctx context.Context, p store.Project, list []approvals.Held, cur map[string]bool) {
 	for _, a := range list {
+		subject := approvals.Subject(a.Trunk, a.ID)
 		if a.Pending() || a.Decision == nil || time.Since(time.UnixMilli(a.Decision.Time)) > decisionGap {
 			continue
 		}
@@ -118,12 +133,12 @@ func (w *Watcher) recentDecisions(ctx context.Context, p store.Project, list []j
 			continue
 		}
 		if a.State == "approved" {
-			cur[a.ID] = false
+			cur[subject] = false
 			continue
 		}
 		if err := w.decisionEvent(ctx, p, a); err != nil {
 			slog.Warn("vivo: aviso de decisión; se reintenta", "proyecto", p.Slug, "error", err)
-			cur[a.ID] = false
+			cur[subject] = false
 		}
 	}
 }

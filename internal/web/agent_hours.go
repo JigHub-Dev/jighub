@@ -1,0 +1,162 @@
+package web
+
+// «Horario» de un agente (docs/diseno/HORARIOS-DE-AGENTES.md): en qué días y horas puede trabajar. Lo ve y lo cambia quien
+// gestiona el agente (loadAgent: su responsable o quien administra la organización responsable), nunca un agente.
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/accounts"
+	"jighub/internal/audit"
+	"jighub/internal/horario"
+	"jighub/internal/store"
+)
+
+func init() {
+	auditLabels[audit.AgentHoursSet] = "Cambió el horario de un agente"
+	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
+		for _, base := range []string{"/ajustes/agentes/{handle}", "/orgs/{org}/agentes/{handle}"} {
+			g.HandleFunc("GET "+base+"/horario", s.acct(s.agentHoursView))
+			g.HandleFunc("POST "+base+"/horario", s.acct(s.agentHoursSave))
+		}
+	})
+}
+
+// AgentHoursVM es la página.
+type AgentHoursVM struct {
+	Page
+	Handle, Base   string // Base: la página del agente
+	Zone, From, To string
+	Days           []AgentHoursDay
+	Set, Closed    bool
+	Status, Error  string
+}
+
+// AgentHoursDay es una casilla; Value es el número de time.Weekday.
+type AgentHoursDay struct {
+	Value, Label string
+	Checked      bool
+}
+
+func hoursDays(checked func(time.Weekday) bool) []AgentHoursDay {
+	var out []AgentHoursDay
+	for i := range 7 {
+		d := time.Weekday((i + 1) % 7) // de lunes a domingo
+		out = append(out, AgentHoursDay{Value: strconv.Itoa(int(d)), Label: capitalize(horario.DayName(d)), Checked: checked(d)})
+	}
+	return out
+}
+
+// hoursStatus es la frase de cómo está ahora.
+func hoursStatus(sc *horario.Schedule, now time.Time) (string, bool) {
+	if sc == nil {
+		return "Sin horario: puede trabajar siempre.", false
+	}
+	closed, err := sc.At(now)
+	switch {
+	case err != nil:
+		return "No se puede comprobar este horario, así que ahora no puede entrar cambios. Guárdalo de nuevo.", true
+	case closed != nil:
+		return "Ahora está fuera de horario. " + closed.Error(), true
+	}
+	return "Ahora está dentro de su horario: " + sc.String() + ".", false
+}
+
+// agentHoursSummary es la línea de la página del agente.
+func (s *Server) agentHoursSummary(ctx context.Context, agent uuid.UUID) string {
+	sc, err := horario.Load(ctx, s.q, agent)
+	if err != nil {
+		slog.WarnContext(ctx, "horarios: no se pudo leer", "agente", agent, "error", err)
+		return "No se pudo leer el horario."
+	}
+	msg, _ := hoursStatus(sc, time.Now())
+	return msg
+}
+
+func (s *Server) agentHoursVM(w http.ResponseWriter, r *http.Request, u store.User, a store.User, base string) (AgentHoursVM, bool) {
+	vm := AgentHoursVM{Handle: a.Handle, Base: base, Page: s.pageFor(w, r, u, "Horario de "+a.Handle, "ajustes",
+		Crumb{Label: "Agentes", Href: "/ajustes/agentes"}, Crumb{Label: a.Handle, Href: base}, Crumb{Label: "Horario"})}
+	sc, err := horario.Load(r.Context(), s.q, a.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el horario", err.Error())
+		return vm, false
+	}
+	vm.Status, vm.Closed = hoursStatus(sc, time.Now())
+	if sc == nil {
+		vm.Days = hoursDays(func(time.Weekday) bool { return false })
+		return vm, true
+	}
+	vm.Set, vm.Zone, vm.From, vm.To = true, sc.Zone, horario.Clock(sc.From), horario.Clock(sc.To)
+	vm.Days = hoursDays(sc.Has)
+	return vm, true
+}
+
+func (s *Server) agentHoursView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	a, base, ok := s.loadAgent(w, r, c)
+	if !ok {
+		return
+	}
+	vm, ok := s.agentHoursVM(w, r, u, a, base)
+	if !ok {
+		return
+	}
+	s.render(w, r, http.StatusOK, agentHoursPage(vm))
+}
+
+func (s *Server) agentHoursSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	if !s.formOrFail(w, r) {
+		return
+	}
+	a, base, ok := s.loadAgent(w, r, c)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	zone, from, to := formVal(r, "zona"), formVal(r, "desde"), formVal(r, "hasta")
+	var days []time.Weekday
+	for _, v := range r.PostForm["dia"] {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			n = -1 // Parse lo rechaza
+		}
+		days = append(days, time.Weekday(n))
+	}
+	event := audit.Event{OrgID: a.ResponsibleOrgID, Action: audit.AgentHoursSet, ResourceKind: "agent", ResourceID: a.Handle, IP: c.IP}
+	// Todo vacío es «siempre», igual que el botón de quitar.
+	if formVal(r, "quitar") != "" || zone == "" && from == "" && to == "" && len(days) == 0 {
+		err := s.q.AgentHoursDelete(ctx, a.ID)
+		if err == nil {
+			event.Detail = map[string]any{"horario": "siempre"}
+			s.audit.Log(ctx, event.By(c.Actor))
+		}
+		s.finish(w, r, base+"/horario", err, "Sin horario: puede trabajar siempre.")
+		return
+	}
+	sc, err := horario.Parse(zone, days, from, to)
+	if err != nil {
+		vm, ok := s.agentHoursVM(w, r, u, a, base)
+		if !ok {
+			return
+		}
+		vm.Error, vm.Zone, vm.From, vm.To = capitalize(err.Error())+".", zone, from, to
+		vm.Days = hoursDays(func(d time.Weekday) bool {
+			return strings.Contains(strings.Join(r.PostForm["dia"], ""), strconv.Itoa(int(d)))
+		})
+		s.render(w, r, http.StatusUnprocessableEntity, agentHoursPage(vm))
+		return
+	}
+	by := c.Actor.ID
+	err = s.q.AgentHoursPut(ctx, store.AgentHoursPutParams{AgentID: a.ID, Timezone: sc.Zone, Days: int16(sc.Days), FromMin: int16(sc.From), ToMin: int16(sc.To), UpdatedBy: &by})
+	if err == nil {
+		event.Detail = map[string]any{"horario": sc.String()}
+		s.audit.Log(ctx, event.By(c.Actor))
+	}
+	s.finish(w, r, base+"/horario", err, "Horario guardado.")
+}

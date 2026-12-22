@@ -24,11 +24,15 @@ const (
 	// CatInvite es una invitación por contestar: alguien espera respuesta, así que sale aunque no haya encendido los inmediatos. Se
 	// apaga como lo demás dirigido a la persona.
 	CatInvite = "invitacion"
-	CatAll    = "todos" // solo existe en los enlaces de baja
+	// CatExpiry es que una credencial que administra la persona caduque: llega salvo que lo apague.
+	CatExpiry = "caducidad"
+	// CatToday es el correo diario de «Hoy»: apagado hasta que se enciende en esa página.
+	CatToday = "hoy"
+	CatAll   = "todos" // solo existe en los enlaces de baja
 )
 
 // PersonalCategories es lo dirigido a la persona: llega por correo salvo que lo apague. En el orden de sus ajustes.
-var PersonalCategories = []string{CatMention, CatReply, CatReview, CatMerge, CatInvite}
+var PersonalCategories = []string{CatMention, CatReply, CatReview, CatMerge, CatInvite, CatExpiry}
 
 var categoryLabels = map[string]string{
 	CatMention: "menciones",
@@ -36,8 +40,10 @@ var categoryLabels = map[string]string{
 	CatReview:  "revisiones de lo tuyo",
 	CatMerge:   "uniones de lo tuyo",
 	CatInvite:  "invitaciones",
+	CatExpiry:  "credenciales que caducan",
 	CatProject: "avisos de operación de tus proyectos",
 	CatDigest:  "resúmenes",
+	CatToday:   "resumen diario de Hoy",
 	CatAll:     "todos los avisos",
 }
 
@@ -97,8 +103,13 @@ func Unsubscribe(ctx context.Context, q store.Querier, user uuid.UUID, category 
 		p.StopImmediate = true
 	case category == CatDigest:
 		p.StopDigest = true
+	case category == CatToday:
+		return q.SetDailySummary(ctx, store.SetDailySummaryParams{UserID: user, Enabled: false})
 	case category == CatAll:
-		p.Off, p.StopImmediate, p.StopDigest = PersonalCategories, true, true
+		if err := q.SetDailySummary(ctx, store.SetDailySummaryParams{UserID: user, Enabled: false}); err != nil {
+			return err
+		}
+		p.Off, p.StopImmediate, p.StopDigest = append(slices.Clone(PersonalCategories), CatToday), true, true
 	default:
 		return nil
 	}

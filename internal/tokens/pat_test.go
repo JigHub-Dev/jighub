@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/accounts"
+	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/dbtest"
 	"jighub/internal/store"
@@ -313,5 +314,35 @@ func TestTokenOlvidadoDeAgenteNoAutentica(t *testing.T) {
 	}
 	if _, err := e.tok.Authenticate(ctx, raw, "203.0.113.9"); !errors.Is(err, tokens.ErrInvalidToken) {
 		t.Fatalf("el token del agente de una cuenta desactivada autentica: %v", err)
+	}
+}
+
+// Si el token viejo no se puede acortar, la rotación no deja nada: ni token nuevo ni su línea de auditoría.
+func TestRotarEsTodoONada(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	c := e.caller(e.person)
+	_, old, err := e.tok.Create(ctx, c, tokens.CreateInput{Owner: e.person, Name: "rotar", Permissions: []authz.Action{authz.ProjectRead}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE FUNCTION no_acortar() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$`,
+		`CREATE TRIGGER no_acortar BEFORE UPDATE OF expires_at ON api_tokens FOR EACH ROW EXECUTE FUNCTION no_acortar()`,
+	} {
+		if _, err := e.pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if raw, _, err := e.tok.Rotate(ctx, c, old.ID, time.Hour); err == nil || raw != "" {
+		t.Fatalf("la rotación debía fallar entera: %q %v", raw, err)
+	}
+	var tokensLeft, lines int
+	if err := e.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM api_tokens), (SELECT count(*) FROM audit_events WHERE action = $1)`,
+		audit.TokenRotated).Scan(&tokensLeft, &lines); err != nil {
+		t.Fatal(err)
+	}
+	if tokensLeft != 1 || lines != 0 {
+		t.Fatalf("quedaron %d tokens y %d líneas de rotación", tokensLeft, lines)
 	}
 }

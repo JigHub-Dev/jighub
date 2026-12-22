@@ -1,0 +1,46 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// statusFollow es cómo seguir los incidentes desde la página de estado; mail, si se ofrece el aviso por correo.
+templ statusFollow(mail bool) {
+	<section class="seccion" aria-labelledby="es-seguir-t">
+		<h2 id="es-seguir-t">Seguir el estado</h2>
+		<p class="mut">Los incidentes salen también en un <a href={ templ.SafeURL(statusFeedPath) }>canal Atom</a>.</p>
+		if mail {
+			<form class="form" method="post" action={ templ.SafeURL(statusMailPath) } hx-boost="false">
+				@ui.TextInput(ui.FieldProps{ID: "correo", Label: "Tu correo", Type: "email", Autocomplete: "email", Required: true, Hint: "Solo te escribimos cuando se publique algo de un incidente. Cada correo trae su enlace de baja, que borra la dirección."})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Avisarme por correo", Type: "submit"})
+				</div>
+			</form>
+		}
+	</section>
+}
+
+templ statusFollowers(n int) {
+	<section class="seccion" aria-labelledby="ea-seguir-t">
+		<h2 id="ea-seguir-t">Aviso por correo</h2>
+		<p class="mut">{ countLabel(n, "dirección confirmada recibe", "direcciones confirmadas reciben") } cada novedad de un incidente. La lista no se enseña.</p>
+	</section>
+}
+
+templ statusMailNotePage(title, text string) {
+	@authLayout(title) {
+		<h1>{ title }</h1>
+		<p role="status">{ text }</p>
+		<p class="mut acceso-pie"><a href={ templ.SafeURL(statusPath) }>Estado del servicio</a></p>
+	}
+}
+
+templ statusMailAskPage(title, text, action, button string) {
+	@authLayout(title) {
+		<h1>{ title }</h1>
+		<p>{ text }</p>
+		<form method="post" action={ templ.SafeURL(action) } hx-boost="false">
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: button, Type: "submit"})
+			</div>
+		</form>
+	}
+}

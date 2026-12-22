@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
 	"jighub/internal/api"
@@ -24,7 +25,7 @@ import (
 )
 
 // Tableros de planificación (docs/TABLEROS.md): /{org}/tableros. Permisos, todos por Can():
-//   - leer un tablero: boards.Access.CanRead (public: cualquiera; internal: org.read; private: org.project.create o quien lo creó)
+//   - leer un tablero: boards.Access.CanRead (public: cualquiera a quien la organización no deje fuera; internal: org.read; private: org.project.create o quien lo creó)
 //   - ver un ítem: project.read del proyecto del issue (el tablero nunca amplía lo que se ve)
 //   - cambiar el tablero, sus ítems, campos, vistas y reglas: org.project.create
 //   - convertir un borrador en issue: además project.comment en el proyecto elegido
@@ -51,8 +52,9 @@ func (s *Server) boardAccess() boards.Access { return boards.Access{Authz: s.aut
 
 // boardsState es lo que los tableros guardan en el Server: el servicio y su mux.
 type boardsState struct {
-	svc *boards.Service
-	mux *http.ServeMux
+	svc    *boards.Service
+	mux    *http.ServeMux
+	routes []string
 }
 
 // owns dice si la ruta es de un tablero: /{org}/tableros...
@@ -62,6 +64,28 @@ func (b boardsState) owns(r *http.Request) bool {
 	}
 	parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 3)
 	return len(parts) >= 2 && parts[1] == "tableros"
+}
+
+// serveBoards es la puerta de la organización para todo lo que cuelga de /{org}/tableros: la misma que la de sus proyectos y
+// su página (strongAuthWall). Va delante del mux, así que una ruta nueva no puede quedarse fuera, y antes de buscar el
+// tablero, así que responde lo mismo exista o no.
+func (s *Server) serveBoards(w http.ResponseWriter, r *http.Request) {
+	slug, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	org, err := s.q.GetOrgBySlug(r.Context(), slug)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		s.failClosed(w, r, err)
+		return
+	}
+	if err == nil {
+		var actor authz.Actor
+		if u, ok := s.currentUser(r); ok {
+			actor = authz.ActorOf(u)
+		}
+		if s.strongAuthWall(w, r, org, actor) {
+			return
+		}
+	}
+	s.boards.mux.ServeHTTP(w, r)
 }
 
 func init() {
@@ -79,43 +103,61 @@ func (s *Server) wireBoards() {
 	s.boards.svc.Hook()
 	s.boards.svc.Conv = s.conv
 	s.api.SetBoards(api.BoardTools{Boards: s.boards.svc, Access: s.boardAccess()})
+	s.wireAutomations()
 }
 
 // routesBoards registra las rutas de /{org}/tableros en su propio mux: un patrón «/{org}/tableros/{n}» chocaría con los
 // «/{org}/{proj}/…» del proyecto, y el despachador (dispatch) manda aquí todo lo que lleve «tableros» de segundo segmento.
 func (s *Server) routesBoards() {
 	m := http.NewServeMux()
+	handle := func(pattern string, h http.HandlerFunc) {
+		s.boards.routes = append(s.boards.routes, pattern)
+		m.HandleFunc(pattern, h)
+	}
 	const b = "/{org}/tableros"
-	m.HandleFunc("GET "+b, s.boardsOrg(s.boardsList))
-	m.HandleFunc("POST "+b, s.boardsOrg(s.boardCreate))
+	handle("GET "+b, s.boardsOrg(s.boardsList))
+	handle("POST "+b, s.boardsOrg(s.boardCreate))
 	rd := s.boardReader
 	wr := s.boardWriter
-	m.HandleFunc("GET "+b+"/{n}", rd(s.boardPage))
-	m.HandleFunc("GET "+b+"/{n}/buscar", wr(s.boardSearch))
-	m.HandleFunc("GET "+b+"/{n}/ajustes", wr(s.boardSettings))
-	m.HandleFunc("POST "+b+"/{n}/ajustes", wr(s.boardUpdate))
-	m.HandleFunc("POST "+b+"/{n}/cerrar", wr(s.boardClose))
-	m.HandleFunc("POST "+b+"/{n}/reabrir", wr(s.boardReopen))
-	m.HandleFunc("POST "+b+"/{n}/borrar", wr(s.boardDelete))
-	m.HandleFunc("POST "+b+"/{n}/items", wr(s.itemAdd))
-	m.HandleFunc("POST "+b+"/{n}/items/{id}/quitar", wr(s.itemRemove))
-	m.HandleFunc("POST "+b+"/{n}/items/{id}/valor", wr(s.itemValue))
-	m.HandleFunc("POST "+b+"/{n}/items/{id}/mover", wr(s.itemMove))
-	m.HandleFunc("POST "+b+"/{n}/items/{id}/convertir", wr(s.itemConvert))
-	m.HandleFunc("POST "+b+"/{n}/items/{id}/borrador", wr(s.itemDraft))
-	m.HandleFunc("POST "+b+"/{n}/campos", wr(s.fieldAdd))
-	m.HandleFunc("POST "+b+"/{n}/campos/{id}/renombrar", wr(s.fieldRename))
-	m.HandleFunc("POST "+b+"/{n}/campos/{id}/borrar", wr(s.fieldDelete))
-	m.HandleFunc("POST "+b+"/{n}/campos/{id}/opciones", wr(s.optionAdd))
-	m.HandleFunc("POST "+b+"/{n}/opciones/{id}/editar", wr(s.optionEdit))
-	m.HandleFunc("POST "+b+"/{n}/opciones/{id}/borrar", wr(s.optionDelete))
-	m.HandleFunc("POST "+b+"/{n}/campos/{id}/iteraciones", wr(s.iterationAdd))
-	m.HandleFunc("POST "+b+"/{n}/iteraciones/{id}/editar", wr(s.iterationEdit))
-	m.HandleFunc("POST "+b+"/{n}/iteraciones/{id}/borrar", wr(s.iterationDelete))
-	m.HandleFunc("POST "+b+"/{n}/reglas", wr(s.ruleSet))
-	m.HandleFunc("POST "+b+"/{n}/vistas", wr(s.viewAdd))
-	m.HandleFunc("POST "+b+"/{n}/vistas/{id}", wr(s.viewSave))
-	m.HandleFunc("POST "+b+"/{n}/vistas/{id}/borrar", wr(s.viewDelete))
+	handle("GET "+b+"/{n}", rd(s.boardPage))
+	handle("GET "+b+"/{n}/graficas", rd(s.boardCharts))
+	handle("GET "+b+"/{n}/csv", rd(s.boardCSV(newWindowLimiter(csvPerMinute, time.Minute)))) // tableros_csv.go
+	handle("GET "+b+"/{n}/buscar", wr(s.boardSearch))
+	handle("GET "+b+"/{n}/ajustes", wr(s.boardSettings))
+	handle("POST "+b+"/{n}/ajustes", wr(s.boardUpdate))
+	handle("POST "+b+"/{n}/cerrar", wr(s.boardClose))
+	handle("POST "+b+"/{n}/reabrir", wr(s.boardReopen))
+	handle("POST "+b+"/{n}/borrar", wr(s.boardDelete))
+	handle("POST "+b+"/{n}/copiar", wr(s.boardCopy))
+	handle("POST "+b+"/{n}/items", wr(s.itemAdd))
+	handle("POST "+b+"/{n}/lote", wr(s.itemsBulk)) // tableros_lote.go
+	handle("POST "+b+"/{n}/items/{id}/quitar", wr(s.itemRemove))
+	handle("POST "+b+"/{n}/items/{id}/desarchivar", wr(s.itemUnarchive))
+	handle("POST "+b+"/{n}/items/{id}/valor", wr(s.itemValue))
+	handle("POST "+b+"/{n}/items/{id}/mover", wr(s.itemMove))
+	handle("POST "+b+"/{n}/items/{id}/convertir", wr(s.itemConvert))
+	handle("POST "+b+"/{n}/items/{id}/borrador", wr(s.itemDraft))
+	handle("POST "+b+"/{n}/campos", wr(s.fieldAdd))
+	handle("POST "+b+"/{n}/campos/{id}/renombrar", wr(s.fieldRename))
+	handle("POST "+b+"/{n}/campos/{id}/borrar", wr(s.fieldDelete))
+	handle("POST "+b+"/{n}/campos/{id}/opciones", wr(s.optionAdd))
+	handle("POST "+b+"/{n}/opciones/{id}/editar", wr(s.optionEdit))
+	handle("POST "+b+"/{n}/opciones/{id}/borrar", wr(s.optionDelete))
+	handle("POST "+b+"/{n}/campos/{id}/iteraciones", wr(s.iterationAdd))
+	handle("POST "+b+"/{n}/iteraciones/{id}/editar", wr(s.iterationEdit))
+	handle("POST "+b+"/{n}/iteraciones/{id}/borrar", wr(s.iterationDelete))
+	handle("POST "+b+"/{n}/reglas", wr(s.ruleSet))
+	handle("POST "+b+"/{n}/columna", wr(s.columnAdd))
+	handle("POST "+b+"/{n}/campos/{id}/limites", wr(s.columnLimits))
+	handle("POST "+b+"/{n}/vistas", wr(s.viewAdd))
+	handle("POST "+b+"/{n}/vistas/{id}", wr(s.viewSave))
+	handle("POST "+b+"/{n}/vistas/{id}/borrar", wr(s.viewDelete))
+	mine := s.boardKeeper // tableros_mias.go: las vistas de cada persona
+	handle("POST "+b+"/{n}/mis-vistas", mine(s.myViewAdd))
+	handle("POST "+b+"/{n}/mis-vistas/{id}", mine(s.myViewSave))
+	handle("POST "+b+"/{n}/mis-vistas/{id}/nombre", mine(s.myViewRename))
+	handle("POST "+b+"/{n}/mis-vistas/{id}/borrar", mine(s.myViewDelete))
+	handle("POST "+b+"/{n}/mi-vista-por-omision", mine(s.myViewDefault))
 	m.HandleFunc("/{org}/tableros/{rest...}", s.notFound)
 	s.boards.mux = m
 }
@@ -237,10 +279,11 @@ func boardMsg(err error) string {
 func isBoardErr(err error) bool {
 	for _, e := range []error{
 		boards.ErrNotFound, boards.ErrTitle, boards.ErrVisibility, boards.ErrPrivateOrg, boards.ErrClosed, boards.ErrItem, boards.ErrIssue, boards.ErrAlready,
-		boards.ErrDraftTitle, boards.ErrNotDraft, boards.ErrDraftChanged, boards.ErrField, boards.ErrFieldName, boards.ErrFieldTaken, boards.ErrFieldKind,
+		boards.ErrDraftTitle, boards.ErrLimit, boards.ErrNotDraft, boards.ErrDraftChanged, boards.ErrField, boards.ErrFieldName, boards.ErrFieldTaken, boards.ErrFieldKind,
 		boards.ErrOption, boards.ErrOptionName, boards.ErrOptionTaken, boards.ErrColor, boards.ErrIteration, boards.ErrIterDays,
 		boards.ErrDate, boards.ErrNumber, boards.ErrValue, boards.ErrView, boards.ErrViewName, boards.ErrLayout, boards.ErrRule,
-		boards.ErrTrigger, boards.ErrAnchor, boards.ErrScale, issues.ErrTitle, conv.ErrTooLong,
+		boards.ErrTrigger, boards.ErrAnchor, boards.ErrScale, boards.ErrMyViewLimit, boards.ErrViewTooBig, boards.ErrCopyTooBig, boards.ErrBulkNone, boards.ErrBulkMax, boards.ErrBulkAction, boards.ErrBulkValue,
+		issues.ErrTitle, issues.ErrStatus, issues.ErrSectionOff, conv.ErrTooLong,
 	} {
 		if errors.Is(err, e) {
 			return true
@@ -428,6 +471,22 @@ func (s *Server) boardDelete(w http.ResponseWriter, r *http.Request, c *boardCtx
 	http.Redirect(w, r, "/"+c.Org.Slug+"/tableros", http.StatusSeeOther)
 }
 
+// boardCopy crea una copia (boards.Copy). wr ya exigió leer el original y poder cambiar tableros, que es lo que pide crear uno.
+func (s *Server) boardCopy(w http.ResponseWriter, r *http.Request, c *boardCtx) {
+	ctx := r.Context()
+	_ = r.ParseForm()
+	b, _, err := s.boards.svc.Copy(ctx, c.Board, c.conv(), boards.CopyOptions{
+		Title: r.PostFormValue("titulo"), Drafts: r.PostFormValue("borradores") != "", Issues: r.PostFormValue("issues") != "",
+		Readable: s.boardAccess().Readable(ctx, c.Actor),
+	})
+	if err != nil {
+		s.boardDone(w, r, c, err, "")
+		return
+	}
+	s.avisoSet(w, "ok", "Copia creada. Es privada; lo que cambies en ella no toca el original.")
+	http.Redirect(w, r, b.Path(c.Org.Slug), http.StatusSeeOther)
+}
+
 // ---------- ítems ----------
 
 // readableProjects son los proyectos de la organización que quien mira puede leer.
@@ -591,6 +650,10 @@ func (s *Server) itemConvert(w http.ResponseWriter, r *http.Request, c *boardCtx
 		s.boardFail(w, r, c, errString("Elige un proyecto donde puedas abrir issues."), http.StatusUnprocessableEntity)
 		return
 	}
+	if target.ArchivedAt.Valid {
+		s.boardFail(w, r, c, errString("Ese proyecto está archivado: es de solo lectura."), http.StatusForbidden)
+		return
+	}
 	iss, err := s.boards.svc.ConvertDraft(ctx, c.Board, id, conv.Project{ID: target.ID, OrgID: c.Org.ID, OrgSlug: c.Org.Slug, Slug: target.Slug}, c.conv())
 	s.boardDone(w, r, c, err, "Abrí "+target.Slug+"#"+strconv.Itoa(iss.Number)+" con el borrador.")
 }
@@ -743,7 +806,7 @@ func (s *Server) ruleSet(w http.ResponseWriter, r *http.Request, c *boardCtx) {
 func cfgFromForm(r *http.Request) boards.ViewConfig {
 	cfg := boards.ViewConfig{
 		Columns: r.Form["col"], Sort: r.FormValue("orden"), Desc: r.FormValue("desc") == "1", Group: r.FormValue("agrupar"),
-		Filter: strings.TrimSpace(r.FormValue("q")), Field: r.FormValue("campo"), Dates: r.FormValue("fechas"), Scale: r.FormValue("escala"),
+		Filter: strings.TrimSpace(r.FormValue("q")), Field: r.FormValue("campo"), Dates: r.FormValue("fechas"), Start: r.FormValue("inicio"), Scale: r.FormValue("escala"),
 	}
 	return cfg
 }

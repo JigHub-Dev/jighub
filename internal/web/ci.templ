@@ -208,10 +208,13 @@ templ ciBody(vm CIVM) {
 	<section class="seccion" aria-labelledby="ci-ej-t">
 		<h2 id="ci-ej-t">Ejemplos para copiar</h2>
 		<p class="mut ci-intro">
-			El trabajo pide su token OIDC a la plataforma con la audiencia de la política y lo cambia aquí. El token de jighub queda en <code>JIGHUB_TOKEN</code>; no lo guardes en ningún secreto.
+			El trabajo pide su token OIDC a la plataforma con la audiencia de la política y lo cambia aquí. El resultado queda en <code>JIGD_TOKEN</code>; no lo guardes en ningún secreto.
 			if vm.DPoP {
-				Esta instalación exige DPoP: el cambio necesita además la cabecera <code>DPoP</code>, que curl no genera.
+				Esta instalación exige DPoP y curl no genera la cabecera <code>DPoP</code>: aquí estos ejemplos fallan tal como están.
 			}
+		</p>
+		<p class="mut ci-intro">
+			Es un token para <code>jigd</code>, no para la API de jighub: <span class="mono">/api/v1</span> lo rechaza, así que no sirve para reportar comprobaciones, comentar ni proponer, y de los permisos de la política solo lleva leer y entrar cambios. Tampoco lo acepta un <code>jigd</code> que exija DPoP, que es su ajuste por defecto. Para las comprobaciones, crea un <a href="/ajustes/tokens">token del agente</a> con «Reportar estados de CI» y guárdalo como secreto del CI.
 		</p>
 		<div class="ejemplo">
 			<div class="ejemplo-cab">

@@ -33,6 +33,41 @@ func (MigrateArgs) InsertOpts() river.InsertOpts {
 	}
 }
 
+// BringAccountArgs lleva una tanda de repositorios de una cuenta u organización (docs/diseno/traer-cuenta.md). Todo lo demás
+// está en la fila `account_imports`.
+type BringAccountArgs struct {
+	BatchID uuid.UUID `json:"batch_id"`
+}
+
+// Kind identifica el trabajo en la cola.
+func (BringAccountArgs) Kind() string { return "bring_account" }
+
+// InsertOpts: la misma cola que las migraciones y sin duplicar mientras haya uno vivo.
+func (BringAccountArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{Queue: QueueMigrate, MaxAttempts: 4, UniqueOpts: MigrateArgs{}.InsertOpts().UniqueOpts}
+}
+
+type bringAccountWorker struct {
+	river.WorkerDefaults[BringAccountArgs]
+	svc *migrate.Service
+}
+
+// Timeout: cada paso pide una migración o mira cómo va; listar y comprobar el origen puede tardar.
+func (*bringAccountWorker) Timeout(*river.Job[BringAccountArgs]) time.Duration {
+	return 10 * time.Minute
+}
+
+func (w *bringAccountWorker) Work(ctx context.Context, job *river.Job[BringAccountArgs]) error {
+	wait, err := w.svc.RunAccount(ctx, job.Args.BatchID, job.Attempt >= job.MaxAttempts)
+	if err != nil {
+		return err
+	}
+	if wait > 0 {
+		return river.JobSnooze(wait)
+	}
+	return nil
+}
+
 // SweepMigrationsArgs borra los tokens vencidos. Lo dispara el reloj de River cada 10 minutos.
 type SweepMigrationsArgs struct{}
 
@@ -76,12 +111,21 @@ func WithMigrations(s *migrate.Service) Option { return func(o *options) { o.mig
 
 func registerMigrations(workers *river.Workers, s *migrate.Service) []*river.PeriodicJob {
 	river.AddWorker(workers, &migrateWorker{svc: s})
+	river.AddWorker(workers, &bringAccountWorker{svc: s})
 	river.AddWorker(workers, &sweepMigrationsWorker{svc: s})
 	return []*river.PeriodicJob{river.NewPeriodicJob(
 		river.PeriodicInterval(10*time.Minute),
 		func() (river.JobArgs, *river.InsertOpts) { return SweepMigrationsArgs{}, nil },
 		&river.PeriodicJobOpts{RunOnStart: true},
 	)}
+}
+
+// EnqueueAccount pone una tanda en la cola dentro de la transacción de quien la empezó.
+func EnqueueAccount(rc *river.Client[pgx.Tx]) func(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	return func(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+		_, err := rc.InsertTx(ctx, tx, BringAccountArgs{BatchID: id}, nil)
+		return err
+	}
 }
 
 // EnqueueMigration pone una migración en la cola dentro de la transacción de quien la creó.

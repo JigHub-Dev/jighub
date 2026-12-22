@@ -3,6 +3,7 @@ package symbols
 import (
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // Motor de los lenguajes con llaves (JavaScript, TypeScript, Rust, C, C++, Java, Kotlin, Swift, PHP, shell y templ).
@@ -85,6 +86,7 @@ func extractBrace(text string, l langDef) []Symbol {
 	cont := false // la línea anterior terminó en `\` (macro de C)
 	for i, m := range ml {
 		o := orig[i]
+		sig := sync.OnceValue(func() string { return shortSig(o) }) // una línea puede dar muchos símbolos
 		skipLine := false
 		if l.cpp {
 			trim := strings.TrimSpace(m)
@@ -157,7 +159,7 @@ func extractBrace(text string, l langDef) []Symbol {
 					if scopeName != "" && strings.Contains(name, "::") {
 						nameCol = sub[2*r.name] + strings.LastIndex(name, "::") + 2
 					}
-					out = append(out, Symbol{Name: base, Kind: kind, Line: i + 1, Col: runeCol(o, nameCol), Scope: scopeName, Sig: shortSig(o)})
+					out = append(out, Symbol{Name: base, Kind: kind, Line: i + 1, Col: runeCol(o, nameCol), Scope: scopeName, Sig: sig()})
 				}
 				if r.open != scopeNone {
 					pending = &scope{name: base, kind: r.open, anon: r.anon}
@@ -190,7 +192,7 @@ func extractBrace(text string, l langDef) []Symbol {
 					stack = stack[:n-1]
 					if top.anon {
 						if mm := reAnonName.FindStringSubmatchIndex(m[k:]); mm != nil {
-							out = append(out, Symbol{Name: m[k+mm[2] : k+mm[3]], Kind: KindType, Line: i + 1, Col: runeCol(o, k+mm[2]), Sig: shortSig(o)})
+							out = append(out, Symbol{Name: m[k+mm[2] : k+mm[3]], Kind: KindType, Line: i + 1, Col: runeCol(o, k+mm[2]), Sig: sig()})
 						}
 					}
 				}

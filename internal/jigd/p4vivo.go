@@ -339,3 +339,30 @@ func (c *Client) Tests(ctx context.Context, project string, tx uint64) (Coverage
 	err := c.Call(ctx, "tests", args, &out)
 	return out, err
 }
+
+// HeldDiff es lo que cambiaría un cambio retenido frente a la base con la que se hizo (`approval` con `diff`, jig @284; clase de
+// lectura). ok es false con un jigd anterior, que ignora `diff` y contesta la ficha, sin contenido. path acota a un archivo; stat
+// deja los archivos sin texto.
+func (c *Client) HeldDiff(ctx context.Context, project, id, path string, stat bool) (d Diff, ok bool, err error) {
+	args := map[string]any{"project": project, "id": id, "diff": true}
+	if path != "" {
+		args["path"] = path
+	}
+	if stat {
+		args["stat"] = true
+	}
+	var raw json.RawMessage
+	if err := c.Call(ctx, "approval", args, &raw); err != nil {
+		return Diff{}, false, err
+	}
+	var kind struct {
+		Label struct {
+			Kind string `json:"kind"`
+		} `json:"label"`
+	}
+	if err := json.Unmarshal(raw, &kind); err != nil || kind.Label.Kind != "approval" {
+		return Diff{}, false, err
+	}
+	err = json.Unmarshal(raw, &d)
+	return d, err == nil, err
+}

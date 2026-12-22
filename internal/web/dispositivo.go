@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -16,10 +17,12 @@ import (
 	"jighub/internal/oauthsrv"
 	"jighub/internal/runners"
 	"jighub/internal/store"
+	"jighub/internal/tokens"
 	"jighub/internal/web/ui"
 )
 
-// Máquinas conectadas (docs/CUENTAS-Y-PERMISOS.md): /dispositivo aprueba el código de `jig login` y `jig runner login`, y
+// Máquinas conectadas (docs/CUENTAS-Y-PERMISOS.md): /dispositivo aprueba el código de `jig login`, `jig runner login` y el del
+// programa de terminal, y
 // Ajustes → Máquinas lista las sesiones y los runners. Las reglas están en internal/oauthsrv e internal/runners.
 
 const (
@@ -32,7 +35,7 @@ func init() {
 		g.HandleFunc("POST /oauth/device_authorization", s.oauth.HandleDeviceAuthorization)
 		g.HandleFunc("GET "+devicePath, s.acct(s.deviceForm))
 		g.HandleFunc("POST "+devicePath, s.acct(s.deviceLookup))
-		g.HandleFunc("POST "+devicePath+"/aprobar", s.acct(s.fresh(s.deviceApprove)))
+		g.HandleFunc("POST "+devicePath+"/aprobar", s.acct(s.deviceMarked(s.fresh(s.deviceApprove))))
 		g.HandleFunc("POST "+devicePath+"/rechazar", s.acct(s.deviceDeny))
 
 		g.HandleFunc("GET "+machinesPath, s.acct(s.machinesView))
@@ -87,15 +90,19 @@ type DeviceApproveVM struct {
 	Name        string
 	Error       string
 	Fingerprint string
+	Marked      []string                    // permisos marcados para el programa de terminal
+	SSOOrgs     []store.ListSSOGatedOrgsRow // dónde habrá que autorizar la sesión con SSO; un runner, en ninguna
 }
 
 // DeviceDoneVM es la pantalla de después de decidir.
 type DeviceDoneVM struct {
 	Page
 	Denied, Runner bool
+	Terminal       bool // el programa de terminal
 	Name, As       string
-	Left           int  // proyectos que no caben en la sesión
-	ReadOnly       bool // se aprobó sin «Entrar cambios al tronco»
+	Left           int                         // proyectos que no caben en la sesión
+	ReadOnly       bool                        // se aprobó sin «Entrar cambios al tronco»
+	SSOOrgs        []store.ListSSOGatedOrgsRow // organizaciones donde falta autorizarla con SSO
 }
 
 func (s *Server) devicePage(w http.ResponseWriter, r *http.Request, u store.User, title string) Page {
@@ -121,7 +128,7 @@ func (s *Server) deviceFail(w http.ResponseWriter, r *http.Request, u store.User
 	case errors.Is(err, oauthsrv.ErrNoSuchCode):
 		status = http.StatusNotFound
 	}
-	s.render(w, r, status, deviceCodePage(DeviceCodeVM{Page: s.devicePage(w, r, u, "Conectar una máquina"), Code: code, Error: err.Error()}))
+	s.render(w, r, limitStatus(w, r, err, status), deviceCodePage(DeviceCodeVM{Page: s.devicePage(w, r, u, "Conectar una máquina"), Code: code, Error: err.Error()}))
 }
 
 func (s *Server) deviceLookup(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -144,6 +151,8 @@ func (s *Server) deviceAsk(w http.ResponseWriter, r *http.Request, u store.User,
 	title := "Conectar una máquina"
 	if req.Runner {
 		title = "Registrar un runner"
+	} else if req.Terminal {
+		title = "Conectar el programa de terminal"
 	}
 	vm := DeviceApproveVM{Page: s.devicePage(w, r, u, title), Code: oauthsrv.FormatUserCode(code), Req: req, MyIP: c.IP, Handle: u.Handle, Error: msg,
 		Agent: formVal(r, "como"), All: formVal(r, "alcance") == "todo", Name: formVal(r, "nombre")}
@@ -155,6 +164,11 @@ func (s *Server) deviceAsk(w http.ResponseWriter, r *http.Request, u store.User,
 		projects, err = s.runners.Administered(ctx, c.Actor)
 		if msg == "" {
 			vm.Name = req.Machine
+		}
+	} else if req.Terminal {
+		projects, err = s.authz.VisibleProjects(ctx, c.Actor)
+		if vm.Marked = r.PostForm["permiso"]; msg == "" {
+			vm.Marked = []string{string(authz.ProjectComment), string(authz.ProjectPropose)}
 		}
 	} else {
 		if vm.Agents, err = s.oauth.MyAgents(ctx, c.Actor); err == nil {
@@ -173,6 +187,18 @@ func (s *Server) deviceAsk(w http.ResponseWriter, r *http.Request, u store.User,
 	}
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus proyectos", "Es un fallo nuestro; mira el registro del servidor.")
+		return
+	}
+	// Con uno solo no hay nada que elegir: la primera vez sale marcado. Con varios no se marca ninguno. A un runner no se le marca
+	// ninguno nunca: ejecuta código, y ese único proyecto puede ser uno al que otra persona acaba de sumarte.
+	if msg == "" && !req.Runner && len(vm.Projects) == 1 {
+		vm.Projects[0].Checked = true
+	}
+	if !req.Runner {
+		vm.SSOOrgs = s.ssoPending(ctx, u.ID)
+	}
+	if req.Terminal {
+		s.render(w, r, status, deviceTerminalPage(vm))
 		return
 	}
 	s.render(w, r, status, deviceApprovePage(vm))
@@ -205,6 +231,31 @@ func formIDs(values []string) []uuid.UUID {
 	return out
 }
 
+// deviceMarked devuelve a la pantalla, con lo que falta, un «Aprobar» sin ningún proyecto marcado. Va antes de «Confirma que
+// eres tú» para no pedirlo por un envío que no puede aprobar nada.
+func (s *Server) deviceMarked(next acctFn) acctFn {
+	return func(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+		if !s.formOrFail(w, r) {
+			return
+		}
+		if formVal(r, "alcance") == "todo" || len(formIDs(r.PostForm["proyecto"])) > 0 {
+			next(w, r, u, c)
+			return
+		}
+		code := formVal(r, "user_code")
+		req, err := s.oauth.FindDevice(r.Context(), c, code)
+		if err != nil {
+			s.deviceFail(w, r, u, code, err)
+			return
+		}
+		msg := "No se aprobó: falta marcar un proyecto o elegir «Todos»."
+		if req.Runner {
+			msg = "No se registró: falta marcar al menos un proyecto."
+		}
+		s.deviceAsk(w, r, u, c, req, code, msg, http.StatusOK)
+	}
+}
+
 func (s *Server) deviceApprove(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	if !s.formOrFail(w, r) {
 		return
@@ -231,8 +282,15 @@ func (s *Server) deviceApprove(w http.ResponseWriter, r *http.Request, u store.U
 		s.deviceFail(w, r, u, "", err)
 		return
 	}
-	s.render(w, r, http.StatusOK, deviceDonePage(DeviceDoneVM{Page: s.devicePage(w, r, u, "Máquina aprobada"), Runner: done.Runner, Name: done.Name, As: done.As, Left: done.Left,
-		ReadOnly: !done.Runner && !slices.Contains(in.Scopes, string(authz.ProjectLand))}))
+	// Lo que actúa como un agente de organización lo gobierna ella: no hay nada que autorizar.
+	var pending []store.ListSSOGatedOrgsRow
+	if in.AgentID == uuid.Nil {
+		pending = s.ssoPending(r.Context(), u.ID)
+	} else if agent, err := s.q.GetUser(r.Context(), in.AgentID); err == nil && agent.ResponsibleOrgID == nil {
+		pending = s.ssoPending(r.Context(), u.ID)
+	}
+	s.render(w, r, http.StatusOK, deviceDonePage(DeviceDoneVM{Page: s.devicePage(w, r, u, "Máquina aprobada"), Runner: done.Runner, Terminal: done.Terminal, Name: done.Name, As: done.As, Left: done.Left,
+		ReadOnly: !done.Runner && !slices.Contains(in.Scopes, string(authz.ProjectLand)), SSOOrgs: pending}))
 }
 
 func (s *Server) deviceDeny(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -248,9 +306,10 @@ func (s *Server) deviceDeny(w http.ResponseWriter, r *http.Request, u store.User
 
 // ---------- Ajustes → Máquinas ----------
 
-// MachineRow es una sesión de `jig login`.
+// MachineRow es una sesión de `jig login` o del programa de terminal.
 type MachineRow struct {
 	ID                uuid.UUID
+	Terminal          bool
 	Name, OS          string
 	As, ApprovedBy    string
 	Permissions       string
@@ -265,6 +324,7 @@ type RunnerRow struct {
 	Name, Org       string
 	Owner           string
 	Projects        string
+	Waiting         string // de qué proyectos asignados no recibe trabajo todavía
 	Created, LastOn time.Time
 }
 
@@ -277,7 +337,8 @@ type MachinesVM struct {
 }
 
 var machinePermLabel = map[string]string{
-	string(authz.ProjectRead): "leer", string(authz.ProjectLand): "entrar cambios",
+	string(authz.ProjectRead): "leer", string(authz.ProjectComment): "comentar", string(authz.ProjectPropose): "proponer",
+	string(authz.ProjectLand): "entrar cambios", string(authz.ProjectApprove): "aprobar zonas",
 }
 
 func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -289,7 +350,7 @@ func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.Us
 			return err
 		}
 		for _, g := range grants {
-			row := MachineRow{ID: g.ID, Name: g.Machine, OS: g.MachineOs, As: g.Handle, Created: g.CreatedAt.Time, LastUsed: g.LastUsedAt.Time}
+			row := MachineRow{ID: g.ID, Terminal: g.ClientID == oauthsrv.ClientTerminal, Name: g.Machine, OS: g.MachineOs, As: g.Handle, Created: g.CreatedAt.Time, LastUsed: g.LastUsedAt.Time}
 			if g.ApproverHandle != g.Handle {
 				row.ApprovedBy = g.ApproverHandle
 			}
@@ -304,6 +365,9 @@ func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.Us
 			}
 			row.Permissions = joinList(perms)
 			row.Reach = "Todos los proyectos en los que tiene un rol"
+			if row.Terminal {
+				row.Reach = "Todos los proyectos que puede ver"
+			}
 			if len(g.ProjectIds) > 0 {
 				names, err := s.q.GetProjectNamesByID(ctx, g.ProjectIds)
 				if err != nil {
@@ -326,7 +390,7 @@ func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.Us
 		}
 		for _, x := range mine {
 			row := RunnerRow{ID: x.ID, Name: x.Name, Org: x.OrgName, Owner: x.OwnerHandle, Created: x.CreatedAt.Time, LastOn: x.LastSeenAt.Time}
-			if row.Projects, err = s.runnerProjectList(r, x.ID); err != nil {
+			if row.Projects, row.Waiting, err = s.runnerProjectList(r, x.OrgID, x.ID); err != nil {
 				return err
 			}
 			vm.Runners = append(vm.Runners, row)
@@ -337,7 +401,7 @@ func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.Us
 		}
 		for _, x := range others {
 			row := RunnerRow{ID: x.ID, Name: x.Name, Org: x.OrgName, Owner: x.OwnerHandle, Created: x.CreatedAt.Time, LastOn: x.LastSeenAt.Time}
-			if row.Projects, err = s.runnerProjectList(r, x.ID); err != nil {
+			if row.Projects, row.Waiting, err = s.runnerProjectList(r, x.OrgID, x.ID); err != nil {
 				return err
 			}
 			vm.Others = append(vm.Others, row)
@@ -351,19 +415,70 @@ func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.Us
 	s.render(w, r, http.StatusOK, machinesPage(vm))
 }
 
-func (s *Server) runnerProjectList(r *http.Request, id uuid.UUID) (string, error) {
+func (s *Server) runnerProjectList(r *http.Request, org, id uuid.UUID) (projects, waiting string, err error) {
 	ps, err := s.q.ListRunnerProjects(r.Context(), id)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	var l []string
+	why, err := s.runnerWaiting(r.Context(), org, ps)
+	if err != nil {
+		return "", "", err
+	}
+	var l, held []string
 	for _, p := range ps {
 		l = append(l, p.OrgSlug+"/"+p.Slug)
+		if why[p.ID] != "" {
+			held = append(held, p.OrgSlug+"/"+p.Slug)
+		}
 	}
 	if len(l) == 0 {
-		return "Sin proyectos: no recibe trabajo", nil
+		return "Sin proyectos: no recibe trabajo", "", nil
 	}
-	return joinList(l), nil
+	if len(held) > 0 {
+		waiting = "No recibe trabajo de " + joinList(held) + ". Abre el runner para ver por qué."
+	}
+	return joinList(l), waiting, nil
+}
+
+// runnerWaits dice por qué un runner de la organización org no recibe el trabajo de p, o "" si no hay motivo. group es lo que
+// jig tiene que saber de p para dárselo (tokens.JigGroup); el repaso de la cola apunta en p.JigOrg lo que ya le dijo.
+func runnerWaits(p store.Project, org uuid.UUID, group string) string {
+	switch {
+	case p.OrgID != org:
+		return "No recibe su trabajo: el proyecto ahora es de otra organización que el runner."
+	case p.JigOrg == nil || *p.JigOrg != group:
+		return "Todavía no recibe su trabajo: falta confirmar que el proyecto y el runner son del mismo dueño. Suele tardar un minuto; si sigue así, avisa a quien administra la instalación."
+	}
+	return ""
+}
+
+// runnerWaiting aplica runnerWaits a los proyectos asignados a un runner, por proyecto. Con un jig que todavía no distingue
+// dueños no hay motivo que dar; solo se le pregunta cuando algo parece faltar.
+func (s *Server) runnerWaiting(ctx context.Context, org uuid.UUID, ps []store.ListRunnerProjectsRow) (map[uuid.UUID]string, error) {
+	if len(ps) == 0 {
+		return nil, nil
+	}
+	responsible, err := tokens.OrgResponsible(ctx, s.q, org)
+	if err != nil {
+		return nil, err
+	}
+	group := tokens.JigGroup(s.exch.Issuer, responsible)
+	why := map[uuid.UUID]string{}
+	for _, row := range ps {
+		p, err := s.q.GetProjectByID(ctx, row.ID)
+		if err != nil {
+			return nil, err
+		}
+		if w := runnerWaits(p, org, group); w != "" {
+			why[p.ID] = w
+		}
+	}
+	if len(why) > 0 {
+		if ok, err := s.jd.SupportsProjectGroup(ctx); err != nil || !ok {
+			return nil, nil // sin jigd a mano no se afirma nada
+		}
+	}
+	return why, nil
 }
 
 func (s *Server) machineRevoke(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -380,6 +495,7 @@ type RunnerProjectRow struct {
 	ID        uuid.UUID
 	Label     string
 	CanRemove bool
+	Waiting   string // por qué no recibe su trabajo, si no lo recibe
 }
 
 // RunnerVM es el detalle de un runner.
@@ -446,10 +562,14 @@ func (s *Server) runnerView(w http.ResponseWriter, r *http.Request, u store.User
 		for _, p := range mine {
 			admin[p.ID] = true
 		}
+		why, err := s.runnerWaiting(ctx, x.OrgID, ps)
+		if err != nil {
+			return err
+		}
 		assigned := map[uuid.UUID]bool{}
 		for _, p := range ps {
 			assigned[p.ID] = true
-			vm.Projects = append(vm.Projects, RunnerProjectRow{ID: p.ID, Label: ui.FullName(p.OrgSlug, p.Slug), CanRemove: vm.Mine && admin[p.ID]})
+			vm.Projects = append(vm.Projects, RunnerProjectRow{ID: p.ID, Label: ui.FullName(p.OrgSlug, p.Slug), CanRemove: vm.Mine && admin[p.ID], Waiting: why[p.ID]})
 		}
 		if vm.Mine {
 			free := slices.DeleteFunc(mine, func(p store.Project) bool { return p.OrgID != x.OrgID || assigned[p.ID] })

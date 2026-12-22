@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -205,11 +206,29 @@ func TestIssueAgentBrief(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Un comentario del hilo no entra en el encargo.
+	if w := e.post(t, base+"/1/comentarios", url.Values{"body": {"DELHILO"}}, nil); w.Code >= 400 {
+		t.Fatalf("comentar: %d", w.Code)
+	}
 	b := body(e.get(t, "/equipo/jig/trabajo/issue/1"))
 	for _, want := range []string{"no es miembro", "Se quitó texto oculto de la descripción"} {
 		if !strings.Contains(b, want) {
 			t.Fatalf("falta el aviso %q", want)
 		}
+	}
+	// Lo que el botón copia es lo de la caja; lo quitado se puede ver aparte, sin botón.
+	copied := regexp.MustCompile(`data-copiar="([^"]*)" data-copiado="Encargo copiado"`).FindStringSubmatch(b)
+	shown := regexp.MustCompile(`(?s)aria-label="Encargo para claude-nuevo">(.*?)</pre>`).FindStringSubmatch(b)
+	if copied == nil || shown == nil || html.UnescapeString(copied[1]) != html.UnescapeString(shown[1]) {
+		t.Fatalf("lo copiado no es lo que se ve: %q / %q", copied, shown)
+	}
+	if strings.Contains(copied[1], "SECRETO") || strings.Contains(copied[1], "DELHILO") {
+		t.Fatalf("va al agente lo que no debe: %q", copied[1])
+	}
+	_, original, ok := strings.Cut(b, "Ver el texto tal como está escrito")
+	original, _, _ = strings.Cut(original, "</details>")
+	if !ok || !strings.Contains(original, "&lt;!-- SECRETO --&gt;") || strings.Contains(original, "data-copiar") {
+		t.Fatalf("no enseña lo quitado: %q", original)
 	}
 }
 
@@ -221,7 +240,8 @@ func TestIssueAgentBriefBoxNotClipped(t *testing.T) {
 	}
 	_, rule, ok := strings.Cut(string(css), ".iss-encargo pre {")
 	rule, _, _ = strings.Cut(rule, "}")
-	if !ok || strings.Contains(rule, "max-height") {
+	// Y ningún renglón largo se sale de la vista.
+	if !ok || strings.Contains(rule, "max-height") || !strings.Contains(rule, "white-space: pre-wrap") || !strings.Contains(rule, "overflow-wrap: anywhere") {
 		t.Fatalf("regla de .iss-encargo pre: %q", rule)
 	}
 }

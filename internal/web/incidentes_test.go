@@ -57,6 +57,7 @@ func fakeIncidentes(t *testing.T, base time.Time) *jigd.Client {
 						"responsible": map[string]any{"agent": "bea", "folder": "f", "motive": "cambia el cobro", "task": "t", "tx": 3}},
 					map[string]any{"id": 1, "reason": "no_baseline", "opened_ms": ms(-30 * time.Hour), "closed_ms": 0, "closed_by": nil},
 				},
+				"held":    []any{map[string]any{"tx": 5, "agent": "carla", "tests": []string{"pkg::TestDuda"}, "said": []string{"nadie más puede confirmar el árbol con el cambio"}, "still_red": true, "green": 2, "time_ms": ms(-5 * time.Minute)}},
 				"reverts": []any{map[string]any{"incident_id": 2, "tx": 3, "revert_tx": 4, "kind": "reverted", "agent": "bea", "motive": "cambia el cobro", "summary": "falló TestCobro", "tests": []string{"pkg::TestCobro"}, "time_ms": ms(close2 - time.Minute), "recover": "jig reapply @3"}},
 				"stats":   map[string]any{"runs": 5, "green_runs": 3, "incidents": 3, "reverts": 1, "ms_broken_total": 1},
 			}, nil
@@ -157,6 +158,16 @@ func TestIncidentListShowsOpenClosedAndRecovery(t *testing.T) {
 	// Verificación enlaza con los incidentes y con cada uno.
 	v := body(e.get(t, "/equipo/jig/verificacion"))
 	mustContain(t, "verificación", v, `href="/equipo/jig/incidentes"`, `href="/equipo/jig/incidentes/3"`, `href="/equipo/jig/incidentes/2"`)
+}
+
+// Con un solo runner jig no revierte: lo retenido se ve, con qué hacer, y la franja lo avisa.
+func TestRetenidoSeEnsena(t *testing.T) {
+	e := newIncidentesEnv(t)
+	e.login(t)
+	mustContain(t, "retenido", body(e.get(t, "/equipo/jig/verificacion")),
+		"Reversiones retenidas", "carla", "pkg::TestDuda", "nadie más puede confirmar", "segundo runner", "@5, y una rotura nueva",
+		`href="/equipo/jig/cambio/5/revertir"`, "jig revert @5", "jig verify --dismiss @5", "1 cambio sin revertir",
+	)
 }
 
 func TestIncidentDetailClosedTimeline(t *testing.T) {

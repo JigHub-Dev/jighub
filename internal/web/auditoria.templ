@@ -64,6 +64,7 @@ templ auditPage(vm AuditVM) {
 			<div class="auditoria-barra">
 				<p class="mut">{ vm.Window }</p>
 				<div class="fila-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Envío continuo", Small: true, Href: vm.Base + "/envio"})
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Descargar CSV", Icon: "arrow-down", Small: true, Href: vm.CSV})
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Descargar JSON Lines", Icon: "arrow-down", Small: true, Href: vm.JSONL})
 				</div>

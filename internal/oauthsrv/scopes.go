@@ -18,16 +18,20 @@ type ScopeInfo struct {
 }
 
 var scopeText = map[authz.Action]ScopeInfo{
-	authz.ProjectRead:      {Label: "Leer código, historia, issues y propuestas de tus proyectos"},
-	authz.ProjectComment:   {Label: "Comentar en issues, propuestas y cambios en tu nombre"},
-	authz.ProjectPropose:   {Label: "Abrir propuestas y cambios en tu nombre"},
-	authz.ProjectLand:      {Label: "Entrar cambios al tronco de tus proyectos", Risk: true},
-	authz.ProjectChecks:    {Label: "Reportar estados de CI sobre los cambios"},
-	authz.ProjectApprove:   {Label: "Aprobar cambios en zonas protegidas en tu nombre", Risk: true},
-	authz.ProjectSettings:  {Label: "Cambiar los ajustes de tus proyectos", Risk: true},
-	authz.OrgProjectCreate: {Label: "Crear proyectos en tus organizaciones", Risk: true},
-	authz.OrgRead:          {Label: "Ver tus organizaciones y quiénes son sus miembros"},
-	authz.UserRead:         {Label: "Ver tu perfil"},
+	authz.ProjectRead:       {Label: "Leer código, historia, issues y propuestas de tus proyectos"},
+	authz.ProjectComment:    {Label: "Comentar en issues, propuestas y cambios en tu nombre"},
+	authz.ProjectPropose:    {Label: "Abrir propuestas y cambios en tu nombre"},
+	authz.ProjectLand:       {Label: "Entrar cambios al tronco de tus proyectos", Risk: true},
+	authz.ProjectChecks:     {Label: "Reportar estados de CI sobre los cambios"},
+	authz.ProjectDeploy:     {Label: "Apuntar despliegues y moverlos de estado en tu nombre", Risk: true},
+	authz.ProjectApprove:    {Label: "Aprobar cambios en zonas protegidas en tu nombre", Risk: true},
+	authz.ProjectSettings:   {Label: "Cambiar los ajustes de tus proyectos", Risk: true},
+	authz.OrgProjectCreate:  {Label: "Crear proyectos en tus organizaciones", Risk: true},
+	authz.OrgRead:           {Label: "Ver tus organizaciones y quiénes son sus miembros"},
+	authz.UserRead:          {Label: "Ver tu perfil"},
+	authz.UserNotifications: {Label: "Marcar tus avisos como leídos"},
+	authz.PackageRead:       {Label: "Instalar los paquetes de tus proyectos"},
+	authz.PackagePublish:    {Label: "Publicar y retirar paquetes en tu nombre", Risk: true},
 }
 
 // dynamicScopes son los únicos alcances que un cliente registrado dinámicamente (RFC 7591, sin dueño) puede pedir: lectura,

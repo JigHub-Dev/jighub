@@ -34,7 +34,7 @@ func TestAltaDeOrganizacionEnCloud(t *testing.T) {
 // Ningún primer segmento reservado por la web puede ser el nombre de una organización.
 func TestRutasReservadasNoSonNombres(t *testing.T) {
 	handle := regexp.MustCompile(`^[a-z][a-z0-9-]{1,38}$`)
-	for _, seg := range strings.Fields("actividad admin ajustes api assets avisos ayuda bienvenida buscar entrar colecciones para-empezar importaciones importar insignias invitacion issues listo metrics migraciones migrar moderacion nuevo oauth orgs para-mirar proyectos recuperar registro salir salud scim sitemap sso static tableros") {
+	for _, seg := range strings.Fields("actividad admin ajustes api assets avisos ayuda bienvenida buscar entrar colecciones para-empezar importaciones importar insignias invitacion issues listo metrics migraciones migrar moderacion nuevo oauth orgs para-mirar proyectos recuperar registro salir salud scim sitemap sso static tableros push pwa") {
 		if handle.MatchString(seg) && !accounts.Reserved[seg] {
 			t.Errorf("%q es una ruta y accounts.Reserved no lo tiene", seg)
 		}

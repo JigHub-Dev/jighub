@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"jighub/internal/authz"
 	"jighub/internal/jigd"
@@ -30,6 +34,10 @@ type ReleaseTools struct {
 	Refresh func(ctx context.Context, p store.Project, tip uint64) bool
 	// Mtime es la fecha fija de los archivos de una versión (cuando entró su @N).
 	Mtime func(ctx context.Context, p store.Project, tx uint64) time.Time
+	// Slot toma un puesto de los de las subidas grandes, los mismos de la web (por cuenta, dirección y organización).
+	Slot func(user, org uuid.UUID, ip string) (free func(), ok bool)
+	// Body pone al cuerpo de una subida el ritmo mínimo y los plazos de las de la web.
+	Body func(w http.ResponseWriter, body io.Reader) io.Reader
 }
 
 // SetReleases registra las rutas de versiones, marcadores y troncos.
@@ -38,15 +46,23 @@ func (a *API) SetReleases(t ReleaseTools) {
 	b := "/api/v1/projects/{org}/{project}"
 	a.handle("GET "+b+"/releases", a.any(a.relList))
 	a.handle("POST "+b+"/releases", a.need(a.relCreate))
+	a.handle("POST "+b+"/releases/generate-notes", a.need(a.relNotes))
+	a.handle("GET "+b+"/release-note-settings", a.any(a.noteSettingsGet))
+	a.handle("PUT "+b+"/release-note-settings", a.need(a.noteSettingsPut))
 	a.handle("GET "+b+"/releases/latest", a.any(a.relLatest))
 	a.handle("GET "+b+"/releases/{tag}", a.any(a.relGet))
 	a.handle("PATCH "+b+"/releases/{tag}", a.need(a.relPatch))
 	a.handle("DELETE "+b+"/releases/{tag}", a.need(a.relDelete))
 	a.handle("POST "+b+"/releases/{tag}/publish", a.need(a.relPublish))
+	a.handle("POST "+b+"/releases/{tag}/assets/{name}", a.need(a.assetUpload))
+	a.handle("DELETE "+b+"/releases/{tag}/assets/{name}", a.need(a.assetDelete))
 	a.handle("GET "+b+"/markers", a.any(a.markerList))
 	a.handle("POST "+b+"/markers", a.need(a.markerCreate))
 	a.handle("POST "+b+"/markers/{name}/move", a.need(a.markerMove))
 	a.handle("DELETE "+b+"/markers/{name}", a.need(a.markerDelete))
+	a.handle("GET "+b+"/protected-markers", a.any(a.protectedGet))
+	a.handle("PUT "+b+"/protected-markers", a.need(a.protectedPut))
+	a.registerReleaseSocial(b) // versiones_social.go
 	a.handle("GET "+b+"/trunks", a.any(a.trunkList))
 	a.handle("POST "+b+"/trunks", a.need(a.trunkCreate))
 	a.handle("POST "+b+"/trunks/{name}/close", a.need(a.trunkClose))
@@ -56,8 +72,8 @@ func (a *API) SetReleases(t ReleaseTools) {
 
 type assetJSON struct {
 	Name        string    `json:"name"`
-	Format      string    `json:"format"`
-	State       string    `json:"state"` // pending | ready | failed
+	Format      string    `json:"format"` // tar.gz | zip (generados) | upload (subido por alguien)
+	State       string    `json:"state"`  // pending | ready | failed
 	Size        int64     `json:"size"`
 	SHA256      string    `json:"sha256,omitempty"`
 	DownloadURL string    `json:"download_url"`
@@ -84,6 +100,9 @@ type releaseJSON struct {
 	Summary     *releases.Summary `json:"summary,omitempty"`
 	Assets      []assetJSON       `json:"assets,omitempty"`
 	Building    bool              `json:"building,omitempty"`
+	// Discussion es la discusión de anuncio, para quien puede verla; Reactions, las cuentas. Solo al leer o editar una publicada.
+	Discussion *releaseDiscussionJSON `json:"discussion,omitempty"`
+	Reactions  []reactionCountJSON    `json:"reactions,omitempty"`
 }
 
 func relState(rel releases.Release) string {
@@ -119,6 +138,10 @@ func (a *API) relDetail(ctx context.Context, base string, p store.Project, rel r
 		d := base + "/versiones/" + url.PathEscape(rel.Tag) + "/descargar/" + url.PathEscape(as.Name)
 		j.Assets = append(j.Assets, assetJSON{Name: as.Name, Format: as.Format, State: as.State, Size: as.Size, SHA256: as.SHA256, DownloadURL: d, SHA256URL: d + ".sha256", BuiltAt: as.BuiltAt, Error: as.Error})
 	}
+	atts, _ := a.rel.Rels.Attachments(ctx, rel.ID)
+	for _, at := range atts {
+		j.Assets = append(j.Assets, attachmentView(base, rel.Tag, at))
+	}
 	return j
 }
 
@@ -126,6 +149,8 @@ func (a *API) failRel(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, releases.ErrNotFound):
 		fail(w, http.StatusNotFound, "not_found", "No existe esa versión.")
+	case releases.IsForbidden(err):
+		fail(w, http.StatusForbidden, "forbidden", err.Error())
 	case releases.IsUserError(err):
 		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
 	default:
@@ -168,7 +193,7 @@ func (a *API) relList(w http.ResponseWriter, r *http.Request, c caller) {
 }
 
 func (a *API) relLatest(w http.ResponseWriter, r *http.Request, c caller) {
-	org, p, _, good := a.projectFor(w, r, c)
+	org, p, cp, good := a.projectFor(w, r, c)
 	if !good {
 		return
 	}
@@ -181,11 +206,14 @@ func (a *API) relLatest(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusNotFound, "not_found", "Este proyecto todavía no tiene versiones publicadas.")
 		return
 	}
-	ok(w, a.relDetail(r.Context(), a.base(org, p), p, *rel))
+	base := a.base(org, p)
+	j := a.relDetail(r.Context(), base, p, *rel)
+	a.relSocial(r.Context(), c, p, cp, base, *rel, &j)
+	ok(w, j)
 }
 
 func (a *API) relGet(w http.ResponseWriter, r *http.Request, c caller) {
-	org, p, _, good := a.projectFor(w, r, c)
+	org, p, cp, good := a.projectFor(w, r, c)
 	if !good {
 		return
 	}
@@ -193,7 +221,10 @@ func (a *API) relGet(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
-	ok(w, a.relDetail(r.Context(), a.base(org, p), p, rel))
+	base := a.base(org, p)
+	j := a.relDetail(r.Context(), base, p, rel)
+	a.relSocial(r.Context(), c, p, cp, base, rel, &j)
+	ok(w, j)
 }
 
 // needLand responde 403 si el token no puede hacer land en el proyecto.
@@ -260,6 +291,16 @@ func (a *API) relCreate(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	a.rel.Refresh(ctx, p, ps.Tip)
+	// Un borrador sin notas las trae escritas. Al publicar de una vez no: nadie las habría visto antes de salir.
+	if !in.Publish && strings.TrimSpace(in.Notes) == "" {
+		n, err := a.rel.Rels.GenerateNotes(ctx, p, releases.NotesRequest{Tx: in.Tx, Tip: ps.Tip, Link: a.base(org, p)})
+		switch {
+		case err == nil:
+			in.Notes = n.Markdown
+		case !releases.IsUserError(err): // el @N que no existe lo dice Create
+			slog.ErrorContext(ctx, "api: notas de una versión nueva", "error", err)
+		}
+	}
 	rel, err := a.rel.Rels.Create(ctx, p, cp, who, ps.Tip, releases.Input{Tag: in.Tag, Title: in.Title, Notes: in.Notes, Tx: in.Tx, Prerelease: in.Prerelease, Publish: in.Publish})
 	if err != nil {
 		a.failRel(w, err)
@@ -295,6 +336,123 @@ func (a *API) relPublish(w http.ResponseWriter, r *http.Request, c caller) {
 	ok(w, a.relDetail(ctx, a.base(org, p), p, rel))
 }
 
+type relNotesIn struct {
+	Tag         string `json:"tag,omitempty"`          // una versión que ya existe: hasta su @N
+	Tx          uint64 `json:"tx,omitempty"`           // o hasta este @N (sin ninguno, la punta)
+	PreviousTag string `json:"previous_tag,omitempty"` // vacío: la publicada anterior
+}
+
+type relNotesJSON struct {
+	Notes       string `json:"notes"` // markdown; vacío si no entró nada
+	PreviousTag string `json:"previous_tag,omitempty"`
+	PreviousTx  uint64 `json:"previous_tx,omitempty"`
+	Tx          uint64 `json:"tx"`
+	Changes     int    `json:"changes"`
+	Excluded    int    `json:"excluded,omitempty"` // de ellos, los que una etiqueta deja fuera
+	Truncated   bool   `json:"truncated,omitempty"`
+}
+
+// relNotes genera un borrador de notas. No guarda nada: quien llama lo pone, si quiere, al crear o editar la versión.
+func (a *API) relNotes(w http.ResponseWriter, r *http.Request, c caller) {
+	org, p, _, good := a.projectFor(w, r, c)
+	if !good || !a.needLand(w, r, c, p, "project", p.ID.String()) {
+		return
+	}
+	var in relNotesIn
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	if c, p, good = a.stillMay(w, r, c, p, authz.ProjectLand); !good {
+		return
+	}
+	ctx := r.Context()
+	if in.Tag != "" {
+		if in.Tx != 0 {
+			fail(w, http.StatusUnprocessableEntity, "invalid", "Manda `tag` o `tx`, no los dos.")
+			return
+		}
+		rel, err := a.rel.Rels.Get(ctx, p.ID, in.Tag)
+		if err != nil {
+			a.failRel(w, err)
+			return
+		}
+		in.Tx = rel.Tx
+	}
+	ps, err := a.rel.Principal(ctx, p)
+	if err != nil {
+		a.failJD(w, err)
+		return
+	}
+	a.rel.Refresh(ctx, p, ps.Tip)
+	n, err := a.rel.Rels.GenerateNotes(ctx, p, releases.NotesRequest{Tx: in.Tx, Tip: ps.Tip, Since: in.PreviousTag, Link: a.base(org, p)})
+	if err != nil {
+		a.failRel(w, err)
+		return
+	}
+	ok(w, relNotesJSON{Notes: n.Markdown, PreviousTag: n.PrevTag, PreviousTx: n.PrevTx, Tx: n.Tx, Changes: n.Changes, Excluded: n.Excluded, Truncated: n.Truncated})
+}
+
+// ---------- ajustes de las notas ----------
+
+type relNoteSettingsIn struct {
+	Sections []releases.NoteSection `json:"sections"`
+	Exclude  []string               `json:"exclude"`
+}
+
+type relNoteSettingsJSON struct {
+	Sections []releases.NoteSection `json:"sections"`
+	Exclude  []string               `json:"exclude"`
+	Default  bool                   `json:"default"` // las secciones son las de omisión
+}
+
+func noteSettingsView(r releases.NoteRules, custom bool) relNoteSettingsJSON {
+	return relNoteSettingsJSON{Sections: r.Sections, Exclude: r.Exclude, Default: !custom}
+}
+
+func (a *API) noteSettingsGet(w http.ResponseWriter, r *http.Request, c caller) {
+	_, p, _, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	rules, custom, err := a.rel.Rels.NoteRules(r.Context(), p.ID)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los ajustes.")
+		return
+	}
+	ok(w, noteSettingsView(rules, custom))
+}
+
+func (a *API) noteSettingsPut(w http.ResponseWriter, r *http.Request, c caller) {
+	_, p, _, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	if !a.can(r.Context(), c, authz.ProjectSettings, p) {
+		a.deny(w, r, c, authz.ProjectSettings, "project", p.ID.String())
+		return
+	}
+	var in relNoteSettingsIn
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	if c, p, good = a.stillMay(w, r, c, p, authz.ProjectSettings); !good { // recibir el cuerpo puede tardar
+		return
+	}
+	if in.Sections == nil || in.Exclude == nil { // un cuerpo a medias no borra la otra mitad
+		fail(w, http.StatusUnprocessableEntity, "invalid", "Faltan `sections` o `exclude`; las dos listas vacías dejan los ajustes como al principio.")
+		return
+	}
+	if _, err := a.rel.Rels.SaveNoteRules(r.Context(), p, c.actor, releases.NoteRules{Sections: in.Sections, Exclude: in.Exclude}); err != nil {
+		if !releases.IsUserError(err) {
+			fail(w, http.StatusInternalServerError, "server_error", "No se guardaron los ajustes.")
+			return
+		}
+		a.failRel(w, err)
+		return
+	}
+	a.noteSettingsGet(w, r, c)
+}
+
 type relPatchIn struct {
 	Title      *string `json:"title,omitempty"`
 	Notes      *string `json:"notes,omitempty"`
@@ -302,7 +460,7 @@ type relPatchIn struct {
 }
 
 func (a *API) relPatch(w http.ResponseWriter, r *http.Request, c caller) {
-	org, p, _, good := a.projectFor(w, r, c)
+	org, p, cp, good := a.projectFor(w, r, c)
 	if !good || !a.needLand(w, r, c, p, "release", r.PathValue("tag")) {
 		return
 	}
@@ -314,12 +472,20 @@ func (a *API) relPatch(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	ctx := r.Context()
-	out, err := a.rel.Rels.Update(ctx, p, r.PathValue("tag"), in.Title, in.Notes, in.Prerelease)
+	who, err := a.trunkActor(ctx, c)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer la cuenta.")
+		return
+	}
+	out, err := a.rel.Rels.Update(ctx, p, who, r.PathValue("tag"), in.Title, in.Notes, in.Prerelease)
 	if err != nil {
 		a.failRel(w, err)
 		return
 	}
-	ok(w, a.relDetail(ctx, a.base(org, p), p, out))
+	base := a.base(org, p)
+	j := a.relDetail(ctx, base, p, out)
+	a.relSocial(ctx, c, p, cp, base, out, &j)
+	ok(w, j)
 }
 
 func (a *API) relDelete(w http.ResponseWriter, r *http.Request, c caller) {
@@ -327,8 +493,13 @@ func (a *API) relDelete(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good || !a.needLand(w, r, c, p, "release", r.PathValue("tag")) || !a.gateBlocked(w, r, c, p) {
 		return
 	}
-	if err := a.rel.Rels.DeleteDraft(r.Context(), p, r.PathValue("tag")); err != nil {
-		if releases.IsUserError(err) {
+	who, err := a.trunkActor(r.Context(), c)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer la cuenta.")
+		return
+	}
+	if err := a.rel.Rels.DeleteDraft(r.Context(), p, who, r.PathValue("tag")); err != nil {
+		if releases.IsUserError(err) && !releases.IsForbidden(err) {
 			fail(w, http.StatusConflict, "conflict", err.Error())
 			return
 		}
@@ -517,6 +688,62 @@ func (a *API) markerDelete(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---------- marcadores protegidos ----------
+
+type protectedMarkersJSON struct {
+	Patterns []string `json:"patterns"`
+}
+
+func (a *API) protectedGet(w http.ResponseWriter, r *http.Request, c caller) {
+	_, p, _, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	patterns, err := a.rel.Trunks.Protected(r.Context(), p.ID)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los ajustes.")
+		return
+	}
+	ok(w, protectedMarkersJSON{Patterns: append([]string{}, patterns...)})
+}
+
+func (a *API) protectedPut(w http.ResponseWriter, r *http.Request, c caller) {
+	_, p, _, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	if !a.can(r.Context(), c, authz.ProjectSettings, p) {
+		a.deny(w, r, c, authz.ProjectSettings, "project", p.ID.String())
+		return
+	}
+	var in protectedMarkersJSON
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	if c, p, good = a.stillMay(w, r, c, p, authz.ProjectSettings); !good { // recibir el cuerpo puede tardar
+		return
+	}
+	if in.Patterns == nil { // un cuerpo sin la lista no quita la protección
+		fail(w, http.StatusUnprocessableEntity, "invalid", "Falta `patterns`; una lista vacía quita la protección.")
+		return
+	}
+	who, err := a.trunkActor(r.Context(), c)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer la cuenta.")
+		return
+	}
+	patterns, err := a.rel.Trunks.SaveProtected(r.Context(), p, who, in.Patterns)
+	if err != nil {
+		if !trunks.IsUserError(err) {
+			fail(w, http.StatusInternalServerError, "server_error", "No se guardaron los ajustes.")
+			return
+		}
+		a.failTrunk(w, err)
+		return
+	}
+	ok(w, protectedMarkersJSON{Patterns: patterns})
 }
 
 // ---------- troncos ----------

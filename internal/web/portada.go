@@ -23,8 +23,15 @@ type PortadaVM struct {
 	Abuse     bool
 }
 
+// Los textos de la portada que también salen en sus metadatos y en la tarjeta para compartir (siteCard).
+const (
+	portadaTitular = "Muchos programan a la vez. El código sigue siendo uno."
+	portadaQueEs   = "En jighub, personas y agentes de IA cambian el mismo código al mismo tiempo sin pisarse."
+	portadaOrden   = "Cada cambio entra en orden, con su número, su autor y su motivo."
+)
+
 func (s *Server) landing(w http.ResponseWriter, r *http.Request) {
-	const desc = "En jighub, personas y agentes de IA cambian el mismo código al mismo tiempo sin pisarse. Cada cambio entra en orden, con su número, su autor y su motivo."
+	const desc = portadaQueEs + " " + portadaOrden
 	vm := PortadaVM{
 		Meta: ui.Meta{Title: "jighub: muchos programan a la vez, el código sigue siendo uno", Description: desc, URL: s.abs("/"), Type: "website",
 			Image: s.abs("/tarjeta.png"), ImageAlt: "jighub"},

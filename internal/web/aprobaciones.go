@@ -20,6 +20,7 @@ import (
 // ApprovalRow es una aprobación de zona con lo que hace falta para decidir.
 type ApprovalRow struct {
 	jigd.Approval
+	Trunk       string // donde espera; vacío es principal
 	At          time.Time
 	Mine        bool // el visitante es el autor o responde en persona por el agente: no puede decidirla
 	Withdraw    bool // es en parte suyo y puede escribir: puede retirarlo
@@ -31,6 +32,8 @@ type ApprovalRow struct {
 	DecidedBy   string // quien decidió: la persona autenticada si la hay, si no quien lo declaró
 	DecidedAt   time.Time
 	Reason      string
+	Proposal    int  // la propuesta cuya unión retuvo jig: en ella se ve el contenido; 0 si no viene de ninguna
+	Visible     bool // jigd da el contenido de lo retenido (sin propuesta): se enlaza a sus cambios
 }
 
 // ApprovalsVM es el dato de la pantalla Aprobaciones.
@@ -41,6 +44,8 @@ type ApprovalsVM struct {
 	Counts     jigd.ApprovalCounts
 	Policy     *jigd.ApprovalPolicy
 	CanApprove bool
+	// Incomplete: no se pudieron leer las de los troncos que no son principal.
+	Incomplete bool
 	Outsider   bool
 	Result     string // aprobada | rechazada | retirada | ya | tarde | retirada-antes | motivo (tras decidir)
 }
@@ -83,13 +88,26 @@ func (s *Server) approvalsVM(w http.ResponseWriter, r *http.Request, ref Project
 	}
 	actor := actorOf(u)
 	vm.CanApprove = actor.IsHuman() && s.authz.Can(ctx, actor, authz.ProjectApprove, authz.ProjectRes(p))
-	rule := approvals.Service{Q: s.q, Authz: s.authz}
+	others, err := memo(s.cache, "approvals:"+jigKey(p)+":otros", 3*time.Second, func() ([]approvals.Held, error) { return approvals.Others(ctx, s.jd, p.JigdProject) })
+	if err != nil {
+		s.logErr(r, err)
+		vm.Incomplete = true
+	}
+	held := make([]approvals.Held, 0, len(list)+len(others))
 	for _, a := range list {
+		held = append(held, approvals.Held{Approval: a})
+	}
+	held = append(held, others...)
+	rule := approvals.Service{Q: s.q, Authz: s.authz, JD: s.jd}
+	for _, h := range held {
+		a := h.Approval
 		row := approvalRowOf(a)
-		st, err := rule.Standing(ctx, p, actor, a)
+		row.Trunk = h.Trunk
+		tctx := jigd.WithTrunk(ctx, h.Trunk)
+		st, err := rule.Standing(tctx, p, actor, a)
 		row.Mine = st.Own || err != nil // ante la duda, sin botones
 		if row.Mine {
-			row.Withdraw, _ = rule.CanWithdraw(ctx, p, actor, a) // ante la duda, no
+			row.Withdraw, _ = rule.CanWithdraw(tctx, p, actor, a) // ante la duda, no
 		}
 		switch {
 		case a.Pending():
@@ -105,12 +123,37 @@ func (s *Server) approvalsVM(w http.ResponseWriter, r *http.Request, ref Project
 			vm.Decided = append(vm.Decided, row)
 		}
 	}
+	// Lo retenido no está en el tronco: si es la unión de una propuesta, se ve en ella; si no, en lo que jig dé de la retención.
+	if len(vm.Pending) > 0 && !vm.Outsider {
+		waiting, err := s.q.ListPendingProposals(ctx, p.ID)
+		if err != nil {
+			s.logErr(r, err)
+		}
+		for i := range vm.Pending {
+			for _, pr := range waiting {
+				// El número que jighub apunta en la propuesta es de principal: cada tronco numera las suyas.
+				if vm.Pending[i].Trunk == "" && pr.PendingApproval != nil && *pr.PendingApproval == vm.Pending[i].ID {
+					vm.Pending[i].Proposal = int(pr.Number)
+				}
+			}
+		}
+	}
+	if !vm.Outsider {
+		for i := range vm.Pending {
+			if vm.Pending[i].Proposal == 0 {
+				vm.Pending[i].Visible = s.heldVisible(ctx, p, vm.Pending[i].Trunk, vm.Pending[i].ID)
+			}
+		}
+	}
 	rowMotive := func(r *ApprovalRow) *string { return &r.Motive }
 	s.titleMotives(ctx, p.ID, append(motiveFields(vm.Pending, rowMotive), motiveFields(vm.Decided, rowMotive)...)...)
 	sort.SliceStable(vm.Pending, func(i, j int) bool { return vm.Pending[i].At.Before(vm.Pending[j].At) })
 	sort.SliceStable(vm.Decided, func(i, j int) bool { return vm.Decided[i].At.After(vm.Decided[j].At) })
 	return vm, true
 }
+
+// Key distingue la fila entre troncos: cada uno tiene su A1.
+func (row ApprovalRow) Key() string { return approvals.Subject(row.Trunk, row.ID) }
 
 // taskRef es el identificador que jig pone al final de la tarea de un land retenido; a quien mira no le dice nada.
 var taskRef = regexp.MustCompile(` \[\d{10,}-\d+\]$`)
@@ -174,7 +217,11 @@ func (s *Server) decideApproval(approve bool) func(http.ResponseWriter, *http.Re
 		}
 		back := ref.Base() + "/aprobaciones"
 		svc := approvals.Service{Q: s.q, Authz: s.authz, JD: s.jd, OnDecided: s.approvalDecided}
-		res, err := svc.Decide(r.Context(), actorOf(u), ref.Project, r.PathValue("id"), approve, r.PostFormValue("motivo"), clientIP(r))
+		ctx := jigd.WithTrunk(r.Context(), strings.TrimSpace(r.PostFormValue("destino"))) // vacío es principal
+		res, err := svc.Decide(ctx, actorOf(u), ref.Project, r.PathValue("id"), approve, r.PostFormValue("motivo"), clientIP(r))
+		if err == nil {
+			s.cache.drop("approvals:" + jigKey(ref.Project))
+		}
 		switch {
 		case errors.Is(err, approvals.ErrForbidden):
 			s.fail(w, r, http.StatusForbidden, "No puedes decidir esta aprobación", "Las aprobaciones de zona las decide una persona con permiso de aprobar en el proyecto.")
@@ -229,7 +276,11 @@ func (s *Server) withdraw(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		back = ref.Base() + "/propuestas/" + strconv.Itoa(n)
 	}
 	svc := approvals.Service{Q: s.q, Authz: s.authz, JD: s.jd, OnDecided: s.approvalDecided}
-	res, err := svc.Withdraw(r.Context(), actorOf(u), ref.Project, id, clientIP(r))
+	ctx := r.Context()
+	if n == 0 { // las de una propuesta son de principal
+		ctx = jigd.WithTrunk(ctx, strings.TrimSpace(r.PostFormValue("destino")))
+	}
+	res, err := svc.Withdraw(ctx, actorOf(u), ref.Project, id, clientIP(r))
 	switch {
 	case errors.Is(err, approvals.ErrNotYours):
 		s.fail(w, r, http.StatusForbidden, "No puedes retirar este cambio", capitalize(err.Error())+".")

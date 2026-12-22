@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"jighub/internal/authz"
 	"jighub/internal/community"
@@ -23,10 +22,6 @@ import (
 
 // firstChangeLabel es la etiqueta del juego por defecto que marca lo bueno para empezar.
 const firstChangeLabel = labels.FirstChange
-
-// proposalTemplateNames son las rutas de la plantilla de propuesta, en orden de preferencia y en minúsculas. La de jighub va
-// primero; las de GitHub se aceptan como alias para quien trae su proyecto de allí.
-var proposalTemplateNames = community.ProposalTemplateNames
 
 // GuideVM es la guía de contribución del proyecto lista para mostrarse.
 type GuideVM struct {
@@ -42,14 +37,12 @@ type GuideVM struct {
 
 // ContribInfo es lo que el proyecto publicó sobre cómo contribuir, leído de la punta del tronco.
 type ContribInfo struct {
-	Guide        *GuideVM
-	TemplatePath string // la plantilla de propuesta, si hay
-	Template     string // su texto, para precargar la descripción
-	Conduct      string // enlace al código de conducta, si hay
-	Security     string // enlace a la política de seguridad, si hay
+	Guide    *GuideVM
+	Conduct  string // enlace al código de conducta, si hay
+	Security string // enlace a la política de seguridad, si hay
 }
 
-// contribInfo lee del tronco la guía, la plantilla y los archivos de comunidad que acompañan. Lo que no existe o no se puede
+// contribInfo lee del tronco la guía y los archivos de comunidad que acompañan. Lo que no existe o no se puede
 // leer simplemente no sale: ninguna pantalla depende de que el proyecto los tenga.
 func (s *Server) contribInfo(ctx context.Context, ref ProjectRef, tip uint64, u *store.User) ContribInfo {
 	p := ref.Project
@@ -73,18 +66,6 @@ func (s *Server) contribInfo(ctx context.Context, ref ProjectRef, tip uint64, u 
 			case "seguridad":
 				out.Security = ref.Base() + "/comunidad/seguridad"
 			}
-		}
-		for _, n := range proposalTemplateNames {
-			path, ok := root[n]
-			if !ok {
-				continue
-			}
-			b, _, err := s.jd.ReadFile(ctx, p.JigdProject, tip, path, 32<<10)
-			if err != nil || !utf8.Valid(b) || strings.ContainsRune(string(b), 0) {
-				continue
-			}
-			out.TemplatePath, out.Template = path, strings.ReplaceAll(string(b), "\r\n", "\n")
-			break
 		}
 		return out, nil
 	})
@@ -156,6 +137,7 @@ type ContribVM struct {
 	Role       string // anonimo | cuenta | miembro | agente | sinpermiso
 	CanPropose bool
 	Info       ContribInfo
+	Templates  []community.ProposalTemplate // las plantillas de propuesta del proyecto
 	// PathsPending: el índice de rutas no llega a la punta, así que no encontrar una guía no dice que no la haya.
 	PathsPending bool
 	API          string // dirección de la API de propuestas de este proyecto
@@ -204,6 +186,7 @@ func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref ProjectR
 	}
 	vm.PathsPending = !s.ensurePaths(ctx, ref.Project, pg.Status.Tip)
 	vm.Info = s.contribInfo(ctx, ref, pg.Status.Tip, u)
+	vm.Templates = s.proposalTemplates(ctx, ref, pg.Status.Tip)
 	slug := ref.Org.Slug + "/" + ref.Project.Slug
 	vm.API = strings.TrimRight(s.cfg.BaseURL, "/") + "/api/v1/projects/" + slug + "/proposals"
 	vm.Curl = contribCurl(vm.API, pg.Status.Tip)
@@ -257,13 +240,9 @@ func contribCurl(api string, tip uint64) string {
 		"  }'"
 }
 
-// propFormGuide añade al formulario de una propuesta nueva la guía del proyecto. Con withTemplate también precarga la
-// descripción con la plantilla, si la persona todavía no escribió nada.
-func (s *Server) propFormGuide(ctx context.Context, ref ProjectRef, u *store.User, vm *PropFormVM, withTemplate bool) {
-	info := s.contribInfo(ctx, ref, vm.Tip, u)
-	vm.Guide = info.Guide
+// propFormGuide añade al formulario de una propuesta nueva la guía del proyecto y sus plantillas.
+func (s *Server) propFormGuide(ctx context.Context, ref ProjectRef, u *store.User, vm *PropFormVM) {
+	vm.Guide = s.contribInfo(ctx, ref, vm.Tip, u).Guide
 	vm.ContribHref = ref.Base() + "/contribuir"
-	if withTemplate && vm.Body == "" && info.Template != "" {
-		vm.Body, vm.TemplatePath = info.Template, info.TemplatePath
-	}
+	vm.Templates = s.proposalTemplates(ctx, ref, vm.Tip)
 }

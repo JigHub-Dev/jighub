@@ -81,9 +81,9 @@ func ReserveBody(ctx context.Context, length, limit int64) (context.Context, fun
 	return tope.Heavy.Reserve(ctx, bodyWeight(length, limit, tope.Heavy.Total()))
 }
 
-// ReserveFile aparta lo de una operación sobre un solo archivo del tronco (aplicar una sugerencia a un cambio).
-func ReserveFile(ctx context.Context) (context.Context, func(), error) {
-	return reserve(ctx, unknownInput)
+// ReserveFiles aparta lo de una operación sobre n archivos del tronco (aplicar sugerencias a un cambio).
+func ReserveFiles(ctx context.Context, n int) (context.Context, func(), error) {
+	return reserve(ctx, max(n, 1)*unknownInput)
 }
 
 // MemoryWeights son las operaciones de propuestas con lo menos y lo más que aparta cada una, para comprobar que todas caben.
@@ -93,7 +93,7 @@ func MemoryWeights(pool, apiBody, webBody int64) []tope.Weight {
 		{Name: "proponer, subir versión y parche", Min: weigh(0), Max: weigh(MaxTotal)},
 		{Name: "ver una propuesta", Min: viewWeight(0), Max: viewWeight(MaxStored)},
 		{Name: "unir, poner al día, sugerencia y tronco corto", Min: changeWeight(0), Max: changeWeight(MaxStored)},
-		{Name: "sugerencia sobre un cambio", Min: weigh(unknownInput), Max: weigh(unknownInput)},
+		{Name: "sugerencias sobre un cambio", Min: weigh(unknownInput), Max: weigh(MaxSuggestions * unknownInput)},
 		{Name: "leer el cuerpo por la API", Min: bodyWeight(0, apiBody, total), Max: bodyWeight(-1, apiBody, total)},
 		{Name: "leer el formulario de la web", Min: bodyWeight(0, webBody, total), Max: bodyWeight(-1, webBody, total)},
 	}

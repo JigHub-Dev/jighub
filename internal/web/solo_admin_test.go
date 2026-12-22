@@ -16,8 +16,8 @@ import (
 )
 
 // jigWrites son las operaciones del jigd de mentira que añaden código, lo cambian o ejecutan algo.
-var jigWrites = []string{"project_create", "git_import", "import", "project_delete", "project_copy", "git_push", "approve", "reject", "run_approve",
-	"verify_cancel", "cuts_resolve", "graft", "start", "land", "note", "mark_create", "mark_move", "mark_delete", "trunk_create", "trunk_close", "project_access"}
+var jigWrites = []string{"project_create", "git_import", "project_delete", "project_copy", "git_push", "approve", "reject",
+	"verify_cancel", "cuts_resolve", "graft", "land", "note", "mark_create", "mark_move", "mark_delete", "trunk_create", "trunk_close", "project_access"}
 
 // written devuelve las escrituras que llegaron al jigd desde la posición `from`, y la posición de ahora.
 func written(from int) ([]string, int) {
@@ -89,7 +89,6 @@ func TestSoloLaAdministracionLlegaAJig(t *testing.T) {
 		"/equipo/jig/eliminar":                   {"orig": {"README.md"}},
 		"/equipo/jig/mover":                      {"ruta_orig": {"README.md"}},
 		"/equipo/jig/vista-previa-readme":        {"content": {"x"}},
-		"/equipo/jig/verificacion/probar":        {"tx": {"3"}},
 		"/equipo/jig/verificacion/cancelar":      {},
 		"/equipo/jig/aprobaciones/1/aprobar":     {},
 		"/equipo/jig/aprobaciones/1/rechazar":    {"motivo": {"no"}},
@@ -101,6 +100,7 @@ func TestSoloLaAdministracionLlegaAJig(t *testing.T) {
 		"/equipo/jig/ajustes/espejo":             {"url": {"https://example.com/x.git"}},
 		"/equipo/jig/ajustes/borrar":             {"confirmacion": {"jig"}},
 		"/equipo/jig/cambio/1/sugerencia/000001": {"accion": {"aplicar"}},
+		"/equipo/jig/cambio/1/sugerencias":       {"s": {"000001:1"}},
 	}
 	for p, f := range forms {
 		w := e.cpost(t, p, f)

@@ -187,6 +187,7 @@ type VerifyFull struct {
 	Incident    *Incident         `json:"-"`
 	IncidentRaw json.RawMessage   `json:"incident"`
 	RunningRaw  json.RawMessage   `json:"running"`
+	Held        []Held            `json:"held"`
 	LastRun     *LastRun          `json:"last_run"`
 	Reverts     []Revert          `json:"reverts"`
 	History     []IncidentHistory `json:"history"`
@@ -224,7 +225,7 @@ func (v VerifyFull) Running() (on bool, sinceMs int64, tip uint64) {
 func (v VerifyFull) Status() VerifyStatus {
 	return VerifyStatus{
 		Enabled: v.Enabled, Mode: v.Mode, Green: v.Green, GreenFull: v.GreenFull, Incident: v.IncidentRaw, Running: v.RunningRaw,
-		Reverts: v.Reverts, Tip: v.Tip, Unfull: v.Unfull, Unverified: v.Unverified, CanRun: v.CanRun, Untested: v.Untested,
+		Held: v.Held, Reverts: v.Reverts, Tip: v.Tip, Unfull: v.Unfull, Unverified: v.Unverified, CanRun: v.CanRun, Untested: v.Untested,
 	}
 }
 
@@ -240,6 +241,8 @@ func (c *Client) VerifyFull(ctx context.Context, project string) (VerifyFull, er
 // el estado, así que casi no depende de la forma de cada tipo: la excepción es `land_entered` (Tx y CheckSkipped).
 type Event struct {
 	Seq        int64  `json:"seq"`
+	Project    string `json:"project"`
+	Trunk      string `json:"trunk"` // vacío o `principal` es el tronco principal
 	Type       string `json:"type"`
 	Agent      string `json:"agent"`
 	Folder     string `json:"folder"`
@@ -255,6 +258,9 @@ type Event struct {
 	// De `land_entered`: el @N que entró y por qué sin `check` (como Landed.CheckSkipped; jig @234).
 	Tx           uint64 `json:"tx"`
 	CheckSkipped string `json:"check_skipped"`
+	// De `conflict`: los archivos que chocaron (jig manda hasta 20). Sin tipo aquí: otros eventos usan el mismo nombre y una forma
+	// inesperada no debe parar la lectura del diario.
+	Paths json.RawMessage `json:"paths"`
 }
 
 // EventsResult es la respuesta de `events`.

@@ -12,21 +12,22 @@ import (
 // un issue, una discusión y una propuesta sembrados por siembraA11y). Cada una pasa por checkA11y.
 var paginasA11y = []string{
 	"/proyectos", "/", "/colecciones", "/para-empezar", "/buscar?q=jig", "/para-mirar", "/avisos", "/u/ana", "/equipo",
-	"/ajustes/perfil", "/ajustes/seguridad", "/ajustes/tokens", "/ajustes/agentes", "/ajustes/conectar", "/ajustes/avisos", "/ajustes/bloqueados", "/ajustes/datos", "/ajustes/borrar",
-	"/orgs", "/orgs/equipo/proyectos", "/orgs/equipo/miembros", "/orgs/equipo/equipos", "/orgs/equipo/agentes", "/orgs/equipo/auditoria", "/orgs/equipo/seguridad/scim",
+	"/ajustes/perfil", "/ajustes/seguridad", "/ajustes/registro", "/ajustes/tokens", "/ajustes/agentes", "/ajustes/conectar", "/ajustes/avisos", "/ajustes/bloqueados", "/ajustes/datos", "/ajustes/borrar",
+	"/orgs", "/orgs/equipo/proyectos", "/orgs/equipo/miembros", "/orgs/equipo/equipos", "/orgs/equipo/agentes", "/orgs/equipo/auditoria", "/orgs/equipo/seguridad/scim", "/orgs/equipo/reglas", "/orgs/equipo/proyectos-nuevos", "/orgs/equipo/redes", "/orgs/equipo/referencias",
 	"/u/ana/reportar", "/u/ana/listas",
 	"/equipo/jig/", "/equipo/jig/arbol/", "/equipo/jig/arbol/src", "/equipo/jig/archivo/README.md", "/equipo/jig/historia", "/equipo/jig/buscar?q=hola",
 	"/equipo/jig/editar/README.md", "/equipo/jig/crear/", "/equipo/jig/eliminar/README.md", "/equipo/jig/mover/README.md", "/equipo/jig/nueva-carpeta/", "/equipo/jig/subir/",
 	"/equipo/jig/comparar/1..3", "/equipo/jig/tronco", "/equipo/jig/troncos",
 	"/equipo/jig/cambio/2", "/equipo/jig/cambio/2/archivos", "/equipo/jig/cambio/2/revision",
-	"/equipo/jig/issues", "/equipo/jig/issues/nuevo", "/equipo/jig/issues/tablero", "/equipo/jig/issues/1", "/equipo/jig/hitos", "/equipo/jig/etiquetas",
+	"/equipo/jig/issues", "/equipo/jig/issues/nuevo", "/equipo/jig/issues/tablero", "/equipo/jig/issues/1", "/equipo/jig/hitos", "/equipo/jig/filtros", "/equipo/jig/etiquetas",
 	"/equipo/jig/propuestas", "/equipo/jig/propuestas/nueva", "{prop}", "{prop}/archivos", "{prop}/versiones",
 	"/equipo/jig/versiones", "/equipo/jig/versiones/nueva",
 	"/equipo/jig/discusiones", "/equipo/jig/discusiones/nueva", "/equipo/jig/discusiones/1",
 	"/equipo/jig/comunidad", "/equipo/jig/derivados", "/equipo/jig/derivar",
 	"/equipo/jig/enjambre", "/equipo/jig/verificacion", "/equipo/jig/estadisticas",
-	"/equipo/jig/ajustes", "/equipo/jig/ajustes/acceso", "/equipo/jig/ajustes/presentacion", "/equipo/jig/ajustes/discusiones", "/equipo/jig/moderacion", "/equipo/jig/reportar",
-	"/equipo/jig/ajustes/ci", "/orgs/equipo/identidad-ci",
+	"/equipo/jig/ajustes", "/equipo/jig/ajustes/acceso", "/equipo/jig/ajustes/presentacion", "/equipo/jig/ajustes/secciones", "/equipo/jig/ajustes/discusiones", "/equipo/jig/moderacion", "/equipo/jig/reportar",
+	"/equipo/jig/ajustes/ci", "/orgs/equipo/identidad-ci", "/equipo/jig/ajustes/reglas", "/equipo/jig/ajustes/referencias", "/equipo/jig/congelacion", "/equipo/jig/ajustes/notas-de-version", "/equipo/jig/ajustes/analisis",
+	"/equipo/jig/entornos", "/equipo/jig/entornos/pruebas", "/equipo/jig/entornos/pruebas/subida", "/equipo/jig/ajustes/entornos",
 }
 
 // siembraA11y deja datos suficientes para que las páginas tengan listas, hilos y formularios con contenido.
@@ -40,6 +41,9 @@ func siembraA11y(t *testing.T, e *env) (prop string) {
 	e.cpost(t, "/equipo/jig/discusiones", url.Values{"categoria": {"preguntas"}, "titulo": {"¿Cómo se prueba?"}, "texto": {"Quiero correr las pruebas."}})
 	w := e.postForm(t, "/equipo/jig/propuestas", url.Values{"titulo": {"Una guía"}, "descripcion": {"Cuenta **cómo**."}, "modo": {"archivo"}, "ruta": {"docs/guia.md", "", ""}, "contenido": {"# Guía\n", "", ""}})
 	e.post(t, "/equipo/jig/cambio/2/comentarios", url.Values{"body": {"Revisa este caso"}}, nil)
+	// Un entorno que pide visto bueno, con un pedido abierto.
+	e.cpost(t, "/equipo/jig/ajustes/entornos", url.Values{"nuevo": {"1"}, "nombre": {"pruebas"}, "orden": {"1"}, "quien": {"entran"}, "aprobacion": {"1"}})
+	e.cpost(t, "/equipo/jig/entornos/pruebas/desplegar", url.Values{"cambio": {"2"}, "nota": {"primera"}})
 	if w.Code != 303 || w.Header().Get("Location") == "" {
 		t.Fatalf("sembrar la propuesta: %d %s", w.Code, w.Body.String()[:min(len(w.Body.String()), 300)])
 	}

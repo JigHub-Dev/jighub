@@ -21,8 +21,8 @@ func (s *Server) wireChecks() {
 }
 
 // changeChecks lee los checks de un cambio para la página; un fallo de lectura no tumba la página.
-func (s *Server) changeChecks(ctx context.Context, p store.Project, tx uint64) []checks.Check {
-	list, err := s.checks.List(ctx, p.ID, tx)
+func (s *Server) changeChecks(ctx context.Context, p store.Project, tx uint64, see checks.Sight) []checks.Check {
+	list, err := s.checks.List(ctx, p.ID, tx, see)
 	if err != nil {
 		slog.Warn("checks: no se pudieron leer", "tx", tx, "error", err)
 		return nil

@@ -14,6 +14,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/escritura"
 	"jighub/internal/filtro"
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
@@ -64,6 +65,7 @@ func init() {
 		"code.edit": "Editó un archivo desde la web", "code.create": "Creó un archivo desde la web",
 		"code.rename": "Renombró o movió un archivo desde la web", "code.delete": "Eliminó un archivo desde la web",
 		"code.rename_dir": "Renombró o movió una carpeta desde la web", "code.delete_dir": "Eliminó una carpeta desde la web",
+		"code.commit": "Escribió archivos por la API",
 	} {
 		auditLabels[k] = v
 	}
@@ -135,6 +137,7 @@ func (s *Server) registerEdicion(p *http.ServeMux) {
 	const b = "/{org}/{proj}"
 	p.HandleFunc("GET "+b+"/editar/{path...}", s.project(s.openingProject(s.editOpen)))
 	p.HandleFunc("GET "+b+"/crear/{path...}", s.project(s.openingProject(s.editCreate)))
+	p.HandleFunc("GET "+b+"/restaurar/{path...}", s.project(s.openingProject(s.restoreOpen)))
 	p.HandleFunc("POST "+b+"/editar", s.project(s.openingProject(s.editWriter(s.editPost))))
 	p.HandleFunc("POST "+b+"/vista-previa-readme", s.project(s.editWriter(s.readmePreviewPost)))
 }
@@ -237,8 +240,10 @@ type EditAccess struct {
 	UploadHref string // «Subir archivos», en una carpeta (code_subir.go)
 	FolderHref string // «Nueva carpeta», en una carpeta
 	TipHref    string // en un @N antiguo: la misma página en la punta
-	Closed     bool   // editar está cerrado para quien mira (cerrado.go): en vez de botones va la frase
-	Proposes   bool   // quien mira no puede entrar al tronco: guardar crea una propuesta
+	// RestoreHref: en un @N antiguo de un archivo de texto, dejarlo como estaba (code_restaurar.go).
+	RestoreHref string
+	Closed      bool // editar está cerrado para quien mira (cerrado.go): en vez de botones va la frase
+	Proposes    bool // quien mira no puede entrar al tronco: guardar crea una propuesta
 }
 
 // editAccess decide los botones. Solo hay botones con sesión, con `project.propose` y en un proyecto que no esté archivado. En un @N
@@ -258,9 +263,14 @@ func (s *Server) editAccess(ctx context.Context, ref ProjectRef, u *store.User, 
 		if folder {
 			return EditAccess{}
 		}
-		return EditAccess{Show: true, TipHref: l.File(rel)}
+		a := EditAccess{Show: true, TipHref: l.File(rel), Proposes: !s.canDirect(ctx, u, ref)}
+		switch kind {
+		case KindText, KindMarkdown, KindTable, KindNotebook, KindSVG, KindJSON, KindGeo:
+			a.RestoreHref = restoreHref(ref.Base(), rel, rf.Tx)
+		}
+		return a
 	}
-	a := EditAccess{Show: true, Editable: true, Proposes: !s.can(ctx, u, authz.ProjectLand, ref)}
+	a := EditAccess{Show: true, Editable: true, Proposes: !s.canDirect(ctx, u, ref)}
 	switch {
 	case folder:
 		a.CreateHref = ref.Base() + "/crear/" + escPath(rel)
@@ -270,8 +280,8 @@ func (s *Server) editAccess(ctx context.Context, ref ProjectRef, u *store.User, 
 			a.MoveHref, a.DeleteHref = ref.Base()+"/mover/"+escPath(rel), ref.Base()+"/eliminar/"+escPath(rel)
 		}
 	default:
-		switch kind { // todo lo que es texto, se pinte como código o con un visor (tabla, cuaderno, SVG, JSON)
-		case KindText, KindMarkdown, KindTable, KindNotebook, KindSVG, KindJSON:
+		switch kind { // todo lo que es texto, se pinte como código o con un visor (tabla, cuaderno, SVG, JSON, mapa)
+		case KindText, KindMarkdown, KindTable, KindNotebook, KindSVG, KindJSON, KindGeo:
 			a.EditHref = ref.Base() + "/editar/" + escPath(rel)
 		}
 		if kind != KindLink {
@@ -341,16 +351,7 @@ func (s *Server) editSnapshot(ctx context.Context, project string, tx uint64, re
 // webIdentity es quién consta en jig de un cambio hecho desde la web: el agente es el nombre de la cuenta (como al unir una propuesta)
 // y la persona detrás, la propia cuenta o, si es un agente, su responsable.
 func (s *Server) webIdentity(ctx context.Context, u store.User) (agent, human string) {
-	agent = u.Handle
-	if u.Kind != "agent" {
-		return agent, u.Handle
-	}
-	if u.ResponsibleUserID != nil {
-		if r, err := s.q.GetUser(ctx, *u.ResponsibleUserID); err == nil {
-			human = r.Handle
-		}
-	}
-	return agent, human
+	return escritura.Identity(ctx, s.q, u)
 }
 
 // ---------- errores ----------
@@ -516,31 +517,34 @@ type EditVM struct {
 	// markMissing avisa en la vista previa de las imágenes del proyecto que aún no existen en el @N.
 	markMissing func(tx uint64, html string) string
 	Mode        string // editar | crear
-	Tab         string // editar | cambios
-	Action      string
-	RefBase     string // «/organización/proyecto», para las direcciones de la vista previa
-	Tip         uint64
-	Base        uint64
-	Hash        string
-	Orig        string
-	Path        string
-	EOL         string
-	Exec        bool
-	Mixed       bool
-	Content     string
-	Motive      string
-	Notes       string
-	Direct      bool // guardar entra al tronco; si no, crea una propuesta
-	Alert       string
-	Zone        *ZoneNote
-	Diff        []DiffLine
-	Added       int
-	Removed     int
-	Hidden      int
-	Renamed     bool
-	Conflict    *EditConflict
-	FileHref    string // el archivo en la punta (vacío si es nuevo)
-	CancelHref  string
+	// Restores es el @N cuya versión trae puesta el editor (code_restaurar.go); 0 en una edición corriente.
+	Restores   uint64
+	Tab        string // editar | cambios
+	Action     string
+	RefBase    string // «/organización/proyecto», para las direcciones de la vista previa
+	Tip        uint64
+	Base       uint64
+	Hash       string
+	Orig       string
+	Path       string
+	EOL        string
+	Exec       bool
+	Mixed      bool
+	Content    string
+	Motive     string
+	Notes      string
+	Direct     bool // guardar entra al tronco; si no, crea una propuesta
+	Alert      string
+	Zone       *ZoneNote
+	ZoneUnsure string // no se pudo saber de alguna ruta: se trata como si hubiera zona
+	Diff       []DiffLine
+	Added      int
+	Removed    int
+	Hidden     int
+	Renamed    bool
+	Conflict   *EditConflict
+	FileHref   string // el archivo en la punta (vacío si es nuevo)
+	CancelHref string
 	// SoleApprover pide confirmar antes de proteger una zona donde solo aprueba una persona (zonas_aviso.go).
 	SoleApprover bool
 }
@@ -549,6 +553,9 @@ func (vm EditVM) Heading() string {
 	name := vm.Orig
 	if name == "" {
 		name = vm.Path
+	}
+	if vm.Restores > 0 {
+		return "Restaurar " + path.Base(name)
 	}
 	if vm.Mode == "crear" {
 		return "Crear un archivo"
@@ -599,7 +606,7 @@ func (s *Server) editPage(ctx context.Context, ref ProjectRef, u *store.User, re
 		return EditVM{}, err
 	}
 	l := codeLinks{Base: ref.Base(), Tx: tip, AtTip: true}
-	vm := EditVM{Page: pg, Tab: "editar", Action: ref.Base() + "/editar", RefBase: ref.Base(), Tip: tip, Base: tip, EOL: "lf", Direct: s.can(ctx, u, authz.ProjectLand, ref), CancelHref: l.Tree("")}
+	vm := EditVM{Page: pg, Tab: "editar", Action: ref.Base() + "/editar", RefBase: ref.Base(), Tip: tip, Base: tip, EOL: "lf", Direct: s.canDirect(ctx, u, ref), CancelHref: l.Tree("")}
 	vm.markMissing = func(tx uint64, html string) string {
 		return s.markMissingImages(ctx, ref.Project, tx, l.rawBase(tx), html)
 	}
@@ -610,24 +617,10 @@ func (s *Server) editPage(ctx context.Context, ref ProjectRef, u *store.User, re
 	return vm, nil
 }
 
-// editZone pone en la página la nota de zona protegida de las rutas que toca el cambio.
-func (s *Server) editZone(ctx context.Context, p store.Project, paths ...string) *ZoneNote {
-	var out *ZoneNote
-	for _, rel := range paths {
-		if rel == "" {
-			continue
-		}
-		n := s.zoneNote(ctx, p, rel)
-		if n == nil {
-			continue
-		}
-		if out == nil {
-			out = &ZoneNote{}
-		}
-		out.Zones = appendNew(out.Zones, n.Zones...)
-		out.Rules = appendNew(out.Rules, n.Rules...)
-	}
-	return out
+// editZone da la nota de zona protegida de las rutas que toca el cambio y, si de alguna no se pudo saber, el aviso.
+func (s *Server) editZone(ctx context.Context, p store.Project, paths ...string) (note *ZoneNote, unsure string) {
+	zones := s.askZones(ctx, p, paths, zoneAskTime)
+	return zones.Union(), zones.Unsure("este cambio")
 }
 
 // editFromForm devuelve la página con lo que mandó el formulario (para volver a pintarla con un aviso o la vista previa).
@@ -645,9 +638,9 @@ func (s *Server) editFromForm(ctx context.Context, ref ProjectRef, u *store.User
 	vm.Content, vm.Motive, vm.Notes = f.Content, f.Motive, f.Notes
 	vm.Renamed = f.Orig != "" && f.Path != "" && f.Path != f.Orig
 	if clean, err := checkEditPath(f.Path); err == nil {
-		vm.Zone = s.editZone(ctx, ref.Project, clean, f.Orig)
+		vm.Zone, vm.ZoneUnsure = s.editZone(ctx, ref.Project, clean, f.Orig)
 	} else if f.Orig != "" {
-		vm.Zone = s.editZone(ctx, ref.Project, f.Orig)
+		vm.Zone, vm.ZoneUnsure = s.editZone(ctx, ref.Project, f.Orig)
 	}
 	return vm, nil
 }
@@ -730,7 +723,7 @@ func (s *Server) editOpen(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	vm.Base, vm.Hash, vm.Orig, vm.Path, vm.Exec = tip, snap.Stamp, rel, rel, snap.Exec
 	vm.EOL, vm.Mixed = eolOf(snap.Content)
 	vm.Content = toLF(string(snap.Content))
-	vm.Zone = s.editZone(ctx, ref.Project, rel)
+	vm.Zone, vm.ZoneUnsure = s.editZone(ctx, ref.Project, rel)
 	s.render(w, r, http.StatusOK, editorPage(vm))
 }
 
@@ -829,7 +822,7 @@ func (s *Server) editPrecheck(ctx context.Context, project string, tx uint64, f 
 
 // editSave guarda el cambio: entra al tronco con quien puede land y es una propuesta para quien no.
 func (s *Server) editSave(ctx context.Context, ref ProjectRef, u store.User, f editForm, rel string) (editOutcome, error) {
-	if s.can(ctx, &u, authz.ProjectLand, ref) {
+	if s.canDirect(ctx, &u, ref) {
 		return s.editLand(ctx, ref.Project, u, f, rel)
 	}
 	return s.editPropose(ctx, ref.Project, u, f, rel)

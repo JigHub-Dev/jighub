@@ -44,8 +44,8 @@ func TestLaPuertaDelClienteNaceCerrada(t *testing.T) {
 		err := c.Call(ctx, op, args, nil) // sin jigd detrás, lo que pasa la puerta falla al conectar
 		return errors.As(err, &je) && je.Code == "Forbidden"
 	}
-	writes := []string{"project_create", "git_import", "project_delete", "project_copy", "git_push", "approve", "reject", "run_approve",
-		"verify_cancel", "cuts_resolve", "graft", "start", "land", "note", "mark_create", "mark_move", "mark_delete", "trunk_create", "trunk_close",
+	writes := []string{"project_create", "git_import", "project_delete", "project_copy", "git_push", "approve", "reject",
+		"verify_cancel", "cuts_resolve", "graft", "land", "note", "mark_create", "mark_move", "mark_delete", "trunk_create", "trunk_close",
 		"una_operacion_que_todavia_no_existe"}
 	for _, op := range writes {
 		for name, ctx := range map[string]context.Context{"sin actor": context.Background(), "cuenta corriente": as(bob), "agente de organización": as(orgBot), "cuenta que no existe": as(uuid.New())} {
@@ -59,7 +59,7 @@ func TestLaPuertaDelClienteNaceCerrada(t *testing.T) {
 			}
 		}
 	}
-	for op, args := range map[string]map[string]any{"log": nil, "release": {"folder": "f"}, "runner_revoke": nil, "project_access": {"public": false}} {
+	for op, args := range map[string]map[string]any{"log": nil, "runner_revoke": nil, "project_access": {"public": false}} {
 		if closed(context.Background(), op, args) {
 			t.Errorf("%s no añade ni ejecuta nada: tiene que pasar", op)
 		}
@@ -73,8 +73,11 @@ func TestLaPuertaDelClienteNaceCerrada(t *testing.T) {
 func TestLaPuertaCubreTodaOperacionConocida(t *testing.T) {
 	authz.RestrictCode(people{})
 	t.Cleanup(func() { authz.RestrictCode(nil) })
-	// authorship con `list` solo lee, aunque jig le pida `land`; el resto de las que pasan solo quitan o las decide jighub.
-	passes := map[string]bool{"authorship": true, "runner_revoke": true, "project_quota": true, "project_access": true}
+	// Las que pasan escribiendo solo quitan o las decide jighub.
+	// De la cola de tareas, preguntar (`job_status`, que se firma con la clase `jobs`) y cortar (`job_cancel`) no ejecutan nada;
+	// encolar (`job_submit`) sí queda detrás de la puerta.
+	passes := map[string]bool{"runner_revoke": true, "project_quota": true, "project_access": true,
+		"job_status": true, "job_cancel": true}
 	for op, s := range opScopes {
 		if !readOnlyOps[op] && !writeOps[op] {
 			continue // jighub todavía no la envía; el día que se registre entra en esta comprobación

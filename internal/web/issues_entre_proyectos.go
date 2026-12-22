@@ -147,7 +147,7 @@ func (s *Server) transferTargets(ctx context.Context, ref ProjectRef, u *store.U
 	}
 	var out []TransferTarget
 	for _, p := range all {
-		if p.OrgID != ref.Org.ID || p.ID == ref.Project.ID || p.ArchivedAt.Valid {
+		if p.OrgID != ref.Org.ID || p.ID == ref.Project.ID || p.ArchivedAt.Valid || p.IssuesOff {
 			continue
 		}
 		if !s.can(ctx, u, authz.ProjectLand, ProjectRef{Org: ref.Org, Project: p}) {

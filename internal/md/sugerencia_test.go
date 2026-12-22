@@ -39,6 +39,18 @@ func TestSuggestionBlock(t *testing.T) {
 	if !strings.Contains(del, "la línea se borra") || !strings.Contains(del, "@@ -5,1 +4,0 @@") {
 		t.Errorf("borrado: %s", del)
 	}
+	// Sobre un rango se quitan todas sus líneas.
+	rg, _ := RenderRichWith(src, nil, RichOptions{Suggest: &Suggest{Path: "x.go", Start: 10, Line: 11, Original: "uno\ndos"}})
+	for _, want := range []string{`x.go:10–11`, `@@ -10,2 +10,2 @@`, "-uno\n", "-dos\n"} {
+		if !strings.Contains(rg, want) && !strings.Contains(rg, strings.ReplaceAll(want, "\n", "&#10;")) {
+			t.Errorf("rango: falta %q en %s", want, rg)
+		}
+	}
+	// Si no están todas las líneas del rango, no hay sugerencia.
+	short, _ := RenderRichWith(src, nil, RichOptions{Suggest: &Suggest{Path: "x.go", Start: 10, Line: 12, Original: "uno"}})
+	if strings.Contains(short, "sugerencia") {
+		t.Error("rango incompleto")
+	}
 	// Una línea original demasiado larga (recortada en el contexto) no admite parche.
 	long, _ := RenderRichWith(src, nil, RichOptions{Suggest: &Suggest{Path: "x", Line: 1, Original: strings.Repeat("a", 400)}})
 	if strings.Contains(long, "sugerencia") {

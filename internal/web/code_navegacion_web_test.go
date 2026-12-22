@@ -392,7 +392,8 @@ func TestAutoriaPreviaEnCadaBloque(t *testing.T) {
 	mustContain(t, "autoría previa", b,
 		`class="bl-prev" href="/equipo/jig/archivo/@1/src/a.go#L3"`,
 		`class="bl-prev bl-prev-no" role="img" title="Este cambio creó el archivo`)
-	if n := strings.Count(b, `class="bl-prev`); n != 2 {
+	const previa = `title="Ver la autoría antes de este cambio` // la historia de las líneas comparte la clase bl-prev
+	if n := strings.Count(b, previa) + strings.Count(b, `class="bl-prev bl-prev-no"`); n != 2 {
 		t.Errorf("un enlace o su motivo por bloque (2 bloques): %d", n)
 	}
 	navNoContiene(t, "autoría previa", b, `@0/`)
@@ -406,7 +407,7 @@ func TestAutoriaPreviaEnCadaBloque(t *testing.T) {
 	// un archivo creado en @3: nada anterior que ver
 	b = body(e.get(t, "/equipo/jig/archivo/src/nuevo.go"))
 	mustContain(t, "creado en @3", b, `class="bl-prev bl-prev-no"`, "Este cambio creó el archivo")
-	navNoContiene(t, "creado en @3", b, `class="bl-prev" href`)
+	navNoContiene(t, "creado en @3", b, previa)
 
 	// con renombres no se afirma que el cambio creó el archivo
 	b = body(e.get(t, "/equipo/jig/archivo/src/b.go"))

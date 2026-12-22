@@ -1,0 +1,120 @@
+package web
+
+import (
+	"strings"
+
+	"jighub/internal/web/ui"
+)
+
+// ---------- Congelación de un proyecto ----------
+
+templ freezePageView(vm FreezeVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Congelación</h1>
+					<p>Fechas en que un tronco no admite cambios. Todas las horas son UTC.</p>
+				</div>
+			</header>
+			<section class="seccion" aria-labelledby="cg-t">
+				<h2 id="cg-t">Ventanas</h2>
+				if len(vm.Rows) == 0 {
+					<p class="mut">No hay ninguna puesta ni programada.</p>
+				} else {
+					<ul class="filas" role="list">
+						for _, row := range vm.Rows {
+							@freezeRow(vm, row)
+						}
+					</ul>
+				}
+			</section>
+			<section class="seccion" aria-labelledby="cg-que-t">
+				<h2 id="cg-que-t">Qué frena</h2>
+				<ul>
+					<li>En la web y la API de jighub, siempre: editar, subir, unir propuestas, revertir, aplicar sugerencias, aprobar lo retenido y traer cambios de un espejo. Proponer y revisar se puede seguir.</li>
+					if vm.ByNetwork {
+						<li>Con <code>jig</code> desde otra máquina, solo si la ventana es de todo el proyecto: no se recibe permiso para entrar cambios. Un permiso entregado justo antes vale hasta 5 minutos.</li>
+						<li>La ventana de un solo tronco no frena a <code>jig</code>, porque su permiso es por proyecto: aquí solo queda el aviso. Para frenarlo, congela todo el proyecto.</li>
+					} else {
+						<li>Esta instalación habla con jig por su socket local, así que lo que entre con <code>jig</code> no se frena: aquí solo queda el aviso.</li>
+					}
+					<li>No frena lo que entra por el socket local del servidor de jig ni las reversiones que hace solo el verificador de jig.</li>
+				</ul>
+				<p class="mut"><a href="/ayuda/congelacion">Cómo funcionan las ventanas</a></p>
+			</section>
+			if vm.Manage {
+				<section class="seccion" aria-labelledby="cg-nueva-t">
+					<h2 id="cg-nueva-t">Poner una ventana</h2>
+					if vm.Error != "" {
+						@ui.Flash("peligro", vm.Error)
+					}
+					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/congelacion") }>
+						@ui.Field(ui.FieldProps{ID: "cg-tronco", Label: "Qué se congela"}) {
+							<select class="entrada" id="cg-tronco" name="tronco">
+								<option value="">Todo el proyecto</option>
+								<option value="principal" selected?={ vm.Form.Trunk == "principal" }>Solo el tronco principal</option>
+								for _, t := range vm.Trunks {
+									<option value={ t } selected?={ vm.Form.Trunk == t }>Solo el tronco { t }</option>
+								}
+							</select>
+						}
+						@ui.TextInput(ui.FieldProps{ID: "cg-desde", Name: "desde", Type: "datetime-local", Label: "Desde (UTC)", Value: vm.Form.From, Optional: true, Hint: "Vacío: desde ahora."})
+						@ui.TextInput(ui.FieldProps{ID: "cg-hasta", Name: "hasta", Type: "datetime-local", Label: "Hasta (UTC)", Value: vm.Form.Until, Required: true, Hint: "Como mucho 92 días después del principio."})
+						@ui.TextInput(ui.FieldProps{ID: "cg-motivo", Name: "motivo", Label: "Motivo", Value: vm.Form.Reason, Required: true, Autocomplete: "off", Hint: "Lo ve quien se encuentre la puerta cerrada. Hasta 500 caracteres."})
+						@ui.TextInput(ui.FieldProps{ID: "cg-excepciones", Name: "excepciones", Label: "Quién puede saltársela", Value: vm.Form.Exempt, Optional: true, Autocomplete: "off", Placeholder: "@ana, @beto", Hint: "Personas que pueden meter cambios aquí. Cada vez tendrán que escribir por qué."})
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Poner la ventana", Type: "submit"})
+						</div>
+					</form>
+				</section>
+			}
+		</div>
+	}
+}
+
+templ freezeRow(vm FreezeVM, row FreezeRow) {
+	<li class="fila">
+		<div class="fila-id">
+			<p>
+				<strong>{ row.Scope }</strong>
+				if row.Active {
+					@ui.Pill("aviso", "Rige ahora")
+				} else {
+					@ui.Pill("neutro", "Programada")
+				}
+			</p>
+			<p>Del { row.From } al { row.Until }.</p>
+			<p>Motivo: { row.Reason }</p>
+			<p class="mut">
+				if row.Network {
+					Frena la web, la API y jig por red.
+				} else {
+					Frena la web y la API; lo que entre con jig no se frena.
+				}
+				if row.By != "" {
+					La puso { "@" + row.By }.
+				}
+				if len(row.Exempt) > 0 {
+					Pueden saltársela: { "@" + strings.Join(row.Exempt, ", @") }.
+				}
+			</p>
+			for _, p := range row.Passes {
+				<p class="mut">{ "@" + p.Handle } tiene un pase hasta el { p.Until }: { p.Reason }</p>
+			}
+			if row.CanPass && row.MyPass == "" {
+				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/congelacion/" + row.ID + "/pase") }>
+					@ui.TextInput(ui.FieldProps{ID: "cg-pase-" + row.ID, Name: "motivo", Label: "Por qué te la saltas", Required: true, Autocomplete: "off", Hint: "Queda en la auditoría. El pase dura una hora."})
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Abrir mi pase", Type: "submit", Small: true})
+					</div>
+				</form>
+			}
+		</div>
+		if vm.Manage {
+			<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/congelacion/" + row.ID + "/quitar") }>
+				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Quitar", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": "Quitar la ventana de " + row.Scope + " que acaba el " + row.Until}})
+			</form>
+		}
+	</li>
+}

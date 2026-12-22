@@ -21,6 +21,7 @@ const (
 	Run     = "run"     // pedir y entregar trabajos de verificación de un proyecto (runners, P16 §4.4)
 	Trunk   = "trunk"   // troncos, marcadores e injertos
 	Runners = "runners" // revocar runners
+	Jobs    = "jobs"    // encolar, consultar y cancelar tareas en los runners de un proyecto
 
 	// TrunkClose no es una clase: jig admite en un alcance el nombre de una sola operación, y este solo deja cerrar un tronco.
 	TrunkClose = "trunk_close"

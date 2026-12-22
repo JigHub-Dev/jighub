@@ -8,6 +8,7 @@ import (
 	"path"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/parser"
@@ -23,6 +24,9 @@ type HTMLOptions struct {
 	RawBase  string          // prefijo del contenido crudo, para imágenes («/equipo/jig/crudo/@12»)
 	Full     string          // dónde ver el archivo entero, si es demasiado grande para pintarlo
 	NoMath   bool            // las fórmulas quedan como texto (feeds: sus lectores no pintan MathML)
+	// Autolinks son las referencias automáticas del proyecto (autoenlaces.go). Solo las notas de versión: en los archivos de un
+	// proyecto, como un README, el texto se enseña como está escrito.
+	Autolinks []Autolink
 }
 
 // idPrefix va delante de los ids que salen de un documento: nadie pisa las anclas de jighub.
@@ -102,7 +106,9 @@ func (s *resolver) link(v string) string {
 		return "https:" + raw // «//otro.sitio/x»
 	}
 	if id, anchor := strings.CutPrefix(raw, "#"); anchor {
-		if id == "" || len(id) > maxID {
+		// El tope cuenta letras, no los «%C3%B3» con los que llega cada tilde.
+		letras, err := url.PathUnescape(id)
+		if id == "" || err != nil || utf8.RuneCountInString(letras) > maxID {
 			return "#"
 		}
 		return "#" + idPrefix + strings.TrimPrefix(id, idPrefix)

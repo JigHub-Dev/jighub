@@ -34,7 +34,10 @@ WHERE project_id = $1 AND subject_kind = $2 AND label_id = ANY($3::uuid[])
 GROUP BY subject_key HAVING count(DISTINCT label_id) >= $4::int;
 
 -- name: LabelUsage :many
-SELECT label_id, count(*)::bigint AS n FROM label_applications WHERE project_id = $1 GROUP BY label_id;
+-- Las discusiones ocultas no cuentan: el número lo ve quien no puede verlas.
+SELECT a.label_id, count(*)::bigint AS n FROM label_applications a WHERE a.project_id = $1
+  AND NOT (a.subject_kind = 'discussion' AND EXISTS (SELECT 1 FROM discussions d WHERE d.project_id = a.project_id AND d.number::text = a.subject_key AND d.hidden))
+GROUP BY a.label_id;
 
 -- name: MarkLabelsSeeded :execrows
 INSERT INTO labels_seeded (org_id) VALUES ($1) ON CONFLICT DO NOTHING;

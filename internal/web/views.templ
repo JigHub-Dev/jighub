@@ -1,6 +1,8 @@
 package web
 
 import (
+	"net/url"
+	"jighub/internal/marca"
 	"jighub/internal/onboarding"
 	"path"
 	"context"
@@ -16,9 +18,13 @@ import (
 
 // shellProps arma las propiedades del shell a partir del Page de cada pantalla.
 func shellProps(ctx context.Context, p Page, island string) ui.ShellProps {
-	sp := ui.ShellProps{Title: p.Title, Active: p.Active, Island: island, Flash: p.Flash, FlashKind: p.FlashKind, Visitante: p.Visitante}
+	sp := ui.ShellProps{Title: p.Title, Active: p.Active, Island: island, Flash: p.Flash, FlashKind: p.FlashKind, Visitante: p.Visitante, SesionSinLeer: p.SesionSinLeer}
+	sp.Aviso, _ = ctx.Value(ctxNotice{}).(string)
 	if p.User != nil {
 		sp.Banner = loginBanner(ctx)
+	}
+	if !p.NoFreezeBanner {
+		sp.Frozen = freezeBanner(ctx, p.Active)
 	}
 	for _, c := range p.Crumbs {
 		sp.Crumbs = append(sp.Crumbs, ui.Crumb{Label: c.Label, Href: c.Href, Mono: strings.HasPrefix(c.Label, "@")})
@@ -38,14 +44,20 @@ func shellProps(ctx context.Context, p Page, island string) ui.ShellProps {
 		}
 	}
 	if p.Proj != nil && p.Proj.Project.ArchivedAt.Valid && sp.Flash == "" {
-		sp.Flash, sp.FlashKind = "Este proyecto está archivado: es de solo lectura.", "aviso"
+		sp.Flash, sp.FlashKind, sp.FlashFijo = "Este proyecto está archivado: es de solo lectura.", "aviso", true
 	}
 	if p.Proj != nil {
 		sp.Privado = p.Proj.Project.Visibility != authz.VisPublic
 		data := navDataOf(ctx)
-		sections := ui.ProjectSections(p.Proj.Base())
+		sections := ui.WithoutSections(ui.ProjectSections(p.Proj.Base()), p.Proj.Project.IssuesOff, p.Proj.Project.WikiOff, !p.Proj.Project.DiscussionsOn)
 		if data["portada"] == "codigo" {
 			sections = ui.CodeFirst(sections)
+		}
+		if p.CanSettings || p.Active == "claves" {
+			sections = navSecrets(sections, p.Proj.Base())
+		}
+		if p.CanSettings || p.Active == "analisis" {
+			sections = navAnalysis(sections, p.Proj.Base())
 		}
 		if n := projModBadgeOf(ctx); n > 0 && p.CanSettings { // reportes y apelaciones abiertos, solo para quien los atiende
 			for i := range sections {
@@ -61,8 +73,12 @@ func shellProps(ctx context.Context, p Page, island string) ui.ShellProps {
 
 func statusProps(ref ProjectRef, st Status) ui.StatusProps {
 	sp := ui.StatusProps{
-		Tip: int(st.Tip), Green: int(st.Green), Unverified: st.Unverified, Verifying: st.Verifying, Working: st.Busy, SinRunner: st.sinRunner(),
+		Tip: int(st.Tip), Green: int(st.Green), Unverified: st.Unverified, Verifying: st.Verifying, Working: st.Busy,
+		SinRunner: st.sinRunner() && !st.SinConexion, SinMaquinas: st.SinConexion && st.pendienteSinRunner(),
 		PollURL: ref.Base() + "/estado", Events: ref.Base() + "/eventos",
+	}
+	if st.Held > 0 {
+		sp.Held, sp.HeldHref = plural(st.Held, "cambio sin revertir", "cambios sin revertir"), ref.Base()+"/verificacion"
 	}
 	if st.Incident {
 		sp.Incident = "El tronco está roto: hay un incidente abierto."
@@ -91,7 +107,11 @@ templ errorPage(vm ErrVM) {
 			}
 		>
 			<div class="vacio vacio-error" role="alert">
-				@ui.Icon("triangle-alert")
+				if vm.Head == notFoundHead {
+					@ui.Dibujo(marca.Mascota404, "mascota mascota-404", 128, "")
+				} else {
+					@ui.Icon("triangle-alert")
+				}
 				<h1>{ vm.Head }</h1>
 				<p>{ vm.Detail }</p>
 				if vm.RequestID != "" {
@@ -109,6 +129,15 @@ templ errorPage(vm ErrVM) {
 }
 
 templ errorAction(vm ErrVM) {
+	if vm.SesionSinLeer {
+		@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver", Href: vm.Back, Icon: "arrow-left", Attrs: templ.Attributes{"data-volver": true, "hx-boost": "false"}})
+		@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Inicio", Href: "/", Icon: "tronco"})
+	} else {
+		@errorExits(vm)
+	}
+}
+
+templ errorExits(vm ErrVM) {
 	if vm.ProjHref != "" {
 		@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver a " + vm.ProjName, Href: vm.ProjHref, Icon: "arrow-left"})
 	}
@@ -130,6 +159,7 @@ templ authLayout(title string) {
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
 			<meta name="color-scheme" content="light dark"/>
 			<title>{ title } | jighub</title>
+			@ui.Iconos()
 			<script nonce={ templ.GetNonce(ctx) }>
 				(function(){try{var t=localStorage.getItem('jighub_tema');if(t==='claro'||t==='oscuro')document.documentElement.dataset.tema=t}catch(e){}})()
 			</script>
@@ -140,7 +170,10 @@ templ authLayout(title string) {
 		<body>
 			<a class="salto" href="#contenido">Saltar al contenido</a>
 			<main class="acceso" id="contenido" tabindex="-1">
-				<p class="acceso-marca">jighub</p>
+				@ui.AnnouncementBar()
+				<p class="acceso-marca">
+					@ui.Dibujo(marca.Logo, "logo", 40, "jighub")
+				</p>
 				{ children... }
 			</main>
 		</body>
@@ -289,7 +322,11 @@ templ projectsPage(vm ProjectsVM) {
 												<span class="mut">ninguno</span>
 											}
 											if it.Status.pendienteSinRunner() {
-												<span class="mut">sin runner</span>
+												if it.Status.SinConexion {
+													<span class="mut">sin máquinas de pruebas</span>
+												} else {
+													<span class="mut">sin runner</span>
+												}
 											}
 										</dd>
 									</div>
@@ -373,7 +410,7 @@ func trunkRows(base string, rows []TrunkRow, x TrunkExtra) []ui.TrunkRowProps {
 }
 
 templ trunkPageView(vm TrunkVM) {
-	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+	@ui.Shell(withFeed(shellProps(ctx, vm.Page, ""), vm.Proj.Base()+"/tronco.atom", "Cambios del tronco")) {
 		<div class="pagina pagina-tronco">
 			<header class="pagina-cab">
 				<div>
@@ -390,6 +427,9 @@ templ trunkPageView(vm TrunkVM) {
 				</div>
 				<div class="pagina-acciones">
 					@trunkSelector(vm.Proj.Base(), "", "tronco", "")
+					if vm.RevertManyHref != "" {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Revertir varios", Href: vm.RevertManyHref, Icon: "undo-2"})
+					}
 					if vm.Agent != "" {
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Quitar el filtro", Href: vm.Proj.Base() + "/tronco", Icon: "x"})
 					}
@@ -397,10 +437,18 @@ templ trunkPageView(vm TrunkVM) {
 			</header>
 			@ui.StatusStrip(statusProps(*vm.Proj, *vm.Status))
 			@trunkFilter(vm)
+			if vm.X.Cut > 0 {
+				<p class="mut panel-nota">Aquí solo se miraron los cambios posteriores a { "@" + strconv.FormatUint(vm.X.Cut, 10) }. «Cambios más antiguos» sigue buscando.</p>
+			}
 			if len(vm.Rows) == 0 && vm.Status.Tip == 0 {
 				@ui.EmptyState("Todavía no ha entrado ningún cambio", "Sube archivos desde Código o entra el primero con jig.", nil)
 			} else if len(vm.Rows) == 0 {
 				@ui.EmptyState("No hay cambios que mostrar", emptyTrunkText(vm), nil)
+				if vm.NextTo > 0 {
+					<div class="mas-viejos">
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Cambios más antiguos", Href: olderHref(vm), Icon: "arrow-down"})
+					</div>
+				}
 			} else {
 				if vm.Newer > 0 {
 					<div class="mas-viejos">
@@ -446,6 +494,9 @@ func olderHref(vm TrunkVM) string {
 }
 
 func emptyTrunkText(vm TrunkVM) string {
+	if vm.X.Problem != "" {
+		return vm.X.Problem
+	}
 	if len(vm.X.Unknown) > 0 {
 		return "No existe la etiqueta «" + strings.Join(vm.X.Unknown, "», «") + "» en este proyecto."
 	}
@@ -475,7 +526,7 @@ templ trunkFilter(vm TrunkVM) {
 		<label class="sr" for="tronco-q">Filtrar el tronco</label>
 		<span class="filtro-campo">
 			@ui.Icon("search")
-			<input id="tronco-q" class="entrada" type="search" name="q" value={ vm.X.Query } placeholder="etiqueta:bug agente:robot" autocomplete="off" spellcheck="false"/>
+			<input id="tronco-q" class="entrada" type="search" name="q" value={ vm.X.Query } placeholder="caché -wip agente:robot desde:2026-12-01" autocomplete="off" spellcheck="false"/>
 		</span>
 		<label class="filtro-extra">
 			<span class="sr">Tarea</span>
@@ -491,6 +542,16 @@ templ trunkFilter(vm TrunkVM) {
 			<input class="entrada" type="text" name="ruta" value={ vm.Path } placeholder="ruta: internal/web" autocomplete="off" spellcheck="false" aria-label="Ruta"/>
 		</label>
 		<button class="btn btn-secundario" type="submit">Filtrar</button>
+		<details class="iss-menu">
+			<summary class="btn btn-fantasma">@ui.Icon("eye")<span>Revisión</span></summary>
+			<div class="iss-menu-panel iss-menu-chico">
+				<ul role="list">
+					<li><a href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + qs("revisión:sin-revisar")) }>Sin revisar</a></li>
+					<li><a href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + qs("revisión:con-reparos")) }>Con reparos</a></li>
+					<li><a href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + qs("revisión:revisado")) }>Revisados</a></li>
+				</ul>
+			</div>
+		</details>
 		if len(vm.X.All) > 0 {
 			<details class="iss-menu">
 				<summary class="btn btn-fantasma">@ui.Icon("tag")<span>Etiquetas</span></summary>
@@ -554,7 +615,9 @@ templ changePageView(vm ChangeVM) {
 			<header class="pagina-cab cambio-cab">
 				<div>
 					<p class="cambio-id"><span class="mono">{ txs(vm.Show.Tx) }</span> @ui.PillIcon(pillKind(vm.State.Kind), stateIcon(vm.State.Kind), vm.State.Label)</p>
-					<h1>{ vm.Show.Motive }</h1>
+					<h1>
+						@autolinked(vm.Show.Motive, vm.Autolinks)
+					</h1>
 					<p class="cambio-meta">
 						@autorDeCambio(vm.Show.Record, vm.Autoria)
 						if vm.Show.Model != nil && *vm.Show.Model != "" {
@@ -564,6 +627,15 @@ templ changePageView(vm ChangeVM) {
 						@ui.TimeEl(vm.Show.Time())
 						if vm.Show.Task != "" {
 							<span>tarea: { vm.Show.Task }</span>
+						}
+						if len(vm.Envs) > 0 {
+							@changeEnvs(vm.Proj.Base(), vm.Envs)
+						}
+						if vm.Releases != nil {
+							@changeReleaseInfo(vm.Releases)
+						}
+						for _, g := range alsoOn(vm.X.GraftsOut) {
+							<span>También en <span class="mono">{ g.ToTrunk }</span> como <a class="mono" href={ templ.SafeURL(ui.TrunkChangeHref(vm.Proj.Base(), g.ToTrunk, g.ToTx)) }>{ txs(g.ToTx) }</a></span>
 						}
 					</p>
 					if len(vm.X.Labels) > 0 {
@@ -575,8 +647,12 @@ templ changePageView(vm ChangeVM) {
 					}
 				</div>
 				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Ver el código", Href: codeAt(vm).PermaTree(""), Icon: "file", Small: true})
 					if vm.RevertHref != "" {
 						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Revertir", Href: vm.RevertHref, Icon: "undo-2", Small: true})
+					}
+					if vm.CarryHref != "" {
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Llevar a una versión", Href: vm.CarryHref, Icon: "corner-down-right", Small: true})
 					}
 					if vm.Prev > 0 {
 						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: txs(vm.Prev), Href: siblingHref(vm, vm.Prev), Icon: "arrow-left", Small: true})
@@ -590,8 +666,9 @@ templ changePageView(vm ChangeVM) {
 			switch vm.Tab {
 				case "archivos":
 					<div class="diff-marco">
-						@ui.DiffIsland(ui.DiffIslandProps{Src: vm.Base + "/diff.json", Tx: int(vm.Show.Tx), Why: vm.Base + "/motivo.json?archivo={path}&linea={line}&lado={side}", Comments: vm.Proj.Base()})
+						@ui.DiffIsland(ui.DiffIslandProps{Src: vm.Base + "/diff.json", Tx: int(vm.Show.Tx), Why: vm.Base + "/motivo.json?archivo={path}&linea={line}&lado={side}", Comments: vm.Proj.Base(), Vistos: true, Symbols: vm.Proj.Base() + "/simbolos", Analysis: vm.DiffAnalysis})
 					</div>
+					@symDialog(vm.Proj.Base(), vm.Show.Tx, "", "")
 				case "revision":
 					@reviewTab(vm)
 				case "pruebas":
@@ -666,6 +743,7 @@ templ changeSummaryView(vm ChangeVM) {
 			@graftsPanel(vm)
 			@landIssuesPanel(vm)
 			@checksPanel(vm)
+			@analysisPanel(vm)
 			@ui.Panel(ui.PanelProps{Title: "Lo que comprobó el servidor"}) {
 				<dl class="comprobado">
 					if vm.State.Detail != "" {
@@ -748,14 +826,17 @@ templ changeSummaryView(vm ChangeVM) {
 						for _, f := range vm.Listed {
 							<li>
 								<span class={ "tocado-op", "op-" + f.Op }>{ opLabel(f.Op) }</span>
-								<span class="mono tocado-ruta" title={ f.Path }>
+								<a class="mono tocado-ruta" title={ "Ver el diff de " + f.Path } href={ templ.SafeURL(fileDiffHref(vm.Base, f.Path)) }>
 									<span class="tocado-nom">{ path.Base(f.Path) }</span>
 									if dir := path.Dir(f.Path); dir != "." {
 										<span class="tocado-dir">{ dir }</span>
 									}
-								</span>
+								</a>
 								if f.Size >= 0 {
 									<span class="mut num">{ humanSize(f.Size) }</span>
+								}
+								if f.Op != "delete" {
+									<a class="tocado-ver" href={ templ.SafeURL(codeAt(vm).PermaFile(f.Path)) }>archivo<span class="sr"> { f.Path } tal como quedó en { txs(vm.Show.Tx) }</span></a>
 								}
 							</li>
 						}
@@ -767,6 +848,14 @@ templ changeSummaryView(vm ChangeVM) {
 			}
 		</div>
 	</div>
+}
+
+// codeAt son los enlaces al código tal como quedó con este cambio.
+func codeAt(vm ChangeVM) codeLinks { return codeLinks{Base: vm.Proj.Base(), Tx: vm.Show.Tx} }
+
+// fileDiffHref abre la pestaña Archivos en ese archivo (lo lee la isla del diff).
+func fileDiffHref(changeBase, p string) string {
+	return changeBase + "/archivos#" + url.Values{"archivo": {p}}.Encode()
 }
 
 templ filesAction(vm ChangeVM) {

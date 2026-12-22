@@ -5,6 +5,23 @@
 const H = document.documentElement
 const $$ = (s, r = document) => [...r.querySelectorAll(s)]
 
+// ---------- copiar contenido ----------
+// El archivo se pide a /crudo al pulsar. ClipboardItem recibe la promesa: Safari solo deja copiar si se llama dentro del clic.
+const copiaContenido = (boton) => {
+  const texto = fetch(boton.dataset.copiarContenido, { credentials: 'same-origin' }).then(async (r) => {
+    if (!r.ok) throw new Error(String(r.status))
+    return new Blob([await r.arrayBuffer()], { type: 'text/plain' })
+  })
+  const copiado =
+    window.ClipboardItem && navigator.clipboard?.write
+      ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': texto })])
+      : texto.then((b) => b.text()).then((t) => navigator.clipboard.writeText(t))
+  copiado.then(
+    () => (aviso('Contenido copiado'), window.jighub?.toast?.('Contenido copiado', 'ok')),
+    () => (aviso('No se pudo copiar el contenido'), window.jighub?.toast?.('No se pudo copiar el contenido', 'error')),
+  )
+}
+
 // ---------- copiar ruta ----------
 const aviso = (texto) => {
   for (const r of $$('[data-archivo-aviso]')) {
@@ -66,6 +83,8 @@ const conmuta = (c) => {
 
 const alClic = (e) => {
   const t = e.target
+  const cc = t.closest && t.closest('[data-copiar-contenido]')
+  if (cc) return copiaContenido(cc)
   const cr = t.closest && t.closest('[data-copiar-ruta]')
   if (cr) return copiaRuta(cr)
   const c = t.closest && CONMUTADORES.find((c) => t.closest('[' + c.boton + ']'))

@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -134,36 +135,65 @@ func VisibilityLabel(v string) string {
 type Action string
 
 const (
-	ProjectRead       Action = "project.read"
-	ProjectComment    Action = "project.comment"
-	ProjectPropose    Action = "project.propose"
-	ProjectLand       Action = "project.land"
-	ProjectChecks     Action = "project.checks" // reportar estados de CI sobre un @N
-	ProjectApprove    Action = "project.approve"
-	ProjectSettings   Action = "project.settings"
-	ProjectAccess     Action = "project.access"
-	ProjectVisibility Action = "project.visibility"
-	ProjectDelete     Action = "project.delete"
+	ProjectRead    Action = "project.read"
+	ProjectComment Action = "project.comment"
+	ProjectPropose Action = "project.propose"
+	ProjectLand    Action = "project.land"
+	ProjectChecks  Action = "project.checks" // reportar estados de CI sobre un @N
+	ProjectWiki    Action = "project.wiki"   // escribir en la wiki: no llega a jigd; en un token va con project.land
+	ProjectDeploy  Action = "project.deploy" // apuntar despliegues (internal/deployments); no escribe en jig
+	ProjectApprove Action = "project.approve"
+	// ProjectSecurityReports: leer y escribir reportes de seguridad privados por la API. En un token no lo incluye ningún otro
+	// permiso, y es solo de personas: un agente no lee un fallo sin publicar.
+	ProjectSecurityReports Action = "project.security_reports"
+	ProjectSettings        Action = "project.settings"
+	ProjectAccess          Action = "project.access"
+	ProjectVisibility      Action = "project.visibility"
+	ProjectDelete          Action = "project.delete"
+	// ProjectExport: llevarse el proyecto entero en un archivo (internal/projectexport). No va en ningún token.
+	ProjectExport Action = "project.export"
+
+	// Alcances propios de los paquetes (internal/packages). El rol que piden es el del proyecto del paquete.
+	PackageRead    Action = "package.read"
+	PackagePublish Action = "package.publish" // publicar, etiquetar y retirar
+
+	// Llevarse o traer los issues de un proyecto por la API, en un archivo. Solo en un token personal (PersonalOnly): la web
+	// no los usa, que pide project.settings y confirmar la identidad.
+	IssuesExport Action = "issues.export"
+	IssuesImport Action = "issues.import"
 
 	OrgRead          Action = "org.read"
 	OrgProjectCreate Action = "org.project.create"
 	OrgTeamsManage   Action = "org.teams.manage"
-	OrgMembersManage Action = "org.members.manage"
-	OrgSettings      Action = "org.settings"
-	OrgAudit         Action = "org.audit.read"
-	OrgAgentCreate   Action = "org.agent.create"
-	OrgBillingRead   Action = "org.billing.read" // ver el plan, el uso y las facturas
-	OrgBilling       Action = "org.billing"      // cambiar de plan, cancelar y elegir el método de pago de prueba
-	OrgSecurity      Action = "org.security"     // la política «exigir 2FA o passkey»; no la frena la propia política (fuerte.go)
+	// OrgTeamParticipate: lo que un miembro hace con su propia sesión sobre un equipo: pedir entrar, anular y, si es su
+	// mantenedor, cambiar quién está (eso último lo comprueba además internal/accounts).
+	OrgTeamParticipate Action = "org.team.participate"
+	OrgMembersManage   Action = "org.members.manage"
+	OrgSettings        Action = "org.settings"
+	OrgAudit           Action = "org.audit.read"
+	OrgAgentCreate     Action = "org.agent.create"
+	OrgBillingRead     Action = "org.billing.read" // ver el plan, el uso y las facturas
+	OrgBilling         Action = "org.billing"      // cambiar de plan, cancelar y elegir el método de pago de prueba
+	OrgSecurity        Action = "org.security"     // la política «exigir 2FA o passkey»; no la frena la propia política (fuerte.go)
+
+	// OrgWebhooks: los webhooks de la organización por la API, lo que en la web pide OrgSettings. Solo en un token personal
+	// (PersonalOnly): reciben lo de todos los proyectos, también de los privados.
+	OrgWebhooks Action = "org.webhooks"
 
 	UserRead    Action = "user.read"
 	UserReplies Action = "user.saved_replies" // leer y editar las respuestas guardadas propias (recurso: el propio usuario; solo personas)
 	// Destacar, observar y seguir con la propia cuenta (recurso: el propio usuario). Observar es además solo de personas.
 	UserCommunity Action = "user.community"
-	AgentCreate   Action = "agent.create" // un agente propio (recurso: el propio usuario)
-	AgentManage   Action = "agent.manage" // perfil, tokens y baja de un agente (recurso: el agente)
-	TokenManage   Action = "token.manage" // tokens propios (recurso: el propio usuario)
-	InstanceRead  Action = "instance.admin"
+	// UserSnippets: guardar, cambiar, copiar, comentar y borrar fragmentos sueltos. La piden las personas y sus agentes, sobre
+	// la cuenta que actúa; quién toca cada fragmento lo decide internal/fragmentos.
+	UserSnippets Action = "user.snippets"
+	// UserNotifications: marcar como leídos o hechos los avisos propios. Las personas y los agentes, cada cuenta solo los suyos (un
+	// agente no toca los de su responsable). No lo implica ningún otro permiso.
+	UserNotifications Action = "user.notifications"
+	AgentCreate       Action = "agent.create" // un agente propio (recurso: el propio usuario)
+	AgentManage       Action = "agent.manage" // perfil, tokens y baja de un agente (recurso: el agente)
+	TokenManage       Action = "token.manage" // tokens propios (recurso: el propio usuario)
+	InstanceRead      Action = "instance.admin"
 )
 
 // projectMin es el rol mínimo de cada acción de proyecto; humanOnly las reserva a personas.
@@ -173,16 +203,25 @@ var projectMin = map[Action]struct {
 	needsUser bool // pide cuenta aunque el proyecto sea público
 	orgOwner  bool // lo decide un dueño de la organización: ser dueño del proyecto no basta
 }{
-	ProjectRead:       {role: RoleReader},
-	ProjectComment:    {role: RoleReader, needsUser: true},
-	ProjectPropose:    {role: RoleReader, needsUser: true},
-	ProjectLand:       {role: RoleContributor, needsUser: true},
-	ProjectChecks:     {role: RoleContributor, needsUser: true},
-	ProjectApprove:    {role: RoleMaintainer, needsUser: true},
-	ProjectSettings:   {role: RoleMaintainer, needsUser: true},
-	ProjectAccess:     {role: RoleOwner, humanOnly: true, needsUser: true},
-	ProjectVisibility: {role: RoleOwner, humanOnly: true, needsUser: true},
-	ProjectDelete:     {role: RoleOwner, humanOnly: true, needsUser: true, orgOwner: true},
+	ProjectRead:            {role: RoleReader},
+	ProjectWiki:            {role: RoleContributor, needsUser: true},
+	ProjectComment:         {role: RoleReader, needsUser: true},
+	ProjectPropose:         {role: RoleReader, needsUser: true},
+	ProjectLand:            {role: RoleContributor, needsUser: true},
+	ProjectChecks:          {role: RoleContributor, needsUser: true},
+	ProjectDeploy:          {role: RoleContributor, needsUser: true},
+	ProjectApprove:         {role: RoleMaintainer, needsUser: true},
+	ProjectSecurityReports: {role: RoleReader, humanOnly: true, needsUser: true},
+	ProjectSettings:        {role: RoleMaintainer, needsUser: true},
+	ProjectAccess:          {role: RoleOwner, humanOnly: true, needsUser: true},
+	ProjectVisibility:      {role: RoleOwner, humanOnly: true, needsUser: true},
+	ProjectDelete:          {role: RoleOwner, humanOnly: true, needsUser: true, orgOwner: true},
+	ProjectExport:          {role: RoleOwner, humanOnly: true, needsUser: true},
+	PackageRead:            {role: RoleReader},
+	PackagePublish:         {role: RoleContributor, needsUser: true},
+	// El mismo rol que project.settings, que es lo que pide la web; y solo una persona.
+	IssuesExport: {role: RoleMaintainer, humanOnly: true, needsUser: true},
+	IssuesImport: {role: RoleMaintainer, humanOnly: true, needsUser: true},
 }
 
 // orgMin es el rol mínimo en la organización de cada acción de organización.
@@ -190,27 +229,43 @@ var orgMin = map[Action]struct {
 	role      Role
 	humanOnly bool
 }{
-	OrgRead:          {role: RoleReader},
-	OrgProjectCreate: {role: RoleMaintainer},
-	OrgTeamsManage:   {role: RoleMaintainer, humanOnly: true},
-	OrgMembersManage: {role: RoleOwner, humanOnly: true},
-	OrgSettings:      {role: RoleOwner, humanOnly: true},
-	OrgAudit:         {role: RoleOwner, humanOnly: true},
-	OrgAgentCreate:   {role: RoleMaintainer, humanOnly: true},
-	OrgBillingRead:   {role: RoleMaintainer, humanOnly: true},
-	OrgBilling:       {role: RoleOwner, humanOnly: true},
-	OrgSecurity:      {role: RoleOwner, humanOnly: true},
+	OrgRead:            {role: RoleReader},
+	OrgProjectCreate:   {role: RoleMaintainer},
+	OrgTeamsManage:     {role: RoleMaintainer, humanOnly: true},
+	OrgTeamParticipate: {role: RoleReader, humanOnly: true},
+	OrgMembersManage:   {role: RoleOwner, humanOnly: true},
+	OrgSettings:        {role: RoleOwner, humanOnly: true},
+	OrgWebhooks:        {role: RoleOwner, humanOnly: true},
+	OrgAudit:           {role: RoleOwner, humanOnly: true},
+	OrgAgentCreate:     {role: RoleMaintainer, humanOnly: true},
+	OrgBillingRead:     {role: RoleMaintainer, humanOnly: true},
+	OrgBilling:         {role: RoleOwner, humanOnly: true},
+	OrgSecurity:        {role: RoleOwner, humanOnly: true},
 }
 
 // TokenGrantable son las acciones que un token puede llevar en su alcance. Las que deciden permisos, agentes y tokens
 // quedan fuera: se hacen con la sesión de una persona.
-var TokenGrantable = []Action{ProjectRead, ProjectComment, ProjectPropose, ProjectLand, ProjectChecks, ProjectApprove, ProjectSettings, OrgProjectCreate, OrgRead, UserRead, UserReplies, UserCommunity}
+var TokenGrantable = []Action{ProjectRead, ProjectComment, ProjectPropose, ProjectLand, ProjectChecks, ProjectDeploy, ProjectApprove, ProjectSettings, OrgProjectCreate, OrgRead, UserRead, UserReplies, UserCommunity, UserSnippets, UserNotifications, PackageRead, PackagePublish}
+
+// PersonalOnly son los permisos que solo puede llevar el token personal que su titular crea para sí. No van en TokenGrantable a
+// propósito: de esa lista salen lo que pide una aplicación OAuth y lo que ofrecen sus metadatos, y estos no los trae ningún
+// otro permiso ni alcance. Un agente, un trabajo de CI, una aplicación y /mcp no los tienen nunca.
+var PersonalOnly = []Action{IssuesExport, IssuesImport, ProjectSecurityReports, OrgWebhooks}
+
+// IsPersonalOnly dice si la acción está en PersonalOnly.
+func IsPersonalOnly(a Action) bool { return slices.Contains(PersonalOnly, a) }
 
 // ActionLabel es la descripción corta de una acción de token.
 func ActionLabel(a Action) string {
 	switch a {
 	case ProjectRead:
 		return "Leer código e historia"
+	case PackageRead:
+		return "Instalar paquetes"
+	case PackagePublish:
+		return "Publicar y retirar paquetes"
+	case ProjectSecurityReports:
+		return "Reportes de seguridad privados"
 	case ProjectComment:
 		return "Comentar"
 	case ProjectPropose:
@@ -219,6 +274,8 @@ func ActionLabel(a Action) string {
 		return "Entrar cambios al tronco"
 	case ProjectChecks:
 		return "Reportar estados de CI"
+	case ProjectDeploy:
+		return "Apuntar despliegues"
 	case ProjectApprove:
 		return "Aprobar zonas protegidas"
 	case ProjectSettings:
@@ -233,6 +290,18 @@ func ActionLabel(a Action) string {
 		return "Leer y editar tus respuestas guardadas"
 	case UserCommunity:
 		return "Destacar, observar y seguir"
+	case UserSnippets:
+		return "Guardar y comentar fragmentos"
+	case UserNotifications:
+		return "Marcar tus avisos como leídos"
+	case IssuesExport:
+		return "Exportar los issues de un proyecto a un archivo"
+	case ProjectExport:
+		return "Exportar el proyecto entero"
+	case IssuesImport:
+		return "Importar issues desde un archivo"
+	case OrgWebhooks:
+		return "Manejar los webhooks de tus organizaciones (reciben lo de todos sus proyectos)"
 	}
 	return string(a)
 }
@@ -253,14 +322,71 @@ type TokenScope struct {
 	Permissions map[Action]bool
 	// ProjectIDs vacío (nil) significa «todos los proyectos a los que el titular tiene acceso».
 	ProjectIDs map[uuid.UUID]bool
+	// PerProject (tokens del registro de paquetes) reparte los permisos: en cada proyecto vale solo lo suyo, no la suma de
+	// Permissions. nil: Permissions vale en todos.
+	PerProject map[uuid.UUID]map[Action]bool
 	// OrgIDs (solo tokens de aplicaciones OAuth) limita el token a esas organizaciones enteras, sumadas a ProjectIDs: un proyecto
 	// vale si está en ProjectIDs o es de una de estas organizaciones. Con ambos vacíos el token vale en todo lo del titular.
 	OrgIDs map[uuid.UUID]bool
 	// DenyOrgs son organizaciones donde el token nunca vale: las que exigen aprobar aplicaciones y no aprobaron la de este token.
 	DenyOrgs map[uuid.UUID]bool
+	// Only (aplicaciones instaladas en una cuenta con proyectos elegidos) es un techo: el token no sale de estos proyectos, diga
+	// lo que diga lo demás. nil: sin techo; vacío: ningún proyecto.
+	Only map[uuid.UUID]bool
+	// Ceilings son los techos de las aplicaciones instaladas en organizaciones: en esa organización, como mucho eso.
+	Ceilings map[uuid.UUID]Ceiling
 	// Issuer es quién emitió un token largo (uuid.Nil: ya no se sabe); nil en los demás tokens. Solo importa en el de un agente
 	// de una organización (agentes.go).
 	Issuer *uuid.UUID
+	// Born y Expires son cuándo se emitió la credencial y cuándo vence: con ellos rige el tope de días de una organización o un
+	// proyecto (reglas.go). Expires cero es un permiso que se renueva solo; Born cero, una credencial a la que no se aplica.
+	Born, Expires time.Time
+	// Pending es el alcance que se calcula al aprobar una máquina, antes de que exista la credencial: con él no se firma
+	// nada, así que la autorización por SSO no lo mira (sso_tokens.go).
+	Pending bool
+}
+
+// Ceiling es lo más que un token puede en una organización.
+type Ceiling struct {
+	Permissions map[Action]bool
+	Projects    map[uuid.UUID]bool // nil: todos los de la organización
+	ScopesOnly  bool               // viene de una aprobación sin instalar: acota los permisos y no vuelve «limitado» el token
+}
+
+func (c Ceiling) allows(act Action, res Resource) bool {
+	if !c.Permissions[act] {
+		return false
+	}
+	switch {
+	case c.Projects == nil:
+		return true
+	case res.Kind == KindProject:
+		return c.Projects[res.ProjectID]
+	default:
+		return act == OrgRead
+	}
+}
+
+// ProjectBounded dice si el token llega solo a algunos proyectos de org (o de cualquiera): no sirve para lo de la
+// organización entera.
+func (t *TokenScope) ProjectBounded(org uuid.UUID) bool {
+	return t != nil && (len(t.ProjectIDs) > 0 || t.Only != nil || t.Ceilings[org].Projects != nil)
+}
+
+// AllowsOrg dice si el alcance del token cubre act en la organización, sin mirar el papel de su titular: es para escribir
+// cosas propias sobre lo que se lee sin ser de ella. Sin token, sí.
+func (t *TokenScope) AllowsOrg(act Action, org uuid.UUID) bool {
+	return t == nil || tokenAllows(t, act, OrgRes(org))
+}
+
+// Limited dice si el token está acotado respecto de org: a unos proyectos u organizaciones, o por un techo de instalación.
+func (t *TokenScope) Limited(org uuid.UUID) bool {
+	if t == nil {
+		return false
+	}
+	c, ok := t.Ceilings[org]
+	capped := ok && !c.ScopesOnly
+	return len(t.ProjectIDs) > 0 || len(t.OrgIDs) > 0 || t.Only != nil || capped || t.DenyOrgs[org]
 }
 
 // Actor es quien actúa: nadie (anónimo), una persona o un agente, con o sin token.
@@ -383,6 +509,34 @@ func (a *Authorizer) Decide(ctx context.Context, actor Actor, act Action, res Re
 		}
 		actor = seenFrom(ctx, actor, org)
 	}
+	// Redes de la organización (redes.go): fuera de ellas, quien tiene con qué entrar cuenta como nadie.
+	outside := false
+	if HasOrigin(ctx) && !actor.IsAnonymous() {
+		org, err := a.resourceOrg(ctx, res)
+		if err != nil {
+			return Decision{}, err
+		}
+		if res.Kind == KindAgent {
+			org = res.ResponsibleOrg
+		}
+		if actor, outside, err = a.fromNetwork(ctx, actor, org); err != nil {
+			return Decision{}, err
+		}
+	}
+	// Token sin autorizar en una organización que exige SSO (sso_tokens.go): allí cuenta como nadie.
+	unauthorized := false
+	if actor.Token != nil && !actor.IsAnonymous() {
+		org, err := a.resourceOrg(ctx, res)
+		if err != nil {
+			return Decision{}, err
+		}
+		if res.Kind == KindAgent {
+			org = res.ResponsibleOrg
+		}
+		if actor, unauthorized, err = a.fromCredential(ctx, actor, org); err != nil {
+			return Decision{}, err
+		}
+	}
 	if actor.Token != nil && !tokenAllows(actor.Token, act, res) {
 		return deny("el alcance del token no incluye esto")
 	}
@@ -404,32 +558,61 @@ func (a *Authorizer) Decide(ctx context.Context, actor Actor, act Action, res Re
 		if err != nil {
 			return Decision{}, err
 		}
-		blocked, err := a.StrongAuthBlocked(ctx, actor, org)
-		if err != nil {
-			return Decision{}, err
+		project := uuid.Nil
+		if res.Kind == KindProject {
+			project = res.ProjectID
 		}
-		if blocked {
-			return deny("la organización exige verificación en dos pasos o una passkey")
-		}
-		if blocked, err = a.SSOBlocked(ctx, actor, org); err != nil { // política «exigir SSO» (ver sso.go)
+		if why, err := a.shut(ctx, actor, org, project); err != nil {
 			return Decision{}, err
-		} else if blocked {
-			return deny("la organización exige iniciar sesión con su inicio de sesión único (SSO)")
+		} else if why != "" {
+			return deny(why)
 		}
 	}
 	d, err := a.decide(ctx, actor, act, res)
 	if err != nil {
 		return Decision{}, err
 	}
+	if outside && !d.Allowed {
+		d.Reason = NetworkBlocked
+	}
+	if unauthorized && !d.Allowed {
+		d.Reason = SSOTokenUnauthorized
+	}
 	return d, nil
 }
 
 func tokenAllows(t *TokenScope, act Action, res Resource) bool {
-	if !t.Permissions[act] {
+	if act == ProjectWiki { // no es un permiso aparte de token: lo da el de escribir en el proyecto
+		act = ProjectLand
+	}
+	// Quien puede leer el código o publicar paquetes puede instalarlos. Publicar pide su propio alcance: ni `project.land` sirve.
+	perms := t.Permissions
+	if t.PerProject != nil && res.Kind == KindProject {
+		perms = t.PerProject[res.ProjectID]
+	}
+	implied := act == PackageRead && (perms[ProjectRead] || perms[PackagePublish])
+	if !perms[act] && !implied {
 		return false
 	}
-	if res.OrgID != uuid.Nil && t.DenyOrgs[res.OrgID] {
-		return false
+	if res.OrgID != uuid.Nil {
+		if t.DenyOrgs[res.OrgID] {
+			return false
+		}
+		if c, ok := t.Ceilings[res.OrgID]; ok && !c.allows(act, res) {
+			return false
+		}
+	}
+	if t.Only != nil {
+		switch {
+		case res.Kind == KindProject:
+			if !t.Only[res.ProjectID] {
+				return false
+			}
+		case res.Kind == KindOrg:
+			return false
+		case act != UserRead && act != UserReplies && act != UserCommunity && act != UserNotifications:
+			return false
+		}
 	}
 	if len(t.ProjectIDs) > 0 || len(t.OrgIDs) > 0 {
 		switch {
@@ -437,7 +620,7 @@ func tokenAllows(t *TokenScope, act Action, res Resource) bool {
 			return t.ProjectIDs[res.ProjectID] || t.OrgIDs[res.OrgID]
 		case res.Kind == KindOrg:
 			return t.OrgIDs[res.OrgID]
-		case act == UserRead || act == UserReplies || act == UserCommunity:
+		case act == UserRead || act == UserReplies || act == UserCommunity || act == UserSnippets || act == UserNotifications:
 			return true
 		default:
 			return false
@@ -509,7 +692,7 @@ func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Re
 			return deny("hay que entrar con una cuenta")
 		}
 		return allow("perfil propio", RoleNone)
-	case UserCommunity:
+	case UserCommunity, UserSnippets, UserNotifications:
 		if actor.IsAnonymous() {
 			return deny("hay que entrar con una cuenta")
 		}
@@ -582,9 +765,12 @@ func (a *Authorizer) OrgRole(ctx context.Context, actor Actor, org uuid.UUID) (R
 
 // ownOrgRole es el rol que la cuenta tiene por sí misma, sin mirar quién responde por ella.
 func (a *Authorizer) ownOrgRole(ctx context.Context, actor Actor, org uuid.UUID) (Role, error) {
-	actor = seenFrom(ctx, actor, org)
-	if actor.IsAnonymous() {
-		return RoleNone, nil
+	actor, _, err := a.fromNetwork(ctx, seenFrom(ctx, actor, org), org)
+	if err == nil {
+		actor, _, err = a.fromCredential(ctx, actor, org)
+	}
+	if err != nil || actor.IsAnonymous() {
+		return RoleNone, err
 	}
 	if actor.Admin {
 		return RoleOwner, nil
@@ -647,7 +833,13 @@ func (a *Authorizer) ownProjectRole(ctx context.Context, actor Actor, res Resour
 	if vis == VisPublic {
 		best = RoleReader
 	}
-	actor = seenFrom(ctx, actor, org)
+	actor, _, err := a.fromNetwork(ctx, seenFrom(ctx, actor, org), org)
+	if err == nil {
+		actor, _, err = a.fromCredential(ctx, actor, org)
+	}
+	if err != nil {
+		return RoleNone, err
+	}
 	if actor.IsAnonymous() {
 		return best, nil
 	}
@@ -786,6 +978,7 @@ func (a *Authorizer) VisibleProjectsPage(ctx context.Context, actor Actor, after
 // visibility es lo que ya se averiguó al filtrar, para no repetirlo en cada tanda.
 type visibility struct {
 	blocked map[uuid.UUID]bool // organizaciones que exigen algo que el actor no tiene
+	shut    map[uuid.UUID]bool // organizaciones que exigen SSO y no autorizaron este token
 	sponsor map[uuid.UUID]bool // lo que ve quien responde por el agente
 }
 
@@ -801,6 +994,44 @@ func (a *Authorizer) narrowVisible(ctx context.Context, actor Actor, s standing,
 		rows = slices.DeleteFunc(slices.Clone(rows), func(p store.Project) bool {
 			return p.Visibility != VisPublic && seenFrom(ctx, actor, p.OrgID).IsAnonymous()
 		})
+	}
+	if HasOrigin(ctx) && !actor.IsAnonymous() { // redes de la organización: de fuera, solo lo que ve cualquiera
+		kept := rows[:0:0]
+		for _, p := range rows {
+			if p.Visibility != VisPublic {
+				_, outside, err := a.fromNetwork(ctx, actor, p.OrgID)
+				if err != nil {
+					return nil, err
+				}
+				if outside {
+					continue
+				}
+			}
+			kept = append(kept, p)
+		}
+		rows = kept
+	}
+	if actor.Token != nil && !actor.IsAnonymous() { // token sin autorizar con SSO: de esas organizaciones, solo lo público
+		if v.shut == nil {
+			v.shut = map[uuid.UUID]bool{}
+		}
+		kept := rows[:0:0]
+		for _, p := range rows {
+			if p.Visibility != VisPublic {
+				shut, seen := v.shut[p.OrgID]
+				if !seen {
+					if _, shut, err = a.fromCredential(ctx, actor, p.OrgID); err != nil {
+						return nil, err
+					}
+					v.shut[p.OrgID] = shut
+				}
+				if shut {
+					continue
+				}
+			}
+			kept = append(kept, p)
+		}
+		rows = kept
 	}
 	if !actor.IsAnonymous() { // política «exigir 2FA o passkey»: lo de esas organizaciones no se ve (ver fuerte.go)
 		blocked := v.blocked
@@ -852,7 +1083,7 @@ func (a *Authorizer) narrowVisible(ctx context.Context, actor Actor, s standing,
 			out = append(out, p)
 		}
 	}
-	return out, nil
+	return a.withinDays(ctx, actor.Token, out)
 }
 
 // Member dice si el actor es miembro de un proyecto: puede leerlo y además tiene un permiso propio sobre él, sea un rol en su
@@ -869,7 +1100,10 @@ func (a *Authorizer) Member(ctx context.Context, actor Actor, res Resource) bool
 		}
 		res.OrgID = p.OrgID
 	}
-	if seenFrom(ctx, actor, res.OrgID).IsAnonymous() {
+	if seenFrom(ctx, actor, res.OrgID).IsAnonymous() || a.fromOutside(ctx, actor, res.OrgID) {
+		return false
+	}
+	if _, shut, err := a.fromCredential(ctx, actor, res.OrgID); err != nil || shut {
 		return false
 	}
 	s, err := a.standing(ctx, actor)

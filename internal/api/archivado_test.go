@@ -37,6 +37,8 @@ func TestProyectoArchivadoEsDeSoloLectura(t *testing.T) {
 		{"POST", base + "/changes/1/checks"},      // estados de CI
 		{"POST", base + "/discussions/1/vote"},    // discusiones
 		{"POST", base + "/issues/1/reactions"},    // reacciones
+		{"POST", base + "/releases/v1/reactions"}, // reacciones de una versión
+		{"POST", base + "/releases/v1/discussion"},
 	} {
 		if code, obj, _ := f.send(w[0], w[1], tok, `{}`); code != 403 || errCode(obj) != "project_archived" {
 			t.Errorf("%s %s: %d %v", w[0], w[1], code, obj)

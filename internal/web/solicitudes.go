@@ -23,15 +23,15 @@ import (
 // Solicitar revisión a personas o agentes y revisores sugeridos por CODEOWNERS (docs/CONVERSACION.md, «Solicitar revisión»).
 
 const (
-	maxZoneChecks   = 60 // rutas del cambio que se preguntan a jig por zona delicada
-	pathsPerOwner   = 4  // rutas que se ven de cada responsable antes de «y N más»
+	pathsPerOwner   = 4 // rutas que se ven de cada responsable antes de «y N más»
 	codeownersLimit = 256 << 10
 )
 
 // OwnerPath es una ruta del cambio con la zona delicada que la cubre, si hay una.
 type OwnerPath struct {
-	Path string
-	Zone string
+	Path    string
+	Zone    string
+	Unknown bool // no se pudo saber si está en una zona
 }
 
 // SuggestedOwner es un responsable que CODEOWNERS asigna a rutas de este cambio.
@@ -67,13 +67,15 @@ type SolicitudesVM struct {
 	HasFile   bool             // el proyecto tiene CODEOWNERS
 	Partial   bool             // el cambio pasa de los topes: las sugerencias salen de una parte
 	// CODEOWNERS no se leyó entero: no se sugiere a nadie y se dice por qué (CutWhy) y, si se sabe, en qué línea.
-	CutWhy     string
-	CutLine    int
-	LeftCut    *codeowners.File // este cambio toca CODEOWNERS y lo deja sin poder leerse entero
-	Zoned      []OwnerPath      // rutas del cambio que caen en una zona delicada de jig
-	ZonesAfter int              // rutas del cambio por las que no se preguntó si caen en una zona
-	CanAsk     bool
-	NoOne      bool // todos los que quedan tienen parte en el cambio: no hay a quién pedírsela
+	CutWhy  string
+	CutLine int
+	LeftCut *codeowners.File // este cambio toca CODEOWNERS y lo deja sin poder leerse entero
+	Zoned   []OwnerPath      // rutas del cambio que caen en una zona delicada de jig
+	// ZonesUnknown son las rutas de las que no se pudo saber si caen en una zona (ZonesWhy): se revisan como si cayeran.
+	ZonesUnknown int
+	ZonesWhy     string
+	CanAsk       bool
+	NoOne        bool // todos los que quedan tienen parte en el cambio: no hay a quién pedírsela
 }
 
 // cutText dice dónde y por qué no se leyó entero un CODEOWNERS.
@@ -117,33 +119,8 @@ func (s *Server) codeownersOf(ctx context.Context, p store.Project, tx uint64) *
 	return f
 }
 
-// zonesOf dice qué rutas del cambio caen en una zona delicada de jig ([approval.zones]); vacío si el proyecto no protege ninguna.
-// unasked son las rutas que pasan del tope de preguntas. Es solo lo que se pinta: retener el cambio es cosa de jig.
-func (s *Server) zonesOf(ctx context.Context, p store.Project, paths []string) (zones map[string]string, unasked int) {
-	pol, err := memo(s.cache, "policy:"+scopeKey(ctx, p), 30*time.Second, func() (jigd.ApprovalPolicy, error) { return s.jd.ApprovalPolicy(ctx, p.JigdProject) })
-	if err != nil || !pol.Enabled || len(pol.Zones) == 0 {
-		return nil, 0
-	}
-	out := map[string]string{}
-	for i, path := range paths {
-		if i >= maxZoneChecks {
-			break
-		}
-		z, err := memo(s.cache, "zonefor:"+scopeKey(ctx, p)+":"+path, 30*time.Second, func() (jigd.ZoneFor, error) { return s.jd.ZoneFor(ctx, p.JigdProject, path) })
-		if err != nil || len(z.Zones) == 0 {
-			continue
-		}
-		names := make([]string, 0, len(z.Zones))
-		for _, h := range z.Zones {
-			names = append(names, h.Zone)
-		}
-		out[path] = strings.Join(names, ", ")
-	}
-	return out, max(len(paths)-maxZoneChecks, 0)
-}
-
 // loadSolicitudes arma las solicitudes y los revisores sugeridos de un cambio para quien mira.
-func (s *Server) loadSolicitudes(ctx context.Context, ref ProjectRef, u *store.User, c Change, reviews []review.Item) (SolicitudesVM, error) {
+func (s *Server) loadSolicitudes(ctx context.Context, ref ProjectRef, u *store.User, c Change, reviewers []string) (SolicitudesVM, error) {
 	var vm SolicitudesVM
 	cp := convProject(ref)
 	reqs, err := s.reviews.Requests(ctx, cp, c.Show.Tx)
@@ -187,16 +164,27 @@ func (s *Server) loadSolicitudes(ctx context.Context, ref ProjectRef, u *store.U
 	}
 	vm.NoOne = len(vm.People) == 0 && excluded
 	reviewed := map[string]bool{}
-	for _, it := range reviews {
-		reviewed[strings.ToLower(it.Reviewer)] = true
+	for _, name := range reviewers {
+		reviewed[strings.ToLower(name)] = true
 	}
 
+	// Un renombre llega como borrado y alta (`show` de jig no los junta y AllChanges los parte): el origen va entre estas rutas.
 	paths := make([]string, 0, len(c.Files))
 	for _, f := range c.Files {
 		paths = append(paths, f.Path)
 	}
-	zones, unasked := s.zonesOf(ctx, ref.Project, paths)
-	vm.ZonesAfter = unasked
+	zones := s.askZones(ctx, ref.Project, paths, zoneAskTime)
+	vm.ZonesUnknown, vm.ZonesWhy = zones.Missing(), zones.Why
+	if rest := c.Show.Files - len(c.Files); rest > 0 { // si jig recorta la lista, el resto tampoco se miró
+		vm.ZonesUnknown, vm.ZonesWhy = vm.ZonesUnknown+rest, "jig no dio la lista entera"
+	}
+	ownerPathOf := func(p string) OwnerPath {
+		o := OwnerPath{Path: p, Unknown: zones.Unknown(p)}
+		if n := zones.Note(p); n != nil {
+			o.Zone = n.Name()
+		}
+		return o
+	}
 	// El cambio que agranda el archivo lo dice en su propia página, aunque después se haya arreglado en la punta.
 	if slices.Contains(paths, "CODEOWNERS") {
 		if after := s.codeownersOf(ctx, ref.Project, c.Show.Tx); after != nil && after.Cut {
@@ -204,8 +192,8 @@ func (s *Server) loadSolicitudes(ctx context.Context, ref ProjectRef, u *store.U
 		}
 	}
 	for _, p := range paths {
-		if z := zones[p]; z != "" {
-			vm.Zoned = append(vm.Zoned, OwnerPath{Path: p, Zone: z})
+		if o := ownerPathOf(p); o.Zone != "" {
+			vm.Zoned = append(vm.Zoned, o)
 		}
 	}
 	co := s.codeownersOf(ctx, ref.Project, c.Tip)
@@ -222,7 +210,7 @@ func (s *Server) loadSolicitudes(ctx context.Context, ref ProjectRef, u *store.U
 	for _, g := range groups {
 		o := SuggestedOwner{Name: g.Owner}
 		for _, p := range g.Paths {
-			o.Paths = append(o.Paths, OwnerPath{Path: p, Zone: zones[p]})
+			o.Paths = append(o.Paths, ownerPathOf(p))
 		}
 		key := strings.ToLower(g.Owner)
 		who, isKnown := known[key]
@@ -281,6 +269,10 @@ func (s *Server) withdrawReviewRequest(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	if err := s.reviews.Withdraw(r.Context(), convProject(ref), id, convActor(u)); err != nil {
+		if errors.Is(err, review.ErrNotYourRequest) {
+			s.fail(w, r, http.StatusForbidden, "No se retiró la solicitud", firstUpper(err.Error())+".")
+			return
+		}
 		s.done(w, r, ref, flashFor(err), "solicitudes")
 		return
 	}

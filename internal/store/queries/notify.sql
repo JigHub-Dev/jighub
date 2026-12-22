@@ -6,8 +6,9 @@ RETURNING *;
 
 -- El replay de la web en vivo. Las clases de `skip_kinds` no se anuncian, y por eso tampoco gastan el tope de la tanda.
 -- name: ListEventsAfter :many
-SELECT * FROM events
+SELECT * FROM events e
 WHERE project_id = sqlc.narg(project_id) AND id > sqlc.arg(after_id)::bigint AND NOT (kind = ANY(sqlc.arg(skip_kinds)::text[]))
+  AND jighub_asunto_abierto(e.project_id, CASE WHEN e.kind LIKE 'issue.%' THEN 'issue' ELSE e.data->'subject'->>'kind' END)
 ORDER BY id LIMIT sqlc.arg(max_rows);
 
 -- La fuente de GET …/events. Solo las clases que se publican (así una página no sale vacía habiendo más) y nada que quien
@@ -23,6 +24,7 @@ WHERE e.project_id = sqlc.arg(project_id)::uuid AND e.id > sqlc.arg(after_id)::b
   AND (e.data->'subject'->>'kind' IS DISTINCT FROM 'discussion'
        OR EXISTS (SELECT 1 FROM discussions d JOIN projects p ON p.id = d.project_id
                   WHERE d.project_id = e.project_id AND d.number::text = e.data->'subject'->>'key' AND NOT d.hidden AND p.discussions_on))
+  AND jighub_asunto_abierto(e.project_id, CASE WHEN e.kind LIKE 'issue.%' THEN 'issue' ELSE e.data->'subject'->>'kind' END)
 ORDER BY e.id
 LIMIT sqlc.arg(max_rows);
 
@@ -89,6 +91,16 @@ ON CONFLICT (user_id, group_key) WHERE group_key <> '' AND state <> 'hecha' DO U
     emailed_at = NULL
 RETURNING *;
 
+-- name: UpsertIssueDigest :one
+-- El resumen del día de issues nuevas para quien mantiene: una fila abierta por persona, proyecto y día.
+INSERT INTO notifications (user_id, project_id, event_id, kind, urgency, group_key, title, body, href, count, detail)
+VALUES ($1, $2, $3, 'issue-abierto', 'resumen', $4, $5, '', $6, 1, $7)
+ON CONFLICT (user_id, group_key) WHERE group_key <> '' AND state <> 'hecha' DO UPDATE SET
+    count = notifications.count + 1, event_id = EXCLUDED.event_id, title = EXCLUDED.title, href = EXCLUDED.href,
+    detail = EXCLUDED.detail, updated_at = now(), state = CASE WHEN notifications.state = 'vista' THEN 'nueva' ELSE notifications.state END,
+    emailed_at = NULL
+RETURNING *;
+
 -- name: GetOpenDigest :one
 SELECT * FROM notifications WHERE user_id = $1 AND group_key = $2 AND state <> 'hecha';
 
@@ -107,6 +119,7 @@ LEFT JOIN organizations o ON o.id = p.org_id
 -- La condición y el orden son los de notifications_inbox_idx (`<=` entre booleanos: sin las hechas, solo las falsas): así un
 -- LIMIT lee lo que devuelve en vez de ordenar todos los avisos de la persona.
 WHERE n.user_id = sqlc.arg(user_id) AND (n.state = 'hecha') <= sqlc.arg(incluir_hechas)::boolean
+  AND jighub_enlace_abierto(n.project_id, n.href) -- lo de una sección apagada vuelve al encenderla
 ORDER BY (n.state = 'hecha'), n.updated_at DESC
 LIMIT sqlc.arg(max_filas);
 
@@ -117,7 +130,8 @@ WHERE n.id = $1 AND n.user_id = $2;
 
 -- name: CountOpenNotifications :one
 SELECT count(*) FROM notifications
-WHERE user_id = $1 AND state = 'nueva' AND kind NOT IN ('resumen-tarea', 'digest-seguidos') AND (snoozed_until IS NULL OR snoozed_until <= now());
+WHERE user_id = $1 AND state = 'nueva' AND kind NOT IN ('resumen-tarea', 'digest-seguidos', 'resumen-dia') AND (snoozed_until IS NULL OR snoozed_until <= now())
+  AND jighub_enlace_abierto(project_id, href);
 
 -- name: PendingForBadge :many
 -- Lo mismo que cuentan CountOpenNotifications y CountUnreadNotices, por proyecto (NULL: de la cuenta), para el contador de la
@@ -126,12 +140,12 @@ WHERE user_id = $1 AND state = 'nueva' AND kind NOT IN ('resumen-tarea', 'digest
 SELECT t.project_id, t.kind::text AS kind, t.de_conv::boolean AS de_conv, count(*) AS total
 FROM (
     (SELECT n.project_id, n.kind, false AS de_conv FROM notifications n
-     WHERE n.user_id = sqlc.arg(user_id)::uuid AND n.state = 'nueva' AND n.kind NOT IN ('resumen-tarea', 'digest-seguidos')
-       AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+     WHERE n.user_id = sqlc.arg(user_id)::uuid AND n.state = 'nueva' AND n.kind NOT IN ('resumen-tarea', 'digest-seguidos', 'resumen-dia')
+       AND (n.snoozed_until IS NULL OR n.snoozed_until <= now()) AND jighub_enlace_abierto(n.project_id, n.href)
      LIMIT sqlc.arg(tope))
     UNION ALL
     (SELECT c.project_id, c.kind, true AS de_conv FROM conv_notices c
-     WHERE c.recipient_user_id = sqlc.arg(user_id)::uuid AND c.read_at IS NULL AND (c.snoozed_until IS NULL OR c.snoozed_until <= now())
+     WHERE c.recipient_user_id = sqlc.arg(user_id)::uuid AND c.read_at IS NULL AND (c.snoozed_until IS NULL OR c.snoozed_until <= now()) AND jighub_asunto_abierto(c.project_id, c.subject_kind)
      LIMIT sqlc.arg(tope))
 ) t
 GROUP BY t.project_id, t.kind, t.de_conv
@@ -148,6 +162,14 @@ UPDATE notifications SET state = 'hecha', done_at = now(), saved_at = NULL, snoo
 UPDATE notifications SET state = 'hecha', done_at = now()
 WHERE user_id = $1 AND id = ANY(sqlc.arg(ids)::bigint[]) AND state <> 'hecha' AND saved_at IS NULL
   AND (snoozed_until IS NULL OR snoozed_until <= now());
+
+-- El aviso de una invitación contestada o retirada deja de estar pendiente. Lo tiene la persona invitada o, si se invitó a un
+-- agente, su responsable.
+-- name: ResolveInviteNotice :exec
+UPDATE notifications AS n SET state = 'hecha', done_at = now()
+WHERE n.user_id = (SELECT coalesce(u.responsible_user_id, u.id) FROM org_member_invites i JOIN users u ON u.id = i.user_id
+                   WHERE i.id = sqlc.arg(invite))
+  AND n.kind = sqlc.arg(kind) AND n.subject = sqlc.arg(subject) AND n.state <> 'hecha';
 
 -- name: ResolveNotificationsBySubject :exec
 UPDATE notifications SET state = 'hecha', done_at = now()
@@ -237,6 +259,7 @@ WHERE n.emailed_at IS NULL AND n.state <> 'hecha' AND n.kind <> 'seguridad'
                    AND prev.detail->>'correo' = 'invitacion' AND prev.emailed_at > n.created_at - interval '24 hours')
         OR (SELECT count(*) FROM notifications prev WHERE prev.user_id = n.user_id AND prev.kind = 'acceso'
             AND prev.detail->>'correo' = 'invitacion' AND prev.emailed_at > n.created_at - interval '24 hours') >= 10))
+  AND jighub_enlace_abierto(n.project_id, n.href)
   AND (n.kind = 'digest-seguidos' OR n.urgency <> 'resumen'
        OR n.updated_at <= sqlc.arg(ahora)::timestamptz - (CASE pr.digest WHEN 'hora' THEN interval '1 hour' WHEN 'dia' THEN interval '24 hours' END))
 ORDER BY n.updated_at, n.id
@@ -317,6 +340,8 @@ CROSS JOIN LATERAL (
         WHEN 'purge_request' THEN 'mencion' WHEN 'purge_confirm' THEN 'mencion' ELSE 'revision' END)::text AS category
 ) cat
 WHERE n.mail_pending AND n.read_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+  AND jighub_asunto_abierto(n.project_id, n.subject_kind)
+  AND n.kind <> 'stale' -- «sin actividad» es solo de la bandeja: no es una petición de revisión ni sale por correo
   AND n.created_at > now() - interval '3 days' AND u.disabled_at IS NULL
   AND COALESCE(NULLIF(pr.email, ''), u.email, '') <> ''
   -- El aviso de que alguien pidió eliminar un texto tuyo es de seguridad (D111): sale aunque se hayan apagado las menciones o

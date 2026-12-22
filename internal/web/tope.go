@@ -5,7 +5,7 @@ import (
 	"strconv"
 )
 
-// Tope de tarjetas por columna de un tablero (y de ítems por iteración en la hoja de ruta): con miles de issues no se pintan
+// Tope de tarjetas por columna de un tablero (y de ítems del cronograma): con miles de issues no se pintan
 // todos. «Mostrar más» vuelve a pedir la página con `tope` doblado, hasta columnMax; de ahí en adelante se filtra.
 const (
 	columnCap = 100

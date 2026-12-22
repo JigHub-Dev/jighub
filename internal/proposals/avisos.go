@@ -45,7 +45,7 @@ func (s *Service) notifyOpened(ctx context.Context, p store.Project, row store.P
 		Project: p, Kind: notify.KindProposal, Actor: row.AuthorName, Subject: subjectOf(row.Number),
 		Title: fmt.Sprintf("@%s propone: %s", row.AuthorName, row.Title), Body: summary(len(changes), added, removed),
 		Href: s.Href(ctx, p, int(row.Number)), Key: fmt.Sprintf("propuesta:%s:%d:abierta", p.ID, row.Number),
-		Data: map[string]any{"number": row.Number},
+		Data: map[string]any{"number": row.Number, "te_espera": true}, // va al teléfono (internal/push)
 	})
 }
 
@@ -116,6 +116,7 @@ func (s *Service) NotifyComment(ctx context.Context, p store.Project, pr Proposa
 			return // un borrador no avisa a quienes aprueban hasta que se marque lista
 		}
 		ev.Title = fmt.Sprintf("@%s respondió en #%d %s", by.Handle, row.Number, row.Title) // sin Targets: quienes aprueban
+		ev.Data["te_espera"] = true
 	} else {
 		if !hasTarget {
 			return

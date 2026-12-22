@@ -19,6 +19,8 @@ type ConnectVM struct {
 	// ClaudeOAuth autoriza desde el navegador; con el registro automático cerrado hace falta un client_id.
 	ClaudeOAuth  string
 	Registration bool
+	// IssueImages: las herramientas de imágenes de issues solo existen con JIGHUB_ISSUE_IMAGES.
+	IssueImages bool
 }
 
 // callbackPort es el puerto de retorno que se propone para autorizar Claude Code con una aplicación registrada a mano.
@@ -34,6 +36,7 @@ func (s *Server) connectView(w http.ResponseWriter, r *http.Request, u store.Use
 		Codex:        "[mcp_servers.jighub]\nurl = \"" + url + "\"\nbearer_token_env_var = \"JIGHUB_TOKEN\"",
 		Cursor:       "{\n  \"mcpServers\": {\n    \"jighub\": {\n      \"url\": \"" + url + "\",\n      \"headers\": { \"Authorization\": \"Bearer ${env:JIGHUB_TOKEN}\" }\n    }\n  }\n}",
 		Registration: s.oauth.DynamicRegistrationOpen(r.Context()),
+		IssueImages:  s.cfg.IssueImages,
 	}
 	vm.ClaudeOAuth = add
 	if !vm.Registration {

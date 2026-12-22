@@ -34,11 +34,27 @@ templ visorBody(vm FileVM) {
 			@notebookView(vm)
 		case KindJSON:
 			@jsonView(vm)
+		case KindGeo:
+			@mapView(vm)
+		case KindPDF:
+			@pdfView(vm)
 	}
 }
 
+// ---------- PDF ----------
+
+templ pdfView(vm FileVM) {
+	<div id={ vm.viewID() } class="cuerpo-aviso">
+		@ui.Icon("file")
+		<div>
+			<p><b>PDF de { humanSize(vm.Size) }.</b> jighub no lo abre dentro de la página.</p>
+			<p class="mut"><a href={ templ.SafeURL(vm.L.Raw(vm.Path) + "?descargar=1") } hx-boost="false">Descargar el PDF</a></p>
+		</div>
+	</div>
+}
+
 templ imageView(vm FileVM) {
-	<div class={ "imagen-marco", templ.KV("imagen-svg", vm.Kind == KindSVG) } id="vista-codigo">
+	<div class={ "imagen-marco", templ.KV("imagen-svg", vm.Kind == KindSVG) } id={ vm.viewID() }>
 		<img
 			src={ vm.V.Img.Src }
 			alt={ vm.V.Img.Alt }
@@ -57,7 +73,7 @@ templ imageView(vm FileVM) {
 // ---------- JSON ----------
 
 templ jsonView(vm FileVM) {
-	<div id="vista-codigo" class="vista-codigo vista-json">
+	<div id={ vm.viewID() } class="vista-codigo vista-json">
 		if vm.V.JSON.Shown < vm.V.JSON.Total {
 			<p class="aviso-autoria" role="note">
 				@ui.Icon("info")
@@ -88,7 +104,7 @@ templ jsonView(vm FileVM) {
 
 templ tableView(vm FileVM) {
 	{{ t := vm.V.Table }}
-	<div id="vista-codigo" class="tabla-vista">
+	<div id={ vm.viewID() } class="tabla-vista">
 		if t.Lenient {
 			<p class="aviso-autoria" role="note">
 				@ui.Icon("info")
@@ -98,10 +114,34 @@ templ tableView(vm FileVM) {
 		if t.Truncated {
 			<p class="aviso-autoria" role="note">
 				@ui.Icon("triangle-alert")
-				El archivo pesa { humanSize(vm.Size) }: se leyó solo el primer MB. Las filas que siguen están en el <a href={ templ.SafeURL(vm.L.Raw(vm.Path)) } target="_blank" rel="noopener" hx-boost="false">archivo crudo</a>.
+				El archivo pesa { humanSize(vm.Size) }: se leyó solo el primer MB, y sobre eso se filtra y se ordena. Las filas que siguen están en el <a href={ templ.SafeURL(vm.L.Raw(vm.Path)) } target="_blank" rel="noopener" hx-boost="false">archivo crudo</a>.
 			</p>
 		}
-		if t.Total == 0 {
+		if t.Action != "" && t.All > 0 {
+			<form class="tabla-filtro" role="search" method="get" action={ templ.SafeURL(t.Action) }>
+				if t.Query.Col > 0 {
+					<input type="hidden" name="orden" value={ strconv.Itoa(t.Query.Col) }/>
+				}
+				if t.Query.Desc {
+					<input type="hidden" name="dir" value="desc"/>
+				}
+				<input class="entrada" type="search" name="filtro" value={ t.Query.Filter } maxlength="100" placeholder="Filtrar filas" aria-label="Filtrar filas"/>
+				<button class="btn btn-pequeno" type="submit">Filtrar</button>
+				if t.Query.Filter != "" {
+					<span class="mut" role="status">{ thousands(t.Total) } de { thousands(t.All) } filas</span>
+					<a href={ templ.SafeURL(t.Clear) }>Quitar filtro</a>
+				}
+			</form>
+		}
+		if t.Total == 0 && t.All > 0 {
+			<div class="cuerpo-aviso">
+				@ui.Icon("info")
+				<div>
+					<p><b>Ninguna fila contiene «{ t.Query.Filter }».</b></p>
+					<p class="mut">Se busca en todas las columnas, sin mirar mayúsculas ni tildes.</p>
+				</div>
+			</div>
+		} else if t.Total == 0 {
 			<div class="cuerpo-aviso">
 				@ui.Icon("info")
 				<div>
@@ -117,7 +157,27 @@ templ tableView(vm FileVM) {
 						<tr>
 							<th scope="col" class="tn"><span class="sr">Fila</span></th>
 							for _, h := range t.Head {
-								<th scope="col" class={ templ.KV("num", h.Num), templ.KV("vacia", h.Empty) } { titleAttr(h.Title)... }>{ h.Text }</th>
+								<th
+									scope="col"
+									class={ templ.KV("num", h.Num), templ.KV("vacia", h.Empty) }
+									{ titleAttr(h.Title)... }
+									if h.Sort != "" {
+										aria-sort={ h.Sort }
+									}
+								>
+									if h.Href == "" {
+										{ h.Text }
+									} else {
+										<a href={ templ.SafeURL(h.Href) }>
+											{ h.Text }
+											if h.Sort == "ascending" {
+												@ui.Icon("chevron-up")
+											} else if h.Sort == "descending" {
+												@ui.Icon("chevron-down")
+											}
+										</a>
+									}
+								</th>
 							}
 						</tr>
 					</thead>
@@ -138,7 +198,7 @@ templ tableView(vm FileVM) {
 				if t.Pages > 1 {
 					<nav class="tabla-paginas" aria-label="Páginas de la tabla">
 						if t.Page > 1 {
-							<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(vm.L.File(vm.Path) + pageQuery(1)) }>Primera</a>
+							<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(t.First) }>Primera</a>
 							<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(t.Prev) } rel="prev">
 								@ui.Icon("chevron-left")
 								<span>Anterior</span>
@@ -162,7 +222,7 @@ templ tableView(vm FileVM) {
 
 templ notebookView(vm FileVM) {
 	{{ nb := vm.V.NB }}
-	<div id="vista-codigo" class="cuaderno">
+	<div id={ vm.viewID() } class="cuaderno">
 		if nb.Notice != "" {
 			<p class="aviso-autoria" role="note">
 				@ui.Icon("info")

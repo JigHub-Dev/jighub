@@ -35,7 +35,7 @@ templ dosPasosPage(vm DosPasosVM) {
 }
 
 templ recoveryCodes(codes []string, title string) {
-	<section class="seccion" aria-labelledby="codigos-t">
+	<section class="seccion" aria-labelledby="codigos-t" data-secreto>
 		@ui.Flash("aviso", "Guarda estos códigos ahora, en un gestor de contraseñas o impresos. No se vuelven a mostrar. Cada uno sirve una sola vez si pierdes el teléfono.")
 		<h2 id="codigos-t" class="aviso-bloque">{ title }</h2>
 		<ul class="codigos-recuperacion" role="list">
@@ -116,27 +116,29 @@ templ dosPasosActiva(vm DosPasosVM) {
 			@ui.Flash("aviso", "Te quedan pocos códigos de recuperación. Genera otros antes de que se acaben.")
 		}
 	</section>
-	<section class="seccion" aria-labelledby="regen-t">
-		<h2 id="regen-t">Códigos de recuperación</h2>
-		<p class="mut">Cada código sirve una vez en lugar del de la app. Generar otros deja sin efecto los anteriores.</p>
-		@ui.Form(ui.FormProps{Action: "/ajustes/dos-pasos/codigos"}) {
-			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Generar códigos nuevos", Icon: "key-round", Type: "submit"})
-			</div>
-		}
-	</section>
-	<section class="seccion" aria-labelledby="apagar-t">
-		<h2 id="apagar-t">Desactivar</h2>
-		<p class="mut">Vuelves a entrar con GitHub, Google o el enlace de recuperación sin pedir código.</p>
-		if len(vm.PolicyOrgs) > 0 {
-			@ui.Flash("info", "Solo puedes desactivarla si tienes una passkey: "+joinList(vm.PolicyOrgs)+" exige verificación en dos pasos o una passkey.")
-		}
-		@ui.Form(ui.FormProps{Action: "/ajustes/dos-pasos/desactivar"}) {
-			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Desactivar verificación en dos pasos", Type: "submit"})
-			</div>
-		}
-	</section>
+	if !vm.SoloAlta {
+		<section class="seccion" aria-labelledby="regen-t">
+			<h2 id="regen-t">Códigos de recuperación</h2>
+			<p class="mut">Cada código sirve una vez en lugar del de la app. Generar otros deja sin efecto los anteriores.</p>
+			@ui.Form(ui.FormProps{Action: "/ajustes/dos-pasos/codigos"}) {
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Generar códigos nuevos", Icon: "key-round", Type: "submit"})
+				</div>
+			}
+		</section>
+		<section class="seccion" aria-labelledby="apagar-t">
+			<h2 id="apagar-t">Desactivar</h2>
+			<p class="mut">Vuelves a entrar con GitHub, Google o el enlace de recuperación sin pedir código.</p>
+			if len(vm.PolicyOrgs) > 0 {
+				@ui.Flash("info", "Solo puedes desactivarla si tienes una passkey: "+joinList(vm.PolicyOrgs)+" exige verificación en dos pasos o una passkey.")
+			}
+			@ui.Form(ui.FormProps{Action: "/ajustes/dos-pasos/desactivar"}) {
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Desactivar verificación en dos pasos", Type: "submit"})
+				</div>
+			}
+		</section>
+	}
 }
 
 // ---------- Entrada: segundo factor ----------
@@ -207,7 +209,7 @@ templ strongAuthWallPage(vm StrongAuthWallVM) {
 							@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Activar verificación en dos pasos", Icon: "shield-check", Href: "/ajustes/dos-pasos"})
 						</div>
 					case vm.SSO:
-						<p>Entraste con el inicio de sesión único y esa sesión no abre los ajustes de tu cuenta. Entra con GitHub, Google o «No puedo entrar», activa la verificación en dos pasos o registra una passkey y vuelve.</p>
+						<p>Entraste con el inicio de sesión único y esa sesión no abre los ajustes de tu cuenta. Si tienes otra forma de entrar, úsala para activar la verificación en dos pasos o registrar una passkey y vuelve. Si no tienes ninguna, pide a quien administra jighub un enlace de recuperación.</p>
 					default:
 						<div class="acciones">
 							@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Activar verificación en dos pasos", Icon: "shield-check", Href: "/ajustes/dos-pasos"})

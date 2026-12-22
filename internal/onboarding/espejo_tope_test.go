@@ -70,7 +70,7 @@ func TestEspejoQueSePasaNoDejaElClon(t *testing.T) {
 
 // Mientras otra historia muy larga tiene el turno, el espejo espera: sin corrida fallida ni pausa, aun en el último intento.
 func TestEspejoConOtraHistoriaLargaEspera(t *testing.T) {
-	m := newMirrorEnv(t)
+	m := mirrorOver(buildEnv(t)) // sin t.Parallel: el turno de las historias largas es de todo el proceso
 	gs := serveGit(t, m.linearRepo(), "")
 	m.importProject(gs.URL + "/demo.git")
 	mir := m.enable(gs.URL+"/demo.git", "")

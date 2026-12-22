@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -89,5 +90,27 @@ func TestElMotivoDeEntrarSinComprobarQuedaGuardado(t *testing.T) {
 		if why, err := get(tx); !errors.Is(err, pgx.ErrNoRows) {
 			t.Errorf("@%d: %q %v", tx, why, err)
 		}
+	}
+
+	// Un choque se guarda, y tras un arranque se sigue desde el último guardado: lo que pasó con jighub parado no se pierde.
+	ahora := time.Now().UnixMilli() // los de hace más de clashKeep se borran al apuntar el siguiente
+	clash := func(seq int) map[string]any {
+		return map[string]any{"seq": seq, "type": "conflict", "agent": "ana", "time_unix_ms": ahora + int64(seq), "paths": []string{"a/b.txt"}}
+	}
+	mu.Lock()
+	diary = append(diary, clash(4))
+	mu.Unlock()
+	if err := w.uncheckedEvents(ctx, p, st); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	diary = append(diary, clash(5))
+	mu.Unlock()
+	if err := w.uncheckedEvents(ctx, p, &projState{}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := q.StatsChoques(ctx, store.StatsChoquesParams{ProjectID: p.ID, Tope: 10})
+	if err != nil || len(rows) != 2 || rows[0].Agent != "ana" || len(rows[0].Paths) != 1 {
+		t.Errorf("choques: %+v %v", rows, err)
 	}
 }

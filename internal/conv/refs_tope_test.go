@@ -11,9 +11,20 @@ import (
 	"jighub/internal/store"
 )
 
+// sinReferencias es una base sin referencias automáticas.
+type sinReferencias struct{ store.Querier }
+
+func (sinReferencias) ListOrgAutolinksOfProject(context.Context, uuid.UUID) ([]store.ListOrgAutolinksOfProjectRow, error) {
+	return nil, nil
+}
+
+func (sinReferencias) ListProjectAutolinks(context.Context, uuid.UUID) ([]store.ListProjectAutolinksRow, error) {
+	return nil, nil
+}
+
 // Ataque: muchos comentarios llenos de `#N` distintos no son una consulta por cada uno.
 func TestResolverTopaLasConsultas(t *testing.T) {
-	s := New(nil, nil)
+	s := New(nil, sinReferencias{})
 	asked := 0
 	s.Register(Kind{Name: "issue", Path: func(key string) string { return "/issues/" + key },
 		Exists: func(context.Context, store.Querier, uuid.UUID, string) (bool, error) { asked++; return true, nil }})

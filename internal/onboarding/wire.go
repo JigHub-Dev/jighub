@@ -24,6 +24,10 @@ type Settings struct {
 	GitSocket    string // JIGHUB_GIT_SOCKET: servicio que corre git como otro usuario; en cloud, sin él no corre git
 	GitImportOff bool   // JIGHUB_GIT_IMPORT=off: sin importar desde una dirección
 	GitMirrorOff bool   // JIGHUB_GIT_MIRROR=off: sin espejos entrantes
+	// PushMirrorOff es JIGHUB_GIT_PUSH_MIRROR=off: sin envíos a repositorios externos.
+	PushMirrorOff bool
+	// PushAllowPrivate: los envíos pueden ir a la red interna, como los webhooks.
+	PushAllowPrivate bool
 }
 
 // New arma el servicio. Enqueue y AfterRegister los conecta quien crea la cola (cmd/jighub).
@@ -38,7 +42,7 @@ func New(pool *pgxpool.Pool, jd Jigd, az *authz.Authorizer, masterKey []byte, st
 	gitsandbox.Configure(st.GitSocket, st.Cloud)
 	gitImportClosed.Store(st.GitImportOff)
 	return &Service{Pool: pool, Q: store.New(db.Joined{Pool: pool}), Authz: az, JD: jd, Policy: Policy{AllowHTTP: st.AllowHTTP, AllowPrivate: st.AllowPrivate},
-		WorkDir: abs, MasterKey: masterKey, GitImportOff: st.GitImportOff, GitMirrorOff: st.GitMirrorOff, Cloud: st.Cloud, MaxRepoBytes: st.MaxMB << 20, SSHDir: st.SSHDir}, nil
+		WorkDir: abs, MasterKey: masterKey, GitImportOff: st.GitImportOff, GitMirrorOff: st.GitMirrorOff, PushMirrorOff: st.PushMirrorOff, PushAllowPrivate: st.PushAllowPrivate, Cloud: st.Cloud, MaxRepoBytes: st.MaxMB << 20, SSHDir: st.SSHDir}, nil
 }
 
 // GitAvailable dice si se puede lanzar git: el binario está en el PATH y, en cloud, hay usuario aislado. Sin eso no se importa.

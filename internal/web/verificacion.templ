@@ -44,15 +44,15 @@ templ verifyLive(vm VerifyVM) {
 			@ui.EmptyState("El verificador está apagado en este proyecto", "Sin verificador no hay verde ni reversiones automáticas: los cambios entran y nadie corre la batería. Se enciende en [verify] del jig.toml del proyecto.", nil)
 		} else {
 			@verifyOutcome(vm)
-			if u := vm.Verify.Untested; u != nil && u.Reason == "needs_run_approval" && vm.CanApproveRun {
-				@verifyApproveRun(vm)
-			}
 			@verifyNow(vm)
 			if vm.Running && vm.CanCancel && (vm.Cancel == nil || !vm.Cancel.Stopping) {
 				@verifyCancel(vm)
 			}
 			if vm.Incident != nil {
 				@verifyIncident(vm)
+			}
+			if len(vm.Held) > 0 {
+				@verifyHeld(vm)
 			}
 			if len(vm.Reverts) > 0 {
 				@verifyReverts(vm)
@@ -100,12 +100,16 @@ templ verifyNow(vm VerifyVM) {
 				}
 				if u := vm.Verify.Untested; u != nil {
 					<small>
-						{ untestedReason(u.Reason) }
+						if jigUnreachable(ctx) && (u.Reason == "no_runner" || u.Reason == "no_matching_runner") {
+							aquí todavía no se pueden conectar máquinas de pruebas
+						} else {
+							{ untestedReason(u.Reason) }
+						}
 						if u.SinceMs > 0 {
 							, desde @ui.TimeEl(time.UnixMilli(u.SinceMs))
 						}
 					</small>
-					if u.Reason != "needs_run_approval" && vm.User != nil {
+					if vm.User != nil && !jigUnreachable(ctx) {
 						<small><a href={ templ.SafeURL(machinesPath) }>Tus runners</a></small>
 					}
 				}
@@ -161,18 +165,6 @@ templ verifyNow(vm VerifyVM) {
 			</dd>
 		</div>
 	</dl>
-}
-
-// verifyApproveRun deja probar lo retenido: es código que correrá en la máquina de quien presta el runner.
-templ verifyApproveRun(vm VerifyVM) {
-	<details id="aprobar-prueba" class="cancelar-corrida" data-recuerda>
-		<summary>Aprobar y probar</summary>
-		<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/verificacion/probar") } hx-disabled-elt="find button">
-			<p>Estos cambios van a ejecutarse en un runner. Revísalos antes: se aprueba hasta { txRef(vm.Verify.Tip) } y lo que entre después vuelve a esperar.</p>
-			<input type="hidden" name="tx" value={ strconv.FormatUint(vm.Verify.Tip, 10) }/>
-			@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Sí, probar hasta " + txRef(vm.Verify.Tip), Icon: "check", Type: "submit", Small: true})
-		</form>
-	</details>
 }
 
 // verifyOutcome confirma lo que pasó al pedir cancelar.
@@ -303,6 +295,58 @@ templ suspectList(vm VerifyVM, from, to int) {
 			</li>
 		}
 	</ol>
+}
+
+templ verifyHeld(vm VerifyVM) {
+	@ui.Panel(ui.PanelProps{Title: "Reversiones retenidas: decide una persona"}) {
+		<ul class="reversiones" role="list">
+			for _, h := range vm.Held {
+				<li class="reversion">
+					<p class="reversion-motivo">
+						<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(h.Tx, 10)) }>{ "@" + strconv.FormatUint(h.Tx, 10) }</a>
+						@ui.Agent(h.Agent)
+						<span>{ h.Motive }</span>
+						@ui.TimeEl(h.At)
+					</p>
+					<p>{ h.Why() } { h.State() }</p>
+					if len(h.Tests) > 0 {
+						<p class="mut">Pruebas que fallan</p>
+						@failList(failures(h.Tests, nil))
+					}
+					if len(h.Said) > 0 {
+						<p class="mut">Lo que dijo jig</p>
+						for _, said := range h.Said {
+							<p class="reversion-resumen mono">{ said }</p>
+						}
+					}
+					if h.CanAct {
+						@retenidoActions(vm, h)
+					} else {
+						<p class="mut">Lo decide quien puede entrar cambios en el proyecto.</p>
+					}
+				</li>
+			}
+		</ul>
+	}
+}
+
+// retenidoActions dice cómo salir: revertir o descartar. jig solo deja descartar con permiso de administración, que por red jighub
+// no da a nadie: se hace en la máquina del servidor.
+templ retenidoActions(vm VerifyVM, h RetenidoVM) {
+	<p>Mira el cambio. Si es el culpable, reviértelo o entra un arreglo. Si es una falsa alarma, descarta la sospecha.</p>
+	<p class="reversion-acciones">
+		if h.RevertHref != "" {
+			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Revertir @" + strconv.FormatUint(h.Tx, 10), Href: h.RevertHref, Small: true})
+		}
+		if jigFolders(ctx) {
+			<span class="mut">Con jig:</span>
+			<code>{ "jig revert @" + strconv.FormatUint(h.Tx, 10) + " --reason \"motivo\"" }</code>
+		}
+	</p>
+	<p class="reversion-acciones">
+		<span class="mut">Descartar, en la máquina del servidor:</span>
+		<code>{ "jig verify --dismiss @" + strconv.FormatUint(h.Tx, 10) + " \"motivo\" --project " + vm.Proj.Project.JigdProject }</code>
+	</p>
 }
 
 templ verifyReverts(vm VerifyVM) {

@@ -76,6 +76,11 @@ if conoce per_identity_requests; then
 import_roots = [\"${JIGHUB_IMPORT_DIR:-/importaciones}\"]"
 fi
 
+# El grupo de cada quien (sus runners) va en el claim «group» del token. Un jigd anterior no arranca con la clave: al volver
+# a su imagen corre su entrypoint, que no la escribe.
+GROUP_CLAIM=""
+if conoce group_claim; then GROUP_CLAIM='group_claim = "group"'; fi
+
 # jigd se detiene si las claves de jighub no se pueden leer al arrancar: se esperan (jighub arranca en paralelo).
 fetch_jwks() {
   curl -fsS -m 5 "$FETCH" -o "$JWKS.tmp" && [ -s "$JWKS.tmp" ] && mv -f "$JWKS.tmp" "$JWKS"
@@ -121,6 +126,7 @@ dpop = "${JIGD_DPOP:-required}"
 typ = ["at+jwt"]
 max_lifetime_s = 300
 require_client_id = true
+$GROUP_CLAIM
 TOML
 
 echo "jigd: sirviendo $HOME_DIR (trabajo $WORK_DIR) con red en 0.0.0.0:7080, emisor $ISS" >&2

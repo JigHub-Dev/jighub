@@ -33,8 +33,9 @@ var b64 = base64.RawURLEncoding
 
 type xenv struct {
 	*env
-	keys *tokens.Keyring
-	ex   *tokens.Exchanger
+	master []byte
+	keys   *tokens.Keyring
+	ex     *tokens.Exchanger
 }
 
 func newXEnv(t *testing.T) *xenv {
@@ -46,7 +47,7 @@ func newXEnv(t *testing.T) *xenv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &xenv{env: e, keys: keys, ex: tokens.NewExchanger(e.tok, keys, e.az, e.q, issuer, []string{aud})}
+	return &xenv{env: e, master: master, keys: keys, ex: tokens.NewExchanger(e.tok, keys, e.az, e.q, issuer, []string{aud})}
 }
 
 func (x *xenv) pat(t *testing.T, owner store.User, by store.User, perms []authz.Action, projects ...store.Project) string {
@@ -125,10 +126,14 @@ func TestAlcanceNuncaMayor(t *testing.T) {
 		t.Fatalf("Beto no recibe lo que no tiene ni lo que su rol no da (approve): %q", c.Scope)
 	}
 	// Pedir de más es un error, no un recorte silencioso.
-	for _, bad := range []string{"project:cerrado:read", "project:abierto:approve", "all:read", "jig:read", "*:read", "abierto:read", "nada"} {
+	for _, bad := range []string{"project:cerrado:read", "project:abierto:approve", "jig:read", "*:read", "abierto:read", "nada"} {
 		if _, oe := x.exchange(raw, func(r *tokens.ExchangeRequest) { r.Scope = bad }); oe == nil || oe.Code != "invalid_scope" {
 			t.Errorf("scope %q debería fallar con invalid_scope: %v", bad, oe)
 		}
+	}
+	// `all:read` sin ser de la administración no falla: da la lectura de los proyectos que sí tiene.
+	if some, oe := x.exchange(raw, func(r *tokens.ExchangeRequest) { r.Scope = "all:read" }); oe != nil || some.Scope != "project:abierto:read" {
+		t.Fatalf("all:read por proyecto: %v %q", oe, some.Scope)
 	}
 	// Ni quien sí puede aprobar recibe un token para aprobar en jigd, y se le dice dónde hacerlo.
 	owner := x.pat(t, x.person, x.person, []authz.Action{authz.ProjectRead, authz.ProjectApprove})
@@ -554,9 +559,12 @@ func TestEndpoints(t *testing.T) {
 		t.Fatalf("parámetros en la URL no se aceptan: %d", w2.Code)
 	}
 	// Límite de peticiones.
-	x.ex.Allow = func(ip string) bool { return false }
-	if w := post(form, "application/x-www-form-urlencoded"); w.Code != 429 {
-		t.Fatalf("límite: %d", w.Code)
+	x.ex.Allow = func(ip string) (string, time.Duration, bool) {
+		return "máximo de 60 por minuto", 40 * time.Second, false
+	}
+	if w := post(form, "application/x-www-form-urlencoded"); w.Code != 429 || w.Header().Get("Retry-After") != "40" ||
+		!strings.Contains(w.Body.String(), `"slow_down"`) || !strings.Contains(w.Body.String(), "máximo de 60 por minuto") {
+		t.Fatalf("límite: %d %q %s", w.Code, w.Header().Get("Retry-After"), w.Body.String())
 	}
 	// JWKS y metadatos.
 	jw := httptest.NewRecorder()
@@ -589,8 +597,8 @@ func (x *xenv) verifyKid(t *testing.T, tok string) string {
 
 var _ = pgtype.Timestamptz{}
 
-// Formato de alcances de jigd (A7): `project:<nombre>:<op>` por proyecto, y `all:<op>` solo si la persona puede esa operación en
-// todos los proyectos de ese jigd. Un proyecto llamado jig, all o project no es ambiguo.
+// Formato de alcances de jigd (A7): `project:<nombre>:<op>` por proyecto, y `all:<op>` solo para quien administra la instalación
+// (alcance_all_test.go). Un proyecto llamado jig, all o project no es ambiguo.
 func TestAlcancesProjectYAll(t *testing.T) {
 	x := newXEnv(t)
 	ctx := context.Background()
@@ -623,15 +631,15 @@ func TestAlcancesProjectYAll(t *testing.T) {
 	if s := scopeFor([]string{"abierto", "cerrado", "jig", "all", "project"}, nil); s != mine {
 		t.Fatalf("no es «todos»: %q", s)
 	}
-	// Si jigd solo tiene proyectos que Beto lee, `all:read` es verdad y se emite además de los concretos.
-	if s := scopeFor([]string{"abierto", "jig", "all", "project"}, nil); s != "all:read "+mine {
-		t.Fatalf("es «todos»: %q", s)
+	// Aunque jigd solo tenga proyectos que Beto lee, no es de la administración: nada de `all:`.
+	if s := scopeFor([]string{"abierto", "jig", "all", "project"}, nil); s != mine {
+		t.Fatalf("sin administrar: %q", s)
 	}
 	// Un jigd que no responde: solo los concretos.
 	if s := scopeFor(nil, context.DeadlineExceeded); s != mine {
 		t.Fatalf("jigd caído: %q", s)
 	}
-	// Se puede pedir un subconjunto exacto, también `all:read` cuando es verdad; el formato viejo no se acepta.
+	// Se puede pedir un subconjunto exacto, y `all:read` da los de cada proyecto; el formato viejo no se acepta.
 	x.ex.JigdProjects = func(context.Context) ([]string, error) { return []string{"abierto", "jig", "all", "project"}, nil }
 	for _, ok := range []string{"all:read", "project:jig:read", "project:all:read project:abierto:read"} {
 		if _, oe := x.exchange(raw, func(r *tokens.ExchangeRequest) { r.Scope = ok }); oe != nil {
@@ -645,44 +653,26 @@ func TestAlcancesProjectYAll(t *testing.T) {
 	}
 }
 
-// `all:create` (project_copy) solo para quien Can() deja crear proyectos y la instalación lo permite.
-func TestAlcanceCreate(t *testing.T) {
+// Ningún canje da `all:create`, ni a quien puede crear proyectos en jighub: se crean en jighub, que usa su identidad de servicio.
+func TestElCanjeNoCreaProyectos(t *testing.T) {
 	x := newXEnv(t)
 	ctx := context.Background()
-	scopeOf := func(raw string) string {
-		resp, oe := x.exchange(raw, nil)
-		if oe != nil {
-			t.Fatal(oe)
-		}
-		return x.verify(t, resp.AccessToken).Scope
-	}
-	hasCreate := func(raw string) bool { return strings.Contains(" "+scopeOf(raw)+" ", " all:create ") }
-	// Ana y Beto son contribuidores de la organización: no pueden crear proyectos.
-	x.ex.ProjectCreation = func(authz.Actor) bool { return true }
-	raw := x.pat(t, x.person, x.person, []authz.Action{authz.ProjectRead, authz.OrgProjectCreate})
-	if hasCreate(raw) {
-		t.Fatal("un contribuidor no crea proyectos")
-	}
-	// Un mantenedor sí, pero solo si el token lo declara.
 	if err := x.q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: x.org.ID, UserID: x.person.ID, Role: "maintainer"}); err != nil {
 		t.Fatal(err)
 	}
-	if !hasCreate(raw) {
-		t.Fatalf("un mantenedor con el permiso en su token: %q", scopeOf(raw))
+	raw := x.pat(t, x.person, x.person, []authz.Action{authz.ProjectRead, authz.ProjectLand, authz.OrgProjectCreate})
+	resp, oe := x.exchange(raw, nil)
+	if oe != nil {
+		t.Fatal(oe)
 	}
-	if hasCreate(x.pat(t, x.person, x.person, []authz.Action{authz.ProjectRead})) {
-		t.Fatal("sin org.project.create en el token no se emite")
+	if got := x.verify(t, resp.AccessToken).Scope; strings.Contains(got, ":create") {
+		t.Fatalf("el canje dio crear: %q", got)
 	}
-	// La instalación puede negarlo (nube: solo el administrador) o no tener la regla.
-	x.ex.ProjectCreation = func(a authz.Actor) bool { return a.Admin }
-	if hasCreate(raw) {
-		t.Fatal("en la nube solo el administrador")
+	_, oe = x.exchange(raw, func(r *tokens.ExchangeRequest) { r.Scope = "all:create" })
+	if oe == nil || !strings.Contains(oe.Desc, "créalo primero en jighub") {
+		t.Fatalf("pedirlo dice dónde se crea: %v", oe)
 	}
-	x.ex.ProjectCreation = nil
-	if hasCreate(raw) {
-		t.Fatal("sin regla de instalación no se emite")
-	}
-	// Un agente de la organización con rol de mantenedor tampoco crea (crear proyectos con agentes no es de personas... pero Can lo decide).
+	// El permiso del token largo sigue valiendo para crear por la API de jighub.
 	if !authz.IsTokenGrantable(authz.OrgProjectCreate) || authz.ActionLabel(authz.OrgProjectCreate) != "Crear proyectos" {
 		t.Fatal("org.project.create es un permiso de token")
 	}

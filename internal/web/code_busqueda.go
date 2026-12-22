@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,16 @@ var textIndexBudget = 5 * time.Second
 const (
 	textPageFiles = 20 // archivos por página de resultados
 	textContext   = 2  // líneas de contexto a cada lado
+	// textPageBytes es lo que pueden pesar las líneas de una página de resultados. Con ese tope la página y sus datos caben en
+	// searchPageMemory, que es lo que sigue apartado mientras la recibe quien lee despacio.
+	textPageBytes = 2 << 20
+	// textLineMarkup es lo que pesa una línea además de su texto y su enlace.
+	textLineMarkup = 200
+	// agentChunk es de cuántos archivos en cuántos se miran las fichas para agente:.
+	agentChunk = 8192
+	// Poner al día el índice de un árbol pesa según sus archivos; hasta indexFreeFiles va dentro de lo que apartó la búsqueda.
+	indexFreeFiles = 16_384
+	indexFileBytes = 512
 )
 
 // textMode dice si la petición es de la búsqueda de texto. Sin `modo` explícito: consulta vacía o con pinta de código (comillas,
@@ -81,16 +92,18 @@ func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) 
 
 // TextFileVM es un archivo con coincidencias, listo para pintar.
 type TextFileVM struct {
-	Path    string
-	Dir     string
-	Name    string
-	Href    string
-	Matches int
-	Capped  bool
-	Trimmed bool
-	Blocks  []codesearch.Block
-	Last    *LastChange
-	Perma   string // enlace permanente al archivo en este @N; con #L12 apunta a una línea
+	Path     string
+	Dir      string
+	Name     string
+	Href     string
+	Matches  int
+	Capped   bool
+	Trimmed  bool
+	Short    bool // de este archivo la página enseña solo las primeras líneas (textPageBytes)
+	Blocks   []codesearch.Block
+	Last     *LastChange
+	LastHref string // la ficha del cambio de Last
+	Perma    string // enlace permanente al archivo en este @N; con #L12 apunta a una línea
 }
 
 // LineHref es el enlace permanente a una línea.
@@ -112,6 +125,7 @@ type TextVM struct {
 	State     string // vacio | error | indexando | sin | resultados
 	ErrReason string
 	ErrHint   string
+	Spent     error // la búsqueda se negó por tiempo gastado: la página sale con 429 y Retry-After
 
 	Prog       codesearch.Progress
 	PollURL    string
@@ -122,6 +136,7 @@ type TextVM struct {
 	Slow       bool   // se cortó por plazo o por trabajo sin mirar todos los archivos
 	LoginURL   string // con Slow y sin sesión: entrar y repetir la búsqueda, que dura más
 	Broken     int    // archivos en los que buscar falló
+	Short      bool   // algún archivo de la página sale recortado
 	Unindexed  int    // archivos cuyo texto no está en el índice: no se buscó en ellos
 	Behind     int    // archivos en los que agente: no se pudo comprobar: su último cambio aún no está indexado
 	Pg, Pages  int
@@ -235,6 +250,14 @@ func (s *Server) textIndex(ctx context.Context, p store.Project, snap *codesearc
 		budget = 1500 * time.Millisecond
 	}
 	v, _, _ := s.cache.sf.Do("run-"+key, func() (any, error) {
+		if extra := indexExtra(len(snap.Files), tope.Heavy); extra > 0 {
+			release, ok := tope.Heavy.TryLend(extra)
+			if !ok { // sin sitio ahora: la página vuelve a preguntar, y la cola lo indexa
+				n := len(snap.Files)
+				return codesearch.Progress{Files: n, Unique: n, Missing: n}, nil
+			}
+			defer release()
+		}
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
 		defer cancel()
 		ix := &codesearch.Indexer{DB: s.pool, Jigd: s.jd, Tip: tip}
@@ -262,6 +285,13 @@ func (s *Server) textIndex(ctx context.Context, p store.Project, snap *codesearc
 	return pr, pr.Done()
 }
 
+// indexExtra es lo que hay que apartar, además de lo de la búsqueda, para poner al día el índice de un árbol de files archivos.
+// Nunca tanto que no quepa con el servidor libre: quien busca ya tiene tomados lo suyo y hasta una lista entera.
+func indexExtra(files int, m *tope.Memory) int64 {
+	n := int64(max(files-indexFreeFiles, 0)) * indexFileBytes
+	return min(n, max(m.Max()-searchMemory-searchPageMemory-codesearch.ListLimit(m), 0))
+}
+
 // textIndexKey es el principio de las claves con las que se recuerda que un @N ya está indexado. Acaba en separador para que
 // olvidar @5 no olvide @50.
 func textIndexKey(p store.Project, tx uint64) string {
@@ -283,10 +313,10 @@ func (s *Server) searchTextPage(w http.ResponseWriter, r *http.Request, ref Proj
 		return
 	}
 	if r.Header.Get("HX-Request") == "true" && r.URL.Query().Get("parcial") == "1" {
-		s.render(w, r, http.StatusOK, textBody(vm))
+		s.render(w, r, http.StatusOK, textBody(vm)) // 200 también sin cuota: htmx no pinta un 429 y el sondeo se quedaría girando
 		return
 	}
-	s.render(w, r, http.StatusOK, textSearchPage(vm))
+	s.render(w, r, limitStatus(w, r, vm.Spent, http.StatusOK), textSearchPage(vm))
 }
 
 func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRef, pg Page) (TextVM, error) {
@@ -342,7 +372,8 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRe
 		case errors.Is(err, codesearch.ErrBusy):
 			return fail("Hay demasiadas búsquedas a la vez.", "Espera unos segundos y vuelve a intentarlo.")
 		case errors.Is(err, codesearch.ErrQuota):
-			return fail("Has gastado mucho tiempo de búsqueda.", "Cada persona puede gastar 30 segundos de búsqueda por minuto. Espera un minuto y vuelve a intentarlo.")
+			vm.Spent = err
+			return fail("Has gastado mucho tiempo de búsqueda.", codesearch.QuotaHint(err))
 		case errors.Is(err, codesearch.ErrSlowFilter):
 			return fail("Los filtros costaban demasiado.", "Usa menos filtros o menos comodines.")
 		}
@@ -362,7 +393,7 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRe
 		}
 		return refused(err)
 	}
-	if !vm.Regex && codesearch.LooksLikeRegex(pat) {
+	if !vm.Regex && codesearch.RegexOn() && codesearch.LooksLikeRegex(pat) {
 		vm.ParseHint = true
 		vm.RegexURL = vm.textURLWith(raw, true)
 	}
@@ -382,19 +413,21 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRe
 		return refused(err)
 	}
 	vm.Noise = noise
-	var recs map[int64]store.TrunkIndex
 	if filt.Agent != "" {
 		_ = s.refreshInline(ctx, p, vm.Tip) // las fichas de los cambios salen del índice del tronco
-		if recs, err = s.records(ctx, p, lastTxs(files)); err != nil {
-			return vm, err
-		}
 		kept := files[:0:0]
-		for _, f := range files {
-			switch rec, ok := recs[int64(f.LastTx)]; {
-			case !ok && f.LastTx > 0:
-				vm.Behind++
-			case ok && strings.EqualFold(rec.Agent, filt.Agent):
-				kept = append(kept, f)
+		for part := range slices.Chunk(files, agentChunk) {
+			recs, err := s.records(ctx, p, lastTxs(part))
+			if err != nil {
+				return vm, err
+			}
+			for _, f := range part {
+				switch rec, ok := recs[int64(f.LastTx)]; {
+				case !ok && f.LastTx > 0:
+					vm.Behind++
+				case ok && strings.EqualFold(rec.Agent, filt.Agent):
+					kept = append(kept, f)
+				}
 			}
 		}
 		files = kept
@@ -449,20 +482,48 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRe
 	}
 	l := codeLinks{Base: vm.Base, Tx: vm.Tx}
 	lo, hi := (vm.Pg-1)*textPageFiles, min(vm.Pg*textPageFiles, len(res.Files))
-	pageRecs := recs
-	if pageRecs == nil {
-		_ = s.refreshInline(ctx, p, vm.Tip)
-		pageRecs, _ = s.records(ctx, p, lastTxs(filesOf(res.Files[lo:hi])))
-	}
+	_ = s.refreshInline(ctx, p, vm.Tip)
+	pageRecs, _ := s.records(ctx, p, lastTxs(filesOf(res.Files[lo:hi])))
 	for _, fr := range res.Files[lo:hi] {
 		dir, name := path.Split(fr.Path)
 		row := TextFileVM{Path: fr.Path, Dir: dir, Name: name, Href: l.PermaFile(fr.Path), Perma: l.PermaFile(fr.Path), Matches: fr.Found.Matches, Capped: fr.Found.Capped, Trimmed: fr.Found.Trimmed, Blocks: fr.Found.Blocks}
 		if rec, ok := pageRecs[int64(fr.LastTx)]; ok {
-			row.Last = &LastChange{Tx: fr.LastTx, Agent: rec.Agent, Motive: rec.Motive, At: rec.LandedAt.Time}
+			motive, _, _ := strings.Cut(rec.Motive, "\n")
+			row.Last = &LastChange{Tx: fr.LastTx, Agent: rec.Agent, Motive: motive, At: rec.LandedAt.Time}
+			row.LastHref = txHref(vm.Base, fr.LastTx)
 		}
 		vm.Files = append(vm.Files, row)
 	}
+	vm.Short = fitPage(vm.Files, textPageBytes)
 	return vm, nil
+}
+
+// fitPage recorta las líneas de una página para que no pasen de budget, repartido entre sus archivos: lo que no gasta uno pasa a
+// los siguientes. No toca los datos del resultado, que puede estar guardado. Dice si recortó alguno.
+func fitPage(files []TextFileVM, budget int) (short bool) {
+	for i := range files {
+		f := &files[i]
+		share, used := budget/(len(files)-i), 0
+	blocks:
+		for bi, b := range f.Blocks {
+			for li, l := range b {
+				cost := len(lineHTML(l)) + len(f.Perma) + textLineMarkup
+				if used+cost <= share {
+					used += cost
+					continue
+				}
+				// Copias: con los trozos se seguiría reteniendo lo que no se enseña.
+				kept := slices.Clone(f.Blocks[:bi])
+				if li > 0 {
+					kept = append(kept, slices.Clone(b[:li]))
+				}
+				f.Blocks, f.Short, short = kept, true, true
+				break blocks
+			}
+		}
+		budget -= used
+	}
+	return short
 }
 
 func lastTxs(files []codesearch.File) []int64 {
@@ -564,7 +625,11 @@ func textHeadline(vm TextVM) string {
 
 // textUnindexed dice en cuántos archivos no se buscó y por qué.
 func textUnindexed(vm TextVM) string {
-	out := "No se buscó en " + plural(vm.Unindexed, "archivo", "archivos")
+	out := "No se buscó en "
+	if vm.Cut { // cortada antes de mirar todos: pueden ser más
+		out += "al menos "
+	}
+	out += plural(vm.Unindexed, "archivo", "archivos")
 	if vm.Prog.Full {
 		return out + " porque el índice de búsqueda de esta instalación está lleno y no admite proyectos nuevos. Para buscar en todo, descarga el proyecto."
 	}

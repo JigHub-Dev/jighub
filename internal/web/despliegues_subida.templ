@@ -1,0 +1,114 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+// Qué sale en una subida (despliegues_subida.go).
+
+templ envShipView(vm EnvShipVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina entornos">
+			<header class="pagina-cab">
+				<div>
+					if vm.Heading != "" {
+						<h1>{ vm.Heading }</h1>
+					} else {
+						<h1>Qué sale en { vm.Env }</h1>
+					}
+					<p>Los cambios entre dos puntos del tronco, los issues que cierran y un texto para pegar.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Volver a " + vm.Env, Href: vm.Base + "/entornos/" + vm.Env, Icon: "arrow-left"})
+				</div>
+			</header>
+			<form class="form-com" method="get" action={ templ.SafeURL(vm.Base + "/entornos/" + vm.Env + "/subida") }>
+				<div class="prop-rango">
+					@ui.TextInput(ui.FieldProps{ID: "s-desde", Name: "desde", Label: "Desde (@N)", Value: vm.FromText, Hint: "Lo que ya está puesto. @0 es el principio."})
+					@ui.TextInput(ui.FieldProps{ID: "s-hasta", Name: "hasta", Label: "Hasta (@N)", Value: vm.ToText, Hint: "Lo que se va a poner."})
+				</div>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Comparar", Type: "submit"})
+					if vm.Prev != "" && vm.PrevTx > 0 {
+						<a href={ templ.SafeURL(vm.Base + "/entornos/" + vm.Env + "/subida?hasta=" + txs(vm.PrevTx)) }>Hasta lo que tiene { vm.Prev } ({ txs(vm.PrevTx) })</a>
+					}
+				</div>
+			</form>
+			if vm.Alert != "" {
+				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
+			}
+			if vm.Warning != "" {
+				<p class="prop-alerta" role="status">@ui.Icon("triangle-alert")<span>{ vm.Warning }</span></p>
+			}
+			if vm.Ready {
+				<section class="seccion" aria-labelledby="pegar-t">
+					<h2 id="pegar-t">Texto para pegar</h2>
+					<textarea class="entrada subida-texto" rows="10" readonly aria-labelledby="pegar-t">{ vm.Text }</textarea>
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Copiar el texto", Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar": vm.Text, "data-copiado": "Texto copiado"}})
+						if vm.Sh.From > 0 {
+							<a href={ templ.SafeURL(vm.Base + "/comparar/" + txs(vm.Sh.From) + ".." + txs(vm.Sh.To)) }>Ver el código que cambia</a>
+						}
+					</div>
+				</section>
+				if len(vm.Sh.Issues) > 0 {
+					<section class="seccion" aria-labelledby="issues-t">
+						<h2 id="issues-t">Issues que corrigen estos cambios</h2>
+						<ul class="filas">
+							for _, i := range vm.Sh.Issues {
+								<li class="fila">
+									<div class="fila-id">
+										<div>
+											<b><a href={ templ.SafeURL(vm.Base + "/issues/" + strconv.Itoa(i.Number)) }>#{ strconv.Itoa(i.Number) } { i.Title }</a></b>
+											<small>
+												<a class="mono" href={ templ.SafeURL(txHref(vm.Base, i.Tx)) }>{ txs(i.Tx) }</a>
+												if !i.Closed {
+													. Sigue abierto: se cierra cuando el cambio pasa la verificación.
+												}
+											</small>
+										</div>
+									</div>
+								</li>
+							}
+						</ul>
+					</section>
+				}
+				if len(vm.Sh.Removed) > 0 {
+					<section class="seccion" aria-labelledby="retira-t">
+						<h2 id="retira-t">Se retira</h2>
+						<p class="mut">Estaba puesto en { txs(vm.Sh.From) } y una reversión lo quita.</p>
+						@envChanges(vm.Base, vm.Sh.Removed, int64(len(vm.Sh.Removed)), "", 0)
+					</section>
+				}
+				if len(vm.Sh.Restored) > 0 {
+					<section class="seccion" aria-labelledby="vuelve-t">
+						<h2 id="vuelve-t">Vuelve</h2>
+						<p class="mut">No estaba puesto en { txs(vm.Sh.From) } por una reversión que se deshizo después.</p>
+						@envChanges(vm.Base, vm.Sh.Restored, int64(len(vm.Sh.Restored)), "", 0)
+					</section>
+				}
+				if vm.Sh.Summary.Total > 0 {
+					@relSummaryBox(vm.Sh.Summary, SummaryCtx{Base: vm.Base + "/versiones", ProjBase: vm.Base, Others: vm.Others}, shipBoxTitle(vm.Back))
+				} else if vm.Sh.Empty() {
+					<p class="mut">Entre esos dos puntos no hay ningún cambio que salga.</p>
+				}
+				if len(vm.Sh.Dropped) > 0 {
+					<section class="seccion" aria-labelledby="fuera-t">
+						<h2 id="fuera-t">No salen</h2>
+						<p class="mut">Entraron en este tramo y ya están revertidos en { txs(vm.Sh.To) }.</p>
+						@envChanges(vm.Base, vm.Sh.Dropped, int64(len(vm.Sh.Dropped)), "", 0)
+					</section>
+				}
+			}
+		</div>
+	}
+}
+
+func shipBoxTitle(back bool) string {
+	if back {
+		return "Cambios que se retiran"
+	}
+	return "Cambios"
+}

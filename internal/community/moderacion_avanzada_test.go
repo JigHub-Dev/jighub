@@ -9,8 +9,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/accounts"
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/tope"
 )
 
 // maintainAccess hace de ana la mantenedora y de quien está en members, miembros sin poder de moderar.
@@ -450,5 +452,17 @@ func TestReportEventsAndLimitResolution(t *testing.T) {
 	open, _ := e.q.GetReport(e.ctx, r2.ID)
 	if open.State != "abierto" {
 		t.Errorf("si la sanción no se pudo aplicar, el reporte sigue abierto: %s", open.State)
+	}
+}
+
+// El cupo diario de reportes dice cuántos son y cuándo vuelve a caber uno.
+func TestCupoDeReportesDiceCuandoVuelve(t *testing.T) {
+	e := newEnv(t)
+	var err error
+	for i := 0; i < 100 && err == nil; i++ {
+		_, err = e.svc.Report(e.ctx, community.ReportInput{Reporter: e.beto, Kind: "comment", TargetID: uuid.NewString(), Label: "un comentario", Reason: "spam"})
+	}
+	if !errors.Is(err, community.ErrQuota) || accounts.KindOf(err) != accounts.KindRate || tope.RetryIn(err) <= 0 || !strings.Contains(err.Error(), "reportes en 24 horas") {
+		t.Fatalf("cupo de reportes: %v", err)
 	}
 }

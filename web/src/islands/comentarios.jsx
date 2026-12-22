@@ -2,6 +2,7 @@
 // (internal/md); aquí solo se colocan, se escriben respuestas y se reacciona. Todo cambio vuelve del servidor como el hilo entero.
 import { useState, useEffect, useRef, useCallback } from 'preact/hooks'
 import { cambiaSugerencia } from '../js/visto.js'
+import { bloqueSugerencia } from '../js/rango.js'
 
 const I = ({ n, iconos }) => (
   <svg class="i" aria-hidden="true" focusable="false"><use href={`${iconos}#${n}`} /></svg>
@@ -36,6 +37,25 @@ export async function envia(url, datos) {
   return j
 }
 
+// El servidor entrega los hilos por tandas, de los más nuevos a los más antiguos (`next`): se piden una tras otra, hasta
+// PAGINAS. d es la primera respuesta; faltan dice que quedaron hilos antiguos sin traer.
+const PAGINAS = 20
+async function pideTodos(url, signal) {
+  let d = null
+  let hilos = []
+  let antes = ''
+  for (let i = 0; i < PAGINAS; i++) {
+    const r = await fetch(antes ? `${url}?antes=${antes}` : url, { credentials: 'same-origin', headers: { Accept: 'application/json' }, signal })
+    if (!r.ok) throw r.status
+    const j = await r.json()
+    d ||= j
+    hilos = [...(j.threads || []), ...hilos]
+    antes = j.next || ''
+    if (!antes) break
+  }
+  return { d, hilos, faltan: !!antes }
+}
+
 // Carga los hilos del cambio. Devuelve [estado, ponHilo, recarga]: ponHilo(h) reemplaza o añade un hilo; un hilo con `gone` desaparece.
 // batch: este cambio admite revisión por lotes; puedeRevisar: quien mira puede dejar «revisado» o «con reparos» al enviarla;
 // propio: el cambio es en parte suyo y solo puede dejar reparos.
@@ -48,9 +68,8 @@ export function useComentarios(base, tx) {
     const pide = (carga.current = () => {
       if (ac) ac.abort()
       ac = new AbortController()
-      fetch(`${base}/cambio/${tx}/comentarios.json`, { credentials: 'same-origin', headers: { Accept: 'application/json' }, signal: ac.signal })
-        .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-        .then((d) => setSt({ hilos: d.threads || [], puede: !!d.canComment, logueado: !!d.loggedIn, emojis: d.emojis || [], batch: !!d.batch, puedeRevisar: !!d.canReview, propio: !!d.ownChange, listo: true }))
+      pideTodos(`${base}/cambio/${tx}/comentarios.json`, ac.signal)
+        .then(({ d, hilos, faltan }) => setSt({ hilos, faltan, conversacion: d.conversation, puede: !!d.canComment, logueado: !!d.loggedIn, emojis: d.emojis || [], batch: !!d.batch, puedeRevisar: !!d.canReview, propio: !!d.ownChange, listo: true }))
         .catch((e) => {
           if (e && e.name === 'AbortError') return
           setSt((p) => ({ ...p, fallo: e === 401 ? 'Tu sesión venció. Entra de nuevo para ver y comentar.' : 'No pudimos cargar los comentarios de este cambio.' }))
@@ -96,15 +115,86 @@ function useVuelveFoco(abierto) {
 let cajas = 0
 
 // El diff solo pinta las filas a la vista: al desplazarse, la caja en la que se escribe se desmonta. Lo escrito se guarda aquí
-// hasta que se envía o se cancela, y la respuesta o la edición a medias vuelven abiertas.
-const borradores = new Map()
+// hasta que se envía o se cancela, y la respuesta o la edición a medias vuelven abiertas. Los hilos nuevos y las respuestas
+// sobreviven además a recargar (localStorage, por cuenta, siete días). Las ediciones no: reponer una vieja pisaría lo que
+// entró después. El prefijo es el de envio.js, así que cerrar la sesión también los borra.
+const desdes = new Map() // la primera línea de un hilo nuevo sobre varias
+const seGuarda = (k) => k.startsWith('n:') || k.startsWith('r:')
+const prefijo = () => {
+  const usuario = document.querySelector('[data-island=paleta]')?.dataset.usuario
+  return usuario ? `jighub:borrador:diff:${usuario}:` : null
+}
+function apunta(k, v) {
+  const p = seGuarda(k) && prefijo()
+  if (!p) return
+  try {
+    if (v?.trim()) localStorage.setItem(p + k, JSON.stringify({ v, desde: desdes.get(k), hasta: Date.now() + 7 * 864e5 }))
+    else localStorage.removeItem(p + k)
+  } catch {}
+}
+class Guardados extends Map {
+  set(k, v) {
+    super.set(k, v)
+    apunta(k, v)
+    return this
+  }
+  delete(k) {
+    desdes.delete(k)
+    apunta(k)
+    return super.delete(k)
+  }
+}
+const borradores = new Guardados()
+function recupera() {
+  const p = prefijo()
+  if (!p) return
+  try {
+    for (const k of Object.keys(localStorage)) {
+      if (!k.startsWith(p)) continue
+      const d = JSON.parse(localStorage.getItem(k))
+      if (!d || d.hasta < Date.now()) {
+        localStorage.removeItem(k)
+        continue
+      }
+      Map.prototype.set.call(borradores, k.slice(p.length), d.v)
+      if (d.desde) desdes.set(k.slice(p.length), d.desde)
+    }
+  } catch {}
+}
+recupera()
+// Los bloques de sugerencia que puso el botón: mientras nadie los toque, siguen al rango.
+const sugeridos = new Map()
+const claveNuevo = (base, tx, path, clave) => `n:${base}:${tx}:${path}:${clave}`
+
+// La caja de un hilo nuevo que quedó a medias en este archivo, para volver a abrirla.
+export function aMedias(base, tx, path) {
+  const p = claveNuevo(base, tx, path, '')
+  for (const k of borradores.keys()) {
+    const clave = k.slice(p.length)
+    if (k.startsWith(p) && /^[on]\d+$/.test(clave) && borradores.get(k).trim()) return { clave, desde: desdes.get(k) || +clave.slice(1) }
+  }
+  return null
+}
+
+// Lo escrito en un hilo nuevo pasa de la fila `de` a la fila `a` cuando cambia la última línea del rango.
+export function mudaBorrador(base, tx, path, de, a) {
+  const viejo = claveNuevo(base, tx, path, de), nuevo = claveNuevo(base, tx, path, a)
+  if (!borradores.has(viejo) || borradores.has(nuevo)) return // si allí ya había algo escrito, se quedan los dos
+  borradores.set(nuevo, borradores.get(viejo))
+  borradores.delete(viejo)
+  if (sugeridos.has(viejo)) sugeridos.set(nuevo, sugeridos.get(viejo))
+  sugeridos.delete(viejo)
+}
 
 function Campo({ valor, setValor, placeholder, etiqueta, enviar, cancelar, foco, quieto }) {
   const ref = useRef(null)
   const [id] = useState(() => `cm-caja-${++cajas}`)
   useEffect(() => {
     // La que vuelve al pintarse su fila no mueve el desplazamiento.
-    if (foco && ref.current) ref.current.focus({ preventScroll: quieto })
+    const t = ref.current
+    if (!foco || !t) return
+    t.focus({ preventScroll: quieto })
+    t.setSelectionRange(t.value.length, t.value.length) // con texto ya puesto (borrador o cita), se sigue al final
   }, [])
   return (
     <>
@@ -117,6 +207,21 @@ function Campo({ valor, setValor, placeholder, etiqueta, enviar, cancelar, foco,
         }} />
     </>
   )
+}
+
+// La vista previa la pinta el servidor con las mismas reglas que al publicar (el mismo HTML que traen los comentarios).
+function VistaPrevia({ texto }) {
+  const [html, setHtml] = useState(null)
+  useEffect(() => {
+    const corta = new AbortController()
+    const proyecto = location.pathname.split('/').slice(0, 3).join('/')
+    fetch(`${proyecto}/vista-previa`, { method: 'POST', credentials: 'same-origin', body: new URLSearchParams({ body: texto }), signal: corta.signal })
+      .then((r) => (r.ok && !r.redirected ? r.text() : Promise.reject(new Error())))
+      .then(setHtml, () => corta.signal.aborted || setHtml('<p>No se pudo preparar la vista previa.</p>'))
+    return () => corta.abort()
+  }, [texto])
+  if (html === null) return <p class="mut" role="status">Preparando la vista previa…</p>
+  return <div class="vista-previa prosa" hx-disable="" aria-live="polite" dangerouslySetInnerHTML={{ __html: html }} />
 }
 
 // Un formulario de una caja de texto con Enviar y Cancelar. accion(texto) devuelve una promesa.
@@ -134,6 +239,7 @@ function Formulario({ borrador, inicial = '', placeholder, etiqueta, boton, acci
   }
   const [ocupado, setOcupado] = useState(false)
   const [err, setErr] = useState('')
+  const [previa, setPrevia] = useState(null) // el texto que se está mirando pintado
   const enviar = async (acc = accion) => {
     if (ocupado) return
     if (!t.trim()) return setErr('Escribe algo antes de enviar.')
@@ -151,9 +257,11 @@ function Formulario({ borrador, inicial = '', placeholder, etiqueta, boton, acci
     <div class="cm-form">
       <Campo valor={t} setValor={escribe} placeholder={placeholder} etiqueta={etiqueta} enviar={() => enviar()} cancelar={cancela} foco={foco} quieto={vuelve} />
       {err && <p class="campo-error" role="alert">{err}</p>}
+      {previa !== null && <VistaPrevia texto={previa} />}
       <div class="form-acciones">
         <button type="button" class="btn btn-primario btn-pequeno" disabled={ocupado} onClick={() => enviar()}>{boton}</button>
         {extra && <button type="button" class="btn btn-pequeno" disabled={ocupado} onClick={() => enviar(extra.accion)}>{extra.boton}</button>}
+        <button type="button" class="btn btn-fantasma btn-pequeno" aria-pressed={previa !== null} disabled={!t.trim()} onClick={() => setPrevia(previa === null ? t : null)}>Vista previa</button>
         <button type="button" class="btn btn-fantasma btn-pequeno" onClick={cancela}>Cancelar</button>
         <span class="mut composer-ayuda"><kbd>⌘</kbd> <kbd>↵</kbd> envía · <kbd>Esc</kbd> cancela</span>
       </div>
@@ -197,7 +305,50 @@ function Reacciones({ c, com, base }) {
   )
 }
 
-function Comentario({ c, com, base, hilo }) {
+// Lo seleccionado dentro del texto de un comentario («» si nada).
+function seleccionEn(art) {
+  const s = getSelection()
+  if (!s || s.isCollapsed || !s.rangeCount) return ''
+  const n = s.getRangeAt(0).commonAncestorContainer
+  const el = n.nodeType === 1 ? n : n.parentElement
+  if (!art?.querySelector('.prosa')?.contains(el)) return ''
+  return s.toString().replace(/^\n+|\s+$/g, '')
+}
+
+// MenuComentario es el de la conversación (commentMenu, conversation.templ): copiar el enlace, citar en la respuesta y
+// abrir un issue con la cita. «Copiar enlace» lo atiende shell.js.
+function MenuComentario({ c, com, onCita }) {
+  const guardada = useRef('') // abrir el menú con el ratón deshace la selección
+  const proyecto = location.pathname.split('/').slice(0, 3).join('/')
+  const cita = async (e) => {
+    const menu = e.currentTarget.closest('details')
+    const elegido = seleccionEn(menu.closest('article')) || guardada.current
+    guardada.current = ''
+    menu.open = false
+    if (elegido) return onCita(elegido.split('\n').map((l) => (l ? '> ' + l : '>')).join('\n') + '\n')
+    try {
+      const r = await fetch(`${proyecto}/comentarios/${c.id}/cita`, { credentials: 'same-origin' })
+      if (!r.ok || !r.headers.get('content-type')?.startsWith('text/plain')) throw new Error()
+      onCita(await r.text())
+    } catch {
+      com.avisa('No se pudo citar: recarga la página.')
+    }
+  }
+  return (
+    <details class="menu-mas com-menu">
+      <summary class="boton-icono" aria-label={`Más acciones del comentario de ${c.author}`} onPointerDown={(e) => (guardada.current = seleccionEn(e.currentTarget.closest('article')))}>
+        <I n="ellipsis" iconos={com.iconos} />
+      </summary>
+      <div class="menu-mas-cuerpo">
+        <button type="button" class="btn btn-fantasma btn-pequeno" data-copiar={`${com.conversacion}?comentario=${c.id}#c-${c.id}`}><I n="link" iconos={com.iconos} /><span>Copiar enlace</span></button>
+        {onCita && !c.hidden && <button type="button" class="btn btn-fantasma btn-pequeno" onClick={cita}><I n="corner-down-right" iconos={com.iconos} /><span>Citar en la respuesta</span></button>}
+        {com.puede && !c.hidden && <a class="btn btn-fantasma btn-pequeno" hx-boost="false" href={`${proyecto}/issues/nuevo?desde=${c.id}`}><I n="circle-dot" iconos={com.iconos} /><span>Abrir un issue con la cita</span></a>}
+      </div>
+    </details>
+  )
+}
+
+function Comentario({ c, com, base, hilo, onCita }) {
   const [edita, setEdita] = useState(() => borradores.has('e:' + c.id))
   const botonEdita = useVuelveFoco(edita)
   // Una sugerencia que cambió no se repinta bajo quien la lee: sigue la de antes (el servidor la rechaza) hasta «Actualizar».
@@ -235,11 +386,13 @@ function Comentario({ c, com, base, hilo }) {
             {c.respHref ? <a href={c.respHref}>{'@' + c.resp}</a> : c.resp ? '@' + c.resp : ''}
           </span>
         )}
+        {c.rel && <span class="com-rol com-relacion" title={c.relWhy}>{c.rel}<span class="sr">{': ' + c.relWhy}</span></span>}
         {c.pending && <span class="com-pendiente" title="Solo tú lo ves hasta que envíes la revisión"><I n="circle-dashed" iconos={com.iconos} />Pendiente</span>}
         <time class="com-hora" title={c.title}>{c.at}</time>
         {c.edited && (c.canHistory
           ? <a class="com-editado" href={`${base}/comentarios/${c.id}/historial`} target="_blank" rel="noopener">editado</a>
           : <span class="com-editado">editado {c.editedAt}</span>)}
+        {!c.deleted && !c.pending && <MenuComentario c={c} com={com} onCita={onCita} />}
       </header>
       {c.deleted ? (
         <p class="com-cuerpo mut">
@@ -283,6 +436,14 @@ function Comentario({ c, com, base, hilo }) {
 function Hilo({ h, com, base, tx }) {
   const [responde, setResponde] = useState(() => borradores.has('r:' + h.id))
   const botonResponde = useVuelveFoco(responde)
+  const [vuelta, setVuelta] = useState(0) // citar remonta la caja con la cita ya puesta
+  const cita = (texto) => {
+    const k = 'r:' + h.id
+    const antes = (borradores.get(k) || '').replace(/\s+$/, '')
+    borradores.set(k, (antes ? antes + '\n\n' : '') + texto + '\n')
+    setResponde(true)
+    setVuelta((v) => v + 1)
+  }
   const resuelve = async () => {
     try {
       com.pon(await envia(`${base}/comentarios/${h.id}/resolver`, { resolved: !h.resolved }))
@@ -291,13 +452,19 @@ function Hilo({ h, com, base, tx }) {
     }
   }
   return (
-    <section class={'hilo cm-hilo' + (h.resolved ? ' hilo-resuelto' : '') + (h.pending ? ' hilo-pendiente' : '')} aria-label={`Hilo de ${h.comments[0] ? h.comments[0].author : ''}`}>
+    <section class={'hilo cm-hilo' + (h.resolved ? ' hilo-resuelto' : '') + (h.pending ? ' hilo-pendiente' : '')} aria-label={`Hilo de ${h.comments[0] ? h.comments[0].author : ''}${h.start ? `, líneas ${h.start} a ${h.line}` : ''}`}>
+      {h.start > 0 && <p class="cm-rango">Líneas {h.start}–{h.line}</p>}
       {h.resolved && <p class="cm-resuelto"><I n="circle-check" iconos={com.iconos} /><span>Resuelto{h.by ? ` por ${h.by}` : ''}</span></p>}
-      {h.comments.map((c) => <Comentario key={c.id} c={c} com={com} base={base} hilo={h} />)}
+      {h.comments.map((c) => <Comentario key={c.id} c={c} com={com} base={base} hilo={h} onCita={com.puede && !h.pending ? cita : undefined} />)}
+      {h.omitted > 0 && (
+        <p class="hilo-pie">
+          <a href={`${com.conversacion}?hilo=${h.id}&desde=2#c-${h.id}`}>{h.omitted === 1 ? 'Falta 1 respuesta' : `Faltan ${h.omitted} respuestas`}: léelas en la conversación</a>
+        </p>
+      )}
       {com.puede && !h.pending && (
         <div class="hilo-pie">
           {responde ? (
-            <Formulario borrador={'r:' + h.id} etiqueta="Tu respuesta" placeholder="Responde en este hilo" boton="Responder" cierra={() => setResponde(false)}
+            <Formulario key={vuelta} borrador={'r:' + h.id} etiqueta="Tu respuesta" placeholder="Responde en este hilo" boton="Responder" cierra={() => setResponde(false)}
               accion={async (t) => com.pon(await envia(`${base}/cambio/${tx}/comentarios`, { body: t, thread: h.id }))} />
           ) : (
             <>
@@ -315,7 +482,8 @@ function Hilo({ h, com, base, tx }) {
 
 // Todo lo que cuelga de una fila del diff: sus hilos y, si se pidió, el formulario de un hilo nuevo.
 // w = { clave, hilos, nuevo }; onAlto(clave, px) avisa del alto real para que la ventana virtual reserve el espacio.
-export function Colgante({ w, com, base, tx, path, ancho, onAlto, cierraNuevo }) {
+// Un hilo nuevo trae además `desde` (primera línea) y `min` (la primera posible); ponDesde la cambia.
+export function Colgante({ w, com, base, tx, path, ancho, onAlto, cierraNuevo, ponDesde }) {
   const ref = useRef(null)
   useEffect(() => {
     const el = ref.current
@@ -328,24 +496,67 @@ export function Colgante({ w, com, base, tx, path, ancho, onAlto, cierraNuevo })
   }, [w.clave])
   const lado = w.clave[0] === 'o' ? 'old' : 'new'
   const linea = +w.clave.slice(1)
-  // «Sugerir un cambio» precarga el bloque ```suggestion con el texto de la línea; solo en el lado nuevo (en uno borrado no hay qué cambiar).
-  const borrador = `n:${base}:${tx}:${path}:${w.clave}`
+  // «Sugerir un cambio» precarga el bloque ```suggestion con el texto de las líneas; solo en el lado nuevo (en uno borrado no hay qué cambiar).
+  const borrador = claveNuevo(base, tx, path, w.clave)
   const [vuelta, setVuelta] = useState(0) // «Sugerir un cambio» remonta la caja con el bloque ya escrito
-  const sugiere = lado === 'new' && typeof w.texto === 'string' && !w.texto.includes('\n')
-  const lote = com.batch ? { boton: com.hilos.some((h) => h.pending) ? 'Añadir a la revisión' : 'Empezar revisión', accion: async (t) => com.pon(await envia(`${base}/cambio/${tx}/comentarios`, { body: t, path, side: lado, line: linea, pending: true })) } : undefined
+  const sugiere = lado === 'new' && typeof w.texto === 'string'
+  const rango = w.nuevo && w.desde < linea
+  const sobre = { path, side: lado, line: linea, start: rango ? w.desde : undefined }
+  useEffect(() => {
+    if (!w.nuevo || desdes.get(borrador) === w.desde) return
+    desdes.set(borrador, w.desde)
+    apunta(borrador, borradores.get(borrador))
+  }, [w.nuevo, w.desde, borrador])
+  // Cambió el rango y el bloque sigue como lo puso el botón: se rehace, sin quitar el foco de donde está.
+  const [sinFoco, setSinFoco] = useState(false)
+  const yaPintado = useRef(false) // al montarse (se mudó de fila) la caja sí recibe el foco
+  useEffect(() => {
+    const antes = yaPintado.current
+    yaPintado.current = true
+    const puesto = sugeridos.get(borrador)
+    if (!w.nuevo || !sugiere || !puesto || borradores.get(borrador) !== puesto) return
+    const bloque = bloqueSugerencia(w.texto)
+    if (bloque === puesto) return
+    borradores.set(borrador, bloque)
+    sugeridos.set(borrador, bloque)
+    setSinFoco(antes)
+    setVuelta((v) => v + 1)
+  }, [w.nuevo, w.texto])
+  const sugerir = () => {
+    const bloque = bloqueSugerencia(w.texto)
+    borradores.set(borrador, bloque)
+    sugeridos.set(borrador, bloque)
+    setSinFoco(false)
+    setVuelta(vuelta + 1)
+  }
+  const lote = com.batch ? { boton: com.hilos.some((h) => h.pending) ? 'Añadir a la revisión' : 'Empezar revisión', accion: async (t) => com.pon(await envia(`${base}/cambio/${tx}/comentarios`, { body: t, ...sobre, pending: true })) } : undefined
   return (
     <div class="cm-col" ref={ref} style={{ width: ancho ? ancho + 'px' : undefined }}>
       {w.hilos.map((h) => <Hilo key={h.id} h={h} com={com} base={base} tx={tx} />)}
       {w.nuevo && (
         <div class="hilo cm-hilo cm-nuevo">
           <div class="hilo-pie">
+            {w.min < linea && (
+              <label class="cm-desde">
+                <span>Desde la línea</span>
+                <input type="number" class="entrada" inputMode="numeric" min={w.min} max={linea} value={w.desde}
+                  onChange={(e) => {
+                    const n = Math.round(+e.currentTarget.value) || linea
+                    const desde = Math.max(w.min, Math.min(linea, n))
+                    e.currentTarget.value = desde
+                    ponDesde(desde)
+                  }} />
+                <span>hasta la {linea}</span>
+              </label>
+            )}
             {sugiere && !borradores.get(borrador)?.includes('```suggestion') && (
-              <button type="button" class="btn btn-fantasma btn-pequeno cm-sugerir" onClick={() => { borradores.set(borrador, '```suggestion\n' + w.texto + '\n```'); setVuelta(vuelta + 1) }}>
+              <button type="button" class="btn btn-fantasma btn-pequeno cm-sugerir" onClick={sugerir}>
                 <I n="pencil" iconos={com.iconos} /><span>Sugerir un cambio</span>
               </button>
             )}
-            <Formulario key={borrador + vuelta} borrador={borrador} etiqueta={`Comentario sobre la línea ${linea}`} placeholder="Comenta esta línea. Markdown; @nombre avisa a alguien." boton="Comentar" cierra={cierraNuevo} extra={lote}
-              accion={async (t) => com.pon(await envia(`${base}/cambio/${tx}/comentarios`, { body: t, path, side: lado, line: linea }))} />
+            {sugiere && rango && <p class="mut cm-desde-nota">Una sugerencia aquí sustituye las líneas {w.desde}–{linea} enteras.</p>}
+            <Formulario key={borrador + vuelta} borrador={borrador} etiqueta={rango ? `Comentario sobre las líneas ${w.desde} a ${linea}` : `Comentario sobre la línea ${linea}`} placeholder={`Comenta ${rango ? 'estas líneas' : 'esta línea'}. Markdown; @nombre avisa a alguien.`} boton="Comentar" cierra={cierraNuevo} extra={lote} foco={!sinFoco && !w.repuesto}
+              accion={async (t) => com.pon(await envia(`${base}/cambio/${tx}/comentarios`, { body: t, ...sobre }))} />
           </div>
         </div>
       )}
@@ -354,6 +565,30 @@ export function Colgante({ w, com, base, tx, path, ancho, onAlto, cierraNuevo })
 }
 
 // Panel fijo de la revisión por lotes: cuenta los pendientes de quien mira y los envía (comentar, revisado o con reparos) o descarta.
+// Los hilos cuya línea ya no está en la versión actual de la propuesta: plegados sobre el diff, con el código que comentaban.
+export function Viejos({ hilos, com, base, tx }) {
+  if (!hilos.length) return null
+  const abiertos = hilos.reduce((n, h) => n + (h.resolved ? 0 : 1), 0)
+  return (
+    <details class="dv-viejos">
+      <summary>
+        {hilos.length === 1 ? '1 hilo de una versión anterior' : `${hilos.length} hilos de una versión anterior`}
+        {abiertos > 0 && <span class="mut"> · {abiertos} sin resolver</span>}
+      </summary>
+      {hilos.map((h) => (
+        <section key={h.id} class="dv-viejo" aria-label={`Hilo sobre la línea ${h.line} de una versión anterior`}>
+          {h.ctx?.length > 0 && (
+            <pre class="dv-viejo-codigo">
+              {h.ctx.map((l) => <span class={l.sel ? 'sel' : undefined}>{l.op + l.text + '\n'}</span>)}
+            </pre>
+          )}
+          <Hilo h={h} com={com} base={base} tx={tx} />
+        </section>
+      ))}
+    </details>
+  )
+}
+
 export function PanelRevision({ com, base, tx }) {
   const n = com.hilos.reduce((k, h) => k + (h.pending ? 1 : 0), 0)
   const [abre, setAbre] = useState(false)

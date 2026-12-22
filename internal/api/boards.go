@@ -14,6 +14,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/boards"
 	"jighub/internal/conv"
+	"jighub/internal/issues"
 	"jighub/internal/store"
 )
 
@@ -41,11 +42,20 @@ func (a *API) SetBoards(t BoardTools) {
 	a.handle("POST "+base, a.need(b.boardCreate))
 	a.handle("GET "+base+"/{number}", a.any(b.boardGet))
 	a.handle("PATCH "+base+"/{number}", a.need(b.boardPatch))
+	a.handle("POST "+base+"/{number}/copy", a.need(b.boardCopy))
+	a.handle("POST "+base+"/{number}/my-views", a.need(b.boardMyViewCreate)) // boards_mis_vistas.go
+	a.handle("PATCH "+base+"/{number}/my-views/{id}", a.need(b.boardMyViewPatch))
+	a.handle("DELETE "+base+"/{number}/my-views/{id}", a.need(b.boardMyViewDelete))
+	a.handle("PUT "+base+"/{number}/default-view", a.need(b.boardDefaultView))
 	a.handle("GET "+base+"/{number}/fields", a.any(b.boardFields))
 	a.handle("POST "+base+"/{number}/fields", a.need(b.boardFieldCreate))
 	a.handle("DELETE "+base+"/{number}/fields/{field}", a.need(b.boardFieldDelete))
+	a.handle("PUT "+base+"/{number}/fields/{field}/limits", a.need(b.boardLimitsSet))
 	a.handle("GET "+base+"/{number}/items", a.any(b.boardItems))
+	a.handle("GET "+base+"/{number}/schedule", a.any(b.boardSchedule))
+	a.handle("GET "+base+"/{number}/charts", a.any(b.boardCharts))
 	a.handle("POST "+base+"/{number}/items", a.need(b.boardItemAdd))
+	a.handle("POST "+base+"/{number}/items/bulk", a.need(b.boardItemsBulk))
 	a.handle("DELETE "+base+"/{number}/items/{item}", a.need(b.boardItemRemove))
 	a.handle("PUT "+base+"/{number}/items/{item}/values/{field}", a.need(b.boardValueSet))
 	a.handle("PUT "+base+"/{number}/items/{item}/position", a.need(b.boardItemPosition))
@@ -80,6 +90,7 @@ type fieldOptionJSON struct {
 	Name        string `json:"name"`
 	Color       string `json:"color"`
 	Description string `json:"description,omitempty"`
+	Limit       int    `json:"limit,omitempty"` // límite de la columna; sin él no sale
 }
 
 type iterationJSON struct {
@@ -88,6 +99,7 @@ type iterationJSON struct {
 	StartsOn string `json:"starts_on"`
 	EndsOn   string `json:"ends_on"`
 	Days     int    `json:"days"`
+	Limit    int    `json:"limit,omitempty"`
 }
 
 type boardFieldJSON struct {
@@ -107,10 +119,21 @@ type ruleJSON struct {
 }
 
 type viewJSON struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Layout string `json:"layout"`
-	Filter string `json:"filter,omitempty"`
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Layout  string   `json:"layout"`
+	Filter  string   `json:"filter,omitempty"`
+	Sort    string   `json:"sort,omitempty"`
+	Desc    bool     `json:"desc,omitempty"`
+	Group   string   `json:"group,omitempty"`
+	Columns []string `json:"columns,omitempty"`
+	Field   string   `json:"field,omitempty"`
+	Dates   string   `json:"dates,omitempty"`
+	Start   string   `json:"start,omitempty"`
+	Scale   string   `json:"scale,omitempty"`
+	// Mine: la vista es propia de quien pide y nadie más la ve. Default: eligió abrir el tablero en ella.
+	Mine    bool `json:"mine,omitempty"`
+	Default bool `json:"default,omitempty"`
 }
 
 type boardDetailJSON struct {
@@ -130,6 +153,7 @@ type boardIssueJSON struct {
 	State       string         `json:"state"`
 	StateReason string         `json:"state_reason,omitempty"`
 	Kind        string         `json:"kind"`
+	Type        string         `json:"type,omitempty"` // tipo de issue de la organización
 	Status      string         `json:"status,omitempty"`
 	Milestone   string         `json:"milestone,omitempty"`
 	Assignees   []assigneeJSON `json:"assignees"`
@@ -180,9 +204,11 @@ func (a *boardAPI) failBoard(w http.ResponseWriter, err error) {
 
 func isBoardInvalid(err error) bool {
 	for _, e := range []error{
-		boards.ErrTitle, boards.ErrVisibility, boards.ErrPrivateOrg, boards.ErrIssue, boards.ErrDraftTitle, boards.ErrNotDraft, boards.ErrFieldName, boards.ErrFieldKind,
+		boards.ErrTitle, boards.ErrVisibility, boards.ErrPrivateOrg, boards.ErrIssue, boards.ErrDraftTitle, boards.ErrLimit, boards.ErrNotDraft, boards.ErrFieldName, boards.ErrFieldKind,
 		boards.ErrOption, boards.ErrOptionName, boards.ErrColor, boards.ErrIteration, boards.ErrIterDays, boards.ErrDate, boards.ErrNumber,
-		boards.ErrValue, boards.ErrLayout, boards.ErrRule, boards.ErrTrigger, boards.ErrAnchor, conv.ErrTooLong,
+		boards.ErrValue, boards.ErrLayout, boards.ErrRule, boards.ErrTrigger, boards.ErrAnchor, boards.ErrCopyTooBig, conv.ErrTooLong,
+		boards.ErrBulkNone, boards.ErrBulkMax, boards.ErrBulkAction, boards.ErrBulkValue, issues.ErrStatus,
+		boards.ErrViewName, boards.ErrScale, boards.ErrMyViewLimit, boards.ErrViewTooBig,
 	} {
 		if errors.Is(err, e) {
 			return true
@@ -326,8 +352,14 @@ func (a *boardAPI) boardGet(w http.ResponseWriter, r *http.Request, c caller) {
 	j.Total, j.ClosedN = boards.Totals(d.Items)
 	n := len(d.Items) + d.Hidden
 	j.Items = &n
+	if a.Access.CanKeepViews(r.Context(), c.actor, b) {
+		if err := a.Boards.WithMine(r.Context(), d, c.actor.ID); err != nil {
+			a.failBoard(w, err)
+			return
+		}
+	}
 	for _, v := range d.Views {
-		j.Views = append(j.Views, viewJSON{ID: v.ID.String(), Name: v.Name, Layout: v.Layout, Filter: v.Config.Filter})
+		j.Views = append(j.Views, viewView(v, d.Default))
 	}
 	for _, ru := range d.Rules {
 		j.Rules = append(j.Rules, ruleJSON{Trigger: ru.Trigger, Field: ru.FieldID.String(), Option: ru.OptionID.String()})
@@ -389,16 +421,39 @@ func (a *boardAPI) boardPatch(w http.ResponseWriter, r *http.Request, c caller) 
 	ok(w, a.boardView(org, b))
 }
 
+// boardCopy crea una copia (boards.Copy): pide leer el original y poder cambiar tableros, que es lo que pide crear uno.
+func (a *boardAPI) boardCopy(w http.ResponseWriter, r *http.Request, c caller) {
+	org, src, good := a.boardEditor(w, r, c)
+	if !good {
+		return
+	}
+	var in boardCopyIn
+	if !a.decodeBody(w, r, &in) {
+		return
+	}
+	b, n, err := a.Boards.Copy(r.Context(), src, a.boardActor(c), boards.CopyOptions{
+		Title: in.Title, Drafts: in.Drafts, Issues: in.Issues, Readable: a.Access.Readable(r.Context(), c.actor),
+	})
+	if err != nil {
+		a.failBoard(w, err)
+		return
+	}
+	j := a.boardView(org, b)
+	j.Items = &n
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(j)
+}
+
 // fieldsJSON arma los campos con opciones, iteraciones y el avance de cada una sobre los ítems dados.
 func (a *boardAPI) fieldsJSON(d *boards.Data, items []boards.Item) []boardFieldJSON {
 	out := make([]boardFieldJSON, 0, len(d.Fields))
 	for _, f := range d.Fields {
 		j := boardFieldJSON{ID: f.ID.String(), Name: f.Name, Kind: f.Kind}
 		for _, o := range f.Options {
-			j.Options = append(j.Options, fieldOptionJSON{ID: o.ID.String(), Name: o.Name, Color: o.Color, Description: o.Description})
+			j.Options = append(j.Options, fieldOptionJSON{ID: o.ID.String(), Name: o.Name, Color: o.Color, Description: o.Description, Limit: o.Limit})
 		}
 		for _, it := range f.Iterations {
-			j.Iterations = append(j.Iterations, iterationJSON{ID: it.ID.String(), Title: it.Title, StartsOn: it.Start.Format("2006-01-02"), EndsOn: it.End().Format("2006-01-02"), Days: it.Days})
+			j.Iterations = append(j.Iterations, iterationJSON{ID: it.ID.String(), Title: it.Title, StartsOn: it.Start.Format("2006-01-02"), EndsOn: it.End().Format("2006-01-02"), Days: it.Days, Limit: it.Limit})
 		}
 		for _, p := range d.ProgressOf(f, items) {
 			pj := progressJSON{ID: p.Key, Title: p.Title, Color: p.Color, Total: p.Total, Closed: p.Closed, Percent: p.Percent()}
@@ -499,7 +554,7 @@ func (a *boardAPI) itemView(org store.Organization, d *boards.Data, it boards.It
 	if it.Draft {
 		j.Type, j.Body = "draft", it.Body
 	} else {
-		ij := &boardIssueJSON{Project: it.ProjectSlug, Number: it.Number, State: it.State, StateReason: it.CloseReason, Kind: it.Kind, Milestone: it.Milestone,
+		ij := &boardIssueJSON{Project: it.ProjectSlug, Number: it.Number, State: it.State, StateReason: it.CloseReason, Kind: it.Kind, Type: it.Type, Milestone: it.Milestone,
 			Assignees: []assigneeJSON{}, Labels: []labelJSON{}, URL: a.boardBase() + it.Path(org.Slug)}
 		if it.State == "open" {
 			ij.Status = it.Status

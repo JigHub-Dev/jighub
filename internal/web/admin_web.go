@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"jighub/internal/accounts"
+	"jighub/internal/auth"
+	"jighub/internal/novedad"
 	"jighub/internal/quota"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
@@ -37,12 +39,16 @@ type AdminHomeVM struct {
 	Page
 	Ov             accounts.InstanceOverview
 	Mode, Version  string
+	Signup         string // JIGHUB_SIGNUP, explicado (adminSignup)
 	DBOK, JigdOK   bool
 	DBMs, JigdMs   int64
 	KeyAge, KeyMax string
 	KeyOld, HasKey bool
 	OAuthReg       OAuthRegVM
 	Copies         AdminCopiesVM
+	Update         AdminUpdateVM
+	Install        *InstallNotice // lo que falta por configurar; nil: nada, o se ocultó
+	Unapplied      string         // recuento de lo anotado como eliminado y sin aplicar a esta base (purgados.go)
 }
 
 // AdminCopiesVM son las copias de proyectos borrados que jig guarda y que no paga nadie (espacio/copias.go).
@@ -106,15 +112,43 @@ func (s *Server) adminHome(w http.ResponseWriter, r *http.Request, u store.User,
 		s.adminFail(w, r, err)
 		return
 	}
-	vm := AdminHomeVM{Page: s.adminPage(w, r, u, "Panel", "Panel"), Ov: ov, Mode: string(s.cfg.Mode), Version: Version, KeyMax: durationEs(tokens.KeyMaxAge)}
+	vm := AdminHomeVM{Page: s.adminPage(w, r, u, "Panel", "Panel"), Ov: ov, Mode: string(s.cfg.Mode), Signup: adminSignup(s.cfg.Signup), Version: Version, KeyMax: durationEs(tokens.KeyMaxAge)}
 	vm.DBOK, vm.DBMs, vm.JigdOK, vm.JigdMs = s.pingBackends(r.Context())
+	vm.Install = installNotice(r, s.installSteps(r.Context(), u, ov.Projects, ov.Persons, vm.JigdOK))
 	vm.OAuthReg = s.oauthRegistrationVM(r.Context())
 	vm.Copies = s.unclaimedCopies(r.Context())
 	if !ov.KeyCreated.IsZero() {
 		age := time.Since(ov.KeyCreated)
 		vm.HasKey, vm.KeyAge, vm.KeyOld = true, durationEs(age), age > tokens.KeyMaxAge
 	}
+	vm.Update = s.publishedVersion(r.Context())
+	if v, err := s.q.GetInstanceSetting(r.Context(), unappliedKey); err == nil {
+		_, vm.Unapplied, _ = strings.Cut(v, " ")
+	}
 	s.render(w, r, http.StatusOK, adminHomePage(vm))
+}
+
+// AdminUpdateVM es el aviso de versión nueva; On es false sin JIGHUB_UPDATE_CHECK_URL.
+type AdminUpdateVM struct {
+	On, Error, Newer bool
+	Version, Notes   string
+	Age              string // desde la última consulta que salió bien
+}
+
+func (s *Server) publishedVersion(ctx context.Context) AdminUpdateVM {
+	if s.cfg.UpdateCheckURL == "" {
+		return AdminUpdateVM{}
+	}
+	st, err := novedad.Read(ctx, s.pool)
+	if err != nil {
+		slog.Warn("admin: no se pudo leer la versión publicada", "error", err)
+		return AdminUpdateVM{On: true, Error: true}
+	}
+	vm := AdminUpdateVM{On: true, Version: st.Version, Notes: st.Notes, Newer: novedad.Newer(Version, st.Version)}
+	if !st.Checked.IsZero() {
+		vm.Age = durationEs(time.Since(st.Checked))
+	}
+	return vm
 }
 
 // pingBackends mide la base y jigd con el mismo sondeo que /salud, con tope de 3 s.
@@ -311,6 +345,8 @@ type AdminOrgVM struct {
 	// Planes (solo en la nube): el actual y los que se pueden asignar.
 	Plans       []AuditOption
 	Plan, InUse string
+	// Networks son las redes desde las que se usa lo suyo (redes.go); ninguna, sin límite.
+	Networks []string
 }
 
 func (s *Server) adminOrg(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -321,6 +357,10 @@ func (s *Server) adminOrg(w http.ResponseWriter, r *http.Request, u store.User, 
 	}
 	pg := s.pageFor(w, r, u, org.Name+" · Administración", "admin", Crumb{Label: "Administración", Href: "/admin"}, Crumb{Label: "Organizaciones", Href: "/admin/organizaciones"}, Crumb{Label: org.Name})
 	vm := AdminOrgVM{Page: pg, Org: org, Members: members}
+	if vm.Networks, err = accounts.NetworksOfOrg(r.Context(), s.q, org); err != nil {
+		s.adminFail(w, r, err)
+		return
+	}
 	if s.billing.Enabled() {
 		sum, plans, err := s.billing.AdminPlan(r.Context(), c, org)
 		if err != nil {
@@ -333,4 +373,15 @@ func (s *Server) adminOrg(w http.ResponseWriter, r *http.Request, u store.User, 
 		}
 	}
 	s.render(w, r, http.StatusOK, adminOrgPage(vm))
+}
+
+// adminSignup explica JIGHUB_SIGNUP como .env.example y docs/CUENTAS-Y-PERMISOS.md. Un valor desconocido cuenta como cerrado.
+func adminSignup(policy string) string {
+	switch policy {
+	case auth.SignupInvite:
+		return "invite: solo se crean cuentas con invitación. La de la administración crea la cuenta sin más; la de otra persona pide antes demostrar el correo."
+	case auth.SignupOpen:
+		return "open: cualquiera crea su cuenta con su correo, GitHub o Google. Las invitaciones, como en invite."
+	}
+	return "closed: solo la administración de la instalación crea cuentas. El enlace de otra persona solo sirve a quien ya tiene una."
 }

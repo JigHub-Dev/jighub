@@ -11,10 +11,11 @@ import (
 	"jighub/internal/store"
 )
 
-// Alta con invitación. Las que crea la administración de la instalación dan de alta tal cual. Las de cualquier otra persona (quien
-// es dueña de una organización, cosa que puede ser cualquiera) son un alta por cuenta propia: respetan JIGHUB_SIGNUP, el tope de
-// cuentas y el límite por IP y por red, y no crean una cuenta sin un correo demostrado. Sin esto, invitar, registrar, quitar de la
-// organización y repetir crea cuentas sin fin.
+// Alta con un enlace de invitación. Los de la administración de la instalación dan de alta tal cual, también con el registro
+// cerrado. Los de cualquier otra persona (quien es dueña de una organización o de un proyecto, cosa que puede ser cualquiera)
+// no crean cuentas con el registro cerrado: solo sirven a quien ya la tiene. Si no está cerrado, son un alta por cuenta
+// propia: respetan el tope de cuentas y el límite por IP y por red, y no crean una cuenta sin un correo demostrado. Sin esto,
+// invitar, registrar, quitar y repetir crea cuentas sin fin.
 
 var (
 	ErrInviteClosed    = errors.New("esta instalación no admite cuentas nuevas: esta invitación solo sirve para una cuenta que ya exista")
@@ -27,7 +28,16 @@ func (s *Service) fromAdmin(ctx context.Context, q store.Querier, invitedBy *uui
 
 }
 
-// invitedAccount dice qué reglas tiene dar de alta una cuenta con la invitación de invitedBy: own, las del alta por cuenta propia
+// linkAdmin es quien creó el enlace, si al crearlo ya era de la administración: un ascenso posterior no hace que cree cuentas
+// lo que se dijo que no las creaba. Que lo siga siendo lo comprueba fromAdmin. Si no, nadie.
+func linkAdmin(inv store.OrgInvitation) *uuid.UUID {
+	if !inv.CreaCuentas {
+		return nil
+	}
+	return inv.CreatedBy
+}
+
+// invitedAccount dice qué reglas tiene dar de alta una cuenta por invitación de invitedBy (un enlace, el SSO o el SCIM): own, las del alta por cuenta propia
 // (correo demostrado y límite por IP); si no, ninguna. Falla si así no se puede crear. Una política desconocida cuenta como cerrada.
 func (s *Service) invitedAccount(ctx context.Context, q store.Querier, invitedBy *uuid.UUID, policy string) (own bool, err error) {
 	if admin, err := s.fromAdmin(ctx, q, invitedBy); err != nil || admin {
@@ -42,7 +52,7 @@ func (s *Service) invitedAccount(ctx context.Context, q store.Querier, invitedBy
 // InvitationNeedsEmail es lo que la pantalla de una invitación pide a quien no tiene cuenta: true, que demuestre su correo.
 // ErrInviteClosed o ErrFull: con ella no se puede crear una cuenta.
 func (s *Service) InvitationNeedsEmail(ctx context.Context, inv store.OrgInvitation) (bool, error) {
-	return s.invitedAccount(ctx, s.q, inv.CreatedBy, s.Signup)
+	return s.invitedAccount(ctx, s.q, linkAdmin(inv), s.Signup)
 }
 
 // directoryAccountsPerDay es cuántas cuentas nuevas puede crear en 24 h el directorio (SSO o SCIM) de una organización que no

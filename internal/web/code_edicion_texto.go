@@ -5,12 +5,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"jighub/internal/escritura"
 	"jighub/internal/proposals"
 	"jighub/internal/udiff"
 )
@@ -19,9 +18,8 @@ import (
 // El flujo (permisos, jig, propuestas) está en code_edicion.go.
 
 const (
-	maxEditBytes = 1 << 20 // un archivo editable pesa hasta 1 MiB
-	maxEditPath  = 1024    // bytes de una ruta
-	maxEditSeg   = 255     // bytes de cada tramo de una ruta
+	maxEditBytes = 1 << 20           // un archivo editable pesa hasta 1 MiB
+	maxEditPath  = escritura.MaxPath // bytes de una ruta
 )
 
 // toLF lleva todos los saltos de línea a «\n»: es lo que el editor enseña y lo que se compara.
@@ -98,44 +96,8 @@ func editableText(b []byte) string {
 	return ""
 }
 
-// checkEditPath normaliza la ruta que escribe la persona y rechaza las que no valen. El texto del error se muestra tal cual.
-func checkEditPath(raw string) (string, error) {
-	p := strings.TrimSpace(raw)
-	switch {
-	case p == "":
-		return "", errors.New("Escribe la ruta del archivo, por ejemplo docs/guia.md.")
-	case strings.HasPrefix(p, "/"):
-		return "", errors.New("La ruta es relativa al proyecto: no empieces con «/».")
-	case strings.HasSuffix(p, "/"):
-		return "", errors.New("La ruta tiene que terminar en el nombre del archivo, no en «/».")
-	case strings.Contains(p, "\\"):
-		return "", errors.New("Usa «/» para separar carpetas, no «\\».")
-	case len(p) > maxEditPath:
-		return "", fmt.Errorf("La ruta es demasiado larga (hasta %d caracteres).", maxEditPath)
-	case !utf8.ValidString(p):
-		return "", errors.New("La ruta no es texto UTF-8 válido.")
-	}
-	for _, r := range p {
-		if r < 0x20 || r == 0x7f {
-			return "", errors.New("La ruta no puede llevar caracteres de control.")
-		}
-	}
-	clean, err := cleanPath(p)
-	if err != nil || clean != p {
-		return "", errors.New("La ruta no puede llevar «.», «..» ni tramos vacíos: escríbela como docs/guia.md.")
-	}
-	for _, seg := range strings.Split(p, "/") {
-		if len(seg) > maxEditSeg {
-			return "", fmt.Errorf("Un tramo de la ruta es demasiado largo (hasta %d caracteres).", maxEditSeg)
-		}
-	}
-	if err := udiff.ValidPath(p); errors.Is(err, udiff.ErrHiddenRune) {
-		return "", errors.New("La ruta no puede llevar caracteres invisibles o que cambien el orden en que se lee.")
-	} else if err != nil {
-		return "", errors.New("Esa ruta está reservada: jig usa .jig y .git para sus cosas.")
-	}
-	return p, nil
-}
+// checkEditPath es la regla de rutas de internal/escritura, la misma de la API.
+func checkEditPath(raw string) (string, error) { return escritura.CheckPath(raw) }
 
 // ---------- diff que se muestra ----------
 

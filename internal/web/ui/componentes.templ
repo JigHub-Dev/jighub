@@ -264,8 +264,12 @@ type StatusProps struct {
 	Unverified int
 	Verifying  bool
 	Incident   string
+	Held       string // cambios retenidos sin revertir; HeldHref lleva a donde se deciden
+	HeldHref   string
 	Working    int
 	SinRunner  bool // no hay ningún runner: lo que falta por probar no está en cola
+	// SinMaquinas: falta por probar y desde esta instalación no se puede conectar ninguna máquina; se explica bajo la franja.
+	SinMaquinas bool
 	PollURL    string
 	Every      string
 	Events     string
@@ -338,6 +342,12 @@ templ StatusStrip(p StatusProps) {
 					<dd>{ p.Incident }</dd>
 				</div>
 			}
+			if p.Held != "" {
+				<div class="fr-it fr-peligro" role="status">
+					<dt>@Icon("eye")<span>Retenido</span></dt>
+					<dd><a href={ templ.SafeURL(p.HeldHref) }>{ p.Held }</a></dd>
+				</div>
+			}
 			<div class={ "fr-it", "fr-enjambre", templ.KV("fr-activo", p.Working > 0) }>
 				<dt>@Icon("enjambre")<span>Enjambre</span></dt>
 				<dd>
@@ -351,6 +361,9 @@ templ StatusStrip(p StatusProps) {
 		</dl>
 		if p.Events != "" {
 			@LiveState()
+		}
+		if p.SinMaquinas {
+			<p class="fr-nota">Aquí todavía no se pueden conectar máquinas de pruebas. «Verde» es el último cambio del tronco que pasó las pruebas.</p>
 		}
 	</section>
 }
@@ -389,7 +402,7 @@ type TrunkRowProps struct {
 	Markers []MarkerChip
 }
 
-// MarkerChip es un marcador que se pinta junto a un @N. Kind: auto | fixed | moving.
+// MarkerChip es un marcador que se pinta junto a un @N. Kind: auto | fixed | moving, o entorno (lo que está desplegado ahí).
 type MarkerChip struct {
 	Name string
 	Kind string
@@ -494,7 +507,11 @@ templ TrunkRow(r TrunkRowProps) {
 				@PillIcon("ok", "verde", "@verde")
 			}
 			for _, m := range r.Markers {
-				@PillIcon("neutro", markerIcon(m.Kind), "@"+m.Name)
+				if m.Kind == "entorno" {
+					@PillIcon("info", "globe", "En "+m.Name)
+				} else {
+					@PillIcon("neutro", markerIcon(m.Kind), "@"+m.Name)
+				}
 			}
 			if r.Added > 0 || r.Removed > 0 {
 				<span class="delta">
@@ -565,7 +582,16 @@ templ ErrorState(title, body string, action templ.Component) {
 
 // Flash es un aviso en línea. kind: ok | aviso | peligro | info. Los peligros se anuncian como alerta.
 templ Flash(kind, text string) {
-	<div class={ "flash", flashKind(kind) } role={ flashRol(kind) }>
+	@flashCaja(kind, text, nil)
+}
+
+// FlashResultado es el aviso de lo que acaba de pasar: el siguiente resultado lo quita.
+templ FlashResultado(kind, text string) {
+	@flashCaja(kind, text, templ.Attributes{"data-resultado": true})
+}
+
+templ flashCaja(kind, text string, attrs templ.Attributes) {
+	<div class={ "flash", flashKind(kind) } role={ flashRol(kind) } { attrs... }>
 		@Icon(flashIcon(kind))
 		<p>
 			{ flashTexto(text) }
@@ -862,6 +888,13 @@ type DiffIslandProps struct {
 	Why string
 	// Comments es la ruta base del proyecto (por ejemplo /equipo/jig): con ella la isla pide y escribe los comentarios por línea.
 	Comments string
+	// Vistos pone la casilla de «archivo visto» (pide y escribe bajo Comments). Solo la página de un cambio tiene esas rutas.
+	Vistos bool
+	// Symbols es la ruta de símbolos del proyecto: con ella los nombres con definición se pulsan. Solo en el diff de un @N, y
+	// la página trae además el panel de símbolos.
+	Symbols string
+	// Analysis es la ruta de las marcas de análisis por línea; solo si quien mira puede verlas y hay informes.
+	Analysis string
 }
 
 type colorDeDiffKey struct{}
@@ -884,6 +917,15 @@ func islaAttrs(ctx context.Context, p DiffIslandProps) templ.Attributes {
 	}
 	if p.Comments != "" {
 		a["data-comentarios"] = p.Comments
+	}
+	if p.Vistos {
+		a["data-vistos"] = "1"
+	}
+	if p.Symbols != "" {
+		a["data-simbolos"] = p.Symbols
+	}
+	if p.Analysis != "" {
+		a["data-analisis"] = p.Analysis
 	}
 	return a
 }

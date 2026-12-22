@@ -114,6 +114,9 @@ func (s *Server) accessOf(r *http.Request) (allowed bool, why string, err error)
 		return false, "", err
 	}
 	d, err := s.authz.Decide(ctx, actorOf(up), authz.ProjectRead, authz.ProjectRes(p))
+	if d.Reason == authz.NetworkBlocked {
+		why = accessLogin // no se perdió el acceso: desde otra red vuelve, y no se borra lo guardado
+	}
 	return d.Allowed, why, err
 }
 

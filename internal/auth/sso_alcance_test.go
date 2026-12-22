@@ -59,6 +59,18 @@ func TestSSOSesionDeSuOrganizacion(t *testing.T) {
 		t.Fatalf("la sesión normal: %v", err)
 	}
 
+	// El alta de TOTP que dejó a medias una sesión anterior no la hereda la siguiente.
+	if _, err := a.pool.Exec(ctx, `INSERT INTO user_totp (user_id, secret_sealed) VALUES ($1, '\x01')`, out.User.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.loginSSO(conn, claims("sub-1", "ana@empresa.test")); err != nil {
+		t.Fatal(err)
+	}
+	var pending int
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM user_totp WHERE user_id = $1`, out.User.ID).Scan(&pending); err != nil || pending != 0 {
+		t.Fatalf("alta pendiente tras entrar por SSO: %d %v", pending, err)
+	}
+
 	if _, err := a.pool.Exec(ctx, `INSERT INTO webauthn_credentials (credential_id, user_id, name, credential) VALUES ('\x01', $1, 'llave', '{}')`, out.User.ID); err != nil {
 		t.Fatal(err)
 	}

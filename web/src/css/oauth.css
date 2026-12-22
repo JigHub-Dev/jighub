@@ -31,3 +31,21 @@
   .oauth-datos dd + dt { margin-top: var(--e3) }
   .consent-cab { gap: var(--e3) }
 }
+
+/* Directorio de aplicaciones. */
+.app-filtros { display: flex; flex-wrap: wrap; gap: var(--e3); margin-bottom: var(--e5) }
+.app-filtros .entrada { width: auto; max-width: 100% }
+.app-filtros input { flex: 1 1 14rem }
+.app-ficha p { max-width: var(--medida-lectura); overflow-wrap: anywhere }
+.app-ficha p + p { margin-top: var(--e3) }
+.app-enlaces { flex-wrap: wrap; align-items: center; margin: 0 0 var(--e6) }
+.app-enlaces a:not(.btn), .oauth-datos dd a { display: inline-block; padding-block: var(--e1) }
+.app-motivo { display: block; color: var(--texto-2); overflow-wrap: anywhere }
+.app-lista .fila-id b > a { display: inline-block; padding-block: var(--e1) }
+.app-capturas { list-style: none; margin: 0 0 var(--e4); padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); gap: var(--e4) }
+.app-capturas img { width: 100%; height: auto; border: 1px solid var(--borde); border-radius: var(--r-panel) }
+.app-destinos { display: flex; flex-wrap: wrap; gap: var(--e2) var(--e4); margin-bottom: var(--e5) }
+.app-destinos a { padding-block: var(--e2); color: var(--texto-2); text-decoration: none }
+.app-destinos a[aria-current] { color: var(--texto); font-weight: 600; text-decoration: underline; text-underline-offset: .3em }
+.app-revision { padding: var(--e5) 0; border-top: 1px solid var(--borde) }
+.app-revision > * + * { margin-top: var(--e4) }

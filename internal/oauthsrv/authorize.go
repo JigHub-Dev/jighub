@@ -185,6 +185,9 @@ func (s *Service) OrgChoices(ctx context.Context, actor authz.Actor, app store.O
 
 // orgBlocks dice si la política de la organización deja fuera a esa aplicación.
 func (s *Service) orgBlocks(ctx context.Context, org uuid.UUID, app store.OauthApp) (bool, error) {
+	if removed, err := s.removedFromOrg(ctx, org, app.ID); err != nil || removed { // una dueña la quitó, con o sin política
+		return removed, err
+	}
 	if app.OwnerOrgID != nil && *app.OwnerOrgID == org {
 		return false, nil
 	}

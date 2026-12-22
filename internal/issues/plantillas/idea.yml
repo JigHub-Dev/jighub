@@ -1,6 +1,7 @@
 name: Una idea
 about: Algo que el proyecto podría hacer y todavía no hace.
 kind: idea
+type: Función
 body:
   - type: textarea
     id: problema

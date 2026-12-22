@@ -57,6 +57,7 @@ func (s *Service) DiscardPending(ctx context.Context, sub Subject, userID uuid.U
 type Batch struct {
 	State string
 	Body  string
+	Sent  *[]store.ConvComment // si no es nil, recibe lo publicado
 }
 
 // PublishPending publica de golpe los pendientes de actor en el sujeto: en una sola transacción pasan a ser comentarios
@@ -126,5 +127,8 @@ func (s *Service) PublishPending(ctx context.Context, sub Subject, actor Actor, 
 		s.occurred(ctx, Occurrence{Subject: sub, Actor: actor, Kind: "comment", CommentID: &cid, Body: c.Body})
 	}
 	s.occurred(ctx, Occurrence{Subject: sub, Actor: actor, Kind: "review_submitted", Data: map[string]any{"count": len(rows), "state": b.State}})
+	if b.Sent != nil {
+		*b.Sent = rows
+	}
 	return len(rows), nil
 }

@@ -22,7 +22,8 @@ var textErasingSQL = regexp.MustCompile(`(?is)\b(DELETE\s+FROM|TRUNCATE(\s+TABLE
 	`|\bUPDATE\s+(conv_revisions|conv_events)\s+(\w+\s+)?SET\b` +
 	`|\bUPDATE\s+conv_comments\s+(\w+\s+)?SET\b[^;]*?\bbody\s*=` +
 	`|\bUPDATE\s+proposal_changes\s+(\w+\s+)?SET\b[^;]*?\b(new_content|diff)\s*=` +
-	`|\bUPDATE\s+trunk_index\s+(\w+\s+)?SET\b[^;]*?\bmotive\s*=`)
+	`|\bUPDATE\s+trunk_index\s+(\w+\s+)?SET\b[^;]*?\bmotive\s*=` +
+	`|\bUPDATE\s+land_reviews\s+(\w+\s+)?SET\b[^;]*?\bbody\s*=`)
 
 // copyScrubber es el nombre de las consultas que quitan las copias de un texto (avisos, eventos, entregas, motivos): también
 // borran, aunque no toquen la conversación.
@@ -34,10 +35,16 @@ var erasingQueries = []string{"PurgeRevision", "EmptyDeletedBody", "PurgeComment
 	// Las copias de un comentario, de un título y del motivo que lo lleva.
 	"ScrubCommentNotices", "ScrubCommentInbox", "ScrubCommentEvents", "ScrubCommentDeliveries",
 	"ScrubIssueTitleDeliveries", "ScrubSubjectTitleDeliveries",
+	// La copia del título que se llevó la discusión nacida de un issue.
+	"ScrubDiscussionIssueTitle",
 	"ScrubProposalTitleNotices", "ScrubProposalTitleEvents", "ScrubProposalTitleMarks", "ScrubProposalTitleDeliveries",
 	"ScrubProposalSubjectTitleDeliveries", "ScrubRevertedNotices", "ScrubRevertedEvents", "ScrubRevertedDeliveries", "SetTrunkMotive",
 	"ScrubProposalMotiveIndex", "ScrubProposalMotiveEvents", "ScrubProposalMotiveNotices", "ScrubProposalMotiveDeliveries",
-	"ScrubProposalMotiveReleases"}
+	"ScrubProposalMotiveReleases",
+	// Los textos de revisión y sus copias.
+	"PurgeReviewBody", "PurgeReviewResolution", "ScrubReviewEvents", "ScrubReviewNotices",
+	// La copia que deja convertir una discusión en issue.
+	"ReplaceCopiedBody", "ReplaceCopiedRevision"}
 
 // otherTextQueries casan con textErasingSQL y no son eliminar lo de otra persona. Cada una con su porqué.
 var otherTextQueries = map[string]string{
@@ -57,6 +64,11 @@ var otherTextQueries = map[string]string{
 // erasingCallers son las funciones que llaman a erasingQueries sin la segunda persona, y lo que tienen que usar en su lugar.
 var erasingCallers = map[string]struct{ must, why string }{
 	"proposals.purge": {"ListChargedRevisions", "Ajustes → Espacio: borra solo el contenido que paga quien lo pide"},
+	// Volver a eliminar al restaurar un respaldo: solo lo que dice la lista, que se firmó al eliminarlo (purgados.go).
+	"conv.ReapplyPurge":        {"purgados", "conversación y revisiones"},
+	"issues.ReapplyTitle":      {"purgados", "título de issue"},
+	"proposals.ReapplyTitle":   {"purgados", "título de propuesta"},
+	"proposals.ReapplyContent": {"purgados", "contenido de una propuesta"},
 }
 
 type goFunc struct {
@@ -151,6 +163,32 @@ func TestTodaEliminacionPideLaSegundaPersona(t *testing.T) {
 	t.Error("no existe conv.SecondPerson")
 }
 
+// Lo que vuelve a eliminar la lista no pide la segunda persona: solo lo puede llamar quien la aplica al arrancar.
+func TestVolverAEliminarSoloDesdeElArranque(t *testing.T) {
+	funcs, _ := readGo(t, "..", filepath.Join("..", "..", "cmd"))
+	calls := map[string]string{"ReapplyPurge": "web.reapplyPurge", "ReapplyTitle": "web.reapplyPurge", "ReapplyContent": "web.reapplyPurge",
+		"reapplyPurge": "web.ReapplyPurged", "ReapplyPurged": "main.serve"}
+	seen := map[string]bool{}
+	for _, f := range funcs {
+		for name, only := range calls {
+			if !f.refs[name] || f.name == name {
+				continue
+			}
+			dir := f.dir
+			if dir == "jighub" {
+				dir = "main"
+			}
+			if got := dir + "." + f.name; got != only {
+				t.Errorf("%s llama a %s: elimina sin la segunda persona y solo lo aplica %s", got, name, only)
+			}
+			seen[name] = true
+		}
+	}
+	if len(seen) != len(calls) {
+		t.Errorf("la prueba no está viendo las llamadas: %v", seen)
+	}
+}
+
 // Quién puede firmar (persona con su sesión: ni token ni agente) lo decide la web, en purgerOrFail. Por eso el borrado a
 // petición solo se llama desde manejadores que pasan por ella: una ruta de la API o del MCP rompe esta prueba.
 func TestElBorradoSoloSePideDesdeLaWebConPersona(t *testing.T) {
@@ -167,7 +205,7 @@ func TestElBorradoSoloSePideDesdeLaWebConPersona(t *testing.T) {
 		if service[f.dir] {
 			continue
 		}
-		for _, call := range []string{"PurgeVersion", "PurgeTitle", "PurgeBy", "EmptyTrash", "SecondPerson"} {
+		for _, call := range []string{"PurgeVersion", "PurgeTitle", "PurgeBy", "EmptyTrash", "SecondPerson", "PurgeReviewText", "PurgeBatchSummary"} {
 			if !f.refs[call] {
 				continue
 			}

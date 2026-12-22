@@ -184,6 +184,10 @@ func TestEmisorDeUnaPersona(t *testing.T) {
 	if _, err := e.ask(t, as(token(e.ana, nil, authz.ProjectRead, authz.ProjectLand)), jigd.TokenRequest{Handle: "ana", Scope: "project:mio:land"}); err != nil {
 		t.Errorf("token de API con land: %v", err)
 	}
+	// Revertir pide además leer ese mismo proyecto.
+	if c, err := e.ask(t, as(authz.ActorOf(e.ana)), jigd.TokenRequest{Handle: "ana", Scope: "project:mio:land project:mio:read"}); err != nil || c.Scope != "project:mio:land project:mio:read" {
+		t.Errorf("token para revertir: %+v %v", c, err)
+	}
 
 	// La copia de una revisión (`note`) la firma quien puede entrar cambios, también con un token de API que lo permita.
 	if c, err := e.ask(t, as(authz.ActorOf(e.ana)), jigd.TokenRequest{Handle: "ana", Scope: "project:mio:note"}); err != nil || c.Sub != "ana" || c.ActAs != "" {
@@ -208,6 +212,8 @@ func TestEmisorDeUnaPersona(t *testing.T) {
 		"token de API de otro proyecto":   {as(token(e.ana, []uuid.UUID{e.ajeno.ID}, authz.ProjectLand)), jigd.TokenRequest{Handle: "ana", Scope: "project:mio:land"}},
 		"agente que aprueba":              {as(authz.ActorOf(e.bot)), jigd.TokenRequest{Handle: "bot", Scope: "project:mio:approve"}},
 		"dos clases a la vez":             {as(authz.ActorOf(e.mara)), jigd.TokenRequest{Handle: "mara", Scope: "project:mio:land project:mio:trunk"}},
+		"leer otro proyecto de paso":      {as(authz.ActorOf(e.mara)), jigd.TokenRequest{Handle: "mara", Scope: "project:mio:land project:ajeno:read"}},
+		"sin rol, revertir":               {as(authz.ActorOf(e.beto)), jigd.TokenRequest{Handle: "beto", Scope: "project:mio:land project:mio:read"}},
 		"dos proyectos a la vez":          {as(authz.ActorOf(e.mara)), jigd.TokenRequest{Handle: "mara", Scope: "project:mio:land project:ajeno:land"}},
 		"todos los proyectos":             {as(authz.ActorOf(e.mara)), jigd.TokenRequest{Handle: "mara", Scope: "all:land"}},
 		"administrar todo":                {as(authz.ActorOf(e.mara)), jigd.TokenRequest{Handle: "mara", Scope: "project:mio:admin all:admin"}},
@@ -248,7 +254,7 @@ func TestEmisorDeUnaPersona(t *testing.T) {
 // El servicio lee, crea y administra; nunca escribe código, toca troncos, aprueba ni declara autores.
 func TestEmisorDelServicio(t *testing.T) {
 	e := newIssuerEnv(t)
-	for _, s := range []string{"all:read", "all:read all:create", "project:nuevo:create", "project:mio:admin", "project:mio:admin all:admin", "project:nuevo:create project:nuevo:admin"} {
+	for _, s := range []string{"all:read", "all:read all:create", "project:nuevo:create", "project:mio:admin", "project:mio:admin all:admin"} {
 		c, err := e.ask(t, context.Background(), jigd.TokenRequest{Scope: s})
 		if err != nil || c.Sub != ServiceHandle || c.Human != "" || c.ActAs != "" || c.Scope != s {
 			t.Errorf("servicio %q: %+v %v", s, c, err)
@@ -258,6 +264,7 @@ func TestEmisorDelServicio(t *testing.T) {
 		"project:mio:land", "project:mio:trunk", "project:mio:approve", "project:mio:note", "project:mio:land all:read", "all:land",
 		"all:trunk", "all:admin", "all:create", "all:read all:admin", "project:mio:create all:admin", "project:mio:admin project:mio:land", "",
 		"project:nuevo:create project:mio:admin", "project:mio:create project:mio:land",
+		"project:nuevo:create project:nuevo:admin", "project:nuevo:create project:nuevo:admin all:admin",
 	} {
 		if c, err := e.ask(t, as(authz.ActorOf(e.mara)), jigd.TokenRequest{Scope: s}); err == nil {
 			t.Errorf("el servicio recibió %q: %+v", s, c)

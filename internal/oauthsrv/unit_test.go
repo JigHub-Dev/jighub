@@ -252,3 +252,31 @@ func TestAuthorizeRequestWithoutValidClientNeverRedirects(t *testing.T) {
 		t.Fatalf("sin client_id debe mostrar una página: %+v", f)
 	}
 }
+
+func TestTopesDeOAuthDicenCuantoEsperar(t *testing.T) {
+	l := newFailLimiter(2, 5*time.Minute)
+	now := time.Now()
+	l.fail("c|1", now)
+	if d := l.wait("c|1", now); d != 0 {
+		t.Fatalf("bajo el tope no se espera: %v", d)
+	}
+	l.fail("c|1", now.Add(time.Minute))
+	if d := l.wait("c|1", now.Add(2*time.Minute)); d != 3*time.Minute {
+		t.Fatalf("espera hasta que salga el primer fallo: %v", d)
+	}
+
+	s := New(nil, nil, "https://hub.example.com")
+	s.Allow = func(string) (string, time.Duration, bool) { return "máximo de 60 por minuto", 40 * time.Second, false }
+	w := httptest.NewRecorder()
+	if s.allow(w, httptest.NewRequest(http.MethodPost, "/oauth/revoke", nil)) {
+		t.Fatal("debía negarse")
+	}
+	var body map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "40" || body["error"] != "slow_down" ||
+		body["error_description"] != "máximo de 60 por minuto" {
+		t.Fatalf("%d %q %v", w.Code, w.Header().Get("Retry-After"), body)
+	}
+}

@@ -37,6 +37,8 @@ type recorder struct {
 	status int
 	body   bytes.Buffer
 	kept   *kept
+	// max, si no es 0, es cuánto se guarda de una respuesta buena; size cuenta lo que escribió la API.
+	max, size int
 }
 
 // Keep recibe lo que la API apartó en memoria para esta respuesta: lo que se decodifica de ella sigue vivo al volver de la
@@ -91,23 +93,48 @@ func (s *session) drop() {
 	}
 }
 
-func (r *recorder) Header() http.Header         { return r.h }
-func (r *recorder) WriteHeader(s int)           { r.status = s }
-func (r *recorder) Write(p []byte) (int, error) { return r.body.Write(p) }
+func (r *recorder) Header() http.Header { return r.h }
+func (r *recorder) WriteHeader(s int)   { r.status = s }
+func (r *recorder) Write(p []byte) (int, error) {
+	r.size += len(p)
+	if r.max > 0 && r.status < 300 && r.size > r.max {
+		return len(p), nil
+	}
+	return r.body.Write(p)
+}
 
 // call hace una petición a la API. path empieza por /api/v1. out puede ser nil.
 func (s *session) call(ctx context.Context, method, path string, in, out any) error {
+	rec, err := s.send(ctx, method, path, in, 0)
+	if err != nil || out == nil || rec.body.Len() == 0 {
+		return err
+	}
+	return json.Unmarshal(rec.body.Bytes(), out)
+}
+
+// download pide a la API un archivo y devuelve su tipo y su tamaño. Si pasa de max no se guarda: data no sirve y size dice
+// cuánto pesa.
+func (s *session) download(ctx context.Context, path string, max int) (data []byte, mime string, size int, err error) {
+	rec, err := s.send(ctx, http.MethodGet, path, nil, max)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	return rec.body.Bytes(), rec.h.Get("Content-Type"), rec.size, nil
+}
+
+// send hace la petición; un estado de error sale como apiError.
+func (s *session) send(ctx context.Context, method, path string, in any, max int) (*recorder, error) {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		body = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(s.d.Internal(s.held(ctx), s.c.pr, s.c.ip), method, path, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// JoinHostPort: una IPv6 va entre corchetes, o la API no sabría separar la dirección del puerto.
 	req.RemoteAddr = net.JoinHostPort(s.c.ip, "0")
@@ -117,7 +144,7 @@ func (s *session) call(ctx context.Context, method, path string, in, out any) er
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	rec := &recorder{h: http.Header{}, status: http.StatusOK}
+	rec := &recorder{h: http.Header{}, status: http.StatusOK, max: max}
 	if s.req != nil {
 		rec.kept, _ = s.req.Value(keptKey{}).(*kept)
 	}
@@ -131,12 +158,9 @@ func (s *session) call(ctx context.Context, method, path string, in, out any) er
 		}
 		// Un error puede citar una ruta o un nombre que puso otra persona: en una línea y sin lo que no se ve.
 		msg, _ := issues.VisibleLine(e.Error.Message)
-		return &apiError{Status: rec.status, Code: e.Error.Code, Message: msg}
+		return nil, &apiError{Status: rec.status, Code: e.Error.Code, Message: msg}
 	}
-	if out == nil || rec.body.Len() == 0 {
-		return nil
-	}
-	return json.Unmarshal(rec.body.Bytes(), out)
+	return rec, nil
 }
 
 func (s *session) held(ctx context.Context) context.Context {

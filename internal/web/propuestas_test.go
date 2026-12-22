@@ -2,6 +2,8 @@ package web_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -79,8 +81,13 @@ func TestProposalsTrunksReleasesPages(t *testing.T) {
 			t.Fatalf("propuesta: falta %q (código %d)", want, w.Code)
 		}
 	}
-	if !strings.Contains(e.get(t, "/equipo/jig/propuestas/1/archivos").Body.String(), `data-island="diff"`) {
+	archivos := e.get(t, "/equipo/jig/propuestas/1/archivos").Body.String()
+	if !strings.Contains(archivos, `data-island="diff"`) {
 		t.Fatal("falta la isla del diff de la propuesta")
+	}
+	// La propuesta no guarda archivos vistos: sin data-vistos la isla no pide una ruta que daría 404.
+	if strings.Contains(archivos, "data-vistos") {
+		t.Fatal("la propuesta no debe pedir los archivos vistos")
 	}
 	w = e.get(t, "/equipo/jig/propuestas/1/diff.json")
 	if b = w.Body.String(); w.Code != 200 || !strings.Contains(b, `"path":"docs/guia.md"`) || !strings.Contains(b, "propuesta #1") {
@@ -327,9 +334,29 @@ func TestProposalsTrunksReleasesPages(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Todavía no hay versiones") {
 		t.Fatalf("versiones: %d", w.Code)
 	}
-	if w = e.get(t, "/equipo/jig/versiones/nueva"); w.Code != 200 || !strings.Contains(w.Body.String(), "Guardar borrador") {
+	// Las notas vienen ya escritas y marcadas como borrador de jighub; mirar el formulario no guarda nada.
+	if w = e.get(t, "/equipo/jig/versiones/nueva"); w.Code != 200 || !strings.Contains(w.Body.String(), "Guardar borrador") ||
+		!strings.Contains(w.Body.String(), "## Qué trae") || !strings.Contains(w.Body.String(), `name="notas_auto"`) {
 		t.Fatalf("formulario de versión: %d", w.Code)
 	}
+	if !strings.Contains(e.get(t, "/equipo/jig/versiones").Body.String(), "Todavía no hay versiones") {
+		t.Fatal("abrir el formulario no crea nada")
+	}
+	// El borrador sin tocar con otro @N se vuelve a escribir antes de guardar nada.
+	auto := "## Qué trae\n\n- de otro cambio\n"
+	sum := sha256.Sum256([]byte(strings.TrimSpace(auto))) // como textHash
+	if w = e.postForm(t, "/equipo/jig/versiones", url.Values{"etiqueta": {"v0.0"}, "cambio": {"2"}, "accion": {"publicar"}, "notas": {auto},
+		"notas_auto": {hex.EncodeToString(sum[:12])}, "cambio_auto": {"3"}}); w.Code != 200 || !strings.Contains(w.Body.String(), "se volvieron a escribir") || strings.Contains(w.Body.String(), "de otro cambio") {
+		t.Fatalf("cambio de @N: %d", w.Code)
+	}
+	// Ajustes de las notas.
+	if w = e.postForm(t, "/equipo/jig/ajustes/notas-de-version", url.Values{"secciones": {"Otros = bug"}}); w.Code != 422 || !strings.Contains(w.Body.String(), "Otros = bug") {
+		t.Fatalf("ajuste rechazado: %d", w.Code)
+	}
+	if w = e.postForm(t, "/equipo/jig/ajustes/notas-de-version", url.Values{"secciones": {"Arreglos = bug"}, "fuera": {"interno"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("guardar ajustes: %d %s", w.Code, w.Body.String())
+	}
+	expect(t, e.get(t, "/equipo/jig/ajustes/notas-de-version"), 200, "Arreglos = bug", `value="interno"`)
 	w = e.postForm(t, "/equipo/jig/versiones", url.Values{"etiqueta": {"v0.1"}, "titulo": {"Primera"}, "notas": {"Notas **a mano**."}, "cambio": {"2"}, "accion": {"borrador"}})
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/equipo/jig/versiones/v0.1" {
 		t.Fatalf("crear borrador: %d %s", w.Code, w.Body.String()[:min(len(w.Body.String()), 300)])

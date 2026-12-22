@@ -35,7 +35,9 @@ type PullVM struct {
 	Problem    string   // por qué no se puede calcular ese rango
 	Zones      []string // zonas protegidas que tocan los archivos que entran: al pulsar queda esperando aprobación
 	ZonePaths  []string // cuáles de los que entran están en ellas
+	ZoneUnsure string   // aviso de que de alguno no se pudo saber: se trata como si tocara una zona
 	Config     []PullConfigVM
+	ReviewHeld bool // el proyecto exige revisión: se enseña lo que hay, sin botón de traer
 }
 
 // PullConfigVM es lo que cambia en un jig.toml, en texto: es donde están las órdenes que ejecuta el servidor.
@@ -141,7 +143,7 @@ func (s *Server) pullForm(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		s.fail(w, r, http.StatusForbidden, "No puedes traer cambios a este proyecto", "Hace falta permiso de escritura y que el proyecto no esté archivado.")
 		return
 	}
-	vm := PullVM{Ref: ref}
+	vm := PullVM{Ref: ref, ReviewHeld: s.reviewHeld(ctx, ref)}
 	vm.Page = s.lite(w, r, ref, u, "comunidad", "Traer lo nuevo", Crumb{Label: "Derivados", Href: ref.Base() + "/derivados"}, Crumb{Label: "Traer lo nuevo"})
 	status := http.StatusOK
 	if o, org := s.pullOrigin(ctx, ref.Project, u); o != nil {
@@ -163,15 +165,18 @@ func (s *Server) pullForm(w http.ResponseWriter, r *http.Request, ref ProjectRef
 				Cut: hidden > 0 || added+removed == 0 && len(lines) > 0}) // sin comparar llega como un aviso de una línea
 		}
 		// Aviso antes de pulsar. Quien decide es jig al entrar, con su política de ese momento.
-		for i, f := range pull.Files {
-			if i == uploadZoneChecks {
-				break
-			}
-			if n := s.zoneNote(ctx, ref.Project, f.Path); n != nil {
+		paths := make([]string, 0, len(pull.Files))
+		for _, f := range pull.Files {
+			paths = append(paths, f.Path, f.OldPath)
+		}
+		zones := s.askZones(ctx, ref.Project, paths, zoneAskTime)
+		for _, path := range paths {
+			if n := zones.Note(path); n != nil {
 				vm.Zones = appendNew(vm.Zones, n.Zones...)
-				vm.ZonePaths = append(vm.ZonePaths, f.Path)
+				vm.ZonePaths = appendNew(vm.ZonePaths, path)
 			}
 		}
+		vm.ZoneUnsure = zones.Unsure("lo que entra")
 	}
 	s.render(w, r, status, pullView(vm))
 }

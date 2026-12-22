@@ -21,9 +21,10 @@ import (
 // Contra un jigd real de usar y tirar: quien mantiene detiene una corrida en marcha; queda auditado, no cuenta como fallo y quien
 // no mantiene no puede.
 func TestCancelVerificationRunAgainstRealJigd(t *testing.T) {
-	jd := jigdtest.Start(t)
-	jd.Import("jig", map[string]string{"jig.toml": "[verify]\nenabled = true\nmode = \"manual\"\ncommand = \"sleep 60\"\ntimeout_s = 120\nmin_pause_s = 1\n", "a.txt": "a\n"})
+	jd := jigdtest.Start(t, jigdtest.Runner())
+	jd.Create("jig", map[string]string{"jig.toml": "[verify]\nenabled = true\nmode = \"manual\"\ncommand = \"sleep 60\"\ntimeout_s = 120\nmin_pause_s = 1\n", "a.txt": "a\n"})
 	jd.Land("jig", "", "primer cambio", map[string]string{"b.txt": "b\n"})
+	jd.StartRunner()
 
 	pool := dbtest.Pool(t)
 	ctx := context.Background()

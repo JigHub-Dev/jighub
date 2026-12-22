@@ -137,7 +137,11 @@ templ trashView(vm TrashVM) {
 						<a href={ templ.SafeURL(vm.Ref.Base() + "/eliminaciones") }>Ver las eliminaciones pedidas</a>
 					</p>
 				} else {
-					<p class="mut">Dejan de verse al borrarlos, pero su texto y su historial siguen guardados. En esta instalación la eliminación de comentarios borrados está desactivada: no se eliminan solos ni desde esta página.</p>
+					<p class="mut">Dejan de verse al borrarlos, pero su texto y su historial siguen guardados. En esta instalación la eliminación de comentarios borrados está desactivada: no se eliminan solos ni desde esta página. Las páginas borradas de la wiki sí se pueden eliminar aquí, a mano.</p>
+					<p class="mut">
+						Eliminar el texto de otra persona pide que lo confirme alguien más con permiso.
+						<a href={ templ.SafeURL(vm.Ref.Base() + "/eliminaciones") }>Ver las eliminaciones pedidas</a>
+					</p>
 				}
 				if len(vm.Rows) == 0 {
 					@ui.EmptyState("Nada borrado", "No hay comentarios borrados guardados en este proyecto.", nil)
@@ -170,19 +174,19 @@ templ trashView(vm TrashVM) {
 									<span class="mut">{ humanSize(row.Bytes) }</span>
 									// Lo propio guardado no dice plazo ni motivo.
 									if !row.Own {
-										if vm.Enabled && row.Reported {
+										if vm.byHand(row) && row.Reported {
 											@ui.Pill("aviso", "reporte abierto")
-										} else if vm.Enabled && row.Hidden {
+										} else if vm.byHand(row) && row.Hidden {
 											@ui.Pill("aviso", "oculto")
 										} else if row.PurgeAt != nil {
 											<span class="mut">se elimina a partir del { row.PurgeAt.UTC().Format("2006-01-02") }</span>
 										}
 									}
 								</p>
-								if vm.Enabled && row.Own {
+								if vm.byHand(row) && row.Own {
 									@keptNote(vm.Ask)
 								}
-								if vm.Enabled && !row.Reported && !row.Own {
+								if vm.byHand(row) && !row.Reported && !row.Own {
 									if row.Pending != nil && row.Second {
 										@pendingNote(*row.Pending)
 										if row.Pending.Ready() {

@@ -11,8 +11,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/rls"
+	"jighub/internal/store"
 )
 
 // AccessTTL es la vida de un token hacia jigd: 5 minutos, como se decidió (docs/DECISIONES.md). Un token robado
@@ -44,10 +47,13 @@ type Claims struct {
 	HumanID     string `json:"human_id,omitempty"`
 	Responsible string `json:"responsible,omitempty"` // responsable de un agente: «user:<uuid>» u «org:<uuid>»
 	// ResponsibleKind es `person` u `org`, la clase de Responsible; lo pone Mint.
-	ResponsibleKind string   `json:"responsible_kind,omitempty"`
-	RunnerName      string   `json:"runner_name,omitempty"` // cómo llama jighub a un runner; jig lo apunta en lo que prueba
-	Paths           []string `json:"paths,omitempty"`       // reservado: rutas o zonas permitidas
-	Cnf             *Cnf     `json:"cnf,omitempty"`         // ligadura DPoP (RFC 9449)
+	ResponsibleKind string `json:"responsible_kind,omitempty"`
+	// Group es de quién es el titular para jig (JigGroup): un runner solo recibe trabajo de los proyectos de su mismo grupo y un
+	// proyecto nace en el grupo de quien lo crea. Es el `group_claim` del emisor en `jigd.toml`; lo pone Mint.
+	Group      string   `json:"group,omitempty"`
+	RunnerName string   `json:"runner_name,omitempty"` // cómo llama jighub a un runner; jig lo apunta en lo que prueba
+	Paths      []string `json:"paths,omitempty"`       // reservado: rutas o zonas permitidas
+	Cnf        *Cnf     `json:"cnf,omitempty"`         // ligadura DPoP (RFC 9449)
 	// ActAs deja declarar al autor de un cambio ajeno (`act_as` de jig). Solo lo lleva el token de una petición concreta de quien
 	// entra ese cambio en un proyecto donde puede escribir, y nombra a un solo autor (internal/jigdauth).
 	ActAs string `json:"act_as,omitempty"`
@@ -79,7 +85,7 @@ func (k *Keyring) Mint(ctx context.Context, c Claims, backer uuid.UUID, now time
 	}
 	// jig supone una persona si falta `responsible_kind`. Sale del mismo valor que `responsible`, que cada emisor toma de la
 	// cuenta guardada: se pone aquí para que ningún token lleve uno sin el otro.
-	c.ResponsibleKind = ""
+	c.ResponsibleKind, c.Group = "", JigGroup(c.Iss, c.Responsible)
 	if c.Responsible != "" {
 		c.ResponsibleKind = responsibleKind(c.Responsible)
 	}
@@ -92,8 +98,37 @@ func (k *Keyring) Mint(ctx context.Context, c Claims, backer uuid.UUID, now time
 	if err := k.bindProjects(ctx, &c); err != nil {
 		return "", c, err
 	}
+	if err := k.capToAccess(ctx, &c); err != nil {
+		return "", c, err
+	}
 	tok, err := signEd25519(header{Typ: TypAccessToken, Kid: kid}, c, priv)
 	return tok, c, err
+}
+
+// capToAccess acorta el token para que no viva más que un acceso a proyecto con fecha de la cuenta, de quien responde por ella
+// o de la dueña del runner (docs/diseno/accesos-con-caducidad.md). jigd no pregunta a jighub en cada uso: es el `exp` lo que lo corta a tiempo.
+func (k *Keyring) capToAccess(ctx context.Context, c *Claims) error {
+	var ids []uuid.UUID
+	for _, v := range []string{c.UID, c.HumanID, strings.TrimPrefix(c.Responsible, "user:")} {
+		if id, err := uuid.Parse(v); err == nil && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	at, err := k.q.NextProjectRoleExpiry(rls.Maintenance(ctx, "firmar hacia jigd: hasta cuándo valen los accesos de la cuenta"),
+		store.NextProjectRoleExpiryParams{Ids: ids, Before: pgtype.Timestamptz{Time: time.Unix(c.Exp, 0), Valid: true}})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("caducidad de los accesos: %w", err)
+	}
+	if at.Valid {
+		c.Exp = min(c.Exp, at.Time.Unix())
+	}
+	return nil
 }
 
 // bindProjects pone en el token el identificador de jig de cada proyecto que nombra. No pregunta nada a jig.

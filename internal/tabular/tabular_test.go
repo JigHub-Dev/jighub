@@ -52,10 +52,12 @@ func TestParseRaggedRowsAreHandled(t *testing.T) {
 	if tb.Cols != 4 {
 		t.Fatalf("columnas: %d", tb.Cols)
 	}
-	for i, r := range tb.Rows {
-		if len(r) != 4 {
-			t.Errorf("fila %d con %d celdas", i, len(r))
-		}
+	// Las filas no se rellenan: cada una conserva las celdas que trae.
+	if len(tb.Rows[0]) != 2 || len(tb.Rows[1]) != 4 {
+		t.Errorf("filas: %q", tb.Rows)
+	}
+	if !tb.Numeric[0] || !tb.Numeric[3] {
+		t.Errorf("columnas numéricas con filas cortas: %v", tb.Numeric)
 	}
 	if len(tb.Header) != 4 {
 		t.Errorf("el encabezado también se completa: %d", len(tb.Header))

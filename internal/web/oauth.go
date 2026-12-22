@@ -106,8 +106,9 @@ type ConsentVM struct {
 	Owner        string
 	Scopes       []oauthsrv.ScopeInfo
 	Orgs         []oauthsrv.OrgChoice
-	Blocked      []string           // organizaciones donde no tendrá acceso hasta que un dueño la apruebe
-	Requested    map[uuid.UUID]bool // de esas, a las que ya pidió la aprobación
+	Blocked      []string                    // organizaciones donde no tendrá acceso hasta que un dueño la apruebe
+	SSOOrgs      []store.ListSSOGatedOrgsRow // organizaciones donde habrá que autorizarla con SSO
+	Requested    map[uuid.UUID]bool          // de esas, a las que ya pidió la aprobación
 	Projects     []ProjectOpt
 	Some         bool // «solo lo que elija» venía marcado
 	ReturnTo     string
@@ -115,6 +116,7 @@ type ConsentVM struct {
 	Hidden       map[string]string
 	ResourceName string
 	Third        bool // no es de quien administra la instalación: la pantalla lo marca
+	Limit        int  // si la tiene instalada solo para algunos proyectos, cuántos
 }
 
 // oauthAuthRequest lee los parámetros de la petición de autorización, venga por la dirección o por el formulario.
@@ -188,6 +190,12 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request, u store.User, a
 		ReturnTo: returnHost(az.RedirectURI), ResourceName: "la API de jighub", Third: !s.installationApp(ctx, az.App),
 		Hidden: map[string]string{"response_type": "code", "client_id": az.App.ClientID, "redirect_uri": az.RedirectURI, "scope": strings.Join(az.Scopes, " "), "state": az.State,
 			"code_challenge": az.Challenge, "code_challenge_method": "S256", "resource": az.Resource}}
+	if n, limited, err := s.oauth.PersonalLimit(ctx, az.App.ID, u.ID); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tu instalación", err.Error())
+		return
+	} else if limited {
+		vm.Limit = n
+	}
 	if sel != nil && !sel.All {
 		vm.Some = true
 		for i := range vm.Projects {
@@ -203,6 +211,7 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request, u store.User, a
 			vm.Blocked = append(vm.Blocked, o.Name)
 		}
 	}
+	vm.SSOOrgs = s.ssoPending(ctx, u.ID)
 	if len(vm.Blocked) > 0 {
 		if vm.Requested, err = s.oauth.RequestedOrgs(ctx, u.ID, az.App.ID); err != nil {
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus solicitudes", err.Error())
@@ -362,10 +371,43 @@ func (s *Server) oauthLogo(w http.ResponseWriter, r *http.Request) {
 
 // ---- Ajustes → Aplicaciones autorizadas ----
 
-// OAuthGrantsVM es la lista de aplicaciones que la persona autorizó.
+// OAuthGrantsVM es «Aplicaciones instaladas»: lo instalado y lo autorizado por la persona.
 type OAuthGrantsVM struct {
 	Page
-	Rows []OAuthGrantRow
+	Installed []InstalledRow
+	Rows      []OAuthGrantRow
+}
+
+// InstalledRow es una aplicación instalada, o que usan los miembros de una organización.
+type InstalledRow struct {
+	oauthsrv.Installed
+	Scopes   []oauthsrv.ScopeInfo
+	Reach    string
+	LastUsed time.Time
+}
+
+// installedRows dice en palabras lo que puede cada aplicación; names son los proyectos que la persona ve.
+func installedRows(list []oauthsrv.Installed, names map[uuid.UUID]string) []InstalledRow {
+	out := make([]InstalledRow, 0, len(list))
+	for _, x := range list {
+		row := InstalledRow{Installed: x, Scopes: oauthsrv.Describe(x.Scopes), Reach: "En todos los proyectos"}
+		if x.LastUsed != nil {
+			row.LastUsed = *x.LastUsed
+		}
+		if !x.All {
+			var reach []string
+			for _, id := range x.Projects {
+				if n, ok := names[id]; ok {
+					reach = append(reach, n)
+				} else {
+					reach = append(reach, "un proyecto que ya no ves")
+				}
+			}
+			row.Reach = "Solo " + joinList(reach)
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 // OAuthGrantRow es una autorización.
@@ -391,7 +433,13 @@ func (s *Server) oauthGrantsView(w http.ResponseWriter, r *http.Request, u store
 	}
 	_, names := s.projectOpts(r, u)
 	orgNames := map[uuid.UUID]string{}
-	vm := OAuthGrantsVM{Page: s.pageFor(w, r, u, "Aplicaciones autorizadas", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Aplicaciones autorizadas"})}
+	vm := OAuthGrantsVM{Page: s.pageFor(w, r, u, "Aplicaciones instaladas", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Aplicaciones instaladas"})}
+	installed, err := s.oauth.MyInstalls(r.Context(), c)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus aplicaciones", err.Error())
+		return
+	}
+	vm.Installed = installedRows(installed, names)
 	for _, g := range rows {
 		row := OAuthGrantRow{ID: g.ID, Name: g.AppName, ClientID: g.AppClientID, HasLogo: g.AppHasLogo, Scopes: oauthsrv.Describe(g.Scopes), Created: g.CreatedAt.Time,
 			LastUsed: g.LastUsedAt.Time, Dynamic: g.AppDynamic}
@@ -776,6 +824,7 @@ type OrgAppsVM struct {
 	SecretName string
 	Err        string
 	ClientID   string // lo escrito al aprobar, para no perderlo ante un error
+	Installed  []InstalledRow
 }
 
 func (s *Server) loadOrgApps(w http.ResponseWriter, r *http.Request, c accounts.Caller) (store.Organization, bool) {
@@ -802,6 +851,12 @@ func (s *Server) orgAppsVM(w http.ResponseWriter, r *http.Request, u store.User,
 		return vm, err
 	}
 	vm.Rows = s.appRows(rows)
+	installed, err := s.oauth.OrgInstalls(r.Context(), c, org.ID)
+	if err != nil {
+		return vm, err
+	}
+	_, names := s.projectOpts(r, u)
+	vm.Installed = installedRows(installed, names)
 	return vm, nil
 }
 

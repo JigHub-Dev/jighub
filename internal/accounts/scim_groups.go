@@ -404,7 +404,7 @@ func addMembers(ctx context.Context, q *store.Queries, org, team uuid.UUID, ids 
 		return 0, nil, err
 	}
 	for _, m := range ok {
-		if err := q.AddTeamMember(ctx, store.AddTeamMemberParams{TeamID: team, OrgID: org, UserID: m}); err != nil {
+		if err := q.AddDirectoryTeamMember(ctx, store.AddDirectoryTeamMemberParams{TeamID: team, OrgID: org, UserID: m}); err != nil {
 			return 0, nil, err
 		}
 	}
@@ -618,6 +618,15 @@ func (s *Service) updateGroup(ctx context.Context, p ScimPrincipal, id uuid.UUID
 		if err != nil {
 			return err
 		}
+		// Lo que el directorio nombra es suyo aunque ya estuviera puesto a mano: desde aquí la web no lo quita.
+		listed := slices.Clone(in.Add)
+		if in.SetMembers != nil {
+			listed = append(listed, *in.SetMembers...)
+		}
+		listed = slices.DeleteFunc(listed, func(m uuid.UUID) bool { return slices.Contains(in.Remove, m) })
+		if err := q.MarkTeamMembersFromDirectory(ctx, store.MarkTeamMembersFromDirectoryParams{TeamID: id, Ids: listed}); err != nil {
+			return err
+		}
 		ok, invited, unknown, err := groupAdds(ctx, q, p.Org.ID, add)
 		if err != nil {
 			return err
@@ -670,6 +679,18 @@ func (s *Service) updateGroup(ctx context.Context, p ScimPrincipal, id uuid.UUID
 				changed["external_id"] = external
 			}
 		}
+		// Conectar al proveedor un equipo que cuelga de otro (enlazarlo o meterle gente) reparte lo heredado: antes lo permite
+		// un dueño (AllowProviderFill). Las bajas ya entraron en la transacción anterior.
+		joining := len(parts[0]) > 0
+		if !cur.Linked && (joining || linkNeeded) {
+			t, err := q.GetTeam(ctx, id)
+			if err != nil {
+				return err
+			}
+			if t.ParentTeamID != nil {
+				return errProviderBlocked
+			}
+		}
 		added, left, err := addMembers(ctx, q, p.Org.ID, id, parts[0])
 		if err != nil {
 			return err
@@ -681,7 +702,8 @@ func (s *Service) updateGroup(ctx context.Context, p ScimPrincipal, id uuid.UUID
 		if added > 0 {
 			changed["miembros_añadidos"] = added
 		}
-		if linkNeeded {
+		// Meter gente ya conecta el equipo, aunque el proveedor no mande externalId: desde ahí, ponerle un padre pide dueño.
+		if linkNeeded || (joining && !cur.Linked) {
 			if err := q.ScimUpsertTeamLink(ctx, store.ScimUpsertTeamLinkParams{OrgID: p.Org.ID, TeamID: &id, ExternalID: optText(external), ScimCreated: false}); err != nil {
 				return err
 			}
@@ -696,6 +718,20 @@ func (s *Service) updateGroup(ctx context.Context, p ScimPrincipal, id uuid.UUID
 	})
 	if isUnique(err) {
 		return ScimGroup{}, conflict("Ya hay un equipo con ese nombre o externalId.")
+	}
+	if errors.Is(err, errProviderBlocked) {
+		// En su propia transacción: la del cambio se deshizo entera.
+		if werr := s.scimLocked(adding, p, false, nil, func(ctx context.Context, q *store.Queries) error {
+			cur, err := scimLoadGroup(ctx, q, p.Org.ID, id)
+			if err != nil {
+				return err
+			}
+			ev := p.event(audit.ScimGroupReject, "team", cur.Slug, map[string]any{"motivo": "cuelga de otro equipo y ningún dueño permitió llenarlo"})
+			ev.Result = audit.Denied // no se aplicó (403)
+			return audit.Write(ctx, q, ev)
+		}); werr != nil {
+			return ScimGroup{}, werr
+		}
 	}
 	if err == nil {
 		var left []string
@@ -717,9 +753,13 @@ func (s *Service) ScimDeleteGroup(ctx context.Context, p ScimPrincipal, id uuid.
 		if err != nil {
 			return err
 		}
+		children, err := childSlugs(ctx, q, p.Org.ID, id)
+		if err != nil {
+			return err
+		}
 		if _, err := q.DeleteTeam(ctx, store.DeleteTeamParams{ID: id, OrgID: p.Org.ID}); err != nil {
 			return err
 		}
-		return audit.Write(ctx, q, p.event(audit.ScimGroupDelete, "team", cur.Slug, map[string]any{"nombre": cur.Name, "miembros": len(cur.Members)}))
+		return audit.Write(ctx, q, p.event(audit.ScimGroupDelete, "team", cur.Slug, withOrphans(map[string]any{"nombre": cur.Name, "miembros": len(cur.Members)}, children)))
 	})
 }

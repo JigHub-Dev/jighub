@@ -30,6 +30,8 @@ var (
 	ErrNeedBody = errors.New("explica el reparo: qué ves y qué esperabas")
 	ErrNoLand   = errors.New("ese cambio no existe en el tronco")
 	ErrNotOpen  = errors.New("ese reparo ya está resuelto o no existe")
+	// ErrNotYourConcern: lo que actúa como agente intentó cerrar un reparo que no puso él (Resolve).
+	ErrNotYourConcern = errors.New("un agente solo cierra los reparos que puso él: en este contesta en la conversación del cambio («corregido en @N»), eso avisa a quien lo puso y lo cierra esa persona o agente, u otra persona con permiso")
 )
 
 // JigNotes es la puerta de salida hacia jig (*jigd.Client): deja y cierra notas a nombre de la cuenta `by`. jig no deja editar ni
@@ -162,11 +164,16 @@ func (s *Service) Add(ctx context.Context, p conv.Project, jigdProject string, t
 	return r, nil
 }
 
-// Resolve cierra un reparo abierto, con una nota opcional de cómo se resolvió.
+// Resolve cierra un reparo abierto, con una nota opcional de cómo se resolvió. Un agente solo el que puso él (ErrNotYourConcern),
+// tenga o no permiso de entrar cambios y aunque responda por él alguien con más: cerrar el de otro sería quitarse de en medio la
+// revisión. Es el único sitio que escribe resolved_at de un reparo: la regla vale para todas las rutas.
 func (s *Service) Resolve(ctx context.Context, p conv.Project, jigdProject string, id uuid.UUID, actor conv.Actor, resolution string) error {
 	r, err := s.q.GetReview(ctx, id)
 	if err != nil || r.ProjectID != p.ID {
 		return ErrNotOpen
+	}
+	if actor.Kind == "agent" && (actor.UserID == nil || r.ReviewerID == nil || *r.ReviewerID != *actor.UserID) {
+		return ErrNotYourConcern
 	}
 	resolution = strings.TrimSpace(resolution)
 	if len(resolution) > conv.MaxBody {
@@ -208,14 +215,22 @@ type Item struct {
 	ResolvedAt *time.Time
 	Resolution string
 	JigNoteID  string // su nota en jig; "" si quedó solo aquí
+	// Eliminados para siempre (conv/purga_resenas.go).
+	BodyPurged, ResolutionPurged bool
 }
 
-// List devuelve las revisiones de un land, de la más vieja a la más nueva.
+// List devuelve todas las revisiones de un land, de la más vieja a la más nueva. Las páginas y la API usan las lecturas
+// paginadas (pagina.go).
 func (s *Service) List(ctx context.Context, p conv.Project, tx uint64) ([]Item, error) {
 	rows, err := s.q.ListReviews(ctx, store.ListReviewsParams{ProjectID: p.ID, Tx: int64(tx)})
 	if err != nil {
 		return nil, err
 	}
+	return s.items(ctx, p, rows), nil
+}
+
+// items pinta las filas de unas revisiones.
+func (s *Service) items(ctx context.Context, p conv.Project, rows []store.LandReview) []Item {
 	var texts []string
 	for _, r := range rows {
 		texts = append(texts, r.Body, r.Resolution)
@@ -225,7 +240,8 @@ func (s *Service) List(ctx context.Context, p conv.Project, tx uint64) ([]Item, 
 	for _, r := range rows {
 		html, _ := md.RenderRichWith([]byte(r.Body), res, md.RichOptions{Ctx: ctx, IDPrefix: "rv-" + r.ID.String() + "-"})
 		it := Item{ID: r.ID, State: r.State, Reviewer: r.ReviewerName, ReviewerID: r.ReviewerID, AgentKind: r.ReviewerKind == "agent", HTML: html, Raw: r.Body, At: r.CreatedAt.Time,
-			Open: r.State == "concern" && !r.ResolvedAt.Valid, Resolution: r.Resolution}
+			Open: r.State == "concern" && !r.ResolvedAt.Valid, Resolution: r.Resolution,
+			BodyPurged: r.BodyPurgedAt.Valid, ResolutionPurged: r.ResolutionPurgedAt.Valid}
 		if r.JigNoteID != nil {
 			it.JigNoteID = *r.JigNoteID
 		}
@@ -238,13 +254,7 @@ func (s *Service) List(ctx context.Context, p conv.Project, tx uint64) ([]Item, 
 		}
 		out = append(out, it)
 	}
-	return out, nil
-}
-
-// Size es lo que pesa traer con List las revisiones de @tx, sin leerlas: los bytes de sus textos y cuántas son.
-func (s *Service) Size(ctx context.Context, p conv.Project, tx uint64) (bytes, entries int64, err error) {
-	n, err := s.q.ReviewsSize(ctx, store.ReviewsSizeParams{ProjectID: p.ID, Tx: int64(tx)})
-	return n.Bytes, n.Entries, err
+	return out
 }
 
 // Summary es el estado de revisión de un land. Resolved no cuenta los reparos de quien tiene parte: resueltos, el cambio sigue sin

@@ -410,7 +410,7 @@ func (s *Service) SetLogo(ctx context.Context, c accounts.Caller, id uuid.UUID, 
 		return audit.Write(ctx, q, audit.Event{OrgID: app.OwnerOrgID, Action: audit.OAuthAppUpdated, ResourceKind: "oauth_app", ResourceID: app.ID.String(), IP: c.IP,
 			Detail: map[string]any{"nombre": app.Name, "cliente": app.ClientID, "logo": typ != ""}}.By(c.Actor))
 	}
-	return s.keepLogo(ctx, app, int64(len(data)-len(app.Logo)), write)
+	return s.keepBytes(ctx, app, int64(len(data)-len(app.Logo)), "el logo", write)
 }
 
 // Space es el tope de espacio por dueño (*espacio.Service).
@@ -420,10 +420,10 @@ type Space interface {
 	Balance(ctx context.Context, o espacio.Owner, add int64, then func(context.Context, store.Querier) error) (espacio.State, error)
 }
 
-// keepLogo guarda el logo; si crece, solo cuando al dueño de la aplicación le cabe.
-func (s *Service) keepLogo(ctx context.Context, app store.OauthApp, add int64, write func(ctx context.Context, q store.Querier) error) error {
+// keepBytes guarda una imagen de la aplicación (what la nombra); si crece, solo cuando al dueño le cabe.
+func (s *Service) keepBytes(ctx context.Context, app store.OauthApp, add int64, what string, write func(ctx context.Context, q store.Querier) error) error {
 	if s.Space == nil || !s.Space.Enforced() || add <= 0 {
-		return s.tx(ctx, func(q *store.Queries) error { return write(ctx, q) })
+		return s.txDir(ctx, func(ctx context.Context, q *store.Queries) error { return write(ctx, q) })
 	}
 	var owner espacio.Owner
 	switch {
@@ -435,7 +435,7 @@ func (s *Service) keepLogo(ctx context.Context, app store.OauthApp, add int64, w
 			return err
 		}
 	default:
-		return bad("Esta aplicación no tiene dueño que pueda guardar un logo.")
+		return bad("Esta aplicación no tiene dueño que pueda guardar imágenes.")
 	}
 	_, err := s.Space.Balance(ctx, owner, add, write)
 	var full *quota.Exceeded
@@ -443,7 +443,7 @@ func (s *Service) keepLogo(ctx context.Context, app store.OauthApp, add int64, w
 	case errors.As(err, &full) && full.Installation:
 		return bad("No se guardó el logo: " + full.Error() + ".")
 	case errors.As(err, &full):
-		return bad("No queda espacio para el logo: borra adjuntos de versiones o el contenido de propuestas cerradas en Ajustes → Espacio. La copia de un proyecto borrado sigue contando hasta que caduca.")
+		return bad("No queda espacio para " + what + ": borra adjuntos de versiones o el contenido de propuestas cerradas en Ajustes → Espacio. La copia de un proyecto borrado sigue contando hasta que caduca.")
 	case errors.Is(err, espacio.ErrUnmeasured):
 		return bad(espacio.ErrUnmeasured.Error())
 	}
@@ -492,7 +492,7 @@ func (s *Service) App(ctx context.Context, c accounts.Caller, id uuid.UUID) (sto
 // Logo devuelve el logo de una aplicación por su identificador de cliente; vacío si no tiene. Es público: se muestra en la
 // pantalla de consentimiento de cualquiera.
 func (s *Service) Logo(ctx context.Context, clientID string) ([]byte, string, bool) {
-	app, err := s.q.GetOAuthAppByClientID(ctx, clientID)
+	app, err := s.q.GetOAuthAppAunqueRetirada(ctx, clientID)
 	if err != nil || len(app.Logo) == 0 {
 		return nil, "", false
 	}

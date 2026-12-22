@@ -2,6 +2,7 @@ package web
 
 import (
 	"jighub/internal/auth"
+	"jighub/internal/marca"
 	"jighub/internal/web/static"
 	"jighub/internal/web/ui"
 )
@@ -18,6 +19,7 @@ templ landingPage(vm PortadaVM) {
 			<meta name="color-scheme" content="dark"/>
 			<title>{ vm.Meta.Title }</title>
 			@ui.MetaTags(&vm.Meta)
+			@ui.Iconos()
 			<link rel="preload" href={ static.URL("fonts/libre-caslon-display-400.woff2") } as="font" type="font/woff2" crossorigin/>
 			<link rel="preload" href={ static.URL("landing/roble-tinta.webp") } as="image" media="(min-width: 761px)" fetchpriority="high" crossorigin/>
 			<link rel="preload" href={ static.URL("landing/roble-movil-tinta.webp") } as="image" media="(max-width: 760px)" fetchpriority="high" crossorigin/>
@@ -26,8 +28,11 @@ templ landingPage(vm PortadaVM) {
 		</head>
 		<body>
 			<a class="salto" href="#contenido">Saltar al contenido</a>
+			@ui.AnnouncementBar()
 			<header class="cab">
-				<a class="nombre" href="/">jighub</a>
+				<a class="nombre" href="/">
+					@ui.Dibujo(marca.Logo, "logo", 34.5, "jighub")
+				</a>
 				<nav aria-label="Principal">
 					<a class="enlace ancla" href="#como">Cómo funciona</a>
 					if vm.Projects {
@@ -39,8 +44,8 @@ templ landingPage(vm PortadaVM) {
 			<main id="contenido">
 				<section class="portada" data-portada aria-labelledby="t-portada">
 					<div class="texto">
-						<h1 id="t-portada">Muchos programan a la vez. El código sigue siendo uno.</h1>
-						<p>En jighub, personas y agentes de IA cambian el mismo código al mismo tiempo sin pisarse. Cada cambio entra en orden, con su número, su autor y su motivo.</p>
+						<h1 id="t-portada">{ portadaTitular }</h1>
+						<p>{ portadaQueEs } { portadaOrden }</p>
 						@landingActions(vm.Signup)
 					</div>
 					<div class="arbol">

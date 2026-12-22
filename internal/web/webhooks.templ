@@ -29,6 +29,10 @@ func hookFormatLabel(f string) string {
 		return "Slack"
 	case "discord":
 		return "Discord"
+	case "teams":
+		return "Microsoft Teams"
+	case "telegram":
+		return "Telegram"
 	}
 	return "JSON"
 }
@@ -64,7 +68,7 @@ templ hookListPage(vm WebhooksVM) {
 								<div class="fila-id">
 									<div>
 										<b><a href={ templ.SafeURL(h.Href) }>{ h.Name }</a></b>
-										<small class="hook-url">{ h.URL }</small>
+										<small class="hook-url">{ hookTarget(h.Hook) }</small>
 										<small>{ h.EventText }</small>
 									</div>
 								</div>
@@ -104,18 +108,23 @@ func hookURLHint(private bool) string {
 	return "Debe ser https y pública: jighub no entrega a redes privadas."
 }
 
+// hookURLKept explica el campo vacío al editar: la dirección es un secreto y no se vuelve a enseñar.
+func hookURLKept(masked string) string {
+	return "Ahora: " + masked + ". La dirección entera no se vuelve a mostrar; déjalo vacío para conservarla."
+}
+
 // hookFields son los campos comunes de crear y editar. h es nil al crear.
 templ hookFields(vm WebhooksVM, h *HookRow) {
 	if h == nil {
 		@ui.TextInput(ui.FieldProps{ID: "hk-nombre", Name: "nombre", Label: "Nombre", Required: true, Hint: "Para reconocerlo en la lista, por ejemplo «CI» o «#guardia»."})
-		@ui.TextInput(ui.FieldProps{ID: "hk-url", Name: "url", Label: "Dirección", Type: "url", Required: true, Placeholder: "https://…", Hint: hookURLHint(vm.Private)})
+		@ui.TextInput(ui.FieldProps{ID: "hk-url", Name: "url", Label: "Dirección", Type: "url", Placeholder: "https://…", Hint: hookURLHint(vm.Private) + " Telegram no lleva dirección: déjala vacía."})
 	} else {
 		@ui.TextInput(ui.FieldProps{ID: "hk-nombre", Name: "nombre", Label: "Nombre", Value: h.Name, Required: true})
-		@ui.TextInput(ui.FieldProps{ID: "hk-url", Name: "url", Label: "Dirección", Type: "url", Value: h.URL, Required: true, Placeholder: "https://…"})
+		@ui.TextInput(ui.FieldProps{ID: "hk-url", Name: "url", Label: "Dirección nueva (opcional)", Type: "url", Placeholder: "https://…", Hint: hookURLKept(hookTarget(h.Hook))})
 	}
 	<fieldset class="opciones">
 		<legend>Formato</legend>
-		for _, f := range []string{"json", "slack", "discord"} {
+		for _, f := range []string{"json", "slack", "discord", "teams", "telegram"} {
 			<label class="opcion">
 				<input type="radio" name="formato" value={ f } checked?={ hookFormatChecked(h, f) }/>
 				<span>
@@ -125,6 +134,8 @@ templ hookFields(vm WebhooksVM, h *HookRow) {
 			</label>
 		}
 	</fieldset>
+	@ui.TextInput(ui.FieldProps{ID: "hk-token", Name: "token", Label: "Token del bot (solo Telegram)", Type: "password", Autocomplete: "new-password", Hint: hookTokenHint(h)})
+	@ui.TextInput(ui.FieldProps{ID: "hk-chat", Name: "chat", Label: "Chat (solo Telegram)", Value: hookChatValue(h), Placeholder: "-1001234567890 o @canal", Hint: "El número del chat o el @nombre de un canal. El bot tiene que estar dentro."})
 	<fieldset class="opciones">
 		<legend>Qué recibe</legend>
 		<label class="opcion">
@@ -153,17 +164,94 @@ templ hookFields(vm WebhooksVM, h *HookRow) {
 		<summary>Eventos para «Elegir»</summary>
 		<div class="hook-eventos">
 			for _, t := range vm.Types {
-				<label class="opcion">
-					<input type="checkbox" name="evento" value={ t.Name } checked?={ h != nil && hasEvent(h.Events, t.Name) && hookScopeChecked(h, "elegir") }/>
-					<span>
-						{ t.Label }
-						<small class="mono">{ t.Name }</small>
-					</span>
-				</label>
+				if !webhooks.Explicit(t.Name) {
+					<label class="opcion">
+						<input type="checkbox" name="evento" value={ t.Name } checked?={ h != nil && hasEvent(h.Events, t.Name) && hookScopeChecked(h, "elegir") }/>
+						<span>
+							{ t.Label }
+							<small class="mono">{ t.Name }</small>
+						</span>
+					</label>
+				}
 			}
 		</div>
 	</details>
+	for _, t := range vm.Types {
+		if webhooks.Explicit(t.Name) {
+			<label class="opcion">
+				<input type="checkbox" name="aparte" value={ t.Name } checked?={ h != nil && hasEvent(h.Events, t.Name) }/>
+				<span>
+					También: { t.Label }
+					<small>Solo si se marca: «Todos los eventos» no lo incluye. Lleva cuántos resultados hay, de qué herramienta y en qué cambio.</small>
+				</span>
+			</label>
+		}
+	}
 	@ui.TextInput(ui.FieldProps{ID: "hk-etiquetas", Name: "etiquetas", Label: "Etiquetas (opcional, separadas por comas)", Value: hookLabelsValue(h), Placeholder: "bug, seguridad", Hint: "Solo llegan los eventos de cambios, issues y propuestas que lleven alguna de estas etiquetas del proyecto, sin distinguir mayúsculas. Vacío recibe todo. Los eventos sin etiqueta, como el tronco en rojo o un incidente, llegan siempre."})
+	@hookTemplateFields(vm, h)
+}
+
+// hookTarget es adónde va un webhook: la dirección tapada o, en Telegram, el chat.
+func hookTarget(h webhooks.Hook) string {
+	if h.Format == webhooks.FormatTelegram {
+		return "Telegram, chat " + h.Chat
+	}
+	return h.URL
+}
+
+func hookTokenHint(h *HookRow) string {
+	if h != nil && h.Format == webhooks.FormatTelegram {
+		return "Guardado y cifrado; no se vuelve a mostrar. Déjalo vacío para conservarlo."
+	}
+	return "El que da @BotFather. Se guarda cifrado y no se vuelve a mostrar."
+}
+
+func hookChatValue(h *HookRow) string {
+	if h == nil {
+		return ""
+	}
+	return h.Chat
+}
+
+// hookTemplateFields es la plantilla del cuerpo, con su vista previa (un evento inventado; no envía nada).
+templ hookTemplateFields(vm WebhooksVM, h *HookRow) {
+	<details class="hook-elegir" open?={ h != nil && h.Template != "" }>
+		<summary>Plantilla del cuerpo (opcional, solo con formato JSON)</summary>
+		@ui.TextArea(ui.FieldProps{ID: "hk-plantilla", Name: "plantilla", Label: "Plantilla", Value: hookTemplateValue(h), Rows: 8, Placeholder: hookTemplateExample, Hint: "Vacía: se envía el evento completo. Cada {{campo}} se cambia por el dato del evento, y {{campo|200}} lo recorta. No escribas contraseñas ni claves aquí: la plantilla se ve en los ajustes."})
+		<p class="mut">
+			Campos: <span class="mono">{ strings.Join(webhooks.TemplateFields, ", ") }</span>.
+			<a href="/ayuda/webhooks">Cómo escribirla</a>.
+		</p>
+		<div class="campo">
+			<label for="hk-muestra">Evento de muestra</label>
+			<select class="entrada" id="hk-muestra" name="muestra">
+				for _, t := range vm.Types {
+					<option value={ t.Name }>{ t.Label }</option>
+				}
+			</select>
+		</div>
+		<button class="btn btn-fantasma" type="button" hx-post={ vm.Base + "/vista-previa" } hx-include="closest form" hx-params="plantilla,muestra" hx-target="#hk-previa" hx-swap="innerHTML">Vista previa</button>
+		<div id="hk-previa" aria-live="polite"></div>
+	</details>
+}
+
+const hookTemplateExample = `{"text": "{{summary.title}}", "tx": {{data.tx}}}`
+
+func hookTemplateValue(h *HookRow) string {
+	if h == nil {
+		return ""
+	}
+	return h.Template
+}
+
+// hookPreview es lo que devuelve «Vista previa»: el cuerpo o por qué la plantilla no vale.
+templ hookPreview(body, problem string) {
+	if problem != "" {
+		@ui.Flash("aviso", problem)
+	} else {
+		<p class="mut">Así saldría, con datos inventados. No se ha enviado nada.</p>
+		<pre><code>{ body }</code></pre>
+	}
 }
 
 func hookLabelsValue(h *HookRow) string {
@@ -193,6 +281,10 @@ func hookFormatHint(f string) string {
 		return "Mensaje para un «Incoming Webhook» de Slack."
 	case "discord":
 		return "Mensaje para un webhook de canal de Discord."
+	case "teams":
+		return "Tarjeta para un flujo de Workflows con el disparador «When a Teams webhook request is received»."
+	case "telegram":
+		return "Mensaje de un bot en un chat, grupo o canal. Pide el token y el chat de abajo en lugar de la dirección."
 	}
 	return "El evento completo, firmado, para tu propio servidor."
 }
@@ -303,7 +395,12 @@ templ hookDetailPage(vm WebhooksVM) {
 									<p class="mut">{ d.Error }</p>
 								}
 								<details class="entrega-detalle">
-									<summary>Cuerpo enviado e intentos</summary>
+									if vm.Hook.Template != "" {
+										<summary>Evento e intentos</summary>
+										<p class="mut">Este webhook envía el cuerpo que sale de su plantilla. Aquí se ve el evento del que sale.</p>
+									} else {
+										<summary>Cuerpo enviado e intentos</summary>
+									}
 									<pre><code>{ d.Pretty }</code></pre>
 									if len(d.Log) > 0 {
 										<table class="entrega-intentos">

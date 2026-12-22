@@ -5,16 +5,16 @@ import (
 	"jighub/internal/web/ui"
 )
 
-// ---------- Ajustes de proyecto → Presentación → Portada ----------
+// ---------- Ajustes de proyecto → Presentación → Imagen del proyecto ----------
 
 templ coverSection(vm PresentationVM) {
 	<section class="seccion" aria-labelledby="portada-t">
-		<h2 id="portada-t">Portada</h2>
-		<p class="mut">La imagen de la tarjeta del proyecto en el inicio. Sin una subida aquí se usa la primera imagen del README y, si no tiene, una generada.</p>
+		<h2 id="portada-t">Imagen del proyecto</h2>
+		<p class="mut">Sale en la cabecera del proyecto, en su tarjeta del inicio y, si es público, como tarjeta social al compartir un enlace. Sin una subida aquí, la tarjeta del inicio usa la primera imagen del README o una generada, y la tarjeta social es la generada.</p>
 		<figure class="portada-previa">
 			<div class="portada-marco">
 				if vm.CoverSrc != "" {
-					<img src={ vm.CoverSrc } alt="Portada actual del proyecto" width="320" height="200"/>
+					<img src={ vm.CoverSrc } alt="Imagen actual del proyecto" width="320" height="200"/>
 				} else {
 					@templ.Raw(gallery.Generated(vm.Ref.Project.ID))
 				}
@@ -25,10 +25,10 @@ templ coverSection(vm PresentationVM) {
 			<div class="campo">
 				<label for="portada-archivo">Imagen nueva</label>
 				<input class="entrada" id="portada-archivo" type="file" name="portada" accept="image/png,image/jpeg,image/webp,image/gif" required/>
-				<p class="campo-ayuda">JPG, PNG, WebP o GIF de hasta 4 MB. Se ve mejor apaisada, en proporción 8 a 5 (1280 por 800). Se guarda como JPEG, sin los datos de la cámara. De un GIF animado se usa el primer fotograma; el WebP animado no se admite.</p>
+				<p class="campo-ayuda">JPG, PNG, WebP o GIF de hasta 4 MB. Se ve mejor apaisada, de 1280 por 640: en el inicio se recorta a 8 a 5 y como tarjeta social se encaja entera en 1200 por 630. Se guarda como JPEG, sin los datos de la cámara. De un GIF animado se usa el primer fotograma; el WebP animado no se admite.</p>
 			</div>
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Subir portada", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Subir imagen", Type: "submit"})
 			</div>
 		</form>
 		if vm.CoverUploaded {

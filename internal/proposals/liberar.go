@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/purgados"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -115,6 +116,7 @@ func (s *Service) purge(ctx context.Context, u store.User, id uuid.UUID, alsoEnt
 			return err
 		}
 		merged := cur.State == StateMerged
+		var gone []purgados.Entry
 		switch {
 		case merged && row.State != StateMerged: // se unió mientras se pedía borrar: lo confirmado era otra cosa
 			return fail("La propuesta #%d se unió mientras pedías borrar: no se borró nada. Míralo otra vez en Ajustes → Espacio.", cur.Number)
@@ -150,12 +152,19 @@ func (s *Service) purge(ctx context.Context, u store.User, id uuid.UUID, alsoEnt
 				if emptied, err = q.PurgeEnteredContent(all, entered.ID); err != nil {
 					return err
 				}
+				gone = append(gone, purgados.NewRow(purgados.Entered, row.ProjectID, entered.ID))
 			}
 		}
 		if deleted, err = q.DeleteProposalContent(all, revs); err != nil {
 			return err
 		}
-		return q.EmptyProposalRevisions(all, revs)
+		if err := q.EmptyProposalRevisions(all, revs); err != nil {
+			return err
+		}
+		for _, rev := range revs {
+			gone = append(gone, purgados.NewRow(purgados.Content, row.ProjectID, rev))
+		}
+		return s.conv.Purged.Record(all, q, gone...) // lo último antes de confirmar
 	})
 	if err != nil || deleted+emptied == 0 { // repetir la petición no llena una conversación, que puede ser de un proyecto ajeno
 		return err

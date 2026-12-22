@@ -46,6 +46,9 @@ func TestViewedFilesRoutes(t *testing.T) {
 	if b := body(e.get(t, base+"/archivos")); !strings.Contains(b, `<span class="tab-n">1</span>`) {
 		t.Fatalf("pestaña sin vistos: %s", b[:min(len(b), 200)])
 	}
+	if !strings.Contains(body(e.get(t, base+"/archivos")), `data-vistos="1"`) {
+		t.Fatal("la isla del cambio debe pedir los archivos vistos")
+	}
 
 	w := e.post(t, base+"/visto", nil, map[string]string{"json": mark("a.go", true)})
 	if w.Code != http.StatusOK || !strings.Contains(body(w), d.Files[0].Hash) {

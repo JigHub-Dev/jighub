@@ -16,6 +16,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/miembros"
 	"jighub/internal/quota"
 	"jighub/internal/store"
 )
@@ -102,6 +103,8 @@ type newInvite struct {
 	// directory: la pide el directorio de la organización (SCIM); repetirla no es un error.
 	directory bool
 	unlimited bool // la manda la administración de la instalación: sin cupo diario
+	// until es cuándo caducará el acceso al proyecto que se da al aceptar (nil: sin fecha).
+	until *time.Time
 }
 
 // invite deja la invitación pendiente. created es falso si el directorio ya la había pedido. Quien llama ya autorizó.
@@ -155,7 +158,7 @@ func (s *Service) invite(ctx context.Context, q *store.Queries, in newInvite) (i
 		}
 	}
 	inv, err = q.CreateMemberInvite(ctx, store.CreateMemberInviteParams{OrgID: in.org, ProjectID: in.project, UserID: in.user.ID, Role: string(in.role),
-		InvitedBy: in.by, FromDirectory: in.directory, ExpiresAt: ts(s.now().Add(ttl))})
+		InvitedBy: in.by, FromDirectory: in.directory, ExpiresAt: ts(s.now().Add(ttl)), AccessExpiresAt: accessDate(in.until)})
 	return inv, err == nil, err
 }
 
@@ -251,6 +254,7 @@ func sameProject(a, b *uuid.UUID) bool {
 // baja del directorio y las plazas del plan.
 func (s *Service) AnswerInvite(ctx context.Context, c Caller, org store.Organization, id uuid.UUID, accept bool, seen authz.Role) (store.OrgMemberInvite, error) {
 	var inv store.OrgMemberInvite
+	var runners []uuid.UUID
 	if !c.Actor.IsHuman() || c.Actor.Token != nil {
 		return inv, s.denied(ctx, c, &org.ID, "org.invitation.accept", "invitation", id.String())
 	}
@@ -338,9 +342,21 @@ func (s *Service) AnswerInvite(ctx context.Context, c Caller, org store.Organiza
 			return notFound(InviteGone)
 		}
 		detail["aceptado"] = true
+		if err := RefuseVetoed(ctx, q, org.ID, u.ID); err != nil {
+			return err
+		}
 		if inv.ProjectID != nil {
 			detail["proyecto"] = p.Slug
-			if err := q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: org.ID, ProjectID: p.ID, UserID: &u.ID, Role: inv.Role, CreatedBy: inv.InvitedBy}); err != nil {
+			if runners, err = retireExpired(ctx, q, p, u); err != nil {
+				return err
+			}
+			offered := grant{role: authz.Role(inv.Role), until: inv.AccessExpiresAt.Time}
+			var setBy *uuid.UUID
+			if inv.AccessExpiresAt.Valid {
+				setBy = inv.InvitedBy
+				withDate(detail, &offered.until)
+			}
+			if err := giveRole(ctx, q, s.now(), p, u.ID, inv.InvitedBy, setBy, accepted(offered)); err != nil {
 				return err
 			}
 		} else {
@@ -356,7 +372,7 @@ func (s *Service) AnswerInvite(ctx context.Context, c Caller, org store.Organiza
 			if err := s.Quota.Check(ctx, q, org.ID, res, 1); err != nil {
 				return AsQuotaError(err)
 			}
-			if err := q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: org.ID, UserID: u.ID, Role: inv.Role}); err != nil {
+			if err := miembros.Poner(ctx, q, store.UpsertOrgMemberParams{OrgID: org.ID, UserID: u.ID, Role: inv.Role}); err != nil {
 				return err
 			}
 		}
@@ -364,6 +380,9 @@ func (s *Service) AnswerInvite(ctx context.Context, c Caller, org store.Organiza
 			Detail: detail}.By(c.Actor))
 	})
 	QuotaRejected(ctx, s.q, err, audit.Event{OrgID: &org.ID, IP: c.IP}.By(c.Actor))
+	if err == nil {
+		s.NotifyRevokedRunners(ctx, runners, accessExpiredReason)
+	}
 	return inv, err
 }
 

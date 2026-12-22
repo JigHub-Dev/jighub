@@ -1,13 +1,11 @@
 package web
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"time"
 
 	"jighub/internal/jigd"
-	"jighub/internal/store"
 )
 
 // Zonas protegidas legibles: en la ficha de un cambio (nombre, patrones, quién aprobó) y en la vista de archivo (nota de
@@ -125,23 +123,3 @@ type ZoneNote struct {
 
 // Name une los nombres de las zonas para la frase de la nota.
 func (n ZoneNote) Name() string { return strings.Join(n.Zones, ", ") }
-
-// zoneNote pregunta a jigd (zone_for) si un cambio que toque la ruta esperaría a una persona. Con la política apagada,
-// o si jigd no responde, no hay nota: es una ayuda, nunca frena la vista del archivo.
-func (s *Server) zoneNote(ctx context.Context, p store.Project, rel string) *ZoneNote {
-	if jigd.TrunkOf(ctx) != "" { // la política de zonas que se enseña es la de principal
-		return nil
-	}
-	zf, err := memo(s.cache, "zone_for:"+jigKey(p)+":"+rel, 10*time.Second, func() (jigd.ZoneFor, error) {
-		return s.jd.ZoneFor(ctx, p.JigdProject, rel)
-	})
-	if err != nil || !zf.Held || len(zf.Zones) == 0 {
-		return nil
-	}
-	n := &ZoneNote{}
-	for _, z := range zf.Zones {
-		n.Zones = append(n.Zones, z.Zone)
-		n.Rules = appendNew(n.Rules, z.Rule...)
-	}
-	return n
-}

@@ -74,6 +74,20 @@ templ galleryFilters(vm GalleryVM) {
 				}
 			</nav>
 		}
+		if vm.Topic != "" {
+			<a href={ templ.SafeURL("/temas.atom?tema=" + vm.Topic) } hx-boost="false" aria-label={ "Feed Atom del tema " + vm.Topic }>Feed Atom</a>
+		}
+		if vm.CanFollowTopic {
+			<form method="post" action="/temas/seguir">
+				<input type="hidden" name="tema" value={ vm.Topic }/>
+				if vm.FollowsTopic {
+					<input type="hidden" name="accion" value="quitar"/>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Sigues " + vm.Topic, Icon: "check", Type: "submit", Attrs: templ.Attributes{"aria-label": "Sigues " + vm.Topic + ", dejar de seguir"}})
+				} else {
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Seguir " + vm.Topic, Icon: "plus", Type: "submit"})
+				}
+			</form>
+		}
 		<nav class="gal-orden" aria-label="Orden">
 			for _, o := range gallerySortItems(vm) {
 				<a href={ templ.SafeURL(o.Href) } { actualEn(vm.Sort == o.Key)... }>{ o.Label }</a>

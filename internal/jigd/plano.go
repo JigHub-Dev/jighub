@@ -35,6 +35,8 @@ func Plain(err error) string {
 		return "No tienes permiso para hacer esto en este proyecto. Pídeselo a quien lo administra."
 	case "Conflict":
 		return "Otro cambio entró antes y no se pueden unir solos. Vuelve a abrirlo y repite tu cambio."
+	case CodeSecretHeld:
+		return je.Message
 	case "CheckFailed":
 		return "La comprobación del proyecto falló con este cambio, así que no entró. Esto es lo que dijo: " + je.Message
 	case "Busy":
@@ -50,6 +52,12 @@ func Plain(err error) string {
 	case "TrunkLimit":
 		return "El proyecto ya tiene demasiadas propuestas abiertas a la vez. Cierra o une alguna y prueba otra vez."
 	case "QuotaExceeded":
+		if TooManyProjects(err) {
+			return TooManyProjectsMessage
+		}
+		if QueueFull(err) {
+			return "La cola de tareas está llena. Prueba otra vez más tarde."
+		}
 		return "No queda espacio en el proyecto. Borra lo que no uses o pide más a quien administra esta instalación."
 	case "Unsupported", CodeOutdated:
 		return "Esta instalación todavía no puede hacer esto. Avisa a quien la administra."

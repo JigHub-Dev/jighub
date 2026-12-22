@@ -27,6 +27,10 @@ func AboutAccount(kind Kind) bool {
 	return false
 }
 
+// landOnly dice los avisos cuyo contenido es de quien puede entrar cambios y no de cualquiera que lea el proyecto: el de
+// dependencias nombra paquetes con un fallo sin arreglar, y el de análisis cuenta fallos de seguridad del código.
+func landOnly(kind Kind) bool { return kind == KindDependency || kind == KindAnalysis }
+
 // Reader responde si alguien puede leer un proyecto, recordando las respuestas mientras dura una pasada o una petición.
 type Reader struct {
 	q    store.Querier
@@ -67,7 +71,32 @@ func (r *Reader) User(ctx context.Context, user, project uuid.UUID) (bool, error
 	if err != nil {
 		return false, err
 	}
-	return r.Reads(authz.WithSession(ctx, nil), authz.ActorOf(u), project)
+	return r.Reads(authz.WithoutOrigin(authz.WithSession(ctx, nil)), authz.ActorOf(u), project)
+}
+
+// Sees es Reads para el contenido de un aviso de esa clase: algunas piden además poder entrar cambios (landOnly).
+func (r *Reader) Sees(ctx context.Context, actor authz.Actor, kind string, project uuid.UUID) (bool, error) {
+	ok, err := r.Reads(ctx, actor, project)
+	if !ok || err != nil || !landOnly(Kind(kind)) {
+		return ok, err
+	}
+	p, err := r.q.GetProjectByID(ctx, project)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	d, err := r.az.Decide(ctx, actor, authz.ProjectLand, authz.ProjectRes(p))
+	return err == nil && d.Allowed, err
+}
+
+// UserSees es Sees para una cuenta que no está haciendo la petición.
+func (r *Reader) UserSees(ctx context.Context, user uuid.UUID, kind string, project uuid.UUID) (bool, error) {
+	u, err := r.q.GetUser(ctx, user)
+	if err != nil {
+		return false, err
+	}
+	return r.Sees(authz.WithoutOrigin(authz.WithSession(ctx, nil)), authz.ActorOf(u), kind, project)
 }
 
 // Shows dice si un aviso guardado se le puede seguir enseñando: el de un proyecto, si lo lee; el resumen de las cuentas que
@@ -80,13 +109,13 @@ func (r *Reader) Shows(ctx context.Context, actor authz.Actor, kind string, proj
 	var needs []uuid.UUID
 	if project != nil {
 		needs = []uuid.UUID{*project}
-	} else if kind == string(KindFollowDigest) {
+	} else if kind == string(KindFollowDigest) || kind == string(KindDayDigest) {
 		if needs = followProjects(detail); len(needs) == 0 {
 			return false
 		}
 	}
 	for _, p := range needs {
-		ok, err := r.Reads(ctx, actor, p)
+		ok, err := r.Sees(ctx, actor, kind, p)
 		if err != nil {
 			slog.Warn("notify: no se pudo comprobar el permiso de un aviso guardado; no se enseña", "error", err)
 		}
@@ -105,27 +134,36 @@ func (r *Reader) ShowsToToken(ctx context.Context, actor authz.Actor, kind strin
 	if t == nil {
 		return r.Shows(ctx, actor, kind, project, detail)
 	}
-	// Para leer un aviso no se vuelve a pedir `project.read` en la lista de permisos del token.
+	// Para leer un aviso no se vuelve a pedir `project.read` en la lista de permisos del token; `project.land`, que algunos
+	// avisos piden (landOnly), sí tiene que estar en ella.
 	scope := *t
-	scope.Permissions = map[authz.Action]bool{authz.ProjectRead: true}
+	scope.Permissions = map[authz.Action]bool{authz.ProjectRead: true, authz.ProjectLand: t.Permissions[authz.ProjectLand]}
+	// El techo de una aprobación sin instalar solo acota permisos: no deja sin avisos a los tokens que ya había. Se filtra
+	// sobre un mapa nuevo, que el del token lo siguen usando las demás comprobaciones de la petición.
+	scope.Ceilings = map[uuid.UUID]authz.Ceiling{}
+	for org, c := range t.Ceilings {
+		if !c.ScopesOnly {
+			scope.Ceilings[org] = c
+		}
+	}
 	actor.Token = &scope
-	if len(t.ProjectIDs) == 0 && len(t.OrgIDs) == 0 && len(t.DenyOrgs) == 0 {
+	if len(t.ProjectIDs) == 0 && len(t.OrgIDs) == 0 && len(t.DenyOrgs) == 0 && t.Only == nil && len(scope.Ceilings) == 0 {
 		return r.Shows(ctx, actor, kind, project, detail)
 	}
 	switch {
 	case project != nil:
-		ok, err := r.Reads(ctx, actor, *project)
+		ok, err := r.Sees(ctx, actor, kind, *project)
 		if err != nil {
 			slog.Warn("notify: no se pudo comprobar el permiso de un aviso guardado; no se enseña", "error", err)
 		}
 		return ok && err == nil
-	case Kind(kind) == KindFollowDigest: // nombra sus proyectos: tiene que alcanzarlos todos
+	case Kind(kind) == KindFollowDigest, Kind(kind) == KindDayDigest: // nombra sus proyectos: tiene que alcanzarlos todos
 		return r.Shows(ctx, actor, kind, nil, detail)
 	}
 	return false
 }
 
-// followProjects son los proyectos que nombra un resumen de seguidos.
+// followProjects son los proyectos que nombra un resumen de seguidos o del día.
 func followProjects(detail []byte) []uuid.UUID {
 	var d struct {
 		Projects []uuid.UUID `json:"proyectos"`

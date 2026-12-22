@@ -82,6 +82,10 @@ func (a *API) issueSearch(w http.ResponseWriter, r *http.Request, c caller) {
 		qs = "is:open"
 	}
 	q := issues.ParseQuery(qs)
+	if q.TooBig {
+		fail(w, http.StatusUnprocessableEntity, "invalid_query", issues.ErrFilterTerms.Error())
+		return
+	}
 	if q.UsesMe() && c.actor.IsAnonymous() {
 		fail(w, http.StatusUnprocessableEntity, "invalid_query", "«yo» necesita una cuenta o un token.")
 		return

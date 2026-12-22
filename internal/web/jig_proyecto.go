@@ -76,14 +76,17 @@ func (s *Server) jigMachineOf(r *http.Request) (jigMachine, error) {
 	if err != nil {
 		return none, err
 	}
-	alive, err := s.q.MachineGrantAlive(ctx, store.MachineGrantAliveParams{Jkt: c.Cnf.JKT, UserID: id})
+	grant, err := s.q.MachineGrantID(ctx, store.MachineGrantIDParams{Jkt: c.Cnf.JKT, UserID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return none, tokens.ErrInvalidToken
+	}
 	if err != nil {
 		return none, err
 	}
-	if !alive {
-		return none, tokens.ErrInvalidToken
-	}
-	return jigMachine{actor: authz.ActorOf(u), scopes: strings.Fields(c.Scope)}, nil
+	authz.Identify(ctx, u.ID)
+	// Con su credencial, para que rija la autorización por SSO (authz/sso_tokens.go).
+	actor := authz.ActorOf(u).WithToken(authz.TokenScope{ID: grant, Permissions: map[authz.Action]bool{authz.ProjectRead: true}})
+	return jigMachine{actor: actor, scopes: strings.Fields(c.Scope)}, nil
 }
 
 // jigReadable busca el proyecto y dice si quien pide puede leerlo: cualquiera si es público; si no, una máquina cuyo token lo

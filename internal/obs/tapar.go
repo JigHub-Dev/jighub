@@ -13,13 +13,17 @@ var (
 	// /invitacion/{token}, tal cual o escapada dentro de ?volver=. Los espacios y los «.» o «..» que un enlace mal pegado deja
 	// antes del token se conservan: lo que se tapa es lo que viene después.
 	secretPath = regexp.MustCompile(`(?i)((?:/|%(?:25)*2f)invitacion(?:/|%(?:25)*2f)(?:/|%(?:25)*2f|\s|%(?:25)*(?:20|09|0a|0d)|(?:\.|%(?:25)*2e){1,2}(?:/|%(?:25)*2f))*)[^/?#&\s"'<>\\]+`)
-	// ?t=, ?clave=…, también escapados. El valor llega hasta el siguiente parámetro: uno escapado puede llevar «%».
-	secretQuery = regexp.MustCompile(`(?i)((?:[?&]|%(?:25)*(?:3f|26))(?:t|token|access_token|clave|invitacion|code|state|codigo|user_code|secret)(?:=|%(?:25)*3d))[^&#\s"'<>\\]+`)
+	// La dirección de un fragmento es la llave de los secretos (/fragmentos/{key} y /api/v1/fragments/{key}). Solo se tapan las
+	// 22 letras de una dirección: «nuevo» se sigue viendo.
+	secretFragment = regexp.MustCompile(`(?i)((?:/|%(?:25)*2f)(?:fragmentos|fragments)(?:/|%(?:25)*2f))[A-Za-z0-9_-]{22}`)
+	// ?t=, ?clave=…, ?pase= (el de un sitio web), también escapados. El valor llega hasta el siguiente parámetro: uno escapado puede llevar «%».
+	secretQuery = regexp.MustCompile(`(?i)((?:[?&]|%(?:25)*(?:3f|26))(?:t|token|access_token|clave|invitacion|code|state|codigo|user_code|secret|pase)(?:=|%(?:25)*3d))[^&#\s"'<>\\]+`)
 )
 
 // Redact devuelve s sin los secretos de sus direcciones.
 func Redact(s string) string {
 	s = secretPath.ReplaceAllString(s, "${1}***")
+	s = secretFragment.ReplaceAllString(s, "${1}***")
 	return secretQuery.ReplaceAllString(s, "${1}***")
 }
 

@@ -210,6 +210,49 @@ func (s *Server) orgUnblockPost(w http.ResponseWriter, r *http.Request, u store.
 	s.finish(w, r, "/orgs/"+org.Slug+"/moderacion", comErr(err), "Desbloqueada en los proyectos de "+org.Name+".")
 }
 
+// orgTeamMemberVeto y orgMemberVeto son lo que se ofrece donde la web no quita a quien puso el directorio: sacarla de la
+// organización y vetarla.
+func (s *Server) orgTeamMemberVeto(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, _, t, ok := s.loadTeam(w, r, c)
+	if !ok {
+		return
+	}
+	s.vetoMember(w, r, u, c, org, "/orgs/"+org.Slug+"/equipos/"+t.Slug)
+}
+
+func (s *Server) orgMemberVeto(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, _, ok := s.loadOrg(w, r, c)
+	if !ok {
+		return
+	}
+	s.vetoMember(w, r, u, c, org, "/orgs/"+org.Slug+"/miembros")
+}
+
+// vetoMember veta a {uid} y vuelve a to.
+func (s *Server) vetoMember(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, to string) {
+	if !s.formOrFail(w, r) {
+		return
+	}
+	ctx := r.Context()
+	uid, err := uuid.Parse(r.PathValue("uid"))
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	target, err := s.q.GetUser(ctx, uid)
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	reason := formVal(r, "motivo")
+	err = s.accounts.VetoMember(ctx, c, org, uid, reason)
+	if err == nil {
+		s.evOrgBlock(ctx, org, target)
+		s.audit.Log(ctx, audit.Event{OrgID: &org.ID, Action: "moderation.org.block", ResourceKind: "user", ResourceID: target.ID.String(), Detail: map[string]any{"motivo": clipStr(reason, 200)}, IP: clientIP(r)}.By(authz.ActorOf(u)))
+	}
+	s.finish(w, r, to, err, "Vetaste a @"+target.Handle+": salió de "+org.Name+" y no vuelve hasta que quites el veto en Moderación.")
+}
+
 // evOrgBlock deja en «Para mirar» de la persona responsable el motivo del bloqueo, una vez por bloqueo (bloquear otra vez reemplaza
 // el motivo y la fecha, y avisa de nuevo). Lleva a la organización si tiene algo público que ver.
 func (s *Server) evOrgBlock(ctx context.Context, org store.Organization, target store.User) {

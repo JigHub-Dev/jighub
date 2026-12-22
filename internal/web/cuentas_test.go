@@ -255,8 +255,16 @@ func TestOrganizacionDesdeLaWeb(t *testing.T) {
 	if err := e.q.SetInstanceAdmin(context.Background(), store.SetInstanceAdminParams{ID: mustUser(t, e, "ana").ID, IsInstanceAdmin: true}); err != nil {
 		t.Fatal(err)
 	}
-	inv := e.anon(t, strings.TrimPrefix(link, origin))
-	expect(t, inv, 200, "Te invitaron a Equipo", "Lector", "para Carla", "Crear cuenta con passkey")
+	// Lo que cada enlace puede hacer queda fijado al crearlo: el de antes sigue sin dar de alta.
+	if old := expect(t, e.anon(t, strings.TrimPrefix(link, origin)), 200, "Te invitaron a Equipo"); strings.Contains(old, "Crear cuenta con passkey") {
+		t.Error("un enlace creado sin administrar la instalación no pasa a dar de alta")
+	}
+	b = expect(t, e.cpost(t, "/orgs/equipo/invitaciones", url.Values{"rol": {"reader"}, "nota": {"para Dora"}}), 200, "invitación")
+	link = regexp.MustCompile(`http://localhost:8080/invitacion/jh_inv_[0-9A-Za-z]{32}`).FindString(b)
+	if link == "" {
+		t.Fatalf("falta el segundo enlace de invitación: %.400s", b)
+	}
+	expect(t, e.anon(t, strings.TrimPrefix(link, origin)), 200, "Te invitaron a Equipo", "Lector", "para Dora", "Crear cuenta con passkey")
 	// Un dueño no puede dejar la organización sin dueño; un lector no gestiona.
 	_ = beto
 	e2 := *e
@@ -363,14 +371,14 @@ func TestEntradaSocialEnElServidor(t *testing.T) {
 		t.Fatalf("Google no está configurado: %d", w.Code)
 	}
 	// Un enlace solo enseña el botón: no empieza la ceremonia.
-	ask := serve("/entrar/github?invitacion=jh_inv_x")
-	expect(t, ask, 200, `action="/entrar/github?invitacion=jh_inv_x"`, "Seguir con GitHub")
+	ask := serve("/entrar/github")
+	expect(t, ask, 200, `action="/entrar/github"`, "Seguir con GitHub")
 	for _, c := range ask.Result().Cookies() {
 		if c.Name == "jighub_ceremonia" {
 			t.Fatal("un GET no puede empezar la ceremonia")
 		}
 	}
-	start := httptest.NewRequest(http.MethodPost, origin+"/entrar/github?invitacion=jh_inv_x", nil)
+	start := httptest.NewRequest(http.MethodPost, origin+"/invitacion/jh_inv_x/con/github", nil)
 	start.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	start.Header.Set("Origin", origin)
 	w := httptest.NewRecorder()

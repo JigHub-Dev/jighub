@@ -1,6 +1,8 @@
 package web
 
 import (
+	"strings"
+
 	"jighub/internal/authz"
 	"jighub/internal/web/ui"
 )
@@ -8,9 +10,15 @@ import (
 func adminTabs(active string) []ui.TabItem {
 	return []ui.TabItem{
 		{Key: "panel", Label: "Panel", Href: "/admin"},
+		{Key: "primeros", Label: "Primeros pasos", Href: "/admin/primeros-pasos"},
 		{Key: "cuentas", Label: "Cuentas", Href: "/admin/cuentas"},
 		{Key: "organizaciones", Label: "Organizaciones", Href: "/admin/organizaciones"},
+		{Key: "aplicaciones", Label: "Aplicaciones", Href: "/admin/aplicaciones"},
+		{Key: "importaciones", Label: "Importaciones", Href: "/admin/importaciones"},
 		{Key: "auditoria", Label: "Auditoría", Href: "/admin/auditoria"},
+		{Key: "respaldos", Label: "Respaldos", Href: "/admin/respaldos"},
+		{Key: "estado", Label: "Estado", Href: statusAdminPath},
+		{Key: "aviso", Label: "Aviso", Href: announceAdminPath},
 	}
 }
 
@@ -21,7 +29,7 @@ templ adminHeader(tab, title, desc string) {
 			<p>{ desc }</p>
 		</div>
 	</header>
-	@ui.Tabs(adminTabs(tab), tab)
+	@ui.Tabs(withSitesAdminTab(ctx, adminTabs(tab)), tab)
 }
 
 func adminAltaOptions() []AuditOption {
@@ -67,10 +75,27 @@ templ adminStatus(ok bool, ms int64, down string) {
 	}
 }
 
+templ adminUpdate(u AdminUpdateVM) {
+	if u.Error {
+		<span class="mut">no se pudo leer</span>
+	} else if u.Version == "" {
+		<span class="mut">sin respuesta todavía</span>
+	} else {
+		if u.Newer {
+			@ui.Pill("aviso", "hay una versión nueva")
+		}
+		<span class="mono">{ u.Version }</span>
+		<a href={ templ.URL(u.Notes) } rel="noreferrer noopener">Notas de la versión</a>
+		<span class="mut"> · consultado hace { u.Age }</span>
+	}
+}
+
 templ adminHomePage(vm AdminHomeVM) {
 	@ui.Shell(shellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-ancha admin">
 			@adminHeader("panel", "Administración de la instalación", "Lo que hay en esta instalación de jighub y cómo está. Solo lo ve quien la administra.")
+			@installNoticeView(vm.Install)
+			@adminUnapplied(vm.Unapplied)
 			<section class="seccion" aria-labelledby="ad-estado-t">
 				<h2 id="ad-estado-t">Estado</h2>
 				<dl class="datos">
@@ -78,6 +103,9 @@ templ adminHomePage(vm AdminHomeVM) {
 					<div><dt>jigd</dt><dd>@adminStatus(vm.JigdOK, vm.JigdMs, "caído")</dd></div>
 					<div><dt>Modo</dt><dd>{ adminMode(vm.Mode) }</dd></div>
 					<div><dt>Versión</dt><dd class="mono">{ vm.Version }</dd></div>
+					if vm.Update.On {
+						<div><dt>Versión publicada</dt><dd>@adminUpdate(vm.Update)</dd></div>
+					}
 				</dl>
 			</section>
 			<section class="seccion" aria-labelledby="ad-altas-t">
@@ -90,6 +118,7 @@ templ adminHomePage(vm AdminHomeVM) {
 							<span class="mut"> · { adminRoom(vm.Ov.Signups24h, vm.Ov.SignupsMax) }</span>
 						</dd>
 					</div>
+					<div><dt>Quién crea cuentas</dt><dd>{ vm.Signup }</dd></div>
 					<div><dt>Plazas para cuentas</dt><dd>{ adminRoom(vm.Ov.Places, vm.Ov.PlacesMax) }</dd></div>
 					<div><dt>Reportes en las últimas 24 horas</dt><dd><a href="/moderacion?desde=24h">{ itoaN(vm.Ov.Reports24h) }</a></dd></div>
 				</dl>
@@ -365,6 +394,16 @@ templ adminOrgPage(vm AdminOrgVM) {
 					</form>
 				</section>
 			}
+			if len(vm.Networks) > 0 {
+				<section class="seccion" aria-labelledby="ad-redes-t">
+					<h2 id="ad-redes-t">Redes permitidas</h2>
+					<p>Fuera de estas redes solo se ve lo público de la organización: <span class="mono">{ strings.Join(vm.Networks, ", ") }</span></p>
+					<p class="campo-ayuda">Quítalas si sus dueños se quedaron fuera. Pueden volver a ponerlas.</p>
+					<form method="post" action={ templ.SafeURL("/admin/organizaciones/" + vm.Org.Slug + "/redes/quitar") } hx-confirm="¿Quitar el límite de redes? Se podrá entrar en la organización desde cualquier dirección.">
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar el límite de redes", Type: "submit"})
+					</form>
+				</section>
+			}
 			<section class="seccion" aria-label="Miembros">
 				<ul class="filas" role="list">
 					for _, m := range vm.Members {
@@ -404,4 +443,20 @@ func adminMode(mode string) string {
 		return "nube, varias empresas"
 	}
 	return "una empresa"
+}
+
+// adminUnapplied es el aviso de lo anotado como eliminado que la base todavía tiene (purgados.go).
+templ adminUnapplied(counts string) {
+	if counts != "" {
+		<section class="bienvenida-aviso" aria-labelledby="ad-purga-t">
+			<div>
+				<h2 id="ad-purga-t">Cosas eliminadas que esta base todavía tiene</h2>
+				<p>
+					La lista de lo eliminado tiene líneas sin aplicar ({ counts }). Con <code>JIGHUB_PURGA=contar</code> no se borra
+					nada: lo que haya vuelto con una restauración sigue guardado y a la vista. Arrancar con <code>JIGHUB_PURGA=borrar</code>
+					lo elimina, y además enciende el borrado de lo que su autor borró hace más de 30 días.
+				</p>
+			</div>
+		</section>
+	}
 }

@@ -61,7 +61,29 @@ func installHelp(base *Help, st helpState, maquina string) (*Help, error) {
 		if !strings.Contains(raw, offer) {
 			return nil, fmt.Errorf("ayuda/crear-proyecto: ya no tiene «%s»", offer)
 		}
-		page, err := parseHelp("crear-proyecto", strings.Replace(raw, offer, "", 1))
+		const whole = "\n\nPara traer de una vez **todos los repositorios"
+		before, after, ok := strings.Cut(strings.Replace(raw, offer, "", 1), whole)
+		if !ok {
+			return nil, fmt.Errorf("ayuda/crear-proyecto: ya no tiene el párrafo de traer una cuenta")
+		}
+		_, rest, _ := strings.Cut(after, "\n") // el párrafo es una línea
+		page, err := parseHelp("crear-proyecto", before+"\n"+rest)
+		if err != nil {
+			return nil, err
+		}
+		out = out.withPage(page)
+	}
+	if !st.migrateOpen {
+		raw, err := helpRaw("discusiones.md")
+		if err != nil {
+			return nil, err
+		}
+		before, after, ok := strings.Cut(raw, "\n\nSi el proyecto viene de GitHub, sus discusiones")
+		if !ok {
+			return nil, fmt.Errorf("ayuda/discusiones: ya no tiene el párrafo de migrar")
+		}
+		_, rest, _ := strings.Cut(after, "\n") // el párrafo es una línea
+		page, err := parseHelp("discusiones", before+"\n"+rest)
 		if err != nil {
 			return nil, err
 		}
@@ -189,7 +211,7 @@ func guideFor(guide string, st helpState) (string, error) {
 		section("Traer el código con Importar", "## Traer el código\n\n"+importLater+" Hoy, [crea un proyecto](/nuevo) y sube tu carpeta con «Subir archivos»: entra sin su historia.\n")
 		assisted := "" // sin importar, migrar sigue sirviendo para un proyecto que ya existe
 		if st.migrateOpen {
-			assisted = "## Issues y versiones\n\n[Migrar desde GitHub](/migrar/github) o [desde GitLab](/migrar/gitlab) trae a un proyecto que ya existe sus etiquetas, hitos, issues, versiones y pull requests cerrados. El código todavía no se trae.\n"
+			assisted = "## Issues y versiones\n\n[Migrar desde GitHub](/migrar/github), [desde GitLab](/migrar/gitlab) o [desde Gitea o Forgejo](/migrar/gitea) trae a un proyecto que ya existe sus etiquetas, hitos, issues, versiones y pull requests cerrados. El código todavía no se trae.\n"
 		}
 		section("Migración asistida", assisted)
 		phrase(" Al importar, las fusiones de git se aplanan en un solo cambio.", "")

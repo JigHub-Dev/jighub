@@ -47,7 +47,7 @@ func (s *Server) metaProject(ref ProjectRef, u *store.User, typ, title, desc, pa
 	full := ui.FullName(ref.Org.Slug, p.Slug)
 	return &ui.Meta{
 		Title: title, Description: clip(desc, 200), URL: s.abs(pathq), Type: typ,
-		Image: s.abs(ref.Base() + "/tarjeta.png"), ImageAlt: "Tarjeta de " + full + ": su descripción y el estado de su tronco",
+		Image: s.abs(ref.Base() + "/tarjeta.png"), ImageAlt: "Tarjeta de " + full,
 		NoIndex: !p.Listed,
 	}
 }
@@ -103,7 +103,7 @@ func (s *Server) metaSite(u *store.User, title, desc, pathq string, noindex bool
 	}
 	return &ui.Meta{
 		Title: title, Description: clip(desc, 200), URL: s.abs(pathq), Type: "website",
-		Image: s.abs("/tarjeta.png"), ImageAlt: "jighub: proyectos de jig con el estado de su tronco", NoIndex: noindex,
+		Image: s.abs("/tarjeta.png"), ImageAlt: "jighub: " + portadaTitular, NoIndex: noindex,
 	}
 }
 
@@ -131,12 +131,12 @@ func (s *Server) robotsTxt(w http.ResponseWriter, r *http.Request) {
 	var b strings.Builder
 	b.WriteString("User-agent: *\nAllow: /\n")
 	for _, d := range []string{
-		"/ajustes", "/api/", "/oauth/", "/entrar", "/registro", "/recuperar", "/salir", "/invitacion/", "/avisos", "/para-mirar",
+		"/ajustes", "/api/", "/oauth/", "/entrar", "/registro", "/recuperar", "/salir", "/invitacion/", "/avisos", "/para-mirar", "/hoy", "/preguntas$",
 		"/proyectos", "/orgs/", "/moderacion", "/reportar", "/buscar", "/paleta", "/metrics", "/salud", "/listo",
 		// Dentro de un proyecto o de un perfil: ajustes, escrituras, vistas sin contenido propio y las que cuestan mucho.
 		"/*/*/ajustes", "/*/*/crudo/", "/*/*/historia", "/*/*/comparar", "/*/*/diff-rango/", "/*/*/buscar", "/*/*/estado$", "/*/*/ir$",
 		"/*/*/derivar", "/*/*/reportar", "/*/*/moderacion", "/*/*/discusiones/nueva", "/*/*/estrella", "/*/*/observar", "/*/*/comentarios/", "/*/*/vista-previa",
-		"/*/*/cambio/*/comentarios", "/*/*/cambio/*/vivo", "/*/*/cambio/*/diff.json", "/*/*/cambio/*/motivo.json", "/*/*/propuestas/*/motivo.json", "/*/*/cambio/*/revision", "/*/*/cambio/*/archivos",
+		"/*/*/cambio/*/comentarios", "/*/*/cambio/*/vivo", "/*/*/cambio/*/diff.json", "/*/*/cambio/*/analisis.json", "/*/*/cambio/*/motivo.json", "/*/*/propuestas/*/motivo.json", "/*/*/propuestas/*.patch", "/*/*/propuestas/*.diff", "/*/*/cambio/*/revision", "/*/*/cambio/*/archivos",
 		"/u/*/seguir", "/u/*/bloquear", "/u/*/reportar", "/colecciones/nueva", "/colecciones/*/editar",
 	} {
 		b.WriteString("Disallow: " + d + "\n")

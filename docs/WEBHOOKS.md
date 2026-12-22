@@ -8,7 +8,7 @@ Código: `internal/webhooks` (servicio, entrega, formatos, puente de eventos), `
 ## Alcance y permisos
 
 - **Proyecto**: Ajustes → Webhooks, o `…/projects/{o}/{p}/webhooks` en la API. Pide `project.settings` (mantenedor; un token que lo lleve).
-- **Organización**: Organización → Webhooks (solo la web). Pide `org.settings` (dueño; no puede ir en un token). Recibe los eventos de todos los proyectos de la organización.
+- **Organización**: Organización → Webhooks en la web (`org.settings`, dueño), o `…/orgs/{org}/webhooks` en la API con un token personal que lleve `org.webhooks` (dueño; sin recorte a proyectos). Recibe los eventos de todos los proyectos de la organización.
 - Máximo 20 por proyecto y 20 por organización. Crear, cambiar, rotar el secreto y borrar quedan en la auditoría (`webhook.*`).
 
 ## Filtro por etiqueta
@@ -16,7 +16,7 @@ Código: `internal/webhooks` (servicio, entrega, formatos, puente de eventos), `
 Un webhook puede llevar `labels` (hasta 10 nombres de etiquetas del proyecto, de 1 a 50 caracteres, sin comillas ni comas; en la web, el campo «Etiquetas (opcional, separadas por comas)»). Vacío (lo normal) no filtra.
 Con nombres, el webhook solo recibe los eventos cuyo **sujeto lleva al menos una de esas etiquetas** (sin distinguir mayúsculas; las heredadas de la organización cuentan).
 
-- Aplica a los eventos con sujeto etiquetable: `land.created` y `check.reported` (etiquetas del cambio `@N`), `issue.*`, `comment.created` (etiquetas del objeto comentado) y `proposal.*`. El resto (`verify.*`, `incident.*`, `revert`, `review.concern`, `approval.pending`, `release.published`, `ping`) no tiene sujeto etiquetable: llega siempre.
+- Aplica a los eventos con sujeto etiquetable: `land.created` y `check.reported` (etiquetas del cambio `@N`), `issue.*`, `comment.created` (etiquetas del objeto comentado) y `proposal.*`. El resto (`verify.*`, `incident.*`, `revert`, `review.concern`, `approval.pending`, `release.published`, `deployment`, `ping`) no tiene sujeto etiquetable: llega siempre.
 - Las etiquetas del sujeto se miran **al emitir**: lo que se etiquetó después no cambia lo ya entregado. `issue.opened` sale tras abrir el issue, con sus etiquetas ya puestas si las trae.
 - Si la consulta de etiquetas falla, el evento se entrega igual (un fallo no debe esconder un evento).
 - Código: `Event.Labels` y `Event.LabelsUnknown` los rellena `Bridge.withLabels` con `labels.Service.ForSubjects`; `Service.emit` decide con `labelsMatch(filtro, etiquetas)`. Columna `webhooks.labels text[]`.
@@ -26,19 +26,35 @@ Con nombres, el webhook solo recibe los eventos cuyo **sujeto lleva al menos una
 
 | Tipo | Origen | Cuándo |
 |---|---|---|
-| `land.created` | Hub (Watcher ← `folders`/`log` de jig) | Entra un `@N` de land |
+| `land.created` | Hub (Watcher ← `folders`/`log` de jig) | Entra un `@N` de land (no la historia subida desde git, abajo) |
+| `history.uploaded` | Hub (`internal/live/historia.go`) | Alguien subió historia con `jig git upload`: **uno por subida**. `data`: `from`, `to` (los `@N`), `url` |
 | `verify.green`, `verify.red` | Watcher (`verify_status.last_run`) | Corrida nueva del verificador (solo si es de hace menos de 15 min: tras un reinicio no se repite la última) |
 | `incident.opened`, `incident.closed` | Hub | Abre y cierra el incidente |
 | `revert` | Hub | El servidor revirtió un cambio |
 | `review.concern` | Hub | Nota de revisión con reparos |
-| `approval.pending` | Hub | Un land espera aprobación de zona |
+| `approval.pending` | Hub | Un land espera aprobación de zona (si es de otro tronco, `data.trunk` lo dice y `data.id` es de ese tronco) |
 | `issue.opened` | `issues.Service.OnOpen` | Issue nuevo (con etiquetas y asignados ya puestos) |
 | `issue.closed`, `issue.reopened` | `conv.SetHook` (entrada de línea de tiempo) | |
 | `comment.created` | `conv.SetHook` | Comentario nuevo en cualquier objeto con conversación (land, issue, propuesta, discusión) |
 | `proposal.opened/updated/merged/closed/reopened` | `conv.SetHook` | Eventos de la línea de tiempo de la propuesta. Una que nació borrador da `proposal.opened` al marcarla lista por primera vez |
 | `release.published` | `releases.Service.OnPublish` (`Bridge.ReleasePublished`) | Se publica una versión: al crearla ya publicada o al publicar un borrador (un borrador no emite). `data`: `name`, `title`, `tx`, `prerelease`, `url` |
-| `check.reported` | `checks.Service.OnReport` (`Bridge.CheckReported`) | Una CI reportó o cambió un check sobre un `@N` (`POST …/changes/{tx}/checks`). `data`: `tx`, `name`, `state` (`pending`, `success`, `failure`, `error`), `summary`, `url` (el enlace de detalle de la CI; si no lo trajo, la página del cambio). En el chat va en rojo si `failure` o `error`. Un reporte idéntico al anterior no se emite |
+| `check.reported` | `checks.Service.OnReport` (`Bridge.CheckReported`) | Una CI reportó o cambió un check sobre un `@N` (`POST …/changes/{tx}/checks`). `data`: `tx`, `name`, `state` (`pending`, `success`, `failure`, `error`), `summary`, `url` (el enlace de detalle de la CI; si no lo trajo, la página del cambio). En el chat va en rojo si `failure` o `error`. Un reporte idéntico al anterior no se emite. El check `jighub/analisis`, que solo ve quien tiene `project.land`, no lo emite |
+| `deployment` | `deployments.Service.OnEvent` (`Bridge.DeploymentChanged`) | Se apunta un despliegue o cambia de estado. `data`: `id`, `environment`, `action` (`requested` espera visto bueno, `authorized` listo para aplicar, `status`, `rejected`), `state`, `tx`, `rollback`, `url`. No lleva la nota ni el enlace al registro. En «recoger eventos» solo lo ven los miembros. No cuenta para «Solo excepciones» ni para el filtro de etiquetas |
+| `analysis.security` | `analysis.Service.OnAlert` (`Bridge.AnalysisAlert`) | Un informe SARIF trae resultados de seguridad críticos o altos de los que no se había avisado. `data`: `tx`, `count`, `critical`, `high`, `tool` (sin formato ni enlaces), `url`. **No lo incluye «Todos los eventos» (`*`)**: se marca aparte, y ponerlo, cambiar ese webhook o leer sus entregas por la API pide `project.land` además de `project.settings`. No pasa por «recoger eventos» ni por la actividad |
 | `ping` | Botón «Enviar prueba» | No se elige: lo recibe cualquier webhook |
+
+### Historia subida desde git
+
+`jig git upload` a un proyecto de jighub entra un `@N` por confirmación. Se reconocen por la tarea `subida desde git` con SHA de origen (`jigd.Record.Uploaded`; un
+token de red no puede declarar ese SHA) y el índice del tronco los guarda como `import`, con sus filas en `source_commits`, como la importación desde git.
+
+- **Webhooks, avisos y «recoger eventos»**: un solo `history.uploaded` (aviso «historia»: a quien administra el proyecto y a quien pidió verlo todo) cuando la
+  subida lleva un minuto sin crecer. Si tu CI construye con `land.created`, suscríbela también a `history.uploaded` y construye `to`.
+- **No pasa**: `land.created`, resúmenes de tarea, `fixes`/`closes`, referencias `#N`, menciones, topes por agente, avisos de rutas seguidas, actividad,
+  estadísticas, reputación, «en movimiento» ni las notas de versión generadas. Los autores se muestran como texto y no se enlazan a ninguna cuenta.
+- **Sí pasa**: la revisión de claves recorre la historia (una clave vieja sigue filtrada; en esos cambios avisa solo a quien mantiene), el índice de código,
+  las dependencias y el espejo saliente la incluyen, y las tareas `on: land` y `on: green` corren sobre la punta, no sobre cada `@N`.
+- Una subida posterior de más confirmaciones se trata igual y deja su propio `history.uploaded`.
 
 Si el comentario se borra, se oculta o se edita después de emitirse `comment.created`, los reintentos, los reenvíos y el historial de entregas van sin `body`. Lo que ya salió no se puede retirar.
 
@@ -62,6 +78,14 @@ un comentario. Añade el tipo a `webhooks.Types` (y a `Summarize` para el chat).
 - **Cupo manual**: cada webhook admite 10 pruebas y reenvíos, juntos, por minuto, y cada organización 30, desde la web o la API (429 `rate_limited` con `Retry-After`).
 - **Seguridad del destino**: solo `https`, sin usuario ni contraseña, y la conexión se rechaza si resuelve a una IP privada, de bucle, local, multicast o CGNAT (se comprueba al conectar, no solo al guardar). Sin proxy. Para instalaciones internas: `JIGHUB_WEBHOOKS_ALLOW_PRIVATE=true` (en modo dev ya vale).
 
+## Plantilla del cuerpo (formato `json`)
+
+`body_template` (columna `webhooks.body_template`; en la web, «Plantilla del cuerpo») sustituye el cuerpo del evento por un JSON propio con marcadores `{{campo}}` o `{{campo|N}}`. Diseño y garantías: `docs/diseno/WEBHOOKS-PLANTILLA.md`; código: `internal/webhooks/template.go`. Los chats no la admiten (422).
+
+- Campos: `webhooks.TemplateFields` (lista cerrada, todos del evento que ya recibe el webhook).
+- Se valida al guardar; `POST …/webhooks/template-preview` (`body_template`, `event`) y «Vista previa» la rellenan con un evento inventado sin enviar.
+- La firma va sobre el cuerpo final. El historial guarda el evento, no el cuerpo rellenado: reintentos y reenvíos usan la plantilla vigente.
+
 ## Slack y Discord
 
 `format` = `slack` o `discord` envía un mensaje listo (mrkdwn con bloques, o un embed con color y marca de tiempo) en vez del evento. **Por defecto solo excepciones**:
@@ -73,6 +97,10 @@ El texto que escribe la gente va escapado: no menciona a nadie (`<!channel>`, `@
 ## Insignia SVG
 
 `/{org}/{proyecto}/insignia/verde.svg` (`docs/COMUNIDAD-WEB.md`): «tronco | verde @142», «sin probar (N)», «incidente» o «sin verificador». Solo de proyectos públicos. El estado en palabras (`green`, `red`, `unverified`) también sale en la API: `GET …/trunk` y `…/swarm` (`api.StatusOf`).
+
+## Telegram
+
+`format` = `telegram` escribe con un bot en un chat: en lugar de `url` pide `token` y `chat_id`. El token se guarda cifrado y no se vuelve a mostrar; el mensaje es texto plano sin vista previa, y ante un 429 se espera lo que pida Telegram. Detalle: `docs/diseno/WEBHOOKS-TELEGRAM.md`.
 
 ## Probar en local
 

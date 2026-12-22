@@ -71,17 +71,45 @@ const (
 	KindAppealResult Kind = "apelacion-resuelta"
 	// KindOrgBlock: la organización bloqueó a una persona en todos sus proyectos; lee el motivo. Va solo a `Targets`, sin proyecto.
 	KindOrgBlock Kind = "bloqueo-org"
-	// KindIssueOpened: se abrió un issue. No avisa a nadie: es el hecho que sale por webhook.
+	// KindSnippetComment: comentaron un fragmento suelto. Sin proyecto; va solo a `Targets`, que ya pueden verlo.
+	KindSnippetComment Kind = "comentario-fragmento"
+	// KindIssueOpened: se abrió un issue. Sale por webhook y llega a quien mantiene: en un resumen del día o, si lleva la etiqueta
+	// de seguridad (`Data["urgent"]`), al momento (issues_nuevas.go).
 	KindIssueOpened Kind = "issue-abierto"
+	// KindDependency: hay un fallo crítico o alto nuevo en una dependencia. Va solo a `Targets` (quien mantiene), agrupado.
+	KindDependency Kind = "dependencia"
+	// KindDeployment: un despliegue espera visto bueno o una vuelta atrás espera a quien la aplique (van a quienes aprueban), o
+	// se aprobó, rechazó o falló el que alguien pidió (va a `Targets`).
+	KindDeployment Kind = "despliegue"
 	// KindAccess: alguien le dio a una persona acceso a un proyecto o a una organización. Va solo a `Targets`.
 	KindAccess Kind = "acceso"
 	// KindLand: un land de un agente entró. Nunca avisa solo: se acumula en un resumen por tarea.
 	KindLand Kind = "land"
+	// KindHistory: alguien subió historia de git (`jig git upload`). Uno por subida, traiga las confirmaciones que traiga
+	// (internal/live/historia.go). Va a quien administra el proyecto y a quien pidió verlo todo.
+	KindHistory Kind = "historia"
 	// KindStorage: un dueño se acerca a su tope de espacio. No es de ningún proyecto; lo escribe internal/espacio.
 	KindStorage Kind = "espacio"
 	// KindFollowDigest: el resumen semanal de lo que hicieron las cuentas que una persona sigue (COMUNIDAD §8). Va solo a
 	// `Targets`, una vez por semana, y solo si hubo algo que contar. Una estrella o un seguidor nuevo no tienen tipo: no avisan.
 	KindFollowDigest Kind = "digest-seguidos"
+	// KindDayDigest: el correo diario de «Hoy», solo para quien lo encendió (hoy.go). Va a `Targets`, una vez al día.
+	KindDayDigest Kind = "resumen-dia"
+	// KindFilter: entraron issues en un filtro guardado con aviso (internal/jobs/filtros.go). Va solo a `Targets`, con el nombre del
+	// filtro y los números, sin títulos; a nadie más se le anuncia.
+	KindFilter Kind = "filtro"
+	// KindQuestion: un agente pregunta y espera respuesta. No es un evento (ni webhook ni actividad, que ve más gente que los
+	// miembros): el aviso lo escribe internal/issues para quien responde por el agente y se cierra al responder, retirar o caducar.
+	KindQuestion Kind = "pregunta"
+	// KindAgentLimit: un agente quedó parado por un tope (internal/topesagente). Sin proyecto; va solo a `Targets`, quien
+	// responde por él.
+	KindAgentLimit Kind = "tope-agente"
+	// KindRecurringOff: se apagó un issue que se repite porque quien lo puso ya no puede abrirlo. No es un evento: lo escribe
+	// internal/automations para quien mantiene el proyecto, una vez.
+	KindRecurringOff Kind = "repeticion"
+	// KindExpiry: una credencial va a caducar o acaba de hacerlo (internal/caducidad). Sin proyecto; va solo a `Targets`, quien
+	// la administra.
+	KindExpiry Kind = "caducidad"
 	// KindDigest es el tipo de la notificación agrupada (no es un evento).
 	KindDigest Kind = "resumen-tarea"
 )
@@ -93,7 +121,7 @@ const StalledAfter = 2 * time.Hour
 const StuckAfter = 10 * time.Minute
 
 // MailKinds son los tipos de aviso inmediato de los que cada persona puede apagar el correo, en el orden de sus ajustes.
-var MailKinds = []Kind{KindApproval, KindIncident, KindRevert, KindRepair, KindStalled, KindStuck, KindProposal, KindAppRequest}
+var MailKinds = []Kind{KindApproval, KindIncident, KindRevert, KindRepair, KindStalled, KindStuck, KindProposal, KindAppRequest, KindDeployment, KindHistory}
 
 // Urgency dice cómo se entrega.
 type Urgency string
@@ -312,7 +340,7 @@ func Plan(ev Event, who Who) []Delivery {
 		out = append(out, Delivery{User: u, Urgency: urg, Group: group})
 	}
 	switch ev.Kind {
-	case KindMention, KindReport, KindAppeal, KindSanction, KindAppealResult, KindOrgBlock, KindSecurity, KindAppRequest, KindAccess:
+	case KindMention, KindReport, KindAppeal, KindSanction, KindAppealResult, KindOrgBlock, KindSecurity, KindAppRequest, KindAccess, KindDependency, KindFilter, KindLeak, KindSnippetComment, KindExpiry, KindAgentLimit:
 		for _, u := range ev.Targets {
 			add(u, Immediate, "")
 		}
@@ -324,6 +352,22 @@ func Plan(ev Event, who Who) []Delivery {
 		for _, u := range ev.Targets {
 			add(u, Summary, "")
 		}
+	case KindDayDigest: // lo pidió aparte: no depende de la frecuencia de resúmenes
+		for _, u := range ev.Targets {
+			add(u, Immediate, "")
+		}
+	case KindIssueOpened:
+		for _, u := range who.Approvers {
+			if who.Level[u] == LevelSilent {
+				continue
+			}
+			if ev.Data["urgent"] == true {
+				add(u, Immediate, "")
+				continue
+			}
+			day, _ := ev.Data["day"].(string)
+			add(u, Summary, issueGroup(ev.Project.ID, day))
+		}
 	case KindDecision:
 		for _, u := range ev.Targets {
 			add(u, Immediate, "")
@@ -331,7 +375,7 @@ func Plan(ev Event, who Who) []Delivery {
 		for _, u := range who.Responsible {
 			add(u, Immediate, "")
 		}
-	case KindProposal:
+	case KindProposal, KindDeployment:
 		targets := ev.Targets
 		if len(targets) == 0 {
 			targets = who.Approvers
@@ -366,6 +410,17 @@ func Plan(ev Event, who Who) []Delivery {
 		}
 		for _, u := range targets {
 			add(u, Immediate, "")
+		}
+	case KindHistory:
+		for _, u := range who.Approvers {
+			if who.Level[u] != LevelSilent && !who.Muted[u] {
+				add(u, Immediate, "")
+			}
+		}
+		for _, u := range who.Members {
+			if who.Level[u] == LevelAll && !who.Muted[u] {
+				add(u, Immediate, "")
+			}
 		}
 	case KindLand:
 		for _, u := range who.Members {
@@ -411,7 +466,7 @@ func (h *Hub) deliver(ctx context.Context, ev Event, row store.Event) error {
 		}
 		// Venga de Targets o de un rol, el aviso de un proyecto solo llega a quien lo lee ahora.
 		if pid != nil && !AboutAccount(ev.Kind) {
-			if ok, err := readers.User(ctx, d.User, *pid); err != nil {
+			if ok, err := readers.UserSees(ctx, d.User, string(ev.Kind), *pid); err != nil {
 				failed = append(failed, fmt.Errorf("permiso de %s: %w", d.User, err))
 				continue
 			} else if !ok {
@@ -466,6 +521,9 @@ func (h *Hub) write(ctx context.Context, q store.Querier, d Delivery, ev Event, 
 	if ev.Tx > 0 {
 		v := int64(ev.Tx)
 		txp = &v
+	}
+	if d.Group != "" && ev.Kind == KindIssueOpened {
+		return h.upsertIssueDigest(ctx, q, d, ev, row)
 	}
 	if d.Group != "" {
 		return h.upsertDigest(ctx, q, d, ev, row, txp)
@@ -588,7 +646,7 @@ func DigestTitle(d Digest) string {
 func (h *Hub) who(ctx context.Context, ev Event) (Who, error) {
 	w := Who{Level: map[uuid.UUID]Level{}, Muted: map[uuid.UUID]bool{}}
 	var err error
-	needMembers := ev.Kind == KindIncident || ev.Kind == KindLand
+	needMembers := ev.Kind == KindIncident || ev.Kind == KindLand || ev.Kind == KindIssueOpened || ev.Kind == KindHistory
 	if needMembers {
 		if w.Members, err = h.dir.Members(ctx, ev.Project); err != nil {
 			return w, err
@@ -616,7 +674,7 @@ func (h *Hub) who(ctx context.Context, ev Event) (Who, error) {
 		}
 	}
 	switch ev.Kind {
-	case KindApproval, KindRevert, KindRepair, KindConcern, KindProposal, KindStalled, KindStuck:
+	case KindApproval, KindRevert, KindRepair, KindConcern, KindProposal, KindStalled, KindStuck, KindDeployment, KindIssueOpened, KindHistory:
 		if w.Approvers, err = h.dir.Approvers(ctx, ev.Project); err != nil {
 			return w, err
 		}
@@ -683,6 +741,13 @@ func (h *Hub) responsible(ctx context.Context, ev Event, human string) ([]uuid.U
 	}
 	if rs, err := h.responsibleOfChange(ctx, ev); err != nil || len(rs) > 0 {
 		return rs, err
+	}
+	// En un cambio traído de git los nombres los escribió cualquiera: no señalan a ninguna cuenta.
+	if ev.Tx > 0 {
+		imported, err := h.q.IsImportedChange(ctx, store.IsImportedChangeParams{ProjectID: ev.Project.ID, Tx: int64(ev.Tx)})
+		if err != nil || imported {
+			return nil, err
+		}
 	}
 	return h.dir.Responsible(ctx, ev.Project, ev.Actor, human)
 }

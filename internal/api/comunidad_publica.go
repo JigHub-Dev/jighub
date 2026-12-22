@@ -112,6 +112,8 @@ type orgProfileJSON struct {
 	Following   *bool  `json:"following,omitempty"` // solo con token
 	Projects    int    `json:"projects"`            // los que puedes leer
 	URL         string `json:"url"`
+	// DiscussionsProject es el proyecto del que salen sus discusiones, si puedes leerlo.
+	DiscussionsProject string `json:"discussions_project,omitempty"`
 }
 
 type exploreProjectJSON struct {
@@ -555,6 +557,9 @@ func (a *API) orgPublicProfile(w http.ResponseWriter, r *http.Request, c caller)
 		}
 	}
 	out := orgProfileJSON{Slug: org.Slug, Name: org.Name, Description: org.Description, Projects: n, URL: a.webURL("/" + org.Slug)}
+	if p, on := accounts.OrgDiscussionsProject(ctx, a.d.Q, a.d.Authz, org, c.actor); on {
+		out.DiscussionsProject = p.Slug
+	}
 	if f, err := a.d.Q.CountFollowersOfOrg(ctx, &org.ID); err == nil {
 		out.Followers = int(f)
 	}
@@ -630,6 +635,11 @@ func (a *API) exploreProjects(w http.ResponseWriter, r *http.Request, c caller) 
 		a.failCommunity(w, err)
 		return
 	}
+	ok(w, Page[exploreProjectJSON]{Data: a.exploreItems(cards), NextCursor: pg.NextCursor})
+}
+
+// exploreItems es un proyecto de cada tarjeta, como los devuelven Explorar y las colecciones.
+func (a *API) exploreItems(cards []community.Card) []exploreProjectJSON {
 	out := make([]exploreProjectJSON, 0, len(cards))
 	for _, cd := range cards {
 		topics := append([]string{}, cd.Project.Topics...)
@@ -638,7 +648,7 @@ func (a *API) exploreProjects(w http.ResponseWriter, r *http.Request, c caller) 
 			Topics: topics, Stars: cd.Stars, Watchers: cd.Watchers, Forks: cd.Forks, Agents24h: cd.Agents24h, Health: cd.Health,
 			Green: cd.LastRunOK, LastGreenAt: cd.LastOKAt, URL: a.webURL(cd.Base())})
 	}
-	ok(w, Page[exploreProjectJSON]{Data: out, NextCursor: pg.NextCursor})
+	return out
 }
 
 func (a *API) topicList(w http.ResponseWriter, r *http.Request, c caller) {

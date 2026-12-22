@@ -51,7 +51,7 @@ func (p Preset) Thumb() []Shape {
 			}
 			out = append(out, Shape{X: bx, Y: by, W: side, H: side, R: r, Fill: c.accent, Stroke: "none"})
 			h = side
-		case "fijados":
+		case "fijados", "proyectos":
 			switch b.Variant {
 			case "lista":
 				for i := range 2 {

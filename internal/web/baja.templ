@@ -3,6 +3,7 @@ package web
 import (
 	"strings"
 
+	"github.com/google/uuid"
 	"jighub/internal/accounts"
 	"jighub/internal/web/ui"
 )
@@ -34,7 +35,7 @@ templ closeAccountPage(vm ClosingVM) {
 			}
 			@closingEffects(vm.Plan)
 			if len(vm.Plan.Blockers) == 0 {
-				@closingForm(vm.Plan)
+				@closingForm(vm.Plan, vm.JigIDs)
 			}
 		</div>
 	}
@@ -105,7 +106,7 @@ templ closingEffects(p accounts.ClosingPlan) {
 	</section>
 }
 
-templ closingForm(p accounts.ClosingPlan) {
+templ closingForm(p accounts.ClosingPlan, jigIDs map[uuid.UUID]string) {
 	<section class="seccion zona-peligro" aria-labelledby="confirmar-t">
 		<h2 id="confirmar-t">Borrar</h2>
 		@ui.Form(ui.FormProps{Action: "/ajustes/borrar", Attrs: templ.Attributes{"hx-boost": "false"}}) {
@@ -119,6 +120,7 @@ templ closingForm(p accounts.ClosingPlan) {
 					for _, pr := range p.Projects {
 						<label class="opcion">
 							<input type="checkbox" name="proyecto" value={ pr.Project.ID.String() }/>
+							<input type="hidden" name={ "jig_" + pr.Project.ID.String() } value={ jigIDs[pr.Project.ID] }/>
 							<span>
 								Borrar { pr.Name }
 								if pr.Others > 0 {
@@ -147,10 +149,17 @@ templ closingForm(p accounts.ClosingPlan) {
 	</section>
 }
 
-templ accountClosedPage(handle string) {
+templ accountClosedPage(handle string, deleted []string) {
 	@authLayout("Cuenta borrada") {
 		<h1>Cuenta borrada</h1>
 		<p>Tus sesiones y tokens ya no sirven. Lo que escribiste en proyectos de otros queda firmado como { handle }.</p>
+		if len(deleted) > 0 {
+			<ul>
+				for _, d := range deleted {
+					<li>{ d }</li>
+				}
+			</ul>
+		}
 		<p><a href="/">Ir al inicio</a></p>
 	}
 }

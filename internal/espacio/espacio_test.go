@@ -31,6 +31,7 @@ type jigMemoria struct {
 	usageErr error
 	quotaErr error
 	gone     map[string]bool // proyectos que jig ya no tiene
+	uploads  map[string]int64
 }
 
 func (j *jigMemoria) Usage(_ context.Context, p string) (jigd.ProjectUsage, error) {
@@ -42,7 +43,7 @@ func (j *jigMemoria) Usage(_ context.Context, p string) (jigd.ProjectUsage, erro
 	if j.gone[p] {
 		return jigd.ProjectUsage{}, &jigd.Error{Op: "usage", Code: "NotFound", Message: p}
 	}
-	u := jigd.ProjectUsage{Project: p, Bytes: j.bytes[p], Changes: j.changes[p]}
+	u := jigd.ProjectUsage{Project: p, Bytes: j.bytes[p], Changes: j.changes[p], UploadBytes: j.uploads[p]}
 	if q := j.quota[p]; q > 0 {
 		u.QuotaBytes = &q
 	}
@@ -66,7 +67,7 @@ func (j *jigMemoria) SetProjectQuota(_ context.Context, p string, bytes int64) e
 func (j *jigMemoria) land(p string, n int64) bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if q := j.quota[p]; q > 0 && n > 0 && j.bytes[p]+n > q {
+	if q := j.quota[p]; q > 0 && n > 0 && j.bytes[p]+j.uploads[p]+n > q {
 		return false
 	}
 	j.bytes[p] += n
@@ -282,6 +283,53 @@ func TestElTopeEsDeLaPersona(t *testing.T) {
 	ov, err := e.svc.Overview(context.Background(), espacio.Person(bea.ID))
 	if err != nil || ov.Used() != 0 || len(ov.Projects) != 1 || len(ov.Releases) != 0 {
 		t.Fatalf("lo de bea: %+v %v", ov, err)
+	}
+}
+
+// Lo subido que no entró cuenta, una sola vez con lo apartado para el `land` que lo sube, y sin el dato no se dice nada.
+func TestLasSubidasSinEntrarCuentan(t *testing.T) {
+	e := newEnv(t, 10)
+	ctx := context.Background()
+	ana := e.person("ana")
+	org := e.org("ana", "gratis", ana)
+	p := e.project(org, "app")
+	e.svc.CanRead = func(context.Context, uuid.UUID, store.Project) bool { return true }
+	owner := espacio.Person(ana.ID)
+	e.jig.bytes["ana-app"] = 2 * mb
+
+	if why := e.svc.Explain(ctx, org.ID, ana.ID, 0); strings.Contains(why, "subidas que todavía no entraron") {
+		t.Fatalf("sin subidas no se dice cuánto: %s", why)
+	}
+	done, err := e.svc.HoldLand(ctx, org.ID, p.ID, 4*mb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.jig.uploads = map[string]int64{"ana-app": 4 * mb}
+	if st := e.balance(owner); st.Used() != 6*mb || st.Uploads() != 0 {
+		t.Fatalf("lo apartado y lo subido son lo mismo: %d %d", st.Used(), st.Uploads())
+	}
+	done(false) // el cambio no entró y lo subido sigue en jig
+	st := e.balance(owner)
+	if st.Used() != 6*mb || st.Uploads() != 4*mb {
+		t.Fatalf("lo que no entró sigue contando: %d %d", st.Used(), st.Uploads())
+	}
+	if q := e.jig.quota["ana-app"]; q != 10*mb {
+		t.Fatalf("el tope del proyecto incluye sus subidas: %d", q)
+	}
+	wantFull(t, e.svc.CheckRoom(ctx, org.ID, 5*mb))
+	why := e.svc.Explain(ctx, org.ID, ana.ID, 5*mb)
+	for _, want := range []string{"ocupa 6 MB de 10 MB", "4 MB son subidas que todavía no entraron", espacio.UploadsRule} {
+		if !strings.Contains(why, want) {
+			t.Fatalf("falta %q: %s", want, why)
+		}
+	}
+	e.svc.CanRead = func(context.Context, uuid.UUID, store.Project) bool { return false }
+	if why := e.svc.Explain(ctx, org.ID, ana.ID, 5*mb); strings.Contains(why, "subidas que todavía") {
+		t.Fatalf("de lo que no se puede ver no se da detalle: %s", why)
+	}
+	e.jig.uploads = nil // caducaron
+	if st := e.balance(owner); st.Used() != 2*mb {
+		t.Fatalf("al caducar dejan de contar: %d", st.Used())
 	}
 }
 

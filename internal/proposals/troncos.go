@@ -90,8 +90,11 @@ const checkSync = "tronco-sync" // registro del último intento de subir una ver
 // aprobó correr las pruebas de esta versión (`ChecksOK` se borra con cada versión nueva), o si quien la propone puede entrar
 // cambios en el proyecto. Es el punto común: lo cumplen todas las subidas menos «Unir», que es la aprobación misma.
 func (s *Service) mayRun(ctx context.Context, p store.Project, pr Proposal) bool {
+	// La aprobación deja de valer si desde entonces el proyecto lo prueba la máquina de otra persona (maquinas.go).
 	if pr.ChecksOK != "" {
-		return true
+		if owners, err := s.RunnerOwners(ctx, p); err == nil && RunnerVeto(owners, pr.ChecksOK) == "" {
+			return true
+		}
 	}
 	// El código que viene de un proyecto de otra organización pide aprobación aunque lo traiga alguien con permiso, y lo sigue
 	// pidiendo en las versiones siguientes. Una fuente que no se ve desde aquí es de fuera.
@@ -149,6 +152,7 @@ func (s *Service) kickTrunk(req context.Context, p store.Project, actor store.Us
 			if synced {
 				s.changed(p, number)
 			}
+			s.kickAutoMerge(ctx, p, number) // si al subirla se supo que no tendrá verificación, la unión pedida se quita
 			return busy
 		}
 		for attempt() && wait {
@@ -340,6 +344,17 @@ func (s *Service) failSync(ctx context.Context, pr Proposal, why string, transie
 	return why
 }
 
+// publicRefusal es la negativa tal como se anota en la propuesta, que la ve quien la ve a ella: lo retenido por una clave no
+// dice de qué tipo es ni dónde está.
+func publicRefusal(err error) (string, bool) {
+	msg, ok := filtro.Refusal(err)
+	var je *jigd.Error
+	if ok && errors.As(err, &je) && je.Code == jigd.CodeSecretHeld {
+		msg = "La versión no entró en la copia de prueba: el proyecto la retuvo al revisarla. Quien mantiene el proyecto ve el motivo en Claves."
+	}
+	return msg, ok
+}
+
 // fileOp es lo que hay que dejar en un tronco: un archivo con su contenido o su borrado.
 type fileOp struct {
 	path    string
@@ -473,7 +488,7 @@ func (s *Service) landRevision(ctx context.Context, p store.Project, actor store
 		landed, err = s.jig.Land(ctx, in)
 	}
 	if err != nil {
-		if msg, ok := filtro.Refusal(err); ok {
+		if msg, ok := publicRefusal(err); ok {
 			return row, s.failSync(ctx, pr, msg, false), false
 		}
 		var je *jigd.Error
@@ -657,7 +672,7 @@ func (s *Service) trunkChecks(ctx context.Context, p store.Project, pr Proposal,
 		out = append(out, Check{Name: "verde", State: state, Title: "Verificación previa", Detail: detail})
 	case det.HasIncident():
 		out = append(out, Check{Name: "verde", State: "fail", Title: "Verificación previa: falló", Detail: fmt.Sprintf("El verificador abrió un incidente en %s (va en @%d). Se ve en ese tronco, en Troncos.", row.Name, det.Tip)})
-	case det.Green != nil && *det.Green >= uint64(row.Tip):
+	case verified(det, row):
 		out = append(out, Check{Name: "verde", State: "ok", Title: "Verificación previa: verde", Detail: fmt.Sprintf("%s@%d pasó la verificación antes de unirla.", row.Name, row.Tip)})
 	default:
 		last := "ninguno todavía"
@@ -732,6 +747,7 @@ func (s *Service) ReconcileTrunks(ctx context.Context, p store.Project) ([]int, 
 				if r.Seen != "" {
 					changed = append(changed, int(r.ProposalNumber))
 				}
+				s.recheck(ctx, p, int(r.ProposalNumber))
 			}
 		}
 	}

@@ -1,6 +1,6 @@
 // Package e2e prueba el recorrido completo de jighub de punta a punta con piezas reales: el servidor HTTP de jighub (el mismo cableado
 // que cmd/jighub: web, vigilante de jigd, cola de trabajos), PostgreSQL de pruebas y un `jigd` real con hogar temporal propio,
-// manejado con la CLI de jig. Ver docs/PRUEBAS-E2E.md.
+// del lado del servidor y con un `jig runner`. Ver docs/PRUEBAS-E2E.md.
 package e2e
 
 import (
@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -135,13 +134,14 @@ func TestJourney(t *testing.T) {
 	t.Setenv("JIGHUB_METRICS_TOKEN", "token-de-prueba-e2e")
 
 	jd := startJigd(t)
-	// El proyecto existe en jigd antes de que arranque jighub (lo normal: jig import, y jighub lo registra al arrancar).
+	// El proyecto existe en jigd antes de que arranque jighub, que lo registra al arrancar.
 	// Su jig.toml enciende el verificador: pasa salvo que exista `flag` y el árbol contenga BAD (así se fabrica una reversión).
-	jd.Import(project, map[string]string{
+	jd.Create(project, map[string]string{
 		"README.md": "# Proyecto e2e\n\nTexto de portada que viene del README del tronco.\n",
 		"jig.toml": "[commands]\ncheck = \"true\"\ntest = \"true\"\n\n[verify]\nenabled = true\nmode = \"manual\"\n" +
 			"command = \"sh -c 'test ! -e " + jd.flag + " || test ! -e BAD'\"\ntimeout_s = 60\nmin_pause_s = 1\n",
 	})
+	jd.StartRunner()
 	st := startJighub(t, jd)
 	browser := newClient(t, st.base, st.addr)
 	t.Run("operacion", func(t *testing.T) { operacionPrevia(t, browser) })
@@ -242,7 +242,7 @@ func proyecto(t *testing.T, c *client, jd *jigdEnv) {
 	has(t, c.get("/"+org+"/"+project+"/tronco"), 200, "@1")
 
 	// Registrar a mano otro proyecto de jigd desde la página de la organización (SyncAll lo haría solo al arrancar).
-	jd.Import("e2e-dos", map[string]string{"README.md": "# Dos\n\nSegundo proyecto registrado por el formulario.\n"})
+	jd.Create("e2e-dos", map[string]string{"README.md": "# Dos\n\nSegundo proyecto registrado por el formulario.\n"})
 	r := c.form("/orgs/"+org+"/proyectos", url.Values{"jigd": {"e2e-dos"}, "slug": {"dos"}, "nombre": {"Dos"}, "visibilidad": {"private"}})
 	if r.Code != 303 {
 		t.Fatalf("registrar proyecto: %d %s", r.Code, clip(r.Body))
@@ -277,13 +277,8 @@ func issueConLand(t *testing.T, c *client, jd *jigdEnv) {
 	// `fixes` solo cierra con el permiso de la cuenta que entra el cambio: un land sin token es de quien tenga vinculado el nombre.
 	vincularAgente(t, c, "e2e-agente")
 
-	dir := jd.start("arreglar el guardado #"+strconv.Itoa(n), project)
-	if err := os.WriteFile(filepath.Join(dir, "guardar.txt"), []byte("arreglado\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out := jd.must(dir, "Se guardaba antes de validar.\n", "land", "arregla el guardado; fixes #"+strconv.Itoa(n), "--notes", "-")
-	if !strings.Contains(out, "Entró @2") {
-		t.Fatalf("el land debía entrar como @2:\n%s", out)
+	if tx := jd.entra("arregla el guardado; fixes #"+strconv.Itoa(n), "Se guardaba antes de validar.\n", map[string]string{"guardar.txt": "arreglado\n"}); tx != 2 {
+		t.Fatalf("el land debía entrar como @2: @%d", tx)
 	}
 
 	// El land llega a la web (tronco y página del cambio) sin estar en verde.
@@ -314,7 +309,7 @@ func issueConLand(t *testing.T, c *client, jd *jigdEnv) {
 	has(t, c.get("/"+org+"/"+project+"/issues/"+strconv.Itoa(n)), 200, "@2", "lo arregló (cerró el issue)")
 
 	// El @verde sobre @2 es de donde parte la reversión de abajo.
-	jd.verify(project)
+	jd.Verify(project, "")
 	if got := issueState(c, title); got != "closed" {
 		t.Fatalf("probar después no toca el issue, pero está %s", got)
 	}
@@ -344,13 +339,8 @@ func reversion(t *testing.T, c *client, jd *jigdEnv) {
 	if err := os.WriteFile(jd.flag, []byte("x"), 0o644); err != nil { // arma la falla
 		t.Fatal(err)
 	}
-	dir := jd.start("arreglo que rompe #"+strconv.Itoa(n), project)
-	if err := os.WriteFile(filepath.Join(dir, "BAD"), []byte("rompe\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out := jd.must(dir, "", "land", "fixes #"+strconv.Itoa(n)+": rompe el tronco")
-	if !strings.Contains(out, "Entró @3") {
-		t.Fatalf("el land debía entrar como @3:\n%s", out)
+	if tx := jd.entra("fixes #"+strconv.Itoa(n)+": rompe el tronco", "", map[string]string{"BAD": "rompe\n"}); tx != 3 {
+		t.Fatalf("el land debía entrar como @3: @%d", tx)
 	}
 	eventually(t, 30*time.Second, "el issue se cierra al entrar @3", func() string {
 		if got := issueState(c, title); got != "closed" {
@@ -358,7 +348,7 @@ func reversion(t *testing.T, c *client, jd *jigdEnv) {
 		}
 		return ""
 	})
-	jd.verify(project) // falla, culpable @3, jigd lo revierte con @4
+	jd.Verify(project, "") // falla, culpable @3, jigd lo revierte con @4
 	eventually(t, 30*time.Second, "el tronco muestra la reversión @4", func() string {
 		r := c.get("/" + org + "/" + project + "/tronco")
 		if !strings.Contains(r.Body, "@4") {
@@ -367,7 +357,7 @@ func reversion(t *testing.T, c *client, jd *jigdEnv) {
 		return ""
 	})
 	_ = os.Remove(jd.flag)
-	jd.verify(project) // ahora la punta @4 está sana: @verde en @4
+	jd.Verify(project, "") // ahora la punta @4 está sana: @verde en @4
 	// El vigilante procesa la reversión: la ficha la anota y el issue queda reabierto.
 	eventually(t, 30*time.Second, "la ficha del issue anota la reversión de @3", func() string {
 		if r := c.get("/" + org + "/" + project + "/issues/" + strconv.Itoa(n)); !strings.Contains(r.Body, "se revirtió en @4") {

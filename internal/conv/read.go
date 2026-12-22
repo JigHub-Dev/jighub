@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,7 +26,7 @@ func redactApproval(ev *Event, v Viewer) {
 		}
 	}
 	// La unión que aún espera no está en el tronco: quién la pidió no es público.
-	if ev.Kind == "proposal_merge_pending" {
+	if ev.Kind == "proposal_merge_pending" || strings.HasPrefix(ev.Kind, "proposal_automerge") && ev.Actor.Kind != "system" {
 		ev.Actor.Name = authz.MembersOnly(v.Member, ev.Actor.Name)
 	}
 }
@@ -42,6 +43,11 @@ type Viewer struct {
 	FixedDescription bool
 	// FixedComments es quien puede borrar sus comentarios aquí, pero no editarlos (D36).
 	FixedComments bool
+	// SubTasks son, en un issue, sus sub-issues: la casilla de la descripción que empieza por «#N» de uno de ellos se ve marcada
+	// si está cerrado, sin tocar el texto.
+	SubTasks []md.SubTask
+	// ConvertTask es a dónde se envía «convertir en sub-issue» una casilla de la descripción (vacío: quien mira no puede).
+	ConvertTask string
 	// HasRole es quien tiene un rol asignado en el proyecto (lo decide la capa web): ve las versiones anteriores ajenas.
 	HasRole bool
 	// Moderator ve lo oculto por moderación, con su motivo; el resto solo ve que hubo algo (moderation.go).
@@ -77,11 +83,20 @@ type Reaction struct {
 
 // CommentAnchor es la ubicación de un comentario por línea.
 type CommentAnchor struct {
-	Tx   uint64
-	Path string
-	Side string
-	Line int
-	Ctx  []CtxLine
+	Tx    uint64
+	Path  string
+	Side  string
+	Start int // primera línea de un rango; 0, una sola línea
+	Line  int // la línea comentada, o la última del rango
+	Ctx   []CtxLine
+}
+
+// First es la primera línea comentada.
+func (a *CommentAnchor) First() int {
+	if a.Start > 0 && a.Start < a.Line {
+		return a.Start
+	}
+	return a.Line
 }
 
 // Comment es un comentario listo para pintar: el markdown ya convertido a HTML seguro.
@@ -117,6 +132,11 @@ type Thread struct {
 	Replies    []Comment
 	Resolved   bool
 	ResolvedBy string
+	// Outdated: la línea que comentaba ya no está en la versión actual de la propuesta (lo pone quien sitúa los hilos en el diff).
+	Outdated bool
+	// De una lectura paginada (pagina.go): cuántas respuestas no se cargaron y dónde faltan.
+	Omitted int
+	Gaps    []ReplyGap
 }
 
 // Event es una entrada de la línea de tiempo que no es un comentario.
@@ -139,12 +159,13 @@ type Backlink struct {
 	FromComment bool
 }
 
-// Entry es una entrada de la línea de tiempo: un hilo, un evento o una referencia entrante.
+// Entry es una entrada de la línea de tiempo: un hilo, un evento, una referencia entrante o un tramo sin cargar.
 type Entry struct {
 	At     time.Time
 	Thread *Thread
 	Event  *Event
 	Back   *Backlink
+	More   *More
 }
 
 // Conversation es todo lo que la página de un objeto necesita.
@@ -164,7 +185,7 @@ type Conversation struct {
 }
 
 // Load arma la conversación de un sujeto: comentarios en hilos, eventos, referencias entrantes y reacciones, con el
-// markdown ya convertido.
+// markdown ya convertido. La trae entera: las páginas y la API usan las lecturas paginadas (pagina.go).
 func (s *Service) Load(ctx context.Context, sub Subject, v Viewer) (Conversation, error) {
 	if err := s.subjectOK(sub); err != nil {
 		return Conversation{}, err
@@ -185,7 +206,24 @@ func (s *Service) Load(ctx context.Context, sub Subject, v Viewer) (Conversation
 	if err != nil {
 		return Conversation{}, err
 	}
+	mods, err := s.q.ListConvModeration(ctx, store.ListConvModerationParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key})
+	if err != nil {
+		return Conversation{}, err
+	}
+	return s.assemble(ctx, sub, v, convData{rows: rows, reacts: reacts, events: events, backs: backs, mods: mods}), nil
+}
 
+// convData son las filas con las que se arma una conversación, entera o una parte.
+type convData struct {
+	rows   []store.ConvComment // por created_at, id
+	reacts []store.ListReactionsRow
+	events []store.ConvEvent
+	backs  []store.ListRefsToRow
+	mods   []store.ConvModeration
+}
+
+func (s *Service) assemble(ctx context.Context, sub Subject, v Viewer, d convData) Conversation {
+	rows, reacts, events, backs, mods := d.rows, d.reacts, d.events, d.backs, d.mods
 	var texts []string
 	for _, c := range rows {
 		if !c.DeletedAt.Valid {
@@ -199,10 +237,6 @@ func (s *Service) Load(ctx context.Context, sub Subject, v Viewer) (Conversation
 		byComment[r.CommentID] = append(byComment[r.CommentID], r)
 	}
 	conv := Conversation{Subject: sub, Moderator: v.Moderator}
-	mods, err := s.q.ListConvModeration(ctx, store.ListConvModerationParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key})
-	if err != nil {
-		return Conversation{}, err
-	}
 	hidden := map[uuid.UUID]store.ConvModeration{}
 	for _, m := range mods {
 		switch {
@@ -299,7 +333,7 @@ func (s *Service) Load(ctx context.Context, sub Subject, v Viewer) (Conversation
 	for _, e := range events {
 		ev := Event{ID: e.ID, Kind: e.Kind, Actor: Author{Kind: e.ActorKind, Name: e.ActorName}, At: e.CreatedAt.Time, Data: map[string]any{}}
 		_ = json.Unmarshal(e.Data, &ev.Data)
-		if strings.HasPrefix(ev.Kind, "proposal_merge") {
+		if strings.HasPrefix(ev.Kind, "proposal_merge") || strings.HasPrefix(ev.Kind, "proposal_automerge") {
 			redactApproval(&ev, v)
 		}
 		if ev.Kind == "linked" {
@@ -320,7 +354,7 @@ func (s *Service) Load(ctx context.Context, sub Subject, v Viewer) (Conversation
 		conv.Entries = append(conv.Entries, Entry{At: b.CreatedAt.Time, Back: s.backlink(ctx, sub, b)})
 	}
 	sort.SliceStable(conv.Entries, func(i, j int) bool { return conv.Entries[i].At.Before(conv.Entries[j].At) })
-	return conv, nil
+	return conv
 }
 
 // redactLink quita el destino de un «linked» que apunta a un proyecto que quien mira no puede leer (o que ya no se encuentra)
@@ -401,6 +435,13 @@ func (s *Service) comment(ctx context.Context, c store.ConvComment, res *Resolve
 		o := md.RichOptions{Ctx: ctx, IDPrefix: "c-" + c.ID.String() + "-"}
 		if out.CanEdit && out.Tasks.Total > 0 {
 			o.Tasks = &md.TaskForm{ID: TaskFormID(c.ID), Action: res.proj.Base() + "/comentarios/" + c.ID.String() + "/tarea", Rev: out.Rev}
+			if c.Role == "description" {
+				o.Tasks.Convert = v.ConvertTask
+			}
+		}
+		if c.Role == "description" && len(v.SubTasks) > 0 && out.Tasks.Total > 0 {
+			o.Subs = v.SubTasks
+			out.Tasks = linkedCount(ctx, c.Body, out.Tasks, v.SubTasks)
 		}
 		o.Suggest = suggestFor(c)
 		if o.Suggest != nil && v.ApplySuggestions && !c.ResolvedAt.Valid && c.PendingBy == nil {
@@ -428,6 +469,9 @@ func (s *Service) comment(ctx context.Context, c store.ConvComment, res *Resolve
 		if c.AnchorTx != nil {
 			a.Tx = uint64(*c.AnchorTx)
 		}
+		if c.AnchorStart != nil {
+			a.Start = int(*c.AnchorStart)
+		}
 		_ = json.Unmarshal(c.AnchorCtx, &a.Ctx)
 		out.Anchor = a
 	}
@@ -448,6 +492,25 @@ func (s *Service) comment(ctx context.Context, c store.ConvComment, res *Resolve
 		}
 	}
 	return out
+}
+
+// linkedCount cuenta las casillas como se ven: una enlazada a un sub-issue está hecha si el sub-issue está cerrado.
+func linkedCount(ctx context.Context, body string, count md.TaskCount, subs []md.SubTask) md.TaskCount {
+	tasks, err := md.TaskList(ctx, []byte(body))
+	if err != nil || len(tasks) != count.Total {
+		return count
+	}
+	count.Done = 0
+	for _, t := range tasks {
+		done := t.Checked
+		if closed, ok := md.SubState(subs, t.Item); ok {
+			done = closed
+		}
+		if done {
+			count.Done++
+		}
+	}
+	return count
 }
 
 // ForgetTitles quita de los datos de un «renamed» los títulos y las marcas de eliminados: quien no puede ver títulos
@@ -592,7 +655,11 @@ type Resolver struct {
 	items  map[string][2]string
 	known  map[string]bool // personas y agentes que existen
 	people map[string]bool // los que tienen cuenta (y por tanto perfil)
+	auto   []md.Autolink   // referencias automáticas del proyecto
 }
+
+// Autolinks cumple md.Autolinker.
+func (r *Resolver) Autolinks() []md.Autolink { return r.auto }
 
 // tokKey identifica una referencia por lo escrito antes de la marca (md.Token.Qualifier) y su número.
 func tokKey(qualifier string, n uint64) string { return qualifier + "|" + strconv.FormatUint(n, 10) }
@@ -604,6 +671,10 @@ const maxResolved = 500
 // NewResolver mira los textos una sola vez y deja listo a dónde apunta cada referencia.
 func (s *Service) NewResolver(ctx context.Context, proj Project, texts ...string) *Resolver {
 	r := &Resolver{proj: proj, lands: map[string][2]string{}, items: map[string][2]string{}, known: map[string]bool{}, people: map[string]bool{}}
+	// Una referencia automática lleva un número: sin ninguna cifra no hace falta preguntar.
+	if slices.ContainsFunc(texts, func(t string) bool { return strings.ContainsAny(t, "0123456789") }) {
+		r.auto = s.Autolinks(ctx, proj.ID)
+	}
 	var handles []string
 	projects := map[string]store.Project{}
 	seen := map[string]bool{}
@@ -647,15 +718,10 @@ func (s *Service) NewResolver(ctx context.Context, proj Project, texts ...string
 			if tok.Kind == md.TokItem {
 				kind, dest = "issue", r.items
 			}
-			k, ok := s.KindOf(kind)
-			if !ok {
-				continue
-			}
 			key := strconv.FormatUint(tok.Num, 10)
-			if k.Exists != nil {
-				if ex, err := k.Exists(ctx, s.q, target.ID, key); err != nil || !ex {
-					continue
-				}
+			k, ok, err := s.target(ctx, s.q, kind, target.ID, key)
+			if err != nil || !ok {
+				continue
 			}
 			title := ""
 			if k.Title != nil {
@@ -707,8 +773,8 @@ func (r *Resolver) Mention(name string) (string, bool) {
 	return "", r.known[name]
 }
 
-// suggestFor da a un comentario por línea sobre el lado nuevo lo que hace falta para pintar sus sugerencias: archivo, línea y el
-// texto que tenía, que sale del contexto guardado con el comentario. En el lado viejo (una línea borrada) no se sugiere nada.
+// suggestFor da a un comentario por línea sobre el lado nuevo lo que hace falta para pintar sus sugerencias: archivo, líneas y el
+// texto que tenían, que sale del contexto guardado con el comentario. En el lado viejo (una línea borrada) no se sugiere nada.
 func suggestFor(c store.ConvComment) *md.Suggest {
 	if c.AnchorPath == nil || c.AnchorLine == nil || c.AnchorSide == nil || *c.AnchorSide != "new" || c.ThreadID != nil {
 		return nil
@@ -717,22 +783,31 @@ func suggestFor(c store.ConvComment) *md.Suggest {
 	if json.Unmarshal(c.AnchorCtx, &ctx) != nil {
 		return nil
 	}
-	text, ok := SuggestedLine(&CommentAnchor{Side: *c.AnchorSide, Ctx: ctx})
+	a := &CommentAnchor{Side: *c.AnchorSide, Line: int(*c.AnchorLine), Ctx: ctx}
+	if c.AnchorStart != nil {
+		a.Start = int(*c.AnchorStart)
+	}
+	text, ok := SuggestedText(a)
 	if !ok {
 		return nil
 	}
-	return &md.Suggest{Path: *c.AnchorPath, Line: int(*c.AnchorLine), Original: text}
+	return &md.Suggest{Path: *c.AnchorPath, Start: a.Start, Line: a.Line, Original: text}
 }
 
-// SuggestedLine es el texto de la línea sobre la que sugiere un comentario anclado al lado nuevo, tal como estaba al comentar.
-func SuggestedLine(a *CommentAnchor) (string, bool) {
+// SuggestedText es el texto de las líneas sobre las que sugiere un comentario anclado al lado nuevo, tal como estaban al
+// comentar, unidas con "\n". false si no están guardadas todas.
+func SuggestedText(a *CommentAnchor) (string, bool) {
 	if a == nil || a.Side != "new" {
 		return "", false
 	}
+	var lines []string
 	for _, l := range a.Ctx {
 		if l.Sel && l.Op != "-" {
-			return l.Text, true
+			lines = append(lines, l.Text)
 		}
 	}
-	return "", false
+	if len(lines) == 0 || len(lines) != a.Line-a.First()+1 {
+		return "", false
+	}
+	return strings.Join(lines, "\n"), true
 }

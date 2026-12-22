@@ -13,6 +13,7 @@ import (
 	"regexp/syntax"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 // Options es lo que el usuario pidió buscar.
@@ -50,9 +51,22 @@ const MaxPattern = 500
 // maxProgram es el tope de instrucciones de una expresión regular compilada.
 const maxProgram = 500
 
+// regexOff apaga las expresiones regulares que escribe una persona (config.Regex) hasta medirlas en la instalación.
+var regexOff atomic.Bool
+
+// SetRegexOff se llama al arrancar. Vale para todo lo que entra por CompileFor: búsqueda de un proyecto, entre proyectos y en la
+// historia, por la web, la API o MCP.
+func SetRegexOff(off bool) { regexOff.Store(off) }
+
+// RegexOn dice si se admiten expresiones regulares.
+func RegexOn() bool { return !regexOff.Load() }
+
 // CompileFor es Compile para quien pide: solo con hueco de búsqueda (el de Enter, si lo hay) y apuntándole lo que tarda, también
 // cuando el patrón se rechaza. Sin hueco o sin cuota no se llega a mirar el patrón.
 func CompileFor(ctx context.Context, o Options) (*Matcher, error) {
+	if o.Regex && regexOff.Load() {
+		return nil, &SyntaxError{Pattern: o.Pattern, Reason: "Las expresiones regulares están apagadas en esta instalación.", Hint: "Busca como texto."}
+	}
 	done, err := turn(ctx)
 	if err != nil {
 		return nil, err

@@ -1,6 +1,13 @@
 // Package checks guarda los estados que una CI externa (GitHub Actions, un runner propio…) reporta sobre un cambio @N, como
 // los «checks» de GitHub pero a la manera de jig: el cambio ya entró al tronco y la CI prueba después. No bloquea nada.
 //
+// Los nombres que empiezan por OwnPrefix los escribe jighub (los informes de análisis, con ReportAnalysis): la API de CI no los
+// admite, y ninguna fuente pisa un check que escribió otra (columna `source`).
+//
+// Lo que jighub escribe a partir de los informes solo existe para quien ve los resultados (Sight), salvo PublicCoverage: no sale
+// en listas, cuentas ni historial de los demás, ni se avisa (ni webhook ni actividad). Toda lectura pide un Sight, y el filtro
+// está en las consultas.
+//
 // Hay una fila por (proyecto, @N, nombre). Reportar otra vez el mismo nombre la actualiza (upsert); cada cambio de estado,
 // resumen o enlace queda en el historial. Reportar exactamente lo mismo no escribe ni avisa: una CI que reintenta no genera
 // ruido. Guía: docs/API.md, sección «CI externa».
@@ -39,6 +46,41 @@ const (
 	Error   = "error"
 )
 
+// OwnPrefix es el principio de los nombres de check que escribe jighub.
+const OwnPrefix = "jighub/"
+
+// PublicCoverage es el único check de jighub que ve cualquiera que lea el proyecto.
+const PublicCoverage = OwnPrefix + "cobertura"
+
+// Sight dice qué checks puede ver quien lee. El valor cero es el de cualquiera: los reservados no existen para él.
+type Sight bool
+
+const (
+	Anyone   Sight = false
+	Insiders Sight = true // quien puede entrar cambios (project.land): ve también los reservados
+)
+
+// Fuentes de un check.
+const (
+	sourceAPI      = "api"
+	sourceAnalysis = "analysis"
+)
+
+// reserved dice si un nombre es, o se lee como, uno de los de jighub: sin mayúsculas, espacios ni caracteres que no se ven.
+func reserved(name string) bool {
+	seen := strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || unicode.In(r, unicode.Cf, unicode.Mn) {
+			return -1
+		}
+		switch r {
+		case '\u2044', '\u2215', '\uff0f': // barras que parecen «/»
+			return '/'
+		}
+		return unicode.ToLower(r)
+	}, name)
+	return strings.HasPrefix(seen, OwnPrefix)
+}
+
 // Límites.
 const (
 	MaxName    = 80
@@ -72,11 +114,13 @@ var (
 	ErrURL     = errors.New("el enlace de detalle debe ser https:// con un nombre de sitio, sin usuario ni contraseña, y de hasta 500 caracteres")
 	ErrNoLand  = errors.New("ese cambio no existe en el tronco")
 	ErrLimit   = errors.New("ese cambio ya tiene demasiados checks (máximo 50)")
+	// ErrReserved es reportar con un nombre que es de jighub, o que ya escribió otra fuente.
+	ErrReserved = errors.New("ese nombre de check está reservado: los que empiezan por «jighub/» los escribe jighub")
 )
 
 // IsUserError dice si el error es de validación (la persona puede corregirlo).
 func IsUserError(err error) bool {
-	for _, e := range []error{ErrName, ErrState, ErrSummary, ErrURL, ErrNoLand, ErrLimit} {
+	for _, e := range []error{ErrName, ErrState, ErrSummary, ErrURL, ErrNoLand, ErrLimit, ErrReserved} {
 		if errors.Is(err, e) {
 			return true
 		}
@@ -188,12 +232,44 @@ func Clean(in Input) (Input, error) {
 }
 
 // Report guarda el estado de un check sobre el cambio tx. Devuelve el check ya guardado y si algo cambió (un reporte idéntico
-// al anterior no escribe nada).
+// al anterior no escribe nada). Es lo que reporta una CI: no puede usar los nombres de jighub.
 func (s *Service) Report(ctx context.Context, p store.Project, tx uint64, actor Actor, in Input) (Check, bool, error) {
 	in, err := Clean(in)
 	if err != nil {
 		return Check{}, false, err
 	}
+	if reserved(in.Name) {
+		return Check{}, false, ErrReserved
+	}
+	return s.report(ctx, p, tx, actor, in, sourceAPI)
+}
+
+// ReportAnalysis es Report para lo que jighub calcula de los informes de análisis: el nombre empieza por OwnPrefix. actor es
+// quien causó el cálculo. Quien llama comprueba que puede hacerlo.
+func (s *Service) ReportAnalysis(ctx context.Context, p store.Project, tx uint64, actor Actor, in Input) (Check, bool, error) {
+	in, err := Clean(in)
+	if err != nil {
+		return Check{}, false, err
+	}
+	if !strings.HasPrefix(in.Name, OwnPrefix) {
+		return Check{}, false, ErrName
+	}
+	return s.report(ctx, p, tx, actor, in, sourceAnalysis)
+}
+
+// Analysis devuelve el check de ese nombre que escribieron los informes de análisis, o ErrNoCheck.
+func (s *Service) Analysis(ctx context.Context, projectID uuid.UUID, tx uint64, name string) (Check, error) {
+	row, err := s.q.GetChangeCheck(ctx, store.GetChangeCheckParams{ProjectID: projectID, Tx: int64(tx), Name: name, Restricted: true})
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && row.Source != sourceAnalysis {
+		return Check{}, ErrNoCheck
+	}
+	if err != nil {
+		return Check{}, err
+	}
+	return view(row), nil
+}
+
+func (s *Service) report(ctx context.Context, p store.Project, tx uint64, actor Actor, in Input, source string) (Check, bool, error) {
 	if _, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(tx)}); errors.Is(err, pgx.ErrNoRows) {
 		return Check{}, false, ErrNoLand
 	} else if err != nil {
@@ -202,8 +278,10 @@ func (s *Service) Report(ctx context.Context, p store.Project, tx uint64, actor 
 	same := func(c store.ChangeCheck) bool {
 		return c.State == in.State && c.Summary == in.Summary && c.Url == in.URL
 	}
-	key := store.GetChangeCheckParams{ProjectID: p.ID, Tx: int64(tx), Name: in.Name}
+	key := store.GetChangeCheckParams{ProjectID: p.ID, Tx: int64(tx), Name: in.Name, Restricted: true}
 	switch cur, err := s.q.GetChangeCheck(ctx, key); {
+	case err == nil && cur.Source != source:
+		return Check{}, false, ErrReserved
 	case err == nil && same(cur): // lo mismo otra vez: ni espacio, ni cerrojo, ni escritura
 		return view(cur), false, nil
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
@@ -221,7 +299,7 @@ func (s *Service) Report(ctx context.Context, p store.Project, tx uint64, actor 
 	}
 	var out Check
 	changed, notify := false, false
-	err = func() error {
+	err := func() error {
 		t, err := s.pool.Begin(ctx)
 		if err != nil {
 			return err
@@ -234,6 +312,8 @@ func (s *Service) Report(ctx context.Context, p store.Project, tx uint64, actor 
 		cur, err := q.GetChangeCheck(ctx, key)
 		exists := err == nil
 		switch {
+		case err == nil && cur.Source != source:
+			return ErrReserved
 		case err == nil:
 			if same(cur) {
 				out = view(cur)
@@ -242,7 +322,7 @@ func (s *Service) Report(ctx context.Context, p store.Project, tx uint64, actor 
 		case errors.Is(err, pgx.ErrNoRows):
 			if n, err := q.CountChangeChecks(ctx, store.CountChangeChecksParams{ProjectID: p.ID, Tx: int64(tx)}); err != nil {
 				return err
-			} else if n >= MaxPerTx {
+			} else if n >= MaxPerTx && source == sourceAPI { // los de jighub son dos y no los deja fuera una CI
 				return ErrLimit
 			}
 		default:
@@ -263,7 +343,7 @@ func (s *Service) Report(ctx context.Context, p store.Project, tx uint64, actor 
 		}
 		row, err := q.UpsertChangeCheck(ctx, store.UpsertChangeCheckParams{
 			ProjectID: p.ID, Tx: int64(tx), Name: in.Name, State: in.State, Summary: in.Summary, Url: in.URL,
-			ReportedByKind: actor.Kind, ReportedByID: actor.ID, ReportedByName: actor.Name,
+			ReportedByKind: actor.Kind, ReportedByID: actor.ID, ReportedByName: actor.Name, Source: source,
 		})
 		if err != nil {
 			return err
@@ -293,7 +373,8 @@ func (s *Service) Report(ctx context.Context, p store.Project, tx uint64, actor 
 	if err != nil {
 		return Check{}, false, err
 	}
-	if notify && s.OnReport != nil {
+	// Un check reservado no avisa: el evento llega a la actividad y a webhooks, que leen más personas que quienes lo ven.
+	if notify && s.OnReport != nil && (source != sourceAnalysis || out.Name == PublicCoverage) {
 		s.OnReport(ctx, p, out)
 	}
 	return out, changed, nil
@@ -302,13 +383,13 @@ func (s *Service) Report(ctx context.Context, p store.Project, tx uint64, actor 
 // ErrNoCheck dice que ese cambio no tiene un check con ese nombre.
 var ErrNoCheck = errors.New("ese cambio no tiene un check con ese nombre")
 
-// Get devuelve el check con ese nombre sobre el cambio tx, o ErrNoCheck.
-func (s *Service) Get(ctx context.Context, projectID uuid.UUID, tx uint64, name string) (Check, error) {
+// Get devuelve el check con ese nombre sobre el cambio tx, o ErrNoCheck (también si quien lee no puede verlo).
+func (s *Service) Get(ctx context.Context, projectID uuid.UUID, tx uint64, name string, see Sight) (Check, error) {
 	// Un nombre que no se pudo guardar no existe (y un byte nulo no llega a la base).
 	if len([]rune(name)) > MaxName || !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return Check{}, ErrNoCheck
 	}
-	row, err := s.q.GetChangeCheck(ctx, store.GetChangeCheckParams{ProjectID: projectID, Tx: int64(tx), Name: name})
+	row, err := s.q.GetChangeCheck(ctx, store.GetChangeCheckParams{ProjectID: projectID, Tx: int64(tx), Name: name, Restricted: bool(see)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Check{}, ErrNoCheck
 	}
@@ -318,9 +399,9 @@ func (s *Service) Get(ctx context.Context, projectID uuid.UUID, tx uint64, name 
 	return view(row), nil
 }
 
-// List devuelve los checks de un cambio, por nombre.
-func (s *Service) List(ctx context.Context, projectID uuid.UUID, tx uint64) ([]Check, error) {
-	rows, err := s.q.ListChangeChecks(ctx, store.ListChangeChecksParams{ProjectID: projectID, Tx: int64(tx)})
+// List devuelve los checks de un cambio que quien lee puede ver, por nombre.
+func (s *Service) List(ctx context.Context, projectID uuid.UUID, tx uint64, see Sight) ([]Check, error) {
+	rows, err := s.q.ListChangeChecks(ctx, store.ListChangeChecksParams{ProjectID: projectID, Tx: int64(tx), Restricted: bool(see)})
 	if err != nil {
 		return nil, err
 	}
@@ -331,13 +412,14 @@ func (s *Service) List(ctx context.Context, projectID uuid.UUID, tx uint64) ([]C
 	return out, nil
 }
 
-// Summaries cuenta los checks de varios cambios en una sola consulta; los cambios sin checks no aparecen.
-func (s *Service) Summaries(ctx context.Context, projectID uuid.UUID, txs []uint64) (map[uint64]Summary, error) {
+// Summaries cuenta los checks de varios cambios que quien lee puede ver, en una sola consulta; los cambios sin ellos no
+// aparecen.
+func (s *Service) Summaries(ctx context.Context, projectID uuid.UUID, txs []uint64, see Sight) (map[uint64]Summary, error) {
 	ids := make([]int64, len(txs))
 	for i, t := range txs {
 		ids[i] = int64(t)
 	}
-	rows, err := s.q.ChangeCheckSummaries(ctx, store.ChangeCheckSummariesParams{ProjectID: projectID, Column2: ids})
+	rows, err := s.q.ChangeCheckSummaries(ctx, store.ChangeCheckSummariesParams{ProjectID: projectID, Txs: ids, Restricted: bool(see)})
 	if err != nil {
 		return nil, err
 	}

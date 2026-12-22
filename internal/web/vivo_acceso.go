@@ -166,7 +166,8 @@ func (v *liveView) allowed() bool {
 		token = c.Value
 	}
 	sum := sha256.Sum256([]byte(token))
-	a, err := memo(v.s.streams.cache(), hex.EncodeToString(sum[:])+":"+v.project.ID.String(), ttl,
+	// La dirección va en la clave: la respuesta de dentro de las redes de la organización no vale para quien está fuera.
+	a, err := memo(v.s.streams.cache(), hex.EncodeToString(sum[:])+":"+v.project.ID.String()+":"+clientIP(v.r), ttl,
 		func() (liveAccess, error) { return v.read(token) })
 	if err != nil {
 		return v.ok && time.Since(v.at) < liveGrace

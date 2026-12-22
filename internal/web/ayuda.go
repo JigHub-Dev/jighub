@@ -17,10 +17,12 @@ import (
 	"unicode/utf8"
 
 	"jighub/docs"
+	"jighub/internal/marca"
 	"jighub/internal/md"
 	"jighub/internal/migrate"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
+	"jighub/internal/terminalid"
 )
 
 // La documentación vive en internal/web/ayuda/*.md (se edita como cualquier archivo del repo) y se incrusta en el binario.
@@ -30,7 +32,7 @@ import (
 //	resumen: una frase para el índice y la búsqueda
 //	grupo: uno de helpGroups
 //	orden: número dentro del grupo
-//	solo: «nube» o «remoto», opcional; la página solo sale en una instalación en la nube, o en una con jigd expuesto (forInstall)
+//	solo: «nube», «remoto» o «sitios», opcional; la página solo sale en la nube, con jigd expuesto o con dominio de sitios
 //	motor: «readme», opcional; la página se pinta como un README (md.RenderReadme, con HTML saneado)
 //
 // El nombre del archivo, sin .md, es la dirección: /ayuda/<nombre>.
@@ -58,7 +60,7 @@ type HelpHeading struct{ ID, Text string }
 type HelpPage struct {
 	Slug, Title, Summary, Group string
 	Order                       int
-	Only                        string // «nube», «remoto» o vacío (todas)
+	Only                        string // «nube», «remoto», «sitios» o vacío (todas)
 	HTML                        string // markdown renderizado y saneado por internal/md
 	Headings                    []HelpHeading
 	readme                      []byte // fuente de las de «motor: readme»: su HTML escrito a mano lo pinta el pintor al servirla
@@ -114,6 +116,9 @@ var (
 	reWS   = regexp.MustCompile(`\s+`)
 )
 
+// terminalName pone en las páginas el nombre del programa de terminal, que solo está escrito en internal/terminalid.
+var terminalName = strings.NewReplacer("{{terminal}}", terminalid.Nombre, "{{terminal_var}}", strings.ToUpper(terminalid.Nombre)+"_CONFIG")
+
 // LoadHelp lee y renderiza todos los archivos de ayuda/. Falla con el nombre del archivo y qué le pasa.
 func LoadHelp() (*Help, error) {
 	entries, err := helpFS.ReadDir("ayuda")
@@ -130,12 +135,13 @@ func LoadHelp() (*Help, error) {
 		if err != nil {
 			return nil, err
 		}
-		p, err := parseHelp(strings.TrimSuffix(name, ".md"), string(raw))
+		text := terminalName.Replace(string(raw))
+		p, err := parseHelp(strings.TrimSuffix(name, ".md"), text)
 		if err != nil {
 			return nil, fmt.Errorf("ayuda/%s: %w", name, err)
 		}
 		if p.Only != "" {
-			h.only = append(h.only, helpFile{p.Slug, string(raw)})
+			h.only = append(h.only, helpFile{p.Slug, text})
 			continue
 		}
 		h.bySlug[p.Slug] = p
@@ -247,7 +253,7 @@ func parseHelp(slug, raw string) (*HelpPage, error) {
 			}
 			p.Order = n
 		case "solo":
-			if v != "nube" && v != "remoto" {
+			if v != "nube" && v != "remoto" && v != "sitios" {
 				return nil, fmt.Errorf("solo desconocido: %q", v)
 			}
 			p.Only = v
@@ -500,9 +506,14 @@ func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) { s.registerAyuda(g) })
 }
 
-// helpImage sirve las imágenes de muestra de la documentación (ayuda/img), incrustadas como los .md.
+// helpImage sirve las imágenes de muestra de la documentación (ayuda/img), incrustadas como los .md; marca.svg sale de
+// internal/marca.
 func (s *Server) helpImage(w http.ResponseWriter, r *http.Request) {
-	b, err := helpFS.ReadFile("ayuda/img/" + r.PathValue("name"))
+	name := r.PathValue("name")
+	b, err := helpFS.ReadFile("ayuda/img/" + name)
+	if name == "marca.svg" { // la muestra es la marca misma
+		b, err = marca.AppSVG(72), nil
+	}
 	if err != nil {
 		s.notFound(w, r)
 		return
@@ -521,15 +532,23 @@ func (s *Server) helpImage(w http.ResponseWriter, r *http.Request) {
 // registerAyuda monta /ayuda. La documentación se lee al arrancar: un archivo mal escrito detiene el arranque, no una visita.
 func (s *Server) registerAyuda(g *http.ServeMux) {
 	h := helpDocs() // la lee ya: un archivo mal escrito detiene el arranque
+	only := h.only
 	if !s.jigFolders() {
 		cloud, err := cloudHelp(h, s.cfg.BaseURL, s.cfg.JigdRemoteURL())
 		if err == nil {
-			cloud, err = withGuide(cloud, h.only, s.cfg.BaseURL, s.cfg.JigdRemoteURL())
+			cloud, err = withGuide(cloud, only, s.cfg.BaseURL, s.cfg.JigdRemoteURL())
 		}
 		if err != nil {
 			panic("ayuda: " + err.Error())
 		}
 		h = cloud
+	}
+	if s.sites != nil {
+		with, err := withSitesHelp(h, only)
+		if err != nil {
+			panic("ayuda: " + err.Error())
+		}
+		h = with
 	}
 	// Lo que está apagado se sabe cuando ya se conectaron internal/onboarding y internal/migrate, después de montar las rutas: se
 	// decide al leer.

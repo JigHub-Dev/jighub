@@ -36,6 +36,42 @@ type IncidentVM struct {
 	Claimed   bool
 }
 
+// RetenidoVM es un cambio retenido (jigd.Held): sospechoso sin confirmar, que el servidor no revierte.
+type RetenidoVM struct {
+	jigd.Held
+	At         time.Time
+	Motive     string
+	CanAct     bool
+	RevertHref string // vacío si aquí no se puede revertir desde la web
+}
+
+// Why dice por qué quedó retenido, según lo que dijo jig.
+func (h RetenidoVM) Why() string {
+	said := strings.Join(h.Said, "\n")
+	switch {
+	case strings.Contains(said, "solo cambia jig.toml"):
+		return "Solo cambia las reglas del proyecto (jig.toml), y eso el servidor no lo deshace por su cuenta."
+	case strings.Contains(said, "no lo confirma"):
+		return "Una segunda ejecución de las pruebas no le dio la razón a la primera, así que el servidor no revierte."
+	}
+	why := "Solo un runner ha dicho que este cambio rompe las pruebas y ningún otro lo ha confirmado, así que el servidor no revierte. Para que revierta solo hace falta un segundo runner con otra clave."
+	if strings.Contains(said, "comparten responsable") {
+		return why + " Los que hay son del mismo responsable y cuentan como uno, salvo que la instalación lleve trust_own_org_runners."
+	}
+	return why + " Si los dos son del mismo responsable, la instalación tiene que llevar además trust_own_org_runners."
+}
+
+// State dice cómo está el verde respecto al cambio.
+func (h RetenidoVM) State() string {
+	switch {
+	case h.StillRed:
+		return fmt.Sprintf("El verde no avanza más allá mientras las pruebas sigan en rojo por @%d, y una rotura nueva quedaría tapada.", h.Tx)
+	case h.Green != nil:
+		return fmt.Sprintf("Las pruebas ya pasan en @%d, pero nadie ha cerrado la sospecha.", *h.Green)
+	}
+	return ""
+}
+
 // RevertVM es una reversión con su cadena: el cambio, la reversión y, si ya existe, el arreglo.
 type RevertVM struct {
 	jigd.Revert
@@ -100,22 +136,21 @@ type VerifyVM struct {
 	Mode      string
 	Running   bool
 	CanCancel bool
-	// CanApproveRun: quien puede aprobar cambios también aprueba que un runner pruebe los retenidos.
-	CanApproveRun bool
-	Cancel        *CancelNote
-	Outcome       string // ?corrida= tras cancelar: "cancelada" o "nada"
-	RunSince      time.Time
-	LastRun       *RunVM
-	GreenAge      time.Time
-	Incident      *IncidentVM
-	Reverts       []RevertVM
-	Runs          []RunVM
-	Past          []PastIncident
-	Tests         []TestRow
-	BrokenTot     string
-	Quality       string // «6 de 7 corridas en verde»
-	RunsKept      int
-	RunsOlder     string // enlace a las corridas anteriores
+	Cancel    *CancelNote
+	Outcome   string // ?corrida= tras cancelar: "cancelada" o "nada"
+	RunSince  time.Time
+	LastRun   *RunVM
+	GreenAge  time.Time
+	Incident  *IncidentVM
+	Held      []RetenidoVM
+	Reverts   []RevertVM
+	Runs      []RunVM
+	Past      []PastIncident
+	Tests     []TestRow
+	BrokenTot string
+	Quality   string // «6 de 7 corridas en verde»
+	RunsKept  int
+	RunsOlder string // enlace a las corridas anteriores
 }
 
 func fmtDur(ms int64) string {
@@ -201,7 +236,6 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		vm.LastRun = &RunVM{At: time.UnixMilli(v.LastRun.TimeMs), OK: v.LastRun.OK, Scope: v.LastRun.Scope, Tip: v.LastRun.Tip, Duration: fmtDur(v.LastRun.DurationMs)}
 	}
 	actor := actorOf(u)
-	vm.CanApproveRun = u != nil && s.authz.Can(ctx, actor, authz.ProjectApprove, authz.ProjectRes(p))
 	vm.CanCancel = u != nil && s.authz.Can(ctx, actor, authz.ProjectSettings, authz.ProjectRes(p))
 	vm.Cancel = s.cancelNote(ctx, p, vm, u != nil && s.authz.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p)))
 	vm.Outcome = r.URL.Query().Get("corrida")
@@ -241,6 +275,14 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		iv.CanClaim = u != nil && !iv.Claimed && s.authz.Can(ctx, actorOf(u), authz.ProjectLand, authz.ProjectRes(p))
 		vm.Incident = iv
 	}
+	canAct := u != nil && s.authz.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p))
+	for _, h := range v.Held {
+		x := RetenidoVM{Held: h, At: time.UnixMilli(h.TimeMs), CanAct: canAct, RevertHref: s.revertHref(r, ref, u, h.Tx)}
+		if rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(h.Tx)}); err == nil {
+			x.Motive = rec.Motive
+		}
+		vm.Held = append(vm.Held, x)
+	}
 	for _, rv := range v.Reverts {
 		x := RevertVM{Revert: rv, At: time.UnixMilli(rv.TimeMs), Reapply: rv.Recover}
 		x.FixTx = s.fixOf(ctx, p, rv.Tx)
@@ -251,6 +293,7 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		vm.Reverts = append(vm.Reverts, x)
 	}
 	motives := motiveFields(vm.Reverts, func(r *RevertVM) *string { return &r.Motive })
+	motives = append(motives, motiveFields(vm.Held, func(h *RetenidoVM) *string { return &h.Motive })...)
 	if iv := vm.Incident; iv != nil {
 		motives = append(motives, motiveFields(iv.Suspects, func(sp *Suspect) *string { return &sp.Motive })...)
 		if iv.Culprit != nil {

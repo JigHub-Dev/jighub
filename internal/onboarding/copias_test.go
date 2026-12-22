@@ -10,8 +10,10 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
 	"jighub/internal/espacio"
@@ -119,8 +121,9 @@ func TestElBorradoAnotaAntesQuienPagaLaCopia(t *testing.T) {
 	jig := &jigBorra{Jigd: e.svc.JD}
 	space := &anotador{ids: map[uuid.UUID]uuid.UUID{}}
 	e.svc.JD, e.svc.Space = jig, space
+	seen := e.visto(p)
 	del := func() error {
-		_, err := e.svc.Delete(ctx, e.caller(e.owner), p, "viejo")
+		_, err := e.svc.Delete(ctx, e.caller(e.owner), p, "viejo", seen)
 		return err
 	}
 	sigue := func() {
@@ -203,28 +206,87 @@ func TestDosBorradosALaVezLaCopiaLaPagaSuDueno(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	seen := e.visto(p) // los dos envíos son del mismo formulario
 	jig := &jigDoble{Jigd: e.svc.JD, first: make(chan struct{}), second: make(chan struct{}), firstAnsweredDone: make(chan struct{})}
 	e.svc.JD, e.svc.Space = jig, espacio.New(e.svc.Pool, e.jd.client, quota.New(e.svc.Pool, true))
 	del := func() chan error {
 		out := make(chan error, 1)
 		go func() {
-			_, err := e.svc.Delete(e.ctx, e.caller(e.owner), p, "doble")
+			_, err := e.svc.Delete(e.ctx, e.caller(e.owner), p, "doble", seen)
 			out <- err
 		}()
 		return out
 	}
+	// Cada espera tiene plazo: un borrado que no llega a jig, o dos que se bloquean entre sí, hacen fallar la prueba.
+	const plazo = 30 * time.Second
 	a := del()
-	<-jig.first
+	select {
+	case <-jig.first:
+	case err := <-a:
+		t.Fatalf("la primera no llegó a pedir el borrado a jig: %v", err)
+	case <-time.After(plazo):
+		t.Fatal("la primera no llegó a pedir el borrado a jig: sigue esperando")
+	}
 	b := del()
-	if err := <-a; err == nil {
-		t.Fatal("la primera debía fallar")
+	select {
+	case err := <-a: // solo contesta cuando la segunda ya llegó a jig
+		if err == nil {
+			t.Fatal("la primera debía fallar")
+		}
+	case err := <-b:
+		t.Fatalf("la segunda terminó sin llegar a jig: %v", err)
+	case <-time.After(plazo):
+		t.Fatal("la segunda no llegó a pedir el borrado mientras la primera esperaba: se bloquean entre sí")
 	}
 	close(jig.firstAnsweredDone)
-	if err := <-b; err != nil {
-		t.Fatal(err)
+	select {
+	case err := <-b:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(plazo):
+		t.Fatal("la segunda no terminó después de la primera")
 	}
 	rows, err := e.q.ListDeletedBackups(e.ctx)
 	if err != nil || len(rows) != 1 || rows[0].Bytes == nil || *rows[0].Bytes != 7 || rows[0].OwnerID == uuid.Nil {
 		t.Fatalf("la copia quedó sin pagar: %v %+v", err, rows)
+	}
+}
+
+// El borrado que jig hizo y jighub no llegó a terminar se puede repetir aunque la fila no tuviera anotado el id de jig: se anota
+// antes de borrar, porque después jig ya no lo da y la pantalla no tendría qué mandar.
+func TestRepetirUnBorradoCortadoDeUnaFilaSinID(t *testing.T) {
+	e := newEnv(t)
+	p, err := e.svc.Create(e.ctx, e.caller(e.owner), onboarding.NewProject{Org: e.org, Name: "cortado", Visibility: authz.VisPrivate, Initial: onboarding.Initial{Readme: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.Exec(e.ctx, `UPDATE projects SET jigd_project_id = NULL WHERE id = $1`, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if p, err = e.q.GetProjectByID(e.ctx, p.ID); err != nil || p.JigdProjectID != nil {
+		t.Fatalf("la fila debía quedar sin id: %v %+v", err, p)
+	}
+	space := &anotador{ids: map[uuid.UUID]uuid.UUID{}, noConfirma: errors.New("sin base")}
+	e.svc.Space = space
+	if _, err := e.svc.Delete(e.ctx, e.caller(e.owner), p, "cortado", e.visto(p)); err == nil {
+		t.Fatal("sin anotar la copia, el borrado no puede darse por hecho")
+	}
+	if _, err := e.jd.client.ProjectInfo(e.ctx, p.JigdProject); !jigd.IsNotFound(err) {
+		t.Fatalf("jig debía haberlo borrado ya: %v", err)
+	}
+	space.noConfirma = nil
+	if p, err = e.q.GetProjectByID(e.ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	seen := "" // lo que manda la pantalla cuando jig ya no lo tiene: solo lo que jighub anotó
+	if p.JigdProjectID != nil {
+		seen = *p.JigdProjectID
+	}
+	if _, err := e.svc.Delete(e.ctx, e.caller(e.owner), p, "cortado", seen); err != nil {
+		t.Fatalf("repetir el borrado: %v", err)
+	}
+	if _, err := e.q.GetProjectByID(e.ctx, p.ID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("el proyecto sigue en jighub: %v", err)
 	}
 }

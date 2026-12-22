@@ -37,6 +37,8 @@ type Repo struct {
 	Versions []Version
 	// CatDelay hace lenta cada lectura de contenido en línea (para probar el avance de la indexación).
 	CatDelay time.Duration
+	// Answer, si no es nil y dice ok, contesta en lugar del juguete (para probar fallos y respuestas recortadas).
+	Answer func(op string, args map[string]any) (res any, err *jigd.Error, ok bool)
 }
 
 // Server es el jigd de juguete.
@@ -100,7 +102,15 @@ func New(t testing.TB, repo Repo) *Server {
 				_ = json.Unmarshal(line, &req)
 				c, _ := s.calls.LoadOrStore(req.Op, new(atomic.Int64))
 				c.(*atomic.Int64).Add(1)
-				res, e := s.handle(req.Op, req.Args)
+				var res any
+				var e *jigd.Error
+				answered := false
+				if s.repo.Answer != nil {
+					res, e, answered = s.repo.Answer(req.Op, req.Args)
+				}
+				if !answered {
+					res, e = s.handle(req.Op, req.Args)
+				}
 				resp := map[string]any{"id": req.ID}
 				if e != nil {
 					resp["ok"], resp["error"] = false, map[string]any{"code": e.Code, "message": e.Message}

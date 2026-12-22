@@ -5,7 +5,8 @@ const (
 	TOTPEnabled              = "auth.totp.enabled"
 	TOTPDisabled             = "auth.totp.disabled"
 	TOTPFailed               = "auth.totp.failed"
-	TOTPLocked               = "auth.totp.locked"
+	TOTPLocked               = "auth.totp.locked"       // primer bloqueo del día: avisa a la cuenta
+	TOTPLockedQuiet          = "auth.totp.locked_quiet" // los demás: sin aviso
 	RecoveryCodeUsed         = "auth.recovery_code.used"
 	RecoveryCodesRegenerated = "auth.recovery_codes.regenerated"
 	SecondFactorRequired     = "auth.2fa.required"

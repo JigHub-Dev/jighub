@@ -25,8 +25,8 @@ import (
 	"jighub/internal/store"
 )
 
-// La portada de un proyecto en la galería del inicio (internal/gallery): la ruta que la sirve y Ajustes → Presentación,
-// donde quien mantiene sube la suya.
+// La imagen del proyecto, o portada (internal/gallery): la ruta que la sirve y Ajustes → Presentación, donde quien mantiene
+// sube la suya. Dónde más sale, en imagen_proyecto.go.
 
 // coverBodyLimit deja pasar el formulario de la portada algo por encima del tope de la imagen (4 MB), para poder decir en la
 // página que pesa demasiado en vez de cortar la petición en seco.
@@ -190,12 +190,12 @@ func (s *Server) coverUpload(w http.ResponseWriter, r *http.Request, ref Project
 	// Recibir y preparar la imagen pudo tardar: antes de publicarla se vuelve a mirar quién es, qué puede y si sigue abierto.
 	now, logged := s.currentUser(r)
 	if !logged {
-		s.fail(w, r, http.StatusUnauthorized, "No se guardó la portada", "Tu sesión se cerró mientras subías. Entra de nuevo y vuelve a subirla.")
+		s.fail(w, r, http.StatusUnauthorized, "No se guardó la imagen", "Tu sesión se cerró mientras subías. Entra de nuevo y vuelve a subirla.")
 		return
 	}
 	p, err := s.q.GetProjectByID(r.Context(), ref.Project.ID)
 	if err != nil || p.ArchivedAt.Valid || !s.authz.Can(r.Context(), authz.ActorOf(now), authz.ProjectSettings, authz.ProjectRes(p)) {
-		s.fail(w, r, http.StatusForbidden, "No se guardó la portada", "Mientras subías se archivó el proyecto o dejaste de poder cambiar su presentación.")
+		s.fail(w, r, http.StatusForbidden, "No se guardó la imagen", "Mientras subías se archivó el proyecto o dejaste de poder cambiar su presentación.")
 		return
 	}
 	err = s.q.UpsertProjectCover(r.Context(), store.UpsertProjectCoverParams{
@@ -204,7 +204,7 @@ func (s *Server) coverUpload(w http.ResponseWriter, r *http.Request, ref Project
 	if err == nil {
 		s.auditCover(r, ref, actor, "project.cover.set")
 	}
-	s.finish(w, r, to, err, "Portada guardada.")
+	s.finish(w, r, to, err, "Imagen guardada.")
 }
 
 // coverNoRoom cambia un rechazo por espacio por el texto que lo explica; lo demás vuelve igual.
@@ -231,7 +231,7 @@ func (s *Server) coverRemove(w http.ResponseWriter, r *http.Request, ref Project
 	if err == nil && n > 0 {
 		s.auditCover(r, ref, actor, "project.cover.remove")
 	}
-	s.finish(w, r, ref.Base()+"/ajustes/presentacion", err, "Portada quitada.")
+	s.finish(w, r, ref.Base()+"/ajustes/presentacion", err, "Imagen quitada.")
 }
 
 func (s *Server) auditCover(r *http.Request, ref ProjectRef, actor authz.Actor, action string) {

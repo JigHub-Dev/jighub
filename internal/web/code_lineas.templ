@@ -1,0 +1,24 @@
+package web
+
+import "strconv"
+
+// lineQuote es el trozo de archivo que se pinta bajo un enlace a líneas (code_lineas.go). No usa las clases de la vista de
+// archivo: codigo.js no lo toma por el código de la página.
+templ lineQuote(vm LineQuoteVM) {
+	<figure class="cita-codigo">
+		<figcaption class="cita-cab">
+			<a href={ templ.SafeURL(vm.Href) }>{ vm.Name } · { vm.Path }</a>
+			<span>{ vm.Span() } en { vm.Ref }</span>
+		</figcaption>
+		<div class="cita-cuerpo" tabindex="0" role="region" aria-label={ vm.Path + ", " + vm.Span() }>
+			for _, row := range vm.Rows {
+				<div class="cita-f"><span class="cita-n">{ strconv.Itoa(row.N) }</span><span class="l">
+					@templ.Raw(row.HTML)
+				</span></div>
+			}
+		</div>
+		if vm.More > 0 {
+			<a class="cita-mas" href={ templ.SafeURL(vm.Href) }>{ plural(vm.More, "línea más", "líneas más") } en el archivo</a>
+		}
+	</figure>
+}

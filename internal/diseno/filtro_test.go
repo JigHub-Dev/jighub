@@ -1,6 +1,7 @@
 package diseno
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -34,5 +35,24 @@ func TestRelink(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("falta %s en %s", want, got)
 		}
+	}
+}
+
+// La página de una organización admite sus bloques y no los de un perfil, y al revés.
+func TestBloquesDeOrganizacion(t *testing.T) {
+	src := "<jh-miembros></jh-miembros><jh-calendario></jh-calendario>"
+	org, err := clean([]byte(src), "", Rules{Host: "jighub.dev", Blocks: OrgBlocks})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(org.Blocks, []string{"miembros"}) {
+		t.Errorf("organización: %v", org.Blocks)
+	}
+	person, err := clean([]byte(src), "", Rules{Host: "jighub.dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(person.Blocks, []string{"calendario"}) {
+		t.Errorf("perfil: %v", person.Blocks)
 	}
 }

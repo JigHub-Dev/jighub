@@ -1,0 +1,461 @@
+package api
+
+// `POST /api/v1/projects/{org}/{project}/commits`: varios archivos (crear, cambiar, borrar) como un solo cambio de jig, para bots,
+// CMS y scripts que no clonan (docs/diseno/ESCRIBIR-POR-API.md). La escritura es la de internal/escritura, con las reglas de la
+// web; aquí se decide quién puede, por cuál camino va (tronco o propuesta) y qué se contesta.
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"jighub/internal/accounts"
+	"jighub/internal/audit"
+	"jighub/internal/authz"
+	"jighub/internal/community"
+	"jighub/internal/escritura"
+	"jighub/internal/obs"
+	"jighub/internal/proposals"
+	"jighub/internal/quota"
+	"jighub/internal/store"
+	"jighub/internal/tope"
+	"jighub/internal/trunks"
+)
+
+const (
+	// Envíos por cuenta (una persona y sus agentes gastan juntos): los guardados que admite el editor web.
+	commitMax    = 30
+	commitWindow = 10 * time.Minute
+
+	maxIdempotencyKey = 200
+	commitKeyTTL      = 24 * time.Hour
+	commitKeysMax     = 4096
+	commitListed      = 50 // rutas que se anotan en la auditoría
+)
+
+func (a *API) registerCommits() {
+	if a.commitLim == nil {
+		a.commitLim = newLimiter(commitWindow)
+	}
+	a.handle("POST "+projectGroup+"/commits", a.need(a.commitCreate))
+}
+
+// ---- formas ----
+
+type commitFileIn struct {
+	Path          string  `json:"path"`
+	Content       *string `json:"content,omitempty"`
+	ContentBase64 *string `json:"content_base64,omitempty"`
+	Delete        bool    `json:"delete,omitempty"`
+	Executable    bool    `json:"executable,omitempty"`
+}
+
+// commitFiles corta mientras decodifica: 12 MiB de `[{},{},…]` son millones de elementos.
+type commitFiles []commitFileIn
+
+var errTooManyCommitFiles = errors.New("Un envío admite hasta " + strconv.Itoa(escritura.MaxFiles) + " archivos.")
+
+func (l *commitFiles) UnmarshalJSON(b []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	tok, err := dec.Token()
+	if err != nil || tok == nil { // null
+		return err
+	}
+	if tok != json.Delim('[') {
+		return errors.New("files es una lista")
+	}
+	*l = (*l)[:0]
+	for dec.More() {
+		if len(*l) >= escritura.MaxFiles {
+			return errTooManyCommitFiles
+		}
+		var f commitFileIn
+		if err := dec.Decode(&f); err != nil {
+			return err
+		}
+		*l = append(*l, f)
+	}
+	return nil
+}
+
+type commitIn struct {
+	BaseTx       uint64      `json:"base_tx"`
+	Motive       string      `json:"motive"`
+	Notes        string      `json:"notes,omitempty"`
+	Files        commitFiles `json:"files"`
+	AllowSecrets []string    `json:"allow_secrets,omitempty"`
+}
+
+type commitOut struct {
+	BaseTx uint64 `json:"base_tx"`
+	Files  int    `json:"files"`
+	// Tx es el cambio nuevo; no va si quedó como propuesta o una zona protegida lo retuvo.
+	Tx              uint64 `json:"tx,omitempty"`
+	URL             string `json:"url,omitempty"`
+	PendingApproval bool   `json:"pending_approval"`
+	Approval        string `json:"approval,omitempty"`
+	// Proposal es la propuesta creada, cuando quien escribe no entra directo al tronco.
+	Proposal     int      `json:"proposal,omitempty"`
+	CheckSkipped string   `json:"check_skipped,omitempty"`
+	Warnings     []string `json:"warnings,omitempty"`
+}
+
+// commitProblems es `error.details` de lo que no se escribió.
+type commitProblems struct {
+	BaseTx    uint64              `json:"base_tx"`
+	Tip       uint64              `json:"tip,omitempty"`
+	Problems  []escritura.Problem `json:"problems,omitempty"`
+	Conflicts []propClash         `json:"conflicts,omitempty"`
+	Paths     []string            `json:"paths,omitempty"`
+}
+
+// ---- envíos repetidos ----
+
+// commitKeys recuerda, mientras vive el proceso, lo que se contestó a cada `Idempotency-Key`. Lo que entra al tronco lo recuerda
+// además jig (el `id` del `land`), así que repetirlo después de un reinicio tampoco lo duplica; una propuesta sí podría repetirse.
+type commitKeys struct {
+	mu sync.Mutex
+	m  map[string]*commitKey
+}
+
+type commitKey struct {
+	body   [sha256.Size]byte
+	done   bool
+	status int
+	out    commitOut
+	until  time.Time
+}
+
+type keyState int
+
+const (
+	keyFresh keyState = iota
+	keyReplay
+	keyBusy
+	keyOtherBody
+)
+
+func (k *commitKeys) begin(id string, body [sha256.Size]byte) (commitKey, keyState) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	now := time.Now()
+	if e := k.m[id]; e != nil && now.Before(e.until) {
+		switch {
+		case e.body != body:
+			return commitKey{}, keyOtherBody
+		case !e.done:
+			return commitKey{}, keyBusy
+		}
+		return *e, keyReplay
+	}
+	if k.m == nil {
+		k.m = map[string]*commitKey{}
+	}
+	if len(k.m) >= commitKeysMax {
+		for i, e := range k.m {
+			if !now.Before(e.until) {
+				delete(k.m, i)
+			}
+		}
+		for i, e := range k.m {
+			if len(k.m) < commitKeysMax {
+				break
+			}
+			if e.done {
+				delete(k.m, i)
+			}
+		}
+	}
+	k.m[id] = &commitKey{body: body, until: now.Add(commitKeyTTL)}
+	return commitKey{}, keyFresh
+}
+
+func (k *commitKeys) finish(id string, status int, out commitOut) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if e := k.m[id]; e != nil {
+		e.done, e.status, e.out = true, status, out
+	}
+}
+
+// abort olvida un envío que no escribió nada (o del que no se sabe): se puede repetir.
+func (k *commitKeys) abort(id string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if e := k.m[id]; e != nil && !e.done {
+		delete(k.m, id)
+	}
+}
+
+// ---- ruta ----
+
+// writesDirect dice si quien llama entra al tronco sin propuesta: su token y su cuenta pueden y el proyecto no exige revisión.
+// Ante la duda, se propone (como en la web).
+func (a *API) writesDirect(ctx context.Context, c caller, p store.Project) bool {
+	if !a.can(ctx, c, authz.ProjectLand, p) {
+		return false
+	}
+	need, err := accounts.ReviewRequired(ctx, a.d.Q, p.JigdProject)
+	if err != nil {
+		slog.ErrorContext(ctx, "reglas: no se pudo saber si el proyecto exige revisión", "proyecto", p.ID, "error", err)
+		return false
+	}
+	return !need
+}
+
+func readCommit(w http.ResponseWriter, r *http.Request) (commitIn, [sha256.Size]byte, bool) {
+	var in commitIn
+	var sum [sha256.Size]byte
+	h := sha256.New()
+	dec := json.NewDecoder(io.TeeReader(r.Body, h))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(&in)
+	if err == nil {
+		if _, more := dec.Token(); more != io.EOF {
+			err = errors.New("sobra algo después del cuerpo")
+		}
+	}
+	switch {
+	case errors.Is(err, errTooManyCommitFiles):
+		fail(w, http.StatusUnprocessableEntity, "too_many_files", err.Error())
+		return in, sum, false
+	case err != nil:
+		fail(w, http.StatusBadRequest, "invalid_request", "El cuerpo debe ser JSON válido (hasta 12 MiB) con los campos base_tx, motive, notes, files y allow_secrets; no admite otros.")
+		return in, sum, false
+	}
+	h.Sum(sum[:0])
+	return in, sum, true
+}
+
+// request pasa el cuerpo a lo que entiende la escritura. Cada archivo dice exactamente una cosa: su texto, su base64 o su borrado.
+func (in commitIn) request(w http.ResponseWriter) (escritura.Request, bool) {
+	req := escritura.Request{Base: in.BaseTx, Motive: in.Motive, Notes: in.Notes, AllowSecrets: in.AllowSecrets, Changes: make([]escritura.Change, 0, len(in.Files))}
+	for _, f := range in.Files {
+		c := escritura.Change{Path: f.Path, Delete: f.Delete, Executable: f.Executable}
+		switch {
+		case f.Delete && (f.Content != nil || f.ContentBase64 != nil || f.Executable):
+			fail(w, http.StatusUnprocessableEntity, "invalid", "Un borrado solo lleva path y delete: "+f.Path)
+			return req, false
+		case f.Delete:
+		case (f.Content == nil) == (f.ContentBase64 == nil):
+			fail(w, http.StatusUnprocessableEntity, "invalid", "Cada archivo lleva content o content_base64 (uno solo), o delete: "+f.Path)
+			return req, false
+		case f.Content != nil:
+			c.Content = []byte(*f.Content)
+		default:
+			b, err := base64.StdEncoding.DecodeString(*f.ContentBase64)
+			if err != nil {
+				fail(w, http.StatusBadRequest, "invalid_request", "content_base64 de "+f.Path+" no es base64 válido.")
+				return req, false
+			}
+			c.Content = b
+		}
+		req.Changes = append(req.Changes, c)
+	}
+	return req, true
+}
+
+func (a *API) commitCreate(w http.ResponseWriter, r *http.Request, c caller) {
+	org, p, _, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	if t := r.URL.Query().Get("trunk"); t != "" && t != trunks.Principal {
+		fail(w, http.StatusUnprocessableEntity, "invalid", "Por la API solo se escribe en principal.")
+		return
+	}
+	direct := a.writesDirect(r.Context(), c, p)
+	act := authz.ProjectLand
+	if direct {
+		if !a.gateBlocked(w, r, c, p) || !a.canEnter(w, r, c, p) {
+			return
+		}
+	} else {
+		act = authz.ProjectPropose
+		if !a.can(r.Context(), c, act, p) {
+			a.deny(w, r, c, act, "project", p.ID.String())
+			return
+		}
+		if r, good = a.gateWrite(w, r, c, p, community.ActPropose); !good {
+			return
+		}
+	}
+	if authz.DiskFull() && !direct { // una propuesta se guarda en jighub
+		fail(w, http.StatusServiceUnavailable, "disk_full", authz.DiskFullMessage)
+		return
+	}
+	if a.t.JD == nil || (!direct && a.prop.Props == nil) {
+		fail(w, http.StatusServiceUnavailable, "unavailable", "Esta instalación no puede escribir archivos por la API ahora mismo.")
+		return
+	}
+	key := r.Header.Get("Idempotency-Key")
+	if len(key) > maxIdempotencyKey {
+		fail(w, http.StatusBadRequest, "invalid_request", "Idempotency-Key admite hasta "+strconv.Itoa(maxIdempotencyKey)+" caracteres.")
+		return
+	}
+	done, good := uploading(w, c)
+	if !good {
+		return
+	}
+	defer done()
+	if _, reset, allowed := a.commitLim.take(c.payer.String(), commitMax); !allowed {
+		obs.CountRateLimited(obs.LimiterAPI)
+		tope.SetRetryAfter(w.Header(), time.Until(reset))
+		fail(w, http.StatusTooManyRequests, "rate_limited", "Pasaste los "+strconv.Itoa(commitMax)+" envíos de archivos cada 10 minutos. Espera "+tope.Wait(time.Until(reset))+".")
+		return
+	}
+	u, err := a.d.Q.GetUser(r.Context(), c.actor.ID)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer la cuenta.")
+		return
+	}
+	var counted proposals.Input // antes de leer el cuerpo: la petición cuenta aunque luego no sirva
+	if !direct {
+		if err := a.prop.Props.Admit(r.Context(), p, u, &counted); err != nil {
+			a.failProp(w, err)
+			return
+		}
+	}
+	r, release, good := a.reserveBody(w, r)
+	if !good {
+		return
+	}
+	defer release()
+	in, sum, good := readCommit(w, r)
+	if !good {
+		return
+	}
+	// Recibir el cuerpo puede tardar: se vuelve a mirar quién es, qué puede y cómo está el proyecto.
+	if c, p, good = a.stillMay(w, r, c, p, act); !good {
+		return
+	}
+	r = c.signed(r)
+	ctx := r.Context()
+	if direct && !a.writesDirect(ctx, c, p) {
+		fail(w, http.StatusForbidden, "review_required", "Ya no puedes escribir directo en el tronco. No se escribió nada: repite el envío y quedará como propuesta.")
+		return
+	}
+	id := ""
+	if key != "" {
+		h := sha256.Sum256([]byte(u.ID.String() + "\x00" + p.ID.String() + "\x00" + key))
+		id = hex.EncodeToString(h[:])
+		prior, state := a.commitKeys.begin(id, sum)
+		switch state {
+		case keyReplay:
+			writeCommit(w, prior.status, prior.out)
+			return
+		case keyBusy:
+			w.Header().Set("Retry-After", "5")
+			fail(w, http.StatusConflict, "request_in_progress", "Ese envío todavía se está atendiendo. Espera unos segundos y repítelo.")
+			return
+		case keyOtherBody:
+			fail(w, http.StatusUnprocessableEntity, "idempotency_key_reused", "Esa Idempotency-Key ya se usó con otro cuerpo. No se escribió nada.")
+			return
+		}
+		defer a.commitKeys.abort(id) // no toca lo que terminó
+	}
+	req, good := in.request(w)
+	if !good {
+		return
+	}
+	// Con el disco casi lleno entra solo lo que borra: liberar nunca se frena.
+	if authz.DiskFull() && slices.ContainsFunc(req.Changes, func(c escritura.Change) bool { return !c.Delete }) {
+		fail(w, http.StatusServiceUnavailable, "disk_full", authz.DiskFullMessage)
+		return
+	}
+	limits, err := a.t.JD.LandLimits(ctx)
+	if err != nil {
+		a.failJD(w, err)
+		return
+	}
+	if err := req.Check(escritura.LimitsFor(limits, direct)); err != nil {
+		a.failCommit(w, r, c, p, in.BaseTx, direct, err)
+		return
+	}
+	svc := escritura.Service{JD: a.t.JD, Q: a.d.Q, Space: a.t.Space, Props: a.prop.Props}
+	var res escritura.Result
+	if direct {
+		res, err = svc.Land(ctx, p, u, req, id)
+	} else {
+		res, err = svc.Propose(ctx, p, u, req, counted)
+	}
+	if err != nil {
+		a.failCommit(w, r, c, p, in.BaseTx, direct, err)
+		return
+	}
+	out := commitOut{BaseTx: req.Base, Files: len(req.Changes), Tx: res.Tx, PendingApproval: res.Pending, Approval: res.Approval,
+		Proposal: res.Proposal, CheckSkipped: res.CheckSkipped, Warnings: res.Warnings}
+	paths := make([]string, 0, min(len(req.Changes), commitListed))
+	deleted := 0
+	for _, ch := range req.Changes {
+		if ch.Delete {
+			deleted++
+		}
+		if len(paths) < commitListed {
+			paths = append(paths, ch.Path)
+		}
+	}
+	detail := map[string]any{"origen": "api", "proyecto": p.Slug, "base": req.Base, "files": len(req.Changes), "deleted": deleted, "paths": paths, "via": "land"}
+	status := http.StatusCreated
+	switch {
+	case res.Proposal != 0:
+		detail["via"], detail["proposal"] = "proposal", res.Proposal
+		out.URL = a.base(org, p) + "/propuestas/" + strconv.Itoa(res.Proposal)
+	case res.Pending:
+		detail["pending"], detail["approval"] = true, res.Approval
+		out.URL = a.base(org, p) + "/aprobaciones"
+		status = http.StatusAccepted
+	default:
+		detail["tx"] = res.Tx
+		out.URL = a.base(org, p) + "/cambio/" + strconv.FormatUint(res.Tx, 10)
+	}
+	if id != "" {
+		a.commitKeys.finish(id, status, out)
+	}
+	a.au.Log(context.WithoutCancel(ctx), audit.Event{OrgID: &org.ID, Action: "code.commit", ResourceKind: "project", ResourceID: p.ID.String(), Detail: detail, IP: c.ip}.By(c.actor))
+	if res.Tx != 0 && a.t.OnCommit != nil {
+		a.t.OnCommit(p, res.Tx)
+	}
+	writeCommit(w, status, out)
+}
+
+func writeCommit(w http.ResponseWriter, status int, out commitOut) {
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+// failCommit contesta por qué no se escribió nada. direct: iba al tronco (si no, a una propuesta).
+func (a *API) failCommit(w http.ResponseWriter, r *http.Request, c caller, p store.Project, base uint64, direct bool, err error) {
+	var no *escritura.Refusal
+	var full *quota.Exceeded
+	var mem *tope.MemoryError
+	switch {
+	case errors.As(err, &no):
+		failDetails(w, no.Status, no.Code, no.Msg, commitProblems{BaseTx: base, Tip: no.Tip, Problems: no.Problems, Conflicts: clashesJSON(no.Conflicts), Paths: no.Paths})
+	case errors.As(err, &full):
+		if full.Installation {
+			fail(w, http.StatusServiceUnavailable, "installation_full", "No se escribió nada: "+full.Error()+".")
+			return
+		}
+		accounts.QuotaRejected(r.Context(), a.d.Q, accounts.AsQuotaError(full), audit.Event{ResourceKind: "project", ResourceID: p.ID.String(), IP: c.ip}.By(c.actor))
+		fail(w, http.StatusPaymentRequired, "quota_exceeded", "No se escribió nada: "+full.Error()+".")
+	case errors.As(err, &mem):
+		a.failProp(w, err)
+	case direct:
+		a.failJD(w, err)
+	default:
+		a.failProp(w, err)
+	}
+}

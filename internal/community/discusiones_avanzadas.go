@@ -252,6 +252,9 @@ func (s *Service) ConvertToIssue(ctx context.Context, projectID uuid.UUID, numbe
 	if d.ConvertedIssue != nil {
 		return 0, alreadyConverted(*d.ConvertedIssue)
 	}
+	if d.FromIssue != nil {
+		return 0, userError(fmt.Sprintf("esta discusión salió del issue #%d: no se convierte de vuelta", *d.FromIssue))
+	}
 	return create(ctx, d, func(ctx context.Context, q store.Querier, issue int32) error {
 		n, err := q.MarkDiscussionConverted(ctx, store.MarkDiscussionConvertedParams{ProjectID: projectID, Number: number, ConvertedIssue: &issue})
 		if err != nil || n > 0 {

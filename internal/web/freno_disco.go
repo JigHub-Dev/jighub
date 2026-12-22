@@ -18,7 +18,7 @@ import (
 
 // fullDiskOpen son las rutas (y lo que cuelga de ellas) para entrar, salir, la seguridad y la administración.
 var fullDiskOpen = []string{
-	"/entrar", "/salir", "/recuperar", "/sso", "/dispositivo", "/legal/aceptar", notify.UnsubscribePath,
+	"/entrar", "/salir", "/recuperar", "/sso", "/dispositivo", "/legal/aceptar", notify.UnsubscribePath, statusUnsubPath,
 	"/oauth/token", "/oauth/revoke", "/oauth/introspect", "/oauth/device_authorization",
 	confirmPath, "/ajustes/seguridad", "/ajustes/dos-pasos", "/ajustes/sesiones", "/orgs/{org}/seguridad",
 	"/admin", "/moderacion", "/orgs/{org}/moderacion", "/{org}/{proj}/moderacion",
@@ -27,7 +27,7 @@ var fullDiskOpen = []string{
 // fullDiskExact son rutas sueltas de lo mismo: quitar acceso, esconder o cortar.
 var fullDiskExact = []string{
 	"/oauth/authorize", "/u/{handle}/bloquear", "/orgs/{org}/visibilidad", "/{org}/{proj}/ajustes/visibilidad", "/{org}/{proj}/dejar",
-	"/{org}/{proj}/comentarios/{id}/ocultar", "/{org}/{proj}/conversacion/bloqueo",
+	"/{org}/{proj}/comentarios/{id}/ocultar", "/{org}/{proj}/comentarios/{id}/quitar-imagenes", "/{org}/{proj}/conversacion/bloqueo",
 	"/ajustes/agentes/{handle}/estado", "/orgs/{org}/agentes/{handle}/estado", "/orgs/{org}/miembros/{uid}/rol",
 }
 
@@ -53,8 +53,9 @@ func (s *Server) runsOnFullDisk(r *http.Request) bool {
 	switch {
 	case r.Method == http.MethodDelete:
 		return true
-	case strings.HasPrefix(p, "/api/"):
-		return strings.Contains(p, "/webhooks/") && strings.HasSuffix(p, "/rotate-secret")
+	case strings.HasPrefix(p, "/api/"): // en `commits` entra solo lo que borra: lo mira la propia ruta
+		pattern := s.api.Pattern(r)
+		return strings.HasSuffix(pattern, "/webhooks/{id}/rotate-secret") || strings.HasSuffix(pattern, "/projects/{org}/{project}/commits")
 	case p == "/mcp": // cada herramienta pasa otra vez por aquí al llamar a la API (mcp.go)
 		return true
 	case strings.HasPrefix(p, "/scim/"): // dar de baja cuentas; el alta mira el disco por su cuenta

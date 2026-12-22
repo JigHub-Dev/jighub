@@ -1,0 +1,141 @@
+package mcpsrv
+
+// Descubrir trabajo fuera de los proyectos propios: proyectos públicos e issues para empezar.
+
+import (
+	"context"
+	"encoding/json"
+	"net/url"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type starterInput struct {
+	ForPeople bool   `json:"for_people,omitempty" jsonschema:"true: las marcadas para personas (buen primer cambio) en vez de las aptas para agentes"`
+	Language  string `json:"language,omitempty" jsonschema:"lenguaje, por ejemplo Go"`
+	textInput
+}
+
+type exploreInput struct {
+	Query      string `json:"query,omitempty" jsonschema:"texto en el nombre, la descripción, los temas o la organización"`
+	Topic      string `json:"topic,omitempty"`
+	Language   string `json:"language,omitempty"`
+	LikeOf     string `json:"similar_to,omitempty" jsonschema:"organización/proyecto: los parecidos a ese (ignora los otros filtros)"`
+	Collection string `json:"collection,omitempty" jsonschema:"dirección de una colección (ver list_collections): sus proyectos (ignora los otros filtros)"`
+	textInput
+}
+
+func registerDiscovery(srv *mcp.Server, s *session) {
+	add(srv, "find_starter_issues", "Issues para empezar", "Issues abiertas y sin asignar de proyectos públicos, marcadas para quien llega. Antes de tomar una, lee contributing de su proyecto.", true, s.starterIssues)
+	add(srv, "list_collections", "Colecciones", "Listas de proyectos públicos elegidas a mano. Sus proyectos, con explore_projects y collection.", true, s.listCollections)
+	add(srv, "explore_projects", "Explorar proyectos", "Proyectos públicos de este jighub, los de tronco más sano primero.", true, s.exploreProjects)
+}
+
+func (s *session) starterIssues(ctx context.Context, in starterInput) (string, error) {
+	q := url.Values{"limit": {"20"}, "para": {"agentes"}}
+	if in.ForPeople {
+		q.Set("para", "personas")
+	}
+	if in.Language != "" {
+		q.Set("lenguaje", in.Language)
+	}
+	var list page[struct {
+		Org       string   `json:"org"`
+		Project   string   `json:"project"`
+		Number    int      `json:"number"`
+		Title     string   `json:"title"`
+		Languages []string `json:"languages"`
+		Comments  int      `json:"comments"`
+	}]
+	if err := s.get(ctx, "/api/v1/starters?"+q.Encode(), &list); err != nil {
+		return "", err
+	}
+	t := newText(ctx, in.textInput)
+	if len(list.Data) == 0 {
+		t.line("No hay issues para empezar con ese filtro.")
+		return t.finish(), nil
+	}
+	t.open()
+	for _, i := range list.Data {
+		t.line("- %s/%s#%d %s (%s, %d comentarios)", i.Org, i.Project, i.Number, t.inline(i.Title, 120), t.inline(orNone(i.Languages), 80), i.Comments)
+	}
+	t.close()
+	list.more(t)
+	return t.finish(), nil
+}
+
+func (s *session) exploreProjects(ctx context.Context, in exploreInput) (string, error) {
+	q := url.Values{"limit": {"20"}}
+	for k, v := range map[string]string{"q": in.Query, "tema": in.Topic, "lenguaje": in.Language} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	var list page[struct {
+		Org         string   `json:"org"`
+		Project     string   `json:"project"`
+		Description string   `json:"description"`
+		Topics      []string `json:"topics"`
+		Stars       int      `json:"stars"`
+	}]
+	from := "/api/v1/explore?" + q.Encode()
+	if in.LikeOf != "" {
+		base, err := projectPath(in.LikeOf)
+		if err != nil {
+			return "", err
+		}
+		from = base + "/similar"
+	}
+	if in.Collection != "" {
+		var col struct {
+			Items json.RawMessage `json:"items"`
+		}
+		if err := s.get(ctx, "/api/v1/collections/"+url.PathEscape(in.Collection), &col); err != nil {
+			return "", err
+		}
+		if len(col.Items) > 0 {
+			if err := json.Unmarshal(col.Items, &list.Data); err != nil {
+				return "", err
+			}
+		}
+	} else if err := s.get(ctx, from, &list); err != nil {
+		return "", err
+	}
+	t := newText(ctx, in.textInput)
+	if len(list.Data) == 0 {
+		t.line("No hay proyectos con ese filtro.")
+		return t.finish(), nil
+	}
+	t.open()
+	for _, p := range list.Data {
+		t.line("- %s/%s (%d estrellas) %s [%s]", p.Org, p.Project, p.Stars, t.inline(p.Description, 100), t.inline(strings.Join(p.Topics, ", "), 120))
+	}
+	t.close()
+	list.more(t)
+	return t.finish(), nil
+}
+
+func (s *session) listCollections(ctx context.Context, in textInput) (string, error) {
+	var list page[struct {
+		Slug        string `json:"slug"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		Projects    int    `json:"projects"`
+	}]
+	if err := s.get(ctx, "/api/v1/collections?limit=30", &list); err != nil {
+		return "", err
+	}
+	t := newText(ctx, in)
+	if len(list.Data) == 0 {
+		t.line("Todavía no hay colecciones.")
+		return t.finish(), nil
+	}
+	t.open()
+	for _, c := range list.Data {
+		t.line("- %s (%d proyectos) %s: %s", t.inline(c.Slug, 80), c.Projects, t.inline(c.Title, 80), t.inline(c.Description, 160))
+	}
+	t.close()
+	list.more(t)
+	return t.finish(), nil
+}

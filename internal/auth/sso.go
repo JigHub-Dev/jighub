@@ -11,6 +11,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/miembros"
 	"jighub/internal/rls"
 	"jighub/internal/sso"
 	"jighub/internal/store"
@@ -135,6 +136,15 @@ func (s *Service) CheckSSOClaims(ctx context.Context, conn store.SsoConnection, 
 // owner). No liga por coincidencia de correo una cuenta con la que alguien pueda entrar: su dueña debe entrar con ella para
 // vincular. La excepción es la cuenta sin estrenar de un miembro de la organización (ssoClaim), que si no quedaría cerrada.
 func (s *Service) LoginWithSSO(ctx context.Context, in SSOLogin) (SSOOutcome, error) {
+	out, err := s.loginWithSSO(ctx, in)
+	// Con in.Link ya hay sesión: es vincular, no un intento de entrada.
+	if err != nil && in.Link == nil && in.Claims.Subject != "" {
+		s.noteFailedIdentity(SSOProvider(in.Connection.ID), in.Claims.Subject, entrySSO, err, in.Client.IP)
+	}
+	return out, err
+}
+
+func (s *Service) loginWithSSO(ctx context.Context, in SSOLogin) (SSOOutcome, error) {
 	conn, cl := in.Connection, in.Claims
 	if conn.State != "active" {
 		return SSOOutcome{}, ErrSSOInactive
@@ -408,6 +418,10 @@ func (s *Service) ssoEnsureMember(ctx context.Context, q *store.Queries, conn st
 	} else if off {
 		return m, ErrSSODeactivated
 	}
+	// El veto de la organización también: ni entra ni se le ofrece entrar mientras dure.
+	if err := accounts.RefuseVetoed(ctx, q, conn.OrgID, u.ID); err != nil {
+		return m, err
+	}
 	ask := s.EnterpriseAdminOnly && !newAccount
 	if !conn.JitEnabled {
 		// Sin alta al primer acceso, solo sigue quien el directorio pide, aunque la rechazara (pasada la pausa se le vuelve a
@@ -443,7 +457,7 @@ func (s *Service) ssoEnsureMember(ctx context.Context, q *store.Queries, conn st
 			return m, accounts.AsQuotaError(err)
 		}
 	}
-	if err := q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: conn.OrgID, UserID: u.ID, Role: role}); err != nil {
+	if err := miembros.Poner(ctx, q, store.UpsertOrgMemberParams{OrgID: conn.OrgID, UserID: u.ID, Role: role}); err != nil {
 		return m, err
 	}
 	return ssoMembership{joined: true}, audit.Write(ctx, q, audit.Event{OrgID: &conn.OrgID, ActorID: u.ID, ActorKind: u.Kind, Action: audit.SSOJIT, ResourceKind: "user", ResourceID: u.Handle, IP: ip,

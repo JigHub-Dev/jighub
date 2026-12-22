@@ -19,7 +19,7 @@ SELECT * FROM boards WHERE org_id = $1 ORDER BY (closed_at IS NOT NULL), updated
 -- puede leer, para que la cifra no delate lo que no ve (docs/TABLEROS.md).
 -- name: CountBoardItems :many
 SELECT bi.board_id, bi.project_id, count(*)::bigint AS n
-FROM board_items bi JOIN boards b ON b.id = bi.board_id WHERE b.org_id = $1
+FROM board_items bi JOIN boards b ON b.id = bi.board_id WHERE b.org_id = $1 AND bi.archived_at IS NULL
 GROUP BY bi.board_id, bi.project_id;
 
 -- name: UpdateBoard :one
@@ -90,12 +90,15 @@ WHERE board_items.board_id = $1 AND board_items.id = $2 AND board_items.project_
 SELECT bi.id, bi.board_id, bi.project_id, bi.issue_number, bi.title AS draft_title, bi.body AS draft_body, bi.position, bi.added_by, bi.added_at, bi.seen_state,
        i.title AS issue_title, i.kind AS issue_kind, i.state AS issue_state, i.close_reason, i.status AS issue_status,
        i.author_name AS issue_author, i.author_kind AS issue_author_kind, i.created_at AS issue_created_at, i.updated_at AS issue_updated_at, i.closed_at AS issue_closed_at,
-       m.title AS milestone_title, p.slug AS project_slug, p.name AS project_name, p.visibility AS project_visibility
+       m.title AS milestone_title, m.id AS milestone_id, m.due_on AS milestone_due, p.slug AS project_slug, p.name AS project_name, p.visibility AS project_visibility,
+       ty.name AS type_name, ty.color AS type_color
 FROM board_items bi
 LEFT JOIN issues i ON i.project_id = bi.project_id AND i.number = bi.issue_number
-LEFT JOIN milestones m ON m.id = i.milestone_id
+LEFT JOIN milestones m ON m.id = i.milestone_id AND m.project_id = i.project_id
 LEFT JOIN projects p ON p.id = bi.project_id
-WHERE bi.board_id = $1
+LEFT JOIN issue_types ty ON ty.id = i.type_id AND ty.org_id = p.org_id
+WHERE bi.board_id = $1 AND bi.archived_at IS NULL
+  AND (bi.issue_number IS NULL OR jighub_asunto_abierto(bi.project_id, 'issue')) -- issues apagados: la tarjeta vuelve al encenderlos
 ORDER BY bi.position, bi.added_at;
 
 -- name: ListBoardItemAssignees :many
@@ -104,6 +107,16 @@ FROM board_items bi
 JOIN issues i ON i.project_id = bi.project_id AND i.number = bi.issue_number
 JOIN issue_assignees a ON a.issue_id = i.id
 WHERE bi.board_id = $1 ORDER BY a.assigned_at;
+
+-- Los issues abiertos que bloquean a cada ítem. Solo los de su mismo proyecto: quien ve el ítem puede ver lo que lo bloquea.
+-- name: ListBoardItemBlockers :many
+SELECT bi.id AS item_id, b.number AS blocker_number
+FROM board_items bi
+JOIN issues i ON i.project_id = bi.project_id AND i.number = bi.issue_number
+JOIN issue_blocks x ON x.blocked_id = i.id
+JOIN issues b ON b.id = x.blocker_id AND b.project_id = i.project_id AND b.state = 'open'
+WHERE bi.board_id = $1 AND bi.archived_at IS NULL
+ORDER BY b.number;
 
 -- name: ItemsOfIssue :many
 SELECT bi.id, bi.board_id, bi.seen_state FROM board_items bi JOIN boards b ON b.id = bi.board_id
@@ -120,7 +133,7 @@ UPDATE board_items SET seen_state = $2 WHERE id = $1;
 -- name: SearchIssuesInProjects :many
 SELECT i.project_id, i.number, i.title, i.state, i.kind, p.slug AS project_slug, p.name AS project_name
 FROM issues i JOIN projects p ON p.id = i.project_id
-WHERE i.project_id = ANY(sqlc.arg(project_ids)::uuid[])
+WHERE i.project_id = ANY(sqlc.arg(project_ids)::uuid[]) AND NOT p.issues_off
   AND (sqlc.arg(only_project)::uuid = '00000000-0000-0000-0000-000000000000' OR i.project_id = sqlc.arg(only_project))
   AND (sqlc.arg(only_number)::integer = 0 OR i.number = sqlc.arg(only_number))
   AND (sqlc.arg(text)::text = '' OR i.title ILIKE '%' || sqlc.arg(text) || '%')
@@ -128,7 +141,7 @@ ORDER BY (i.state = 'open') DESC, i.updated_at DESC
 LIMIT sqlc.arg(max_rows);
 
 -- name: ProjectIssueByRef :one
-SELECT i.project_id, i.number, i.title, i.state FROM issues i WHERE i.project_id = $1 AND i.number = $2;
+SELECT i.project_id, i.number, i.title, i.state FROM issues i WHERE i.project_id = $1 AND i.number = $2 AND jighub_asunto_abierto(i.project_id, 'issue');
 
 -- ---- campos ----
 
@@ -176,6 +189,12 @@ SELECT it.* FROM board_iterations it JOIN board_fields f ON f.id = it.field_id W
 
 -- name: UpdateBoardIteration :one
 UPDATE board_iterations SET title = $2, start_on = $3, days = $4 WHERE id = $1 RETURNING *;
+
+-- name: SetBoardOptionLimit :execrows
+UPDATE board_options SET item_limit = sqlc.narg(item_limit) WHERE field_id = sqlc.arg(field_id) AND id = sqlc.arg(id);
+
+-- name: SetBoardIterationLimit :execrows
+UPDATE board_iterations SET item_limit = sqlc.narg(item_limit) WHERE field_id = sqlc.arg(field_id) AND id = sqlc.arg(id);
 
 -- name: DeleteBoardIteration :exec
 DELETE FROM board_iterations WHERE id = $1;

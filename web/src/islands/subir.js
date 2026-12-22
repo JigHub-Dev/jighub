@@ -204,7 +204,7 @@ export function montar(marca) {
           avisa((d && d.error) || (r.status === 429 ? 'Demasiadas peticiones seguidas. Espera un minuto: tu selección sigue aquí.' : `No se pudo revisar la lista (${r.status}). Tu selección sigue aquí.`))
           return false
         }
-        revision = { base: d.base, avisos: new Map(d.items.map((i) => [i.p, i])), zonas: d.zones || [], lleno: d.full || '' }
+        revision = { base: d.base, avisos: new Map(d.items.map((i) => [i.p, i])), zonas: d.zones || [], sinSaber: d.zoneUnsure || '', lleno: d.full || '' }
         const secretos = d.items.filter((i) => i.secret).map((i) => i.p).sort().join('\n')
         if (secretos !== secretosVistos) {
           secretosVistos = secretos
@@ -262,6 +262,7 @@ export function montar(marca) {
     if (revision && revision.lleno) problema(revision.lleno)
     if (malos.length) problema(`${cuenta(malos.length, 'archivo no se puede subir', 'archivos no se pueden subir')}.`, 'Quitar los que no se pueden', () => quita(malos), 'malos')
     if (revision && revision.zonas.length) problema(`Hay zonas protegidas (${revision.zonas.join(', ')}): el cambio puede quedar esperando una aprobación.`)
+    if (revision && revision.sinSaber) problema(revision.sinSaber)
 
     const raiz = raizComun()
     if (raiz) {

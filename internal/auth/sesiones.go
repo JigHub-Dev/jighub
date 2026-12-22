@@ -92,10 +92,21 @@ func (s *Service) openSession(ctx context.Context, user uuid.UUID, c Client, sso
 		} else if err != nil {
 			return err
 		}
+		// Un alta de TOTP sin confirmar enseña su secreto a quien abra la página: la que dejó una sesión anterior (quizá de quien
+		// manda en el proveedor) no la hereda una entrada por SSO ni una recuperación.
+		if sso != uuid.Nil || c.Proof == ProofRecovery {
+			if err := q.DeletePendingTOTP(ctx, user); err != nil {
+				return err
+			}
+		}
 		if c.Proof == ProofRecovery { // entrar recuperando la cuenta cierra las demás sesiones; entrar normal no cierra nada
 			if _, err := q.RevokeAllSessionsOfUser(ctx, user); err != nil {
 				return err
 			}
+		}
+		// Quien entra ya no necesita los códigos ni enlaces de recuperación que tenga en el buzón.
+		if err := q.DeleteRecoveryEmailCodesOfUser(ctx, user); err != nil {
+			return err
 		}
 		if err := q.CreateSession(ctx, store.CreateSessionParams{
 			ID: id, TokenHash: hash(token), UserID: user, ExpiresAt: ts(s.now().Add(sessionTTL)),

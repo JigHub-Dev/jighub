@@ -21,7 +21,6 @@ import (
 	"jighub/internal/db"
 	"jighub/internal/fecha"
 	"jighub/internal/notify"
-	"jighub/internal/secret"
 	"jighub/internal/social"
 	"jighub/internal/store"
 )
@@ -46,12 +45,15 @@ const (
 
 // OAuthData es lo que se recuerda entre salir hacia GitHub o Google y volver.
 type OAuthData struct {
-	Provider   string     `json:"provider"`
-	State      string     `json:"state"`
-	Nonce      string     `json:"nonce"`
-	Verifier   string     `json:"verifier"`
-	LinkUser   *uuid.UUID `json:"link_user,omitempty"`  // vincular a esta cuenta en vez de entrar
-	Invitation string     `json:"invitation,omitempty"` // invitación que se usará si hay que crear la cuenta
+	Provider string     `json:"provider"`
+	State    string     `json:"state"`
+	Nonce    string     `json:"nonce"`
+	Verifier string     `json:"verifier"`
+	LinkUser *uuid.UUID `json:"link_user,omitempty"` // vincular a esta cuenta en vez de entrar
+	// Invitation es el secreto del enlace con el que se quedará la cuenta si hay que crearla. No se guarda: la ceremonia lleva
+	// sus resúmenes (InvitationHashes).
+	Invitation       string   `json:"-"`
+	InvitationHashes [][]byte `json:"invitation_hashes,omitempty"`
 	// SSOConsent dice que la ceremonia SSO salió de la pantalla «Vincular» (un POST con la protección CSRF del sitio). Vive en la
 	// ceremonia, en el servidor: sin ella la vuelta no vincula una identidad ni suma la cuenta a la organización.
 	SSOConsent bool `json:"sso_consent,omitempty"`
@@ -68,8 +70,19 @@ type OAuthData struct {
 
 // BeginOAuth guarda la ceremonia y devuelve su id (va en una cookie).
 func (s *Service) BeginOAuth(ctx context.Context, d OAuthData) (uuid.UUID, error) {
+	d.InvitationHashes = d.invitationHashes()
 	b, _ := json.Marshal(d)
 	return s.q.CreateCeremony(ctx, store.CreateCeremonyParams{Kind: "oauth", UserID: d.LinkUser, Data: b, ExpiresAt: ts(s.now().Add(10 * time.Minute))})
+}
+
+// Invited dice si la ceremonia salió de un enlace de invitación.
+func (d OAuthData) Invited() bool { return len(d.invitationHashes()) > 0 }
+
+func (d OAuthData) invitationHashes() [][]byte {
+	if d.Invitation != "" {
+		return accounts.LinkHashes(d.Invitation)
+	}
+	return d.InvitationHashes
 }
 
 // TakeOAuth consume la ceremonia (una sola vez).
@@ -111,6 +124,15 @@ type SocialOptions struct {
 // pidió, o crea una cuenta nueva (la primera de la instalación, con invitación, o si la política es abierta). Nunca vincula
 // por coincidencia de correo: solo la persona ya identificada puede vincular.
 func (s *Service) LoginWithProfile(ctx context.Context, p social.Profile, d OAuthData, o SocialOptions) (SocialOutcome, error) {
+	out, err := s.loginWithProfile(ctx, p, d, o)
+	// Con d.LinkUser ya hay sesión: es vincular, no un intento de entrada.
+	if err != nil && d.LinkUser == nil && p.Subject != "" {
+		s.noteFailedIdentity(p.Provider, p.Subject, providerLabel(p.Provider), err, o.IP)
+	}
+	return out, err
+}
+
+func (s *Service) loginWithProfile(ctx context.Context, p social.Profile, d OAuthData, o SocialOptions) (SocialOutcome, error) {
 	if p.Subject == "" {
 		return SocialOutcome{}, errors.New("el proveedor no devolvió una identidad")
 	}
@@ -200,15 +222,16 @@ func (s *Service) signUp(ctx context.Context, p social.Profile, d OAuthData, o S
 	var out SocialOutcome
 	// own: el alta sigue las reglas de quien se registra por su cuenta (invitados.go).
 	proven := p.EmailVerified && p.Email != ""
-	own := d.Invitation == "" && o.Policy == SignupOpen
-	if d.Invitation != "" {
-		inv, err := s.q.GetInvitationByHash(ctx, secret.Hash(d.Invitation))
+	invited, hashes := d.Invited(), d.invitationHashes()
+	own := !invited && o.Policy == SignupOpen
+	if invited {
+		link, err := accounts.FindLink(ctx, s.q, hashes, uuid.Nil)
 		switch {
-		case errors.Is(err, pgx.ErrNoRows): // lo dice la transacción
+		case accounts.KindOf(err) == accounts.KindNotFound: // lo dice la transacción
 		case err != nil:
 			return out, err
 		default:
-			if own, err = s.invitedAccount(ctx, s.q, inv.CreatedBy, o.Policy); err != nil {
+			if own, err = s.invitedAccount(ctx, s.q, linkAdmin(link.Inv), o.Policy); err != nil {
 				return out, err
 			}
 			if own && !proven {
@@ -227,31 +250,39 @@ func (s *Service) signUp(ctx context.Context, p social.Profile, d OAuthData, o S
 			return err
 		}
 		first := n == 0
-		var inv store.OrgInvitation
+		// self: el alta va con las reglas de quien se registra por su cuenta.
+		self := false
+		var link accounts.Link
 		switch {
 		case first && o.NoFirst:
 			return ErrNeedOwner
 		case first:
-		case d.Invitation != "":
-			if inv, err = q.GetInvitationByHash(ctx, secret.Hash(d.Invitation)); err != nil {
-				return &accounts.Error{Kind: accounts.KindInvalid, Msg: "esa invitación no existe, ya se usó o venció"}
+		case invited:
+			if link, err = accounts.FindLink(ctx, q, hashes, uuid.Nil); err != nil {
+				return deadLink(err)
 			}
-			if own, err := s.invitedAccount(ctx, q, inv.CreatedBy, o.Policy); err != nil {
+			if own, err := s.invitedAccount(ctx, q, linkAdmin(link.Inv), o.Policy); err != nil {
 				return err
 			} else if own && !proven {
 				return ErrNeedProvenEmail
+			} else {
+				self = own
 			}
 		case o.Policy == SignupOpen:
+			self = true
 		default:
 			return ErrSignupClosed
 		}
+		if self && !s.signupDomainOK(p.Email, proven) {
+			return ErrDomainNotAllowed
+		}
 		if !first {
-			if err := s.roomFor(ctx, q, inv.CreatedBy); err != nil {
+			if err := s.roomFor(ctx, q, linkAdmin(link.Inv)); err != nil {
 				return err
 			}
 		}
-		if inv.ID != uuid.Nil { // la organización antes que la fila de la cuenta, como en SCIM (DirectoryAccount)
-			if _, err := q.LockOrgForQuota(ctx, inv.OrgID); err != nil {
+		if link.Inv.ID != uuid.Nil { // la organización antes que la fila de la cuenta, como en SCIM (DirectoryAccount)
+			if _, err := q.LockOrgForQuota(ctx, link.Inv.OrgID); err != nil {
 				return err
 			}
 		}
@@ -287,8 +318,8 @@ func (s *Service) signUp(ctx context.Context, p social.Profile, d OAuthData, o S
 			Email: optStr(p.Email), EmailVerified: p.EmailVerified, DisplayName: p.Name, AvatarUrl: p.AvatarURL}); err != nil {
 			return err
 		}
-		if inv.ID != uuid.Nil {
-			if err := accounts.ConsumeInvitation(ctx, q, s.Quota, inv, u, o.IP); err != nil {
+		if link.Inv.ID != uuid.Nil {
+			if err := accounts.ClaimInvitation(ctx, q, s.Quota, link, u, o.IP); err != nil {
 				return err
 			}
 		}
@@ -298,7 +329,7 @@ func (s *Service) signUp(ctx context.Context, p social.Profile, d OAuthData, o S
 			}
 		}
 		if err := audit.Write(ctx, q, audit.Event{ActorID: u.ID, ActorKind: "person", Action: audit.SignUp, ResourceKind: "user", ResourceID: u.Handle, IP: o.IP,
-			Detail: map[string]any{"proveedor": p.Provider, "primero": first, "invitación": inv.ID != uuid.Nil}}); err != nil {
+			Detail: map[string]any{"proveedor": p.Provider, "primero": first, "invitación": link.Inv.ID != uuid.Nil}}); err != nil {
 			return err
 		}
 		out = SocialOutcome{User: u, Created: true}
@@ -385,18 +416,26 @@ func (s *Service) uniqueHandle(ctx context.Context, q *store.Queries, base strin
 
 type invitadoData struct {
 	registroData
-	Invitation string    `json:"invitation"`
-	Code       uuid.UUID `json:"code"` // el código del correo demostrado; cero en las invitaciones de la administración
+	Link []byte    `json:"link"` // el resumen del enlace de invitación
+	Code uuid.UUID `json:"code"` // el código del correo demostrado; cero en las invitaciones de la administración
 }
 
-// BeginInvitedRegistration empieza el alta con passkey de alguien invitado a una organización. proof es el código de correo ya
+// deadLink es el fallo de un alta cuyo enlace dejó de valer; los demás errores pasan como están.
+func deadLink(err error) error {
+	if accounts.KindOf(err) == accounts.KindNotFound {
+		return &accounts.Error{Kind: accounts.KindInvalid, Msg: "esa invitación no existe, ya se usó o venció"}
+	}
+	return err
+}
+
+// BeginInvitedRegistration empieza el alta con passkey de alguien que abrió un enlace de invitación. proof es el código de correo ya
 // escrito en este navegador (uuid.Nil: ninguno); solo lo exigen las invitaciones que no son de la administración.
 func (s *Service) BeginInvitedRegistration(ctx context.Context, token, handle, displayName string, proof uuid.UUID) (uuid.UUID, *protocol.CredentialCreation, error) {
-	inv, err := s.q.GetInvitationByHash(ctx, secret.Hash(token))
+	link, err := accounts.FindLink(ctx, s.q, accounts.LinkHashes(token), uuid.Nil)
 	if err != nil {
-		return uuid.Nil, nil, &accounts.Error{Kind: accounts.KindInvalid, Msg: "esa invitación no existe, ya se usó o venció"}
+		return uuid.Nil, nil, deadLink(err)
 	}
-	own, err := s.InvitationNeedsEmail(ctx, inv)
+	own, err := s.InvitationNeedsEmail(ctx, link.Inv)
 	if err != nil {
 		return uuid.Nil, nil, err
 	}
@@ -422,12 +461,13 @@ func (s *Service) BeginInvitedRegistration(ctx context.Context, token, handle, d
 	if err != nil {
 		return uuid.Nil, nil, err
 	}
-	data, _ := json.Marshal(invitadoData{registroData{Handle: handle, DisplayName: displayName, UserID: pending.ID, Session: *session}, token, proof})
+	data, _ := json.Marshal(invitadoData{registroData{Handle: handle, DisplayName: displayName, UserID: pending.ID, Session: *session}, link.Inv.TokenHash, proof})
 	id, err := s.q.CreateCeremony(ctx, store.CreateCeremonyParams{Kind: "registro-invitado", Data: data, ExpiresAt: ts(s.now().Add(ceremonyTTL))})
 	return id, creation, err
 }
 
-// FinishInvitedRegistration valida la passkey, crea la cuenta, la suma a la organización y abre sesión.
+// FinishInvitedRegistration valida la passkey, crea la cuenta, le deja tomado el enlace y abre sesión. Lo que el enlace da se
+// acepta después, a mano.
 func (s *Service) FinishInvitedRegistration(ctx context.Context, ceremony uuid.UUID, r *http.Request, c Client, onCreate func(context.Context, *store.Queries, store.User, bool) error) (store.User, string, error) {
 	row, err := s.q.TakeCeremony(ctx, store.TakeCeremonyParams{ID: ceremony, Kind: "registro-invitado"})
 	if err != nil {
@@ -443,8 +483,8 @@ func (s *Service) FinishInvitedRegistration(ctx context.Context, ceremony uuid.U
 	}
 	credJSON, _ := json.Marshal(cred)
 	var user store.User
-	if inv, err := s.q.GetInvitationByHash(ctx, secret.Hash(d.Invitation)); err == nil {
-		if own, err := s.InvitationNeedsEmail(ctx, inv); err != nil {
+	if link, err := accounts.FindLink(ctx, s.q, [][]byte{d.Link}, uuid.Nil); err == nil {
+		if own, err := s.InvitationNeedsEmail(ctx, link.Inv); err != nil {
 			return store.User{}, "", err
 		} else if own {
 			if err := s.AllowNewAccount(ctx, c.IP); err != nil {
@@ -453,11 +493,11 @@ func (s *Service) FinishInvitedRegistration(ctx context.Context, ceremony uuid.U
 		}
 	}
 	err = s.inTx(ctx, func(q *store.Queries) error {
-		inv, err := q.GetInvitationByHash(ctx, secret.Hash(d.Invitation))
+		link, err := accounts.FindLink(ctx, q, [][]byte{d.Link}, uuid.Nil)
 		if err != nil {
-			return &accounts.Error{Kind: accounts.KindInvalid, Msg: "esa invitación ya se usó o venció"}
+			return deadLink(err)
 		}
-		own, err := s.invitedAccount(ctx, q, inv.CreatedBy, s.Signup)
+		own, err := s.invitedAccount(ctx, q, linkAdmin(link.Inv), s.Signup)
 		if err != nil {
 			return err
 		}
@@ -466,9 +506,12 @@ func (s *Service) FinishInvitedRegistration(ctx context.Context, ceremony uuid.U
 			if email, err = takeProvenEmail(ctx, q, d.Code); err != nil {
 				return err
 			}
+			if !s.signupDomainOK(email, true) {
+				return ErrDomainNotAllowed
+			}
 		}
 		// La organización antes que la fila de la cuenta, como en SCIM (DirectoryAccount).
-		if _, err := q.LockOrgForQuota(ctx, inv.OrgID); err != nil {
+		if _, err := q.LockOrgForQuota(ctx, link.Inv.OrgID); err != nil {
 			return err
 		}
 		if user, err = q.CreateUserWithID(ctx, store.CreateUserWithIDParams{ID: d.UserID, Handle: d.Handle, DisplayName: d.DisplayName}); err != nil {
@@ -482,7 +525,7 @@ func (s *Service) FinishInvitedRegistration(ctx context.Context, ceremony uuid.U
 				return err
 			}
 		}
-		if err := accounts.ConsumeInvitation(ctx, q, s.Quota, inv, user, c.IP); err != nil {
+		if err := accounts.ClaimInvitation(ctx, q, s.Quota, link, user, c.IP); err != nil {
 			return err
 		}
 		if onCreate != nil {
@@ -551,6 +594,9 @@ func (s *Service) FinishAddPasskey(ctx context.Context, ceremony, expectUser uui
 		if err := q.AddCredential(ctx, store.AddCredentialParams{CredentialID: cred.ID, UserID: expectUser, Name: name, Credential: credJSON}); err != nil {
 			return err
 		}
+		if err := q.DeleteRecoveryEmailCodesOfUser(ctx, expectUser); err != nil {
+			return err
+		}
 		return audit.Write(ctx, q, audit.Event{ActorID: expectUser, ActorKind: u.u.Kind, Action: audit.PasskeyAdded, ResourceKind: "passkey", ResourceID: name, IP: ip})
 	})
 }
@@ -572,6 +618,9 @@ func (s *Service) RemovePasskey(ctx context.Context, user uuid.UUID, credentialI
 		}
 		if n == 0 {
 			return errors.New("esa passkey no existe")
+		}
+		if err := q.DeleteRecoveryEmailCodesOfUser(ctx, user); err != nil {
+			return err
 		}
 		return audit.Write(ctx, q, audit.Event{ActorID: user, Action: audit.PasskeyRemoved, ResourceKind: "passkey", IP: ip})
 	})

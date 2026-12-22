@@ -9,6 +9,7 @@
 package issueimport
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -94,6 +95,7 @@ type spec struct {
 	notFound  error
 	auth      error
 	forbidden bool // un 403 que no es de límite es de acceso: se informa como token rechazado
+	underBase bool // además de la máquina, la dirección tiene que colgar de la ruta de Base (una instalación bajo una subruta)
 	anonymous string
 }
 
@@ -102,6 +104,9 @@ type Core struct {
 	// Base es la dirección de la API; las pruebas la apuntan a un servidor local.
 	Base string
 	HTTP *http.Client
+	// Hop es el transporte de las redirecciones al descargar un adjunto (adjuntos.go): solo direcciones públicas. Las
+	// pruebas lo cambian.
+	Hop http.RoundTripper
 	// Now es el reloj (las pruebas lo cambian).
 	Now func() time.Time
 	// Max son los topes (topes.go).
@@ -126,6 +131,7 @@ func newCore(name, base, token string, s spec) *Core {
 	// http, no se sigue.
 	c.HTTP = netguard.NewClient(netguard.Options{AllowPrivate: true, Timeout: 30 * time.Second, MaxRedirects: 4})
 	c.setTransport(netguard.Transport(true))
+	c.Hop = netguard.Transport(false)
 	return c
 }
 
@@ -184,9 +190,14 @@ func (c *Core) get(ctx context.Context, rawURL string, out any) (http.Header, er
 // fetch hace la petición y devuelve el cuerpo, con sus topes.
 // fetch suelta el turno y la memoria mientras espera al origen y los vuelve a pedir antes de procesar lo que llegó.
 func (c *Core) fetch(ctx context.Context, rawURL string) (http.Header, []byte, error) {
+	return c.exchange(ctx, rawURL, nil)
+}
+
+// exchange es fetch con cuerpo: con payload la petición es un POST de JSON (GraphQL), con las mismas defensas.
+func (c *Core) exchange(ctx context.Context, rawURL string, payload []byte) (http.Header, []byte, error) {
 	l := leaseOf(ctx)
 	l.drop()
-	h, body, err := c.download(ctx, rawURL)
+	h, body, err := c.download(ctx, rawURL, payload)
 	if herr := l.hold(ctx); herr != nil && err == nil {
 		return nil, nil, herr
 	}
@@ -198,7 +209,7 @@ type smallKey struct{}
 // checkBytes es lo más que se lee al comprobar un origen antes de tener turno.
 const checkBytes = 1 << 20
 
-func (c *Core) download(ctx context.Context, rawURL string) (http.Header, []byte, error) {
+func (c *Core) download(ctx context.Context, rawURL string, payload []byte) (http.Header, []byte, error) {
 	if err := c.checkLimit(); err != nil {
 		return nil, nil, err
 	}
@@ -210,15 +221,22 @@ func (c *Core) download(ctx context.Context, rawURL string) (http.Header, []byte
 	}
 	u, err := url.Parse(rawURL)
 	base, berr := url.Parse(c.Base)
-	if err != nil || berr != nil || u.Host != base.Host || u.Scheme != base.Scheme {
+	if err != nil || berr != nil || u.Host != base.Host || u.Scheme != base.Scheme || c.spec.underBase && !under(u, base) {
 		return nil, nil, errors.New("la dirección no es de la API de " + c.name)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	method, sent := http.MethodGet, io.Reader(nil)
+	if payload != nil {
+		method, sent = http.MethodPost, bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), sent)
 	if err != nil {
 		return nil, nil, c.unreadable(err)
 	}
 	req.Header.Set("User-Agent", UserAgent)
 	c.spec.headers(req.Header, c.token)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		// El error de net/http lleva la URL, que nunca lleva el token; aun así no se pasa el error tal cual.
@@ -294,6 +312,24 @@ func apiMessage(body []byte) string {
 		return s // se recorta después de quitarle el token: cortado a la mitad no se reconocería
 	}
 	return "sin detalle"
+}
+
+// under dice si u cuelga de base: mismo esquema y máquina, y su ruta por debajo de la de base, sin «.», «..» ni separadores
+// escondidos que el otro lado pudiera entender como subir de nivel.
+func under(u, base *url.URL) bool {
+	if u.Scheme != base.Scheme || u.Host != base.Host || u.User != nil || strings.Contains(u.Path, `\`) {
+		return false
+	}
+	escaped := strings.ToLower(u.EscapedPath())
+	if strings.Contains(escaped, "%2f") || strings.Contains(escaped, "%5c") || strings.Contains(escaped, "%2e") {
+		return false
+	}
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return strings.HasPrefix(u.Path, strings.TrimSuffix(base.Path, "/")+"/")
 }
 
 // isLoopback dice si el servidor es de esta misma máquina (el único caso en que se acepta http).

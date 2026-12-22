@@ -29,5 +29,6 @@ func (s *Server) mcpHandler() http.Handler {
 		MetadataURL: s.oauth.MCPMetadataURL(),
 		Origin:      s.origin,
 		Version:     Version,
+		IssueImages: s.cfg.IssueImages,
 	})
 }

@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Línea de tiempo de la hoja de ruta.
+// Línea de tiempo del cronograma.
 //
 // La geometría se calcula aquí, sin base de datos, y la plantilla solo la pinta como una tabla: una columna por semana, las
 // iteraciones como celdas que abarcan sus semanas (`colspan`) y los hitos como una marca en la semana de su fecha. Se hace con
@@ -18,11 +18,46 @@ const (
 	ScaleMonths = "months"
 )
 
-// Límites: una ventana de más de MaxWeeks semanas se recorta y los hitos de la línea se cortan en MaxMarks (los demás siguen en la lista).
+// Límites: una ventana de más de MaxWeeks semanas se recorta, los hitos de la línea se cortan en MaxMarks y las flechas de
+// dependencia en MaxLinks (lo que no se dibuja sigue en la lista).
 const (
 	MaxWeeks = 104
 	MaxMarks = 60
+	MaxLinks = 40
 )
+
+// LinkMask son los trozos de flecha de dependencia que pasan por una celda. La flecha sale del final de la fila que bloquea,
+// va en horizontal hasta la semana en que empieza la que espera, baja o sube por su borde izquierdo y la apunta.
+type LinkMask uint8
+
+const (
+	linkTop    LinkMask = 1 << iota // vertical en la mitad de arriba del borde izquierdo
+	linkBottom                      // y en la de abajo
+	linkRun                         // horizontal a lo ancho de la celda
+	linkArrow                       // punta en el borde izquierdo
+	linkDashV                       // el vertical es de una dependencia que las fechas contradicen
+	linkDashH                       // y el horizontal
+
+	linkEdge = linkTop | linkBottom | linkArrow // lo que va en el borde: esa columna no se funde con sus vecinas
+)
+
+// Vertical dice qué parte del borde izquierdo lleva línea: "", "entera", "arriba" o "abajo".
+func (m LinkMask) Vertical() string {
+	switch m & (linkTop | linkBottom) {
+	case linkTop | linkBottom:
+		return "entera"
+	case linkTop:
+		return "arriba"
+	case linkBottom:
+		return "abajo"
+	}
+	return ""
+}
+
+func (m LinkMask) Run() bool   { return m&linkRun != 0 }
+func (m LinkMask) Arrow() bool { return m&linkArrow != 0 }
+func (m LinkMask) DashV() bool { return m&linkDashV != 0 }
+func (m LinkMask) DashH() bool { return m&linkDashH != 0 }
 
 // ValidScale dice si la escala es una de las conocidas (vacía vale: se usa semanas).
 func ValidScale(s string) bool { return s == "" || s == ScaleWeeks || s == ScaleMonths }
@@ -42,10 +77,28 @@ type TLPoint struct {
 	Date  time.Time
 }
 
-// TimelineInput es lo que se dibuja.
+// TLItem es un ítem en su fila: una barra (su iteración), un punto (su fecha) o las dos cosas.
+type TLItem struct {
+	// Key identifica la fila para las flechas (vacía en un borrador); Waits son las de las que depende.
+	Key              string
+	Waits            []TLWait
+	Title            string
+	Note             string // lo que se avisa bajo el título: «espera a #3», «vencido»
+	BarStart, BarEnd time.Time
+	Mark             time.Time
+}
+
+// TLWait es una dependencia de una fila: la clave de la que la bloquea y si las fechas la contradicen.
+type TLWait struct {
+	Key      string
+	Conflict bool
+}
+
+// TimelineInput es lo que se dibuja. Marks son los hitos; Items van en el orden dado.
 type TimelineInput struct {
 	Spans []TLSpan
 	Marks []TLPoint
+	Items []TLItem
 	Scale string
 	Today time.Time
 }
@@ -70,31 +123,38 @@ type TLCell struct {
 	Today   bool // la columna de hoy: lleva un borde para verla aunque la celda esté vacía
 	Current bool // barra de la iteración en curso
 	Text    string
+	Link    LinkMask
 }
 
 // TLRow es una fila: lo que dice a la izquierda y sus celdas.
 type TLRow struct {
 	Title      string
-	Start, End time.Time // End vacío en un hito
+	Note       string
+	Start, End time.Time // End vacío en un punto suelto
+	Due        time.Time // fecha suelta de un ítem que además tiene barra
 	Current    bool
 	Cells      []TLCell
 }
 
 // Timeline es la rejilla lista para pintar. Sin filas, no hay nada que dibujar.
 type Timeline struct {
-	Scale   string
-	From    time.Time // el lunes de la primera semana
-	Weeks   []TLWeek
-	Months  []TLHead
-	Rows    []TLRow // iteraciones
-	Marks   []TLRow // hitos
-	TodayIn bool    // hoy cae dentro de la rejilla
-	Outside int     // iteraciones e hitos que quedan fuera de la ventana
-	Cut     int     // hitos que no caben en la línea (siguen en la lista)
+	Scale    string
+	From     time.Time // el lunes de la primera semana
+	Weeks    []TLWeek
+	Months   []TLHead
+	Rows     []TLRow // iteraciones
+	Marks    []TLRow // hitos
+	Items    []TLRow
+	TodayIn  bool // hoy cae dentro de la rejilla
+	Outside  int  // filas que quedan fuera de la ventana
+	Cut      int  // hitos que no caben en la línea (siguen en la lista)
+	Links    int  // flechas dibujadas
+	Clashing int  // de ellas, las que las fechas contradicen (van discontinuas)
+	LinksCut int  // flechas que pasan del tope (las dependencias siguen en la lista)
 }
 
 // Empty dice si no hay nada que dibujar.
-func (t Timeline) Empty() bool { return len(t.Rows) == 0 && len(t.Marks) == 0 }
+func (t Timeline) Empty() bool { return len(t.Rows) == 0 && len(t.Marks) == 0 && len(t.Items) == 0 }
 
 var monthNames = [...]string{"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"}
 
@@ -131,6 +191,14 @@ func BuildTimeline(in TimelineInput) Timeline {
 	}
 	for _, m := range in.Marks {
 		grow(m.Date, m.Date)
+	}
+	for _, it := range in.Items {
+		if !it.BarStart.IsZero() {
+			grow(it.BarStart, it.BarEnd)
+		}
+		if !it.Mark.IsZero() {
+			grow(it.Mark, it.Mark)
+		}
 	}
 	if lo.IsZero() {
 		return tl
@@ -209,7 +277,7 @@ func BuildTimeline(in TimelineInput) Timeline {
 			text = strconv.Itoa(s.Closed*100/s.Total) + "%"
 		}
 		tl.Rows = append(tl.Rows, TLRow{Title: s.Title, Start: s.Start, End: s.End, Current: s.Current,
-			Cells: rowCells(weeks, todayIdx, a, b, false, s.Current, text)})
+			Cells: rowCells(weeks, todayIdx, a, b, -1, s.Current, text, nil)})
 	}
 
 	marks := append([]TLPoint(nil), in.Marks...)
@@ -229,31 +297,142 @@ func BuildTimeline(in TimelineInput) Timeline {
 			tl.Cut++
 			continue
 		}
-		tl.Marks = append(tl.Marks, TLRow{Title: m.Title, Start: m.Date, Cells: rowCells(weeks, todayIdx, c, c, true, false, "")})
+		tl.Marks = append(tl.Marks, TLRow{Title: m.Title, Start: m.Date, Cells: rowCells(weeks, todayIdx, noBar, -1, c, false, "", nil)})
+	}
+	var drawn []itemSpan
+	for _, it := range in.Items {
+		from, to, mark := noBar, -1, -1
+		row := TLRow{Title: it.Title, Note: it.Note, Start: it.Mark}
+		if !it.BarStart.IsZero() {
+			row.Start, row.End, row.Due = it.BarStart, it.BarEnd, it.Mark
+			if a, b := col(it.BarStart), col(it.BarEnd); b >= 0 && a < weeks {
+				from, to = max(a, 0), min(b, weeks-1)
+			}
+		}
+		if !it.Mark.IsZero() {
+			if c := col(it.Mark); c >= 0 && c < weeks {
+				mark = c
+			}
+		}
+		if to < 0 && mark < 0 {
+			tl.Outside++
+			continue
+		}
+		tl.Items = append(tl.Items, row)
+		sp := itemSpan{item: it, from: from, to: to, mark: mark, first: mark, last: mark}
+		if to >= from {
+			sp.first = from
+		}
+		if mark < 0 {
+			sp.last = to
+		}
+		drawn = append(drawn, sp)
+	}
+	masks := tl.linkItems(drawn, weeks)
+	for i, sp := range drawn {
+		tl.Items[i].Cells = rowCells(weeks, todayIdx, sp.from, sp.to, sp.mark, false, "", masks[i])
 	}
 	return tl
 }
 
-// rowCells reparte las semanas de una fila en celdas: hueco, barra (o marca) y hueco. La columna de hoy siempre es una celda
-// aparte para que se vea marcada en todas las filas. El texto (el avance) va en el trozo más ancho de una barra de dos semanas o más.
-func rowCells(weeks, todayIdx, from, to int, mark, current bool, text string) []TLCell {
-	kind := func(i int) int {
-		if i >= from && i <= to {
-			if mark {
-				return 2
-			}
-			return 1
+// itemSpan es una fila de ítem ya colocada en la rejilla: first y last son las columnas donde empieza y acaba.
+type itemSpan struct {
+	item           TLItem
+	from, to, mark int
+	first, last    int
+}
+
+// linkItems reparte las flechas de dependencia entre las filas: solo las que tienen los dos extremos en la línea, primero las
+// que las fechas contradicen y como mucho MaxLinks. Devuelve, por fila, lo que pasa por cada columna (nil si nada).
+func (t *Timeline) linkItems(rows []itemSpan, weeks int) [][]LinkMask {
+	masks := make([][]LinkMask, len(rows))
+	rowOf := map[string]int{}
+	for i, r := range rows {
+		if r.item.Key != "" {
+			rowOf[r.item.Key] = i
 		}
-		return 0
+	}
+	type link struct {
+		blocker, waiting int
+		conflict         bool
+	}
+	var links []link
+	for i, r := range rows {
+		for _, w := range r.item.Waits {
+			if b, ok := rowOf[w.Key]; ok && b != i {
+				links = append(links, link{b, i, w.Conflict})
+			}
+		}
+	}
+	sort.SliceStable(links, func(a, b int) bool { return links[a].conflict && !links[b].conflict })
+	if len(links) > MaxLinks {
+		t.LinksCut = len(links) - MaxLinks
+		links = links[:MaxLinks]
+	}
+	add := func(row, col int, m LinkMask) {
+		if masks[row] == nil {
+			masks[row] = make([]LinkMask, weeks)
+		}
+		masks[row][col] |= m
+	}
+	for _, l := range links {
+		t.Links++
+		var dashV, dashH LinkMask
+		if l.conflict {
+			t.Clashing++
+			dashV, dashH = linkDashV, linkDashH
+		}
+		x, end := rows[l.waiting].first, rows[l.blocker].last
+		leave, arrive, step := linkBottom, linkTop, 1
+		if l.waiting < l.blocker {
+			leave, arrive, step = linkTop, linkBottom, -1
+		}
+		// El tramo horizontal: hacia delante desde donde acaba la que bloquea, o hacia atrás si acaba después de que empiece la otra.
+		lo, hi := end+1, x-1
+		if x <= end {
+			lo, hi = x, end
+		}
+		for c := lo; c <= hi; c++ {
+			add(l.blocker, c, linkRun|dashH)
+		}
+		add(l.blocker, x, leave|dashV)
+		for row := l.blocker + step; row != l.waiting; row += step {
+			add(row, x, linkTop|linkBottom|dashV)
+		}
+		add(l.waiting, x, arrive|linkArrow|dashV)
+	}
+	return masks
+}
+
+// noBar es el principio de una fila sin barra (con fin -1).
+const noBar = 0
+
+// rowCells reparte las semanas de una fila en celdas: hueco, barra (de from a to; ninguna si to < from), punto (en la semana
+// mark; ninguno si es -1) o las dos cosas. La columna de hoy siempre es una celda aparte para que se vea marcada en todas las
+// filas. El texto (el avance) va en el trozo más ancho de una barra de dos semanas o más. links, si no es nil, es lo que de las
+// flechas pasa por cada columna.
+func rowCells(weeks, todayIdx, from, to, mark int, current bool, text string, links []LinkMask) []TLCell {
+	kind := func(i int) (k int) {
+		if i >= from && i <= to {
+			k = 1
+		}
+		if i == mark {
+			k |= 2
+		}
+		return k
 	}
 	var out []TLCell
 	for i := 0; i < weeks; i++ {
 		k := kind(i)
-		if n := len(out); n > 0 && i != todayIdx && i != todayIdx+1 && cellKind(out[n-1]) == k {
+		var link LinkMask
+		if links != nil {
+			link = links[i]
+		}
+		if n := len(out); n > 0 && i != todayIdx && i != todayIdx+1 && cellKind(out[n-1]) == k && out[n-1].Link == link && link&linkEdge == 0 {
 			out[n-1].Span++
 			continue
 		}
-		out = append(out, TLCell{Span: 1, Bar: k == 1, Mark: k == 2, Current: k == 1 && current, Today: i == todayIdx})
+		out = append(out, TLCell{Span: 1, Bar: k&1 != 0, Mark: k&2 != 0, Current: k&1 != 0 && current, Today: i == todayIdx, Link: link})
 	}
 	if text != "" && to > from {
 		// El texto va en el trozo más ancho de la barra (el primero si hay empate); una barra de una sola semana no lleva texto.
@@ -270,12 +449,12 @@ func rowCells(weeks, todayIdx, from, to int, mark, current bool, text string) []
 	return out
 }
 
-func cellKind(c TLCell) int {
-	switch {
-	case c.Bar:
-		return 1
-	case c.Mark:
-		return 2
+func cellKind(c TLCell) (k int) {
+	if c.Bar {
+		k = 1
 	}
-	return 0
+	if c.Mark {
+		k |= 2
+	}
+	return k
 }

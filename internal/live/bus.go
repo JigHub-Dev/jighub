@@ -1,8 +1,9 @@
 // Package live es la capa en vivo de jighub: observa jigd, convierte lo que cambia en eventos (notify) y avisa a la web.
 //
-// El Watcher sigue el diario de eventos de jig (P4.1: `events` con cursor y long-poll) y, cuando llega algo, vuelve a leer
-// `folders`, `verify_status`, `board` y `approvals` para publicar lo que cambió; mientras el diario no responde, sondea (rápido si
-// alguien mira, lento si no). El resto de jighub no lo sabe: consume el Bus, que entrega señales con un cursor (el `id` de la tabla
+// El Watcher sigue el diario de eventos de jig (P4.1: por red un solo flujo SSE de todos los proyectos, por el socket `events` con
+// long-poll) y, cuando llega algo, vuelve a leer `folders`, `verify_status`, `board`
+// y `approvals` para publicar lo que cambió; mientras el diario no responde, sondea (rápido si alguien mira, lento si no). El resto
+// de jighub no lo sabe: consume el Bus, que entrega señales con un cursor (el `id` de la tabla
 // `events` de jighub). Para pasar a eventos tipados de jig sin releer el estado basta cambiar el Step; el Bus, el endpoint SSE
 // y las páginas no cambian.
 package live
@@ -14,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/notify"
 	"jighub/internal/store"
 )
 
@@ -84,9 +86,10 @@ func (b *Bus) Send(s Signal) {
 	}
 }
 
-// Emit hace de notify.Sink: cada evento durable nuevo sale como señal con su cursor.
+// Emit hace de notify.Sink: cada evento durable nuevo sale como señal con su cursor. Una clave filtrada no sale: la señal la
+// vería cualquiera que mire el proyecto.
 func (b *Bus) Emit(_ context.Context, ev store.Event) {
-	if ev.ProjectID == nil {
+	if ev.ProjectID == nil || ev.Kind == string(notify.KindLeak) {
 		return
 	}
 	var tx uint64

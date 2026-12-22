@@ -251,6 +251,9 @@ html.tab-arrastrando, html.tab-arrastrando * { cursor: grabbing !important; user
 .imp-nota ul { margin: 0; padding-left: var(--e5); display: grid; gap: var(--e1) }
 .imp { display: grid; gap: var(--e4) }
 .imp-estado { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e3) var(--e4) }
+/* Las pantallas de traer y llevar issues: cada bloque separado del anterior, y cada archivo de la lista, de su vecino. */
+.imp-pagina section.imp:not(:empty), .imp-pagina > section.imp-estado { margin-top: var(--e6) }
+.imp-pagina .imp > .imp-estado + .imp-estado { border-top: 1px solid var(--borde); padding-top: var(--e4) }
 .imp-cuenta { margin: 0; color: var(--texto-2) }
 .imp-cuenta b { color: var(--texto); font-size: var(--t-seccion) }
 .imp-cifras { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--e3) var(--e4); margin: 0 }
@@ -266,7 +269,10 @@ html.tab-arrastrando, html.tab-arrastrando * { cursor: grabbing !important; user
 .iss-encargo { display: grid; justify-items: start; gap: var(--e2); margin-top: var(--e3) }
 .iss-encargo:first-child { margin-top: 0 }
 .iss-encargo pre { justify-self: stretch; min-width: 0; padding: var(--e2) var(--e3); border-radius: var(--r-control); background: var(--sup-panel-2); font: 400 var(--t-codigo)/1.5 var(--f-codigo); white-space: pre-wrap; overflow-wrap: anywhere }
-@media (pointer: coarse) { .iss-encargo .btn { min-height: 44px } }
+.iss-encargo details { justify-self: stretch; min-width: 0 }
+.iss-encargo summary { cursor: pointer; color: var(--texto-2); font-size: var(--t-pequeno) }
+.iss-encargo details pre { margin-top: var(--e2) }
+@media (pointer: coarse) { .iss-encargo .btn { min-height: 44px } .iss-encargo summary { min-height: 44px; align-content: center } }
 .iss-vivo-tit { margin-top: var(--e4); font: 600 var(--t-pequeno)/1.4 var(--f-ui); color: var(--texto-2) }
 .iss-vivo-nota { display: flex; align-items: flex-start; gap: var(--e2); margin-top: var(--e4); color: var(--texto-2); font-size: var(--t-pequeno) }
 .iss-vivo-nota .i { flex: none; margin-top: 2px }
@@ -288,3 +294,57 @@ html.tab-arrastrando, html.tab-arrastrando * { cursor: grabbing !important; user
 .iss-res li .i { flex: none; width: 16px; height: 16px; margin-top: 2px }
 .iss-res li span { min-width: 0; overflow-wrap: anywhere }
 .iss-res .mut { margin: var(--e2) 0 0; font-size: var(--t-pequeno) }
+
+/* ---------- filtros guardados ---------- */
+/* La barra va pegada a la búsqueda: los fijados a la izquierda, «Guardar filtro» a la derecha. */
+.iss-guardados { display: flex; align-items: center; gap: var(--e3); flex-wrap: wrap; margin-top: var(--e3) }
+.iss-guardados:empty { display: none }
+.iss-guardados-nav { flex: 1 1 16rem; min-width: 0 }
+.iss-guardados-nav ul { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); list-style: none; margin: 0; padding: 0 }
+.iss-guardados-nav li { min-width: 0 }
+.iss-guardados-nav .chip-filtro { max-width: min(22rem, 100%) }
+.iss-guardados-nav .chip-filtro span:not(.sr) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.iss-guardados-nav .chip-filtro .i { flex: none; width: 14px; height: 14px }
+.iss-guardados-todos { display: inline-flex; align-items: center; min-height: 28px; font-size: var(--t-pequeno) }
+.iss-guardar { margin-left: auto }
+.iss-guardar .iss-menu-panel { grid-template-columns: 1fr; width: min(20rem, 90vw); max-height: 70vh }
+.iss-guardar-form { display: grid; gap: var(--e3); justify-items: start }
+.iss-guardar-form .campo { justify-self: stretch }
+.iss-guardar-form p { margin: 0; overflow-wrap: anywhere }
+
+.filtros-grupo { margin-top: var(--e6) }
+.filtros-grupo h2 { font: 600 var(--t-subtitulo)/1.3 var(--f-titulo); margin-bottom: var(--e3) }
+.filtros-lista { list-style: none; margin: 0; padding: 0; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.filtros-fila-item { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--e3) var(--e4); padding: var(--e4) }
+.filtros-fila-item + .filtros-fila-item { border-top: 1px solid var(--borde) }
+.filtros-datos { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere }
+.filtros-datos h3 { font: 600 var(--t-cuerpo)/1.4 var(--f-ui) }
+.filtros-datos p { margin-top: var(--e1) }
+.filtros-nota { color: var(--texto-2); font-size: var(--t-pequeno) }
+.filtros-lista .filtros-acciones { align-items: flex-start }
+.filtros-lista .filtros-acciones:has(.filtros-editar[open]) { flex-basis: 100% }
+.filtros-editar > summary { list-style: none; cursor: pointer }
+.filtros-editar > summary::-webkit-details-marker { display: none }
+.filtros-editar[open] { flex-basis: 100%; order: 1 }
+.filtros-editar form { display: grid; gap: var(--e3); justify-items: start; max-width: 32rem; margin-top: var(--e3) }
+.filtros-editar .campo { justify-self: stretch }
+@media (pointer: coarse) { .filtros-acciones .btn, .iss-guardar > summary, .iss-guardados-todos { min-height: 44px } }
+
+/* ---------- la página de un hito ---------- */
+.hito-texto { margin-bottom: var(--e4) }
+.hito-pestanas { margin-top: var(--e6); margin-bottom: var(--e3) }
+.hito-grafica { display: grid; gap: var(--e2); margin: var(--e3) 0 0; font-size: var(--t-pequeno) }
+.hito-grafica svg { display: block; width: 100%; height: 140px; border-bottom: 1px solid var(--borde) }
+.hito-grafica polyline { fill: none; stroke-width: 2 }
+.hg-total { stroke: var(--texto-3); stroke-dasharray: 5 4 }
+.hg-cerradas { stroke: var(--ok-texto) }
+.hito-grafica .grafico-ejes { display: flex; justify-content: space-between }
+.hito-tabla { border-collapse: collapse; margin-top: var(--e2) }
+.hito-tabla :is(th, td) { padding: 2px var(--e3); text-align: right; font-weight: 400 }
+.hito-tabla thead th { font-weight: 600 }
+.hito-issues { list-style: none; margin: 0; padding: 0; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.hito-issue { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--e2) var(--e3); padding: var(--e3) var(--e4); border-top: 1px solid var(--borde) }
+.hito-issue:first-child { border-top: 0 }
+.hito-issue-cuerpo { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere }
+.hito-orden { display: flex; flex-wrap: wrap; gap: var(--e1) }
+@media (pointer: coarse) { .hito-orden .btn { min-width: 44px; min-height: 44px } }

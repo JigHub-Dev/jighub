@@ -24,6 +24,8 @@ type HomeVM struct {
 	EditHref   string        // «Editar», para quien puede
 	Write      string        // «Añade un README», para quien puede y el proyecto no tiene
 	ReadmeHref string        // el archivo, por si el README no se puede pintar
+	Image      string        // la imagen propia del proyecto, para la cabecera; vacía si no subieron ninguna
+	Talk       []HomeTalk    // discusiones fijadas y anuncios recientes (inicio_discusiones.go)
 }
 
 // HomeHeading es una entrada del índice del README.
@@ -35,6 +37,10 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
+	}
+	// A la portada llega quien no puede entrar en otra página (deny): sin esto el aviso salía en la siguiente que abriera.
+	if kind, text := s.takeFlash(w, r); text != "" {
+		pg.Flash, pg.FlashKind = text, kind
 	}
 	s.mirrorNotice(r, ref, &pg) // aviso aditivo: el espejo con git está pausado (internal/web/espejo.go)
 	p := ref.Project
@@ -58,7 +64,8 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		return
 	}
 	_ = s.refreshInline(ctx, p, rf.Tx)
-	vm := HomeVM{Page: pg, Social: s.socialFor(ctx, ref, u, rf.Tx), Home: s.homeExtra(ctx, ref, *pg.Status), Acerca: s.acercaFor(ctx, ref, rf, entries)}
+	vm := HomeVM{Page: pg, Social: s.socialFor(ctx, ref, u, rf.Tx), Home: s.homeExtra(ctx, ref, u, *pg.Status), Acerca: s.acercaFor(ctx, ref, rf, entries),
+		Image: s.ownImageSrc(ctx, ref), Talk: s.homeTalk(r, ref)}
 	vm.Title = p.Name
 	vm.Health = s.codeHealth(ctx, ref, *pg.Status)
 	vm.Health.Personas = true

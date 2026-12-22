@@ -401,6 +401,7 @@ func TestPuertaFrenos(t *testing.T) {
 		// Lo último del cupo es para recuperar: a las altas ya no les queda.
 		expect(t, p.send(t, "/registro/correo", url.Values{"email": {"otra@example.com"}}), 429, "no se pueden mandar más códigos", "vuelve a probar dentro de")
 		goesTo(t, p.send(t, "/recuperar/correo", url.Values{"email": {"nadie@example.com"}}), "/recuperar/codigo")
+		p.inbox() // espera al cupo gastado antes de cambiar el tope
 		p.mailer.Cfg.DailyLimit = 1
 		// Gastado el cupo, se dice lo mismo tenga o no cuenta la dirección.
 		for _, path := range []string{"/registro/correo", "/recuperar/correo"} {

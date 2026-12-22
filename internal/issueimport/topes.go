@@ -204,6 +204,11 @@ func (t *thread) add(c Comment) error {
 // list lee una página que es una lista y entrega sus elementos de uno en uno. El elemento que pasa de ElementBytes se salta y se
 // cuenta (Oversized).
 func (c *Core) list(ctx context.Context, rawURL string, each func(json.RawMessage) error) (http.Header, error) {
+	return c.listN(ctx, rawURL, c.Max.PageItems, each)
+}
+
+// listN es list con otro tope de elementos, para las listas que un origen entrega enteras de una vez.
+func (c *Core) listN(ctx context.Context, rawURL string, items int, each func(json.RawMessage) error) (http.Header, error) {
 	h, body, err := c.fetch(ctx, rawURL)
 	if err != nil {
 		return nil, err
@@ -220,8 +225,8 @@ func (c *Core) list(ctx context.Context, rawURL string, each func(json.RawMessag
 		return nil, c.unreadable(errors.New("se esperaba una lista"))
 	}
 	for n := 0; dec.More(); n++ {
-		if n >= c.Max.PageItems {
-			return nil, limitf("una página de %s trae más de %d elementos", c.name, c.Max.PageItems)
+		if n >= items {
+			return nil, limitf("una página de %s trae más de %d elementos", c.name, items)
 		}
 		var raw json.RawMessage
 		if err := dec.Decode(&raw); err != nil {

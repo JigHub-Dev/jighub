@@ -15,7 +15,7 @@ const (
 
 // Origin describe de dónde viene lo importado: lo que la web y los textos importados dicen del origen.
 type Origin struct {
-	Kind string // github | gitlab
+	Kind string // github | gitlab | gitea
 	Name string // GitHub | GitLab
 	// Repo es el repositorio o proyecto como se escribe en el formulario (dueño/repo, grupo/subgrupo/proyecto).
 	Repo string
@@ -51,14 +51,20 @@ type Issue struct {
 	ClosedBy  string
 	Labels    []issues.ImportLabel
 	Milestone *issues.ImportMilestone
+	// Type es el nombre del tipo de issue tal como lo dice el origen; vacío si no tiene.
+	Type      string
 	Assignees []string
 	// Comments es cuántos comentarios de personas dice el origen que tiene.
 	Comments  int
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	ClosedAt  *time.Time
+	// Reactions son los recuentos de la descripción (reactions.go).
+	Reactions Reactions
 	// Skipped marca lo que no se importa: un pull request de GitHub, un issue confidencial de GitLab.
 	Skipped bool
+	// csv es la fila de un archivo CSV (csv.go); nil en los demás orígenes.
+	csv *csvRow
 }
 
 // Comment es un comentario de origen.
@@ -68,6 +74,7 @@ type Comment struct {
 	URL       string
 	Author    string
 	CreatedAt time.Time
+	Reactions Reactions
 }
 
 // Provider es un origen del que se importa. Es de una importación: guarda su token y lo último que supo del límite.

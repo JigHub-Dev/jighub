@@ -14,6 +14,8 @@ type NavItem struct {
 	Icon  string
 	Href  string
 	Badge string // cola de moderación pendiente (solo quien modera)
+	// Items son las páginas que un apartado junta: salen en una tercera línea cuando se está en una de ellas.
+	Items []NavItem
 }
 
 // NavSection es una pestaña de proyecto y, si lo tiene, su segundo nivel.
@@ -57,13 +59,19 @@ func ProjectSections(base string) []NavSection {
 			it("tronco", "Cambios", "tronco", "/tronco"),
 			it("troncos", "Troncos", "list-tree", "/troncos"),
 			it("versiones", "Versiones", "tag", "/versiones"),
+			it("paquetes", "Paquetes", "folder", "/paquetes"),
 			it("cola", "Cola", "git-merge", "/cola"),
-			it("verificacion", "Verificación", "verde", "/verificacion"),
-			it("incidentes", "Incidentes", "triangle-alert", "/incidentes"),
+			it("entornos", "Entornos", "globe", "/entornos"),
+			{Key: "pruebas", Label: "Pruebas", Icon: "verde", Href: base + "/verificacion", Items: []NavItem{
+				it("verificacion", "Verificación", "verde", "/verificacion"),
+				it("incidentes", "Incidentes", "triangle-alert", "/incidentes"),
+				it("tareas", "Tareas", "clock", "/tareas"),
+			}},
 		}},
 		{NavItem: it("issues", "Issues", "circle-dot", "/issues"), Sub: []NavItem{
 			it("issues", "Lista", "list", "/issues"),
 			it("tablero", "Tablero", "list-tree", "/issues/tablero"),
+			it("filtros", "Filtros", "funnel", "/filtros"),
 			it("hitos", "Hitos", "tag", "/hitos"),
 			it("etiquetas", "Etiquetas", "tag", "/etiquetas"),
 		}},
@@ -79,7 +87,57 @@ func ProjectSections(base string) []NavSection {
 			it("comunidad", "Portada", "users", "/comunidad"),
 			it("discusiones", "Discusiones", "messages-square", "/discusiones"),
 		}},
+		{NavItem: it("wiki", "Wiki", "book-open", "/wiki")},
+		// Sin contador ni marca: la pestaña no dice si hay algo que mirar. «Claves» la añade quien puede verla.
+		{NavItem: it("seguridad", "Seguridad", "shield-check", "/dependencias"), Sub: []NavItem{
+			it("dependencias", "Dependencias", "shield-check", "/dependencias"),
+			it("reportes-de-seguridad", "Reportes", "shield-check", "/reportes-de-seguridad"),
+		}},
 	}
+}
+
+// WithoutSections quita las pestañas de las secciones apagadas del proyecto. Las etiquetas también son de las propuestas:
+// sin issues pasan allí.
+func WithoutSections(sections []NavSection, issuesOff, wikiOff, discussionsOff bool) []NavSection {
+	out := make([]NavSection, 0, len(sections))
+	var labels []NavItem
+	for _, s := range sections {
+		switch {
+		case s.Key == "issues" && issuesOff:
+			for _, sub := range s.Sub {
+				if sub.Key == "etiquetas" {
+					labels = append(labels, sub)
+				}
+			}
+			continue
+		case s.Key == "wiki" && wikiOff:
+			continue
+		case s.Key == "comunidad" && discussionsOff:
+			var sub []NavItem
+			for _, it := range s.Sub {
+				if it.Key != "discusiones" {
+					sub = append(sub, it)
+				}
+			}
+			s.Sub = sub
+		}
+		out = append(out, s)
+	}
+	for i := range out {
+		if out[i].Key == "propuestas" {
+			out[i].Sub = append(out[i].Sub, labels...)
+		}
+	}
+	return out
+}
+
+func hasSection(sections []NavSection, key string) bool {
+	for _, s := range sections {
+		if s.Key == key {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *ProjectNav) settingsItem() NavItem {
@@ -91,9 +149,13 @@ func PersonalNav() []NavItem {
 	return []NavItem{
 		{Key: "inicio", Label: "Inicio", Icon: "search", Href: "/"},
 		{Key: "para-mirar", Label: "Para mirar", Icon: "eye", Href: "/para-mirar"},
+		{Key: "hoy", Label: "Hoy", Icon: "activity", Href: "/hoy"},
+		{Key: "preguntas", Label: "Preguntas", Icon: "message-square", Href: "/preguntas"},
 		{Key: "mis-issues", Label: "Mis issues", Icon: "circle-dot", Href: "/issues"},
+		{Key: "mis-propuestas", Label: "Propuestas", Icon: "git-compare", Href: "/propuestas"},
 		{Key: "avisos", Label: "Avisos", Icon: "bell", Href: "/avisos"},
 		{Key: "actividad", Label: "Actividad", Icon: "activity", Href: "/actividad"},
+		{Key: "fragmentos", Label: "Fragmentos", Icon: "file", Href: "/fragmentos"},
 	}
 }
 
@@ -103,6 +165,7 @@ func ExploreNav() []NavItem {
 		{Key: "proyectos", Label: "Proyectos", Icon: "folders", Href: RutaProyectos},
 		{Key: "tableros", Label: "Tableros", Icon: "columns-2", Href: "/tableros"},
 		{Key: "orgs", Label: "Organizaciones", Icon: "users", Href: "/orgs"},
+		{Key: "aplicaciones", Label: "Aplicaciones", Icon: "link", Href: "/aplicaciones"},
 	}
 }
 
@@ -138,6 +201,7 @@ func Tally(n int) string {
 // el más hondo, salvo que las migas vayan más lejos (un cambio, un archivo); entonces lo lleva la última miga.
 type navCurrent struct {
 	section, sub string // Key de la pestaña y del apartado abiertos
+	leaf         string // Key de la página abierta dentro de un apartado que junta varias
 	secValue     string // aria-current de la pestaña
 	subValue     string // aria-current del apartado
 	tail         []Crumb
@@ -164,6 +228,12 @@ func currentNav(p ShellProps) navCurrent {
 				c.section, c.sub = s.Key, sub.Key
 				labels = append(labels, s.Label, sub.Label)
 			}
+			for _, it := range sub.Items {
+				if it.Key == p.Active {
+					c.section, c.sub, c.leaf = s.Key, sub.Key, it.Key
+					labels = append(labels, s.Label, sub.Label, it.Label)
+				}
+			}
 		}
 		if c.section == "" && s.Key == p.Active {
 			c.section = s.Key
@@ -185,12 +255,22 @@ func currentNav(p ShellProps) navCurrent {
 	switch {
 	case len(c.tail) > 0:
 		c.secValue, c.subValue = "true", "true"
+	case c.leaf != "":
+		c.secValue, c.subValue = "true", "true"
 	case c.sub != "":
 		c.secValue, c.subValue = "true", "page"
 	default:
 		c.secValue = "page"
 	}
 	return c
+}
+
+// pageOr es el aria-current de la página abierta de un apartado: «page», salvo que las migas vayan más lejos.
+func pageOr(c navCurrent) string {
+	if len(c.tail) > 0 {
+		return "true"
+	}
+	return "page"
 }
 
 func containsFold(list []string, s string) bool {
@@ -227,8 +307,8 @@ func destinations(p ShellProps) string {
 	seen := map[string]bool{}
 	add := func(group string, items ...NavItem) {
 		for _, it := range items {
-			if !seen[it.Href] {
-				seen[it.Href] = true
+			if k := it.Href + "|" + it.Label; !seen[k] {
+				seen[k] = true
 				out = append(out, destination{T: it.Label, S: group, H: it.Href, I: it.Icon})
 			}
 		}
@@ -236,16 +316,28 @@ func destinations(p ShellProps) string {
 	if pr := p.Project; pr != nil {
 		name := strings.TrimPrefix(pr.Base, "/")
 		for _, s := range pr.Sections {
-			add(name, s.NavItem)
+			// «Seguridad» no es una página: ⌘K ofrece las suyas por su nombre.
+			own := s.Key != "seguridad"
+			if own {
+				add(name, s.NavItem)
+			}
 			for _, sub := range s.Sub {
-				if sub.Href == s.Href {
-					continue
+				if sub.Href != s.Href || !own {
+					add(name+" · "+s.Label, sub)
 				}
-				add(name+" · "+s.Label, sub)
+				add(name+" · "+s.Label+" · "+sub.Label, sub.Items...)
 			}
 		}
 		if pr.Settings {
 			add(name, pr.settingsItem())
+			// No tienen pestaña a la vista desde donde se busca: ⌘K las lleva por su nombre.
+			add(name+" · Ajustes", NavItem{Label: "Automatizaciones", Icon: "ajustes", Href: pr.Base + "/ajustes/automatizaciones"})
+			if hasSection(pr.Sections, "issues") {
+				add(name+" · Issues",
+					NavItem{Label: "Issues que se repiten", Icon: "circle-dot", Href: pr.Base + "/ajustes/issues-repetidos"},
+					NavItem{Label: "Importar issues", Icon: "circle-dot", Href: pr.Base + "/issues/importar"},
+					NavItem{Label: "Exportar issues", Icon: "circle-dot", Href: pr.Base + "/issues/exportar"})
+			}
 		}
 	}
 	if p.User != nil {

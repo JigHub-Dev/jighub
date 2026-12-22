@@ -54,6 +54,7 @@ templ gestionPage(vm GestionVM) {
 				</div>
 			</header>
 			@zoneNoteView(vm.Zone)
+			@zoneUnsureView(vm.ZoneUnsure)
 			if vm.Config {
 				<p class="nota-zona" role="note">
 					@ui.Icon("info")

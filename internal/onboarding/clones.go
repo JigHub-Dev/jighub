@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/quota"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
@@ -68,13 +70,33 @@ func (s *Service) holdClone(ctx context.Context, imp store.ProjectImport) {
 		return
 	}
 	if err := s.Space.HoldFor(ctx, imp.OrgID, imp.ID, dirSize(filepath.Dir(dir)), cloneKept); err != nil {
+		if s.unproven(ctx, imp.ID) {
+			return
+		}
 		slog.InfoContext(ctx, "importar: el clon no cabe en el espacio del dueño y se borra", "importación", imp.ID, "error", err)
 		_ = os.RemoveAll(filepath.Dir(dir))
 	}
 }
 
+// unproven dice si lo que la importación pidió escribir en jig sigue sin identificar: demostrar que es suyo necesita su clon, así
+// que mientras tanto no se borra. Si no se puede mirar, se da por que sí.
+func (s *Service) unproven(ctx context.Context, id uuid.UUID) bool {
+	w, err := s.Q.GetImportWrite(rls.Maintenance(ctx, "importar: mirar si un clon todavía hace falta"), id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "importar: no se pudo mirar lo apuntado; el clon se conserva", "importación", id, "error", err)
+		return true
+	}
+	return w.MadeID == "" && w.MadeMs == 0
+}
+
 // dropClone borra lo que dejó una importación y suelta lo que tuviera apartado.
 func (s *Service) dropClone(ctx context.Context, id uuid.UUID) {
+	if s.unproven(ctx, id) {
+		return
+	}
 	_ = os.RemoveAll(filepath.Dir(s.repoDir(id)))
 	if s.Space != nil {
 		if err := s.Space.Unhold(context.WithoutCancel(ctx), id); err != nil {

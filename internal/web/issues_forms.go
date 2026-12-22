@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"github.com/a-h/templ"
 
 	"jighub/internal/issues"
+	"jighub/internal/store"
 	"jighub/internal/web/ui"
 )
 
@@ -15,6 +17,37 @@ import (
 
 func fieldDOM(f issues.Field) string  { return "campo-" + f.ID }
 func fieldName(f issues.Field) string { return "campo_" + f.ID }
+
+// postedAnswers son las respuestas que llegaron para los campos de la plantilla.
+func postedAnswers(t issues.Template, form url.Values) issues.Answers {
+	a := issues.Answers{}
+	for _, f := range t.Fields {
+		if f.Answerable() {
+			a[f.ID] = form[fieldName(f)]
+		}
+	}
+	return a
+}
+
+// issueFormPreview pinta la descripción que saldría del formulario y lo que aún falta. No guarda nada.
+func (s *Server) issueFormPreview(w http.ResponseWriter, r *http.Request, ref ProjectRef, _ store.User) {
+	ctx := r.Context()
+	// PostFormValue: `plantilla` y las respuestas son las del cuerpo, no las de la dirección.
+	t, ok := issues.FindTemplate(s.catalogFor(ctx, ref).Templates, r.PostFormValue("plantilla"))
+	var pending []ui.FormError
+	var html string
+	if ok && t.Form {
+		body, errs := t.Draft(postedAnswers(t, r.PostForm))
+		pending = formErrors(IssueNewVM{Chosen: &t, Errors: errs})
+		if body != "" {
+			html = s.conv.RenderMarkdown(ctx, convProject(ref), body)
+		}
+	} else {
+		pending = []ui.FormError{{Message: "Esta plantilla ya no tiene formulario. Copia lo escrito y vuelve a elegirla."}}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	s.render(w, r, http.StatusOK, issueFormPreviewView(pending, html))
+}
 
 // answerText es lo escrito en un campo de texto.
 func answerText(vm IssueNewVM, f issues.Field) string {

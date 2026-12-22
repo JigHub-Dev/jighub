@@ -109,9 +109,15 @@ RETURNING g.id, (g.revoked_at IS NOT NULL)::boolean AS revocada;
 -- ---- en ambos casos (org_id nulo: en todas) ----
 
 -- name: CortarRunners :many
-UPDATE runners SET revoked_at = now(), revoked_by = sqlc.narg(revoker)::uuid, revoked_reason = sqlc.arg(reason)::text
-WHERE revoked_at IS NULL AND owner_user_id = sqlc.arg(user_id)::uuid AND (sqlc.narg(org_id)::uuid IS NULL OR org_id = sqlc.narg(org_id)::uuid)
-RETURNING id;
+-- Revocados, salen además de sus proyectos: uno revocado no vuelve y ningún proyecto tiene que seguir nombrándolo.
+WITH revocados AS (
+    UPDATE runners SET revoked_at = now(), revoked_by = sqlc.narg(revoker)::uuid, revoked_reason = sqlc.arg(reason)::text
+    WHERE revoked_at IS NULL AND owner_user_id = sqlc.arg(user_id)::uuid AND (sqlc.narg(org_id)::uuid IS NULL OR org_id = sqlc.narg(org_id)::uuid)
+    RETURNING id
+), fuera AS (
+    DELETE FROM runner_projects rp USING revocados v WHERE rp.runner_id = v.id
+)
+SELECT id FROM revocados;
 
 -- name: CortarSesionesDeRunners :many
 UPDATE oauth_grants SET revoked_at = now(), revoked_by = sqlc.narg(revoker)::uuid, revoked_reason = sqlc.arg(reason)::text
@@ -123,7 +129,7 @@ UPDATE oauth_tokens SET revoked_at = now() WHERE grant_id = ANY(sqlc.arg(grants)
 
 -- name: CortarInvitaciones :execrows
 UPDATE org_invitations SET revoked_at = now()
-WHERE created_by = sqlc.arg(user_id)::uuid AND used_at IS NULL AND revoked_at IS NULL
+WHERE (created_by = sqlc.arg(user_id)::uuid OR claimed_by = sqlc.arg(user_id)::uuid) AND used_at IS NULL AND revoked_at IS NULL
   AND (sqlc.narg(org_id)::uuid IS NULL OR org_id = sqlc.narg(org_id)::uuid);
 
 -- Las políticas de CI de las que responde, y las que convierten un trabajo en uno de estos agentes: caducan y alguien con

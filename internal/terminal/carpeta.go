@@ -1,0 +1,207 @@
+package terminal
+
+// Proponer lo que hay en una carpeta de jig: con revisión exigida `jig land` no entra, y el cambio va por propuesta. jig dice
+// qué archivos cambió la carpeta y sobre qué @N; el contenido se lee del disco y va entero, sin fabricar un parche.
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"unicode/utf8"
+)
+
+// maxCarpeta es lo que pueden pesar en total los archivos que se suben desde una carpeta.
+const maxCarpeta = 8 << 20
+
+// ejecutarJig corre el `jig` de la persona en la carpeta y devuelve lo que escribe, también cuando sale mal: con --json el
+// motivo va dentro.
+func ejecutarJig(ctx context.Context, variable func(string) string, dir string, args ...string) ([]byte, error) {
+	bin, err := exec.LookPath("jig")
+	if err != nil {
+		casa := variable("HOME")
+		if casa == "" {
+			return nil, err
+		}
+		if bin, err = exec.LookPath(filepath.Join(casa, ".jig", "bin", "jig")); err != nil {
+			return nil, err
+		}
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Dir = dir
+	return cmd.Output()
+}
+
+// preguntarJig corre una orden de jig con --json y deja en `en` su resultado.
+func (p *peticion) preguntarJig(dir string, en any, args ...string) error {
+	correr := p.e.Jig
+	if correr == nil {
+		correr = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+			return ejecutarJig(ctx, p.e.Var, dir, args...)
+		}
+	}
+	salida, errJig := correr(p.ctx, dir, append(args, "--json")...)
+	var r struct {
+		OK     bool            `json:"ok"`
+		Result json.RawMessage `json:"result"`
+		Error  struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(salida, &r) != nil {
+		if errJig != nil {
+			return fallo(salidaOtro, "No se pudo preguntar a jig: comprueba que está instalado y que esa es una carpeta de «jig start».")
+		}
+		return fallo(salidaOtro, "jig contestó algo que no se entiende.")
+	}
+	if !r.OK {
+		return fallo(salidaOtro, "jig no quiso: "+linea(r.Error.Message))
+	}
+	if json.Unmarshal(r.Result, en) != nil {
+		return fallo(salidaOtro, "jig contestó algo que no se entiende.")
+	}
+	return nil
+}
+
+type archivoSubido struct {
+	Path          string `json:"path"`
+	Content       string `json:"content,omitempty"`
+	ContentBase64 string `json:"content_base64,omitempty"`
+	Delete        bool   `json:"delete,omitempty"`
+	Executable    bool   `json:"executable,omitempty"`
+}
+
+// deCarpeta arma lo que sube una propuesta desde la carpeta de jig --carpeta: el @N del que partió y sus archivos. rutaAPI es
+// la del proyecto de jighub: la carpeta tiene que ser de su mismo proyecto de jig, para no publicar en otro lo que no toca.
+func (p *peticion) deCarpeta(rutaAPI string) (uint64, []archivoSubido, error) {
+	dir := p.valores["carpeta"]
+	var estado struct {
+		Path      string            `json:"path"`
+		Project   string            `json:"project"`
+		TrunkName string            `json:"trunk_name"`
+		Conflicts []json.RawMessage `json:"conflicts"`
+	}
+	if err := p.preguntarJig(dir, &estado, "status"); err != nil {
+		return 0, nil, err
+	}
+	datos, err := p.api(http.MethodGet, rutaAPI, nil, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	var proyecto struct {
+		JigProject string `json:"jig_project"`
+	}
+	if json.Unmarshal(datos, &proyecto) != nil || proyecto.JigProject == "" {
+		return 0, nil, fallo(salidaServidor, "El servidor contestó algo que no se entiende.")
+	}
+	switch {
+	case estado.Project != proyecto.JigProject:
+		return 0, nil, uso("Esa carpeta es del proyecto de jig «" + linea(estado.Project) + "» y este es «" + linea(proyecto.JigProject) + "».")
+	case estado.TrunkName != "" && estado.TrunkName != "principal":
+		return 0, nil, uso("Esa carpeta trabaja sobre el tronco «" + linea(estado.TrunkName) + "»: las propuestas parten de principal.")
+	case len(estado.Conflicts) > 0:
+		return 0, nil, uso("La carpeta tiene choques sin resolver: resuélvelos con «jig resolve» antes de proponer.")
+	}
+
+	var diff struct {
+		Label struct {
+			Kind   string `json:"kind"`
+			BaseTx uint64 `json:"base_tx"`
+		} `json:"label"`
+		Files []struct {
+			Path string `json:"path"`
+			Op   string `json:"op"`
+			From string `json:"from"`
+		} `json:"files"`
+	}
+	if err := p.preguntarJig(dir, &diff, "diff", "--stat"); err != nil {
+		return 0, nil, err
+	}
+	if diff.Label.Kind != "draft" || diff.Label.BaseTx == 0 {
+		return 0, nil, fallo(salidaOtro, "jig no dijo sobre qué cambio está el borrador de la carpeta.")
+	}
+	if len(diff.Files) == 0 {
+		return 0, nil, uso("La carpeta no tiene cambios que proponer.")
+	}
+
+	// Root no sale de la carpeta, tampoco por un enlace que apunte fuera.
+	raiz, err := os.OpenRoot(estado.Path)
+	if err != nil {
+		return 0, nil, fallo(salidaOtro, "No se pudo abrir la carpeta que dice jig.")
+	}
+	defer raiz.Close()
+
+	var subir []archivoSubido
+	total := 0
+	for _, f := range diff.Files {
+		if f.Op == "delete" {
+			subir = append(subir, archivoSubido{Path: f.Path, Delete: true})
+			continue
+		}
+		if f.Op == "rename" && f.From != "" && f.From != f.Path {
+			subir = append(subir, archivoSubido{Path: f.From, Delete: true})
+		}
+		contenido, info, err := leerDeCarpeta(raiz, f.Path, maxCarpeta-total)
+		if err != nil {
+			return 0, nil, err
+		}
+		if info.IsDir() { // una carpeta vacía: una propuesta no las lleva
+			continue
+		}
+		total += len(contenido)
+		a := archivoSubido{Path: f.Path, Executable: info.Mode()&0o111 != 0}
+		if utf8.Valid(contenido) && !bytes.ContainsRune(contenido, 0) {
+			a.Content = string(contenido)
+		} else {
+			a.ContentBase64 = base64.StdEncoding.EncodeToString(contenido)
+		}
+		subir = append(subir, a)
+	}
+	if len(subir) == 0 {
+		return 0, nil, uso("La carpeta no tiene archivos que proponer.")
+	}
+	// Se dice qué sale de la máquina. Va por la salida de errores para no estropear --json.
+	for _, a := range subir {
+		que := "sube"
+		if a.Delete {
+			que = "borra"
+		}
+		fmt.Fprintf(p.err, "%s %s\n", que, linea(a.Path))
+	}
+	return diff.Label.BaseTx, subir, nil
+}
+
+func leerDeCarpeta(raiz *os.Root, ruta string, queda int) ([]byte, fs.FileInfo, error) {
+	nombre := filepath.FromSlash(ruta)
+	noSe := fallo(salidaOtro, "No se pudo leer «"+linea(ruta)+"» de la carpeta.")
+	info, err := raiz.Lstat(nombre)
+	if err != nil {
+		return nil, nil, noSe
+	}
+	if info.IsDir() {
+		return nil, info, nil
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, uso("«" + linea(ruta) + "» no es un archivo corriente (¿un enlace?): una propuesta no lo lleva.")
+	}
+	f, err := raiz.Open(nombre)
+	if err != nil {
+		return nil, nil, noSe
+	}
+	defer f.Close()
+	contenido, err := io.ReadAll(io.LimitReader(f, int64(queda)+1))
+	if err != nil {
+		return nil, nil, noSe
+	}
+	if len(contenido) > queda {
+		return nil, nil, uso(fmt.Sprintf("Lo que cambió la carpeta pesa más de %d MiB.", maxCarpeta>>20))
+	}
+	return contenido, info, nil
+}

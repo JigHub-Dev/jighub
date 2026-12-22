@@ -392,6 +392,9 @@ func (s *Server) samlACS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.auth.ConsumeSAMLAssertion(ctx, conn, res.AssertionID, res.ExpiresAt); err != nil {
+		if errors.Is(err, auth.ErrSAMLReplay) && d.LinkUser == nil && !d.SSOTest {
+			s.auth.NoteSSOReplay(conn, res.Claims.Subject, clientIP(r))
+		}
 		s.ssoFailed(w, r, org, conn, back, err, "replay")
 		return
 	}

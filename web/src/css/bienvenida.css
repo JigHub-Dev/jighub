@@ -1,6 +1,9 @@
 /* Primeros pasos (`/bienvenida`) y el aviso de Para mirar. Solo tokens; sin estilos en línea (CSP). */
 
 .bienvenida-avance { margin-bottom: var(--e6); color: var(--texto-2) }
+.mascota-bienvenida { flex: none }
+@media (min-width: 761px) { .bienvenida .pagina-cab { flex-wrap: nowrap; align-items: center } }
+@media (max-width: 760px) { .mascota-bienvenida { width: 96px; height: 96px } }
 .bienvenida-avance .num { font-weight: 600; color: var(--texto) }
 .bienvenida-grupo { margin-top: var(--e8) }
 .bienvenida-grupo h2 { font: 600 var(--t-seccion)/1.25 var(--f-titulo); letter-spacing: -.015em; margin-bottom: var(--e3) }

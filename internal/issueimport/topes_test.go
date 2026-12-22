@@ -84,13 +84,17 @@ func omitted(r issueimport.Run) string { return strings.Join(r.Omitted, " | ") }
 
 func TestEndlessCommentsAreCutAndSaid(t *testing.T) {
 	setLimits(t, func(l *issueimport.Limits) { l.Comments, l.ThreadPages = 30, 5 })
-	var asked atomic.Int32
+	var asked, reactions atomic.Int32
 	srv := hostile(t, func(w http.ResponseWriter, r *http.Request, page int) {
 		if r.URL.EscapedPath() == issuesPath {
 			_ = json.NewEncoder(w).Encode([]any{glHostile(1, 5, "uno"), glHostile(2, 0, "dos")})
 			return
 		}
-		asked.Add(1)
+		if strings.HasSuffix(r.URL.Path, "/award_emoji") {
+			reactions.Add(1)
+		} else {
+			asked.Add(1)
+		}
 		next(w, page, glNotes(page, 20, "otra más"))
 	})
 	out := setup(t).run(t, gitlabFrom(srv))
@@ -99,6 +103,10 @@ func TestEndlessCommentsAreCutAndSaid(t *testing.T) {
 	}
 	if asked.Load() > 5 || !strings.Contains(omitted(out), "#1 de GitLab") {
 		t.Fatalf("peticiones de notas = %d, quedó fuera = %q", asked.Load(), omitted(out))
+	}
+	// Las reacciones, que se piden por issue, tampoco siguen sin fin: como mucho las páginas de un hilo por cada uno.
+	if n := reactions.Load(); n > 10 {
+		t.Fatalf("peticiones de reacciones = %d", n)
 	}
 }
 

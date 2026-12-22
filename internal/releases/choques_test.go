@@ -97,11 +97,11 @@ func TestUpdateDifferentFieldsAtOnce(t *testing.T) {
 	if n := atOnce(t, 3, func(i int) (err error) {
 		switch i {
 		case 0:
-			_, err = svc.Update(ctx, p, "v1", &title, nil, nil)
+			_, err = svc.Update(ctx, p, who, "v1", &title, nil, nil)
 		case 1:
-			_, err = svc.Update(ctx, p, "v1", nil, &notes, nil)
+			_, err = svc.Update(ctx, p, who, "v1", nil, &notes, nil)
 		default:
-			_, err = svc.Update(ctx, p, "v1", nil, nil, &pre)
+			_, err = svc.Update(ctx, p, who, "v1", nil, nil, &pre)
 		}
 		return err
 	}); n != 3 {

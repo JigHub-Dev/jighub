@@ -38,6 +38,67 @@ func TestCerrojoNoSaleDelPool(t *testing.T) {
 	}
 }
 
+// Los fijos de un proceso van en una sola conexión, se excluyen igual dentro y fuera de él, y al soltarlos todos se cierra.
+func TestFijosCompartenConexion(t *testing.T) {
+	pool := dbtest.Pool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	otro, err := pgxpool.NewWithConfig(ctx, pool.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer otro.Close()
+	fijo := candado.Fijo(ctx)
+	conexiones := func() (n int) {
+		if err := pool.QueryRow(ctx, "select count(*) from pg_stat_activity where application_name = 'jighub-cerrojos' and datname = current_database()").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	tomar := func(p *pgxpool.Pool, nombre string) *candado.Cerrojo {
+		c, err := candado.Intentar(fijo, p, nombre)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	uno, dos := tomar(pool, "uno"), tomar(pool, "dos")
+	anuncio, err := candado.Compartido(ctx, pool, "en-marcha")
+	if err != nil || uno == nil || dos == nil || anuncio == nil {
+		t.Fatalf("no se tomaron: %v %v %v %v", uno, dos, anuncio, err)
+	}
+	if n := conexiones(); n != 1 {
+		t.Fatalf("hay %d conexiones de cerrojos", n)
+	}
+	for _, c := range []*candado.Cerrojo{tomar(pool, "uno"), tomar(pool, "en-marcha"), tomar(otro, "uno"), tomar(otro, "en-marcha")} {
+		if c != nil {
+			t.Fatal("se tomó un cerrojo que ya estaba tomado")
+		}
+	}
+	uno.Soltar(ctx)
+	uno.Soltar(ctx)
+	if uno.Vivo(ctx) {
+		t.Fatal("el soltado dice que sigue vivo")
+	}
+	ajeno := tomar(otro, "uno")
+	if ajeno == nil {
+		t.Fatal("el soltado sigue tomado")
+	}
+	if !dos.Vivo(ctx) || tomar(otro, "dos") != nil {
+		t.Fatal("soltar uno soltó otro")
+	}
+	ajeno.Soltar(ctx)
+	dos.Soltar(ctx)
+	anuncio.Soltar(ctx)
+	for range 50 { // PostgreSQL tarda un momento en dar por cerrada la conexión
+		if conexiones() == 0 {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("quedan %d conexiones de cerrojos", conexiones())
+}
+
 // Con el tope de turnos lleno no se toman más, pero sí los interiores y los fijos; soltar dos veces no abre un hueco de más.
 func TestTopeDeCerrojos(t *testing.T) {
 	cfg := dbtest.Pool(t).Config()

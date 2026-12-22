@@ -63,7 +63,9 @@ func (r *reading) set(text string) (map[string]bool, error) {
 	}
 	m := map[string]bool{}
 	for _, t := range toks {
-		m[t.Key()] = true
+		if !(t.Kind == md.TokMention && t.Quoted) { // citada no avisó: ni cubre el aviso de respuesta ni cuenta como ya avisada
+			m[t.Key()] = true
+		}
 	}
 	return m, nil
 }

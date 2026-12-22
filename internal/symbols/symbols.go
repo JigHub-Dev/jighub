@@ -7,11 +7,17 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
+
+	"jighub/internal/claves"
 )
 
 // MaxBytes es el tope de tamaño de un archivo para indexarlo; más grande se salta.
 const MaxBytes = 1 << 20
+
+// SkipCut marca un archivo indexado solo en parte: tiene más símbolos o más nombres distintos de los que se guardan.
+const SkipCut = "recortado"
 
 // Tipos de símbolo (los valores que se guardan; la interfaz los traduce).
 const (
@@ -32,6 +38,22 @@ const (
 
 // Kinds lista los tipos de símbolo, en el orden en que se ofrecen como filtro.
 var Kinds = []string{KindFunc, KindMethod, KindClass, KindStruct, KindInterface, KindTrait, KindEnum, KindType, KindConst, KindVar, KindModule, KindMacro, KindTempl}
+
+// ValidName acepta un identificador de programa: lo que se puede preguntar como nombre de un símbolo.
+func ValidName(s string) bool {
+	if s == "" || len(s) > 120 || !utf8.ValidString(s) {
+		return false
+	}
+	for i, r := range s {
+		switch {
+		case r == '_' || r == '$' || r == '~' || unicode.IsLetter(r):
+		case i > 0 && (unicode.IsDigit(r) || r == '?' || r == '!'):
+		default:
+			return false
+		}
+	}
+	return true
+}
 
 // Symbol es una definición. Line y Col empiezan en 1 (Col cuenta caracteres, no bytes).
 type Symbol struct {
@@ -189,9 +211,11 @@ func Extract(lang string, src []byte) []Symbol {
 }
 
 // shortSig deja la primera línea de una declaración en una firma corta: sin sangría, sin la llave que abre el cuerpo ni
-// los dos puntos finales, con los espacios repetidos reducidos y cortada a 140 caracteres.
+// los dos puntos finales, con los espacios repetidos reducidos y cortada a 140 caracteres. Las claves van tapadas, y se tapan
+// antes de cortar: partida por el recorte, una clave no se reconocería.
 func shortSig(line string) string {
 	s := strings.Join(strings.Fields(strings.ReplaceAll(line, "\x00", "")), " ") // PostgreSQL no guarda NUL y la versión no entraba al índice
+	s = claves.Redact(s)
 	s = strings.TrimSpace(strings.TrimSuffix(s, "{"))
 	s = strings.TrimSpace(strings.TrimSuffix(s, ":"))
 	if utf8.RuneCountInString(s) > 140 {

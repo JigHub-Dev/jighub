@@ -1,6 +1,7 @@
 package onboarding_test
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/jigdtest"
 	"jighub/internal/onboarding"
 )
 
@@ -117,8 +119,29 @@ func TestTemplatesShape(t *testing.T) {
 
 var reCheck = regexp.MustCompile(`(?m)^(check|test) = ("(?:[^"\\]|\\.)*")$`)
 
-// Cada plantilla se crea en un jigd real, `jig start` lee su jig.toml y los comandos check y test del propio jig.toml PASAN de verdad en la
-// carpeta de trabajo. Si la herramienta del lenguaje (go, cargo, node, python3) no está en la máquina, ese caso se salta.
+// descargar deja bajo dir los archivos de la carpeta `path` del proyecto, tal como están en la punta.
+func descargar(t *testing.T, jd *jigdEnv, project, path, dir string) {
+	t.Helper()
+	ctx := context.Background()
+	tree, err := jd.client.Tree(ctx, project, 0, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range tree.Entries {
+		if entry.Kind == "dir" {
+			descargar(t, jd, project, entry.Path, dir)
+			continue
+		}
+		b, _, err := jd.client.ReadFile(ctx, project, 0, entry.Path, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		jigdtest.Write(t, dir, map[string]string{entry.Path: string(b)})
+	}
+}
+
+// Cada plantilla se crea en un jigd real y los comandos check y test de su propio jig.toml PASAN de verdad sobre los archivos del
+// proyecto. Si la herramienta del lenguaje (go, cargo, node, python3) no está en la máquina, ese caso se salta.
 func TestTemplatesPassTheirCheck(t *testing.T) {
 	e := newEnv(t)
 	for _, tpl := range onboarding.Templates {
@@ -139,13 +162,11 @@ func TestTemplatesPassTheirCheck(t *testing.T) {
 				Initial: onboarding.Initial{Readme: true, Gitignore: true, JigToml: true, Template: tpl.ID}}); err != nil {
 				t.Fatal(err)
 			}
-			dir := jigStartDir(t, e.jd, name)
-			if dir == "" {
-				t.Skip("sin la CLI jig")
-			}
+			dir := t.TempDir()
+			descargar(t, e.jd, name, "", dir)
 			toml, err := os.ReadFile(filepath.Join(dir, "jig.toml"))
 			if err != nil {
-				t.Fatalf("jig.toml no llegó a la carpeta de trabajo: %v", err)
+				t.Fatalf("jig.toml no está en @1: %v", err)
 			}
 			cmds := map[string]string{}
 			for _, m := range reCheck.FindAllStringSubmatch(string(toml), -1) {

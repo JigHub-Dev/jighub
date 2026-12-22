@@ -1,6 +1,9 @@
 package web
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/marca"
+	"jighub/internal/web/ui"
+)
 
 templ welcomePage(vm WelcomeVM) {
 	@ui.Shell(shellProps(ctx, vm.Page, "")) {
@@ -12,6 +15,9 @@ templ welcomePage(vm WelcomeVM) {
 						Lo que conviene hacer al empezar, en el orden en que suele servir. Cada paso se marca solo cuando tu cuenta lo cumple, y dice cómo se comprobó.
 					</p>
 				</div>
+				if vm.Nueva {
+					@ui.Dibujo(marca.MascotaBienvenida, "mascota mascota-bienvenida", 144, "")
+				}
 			</header>
 			@noProjectAccess(vm.NoAccess)
 			<p class="bienvenida-avance" role="status">

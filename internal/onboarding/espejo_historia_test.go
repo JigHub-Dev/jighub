@@ -53,8 +53,11 @@ func TestCadenaConTope(t *testing.T) {
 }
 
 // OccupyLongHistory hace que cualquier historia sea muy larga y ocupa el turno de esas, como otra corrida; free lo suelta.
+// Cambia cosas de todo el proceso: la prueba que la llame no puede ser paralela (buildEnv, no newEnv).
 func OccupyLongHistory(t *testing.T) (free func()) {
 	t.Helper()
+	// t.Setenv entra en pánico en una prueba paralela: así falla siempre, y no solo cuando otra corrida de espejo coincide.
+	t.Setenv("JIGHUB_PRUEBA_HISTORIA_OCUPADA", "1")
 	before := bigChain
 	bigChain = 0
 	longListing <- struct{}{}

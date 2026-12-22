@@ -17,3 +17,13 @@ Así que tus cambios entran al tronco y quedan **sin probar** mientras no los pr
 ## Con una máquina tuya
 
 {{runner}}
+
+## Qué ejecuta tu máquina
+
+Solo lo de los proyectos que marques al registrarla o le añadas después desde su ficha. No sale ninguno marcado y ninguno se añade solo: tampoco los que crees más adelante, los que te traspasen ni aquellos a los que te inviten.
+
+En un proyecto que marcaste corre lo que entra en su tronco, lo hayas escrito tú o cualquiera con permiso para entrar cambios ahí. Marca solo proyectos en cuya gente confíes.
+
+Lo que propone alguien sin ese permiso no llega a tu máquina hasta que tú lo apruebas en la propuesta («Aprobar correr las pruebas»). Nadie más puede aprobarlo por ti, y mientras tanto la propuesta se ve «sin probar». Si al proyecto lo prueban máquinas de dos personas, esas propuestas quedan sin probar. Unir una propuesta mete su código en el tronco, y el tronco sí se prueba.
+
+Un proyecto sin ninguna máquina asignada no usa la de nadie: queda «sin probar».

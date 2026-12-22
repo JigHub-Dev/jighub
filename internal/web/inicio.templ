@@ -10,6 +10,7 @@ templ homeView(vm HomeVM) {
 			<div class="portada-cols">
 				<div class={ "portada-grid", templ.KV("con-acerca", vm.Acerca != nil) }>
 					<div class="portada-main">
+						@homeTalkView(vm.Talk)
 						<p class="portada-archivos"><a href={ templ.SafeURL(vm.Proj.Base() + "/arbol/") }>Ver los archivos del proyecto</a></p>
 						@homeReadmeView(vm)
 					</div>

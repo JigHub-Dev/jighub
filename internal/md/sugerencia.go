@@ -10,12 +10,13 @@ import (
 	"jighub/internal/web/static"
 )
 
-// Suggest dice sobre qué línea se escribió un comentario por línea: con ella, un bloque ```suggestion se pinta como un cambio
-// propuesto (la línea de antes y la de después) con un parche que se puede copiar. Sin ella el bloque es un código cualquiera.
+// Suggest dice sobre qué líneas se escribió un comentario por línea: con ellas, un bloque ```suggestion se pinta como un cambio
+// propuesto (lo de antes y lo de después) con un parche que se puede copiar. Sin ellas el bloque es un código cualquiera.
 type Suggest struct {
 	Path     string // archivo comentado
-	Line     int    // línea (lado nuevo) que reemplaza la sugerencia
-	Original string // texto de esa línea cuando se comentó
+	Start    int    // primera línea del rango que reemplaza la sugerencia; 0, solo Line
+	Line     int    // línea (lado nuevo) que reemplaza la sugerencia, o la última del rango
+	Original string // texto de esas líneas cuando se comentó, unidas con "\n"
 	// Apply, si no está vacío, es la dirección a la que se envía «Aplicar sugerencia» (quien mira puede aplicarla); Note es lo que
 	// pasa al pulsarlo, si hace falta decirlo.
 	Apply string
@@ -40,12 +41,32 @@ func suggestionBlocksHere(src []byte) ([][]string, error) {
 	return out, nil
 }
 
-// maxSuggestOriginal es el largo máximo de la línea original: el contexto del comentario recorta las más largas, y un parche
+// first es la primera línea que se reemplaza.
+func (s *Suggest) first() int {
+	if s.Start > 0 && s.Start < s.Line {
+		return s.Start
+	}
+	return s.Line
+}
+
+// originals son las líneas que se reemplazan.
+func (s *Suggest) originals() []string { return strings.Split(s.Original, "\n") }
+
+// maxSuggestOriginal es el largo máximo de cada línea original: el contexto del comentario recorta las más largas, y un parche
 // sobre una línea recortada no aplicaría.
 const maxSuggestOriginal = 380
 
 func (s *Suggest) usable() bool {
-	return s != nil && s.Path != "" && s.Line > 0 && len(s.Original) <= maxSuggestOriginal && !strings.ContainsAny(s.Path, "\r\n")
+	if s == nil || s.Path == "" || s.Line <= 0 || strings.ContainsAny(s.Path, "\r\n") {
+		return false
+	}
+	lines := s.originals()
+	for _, l := range lines {
+		if len(l) > maxSuggestOriginal {
+			return false
+		}
+	}
+	return len(lines) == s.Line-s.first()+1
 }
 
 // suggestionLines separa el cuerpo de un bloque suggestion en líneas; un bloque vacío es «borrar la línea».
@@ -61,12 +82,15 @@ func suggestionLines(body []byte) []string {
 func (s *Suggest) patch(newLines []string) string {
 	var b strings.Builder
 	b.WriteString("--- a/" + s.Path + "\n+++ b/" + s.Path + "\n")
-	start := s.Line
+	first, old := s.first(), s.originals()
+	start := first
 	if len(newLines) == 0 {
-		start = s.Line - 1
+		start = first - 1
 	}
-	b.WriteString("@@ -" + strconv.Itoa(s.Line) + ",1 +" + strconv.Itoa(start) + "," + strconv.Itoa(len(newLines)) + " @@\n")
-	b.WriteString("-" + s.Original + "\n")
+	b.WriteString("@@ -" + strconv.Itoa(first) + "," + strconv.Itoa(len(old)) + " +" + strconv.Itoa(start) + "," + strconv.Itoa(len(newLines)) + " @@\n")
+	for _, l := range old {
+		b.WriteString("-" + l + "\n")
+	}
 	for _, l := range newLines {
 		b.WriteString("+" + l + "\n")
 	}
@@ -83,9 +107,13 @@ func writeSuggestion(w util.BufWriter, s *Suggest, body []byte, block int) {
 		id, _, _ := strings.Cut(s.Apply, "?")
 		seen = ` data-visto="` + escAttr(id+"#"+strconv.Itoa(block)) + `" data-avisa`
 	}
+	where, old := strconv.Itoa(s.Line), s.originals()
+	if s.first() < s.Line {
+		where = strconv.Itoa(s.first()) + "–" + where
+	}
 	_, _ = w.WriteString(`<figure class="sugerencia"` + seen + `><figcaption class="sugerencia-cab"><span class="sugerencia-titulo"><svg class="i" aria-hidden="true" focusable="false"><use href="` +
 		escAttr(static.URL("iconos.svg")) + `#pencil"></use></svg><span>Cambio sugerido</span></span><span class="sugerencia-donde mono">` +
-		esc(s.Path) + `:` + strconv.Itoa(s.Line) + `</span>`)
+		esc(s.Path) + `:` + where + `</span>`)
 	// Como en los README: sin botón si el parche llevaría algo que no se ve.
 	patch := s.patch(nl)
 	if _, hidden := CopyableText(patch); !hidden && !hollow(patch) && !stacked(patch) {
@@ -98,12 +126,22 @@ func writeSuggestion(w util.BufWriter, s *Suggest, body []byte, block int) {
 	case s.Apply != "":
 		_, _ = w.WriteString(`<form class="sugerencia-aplicar" method="post" hx-boost="false" action="` + escAttr(s.Apply) + `"><input type="hidden" name="bloque" value="` +
 			strconv.Itoa(block) + `"><button type="submit" class="btn btn-secundario btn-pequeno">Aplicar sugerencia</button></form>`)
+		// La página que aplica varias de una vez (web/sugerencias_lote.go) cuelga del mismo sitio que el envío.
+		if i := strings.LastIndex(s.Apply, "/sugerencia/"); i >= 0 {
+			_, _ = w.WriteString(`<a class="btn btn-fantasma btn-pequeno" hx-boost="false" href="` + escAttr(s.Apply[:i]+"/sugerencias") + `">Aplicar varias</a>`)
+		}
 	}
 	_, _ = w.WriteString("</figcaption>\n")
 	_, _ = w.WriteString(`<pre class="sugerencia-diff" tabindex="0"><code>`)
-	_, _ = w.WriteString(`<span class="sg-lin sg-del"><span class="sg-signo" aria-hidden="true">−</span><span class="sr">Quitar: </span>` + esc(s.Original) + `</span>` + "\n")
+	for _, l := range old {
+		_, _ = w.WriteString(`<span class="sg-lin sg-del"><span class="sg-signo" aria-hidden="true">−</span><span class="sr">Quitar: </span>` + esc(l) + `</span>` + "\n")
+	}
 	if len(nl) == 0 {
-		_, _ = w.WriteString(`<span class="sg-lin sg-nada"><span class="sg-signo" aria-hidden="true"></span>(la línea se borra)</span>` + "\n")
+		gone := "(la línea se borra)"
+		if len(old) > 1 {
+			gone = "(las líneas se borran)"
+		}
+		_, _ = w.WriteString(`<span class="sg-lin sg-nada"><span class="sg-signo" aria-hidden="true"></span>` + gone + `</span>` + "\n")
 	}
 	for _, l := range nl {
 		_, _ = w.WriteString(`<span class="sg-lin sg-add"><span class="sg-signo" aria-hidden="true">+</span><span class="sr">Poner: </span>` + esc(l) + `</span>` + "\n")

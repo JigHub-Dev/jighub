@@ -51,10 +51,16 @@ func (s *Service) Authenticate(ctx context.Context, raw, ip string) (tokens.Prin
 	if err != nil {
 		return tokens.Principal{}, err
 	}
+	only, caps, removed, err := s.ceilings(ctx, row.AppID, row.UserID)
+	if err != nil {
+		return tokens.Principal{}, err
+	}
+	denied = append(denied, removed...)
 	_ = s.q.TouchOAuthToken(ctx, row.TokenID)
 	_ = s.q.TouchOAuthGrant(ctx, store.TouchOAuthGrantParams{ID: row.GrantID, LastUsedIp: &ip})
 
-	sc := authz.TokenScope{ID: row.TokenID, Permissions: map[authz.Action]bool{}, OrgIDs: orgSet(row.OrgIds), DenyOrgs: orgSet(denied)}
+	sc := authz.TokenScope{ID: row.TokenID, Permissions: map[authz.Action]bool{}, OrgIDs: orgSet(row.OrgIds), DenyOrgs: orgSet(denied), Only: only, Ceilings: caps,
+		Born: row.GrantCreatedAt.Time} // se renueva solo: sin Expires
 	for _, p := range perms {
 		sc.Permissions[p] = true
 	}
@@ -71,5 +77,5 @@ func (s *Service) Authenticate(ctx context.Context, raw, ip string) (tokens.Prin
 	tok := store.ApiToken{ID: row.TokenID, UserID: row.UserID, Name: row.AppName, Prefix: PrefixAccess, Permissions: names, ProjectIds: row.ProjectIds,
 		CreatedAt: row.TokenCreatedAt, ExpiresAt: row.TokenExpiresAt}
 	actor := authz.Actor{ID: row.UserID, Kind: row.UserKind, Handle: row.Handle, Admin: row.UserAdmin}.WithToken(sc)
-	return tokens.Principal{Actor: actor, Token: tok, Audience: s.audienceOf(row.Resource)}, nil
+	return tokens.Principal{Actor: actor, Token: tok, Audience: s.audienceOf(row.Resource), App: row.AppID}, nil
 }

@@ -14,7 +14,7 @@ import (
 const PerPage = 30
 
 // Query es una búsqueda de propuestas, con la misma sintaxis que la del Tronco y la de Issues:
-// `is:abierta etiqueta:bug autor:ana is:sin-revisar orden:comentadas texto libre`. Cada filtro tiene su nombre en español y en inglés;
+// `is:abierta etiqueta:bug autor:ana revisor:yo is:sin-revisar orden:comentadas texto libre`. Cada filtro tiene su nombre en español y en inglés;
 // un valor con espacios va entre comillas.
 type Query struct {
 	State      string   // open | merged | closed | "" (todas)
@@ -23,13 +23,18 @@ type Query struct {
 	AuthorKind string   // user | agent
 	Review     string   // sin-revisar (nadie más que la autora comentó) | comentada
 	Stale      bool     // la comprobación «aplica» falla: necesita ponerse al día
+	Waiting    bool     // abierta con la unión pedida: se une sola cuando pase la verificación
 	Labels     []string // todas deben estar puestas
+	NotLabels  []string // ninguna puede estarlo (`-etiqueta:`)
+	Reviewer   string   // revisor:<nombre>: se le pidió revisar y no ha comentado desde entonces
+	Commenter  string   // comenta:<nombre>
+	Involves   string   // participa:<nombre>: la subió, se le pidió revisar, comentó o la mencionaron
 	NoLabel    bool
 	Text       string
 	Sort       string // recientes (por defecto) | antiguas | comentadas | actividad
 	Page       int
 	Limit      int    // 0 = PerPage
-	Me         string // quien mira (para `autor:yo`); no se escribe en la búsqueda
+	Me         string // quien mira (para `yo`); no se escribe en la búsqueda
 }
 
 // Orden de la lista.
@@ -60,6 +65,14 @@ func ParseQuery(q string) Query {
 			out.Labels = append(out.Labels, v)
 		case "autor", "author":
 			out.Author = strings.TrimPrefix(v, "@")
+		case "-etiqueta", "-label":
+			out.NotLabels = append(out.NotLabels, v)
+		case "revisor", "review-requested":
+			out.Reviewer = strings.TrimPrefix(v, "@")
+		case "comenta", "commenter":
+			out.Commenter = strings.TrimPrefix(v, "@")
+		case "participa", "involves":
+			out.Involves = strings.TrimPrefix(v, "@")
 		case "no", "sin":
 			switch strings.ToLower(v) {
 			case "label", "etiqueta":
@@ -106,6 +119,8 @@ func (q *Query) applyIs(v string) bool {
 		q.Review = "comentada"
 	case "stale", "desactualizada", "desactualizadas", "atrasada", "atrasadas":
 		q.State, q.Stale = StateOpen, true
+	case "waiting", "auto-merge", "esperando", "unir-cuando-pase":
+		q.State, q.Waiting = StateOpen, true
 	case "agent", "agente":
 		q.AuthorKind = "agent"
 	case "person", "persona", "humano":
@@ -134,6 +149,9 @@ func (q Query) String() string {
 	if q.Stale {
 		p = append(p, "is:desactualizada")
 	}
+	if q.Waiting {
+		p = append(p, "is:esperando")
+	}
 	switch q.Review {
 	case "sin-revisar":
 		p = append(p, "is:sin-revisar")
@@ -146,8 +164,13 @@ func (q Query) String() string {
 	if q.NoLabel {
 		p = append(p, "no:etiqueta")
 	}
-	if q.Author != "" {
-		p = append(p, "autor:"+quote(q.Author))
+	for _, l := range q.NotLabels {
+		p = append(p, "-etiqueta:"+quote(l))
+	}
+	for _, f := range [...]struct{ name, v string }{{"autor", q.Author}, {"revisor", q.Reviewer}, {"comenta", q.Commenter}, {"participa", q.Involves}} {
+		if f.v != "" {
+			p = append(p, f.name+":"+quote(f.v))
+		}
 	}
 	switch q.AuthorKind {
 	case "agent":
@@ -221,17 +244,25 @@ func (s *Service) params(ctx context.Context, p store.Project, q Query) (store.S
 	if per <= 0 || per > 100 {
 		per = PerPage
 	}
-	author := q.Author
-	if (strings.EqualFold(author, "yo") || strings.EqualFold(author, "me")) && q.Me != "" {
-		author = q.Me
+	self := func(v string) string {
+		if (strings.EqualFold(v, "yo") || strings.EqualFold(v, "me")) && q.Me != "" {
+			return q.Me
+		}
+		return v
 	}
 	pr := store.SearchProposalsParams{
-		ProjectID: p.ID, State: q.State, Draft: q.Draft, Author: author, AuthorKind: q.AuthorKind, Review: q.Review, Stale: q.Stale,
+		ProjectID: p.ID, State: q.State, Draft: q.Draft, Author: self(q.Author), Reviewer: self(q.Reviewer), Commenter: self(q.Commenter), Involves: self(q.Involves),
+		NotLabelIds: []uuid.UUID{}, AuthorKind: q.AuthorKind, Review: q.Review, Stale: q.Stale, Waiting: q.Waiting,
 		NoLabel: q.NoLabel, Text: q.Text, Sort: q.Sort, LabelIds: []uuid.UUID{}, MaxRows: int32(per),
 	}
-	if len(q.Labels) > 0 {
+	if pr.Involves != "" { // sin cuenta con ese nombre (un agente) quedan la autoría, los comentarios y las menciones por nombre
+		if u, err := s.q.AssigneeUser(ctx, pr.Involves); err == nil {
+			pr.InvolvesUser = u.ID
+		}
+	}
+	if len(q.Labels) > 0 || len(q.NotLabels) > 0 {
 		if s.labels == nil {
-			return pr, true, nil
+			return pr, len(q.Labels) > 0, nil
 		}
 		all, err := s.labels.Effective(ctx, s.cp(ctx, p))
 		if err != nil {
@@ -247,6 +278,11 @@ func (s *Service) params(ctx context.Context, p store.Project, q Query) (store.S
 				return pr, true, nil
 			}
 			pr.LabelIds = append(pr.LabelIds, id)
+		}
+		for _, n := range q.NotLabels { // una que no existe no quita nada
+			if id, ok := byName[strings.ToLower(n)]; ok {
+				pr.NotLabelIds = append(pr.NotLabelIds, id)
+			}
 		}
 	}
 	return pr, false, nil

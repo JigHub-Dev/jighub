@@ -14,30 +14,32 @@ ON CONFLICT (user_id) DO UPDATE
  WHERE user_totp.confirmed_at IS NULL;
 
 -- El bloqueo vale en las tres escrituras de un acierto: con la cuenta bloqueada no entra nada ni se borra el bloqueo.
--- own_lock es el bloqueo que puso la reserva de ese mismo intento (el quinto), que sí puede acertar.
+-- own_lock es el bloqueo que puso la reserva de ese mismo intento, que sí puede acertar.
 -- name: ConfirmTOTP :execrows
-UPDATE user_totp SET confirmed_at = now(), last_step = @last_step, failed_attempts = 0, locked_until = NULL
+UPDATE user_totp SET confirmed_at = now(), last_step = @last_step, failed_attempts = 0, locked_until = NULL, day_failures = 0, day_started_at = NULL
  WHERE user_id = @user_id AND confirmed_at IS NULL
    AND (locked_until IS NULL OR locked_until <= @at::timestamptz OR locked_until = sqlc.narg(own_lock)::timestamptz);
 
--- Acepta el paso solo si es posterior al último aceptado (anti-repetición, atómico).
+-- Acepta el paso solo si es posterior al último aceptado (anti-repetición, atómico). Un acierto devuelve su propio intento a
+-- la cuenta del día, pero no borra los fallos que ya hubo.
 -- name: AdvanceTOTPStep :execrows
-UPDATE user_totp SET last_step = @last_step, failed_attempts = 0, locked_until = NULL
+UPDATE user_totp SET last_step = @last_step, failed_attempts = 0, locked_until = NULL, day_failures = GREATEST(day_failures - 1, 0)
  WHERE user_id = @user_id AND last_step < @last_step
    AND (locked_until IS NULL OR locked_until <= @at::timestamptz OR locked_until = sqlc.narg(own_lock)::timestamptz);
 
--- Gasta un intento ANTES de comparar el código: con cualquier número de peticiones a la vez no se miran más de max_attempts
--- antes del bloqueo. Sin filas, la cuenta está bloqueada. El intento que llega al tope deja el bloqueo puesto.
--- name: ReserveTOTPAttempt :one
-UPDATE user_totp SET
-    failed_attempts = CASE WHEN failed_attempts + 1 >= @max_attempts::int THEN 0 ELSE failed_attempts + 1 END,
-    locked_until    = CASE WHEN failed_attempts + 1 >= @max_attempts::int THEN @lock_until::timestamptz ELSE locked_until END
- WHERE user_id = @user_id AND (locked_until IS NULL OR locked_until <= @at::timestamptz)
-RETURNING failed_attempts, locked_until;
+-- Gasta un intento ANTES de comparar el código: la fila queda tomada hasta que se anota (SetTOTPAttempts), así que con
+-- cualquier número de peticiones a la vez no se miran más códigos de los que deja la regla (internal/twofactor).
+-- name: LockUserTOTP :one
+SELECT * FROM user_totp WHERE user_id = $1 FOR UPDATE;
 
--- name: ClearTOTPFailures :execrows
-UPDATE user_totp SET failed_attempts = 0, locked_until = NULL
- WHERE user_id = @user_id AND (locked_until IS NULL OR locked_until <= @at::timestamptz OR locked_until = sqlc.narg(own_lock)::timestamptz);
+-- name: SetTOTPAttempts :exec
+UPDATE user_totp SET failed_attempts = @failed_attempts, locked_until = @locked_until, day_failures = @day_failures, day_started_at = @day_started_at
+ WHERE user_id = @user_id;
+
+-- Marca que se va a avisar de un bloqueo. Sin filas, ya se avisó después de since.
+-- name: MarkTOTPAlert :execrows
+UPDATE user_totp SET alerted_at = @at::timestamptz
+ WHERE user_id = @user_id AND (alerted_at IS NULL OR alerted_at <= @since::timestamptz);
 
 -- name: DeleteUserTOTP :execrows
 DELETE FROM user_totp WHERE user_id = $1;
@@ -88,6 +90,12 @@ SELECT EXISTS (
        AND NOT EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = p.id AND t.confirmed_at IS NOT NULL)
 );
 
+-- ¿Tiene la persona una passkey o los dos pasos confirmados? Para quien va a entrar en una organización que lo exige y
+-- todavía no es miembro (StrongAuthBlocked solo mira a los miembros).
+-- name: HasStrongAuth :one
+SELECT (EXISTS (SELECT 1 FROM webauthn_credentials c WHERE c.user_id = sqlc.arg(user_id)::uuid)
+    OR EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = sqlc.arg(user_id)::uuid AND t.confirmed_at IS NOT NULL))::boolean AS tiene;
+
 -- Organizaciones con la política encendida de las que esta persona es miembro (para no dejarla sin su único factor).
 -- name: StrongAuthOrgsOf :many
 SELECT o.id, o.slug, o.name
@@ -117,3 +125,7 @@ SELECT count(*)
 
 -- name: CountPasskeys :one
 SELECT count(*) FROM webauthn_credentials WHERE user_id = $1;
+
+-- name: DeletePendingTOTP :exec
+-- El alta sin confirmar, para que no la herede la sesión siguiente. Un TOTP ya activo no se toca.
+DELETE FROM user_totp WHERE user_id = $1 AND confirmed_at IS NULL;

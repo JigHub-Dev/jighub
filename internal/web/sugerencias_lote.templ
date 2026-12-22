@@ -1,0 +1,71 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/proposals"
+	"jighub/internal/web/ui"
+)
+
+// La lista de sugerencias abiertas, para aplicar varias de una vez (sugerencias_lote.go). Sin JavaScript.
+templ suggestionsPage(vm SuggestionsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-edicion" hx-boost="false">
+			<header class="pagina-cab">
+				<div>
+					<h1>Aplicar sugerencias</h1>
+					<p>
+						if vm.Version > 0 {
+							Las que marques entran juntas en una sola versión nueva de la propuesta (ahora va en la { strconv.Itoa(vm.Version) }). Si una ya no vale, no se aplica ninguna.
+						} else {
+							Las que marques entran juntas al tronco como un solo cambio nuevo. Si una ya no vale, no se aplica ninguna.
+						}
+					</p>
+				</div>
+			</header>
+			if vm.Alert != "" {
+				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
+			}
+			if vm.Blocked != "" {
+				<p class="nota-zona" role="note">@ui.Icon("info")<span>{ vm.Blocked }</span></p>
+			}
+			@zoneNoteView(vm.Zone)
+			@zoneUnsureView(vm.Unsure)
+			if len(vm.Items) == 0 {
+				<p class="ed-vacio">No hay sugerencias abiertas.</p>
+			} else {
+				<form method="post" action={ templ.SafeURL(vm.Action) }>
+					if vm.Version > 0 {
+						<input type="hidden" name="version" value={ strconv.Itoa(vm.Version) }/>
+					}
+					for _, it := range vm.Items {
+						<section class="caja ed-cambios">
+							<header class="caja-cab">
+								<label>
+									<input type="checkbox" name="s" value={ it.Value() } checked?={ it.Checked }/>
+									<span class="mono">{ it.Where }</span>
+									de { it.By }
+								</label>
+								<a href={ templ.SafeURL(it.Href) }>Ver el comentario</a>
+							</header>
+							@diffView(it.Lines, "Cambio sugerido en "+it.Where)
+						</section>
+					}
+					<div class="form-acciones">
+						<button class="btn btn-primario" type="submit" disabled?={ vm.Blocked != "" }>Aplicar las marcadas</button>
+						<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Back) }>Cancelar</a>
+					</div>
+				</form>
+				if len(vm.Items) > proposals.MaxSuggestions {
+					<p class="ed-vacio">De una vez se aplican hasta { strconv.Itoa(proposals.MaxSuggestions) }: las demás, en la siguiente tanda.</p>
+				}
+			}
+			if vm.Several > 0 {
+				<p class="ed-vacio">Los comentarios con más de un bloque de sugerencia no salen aquí: se aplican uno a uno desde el comentario.</p>
+			}
+			if vm.More {
+				<p class="ed-vacio">Solo se miran los hilos más recientes.</p>
+			}
+		</div>
+	}
+}

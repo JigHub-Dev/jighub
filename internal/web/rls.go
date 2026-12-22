@@ -27,7 +27,10 @@ var rlsMaint = map[string]string{
 	"":              "portada: lo público de todas las organizaciones",
 	"proyectos":     "lista de proyectos visibles para la persona, de varias organizaciones",
 	"issues":        "issues de la persona, de varias organizaciones",
+	"propuestas":    "propuestas de la persona y las que puede revisar, de varias organizaciones",
 	"para-mirar":    "bandeja de la persona, de varias organizaciones",
+	"hoy":           "resumen del día de la persona, de varias organizaciones",
+	"preguntas":     "preguntas de agentes que la persona puede contestar, de varias organizaciones",
 	"avisos":        "avisos de la persona, de varias organizaciones",
 	"actividad":     "actividad de la persona, de varias organizaciones",
 	"ajustes":       "cuenta personal: sesiones, tokens, passkeys y agentes propios",
@@ -46,6 +49,7 @@ var rlsMaint = map[string]string{
 	"admin":         "administración de la instalación",
 	"sitemap":       "índice público para buscadores",
 	"sitemap.xml":   "índice público para buscadores",
+	"temas.atom":    "feed de los proyectos públicos de un tema, de cualquier organización",
 	"tarjeta.png":   "tarjeta de vista previa pública",
 	"entrar":        "identidad: la organización se descubre en el flujo (invitación, SSO)",
 	"registro":      "identidad: la organización se descubre en el flujo (invitación, SSO)",
@@ -55,6 +59,7 @@ var rlsMaint = map[string]string{
 	"bienvenida":    "primeros pasos de la persona: lo que ya hizo en todas sus organizaciones",
 	"migrar":        "migrar desde otra plataforma: la organización de destino se elige en el formulario",
 	"migraciones":   "migraciones de la persona, por su identificador: la fila decide la organización y el contexto no puede saberla antes de leerla",
+	"traer":         "traer una cuenta entera: la organización de destino se elige en el formulario y la tanda se abre por su identificador",
 }
 
 // rlsPinned son los primeros segmentos reservados cuya organización va más adentro de la dirección, no en el primer
@@ -67,20 +72,26 @@ var rlsMaint = map[string]string{
 var rlsPinned = map[string]string{
 	"sso":   "inicio de sesión único: /sso/{ref}/…; /sso/entrar busca la organización por dominio y es de mantenimiento",
 	"scim":  "aprovisionamiento SCIM: /scim/v2/{org}/…",
-	"hooks": "webhook del espejo: /hooks/espejo/{id}; la organización es la del espejo",
+	"hooks": "webhook del espejo: /hooks/espejo/{id}; la organización es la del espejo. El buzón de las tareas (/hooks/tareas/…) fija la suya en ejecuciones.go",
+	// Se fija en orgOf, antes de llegar a pinnedInPath.
+	"registry": "registro de paquetes: /registry/{npm,generic}/…; la organización va en la dirección",
 }
 
 // rlsNone son los primeros segmentos reservados que no tocan datos de organización: sin contexto, no ven ninguna.
 var rlsNone = map[string]bool{
 	"static": true, "assets": true, "salud": true, "listo": true, "metrics": true, "salir": true,
 	"favicon.ico": true, "robots.txt": true, ".well-known": true,
-	"mcp":       true, // solo autentica (tablas globales); cada llamada interna a la API lleva el contexto de su ruta
-	"ayuda":     true, // documentación: Markdown embebido y la persona (tabla global); nada de una organización
-	"insignias": true, // qué significa cada insignia: reglas fijas del código
-	"img":       true, // proxy de imágenes externas: solo una dirección firmada, sin datos de nadie
-	"avatar":    true, // foto de perfil por su huella: solo lee avatars y users (tablas globales)
-	"v1":        true, // jighub no sirve nada ahí: el proxy lo manda a jigd y lo que llegue es un 404
-	"enlace":    true, // aviso antes de salir a otro sitio: la dirección y la persona (tabla global)
+	"mcp":       true,                               // solo autentica (tablas globales); cada llamada interna a la API lleva el contexto de su ruta
+	"ayuda":     true,                               // documentación: Markdown embebido y la persona (tabla global); nada de una organización
+	"insignias": true,                               // qué significa cada insignia: reglas fijas del código
+	"temas":     true,                               // seguir un tema: la persona y sus temas (topic_follows, sin organización)
+	"img":       true,                               // proxy de imágenes externas: solo una dirección firmada, sin datos de nadie
+	"avatar":    true,                               // foto de perfil por su huella: solo lee avatars y users (tablas globales)
+	"v1":        true,                               // jighub no sirve nada ahí: el proxy lo manda a jigd y lo que llegue es un 404
+	"enlace":    true,                               // aviso antes de salir a otro sitio: la dirección y la persona (tabla global)
+	"push":      true,                               // alta de un dispositivo: la persona, su sesión y sus dispositivos (tablas globales)
+	"pwa":       true,                               // iconos de la aplicación instalable: archivos embebidos
+	"sw.js":     true, "manifest.webmanifest": true, // igual
 }
 
 // scope es la capa que fija el contexto de organización de cada petición. En el modo single no hace nada: no hay RLS.
@@ -101,6 +112,8 @@ func (s *Server) scopeOf(r *http.Request) context.Context {
 	switch seg := segs[0]; {
 	case seg == "":
 		return rls.Maintenance(ctx, "inicio: galería de proyectos de todas las organizaciones, filtrada por quién ve qué")
+	case seg == "registry":
+		return s.pinSlug(ctx, registryOrg(r.URL.Path))
 	case seg == "api":
 		kind, slug, why := s.api.Scope(r)
 		switch kind {

@@ -175,14 +175,22 @@ func TestEntradaConSegundoFactor(t *testing.T) {
 	}
 	expect(t, e.cpost(t, "/entrar/verificar", url.Values{"codigo": {codes[0]}}), http.StatusUnauthorized)
 
-	// Cinco fallos bloquean la cuenta unos minutos.
+	// Cinco fallos bloquean el código de la app unos minutos; los de recuperación siguen sirviendo.
 	var last *httptest.ResponseRecorder
 	for i := 0; i < 5; i++ {
 		last = e.cpost(t, "/entrar/verificar", url.Values{"codigo": {"000000"}})
 	}
-	expect(t, last, http.StatusTooManyRequests, "Demasiados intentos fallidos")
-	if w := e.cpost(t, "/entrar/verificar", url.Values{"codigo": {codes[1]}}); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("bloqueada, ni un código de recuperación bueno entra: %d", w.Code)
+	expect(t, last, http.StatusTooManyRequests, "Demasiados códigos de la app incorrectos")
+	// Desde otra dirección: la primera ya gastó los 10 códigos por IP (el del alta y estos nueve).
+	r := httptest.NewRequest(http.MethodPost, origin+"/entrar/verificar", strings.NewReader(url.Values{"codigo": {codes[1]}}.Encode()))
+	r.RemoteAddr = "198.51.100.7:4000"
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Origin", origin)
+	r.AddCookie(e.cookie)
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, r)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/proyectos" {
+		t.Fatalf("con la app bloqueada, el código de recuperación entra: %d %s", rec.Code, rec.Header().Get("Location"))
 	}
 }
 

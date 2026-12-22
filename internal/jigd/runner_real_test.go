@@ -46,7 +46,7 @@ func (a runnerAuth) Token(ctx context.Context, r jigd.TokenRequest) (string, tim
 	return tok, time.Unix(c.Exp, 0), nil
 }
 
-// D102 contra un jigd real que sabe `project_org`: el token que jighub da a una máquina y lo que jighub le dice a jig del proyecto
+// D102 contra un jigd real que sabe `project_group`: el token que jighub da a una máquina y lo que jighub le dice a jig del proyecto
 // se reconocen; sin decirlo, o si la máquina es de otra organización, no hay trabajo para ella.
 func TestRealRunnerDeSuOrganizacion(t *testing.T) {
 	const issuer = "https://jighub.e2e.test"
@@ -65,10 +65,10 @@ func TestRealRunnerDeSuOrganizacion(t *testing.T) {
 	if err := json.Unmarshal(jd.Call("ping", nil), &ping); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(ping.Capabilities, jigd.CapProjectOrg) {
-		t.Skip("este jigd no anuncia project_org")
+	if !slices.Contains(ping.Capabilities, jigd.CapProjectGroup) {
+		t.Skip("este jigd no anuncia project_group")
 	}
-	jd.Import("e2e", map[string]string{"a.txt": "a\n"})
+	jd.Create("e2e", map[string]string{"a.txt": "a\n"})
 	t.Cleanup(jigd.ReadForTest("runner_claim"))
 
 	org := func(slug string) store.Organization {
@@ -105,10 +105,10 @@ func TestRealRunnerDeSuOrganizacion(t *testing.T) {
 		t.Fatalf("sin organización el runner ya sirve el proyecto: %v", got)
 	}
 	service := client(scopedAuth{keys: keys, aud: public, ana: ana, grant: func(asked string) string { return asked }})
-	if ok, err := service.SupportsProjectOrg(ctx); err != nil || !ok {
+	if ok, err := service.SupportsProjectGroup(ctx); err != nil || !ok {
 		t.Fatalf("capacidad por red: %v %v", ok, err)
 	}
-	if err := service.SetProjectOrg(ctx, "e2e", tokens.JigOrg("org:"+mine.ID.String()), issuer); err != nil {
+	if err := service.SetProjectGroup(ctx, "e2e", tokens.JigGroup(issuer, "org:"+mine.ID.String())); err != nil {
 		t.Fatal(err)
 	}
 	if got := claimMine(); !slices.Contains(got, "e2e") {

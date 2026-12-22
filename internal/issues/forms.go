@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"jighub/internal/conv"
+	"jighub/internal/md"
 )
 
 // Plantillas con formulario: `.jighub/ISSUE_TEMPLATE/<nombre>.yml`. Al abrir el issue, la página pinta un campo por cada
@@ -27,7 +28,15 @@ import (
 //	  - type: textarea       # input | textarea | dropdown | checkboxes | markdown
 //	    id: que-paso
 //	    label: Qué pasó
+//	    value: "1. "         # input, textarea y dropdown: lo que el campo trae puesto
 //	    required: true
+//	  - type: checkboxes
+//	    id: acepto
+//	    label: Antes de enviar
+//	    options:
+//	      - Busqué un issue igual                  # una opción es un texto…
+//	      - label: Leí las normas                  # …o `label` con `required`: esa hay que marcarla
+//	        required: true
 
 // Tipos de campo de un formulario.
 const (
@@ -46,6 +55,8 @@ const (
 	maxTextareaRunes = 20000
 	maxFields        = 40
 	maxOptions       = 60
+	namedRunes       = 80 // lo que de una opción obligatoria se repite en su error
+	namedOptions     = 3  // y cuántas se nombran
 )
 
 // EmptyAnswer es lo que se escribe en el cuerpo cuando un campo no requerido queda vacío.
@@ -61,10 +72,16 @@ type Field struct {
 	Description string
 	Placeholder string
 	Text        string // `markdown`: el texto informativo
+	Value       string // input, textarea y dropdown: lo que el campo trae puesto
 	Required    bool
 	Options     []string // dropdown y checkboxes
 	Multiple    bool     // dropdown: se pueden elegir varias
+	// RequiredOptions son las casillas que hay que marcar una a una, en el orden de Options.
+	RequiredOptions []string
 }
+
+// OptionRequired dice si esa casilla es de las que hay que marcar.
+func (f Field) OptionRequired(o string) bool { return has(f.RequiredOptions, o) }
 
 // Answerable dice si el campo recibe una respuesta (todos menos el texto informativo).
 func (f Field) Answerable() bool { return f.Type != FieldMarkdown }
@@ -74,21 +91,62 @@ type rawTemplate struct {
 	About     string     `yaml:"about"`
 	Title     string     `yaml:"title"`
 	Kind      string     `yaml:"kind"`
+	Type      string     `yaml:"type"` // tipo de issue; si la organización no lo tiene, no se pone
 	Labels    []string   `yaml:"labels"`
 	Assignees []string   `yaml:"assignees"`
 	Body      []rawField `yaml:"body"`
 }
 
 type rawField struct {
-	Type        string   `yaml:"type"`
-	ID          string   `yaml:"id"`
-	Label       string   `yaml:"label"`
-	Description string   `yaml:"description"`
-	Placeholder string   `yaml:"placeholder"`
-	Value       string   `yaml:"value"`
-	Required    bool     `yaml:"required"`
-	Options     []string `yaml:"options"`
-	Multiple    bool     `yaml:"multiple"`
+	Type        string      `yaml:"type"`
+	ID          string      `yaml:"id"`
+	Label       string      `yaml:"label"`
+	Description string      `yaml:"description"`
+	Placeholder string      `yaml:"placeholder"`
+	Value       string      `yaml:"value"`
+	Required    bool        `yaml:"required"`
+	Options     []rawOption `yaml:"options"`
+	Multiple    bool        `yaml:"multiple"`
+}
+
+// rawOption es una opción: un texto, o `label` con `required`.
+type rawOption struct {
+	Label    string
+	Required bool
+	problem  string
+}
+
+// UnmarshalYAML lee las claves a mano: el lector no rechaza las desconocidas dentro de un tipo que se lee solo.
+func (o *rawOption) UnmarshalYAML(n *yaml.Node) error {
+	const shape = "cada opción es un texto, o `label` con `required`"
+	switch n.Kind {
+	case yaml.ScalarNode:
+		return n.Decode(&o.Label)
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k, v := n.Content[i], n.Content[i+1]
+			if v.Kind == yaml.AliasNode {
+				v = v.Alias
+			}
+			switch {
+			case v.Kind != yaml.ScalarNode:
+				o.problem = shape
+			case k.Value == "label":
+				if v.ShortTag() != "!!null" {
+					o.Label = v.Value
+				}
+			case k.Value == "required":
+				if v.Decode(&o.Required) != nil {
+					o.problem = "en una opción, `required` es true o false"
+				}
+			default:
+				o.problem = shape
+			}
+		}
+	default:
+		o.problem = shape
+	}
+	return nil
 }
 
 // ParseForm lee una plantilla con formulario. Si el archivo no vale, devuelve los problemas en español, uno por línea
@@ -107,7 +165,7 @@ func ParseForm(slug string, src []byte) (Template, []string) {
 	bad := func(format string, a ...any) { probs = append(probs, fmt.Sprintf(format, a...)) }
 
 	t := Template{Slug: slug, Name: strings.TrimSpace(raw.Name), About: strings.TrimSpace(raw.About), Title: raw.Title,
-		Kind: strings.ToLower(strings.TrimSpace(raw.Kind)), Form: true}
+		Kind: strings.ToLower(strings.TrimSpace(raw.Kind)), Type: strings.TrimSpace(raw.Type), Form: true}
 	if t.Name == "" {
 		bad("falta `name`, el nombre que se ve al elegir la plantilla")
 	}
@@ -168,11 +226,28 @@ func ParseForm(slug string, src []byte) (Template, []string) {
 		default:
 			seen[f.ID] = true
 		}
-		if r.Value != "" {
-			bad("%s: `value` solo se usa en los campos markdown", at)
-		}
 		if typ == FieldDropdown || typ == FieldCheckboxes {
-			f.Options = cleanList(r.Options)
+			labels := make([]string, len(r.Options))
+			var required []string
+			for i, o := range r.Options {
+				labels[i] = o.Label
+				if o.problem != "" {
+					bad("%s: %s", at, o.problem)
+				}
+				if o.Required {
+					required = append(required, oneLine(o.Label))
+				}
+			}
+			f.Options = cleanList(labels)
+			if typ == FieldCheckboxes {
+				for _, o := range f.Options {
+					if has(required, o) {
+						f.RequiredOptions = append(f.RequiredOptions, o)
+					}
+				}
+			} else if len(required) > 0 {
+				bad("%s: `required` en una opción solo vale en checkboxes", at)
+			}
 			switch {
 			case len(r.Options) == 0:
 				bad("%s: faltan `options`", at)
@@ -190,6 +265,12 @@ func ParseForm(slug string, src []byte) (Template, []string) {
 		if r.Multiple && typ != FieldDropdown {
 			bad("%s: `multiple` solo vale en dropdown (las casillas ya admiten varias)", at)
 		}
+		if r.Value != "" {
+			var problem string
+			if f.Value, problem = f.initial(r.Value); problem != "" {
+				bad("%s: %s", at, problem)
+			}
+		}
 		t.Fields = append(t.Fields, f)
 	}
 	if answerable == 0 && len(raw.Body) > 0 {
@@ -199,6 +280,66 @@ func ParseForm(slug string, src []byte) (Template, []string) {
 		return Template{}, probs
 	}
 	return t, nil
+}
+
+// initial es el valor inicial de un campo tal como se pone en la página, o lo que tiene de malo. Lo que alguien va a firmar al
+// enviar no lleva caracteres que no se ven.
+func (f Field) initial(raw string) (string, string) {
+	switch f.Type {
+	case FieldDropdown:
+		if v := oneLine(raw); has(f.Options, v) {
+			return v, ""
+		}
+		return "", "`value` tiene que ser una de sus `options`"
+	case FieldCheckboxes:
+		return "", "`value` no se usa en checkboxes"
+	}
+	v, _ := md.CopyableText(raw)
+	limit := maxTextareaRunes
+	if f.Type == FieldInput {
+		v, limit = oneLine(v), maxInputRunes
+	} else {
+		v = strings.TrimSpace(strings.ReplaceAll(v, "\r\n", "\n"))
+	}
+	if utf8.RuneCountInString(v) > limit {
+		return "", fmt.Sprintf("`value` pasa de %d caracteres", limit)
+	}
+	return v, ""
+}
+
+// InitialAnswers son las respuestas con las que se pinta el formulario la primera vez.
+func (t Template) InitialAnswers() Answers {
+	a := Answers{}
+	for _, f := range t.Fields {
+		if f.Value != "" {
+			a[f.ID] = []string{f.Value}
+		}
+	}
+	return a
+}
+
+// Untouched es la respuesta de un campo que nadie toca: su valor inicial; sin él, sin respuesta, o las casillas sin marcar.
+func (f Field) Untouched() string {
+	if f.Value != "" {
+		return f.Value
+	}
+	return f.blank(nil)
+}
+
+// blank es lo que se escribe de un campo sin contestación que valga; las casillas, con las que estén marcadas.
+func (f Field) blank(vals []string) string {
+	if f.Type != FieldCheckboxes {
+		return EmptyAnswer
+	}
+	lines := make([]string, 0, len(f.Options))
+	for _, o := range f.Options {
+		mark := " "
+		if has(vals, o) {
+			mark = "x"
+		}
+		lines = append(lines, "- ["+mark+"] "+o)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
@@ -252,7 +393,7 @@ func yamlText(s string) string {
 	}
 	if m := yamlCannot.FindStringSubmatch(s); m != nil {
 		want := map[string]string{"bool": "verdadero o falso (true o false)", "string": "un texto", "int": "un número",
-			"[]string": "una lista", "[]issues.rawField": "una lista de campos", "struct": "un bloque de campos"}
+			"[]string": "una lista", "[]issues.rawOption": "una lista", "[]issues.rawField": "una lista de campos", "struct": "un bloque de campos"}
 		w := m[3]
 		if x, ok := want[w]; ok {
 			w = x
@@ -291,6 +432,16 @@ type Answers map[string][]string
 //   - checkboxes: cada opción como `- [x]` o `- [ ]`, siempre en el orden de la plantilla.
 //   - vacío y no requerido: EmptyAnswer. Los campos markdown no entran en el cuerpo.
 func (t Template) Compose(a Answers) (string, map[string]string) {
+	body, errs := t.Draft(a)
+	if len(errs) > 0 {
+		return "", errs
+	}
+	return body, nil
+}
+
+// Draft arma el cuerpo como Compose aunque algo no valga: es lo que enseña la vista previa. Un campo que no vale sale sin
+// respuesta; si todo junto no cabe, no hay cuerpo.
+func (t Template) Draft(a Answers) (string, map[string]string) {
 	errs := map[string]string{}
 	var sections []string
 	for _, f := range t.Fields {
@@ -301,19 +452,16 @@ func (t Template) Compose(a Answers) (string, map[string]string) {
 		answer, msg := f.answer(vals)
 		if msg != "" {
 			errs[f.ID] = msg
-			continue
+			answer = f.blank(vals)
 		}
 		sections = append(sections, "### "+f.Label+"\n\n"+answer)
-	}
-	if len(errs) > 0 {
-		return "", errs
 	}
 	body := strings.Join(sections, "\n\n") + "\n"
 	if len(body) > conv.MaxBody {
 		errs[""] = "Las respuestas juntas son demasiado largas. Acórtalas o pásalas a un comentario."
 		return "", errs
 	}
-	return body, nil
+	return body, errs
 }
 
 // answer valida los valores de un campo y devuelve su texto markdown, o un mensaje de error.
@@ -358,30 +506,45 @@ func (f Field) answer(vals []string) (string, string) {
 		}
 		return strings.Join(chosen, ", "), ""
 	case FieldCheckboxes:
-		on := map[string]bool{}
 		for _, v := range vals {
 			if !has(f.Options, v) {
 				return "", "Marca solo las casillas que ofrece el formulario."
 			}
-			on[v] = true
 		}
-		if f.Required && len(on) == 0 {
+		var missing []string
+		for _, o := range f.RequiredOptions {
+			if !has(vals, o) {
+				missing = append(missing, o)
+			}
+		}
+		if len(missing) > 0 {
+			return "", missingBoxes(missing)
+		}
+		if f.Required && len(vals) == 0 {
 			if len(f.Options) == 1 {
 				return "", "Marca la casilla para continuar."
 			}
 			return "", "Marca al menos una casilla."
 		}
-		lines := make([]string, 0, len(f.Options))
-		for _, o := range f.Options {
-			mark := " "
-			if on[o] {
-				mark = "x"
-			}
-			lines = append(lines, "- ["+mark+"] "+o)
-		}
-		return strings.Join(lines, "\n"), ""
+		return f.blank(vals), ""
 	}
 	return "", ""
+}
+
+// missingBoxes nombra las casillas obligatorias sin marcar.
+func missingBoxes(missing []string) string {
+	var names []string
+	for _, o := range missing[:min(len(missing), namedOptions)] {
+		if r := []rune(o); len(r) > namedRunes {
+			o = string(r[:namedRunes]) + "…"
+		}
+		names = append(names, "«"+o+"»")
+	}
+	msg := "Falta marcar " + strings.Join(names, ", ")
+	if rest := len(missing) - len(names); rest > 0 {
+		msg += fmt.Sprintf(" y %d más", rest)
+	}
+	return msg + "."
 }
 
 func (f Field) empty() (string, string) {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -83,6 +84,14 @@ func (s *Service) Resume(ctx context.Context, c accounts.Caller, id uuid.UUID, t
 		return imp, err
 	}
 	defer back()
+	source := imp.SourceUrl
+	if token != "" { // un token nuevo sobre una dirección que quizá se guardó sin «.git», cuando aún no había con qué preguntar
+		if u, err := s.Policy.Check(ctx, source); err == nil {
+			if full := s.Policy.withGitSuffix(ctx, u, token, "git-upload-pack"); full != u {
+				source = Remote(full)
+			}
+		}
+	}
 	ctx = rls.WithOrg(ctx, imp.OrgID)
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
@@ -93,8 +102,15 @@ func (s *Service) Resume(ctx context.Context, c accounts.Caller, id uuid.UUID, t
 		return imp, err
 	}
 	q := store.New(tx)
-	// Una importación fallida no ocupa plaza ni nombre: al reanudarla vuelve a pedirlos.
-	if err := s.Quota.Check(ctx, q, imp.OrgID, quota.Projects, 1); err != nil {
+	// Una importación fallida no ocupa plaza ni nombre: al reanudarla vuelve a pedirlos. La que aún tiene algo escrito en jig ya
+	// ocupa su plaza.
+	slots := 1
+	if _, err := q.GetImportWrite(ctx, id); err == nil {
+		slots = 0
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return imp, err
+	}
+	if err := s.Quota.Check(ctx, q, imp.OrgID, quota.Projects, slots); err != nil {
 		_ = tx.Rollback(ctx)
 		return imp, s.quotaRefused(ctx, c, err)
 	}
@@ -109,6 +125,12 @@ func (s *Service) Resume(ctx context.Context, c accounts.Caller, id uuid.UUID, t
 	}
 	if err != nil {
 		return imp, err
+	}
+	if source != imp.SourceUrl {
+		if _, err := tx.Exec(ctx, "UPDATE project_imports SET source_url = $2 WHERE id = $1", id, source); err != nil {
+			return imp, err
+		}
+		out.SourceUrl = source
 	}
 	if err := audit.Write(ctx, q, audit.Event{OrgID: &imp.OrgID, Action: "project.import.resumed", ResourceKind: "import", ResourceID: id.String(), IP: c.IP,
 		Detail: map[string]any{"con_token_nuevo": token != ""}}.By(c.Actor)); err != nil {
@@ -263,7 +285,11 @@ func (s *Service) Archive(ctx context.Context, c accounts.Caller, p store.Projec
 // Delete borra el proyecto en jig (con su historia, tras el respaldo que toma jig si le cabe) y en jighub (con todo lo que guarda sobre él: índice,
 // conversación, issues, etiquetas, accesos), si quien pide es dueño de la organización y escribió el nombre. No hay vuelta atrás. jig va
 // primero: si se niega, no cambia nada; si borra y jighub falla después, repetir lo termina.
-func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project, typed string) (jigd.Deleted, error) {
+//
+// seen es el id de jig del proyecto que el dueño vio al confirmar; viaja con esa confirmación y no se lee aquí. Si ya no es el
+// de ese nombre no se borra nada. A jig se le manda solo ese id, sin las puntas que manda el deshacer de una importación: el
+// dueño quiere borrar ese proyecto tenga lo que tenga (docs/DECISIONES.md).
+func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project, typed, seen string) (jigd.Deleted, error) {
 	var none jigd.Deleted
 	if !s.Authz.Can(ctx, c.Actor, authz.ProjectDelete, authz.ProjectRes(p)) {
 		return none, s.denied(ctx, c, p, authz.ProjectDelete)
@@ -278,6 +304,10 @@ func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project
 		slog.Warn("borrar proyecto: no se pudo comprobar qué hay en jig", "proyecto", p.JigdProject, "error", err)
 		return none, conflict("No se borró nada: el proyecto no contesta. Vuelve a intentarlo en unos minutos.")
 	}
+	del, err := s.confirmSeen(ctx, p, info, seen)
+	if err != nil {
+		return none, err
+	}
 	if p.JigdDoubtMs != nil || !accounts.SameJigPrint(p, accounts.JigPrint{ID: info.ProjectID, CreatedMs: info.CreatedUnixMs}) {
 		return none, conflict("No se borró nada: «%s» de jig se volvió a crear por fuera de jighub. Primero hay que decidir si es el mismo proyecto o es otro.", p.JigdProject)
 	}
@@ -287,9 +317,13 @@ func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project
 	}
 	// Las filas de este mismo proyecto de jig. Una en duda, o que registró el de antes, ni se borra ni manda sobre el de ahora.
 	ours := map[uuid.UUID][]uuid.UUID{}
+	var unnoted []store.Project // las que aún no tienen anotado el id de jig
 	for _, row := range rows {
 		if row.JigdDoubtMs == nil && accounts.SameJigPrint(row, accounts.JigPrint{ID: info.ProjectID, CreatedMs: info.CreatedUnixMs}) {
 			ours[row.OrgID] = append(ours[row.OrgID], row.ID)
+			if row.JigdProjectID == nil && info.ProjectID != "" {
+				unnoted = append(unnoted, row)
+			}
 		}
 	}
 	// En jig es un solo proyecto aunque lo tengan registrado varias organizaciones: hace falta ser dueño de todas.
@@ -298,9 +332,19 @@ func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project
 			return none, conflict("Otra organización también tiene registrado «%s» de jig: solo puede borrarlo quien sea dueño de las dos.", p.JigdProject)
 		}
 	}
+	// El id confirmado se anota antes de borrar: si jig borra y jighub no llega a terminar, jig ya no lo da y la pantalla no
+	// tendría qué mandar al repetir.
+	for _, row := range unnoted {
+		err := s.tx(rls.WithOrg(ctx, row.OrgID), &row.OrgID, func(q *store.Queries) error {
+			return q.SetProjectJigdCreated(rls.WithOrg(ctx, row.OrgID), store.SetProjectJigdCreatedParams{ID: row.ID, CreatedMs: info.CreatedUnixMs, ProjectID: info.ProjectID})
+		})
+		if err != nil {
+			return none, fmt.Errorf("no se borró «%s»: no se pudo anotar qué proyecto de jig es: %w", p.JigdProject, err)
+		}
+	}
 	// Quién pagará la copia se anota antes de borrar: después ya no habría forma segura de saberlo. El `id` de la petición sale de
 	// la anotación, así que repetir un borrado cortado recibe de jig la misma respuesta, con la copia.
-	jctx := jigd.WithIdentity(ctx, jigd.Identity{Handle: c.Actor.Handle})
+	jctx := jigd.WithIdentity(del, jigd.Identity{Handle: c.Actor.Handle})
 	var note store.DeletedBackup
 	var fresh bool
 	if s.Space != nil {
@@ -310,7 +354,7 @@ func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project
 		jctx = jigd.WithRequestID(jctx, "borrar-"+note.ID.String())
 	}
 	res, err := s.JD.ProjectDelete(jctx, p.JigdProject, p.JigdProject, c.Actor.Handle)
-	gone := jigd.IsNotFound(err) // ya lo borró un intento anterior
+	gone := jigd.IsNotFound(err) || jigd.ExpectedGone(err) // ya lo borró un intento anterior
 	if err != nil && !gone {
 		var je *jigd.Error
 		// jig contestó que no, o la petición no llegó a salir: no hay copia.
@@ -374,6 +418,8 @@ func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project
 func deleteRefused(p store.Project, err error) error {
 	var je *jigd.Error
 	switch folders := jigd.BusyFolders(err); {
+	case jigd.DeleteRefusal(err) == "project_mismatch":
+		return anotherByThatName(p)
 	case len(folders) > 0:
 		return conflict("No se borró nada: hay gente o agentes trabajando en «%s» (%s). Espera a que terminen y vuelve a intentarlo. Si al liberar una carpeta dice que no cabe, quita antes de ella los archivos nuevos.", p.Slug, strings.Join(folders, ", "))
 	case jigd.IsBusy(err):
@@ -387,6 +433,38 @@ func deleteRefused(p store.Project, err error) error {
 		return conflict("No se borró nada. %s", jigd.Plain(err))
 	}
 	return fmt.Errorf("no se pudo borrar en jig: %w", err)
+}
+
+// confirmSeen dice si la confirmación todavía vale para p: lo que el dueño vio (`seen`) es el proyecto que hoy tiene el nombre,
+// según `info` y según jighub, y si jig sabe comprobarlo, viene el id. Devuelve el contexto con lo que jig comprobará al borrar.
+func (s *Service) confirmSeen(ctx context.Context, p store.Project, info jigd.Info, seen string) (context.Context, error) {
+	if seen != "" && (info.ProjectID != "" && info.ProjectID != seen || p.JigdProjectID != nil && *p.JigdProjectID != seen) {
+		return ctx, anotherByThatName(p)
+	}
+	del, err := s.JD.ExpectProject(ctx, seen)
+	if errors.Is(err, jigd.ErrNoExpectedID) {
+		return ctx, conflict("No se borró nada: la confirmación no dice qué proyecto viste. Vuelve a abrir esta página y confirma otra vez.")
+	} else if err != nil {
+		slog.Warn("borrar proyecto: no se pudo preguntar qué comprueba jig", "proyecto", p.JigdProject, "error", err)
+		return ctx, conflict("No se borró nada: el proyecto no contesta. Vuelve a intentarlo en unos minutos.")
+	}
+	return del, nil
+}
+
+// CheckSeen hace sin borrar nada la comprobación de `seen` que hace Delete. Es para quien borra varios seguidos: se miran todos
+// antes, y si la confirmación de uno ya no vale no cae ninguno.
+func (s *Service) CheckSeen(ctx context.Context, p store.Project, seen string) error {
+	info, err := s.JD.ProjectInfo(ctx, p.JigdProject)
+	if err != nil && !jigd.IsNotFound(err) {
+		slog.Warn("borrar proyecto: no se pudo comprobar qué hay en jig", "proyecto", p.JigdProject, "error", err)
+		return conflict("No se borró nada: el proyecto no contesta. Vuelve a intentarlo en unos minutos.")
+	}
+	_, err = s.confirmSeen(ctx, p, info, seen)
+	return err
+}
+
+func anotherByThatName(p store.Project) error {
+	return conflict("No se borró nada: en jig hay ahora otro proyecto con el nombre «%s», no el que viste al confirmar.", p.JigdProject)
 }
 
 func (s *Service) denied(ctx context.Context, c accounts.Caller, p store.Project, act authz.Action) error {
@@ -413,11 +491,12 @@ func (s *Service) Sweep(ctx context.Context) {
 	} else if n > 0 {
 		slog.Info("importar: tokens borrados", "cantidad", n)
 	}
-	s.sweepImports(ctx)
+	s.sweepImports(ctx) // respeta el clon de lo que todavía hay que demostrar
 	s.sweepMirrors(ctx)
 	if s.SweepFiles != nil {
 		s.SweepFiles(ctx)
 	}
+	s.sweepWrites(ctx) // lo último: borrar en jig es lento y no puede dejar sin correr lo demás
 }
 
 // sweepImports borra de importaciones/ todo lo que no sea de una importación viva (sin terminar, o fallida hace menos de un día).
@@ -443,6 +522,11 @@ func (s *Service) sweepImports(ctx context.Context) {
 		if id, err := uuid.Parse(e.Name()); err == nil && id.String() == e.Name() {
 			s.dropClone(ctx, id)
 			continue
+		}
+		if strings.HasPrefix(e.Name(), wikiDirPrefix) { // una wiki que se está leyendo; la que quedó de un corte sale después
+			if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) < time.Hour {
+				continue
+			}
 		}
 		_ = os.RemoveAll(filepath.Join(root, e.Name())) // de un enlace se borra él, no a donde apunta
 	}

@@ -86,6 +86,11 @@ func (s *Service) knownHostsDir() string {
 // openSSH deja la llave de `owner` en una carpeta temporal (0700, archivo 0600) y arma el ssh que usará git para `u`: sin
 // configuración de nadie, solo esa llave, contra la IP ya comprobada y con las claves de host que jighub conoce.
 func (s *Service) openSSH(ctx context.Context, u *url.URL, owner uuid.UUID, sealed []byte) (*sshSession, error) {
+	return s.openSSHWith(ctx, s.Policy, u, owner, sealed)
+}
+
+// openSSHWith es openSSH con las defensas de red de quien llama (el envío saliente usa las de los webhooks).
+func (s *Service) openSSHWith(ctx context.Context, pol Policy, u *url.URL, owner uuid.UUID, sealed []byte) (*sshSession, error) {
 	if !SSHAvailable() {
 		return nil, &Failure{Code: CodeGit, Permanent: true, Msg: "Este servidor no tiene cliente ssh: pide a quien administra jighub que lo instale."}
 	}
@@ -93,7 +98,7 @@ func (s *Service) openSSH(ctx context.Context, u *url.URL, owner uuid.UUID, seal
 	if err != nil {
 		return nil, &Failure{Code: CodeAuth, Permanent: true, Msg: "No se pudo leer la llave guardada de este proyecto."}
 	}
-	ip, err := s.Policy.pinIP(ctx, u.Hostname())
+	ip, err := pol.pinIP(ctx, u.Hostname())
 	if err != nil {
 		return nil, &Failure{Code: CodeNetwork, Permanent: true, Msg: motivo.De(err, "No se encontró la máquina del servidor de git.")}
 	}

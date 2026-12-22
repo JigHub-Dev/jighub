@@ -29,9 +29,17 @@ func buildAPI() *api.API {
 	a.SetTools(api.Tools{})
 	a.SetProposals(api.ProposalTools{})
 	a.SetReleases(api.ReleaseTools{})
+	a.SetPackages(api.PackageTools{})
 	a.SetChecks(api.CheckTools{})
+	a.SetSecrets(nil)
 	a.SetBoards(api.BoardTools{})
+	a.SetAutomations(api.AutomationTools{})
 	a.SetCommunity(api.CommunityTools{})
+	a.SetWiki(api.WikiTools{})
+	a.SetDeployments(api.DeploymentTools{})
+	a.SetSites(api.SiteTools{})
+	a.SetIssueFiles(api.IssueFileTools{})
+	a.SetIssueImages(api.IssueImageTools{})
 	return a
 }
 

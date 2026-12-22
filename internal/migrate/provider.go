@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"jighub/internal/conv"
@@ -24,10 +25,13 @@ const (
 	PieceIssues     = "issues"
 	PieceReleases   = "releases"
 	PiecePulls      = "pulls"
+	PieceWiki       = "wiki"
+	// PieceDiscussions es solo de GitHub (discussions.go).
+	PieceDiscussions = "discussions"
 )
 
 // Pieces es el orden fijo de las piezas.
-var Pieces = []string{PieceCode, PieceLabels, PieceMilestones, PieceIssues, PieceReleases, PiecePulls}
+var Pieces = []string{PieceCode, PieceLabels, PieceMilestones, PieceIssues, PieceReleases, PiecePulls, PieceWiki, PieceDiscussions}
 
 // PieceTitle es el nombre de una pieza para la persona.
 func PieceTitle(piece string) string {
@@ -44,6 +48,10 @@ func PieceTitle(piece string) string {
 		return "Versiones"
 	case PiecePulls:
 		return "Pull requests cerrados"
+	case PieceWiki:
+		return "Wiki"
+	case PieceDiscussions:
+		return "Discusiones"
 	}
 	return piece
 }
@@ -56,6 +64,15 @@ func ValidPiece(piece string) bool {
 		}
 	}
 	return false
+}
+
+// PieceOffered dice si ese origen tiene la pieza. Bitbucket Cloud no tiene etiquetas, hitos ni versiones, y retiró sus issues
+// y sus wikis el 20 de agosto de 2026: de ahí solo se traen el código y los pull requests. Las discusiones son solo de GitHub.
+func PieceOffered(provider, piece string) bool {
+	if piece == PieceDiscussions {
+		return provider == "github"
+	}
+	return provider != "bitbucket" || piece == PieceCode || piece == PiecePulls
 }
 
 // Label es una etiqueta de origen.
@@ -85,6 +102,26 @@ type Release struct {
 	Prerelease  bool
 	CreatedAt   time.Time
 	PublishedAt time.Time
+	// Files son los archivos adjuntos, si el origen los sabe traer (FileFetcher). FilesOver son los que pasaban de lo que una
+	// versión admite y ni se listan.
+	Files     []ReleaseFile
+	FilesOver int
+}
+
+// ReleaseFile es un archivo adjunto de una versión de origen.
+type ReleaseFile struct {
+	ID       string // con qué pedirlo
+	Name     string
+	Size     int64  // el que declara el origen
+	NoSize   bool   // el origen no dice cuánto mide (GitLab)
+	External bool   // es un enlace a otro sitio: no hay archivo que traer
+	Why      string // por qué el origen ya sabe que no se puede traer; vacío si se puede
+}
+
+// FileFetcher lo cumple un Provider que sabe descargar los adjuntos de las versiones. FetchFile entrega el contenido a save,
+// cuyo error devuelve tal cual; un fallo que solo afecta a ese archivo cuenta como issueimport.ErrAttachment.
+type FileFetcher interface {
+	FetchFile(ctx context.Context, f ReleaseFile, save func(io.Reader) error) error
 }
 
 // PullRequest es un pull request (o merge request) cerrado de origen. La conversación se pide aparte con Conversation, para no
@@ -151,7 +188,7 @@ type Repo struct {
 // Un Provider es de una migración: guarda el token en memoria y lo último que supo del límite de peticiones. No lo escribe en
 // registros ni en mensajes de error.
 type Provider interface {
-	// Name es el nombre corto del origen: «github».
+	// Name es el nombre corto del origen: «github», «gitlab», «gitea» (también Forgejo) o «bitbucket».
 	Name() string
 	// Source es la clave del origen que se guarda en las tablas de importación, por ejemplo «github.com/dueño/repo».
 	Source() string

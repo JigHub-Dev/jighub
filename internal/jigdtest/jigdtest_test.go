@@ -10,6 +10,9 @@ import (
 
 func TestStartLandTrunk(t *testing.T) {
 	jd := jigdtest.Start(t)
+	if _, err := jd.Request("start", map[string]any{"project": "x"}); err == nil {
+		t.Fatal("una operación del jigd de la persona no sale")
+	}
 	project := jd.NewProject(map[string]string{"README.md": "# demo\n"})
 	if tx := jd.Land(project, "", "segundo cambio", map[string]string{"a.txt": "a\n"}); tx != 2 {
 		t.Fatalf("land en principal: @%d", tx)

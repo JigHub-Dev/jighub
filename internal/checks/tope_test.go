@@ -17,9 +17,18 @@ import (
 	"jighub/internal/checks"
 	"jighub/internal/dbtest"
 	"jighub/internal/espacio"
+	"jighub/internal/jigd"
 	"jighub/internal/quota"
 	"jighub/internal/store"
 )
+
+// sinMedida es un jig que no ocupa nada.
+type sinMedida struct{}
+
+func (sinMedida) Usage(context.Context, string) (jigd.ProjectUsage, error) {
+	return jigd.ProjectUsage{}, nil
+}
+func (sinMedida) SetProjectQuota(context.Context, string, int64) error { return nil }
 
 func conTronco(t *testing.T) (*pgxpool.Pool, *checks.Service, store.Project, checks.Actor) {
 	t.Helper()
@@ -103,10 +112,10 @@ func TestMilesDeReportesNoCrecen(t *testing.T) {
 	if _, err := svc.History(ctx, c, &page[4].ID, 5); !errors.Is(err, checks.ErrCursor) {
 		t.Fatalf("cursor recortado: %v", err)
 	}
-	if got, err := svc.Get(ctx, p.ID, 1, "lint"); err != nil || got.State != "success" || got.UpdatedAt != otro.UpdatedAt {
+	if got, err := svc.Get(ctx, p.ID, 1, "lint", checks.Anyone); err != nil || got.State != "success" || got.UpdatedAt != otro.UpdatedAt {
 		t.Fatalf("otro check: %+v %v", got, err)
 	}
-	if got, err := svc.Get(ctx, p.ID, 1, "build"); err != nil || got.State != "pending" || got.Summary != "5" {
+	if got, err := svc.Get(ctx, p.ID, 1, "build", checks.Anyone); err != nil || got.State != "pending" || got.Summary != "5" {
 		t.Fatalf("vigente: %+v %v", got, err)
 	}
 }
@@ -155,7 +164,7 @@ func TestNombresInfinitosYBasura(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"a\x00b", "\xff", strings.Repeat("a", 1<<20)} {
-		if _, err := svc.Get(ctx, p.ID, 1, name); !errors.Is(err, checks.ErrNoCheck) {
+		if _, err := svc.Get(ctx, p.ID, 1, name, checks.Anyone); !errors.Is(err, checks.ErrNoCheck) {
 			t.Errorf("nombre imposible: %v", err)
 		}
 	}
@@ -207,7 +216,7 @@ func TestSweepRecortaLoAntiguo(t *testing.T) {
 	if n := cuenta(t, pool, "SELECT count(*) FROM change_checks WHERE state = 'failure' AND summary = 'vigente'"); n != 129 {
 		t.Fatalf("vigentes intactos: %d", n)
 	}
-	if got, err := svc.Get(ctx, p.ID, 1, "viejo-1"); err != nil || got.State != "error" || got.Summary != "nuevo" {
+	if got, err := svc.Get(ctx, p.ID, 1, "viejo-1", checks.Anyone); err != nil || got.State != "error" || got.Summary != "nuevo" {
 		t.Fatalf("vigente: %+v %v", got, err)
 	}
 	if n := cuenta(t, pool, "SELECT count(*) FROM change_check_history WHERE summary = 'paso 2500'"); n != 3 {
@@ -224,7 +233,7 @@ func TestCuentaEnElEspacio(t *testing.T) {
 	pool, svc, p, ci := conTronco(t)
 	qs := quota.New(pool, false)
 	qs.StorageBaseMB = 1
-	space := espacio.New(pool, nil, qs)
+	space := espacio.New(pool, sinMedida{}, qs)
 	svc.Room = space.Fits
 	in := checks.Input{Name: "build", State: "success", Summary: "bien"}
 	c, _, err := svc.Report(ctx, p, 1, ci, in)
@@ -278,7 +287,7 @@ func TestSinEspacioElFalloSeGuarda(t *testing.T) {
 			t.Fatalf("reintento de %s: %v %v", red.Name, changed, err)
 		}
 	}
-	if got, err := svc.Get(ctx, p.ID, 1, "build"); err != nil || got.State != "failure" {
+	if got, err := svc.Get(ctx, p.ID, 1, "build", checks.Anyone); err != nil || got.State != "failure" {
 		t.Fatalf("vigente: %+v %v", got, err)
 	}
 	if n := cuenta(t, pool, "SELECT count(*) FROM change_check_history"); n != 3 {

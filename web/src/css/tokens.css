@@ -108,6 +108,7 @@
 }
 
 :root:has(.cab-sub) { --alto-superior: 134px }
+:root:has(.cab-tercer) { --alto-superior: 175px }
 @media (max-width: 700px) { :root { --margen: var(--e4) } }
 :root[data-tema='claro'] { color-scheme: light }
 :root[data-tema='oscuro'] { color-scheme: dark }

@@ -8,11 +8,11 @@ import (
 )
 
 // La guía para empezar tiene páginas que solo valen en algunas instalaciones (cabecera «solo:»): las de «nube» salen en la nube y las
-// de «remoto» además piden que jigd tenga dirección pública.
+// de «remoto» además piden que jigd tenga dirección pública. La de «sitios», con dominio de sitios (withSitesHelp).
 
 // withGuide añade a la documentación de la nube las páginas con «solo:», con sus huecos rellenos.
 func withGuide(cloud *Help, only []helpFile, site, remote string) (*Help, error) {
-	fill := strings.NewReplacer("{{ordenes}}", helpCycle(site, remote), "{{runner}}", helpRunner(remote))
+	fill := strings.NewReplacer("{{ordenes}}", helpCycle(site, remote), "{{runner}}", helpRunner(remote), "{{subir}}", helpUpload(site, remote))
 	out := &Help{bySlug: map[string]*HelpPage{}}
 	add := func(p *HelpPage) {
 		out.Pages = append(out.Pages, p)
@@ -26,7 +26,7 @@ func withGuide(cloud *Help, only []helpFile, site, remote string) (*Help, error)
 		if err != nil {
 			return nil, fmt.Errorf("ayuda/%s: %w", f.slug, err)
 		}
-		if p.Only == "nube" || remote != "" {
+		if p.Only == "nube" || p.Only == "remoto" && remote != "" {
 			add(p)
 		}
 	}
@@ -43,9 +43,7 @@ func helpRunner(remote string) string {
 	return "Necesitas `jig` en esa máquina, administrar el proyecto y la verificación encendida en su `jig.toml` (`[verify]`).\n\n" +
 		"```sh\njig runner login " + remote + "\njig runner\n```\n\n" +
 		"`jig runner login` te da un código que apruebas en [Conectar una máquina](/dispositivo); ahí eliges qué proyectos puede probar. " +
-		"Mientras `jig runner` está en marcha, prueba lo que entra; con la máquina apagada queda sin probar hasta que vuelva. " +
-		"Si Verificación dice que los cambios esperan que alguien apruebe probarlos, revísalos y pulsa «Aprobar y probar» (hace falta poder aprobar en el proyecto). " +
-		"La aprobación llega hasta el cambio que se muestra; lo que entre después vuelve a esperar.\n\n" +
+		"Mientras `jig runner` está en marcha, prueba lo que entra; con la máquina apagada queda sin probar hasta que vuelva.\n\n" +
 		"El código que prueba un runner todavía no está aislado: córrelo con un usuario del sistema aparte, sin tus claves ni tus archivos."
 }
 
@@ -62,4 +60,27 @@ func helpCycle(site, remote string) string {
 		}
 	}
 	return b.String()
+}
+
+// withSitesHelp añade la página del sitio web del proyecto, que solo existe con JIGHUB_SITES_DOMAIN.
+func withSitesHelp(base *Help, only []helpFile) (*Help, error) {
+	out := &Help{bySlug: map[string]*HelpPage{}}
+	add := func(p *HelpPage) {
+		out.Pages = append(out.Pages, p)
+		out.bySlug[p.Slug] = p
+	}
+	for _, p := range base.Pages {
+		add(p)
+	}
+	for _, f := range only {
+		p, err := parseHelp(f.slug, f.raw)
+		if err != nil {
+			return nil, fmt.Errorf("ayuda/%s: %w", f.slug, err)
+		}
+		if p.Only == "sitios" {
+			add(p)
+		}
+	}
+	out.arrange()
+	return out, nil
 }

@@ -10,8 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/fragmentos"
+	"jighub/internal/obs"
 	"jighub/internal/store"
 )
 
@@ -96,7 +100,12 @@ func (s *Server) publicReportPost(w http.ResponseWriter, r *http.Request) {
 		if vm.Contact != "" {
 			detail = "Contacto: " + vm.Contact + "\n" + detail
 		}
-		err = s.com.ReportAnonymous(ctx, address, path, vm.Reason, detail)
+		// Un fragmento se reconoce también sin cuenta, para que la cola pueda ocultarlo.
+		var target []community.ReportInput
+		if strings.Contains(address, fragmentsPath+"/") {
+			target = []community.ReportInput{s.reportTarget(ctx, nil, address, path)}
+		}
+		err = s.com.ReportAnonymous(ctx, address, path, vm.Reason, detail, target...)
 	} else {
 		in := s.reportTarget(ctx, vm.Page.User, address, path)
 		in.Reporter, in.Reason, in.Detail = *vm.Page.User, vm.Reason, vm.Detail
@@ -116,7 +125,8 @@ func (s *Server) publicReportPost(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar el reporte", "Es un fallo nuestro; inténtalo de nuevo.")
 			return
 		}
-		again(err.Error())
+		vm.Error = err.Error() // el cupo del día es un 429 con Retry-After; lo demás, 422
+		s.render(w, r, limitStatus(w, r, err, http.StatusUnprocessableEntity), publicReportPage(vm))
 		return
 	}
 	http.Redirect(w, r, "/reportar?enviado=1", http.StatusSeeOther)
@@ -127,13 +137,31 @@ func (s *Server) publicReportPost(w http.ResponseWriter, r *http.Request) {
 func (s *Server) reportTarget(ctx context.Context, u *store.User, address, path string) community.ReportInput {
 	out := community.ReportInput{Kind: "url", TargetID: address, Label: address, Href: path}
 	parsed, err := url.Parse(path)
+	// La dirección de un fragmento no se guarda: se tapa la llave, se reconozca o no lo reportado.
+	if strings.Contains(address, fragmentsPath+"/") {
+		out.TargetID, out.Label, out.Href = obs.Redact(address), obs.Redact(address), ""
+	}
 	if path == "" || err != nil {
 		return out
 	}
 	part := strings.Split(strings.Trim(parsed.Path, "/"), "/")
 	switch {
+	case len(part) == 2 && part[0] == "fragmentos":
+		// Solo lo que quien reporta puede leer. `#c-<id>` apunta a un comentario.
+		svc := s.frags()
+		if f, err := svc.Get(ctx, fragmentos.Of(u), part[1]); err == nil {
+			out.Kind, out.TargetID, out.Label, out.TargetUser = "snippet", f.ID.String(), "el fragmento «"+f.Title()+"» de @"+f.OwnerHandle, &f.Owner
+			out.Href = reportedHref(f.ID)
+			if id, err := uuid.Parse(strings.TrimPrefix(parsed.Fragment, "c-")); err == nil {
+				if c, err := svc.CommentByID(ctx, id); err == nil && c.Snippet == f.ID {
+					out.Kind, out.TargetID, out.Label, out.TargetUser = "snippet-comment", c.ID.String(), "un comentario de @"+c.AuthorName+" en «"+f.Title()+"»", c.AuthorID
+					out.Href += "#c-" + c.ID.String()
+				}
+			}
+		}
+		return out
 	case len(part) == 3 && part[0] == "oauth" && part[1] == "apps":
-		if a, err := s.q.GetOAuthAppByClientID(ctx, part[2]); err == nil {
+		if a, err := s.q.GetOAuthAppAunqueRetirada(ctx, part[2]); err == nil {
 			out.Kind, out.TargetID, out.Label, out.Href = "app", a.ID.String(), "la aplicación «"+a.Name+"» ("+a.ClientID+")", ""
 			out.TargetUser = a.OwnerUserID
 			if out.TargetUser == nil {
@@ -169,6 +197,11 @@ func (s *Server) reportTarget(ctx context.Context, u *store.User, address, path 
 	}
 	// Lo de dentro de un proyecto lo atiende quien lo mantiene (o la instalación, si es la denunciada: community.Escalates).
 	out.Project, out.TargetUser = &p.ID, p.CreatedBy
+	if len(part) == 5 && part[2] == "paquetes" {
+		if pkg, err := s.pkgs.Get(ctx, org.ID, part[3], part[4]); err == nil && pkg.ProjectID == p.ID {
+			out.Kind, out.TargetID, out.Label = "package", pkg.ID.String(), "el paquete @"+org.Slug+"/"+pkg.Name
+		}
+	}
 	if len(part) == 4 {
 		switch part[2] {
 		case "issues", "propuestas":

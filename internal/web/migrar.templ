@@ -16,10 +16,19 @@ templ migrateFormPage(vm MigrateFormVM) {
 					<h1>{ "Migrar desde " + vm.Label }</h1>
 					<p>
 						if onboarding.GitImportOpen() {
-							Trae de una vez el código con su historia y lo que lo rodea: etiquetas, hitos, issues, versiones y { vm.Terms.Pulls } cerrados.
+							if offersIssues(vm.Pieces) {
+								Trae de una vez el código con su historia y lo que lo rodea: etiquetas, hitos, issues, versiones y { vm.Terms.Pulls } cerrados.
+							} else {
+								Trae de una vez el código con su historia y los { vm.Terms.Pulls } cerrados.
+							}
 							Solo el código con historia: <a href="/importar">Importar desde git</a>.
+							Todos los repositorios de una vez: <a href="/traer">Traer una cuenta u organización</a>.
 						} else {
-							Trae a un proyecto que ya está en jighub sus etiquetas, hitos, issues, versiones y { vm.Terms.Pulls } cerrados.
+							if offersIssues(vm.Pieces) {
+								Trae a un proyecto que ya está en jighub sus etiquetas, hitos, issues, versiones y { vm.Terms.Pulls } cerrados.
+							} else {
+								Trae a un proyecto que ya está en jighub sus { vm.Terms.Pulls } cerrados.
+							}
 							{ onboarding.GitImportSoon } Por ahora el código no se trae.
 						}
 					</p>
@@ -71,10 +80,12 @@ templ migrateFormPage(vm MigrateFormVM) {
 								<span>{ p.Title }<small>{ p.Hint }</small></span>
 							</label>
 						}
-						<label class="opcion">
-							<input type="checkbox" name="cerrados" value="1" checked?={ vm.Closed }/>
-							<span>Issues cerrados también<small>Sin esto, solo los abiertos.</small></span>
-						</label>
+						if offersIssues(vm.Pieces) {
+							<label class="opcion">
+								<input type="checkbox" name="cerrados" value="1" checked?={ vm.Closed }/>
+								<span>Issues cerrados también<small>Sin esto, solo los abiertos.</small></span>
+							</label>
+						}
 					</fieldset>
 					<p class="mut">Repetir la migración no duplica nada: lo que ya está se salta, y lo que cambió en el origen se pone al día.</p>
 					<div class="form-acciones">

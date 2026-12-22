@@ -34,15 +34,18 @@ func TestLoPrivadoRespondeComoLoInexistente(t *testing.T) {
 		p, p + "/", p + "/archivo/README.md", p + "/crudo/@1/README.md", p + "/cambio/1", p + "/cambio/1/archivos", p + "/tronco", p + "/eventos",
 		p + "/issues", p + "/issues/1", p + "/propuestas", p + "/discusiones", p + "/discusiones/1", p + "/comunidad", p + "/ajustes",
 		p + "/versiones", p + "/versiones.atom", p + "/versiones/ultima", p + "/versiones/v1/descargar/a.tar.gz", p + "/descargar/a.zip",
+		p + "/versiones/ultima/descargar/codigo.tar.gz",
 		p + "/insignia/verde.svg", p + "/tarjeta.png", p + "/traer", p + "/no-hay-tal-pagina",
 		"/qx-oculta", "/qx-oculta/tarjeta.png", "/qx-oculta/tableros", "/qx-oculta/tableros/1",
 		"/orgs/qx-oculta", "/orgs/qx-oculta/proyectos", "/orgs/qx-oculta/miembros", "/orgs/qx-oculta/equipos", "/orgs/qx-oculta/agentes",
-		"/orgs/qx-oculta/listas", "/orgs/qx-oculta/presentacion", "/orgs/qx-oculta/auditoria", "/orgs/qx-oculta/facturacion",
+		"/orgs/qx-oculta/listas", "/orgs/qx-oculta/presentacion", "/orgs/qx-oculta/diseno", "/orgs/qx-oculta/auditoria", "/orgs/qx-oculta/facturacion",
+		"/orgs/qx-oculta/discusiones",
 	}
 	posts := []string{
 		p + "/estrella", p + "/observar", p + "/issues", p + "/discusiones", p + "/derivar", p + "/traer", p + "/ajustes/visibilidad",
 		p + "/cambio/1/comentarios",
 		"/qx-oculta/tableros", "/orgs/qx-oculta/seguir", "/orgs/qx-oculta/patrocinar", "/orgs/qx-oculta/presentacion", "/orgs/qx-oculta/proyectos",
+		"/orgs/qx-oculta/diseno",
 	}
 	form := url.Values{"accion": {"seguir"}, "titulo": {"x"}, "body": {"x"}, "nivel": {"todo"}}
 	compare := func(who *env, label, method, path string) {

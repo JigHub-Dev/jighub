@@ -13,7 +13,25 @@ El [inicio](/) es una galería para descubrir proyectos. En la nube salen los pr
 - **Nuevos**: los creados hace menos.
 - Los **temas** filtran la galería, y el buscador mira nombres, descripciones, temas y organizaciones. Los filtros quedan en la dirección, así que se comparten.
 
-La portada de cada tarjeta es la que suba quien mantiene el proyecto, si no la primera imagen de su README, y si no una generada. [Buscar](/buscar) busca además discusiones, agentes con perfil público y organizaciones, y las [colecciones](/colecciones) son listas elegidas a mano.
+La portada de cada tarjeta es la que suba quien mantiene el proyecto, si no la primera imagen de su README, y si no una generada. Esa imagen se sube en Ajustes, Presentación, en «Imagen del proyecto» (JPG, PNG, WebP o GIF de hasta 4 MB; se guarda sin los datos de la cámara). La subida sale además en la cabecera del proyecto y, si es público, como tarjeta social al compartir un enlace; al quitarla vuelve la generada. La de un proyecto privado solo la ve quien puede ver el proyecto. [Buscar](/buscar) busca además discusiones, agentes con perfil público y organizaciones, y las [colecciones](/colecciones) son listas elegidas a mano.
+
+## Para empezar, y para agentes
+
+[Para empezar](/para-empezar) reúne las issues abiertas y sin asignar de proyectos públicos marcadas «buen primer cambio» o «apto para agentes». Lo mismo está en `GET /api/v1/starters` y, por MCP, en `find_starter_issues`; `explore_projects` busca proyectos.
+
+## Proyectos parecidos
+
+La portada de un proyecto con temas enseña hasta cinco proyectos públicos que comparten temas con él (`GET …/similar`; por MCP, `explore_projects` con `similar_to`).
+
+## Seguir un tema
+
+Filtra el inicio por un tema y pulsa «Seguir»: los proyectos públicos nuevos con ese tema aparecen en tu Actividad. No llegan avisos ni correo. Sin cuenta, cada tema tiene su «Feed Atom». Tus temas salen en tu perfil, en «siguiendo», y solo los ves tú. Por API: `GET` y `PUT`/`DELETE /api/v1/user/topics/{topic}`. Hasta 50 temas.
+
+Las colecciones se leen también por API (`GET /api/v1/collections`) y por MCP (`list_collections`).
+
+## Citar un proyecto
+
+Si la raíz del tronco tiene un `CITATION.cff`, la portada enseña «Cómo citar», con la cita en texto y en BibTeX (`GET …/citation` por API). Necesita al menos `title` y `authors`.
 
 ## Estrellas
 

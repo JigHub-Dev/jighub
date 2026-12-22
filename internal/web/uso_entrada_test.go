@@ -55,7 +55,15 @@ func TestInvitacionOfreceEntrarYVolver(t *testing.T) {
 		t.Fatal("no salió el enlace de invitación")
 	}
 	e.cookie = nil
-	expect(t, e.get(t, "/invitacion/"+tok), http.StatusOK, `href="/entrar?volver=%2Finvitacion%2F`+tok+`"`)
+	w := e.get(t, "/invitacion/"+tok)
+	expect(t, w, http.StatusOK, `href="/entrar"`)
+	// El secreto del enlace no va en ninguna dirección de vuelta: la recuerda una galleta.
+	if c := cookieOf(w, "jighub_volver"); c == nil || !c.HttpOnly || strings.Contains(w.Body.String(), "volver=") {
+		t.Fatalf("galleta de vuelta %v", c)
+	}
+	if p, c := w.Header().Get("Referrer-Policy"), w.Header().Get("Cache-Control"); p != "strict-origin" || c != "no-store" {
+		t.Fatalf("cabeceras: Referrer-Policy %q, Cache-Control %q", p, c)
+	}
 }
 
 var invitationRe = regexp.MustCompile(`jh_inv_[0-9A-Za-z_-]+`)

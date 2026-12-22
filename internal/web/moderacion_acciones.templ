@@ -57,5 +57,18 @@ templ moderationActionsSection(vm ModerationVM) {
 				</div>
 			</form>
 		</details>
+		<details class="editor" open?={ vm.VaciarDisenoOrg != "" }>
+			<summary class="btn btn-fantasma btn-pequeno">
+				@ui.Icon("eye-off")
+				<span>Retirar el diseño de una organización</span>
+			</summary>
+			<form class="mod-form" method="post" action="/moderacion/vaciar-diseno">
+				@ui.TextInput(ui.FieldProps{ID: "vd-org", Name: "organizacion", Label: "Organización", Value: vm.VaciarDisenoOrg, Placeholder: "nombre de la organización", Required: true})
+				@ui.TextArea(ui.FieldProps{ID: "vd-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "La página vuelve al diseño normal y sus dueños no pueden publicar otro hasta que lo deshagas."})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Retirar el diseño", Type: "submit"})
+				</div>
+			</form>
+		</details>
 	</section>
 }

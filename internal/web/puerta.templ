@@ -46,7 +46,7 @@ templ signupPage(vm SignupVM) {
 						<p>Ahora mismo no se pueden crear cuentas nuevas. Vuelve a probar más adelante.</p>
 					}
 				} else {
-					<p class="mut">No hay contraseñas: entrarás con { signInWays(vm.Providers) }.</p>
+					<p class="mut">No hay contraseñas: entrarás con { signInWays(vm.Providers) }. Una passkey es la huella, la cara o el PIN de tu equipo.</p>
 				}
 			case auth.SignupClosed:
 				<h1>No se admiten cuentas nuevas</h1>
@@ -224,9 +224,16 @@ templ recoverPage(vm RecoverVM) {
 }
 
 // recoverLinkPage es adonde lleva el enlace de un solo uso: solo el botón lo gasta (handlers_auth.go).
-templ recoverLinkPage(token string) {
+// mail: el enlace llegó por correo y lo puede haber pedido cualquiera; account: de quién es (vacío si ya no sirve).
+templ recoverLinkPage(token string, mail bool, account string) {
 	@authLayout("Recuperar tu cuenta") {
 		<h1>Recuperar tu cuenta</h1>
+		if account != "" {
+			<p>Es el enlace para recuperar la cuenta <b>{ account }</b>.</p>
+		}
+		if mail {
+			<p class="mut">Si este enlace te lo mandó otra persona, no sigas: la passkey que crearas quedaría en su cuenta.</p>
+		}
 		<p class="mut">El enlace vale una sola vez: se gasta al pulsar el botón. Al recuperar la cuenta se cerrarán tus otras sesiones.</p>
 		@ui.Form(ui.FormProps{Action: "/recuperar", Attrs: templ.Attributes{"hx-boost": "false"}}) {
 			<input type="hidden" name="t" value={ token }/>

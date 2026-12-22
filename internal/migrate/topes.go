@@ -32,6 +32,10 @@ func (l *releaseList) add(r Release) error {
 	r.Tag, r.Title = issueimport.Clip(r.Tag, 256), issueimport.Clip(r.Title, 1000)
 	r.Author, r.URL, r.CommitSHA = issueimport.Clip(r.Author, 100), issueimport.Clip(r.URL, 2000), issueimport.Clip(r.CommitSHA, 64)
 	size := len(r.Body) + len(r.Tag) + len(r.Title) + len(r.URL)
+	for i := range r.Files {
+		r.Files[i].ID, r.Files[i].Name = issueimport.Clip(r.Files[i].ID, 2000), issueimport.Clip(r.Files[i].Name, 1000)
+		size += len(r.Files[i].ID) + len(r.Files[i].Name)
+	}
 	if len(l.all) >= maxReleases || l.bytes+size > maxReleaseBytes {
 		return overLimit("solo se traen %d versiones", len(l.all))
 	}

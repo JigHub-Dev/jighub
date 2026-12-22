@@ -4,6 +4,7 @@
 .etq { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px 0 7px; border: 1px solid var(--borde-fuerte); border-radius: var(--r-pildora); background: var(--sup-panel); color: var(--texto); font: 500 12.5px/1 var(--f-ui); white-space: nowrap; max-width: 100% }
 .etq > span { overflow: hidden; text-overflow: ellipsis }
 .etq-punto { flex: none; width: 8px; height: 8px }
+.etq-tipo { border-radius: var(--r-control) }
 .etqs { display: flex; flex-wrap: wrap; gap: var(--e1) var(--e2); margin-top: var(--e2) }
 .etqs-cab { margin-top: var(--e3) }
 .etq-enlace { display: inline-flex; border-radius: var(--r-pildora); text-decoration: none }
@@ -41,6 +42,7 @@
 .com-cab b { font-weight: 600; font-size: var(--t-cuerpo) }
 .com-cab .avatar { width: 22px; height: 22px; font-size: 9.5px }
 .com-rol { padding: 1px 7px; border-radius: var(--r-pildora); background: var(--neutro-fondo); color: var(--texto-2); font-size: var(--t-micro) }
+.com-relacion { white-space: nowrap } /* la relación del autor con el proyecto, entera en su línea */
 .com-hora, .com-editado { color: var(--texto-3); text-decoration: none }
 .com-hora:hover, .com-editado:hover { text-decoration: underline; text-underline-offset: 3px }
 .com-editado::before { content: '· ' }
@@ -49,9 +51,19 @@
 .com-cuerpo .prosa h1, .com-cuerpo .prosa h2, .com-cuerpo .prosa h3 { font-size: 17px; margin-top: 1.2em; padding-bottom: 0; border: 0 }
 .com-cuerpo .prosa h4, .com-cuerpo .prosa h5, .com-cuerpo .prosa h6 { font-size: 15px }
 .com-borrado { opacity: .8 }
+/* «Más acciones» de un comentario: se despliega en el flujo, que el hilo recorta lo que flota. */
+.com-menu { margin-left: auto; text-align: right }
+.com-menu[open] { flex: 1 1 100% }
+.com-menu > summary { list-style: none; cursor: pointer }
+.com-menu > summary::-webkit-details-marker { display: none }
+.com-menu .menu-mas-cuerpo { position: static; display: flex; flex-wrap: wrap; justify-content: flex-end; min-width: 0; padding: 0; background: none; box-shadow: none }
+.com-menu .menu-mas-cuerpo > a, .com-menu .menu-mas-cuerpo > button { display: inline-flex; width: auto }
+.com-menu-flota { display: flex; justify-content: flex-end }
 .com-acciones, .hilo-pie { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e1) var(--e2); margin-top: var(--e2) }
 .hilo-pie { padding: var(--e2) var(--e3) var(--e3); border-top: 1px solid var(--borde); margin-top: 0; align-items: flex-start }
 .com-acciones form, .hilo-pie form { margin: 0 }
+/* Contestar y resolver un hilo se tocan con el pulgar. */
+@media (max-width: 700px), (pointer: coarse) { .hilo-pie .btn { min-height: 44px } }
 .com-acciones details, .hilo-pie details { flex: 1 1 100% }
 .com-acciones details:not([open]), .hilo-pie details:not([open]) { flex: none }
 
@@ -76,7 +88,7 @@ a.ref:hover { text-decoration: underline; text-underline-offset: 3px }
 .ctx-cab { display: flex; align-items: center; gap: var(--e2); flex-wrap: wrap; padding: var(--e2) var(--e4); background: var(--sup-panel-2); font-size: var(--t-pequeno); border-bottom: 1px solid var(--borde) }
 .ctx-cab a { color: var(--texto); text-decoration: none; overflow-wrap: anywhere }
 .ctx-cab a:hover { text-decoration: underline; text-underline-offset: 3px }
-.ctx-cod { margin: 0; overflow-x: auto; font: 400 var(--t-codigo)/22px var(--f-codigo); tab-size: 4 }
+.ctx-cod { margin: 0; max-height: 264px; overflow: auto; font: 400 var(--t-codigo)/22px var(--f-codigo); tab-size: 4 }
 .ctx-l { display: grid; grid-template-columns: 4ch 2ch auto; gap: var(--e1); min-width: max-content; padding: 0 var(--e4) 0 var(--e2) }
 .ctx-n { text-align: right; color: var(--texto-3); user-select: none }
 .ctx-s { color: var(--texto-3); user-select: none; text-align: center }

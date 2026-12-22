@@ -297,7 +297,17 @@ func (s *Service) Checks(ctx context.Context, p store.Project, pr Proposal) ([]C
 	}); err != nil {
 		return nil, err
 	}
-	out = append(out, Check{Name: "zonas", State: "info", Title: "Zonas protegidas", Detail: "Si toca una zona protegida, al unirla queda esperando la aprobación de quien corresponda, como cualquier land."})
+	if need, err := s.reviewRequired(ctx, p); err == nil && need {
+		out = append(out, Check{Name: "revision", State: "info", Title: "Revisión exigida", Detail: "La une una persona que no haya puesto nada en ella."})
+	}
+	if need, err := s.RequiresResolved(ctx, p); err == nil && need && pr.State == StateOpen {
+		if n, err := s.unresolved(ctx, p, pr.Number); err == nil && n > 0 {
+			out = append(out, Check{Name: "conversaciones", State: "fail", Title: "Conversaciones sin resolver", Detail: unresolvedText(n) + " Este proyecto pide resolverlas antes de unir."})
+		} else if err == nil {
+			out = append(out, Check{Name: "conversaciones", State: "ok", Title: "Conversaciones resueltas", Detail: "No queda ningún hilo abierto en el diff."})
+		}
+	}
+	out = append(out, Check{Name: "zonas", State: "info", Title: "Zonas protegidas", Detail: "Si toca una zona protegida, al unirla queda esperando la aprobación de quien corresponda, como cualquier otro cambio."})
 	for _, c := range out {
 		if c.State == "ok" || c.State == "fail" || c.State == "pending" || c.State == "info" {
 			_ = s.q.UpsertProposalCheck(ctx, store.UpsertProposalCheckParams{ProposalID: pr.ID, Rev: int32(pr.Rev), Name: c.Name, State: c.State, Detail: c.Detail})
@@ -417,12 +427,12 @@ func (s *Service) MergeSeen(ctx context.Context, p store.Project, base string, m
 	const busy = "La propuesta se está subiendo o uniendo ahora mismo. Espera unos segundos y prueba otra vez."
 	mu := s.lockFor(pr.ID)
 	if !mu.LockWithin(mergeLockWait) {
-		return MergeResult{}, fail(busy)
+		return MergeResult{}, pasajero{fail(busy)}
 	}
 	defer mu.Unlock()
 	ver := s.versionLock(pr.ID)
 	if !ver.LockWithin(mergeLockWait) {
-		return MergeResult{}, fail(busy)
+		return MergeResult{}, pasajero{fail(busy)}
 	}
 	defer ver.Unlock()
 	// La memoria y los cerrojos se esperan: a quien le quitaron el permiso entretanto ya no une. El proyecto se relee: si pasó a
@@ -447,6 +457,23 @@ func (s *Service) MergeSeen(ctx context.Context, p store.Project, base string, m
 	}
 	// Con el cerrojo de versión el título ya no cambia (Rewrite lo pide): el que se comprueba es el que entra.
 	if err := s.titleSeen(ctx, p, pr, title); err != nil {
+		return MergeResult{}, err
+	}
+	if ctx, err = s.underReview(ctx, p, merger, pr); err != nil {
+		return MergeResult{}, err
+	}
+	// Congelado se dice antes de apuntar nada ni de planear la unión; la puerta de jigd lo vuelve a mirar al entrar.
+	if c, ok := s.jig.(interface {
+		CheckThaw(ctx context.Context, project, trunk string) error
+	}); ok {
+		if err := c.CheckThaw(ctx, p.JigdProject, jigd.Principal); err != nil {
+			return MergeResult{}, err
+		}
+	}
+	if err := s.resolvedGuard(ctx, p, pr.Number); err != nil {
+		return MergeResult{}, err
+	}
+	if err := s.stillAuto(ctx, p, pr); err != nil { // «Unir cuando pase» (automerge.go)
 		return MergeResult{}, err
 	}
 	ctx = s.actAs(ctx, p, merger, pr.ID)
@@ -607,6 +634,12 @@ func (s *Service) markPending(ctx context.Context, p store.Project, merger store
 		_, lost = s.q.SetProposalPending(ctx, store.SetProposalPendingParams{ProjectID: p.ID, Number: int32(number), PendingApproval: &approval, PendingByID: &merger.ID, PendingByName: &merger.Handle})
 	}
 	_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), number), convActor(merger), "proposal_merge_pending", map[string]any{"approval": approval})
+	// Unida a mano mientras estaba pedida «cuando pase»: ya no hay nada que esperar. La pedida la quita RunAutoMerge, con aviso.
+	if _, auto := autoRow(ctx); !auto {
+		if pr, err := s.Get(ctx, p, number); err == nil {
+			s.forgetAuto(ctx, pr.ID)
+		}
+	}
 	res := MergeResult{Pending: true, Detail: approval}
 	if lost != nil {
 		slog.Error("propuestas: jig retuvo la unión y no se pudo anotar", "proyecto", p.Slug, "propuesta", number, "aprobacion", approval, "error", lost)
@@ -668,8 +701,12 @@ func (s *Service) afterMerge(ctx context.Context, p store.Project, merger store.
 	authorship := "delegated"
 	by := merger.Handle
 	approval, _ := extra["approval"].(string)
-	row, err := s.markMerged(ctx, p, store.MergeProposalParams{ProjectID: p.ID, Number: int32(pr.Number), MergedTx: &t, MergedByID: &merger.ID, MergedByName: &by, Authorship: &authorship},
-		mergeEvent(ctx, audit.ProposalMerged, p, merger, pr.Number, tx, approval))
+	ev := mergeEvent(ctx, audit.ProposalMerged, p, merger, pr.Number, tx, approval)
+	_, auto := autoRow(ctx)
+	if auto {
+		ev.Detail["automatica"] = true
+	}
+	row, err := s.markMerged(ctx, p, store.MergeProposalParams{ProjectID: p.ID, Number: int32(pr.Number), MergedTx: &t, MergedByID: &merger.ID, MergedByName: &by, Authorship: &authorship}, ev)
 	if err != nil {
 		s.auditUnmarked(ctx, p, merger, pr.Number, tx, approval, err) // en el tronco ya entró
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -686,6 +723,11 @@ func (s *Service) afterMerge(ctx context.Context, p store.Project, merger store.
 	data := map[string]any{"tx": tx, "authorship": authorship}
 	for k, v := range extra {
 		data[k] = v
+	}
+	if auto {
+		data["auto"] = true
+	} else {
+		s.forgetAuto(ctx, pr.ID) // unida a mano: lo pedido «cuando pase» sobra
 	}
 	_ = s.conv.RecordEvent(ctx, sub, convActor(merger), "proposal_merged", data)
 	// Jig ya anota el injerto en la ficha del @N; aquí solo se cierra el tronco corto, con el tronco al que entró.

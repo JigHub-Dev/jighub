@@ -1,6 +1,7 @@
 package jigd_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -60,6 +61,11 @@ func netJigd(t *testing.T, keys *tokens.Keyring) (jd *jigdtest.Server, public, c
 	addr := ln.Addr().String()
 	ln.Close()
 	public = "https://" + addr
+	// Un jigd anterior a `project_group` no arranca con `group_claim`: solo va si el binario lo conoce.
+	group := ""
+	if bin, err := os.ReadFile(jigdtest.Binary(t)); err == nil && bytes.Contains(bin, []byte("group_claim")) {
+		group = "group_claim = \"group\"\n"
+	}
 	jd = jigdtest.Start(t, jigdtest.Config(fmt.Sprintf(`[net]
 listen = %q
 tls_cert = %q
@@ -75,7 +81,7 @@ dpop = "required"
 typ = ["at+jwt"]
 max_lifetime_s = 300
 require_client_id = true
-`, addr, cert, key, public, public, "file://"+jwks)))
+%s`, addr, cert, key, public, public, "file://"+jwks, group)))
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		conn, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true})
 		if err == nil {
@@ -104,7 +110,7 @@ func TestRealAlcances(t *testing.T) {
 		t.Fatal(err)
 	}
 	jd, public, cert := netJigd(t, keys)
-	jd.Import("e2e", map[string]string{"a.txt": "a\n"})
+	jd.Create("e2e", map[string]string{"a.txt": "a\n"})
 
 	client := func(grant func(string) string) *jigd.Client {
 		c, err := jigd.NewNet(jigd.NetConfig{URL: public, CAFile: cert, Auth: scopedAuth{keys: keys, aud: public, ana: ana, grant: grant}})
@@ -116,9 +122,9 @@ func TestRealAlcances(t *testing.T) {
 	without := client(func(string) string { return "project:otro:read" })
 	with := client(func(asked string) string { return asked })
 
-	// Lo que jighub envía y el jigd de scripts/jig/JIG_VERSION todavía no tiene: `run_approve` no está en ningún jig y `project_org`
-	// llegó en @215. Al subir la versión se quita de aquí lo que ya traiga, para exigirlo.
-	pending := []string{"run_approve", "project_org"}
+	// Lo que jighub envía y el jigd de scripts/jig/JIG_VERSION todavía no tiene: `project_group` llegó en jig @275; las tareas en runners (`task_list`, `job_*`) tampoco las trae: con este jig quedan apagadas. Al subir la
+	// versión se quita de aquí lo que ya traiga, para exigirlo.
+	pending := []string{"project_group", "task_list", "job_submit", "job_status", "job_cancel"}
 	needed := func(err error) string {
 		var je *jigd.Error
 		var d struct{ Needed string }

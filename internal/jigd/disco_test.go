@@ -22,7 +22,7 @@ func TestDiscoLlenoNoDejaEntrarContenidoEnJig(t *testing.T) {
 			t.Errorf("%s debe quedar fuera con el disco lleno", op)
 		}
 	}
-	for _, op := range []string{"project_delete", "release", "projects", "ping"} {
+	for _, op := range []string{"project_delete", "projects", "ping"} {
 		if err := admit(ctx, op, nil); err != nil {
 			t.Errorf("%s libera o solo lee y no se frena: %v", op, err)
 		}

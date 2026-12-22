@@ -262,6 +262,9 @@ func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		return
 	}
 	l := codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: rf.Tx, AtTip: rf.AtTip}
+	if kind, text := s.takeFlash(w, r); text != "" {
+		pg.Flash, pg.FlashKind = text, kind
+	}
 	vm := CodeVM{Page: pg, Ref: rf, L: l, Path: rel, Perma: l.PermaTree(rel)}
 	vm.Create = s.editAccess(ctx, ref, u, rf, rel, "", true)
 	vm.Title = "Código · " + p.Name
@@ -295,10 +298,10 @@ func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	for _, e := range shown {
 		zonePaths = append(zonePaths, e.Path)
 	}
-	zones := s.zonesFor(ctx, p, zonePaths)
-	vm.Zone = zones[rel]
+	zones := s.badgeZones(ctx, p, zonePaths) // lo que no se sepa va sin insignia
+	vm.Zone = zones.Note(rel)
 	for _, e := range shown {
-		row := EntryRow{Entry: e, Zone: zones[e.Path]}
+		row := EntryRow{Entry: e, Zone: zones.Note(e.Path)}
 		if e.Dir {
 			row.Href = l.Tree(e.Path)
 			if ch := chains[e.Path]; len(ch) > 1 {
@@ -325,8 +328,8 @@ func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		s.mirrorNotice(r, ref, &vm.Page)
 		social = s.socialFor(ctx, ref, u, rf.Tx)
 		vm.Title = p.Name
-		vm.Front = &HomeVM{Page: vm.Page, Social: social, Home: s.homeExtra(ctx, ref, *pg.Status), Acerca: s.acercaFor(ctx, ref, rf, root),
-			Write: s.editAccess(ctx, ref, u, rf, "", "", true).CreateHref}
+		vm.Front = &HomeVM{Page: vm.Page, Social: social, Home: s.homeExtra(ctx, ref, u, *pg.Status), Acerca: s.acercaFor(ctx, ref, rf, root),
+			Write: s.editAccess(ctx, ref, u, rf, "", "", true).CreateHref, Image: s.ownImageSrc(ctx, ref), Talk: s.homeTalk(r, ref)}
 	}
 	if ref.Trunk == "" { // otro tronco no se indexa en buscadores: sin metadatos es noindex
 		vm.Meta = s.metaCode(ref, u, rel, rf.Tx, social, r)
@@ -443,6 +446,8 @@ type BlameLine struct {
 	// Prior es la dirección del archivo en el @N anterior al cambio del bloque (con la línea del bloque); si no hay, NoPrior dice por qué.
 	Prior   string
 	NoPrior string
+	// Skipped es el cambio de solo formato que se saltó para llegar a Tx; 0 si ninguno (code_autoria_formato.go).
+	Skipped uint64
 }
 
 // BlameState dice en qué punto está la autoría de la página.
@@ -489,6 +494,7 @@ type FileVM struct {
 	BPoll         string // dirección que sondea la autoría mientras se calcula
 	Tries         int
 	Syms          bool      // el lenguaje del archivo se indexa: hay panel de símbolos y nombres clicables
+	SymsPending   bool      // al índice de este @N le faltan archivos: algunos nombres aún no son enlaces
 	V             VisorVM   // lo que añaden los visores de archivo (code_visores.go)
 	Zone          *ZoneNote // nota de zona protegida (zonas.go); nil si la ruta no está en una
 
@@ -496,6 +502,9 @@ type FileVM struct {
 
 	Arbol *ArbolVM     // árbol lateral (code_navegacion.go); nil si no se pudo leer la raíz
 	Hist  []priorTouch // toques de esta ruta hasta el @N visto, del más nuevo al más viejo (para la autoría anterior)
+	// Analysis son las marcas de los informes de análisis (analisis_page.go); nil si no hay o no se pueden ver.
+	Analysis *FileAnalysis
+	Formato  formatoVM // los cambios de solo formato que salta la autoría (code_autoria_formato.go)
 }
 
 const (
@@ -556,12 +565,25 @@ func (s *Server) codeFile(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	vm.Title = vm.Name + " · " + p.Name
 	vm.Crumbs = append(vm.Crumbs, s.pathCrumbs(l, rel, false)...)
 	vm.Source = r.URL.Query().Get("fuente") == "1"
+	vm.Formato.Off = r.URL.Query().Get("formato") == "ver"
 	vm.Tries, _ = strconv.Atoi(r.URL.Query().Get("intento"))
 	vm.V.Pagina, _ = strconv.Atoi(r.URL.Query().Get("pagina"))
+	vm.V.Query = tableQueryOf(r.URL.Query())
+	// La tabla y el cuaderno pesan muchas veces lo que el archivo: se aparta antes de leerlo y se suelta con la página enviada.
+	if n := fileViewMemory(rel, info, vm.Source); n > 0 {
+		held, release, err := tope.Heavy.Reserve(ctx, n)
+		if err != nil {
+			s.jigdFail(w, r, err)
+			return
+		}
+		defer release()
+		ctx = held
+	}
 	s.fillFile(ctx, &vm, p, rel)
-	vm.Zone = s.zoneNote(ctx, p, rel)
+	vm.Zone = s.badgeZones(ctx, p, []string{rel}).Note(rel)
 	vm.Edit = s.editAccess(ctx, ref, u, rf, rel, vm.Kind, false)
 	vm.Arbol = s.arbolFor(ctx, p, l, rel, true)
+	vm.Analysis = s.fileAnalysis(ctx, ref, u, rf.Tx, rel, info.Hash, len(vm.Lines))
 	if r.Header.Get("HX-Request") == "true" && r.URL.Query().Get("parcial") == "1" {
 		s.render(w, r, http.StatusOK, fileBody(vm))
 		return
@@ -824,7 +846,11 @@ func (s *Server) fillBlame(ctx context.Context, vm *FileVM, p store.Project, rel
 		vm.BState, vm.BNote = BlameFailed, "La autoría guardada no coincide con el archivo; se recalcula."
 		return
 	}
-	vm.attachBlame(s, ctx, p, res)
+	var skipped []uint64
+	if sk, ok := s.skipFormat(ctx, vm, p, rel, data, vm.Version, res.LineTx, res.RenamedFrom); ok {
+		res.LineTx, skipped = sk.LineTx, sk.Skipped
+	}
+	vm.attachBlame(s, ctx, p, res, skipped)
 }
 
 func blameFailure(err error) (BlameState, string) {
@@ -849,6 +875,9 @@ func (vm *FileVM) pollURL() string {
 	if vm.Source {
 		q.Set("fuente", "1")
 	}
+	if vm.Formato.Off {
+		q.Set("formato", "ver")
+	}
 	return vm.L.File(vm.Path) + "?" + q.Encode()
 }
 
@@ -868,7 +897,7 @@ func (s *Server) computeBlame(ctx context.Context, svc *blame.Service, p store.P
 }
 
 // attachBlame convierte la autoría por línea en filas de columna: agrupa líneas consecutivas del mismo cambio.
-func (vm *FileVM) attachBlame(s *Server, ctx context.Context, p store.Project, res blame.Result) {
+func (vm *FileVM) attachBlame(s *Server, ctx context.Context, p store.Project, res blame.Result, skipped []uint64) {
 	seen := map[int64]bool{}
 	var txs []int64
 	for _, tx := range res.LineTx {
@@ -887,20 +916,26 @@ func (vm *FileVM) attachBlame(s *Server, ctx context.Context, p store.Project, r
 		rec := recs[int64(tx)]
 		// toda línea lleva los datos de su cambio: la columna los repite al empezar cada trozo de 100 líneas
 		lines[i] = BlameLine{Tx: tx, Agent: rec.Agent, Motive: rec.Motive, At: rec.LandedAt.Time, Href: txHref(vm.L.Base, tx)}
+		if i < len(skipped) {
+			lines[i].Skipped = skipped[i]
+		}
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(lines, blameMotive)...)
 	vm.setBlame(lines, res)
 }
 
+// sameBlock dice si dos líneas van en el mismo bloque de la columna: mismo cambio y, si se saltó uno, el mismo.
+func sameBlock(a, b BlameLine) bool { return a.Tx == b.Tx && a.Skipped == b.Skipped }
+
 // setBlame agrupa líneas consecutivas del mismo cambio (Head y Count), deja la autoría lista en la página y avisa de lo que jig
 // recortó o de los renombres por los que pasó el archivo.
 func (vm *FileVM) setBlame(lines []BlameLine, res blame.Result) {
 	for i := range lines {
-		lines[i].Head = i == 0 || lines[i-1].Tx != lines[i].Tx
+		lines[i].Head = i == 0 || !sameBlock(lines[i-1], lines[i])
 	}
 	for i := 0; i < len(lines); {
 		j := i
-		for j < len(lines) && lines[j].Tx == lines[i].Tx {
+		for j < len(lines) && sameBlock(lines[j], lines[i]) {
 			j++
 		}
 		lines[i].Count = j - i

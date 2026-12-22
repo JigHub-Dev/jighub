@@ -1,0 +1,148 @@
+package wiki
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/audit"
+	"jighub/internal/authz"
+	"jighub/internal/gallery"
+	"jighub/internal/purgados"
+	"jighub/internal/store"
+	"jighub/internal/udiff"
+)
+
+// Image es una imagen subida a la wiki, sin sus bytes.
+type Image struct {
+	ID         uuid.UUID
+	Name, MIME string
+	Bytes      int64
+	By         string
+	ByID       *uuid.UUID
+	At         time.Time
+}
+
+// ImagePath es cómo se escribe una imagen dentro de una página: relativo, así sigue valiendo si cambian de nombre el
+// proyecto o su organización.
+func ImagePath(id uuid.UUID) string { return "-/imagen/" + id.String() }
+
+// imageName deja un nombre que cabe en `![…]` sin romperlo.
+func imageName(v string) string {
+	v = strings.Map(func(r rune) rune {
+		if udiff.HiddenRune(r) || strings.ContainsRune("[]()\\`<>", r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(v, ""))
+	if v = strings.TrimSpace(v); utf8.RuneCountInString(v) > 80 {
+		v = string([]rune(v)[:80])
+	}
+	if v == "" {
+		return "imagen"
+	}
+	return v
+}
+
+// AddImage guarda una imagen ya recodificada (gallery.PreparePicture) si caben en los topes del proyecto y del dueño.
+func (s *Service) AddImage(ctx context.Context, p store.Project, who Who, name string, pic gallery.Picture) (uuid.UUID, error) {
+	var id uuid.UUID
+	if err := s.canEdit(ctx, p, who); err != nil { // recibir y preparar pudo tardar
+		return id, err
+	}
+	// Cuenta para el ritmo como cualquier escritura; sus bytes los suma el espacio del dueño por la fila.
+	if err := s.conv.Charge(ctx, who.conv(), p.ID, 0); err != nil {
+		return id, err
+	}
+	insert := func(ctx context.Context, q store.Querier) (err error) {
+		id, err = q.InsertWikiImage(ctx, store.InsertWikiImageParams{ProjectID: p.ID, Name: imageName(name), Mime: pic.MIME, Data: pic.Data,
+			UploadedBy: &who.User.ID, UploadedByName: who.User.Handle, MaxCount: MaxImages, MaxTotal: MaxImageBytes})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrImagesFull
+		}
+		return err
+	}
+	if s.Room == nil {
+		return id, insert(ctx, s.q)
+	}
+	err := s.Room.ReserveStorage(ctx, s.q, p.OrgID, int64(len(pic.Data)), insert)
+	return id, err
+}
+
+// Image son los bytes de una imagen, para quien lee el proyecto.
+func (s *Service) Image(ctx context.Context, p store.Project, who Who, id uuid.UUID) (mime string, data []byte, err error) {
+	if err := s.canRead(ctx, p, who); err != nil {
+		return "", nil, err
+	}
+	row, err := s.q.GetWikiImage(ctx, store.GetWikiImageParams{ProjectID: p.ID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, ErrNotFound
+	}
+	return row.Mime, row.Data, err
+}
+
+// Images son las imágenes de la wiki, las más nuevas primero.
+func (s *Service) Images(ctx context.Context, p store.Project, who Who) ([]Image, error) {
+	if err := s.canRead(ctx, p, who); err != nil {
+		return nil, err
+	}
+	rows, err := s.q.ListWikiImages(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Image, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Image{ID: r.ID, Name: r.Name, MIME: r.Mime, Bytes: r.Bytes, By: r.UploadedByName, ByID: r.UploadedBy, At: r.UploadedAt.Time})
+	}
+	return out, nil
+}
+
+// DeleteImage borra de verdad una imagen: quien la subió, mientras pueda editar la wiki, o quien modera.
+func (s *Service) DeleteImage(ctx context.Context, p store.Project, who Who, id uuid.UUID, ip string) error {
+	if err := s.canRead(ctx, p, who); err != nil {
+		return err
+	}
+	if who.Actor.IsAnonymous() || who.User.ID == uuid.Nil || who.User.ID != who.Actor.ID {
+		return ErrLogin
+	}
+	if p.ArchivedAt.Valid {
+		return ErrArchived
+	}
+	row, err := s.q.GetWikiImageUploader(ctx, store.GetWikiImageUploaderParams{ProjectID: p.ID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	own := row.UploadedBy != nil && *row.UploadedBy == who.User.ID
+	mod := s.moderator(ctx, p, who)
+	if who.Actor.Token != nil && !s.authz.Can(ctx, who.Actor, authz.ProjectWiki, authz.ProjectRes(p)) || !own && !mod {
+		return &Error{http.StatusForbidden, "Una imagen la borra quien la subió o quien mantiene el proyecto."}
+	}
+	if !mod { // haberla subido no basta: quien ya no puede editar la wiki no la cambia
+		if err := s.canEdit(ctx, p, who); err != nil {
+			return err
+		}
+	}
+	return s.conv.DocTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		n, err := q.DeleteWikiImage(ctx, store.DeleteWikiImageParams{ProjectID: p.ID, ID: id})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		if err := audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.WikiImageDelete, ResourceKind: "project", ResourceID: p.ID.String(),
+			IP: ip, Detail: map[string]any{"image": id.String()}}.By(who.Actor)); err != nil {
+			return err
+		}
+		return s.conv.Purged.Record(ctx, q, purgados.NewRow(purgados.Image, p.ID, id)) // lo último antes de confirmar
+	})
+}

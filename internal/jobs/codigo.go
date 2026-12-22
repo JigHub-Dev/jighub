@@ -34,6 +34,7 @@ func refreshPaths(ctx context.Context, q store.Querier, jd *jigd.Client, p store
 		slog.Info("índice de rutas completado", "proyecto", p.Slug, "cambios", fixed)
 	}
 	enqueueSymbols(ctx, p.ID)
+	enqueueDeps(ctx, p.ID)
 	if _, err := index.RefreshFacets(ctx, q, jd, p); err != nil { // lenguajes y licencia para filtrar Explorar; no frena el resto
 		slog.Warn("facetas de Explorar sin calcular", "proyecto", p.Slug, "error", err)
 	}

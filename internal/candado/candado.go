@@ -2,16 +2,16 @@
 // reparten lo que solo puede hacer uno (migrar, mandar correo, sondear jigd, rotar claves). Mientras se actualiza sin cortes hay
 // dos versiones a la vez, así que todo lo que no sea idempotente pasa por aquí.
 //
-// Cada cerrojo vive en una conexión propia, fuera del pool: si el proceso cae, PostgreSQL lo suelta solo y no queda nada que
-// limpiar. El esquema entra en la clave, así dos instalaciones en la misma base (o las pruebas, una por esquema) no se estorban.
+// Cada cerrojo vive en una conexión fuera del pool (los fijos comparten una, ver fijos.go): si el proceso cae, PostgreSQL lo
+// suelta solo y no queda nada que limpiar. El esquema entra en la clave, así dos instalaciones en la misma base (o las pruebas, una por esquema) no se estorban.
 //
 // Como cada uno cuesta una conexión de las que admite PostgreSQL (y al actualizar hay dos procesos), los de trabajo tienen tope
 // por proceso: un cuarto del pool, dos como poco. Para que el tope no pueda causar un abrazo mortal hay tres clases:
 //   - de turno (la de siempre): quien lo tiene puede pedir además uno interior;
 //   - interior (Interior): se toma con un turno en la mano; quien lo tiene no espera ningún otro cerrojo, así que siempre se
 //     suelta. Tiene su propio tope, igual de grande;
-//   - fija (Fijo, y siempre Compartido, ASolas y Lider): arranque, líder y pasadas periódicas, tan pocos por construcción que no
-//     se cuentan. El líder y el anuncio de proceso en marcha no se sueltan hasta apagar: con tope, ocuparían un hueco siempre.
+//   - fija (Fijo, y siempre Compartido, ASolas y Lider): arranque, líder y pasadas periódicas, todos en la misma conexión, así
+//     que no se cuentan. El líder y el anuncio de proceso en marcha no se sueltan hasta apagar: con tope, ocuparían un hueco siempre.
 //
 // Sin hueco no se espera dentro de la llamada: Intentar devuelve ErrLleno y Esperar lo vuelve a pedir hasta que venza ctx.
 package candado
@@ -30,8 +30,10 @@ import (
 
 // Cerrojo es un cerrojo tomado. Se suelta con Soltar (o solo, si la conexión muere).
 type Cerrojo struct {
-	conn  *pgx.Conn
-	hueco func() // devuelve el sitio bajo el tope, una sola vez
+	conn   *pgx.Conn
+	hueco  func() // devuelve el sitio bajo el tope, una sola vez
+	fijos  *fijos // los fijos: la conexión compartida y el nombre con que se tomó
+	nombre string
 }
 
 // ErrLleno dice que el proceso ya tiene todos los cerrojos de esa clase que puede tener a la vez.
@@ -88,8 +90,12 @@ func VersionDePropuesta(id uuid.UUID) uuid.UUID { return uuid.NewSHA1(id, []byte
 // propia abre una conexión aparte, con la configuración del pool y los latidos de TCP que permiten a PostgreSQL notar en cosa de
 // un minuto (y no en horas) que la máquina entera desapareció sin cerrarla. No sale del pool: arrancarla de él (Hijack) se salta
 // su BeforeClose, y el gancho de organizaciones (package rls) la recordaría para siempre.
-func propia(ctx context.Context, pool *pgxpool.Pool) (*pgx.Conn, error) {
-	conn, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig)
+func propia(ctx context.Context, pool *pgxpool.Pool, aplicacion string) (*pgx.Conn, error) {
+	cfg := pool.Config().ConnConfig // una copia
+	if aplicacion != "" {
+		cfg.RuntimeParams["application_name"] = aplicacion
+	}
+	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -106,12 +112,19 @@ func cerrar(ctx context.Context, conn *pgx.Conn) {
 	_ = conn.Close(c)
 }
 
-func intentar(ctx context.Context, pool *pgxpool.Pool, funcion, nombre string) (*Cerrojo, error) {
+func intentar(ctx context.Context, pool *pgxpool.Pool, compartido bool, nombre string) (*Cerrojo, error) {
+	if c, _ := ctx.Value(claseKey{}).(clase); c == fijo {
+		return fijosDe(pool).intentar(ctx, pool, compartido, nombre)
+	}
+	funcion := "pg_try_advisory_lock"
+	if compartido {
+		funcion += "_shared"
+	}
 	dejar, err := cupo(ctx, pool)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := propia(ctx, pool)
+	conn, err := propia(ctx, pool, "")
 	if err != nil {
 		dejar()
 		return nil, err
@@ -127,12 +140,12 @@ func intentar(ctx context.Context, pool *pgxpool.Pool, funcion, nombre string) (
 
 // Intentar toma el cerrojo exclusivo si está libre; si lo tiene otro devuelve nil sin error, y sin sitio bajo el tope, ErrLleno.
 func Intentar(ctx context.Context, pool *pgxpool.Pool, nombre string) (*Cerrojo, error) {
-	return intentar(ctx, pool, "pg_try_advisory_lock", nombre)
+	return intentar(ctx, pool, false, nombre)
 }
 
 // Compartido toma el cerrojo en modo compartido (lo pueden tener muchos a la vez) si nadie lo tiene exclusivo.
 func Compartido(ctx context.Context, pool *pgxpool.Pool, nombre string) (*Cerrojo, error) {
-	return intentar(Fijo(ctx), pool, "pg_try_advisory_lock_shared", nombre)
+	return intentar(Fijo(ctx), pool, true, nombre)
 }
 
 // Esperar toma el cerrojo exclusivo, esperando lo que haga falta o hasta que venza ctx. Pregunta cada poco en vez de quedarse
@@ -158,14 +171,21 @@ func Esperar(ctx context.Context, pool *pgxpool.Pool, nombre string) (*Cerrojo, 
 
 // Vivo dice si el cerrojo sigue siendo de este proceso (la conexión responde). Un reinicio de PostgreSQL lo pierde.
 func (c *Cerrojo) Vivo(ctx context.Context) bool {
+	if c.fijos != nil {
+		return c.fijos.vivo(ctx, c.conn)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	return c.conn.Ping(ctx) == nil
 }
 
-// Soltar libera el cerrojo cerrando su conexión. Se puede llamar sobre un nil.
+// Soltar libera el cerrojo (cierra su conexión si es suya sola). Se puede llamar sobre un nil.
 func (c *Cerrojo) Soltar(ctx context.Context) {
 	if c == nil {
+		return
+	}
+	if c.fijos != nil {
+		c.fijos.soltar(ctx, c)
 		return
 	}
 	cerrar(ctx, c.conn)

@@ -8,10 +8,10 @@ import (
 	"net/http"
 	"strings"
 
-	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/live"
+	"jighub/internal/md"
 	"jighub/internal/store"
 )
 
@@ -32,6 +32,8 @@ type AgentBrief struct {
 	Agent string
 	issues.Encargo
 	Outsider bool // quien abrió el issue no es miembro del proyecto
+	// Written es el texto tal como está escrito, ya escapado y con lo invisible marcado. Solo si el encargo quitó algo.
+	Written string
 }
 
 // liveOfIssue calcula el estado vivo. Un anónimo no ve carpetas, tareas ni reparos (decisión 7 de COMUNIDAD §3): sin cuenta el
@@ -56,7 +58,7 @@ func (s *Server) agentBriefs(ctx context.Context, ref ProjectRef, i issues.Issue
 	if !s.jigFolders() || !l.Idle() {
 		return nil
 	}
-	cv, err := s.conv.Load(ctx, issueSubject(ref, i.Number), conv.Viewer{})
+	desc, err := s.conv.Description(ctx, issueSubject(ref, i.Number))
 	if err != nil {
 		slog.WarnContext(ctx, "no se pudo leer la descripción para el encargo", "error", err)
 		return nil
@@ -71,8 +73,11 @@ func (s *Server) agentBriefs(ctx context.Context, ref ProjectRef, i issues.Issue
 	}
 	out := make([]AgentBrief, len(l.Agents))
 	for k, a := range l.Agents {
-		e := issues.Brief(ctx, a, ref.Project.JigdProject, url, i, cv.Description.Raw, pruebas)
+		e := issues.Brief(ctx, a, ref.Project.JigdProject, url, i, desc.Raw, pruebas)
 		out[k] = AgentBrief{Agent: a, Encargo: e, Outsider: outsider}
+		if e.HiddenBody || e.HiddenOther {
+			out[k].Written = md.MarkHidden("Agente: " + a + "\nAutor: " + i.Author.Name + "\nTítulo: " + i.Title + "\n\n" + desc.Raw)
+		}
 	}
 	return out
 }

@@ -28,6 +28,7 @@ type fake struct {
 	approval string
 	created  int64          // lo que `project_info` dice que se creó el proyecto (0: no lo dice)
 	decided  map[string]any // una aprobación ya decidida, tal como la lista jig (state, decision, tx…)
+	records  []any          // lo que contesta `log`, del más nuevo al más viejo
 	gen      int            // sube con cada cambio: `folders` lo devuelve para que el Watcher vea que algo cambió y relea el tablero
 }
 
@@ -87,7 +88,7 @@ func serve(t *testing.T, f *fake) *jigd.Client {
 			}
 			return map[string]any{"approvals": []any{map[string]any{"id": f.approval, "agent": "bea", "state": "pending", "motive": "zona", "created_unix_ms": 5}}}
 		case "log":
-			return map[string]any{"project": "jig", "tip": 3, "records": []any{}}
+			return map[string]any{"project": "jig", "tip": 3, "records": append([]any{}, f.records...)}
 		case "show": // la reversión @3, con el informe del verificador
 			return map[string]any{"tx": 3, "time_unix_ms": now, "kind": map[string]any{"type": "revert", "of": 2}, "report": map[string]any{"revert": 3, "time_ms": now}}
 		}

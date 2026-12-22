@@ -74,8 +74,18 @@ func TestInvitacionCorrientePideElCorreo(t *testing.T) {
 			if w := register(t, p, path+"/inicio", path+"/fin", map[string]string{"handle": "eva"}); w.Code != 200 || p.jar[auth.CookieName] == nil {
 				t.Fatalf("alta con invitación: %d %s", w.Code, w.Body.String())
 			}
-			if n := p.cuenta(t, `SELECT count(*) FROM users u JOIN org_members m ON m.user_id = u.id WHERE u.handle = 'eva' AND u.email = 'eva@prueba.test' AND m.role = 'reader'`); n != 1 {
-				t.Fatalf("la cuenta nace con su correo y en la organización: %d", n)
+			const miembro = `SELECT count(*) FROM users u JOIN org_members m ON m.user_id = u.id WHERE u.handle = 'eva' AND u.email = 'eva@prueba.test' AND m.role = 'reader'`
+			if n := p.cuenta(t, miembro); n != 0 {
+				t.Fatalf("crear la cuenta no acepta nada: %d", n)
+			}
+			// Vuelve a la invitación y la acepta a mano; el GET no basta.
+			expect(t, p.visit(t, path), 200, "Aceptar como @eva")
+			if n := p.cuenta(t, miembro); n != 0 {
+				t.Fatalf("abrir la página no acepta nada: %d", n)
+			}
+			goesTo(t, p.send(t, path+"/aceptar", url.Values{}), "/proyectos")
+			if n := p.cuenta(t, miembro); n != 1 {
+				t.Fatalf("aceptada, entra en la organización: %d", n)
 			}
 		})
 	}

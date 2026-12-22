@@ -137,7 +137,8 @@ type ProfileEditVM struct {
 	StatusUntil time.Time // cero: no vence
 	Links       [community.MaxProfileLinks]LinkSlot
 
-	Visibility *OrgVisibilityVM // solo en organizaciones (organizaciones_privadas.go)
+	Visibility  *OrgVisibilityVM // solo en organizaciones (organizaciones_privadas.go)
+	Discussions *OrgDiscChoiceVM // solo en organizaciones, para sus dueños (org_discusiones.go)
 }
 
 type presTarget struct {
@@ -281,6 +282,7 @@ func (s *Server) presentationVM(r *http.Request, t *presTarget) ProfileEditVM {
 	}
 	if t.kind == "org" && t.home != nil {
 		vm.Visibility = s.orgVisibilityOf(r, t.home.ID, t.blocked)
+		vm.Discussions = s.orgDiscussionsChoice(r, *t.home)
 	}
 	return vm
 }
@@ -362,7 +364,7 @@ func (s *Server) presentationParse(r *http.Request, t *presTarget) (func(context
 		}
 		id, err := uuid.Parse(v)
 		if err != nil || !ok[v] {
-			return nil, errString("Ese proyecto no se puede fijar aquí: solo públicos, de tus organizaciones o donde tienes lands.")
+			return nil, errString("Ese proyecto no se puede fijar aquí: solo públicos, de tus organizaciones o donde ya entraron cambios tuyos.")
 		}
 		ids = append(ids, id)
 	}

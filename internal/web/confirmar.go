@@ -135,7 +135,8 @@ type ConfirmField struct {
 }
 
 // confirmSecrets son los campos de los formularios protegidos que llevan un secreto escrito a mano.
-var confirmSecrets = map[string]string{"client_secret": "Secreto del cliente", "token": "Token de acceso"}
+var confirmSecrets = map[string]string{"client_secret": "Secreto del cliente", "token": "Token de acceso",
+	"token_destino": "Token del receptor", "s3_secreto": "Clave secreta del cubo"}
 
 // confirmFields copia los campos de un formulario. Con prefix, solo los que lo llevan (y se les quita).
 func confirmFields(form url.Values, prefix string) []ConfirmField {

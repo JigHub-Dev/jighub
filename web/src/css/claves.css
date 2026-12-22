@@ -1,0 +1,20 @@
+/* Claves filtradas: estado de la revisión y lista de hallazgos (la lista y los botones son .filas y .fila de siempre). */
+
+.claves-revision { max-width: var(--medida-lectura); color: var(--texto-2); font-size: var(--t-pequeno); margin: 0 0 var(--e2) }
+.claves .filas { margin-top: var(--e4) }
+.clave-fila { align-items: flex-start }
+.clave-fila .fila-id { align-items: flex-start; flex-basis: 26rem }
+.clave-fila .fila-id > .i { flex: none; margin-top: 3px; color: var(--texto-3) }
+.clave-fila .clave-pista { margin-left: var(--e2); font: 400 var(--t-codigo)/1.5 var(--f-codigo); color: var(--texto-2); overflow-wrap: anywhere }
+.claves .seccion { margin-top: var(--e8) }
+.clave-fila:target { background: var(--sup-activa) }
+@media (max-width: 700px), (pointer: coarse) {
+  .claves .btn-pequeno, .claves .marca-fila { min-height: 44px }
+  /* Los enlaces de la línea de datos se pulsan en 44px sin separar las líneas. */
+  .clave-fila small a { display: inline-block; padding: var(--e3); margin: calc(-1 * var(--e3)); line-height: 20px }
+}
+
+/* Reportes de seguridad: el texto ajeno se enseña con sus saltos de línea y sin desbordar. */
+.reporte-texto { white-space: pre-wrap; overflow-wrap: anywhere; max-width: var(--medida-lectura) }
+.reportes .seccion > form + form { margin-top: var(--e4) }
+.reporte-mensaje { margin-bottom: var(--e4) }

@@ -24,3 +24,16 @@ func DiaHora(t time.Time) string {
 	}
 	return Dia(t) + t.Format(", 15:04")
 }
+
+// Limite escribe, en UTC, el instante en que algo deja de valer. Las 00:00 se escriben como las 24:00 del día anterior, que es
+// como lo piensa quien eligió el día.
+func Limite(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	t = t.UTC()
+	if t.Equal(t.Truncate(24 * time.Hour)) {
+		return Dia(t.AddDate(0, 0, -1)) + " a las 24:00 UTC"
+	}
+	return Dia(t) + " a las " + t.Format("15:04") + " UTC"
+}

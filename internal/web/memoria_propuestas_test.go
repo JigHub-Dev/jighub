@@ -37,7 +37,7 @@ type leido struct{ si bool }
 
 func (l *leido) Read([]byte) (int, error) { l.si = true; return 0, io.EOF }
 
-// Ver una propuesta sin memoria contesta 503, y aplicar una sugerencia la pide antes del cerrojo del comentario: con el cerrojo
+// Ver una propuesta sin memoria contesta 503, y aplicar una sugerencia la pide antes del cerrojo de la conversación: con el cerrojo
 // ocupado y sin memoria contesta igual, en vez de quedarse esperando con él.
 func TestPropuestaSinMemoria(t *testing.T) {
 	e := newEnv(t)
@@ -47,7 +47,11 @@ func TestPropuestaSinMemoria(t *testing.T) {
 		t.Fatalf("crear: %d", w.Code)
 	}
 	comment := uuid.NewString()
-	unlock := e.srv.Proposals().LockSuggestion(comment)
+	pj, err := e.q.GetProject(context.Background(), store.GetProjectParams{OrgID: mustOrg(t, e).ID, Slug: "jig"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock := e.srv.Proposals().LockSuggestions(pj.ID, "proposal", "1")
 	defer unlock()
 	llenarMemoria(t)
 	for _, path := range []string{"/equipo/jig/propuestas/1", "/equipo/jig/propuestas/1/diff.json", "/equipo/jig/propuestas/1/actualizar"} {

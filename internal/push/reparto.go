@@ -1,0 +1,366 @@
+package push
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"strings"
+	"time"
+	_ "time/tzdata" // las horas de silencio van en la zona de cada dispositivo, también en una imagen sin zonas
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"jighub/internal/authz"
+	"jighub/internal/notify"
+	"jighub/internal/store"
+)
+
+const (
+	margin      = 10 * time.Second // lo más reciente se deja: puede haber filas anteriores aún sin confirmar
+	between     = time.Minute      // un envío por dispositivo y minuto
+	maxFailures = 10
+	maxWait     = time.Hour
+	perPass     = 200 // dispositivos por pasada
+	perDevice   = 100 // avisos de cada tipo que se miran de una vez
+	inbox       = "/avisos"
+)
+
+// Las tres clases que se pueden elegir. No hay más.
+const (
+	classBroken = iota
+	classReview
+	classMention
+)
+
+var classTitle = [...]string{"Algo se rompió", "Te piden revisión o aprobación", "Te mencionaron"}
+
+func classOf(kind string) (int, bool) {
+	switch kind {
+	case "incidente", "reversion", "reparacion", "atascado":
+		return classBroken, true
+	case "aprobacion", "propuesta", "review_request":
+		return classReview, true
+	case "mencion", "mention":
+		return classMention, true
+	}
+	return 0, false
+}
+
+func wants(d store.PushDevice, class int) bool {
+	return [...]bool{d.Broken, d.Review, d.Mentions}[class]
+}
+
+type item struct {
+	class                  int
+	title, body, path, tag string
+}
+
+// message es la carga que recibe sw.js.
+type message struct {
+	T   string `json:"t"`
+	B   string `json:"b"`
+	U   string `json:"u"`
+	Tag string `json:"tag"`
+}
+
+// Flush manda a cada dispositivo al que le toca lo que tiene sin avisar, junto en un solo envío. Devuelve cuántos salieron. Un
+// envío que falla queda anotado en su dispositivo; solo los fallos de la base se devuelven.
+func (s *Service) Flush(ctx context.Context) (int, error) {
+	due, err := s.q.ListDuePushDevices(ctx, store.ListDuePushDevicesParams{MarginSeconds: int32(s.Margin / time.Second), MaxRows: perPass})
+	if err != nil {
+		return 0, err
+	}
+	sent, errs := 0, []error(nil)
+	for _, row := range due {
+		if ctx.Err() != nil {
+			break
+		}
+		ok, err := s.deliver(ctx, row.PushDevice, row.Cutoff)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if ok {
+			sent++
+		}
+	}
+	return sent, errors.Join(errs...)
+}
+
+// current relee un dispositivo: la lista se leyó al empezar la tanda y desde entonces pudo cerrarse la sesión, quitarse o cambiar
+// lo que quiere. ok es falso si ya no hay que enviarle.
+func (s *Service) current(ctx context.Context, d store.PushDevice) (now store.PushDevice, ok bool, err error) {
+	now, err = s.q.GetPushDevice(ctx, store.GetPushDeviceParams{ID: d.ID, UserID: d.UserID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return now, false, nil
+	}
+	return now, err == nil, err
+}
+
+// unchanged dice si lo armado para a sigue valiendo para b: misma sesión (con ella se miraron los permisos), misma dirección y
+// mismas preferencias.
+func unchanged(a, b store.PushDevice) bool {
+	sameMinute := func(x, y *int16) bool { return x == nil && y == nil || x != nil && y != nil && *x == *y }
+	return bytes.Equal(a.SessionTokenHash, b.SessionTokenHash) && a.Endpoint == b.Endpoint && a.ShowText == b.ShowText &&
+		a.Broken == b.Broken && a.Review == b.Review && a.Mentions == b.Mentions &&
+		sameMinute(a.QuietFrom, b.QuietFrom) && sameMinute(a.QuietTo, b.QuietTo)
+}
+
+func (s *Service) deliver(ctx context.Context, listed store.PushDevice, cutoff pgtype.Timestamptz) (bool, error) {
+	d, ok, err := s.current(ctx, listed)
+	if !ok {
+		return false, err
+	}
+	// En silencio no se mira nada ni se avanza: al terminar sale todo junto.
+	if until, quiet := quietUntil(s.Now(), d); quiet {
+		return false, s.q.PushPostpone(ctx, store.PushPostponeParams{ID: d.ID, NextAt: pgtype.Timestamptz{Time: until, Valid: true}})
+	}
+	items, full, err := s.pending(ctx, d, cutoff)
+	if err != nil {
+		return false, err
+	}
+	if len(items) == 0 {
+		return false, s.q.PushNothing(ctx, store.PushNothingParams{ID: d.ID, SeenUntil: cutoff})
+	}
+	payload, err := encode(compose(items, d.ShowText, full))
+	if err != nil {
+		return false, err
+	}
+	// Otra vez justo antes de enviar. Si algo cambió, se arma de nuevo en la pasada siguiente.
+	if latest, ok, err := s.current(ctx, d); !ok || !unchanged(d, latest) {
+		return false, err
+	}
+	sendErr := s.Sender.Send(ctx, Subscription{Endpoint: d.Endpoint, P256dh: d.P256dh, Auth: d.Auth}, payload)
+	if sendErr != nil && ctx.Err() != nil {
+		return false, nil // se acabó la tanda: no es un fallo del dispositivo
+	}
+	return sendErr == nil, s.record(context.WithoutCancel(ctx), d, cutoff, sendErr)
+}
+
+func (s *Service) record(ctx context.Context, d store.PushDevice, cutoff pgtype.Timestamptz, sendErr error) error {
+	var busy *BusyError
+	switch {
+	case sendErr == nil:
+		return s.q.PushDelivered(ctx, store.PushDeliveredParams{ID: d.ID, SeenUntil: cutoff, WaitSeconds: int32(between / time.Second)})
+	case errors.Is(sendErr, ErrGone):
+		return s.q.DropPushDevice(ctx, store.DropPushDeviceParams{ID: d.ID, Endpoint: d.Endpoint})
+	case errors.As(sendErr, &busy):
+		at := s.Now().Add(min(max(busy.After, between), maxWait))
+		return s.q.PushPostpone(ctx, store.PushPostponeParams{ID: d.ID, NextAt: pgtype.Timestamptz{Time: at, Valid: true}})
+	}
+	slog.Warn("push: no salió un aviso", "dispositivo", d.ID, "fallos", d.Failures+1, "error", sendErr)
+	if d.Failures+1 >= maxFailures {
+		return s.q.DropPushDevice(ctx, store.DropPushDeviceParams{ID: d.ID, Endpoint: d.Endpoint})
+	}
+	wait := min(between<<min(d.Failures, 6), maxWait)
+	return s.q.PushFailed(ctx, store.PushFailedParams{ID: d.ID, WaitSeconds: int32(wait / time.Second)})
+}
+
+// as es el contexto con el que se pregunta por los permisos: la sesión de la que cuelga el dispositivo, con lo que exija («solo
+// con SSO») o recorte (sesión nacida del SSO de una organización). El uuid es esa organización, o Nil si no está recortada.
+func (s *Service) as(ctx context.Context, session []byte) (context.Context, uuid.UUID, error) {
+	ctx = authz.WithSession(ctx, session)
+	if s.Cloud {
+		ctx = authz.OnlyAdminEnterprise(ctx)
+	}
+	row, err := s.q.GetSessionSSOScope(ctx, session)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ctx, uuid.Nil, nil
+	} else if err != nil {
+		return ctx, uuid.Nil, err
+	}
+	if row.WholeAccount && !s.Cloud {
+		return ctx, uuid.Nil, nil
+	}
+	return authz.WithSSOSession(ctx, authz.SSOSession{UserID: row.UserID, OrgID: row.OrgID, Open: true, Narrow: true}), row.OrgID, nil
+}
+
+// pending es lo que hay que contarle a un dispositivo hasta el corte: de sus clases y de proyectos que esa persona puede leer
+// ahora. full dice que había más de lo que se miró.
+func (s *Service) pending(ctx context.Context, d store.PushDevice, cutoff pgtype.Timestamptz) (items []item, full bool, err error) {
+	u, err := s.q.GetUser(ctx, d.UserID)
+	if err != nil {
+		return nil, false, err
+	}
+	if u.DisabledAt.Valid {
+		return nil, false, nil
+	}
+	as, onlyOrg, err := s.as(ctx, d.SessionTokenHash)
+	if err != nil {
+		return nil, false, err
+	}
+	actor, reader := authz.ActorOf(u), notify.NewReader(s.q)
+	reads := func(project, org uuid.UUID) (bool, error) {
+		if onlyOrg != uuid.Nil && org != onlyOrg {
+			return false, nil
+		}
+		return reader.Reads(as, actor, project)
+	}
+	seen := map[string]bool{} // una mención puede estar como aviso y en la conversación
+	add := func(it item) {
+		if it.path != inbox && seen[it.path] {
+			return
+		}
+		seen[it.path] = true
+		items = append(items, it)
+	}
+	notices, err := s.q.ListPushNotices(ctx, store.ListPushNoticesParams{UserID: d.UserID, Since: d.SeenUntil, Upto: cutoff, MaxRows: perDevice})
+	if err != nil {
+		return nil, false, err
+	}
+	for _, n := range notices {
+		class, ok := classOf(n.Kind)
+		if !ok || !wants(d, class) {
+			continue
+		}
+		if ok, err := reads(n.ProjectID, n.OrgID); err != nil {
+			return nil, false, err
+		} else if !ok {
+			continue
+		}
+		add(item{class: class, title: notify.WithProject(n.OrgSlug+"/"+n.ProjectSlug, n.Title), body: n.Body, path: safePath(n.Href), tag: fmt.Sprintf("n%d", n.ID)})
+	}
+	conv, err := s.q.ListPushConvNotices(ctx, store.ListPushConvNoticesParams{UserID: d.UserID, Since: d.SeenUntil, Upto: cutoff, MaxRows: perDevice})
+	if err != nil {
+		return nil, false, err
+	}
+	for _, n := range conv {
+		class, ok := classOf(n.Kind)
+		if !ok || !wants(d, class) {
+			continue
+		}
+		if ok, err := reads(n.ProjectID, n.OrgID); err != nil {
+			return nil, false, err
+		} else if !ok {
+			continue
+		}
+		ref, path := n.SubjectKind+" "+n.SubjectKey, inbox
+		if s.Subject != nil {
+			if r, p := s.Subject(n.SubjectKind, n.SubjectKey); r != "" {
+				ref, path = r, "/"+url.PathEscape(n.OrgSlug)+"/"+url.PathEscape(n.ProjectSlug)+p
+				if n.CommentID != nil {
+					path += "#c-" + n.CommentID.String()
+				}
+			}
+		}
+		verb := "te pidió revisar"
+		if n.Kind == "mention" {
+			verb = "te mencionó en"
+		}
+		title := notify.WithProject(n.OrgSlug+"/"+n.ProjectSlug, n.FromName+" "+verb+" "+ref)
+		add(item{class: class, title: title, body: n.Excerpt, path: safePath(path), tag: "c" + n.ID.String()})
+	}
+	return items, len(notices) == perDevice || len(conv) == perDevice, nil
+}
+
+// encode pasa el aviso a JSON; si no cabe, va sin texto y lleva a los avisos.
+func encode(m message) ([]byte, error) {
+	b, err := json.Marshal(m)
+	if err == nil && len(b) > maxPayload {
+		m.B, m.U = "", inbox
+		b, err = json.Marshal(m)
+	}
+	return b, err
+}
+
+// safePath deja solo una ruta de jighub; sw.js, además, no abre nada de otro origen.
+func safePath(p string) string {
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.Contains(p, "\\") || len(p) > 512 {
+		return inbox
+	}
+	return p
+}
+
+// compose arma el aviso. Sin showText no lleva nada de lo avisado: solo la clase y cuántos.
+func compose(items []item, showText, full bool) message {
+	if len(items) == 1 {
+		it := items[0]
+		m := message{T: classTitle[it.class], B: "Toca para verlo en jighub.", U: it.path, Tag: it.tag}
+		if showText {
+			m.T, m.B = clip(it.title, 120), clip(it.body, 300)
+			if m.B == "" {
+				m.B = classTitle[it.class]
+			}
+		}
+		return m
+	}
+	m := message{T: fmt.Sprintf("%d avisos nuevos", len(items)), U: inbox, Tag: "resumen"}
+	if full {
+		m.T = "Muchos avisos nuevos"
+	}
+	var lines []string
+	if showText {
+		for _, it := range items[:min(len(items), 3)] {
+			lines = append(lines, clip(it.title, 90))
+		}
+		if rest := len(items) - len(lines); rest > 0 {
+			lines = append(lines, fmt.Sprintf("y %d más", rest))
+		}
+	} else {
+		var count [len(classTitle)]int
+		for _, it := range items {
+			count[it.class]++
+		}
+		for class, n := range count {
+			if n > 0 {
+				lines = append(lines, fmt.Sprintf("%s: %d", classTitle[class], n))
+			}
+		}
+	}
+	m.B = strings.Join(lines, "\n")
+	return m
+}
+
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+// quietUntil dice si ahora son horas de silencio del dispositivo y cuándo terminan.
+func quietUntil(now time.Time, d store.PushDevice) (time.Time, bool) {
+	if d.QuietFrom == nil || d.QuietTo == nil || *d.QuietFrom == *d.QuietTo {
+		return time.Time{}, false
+	}
+	loc, err := time.LoadLocation(d.Tz)
+	if err != nil {
+		loc = time.UTC
+	}
+	t := now.In(loc)
+	m, from, to := t.Hour()*60+t.Minute(), int(*d.QuietFrom), int(*d.QuietTo)
+	if from < to && (m < from || m >= to) || from > to && m < from && m >= to {
+		return time.Time{}, false
+	}
+	end := time.Date(t.Year(), t.Month(), t.Day(), to/60, to%60, 0, 0, loc)
+	if !end.After(t) {
+		end = time.Date(t.Year(), t.Month(), t.Day()+1, to/60, to%60, 0, 0, loc)
+	}
+	return end, true
+}
+
+// Test manda el aviso de prueba a un dispositivo de la cuenta, sin mirar el silencio: se pide a propósito.
+func (s *Service) Test(ctx context.Context, user, device uuid.UUID) error {
+	d, err := s.q.GetPushDevice(ctx, store.GetPushDeviceParams{ID: device, UserID: user})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(message{T: "Aviso de prueba", B: "Este dispositivo recibe los avisos de jighub.", U: "/ajustes/telefono", Tag: "prueba"})
+	if err != nil {
+		return err
+	}
+	err = s.Sender.Send(ctx, Subscription{Endpoint: d.Endpoint, P256dh: d.P256dh, Auth: d.Auth}, payload)
+	if errors.Is(err, ErrGone) {
+		if derr := s.q.DropPushDevice(context.WithoutCancel(ctx), store.DropPushDeviceParams{ID: d.ID, Endpoint: d.Endpoint}); derr != nil {
+			return derr
+		}
+	}
+	return err
+}

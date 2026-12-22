@@ -1,0 +1,28 @@
+package web
+
+import "jighub/internal/web/ui"
+
+templ citePageView(vm CitationVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Cómo citar</h1>
+					<p>Sale del archivo <a class="mono" href={ templ.SafeURL(vm.Ref.Base() + "/archivo/" + vm.Path) }>{ vm.Path }</a>, que escribe quien mantiene el proyecto.</p>
+				</div>
+			</header>
+			if vm.Error != "" {
+				@ui.EmptyState("No se pudo armar la cita", vm.Error, nil)
+			} else {
+				<section class="seccion" aria-labelledby="cita-t">
+					<h2 id="cita-t">Texto</h2>
+					<p>{ vm.Text }</p>
+				</section>
+				<section class="seccion" aria-labelledby="bib-t">
+					<h2 id="bib-t">BibTeX</h2>
+					<pre class="mono" tabindex="0">{ vm.BibTeX }</pre>
+				</section>
+			}
+		</div>
+	}
+}

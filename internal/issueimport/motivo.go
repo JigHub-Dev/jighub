@@ -79,6 +79,9 @@ func (c *Core) transport(ctx context.Context, err error) error {
 	return c.technical(msg, err)
 }
 
+// Stop es un motivo para parar una importación que quien la pidió puede leer (lo usa la comprobación de la web).
+func Stop(msg string) error { return &plainErr{msg: msg} }
+
 // Reason es el motivo de un fallo como se le dice a la persona. Los errores escritos para ella pasan tal cual; del resto solo se
 // dice que falló jighub, y el detalle queda en el registro.
 func Reason(err error) string {
@@ -117,7 +120,7 @@ func Reason(err error) string {
 	case errors.Is(err, authz.ErrDiskFull):
 		return authz.DiskFullMessage
 	}
-	for _, known := range []error{md.ErrUnreadable, md.ErrUnavailable, issues.ErrImportTitle, labels.ErrName, labels.ErrColor, labels.ErrDesc, labels.ErrTaken} {
+	for _, known := range []error{issues.ErrSectionOff, md.ErrUnreadable, md.ErrUnavailable, issues.ErrImportTitle, labels.ErrName, labels.ErrColor, labels.ErrDesc, labels.ErrTaken} {
 		if errors.Is(err, known) {
 			return known.Error()
 		}

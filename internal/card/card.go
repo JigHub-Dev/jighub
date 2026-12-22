@@ -16,6 +16,8 @@ import (
 	"sync"
 	"unicode"
 
+	"jighub/internal/marca"
+
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/gomono"
@@ -43,6 +45,7 @@ type Data struct {
 	Kicker      string   // «Proyecto público», «Persona», «Agente», «Organización»
 	Prefix      string   // «equipo / » en gris delante del nombre; vacío en cuentas
 	Title       string   // nombre del proyecto o de la cuenta
+	Title2      string   // segundo renglón del título; solo la tarjeta del sitio, cuyo título es una frase
 	Description string   // hasta dos líneas
 	Topics      []string // píldoras, las que quepan
 	Kind        string   // KindOK | KindRed | KindNeutro
@@ -54,7 +57,8 @@ type Data struct {
 // Key es un resumen estable de lo que se dibuja.
 func (d Data) Key() string {
 	h := sha256.New()
-	for _, s := range append([]string{d.Kicker, d.Prefix, d.Title, d.Description, d.Kind, d.Headline, d.Footer}, append(append([]string{}, d.Topics...), append([]string{"|"}, d.Facts...)...)...) {
+	h.Write([]byte(marca.Version()))
+	for _, s := range append([]string{d.Kicker, d.Prefix, d.Title, d.Title2, d.Description, d.Kind, d.Headline, d.Footer}, append(append([]string{}, d.Topics...), append([]string{"|"}, d.Facts...)...)...) {
 		h.Write([]byte(s))
 		h.Write([]byte{0})
 	}
@@ -70,7 +74,6 @@ var (
 	cTexto2    = rgb(0x44, 0x48, 0x4E)
 	cTexto3    = rgb(0x60, 0x63, 0x6A)
 	cAccion    = rgb(0x15, 0x6C, 0xDD)
-	cAccionSob = rgb(0xFF, 0xFF, 0xFF)
 	cOK        = rgb(0x00, 0x6E, 0x30)
 	cOKFondo   = rgb(0xDC, 0xF9, 0xE1)
 	cRojo      = rgb(0xAC, 0x26, 0x2A)
@@ -289,12 +292,8 @@ func Render(d Data) ([]byte, error) {
 	draw.Draw(img, img.Bounds(), image.NewUniform(cLienzo), image.Point{}, draw.Src)
 
 	// Cabecera: la marca a la izquierda y el tipo de página a la derecha.
-	mark := image.Rect(m, 70, m+44, 114)
-	fillRRect(img, mark, 10, cAccion)
-	stroke(img, float64(m+16), float64(mark.Min.Y+11), float64(m+16), float64(mark.Max.Y-11), 4, cAccionSob)
-	stroke(img, float64(m+16), float64(mark.Min.Y+23), float64(m+29), float64(mark.Min.Y+13), 4, cAccionSob)
-	fillCircle(img, float64(m+29), float64(mark.Min.Y+13), 3.5, cAccionSob)
-	text(img, face(sBold, 34), "jighub", m+58, 105, cTexto)
+	const brand = 0.27 // de las ascendentes a la línea base, 44 px: de 70 a 114
+	marca.Logo.Paint(img, m-20*brand, 70-40*brand, brand, cTexto)
 	if k := clean(d.Kicker, sReg); k != "" {
 		f := face(sReg, 24)
 		w := width(f, k) + 40
@@ -309,11 +308,12 @@ func Render(d Data) ([]byte, error) {
 	if prefix != "" {
 		prefix += " "
 	}
+	title2 := clean(d.Title2, sBold)
 	maxW := W - 2*m
 	var tf font.Face
 	for _, size := range []int{80, 72, 64, 56, 48, 44} {
 		tf = face(sBold, size)
-		if width(tf, prefix)+width(tf, title) <= maxW {
+		if width(tf, prefix)+width(tf, title) <= maxW && width(tf, title2) <= maxW {
 			break
 		}
 	}
@@ -326,10 +326,16 @@ func Render(d Data) ([]byte, error) {
 	text(img, tf, prefix, m, 232, cTexto3)
 	text(img, tf, title, m+width(tf, prefix), 232, cTexto)
 
+	descY := 300
+	if title2 != "" {
+		text(img, tf, fit(tf, title2, maxW), m, 320, cTexto)
+		descY = 408
+	}
+
 	// Descripción: dos líneas como mucho.
 	df := face(sReg, 34)
 	for i, ln := range wrap(df, clean(d.Description, sReg), maxW, 2) {
-		text(img, df, ln, m, 300+i*48, cTexto2)
+		text(img, df, ln, m, descY+i*48, cTexto2)
 	}
 
 	// Temas: las píldoras que caben en una línea.

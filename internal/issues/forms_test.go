@@ -215,3 +215,54 @@ func TestBuildCatalog(t *testing.T) {
 		t.Fatalf("config rota: %+v", cat)
 	}
 }
+
+// Casillas obligatorias una a una, valor inicial y el cuerpo de la vista previa.
+func TestFormRequiredOptionsAndValues(t *testing.T) {
+	src := "name: a\nbody:\n" +
+		"  - type: input\n    id: v\n    label: Versión\n    value: \"@8\\u202e1\"\n    required: true\n" +
+		"  - type: textarea\n    id: p\n    label: Pasos\n    value: |\n      1. Abro\n" +
+		"  - type: dropdown\n    id: g\n    label: Gravedad\n    options: [Alta, Baja]\n    value: Baja\n" +
+		"  - type: checkboxes\n    id: c\n    label: Antes\n    options:\n      - Probé\n      - label: Busqué\n        required: true\n      - label: Leí\n        required: false\n"
+	tpl, probs := ParseForm("x", []byte(src))
+	if len(probs) > 0 {
+		t.Fatal(probs)
+	}
+	c := tpl.Fields[3]
+	if len(c.Options) != 3 || !c.OptionRequired("Busqué") || c.OptionRequired("Probé") || c.OptionRequired("Leí") || c.Required {
+		t.Fatalf("opciones: %+v", c)
+	}
+	first := tpl.InitialAnswers()
+	if first["v"][0] != "@81" || first["p"][0] != "1. Abro" || first["g"][0] != "Baja" || len(first["c"]) != 0 {
+		t.Fatalf("valores iniciales: %v", first)
+	}
+	if tpl.Fields[2].Untouched() != "Baja" || c.Untouched() != "- [ ] Probé\n- [ ] Busqué\n- [ ] Leí" {
+		t.Fatalf("sin tocar: %q %q", tpl.Fields[2].Untouched(), c.Untouched())
+	}
+
+	// El servidor no rellena lo que no llega: el valor inicial es de la página.
+	_, errs := tpl.Compose(Answers{"c": {"Probé"}})
+	if errs["v"] == "" || errs["c"] != "Falta marcar «Busqué»." {
+		t.Fatalf("obligatorios: %v", errs)
+	}
+	body, errs := tpl.Draft(Answers{"c": {"Probé"}})
+	if len(errs) != 2 || !strings.Contains(body, "### Versión\n\n"+EmptyAnswer) || !strings.Contains(body, "- [x] Probé\n- [ ] Busqué") {
+		t.Fatalf("vista previa: %v\n%s", errs, body)
+	}
+	if body, errs = tpl.Compose(Answers{"v": {"@82"}, "c": {"Busqué"}}); len(errs) > 0 || !strings.Contains(body, "- [x] Busqué") {
+		t.Fatalf("completo: %v\n%s", errs, body)
+	}
+
+	for _, bad := range []struct{ name, src, want string }{
+		{"value ajeno", "name: a\nbody:\n  - type: dropdown\n    id: x\n    label: A\n    options: [a]\n    value: b\n", "una de sus `options`"},
+		{"value en casillas", "name: a\nbody:\n  - type: checkboxes\n    id: x\n    label: A\n    options: [a]\n    value: a\n", "no se usa en checkboxes"},
+		{"value largo", "name: a\nbody:\n  - type: input\n    id: x\n    label: A\n    value: " + strings.Repeat("a", maxInputRunes+1) + "\n", "pasa de"},
+		{"required en dropdown", "name: a\nbody:\n  - type: dropdown\n    id: x\n    label: A\n    options: [{label: a, required: true}]\n", "solo vale en checkboxes"},
+		{"clave desconocida", "name: a\nbody:\n  - type: checkboxes\n    id: x\n    label: A\n    options: [{label: a, requerido: true}]\n", "cada opción es"},
+		{"opción sin label", "name: a\nbody:\n  - type: checkboxes\n    id: x\n    label: A\n    options: [{required: true}]\n", "vacías o repetidas"},
+		{"opciones sin lista", "name: a\nbody:\n  - type: checkboxes\n    id: x\n    label: A\n    options: hola\n", "una lista"},
+	} {
+		if _, probs := ParseForm("x", []byte(bad.src)); !strings.Contains(strings.Join(probs, " | "), bad.want) {
+			t.Errorf("%s: esperaba «%s», salió %v", bad.name, bad.want, probs)
+		}
+	}
+}

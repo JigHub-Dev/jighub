@@ -35,7 +35,11 @@ func cuerpoHTML(body, base string) string {
 	var b strings.Builder
 	b.WriteString(`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
 		`<meta name="color-scheme" content="light dark"></head><body style="margin:0;padding:16px">` +
-		`<div style="max-width:600px;margin:0 auto;font:16px/1.5 system-ui,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere">`)
+		`<div style="max-width:600px;margin:0 auto;font:16px/1.5 system-ui,sans-serif">`)
+	if base != "" { // una imagen fija, igual para todos; bloqueada, queda su texto
+		b.WriteString(`<img src="` + html.EscapeString(base) + `/pwa/logo-correo.png" width="133" height="51" alt="jighub" style="display:block;margin:0 0 16px;border:0">`)
+	}
+	b.WriteString(`<div style="white-space:pre-wrap;overflow-wrap:anywhere">`)
 	last := 0
 	if base != "" {
 		for _, m := range regexp.MustCompile(regexp.QuoteMeta(base)+`/[^\s<>"]*`).FindAllStringIndex(body, -1) {
@@ -44,7 +48,7 @@ func cuerpoHTML(body, base string) string {
 			last = m[1]
 		}
 	}
-	b.WriteString(html.EscapeString(body[last:]) + "</div></body></html>")
+	b.WriteString(html.EscapeString(body[last:]) + "</div></div></body></html>")
 	return b.String()
 }
 

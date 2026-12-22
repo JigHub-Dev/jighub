@@ -1,0 +1,13 @@
+/* La lista de `@` y `#` junto al cursor (web/src/js/autocompletar.js). Solo tokens del sistema. */
+
+.autocompletar { position: fixed; z-index: 60; box-sizing: border-box; max-height: min(16rem, 40vh); overflow: auto; padding: var(--e1); border-radius: var(--r-panel); background: var(--sup-elevada); box-shadow: var(--sombra-flotante) }
+.autocompletar-op { display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; gap: var(--e0) var(--e2); padding: var(--e2) var(--e3); border-radius: var(--r-fila); cursor: pointer }
+.autocompletar-op:hover { background: var(--sup-hover) }
+.autocompletar-op[aria-selected='true'] { background: var(--sup-hover); outline: 2px solid var(--foco); outline-offset: -2px }
+.autocompletar-op b { font-weight: 600; overflow-wrap: anywhere }
+.autocompletar-op span { min-width: 0; overflow-wrap: anywhere }
+.autocompletar-op small { margin-left: auto; color: var(--texto-2); font-size: var(--t-pequeno) }
+
+@media (pointer: coarse) {
+  .autocompletar-op { min-height: 44px }
+}

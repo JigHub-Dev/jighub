@@ -1,13 +1,14 @@
 -- Invitaciones a una persona con cuenta (la nube): entrar en una organización o en un proyecto ajeno se acepta.
 
 -- name: CreateMemberInvite :one
-INSERT INTO org_member_invites (org_id, project_id, user_id, role, invited_by, from_directory, by_sso, expires_at)
-VALUES (sqlc.arg(org_id), sqlc.narg(project_id), sqlc.arg(user_id), sqlc.arg(role), sqlc.narg(invited_by), sqlc.arg(from_directory), sqlc.arg(by_sso), sqlc.arg(expires_at))
+INSERT INTO org_member_invites (org_id, project_id, user_id, role, invited_by, from_directory, by_sso, expires_at, access_expires_at)
+VALUES (sqlc.arg(org_id), sqlc.narg(project_id), sqlc.arg(user_id), sqlc.arg(role), sqlc.narg(invited_by), sqlc.arg(from_directory), sqlc.arg(by_sso), sqlc.arg(expires_at), sqlc.narg(access_expires_at))
 RETURNING *;
 
 -- La vigente de una organización por su identificador.
 -- name: GetMemberInvite :one
-SELECT * FROM org_member_invites WHERE id = $1 AND org_id = $2 AND outcome IS NULL AND expires_at > now();
+SELECT * FROM org_member_invites WHERE id = $1 AND org_id = $2 AND outcome IS NULL AND expires_at > now()
+    AND (access_expires_at IS NULL OR access_expires_at > now());
 
 -- name: GetPendingMemberInvite :one
 SELECT * FROM org_member_invites
@@ -17,9 +18,9 @@ SELECT * FROM org_member_invites
 -- name: CloseMemberInvite :execrows
 UPDATE org_member_invites SET outcome = sqlc.arg(outcome)::text, closed_at = now() WHERE id = sqlc.arg(id) AND outcome IS NULL;
 
--- Las vencidas dejan sitio a una nueva.
+-- Las vencidas, y las que darían un acceso que ya caducó, dejan sitio a una nueva.
 -- name: RevokeExpiredMemberInvites :exec
-UPDATE org_member_invites SET outcome = 'revoked', closed_at = now() WHERE org_id = $1 AND user_id = $2 AND outcome IS NULL AND expires_at <= now();
+UPDATE org_member_invites SET outcome = 'revoked', closed_at = now() WHERE org_id = $1 AND user_id = $2 AND outcome IS NULL AND (expires_at <= now() OR access_expires_at <= now());
 
 -- name: SetDirectoryInviteRole :exec
 UPDATE org_member_invites SET role = sqlc.arg(role) WHERE org_id = sqlc.arg(org_id) AND user_id = sqlc.arg(user_id) AND from_directory AND project_id IS NULL AND outcome IS NULL;
@@ -63,14 +64,15 @@ SELECT i.id, i.role, i.created_at, i.expires_at, u.handle, u.kind
  ORDER BY i.created_at DESC;
 
 -- name: ListProjectMemberInvites :many
-SELECT i.id, i.role, i.created_at, i.expires_at, u.handle, u.kind
+SELECT i.id, i.role, i.created_at, i.expires_at, i.access_expires_at, u.handle, u.kind
   FROM org_member_invites i JOIN users u ON u.id = i.user_id
  WHERE i.project_id = sqlc.arg(project)::uuid AND i.outcome IS NULL AND i.expires_at > now() AND u.deleted_at IS NULL
+   AND (i.access_expires_at IS NULL OR i.access_expires_at > now())
  ORDER BY i.created_at DESC;
 
 -- Las que una persona puede contestar: las suyas y las de los agentes de los que responde (con rls.Maintenance).
 -- name: ListMyMemberInvites :many
-SELECT i.id, i.role, i.expires_at, o.slug AS org_slug, o.name AS org_name,
+SELECT i.id, i.role, i.expires_at, i.access_expires_at, o.slug AS org_slug, o.name AS org_name,
        coalesce(p.slug, '')::text AS project_slug, coalesce(p.name, '')::text AS project_name,
        u.handle AS invitee, (u.id <> sqlc.arg(user_id)::uuid)::boolean AS for_agent,
        coalesce(b.handle, '')::text AS invited_by
@@ -81,6 +83,7 @@ SELECT i.id, i.role, i.expires_at, o.slug AS org_slug, o.name AS org_name,
   LEFT JOIN users b ON b.id = i.invited_by
  WHERE (u.id = sqlc.arg(user_id)::uuid OR (u.kind = 'agent' AND u.responsible_user_id = sqlc.arg(user_id)::uuid))
    AND i.outcome IS NULL AND i.expires_at > now() AND (i.from_directory OR b.disabled_at IS NULL)
+   AND (i.access_expires_at IS NULL OR i.access_expires_at > now())
    AND NOT (NOT i.from_directory AND EXISTS (SELECT 1 FROM user_blocks ub WHERE ub.blocker_id = sqlc.arg(user_id)::uuid AND ub.blocked_id = i.invited_by))
  ORDER BY i.created_at DESC
  LIMIT 100;

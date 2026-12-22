@@ -1,6 +1,9 @@
 package ui
 
-import "jighub/internal/web/static"
+import (
+	"jighub/internal/marca"
+	"jighub/internal/web/static"
+)
 
 // Header es la cabecera de todas las páginas con sesión de navegación: la ruta y lo personal, las pestañas y, donde la sección
 // lo tiene, el segundo nivel. Los contadores llevan id para refrescarse en vivo (Counter).
@@ -17,7 +20,7 @@ templ visitorHeader(p ShellProps) {
 	<header class="cab">
 		<div class="cab-fila">
 			<a class="marca" href={ templ.SafeURL(RutaInicio) } aria-label="jighub, inicio">
-				@Icon("tronco")
+				@Dibujo(marca.Logo, "logo", 27.6, "")
 			</a>
 			<div class="cab-der">
 				<a class="btn btn-pequeno btn-fantasma" href="/ayuda">Documentación</a>
@@ -33,7 +36,8 @@ templ appHeader(p ShellProps) {
 	<header class="cab">
 		<div class="cab-fila">
 			<a class="marca" href={ templ.SafeURL(RutaInicio) } aria-label="jighub, inicio">
-				@Icon("tronco")
+				@Dibujo(marca.Logo, "logo logo-ancho", 27.6, "")
+				@Dibujo(marca.Simbolo, "logo-corto", 24, "")
 			</a>
 			@route(p, cur)
 			<div class="cab-der">
@@ -49,7 +53,7 @@ templ appHeader(p ShellProps) {
 						<span class="cab-mirar-t">Para mirar</span>
 						@Counter("parami", Tally(p.Inbox), "pendientes")
 					</a>
-				} else {
+				} else if !p.SesionSinLeer {
 					<a class="btn btn-pequeno" href={ templ.SafeURL(RutaEntrar) } hx-boost="false">Entrar</a>
 				}
 				<button type="button" class="boton-icono cab-atajos" data-ayuda aria-label="Atajos de teclado" title="Atajos de teclado ( ? )">
@@ -68,7 +72,7 @@ templ appHeader(p ShellProps) {
 								<li>
 									<a class="subtab" href={ templ.SafeURL(it.Href) } { currentAttrs(it.Key == cur.sub, cur.subValue)... }>
 										<span data-t={ it.Label }>{ it.Label }</span>
-										if it.Key == "verificacion" {
+										if it.Key == "pruebas" {
 											@Counter("verde", p.Project.Data["verde"], "")
 										} else if it.Key == "tronco" {
 											@Counter("cambios", p.Project.Data["tronco"], "")
@@ -78,6 +82,21 @@ templ appHeader(p ShellProps) {
 							}
 						</ul>
 					</nav>
+					for _, it := range s.Sub {
+						if it.Key == cur.sub && len(it.Items) > 0 {
+							<nav class="cab-sub cab-tercer" aria-label={ "Apartados de " + it.Label } data-tira>
+								<ul class="cab-marco">
+									for _, leaf := range it.Items {
+										<li>
+											<a class="subtab" href={ templ.SafeURL(leaf.Href) } { currentAttrs(leaf.Key == cur.leaf, pageOr(cur))... }>
+												<span data-t={ leaf.Label }>{ leaf.Label }</span>
+											</a>
+										</li>
+									}
+								</ul>
+							</nav>
+						}
+					}
 				}
 			}
 			<div hidden hx-get={ p.Project.Base + "/contadores" } hx-trigger="jighub:vivo from:document" hx-swap="none transition:false"></div>

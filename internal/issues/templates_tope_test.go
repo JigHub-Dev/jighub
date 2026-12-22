@@ -23,12 +23,12 @@ func TestTemplateCatalogIsBounded(t *testing.T) {
 	for i := range 20000 {
 		many[fmt.Sprintf(dir+"a%05d.md", i)] = strings.Repeat("a", 4<<10)
 	}
-	jd.Import("muchas", many)
+	jd.Create("muchas", many)
 	big := map[string]string{}
 	for i := range 40 {
 		big[fmt.Sprintf(dir+"g%02d.md", i)] = strings.Repeat("g", 60<<10)
 	}
-	jd.Import("grandes", big)
+	jd.Create("grandes", big)
 	client := jigd.New(jd.Socket)
 
 	var before, after, held runtime.MemStats

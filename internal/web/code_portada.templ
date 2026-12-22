@@ -11,6 +11,9 @@ import (
 templ projectHead(vm HomeVM) {
 	<header class="cod-cab">
 		<div class="cod-nombre">
+			if vm.Image != "" {
+				<img class="cod-imagen" src={ vm.Image } alt="" width="48" height="32"/>
+			}
 			<h1>{ vm.Proj.Project.Name }</h1>
 			@nameMark(vm.Proj.Project.Name)
 			<span class="cod-vis">{ visLabel(ctx, vm.Proj.Project.Visibility, vm.Proj.Project.JigdProject) }</span>
@@ -188,6 +191,10 @@ templ codeBar(vm CodeVM) {
 				</div>
 			</details>
 			if vm.Proj.Trunk == "" && (vm.Path != "" || len(vm.Rows) > 0) {
+				<button type="button" class="btn" data-ir-archivo aria-haspopup="dialog" aria-keyshortcuts="t" title="Buscar un archivo por su nombre o su ruta ( t )">
+					@ui.Icon("search")
+					<span>Ir a un archivo</span>
+				</button>
 				@descargaMenu(vm.Proj.Base(), vm.Ref, vm.Path)
 			}
 		</div>
@@ -268,6 +275,30 @@ func greenWord(kind string) string {
 
 // acercaExtra son las secciones de «Acerca de» que vienen de la comunidad y de las versiones.
 templ acercaExtra(v *SocialVM, h *HomeExtra) {
+	if h != nil && len(h.Envs) > 0 {
+		<section class="acerca-b" aria-labelledby="acerca-ent">
+			<h3 id="acerca-ent"><a href={ templ.SafeURL(h.Base + "/entornos") }>Entornos</a></h3>
+			<ul class="acerca-entornos" role="list">
+				for _, e := range h.Envs {
+					<li>
+						<a href={ templ.SafeURL(h.Base + "/entornos/" + e.Name) }>{ e.Name }</a>
+						if e.Tx > 0 {
+							<a class="mono" href={ templ.SafeURL(txHref(h.Base, e.Tx)) }>{ txs(e.Tx) }</a>
+							@ui.TimeEl(e.At)
+							if e.Behind > 0 {
+								<a class="mut" href={ templ.SafeURL(h.Base + "/entornos/" + e.Name + "/subida") }>{ envCount(e.Behind, "falta 1", "faltan %d") }</a>
+							}
+						} else {
+							<span class="mut">sin despliegues</span>
+						}
+						if e.Failed {
+							@ui.PillIcon("peligro", "x", "Falló el último")
+						}
+					</li>
+				}
+			</ul>
+		</section>
+	}
 	if h != nil && h.Latest != nil {
 		<section class="acerca-b" aria-labelledby="acerca-ver">
 			<h3 id="acerca-ver">Última versión</h3>
@@ -295,6 +326,9 @@ templ acercaExtra(v *SocialVM, h *HomeExtra) {
 					<li>@ui.Icon("globe")<a href={ templ.SafeURL(v.Homepage) } rel="noopener noreferrer nofollow">{ v.Homepage }</a></li>
 				}
 				<li>@ui.Icon("book-open")<a href={ templ.SafeURL(v.Ref.Base() + "/contribuir") }>Cómo contribuir</a></li>
+				if v.Citation {
+					<li>@ui.Icon("book-open")<a href={ templ.SafeURL(v.Ref.Base() + "/citar") }>Cómo citar</a></li>
+				}
 				for _, f := range v.Files {
 					if communityLink(f) {
 						<li>@ui.Icon("book-open")<a href={ templ.SafeURL(f.Href) }>{ f.Label }</a></li>
@@ -302,6 +336,16 @@ templ acercaExtra(v *SocialVM, h *HomeExtra) {
 				}
 			</ul>
 		</section>
+		if len(v.Similar) > 0 {
+			<section class="acerca-b" aria-labelledby="parecidos-t">
+				<h3 id="parecidos-t">Proyectos parecidos</h3>
+				<ul class="acerca-enlaces" role="list">
+					for _, x := range v.Similar {
+						<li><a href={ templ.SafeURL("/" + x.OrgSlug + "/" + x.ProjectSlug) } title={ x.Description }>{ ui.FullName(x.OrgSlug, x.ProjectSlug) }</a></li>
+					}
+				</ul>
+			</section>
+		}
 	}
 }
 

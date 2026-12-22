@@ -94,8 +94,13 @@ func (s *Server) inboxSSE(w http.ResponseWriter, r *http.Request, u store.User) 
 				continue
 			}
 			sg := v.Interface().(live.Signal)
-			if sg.Kind == string(notify.KindApproval) && !views[i-2].member {
-				continue // a quien no es miembro no se le anuncia que hay una aprobación pendiente
+			if (sg.Kind == string(notify.KindApproval) || sg.Kind == string(notify.KindDeployment)) && !views[i-2].member {
+				continue // a quien no es miembro no se le anuncia que hay una aprobación pendiente ni un despliegue
+			}
+			// El aviso de un filtro es de una sola persona y el de una dependencia, de quien mantiene: a quien le toca le llega
+			// por la marca de su bandeja.
+			if sg.Kind == string(notify.KindFilter) || sg.Kind == string(notify.KindDependency) {
+				continue
 			}
 			writeSSE(w, 0, sg.Kind, sg.Tx)
 		}

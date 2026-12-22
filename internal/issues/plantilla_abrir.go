@@ -1,6 +1,7 @@
 package issues
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -15,10 +16,12 @@ import (
 func (t Template) LabelIDs(all []labels.Label) []uuid.UUID {
 	var out []uuid.UUID
 	for _, want := range t.Labels {
-		for _, l := range all {
-			if strings.EqualFold(l.Name, want) {
-				out = append(out, l.ID)
-			}
+		i := slices.IndexFunc(all, func(l labels.Label) bool { return strings.EqualFold(l.Name, want) })
+		if i < 0 { // la plantilla nombra una que se fusionó en otra
+			i = slices.IndexFunc(all, func(l labels.Label) bool { return l.Is(want) })
+		}
+		if i >= 0 && !slices.Contains(out, all[i].ID) {
+			out = append(out, all[i].ID)
 		}
 	}
 	return out

@@ -36,9 +36,9 @@ import (
 )
 
 type jigdEnv struct {
-	home, work, sock string
-	client           *jigd.Client
-	srv              *jigdtest.Server
+	sock   string
+	client *jigd.Client
+	srv    *jigdtest.Server
 }
 
 // startJigd arranca un jigd real propio (internal/jigdtest): importar, listar y leer se prueban de verdad.
@@ -48,7 +48,7 @@ func startJigd(t *testing.T) *jigdEnv {
 		t.Skip("sin git")
 	}
 	s := jigdtest.Start(t)
-	return &jigdEnv{home: s.Home, work: s.Work, sock: s.Socket, client: jigd.New(s.Socket), srv: s}
+	return &jigdEnv{sock: s.Socket, client: jigd.New(s.Socket), srv: s}
 }
 
 func git(t *testing.T, dir string, env []string, args ...string) string {
@@ -143,6 +143,19 @@ type env struct {
 
 func (e *env) caller(u store.User) accounts.Caller {
 	return accounts.Caller{Actor: authz.ActorOf(u), IP: "203.0.113.7"}
+}
+
+// visto es el id que la pantalla de borrar manda con la confirmación: el que jighub registró y, si aún no tiene, el que da jig.
+func (e *env) visto(p store.Project) string {
+	e.t.Helper()
+	if p.JigdProjectID != nil {
+		return *p.JigdProjectID
+	}
+	info, err := e.jd.client.ProjectInfo(e.ctx, p.JigdProject)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return info.ProjectID
 }
 
 // envSlots limita a tres las pruebas con jigd y base propios que corren a la vez.
@@ -323,7 +336,6 @@ func TestCreateProject(t *testing.T) {
 			t.Errorf("%s no está en @1: %v", f, err)
 		}
 	}
-	jigStart(t, e.jd, "demo")
 	// Errores claros.
 	if _, err := e.svc.Create(ctx, e.caller(e.owner), onboarding.NewProject{Org: e.org, Name: "demo", Visibility: authz.VisPrivate}); accounts.KindOf(err) != accounts.KindConflict {
 		t.Errorf("nombre repetido: %v", err)
@@ -350,24 +362,6 @@ func TestCreateProject(t *testing.T) {
 	}
 }
 
-// jigStart corre la CLI de jig contra el jigd de prueba: si el jig.toml sugerido no se entendiera, `jig start` fallaría.
-func jigStart(t *testing.T, jd *jigdEnv, project string) { t.Helper(); jigStartDir(t, jd, project) }
-
-// jigStartDir hace lo mismo y devuelve la carpeta de trabajo (la primera línea de la salida).
-func jigStartDir(t *testing.T, jd *jigdEnv, project string) string {
-	t.Helper()
-	bin := jigdtest.CLI(t)
-	cmd := exec.Command(bin, "start", "prueba", "--project", project)
-	cmd.Env = append(os.Environ(), "JIG_HOME="+jd.home, "JIG_AGENT=prueba")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Errorf("jig start --project %s: %v\n%s", project, err, out)
-		return ""
-	}
-	first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-	return strings.TrimSpace(first)
-}
-
 func TestJigTomlPerTemplate(t *testing.T) {
 	e := newEnv(t)
 	for _, tpl := range onboarding.Templates {
@@ -376,7 +370,10 @@ func TestJigTomlPerTemplate(t *testing.T) {
 			Initial: onboarding.Initial{Readme: true, Gitignore: true, JigToml: true, Template: tpl.ID}}); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		jigStart(t, e.jd, name)
+	}
+	// Cada creación de arriba pasó por `project_create`, que rechaza un jig.toml que jig no entienda.
+	if _, err := e.jd.srv.Request("project_create", map[string]any{"project": "roto", "files": []map[string]any{{"path": "jig.toml", "content": "[verify\n"}}}); err == nil || !strings.Contains(err.Error(), "jig.toml") {
+		t.Errorf("un jig.toml inválido se crea: %v", err)
 	}
 }
 
@@ -835,11 +832,12 @@ func TestArchiveAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	seen := e.visto(p)
 	// Un lector no archiva ni borra.
 	if _, err := e.svc.Archive(ctx, e.caller(e.reader), p, true); accounts.KindOf(err) != accounts.KindForbidden {
 		t.Errorf("lector archiva: %v", err)
 	}
-	if _, err := e.svc.Delete(ctx, e.caller(e.reader), p, "viejo"); accounts.KindOf(err) != accounts.KindForbidden {
+	if _, err := e.svc.Delete(ctx, e.caller(e.reader), p, "viejo", seen); accounts.KindOf(err) != accounts.KindForbidden {
 		t.Errorf("lector borra: %v", err)
 	}
 	a, err := e.svc.Archive(ctx, e.caller(e.owner), p, true)
@@ -856,10 +854,10 @@ func TestArchiveAndDelete(t *testing.T) {
 	if err := e.q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: e.org.ID, ProjectID: p.ID, UserID: &e.reader.ID, Role: string(authz.RoleOwner), CreatedBy: &e.owner.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Delete(ctx, e.caller(e.reader), p, "viejo"); accounts.KindOf(err) != accounts.KindForbidden {
+	if _, err := e.svc.Delete(ctx, e.caller(e.reader), p, "viejo", seen); accounts.KindOf(err) != accounts.KindForbidden {
 		t.Errorf("el dueño del proyecto, sin serlo de la organización, borra: %v", err)
 	}
-	if _, err := e.svc.Delete(ctx, e.caller(e.owner), p, "otro"); accounts.KindOf(err) != accounts.KindInvalid {
+	if _, err := e.svc.Delete(ctx, e.caller(e.owner), p, "otro", seen); accounts.KindOf(err) != accounts.KindInvalid {
 		t.Errorf("confirmación equivocada: %v", err)
 	}
 	// Otra organización, de la que quien pide no es dueño, tiene registrado el mismo proyecto de jig.
@@ -871,26 +869,12 @@ func TestArchiveAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Delete(ctx, e.caller(e.owner), p, "viejo"); accounts.KindOf(err) != accounts.KindConflict {
+	if _, err := e.svc.Delete(ctx, e.caller(e.owner), p, "viejo", seen); accounts.KindOf(err) != accounts.KindConflict || !strings.Contains(err.Error(), "Otra organización") {
 		t.Errorf("borrar lo que otra organización también tiene: %v", err)
 	}
 	if _, err := e.svc.Pool.Exec(ctx, `DELETE FROM projects WHERE id = $1`, copia.ID); err != nil {
 		t.Fatal(err)
 	}
-	// Con una carpeta ocupada jig se niega y no cambia nada.
-	var folder struct {
-		Folder string `json:"folder"`
-	}
-	if err := json.Unmarshal(e.jd.srv.Call("start", map[string]any{"project": "viejo", "task": "tarea", "agent": "agente"}), &folder); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.svc.Delete(ctx, e.caller(e.owner), p, "viejo"); accounts.KindOf(err) != accounts.KindConflict || !strings.Contains(err.Error(), "No se borró nada: hay gente o agentes trabajando en «viejo» ("+folder.Folder+")") {
-		t.Errorf("borrar con una carpeta ocupada: %v", err)
-	}
-	if _, err := e.q.GetProjectByID(ctx, p.ID); err != nil {
-		t.Fatalf("no debía borrarse: %v", err)
-	}
-	e.jd.srv.Call("release", map[string]any{"folder": folder.Folder, "agent": "agente"})
 	// Borra en jig y en jighub, y dice dónde quedó el respaldo.
 	var swept []uuid.UUID
 	e.svc.RemoveFiles = func(id uuid.UUID) { swept = append(swept, id) }
@@ -899,7 +883,7 @@ func TestArchiveAndDelete(t *testing.T) {
 			t.Errorf("los archivos en disco del proyecto borrado: %v", swept)
 		}
 	}()
-	res, err := e.svc.Delete(ctx, e.caller(e.owner), p, "viejo")
+	res, err := e.svc.Delete(ctx, e.caller(e.owner), p, "viejo", seen)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -966,3 +950,86 @@ func TestDetectLangAndLicenses(t *testing.T) {
 }
 
 type net_IP = net.IP
+
+// conID es un jigd que da el id de cada proyecto y lo comprueba, como uno con `expect_project_id`.
+type conID struct {
+	onboarding.Jigd
+	id      string
+	refuse  string // detalles de un ProjectMismatch al borrar ("": borra)
+	deletes int
+}
+
+func (j *conID) ProjectInfo(ctx context.Context, project string) (jigd.Info, error) {
+	info, err := j.Jigd.ProjectInfo(ctx, project)
+	if err == nil {
+		info.ProjectID = j.id
+	}
+	return info, err
+}
+
+func (j *conID) ExpectProject(ctx context.Context, id string) (context.Context, error) {
+	if id == "" {
+		return ctx, jigd.ErrNoExpectedID
+	}
+	return ctx, nil
+}
+
+func (j *conID) ProjectDelete(ctx context.Context, project, confirm, agent string) (jigd.Deleted, error) {
+	j.deletes++
+	if j.refuse != "" {
+		return jigd.Deleted{}, &jigd.Error{Op: "project_delete", Code: "ProjectMismatch", Details: json.RawMessage(j.refuse)}
+	}
+	return j.Jigd.ProjectDelete(ctx, project, confirm, agent)
+}
+
+// Se borra lo que el dueño vio al confirmar: ni otro proyecto con el mismo nombre ni una petición que no dice cuál.
+func TestBorrarSoloElProyectoQueSeVio(t *testing.T) {
+	e := newEnv(t)
+	ctx := e.ctx
+	p, err := e.svc.Create(ctx, e.caller(e.owner), onboarding.NewProject{Org: e.org, Name: "visto", Visibility: authz.VisPrivate, Initial: onboarding.Initial{Readme: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jd := &conID{Jigd: e.svc.JD, id: "id-de-ahora"}
+	if p.JigdProjectID != nil {
+		jd.id = *p.JigdProjectID
+	}
+	e.svc.JD = jd
+	borrar := func(seen string) error {
+		_, err := e.svc.Delete(ctx, e.caller(e.owner), p, "visto", seen)
+		return err
+	}
+	sigue := func(caso string) {
+		t.Helper()
+		if _, err := e.q.GetProjectByID(ctx, p.ID); err != nil {
+			t.Fatalf("%s: jighub lo borró: %v", caso, err)
+		}
+		if _, err := jd.Jigd.ProjectInfo(ctx, "visto"); err != nil {
+			t.Fatalf("%s: jig lo borró: %v", caso, err)
+		}
+	}
+	if err := borrar("id-de-otro"); accounts.KindOf(err) != accounts.KindConflict || !strings.Contains(err.Error(), "otro proyecto con el nombre «visto»") {
+		t.Errorf("id de otro: %v", err)
+	}
+	sigue("id de otro")
+	if err := borrar(""); accounts.KindOf(err) != accounts.KindConflict || !strings.Contains(err.Error(), "no dice qué proyecto viste") {
+		t.Errorf("sin id: %v", err)
+	}
+	sigue("sin id")
+	if jd.deletes != 0 {
+		t.Fatalf("se pidió borrar a jig %d veces", jd.deletes)
+	}
+	// El nombre cambia de manos entre la comprobación y el borrado: jig se niega y jighub no toca nada.
+	jd.refuse = `{"expected":"x","actual":"id-de-otro"}`
+	if err := borrar(jd.id); accounts.KindOf(err) != accounts.KindConflict || !strings.Contains(err.Error(), "otro proyecto") {
+		t.Errorf("jig se niega: %v", err)
+	}
+	sigue("jig se niega")
+	jd.refuse = ""
+	if err := borrar(jd.id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.q.GetProjectByID(ctx, p.ID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("con el id visto debía borrarse: %v", err)
+	}
+}

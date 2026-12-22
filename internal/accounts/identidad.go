@@ -217,10 +217,14 @@ func (s *Service) judge(ctx context.Context, jigdProject string, rows []store.Pr
 	return nil
 }
 
-// jigEvents son las clases de evento que salen de lo que se lee en jig. La migración 20261231452500 repite la lista para no
-// guardar ninguno en una fila desligada.
-var jigEvents = []string{"land", "incidente", "incidente-cerrado", "reversion", "reparacion", "reparo", "parado", "atascado", "aprobacion", "decision", "resumen-tarea",
-	"verify.green", "verify.red"} // estas dos las anota el puente de webhooks para GET …/events
+// jigEvents son las clases de evento que salen de lo que se lee en jig. Las migraciones 20261231452500, 20261231458000
+// («clave»), 20261231461000 (despliegues) y 20261231641000 («dependencia») repiten la lista para no guardar ninguno en una fila
+// desligada.
+var jigEvents = []string{"land", "incidente", "incidente-cerrado", "reversion", "reparacion", "reparo", "parado", "atascado", "aprobacion", "decision", "resumen-tarea", "clave",
+	"dependencia",                // fallos conocidos en los archivos de bloqueo (internal/deps)
+	"verify.green", "verify.red", // estas dos las anota el puente de webhooks para GET …/events
+	"historia",                 // la subida de historia git (internal/live/historia.go; migración 20261231677000)
+	"despliegue", "deployment"} // apuntan @N de ese proyecto (sus filas salen con PurgeDeploymentsSince)
 
 // purge quita lo que jighub guardó leído de jig para la fila (nada de lo que escribió una persona). Solo al desligar: quedar en
 // duda no borra nada, porque puede ser el mismo proyecto. El resto de cachés (path_touch, blame_cache, project_figures…) las
@@ -228,7 +232,7 @@ var jigEvents = []string{"land", "incidente", "incidente-cerrado", "reversion", 
 func purge(ctx context.Context, q *store.Queries, project uuid.UUID, since int64) error {
 	for _, del := range []func(context.Context, uuid.UUID) error{
 		q.PurgeCodeFiles, q.PurgeCodeIndexState, q.PurgeSymbolFiles, q.PurgeSymbolDefs, q.PurgeTrunkIndex, q.PurgeTrunkIndexState, q.PurgePathCurrent,
-		q.PurgeGallery, q.PurgeFacets,
+		q.PurgeGallery, q.PurgeFacets, q.PurgeDepsAlerts, q.PurgeDepsFiles, q.PurgeDepsState,
 	} {
 		if err := del(ctx, project); err != nil {
 			return err
@@ -238,6 +242,10 @@ func purge(ctx context.Context, q *store.Queries, project uuid.UUID, since int64
 		return err
 	}
 	if err := q.PurgeVerifyRunsSince(ctx, store.PurgeVerifyRunsSinceParams{ProjectID: project, SinceMs: since}); err != nil {
+		return err
+	}
+	// Los despliegues apuntados desde entonces hablan de @N de otro proyecto. Los entornos y lo anterior se quedan.
+	if err := q.PurgeDeploymentsSince(ctx, store.PurgeDeploymentsSinceParams{ProjectID: project, SinceMs: since}); err != nil {
 		return err
 	}
 	if err := q.PurgeJigNoticesSince(ctx, store.PurgeJigNoticesSinceParams{ProjectID: project, Kinds: jigEvents, SinceMs: since}); err != nil {

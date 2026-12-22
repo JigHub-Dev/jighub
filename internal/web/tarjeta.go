@@ -91,6 +91,9 @@ func (s *Server) projectCardData(ctx context.Context, ref ProjectRef) (card.Data
 	if d.Kind == card.KindOK {
 		if st, err := s.loadStatus(ctx, p); err == nil && st.pendienteSinRunner() {
 			d.Kind, d.Headline = card.KindNeutro, "Sin probar, sin runner"
+			if st.SinConexion {
+				d.Headline = "Sin probar"
+			}
 		}
 	}
 	if d.Kind == card.KindOK && c.SinCubrir {
@@ -145,7 +148,7 @@ func etagMatch(header, etag string) bool {
 
 func (s *Server) projectCard(w http.ResponseWriter, r *http.Request) {
 	ref, ok := s.publicProject(w, r)
-	if !ok {
+	if !ok || s.ownCard(w, r, ref) {
 		return
 	}
 	d, err := memo(s.cache, "tarjeta-datos:"+ref.Project.ID.String(), 30*time.Second, func() (card.Data, error) { return s.projectCardData(r.Context(), ref) })
@@ -284,10 +287,12 @@ func (s *Server) orgCard(w http.ResponseWriter, r *http.Request) {
 	s.sendCard(w, r, d)
 }
 
-// siteCard es la tarjeta de todo lo que no es un proyecto, una cuenta ni una organización: Explorar y sus páginas.
+// siteCard es la tarjeta de todo lo que no es un proyecto, una cuenta ni una organización: la portada y Explorar. La marca ya
+// dice «jighub», así que el título es el titular de la portada, una frase por renglón.
 func (s *Server) siteCard(w http.ResponseWriter, r *http.Request) {
+	first, second, _ := strings.Cut(portadaTitular, ". ")
 	s.sendCard(w, r, card.Data{
-		Title: "jighub", Description: "Proyectos de jig, el control de versiones para enjambres de agentes: tronco lineal, historia con autoría por línea y el estado de las pruebas a la vista.",
+		Title: first + ".", Title2: second, Description: portadaOrden,
 		Footer: s.shortHost(""),
 	})
 }

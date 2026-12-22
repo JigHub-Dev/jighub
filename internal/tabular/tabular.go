@@ -12,7 +12,8 @@ import (
 	"unicode/utf8"
 )
 
-// Table es el resultado de leer un archivo. Header es la primera fila; Rows, el resto. Todas las filas tienen Cols celdas.
+// Table es el resultado de leer un archivo. Header es la primera fila, completada hasta Cols; Rows, el resto, cada una con
+// las celdas que trae (puede tener menos de Cols).
 type Table struct {
 	Sep     rune
 	Header  []string
@@ -80,8 +81,8 @@ func DetectSeparator(data []byte) rune {
 
 func trimBOM(b []byte) []byte { return bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")) }
 
-// Topes de una tabla: cada fila se rellena hasta el ancho de la más ancha, así que una fila de medio millón de comas seguida de
-// medio millón de filas cortas pedía cientos de GB de memoria.
+// Topes de una tabla: la vista completa cada fila hasta el ancho de la más ancha, así que una fila de medio millón de comas
+// seguida de medio millón de filas cortas pedía cientos de GB de memoria. Aquí no se rellena: solo lo que se pinta.
 const (
 	maxCols  = 1000
 	maxCells = 1_000_000
@@ -130,11 +131,8 @@ func Parse(data []byte, sep rune) (*Table, error) {
 	if t.Cols > maxCols || t.Cols*len(recs) > maxCells {
 		return nil, errTooBig
 	}
-	for i, rec := range recs {
-		for len(rec) < t.Cols {
-			rec = append(rec, "")
-		}
-		recs[i] = rec
+	for len(recs[0]) < t.Cols {
+		recs[0] = append(recs[0], "")
 	}
 	t.Header, t.Rows = recs[0], recs[1:]
 	t.Numeric = numericColumns(t)
@@ -169,6 +167,9 @@ func numericColumns(t *Table) []bool {
 	for c := 0; c < t.Cols; c++ {
 		nums, total := 0, 0
 		for _, row := range t.Rows {
+			if c >= len(row) {
+				continue
+			}
 			v := strings.TrimSpace(row[c])
 			if v == "" {
 				continue

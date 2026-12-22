@@ -70,7 +70,21 @@ func indexRange(ctx context.Context, q store.Querier, jd *jigd.Client, project s
 			return n, nil
 		}
 		lowest := res.Records[0].Tx
+		origin := func(tx uint64) (string, error) {
+			of, err := jd.Log(ctx, project.JigdProject, tx, tx, 1)
+			if err != nil || len(of.Records) == 0 {
+				return "", err
+			}
+			return of.Records[0].Motive, nil
+		}
+		// Antes que el índice: con la fila de source_commits, la autoría del cambio nunca sale de un nombre ni de un token.
+		if err := markUploaded(ctx, q, project.ID, res.Records); err != nil {
+			return n, fmt.Errorf("índice de %s: historia traída: %w", project.Slug, err)
+		}
 		for _, r := range res.Records {
+			if r.Motive, err = CleanMotive(ctx, q, project.ID, r.Motive, origin); err != nil {
+				return n, fmt.Errorf("índice de %s: %w", project.Slug, err)
+			}
 			if err := upsert(ctx, q, project.ID, r); err != nil {
 				return n, err
 			}
@@ -87,6 +101,21 @@ func indexRange(ctx context.Context, q store.Querier, jd *jigd.Client, project s
 	}
 }
 
+// markUploaded apunta, como la importación desde git (internal/onboarding/confirmaciones.go), qué @N es cada confirmación de
+// la historia subida con `jig git upload`. Sin correo del autor, que `log` no trae, esos cambios no son de ninguna cuenta.
+func markUploaded(ctx context.Context, q store.Querier, project uuid.UUID, records []jigd.Record) error {
+	p := store.AddSourceCommitsParams{ProjectID: project}
+	for _, r := range records {
+		if r.Uploaded() {
+			p.Shas, p.Txs, p.Exacts = append(p.Shas, *r.OriginCommit), append(p.Txs, int64(r.Tx)), append(p.Exacts, true)
+		}
+	}
+	if len(p.Shas) == 0 {
+		return nil
+	}
+	return q.AddSourceCommits(ctx, p)
+}
+
 func upsert(ctx context.Context, q store.Querier, project uuid.UUID, r jigd.Record) error {
 	var of *int64
 	if r.Kind.Of != nil {
@@ -94,7 +123,7 @@ func upsert(ctx context.Context, q store.Querier, project uuid.UUID, r jigd.Reco
 		of = &v
 	}
 	return q.UpsertTrunkRecord(ctx, store.UpsertTrunkRecordParams{
-		ProjectID: project, Tx: int64(r.Tx), Parent: int64(r.Parent), Kind: r.Kind.Type, OfTx: of,
+		ProjectID: project, Tx: int64(r.Tx), Parent: int64(r.Parent), Kind: r.IndexKind(), OfTx: of,
 		Agent: r.Agent, Model: r.Model, Human: r.Human, Motive: r.Motive, Task: r.Task, Folder: r.Folder,
 		Files: int32(r.Files), HasNotes: r.HasNotes,
 		LandedAt: pgtype.Timestamptz{Time: time.UnixMilli(r.TimeUnixMs), Valid: true},

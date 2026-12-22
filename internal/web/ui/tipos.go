@@ -59,14 +59,19 @@ type ShellProps struct {
 	Privado   bool        // el proyecto no es público: la pestaña se vigila y se vacía si se pierde el permiso
 	User      *UserChip   // nil muestra «Entrar»
 	Visitante bool        // inicio sin cuenta: la cabecera es solo marca, Documentación y Entrar
-	Island    string      // "diff" o "": precarga el JS y CSS de la isla de esta página
-	Banner    *Banner     // aviso con enlace, encima del Flash (nil: ninguno)
-	Flash     string      // aviso de la sesión (se muestra arriba del contenido)
-	FlashKind string      // ok | aviso | peligro | info (por defecto info)
-	FeedHref  string      // feed Atom de la página (<link rel="alternate">); vacío no pone ninguno
-	FeedTitle string      // título del feed
-	Tema      string      // "claro" | "oscuro" | "" (lo que diga la cookie jighub_tema); evita el parpadeo del primer pintado
-	Meta      *Meta       // SEO y tarjeta social; nil = la página no se indexa (noindex y nada más)
+	// SesionSinLeer: no se sabe si hay sesión (User va nil): la cabecera no ofrece «Entrar».
+	SesionSinLeer bool
+	Island        string  // "diff" o "": precarga el JS y CSS de la isla de esta página
+	Aviso         string  // aviso del mantenimiento, encima del contenido (vacío: ninguno)
+	Banner        *Banner // aviso con enlace, encima del Flash (nil: ninguno)
+	Frozen        *Banner // ventana de congelación que rige o empieza pronto (nil: ninguna)
+	Flash         string  // aviso de la sesión (se muestra arriba del contenido)
+	FlashKind     string  // ok | aviso | peligro | info (por defecto info)
+	FlashFijo     bool    // Flash es un estado de la página, no el resultado de una acción
+	FeedHref      string  // feed Atom de la página (<link rel="alternate">); vacío no pone ninguno
+	FeedTitle     string  // título del feed
+	Tema          string  // "claro" | "oscuro" | "" (lo que diga la cookie jighub_tema); evita el parpadeo del primer pintado
+	Meta          *Meta   // SEO y tarjeta social; nil = la página no se indexa (noindex y nada más)
 }
 
 // Meta son los metadatos de una página que puede ver cualquiera (internal/web/seo.go decide cuándo existe). Las URL van absolutas:

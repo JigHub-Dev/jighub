@@ -33,8 +33,20 @@ spec:
             - { name: JIGHUB_ORG_NAME, value: {{ .Values.org.name | quote }} }
             - { name: JIGHUB_ORG_VISIBILITY, value: {{ .Values.org.visibility | default "private" | quote }} }
             - { name: JIGHUB_SIGNUP, value: {{ .Values.signup | quote }} }
+            {{- with .Values.signupDomains }}
+            - { name: JIGHUB_SIGNUP_DOMAINS, value: {{ . | quote }} }
+            {{- end }}
+            {{- with .Values.signupBlockedDomains }}
+            - { name: JIGHUB_SIGNUP_BLOCKED_DOMAINS, value: {{ . | quote }} }
+            {{- end }}
+            {{- with .Values.updateCheckUrl }}
+            - { name: JIGHUB_UPDATE_CHECK_URL, value: {{ . | quote }} }
+            {{- end }}
+            {{- if .Values.issueImages }}
+            - { name: JIGHUB_ISSUE_IMAGES, value: "true" }
+            {{- end }}
             - { name: JIGHUB_REQUIRE_DPOP, value: "true" }
-            - { name: JIGHUB_DB_MAX_CONNS, value: {{ .Values.dbMaxConns | default 20 | int64 | quote }} }
+            - { name: JIGHUB_DB_MAX_CONNS, value: {{ .Values.dbMaxConns | default 24 | int64 | quote }} }
             - { name: JIGHUB_IMPORT_DIR, value: /importaciones }
             - { name: JIGHUB_IMPORT_MAX_MB, value: {{ .Values.import.maxMB | int64 | quote }} }
             - { name: JIGHUB_IMPORT_ALLOW_PRIVATE, value: {{ .Values.import.allowPrivate | toString | quote }} }
@@ -44,6 +56,9 @@ spec:
             {{- end }}
             {{- with .Values.jighubClientIpHeader | default (ternary "X-Real-IP" "" (and .Values.ingress.enabled (has .Values.ingress.className (list "nginx" "traefik")))) }}
             - { name: JIGHUB_CLIENT_IP_HEADER, value: {{ . | quote }} }
+            {{- end }}
+            {{- with .Values.sites.domain }}
+            - { name: JIGHUB_SITES_DOMAIN, value: {{ . | quote }} }
             {{- end }}
             {{- if .Values.backup.enabled }}
             - { name: JIGHUB_BACKUP_STATUS_DIR, value: /backup-status }
@@ -119,6 +134,10 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: {{ .Release.Name }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   {{- if .Values.ingress.className }}
   ingressClassName: {{ .Values.ingress.className }}
@@ -126,6 +145,10 @@ spec:
   tls:
     - hosts: [{{ .Values.ingress.jighubHost }}]
       secretName: {{ .Values.ingress.tlsSecret }}
+    {{- with .Values.sites.domain }}
+    - hosts: [{{ printf "*.%s" . | quote }}]
+      secretName: {{ required "sites.tlsSecret: hace falta el certificado comodín de *.sites.domain" $.Values.sites.tlsSecret }}
+    {{- end }}
   rules:
     - host: {{ .Values.ingress.jighubHost }}
       http:
@@ -133,8 +156,15 @@ spec:
         # las demás no llegan a jigd (administrar, crear y borrar proyectos, carpetas de trabajo). Es la lista de
         # deploy/linux/jighub-servidor.sh (JIGD_OPS), más health, auth-info y el flujo de eventos.
         paths:
-          {{- range list "health" "auth-info" "trunk_tree" "trunk_records" "trunk_blobs" "blob_missing" "blob_put" "land" "log" "show" "diff" "cat" "tree" "blame" "why" "ping" "events" "runner_claim" "runner_heartbeat" "job_tree" "blob_get" "runner_result" }}
+          {{- range list "health" "auth-info" "trunk_tree" "trunk_records" "trunk_blobs" "blob_missing" "blob_put" "land" "log" "show" "diff" "cat" "tree" "blame" "why" "ping" "git_mirror" "git_bundle_put" "git_bundle_apply" "tip" "events" "runner_claim" "runner_heartbeat" "job_tree" "blob_get" "runner_result" }}
           - { path: /v1/{{ . }}, pathType: Exact, backend: { service: { name: {{ $.Release.Name }}, port: { name: jigd } } } }
           {{- end }}
           - { path: /, pathType: Prefix, backend: { service: { name: {{ .Release.Name }}, port: { name: http } } } }
+    {{- with .Values.sites.domain }}
+    # Sitios web de los proyectos: otro dominio, todo a jighub y nada a jigd.
+    - host: {{ printf "*.%s" . | quote }}
+      http:
+        paths:
+          - { path: /, pathType: Prefix, backend: { service: { name: {{ $.Release.Name }}, port: { name: http } } } }
+    {{- end }}
 {{- end }}

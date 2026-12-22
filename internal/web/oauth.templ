@@ -46,6 +46,9 @@ templ consentPage(vm ConsentVM) {
 				</div>
 			</header>
 			@reportLink("/oauth/apps/" + vm.App.ClientID)
+			if vm.Limit > 0 {
+				@ui.Flash("info", "La tienes instalada solo para "+plural(vm.Limit, "proyecto", "proyectos")+": marques lo que marques aquí, no saldrá de ahí.")
+			}
 			if vm.App.Dynamic {
 				@ui.Flash("aviso", "Esta aplicación se registró sola y nadie la verificó. Autorízala solo si acabas de abrirla tú.")
 			} else if vm.Third {
@@ -95,7 +98,7 @@ templ consentPage(vm ConsentVM) {
 										<span>
 											{ o.Name }
 											if o.Blocked {
-												<small>Exige que un dueño apruebe esta aplicación primero.</small>
+												<small>Un dueño tiene que aprobar esta aplicación primero.</small>
 											}
 										</span>
 									</label>
@@ -117,7 +120,8 @@ templ consentPage(vm ConsentVM) {
 						</fieldset>
 					}
 				</section>
-				<p class="mut">Al autorizar volverás a <span class="mono">{ vm.ReturnTo }</span>. Puedes retirar el acceso cuando quieras en Ajustes → Aplicaciones autorizadas.</p>
+				@ssoPendingNote(vm.SSOOrgs, true)
+				<p class="mut">Al autorizar volverás a <span class="mono">{ vm.ReturnTo }</span>. Puedes retirar el acceso cuando quieras en Ajustes → Aplicaciones instaladas.</p>
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Autorizar a " + vm.App.Name, Type: "submit", Attrs: templ.Attributes{"name": "decision", "value": "allow"}})
 					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cancelar", Type: "submit", Attrs: templ.Attributes{"name": "decision", "value": "deny"}})
@@ -160,18 +164,30 @@ templ consentRequests(vm ConsentVM) {
 	</section>
 }
 
-// ---------- Ajustes → Aplicaciones autorizadas ----------
+// ---------- Ajustes → Aplicaciones instaladas ----------
 
 templ oauthGrantsPage(vm OAuthGrantsVM) {
 	@ui.Shell(shellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Aplicaciones autorizadas</h1>
-					<p>Aplicaciones y clientes MCP que actúan con tu cuenta. Retirar el acceso corta sus tokens al instante.</p>
+					<h1>Aplicaciones instaladas</h1>
+					<p>Lo que instalaste y lo que actúa con tu cuenta. Quitar o retirar el acceso corta sus tokens al instante. <a href="/ajustes/tokens/uso">Cuántas peticiones hizo cada una</a>.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver el directorio", Href: "/aplicaciones"})
 				</div>
 			</header>
 			@settingsTabs("aplicaciones")
+			if len(vm.Installed) > 0 {
+				<section class="seccion" aria-labelledby="inst-t">
+					<h2 id="inst-t">Instaladas en tu cuenta</h2>
+					@installedList(vm.Installed, "/ajustes/aplicaciones/instaladas", false)
+				</section>
+				<div class="seccion">
+					<h2>Con acceso a tu cuenta</h2>
+				</div>
+			}
 			if len(vm.Rows) == 0 {
 				@ui.EmptyState("Ninguna aplicación usa tu cuenta", "Cuando autorices una, aparece aquí con lo que puede hacer y hasta dónde llega.", nil)
 			} else {
@@ -341,6 +357,7 @@ templ oauthAppPage(vm OAuthAppVM) {
 					</div>
 				</div>
 				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Uso de la API", Href: vm.Base + "/" + vm.App.ID.String() + "/uso"})
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: vm.Back, Href: vm.Base, Icon: "arrow-left"})
 				</div>
 			</header>
@@ -382,6 +399,11 @@ templ oauthAppPage(vm OAuthAppVM) {
 						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar cambios", Type: "submit"})
 					</div>
 				</form>
+			</section>
+			<section class="seccion" aria-labelledby="app-dir-t">
+				<h2 id="app-dir-t">Directorio</h2>
+				<p class="mut">Presenta la aplicación para que la encuentren: qué hace, para qué pide cada permiso, capturas, ayuda y privacidad.</p>
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Editar la ficha", Href: vm.Base + "/" + vm.App.ID.String() + "/ficha"})
 			</section>
 			<section class="seccion" aria-labelledby="app-logo-t">
 				<h2 id="app-logo-t">Logo</h2>
@@ -450,19 +472,27 @@ templ orgAppsPage(vm OrgAppsVM) {
 	@ui.Shell(shellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
 			@orgHeader(vm.OrgVM, "Aplicaciones", "Aplicaciones OAuth de la organización y qué aplicaciones de terceros pueden tocar sus datos.")
+			<section class="seccion" aria-labelledby="oapp-inst-t">
+				<h2 id="oapp-inst-t">Instaladas y en uso</h2>
+				if len(vm.Installed) == 0 {
+					<p class="mut">Ninguna. <a href="/aplicaciones">Ver el directorio</a></p>
+				} else {
+					@installedList(vm.Installed, vm.Base+"/instaladas", true)
+				}
+			</section>
 			<section class="seccion" aria-labelledby="oapp-politica-t">
 				<h2 id="oapp-politica-t">Aplicaciones de terceros</h2>
 				<p class="mut">Una aplicación de terceros pide permiso a cada persona. Con la aprobación activa, solo las que un dueño apruebe aquí pueden tocar lo de esta organización, aunque alguien ya las haya autorizado.</p>
 				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/politica") } hx-boost="false">
 					<fieldset class="opciones">
-						<legend>Quién puede usarlas</legend>
+						<legend>Si un miembro quiere usar una aplicación</legend>
 						<label class="opcion">
 							<input type="radio" name="exigir" value="no" checked?={ !vm.Policy.RequireApproval }/>
-							<span>Cualquier aplicación<small>Cada persona decide a cuáles da acceso.</small></span>
+							<span>Puede hacerlo sin preguntar<small>Cada persona decide a cuáles da acceso.</small></span>
 						</label>
 						<label class="opcion">
 							<input type="radio" name="exigir" value="si" checked?={ vm.Policy.RequireApproval }/>
-							<span>Solo las aprobadas por un dueño<small>Las de la propia organización no necesitan aprobación.</small></span>
+							<span>Debe pedirlo a un dueño<small>Las de la propia organización y las que instaló un dueño no necesitan pedirse.</small></span>
 						</label>
 					</fieldset>
 					<div class="form-acciones">

@@ -65,6 +65,8 @@ var (
 	sugerenciaRE = regexp.MustCompile(`^Sugerencia de @([^ ]+) en `)
 	// El motivo entero de una sugerencia entrada directa al tronco (proposals.ApplySuggestionToChange), con quienes la editaron.
 	aplicadaRE = regexp.MustCompile(`^Aplica la sugerencia de @[^ ]+ en .+ \(comentada en @[0-9]+, aplicada por @[^ ,()]+\)((?:, editada por @[^ ,()]+)+)(?: \(injerto de [^()]*\))*$`)
+	// El de varias aplicadas de una vez: nombra a quienes las sugirieron o editaron.
+	juntasRE = regexp.MustCompile(`^Aplica [0-9]+ sugerencias en .+ \(comentadas en @[0-9]+, aplicadas por @[^ ,()]+\)((?:, con parte de @[^ ,()]+)+)(?: \(injerto de [^()]*\))*$`)
 )
 
 // SuggestedBy es quien sugirió lo aplicado en una versión de propuesta, según su nota; vacío si no es una sugerencia.
@@ -75,11 +77,16 @@ func SuggestedBy(note string) string {
 	return ""
 }
 
-// Editors son quienes editaron la sugerencia que se entró directa al tronco con ese motivo.
+// Editors son quienes pusieron algo en lo que se entró directo al tronco con ese motivo: quienes editaron la sugerencia o,
+// si fueron varias juntas, quienes las sugirieron o editaron.
 func Editors(motive string) []string {
 	var names []string
-	if m := aplicadaRE.FindStringSubmatch(motive); m != nil {
-		for _, part := range strings.Split(m[1], ", editada por @") {
+	m, sep := aplicadaRE.FindStringSubmatch(motive), ", editada por @"
+	if m == nil {
+		m, sep = juntasRE.FindStringSubmatch(motive), ", con parte de @"
+	}
+	if m != nil {
+		for _, part := range strings.Split(m[1], sep) {
 			if part != "" {
 				names = append(names, part)
 			}
@@ -148,7 +155,8 @@ type Result struct {
 	Repeated bool
 }
 
-// Service decide aprobaciones. OnDecided, si no es nil, se llama tras decidir (cierra los avisos pendientes).
+// Service decide aprobaciones, en el tronco que fije el ctx (jigd.WithTrunk; sin él, principal). OnDecided, si no es nil, se llama
+// tras decidir (cierra los avisos pendientes) con el asunto de la aprobación (Subject).
 type Service struct {
 	Q         store.Querier
 	Authz     *authz.Authorizer
@@ -207,7 +215,11 @@ func (s *Service) Standing(ctx context.Context, p store.Project, actor authz.Act
 // contributed marca como propio el cambio en el que actor puso algo: lo que dicen el motivo y las propuestas de las que sale.
 func (s *Service) contributed(ctx context.Context, p store.Project, actor authz.Actor, a jigd.Approval, st *Standing) error {
 	numbers := proposalNumbers(a.Motive)
-	rows, err := s.Q.ListProposalContributors(ctx, store.ListProposalContributorsParams{ProjectID: p.ID, Approval: a.ID, Numbers: numbers, Trunk: jigd.TrunkOf(ctx), Motive: a.Motive})
+	trunk, byNumber := jigd.TrunkOf(ctx), a.ID
+	if trunk != "" { // lo que jighub apunta por número de aprobación es de principal, y cada tronco numera las suyas
+		byNumber = noApproval
+	}
+	rows, err := s.Q.ListProposalContributors(ctx, store.ListProposalContributorsParams{ProjectID: p.ID, Approval: byNumber, Numbers: numbers, Trunk: trunk, Motive: a.Motive})
 	if err != nil {
 		return err // ante la duda, no se decide
 	}
@@ -218,6 +230,11 @@ func (s *Service) contributed(ctx context.Context, p store.Project, actor authz.
 	}
 	for _, r := range rows {
 		addProposal(names, r.ByName, r.Note, r.Contributors)
+	}
+	if trunk != "" {
+		if err := s.grafted(ctx, p, actor, a, names, st); err != nil {
+			return err // ante la duda, no se decide
+		}
 	}
 	return s.addNames(ctx, p, actor, names, a.CreatedMs, st)
 }
@@ -497,8 +514,8 @@ func (s *Service) Decide(ctx context.Context, actor authz.Actor, p store.Project
 	if err != nil {
 		result = audit.Failed
 	}
-	audit.New(s.Q).Log(ctx, audit.Event{OrgID: &p.OrgID, Action: action, ResourceKind: "approval", ResourceID: p.Slug + "/" + id, Result: result, IP: ip,
-		Detail: map[string]any{"proyecto": p.Slug, "agente": a.Agent, "zonas": a.Zones(), "calidad": s.capacity(ctx, p, actor, st), "responsable": st.Responsible}}.By(actor))
+	audit.New(s.Q).Log(ctx, audit.Event{OrgID: &p.OrgID, Action: action, ResourceKind: "approval", ResourceID: p.Slug + "/" + Subject(jigd.TrunkOf(ctx), id), Result: result, IP: ip,
+		Detail: onTrunk(ctx, map[string]any{"proyecto": p.Slug, "agente": a.Agent, "zonas": a.Zones(), "calidad": s.capacity(ctx, p, actor, st), "responsable": st.Responsible})}.By(actor))
 	switch {
 	case jigd.IsOwnApproval(err):
 		return Result{}, ErrOwnChange
@@ -513,7 +530,7 @@ func (s *Service) Decide(ctx context.Context, actor authz.Actor, p store.Project
 		return Result{}, err
 	}
 	if s.OnDecided != nil {
-		s.OnDecided(ctx, p, id)
+		s.OnDecided(ctx, p, Subject(jigd.TrunkOf(ctx), id))
 	}
 	// Si otra persona decidió a la vez, jigd contesta bien sin cambiar nada: se relee para decir quién decidió de verdad.
 	after, err := s.JD.Approval(ctx, p.JigdProject, id)
@@ -535,6 +552,9 @@ func (s *Service) Decide(ctx context.Context, actor authz.Actor, p store.Project
 // (internal/proposals/aldia.go): si entró, con su @N, y desde ahí quien escribió en el original no da el visto bueno a lo suyo
 // (landed.go); si se rechazó o se retiró se borra, o su motivo seguiría quitando ese derecho en cambios que no son este.
 func (s *Service) settlePulled(ctx context.Context, p store.Project, id string, a jigd.Approval) {
+	if jigd.TrunkOf(ctx) != "" { // lo traído del original entra en principal, y allí se numera lo apuntado
+		return
+	}
 	var err error
 	switch {
 	case a.Tx != nil:
@@ -627,8 +647,8 @@ func (s *Service) Withdraw(ctx context.Context, actor authz.Actor, p store.Proje
 	if err != nil {
 		result = audit.Failed
 	}
-	audit.New(s.Q).Log(ctx, audit.Event{OrgID: &p.OrgID, Action: "approval.withdraw", ResourceKind: "approval", ResourceID: p.Slug + "/" + id, Result: result, IP: ip,
-		Detail: map[string]any{"proyecto": p.Slug, "agente": a.Agent, "zonas": a.Zones()}}.By(actor))
+	audit.New(s.Q).Log(ctx, audit.Event{OrgID: &p.OrgID, Action: "approval.withdraw", ResourceKind: "approval", ResourceID: p.Slug + "/" + Subject(jigd.TrunkOf(ctx), id), Result: result, IP: ip,
+		Detail: onTrunk(ctx, map[string]any{"proyecto": p.Slug, "agente": a.Agent, "zonas": a.Zones()})}.By(actor))
 	if jigd.IsClosedTrunk(err) {
 		return Result{}, ErrTrunkClosed
 	}
@@ -644,7 +664,7 @@ func (s *Service) Withdraw(ctx context.Context, actor authz.Actor, p store.Proje
 		return Result{}, err
 	}
 	if s.OnDecided != nil {
-		s.OnDecided(ctx, p, id)
+		s.OnDecided(ctx, p, Subject(jigd.TrunkOf(ctx), id))
 	}
 	if rerr != nil {
 		return Result{ID: id, State: "rejected", By: actor.Handle}, nil

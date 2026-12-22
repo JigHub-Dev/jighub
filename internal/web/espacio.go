@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -133,6 +134,10 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		}
 		shown += f.Bytes
 		c.Filas = append(c.Filas, f)
+		if n := p.Uploads(); n > 0 {
+			shown += n
+			c.Filas = append(c.Filas, EspacioFila{Name: f.Name, Href: f.Href, Detail: "Subidas que todavía no entraron", Bytes: n})
+		}
 	}
 	for _, rel := range ov.Releases {
 		p, ok := projects[rel.ProjectID]
@@ -144,6 +149,16 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		shown += rel.Bytes
 		c.Filas = append(c.Filas, EspacioFila{Name: slugs[p.OrgID] + "/" + p.Slug + " " + rel.Tag, Href: href,
 			Detail: plural(rel.Files, "archivo de la versión", "archivos de la versión"), Bytes: rel.Bytes, Action: "Ver versión", ActionHref: href})
+	}
+	for _, k := range ov.Packages {
+		p, ok := projects[k.ProjectID]
+		if !ok {
+			continue
+		}
+		href := "/" + slugs[p.OrgID] + "/" + p.Slug + "/paquetes/" + k.Format + "/" + url.PathEscape(k.Name)
+		shown += k.Bytes
+		c.Filas = append(c.Filas, EspacioFila{Name: "@" + slugs[p.OrgID] + "/" + k.Name, Href: href,
+			Detail: plural(k.Versions, "versión de paquete", "versiones de paquete"), Bytes: k.Bytes, Action: "Ver paquete", ActionHref: href})
 	}
 	if only == nil || !o.Person { // en el espacio de quien creó una organización ajena, lo suyo va en «El resto»
 		var person *uuid.UUID
@@ -164,11 +179,14 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		}
 		for _, f := range []EspacioFila{
 			{Name: "Conversación y notas", Detail: "Comentarios, issues, notas de incidente y de versión", Bytes: ov.Other.Texts},
-			{Name: "Portadas", Detail: "Las imágenes de portada de los proyectos", Bytes: ov.Other.Covers},
-			{Name: "Logos de aplicaciones", Detail: "Las imágenes de las aplicaciones registradas", Bytes: ov.Other.Logos},
+			{Name: "Fragmentos", Detail: "Tus fragmentos sueltos, sus versiones y sus comentarios", Bytes: ov.Other.Snippets},
+			{Name: "Imágenes en issues", Detail: "Las que tú o tus agentes pegasteis, en cualquier proyecto; se van al eliminar para siempre el texto", Bytes: ov.Other.Images},
+			{Name: "Portadas y wiki", Detail: "Las imágenes de portada de los proyectos y las de sus wikis", Bytes: ov.Other.Covers},
+			{Name: "Imágenes de aplicaciones", Detail: "Logos y capturas de las aplicaciones registradas", Bytes: ov.Other.Logos},
 			{Name: "Espejos", Detail: "La copia git de los proyectos que se espejan", Bytes: ov.Other.Mirrors},
 			{Name: "Fotos de perfil", Detail: "La tuya, las de tus agentes y las imágenes de tu diseño", Bytes: ov.Other.Photos},
 			{Name: "Comprobaciones de CI", Detail: "Los estados reportados y su historial; se liberan al borrar el proyecto", Bytes: ov.Other.Checks},
+			{Name: "Tareas en runners", Detail: "Archivos (se borran a los 14 días) y registros (a los 90) de las ejecuciones", Bytes: ov.Other.TaskFiles},
 			{Name: "Copias de proyectos borrados", Detail: "Cuentan hasta que caducan; todavía no se pueden vaciar antes", Bytes: ov.Backups},
 		} {
 			if f.Bytes > 0 {

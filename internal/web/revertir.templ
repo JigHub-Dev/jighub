@@ -25,6 +25,9 @@ templ revertPage(vm RevertirVM) {
 			if vm.Nothing != "" {
 				<p class="prop-aviso" role="status">@ui.Icon("circle-check")<span>{ vm.Nothing }</span></p>
 				<p><a class="btn" href={ templ.SafeURL(vm.CancelHref) }>Volver a { txs(vm.Tx) }</a></p>
+			} else if vm.Blocked != "" {
+				<p class="prop-aviso" role="status">@ui.Icon("shield-check")<span>{ vm.Blocked }</span></p>
+				<p><a class="btn" href={ templ.SafeURL(vm.CancelHref) }>Volver a { txs(vm.Tx) }</a></p>
 			} else if len(vm.Clashes) > 0 {
 				@revertClashes(vm)
 			} else {
@@ -112,6 +115,9 @@ templ revertClashes(vm RevertirVM) {
 			<div class="form-acciones">
 				for _, tx := range vm.Later {
 					<a class="btn" href={ templ.SafeURL(txHref(vm.Project, tx) + "/revertir") }>Revertir antes { txs(tx) }</a>
+				}
+				if len(vm.Later) > 0 && len(vm.Later) < revert.MaxBatch {
+					<a class="btn" href={ templ.SafeURL(revertManyLink(vm.Project, append([]uint64{vm.Tx}, vm.Later...))) }>Revertirlos juntos</a>
 				}
 				<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>Volver a { txs(vm.Tx) }</a>
 			</div>

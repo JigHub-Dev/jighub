@@ -456,3 +456,13 @@ func (s *Server) acercaLenguajes(w http.ResponseWriter, r *http.Request, ref Pro
 	}
 	s.render(w, r, http.StatusOK, lenguajesBloque(vm))
 }
+
+// copiable dice si la vista ofrece «Copiar contenido»: texto (se pinte como código o con un visor) de hasta maxViewBytes, que es lo
+// que el navegador va a pedir a /crudo y poner en el portapapeles.
+func (vm FileVM) copiable() bool {
+	switch vm.Kind {
+	case KindText, KindHuge, KindMarkdown, KindTable, KindNotebook, KindSVG, KindJSON, KindGeo:
+		return vm.Size <= maxViewBytes
+	}
+	return false
+}

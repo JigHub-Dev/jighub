@@ -1,0 +1,148 @@
+-- Avisos en el teléfono (internal/push). Toda consulta que pide la web lleva la cuenta: cada quien ve y cambia solo lo suyo.
+
+-- name: LockPushUser :exec
+-- Ordena las altas y las bajas de una cuenta: el tope de dispositivos se cuenta dentro.
+SELECT pg_advisory_xact_lock(hashtextextended('push:' || sqlc.arg(user_id)::text, 0));
+
+-- name: EvictPushDevice :execrows
+-- Al llegar al tope, el botón desaloja el dispositivo más antiguo sin sesión viva.
+DELETE FROM push_devices WHERE push_devices.id = (
+    SELECT d.id FROM push_devices d
+    WHERE d.user_id = sqlc.arg(user_id)::uuid AND NOT EXISTS (SELECT 1 FROM sessions s
+        WHERE s.token_hash = d.session_token_hash AND s.user_id = d.user_id
+          AND s.expires_at > now() AND s.last_seen_at > now() - interval '14 days')
+    ORDER BY d.created_at, d.id LIMIT 1);
+
+-- name: GetPushDeviceByEndpoint :one
+SELECT * FROM push_devices WHERE endpoint = $1 FOR UPDATE;
+
+-- name: CountPushDevices :one
+SELECT count(*) FROM push_devices WHERE user_id = $1;
+
+-- name: InsertPushDevice :exec
+INSERT INTO push_devices (user_id, session_token_hash, endpoint, p256dh, auth, name, tz)
+VALUES ($1, $2, $3, $4, $5, $6, $7);
+
+-- name: RebindPushDevice :exec
+-- Volver a apuntar el mismo navegador, con la dirección que tenga ahora: cambia de sesión sin tocar sus preferencias ni lo ya
+-- avisado.
+UPDATE push_devices SET session_token_hash = sqlc.arg(session_token_hash), endpoint = sqlc.arg(endpoint), p256dh = sqlc.arg(p256dh),
+    auth = sqlc.arg(auth), name = sqlc.arg(name), tz = sqlc.arg(tz), failures = 0, next_at = now()
+WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
+
+-- name: ListPushDevices :many
+-- Todos los de la cuenta; «live» dice si tienen sesión viva y por tanto reciben.
+SELECT sqlc.embed(d), (s.token_hash IS NOT NULL)::boolean AS live
+FROM push_devices d
+LEFT JOIN sessions s ON s.token_hash = d.session_token_hash AND s.user_id = d.user_id
+    AND s.expires_at > now() AND s.last_seen_at > now() - interval '14 days'
+WHERE d.user_id = $1
+ORDER BY d.created_at, d.id;
+
+-- name: GetPushDevice :one
+SELECT d.* FROM push_devices d JOIN sessions s ON s.token_hash = d.session_token_hash AND s.user_id = d.user_id
+WHERE d.id = sqlc.arg(id) AND d.user_id = sqlc.arg(user_id)
+  AND s.expires_at > now() AND s.last_seen_at > now() - interval '14 days';
+
+-- name: UpdatePushDevice :execrows
+UPDATE push_devices SET broken = sqlc.arg(broken), review = sqlc.arg(review), mentions = sqlc.arg(mentions),
+    show_text = sqlc.arg(show_text), quiet_from = sqlc.narg(quiet_from), quiet_to = sqlc.narg(quiet_to), next_at = now()
+WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
+
+-- name: RemovePushDevice :execrows
+-- «Quitar».
+DELETE FROM push_devices WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
+
+-- name: DropPushDevice :exec
+-- El servicio de avisos ya no lo conoce, falla siempre, o su navegador pasó a otra cuenta.
+-- Con la dirección: si mientras tanto el navegador cambió a otra, la fila sigue valiendo.
+DELETE FROM push_devices WHERE id = sqlc.arg(id) AND endpoint = sqlc.arg(endpoint);
+
+-- name: ListDuePushDevices :many
+-- Los dispositivos a los que les toca y tienen algo sin avisar: sesión viva y cuenta sin desactivar. «cutoff» deja fuera los
+-- últimos segundos, donde puede haber filas de transacciones sin confirmar con una hora anterior a la de otras ya visibles.
+SELECT sqlc.embed(d), (now() - sqlc.arg(margin_seconds)::int * interval '1 second')::timestamptz AS cutoff
+FROM push_devices d
+JOIN sessions s ON s.token_hash = d.session_token_hash AND s.user_id = d.user_id
+JOIN users u ON u.id = d.user_id
+WHERE d.next_at <= now() AND u.disabled_at IS NULL
+  AND s.expires_at > now() AND s.last_seen_at > now() - interval '14 days'
+  AND (EXISTS (SELECT 1 FROM notifications n WHERE n.user_id = d.user_id AND n.state = 'nueva' AND n.updated_at > d.seen_until AND jighub_enlace_abierto(n.project_id, n.href)
+                 AND n.updated_at <= now() - sqlc.arg(margin_seconds)::int * interval '1 second')
+       OR EXISTS (SELECT 1 FROM conv_notices c WHERE c.recipient_user_id = d.user_id AND c.read_at IS NULL AND c.created_at > d.seen_until AND jighub_asunto_abierto(c.project_id, c.subject_kind)
+                 AND c.created_at <= now() - sqlc.arg(margin_seconds)::int * interval '1 second'))
+ORDER BY d.next_at, d.id
+LIMIT sqlc.arg(max_rows)::int;
+
+-- name: ListPushNotices :many
+-- Los avisos de jighub que van al teléfono. Las propuestas, solo las que esperan a quien las recibe. Los bloqueos, el agente
+-- silenciado y el texto de un comentario retirado, como en el correo (ListPendingEmail). El permiso de lectura lo comprueba
+-- internal/push antes de enviar.
+SELECT n.id, n.kind, n.title, n.href, p.id AS project_id, p.org_id, p.slug AS project_slug, o.slug AS org_slug,
+       (CASE WHEN EXISTS (SELECT 1 FROM conv_comments c
+             WHERE c.id = (CASE WHEN n.href ~ '#c-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN right(n.href, 36)::uuid END)
+               AND (c.deleted_at IS NOT NULL OR c.edited_at > n.created_at OR EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')
+                 OR EXISTS (SELECT 1 FROM discussions dh WHERE dh.project_id = c.project_id AND c.subject_kind = 'discussion' AND dh.number::text = c.subject_key AND dh.hidden)))
+            THEN '' ELSE n.body END)::text AS body
+FROM notifications n
+JOIN projects p ON p.id = n.project_id
+JOIN organizations o ON o.id = p.org_id
+WHERE n.user_id = sqlc.arg(user_id) AND n.state = 'nueva' AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+  AND n.updated_at > sqlc.arg(since)::timestamptz AND n.updated_at <= sqlc.arg(upto)::timestamptz
+  AND n.updated_at > now() - interval '3 days'
+  AND jighub_enlace_abierto(n.project_id, n.href)
+  AND n.kind IN ('incidente', 'reversion', 'reparacion', 'atascado', 'aprobacion', 'propuesta', 'mencion')
+  AND (n.kind <> 'propuesta' OR n.detail->>'te_espera' = 'true')
+  AND NOT EXISTS (SELECT 1 FROM org_blocks ob WHERE ob.org_id = p.org_id AND ob.user_id = n.user_id)
+  AND NOT EXISTS (SELECT 1 FROM users a JOIN user_blocks ub
+        ON (ub.blocker_id = n.user_id AND ub.blocked_id = COALESCE(a.responsible_user_id, a.id))
+        OR (ub.blocked_id = n.user_id AND ub.blocker_id = COALESCE(a.responsible_user_id, a.id))
+      WHERE a.handle = COALESCE(NULLIF(n.detail->>'por', ''), (SELECT e.actor FROM events e WHERE e.id = n.event_id)))
+  AND (n.kind IN ('mencion', 'aprobacion') OR NOT EXISTS (SELECT 1 FROM muted_agents m JOIN events e ON e.actor = m.agent
+      WHERE m.user_id = n.user_id AND e.id = n.event_id))
+ORDER BY n.updated_at DESC, n.id DESC
+LIMIT sqlc.arg(max_rows)::int;
+
+-- name: ListPushConvNotices :many
+-- Menciones y pedidos de revisión de la conversación, con los mismos bloqueos, silencio, cupo y extracto retirado que su correo
+-- (ListPendingNoticeMail).
+SELECT n.id, n.kind, n.subject_kind, n.subject_key, n.comment_id, n.from_name, p.id AS project_id, p.org_id,
+       p.slug AS project_slug, o.slug AS org_slug,
+       (CASE WHEN n.stranger OR c.deleted_at IS NOT NULL OR c.edited_at > n.created_at OR h.comment_id IS NOT NULL
+             OR EXISTS (SELECT 1 FROM discussions dh WHERE dh.project_id = c.project_id AND c.subject_kind = 'discussion' AND dh.number::text = c.subject_key AND dh.hidden)
+             THEN '' ELSE n.excerpt END)::text AS excerpt
+FROM conv_notices n
+JOIN projects p ON p.id = n.project_id
+JOIN organizations o ON o.id = p.org_id
+LEFT JOIN conv_comments c ON c.id = n.comment_id
+LEFT JOIN conv_moderation h ON h.comment_id = n.comment_id AND h.kind = 'hidden'
+WHERE n.recipient_user_id = sqlc.arg(user_id)::uuid AND n.kind IN ('mention', 'review_request')
+  AND n.read_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+  AND NOT n.mail_capped
+  AND jighub_asunto_abierto(n.project_id, n.subject_kind)
+  AND n.created_at > sqlc.arg(since)::timestamptz AND n.created_at <= sqlc.arg(upto)::timestamptz
+  AND n.created_at > now() - interval '3 days'
+  AND NOT EXISTS (SELECT 1 FROM org_blocks ob WHERE ob.org_id = p.org_id AND ob.user_id = n.recipient_user_id)
+  AND NOT EXISTS (SELECT 1 FROM users a JOIN user_blocks ub
+        ON (ub.blocker_id = n.recipient_user_id AND ub.blocked_id = COALESCE(a.responsible_user_id, a.id))
+        OR (ub.blocked_id = n.recipient_user_id AND ub.blocker_id = COALESCE(a.responsible_user_id, a.id))
+      WHERE a.id = c.author_id OR (c.author_id IS NULL AND a.handle = n.from_name))
+  AND (n.kind = 'mention' OR NOT EXISTS (SELECT 1 FROM project_subscriptions s
+      WHERE s.user_id = n.recipient_user_id AND s.project_id = n.project_id AND s.level = 'silencio'))
+ORDER BY n.created_at DESC, n.id
+LIMIT sqlc.arg(max_rows)::int;
+
+-- name: PushDelivered :exec
+UPDATE push_devices SET seen_until = sqlc.arg(seen_until), next_at = now() + sqlc.arg(wait_seconds)::int * interval '1 second', failures = 0
+WHERE id = sqlc.arg(id);
+
+-- name: PushNothing :exec
+-- No había nada que enseñarle hasta el corte: no se vuelve a mirar.
+UPDATE push_devices SET seen_until = sqlc.arg(seen_until) WHERE id = sqlc.arg(id);
+
+-- name: PushPostpone :exec
+UPDATE push_devices SET next_at = sqlc.arg(next_at) WHERE id = sqlc.arg(id);
+
+-- name: PushFailed :exec
+UPDATE push_devices SET failures = failures + 1, next_at = now() + sqlc.arg(wait_seconds)::int * interval '1 second'
+WHERE id = sqlc.arg(id);

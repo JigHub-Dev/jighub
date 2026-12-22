@@ -62,6 +62,56 @@ func stacked(text string) bool {
 	return false
 }
 
+// HiddenGap es lo que Flatten deja donde había un hueco que saca de la vista lo que sigue.
+const HiddenGap = "\n[hueco en blanco recortado]\n"
+
+// Flatten es la regla de hollow y stacked para un texto que se entrega sin botón propio que quitar (el encargo, /mcp): el
+// hueco queda en una nota y las marcas apiladas de más se quitan. changed dice si tocó algo; si no, devuelve s.
+func Flatten(s string) (text string, changed bool) {
+	var b, run strings.Builder
+	lines, blanks, marks := 0, 0, 0
+	gap := func() {
+		if lines > maxBlankLines+1 || blanks > maxBlankRun {
+			b.WriteString(HiddenGap)
+			changed = true
+		} else {
+			b.WriteString(run.String())
+		}
+		run.Reset()
+		lines, blanks = 0, 0
+	}
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			marks = 0
+			blanks++
+			if r == '\n' {
+				lines++
+			}
+			run.WriteRune(r)
+			continue
+		}
+		gap()
+		switch {
+		case unicode.In(r, unicode.Mn, unicode.Me):
+			if marks++; marks > maxStacked {
+				changed = true
+				continue
+			}
+		case r != 0x200C && r != 0x200D:
+			marks = 0
+		}
+		b.WriteRune(r)
+	}
+	gap()
+	if !changed {
+		return s, false
+	}
+	return b.String(), true
+}
+
+// Reordered dice si un bloque de código se vería en la página en otro orden que el que se copia.
+func Reordered(code string) bool { return reordered(code, false) }
+
 // reordered dice si el navegador enseñaría text en otro orden que el que se copia, por sus letras de derecha a izquierda. Unas
 // palabras árabes o hebreas se leen como se escriben; lo que engaña es una cifra detrás de ellas, o un signo entre dos, sin una
 // letra de izquierda a derecha por medio. Con algo oculto (hidden), la marca que se pinta en su lugar cambia el orden y

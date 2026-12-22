@@ -422,6 +422,9 @@ templ trunksPageView(vm TrunksVM) {
 										<th scope="row"><span class="mono">{ m.Label() }</span></th>
 										<td class="col-media" data-label="Tipo">
 											{ markerKindText(m) }
+											if m.Guard != "" {
+												@ui.PillIcon("aviso", "lock", "protegido por " + m.Guard)
+											}
 											if m.Protected {
 												<span class="pill" title="Moverlo a mano pide un permiso especial">protegido</span>
 											}
@@ -456,14 +459,14 @@ templ trunksPageView(vm TrunksVM) {
 										</td>
 										if vm.CanLand && vm.SelOpen {
 											<td>
-											if m.Kind != "auto" {
+											if m.Kind != "auto" && (m.Guard == "" || vm.CanSet) {
 												<form class="prop-mover" method="post" hx-swap="show:#troncos-alerta:top" action={ templ.SafeURL(vm.Base + "/marcadores/borrar") }>
 													<input type="hidden" name="nombre" value={ m.Name }/>
 													<input type="hidden" name="tronco" value={ vm.Sel }/>
 													<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ "¿Borrar " + m.Label() + "? Su nombre no se vuelve a usar." }>Borrar</button>
 												</form>
 											}
-											if m.Kind == "moving" {
+											if m.Kind == "moving" && (m.Guard == "" || vm.CanSet) {
 												<form class="prop-mover" method="post" hx-swap="show:#troncos-alerta:top" action={ templ.SafeURL(vm.Base + "/marcadores/mover") }>
 													<input type="hidden" name="nombre" value={ m.Name }/>
 													<input type="hidden" name="tronco" value={ vm.Sel }/>
@@ -541,6 +544,21 @@ templ trunksPageView(vm TrunksVM) {
 				}
 			</section>
 			if vm.CanSet {
+				<section class="caja" aria-labelledby="prot-t">
+					<header class="caja-cab"><h2 id="prot-t">Marcadores protegidos</h2></header>
+					<div class="caja-cuerpo">
+						<form class="form-com" method="post" hx-swap="show:#troncos-alerta:top" action={ templ.SafeURL(vm.Base + "/marcadores/protegidos") }>
+							<div class="campo">
+								<label for="p-patrones">Patrones de nombre, uno por línea</label>
+								<textarea class="entrada mono" id="p-patrones" name="patrones" rows="3" maxlength="1500" spellcheck="false" autocomplete="off" aria-describedby="p-ayuda">{ vm.Protected }</textarea>
+								<span class="mut prop-porque" id="p-ayuda">Solo quien mantiene crea, mueve o borra los nombres que casen, también al publicar una versión, y cambia el título, las notas y los adjuntos de la ya publicada. El asterisco vale por cualquier tramo: v* protege v1.0. Lo que se hace en jig sin pasar por jighub no pasa por esta regla.</span>
+							</div>
+							<div class="form-acciones">
+								<button class="btn btn-secundario" type="submit">Guardar patrones</button>
+							</div>
+						</form>
+					</div>
+				</section>
 				<section class="caja" aria-labelledby="aj-t">
 					<header class="caja-cab"><h2 id="aj-t">Cupo y propósito</h2></header>
 					<div class="caja-cuerpo">

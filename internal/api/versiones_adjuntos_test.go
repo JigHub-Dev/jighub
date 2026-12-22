@@ -1,0 +1,96 @@
+package api_test
+
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"jighub/internal/authz"
+)
+
+// sendFile manda un archivo como cuerpo y devuelve el estado y la respuesta.
+func (f *fixture) sendFile(method, path, token, contentType, body string) (int, string) {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.RemoteAddr = "198.51.100.3:5555"
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	w := httptest.NewRecorder()
+	f.h.ServeHTTP(w, req)
+	return w.Code, w.Body.String()
+}
+
+// Subir, reemplazar y borrar adjuntos por la API pide lo mismo que en la web: project.land, y en una versión publicada con un
+// nombre protegido, quien mantiene y con project.settings en el token.
+func TestReleaseAssetsAPI(t *testing.T) {
+	f := setup(t)
+	f.withReleases(t)
+	f.maintains(t, f.ana, f.pub) // proteger un nombre pide quien mantiene
+	base := "/api/v1/projects/acme/abierto"
+	reader := f.token(t, f.ana, f.ana, authz.ProjectRead)
+	short := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectLand)
+	full := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectLand, authz.ProjectSettings)
+	const bin = "application/octet-stream"
+	if code, o, _ := f.send("POST", base+"/releases", short, `{"tag":"v1.0","tx":4}`); code != 201 {
+		t.Fatalf("borrador: %d %v", code, o)
+	}
+	asset := base + "/releases/v1.0/assets/app.bin"
+
+	if code, out := f.sendFile("POST", asset, "", bin, "uno"); code != 401 {
+		t.Fatalf("sin token: %d %s", code, out)
+	}
+	if code, out := f.sendFile("POST", asset, reader, bin, "uno"); code != 403 {
+		t.Fatalf("solo lectura: %d %s", code, out)
+	}
+	if code, out := f.sendFile("POST", asset, short, "multipart/form-data; boundary=x", "uno"); code != 415 {
+		t.Fatalf("tipo: %d %s", code, out)
+	}
+	if code, out := f.sendFile("POST", base+"/releases/no-hay/assets/app.bin", short, bin, "uno"); code != 404 {
+		t.Fatalf("sin versión: %d %s", code, out)
+	}
+	if code, out := f.sendFile("POST", asset, short, bin, "uno"); code != 201 || !strings.Contains(out, `"format":"upload"`) {
+		t.Fatalf("subir: %d %s", code, out)
+	}
+	if code, out := f.sendFile("POST", asset, short, bin, "dos"); code != 422 {
+		t.Fatalf("repetido sin replace: %d %s", code, out)
+	}
+	if code, out := f.sendFile("POST", asset+"?replace=true", short, bin, "dos y más"); code != 201 {
+		t.Fatalf("reemplazar: %d %s", code, out)
+	}
+	if code, o, _, _ := f.get(base+"/releases/v1.0", short); code != 200 || len(o["assets"].([]any)) != 1 {
+		t.Fatalf("la versión lista su adjunto: %d %v", code, o)
+	}
+	// Los adjuntos de un borrador no se ven sin poder hacer land.
+	if code, out := f.sendFile("DELETE", asset, reader, "", ""); code != 403 {
+		t.Fatalf("borrar con solo lectura: %d %s", code, out)
+	}
+
+	// Publicada y con nombre protegido: solo quien mantiene, con el permiso en el token.
+	if code, o, _ := f.send("PUT", base+"/protected-markers", full, `{"patterns":["v*"]}`); code != 200 {
+		t.Fatalf("proteger: %d %v", code, o)
+	}
+	if code, o, _ := f.send("POST", base+"/releases/v1.0/publish", full, ""); code != 200 {
+		t.Fatalf("publicar: %d %v", code, o)
+	}
+	if code, out := f.sendFile("POST", base+"/releases/v1.0/assets/otro.bin", short, bin, "x"); code != 403 {
+		t.Fatalf("subir a protegida: %d %s", code, out)
+	}
+	if code, out := f.sendFile("POST", asset+"?replace=true", short, bin, "x"); code != 403 {
+		t.Fatalf("reemplazar en protegida: %d %s", code, out)
+	}
+	if code, out := f.sendFile("DELETE", asset, short, "", ""); code != 403 {
+		t.Fatalf("borrar de protegida: %d %s", code, out)
+	}
+	if code, out := f.sendFile("DELETE", base+"/releases/v1.0/assets/abierto-v1.0.zip", full, "", ""); code != 404 {
+		t.Fatalf("lo generado no se borra: %d %s", code, out)
+	}
+	if code, out := f.sendFile("DELETE", asset, full, "", ""); code != 204 {
+		t.Fatalf("borrar: %d %s", code, out)
+	}
+	if code, out := f.sendFile("DELETE", asset, full, "", ""); code != 404 {
+		t.Fatalf("borrar dos veces: %d %s", code, out)
+	}
+}

@@ -1,0 +1,48 @@
+package web
+
+import "jighub/internal/web/ui"
+
+templ adminImportsPage(vm AdminImportsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina admin">
+			@adminHeader("importaciones", "Importaciones", "Lo que dejaron en jig las importaciones que no terminaron. Mientras siga apuntado, cuenta en la cuota de quien la pidió.")
+			if vm.Confirm != nil {
+				<p><b>¿Quitar el apunte de <span class="mono">{ vm.Confirm.JigdProject }</span>?</b></p>
+				<p>Quitar el apunte no borra nada de jig. Si el proyecto sigue allí y sobra, bórralo aparte.</p>
+				<form method="post" action={ templ.SafeURL("/admin/importaciones/" + vm.Confirm.ImportID.String() + "/olvidar") }>
+					<input type="hidden" name="confirmar" value="si"/>
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Quitar el apunte", Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: "/admin/importaciones"})
+				</form>
+			} else if len(vm.Rows) == 0 {
+				@ui.EmptyState("Nada apuntado", "Ninguna importación sin terminar dejó algo en jig.", nil)
+			} else {
+				<p>Quitar el apunte no borra nada de jig. Mira antes el proyecto allí y bórralo si sobra.</p>
+				<ul class="filas" role="list">
+					for _, l := range vm.Rows {
+						<li class="fila">
+							<div class="fila-id">
+								<div>
+									<b class="mono">{ l.JigdProject }</b>
+									<small>
+										desde <time datetime={ l.Requested.UTC().Format("2006-01-02") }>{ fechaHora(l.Requested) }</time> ·
+										if l.Why == "" {
+											aún no se ha mirado: jighub lo intenta solo
+										} else {
+											{ l.Why }
+										}
+									</small>
+								</div>
+							</div>
+							<div class="fila-acciones">
+								<form method="post" action={ templ.SafeURL("/admin/importaciones/" + l.ImportID.String() + "/olvidar") }>
+									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar el apunte", Small: true, Type: "submit"})
+								</form>
+							</div>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}

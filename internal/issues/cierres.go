@@ -46,6 +46,11 @@ func (s *Service) Cierres(ctx context.Context, p conv.Project, merger store.User
 		if !ok || tp.ID != p.ID && !s.userReads(ctx, merger.ID, p.ID, tp.ID) {
 			continue
 		}
+		if off, err := s.issuesOff(ctx, tp.ID); err != nil {
+			return nil, err
+		} else if off {
+			continue
+		}
 		row, err := s.q.GetIssue(ctx, store.GetIssueParams{ProjectID: tp.ID, Number: int32(m.Number)})
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue

@@ -17,25 +17,43 @@ WHERE EXISTS (SELECT 1 FROM f)
 ON CONFLICT DO NOTHING;
 
 -- name: SymbolMissingAt :many
--- Archivos de código de @tx cuya versión vigente todavía no está indexada.
-SELECT l.path, l.tx, l.size FROM (
-    SELECT DISTINCT ON (p.path) p.path, p.tx, p.op, p.size FROM path_touch p
-    WHERE p.project_id = @project_id AND p.tx <= @tx AND lower(substring(p.path from '\.[^./]+$')) = ANY(@exts::text[])
-    ORDER BY p.path, p.tx DESC
-) l
-WHERE l.op <> 'delete'
-  AND NOT EXISTS (SELECT 1 FROM symbol_file f WHERE f.project_id = @project_id AND f.path = l.path AND f.tx = l.tx)
-ORDER BY l.path
+-- Archivos de código de @tx cuya versión vigente todavía no está indexada, dentro del tope del proyecto: por orden de ruta,
+-- hasta @max_files archivos o @max_bytes de texto (los de más de 1 MiB se saltan sin leerlos y no cuentan).
+SELECT e.path, e.tx, e.size FROM (
+    SELECT l.path, l.tx, l.size, row_number() OVER (ORDER BY l.path) AS n,
+           sum(CASE WHEN l.size > 1048576 THEN 0 ELSE l.size END) OVER (ORDER BY l.path) AS bytes
+    FROM (
+        SELECT DISTINCT ON (p.path) p.path, p.tx, p.op, p.size FROM path_touch p
+        WHERE p.project_id = @project_id AND p.tx <= @tx AND lower(substring(p.path from '\.[^./]+$')) = ANY(@exts::text[])
+        ORDER BY p.path, p.tx DESC
+    ) l
+    WHERE l.op <> 'delete'
+) e
+WHERE e.n <= @max_files::bigint AND e.bytes <= @max_bytes::bigint
+  AND NOT EXISTS (SELECT 1 FROM symbol_file f WHERE f.project_id = @project_id AND f.path = e.path AND f.tx = e.tx)
+ORDER BY e.path
 LIMIT @lim::int;
 
--- name: SymbolMissingCount :one
-SELECT count(*)::bigint FROM (
-    SELECT DISTINCT ON (p.path) p.path, p.tx, p.op FROM path_touch p
-    WHERE p.project_id = @project_id AND p.tx <= @tx AND lower(substring(p.path from '\.[^./]+$')) = ANY(@exts::text[])
-    ORDER BY p.path, p.tx DESC
-) l
-WHERE l.op <> 'delete'
-  AND NOT EXISTS (SELECT 1 FROM symbol_file f WHERE f.project_id = @project_id AND f.path = l.path AND f.tx = l.tx);
+-- name: SymbolCoverage :one
+-- Qué parte de los archivos de código de @tx está en el índice y qué se ha saltado, para decirlo: `over` son los que quedan
+-- fuera por el tope del proyecto, `missing` los que faltan dentro de él, `skipped` los que no se indexan (grandes, generados,
+-- minificados…) y `cut` los indexados solo en parte.
+SELECT count(*)::bigint AS files,
+       (count(*) FILTER (WHERE f.path IS NULL AND (e.n > @max_files::bigint OR e.bytes > @max_bytes::bigint)))::bigint AS over,
+       (count(*) FILTER (WHERE f.path IS NULL AND e.n <= @max_files::bigint AND e.bytes <= @max_bytes::bigint))::bigint AS missing,
+       (count(*) FILTER (WHERE f.skip <> '' AND f.skip <> 'recortado'))::bigint AS skipped,
+       (count(*) FILTER (WHERE f.skip = 'recortado'))::bigint AS cut
+FROM (
+    SELECT l.path, l.tx, row_number() OVER (ORDER BY l.path) AS n,
+           sum(CASE WHEN l.size > 1048576 THEN 0 ELSE l.size END) OVER (ORDER BY l.path) AS bytes
+    FROM (
+        SELECT DISTINCT ON (p.path) p.path, p.tx, p.op, p.size FROM path_touch p
+        WHERE p.project_id = @project_id AND p.tx <= @tx AND lower(substring(p.path from '\.[^./]+$')) = ANY(@exts::text[])
+        ORDER BY p.path, p.tx DESC
+    ) l
+    WHERE l.op <> 'delete'
+) e
+LEFT JOIN symbol_file f ON f.project_id = @project_id AND f.path = e.path AND f.tx = e.tx;
 
 -- name: SymbolTotals :one
 -- Definiciones y archivos con definiciones en @tx.

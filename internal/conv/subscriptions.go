@@ -16,7 +16,8 @@ import (
 // Qué cambia: los avisos de lo que pasa en el sujeto (cierre, reapertura, desbloqueo, respuestas) solo llegan a quien está
 // suscrito. Quien silencia sigue recibiendo lo que se le dirige a él: ser asignado y las menciones directas.
 //
-// Solo los tipos que se registran con `Kind.Subscribable` guardan suscripciones (hoy, los issues).
+// Solo los tipos que se registran con `Kind.Subscribable` guardan suscripciones (issues y discusiones). En las discusiones,
+// además, quien está suscrito recibe los comentarios nuevos (discusiones_seguir.go).
 
 // Estados de una suscripción.
 const (

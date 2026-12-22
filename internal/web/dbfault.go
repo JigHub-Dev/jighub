@@ -78,7 +78,7 @@ func (w *dbGuardWriter) WriteHeader(code int) {
 		_ = json.NewEncoder(&body).Encode(map[string]any{"error": map[string]string{"code": "unavailable", "message": dbFaultDetail}})
 	} else {
 		h.Set("Content-Type", "text/html; charset=utf-8")
-		vm := ErrVM{Page: Page{Title: dbFaultHead}, Code: http.StatusServiceUnavailable, Head: dbFaultHead, Detail: dbFaultDetail}
+		vm := unreadSessionError(w.r, http.StatusServiceUnavailable, dbFaultHead, dbFaultDetail)
 		if err := errorPage(vm).Render(w.r.Context(), &body); err != nil {
 			body.Reset()
 			body.WriteString(dbFaultHead)

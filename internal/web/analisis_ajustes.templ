@@ -1,0 +1,71 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// ---------- Ajustes → Análisis ----------
+
+templ analysisSettingsView(vm AnalysisSettingsVM) {
+	@ui.Shell(shellProps(ctx, vm.PS.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de { vm.PS.Ref.Project.Name }</h1>
+					<p>Tu rol aquí: { vm.PS.MyRole.Label() }.</p>
+				</div>
+			</header>
+			@projSettingsTabs(vm.PS)
+			<section class="seccion" aria-labelledby="an-t">
+				<h2 id="an-t">Análisis</h2>
+				<p class="mut">
+					Los informes SARIF y de cobertura que envía tu CI pueden contar como check de cada cambio.
+					<a href="/ayuda/analisis">Cómo funcionan</a>.
+				</p>
+				if vm.Alert != "" {
+					<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
+				}
+				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/analisis") } hx-boost="false" novalidate>
+					<div class="campo">
+						<label for="an-gravedad">Fallar con un resultado abierto de esta gravedad o peor</label>
+						<select class="entrada" id="an-gravedad" name="gravedad" aria-describedby="an-gravedad-ayuda">
+							<option value="" selected?={ vm.Severity == "" }>No contar como check</option>
+							<option value="critical" selected?={ vm.Severity == "critical" }>Crítica</option>
+							<option value="high" selected?={ vm.Severity == "high" }>Alta (o error)</option>
+							<option value="medium" selected?={ vm.Severity == "medium" }>Media (o aviso)</option>
+							<option value="low" selected?={ vm.Severity == "low" }>Baja (o nota)</option>
+						</select>
+						<p class="campo-ayuda" id="an-gravedad-ayuda">
+							Escribe el check <code>jighub/analisis</code>, que solo ve quien puede ver los resultados. Cuenta lo nuevo frente
+							al último cambio en verde.
+						</p>
+					</div>
+					<label class="opcion">
+						<input type="checkbox" name="todos" value="1" checked?={ vm.All }/>
+						<span>
+							Contar todos los resultados abiertos
+							<small>También los que ya estaban en el último cambio en verde.</small>
+						</span>
+					</label>
+					<div class="campo">
+						<label for="an-cobertura">Cobertura mínima de líneas, en porcentaje</label>
+						<input class="entrada" id="an-cobertura" type="number" name="cobertura" min="0" max="100" step="1" value={ vm.Coverage } aria-describedby="an-cobertura-ayuda"/>
+						<p class="campo-ayuda" id="an-cobertura-ayuda">Escribe el check <code>jighub/cobertura</code>. Con 0 no cuenta.</p>
+					</div>
+					<label class="opcion">
+						<input type="checkbox" name="aviso" value="1" checked?={ vm.Notify }/>
+						<span>
+							Avisar a quien mantiene de un resultado de seguridad grave nuevo
+							<small>Crítico o alto, una sola vez por hallazgo.</small>
+						</span>
+					</label>
+					<p class="mut">
+						El check de cobertura se ve como cualquier otro (en un proyecto público, por cualquiera).
+						Para recibir el aviso en otro sistema, márcalo en <a href={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/webhooks") }>Webhooks</a>.
+					</p>
+					<div class="form-acciones">
+						<button class="btn btn-primario" type="submit">Guardar</button>
+					</div>
+				</form>
+			</section>
+		</div>
+	}
+}

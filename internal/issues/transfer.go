@@ -3,6 +3,7 @@ package issues
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -127,6 +128,9 @@ func (s *Service) Transfer(ctx context.Context, from conv.Project, number int, t
 	if err != nil || dst.OrgID != from.OrgID || dst.ArchivedAt.Valid {
 		return res, ErrTransferProject
 	}
+	if dst.IssuesOff {
+		return res, fmt.Errorf("%w: ese proyecto tiene los issues apagados", ErrTransferProject)
+	}
 	to = conv.Project{ID: dst.ID, OrgID: dst.OrgID, OrgSlug: from.OrgSlug, Slug: dst.Slug}
 	src, err := s.Load(ctx, from, number)
 	if err != nil {
@@ -250,6 +254,15 @@ func (s *Service) Transfer(ctx context.Context, from conv.Project, number int, t
 		if newRow, err = q.InsertIssueTransferred(ctx, params); err != nil {
 			return err
 		}
+		if err := q.CopyIssueImportedAt(ctx, store.CopyIssueImportedAtParams{ToID: newRow.ID, FromID: src.ID}); err != nil {
+			return err
+		}
+		if src.TypeID != nil { // el destino es de la misma organización: el tipo vale allí
+			if _, err := q.SetIssueType(ctx, store.SetIssueTypeParams{ProjectID: to.ID, Number: int32(n), TypeID: src.TypeID}); err != nil {
+				return err
+			}
+			newRow.TypeID = src.TypeID
+		}
 		if err := ensureScanState(ctx, q, to.ID); err != nil {
 			return err
 		}
@@ -316,6 +329,9 @@ func (s *Service) Transfer(ctx context.Context, from conv.Project, number int, t
 					return err
 				}
 			}
+			if err := q.MoveIssueImages(ctx, store.MoveIssueImagesParams{FromComment: c.ID, ToProject: to.ID, ToComment: desc.ID}); err != nil {
+				return err
+			}
 			if err := s.conv.RetireMoved(ctx, q, old, actor, to.ID, desc.ID, len(carried[c.ID])); err != nil {
 				return err
 			}
@@ -331,6 +347,9 @@ func (s *Service) Transfer(ctx context.Context, from conv.Project, number int, t
 			newID[c.ID] = id
 			res.Comments++
 			if err := q.CopyReactions(ctx, store.CopyReactionsParams{FromComment: c.ID, ToComment: id}); err != nil {
+				return err
+			}
+			if err := q.MoveIssueImages(ctx, store.MoveIssueImagesParams{FromComment: c.ID, ToProject: to.ID, ToComment: id}); err != nil {
 				return err
 			}
 			return s.conv.RetireMoved(ctx, q, originals[c.ID], actor, to.ID, id, len(carried[c.ID]))

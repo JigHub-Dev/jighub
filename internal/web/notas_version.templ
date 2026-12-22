@@ -1,0 +1,58 @@
+package web
+
+import (
+	"strings"
+
+	"jighub/internal/releases"
+	"jighub/internal/web/ui"
+)
+
+// ---------- Ajustes → Notas de versión ----------
+
+templ noteSettingsView(vm NoteSettingsVM) {
+	@ui.Shell(shellProps(ctx, vm.PS.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de { vm.PS.Ref.Project.Name }</h1>
+					<p>Tu rol aquí: { vm.PS.MyRole.Label() }.</p>
+				</div>
+			</header>
+			@projSettingsTabs(vm.PS)
+			<section class="seccion" aria-labelledby="nv-t">
+				<h2 id="nv-t">Notas de versión</h2>
+				<p class="mut">
+					Al crear una versión las notas vienen escritas con lo que entró desde la anterior. Aquí eliges cómo se agrupa por
+					etiqueta. <a href="/ayuda/versiones">Cómo funcionan</a>.
+				</p>
+				if vm.Alert != "" {
+					<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
+				}
+				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/notas-de-version") } hx-boost="false" novalidate>
+					<div class="campo">
+						<label for="nv-secciones">Secciones, una por línea y en el orden en que salen</label>
+						<textarea class="entrada mono" id="nv-secciones" name="secciones" rows="6" maxlength="20000" spellcheck="false" autocomplete="off" placeholder={ releases.FormatNoteSections(releases.DefaultNoteSections()) } aria-describedby="nv-secciones-ayuda">{ vm.Sections }</textarea>
+						<p class="campo-ayuda" id="nv-secciones-ayuda">
+							Se escribe el título, el signo = y sus etiquetas separadas por comas. Un cambio entra en la primera sección que
+							le toque; lo que no encaja en ninguna va a «Otros».
+							if !vm.Custom {
+								Vacío, se usan las tres que ves de ejemplo.
+							}
+						</p>
+					</div>
+					<div class="campo">
+						<label for="nv-fuera">Etiquetas que dejan un cambio fuera de las notas <span class="opcional">(opcional)</span></label>
+						<input class="entrada mono" id="nv-fuera" type="text" name="fuera" value={ vm.Exclude } maxlength="1200" spellcheck="false" autocomplete="off" aria-describedby="nv-fuera-ayuda"/>
+						<p class="campo-ayuda" id="nv-fuera-ayuda">Separadas por comas. Cuenta la etiqueta puesta al cambio, a su propuesta o a un issue que cierre.</p>
+					</div>
+					if len(vm.Labels) > 0 {
+						<p class="mut">Etiquetas de este proyecto: { strings.Join(vm.Labels, ", ") }.</p>
+					}
+					<div class="form-acciones">
+						<button class="btn btn-primario" type="submit">Guardar</button>
+					</div>
+				</form>
+			</section>
+		</div>
+	}
+}

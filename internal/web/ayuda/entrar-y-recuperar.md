@@ -1,0 +1,50 @@
+---
+titulo: Entrar, segundo paso y recuperar tu cuenta
+resumen: Passkeys, verificación en dos pasos, códigos de recuperación y qué hacer si no puedes entrar.
+grupo: Cuentas y permisos
+orden: 19
+---
+
+## Cómo se entra
+
+En jighub no hay contraseña. Entras con una **passkey**: la guarda tu navegador o tu gestor de contraseñas, y para usarla te pide tu huella, tu cara o un PIN. Según la instalación, también puedes entrar con GitHub, con Google o con el [inicio de sesión único](/ayuda/inicio-de-sesion-unico) de tu organización.
+
+En [Ajustes, Seguridad](/ajustes/seguridad) añades y quitas passkeys, y vinculas GitHub o Google donde estén disponibles. Conviene tener dos passkeys en sitios distintos, por ejemplo tu ordenador y tu teléfono o una llave de seguridad.
+
+## Verificación en dos pasos
+
+Se activa en [Ajustes, Dos pasos](/ajustes/dos-pasos) y necesita una app de autenticación en el teléfono. jighub te pide el código de la app al entrar con GitHub, Google o un enlace de recuperación. Con una passkey no lo pide, porque la passkey ya cuenta como dos factores.
+
+1. Pulsa **Activar verificación en dos pasos**.
+2. Escanea el código QR, o escribe la clave en tu app.
+3. Escribe el código de 6 dígitos que muestra la app.
+4. Guarda los diez **códigos de recuperación**. No se vuelven a mostrar y cada uno sirve una sola vez.
+
+En la misma página generas códigos nuevos, que dejan sin efecto los anteriores, o desactivas la verificación. Si una organización tuya exige dos pasos y no tienes ninguna passkey, no la puedes desactivar.
+
+Tras varios códigos mal escritos seguidos, jighub bloquea un rato el código de la app y te avisa. Los códigos de recuperación y tus passkeys siguen sirviendo.
+
+Una organización puede [exigir el segundo paso](/ayuda/reglas) para abrir sus proyectos.
+
+## Si no puedes entrar
+
+En la pantalla de entrar, pulsa **No puedo entrar**.
+
+- Si tienes otra passkey, o vinculaste GitHub o Google, entra con eso.
+- Si perdiste la passkey y la instalación envía correo, escribe el correo de tu cuenta. Te llega un código, que vale 10 minutos, y un enlace, que vale 24 horas y una sola vez. Con cualquiera de los dos creas una passkey nueva. Si activaste los dos pasos, se te pide además el código de la app o uno de recuperación.
+- Sin correo, o sin acceso a él, pide un enlace de un solo uso a quien administra la instalación. Vale 15 minutos. En la nube, escribe a soporte.
+- Si perdiste el teléfono y también los códigos de recuperación, solo la administración de la instalación puede quitar la verificación en dos pasos.
+
+Recuperar la cuenta cierra tus otras sesiones. No borra las passkeys anteriores: quita en Seguridad las que ya no tengas. Tampoco toca tus [tokens](/ayuda/tokens): revócalos si alguien pudo verlos.
+
+## Confirmar que eres tú
+
+Antes de un cambio delicado, como añadir una passkey o crear un token, jighub puede pedirte que confirmes que eres tú. La confirmación vale 10 minutos.
+
+## Tus datos y borrar la cuenta
+
+En [Ajustes, Tus datos](/ajustes/datos) descargas un archivo con lo que jighub guarda de ti.
+
+**Borrar tu propia cuenta todavía no está disponible.**
+
+Relacionado: [Registro de seguridad](/ayuda/registro-de-seguridad), [Permisos, roles y visibilidad](/ayuda/permisos).

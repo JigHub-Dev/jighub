@@ -36,15 +36,21 @@ type Item struct {
 	State       string // open | closed
 	CloseReason string
 	Kind        string // issue | pregunta | idea
+	Type        string // tipo de issue de la organización; vacío sin él
+	TypeColor   string
 	Status      string // todo | doing | review (abierto)
 	Author      string
 	AuthorKind  string // user | agent
 	Milestone   string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	ClosedAt    *time.Time
-	Assignees   []issues.Assignee
-	Labels      []labels.Label
+	// El hito del issue y su fecha (cero si no tiene) y los issues abiertos que lo bloquean, todos de su proyecto.
+	MilestoneID  uuid.UUID
+	MilestoneDue time.Time
+	Blockers     []int
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	ClosedAt     *time.Time
+	Assignees    []issues.Assignee
+	Labels       []labels.Label
 
 	Values map[uuid.UUID]Value
 }
@@ -73,8 +79,10 @@ type Data struct {
 	Board  Board
 	Fields []Field
 	Views  []View
-	Rules  []Rule
-	Items  []Item
+	// Default es la vista en la que quien mira eligió abrir el tablero (WithMine); uuid.Nil, la primera.
+	Default uuid.UUID
+	Rules   []Rule
+	Items   []Item
 	// Hidden cuenta los ítems de proyectos que quien mira no puede leer: no se muestran ni se cuentan en las cifras.
 	Hidden int
 }
@@ -138,6 +146,14 @@ func (s *Service) Load(ctx context.Context, b Board, readable func(projectID uui
 	for _, a := range as {
 		byItem[a.ItemID] = append(byItem[a.ItemID], issues.Assignee{Name: a.Name, Kind: a.Kind})
 	}
+	bl, err := s.q.ListBoardItemBlockers(ctx, b.ID)
+	if err != nil {
+		return nil, err
+	}
+	blockers := map[uuid.UUID][]int{}
+	for _, x := range bl {
+		blockers[x.ItemID] = append(blockers[x.ItemID], int(x.BlockerNumber))
+	}
 	vals, err := s.q.ListBoardValues(ctx, b.ID)
 	if err != nil {
 		return nil, err
@@ -186,12 +202,17 @@ func (s *Service) Load(ctx context.Context, b Board, readable func(projectID uui
 		it.Title, it.State, it.CloseReason = deref(r.IssueTitle), deref(r.IssueState), deref(r.CloseReason)
 		it.Kind, it.Status, it.Author, it.Milestone = deref(r.IssueKind), deref(r.IssueStatus), deref(r.IssueAuthor), deref(r.MilestoneTitle)
 		it.AuthorKind = deref(r.IssueAuthorKind)
+		it.Type, it.TypeColor = deref(r.TypeName), deref(r.TypeColor)
 		it.CreatedAt, it.UpdatedAt = r.IssueCreatedAt.Time, r.IssueUpdatedAt.Time
 		if r.IssueClosedAt.Valid {
 			t := r.IssueClosedAt.Time
 			it.ClosedAt = &t
 		}
 		it.Assignees = byItem[r.ID]
+		it.Blockers = blockers[r.ID]
+		if r.MilestoneID != nil {
+			it.MilestoneID, it.MilestoneDue = *r.MilestoneID, dateOf(r.MilestoneDue)
+		}
 		keys[it.ProjectID] = append(keys[it.ProjectID], strconv.Itoa(it.Number))
 		d.Items = append(d.Items, it)
 	}
@@ -237,8 +258,9 @@ func (s *Service) AddIssue(ctx context.Context, b Board, projectID uuid.UUID, nu
 		}
 		n := int32(number)
 		row, err := q.InsertBoardIssueItem(ctx, store.InsertBoardIssueItemParams{BoardID: b.ID, ProjectID: &projectID, IssueNumber: &n, Position: max + 1, AddedBy: actor.Name})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrAlready
+		if errors.Is(err, pgx.ErrNoRows) { // ya está: si estaba archivado, añadirlo lo devuelve
+			id, err = s.restore(ctx, b.ID, projectID, number)
+			return err
 		}
 		if err != nil {
 			return err
@@ -254,6 +276,11 @@ func (s *Service) AddIssue(ctx context.Context, b Board, projectID uuid.UUID, nu
 
 // AddDraft añade un ítem borrador: solo un título (y, si se quiere, unas líneas) que se puede convertir en issue.
 func (s *Service) AddDraft(ctx context.Context, b Board, title, body string, actor conv.Actor) (uuid.UUID, error) {
+	return s.addDraft(ctx, b, title, body, actor, nil)
+}
+
+// addDraft crea el borrador; then corre en la misma transacción, después de la regla «al añadir».
+func (s *Service) addDraft(ctx context.Context, b Board, title, body string, actor conv.Actor, then func(context.Context, store.Querier, uuid.UUID) error) (uuid.UUID, error) {
 	if err := s.open(b); err != nil {
 		return uuid.Nil, err
 	}
@@ -279,7 +306,10 @@ func (s *Service) AddDraft(ctx context.Context, b Board, title, body string, act
 			return err
 		}
 		id = row.ID
-		return s.applyRule(ctx, q, b.ID, row.ID, TriggerAdded, actor.Name)
+		if err := s.applyRule(ctx, q, b.ID, row.ID, TriggerAdded, actor.Name); err != nil || then == nil {
+			return err
+		}
+		return then(ctx, q, row.ID)
 	})
 	if err == nil {
 		s.touch(ctx, b)

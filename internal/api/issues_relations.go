@@ -21,12 +21,13 @@ type refJSON struct {
 	Title       string `json:"title"`
 	State       string `json:"state"`
 	StateReason string `json:"state_reason,omitempty"`
+	HiddenText  bool   `json:"hidden_text,omitempty"` // el título lleva algo que la web no enseña
 }
 
 func refsView(rs []issues.Ref) *[]refJSON {
 	out := make([]refJSON, 0, len(rs))
 	for _, r := range rs {
-		out = append(out, refJSON{Number: r.Number, Title: r.Title, State: r.State, StateReason: r.CloseReason})
+		out = append(out, refJSON{Number: r.Number, Title: r.Title, HiddenText: hiddenLines(r.Title), State: r.State, StateReason: r.CloseReason})
 	}
 	return &out
 }
@@ -38,6 +39,7 @@ func (a *API) relationsInto(ctx context.Context, cp conv.Project, n int, j *issu
 		return err
 	}
 	j.SubIssues, j.BlockedBy, j.Blocking = refsView(rel.Children), refsView(rel.BlockedBy), refsView(rel.Blocking)
+	j.Duplicates = refsView(rel.Duplicates)
 	return nil
 }
 

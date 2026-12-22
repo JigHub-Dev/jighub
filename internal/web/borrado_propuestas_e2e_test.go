@@ -29,7 +29,7 @@ import (
 // búsqueda y /mcp, también cuando la propuesta ya se unió con él.
 func TestTituloEliminadoDePropuestaNoQuedaEnNingunLado(t *testing.T) {
 	jd := jigdtest.Start(t)
-	jd.Import("demo", map[string]string{"README.md": "# demo\n"})
+	jd.Create("demo", map[string]string{"README.md": "# demo\n"})
 	pool := dbtest.Pool(t)
 	ctx := context.Background()
 	cfg := config.Config{Mode: config.ModeSingle, BaseURL: "http://localhost:8080", OrgSlug: "equipo", OrgName: "Equipo", OrgPublic: true, SyncAll: true, DataDir: t.TempDir()}

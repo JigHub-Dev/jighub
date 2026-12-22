@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/accounts"
 	"jighub/internal/auth"
 	"jighub/internal/dbtest"
 	"jighub/internal/rls"
@@ -199,4 +200,27 @@ func (a *acct) cuentaDeBaja(t *testing.T, handle string) string {
 		t.Fatal(err)
 	}
 	return mail
+}
+
+// Quien la organización vetó no vuelve a entrar en ella por SSO, aunque el alta automática siga encendida.
+func TestSSORespetaElVetoDeLaOrganizacion(t *testing.T) {
+	ctx := context.Background()
+	a := newAcct(t)
+	conn := a.sso(t, ssoSetup{Active: true, JIT: true})
+	u := a.cuentaCon(t, "contributor")
+	if _, err := a.loginSSO(conn, claims("s", "ana@empresa.test")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.pool.Exec(ctx, `DELETE FROM org_members WHERE org_id = $1 AND user_id = $2`, a.org.ID, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.q.BlockInOrg(ctx, store.BlockInOrgParams{OrgID: a.org.ID, UserID: u.ID, Reason: "salió"}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := a.loginSSO(conn, claims("s", "ana@empresa.test")); !errors.Is(err, accounts.ErrOrgVetoed) {
+		t.Fatalf("el veto manda: %+v %v", out, err)
+	}
+	if role, _ := a.q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: a.org.ID, UserID: u.ID}); role != "" {
+		t.Fatalf("no se vuelve a sumar: %q", role)
+	}
 }

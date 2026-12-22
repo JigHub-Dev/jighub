@@ -1,6 +1,7 @@
 #!/bin/bash
 # Restaura un respaldo hecho por backup.sh. Pensado para correr con jighub y jigd PARADOS (lo hace deploy/restaurar.sh del anfitrión).
 #   restore.sh [--preguntar | --confirmado] <carpeta-del-respaldo | latest> [--solo db|jigd|datos|s3|descargas ...]
+#   restore.sh --probar <carpeta-del-respaldo | latest>   comprueba que se puede restaurar, sin tocar lo que hay
 # Antes de tocar nada dice qué se pierde y desde qué hora (la del nombre del respaldo) y pide escribir «perder desde
 # AAAA-MM-DD HH:MM» por la entrada estándar; sin respuesta, se cancela.
 # --preguntar: verifica, pide la frase y sale sin tocar nada (deploy/restaurar.sh, antes de parar jighub).
@@ -22,7 +23,7 @@ JIGHUB_OWNER="${JIGHUB_OWNER:-10001:10001}"
 log() { printf '%s restaurar: %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
 
 modo=restaurar
-case "${1:-}" in --preguntar | --confirmado) modo="${1#--}"; shift ;; esac
+case "${1:-}" in --preguntar | --confirmado | --probar) modo="${1#--}"; shift ;; esac
 src="${1:?uso: restore.sh [--preguntar|--confirmado] <carpeta|latest> [--solo db|jigd|datos|s3|descargas ...]}"; shift
 if [ "$src" = latest ]; then
   src=""
@@ -43,6 +44,38 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)
 log "verificando $(basename "$src")"
 (cd "$src" && sha256sum --quiet -c MANIFEST.sha256) || { echo "el respaldo no pasa su verificación: no toco nada" >&2; exit 1; }
 
+# Se restaura todo aparte y se tira: la base en una temporal del mismo PostgreSQL y el hogar de jigd en una carpeta temporal.
+# Hace falta sitio para otra copia de ambos. No mira S3.
+if [ "$modo" = probar ]; then
+  prueba="${PGDATABASE:-jighub}_prueba_$$"
+  tmp=$(mktemp -d)
+  limpiar() {
+    psql -d postgres -c "drop database if exists \"$prueba\" with (force)" >/dev/null 2>&1 || log "OJO: borra a mano la base «$prueba»"
+    rm -rf "$tmp"
+  }
+  trap limpiar EXIT
+  mal=0
+  if [ -f "$src/jighub.pgdump" ]; then
+    psql -d postgres -v ON_ERROR_STOP=1 -c "create database \"$prueba\"" >/dev/null
+    if pg_restore --no-owner --exit-on-error --dbname="$prueba" "$src/jighub.pgdump" &&
+      n=$(psql -d "$prueba" -Atc 'select (select count(*) from users) || '"' cuentas, '"' || (select count(*) from projects) || '"' proyectos'"''); then
+      log "SI  base: se restaura ($n)"
+    else
+      log "NO  base: no se restaura"; mal=1
+    fi
+  else
+    log "NO  base: el respaldo no trae jighub.pgdump"; mal=1
+  fi
+  if [ -f "$src/jighub-data.tar.gz" ]; then
+    if tar -tzf "$src/jighub-data.tar.gz" >/dev/null; then log "SI  datos de jighub: se leen"; else log "NO  datos de jighub: el archivo no se lee"; mal=1; fi
+  fi
+  if [ -d "$src/jigd" ] && [ -n "$(ls -A "$src/jigd")" ]; then
+    if jig restore "$src/jigd" "$tmp/home" --no-folders >&2; then log "SI  jigd: se restaura"; else log "NO  jigd: no se restaura"; mal=1; fi
+  fi
+  [ "$mal" != 0 ] || log "el respaldo $(basename "$src") se puede restaurar"
+  exit "$mal"
+fi
+
 if [ "$modo" != confirmado ]; then
   [[ $(basename "$src") =~ ^jighub-([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2}) ]] ||
     { echo "no sé de cuándo es el respaldo $src (se espera jighub-AAAAMMDDTHHMMSSZ): no toco nada" >&2; exit 1; }
@@ -51,7 +84,7 @@ if [ "$modo" != confirmado ]; then
   pierde=""
   ! want db || pierde+=$'\n  - la base: cuentas, issues, comentarios, propuestas y ajustes'
   ! want jigd || pierde+=$'\n  - los proyectos de jigd y su historia (lo de ahora queda aparte, como <hogar>.previo-<fecha>)'
-  ! want datos || pierde+=$'\n  - los datos de jighub: adjuntos y versiones publicadas'
+  ! want datos || pierde+=$'\n  - los datos de jighub: adjuntos, versiones publicadas y paquetes'
   ! want s3 || pierde+=$'\n  - los archivos de S3'
   printf 'Restaurar %s BORRA o pisa lo escrito en jighub desde el %s UTC:%s\nPara seguir escribe «%s»: ' "$(basename "$src")" "$desde" "$pierde" "$frase" >&2
   IFS= read -r r || r=""
@@ -94,21 +127,32 @@ if want jigd && [ -d "$src/jigd" ] && [ -n "$(ls -A "$src/jigd")" ]; then
   chown -R "$JIG_OWNER" "$JIG_HOME"   # el usuario de jigd
 fi
 
+# Lo purgado no vuelve al restaurar un respaldo anterior: «purgados» (una línea por cosa purgada, solo identificadores) es la
+# unión de la lista de ahora, la que guarda el respaldo diario y la del respaldo que se restaura. jighub la aplica al arrancar.
+# Se repone con cualquier --solo: una base restaurada sin los datos, o en otra máquina, también la necesita. «awk 1» evita
+# que una última línea sin salto se pegue a la siguiente. Sin seguir enlaces: esto corre como root sobre carpetas de jighub.
+lista() { [ ! -f "$1" ] || [ -L "$1" ] || awk 1 "$1"; }
+purgado=$({
+  lista "$JIGHUB_DATA/purgados"
+  lista "$BACKUP_DIR/purgados"
+  [ ! -f "$src/jighub-data.tar.gz" ] || tar -xzOf "$src/jighub-data.tar.gz" ./purgados 2>/dev/null | awk 1 || true
+} | sed '/^$/d' | LC_ALL=C sort -u)
+
 if want datos && [ -f "$src/jighub-data.tar.gz" ]; then
   log "datos de jighub: se reponen (sin pisar la caché de árboles)"
-  # Lo purgado no vuelve al restaurar un respaldo anterior: «purgados» (una línea por cosa purgada, solo identificadores) es la
-  # unión de la lista de ahora, la que guarda el respaldo diario y la del respaldo que se restaura. jighub la aplica al arrancar.
-  # Sin seguir enlaces: esto corre como root sobre carpetas de jighub.
-  lista() { [ ! -f "$1" ] || [ -L "$1" ] || cat "$1"; }
-  purgado=$(lista "$JIGHUB_DATA/purgados"; lista "${BACKUP_DIR:-/backups}/purgados")
   tar -C "$JIGHUB_DATA" -xzf "$src/jighub-data.tar.gz"
-  purgado=$({ printf '%s\n' "$purgado"; lista "$JIGHUB_DATA/purgados"; } | sed '/^$/d' | LC_ALL=C sort -u)
-  if [ -n "$purgado" ]; then
+  chown -R "$JIGHUB_OWNER" "$JIGHUB_DATA"   # el usuario de jighub
+fi
+
+if [ -n "$purgado" ]; then
+  if [ -d "$JIGHUB_DATA" ]; then
     tmp=$(mktemp "$JIGHUB_DATA/.purgados.XXXXXX")
     printf '%s\n' "$purgado" >"$tmp"
+    chown "$JIGHUB_OWNER" "$tmp"
     mv -f "$tmp" "$JIGHUB_DATA/purgados"
+  else
+    log "OJO: no está $JIGHUB_DATA: la lista de lo purgado no se repuso (jighub la pide al abrir)"
   fi
-  chown -R "$JIGHUB_OWNER" "$JIGHUB_DATA"   # el usuario de jighub
 fi
 
 if want s3 && [ -d "$src/s3" ] && [ -n "${RCLONE_CONFIG_S3_TYPE:-}" ]; then

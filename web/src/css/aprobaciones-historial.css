@@ -17,3 +17,6 @@
   .aprob-datos { grid-template-columns: minmax(0, 1fr); gap: 0 }
   .aprob-datos dd { margin-bottom: var(--e2) }
 }
+
+/* Ruta de un archivo retenido: larga, tiene que caber en 375 px. */
+.aprob-ruta { min-width: 0; overflow-wrap: anywhere }

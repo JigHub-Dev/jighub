@@ -14,7 +14,7 @@ templ fileEditActions(a EditAccess) {
 	if a.Show {
 		if a.Editable {
 			if a.EditHref != "" {
-				<a class="btn" href={ templ.SafeURL(a.EditHref) } title={ editButtonTitle(a) }>
+				<a class="btn" href={ templ.SafeURL(a.EditHref) } title={ editButtonTitle(a) + " ( e )" } aria-keyshortcuts="e" data-atajo="e">
 					@ui.Icon("pencil")
 					<span>Editar</span>
 				</a>
@@ -33,13 +33,19 @@ templ fileEditActions(a EditAccess) {
 			}
 		} else {
 			<span class="ed-aviso-punta">Para editar, <a href={ templ.SafeURL(a.TipHref) }>abre la punta</a>.</span>
+			if a.RestoreHref != "" {
+				<a class="btn" href={ templ.SafeURL(a.RestoreHref) } title={ editButtonTitle(a) }>
+					@ui.Icon("undo-2")
+					<span>Restaurar esta versión</span>
+				</a>
+			}
 		}
 	}
 }
 
 func editButtonTitle(a EditAccess) string {
 	if a.Proposes {
-		return "No tienes escritura directa: guardar crea una propuesta"
+		return "Aquí no entras directo al tronco: guardar crea una propuesta"
 	}
 	return "Guardar entra al tronco como un cambio nuevo"
 }
@@ -56,12 +62,19 @@ templ editorPage(vm EditVM) {
 						if vm.Direct {
 							Al guardar, el cambio entra al tronco como un cambio nuevo a nombre de tu cuenta.
 						} else {
-							No tienes permiso de escritura directa: al guardar se crea una propuesta que un miembro del proyecto tiene que unir.
+							Aquí no entras directo al tronco: al guardar se crea una propuesta que un miembro del proyecto tiene que unir.
 						}
 					</p>
 				</div>
 			</header>
+			if vm.Restores > 0 {
+				<p class="nota-zona" role="note">
+					@ui.Icon("info")
+					<span>Abajo está lo que cambia al dejar el archivo como estaba en { at(vm.Restores) }. Todavía no se ha guardado nada.</span>
+				</p>
+			}
 			@zoneNoteView(vm.Zone)
+			@zoneUnsureView(vm.ZoneUnsure)
 			if vm.Mixed {
 				<p class="nota-zona" role="note">
 					@ui.Icon("info")

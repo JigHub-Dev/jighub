@@ -24,6 +24,9 @@ type ProjectUsage struct {
 	Changes           uint64 `json:"changes"` // la punta del tronco
 	TipBytes          int64  `json:"tip_bytes"`
 	QuotaBytes        *int64 `json:"quota_bytes"` // nil: sin tope
+	// UploadBytes es lo subido con `blob_put` que ningún `land` ha tomado. No va en Bytes y jig lo cuenta contra el tope del
+	// proyecto hasta que caduca, una hora después de la última escritura. 0 si jig no lo dice.
+	UploadBytes int64 `json:"upload_bytes"`
 }
 
 // Billable es lo que cuenta contra el tope del dueño: lo ocupado menos lo que jig ya sabe que es basura. Es la misma cuenta que

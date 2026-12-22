@@ -14,3 +14,7 @@ ON CONFLICT (project_id, name) DO UPDATE SET owner_kind = $3, owner_id = $4, own
 
 -- name: ListTrunkOwners :many
 SELECT * FROM trunk_owners WHERE project_id = $1;
+
+-- name: SetProtectedMarkers :exec
+INSERT INTO trunk_settings (project_id, protected_markers) VALUES ($1, $2)
+ON CONFLICT (project_id) DO UPDATE SET protected_markers = $2, updated_at = now();

@@ -5,6 +5,7 @@ package web
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -36,6 +37,8 @@ type NamedInvite struct {
 	Agent   bool
 	Role    authz.Role
 	Expires time.Time
+	// AccessUntil es el día en que caducará el acceso al proyecto, ya escrito; vacío si no caduca.
+	AccessUntil string
 	// Solo para quien la contesta.
 	OrgSlug, OrgName, Project, By string
 }
@@ -55,6 +58,7 @@ func (s *Server) myInvites(ctx context.Context, user uuid.UUID) ([]NamedInvite, 
 	out := make([]NamedInvite, len(rows))
 	for i, r := range rows {
 		out[i] = NamedInvite{ID: r.ID, Role: authz.Role(r.Role), Expires: expiry(r.ExpiresAt.Time), OrgSlug: r.OrgSlug, OrgName: r.OrgName, By: r.InvitedBy}
+		out[i].AccessUntil, _ = accessDay(r.AccessExpiresAt)
 		if r.ForAgent {
 			out[i].Handle, out[i].Agent = r.Invitee, true
 		}
@@ -111,6 +115,20 @@ type inviteNotice struct {
 	Event notify.Event
 }
 
+// inviteDest es el destino del aviso de una invitación: el que se publica y con el que después se cierra.
+func inviteDest(id uuid.UUID) string { return "invitacion:" + id.String() }
+
+// closeInviteNotice quita de pendientes el aviso de una invitación que ya se contestó o se retiró.
+func (s *Server) closeInviteNotice(ctx context.Context, id uuid.UUID) {
+	// Quien contesta desde fuera no tiene la organización en su alcance: se toca solo el aviso de esta invitación.
+	err := s.q.ResolveInviteNotice(rls.Maintenance(ctx, "invitaciones: cerrar el aviso de una ya atendida"), store.ResolveInviteNoticeParams{
+		Invite: id, Kind: string(notify.KindAccess), Subject: "acceso " + inviteDest(id),
+	})
+	if err != nil {
+		slog.Warn("cuentas: no se pudo cerrar el aviso de la invitación", "error", err)
+	}
+}
+
 // pendingNotice dice si sumar a `handle` dejó una invitación (la organización, o `project` para alguien de fuera).
 func (s *Server) pendingNotice(ctx context.Context, by store.User, org store.Organization, project *store.Project, handle string) (inviteNotice, bool) {
 	if !s.invitesAccepted() {
@@ -129,7 +147,7 @@ func (s *Server) pendingNotice(ctx context.Context, by store.User, org store.Org
 	if err != nil {
 		return inviteNotice{}, false
 	}
-	n := inviteNotice{Invitee: u.Handle, To: u.Handle, Dest: "invitacion:" + inv.ID.String()}
+	n := inviteNotice{Invitee: u.Handle, To: u.Handle, Dest: inviteDest(inv.ID)}
 	title := "Te invitaron " + where
 	if u.Kind == "agent" {
 		title, n.To = "Invitaron a tu agente @"+u.Handle+" "+where, ""
@@ -188,6 +206,9 @@ func (s *Server) orgAnswerInvite(w http.ResponseWriter, r *http.Request, _ store
 		return
 	}
 	inv, err := s.accounts.AnswerInvite(r.Context(), c, org, id, answer == "aceptar", authz.Role(formVal(r, "rol")))
+	if err == nil {
+		s.closeInviteNotice(r.Context(), id)
+	}
 	// El aviso de cuota lleva al plan de la organización, que quien está invitado no puede abrir.
 	if accounts.KindOf(err) == accounts.KindQuota {
 		err = &accounts.Error{Kind: accounts.KindConflict, Msg: "No quedan plazas en el plan de " + org.Name + ": pide a quien te invitó que haga sitio."}
@@ -217,7 +238,11 @@ func (s *Server) orgInviteWithdraw(w http.ResponseWriter, r *http.Request, _ sto
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/miembros", s.accounts.RevokeMemberInvite(r.Context(), c, org, id), "Invitación retirada.")
+	err = s.accounts.RevokeMemberInvite(r.Context(), c, org, id)
+	if err == nil {
+		s.closeInviteNotice(r.Context(), id)
+	}
+	s.finish(w, r, "/orgs/"+org.Slug+"/miembros", err, "Invitación retirada.")
 }
 
 func (s *Server) projInviteWithdraw(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -230,5 +255,9 @@ func (s *Server) projInviteWithdraw(w http.ResponseWriter, r *http.Request, ref 
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, ref.Base()+"/ajustes/acceso", s.accounts.RevokeProjectInvite(r.Context(), c, ref.Project, id), "Invitación retirada.")
+	err = s.accounts.RevokeProjectInvite(r.Context(), c, ref.Project, id)
+	if err == nil {
+		s.closeInviteNotice(r.Context(), id)
+	}
+	s.finish(w, r, ref.Base()+"/ajustes/acceso", err, "Invitación retirada.")
 }

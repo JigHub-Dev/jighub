@@ -31,7 +31,7 @@ func LayoutLabel(l string) string {
 	case LayoutBoard:
 		return "Tablero"
 	case LayoutRoadmap:
-		return "Hoja de ruta"
+		return "Cronograma"
 	}
 	return l
 }
@@ -45,7 +45,8 @@ const (
 	ColLabels    = "etiquetas"
 	ColMilestone = "hito"
 	ColProject   = "proyecto"
-	ColKind      = "tipo"
+	ColKind      = "tipo"       // la clase; la clave es la que ya llevan las vistas guardadas
+	ColType      = "tipo_issue" // el tipo de la organización
 	ColColumn    = "columna"
 )
 
@@ -57,7 +58,8 @@ var Builtins = []struct{ Key, Label string }{
 	{ColLabels, "Etiquetas"},
 	{ColMilestone, "Hito"},
 	{ColProject, "Proyecto"},
-	{ColKind, "Tipo"},
+	{ColType, "Tipo"},
+	{ColKind, "Clase"},
 	{ColColumn, "Columna del issue"},
 }
 
@@ -68,9 +70,10 @@ type ViewConfig struct {
 	Desc    bool     `json:"desc,omitempty"`
 	Group   string   `json:"group,omitempty"`  // Tabla: agrupar por una clave
 	Filter  string   `json:"filter,omitempty"` // la sintaxis de búsqueda de issues más «campo:valor»
-	Field   string   `json:"field,omitempty"`  // Tablero: campo de selección o iteración que da las columnas; Hoja de ruta: campo de iteración
-	Dates   string   `json:"dates,omitempty"`  // Hoja de ruta: campo de fecha cuyos valores van como hitos; «ninguno» los quita
-	Scale   string   `json:"scale,omitempty"`  // Hoja de ruta: weeks (por defecto) o months
+	Field   string   `json:"field,omitempty"`  // Tablero: campo de selección o iteración que da las columnas; Cronograma: campo de iteración
+	Dates   string   `json:"dates,omitempty"`  // Cronograma: campo de fecha (fin) de cada ítem; «ninguno» no usa ninguno
+	Start   string   `json:"start,omitempty"`  // Cronograma: campo de fecha de inicio de cada ítem; vacío, ninguno
+	Scale   string   `json:"scale,omitempty"`  // Cronograma: weeks (por defecto) o months
 }
 
 // NoDates es el valor de ViewConfig.Dates para una hoja de ruta sin hitos.
@@ -90,6 +93,8 @@ type View struct {
 	Layout   string
 	Position int
 	Config   ViewConfig
+	// Personal es una vista propia de quien mira (mias.go): solo ella la ve.
+	Personal bool
 }
 
 func viewOf(r store.BoardView) View {
@@ -191,10 +196,11 @@ const (
 	TriggerAdded    = "added"
 	TriggerClosed   = "closed"
 	TriggerReopened = "reopened"
+	TriggerAssigned = "assigned"
 )
 
 // Triggers son los eventos en el orden en que se ofrecen.
-var Triggers = []string{TriggerAdded, TriggerClosed, TriggerReopened}
+var Triggers = []string{TriggerAdded, TriggerClosed, TriggerReopened, TriggerAssigned}
 
 // TriggerLabel dice el evento en palabras.
 func TriggerLabel(t string) string {
@@ -205,6 +211,8 @@ func TriggerLabel(t string) string {
 		return "Cuando se cierra un issue (también por un «fixes #N»)"
 	case TriggerReopened:
 		return "Cuando se reabre un issue"
+	case TriggerAssigned:
+		return "Cuando se asigna un issue abierto"
 	}
 	return t
 }
@@ -303,6 +311,21 @@ func (s *Service) OnIssueState(ctx context.Context, projectID uuid.UUID, number 
 
 func ptrInt(n int) *int32 { v := int32(n); return &v }
 
+// OnIssueAssigned aplica la regla «al asignar» a los ítems del issue en tableros abiertos. Las reglas de un tablero solo
+// cambian valores del tablero, nunca el issue: no se encadenan.
+func (s *Service) OnIssueAssigned(ctx context.Context, projectID uuid.UUID, number int) error {
+	rows, err := s.q.ItemsOfIssue(ctx, store.ItemsOfIssueParams{ProjectID: &projectID, IssueNumber: ptrInt(number)})
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if err := s.applyRule(ctx, s.q, r.BoardID, r.ID, TriggerAssigned, automation); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Service) react(ctx context.Context, boardID, itemID uuid.UUID, seen *string, state string) error {
 	if seen != nil && *seen == state {
 		return nil
@@ -310,6 +333,11 @@ func (s *Service) react(ctx context.Context, boardID, itemID uuid.UUID, seen *st
 	trig := TriggerReopened
 	if state == "closed" {
 		trig = TriggerClosed
+	}
+	if trig == TriggerReopened {
+		if err := s.unarchive(ctx, itemID); err != nil {
+			return err
+		}
 	}
 	// La primera vez que se ve un ítem (sin estado visto) solo se anota; no hay cambio que aplicar.
 	if seen != nil {

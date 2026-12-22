@@ -32,6 +32,8 @@ func init() {
 func (s *Server) registerBorrado(p *http.ServeMux) {
 	// Sin s.writer: quien tiene limitada su participación tiene que poder quitar una clave que pegó.
 	p.HandleFunc("POST /{org}/{proj}/comentarios/{id}/versiones/{v}/borrar", s.project(s.versionDelete))
+	p.HandleFunc("POST /{org}/{proj}/revision/{id}/eliminar", s.project(s.reviewTextDelete))
+	p.HandleFunc("POST /{org}/{proj}/cambio/{tx}/resumenes/{event}/eliminar", s.project(s.batchSummaryDelete))
 	p.HandleFunc("GET /{org}/{proj}/issues/{n}/titulos", s.project(s.oldTitlesPage))
 	p.HandleFunc("POST /{org}/{proj}/issues/{n}/titulos/borrar", s.project(s.oldTitleDelete))
 	p.HandleFunc("GET /{org}/{proj}/propuestas/{n}/titulos", s.project(s.propTitlesPage))
@@ -112,6 +114,12 @@ func (s *Server) auditPurge(r *http.Request, ref ProjectRef, u *store.User, kind
 	if title {
 		detail["titulo"] = true
 	}
+	if got.IssueCopy != 0 {
+		detail["copia_en_issue"] = got.IssueCopy
+	}
+	if got.DiscussionCopy != 0 {
+		detail["copia_en_discusion"] = got.DiscussionCopy
+	}
 	if got.AskedBy != "" { // texto ajeno: quién lo pidió; quien lo hace lo confirma
 		detail["pedido_por"] = got.AskedBy
 	}
@@ -166,7 +174,14 @@ func (s *Server) versionDelete(w http.ResponseWriter, r *http.Request, ref Proje
 		return
 	}
 	s.auditPurge(r, ref, u, "comment", c.ID.String(), c.SubjectKind+":"+c.SubjectKey, got, false)
-	s.avisoSet(w, "ok", purgedDone)
+	done := purgedDone
+	if got.IssueCopy != 0 {
+		done += " También se quitó la copia en el issue #" + strconv.Itoa(int(got.IssueCopy)) + "."
+	}
+	if got.DiscussionCopy != 0 {
+		done += " También se quitó la copia en la discusión #" + strconv.Itoa(int(got.DiscussionCopy)) + "."
+	}
+	s.avisoSet(w, "ok", done)
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
@@ -446,6 +461,9 @@ type TrashVM struct {
 	Ask     string // a dónde preguntar por lo que no se puede eliminar (askAbout)
 }
 
+// byHand dice si la fila se puede eliminar aquí: con la eliminación apagada, solo las páginas de la wiki.
+func (vm TrashVM) byHand(r TrashRow) bool { return vm.Enabled || r.SubjectKind == conv.WikiKind }
+
 // canEmpty dice si vaciar la lista eliminaría algo: si no, no se ofrece.
 func (vm TrashVM) canEmpty() bool {
 	return vm.Enabled && slices.ContainsFunc(vm.Rows, func(r TrashRow) bool { return !r.Reported && !r.Own })
@@ -541,7 +559,8 @@ func (s *Server) trashPurge(w http.ResponseWriter, r *http.Request, ref ProjectR
 		return
 	}
 	to := ref.Base() + "/ajustes/borrado"
-	if !s.conv.PurgeEnabled {
+	// Uno solo lo decide el servicio según de qué sea (PurgesByHand); vaciar todo, no con la eliminación apagada.
+	if !s.conv.PurgeEnabled && formVal(r, "id") == "" {
 		s.purgeFail(w, r, to, conv.ErrPurgeOff)
 		return
 	}

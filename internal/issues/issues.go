@@ -35,6 +35,7 @@ var (
 	ErrAssignee     = errors.New("no encontré a esa persona o agente entre quienes participan en el proyecto o tienen acceso")
 	ErrAgentName    = errors.New("nombre de agente no válido")
 	ErrMilestone    = errors.New("ese hito no existe")
+	ErrImporting    = errors.New("se están trayendo los issues de otra instalación a este proyecto: espera a que termine")
 	ErrMilestoneDue = errors.New("la fecha del hito no se entiende: usa AAAA-MM-DD")
 	ErrMilestoneTit = errors.New("el título del hito debe tener entre 1 y 80 caracteres y no puede llevar comillas ni comas")
 	ErrMilestoneDup = errors.New("ya hay un hito con ese título")
@@ -43,6 +44,7 @@ var (
 	ErrKind         = errors.New("tipo desconocido: issue, pregunta o idea")
 	ErrStatus       = errors.New("columna desconocida: todo, doing o review")
 	ErrLockReason   = errors.New("motivo de bloqueo desconocido")
+	ErrSectionOff   = errors.New("los issues de este proyecto están apagados: quien lo administra los enciende en Ajustes → Secciones")
 )
 
 // Cierre: motivos.
@@ -82,6 +84,8 @@ type Service struct {
 	// OnState avisa de que un issue se cerró (state = closed) o se reabrió (open), a mano o por un land. Los tableros
 	// de planificación lo usan para su automatización. Nil lo ignora.
 	OnState func(ctx context.Context, projectID uuid.UUID, number int, state string)
+	// OnAssigned avisa de que un issue abierto ganó un asignado (a mano, en lote, por la API o por una automatización).
+	OnAssigned func(ctx context.Context, projectID uuid.UUID, number int)
 	// CanUserRead dice si una cuenta puede leer un proyecto (la capa web lo pone con authz.Can). Decide a quién se le avisa y qué
 	// suscripciones viajan con una transferencia. Nil: solo se da por leído el proyecto del propio issue.
 	CanUserRead func(ctx context.Context, userID, projectID uuid.UUID) bool
@@ -156,11 +160,15 @@ type Assignee struct {
 
 // Issue es un issue listo para pintar o serializar.
 type Issue struct {
-	ID             uuid.UUID
-	ProjectID      uuid.UUID
-	Number         int
-	Title          string
-	Kind           string
+	ID        uuid.UUID
+	ProjectID uuid.UUID
+	Number    int
+	Title     string
+	Kind      string
+	// TypeID es el tipo de issue de la organización (tipos.go); Type y TypeColor los rellenan las lecturas completas y las listas.
+	TypeID         *uuid.UUID
+	Type           string
+	TypeColor      string
 	State          string // open | closed
 	CloseReason    string
 	DuplicateOf    int
@@ -231,7 +239,7 @@ func ReasonLabel(r string) string {
 
 func fromRow(r store.Issue) Issue {
 	i := Issue{
-		ID: r.ID, ProjectID: r.ProjectID, Number: int(r.Number), Title: r.Title, Kind: r.Kind, State: r.State, Status: r.Status, Accepted: r.Accepted,
+		ID: r.ID, ProjectID: r.ProjectID, Number: int(r.Number), Title: r.Title, Kind: r.Kind, State: r.State, Status: r.Status, Accepted: r.Accepted, TypeID: r.TypeID,
 		Author: conv.Author{Kind: r.AuthorKind, Name: r.AuthorName, ID: r.AuthorID}, AuthorID: r.AuthorID, MilestoneID: r.MilestoneID,
 		Locked: r.Locked, LockReason: r.LockReason, CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time,
 	}
@@ -267,7 +275,7 @@ func listRow(r store.ListIssuesRow) Issue {
 		DuplicateOf: r.DuplicateOf, Status: r.Status, Accepted: r.Accepted, AuthorKind: r.AuthorKind, AuthorID: r.AuthorID,
 		AuthorName: r.AuthorName, MilestoneID: r.MilestoneID, Locked: r.Locked, LockReason: r.LockReason, CreatedAt: r.CreatedAt,
 		UpdatedAt: r.UpdatedAt, ClosedAt: r.ClosedAt, ClosedBy: r.ClosedBy, ClosedByTx: r.ClosedByTx, ClosedByProjectID: r.ClosedByProjectID,
-		PinnedAt: r.PinnedAt,
+		PinnedAt: r.PinnedAt, TypeID: r.TypeID,
 	})
 	if r.MilestoneTitle != nil {
 		i.MilestoneTitle = *r.MilestoneTitle
@@ -303,6 +311,9 @@ func cleanTitle(t string) (string, error) {
 // NextNumber toma el siguiente número del proyecto. Issues y propuestas comparten la numeración: un `#7` es uno u otro.
 func NextNumber(ctx context.Context, q store.Querier, projectID uuid.UUID) (int, error) {
 	n, err := q.NextProjectNumber(ctx, projectID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrImporting
+	}
 	return int(n), err
 }
 
@@ -314,6 +325,7 @@ type CreateInput struct {
 	LabelIDs    []uuid.UUID
 	Assignees   []string
 	MilestoneID *uuid.UUID
+	TypeID      *uuid.UUID // tipo de issue; debe ser de la organización del proyecto
 	// Lock es para el issue que sale de otra cosa (una discusión, un borrador de tablero): corre lo primero en la transacción
 	// que lo crea, bloquea la fila de origen y dice si ya no puede dar un issue. Si falla, no se cobra ni se gasta número.
 	Lock func(ctx context.Context, q store.Querier) error
@@ -334,6 +346,12 @@ func (s *Service) Create(ctx context.Context, p conv.Project, actor conv.Actor, 
 	}
 	if !has(Kinds, kind) {
 		return Issue{}, ErrKind
+	}
+	// Crear llega también desde fuera de las rutas de issues (una discusión, un tablero).
+	if dst, err := s.q.ProjectByID(ctx, p.ID); err != nil {
+		return Issue{}, err
+	} else if dst.IssuesOff {
+		return Issue{}, ErrSectionOff
 	}
 	// Antes de abrir la transacción: un cuerpo que no cabe o que no se puede leer no llega a crear nada.
 	opening, err := conv.ReadOpening(ctx, in.Body)
@@ -369,6 +387,16 @@ func (s *Service) Create(ctx context.Context, p conv.Project, actor conv.Actor, 
 		})
 		if err != nil {
 			return err
+		}
+		if in.TypeID != nil {
+			ok, err := q.SetIssueType(ctx, store.SetIssueTypeParams{ProjectID: p.ID, Number: int32(n), TypeID: in.TypeID})
+			if err != nil {
+				return err
+			}
+			if ok == 0 {
+				return ErrType
+			}
+			row.TypeID = in.TypeID
 		}
 		if in.InTx != nil {
 			if err := in.InTx(ctx, q, int(n)); err != nil {
@@ -411,6 +439,9 @@ func (s *Service) Create(ctx context.Context, p conv.Project, actor conv.Actor, 
 		}
 	}
 	out := fromRow(row)
+	if err := s.fillTypes(ctx, []conv.Project{p}, []*Issue{&out}); err != nil {
+		return Issue{}, err
+	}
 	if s.OnOpen != nil {
 		s.OnOpen(ctx, p, actor, out)
 	}
@@ -454,6 +485,9 @@ func (s *Service) Load(ctx context.Context, p conv.Project, number int) (Issue, 
 		return i, err
 	}
 	i.Labels = ls[strconv.Itoa(number)]
+	if err := s.fillTypes(ctx, []conv.Project{p}, []*Issue{&i}); err != nil {
+		return i, err
+	}
 	if i.ClosedByProjectID != uuid.Nil && i.ClosedByProjectID != p.ID {
 		if !conv.CanRead(ctx, p.ID, i.ClosedByProjectID) {
 			i.ClosedByHidden = true
@@ -503,6 +537,14 @@ func (s *Service) SetTitle(ctx context.Context, p conv.Project, number int, acto
 	return nil
 }
 
+type seenTitleKey struct{}
+
+// WithSeenTitle ata a SetTitle y SetTitleAs el título que la persona tenía delante: si ya es otro, devuelven conv.ErrStale y
+// no tocan nada.
+func WithSeenTitle(ctx context.Context, title string) context.Context {
+	return context.WithValue(ctx, seenTitleKey{}, title)
+}
+
 // rename pone el título y anota el cambio en la transacción q: quien elimina títulos anteriores (PurgeTitle) ve las dos cosas
 // o ninguna. notify, después de confirmar; nil si ya era ese.
 func (s *Service) rename(ctx context.Context, q store.Querier, p conv.Project, number int, actor conv.Actor, title string) (func(context.Context), error) {
@@ -512,6 +554,9 @@ func (s *Service) rename(ctx context.Context, q store.Querier, p conv.Project, n
 	}
 	if err != nil || row.Title == title {
 		return nil, err
+	}
+	if seen, ok := ctx.Value(seenTitleKey{}).(string); ok && row.Title != seen {
+		return nil, conv.ErrStale
 	}
 	if _, err := q.SetIssueTitle(ctx, store.SetIssueTitleParams{ProjectID: p.ID, Number: int32(number), Title: title}); err != nil {
 		return nil, err
@@ -680,16 +725,30 @@ func (s *Service) closeWith(ctx context.Context, p conv.Project, number int, act
 	if err := s.notifyState(ctx, p, fromRow(r), actor, "closed", land); err != nil {
 		return err
 	}
-	return s.notifyUnblocked(ctx, p, fromRow(r), actor)
+	if err := s.notifyUnblocked(ctx, p, fromRow(r), actor); err != nil {
+		return err
+	}
+	// En la historia del original, sin avisar a nadie.
+	if dup != nil {
+		return s.relEvent(ctx, p, of, actor, "dup_added", "", number)
+	}
+	return nil
 }
 
 // Reopen reabre un issue cerrado.
 func (s *Service) Reopen(ctx context.Context, p conv.Project, number int, actor conv.Actor) error {
+	if err := s.notConverted(ctx, p, number); err != nil {
+		return err
+	}
 	return s.reopenWith(ctx, p, number, actor, nil, landRef{})
 }
 
 // reopenWith reabre con los datos del evento; `revert` es el land que revirtió al que lo había cerrado (cero: a mano).
 func (s *Service) reopenWith(ctx context.Context, p conv.Project, number int, actor conv.Actor, data map[string]any, revert landRef) error {
+	before, err := s.Get(ctx, p, number) // la reapertura borra de qué era duplicado
+	if err != nil {
+		return err
+	}
 	r, err := s.q.ReopenIssue(ctx, store.ReopenIssueParams{ProjectID: p.ID, Number: int32(number)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, gerr := s.Get(ctx, p, number); gerr != nil {
@@ -699,13 +758,18 @@ func (s *Service) reopenWith(ctx context.Context, p conv.Project, number int, ac
 	} else if err != nil {
 		return err
 	}
-	return s.afterReopen(ctx, p, fromRow(r), actor, data, revert)
+	return s.afterReopen(ctx, p, fromRow(r), actor, data, revert, before.DuplicateOf)
 }
 
 // afterReopen deja el evento y avisa de una reapertura ya guardada.
-func (s *Service) afterReopen(ctx context.Context, p conv.Project, i Issue, actor conv.Actor, data map[string]any, revert landRef) error {
+func (s *Service) afterReopen(ctx context.Context, p conv.Project, i Issue, actor conv.Actor, data map[string]any, revert landRef, wasDuplicateOf int) error {
 	if err := s.conv.RecordEvent(ctx, Subject(p, i.Number), actor, "reopened", data); err != nil {
 		return err
+	}
+	if wasDuplicateOf > 0 {
+		if err := s.relEvent(ctx, p, wasDuplicateOf, actor, "dup_removed", "", i.Number); err != nil {
+			return err
+		}
 	}
 	if s.OnState != nil {
 		s.OnState(ctx, p.ID, i.Number, "open")

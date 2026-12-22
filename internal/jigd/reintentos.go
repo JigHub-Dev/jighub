@@ -14,9 +14,9 @@ import (
 // sin entrarlo (nadaEntra) no deja esa duda.
 
 // repetiblePorID son las escrituras que se pueden volver a enviar aunque la primera saliera: jigd comprueba el estado y contesta lo
-// de la primera vez para un mismo `id` (land, graft, revert, blob_put, resolve, project_create, git_import), o repetirla no cambia
-// nada (project_access, project_org, blob_missing).
-var repetiblePorID = map[string]bool{"land": true, "graft": true, "revert": true, "blob_missing": true, "blob_put": true, "resolve": true, "project_create": true, "git_import": true, "project_access": true, "project_org": true}
+// de la primera vez para un mismo `id` (land, graft, revert, blob_put, project_create, git_import), o repetirla no cambia
+// nada (project_access, project_group, blob_missing).
+var repetiblePorID = map[string]bool{"land": true, "graft": true, "revert": true, "blob_missing": true, "blob_put": true, "project_create": true, "git_import": true, "project_access": true, "project_group": true}
 
 // DefaultWait es lo más que el servidor espera a que jigd vuelva (WaitFor).
 const DefaultWait = 15 * time.Second
@@ -28,7 +28,7 @@ func (c *Client) WaitFor(d time.Duration) { c.wait = d }
 
 // sinEspera son las operaciones que no se repiten: las sondas tienen que decir la verdad de ahora, y quien sigue el diario de
 // eventos ya reintenta por su cuenta.
-var sinEspera = map[string]bool{"ping": true, "health": true, "events": true}
+var sinEspera = map[string]bool{"ping": true, "events": true}
 
 // Is hace que el 502/503/504 de un proxy delante de jigd cuente como que jigd no responde.
 func (e *Error) Is(target error) bool { return target == ErrUnavailable && e.Code == "Unavailable" }

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"jighub/internal/blame"
-	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/store"
 )
@@ -490,47 +489,6 @@ func (n ZoneNote) Title(dir bool) string {
 		cosa = "algo dentro de esta carpeta"
 	}
 	return t + ". Un cambio que toque " + cosa + " espera a una persona con permiso para aprobar en el proyecto. Según la política de zonas vigente."
-}
-
-// zonesFor dice cuáles de las rutas caen en una zona protegida (las que jig retendría para aprobación). Pregunta a jig con
-// `zone_for` (hasta maxZoneChecks rutas, 8 a la vez, caché de 30 s) solo si la política está activa y tiene zonas; sin dato no hay nota.
-func (s *Server) zonesFor(ctx context.Context, p store.Project, paths []string) map[string]*ZoneNote {
-	if jigd.TrunkOf(ctx) != "" { // la política de zonas que se enseña es la de principal
-		return nil
-	}
-	pol, err := memo(s.cache, "policy:"+jigKey(p), 30*time.Second, func() (jigd.ApprovalPolicy, error) { return s.jd.ApprovalPolicy(ctx, p.JigdProject) })
-	if err != nil || !pol.Enabled || len(pol.Zones) == 0 {
-		return nil
-	}
-	if len(paths) > maxZoneChecks {
-		paths = paths[:maxZoneChecks]
-	}
-	out := map[string]*ZoneNote{}
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 8)
-	for _, pth := range paths {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func() {
-			defer func() { <-sem; wg.Done() }()
-			defer obs.Rescue("web.navegacion")
-			zf, err := memo(s.cache, "zonefor:"+jigKey(p)+":"+pth, 30*time.Second, func() (jigd.ZoneFor, error) { return s.jd.ZoneFor(ctx, p.JigdProject, pth) })
-			if err != nil || !zf.Held || len(zf.Zones) == 0 {
-				return
-			}
-			n := &ZoneNote{}
-			for _, z := range zf.Zones {
-				n.Zones = append(n.Zones, z.Zone)
-				n.Rules = appendNew(n.Rules, z.Rule...)
-			}
-			mu.Lock()
-			out[pth] = n
-			mu.Unlock()
-		}()
-	}
-	wg.Wait()
-	return out
 }
 
 // ZoneGroup es una zona que toca una comparación, con cuántos de sus archivos caen en ella.

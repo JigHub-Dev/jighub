@@ -34,19 +34,27 @@ var services = map[string]serviceDef{
 	"Webhooks":                  {"Webhooks", []string{"webhooks"}},
 	"Estados de CI":             {"Checks", []string{"changes", "checks"}},
 	"Tableros":                  {"Boards", []string{"orgs", "boards"}},
+	"Entornos y despliegues":    {"Deployments", []string{"deployments"}},
+	"Automatizaciones":          {"Automations", []string{"automations"}},
 	"Referencia":                {"Reference", nil},
 	"Comunidad":                 {"Community", nil},
+	"Wiki":                      {"Wiki", []string{"wiki"}},
 }
 
 // nameOverrides fija el nombre de un método cuando la regla no da uno bueno. La clave es el operationId.
 var nameOverrides = map[string]string{
-	"get_openapi_json":                                    "OpenAPI",
-	"get_webhook_event_types":                             "EventTypes",
-	"post_projects_org_project_changes_tx_checks":         "Report",
-	"get_issues":                                          "Search",
-	"post_projects_org_project_proposals_number_versions": "CreateVersion",
+	"get_openapi_json":                            "OpenAPI",
+	"get_webhook_event_types":                     "EventTypes",
+	"post_projects_org_project_changes_tx_checks": "Report",
+	"get_issues":                                  "Search",
+	"get_proposals":                               "Search",
+	"post_projects_org_project_proposals_number_reviewers": "AskReview",
+	"get_projects_org_project_changes_tx_graft":            "GraftTargets",
+	"post_projects_org_project_proposals_number_versions":  "CreateVersion",
 
 	"get_user_stars":                    "ListStars",
+	"get_user_today":                    "Today",
+	"get_user_limits":                   "AgentLimits",
 	"put_projects_org_project_star":     "Star",
 	"delete_projects_org_project_star":  "Unstar",
 	"get_projects_org_project_watch":    "GetWatch",
@@ -58,6 +66,24 @@ var nameOverrides = map[string]string{
 	"put_orgs_org_follow":               "FollowOrg",
 	"delete_orgs_org_follow":            "UnfollowOrg",
 	"get_explore":                       "Explore",
+
+	"get_projects_org_project_wiki_pages_slug_history":      "ListHistory",
+	"get_projects_org_project_wiki_pages_slug_versions_rev": "GetVersion",
+	"get_projects_org_project_wiki_pages_slug_compare":      "Compare",
+	"get_projects_org_project_wiki_search":                  "Search",
+
+	"get_projects_org_project_queue":                        "Queue",
+	"post_projects_org_project_queue_next":                  "TakeNext",
+	"post_projects_org_project_issues_number_queue_renew":   "RenewQueued",
+	"post_projects_org_project_issues_number_queue_release": "ReleaseQueued",
+	"put_projects_org_project_issues_number_queue":          "Enqueue",
+	"delete_projects_org_project_issues_number_queue":       "Dequeue",
+	"get_projects_org_project_questions":                    "Questions",
+	"get_projects_org_project_land_status":                  "LandStatus",
+	"get_agents_handle_hours":                               "AgentHours",
+	"post_projects_org_project_questions":                   "Ask",
+	"get_projects_org_project_questions_id":                 "Question",
+	"delete_projects_org_project_questions_id":              "WithdrawQuestion",
 }
 
 // skipParams son parámetros de consulta que el SDK no expone en las opciones porque cambian la forma de la respuesta: `format=raw`

@@ -86,7 +86,7 @@ func New(q store.Querier, jig Jig, tr *trunks.Service, ls *labels.Service, dir s
 	return &Service{Storage: unlimited{}, q: q, jig: jig, trunks: tr, labels: ls, dir: dir, active: map[uuid.UUID]bool{}, slots: make(chan struct{}, 1), now: time.Now}
 }
 
-// lockTag deja de una en una las operaciones sobre una versión (crear, publicar, borrar y guardar un adjunto): comprueban y después
+// lockTag deja de una en una las operaciones sobre una versión (crear, publicar, editar, borrar, y guardar o quitar un adjunto): comprueban y después
 // escriben, con jig o el disco en medio. Devuelve la función que suelta. Los candados son un número fijo: dos versiones distintas
 // pueden esperarse, pero no crecen en memoria.
 func (s *Service) lockTag(projectID uuid.UUID, tag string) func() {
@@ -99,7 +99,10 @@ func (s *Service) lockTag(projectID uuid.UUID, tag string) func() {
 }
 
 // Error es un fallo con un texto para la persona.
-type Error struct{ Msg string }
+type Error struct {
+	Msg       string
+	Forbidden bool // la cuenta no puede: un nombre protegido (trunks.GuardName)
+}
 
 func (e *Error) Error() string { return e.Msg }
 
@@ -109,6 +112,18 @@ func fail(format string, a ...any) error { return &Error{Msg: fmt.Sprintf(format
 func IsUserError(err error) bool {
 	var e *Error
 	return errors.As(err, &e)
+}
+
+// IsForbidden dice si el fallo es que la cuenta no tiene permiso.
+func IsForbidden(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Forbidden
+}
+
+// tagError es un fallo del marcador de una versión, con su texto para la persona.
+func tagError(err error) error {
+	var te *trunks.Error
+	return &Error{Msg: err.Error(), Forbidden: errors.As(err, &te) && te.Code == "Forbidden"}
 }
 
 // ---------- resumen de cambios ----------
@@ -346,6 +361,41 @@ func (s *Service) Heads(ctx context.Context, projectID uuid.UUID, drafts bool) (
 	return out, nil
 }
 
+// Listed es una fila de la lista por páginas: como en Heads, sin las notas ni el resumen, y de este solo las cuentas.
+type Listed struct {
+	Release
+	Changes, Tasks int
+}
+
+// Page son las n versiones que siguen a las skip primeras, las más nuevas primero (con oldest, las más antiguas).
+func (s *Service) Page(ctx context.Context, projectID uuid.UUID, drafts, oldest bool, skip, n int) ([]Listed, error) {
+	rows, err := s.q.ListReleasesPage(ctx, store.ListReleasesPageParams{ProjectID: projectID, Drafts: drafts, Oldest: oldest, Skip: int32(skip), N: int32(n)})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Listed, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Listed{Changes: int(r.Changes), Tasks: int(r.Tasks), Release: Release{
+			ID: r.ID, Tag: r.Tag, Tx: uint64(r.Tx), Trunk: r.Trunk, PrevTag: r.PrevTag, PrevTx: uint64(r.PrevTx), Title: r.Title,
+			Draft: r.State == "draft", Prerelease: r.Prerelease, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt.Time, Published: r.PublishedAt.Time,
+		}})
+	}
+	return out, nil
+}
+
+// Newest son las n versiones publicadas más nuevas, con sus notas y su resumen.
+func (s *Service) Newest(ctx context.Context, projectID uuid.UUID, n int) ([]Release, error) {
+	rows, err := s.q.ListReleasesNewest(ctx, store.ListReleasesNewestParams{ProjectID: projectID, N: int32(n)})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Release, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, fromRow(r))
+	}
+	return out, nil
+}
+
 // Latest es la última versión publicada que no es preliminar (nil si no hay).
 func (s *Service) Latest(ctx context.Context, projectID uuid.UUID) (*Release, error) {
 	r, err := s.q.LatestRelease(ctx, projectID)
@@ -419,7 +469,7 @@ func (s *Service) Create(ctx context.Context, p store.Project, cp conv.Project, 
 	if len([]rune(title)) > 200 {
 		return Release{}, fail("El título admite hasta 200 caracteres.")
 	}
-	if len(in.Notes) > 100000 {
+	if len(in.Notes) > MaxNotes {
 		return Release{}, fail("Las notas admiten hasta 100 000 caracteres.")
 	}
 	tx := in.Tx
@@ -456,8 +506,8 @@ func (s *Service) Create(ctx context.Context, p store.Project, cp conv.Project, 
 		var cancel context.CancelFunc
 		ctx, cancel = jigd.Uncut(ctx)
 		defer cancel()
-		if err := s.trunks.EnsureFixedTag(ctx, p, who, tag, tx, "Versión "+tag); err != nil {
-			return Release{}, fail("%v", err)
+		if err := s.fixTag(ctx, p, who, tag, tx); err != nil {
+			return Release{}, err
 		}
 	}
 	row, err := s.q.InsertRelease(ctx, store.InsertReleaseParams{
@@ -500,8 +550,8 @@ func (s *Service) Publish(ctx context.Context, p store.Project, cp conv.Project,
 	}
 	ctx, cancel := jigd.Uncut(ctx) // como al crearla ya publicada
 	defer cancel()
-	if err := s.trunks.EnsureFixedTag(ctx, p, who, rel.Tag, rel.Tx, "Versión "+rel.Tag); err != nil {
-		return Release{}, fail("%v", err)
+	if err := s.fixTag(ctx, p, who, rel.Tag, rel.Tx); err != nil {
+		return Release{}, err
 	}
 	raw, _ := json.Marshal(sum)
 	row, err := s.q.PublishRelease(ctx, store.PublishReleaseParams{ID: rel.ID, Summary: raw})
@@ -515,11 +565,52 @@ func (s *Service) Publish(ctx context.Context, p store.Project, cp conv.Project,
 	return out, nil
 }
 
+// ErrNoTrunks: el marcador de una versión lo pone y lo protege el servicio de troncos; sin él no se publica, no se cambia lo
+// publicado ni se borra un borrador. Es un montaje incompleto, no algo que la persona pueda arreglar.
+var ErrNoTrunks = errors.New("versiones: falta el servicio de troncos")
+
+// fixTag pone el marcador fijo de una versión que se publica.
+func (s *Service) fixTag(ctx context.Context, p store.Project, who trunks.Actor, tag string, tx uint64) error {
+	if s.trunks == nil {
+		return ErrNoTrunks
+	}
+	if err := s.trunks.EnsureFixedTag(ctx, p, who, tag, tx, "Versión "+tag); err != nil {
+		return tagError(err)
+	}
+	return nil
+}
+
+// guardName es trunks.GuardName con el rechazo dicho como lo dice este paquete.
+func (s *Service) guardName(ctx context.Context, p store.Project, who trunks.Actor, tag string) error {
+	if s.trunks == nil {
+		return ErrNoTrunks
+	}
+	err := s.trunks.GuardName(ctx, p, who, tag)
+	if trunks.IsUserError(err) {
+		return tagError(err)
+	}
+	return err
+}
+
+// guardPublished es trunks.GuardName para lo que cambia una versión ya publicada (título, notas, preliminar y adjuntos): con un
+// nombre protegido, solo quien mantiene. El borrador sigue pidiendo solo permiso de land. Se llama con lockTag puesto y la versión
+// recién leída, para que no se publique entre la comprobación y la escritura.
+func (s *Service) guardPublished(ctx context.Context, p store.Project, who trunks.Actor, rel Release) error {
+	if rel.Draft {
+		return nil
+	}
+	return s.guardName(ctx, p, who, rel.Tag)
+}
+
 // Update cambia el título, las notas y si es preliminar; lo que venga en nil se queda como está. La etiqueta y el @N no cambian
 // nunca: un marcador fijo no se mueve.
-func (s *Service) Update(ctx context.Context, p store.Project, tag string, title, notes *string, pre *bool) (Release, error) {
+func (s *Service) Update(ctx context.Context, p store.Project, who trunks.Actor, tag string, title, notes *string, pre *bool) (Release, error) {
+	defer s.lockTag(p.ID, tag)()
 	rel, err := s.Get(ctx, p.ID, tag)
 	if err != nil {
+		return Release{}, err
+	}
+	if err := s.guardPublished(ctx, p, who, rel); err != nil {
 		return Release{}, err
 	}
 	if title != nil {
@@ -529,7 +620,7 @@ func (s *Service) Update(ctx context.Context, p store.Project, tag string, title
 		}
 		title = &t
 	}
-	if notes != nil && len(*notes) > 100000 {
+	if notes != nil && len(*notes) > MaxNotes {
 		return Release{}, fail("Las notas admiten hasta 100 000 caracteres.")
 	}
 	row, err := s.q.UpdateRelease(ctx, store.UpdateReleaseParams{ID: rel.ID, Title: title, NotesMd: notes, Prerelease: pre})
@@ -543,10 +634,14 @@ func (s *Service) Update(ctx context.Context, p store.Project, tag string, title
 }
 
 // DeleteDraft borra un borrador (una versión publicada no se borra: su marcador es para siempre).
-func (s *Service) DeleteDraft(ctx context.Context, p store.Project, tag string) error {
+func (s *Service) DeleteDraft(ctx context.Context, p store.Project, who trunks.Actor, tag string) error {
 	defer s.lockTag(p.ID, tag)() // no borra un borrador que se está publicando: su marcador quedaría suelto
 	rel, err := s.Get(ctx, p.ID, tag)
 	if err != nil {
+		return err
+	}
+	// El borrador de un nombre protegido lo borra quien podría publicarlo.
+	if err := s.guardName(ctx, p, who, rel.Tag); err != nil {
 		return err
 	}
 	n, err := s.q.DeleteDraftRelease(ctx, rel.ID)

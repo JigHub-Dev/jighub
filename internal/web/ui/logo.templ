@@ -1,0 +1,15 @@
+package ui
+
+import "jighub/internal/marca"
+
+// Iconos son los enlaces de la marca que lleva el <head> de toda página de jighub: el .ico de reserva y el SVG.
+templ Iconos() {
+	<link rel="icon" href="/favicon.ico" sizes="32x32"/>
+	<link rel="icon" href="/pwa/favicon.svg" type="image/svg+xml"/>
+	<link rel="apple-touch-icon" href="/pwa/apple-touch-icon.png"/>
+}
+
+// Dibujo pinta en línea el logo o la mascota (internal/marca), con la tinta del texto que lo rodea.
+templ Dibujo(d marca.Drawing, class string, height float64, label string) {
+	@templ.Raw(d.SVG(class, height, label))
+}

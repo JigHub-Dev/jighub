@@ -1,0 +1,78 @@
+package web
+
+import (
+	"slices"
+
+	"jighub/internal/terminalid"
+	"jighub/internal/web/ui"
+)
+
+// deviceTerminalPage aprueba la entrada del programa de terminal (docs/diseno/TERMINAL.md). No hay «en nombre de»: actúa como
+// quien aprueba. Lo que entra al tronco o aprueba zonas sale sin marcar.
+templ deviceTerminalPage(vm DeviceApproveVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Conectar el programa de terminal</h1>
+					<p>El programa <span class="mono">{ terminalid.Nombre }</span> quiere usar jighub como tú desde otra máquina: verá los issues, las propuestas, el código y tus avisos de los proyectos que elijas.</p>
+				</div>
+			</header>
+			@ui.Flash("aviso", "Apruébalo solo si acabas de ejecutar la orden tú, en una máquina que reconoces.")
+			if vm.Error != "" {
+				@ui.Flash("peligro", vm.Error)
+			}
+			@deviceWho(vm)
+			<form class="form maq-form" method="post" action={ templ.SafeURL(devicePath + "/aprobar") } hx-boost="false" novalidate>
+				<input type="hidden" name="user_code" value={ vm.Code }/>
+				<fieldset class="opciones">
+					<legend>En qué proyectos</legend>
+					<label class="opcion">
+						<input type="radio" name="alcance" value="algunos" checked?={ !vm.All }/>
+						<span>Solo los que marque</span>
+					</label>
+					<div class="opciones-lista maq-proyectos">
+						for _, p := range vm.Projects {
+							<label class="opcion">
+								<input type="checkbox" name="proyecto" value={ p.ID.String() } checked?={ p.Checked }/>
+								<span class="mono">{ p.Label }</span>
+							</label>
+						}
+					</div>
+					<label class="opcion">
+						<input type="radio" name="alcance" value="todo" checked?={ vm.All }/>
+						<span>Todos los que puedes ver<small>También los que veas más adelante.</small></span>
+					</label>
+				</fieldset>
+				<fieldset class="opciones">
+					<legend>Qué podrá hacer</legend>
+					<p class="mut">Leer, siempre. Nunca puede más que tú.</p>
+					<label class="opcion">
+						<input type="checkbox" name="permiso" value="project.comment" checked?={ slices.Contains(vm.Marked, "project.comment") }/>
+						<span>Comentar y abrir issues</span>
+					</label>
+					<label class="opcion">
+						<input type="checkbox" name="permiso" value="project.propose" checked?={ slices.Contains(vm.Marked, "project.propose") }/>
+						<span>Abrir propuestas y subir versiones</span>
+					</label>
+					<label class="opcion">
+						<input type="checkbox" name="permiso" value="project.land" checked?={ slices.Contains(vm.Marked, "project.land") }/>
+						<span>Entrar al tronco<small>Unir propuestas, dejar revisiones y publicar versiones.</small></span>
+					</label>
+					<label class="opcion">
+						<input type="checkbox" name="permiso" value="project.approve" checked?={ slices.Contains(vm.Marked, "project.approve") }/>
+						<span>Aprobar zonas protegidas<small>Aprobar o rechazar lo que espera tu visto bueno.</small></span>
+					</label>
+				</fieldset>
+				if len(vm.Projects) > 0 {
+					<p class="maq-falta">Para aprobar, marca un proyecto o elige «Todos».</p>
+				}
+				@ssoPendingNote(vm.SSOOrgs, true)
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aprobar", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rechazar", Type: "submit", Attrs: templ.Attributes{"formaction": devicePath + "/rechazar", "formnovalidate": true}})
+				</div>
+			</form>
+		</div>
+	}
+}

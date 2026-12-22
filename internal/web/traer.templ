@@ -1,0 +1,252 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// ---------- la dirección ----------
+
+templ traerFormPage(vm TraerFormVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Traer una cuenta u organización</h1>
+					<p>Lista los repositorios de GitHub, GitLab, Gitea, Forgejo o Bitbucket, eliges cuáles y entran uno detrás de otro, con su código, issues, versiones y wiki.</p>
+				</div>
+			</header>
+			if vm.Error != "" {
+				@ui.Flash("peligro", vm.Error)
+			}
+			if len(vm.Orgs) == 0 {
+				@ui.EmptyState("No tienes dónde traerlos", "Los proyectos viven en una organización donde seas mantenedor. Crea la tuya o pide que te hagan mantenedor de una.", ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Organizaciones", Href: "/orgs"}))
+			} else {
+				<form class="form form-ancho" method="post" action="/traer" novalidate autocomplete="off">
+					<fieldset class="opciones">
+						<legend>De dónde</legend>
+						<label class="opcion">
+							<input type="radio" name="origen" value="github" checked?={ vm.Origin == "github" }/>
+							<span>GitHub<small>github.com</small></span>
+						</label>
+						<label class="opcion">
+							<input type="radio" name="origen" value="gitlab" checked?={ vm.Origin == "gitlab" }/>
+							<span>GitLab<small>gitlab.com o una instalación propia; en un grupo entran sus subgrupos.</small></span>
+						</label>
+						<label class="opcion">
+							<input type="radio" name="origen" value="gitea" checked?={ vm.Origin == "gitea" }/>
+							<span>Gitea o Forgejo<small>Codeberg o una instalación propia; hace falta su dirección.</small></span>
+						</label>
+						<label class="opcion">
+							<input type="radio" name="origen" value="bitbucket" checked?={ vm.Origin == "bitbucket" }/>
+							<span>Bitbucket Cloud<small>Un workspace de bitbucket.org: código y pull requests cerrados (retiró sus issues y wikis). Las app passwords ya no sirven: API token o token de acceso.</small></span>
+						</label>
+					</fieldset>
+					@ui.TextInput(ui.FieldProps{ID: "t-cuenta", Name: "cuenta", Label: "Cuenta, organización, grupo o workspace", Value: vm.Account, Required: true, Placeholder: "github.com/mi-equipo"})
+					@ui.TextInput(ui.FieldProps{ID: "t-servidor", Name: "servidor", Label: "Servidor", Value: vm.Server, Optional: true, Hint: "Para una instalación propia de GitLab (https://gitlab.miempresa.com). Con Gitea o Forgejo hace falta (https://codeberg.org, o https://empresa.com/gitea si está bajo una subruta) si arriba no va la dirección completa."})
+					@ui.Field(ui.FieldProps{ID: "t-token", Label: "Token", Optional: true, Hint: "Sin él solo salen los públicos. Con permiso de lectura; se guarda cifrado solo mientras dure el trabajo."}) {
+						<input class="entrada mono" id="t-token" name="token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="t-token-ayuda"/>
+					}
+					@orgSelect(vm.Orgs)
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Ver los repositorios", Icon: "arrow-right", Type: "submit"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: "/proyectos"})
+					</div>
+				</form>
+			}
+			if len(vm.Batches) > 0 {
+				<section class="seccion" aria-labelledby="t-antes">
+					<h2 id="t-antes">Las que ya pediste</h2>
+					<ul>
+						for _, b := range vm.Batches {
+							<li>
+								<a href={ templ.SafeURL(b.Href) }>{ b.Title }</a>
+								<span>{ b.State }</span>
+								@ui.TimeEl(b.At)
+							</li>
+						}
+					</ul>
+				</section>
+			}
+		</div>
+	}
+}
+
+// ---------- elegir ----------
+
+templ traerChoosePage(vm TraerChooseVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ "Elegir de " + vm.Origin + " · " + vm.Account }</h1>
+					<p>{ "Van a " + vm.OrgName + ". En total: " + vm.Total }</p>
+				</div>
+			</header>
+			if vm.Error != "" {
+				@ui.Flash("peligro", vm.Error)
+			}
+			if vm.Truncated {
+				@ui.Flash("aviso", "Hay más repositorios de los que se listan: aquí están los primeros 500.")
+			}
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Href + "/empezar") } autocomplete="off">
+				<div class="tabla-envoltura">
+					<table class="tabla">
+						<thead>
+							<tr><th>Repositorio</th><th>Tamaño</th><th>En el origen</th></tr>
+						</thead>
+						<tbody>
+							for _, repo := range vm.Repos {
+								<tr>
+									<td>
+										<label class="opcion">
+											<input type="checkbox" name="repo" value={ repo.ID } checked?={ repo.Checked }/>
+											<span>
+												{ repo.Path }
+												if repo.Note != "" {
+													<small>{ repo.Note }</small>
+												}
+											</span>
+										</label>
+									</td>
+									<td>{ repo.Size }</td>
+									<td>{ repo.Visibility }</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+				<fieldset class="opciones">
+					<legend>Lo más visible que puede quedar</legend>
+					for _, v := range vm.Vis {
+						<label class="opcion">
+							<input type="radio" name="visibilidad" value={ v.Value } checked?={ v.Checked } disabled?={ v.Disabled }/>
+							<span>{ v.Label }<small>{ v.Hint }</small></span>
+						</label>
+					}
+					<p class="mut">Ninguno queda más visible que en el origen: un repositorio privado entra privado.</p>
+				</fieldset>
+				<fieldset class="opciones">
+					<legend>Qué traer</legend>
+					for _, p := range vm.Pieces {
+						<label class="opcion">
+							<input type="checkbox" name={ "pieza-" + p.Key } value="1" checked?={ p.Checked } disabled?={ p.Locked }/>
+							<span>{ p.Title }<small>{ p.Hint }</small></span>
+						</label>
+					}
+					if offersIssues(vm.Pieces) {
+						<label class="opcion">
+							<input type="checkbox" name="cerrados" value="1" checked?={ vm.Closed }/>
+							<span>Issues cerrados también<small>Sin esto, solo los abiertos.</small></span>
+						</label>
+					}
+				</fieldset>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Ver cuánto ocupa", Icon: "arrow-right", Type: "submit"})
+				</div>
+			</form>
+			<form method="post" action={ templ.SafeURL(vm.Href + "/cancelar") } class="imp-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Descartar la lista", Type: "submit"})
+			</form>
+		</div>
+	}
+}
+
+// ---------- antes de empezar ----------
+
+templ traerConfirmPage(vm TraerConfirmVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Antes de empezar</h1>
+					<p>{ "A " + vm.OrgName + ": " + vm.Summary }</p>
+				</div>
+			</header>
+			<ul>
+				for _, repo := range vm.Repos {
+					<li>{ repo }</li>
+				}
+			</ul>
+			<p class="mut">Entran de uno en uno. Si llegas al límite diario de proyectos o al del origen, los que falten esperan y siguen solos.</p>
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Href + "/empezar") }>
+				for _, f := range vm.Fields {
+					<input type="hidden" name={ f.Name } value={ f.Value }/>
+				}
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Traerlos", Icon: "arrow-down", Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Volver a elegir", Href: vm.Href})
+				</div>
+			</form>
+		</div>
+	}
+}
+
+// ---------- el estado ----------
+
+func traerPoll(vm TraerStatusVM) templ.Attributes {
+	if !vm.Live {
+		return templ.Attributes{}
+	}
+	return templ.Attributes{"hx-get": vm.Href + "/estado", "hx-trigger": "every 3s", "hx-swap": "morph:outerHTML", "hx-target": "this", "data-pausa-oculta": true}
+}
+
+templ traerStatusPage(vm TraerStatusVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ vm.Account }</h1>
+					<p>{ "Repositorios que van a " + vm.OrgName + ". Puedes cerrar esta página: sigue sola." }</p>
+				</div>
+			</header>
+			@traerPanel(vm)
+		</div>
+	}
+}
+
+templ traerPanel(vm TraerStatusVM) {
+	<div id="traer-panel" { traerPoll(vm)... }>
+		<p role="status">{ itoaC(vm.Finished) } de { itoaC(vm.Total) }. { vm.Detail }</p>
+		<div class="tabla-envoltura">
+			<table class="tabla">
+				<thead>
+					<tr><th>Repositorio</th><th>Estado</th></tr>
+				</thead>
+				<tbody>
+					for _, row := range vm.Rows {
+						<tr>
+							<td>
+								if row.Href != "" {
+									<a href={ templ.SafeURL(row.Href) }>{ row.Path }</a>
+								} else {
+									{ row.Path }
+								}
+								if row.Error != "" && row.Kind == "fallo" {
+									<br/>
+									<small>{ row.Error }</small>
+								}
+							</td>
+							<td>{ row.Label }</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+		if vm.CanCancel {
+			<form method="post" action={ templ.SafeURL(vm.Href + "/cancelar") } class="imp-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar lo que falta", Type: "submit"})
+			</form>
+		}
+		if vm.CanResume {
+			<form method="post" action={ templ.SafeURL(vm.Href + "/reanudar") } class="form form-ancho imp-reanudar" autocomplete="off">
+				if vm.NeedsToken {
+					@ui.Field(ui.FieldProps{ID: "t-token-nuevo", Label: "Token", Required: true, Hint: "El anterior se borró al terminar. Se guarda cifrado solo mientras dure el trabajo."}) {
+						<input class="entrada mono" id="t-token-nuevo" name="token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="t-token-nuevo-ayuda"/>
+					}
+				}
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Reanudar los que faltan", Icon: "refresh-cw", Type: "submit"})
+				</div>
+			</form>
+		}
+		<p class="mut"><a href="/traer">Traer otra cuenta</a></p>
+	</div>
+}

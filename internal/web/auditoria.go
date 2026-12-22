@@ -40,25 +40,33 @@ var auditLabels = map[string]string{
 	"auth.login.passkey": "Entró con passkey", "auth.login.github": "Entró con GitHub", "auth.login.google": "Entró con Google",
 	"auth.login.recovery": "Entró con enlace de recuperación", "auth.login.failed": "Entrada fallida", "auth.logout": "Salió",
 	"auth.login.new_device": "Entró desde un dispositivo nuevo", "auth.session.revoked": "Cerró una sesión", "auth.session.revoked_others": "Cerró las demás sesiones",
+	"auth.access.closed":        "Cerró sesiones y accesos desde el servidor",
+	"instance.import.forgotten": "Cerró lo que dejó una importación sin terminar",
+	"instance.notice.set":       "Puso un aviso en la instalación", "instance.notice.cleared": "Quitó el aviso de la instalación",
+	"instance.maintenance.on": "Puso la instalación en solo lectura", "instance.maintenance.off": "Quitó el modo de solo lectura",
 	"auth.signup": "Creó su cuenta", "auth.passkey.added": "Añadió una passkey", "auth.passkey.removed": "Quitó una passkey",
 	"auth.identity.linked": "Vinculó una forma de entrada", "auth.identity.unlinked": "Desvinculó una forma de entrada",
 	"token.created": "Creó un token", "token.revoked": "Revocó un token", "token.rotated": "Rotó un token",
 	"token.exchanged": "Cambió un token por uno de jigd", "token.rejected": "Token rechazado", "signing_key.rotated": "Rotó la clave de firma",
 	"org.created": "Creó la organización", "org.member.added": "Añadió un miembro", "org.member.role": "Cambió el rol de un miembro",
-	"org.member.removed": "Quitó a un miembro", "account.access.cut": "Cortó lo guardado de una cuenta que salió", "org.invitation.created": "Creó una invitación", "org.invitation.used": "Se usó una invitación",
+	"org.member.removed": "Quitó a un miembro", "account.access.cut": "Cortó lo guardado de una cuenta que salió", "org.invitation.created": "Creó una invitación", "org.invitation.used": "Se usó una invitación", "org.invitation.claimed": "Creó su cuenta con una invitación",
 	"org.invitation.revoked": "Anuló una invitación", "org.invitation.rejected": "Rechazó una invitación", "team.created": "Creó un equipo", "team.deleted": "Borró un equipo",
-	"team.member.added": "Añadió a un equipo", "team.member.removed": "Quitó de un equipo", "project.created": "Registró un proyecto",
-	"project.role.set": "Dio acceso a un proyecto", "project.role.removed": "Quitó un acceso", "project.visibility": "Cambió la visibilidad",
+	"team.member.added": "Añadió a un equipo", "team.member.removed": "Quitó de un equipo", "team.parent.set": "Cambió el equipo padre", "team.provider.allow": "Permitió que el proveedor de identidad llene un equipo",
+	audit.TeamJoined: "Entró en un equipo", "team.join.requested": "Pidió entrar a un equipo", "team.join.cancelled": "Anuló su petición de entrar a un equipo", "team.join.rejected": "Rechazó una petición de entrar a un equipo",
+	"team.maintainer.added": "Nombró un mantenedor de equipo", "team.maintainer.removed": "Quitó un mantenedor de equipo", "project.created": "Registró un proyecto",
+	"project.role.set": "Dio acceso a un proyecto", "project.role.removed": "Quitó un acceso", audit.ProjectRoleExpiry: "Cambió la caducidad de un acceso", audit.ProjectRoleExpired: "Retiró un acceso que caducó", "project.visibility": "Cambió la visibilidad",
 	"project.jig.doubt": "El proyecto de jig se volvió a crear por fuera: quedó en duda", "project.jig.relinked": "Volvió a enlazar el proyecto de jig", "project.jig.unlinked": "Desligó el proyecto de jig: era otro",
-	"project.updated": "Cambió el proyecto", "project.deleted": "Borró un proyecto", "proposal.merged": "Unió una propuesta", audit.ProposalLandedUnmarked: "Entró en el tronco una propuesta que no quedó marcada como unida", "code.revert": "Revirtió un cambio", "agent.created": "Creó un agente", "agent.updated": "Cambió el perfil de un agente",
+	"project.updated": "Cambió el proyecto", audit.ProjectSections: "Encendió o apagó secciones del proyecto", "project.dependency.dismissed": "Descartó un aviso de dependencia", "project.dependency.reopened": "Reabrió un aviso de dependencia", "project.deleted": "Borró un proyecto", audit.ProjectTransferred: "Traspasó un proyecto", "proposal.merged": "Unió una propuesta", audit.ProposalLandedUnmarked: "Entró en el tronco una propuesta que no quedó marcada como unida", audit.ProposalAutoMergeOn: "Dejó pedido unir una propuesta cuando pase", audit.ProposalAutoMergeOff: "Se quitó la unión automática de una propuesta", "code.revert": "Revirtió un cambio", "code.graft": "Llevó un cambio a una versión", "agent.created": "Creó un agente", "agent.updated": "Cambió el perfil de un agente",
 	"agent.disabled": "Cambió el estado de un agente", "access.denied": "Acceso denegado",
-	"project.visibility.sync": "Sincronizó la visibilidad con jig", "project.derive": "Derivó un proyecto", "project.pull_upstream": "Trajo lo nuevo del original", "project.presentation": "Cambió la presentación del proyecto", "project.cover.set": "Subió la portada del proyecto", "project.cover.remove": "Quitó la portada del proyecto", "project.discussion.category": "Cambió las categorías de discusiones",
+	"project.visibility.sync": "Sincronizó la visibilidad con jig", "project.derive": "Derivó un proyecto", "project.pull_upstream": "Trajo lo nuevo del original", "project.presentation": "Cambió la presentación del proyecto", "project.cover.set": "Subió la imagen del proyecto", "project.cover.remove": "Quitó la imagen del proyecto", "project.discussion.category": "Cambió las categorías de discusiones",
 	"approval.approve": "Aprobó un cambio", "approval.reject": "Rechazó un cambio", "approval.withdraw": "Retiró un cambio retenido", "tropiezo.resolve": "Marcó un tropiezo como resuelto", "moderation.resolve": "Resolvió un reporte", "moderation.block": "Bloqueó una cuenta",
 	"moderation.appeal.resolve": "Resolvió una apelación", "moderation.org.block": "Bloqueó una cuenta en la organización", "moderation.org.unblock": "Quitó un bloqueo de la organización",
 	"org.list.create": "Creó una lista de la organización", "org.list.update": "Cambió una lista de la organización", "org.list.delete": "Borró una lista de la organización",
 	"audit.exported": "Exportó la auditoría", "user.disabled": "Desactivó una cuenta", "user.enabled": "Reactivó una cuenta",
 	"instance.admin.granted": "Dio el rol de administración", "instance.admin.revoked": "Quitó el rol de administración",
 	"storage.limit.set": "Cambió el tope de espacio de una persona", "storage.limit.cleared": "Devolvió una persona al tope de espacio de la instalación",
+	"automation.created": "Creó una automatización", "automation.paused": "Pausó una automatización", "automation.enabled": "Encendió una automatización",
+	"automation.deleted": "Borró una automatización", "automation.disabled": "jighub apagó una automatización",
 	"agent.limit.set": "Cambió el tope de agentes de una persona", "agent.limit.cleared": "Devolvió una persona al tope de agentes de la instalación",
 }
 
@@ -343,6 +351,8 @@ func auditHref(org, action, kind, id string, raw []byte) string {
 		Proyecto  string `json:"proyecto"`
 		Propuesta int    `json:"propuesta"`
 		Tx        uint64 `json:"tx"`
+		Source    uint64 `json:"source"`
+		Tronco    string `json:"tronco"`
 	}
 	_ = json.Unmarshal(raw, &d) // un detalle de otra forma deja los campos vacíos: sin enlace
 	if d.Proyecto == "" && kind == "project" && (action == audit.ProjectVisibility || action == audit.VisibilitySynced) {
@@ -355,13 +365,18 @@ func auditHref(org, action, kind, id string, raw []byte) string {
 	}
 	base := "/" + url.PathEscape(org) + "/" + url.PathEscape(d.Proyecto)
 	switch {
-	case (action == audit.ProposalMerged || action == audit.ProposalLandedUnmarked) && d.Propuesta > 0:
+	case (action == audit.ProposalMerged || action == audit.ProposalLandedUnmarked || action == audit.ProposalAutoMergeOn || action == audit.ProposalAutoMergeOff) && d.Propuesta > 0:
 		return base + "/propuestas/" + strconv.Itoa(d.Propuesta)
 	case action == "code.revert" && d.Tx > 0:
 		return base + "/cambio/" + strconv.FormatUint(d.Tx, 10)
 	case action == "code.revert": // retenido por una zona protegida
 		return base + "/aprobaciones"
+	case action == "code.graft" && d.Source > 0: // el cambio de principal dice en qué troncos está
+		return base + "/cambio/" + strconv.FormatUint(d.Source, 10)
 	case strings.HasPrefix(action, "approval."):
+		if d.Tronco != "" {
+			return base + "/aprobaciones/historial?destino=" + url.QueryEscape(d.Tronco)
+		}
 		return base + "/aprobaciones/historial"
 	case action == audit.ProjectVisibility || action == audit.VisibilitySynced:
 		return base
@@ -420,15 +435,8 @@ func (s *Server) auditExport(format string, instance bool) acctFn {
 		default:
 			enc := json.NewEncoder(w)
 			emit = func(a store.SearchAuditRow) error {
-				rec := map[string]any{"id": a.ID, "at": a.At.Time.UTC().Format(time.RFC3339), "org": a.OrgSlug, "actor": a.ActorHandle, "actor_kind": a.ActorKind, "action": a.Action,
-					"resource_kind": a.ResourceKind, "resource_id": a.ResourceID, "result": a.Result, "ip": a.Ip, "detail": json.RawMessage(a.Detail)}
-				if a.OnBehalfOf != nil {
-					rec["on_behalf_of"] = a.OnBehalfOf.String()
-				}
-				if a.TokenID != nil {
-					rec["token_id"] = a.TokenID.String()
-				}
-				return enc.Encode(rec)
+				return enc.Encode(accounts.AuditLine{ID: a.ID, At: a.At.Time, Org: a.OrgSlug, Actor: a.ActorHandle, ActorKind: a.ActorKind, Action: a.Action,
+					ResourceKind: a.ResourceKind, ResourceID: a.ResourceID, Result: a.Result, IP: a.Ip, Detail: a.Detail, OnBehalfOf: a.OnBehalfOf, TokenID: a.TokenID}.Record())
 			}
 			finish = func() error { return nil }
 		}

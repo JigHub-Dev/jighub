@@ -9,6 +9,8 @@
 // Si el servidor dice «ordena» (los tableros de planificación), la tarjeta también se reordena dentro de su columna y el cuerpo lleva
 // {antes, despues}: la tarjeta que debe quedar justo después o justo antes. El servidor calcula la posición entre ese vecino y el
 // siguiente, así dos personas moviendo a la vez no se pisan.
+// En los tableros de planificación, una columna puede tener límite (c.limite; c.fuera son los ítems que el filtro no enseña) y
+// quien puede añadir tiene «Añadir aquí» en cada una (datos.nuevo).
 // En pantallas estrechas se ve una columna cada vez: las pestañas de arriba cambian de columna (o se desliza) y aceptan que se suelte
 // una tarjeta sobre ellas.
 import { render } from 'preact'
@@ -40,8 +42,150 @@ document.addEventListener('htmx:afterRequest', (e) => {
   // Si la tabla está agrupada u ordenada por este campo, la fila ya no está en su sitio: se vuelve a pedir la página.
   if (el.hasAttribute('data-recarga')) window.htmx.ajax('GET', location.href, { target: 'body', swap: 'morph:innerHTML' })
 })
+// Cambiar varios a la vez: la barra (#tb-lote) enseña solo el valor que pide la acción elegida.
+function muestraValorLote() {
+  const form = document.getElementById('tb-lote')
+  if (!form) return
+  const accion = form.querySelector('select[name=accion]').value
+  form.querySelectorAll('[data-lote]').forEach((v) => {
+    const si = v.dataset.lote.split(' ').includes(accion)
+    v.hidden = !si
+    v.querySelectorAll('input, select').forEach((c) => (c.disabled = !si))
+  })
+}
+const marcas = () => [...document.querySelectorAll('input[name=i][form=tb-lote]')]
+document.addEventListener('change', (e) => {
+  const t = e.target
+  if (!(t instanceof Element)) return
+  if (t.matches('[data-tb-todos]')) marcas().forEach((c) => (c.checked = t.checked))
+  else if (t.matches('#tb-lote select[name=accion]')) muestraValorLote()
+})
+// «Quitar la selección» vacía también el formulario: se vuelven a esconder los valores y se desmarca «todos».
+document.addEventListener('reset', (e) => {
+  if (e.target.id !== 'tb-lote') return
+  setTimeout(() => {
+    muestraValorLote()
+    const todos = document.querySelector('[data-tb-todos]')
+    if (todos) todos.checked = false
+  })
+})
+// «x» marca o desmarca el ítem (fila o tarjeta) que tiene el foco, como en la lista de issues.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'x' || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || window.jighub?.atajos?.() === false) return
+  const t = e.target
+  if (!(t instanceof Element) || t.closest('textarea, select, input:not([type=checkbox]), [popover], dialog')) return
+  const casilla = t.closest('.tbl-fila, .tab-tarjeta')?.querySelector('input[name=i][form=tb-lote]')
+  if (!casilla) return
+  e.preventDefault()
+  casilla.checked = !casilla.checked
+})
+document.addEventListener('htmx:afterSettle', muestraValorLote)
 // El menú de una fila es un popover: se cierra al enviar cualquiera de sus formularios.
 document.addEventListener('submit', (e) => e.target.closest?.('[popover]')?.hidePopover(), true)
+
+// Reordenar las filas de la tabla en el orden manual (la tabla trae data-tb-orden solo cuando se puede): arrastrando el asa, con
+// las flechas sobre ella o con «Subir» y «Bajar» del menú de la fila. Solo dentro del mismo grupo.
+const hermanas = (fila) => [...fila.parentElement.querySelectorAll(':scope > tr[data-fila]')]
+let colaFilas = Promise.resolve()
+
+// antes es la fila delante de la que queda; null, al final del grupo.
+function colocaFila(fila, antes) {
+  const tabla = fila.closest('[data-tb-orden]')
+  const otras = hermanas(fila).filter((x) => x !== fila)
+  const siguiente = hermanas(fila)[hermanas(fila).indexOf(fila) + 1] || null
+  if (!tabla || antes === fila || antes === siguiente || !otras.length) return
+  const ultima = otras[otras.length - 1]
+  const cuerpo = antes ? { antes: antes.dataset.fila } : { despues: ultima.dataset.fila }
+  const foco = fila.contains(document.activeElement)
+  if (antes) antes.before(fila)
+  else ultima.after(fila)
+  if (foco) fila.querySelector('[data-tb-asa]')?.focus()
+  const lista = hermanas(fila)
+  const dicho = `${fila.dataset.nombre}: posición ${lista.indexOf(fila) + 1} de ${lista.length}`
+  // De una en una: cada movimiento se apoya en el anterior.
+  colaFilas = colaFilas.then(async () => {
+    try {
+      const r = await fetch(`${tabla.dataset.tbOrden}/${fila.dataset.fila}/mover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify(cuerpo),
+      })
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'No se pudo mover')
+      digo(dicho)
+    } catch (e) {
+      // Se vuelve a pedir la página: así se ve el orden que de verdad quedó.
+      await window.htmx.ajax('GET', location.href, { target: 'body', swap: 'morph:innerHTML' })
+      digo(`No se pudo mover: ${e.message}`, true)
+    }
+  })
+}
+
+function subeOBaja(fila, d) {
+  const lista = hermanas(fila)
+  const i = lista.indexOf(fila) + d
+  if (i < 0 || i >= lista.length) return
+  colocaFila(fila, d < 0 ? lista[i] : lista[i + 1] || null)
+}
+
+const filaMovible = (el) => (el instanceof Element ? el.closest('[data-tb-orden] tr[data-fila]') : null)
+
+document.addEventListener('keydown', (e) => {
+  if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.metaKey || e.ctrlKey || e.defaultPrevented) return
+  const fila = filaMovible(e.target)
+  // Las flechas solas valen en el asa; en el resto de la fila, con Alt y fuera de los campos.
+  if (!fila || !(e.target.closest('[data-tb-asa]') || (e.altKey && !e.target.closest('input, select, textarea, [popover]')))) return
+  e.preventDefault()
+  subeOBaja(fila, e.key === 'ArrowUp' ? -1 : 1)
+})
+document.addEventListener('click', (e) => {
+  const boton = e.target instanceof Element && e.target.closest('[data-tb-sube], [data-tb-baja]')
+  const fila = boton && filaMovible(boton)
+  if (!fila) return
+  boton.closest('[popover]')?.hidePopover()
+  subeOBaja(fila, boton.matches('[data-tb-sube]') ? -1 : 1)
+})
+document.addEventListener('pointerdown', (e) => {
+  const asa = e.target instanceof Element && e.target.closest('[data-tb-asa]')
+  const fila = asa && filaMovible(asa)
+  if (!fila || e.button !== 0) return
+  e.preventDefault()
+  asa.focus()
+  let destino
+  const limpia = () => hermanas(fila).forEach((x) => x.removeAttribute('data-cae'))
+  const mueve = (ev) => {
+    if (ev.pointerId !== e.pointerId) return
+    fila.setAttribute('data-moviendo', '')
+    if (ev.clientY < 60) window.scrollBy(0, -12)
+    else if (ev.clientY > window.innerHeight - 60) window.scrollBy(0, 12)
+    const lista = hermanas(fila)
+    const sobre = lista.find((x) => ev.clientY < x.getBoundingClientRect().top + x.getBoundingClientRect().height / 2) || null
+    limpia()
+    destino = sobre
+    if (sobre) sobre.setAttribute('data-cae', 'antes')
+    else lista[lista.length - 1].setAttribute('data-cae', 'despues')
+  }
+  const acaba = (mover) => {
+    window.removeEventListener('pointermove', mueve)
+    window.removeEventListener('pointerup', arriba)
+    window.removeEventListener('pointercancel', cancela)
+    window.removeEventListener('keydown', escape, true)
+    limpia()
+    fila.removeAttribute('data-moviendo')
+    if (mover && destino !== undefined) colocaFila(fila, destino)
+  }
+  const arriba = (ev) => ev.pointerId === e.pointerId && acaba(true)
+  const cancela = (ev) => ev.pointerId === e.pointerId && acaba(false)
+  const escape = (ev) => {
+    if (ev.key !== 'Escape') return
+    ev.preventDefault()
+    acaba(false)
+  }
+  window.addEventListener('pointermove', mueve)
+  window.addEventListener('pointerup', arriba)
+  window.addEventListener('pointercancel', cancela)
+  window.addEventListener('keydown', escape, true)
+})
 
 const Punto = ({ color }) => (
   <svg class="etq-punto" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4" fill={'#' + color} /></svg>
@@ -53,7 +197,7 @@ const Icono = ({ iconos, n }) => (
 
 const estrecha = () => window.matchMedia('(max-width: 48rem)').matches
 
-function Tarjeta({ k, iconos, puede, ordena, marca, arrastrada, onTecla, onPuntero, onMenu }) {
+function Tarjeta({ k, iconos, puede, ordena, marca, marcable, arrastrada, onTecla, onPuntero, onMenu }) {
   return (
     <li
       class={'tab-tarjeta' + (k.cerrado ? ' tab-cerrada' : '') + (puede ? ' tab-movible' : '')}
@@ -67,6 +211,9 @@ function Tarjeta({ k, iconos, puede, ordena, marca, arrastrada, onTecla, onPunte
       onDragStart={(e) => e.preventDefault()}
     >
       <div class="tab-cab">
+        {marcable && (
+          <input type="checkbox" class="tab-marca" name="i" value={k.id} form="tb-lote" aria-label={`Marcar ${k.ref} ${k.titulo}`} />
+        )}
         {k.href ? (
           <a href={k.href} draggable={false}>
             {k.tipo !== 'borrador' && <span class="mono">{k.ref} </span>}{k.titulo}
@@ -101,6 +248,61 @@ function Tarjeta({ k, iconos, puede, ordena, marca, arrastrada, onTecla, onPunte
         {(k.asignados || []).length > 0 && <span>{k.asignados.map((a, i) => (k.agentes[i] ? a + ' (agente)' : a)).join(', ')}</span>}
       </div>
     </li>
+  )
+}
+
+// Cuántos ítems tiene la columna, se vean o no, y si pasa su límite (avisa; no impide nada).
+const enTotal = (c, lista) => lista.length + (c.resto || 0) + (c.fuera || 0)
+const pasa = (c, lista) => !!c.limite && enTotal(c, lista) > c.limite
+
+// Tras «Añadir aquí» se recarga la página; esto recuerda en qué columna se estaba.
+const RECUERDO = 'tablero-anadido'
+
+// «Añadir aquí»: un issue o un borrador que nace en la columna. Es un formulario corriente; se envía con fetch para que un
+// rechazo (permiso, límites de escritura, plantilla obligatoria) se diga ahí sin perder lo escrito.
+function Nuevo({ c, grupo, nuevo }) {
+  const [fallo, setFallo] = useState('')
+  const [enviando, setEnviando] = useState(false)
+  const enviar = async (e) => {
+    e.preventDefault()
+    if (enviando) return
+    setEnviando(true)
+    setFallo('')
+    try {
+      const r = await fetch(nuevo.accion, { method: 'POST', headers: { Accept: 'application/json' }, credentials: 'same-origin', body: new URLSearchParams(new FormData(e.target)) })
+      if (!r.ok) {
+        const m = await r.json().catch(() => ({}))
+        throw new Error(m.error || 'No se pudo añadir')
+      }
+      sessionStorage.setItem(RECUERDO, JSON.stringify({ col: c.id, titulo: c.titulo }))
+      location.reload()
+    } catch (err) {
+      setFallo(err.message)
+      setEnviando(false)
+    }
+  }
+  return (
+    <details class="tab-nuevo">
+      <summary aria-label={`Añadir aquí, en ${c.titulo}`}>Añadir aquí</summary>
+      <form method="post" action={nuevo.accion} onSubmit={enviar}>
+        <input type="hidden" name="campo" value={grupo} />
+        <input type="hidden" name="columna" value={c.id} />
+        <input type="hidden" name="volver" value={nuevo.volver} />
+        <label>
+          Título
+          <input class="entrada" name="titulo" type="text" required maxLength={200} autocomplete="off" />
+        </label>
+        <label>
+          Crear como
+          <select class="entrada" name="proyecto">
+            <option value="">Borrador</option>
+            {(nuevo.proyectos || []).map((p) => <option key={p} value={p}>Issue en {p}</option>)}
+          </select>
+        </label>
+        {fallo && <p class="tab-error" role="alert">{fallo}</p>}
+        <button class="btn btn-secundario" type="submit" disabled={enviando}>Añadir</button>
+      </form>
+    </details>
   )
 }
 
@@ -213,7 +415,9 @@ function Tablero({ datos, iconos }) {
       }
       const n = lugar.findIndex((x) => x.id === id) + 1
       const nombre = t.tipo === 'borrador' ? 'Borrador' : t.ref
-      setEstado(ordena ? `${nombre} en ${titulo}, posición ${n} de ${lugar.length}` : `${nombre} movido a ${titulo}`)
+      const c = datos.columnas.find((x) => x.id === col)
+      const limite = c && t.col !== col && pasa(c, lugar) ? `. ${titulo} pasa su límite: ${enTotal(c, lugar)} de ${c.limite}` : ''
+      setEstado((ordena ? `${nombre} en ${titulo}, posición ${n} de ${lugar.length}` : `${nombre} movido a ${titulo}`) + limite)
     } catch (e) {
       if (foco !== undefined) devuelveFoco.current = { id, sel: foco }
       setTarjetas(previa)
@@ -289,6 +493,16 @@ function Tablero({ datos, iconos }) {
 
   ahora.current = { colocar, bajoPuntero }
 
+  // Recién añadida desde una columna: se vuelve a ella y se dice.
+  useEffect(() => {
+    let r
+    try { r = JSON.parse(sessionStorage.getItem(RECUERDO)) } catch { r = null }
+    if (!r) return
+    sessionStorage.removeItem(RECUERDO)
+    irA(r.col)
+    setEstado(`Añadido a ${r.titulo}`)
+  }, [])
+
   // En pantalla estrecha el aviso se ve (abajo): se retira solo.
   useEffect(() => {
     if (!estado) return
@@ -301,7 +515,7 @@ function Tablero({ datos, iconos }) {
   const puntero = (k, ev) => {
     if (ev.button !== 0 || !ev.isPrimary) return
     const asa = !!ev.target.closest('.tab-asa')
-    if (ev.target.closest('button') || (ev.pointerType === 'touch' && !asa)) return
+    if (ev.target.closest('button, input') || (ev.pointerType === 'touch' && !asa)) return
     const li = ev.currentTarget
     const x0 = ev.clientX, y0 = ev.clientY
     let x = x0, y = y0, fantasma = null, caja = null, cuadro = 0, dest = null
@@ -440,6 +654,7 @@ function Tablero({ datos, iconos }) {
             onClick={() => irA(c.id)}
           >
             {c.titulo} <span class="tab-n">{columna(tarjetas, c.id).length + (c.resto || 0)}</span>
+            {pasa(c, columna(tarjetas, c.id)) && <span class="tab-pasado">sobre el límite</span>}
           </button>
         ))}
       </nav>
@@ -450,6 +665,11 @@ function Tablero({ datos, iconos }) {
             <section class={'tab-col' + (destino && !destino.pestana && destino.col === c.id ? ' tab-col-sobre' : '')} key={c.id} data-col={c.id} aria-label={c.titulo}>
               <h2>{c.titulo} <span class="tab-n">{lista.length + (c.resto || 0)}</span></h2>
               {c.ayuda && <p class="tab-ayuda">{c.ayuda}</p>}
+              {c.limite > 0 && (
+                <p class={'tab-ayuda' + (pasa(c, lista) ? ' tab-pasado' : '')}>
+                  {pasa(c, lista) ? 'Pasa el límite: ' : 'Límite: '}{enTotal(c, lista)} de {c.limite}
+                </p>
+              )}
               <ul>
                 {lista.map((k) => (
                   <Tarjeta
@@ -458,6 +678,7 @@ function Tablero({ datos, iconos }) {
                     iconos={iconos}
                     puede={datos.puede}
                     ordena={ordena}
+                    marcable={!!datos.marca}
                     marca={marcaDe(k, lista)}
                     arrastrada={arrastre === k.id}
                     onTecla={tecla}
@@ -473,6 +694,7 @@ function Tablero({ datos, iconos }) {
                   {!c.mas && !c.todas && 'Filtra para ver el resto.'}
                 </p>
               )}
+              {datos.nuevo && <Nuevo c={c} grupo={datos.grupo} nuevo={datos.nuevo} />}
             </section>
           )
         })}
@@ -493,6 +715,7 @@ function Tablero({ datos, iconos }) {
 }
 
 export function montar(el) {
+  muestraValorLote()
   desmontar(el)
   if (!el.dataset.datos) return
   let datos

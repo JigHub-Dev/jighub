@@ -64,7 +64,7 @@ func TestNormPieces(t *testing.T) {
 	if got, err = normPieces([]string{"pulls", "code", "labels"}, TargetExisting); err != nil || strings.Join(got, ",") != "labels,pulls" {
 		t.Errorf("proyecto que ya existe: %v, %v (el código no se vuelve a traer)", got, err)
 	}
-	for _, bad := range [][]string{{"code"}, nil, {"wiki"}} {
+	for _, bad := range [][]string{{"code"}, nil, {"paquetes"}} {
 		_, err := normPieces(bad, TargetExisting)
 		var ae *accounts.Error
 		if !errors.As(err, &ae) || ae.Kind != accounts.KindInvalid {

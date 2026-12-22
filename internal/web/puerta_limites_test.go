@@ -294,3 +294,24 @@ func TestPuertaConLasAltasDelDiaGastadas(t *testing.T) {
 		t.Fatalf("no sale correo: %d", n)
 	}
 }
+
+// El cupo del día avanza igual tenga o no cuenta la dirección: ni el aviso de «pocos envíos» ni el 429 la delatan.
+func TestPuertaElCupoNoDelataCuentas(t *testing.T) {
+	p := newPuerta(t, "open", true, true)
+	p.signUp(t, "ana@example.com", "ana")
+	clear(p.jar)
+	p.inbox()
+	p.mailer.Cfg.DailyLimit = 100
+	const gastado = `SELECT coalesce(sum(sent), 0) FROM mail_days`
+	before := p.cuenta(t, gastado)
+	p.desde(t, "198.51.100.1", "/recuperar/correo", "ana@example.com")
+	p.inbox()
+	withAccount := p.cuenta(t, gastado)
+	p.desde(t, "198.51.101.1", "/recuperar/correo", "nadie@example.com")
+	if n := len(p.inbox()); n != 0 {
+		t.Fatalf("sin cuenta no sale correo: %d", n)
+	}
+	if got := p.cuenta(t, gastado); withAccount-before != 1 || got-withAccount != 1 {
+		t.Fatalf("cupo: %d, %d, %d", before, withAccount, got)
+	}
+}

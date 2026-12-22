@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
 	"jighub/internal/auth"
@@ -15,17 +17,33 @@ import (
 	"jighub/internal/store"
 )
 
-// providerLinks son los botones de entrada social; invitation, si hay, viaja al proveedor y de vuelta.
+// providerLinks son los botones de entrada social; invitation, si hay, es el secreto del enlace abierto y viaja en la ruta, con
+// la misma protección que la de su página.
 func (s *Server) providerLinks(invitation string) []ProviderLink {
 	var out []ProviderLink
 	for _, p := range s.social.All() {
 		href := "/entrar/" + p.Name()
 		if invitation != "" {
-			href += "?invitacion=" + escape(invitation)
+			href = "/invitacion/" + escape(invitation) + "/con/" + p.Name()
 		}
 		out = append(out, ProviderLink{Name: p.Name(), Label: p.Label(), Href: href})
 	}
 	return out
+}
+
+// secretPage son las rutas de un enlace de invitación, que llevan su secreto en la dirección: ni se guardan ni salen como
+// Referer (strict-origin y no no-referrer: esa dejaría los envíos sin Origin).
+func secretPage(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		noStore(w)
+		w.Header().Set("Referrer-Policy", "strict-origin")
+		h(w, r)
+	}
+}
+
+// inviteGone es lo mismo para todo enlace que no vale, exista o no.
+func (s *Server) inviteGone(w http.ResponseWriter, r *http.Request) {
+	s.fail(w, r, http.StatusNotFound, "Esa invitación ya no sirve", "Las invitaciones valen una vez y vencen a los 7 días. Pide otra a quien te la mandó. Si ya creaste tu cuenta con este enlace, entra y vuelve a abrirlo.")
 }
 
 func (s *Server) inviteView(w http.ResponseWriter, r *http.Request) {
@@ -43,15 +61,36 @@ const (
 
 func (s *Server) renderInvite(w http.ResponseWriter, r *http.Request, status int, with func(*InvitePage)) {
 	token := r.PathValue("token")
-	inv, org, err := s.accounts.LookupInvitation(r.Context(), token)
-	if err != nil {
-		s.fail(w, r, http.StatusNotFound, "Esa invitación ya no sirve", "Las invitaciones valen una vez y vencen a los 7 días. Pídele otra a quien administra la organización.")
+	u, logged := s.currentUser(r)
+	var viewer uuid.UUID
+	if logged {
+		viewer = u.ID
+	}
+	link, err := s.accounts.LookupInvitation(r.Context(), token, viewer)
+	switch {
+	case accounts.KindOf(err) == accounts.KindNotFound:
+		s.inviteGone(w, r)
+		return
+	case err != nil:
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir la invitación", err.Error())
 		return
 	}
-	vm := InvitePage{Title: "Invitación a " + org.Name, Token: token, Org: org, Role: authz.Role(inv.Role), Note: inv.Note, Providers: s.providerLinks(token), Origin: s.origin, Terms: s.terms(), Step: inviteStepAccount}
-	if u, ok := s.currentUser(r); ok {
+	inv, org := link.Inv, link.Org
+	vm := InvitePage{Title: "Invitación a " + org.Name, Token: token, Org: org, Project: link.Project, Inviter: link.Inviter, Role: authz.Role(inv.Role),
+		Note: inv.Note, Providers: s.providerLinks(token), Origin: s.origin, Terms: s.terms(), Step: inviteStepAccount}
+	vm.AccessUntil, _ = accessDay(inv.AccessExpiresAt)
+	if link.Project != nil {
+		vm.Title = "Invitación a " + link.Project.Name
+	}
+	if logged {
 		vm.Current = &u
+		if vm.Held, err = s.heldRole(r.Context(), link, u.ID); err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir la invitación", err.Error())
+			return
+		}
 	} else {
+		// «Entrar» vuelve aquí por una galleta, no por la dirección.
+		s.rememberReturn(w, "/invitacion/"+escape(token))
 		needs, err := s.auth.InvitationNeedsEmail(r.Context(), inv)
 		switch {
 		case errors.Is(err, auth.ErrInviteClosed), errors.Is(err, auth.ErrFull):
@@ -60,7 +99,6 @@ func (s *Server) renderInvite(w http.ResponseWriter, r *http.Request, status int
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir la invitación", err.Error())
 			return
 		case needs:
-			noStore(w)
 			vm.NeedsEmail, vm.Mail, vm.Step = true, s.accessMail != nil, inviteStepEmail
 			if !r.URL.Query().Has("otro") {
 				if email, verified, err := s.auth.PendingEmail(r.Context(), inviteProof(r), auth.CodeSignup); err == nil {
@@ -79,6 +117,25 @@ func (s *Server) renderInvite(w http.ResponseWriter, r *http.Request, status int
 	s.render(w, r, status, invitePage(vm))
 }
 
+// heldRole es el rol que la cuenta ya tiene y hace que aceptar no le dé nada: cualquiera en la organización, o en el proyecto
+// uno directo igual o mayor. Vacío, puede aceptar.
+func (s *Server) heldRole(ctx context.Context, l accounts.Link, user uuid.UUID) (authz.Role, error) {
+	var role string
+	var err error
+	if l.Project == nil {
+		role, err = s.q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: l.Org.ID, UserID: user})
+	} else {
+		role, err = s.q.DirectProjectRole(ctx, store.DirectProjectRoleParams{Project: l.Project.ID, Member: user})
+		if err == nil && !authz.Role(role).AtLeast(authz.Role(l.Inv.Role)) {
+			return authz.RoleNone, nil
+		}
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return authz.RoleNone, nil
+	}
+	return authz.Role(role), err
+}
+
 // inviteProof es el código de correo que este navegador pidió desde una invitación.
 func inviteProof(r *http.Request) uuid.UUID {
 	c, err := r.Cookie(inviteCodeCookie)
@@ -91,10 +148,10 @@ func inviteProof(r *http.Request) uuid.UUID {
 
 // inviteMailStep es lo común de pedir y escribir el código: solo para una invitación que pide correo. Si no, a su página, que lo cuenta.
 func (s *Server) inviteMailStep(w http.ResponseWriter, r *http.Request) bool {
-	inv, _, err := s.accounts.LookupInvitation(r.Context(), r.PathValue("token"))
+	link, err := s.accounts.LookupInvitation(r.Context(), r.PathValue("token"), uuid.Nil)
 	needs := false
 	if err == nil {
-		needs, err = s.auth.InvitationNeedsEmail(r.Context(), inv)
+		needs, err = s.auth.InvitationNeedsEmail(r.Context(), link.Inv)
 	}
 	if err != nil || !needs || s.accessMail == nil {
 		http.Redirect(w, r, "/invitacion/"+escape(r.PathValue("token")), http.StatusSeeOther)
@@ -152,7 +209,7 @@ func inviteError(w http.ResponseWriter, r *http.Request, err error) int {
 		return http.StatusConflict
 	case errors.Is(err, auth.ErrDayFull):
 		return limitStatus(w, r, err, http.StatusTooManyRequests)
-	case errors.Is(err, auth.ErrInviteClosed), errors.Is(err, auth.ErrFull), errors.Is(err, auth.ErrNeedProvenEmail):
+	case errors.Is(err, auth.ErrInviteClosed), errors.Is(err, auth.ErrFull), errors.Is(err, auth.ErrNeedProvenEmail), errors.Is(err, auth.ErrDomainNotAllowed):
 		return http.StatusForbidden
 	case errors.Is(err, auth.ErrThrottled):
 		return limitStatus(w, r, err, http.StatusTooManyRequests)
@@ -200,16 +257,23 @@ func (s *Server) inviteFinish(w http.ResponseWriter, r *http.Request) {
 	s.auth.SetCookie(w, inviteCodeCookie, "", -1)
 	s.startSession(w, token)
 	s.newAccount(r, user, viaSignupInvitation)
-	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": newAccountDest(r)})
+	s.setReturnCookie(w, "", -1)
+	// La cuenta existe y el enlace es suyo, pero no tiene nada hasta que lo acepte.
+	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": "/invitacion/" + escape(r.PathValue("token"))})
 }
 
-// inviteAccept suma a la cuenta que ya entró a la organización de la invitación.
+// inviteAccept es el «Aceptar» de quien ya entró: lo único que da lo que ofrece el enlace.
 func (s *Server) inviteAccept(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	token := r.PathValue("token")
-	org, err := s.accounts.AcceptInvitation(r.Context(), c, token)
-	if err != nil {
+	link, err := s.accounts.AcceptInvitation(r.Context(), c, token)
+	switch {
+	case accounts.KindOf(err) == accounts.KindNotFound:
+		s.inviteGone(w, r)
+	case err != nil:
 		s.finish(w, r, "/invitacion/"+escape(token), err, "")
-		return
+	case link.Project != nil:
+		s.finish(w, r, ProjectRef{Org: link.Org, Project: *link.Project}.Base()+"/", nil, "Ya tienes acceso a "+link.Project.Name+".")
+	default:
+		s.finish(w, r, "/proyectos", nil, "Ahora eres parte de "+strings.TrimSpace(link.Org.Name)+".")
 	}
-	s.finish(w, r, "/proyectos", nil, "Ahora eres parte de "+strings.TrimSpace(org.Name)+".")
 }

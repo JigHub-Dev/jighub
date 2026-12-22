@@ -69,7 +69,7 @@ func kb(path, field string) int64 {
 }
 
 func outcome(w *httptest.ResponseRecorder) string {
-	if w.Code != http.StatusOK {
+	if w.Code != http.StatusOK && w.Code != http.StatusTooManyRequests { // sin cuota: 429 con la página de búsqueda
 		return fmt.Sprintf("HTTP %d", w.Code)
 	}
 	b := w.Body.String()

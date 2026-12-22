@@ -33,6 +33,14 @@ type projectCreateIn struct {
 type projectPatchIn struct {
 	Name        *string `json:"name,omitempty"`
 	Description *string `json:"description,omitempty"`
+	// Sections enciende o apaga secciones; lo que no se diga queda como está. Lo cambia una persona.
+	Sections *sectionsPatchIn `json:"sections,omitempty"`
+}
+
+type sectionsPatchIn struct {
+	Issues      *bool `json:"issues,omitempty"`
+	Wiki        *bool `json:"wiki,omitempty"`
+	Discussions *bool `json:"discussions,omitempty"`
 }
 
 type accessJSON struct {
@@ -42,6 +50,8 @@ type accessJSON struct {
 	AccountKind string    `json:"account_kind,omitempty"` // person | agent, solo si kind es user
 	Role        string    `json:"role"`
 	GrantedAt   time.Time `json:"granted_at"`
+	// ExpiresAt es cuándo caduca el acceso; no sale si no caduca.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // readStrict lee el cuerpo y rechaza los campos que la ruta no acepta: lo que decide permisos no se cuela por aquí.
@@ -154,7 +164,8 @@ func (a *API) projectCreate(w http.ResponseWriter, r *http.Request, c caller) {
 	_ = json.NewEncoder(w).Encode(a.projectView(ctx, c, org, p, true))
 }
 
-// projectPatch cambia el nombre y la descripción (project.settings). La visibilidad y el borrado no están aquí.
+// projectPatch cambia el nombre, la descripción y las secciones encendidas (project.settings). La visibilidad y el borrado no
+// están aquí.
 func (a *API) projectPatch(w http.ResponseWriter, r *http.Request, c caller) {
 	org, p, _, good := a.projectFor(w, r, c)
 	if !good {
@@ -170,6 +181,28 @@ func (a *API) projectPatch(w http.ResponseWriter, r *http.Request, c caller) {
 	var in projectPatchIn
 	if !readStrict(w, r, &in) {
 		return
+	}
+	if in.Sections != nil { // primero: es lo único que puede negarse a un agente
+		issuesOn, wikiOn, discussionsOn := !p.IssuesOff, !p.WikiOff, p.DiscussionsOn
+		if v := in.Sections.Issues; v != nil {
+			issuesOn = *v
+		}
+		if v := in.Sections.Wiki; v != nil {
+			wikiOn = *v
+		}
+		if v := in.Sections.Discussions; v != nil {
+			discussionsOn = *v
+		}
+		out, err := a.d.Accounts.SetProjectSections(r.Context(), accounts.Caller{Actor: c.actor, IP: c.ip}, p, issuesOn, wikiOn, discussionsOn)
+		if err != nil {
+			a.failAccounts(w, err)
+			return
+		}
+		p = out
+		if in.Name == nil && in.Description == nil {
+			ok(w, a.projectView(r.Context(), c, org, p, true))
+			return
+		}
 	}
 	name, desc := p.Name, p.Description
 	if in.Name != nil {
@@ -204,6 +237,10 @@ func (a *API) projectAccess(w http.ResponseWriter, r *http.Request, c caller) {
 	out := []accessJSON{}
 	for _, row := range rows {
 		j := accessJSON{Role: row.Role, GrantedAt: row.CreatedAt.Time}
+		if row.ExpiresAt.Valid {
+			at := row.ExpiresAt.Time.UTC()
+			j.ExpiresAt = &at
+		}
 		if row.TeamID != nil {
 			j.Kind, j.Handle, j.DisplayName = "team", row.TeamSlug, row.TeamName
 		} else {

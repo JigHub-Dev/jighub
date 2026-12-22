@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ import (
 func init() {
 	auditLabels["moderation.comment.hide"] = "Ocultó un comentario o una descripción"
 	auditLabels["moderation.comment.show"] = "Restauró un comentario o una descripción"
+	auditLabels["moderation.comment.images"] = "Quitó las imágenes de un comentario o una descripción"
 	auditLabels["moderation.comment.delete"] = "Borró un comentario de otra persona"
 	auditLabels["moderation.discussion.hide"] = "Ocultó una discusión"
 	auditLabels["moderation.discussion.show"] = "Restauró una discusión"
@@ -137,7 +139,7 @@ func (s *Server) commentTarget(r *http.Request, ref ProjectRef) (c store.ConvCom
 		return c, "", "", false
 	}
 	c, err = s.conv.Comment(r.Context(), id)
-	if err != nil || c.ProjectID != ref.Project.ID {
+	if err != nil || c.ProjectID != ref.Project.ID || subjectOff(ref, c.SubjectKind) {
 		return c, "", "", false
 	}
 	if k, found := s.conv.KindOf(c.SubjectKind); found {
@@ -145,6 +147,9 @@ func (s *Server) commentTarget(r *http.Request, ref ProjectRef) (c store.ConvCom
 		label = "un comentario en " + k.Ref(c.SubjectKey)
 		if c.Role == "description" {
 			label = "la descripción de " + k.Ref(c.SubjectKey)
+		}
+		if c.SubjectKind == conv.WikiKind {
+			label = k.Ref(c.SubjectKey)
 		}
 	}
 	return c, href, label, true
@@ -261,17 +266,18 @@ type ModerationVM struct {
 	OpenAppeals int             // en la cola de la instalación: apelaciones abiertas de todos los proyectos (moderacion_instalacion.go)
 	Suspensions []SuspensionRow // cuentas suspendidas (suspensiones.go); Suspend es la que se viene a suspender
 	Suspend     string
-	// Acciones son los proyectos ocultos y perfiles vaciados vigentes; OcultarProyecto y VaciarPerfil, lo que se viene a hacer
-	// (moderacion_acciones.go).
+	// Acciones son los proyectos ocultos, perfiles vaciados y diseños retirados vigentes; OcultarProyecto, VaciarPerfil y
+	// VaciarDisenoOrg, lo que se viene a hacer (moderacion_acciones.go).
 	Acciones        []accounts.ModerationAction
 	OcultarProyecto string
 	VaciarPerfil    string
+	VaciarDisenoOrg string
 	Recent          bool // solo los reportes de las últimas 24 h
 }
 
 func resolveOptions(kind string, instance bool) []ResolveOpt {
 	var o []ResolveOpt
-	if kind == "discussion" || kind == "comment" {
+	if kind == "discussion" || kind == "comment" || kind == "snippet" || kind == "snippet-comment" {
 		o = append(o, ResolveOpt{community.ResHidden, "Ocultar el contenido"})
 	}
 	if instance {
@@ -380,6 +386,7 @@ func (s *Server) instanceModeration(w http.ResponseWriter, r *http.Request, u st
 	vm.Open, vm.Closed = s.reportRows(mrows, true)
 	vm.Suspend = r.URL.Query().Get("suspender")
 	vm.OcultarProyecto, vm.VaciarPerfil = r.URL.Query().Get("ocultar"), r.URL.Query().Get("vaciar")
+	vm.VaciarDisenoOrg = r.URL.Query().Get("vaciarorg")
 	if vm.Acciones, err = s.accounts.ModerationActions(ctx, accounts.Caller{Actor: authz.ActorOf(u), IP: clientIP(r)}); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las acciones de moderación", err.Error())
 		return
@@ -461,6 +468,11 @@ func (s *Server) resolve(w http.ResponseWriter, r *http.Request, rep store.Repor
 		s.finish(w, r, to, comErr(err), "")
 		return
 	}
+	if strings.HasPrefix(rep.TargetKind, "snippet") { // lo borrado mientras estaba reportado ya se puede eliminar
+		if err := s.frags().Sweep(ctx); err != nil {
+			slog.ErrorContext(ctx, "fragmentos: no se pudo eliminar lo borrado", "error", err)
+		}
+	}
 	s.audit.Log(ctx, audit.Event{OrgID: org, Action: "moderation.resolve", ResourceKind: rep.TargetKind, ResourceID: rep.TargetID, Detail: map[string]any{"report": rep.ID.String(), "resolution": resolution}, IP: clientIP(r)}.By(authz.ActorOf(by)))
 	s.finish(w, r, to, nil, "Reporte cerrado."+left)
 }
@@ -473,6 +485,8 @@ func (s *Server) hideContent(ctx context.Context, rep store.Report, by store.Use
 		reason = rep.Reason
 	}
 	switch rep.TargetKind {
+	case "snippet", "snippet-comment":
+		return "", s.hideFragment(ctx, rep.TargetKind, rep.TargetID, by.ID, reason, record)
 	case "discussion":
 		if rep.ProjectID == nil {
 			return "", errString("Esa discusión no tiene proyecto: no se puede ocultar.")
@@ -532,8 +546,20 @@ func (s *Server) hideContent(ctx context.Context, rep store.Report, by store.Use
 				return " La descripción quedó oculta, también la del issue #" + strconv.Itoa(int(*d.ConvertedIssue)) + ", que la copiaba. Los títulos siguen a la vista." + sentStays, nil
 			}
 		}
+		if c.SubjectKind == "issue" { // la de un issue convertido pudo copiarse a su discusión
+			n, err := s.hideDiscussionCopy(ctx, c, by, reason, record)
+			if err != nil {
+				return "", err
+			}
+			if n != 0 {
+				return " La descripción quedó oculta, también la de la discusión #" + strconv.Itoa(int(n)) + ", que la copiaba. Los títulos siguen a la vista." + sentStays, nil
+			}
+		}
 		if c.SubjectKind == "land" {
 			return " La descripción quedó oculta. El motivo y las notas del cambio son de jig y siguen a la vista." + sentStays, nil
+		}
+		if c.SubjectKind == conv.WikiKind {
+			return " La página de la wiki quedó oculta." + sentStays, nil
 		}
 		return " La descripción quedó oculta; el título sigue a la vista." + sentStays, nil
 	}

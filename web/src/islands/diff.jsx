@@ -1,15 +1,24 @@
 // Isla del diff. El servidor pinta <div data-island="diff" data-src data-tx data-why data-iconos data-sintaxis>; esta isla pide data-src
 // (JSON con los archivos y su diff unificado) y pinta una lista de archivos y el diff del elegido, virtualizado a filas de 24 px.
+// En una ventana ancha el diff se puede ver en dos columnas (dos-columnas.js): son las mismas filas, emparejadas.
+// «Ocultar espacios» (espacios.js) cambia las filas antes de pintarlas: lo que solo difiere en espacios sale sin cambios.
 //
 // Limitación conocida: como solo existen en el DOM las ~60 filas visibles, Ctrl+F del navegador solo encuentra esas.
 // Con el foco dentro del diff, Ctrl/Cmd+F y «/» abren la búsqueda propia, que recorre todo el archivo.
 import { render, Fragment } from 'preact'
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'preact/hooks'
-import { Colgante, PanelRevision, useComentarios, envia } from './comentarios.jsx'
+import { Colgante, PanelRevision, useComentarios, envia, mudaBorrador, aMedias, Viejos } from './comentarios.jsx'
 import { alPintar } from '../js/visto.js'
 import { trozos, entre } from '../js/color-diff.js'
+import { noCodigo, enCodigo } from '../js/no-codigo.js'
 import { consulta, recuerdaMotivos, dice, sello } from '../js/motivo.js'
 import { abreHoja, cierraHoja, pintaCambio, notaHoja } from '../js/hoja-autoria.js'
+import { K, empareja, enColumna, admiteDos, leeModo, guardaModo } from '../js/dos-columnas.js'
+import { sinEspacios, leeOcultar, guardaOcultar } from '../js/espacios.js'
+import { numeroLado, clavesDe, clavesDeRango, dentro, rango, siguiente, primeraPosible } from '../js/rango.js'
+import { Imagenes } from './imagenes.jsx'
+import { Celdas } from './celdas.jsx'
+import { leeEnlace, hashDeEnlace } from '../js/enlace-linea.js'
 
 const RH = 24 // alto de una fila del diff
 // Atajos de una sola tecla: el diálogo de ayuda del shell los puede apagar (WCAG 2.1.4).
@@ -19,13 +28,16 @@ const SOBRA = 12 // filas extra arriba y abajo de la ventana visible
 const PLEGAR_DESDE = 16 // una racha de contexto más larga se pliega
 const PLEGAR_DEJA = 3 // líneas de contexto que se dejan a cada lado del pliegue
 const TOPE_LINEA = 2000 // las líneas más largas se cortan al pintar
+const ANCHA = '(min-width: 900px)' // por debajo no se ofrecen las dos columnas
+const PASO_X = 80 // lo que desplazan Mayús+flecha las líneas largas en dos columnas
 
-const K = { ctx: 0, add: 1, del: 2, hunk: 3, pliegue: 4, meta: 5 }
 // Las filas que tienen autoría, con el nombre que les da motivo.js.
 const CON_AUTOR = { [K.ctx]: 'ctx', [K.add]: 'add', [K.del]: 'del' }
 const lineaDe = (r) => (r && CON_AUTOR[r[0]] ? { tipo: CON_AUTOR[r[0]], viejo: r[1], nuevo: r[2] } : null)
 // El número de la fila que se ve en pantallas estrechas: el viejo solo en lo eliminado.
 const numeroDe = (r) => (r[0] === K.del ? r[1] : r[2])
+// En dos columnas, una línea sin cambios a la izquierda enseña su número viejo.
+const numeroEn = (r, lado) => (lado === 'o' ? r[1] : numeroDe(r))
 let contador = 0
 // Estado que sobrevive a un intercambio de htmx: archivo elegido y desplazamiento de cada uno, por fuente.
 const recuerdo = new Map()
@@ -62,7 +74,7 @@ function textoError(st) {
 }
 
 // Lo que la persona marcó como visto en este cambio (GET vistos.json): ruta → hash del diff que vio. Solo hay casilla si el
-// servidor dice canMark; en las páginas sin esa ruta (la propuesta, la comparación) la petición falla y no se muestra nada.
+// servidor dice canMark. Sin `base` no se pide: la propuesta y la comparación no llevan data-vistos porque no tienen la ruta.
 function useVistos(base, tx) {
   const [st, setSt] = useState({ puede: false, vistos: {} })
   useEffect(() => {
@@ -131,7 +143,7 @@ function aplana(raw, abiertos, todo, conHilo) {
     while (j < raw.length && raw[j][0] === K.ctx) j++
     const largo = j - i
     let hilos = false
-    if (conHilo) for (let k = i; k < j && !hilos; k++) hilos = conHilo(claveFila(raw[k]))
+    if (conHilo) for (let k = i; k < j && !hilos; k++) hilos = conHilo(raw[k])
     if (largo > PLEGAR_DESDE && !todo && !abiertos.includes(i) && !hilos) {
       for (let k = i; k < i + PLEGAR_DEJA; k++) out.push(raw[k])
       out.push([K.pliegue, i, largo - 2 * PLEGAR_DEJA])
@@ -221,6 +233,18 @@ function muestraFila(el, top, alto, centra) {
   else if (top + alto > el.scrollTop + el.clientHeight) el.scrollTop = top + alto - el.clientHeight
 }
 
+function useAncha() {
+  const [ancha, setAncha] = useState(() => window.matchMedia(ANCHA).matches)
+  useEffect(() => {
+    const m = window.matchMedia(ANCHA)
+    const cambia = () => setAncha(m.matches)
+    cambia()
+    m.addEventListener('change', cambia)
+    return () => m.removeEventListener('change', cambia)
+  }, [])
+  return ancha
+}
+
 // ---------- piezas ----------
 const partePath = (p) => {
   const k = p.lastIndexOf('/')
@@ -239,22 +263,69 @@ function Delta({ a, r }) {
   )
 }
 
-// El texto de una línea: sus trozos de color y, encima, las coincidencias de la búsqueda.
-function pinta(txt, hl, q, activa) {
-  const partes = trozos(txt, hl)
-  const color = (ps) => ps.map(([t, c]) => (c ? <span class={'hl-' + c}>{t}</span> : t))
-  if (!q) return hl ? color(partes) : txt
+// El texto de una línea: sus trozos de color, encima las coincidencias de la búsqueda y, por fuera, los enlaces de los nombres
+// con definición que estén en código (`huecos`: los comentarios y cadenas de la línea).
+const colorea = (ps) => ps.map(([t, c]) => (c ? <span class={'hl-' + c}>{t}</span> : t))
+function marca(txt, partes, q, primera) {
+  if (!q) return colorea(partes)
   const t = txt.toLowerCase(), out = []
-  let desde = 0, pos, primera = true
+  let desde = 0, pos
   while ((pos = t.indexOf(q, desde)) >= 0) {
-    if (pos > desde) out.push(color(entre(partes, desde, pos)))
-    out.push(<mark class={activa && primera ? 'act' : undefined}>{color(entre(partes, pos, pos + q.length))}</mark>)
-    primera = false
+    if (pos > desde) out.push(colorea(entre(partes, desde, pos)))
+    out.push(<mark class={primera.act ? 'act' : undefined}>{colorea(entre(partes, pos, pos + q.length))}</mark>)
+    primera.act = false
     desde = pos + q.length
   }
-  if (!out.length) return color(partes)
-  if (desde < txt.length) out.push(color(entre(partes, desde, txt.length)))
+  if (!out.length) return colorea(partes)
+  if (desde < txt.length) out.push(colorea(entre(partes, desde, txt.length)))
   return out
+}
+function pinta(txt, hl, q, activa, sim, huecos) {
+  const partes = trozos(txt, hl)
+  const primera = { act: activa }
+  const codigo = enCodigo(huecos)
+  const hallados = sim ? [...txt.matchAll(NOMBRE)].filter((m) => sim.nombres.has(m[0]) && codigo(m.index)) : []
+  if (!hallados.length) return q || hl ? marca(txt, partes, q, primera) : txt
+  const out = []
+  let desde = 0
+  const tramo = (a, b) => marca(txt.slice(a, b), entre(partes, a, b), q, primera)
+  for (const m of hallados) {
+    if (m.index > desde) out.push(tramo(desde, m.index))
+    const fin = m.index + m[0].length
+    // fuera del orden de tabulación: con el teclado se llega con «.» sobre la línea
+    out.push(<a class="sim" tabindex={-1} href={sim.href(m[0])} data-sim-ruta={sim.ruta}>{tramo(m.index, fin)}</a>)
+    desde = fin
+  }
+  if (desde < txt.length) out.push(tramo(desde, txt.length))
+  return out
+}
+const NOMBRE = /[\p{L}_$][\p{L}\p{N}_$]*/gu
+
+// Los nombres del archivo que se mira que tienen definición en el proyecto (`base` es la ruta de símbolos; sin ella no se
+// pide). Si no llega, el diff se queda sin enlaces.
+function useNombres(base, tx, file) {
+  const guardados = useRef(new Map())
+  const [, repinta] = useState(0)
+  const clave = base && tx && file && file.diff && !file.binary ? file.path : ''
+  useEffect(() => {
+    if (!clave || guardados.current.has(tx + '\n' + clave)) return
+    const ac = new AbortController()
+    pide(`${base}/nombres?en=${encodeURIComponent('@' + tx)}&ruta=${encodeURIComponent(clave)}`, ac.signal).then(
+      (d) => {
+        if (!d || !Array.isArray(d.names) || !d.names.length) return
+        guardados.current.set(tx + '\n' + clave, {
+          nombres: new Set(d.names),
+          lang: d.lang,
+          ruta: clave,
+          href: (n) => `${base}?q=${encodeURIComponent(n)}&en=${encodeURIComponent('@' + tx)}`,
+        })
+        repinta((n) => n + 1)
+      },
+      () => {},
+    )
+    return () => ac.abort()
+  }, [base, tx, clave])
+  return clave ? guardados.current.get(tx + '\n' + clave) : undefined
 }
 
 // El color se pide aparte, después de pintar el diff y solo del archivo que se mira. Si no llega, el diff se queda sin color.
@@ -278,7 +349,71 @@ function useColor(src, file) {
   return clave ? guardados.current.get(src + '\n' + clave) : undefined
 }
 
-function Fila({ r, i, q, cur, activa, abre, iconos, comenta, color }) {
+// Las líneas del archivo que los informes de análisis marcan, por número: lines = {c: clases, t: lo que se dice, r: posiciones en
+// results}. Solo si el servidor dio
+// data-analisis. Es un añadido: sin ello el diff se ve igual y no se avisa.
+function useAnalisis(url, file) {
+  const clave = url && !file.binary ? `${url}?archivo=${encodeURIComponent(file.path)}` : ''
+  const [d, setD] = useState(null)
+  useEffect(() => {
+    if (!clave) return
+    const ac = new AbortController()
+    pide(clave, ac.signal).then((j) => setD({ clave, lines: (j && j.lines) || {}, results: (j && j.results) || [] }), () => {})
+    return () => ac.abort()
+  }, [clave])
+  return d && d.clave === clave ? d : null
+}
+
+// Los resultados de análisis de una línea, colgados bajo ella. Todo viene del informe: va como texto, nunca como HTML.
+function Anotacion({ w, ancho, onAlto }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const mide = () => onAlto(w.clave, Math.ceil(el.getBoundingClientRect().height))
+    mide()
+    const ro = new ResizeObserver(mide)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [w.clave])
+  return (
+    <div class="an-nota" ref={ref} role="note" aria-label={`Resultados de análisis en la línea ${w.clave.slice(1)}`} style={{ width: ancho ? ancho + 'px' : undefined }}>
+      {w.res.map((r, n) => (
+        <p key={n}>
+          <strong class={r.tone}>{r.severity}</strong> · {r.tool}{r.rule && ` · ${r.rule}`}: {r.message}
+        </p>
+      ))}
+    </div>
+  )
+}
+
+// Lo que se dice de las líneas añadidas, para no tener que buscarlas. Vacío si ningún informe habla de ellas.
+function resumenAnalisis(an, raw) {
+  let sin = 0, res = 0, cub = 0
+  for (const r of raw) {
+    const m = r[0] === K.add && an[r[2]]
+    if (!m) continue
+    if (m.c.includes('an-sin-cubrir')) sin++
+    if (m.c.includes('an-cubierta')) cub++
+    if (m.c.includes('an-res')) res++
+  }
+  const partes = []
+  if (sin) partes.push(`${plural(sin, 'sin cubrir', 'sin cubrir')} por las pruebas`)
+  if (res) partes.push(`${res.toLocaleString('es')} con resultados de análisis`)
+  if (partes.length) return `Líneas añadidas: ${partes.join(' y ')}.`
+  return cub ? 'Líneas añadidas: las que miden las pruebas están cubiertas.' : ''
+}
+
+// El número de una línea con su marca: el color no va solo, y lo mismo se oye y sale al apuntar.
+const Numero = ({ n, m }) =>
+  m ? (
+    <span class="no an" title={m.t}>{n}<span class="sr">, {m.t}</span></span>
+  ) : (
+    <span class="no">{n}</span>
+  )
+
+// marcas: « marca» (líneas de un rango comentado) y « elegida» (el rango que se está eligiendo). an: lo que dice el análisis.
+function Fila({ r, i, q, cur, activa, abre, iconos, comenta, color, sim, huecos, marcas, an }) {
   const k = r[0]
   if (k === K.hunk)
     return (
@@ -304,19 +439,51 @@ function Fila({ r, i, q, cur, activa, abre, iconos, comenta, color }) {
       </div>
     )
   const clase = k === K.add ? 'f f-add' : k === K.del ? 'f f-del' : 'f f-ctx'
+  const m = an && k !== K.del ? an[r[2]] : null // los informes hablan del archivo como queda
   return (
-    <div class={clase + (cur ? ' cur' : '')} data-i={i}>
+    <div class={clase + (cur ? ' cur' : '') + (marcas || '') + (m ? ' ' + m.c : '')} data-i={i} data-linea={k === K.del ? r[1] : r[2]}>
       <span class="g">
         {comenta && (
-          <button type="button" class="cm-mas" tabindex={-1} aria-label={`Comentar la línea ${k === K.del ? r[1] : r[2]}`} title="Comentar esta línea" onClick={() => comenta(i)}>
+          <button type="button" class="cm-mas" tabindex={-1} aria-label={`Comentar la línea ${k === K.del ? r[1] : r[2]}`} title="Comentar esta línea (arrastra para varias)" onClick={(e) => !e.shiftKey && comenta(i)}>
             <I n="message-square-plus" iconos={iconos} />
           </button>
         )}
         <span class="no">{r[1] || ''}</span>
-        <span class="no">{r[2] || ''}</span>
+        <Numero n={r[2] || ''} m={m} />
         <span class="sg">{k === K.add ? '+' : k === K.del ? '−' : ''}</span>
       </span>
-      <span class="c">{pinta(r[3], color && color[r[4]], q, activa)}</span>
+      <span class="c">{pinta(r[3], color && color[r[4]], q, activa, sim, huecos && huecos[r[4]])}</span>
+    </div>
+  )
+}
+
+// Media fila en dos columnas: la línea en su lado («o» antes, «n» después), o el hueco si ahí no hay ninguna. Se comenta en el
+// lado donde se guarda el hilo: lo quitado a la izquierda; lo añadido y lo que no cambió, a la derecha.
+function Celda({ r, i, lado, q, cur, activa, iconos, comenta, color, sim, huecos, marcas, an }) {
+  if (!r) return <div class="hueco" data-lado={lado} aria-hidden="true" />
+  const k = r[0]
+  if (k === K.meta)
+    return (
+      <div class="f f-meta" data-i={i} data-lado={lado}>
+        <span class="g"><span class="no" /><span class="sg" /></span>
+        <span class="c">{r[3]}</span>
+      </div>
+    )
+  const clase = k === K.add ? 'f f-add' : k === K.del ? 'f f-del' : 'f f-ctx'
+  const no = lado === 'o' ? r[1] : r[2]
+  const m = an && lado === 'n' ? an[no] : null
+  return (
+    <div class={clase + (cur ? ' cur' : '') + (marcas || '') + (m ? ' ' + m.c : '')} data-i={i} data-lado={lado} data-linea={no}>
+      <span class="g">
+        {comenta && (k !== K.ctx || lado === 'n') && (
+          <button type="button" class="cm-mas" tabindex={-1} aria-label={`Comentar la línea ${no}`} title="Comentar esta línea (arrastra para varias)" onClick={(e) => !e.shiftKey && comenta(i)}>
+            <I n="message-square-plus" iconos={iconos} />
+          </button>
+        )}
+        <Numero n={no} m={m} />
+        <span class="sg">{k === K.add ? '+' : k === K.del ? '−' : ''}</span>
+      </span>
+      <span class="c"><span class="tx">{pinta(r[3], color && color[r[4]], q, activa, sim, huecos && huecos[r[4]])}</span></span>
     </div>
   )
 }
@@ -333,12 +500,12 @@ function Estado({ icono, titulo, texto, iconos, error, accion }) {
 }
 
 // Lo que se oye al mover el cursor por las líneas.
-function diceFila(r) {
+function diceFila(r, lado) {
   const [k] = r
   if (k === K.hunk) return `Bloque desde la línea ${r[2]}${r[3] ? `: ${r[3]}` : ''}`
   if (k === K.pliegue) return `${plural(r[2], 'línea', 'líneas')} sin cambios, plegadas`
   if (k === K.meta) return r[3]
-  const [tipo, n] = k === K.add ? ['Añadida', r[2]] : k === K.del ? ['Eliminada', r[1]] : ['Contexto', r[2]]
+  const [tipo, n] = k === K.add ? ['Añadida', r[2]] : k === K.del ? ['Eliminada', r[1]] : ['Contexto', numeroEn(r, lado)]
   return `${tipo}, línea ${n}: ${r[3].trim() || 'en blanco'}`
 }
 
@@ -412,21 +579,34 @@ function Lista({ files, vis, sel, onSel, filtro, setFiltro, resumen, uid, iconos
 const sinTextoPlano = (f) => !!f.binary || !f.diff
 
 // ---------- vista del archivo ----------
-function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, iconos, muestraLista, recuerdoSrc, uid, com, base, tx, vv }) {
+function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, iconos, muestraLista, recuerdoSrc, uid, com, base, tx, vv, simbolos, modo, ponModo, ocultar, ponOcultar, enlace, enlaceHecho, analisis }) {
+  const ancha = useAncha()
+  const informe = useAnalisis(analisis, file)
+  const an = informe && informe.lines
+  const dichoAn = useMemo(() => (an && analizado ? resumenAnalisis(an, analizado.raw) : ''), [an, analizado])
+  const sim = useNombres(simbolos, tx, file)
+  const huecos = useMemo(() => (sim ? noCodigo(file.diff, sim.lang) : null), [sim, file.diff])
   const [el, setEl] = useState(null)
   const [q, setQ] = useState('')
   const [mi, setMi] = useState(0)
-  const [cur, setCur] = useState(-1)
+  const [cur, setCur] = useState(-1) // índice en `rows`, se pinte en una columna o en dos
+  const [lado, setLado] = useState('n') // en dos columnas, la columna del cursor
   const [why, setWhy] = useState(null)
+  const ancla = useRef(-1) // la fila de arriba al cambiar de diseño, para no perder el sitio
   const busca = useRef(null)
   const tWhy = useRef(0)
   const abortWhy = useRef(null)
-  const diana = useRef({ i: -1, espera: false, teclado: false }) // la fila por la que se pregunta o cuyo motivo se enseña
+  const diana = useRef({ i: -1, lado: undefined, espera: false, teclado: false }) // la línea por la que se pregunta o cuyo motivo se enseña
   const ql = q.trim().toLowerCase()
   const visto = vv.puede && vv.es(file)
   const sinResolver = vv.sinResolver(file.path)
   const plegado = visto && vv.plegado(file.path)
-  const [nuevo, setNuevo] = useState(null) // clave de la fila donde se escribe un hilo nuevo
+  const [nuevo, setNuevo] = useState(null) // hilo que se escribe: {clave de su última fila, desde: su primera línea}
+  const [sel, setSel] = useState(null) // rango que se está eligiendo: {lado, desde, hasta}
+  const origen = useRef(null) // desde dónde se extiende el rango: {r: fila, columna}
+  const arrastre = useRef(null) // arrastrando por la numeración
+  const suelta = useRef(null)
+  const seguir = useRef(null) // fila a la que va el cursor cuando las filas se hayan vuelto a pintar
   const [alt, setAlt] = useState({}) // clave -> alto real del bloque de comentarios de esa fila
   const [ancho, setAncho] = useState(0)
 
@@ -434,7 +614,7 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
   const porClave = useMemo(() => {
     const m = new Map()
     for (const h of com.hilos) {
-      if (h.path !== file.path) continue
+      if (h.path !== file.path || h.outdated) continue
       const k = (h.side === 'old' ? 'o' : 'n') + h.line
       if (!m.has(k)) m.set(k, [])
       m.get(k).push(h)
@@ -442,29 +622,133 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
     return m
   }, [com.hilos, file.path])
 
-  const rows = useMemo(() => (analizado ? aplana(analizado.raw, abiertos, !!ql, (k) => !!k && (porClave.has(k) || k === nuevo)) : []), [analizado, abiertos, ql, porClave, nuevo])
+  // Las líneas de los rangos ya comentados y las del que se está eligiendo o comentando.
+  const marcadas = useMemo(() => {
+    const s = new Set()
+    for (const hs of porClave.values())
+      for (const h of hs) if (h.start > 0 && h.start < h.line) for (const k of clavesDeRango({ lado: h.side === 'old' ? 'o' : 'n', desde: h.start, hasta: h.line })) s.add(k)
+    return s
+  }, [porClave])
+  const elegidas = useMemo(() => {
+    const hasta = nuevo ? +nuevo.clave.slice(1) : 0
+    const rg = sel || (nuevo && nuevo.desde < hasta ? { lado: nuevo.clave[0], desde: nuevo.desde, hasta } : null)
+    return new Set(clavesDeRango(rg))
+  }, [sel, nuevo])
+
+  // Con una búsqueda activa no se pliega nada, y elegir líneas no rehace las filas (llevaría la vista a la coincidencia).
+  const rows = useMemo(() => (analizado ? aplana(analizado.raw, abiertos, !!ql, (r) => clavesDe(r).some((k) => porClave.has(k) || marcadas.has(k) || elegidas.has(k) || k === nuevo?.clave)) : []), [analizado, abiertos, ql, porClave, nuevo, ql ? null : elegidas])
   // Lo que cuelga de cada fila (si la hay) y dónde empieza cada una: las filas valen 24 px y los comentarios, lo que midan.
+  // Cada fila puede llevar lo de su lado de antes (o) y lo del de después (n).
   const colgantes = useMemo(() => {
     const m = new Map()
     rows.forEach((r, i) => {
-      const k = claveFila(r)
-      if (k && (porClave.has(k) || k === nuevo)) m.set(i, { clave: k, hilos: porClave.get(k) || [], nuevo: k === nuevo, texto: r[0] === K.del ? null : r[3] })
+      for (const k of clavesDe(r)) {
+        const esNuevo = k === nuevo?.clave
+        if (!porClave.has(k) && !esNuevo) continue
+        const lado = k[0]
+        const w = { clave: k, hilos: porClave.get(k) || [], nuevo: esNuevo, texto: r[0] === K.del ? null : r[3] }
+        if (esNuevo) {
+          w.repuesto = nuevo.repuesto
+          w.desde = nuevo.desde
+          w.min = primeraPosible(analizado.raw, r, lado)
+          if (lado === 'n') w.texto = analizado.raw.filter((x) => dentro({ lado, desde: w.desde, hasta: +k.slice(1) }, x)).map((x) => x[3]).join('\n')
+          else w.texto = null
+        }
+        m.set(i, { ...m.get(i), [lado]: w })
+      }
     })
-    return m
-  }, [rows, porClave, nuevo])
-  const offsets = useMemo(() => {
-    const o = new Array(rows.length + 1)
-    let y = 0
-    for (let i = 0; i < rows.length; i++) {
-      o[i] = y
-      y += RH
-      const w = colgantes.get(i)
-      if (w) y += alt[w.clave] || 120
+    // Cada resultado de análisis (a) se dice una vez, bajo la primera línea suya que se ve como queda.
+    if (informe) {
+      const dichos = new Set()
+      rows.forEach((r, i) => {
+        const linea = r[0] === K.add || r[0] === K.ctx ? informe.lines[r[2]] : null
+        const ids = linea?.r?.filter((x) => !dichos.has(x))
+        if (!ids?.length) return
+        ids.forEach((x) => dichos.add(x))
+        m.set(i, { ...m.get(i), a: { clave: 'a' + r[2], res: ids.map((x) => informe.results[x]).filter(Boolean) } })
+      })
     }
-    o[rows.length] = y
+    return m
+  }, [rows, porClave, nuevo, informe])
+  // Imagen, sin texto, plegado o sin cargar: no hay líneas que poner en columnas.
+  const conLineas = !!file.diff && !file.binary && !file.gone && !file.pending
+  // Una imagen se compara como imagen (imagenes.jsx). Un SVG además es texto: se puede ver su diff, y si ya tiene comentarios en
+  // alguna línea se abre por ahí.
+  const conCodigo = !!file.image && /\.svg$/i.test(file.path) && !file.binary && !!(file.diff || file.pending)
+  const [eligeCodigo, setEligeCodigo] = useState(null)
+  const verCodigo = conCodigo && (eligeCodigo ?? porClave.size > 0)
+  const comoImagen = !!file.image && !verCodigo
+  // Un CSV o un cuaderno se comparan por celdas (celdas.jsx). El diff de líneas sigue a un clic, y por él se abre si el enlace
+  // señala líneas o ya hay comentarios en ellas. Solo renombrado no tiene nada que comparar.
+  const conCeldas = !!file.cells && !file.gone && !(file.op === 'rename' && !file.added && !file.removed)
+  const conTexto = !file.binary && !!(file.diff || file.pending)
+  const [eligeLineas, setEligeLineas] = useState(null)
+  const comoCeldas = conCeldas && !(conTexto && (eligeLineas ?? (porClave.size > 0 || marcadas.size > 0)))
+  const sinLineas = comoImagen || comoCeldas
+  const ofreceDos = ancha && conLineas && !plegado && !sinLineas && admiteDos(file)
+  const dos = ofreceDos && modo === 'dos'
+  const pareja = useMemo(() => (dos ? empareja(rows) : null), [rows, dos])
+  // Lo que se pinta y se desplaza son filas visuales: en unificado, las de `rows`; en dos columnas, sus pares.
+  const total = pareja ? pareja.pares.length : rows.length
+  const visual = (i) => (pareja ? pareja.de[i] : i)
+  const logica = (v, columna) => (pareja ? enColumna(pareja.pares[v], columna) : v)
+  const offsets = useMemo(() => {
+    const o = new Array(total + 1)
+    const mide = (w) => (w ? alt[w.clave] || 120 : 0)
+    // En unificado, lo de los dos lados de una fila va apilado; en dos columnas, cada uno en la suya.
+    const alto = (i) => {
+      const w = i >= 0 ? colgantes.get(i) : undefined
+      return w ? mide(w.a) + mide(w.o) + mide(w.n) : 0
+    }
+    const altoEn = (i, columna) => mide(i >= 0 ? colgantes.get(i)?.[columna] : undefined)
+    let y = 0
+    for (let v = 0; v < total; v++) {
+      o[v] = y
+      if (!pareja) y += RH + alto(v)
+      else {
+        const [izq, der] = pareja.pares[v]
+        y += RH + altoEn(der, 'a') + Math.max(altoEn(izq, 'o'), altoEn(der, 'n'))
+      }
+    }
+    o[total] = y
     return o
-  }, [rows, colgantes, alt])
+  }, [total, pareja, colgantes, alt])
   const [a, b] = useVentanaVar(el, offsets)
+  const desde = Math.min(a, total)
+  const cambiaModo = (m) => {
+    ancla.current = el && total ? logica(Math.min(total - 1, filaEn(offsets, el.scrollTop)), lado) : -1
+    ponModo(m)
+  }
+  useLayoutEffect(() => {
+    const i = ancla.current
+    ancla.current = -1
+    if (el && i >= 0) el.scrollTop = offsets[visual(i)]
+  }, [dos])
+  // En dos columnas los números no se mueven: el desplazamiento horizontal corre el texto de las dos a la vez (diff.css).
+  useLayoutEffect(() => {
+    if (!el || !dos) return
+    const corre = () => el.style.setProperty('--dx', el.scrollLeft + 'px')
+    corre()
+    el.addEventListener('scroll', corre, { passive: true })
+    return () => {
+      el.removeEventListener('scroll', corre)
+      el.style.removeProperty('--dx')
+      delete el.dataset.sel
+    }
+  }, [el, dos])
+  // d: cambia entre unificado y dos columnas, donde se ofrece el conmutador.
+  useEffect(() => {
+    if (!ofreceDos) return
+    const f = (e) => {
+      if (e.key !== 'd' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !atajosOn()) return
+      if (e.target.closest && e.target.closest('input,textarea,select,[contenteditable],dialog')) return
+      e.preventDefault()
+      cambiaModo(dos ? 'uni' : 'dos')
+      window.jighub?.anuncia?.(dos ? 'Diff unificado' : 'Diff en dos columnas')
+    }
+    document.addEventListener('keydown', f)
+    return () => document.removeEventListener('keydown', f)
+  })
   const altoReal = useCallback((clave, px) => setAlt((p) => (p[clave] === px ? p : { ...p, [clave]: px })), [])
   useEffect(() => {
     if (!el) return
@@ -474,19 +758,186 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
     ro.observe(el)
     return () => ro.disconnect()
   }, [el])
-  const comenta = com.puede && !sinTextoPlano(file) ? (i) => setNuevo(claveFila(rows[i])) : null
+  // Abre el formulario bajo la última línea del rango; si ya había otro abierto, lo escrito se muda con él.
+  const abreForm = (rg) => {
+    if (!rg) return
+    const clave = rg.lado + rg.hasta
+    if (nuevo && nuevo.clave !== clave) mudaBorrador(base, tx, file.path, nuevo.clave, clave)
+    setNuevo({ clave, desde: rg.desde })
+    setSel(null)
+  }
+  const puede = com.puede && !sinTextoPlano(file)
+  // Un comentario a medias (de antes de recargar o de cambiar de archivo) vuelve a abrirse, sin robar el foco.
+  const repuesto = useRef(false)
+  useEffect(() => {
+    if (repuesto.current || !puede || !analizado) return
+    repuesto.current = true
+    const m = aMedias(base, tx, file.path)
+    if (m) setNuevo((n) => n || { ...m, repuesto: true })
+  }, [puede, analizado])
+  const comenta = puede ? (i) => {
+    const r = rows[i]
+    if (dentro(sel, r)) return abreForm(sel)
+    const clave = claveFila(r)
+    origen.current = { r, columna: dos ? clave[0] : undefined }
+    setSel(null)
+    setNuevo({ clave, desde: +clave.slice(1) })
+  } : null
+
+  // ----- elegir un rango: arrastrando por la numeración, con Mayús+clic o con Mayús+flechas -----
+  const celdaDe = (t) => {
+    const f = t && t.closest ? t.closest('.f[data-i]') : null
+    if (!f || !el.contains(f)) return null
+    const i = +f.dataset.i, r = rows[i]
+    return r && r[0] <= K.del ? { i, r, columna: dos ? f.dataset.lado : undefined } : null
+  }
+  // Arrastrando en una columna y pasando a la otra se sigue en la primera: vale la fila que está enfrente.
+  const destino = (c, columna) => {
+    if (!pareja || !columna || c.columna === columna) return c.r
+    const j = pareja.pares[pareja.de[c.i]][columna === 'o' ? 0 : 1]
+    return j >= 0 ? rows[j] : c.r
+  }
+  const arrastra = (e) => {
+    const a = origen.current
+    if (!a || !(e.buttons & 1)) return
+    const caja = el.getBoundingClientRect()
+    if (e.clientY < caja.top + RH) el.scrollTop -= RH * 2
+    else if (e.clientY > caja.bottom - RH) el.scrollTop += RH * 2
+    const c = celdaDe(document.elementFromPoint(e.clientX, e.clientY))
+    if (!c || (!arrastre.current.movido && c.r === a.r)) return
+    const rg = rango(analizado.raw, a.r, destino(c, a.columna), a.columna)
+    if (!rg) return
+    arrastre.current.movido = true
+    arrastre.current.rg = rg
+    setSel((p) => (p && p.lado === rg.lado && p.desde === rg.desde && p.hasta === rg.hasta ? p : rg))
+    ocultaWhy()
+  }
+  suelta.current = () => {
+    const a = arrastre.current
+    arrastre.current = null
+    if (el) delete el.dataset.arrastra
+    if (a && a.movido) abreForm(a.rg)
+  }
+  const fin = useCallback(() => {
+    window.removeEventListener('pointerup', fin)
+    window.removeEventListener('pointercancel', fin)
+    suelta.current?.()
+  }, [])
+  useEffect(() => () => {
+    window.removeEventListener('pointerup', fin)
+    window.removeEventListener('pointercancel', fin)
+  }, [])
+  // El ratón o el lápiz sobre la numeración. Con el dedo no se arrastra (se desplaza la página): el rango se elige en el
+  // formulario, «Desde la línea».
+  const pulsaNumero = (e) => {
+    if (!comenta || e.button !== 0 || e.pointerType === 'touch') return
+    const g = e.target.closest('.g')
+    const c = g && celdaDe(g)
+    if (!c) return
+    if (e.shiftKey) {
+      e.preventDefault()
+      const enCursor = cur >= 0 && rows[cur] && rows[cur][0] <= K.del ? { r: rows[cur], columna: dos ? (rows[cur][0] === K.del ? 'o' : rows[cur][0] === K.add ? 'n' : lado) : undefined } : null
+      const a = (origen.current = origen.current || enCursor || { r: c.r, columna: c.columna })
+      abreForm(rango(analizado.raw, a.r, destino(c, a.columna), a.columna))
+      return
+    }
+    if (!e.target.closest('.no, .cm-mas')) return
+    e.preventDefault() // sin esto se seleccionaría el texto al arrastrar
+    el.focus({ preventScroll: true })
+    origen.current = { r: c.r, columna: c.columna }
+    if (!dentro(sel, c.r)) setSel(null) // pulsar el botón dentro del rango elegido lo comenta entero
+    arrastre.current = { movido: false, rg: null }
+    el.dataset.arrastra = ''
+    window.addEventListener('pointerup', fin)
+    window.addEventListener('pointercancel', fin)
+  }
+  const columnaDe = (r) => (dos ? (r[0] === K.del ? 'o' : r[0] === K.add ? 'n' : lado) : undefined)
+  const extiende = (paso) => {
+    if (cur < 0 || cur >= rows.length) return muevePuntero(filaEn(offsets, el.scrollTop))
+    const r = rows[cur]
+    if (r[0] > K.del) return muevePuntero(visual(cur) + paso)
+    let a = sel && origen.current
+    if (!a) a = origen.current = { r, columna: columnaDe(r) }
+    const sig = siguiente(analizado.raw, r, paso, a.columna)
+    const rg = sig && rango(analizado.raw, a.r, sig, a.columna)
+    if (!rg || (numeroLado(sig, rg.lado) && rg.ultima !== sig)) {
+      window.jighub?.anuncia?.(rg ? 'El rango no puede tener más líneas' : 'El rango no puede salir de este bloque')
+      return
+    }
+    ocultaWhy()
+    seguir.current = sig
+    setSel(rg)
+  }
+  useLayoutEffect(() => {
+    const r = seguir.current
+    if (!r) return
+    seguir.current = null
+    const i = rows.indexOf(r)
+    if (i < 0 || !sel) return
+    setCur(i)
+    muestraFila(el, offsets[visual(i)], RH)
+    const cuantas = sel.desde === sel.hasta ? `Línea ${sel.desde} elegida` : `Líneas ${sel.desde} a ${sel.hasta} elegidas`
+    window.jighub?.anuncia?.(`${cuantas}${sel.lado === 'o' ? ', de antes del cambio' : ''}. c o Intro para comentar, Esc para soltar.`)
+  }, [rows, sel])
+  const limpia = () => {
+    origen.current = null
+    setSel(null)
+  }
   const coincidencias = useMemo(() => {
     if (!ql) return []
     const r = []
     for (let i = 0; i < rows.length; i++) if (rows[i][0] <= K.del && rows[i][3].toLowerCase().includes(ql)) r.push(i)
+    // en dos columnas se salta de arriba abajo y, en la misma fila, primero la izquierda
+    if (pareja) r.sort((x, y) => pareja.de[x] - pareja.de[y] || x - y)
     return r
-  }, [rows, ql])
+  }, [rows, ql, pareja])
 
   // Al cambiar de archivo: limpiar búsqueda y cursor, y recuperar el desplazamiento guardado.
   useLayoutEffect(() => {
-    setQ(''); setMi(0); setCur(-1); ocultaWhy()
+    setQ(''); setMi(0); setCur(-1); setLado('n'); limpia(); ocultaWhy()
     if (el) { el.scrollTop = recuerdoSrc.scroll[fi] || 0; el.scrollLeft = 0 }
   }, [fi, el])
+  // Un enlace a líneas: quedan elegidas (así no se pliegan) y el diff se desplaza hasta la primera. Si estaban plegadas, la
+  // primera pasada las despliega y la siguiente las encuentra.
+  useEffect(() => {
+    if (enlace && !enlace.lado) return enlaceHecho() // el enlace era solo al archivo: ya está abierto
+    if (!enlace || !el || !rows.length) return
+    const clave = enlace.lado + enlace.desde
+    if (!analizado.raw.some((r) => clavesDe(r).includes(clave))) {
+      com.avisa('La línea del enlace no está en este diff: puede que el archivo haya cambiado.')
+      return enlaceHecho()
+    }
+    const rg = { lado: enlace.lado, desde: enlace.desde, hasta: enlace.hasta }
+    setSel((p) => (p && p.lado === rg.lado && p.desde === rg.desde && p.hasta === rg.hasta ? p : rg))
+    const i = rows.findIndex((r) => clavesDe(r).includes(clave))
+    if (i < 0) return
+    setCur(i)
+    setLado(enlace.lado)
+    muestraFila(el, offsets[visual(i)], RH, true)
+    window.jighub?.anuncia?.(rg.desde === rg.hasta ? `Enlace a la línea ${rg.desde}` : `Enlace a las líneas ${rg.desde} a ${rg.hasta}`)
+    enlaceHecho()
+  }, [enlace, el, rows])
+  // La línea (o las líneas) a las que apuntaría un enlace ahora: lo elegido o, si no, la del cursor.
+  const rangoDeEnlace = () => {
+    if (sel) return { lado: sel.lado, desde: sel.desde, hasta: sel.hasta }
+    const r = cur >= 0 ? rows[cur] : null
+    if (!r || !claveFila(r)) return null
+    const col = dos && r[0] === K.ctx ? lado : claveFila(r)[0]
+    const n = col === 'o' ? r[1] : r[2]
+    return n ? { lado: col, desde: n, hasta: n } : null
+  }
+  const ponEnlace = (rg) => {
+    window.history.replaceState(window.history.state, '', hashDeEnlace(file.path, rg))
+    recuerdoSrc.hecho = window.location.hash // ya estamos ahí: al repintarse la página no vuelve a saltar
+  }
+  const copiaEnlace = () => {
+    const rg = rangoDeEnlace()
+    if (!rg) return
+    ponEnlace(rg)
+    const mal = () => window.jighub?.toast?.('No se pudo copiar: copia la dirección de la barra.', 'peligro')
+    if (!navigator.clipboard) return mal()
+    navigator.clipboard.writeText(window.location.href).then(() => window.jighub?.toast?.('Enlace a las líneas copiado', 'ok'), mal)
+  }
   useEffect(() => {
     if (!el) return
     // Con el ratón, al desplazar ya hay otra fila bajo el puntero; con el teclado el desplazamiento es del propio cursor.
@@ -502,7 +953,8 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
     if (!ql || !coincidencias.length || !el) return
     const i = coincidencias[Math.min(mi, coincidencias.length - 1)]
     setCur(i)
-    muestraFila(el, offsets[i], RH, true)
+    if (rows[i][0] !== K.ctx) setLado(rows[i][0] === K.del ? 'o' : 'n')
+    muestraFila(el, offsets[visual(i)], RH, true)
   }, [coincidencias, mi])
 
   // Ctrl/Cmd+F con el foco dentro del diff abre la búsqueda propia; «/» también.
@@ -524,61 +976,72 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
   const ocultaWhy = () => {
     clearTimeout(tWhy.current)
     abortWhy.current?.abort()
-    diana.current = { i: -1, espera: false, teclado: false }
+    diana.current = { i: -1, lado: undefined, espera: false, teclado: false }
     setWhy(null)
   }
-  const filaDom = (i) => el && el.querySelector(`.f[data-i="${i}"]`)
+  // Una línea sin cambios está en las dos columnas: `columna` dice cuál de las dos.
+  const filaDom = (i, columna) => el && el.querySelector(`.f[data-i="${i}"]${dos && columna ? `[data-lado="${columna}"]` : ''}`)
   // Se pregunta al detenerse en la fila. La que ya se preguntó no se repite (ni se vuelve a anunciar).
-  const programaWhy = (i, teclado) => {
+  const programaWhy = (i, teclado, columna) => {
     const linea = lineaDe(rows[i])
     const c = consulta(whyTpl, file, linea)
     if (!c) return ocultaWhy()
-    if (diana.current.i === i && !diana.current.espera) return
+    if (diana.current.i === i && diana.current.lado === columna && !diana.current.espera) return
     ocultaWhy()
-    diana.current = { i, espera: true, teclado }
-    const n = numeroDe(rows[i])
+    diana.current = { i, lado: columna, espera: true, teclado }
+    const n = numeroEn(rows[i], columna)
     tWhy.current = setTimeout(async () => {
       diana.current.espera = false
       const ac = (abortWhy.current = new AbortController())
       let d
       try { d = await motivoDe(c, ac.signal) } catch { return }
-      const fila = filaDom(i)
+      const fila = filaDom(i, columna)
       if (!d || ac.signal.aborted || !fila) return
       const caja = el.parentElement.getBoundingClientRect(), r = fila.getBoundingClientRect()
       const abajo = r.bottom - caja.top + 6
-      setWhy({ d, tipo: linea.tipo, n, top: abajo + 90 > caja.height ? Math.max(4, r.top - caja.top - 74) : abajo, left: Math.min(96, Math.max(8, caja.width - 480)) })
+      const izq = dos ? r.left - caja.left + 72 : 96
+      setWhy({ d, tipo: linea.tipo, n, top: abajo + 90 > caja.height ? Math.max(4, r.top - caja.top - 74) : abajo, left: Math.min(izq, Math.max(8, caja.width - 480)) })
     }, 220)
   }
   // Puntero (no el dedo, que abre la hoja al tocar el número). Arrastrando se está seleccionando texto, y el botón de comentar
   // no se tapa.
   const sobre = (e) => {
+    if (arrastre.current) return arrastra(e)
     if (e.pointerType === 'touch') return
     const fila = !e.buttons && !e.target.closest('.cm-mas') && e.target.closest('.f')
-    if (fila) programaWhy(+fila.dataset.i, false)
+    if (fila) programaWhy(+fila.dataset.i, false, fila.dataset.lado)
     else ocultaWhy()
+  }
+  // Al seleccionar en una columna, la otra no entra en lo copiado (diff.css).
+  const pulsa = (e) => {
+    const celda = dos && e.target.closest('.par > [data-lado]')
+    if (celda) e.currentTarget.dataset.sel = celda.dataset.lado
+    pulsaNumero(e)
   }
 
   // En pantallas táctiles o estrechas, tocar el número abre la hoja de autoría (la de la vista de archivo) sin tapar la línea.
   const abreAutoria = async (no, conTeclado) => {
-    const i = +no.closest('.f').dataset.i
+    const { i: indice, lado: columna } = no.closest('.f').dataset
+    const i = +indice
     const linea = lineaDe(rows[i])
     const c = consulta(whyTpl, file, linea)
     if (!c) return
     ocultaWhy()
     setCur(i)
-    const n = numeroDe(rows[i]), caja = el, ac = new AbortController()
+    if (columna) setLado(columna)
+    const n = numeroEn(rows[i], columna), caja = el, ac = new AbortController()
     const hoja = abreHoja(n, (devuelveFoco) => {
       ac.abort()
       caja.style.paddingBottom = ''
       if (!devuelveFoco) return
       // Si la fila se volvió a pintar, el número que se ve (en el teléfono solo hay uno).
-      const destino = no.isConnected ? no : [...(filaDom(i)?.querySelectorAll('.no:not(:empty)') || [])].find((x) => x.offsetWidth)
+      const destino = no.isConnected ? no : [...(filaDom(i, columna)?.querySelectorAll('.no:not(:empty)') || [])].find((x) => x.offsetWidth)
       if (!destino) return caja.focus({ preventScroll: true })
       destino.tabIndex = -1
       destino.focus({ preventScroll: true })
     })
     const aparta = () => {
-      const fila = filaDom(i)
+      const fila = filaDom(i, columna)
       if (!fila) return
       const r = fila.getBoundingClientRect()
       let sobra = r.bottom + 8 - hoja.panel.getBoundingClientRect().top
@@ -605,10 +1068,23 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
   }
   const toca = (e) => {
     const no = e.target.closest('.no')
-    if (no && whyTpl && getComputedStyle(el).getPropertyValue('--autoria-al-tocar').trim()) abreAutoria(no, e.detail === 0)
+    if (!no || e.shiftKey) return
+    if (whyTpl && getComputedStyle(el).getPropertyValue('--autoria-al-tocar').trim()) return abreAutoria(no, e.detail === 0)
+    // Pulsar el número de una línea la elige y deja su enlace en la barra de direcciones.
+    const c = celdaDe(no)
+    if (!c || !no.textContent || dentro(sel, c.r)) return
+    const col = dos ? c.columna : claveFila(c.r)[0]
+    const n = col === 'o' ? c.r[1] : c.r[2]
+    if (!n) return
+    const rg = { lado: col, desde: n, hasta: n }
+    origen.current = { r: c.r, columna: c.columna }
+    setCur(c.i)
+    setLado(col)
+    setSel(rg)
+    ponEnlace(rg)
   }
   // Las filas cambian de sitio (pliegues, comentarios): lo que se enseñaba ya no es de esa posición.
-  useEffect(() => ocultaWhy(), [rows.length])
+  useEffect(() => ocultaWhy(), [rows.length, dos])
   useEffect(() => () => { clearTimeout(tWhy.current); abortWhy.current?.abort(); cierraHoja() }, [])
   // Esc quita la etiqueta sin mover el puntero ni el cursor (WCAG 1.4.13).
   useEffect(() => {
@@ -618,26 +1094,56 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
     return () => document.removeEventListener('keydown', f)
   }, [why])
 
-  const muevePuntero = (i) => {
-    i = Math.max(0, Math.min(rows.length - 1, i))
+  const ponCursor = (i, columna) => {
     setCur(i)
-    muestraFila(el, offsets[i], RH)
+    muestraFila(el, offsets[visual(i)], RH)
     // El cursor es solo visual: el lector necesita oír la línea.
-    window.jighub?.anuncia?.(diceFila(rows[i]))
-    programaWhy(i, true)
+    window.jighub?.anuncia?.(diceFila(rows[i], columna))
+    programaWhy(i, true, columna)
+  }
+  // v es una fila visual. La columna se recuerda al pasar por un hueco.
+  const muevePuntero = (v) => {
+    if (!total) return
+    const i = logica(Math.max(0, Math.min(total - 1, v)), lado)
+    ponCursor(i, dos ? (rows[i][0] === K.del ? 'o' : rows[i][0] === K.add ? 'n' : lado) : undefined)
+  }
+  const cambiaColumna = (columna) => {
+    setLado(columna)
+    if (cur < 0 || cur >= rows.length) return muevePuntero(filaEn(offsets, el.scrollTop))
+    const par = pareja.pares[pareja.de[cur]]
+    if (par[columna === 'o' ? 0 : 1] >= 0) ponCursor(enColumna(par, columna), columna)
   }
   const tecla = (e) => {
     // Lo que se escribe o se pulsa en los comentarios (dentro de esta región) es suyo.
     if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('.cm-col')) return
     const pag = Math.max(1, Math.floor(el.clientHeight / RH) - 1)
-    const ini = cur < 0 ? filaEn(offsets, el.scrollTop) : cur
-    if (e.key === 'ArrowDown') (e.preventDefault(), muevePuntero(cur < 0 ? ini : ini + 1))
+    if (dos && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault()
+      const izq = e.key === 'ArrowLeft'
+      if (e.shiftKey) el.scrollLeft += izq ? -PASO_X : PASO_X
+      else cambiaColumna(izq ? 'o' : 'n')
+      return
+    }
+    const sinCursor = cur < 0 || cur >= rows.length
+    const ini = sinCursor ? filaEn(offsets, el.scrollTop) : visual(cur)
+    const vertical = e.key === 'ArrowDown' || e.key === 'ArrowUp'
+    if (vertical && e.shiftKey && comenta) return (e.preventDefault(), extiende(e.key === 'ArrowDown' ? 1 : -1))
+    if (e.key === 'Escape' && sel) {
+      e.preventDefault()
+      e.stopPropagation()
+      limpia()
+      window.jighub?.anuncia?.('Rango suelto')
+      return
+    }
+    if (vertical || ['PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) limpia()
+    if (e.key === 'ArrowDown') (e.preventDefault(), muevePuntero(sinCursor ? ini : ini + 1))
     else if (e.key === 'ArrowUp') (e.preventDefault(), muevePuntero(ini - 1))
     else if (e.key === 'PageDown') (e.preventDefault(), muevePuntero(ini + pag))
     else if (e.key === 'PageUp') (e.preventDefault(), muevePuntero(ini - pag))
-    else if (((e.key === 'c' && atajosOn()) || (e.key === 'Enter' && e.target === el)) && comenta && cur >= 0 && claveFila(rows[cur])) (e.preventDefault(), comenta(cur))
+    else if (e.key === 'y' && atajosOn() && rangoDeEnlace()) (e.preventDefault(), copiaEnlace())
+    else if (((e.key === 'c' && atajosOn()) || (e.key === 'Enter' && e.target === el)) && comenta && (sel || (!sinCursor && claveFila(rows[cur])))) (e.preventDefault(), sel ? abreForm(sel) : comenta(cur))
     else if (e.key === 'Home') (e.preventDefault(), muevePuntero(0))
-    else if (e.key === 'End') (e.preventDefault(), muevePuntero(rows.length - 1))
+    else if (e.key === 'End') (e.preventDefault(), muevePuntero(total - 1))
   }
   const teclaBusca = (e) => {
     if (e.key === 'Enter') {
@@ -662,6 +1168,62 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
       ? { t: file.op === 'rename' ? 'Solo cambió el nombre' : file.op === 'add' ? 'Archivo vacío' : 'Sin cambios de contenido', x: file.op === 'rename' ? 'El contenido del archivo es el mismo que antes.' : '' }
       : null
 
+  const marcasDe = (claves) => (claves.some((k) => marcadas.has(k)) ? ' marca' : '') + (claves.some((k) => elegidas.has(k)) ? ' elegida' : '')
+  const columna = (i, lr) => {
+    const r = i >= 0 ? rows[i] : null
+    const esCur = !!r && i === cur && (r[0] !== K.ctx || lr === lado)
+    const no = r ? numeroLado(r, lr) : 0
+    return (
+      <Celda r={r} i={i} lado={lr} q={ql} cur={esCur} activa={esCur && !!ql} iconos={iconos} color={color} sim={sim} huecos={huecos}
+        marcas={no ? marcasDe([lr + no]) : ''} an={an} comenta={comenta && r && claveFila(r) ? comenta : null} />
+    )
+  }
+  const colgante = (w) => (
+    <Colgante key={w.clave} w={w} com={com} base={base} tx={tx} path={file.path} ancho={dos ? 0 : ancho} onAlto={altoReal}
+      ponDesde={(desde) => setNuevo((p) => (p ? { ...p, desde } : p))} cierraNuevo={() => { setNuevo(null); el?.focus({ preventScroll: true }) }} />
+  )
+  // La fila visual v. Un tramo, un pliegue o el aviso tras una línea sin cambios ocupan las dos columnas.
+  const filaVisual = (v) => {
+    const [izq, der] = pareja ? pareja.pares[v] : [v, v]
+    const r = izq >= 0 ? rows[izq] : null
+    if (!pareja || (izq === der && r[0] !== K.ctx)) {
+      const w = colgantes.get(izq)
+      return (
+        <Fragment key={v}>
+          <Fila r={r} i={izq} q={ql} cur={izq === cur} iconos={iconos} activa={izq === cur && !!ql} color={color} sim={sim} huecos={huecos}
+            marcas={marcasDe(clavesDe(r))} an={an} comenta={comenta && claveFila(r) ? comenta : null}
+            abre={(inicio) => { abre(fi, inicio); if (el) el.focus() }} />
+          {w?.a && <Anotacion key={w.a.clave} w={w.a} ancho={dos ? 0 : ancho} onAlto={altoReal} />}
+          {w?.o && colgante(w.o)}
+          {w?.n && colgante(w.n)}
+        </Fragment>
+      )
+    }
+    // Los hilos cuelgan bajo su columna: a la izquierda los de lo quitado; a la derecha los demás.
+    const wIzq = izq >= 0 ? colgantes.get(izq)?.o : undefined
+    const wDer = der >= 0 ? colgantes.get(der)?.n : undefined
+    const wAn = der >= 0 ? colgantes.get(der)?.a : undefined
+    return (
+      <Fragment key={v}>
+        <div class="par" style={{ width: ancho ? ancho + 'px' : undefined }}>
+          {columna(izq, 'o')}
+          {columna(der, 'n')}
+        </div>
+        {wAn && (
+          <div class="an-par" style={{ width: ancho ? ancho + 'px' : undefined }}>
+            <Anotacion key={wAn.clave} w={wAn} ancho={0} onAlto={altoReal} />
+          </div>
+        )}
+        {(wIzq || wDer) && (
+          <div class="cm-par" style={{ width: ancho ? ancho + 'px' : undefined }}>
+            {wIzq ? colgante(wIzq) : <div class="cm-vacio" />}
+            {wDer ? colgante(wDer) : <div class="cm-vacio" />}
+          </div>
+        )}
+      </Fragment>
+    )
+  }
+
   return (
     <section class="dv" aria-label={`Diff de ${file.path}`}>
       <div class="dv-barra">
@@ -673,13 +1235,42 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
           <b>{nom}</b>
         </div>
         <Delta a={file.added || 0} r={file.removed || 0} />
+        {!sinTexto && !plegado && !sinLineas && rangoDeEnlace() && (
+          <button type="button" class="btn btn-pequeno btn-fantasma" title="Copiar el enlace a las líneas elegidas (y)" onClick={copiaEnlace}>
+            <I n="link" iconos={iconos} />Copiar enlace
+          </button>
+        )}
+        {conCodigo && !plegado && (
+          <div class="conmutador" role="group" aria-label="Cómo ver el SVG">
+            <button type="button" aria-pressed={!verCodigo} onClick={() => setEligeCodigo(false)}>Imagen</button>
+            <button type="button" aria-pressed={verCodigo} onClick={() => setEligeCodigo(true)}>Código</button>
+          </div>
+        )}
+        {conCeldas && conTexto && !plegado && (
+          <div class="conmutador" role="group" aria-label="Cómo comparar este archivo">
+            <button type="button" aria-pressed={comoCeldas} onClick={() => setEligeLineas(false)}>Celdas</button>
+            <button type="button" aria-pressed={!comoCeldas} onClick={() => setEligeLineas(true)}>Líneas</button>
+          </div>
+        )}
+        {ofreceDos && (
+          <div class="conmutador dv-modo" role="group" aria-label="Diseño del diff">
+            <button type="button" aria-pressed={!dos} title="Unificado (d)" onClick={() => cambiaModo('uni')}>Unificado</button>
+            <button type="button" aria-pressed={dos} title="Dos columnas: antes y después (d)" onClick={() => cambiaModo('dos')}>Dos columnas</button>
+          </div>
+        )}
+        {conLineas && !plegado && !sinLineas && admiteDos(file) && (
+          <label class="dv-esp" title="Lo que solo cambió en espacios o sangría se ve como sin cambios">
+            <input type="checkbox" checked={ocultar} onChange={(e) => { setCur(-1); limpia(); ocultaWhy(); ponOcultar(e.currentTarget.checked) }} />
+            <span>Ocultar espacios</span>
+          </label>
+        )}
         {vv.puede && (
           <label class="dv-visto" title="Marcar como visto (v)">
             <input type="checkbox" checked={visto} onChange={(e) => vv.marca(file, e.currentTarget.checked)} />
             <span>Visto</span>
           </label>
         )}
-        {!sinTexto && !plegado && (
+        {!sinTexto && !plegado && !sinLineas && (
           <div class="dv-busca" role="search">
             <I n="search" iconos={iconos} />
             <label class="sr" for={`dv-b-${uid}`}>Buscar en este archivo</label>
@@ -695,10 +1286,22 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
           </div>
         )}
       </div>
-      {file.truncated && file.diff && (
+      {file.truncated && file.diff && !sinLineas && (
         <p class="dv-aviso" role="status">
           <I n="triangle-alert" iconos={iconos} />
           <span>El servidor recortó este diff porque es muy grande. Ves solo la parte que llegó; el resto no se muestra.</span>
+        </p>
+      )}
+      {dichoAn && !plegado && (
+        <p class="dv-aviso" role="status">
+          <I n="shield-check" iconos={iconos} />
+          <span>{dichoAn}</span>
+        </p>
+      )}
+      {ocultar && analizado?.ocultas > 0 && !plegado && !sinLineas && (
+        <p class="dv-aviso" role="status">
+          <I n="info" iconos={iconos} />
+          <span>{analizado.ocultas === 1 ? '1 línea que solo cambió en espacios sale como sin cambios.' : `${analizado.ocultas.toLocaleString('es')} líneas que solo cambiaron en espacios salen como sin cambios.`}</span>
         </p>
       )}
       {file.aviso && (
@@ -713,9 +1316,16 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
           <span>Marcado como visto, pero tiene {plural(sinResolver, 'comentario sin resolver', 'comentarios sin resolver')}: el diff sigue abierto.</span>
         </p>
       )}
+      {!plegado && <Viejos hilos={com.hilos.filter((h) => h.outdated && h.path === file.path)} com={com} base={base} tx={tx} />}
       {plegado ? (
         <Estado icono="circle-check" titulo="Archivo visto" texto="Plegamos su diff. Sigue marcado como visto." iconos={iconos}
           accion={<button type="button" class="btn" onClick={() => vv.despliega(file.path)}>Mostrar el diff</button>} />
+      ) : comoImagen ? (
+        <Imagenes url={`${recuerdoSrc.src}${recuerdoSrc.src.includes('?') ? '&' : '?'}imagen=1&archivo=${encodeURIComponent(file.path)}${file.old_path ? `&antes=${encodeURIComponent(file.old_path)}` : ''}`}
+          nombre={file.path} pide={pide} textoError={textoError} Estado={Estado} iconos={iconos} />
+      ) : comoCeldas ? (
+        <Celdas url={`${recuerdoSrc.src}${recuerdoSrc.src.includes('?') ? '&' : '?'}celdas=1&archivo=${encodeURIComponent(file.path)}${file.old_path ? `&antes=${encodeURIComponent(file.old_path)}` : ''}`}
+          nombre={file.path} pide={pide} textoError={textoError} verLineas={conTexto ? () => setEligeLineas(true) : null} Estado={Estado} iconos={iconos} />
       ) : file.pending ? (
         file.falla != null ? (
           <Estado error icono="triangle-alert" titulo="No se pudo cargar este archivo" texto={textoError(file.falla)} iconos={iconos}
@@ -729,23 +1339,12 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
       ) : sinTexto ? (
         <Estado icono={file.binary ? 'file' : 'info'} titulo={sinTexto.t} texto={sinTexto.x} iconos={iconos} />
       ) : (
-        <div class="dv-scroll" ref={setEl} tabindex={0} role="region" aria-label={`Líneas de ${file.path}. Flechas arriba y abajo recorren las líneas${whyTpl ? ' y dicen quién escribió cada una' : ''}${comenta ? ' e Intro comenta la elegida' : ''}.`}
-          data-why={whyTpl ? '' : undefined} onKeyDown={tecla} onPointerMove={sobre} onMouseLeave={ocultaWhy} onClick={toca}
+        <div class="dv-scroll" ref={setEl} tabindex={0} role="region" aria-label={`Líneas de ${file.path}${dos ? ', en dos columnas: antes y después' : ''}. Flechas arriba y abajo recorren las líneas${whyTpl ? ' y dicen quién escribió cada una' : ''}${dos ? ', izquierda y derecha cambian de columna' : ''}${comenta ? ', Mayús con esas flechas elige varias e Intro comenta lo elegido' : ''}.`}
+          data-why={whyTpl ? '' : undefined} data-rango={comenta ? '' : undefined} onKeyDown={tecla} onPointerDown={pulsa} onPointerMove={sobre} onMouseLeave={ocultaWhy} onClick={toca}
           onBlur={(e) => e.target === el && ocultaWhy()}>
-          <div class="dv-lienzo" style={{ '--w': `calc(${analizado.ancho}ch + 120px)`, height: offsets[rows.length] + 'px' }}>
-            <div class="dv-ventana" style={{ transform: `translateY(${offsets[a]}px)` }}>
-              {rows.slice(a, b).map((r, k) => {
-                const i = a + k
-                const w = colgantes.get(i)
-                return (
-                  <Fragment key={i}>
-                    <Fila r={r} i={i} q={ql} cur={i === cur} iconos={iconos} activa={i === cur && !!ql} color={color}
-                      comenta={comenta && claveFila(r) ? comenta : null}
-                      abre={(inicio) => { abre(fi, inicio); if (el) el.focus() }} />
-                    {w && <Colgante w={w} com={com} base={base} tx={tx} path={file.path} ancho={ancho} onAlto={altoReal} cierraNuevo={() => { setNuevo(null); el?.focus({ preventScroll: true }) }} />}
-                  </Fragment>
-                )
-              })}
+          <div class={'dv-lienzo' + (dos ? ' dos' : '')} style={{ [dos ? '--tx' : '--w']: dos ? `${analizado.ancho}ch` : `calc(${analizado.ancho}ch + 120px)`, height: offsets[total] + 'px' }}>
+            <div class="dv-ventana" style={{ transform: `translateY(${offsets[desde]}px)` }}>
+              {Array.from({ length: Math.max(0, Math.min(b, total) - desde) }, (_, k) => filaVisual(desde + k))}
             </div>
           </div>
         </div>
@@ -772,6 +1371,7 @@ function Isla({ el }) {
   const base = el.dataset.comentarios || ''
   const [cs, pon, recarga] = useComentarios(base, tx)
   const [aviso, setAviso] = useState('')
+  const [faltanVisto, setFaltanVisto] = useState(false) // cerró la nota de «faltan hilos antiguos»
   const com = useMemo(() => ({ ...cs, pon, recarga, iconos, avisa: setAviso }), [cs, pon, recarga, iconos])
   const uid = useRef(++contador).current
   const mem = useRef(null)
@@ -786,6 +1386,17 @@ function Isla({ el }) {
   const [filtro, setFiltro] = useState('')
   const [abiertos, setAbiertos] = useState({})
   const [lista, setLista] = useState(false)
+  const [modo, setModo] = useState(() => leeModo())
+  const ponModo = (v) => {
+    guardaModo(v)
+    setModo(v)
+  }
+  const [ocultar, setOcultar] = useState(() => leeOcultar())
+  const ponOcultar = (v) => {
+    guardaOcultar(v)
+    setOcultar(v)
+    setAbiertos({}) // los pliegues se recuerdan por posición, y las filas cambian
+  }
   // En estrecho la lista es una hoja sobre la vista: recibe el foco al abrirse y lo devuelve a «Archivos» al cerrarse.
   const diff = useRef(null)
   const habiaLista = useRef(false)
@@ -851,6 +1462,29 @@ function Isla({ el }) {
   }, [pendiente, src, pideOtra])
 
   const elige = useCallback((i) => { m.sel = i; setSel(i) }, [])
+  // Enlace a líneas (#archivo=…&linea=…): manda sobre el archivo que se recordaba. Pegar otro en la misma pestaña también vale.
+  const [enlace, setEnlace] = useState(() => (m.hecho === window.location.hash ? null : leeEnlace(window.location.hash)))
+  useEffect(() => {
+    const f = () => { const e = leeEnlace(window.location.hash); if (e) setEnlace(e) }
+    // Navegando sin recargar, la dirección puede cambiar después de que la isla se monte.
+    const llega = () => { if (m.hecho !== window.location.hash) f() }
+    window.addEventListener('hashchange', f)
+    document.addEventListener('htmx:afterSettle', llega)
+    return () => {
+      window.removeEventListener('hashchange', f)
+      document.removeEventListener('htmx:afterSettle', llega)
+    }
+  }, [])
+  useEffect(() => {
+    if (!enlace || estado.fase !== 'listo') return
+    const i = files.findIndex((f) => f.path === enlace.path)
+    if (i < 0) {
+      setAviso('El archivo del enlace no está en este diff.')
+      return setEnlace(null)
+    }
+    setFiltro('')
+    elige(i)
+  }, [enlace, estado.fase])
   // Si el filtro deja fuera el archivo elegido, se pasa al primero que coincide.
   useEffect(() => {
     if (vis.length && !vis.includes(sel)) elige(vis[0])
@@ -874,11 +1508,14 @@ function Isla({ el }) {
     return cache.current.get(sel)
   }, [estado, sel])
 
+  // Las filas que se pintan: las del diff o, sin los cambios de espacios, las que quedan.
+  const aLaVista = useMemo(() => (analizado && ocultar ? { ...analizado, ...sinEspacios(analizado.raw, TOPE_LINEA) } : analizado), [analizado, ocultar])
+
   // data-sintaxis lo pone el servidor si la instalación colorea los diffs: sin él no se pide nada.
   const color = useColor(src, el.dataset.sintaxis && estado.fase === 'listo' ? files[sel] : null)
 
   // ----- archivos vistos -----
-  const [vs, setVs] = useVistos(base, tx)
+  const [vs, setVs] = useVistos(el.dataset.vistos ? base : '', tx)
   const [plegados, setPlegados] = useState({})
   const [anuncio, setAnuncio] = useState('')
   const es = (f) => !!f.hash && vs.vistos[f.path] === f.hash
@@ -989,13 +1626,15 @@ function Isla({ el }) {
   return (
     <div class="diff" ref={diff} data-lista={lista ? 'abierta' : undefined}>
       {aviso && <p class="cm-aviso" role="alert"><I n="triangle-alert" iconos={iconos} /><span>{aviso}</span><button type="button" class="boton-icono" aria-label="Cerrar el aviso" onClick={() => setAviso('')}><I n="x" iconos={iconos} /></button></p>}
+      {cs.faltan && !faltanVisto && <p class="cm-aviso cm-aviso-nota" role="status"><I n="messages-square" iconos={iconos} /><span>Hay demasiados hilos para mostrarlos aquí: faltan los más antiguos.</span>{cs.conversacion && <a href={cs.conversacion}>Ver la conversación</a>}<button type="button" class="boton-icono" aria-label="Cerrar el aviso" onClick={() => setFaltanVisto(true)}><I n="x" iconos={iconos} /></button></p>}
       {cs.fallo && <p class="cm-aviso" role="alert"><I n="triangle-alert" iconos={iconos} /><span>{cs.fallo}</span><button type="button" class="btn btn-fantasma btn-pequeno" onClick={recarga}>Reintentar</button></p>}
       <div class="sr" role="status">{anuncio}</div>
       <PanelRevision com={com} base={base} tx={tx} />
       <Lista files={files} vis={vis} sel={sel} onSel={elige} filtro={filtro} setFiltro={setFiltro} resumen={resumen} uid={uid} iconos={iconos}
         cierra={() => setLista(false)} vv={vv} />
-      <Vista key={sel} file={file} fi={sel} analizado={analizado} color={color} reintenta={() => setPideOtra((n) => n + 1)} abiertos={abiertos[sel] || []} whyTpl={whyTpl} iconos={iconos} uid={uid} com={com} base={base} tx={tx}
-        recuerdoSrc={m} muestraLista={() => setLista(true)} vv={vv}
+      <Vista key={sel} file={file} fi={sel} analizado={aLaVista} ocultar={ocultar} ponOcultar={ponOcultar} color={color} reintenta={() => setPideOtra((n) => n + 1)} abiertos={abiertos[sel] || []} whyTpl={whyTpl} iconos={iconos} uid={uid} com={com} base={base} tx={tx} simbolos={el.dataset.simbolos || ''} analisis={el.dataset.analisis || ''}
+        recuerdoSrc={m} muestraLista={() => setLista(true)} vv={vv} modo={modo} ponModo={ponModo}
+        enlace={enlace && enlace.path === file.path ? enlace : null} enlaceHecho={() => { m.hecho = window.location.hash; setEnlace(null) }}
         abre={(fi, inicio) => setAbiertos((p) => ({ ...p, [fi]: [...(p[fi] || []), inicio] }))} />
     </div>
   )

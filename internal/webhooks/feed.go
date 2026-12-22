@@ -23,10 +23,10 @@ import (
 
 // feedTypes son los tipos que el Bridge anota; su clase en `events` es el propio nombre del tipo.
 var feedTypes = []string{VerifyGreen, VerifyRed, IssueOpened, IssueClosed, IssueReopened, CommentCreated,
-	ProposalOpened, ProposalUpdated, ProposalMerged, ProposalClosed, ProposalReopened, ReleasePublished, CheckReported}
+	ProposalOpened, ProposalUpdated, ProposalMerged, ProposalClosed, ProposalReopened, ReleasePublished, CheckReported, Deployment}
 
 // hubKinds son las clases del Hub que tienen un tipo público (TypeOfHubKind).
-var hubKinds = []notify.Kind{notify.KindLand, notify.KindIncident, notify.KindIncidentClosed, notify.KindRevert, notify.KindConcern, notify.KindApproval}
+var hubKinds = []notify.Kind{notify.KindLand, notify.KindIncident, notify.KindIncidentClosed, notify.KindRevert, notify.KindConcern, notify.KindApproval, notify.KindHistory}
 
 // OnlyInFeed dice si una clase de `events` la anotó el Bridge (no es del Hub).
 func OnlyInFeed(kind string) bool { return slices.Contains(feedTypes, kind) }
@@ -34,9 +34,15 @@ func OnlyInFeed(kind string) bool { return slices.Contains(feedTypes, kind) }
 // FeedOnlyKinds son las clases que solo anota el Bridge.
 func FeedOnlyKinds() []string { return slices.Clone(feedTypes) }
 
-// FeedKinds son las clases de `events` que se le pueden contar a quien pregunta. Una aprobación pendiente es de los miembros.
+// FeedKinds son las clases de `events` que se le pueden contar a quien pregunta. Una aprobación pendiente y los despliegues
+// son de los miembros.
 func FeedKinds(member bool) []string {
-	out := append([]string{}, feedTypes...)
+	var out []string
+	for _, k := range feedTypes {
+		if k != Deployment || member {
+			out = append(out, k)
+		}
+	}
 	for _, k := range hubKinds {
 		if k != notify.KindApproval || member {
 			out = append(out, string(k))
@@ -60,6 +66,13 @@ func feedData(typ string, d map[string]any) map[string]any {
 	for _, k := range []string{"number", "comment_id", "tx", "name", "state", "prerelease", "tip", "scope", "duration_ms", "kind"} {
 		if v, ok := d[k]; ok {
 			out[k] = v
+		}
+	}
+	if typ == Deployment {
+		for _, k := range []string{"id", "environment", "action", "rollback"} {
+			if v, ok := d[k]; ok {
+				out[k] = v
+			}
 		}
 	}
 	if typ == IssueClosed {

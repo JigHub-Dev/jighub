@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,7 +55,7 @@ func wrap(err error) error {
 	switch {
 	case errors.As(err, &rl):
 		return &WaitError{Until: rl.Reset, Message: rl.Error()}
-	case errors.Is(err, issueimport.ErrAuth):
+	case errors.Is(err, issueimport.ErrAuth), errors.Is(err, issueimport.ErrDenied):
 		return &PermanentError{Code: CodeAuth, Msg: err.Error()}
 	case errors.Is(err, issueimport.ErrNotFound):
 		return &PermanentError{Code: CodeNotFound, Msg: err.Error()}
@@ -148,11 +150,12 @@ func (g *GitHub) Releases(ctx context.Context, fn func(Release) error) error {
 		CreatedAt   time.Time `json:"created_at"`
 		PublishedAt time.Time `json:"published_at"`
 		Author      *ghUser   `json:"author"`
+		Assets      ghAssets  `json:"assets"`
 	}
 	var list releaseList
 	err = each(ctx, g, "/releases", nil, func(x r) error {
 		return list.add(Release{Tag: x.TagName, Title: x.Name, Body: x.Body, Author: login(x.Author), URL: x.HTMLURL, CommitSHA: tags[x.TagName],
-			Draft: x.Draft, Prerelease: x.Prerelease, CreatedAt: x.CreatedAt, PublishedAt: x.PublishedAt})
+			Draft: x.Draft, Prerelease: x.Prerelease, CreatedAt: x.CreatedAt, PublishedAt: x.PublishedAt, Files: x.Assets.list, FilesOver: x.Assets.over})
 	})
 	// Con un tope se traen las que cupieron, y el tope se dice al final.
 	over := err
@@ -169,6 +172,41 @@ func (g *GitHub) Releases(ctx context.Context, fn func(Release) error) error {
 	}
 	return over
 }
+
+// ghAssets son los adjuntos de una versión (`assets`). Su `browser_download_url` no se lee: se piden por `id` a la API
+// (issueimport.GitHub.Attachment).
+type ghAssets struct {
+	list []ReleaseFile
+	over int
+}
+
+// UnmarshalJSON implementa json.Unmarshaler.
+func (a *ghAssets) UnmarshalJSON(data []byte) (err error) {
+	type asset struct {
+		ID    int64  `json:"id"`
+		Name  string `json:"name"`
+		Size  int64  `json:"size"`
+		State string `json:"state"` // uploaded | open
+	}
+	a.list, a.over, err = listFiles(data, func(x asset) ReleaseFile {
+		f := ReleaseFile{ID: strconv.FormatInt(x.ID, 10), Name: x.Name, Size: x.Size}
+		if x.State == "open" {
+			f.Why = "en el origen no terminó de subirse"
+		}
+		return f
+	})
+	return err
+}
+
+// FetchFile implementa FileFetcher.
+func (g *GitHub) FetchFile(ctx context.Context, f ReleaseFile, save func(io.Reader) error) error {
+	return wrap(g.gh.Attachment(ctx, f.ID, save))
+}
+
+// AllowPrivateRedirects es issueimport.Core.AllowPrivateRedirects (Service.openProvider).
+func (g *GitHub) AllowPrivateRedirects() { g.gh.AllowPrivateRedirects() }
+
+var _ FileFetcher = (*GitHub)(nil)
 
 func when(r Release) time.Time {
 	if !r.PublishedAt.IsZero() {

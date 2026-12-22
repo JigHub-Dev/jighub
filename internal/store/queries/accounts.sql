@@ -48,12 +48,23 @@ SELECT role FROM org_members WHERE org_id = $1 AND user_id = $2;
 
 -- name: ListOrgMembers :many
 SELECT m.org_id, m.user_id, m.role, m.created_at, u.handle, u.display_name, u.kind, u.disabled_at,
-       (m.owner_offered_at IS NOT NULL)::boolean AS owner_pending
+       (m.owner_offered_at IS NOT NULL)::boolean AS owner_pending,
+       -- La puso el directorio y sigue activa en él (a una dueña SCIM no la puede quitar: no cuenta).
+       (m.role <> 'owner'
+         AND EXISTS (SELECT 1 FROM scim_resources r WHERE r.org_id = m.org_id AND r.user_id = m.user_id AND r.kind = 'user' AND r.active)
+         AND EXISTS (SELECT 1 FROM scim_tokens t WHERE t.org_id = m.org_id AND t.revoked_at IS NULL AND t.expires_at > now()))::boolean AS from_directory
 FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org_id = $1 ORDER BY u.kind, u.handle;
+
+-- name: OrgMemberActiveInDirectory :one
+SELECT EXISTS (SELECT 1 FROM scim_resources WHERE org_id = $1 AND user_id = sqlc.arg(user_id)::uuid AND kind = 'user' AND active);
 
 -- name: UpsertOrgMember :exec
 INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, $3)
 ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role;
+
+-- name: MarkOrgMemberByAdmin :exec
+-- Sumada por la administración de la instalación: para el recorte del token (ProjectsOfOwn) no es «la sumaron».
+UPDATE org_members SET added_by_admin = true WHERE org_id = $1 AND user_id = $2;
 
 -- name: RemoveOrgMember :execrows
 DELETE FROM org_members WHERE org_id = $1 AND user_id = $2;
@@ -109,25 +120,68 @@ DELETE FROM team_members WHERE org_id = $1 AND user_id = $2;
 -- ---- invitaciones ----
 
 -- name: CreateInvitation :one
-INSERT INTO org_invitations (org_id, role, note, token_hash, created_by, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6) RETURNING *;
+INSERT INTO org_invitations (org_id, role, note, token_hash, created_by, expires_at, project_id, crea_cuentas, access_expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, sqlc.narg(project_id), sqlc.arg(crea_cuentas), sqlc.narg(access_expires_at)) RETURNING *;
 
--- name: GetInvitationByHash :one
--- Solo vale mientras quien la emitió siga pudiendo invitar (dueña activa o administración).
-SELECT i.* FROM org_invitations i WHERE i.token_hash = $1 AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now() AND (i.created_by IS NULL OR EXISTS (
-    SELECT 1 FROM users u WHERE u.id = i.created_by AND u.disabled_at IS NULL AND (u.is_instance_admin
-        OR EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = i.org_id AND m.user_id = u.id AND m.role = 'owner'))));
+-- El enlace pendiente de un secreto, en una organización que no está cerrada. Si quien lo creó aún puede dar ese rol y si la
+-- cuenta que lo mira puede usarlo lo decide accounts.FindLink.
+-- name: FindInvitation :one
+SELECT i.* FROM org_invitations i
+WHERE i.token_hash = ANY(sqlc.arg(hashes)::bytea[]) AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()
+    AND (i.access_expires_at IS NULL OR i.access_expires_at > now())
+    AND NOT EXISTS (SELECT 1 FROM account_suspensions s WHERE s.hidden->'closed' @> to_jsonb(i.org_id));
+
+-- La cuenta recién creada con el enlace se lo queda: nadie más lo usa, y lo que da se acepta a mano.
+-- name: ClaimInvitation :execrows
+UPDATE org_invitations SET claimed_by = sqlc.arg(user_id)::uuid
+WHERE id = $1 AND claimed_by IS NULL AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now();
 
 -- name: UseInvitation :execrows
-UPDATE org_invitations i SET used_at = now(), used_by = $2 WHERE i.id = $1 AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now() AND (i.created_by IS NULL OR EXISTS (
-    SELECT 1 FROM users u WHERE u.id = i.created_by AND u.disabled_at IS NULL AND (u.is_instance_admin
-        OR EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = i.org_id AND m.user_id = u.id AND m.role = 'owner'))));
+UPDATE org_invitations SET used_at = now(), used_by = sqlc.arg(used_by)::uuid
+WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()
+    AND (access_expires_at IS NULL OR access_expires_at > now())
+    AND (claimed_by IS NULL OR claimed_by = sqlc.arg(used_by)::uuid);
 
+-- Los enlaces pendientes de la organización (project_id nulo) o de uno de sus proyectos.
 -- name: ListInvitations :many
-SELECT * FROM org_invitations WHERE org_id = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now() ORDER BY created_at DESC;
+SELECT i.*, coalesce(c.handle, '')::text AS created_handle, coalesce(k.handle, '')::text AS claimed_handle
+FROM org_invitations i
+LEFT JOIN users c ON c.id = i.created_by
+LEFT JOIN users k ON k.id = i.claimed_by
+WHERE i.org_id = $1 AND i.project_id IS NOT DISTINCT FROM sqlc.narg(project_id)::uuid
+    AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()
+    AND (i.access_expires_at IS NULL OR i.access_expires_at > now())
+ORDER BY i.created_at DESC;
+
+-- Cuándo vence cada enlace pendiente de la organización, proyectos incluidos: para el tope y para decir cuándo vuelve a caber.
+-- name: ListPendingLinkExpiries :many
+SELECT expires_at FROM org_invitations
+WHERE org_id = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()
+ORDER BY expires_at;
 
 -- name: RevokeInvitation :execrows
-UPDATE org_invitations SET revoked_at = now() WHERE id = $1 AND org_id = $2 AND used_at IS NULL AND revoked_at IS NULL;
+UPDATE org_invitations SET revoked_at = now()
+WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM sqlc.narg(project_id)::uuid AND used_at IS NULL AND revoked_at IS NULL;
+
+-- Los enlaces que nadie ha tomado no van atados a una cuenta: quien se va expulsado puede guardar cualquiera.
+-- name: RevokeUnclaimedLinks :execrows
+UPDATE org_invitations SET revoked_at = now()
+WHERE org_id = $1 AND claimed_by IS NULL AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now();
+
+-- name: RevokeUnclaimedProjectLinks :execrows
+UPDATE org_invitations SET revoked_at = now()
+WHERE org_id = sqlc.arg(org_id) AND project_id = sqlc.arg(project)::uuid AND claimed_by IS NULL AND used_at IS NULL
+    AND revoked_at IS NULL AND expires_at > now();
+
+-- Al desactivar o suspender: los de sus organizaciones y los de los proyectos donde tiene un acceso (en mantenimiento).
+-- name: RevokeUnclaimedLinksReaching :execrows
+UPDATE org_invitations i SET revoked_at = now()
+WHERE i.claimed_by IS NULL AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now() AND (
+    EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = i.org_id AND m.user_id = sqlc.arg(user_id)::uuid)
+    OR i.project_id IN (SELECT r.project_id FROM project_roles_live r WHERE r.user_id = sqlc.arg(user_id)::uuid));
+
+-- name: DirectProjectRole :one
+SELECT role FROM project_roles_live WHERE project_id = sqlc.arg(project)::uuid AND user_id = sqlc.arg(member)::uuid;
 
 -- ---- equipos ----
 
@@ -141,7 +195,7 @@ SELECT * FROM teams WHERE org_id = $1 AND slug = $2;
 SELECT * FROM teams WHERE id = $1;
 
 -- name: ListTeams :many
-SELECT t.id, t.org_id, t.slug, t.name, t.description, t.created_at,
+SELECT t.id, t.org_id, t.slug, t.name, t.description, t.created_at, t.parent_team_id,
        (SELECT count(*) FROM team_members tm WHERE tm.team_id = t.id)::int AS members
 FROM teams t WHERE t.org_id = $1 ORDER BY t.name;
 
@@ -149,17 +203,65 @@ FROM teams t WHERE t.org_id = $1 ORDER BY t.name;
 DELETE FROM teams WHERE id = $1 AND org_id = $2;
 
 -- name: ListTeamProjectRoles :many
--- Lo que recibe quien entra al equipo.
-SELECT project_id, role FROM project_roles WHERE team_id = sqlc.arg(team_id)::uuid;
+-- Lo que recibe quien entra al equipo: lo suyo y lo que hereda de sus antepasados.
+SELECT r.project_id, r.role FROM team_lineage l JOIN project_roles_live r ON r.team_id = l.ancestor_id
+WHERE l.team_id = sqlc.arg(team_id)::uuid;
+
+-- name: SetTeamParent :exec
+UPDATE teams SET parent_team_id = sqlc.narg(parent)::uuid WHERE id = sqlc.arg(id)::uuid AND org_id = sqlc.arg(org_id)::uuid;
+
+-- name: ListTeamAccess :many
+-- Los proyectos a los que llega el equipo y de dónde: dado a él (direct) o a un antepasado (from_slug).
+SELECT r.project_id, r.role, p.slug AS project_slug, p.name AS project_name, t.slug AS from_slug, t.name AS from_name,
+       (l.distance = 0)::boolean AS direct
+FROM team_lineage l
+JOIN project_roles_live r ON r.team_id = l.ancestor_id
+JOIN projects p ON p.id = r.project_id
+JOIN teams t ON t.id = l.ancestor_id
+WHERE l.team_id = sqlc.arg(team_id)::uuid
+ORDER BY p.slug, l.distance;
+
+-- name: ListTeamReachMembers :many
+-- Quien recibe lo que se le da al equipo: sus miembros y los de sus subequipos.
+SELECT u.id, u.handle, u.display_name, u.kind FROM users u
+WHERE u.id IN (SELECT r.user_id FROM team_reach r WHERE r.team_id = sqlc.arg(team_id)::uuid)
+ORDER BY u.handle;
+
+-- name: ListSubteamMembers :many
+-- Quien llega solo por un subequipo, con uno de los subequipos por los que llega.
+SELECT DISTINCT ON (u.handle) u.id, u.handle, u.display_name, u.kind, t.slug AS via_slug, t.name AS via_name
+FROM team_reach r JOIN users u ON u.id = r.user_id JOIN teams t ON t.id = r.member_of
+WHERE r.team_id = sqlc.arg(team_id)::uuid
+  AND NOT EXISTS (SELECT 1 FROM team_members d WHERE d.team_id = sqlc.arg(team_id)::uuid AND d.user_id = r.user_id)
+ORDER BY u.handle, t.slug;
+
+-- name: ListProviderFedTeams :many
+-- El equipo y los subequipos suyos que llena el proveedor de identidad (SCIM): quienes él ponga ahí heredan lo de arriba.
+SELECT t.id, t.slug, t.name
+FROM team_lineage l
+JOIN scim_resources r ON r.org_id = l.org_id AND r.team_id = l.team_id AND r.kind = 'group'
+JOIN teams t ON t.id = l.team_id
+WHERE l.ancestor_id = sqlc.arg(team_id)::uuid
+ORDER BY t.name, t.id;
 
 -- name: AddTeamMember :exec
 INSERT INTO team_members (team_id, org_id, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING;
+
+-- name: AddDirectoryTeamMember :exec
+INSERT INTO team_members (team_id, org_id, user_id, from_directory) VALUES ($1, $2, $3, true)
+ON CONFLICT (team_id, user_id) DO UPDATE SET from_directory = true;
+
+-- name: MarkTeamMembersFromDirectory :exec
+UPDATE team_members SET from_directory = true WHERE team_id = sqlc.arg(team_id) AND user_id = ANY(sqlc.arg(ids)::uuid[]);
+
+-- name: TeamMemberFromDirectory :one
+SELECT EXISTS (SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2 AND from_directory);
 
 -- name: RemoveTeamMember :execrows
 DELETE FROM team_members WHERE team_id = $1 AND user_id = $2;
 
 -- name: ListTeamMembers :many
-SELECT u.id, u.handle, u.display_name, u.kind FROM team_members tm JOIN users u ON u.id = tm.user_id
+SELECT u.id, u.handle, u.display_name, u.kind, tm.maintainer, tm.from_directory FROM team_members tm JOIN users u ON u.id = tm.user_id
 WHERE tm.team_id = $1 ORDER BY u.handle;
 
 -- ---- acceso por proyecto ----
@@ -182,23 +284,24 @@ ON CONFLICT (project_id, user_id) WHERE user_id IS NOT NULL DO UPDATE SET role =
 INSERT INTO project_roles (org_id, project_id, team_id, role, created_by) VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (project_id, team_id) WHERE team_id IS NOT NULL DO UPDATE SET role = EXCLUDED.role;
 
--- name: DeleteProjectRole :execrows
-DELETE FROM project_roles WHERE id = $1 AND project_id = $2;
+-- name: DeleteProjectRole :one
+-- Devuelve de quién era (nulo: de un equipo), también si ya estaba vencido: hay que cortar lo que se apoyaba en él.
+DELETE FROM project_roles WHERE id = $1 AND project_id = $2 RETURNING user_id;
 
 -- name: ListProjectRoles :many
-SELECT pr.id, pr.role, pr.created_at, pr.user_id, pr.team_id,
+SELECT pr.id, pr.role, pr.created_at, pr.expires_at, pr.next_role, pr.user_id, pr.team_id,
        coalesce(u.handle, '')::text AS user_handle, coalesce(u.display_name, '')::text AS user_name, coalesce(u.kind, '')::text AS user_kind,
        coalesce(t.slug, '')::text AS team_slug, coalesce(t.name, '')::text AS team_name
-FROM project_roles pr LEFT JOIN users u ON u.id = pr.user_id LEFT JOIN teams t ON t.id = pr.team_id
+FROM project_roles_live pr LEFT JOIN users u ON u.id = pr.user_id LEFT JOIN teams t ON t.id = pr.team_id
 WHERE pr.project_id = $1 ORDER BY (pr.team_id IS NOT NULL), u.handle, t.slug;
 
 -- name: RolesOfUserOnProject :many
-SELECT pr.role FROM project_roles pr WHERE pr.project_id = $1 AND pr.user_id = $2
+SELECT pr.role FROM project_roles_live pr WHERE pr.project_id = $1 AND pr.user_id = $2
 UNION ALL
-SELECT pr.role FROM project_roles pr JOIN team_members tm ON tm.team_id = pr.team_id WHERE pr.project_id = $1 AND tm.user_id = $2;
+SELECT pr.role FROM project_roles_live pr JOIN team_reach tm ON tm.team_id = pr.team_id WHERE pr.project_id = $1 AND tm.user_id = $2;
 
 -- name: CountDirectProjectRoles :one
-SELECT count(*) FROM project_roles WHERE project_id = sqlc.arg(project)::uuid AND user_id = sqlc.arg(member)::uuid;
+SELECT count(*) FROM project_roles_live WHERE project_id = sqlc.arg(project)::uuid AND user_id = sqlc.arg(member)::uuid;
 
 -- name: DeleteDirectProjectRoles :execrows
 DELETE FROM project_roles WHERE project_id = sqlc.arg(project)::uuid AND user_id IN (
@@ -209,8 +312,8 @@ SELECT p.* FROM projects p
 WHERE p.visibility = 'public'
    OR (p.visibility = 'internal' AND EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = $1))
    OR EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = $1 AND m.role = 'owner')
-   OR EXISTS (SELECT 1 FROM project_roles pr WHERE pr.project_id = p.id AND pr.user_id = $1)
-   OR EXISTS (SELECT 1 FROM project_roles pr JOIN team_members tm ON tm.team_id = pr.team_id WHERE pr.project_id = p.id AND tm.user_id = $1)
+   OR EXISTS (SELECT 1 FROM project_roles_live pr WHERE pr.project_id = p.id AND pr.user_id = $1)
+   OR EXISTS (SELECT 1 FROM project_roles_live pr JOIN team_reach tm ON tm.team_id = pr.team_id WHERE pr.project_id = p.id AND tm.user_id = $1)
 ORDER BY p.name;
 
 -- ListProjectsVisibleTo limitada a unos identificadores: la visibilidad de una página entera en una sola consulta. `everyone` es
@@ -221,8 +324,8 @@ WHERE p.id = ANY(sqlc.arg(ids)::uuid[])
   AND (sqlc.arg(everyone)::boolean OR p.visibility = 'public'
    OR (p.visibility = 'internal' AND EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = sqlc.arg(user_id)::uuid))
    OR EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = sqlc.arg(user_id)::uuid AND m.role = 'owner')
-   OR EXISTS (SELECT 1 FROM project_roles pr WHERE pr.project_id = p.id AND pr.user_id = sqlc.arg(user_id)::uuid)
-   OR EXISTS (SELECT 1 FROM project_roles pr JOIN team_members tm ON tm.team_id = pr.team_id WHERE pr.project_id = p.id AND tm.user_id = sqlc.arg(user_id)::uuid))
+   OR EXISTS (SELECT 1 FROM project_roles_live pr WHERE pr.project_id = p.id AND pr.user_id = sqlc.arg(user_id)::uuid)
+   OR EXISTS (SELECT 1 FROM project_roles_live pr JOIN team_reach tm ON tm.team_id = pr.team_id WHERE pr.project_id = p.id AND tm.user_id = sqlc.arg(user_id)::uuid))
 ORDER BY p.name;
 
 -- name: ListOrgSlugsOfProjects :many
@@ -240,8 +343,8 @@ WHERE (o.slug COLLATE "C", p.slug COLLATE "C") > (sqlc.arg(after_org)::text, sql
   AND (p.visibility = 'public'
    OR (p.visibility = 'internal' AND EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = sqlc.arg(user_id)::uuid))
    OR EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = sqlc.arg(user_id)::uuid AND m.role = 'owner')
-   OR EXISTS (SELECT 1 FROM project_roles pr WHERE pr.project_id = p.id AND pr.user_id = sqlc.arg(user_id)::uuid)
-   OR EXISTS (SELECT 1 FROM project_roles pr JOIN team_members tm ON tm.team_id = pr.team_id WHERE pr.project_id = p.id AND tm.user_id = sqlc.arg(user_id)::uuid))
+   OR EXISTS (SELECT 1 FROM project_roles_live pr WHERE pr.project_id = p.id AND pr.user_id = sqlc.arg(user_id)::uuid)
+   OR EXISTS (SELECT 1 FROM project_roles_live pr JOIN team_reach tm ON tm.team_id = pr.team_id WHERE pr.project_id = p.id AND tm.user_id = sqlc.arg(user_id)::uuid))
 ORDER BY o.slug COLLATE "C", p.slug COLLATE "C"
 LIMIT sqlc.arg(max_rows);
 
@@ -354,13 +457,14 @@ FROM audit_events a WHERE a.actor_id = $1 AND a.id < $2 ORDER BY a.id DESC LIMIT
 UPDATE users SET is_instance_admin = $2 WHERE id = $1;
 
 -- name: ListProjectAccessOfUser :many
-SELECT p.id AS project_id, p.slug AS project_slug, p.name AS project_name, o.slug AS org_slug, pr.role AS role, 'directo'::text AS via
-FROM project_roles pr JOIN projects p ON p.id = pr.project_id JOIN organizations o ON o.id = p.org_id
+SELECT p.id AS project_id, p.slug AS project_slug, p.name AS project_name, o.slug AS org_slug, pr.role AS role, 'directo'::text AS via, pr.expires_at
+FROM project_roles_live pr JOIN projects p ON p.id = pr.project_id JOIN organizations o ON o.id = p.org_id
 WHERE pr.user_id = $1
 UNION ALL
-SELECT p.id, p.slug, p.name, o.slug, pr.role, ('equipo ' || t.slug)::text
-FROM project_roles pr
-JOIN team_members tm ON tm.team_id = pr.team_id JOIN teams t ON t.id = pr.team_id
+SELECT p.id, p.slug, p.name, o.slug, pr.role,
+       ('equipo ' || m.slug || CASE WHEN m.id = t.id THEN '' ELSE ', heredado de ' || t.slug END)::text, pr.expires_at
+FROM project_roles_live pr
+JOIN team_reach tm ON tm.team_id = pr.team_id JOIN teams t ON t.id = pr.team_id JOIN teams m ON m.id = tm.member_of
 JOIN projects p ON p.id = pr.project_id JOIN organizations o ON o.id = p.org_id
 WHERE tm.user_id = $1
 ORDER BY 4, 2;

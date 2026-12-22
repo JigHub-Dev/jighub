@@ -30,7 +30,7 @@ func TestRealPorRedContenidoGrande(t *testing.T) {
 		t.Fatal(err)
 	}
 	jd, public, cert := netJigd(t, keys)
-	jd.Import("grande", map[string]string{"a.txt": "a\n"})
+	jd.Create("grande", map[string]string{"a.txt": "a\n"})
 	c, err := jigd.NewNet(jigd.NetConfig{URL: public, CAFile: cert,
 		Auth: scopedAuth{keys: keys, aud: public, ana: ana, grant: func(asked string) string { return asked }}})
 	if err != nil {

@@ -5,15 +5,19 @@ package espacio_test
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
+	"encoding/hex"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+
+	"lukechampine.com/blake3"
 
 	"jighub/internal/espacio"
 	"jighub/internal/filtro"
@@ -32,7 +36,7 @@ func newReal(t *testing.T, capMB int64, opts ...jigdtest.Option) *real {
 	t.Helper()
 	s := jigdtest.Start(t, opts...)
 	jd := jigd.New(s.Socket)
-	s.Import("sonda", map[string]string{"a.txt": "a\n"})
+	s.Create("sonda", map[string]string{"a.txt": "a\n"})
 	var je *jigd.Error
 	if _, err := jd.Usage(context.Background(), "sonda"); errors.As(err, &je) && je.Code == jigd.CodeOutdated {
 		t.Skip("este jigd no sabe `usage`")
@@ -46,7 +50,7 @@ func newReal(t *testing.T, capMB int64, opts ...jigdtest.Option) *real {
 func (r *real) repo(o store.Organization, slug string) string {
 	r.t.Helper()
 	p := r.project(o, slug)
-	r.s.Import(p.JigdProject, map[string]string{"README.md": "# " + slug + "\n"})
+	r.s.Create(p.JigdProject, map[string]string{"README.md": "# " + slug + "\n"})
 	return p.JigdProject
 }
 
@@ -57,61 +61,20 @@ func noise(n int) string {
 	return "datos\n" + string(b)
 }
 
-// folder es la carpeta de trabajo de un agente (jighub no abre carpetas: escribe con `land` y los archivos en la petición).
-type folder struct {
-	Folder string `json:"folder"`
-	Path   string `json:"path"`
-}
-
-// agent manda una operación por el socket como la CLI de un agente; el error de jig vuelve como el que vería jighub.
-func (r *real) agent(op string, args map[string]any, out any) error {
-	raw, err := r.s.Request(op, args)
-	if err != nil {
-		if _, body, ok := strings.Cut(err.Error(), "jigd "+op+": "); ok {
-			je := &jigd.Error{}
-			if json.Unmarshal([]byte(body), je) == nil && je.Code != "" {
-				return je
-			}
-		}
-		return err
-	}
-	if out == nil {
-		return nil
-	}
-	return json.Unmarshal(raw, out)
-}
-
-func (r *real) open(project, task string) (folder, error) {
-	var f folder
-	err := r.agent("start", map[string]any{"project": project, "task": task, "agent": task}, &f)
-	return f, err
-}
-
-func (r *real) landFolder(f folder, task string) (jigd.Landed, error) {
-	var out jigd.Landed
-	err := r.agent("land", map[string]any{"folder": f.Folder, "agent": task, "motive": task}, &out)
-	return out, err
-}
-
-func (r *real) release_(f folder, task string) error {
-	return r.agent("release", map[string]any{"folder": f.Folder, "agent": task}, nil)
-}
-
-// land hace lo que un agente: carpeta, archivos, `land` y `release`. El error es el que dio `land`.
+// land hace lo que un agente: entra los archivos sobre la punta por el socket, sin las guardas de jighub (solo las de jig). El
+// error es el que dio `land`.
 func (r *real) land(project, task string, files map[string]string) (jigd.Landed, error) {
-	f, err := r.open(project, task)
+	ctx := context.Background()
+	agent := jigd.New(r.s.Socket)
+	last, err := agent.Log(ctx, project, 0, 0, 1)
 	if err != nil {
 		return jigd.Landed{}, err
 	}
-	jigdtest.Write(r.t, f.Path, files)
-	out, err := r.landFolder(f, task)
-	if err != nil { // como un agente que se rinde: quita lo que escribió para poder soltar la carpeta
-		for rel := range files {
-			_ = os.Remove(filepath.Join(f.Path, filepath.FromSlash(rel)))
-		}
+	var in []jigd.LandFile
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		in = append(in, file(path, files[path]))
 	}
-	_ = r.release_(f, task)
-	return out, err
+	return agent.Land(ctx, jigd.LandInput{Project: project, Base: last.Tip, Files: in, Motive: task, Task: task, Agent: task})
 }
 
 // send hace lo que jighub (editor web, unir): `land` con los archivos en la petición, sobre la punta.
@@ -207,6 +170,26 @@ func TestRealSubidaDeCasiTodoElHueco(t *testing.T) {
 }
 
 // Usage y project_quota de verdad; un land que se pasa no entra ni se guarda; liberar espacio deja volver a entrar.
+// jig cuenta lo subido sin `land` contra el tope del proyecto y lo dice en `usage`; jighub lo suma.
+func TestRealSubidaSinEntrar(t *testing.T) {
+	r := newReal(t, 10)
+	ctx := context.Background()
+	ana := r.person("ana")
+	org := r.org("ana", "gratis", ana)
+	name := r.repo(org, "app")
+	before := r.balance(espacio.Person(ana.ID)).Used()
+	data := []byte(noise(mb))
+	hash := blake3.Sum256(data)
+	err := r.jd.Call(ctx, "blob_put", map[string]any{"project": name, "hash": hex.EncodeToString(hash[:]), "offset": 0, "data": data, "last": true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := r.balance(espacio.Person(ana.ID))
+	if st.Uploads() != int64(len(data)) || st.Used() != before+int64(len(data)) {
+		t.Fatalf("subidas %d, usado %d (antes %d)", st.Uploads(), st.Used(), before)
+	}
+}
+
 func TestRealTopeYLiberar(t *testing.T) {
 	const limit = 8 * mb
 	r := newReal(t, 8)
@@ -224,30 +207,15 @@ func TestRealTopeYLiberar(t *testing.T) {
 		t.Fatalf("tope puesto en jig: %d", q)
 	}
 
-	// Un solo land que se pasa (el tope del dueño es 8 MB; trae 9 MB en dos archivos por debajo del máximo por archivo).
-	before := r.usage(a)
-	_, err := r.land(a, "grande", map[string]string{"uno.dat": noise(9 * mb / 2), "dos.dat": noise(9 * mb / 2)})
-	if msg := refusal(t, err); !strings.Contains(msg, "no queda espacio") {
-		t.Fatalf("mensaje: %s", msg)
-	}
-	after := r.usage(a)
-	if after.Changes != before.Changes {
-		t.Fatalf("el land que se pasa entró: @%d", after.Changes)
-	}
-	if after.Billable() > limit {
-		t.Fatalf("el rechazo dejó %d bytes, más que el tope", after.Billable())
-	}
-	t.Logf("tras el rechazo: antes %d bytes, después %d (lo que cabía de la carpeta rechazada sigue guardado)", before.Billable(), after.Billable())
-
 	// Con adjuntos ocupando el resto, ni un cambio pequeño entra; al quitarlos vuelve a entrar.
 	rel := r.release(r.project(org, "solo-adjuntos"))
-	r.s.Import("ana-solo-adjuntos", map[string]string{"x": "x\n"})
+	r.s.Create("ana-solo-adjuntos", map[string]string{"x": "x\n"})
 	free := limit - r.balance(owner).Used()
 	if err := r.attach(org, rel, free-64<<10); err != nil {
 		t.Fatalf("el adjunto cabe: %v", err)
 	}
 	r.balance(owner)
-	_, err = r.land(a, "lleno", map[string]string{"tres.dat": noise(mb)})
+	_, err := r.land(a, "lleno", map[string]string{"tres.dat": noise(mb)})
 	refusal(t, err)
 	wantFull(t, r.attach(org, rel, mb))
 	if used, possible := r.total(a, "ana-solo-adjuntos"); used+free-64<<10 > limit || possible+free-64<<10 > limit {
@@ -258,6 +226,22 @@ func TestRealTopeYLiberar(t *testing.T) {
 	if _, err := r.land(a, "despues", map[string]string{"cuatro.dat": noise(mb / 2)}); err != nil {
 		t.Fatalf("liberado el espacio debe entrar: %v", err)
 	}
+
+	// Un solo land que se pasa (el tope del dueño es 8 MB; trae 9 MB en dos archivos por debajo del máximo por archivo). Va al final:
+	// lo que se subió con `blob_put` sigue contando contra el tope en jig hasta una hora, aunque el `land` se rechace.
+	before := r.usage(a)
+	_, err = r.land(a, "grande", map[string]string{"uno.dat": noise(9 * mb / 2), "dos.dat": noise(9 * mb / 2)})
+	if msg := refusal(t, err); !strings.Contains(msg, "no queda espacio") {
+		t.Fatalf("mensaje: %s", msg)
+	}
+	after := r.usage(a)
+	if after.Changes != before.Changes {
+		t.Fatalf("el land que se pasa entró: @%d", after.Changes)
+	}
+	if after.Billable() > limit {
+		t.Fatalf("el rechazo dejó %d bytes, más que el tope", after.Billable())
+	}
+	t.Logf("tras el rechazo: antes %d bytes, después %d", before.Billable(), after.Billable())
 
 	// Sin tope en la instalación, jighub quita los que puso.
 	r.qs.StorageBaseMB = 0
@@ -332,12 +316,12 @@ func TestRealDosProyectosALaVez(t *testing.T) {
 // El filtro de land de verdad: cada rechazo y cada aviso se traducen.
 func TestRealFiltro(t *testing.T) {
 	r := newReal(t, 512)
-	r.s.Import("f", map[string]string{"README.md": "x\n"})
+	r.s.Create("f", map[string]string{"README.md": "x\n"})
 	for name, c := range map[string]struct {
 		files map[string]string
 		want  []string
 	}{
-		"node_modules": {map[string]string{"web/node_modules/a.js": "x\n"}, []string{"web/node_modules/a.js", "node_modules/", "[land] allow"}},
+		"node_modules": {map[string]string{"web/node_modules/a.js": "x\n"}, []string{"web/node_modules/a.js", "node_modules/", ".jigignore"}},
 		"binario":      {map[string]string{"bin/app": "\x7fELF\x02\x01\x01\x00" + strings.Repeat("\x00", 200)}, []string{"binario compilado (ELF)"}},
 		"grande":       {map[string]string{"video.dat": noise(11 * mb)}, []string{"ocupa 11 MB y el máximo por archivo es 10 MB"}},
 	} {
@@ -369,7 +353,7 @@ func TestRealFiltro(t *testing.T) {
 	}
 }
 
-// En el tope no entra nada nuevo, pero borrar sí; la carpeta de un agente se suelta aunque su borrador no quepa, sin guardarlo (A20).
+// En el tope no entra nada nuevo, pero borrar sí.
 func TestRealEnElTope(t *testing.T) {
 	r := newReal(t, 8)
 	ana := r.person("ana")
@@ -383,26 +367,8 @@ func TestRealEnElTope(t *testing.T) {
 	r.balance(owner)
 
 	ctx := context.Background()
-	full, err := r.open(a, "lleno")
-	if err != nil {
-		t.Fatal(err)
-	}
-	jigdtest.Write(t, full.Path, map[string]string{"otro.dat": noise(2 * mb), "README.md": "cambiado\n"})
-	_, err = r.landFolder(full, "lleno")
+	_, err := r.land(a, "lleno", map[string]string{"otro.dat": noise(2 * mb), "README.md": "cambiado\n"})
 	refusal(t, err)
-	before := r.usage(a).Billable()
-	var freed struct {
-		DraftSaved *bool `json:"draft_saved"`
-	}
-	if err := r.agent("release", map[string]any{"folder": full.Folder, "agent": "lleno"}, &freed); err != nil {
-		t.Fatalf("en el tope la carpeta de un agente se debe poder soltar: %v", err)
-	}
-	if freed.DraftSaved == nil || *freed.DraftSaved {
-		t.Errorf("jig debe decir que no guardó el borrador que no cabe (draft_saved=%v)", freed.DraftSaved)
-	}
-	if after := r.usage(a).Billable(); after > before {
-		t.Errorf("soltar ocupó más: de %d a %d bytes", before, after)
-	}
 
 	// Lo que hace el editor web: en el tope lo nuevo no entra y un borrado sí.
 	_, err = r.send(a, "nuevo", file("mas.dat", noise(2*mb)))
@@ -447,29 +413,26 @@ func TestRealEnElTopeDeLaInstalacion(t *testing.T) {
 	}
 }
 
-// Lo que un `land` rechazado llegó a mandar puede seguir contando en `usage` sin que `gc` lo suelte (A20 en
-// docs/PETICIONES-A-JIG.md). La carpeta de un agente lo retiene; aquí se mira además el camino de jighub.
-func TestRealLoRechazadoSigueOcupando(t *testing.T) {
+// Lo que un `land` rechazado llegó a mandar no queda guardado en el proyecto: ni por el camino de un agente ni por el de jighub.
+func TestRealLoRechazadoNoSeGuarda(t *testing.T) {
 	r := newReal(t, 512)
-	r.s.Import("e", map[string]string{"README.md": "x\n"})
+	r.s.Create("e", map[string]string{"README.md": "x\n"})
 	_, err := r.land("e", "grande", map[string]string{"video.dat": noise(11 * mb)})
 	refusal(t, err)
-	r.s.Call("gc", map[string]any{"project": "e", "grace_s": 0, "repack": true})
-	u := r.usage("e")
-	if u.Billable() < 11*mb || u.Changes != 1 {
-		t.Fatalf("ya no se retiene: %+v", u)
-	}
-	_, err = r.send("e", "excluido", file("web/node_modules/x.dat", noise(2*mb))) // más de 3 MiB no viaja por aquí
+	_, err = r.send("e", "excluido", file("web/node_modules/x.dat", noise(2*mb)))
 	refusal(t, err)
 	r.s.Call("gc", map[string]any{"project": "e", "grace_s": 0, "repack": true})
-	t.Logf("por el camino de jighub, lo rechazado ocupa %d bytes", r.usage("e").Billable()-u.Billable())
+	if u := r.usage("e"); u.Billable() >= mb || u.Changes != 1 {
+		t.Fatalf("lo rechazado quedó en el proyecto: %+v", u)
+	}
+	t.Logf("usage tras los rechazos: %s", r.s.Call("usage", map[string]any{"project": "e"})) // `upload_bytes`: lo que espera su `land`
 }
 
 // El tope de contenido nuevo por land.
 func TestRealLandDemasiadoGrande(t *testing.T) {
 	newReal(t, 512) // salta con un jigd que no sabe de topes; uno anterior ni siquiera arranca con [intake]
 	r := newReal(t, 512, jigdtest.Config("[intake]\nland_max_mb = 1"))
-	r.s.Import("g", map[string]string{"README.md": "x\n"})
+	r.s.Create("g", map[string]string{"README.md": "x\n"})
 	_, err := r.land("g", "grande", map[string]string{"a.dat": noise(2 * mb)})
 	if msg := refusal(t, err); !strings.Contains(msg, "el máximo por cambio es 1 MB") {
 		t.Error(msg)

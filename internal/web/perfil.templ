@@ -76,7 +76,7 @@ templ publicProfilePage(vm PublicProfileVM) {
 						<p class="perfil-bio">{ vm.Who.Bio }</p>
 					}
 					@profileActions(vm)
-					if vm.Followers > 0 || vm.Following > 0 {
+					if vm.Followers > 0 || vm.Following > 0 || len(vm.Topics) > 0 {
 						<p class="perfil-red">
 							<a href={ templ.SafeURL(tabHref("/u/"+vm.Who.Handle, "seguidores")) }><b>{ itoaC(vm.Followers) }</b> { palabra(vm.Followers, "seguidor", "seguidores") }</a>
 							<a href={ templ.SafeURL(tabHref("/u/"+vm.Who.Handle, "siguiendo")) }><b>{ itoaC(vm.Following) }</b> siguiendo</a>
@@ -137,6 +137,9 @@ templ publicProfilePage(vm PublicProfileVM) {
 								@agentFilterChip(vm.AgentFilter)
 								@peopleList(vm.People, emptyPeople(vm.Following, vm.AgentFilter.On, "No sigue a nadie."))
 							</section>
+							if len(vm.Topics) > 0 {
+								@myTopics(vm.Who.Handle, vm.Topics)
+							}
 						default:
 							@profileSummary(vm)
 					}
@@ -193,9 +196,12 @@ templ profileActions(vm PublicProfileVM) {
 
 // profileAside va debajo de la identidad: logros, organizaciones y agentes.
 templ profileAside(vm PublicProfileVM) {
-	if len(vm.Logros) > 0 || len(vm.Orgs) > 0 || len(vm.Agents) > 0 || len(vm.Models) > 0 {
+	if len(vm.Logros) > 0 || len(vm.Orgs) > 0 || len(vm.Agents) > 0 || len(vm.Models) > 0 || vm.Fragments > 0 {
 		<div class="perfil-extra">
 			@logrosFila(vm.Logros)
+			if vm.Fragments > 0 {
+				<p><a href={ templ.SafeURL("/u/" + vm.Who.Handle + "/fragmentos") }>{ countLabel(vm.Fragments, "fragmento público", "fragmentos públicos") }</a></p>
+			}
 			if len(vm.Orgs) > 0 {
 				<section aria-labelledby="org-t">
 					<h2 id="org-t">Organizaciones</h2>
@@ -466,4 +472,25 @@ templ profileStarred(vm PublicProfileVM) {
 			</p>
 		</section>
 	}
+}
+
+// Los temas seguidos, que solo ve su dueño (temas.go).
+templ myTopics(handle string, topics []string) {
+	<section class="seccion" aria-labelledby="temas-t">
+		<h2 id="temas-t">Temas que sigues</h2>
+		<p>Solo tú ves esta lista.</p>
+		<ul role="list">
+			for _, t := range topics {
+				<li>
+					<form method="post" action="/temas/seguir">
+						<a href={ templ.SafeURL("/?tema=" + t) }>{ t }</a>
+						<input type="hidden" name="tema" value={ t }/>
+						<input type="hidden" name="accion" value="quitar"/>
+						<input type="hidden" name="volver" value={ tabHref("/u/"+handle, "siguiendo") }/>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Dejar de seguir", Type: "submit", Attrs: templ.Attributes{"aria-label": "Dejar de seguir el tema " + t}})
+					</form>
+				</li>
+			}
+		</ul>
+	</section>
 }

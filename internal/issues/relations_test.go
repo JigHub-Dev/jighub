@@ -338,3 +338,43 @@ func TestBulkRelations(t *testing.T) {
 		t.Fatalf("relaciones de #2: %+v %v", rel, err)
 	}
 }
+
+func TestOriginalListsItsDuplicates(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	ana := conv.User(e.ana.ID, "ana")
+	open(t, e, 3)
+	for _, n := range []int{3, 2} {
+		if err := e.svc.Close(ctx, e.cp, n, ana, issues.Duplicate, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rel, err := e.svc.Relations(ctx, e.cp, 1)
+	if err != nil || len(rel.Duplicates) != 2 || rel.Duplicates[0].Number != 2 || rel.Duplicates[1].Number != 3 || rel.MoreDuplicates {
+		t.Fatalf("duplicados = %+v %v", rel.Duplicates, err)
+	}
+	if got := eventKinds(t, e, 1); len(got) != 2 || got[0] != "dup_added" {
+		t.Fatalf("historia del original = %v", got)
+	}
+	// Reabrir lo quita, por cualquiera de los dos caminos.
+	if err := e.svc.Reopen(ctx, e.cp, 2, ana); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.ReopenAs(ctx, e.cp, 3, ana, true, false); err != nil {
+		t.Fatal(err)
+	}
+	rel, err = e.svc.Relations(ctx, e.cp, 1)
+	if err != nil || len(rel.Duplicates) != 0 {
+		t.Fatalf("tras reabrir = %+v %v", rel.Duplicates, err)
+	}
+	if got := eventKinds(t, e, 1); len(got) != 4 || got[3] != "dup_removed" {
+		t.Fatalf("historia del original = %v", got)
+	}
+	// Cerrar por otro motivo no lo cuenta.
+	if err := e.svc.Close(ctx, e.cp, 2, ana, issues.NotPlanned, 0); err != nil {
+		t.Fatal(err)
+	}
+	if rel, _ = e.svc.Relations(ctx, e.cp, 1); len(rel.Duplicates) != 0 {
+		t.Fatalf("no es un duplicado: %+v", rel.Duplicates)
+	}
+}

@@ -1,6 +1,8 @@
 package web
 
 import (
+	"slices"
+
 	"jighub/internal/migrate"
 	"jighub/internal/onboarding"
 )
@@ -30,6 +32,24 @@ func termsFor(origin, label string) migrateTerms {
 				"Un token de acceso de solo lectura (permiso read_api) quita ese tope y trae los privados." + tokenKept,
 			ServerHint: "Vacío es gitlab.com. Para una instalación propia, su dirección https, como https://git.empresa.com. Solo se conecta a direcciones públicas.",
 		}
+	case "gitea":
+		return migrateTerms{
+			Pulls:       "pull requests",
+			RepoExample: "https://codeberg.org/organizacion/proyecto",
+			RepoHint:    "La dirección completa del repositorio, o dueño/repo si escribes el servidor abajo.",
+			TokenHint: "Sin token solo se ven los repositorios públicos. Un token de solo lectura (repositorios, issues, organizaciones y usuarios) trae los privados." +
+				tokenKept,
+			ServerHint: "La dirección https de la instalación, como https://codeberg.org o, si está bajo una subruta, https://empresa.com/gitea. No hace falta si arriba pegaste la dirección completa. Solo se conecta a direcciones públicas.",
+		}
+	case "bitbucket":
+		return migrateTerms{
+			Pulls:       "pull requests",
+			RepoExample: "workspace/repositorio",
+			RepoHint: "Como workspace/repositorio o con la dirección de bitbucket.org. Bitbucket Cloud no tiene etiquetas ni versiones, y retiró sus issues y sus wikis " +
+				"en agosto de 2026: se traen el código y los pull requests cerrados.",
+			TokenHint: "Sin token solo se ven los repositorios públicos, con 60 peticiones por hora. Un API token de Atlassian o un token de acceso de solo lectura " +
+				"(repositorios y pull requests) trae los privados; las app passwords ya no sirven." + tokenKept,
+		}
 	}
 	return migrateTerms{
 		Pulls:       "pull requests",
@@ -46,6 +66,11 @@ func (s *Server) onboardingPolicy() onboarding.Policy {
 		return onboarding.Policy{}
 	}
 	return s.onb.Policy
+}
+
+// offersIssues dice si entre las piezas están los issues: sin ellos no se pregunta por los cerrados.
+func offersIssues(pieces []PieceOpt) bool {
+	return slices.ContainsFunc(pieces, func(p PieceOpt) bool { return p.Key == migrate.PieceIssues })
 }
 
 // pullHint es lo que se explica de la pieza de pull requests en el formulario de cada origen.

@@ -23,6 +23,9 @@ func discHref(vm DiscussionsVM, cat, state, sort string) string {
 	if vm.AgentFilter.On {
 		q.Set(agentsParam, agentsHide)
 	}
+	if vm.Label != "" {
+		q.Set("etiqueta", vm.Label)
+	}
 	if len(q) == 0 {
 		return vm.Ref.Base() + "/discusiones"
 	}
@@ -44,125 +47,118 @@ templ discussionListView(vm DiscussionsVM) {
 					<p>Preguntas, ideas y novedades de { vm.Ref.Project.Name }. Lo que pide trabajo concreto va a un issue; aquí se conversa antes.</p>
 				</div>
 				<div class="pagina-acciones">
-					if !vm.Off {
-						if vm.LoggedIn {
-							@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nueva discusión", Href: vm.Ref.Base() + "/discusiones/nueva", Icon: "plus"})
-						} else {
-							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Entra para participar", Href: "/entrar", Icon: "log-in"})
-						}
-						if vm.CanModerate {
-							@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Categorías", Href: vm.Ref.Base() + "/ajustes/discusiones", Icon: "sliders-horizontal"})
-						}
-						if vm.FeedHref != "" {
-							@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Feed Atom", Href: vm.FeedHref, Icon: "rss"})
-						}
+					if vm.LoggedIn {
+						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nueva discusión", Href: vm.Ref.Base() + "/discusiones/nueva", Icon: "plus"})
+					} else {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Entra para participar", Href: "/entrar", Icon: "log-in"})
+					}
+					if vm.CanModerate {
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Categorías", Href: vm.Ref.Base() + "/ajustes/discusiones", Icon: "sliders-horizontal"})
+					}
+					if vm.FeedHref != "" {
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Feed Atom", Href: vm.FeedHref, Icon: "rss"})
 					}
 				</div>
 			</header>
-			if vm.Off {
-				@ui.EmptyState("Las discusiones están apagadas", "Quien mantiene el proyecto las desactivó. Puedes abrir un issue.", offAction(vm))
-			} else {
-				<div class="disc-barra">
-					<ul class="disc-cats" role="list" aria-label="Categorías">
-						<li><a class="disc-cat" href={ templ.SafeURL(catHref(vm, "")) } aria-current={ boolStr(vm.Active == "") }>Todas</a></li>
-						for _, c := range vm.Cats {
-							<li><a class="disc-cat" title={ c.Help } href={ templ.SafeURL(catHref(vm, c.Slug)) } aria-current={ boolStr(vm.Active == c.Slug) }>{ c.Name }</a></li>
-						}
-					</ul>
-					<form class="explorar-busca" method="get" action={ templ.SafeURL(vm.Ref.Base() + "/discusiones") } role="search">
-						if vm.Active != "" {
-							<input type="hidden" name="categoria" value={ vm.Active }/>
-						}
-						if vm.AgentFilter.On {
-							<input type="hidden" name="agentes" value="ocultar"/>
-						}
-						<input class="entrada" type="search" name="q" value={ vm.Text } placeholder="Buscar por título" aria-label="Buscar discusiones"/>
-					</form>
-				</div>
-				<div class="disc-filtros">
-					<ul class="disc-cats" role="list" aria-label="Estado">
-						<li><a class="disc-cat" href={ templ.SafeURL(stateHref(vm, "")) } aria-current={ boolStr(vm.State == "") }>Todas</a></li>
-						<li><a class="disc-cat" href={ templ.SafeURL(stateHref(vm, "abierta")) } aria-current={ boolStr(vm.State == "abierta") }>Abiertas</a></li>
-						<li><a class="disc-cat" href={ templ.SafeURL(stateHref(vm, "cerrada")) } aria-current={ boolStr(vm.State == "cerrada") }>Cerradas</a></li>
-					</ul>
-					<ul class="disc-cats" role="list" aria-label="Orden">
-						<li><a class="disc-cat" href={ templ.SafeURL(discSortHref(vm, "")) } aria-current={ boolStr(vm.Sort == "") }>Recientes</a></li>
-						<li><a class="disc-cat" href={ templ.SafeURL(discSortHref(vm, "votos")) } aria-current={ boolStr(vm.Sort == "votos") }>Más votadas</a></li>
-					</ul>
-					@agentFilterChip(vm.AgentFilter)
-				</div>
-				if len(vm.Rows) == 0 && (vm.Text != "" || vm.State != "" || vm.Active != "" || vm.AgentFilter.On) {
-					@ui.EmptyState("Ninguna discusión coincide", "Prueba con otra palabra o quita los filtros.", discClearFilters(vm))
-				} else if len(vm.Rows) == 0 {
-					@ui.EmptyState("Todavía no hay discusiones aquí", "Abre la primera: una pregunta, una idea o algo que mostrar.", newDiscAction(vm))
-				} else {
-					<ul class="filas disc-lista" role="list">
-						for _, d := range vm.Rows {
-							<li class="fila disc-fila">
-								<div class="fila-id">
-									<div>
-										<a class="disc-titulo" href={ templ.SafeURL(d.Href) }>{ d.Title }</a>
-										<small class="datos-linea">
-											<span>{ d.Category }</span>
-											if d.AuthorAgent {
-												@ui.CuentaFirmada(d.Author, true, d.AuthorID)
-											} else {
-												<span>{ "@" + d.Author }</span>
-											}
-											@ui.TimeEl(d.At)
-										</small>
-									</div>
-								</div>
-								<div class="fila-datos">
-									<span class="disc-votos" title="Votos a favor">
-										@ui.Icon("chevron-up")
-										<span>{ itoaC(d.Votes) }</span>
-										<span class="sr">{ pluralWord(d.Votes, "voto a favor", "votos a favor") }</span>
-									</span>
-									if d.Poll {
-										@ui.PillIcon("accion", "chart-column", "Encuesta")
-									}
-									if d.Issue > 0 {
-										@ui.PillIcon("neutro", "circle-dot", "Convertida")
-									}
-									if d.Pinned {
-										@ui.PillIcon("accion", "pin", "Fijada")
-									}
-									if d.Hidden {
-										@ui.PillIcon("aviso", "ban", "Oculta")
-									}
-									if d.Locked {
-										@ui.PillIcon("neutro", "lock", "Bloqueada")
-									}
-									if d.Question && d.Answered {
-										@ui.PillIcon("ok", "circle-check", "Respondida")
-									} else if d.Closed && d.Issue == 0 {
-										@ui.PillIcon("neutro", "check", "Cerrada")
-									}
-									<span title="Respuestas">{ itoaC(d.Comments) } { pluralWord(d.Comments, "respuesta", "respuestas") }</span>
-								</div>
-							</li>
-						}
-					</ul>
-					if vm.Prev != "" || vm.Next != "" {
-						<nav class="mas-viejos" aria-label="Páginas">
-							if vm.Prev != "" {
-								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Href: vm.Prev, Icon: "arrow-left"})
-							}
-							if vm.Next != "" {
-								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Href: vm.Next, Icon: "arrow-right"})
-							}
-						</nav>
+			<div class="disc-barra">
+				<ul class="disc-cats" role="list" aria-label="Categorías">
+					<li><a class="disc-cat" href={ templ.SafeURL(catHref(vm, "")) } aria-current={ boolStr(vm.Active == "") }>Todas</a></li>
+					for _, c := range vm.Cats {
+						<li><a class="disc-cat" title={ c.Help } href={ templ.SafeURL(catHref(vm, c.Slug)) } aria-current={ boolStr(vm.Active == c.Slug) }>{ c.Name }</a></li>
 					}
+				</ul>
+				<form class="explorar-busca" method="get" action={ templ.SafeURL(vm.Ref.Base() + "/discusiones") } role="search">
+					if vm.Active != "" {
+						<input type="hidden" name="categoria" value={ vm.Active }/>
+					}
+					if vm.AgentFilter.On {
+						<input type="hidden" name="agentes" value="ocultar"/>
+					}
+					if vm.Label != "" {
+						<input type="hidden" name="etiqueta" value={ vm.Label }/>
+					}
+					<input class="entrada" type="search" name="q" value={ vm.Text } placeholder="Buscar por título" aria-label="Buscar discusiones"/>
+				</form>
+			</div>
+			<div class="disc-filtros">
+				<ul class="disc-cats" role="list" aria-label="Estado">
+					<li><a class="disc-cat" href={ templ.SafeURL(stateHref(vm, "")) } aria-current={ boolStr(vm.State == "") }>Todas</a></li>
+					<li><a class="disc-cat" href={ templ.SafeURL(stateHref(vm, "abierta")) } aria-current={ boolStr(vm.State == "abierta") }>Abiertas</a></li>
+					<li><a class="disc-cat" href={ templ.SafeURL(stateHref(vm, "cerrada")) } aria-current={ boolStr(vm.State == "cerrada") }>Cerradas</a></li>
+				</ul>
+				<ul class="disc-cats" role="list" aria-label="Orden">
+					<li><a class="disc-cat" href={ templ.SafeURL(discSortHref(vm, "")) } aria-current={ boolStr(vm.Sort == "") }>Recientes</a></li>
+					<li><a class="disc-cat" href={ templ.SafeURL(discSortHref(vm, "votos")) } aria-current={ boolStr(vm.Sort == "votos") }>Más votadas</a></li>
+				</ul>
+				@discussionLabelFilter(vm)
+				@agentFilterChip(vm.AgentFilter)
+			</div>
+			if len(vm.Rows) == 0 && (vm.Text != "" || vm.State != "" || vm.Active != "" || vm.AgentFilter.On || vm.Label != "") {
+				@ui.EmptyState("Ninguna discusión coincide", "Prueba con otra palabra o quita los filtros.", discClearFilters(vm))
+			} else if len(vm.Rows) == 0 {
+				@ui.EmptyState("Todavía no hay discusiones aquí", "Abre la primera: una pregunta, una idea o algo que mostrar.", newDiscAction(vm))
+			} else {
+				<ul class="filas disc-lista" role="list">
+					for _, d := range vm.Rows {
+						<li class="fila disc-fila">
+							<div class="fila-id">
+								<div>
+									<a class="disc-titulo" href={ templ.SafeURL(d.Href) }>{ d.Title }</a>
+									<small class="datos-linea">
+										<span>{ d.Category }</span>
+										if d.AuthorAgent {
+											@ui.CuentaFirmada(d.Author, true, d.AuthorID)
+										} else {
+											<span>{ "@" + d.Author }</span>
+										}
+										@ui.TimeEl(d.At)
+									</small>
+									@discussionRowLabels(vm, d)
+								</div>
+							</div>
+							<div class="fila-datos">
+								<span class="disc-votos" title="Votos a favor">
+									@ui.Icon("chevron-up")
+									<span>{ itoaC(d.Votes) }</span>
+									<span class="sr">{ pluralWord(d.Votes, "voto a favor", "votos a favor") }</span>
+								</span>
+								if d.Poll {
+									@ui.PillIcon("accion", "chart-column", "Encuesta")
+								}
+								if d.Issue > 0 {
+									@ui.PillIcon("neutro", "circle-dot", "Convertida")
+								}
+								if d.Pinned {
+									@ui.PillIcon("accion", "pin", "Fijada")
+								}
+								if d.Hidden {
+									@ui.PillIcon("aviso", "ban", "Oculta")
+								}
+								if d.Locked {
+									@ui.PillIcon("neutro", "lock", "Bloqueada")
+								}
+								if d.Question && d.Answered {
+									@ui.PillIcon("ok", "circle-check", "Respondida")
+								} else if d.Closed && d.Issue == 0 {
+									@ui.PillIcon("neutro", "check", "Cerrada")
+								}
+								<span title="Respuestas">{ itoaC(d.Comments) } { pluralWord(d.Comments, "respuesta", "respuestas") }</span>
+							</div>
+						</li>
+					}
+				</ul>
+				if vm.Prev != "" || vm.Next != "" {
+					<nav class="mas-viejos" aria-label="Páginas">
+						if vm.Prev != "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Href: vm.Prev, Icon: "arrow-left"})
+						}
+						if vm.Next != "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Href: vm.Next, Icon: "arrow-right"})
+						}
+					</nav>
 				}
 			}
 		</div>
-	}
-}
-
-templ offAction(vm DiscussionsVM) {
-	if vm.CanSettings {
-		@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Encenderlas en Ajustes", Href: vm.Ref.Base() + "/ajustes/presentacion", Icon: "ajustes"})
 	}
 }
 
@@ -196,8 +192,10 @@ templ discussionFormView(vm DiscussionFormVM) {
 				<p class="mut">Tienes un cupo diario de discusiones según tu reputación en esta instalación; si lo agotas te decimos cuándo vuelve.</p>
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Abrir la discusión", Type: "submit"})
+					@previewButton(vm.Ref.Base(), false)
 					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: vm.Ref.Base() + "/discusiones"})
 				</div>
+				@previewArea()
 			</form>
 		</div>
 	}
@@ -236,9 +234,11 @@ templ discussionView_(vm DiscussionVM) {
 						if vm.AuthorAgent {
 							@ui.AgenteDeCuenta(vm.D.AuthorName, vm.D.AuthorID)
 						}
+						@relacionAutor(vm.CV.X.Relaciones.Opened(vm.D.AuthorID))
 					</span>
 					@ui.TimeEl(vm.D.CreatedAt.Time)
 				</div>
+				@discussionLabels(vm)
 				<div class="disc-acciones">
 					@voteControl(vm, "", vm.Votes, vm.Voted)
 					if vm.Converted > 0 {
@@ -247,11 +247,18 @@ templ discussionView_(vm DiscussionVM) {
 							<a href={ templ.SafeURL(vm.ConvertedHref) }>{ "Issue #" + itoaC(vm.Converted) }</a>
 						</span>
 					}
+					@discussionFromIssue(vm)
+					@discussionReleaseLink(vm)
 				</div>
 			</header>
 			<div class="disc-cuerpo">
-				<section class="caja">
+				<section class="caja" id="descripcion" data-citable>
 					<div class="caja-cuerpo">
+						if citableView(vm.CV.X.Conv.Description) {
+							<div class="com-menu-flota">
+								@commentMenu(discussionThreadVM(vm), vm.CV.X.Conv.Description, "de la descripción", "#descripcion")
+							</div>
+						}
 						if d := vm.CV.X.Conv.Description; d.Hidden != nil {
 							@hiddenDescription(discussionThreadVM(vm), d)
 						} else if vm.DescHTML != "" {
@@ -273,6 +280,10 @@ templ discussionView_(vm DiscussionVM) {
 								}
 								@threadView(discussionThreadVM(vm), *e.Thread)
 							</div>
+						} else if e.Event != nil && (e.Event.Kind == "labeled" || e.Event.Kind == "unlabeled") {
+							@eventView(discussionThreadVM(vm), *e.Event)
+						} else if e.More != nil {
+							@moreEntries(vm.CV, *e.More)
 						}
 					}
 				</div>
@@ -282,8 +293,10 @@ templ discussionView_(vm DiscussionVM) {
 						<textarea class="entrada" id="nueva-respuesta" name="body" rows="5" required maxlength="40000" data-enviar-con-cmd placeholder="Responde. Markdown; @nombre avisa a alguien."></textarea>
 						<div class="form-acciones">
 							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Responder", Type: "submit"})
+							@previewButton(vm.Ref.Base(), false)
 							<span class="mut composer-ayuda"><kbd>⌘</kbd> <kbd>↵</kbd> envía</span>
 						</div>
+						@previewArea()
 					</form>
 				} else if vm.Locked {
 					<p class="mut">Esta discusión está bloqueada: ya no admite respuestas.</p>
@@ -292,6 +305,7 @@ templ discussionView_(vm DiscussionVM) {
 				} else {
 					<p class="mut">Tu rol o un bloqueo en este proyecto no permite participar.</p>
 				}
+				@discussionSubscriptionPanel(vm)
 				if vm.LoggedIn {
 					<section class="seccion" aria-label="Acciones">
 						if vm.CanConvert && vm.D.Hidden {
@@ -320,12 +334,13 @@ templ discussionView_(vm DiscussionVM) {
 							if vm.CanModerate {
 								@modAction(vm.Base, "bloquear", "desbloquear", vm.Locked, "Bloquear", "Desbloquear", "lock")
 								if vm.D.Pinned || !vm.D.Hidden {
-									@modAction(vm.Base, "fijar", "desfijar", vm.D.Pinned, "Fijar", "Desfijar", "pin")
+									@modAction(vm.Base, "fijar", "desfijar", vm.D.Pinned, "Fijar arriba y en el inicio", "Desfijar", "pin")
 								}
 								@modAction(vm.Base, "ocultar", "mostrar", vm.D.Hidden, "Ocultar", "Mostrar", "ban")
 							}
 							<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Base + "/reportar") }>@ui.Icon("flag")<span>Reportar la discusión</span></a>
 						</div>
+						@discussionMoveForm(vm)
 					</section>
 				}
 			</div>

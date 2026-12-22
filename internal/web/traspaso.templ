@@ -1,0 +1,83 @@
+package web
+
+import (
+	"jighub/internal/authz"
+	"jighub/internal/web/ui"
+)
+
+templ transferPage(vm TransferVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Traspasar { vm.Ref.Project.Name }</h1>
+					<p>Hoy es de { vm.Ref.Org.Slug }. Lo decide un dueño de esa organización.</p>
+				</div>
+			</header>
+			@projSettingsTabs(vm.ProjectSettingsVM)
+			<section class="seccion" aria-labelledby="sig-t">
+				<h2 id="sig-t">Lo que se va con el proyecto</h2>
+				<p>
+					Código, historia, issues, propuestas, discusiones, wiki, versiones y sus ajustes. La dirección de antes lleva a la nueva a quien
+					pueda verlo y queda reservada: nadie más puede crear { vm.Ref.Org.Slug }/{ vm.Ref.Project.Slug }.
+				</p>
+				<p>
+					Desde ese momento mandan las reglas del destino: visibilidad, redes permitidas, inicio de sesión y revisión.
+					if vm.Ref.Project.Visibility == "internal" {
+						<strong>Hoy es interno y quedará privado.</strong>
+					}
+				</p>
+			</section>
+			<section class="seccion" aria-labelledby="acc-t">
+				<h2 id="acc-t">Quién conserva el acceso</h2>
+				<p>
+					Quien lo tenía por ser de { vm.Ref.Org.Slug } o de uno de sus equipos lo pierde. Lo dado persona a persona se conserva, salvo a
+					quien el destino tenga bloqueado. Tú quedas como dueño del proyecto.
+				</p>
+				if len(vm.Preview.Kept) == 0 {
+					<p class="mut">Hoy nadie tiene acceso dado persona a persona.</p>
+				} else {
+					<ul>
+						for _, k := range vm.Preview.Kept {
+							<li><a href={ templ.SafeURL("/" + k.Handle) }>{ k.Handle }</a>: { authz.Role(k.Role).Label() }</li>
+						}
+					</ul>
+				}
+			</section>
+			if len(vm.Losses()) > 0 {
+				<section class="seccion" aria-labelledby="per-t">
+					<h2 id="per-t">Lo que se borra o se quita</h2>
+					<ul>
+						for _, line := range vm.Losses() {
+							<li>{ line }</li>
+						}
+					</ul>
+				</section>
+			}
+			<section class="seccion" aria-labelledby="tra-t">
+				<h2 id="tra-t">A quién se lo pasas</h2>
+				if vm.Archived {
+					@ui.Flash("aviso", "Está archivado: reábrelo en Ajustes, Avanzado, antes de traspasarlo.")
+				} else if len(vm.Targets) == 0 {
+					<p class="mut">No puedes crear proyectos en ninguna otra organización, así que no hay a dónde llevarlo directamente.</p>
+				} else {
+					<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/traspasar") } class="form" autocomplete="off">
+						@ui.Field(ui.FieldProps{ID: "t-dest", Label: "Nueva dueña"}) {
+							<select class="entrada" id="t-dest" name="destino" required>
+								<option value="">Elige una</option>
+								for _, o := range vm.Targets {
+									<option value={ o.Slug }>{ o.Slug }</option>
+								}
+							</select>
+						}
+						@ui.Field(ui.FieldProps{ID: "t-conf", Label: "Escribe " + vm.Ref.Project.Slug + " para confirmar"}) {
+							<input class="entrada mono" id="t-conf" name="confirmar" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required/>
+						}
+						<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Traspasar el proyecto", Type: "submit"})</div>
+					</form>
+				}
+			</section>
+			@transferAskSection(vm)
+		</div>
+	}
+}

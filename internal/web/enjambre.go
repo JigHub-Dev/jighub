@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"sort"
 	"time"
@@ -40,7 +39,6 @@ type SwarmCard struct {
 	Running  time.Time // comando en marcha desde
 	Seen     time.Time // último latido
 	Recent   []LandRef
-	Authors  []FolderAuthor // carpeta compartida (P14): lo de cada agente
 	// P14: la carpeta de un subagente (su `Agent` es el agent_path) cuelga de la del agente que lo lanzó.
 	Subtask     string
 	Parent      string      // carpeta del padre; vacía en una sesión raíz
@@ -218,9 +216,6 @@ func (s *Server) swarmVM(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 			c.presence(f.Presence, raw.Board.NowMs)
 		}
 		c.Recent = byAgent[c.Agent]
-		if !c.NoFolder {
-			c.Authors = s.folderAuthors(ctx, ref.Project, f.Folder)
-		}
 		busy[c.Agent] = true
 		cards = append(cards, c)
 	}
@@ -342,52 +337,4 @@ func (s *Server) touch(ref ProjectRef) {
 	if s.vivo.watch != nil {
 		s.vivo.watch.Touch(ref.Project.JigdProject)
 	}
-}
-
-// FolderAuthor es lo que escribió un agente en una carpeta compartida (P14).
-type FolderAuthor struct {
-	Agent, Task string
-	Files       []string
-	More        int
-	Shared      int // cuántos de sus archivos tocó también otro
-}
-
-const authorFiles = 8
-
-// folderAuthors reparte el borrador de una carpeta entre los agentes que la escriben, según jig (`authorship`). Vacío salvo que
-// haya al menos dos: una carpeta de un solo agente ya lo dice en su cabecera.
-func (s *Server) folderAuthors(ctx context.Context, p store.Project, folder string) []FolderAuthor {
-	files, err := memo(s.cache, "autoria:"+jigKey(p)+":"+folder, 4*time.Second, func() ([]jigd.AuthoredFile, error) {
-		return s.jd.Authorship(ctx, p.JigdProject, folder)
-	})
-	if err != nil {
-		slog.Warn("enjambre: autoría de la carpeta", "carpeta", folder, "error", err)
-		return nil
-	}
-	at := map[string]int{}
-	var out []FolderAuthor
-	for _, f := range files {
-		i, ok := at[f.Owner]
-		if !ok {
-			i = len(out)
-			at[f.Owner] = i
-			out = append(out, FolderAuthor{Agent: f.Owner})
-		}
-		a := &out[i]
-		if a.Task == "" && f.Task != nil {
-			a.Task = *f.Task
-		}
-		if f.Shared {
-			a.Shared++
-		}
-		if len(a.Files) < authorFiles {
-			a.Files = append(a.Files, f.Path)
-		} else {
-			a.More++
-		}
-	}
-	if len(out) < 2 {
-		return nil
-	}
-	return out
 }

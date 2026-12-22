@@ -1,6 +1,6 @@
 -- name: InsertWebhook :one
-INSERT INTO webhooks (org_id, project_id, name, url, format, events, secret_sealed, secret_hint, created_by, labels)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+INSERT INTO webhooks (org_id, project_id, name, url, format, events, secret_sealed, secret_hint, created_by, labels, body_template)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 RETURNING *;
 
 -- name: GetWebhook :one
@@ -19,10 +19,14 @@ WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2) AND active AND pau
 ORDER BY created_at, id;
 
 -- name: UpdateWebhook :one
-UPDATE webhooks SET name = $2, url = $3, format = $4, events = $5, labels = $6, updated_at = now() WHERE id = $1 RETURNING *;
+UPDATE webhooks SET name = $2, url = $3, format = $4, events = $5, labels = $6, body_template = $7, updated_at = now() WHERE id = $1 RETURNING *;
 
 -- name: SetWebhookSecret :exec
 UPDATE webhooks SET secret_sealed = $2, secret_hint = $3, updated_at = now() WHERE id = $1;
+
+-- name: SetWebhookTelegram :one
+-- El chat y el token cifrado de un webhook de Telegram; vacíos al pasar a otro formato.
+UPDATE webhooks SET telegram_chat = $2, token_sealed = $3, updated_at = now() WHERE id = $1 RETURNING *;
 
 -- name: SetWebhookActive :one
 UPDATE webhooks SET active = $2, paused_at = NULL, paused_reason = '', failures = 0, updated_at = now() WHERE id = $1 RETURNING *;

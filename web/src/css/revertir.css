@@ -14,3 +14,22 @@
 .rev-archivos summary .ed-cuenta { flex: none; margin-left: auto }
 .rev-archivos summary:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px }
 .rev-nombre { display: grid; gap: 2px; min-width: 0; font-size: var(--t-pequeno); overflow-wrap: anywhere }
+
+/* Revertir varios (internal/web/revertir_varios.templ). */
+.var-pasos { margin-top: var(--e4) }
+.var-pasos h2 { margin: 0 0 var(--e3); font: 600 var(--t-cuerpo)/1.3 var(--f-ui) }
+.var-pasos > ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e3); margin: 0 0 var(--e4); padding: 0; list-style: none }
+.var-paso { padding: var(--e3) var(--e4); font-size: var(--t-pequeno); line-height: 1.5; overflow-wrap: anywhere }
+.var-cab { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3) }
+.var-cab .var-motivo { flex: 1 1 14rem; min-width: 0 }
+.var-nota, .var-quitar, .var-posteriores p { margin: var(--e2) 0 0 }
+.var-archivos ul, .var-posteriores ul { display: grid; gap: var(--e1); margin: var(--e1) 0 0; padding: 0; list-style: none }
+.var-posteriores li { display: flex; flex-wrap: wrap; gap: 0 var(--e2) }
+.var-archivos summary, .var-elegir > summary { display: flex; align-items: center; gap: var(--e2); min-height: 44px; cursor: pointer }
+.var-archivos[open] > summary .i, .var-elegir[open] > summary .i { transform: rotate(90deg) }
+.var-archivos summary:focus-visible, .var-elegir > summary:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px }
+.var-elegir { margin-top: var(--e5) }
+.var-lista { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; border: 0 }
+.var-lista legend { padding: 0; margin-bottom: var(--e2); font-weight: 600 }
+.var-lista label { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 0 var(--e3); min-height: 44px; padding: var(--e2) 0; border-bottom: 1px solid var(--borde); font-size: var(--t-pequeno); overflow-wrap: anywhere; cursor: pointer }
+.var-lista label .mut { grid-column: 3 }

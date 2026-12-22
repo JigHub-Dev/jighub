@@ -31,6 +31,8 @@ import (
 
 // fakeState es lo que el jigd de juguete recuerda de las operaciones de escritura de P6 y P11.
 type fakeState struct {
+	// hook contesta antes que el jigd de juguete las operaciones que diga (ok); se llama con mu tomado.
+	hook         func(op string, args map[string]any) (res any, e *jigd.Error, ok bool)
 	mu           sync.Mutex
 	copies       []string
 	lastCopy     map[string]any
@@ -132,6 +134,11 @@ func fakeJigd(t *testing.T, blobDir string) *jigd.Client {
 		if st.down {
 			return nil, errDropped
 		}
+		if st.hook != nil {
+			if res, e, ok := st.hook(op, args); ok {
+				return res, e
+			}
+		}
 		switch op {
 		case "trunks": // solo `principal`, con la forma que da jig
 			return map[string]any{"project": "jig", "open": 1, "max": 8, "trunks": []any{map[string]any{"name": "principal", "state": "abierto", "purpose": "", "origin": nil,
@@ -187,10 +194,6 @@ func fakeJigd(t *testing.T, blobDir string) *jigd.Client {
 			q, _ := args["quota_bytes"].(float64)
 			st.quotas[name] = int64(q)
 			return map[string]any{"project": name}, nil
-		case "start": // unir una propuesta: una carpeta de trabajo de verdad (vacía) donde se escriben sus archivos
-			dir := filepath.Join(blobDir, "merge-work")
-			_ = os.MkdirAll(dir, 0o755)
-			return map[string]any{"folder": "jig-merge", "path": dir, "status": "ready", "base_tx": 3, "tip": 3, "behind": 0}, nil
 		case "land": // unir una propuesta; con dry_run es la sonda de act_as
 			if args["dry_run"] == true {
 				return map[string]any{"dry_run": true, "landed": false, "clean": true}, nil

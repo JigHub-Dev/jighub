@@ -45,6 +45,14 @@ func codeJigd(t *testing.T) *jigd.Client {
 		2: {"a.go": "package a\n\nfunc A() {}\nfunc B() {}\n", "README.md": "# Hola\n\nVer [a](a.go).\n"},
 		3: {"a.go": "package a\n\nfunc A() { x() }\nfunc B() {}\n", "README.md": "# Hola\n\nVer [a](a.go).\n"},
 	}
+	// Para las citas de líneas (code_lineas_test.go): uno largo y otro con claves de mentira, partidas para que no salten aquí.
+	var largo strings.Builder
+	for i := 1; i <= 100; i++ {
+		largo.WriteString("linea " + strconv.Itoa(i) + "\n")
+	}
+	versions[3]["largo.txt"] = largo.String()
+	versions[3]["claves.go"] = "package a\n\nconst t = \"jh_pat_" + tokenDeMentira + "\"\n\nconst k = `-----BEGIN " + "PRIVATE KEY-----\n" +
+		pemDeMentira + "\n" + pemDeMentira + "\n-----END PRIVATE KEY-----`\nconst fin = 1\n"
 	agents := map[int]string{1: "ana", 2: "ana", 3: "luis"}
 	motives := map[int]string{1: "crea el paquete", 2: "añade B", 3: "A llama a x"}
 	touched := map[int][]map[string]any{

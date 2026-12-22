@@ -1,0 +1,41 @@
+package web
+
+import "jighub/internal/web/ui"
+
+templ sectionsPage(vm SectionsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de { vm.Ref.Project.Name }</h1>
+					<p>Qué secciones tiene este proyecto.</p>
+				</div>
+			</header>
+			@projSettingsTabs(vm.ProjectSettingsVM)
+			<section class="seccion" aria-labelledby="secc-t">
+				<h2 id="secc-t">Secciones</h2>
+				<p class="mut">Una sección apagada sale de la navegación y sus páginas y su API dejan de responder. No se borra nada: al encenderla vuelve todo.</p>
+				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/secciones") }>
+					<fieldset class="opciones" disabled?={ !vm.CanChange }>
+						<legend>Encendidas</legend>
+						<label class="opcion">
+							<input type="checkbox" name="issues" checked?={ !vm.Ref.Project.IssuesOff }/>
+							<span>Issues<small>Lista, tablero, filtros, hitos, preguntas de los agentes y cola de trabajo. Apagados, lo que entre al tronco no los cierra ni los enlaza.</small></span>
+						</label>
+						<label class="opcion">
+							<input type="checkbox" name="wiki" checked?={ !vm.Ref.Project.WikiOff }/>
+							<span>Wiki<small>Las páginas, su historia y sus imágenes.</small></span>
+						</label>
+						<label class="opcion">
+							<input type="checkbox" name="discusiones" checked?={ vm.Ref.Project.DiscussionsOn }/>
+							<span>Discusiones<small>El foro por categorías y su feed.</small></span>
+						</label>
+					</fieldset>
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit", Disabled: !vm.CanChange})
+					</div>
+				</form>
+			</section>
+		</div>
+	}
+}

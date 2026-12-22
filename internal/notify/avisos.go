@@ -91,7 +91,7 @@ func entryOfRow(base string, r store.ListPendingEmailRow) entry {
 			}
 		}
 	}
-	if r.Kind == string(KindFollowDigest) {
+	if r.Kind == string(KindFollowDigest) || r.Kind == string(KindDayDigest) {
 		e.needs = followProjects(r.Detail)
 		e.unchecked = len(e.needs) == 0
 	}
@@ -122,6 +122,8 @@ func noticeVerb(kind string) string {
 		return "pidió eliminar para siempre un texto tuyo en"
 	case "purge_confirm":
 		return "pide que confirmes eliminar un texto en"
+	case "stale":
+		return "avisa: sin actividad en"
 	}
 	return "te pidió revisar"
 }
@@ -187,7 +189,7 @@ func (m *Mailer) flushNotices(ctx context.Context, rows []store.ListPendingEmail
 				continue
 			}
 			for _, p := range e.needs {
-				ok, err := readers.User(ctx, r.user, p)
+				ok, err := readers.UserSees(ctx, r.user, e.kind, p)
 				if err != nil {
 					slog.Warn("correo: no se pudo comprobar el permiso; el aviso espera", "usuario", r.handle, "error", err)
 					continue entries
@@ -310,12 +312,17 @@ func names(text, project string) bool {
 	return false
 }
 
-func writeEntry(b *strings.Builder, project, title, body, link string) {
-	b.WriteString("• ")
-	if project != "" && !names(title, project) {
-		b.WriteString(project + " · ")
+// WithProject antepone «organización/proyecto» a un título que no lo nombra ya. Lo usan el correo y el teléfono: fuera de
+// jighub no hay una fila al lado que diga de qué proyecto es.
+func WithProject(project, title string) string {
+	if project == "" || names(title, project) {
+		return title
 	}
-	b.WriteString(title + "\n")
+	return project + " · " + title
+}
+
+func writeEntry(b *strings.Builder, project, title, body, link string) {
+	b.WriteString("• " + WithProject(project, title) + "\n")
 	if body = strings.TrimSpace(body); body != "" {
 		b.WriteString("  " + strings.ReplaceAll(body, "\n", "\n  ") + "\n")
 	}
@@ -388,8 +395,12 @@ func (m *Mailer) compose(r *recipient, list []entry) (subject, body, unsubscribe
 		return mailSubject(shown), b.String(), ""
 	}
 	switch {
+	case len(cats) == 1 && cats[0] == CatToday:
+		b.WriteString("Es el resumen diario que encendiste en Hoy. Solo llega si hubo algo.\n")
 	case len(cats) == 1 && cats[0] == CatInvite:
 		b.WriteString("Te llega porque alguien te invitó y espera tu respuesta.\n")
+	case len(cats) == 1 && cats[0] == CatExpiry:
+		b.WriteString("Te llega porque una credencial que administras está por caducar o acaba de hacerlo.\n")
 	case slices.ContainsFunc(cats, func(c string) bool { return slices.Contains(PersonalCategories, c) }):
 		b.WriteString("Te llega porque te mencionaron, te respondieron, revisaron o unieron algo tuyo.\n")
 	case slices.Contains(cats, CatDigest) && len(cats) == 1:

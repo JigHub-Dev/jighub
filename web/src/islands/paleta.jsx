@@ -37,7 +37,7 @@ function destinosQue(destinos, q) {
 }
 
 // componer junta lo del servidor, los destinos y lo reciente en el orden en que se pinta.
-function componer({ datos, q, destinos, recientes, buscar, enProyecto }) {
+function componer({ datos, q, destinos, recientes, buscar, proyecto, conSesion, soloArchivos }) {
   const texto = q.trim()
   const vistas = new Set(recientes.map((r) => r.h))
   const peso = (n) => (n.p || 0) + (vistas.has(n.h) && n.p > 0 ? SUBE_RECIENTE : 0)
@@ -45,20 +45,29 @@ function componer({ datos, q, destinos, recientes, buscar, enProyecto }) {
     const n = [...g.n].sort((a, b) => peso(b) - peso(a))
     return { ...g, n, p: g.p < 0 ? g.p : Math.max(...n.map(peso)) }
   })
-  const ir = destinosQue(destinos, texto)
+  const ir = soloArchivos ? [] : destinosQue(destinos, texto)
   if (ir.length) grupos.push({ k: 'ir-a', t: 'Ir a', n: ir, p: texto ? ir[0].p : 0 })
   if (texto) grupos.sort((a, b) => b.p - a.p)
   else if (datos?.vis) {
     const aqui = location.pathname
-    const n = recientes.filter((r) => r.h !== aqui && datos.vis.includes(r.b)).slice(0, 5)
+    const n = recientes.filter((r) => r.h !== aqui && datos.vis.includes(r.b) && (!soloArchivos || (r.i === 'file' && r.b === soloArchivos))).slice(0, 5)
     if (n.length) {
       const ya = new Set(n.map((r) => r.h)) // lo que ya está en «Recientes» no se repite debajo
       grupos = grupos.map((g) => ({ ...g, n: g.n.filter((x) => !ya.has(x.h)) })).filter((g) => g.n.length)
       grupos.unshift({ k: 'recientes', t: 'Recientes', n })
     }
   }
-  if (texto && !enProyecto && !/^[@#]|^\d+$/.test(texto)) {
-    grupos.push({ k: 'todos', t: 'Buscar', n: [{ t: `Ver todos los resultados de «${texto}»`, h: `${buscar}?q=${encodeURIComponent(texto)}`, i: 'search' }] })
+  // Las búsquedas que no caben en la paleta. Van al final y no cuentan como resultados (extra).
+  if (texto && !soloArchivos && !/^[@#]|^\d+$/.test(texto)) {
+    const c = encodeURIComponent(texto)
+    const n = []
+    if (!proyecto) n.push({ t: `Ver todos los resultados de «${texto}»`, h: `${buscar}?q=${c}`, i: 'search' })
+    else if (texto.length >= 3) n.push({ t: `Quién añadió o quitó «${texto}»`, h: `${proyecto}/quien-puso?q=${c}`, i: 'history' })
+    if (conSesion) {
+      n.push({ t: `Buscar «${texto}» en el código de todos los proyectos`, h: `/buscar/codigo?q=${c}`, i: 'search' })
+      n.push({ t: `Buscar «${texto}» en los motivos de los cambios`, h: `/buscar/cambios?q=${c}`, i: 'search' })
+    }
+    if (n.length) grupos.push({ k: 'todos', t: 'Buscar', n: n.map((x) => ({ ...x, extra: true })) })
   }
   let i = 0
   const items = []
@@ -89,6 +98,7 @@ function Paleta({ el }) {
   const campo = useRef(null)
   const lista = useRef(null)
   const [abierta, setAbierta] = useState(el.dataset.abrir === '1')
+  const [solo, setSolo] = useState(el.dataset.solo || '') // 'archivos': «Ir a un archivo» (tecla t)
   const [q, setQ] = useState('')
   const [datos, setDatos] = useState(null) // la última respuesta, con su consulta en datos.q
   const [fallo, setFallo] = useState('') // la consulta que no se pudo buscar
@@ -101,10 +111,11 @@ function Paleta({ el }) {
 
   // abrir y cerrar con ⌘K / Ctrl+K y con el evento que dispara el botón de la barra
   useEffect(() => {
-    const abre = () => setAbierta(true)
+    const abre = (e) => (setSolo(e.detail?.solo || ''), setAbierta(true))
     const tecla = (e) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault()
+        setSolo('')
         setAbierta((a) => !a)
       }
     }
@@ -131,6 +142,7 @@ function Paleta({ el }) {
     // se olvida al cerrar, no al abrir: lo tecleado nada más abrir no se pierde
     memoria.current.clear()
     espera.current = null
+    setSolo('')
     setQ('')
     setDatos(null)
     setFallo('')
@@ -151,7 +163,7 @@ function Paleta({ el }) {
     const t = setTimeout(async () => {
       try {
         const rec = [...new Set(leeRecientes(usuario).map((r) => r.b).filter(Boolean))].slice(0, 12)
-        const url = `/paleta?${new URLSearchParams({ q: clave, en: (proyecto || '').slice(1), rec: rec.join(',') })}`
+        const url = `/paleta?${new URLSearchParams({ q: clave, en: (proyecto || '').slice(1), rec: rec.join(','), ...(solo && { solo }) })}`
         const r = await fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: ac.signal })
         if (!r.ok) throw new Error(String(r.status))
         const j = { ...(await r.json()), q: clave }
@@ -172,8 +184,8 @@ function Paleta({ el }) {
   const cargando = !alDia && !hayFallo
   const { grupos, items } = useMemo(
     // si la búsqueda falla, lo que había de otra consulta se quita: quedan los destinos, que no dependen del servidor
-    () => componer({ datos: hayFallo ? null : datos, q, destinos, recientes, buscar, enProyecto: !!proyecto }),
-    [datos, q, destinos, recientes, hayFallo],
+    () => componer({ datos: hayFallo ? null : datos, q, destinos, recientes, buscar, proyecto, conSesion: !!usuario, soloArchivos: solo && proyecto }),
+    [datos, q, destinos, recientes, hayFallo, solo],
   )
   const elegida = Math.min(sel, items.length - 1)
 
@@ -231,11 +243,11 @@ function Paleta({ el }) {
   let aviso = ''
   if (hayFallo) aviso = ''
   else if (alDia && datos.nota) aviso = datos.nota
-  else if (alDia && texto && !items.some((it) => !it.h.startsWith(`${buscar}?`))) aviso = `Nada coincide con «${texto}».`
+  else if (alDia && texto && !items.some((it) => !it.extra)) aviso = `Nada coincide con «${texto}».`
   else if (cargando && !items.length) aviso = 'Buscando…'
 
   return (
-    <dialog ref={dlg} class="paleta" aria-label="Buscar o saltar" onClose={() => setAbierta(false)} onClick={(e) => e.target === dlg.current && setAbierta(false)}>
+    <dialog ref={dlg} class="paleta" aria-label={solo ? 'Ir a un archivo' : 'Buscar o saltar'} onClose={() => setAbierta(false)} onClick={(e) => e.target === dlg.current && setAbierta(false)}>
       <div class="paleta-caja" data-cargando={cargando ? '' : undefined}>
         <div class="paleta-campo">
           <I n="search" iconos={iconos} />
@@ -247,8 +259,8 @@ function Paleta({ el }) {
             aria-controls="paleta-lista"
             aria-autocomplete="list"
             aria-activedescendant={items.length ? `paleta-op-${elegida}` : undefined}
-            aria-label="Proyecto, archivo, cambio, issue o persona"
-            placeholder="Proyecto, archivo, @12, #45…"
+            aria-label={solo ? 'Nombre o ruta del archivo' : 'Proyecto, archivo, cambio, issue o persona'}
+            placeholder={solo ? 'Nombre o ruta de un archivo…' : 'Proyecto, archivo, @12, #45…'}
             autocomplete="off"
             autocapitalize="off"
             autocorrect="off"
@@ -304,7 +316,7 @@ function Paleta({ el }) {
           <span><kbd>↑</kbd> <kbd>↓</kbd> moverse</span>
           <span><kbd>↵</kbd> abrir</span>
           <span><kbd>{MOD}↵</kbd> en otra pestaña</span>
-          <span class="paleta-atajos"><code>@12</code> cambio <code>#45</code> issue <code>@ana</code> persona</span>
+          {!solo && <span class="paleta-atajos"><code>@12</code> cambio <code>#45</code> issue <code>@ana</code> persona</span>}
         </div>
         <p class="sr" role="status" aria-live="polite">
           {alDia ? aviso || `${items.length} resultados` : ''}

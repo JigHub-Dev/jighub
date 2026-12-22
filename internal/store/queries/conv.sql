@@ -1,7 +1,7 @@
 -- name: InsertComment :one
 INSERT INTO conv_comments (project_id, subject_kind, subject_key, role, thread_id, author_kind, author_id, author_name, body,
-                           anchor_tx, anchor_path, anchor_side, anchor_line, anchor_ctx, pending_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+                           anchor_tx, anchor_path, anchor_side, anchor_line, anchor_ctx, pending_by, anchor_start)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 RETURNING *;
 
 -- name: GetComment :one
@@ -83,10 +83,10 @@ ORDER BY r.created_at, r.id;
 
 -- name: InsertNotice :exec
 -- Menciones, respuestas y revisiones salen además por correo (ListPendingNoticeMail).
-INSERT INTO conv_notices (recipient_user_id, recipient_agent, project_id, kind, subject_kind, subject_key, comment_id, from_name, excerpt, mail_pending, stranger)
+INSERT INTO conv_notices (recipient_user_id, recipient_agent, project_id, kind, subject_kind, subject_key, comment_id, from_name, excerpt, mail_pending, stranger, mail_capped)
 VALUES (sqlc.narg(recipient_user_id)::uuid, sqlc.narg(recipient_agent)::text, sqlc.arg(project_id)::uuid, sqlc.arg(kind)::text,
     sqlc.arg(subject_kind)::text, sqlc.arg(subject_key)::text, sqlc.narg(comment_id)::uuid, sqlc.arg(from_name)::text, sqlc.arg(excerpt)::text,
-    sqlc.arg(kind)::text IN ('mention', 'reply', 'review', 'review_ok', 'purge_request', 'purge_confirm') AND NOT sqlc.arg(quiet)::boolean, sqlc.arg(stranger)::boolean);
+    sqlc.arg(kind)::text IN ('mention', 'reply', 'review', 'review_ok', 'purge_request', 'purge_confirm') AND NOT sqlc.arg(quiet)::boolean, sqlc.arg(stranger)::boolean, sqlc.arg(quiet)::boolean);
 
 -- El extracto de un comentario borrado, oculto, de una discusión oculta o editado después del aviso no se pinta: se comprueba al leer.
 -- name: ListNoticesForUser :many
@@ -98,18 +98,19 @@ SELECT n.id, n.recipient_user_id, n.recipient_agent, n.project_id, n.kind, n.sub
        n.created_at, n.read_at, n.snoozed_until, n.saved_at, n.request_id, n.mail_pending,
        p.slug AS project_slug, p.name AS project_name, o.slug AS org_slug
 FROM conv_notices n JOIN projects p ON p.id = n.project_id JOIN organizations o ON o.id = p.org_id
-WHERE n.recipient_user_id = $1
+WHERE n.recipient_user_id = $1 AND jighub_asunto_abierto(n.project_id, n.subject_kind)
 ORDER BY (n.read_at IS NULL) DESC, n.created_at DESC LIMIT $2;
 
 -- name: CountUnreadNotices :one
-SELECT count(*) FROM conv_notices WHERE recipient_user_id = $1 AND read_at IS NULL AND (snoozed_until IS NULL OR snoozed_until <= now());
+SELECT count(*) FROM conv_notices WHERE recipient_user_id = $1 AND read_at IS NULL AND (snoozed_until IS NULL OR snoozed_until <= now())
+  AND jighub_asunto_abierto(project_id, subject_kind);
 
 -- name: MarkNoticesRead :exec
 UPDATE conv_notices SET read_at = now() WHERE recipient_user_id = $1 AND read_at IS NULL AND saved_at IS NULL
   AND (snoozed_until IS NULL OR snoozed_until <= now());
 
 -- name: ListAgentNotices :many
-SELECT * FROM conv_notices WHERE project_id = $1 AND recipient_agent = $2 ORDER BY created_at DESC LIMIT $3;
+SELECT * FROM conv_notices WHERE project_id = $1 AND recipient_agent = $2 AND jighub_asunto_abierto(project_id, subject_kind) ORDER BY created_at DESC LIMIT $3;
 
 -- name: CountCommentsBySubject :many
 SELECT subject_key, count(*)::bigint AS n FROM conv_comments
@@ -195,7 +196,8 @@ DELETE FROM conv_revisions r WHERE r.comment_id = sqlc.arg(comment_id) AND r.id 
     AND r.id NOT IN (SELECT DISTINCT ON (f.by_name) f.id FROM conv_revisions f WHERE f.comment_id = sqlc.arg(comment_id) ORDER BY f.by_name, f.id);
 
 -- name: SubjectCreator :one
--- Quien abrió un issue, una discusión o una propuesta (un cambio del tronco no tiene: no sale ninguna fila).
+-- Quien abrió un issue, una discusión o una propuesta (un cambio del tronco no tiene: no sale ninguna fila). De una página
+-- de la wiki, quien la creó mientras nadie más la haya cambiado.
 SELECT i.author_id FROM issues i
 WHERE sqlc.arg(kind)::text = 'issue' AND i.project_id = sqlc.arg(project_id)::uuid AND i.number = sqlc.arg(number)::integer
 UNION ALL
@@ -203,7 +205,10 @@ SELECT d.author_id FROM discussions d
 WHERE sqlc.arg(kind)::text = 'discussion' AND d.project_id = sqlc.arg(project_id)::uuid AND d.number = sqlc.arg(number)::integer
 UNION ALL
 SELECT p.author_id FROM proposals p
-WHERE sqlc.arg(kind)::text = 'proposal' AND p.project_id = sqlc.arg(project_id)::uuid AND p.number = sqlc.arg(number)::integer;
+WHERE sqlc.arg(kind)::text = 'proposal' AND p.project_id = sqlc.arg(project_id)::uuid AND p.number = sqlc.arg(number)::integer
+UNION ALL
+SELECT w.solo_author_id FROM wiki_pages w
+WHERE sqlc.arg(kind)::text = 'wiki' AND w.project_id = sqlc.arg(project_id)::uuid AND w.number = sqlc.arg(number)::integer;
 
 -- name: ProposalHeldBy :one
 -- La propuesta cuya unión retuvo esa aprobación de zona: se anota al retenerla y sigue ahí cuando ya se decidió.
@@ -225,16 +230,3 @@ DELETE FROM conv_events WHERE id = $1;
 -- name: GetDescription :one
 -- La fila de la descripción, para quien no necesita el resto de la conversación.
 SELECT * FROM conv_comments WHERE project_id = $1 AND subject_kind = $2 AND subject_key = $3 AND role = 'description';
-
--- name: ConversationSize :one
--- Lo que pesa traer la conversación de un sujeto, sin leerla: con eso se aparta la memoria antes (conv.Size). bytes son los
--- textos con su contexto del diff y los datos de los eventos; entries, las filas que se traen (comentarios, reacciones, eventos
--- y referencias entrantes). Los pendientes de una revisión por lotes no cuentan: quien mira sin ser su autor no los carga.
-SELECT
-    ((SELECT COALESCE(sum(octet_length(c.body) + COALESCE(octet_length(c.anchor_ctx::text), 0)), 0) FROM conv_comments c
-        WHERE c.project_id = sqlc.arg(project_id)::uuid AND c.subject_kind = sqlc.arg(subject_kind)::text AND c.subject_key = sqlc.arg(subject_key)::text AND c.pending_by IS NULL)
-      + (SELECT COALESCE(sum(octet_length(e.data::text)), 0) FROM conv_events e WHERE e.project_id = sqlc.arg(project_id)::uuid AND e.subject_kind = sqlc.arg(subject_kind)::text AND e.subject_key = sqlc.arg(subject_key)::text))::bigint AS bytes,
-    ((SELECT count(*) FROM conv_comments c WHERE c.project_id = sqlc.arg(project_id)::uuid AND c.subject_kind = sqlc.arg(subject_kind)::text AND c.subject_key = sqlc.arg(subject_key)::text AND c.pending_by IS NULL)
-      + (SELECT count(*) FROM conv_reactions x JOIN conv_comments c ON c.id = x.comment_id WHERE c.project_id = sqlc.arg(project_id)::uuid AND c.subject_kind = sqlc.arg(subject_kind)::text AND c.subject_key = sqlc.arg(subject_key)::text AND c.pending_by IS NULL)
-      + (SELECT count(*) FROM conv_events e WHERE e.project_id = sqlc.arg(project_id)::uuid AND e.subject_kind = sqlc.arg(subject_kind)::text AND e.subject_key = sqlc.arg(subject_key)::text)
-      + (SELECT count(*) FROM conv_refs f WHERE f.target_project_id = sqlc.arg(project_id)::uuid AND f.target_kind = sqlc.arg(subject_kind)::text AND f.target_key = sqlc.arg(subject_key)::text))::bigint AS entries;

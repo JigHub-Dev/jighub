@@ -88,6 +88,12 @@ func (w *sweepOrphansWorker) Work(ctx context.Context, _ *river.Job[SweepOrphans
 func (w *sweepOrphansWorker) sweep(ctx context.Context, age time.Duration, insert func(context.Context, river.JobArgs) error) error {
 	q := store.New(w.pool)
 	const gaveUp = "El trabajo falló y no pudo cerrarse. Reanúdala."
+	// Las imágenes de issues que se subieron y nadie publicó (docs/diseno/IMAGENES-EN-ISSUES.md).
+	if n, err := q.SweepIssueImages(ctx); err != nil {
+		return err
+	} else if n > 0 {
+		slog.InfoContext(ctx, "trabajos: imágenes subidas y sin publicar borradas", "cuántas", n)
+	}
 	if w.webhooks {
 		list, err := orphans(ctx, w.pool, orphanSQL("webhook_deliveries", "'pending'", "created_at", DeliverWebhookArgs{}.Kind(), "delivery_id"), age)
 		if err != nil {
@@ -142,6 +148,23 @@ func (w *sweepOrphansWorker) sweep(ctx context.Context, age time.Duration, inser
 				return err
 			}
 			slog.Warn("trabajos: migración sin trabajo que la mueva", "migración", o.id, "cerrada", o.discarded)
+		}
+		list, err = orphans(ctx, w.pool, orphanSQL("account_imports", "'running'", "updated_at", BringAccountArgs{}.Kind(), "batch_id"), age)
+		if err != nil {
+			return err
+		}
+		for _, o := range list {
+			if !o.discarded {
+				err = insert(ctx, BringAccountArgs{BatchID: o.id})
+			} else {
+				if err = q.FailAccountImportRepos(ctx, store.FailAccountImportReposParams{BatchID: o.id, Error: gaveUp}); err == nil {
+					_, err = q.FinishAccountImport(ctx, store.FinishAccountImportParams{ID: o.id, State: migrate.BatchDone, Detail: gaveUp})
+				}
+			}
+			if err != nil {
+				return err
+			}
+			slog.Warn("trabajos: tanda de repositorios sin trabajo que la mueva", "tanda", o.id, "cerrada", o.discarded)
 		}
 	}
 	return nil

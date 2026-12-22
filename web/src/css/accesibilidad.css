@@ -29,7 +29,7 @@
   .cm-mas { border: 1px solid ButtonText }
 
   /* Casilla marcada de las listas de tareas: el relleno desaparece, queda el icono y el borde. */
-  .casilla[aria-checked='true'] { border-color: Highlight; color: Highlight }
+  .casilla[aria-checked='true'], .casilla-enlazada.cerrada { border-color: Highlight; color: Highlight }
 }
 
 /* ---------- más contraste ---------- */

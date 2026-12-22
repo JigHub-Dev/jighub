@@ -126,6 +126,7 @@ func (s *Service) closeStale(ctx context.Context, p store.Project, row store.Pro
 		return false // otra petición la cerró, la unió o la tocó a la vez
 	}
 	_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), int(row.Number)), systemActor, "proposal_closed", map[string]any{"reason": reason, "idle_days": st.Days + st.CloseDays})
+	s.autoOff(ctx, p, row.ID, "se cerró por falta de movimiento", nil)
 	// El único cierre por inactividad es este (30+14 días); el tronco se crea con `keep`. Nadie lo pidió (el repaso corre al abrir
 	// la lista), así que no lo firma ni quien mira ni quien propuso.
 	if name, ok := s.retireTrunkOf(ctx, r.ID, "stale"); ok {

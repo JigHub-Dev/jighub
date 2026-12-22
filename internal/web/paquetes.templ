@@ -1,0 +1,206 @@
+package web
+
+import (
+	"net/url"
+	"strconv"
+
+	"jighub/internal/packages"
+	"jighub/internal/releases"
+	"jighub/internal/web/ui"
+)
+
+func formatLabel(f string) string {
+	if f == packages.NPM {
+		return "npm"
+	}
+	return "archivos"
+}
+
+func pkgPublishHelp(registry, generic, org, project string) string {
+	return "# npm: en package.json\n" +
+		"\"name\": \"@" + org + "/mi-paquete\",\n\"jighub\": { \"project\": \"" + project + "\" }\n" +
+		"# en .npmrc, y después `npm publish`\n" +
+		"@" + org + ":registry=" + registry + "\n\n" +
+		"# un archivo cualquiera\n" +
+		"curl -f -X PUT -H \"Authorization: Bearer $JIGHUB_TOKEN\" --data-binary @app.tar.gz \\\n  " +
+		generic + org + "/" + project + "/mi-paquete/1.0.0/app.tar.gz"
+}
+
+templ pkgRows(items []PkgRow, showProject bool) {
+	<ul class="rel-lista" role="list">
+		for _, it := range items {
+			<li class="rel-fila">
+				<div class="rel-cab">
+					<a class="rel-titulo mono" href={ templ.SafeURL(it.Href) }>{ it.Name }</a>
+					@ui.PillIcon("info", "tag", formatLabel(it.Format))
+				</div>
+				<p class="rel-meta">
+					if it.Latest != "" {
+						<span class="mono">{ it.Latest }</span>
+					} else {
+						<span>sin versiones vigentes</span>
+					}
+					if showProject {
+						<span>en { it.Project }</span>
+					}
+					<span>{ downloadsText(it.Downloads) }</span>
+				</p>
+			</li>
+		}
+	</ul>
+}
+
+templ pkgListView(vm PkgListVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Paquetes</h1>
+					<p>Lo que este proyecto publica para que otros lo instalen. Una versión publicada no se sobrescribe.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Todos los de " + vm.Org, Href: "/orgs/" + vm.Org + "/paquetes"})
+				</div>
+			</header>
+			<section class="seccion" aria-label="Publicados">
+				if len(vm.Items) == 0 {
+					@ui.EmptyState("Todavía no hay paquetes", "Publica el primero con npm o con curl y un token con el alcance de publicar paquetes.", nil)
+				} else {
+					@pkgRows(vm.Items, false)
+				}
+			</section>
+			<section class="seccion" aria-label="Publicar">
+				@copyExample("publicar", "Cómo publicar", pkgPublishHelp(vm.Registry, vm.Generic, vm.Org, vm.Project))
+				<p class="mut"><a href="/ayuda/paquetes">Cómo funcionan los paquetes</a></p>
+			</section>
+		</div>
+	}
+}
+
+templ orgPkgView(vm OrgPkgVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Paquetes de { vm.Org }</h1>
+					<p>Los de los proyectos que puedes ver.</p>
+				</div>
+			</header>
+			if len(vm.Items) == 0 {
+				@ui.EmptyState("No hay paquetes que ver", "Se publican desde la pestaña Paquetes de cada proyecto.", nil)
+			} else {
+				@pkgRows(vm.Items, true)
+			}
+		</div>
+	}
+}
+
+templ pkgView(vm PkgVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1 class="mono">{ vm.Full }</h1>
+					<p>
+						Paquete de { formatLabel(vm.Format) }, { downloadsText(vm.Downloads) }.
+						if vm.Selected.Version != "" {
+							Versión <span class="mono">{ vm.Selected.Version }</span>, publicada por { vm.Selected.PublishedBy } desde
+							<a class="mono" href={ templ.SafeURL(txHref(vm.Proj.Base(), vm.Selected.Tx)) }>{ txs(vm.Selected.Tx) }</a>
+							if !vm.Selected.TxDeclared {
+								(la punta al publicar; no declaró otra)
+							}
+						} else {
+							Todas sus versiones están retiradas.
+						}
+					</p>
+				</div>
+			</header>
+			if vm.Setup != "" {
+				@copyExample("registro", "En tu .npmrc", vm.Setup)
+			}
+			if vm.Install != "" {
+				@copyExample("instalar", "Instalar", vm.Install)
+			}
+			if vm.Selected.File != nil {
+				<section class="seccion" aria-label="Archivo">
+					<p>
+						<a class="btn btn-secundario" href={ templ.SafeURL(vm.Base + "/descargar/" + url.PathEscape(vm.Selected.Version)) } hx-boost="false">
+							@ui.Icon("arrow-down")
+							<span>{ vm.Selected.File.Name }</span>
+							<span class="mut">{ releases.HumanBytes(vm.Selected.File.Size) }</span>
+						</a>
+					</p>
+					<p class="rel-suma"><span class="mut">SHA-256</span> <code>{ vm.Selected.File.SHA256 }</code></p>
+				</section>
+			}
+			<section class="seccion" aria-labelledby="versiones-t">
+				<h2 id="versiones-t">Versiones</h2>
+				<ul class="rel-lista" role="list">
+					for _, v := range vm.Versions {
+						<li class="rel-fila">
+							<div class="rel-cab">
+								if v.Retracted.IsZero() {
+									<a class="rel-titulo mono" href={ templ.SafeURL(vm.Base + "?version=" + url.QueryEscape(v.Version)) }>{ v.Version }</a>
+									for _, t := range v.Tags {
+										@ui.PillIcon("ok", "tag", t)
+									}
+								} else {
+									<span class="rel-titulo mono">{ v.Version }</span>
+									@ui.PillIcon("aviso", "triangle-alert", "retirada")
+								}
+							</div>
+							<p class="rel-meta">
+								<a class="mono" href={ templ.SafeURL(txHref(vm.Proj.Base(), v.Tx)) }>{ txs(v.Tx) }</a>
+								<span>{ v.Published.UTC().Format("2006-01-02") }</span>
+								if v.Retracted.IsZero() {
+									<span>{ downloadsText(v.Downloads) }</span>
+								} else {
+									<span>la retiró { v.RetractedBy }</span>
+								}
+							</p>
+							if vm.CanRetract && v.Retracted.IsZero() {
+								<form method="post" action={ templ.SafeURL(vm.Base + "/retirar") }>
+									<input type="hidden" name="version" value={ v.Version }/>
+									<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ "¿Retirar " + v.Version + "? Se borra su archivo y el número no se puede volver a usar." }>Retirar { v.Version }</button>
+								</form>
+							}
+						</li>
+					}
+				</ul>
+			</section>
+			if vm.CanSettings {
+				<section class="seccion" aria-labelledby="conservar-t">
+					<h2 id="conservar-t">Versiones viejas</h2>
+					<form class="form-com" method="post" action={ templ.SafeURL(vm.Base + "/conservar") }>
+						<div class="campo">
+							<label for="conservar">Conservar solo las últimas</label>
+							<input
+								class="entrada mono"
+								id="conservar"
+								type="number"
+								name="conservar"
+								min="1"
+								max="1000"
+								if vm.Keep > 0 {
+									value={ strconv.Itoa(vm.Keep) }
+								}
+							/>
+							<p class="campo-ayuda">Vacío: se conservan todas. Las demás se retiran para siempre al guardar y en cada publicación; las que tienen etiqueta no se tocan.</p>
+						</div>
+						<div class="form-acciones">
+							<button class="btn btn-secundario" type="submit" hx-confirm="Las versiones que sobren se borran para siempre. ¿Guardar?">Guardar</button>
+						</div>
+					</form>
+				</section>
+			}
+			if vm.Readme != "" {
+				<section class="seccion" aria-labelledby="readme-t">
+					<h2 id="readme-t">README</h2>
+					<div class="prosa" hx-disable>
+						@templ.Raw(vm.Readme)
+					</div>
+				</section>
+			}
+		</div>
+	}
+}

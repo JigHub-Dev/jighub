@@ -78,16 +78,21 @@ ON CONFLICT (org_id, resource) DO UPDATE SET limit_value = EXCLUDED.limit_value,
 -- name: DeleteQuotaOverride :execrows
 DELETE FROM org_quota_overrides WHERE org_id = $1 AND resource = $2;
 
--- Uso de una organización: personas y agentes miembros, invitaciones pendientes y proyectos.
+-- Uso de una organización: personas y agentes miembros, invitaciones pendientes (las de un proyecto no guardan plaza) y proyectos.
 -- name: OrgUsage :one
 SELECT
     (SELECT count(*) FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org_id = $1 AND u.kind = 'person')::int AS members,
     (SELECT count(*) FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org_id = $1 AND u.kind = 'agent')::int AS agents,
-    (SELECT count(*) FROM org_invitations WHERE org_id = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now())::int AS pending_invitations,
-    -- Cuentan también los que se están creando, derivando o importando: su plaza ya está tomada.
+    (SELECT count(*) FROM org_invitations WHERE org_id = $1 AND project_id IS NULL AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now())::int AS pending_invitations,
+    -- Cuentan también los que se están creando, derivando o importando: su plaza ya está tomada. Y lo que una importación que no
+    -- terminó dejó escrito en jig, hasta que se borra o se registra.
     ((SELECT count(*) FROM projects WHERE org_id = $1)
         + (SELECT count(*) FROM project_reservations r WHERE r.org_id = $1 AND r.expires_at > now())
-        + (SELECT count(*) FROM project_imports i WHERE i.org_id = $1 AND i.state IN ('awaiting_key', 'queued', 'cloning', 'importing', 'registering')))::int AS projects;
+        + (SELECT count(*) FROM project_imports i WHERE i.org_id = $1 AND i.state IN ('awaiting_key', 'queued', 'cloning', 'importing', 'registering'))
+        + (SELECT count(*) FROM project_import_writes w WHERE w.org_id = $1
+            AND NOT EXISTS (SELECT 1 FROM project_imports i WHERE i.id = w.import_id AND i.state IN ('awaiting_key', 'queued', 'cloning', 'importing', 'registering', 'done'))
+            -- Crear desde una plantilla apunta lo escrito con su reserva todavía viva: esa plaza ya está contada arriba.
+            AND NOT EXISTS (SELECT 1 FROM project_reservations r WHERE r.org_id = w.org_id AND r.jigd_project = w.jigd_project AND r.expires_at > now())))::int AS projects;
 
 -- Tokens vigentes de una cuenta (persona o agente): sin revocar y sin vencer.
 -- name: CountActiveTokensOfUser :one

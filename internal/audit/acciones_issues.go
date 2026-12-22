@@ -9,3 +9,23 @@ const (
 	// `org/proyecto@N`; el detalle lleva la propuesta, el agente de jig y por qué.
 	ChangeMarkRefused = "change.mark.refused"
 )
+
+// Exportar los issues de un proyecto a un archivo (internal/issueexport). ResourceID es el proyecto.
+const (
+	IssueExportRequested  = "issues.export.requested"
+	IssueExportReady      = "issues.export.ready"
+	IssueExportFailed     = "issues.export.failed"
+	IssueExportDownloaded = "issues.export.downloaded"
+)
+
+// Importar el archivo de issues de otra instalación (internal/issueload). ResourceID es el proyecto.
+const (
+	IssueLoadUploaded  = "issues.load.uploaded"
+	IssueLoadConfirmed = "issues.load.confirmed"
+	IssueLoadDone      = "issues.load.done"
+	IssueLoadFailed    = "issues.load.failed"
+	IssueLoadDiscarded = "issues.load.discarded"
+	// IssueLoadLinked: una cuenta confirmó que un nombre del origen es ella. IssueLoadUnlinked lo deshace.
+	IssueLoadLinked   = "issues.load.linked"
+	IssueLoadUnlinked = "issues.load.unlinked"
+)

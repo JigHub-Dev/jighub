@@ -53,6 +53,11 @@ type edToy struct {
 	grows    int64            // lo que ocupa de más cada `land`, que así respeta el tope (subida_tope_test.go)
 	onLand   func()           // corre dentro de `land`, antes de unir: otra persona entra un cambio justo ahora (lo toma una sola vez)
 	onRevert func()           // corre dentro de `revert`, ya con la petición recibida (corte_test.go)
+	undone   map[int]int      // @N revertido → el @N que lo revirtió (revertir_test.go)
+	revOf    map[int]int      // @N de una reversión → el @N que revirtió
+	waiting  []string         // motivos de las reversiones que `revert` retuvo, como las lista `approvals`
+	noEntra  int              // el `revert` de este @N falla en la comprobación del proyecto
+	troncos  *edTroncos       // un tronco de versión, v1, con `trunks`, `graft` y `approvals` (llevar_test.go)
 }
 
 const (
@@ -199,8 +204,15 @@ func (j *edToy) changes(tx int) []map[string]any {
 }
 
 func (j *edToy) rec(tx int) map[string]any {
-	return map[string]any{"tx": tx, "parent": tx - 1, "agent": j.agents[tx], "kind": map[string]any{"type": "land"}, "files": len(j.changes(tx)), "folder": "f",
+	out := map[string]any{"tx": tx, "parent": tx - 1, "agent": j.agents[tx], "kind": map[string]any{"type": "land"}, "files": len(j.changes(tx)), "folder": "f",
 		"motive": j.motives[tx], "task": "tarea " + strconv.Itoa(tx), "links": 0, "has_notes": false, "time_unix_ms": 1797865682778 + int64(tx)*60000}
+	if of, ok := j.revOf[tx]; ok {
+		out["kind"] = map[string]any{"type": "revert", "of": of}
+	}
+	if by, ok := j.undone[tx]; ok {
+		out["reverted_by"] = by
+	}
+	return out
 }
 
 // lastTx es el último @N (hasta tx) que tocó la ruta.
@@ -227,6 +239,8 @@ func (j *edToy) handle(op string, args map[string]any) (any, *jigd.Error) {
 		return map[string]any{"ok": true, "capabilities": caps}, nil
 	case "projects":
 		return map[string]any{"projects": []string{"jig"}}, nil
+	case "approval_policy": // sin zonas: nada que avisar
+		return map[string]any{"project": "jig", "enabled": false, "zones": []any{}}, nil
 	case "usage":
 		res := map[string]any{"project": "jig", "bytes": j.used, "changes": tip, "quota_bytes": nil}
 		if j.quota > 0 {
@@ -257,7 +271,7 @@ func (j *edToy) handle(op string, args map[string]any) (any, *jigd.Error) {
 		r := j.rec(txArg)
 		return map[string]any{"tx": txArg, "parent": txArg - 1, "agent": r["agent"], "kind": r["kind"], "motive": r["motive"], "task": r["task"], "folder": "f",
 			"time_unix_ms": r["time_unix_ms"], "files": r["files"], "links": map[string]any{"in": []any{}, "out": []any{}},
-			"agent_says": map[string]any{"motive": r["motive"]}, "server_saw": map[string]any{"batch_size": 1}, "changes": j.changes(txArg)}, nil
+			"agent_says": map[string]any{"motive": r["motive"]}, "server_saw": j.serverSaw(txArg), "changes": j.changes(txArg)}, nil
 	case "git_index":
 		return map[string]any{"project": "jig", "from": 1, "to": tip, "tip": tip, "exported_up_to": 0, "more": false, "entries": []any{}}, nil
 	case "cat":
@@ -373,6 +387,19 @@ func (j *edToy) handle(op string, args map[string]any) (any, *jigd.Error) {
 		return j.land(args)
 	case "revert":
 		return j.revert(args)
+	case "trunks", "graft":
+		return j.troncoOp(op, args)
+	case "approvals":
+		if j.troncos != nil {
+			return j.troncoOp(op, args)
+		}
+		list := []any{}
+		for i, m := range j.waiting {
+			list = append(list, map[string]any{"id": "A" + strconv.Itoa(i+1), "state": "pending", "motive": m})
+		}
+		return map[string]any{"approvals": list}, nil
+	case "approval", "approve", "reject":
+		return j.troncoOp(op, args)
 	case "diff":
 		return j.diffStat(args)
 	}

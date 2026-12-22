@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
@@ -251,7 +254,9 @@ func TestNetApproveActsAsThePersonWithApproveScope(t *testing.T) {
 	}
 }
 
-func TestNetStreamReconnectsWithLastEventID(t *testing.T) {
+// El flujo de todos los proyectos: reconecta reenviando el `id` tal cual (también el de una trama que solo trae `id`), entrega
+// proyecto y tronco, y un `reset` no lo corta.
+func TestNetStreamAllResumesWithTheFullCursor(t *testing.T) {
 	var mu sync.Mutex
 	var cursors []string
 	c, _, _ := newNet(t, func(s *netServer, m *http.ServeMux) {
@@ -259,31 +264,79 @@ func TestNetStreamReconnectsWithLastEventID(t *testing.T) {
 			if _, ok := s.check(w, r); !ok {
 				return
 			}
+			if r.URL.RawQuery != "all=1" {
+				t.Errorf("consulta %q", r.URL.RawQuery)
+			}
 			mu.Lock()
 			cursors = append(cursors, r.Header.Get("Last-Event-ID"))
 			n := len(cursors)
 			mu.Unlock()
 			w.Header().Set("Content-Type", "text/event-stream")
-			fl := w.(http.Flusher)
-			if n == 1 {
-				fmt.Fprint(w, ": keepalive\n\nid: 1\nevent: land_entered\ndata: {\"seq\":1,\"type\":\"land_entered\",\"tx\":4}\n\nid: 2\nevent: incident_opened\ndata: {\"seq\":2,\"type\":\"incident_opened\"}\n\nevent: reauth\ndata: {}\n\n")
-			} else {
-				fmt.Fprint(w, "event: error\ndata: {\"code\":\"Gone\",\"message\":\"cursor perdido\"}\n\n")
+			switch n {
+			case 1: // cortado antes de ningún evento: ya tiene dónde retomar
+				fmt.Fprint(w, "retry: 3000\n\nid: v3.09\n\n")
+			case 2:
+				fmt.Fprint(w, ": keepalive\n\nid: v3.09\n\nid: v3.0a1\nevent: land_entered\ndata: {\"project\":\"a\",\"seq\":1,\"type\":\"land_entered\"}\n\nid: v3.0b7\nevent: reset\ndata: {\"project\":\"b\"}\n\nid: v3.0c0\nevent: raro\ndata: {\"project\":\"b\",\"trunk\":\"principal\",\"tx\":\"no es un número\"}\n\nid: v3.0c1\n\nevent: reauth\ndata: {}\n\n")
 			}
-			fl.Flush()
 		})
 	})
+	opened := 0
+	open := func() { opened++ }
 	var got []string
-	last, err := c.Stream(context.Background(), "jig", 0, func(e jigd.Event) error { got = append(got, fmt.Sprintf("%d:%s", e.Seq, e.Type)); return nil })
-	if !errors.Is(err, jigd.ErrReauth) || last != 2 || strings.Join(got, ",") != "1:land_entered,2:incident_opened" {
-		t.Fatalf("primer flujo: last=%d err=%v eventos=%v", last, err, got)
+	keep := func(e jigd.Event) error { got = append(got, e.Project+":"+e.Type); return nil }
+	first, err := c.StreamAll(context.Background(), "", open, keep)
+	if !errors.Is(err, io.EOF) || first != "v3.09" || opened != 1 || len(got) != 0 {
+		t.Fatalf("primer flujo: cursor=%q err=%v abierto=%d eventos=%v", first, err, opened, got)
 	}
-	_, err = c.Stream(context.Background(), "jig", last, func(jigd.Event) error { return nil })
-	if !jigd.IsGone(err) {
-		t.Fatalf("un cursor perdido es Gone: %v", err)
+	last, err := c.StreamAll(context.Background(), first, open, keep)
+	if !errors.Is(err, jigd.ErrReauth) || last != "v3.0c1" || opened != 2 || strings.Join(got, ",") != "a:land_entered,b:reset,b:raro" {
+		t.Fatalf("segundo flujo: cursor=%q err=%v abierto=%d eventos=%v", last, err, opened, got)
 	}
-	if strings.Join(cursors, ",") != "0,2" {
+	if strings.Join(cursors, "|") != "|v3.09" {
 		t.Fatalf("reconecta con el último id: %q", cursors)
+	}
+}
+
+// Los eventos de un nombre en duda no salen del cliente (también su `reset`), y el cursor sigue avanzando.
+func TestNetStreamAllLeavesOutHeldNames(t *testing.T) {
+	c, _, _ := newNet(t, func(s *netServer, m *http.ServeMux) {
+		m.HandleFunc("GET /v1/events", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "id: v3.1\nevent: land_entered\ndata: {\"project\":\"dudoso\",\"type\":\"land_entered\"}\n\nid: v3.2\nevent: land_entered\ndata: {\"project\":\"sano\",\"type\":\"land_entered\"}\n\nid: v3.3\nevent: reset\ndata: {\"type\":\"reset\",\"reason\":\"project_gone\",\"project\":\"dudoso\"}\n\nid: v3.4\nevent: reset\ndata: {\"type\":\"reset\",\"reason\":\"cursor_expired\"}\n\n")
+		})
+	})
+	c.SetHeld([]string{"dudoso"})
+	var got []string
+	last, err := c.StreamAll(context.Background(), "", nil, func(e jigd.Event) error { got = append(got, e.Project+":"+e.Type); return nil })
+	if !errors.Is(err, io.EOF) || last != "v3.4" || strings.Join(got, ",") != "sano:land_entered,:reset" {
+		t.Fatalf("cursor=%q err=%v eventos=%v", last, err, got)
+	}
+}
+
+// Un jigd anterior a `all=1` se distingue de un cursor que ya no sirve: lo primero es un error con nombre, lo segundo vacía el cursor.
+func TestNetStreamAllOldJigdAndUnusableCursor(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+		old    bool
+		cursor string
+	}{
+		"jigd viejo":  {400, `{"ok":false,"error":{"code":"InvalidArgument","message":"falta el parámetro project"}}`, true, "v3.5"},
+		"cursor malo": {400, `{"ok":false,"error":{"code":"InvalidArgument","message":"el cursor no sirve","details":{"reason":"cursor_unusable"}}}`, false, ""},
+		"cabeceras":   {431, ``, false, ""},
+		"proxy":       {400, `<html>Bad Request</html>`, false, "v3.5"},
+		"caído":       {503, `<html>no</html>`, false, "v3.5"},
+	} {
+		c, _, _ := newNet(t, func(s *netServer, m *http.ServeMux) {
+			m.HandleFunc("GET /v1/events", func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			})
+		})
+		last, err := c.StreamAll(context.Background(), "v3.5", func() { t.Error(name + ": no llegó a abrir") }, nil)
+		if err == nil || errors.Is(err, jigd.ErrNoAllStream) != tc.old || last != tc.cursor {
+			t.Errorf("%s: cursor=%q err=%v", name, last, err)
+		}
 	}
 }
 
@@ -292,7 +345,7 @@ func TestSocketClientHasNoStream(t *testing.T) {
 	if c.CanStream() {
 		t.Fatal("el socket no tiene SSE")
 	}
-	if _, err := c.Stream(context.Background(), "jig", -1, nil); !errors.Is(err, jigd.ErrNoStream) {
+	if _, err := c.StreamAll(context.Background(), "", nil, nil); !errors.Is(err, jigd.ErrNoStream) {
 		t.Fatal(err)
 	}
 }
@@ -339,6 +392,70 @@ func TestNetProjectCreateAndDeleteScopes(t *testing.T) {
 	if len(auth.calls) != 3 || auth.calls[0].Scope != scope.Project("pagos", scope.Create) || auth.calls[1].Scope != scope.All(scope.Read) ||
 		auth.calls[2].Scope != scope.Project("pagos", scope.Admin) || auth.calls[2].Handle != "ana" {
 		t.Fatalf("alcances pedidos: %+v", auth.calls)
+	}
+}
+
+// `git_import` pide `all:admin` a nombre del servicio, dice qué importación y qué carpeta, se emite cada vez y no admite otros
+// argumentos.
+func TestNetGitImportAsksAllAdmin(t *testing.T) {
+	auth := &fakeAuth{}
+	c, err := jigd.NewNet(jigd.NetConfig{URL: "http://127.0.0.1:1", Auth: auth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.New()
+	ctx := jigd.WithIdentity(jigd.WithImport(context.Background(), id), jigd.Identity{Handle: "ana"})
+	repo := jigd.ImportRepoDir("/importaciones", id)
+	for range 2 {
+		_, _ = c.GitImport(ctx, "pagos", repo, "main", true) // no hay servidor: solo interesa lo que se pide
+	}
+	if len(auth.calls) != 2 {
+		t.Fatalf("se emite en cada petición: %+v", auth.calls)
+	}
+	got := auth.calls[0]
+	if got.Handle != "" || got.Scope != "project:pagos:create project:pagos:admin all:admin" || got.GitImport == nil ||
+		got.GitImport.ID != id || got.GitImport.Repo != repo {
+		t.Fatalf("lo pedido al emisor: %+v %+v", got, got.GitImport)
+	}
+	for _, extra := range []string{"group", "quota_bytes", "template"} {
+		if err := c.Call(ctx, "git_import", map[string]any{"project": "pagos", "repo": repo, extra: 0}, nil); err == nil {
+			t.Errorf("git_import con «%s» no se envía", extra)
+		}
+	}
+	if len(auth.calls) != 2 {
+		t.Fatalf("se pidió un token para una petición que no se envía: %+v", auth.calls[2:])
+	}
+}
+
+// Lo que contesten jigd o un proxy puede repetir la cabecera con el token: no llega a ningún error.
+func TestAttackNetTokenNeverInErrors(t *testing.T) {
+	bodies := map[string]func(auth string) string{
+		"una página de un proxy": func(a string) string { return "<pre>" + a + "</pre>" },
+		"cortado por el recorte": func(a string) string { return strings.Repeat("x", 180) + a },
+		"un error de jigd": func(a string) string {
+			return fmt.Sprintf(`{"ok":false,"error":{"code":"Forbidden","message":%q,"details":{"sent":%q}}}`, a, a)
+		},
+	}
+	for name, body := range bodies {
+		c, _, _ := newNet(t, func(_ *netServer, m *http.ServeMux) {
+			m.HandleFunc("POST /v1/git_import", func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write([]byte(body(r.Header.Get("Authorization"))))
+			})
+		})
+		id := uuid.New()
+		_, err := c.GitImport(jigd.WithImport(context.Background(), id), "pagos", jigd.ImportRepoDir("/importaciones", id), "main", true)
+		if err == nil {
+			t.Fatalf("%s: sin error", name)
+		}
+		text := err.Error()
+		var je *jigd.Error
+		if errors.As(err, &je) {
+			text += string(je.Details)
+		}
+		if strings.Contains(text, "tok-") {
+			t.Errorf("%s: el token llega al error: %s", name, text)
+		}
 	}
 }
 

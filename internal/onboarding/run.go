@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -51,7 +50,7 @@ func Live(state string) bool {
 }
 
 func (s *Service) repoDir(id uuid.UUID) string {
-	return filepath.Join(s.WorkDir, "importaciones", id.String(), "repo.git")
+	return jigd.ImportRepoDir(s.WorkDir, id)
 }
 
 // logLine es una línea de la bitácora que ve quien mira la importación.
@@ -113,6 +112,14 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID, final bool) error {
 		return ErrPersonBusy
 	}
 	defer release()
+	// Mientras se borra de jig lo del intento anterior no se vuelve a escribir ni a registrar.
+	if undoing, err := s.Q.ImportWriteUndoing(ctx, id); err != nil {
+		return err
+	} else if undoing {
+		return fmt.Errorf("%w: se está deshaciendo el intento anterior", ErrPersonBusy)
+	}
+	// Se mira al salir, por el camino que sea: lo que haya quedado escrito en jig de una importación que acabó mal se deshace.
+	defer s.settle(context.WithoutCancel(ctx), id)
 	if authz.DiskFull() {
 		_ = s.Q.SetImportProgress(ctx, store.SetImportProgressParams{ID: id, Detail: "En espera: el servidor tiene el disco casi lleno.", Progress: imp.Progress})
 		return authz.ErrDiskFull // la cola la pospone
@@ -194,7 +201,8 @@ func (s *Service) finishFail(ctx context.Context, imp store.ProjectImport, f *Fa
 		Detail: map[string]any{"código": f.Code}})
 	// El clon se conserva un día, para reanudar sin volver a bajarlo, si cabe en el espacio del dueño; lo que la persona canceló o
 	// el repositorio que no sirve se borra ya.
-	if f.Code == CodeCanceled || f.Code == CodeTooBig || f.Code == CodeEmpty {
+	// Salvo que jig pueda tener algo sin identificar: para demostrar que es de esta importación hace falta el clon.
+	if (f.Code == CodeCanceled || f.Code == CodeTooBig || f.Code == CodeEmpty) && !s.unproven(ctx, imp.ID) {
 		s.dropClone(ctx, imp.ID)
 	} else {
 		s.holdClone(ctx, imp)
@@ -317,6 +325,10 @@ func (s *Service) work(ctx context.Context, imp store.ProjectImport) error {
 		return err
 	}
 	s.note(ctx, id, "Rama «%s»: %d confirmaciones, %d autores", info.Branch, info.Commits, len(info.Authors))
+	history, err := s.readHistory(ctx, imp, dir, info.Branch)
+	if err != nil {
+		return err
+	}
 
 	// 3. que jig escriba el proyecto
 	if !imp.JigdDoneAt.Valid {
@@ -351,8 +363,13 @@ func (s *Service) work(ctx context.Context, imp store.ProjectImport) error {
 		if err := gitsandbox.CheckRepo(dir); err != nil { // jigd ve otras carpetas: se revisa lo que se le entrega
 			return &Failure{Code: CodeGit, Permanent: true, Msg: "No se importó: " + motivo.De(err, "no se pudo revisar el repositorio traído.")}
 		}
+		// Se apunta antes de pedírselo: si desde aquí algo falla o el proceso muere, queda escrito qué hay que deshacer.
+		wrote, fresh, err := s.noteWrite(ctx, imp, dir, info.Branch)
+		if err != nil {
+			return err
+		}
 		stop := s.watchImport(ctx, id, imp.JigdProject)
-		ictx := jigd.WithRequestID(ctx, "import-"+id.String())
+		ictx := jigd.WithRequestID(jigd.WithImport(ctx, id), writeRequest(wrote))
 		res, err := s.JD.GitImport(ictx, imp.JigdProject, dir, info.Branch, imp.History)
 		if err != nil && jigd.IsBusy(err) { // jig sigue escribiendo lo que pidió un intento anterior: se espera a que acabe
 			err = s.awaitImport(ctx, imp.JigdProject, err)
@@ -362,15 +379,28 @@ func (s *Service) work(ctx context.Context, imp store.ProjectImport) error {
 		}
 		stop()
 		if err != nil {
-			switch {
-			case !jigd.IsConflict(err):
+			if !jigd.IsConflict(err) {
+				s.forgetRefused(ctx, imp, err)
 				return jigdFailure(err)
-			case s.ours(ctx, imp, dir, info.Branch):
+			}
+			tip, mine, oerr := s.ours(ctx, imp, dir, info.Branch)
+			switch {
+			case oerr != nil:
+				slog.Warn("importar: no se pudo comprobar de quién es el proyecto de jig", "importación", id, "error", oerr)
+				return &Failure{Code: CodeJigd, Msg: "No se pudo comprobar si el proyecto es el de esta importación. Inténtalo de nuevo en un momento."}
+			case mine:
 				s.note(ctx, id, "jig ya tenía el proyecto de un intento anterior; se continúa")
+				s.noteMade(ctx, imp, tip)
 			default:
+				if fresh { // era la primera petición y no escribió nada: el nombre es de otro
+					if err := s.Q.DropImportWrite(ctx, id); err != nil {
+						return err
+					}
+				}
 				return &Failure{Code: CodeJigd, Permanent: true, Msg: "No se importó: " + jigNameConflict(imp.JigdProject).Error()}
 			}
 		} else {
+			s.noteMade(ctx, imp, max(res.Tx, 1))
 			s.note(ctx, id, "jig escribió %d confirmaciones (@%d) en %d ms", res.Commits, res.Tx, res.Ms)
 			if res.ManifestMismatch > 0 {
 				s.note(ctx, id, "%d confirmaciones traían manifiestos de jig que no coinciden (git no guarda carpetas vacías ni permisos finos)", res.ManifestMismatch)
@@ -392,7 +422,7 @@ func (s *Service) work(ctx context.Context, imp store.ProjectImport) error {
 	if err := step(StRegistering, "Registrando el proyecto en jighub", 97); err != nil {
 		return err
 	}
-	commits, err := s.sourceCommits(ctx, imp, dir, info.Branch)
+	commits, err := s.sourceCommits(ctx, imp, history)
 	if err != nil {
 		return err
 	}
@@ -458,28 +488,37 @@ func (s *Service) awaitImport(ctx context.Context, project string, busy error) e
 // historia de varias confirmaciones no puede): nació después de pedirla y su punta es la confirmación de la punta del clon (la de
 // origen: con fusiones jig aplana y la del espejo es otra), así
 // que quien la pidió no ve nada que no tuviera ya. Haber nacido después no basta: cualquiera puede haber creado ese nombre
-// mientras la importación esperaba. Con la duda, no es suyo.
-func (s *Service) ours(ctx context.Context, imp store.ProjectImport, dir, branch string) bool {
+// mientras la importación esperaba. Con la duda, no es suyo. Un error es «no pude comprobarlo». tip es la punta comprobada.
+func (s *Service) ours(ctx context.Context, imp store.ProjectImport, dir, branch string) (tip uint64, mine bool, err error) {
 	if !imp.History { // un solo @1: ahí jig sí repite su respuesta
-		return false
+		return 0, false, nil
 	}
 	info, err := s.JD.ProjectInfo(ctx, imp.JigdProject)
-	if err != nil || info.CreatedUnixMs < imp.CreatedAt.Time.Add(-2*time.Second).UnixMilli() {
-		return false
+	if err != nil {
+		return 0, false, err
+	}
+	if info.CreatedUnixMs < imp.CreatedAt.Time.Add(-2*time.Second).UnixMilli() {
+		return 0, false, nil
 	}
 	head, err := gitRun(ctx, dir, nil, "", "log", "-1", "--format=%H", branch, "--")
 	if err != nil {
-		return false
+		return 0, false, err
 	}
-	tip, err := s.JD.Log(ctx, imp.JigdProject, info.Tip, info.Tip, 1)
-	if err != nil || len(tip.Records) != 1 {
-		return false
+	last, err := s.JD.Log(ctx, imp.JigdProject, info.Tip, info.Tip, 1)
+	if err != nil {
+		return 0, false, err
 	}
-	from := tip.Records[0].OriginCommit
+	if len(last.Records) != 1 {
+		return 0, false, nil
+	}
+	from := last.Records[0].OriginCommit
 	if from == nil { // un jig que no lo guarda
-		from = tip.Records[0].GitCommit
+		from = last.Records[0].GitCommit
 	}
-	return from != nil && *from == strings.TrimSpace(head)
+	if from == nil || *from != strings.TrimSpace(head) {
+		return 0, false, nil
+	}
+	return info.Tip, true, nil
 }
 
 func (s *Service) stopIfCanceled(ctx context.Context, id uuid.UUID) error {
@@ -554,10 +593,15 @@ func (s *Service) registerImported(ctx context.Context, imp store.ProjectImport,
 	if !s.Authz.Can(rls.WithOrg(ctx, imp.OrgID), c.Actor, authz.OrgProjectCreate, authz.OrgRes(imp.OrgID)) {
 		vis, owner = authz.VisPrivate, nil
 	}
+	forbidden := false
 	err := s.tx(ctx, &imp.OrgID, func(q *store.Queries) error {
 		org, err := q.GetOrg(ctx, imp.OrgID)
 		if err != nil {
 			return err
+		}
+		// La organización pudo dejar de admitir proyectos públicos mientras se importaba: entra privado, que no publica nada.
+		if vis == authz.VisPublic && accounts.CheckOrgAllows(org, vis) != nil {
+			vis, forbidden = authz.VisPrivate, true
 		}
 		p, err = s.register(ctx, q, c, org, imp.Slug, imp.Name, imp.Description, imp.JigdProject, vis, owner,
 			map[string]any{"visibilidad": vis, "origen": "git", "importación": imp.ID.String(), "historia": imp.History})
@@ -584,6 +628,10 @@ func (s *Service) registerImported(ctx context.Context, imp store.ProjectImport,
 		if _, err := q.FinishImport(ctx, store.FinishImportParams{ID: imp.ID, State: StDone, Detail: "Proyecto listo", ProjectID: &p.ID}); err != nil {
 			return err
 		}
+		// Ya es un proyecto: lo escrito en jig deja de estar pendiente en la misma transacción.
+		if err := q.DropImportWrite(ctx, imp.ID); err != nil {
+			return err
+		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &imp.OrgID, Action: ActImportFinished, ResourceKind: "project", ResourceID: org.Slug + "/" + p.Slug, Detail: map[string]any{"importación": imp.ID.String()}}.By(c.Actor))
 	})
 	if err != nil {
@@ -596,6 +644,9 @@ func (s *Service) registerImported(ctx context.Context, imp store.ProjectImport,
 			return &Failure{Code: CodeQuota, Permanent: true, Msg: motivo.De(err, "El plan de la organización no admite otro proyecto.")}
 		}
 		return err
+	}
+	if forbidden {
+		s.note(ctx, imp.ID, "La organización ya no admite proyectos públicos: quedó privado")
 	}
 	s.note(ctx, imp.ID, "Proyecto registrado")
 	s.dropClone(ctx, imp.ID) // ya es un proyecto: se mide, no se aparta

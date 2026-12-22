@@ -36,6 +36,7 @@ templ inboxPage(vm InboxVM) {
 
 templ inboxLive(vm InboxVM) {
 	<div id="bandeja-vivo" data-bandeja>
+		@inboxWaitingList(vm.Waiting)
 		if vm.Empty {
 			@ui.EmptyState("No hay nada que mirar", "Cuando algo necesite a una persona (una aprobación, un incidente, una reversión de un agente tuyo, un agente parado, una mención) aparece aquí y te llega un aviso. Lo que hacen los agentes sin fallar no te interrumpe.", nil)
 		} else {
@@ -144,6 +145,8 @@ templ inboxLive(vm InboxVM) {
 								<a href={ templ.SafeURL(d.ProjHref + "/tronco") }>{ d.Project }</a>
 							} else if d.Kind == "digest-seguidos" {
 								<a href={ templ.SafeURL(d.Href) }>Ver en Actividad</a>
+							} else if d.Kind == "resumen-dia" {
+								<a href={ templ.SafeURL(d.Href) }>Ver Hoy</a>
 							}
 							<span class="corrida-hora">@ui.TimeEl(d.At)</span>
 						</li>

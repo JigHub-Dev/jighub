@@ -34,7 +34,8 @@ type suspensionHidden struct {
 	// Sus salidas pausadas y lo ocultado en proyectos ajenos (suspension_salidas.go).
 	Webhooks    []uuid.UUID        `json:"webhooks,omitempty"`
 	Mirrors     []uuid.UUID        `json:"mirrors,omitempty"`
-	Comments    []uuid.UUID        `json:"comments,omitempty"` // ids de conv_moderation
+	PushMirrors []uuid.UUID        `json:"push_mirrors,omitempty"` // envíos a repositorios externos
+	Comments    []uuid.UUID        `json:"comments,omitempty"`     // ids de conv_moderation
 	Discussions []hiddenDiscussion `json:"discussions,omitempty"`
 }
 
@@ -133,6 +134,13 @@ func (s *Service) Suspend(ctx context.Context, c Caller, handle, reason string) 
 		}
 		if cut, err = RevokeAccess(all, q, Cut{User: u.ID, By: &c.Actor.ID, Reason: "cuenta suspendida"}); err != nil {
 			return err
+		}
+		if u.Kind == "person" {
+			n, err := q.RevokeUnclaimedLinksReaching(all, u.ID)
+			if err != nil {
+				return err
+			}
+			cut.Invitations += n
 		}
 		return audit.Write(all, q, audit.Event{Action: audit.UserSuspended, ResourceKind: "user", ResourceID: u.Handle, IP: c.IP,
 			Detail: cut.detail(map[string]any{"motivo": reason})}.By(c.Actor))
@@ -433,7 +441,7 @@ func (s *Service) Unsuspend(ctx context.Context, c Caller, handle string) (store
 			}
 			if p.Visibility == authz.VisPrivate {
 				_, err = s.SetVisibility(ctx, c, p, was)
-				if errors.Is(err, errAboveOrigin) || errors.Is(err, errModerationHidden) || isInDoubt(err) { // se queda privado
+				if errors.Is(err, errAboveOrigin) || errors.Is(err, errModerationHidden) || errors.Is(err, errAboveRule) || isInDoubt(err) { // se queda privado
 					continue
 				}
 				if err != nil {

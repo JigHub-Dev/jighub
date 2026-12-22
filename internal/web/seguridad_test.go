@@ -226,6 +226,13 @@ func TestCachePolicy(t *testing.T) {
 	if got := do("/proyectos", html); got != "no-store" {
 		t.Errorf("HTML de sesión: %q", got)
 	}
+	if got := do("/api/v1/projects/equipo/jig/trunk", func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "private, no-cache") // lo que pone la API en una lectura con ETag
+		_, _ = io.WriteString(w, "{}")
+	}); got != "private, no-cache" {
+		t.Errorf("lectura de la API: %q", got)
+	}
 	if got := do("/entrar", func(w http.ResponseWriter) { w.WriteHeader(303) }); got != "no-store" {
 		t.Errorf("redirección sin Cache-Control: %q", got)
 	}

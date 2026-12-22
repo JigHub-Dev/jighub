@@ -8,7 +8,11 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/fragmentos"
+	"jighub/internal/pathwatch"
+	"jighub/internal/relwatch"
 	"jighub/internal/rls"
+	"jighub/internal/secreports"
 	"jighub/internal/store"
 )
 
@@ -70,6 +74,13 @@ func (s *Service) Export(ctx context.Context, c Caller, base string) (MyData, er
 		{"aplicaciones_que_registraste", mine(s.q.MisDatosAplicaciones)},
 		{"aplicaciones_autorizadas", ours(s.q.MisDatosAutorizaciones)},
 		{"preferencias_de_avisos", mine(s.q.MisDatosAvisos)},
+		{"telefonos_con_avisos", mine(s.q.MisDatosTelefonos)},
+		{"avisos_de_version_y_marcadores", func() ([]byte, error) { return relwatch.Export(all, s.pool, me) }},
+		{"rutas_que_sigues", func() ([]byte, error) { return pathwatch.Export(all, s.pool, me) }},
+		{"reportes_de_seguridad", func() ([]byte, error) { return secreports.Export(all, s.pool, me) }},
+		{"mensajes_en_reportes_de_seguridad", func() ([]byte, error) { return secreports.ExportMessages(all, s.pool, me) }},
+		{"fragmentos", func() ([]byte, error) { return fragmentos.Export(all, s.pool, me) }},
+		{"comentarios_en_fragmentos", func() ([]byte, error) { return fragmentos.ExportComments(all, s.pool, ids) }},
 		{"proyectos_que_observas", mine(s.q.MisDatosSuscripciones)},
 		{"estrellas", mine(s.q.MisDatosEstrellas)},
 		{"sigues_a", mine(s.q.MisDatosSigues)},
@@ -79,16 +90,28 @@ func (s *Service) Export(ctx context.Context, c Caller, base string) (MyData, er
 		{"estado_del_perfil", mine(s.q.MisDatosEstado)},
 		{"diseno_del_perfil", mine(s.q.MisDatosDiseno)},
 		{"imagenes_del_diseno", mine(s.q.MisDatosDisenoImagenes)},
+		{"diseno_de_tus_organizaciones", mine(s.q.MisDatosDisenoOrganizaciones)},
+		{"imagenes_del_diseno_de_tus_organizaciones", mine(s.q.MisDatosDisenoImagenesOrganizaciones)},
 		{"respuestas_guardadas", mine(s.q.MisDatosRespuestas)},
+		{"filtros_guardados", mine(s.q.MisDatosFiltros)},
+		{"vistas_de_tablero", mine(s.q.MisDatosVistasDeTablero)},
 		{"comentarios_y_descripciones", ours(s.q.MisDatosComentarios)},
 		{"issues", ours(s.q.MisDatosIssues)},
 		{"propuestas", ours(s.q.MisDatosPropuestas)},
 		{"discusiones", ours(s.q.MisDatosDiscusiones)},
 		{"revisiones_de_cambios", ours(s.q.MisDatosRevisiones)},
 		{"notas_de_incidentes", ours(s.q.MisDatosNotasDeIncidente)},
+		{"despliegues", ours(s.q.MisDatosDespliegues)},
 		{"reportes_que_enviaste", mine(s.q.MisDatosReportes)},
 		{"sanciones_y_apelaciones", mine(s.q.MisDatosSanciones)},
 		{"actividad_de_seguridad", ours(s.q.MisDatosActividad)},
+		{"paquetes_publicados", func() ([]byte, error) {
+			var raw []byte
+			err := s.pool.QueryRow(all, `SELECT coalesce(json_agg(json_build_object('proyecto_id', k.project_id, 'titulo', k.format || '/' || k.name,
+				'version', v.version, 'publicada', v.published_at, 'retirada', v.retracted_at) ORDER BY v.published_at), '[]')
+				FROM package_versions v JOIN packages k ON k.id = v.package_id WHERE v.published_by_id = ANY($1)`, ids).Scan(&raw)
+			return raw, err
+		}},
 	}
 	rows := map[string][]map[string]any{}
 	referenced := map[uuid.UUID]bool{}

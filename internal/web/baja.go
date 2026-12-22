@@ -30,7 +30,8 @@ var closingOpen = false
 // ClosingVM es la pantalla de borrado.
 type ClosingVM struct {
 	Page
-	Plan accounts.ClosingPlan
+	Plan   accounts.ClosingPlan
+	JigIDs map[uuid.UUID]string // por proyecto del plan: el id de jig que se enseña, viaja con la confirmación
 }
 
 func init() {
@@ -81,7 +82,10 @@ func (s *Server) closeAccountPage(w http.ResponseWriter, r *http.Request, u stor
 		return
 	}
 	noStore(w)
-	vm := ClosingVM{Page: s.pageFor(w, r, u, "Borrar la cuenta", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Tus datos", Href: myDataPath}, Crumb{Label: "Borrar la cuenta"}), Plan: plan}
+	vm := ClosingVM{Page: s.pageFor(w, r, u, "Borrar la cuenta", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Tus datos", Href: myDataPath}, Crumb{Label: "Borrar la cuenta"}), Plan: plan, JigIDs: map[uuid.UUID]string{}}
+	for _, pr := range plan.Projects {
+		vm.JigIDs[pr.Project.ID] = s.seenJigID(rls.WithOrg(r.Context(), pr.Project.OrgID), pr.Project)
+	}
 	s.render(w, r, http.StatusOK, closeAccountPage(vm))
 }
 
@@ -95,11 +99,29 @@ func (s *Server) closeAccountPost(w http.ResponseWriter, r *http.Request, u stor
 			in.Delete[id] = true
 		}
 	}
+	// Qué quedó de cada proyecto borrado, con las mismas palabras que al borrarlo desde sus ajustes: la página final lo dice.
+	var deleted, unsure []string
 	if s.onb != nil {
-		in.DeleteProject = func(ctx context.Context, p store.Project) error {
-			_, err := s.onb.Delete(rls.WithOrg(ctx, p.OrgID), c, p, p.Slug)
-			return err
+		seen := func(p store.Project) string { return formVal(r, "jig_"+p.ID.String()) } // lo que vio al confirmar
+		in.CheckProject = func(ctx context.Context, p store.Project) error {
+			return s.onb.CheckSeen(rls.WithOrg(ctx, p.OrgID), p, seen(p))
 		}
+		in.DeleteProject = func(ctx context.Context, p store.Project) error {
+			res, err := s.onb.Delete(rls.WithOrg(ctx, p.OrgID), c, p, p.Slug, seen(p))
+			if err != nil {
+				return err
+			}
+			deleted = append(deleted, deletedNotice(p.Name, res, s.recoverHow()...))
+			if !res.Backup.Confirmed() {
+				unsure = append(unsure, p.Name)
+			}
+			return nil
+		}
+	}
+	if s.accessMail != nil {
+		in.Farewell = &accounts.Farewell{Subject: "se borró tu cuenta", Href: notify.FarewellHref,
+			Body: "La cuenta @" + u.Handle + " se borró el " + time.Now().UTC().Format("02/01/2006 15:04") + " UTC. No hay que hacer nada más.\n\n" +
+				"Si no fuiste tú, escribe a quien administra esta instalación: " + s.origin + "\n"}
 	}
 	done, err := s.accounts.CloseAccount(r.Context(), c, in)
 	if done.Projects > 0 {
@@ -108,19 +130,17 @@ func (s *Server) closeAccountPost(w http.ResponseWriter, r *http.Request, u stor
 	if err != nil {
 		var ae *accounts.Error
 		if errors.As(err, &ae) && done.Projects > 0 {
-			err = &accounts.Error{Kind: ae.Kind, Msg: "La cuenta sigue: se borraron algunos proyectos y falló el siguiente. " + ae.Msg}
+			msg := "La cuenta sigue: se borraron algunos proyectos y falló el siguiente. " + ae.Msg
+			if len(unsure) > 0 { // solo los nombres: el aviso viaja en una cookie
+				msg += " Sin respaldo confirmado: " + strings.Join(unsure, ", ") + "."
+			}
+			err = &accounts.Error{Kind: ae.Kind, Msg: msg}
 		}
 		s.finish(w, r, closeAccountPath, err, "")
 		return
 	}
 	s.accounts.NotifyRevokedRunners(r.Context(), done.Runners, "cuenta borrada en jighub")
 	s.auth.SetCookie(w, auth.CookieName, "", -1)
-	// La cuenta ya no tiene dirección ni cola: se escribe ahora, a la que tenía.
-	if s.accessMail != nil && u.Email != nil && *u.Email != "" {
-		s.accessMail.enqueue(notify.ClassSecurity, auth.Mail{To: *u.Email, Subject: "jighub: se borró tu cuenta",
-			Body: "La cuenta @" + u.Handle + " se borró el " + time.Now().UTC().Format("02/01/2006 15:04") + " UTC. No hay que hacer nada más.\n\n" +
-				"Si no fuiste tú, escribe a quien administra esta instalación: " + s.origin + "\n"})
-	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, accountClosedPage(done.Handle))
+	s.render(w, r, http.StatusOK, accountClosedPage(done.Handle, deleted))
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/checks"
 	"jighub/internal/quota"
+	"jighub/internal/store"
 )
 
 // maxCheckBody es lo más que pesa un reporte: con todos los campos al máximo y escapados en JSON quedan unos 11 KiB.
@@ -91,6 +93,11 @@ func (a *API) failCheck(w http.ResponseWriter, err error) {
 	}
 }
 
+// checkSight son los checks que ve quien llama: los reservados, con project.land (con token, además en su alcance).
+func (a *API) checkSight(ctx context.Context, c caller, p store.Project) checks.Sight {
+	return checks.Sight(a.can(ctx, c, authz.ProjectLand, p))
+}
+
 func (a *API) checkList(w http.ResponseWriter, r *http.Request, c caller) {
 	_, p, _, good := a.projectFor(w, r, c)
 	if !good {
@@ -104,7 +111,7 @@ func (a *API) checkList(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese cambio.")
 		return
 	}
-	list, err := a.checks.Checks.List(r.Context(), p.ID, tx)
+	list, err := a.checks.Checks.List(r.Context(), p.ID, tx, a.checkSight(r.Context(), c, p))
 	if err != nil {
 		a.failCheck(w, err)
 		return
@@ -133,7 +140,7 @@ func (a *API) checkHistory(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese cambio.")
 		return
 	}
-	ck, err := a.checks.Checks.Get(r.Context(), p.ID, tx, r.PathValue("name"))
+	ck, err := a.checks.Checks.Get(r.Context(), p.ID, tx, r.PathValue("name"), a.checkSight(r.Context(), c, p))
 	if errors.Is(err, checks.ErrNoCheck) {
 		fail(w, http.StatusNotFound, "not_found", "Ese cambio no tiene un check con ese nombre.")
 		return

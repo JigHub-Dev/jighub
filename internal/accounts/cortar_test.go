@@ -101,7 +101,7 @@ func (e *env) dead(t *testing.T, h *hoard) {
 	if len(h.revoked) != 1 || h.revoked[0] != h.runner {
 		t.Errorf("jigd no se enteró del runner revocado: %v", h.revoked)
 	}
-	if _, _, err := e.svc.LookupInvitation(ctx, h.invitation); err == nil {
+	if _, err := e.svc.LookupInvitation(ctx, h.invitation, uuid.Nil); err == nil {
 		t.Error("la invitación que emitió sigue sirviendo para volver a entrar")
 	}
 	if _, err := e.q.GetScimTokenByHash(ctx, store.GetScimTokenByHashParams{OrgID: e.org.ID, TokenHash: h.scim}); err == nil {
@@ -142,7 +142,7 @@ func TestBajarDeDuenaAnulaSusInvitacionesYSCIM(t *testing.T) {
 	if err := e.svc.SetMemberRole(ctx, e.caller(e.owner), e.org, h.who.ID, authz.RoleContributor); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.svc.LookupInvitation(ctx, h.invitation); err == nil {
+	if _, err := e.svc.LookupInvitation(ctx, h.invitation, uuid.Nil); err == nil {
 		t.Error("la invitación de quien ya no es dueña sigue sirviendo")
 	}
 	if _, err := e.q.GetScimTokenByHash(ctx, store.GetScimTokenByHashParams{OrgID: e.org.ID, TokenHash: h.scim}); err == nil {
@@ -207,7 +207,7 @@ func TestDevolverElRolNoReviveLoRevocado(t *testing.T) {
 	if g, err := e.q.GetOAuthGrant(ctx, h.approved); err != nil || !g.RevokedAt.Valid {
 		t.Errorf("la sesión de máquina que aprobó revivió (%v)", err)
 	}
-	if _, _, err := e.svc.LookupInvitation(ctx, h.invitation); err == nil {
+	if _, err := e.svc.LookupInvitation(ctx, h.invitation, uuid.Nil); err == nil {
 		t.Error("su invitación revivió")
 	}
 	if _, err := e.q.GetScimTokenByHash(ctx, store.GetScimTokenByHashParams{OrgID: e.org.ID, TokenHash: h.scim}); err == nil {

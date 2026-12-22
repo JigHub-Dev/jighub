@@ -126,6 +126,9 @@ func TestInvitacionPorNombreEnLaNube(t *testing.T) {
 	if !isMember() {
 		t.Fatal("aceptada")
 	}
+	if b := expect(t, e.get(t, "/para-mirar"), 200); strings.Contains(b, "Te invitaron a la organización @equipo") {
+		t.Error("contestada, la invitación ya no espera nada")
+	}
 
 	// Un acceso de proyecto a alguien de fuera: también se acepta.
 	e.cookie = ana

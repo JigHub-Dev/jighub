@@ -212,6 +212,7 @@ type runner struct {
 	cp     conv.Project
 	loaded bool
 	ix     *CommitIndex
+	token  string // el del origen, en claro y solo mientras corre
 
 	labelCache map[string]uuid.UUID // etiquetas del proyecto por nombre en minúsculas
 }
@@ -235,6 +236,7 @@ func (r *runner) work(ctx context.Context) (time.Duration, error) {
 			return 0, &failure{code: CodeAuth, permanent: true, msg: "No se pudo leer el token guardado. Reanuda con un token nuevo."}
 		}
 	}
+	r.token = token
 	if r.prov, err = r.s.openProvider(cur.Provider, cur.Repo, token); err != nil {
 		return 0, &failure{code: CodeInvalid, permanent: true, msg: oneLine(motivo.De(err, "El origen de la migración no es válido."))}
 	}
@@ -292,6 +294,16 @@ func (r *runner) work(ctx context.Context) (time.Duration, error) {
 			}
 			return time.Minute, nil
 		}
+		// Con el disco lleno (al guardar un adjunto) la pieza espera y se repite, como con la memoria.
+		if errors.Is(err, authz.ErrDiskFull) {
+			pr.flush(ctx, true)
+			if r.s.now().Sub(since(ctx, r.m)) > maxAge {
+				msg := "El servidor lleva una semana sin sitio en disco para esta pieza. Lo traído hasta aquí ya está en el proyecto."
+				_ = r.s.Q.SetMigrationStepState(context.WithoutCancel(ctx), store.SetMigrationStepStateParams{MigrationID: cur.ID, Piece: piece, State: StepFailed, Error: msg})
+				return 0, &failure{code: "plazo", permanent: true, msg: msg}
+			}
+			return time.Minute, nil
+		}
 		// El tope de todo lo descargado no deja la pieza «hecha» y vacía: falla, y al reanudar sigue donde se quedó.
 		if errors.Is(err, issueimport.ErrBudget) {
 			msg := oneLine(err.Error()) + ". Lo traído hasta aquí ya está en el proyecto: reanuda la migración para seguir."
@@ -316,6 +328,9 @@ func (r *runner) work(ctx context.Context) (time.Duration, error) {
 		}
 		pr.flush(ctx, true)
 		detail := pr.summary()
+		if pr.opened != "" {
+			detail = strings.TrimSuffix(detail, ".") + ". " + pr.opened
+		}
 		if err := r.s.Q.SetMigrationStepState(ctx, store.SetMigrationStepStateParams{MigrationID: cur.ID, Piece: piece, State: StepDone, Detail: detail}); err != nil {
 			return 0, err
 		}
@@ -432,6 +447,10 @@ func (r *runner) runPiece(ctx context.Context, piece string, pr *progress) (time
 		return 0, r.releasesPiece(ctx, pr)
 	case PiecePulls:
 		return 0, r.pullsPiece(ctx, pr)
+	case PieceWiki:
+		return 0, r.wikiPiece(ctx, pr)
+	case PieceDiscussions:
+		return 0, r.discussionsPiece(ctx, pr)
 	}
 	return 0, &failure{code: "pieza", permanent: true, msg: "Pieza desconocida: " + piece}
 }
@@ -489,6 +508,7 @@ type progress struct {
 	unlinked int
 	failed   int
 	detail   string
+	opened   string // la sección que la pieza dejó encendida (secciones.go)
 	n        int
 	last     time.Time
 }

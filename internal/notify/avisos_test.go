@@ -3,6 +3,7 @@ package notify_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -170,7 +171,8 @@ func TestBajaDesdeElCorreo(t *testing.T) {
 		t.Fatal(err)
 	}
 	pr, _ = q.GetPrefs(ctx, ana.ID)
-	if pr.EmailImmediate || pr.Digest != "nunca" || len(pr.EmailOffKinds) != len(notify.PersonalCategories) {
+	off := append(slices.Clone(notify.PersonalCategories), notify.CatToday) // Hoy se enciende aparte, pero «todo» lo apaga
+	if pr.EmailImmediate || pr.Digest != "nunca" || pr.DailySummary || !slices.Equal(slices.Sorted(slices.Values(pr.EmailOffKinds)), slices.Sorted(slices.Values(off))) {
 		t.Fatalf("todo apagado: %+v", pr)
 	}
 }

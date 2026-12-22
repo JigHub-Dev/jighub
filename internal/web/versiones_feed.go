@@ -5,9 +5,13 @@ import (
 	"encoding/xml"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
 	"jighub/internal/md"
@@ -48,9 +52,21 @@ func (s *Server) bearerActor(r *http.Request) (actor authz.Actor, found, ok bool
 // de su token (un token de solo lectura no ve borradores aunque su titular sea mantenedor); sin cabecera, igual que s.project. Un
 // token malo es 401 y un proyecto que el token no ve es 404, nunca una redirección al formulario de entrada.
 func (s *Server) projectBearer(h func(http.ResponseWriter, *http.Request, ProjectRef, *store.User)) http.HandlerFunc {
+	return s.projectBearerFor(authz.ProjectRead, h)
+}
+
+// projectBearerFor es projectBearer para una ruta que con token pide otro permiso (bajar un paquete con uno de instalar).
+func (s *Server) projectBearerFor(need authz.Action, h func(http.ResponseWriter, *http.Request, ProjectRef, *store.User)) http.HandlerFunc {
 	inner := s.project(h)
 	return func(w http.ResponseWriter, r *http.Request) {
 		actor, found, good := s.bearerActor(r)
+		// El trabajo de CI baja con el mismo token con el que instala (el único con puntos, como en registryCaller).
+		if scheme, raw, _ := strings.Cut(r.Header.Get("Authorization"), " "); !good && need == authz.PackageRead &&
+			strings.EqualFold(scheme, "Bearer") && strings.Count(raw, ".") == 2 {
+			if ci, err := s.exch.PackageActor(r.Context(), strings.TrimSpace(raw)); err == nil {
+				actor, good = ci, true
+			}
+		}
 		if !found {
 			inner(w, r)
 			return
@@ -66,8 +82,11 @@ func (s *Server) projectBearer(h func(http.ResponseWriter, *http.Request, Projec
 			return
 		}
 		p, err := s.q.GetProject(r.Context(), store.GetProjectParams{OrgID: org.ID, Slug: r.PathValue("proj")})
+		if errors.Is(err, pgx.ErrNoRows) && s.movedProject(w, r, org, actor) {
+			return
+		}
 		// En duda no se sirve nada, tampoco a su dueño con un token: el nombre de jig puede ser hoy otro proyecto.
-		if err != nil || p.JigdDoubtMs != nil || !s.authz.Can(r.Context(), actor, authz.ProjectRead, authz.ProjectRes(p)) {
+		if err != nil || p.JigdDoubtMs != nil || !s.authz.Can(r.Context(), actor, need, authz.ProjectRes(p)) {
 			s.notFound(w, r)
 			return
 		}
@@ -84,6 +103,68 @@ func (s *Server) registerVersionesFeed(p *http.ServeMux) {
 	const v = "/{org}/{proj}/versiones"
 	p.HandleFunc("GET "+v+".atom", s.projectBearer(s.relAtom))
 	p.HandleFunc("GET "+v+"/ultima", s.projectBearer(s.relLast))
+	p.HandleFunc("GET "+v+"/ultima/descargar/{name}", sinCopia(s.projectBearer(s.relLastDownload)))
+}
+
+// relSourceAlias son los nombres del código en la dirección fija: el archivo generado lleva la etiqueta en su nombre y quien
+// escribe un guion no puede saberla.
+var relSourceAlias = map[string]string{"codigo.tar.gz": "tar.gz", "codigo.zip": "zip"}
+
+// relLastDownload lleva al archivo `name` (o a su `.sha256`) de la última versión publicada que no es preliminar. Solo redirige:
+// los permisos, la caché, la cuenta de descargas y los bytes son los de la descarga de la versión. A `Location` llega el nombre
+// guardado en la versión, nunca lo escrito en la dirección.
+func (s *Server) relLastDownload(w http.ResponseWriter, r *http.Request, ref ProjectRef, _ *store.User) {
+	ctx := r.Context()
+	rel, err := s.rels.Latest(ctx, ref.Project.ID)
+	if err != nil {
+		s.logErr(r, err)
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las versiones", err.Error())
+		return
+	}
+	if rel == nil {
+		s.notFound(w, r)
+		return
+	}
+	name, sum := strings.CutSuffix(r.PathValue("name"), ".sha256")
+	stored, err := s.relFileName(ctx, rel.ID, name)
+	if err != nil {
+		s.logErr(r, err)
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las versiones", err.Error())
+		return
+	}
+	if stored == "" {
+		s.notFound(w, r)
+		return
+	}
+	to := ref.Base() + "/versiones/" + url.PathEscape(rel.Tag) + "/descargar/" + url.PathEscape(stored)
+	if sum {
+		to += ".sha256"
+	}
+	http.Redirect(w, r, to, http.StatusFound)
+}
+
+// relFileName es el nombre con el que la versión guarda `name`, o "" si no lo tiene. Un adjunto gana a `codigo.zip` y
+// `codigo.tar.gz`: quien sube uno con ese nombre quiere que se baje ese.
+func (s *Server) relFileName(ctx context.Context, relID uuid.UUID, name string) (string, error) {
+	attached, err := s.rels.Attachments(ctx, relID)
+	if err != nil {
+		return "", err
+	}
+	for _, a := range attached {
+		if strings.EqualFold(a.Name, name) {
+			return a.Name, nil
+		}
+	}
+	assets, err := s.rels.Assets(ctx, relID)
+	if err != nil {
+		return "", err
+	}
+	for _, a := range assets {
+		if a.Name == name || a.Format == relSourceAlias[name] {
+			return a.Name, nil
+		}
+	}
+	return "", nil
 }
 
 // relLast lleva a la última versión publicada que no es preliminar.
@@ -157,14 +238,11 @@ func atomTime(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
 func (s *Server) relAtom(w http.ResponseWriter, r *http.Request, ref ProjectRef, _ *store.User) {
 	ctx := r.Context()
-	rels, err := s.rels.List(ctx, ref.Project.ID, false)
+	rels, err := s.rels.Newest(ctx, ref.Project.ID, atomEntries)
 	if err != nil {
 		s.logErr(r, err)
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las versiones", err.Error())
 		return
-	}
-	if len(rels) > atomEntries {
-		rels = rels[:atomEntries]
 	}
 	site := strings.TrimRight(s.cfg.BaseURL, "/")
 	base := site + ref.Base()

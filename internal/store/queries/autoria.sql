@@ -120,7 +120,7 @@ SELECT (
     OR sqlc.arg(home_counts)::boolean AND (
         EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = sqlc.arg(org_id)::uuid
                 AND (m.user_id = sqlc.arg(user_id)::uuid OR m.user_id = sqlc.narg(responsible_id)::uuid))
-        OR EXISTS (SELECT 1 FROM project_roles r WHERE r.project_id = sqlc.arg(project_id)::uuid
+        OR EXISTS (SELECT 1 FROM project_roles_live r WHERE r.project_id = sqlc.arg(project_id)::uuid
                    AND (r.user_id = sqlc.arg(user_id)::uuid OR r.user_id = sqlc.narg(responsible_id)::uuid))
     )
 )::boolean AS backed;

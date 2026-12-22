@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"jighub/internal/approvals"
 	"jighub/internal/backoff"
 	"jighub/internal/index"
 	"jighub/internal/jigd"
@@ -34,6 +35,8 @@ type Watcher struct {
 	Hub     *notify.Hub
 	Bus     *Bus
 	OrgSlug string // respaldo si no se puede leer la organización de un proyecto
+	// OnLand se llama con el agente de cada cambio nuevo del tronco (topes por agente).
+	OnLand func(ctx context.Context, agent string)
 	// OnVerify se llama con cada lectura de verify_status que salió bien (issues cierra los `fixes` y reabre al revertir).
 	OnVerify func(ctx context.Context, p store.Project, v jigd.VerifyFull)
 	// OnState se llama cuando algo del proyecto cambió (o cada 15 s) con tipMoved = el tronco avanzó desde la última vez (o es la
@@ -43,6 +46,8 @@ type Watcher struct {
 	OnRun func(ctx context.Context, p store.Project, ok bool, scope string, tip uint64, durationMs int64)
 	Fast  time.Duration
 	Slow  time.Duration
+	// HistoryQuiet es cuánto se espera a que una subida de historia deje de crecer antes de anunciarla; 0: historyQuiet.
+	HistoryQuiet time.Duration
 	// Lider dice si este proceso publica. Con dos procesos sobre la misma base (una actualización) solo uno escribe avisos, índice
 	// y webhooks; el otro solo mantiene vivas sus propias pantallas. nil: este proceso es el único.
 	Lider func() bool
@@ -53,28 +58,42 @@ type Watcher struct {
 	seen    map[string]time.Time // proyecto -> última vez que alguien lo miró
 	state   map[uuid.UUID]*projState
 	running map[uuid.UUID]bool // filas con su bucle
-	forced  map[string]bool    // proyecto -> llegó un evento que pide releer verify_status, board y aprobaciones ya
+	forced  map[uuid.UUID]bool // filas cuyo próximo paso debe releer verify_status, board y aprobaciones ya
+	wakes   map[uuid.UUID]wake // solo con jig por red: a quién despierta el flujo de todos los proyectos
+
+	streaming atomic.Bool // el flujo de todos los proyectos está abierto
+}
+
+// wake es el bucle de una fila a ojos del flujo: el proyecto de jig que sigue y por dónde despertarlo. Dos filas pueden seguir el
+// mismo.
+type wake struct {
+	jigd string
+	kick chan<- struct{}
 }
 
 // fullEvents son los eventos de jig tras los cuales conviene releer el estado completo sin esperar los 15 s: una aprobación decidida o
 // pendiente, un land que entró y una reversión. (Las fotos de las carpetas son frecuentes y no lo piden.)
 var fullEvents = map[string]bool{"approval_pending": true, "approval_decided": true, "land_entered": true, "tx_reverted": true}
 
-// force anota que el próximo paso del proyecto debe releer todo.
-func (w *Watcher) force(jigdProject string) {
-	w.mu.Lock()
-	if w.forced == nil {
-		w.forced = map[string]bool{}
-	}
-	w.forced[jigdProject] = true
-	w.mu.Unlock()
-}
-
-func (w *Watcher) takeForced(jigdProject string) bool {
+// force anota que el próximo paso de la fila debe releer todo.
+func (w *Watcher) force(id uuid.UUID) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	f := w.forced[jigdProject]
-	delete(w.forced, jigdProject)
+	w.forceLocked(id)
+}
+
+func (w *Watcher) forceLocked(id uuid.UUID) {
+	if w.forced == nil {
+		w.forced = map[uuid.UUID]bool{}
+	}
+	w.forced[id] = true
+}
+
+func (w *Watcher) takeForced(id uuid.UUID) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	f := w.forced[id]
+	delete(w.forced, id)
 	return f
 }
 
@@ -102,6 +121,9 @@ type projState struct {
 	link           string // el nombre de jig con el que se armó
 	incSet         bool   // ya se cerraron los avisos de incidentes que terminaron antes de este arranque
 	diary          *int64 // cursor propio del diario de jig (sincheck.go); nil: todavía sin leer
+	diarySeeded    bool   // ya se miró desde dónde seguir según lo guardado
+	brought        uint64 // último @N de historia subida sin anunciar (historia.go)
+	broughtSeen    time.Time
 }
 
 // Touch anota que alguien mira el proyecto: el sondeo pasa a ser rápido unos segundos.
@@ -125,8 +147,9 @@ func (w *Watcher) watched(p store.Project) bool {
 
 // Run corre hasta que el contexto termine. Cada proyecto tiene su propio bucle (cada uno dueño de su estado).
 //
-// Con jig P4.1 el bucle no sondea: sigue el diario de eventos con long-poll (`events` con cursor y `wait_ms`) y vuelve a leer el
-// estado solo cuando llega algo, con un margen de seguridad de 30 s. Mientras el diario no responde, sondea a Fast/Slow.
+// Con jig P4.1 el bucle no sondea: espera a que el diario de eventos traiga algo y vuelve a leer el estado, con un margen de
+// seguridad de 30 s. Por red hay un solo flujo SSE para todos los proyectos (followAll); por el socket, cada bucle sigue el suyo con
+// long-poll (`events` con cursor y `wait_ms`). Mientras el diario no responde, sondea a Fast/Slow.
 func (w *Watcher) Run(ctx context.Context) {
 	if w.Fast == 0 {
 		w.Fast = 3 * time.Second
@@ -136,6 +159,10 @@ func (w *Watcher) Run(ctx context.Context) {
 	}
 	var wg sync.WaitGroup
 	defer wg.Wait() // quien apaga espera a que termine lo que se estaba repartiendo
+	if w.JD.CanStream() {
+		wg.Add(1)
+		go func() { defer wg.Done(); w.followAll(ctx) }()
+	}
 	listFails := 0
 	for {
 		projects, err := w.Q.ListAllProjects(ctx)
@@ -187,6 +214,8 @@ func (w *Watcher) stop(id uuid.UUID) {
 	defer w.mu.Unlock()
 	delete(w.running, id)
 	delete(w.state, id)
+	delete(w.wakes, id)
+	delete(w.forced, id)
 }
 
 // reread es la fila como está ahora; errChanged si desapareció, quedó en duda o apunta a otro proyecto de jig.
@@ -250,8 +279,13 @@ func (w *Watcher) runProject(ctx context.Context, p store.Project) {
 	ctx, cancel := context.WithCancel(ctx) // al terminar también deja de seguir el diario
 	defer cancel()
 	kick := make(chan struct{}, 1)
-	var following atomic.Bool
-	go w.follow(ctx, p, kick, &following) // con su copia: solo usa el nombre
+	following := &w.streaming // por red hay un solo flujo para todos (followAll)
+	if w.JD.CanStream() {
+		w.listen(p, kick) // antes del primer paso: lo que llegue mientras lee lo vuelve a despertar
+	} else {
+		following = new(atomic.Bool)
+		go w.follow(ctx, p, kick, following) // con su copia: solo usa la fila y el nombre
+	}
 	fails := 0
 	// step corre un paso y lleva la cuenta de fallos seguidos: el registro cuenta el primero, las potencias de dos y la recuperación.
 	// step relee la fila antes de cada paso; false: el bucle termina.
@@ -320,75 +354,103 @@ func streamWait(fails *int, err error) time.Duration {
 	return max(d, jigd.Jitter(after))
 }
 
-// followStream sigue el diario por SSE (jigd por red): reconecta con el último cursor (Last-Event-ID), renueva el token cuando el
-// flujo pide `reauth` y empieza de nuevo si el cursor se perdió (`Gone`).
-func (w *Watcher) followStream(ctx context.Context, p store.Project, kick chan<- struct{}, following *atomic.Bool) {
-	after := int64(-1)
-	pause := func(d time.Duration) bool {
-		select {
-		case <-ctx.Done():
-			return false
-		case <-time.After(d):
-			return true
-		}
+// listen apunta el bucle de una fila al flujo de todos los proyectos.
+func (w *Watcher) listen(p store.Project, kick chan<- struct{}) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.wakes == nil {
+		w.wakes = map[uuid.UUID]wake{}
 	}
-	fails := 0
-	for ctx.Err() == nil {
-		if after < 0 {
-			res, err := w.JD.Events(ctx, p.JigdProject, -1, 0) // solo el cursor actual
-			if err != nil {
-				following.Store(false)
-				if !pause(streamWait(&fails, err)) {
-					return
-				}
-				continue
-			}
-			after = res.Cursor
+	w.wakes[p.ID] = wake{p.JigdProject, kick}
+}
+
+// nudge despierta a los bucles que siguen ese proyecto de jig (vacío: a todos); con full, su próximo paso relee todo. No espera a
+// nadie: un proyecto lento o que falla no frena a los demás.
+func (w *Watcher) nudge(jigdProject string, full bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for id, l := range w.wakes {
+		if jigdProject != "" && l.jigd != jigdProject {
+			continue
 		}
-		following.Store(true)
-		started := time.Now()
-		last, err := w.JD.Stream(ctx, p.JigdProject, after, func(ev jigd.Event) error {
-			if ev.Type == "access" {
-				return nil // jigd anota cada acceso por red; si despertara al Watcher, sus propias lecturas lo harían girar
-			}
-			if fullEvents[ev.Type] {
-				w.force(p.JigdProject)
-			}
-			select {
-			case kick <- struct{}{}:
-			default:
-			}
-			return nil
-		})
-		if last > after {
-			after = last
+		if full {
+			w.forceLocked(id)
 		}
-		if time.Since(started) >= time.Second || last > 0 && errors.Is(err, jigd.ErrReauth) {
-			fails = 0
-		}
-		switch {
-		case err == nil, errors.Is(err, io.EOF), errors.Is(err, jigd.ErrReauth):
-			if time.Since(started) < time.Second && !pause(streamWait(&fails, err)) { // no girar en vacío si el servidor corta al instante
-				return
-			}
-		case jigd.IsGone(err):
-			after = -1
-		default:
-			following.Store(false)
-			slog.Debug("vivo: flujo SSE", "proyecto", p.Slug, "error", err)
-			if !pause(streamWait(&fails, err)) {
-				return
-			}
+		select {
+		case l.kick <- struct{}{}:
+		default: // ya hay un paso pendiente
 		}
 	}
 }
 
-// follow lee el diario de eventos de jig con long-poll y avisa por kick cuando hay algo nuevo.
-func (w *Watcher) follow(ctx context.Context, p store.Project, kick chan<- struct{}, following *atomic.Bool) {
-	if w.JD.CanStream() {
-		w.followStream(ctx, p, kick, following)
-		return
+// deliver reparte un evento del flujo. El diario es solo el aviso: lo que se publica lo lee después cada bucle.
+func (w *Watcher) deliver(ev jigd.Event) error {
+	switch {
+	case ev.Type == "access": // jigd anota cada acceso por red; si despertara al Watcher, sus propias lecturas lo harían girar
+	case ev.Type == "reset" && ev.Project == "": // un hueco que puede ser de cualquiera
+		w.nudge("", true)
+	case ev.Project != "" && ev.Trunk != "" && ev.Trunk != "principal" && (ev.Type == "approval_pending" || ev.Type == "approval_decided"):
+		w.nudge(ev.Project, true) // lo retenido en otro tronco también se avisa
+	case ev.Project == "" || ev.Trunk != "" && ev.Trunk != "principal": // las pantallas en vivo y los avisos son del tronco principal
+	default: // con `reset` se perdieron eventos de ese proyecto: se relee todo
+		w.nudge(ev.Project, fullEvents[ev.Type] || ev.Type == "reset")
 	}
+	return nil
+}
+
+// followAll sigue por SSE los diarios de todos los proyectos en una sola conexión (jigd por red): reconecta con el último cursor
+// (Last-Event-ID), renueva el token cuando el flujo pide `reauth` y empieza desde ahora si el cursor ya no sirve.
+func (w *Watcher) followAll(ctx context.Context) {
+	cursor := ""
+	fails, broken, tooOld := 0, 0, 0
+	for ctx.Err() == nil {
+		fresh, open := cursor == "", false
+		started := time.Now()
+		next, err := w.JD.StreamAll(ctx, cursor, func() {
+			open = true
+			w.streaming.Store(true)
+			if broken > 0 {
+				slog.Info("vivo: el flujo de eventos volvió", "fallos_seguidos", broken)
+				broken, tooOld = 0, 0
+			}
+			if fresh {
+				w.nudge("", true) // lo anterior a esta conexión no va a llegar: cada proyecto relee su estado
+			}
+		}, w.deliver)
+		if time.Since(started) >= time.Second || next != cursor && errors.Is(err, jigd.ErrReauth) {
+			fails = 0
+		}
+		cursor = next
+		ended := err == nil || errors.Is(err, io.EOF) || errors.Is(err, jigd.ErrReauth)
+		if !ended || !open {
+			w.streaming.Store(false)
+		}
+		if jigd.IsGone(err) {
+			cursor = ""
+		}
+		if !ended && ctx.Err() == nil {
+			broken++
+			obs.BackgroundErrors.Inc("vivo")
+			if errors.Is(err, jigd.ErrNoAllStream) {
+				if tooOld++; logStreak(tooOld) {
+					slog.Error("vivo: sin avisos en vivo por el diario hasta actualizar jigd; mientras, se sondea", "error", err, "fallos_seguidos", broken)
+				}
+			} else if logStreak(broken) {
+				slog.Warn("vivo: flujo de eventos cortado; se reintenta", "error", err, "fallos_seguidos", broken)
+			}
+		}
+		var wait time.Duration
+		if !ended || time.Since(started) < time.Second { // no girar en vacío si el servidor corta al instante
+			wait = streamWait(&fails, err)
+		}
+		if !backoff.Sleep(ctx, wait) {
+			return
+		}
+	}
+}
+
+// follow lee el diario de eventos de un proyecto con long-poll (socket local) y avisa por kick cuando hay algo nuevo.
+func (w *Watcher) follow(ctx context.Context, p store.Project, kick chan<- struct{}, following *atomic.Bool) {
 	after := int64(-1)
 	fails := 0
 	for ctx.Err() == nil {
@@ -418,7 +480,7 @@ func (w *Watcher) follow(ctx context.Context, p store.Project, kick chan<- struc
 			for _, ev := range res.Events {
 				real = real || ev.Type != "access"
 				if fullEvents[ev.Type] {
-					w.force(p.JigdProject)
+					w.force(p.ID)
 				}
 			}
 			if real {
@@ -468,7 +530,7 @@ func (w *Watcher) Step(ctx context.Context, p store.Project) error {
 		w.state[p.ID] = st
 	}
 	w.mu.Unlock()
-	if w.takeForced(p.JigdProject) {
+	if w.takeForced(p.ID) {
 		st.nextFull = time.Time{}
 	}
 	f, err := w.JD.Folders(ctx, p.JigdProject)
@@ -485,6 +547,7 @@ func (w *Watcher) Step(ctx context.Context, p store.Project) error {
 		return w.relay(ctx, p, st)
 	}
 	tipMoved := !st.started || f.Tip > st.lastTip
+	starting := !st.started
 	if !st.started {
 		// Primera vez en este proceso: seguir desde el último land ya registrado; sin historia, desde la punta (no inundar).
 		last, _ := w.Q.LastEventTx(ctx, store.LastEventTxParams{ProjectID: &p.ID, Kind: string(notify.KindLand)})
@@ -507,6 +570,15 @@ func (w *Watcher) Step(ctx context.Context, p store.Project) error {
 	}
 	if f.Tip > st.lastTip {
 		stepErr = w.landEvents(ctx, p, st, f.Tip)
+	}
+	// Una subida que entró mientras nadie miraba (un proyecto recién creado, un reinicio) se ve en la punta.
+	if starting && st.brought == 0 && st.indexed {
+		if r, err := w.Q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(f.Tip)}); err == nil && broughtRow(r) {
+			st.brought = f.Tip
+		}
+	}
+	if err := w.historyEvent(ctx, p, st); err != nil {
+		stepErr = errors.Join(stepErr, err)
 	}
 	// El verificador y el tablero se miran cuando algo cambió o cada 15 s: son más caros que `folders`.
 	if changed || time.Now().After(st.nextFull) {
@@ -610,6 +682,9 @@ func (w *Watcher) landEvents(ctx context.Context, p store.Project, st *projState
 	}
 	for i := len(rows) - 1; i >= 0; i-- { // del más viejo al más nuevo
 		r := rows[i]
+		if broughtRow(r) {
+			st.brought, st.broughtSeen = uint64(r.Tx), time.Now()
+		}
 		if r.Kind != "land" {
 			continue
 		}
@@ -620,6 +695,9 @@ func (w *Watcher) landEvents(ctx context.Context, p store.Project, st *projState
 			Href: w.base(p) + "/cambio/" + strconv.FormatUint(tx, 10), Key: fmt.Sprintf("land:%s:%d", p.ID, tx),
 		}); err != nil {
 			return fmt.Errorf("evento de land @%d: %w", tx, err) // st.lastTip no avanza: se reintenta, y la Key no repite los ya avisados
+		}
+		if w.OnLand != nil {
+			w.OnLand(ctx, r.Agent)
 		}
 	}
 	st.lastTip = tip
@@ -758,8 +836,13 @@ func (w *Watcher) boardEvents(ctx context.Context, p store.Project, st *projStat
 	}
 	st.concerns = now
 	w.stalledEvents(ctx, p, st, b, f)
-	// Aprobaciones pendientes de zona.
-	if st.approvSet && b.Approvals.Pending == 0 && len(st.pending) == 0 {
+	// Aprobaciones pendientes de zona: las de principal y las de los demás troncos, que el tablero no cuenta.
+	others, oerr := approvals.Others(ctx, w.JD, p.JigdProject)
+	if oerr != nil {
+		slog.Debug("vivo: aprobaciones de otros troncos", "proyecto", p.Slug, "error", oerr)
+	}
+	otherPending := slices.ContainsFunc(others, func(h approvals.Held) bool { return h.Pending() })
+	if st.approvSet && b.Approvals.Pending == 0 && len(st.pending) == 0 && !otherPending {
 		return nil
 	}
 	list, err := w.JD.Approvals(ctx, p.JigdProject)
@@ -769,21 +852,39 @@ func (w *Watcher) boardEvents(ctx context.Context, p store.Project, st *projStat
 	if err := w.still(ctx, p); err != nil {
 		return err
 	}
-	cur := map[string]bool{} // id -> sigue pendiente (false: aprobada y entrando, se avisa de cómo acaba)
-	byID := make(map[string]jigd.Approval, len(list))
+	held := make([]approvals.Held, 0, len(list)+len(others))
 	for _, a := range list {
-		byID[a.ID] = a
+		held = append(held, approvals.Held{Approval: a})
+	}
+	held = append(held, others...)
+	cur := map[string]bool{} // asunto -> sigue pendiente (false: aprobada y entrando, se avisa de cómo acaba)
+	byID := make(map[string]approvals.Held, len(held))
+	for _, a := range held {
+		subject := approvals.Subject(a.Trunk, a.ID)
+		byID[subject] = a
 		if !a.Pending() {
 			continue
 		}
-		cur[a.ID] = true
+		cur[subject] = true
 		title := a.ID + " espera aprobación en " + w.fullName(p)
+		var data map[string]any
+		if a.Trunk != "" {
+			title += " (tronco " + a.Trunk + ")"
+			data = map[string]any{"tronco": a.Trunk, "aprobacion": a.ID}
+		}
 		_, _ = w.Hub.Publish(ctx, notify.Event{
-			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindApproval, Actor: a.Agent, Task: a.Task, Subject: a.ID,
-			Title: title, Body: short(a.Motive, 300), Href: w.base(p) + "/aprobaciones", Key: pendingKey(p, a),
+			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindApproval, Actor: a.Agent, Task: a.Task, Subject: subject,
+			Title: title, Body: short(a.Motive, 300), Href: w.base(p) + "/aprobaciones", Data: data, Key: pendingKey(p, a),
 		})
 	}
-	if !st.approvSet {
+	if oerr != nil { // sin saber cómo están, los avisos de otros troncos no se cierran
+		for subject, waiting := range st.pending {
+			if strings.Contains(subject, ":") {
+				cur[subject] = waiting
+			}
+		}
+	}
+	if !st.approvSet && oerr == nil {
 		// Primera lectura de este proceso: una aprobación que se decidió mientras jighub estaba apagado ya no espera a nadie. No se avisa de
 		// su decisión (puede ser de hace semanas), pero su aviso de pendiente se cierra.
 		st.approvSet = true
@@ -792,10 +893,10 @@ func (w *Watcher) boardEvents(ctx context.Context, p store.Project, st *projStat
 			keep = append(keep, id)
 		}
 		w.Hub.ResolveExcept(ctx, p, notify.KindApproval, keep)
-		w.recentDecisions(ctx, p, list, cur)
+		w.recentDecisions(ctx, p, held, cur)
 	}
 	for id, wasPending := range st.pending {
-		if cur[id] {
+		if cur[id] || oerr != nil && strings.Contains(id, ":") {
 			continue
 		}
 		if wasPending {

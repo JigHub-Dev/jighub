@@ -52,7 +52,7 @@ func positionTxt(c jigd.Coverage, st *Status) (kind, label, detail string) {
 		return "aviso", "una corrida que falló lo juzgó", "Todavía no lo cubre ninguna corrida que pase."
 	}
 	if st != nil && st.sinRunner() {
-		return "neutro", "sin probar", jigd.SinRunner
+		return "neutro", "sin probar", st.avisoSinRunner()
 	}
 	return "neutro", "sin probar", "Ninguna corrida lo ha cubierto todavía."
 }

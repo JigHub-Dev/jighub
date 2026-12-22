@@ -82,7 +82,11 @@ func (s *Server) activityScopeOf(ctx context.Context, u store.User) (activitySco
 			sc.in.OrgProjects = append(sc.in.OrgProjects, p.ID)
 		}
 	}
-	sc.nFollow = len(sc.accounts) + len(orgs)
+	topics, err := s.com.FollowedTopics(ctx, u.ID)
+	if err != nil {
+		return sc, err
+	}
+	sc.nFollow = len(sc.accounts) + len(orgs) + len(topics)
 
 	watched, err := s.q.ListWatchedProjectIDs(ctx, u.ID)
 	if err != nil {
@@ -114,6 +118,7 @@ type ActivityItemVM struct {
 	Who      string
 	WhoName  string
 	Desc     string
+	Topic    string // proyecto nuevo de un tema seguido
 }
 
 // ActivityAccountVM es una cuenta seguida, para el filtro.
@@ -199,7 +204,7 @@ func (s *Server) activityItemVM(ctx context.Context, sc *activityScope, it commu
 	p := sc.projects[it.ProjectID]
 	o := s.orgName(ctx, sc, p.OrgID)
 	base := "/" + o.Slug + "/" + p.Slug
-	v := ActivityItemVM{Kind: it.Kind, Project: ui.FullName(o.Slug, p.Slug), Href: base, At: it.At, Via: it.Via, Stars: it.Stars, Who: it.Who, WhoName: it.Name, Desc: p.Description}
+	v := ActivityItemVM{Kind: it.Kind, Project: ui.FullName(o.Slug, p.Slug), Href: base, At: it.At, Via: it.Via, Stars: it.Stars, Who: it.Who, WhoName: it.Name, Desc: p.Description, Topic: it.Topic}
 	if it.Kind == community.ItemWork {
 		v.Task, v.Motive, v.Lands, v.Kept, v.Reverted, v.Agents = it.Task, it.Motive, it.Lands, it.Kept, it.Reverted, it.Agents
 		v.TxHref = base + "/cambio/" + strconv.FormatInt(it.LastTx, 10)

@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 )
@@ -28,7 +30,33 @@ const (
 	// searchCandidates es cuántas coincidencias se miran para ordenar una búsqueda por nombre: un prefijo común tiene cientos de
 	// miles en un proyecto grande.
 	searchCandidates = 1000
+	// MaxProjectFiles y DefaultMaxProjectBytes son el tope por proyecto de lo que se indexa del árbol: los archivos de código
+	// por orden de ruta, hasta llegar a cualquiera de los dos. Lo que queda fuera se cuenta (Coverage) y se dice.
+	MaxProjectFiles        = 50_000
+	DefaultMaxProjectBytes = 256 << 20
 )
+
+var (
+	maxProjectFiles atomic.Int64
+	maxProjectBytes atomic.Int64
+)
+
+// SetLimits fija el tope por proyecto (0: el de fábrica). Se llama al arrancar.
+func SetLimits(files, bytes int64) {
+	maxProjectFiles.Store(files)
+	maxProjectBytes.Store(bytes)
+}
+
+func projectLimits() (files, bytes int64) {
+	files, bytes = maxProjectFiles.Load(), maxProjectBytes.Load()
+	if files <= 0 {
+		files = MaxProjectFiles
+	}
+	if bytes <= 0 {
+		bytes = DefaultMaxProjectBytes
+	}
+	return files, bytes
+}
 
 // IndexContent indexa una versión de archivo cuyo contenido ya se tiene. Si ya estaba indexada no hace nada.
 func (s *Service) IndexContent(ctx context.Context, p store.Project, path string, tx uint64, data []byte) error {
@@ -41,12 +69,12 @@ func (s *Service) IndexContent(ctx context.Context, p store.Project, path string
 	var words []string
 	if skip == "" && lang != "" {
 		syms = Extract(lang, data)
+		words = WordsIn(lang, data)
 		if len(syms) > maxSymbolsPerFile {
-			syms = syms[:maxSymbolsPerFile]
+			syms, skip = syms[:maxSymbolsPerFile], SkipCut
 		}
-		words = Words(Idents(lang, data))
 		if len(words) > maxWordsPerFile {
-			words = words[:maxWordsPerFile]
+			words, skip = words[:maxWordsPerFile], SkipCut
 		}
 	}
 	type def struct {
@@ -107,7 +135,9 @@ type MissingFile struct {
 
 // Missing lista hasta limit archivos de @tx sin indexar.
 func (s *Service) Missing(ctx context.Context, p store.Project, tx uint64, limit int) ([]MissingFile, error) {
-	rows, err := s.Q.SymbolMissingAt(ctx, store.SymbolMissingAtParams{ProjectID: p.ID, Tx: int64(tx), Exts: Extensions(), Lim: int32(limit)})
+	files, bytes := projectLimits()
+	rows, err := s.Q.SymbolMissingAt(ctx, store.SymbolMissingAtParams{ProjectID: p.ID, Tx: int64(tx), Exts: Extensions(),
+		MaxFiles: files, MaxBytes: bytes, Lim: int32(limit)})
 	if err != nil {
 		return nil, err
 	}
@@ -118,10 +148,26 @@ func (s *Service) Missing(ctx context.Context, p store.Project, tx uint64, limit
 	return out, nil
 }
 
-// MissingCount dice cuántos archivos de @tx faltan por indexar.
+// Coverage es cuánto de los archivos de código de un @N está en el índice.
+type Coverage struct {
+	Files   int `json:"files"`     // archivos de código del árbol
+	Missing int `json:"pending"`   // aún sin indexar
+	Over    int `json:"over"`      // fuera por el tope del proyecto
+	Skipped int `json:"skipped"`   // que no se indexan: grandes, generados, minificados, ilegibles
+	Cut     int `json:"truncated"` // indexados solo en parte
+}
+
+// CoverageAt cuenta lo indexado y lo saltado de @tx.
+func (s *Service) CoverageAt(ctx context.Context, p store.Project, tx uint64) (Coverage, error) {
+	files, bytes := projectLimits()
+	r, err := s.Q.SymbolCoverage(ctx, store.SymbolCoverageParams{ProjectID: p.ID, Tx: int64(tx), Exts: Extensions(), MaxFiles: files, MaxBytes: bytes})
+	return Coverage{Files: int(r.Files), Missing: int(r.Missing), Over: int(r.Over), Skipped: int(r.Skipped), Cut: int(r.Cut)}, err
+}
+
+// MissingCount dice cuántos archivos de @tx faltan por indexar (sin contar los que quedan fuera por el tope).
 func (s *Service) MissingCount(ctx context.Context, p store.Project, tx uint64) (int, error) {
-	n, err := s.Q.SymbolMissingCount(ctx, store.SymbolMissingCountParams{ProjectID: p.ID, Tx: int64(tx), Exts: Extensions()})
-	return int(n), err
+	c, err := s.CoverageAt(ctx, p, tx)
+	return c.Missing, err
 }
 
 // IndexUpTo indexa, en tandas, los archivos de @tx que faltan hasta indexar maxFiles o agotar el tiempo. Devuelve cuántos indexó y
@@ -178,7 +224,7 @@ func (s *Service) Defs(ctx context.Context, p store.Project, tx uint64, name str
 	}
 	out := make([]Def, len(rows))
 	for i, r := range rows {
-		out[i] = Def{Name: r.Name, Kind: r.Kind, Lang: r.Lang, Path: r.Path, Tx: uint64(r.Tx), Line: int(r.Line), Col: int(r.Col), Scope: r.Scope, Sig: r.Sig}
+		out[i] = Def{Name: r.Name, Kind: r.Kind, Lang: r.Lang, Path: r.Path, Tx: uint64(r.Tx), Line: int(r.Line), Col: int(r.Col), Scope: r.Scope, Sig: claves.Redact(r.Sig)}
 	}
 	return out, nil
 }
@@ -240,7 +286,7 @@ func (s *Service) Search(ctx context.Context, p store.Project, tx uint64, q Quer
 	}
 	out := make([]Def, len(rows))
 	for i, r := range rows {
-		out[i] = Def{Name: r.Name, Kind: r.Kind, Lang: r.Lang, Path: r.Path, Tx: uint64(r.Tx), Line: int(r.Line), Col: int(r.Col), Scope: r.Scope, Sig: r.Sig}
+		out[i] = Def{Name: r.Name, Kind: r.Kind, Lang: r.Lang, Path: r.Path, Tx: uint64(r.Tx), Line: int(r.Line), Col: int(r.Col), Scope: r.Scope, Sig: claves.Redact(r.Sig)}
 	}
 	if !q.Contains || len(out) >= q.Limit {
 		return out, nil
@@ -251,7 +297,7 @@ func (s *Service) Search(ctx context.Context, p store.Project, tx uint64, q Quer
 		return nil, err
 	}
 	for _, r := range rest {
-		out = append(out, Def{Name: r.Name, Kind: r.Kind, Lang: r.Lang, Path: r.Path, Tx: uint64(r.Tx), Line: int(r.Line), Col: int(r.Col), Scope: r.Scope, Sig: r.Sig})
+		out = append(out, Def{Name: r.Name, Kind: r.Kind, Lang: r.Lang, Path: r.Path, Tx: uint64(r.Tx), Line: int(r.Line), Col: int(r.Col), Scope: r.Scope, Sig: claves.Redact(r.Sig)})
 	}
 	return out, nil
 }
@@ -279,7 +325,7 @@ func (s *Service) InFile(ctx context.Context, p store.Project, path string, vers
 		return out, err
 	}
 	for _, r := range rows {
-		out.Symbols = append(out.Symbols, Symbol{Name: r.Name, Kind: r.Kind, Line: int(r.Line), Col: int(r.Col), Scope: r.Scope, Sig: r.Sig})
+		out.Symbols = append(out.Symbols, Symbol{Name: r.Name, Kind: r.Kind, Line: int(r.Line), Col: int(r.Col), Scope: r.Scope, Sig: claves.Redact(r.Sig)})
 	}
 	return out, nil
 }
@@ -308,35 +354,69 @@ func (s *Service) RefFiles(ctx context.Context, p store.Project, tx uint64, word
 type Occurrence struct {
 	Line int
 	Col  int
-	Text string // la línea, sin sangría y cortada
+	Text string // la línea, sin sangría y cortada; las apariciones de una misma línea comparten el texto
+}
+
+// keptUses es lo más que se guarda de cada archivo: lo que alguna respuesta llega a enseñar.
+const keptUses = 20
+
+// Uses son las apariciones de una palabra en un archivo: cuántas hay y las primeras.
+type Uses struct {
+	Count int
+	Lines []Occurrence
 }
 
 // Occurrences lee una versión de archivo y devuelve dónde aparece la palabra completa, fuera de comentarios y cadenas.
-func (s *Service) Occurrences(ctx context.Context, p store.Project, f RefFile, word string) ([]Occurrence, error) {
+func (s *Service) Occurrences(ctx context.Context, p store.Project, f RefFile, word string) (Uses, error) {
 	data, _, err := s.JD.ReadFile(ctx, p.JigdProject, f.Tx, f.Path, MaxBytes)
 	if err != nil {
-		return nil, err
+		return Uses{}, err
 	}
 	return OccurrencesIn(f.Lang, data, word), nil
 }
 
-// OccurrencesIn es la parte pura de Occurrences: busca la palabra en un texto.
-func OccurrencesIn(lang string, data []byte, word string) []Occurrence {
-	text := strings.ReplaceAll(string(data), "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	lines := strings.Split(text, "\n")
-	var out []Occurrence
-	for _, id := range Idents(lang, data) {
-		if id.Name != word || id.Line < 1 || id.Line > len(lines) {
-			continue
+// OccurrencesIn es la parte pura de Occurrences: busca la palabra en un texto. Lo que devuelve y lo que usa de paso no crece
+// con el número de apariciones.
+func OccurrencesIn(lang string, data []byte, word string) Uses {
+	var u Uses
+	text := normalize(data)
+	eachIdent(lang, text, func(name string, line, col int) {
+		if name != word {
+			return
 		}
-		t := strings.TrimSpace(lines[id.Line-1])
-		if utf8.RuneCountInString(t) > 200 {
-			t = string([]rune(t)[:199]) + "…"
+		u.Count++
+		if len(u.Lines) < keptUses {
+			u.Lines = append(u.Lines, Occurrence{Line: line, Col: col})
 		}
-		out = append(out, Occurrence{Line: id.Line, Col: id.Col, Text: strings.Clone(t)})
+	})
+	// el texto de cada línea, una sola vez y copiado: no retiene el archivo
+	n, last, shown := 1, 0, ""
+	for i := range u.Lines {
+		want := u.Lines[i].Line
+		for ; n < want; n++ {
+			_, text, _ = strings.Cut(text, "\n")
+		}
+		if want != last {
+			line, _, _ := strings.Cut(text, "\n")
+			last, shown = want, lineText(line)
+		}
+		u.Lines[i].Text = shown
 	}
-	return out
+	return u
+}
+
+func lineText(line string) string {
+	t := claves.Redact(strings.TrimSpace(line))
+	runes := 0
+	for i := range t {
+		if runes++; runes == 200 {
+			if utf8.RuneCountInString(t[i:]) > 1 {
+				return t[:i] + "…"
+			}
+			break
+		}
+	}
+	return strings.Clone(t)
 }
 
 // Totals son las definiciones y los archivos con definiciones de @tx.

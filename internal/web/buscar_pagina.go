@@ -17,7 +17,7 @@ import (
 type GlobalSearchVM struct {
 	Page
 	Text     string
-	Kind     string // todo | proyectos | discusiones | temas | personas | orgs
+	Kind     string // todo | proyectos | discusiones | wiki | temas | personas | orgs
 	Projects []CardVM
 	People   []PersonRef
 	Orgs     []PersonRef
@@ -25,6 +25,8 @@ type GlobalSearchVM struct {
 
 	Discussions []DiscussionHitVM
 	DiscTotal   int
+	WikiHits    []WikiHitVM
+	WikiTotal   int
 	Topics      []community.TopicCount
 	Counts      map[string]string // recuento por pestaña; vacío sin texto
 	AgentFilter AgentFilterVM     // chip «Ocultar agentes» (agentes_filtro.go); solo afecta a la búsqueda de personas
@@ -39,7 +41,7 @@ func (s *Server) globalSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	vm := GlobalSearchVM{Text: strings.TrimSpace(r.URL.Query().Get("q")), Kind: r.URL.Query().Get("tipo"), AgentFilter: agentFilterOf(r)}
 	switch vm.Kind {
-	case "proyectos", "discusiones", "temas", "personas", "orgs":
+	case "proyectos", "discusiones", "wiki", "temas", "personas", "orgs":
 	default:
 		vm.Kind = "todo"
 	}
@@ -61,14 +63,16 @@ func (s *Server) globalSearch(w http.ResponseWriter, r *http.Request) {
 			vm.Orgs = append(vm.Orgs, PersonRef{Handle: o.Slug, DisplayName: o.Name, Kind: "org", Href: "/" + o.Slug, Note: o.Description})
 		}
 		s.searchDiscussionsAndTopics(r, up, &vm)
+		s.searchWiki(r, up, &vm)
 		vm.Counts = map[string]string{
 			"proyectos":   itoaC(projTotal),
 			"discusiones": itoaC(vm.DiscTotal),
+			"wiki":        itoaC(vm.WikiTotal),
 			"temas":       capCount(len(vm.Topics), searchTopicsLimit),
 			"personas":    capCount(len(vm.People), searchPeopleLimit),
 			"orgs":        capCount(len(vm.Orgs), searchOrgsLimit),
 		}
-		vm.Empty = projTotal+len(vm.People)+len(vm.Orgs)+vm.DiscTotal+len(vm.Topics) == 0
+		vm.Empty = projTotal+len(vm.People)+len(vm.Orgs)+vm.DiscTotal+vm.WikiTotal+len(vm.Topics) == 0
 	}
 	s.render(w, r, http.StatusOK, globalSearchPage(vm))
 }

@@ -25,11 +25,15 @@ func (s *Server) registerComunidad(g, p *http.ServeMux) {
 	// Explorar y búsqueda
 	g.HandleFunc("GET /para-empezar", s.exploreStarters)
 	g.HandleFunc("GET /buscar", s.globalSearch)
+	g.HandleFunc("GET /buscar/codigo", s.globalCodeGate(s.needUser(s.globalCode))) // codigo_global.go
+	g.HandleFunc("GET /buscar/cambios", s.needUser(s.globalChanges))               // cambios_global.go
 	s.registerColecciones(g)
 
 	s.registerModeracion(g, p)
 	s.registerDerivados(p)
 	s.registerDiscusiones(p)
+	s.registerOrgDiscusiones(g)
+	s.registerSecciones(p)
 
 	// Actividad de lo que sigues y observas
 	g.HandleFunc("GET /actividad", s.needUser(s.activity))
@@ -46,12 +50,15 @@ func (s *Server) registerComunidad(g, p *http.ServeMux) {
 	g.HandleFunc("GET /u/{handle}/diseno-readme/{path...}", s.designReadme)
 	g.HandleFunc("GET /ajustes/perfil/diseno", s.needUser(s.designEditor))
 	g.HandleFunc("POST /ajustes/perfil/diseno", s.needUser(s.designPost))
+	s.registerOrgDesign(g) // y el de la página de una organización (diseno_org.go)
 	g.HandleFunc("GET /enlace", s.outLink)
 	s.registerPerfilCompleto(g)
 	g.HandleFunc("POST /u/{handle}/seguir", s.needUser(s.followPost))
 	g.HandleFunc("POST /u/{handle}/bloquear", s.needUser(s.blockPost))
 	g.HandleFunc("POST /u/{handle}/ajustes", s.needUser(s.profileFlagsPost))
 	g.HandleFunc("POST /orgs/{org}/seguir", s.needUser(s.followOrgPost))
+	g.HandleFunc("POST /temas/seguir", s.needUser(s.followTopicPost))
+	g.HandleFunc("GET /temas.atom", s.topicAtom)
 	g.HandleFunc("GET /ajustes/bloqueados", s.acctBlocked)
 	g.HandleFunc("POST /ajustes/bloqueados/{id}/quitar", s.needUser(s.unblockPost))
 	g.HandleFunc("GET /u/{handle}/presentacion", s.needUser(s.presentationPerson(false)))
@@ -225,6 +232,9 @@ type SocialVM struct {
 	Back        string
 	CanLeave    bool // tiene un acceso a su nombre, que puede dejar
 
+	Similar  []community.SimilarProject // proyectos públicos con temas en común
+	Citation bool                       // tiene CITATION.cff en la raíz
+
 	set communitySet // la fuente de cada archivo de comunidad para quien mira
 }
 
@@ -232,6 +242,9 @@ type SocialVM struct {
 func (s *Server) socialFor(ctx context.Context, ref ProjectRef, u *store.User, tip uint64) *SocialVM {
 	p := ref.Project
 	v := &SocialVM{SponsorHref: s.sponsorHrefForProject(ctx, ref.Org), Ref: ref, LoggedIn: u != nil, Topics: p.Topics, DiscOn: p.DiscussionsOn, Homepage: p.Homepage, Back: ref.Base()}
+	if len(p.Topics) > 0 {
+		v.Similar, _ = s.com.Similar(ctx, p.ID)
+	}
 	if n, err := s.q.CountStars(ctx, p.ID); err == nil {
 		v.Stars = int(n)
 	}
@@ -252,6 +265,7 @@ func (s *Server) socialFor(ctx context.Context, ref ProjectRef, u *store.User, t
 	}
 	v.set = s.communitySetOf(ctx, ref, u)
 	v.Files = cfileVMs(ref, v.set)
+	_, v.Citation = v.set.Root[community.CitationFile]
 	if g, err := s.com.GreenOf(ctx, p.ID); err == nil {
 		// Sin jig no se sabe qué cubre el @verde: vale lo último que se observó.
 		st, _ := s.loadStatus(ctx, p)
@@ -271,6 +285,9 @@ func (s *Server) socialFor(ctx context.Context, ref ProjectRef, u *store.User, t
 		}
 		if v.GreenKind == "ok" && st.pendienteSinRunner() {
 			v.GreenText, v.GreenKind = "Sin probar, no hay ningún runner conectado", "neutro"
+			if st.SinConexion {
+				v.GreenText = "Sin probar: aquí todavía no se pueden conectar máquinas de pruebas"
+			}
 		}
 	}
 	if p.OriginProjectID != nil {
@@ -412,7 +429,7 @@ func (s *Server) presentationSave(w http.ResponseWriter, r *http.Request, ref Pr
 	}
 	listed := r.PostFormValue("listar") == "on" && ref.Project.Visibility == authz.VisPublic
 	err = s.q.SetProjectPresentation(ctx, store.SetProjectPresentationParams{
-		ID: ref.Project.ID, Description: desc, Topics: topics, Homepage: home, Listed: listed, DiscussionsOn: r.PostFormValue("discusiones") == "on",
+		ID: ref.Project.ID, Description: desc, Topics: topics, Homepage: home, Listed: listed, DiscussionsOn: ref.Project.DiscussionsOn, // se cambia en Ajustes → Secciones
 	})
 	if err == nil {
 		s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: "project.presentation", ResourceKind: "project", ResourceID: ref.Project.ID.String(), IP: clientIP(r)}.By(c.Actor))

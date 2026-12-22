@@ -1,0 +1,166 @@
+package terminal
+
+// Las órdenes: de esta tabla salen el reparto, la comprobación de argumentos y la ayuda.
+
+var (
+	paginadas = []string{"limite", "cursor"}
+	conTexto  = []string{"texto", "texto-de"}
+	enLista   = []string{"poner", "quitar"}
+)
+
+const (
+	optPagina = "[--limite N] [--cursor C]"
+	optTexto  = "--texto T | --texto-de ARCHIVO"
+	optLista  = "[--poner A,B] [--quitar C]"
+	optLinea  = "--ruta R --linea N [--desde M] [--viejo]"
+)
+
+func ordenes() []orden {
+	return []orden{
+		{ruta: "entrar", args: "<dirección>", opts: "[--con-token]", n: 1, marcas: []string{"con-token"}, sinJSON: true, hacer: (*peticion).entrar,
+			ayuda: "Entra en una instalación de jighub. Enseña un código que apruebas en el navegador (/dispositivo).\nCon --con-token lee un token jh_agt_ o jh_pat_ de una tubería: es como entra un agente."},
+		{ruta: "salir", sinJSON: true, hacer: (*peticion).salir, ayuda: "Cierra la sesión en el servidor y borra lo guardado en esta máquina."},
+		{ruta: "quien", hacer: (*peticion).quien, ayuda: "Quién eres, en qué servidor y con qué permisos."},
+		{ruta: "avisos", opts: "[--hechos] " + optPagina, marcas: []string{"hechos"}, valores: paginadas, hacer: (*peticion).avisos,
+			ayuda: "Tus avisos sin atender; con --hechos, también los hechos."},
+		{ruta: "aviso hecho", args: "<número>", n: 1, hacer: (*peticion).avisoHecho, ayuda: "Marca como hecho un aviso: el número que «avisos» enseña entre corchetes."},
+		{ruta: "aviso visto", args: "<número>", n: 1, hacer: (*peticion).avisoVisto, ayuda: "Marca un aviso como visto: sigue en la lista."},
+		{ruta: "pendientes", opts: "[--ver pedidas|revisar|mias|todas] [--estado open|merged|closed] " + optPagina, valores: append([]string{"ver", "estado"}, paginadas...), hacer: (*peticion).pendientes,
+			ayuda: "Propuestas de todos tus proyectos. Sin --ver, las que te pidieron revisar; «revisar» son las que puedes unir."},
+
+		{ruta: "hoy", hacer: (*peticion).hoy, ayuda: "Lo de las últimas 24 horas: qué hicieron tus agentes, qué se revirtió y qué te espera."},
+		{ruta: "preguntas", args: "<org/proyecto>", opts: "[--agente A] " + optPagina, n: 1, valores: append([]string{"agente"}, paginadas...), hacer: (*peticion).preguntas,
+			ayuda: "Lo que preguntaron los agentes en un proyecto del que eres miembro. Se responde en la web."},
+
+		{ruta: "proyectos", opts: optPagina, valores: paginadas, hacer: (*peticion).proyectos, ayuda: "Los proyectos que puedes ver."},
+		{ruta: "buscar-issues", args: "<consulta>", opts: optPagina, n: 1, valores: paginadas, hacer: (*peticion).buscarIssues,
+			ayuda: "Issues y propuestas de todos tus proyectos, con la sintaxis de la web (is:open, is:propuesta, autor:yo, asignado:yo,\netiqueta:x, proyecto:org/nombre...). Para buscar en el código, «buscar»."},
+		{ruta: "buscar", args: "<texto>", opts: "[--regex] [--mayusculas] [--palabra] [--despues C]", n: 1, valores: []string{"despues"}, marcas: []string{"regex", "mayusculas", "palabra"}, hacer: (*peticion).buscar,
+			ayuda: "Busca en el código de todos tus proyectos. El texto admite proyecto:org/nombre, ruta:, -ruta:, lenguaje: y agente:."},
+
+		{ruta: "quien-puso", args: "<org/proyecto> <texto>", opts: "[--regex] [--ruta R] [--desde @N]", n: 2, valores: []string{"ruta", "desde"}, marcas: []string{"regex"}, hacer: (*peticion).quienPuso,
+			ayuda: "En qué cambios apareció o desapareció un texto exacto de una línea (con --regex, una expresión regular), del más nuevo al más viejo."},
+		{ruta: "lineas", args: "<org/proyecto> <archivo> <tramo>", opts: "[--desde @N]", n: 3, valores: []string{"desde"}, hacer: (*peticion).lineas,
+			ayuda: "Por qué cambios pasaron unas líneas (12 o 12-30), con su motivo y el trozo de diff de cada uno."},
+		{ruta: "buscar-cambios", args: "<consulta>", opts: "[--despues C]", n: 1, valores: []string{"despues"}, hacer: (*peticion).buscarCambios,
+			ayuda: "Busca en los motivos, tareas y notas de los cambios de todos tus proyectos. Admite agente:, persona:, proyecto:, desde:, hasta:..."},
+		{ruta: "autores", args: "<org/proyecto> <ruta>", n: 2, hacer: (*peticion).autores,
+			ayuda: "Quién ha trabajado en un archivo o una carpeta: a quién preguntar."},
+
+		{ruta: "escribir", args: "<org/proyecto>", opts: "--base @N --motivo T [--poner RUTA[=ARCHIVO],...] [--borrar RUTA,...] [--notas T | --notas-de ARCHIVO] [--id ID] [--permitir-secretos RUTA,...]", n: 1,
+			valores: []string{"base", "motivo", "poner", "borrar", "notas", "notas-de", "id", "permitir-secretos"}, hacer: (*peticion).escribir,
+			ayuda: "Crea, cambia y borra archivos como un solo cambio, sin carpeta de jig. --base es el @N en el que los leíste: si alguno cambió\ndespués, no se escribe nada. --poner ruta sube el archivo local con esa misma ruta; ruta=archivo, otro. Sin permiso para entrar\ndirecto, queda como propuesta. Con --id, repetir el mismo envío no lo duplica. Un enlace simbólico no se sube."},
+
+		{ruta: "analisis sarif", args: "<org/proyecto> <@N> <archivo>", opts: "[--categoria C] [--quitar-prefijo P]", n: 3, valores: []string{"categoria", "quitar-prefijo"}, hacer: (*peticion).analisisSarif,
+			ayuda: "Envía un informe SARIF 2.1.0 del cambio @N («-» lo lee de la entrada). Enviar otra vez el mismo sustituye al anterior."},
+		{ruta: "analisis cobertura", args: "<org/proyecto> <@N> <archivo>", opts: "--formato go|lcov|cobertura|jacoco [--categoria C] [--quitar-prefijo P] [--carpeta-fuentes C]", n: 3, valores: []string{"formato", "categoria", "quitar-prefijo", "carpeta-fuentes"}, hacer: (*peticion).analisisCobertura,
+			ayuda: "Envía un informe de cobertura del cambio @N: el perfil de «go test -coverprofile» (go), lcov, Cobertura XML o JaCoCo XML\n(«-» lo lee de la entrada). --carpeta-fuentes, solo con los XML, es la carpeta del proyecto donde buscar sus archivos."},
+		{ruta: "analisis informes", args: "<org/proyecto>", opts: "[--cambio @N] " + optPagina, n: 1, valores: append([]string{"cambio"}, paginadas...), hacer: (*peticion).analisisInformes,
+			ayuda: "Los informes guardados."},
+		{ruta: "analisis resultados", args: "<org/proyecto>", opts: "[--cambio @N] [--estado open|dismissed|all] [--nivel error|warning|note|none] [--gravedad critical|high|medium|low] [--ruta R] [--herramienta H] [--seguridad] " + optPagina, n: 1,
+			valores: append([]string{"cambio", "estado", "nivel", "gravedad", "ruta", "herramienta"}, paginadas...), marcas: []string{"seguridad"}, hacer: (*peticion).analisisResultados,
+			ayuda: "Los resultados de los informes vigentes (o de los de --cambio). Sin --estado, los abiertos."},
+		{ruta: "analisis cubierto", args: "<org/proyecto>", opts: "[--cambio @N] [--ruta R] [--herramienta H] " + optPagina, n: 1,
+			valores: append([]string{"cambio", "ruta", "herramienta"}, paginadas...), hacer: (*peticion).analisisCubierto,
+			ayuda: "La cobertura por archivo. Con --ruta, también las líneas sin cubrir."},
+		{ruta: "analisis descartar", args: "<org/proyecto> <id>", opts: "--motivo T", n: 2, valores: []string{"motivo"}, hacer: (*peticion).analisisDescartar,
+			ayuda: "Descarta un resultado diciendo por qué; el id lo enseña «analisis resultados». Vale también para los siguientes envíos."},
+		{ruta: "analisis reabrir", args: "<org/proyecto> <id>", n: 2, hacer: (*peticion).analisisReabrir, ayuda: "Deshace el descarte de un resultado."},
+
+		{ruta: "issues", args: "<org/proyecto>", opts: "[--buscar Q] " + optPagina, n: 1, valores: append([]string{"buscar"}, paginadas...), hacer: (*peticion).issues,
+			ayuda: "Issues del proyecto. Sin --buscar, los abiertos; la búsqueda es la de la web (is:closed, label:x, author:yo...)."},
+		{ruta: "issue ver", args: "<org/proyecto> <número>", opts: optPagina, n: 2, valores: paginadas, hacer: (*peticion).issueVer, ayuda: "Un issue con su conversación."},
+		{ruta: "issue abrir", args: "<org/proyecto>", opts: "--titulo T [" + optTexto + "] [--plantilla ID]", n: 1, valores: append([]string{"titulo", "plantilla"}, conTexto...), hacer: (*peticion).issueAbrir,
+			ayuda: "Abre un issue."},
+		{ruta: "issue comentar", args: "<org/proyecto> <número>", opts: optTexto, n: 2, valores: conTexto, hacer: (*peticion).issueComentar, ayuda: "Comenta en un issue."},
+		{ruta: "issue comentario editar", args: "<org/proyecto> <número> <id>", opts: optTexto, n: 3, valores: conTexto, hacer: (*peticion).issueComentarioEditar,
+			ayuda: "Cambia el texto de un comentario tuyo. El id lo enseña «issue ver» junto a cada comentario."},
+		{ruta: "issue clasificar", args: "<org/proyecto> <número>", opts: "[--hito T] [--tipo T] [--estado todo|doing|review]", n: 2, valores: []string{"hito", "tipo", "estado"}, hacer: (*peticion).issueClasificar,
+			ayuda: "Pone el hito (por su título), el tipo o el estado de un issue abierto. Con --hito \"\" o --tipo \"\" se quita."},
+		{ruta: "issue cerrar", args: "<org/proyecto> <número>", opts: "[--motivo resolved|not_planned]", n: 2, valores: []string{"motivo"}, hacer: (*peticion).issueCerrar, ayuda: "Cierra un issue."},
+		{ruta: "issue reabrir", args: "<org/proyecto> <número>", opts: "[" + optTexto + "]", n: 2, valores: conTexto, hacer: (*peticion).issueReabrir,
+			ayuda: "Reabre un issue. Si lo cerró un cambio y no haces triaje, hace falta un comentario."},
+
+		{ruta: "issue editar", args: "<org/proyecto> <número>", opts: "--visto M [--titulo T] [" + optTexto + "]", n: 2, valores: append([]string{"visto", "titulo"}, conTexto...), hacer: (*peticion).issueEditar,
+			ayuda: "Cambia el título o el texto. --visto es la marca que enseña «issue ver»: si ya son otros, no se cambia nada."},
+		{ruta: "issue etiquetas", args: "<org/proyecto> <número>", opts: optLista, n: 2, valores: enLista, hacer: (*peticion).issueEtiquetas,
+			ayuda: "Pone y quita etiquetas, separadas por comas. Las demás se quedan."},
+		{ruta: "issue responsables", args: "<org/proyecto> <número>", opts: optLista, n: 2, valores: enLista, hacer: (*peticion).issueResponsables,
+			ayuda: "Asigna y quita responsables (personas o agentes), separados por comas. Los demás se quedan."},
+
+		{ruta: "propuestas", args: "<org/proyecto>", opts: "[--estado open|draft|merged|closed|all] [--buscar Q] " + optPagina, n: 1, valores: append([]string{"estado", "buscar"}, paginadas...), hacer: (*peticion).propuestas,
+			ayuda: "Propuestas del proyecto; sin --estado, las abiertas.\n--buscar usa la sintaxis de la web (etiqueta:x, autor:yo, revisor:yo, is:esperando...). Sin --estado busca en todas: añade is:abierta\npara dejar solo las abiertas."},
+		{ruta: "propuesta ver", args: "<org/proyecto> <número>", opts: "[--diff RUTA]", n: 2, valores: []string{"diff"}, hacer: (*peticion).propuestaVer,
+			ayuda: "Una propuesta: su versión, archivos y comprobaciones; con --diff, el diff de ese archivo."},
+		{ruta: "propuesta esperar", args: "<org/proyecto> <número>", opts: "[--plazo MINUTOS]", n: 2, valores: []string{"plazo"}, hacer: (*peticion).propuestaEsperar,
+			ayuda: "Aguarda a que no quede ninguna comprobación pendiente y las enseña. Sale con 0 si ninguna falla, 7 si alguna falla,\n6 si la cierran o suben otra versión y 1 si pasa el plazo (30 minutos sin --plazo)."},
+		{ruta: "propuesta diff", args: "<org/proyecto> <número>", opts: "[--a ARCHIVO]", n: 2, valores: []string{"a"}, hacer: (*peticion).propuestaDiff,
+			ayuda: "El diff entero de la versión actual. Con --a lo guarda tal cual en un archivo nuevo; en una carpeta de «jig start»\nse aplica con «patch -p1» para probarla."},
+		{ruta: "propuesta comentarios", args: "<org/proyecto> <número>", opts: optPagina, n: 2, valores: paginadas, hacer: (*peticion).propuestaComentarios, ayuda: "La conversación de una propuesta."},
+		{ruta: "propuesta comentar", args: "<org/proyecto> <número>", opts: optTexto + " [--hilo ID | " + optLinea + "]", n: 2, valores: append([]string{"hilo", "ruta", "linea", "desde"}, conTexto...), marcas: []string{"viejo"}, hacer: (*peticion).propuestaComentar,
+			ayuda: "Comenta en una propuesta."},
+		{ruta: "propuesta comentario editar", args: "<org/proyecto> <número> <id>", opts: optTexto, n: 3, valores: conTexto, hacer: (*peticion).propuestaComentarioEditar,
+			ayuda: "Cambia el texto de un comentario tuyo. El id lo enseña «propuesta comentarios» junto a cada comentario."},
+		{ruta: "propuesta hilo resolver", args: "<org/proyecto> <número> <hilo>", n: 3, hacer: (*peticion).propuestaHiloResolver,
+			ayuda: "Da por resuelto un hilo: su identificador lo enseña «propuesta comentarios». Un agente solo resuelve los que abrió él:\nen los demás contesta («propuesta comentar --hilo ID») y los cierra quien los abrió o quien revisa."},
+		{ruta: "propuesta hilo reabrir", args: "<org/proyecto> <número> <hilo>", n: 3, hacer: (*peticion).propuestaHiloReabrir, ayuda: "Vuelve a abrir un hilo resuelto. Un agente solo reabre los que abrió él."},
+		{ruta: "propuesta abrir", args: "<org/proyecto>", opts: "--titulo T (--carpeta RUTA | --base @N --parche ARCHIVO) [" + optTexto + "] [--plantilla ID] [--borrador]", n: 1,
+			valores: append([]string{"titulo", "base", "parche", "carpeta", "plantilla"}, conTexto...), marcas: []string{"borrador"}, hacer: (*peticion).propuestaAbrir,
+			ayuda: "Propone lo que cambió una carpeta de jig (--carpeta . si estás en ella), o un parche (diff unificado) hecho sobre el\ncambio --base; con --parche - lo lee de la entrada.\nSin texto, --plantilla pone de descripción esa plantilla del proyecto."},
+		{ruta: "propuesta version", args: "<org/proyecto> <número>", opts: "--de V (--carpeta RUTA | --base @N --parche ARCHIVO) [--nota T]", n: 2, valores: []string{"de", "base", "parche", "carpeta", "nota"}, hacer: (*peticion).propuestaVersion,
+			ayuda: "Sube una versión nueva. --de es la versión de la que partiste: si ya hay otra, no se sube nada."},
+		{ruta: "propuesta unir", args: "<org/proyecto> <número>", opts: "--version V [--titulo T] [--cierra 3,4] [--cuando-pase]", n: 2, valores: []string{"version", "titulo", "cierra"}, marcas: []string{"cuando-pase"}, hacer: (*peticion).propuestaUnir,
+			ayuda: "Une al tronco la versión que revisaste (--version): si ya hay otra, no se une.\n--titulo es el título que revisaste; --cierra, los issues que confirmas cerrar.\nCon --cuando-pase no une ahora: queda pedido y se une sola cuando su verificación previa quede en verde."},
+		{ruta: "propuesta no-unir", args: "<org/proyecto> <número>", n: 2, hacer: (*peticion).propuestaNoUnir, ayuda: "Cancela lo pedido con «propuesta unir --cuando-pase»."},
+		{ruta: "propuesta editar", args: "<org/proyecto> <número>", opts: "--visto M [--titulo T] [" + optTexto + "]", n: 2, valores: append([]string{"visto", "titulo"}, conTexto...), hacer: (*peticion).propuestaEditar,
+			ayuda: "Cambia el título o la descripción sin subir una versión. --visto es la marca que enseña «propuesta ver»."},
+		{ruta: "propuesta etiquetas", args: "<org/proyecto> <número>", opts: optLista, n: 2, valores: enLista, hacer: (*peticion).propuestaEtiquetas,
+			ayuda: "Pone y quita etiquetas, separadas por comas. Las demás se quedan."},
+		{ruta: "propuesta revisores", args: "<org/proyecto> <número>", opts: optLista, n: 2, valores: enLista, hacer: (*peticion).propuestaRevisores,
+			ayuda: "A quién se le pidió revisar. Con --poner se lo pides a alguien que pueda unir; con --quitar retiras la petición (un agente, solo las que hizo o le hicieron)."},
+		{ruta: "propuesta borrador", args: "<org/proyecto> <número>", n: 2, hacer: (*peticion).propuestaBorrador, ayuda: "Devuelve una propuesta a borrador: no se puede unir hasta que esté lista."},
+		{ruta: "propuesta listo", args: "<org/proyecto> <número>", n: 2, hacer: (*peticion).propuestaListo, ayuda: "Marca un borrador como listo para revisar."},
+		{ruta: "propuesta cerrar", args: "<org/proyecto> <número>", n: 2, hacer: (*peticion).propuestaCerrar, ayuda: "Cierra una propuesta sin unirla."},
+		{ruta: "propuesta reabrir", args: "<org/proyecto> <número>", n: 2, hacer: (*peticion).propuestaReabrir, ayuda: "Reabre una propuesta cerrada."},
+
+		{ruta: "cambios", args: "<org/proyecto>", opts: "[--agente A] " + optPagina, n: 1, valores: append([]string{"agente"}, paginadas...), hacer: (*peticion).cambios,
+			ayuda: "El tronco, del cambio más nuevo al más viejo."},
+		{ruta: "cambio ver", args: "<org/proyecto> <@N>", opts: "[--diff] [--archivo RUTA]", n: 2, valores: []string{"archivo"}, marcas: []string{"diff"}, hacer: (*peticion).cambioVer,
+			ayuda: "Un cambio: lo que dijo su agente y sus archivos. Con --diff, el diff (de un archivo con --archivo)."},
+		{ruta: "cambio comentarios", args: "<org/proyecto> <@N>", opts: optPagina, n: 2, valores: paginadas, hacer: (*peticion).cambioComentarios, ayuda: "La conversación de un cambio."},
+		{ruta: "cambio comentar", args: "<org/proyecto> <@N>", opts: optTexto + " [--hilo ID | " + optLinea + "]", n: 2, valores: append([]string{"hilo", "ruta", "linea", "desde"}, conTexto...), marcas: []string{"viejo"}, hacer: (*peticion).cambioComentar, ayuda: "Comenta en un cambio."},
+		{ruta: "cambio comentario editar", args: "<org/proyecto> <@N> <id>", opts: optTexto, n: 3, valores: conTexto, hacer: (*peticion).cambioComentarioEditar,
+			ayuda: "Cambia el texto de un comentario tuyo. El id lo enseña «cambio comentarios» junto a cada comentario."},
+		{ruta: "revisiones", args: "<org/proyecto> <@N>", opts: optPagina, n: 2, valores: paginadas, hacer: (*peticion).revisiones, ayuda: "Las notas de revisión de un cambio."},
+		{ruta: "revisar", args: "<org/proyecto> <@N>", opts: "--ok | --reparo [" + optTexto + "]", n: 2, valores: conTexto, marcas: []string{"ok", "reparo"}, hacer: (*peticion).revisar,
+			ayuda: "Deja tu revisión de ese cambio: --ok o --reparo. Un reparo lleva texto. No bloquea ni deshace nada."},
+		{ruta: "revision resolver", args: "<org/proyecto> <id>", opts: optTexto, n: 2, valores: conTexto, hacer: (*peticion).revisionResolver, ayuda: "Da por resuelto un reparo. Un agente solo los que puso él; en los demás contesta «corregido en @N» con «cambio comentar»."},
+		{ruta: "aprobaciones", args: "<org/proyecto>", opts: optPagina, n: 1, valores: paginadas, hacer: (*peticion).aprobaciones, ayuda: "Cambios que esperan la aprobación de una zona protegida."},
+		{ruta: "aprobar", args: "<org/proyecto> <id>", n: 2, hacer: (*peticion).aprobar, ayuda: "Aprueba un cambio retenido (A3): entra al tronco cuando su agente lo reclame o jig lo una."},
+		{ruta: "rechazar", args: "<org/proyecto> <id>", opts: "--motivo T", n: 2, valores: []string{"motivo"}, hacer: (*peticion).rechazar, ayuda: "Rechaza un cambio retenido, diciendo por qué."},
+
+		{ruta: "paginas", args: "<org/proyecto>", opts: "[--buscar Q] " + optPagina, n: 1, valores: append([]string{"buscar"}, paginadas...), hacer: (*peticion).paginas,
+			ayuda: "Las páginas de la wiki; con --buscar, las que coincidan."},
+		{ruta: "pagina ver", args: "<org/proyecto> <página>", opts: "[--a ARCHIVO]", n: 2, valores: []string{"a"}, hacer: (*peticion).paginaVer,
+			ayuda: "Una página de la wiki. Con --a guarda el texto tal cual en un archivo nuevo, para editarlo."},
+		{ruta: "pagina crear", args: "<org/proyecto>", opts: "--titulo T (" + optTexto + ") [--nota T]", n: 1, valores: append([]string{"titulo", "nota"}, conTexto...), hacer: (*peticion).paginaCrear,
+			ayuda: "Crea una página de la wiki."},
+		{ruta: "pagina editar", args: "<org/proyecto> <página>", opts: "--version V [--titulo T] [" + optTexto + "] [--nota T]", n: 2, valores: append([]string{"version", "titulo", "nota"}, conTexto...), hacer: (*peticion).paginaEditar,
+			ayuda: "Cambia una página. --version es la que leíste con «pagina ver»: si ya hay otra, no se cambia nada."},
+
+		{ruta: "versiones", args: "<org/proyecto>", opts: optPagina, n: 1, valores: paginadas, hacer: (*peticion).versiones, ayuda: "Las versiones publicadas (y los borradores que puedas ver)."},
+		{ruta: "version ver", args: "<org/proyecto> <etiqueta|ultima>", n: 2, hacer: (*peticion).versionVer, ayuda: "Una versión con sus notas y archivos."},
+		{ruta: "version crear", args: "<org/proyecto> <etiqueta>", opts: "[--titulo T] [--cambio @N] [--notas T | --notas-de ARCHIVO] [--previa] [--publicar]", n: 2,
+			valores: []string{"titulo", "cambio", "notas", "notas-de"}, marcas: []string{"previa", "publicar"}, hacer: (*peticion).versionCrear,
+			ayuda: "Crea una versión en borrador, o ya publicada con --publicar. Sin --cambio, en la punta del tronco."},
+		{ruta: "version bajar", args: "<org/proyecto> <etiqueta|ultima>", opts: "[--en CARPETA] [--archivo NOMBRE]", n: 2, valores: []string{"en", "archivo"}, hacer: (*peticion).versionBajar,
+			ayuda: "Baja los archivos de una versión a la carpeta (o a la de --en), comprobando el SHA-256 de cada uno. No pisa nada."},
+		{ruta: "version subir", args: "<org/proyecto> <etiqueta> <archivo>", opts: "[--nombre NOMBRE] [--reemplazar]", n: 3, valores: []string{"nombre"}, marcas: []string{"reemplazar"}, hacer: (*peticion).versionSubir,
+			ayuda: "Sube un archivo (un binario, una firma) a una versión. Se llama como el archivo, o como diga --nombre. Con --reemplazar cambia el que ya tenga ese nombre."},
+		{ruta: "version quitar-archivo", args: "<org/proyecto> <etiqueta> <nombre>", n: 3, hacer: (*peticion).versionQuitarArchivo,
+			ayuda: "Borra un adjunto subido a una versión. Los tar.gz y zip que genera jighub no se borran."},
+		{ruta: "version notas", args: "<org/proyecto>", opts: "[--version ETIQUETA | --cambio @N] [--desde ETIQUETA]", n: 1, valores: []string{"version", "cambio", "desde"}, hacer: (*peticion).versionNotas,
+			ayuda: "Escribe un borrador de notas con lo que entró desde la versión anterior (o desde --desde). No guarda nada. Con --json, el markdown sale tal cual en «notes»."},
+		{ruta: "version publicar", args: "<org/proyecto> <etiqueta>", n: 2, hacer: (*peticion).versionPublicar, ayuda: "Publica un borrador."},
+	}
+}

@@ -189,7 +189,7 @@ func (s *Service) keepBounded(ctx context.Context, pay payer, note string, chang
 		return err
 	}
 	add := max(int64(len(note))+storedBytes(changes), 1)
-	_, err = s.Space.Balance(ctx, owner, add, write)
+	st, err := s.Space.Balance(ctx, owner, add, write)
 	var full *quota.Exceeded
 	switch {
 	case errors.As(err, &full) && full.Installation:
@@ -197,8 +197,13 @@ func (s *Service) keepBounded(ctx context.Context, pay payer, note string, chang
 	case errors.As(err, &full) && pay.other:
 		return fail("No queda espacio en la cuenta de quien hizo la propuesta: tiene que liberar sitio antes de guardar otra versión.")
 	case errors.As(err, &full):
+		// El detalle de las subidas, solo sobre el espacio propio.
+		var uploads string
+		if note := espacio.UploadsNote(st.Uploads()); note != "" && pay.user != nil {
+			uploads = " " + note + " " + espacio.UploadsRule
+		}
 		return fail("No queda espacio para esta propuesta: ocupa %s y cuenta en el espacio de quien la sube, que ya usa %s de %s. "+
-			"Borra adjuntos de versiones o la copia de tus propuestas cerradas o unidas en Ajustes → Espacio; la copia de un proyecto borrado sigue contando hasta que caduca.", quota.Size(add), quota.Size(int64(full.Used)<<20), quota.Size(int64(full.Limit)<<20))
+			"Borra adjuntos de versiones o la copia de tus propuestas cerradas o unidas en Ajustes → Espacio; la copia de un proyecto borrado sigue contando hasta que caduca.%s", quota.Size(add), quota.Size(int64(full.Used)<<20), quota.Size(int64(full.Limit)<<20), uploads)
 	case errors.Is(err, espacio.ErrUnmeasured):
 		return fail("%s", espacio.ErrUnmeasured.Error())
 	}

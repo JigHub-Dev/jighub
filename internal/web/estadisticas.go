@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -87,6 +88,7 @@ type StatsData struct {
 	Jig         jigd.Stats // reversión por agente y modelo, tal como la calcula jig (`stats`)
 	SinJig      bool       // jig no respondió `stats`
 	Truncadas   bool       // jig devolvió el máximo de corridas y la más antigua cae dentro del rango
+	Cifras      estadisticas.Cifras
 }
 
 // StatsVM es el dato de la pantalla Estadísticas.
@@ -124,8 +126,9 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request, ref ProjectRef, u
 	s.touch(ref)
 	s.refreshInline(ctx, ref.Project, pg.Status.Tip)
 	p := ref.Project
-	d, err := memo(s.cache, fmt.Sprintf("estad:%s:%d", p.ID, dias), 5*time.Second, func() (StatsData, error) {
-		return s.loadStats(ctx, p, dias, time.Now())
+	miembro := s.isMember(ctx, p, u) // lo que no ha entrado y quién hizo cuánto es de los miembros
+	d, err := memo(s.cache, fmt.Sprintf("estad:%s:%d:%t", p.ID, dias, miembro), 5*time.Second, func() (StatsData, error) {
+		return s.loadStats(ctx, p, dias, miembro, time.Now())
 	})
 	if err != nil {
 		s.jigdFail(w, r, err)
@@ -156,7 +159,7 @@ func intervalosDeVerify(v jigd.VerifyFull) []estadisticas.Intervalo {
 	return out
 }
 
-func (s *Server) loadStats(ctx context.Context, p store.Project, dias int, now time.Time) (StatsData, error) {
+func (s *Server) loadStats(ctx context.Context, p store.Project, dias int, miembro bool, now time.Time) (StatsData, error) {
 	v, err := memo(s.cache, "verifyfull:"+jigKey(p), 3*time.Second, func() (jigd.VerifyFull, error) { return s.jd.VerifyFull(ctx, p.JigdProject) })
 	if err != nil {
 		return StatsData{}, err
@@ -172,15 +175,10 @@ func (s *Server) loadStats(ctx context.Context, p store.Project, dias int, now t
 	if f, err := s.q.StatsFirstTrunk(ctx, p.ID); err == nil && f.Valid {
 		primero = f.Time
 	}
-	filas, err := s.q.StatsLandsPorDia(ctx, store.StatsLandsPorDiaParams{ProjectID: p.ID, LandedAt: tstz(desde)})
-	if err != nil {
+	if d.Cifras, err = s.cifras.Cargar(ctx, s.q, p.ID, dias, miembro, now); err != nil {
 		return StatsData{}, err
 	}
-	var porDia []estadisticas.DiaFila
-	for _, f := range filas {
-		porDia = append(porDia, estadisticas.DiaFila{Dia: f.Dia.Time, Lands: int(f.Lands)})
-	}
-	dd := estadisticas.LandsPorDia(desde, now, porDia)
+	dd := estadisticas.LandsPorDia(desde, now, d.Cifras.PorDia)
 	for _, x := range dd {
 		d.Lands += x.Lands
 	}
@@ -420,6 +418,8 @@ func (d StatsData) filasTasa(dim string) ([]jigd.StatsGroup, int) {
 	if len(g) > 15 {
 		g = g[:15]
 	}
+	g = slices.Clone(g) // por nombre: la tabla no clasifica a nadie
+	slices.SortFunc(g, func(a, b jigd.StatsGroup) int { return strings.Compare(a.Key, b.Key) })
 	return g, t.TotalGroups - len(g)
 }
 

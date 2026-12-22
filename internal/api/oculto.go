@@ -16,6 +16,11 @@ import (
 // hiddenMarkdown compara el markdown con el HTML que pinta la web.
 func hiddenMarkdown(raw, page string) bool { return issues.HiddenInPage(raw, page) }
 
+// hiddenMarkdownText es hiddenMarkdown para quien solo tiene el markdown. Sin poder pintarlo, avisa.
+func hiddenMarkdownText(ctx context.Context, raw string) bool {
+	return issues.HiddenInMarkdown(ctx, raw)
+}
+
 // hiddenLines es la comprobación de los títulos y demás textos que la web enseña sin formato.
 func hiddenLines(texts ...string) bool {
 	for _, s := range texts {

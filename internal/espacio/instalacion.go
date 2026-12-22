@@ -10,8 +10,8 @@ package espacio
 // guardado más lo que los topes puestos en jig dejan crecer todavía no pasa de Total. Para cumplirlo, lo que se deja crecer a los
 // proyectos de un dueño sale de la mitad de lo libre si está en marcha, o de un cuarto entre todos si está quieto (landShare);
 // lo demás queda para lo que entra por jighub, que se comprueba antes de guardarlo. En este proceso, decidir la parte de un dueño y
-// anotarla van de uno en uno (s.global); mientras jig contesta no se tiene ese turno, y lo que se va a poner queda prometido
-// (s.pledges) para que los demás lo resten.
+// prometerla van de uno en uno (s.global); mientras jig contesta, y mientras se guarda, no se tiene ese turno: lo que se va a
+// poner o a anotar queda prometido (s.pledges) para que los demás lo resten.
 
 import (
 	"context"
@@ -20,6 +20,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/store"
@@ -27,6 +28,9 @@ import (
 
 // noCeiling es el techo de un dueño sin tope propio cuando solo manda el de la instalación (lejos de desbordar al sumar).
 const noCeiling = math.MaxInt64 / 16
+
+// sumTries es cuántas veces se vuelve a sumar la instalación si entretanto se confirmó algo prometido.
+const sumTries = 3
 
 // installationEvery es cada cuántos minutos la vuelta repasa a todos los dueños cuando hay tope de instalación.
 const installationEvery = 10
@@ -50,12 +54,21 @@ func (s *Service) loadInstallation(ctx context.Context, q *store.Queries, st *St
 		return nil
 	}
 	now := s.now()
-	// Lo prometido se lee antes que la base: quien lo retira ya lo anotó, así que no se escapa por medio.
-	pledged := s.pledgedByOthers(st.Owner)
-	row, err := q.SumInstallationStorage(ctx, store.SumInstallationStorageParams{OrgIds: st.Orgs, NowMs: now.UnixMilli(),
-		ActiveSince: pgtype.Timestamptz{Time: now.Add(-activeFor), Valid: true}})
-	if err != nil {
-		return err
+	// Lo prometido se lee antes que la base: quien lo retira ya lo anotó, así que no se escapa por medio. Si mientras tanto alguien
+	// lo estaba confirmando, puede salir dos veces (en la base y prometido): se vuelve a sumar. Tras sumTries se queda de más.
+	var pledged int64
+	var row store.SumInstallationStorageRow
+	for try := 1; ; try++ {
+		n, commits := s.pledgedByOthers(st.Owner)
+		r, err := q.SumInstallationStorage(ctx, store.SumInstallationStorageParams{OrgIds: st.Orgs, NowMs: now.UnixMilli(),
+			ActiveSince: pgtype.Timestamptz{Time: now.Add(-activeFor), Valid: true}})
+		if err != nil {
+			return err
+		}
+		pledged, row = n, r
+		if n == 0 || try == sumTries || s.quiet(commits) {
+			break
+		}
 	}
 	st.global = &installation{total: s.Total, files: row.Files, otherBytes: max(row.ProjectBytes-row.MineBytes, 0),
 		otherHeadroom: row.OtherHeadroom + pledged, orgs: row.Orgs, activeOrgs: row.ActiveOrgs}
@@ -69,7 +82,15 @@ func (st State) installationUsed() int64 {
 	}
 	n := st.global.files + st.global.otherBytes
 	for _, p := range st.Projects {
-		n += p.Bytes
+		n += p.occupied()
+	}
+	return n
+}
+
+// reach es lo que los proyectos pueden llegar a ocupar según lo que st sabe de ellos: lo guardado o su tope, lo que sea más.
+func (st State) reach() (n int64) {
+	for _, p := range st.Projects {
+		n += max(p.Bytes, p.saved)
 	}
 	return n
 }
@@ -157,7 +178,15 @@ func (s *Service) unpledge(o Owner) {
 	delete(s.pledges, o)
 }
 
-func (s *Service) pledgedByOthers(o Owner) (n int64) {
+// promise deja prometidos para o al menos bytes.
+func (s *Service) promise(o Owner, bytes int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pledges[o] = max(s.pledges[o], bytes)
+}
+
+// pledgedByOthers es lo prometido por los demás y cuántas confirmaciones iban terminadas al mirarlo (quiet).
+func (s *Service) pledgedByOthers(o Owner) (n int64, commits uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for other, bytes := range s.pledges {
@@ -165,7 +194,74 @@ func (s *Service) pledgedByOthers(o Owner) (n int64) {
 			n += bytes
 		}
 	}
-	return n
+	return n, s.commits
+}
+
+// quiet dice que desde que iban commits no terminó ninguna confirmación ni hay una en marcha.
+func (s *Service) quiet(commits uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.committing == 0 && s.commits == commits
+}
+
+// commitPledged confirma tx y retira lo prometido de o, que desde entonces está en la base. Mientras tanto quien sume la
+// instalación no se fía de lo que lea (loadInstallation).
+func (s *Service) commitPledged(ctx context.Context, tx pgx.Tx, o Owner) error {
+	s.mu.Lock()
+	s.committing++
+	s.mu.Unlock()
+	err := tx.Commit(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.committing--
+	s.commits++
+	if err == nil {
+		delete(s.pledges, o) // si no, lo retira balance al terminar
+	}
+	return err
+}
+
+// stale dice si los topes anotados pueden ser todavía de antes de este proceso (o de otro Total) y negar lo que cabe.
+func (s *Service) stale() bool { return s.Total > 0 && !s.lowered.Load() }
+
+// catchUp repasa a todos los dueños, si nadie lo hizo ya, cuando hay un rechazo antes de la primera vuelta de Sweep: recién
+// arrancado, los topes anotados de antes cuentan enteros. Solo reparte por el camino de siempre, y quien no se pudo repasar sigue
+// contando entero. true: vale la pena volver a decidir. Se llama sin el turno de ningún dueño.
+func (s *Service) catchUp(ctx context.Context) bool {
+	select {
+	case s.spreading <- struct{}{}:
+		defer func() { <-s.spreading }()
+	case <-ctx.Done():
+		return false
+	}
+	if s.lowered.Load() {
+		return true
+	}
+	ctx = cross(ctx)
+	orgs, err := store.New(s.pool).ListOrgsWithStorage(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "espacio: no se pudo repasar los topes antes de rechazar", "error", err)
+		return false
+	}
+	seen, all := map[Owner]bool{}, true
+	for _, org := range orgs {
+		o, err := s.OwnerOf(ctx, org)
+		if err == nil && !seen[o] {
+			seen[o] = true
+			_, err = s.Balance(ctx, o, 0, nil)
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+		if err != nil {
+			all = false
+			slog.WarnContext(ctx, "espacio: un dueño quedó sin repasar", "org", org, "error", err)
+		}
+	}
+	if all {
+		s.lowered.Store(true)
+	}
+	return true
 }
 
 // noteQuotas deja contado lo que un reparto ya puso en jig y no llegó a anotar (falló jig, then o el commit): sin esto ese hueco

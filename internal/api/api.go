@@ -22,13 +22,24 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
+	"jighub/internal/apiusage"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/claves"
+	"jighub/internal/congelacion"
+	"jighub/internal/estadisticas"
+	"jighub/internal/fragmentos"
+	"jighub/internal/oauthsrv"
 	"jighub/internal/obs"
+	"jighub/internal/onboarding"
+	"jighub/internal/purgados"
 	"jighub/internal/quota"
+	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
 	"jighub/internal/tope"
+	"jighub/internal/topesagente"
+	"jighub/internal/wiki"
 )
 
 // Deps son las dependencias de la API.
@@ -46,26 +57,54 @@ type Deps struct {
 	AnonPerMinute int
 	// Accounts hace las mutaciones de proyectos (cuentas.go): crear y cambiar nombre y descripción. nil: esas rutas contestan 503.
 	Accounts *accounts.Service
+	// Apps es el directorio de aplicaciones (aplicaciones.go). nil: esas rutas contestan 503.
+	Apps *oauthsrv.Service
 }
 
 // API es el manejador de /api/v1.
 type API struct {
-	d      Deps
-	au     *audit.Recorder
-	mux    *http.ServeMux
-	iss    IssueTools     // issues.go
-	prop   ProposalTools  // propuestas.go
-	rel    ReleaseTools   // versiones.go
-	checks CheckTools     // checks.go
-	com    CommunityTools // comunidad.go: bloqueos, interruptor y límites en las escrituras
-	t      Tools          // tools.go
-	lim    *limiter
-	routes []string
+	d    Deps
+	au   *audit.Recorder
+	mux  *http.ServeMux
+	iss  IssueTools    // issues.go
+	prop ProposalTools // propuestas.go
+	rel  ReleaseTools  // versiones.go
+	// agentLimits son los topes por agente (topes_agente.go).
+	agentLimits *topesagente.Service
+	pkg         PackageTools    // Paquetes (paquetes.go)
+	checks      CheckTools      // checks.go
+	dep         DeploymentTools // despliegues.go
+	leaks       *claves.Service // claves.go
+	com         CommunityTools  // comunidad.go: bloqueos, interruptor y límites en las escrituras
+	wiki        *wiki.Service   // wiki.go
+	purged      *purgados.List  // avisos.go
+	t           Tools           // tools.go
+	sites       SiteTools       // sitios.go: solo con dominio de sitios
+	files       IssueFileTools  // issues_archivo.go
+	images      IssueImageTools // issues_imagenes.go: solo con JIGHUB_ISSUE_IMAGES
+	// figures recuerda un minuto las estadísticas calculadas (estadisticas.go).
+	figures estadisticas.Guardadas
+	// plantillas_proyecto.go; nil: esas rutas contestan 503.
+	onb *onboarding.Service
+	// fragmentos.go; nil: esas rutas contestan 503.
+	snippets         *fragmentos.Service
+	snippetCommented func(context.Context, fragmentos.Fragment, fragmentos.Comment)
+	lim              *limiter
+	// commits.go: ritmo de `POST …/commits` y envíos ya atendidos por `Idempotency-Key`.
+	commitLim   *limiter
+	usage       *apiusage.Recorder // uso.go; nil: no se cuenta
+	commitKeys  commitKeys
+	analysisLim *limiter // envíos de informes por proyecto (analisis.go)
+	routes      []string
 
 	// orgPerMinute es el tope por organización del modo cloud (limite_org.go).
 	orgPerMinute int
 	// orgAgentsPerMinute es el cupo común de los agentes de cada organización (limite_ritmo.go).
 	orgAgentsPerMinute int
+
+	gate entryGate // horarios.go: nil, sin frenos
+
+	freeze *congelacion.Service // congelacion.go: nil, sin ventanas
 
 	specMu sync.Mutex
 	spec   *Spec // la especificación resuelta; se descarta si se registra otra ruta
@@ -78,6 +117,9 @@ func (a *API) handle(pattern string, h http.HandlerFunc) {
 		a.specMu.Lock()
 		a.spec = nil
 		a.specMu.Unlock()
+	}
+	if strings.HasPrefix(pattern, "GET /api/v1/projects/{org}/{project}") {
+		h = a.followMoved(h)
 	}
 	a.mux.HandleFunc(pattern, h)
 }
@@ -98,13 +140,32 @@ func New(d Deps) *API {
 	a.handle("GET /api/v1/orgs", a.need(a.orgs))
 	a.handle("GET /api/v1/orgs/{org}", a.need(a.org))
 	a.handle("GET /api/v1/orgs/{org}/members", a.need(a.members))
+	a.handle("GET /api/v1/orgs/{org}/outside-collaborators", a.need(a.outsideCollaborators))
 	a.handle("GET /api/v1/orgs/{org}/projects", a.any(a.orgProjects))
 	a.handle("GET /api/v1/projects", a.any(a.projects))
 	a.handle("GET /api/v1/projects/{org}/{project}", a.any(a.project))
 	a.registerAccounts()
+	a.registerHours()
+	a.registerRules()
+	a.registerNewProjects() // ajustes_proyectos_nuevos.go
+	a.registerProperties()
+	a.registerSettingsCopy()
+	a.registerAutolinks()
 	a.registerAuthorship()
+	a.registerStats()
+	a.registerCodeSearch()
+	a.registerChangeSearch()
+	a.registerTicketSearch()
 	a.registerSavedReplies()
+	a.registerFragments()
 	a.registerCommunity()
+	a.registerApps()
+	a.registerProjectTemplates()
+	a.registerPushMirror()
+	a.registerFreeze()
+	a.registerToday()
+	a.registerAgentLimits() // topes_agente.go
+	a.registerUsage()
 	a.handle("GET /api/v1/openapi.json", a.any(a.serveSpec))
 	a.handle("/api/v1/", a.notFound)
 	return a
@@ -143,7 +204,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if br, cancel, inside := bounded(bw, r); inside {
 		defer cancel()
 		r = br
-		a.mux.ServeHTTP(bw, r)
+		a.counted(bw, r)
 	}
 	bw.flush(w, r)
 }
@@ -191,9 +252,16 @@ func ipOf(r *http.Request) string {
 	return strings.Trim(h, "[]")
 }
 
+// authedKey guarda en la petición a quien ya se identificó.
+type authedKey struct{}
+
 // authenticate lee el token de la cabecera. Sin cabecera, anónimo; con cabecera mala, 401 (nunca se «degrada» a
 // anónimo: quien manda un token roto debe enterarse).
 func (a *API) authenticate(w http.ResponseWriter, r *http.Request) (caller, bool) {
+	// followMoved ya la identificó y le descontó el ritmo.
+	if c, done := r.Context().Value(authedKey{}).(caller); done {
+		return c, true
+	}
 	c := caller{actor: authz.Anonymous(), ip: ipOf(r)}
 	if r.URL.RawQuery != "" && (r.URL.Query().Has("access_token") || r.URL.Query().Has("token")) {
 		fail(w, http.StatusBadRequest, "invalid_request", "Los tokens van en la cabecera Authorization, nunca en la dirección.")
@@ -262,7 +330,7 @@ type handler func(w http.ResponseWriter, r *http.Request, c caller)
 // any acepta anónimos (proyectos públicos); need exige un token.
 func (a *API) any(h handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if c, ok := a.authenticate(w, r); ok {
+		if c, ok := a.authenticate(w, r); ok && a.ssoAllows(w, r, c, true) && a.sectionOpen(w, r, c) {
 			h(w, c.signed(r), c)
 		}
 	}
@@ -279,11 +347,38 @@ func (a *API) need(h handler) http.HandlerFunc {
 			fail(w, http.StatusUnauthorized, "unauthorized", "Esta ruta necesita un token.")
 			return
 		}
-		if !a.reaches(w, r, c) || !a.writable(w, r, c) {
+		if !a.ssoAllows(w, r, c, false) || !a.reaches(w, r, c) || !a.writable(w, r, c) || !a.sectionOpen(w, r, c) {
 			return
 		}
 		h(w, c.signed(r), c)
 	}
+}
+
+// sectionOpen es la puerta común de las secciones que un proyecto puede apagar (docs/diseno/secciones-del-proyecto.md):
+// decide por el patrón de la ruta. Solo contesta a quien puede leer el proyecto; al resto le responde la ruta, como siempre.
+func (a *API) sectionOpen(w http.ResponseWriter, r *http.Request, c caller) bool {
+	ss := secciones.API(r.Pattern)
+	if len(ss) == 0 {
+		return true
+	}
+	org, err := a.d.Q.GetOrgBySlug(r.Context(), r.PathValue("org"))
+	if err != nil {
+		return true
+	}
+	p, err := a.d.Q.GetProject(r.Context(), store.GetProjectParams{OrgID: org.ID, Slug: r.PathValue("project")})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true
+	}
+	if err != nil { // sin poder saber si está apagada no se deja pasar
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer el proyecto.")
+		return false
+	}
+	sec, off := secciones.FirstOff(p, ss)
+	if !off || !a.d.Authz.Can(r.Context(), c.actor, authz.ProjectRead, authz.ProjectRes(p)) {
+		return true
+	}
+	fail(w, http.StatusNotFound, "section_off", "Este proyecto tiene apagada la sección "+sec.Name()+".")
+	return false
 }
 
 // signed deja en el contexto quién hace la petición, con los límites de su token: con eso decide el emisor de tokens hacia jigd.
@@ -344,6 +439,9 @@ type orgJSON struct {
 	// Plan y Usage solo salen en GET /orgs/{org} (ver plan.go).
 	Plan  *planJSON            `json:"plan,omitempty"`
 	Usage map[string]usageJSON `json:"usage,omitempty"`
+	// DiscussionsProject es el proyecto del que salen las discusiones de la organización; solo en GET /orgs/{org} y si puedes
+	// leerlo.
+	DiscussionsProject string `json:"discussions_project,omitempty"`
 }
 
 type projectJSON struct {
@@ -359,6 +457,14 @@ type projectJSON struct {
 	URL          string   `json:"url"`
 	Role         string   `json:"role,omitempty"`
 	Can          []string `json:"can,omitempty"`
+	// Sections: qué secciones opcionales están encendidas (solo en el detalle de un proyecto).
+	Sections *sectionsJSON `json:"sections,omitempty"`
+}
+
+type sectionsJSON struct {
+	Issues      bool `json:"issues"`
+	Wiki        bool `json:"wiki"`
+	Discussions bool `json:"discussions"`
 }
 
 type memberJSON struct {
@@ -398,10 +504,11 @@ func (a *API) projectView(ctx context.Context, c caller, org store.Organization,
 		j.ClosingInJig = pending || err != nil // sin poder comprobarlo no se da por cerrado
 	}
 	if detail {
+		j.Sections = &sectionsJSON{Issues: !p.IssuesOff, Wiki: !p.WikiOff, Discussions: p.DiscussionsOn}
 		if role, err := a.d.Authz.ProjectRole(ctx, c.actor, authz.ProjectRes(p)); err == nil {
 			j.Role = string(role)
 		}
-		for _, act := range []authz.Action{authz.ProjectRead, authz.ProjectComment, authz.ProjectPropose, authz.ProjectLand, authz.ProjectApprove, authz.ProjectSettings} {
+		for _, act := range []authz.Action{authz.ProjectRead, authz.ProjectComment, authz.ProjectPropose, authz.ProjectLand, authz.ProjectDeploy, authz.ProjectApprove, authz.ProjectSettings} {
 			if a.d.Authz.Can(ctx, c.actor, act, authz.ProjectRes(p)) {
 				j.Can = append(j.Can, string(act))
 			}
@@ -469,9 +576,12 @@ func (a *API) org(w http.ResponseWriter, r *http.Request, c caller) {
 	j := orgJSON{ID: org.ID.String(), Slug: org.Slug, Name: org.Name, Role: string(role), CreatedAt: org.CreatedAt.Time}
 	// El plan y el uso cuentan también lo privado: como en la web, solo para una persona que mantiene la organización, y no
 	// por un token limitado a algunos proyectos.
-	oneProject := c.actor.Token != nil && len(c.actor.Token.ProjectIDs) > 0
+	oneProject := c.actor.Token.ProjectBounded(org.ID)
 	if c.actor.Kind != "agent" && role.AtLeast(authz.RoleMaintainer) && !oneProject {
 		j.Plan, j.Usage = a.planAndUsage(r.Context(), org)
+	}
+	if p, on := accounts.OrgDiscussionsProject(r.Context(), a.d.Q, a.d.Authz, org, c.actor); on {
+		j.DiscussionsProject = p.Slug
 	}
 	ok(w, j)
 }
@@ -521,6 +631,10 @@ func (a *API) orgProjects(w http.ResponseWriter, r *http.Request, c caller) {
 	visible, err := a.d.Authz.VisibleProjects(r.Context(), c.actor)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los proyectos.")
+		return
+	}
+	visible, good := a.filterByProperties(w, r, c, org, visible)
+	if !good {
 		return
 	}
 	out := []projectJSON{}

@@ -15,7 +15,7 @@ func (s *Server) wireWebhooks(master []byte) {
 // hookReleases engancha la publicación de versiones con los webhooks (la web crea el servicio de versiones después).
 func (s *Server) hookReleases() {
 	if s.rels != nil {
-		s.rels.OnPublish = s.bridge.ReleasePublished
+		s.rels.OnPublish = s.releasePublished
 	}
 }
 

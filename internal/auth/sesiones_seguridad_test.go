@@ -3,6 +3,7 @@ package auth_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -176,30 +177,102 @@ func TestConfirmarConPasskeyCambiaElToken(t *testing.T) {
 	}
 }
 
-func TestDesdeFueraNoSeGastanLosCodigosDeLaCuenta(t *testing.T) {
+// Quien sabe el correo gasta el tope de la dirección, pero en el buzón queda un enlace que entra desde cualquier red.
+func TestGastarLosCodigosNoDejaFueraALaCuenta(t *testing.T) {
 	a := newAcct(t)
 	ctx := context.Background()
 	ana := a.person(t, "ana")
-	const email, home = "ana@example.com", "203.0.113.5"
+	const email = "ana@example.com"
 	if err := a.q.AddAccountEmail(ctx, store.AddAccountEmailParams{Email: email, UserID: ana.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.q.UpsertKnownDevice(ctx, store.UpsertKnownDeviceParams{UserID: ana.ID, Fingerprint: "f", Label: "x", FirstIp: home}); err != nil {
 		t.Fatal(err)
 	}
 	ask := func(ip string) (*auth.Mail, error) {
 		_, mail, err := a.s.StartEmailCode(ctx, auth.EmailRequest{Purpose: auth.CodeRecover, Email: email, IP: ip, BaseURL: base})
 		return mail, err
 	}
-	for _, ip := range []string{"198.51.100.1", "198.51.100.1", "198.51.100.1"} {
-		if _, err := ask(ip); err != nil {
+	var link string
+	for range 3 {
+		mail, err := ask("198.51.100.1")
+		if err != nil || mail == nil {
+			t.Fatalf("código: %v", err)
+		}
+		link = regexp.MustCompile(`/recuperar\?t=(\S+)`).FindStringSubmatch(mail.Body)[1]
+	}
+	if _, err := ask("192.0.2.200"); !errors.Is(err, auth.ErrThrottled) {
+		t.Fatalf("el tope de la dirección es el mismo desde cualquier red: %v", err)
+	}
+	id, err := a.s.UseMailLink(ctx, link, "192.0.2.200")
+	if err != nil {
+		t.Fatalf("el enlace entra: %v", err)
+	}
+	if _, err := a.s.UseMailLink(ctx, link, "192.0.2.200"); !errors.Is(err, auth.ErrCodeExpired) {
+		t.Fatalf("una sola vez: %v", err)
+	}
+	if _, err := a.s.SpendRecoveryCode(ctx, id, ana.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Con cuenta o sin ella, pedir recuperar devuelve algo que gasta el mismo cupo y deja las mismas filas.
+func TestRecuperarSinCuentaGastaIgual(t *testing.T) {
+	a := newAcct(t)
+	ctx := context.Background()
+	_, mail, err := a.s.StartEmailCode(ctx, auth.EmailRequest{Purpose: auth.CodeRecover, Email: "nadie@example.com", IP: "192.0.2.9", BaseURL: base})
+	if err != nil || mail == nil || !mail.Silent || !mail.First || mail.To != "" || mail.Body != "" {
+		t.Fatalf("%+v %v", mail, err)
+	}
+	var n int
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM email_codes`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("código y enlace: %d %v", n, err)
+	}
+}
+
+// Pedir para variantes sin cuenta (ana+1@) no gasta los envíos de la dirección que sí la tiene.
+func TestVariantesNoGastanLosCodigosDeLaCuenta(t *testing.T) {
+	a := newAcct(t)
+	ctx := context.Background()
+	ana := a.person(t, "ana")
+	if err := a.q.AddAccountEmail(ctx, store.AddAccountEmailParams{Email: "ana@example.com", UserID: ana.ID}); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(email, ip string) (*auth.Mail, error) {
+		_, mail, err := a.s.StartEmailCode(ctx, auth.EmailRequest{Purpose: auth.CodeRecover, Email: email, IP: ip, BaseURL: base})
+		return mail, err
+	}
+	for i := range 8 {
+		if _, err := ask(fmt.Sprintf("ana+%d@example.com", i), fmt.Sprintf("198.51.%d.1", i)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := ask("192.0.2.200"); !errors.Is(err, auth.ErrThrottled) {
-		t.Fatalf("desde fuera, el tope de la dirección: %v", err)
+	if mail, err := ask("ana@example.com", "203.0.113.5"); err != nil || mail == nil || mail.Silent || !mail.First {
+		t.Fatalf("a Ana le llega: %+v %v", mail, err)
 	}
-	if mail, err := ask(home); err != nil || mail == nil || !mail.First {
-		t.Fatalf("desde donde ya usó la cuenta: %+v %v", mail, err)
+}
+
+// El secreto del enlace es largo y la base solo guarda su huella.
+func TestElEnlaceNoSeSacaDeLaBase(t *testing.T) {
+	a := newAcct(t)
+	ctx := context.Background()
+	ana := a.person(t, "ana")
+	if err := a.q.AddAccountEmail(ctx, store.AddAccountEmailParams{Email: "ana@example.com", UserID: ana.ID}); err != nil {
+		t.Fatal(err)
+	}
+	_, mail, err := a.s.StartEmailCode(ctx, auth.EmailRequest{Purpose: auth.CodeRecover, Email: "ana@example.com", IP: "203.0.113.5", BaseURL: base})
+	if err != nil || mail == nil {
+		t.Fatalf("código: %v", err)
+	}
+	m := regexp.MustCompile(`t=(correo\.[0-9a-f-]{36}\.(\d{39}))$`).FindStringSubmatch(mail.Body)
+	if m == nil {
+		t.Fatalf("enlace sin secreto largo: %s", mail.Body)
+	}
+	var n int
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM email_codes WHERE position(convert_to($1, 'UTF8') IN code_hash) > 0`, m[2]).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("el secreto está en claro: %d %v", n, err)
+	}
+	if got, err := a.s.MailLinkAccounts(ctx, m[1]); err != nil || len(got) != 1 || got[0] != "@ana" {
+		t.Fatalf("de quién es: %v %v", got, err)
+	}
+	if got, _ := a.s.MailLinkAccounts(ctx, m[1][:len(m[1])-39]+"123456"); len(got) != 0 {
+		t.Fatalf("sin el secreto no dice nada: %v", got)
 	}
 }

@@ -131,7 +131,7 @@ FROM projects p JOIN organizations o ON o.id = p.org_id
 WHERE p.origin_project_id = sqlc.arg(origin_id)::uuid
   AND (p.visibility = 'public'
        OR p.org_id IN (SELECT m.org_id FROM org_members m WHERE m.user_id = sqlc.narg(viewer)::uuid)
-       OR p.id IN (SELECT r.project_id FROM project_roles r WHERE r.user_id = sqlc.narg(viewer)::uuid))
+       OR p.id IN (SELECT r.project_id FROM project_roles_live r WHERE r.user_id = sqlc.narg(viewer)::uuid))
 ORDER BY p.created_at DESC
 LIMIT 200;
 
@@ -289,6 +289,8 @@ WHERE d.project_id = $1
   AND (d.hidden = false OR @show_hidden::boolean)
   AND (@query::text = '' OR d.title ILIKE '%' || @query::text || '%')
   AND (NOT @hide_agents::boolean OR NOT EXISTS (SELECT 1 FROM users au WHERE au.id = d.author_id AND au.kind = 'agent'))
+  AND (@label::text = '' OR EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
+       WHERE la.project_id = d.project_id AND la.subject_kind = 'discussion' AND la.subject_key = (SELECT d.number::text) AND lower(l.name) = lower(@label::text)))
 ORDER BY d.pinned DESC,
          (CASE WHEN @sort::text = 'votos' THEN COALESCE((SELECT count(*) FROM discussion_votes v WHERE v.target_id = d.id), 0) ELSE 0 END) DESC,
          d.last_activity_at DESC
@@ -299,7 +301,9 @@ SELECT count(*) FROM discussions d JOIN discussion_categories c ON c.id = d.cate
 WHERE d.project_id = $1 AND (@category::text = '' OR c.slug = @category::text) AND (@state::text = '' OR d.state = @state::text)
   AND (d.hidden = false OR @show_hidden::boolean)
   AND (@query::text = '' OR d.title ILIKE '%' || @query::text || '%')
-  AND (NOT @hide_agents::boolean OR NOT EXISTS (SELECT 1 FROM users au WHERE au.id = d.author_id AND au.kind = 'agent'));
+  AND (NOT @hide_agents::boolean OR NOT EXISTS (SELECT 1 FROM users au WHERE au.id = d.author_id AND au.kind = 'agent'))
+  AND (@label::text = '' OR EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
+       WHERE la.project_id = d.project_id AND la.subject_kind = 'discussion' AND la.subject_key = (SELECT d.number::text) AND lower(l.name) = lower(@label::text)));
 
 -- closed_by es quien la cerró y no cambia al cerrar una ya cerrada. Con `author` (quien la abrió, sin moderar ni triaje) solo se
 -- reabre si no está bloqueada y la cerró esa cuenta: la comprobación y el cambio son la misma sentencia (D36).

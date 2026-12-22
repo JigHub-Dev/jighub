@@ -48,6 +48,13 @@ templ globalSearchPage(vm GlobalSearchVM) {
 							<p class="resultados-mas"><a href={ templ.SafeURL(searchHref("discusiones", vm.Text)) }>{ "Ver " + countLabel(vm.DiscTotal, "discusión", "discusiones") }</a></p>
 						}
 					}
+					if (vm.Kind == "todo" || vm.Kind == "wiki") && len(vm.WikiHits) > 0 {
+						<h2>Wiki</h2>
+						@wikiHits(vm.WikiHits)
+						if vm.Kind == "todo" && vm.WikiTotal > len(vm.WikiHits) {
+							<p class="resultados-mas"><a href={ templ.SafeURL(searchHref("wiki", vm.Text)) }>{ "Ver " + countLabel(vm.WikiTotal, "página", "páginas") }</a></p>
+						}
+					}
 					if (vm.Kind == "todo" || vm.Kind == "temas") && len(vm.Topics) > 0 {
 						<h2>Temas</h2>
 						@topicHits(vm.Topics, vm.Kind == "todo")
@@ -75,6 +82,26 @@ templ globalSearchPage(vm GlobalSearchVM) {
 }
 
 // discussionHits son las discusiones de los resultados: título, dónde está y, si solo coincide el texto, un tramo de él.
+templ wikiHits(hits []WikiHitVM) {
+	<ul class="filas disc-lista" role="list">
+		for _, h := range hits {
+			<li class="fila disc-fila">
+				<div class="fila-id">
+					<div>
+						<a class="disc-titulo" href={ templ.SafeURL(h.Href) }>{ h.Title }</a>
+						if h.Snippet != "" {
+							<small class="busca-extracto">{ h.Snippet }</small>
+						}
+						<small class="datos-linea">
+							<span>{ h.Where }</span>
+						</small>
+					</div>
+				</div>
+			</li>
+		}
+	</ul>
+}
+
 templ discussionHits(hits []DiscussionHitVM) {
 	<ul class="filas disc-lista" role="list">
 		for _, d := range hits {

@@ -90,7 +90,7 @@ WHERE lower(u.email) = lower(sqlc.arg(email)::text) AND u.kind = 'person' AND NO
   AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = u.id)
   AND NOT EXISTS (SELECT 1 FROM webauthn_credentials c WHERE c.user_id = u.id)
   AND NOT EXISTS (SELECT 1 FROM org_members o WHERE o.user_id = u.id AND o.org_id <> sqlc.arg(org_id))
-  AND NOT EXISTS (SELECT 1 FROM project_roles r WHERE r.user_id = u.id AND r.org_id <> sqlc.arg(org_id))
+  AND NOT EXISTS (SELECT 1 FROM project_roles_live r WHERE r.user_id = u.id AND r.org_id <> sqlc.arg(org_id))
 LIMIT 1;
 
 -- name: ScimDeactivatedInOrg :one
@@ -154,7 +154,8 @@ UPDATE sessions SET sso_connection_id = $2, sso_at = now(), sso_only_org_id = $3
 SELECT jighub_sso_whole_account(sqlc.arg(connection_id)::uuid, sqlc.arg(org_id)::uuid, sqlc.arg(user_id)::uuid)::boolean AS whole;
 
 -- ¿Esa organización exige dos pasos y la persona no tiene cómo entrar a su cuenta entera? Sin passkey ni TOTP, sin otra
--- identidad que el SSO de esa organización, sin correo demostrado y sin otra organización (web/sso_alcance.go).
+-- identidad que el SSO de esa organización, sin correo demostrado y sin nada en otra organización salvo su propio espacio
+-- personal: ni miembro, ni en un equipo, ni con un rol en un proyecto (web/sso_alcance.go).
 -- name: SSOOnlyWayIn :one
 SELECT (EXISTS (SELECT 1 FROM organizations o WHERE o.id = sqlc.arg(org_id)::uuid AND o.require_strong_auth)
    AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = sqlc.arg(user_id)::uuid AND u.is_instance_admin)
@@ -164,8 +165,11 @@ SELECT (EXISTS (SELECT 1 FROM organizations o WHERE o.id = sqlc.arg(org_id)::uui
                       AND NOT EXISTS (SELECT 1 FROM sso_connections c WHERE c.org_id = sqlc.arg(org_id)::uuid AND i.provider = 'sso:' || c.id::text))
    AND NOT EXISTS (SELECT 1 FROM account_emails a WHERE a.user_id = sqlc.arg(user_id)::uuid)
    AND NOT EXISTS (SELECT 1 FROM notification_prefs p WHERE p.user_id = sqlc.arg(user_id)::uuid AND p.email <> '')
-   AND NOT EXISTS (SELECT 1 FROM org_members m WHERE m.user_id = sqlc.arg(user_id)::uuid AND m.org_id <> sqlc.arg(org_id)::uuid
-                      AND NOT EXISTS (SELECT 1 FROM org_origins g WHERE g.organization_id = m.org_id AND g.personal)))::boolean AS only_way;
+   AND NOT EXISTS (SELECT 1 FROM organizations x WHERE x.id <> sqlc.arg(org_id)::uuid
+                      AND NOT EXISTS (SELECT 1 FROM org_origins g WHERE g.organization_id = x.id AND g.personal AND g.created_by = sqlc.arg(user_id)::uuid)
+                      AND (EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = x.id AND m.user_id = sqlc.arg(user_id)::uuid)
+                        OR EXISTS (SELECT 1 FROM team_members tm WHERE tm.org_id = x.id AND tm.user_id = sqlc.arg(user_id)::uuid)
+                        OR EXISTS (SELECT 1 FROM project_roles_live r WHERE r.org_id = x.id AND r.user_id = sqlc.arg(user_id)::uuid))))::boolean AS only_way;
 
 -- name: MarkSessionSSOByToken :execrows
 UPDATE sessions SET sso_connection_id = $2, sso_at = now() WHERE token_hash = $1 AND user_id = $3;
@@ -176,7 +180,7 @@ UPDATE second_factor_challenges SET sso_connection_id = $2 WHERE id = $1;
 -- ¿La política «exigir SSO» deja fuera a esta persona en esta organización con esta sesión? Solo cuenta si ella es miembro
 -- y la sesión no es de otra persona (se pregunta por alguien con la sesión de quien pregunta); la sesión vale si entró por una
 -- conexión activa de esa organización hace menos de `session_hours`. Una sesión que ya no está no vale. Los tokens y los
--- agentes no pasan por aquí (ver internal/authz/sso.go).
+-- agentes no pasan por aquí: los tokens se autorizan aparte (SSOTokenShut, más abajo).
 -- name: SSOBlocked :one
 SELECT EXISTS (
     SELECT 1
@@ -211,6 +215,81 @@ SELECT EXISTS (
      WHERE s.token_hash = @token_hash AND s.user_id = @user_id AND c.org_id = @org_id AND c.state = 'active'
        AND s.sso_at + (c.session_hours * interval '1 hour') > now()
 );
+
+-- ---- Autorizar tokens con SSO (docs/diseno/tokens-con-sso.md) ----
+
+-- ¿Esta credencial (token personal, autorización OAuth o un token suyo) no vale en la organización? Solo si la organización
+-- exige SSO y quien responde por ella es miembro: la persona o, para un agente personal, su responsable. Los agentes de la
+-- organización y CI (políticas de confianza) no pasan por aquí. La autorización vale mientras la identidad y la conexión con
+-- que se dio sigan ahí y la conexión esté activa.
+-- name: SSOTokenShut :one
+SELECT EXISTS (
+    SELECT 1
+      FROM users u
+      JOIN organizations o ON o.id = sqlc.arg(org_id)::uuid AND o.require_sso
+      JOIN org_members m ON m.org_id = o.id AND m.user_id = CASE WHEN u.kind = 'agent' THEN u.responsible_user_id ELSE u.id END
+     WHERE u.id = sqlc.arg(user_id)::uuid
+       AND NOT EXISTS (SELECT 1 FROM trust_policies p WHERE p.id = sqlc.arg(credential_id)::uuid)
+       AND (NOT sqlc.arg(admin_only)::boolean OR EXISTS (
+           SELECT 1 FROM sso_connections a JOIN users x ON x.id = a.created_by
+            WHERE a.org_id = o.id AND x.is_instance_admin AND x.disabled_at IS NULL))
+       AND NOT EXISTS (
+           SELECT 1 FROM sso_token_authorizations z
+             JOIN sso_connections c ON c.id = z.connection_id AND c.org_id = z.org_id AND c.state = 'active'
+             JOIN identities i ON i.id = z.identity_id AND i.user_id = z.user_id AND i.provider = 'sso:' || c.id::text
+            WHERE z.org_id = o.id AND z.user_id = m.user_id
+              AND (z.token_id = sqlc.arg(credential_id)::uuid OR z.grant_id = sqlc.arg(credential_id)::uuid
+                   OR z.grant_id = (SELECT t.grant_id FROM oauth_tokens t WHERE t.id = sqlc.arg(credential_id)::uuid)))
+)::boolean AS shut;
+
+-- Las organizaciones de la persona que exigen SSO: en las que sus credenciales necesitan autorización.
+-- name: ListSSOGatedOrgs :many
+SELECT o.id, o.slug, o.name, o.sso_ref
+  FROM organizations o
+  JOIN org_members m ON m.org_id = o.id AND m.user_id = sqlc.arg(user_id)::uuid
+ WHERE o.require_sso
+   AND (NOT sqlc.arg(admin_only)::boolean OR EXISTS (
+       SELECT 1 FROM sso_connections a JOIN users x ON x.id = a.created_by
+        WHERE a.org_id = o.id AND x.is_instance_admin AND x.disabled_at IS NULL))
+ ORDER BY o.name, o.slug;
+
+-- Las aplicaciones y sesiones de terminal o de jig que actúan por la persona o por un agente suyo y siguen vivas. Los runners
+-- son de la organización y no entran.
+-- name: ListSSOGrantCredentials :many
+SELECT g.id, a.name AS app, g.machine, u.handle, g.created_at, g.last_used_at
+  FROM oauth_grants g
+  JOIN oauth_apps a ON a.id = g.app_id
+  JOIN users u ON u.id = g.user_id
+ WHERE (u.id = sqlc.arg(person)::uuid OR (u.kind = 'agent' AND u.responsible_user_id = sqlc.arg(person)::uuid))
+   AND g.revoked_at IS NULL AND g.runner_id IS NULL
+   AND EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.grant_id = g.id AND t.revoked_at IS NULL AND t.expires_at > now())
+ ORDER BY g.created_at DESC, g.id;
+
+-- Las autorizaciones que hoy valen. Se lee fila por organización: la seguridad por filas recorta a la de la petición.
+-- name: ListSSOTokenAuthorizations :many
+SELECT z.org_id, coalesce(z.token_id, z.grant_id)::uuid AS credential_id, z.created_at
+  FROM sso_token_authorizations z
+  JOIN sso_connections c ON c.id = z.connection_id AND c.org_id = z.org_id AND c.state = 'active'
+  JOIN identities i ON i.id = z.identity_id AND i.user_id = z.user_id AND i.provider = 'sso:' || c.id::text
+ WHERE z.user_id = sqlc.arg(user_id)::uuid;
+
+-- Autoriza solo si la sesión es, ahora mismo, una sesión SSO vigente de la organización y la persona tiene esa identidad.
+-- name: AuthorizeSSOToken :execrows
+INSERT INTO sso_token_authorizations (org_id, user_id, token_id, grant_id, identity_id, connection_id, created_ip)
+SELECT c.org_id, s.user_id, sqlc.narg(token_id)::uuid, sqlc.narg(grant_id)::uuid, i.id, c.id, sqlc.arg(created_ip)::text
+  FROM sessions s
+  JOIN sso_connections c ON c.id = s.sso_connection_id AND c.org_id = sqlc.arg(org_id)::uuid AND c.state = 'active'
+  JOIN identities i ON i.user_id = s.user_id AND i.provider = 'sso:' || c.id::text
+ WHERE s.token_hash = sqlc.arg(token_hash) AND s.user_id = sqlc.arg(user_id)::uuid
+   AND s.sso_at + (c.session_hours * interval '1 hour') > now()
+ ORDER BY i.last_login_at DESC NULLS LAST
+ LIMIT 1
+ON CONFLICT DO NOTHING;
+
+-- name: WithdrawSSOTokenAuthorization :execrows
+DELETE FROM sso_token_authorizations
+ WHERE org_id = sqlc.arg(org_id)::uuid AND user_id = sqlc.arg(user_id)::uuid
+   AND (token_id = sqlc.arg(credential_id)::uuid OR grant_id = sqlc.arg(credential_id)::uuid);
 
 -- ---- SAML 2.0 ----
 

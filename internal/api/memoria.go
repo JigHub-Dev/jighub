@@ -3,10 +3,11 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
-	"jighub/internal/conv"
 	"jighub/internal/jigd"
+	"jighub/internal/obs"
 	"jighub/internal/tope"
 )
 
@@ -20,15 +21,14 @@ const (
 	renderMemory = 4 << 20  // pintar el markdown de un README, más 60 veces su texto
 )
 
-// Una conversación se trae entera, también para dar una página de hilos, y ni los comentarios de un sujeto ni las respuestas de
-// un hilo tienen tope de número: se mide antes y se aparta según lo que pesa.
+// Una conversación se lee por páginas (conv.Plan…): se aparta según lo que pesa la página elegida, antes de leer sus textos.
 const smallTalk = 1 << 20 // hasta aquí no se aparta: un issue corriente no depende de que haya sitio
 
-// talkPeak es traer una conversación y armar la respuesta: cada texto está en la fila, pintado en HTML, codificado en JSON (que
-// escapa <, > y &) y en el búfer, y cada fila (comentario, reacción, evento) trae sus estructuras.
+// talkPeak es traer unos textos de una conversación y armar la respuesta: cada uno está en la fila, pintado en HTML, codificado
+// en JSON (que escapa <, > y &) y en el búfer, y cada fila (comentario, reacción, evento) trae sus estructuras.
 func talkPeak(bytes, entries int64) int64 { return 10*bytes + 2<<10*entries }
 
-// talkSized es heavy para una conversación de ese peso; una pequeña no aparta nada.
+// talkSized es heavy para una lectura de ese peso; una pequeña no aparta nada.
 func (a *API) talkSized(w http.ResponseWriter, r *http.Request, bytes, entries int64) (*http.Request, bool) {
 	if peak := talkPeak(bytes, entries); peak > smallTalk {
 		return a.heavy(w, r, peak)
@@ -36,23 +36,9 @@ func (a *API) talkSized(w http.ResponseWriter, r *http.Request, bytes, entries i
 	return r, true
 }
 
-// talk mide la conversación de sub y aparta lo suyo antes de traerla. Con falso ya contestó.
-func (a *API) talk(w http.ResponseWriter, r *http.Request, cs *conv.Service, sub conv.Subject) (*http.Request, bool) {
-	bytes, entries, err := cs.Size(r.Context(), sub)
-	if err != nil {
-		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer la conversación.")
-		return r, false
-	}
-	return a.talkSized(w, r, bytes, entries)
-}
-
-// talkIfRoom es talk sin esperar y sin contestar: para después de una escritura, que no puede acabar en 503. Con falso no hay
-// que traer la conversación.
-func (a *API) talkIfRoom(w http.ResponseWriter, r *http.Request, cs *conv.Service, sub conv.Subject) (*http.Request, bool) {
-	bytes, entries, err := cs.Size(r.Context(), sub)
-	if err != nil {
-		return r, false
-	}
+// talkIfRoom es talkSized sin esperar y sin contestar: para después de una escritura, que no puede acabar en 503. Con falso no
+// hay que leer.
+func (a *API) talkIfRoom(w http.ResponseWriter, r *http.Request, bytes, entries int64) (*http.Request, bool) {
 	peak := min(talkPeak(bytes, entries), tope.Heavy.Max())
 	if peak <= smallTalk {
 		return r, true
@@ -113,12 +99,25 @@ func hold(w http.ResponseWriter, r *http.Request, ctx context.Context, bytes int
 // petición que devuelve.
 func (a *API) heavy(w http.ResponseWriter, r *http.Request, bytes int64) (*http.Request, bool) {
 	bytes = min(bytes, tope.Heavy.Max()) // una ruta nunca es «demasiado grande»
+	// Sin sesión, antes hay turno por dirección (tope.VisitorRead): uno por respuesta, hasta que termina de salir.
+	b, turn := w.(*bufWriter), func() {}
+	if !b.turn {
+		var ok bool
+		if turn, ok = tope.VisitorRead(r.Context()); !ok {
+			obs.CountRateLimited(obs.LimiterAPI)
+			w.Header().Set("Retry-After", "5")
+			fail(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("Demasiadas lecturas a la vez desde tu dirección (sin token se atienden %d). Espera 5 s.", tope.VisitorReadsPerOrigin))
+			return r, false
+		}
+	}
 	ctx, release, err := tope.Heavy.Reserve(r.Context(), bytes)
 	if err != nil {
+		turn()
 		failMemory(w, err)
 		return r, false
 	}
-	return hold(w, r, ctx, bytes, release), true
+	b.turn = true
+	return hold(w, r, ctx, bytes, func() { release(); turn() }), true
 }
 
 // more suma, sin esperar, lo que falte para llegar a total cuando lo ya traído dice que costará más que lo apartado (bytes, lo

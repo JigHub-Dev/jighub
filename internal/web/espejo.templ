@@ -52,6 +52,10 @@ templ mirrorSettingsPage(vm MirrorVM) {
 					@ui.Flash("aviso", onboarding.GitMirrorSoon+" Mientras tanto no traen nada.")
 				} else if vm.NotHere {
 					@ui.Flash("aviso", onboarding.MirrorNotHere)
+				} else if vm.ReviewHeld && vm.M.PauseReason != onboarding.PauseReview {
+					// Pausado por esto, la nota del panel ya lo dice.
+					@ui.Flash("aviso", onboarding.MirrorHeldByReview)
+					<p><a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/reglas") }>Reglas de este proyecto</a></p>
 				}
 				if vm.Enabled {
 					@mirrorPanel(vm)
@@ -155,7 +159,7 @@ templ mirrorPanel(vm MirrorVM) {
 		}
 		<div class="form-acciones imp-acciones">
 			if !vm.Paused {
-				if !vm.Off() {
+				if !vm.Off() && !vm.ReviewHeld {
 					<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/espejo/traer") }>
 						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Traer ahora", Icon: "refresh-cw", Type: "submit", Disabled: vm.Running})
 					</form>

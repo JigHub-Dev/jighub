@@ -53,6 +53,9 @@ func (a *API) changeRevert(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 	}
+	if !in.DryRun && !a.canEnter(w, r, c, p) {
+		return
+	}
 	ctx := r.Context()
 	u, err := a.d.Q.GetUser(ctx, c.actor.ID)
 	if err != nil {

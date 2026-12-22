@@ -8,7 +8,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -20,7 +19,6 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
-	"jighub/internal/jigdtest"
 	"jighub/internal/onboarding"
 	"jighub/internal/rls"
 	"jighub/internal/store"
@@ -100,7 +98,14 @@ func (m *mirrorEnv) importProject(url string) {
 
 func newMirrorEnv(t *testing.T) *mirrorEnv {
 	t.Helper()
-	m := &mirrorEnv{env: newEnv(t)}
+	return mirrorOver(newEnv(t))
+}
+
+// mirrorOver prepara para espejar un entorno ya creado (buildEnv para la prueba que no puede ser paralela).
+func mirrorOver(e *env) *mirrorEnv {
+	t := e.t
+	t.Helper()
+	m := &mirrorEnv{env: e}
 	m.root, _ = os.MkdirTemp("", "jhm")
 	t.Cleanup(func() { os.RemoveAll(m.root) })
 	m.svc.EnqueueMirror = func(_ context.Context, _ pgx.Tx, id uuid.UUID, _ bool) error {
@@ -269,19 +274,10 @@ func TestMirrorAfterFlattenedMerge(t *testing.T) {
 	}
 }
 
-// jigLand entra un cambio propio en jig por la CLI (lo que git no conoce): provoca la divergencia.
+// jigLand entra un cambio propio en jig (lo que git no conoce): provoca la divergencia.
 func jigLand(t *testing.T, m *mirrorEnv, file, content string) {
 	t.Helper()
-	folder := jigStartDir(t, m.jd, m.project.JigdProject)
-	if err := os.WriteFile(filepath.Join(folder, file), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(jigdtest.CLI(t), "land", "cambio propio de jig")
-	cmd.Dir = folder
-	cmd.Env = append(os.Environ(), "JIG_HOME="+m.jd.home, "JIG_AGENT=prueba")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("jig land: %v\n%s", err, out)
-	}
+	m.jd.srv.Land(m.project.JigdProject, "", "cambio propio de jig", map[string]string{file: content})
 }
 
 func TestMirrorPausesOnLocalDivergence(t *testing.T) {

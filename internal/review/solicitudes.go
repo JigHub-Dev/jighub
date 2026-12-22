@@ -19,7 +19,9 @@ var (
 	ErrNoReviewer = errors.New("esa persona o agente no está en el proyecto")
 	ErrSelf       = errors.New("no puedes pedirte la revisión a ti mismo")
 	ErrNoRequest  = errors.New("esa solicitud ya no está pendiente o no existe")
-	ErrNoteLong   = errors.New("la nota de la solicitud admite hasta 500 caracteres")
+	// ErrNotYourRequest: un agente intentó retirar una solicitud que no hizo él ni va dirigida a él (Withdraw).
+	ErrNotYourRequest = errors.New("un agente solo retira las solicitudes de revisión que hizo él o que le hicieron a él: esta la retira quien la pidió o una persona con permiso")
+	ErrNoteLong       = errors.New("la nota de la solicitud admite hasta 500 caracteres")
 )
 
 // MaxRequestNote es el tope de la nota que acompaña a una solicitud.
@@ -165,11 +167,15 @@ func (s *Service) Request(ctx context.Context, p conv.Project, tx uint64, actor 
 }
 
 // Withdraw retira una solicitud pendiente. Quien pidió, o cualquiera con permiso de revisar, puede hacerlo: la capa web
-// decide el permiso.
+// decide el permiso. Un agente, además, solo las que hizo él o van dirigidas a él (ErrNotYourRequest).
 func (s *Service) Withdraw(ctx context.Context, p conv.Project, id uuid.UUID, actor conv.Actor) error {
 	r, err := s.q.GetReviewRequest(ctx, id)
 	if err != nil || r.ProjectID != p.ID {
 		return ErrNoRequest
+	}
+	mine := func(id *uuid.UUID) bool { return id != nil && actor.UserID != nil && *id == *actor.UserID }
+	if actor.Kind == "agent" && !mine(r.RequestedByID) && !mine(r.RequestedUserID) {
+		return ErrNotYourRequest
 	}
 	r, err = s.q.WithdrawReviewRequest(ctx, store.WithdrawReviewRequestParams{ID: id, ClosedBy: &actor.Name})
 	if errors.Is(err, pgx.ErrNoRows) {

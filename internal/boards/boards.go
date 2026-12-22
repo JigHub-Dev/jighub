@@ -55,9 +55,11 @@ var (
 	ErrValue        = errors.New("ese valor no sirve para este campo")
 	ErrView         = errors.New("esa vista no existe")
 	ErrViewName     = errors.New("el nombre de la vista debe tener entre 1 y 40 caracteres")
+	ErrMyViewLimit  = errors.New("llegaste al máximo de vistas propias: borra alguna")
+	ErrViewTooBig   = errors.New("la vista guarda demasiado: acorta el filtro o elige menos columnas")
 	ErrLayout       = errors.New("tipo de vista desconocido: table, board o roadmap")
 	ErrRule         = errors.New("esa regla necesita un campo de selección y una de sus opciones")
-	ErrTrigger      = errors.New("evento desconocido: added, closed o reopened")
+	ErrTrigger      = errors.New("evento desconocido: added, closed, reopened o assigned")
 	ErrAnchor       = errors.New("no pude colocar el ítem junto a ese otro; recarga el tablero")
 	ErrScale        = errors.New("escala desconocida: weeks o months")
 )
@@ -88,10 +90,13 @@ func New(pool *pgxpool.Pool, q store.Querier, iss *issues.Service, lab *labels.S
 }
 
 // Hook engancha la automatización al servicio de issues: cuando un issue se cierra o se reabre (a mano o por un land en
-// @verde), sus ítems aplican las reglas de su tablero.
+// @verde) o se asigna, sus ítems aplican las reglas de su tablero.
 func (s *Service) Hook() {
 	s.issues.OnState = func(ctx context.Context, projectID uuid.UUID, number int, state string) {
 		_ = s.OnIssueState(ctx, projectID, number, state)
+	}
+	s.issues.OnAssigned = func(ctx context.Context, projectID uuid.UUID, number int) {
+		_ = s.OnIssueAssigned(ctx, projectID, number)
 	}
 }
 

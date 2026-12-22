@@ -3,6 +3,7 @@ package web
 import (
 	"strconv"
 
+	"jighub/internal/estadisticas"
 	"jighub/internal/web/ui"
 )
 
@@ -29,6 +30,7 @@ templ statsPage(vm StatsVM) {
 					@ui.EmptyState("El verificador está apagado en este proyecto", "Sin verificador no hay verde, incidentes ni pruebas que seguir. Se enciende en [verify] del jig.toml del proyecto. Los lands, las reversiones y los agentes se ven igual.", nil)
 				}
 				@statsLands(vm)
+				@statsCambios(vm)
 				if vm.Enabled {
 					@statsPruebas(vm)
 				}
@@ -92,6 +94,37 @@ templ statsCifras(vm StatsVM) {
 					} else {
 						<span class="mut">sin incidentes cerrados</span>
 					}
+				</dd>
+			</div>
+		}
+		<div>
+			<dt>Quedaron en verde</dt>
+			<dd>
+				if vm.Cifras.HayCorridas {
+					{ burbuja(vm.Cifras.Total.EnVerde) }
+					<small>de { plural(vm.Cifras.Total.Entraron, "cambio entrado", "cambios entrados") } · { burbuja(vm.Cifras.Total.SinProbar) } sin probar</small>
+				} else {
+					<span class="mut">sin corridas en verde</span>
+				}
+			</dd>
+		</div>
+		<div>
+			<dt>Hasta el verde</dt>
+			<dd>
+				if vm.Cifras.Total.Medidos > 0 {
+					{ fmtDur(vm.Cifras.Total.Mediana.Milliseconds()) }
+					<small>mediana de { plural(vm.Cifras.Total.Medidos, "cambio", "cambios") }</small>
+				} else {
+					<span class="mut">sin datos</span>
+				}
+			</dd>
+		</div>
+		if vm.Cifras.Miembro {
+			<div>
+				<dt>Choques</dt>
+				<dd>
+					{ burbuja(vm.Cifras.Total.Choques) }
+					<small>intentos de entrar que chocaron</small>
 				</dd>
 			</div>
 		}
@@ -339,6 +372,87 @@ templ statsTabla(vm StatsVM, dim, titulo, columna string) {
 			</div>
 			if mas > 0 {
 				<p class="panel-nota mut">y { burbuja(mas) } más.</p>
+			}
+		}
+	}
+}
+
+templ statsCambios(vm StatsVM) {
+	if vm.Cifras.Recortado {
+		<p class="panel-nota">Hay muchos cambios en este rango: solo cuentan los { strconv.Itoa(estadisticas.TopeCambios) } movimientos más recientes del tronco, y los primeros días no salen completos.</p>
+	}
+	@statsDesglose(vm, "Cambios por agente", "Agente", vm.Cifras.Agentes, vm.Cifras.Miembro)
+	if vm.Cifras.Miembro {
+		@statsDesglose(vm, "Cambios por persona", "Persona", vm.Cifras.Personas, false)
+	}
+	@statsDesglose(vm, "Cambios por carpeta", "Carpeta", vm.Cifras.Ruta, vm.Cifras.Miembro)
+}
+
+templ statsDesglose(vm StatsVM, titulo, columna string, t estadisticas.Tabla, choques bool) {
+	@ui.Panel(ui.PanelProps{Title: titulo}) {
+		if len(t.Filas) == 0 {
+			<p class="mut">Sin cambios en estos { strconv.Itoa(vm.Dias) } días.</p>
+		} else {
+			<p class="panel-nota">
+				En orden alfabético; no es una clasificación.
+				switch columna {
+					case "Persona":
+						La persona es la cuenta vinculada al cambio o, si no hay, la que declaró el agente.
+					case "Carpeta":
+						Un cambio que toca varias carpetas cuenta en cada una.
+						if vm.Cifras.RutasCortas {
+							Los cambios más antiguos del rango quedan fuera de esta tabla: tocaron demasiados archivos.
+						}
+				}
+				if choques && vm.Cifras.ChoquesCortado {
+					Solo cuentan los { strconv.Itoa(estadisticas.TopeChoques) } choques más recientes.
+				}
+			</p>
+			<div class="tabla-envoltura">
+				<table class="tabla">
+					<thead>
+						<tr>
+							<th scope="col">{ columna }</th>
+							<th scope="col">Entraron</th>
+							<th scope="col">En verde</th>
+							<th scope="col">Sin probar</th>
+							<th scope="col">Revertidos</th>
+							<th scope="col">Hasta el verde (mediana)</th>
+							if choques {
+								<th scope="col">Choques</th>
+							}
+						</tr>
+					</thead>
+					<tbody>
+						for _, f := range t.Filas {
+							<tr>
+								<th scope="row"><span class="mono">{ f.Nombre }</span></th>
+								<td class="num">{ burbuja(f.Entraron) }</td>
+								if vm.Cifras.HayCorridas {
+									<td class="num">{ burbuja(f.EnVerde) }</td>
+									<td class="num">{ burbuja(f.SinProbar) }</td>
+								} else {
+									<td class="num mut">sin datos</td>
+									<td class="num mut">sin datos</td>
+								}
+								<td class="num">{ burbuja(f.Revertidos) }</td>
+								<td class="num">
+									if f.Medidos > 0 {
+										{ fmtDur(f.Mediana.Milliseconds()) }
+									} else {
+										<span class="mut">sin datos</span>
+									}
+								</td>
+								if choques {
+									<td class="num">{ burbuja(f.Choques) }</td>
+								}
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+			if t.Mas > 0 {
+				<p class="panel-nota mut">y { burbuja(t.Mas) } más con actividad más antigua.</p>
 			}
 		}
 	}

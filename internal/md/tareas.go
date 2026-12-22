@@ -1,6 +1,8 @@
 package md
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"strconv"
 	"strings"
@@ -13,6 +15,17 @@ import (
 
 	"jighub/internal/web/static"
 )
+
+// Task es una casilla de un texto: si está marcada, el issue de este proyecto que la encabeza («- [ ] #12 …»; 0, ninguno) y su
+// primera línea como se ve.
+type Task struct {
+	Checked bool
+	Item    uint64
+	Title   string
+}
+
+// maxTaskTitle es lo que cabe en el título de un issue (issues.cleanTitle).
+const maxTaskTitle = 200
 
 // ErrNoTask es lo que devuelve ToggleTask cuando el texto ya no tiene esa casilla (alguien lo editó).
 var ErrNoTask = errors.New("el texto ya no tiene esa casilla")
@@ -51,8 +64,120 @@ func tasksHere(src []byte) (TaskCount, error) {
 	return c, err
 }
 
-// toggleTaskHere es ToggleTask en este proceso (ver aparte.go).
-func toggleTaskHere(src string, n int) (string, error) {
+// TaskList devuelve las casillas de un texto en orden de aparición, con el mismo número que usan el render y ToggleTask.
+func TaskList(ctx context.Context, src []byte) ([]Task, error) {
+	if bytes.IndexByte(src, '[') < 0 || tooCostly(src) {
+		return nil, nil
+	}
+	return ask(ctx, "md.tasklist", src, "", func() ([]Task, error) { return taskListHere(src) })
+}
+
+// taskListHere es TaskList en este proceso (ver aparte.go).
+func taskListHere(src []byte) ([]Task, error) {
+	var out []Task
+	err := walkTasks(src, func(_ int, box *east.TaskCheckBox) {
+		out = append(out, Task{Checked: box.IsChecked, Item: leadingItem(box, src), Title: taskTitle(box, src)})
+	})
+	return out, err
+}
+
+// LinkTask pone «#item» delante del texto de la casilla número n: la deja enlazada a ese issue sin tocar nada más.
+func LinkTask(ctx context.Context, src string, n, item int) (string, error) {
+	out, err := ask(ctx, "md.linktask", []byte(src), [2]int{n, item}, func() (toggled, error) { return linkTask(src, n, item) })
+	if err != nil {
+		return src, err
+	}
+	if !out.OK {
+		return src, ErrNoTask
+	}
+	return out.Text, nil
+}
+
+func linkTask(src string, n, item int) (toggled, error) {
+	pos, err := boxAt(src, n)
+	if errors.Is(err, ErrNoTask) {
+		return toggled{}, nil
+	} else if err != nil {
+		return toggled{}, err
+	}
+	if c := src[pos+1]; c == 'x' || c == 'X' { // una casilla marcada no se enlaza
+		return toggled{}, nil
+	}
+	end := pos + 3
+	ref := " #" + strconv.Itoa(item)
+	if end < len(src) && !strings.ContainsRune(" \t\r\n", rune(src[end])) {
+		ref += " "
+	}
+	return toggled{src[:end] + ref + src[end:], true}, nil
+}
+
+// leadingItem es el número del issue de este proyecto que encabeza la tarea; 0, ninguno.
+func leadingItem(box ast.Node, source []byte) uint64 {
+	for s := box.NextSibling(); s != nil; s = s.NextSibling() {
+		switch v := s.(type) {
+		case *ast.Text:
+			if len(bytes.TrimSpace(v.Segment.Value(source))) == 0 && !v.SoftLineBreak() && !v.HardLineBreak() {
+				continue
+			}
+		case *refNode:
+			if v.tok.Kind == TokItem && v.tok.Qualifier() == "" {
+				return v.tok.Num
+			}
+		}
+		return 0
+	}
+	return 0
+}
+
+// taskTitle es la primera línea de la tarea tal como se ve, para el título de un issue: sin el HTML crudo ni los comentarios (no
+// se pintan), sin imágenes y sin los caracteres que no se ven.
+func taskTitle(box ast.Node, source []byte) string {
+	var b strings.Builder
+	done := false
+	for s := box.NextSibling(); s != nil && !done; s = s.NextSibling() {
+		_ = ast.Walk(s, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+			if !entering {
+				return ast.WalkContinue, nil
+			}
+			switch v := n.(type) {
+			case *ast.Image:
+				return ast.WalkSkipChildren, nil
+			case *ast.Text:
+				val := v.Segment.Value(source)
+				if !v.IsRaw() { // dentro de `código` las barras y las entidades se ven tal cual
+					val = util.ResolveEntityNames(util.ResolveNumericReferences(util.UnescapePunctuations(val)))
+				}
+				b.Write(val)
+				if v.SoftLineBreak() || v.HardLineBreak() {
+					done = true
+					return ast.WalkStop, nil
+				}
+			case *ast.AutoLink:
+				b.Write(v.Label(source))
+			case *ast.String:
+				b.Write(v.Value)
+			case *refNode:
+				b.WriteString(v.tok.Raw)
+			case *autolinkNode:
+				b.WriteString(v.label)
+			case *emojiNode:
+				b.WriteString(v.glyph)
+			case *mathNode:
+				b.WriteString(v.source())
+			}
+			return ast.WalkContinue, nil
+		})
+	}
+	title, _ := CopyableText(b.String())
+	title = strings.Join(strings.Fields(title), " ")
+	if r := []rune(title); len(r) > maxTaskTitle {
+		title = string(r[:maxTaskTitle-1]) + "…"
+	}
+	return title
+}
+
+// boxAt es dónde empieza en src la casilla número n («[ ]», «[x]» o «[X]»).
+func boxAt(src string, n int) (int, error) {
 	pos := -1
 	err := walkTasks([]byte(src), func(i int, box *east.TaskCheckBox) {
 		if i != n {
@@ -65,11 +190,20 @@ func toggleTaskHere(src string, n int) (string, error) {
 		pos = lines.At(0).Start
 	})
 	if err != nil {
-		return src, err
+		return 0, err
 	}
 	// La casilla ocupa el comienzo de la primera línea del texto del elemento: «[ ]», «[x]» o «[X]».
 	if pos < 0 || pos+2 >= len(src) || src[pos] != '[' || src[pos+2] != ']' {
-		return src, ErrNoTask
+		return 0, ErrNoTask
+	}
+	return pos, nil
+}
+
+// toggleTaskHere es ToggleTask en este proceso (ver aparte.go).
+func toggleTaskHere(src string, n int) (string, error) {
+	pos, err := boxAt(src, n)
+	if err != nil {
+		return src, err
 	}
 	var c byte
 	switch src[pos+1] {
@@ -106,6 +240,15 @@ func renderTask(w util.BufWriter, source []byte, node ast.Node, entering bool) (
 	st := stateOf(node)
 	nv, _ := node.AttributeString(attrTaskN)
 	num, _ := nv.(int)
+	// Enlazada a un sub-issue: la marca la pone el estado del sub-issue, no el texto, y no se marca a mano.
+	if st != nil && len(st.Subs) > 0 {
+		if item := leadingItem(node, source); item != 0 {
+			if closed, ok := SubState(st.Subs, item); ok {
+				writeLinkedTask(w, item, closed)
+				return ast.WalkContinue, nil
+			}
+		}
+	}
 	if st == nil || st.Tasks == nil || num == 0 {
 		if box.IsChecked {
 			_, _ = w.WriteString(`<input checked="" disabled="" type="checkbox">`)
@@ -123,8 +266,26 @@ func renderTask(w util.BufWriter, source []byte, node ast.Node, entering bool) (
 	}
 	_, _ = w.WriteString(`<button class="casilla" type="submit" form="` + escAttr(st.Tasks.ID) + `" name="n" value="` + strconv.Itoa(num) +
 		`" role="checkbox" aria-checked="` + checked + `" aria-label="` + escAttr(label) + `" title="` + verb + ` la tarea">`)
-	_, _ = w.WriteString(`<svg class="i" aria-hidden="true" focusable="false"><use href="` + escAttr(static.URL("iconos.svg")) + `#check"></use></svg></button>`)
+	_, _ = w.WriteString(taskIcon("check") + `</button>`)
+	if st.Tasks.Convert != "" && !box.IsChecked && leadingItem(node, source) == 0 && taskTitle(node, source) != "" {
+		_, _ = w.WriteString(`<button class="casilla-sub" type="submit" form="` + escAttr(st.Tasks.ID) + `" formaction="` + escAttr(st.Tasks.Convert) +
+			`" name="n" value="` + strconv.Itoa(num) + `" aria-label="` + escAttr("Convertir en sub-issue: "+label) + `" title="Convertir en sub-issue">` + taskIcon("list-tree") + `</button>`)
+	}
 	return ast.WalkContinue, nil
+}
+
+func taskIcon(name string) string {
+	return `<svg class="i" aria-hidden="true" focusable="false"><use href="` + escAttr(static.URL("iconos.svg")) + `#` + name + `"></use></svg>`
+}
+
+// writeLinkedTask pinta la casilla de un sub-issue: marcada si está cerrado.
+func writeLinkedTask(w util.BufWriter, item uint64, closed bool) {
+	class, state := "casilla casilla-enlazada", "abierto"
+	if closed {
+		class, state = class+" cerrada", "cerrado"
+	}
+	text := "Sub-issue #" + strconv.FormatUint(item, 10) + " " + state
+	_, _ = w.WriteString(`<span class="` + class + `" role="img" aria-label="` + text + `" title="` + text + `: la casilla sigue su estado">` + taskIcon("check") + `</span>`)
 }
 
 // taskLabel es el texto de la tarea (lo que sigue a la casilla en su línea), recortado, para el lector de pantalla.
@@ -143,6 +304,8 @@ func taskLabel(box ast.Node, source []byte) string {
 				}
 			case *refNode:
 				b.WriteString(v.tok.Raw)
+			case *autolinkNode:
+				b.WriteString(v.label)
 			case *ast.String:
 				b.Write(v.Value)
 			case *mathNode:

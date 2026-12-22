@@ -146,7 +146,8 @@ type InboxVM struct {
 	Welcome  *WelcomeNotice // aviso de primeros pasos para una cuenta nueva (bienvenida.go)
 	// StrongAuth son las organizaciones cuyos avisos no llegan por falta de un segundo factor (dospasos.go).
 	StrongAuth []string
-	Invited    int // invitaciones que la persona tiene por contestar (la nube)
+	Invited    int            // invitaciones que la persona tiene por contestar (la nube)
+	Waiting    []InboxWaiting // «Se unirán solas» (paramirar_esperando.go); solo sin filtro de tipo
 }
 
 // InboxTab es una pestaña de la lista: un tipo de aviso con su contador.
@@ -182,12 +183,21 @@ var inboxTypes = []struct{ Key, Label string }{
 	{"reparo", "Reparos"},
 	{"parado", "Parados"},
 	{"atascado", "Atascados"},
+	{"dependencia", "Dependencias"},
+	{"analisis-grave", "Análisis"},
+	{"pregunta", "Preguntas"},
+	{"tope-agente", "Topes"},
 	{"mencion", "Menciones"},
 	{"revision", "Revisiones"},
 	{"propuesta", "Propuestas"},
+	{"discusion", "Discusiones"},
+	{"despliegue", "Despliegues"},
 	{"solicitud-app", "Solicitudes"},
 	{"issue", "Issues"},
+	{"filtro", "Filtros"},
 	{"espacio", "Espacio"},
+	{"clave", "Claves"},
+	{"caducidad", "Caducidades"},
 }
 
 // inboxGroup lleva el tipo de un aviso (de jighub o de la conversación) al tipo del filtro.
@@ -197,8 +207,10 @@ func inboxGroup(kind string) string {
 		return "mencion"
 	case "review", "review_ok", "review_request":
 		return "revision"
-	case "assigned", "closed", "reopened", "unblocked":
+	case "assigned", "closed", "reopened", "unblocked", "stale", "repeticion":
 		return "issue"
+	case conv.NoticeDiscussionFollow:
+		return "discusion"
 	case "reparacion":
 		return "reversion" // mismo filtro: son roturas del tronco
 	}
@@ -257,6 +269,13 @@ func (s *Server) previewSinRunner(ctx context.Context, u store.User, p store.Pro
 	if err != nil || !st.sinRunner() || tx != 0 && st.stateOf(jigd.Record{Tx: tx}).Kind != "sin-probar" {
 		return
 	}
+	if st.SinConexion {
+		if tx != 0 {
+			texto = jigd.SinMaquinas
+		} else {
+			texto = "Aquí todavía no se pueden conectar máquinas de pruebas: si se une, queda sin probar. " + jigd.QueEsVerde
+		}
+	}
 	pv.SinPruebas = texto
 	pv.PuedeConectar = s.authz.Can(ctx, actorOf(&u), authz.ProjectSettings, authz.ProjectRes(p))
 }
@@ -265,6 +284,10 @@ func kindLabel(k string) (string, string) {
 	switch k {
 	case "aprobacion":
 		return "Aprobación pendiente", "shield-check"
+	case "despliegue":
+		return "Despliegue", "globe"
+	case "historia":
+		return "Historia de git subida", "activity"
 	case "decision":
 		return "Decisión sobre lo tuyo", "gavel"
 	case "incidente":
@@ -277,6 +300,18 @@ func kindLabel(k string) (string, string) {
 		return "Reparación pendiente", "undo-2"
 	case "espacio":
 		return "Espacio casi lleno", "folders"
+	case "clave":
+		return "Clave filtrada", "key-round"
+	case "caducidad":
+		return "Credencial que caduca", "key-round"
+	case "repeticion":
+		return "Issue que se repite, apagado", "circle-pause"
+	case "filtro":
+		return "Nuevo en un filtro", "funnel"
+	case "pregunta":
+		return "Pregunta de un agente", "message-square"
+	case "tope-agente":
+		return "Agente parado por un tope", "circle-pause"
 	case "mencion", "mention":
 		return "Mención", "message-square"
 	case conv.NoticePurgeRequest:
@@ -287,28 +322,40 @@ func kindLabel(k string) (string, string) {
 		return "Respuesta", "message-square"
 	case "ref":
 		return "Referencia", "link"
+	case conv.NoticeDiscussionFollow:
+		return "Comentario en una discusión que sigues", "message-square"
 	case "review", "review_ok":
 		return "Revisión", "eye"
 	case "review_request":
 		return "Te pidieron revisar", "eye"
 	case "assigned":
 		return "Te asignaron un issue", "circle-dot"
+	case "stale":
+		return "Issue sin actividad", "circle-dot"
 	case "closed":
 		return "Issue cerrado", "circle-check"
 	case "reopened":
 		return "Issue reabierto", "refresh-cw"
 	case "unblocked":
 		return "Issue desbloqueado", "circle-check"
+	case "issue-abierto":
+		return "Issues nuevas", "circle-dot"
 	case "resumen-tarea":
 		return "Resumen de una tarea", "enjambre"
 	case "digest-seguidos":
 		return "Resumen semanal de lo que sigues", "activity"
+	case "resumen-dia":
+		return "Resumen del día", "activity"
 	case "propuesta":
 		return "Propuesta", "git-compare"
 	case "parado":
 		return "Agente parado", "circle-pause"
 	case "atascado":
 		return "Cola de land atascada", "git-merge"
+	case "dependencia":
+		return "Fallo en una dependencia", "shield-check"
+	case "analisis-grave":
+		return "Resultado de seguridad grave", "shield-check"
 	case "reporte":
 		return "Reporte nuevo", "flag"
 	case "apelacion":
@@ -317,6 +364,8 @@ func kindLabel(k string) (string, string) {
 		return "Sanción en un proyecto", "gavel"
 	case "apelacion-resuelta":
 		return "Respuesta a tu apelación", "gavel"
+	case "comentario-fragmento":
+		return "Comentario en un fragmento", "message-square"
 	case "bloqueo-org":
 		return "Bloqueo en una organización", "ban"
 	case "seguridad":
@@ -325,6 +374,12 @@ func kindLabel(k string) (string, string) {
 		return "Acceso nuevo", "shield-check"
 	case "solicitud-app":
 		return "Solicitud de aplicación", "shield-check"
+	case "auditoria-pausada":
+		return "Envío de auditoría en pausa", "circle-pause"
+	case "auditoria-descartada":
+		return "Auditoría sin enviar descartada", "triangle-alert"
+	case "auditoria-cambiada":
+		return "Cambio en el envío de auditoría", "shield-check"
 	}
 	return k, "bell"
 }
@@ -375,7 +430,7 @@ func (s *Server) loadInbox(ctx context.Context, u store.User, withDone bool) (it
 		}
 		label, icon := kindLabel(n.Kind)
 		it := InboxItem{Key: "a" + strconv.FormatInt(n.ID, 10), Kind: n.Kind, Label: label, Icon: icon, Title: n.Title, Body: n.Body, Href: noticeLink(n.Kind, n.Href, n.OrgSlug, n.ProjectSlug),
-			At: n.UpdatedAt.Time, New: n.State == "nueva", Done: n.State == "hecha", Count: int(n.Count), Digest: n.Kind == "resumen-tarea" || n.Kind == "digest-seguidos",
+			At: n.UpdatedAt.Time, New: n.State == "nueva", Done: n.State == "hecha", Count: int(n.Count), Digest: n.Kind == "resumen-tarea" || n.Kind == "digest-seguidos" || n.Kind == "resumen-dia",
 			Group: inboxGroup(n.Kind), Saved: n.SavedAt.Valid}
 		it.Snoozed, it.Until = snoozeOf(n.SnoozedUntil, n.State == "hecha")
 		if n.Tx != nil {
@@ -491,6 +546,8 @@ func noticeVerb(kind string) string {
 		return "te mencionó en"
 	case "reply":
 		return "te respondió en"
+	case conv.NoticeDiscussionFollow:
+		return "comentó en"
 	case "review":
 		// Solo los reparos crean este aviso (review.go).
 		return "dejó un reparo en"
@@ -500,6 +557,8 @@ func noticeVerb(kind string) string {
 		return "te pidió revisar"
 	case "assigned":
 		return "te asignó"
+	case "stale":
+		return "avisa: sin actividad en"
 	case "closed":
 		return "cerró"
 	case "reopened":
@@ -560,6 +619,11 @@ func (s *Server) inboxVM(w http.ResponseWriter, r *http.Request, u store.User) (
 	vm := InboxVM{Page: Page{Title: "Para mirar", User: &u, Active: "para-mirar", Crumbs: []Crumb{{Label: "Para mirar"}}}, Digests: digests,
 		Tipo: tipo, Proyecto: proyecto, Presets: snoozePresets(ui.Ahora())}
 	s.inboxFilters(&vm, all, names)
+	if tipo == "" {
+		if vm.Waiting, err = s.inboxWaiting(ctx, u, proyecto); err != nil {
+			s.logErr(r, err) // la bandeja sale igual, sin ese apartado
+		}
+	}
 	for _, it := range all {
 		if !inboxMatch(it, tipo, proyecto) {
 			continue

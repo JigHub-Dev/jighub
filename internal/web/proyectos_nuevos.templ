@@ -105,6 +105,7 @@ templ newProjectPage(vm NewProjectVM) {
 					<h1>Nuevo proyecto</h1>
 					<p>
 						Crea un proyecto en jig con los archivos con los que quieras empezar.
+						<a href="/nuevo/plantilla">O parte de un proyecto marcado como plantilla.</a>
 						if onboarding.GitImportOpen() {
 							¿Ya tienes el código en git?
 							<a href="/importar">Impórtalo con toda su historia.</a>
@@ -124,64 +125,77 @@ templ newProjectPage(vm NewProjectVM) {
 					@orgSelect(vm.Orgs)
 					@nameField("n-nombre", vm.Val["nombre"], projectNameHint(jigFolders(ctx)))
 					@ui.TextArea(ui.FieldProps{ID: "n-desc", Name: "descripcion", Label: "Descripción", Value: vm.Val["descripcion"], Optional: true, Rows: 3, Hint: "Una o dos frases. Sale en el README y en las listas."})
-					@visFieldset(vm.Vis)
-					<fieldset class="opciones plantillas">
-						<legend>Plantilla</legend>
-						<p class="mut">Decide el código con el que nace el proyecto, el lenguaje del .gitignore y los comandos del jig.toml.
-							if jigFolders(ctx) {
-								El código compila y pasa el check desde el primer land.
-							} else {
-								Un proyecto recién creado no se compila ni se prueba: hace falta una máquina de pruebas conectada.
-							}
-						</p>
-						for _, t := range vm.Templates {
-							<div class="plantilla">
-								<label class="opcion">
-									<input type="radio" name="plantilla" value={ t.ID } checked?={ vm.Val["plantilla"] == t.ID }/>
-									<span>{ t.Label }<small>{ t.Summary }</small></span>
-								</label>
-								if files := t.Preview(); len(files) > 0 {
-									<details class="plantilla-arbol">
-										<summary>Archivos de la plantilla ({ strconv.Itoa(len(files)) })</summary>
-										<ul class="mono">
-											for _, f := range files {
-												<li>{ f }</li>
-											}
-										</ul>
-									</details>
-								}
-							</div>
-						}
-					</fieldset>
-					<fieldset class="opciones">
-						<legend>Archivos comunes</legend>
-						<label class="opcion">
-							<input type="checkbox" name="readme" value="1" checked?={ vm.Checked["readme"] }/>
-							<span>README.md<small>Nombre, descripción y el ciclo start → land.</small></span>
-						</label>
-						<label class="opcion">
-							<input type="checkbox" name="gitignore" value="1" checked?={ vm.Checked["gitignore"] }/>
-							<span>.gitignore<small>Según el lenguaje; deja fuera .env y lo generado. jig y el espejo git lo respetan.</small></span>
-						</label>
-						<label class="opcion">
-							<input type="checkbox" name="jigtoml" value="1" checked?={ vm.Checked["jigtoml"] }/>
-							<span>jig.toml<small>
-								if jigFolders(ctx) {
-									El check de cada land y la verificación del servidor, con los comandos del lenguaje.
-								} else {
-									Los comandos del lenguaje, guardados para cuando una máquina pueda probar el proyecto.
-								}
-							</small></span>
-						</label>
-					</fieldset>
-					@ui.Field(ui.FieldProps{ID: "n-lic", Label: "Licencia", Hint: "Se escribe como LICENSE. Si no estás seguro, déjala para más tarde."}) {
-						<select class="entrada" id="n-lic" name="licencia">
-							for _, l := range vm.Lic {
-								<option value={ l.ID } selected?={ vm.Val["licencia"] == l.ID }>{ l.Label }</option>
-							}
-						</select>
+					<div hx-get="/nuevo/visibilidad" hx-trigger="change from:#n-org" hx-include="[name='org']" hx-swap="innerHTML">
+						@visFieldset(vm.Vis)
+					</div>
+					if vm.CanUpload {
+						<fieldset class="opciones">
+							<legend>Código que ya tienes</legend>
+							<label class="opcion">
+								<input type="checkbox" name="subir_repo" value="1" checked?={ vm.Checked["subir_repo"] }/>
+								<span>Voy a subir un repositorio que ya tengo<small>El proyecto nace sin archivos: sin plantilla, README, .gitignore, jig.toml ni licencia. Al crearlo verás la orden para subirlo desde tu computadora con su historia.</small></span>
+							</label>
+						</fieldset>
 					}
-					@ui.TextInput(ui.FieldProps{ID: "n-titular", Name: "titular", Label: "Titular de la licencia", Value: vm.Val["titular"], Optional: true, Hint: "Vacío usa el nombre de la organización."})
+					<div class="form form-ancho con-archivos">
+						<fieldset class="opciones plantillas">
+							<legend>Plantilla</legend>
+							<p class="mut">Decide el código con el que nace el proyecto, el lenguaje del .gitignore y los comandos del jig.toml.
+								if jigFolders(ctx) {
+									El código compila y pasa el check desde el primer land.
+								} else {
+									Un proyecto recién creado no se compila ni se prueba: hace falta una máquina de pruebas conectada.
+								}
+							</p>
+							for _, t := range vm.Templates {
+								<div class="plantilla">
+									<label class="opcion">
+										<input type="radio" name="plantilla" value={ t.ID } checked?={ vm.Val["plantilla"] == t.ID }/>
+										<span>{ t.Label }<small>{ t.Summary }</small></span>
+									</label>
+									if files := t.Preview(); len(files) > 0 {
+										<details class="plantilla-arbol">
+											<summary>Archivos de la plantilla ({ strconv.Itoa(len(files)) })</summary>
+											<ul class="mono">
+												for _, f := range files {
+													<li>{ f }</li>
+												}
+											</ul>
+										</details>
+									}
+								</div>
+							}
+						</fieldset>
+						<fieldset class="opciones">
+							<legend>Archivos comunes</legend>
+							<label class="opcion">
+								<input type="checkbox" name="readme" value="1" checked?={ vm.Checked["readme"] }/>
+								<span>README.md<small>Nombre, descripción y cómo hacer un cambio.</small></span>
+							</label>
+							<label class="opcion">
+								<input type="checkbox" name="gitignore" value="1" checked?={ vm.Checked["gitignore"] }/>
+								<span>.gitignore<small>Según el lenguaje; deja fuera .env y lo generado. jig y el espejo git lo respetan.</small></span>
+							</label>
+							<label class="opcion">
+								<input type="checkbox" name="jigtoml" value="1" checked?={ vm.Checked["jigtoml"] }/>
+								<span>jig.toml<small>
+									if jigFolders(ctx) {
+										El check de cada land y la verificación del servidor, con los comandos del lenguaje.
+									} else {
+										Los comandos del lenguaje, guardados para cuando una máquina pueda probar el proyecto.
+									}
+								</small></span>
+							</label>
+						</fieldset>
+						@ui.Field(ui.FieldProps{ID: "n-lic", Label: "Licencia", Hint: "Se escribe como LICENSE. Si no estás seguro, déjala para más tarde."}) {
+							<select class="entrada" id="n-lic" name="licencia">
+								for _, l := range vm.Lic {
+									<option value={ l.ID } selected?={ vm.Val["licencia"] == l.ID }>{ l.Label }</option>
+								}
+							</select>
+						}
+						@ui.TextInput(ui.FieldProps{ID: "n-titular", Name: "titular", Label: "Titular de la licencia", Value: vm.Val["titular"], Optional: true, Hint: "Vacío usa el nombre de la organización."})
+					</div>
 					<div class="form-acciones">
 						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear proyecto", Icon: "plus", Type: "submit"})
 						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: "/proyectos"})
@@ -221,6 +235,7 @@ templ importFormPage(vm ImportFormVM) {
 						¿Empiezas de cero? <a href="/nuevo">Crea un proyecto nuevo.</a>
 						if onboarding.GitImportOpen() && migrate.Offered() {
 							¿Vienes de GitHub? <a href="/migrar/github">Migra desde GitHub</a>: además del código trae etiquetas, hitos, issues, versiones y pull requests cerrados.
+							También <a href="/migrar/gitlab">desde GitLab</a>, <a href="/migrar/gitea">desde Gitea, Forgejo o Codeberg</a> y <a href="/migrar/bitbucket">desde Bitbucket Cloud</a>.
 						}
 						<a href="/ayuda/de-github-a-jighub">Lee qué cambia y cómo migrar un equipo.</a>
 					</p>
@@ -525,6 +540,12 @@ templ firstStepsPage(vm FirstStepsVM) {
 			if vm.Fresh {
 				@ui.Flash("ok", "Proyecto creado. Ya está en jig como @1, y tú eres su dueño.")
 			}
+			if len(vm.Repo.Steps) > 0 {
+				@repoUploadSection(vm.Repo.Steps)
+			} else if vm.Repo.Blocked != "" {
+				@ui.Flash("aviso", vm.Repo.Blocked)
+			}
+			@homeTalkView(vm.Talk)
 			if vm.WebOnly {
 				<section class="seccion" aria-labelledby="fp-web">
 					<h2 id="fp-web">Qué puedes hacer ahora</h2>
@@ -535,8 +556,12 @@ templ firstStepsPage(vm FirstStepsVM) {
 						} else {
 							<li><a href={ templ.SafeURL(vm.Ref.Base() + "/arbol/") }>Abre el código</a>: puedes proponer un cambio, y no entra hasta que quien mantiene el proyecto lo acepte.</li>
 						}
-						<li><a href={ templ.SafeURL(vm.Ref.Base() + "/issues") }>Anota un issue</a> con lo que falta o lo que falla.</li>
-						<li><a href={ templ.SafeURL(vm.Ref.Base() + "/discusiones") }>Abre una discusión</a> si primero quieres hablarlo.</li>
+						if !vm.Ref.Project.IssuesOff {
+							<li><a href={ templ.SafeURL(vm.Ref.Base() + "/issues") }>Anota un issue</a> con lo que falta o lo que falla.</li>
+						}
+						if vm.Ref.Project.DiscussionsOn {
+							<li><a href={ templ.SafeURL(vm.Ref.Base() + "/discusiones") }>Abre una discusión</a> si primero quieres hablarlo.</li>
+						}
 						if vm.CanAccess {
 							<li><a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso") }>Da acceso</a> a otra persona.</li>
 						}
@@ -606,6 +631,23 @@ templ firstStepsPage(vm FirstStepsVM) {
 	}
 }
 
+// repoUploadSection es «Traer un repositorio que tienes en tu computadora» (subir_repo.go decide cuándo sale).
+templ repoUploadSection(steps []onboarding.Step) {
+	<section class="seccion" id="traer-repo" aria-labelledby="fp-repo">
+		<h2 id="fp-repo">Traer un repositorio que tienes en tu computadora</h2>
+		<p class="mut">
+			Se sube con su historia, que queda desde &#64;2. Hazlo antes que nada: en cuanto el proyecto tenga un archivo o un cambio, ya no se puede.
+			Admite hasta 256 MB y 10 000 confirmaciones. Si algo no puede entrar (un .env, o un cambio que pida la aprobación de una persona), se rechaza entero.
+			if jigFolders(ctx) {
+				Necesitas jig instalado en tu computadora.
+			} else {
+				<a href="/ayuda/traer-repositorio">Límites y errores.</a>
+			}
+		</p>
+		@stepList(steps)
+	</section>
+}
+
 // ---------- Ajustes → Avanzado ----------
 
 templ advancedPage(vm AdvancedVM) {
@@ -621,7 +663,7 @@ templ advancedPage(vm AdvancedVM) {
 			<section class="seccion" aria-labelledby="arc-t">
 				<h2 id="arc-t">Archivar</h2>
 				<p class="mut">
-					Un proyecto archivado es de solo lectura en jighub: se puede leer, pero no abrir issues, comentar ni proponer cambios. Se puede reabrir cuando quieras.
+					Un proyecto archivado es de solo lectura en jighub: se puede leer, pero no abrir issues, comentar ni proponer cambios. Se puede reabrir cuando quieras. Al archivarlo se anulan sus enlaces de invitación sin usar, y reabrirlo no los devuelve.
 					if !jigUnreachable(ctx) {
 						No detiene a jig: quien tenga permiso de escritura puede seguir entrando cambios con la CLI; para frenarlo de verdad, quita esos permisos en Acceso.
 					}
@@ -643,6 +685,34 @@ templ advancedPage(vm AdvancedVM) {
 					<p class="mut">Solo el dueño del proyecto lo archiva o lo reabre.</p>
 				}
 			</section>
+			<section class="seccion" aria-labelledby="pla-t">
+				<h2 id="pla-t">Plantilla</h2>
+				<p class="mut">
+					De una plantilla nacen proyectos con una copia de sus archivos, etiquetas y ajustes; sin historia, issues, miembros, secretos ni webhooks.
+					Si es pública la usa cualquiera; si no, quien puede escribir en ella y dentro de su organización. <a href="/ayuda/plantillas-de-proyecto">Qué se copia.</a>
+				</p>
+				<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/plantilla") } class="form">
+					if vm.IsTemplate {
+						@ui.Flash("ok", "Este proyecto es una plantilla.")
+						<p><a href={ templ.SafeURL("/nuevo/plantilla?desde=" + vm.Ref.Org.Slug + "/" + vm.Ref.Project.Slug) }>Crear un proyecto a partir de él</a></p>
+						<input type="hidden" name="accion" value="desmarcar"/>
+						<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Dejar de usarlo como plantilla", Type: "submit"})</div>
+					} else {
+						<input type="hidden" name="accion" value="marcar"/>
+						<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Usar como plantilla", Type: "submit"})</div>
+					}
+				</form>
+			</section>
+			if vm.CanDanger {
+				@projectExportLink(vm.Ref)
+			}
+			if vm.CanDelete {
+				<section class="seccion" aria-labelledby="tra-t">
+					<h2 id="tra-t">Traspasar</h2>
+					<p class="mut">Pasarlo a tu espacio personal o a otra organización donde puedas crear proyectos, con su historia y sus conversaciones.</p>
+					<p><a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/traspasar") }>Ver qué cambia y traspasarlo</a></p>
+				</section>
+			}
 			<section class="seccion" aria-labelledby="bor-t">
 				<h2 id="bor-t">Borrar</h2>
 				<div class="zona-peligro">
@@ -667,6 +737,7 @@ templ advancedPage(vm AdvancedVM) {
 					</p>
 					if vm.CanDelete {
 						<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/borrar") } class="form" autocomplete="off">
+							<input type="hidden" name="jig_id" value={ vm.JigID }/>
 							@ui.Field(ui.FieldProps{ID: "b-conf", Label: "Escribe " + vm.Ref.Project.Slug + " para confirmar"}) {
 								<input class="entrada mono" id="b-conf" name="confirmar" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required/>
 							}

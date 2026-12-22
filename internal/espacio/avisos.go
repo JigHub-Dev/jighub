@@ -15,19 +15,23 @@ import (
 )
 
 // Avisos de espacio: a cada dueño al 80 % (correo de actividad) y al 95 % (clase de seguridad: aplazarlo llega tarde); a la
-// administración, antes, al 70 y al 85 % del tope de la instalación, para que amplíe el disco antes de que se llene. Uno por
-// escalón, en «Para mirar» y por correo. Nunca se borra nada.
+// administración, al 80 y al 95 % del tope de la instalación, del disco real y de los proyectos que admite jigd. Uno por
+// escalón, en «Para mirar» y por correo; se rearma al bajar. Nunca se borra nada.
 const (
 	warnAt          = 80
 	urgentAt        = 95
-	installWarnAt   = 70
-	installUrgentAt = 85
+	installWarnAt   = 80
+	installUrgentAt = 95
 	// rearm es cuánto hay que bajar de un escalón para volver a avisar al cruzarlo.
 	rearm = 3
 )
 
-// installSubject es el asunto del aviso de la instalación en «Para mirar».
-const installSubject = "espacio:instalacion"
+// Los asuntos de los avisos a la administración en «Para mirar».
+const (
+	installSubject  = "espacio:instalacion"
+	diskSubject     = "espacio:disco"
+	projectsSubject = "espacio:proyectos"
+)
 
 // notice es lo que puede acabar en aviso: a quién se le lleva la cuenta, cuánto va y qué se le diría.
 type notice struct {
@@ -58,6 +62,56 @@ func (s *Service) alert(ctx context.Context, st State) error {
 		}})
 }
 
+// alertAdmins son los avisos que van a quien administra. El fallo de uno no tapa a los demás.
+func (s *Service) alertAdmins(ctx context.Context) error {
+	return errors.Join(s.alertInstallation(ctx), s.alertDisk(ctx), s.alertProjects(ctx))
+}
+
+// adminNotice arma el aviso a la administración de title y body.
+func (s *Service) adminNotice(title, body string) func(context.Context, *store.Queries) ([]store.ListStorageRecipientsRow, string, string, error) {
+	return func(ctx context.Context, q *store.Queries) ([]store.ListStorageRecipientsRow, string, string, error) {
+		ids, err := q.ListInstanceAdminIDs(ctx)
+		if err != nil {
+			return nil, "", "", err
+		}
+		who, err := q.ListStorageRecipients(ctx, ids)
+		return who, title, body, err
+	}
+}
+
+// alertDisk avisa del disco de verdad, que puede llenarse antes que el tope: la base, los diarios y los respaldos también
+// ocupan. Se guarda como la cuenta de una persona que no existe.
+func (s *Service) alertDisk(ctx context.Context) error {
+	if s.DiskUsed == nil {
+		return nil
+	}
+	pct, err := s.DiskUsed()
+	if err != nil {
+		return fmt.Errorf("medir el disco: %w", err)
+	}
+	return s.escalate(ctx, notice{key: store.GetStorageAlertParams{OwnerKind: "persona", OwnerID: uuid.Nil}, subject: diskSubject,
+		percent: pct, warn: installWarnAt, urgent: installUrgentAt, href: "/admin",
+		message: s.adminNotice(fmt.Sprintf("El disco del servidor está al %d %%", pct),
+			fmt.Sprintf("El disco donde jighub guarda sus datos está al %d %%. Amplíalo o libera espacio antes de que se llene. Nada se borra solo.", pct))})
+}
+
+// alertProjects avisa antes de gastar los proyectos que jigd admite a la identidad de jighub, que son para todas las cuentas.
+func (s *Service) alertProjects(ctx context.Context) error {
+	if s.MaxProjects <= 0 {
+		return nil
+	}
+	var n int
+	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM projects").Scan(&n); err != nil {
+		return err
+	}
+	pct := n * 100 / s.MaxProjects
+	return s.escalate(ctx, notice{key: store.GetStorageAlertParams{OwnerKind: "persona", OwnerID: uuid.Max}, subject: projectsSubject,
+		percent: pct, warn: installWarnAt, urgent: installUrgentAt, href: "/admin",
+		message: s.adminNotice(fmt.Sprintf("Los proyectos de la instalación van al %d %% del máximo", pct),
+			fmt.Sprintf("Hay %d proyectos de %d que admite jig a esta instalación. Al llegar, nadie puede crear, importar ni derivar "+
+				"otro. Sube `projects_per_identity` y `projects_total` en jigd.toml (cada proyecto cuesta memoria en jigd) o borra los que sobren.", n, s.MaxProjects))})
+}
+
 // alertInstallation avisa a quien administra cuando todo el contenido junto se acerca al tope de la instalación. La cuenta se
 // guarda como la de una organización que no existe (uuid.Nil), así no se repite cada vuelta ni tras reiniciar.
 func (s *Service) alertInstallation(ctx context.Context) error {
@@ -72,21 +126,10 @@ func (s *Service) alertInstallation(ctx context.Context) error {
 	pct := int(float64(used) * 100 / float64(s.Total))
 	return s.escalate(ctx, notice{key: store.GetStorageAlertParams{OwnerKind: "org", OwnerID: uuid.Nil}, subject: installSubject,
 		percent: pct, warn: installWarnAt, urgent: installUrgentAt, href: "/admin",
-		message: func(ctx context.Context, q *store.Queries) ([]store.ListStorageRecipientsRow, string, string, error) {
-			ids, err := q.ListInstanceAdminIDs(ctx)
-			if err != nil {
-				return nil, "", "", err
-			}
-			who, err := q.ListStorageRecipients(ctx, ids)
-			if err != nil {
-				return nil, "", "", err
-			}
-			title := fmt.Sprintf("El almacenamiento de la instalación está al %d %%", pct)
-			body := fmt.Sprintf("El contenido guardado (código, historial, adjuntos, propuestas y copias de proyectos borrados) ocupa %s de %s "+
-				"(JIGHUB_STORAGE_TOTAL_MB). Al llegar, no entra nada nuevo de nadie. Amplía el disco y sube ese tope, o libera espacio. Nada se borra solo.",
-				quota.Size(used), quota.Size(s.Total))
-			return who, title, body, nil
-		}})
+		message: s.adminNotice(fmt.Sprintf("El almacenamiento de la instalación está al %d %%", pct),
+			fmt.Sprintf("El contenido guardado (código, historial, adjuntos, propuestas y copias de proyectos borrados) ocupa %s de %s "+
+				"(JIGHUB_STORAGE_TOTAL_MB). Al llegar, no entra nada nuevo de nadie, salvo borrados y arreglos pequeños. Amplía el disco y sube ese tope, o libera espacio. Nada se borra solo.",
+				quota.Size(used), quota.Size(s.Total)))})
 }
 
 // escalate compara n con el último escalón avisado y avisa si subió.
@@ -203,6 +246,9 @@ func (s *Service) message(ctx context.Context, q *store.Queries, st State) ([]st
 	title := fmt.Sprintf("%s está al %d %%", what, st.Percent())
 	body := fmt.Sprintf("Ocupa %s de %s entre código, historial y adjuntos. En el tope no entran cambios ni adjuntos nuevos; se puede leer, descargar y borrar. Nada se borra solo.",
 		quota.Size(st.Used()), quota.Size(*orZero(st.Limit)))
+	if note := UploadsNote(st.Uploads()); note != "" {
+		body += " " + note + " " + UploadsRule
+	}
 	return who, title, body, nil
 }
 

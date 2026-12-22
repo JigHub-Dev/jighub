@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/labels"
 	"jighub/internal/md"
@@ -45,6 +46,14 @@ func returnTo(vm ChangeVM) string {
 	return vm.Base
 }
 
+// relacionAutor dice qué es del proyecto quien firma (relacion.go): con palabras, no con color; la frase entera va en el título
+// y al lector de pantalla.
+templ relacionAutor(r community.Relation) {
+	if r != community.RelNone {
+		<span class="com-rol com-relacion" title={ r.Explain() }>{ r.Label() }<span class="sr">{ ": " + r.Explain() }</span></span>
+	}
+}
+
 // ---------- un comentario ----------
 
 templ commentView(vm ChangeVM, c conv.Comment, reply bool) {
@@ -55,6 +64,7 @@ templ commentView(vm ChangeVM, c conv.Comment, reply bool) {
 			if c.Author.Kind == "agent" {
 				@ui.AgenteDeCuenta(c.Author.Name, c.Author.ID)
 			}
+			@relacionAutor(vm.X.Relaciones.Comment(c.Author.ID, c.CreatedAt))
 			<a class="com-hora" href={ templ.SafeURL("#c-" + idStr(c)) }>@ui.TimeEl(c.CreatedAt)</a>
 			if !c.Deleted && c.EditedAt != nil && (c.Hidden == nil || vm.X.Conv.Moderator) {
 				if c.CanHistory {
@@ -62,6 +72,9 @@ templ commentView(vm ChangeVM, c conv.Comment, reply bool) {
 				} else {
 					<span class="com-editado">editado @ui.TimeEl(*c.EditedAt)</span>
 				}
+			}
+			if !c.Deleted && c.Hidden == nil {
+				@commentMenu(vm, c, "del comentario de "+ui.NombreVisible(c.Author.Name), "#c-"+idStr(c))
 			}
 		</header>
 		if c.Deleted {
@@ -103,6 +116,7 @@ templ commentView(vm ChangeVM, c conv.Comment, reply bool) {
 					}
 					if vm.X.Conv.Moderator && c.Author.Kind != "system" {
 						@hideControl(vm, c)
+						@dropImagesControl(vm, c)
 					}
 					if c.CanEdit {
 					<details class="editor">
@@ -113,7 +127,9 @@ templ commentView(vm ChangeVM, c conv.Comment, reply bool) {
 							<textarea class="entrada" id={ "editar-texto-" + c.ID.String() } name="body" rows="4" required maxlength="40000" data-enviar-con-cmd aria-label="Texto del comentario">{ c.Raw }</textarea>
 							<div class="form-acciones">
 								<button class="btn btn-primario btn-pequeno" type="submit">Guardar</button>
+								@previewButton(vm.Proj.Base(), true)
 							</div>
+							@previewArea()
 						</form>
 					</details>
 					}
@@ -127,6 +143,31 @@ templ commentView(vm ChangeVM, c conv.Comment, reply bool) {
 			}
 		}
 	</article>
+}
+
+// previewButton y previewArea son «Vista previa» en un formulario con un cuadro de markdown: el HTML sale del servidor, con
+// las mismas reglas que al publicar.
+templ previewButton(base string, small bool) {
+	<button class={ "btn", "btn-fantasma", templ.KV("btn-pequeno", small) } type="button" hx-post={ base + "/vista-previa" } hx-include="closest form" hx-target="next .vista-previa" hx-swap="innerHTML">Vista previa</button>
+}
+
+templ previewArea() {
+	<div class="vista-previa prosa" aria-live="polite" hx-disable></div>
+}
+
+// commentMenu: copiar el enlace a un comentario o una descripción y, a quien puede comentar, citarlo en la respuesta o abrir
+// un issue con la cita.
+templ commentMenu(vm ChangeVM, c conv.Comment, label, anchor string) {
+	<details class="menu-mas com-menu">
+		<summary class="boton-icono" aria-label={ "Más acciones " + label }>@ui.Icon("ellipsis")</summary>
+		<div class="menu-mas-cuerpo">
+			<button type="button" class="btn btn-fantasma btn-pequeno" data-copiar={ returnTo(vm) + anchor }>@ui.Icon("link")<span>Copiar enlace</span></button>
+			if vm.X.CanComment && citableView(c) {
+				<button type="button" class="btn btn-fantasma btn-pequeno" data-citar={ commentURL(vm, c, "cita") }>@ui.Icon("corner-down-right")<span>Citar en la respuesta</span></button>
+				<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/issues/nuevo?desde=" + idStr(c)) }>@ui.Icon("circle-dot")<span>Abrir un issue con la cita</span></a>
+			}
+		</div>
+	</details>
 }
 
 // offerReport: con cuenta se reporta lo que escribió otra persona. Las discusiones ya traen el suyo en extra.
@@ -183,10 +224,27 @@ templ hiddenForModerator(vm ChangeVM, c conv.Comment, title string) {
 			<input type="hidden" name="volver" value={ returnTo(vm) }/>
 			<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("eye")<span>Restaurar</span></button>
 		</form>
+		@dropImagesControl(vm, c)
 		if c.Mine && c.Hidden.By != c.Author.Name {
 			<a href={ templ.SafeURL(commentURL(vm, c, "reportar")) }>Reportar</a>
 		}
 	</div>
+}
+
+// dropImagesControl: quien modera quita para siempre las imágenes de un comentario o descripción de issue.
+templ dropImagesControl(vm ChangeVM, c conv.Comment) {
+	if vm.X.Conv.Subject.Kind == "issue" && strings.Contains(c.Raw, "-/imagen/") {
+		<details class="editor">
+			<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("trash-2")<span>Quitar imágenes</span></summary>
+			<form class="form-com" method="post" action={ templ.SafeURL(commentURL(vm, c, "quitar-imagenes")) }>
+				<input type="hidden" name="volver" value={ returnTo(vm) }/>
+				<p class="mod-nota">Se borran para siempre las imágenes que subió este texto. El texto se queda.</p>
+				<div class="form-acciones">
+					<button class="btn btn-peligro btn-pequeno" type="submit">Quitar las imágenes</button>
+				</div>
+			</form>
+		</details>
+	}
 }
 
 // hideControl es el formulario para ocultar un comentario, con su motivo.
@@ -247,8 +305,14 @@ templ threadView(vm ChangeVM, t conv.Thread) {
 			@lineContext(vm, t)
 		}
 		@commentView(vm, t.Root, false)
-		for _, rp := range t.Replies {
+		for i, rp := range t.Replies {
+			if g, ok := replyGap(t, i); ok {
+				@moreReplies(vm, t, g)
+			}
 			@commentView(vm, rp, true)
+		}
+		if g, ok := replyGap(t, len(t.Replies)); ok {
+			@moreReplies(vm, t, g)
 		}
 		if vm.X.CanComment {
 			<div class="hilo-pie">
@@ -260,7 +324,9 @@ templ threadView(vm ChangeVM, t conv.Thread) {
 						<textarea class="entrada" id={ "hilo-resp-" + idStr(t.Root) } name="body" rows="3" required maxlength="40000" data-enviar-con-cmd aria-label="Tu respuesta" placeholder="Responde en este hilo"></textarea>
 						<div class="form-acciones">
 							<button class="btn btn-primario btn-pequeno" type="submit">Responder</button>
+							@previewButton(vm.Proj.Base(), true)
 						</div>
+						@previewArea()
 					</form>
 				</details>
 				if t.Root.Anchor != nil {
@@ -284,13 +350,13 @@ templ threadView(vm ChangeVM, t conv.Thread) {
 templ lineContext(vm ChangeVM, t conv.Thread) {
 	<div class="ctx">
 		<div class="ctx-cab">
-			<a class="mono" href={ templ.SafeURL(vm.Base + "/archivos") }>{ t.Root.Anchor.Path }</a>
+			<a class="mono" href={ templ.SafeURL(ctxHref(vm.Base, t.Root.Anchor)) } title="Abrir el diff en estas líneas">{ t.Root.Anchor.Path }</a>
 			<span class="mut">{ lineSide(t.Root.Anchor) }</span>
 			if t.Resolved {
 				@ui.PillIcon("ok", "circle-check", "resuelto")
 			}
 		</div>
-		<pre class="ctx-cod" tabindex="0" role="region" aria-label="Contexto de la línea comentada">
+		<pre class="ctx-cod" tabindex="0" role="region" aria-label={ ctxLabel(t.Root.Anchor) }>
 			for _, l := range t.Root.Anchor.Ctx {
 				<span class={ "ctx-l", ctxClass(l) }><span class="ctx-n">{ ctxNum(l) }</span><span class="ctx-s">{ ctxSign(l) }</span><span class="ctx-t">{ l.Text }</span></span>
 			}
@@ -298,11 +364,35 @@ templ lineContext(vm ChangeVM, t conv.Thread) {
 	</div>
 }
 
-func lineSide(a *conv.CommentAnchor) string {
+// ctxHref abre «Archivos» en las líneas comentadas, con el fragmento de los enlaces a líneas (web/src/js/enlace-linea.js).
+func ctxHref(base string, a *conv.CommentAnchor) string {
+	side := "n"
 	if a.Side == "old" {
-		return "línea " + strconv.Itoa(a.Line) + " antes del cambio"
+		side = "o"
 	}
-	return "línea " + strconv.Itoa(a.Line)
+	linea := side + strconv.Itoa(a.First())
+	if a.First() < a.Line {
+		linea += "-" + side + strconv.Itoa(a.Line)
+	}
+	return base + "/archivos#" + url.Values{"archivo": {a.Path}, "linea": {linea}}.Encode()
+}
+
+func lineSide(a *conv.CommentAnchor) string {
+	where := "línea " + strconv.Itoa(a.Line)
+	if a.First() < a.Line {
+		where = "líneas " + strconv.Itoa(a.First()) + "–" + strconv.Itoa(a.Line)
+	}
+	if a.Side == "old" {
+		return where + " antes del cambio"
+	}
+	return where
+}
+
+func ctxLabel(a *conv.CommentAnchor) string {
+	if a.First() < a.Line {
+		return "Contexto de las líneas comentadas"
+	}
+	return "Contexto de la línea comentada"
 }
 
 func ctxClass(l conv.CtxLine) string {
@@ -352,9 +442,32 @@ templ timelineView(vm ChangeVM) {
 					@eventView(vm, *e.Event)
 				case e.Back != nil:
 					@backlinkView(*e.Back)
+				case e.More != nil:
+					@moreEntries(vm, *e.More)
 			}
 		}
 	</div>
+}
+
+// moreEntries es el tramo de la línea de tiempo que no se cargó.
+templ moreEntries(vm ChangeVM, m conv.More) {
+	<p class="ev">
+		<span class="ev-i">@ui.Icon("messages-square")</span>
+		<span class="ev-t">
+			Hay entradas sin mostrar.
+			<a href={ templ.SafeURL(entriesHref(vm.Base, m.After)) }>Ver las entradas siguientes</a>
+		</span>
+	</p>
+}
+
+// moreReplies son las respuestas de un hilo que no se cargaron.
+templ moreReplies(vm ChangeVM, t conv.Thread, g conv.ReplyGap) {
+	<p class="ev">
+		<span class="ev-i">@ui.Icon("corner-down-right")</span>
+		<span class="ev-t">
+			<a href={ templ.SafeURL(moreRepliesHref(vm.Base, t.Root.ID, g.After)) }>Ver más respuestas de este hilo</a>
+		</span>
+	</p>
 }
 
 templ eventView(vm ChangeVM, e conv.Event) {
@@ -377,11 +490,38 @@ templ eventView(vm ChangeVM, e conv.Event) {
 			if e.Kind == "concern" || e.Kind == "reviewed" || e.Kind == "review_submitted" {
 				if b := str(e.Data["body"]); b != "" {
 					<span class="mut">«{ b }»</span>
+				} else if e.Data["body_purged"] == true {
+					<span class="mut">(texto eliminado)</span>
 				}
 			}
 			@ui.TimeEl(e.At)
 		</span>
 	</p>
+	if e.Kind == "review_submitted" && str(e.Data["body"]) != "" {
+		@reviewPurge(vm, conv.SummaryTarget(vm.Show.Tx, e.ID), vm.Proj.Base()+"/cambio/"+strconv.FormatUint(vm.Show.Tx, 10)+"/resumenes/"+strconv.FormatInt(e.ID, 10)+"/eliminar",
+			"", "Eliminar el resumen", "Pedir que se elimine el resumen")
+	}
+}
+
+// reviewPurge es el formulario de eliminar el texto target de una revisión, para quien puede.
+templ reviewPurge(vm ChangeVM, target, action, field, own, asked string) {
+	if b, ok := vm.X.Purge[target]; ok {
+		if b.Pending != nil {
+			@pendingNote(*b.Pending)
+			if b.Pending.Ready() {
+				@purgeForm(action, b.Pending.confirmLabel(), b.Pending.confirmLabel()) {
+					<input type="hidden" name="campo" value={ field }/>
+				}
+			}
+		} else {
+			@purgeForm(action, b.label(own, asked), b.label(own, asked)) {
+				if b.Second {
+					@secondNote()
+				}
+				<input type="hidden" name="campo" value={ field }/>
+			}
+		}
+	}
 }
 
 func str(v any) string {
@@ -415,6 +555,10 @@ func eventIcon(kind string) string {
 		return "circle-check"
 	case "proposal_merge_pending":
 		return "shield-check"
+	case "proposal_automerge_on":
+		return "clock"
+	case "proposal_automerge_off":
+		return "circle-x"
 	case "proposal_merge_rejected", "proposal_merge_blocked":
 		return "triangle-alert"
 	case "proposal_closed":
@@ -514,6 +658,28 @@ func eventText(e conv.Event) string {
 			if by != "" {
 				t += " de " + by
 			}
+		}
+		if auto, _ := e.Data["auto"].(bool); auto {
+			t += ", sola, al pasar la verificación"
+		}
+		return t
+	case "proposal_automerge_on":
+		v := strconv.FormatUint(eventUint(e.Data["version"]), 10)
+		if e.Actor.Name == "" { // quién la pidió es de los miembros
+			return "Quedó pedido unirla cuando pase la verificación de la versión " + v
+		}
+		return "pidió unirla cuando pase la verificación de la versión " + v
+	case "proposal_automerge_off":
+		why := str(e.Data["reason"])
+		if why == "cancelada" {
+			if e.Actor.Name == "" {
+				return "Se canceló la unión automática"
+			}
+			return "canceló la unión automática"
+		}
+		t := "desactivó la unión automática"
+		if why != "" {
+			t += ": " + why
 		}
 		return t
 	case "proposal_merge_pending":
@@ -732,12 +898,13 @@ templ descriptionPanel(vm ChangeVM) {
 }
 
 templ descriptionBox(vm ChangeVM) {
-	<section class="caja" id="descripcion">
+	<section class="caja" id="descripcion" data-citable>
 		<header class="caja-cab">
 			<h2>Descripción</h2>
 			<div class="pagina-acciones">
 				@tareasResumen(vm.X.Conv.Description)
 				@editedDescription(vm)
+				@commentMenu(vm, vm.X.Conv.Description, "de la descripción", "#descripcion")
 			</div>
 		</header>
 		<div class="caja-cuerpo">
@@ -936,8 +1103,16 @@ templ reviewPanel(vm ChangeVM) {
 					<button class="btn btn-secundario btn-pequeno" type="submit">@ui.Icon("clipboard-check")<span>Marcar como revisado</span></button>
 				</form>
 			}
+			@nextUnreviewedLink(vm)
 		</div>
 	</section>
+}
+
+// nextUnreviewedLink lleva al siguiente de la cola de revisión, hacia atrás en el tronco.
+templ nextUnreviewedLink(vm ChangeVM) {
+	if vm.NextUnreviewed > 0 {
+		<p class="revision-nota"><a href={ templ.SafeURL(txHref(vm.Proj.Base(), vm.NextUnreviewed) + "/revision") }>Siguiente sin revisar: { txs(vm.NextUnreviewed) }</a></p>
+	}
 }
 
 // ---------- pestaña de revisión ----------
@@ -964,11 +1139,21 @@ templ reviewTab(vm ChangeVM) {
 				<div class="caja-cuerpo">
 					@pendingLine(vm)
 					<p class="revision-nota">En jig un cambio entra primero y se revisa después. Revisar deja una nota sobre el <span class="mono">{ txs(vm.Show.Tx) }</span>: no lo revierte ni frena lo que viene detrás.</p>
+					@nextUnreviewedLink(vm)
 					if len(vm.X.Review) == 0 {
 						<p class="mut">Todavía nadie lo revisó.</p>
 					} else {
 						<ol class="rev-lista" role="list">
-							for _, it := range vm.X.Review {
+							for i, it := range vm.X.Review {
+								if g, ok := reviewGap(vm.X.ReviewGaps, i); ok {
+									<li class="ev">
+										<span class="ev-i">@ui.Icon("clipboard-check")</span>
+										<span class="ev-t">
+											Hay revisiones sin mostrar.
+											<a href={ templ.SafeURL(reviewsHref(vm.Base, g.After)) }>Ver las siguientes</a>
+										</span>
+									</li>
+								}
 								@reviewItem(vm, it)
 							}
 						</ol>
@@ -1001,7 +1186,9 @@ templ reviewTab(vm ChangeVM) {
 										Guardar revisión
 									}
 								</button>
+								@previewButton(vm.Proj.Base(), false)
 							</div>
+							@previewArea()
 							<p class="mut revision-nota">En jig, en la ficha del { txs(vm.Show.Tx) }, quedan tu nombre, el resultado y un enlace. El texto se guarda solo aquí.</p>
 						</form>
 					</div>
@@ -1068,13 +1255,21 @@ templ reviewItem(vm ChangeVM, it review.Item) {
 		</p>
 		if it.HTML != "" {
 			@ui.Prose(it.HTML)
+		} else if it.BodyPurged {
+			<p class="mut">Texto eliminado.</p>
 		}
+		@reviewPurge(vm, conv.ReviewTarget(it.ID, conv.ReviewBody), vm.Proj.Base()+"/revision/"+it.ID.String()+"/eliminar", conv.ReviewBody,
+			"Eliminar el texto", "Pedir que se elimine el texto")
 		if it.ResolvedAt != nil {
 			<p class="mut rev-res">Resuelto por { it.ResolvedBy } <span>@ui.TimeEl(*it.ResolvedAt)</span>
 				if it.Resolution != "" {
 					: { it.Resolution }
+				} else if it.ResolutionPurged {
+					: texto eliminado
 				}
 			</p>
+			@reviewPurge(vm, conv.ReviewTarget(it.ID, conv.ReviewResolution), vm.Proj.Base()+"/revision/"+it.ID.String()+"/eliminar", conv.ReviewResolution,
+				"Eliminar cómo se resolvió", "Pedir que se elimine cómo se resolvió")
 		}
 		if it.Open && vm.X.CanWrite {
 			<details class="editor">
@@ -1220,6 +1415,7 @@ templ noticesPageView(vm NoticesVM) {
 					<p>Lo que alguien te dice o te pide: menciones, respuestas, solicitudes de revisión y cambios en los issues que te tocan. Las propuestas por unir, las aprobaciones y los incidentes están en <a href="/para-mirar">Para mirar</a>, junto con estos avisos.</p>
 				</div>
 				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Mis suscripciones", Href: "/avisos/suscripciones"})
 					if len(vm.Items) > 0 {
 						<form method="post" action="/avisos/leidos">
 							<button class="btn btn-secundario" type="submit">@ui.Icon("check")<span>Marcar todo como leído</span></button>
@@ -1260,8 +1456,19 @@ templ labelsPageView(vm LabelsVM) {
 				<div>
 					<h1>Etiquetas</h1>
 					<p>Clasifican issues, propuestas y cambios. Cada proyecto define las suyas y hereda el juego de { vm.OrgName }; una etiqueta del proyecto con el mismo nombre tapa a la heredada. Se filtran con <code>etiqueta:nombre</code>.</p>
+					if vm.CanEditOrg {
+						<p><a href={ templ.SafeURL("/orgs/" + vm.Proj.Org.Slug + "/tipos-de-issue") }>Tipos de issue</a></p>
+					}
 				</div>
 			</header>
+			if len(vm.Missing) > 0 {
+				<form class="form" method="post" action={ templ.SafeURL(vm.Proj.Base() + "/etiquetas/de-la-organizacion") }>
+					<p>Del juego de { vm.OrgName } aquí faltan: { missingNames(vm.Missing) }.</p>
+					<div class="form-acciones">
+						<button class="btn btn-pequeno" type="submit">Añadir las que faltan</button>
+					</div>
+				</form>
+			}
 			if len(vm.Labels) == 0 {
 				@ui.EmptyState("Sin etiquetas", "Crea la primera abajo.", nil)
 			} else {
@@ -1277,6 +1484,7 @@ templ labelsPageView(vm LabelsVM) {
 								}
 								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/issues?q=" + qs("is:open etiqueta:"+quoteIf(l.Name))) }>Ver issues</a>
 								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + qs("etiqueta:"+quoteIf(l.Name))) }>Ver cambios</a>
+								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/discusiones?etiqueta=" + qs(l.Name)) }>Ver discusiones</a>
 							</div>
 							if vm.CanEdit && (!l.Inherited || vm.CanEditOrg) {
 								<details class="editor etq-edit">
@@ -1285,6 +1493,9 @@ templ labelsPageView(vm LabelsVM) {
 									<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/etiquetas/" + l.ID.String() + "/borrar") }>
 										<button class="btn btn-peligro btn-pequeno" type="submit" hx-confirm={ "¿Borrar «" + l.Name + "»? Se quita de todo lo que la tenía." }>@ui.Icon("trash-2")<span>Borrar</span></button>
 									</form>
+									if !l.Inherited && len(vm.Labels) > 1 {
+										<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/etiquetas/" + l.ID.String() + "/fusionar") }>Fusionar en otra</a>
+									}
 								</details>
 							} else if vm.CanEdit && l.Inherited {
 								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/etiquetas?nombre=" + qs(l.Name) + "#nueva") }>Personalizar aquí</a>
@@ -1305,6 +1516,14 @@ templ labelsPageView(vm LabelsVM) {
 			}
 		</div>
 	}
+}
+
+func missingNames(set []labels.Input) string {
+	names := make([]string, len(set))
+	for i, in := range set {
+		names[i] = in.Name
+	}
+	return strings.Join(names, ", ")
 }
 
 func usoLabel(l labels.Label) string {

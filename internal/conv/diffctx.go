@@ -1,29 +1,94 @@
 package conv
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
-// ContextFromDiff busca en el diff unificado de un archivo (el texto que da jigd) la línea `line` del lado `side` y
-// devuelve hasta `before` líneas anteriores más la propia, que va marcada. Sirve para que un comentario por línea
-// guarde lo que se veía cuando se escribió, y para comprobar que la línea existe en el diff.
+// MaxRangeLines es cuántas líneas abarca como mucho un comentario sobre un rango.
+const MaxRangeLines = 200
+
+// rangeError es un rango que no vale: cuenta como ErrBadAnchor y dice por qué.
+type rangeError string
+
+func (e rangeError) Error() string { return string(e) }
+func (e rangeError) Unwrap() error { return ErrBadAnchor }
+
+var (
+	// ErrBadRange: las líneas pedidas no van seguidas en el diff, de un solo lado y en un mismo bloque.
+	ErrBadRange error = rangeError("el rango tiene que ser de líneas seguidas del diff, del mismo lado y del mismo bloque")
+	// ErrRangeTooLong: el rango pasa de MaxRangeLines.
+	ErrRangeTooLong error = rangeError(fmt.Sprintf("un comentario abarca %d líneas como máximo: elige un rango más corto", MaxRangeLines))
+)
+
+// RangeStart comprueba el inicio pedido de un rango que acaba en line. Devuelve 0 si es una sola línea (start sin poner o
+// igual a line).
+func RangeStart(start, line int) (int, error) {
+	switch {
+	case start == 0 || start == line:
+		return 0, nil
+	case start < 1 || start > line:
+		return 0, ErrBadRange
+	case line-start >= MaxRangeLines:
+		return 0, ErrRangeTooLong
+	}
+	return start, nil
+}
+
+// ContextFromDiff es RangeFromDiff para una sola línea.
 func ContextFromDiff(diff, side string, line, before int) ([]CtxLine, bool) {
+	out, err := RangeFromDiff(diff, side, 0, line, before)
+	return out, err == nil
+}
+
+// RangeFromDiff busca en el diff unificado de un archivo (el texto que da jigd) las líneas `start`..`line` del lado `side`
+// (start 0: solo `line`) y devuelve hasta `before` filas anteriores más las del rango, que van marcadas. Sirve para que un
+// comentario por línea guarde lo que se veía cuando se escribió, y para comprobar que las líneas existen en el diff, seguidas
+// y en un mismo bloque. De lo que hay dentro del rango solo se guardan las filas de su lado.
+func RangeFromDiff(diff, side string, start, line, before int) ([]CtxLine, error) {
+	start, err := RangeStart(start, line)
+	if err != nil {
+		return nil, err
+	}
+	first := line
+	if start > 0 {
+		first = start
+	}
 	rows := diffRows(diff)
+	from, found := -1, 0
+	var sel []CtxLine
 	for i, r := range rows {
-		if n, ok := onSide(r, side); !ok || n != line {
+		n, ok := onSide(r, side)
+		if !ok || n < first || n > line {
 			continue
 		}
-		from := max(0, i-before)
-		out := append([]CtxLine(nil), rows[from:i+1]...)
-		out[len(out)-1].Sel = true
-		for k := range out {
-			out[k].Text = clipCtx(out[k].Text)
+		if n == first {
+			from = i
 		}
-		return out, true
+		r.Sel = true
+		sel = append(sel, r)
+		if n == line {
+			found = line - first + 1
+			break
+		}
 	}
-	return nil, false
+	switch {
+	case found == 0:
+		return nil, ErrBadAnchor
+	case from < 0 || len(sel) != found: // falta alguna: el rango salta de un bloque a otro
+		return nil, ErrBadRange
+	}
+	out := append([]CtxLine(nil), rows[max(0, from-before):from]...)
+	out = append(out, sel...)
+	for k := range out {
+		out[k].Text = clipCtx(out[k].Text)
+	}
+	return out, nil
 }
 
 // Relocate busca en el diff de otra versión la línea de un comentario: la del mismo número si ella y las guardadas justo antes
-// dicen lo mismo y, si no, la única del archivo que lo cumpla.
+// dicen lo mismo y, si no, la única del archivo que lo cumpla. En un rango las guardadas incluyen el rango entero, así que
+// o se sitúa completo o no se sitúa; devuelve su última línea.
 func Relocate(diff string, a *CommentAnchor) (int, bool) {
 	var want []string // la línea comentada y las seguidas de antes, hacia atrás
 	for i, next := len(a.Ctx)-1, a.Line; i >= 0; i-- {

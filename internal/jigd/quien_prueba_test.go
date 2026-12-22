@@ -43,7 +43,6 @@ func TestQuienPrueba(t *testing.T) {
 		"a mano, máquina apagada":           {`{"enabled":true,"mode":"manual","can_run":false}`, vista, jigd.PruebasAMano},
 		"a mano sin máquina":                {`{"enabled":true,"mode":"manual","can_run":false}`, ninguna, jigd.PruebasNadie},
 		"registro ilegible":                 {sinNadie, maquinas{err: errors.New("sin base")}, jigd.PruebasNoSeSabe},
-		"esperan aprobación":                {`{"enabled":true,"mode":"idle","untested":{"reason":"needs_run_approval"}}`, ninguna, jigd.PruebasSolas},
 		"jigd sin máquinas prueba él mismo": {`{"enabled":true,"mode":"idle"}`, ninguna, jigd.PruebasSolas},
 		"sin can_run pero nadie según jigd": {`{"enabled":true,"mode":"idle","untested":{"reason":"no_matching_runner"}}`, ninguna, jigd.PruebasNadie},
 	} {

@@ -49,6 +49,15 @@
 .casilla .i { width: 14px; height: 14px; stroke-width: 3 }
 .casilla:hover { border-color: var(--accion) }
 .casilla[aria-checked='true'] { border-color: var(--accion); background: var(--accion); color: var(--accion-sobre) }
+/* Enlazada a un sub-issue: sigue su estado y no se marca a mano (borde a trazos mientras está abierto). */
+.casilla-enlazada { border-style: dashed; cursor: default }
+.casilla-enlazada::after { content: none }
+.casilla-enlazada:hover { border-color: var(--borde-control) }
+.casilla-enlazada.cerrada { border: 1.5px solid var(--accion); background: var(--accion); color: var(--accion-sobre) }
+.casilla-sub { float: right; display: inline-grid; place-items: center; width: 28px; height: 28px; margin: -2px 0 0 var(--e2); padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--texto-2); cursor: pointer }
+.casilla-sub:hover { background: var(--accion-suave); color: var(--texto) }
+.casilla-sub .i { width: 16px; height: 16px }
+@media (pointer: coarse) { .casilla-sub { width: 44px; height: 44px; margin-top: -10px } }
 .tareas-resumen { display: inline-flex; align-items: center; gap: var(--e2); color: var(--texto-2); font-size: var(--t-pequeno); font-variant-numeric: tabular-nums; white-space: nowrap }
 .tareas-barra { appearance: none; width: 72px; height: 6px; border: 0; border-radius: 3px; background: var(--borde); overflow: hidden }
 .tareas-barra::-webkit-progress-bar { background: var(--borde) }

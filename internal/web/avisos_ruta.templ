@@ -1,0 +1,55 @@
+package web
+
+import "jighub/internal/web/ui"
+
+templ pathWatchView(vm pathWatchVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Rutas que sigues</h1>
+					<p>Cuando entra en el tronco un cambio que toca una de ellas, te llega a «Para mirar», y a tu correo según tus ajustes. Los tuyos no avisan.</p>
+				</div>
+			</header>
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) }>
+				@ui.TextInput(ui.FieldProps{ID: "ruta-seguir", Name: "ruta", Label: "Archivo o carpeta", Autocomplete: "off"})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Seguir", Type: "submit"})
+				</div>
+			</form>
+			if len(vm.Paths) == 0 {
+				<p class="mut">No sigues ninguna ruta de este proyecto. También puedes hacerlo desde la historia de un archivo o una carpeta.</p>
+			} else {
+				<ul>
+					for _, p := range vm.Paths {
+						<li>
+							<form method="post" action={ templ.SafeURL(vm.Base) }>
+								<a class="mono" href={ templ.SafeURL(p.History) }>{ p.Path }</a>
+								<input type="hidden" name="ruta" value={ p.Path }/>
+								<input type="hidden" name="accion" value="dejar"/>
+								<button class="btn btn-pequeno" type="submit" aria-label={ "Dejar de seguir " + p.Path }>Dejar de seguir</button>
+							</form>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}
+
+// pathWatchButton es el «Avisarme» de la historia de una ruta.
+templ pathWatchButton(base, rel string, on bool) {
+	<form method="post" action={ templ.SafeURL(base + "/avisos-de-ruta") }>
+		<input type="hidden" name="ruta" value={ rel }/>
+		<input type="hidden" name="volver" value="historia"/>
+		if on {
+			<input type="hidden" name="accion" value="dejar"/>
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Dejar de avisarme", Type: "submit"})
+		} else {
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Avisarme si cambia", Icon: "bell", Type: "submit"})
+		}
+	</form>
+	if on {
+		<a href={ templ.SafeURL(base + "/avisos-de-ruta") }>Rutas que sigues</a>
+	}
+}

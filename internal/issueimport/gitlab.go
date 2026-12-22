@@ -118,6 +118,8 @@ func (p GitLabProject) Source() string { return strings.ToLower(p.host() + "/" +
 type GitLab struct {
 	*Core
 	project GitLabProject
+	// awardsClosed: el origen no deja leer las reacciones (reactions.go).
+	awardsClosed bool
 }
 
 // NewGitLab crea el cliente de una importación. El token puede ir vacío. Solo viaja al servidor del proyecto.
@@ -200,12 +202,15 @@ type glIssue struct {
 	ClosedBy       *glUser          `json:"closed_by"`
 	Labels         Bounded[glLabel] `json:"labels"`
 	Milestone      *glMilestone     `json:"milestone"`
+	IssueType      string           `json:"issue_type"` // issue | incident | test_case | task
 	Assignees      Bounded[glUser]  `json:"assignees"`
 	UserNotesCount int              `json:"user_notes_count"`
 	CreatedAt      time.Time        `json:"created_at"`
 	UpdatedAt      time.Time        `json:"updated_at"`
 	ClosedAt       *time.Time       `json:"closed_at"`
 	Confidential   bool             `json:"confidential"`
+	Upvotes        int              `json:"upvotes"`
+	Downvotes      int              `json:"downvotes"`
 	MovedToID      *int64           `json:"moved_to_id"`
 	DuplicatedToID *int64           `json:"duplicated_to_id"`
 }
@@ -237,11 +242,28 @@ func glColor(c string) string {
 	return strings.ToLower(strings.TrimPrefix(c, "#"))
 }
 
+// glType es el nombre del tipo de un issue de GitLab. «issue» es el de siempre: aquí es no tener tipo.
+func glType(s string) string {
+	switch s {
+	case "", "issue":
+		return ""
+	case "incident":
+		return "Incident"
+	case "task":
+		return "Task"
+	case "test_case":
+		return "Test case"
+	}
+	return Clip(s, maxName)
+}
+
 func (g *GitLab) neutral(i glIssue) Issue {
 	out := Issue{
 		Number: i.IID, Title: i.Title, Body: i.Description, Open: i.State != "closed", URL: i.WebURL, Author: glLogin(i.Author),
 		Comments: i.UserNotesCount, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt, ClosedAt: i.ClosedAt, Skipped: i.Confidential,
+		Type: glType(i.IssueType),
 	}
+	out.Reactions = out.Reactions.set("+1", i.Upvotes).set("-1", i.Downvotes)
 	if !out.Open {
 		out.Reason = issues.Resolved
 		// Trasladado a otro proyecto o duplicado de otro issue: aquí no se hará.

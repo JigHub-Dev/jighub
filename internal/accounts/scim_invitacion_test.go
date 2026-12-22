@@ -60,7 +60,8 @@ func TestScimBajaDeQuienYaNoEsMiembroAnulaEnlaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.RemoveMember(ctx, e.caller(e.owner), e.org, created.ID); err != nil {
+	// Desde la web no se quita a quien puso el directorio: sale por otro camino.
+	if _, err := e.pool.Exec(ctx, "DELETE FROM org_members WHERE org_id = $1 AND user_id = $2", e.org.ID, created.ID); err != nil {
 		t.Fatal(err)
 	}
 	link, _, err := e.svc.CreateInvitation(ctx, e.caller(e.owner), e.org, authz.RoleContributor, "")

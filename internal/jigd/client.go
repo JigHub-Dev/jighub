@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"jighub/internal/jigdops"
 )
 
 // maxLine es el tope de una respuesta (`diff --all` llega en páginas de ~1 MiB; el resto es mucho menor).
@@ -22,7 +24,7 @@ const maxLine = 64 << 20
 
 // readOnlyOps son las operaciones del protocolo que jighub puede pedir. Todas leen.
 var readOnlyOps = map[string]bool{
-	"ping": true, "projects": true, "health": true, "log": true, "show": true, "diff": true, "cat": true,
+	"ping": true, "projects": true, "log": true, "show": true, "diff": true, "cat": true,
 	"why": true, "folders": true, "board": true, "verify_status": true, "concerns": true,
 	"search": true, "git_mirror": true, "approvals": true, "approval": true, "approval_policy": true, "zone_for": true, "queue": true, "runs": true, "tests": true, "events": true, "tree": true, "blame": true, "git_index": true,
 }
@@ -45,6 +47,11 @@ type Client struct {
 	downSince atomic.Int64  // desde cuándo no contesta (UnixNano; 0, contesta)
 
 	held atomic.Pointer[map[string]bool] // nombres que no se tocan (en_duda.go)
+
+	review atomic.Pointer[ReviewRequired] // qué proyectos exigen revisión (revision.go)
+	frozen atomic.Pointer[Frozen]         // ventanas de congelación (congelacion.go)
+	// Guard, si se pone antes de usar el cliente, puede impedir un `land` o un `graft` (guardia.go).
+	Guard Guard
 }
 
 // Key distingue a este cliente de otro en lo que se guarde de sus respuestas.
@@ -153,7 +160,8 @@ func (c *Client) send(ctx context.Context, op string, args map[string]any, out a
 }
 
 func (c *Client) sendOnce(ctx context.Context, op string, args map[string]any, out any) error {
-	if !readOnlyOps[op] && !writeOps[op] {
+	// Toda operación pasa por aquí: además de estar registrada tiene que ser del servidor.
+	if !readOnlyOps[op] && !writeOps[op] || !jigdops.Allowed(op) {
 		return fmt.Errorf("jigd: la operación %q no es de lectura y jighub no la envía", op)
 	}
 	if args == nil {

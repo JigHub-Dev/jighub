@@ -2,10 +2,10 @@ package jigd
 
 import "context"
 
-// Estadísticas, tropiezos y carpetas compartidas de jig (docs/PROTOCOLO.md de jig: `stats`, `cuts`, `cuts_resolve`,
-// `authorship`). Las tasas, el agrupado de errores y quién escribió cada archivo los calcula jig; jighub solo los enseña.
+// Estadísticas y tropiezos de jig (docs/PROTOCOLO.md de jig: `stats`, `cuts`, `cuts_resolve`). Las tasas y el agrupado de errores
+// los calcula jig; jighub solo los enseña.
 func init() {
-	for _, op := range []string{"stats", "cuts", "authorship"} {
+	for _, op := range []string{"stats", "cuts"} {
 		readOnlyOps[op] = true
 	}
 	writeOps["cuts_resolve"] = true
@@ -127,22 +127,4 @@ func (c *Client) ResolveCut(ctx context.Context, project, id string, tx uint64, 
 		}
 	}
 	return c.Call(ctx, "cuts_resolve", args, nil)
-}
-
-// AuthoredFile es un archivo del borrador de una carpeta compartida y qué agente lo escribió.
-type AuthoredFile struct {
-	Path   string   `json:"path"`
-	Owner  string   `json:"owner"`
-	Task   *string  `json:"task"`
-	Agents []string `json:"agents"`
-	Shared bool     `json:"shared"`
-}
-
-// Authorship dice quién escribió cada archivo de una carpeta en modo compartido (vacío en una carpeta de un solo agente).
-func (c *Client) Authorship(ctx context.Context, project, folder string) ([]AuthoredFile, error) {
-	var out struct {
-		Files []AuthoredFile `json:"files"`
-	}
-	err := c.Call(ctx, "authorship", map[string]any{"project": project, "folder": folder, "action": "list"}, &out)
-	return out.Files, err
 }

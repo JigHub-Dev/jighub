@@ -10,8 +10,15 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *
 -- name: GetOAuthApp :one
 SELECT * FROM oauth_apps WHERE id = $1;
 
--- La aplicación de una cuenta suspendida, o de una organización suspendida, no existe mientras dure: ni se autoriza ni canjea.
+-- La aplicación de una cuenta suspendida, o de una organización suspendida, no existe mientras dure, y tampoco la retirada de
+-- la instalación (app_withdrawals): ni se autoriza ni canjea.
 -- name: GetOAuthAppByClientID :one
+SELECT * FROM oauth_apps a WHERE a.client_id = $1
+  AND NOT EXISTS (SELECT 1 FROM account_suspensions s WHERE s.user_id = a.owner_user_id OR s.hidden->'closed' @> to_jsonb(a.owner_org_id))
+  AND NOT EXISTS (SELECT 1 FROM app_withdrawals w WHERE w.app_id = a.id);
+
+-- La retirada de la instalación sigue teniendo logo y se puede denunciar: solo deja de autorizar y canjear.
+-- name: GetOAuthAppAunqueRetirada :one
 SELECT * FROM oauth_apps a WHERE a.client_id = $1
   AND NOT EXISTS (SELECT 1 FROM account_suspensions s WHERE s.user_id = a.owner_user_id OR s.hidden->'closed' @> to_jsonb(a.owner_org_id));
 
@@ -116,7 +123,7 @@ INSERT INTO oauth_tokens (grant_id, kind, token_hash, scopes, expires_at) VALUES
 -- Lo que hace falta para autenticar un token de acceso: el token, su autorización, la aplicación y la persona.
 -- name: GetOAuthAccessToken :one
 SELECT t.id AS token_id, t.scopes AS token_scopes, t.created_at AS token_created_at, t.expires_at AS token_expires_at,
-       g.id AS grant_id, g.scopes AS grant_scopes, g.org_ids, g.project_ids, g.resource,
+       g.id AS grant_id, g.scopes AS grant_scopes, g.org_ids, g.project_ids, g.resource, g.created_at AS grant_created_at,
        a.id AS app_id, a.name AS app_name, a.owner_org_id AS app_owner_org_id, a.scopes AS app_scopes,
        u.id AS user_id, u.handle, u.kind AS user_kind, u.is_instance_admin AS user_admin
 FROM oauth_tokens t
@@ -125,7 +132,8 @@ JOIN oauth_apps a ON a.id = g.app_id
 JOIN users u ON u.id = g.user_id
 WHERE t.token_hash = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()
   AND g.revoked_at IS NULL AND u.disabled_at IS NULL
-  AND NOT EXISTS (SELECT 1 FROM account_suspensions s WHERE s.user_id = a.owner_user_id OR s.hidden->'closed' @> to_jsonb(a.owner_org_id));
+  AND NOT EXISTS (SELECT 1 FROM account_suspensions s WHERE s.user_id = a.owner_user_id OR s.hidden->'closed' @> to_jsonb(a.owner_org_id))
+  AND NOT EXISTS (SELECT 1 FROM app_withdrawals w WHERE w.app_id = a.id);
 
 -- Un token de refresco con su autorización y su aplicación, bloqueado para canjearlo sin carreras.
 -- name: GetOAuthRefreshForUpdate :one
@@ -184,8 +192,8 @@ ON CONFLICT (org_id) DO UPDATE SET require_approval = EXCLUDED.require_approval,
 SELECT * FROM oauth_org_apps WHERE org_id = $1 ORDER BY app_name, approved_at;
 
 -- name: ApproveOAuthOrgApp :exec
-INSERT INTO oauth_org_apps (org_id, app_id, approved_by, app_name, client_id) VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (org_id, app_id) DO UPDATE SET approved_by = EXCLUDED.approved_by, approved_at = now(), app_name = EXCLUDED.app_name;
+INSERT INTO oauth_org_apps (org_id, app_id, approved_by, app_name, client_id, scopes) VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (org_id, app_id) DO UPDATE SET approved_by = EXCLUDED.approved_by, approved_at = now(), app_name = EXCLUDED.app_name, scopes = EXCLUDED.scopes;
 
 -- name: UnapproveOAuthOrgApp :execrows
 DELETE FROM oauth_org_apps WHERE org_id = $1 AND app_id = $2;

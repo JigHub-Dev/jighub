@@ -132,27 +132,30 @@ func recvName(e ast.Expr) string {
 }
 
 // goIdents devuelve los identificadores de un archivo Go con el escáner del lenguaje, que ya deja fuera comentarios y cadenas.
-func goIdents(text string) []Ident {
+func goIdents(text string, yield func(name string, line, col int)) {
 	fset := token.NewFileSet()
 	file := fset.AddFile("x.go", fset.Base(), len(text))
 	var sc scanner.Scanner
 	sc.Init(file, []byte(text), func(token.Position, string) {}, scanner.ScanComments)
-	lines := strings.Split(text, "\n")
-	var out []Ident
+	// las posiciones salen en orden: se avanza por el texto una sola vez para contar la columna en letras
+	line, lineStart, at, col := 1, 0, 0, 1
 	for {
 		p, tok, lit := sc.Scan()
 		if tok == token.EOF {
-			break
+			return
 		}
 		if tok != token.IDENT {
 			continue
 		}
-		tp := fset.Position(p)
-		col := tp.Column
-		if tp.Line-1 < len(lines) {
-			col = runeCol(lines[tp.Line-1], tp.Column-1)
+		off := min(file.Offset(p), len(text))
+		for ; at < off; at++ {
+			switch c := text[at]; {
+			case c == '\n':
+				line, lineStart, col = line+1, at+1, 1
+			case c&0xC0 != 0x80 && at >= lineStart:
+				col++
+			}
 		}
-		out = append(out, Ident{Name: lit, Line: tp.Line, Col: col})
+		yield(lit, line, col)
 	}
-	return out
 }

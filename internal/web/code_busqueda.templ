@@ -2,6 +2,7 @@ package web
 
 import (
 	"strconv"
+	"strings"
 
 	"jighub/internal/codesearch"
 	"jighub/internal/web/ui"
@@ -207,6 +208,9 @@ func textNoneHelp(vm TextVM) string {
 
 templ textNoneAction(vm TextVM) {
 	<a class="btn btn-pequeno" href={ templ.SafeURL(vm.MeaningURL) }>Buscar por significado</a>
+	if !vm.Regex {
+		<a class="btn btn-pequeno" href={ templ.SafeURL(vm.Base + "/quien-puso?q=" + escQuery(strings.Trim(vm.Q, `"`))) }>¿Se quitó? Buscar quién</a>
+	}
 }
 
 templ textSummary(vm TextVM) {
@@ -237,6 +241,9 @@ templ textSummary(vm TextVM) {
 		}
 		if vm.Unindexed > 0 {
 			<p class="busq-nota busq-parcial">{ textUnindexed(vm) }</p>
+		}
+		if vm.Short {
+			<p class="busq-nota">Para que la página no pese demasiado, de algunos archivos se ven solo las primeras líneas. Abre el archivo o acótalo con <code>ruta:</code>.</p>
 		}
 		if vm.Prog.Omitted.Total() > 0 {
 			<p class="busq-nota mut">Se omitieron { plural(vm.Prog.Omitted.Total(), "archivo", "archivos") } de este árbol: { textOmitted(vm) }.</p>
@@ -278,10 +285,13 @@ templ textFile(f TextFileVM) {
 			<span class="res-meta mut">
 				{ plural(f.Matches, "línea", "líneas") }{ textCapped(f) }
 				if f.Last != nil {
-					· { ui.NombreVisible(f.Last.Agent) }, { at(f.Last.Tx) }
+					· { ui.NombreVisible(f.Last.Agent) }
 				}
 			</span>
 		</header>
+		if f.Last != nil {
+			<p class="busq-motivo mut"><a href={ templ.SafeURL(f.LastHref) }>{ at(f.Last.Tx) }</a> { f.Last.Motive }</p>
+		}
 		<div class="res-pre busq-codigo">
 			for i, b := range f.Blocks {
 				if i > 0 {
@@ -289,7 +299,7 @@ templ textFile(f TextFileVM) {
 				}
 				for _, l := range b {
 					<div class={ "busq-l", templ.KV("busq-l-hit", l.Hit) }>
-						<a class="res-n" href={ templ.SafeURL(f.LineHref(l.N)) } aria-label={ lineLabel(l.N, l.Hit) }>{ strconv.Itoa(l.N) }</a>
+						<a class="res-n" href={ templ.SafeURL(f.LineHref(l.N)) } aria-label={ hitLabel(l.N, l.Hit) }>{ strconv.Itoa(l.N) }</a>
 						<span class="busq-t">@templ.Raw(lineHTML(l))</span>
 					</div>
 				}
@@ -306,10 +316,13 @@ func textCapped(f TextFileVM) string {
 	if f.Trimmed {
 		out += " (se marcan como mucho " + strconv.Itoa(codesearch.MaxKeptSpans) + " coincidencias por línea)"
 	}
+	if f.Short {
+		out += " (aquí solo las primeras líneas)"
+	}
 	return out
 }
 
-func lineLabel(n int, hit bool) string {
+func hitLabel(n int, hit bool) string {
 	if hit {
 		return "Línea " + strconv.Itoa(n) + ", coincidencia"
 	}

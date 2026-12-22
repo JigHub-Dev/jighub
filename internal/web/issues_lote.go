@@ -21,6 +21,11 @@ func init() {
 		"lote-rel-parcial": {"aviso", "Se aplicó a algunos. Abajo ves qué pasó con cada issue; los rechazados siguen marcados."},
 		"lote-rel-nada":    {"aviso", "No se aplicó a ninguno. Abajo ves el motivo de cada issue; siguen marcados."},
 		"lote-rel-igual":   {"aviso", "Nada cambió: todos ya estaban así."},
+		"lote-cola-puesto": {"ok", "En la cola: tus agentes pueden tomarlos."},
+		"lote-cola-sacado": {"ok", "Fuera de la cola."},
+		"lote-cola-parte":  {"aviso", "Se aplicó a los que podía; los demás están cerrados, ya estaban así o no se pudo."},
+		"lote-cola-igual":  {"aviso", "Nada cambió: están cerrados o ya estaban así."},
+		"lote-cola-cambio": {"aviso", "Alguno cambió de título o descripción desde que se puso y no se ha renovado: léelo y vuelve a ponerlo desde su ficha."},
 	} {
 		flashTexts[k] = v
 	}
@@ -36,6 +41,32 @@ var bulkReasons = map[string]string{
 	"no-existe":   "este issue ya no existe",
 	"numero":      "el destino no es un número de issue",
 	"otro":        "no se pudo aplicar",
+}
+
+// bulkQueueFlash es el aviso de poner en la cola de agentes o sacar de ella varios a la vez.
+func bulkQueueFlash(do string, res issues.BulkResult) string {
+	for _, err := range res.Errs {
+		switch {
+		case errors.Is(err, issues.ErrQueuePerson):
+			return "nopuedes"
+		case errors.Is(err, issues.ErrQueueFull):
+			return "cola-llena"
+		}
+	}
+	for _, err := range res.Errs {
+		if errors.Is(err, issues.ErrQueueChanged) {
+			return "lote-cola-cambio"
+		}
+	}
+	switch {
+	case len(res.Failed) == 0 && len(res.Done) == 0:
+		return "lote-cola-igual"
+	case len(res.Failed) > 0 || len(res.Skipped) > 0:
+		return "lote-cola-parte"
+	case do == "dequeue":
+		return "lote-cola-sacado"
+	}
+	return "lote-cola-puesto"
 }
 
 func bulkReasonCode(err error) string {

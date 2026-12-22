@@ -27,6 +27,7 @@ import (
 	"jighub/internal/releases"
 	"jighub/internal/secretbox"
 	"jighub/internal/store"
+	"jighub/internal/wiki"
 )
 
 // Acciones de auditoría de este paquete. Nunca llevan el token ni texto libre de quien migra.
@@ -85,6 +86,13 @@ type Service struct {
 	MasterKey []byte // 32 bytes: con ella se cifra el token del origen mientras la migración lo necesita
 	// Enqueue pone en la cola River el trabajo de una migración, dentro de la misma transacción que su fila.
 	Enqueue func(ctx context.Context, tx pgx.Tx, id uuid.UUID) error
+	// EnqueueAccount es lo mismo para el trabajo que lleva una tanda (cuenta.go).
+	EnqueueAccount func(ctx context.Context, tx pgx.Tx, id uuid.UUID) error
+	// Wiki y WikiSource guardan y traen la wiki del repositorio (wiki.go); sin ellos esa pieza no trae nada.
+	Wiki       *wiki.Service
+	WikiSource WikiSource
+	// Space dice cuánto le queda al dueño antes de empezar una tanda; nil: sin tope.
+	Space onboarding.Space
 	// Bases son las direcciones de la API de cada origen, solo para pruebas (vacío: la pública).
 	Bases map[string]string
 	// Policy dice qué direcciones de servidor propio se aceptan (la misma de onboarding).
@@ -337,6 +345,10 @@ func (s *Service) openProvider(name, repo, token string) (Provider, error) {
 	if g, ok := p.(interface{ BlockPrivate() }); err == nil && ok && s.Bases[name] == "" && !s.Policy.AllowPrivate {
 		g.BlockPrivate()
 	}
+	// Las descargas de adjuntos se redirigen a donde diga el origen: a la red interna solo si la instalación la admite.
+	if g, ok := p.(interface{ AllowPrivateRedirects() }); err == nil && ok && s.Policy.AllowPrivate {
+		g.AllowPrivateRedirects()
+	}
 	return p, err
 }
 
@@ -501,6 +513,12 @@ func (s *Service) Sweep(ctx context.Context) {
 		slog.Warn("migrar: no se pudieron purgar los tokens", "error", err)
 	} else if n > 0 {
 		slog.Info("migrar: tokens borrados", "cantidad", n)
+	}
+	if _, err := s.Q.PurgeAccountImportTokens(ctx); err != nil {
+		slog.Warn("traer cuenta: no se pudieron purgar los tokens", "error", err)
+	}
+	if err := s.Q.DeleteStaleDraftAccountImports(ctx); err != nil {
+		slog.Warn("traer cuenta: no se pudieron borrar las listas sin empezar", "error", err)
 	}
 }
 

@@ -1,9 +1,13 @@
 -- name: GetChangeCheck :one
-SELECT * FROM change_checks WHERE project_id = $1 AND tx = $2 AND name = $3;
+-- Toda lectura de checks dice si quien lee ve los reservados (`restricted`): sin ello, lo que jighub escribe a partir de los
+-- informes de análisis, menos la cobertura, no existe. Una consulta nueva de `change_checks` lleva la misma condición.
+SELECT * FROM change_checks WHERE project_id = sqlc.arg(project_id) AND tx = sqlc.arg(tx) AND name = sqlc.arg(name)
+    AND (sqlc.arg(restricted)::boolean OR source <> 'analysis' OR name = 'jighub/cobertura');
 
 -- name: UpsertChangeCheck :one
-INSERT INTO change_checks (project_id, tx, name, state, summary, url, reported_by_kind, reported_by_id, reported_by_name)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+-- `source` no cambia al actualizar: quien escribió el check primero sigue siendo su fuente (checks.Service).
+INSERT INTO change_checks (project_id, tx, name, state, summary, url, reported_by_kind, reported_by_id, reported_by_name, source)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT (project_id, tx, name) DO UPDATE SET
     state = EXCLUDED.state, summary = EXCLUDED.summary, url = EXCLUDED.url, reported_by_kind = EXCLUDED.reported_by_kind,
     reported_by_id = EXCLUDED.reported_by_id, reported_by_name = EXCLUDED.reported_by_name, updated_at = now()
@@ -56,10 +60,13 @@ WHERE (k.reported_at, k.id) > (sqlc.arg(after_at)::timestamptz, sqlc.arg(after_i
 ORDER BY k.reported_at, k.id LIMIT sqlc.arg(page);
 
 -- name: ListChangeChecks :many
-SELECT * FROM change_checks WHERE project_id = $1 AND tx = $2 ORDER BY name;
+SELECT * FROM change_checks WHERE project_id = sqlc.arg(project_id) AND tx = sqlc.arg(tx)
+    AND (sqlc.arg(restricted)::boolean OR source <> 'analysis' OR name = 'jighub/cobertura')
+ORDER BY name;
 
 -- name: CountChangeChecks :one
-SELECT count(*) FROM change_checks WHERE project_id = $1 AND tx = $2;
+-- Los de la API, para su tope: los de jighub no cuentan, o el tope delataría uno que quien reporta no ve.
+SELECT count(*) FROM change_checks WHERE project_id = $1 AND tx = $2 AND source = 'api';
 
 -- name: ChangeCheckSummaries :many
 SELECT tx,
@@ -67,4 +74,6 @@ SELECT tx,
        count(*) FILTER (WHERE state = 'success')::bigint AS success,
        count(*) FILTER (WHERE state IN ('failure', 'error'))::bigint AS failure,
        count(*) FILTER (WHERE state = 'pending')::bigint AS pending
-FROM change_checks WHERE project_id = $1 AND tx = ANY($2::bigint[]) GROUP BY tx;
+FROM change_checks WHERE project_id = sqlc.arg(project_id) AND tx = ANY(sqlc.arg(txs)::bigint[])
+    AND (sqlc.arg(restricted)::boolean OR source <> 'analysis' OR name = 'jighub/cobertura')
+GROUP BY tx;

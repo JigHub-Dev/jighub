@@ -16,6 +16,7 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
+	"jighub/internal/jigd"
 	"jighub/internal/labels"
 	"jighub/internal/store"
 )
@@ -29,6 +30,8 @@ type IssueTools struct {
 	Issues *issues.Service
 	Conv   *conv.Service
 	Labels *labels.Service
+	// Tests dice quién prueba lo que entra en un proyecto: qué le promete el encargo de la cola. nil: no se sabe.
+	Tests func(ctx context.Context, p store.Project) jigd.Pruebas
 }
 
 // SetIssues registra las rutas de issues y hitos.
@@ -42,12 +45,19 @@ func (a *API) SetIssues(t IssueTools) {
 	a.handle("POST "+b+"/issues/{number}/transfer", a.need(a.readable(a.issueTransfer)))
 	a.handle("PATCH "+b+"/issues/{number}", a.need(a.issuePatch))
 	a.handle("POST "+b+"/issues/{number}/comments", a.need(a.issueComment))
+	a.handle("PATCH "+b+"/issues/{number}/comments/{id}", a.need(a.readable(a.issueCommentEdit))) // comentarios_editar.go
+	a.handle("POST "+b+"/issues/{number}/tasks/{task}/sub-issue", a.need(a.issueTaskConvert))     // issues_casilla.go
 	a.handle("POST "+b+"/issues/{number}/reactions", a.need(a.issueReact))
 	a.handle("DELETE "+b+"/issues/{number}/reactions", a.need(a.issueUnreact))
 	a.handle("PUT "+b+"/issues/{number}/subscription", a.need(a.issueSubscribe))
 	a.handle("DELETE "+b+"/issues/{number}/subscription", a.need(a.issueUnsubscribe))
 	a.handle("GET "+b+"/issue-templates", a.any(a.issueTemplates))
+	a.registerIssueFilters(b)
+	a.registerQueue(b)
+	a.registerQuestions(b)                                  // preguntas.go
+	a.handle("GET "+b+"/issue-types", a.need(a.issueTypes)) // pide project.land: sin token no hay nada que leer
 	a.handle("GET "+b+"/milestones", a.any(a.milestoneList))
+	a.handle("GET "+b+"/milestones/{id}", a.any(a.milestoneGet))
 	a.handle("POST "+b+"/milestones", a.need(a.milestoneCreate))
 	a.handle("PATCH "+b+"/milestones/{id}", a.need(a.milestonePatch))
 	a.handle("DELETE "+b+"/milestones/{id}", a.need(a.milestoneDelete))
@@ -80,18 +90,23 @@ type issueJSON struct {
 	Assignees   []assigneeJSON `json:"assignees"`
 	Labels      []labelJSON    `json:"labels"`
 	Milestone   string         `json:"milestone,omitempty"`
+	Type        string         `json:"type,omitempty"` // tipo de issue de la organización
 	Comments    int            `json:"comments"`
 	CreatedAt   time.Time      `json:"created_at"`
 	UpdatedAt   time.Time      `json:"updated_at"`
 	ClosedAt    *time.Time     `json:"closed_at,omitempty"`
 	ClosedByTx  uint64         `json:"closed_by_tx,omitempty"`
 	// Solo en el detalle: el proyecto del land que lo cerró si no es el del issue (`fixes otro#12`), y a dónde se transfirió.
-	ClosedByProject string        `json:"closed_by_project,omitempty"`
-	MovedTo         *movedJSON    `json:"moved_to,omitempty"`
-	URL             string        `json:"url"`
-	Body            *string       `json:"body,omitempty"`
-	Thread          []commentJSON `json:"thread,omitempty"`
-	Lands           []landJSON    `json:"lands,omitempty"`
+	ClosedByProject string     `json:"closed_by_project,omitempty"`
+	MovedTo         *movedJSON `json:"moved_to,omitempty"`
+	URL             string     `json:"url"`
+	Body            *string    `json:"body,omitempty"`
+	// TextVersion, en el detalle: la marca del título y el texto, para editar sin pisar a otra persona (`text_version` en PATCH).
+	TextVersion string        `json:"text_version,omitempty"`
+	Thread      []commentJSON `json:"thread,omitempty"`
+	// ThreadNextCursor pide lo que sigue del hilo (`cursor`).
+	ThreadNextCursor string     `json:"thread_next_cursor,omitempty"`
+	Lands            []landJSON `json:"lands,omitempty"`
 
 	// Sub-issues y dependencias (issues_relations.go): los escalares van siempre; las listas, en el detalle y tras un PATCH.
 	Parent          int        `json:"parent,omitempty"`
@@ -101,6 +116,7 @@ type issueJSON struct {
 	SubIssues       *[]refJSON `json:"sub_issues,omitempty"`
 	BlockedBy       *[]refJSON `json:"blocked_by,omitempty"`
 	Blocking        *[]refJSON `json:"blocking,omitempty"`
+	Duplicates      *[]refJSON `json:"duplicates,omitempty"` // los cerrados como duplicado de este (hasta 100)
 	Warnings        []string   `json:"warnings,omitempty"`
 
 	// Solo en el detalle y con token: si quien llama sigue el issue (`subscribed`), lo silenció (`muted`) o no tiene nada.
@@ -182,7 +198,7 @@ func issueView(base string, i issues.Issue) issueJSON {
 	j := issueJSON{
 		Number: i.Number, Title: i.Title, HiddenText: hiddenLines(i.Title), Kind: i.Kind, State: i.State, StateReason: i.CloseReason, DuplicateOf: i.DuplicateOf,
 		Accepted: i.Accepted, Pinned: i.Pinned(), Locked: i.Locked, LockReason: i.LockReason, Comments: i.Comments, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt,
-		ClosedAt: i.ClosedAt, Milestone: i.MilestoneTitle, URL: base + "/issues/" + strconv.Itoa(i.Number),
+		ClosedAt: i.ClosedAt, Milestone: i.MilestoneTitle, Type: i.Type, URL: base + "/issues/" + strconv.Itoa(i.Number),
 		Assignees: []assigneeJSON{}, Labels: []labelJSON{},
 		Parent: i.Parent, SubIssuesTotal: i.SubTotal, SubIssuesClosed: i.SubClosed, Blocked: i.Blocked(),
 	}
@@ -238,14 +254,23 @@ func (a *API) failIssue(w http.ResponseWriter, err error) {
 		fail(w, http.StatusBadRequest, "invalid_request", "Falta comment: "+err.Error()+".")
 	case errors.Is(err, issues.ErrAuthorClosed), errors.Is(err, issues.ErrAuthorMoved):
 		fail(w, http.StatusForbidden, "forbidden", err.Error())
-	case errors.Is(err, issues.ErrState), errors.Is(err, issues.ErrPinLimit), errors.Is(err, issues.ErrTransferred), errors.Is(err, issues.ErrTransferChanged):
+	case errors.Is(err, issues.ErrConverted):
 		fail(w, http.StatusConflict, "conflict", err.Error())
+	case errors.Is(err, issues.ErrState), errors.Is(err, issues.ErrPinLimit), errors.Is(err, issues.ErrTransferred), errors.Is(err, issues.ErrTransferChanged),
+		errors.Is(err, issues.ErrImporting), errors.Is(err, issues.ErrSectionOff):
+		fail(w, http.StatusConflict, "conflict", err.Error())
+	case errors.Is(err, conv.ErrStale):
+		failTextChanged(w)
+	case errors.Is(err, conv.ErrBadTask):
+		fail(w, http.StatusNotFound, "not_found", "No existe esa casilla.")
+	case errors.Is(err, conv.ErrTaskFixed):
+		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
 	case errors.Is(err, conv.ErrBadEmoji), errors.Is(err, conv.ErrBadSubscription):
 		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
 	case errors.Is(err, conv.ErrNotFound):
 		fail(w, http.StatusNotFound, "not_found", "No existe ese comentario en este issue.")
 	case errors.Is(err, issues.ErrTitle), errors.Is(err, issues.ErrReason), errors.Is(err, issues.ErrDuplicate), errors.Is(err, issues.ErrAssignee),
-		errors.Is(err, issues.ErrMilestone), errors.Is(err, issues.ErrMilestoneDue), errors.Is(err, issues.ErrMilestoneTit), errors.Is(err, issues.ErrKind),
+		errors.Is(err, issues.ErrMilestone), errors.Is(err, issues.ErrMilestoneDue), errors.Is(err, issues.ErrMilestoneTit), errors.Is(err, issues.ErrKind), errors.Is(err, issues.ErrType),
 		errors.Is(err, issues.ErrStatus), errors.Is(err, issues.ErrLockReason), errors.Is(err, issues.ErrTransferSame), errors.Is(err, issues.ErrTransferProject), errors.Is(err, conv.ErrEmpty), errors.Is(err, conv.ErrTooLong),
 		errors.Is(err, labels.ErrNotFound):
 		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
@@ -255,6 +280,36 @@ func (a *API) failIssue(w http.ResponseWriter, err error) {
 		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
 	default:
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo completar la operación.")
+	}
+}
+
+type issueTypeJSON struct {
+	Name  string `json:"name"`
+	Color string `json:"color"`
+}
+
+// issueTypes lista los tipos de la organización del proyecto. Solo para quien puede ponerlos: los que ningún issue usa no se
+// ven desde fuera.
+func (a *API) issueTypes(w http.ResponseWriter, r *http.Request, c caller) {
+	_, p, cp, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	if !a.can(r.Context(), c, authz.ProjectLand, p) {
+		a.deny(w, r, c, authz.ProjectLand, "project", p.ID.String())
+		return
+	}
+	types, err := a.iss.Issues.Types(r.Context(), cp.OrgID)
+	if err != nil {
+		a.failIssue(w, err)
+		return
+	}
+	out := make([]issueTypeJSON, 0, len(types))
+	for _, t := range types {
+		out = append(out, issueTypeJSON{Name: t.Name, Color: t.Color})
+	}
+	if pg, good := paginate(w, r, out, func(t issueTypeJSON) string { return t.Name }, seqKey); good {
+		ok(w, pg)
 	}
 }
 
@@ -268,9 +323,16 @@ func (a *API) issueList(w http.ResponseWriter, r *http.Request, c caller) {
 		qs = "is:open"
 	}
 	q := issues.ParseQuery(qs)
+	if q.TooBig {
+		fail(w, http.StatusUnprocessableEntity, "invalid_query", issues.ErrFilterTerms.Error())
+		return
+	}
 	limit, skip, good := issueCursor(w, r)
 	if !good {
 		return
+	}
+	if q.UsesMe() && !c.actor.IsAnonymous() {
+		q = q.Resolve(c.actor.Handle) // como en la web: `yo` es quien llama
 	}
 	found, total, err := a.iss.Issues.ProjectPage(r.Context(), cp, q, skip, limit+1)
 	if err != nil {
@@ -315,32 +377,8 @@ func (a *API) issueGet(w http.ResponseWriter, r *http.Request, c caller) {
 			j.Subscription = sub.State
 		}
 	}
-	if r, good = a.talk(w, r, a.iss.Conv, issues.Subject(cp, n)); !good {
+	if r, good = a.issueThread(w, r, issues.Subject(cp, n), &j); !good {
 		return
-	}
-	cv, err := a.iss.Conv.Load(r.Context(), issues.Subject(cp, n), conv.Viewer{})
-	if err != nil {
-		a.failIssue(w, err)
-		return
-	}
-	body := cv.Description.Raw
-	j.Body = &body
-	j.HiddenText = j.HiddenText || hiddenMarkdown(body, cv.Description.HTML)
-	j.Comments = cv.Count
-	for _, e := range cv.Entries {
-		if e.Thread == nil {
-			continue
-		}
-		add := func(cm conv.Comment, reply bool) {
-			if cm.Deleted {
-				return
-			}
-			j.Thread = append(j.Thread, commentJSON{ID: cm.ID.String(), Author: assigneeJSON{Handle: cm.Author.Name, Kind: kindOf(cm.Author.Kind)}, Body: cm.Raw, HiddenText: hiddenMarkdown(cm.Raw, cm.HTML), CreatedAt: cm.CreatedAt, Reply: reply})
-		}
-		add(e.Thread.Root, false)
-		for _, rp := range e.Thread.Replies {
-			add(rp, true)
-		}
 	}
 	lands, err := a.iss.Issues.Lands(r.Context(), cp, n)
 	if err == nil {
@@ -355,9 +393,56 @@ func (a *API) issueGet(w http.ResponseWriter, r *http.Request, c caller) {
 	ok(w, j)
 }
 
+// issueThread pone en j la descripción, cuántos comentarios hay y una página del hilo. Con falso ya contestó.
+func (a *API) issueThread(w http.ResponseWriter, r *http.Request, sub conv.Subject, j *issueJSON) (*http.Request, bool) {
+	limit, cursor, good := params(w, r)
+	if !good {
+		return r, false
+	}
+	after, err := commentCursor(cursor)
+	var plan conv.Plan
+	if err == nil {
+		plan, err = a.iss.Conv.PlanComments(r.Context(), sub, after, limit)
+	}
+	if err != nil {
+		failPage(w, err)
+		return r, false
+	}
+	if r, good = a.talkSized(w, r, plan.Bytes, plan.Rows); !good {
+		return r, false
+	}
+	d, err := a.iss.Conv.Description(r.Context(), sub)
+	if err != nil {
+		failPage(w, err)
+		return r, false
+	}
+	j.Body, j.TextVersion = &d.Raw, textVersion(j.Title, d.Raw)
+	j.HiddenText = j.HiddenText || hiddenMarkdown(d.Raw, d.HTML)
+	counts, err := a.iss.Conv.Counts(r.Context(), sub.Project, sub.Kind, []string{sub.Key})
+	if err != nil {
+		failPage(w, err)
+		return r, false
+	}
+	j.Comments = counts[sub.Key]
+	comments, err := a.iss.Conv.ReadComments(r.Context(), sub, conv.Viewer{}, plan)
+	if err != nil {
+		failPage(w, err)
+		return r, false
+	}
+	for _, x := range comments {
+		cm := x.Comment
+		j.Thread = append(j.Thread, commentJSON{ID: cm.ID.String(), Author: assigneeJSON{Handle: cm.Author.Name, Kind: kindOf(cm.Author.Kind)}, Body: cm.Raw, HiddenText: hiddenMarkdown(cm.Raw, cm.HTML), CreatedAt: cm.CreatedAt, Reply: x.Reply})
+	}
+	if plan.Next != "" {
+		j.ThreadNextCursor = encodeCursor(plan.Next)
+	}
+	return r, true
+}
+
 type issueIn struct {
 	Title       *string   `json:"title,omitempty"`
 	Body        *string   `json:"body,omitempty"`
+	TextVersion *string   `json:"text_version,omitempty"` // la del detalle: title y body solo se escriben si siguen siendo esos
 	Kind        *string   `json:"kind,omitempty"`
 	State       *string   `json:"state,omitempty"`        // open | closed
 	Comment     *string   `json:"comment,omitempty"`      // solo con state=open: obligatorio para quien lo abrió (sin triaje) si lo cerró un cambio
@@ -365,16 +450,22 @@ type issueIn struct {
 	DuplicateOf *int      `json:"duplicate_of,omitempty"`
 	Labels      *[]string `json:"labels,omitempty"`
 	Assignees   *[]string `json:"assignees,omitempty"`
-	Milestone   *string   `json:"milestone,omitempty"` // título; "" lo quita
-	Status      *string   `json:"status,omitempty"`    // todo | doing | review
-	Locked      *bool     `json:"locked,omitempty"`
-	LockReason  *string   `json:"lock_reason,omitempty"`
-	Accepted    *bool     `json:"accepted,omitempty"`
-	Pinned      *bool     `json:"pinned,omitempty"`     // fijar o desfijar (hasta 3 por proyecto; un cerrado no se fija)
-	Parent      *int      `json:"parent,omitempty"`     // número del padre; 0 lo quita
-	SubIssues   *[]int    `json:"sub_issues,omitempty"` // números de los hijos (reemplaza a los actuales)
-	BlockedBy   *[]int    `json:"blocked_by,omitempty"` // los que lo bloquean
-	Blocking    *[]int    `json:"blocking,omitempty"`   // los que él bloquea
+	// Poner y quitar sin reemplazar la lista: no deshacen lo que otra persona puso entretanto. No van con labels ni assignees.
+	AddLabels       *[]string `json:"add_labels,omitempty"`
+	RemoveLabels    *[]string `json:"remove_labels,omitempty"`
+	AddAssignees    *[]string `json:"add_assignees,omitempty"`
+	RemoveAssignees *[]string `json:"remove_assignees,omitempty"`
+	Milestone       *string   `json:"milestone,omitempty"` // título; "" lo quita
+	Type            *string   `json:"type,omitempty"`      // tipo de issue por nombre; "" lo quita
+	Status          *string   `json:"status,omitempty"`    // todo | doing | review
+	Locked          *bool     `json:"locked,omitempty"`
+	LockReason      *string   `json:"lock_reason,omitempty"`
+	Accepted        *bool     `json:"accepted,omitempty"`
+	Pinned          *bool     `json:"pinned,omitempty"`     // fijar o desfijar (hasta 3 por proyecto; un cerrado no se fija)
+	Parent          *int      `json:"parent,omitempty"`     // número del padre; 0 lo quita
+	SubIssues       *[]int    `json:"sub_issues,omitempty"` // números de los hijos (reemplaza a los actuales)
+	BlockedBy       *[]int    `json:"blocked_by,omitempty"` // los que lo bloquean
+	Blocking        *[]int    `json:"blocking,omitempty"`   // los que él bloquea
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -441,9 +532,20 @@ func (a *API) issueCreate(w http.ResponseWriter, r *http.Request, c caller) {
 			}
 			ci.MilestoneID = &m.ID
 		}
-	} else if in.Labels != nil || in.Assignees != nil || in.Milestone != nil {
+	} else if in.Labels != nil || in.Assignees != nil || in.Milestone != nil || in.Type != nil {
 		a.deny(w, r, c, authz.ProjectLand, "project", p.ID.String())
 		return
+	}
+	if triage && in.Type != nil { // manda sobre el de la plantilla; "" abre sin tipo
+		ci.TypeID = nil
+		if strings.TrimSpace(*in.Type) != "" {
+			t, err := a.iss.Issues.TypeByName(r.Context(), cp.OrgID, *in.Type)
+			if err != nil {
+				a.failIssue(w, err)
+				return
+			}
+			ci.TypeID = &t.ID
+		}
 	}
 	i, err := a.iss.Issues.Create(r.Context(), cp, c.convActor(), ci)
 	if err != nil {
@@ -479,6 +581,47 @@ func (a *API) labelIDs(ctx context.Context, cp conv.Project, names []string) ([]
 	return out, nil
 }
 
+func (in issueIn) changesLists() bool {
+	return in.AddLabels != nil || in.RemoveLabels != nil || in.AddAssignees != nil || in.RemoveAssignees != nil
+}
+
+type listChange struct {
+	addLabels, removeLabels       []uuid.UUID
+	addAssignees, removeAssignees []string
+}
+
+// listChanges resuelve lo que se pone y se quita antes de cambiar nada: una etiqueta que no existe o alguien a quien no se
+// puede asignar no deja el issue a medias. Devuelve false si ya contestó.
+func (a *API) listChanges(ctx context.Context, w http.ResponseWriter, cp conv.Project, in issueIn) (listChange, bool) {
+	var out listChange
+	if (in.Labels != nil && (in.AddLabels != nil || in.RemoveLabels != nil)) || (in.Assignees != nil && (in.AddAssignees != nil || in.RemoveAssignees != nil)) {
+		fail(w, http.StatusBadRequest, "invalid_request", "labels y assignees reemplazan la lista: no van con add_* ni remove_*.")
+		return out, false
+	}
+	ids := func(names *[]string) ([]uuid.UUID, error) {
+		if names == nil || len(*names) == 0 {
+			return nil, nil
+		}
+		return a.labelIDs(ctx, cp, *names)
+	}
+	var err error
+	if out.addLabels, err = ids(in.AddLabels); err == nil {
+		out.removeLabels, err = ids(in.RemoveLabels)
+	}
+	if err == nil && in.AddAssignees != nil {
+		out.addAssignees = *in.AddAssignees
+		err = a.iss.Issues.CheckAssignees(ctx, cp, out.addAssignees)
+	}
+	if in.RemoveAssignees != nil {
+		out.removeAssignees = *in.RemoveAssignees
+	}
+	if err != nil {
+		a.failIssue(w, err)
+		return out, false
+	}
+	return out, true
+}
+
 func (a *API) issuePatch(w http.ResponseWriter, r *http.Request, c caller) {
 	org, p, cp, good := a.projectFor(w, r, c)
 	if !good {
@@ -507,7 +650,7 @@ func (a *API) issuePatch(w http.ResponseWriter, r *http.Request, c caller) {
 		a.deny(w, r, c, authz.ProjectLand, "project", p.ID.String())
 		return
 	}
-	if !triage && (in.Labels != nil || in.Assignees != nil || in.Milestone != nil || in.Kind != nil || in.Status != nil || in.Locked != nil || in.Accepted != nil || in.Pinned != nil || in.touchesRelations()) {
+	if !triage && (in.Labels != nil || in.Assignees != nil || in.changesLists() || in.Milestone != nil || in.Type != nil || in.Kind != nil || in.Status != nil || in.Locked != nil || in.Accepted != nil || in.Pinned != nil || in.touchesRelations()) {
 		a.deny(w, r, c, authz.ProjectLand, "project", p.ID.String())
 		return
 	}
@@ -565,14 +708,36 @@ func (a *API) issuePatch(w http.ResponseWriter, r *http.Request, c caller) {
 			}
 		}
 	}
+	if in.Type != nil && strings.TrimSpace(*in.Type) != "" { // antes de cambiar nada
+		if _, err := a.iss.Issues.TypeByName(ctx, cp.OrgID, *in.Type); !step(err) {
+			return
+		}
+	}
+	lists, good := a.listChanges(ctx, w, cp, in)
+	if !good {
+		return
+	}
 	warn := ""
+	bodyCtx := conv.WithGuard(ctx, a.iss.Issues.TextGuard(cp, n, actor, triage, false))
+	if in.TextVersion != nil && (in.Title != nil || in.Body != nil) {
+		body, good := sameText(w, r, a.iss.Conv, issues.Subject(cp, n), cur.Title, *in.TextVersion)
+		if !good {
+			return
+		}
+		// Se vuelve a mirar al escribir cada uno, ya con su fila bloqueada.
+		bodyCtx, ctx = conv.WithSeenText(bodyCtx, body), issues.WithSeenTitle(ctx, cur.Title)
+	}
+	// El texto antes que el título: si no entra (largo, cupo, ya es otro), tampoco cambia el título.
+	if in.Body != nil && !step(a.iss.Conv.SetDescription(bodyCtx, issues.Subject(cp, n), actor, *in.Body)) {
+		return
+	}
 	if in.Title != nil && !step(a.iss.Issues.SetTitleAs(ctx, cp, n, actor, triage, *in.Title)) {
 		return
 	}
-	if in.Body != nil && !step(a.iss.Conv.SetDescription(conv.WithGuard(ctx, a.iss.Issues.TextGuard(cp, n, actor, triage, false)), issues.Subject(cp, n), actor, *in.Body)) {
+	if in.Kind != nil && !step(a.iss.Issues.SetKind(ctx, cp, n, actor, *in.Kind)) {
 		return
 	}
-	if in.Kind != nil && !step(a.iss.Issues.SetKind(ctx, cp, n, actor, *in.Kind)) {
+	if in.Type != nil && !step(a.iss.Issues.SetType(ctx, cp, n, actor, *in.Type)) {
 		return
 	}
 	if in.Labels != nil {
@@ -627,6 +792,26 @@ func (a *API) issuePatch(w http.ResponseWriter, r *http.Request, c caller) {
 			if !step(a.iss.Issues.Assign(ctx, cp, n, actor, x)) {
 				return
 			}
+		}
+	}
+	for _, id := range lists.removeLabels {
+		if _, err := a.iss.Labels.Remove(ctx, issues.Subject(cp, n), id, actor); !step(err) {
+			return
+		}
+	}
+	for _, id := range lists.addLabels {
+		if _, err := a.iss.Labels.Apply(ctx, issues.Subject(cp, n), id, actor); !step(err) {
+			return
+		}
+	}
+	for _, x := range lists.removeAssignees {
+		if !step(a.iss.Issues.Unassign(ctx, cp, n, actor, x)) {
+			return
+		}
+	}
+	for _, x := range lists.addAssignees {
+		if !step(a.iss.Issues.Assign(ctx, cp, n, actor, x)) {
+			return
 		}
 	}
 	if in.Milestone != nil {
@@ -790,6 +975,57 @@ func (a *API) milestoneList(w http.ResponseWriter, r *http.Request, c caller) {
 	if pg, good := paginate(w, r, out, func(m milestoneJSON) string { return m.ID }, seqKey); good {
 		ok(w, pg)
 	}
+}
+
+type milestonePointJSON struct {
+	Day    string `json:"day"` // AAAA-MM-DD (UTC)
+	Total  int    `json:"total_issues"`
+	Closed int    `json:"closed_issues"`
+}
+
+type milestoneDetailJSON struct {
+	Milestone milestoneJSON        `json:"milestone"`
+	State     string               `json:"state"` // qué lista viene en issues: open | closed
+	Page      int                  `json:"page"`
+	Pages     int                  `json:"pages"`
+	Issues    []issueJSON          `json:"issues"`
+	Chart     []milestonePointJSON `json:"chart"`
+}
+
+// milestoneGet es el hito con una página de sus issues (las abiertas, en el orden puesto a mano) y los puntos de la gráfica.
+func (a *API) milestoneGet(w http.ResponseWriter, r *http.Request, c caller) {
+	org, p, cp, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		fail(w, http.StatusNotFound, "not_found", "No existe ese hito.")
+		return
+	}
+	state := r.URL.Query().Get("state")
+	if state != "" && state != "open" && state != "closed" {
+		fail(w, http.StatusBadRequest, "invalid_request", "state debe ser open o closed.")
+		return
+	}
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	d, err := a.iss.Issues.MilestoneDetail(r.Context(), cp, id, state, page)
+	if errors.Is(err, issues.ErrMilestone) {
+		fail(w, http.StatusNotFound, "not_found", "No existe ese hito.")
+		return
+	} else if err != nil {
+		a.failIssue(w, err)
+		return
+	}
+	out := milestoneDetailJSON{Milestone: milestoneView(d.Milestone), State: d.State, Page: d.Page, Pages: d.Pages,
+		Issues: []issueJSON{}, Chart: []milestonePointJSON{}}
+	for _, i := range d.Issues {
+		out.Issues = append(out.Issues, issueView(a.base(org, p), i))
+	}
+	for _, x := range d.Points {
+		out.Chart = append(out.Chart, milestonePointJSON{Day: x.Day.Format(time.DateOnly), Total: x.Total, Closed: x.Closed})
+	}
+	ok(w, out)
 }
 
 type milestoneIn struct {

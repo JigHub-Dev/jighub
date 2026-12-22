@@ -3,8 +3,12 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"io"
+	"net/http"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"jighub/internal/api"
 	"jighub/internal/authz"
@@ -145,6 +149,14 @@ func (m *markJig) MarkDelete(_ context.Context, _, name, _, _ string) error {
 	return &jigd.Error{Code: "Forbidden", Message: "ese marcador está protegido"}
 }
 
+func (f *fixture) maintains(t *testing.T, u store.User, p store.Project) {
+	t.Helper()
+	err := f.q.SetProjectUserRole(context.Background(), store.SetProjectUserRoleParams{OrgID: f.org.ID, ProjectID: p.ID, UserID: &u.ID, Role: "maintainer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (f *fixture) withReleases(t *testing.T) {
 	t.Helper()
 	tr := trunks.New(f.q, &markJig{max: 4})
@@ -155,6 +167,8 @@ func (f *fixture) withReleases(t *testing.T) {
 			return trunks.PrincipalState{Tip: 6, Green: 6}, nil
 		},
 		Refresh: func(context.Context, store.Project, uint64) bool { return true },
+		Slot:    func(uuid.UUID, uuid.UUID, string) (func(), bool) { return func() {}, true },
+		Body:    func(_ http.ResponseWriter, r io.Reader) io.Reader { return r },
 		Mtime: func(context.Context, store.Project, uint64) time.Time {
 			return time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 		},
@@ -181,6 +195,19 @@ func TestReleasesAPI(t *testing.T) {
 	}
 	if code, o, _ := f.send("POST", base+"/releases", reader, `{"tag":"v0.1"}`); code != 403 || errCode(o) != "forbidden" {
 		t.Fatalf("solo lectura: %d %v", code, o)
+	}
+	// Generar notas pide land y no guarda nada.
+	if code, _, _ := f.send("POST", base+"/releases/generate-notes", "", `{}`); code != 401 {
+		t.Fatalf("notas sin token: %d", code)
+	}
+	if code, o, _ := f.send("POST", base+"/releases/generate-notes", reader, `{}`); code != 403 || errCode(o) != "forbidden" {
+		t.Fatalf("notas con solo lectura: %d %v", code, o)
+	}
+	if code, o, _ := f.send("POST", base+"/releases/generate-notes", maint, `{"tx":4}`); code != 200 || o["tx"] != float64(4) || o["notes"] == nil {
+		t.Fatalf("notas: %d %v", code, o)
+	}
+	if code, o, _ := f.send("POST", base+"/releases/generate-notes", maint, `{"previous_tag":"no-existe"}`); code != 422 {
+		t.Fatalf("notas desde una que no existe: %d %v", code, o)
 	}
 	// Un borrador solo lo ven quienes pueden hacer land.
 	code, o, _ := f.send("POST", base+"/releases", maint, `{"tag":"v0.1","title":"Primera","notes":"Notas **dos**.","tx":4}`)
@@ -266,6 +293,50 @@ func TestReleasesAPI(t *testing.T) {
 	}
 	if code, _, _, _ := f.get(base+"/releases/v9", ""); code != 404 {
 		t.Fatalf("inexistente: %d", code)
+	}
+}
+
+// Un nombre protegido pide mantener, también por la API y al publicar una versión; un token sin project.settings no hereda el rol.
+func TestProtectedMarkersAPI(t *testing.T) {
+	f := setup(t)
+	f.withReleases(t)
+	f.maintains(t, f.ana, f.pub) // project.settings lo pide quien mantiene; en el proyecto abierto ana solo contribuye
+	base := "/api/v1/projects/acme/abierto"
+	short := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectLand)
+	full := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectLand, authz.ProjectSettings)
+
+	if code, o, _ := f.send("PUT", base+"/protected-markers", short, `{"patterns":["v*"]}`); code != 403 {
+		t.Fatalf("ajuste sin project.settings: %d %v", code, o)
+	}
+	if code, o, _ := f.send("PUT", base+"/protected-markers", full, `{}`); code != 422 {
+		t.Fatalf("sin lista: %d %v", code, o)
+	}
+	if code, o, _ := f.send("PUT", base+"/protected-markers", full, `{"patterns":["v?"]}`); code != 422 {
+		t.Fatalf("patrón malo: %d %v", code, o)
+	}
+	if code, o, _ := f.send("PUT", base+"/protected-markers", full, `{"patterns":["V*"]}`); code != 200 {
+		t.Fatalf("guardar: %d %v", code, o)
+	}
+	if code, o, _, _ := f.get(base+"/protected-markers", ""); code != 200 || len(o["patterns"].([]any)) != 1 || o["patterns"].([]any)[0] != "v*" {
+		t.Fatalf("leer: %d %v", code, o)
+	}
+	if code, o, _ := f.send("POST", base+"/markers", short, `{"name":"v1","kind":"fixed","tx":2,"reason":"x"}`); code != 403 || errCode(o) != "forbidden" {
+		t.Fatalf("marcador protegido: %d %v", code, o)
+	}
+	if code, o, _ := f.send("POST", base+"/releases", short, `{"tag":"v2","publish":true}`); code != 403 || errCode(o) != "forbidden" {
+		t.Fatalf("publicar al crear: %d %v", code, o)
+	}
+	if code, o, _ := f.send("POST", base+"/releases", short, `{"tag":"v3"}`); code != 201 {
+		t.Fatalf("un borrador se guarda: %d %v", code, o)
+	}
+	if code, o, _ := f.send("POST", base+"/releases/v3/publish", short, ""); code != 403 {
+		t.Fatalf("publicar borrador: %d %v", code, o)
+	}
+	if code, o, _ := f.send("DELETE", base+"/releases/v3", short, ""); code != 403 {
+		t.Fatalf("borrar borrador: %d %v", code, o)
+	}
+	if code, o, _ := f.send("POST", base+"/releases/v3/publish", full, ""); code != 200 {
+		t.Fatalf("quien mantiene publica: %d %v", code, o)
 	}
 }
 

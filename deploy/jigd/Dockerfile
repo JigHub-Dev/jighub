@@ -10,8 +10,10 @@ WORKDIR /src
 COPY . .
 # Vacío = todos los núcleos; con poca memoria, --build-arg CARGO_BUILD_JOBS=N.
 ARG CARGO_BUILD_JOBS
+# El @N de jig (C si es de un tronco de versión): jigd lo dice en «ping». Sin pasarlo, no dice ninguno.
+ARG JIG_BUILD_TX
 # rust-toolchain.toml del código de jig fija la versión; rustup la instala sola.
-RUN cargo build --locked --release -p jig -p jig-server \
+RUN cargo build --locked --release --workspace --bin jig --bin jigd \
  && mkdir -p /out && cp target/release/jig target/release/jigd /out/
 
 FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c

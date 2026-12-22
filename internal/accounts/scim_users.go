@@ -26,6 +26,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/miembros"
 	"jighub/internal/notify"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
@@ -469,6 +470,9 @@ func (s *Service) ScimCreateUser(ctx context.Context, p ScimPrincipal, in ScimUs
 			r := target.MemberRole
 			stored = &r
 		case target.MemberRole == "" && active:
+			if err := RefuseVetoed(ctx, q, p.Org.ID, target.ID); err != nil {
+				return err
+			}
 			if err := s.Quota.Check(ctx, q, p.Org.ID, quota.Members, 1); err != nil {
 				return AsQuotaError(err)
 			}
@@ -482,7 +486,7 @@ func (s *Service) ScimCreateUser(ctx context.Context, p ScimPrincipal, in ScimUs
 				if inv.ID != uuid.Nil { // quien rechazó hace poco se queda sin ella
 					detail["invitada"] = true
 				}
-			} else if err := q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: p.Org.ID, UserID: target.ID, Role: string(role)}); err != nil {
+			} else if err := miembros.Poner(ctx, q, store.UpsertOrgMemberParams{OrgID: p.Org.ID, UserID: target.ID, Role: string(role)}); err != nil {
 				return err
 			}
 		case target.MemberRole == "":
@@ -660,6 +664,9 @@ func (s *Service) ScimUpdateUser(ctx context.Context, p ScimPrincipal, id uuid.U
 			if row.DisabledAt.Valid {
 				return invalid("Esa cuenta está desactivada por el administrador de la instalación: SCIM no puede reactivarla.")
 			}
+			if err := RefuseVetoed(ctx, q, p.Org.ID, id); err != nil {
+				return err
+			}
 			// A quien salió por su cuenta no la devuelve el directorio (las cuentas que él creó sí son suyas).
 			if row.LeftBySelf && !row.ScimCreated {
 				return forbidden("Esa persona salió de la organización por su cuenta: para volver, invítala.")
@@ -697,13 +704,13 @@ func (s *Service) ScimUpdateUser(ctx context.Context, p ScimPrincipal, id uuid.U
 				}
 				break
 			}
-			if err := q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: p.Org.ID, UserID: id, Role: string(role)}); err != nil {
+			if err := miembros.Poner(ctx, q, store.UpsertOrgMemberParams{OrgID: p.Org.ID, UserID: id, Role: string(role)}); err != nil {
 				return err
 			}
 			changed["activo"] = true
 			changed["rol"] = role
 		case member && wantRole != "" && string(wantRole) != row.MemberRole:
-			if err := q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: p.Org.ID, UserID: id, Role: string(wantRole)}); err != nil {
+			if err := miembros.Poner(ctx, q, store.UpsertOrgMemberParams{OrgID: p.Org.ID, UserID: id, Role: string(wantRole)}); err != nil {
 				return err
 			}
 			changed["rol_antes"], changed["rol"] = row.MemberRole, wantRole

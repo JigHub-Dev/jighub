@@ -23,10 +23,11 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/avatar"
 	"jighub/internal/db"
+	"jighub/internal/miembros"
+	"jighub/internal/purgados"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/scope"
-	"jighub/internal/secret"
 	"jighub/internal/store"
 )
 
@@ -173,12 +174,19 @@ type Service struct {
 	// contacto público que se le da a quien no puede.
 	EnterpriseAdminOnly bool
 	Contact             string
+	// TransferFits dice si al dueño de la organización `to` le cabe un proyecto que se le traspasa; ProjectMoved reparte el
+	// espacio después (traspaso.go). nil: sin topes de espacio.
+	TransferFits func(ctx context.Context, p store.Project, to uuid.UUID) error
+	ProjectMoved func(ctx context.Context, p store.Project)
 	// RunnerRevoked avisa a jigd de un runner que se revocó al cortar un acceso (cortar.go). nil: no se avisa a nadie.
 	RunnerRevoked func(ctx context.Context, runner uuid.UUID, reason string)
 	// MaxAccounts es el tope de cuentas de la instalación (0: sin tope); lo aplica NewDirectoryAccount.
 	MaxAccounts int
 	// SignupsPerDay es el tope de altas por día (0: sin tope); también lo aplica NewDirectoryAccount.
 	SignupsPerDay int
+	// Purged anota las imágenes de issues que se van con una cuenta borrada, para que un respaldo anterior no las devuelva
+	// (baja.go). nil: no se anota.
+	Purged *purgados.List
 	// NewDirectoryAccount decide si el SCIM de una organización que no puso la administración puede crear otra cuenta
 	// (auth.DirectoryAccount: modo de registro, tope, límite por IP y cupo diario). nil: no puede.
 	NewDirectoryAccount func(ctx context.Context, q store.Querier, org uuid.UUID, by *uuid.UUID, ip string) error
@@ -204,16 +212,18 @@ var (
 
 // Reserved son los nombres que no pueden ser una organización ni un usuario porque son rutas de jighub.
 var Reserved = map[string]bool{
-	"legal": true, "reportar": true,
+	"legal": true, "reportar": true, "aplicaciones": true,
 	"static": true, "assets": true, "sso": true, "enlace": true, "entrar": true, "registro": true, "recuperar": true, "salir": true, "salud": true,
 	"proyectos": true, "ajustes": true, "api": true, "orgs": true, "oauth": true, "invitacion": true, "admin": true, "mcp": true,
-	"jighub": true, "well-known": true, "agentes": true, "equipos": true, "colecciones": true, "para-empezar": true, "buscar": true, "actividad": true, "insignias": true,
-	"scim": true, "para-mirar": true, "avisos": true, "issues": true, "tableros": true, "nuevo": true, "importar": true,
-	"importaciones": true, "moderacion": true, "migrar": true, "migraciones": true, "hooks": true, "dispositivo": true, "listo": true, "metrics": true, "sitemap": true, "paleta": true,
-	"bienvenida": true, "ayuda": true, "avatar": true,
+	"jighub": true, "well-known": true, "agentes": true, "equipos": true, "colecciones": true, "fragmentos": true, "para-empezar": true, "buscar": true, "actividad": true, "insignias": true, "hoy": true, "preguntas": true,
+	"scim": true, "para-mirar": true, "avisos": true, "issues": true, "propuestas": true, "tableros": true, "nuevo": true, "importar": true,
+	"importaciones": true, "moderacion": true, "migrar": true, "migraciones": true, "traer": true, "hooks": true, "dispositivo": true, "listo": true, "metrics": true, "sitemap": true, "paleta": true,
+	"bienvenida": true, "ayuda": true, "avatar": true, "push": true, "pwa": true,
 	// Lo sirve el proxy fuera de la aplicación (instalador de jig y, con jigd abierto, su API).
 	"descargas": true,
-	"v1":        true,
+	// Registros de paquetes (/registry/npm/, /registry/generic/).
+	"registry": true,
+	"v1":       true,
 }
 
 // ValidHandle comprueba el nombre de un usuario, agente u organización.
@@ -248,7 +258,7 @@ func (s *Service) txIn(ctx context.Context, org *uuid.UUID, fn func(ctx context.
 	in, end := db.WithTx(ctx, tx)
 	defer end()
 	if err := fn(in, store.New(tx)); err != nil {
-		return err
+		return asVetoed(err) // la base no da acceso a quien la organización vetó, sea cual sea el camino
 	}
 	return tx.Commit(ctx)
 }
@@ -313,7 +323,7 @@ func (s *Service) newOrg(ctx context.Context, actor authz.Actor, ip, slug, name 
 		if _, err = q.PinOrg(ctx, org.ID.String()); err != nil {
 			return err
 		}
-		if err = q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: org.ID, UserID: actor.ID, Role: string(authz.RoleOwner)}); err != nil {
+		if err = miembros.Poner(ctx, q, store.UpsertOrgMemberParams{OrgID: org.ID, UserID: actor.ID, Role: string(authz.RoleOwner)}); err != nil {
 			return err
 		}
 		if err = q.AddOrgOrigin(ctx, store.AddOrgOriginParams{OrganizationID: org.ID, CreatedBy: actor.ID, Personal: personal}); err != nil {
@@ -381,6 +391,13 @@ func (s *Service) AddMember(ctx context.Context, c Caller, org store.Organizatio
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
+		roots := []uuid.UUID{u.ID}
+		if u.ResponsibleUserID != nil {
+			roots = append(roots, *u.ResponsibleUserID)
+		}
+		if err := RefuseVetoed(ctx, q, org.ID, roots...); err != nil {
+			return err
+		}
 		if err := s.Quota.Check(ctx, q, org.ID, res, 1); err != nil {
 			return AsQuotaError(err)
 		}
@@ -398,8 +415,13 @@ func (s *Service) AddMember(ctx context.Context, c Caller, org store.Organizatio
 		if offerOwner(c, u.ID, role) { // entra sin el cargo y lo acepta después
 			granted = authz.RoleMaintainer
 		}
-		if err := q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: org.ID, UserID: u.ID, Role: string(granted)}); err != nil {
+		if err := miembros.Poner(ctx, q, store.UpsertOrgMemberParams{OrgID: org.ID, UserID: u.ID, Role: string(granted)}); err != nil {
 			return err
+		}
+		if c.Actor.Admin {
+			if err := q.MarkOrgMemberByAdmin(ctx, store.MarkOrgMemberByAdminParams{OrgID: org.ID, UserID: u.ID}); err != nil {
+				return err
+			}
 		}
 		if granted != role {
 			if err := q.OfferOrgOwnership(ctx, store.OfferOrgOwnershipParams{OrgID: org.ID, UserID: u.ID, OfferedBy: c.Actor.ID}); err != nil {
@@ -448,7 +470,7 @@ func (s *Service) SetMemberRole(ctx context.Context, c Caller, org store.Organiz
 			return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.MemberRole, ResourceKind: "user", ResourceID: u.Handle, IP: c.IP,
 				Detail: map[string]any{"antes": old, "después": old, "propuesto": role}}.By(c.Actor))
 		}
-		if err := q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: org.ID, UserID: userID, Role: string(role)}); err != nil {
+		if err := miembros.Poner(ctx, q, store.UpsertOrgMemberParams{OrgID: org.ID, UserID: userID, Role: string(role)}); err != nil {
 			return err
 		}
 		if err := q.ClearOwnerOffer(ctx, store.ClearOwnerOfferParams{OrgID: org.ID, UserID: userID}); err != nil {
@@ -490,9 +512,22 @@ func (s *Service) RemoveMember(ctx context.Context, c Caller, org store.Organiza
 				return conflict("La organización se quedaría sin dueño: propón a otro y espera a que lo acepte.")
 			}
 		}
+		// Irse es cosa de cada quien; a una dueña el directorio no la puede quitar.
+		if !selfLeave && old != string(authz.RoleOwner) {
+			if err := refuseDirectoryOrgMember(ctx, q, org.ID, userID); err != nil {
+				return err
+			}
+		}
 		by := c.Actor.ID
 		if cut, err = expel(ctx, q, Cut{User: userID, By: &by, Org: &org.ID, Reason: reason}); err != nil {
 			return err
+		}
+		if !selfLeave { // expulsada: puede guardar un enlace sin usar
+			n, err := annulUnclaimed(ctx, q, org.ID, u)
+			if err != nil {
+				return err
+			}
+			cut.Invitations += n
 		}
 		if err := q.SetOrgLeftBySelf(ctx, store.SetOrgLeftBySelfParams{OrgID: org.ID, UserID: userID, Departed: selfLeave}); err != nil {
 			return err
@@ -507,128 +542,6 @@ func (s *Service) RemoveMember(ctx context.Context, c Caller, org store.Organiza
 		s.NotifyRevokedRunners(ctx, cut.Runners, reason)
 	}
 	return err
-}
-
-const invitationTTL = 7 * 24 * time.Hour
-
-// CreateInvitation emite un enlace de un solo uso para sumar a alguien nuevo. Devuelve el secreto: solo existe ahora.
-func (s *Service) CreateInvitation(ctx context.Context, c Caller, org store.Organization, role authz.Role, note string) (string, store.OrgInvitation, error) {
-	if err := s.must(ctx, c, authz.OrgMembersManage, authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
-		return "", store.OrgInvitation{}, err
-	}
-	if !role.Valid() || role == authz.RoleOwner {
-		return "", store.OrgInvitation{}, invalid("Una invitación da lector, contribuidor o mantenedor; el dueño se nombra después.")
-	}
-	token := secret.New("jh_inv_", 32)
-	var inv store.OrgInvitation
-	can := s.allowed(c, authz.OrgMembersManage, authz.OrgRes(org.ID), org.ID, "org", org.Slug)
-	err := s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) (err error) {
-		if err = s.Quota.Check(ctx, q, org.ID, quota.Members, 1); err != nil {
-			return AsQuotaError(err)
-		}
-		by := c.Actor.ID
-		if inv, err = q.CreateInvitation(ctx, store.CreateInvitationParams{
-			OrgID: org.ID, Role: string(role), Note: strings.TrimSpace(note), TokenHash: secret.Hash(token), CreatedBy: &by, ExpiresAt: ts(s.now().Add(invitationTTL)),
-		}); err != nil {
-			return err
-		}
-		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.InvitationCreated, ResourceKind: "invitation", ResourceID: inv.ID.String(), IP: c.IP,
-			Detail: map[string]any{"rol": role}}.By(c.Actor))
-	})
-	QuotaRejected(ctx, s.q, err, audit.Event{IP: c.IP}.By(c.Actor))
-	return token, inv, err
-}
-
-// RevokeInvitation anula una invitación pendiente.
-func (s *Service) RevokeInvitation(ctx context.Context, c Caller, org store.Organization, id uuid.UUID) error {
-	if err := s.must(ctx, c, authz.OrgMembersManage, authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
-		return err
-	}
-	can := s.allowed(c, authz.OrgMembersManage, authz.OrgRes(org.ID), org.ID, "org", org.Slug)
-	return s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) error {
-		n, err := q.RevokeInvitation(ctx, store.RevokeInvitationParams{ID: id, OrgID: org.ID})
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return notFound("Esa invitación ya no está pendiente.")
-		}
-		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.InvitationRevoked, ResourceKind: "invitation", ResourceID: id.String(), IP: c.IP}.By(c.Actor))
-	})
-}
-
-// LookupInvitation devuelve la invitación vigente de un secreto y la organización a la que invita.
-func (s *Service) LookupInvitation(ctx context.Context, token string) (store.OrgInvitation, store.Organization, error) {
-	inv, err := s.q.GetInvitationByHash(ctx, secret.Hash(token))
-	if err != nil {
-		return inv, store.Organization{}, notFound("Esa invitación no existe, ya se usó o venció.")
-	}
-	org, err := s.q.GetOrg(ctx, inv.OrgID)
-	return inv, org, err
-}
-
-// AcceptInvitation suma a quien la pide (una cuenta que ya entró) a la organización de la invitación.
-func (s *Service) AcceptInvitation(ctx context.Context, c Caller, token string) (store.Organization, error) {
-	if !c.Actor.IsHuman() {
-		return store.Organization{}, s.denied(ctx, c, nil, "org.invitation.accept", "invitation", "")
-	}
-	inv, org, err := s.LookupInvitation(ctx, token)
-	if err != nil {
-		return org, err
-	}
-	u, err := s.q.GetUser(ctx, c.Actor.ID)
-	if err != nil {
-		return org, notFound("La cuenta no existe.")
-	}
-	err = s.tx(ctx, &org.ID, func(q *store.Queries) error {
-		if cur, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: u.ID}); err == nil {
-			return conflict("Ya eres de %s (con el rol %s).", org.Name, authz.Role(cur).Label())
-		}
-		return ConsumeInvitation(ctx, q, s.gate(), inv, u, c.IP)
-	})
-	QuotaRejected(ctx, s.q, err, audit.Event{IP: c.IP}.By(c.Actor))
-	return org, err
-}
-
-// gate es la puerta de cuotas como JoinGate; nil si no hay cuotas.
-func (s *Service) gate() JoinGate {
-	if s.Quota == nil {
-		return nil
-	}
-	return s.Quota
-}
-
-// ConsumeInvitation usa la invitación dentro de la transacción q: marca el uso y suma a la cuenta a la organización.
-// gate (puede ser nil) comprueba la cuota de miembros del plan; si no hay plaza devuelve un error de clase KindQuota y no cambia nada.
-func ConsumeInvitation(ctx context.Context, q *store.Queries, gate JoinGate, inv store.OrgInvitation, user store.User, ip string) error {
-	// El cerrojo de la organización, el mismo que toma la baja SCIM: o la baja ya está y se ve, o esta entrada ya está y la baja
-	// la quita.
-	if _, err := q.LockOrgForQuota(ctx, inv.OrgID); err != nil {
-		return err
-	}
-	// La baja por SCIM manda: un enlace que quedó sin usar no devuelve a quien el proveedor quitó.
-	if off, err := q.ScimDeactivatedForJoin(ctx, store.ScimDeactivatedForJoinParams{OrgID: inv.OrgID, UserID: user.ID}); err != nil {
-		return err
-	} else if off {
-		return forbidden("El proveedor de identidad de la organización dio de baja esta cuenta: la invitación no la devuelve. Tiene que reactivarla allí.")
-	}
-	if gate != nil {
-		if err := gate.CheckJoin(ctx, q, inv.OrgID); err != nil {
-			return AsQuotaError(err)
-		}
-	}
-	n, err := q.UseInvitation(ctx, store.UseInvitationParams{ID: inv.ID, UsedBy: &user.ID})
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return notFound("Esa invitación ya se usó o venció.")
-	}
-	if err := q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: inv.OrgID, UserID: user.ID, Role: inv.Role}); err != nil {
-		return err
-	}
-	return audit.Write(ctx, q, audit.Event{OrgID: &inv.OrgID, ActorID: user.ID, ActorKind: user.Kind, Action: audit.InvitationUsed,
-		ResourceKind: "invitation", ResourceID: inv.ID.String(), IP: ip, Detail: map[string]any{"rol": inv.Role}})
 }
 
 // ---- equipos ----
@@ -661,7 +574,7 @@ func (s *Service) CreateTeam(ctx context.Context, c Caller, org store.Organizati
 	return t, err
 }
 
-// DeleteTeam borra un equipo (y con él los accesos que daba a proyectos).
+// DeleteTeam borra un equipo (y con él los accesos que daba a proyectos). Sus subequipos quedan sin padre.
 func (s *Service) DeleteTeam(ctx context.Context, c Caller, org store.Organization, teamID uuid.UUID) error {
 	if err := s.must(ctx, c, authz.OrgTeamsManage, authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
 		return err
@@ -672,10 +585,15 @@ func (s *Service) DeleteTeam(ctx context.Context, c Caller, org store.Organizati
 		if err != nil || t.OrgID != org.ID {
 			return notFound("Ese equipo no existe.")
 		}
+		children, err := childSlugs(ctx, q, org.ID, teamID)
+		if err != nil {
+			return err
+		}
 		if _, err := q.DeleteTeam(ctx, store.DeleteTeamParams{ID: teamID, OrgID: org.ID}); err != nil {
 			return err
 		}
-		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.TeamDeleted, ResourceKind: "team", ResourceID: t.Slug, IP: c.IP}.By(c.Actor))
+		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.TeamDeleted, ResourceKind: "team", ResourceID: t.Slug, IP: c.IP,
+			Detail: withOrphans(nil, children)}.By(c.Actor))
 	})
 }
 
@@ -702,35 +620,28 @@ func teamWithinReach(ctx context.Context, q *store.Queries, actor authz.Actor, t
 	return nil
 }
 
-// AddTeamMember suma a un miembro de la organización a un equipo. Quien lo hace tiene que tener ya lo que el equipo da.
+// AddTeamMember suma a un miembro de la organización a un equipo. Lo hace quien administra equipos o un mantenedor de ese
+// equipo (equipos_peticiones.go), y en los dos casos tiene que tener ya lo que el equipo da.
 func (s *Service) AddTeamMember(ctx context.Context, c Caller, org store.Organization, teamID uuid.UUID, handle string) error {
-	if err := s.must(ctx, c, authz.OrgTeamsManage, authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
+	can, byMaintainer, err := s.teamMembersPermit(ctx, c, org, teamID)
+	if err != nil {
 		return err
 	}
 	u, err := s.userByHandle(ctx, handle)
 	if err != nil {
 		return err
 	}
-	can := s.allowed(c, authz.OrgTeamsManage, authz.OrgRes(org.ID), org.ID, "org", org.Slug)
 	err = s.locked(ctx, org.ID, can, receivers(u), func(ctx context.Context, q *store.Queries) error {
-		t, err := q.GetTeam(ctx, teamID)
-		if err != nil || t.OrgID != org.ID {
-			return notFound("Ese equipo no existe.")
+		if byMaintainer {
+			if err := stillMaintains(ctx, q, c, org.ID, teamID); err != nil {
+				return err
+			}
 		}
-		if _, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: u.ID}); err != nil {
-			return invalid("@%s no es de la organización: súmalo primero como miembro.", u.Handle)
-		}
-		if err := stillEnabled(ctx, q, u.ID); err != nil {
+		t, err := teamOf(ctx, q, org.ID, teamID)
+		if err != nil {
 			return err
 		}
-		if err := teamWithinReach(ctx, q, c.Actor, teamID); err != nil {
-			return err
-		}
-		if err := q.AddTeamMember(ctx, store.AddTeamMemberParams{TeamID: teamID, OrgID: org.ID, UserID: u.ID}); err != nil {
-			return err
-		}
-		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.TeamMemberAdded, ResourceKind: "team", ResourceID: t.Slug, IP: c.IP,
-			Detail: map[string]any{"usuario": u.Handle}}.By(c.Actor))
+		return addToTeam(ctx, q, c, org, t, u, byMaintainer)
 	})
 	if errors.Is(err, errTeamAbove) {
 		_ = s.denied(ctx, c, &org.ID, authz.ProjectAccess, "org", org.Slug) // solo el rastro: el motivo es el de errTeamAbove
@@ -738,16 +649,31 @@ func (s *Service) AddTeamMember(ctx context.Context, c Caller, org store.Organiz
 	return err
 }
 
-// RemoveTeamMember saca a alguien de un equipo.
+// RemoveTeamMember saca a alguien de un equipo, y con ello deja de mantenerlo.
 func (s *Service) RemoveTeamMember(ctx context.Context, c Caller, org store.Organization, teamID, userID uuid.UUID) error {
-	if err := s.must(ctx, c, authz.OrgTeamsManage, authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
+	can, byMaintainer, err := s.teamMembersPermit(ctx, c, org, teamID)
+	if err != nil {
 		return err
 	}
-	can := s.allowed(c, authz.OrgTeamsManage, authz.OrgRes(org.ID), org.ID, "org", org.Slug)
 	return s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) error {
-		t, err := q.GetTeam(ctx, teamID)
-		if err != nil || t.OrgID != org.ID {
-			return notFound("Ese equipo no existe.")
+		if byMaintainer {
+			if err := stillMaintains(ctx, q, c, org.ID, teamID); err != nil {
+				return err
+			}
+		}
+		t, err := teamOf(ctx, q, org.ID, teamID)
+		if err != nil {
+			return err
+		}
+		if byMaintainer {
+			if fed, err := providerFills(ctx, q, org.ID, teamID); err != nil {
+				return err
+			} else if fed {
+				return errTeamFedNoChange
+			}
+		}
+		if err := refuseDirectoryMember(ctx, q, org.ID, teamID, userID); err != nil {
+			return err
 		}
 		if n, err := q.RemoveTeamMember(ctx, store.RemoveTeamMemberParams{TeamID: teamID, UserID: userID}); err != nil {
 			return err
@@ -815,6 +741,9 @@ func (s *Service) CreateProject(ctx context.Context, c Caller, org store.Organiz
 			if err = CheckOrgAllows(fresh, visibility); err != nil {
 				return err
 			}
+		}
+		if err = CheckVisibilityRule(ctx, q, org.ID, visibility); err != nil {
+			return err
 		}
 		if err = s.Quota.Check(ctx, q, org.ID, quota.Projects, 1); err != nil {
 			return AsQuotaError(err)
@@ -890,7 +819,7 @@ func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, 
 	var out store.Project
 	var before string // la de ahora, con la fila bloqueada: la de `p` puede ser vieja
 	err := s.tx(ctx, &p.OrgID, func(q *store.Queries) (err error) {
-		if visibility == authz.VisPublic {
+		if visibility != authz.VisPrivate { // contra un cambio de las reglas de la organización (reglas.go)
 			if _, err := q.LockOrgForQuota(ctx, p.OrgID); err != nil {
 				return err
 			}
@@ -926,6 +855,9 @@ func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, 
 			var pe *pgconn.PgError
 			if errors.As(err, &pe) && pe.ConstraintName == "jighub_tope_de_copia" {
 				return errAboveOrigin
+			}
+			if errors.As(err, &pe) && pe.ConstraintName == "jighub_regla_de_visibilidad" {
+				return errAboveRule
 			}
 			return err
 		}
@@ -988,8 +920,13 @@ func (s *Service) UpdateProject(ctx context.Context, c Caller, p store.Project, 
 }
 
 // SetProjectUserRole da (o cambia) el rol de una cuenta en un proyecto. Un agente nunca es dueño del proyecto. En la nube, a
-// quien no es de la organización ni tiene ya un acceso a su nombre se le invita.
+// quien no es de la organización ni tiene ya un acceso a su nombre se le invita. La fecha que tuviera el acceso se conserva.
 func (s *Service) SetProjectUserRole(ctx context.Context, c Caller, p store.Project, handle string, role authz.Role) error {
+	return s.SetProjectUserRoleUntil(ctx, c, p, handle, role, nil)
+}
+
+// SetProjectUserRoleUntil es SetProjectUserRole con la fecha en que caduca el acceso (nil: la que tuviera, o ninguna).
+func (s *Service) SetProjectUserRoleUntil(ctx context.Context, c Caller, p store.Project, handle string, role authz.Role, until *time.Time) error {
 	if !role.Valid() {
 		return invalid("Elige un rol.")
 	}
@@ -1007,6 +944,10 @@ func (s *Service) SetProjectUserRole(ctx context.Context, c Caller, p store.Proj
 	if u.DisabledAt.Valid {
 		return invalid("Esa cuenta está desactivada.")
 	}
+	if err := s.checkAccessDate(until, role); err != nil {
+		return err
+	}
+	var runners []uuid.UUID
 	can := permit{
 		actor: c.Actor.ID,
 		may:   func(ctx context.Context, az *authz.Authorizer) bool { return az.CanGrant(ctx, c.Actor, p, u, role) },
@@ -1014,27 +955,38 @@ func (s *Service) SetProjectUserRole(ctx context.Context, c Caller, p store.Proj
 			return s.denied(ctx, c, &p.OrgID, authz.ProjectAccess, "project", p.Slug)
 		},
 	}
-	return s.locked(ctx, p.OrgID, can, receivers(u), func(ctx context.Context, q *store.Queries) error {
+	err = s.locked(ctx, p.OrgID, can, receivers(u), func(ctx context.Context, q *store.Queries) (err error) {
 		if err := stillEnabled(ctx, q, u.ID); err != nil {
 			return err
 		}
 		by := c.Actor.ID
+		if runners, err = retireExpired(ctx, q, p, u); err != nil {
+			return err
+		}
 		if ask, err := s.mustAcceptProject(ctx, q, c, p, u); err != nil {
 			return err
 		} else if ask {
-			inv, _, err := s.invite(ctx, q, newInvite{org: p.OrgID, project: &p.ID, user: u, role: role, by: &by, unlimited: c.Actor.Admin})
+			inv, _, err := s.invite(ctx, q, newInvite{org: p.OrgID, project: &p.ID, user: u, role: role, by: &by, unlimited: c.Actor.Admin, until: until})
 			if err != nil {
 				return err
 			}
 			return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.InvitationCreated, ResourceKind: "invitation", ResourceID: inv.ID.String(), IP: c.IP,
-				Detail: map[string]any{"usuario": u.Handle, "rol": role, "proyecto": p.Slug}}.By(c.Actor))
+				Detail: withDate(map[string]any{"usuario": u.Handle, "rol": role, "proyecto": p.Slug}, until)}.By(c.Actor))
 		}
-		if err := q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: p.OrgID, ProjectID: p.ID, UserID: &u.ID, Role: string(role), CreatedBy: &by}); err != nil {
+		var setBy *uuid.UUID
+		if until != nil {
+			setBy = &by
+		}
+		if err := giveRole(ctx, q, s.now(), p, u.ID, &by, setBy, granted(role, until)); err != nil {
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectRoleSet, ResourceKind: "project", ResourceID: p.Slug, IP: c.IP,
-			Detail: map[string]any{"usuario": u.Handle, "rol": role}}.By(c.Actor))
+			Detail: withDate(map[string]any{"usuario": u.Handle, "rol": role}, until)}.By(c.Actor))
 	})
+	if err == nil {
+		s.NotifyRevokedRunners(ctx, runners, accessExpiredReason)
+	}
+	return err
 }
 
 // SetProjectTeamRole da (o cambia) el rol de un equipo en un proyecto.
@@ -1061,39 +1013,81 @@ func (s *Service) SetProjectTeamRole(ctx context.Context, c Caller, p store.Proj
 }
 
 // LeaveProject quita a quien lo pide los accesos que tiene a su nombre en un proyecto: a cualquiera lo pueden meter sin que
-// acepte y tiene que poder salir. Lo que le llega por un equipo o por la organización se deja saliendo de ella.
+// acepte y tiene que poder salir. Lo que le llega por un equipo o por la organización se deja saliendo de ella. Corta lo que
+// se apoyaba en ese acceso, como al caducar (cutRemoved).
 func (s *Service) LeaveProject(ctx context.Context, c Caller, p store.Project) error {
 	if !c.Actor.IsHuman() || c.Actor.Token != nil {
 		return s.denied(ctx, c, &p.OrgID, authz.ProjectAccess, "project", p.Slug)
 	}
 	can := permit{} // quitarse lo propio
-	return s.locked(ctx, p.OrgID, can, nil, func(ctx context.Context, q *store.Queries) error {
+	const reason = "dejó el proyecto"
+	var runners []uuid.UUID
+	err := s.locked(ctx, p.OrgID, can, nil, func(ctx context.Context, q *store.Queries) error {
 		if n, err := q.DeleteDirectProjectRoles(ctx, store.DeleteDirectProjectRolesParams{Project: p.ID, Member: c.Actor.ID}); err != nil {
 			return err
 		} else if n == 0 {
 			return notFound("No tienes un acceso a tu nombre en este proyecto.")
 		}
+		u, err := q.GetUser(ctx, c.Actor.ID)
+		if err != nil {
+			return err
+		}
+		cut, err := cutRemoved(ctx, q, p, u, &u.ID, true, reason)
+		if err != nil {
+			return err
+		}
+		runners = cut.Runners
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectRoleGone, ResourceKind: "project", ResourceID: p.Slug, IP: c.IP,
-			Detail: map[string]any{"salida": true}}.By(c.Actor))
+			Detail: cut.detail(map[string]any{"salida": true})}.By(c.Actor))
 	})
+	if err == nil {
+		s.NotifyRevokedRunners(ctx, runners, reason)
+	}
+	return err
 }
 
 // RemoveProjectRole quita un acceso (de una persona, un agente o un equipo). Un proyecto no se queda sin dueño:
-// el dueño de la organización siempre puede entrar y arreglarlo.
+// el dueño de la organización siempre puede entrar y arreglarlo. A una cuenta se le corta además lo que se apoyaba en el acceso,
+// como al caducar (cutRemoved).
 func (s *Service) RemoveProjectRole(ctx context.Context, c Caller, p store.Project, roleID uuid.UUID) error {
 	if err := s.must(ctx, c, authz.ProjectAccess, authz.ProjectRes(p), &p.OrgID, "project", p.Slug); err != nil {
 		return err
 	}
 	can := s.allowed(c, authz.ProjectAccess, authz.ProjectRes(p), p.OrgID, "project", p.Slug)
-	return s.locked(ctx, p.OrgID, can, nil, func(ctx context.Context, q *store.Queries) error {
-		if n, err := q.DeleteProjectRole(ctx, store.DeleteProjectRoleParams{ID: roleID, ProjectID: p.ID}); err != nil {
-			return err
-		} else if n == 0 {
+	const reason = "le quitaron el acceso al proyecto"
+	var runners []uuid.UUID
+	err := s.locked(ctx, p.OrgID, can, nil, func(ctx context.Context, q *store.Queries) error {
+		holder, err := q.DeleteProjectRole(ctx, store.DeleteProjectRoleParams{ID: roleID, ProjectID: p.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
 			return notFound("Ese acceso ya no existe.")
 		}
+		if err != nil {
+			return err
+		}
+		detail := map[string]any{"acceso_id": roleID}
+		if holder != nil { // nil: el acceso de un equipo
+			u, err := q.GetUser(ctx, *holder)
+			if err != nil {
+				return err
+			}
+			links, err := annulProjectLinks(ctx, q, p, u)
+			if err != nil {
+				return err
+			}
+			cut, err := cutRemoved(ctx, q, p, u, &c.Actor.ID, false, reason)
+			if err != nil {
+				return err
+			}
+			cut.Invitations += links
+			runners, detail = cut.Runners, cut.detail(detail)
+		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectRoleGone, ResourceKind: "project", ResourceID: p.Slug, IP: c.IP,
-			Detail: map[string]any{"acceso_id": roleID}}.By(c.Actor))
+			Detail: detail}.By(c.Actor))
 	})
+	if err == nil {
+		s.NotifyRevokedRunners(ctx, runners, reason)
+	}
+	return err
 }
 
 // ---- agentes ----
@@ -1172,7 +1166,7 @@ func (s *Service) CreateAgent(ctx context.Context, c Caller, in AgentInput) (sto
 			return err
 		}
 		if in.Org != nil {
-			if err = q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: in.Org.ID, UserID: agent.ID, Role: string(in.OrgRole)}); err != nil {
+			if err = miembros.Poner(ctx, q, store.UpsertOrgMemberParams{OrgID: in.Org.ID, UserID: agent.ID, Role: string(in.OrgRole)}); err != nil {
 				return err
 			}
 		}

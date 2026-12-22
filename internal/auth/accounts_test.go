@@ -104,11 +104,18 @@ func TestEntradaSocial(t *testing.T) {
 	if err != nil || !beto.Created || beto.User.IsInstanceAdmin {
 		t.Fatalf("con invitación: %+v %v", beto, err)
 	}
+	// Crear la cuenta no acepta nada: el enlace queda suyo y nadie más lo ve.
+	if role, err := a.q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: a.org.ID, UserID: beto.User.ID}); err == nil {
+		t.Fatalf("crear la cuenta no suma a la organización: %q", role)
+	}
+	if _, err := a.acc.LookupInvitation(ctx, tok, uuid.Nil); err == nil {
+		t.Fatal("tomada por una cuenta, para las demás no existe")
+	}
+	if _, err := a.acc.AcceptInvitation(ctx, accounts.Caller{Actor: authz.ActorOf(beto.User)}, tok); err != nil {
+		t.Fatal(err)
+	}
 	if role, _ := a.q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: a.org.ID, UserID: beto.User.ID}); role != "contributor" {
 		t.Fatalf("rol de la invitación: %q", role)
-	}
-	if _, _, err := a.acc.LookupInvitation(ctx, tok); err == nil {
-		t.Fatal("la invitación se gasta")
 	}
 	_ = inv
 	// Reusar la invitación con otra identidad falla.
@@ -191,7 +198,8 @@ func TestCeremoniaOAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, err := a.s.TakeOAuth(ctx, id)
-	if err != nil || d.State != st.State || d.Verifier != st.Verifier || d.Invitation != "jh_inv_x" {
+	// El secreto del enlace no se guarda: solo sus resúmenes.
+	if err != nil || d.State != st.State || d.Verifier != st.Verifier || d.Invitation != "" || !d.Invited() {
 		t.Fatalf("ceremonia: %+v %v", d, err)
 	}
 	if _, err := a.s.TakeOAuth(ctx, id); err == nil {
@@ -234,8 +242,17 @@ func TestAltaConInvitacionYPasskeys(t *testing.T) {
 	if !bytes.Equal(userHandleOf(t, creation), ana.ID[:]) {
 		t.Fatalf("la passkey de Ana se creó con otro identificador de usuario que su cuenta: no podría entrar sin escribir usuario")
 	}
-	if role, _ := a.q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: a.org.ID, UserID: ana.ID}); role != "maintainer" || session == "" || ana.IsInstanceAdmin {
-		t.Fatalf("rol %q, sesión %q, admin %v", role, session, ana.IsInstanceAdmin)
+	if session == "" || ana.IsInstanceAdmin {
+		t.Fatalf("sesión %q, admin %v", session, ana.IsInstanceAdmin)
+	}
+	if role, err := a.q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: a.org.ID, UserID: ana.ID}); err == nil {
+		t.Fatalf("crear la cuenta no suma a la organización: %q", role)
+	}
+	if _, err := a.acc.AcceptInvitation(ctx, accounts.Caller{Actor: authz.ActorOf(ana)}, tok); err != nil {
+		t.Fatal(err)
+	}
+	if role, _ := a.q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: a.org.ID, UserID: ana.ID}); role != "maintainer" {
+		t.Fatalf("rol %q", role)
 	}
 	if _, _, err := a.s.BeginInvitedRegistration(ctx, tok, "otra", "Otra", uuid.Nil); err == nil {
 		t.Fatal("la invitación ya se usó")

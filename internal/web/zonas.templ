@@ -96,3 +96,13 @@ templ zoneNoteView(n *ZoneNote) {
 		</p>
 	}
 }
+
+// zoneUnsureView avisa, donde se escribe, de que no se pudo saber si hay zona (ZoneAnswer.Unsure).
+templ zoneUnsureView(msg string) {
+	if msg != "" {
+		<p class="nota-zona" role="note">
+			@ui.Icon("triangle-alert")
+			<span>{ msg }</span>
+		</p>
+	}
+}

@@ -34,6 +34,16 @@ type bufWriter struct {
 	extra    []func()        // lo sumado con more, mientras se armaba
 	held     context.Context // el de la reserva propia, para encogerla a lo que quede cuando la respuesta está armada
 	reserved int64
+	turn     bool // ya tiene el turno de lectura sin sesión
+
+	sent bool // direct: la ruta escribe ella en la conexión
+}
+
+// direct entrega la conexión a una ruta que manda un archivo demasiado grande para juntarlo en memoria: desde aquí no se
+// guarda nada ni flush añade nada. Las cabeceras puestas hasta ahora son las mismas.
+func (b *bufWriter) direct() http.ResponseWriter {
+	b.sent = true
+	return b.w
 }
 
 // keeper es quien, después de escrita la respuesta, sigue usándola: la grabadora de /mcp. Se queda con lo apartado y lo suelta
@@ -94,6 +104,11 @@ func (b *bufWriter) Header() http.Header         { return b.h }
 func (b *bufWriter) WriteHeader(status int)      { b.status = status }
 func (b *bufWriter) Write(p []byte) (int, error) { return b.body.Write(p) }
 
+// SetWriteDeadline es para la subida de un archivo grande, que tarda más en llegar de lo que dura el plazo de una respuesta.
+func (b *bufWriter) SetWriteDeadline(t time.Time) error {
+	return http.NewResponseController(b.w).SetWriteDeadline(t)
+}
+
 // SetReadDeadline deja que quien recibe un cuerpo (tope.Receive) le ponga plazo: sin esto el ritmo mínimo no corta a nadie. No
 // hay Unwrap a propósito: lo demás de la conexión (Flush, Hijack) se saltaría la respuesta guardada.
 func (b *bufWriter) SetReadDeadline(t time.Time) error {
@@ -133,6 +148,9 @@ func etagMatches(header, etag string) bool {
 }
 
 func (b *bufWriter) flush(w http.ResponseWriter, r *http.Request) {
+	if b.sent {
+		return
+	}
 	h := w.Header()
 	status := b.status
 	if status == 0 {

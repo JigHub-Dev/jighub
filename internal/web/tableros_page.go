@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,22 +23,14 @@ type ColDef struct {
 	Field *boards.Field
 }
 
-// RoadRow es una fila de la hoja de ruta: una iteración (o «sin iteración») con sus ítems.
+// RoadRow es una iteración del cronograma (o «sin iteración») con su avance.
 type RoadRow struct {
 	Title   string
 	Start   time.Time
 	End     time.Time
 	Current bool
-	Items   []boards.Item
 	Total   int
 	Closed  int
-	Rest    int // ítems de la fila que no se listan (tope.go)
-}
-
-// RoadMark es un ítem con fecha en el campo de hitos de la hoja de ruta.
-type RoadMark struct {
-	Date time.Time
-	Item boards.Item
 }
 
 // BoardVM es el dato de la página de un tablero con una vista elegida.
@@ -70,18 +63,33 @@ type BoardVM struct {
 	Island   BoardData
 	Fields   []boards.Field // campos de selección o iteración (para elegir columnas)
 
-	// Hoja de ruta: las filas por iteración (la lista), la línea de tiempo y los ítems con fecha.
+	// Cronograma: el avance por iteración, la línea de tiempo, los ítems por fecha y sin ella (topados) y los hitos.
 	Road       []RoadRow
-	MarksRest  int    // hitos con fecha que no se listan (tope.go)
-	More       string // «Mostrar más» de la hoja de ruta; vacío en el máximo
+	More       string // «Mostrar más» del cronograma; vacío en el máximo
 	TL         boards.Timeline
-	Marks      []RoadMark
-	DateField  *boards.Field  // campo de fecha de los hitos; nil si no hay o se quitaron
+	Slots      []boards.Slot
+	Clashes    int // ítems cuyas fechas contradicen una dependencia
+	SlotsAll   int // ítems con fecha antes del tope
+	Undated    []boards.Slot
+	UndatedAll int
+	Miles      []boards.DueMilestone
+	MilesAll   int
+	StartField *boards.Field  // campo de fecha de inicio de cada ítem; nil si no se eligió
+	DateField  *boards.Field  // campo de fecha (fin) de cada ítem; nil si no hay o se quitó
 	DateFields []boards.Field // los campos de fecha del tablero
 	Scale      string         // weeks | months
 
 	Commentable []store.Project
 	Now         time.Time
+
+	// Reorder deja mover las filas de la tabla: se puede cambiar el tablero y la tabla está en el orden manual.
+	Reorder bool
+
+	// Bulk es la barra para cambiar varios ítems marcados; nil si no se puede marcar.
+	Bulk *tbBulkVM
+
+	// CanKeep dice que quien mira guarda vistas suyas en este tablero (boards.Access.CanKeepViews).
+	CanKeep bool
 }
 
 const tableCap = 500
@@ -114,7 +122,7 @@ func effectiveConfig(v boards.View, r *http.Request) (boards.ViewConfig, bool) {
 	if q.Get("f") != "1" {
 		return cfg, false
 	}
-	cfg = boards.ViewConfig{Columns: q["col"], Sort: q.Get("orden"), Desc: q.Get("desc") == "1", Group: q.Get("agrupar"), Filter: strings.TrimSpace(q.Get("q")), Field: q.Get("campo"), Dates: q.Get("fechas"), Scale: q.Get("escala")}
+	cfg = boards.ViewConfig{Columns: q["col"], Sort: q.Get("orden"), Desc: q.Get("desc") == "1", Group: q.Get("agrupar"), Filter: strings.TrimSpace(q.Get("q")), Field: q.Get("campo"), Dates: q.Get("fechas"), Start: q.Get("inicio"), Scale: q.Get("escala")}
 	if v.Layout != boards.LayoutTable {
 		cfg.Columns = v.Config.Columns
 	}
@@ -122,14 +130,78 @@ func effectiveConfig(v boards.View, r *http.Request) (boards.ViewConfig, bool) {
 		cfg.Field = v.Config.Field
 	}
 	if v.Layout != boards.LayoutRoadmap {
-		cfg.Dates, cfg.Scale = v.Config.Dates, v.Config.Scale
+		cfg.Dates, cfg.Start, cfg.Scale = v.Config.Dates, v.Config.Start, v.Config.Scale
 	}
 	if len(cfg.Columns) == 0 {
 		cfg.Columns = v.Config.Columns
 	}
 	a, b := cfg, v.Config
-	same := a.Sort == b.Sort && a.Desc == b.Desc && a.Group == b.Group && a.Filter == b.Filter && a.Field == b.Field && a.Dates == b.Dates && a.Scale == b.Scale && strings.Join(a.Columns, ",") == strings.Join(b.Columns, ",")
+	same := a.Sort == b.Sort && a.Desc == b.Desc && a.Group == b.Group && a.Filter == b.Filter && a.Field == b.Field && a.Dates == b.Dates && a.Start == b.Start && a.Scale == b.Scale && strings.Join(a.Columns, ",") == strings.Join(b.Columns, ",")
 	return cfg, !same
+}
+
+// boardSelection es lo que la pantalla de un tablero tiene puesto: la vista, lo cambiado en la barra y los ítems que pasan, ya
+// ordenados. La comparten la página y su descarga en CSV.
+type boardSelection struct {
+	View  boards.View
+	Cfg   boards.ViewConfig
+	Dirty bool
+	Q, Me string
+	Mine  bool
+	Items []boards.Item
+}
+
+// boardSelect pide que d tenga al menos una vista.
+func boardSelect(r *http.Request, c *boardCtx, d *boards.Data, now time.Time) boardSelection {
+	sel := boardSelection{View: d.Views[0]}
+	if v, ok := d.View(d.Default); ok {
+		sel.View = v
+	}
+	if id, err := uuid.Parse(r.URL.Query().Get("v")); err == nil {
+		if v, ok := d.View(id); ok {
+			sel.View = v
+		}
+	}
+	sel.Cfg, sel.Dirty = effectiveConfig(sel.View, r)
+	filter := boards.ParseFilter(sel.Cfg.Filter, d.Fields)
+	sel.Q = filter.String() // lo que la persona escribió, antes de cambiar «yo» por su nombre
+	if c.User != nil {
+		sel.Me = c.conv().Name
+		sel.Mine = r.URL.Query().Get("mios") == "1"
+	}
+	filter = filter.ResolveMe(sel.Me)
+	if sel.Mine {
+		filter = filter.Mine(sel.Me)
+	}
+	sel.Items = d.Apply(filter, now)
+	sortKey, desc := sel.Cfg.Sort, sel.Cfg.Desc
+	if sel.View.Layout != boards.LayoutTable {
+		sortKey, desc = "", false // el tablero de tarjetas y el cronograma siguen el orden manual
+	}
+	d.Sort(sel.Items, sortKey, desc)
+	return sel
+}
+
+// tableCols son las columnas visibles de una tabla, en orden y con el título primero.
+func tableCols(d *boards.Data, cfg boards.ViewConfig) []ColDef {
+	keys := cfg.Columns
+	if len(keys) == 0 {
+		keys = defaultColumns(d)
+	}
+	byKey := map[string]ColDef{}
+	for _, cd := range allCols(d) {
+		byKey[cd.Key] = cd
+	}
+	var cols []ColDef
+	for _, k := range keys {
+		if cd, ok := byKey[k]; ok {
+			cols = append(cols, cd)
+		}
+	}
+	if len(cols) == 0 || cols[0].Key != boards.ColTitle {
+		cols = append([]ColDef{byKey[boards.ColTitle]}, withoutCol(cols, boards.ColTitle)...)
+	}
+	return cols
 }
 
 func (s *Server) boardPage(w http.ResponseWriter, r *http.Request, c *boardCtx) {
@@ -143,31 +215,16 @@ func (s *Server) boardPage(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 		s.fail(w, r, http.StatusConflict, "El tablero no tiene vistas", "Abre los ajustes y crea una.")
 		return
 	}
-	view := d.Views[0]
-	if id, err := uuid.Parse(r.URL.Query().Get("v")); err == nil {
-		if v, ok := d.View(id); ok {
-			view = v
-		}
+	keep, err := s.boardMine(ctx, c, d)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus vistas", "Es un fallo nuestro; inténtalo de nuevo.")
+		return
 	}
-	cfg, dirty := effectiveConfig(view, r)
 	now := today(s)
-	vm := BoardVM{Org: c.Org, Base: c.base(), Data: d, View: view, Cfg: cfg, Dirty: dirty, Edit: c.Edit, AllCols: allCols(d), Now: now}
-	filter := boards.ParseFilter(cfg.Filter, d.Fields)
-	vm.Q = filter.String() // lo que la persona escribió, antes de cambiar «yo» por su nombre
-	if c.User != nil {
-		vm.Me = c.conv().Name
-		vm.Mine = r.URL.Query().Get("mios") == "1"
-	}
-	filter = filter.ResolveMe(vm.Me)
-	if vm.Mine {
-		filter = filter.Mine(vm.Me)
-	}
-	vm.Items = d.Apply(filter, now)
-	sortKey, desc := cfg.Sort, cfg.Desc
-	if view.Layout != boards.LayoutTable {
-		sortKey, desc = "", false // el tablero de tarjetas y la hoja de ruta siguen el orden manual
-	}
-	d.Sort(vm.Items, sortKey, desc)
+	sel := boardSelect(r, c, d, now)
+	view, cfg := sel.View, sel.Cfg
+	vm := BoardVM{Org: c.Org, Base: c.base(), Data: d, View: view, Cfg: cfg, Dirty: sel.Dirty, Edit: c.Edit, AllCols: allCols(d), Now: now,
+		Q: sel.Q, Me: sel.Me, Mine: sel.Mine, Items: sel.Items, CanKeep: keep}
 	vm.Total, vm.Closed = boards.Totals(vm.Items)
 	for _, f := range d.Fields {
 		if f.Selectable() {
@@ -183,30 +240,19 @@ func (s *Server) boardPage(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 	}
 	switch view.Layout {
 	case boards.LayoutTable:
-		keys := cfg.Columns
-		if len(keys) == 0 {
-			keys = defaultColumns(d)
-		}
-		byKey := map[string]ColDef{}
-		for _, cd := range vm.AllCols {
-			byKey[cd.Key] = cd
-		}
-		for _, k := range keys {
-			if cd, ok := byKey[k]; ok {
-				vm.Cols = append(vm.Cols, cd)
-			}
-		}
-		if len(vm.Cols) == 0 || vm.Cols[0].Key != boards.ColTitle {
-			vm.Cols = append([]ColDef{byKey[boards.ColTitle]}, withoutCol(vm.Cols, boards.ColTitle)...)
-		}
+		vm.Cols = tableCols(d, cfg)
 		if len(vm.Items) > tableCap {
 			vm.Items, vm.Capped = vm.Items[:tableCap], true
 		}
 		vm.Groups = d.GroupBy(vm.Items, cfg.Group)
+		// Agrupado por asignado un ítem sale en varios grupos: ahí no se mueve.
+		vm.Reorder = c.Edit && !c.Board.Closed() && cfg.Sort == "" && !cfg.Desc && cfg.Group != boards.ColAssignees
 	case boards.LayoutBoard:
 		vm.ColField = pickField(vm.Fields, cfg.Field, "")
 		vm.Island = s.boardIsland(c, d, vm.ColField, vm.Items)
 		capColumns(&vm.Island, columnLimit(r), moreHref(r, columnLimit(r)))
+		boardColumns(&vm.Island, c, d, vm.ColField, vm.Items, vm.Commentable, r.URL.RequestURI())
+		vm.Island.Select = c.Edit && !c.Board.Closed()
 	case boards.LayoutRoadmap:
 		vm.ColField = pickField(vm.Fields, cfg.Field, boards.KindIteration)
 		for _, f := range d.Fields {
@@ -214,30 +260,40 @@ func (s *Server) boardPage(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 				vm.DateFields = append(vm.DateFields, f)
 			}
 		}
+		// El inicio solo si se eligió; el fin no puede ser ese mismo campo.
+		ends := vm.DateFields
+		for i := range vm.DateFields {
+			if vm.DateFields[i].ID.String() == cfg.Start {
+				vm.StartField = &vm.DateFields[i]
+				ends = slices.Concat(vm.DateFields[:i], vm.DateFields[i+1:])
+				break
+			}
+		}
 		if cfg.Dates != boards.NoDates {
-			vm.DateField = pickField(vm.DateFields, cfg.Dates, boards.KindDate)
+			vm.DateField = pickField(ends, cfg.Dates, boards.KindDate)
 		}
 		if vm.ColField != nil {
 			vm.Road = roadmap(*vm.ColField, vm.Items, now)
 		}
-		vm.Marks = roadMarks(vm.DateField, vm.Items)
 		vm.Scale = cfg.Scale
 		if vm.Scale != boards.ScaleMonths {
 			vm.Scale = boards.ScaleWeeks
 		}
-		vm.TL = boards.BuildTimeline(timelineInput(vm.Road, vm.Marks, vm.Scale, now))
-		// La línea de tiempo cuenta todo; las listas de debajo se topan (tope.go).
+		sch := boards.BuildSchedule(d.Items, vm.Items, vm.ColField, vm.StartField, vm.DateField, now)
 		limit := columnLimit(r)
 		vm.More = moreHref(r, limit)
-		for i := range vm.Road {
-			if n := len(vm.Road[i].Items) - limit; n > 0 {
-				vm.Road[i].Items, vm.Road[i].Rest = vm.Road[i].Items[:limit], n
+		vm.SlotsAll, vm.UndatedAll, vm.MilesAll = len(sch.Dated), len(sch.Undated), len(sch.Milestones)
+		for _, sl := range sch.Dated {
+			if sl.Clashes() {
+				vm.Clashes++
 			}
 		}
-		if n := len(vm.Marks) - limit; n > 0 {
-			vm.Marks, vm.MarksRest = vm.Marks[:limit], n
-		}
+		vm.Slots = boards.TrimSlots(sch.Dated, limit, now)
+		vm.Undated = sch.Undated[:min(len(sch.Undated), limit)]
+		vm.Miles = sch.Milestones[:min(len(sch.Milestones), boards.MaxMilestones)]
+		vm.TL = boards.BuildTimeline(timelineInput(vm.Road, vm.Miles, vm.Slots, vm.Scale, now))
 	}
+	vm.Bulk = s.boardBulk(ctx, c, view.Layout, vm.Items, r.URL.RequestURI())
 	pg := s.liteUser(w, r, c.User, "tableros", c.Board.Title, Crumb{Label: c.Org.Name, Href: "/" + c.Org.Slug}, Crumb{Label: "Tableros", Href: "/" + c.Org.Slug + "/tableros"}, Crumb{Label: c.Board.Title})
 	vm.Page = pg
 	s.render(w, r, http.StatusOK, boardView(vm))
@@ -335,6 +391,9 @@ func (s *Server) boardIsland(c *boardCtx, d *boards.Data, f *boards.Field, items
 		if !it.Open() {
 			k.Reason = reasonText(it.CloseReason)
 		}
+		if it.Type != "" {
+			k.Extras = append(k.Extras, it.Type)
+		}
 		for _, l := range it.Labels {
 			k.Labels = append(k.Labels, l.Name)
 			k.Colors = append(k.Colors, l.Color)
@@ -415,31 +474,15 @@ func roadmap(f boards.Field, items []boards.Item, now time.Time) []RoadRow {
 				row = &rows[i]
 			}
 		}
-		row.Items = append(row.Items, it)
+		row.Total++
+		if !it.Open() {
+			row.Closed++
+		}
 	}
-	for i := range rows {
-		rows[i].Total, rows[i].Closed = boards.Totals(rows[i].Items)
-	}
-	none.Total, none.Closed = boards.Totals(none.Items)
 	if none.Total > 0 {
 		rows = append(rows, none)
 	}
 	return rows
-}
-
-// roadMarks son los ítems que tienen fecha en el campo de hitos, de la más próxima a la más lejana.
-func roadMarks(f *boards.Field, items []boards.Item) []RoadMark {
-	if f == nil {
-		return nil
-	}
-	var out []RoadMark
-	for _, it := range items {
-		if v, ok := it.Values[f.ID]; ok && !v.Date.IsZero() {
-			out = append(out, RoadMark{Date: v.Date, Item: it})
-		}
-	}
-	sort.SliceStable(out, func(a, b int) bool { return out[a].Date.Before(out[b].Date) })
-	return out
 }
 
 // markTitle es cómo se nombra un ítem en una fila de la línea de tiempo: «acuario#12 Título», o el título de un borrador.
@@ -450,15 +493,59 @@ func markTitle(it boards.Item) string {
 	return it.Ref() + " " + it.Title
 }
 
-func timelineInput(road []RoadRow, marks []RoadMark, scale string, now time.Time) boards.TimelineInput {
+// slotNote es lo que se avisa de un ítem, en una línea: si está vencido y a qué espera.
+func slotNote(sl boards.Slot) string {
+	var parts []string
+	if sl.From == boards.FromStart {
+		parts = append(parts, "empieza ese día, sin fin")
+	}
+	if sl.Inverted {
+		parts = append(parts, "el inicio es posterior al fin")
+	}
+	if sl.Late {
+		parts = append(parts, "vencido")
+	}
+	if len(sl.Waits) > 0 {
+		var refs []string
+		for _, w := range sl.Waits[:min(len(sl.Waits), boards.MaxWaits)] {
+			t := "#" + strconv.Itoa(w.Number)
+			if w.After {
+				t += " (acaba después)"
+			} else if w.Before {
+				t += " (empieza antes de que acabe)"
+			}
+			refs = append(refs, t)
+		}
+		t := "espera a " + strings.Join(refs, ", ")
+		if n := len(sl.Waits) - boards.MaxWaits; n > 0 {
+			t += " y " + strconv.Itoa(n) + " más"
+		}
+		parts = append(parts, t)
+	}
+	return strings.Join(parts, "; ")
+}
+
+func timelineInput(road []RoadRow, miles []boards.DueMilestone, slots []boards.Slot, scale string, now time.Time) boards.TimelineInput {
 	in := boards.TimelineInput{Scale: scale, Today: now}
 	for _, r := range road {
 		if !r.Start.IsZero() {
 			in.Spans = append(in.Spans, boards.TLSpan{Title: r.Title, Start: r.Start, End: r.End, Current: r.Current, Total: r.Total, Closed: r.Closed})
 		}
 	}
-	for _, m := range marks {
-		in.Marks = append(in.Marks, boards.TLPoint{Title: markTitle(m.Item), Date: m.Date})
+	for _, m := range miles {
+		in.Marks = append(in.Marks, boards.TLPoint{Title: m.ProjectSlug + " · " + m.Title, Date: m.Due})
+	}
+	for _, sl := range slots {
+		it := boards.TLItem{Title: markTitle(sl.Item), Note: slotNote(sl), BarStart: sl.BarStart, BarEnd: sl.BarEnd, Mark: sl.Mark}
+		if !sl.Item.Draft {
+			// Un issue solo espera a otros de su proyecto, así que quien ve una punta de la flecha puede leer la otra.
+			key := func(n int) string { return sl.Item.ProjectID.String() + "/" + strconv.Itoa(n) }
+			it.Key = key(sl.Item.Number)
+			for _, w := range sl.Waits[:min(len(sl.Waits), boards.MaxWaits)] {
+				it.Waits = append(it.Waits, boards.TLWait{Key: key(w.Number), Conflict: w.Clashes()})
+			}
+		}
+		in.Items = append(in.Items, it)
 	}
 	return in
 }
@@ -508,6 +595,8 @@ type BoardSettingsVM struct {
 	// SelectFields son los campos de selección (los únicos que una regla puede cambiar).
 	SelectFields []boards.Field
 	CanPublish   bool
+	// Archived son los últimos issues archivados que quien mira puede leer.
+	Archived []boards.Archived
 }
 
 func (s *Server) boardSettings(w http.ResponseWriter, r *http.Request, c *boardCtx) {
@@ -522,7 +611,28 @@ func (s *Server) boardSettings(w http.ResponseWriter, r *http.Request, c *boardC
 			vm.SelectFields = append(vm.SelectFields, f)
 		}
 	}
+	if vm.Archived, err = s.boards.svc.Archived(r.Context(), c.Board, s.boardAccess().Readable(r.Context(), c.Actor)); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el tablero", "Es un fallo nuestro; inténtalo de nuevo.")
+		return
+	}
 	vm.Page = s.liteUser(w, r, c.User, "tableros", "Ajustes de "+c.Board.Title, Crumb{Label: c.Org.Name, Href: "/" + c.Org.Slug}, Crumb{Label: "Tableros", Href: "/" + c.Org.Slug + "/tableros"},
 		Crumb{Label: c.Board.Title, Href: c.base()}, Crumb{Label: "Ajustes"})
 	s.render(w, r, http.StatusOK, boardSettingsView(vm))
+}
+
+// itemUnarchive devuelve a las vistas un issue archivado, si quien lo pide puede leer su proyecto.
+func (s *Server) itemUnarchive(w http.ResponseWriter, r *http.Request, c *boardCtx) {
+	id, ok := uuidParam(r, "id")
+	if !ok {
+		s.notFound(w, r)
+		return
+	}
+	list, err := s.boards.svc.Archived(r.Context(), c.Board, s.boardAccess().Readable(r.Context(), c.Actor))
+	if err == nil && !slices.ContainsFunc(list, func(a boards.Archived) bool { return a.ItemID == id }) {
+		err = boards.ErrItem
+	}
+	if err == nil {
+		err = s.boards.svc.Unarchive(r.Context(), c.Board, id)
+	}
+	s.boardDone(w, r, c, err, "Devuelto al tablero.")
 }

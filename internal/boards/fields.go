@@ -58,6 +58,7 @@ type Option struct {
 	Color       string
 	Description string
 	Position    int
+	Limit       int // elementos que caben en la columna antes de avisar; 0: sin límite
 }
 
 // Iteration es un tramo de tiempo de un campo de iteración.
@@ -68,6 +69,7 @@ type Iteration struct {
 	Start    time.Time
 	Days     int
 	Position int
+	Limit    int // como Option.Limit
 }
 
 // End es el último día de la iteración (incluido).
@@ -137,11 +139,19 @@ func fieldOf(r store.BoardField) Field {
 }
 
 func optionOf(r store.BoardOption) Option {
-	return Option{ID: r.ID, FieldID: r.FieldID, Name: r.Name, Color: r.Color, Description: r.Description, Position: int(r.Position)}
+	return Option{ID: r.ID, FieldID: r.FieldID, Name: r.Name, Color: r.Color, Description: r.Description, Position: int(r.Position), Limit: limitOf(r.ItemLimit)}
+}
+
+// limitOf es el límite de una columna; 0 si no tiene.
+func limitOf(v *int32) int {
+	if v == nil {
+		return 0
+	}
+	return int(*v)
 }
 
 func iterationOf(r store.BoardIteration) Iteration {
-	return Iteration{ID: r.ID, FieldID: r.FieldID, Title: r.Title, Start: dateOf(r.StartOn), Days: int(r.Days), Position: int(r.Position)}
+	return Iteration{ID: r.ID, FieldID: r.FieldID, Title: r.Title, Start: dateOf(r.StartOn), Days: int(r.Days), Position: int(r.Position), Limit: limitOf(r.ItemLimit)}
 }
 
 // Fields devuelve los campos propios del tablero, con sus opciones e iteraciones.

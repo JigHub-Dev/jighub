@@ -30,7 +30,7 @@ func TestBienvenidaYAviso(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.sessionFor(t, luz.ID)
-	b := expect(t, e.get(t, "/bienvenida"), 200, "Primeros pasos", "0 de 8", "Registra una passkey", "Añadir una passkey", `href="/ajustes/seguridad"`,
+	b := expect(t, e.get(t, "/bienvenida"), 200, "Primeros pasos", "mascota mascota-bienvenida", "0 de 8", "Registra una passkey", "Añadir una passkey", `href="/ajustes/seguridad"`,
 		"Cuenta quién eres", "Destaca un proyecto", "Observa un proyecto", "Crea un agente", "Crea un token", "Usa el token", "Entra tu primer cambio",
 		"Se marca cuando tu cuenta tiene al menos una passkey")
 	if strings.Contains(b, "Hecho") {

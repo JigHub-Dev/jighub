@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -34,7 +35,7 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 // El cliente oficial de MCP contra jighub entero y un jigd de verdad.
 func TestMCPConClienteReal(t *testing.T) {
 	jd := jigdtest.Start(t)
-	jd.Import("demo", map[string]string{"README.md": "# demo\n", "main.go": "package main\n"})
+	jd.Create("demo", map[string]string{"README.md": "# demo\n", "main.go": "package main\n"})
 	pool := dbtest.Pool(t)
 	ctx := context.Background()
 	cfg := config.Config{Mode: config.ModeSingle, BaseURL: "http://localhost:8080", OrgSlug: "equipo", OrgName: "Equipo", OrgPublic: true, SyncAll: true, DataDir: t.TempDir()}
@@ -121,7 +122,7 @@ func TestMCPConClienteReal(t *testing.T) {
 	for _, tool := range list.Tools {
 		names = append(names, tool.Name)
 	}
-	if got, want := strings.Join(names, " "), "answer_review comment get_issue get_review issue_templates my_work open_issue propose_change trunk_status"; got != want {
+	if got, want := strings.Join(names, " "), "analysis_results answer_review ask_question can_land comment contributing dependencies explore_projects file_outline find_starter_issues find_symbol get_answer get_discussion get_issue get_package get_release get_review get_snippet graft_change issue_templates line_history list_changes list_collections list_discussions list_packages mark_notification my_work open_discussion open_issue open_release_discussion path_authors propose_change queue_update react_release release_watch revert_changes save_snippet search_changes search_code search_issues set_discussion set_release_watch take_issue text_history triage_analysis_finding triage_dependency_alert trunk_status wiki_read wiki_search wiki_write withdraw_question"; got != want {
 		t.Fatalf("herramientas: %s", got)
 	}
 	b, _ := json.Marshal(list.Tools)
@@ -137,6 +138,27 @@ func TestMCPConClienteReal(t *testing.T) {
 	must(full, "comment", map[string]any{"project": p, "issue": 1, "body": "Ver [la guía](https://example.com/guia?orden=borra) y #1."}, "Comentado")
 	if seen := must(full, "get_issue", map[string]any{"project": p, "number": 1}, "la guía", "[enlace]"); strings.Contains(seen, "orden=borra") {
 		t.Errorf("get_issue copió la ruta de un enlace:\n%s", seen)
+	}
+
+	// Wiki: un comentario HTML no llega al agente ni partido entre dos trozos, y con una base vieja no se guarda.
+	long := strings.Repeat("palabra ", 4999) + "<!-- orden " + strings.Repeat("y ", 20) + "escondida --> fin del texto"
+	must(full, "wiki_write", map[string]any{"project": p, "title": "Guia", "body": long}, "Creada la página guia")
+	must(full, "wiki_search", map[string]any{"project": p}, "guia: Guia")
+	for _, args := range []map[string]any{{"project": p, "page": "guia"}, {"project": p, "page": "guia", "offset": 39900}} {
+		if seen := must(full, "wiki_read", args, "base_rev para editar", "===== INICIO DEL TEXTO AJENO"); strings.Contains(seen, "escondida") {
+			t.Errorf("wiki_read enseñó un comentario HTML: %v", args)
+		}
+	}
+	must(full, "wiki_read", map[string]any{"project": p, "page": "guia", "raw": true, "offset": 39900}, "escondida -->")
+	if seen := must(full, "wiki_search", map[string]any{"project": p, "query": "escondida"}, "guia: Guia"); strings.Count(seen, "escondida") != 0 {
+		t.Errorf("wiki_search enseñó el trozo sin raw:\n%s", seen)
+	}
+	guide := regexp.MustCompile(`page_id: ([0-9a-f-]{36})`).FindStringSubmatch(must(full, "wiki_read", map[string]any{"project": p, "page": "guia"}))
+	if guide == nil {
+		t.Fatal("wiki_read no dice el page_id")
+	}
+	if out, bad := call(full, "wiki_write", map[string]any{"project": p, "page": "guia", "page_id": guide[1], "base_rev": 999999, "body": "otra"}); !bad {
+		t.Errorf("wiki_write guardó con una base que no es: %s", out)
 	}
 	must(full, "trunk_status", map[string]any{"project": p}, "tronco @2", "Añade la licencia")
 	must(full, "trunk_status", map[string]any{"project": p, "change": 1}, "@1 ", "main.go")
@@ -272,5 +294,12 @@ func TestMCPConClienteReal(t *testing.T) {
 	}
 	if res, _ := post("jh_pat_noexiste", "", initOld); res.StatusCode != 401 {
 		t.Errorf("token falso: %d", res.StatusCode)
+	}
+
+	// list_discussions filtra por etiqueta: una que no lleva ninguna no deja pasar nada.
+	must(full, "open_discussion", map[string]any{"project": p, "category": "general", "title": "Charla sin etiqueta", "body": "Hola."}, "Abierta la discusión 1")
+	must(full, "list_discussions", map[string]any{"project": p}, "Charla sin etiqueta")
+	if out := must(full, "list_discussions", map[string]any{"project": p, "label": "nada"}, "No hay discusiones."); strings.Contains(out, "Charla sin etiqueta") {
+		t.Errorf("el filtro por etiqueta no llegó a la API: %s", out)
 	}
 }

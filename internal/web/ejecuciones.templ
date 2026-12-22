@@ -1,0 +1,158 @@
+package web
+
+import (
+	"jighub/internal/web/ui"
+	"strconv"
+)
+
+// Ejecuciones de tareas en runners. El registro y los nombres de archivo son contenido ajeno: van como texto.
+
+templ taskRunsList(vm TaskRunsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ejecuciones</h1>
+					if vm.Task != "" {
+						<p>{ "De la tarea " + vm.Task + "." }</p>
+					} else {
+						<p>Las últimas del proyecto. Se guardan 90 días.</p>
+					}
+				</div>
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver las tareas", Href: vm.Ref.Base() + "/tareas"})
+			</header>
+			if len(vm.Rows) == 0 {
+				@ui.EmptyState("Todavía no hay ejecuciones", "Aparecen aquí cuando se lanza una tarea, a mano o sola.", nil)
+			} else {
+				<ul>
+					for _, row := range vm.Rows {
+						<li>
+							<a href={ templ.SafeURL(row.URL) }>{ row.Run.Task }</a>
+							{ ": " + row.State + ", en @" + strconv.FormatInt(row.Run.Tx, 10) + ", " + row.Trigger + ", " }
+							@ui.TimeEl(row.Run.CreatedAt.Time)
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}
+
+templ taskRunShow(vm TaskRunVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ vm.Run.Task }</h1>
+					<p>{ "Ejecución sobre @" + strconv.FormatInt(vm.Run.Tx, 10) + ", " + vm.Trigger + "." }</p>
+				</div>
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver las tareas", Href: vm.Ref.Base() + "/tareas"})
+			</header>
+			@taskRunBody(vm)
+		</div>
+	}
+}
+
+// taskRunBody es lo que cambia mientras la ejecución está viva: la página lo vuelve a pedir cada pocos segundos.
+templ taskRunBody(vm TaskRunVM) {
+	<div
+		id="ejecucion"
+		if vm.Live {
+			hx-get={ vm.URL() + "/vivo" }
+			hx-trigger="every 3s"
+			hx-target="this"
+			hx-swap="morph:outerHTML"
+		}
+	>
+		<section class="seccion imp" aria-labelledby="ejecucion-estado">
+			<h2 id="ejecucion-estado" role="status">{ "Estado: " + vm.StateText() }</h2>
+			if vm.Waiting != "" {
+				<p class="mut">{ vm.Waiting }</p>
+			}
+			if vm.Run.Detail != "" {
+				@ui.Flash("aviso", vm.Run.Detail)
+			}
+			<dl class="datos">
+				<div>
+					<dt>La lanzó</dt>
+					<dd>
+						if vm.Who != "" {
+							{ vm.Who }
+						} else {
+							jighub, { vm.Trigger }
+						}
+					</dd>
+				</div>
+				<div>
+					<dt>Pedida</dt>
+					<dd>
+						@ui.TimeEl(vm.Run.CreatedAt.Time)
+					</dd>
+				</div>
+				<div>
+					<dt>Máquina</dt>
+					<dd>
+						if vm.Run.RunnerName != "" {
+							{ vm.Run.RunnerName }
+						} else {
+							Ninguna todavía
+						}
+					</dd>
+				</div>
+				if vm.Duration() != "" {
+					<div><dt>Tardó</dt><dd>{ vm.Duration() }</dd></div>
+				}
+				for _, p := range vm.Params {
+					<div><dt>{ "Parámetro " + p.Name }</dt><dd class="mono">{ p.Value }</dd></div>
+				}
+			</dl>
+			if vm.CanCancel {
+				<form method="post" action={ templ.SafeURL(vm.URL() + "/cancelar") }>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cancelar la ejecución", Type: "submit"})
+				</form>
+			}
+			if vm.CanDelete {
+				<form method="post" action={ templ.SafeURL(vm.URL() + "/borrar") }>
+					<p class="mut">Borrarla quita el registro y los archivos que dejó.</p>
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar esta ejecución", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Borrar esta ejecución? Se pierden su registro y sus archivos, y no se puede deshacer."}})
+				</form>
+			}
+			if vm.CanRepeat {
+				<form method="post" action={ templ.SafeURL(vm.URL() + "/repetir") }>
+					<p class="mut">{ "Repetir usa el mismo @" + strconv.FormatInt(vm.Run.Tx, 10) + " y los mismos parámetros." }</p>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Repetir", Type: "submit"})
+				</form>
+			}
+		</section>
+		<section class="seccion imp" aria-labelledby="ejecucion-registro">
+			<h2 id="ejecucion-registro">Registro</h2>
+			if vm.Log == "" {
+				if vm.Live {
+					<p class="mut">Todavía no llegó nada de la máquina.</p>
+				} else {
+					<p class="mut">La orden no dejó registro.</p>
+				}
+			} else {
+				if vm.LogCut {
+					<p class="mut">Se enseña el final. Descárgalo para verlo entero.</p>
+				}
+				<pre tabindex="0" role="region" aria-label="Registro de la ejecución"><code>{ vm.Log }</code></pre>
+				<p><a href={ templ.SafeURL(vm.URL() + "/registro") } download>Descargar el registro</a></p>
+			}
+		</section>
+		if len(vm.Files) > 0 {
+			<section class="seccion imp" aria-labelledby="ejecucion-archivos">
+				<h2 id="ejecucion-archivos">Archivos</h2>
+				<p class="mut">Se guardan 14 días. Los dejó la orden: ábrelos con el mismo cuidado que cualquier descarga.</p>
+				<ul>
+					for _, f := range vm.Files {
+						<li>
+							<a class="mono" href={ templ.SafeURL(vm.URL() + "/archivos/" + f.ID.String()) } download>{ f.Path }</a>
+							{ " (" + humanSize(f.Size) + ")" }
+						</li>
+					}
+				</ul>
+			</section>
+		}
+	</div>
+}

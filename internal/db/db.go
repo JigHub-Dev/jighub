@@ -17,7 +17,7 @@ import (
 
 // DefaultMaxConns es el tope de conexiones del pool si no se fija otro: PostgreSQL admite 100 por omisión y también se conectan
 // las herramientas (psql, respaldos, otras réplicas), así que el pool no debe querer más de lo que le toca.
-const DefaultMaxConns = 20
+const DefaultMaxConns = 24
 
 // Connect abre el pool del modo single (sin aislamiento por organización) y comprueba que la base responde.
 //

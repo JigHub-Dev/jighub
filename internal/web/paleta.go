@@ -47,10 +47,12 @@ const (
 	paletteMaxRecent     = 12
 	paletteFileProjects  = 8 // en cuántos proyectos se buscan archivos fuera del actual
 	paletteMaxFiles      = 8
+	paletteGoToFiles     = 30 // «Ir a un archivo» (tecla t): solo archivos del proyecto en el que se está
 	paletteMaxProjects   = 5
 	paletteMaxPeople     = 4
 	paletteMaxIssues     = 5
 	paletteMaxChanges    = 4
+	paletteMaxWiki       = 4
 	paletteMaxCandidates = 40
 
 	// Lo que se mira de la historia de cambios con cada tecla. La historia entera la busca /buscar.
@@ -76,6 +78,7 @@ type palette struct {
 	groups []PaletteGroup
 	note   string
 	cut    bool // quedaron cambios sin mirar (paletteCutNote)
+	only   bool // «Ir a un archivo»: solo archivos del proyecto en el que se está
 }
 
 func (s *Server) paletteJSON(w http.ResponseWriter, r *http.Request) {
@@ -88,7 +91,8 @@ func (s *Server) paletteJSON(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	raw := []rune(strings.TrimSpace(v.Get("q")))
 	raw = raw[:min(len(raw), 100)]
-	p := &palette{s: s, ctx: ctx, actor: actorOf(u), raw: string(raw), q: parsePaletteQuery(string(raw)), groups: []PaletteGroup{}}
+	p := &palette{s: s, ctx: ctx, actor: actorOf(u), raw: string(raw), q: parsePaletteQuery(string(raw)), groups: []PaletteGroup{},
+		only: v.Get("solo") == "archivos"}
 	recent := strings.Split(v.Get("rec"), ",")
 	if err := p.load(v.Get("en"), recent[:min(len(recent), paletteMaxRecent)]); err != nil {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "no se pudieron leer los proyectos"})
@@ -172,6 +176,8 @@ func (p *palette) load(en string, recent []string) error {
 
 func (p *palette) find() {
 	switch {
+	case p.only:
+		p.goToFile()
 	case p.raw == "":
 		p.start()
 	case p.q.people:
@@ -399,6 +405,7 @@ func (p *palette) byText() {
 		if p.q.tx == 0 { // con un número a secas, numbers ya listó issues y cambios
 			p.issues(others, 0, containsPatterns(text), text)
 			p.changes(others, 0, containsPatterns(text))
+			p.wiki(others, text, true)
 		}
 		p.files(others, text)
 	}
@@ -433,6 +440,7 @@ func (p *palette) local(q Query) {
 				items = append(items, issueItem(ref, "", i, max(phraseScore(text, i.Title), matchInside-10)))
 			}
 			p.add("issues", "Issues", best(items, paletteMaxIssues))
+			p.wiki([]ProjectRef{ref}, text, false)
 		}
 	}
 	var changes []PaletteItem
@@ -557,6 +565,32 @@ func (p *palette) issues(refs []ProjectRef, number int32, patterns []string, tex
 	p.add("issues-otros", title, best(items, paletteMaxIssues))
 }
 
+// wiki añade las páginas cuyo título casa, de una sola consulta para todos los refs (que ya son de lo que se puede leer).
+func (p *palette) wiki(refs []ProjectRef, text string, elsewhere bool) {
+	if len(refs) == 0 {
+		return
+	}
+	ids, by := refIDs(refs)
+	rows, err := p.s.q.PaletteWiki(p.ctx, store.PaletteWikiParams{ProjectIds: ids, Patterns: containsPatterns(text), MaxRows: paletteMaxCandidates})
+	if err != nil {
+		slog.Warn("paleta: wiki", "error", err)
+		return
+	}
+	key, title := "wiki", "Wiki"
+	var items []PaletteItem
+	for _, row := range rows {
+		r := by[row.ProjectID]
+		score, sub := max(phraseScore(text, row.Title), matchInside-10), "Wiki"
+		if elsewhere {
+			key = "wiki-otros"
+			title, score = p.elsewhere("Wiki", score)
+			sub = fullName(r) + " · Wiki"
+		}
+		items = append(items, PaletteItem{T: row.Title, S: sub, H: r.Base() + "/wiki/" + row.Slug, I: "file", P: score})
+	}
+	p.add(key, title, best(items, paletteMaxWiki))
+}
+
 func (p *palette) changes(refs []ProjectRef, tx int64, patterns []string) {
 	if len(refs) == 0 {
 		return
@@ -615,6 +649,44 @@ func (p *palette) recentChanges(refs []ProjectRef, patterns []string) []store.Pa
 }
 
 // fileScore lleva la puntuación de fuzzyScore a la escala de la paleta: la ruta entera escrita gana a todo.
+// goToFile es «Ir a un archivo»: busca por nombre o ruta (`ruta:` también vale) en la punta del proyecto en el que se está, con
+// letras sueltas. p.cur solo está puesto si quien mira puede leer el proyecto.
+func (p *palette) goToFile() {
+	if p.cur == nil {
+		p.note = "Abre un proyecto para ir a uno de sus archivos."
+		return
+	}
+	q := parseQuery(p.raw)
+	terms := q.Terms()
+	if len(terms) == 0 && len(q.Paths) == 0 {
+		p.note = "Escribe parte del nombre o de la ruta del archivo."
+		return
+	}
+	if p.st.Tip == 0 {
+		p.note = "Este proyecto todavía no tiene archivos."
+		return
+	}
+	found, ready, err := p.s.findFiles(p.ctx, p.cur.Project, p.st.Tip, terms, q.Paths, paletteGoToFiles, true)
+	if err != nil {
+		slog.WarnContext(p.ctx, "paleta: no se pudieron buscar archivos", "proyecto", p.cur.Project.Slug, "error", err)
+		p.note = "No se pudieron buscar los archivos."
+		return
+	}
+	if !ready {
+		p.note = "Los archivos todavía se están indexando. Vuelve a probar en unos segundos."
+		return
+	}
+	l := codeLinks{Base: p.cur.Base(), Tx: p.st.Tip, AtTip: true}
+	var items []PaletteItem
+	for _, path := range found.Paths {
+		items = append(items, PaletteItem{T: path, H: l.File(path), I: "file", M: true, P: fileScore(terms, path)})
+	}
+	p.add("archivos", "Archivos", items)
+	if found.More > 0 || found.Cut {
+		p.note = "Hay más archivos que coinciden: escribe un poco más."
+	}
+}
+
 func fileScore(terms []string, path string) int {
 	if len(terms) == 0 {
 		return matchInside

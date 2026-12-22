@@ -34,8 +34,7 @@ const (
 // bounded dice si la credencial está acotada respecto de org (token limitado a proyectos u organizaciones, o vetado en ella).
 // Una credencial acotada no sale de su alcance: ni retira lo que la cuenta puso fuera ni hereda el pase de la administración.
 func bounded(a authz.Actor, org uuid.UUID) bool {
-	t := a.Token
-	return t != nil && (len(t.ProjectIDs) > 0 || len(t.OrgIDs) > 0 || t.DenyOrgs[org])
+	return a.Token.Limited(org)
 }
 
 func (s *Service) authorizer() *authz.Authorizer { return authz.New(s.q) }

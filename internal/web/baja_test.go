@@ -12,6 +12,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/candado"
+	"jighub/internal/jigd"
 	"jighub/internal/store"
 	"jighub/internal/web"
 	"jighub/migrations"
@@ -39,6 +40,8 @@ func TestBorrarLaCuenta(t *testing.T) {
 	e.sql(t, `INSERT INTO users (handle, display_name, kind, responsible_user_id) SELECT 'ana-bot', 'Bot', 'agent', id FROM users WHERE handle = 'ana'`)
 	e.sql(t, `INSERT INTO identities (user_id, provider, subject, login, email) SELECT id, 'github', '7', 'ana', 'ana@equipo.test' FROM users WHERE handle = 'ana'`)
 	e.sql(t, `INSERT INTO api_tokens (user_id, name, prefix, token_hash, permissions, expires_at) SELECT id, 'bot', 'jh_agt_xx', '\x03', '{project.read}', now() + interval '1 day' FROM users WHERE handle = 'ana-bot'`)
+	e.sql(t, `INSERT INTO api_usage (day, kind, subject_id, user_id, route, requests, errors, limited)
+		SELECT current_date, 'token', gen_random_uuid(), id, 'GET /api/v1/user', 3, 0, 0 FROM users WHERE handle IN ('ana', 'ana-bot')`)
 	e.sql(t, `INSERT INTO conv_comments (project_id, subject_kind, subject_key, author_kind, author_id, author_name, body)
 		SELECT p.id, 'issue', '1', 'user', u.id, u.handle, 'esto se queda' FROM projects p, users u WHERE p.slug = 'jig' AND u.handle = 'ana'`)
 
@@ -60,6 +63,7 @@ func TestBorrarLaCuenta(t *testing.T) {
 		`SELECT count(*) FROM users WHERE deleted_at IS NOT NULL AND disabled_at IS NOT NULL AND email IS NULL AND handle LIKE 'cuenta-borrada-%'`: 2,
 		`SELECT count(*) FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.deleted_at IS NOT NULL`:                                          0,
 		`SELECT count(*) FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE u.deleted_at IS NOT NULL`:                                        0,
+		`SELECT count(*) FROM api_usage`:                                                                                0,
 		`SELECT count(*) FROM identities`:                                                                               0,
 		`SELECT count(*) FROM avatars`:                                                                                  0,
 		`SELECT count(*) FROM users WHERE company <> '' OR location <> ''`:                                              0,
@@ -226,7 +230,16 @@ func TestBorrarNoReescribeActividadAjena(t *testing.T) {
 	}
 	e.sql(t, `INSERT INTO user_blocks (blocker_id, blocked_id) VALUES ($1, $2)`, blocker.ID, eva.ID)
 	e.sql(t, `INSERT INTO jig_name_links (org_id, name, user_id) SELECT id, 'claude', $1 FROM organizations WHERE slug = 'equipo'`, eva.ID)
+	e.sql(t, `INSERT INTO issue_import_people (project_id, name, user_id, confirmed_at, org_id) SELECT id, 'importado:eva', $1, now(), org_id FROM projects WHERE slug = 'jig'`, eva.ID)
 	e.sql(t, `INSERT INTO webhooks (org_id, name, url, secret_sealed, created_by) SELECT id, 'aviso', 'https://eva.test/h', '\x01', $1 FROM organizations WHERE slug = 'equipo'`, eva.ID)
+	e.sql(t, `INSERT INTO webhooks (org_id, project_id, name, url, secret_sealed, created_by) SELECT org_id, id, 'de proyecto', 'https://eva.test/p', '\x01', $1 FROM projects WHERE slug = 'jig'`, eva.ID)
+	e.sql(t, `INSERT INTO org_members (org_id, user_id, role) SELECT id, $1, 'contributor' FROM organizations WHERE slug = 'equipo'`, eva.ID)
+	// La dueña que queda es quien recibe el aviso de revisar los webhooks.
+	ana, err := e.q.CreateUser(ctx, store.CreateUserParams{Handle: "ana", DisplayName: "Ana"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sql(t, `INSERT INTO org_members (org_id, user_id, role) SELECT id, $1, 'owner' FROM organizations WHERE slug = 'equipo'`, ana.ID)
 
 	instance, err := e.q.GetOrgBySlug(ctx, "equipo")
 	if err != nil {
@@ -242,9 +255,12 @@ func TestBorrarNoReescribeActividadAjena(t *testing.T) {
 		`SELECT count(*) FROM conv_comments WHERE body = 'de la cuenta' AND author_name LIKE 'cuenta-borrada-%'`:                             1,
 		`SELECT count(*) FROM conv_revisions WHERE by_name LIKE 'cuenta-borrada-%' AND purged_by LIKE 'cuenta-borrada-%'`:                    1,
 		`SELECT count(*) FROM conv_revisions WHERE body = 'ajena' AND by_name = 'claude'`:                                                    1,
-		`SELECT count(*) FROM user_blocks`:               1, // el bloqueo que le puso otra persona se queda
-		`SELECT count(*) FROM jig_name_links`:            0,
-		`SELECT count(*) FROM webhooks WHERE NOT active`: 1,
+		`SELECT count(*) FROM user_blocks`:                                                                      1, // el bloqueo que le puso otra persona se queda
+		`SELECT count(*) FROM jig_name_links`:                                                                   0,
+		`SELECT count(*) FROM issue_import_people`:                                                              0,
+		`SELECT count(*) FROM webhooks WHERE NOT active AND project_id IS NOT NULL`:                             1,
+		`SELECT count(*) FROM webhooks WHERE active AND project_id IS NULL`:                                     1, // es de la organización
+		`SELECT count(*) FROM audit_events WHERE action = 'account.org_webhook.review' AND resource_id = 'ana'`: 1,
 	} {
 		if n := e.cuenta(t, query); n != want {
 			t.Errorf("%s = %d, se esperaba %d", query, n, want)
@@ -329,5 +345,91 @@ func TestBorrarLaCuentaDuranteUnaUnion(t *testing.T) {
 	merging.Soltar(ctx)
 	if _, err := svc.CloseAccount(ctx, c, in); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// jigConID es memJigd dando el id de cada proyecto y anotando lo que se le pide borrar.
+type jigConID struct {
+	*memJigd
+	ids     map[string]string
+	deleted []string
+}
+
+func (j *jigConID) ProjectInfo(_ context.Context, project string) (jigd.Info, error) {
+	return jigd.Info{ProjectID: j.ids[project]}, nil
+}
+
+func (j *jigConID) ProjectDelete(ctx context.Context, project, confirm, agent string) (jigd.Deleted, error) {
+	j.deleted = append(j.deleted, project)
+	return j.memJigd.ProjectDelete(ctx, project, confirm, agent)
+}
+
+// Al borrar la cuenta se borra lo que se vio al confirmar. Con el id de otro proyecto, o si cambió entre ver la página y
+// confirmar, no cae nada en jig ni en jighub, tampoco los proyectos cuya confirmación sí valía.
+func TestBorrarLaCuentaSoloBorraLoQueSeVio(t *testing.T) {
+	t.Cleanup(web.OpenAccountClosingForTest())
+	e := newEnv(t)
+	e.login(t)
+	svc, _ := e.withOnboarding(t)
+	jd := &jigConID{memJigd: &memJigd{names: []string{"solo-uno", "solo-dos"}}, ids: map[string]string{"solo-uno": "id-uno", "solo-dos": "id-dos"}}
+	svc.JD = jd
+	// Beto se queda con la instalación; ana es la única de «solo», así que sus dos proyectos se van con ella.
+	beto, err := e.q.CreateUser(context.Background(), store.CreateUserParams{Handle: "beto", DisplayName: "Beto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sql(t, `UPDATE users SET is_instance_admin = true WHERE handle IN ('ana', 'beto')`)
+	e.sql(t, `INSERT INTO org_members (org_id, user_id, role) SELECT id, $1, 'owner' FROM organizations WHERE slug = 'equipo'`, beto.ID)
+	e.sql(t, `INSERT INTO organizations (slug, name) VALUES ('solo', 'Solo')`)
+	e.sql(t, `INSERT INTO org_members (org_id, user_id, role) SELECT o.id, u.id, 'owner' FROM organizations o, users u WHERE o.slug = 'solo' AND u.handle = 'ana'`)
+	e.sql(t, `INSERT INTO org_subscriptions (org_id, plan_key, status) SELECT id, 'autoalojado', 'activa' FROM organizations WHERE slug = 'solo'
+		ON CONFLICT (org_id) DO UPDATE SET plan_key = 'autoalojado', status = 'activa'`)
+	e.sql(t, `INSERT INTO projects (org_id, slug, name, jigd_project, visibility, jigd_project_id)
+		SELECT o.id, p.slug, p.slug, 'solo-' || p.slug, 'private', 'id-' || p.slug FROM organizations o, (VALUES ('uno'), ('dos')) AS p (slug) WHERE o.slug = 'solo'`)
+	id := func(slug string) string {
+		var v uuid.UUID
+		if err := e.pl.QueryRow(context.Background(), `SELECT id FROM projects WHERE slug = $1`, slug).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v.String()
+	}
+	uno, dos := id("uno"), id("dos")
+	expect(t, e.get(t, "/ajustes/borrar"), 200, `name="jig_`+uno+`" value="id-uno"`, `name="jig_`+dos+`" value="id-dos"`)
+
+	form := func(seenDos string) url.Values {
+		return url.Values{"nombre": {"ana"}, "proyecto": {uno, dos}, "jig_" + uno: {"id-uno"}, "jig_" + dos: {seenDos}}
+	}
+	nada := func(caso, seenDos string) {
+		t.Helper()
+		w := e.cpost(t, "/ajustes/borrar", form(seenDos))
+		expect(t, e.follow(t, w, "/ajustes/borrar"), 200, "otro proyecto con el nombre")
+		if len(jd.deleted) != 0 {
+			t.Fatalf("%s: jig borró %v", caso, jd.deleted)
+		}
+		if n := e.cuenta(t, `SELECT count(*) FROM projects WHERE slug IN ('uno', 'dos')`); n != 2 {
+			t.Fatalf("%s: en jighub quedan %d proyectos", caso, n)
+		}
+		if e.cuenta(t, `SELECT count(*) FROM users WHERE handle = 'ana' AND deleted_at IS NULL`) != 1 {
+			t.Fatalf("%s: la cuenta no debía borrarse", caso)
+		}
+	}
+	nada("el id de otro proyecto", "id-uno")
+
+	// El nombre cambia de manos en jig después de ver la página.
+	jd.ids["solo-dos"] = "id-recreado"
+	nada("jig tiene otro", "id-dos")
+
+	// Y jighub ya registró el nuevo.
+	// El id de jig de una fila no cambia nunca (migración jig_para_siempre): el nuevo entra como fila nueva.
+	e.sql(t, `DELETE FROM projects WHERE slug = 'dos'`)
+	e.sql(t, `INSERT INTO projects (org_id, slug, name, jigd_project, visibility, jigd_project_id)
+		SELECT id, 'dos', 'dos', 'solo-dos', 'private', 'id-recreado' FROM organizations WHERE slug = 'solo'`)
+	dos = id("dos")
+	nada("jighub registró otro", "id-dos")
+
+	// Con lo que se ve ahora, sí.
+	expect(t, e.cpost(t, "/ajustes/borrar", form("id-recreado")), 200, "Cuenta borrada")
+	if len(jd.deleted) != 2 || e.cuenta(t, `SELECT count(*) FROM projects WHERE slug IN ('uno', 'dos')`) != 0 {
+		t.Errorf("con los ids vistos debían borrarse: %v", jd.deleted)
 	}
 }

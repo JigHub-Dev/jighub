@@ -2,6 +2,8 @@ package issues
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"html"
 	"regexp"
 	"strings"
@@ -31,11 +33,13 @@ func HiddenInPage(raw, page string) bool {
 	// Un enlace sin nada que ver (sin texto ni imagen) no se enseña.
 	text, drawn := shownText(page, func(b *bytes.Buffer, start int, _ string) bool { return len(bytes.TrimSpace(b.Bytes()[start:])) == 0 })
 	seen, _ := copyableText(text)
+	_, flat := md.Flatten(seen)
 	read := unescapePercent(text)
 	_, hidden := copyableText(raw)
 	if _, entity := copyableText(html.UnescapeString(raw)); entity {
 		hidden = true
 	}
+	unread := unreadURL(written, page, strings.ToLower(read)) // también las de una referencia sin usar, que lost perdona
 	written = bareURL.ReplaceAllStringFunc(written, func(m string) string {
 		// Solo se perdona la que se lee en la página: la de un comentario HTML o la de una definición suelta no.
 		if strings.HasPrefix(m, "](") || !strings.Contains(read, m) && !strings.Contains(page, m) {
@@ -43,7 +47,19 @@ func HiddenInPage(raw, page string) bool {
 		}
 		return " "
 	})
-	return hidden || drawn || unreadComment(raw, read) || oddTarget(raw) || lost(written, linkNote.ReplaceAllString(seen, " "))
+	return hidden || drawn || flat || unread || unreadComment(raw, read) || oddTarget(raw) || lost(written, linkNote.ReplaceAllString(seen, " "))
+}
+
+// HiddenInMarkdown es HiddenInPage para quien solo tiene el markdown: lo pinta como un comentario. Sin poder pintarlo, avisa.
+func HiddenInMarkdown(ctx context.Context, raw string) bool {
+	if strings.TrimSpace(raw) == "" {
+		return false
+	}
+	page, err := md.RenderRichWith([]byte(raw), nil, md.RichOptions{Ctx: ctx})
+	if err != nil && !errors.Is(err, md.ErrNoColor) {
+		page = ""
+	}
+	return HiddenInPage(raw, page)
 }
 
 // unreadComment dice si raw trae un comentario HTML con palabras que la página no enseña (dentro de código sí se ven).

@@ -34,20 +34,38 @@ type apiServices struct {
 	Proposals *ProposalsService
 	// Releases: Versiones publicadas (con notas y archivos descargables) y marcadores fijos o móviles del tronco, como `@v1.4` o `@produccion`.
 	Releases *ReleasesService
+	// Paquetes: Lo que un proyecto publica para instalar (npm y archivos). Publicar e instalar van por los registros `/registry/npm/` y `/registry/generic/`.
+	Paquetes *PaquetesService
 	// Trunks: Los troncos de un proyecto: el principal, los de mantenimiento y los de propuestas.
 	Trunks *TrunksService
 	// Verification: El verde, los incidentes, las reversiones, las aprobaciones de zona y las carpetas de trabajo de los agentes.
 	Verification *VerificationService
 	// Webhooks: Recibe los eventos de un proyecto en tu servidor. Los de una organización entera se manejan desde la web.
 	Webhooks *WebhooksService
-	// Community: Destacar, observar y seguir, perfiles públicos, proyectos públicos y temas. Lo que escribe pide `user.community`.
-	Community *CommunityService
-	// Discussions: Votos a favor de las discusiones de un proyecto. Solo votan personas.
-	Discussions *DiscussionsService
-	// Boards: Tableros de planificación: ítems de issues de varios proyectos con campos propios, vistas y orden manual.
-	Boards *BoardsService
+	// Automations: Reglas sin código sobre issues y tableros: al etiquetar, al cerrar o tras días sin actividad.
+	Automations *AutomationsService
+	// Analisis: Informes SARIF y de cobertura que jighub recibe sobre un cambio del tronco principal. No ejecuta analizadores.
+	Analisis *AnalisisService
 	// Reference: Descripción de la propia API.
 	Reference *ReferenceService
+	// Community: Destacar, observar y seguir, perfiles públicos, proyectos públicos y temas. Lo que escribe pide `user.community`.
+	Community *CommunityService
+	// Dependencias: Paquetes de los archivos de bloqueo, avisos de fallos conocidos y SBOM, del tronco principal.
+	Dependencias *DependenciasService
+	// Deployments: Qué `@N` del tronco está en cada sitio, quién lo puso y qué falta por subir. jighub no ejecuta nada: apunta, autoriza y avisa (webhook `deployment`). Un entorno protegido solo frena si el guion pregunta antes de desplegar.
+	Deployments *DeploymentsService
+	// Discussions: Las discusiones de un proyecto: leerlas, abrirlas, responder y votar. Solo votan personas.
+	Discussions *DiscussionsService
+	// Fragmentos: Archivos de texto sueltos, sin proyecto, para compartir con un enlace. Lo que escribe, y lo privado, piden `user.snippets`.
+	Fragmentos *FragmentosService
+	// Boards: Tableros de planificación: ítems de issues de varios proyectos con campos propios, vistas y orden manual.
+	Boards *BoardsService
+	// Aplicaciones: El directorio de aplicaciones y lo instalado. Solo lectura: instalar y quitar se hacen en la web.
+	Aplicaciones *AplicacionesService
+	// Wiki: La wiki de un proyecto: páginas en Markdown con historia. Se escribe con `project.land` y rol de contribuidor o más.
+	Wiki *WikiService
+	// UsoDeLaAPI: Cuántas peticiones hizo cada token y cada aplicación, para su dueño. Solo con un token personal o de agente sin límite de proyectos.
+	UsoDeLaAPI *UsoDeLaAPIService
 }
 
 func newServices(c *Client) apiServices {
@@ -63,18 +81,61 @@ func newServices(c *Client) apiServices {
 		Labels:       &LabelsService{c: c},
 		Proposals:    &ProposalsService{c: c},
 		Releases:     &ReleasesService{c: c},
+		Paquetes:     &PaquetesService{c: c},
 		Trunks:       &TrunksService{c: c},
 		Verification: &VerificationService{c: c},
 		Webhooks:     &WebhooksService{c: c},
-		Community:    &CommunityService{c: c},
-		Discussions:  &DiscussionsService{c: c},
-		Boards:       &BoardsService{c: c},
+		Automations:  &AutomationsService{c: c},
+		Analisis:     &AnalisisService{c: c},
 		Reference:    &ReferenceService{c: c},
+		Community:    &CommunityService{c: c},
+		Dependencias: &DependenciasService{c: c},
+		Deployments:  &DeploymentsService{c: c},
+		Discussions:  &DiscussionsService{c: c},
+		Fragmentos:   &FragmentosService{c: c},
+		Boards:       &BoardsService{c: c},
+		Aplicaciones: &AplicacionesService{c: c},
+		Wiki:         &WikiService{c: c},
+		UsoDeLaAPI:   &UsoDeLaAPIService{c: c},
 	}
 }
 
 // AccountService agrupa las operaciones de «Cuenta»: Quién eres según tu token, tus organizaciones y tus avisos.
 type AccountService struct{ c *Client }
+
+// AgentHours: Horario de un agente.
+//
+// Para el propio agente, su responsable o quien administra la organización responsable. Solo se lee: lo cambia una persona en la web.
+//
+// GET /api/v1/agents/{handle}/hours. Permiso del token: `user.read`.
+func (s *AccountService) AgentHours(ctx context.Context, handle string, ro ...RequestOption) (*AgentHours, error) {
+	urlPath, err := expandPath("/api/v1/agents/{handle}/hours", "handle", handle)
+	if err != nil {
+		return nil, err
+	}
+	var result AgentHours
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// AgentLimits: Tus topes de agente.
+//
+// Los topes que te puso quien responde por ti (cambios por hora y archivos por cambio) y si ahora estás parado y por qué. Solo lectura: se cambian en la web. Si el token no es de un agente, todo a cero.
+//
+// GET /api/v1/user/limits.
+func (s *AccountService) AgentLimits(ctx context.Context, ro ...RequestOption) (*AgentLimits, error) {
+	urlPath, err := expandPath("/api/v1/user/limits")
+	if err != nil {
+		return nil, err
+	}
+	var result AgentLimits
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
 
 // CreateSavedReply: Guardar una respuesta.
 //
@@ -211,6 +272,136 @@ func (s *AccountService) ListSavedRepliesAll(ctx context.Context, opts *AccountL
 	})
 }
 
+// AccountListSubscriptionsOptions son los parámetros de consulta opcionales de Account.ListSubscriptions; los vacíos no se mandan.
+type AccountListSubscriptionsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+	// Solo lo que sigues o solo lo silenciado.
+	State string
+	// Por qué está en la lista.
+	Reason string
+	// Solo un proyecto, como `organización/proyecto`.
+	Project string
+}
+
+// ListSubscriptions: Lo que sigues o silencias.
+//
+// Las suscripciones y silencios de quien llama, lo más reciente primero, hasta 10 000. Solo de proyectos que este token puede leer.
+//
+// GET /api/v1/user/subscriptions. Permiso del token: `user.read`.
+func (s *AccountService) ListSubscriptions(ctx context.Context, opts *AccountListSubscriptionsOptions, ro ...RequestOption) (*Page[SubscriptionItem], error) {
+	urlPath, err := expandPath("/api/v1/user/subscriptions")
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "state", opts.State)
+		setQuery(query, "reason", opts.Reason)
+		setQuery(query, "project", opts.Project)
+	}
+	var result Page[SubscriptionItem]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListSubscriptionsAll recorre todas las páginas de ListSubscriptions con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *AccountService) ListSubscriptionsAll(ctx context.Context, opts *AccountListSubscriptionsOptions, ro ...RequestOption) iter.Seq2[SubscriptionItem, error] {
+	var o AccountListSubscriptionsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[SubscriptionItem], error) {
+		o.Cursor = cursor
+		return s.ListSubscriptions(ctx, &o, ro...)
+	})
+}
+
+// AccountListSubscriptionsProjectsOptions son los parámetros de consulta opcionales de Account.ListSubscriptionsProjects; los vacíos no se mandan.
+type AccountListSubscriptionsProjectsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+	// Solo los que observas con ese nivel.
+	Level string
+}
+
+// ListSubscriptionsProjects: Los proyectos que observas.
+//
+// Los proyectos enteros que sigue quien llama y que este token puede leer, por nombre. Para cambiar el nivel o dejar de observar están `PUT` y `DELETE …/watch`.
+//
+// GET /api/v1/user/subscriptions/projects. Permiso del token: `user.read`.
+func (s *AccountService) ListSubscriptionsProjects(ctx context.Context, opts *AccountListSubscriptionsProjectsOptions, ro ...RequestOption) (*Page[WatchedProject], error) {
+	urlPath, err := expandPath("/api/v1/user/subscriptions/projects")
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "level", opts.Level)
+	}
+	var result Page[WatchedProject]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListSubscriptionsProjectsAll recorre todas las páginas de ListSubscriptionsProjects con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *AccountService) ListSubscriptionsProjectsAll(ctx context.Context, opts *AccountListSubscriptionsProjectsOptions, ro ...RequestOption) iter.Seq2[WatchedProject, error] {
+	var o AccountListSubscriptionsProjectsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[WatchedProject], error) {
+		o.Cursor = cursor
+		return s.ListSubscriptionsProjects(ctx, &o, ro...)
+	})
+}
+
+// SetNotification: Marcar un aviso.
+//
+// `state` es `vista` o `hecha`. Solo los avisos de quien llama (un agente, los suyos, no los de su responsable) y que este token puede leer; si no, 404. Marcar `vista` una ya hecha no la reabre.
+//
+// PUT /api/v1/user/notifications/{id}. Permiso del token: `user.notifications`.
+func (s *AccountService) SetNotification(ctx context.Context, id string, in NotificationMark, ro ...RequestOption) (*NotificationMarked, error) {
+	urlPath, err := expandPath("/api/v1/user/notifications/{id}", "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result NotificationMarked
+	if err := s.c.do(ctx, "PUT", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// Today: Resumen del día.
+//
+// Lo de las últimas 24 horas de tu cuenta y de tus agentes, lo revertido y lo que te espera. Solo cuenta proyectos que el token alcanza. `email_enabled` dice si el correo diario está encendido; se cambia en la web. Un agente recibe 403.
+//
+// GET /api/v1/user/today. Permiso del token: `user.read`.
+func (s *AccountService) Today(ctx context.Context, ro ...RequestOption) (*Today, error) {
+	urlPath, err := expandPath("/api/v1/user/today")
+	if err != nil {
+		return nil, err
+	}
+	var result Today
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // UpdateSavedReply: Cambiar una respuesta guardada.
 //
 // Lo que no mandes se queda como estaba. Las reglas de `title` y `body` son las de crear.
@@ -303,6 +494,90 @@ func (s *OrgsService) ListAll(ctx context.Context, opts *OrgsListOptions, ro ...
 	})
 }
 
+// OrgsListAuditStreamsOptions son los parámetros de consulta opcionales de Orgs.ListAuditStreams; los vacíos no se mandan.
+type OrgsListAuditStreamsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListAuditStreams: Estado del envío de la auditoría.
+//
+// Destinos a los que se envía la auditoría de la organización, con lo pendiente, lo descartado por pasar del máximo y el último error. Solo una persona dueña de la organización, con un token sin límite de proyectos. Sin claves; crear y cambiar destinos es de la web.
+//
+// GET /api/v1/orgs/{org}/audit-streams. Permiso del token: `org.read`.
+func (s *OrgsService) ListAuditStreams(ctx context.Context, org string, opts *OrgsListAuditStreamsOptions, ro ...RequestOption) (*Page[AuditStream], error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/audit-streams", "org", org)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[AuditStream]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListAuditStreamsAll recorre todas las páginas de ListAuditStreams con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *OrgsService) ListAuditStreamsAll(ctx context.Context, org string, opts *OrgsListAuditStreamsOptions, ro ...RequestOption) iter.Seq2[AuditStream, error] {
+	var o OrgsListAuditStreamsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[AuditStream], error) {
+		o.Cursor = cursor
+		return s.ListAuditStreams(ctx, org, &o, ro...)
+	})
+}
+
+// OrgsListAutolinksOptions son los parámetros de consulta opcionales de Orgs.ListAutolinks; los vacíos no se mandan.
+type OrgsListAutolinksOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListAutolinks: Referencias automáticas de la organización.
+//
+// Las que valen en todos sus proyectos; la de un proyecto con el mismo prefijo gana. Solo para quien es de la organización. Solo lectura: las cambian los dueños en la web.
+//
+// GET /api/v1/orgs/{org}/autolinks. Permiso del token: `org.read`.
+func (s *OrgsService) ListAutolinks(ctx context.Context, org string, opts *OrgsListAutolinksOptions, ro ...RequestOption) (*Page[Autolink], error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/autolinks", "org", org)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Autolink]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListAutolinksAll recorre todas las páginas de ListAutolinks con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *OrgsService) ListAutolinksAll(ctx context.Context, org string, opts *OrgsListAutolinksOptions, ro ...RequestOption) iter.Seq2[Autolink, error] {
+	var o OrgsListAutolinksOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Autolink], error) {
+		o.Cursor = cursor
+		return s.ListAutolinks(ctx, org, &o, ro...)
+	})
+}
+
 // OrgsListMembersOptions son los parámetros de consulta opcionales de Orgs.ListMembers; los vacíos no se mandan.
 type OrgsListMembersOptions struct {
 	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
@@ -343,12 +618,56 @@ func (s *OrgsService) ListMembersAll(ctx context.Context, org string, opts *Orgs
 	})
 }
 
+// OrgsListOutsideCollaboratorsOptions son los parámetros de consulta opcionales de Orgs.ListOutsideCollaborators; los vacíos no se mandan.
+type OrgsListOutsideCollaboratorsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListOutsideCollaborators: Colaboradores externos.
+//
+// Cuentas que no son miembros y tienen un rol a su nombre en proyectos de la organización, con cada acceso. Solo una persona dueña de la organización, con un token sin límite de proyectos. Sin las invitaciones pendientes; quitar y pasar a miembro es de la web.
+//
+// GET /api/v1/orgs/{org}/outside-collaborators. Permiso del token: `org.read`.
+func (s *OrgsService) ListOutsideCollaborators(ctx context.Context, org string, opts *OrgsListOutsideCollaboratorsOptions, ro ...RequestOption) (*Page[Outside], error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/outside-collaborators", "org", org)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Outside]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListOutsideCollaboratorsAll recorre todas las páginas de ListOutsideCollaborators con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *OrgsService) ListOutsideCollaboratorsAll(ctx context.Context, org string, opts *OrgsListOutsideCollaboratorsOptions, ro ...RequestOption) iter.Seq2[Outside, error] {
+	var o OrgsListOutsideCollaboratorsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Outside], error) {
+		o.Cursor = cursor
+		return s.ListOutsideCollaborators(ctx, org, &o, ro...)
+	})
+}
+
 // OrgsListProjectsOptions son los parámetros de consulta opcionales de Orgs.ListProjects; los vacíos no se mandan.
 type OrgsListProjectsOptions struct {
 	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
 	Limit int64
 	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
 	Cursor string
+	// `nombre:valor`, o `nombre:` para los que no tienen valor. Se puede repetir: deben cumplirse todas. Solo para quien es de la organización.
+	Property string
 }
 
 // ListProjects: Proyectos de una organización.
@@ -365,6 +684,7 @@ func (s *OrgsService) ListProjects(ctx context.Context, org string, opts *OrgsLi
 	if opts != nil {
 		setQueryInt(query, "limit", opts.Limit)
 		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "property", opts.Property)
 	}
 	var result Page[Project]
 	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
@@ -382,6 +702,90 @@ func (s *OrgsService) ListProjectsAll(ctx context.Context, org string, opts *Org
 	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Project], error) {
 		o.Cursor = cursor
 		return s.ListProjects(ctx, org, &o, ro...)
+	})
+}
+
+// OrgsListPropertiesOptions son los parámetros de consulta opcionales de Orgs.ListProperties; los vacíos no se mandan.
+type OrgsListPropertiesOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListProperties: Propiedades de los proyectos de la organización.
+//
+// Solo para quien es de la organización. Las definen sus dueños en la web, también cuáles son obligatorias y su valor por omisión.
+//
+// GET /api/v1/orgs/{org}/properties. Permiso del token: `org.read`.
+func (s *OrgsService) ListProperties(ctx context.Context, org string, opts *OrgsListPropertiesOptions, ro ...RequestOption) (*Page[Property], error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/properties", "org", org)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Property]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListPropertiesAll recorre todas las páginas de ListProperties con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *OrgsService) ListPropertiesAll(ctx context.Context, org string, opts *OrgsListPropertiesOptions, ro ...RequestOption) iter.Seq2[Property, error] {
+	var o OrgsListPropertiesOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Property], error) {
+		o.Cursor = cursor
+		return s.ListProperties(ctx, org, &o, ro...)
+	})
+}
+
+// OrgsListRulesViolationsOptions son los parámetros de consulta opcionales de Orgs.ListRulesViolations; los vacíos no se mandan.
+type OrgsListRulesViolationsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListRulesViolations: Lo que no cumple las reglas.
+//
+// Solo para dueños. Proyectos más abiertos que el tope, credenciales más largas, espejos que la revisión detiene y personas sin segundo paso. Nada se cambia solo.
+//
+// GET /api/v1/orgs/{org}/rules/violations. Permiso del token: `org.read`.
+func (s *OrgsService) ListRulesViolations(ctx context.Context, org string, opts *OrgsListRulesViolationsOptions, ro ...RequestOption) (*Page[RuleViolation], error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/rules/violations", "org", org)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[RuleViolation]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListRulesViolationsAll recorre todas las páginas de ListRulesViolations con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *OrgsService) ListRulesViolationsAll(ctx context.Context, org string, opts *OrgsListRulesViolationsOptions, ro ...RequestOption) iter.Seq2[RuleViolation, error] {
+	var o OrgsListRulesViolationsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[RuleViolation], error) {
+		o.Cursor = cursor
+		return s.ListRulesViolations(ctx, org, &o, ro...)
 	})
 }
 
@@ -427,8 +831,173 @@ func (s *OrgsService) ListUnlinkedNamesAll(ctx context.Context, org string, opts
 	})
 }
 
+// NewProjects: Con qué nacen los proyectos nuevos.
+//
+// Solo para dueños. La visibilidad que se propone, las etiquetas y las secciones que nacen apagadas. Solo lectura: se cambian en la web, porque ningún token puede llevar el permiso de ajustes de la organización.
+//
+// GET /api/v1/orgs/{org}/new-projects. Permiso del token: `org.read`.
+func (s *OrgsService) NewProjects(ctx context.Context, org string, ro ...RequestOption) (*NewProjectSettings, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/new-projects", "org", org)
+	if err != nil {
+		return nil, err
+	}
+	var result NewProjectSettings
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// Rules: Reglas de una organización.
+//
+// El mínimo que la organización pide a todos sus proyectos. Solo lectura: se cambian en la web.
+//
+// GET /api/v1/orgs/{org}/rules. Permiso del token: `org.read`.
+func (s *OrgsService) Rules(ctx context.Context, org string, ro ...RequestOption) (*OrgRules, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/rules", "org", org)
+	if err != nil {
+		return nil, err
+	}
+	var result OrgRules
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// SettingsCopy: Copiar ajustes de un proyecto a otros.
+//
+// Solo personas de la organización. Pide `project.read` en el origen (`project.settings` para sus referencias) y `project.settings` en cada destino, hasta 30. No quita nada del destino; un proyecto que no se puede cambiar o que falla lo dice en su resultado y no para a los demás. Con `dry_run` no cambia nada. `sections_turned_on` dice, por proyecto, qué secciones apagadas se encienden. Al aplicar solo se encienden las que vengan en `sections_to_turn_on` (lo que dio `dry_run`); las demás siguen apagadas y salen en `skipped`.
+//
+// POST /api/v1/orgs/{org}/settings-copy. Permiso del token: `project.settings`.
+func (s *OrgsService) SettingsCopy(ctx context.Context, org string, in SettingsCopyInput, ro ...RequestOption) (*SettingsCopy, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/settings-copy", "org", org)
+	if err != nil {
+		return nil, err
+	}
+	var result SettingsCopy
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // ProjectsService agrupa las operaciones de «Proyectos»: Proyectos y su estado vivo: tronco, enjambre y verificación.
 type ProjectsService struct{ c *Client }
+
+// CreateAutolink: Añadir una referencia automática.
+//
+// `url_template` empieza por `https://` o `http://`, lleva `<num>` fuera del nombre del servidor y no admite usuario ni contraseña. Como mucho 20 por proyecto; 409 si el prefijo ya está o no caben más. jighub no visita la dirección.
+//
+// POST /api/v1/projects/{org}/{project}/autolinks. Permiso del token: `project.settings`.
+func (s *ProjectsService) CreateAutolink(ctx context.Context, org, project string, in AutolinkInput, ro ...RequestOption) (*Autolink, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/autolinks", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result Autolink
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CreateFreeze: Poner una ventana de congelación.
+//
+// La pone una persona que administra el proyecto. `trunk` vacío congela todo el proyecto. Sin `starts_at`, desde ahora; dura como mucho 92 días y caben 20 sin acabar (409). `exempt` son hasta 20 personas que pueden meter cambios aquí: cada una abre su pase en la web, con un motivo. Una ventana de un solo tronco no frena a `jig` (ver `blocks_jig`).
+//
+// POST /api/v1/projects/{org}/{project}/freezes. Permiso del token: `project.settings`.
+func (s *ProjectsService) CreateFreeze(ctx context.Context, org, project string, in FreezeInput, ro ...RequestOption) (*Freeze, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/freezes", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result Freeze
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CreateOrgsProjectsFromTemplate: Crear un proyecto desde una plantilla.
+//
+// Copia los archivos de la punta, las etiquetas, los ajustes (con las secciones apagadas) y la imagen; sin historia, issues, miembros, secretos ni webhooks. Pide además leer la plantilla y, si no es pública, escribir en ella. Si la plantilla es de la misma organización, copia también los valores de propiedades (quien crea tiene que administrar el proyecto nuevo) y, a quien además la administra, las referencias automáticas; a un agente no se le copian, ni tampoco la imagen. `not_copied` dice en frases lo que no se pudo poner en el proyecto ya creado. El proyecto nace como mucho igual de visible que ella, y una plantilla que no es pública solo sirve en su organización. Si no se manda `visibility`, vale la que la organización tiene por omisión (private si no tiene), nunca por encima de la plantilla. `skipped_files` son los archivos que no se copiaron porque suelen llevar secretos.
+//
+// POST /api/v1/orgs/{org}/projects/from-template. Permiso del token: `org.project.create`.
+func (s *ProjectsService) CreateOrgsProjectsFromTemplate(ctx context.Context, org string, in FromTemplateInput, ro ...RequestOption) (*FromTemplate, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/projects/from-template", "org", org)
+	if err != nil {
+		return nil, err
+	}
+	var result FromTemplate
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// DeleteAutolink: Quitar una referencia automática.
+//
+// DELETE /api/v1/projects/{org}/{project}/autolinks/{id}. Permiso del token: `project.settings`.
+func (s *ProjectsService) DeleteAutolink(ctx context.Context, org, project, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/autolinks/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DeleteFreeze: Quitar una ventana de congelación.
+//
+// Esté rigiendo o programada. Queda en la auditoría.
+//
+// DELETE /api/v1/projects/{org}/{project}/freezes/{id}. Permiso del token: `project.settings`.
+func (s *ProjectsService) DeleteFreeze(ctx context.Context, org, project, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/freezes/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DeletePushMirror: Apagar el envío y borrar su credencial.
+//
+// Lo ya enviado sigue en el destino.
+//
+// DELETE /api/v1/projects/{org}/{project}/push-mirror. Permiso del token: `project.settings`.
+func (s *ProjectsService) DeletePushMirror(ctx context.Context, org, project string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/push-mirror", "org", org, "project", project)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DeleteSite: Apagar el sitio web.
+//
+// La dirección deja de responder; el código no se toca. Vale también en un proyecto archivado.
+//
+// DELETE /api/v1/projects/{org}/{project}/site. Permiso del token: `project.settings`.
+func (s *ProjectsService) DeleteSite(ctx context.Context, org, project string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/site", "org", org, "project", project)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DeleteTemplate: Dejar de usar el proyecto como plantilla.
+//
+// Los proyectos ya creados a partir de él no cambian.
+//
+// DELETE /api/v1/projects/{org}/{project}/template. Permiso del token: `project.settings`.
+func (s *ProjectsService) DeleteTemplate(ctx context.Context, org, project string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/template", "org", org, "project", project)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
 
 // Get: Un proyecto.
 //
@@ -529,6 +1098,132 @@ func (s *ProjectsService) ListAccessAll(ctx context.Context, org, project string
 	})
 }
 
+// ProjectsListAutolinksOptions son los parámetros de consulta opcionales de Projects.ListAutolinks; los vacíos no se mandan.
+type ProjectsListAutolinksOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListAutolinks: Referencias automáticas de un proyecto.
+//
+// Prefijos que, seguidos de un número, se muestran como enlace en los issues, comentarios, propuestas y motivos del proyecto. Las ve y las cambia quien lo administra.
+//
+// GET /api/v1/projects/{org}/{project}/autolinks. Permiso del token: `project.settings`.
+func (s *ProjectsService) ListAutolinks(ctx context.Context, org, project string, opts *ProjectsListAutolinksOptions, ro ...RequestOption) (*Page[Autolink], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/autolinks", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Autolink]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListAutolinksAll recorre todas las páginas de ListAutolinks con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *ProjectsService) ListAutolinksAll(ctx context.Context, org, project string, opts *ProjectsListAutolinksOptions, ro ...RequestOption) iter.Seq2[Autolink, error] {
+	var o ProjectsListAutolinksOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Autolink], error) {
+		o.Cursor = cursor
+		return s.ListAutolinks(ctx, org, project, &o, ro...)
+	})
+}
+
+// ProjectsListFreezesOptions son los parámetros de consulta opcionales de Projects.ListFreezes; los vacíos no se mandan.
+type ProjectsListFreezesOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListFreezes: Ventanas de congelación.
+//
+// Las que rigen y las programadas, la que antes empieza primero. Quién puede saltárselas y los pases abiertos solo van a quien puede meter cambios aquí.
+//
+// GET /api/v1/projects/{org}/{project}/freezes. Permiso del token: `project.read`.
+func (s *ProjectsService) ListFreezes(ctx context.Context, org, project string, opts *ProjectsListFreezesOptions, ro ...RequestOption) (*Page[Freeze], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/freezes", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Freeze]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListFreezesAll recorre todas las páginas de ListFreezes con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *ProjectsService) ListFreezesAll(ctx context.Context, org, project string, opts *ProjectsListFreezesOptions, ro ...RequestOption) iter.Seq2[Freeze, error] {
+	var o ProjectsListFreezesOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Freeze], error) {
+		o.Cursor = cursor
+		return s.ListFreezes(ctx, org, project, &o, ro...)
+	})
+}
+
+// ProjectsListOrgsTemplatesOptions son los parámetros de consulta opcionales de Projects.ListOrgsTemplates; los vacíos no se mandan.
+type ProjectsListOrgsTemplatesOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListOrgsTemplates: Plantillas de proyecto que puedes usar.
+//
+// Las de la organización y las públicas de cualquiera, solo las que puedes usar: una que no es pública pide poder escribir en ella.
+//
+// GET /api/v1/orgs/{org}/templates. Permiso del token: `org.project.create`.
+func (s *ProjectsService) ListOrgsTemplates(ctx context.Context, org string, opts *ProjectsListOrgsTemplatesOptions, ro ...RequestOption) (*Page[Template], error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/templates", "org", org)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Template]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListOrgsTemplatesAll recorre todas las páginas de ListOrgsTemplates con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *ProjectsService) ListOrgsTemplatesAll(ctx context.Context, org string, opts *ProjectsListOrgsTemplatesOptions, ro ...RequestOption) iter.Seq2[Template, error] {
+	var o ProjectsListOrgsTemplatesOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Template], error) {
+		o.Cursor = cursor
+		return s.ListOrgsTemplates(ctx, org, &o, ro...)
+	})
+}
+
 // ProjectsListTrashOptions son los parámetros de consulta opcionales de Projects.ListTrash; los vacíos no se mandan.
 type ProjectsListTrashOptions struct {
 	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
@@ -571,6 +1266,117 @@ func (s *ProjectsService) ListTrashAll(ctx context.Context, org, project string,
 	})
 }
 
+// Properties: Propiedades de un proyecto.
+//
+// Solo para quien es de la organización, también en un proyecto público.
+//
+// GET /api/v1/projects/{org}/{project}/properties. Permiso del token: `project.read`.
+func (s *ProjectsService) Properties(ctx context.Context, org, project string, ro ...RequestOption) (*ProjectProperties, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/properties", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result ProjectProperties
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// PushMirror: Estado del envío del proyecto a un repositorio git externo.
+//
+// Nunca devuelve el token ni la llave. Se configura en la web (Ajustes del proyecto, Envío a git).
+//
+// GET /api/v1/projects/{org}/{project}/push-mirror. Permiso del token: `project.settings`.
+func (s *ProjectsService) PushMirror(ctx context.Context, org, project string, ro ...RequestOption) (*PushMirror, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/push-mirror", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result PushMirror
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// RetryPushMirror: Enviar ya al repositorio externo.
+//
+// Solo si el envío está activo. Uno parado se reanuda en la web, confirmando la identidad.
+//
+// POST /api/v1/projects/{org}/{project}/push-mirror/retry. Permiso del token: `project.settings`.
+func (s *ProjectsService) RetryPushMirror(ctx context.Context, org, project string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/push-mirror/retry", "org", org, "project", project)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "POST", urlPath, nil, nil, nil, ro)
+}
+
+// Rules: Reglas de un proyecto.
+//
+// Lo que pide la organización, lo que añade el proyecto y lo que rige (`effective`, lo más estricto). Con `require_review` no se entra directo al tronco: el cambio va como propuesta.
+//
+// GET /api/v1/projects/{org}/{project}/rules. Permiso del token: `project.read`.
+func (s *ProjectsService) Rules(ctx context.Context, org, project string, ro ...RequestOption) (*ProjectRules, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/rules", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result ProjectRules
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// SetSite: Cambiar el sitio web.
+//
+// Cambia `folder` o `publish` de un sitio ya encendido; lo que no mandes se queda como está. Solo personas. Encenderlo es de la web (403 `web_only`); si la administración lo apagó, 403 `site_blocked`.
+//
+// PUT /api/v1/projects/{org}/{project}/site. Permiso del token: `project.settings`.
+func (s *ProjectsService) SetSite(ctx context.Context, org, project string, in SiteInput, ro ...RequestOption) (*Site, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/site", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result Site
+	if err := s.c.do(ctx, "PUT", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// SetTemplate: Marcar el proyecto como plantilla.
+//
+// No da acceso a nadie: una pública la usa cualquiera; una que no lo es, quien puede escribir en ella.
+//
+// PUT /api/v1/projects/{org}/{project}/template. Permiso del token: `project.settings`.
+func (s *ProjectsService) SetTemplate(ctx context.Context, org, project string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/template", "org", org, "project", project)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "PUT", urlPath, nil, nil, nil, ro)
+}
+
+// Site: Sitio web de un proyecto.
+//
+// Si está encendido, su dirección, la carpeta y cuándo se publica. Solo en instalaciones que sirven sitios.
+//
+// GET /api/v1/projects/{org}/{project}/site. Permiso del token: `project.settings`.
+func (s *ProjectsService) Site(ctx context.Context, org, project string, ro ...RequestOption) (*Site, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/site", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result Site
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // Trunk: Estado del tronco.
 //
 // La punta `@N`, el último `@verde`, si hay incidente y cuántos agentes trabajan. `status` resume en una palabra: `green`, `red` o `unverified`.
@@ -588,9 +1394,9 @@ func (s *ProjectsService) Trunk(ctx context.Context, org, project string, ro ...
 	return &result, nil
 }
 
-// Update: Cambiar el nombre o la descripción.
+// Update: Cambiar el nombre, la descripción o las secciones.
 //
-// Solo `name` y `description`; lo que no mandes se queda como estaba.
+// `name`, `description` y `sections` (`issues`, `wiki`, `discussions`); lo que no mandes se queda como estaba. Apagar una sección no borra nada: sus rutas responden 404 `section_off` hasta que se enciende. `sections` lo cambia una persona.
 //
 // PATCH /api/v1/projects/{org}/{project}. Permiso del token: `project.settings`.
 func (s *ProjectsService) Update(ctx context.Context, org, project string, in ProjectPatchInput, ro ...RequestOption) (*Project, error) {
@@ -599,6 +1405,40 @@ func (s *ProjectsService) Update(ctx context.Context, org, project string, in Pr
 		return nil, err
 	}
 	var result Project
+	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// UpdateAutolink: Cambiar una referencia automática.
+//
+// Lo que no mandes (o mandes vacío) se queda como estaba. Las reglas son las de añadir; 409 si otra referencia del proyecto ya usa el prefijo.
+//
+// PATCH /api/v1/projects/{org}/{project}/autolinks/{id}. Permiso del token: `project.settings`.
+func (s *ProjectsService) UpdateAutolink(ctx context.Context, org, project, id string, in AutolinkInput, ro ...RequestOption) (*Autolink, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/autolinks/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result Autolink
+	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// UpdateProperty: Poner o quitar propiedades de un proyecto.
+//
+// Solo cambian las que se nombran; `""` o `null` quitan el valor, salvo en una obligatoria (400). Entran todas o ninguna.
+//
+// PATCH /api/v1/projects/{org}/{project}/properties. Permiso del token: `project.settings`.
+func (s *ProjectsService) UpdateProperty(ctx context.Context, org, project string, in ProjectPropertiesInput, ro ...RequestOption) (*ProjectProperties, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/properties", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result ProjectProperties
 	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
 		return nil, err
 	}
@@ -632,6 +1472,27 @@ func (s *ChangesService) Compare(ctx context.Context, org, project string, from,
 	}
 	var result Diff
 	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CreateCommit: Escribir archivos.
+//
+// Crea, cambia y borra varios archivos como **un solo cambio**, sin clonar. `base_tx` (obligatorio) es el @N en el que leíste el tronco; `motive`, una línea con el porqué; `notes`, lo largo. Cada archivo de `files` lleva `path` y uno de `content` (texto UTF-8), `content_base64` o `delete: true`; `executable: true` lo marca como ejecutable (sin ella, el que ya existe conserva su modo). No admite otros campos: la autoría es la del titular del token.
+//
+// Con `project.land` (y sin revisión exigida) entra al tronco: `tx`. Si no, con `project.propose`, queda como propuesta: `proposal`. Si una zona protegida lo retiene, 202 con `pending_approval`. Todo o nada: si algún archivo cambió después de `base_tx`, 409 `conflict` con los archivos en `error.details.conflicts` y no se escribe nada.
+//
+// Hasta 200 archivos y 8 MiB de contenido (12 MiB de cuerpo); en una propuesta, 1 MiB por archivo. No escribe `jig.toml`, `.git` ni `.jig`, ni crea nada dentro de `node_modules`, `target`, `dist` o `.venv` (borrar ahí sí). Un archivo que parece guardar secretos da 422 `possible_secret` hasta que su ruta vaya en `allow_secrets`. 30 envíos cada 10 minutos por cuenta (429). La cabecera `Idempotency-Key` identifica el envío: repetido con el mismo cuerpo, contesta lo de la primera vez.
+//
+// POST /api/v1/projects/{org}/{project}/commits. Permiso del token: `project.propose`.
+func (s *ChangesService) CreateCommit(ctx context.Context, org, project string, in CommitInput, ro ...RequestOption) (*CommitOut, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/commits", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result CommitOut
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -697,6 +1558,57 @@ func (s *ChangesService) Get(ctx context.Context, org, project, tx string, opts 
 	return &result, nil
 }
 
+// Graft: Llevar un cambio a otro tronco.
+//
+// Lleva `@tx` de principal al tronco `trunk` (`jig graft`), sin lo que entró antes ni después. `motive` es obligatorio (una línea) y queda en la historia para siempre. Con `dry_run: true` no escribe: responde `clean` y, si choca, `conflicts` y en `next` las órdenes para resolverlo desde una máquina. Si choca de verdad, 409 `conflict` con lo mismo en `error.details` y no entra nada; si el tronco ya tiene ese contenido, 409 `nothing_to_graft`. Repetirlo no lo aplica dos veces: `already` con el `tx` que ya lo trajo, o con la aprobación que ya espera. Una zona protegida lo retiene: `pending_approval`; la aprobación es del tronco de destino (`approval`) y se decide con `POST …/approvals/{id}/approve?trunk=…`. Con un horario o un freno que no deje entrar ahora, 403 `cannot_land_now`. La cabecera `Idempotency-Key` identifica el envío.
+//
+// POST /api/v1/projects/{org}/{project}/changes/{tx}/graft. Permiso del token: `project.land`.
+func (s *ChangesService) Graft(ctx context.Context, org, project, tx string, in GraftInput, ro ...RequestOption) (*GraftOut, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/changes/{tx}/graft", "org", org, "project", project, "tx", tx)
+	if err != nil {
+		return nil, err
+	}
+	var result GraftOut
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// GraftTargets: Troncos a los que llevar un cambio.
+//
+// Los troncos abiertos a los que se puede llevar `@tx` con el `graft` de jig: las versiones que salen de cada uno y si ya lo traen (`as` es el @K de ese tronco; `born_from`, el @N de principal del que nació cuando ya lo incluía). `versions_without_trunk` son las versiones que no lo traen y no tienen tronco abierto.
+//
+// GET /api/v1/projects/{org}/{project}/changes/{tx}/graft. Permiso del token: `project.land`.
+func (s *ChangesService) GraftTargets(ctx context.Context, org, project, tx string, ro ...RequestOption) (*GraftTargetsOut, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/changes/{tx}/graft", "org", org, "project", project, "tx", tx)
+	if err != nil {
+		return nil, err
+	}
+	var result GraftTargetsOut
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// LandStatus: Si ahora puedes entrar cambios aquí.
+//
+// De quien llama. `reasons` junta todo lo que se opone (permiso, revisión exigida, archivado, horario del agente y los demás frenos) y `until` dice como pronto cuándo vuelve a poder. No mira el socket local de una persona, que no pasa por jighub.
+//
+// GET /api/v1/projects/{org}/{project}/land-status. Permiso del token: `project.read`.
+func (s *ChangesService) LandStatus(ctx context.Context, org, project string, ro ...RequestOption) (*LandStatus, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/land-status", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result LandStatus
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // ChangesListOptions son los parámetros de consulta opcionales de Changes.List; los vacíos no se mandan.
 type ChangesListOptions struct {
 	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
@@ -709,10 +1621,16 @@ type ChangesListOptions struct {
 	Kind string
 	// Etiquetas separadas por comas; el cambio debe llevarlas todas.
 	Label string
-	// Solo los que tocaron ese archivo (ruta exacta; no vale una carpeta).
+	// Solo los que tocaron ese archivo o algo dentro de esa carpeta (ruta exacta). Una carpeta que ya no existe se escribe acabada en `/`. Con el índice atrasado, una carpeta responde 503 `index_pending`.
 	Path string
-	// Solo los de hace menos de eso: `2h`, `3d`…
+	// Solo desde entonces: hace `2h`, `3d`…, o una fecha `AAAA-MM-DD` (UTC).
 	Since string
+	// Solo hasta entonces, con los mismos formatos; una fecha entra entera.
+	Until string
+	// Solo los de esa persona, tal como sale en `human`.
+	Human string
+	// Solo los que están en ese estado de revisión.
+	Review string
 }
 
 // List: Cambios del tronco.
@@ -734,6 +1652,9 @@ func (s *ChangesService) List(ctx context.Context, org, project string, opts *Ch
 		setQuery(query, "label", opts.Label)
 		setQuery(query, "path", opts.Path)
 		setQuery(query, "since", opts.Since)
+		setQuery(query, "until", opts.Until)
+		setQuery(query, "human", opts.Human)
+		setQuery(query, "review", opts.Review)
 	}
 	var result Page[Change]
 	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
@@ -771,12 +1692,57 @@ func (s *ChangesService) Revert(ctx context.Context, org, project, tx string, in
 	return &result, nil
 }
 
+// Reverts: Revertir varios cambios.
+//
+// Revierte varios `@N` de principal (`changes`: «@12 @15 @20..@23», hasta 20), uno a uno y del más nuevo al más viejo; `motive` es obligatorio y el mismo para todos. Con `dry_run: true` no escribe: de cada cambio dice su `state`, sus archivos, los posteriores que tocan lo mismo (`later`), los choques seguros (`conflicts`) y las rutas de las que no se puede saber hasta revertir otros del lote (`unknown`); `blocker` dice por qué no se podría confirmar. Sin `dry_run`, 409 `batch_blocked` si hay un choque seguro y 409 `preview_changed` si mandas un `seen` que ya no vale: en los dos casos no se escribe nada. Si uno falla a mitad, la respuesta es 200 y `changes` dice cuáles quedaron `reverted`, cuál `failed` y cuáles `not_tried`; repetir el envío no revierte dos veces.
+//
+// POST /api/v1/projects/{org}/{project}/reverts. Permiso del token: `project.land`.
+func (s *ChangesService) Reverts(ctx context.Context, org, project string, in RevertManyInput, ro ...RequestOption) (*RevertManyOut, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/reverts", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result RevertManyOut
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ChangesSearchChangesOptions son los parámetros de consulta opcionales de Changes.SearchChanges; los vacíos no se mandan.
+type ChangesSearchChangesOptions struct {
+	// Para seguir: el `next` de la respuesta anterior.
+	After string
+}
+
+// SearchChanges: Buscar en los motivos de los cambios de todos los proyectos.
+//
+// Solo proyectos que el token puede leer; los demás no se miran ni se cuentan. Solo el tronco principal. De cada proyecto van hasta 10 cambios (50 si se pide con `proyecto:`) entre sus últimos 20.000 `@N`; si quedan más antiguos, `older` dice desde dónde seguir. Como mucho 50 proyectos y 5 segundos por petición (`next`, `stopped`, `unsearched`). Gasta un hueco y la cuota de una búsqueda.
+//
+// GET /api/v1/search/changes. Permiso del token: `project.read`.
+func (s *ChangesService) SearchChanges(ctx context.Context, q string, opts *ChangesSearchChangesOptions, ro ...RequestOption) (*ChangeSearch, error) {
+	urlPath, err := expandPath("/api/v1/search/changes")
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	query.Set("q", q)
+	if opts != nil {
+		setQuery(query, "after", opts.After)
+	}
+	var result ChangeSearch
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // ConversationService agrupa las operaciones de «Conversación de un cambio»: Lo que jighub agrega sobre un `@N`: descripción, comentarios, etiquetas y revisión.
 type ConversationService struct{ c *Client }
 
 // CreateComment: Comentar.
 //
-// Sin `thread_id` ni `path` abre un hilo; con `thread_id` responde; con `path`, `side` (`old` o `new`) y `line` comenta esa línea del diff.
+// Sin `thread_id` ni `path` abre un hilo; con `thread_id` responde; con `path`, `side` (`old` o `new`) y `line` comenta esa línea del diff. Con `start`, además, comenta el rango `start`–`line` (del mismo lado, seguido en el diff y de 200 líneas como máximo).
 //
 // POST /api/v1/projects/{org}/{project}/changes/{tx}/comments. Permiso del token: `project.comment`.
 func (s *ConversationService) CreateComment(ctx context.Context, org, project, tx string, in CommentInput, ro ...RequestOption) (*Thread, error) {
@@ -825,6 +1791,8 @@ type ConversationListCommentsOptions struct {
 	Limit int64
 	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
 	Cursor string
+	// Un solo hilo, con las respuestas que siguen a `cursor`.
+	ThreadID string
 }
 
 // ListComments: Conversación de un cambio.
@@ -841,6 +1809,7 @@ func (s *ConversationService) ListComments(ctx context.Context, org, project, tx
 	if opts != nil {
 		setQueryInt(query, "limit", opts.Limit)
 		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "thread_id", opts.ThreadID)
 	}
 	var result Page[Thread]
 	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
@@ -903,6 +1872,8 @@ func (s *ConversationService) ListReviewsAll(ctx context.Context, org, project, 
 
 // ResolveReview: Resolver un reparo.
 //
+// Un agente solo cierra los reparos que puso él, también si tiene `project.land` (403 `forbidden`). En los demás contesta «corregido en @N» con `POST …/changes/{tx}/comments`: eso avisa a quien puso cada reparo abierto.
+//
 // POST /api/v1/projects/{org}/{project}/reviews/{id}/resolve. Permiso del token: `project.land`.
 func (s *ConversationService) ResolveReview(ctx context.Context, org, project, id string, in ResolveInput, ro ...RequestOption) error {
 	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/reviews/{id}/resolve", "org", org, "project", project, "id", id)
@@ -938,6 +1909,23 @@ func (s *ConversationService) SetLabel(ctx context.Context, org, project, tx, la
 		return err
 	}
 	return s.c.do(ctx, "PUT", urlPath, nil, nil, nil, ro)
+}
+
+// UpdateComment: Editar tu comentario de un cambio.
+//
+// Solo un comentario que escribiste tú (403 si es de otra persona); la descripción va por el PATCH de arriba. El texto anterior queda en el historial.
+//
+// PATCH /api/v1/projects/{org}/{project}/changes/{tx}/comments/{id}. Permiso del token: `project.comment`.
+func (s *ConversationService) UpdateComment(ctx context.Context, org, project, tx, id string, in CommentEditInput, ro ...RequestOption) (*Comment, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/changes/{tx}/comments/{id}", "org", org, "project", project, "tx", tx, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result Comment
+	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 // ChecksService agrupa las operaciones de «Estados de CI»: Resultados de una CI externa sobre un `@N`: la CI los reporta, jighub los muestra y los avisa por webhook. No bloquean nada.
@@ -1053,11 +2041,13 @@ type CodeBlameOptions struct {
 	Ref string
 	// Ruta relativa dentro del proyecto, sin `..` ni barra inicial.
 	Path string
+	// Con `true`, salta los cambios de solo formato listados en `.jighub/autoria-ignorar` (la punta del tronco).
+	SkipFormatting bool
 }
 
 // Blame: Autoría línea a línea.
 //
-// Cada tramo dice qué cambio escribió esas líneas, qué agente (con su modelo y la persona detrás) y por qué (el motivo).
+// Cada tramo dice qué cambio escribió esas líneas, qué agente (con su modelo y la persona detrás) y por qué (el motivo). Con `skip_formatting`, una línea de un cambio listado pasa a quien había escrito lo que dice: el tramo lleva entonces `skipped` (el cambio saltado) y la respuesta, `skipped_changes`; lo que el cambio escribió de nuevo sigue siendo suyo.
 //
 // GET /api/v1/projects/{org}/{project}/blame. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
 func (s *CodeService) Blame(ctx context.Context, org, project string, opts *CodeBlameOptions, ro ...RequestOption) (*Blame, error) {
@@ -1069,9 +2059,44 @@ func (s *CodeService) Blame(ctx context.Context, org, project string, opts *Code
 	if opts != nil {
 		setQuery(query, "ref", opts.Ref)
 		setQuery(query, "path", opts.Path)
+		setQueryBool(query, "skip_formatting", opts.SkipFormatting)
 	}
 	var result Blame
 	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// Citation: Cómo citar un proyecto.
+//
+// Cita en texto y BibTeX a partir del CITATION.cff de la raíz. 404 si no lo tiene; 422 si no se puede leer.
+//
+// GET /api/v1/projects/{org}/{project}/citation. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *CodeService) Citation(ctx context.Context, org, project string, ro ...RequestOption) (*Citation, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/citation", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result Citation
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// Contributing: Cómo contribuir a un proyecto.
+//
+// La guía, la política de agentes, el código de conducta, la política de seguridad y el soporte que el proyecto tiene en la punta del tronco (o hereda del proyecto `perfil` de su organización), las plantillas de propuesta y quién puede proponer. Léelo antes de proponer un cambio.
+//
+// GET /api/v1/projects/{org}/{project}/contributing. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *CodeService) Contributing(ctx context.Context, org, project string, ro ...RequestOption) (*Contributing, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/contributing", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result Contributing
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -1099,6 +2124,325 @@ func (s *CodeService) File(ctx context.Context, org, project string, opts *CodeF
 		setQuery(query, "path", opts.Path)
 	}
 	var result File
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CodeLineHistoryOptions son los parámetros de consulta opcionales de Code.LineHistory; los vacíos no se mandan.
+type CodeLineHistoryOptions struct {
+	// Qué versión leer: `tip` (la punta, por defecto) o un número de cambio (`12` o `@12`). Con un número fijo la respuesta es inmutable.
+	Ref string
+	// Ruta relativa dentro del proyecto, sin `..` ni barra inicial.
+	Path string
+}
+
+// LineHistory: Historia de un tramo de líneas.
+//
+// Por qué cambios pasó ese tramo, del más nuevo al más viejo, cada uno con agente, motivo y su trozo de diff; sigue al archivo por sus renombres. `stop` dice por qué se dejó de mirar y, si queda historia, `next` trae los `ref`, `path` y `lines` de la petición siguiente. Las claves reconocidas salen tapadas.
+//
+// GET /api/v1/projects/{org}/{project}/line-history. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *CodeService) LineHistory(ctx context.Context, org, project, lines string, opts *CodeLineHistoryOptions, ro ...RequestOption) (*LineHistory, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/line-history", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	query.Set("lines", lines)
+	if opts != nil {
+		setQuery(query, "ref", opts.Ref)
+		setQuery(query, "path", opts.Path)
+	}
+	var result LineHistory
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CodeListSecretsOptions son los parámetros de consulta opcionales de Code.ListSecrets; los vacíos no se mandan.
+type CodeListSecretsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+	// Solo las que están en ese estado.
+	State string
+}
+
+// ListSecrets: Claves filtradas.
+//
+// Claves y contraseñas encontradas en el tronco y su historia, las abiertas primero. Nunca llevan el valor: tipo, archivo, línea, `@N` y como mucho una pista. No basta con que el proyecto sea público.
+//
+// GET /api/v1/projects/{org}/{project}/secrets. Permiso del token: `project.land`.
+func (s *CodeService) ListSecrets(ctx context.Context, org, project string, opts *CodeListSecretsOptions, ro ...RequestOption) (*Page[Secret], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/secrets", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "state", opts.State)
+	}
+	var result Page[Secret]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListSecretsAll recorre todas las páginas de ListSecrets con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *CodeService) ListSecretsAll(ctx context.Context, org, project string, opts *CodeListSecretsOptions, ro ...RequestOption) iter.Seq2[Secret, error] {
+	var o CodeListSecretsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Secret], error) {
+		o.Cursor = cursor
+		return s.ListSecrets(ctx, org, project, &o, ro...)
+	})
+}
+
+// PathAuthors: Quién ha trabajado en un archivo o carpeta.
+//
+// Los agentes, con la persona de detrás, que más cambios hicieron entre los 1.000 más nuevos que tocaron la ruta (hasta 10), sin contar importaciones. 503 `index_pending` si el índice de rutas aún no está.
+//
+// GET /api/v1/projects/{org}/{project}/path-authors. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *CodeService) PathAuthors(ctx context.Context, org, project, path string, ro ...RequestOption) (*PathAuthors, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/path-authors", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	query.Set("path", path)
+	var result PathAuthors
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CodeSearchCodeOptions son los parámetros de consulta opcionales de Code.SearchCode; los vacíos no se mandan.
+type CodeSearchCodeOptions struct {
+	// El texto es una expresión regular RE2.
+	Regex bool
+	// Distinguir mayúsculas.
+	Case bool
+	// Solo palabras completas (para buscar quién usa un nombre).
+	Word bool
+	// Para seguir: el `next` de la respuesta anterior.
+	After string
+}
+
+// SearchCode: Buscar texto en el código de todos los proyectos.
+//
+// Solo proyectos que el token puede leer; los demás no se miran ni se cuentan. Gasta como la búsqueda de un proyecto, repartido entre ellos, así que puede no llegar a todo: `stopped` dice por qué, `unsearched` cuáles no se miraron y `next` desde dónde seguir (como mucho 50 proyectos por petición). De cada proyecto van hasta 5 archivos, en el último `@N` con índice (`tx`).
+//
+// GET /api/v1/search/code. Permiso del token: `project.read`.
+func (s *CodeService) SearchCode(ctx context.Context, q string, opts *CodeSearchCodeOptions, ro ...RequestOption) (*CodeSearch, error) {
+	urlPath, err := expandPath("/api/v1/search/code")
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	query.Set("q", q)
+	if opts != nil {
+		setQueryBool(query, "regex", opts.Regex)
+		setQueryBool(query, "case", opts.Case)
+		setQueryBool(query, "word", opts.Word)
+		setQuery(query, "after", opts.After)
+	}
+	var result CodeSearch
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// SecretsSettings: Ajustes de las claves filtradas.
+//
+// GET /api/v1/projects/{org}/{project}/secrets/settings. Permiso del token: `project.land`.
+func (s *CodeService) SecretsSettings(ctx context.Context, org, project string, ro ...RequestOption) (*SecretSettings, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/secrets/settings", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result SecretSettings
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// SetSecretsSetting: Cambiar los ajustes de las claves filtradas.
+//
+// `hold` retiene lo que jighub hace entrar (web, sugerencias y propuestas), no lo que entra directo con jig. Solo personas.
+//
+// PUT /api/v1/projects/{org}/{project}/secrets/settings. Permiso del token: `project.settings`.
+func (s *CodeService) SetSecretsSetting(ctx context.Context, org, project string, in SecretSettingsInput, ro ...RequestOption) (*SecretSettings, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/secrets/settings", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result SecretSettings
+	if err := s.c.do(ctx, "PUT", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// SetSecretsState: Marcar una clave filtrada.
+//
+// `rotated` (ya se cambió donde se usa), `false_positive` (no era una clave) u `open`. Solo personas.
+//
+// PUT /api/v1/projects/{org}/{project}/secrets/{id}/state. Permiso del token: `project.settings`.
+func (s *CodeService) SetSecretsState(ctx context.Context, org, project, id string, in SecretStateInput, ro ...RequestOption) (*Secret, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/secrets/{id}/state", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result Secret
+	if err := s.c.do(ctx, "PUT", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CodeSymbolsOptions son los parámetros de consulta opcionales de Code.Symbols; los vacíos no se mandan.
+type CodeSymbolsOptions struct {
+	// Qué versión leer: `tip` (la punta, por defecto) o un número de cambio (`12` o `@12`). Con un número fijo la respuesta es inmutable.
+	Ref string
+	// `contains` (por defecto) o `prefix`.
+	Match string
+	// Solo ese tipo: `func`, `method`, `class`, `struct`, `interface`, `type`, `const`…
+	Kind string
+	// Solo ese lenguaje: `go`, `typescript`, `javascript`, `python`, `rust`…
+	Lang string
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+}
+
+// Symbols: Buscar símbolos por nombre.
+//
+// Funciones, métodos y tipos definidos en el `@N`. `index` dice cuántos archivos faltan por indexar (`pending`), cuáles quedan fuera por el tope del proyecto (`over`), cuáles no se indexan (`skipped`) y cuáles solo en parte (`truncated`). Sin token comparte la cola de la búsqueda de texto y puede contestar 503 con `Retry-After`.
+//
+// GET /api/v1/projects/{org}/{project}/symbols. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *CodeService) Symbols(ctx context.Context, org, project, q string, opts *CodeSymbolsOptions, ro ...RequestOption) (*SymbolSearch, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/symbols", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	query.Set("q", q)
+	if opts != nil {
+		setQuery(query, "ref", opts.Ref)
+		setQuery(query, "match", opts.Match)
+		setQuery(query, "kind", opts.Kind)
+		setQuery(query, "lang", opts.Lang)
+		setQueryInt(query, "limit", opts.Limit)
+	}
+	var result SymbolSearch
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CodeSymbolsDefinitionOptions son los parámetros de consulta opcionales de Code.SymbolsDefinition; los vacíos no se mandan.
+type CodeSymbolsDefinitionOptions struct {
+	// El archivo desde el que preguntas: ordena las candidatas y los usos por cercanía.
+	Path string
+	// Qué versión leer: `tip` (la punta, por defecto) o un número de cambio (`12` o `@12`). Con un número fijo la respuesta es inmutable.
+	Ref string
+	// `false` omite los usos.
+	References bool
+}
+
+// SymbolsDefinition: Definiciones y usos de un nombre.
+//
+// `candidates` son todas las definiciones con ese nombre (se compara el nombre, no los tipos: con más de una, cualquiera puede ser). Cada una trae `last_change`: el `@N` más reciente que escribió alguna de sus líneas, con agente y motivo; `whole_file: true` si solo se sabe el último cambio del archivo.
+//
+// GET /api/v1/projects/{org}/{project}/symbols/definition. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *CodeService) SymbolsDefinition(ctx context.Context, org, project, name string, opts *CodeSymbolsDefinitionOptions, ro ...RequestOption) (*SymbolDefinition, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/symbols/definition", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	query.Set("name", name)
+	if opts != nil {
+		setQuery(query, "path", opts.Path)
+		setQuery(query, "ref", opts.Ref)
+		setQueryBool(query, "references", opts.References)
+	}
+	var result SymbolDefinition
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CodeSymbolsOutlineOptions son los parámetros de consulta opcionales de Code.SymbolsOutline; los vacíos no se mandan.
+type CodeSymbolsOutlineOptions struct {
+	// Ruta relativa dentro del proyecto, sin `..` ni barra inicial.
+	Path string
+	// Qué versión leer: `tip` (la punta, por defecto) o un número de cambio (`12` o `@12`). Con un número fijo la respuesta es inmutable.
+	Ref string
+}
+
+// SymbolsOutline: Esquema de un archivo.
+//
+// Los símbolos de un archivo por orden de aparición, con su línea y su firma: sirve para leer solo el trozo que interesa.
+//
+// GET /api/v1/projects/{org}/{project}/symbols/outline. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *CodeService) SymbolsOutline(ctx context.Context, org, project string, opts *CodeSymbolsOutlineOptions, ro ...RequestOption) (*SymbolOutline, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/symbols/outline", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQuery(query, "path", opts.Path)
+		setQuery(query, "ref", opts.Ref)
+	}
+	var result SymbolOutline
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CodeTextHistoryOptions son los parámetros de consulta opcionales de Code.TextHistory; los vacíos no se mandan.
+type CodeTextHistoryOptions struct {
+	// Qué versión leer: `tip` (la punta, por defecto) o un número de cambio (`12` o `@12`). Con un número fijo la respuesta es inmutable.
+	Ref string
+	// Ruta relativa dentro del proyecto, sin `..` ni barra inicial.
+	Path string
+	// `q` es una expresión regular RE2 que se busca en cada línea (distingue mayúsculas).
+	Regex bool
+}
+
+// TextHistory: Quién añadió o quitó un texto.
+//
+// Los cambios en los que cambió el número de veces que sale el texto en algún archivo (`git log -S`), del más nuevo al más viejo, desde `ref` hacia atrás; `path` acota a una carpeta o archivo, aunque ya no exista. Mira 200 cambios como mucho por petición: si `stop` es `more`, `next` trae los `ref` y `path` de la siguiente. Las claves reconocidas salen tapadas y no se pueden buscar.
+//
+// GET /api/v1/projects/{org}/{project}/text-history. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *CodeService) TextHistory(ctx context.Context, org, project, q string, opts *CodeTextHistoryOptions, ro ...RequestOption) (*TextHistory, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/text-history", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	query.Set("q", q)
+	if opts != nil {
+		setQuery(query, "ref", opts.Ref)
+		setQuery(query, "path", opts.Path)
+		setQueryBool(query, "regex", opts.Regex)
+	}
+	var result TextHistory
 	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
 		return nil, err
 	}
@@ -1138,9 +2482,43 @@ func (s *CodeService) Tree(ctx context.Context, org, project string, opts *CodeT
 // IssuesService agrupa las operaciones de «Issues»: Issues con etiquetas, responsables e hitos.
 type IssuesService struct{ c *Client }
 
+// Ask: Preguntar a una persona.
+//
+// La hace un agente: pide ser miembro y un token de persona dice `agent` (su `JIG_AGENT`). Avisa a quien responde por él. Caduca a las 72 horas. Con `blocked` y el `issue` que tiene tomado de la cola, el plazo de ese issue se alarga mientras espera. Hasta 5 esperando por agente, 20 por responsable y 100 por proyecto: 409 `question_limit`. Responde una persona en la web: no hay ruta para responder.
+//
+// POST /api/v1/projects/{org}/{project}/questions. Permiso del token: `project.comment`.
+func (s *IssuesService) Ask(ctx context.Context, org, project string, in QuestionInput, ro ...RequestOption) (*Question, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/questions", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result Question
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ConfirmIssueImport: Confirmar la importación.
+//
+// Solo quien subió el archivo (404 a los demás). 409 `not_ready` si no está comprobado. Solo un token personal (`jh_pat_…`) de quien mantiene el proyecto: los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// POST /api/v1/projects/{org}/{project}/issue-imports/{id}/confirm. Permiso del token: `issues.import`.
+func (s *IssuesService) ConfirmIssueImport(ctx context.Context, org, project, id string, ro ...RequestOption) (*IssueImport, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issue-imports/{id}/confirm", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result IssueImport
+	if err := s.c.do(ctx, "POST", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // Create: Abrir un issue.
 //
-// Etiquetas, responsables e hito solo se aplican con `project.land`; los de la plantilla se ponen siempre, salvo que quien puede clasificar mande `labels` o `assignees`, que los reemplazan. Con `template` valen las reglas del formulario de la web: `fields` por id (422 `invalid_fields`) y, sin formulario, `body`. Si el proyecto no admite issues en blanco y falta `template`, 422 `template_required`.
+// `type` (tipo de issue de la organización, por nombre) pide `project.land`; el que fija la plantilla se pone siempre. Etiquetas, responsables e hito solo se aplican con `project.land`; los de la plantilla se ponen siempre, salvo que quien puede clasificar mande `labels` o `assignees`, que los reemplazan. Con `template` valen las reglas del formulario de la web: `fields` por id (422 `invalid_fields`) y, sin formulario, `body`. Si el proyecto no admite issues en blanco y falta `template`, 422 `template_required`.
 //
 // POST /api/v1/projects/{org}/{project}/issues. Permiso del token: `project.comment`.
 func (s *IssuesService) Create(ctx context.Context, org, project string, in IssueNewInput, ro ...RequestOption) (*Issue, error) {
@@ -1170,6 +2548,67 @@ func (s *IssuesService) CreateComment(ctx context.Context, org, project, number 
 	return &result, nil
 }
 
+// IssuesCreateIssueExportOptions son los parámetros de consulta opcionales de Issues.CreateIssueExport; los vacíos no se mandan.
+type IssuesCreateIssueExportOptions struct {
+	// `false`: el archivo no lleva imágenes (también lo lee una instalación que no las conozca).
+	Images bool
+}
+
+// CreateIssueExport: Pedir la exportación de los issues.
+//
+// Se prepara en segundo plano: pregunta por ella hasta que `state` sea `ready`. Lleva lo que tu cuenta ve en ese proyecto, también lo oculto por moderación. Una por proyecto y persona a la vez (409 `busy`). Vale en un proyecto archivado. Solo un token personal (`jh_pat_…`) de quien mantiene el proyecto: los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// POST /api/v1/projects/{org}/{project}/issue-exports. Permiso del token: `issues.export`.
+func (s *IssuesService) CreateIssueExport(ctx context.Context, org, project string, opts *IssuesCreateIssueExportOptions, ro ...RequestOption) (*IssueExport, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issue-exports", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryBool(query, "images", opts.Images)
+	}
+	var result IssueExport
+	if err := s.c.do(ctx, "POST", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CreateIssueFilter: Guardar un filtro.
+//
+// `name` (1 a 60) y `query` (1 a 500, se guarda en su forma canónica). Con `shared: true` es del proyecto y pide además `project.land`. Hasta 20 compartidos y 20 propios por proyecto: pasado el tope, o con el nombre repetido, 409 `conflict`.
+//
+// POST /api/v1/projects/{org}/{project}/issue-filters. Permiso del token: `project.read`.
+func (s *IssuesService) CreateIssueFilter(ctx context.Context, org, project string, in IssueFilterInput, ro ...RequestOption) (*IssueFilter, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issue-filters", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result IssueFilter
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CreateIssueImage: Subir una imagen para un issue.
+//
+// Solo si la instalación lo tiene activado. JPG, PNG, WebP o GIF de hasta 4 MB en `content_base64`; se recodifica sin metadatos. Se publica al escribir `markdown` en la descripción o en un comentario de un issue de este proyecto con la misma cuenta (como mucho 10 por texto); si no, se borra en un día. 60 por persona y hora, sumando sus agentes; cuenta en el espacio de quien la sube.
+//
+// POST /api/v1/projects/{org}/{project}/issue-images. Permiso del token: `project.comment`.
+func (s *IssuesService) CreateIssueImage(ctx context.Context, org, project string, in IssueImageInput, ro ...RequestOption) (*IssueImage, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issue-images", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result IssueImage
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // CreateMilestone: Crear un hito.
 //
 // POST /api/v1/projects/{org}/{project}/milestones. Permiso del token: `project.land`.
@@ -1179,6 +2618,23 @@ func (s *IssuesService) CreateMilestone(ctx context.Context, org, project string
 		return nil, err
 	}
 	var result Milestone
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CreateTasksSubIssue: Convertir una casilla de la descripción en sub-issue.
+//
+// `{task}` es el número de la casilla (desde 1, en orden de aparición). Abre un sub-issue con su texto y deja `#N` delante de la casilla. Pide poder reescribir la descripción (quien lo abrió o `project.land`) y abrir issues. `text_version` es la del detalle: si el título o el texto ya son otros, `409 text_changed`.
+//
+// POST /api/v1/projects/{org}/{project}/issues/{number}/tasks/{task}/sub-issue. Permiso del token: `project.comment`.
+func (s *IssuesService) CreateTasksSubIssue(ctx context.Context, org, project, number, task string, in TaskConvertInput, ro ...RequestOption) (*Issue, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issues/{number}/tasks/{task}/sub-issue", "org", org, "project", project, "number", number, "task", task)
+	if err != nil {
+		return nil, err
+	}
+	var result Issue
 	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
 		return nil, err
 	}
@@ -1200,6 +2656,43 @@ func (s *IssuesService) CreateTransfer(ctx context.Context, org, project, number
 		return nil, err
 	}
 	return &result, nil
+}
+
+// DeleteIssueFilter: Borrar un filtro.
+//
+// Los compartidos piden `project.land`. Se apagan sus avisos.
+//
+// DELETE /api/v1/projects/{org}/{project}/issue-filters/{id}. Permiso del token: `project.read`.
+func (s *IssuesService) DeleteIssueFilter(ctx context.Context, org, project, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issue-filters/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DeleteIssueFiltersAlert: Dejar de avisarme de un filtro.
+//
+// DELETE /api/v1/projects/{org}/{project}/issue-filters/{id}/alert. Permiso del token: `project.read`.
+func (s *IssuesService) DeleteIssueFiltersAlert(ctx context.Context, org, project, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issue-filters/{id}/alert", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DeleteIssueImport: Descartar un archivo subido.
+//
+// Lo puede hacer cualquiera que mantenga el proyecto. No deshace una importación hecha. Solo un token personal (`jh_pat_…`) de quien mantiene el proyecto: los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// DELETE /api/v1/projects/{org}/{project}/issue-imports/{id}. Permiso del token: `issues.import`.
+func (s *IssuesService) DeleteIssueImport(ctx context.Context, org, project, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issue-imports/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
 }
 
 // DeleteMilestone: Borrar un hito.
@@ -1254,18 +2747,121 @@ func (s *IssuesService) DeleteSubscription(ctx context.Context, org, project, nu
 	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
 }
 
+// Dequeue: Sacar un issue de la cola.
+//
+// Solo una persona. Si lo tenía un agente por la cola, se le quita la asignación. Cerrar un issue también lo saca.
+//
+// DELETE /api/v1/projects/{org}/{project}/issues/{number}/queue. Permiso del token: `project.land`.
+func (s *IssuesService) Dequeue(ctx context.Context, org, project, number string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issues/{number}/queue", "org", org, "project", project, "number", number)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// Enqueue: Poner un issue en la cola.
+//
+// Solo una persona (un token de agente recibe 403). Repetirlo cambia la prioridad y da por visto el texto actual. Si el título o la descripción cambian después, el issue no se reparte hasta volver a ponerlo.
+//
+// PUT /api/v1/projects/{org}/{project}/issues/{number}/queue. Permiso del token: `project.land`.
+func (s *IssuesService) Enqueue(ctx context.Context, org, project, number string, in QueuePutInput, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issues/{number}/queue", "org", org, "project", project, "number", number)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "PUT", urlPath, nil, in, nil, ro)
+}
+
+// IssuesGetOptions son los parámetros de consulta opcionales de Issues.Get; los vacíos no se mandan.
+type IssuesGetOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor de la página siguiente del hilo, tal como vino en `thread_next_cursor`.
+	Cursor string
+}
+
 // Get: Un issue.
 //
 // Con la descripción, el hilo y los lands enlazados; un land de otro proyecto trae `project`, o `hidden: true` (sin agente ni motivo) si quien llama no puede leer ese proyecto. `closed_by_project` dice de qué proyecto fue el land que lo cerró y `moved_to`, a dónde se transfirió. Con token, `subscription` dice si quien llama sigue el issue (`subscribed`), lo silenció (`muted`) o no tiene nada.
 //
 // GET /api/v1/projects/{org}/{project}/issues/{number}. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
-func (s *IssuesService) Get(ctx context.Context, org, project, number string, ro ...RequestOption) (*Issue, error) {
+func (s *IssuesService) Get(ctx context.Context, org, project, number string, opts *IssuesGetOptions, ro ...RequestOption) (*Issue, error) {
 	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issues/{number}", "org", org, "project", project, "number", number)
 	if err != nil {
 		return nil, err
 	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
 	var result Issue
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// GetIssueExport: Una exportación tuya.
+//
+// La de otra persona responde 404. Solo un token personal (`jh_pat_…`) de quien mantiene el proyecto: los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// GET /api/v1/projects/{org}/{project}/issue-exports/{id}. Permiso del token: `issues.export`.
+func (s *IssuesService) GetIssueExport(ctx context.Context, org, project, id string, ro ...RequestOption) (*IssueExport, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issue-exports/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result IssueExport
 	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// GetIssueImport: Un archivo de issues subido.
+//
+// Con `state` `checked` ya se puede confirmar. Solo un token personal (`jh_pat_…`) de quien mantiene el proyecto: los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// GET /api/v1/projects/{org}/{project}/issue-imports/{id}. Permiso del token: `issues.import`.
+func (s *IssuesService) GetIssueImport(ctx context.Context, org, project, id string, ro ...RequestOption) (*IssueImport, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issue-imports/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result IssueImport
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// IssuesGetMilestoneOptions son los parámetros de consulta opcionales de Issues.GetMilestone; los vacíos no se mandan.
+type IssuesGetMilestoneOptions struct {
+	// `open` (por defecto) o `closed`.
+	State string
+	// De 30 en 30, desde 1.
+	Page int64
+}
+
+// GetMilestone: Un hito con sus issues.
+//
+// `issues` trae una página: las abiertas en el orden puesto a mano en la web, las cerradas de la más reciente a la más antigua. `chart` son hasta 60 días con el total y las cerradas acumuladas de las issues que hoy tiene el hito.
+//
+// GET /api/v1/projects/{org}/{project}/milestones/{id}. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *IssuesService) GetMilestone(ctx context.Context, org, project, id string, opts *IssuesGetMilestoneOptions, ro ...RequestOption) (*MilestoneDetail, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/milestones/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQuery(query, "state", opts.State)
+		setQueryInt(query, "page", opts.Page)
+	}
+	var result MilestoneDetail
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -1294,7 +2890,7 @@ type IssuesListOptions struct {
 	Limit int64
 	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
 	Cursor string
-	// Búsqueda con la sintaxis de la web (`is:open`, `tipo:bug`, `etiqueta:…`, `sort:…`). Por defecto `is:open`.
+	// Búsqueda con la sintaxis de la web (`is:open`, `tipo:error`, `etiqueta:…`, `sort:…`). `tipo:` vale para la clase (`issue`, `pregunta`, `idea`) y para los tipos de la organización; `tipo:ninguno`, sin tipo. `etiqueta:a,b` (una de ellas), `autor:a,b`, `asignado:a,b`; `-etiqueta:`, `-autor:`, `-asignado:`, `-hito:`; `creado:`, `actualizado:` y `cerrado:` con `AAAA-MM-DD`, `>`, `>=`, `<`, `<=` o `A..B` (UTC); `comenta:`, `participa:`; `no:etiqueta|responsable|hito`; `orden:creado|actualizado|comentarios`. Hasta 20 valores por calificador. Por defecto `is:open`.
 	Q string
 }
 
@@ -1330,6 +2926,174 @@ func (s *IssuesService) ListAll(ctx context.Context, org, project string, opts *
 	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Issue], error) {
 		o.Cursor = cursor
 		return s.List(ctx, org, project, &o, ro...)
+	})
+}
+
+// IssuesListIssueExportsOptions son los parámetros de consulta opcionales de Issues.ListIssueExports; los vacíos no se mandan.
+type IssuesListIssueExportsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListIssueExports: Tus exportaciones.
+//
+// Las diez últimas que pediste tú. Solo un token personal (`jh_pat_…`) de quien mantiene el proyecto: los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// GET /api/v1/projects/{org}/{project}/issue-exports. Permiso del token: `issues.export`.
+func (s *IssuesService) ListIssueExports(ctx context.Context, org, project string, opts *IssuesListIssueExportsOptions, ro ...RequestOption) (*Page[IssueExport], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issue-exports", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[IssueExport]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListIssueExportsAll recorre todas las páginas de ListIssueExports con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *IssuesService) ListIssueExportsAll(ctx context.Context, org, project string, opts *IssuesListIssueExportsOptions, ro ...RequestOption) iter.Seq2[IssueExport, error] {
+	var o IssuesListIssueExportsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[IssueExport], error) {
+		o.Cursor = cursor
+		return s.ListIssueExports(ctx, org, project, &o, ro...)
+	})
+}
+
+// IssuesListIssueFiltersOptions son los parámetros de consulta opcionales de Issues.ListIssueFilters; los vacíos no se mandan.
+type IssuesListIssueFiltersOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListIssueFilters: Filtros guardados.
+//
+// Los compartidos del proyecto y los de quien llama; sin token, solo los compartidos. `query` es la búsqueda de `GET …/issues?q=`; `yo` vale por quien la ejecuta.
+//
+// GET /api/v1/projects/{org}/{project}/issue-filters. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *IssuesService) ListIssueFilters(ctx context.Context, org, project string, opts *IssuesListIssueFiltersOptions, ro ...RequestOption) (*Page[IssueFilter], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issue-filters", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[IssueFilter]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListIssueFiltersAll recorre todas las páginas de ListIssueFilters con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *IssuesService) ListIssueFiltersAll(ctx context.Context, org, project string, opts *IssuesListIssueFiltersOptions, ro ...RequestOption) iter.Seq2[IssueFilter, error] {
+	var o IssuesListIssueFiltersOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[IssueFilter], error) {
+		o.Cursor = cursor
+		return s.ListIssueFilters(ctx, org, project, &o, ro...)
+	})
+}
+
+// IssuesListIssueImportsOptions son los parámetros de consulta opcionales de Issues.ListIssueImports; los vacíos no se mandan.
+type IssuesListIssueImportsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListIssueImports: Archivos de issues subidos.
+//
+// Los diez últimos del proyecto. Solo un token personal (`jh_pat_…`) de quien mantiene el proyecto: los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// GET /api/v1/projects/{org}/{project}/issue-imports. Permiso del token: `issues.import`.
+func (s *IssuesService) ListIssueImports(ctx context.Context, org, project string, opts *IssuesListIssueImportsOptions, ro ...RequestOption) (*Page[IssueImport], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issue-imports", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[IssueImport]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListIssueImportsAll recorre todas las páginas de ListIssueImports con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *IssuesService) ListIssueImportsAll(ctx context.Context, org, project string, opts *IssuesListIssueImportsOptions, ro ...RequestOption) iter.Seq2[IssueImport, error] {
+	var o IssuesListIssueImportsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[IssueImport], error) {
+		o.Cursor = cursor
+		return s.ListIssueImports(ctx, org, project, &o, ro...)
+	})
+}
+
+// IssuesListIssueTypesOptions son los parámetros de consulta opcionales de Issues.ListIssueTypes; los vacíos no se mandan.
+type IssuesListIssueTypesOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListIssueTypes: Tipos de issue.
+//
+// Los tipos de la organización del proyecto (nombre y color). Se leen en `type` de cada issue y se ponen con `PATCH` (`type`; vacío lo quita). Se definen en la web.
+//
+// GET /api/v1/projects/{org}/{project}/issue-types. Permiso del token: `project.land`.
+func (s *IssuesService) ListIssueTypes(ctx context.Context, org, project string, opts *IssuesListIssueTypesOptions, ro ...RequestOption) (*Page[IssueType], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issue-types", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[IssueType]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListIssueTypesAll recorre todas las páginas de ListIssueTypes con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *IssuesService) ListIssueTypesAll(ctx context.Context, org, project string, opts *IssuesListIssueTypesOptions, ro ...RequestOption) iter.Seq2[IssueType, error] {
+	var o IssuesListIssueTypesOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[IssueType], error) {
+		o.Cursor = cursor
+		return s.ListIssueTypes(ctx, org, project, &o, ro...)
 	})
 }
 
@@ -1373,6 +3137,155 @@ func (s *IssuesService) ListMilestonesAll(ctx context.Context, org, project stri
 	})
 }
 
+// IssuesListSearchIssuesOptions son los parámetros de consulta opcionales de Issues.ListSearchIssues; los vacíos no se mandan.
+type IssuesListSearchIssuesOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+	// Obligatorio, hasta 300 caracteres y 20 términos. Texto (en el título, el número o, en issues, también los comentarios; en propuestas, la descripción), `is:issue`, `is:propuesta`, `is:open`, `is:closed`, `is:unida`, `is:borrador`, `is:lista`, `autor:`, `is:agente`, `is:persona`, `asignado:`, `agente:`, `etiqueta:`, `no:etiqueta`, `tipo:`, `motivo:`, `org:`, `proyecto:`, `desde:`, `hasta:`, `actualizado-desde:`, `actualizado-hasta:` (AAAA-MM-DD, UTC), `creado:`/`actualizado:` con `>`, `<` o `A..B` y `orden:antiguos|actualizados|comentados`. `yo` es quien llama.
+	Q string
+}
+
+// ListSearchIssues: Buscar issues y propuestas en todos los proyectos.
+//
+// Solo proyectos que el token puede leer; los demás no se miran ni se cuentan. Cada resultado trae `type` (`issue` o `proposal`), `org`, `project` y el objeto del mismo nombre. Las propuestas unidas no cuentan como `is:closed`. `asignado:`, `agente:`, `tipo:` y `motivo:` dejan solo issues. `X-Total-Count` trae cuántos cumplen; se pagina hasta el resultado 10.000. Gasta un hueco y la cuota de una búsqueda.
+//
+// GET /api/v1/search/issues. Permiso del token: `project.read`.
+func (s *IssuesService) ListSearchIssues(ctx context.Context, opts *IssuesListSearchIssuesOptions, ro ...RequestOption) (*Page[Ticket], error) {
+	urlPath, err := expandPath("/api/v1/search/issues")
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "q", opts.Q)
+	}
+	var result Page[Ticket]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListSearchIssuesAll recorre todas las páginas de ListSearchIssues con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *IssuesService) ListSearchIssuesAll(ctx context.Context, opts *IssuesListSearchIssuesOptions, ro ...RequestOption) iter.Seq2[Ticket, error] {
+	var o IssuesListSearchIssuesOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Ticket], error) {
+		o.Cursor = cursor
+		return s.ListSearchIssues(ctx, &o, ro...)
+	})
+}
+
+// Question: Una pregunta y su respuesta.
+//
+// Para recoger la respuesta: mientras `state` sea `waiting`, vuelve a pedirla pasados `retry_after_seconds`. `answered_by` es la persona que respondió. Solo para miembros.
+//
+// GET /api/v1/projects/{org}/{project}/questions/{id}. Permiso del token: `project.read`.
+func (s *IssuesService) Question(ctx context.Context, org, project, id string, ro ...RequestOption) (*Question, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/questions/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result Question
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// IssuesQuestionsOptions son los parámetros de consulta opcionales de Issues.Questions; los vacíos no se mandan.
+type IssuesQuestionsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+	// Solo las de ese agente.
+	Agent string
+}
+
+// Questions: Preguntas de los agentes.
+//
+// Solo para miembros del proyecto. Lo que espera primero; después, lo cerrado más reciente (hasta 150 en total).
+//
+// GET /api/v1/projects/{org}/{project}/questions. Permiso del token: `project.read`.
+func (s *IssuesService) Questions(ctx context.Context, org, project string, opts *IssuesQuestionsOptions, ro ...RequestOption) (*Page[Question], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/questions", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "agent", opts.Agent)
+	}
+	var result Page[Question]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// QuestionsAll recorre todas las páginas de Questions con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *IssuesService) QuestionsAll(ctx context.Context, org, project string, opts *IssuesQuestionsOptions, ro ...RequestOption) iter.Seq2[Question, error] {
+	var o IssuesQuestionsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Question], error) {
+		o.Cursor = cursor
+		return s.Questions(ctx, org, project, &o, ro...)
+	})
+}
+
+// IssuesQueueOptions son los parámetros de consulta opcionales de Issues.Queue; los vacíos no se mandan.
+type IssuesQueueOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// Queue: La cola de trabajo para agentes.
+//
+// Solo para miembros del proyecto. Lo tomado primero y lo libre en el orden en que se reparte: prioridad y, entre iguales, lo que lleva más tiempo. `agent` es quién lo tiene y `waiting`, por qué uno libre no se reparte.
+//
+// GET /api/v1/projects/{org}/{project}/queue. Permiso del token: `project.read`.
+func (s *IssuesService) Queue(ctx context.Context, org, project string, opts *IssuesQueueOptions, ro ...RequestOption) (*Page[QueueItem], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/queue", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[QueueItem]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// QueueAll recorre todas las páginas de Queue con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *IssuesService) QueueAll(ctx context.Context, org, project string, opts *IssuesQueueOptions, ro ...RequestOption) iter.Seq2[QueueItem, error] {
+	var o IssuesQueueOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[QueueItem], error) {
+		o.Cursor = cursor
+		return s.Queue(ctx, org, project, &o, ro...)
+	})
+}
+
 // Reactions: Reaccionar a un issue.
 //
 // Sin `comment_id`, reacciona a la descripción; con él, a un comentario de ese issue. `emoji`: `+1`, `-1`, `risa`, `celebrar`, `confuso`, `corazon`, `cohete` u `ojos`. Es idempotente: repetir la reacción no la quita (`changed` dice si algo cambió). Responde con las cuentas del comentario.
@@ -1390,13 +3303,43 @@ func (s *IssuesService) Reactions(ctx context.Context, org, project, number stri
 	return &result, nil
 }
 
+// ReleaseQueued: Soltar un issue tomado.
+//
+// Vuelve a la cola con `reason` (1 a 200 caracteres) y no se le vuelve a dar a ese agente. Sueltan quien lo tomó, su responsable o una persona que gestiona issues (`project.land`, sin `agent`).
+//
+// POST /api/v1/projects/{org}/{project}/issues/{number}/queue/release. Permiso del token: `project.comment`.
+func (s *IssuesService) ReleaseQueued(ctx context.Context, org, project, number string, in QueueReleaseInput, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issues/{number}/queue/release", "org", org, "project", project, "number", number)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "POST", urlPath, nil, in, nil, ro)
+}
+
+// RenewQueued: Renovar el plazo de un issue tomado.
+//
+// Otras 2 horas desde ahora. Solo quien lo tomó, con el mismo token y el mismo nombre: si no, o si ya caducó, 409 `not_holder`.
+//
+// POST /api/v1/projects/{org}/{project}/issues/{number}/queue/renew. Permiso del token: `project.comment`.
+func (s *IssuesService) RenewQueued(ctx context.Context, org, project, number string, in QueueTakeInput, ro ...RequestOption) (*QueueRenewed, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issues/{number}/queue/renew", "org", org, "project", project, "number", number)
+	if err != nil {
+		return nil, err
+	}
+	var result QueueRenewed
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // IssuesSearchOptions son los parámetros de consulta opcionales de Issues.Search; los vacíos no se mandan.
 type IssuesSearchOptions struct {
 	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
 	Limit int64
 	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
 	Cursor string
-	// Misma sintaxis que la de un proyecto, más `proyecto:<slug>`, `org:<slug>` y `menciona:<persona>`; `yo` es quien llama (pide cuenta o token). Por defecto `is:open`.
+	// Misma sintaxis que la de un proyecto (varios valores con coma, `-` para excluir, `creado:`/`actualizado:`/`cerrado:` con rangos), más `proyecto:<slug>`, `org:<slug>` y `menciona:<persona>`; `yo` es quien llama (pide cuenta o token). Por defecto `is:open`.
 	Q string
 }
 
@@ -1435,6 +3378,19 @@ func (s *IssuesService) SearchAll(ctx context.Context, opts *IssuesSearchOptions
 	})
 }
 
+// SetIssueFiltersAlert: Avisarme de lo nuevo de un filtro.
+//
+// Lo que ya cumple no se avisa. Hasta 10 por proyecto (409 `conflict`); con más de 500 resultados, 422 `invalid`. Es idempotente.
+//
+// PUT /api/v1/projects/{org}/{project}/issue-filters/{id}/alert. Permiso del token: `project.read`.
+func (s *IssuesService) SetIssueFiltersAlert(ctx context.Context, org, project, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issue-filters/{id}/alert", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "PUT", urlPath, nil, nil, nil, ro)
+}
+
 // SetSubscription: Suscribirse o silenciar un issue.
 //
 // `state`: `subscribed` (por defecto, también con cuerpo vacío) o `muted`. Quien comenta, abre, es asignado o es mencionado queda suscrito solo; quien silencia no recibe los avisos del issue, salvo ser asignado y las menciones directas. El detalle del issue dice el estado de quien llama en `subscription`.
@@ -1452,9 +3408,26 @@ func (s *IssuesService) SetSubscription(ctx context.Context, org, project, numbe
 	return &result, nil
 }
 
+// TakeNext: Tomar el siguiente issue de la cola.
+//
+// Asigna el siguiente issue al agente por 2 horas y devuelve su encargo (`brief`); dos llamadas nunca reciben el mismo. Con `taken: false` no hay ninguno que puedas tomar. Pide ser miembro. Un token de persona dice `agent` (su `JIG_AGENT`); 422 `invalid_agent` si es el nombre de otra cuenta. Hasta 3 a la vez por agente, 10 por responsable y 30 por proyecto: 409 `queue_limit`.
+//
+// POST /api/v1/projects/{org}/{project}/queue/next. Permiso del token: `project.comment`.
+func (s *IssuesService) TakeNext(ctx context.Context, org, project string, in QueueTakeInput, ro ...RequestOption) (*QueueTaken, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/queue/next", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result QueueTaken
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // Update: Cambiar un issue.
 //
-// Cerrar o editar lo propio pide `project.comment`; lo demás, `project.land`. `pinned` fija (hasta 3 abiertos por proyecto; el cuarto responde 409 `conflict`) o desfija el issue arriba de la lista. Una cuenta bloqueada en el proyecto no edita ni cierra, tampoco con un rol.
+// Cerrar o editar lo propio pide `project.comment`; lo demás, `project.land`. Con `text_version` (la del detalle), si el título o el texto ya son otros contesta 409 `text_changed` y no cambia nada. `add_labels`, `remove_labels`, `add_assignees` y `remove_assignees` ponen y quitan sin reemplazar la lista. `pinned` fija (hasta 3 abiertos por proyecto; el cuarto responde 409 `conflict`) o desfija el issue arriba de la lista. Una cuenta bloqueada en el proyecto no edita ni cierra, tampoco con un rol.
 //
 // PATCH /api/v1/projects/{org}/{project}/issues/{number}. Permiso del token: `project.comment`.
 func (s *IssuesService) Update(ctx context.Context, org, project, number string, in IssueInput, ro ...RequestOption) (*Issue, error) {
@@ -1463,6 +3436,40 @@ func (s *IssuesService) Update(ctx context.Context, org, project, number string,
 		return nil, err
 	}
 	var result Issue
+	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// UpdateComment: Editar tu comentario de un issue.
+//
+// Solo un comentario que escribiste tú (403 si es de otra persona); la descripción va por el PATCH de arriba. El texto anterior queda en el historial. Con el issue bloqueado contesta 403 `locked`.
+//
+// PATCH /api/v1/projects/{org}/{project}/issues/{number}/comments/{id}. Permiso del token: `project.comment`.
+func (s *IssuesService) UpdateComment(ctx context.Context, org, project, number, id string, in CommentEditInput, ro ...RequestOption) (*Comment, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issues/{number}/comments/{id}", "org", org, "project", project, "number", number, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result Comment
+	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// UpdateIssueFilter: Cambiar un filtro.
+//
+// `name`, `query` y `pinned`; lo que no va se queda. Los compartidos piden `project.land`. Cambiar `query` hace que los avisos vuelvan a contar desde ahora.
+//
+// PATCH /api/v1/projects/{org}/{project}/issue-filters/{id}. Permiso del token: `project.read`.
+func (s *IssuesService) UpdateIssueFilter(ctx context.Context, org, project, id string, in IssueFilterPatch, ro ...RequestOption) (*IssueFilter, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/issue-filters/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result IssueFilter
 	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
 		return nil, err
 	}
@@ -1484,6 +3491,29 @@ func (s *IssuesService) UpdateMilestone(ctx context.Context, org, project, id st
 	return &result, nil
 }
 
+// IssuesWithdrawQuestionOptions son los parámetros de consulta opcionales de Issues.WithdrawQuestion; los vacíos no se mandan.
+type IssuesWithdrawQuestionOptions struct {
+	// El nombre con que preguntaste; con un token de agente sobra.
+	Agent string
+}
+
+// WithdrawQuestion: Retirar una pregunta.
+//
+// Solo quien la hizo. Si ya no espera respuesta, 409 `conflict`.
+//
+// DELETE /api/v1/projects/{org}/{project}/questions/{id}. Permiso del token: `project.comment`.
+func (s *IssuesService) WithdrawQuestion(ctx context.Context, org, project, id string, opts *IssuesWithdrawQuestionOptions, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/questions/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQuery(query, "agent", opts.Agent)
+	}
+	return s.c.do(ctx, "DELETE", urlPath, query, nil, nil, ro)
+}
+
 // LabelsService agrupa las operaciones de «Etiquetas»: Etiquetas del proyecto (se heredan de la organización).
 type LabelsService struct{ c *Client }
 
@@ -1499,6 +3529,23 @@ func (s *LabelsService) Create(ctx context.Context, org, project string, in Labe
 	}
 	var result LabelFull
 	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// Defaults: Añadir las que falten del juego de la organización.
+//
+// Crea como etiquetas del proyecto las del juego por omisión de la organización cuyo nombre no tenga. No cambia ni borra ninguna; sin juego propio, no hace nada.
+//
+// POST /api/v1/projects/{org}/{project}/labels/defaults. Permiso del token: `project.settings`.
+func (s *LabelsService) Defaults(ctx context.Context, org, project string, ro ...RequestOption) (*LabelsAdded, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/labels/defaults", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result LabelsAdded
+	if err := s.c.do(ctx, "POST", urlPath, nil, nil, &result, ro); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -1557,6 +3604,23 @@ func (s *LabelsService) ListAll(ctx context.Context, org, project string, opts *
 	})
 }
 
+// Merge: Fusionar una etiqueta en otra.
+//
+// Todo lo que lleva `{label}` pasa a `into` y `{label}` se borra. **No se deshace.** Pide `confirm_uses` igual al `uses` actual: sin él responde 422 y si ya es otro, 409 `conflict`; en los dos casos `error.details` trae el recuento y no cambia nada. Las etiquetas de la organización no se fusionan (422).
+//
+// POST /api/v1/projects/{org}/{project}/labels/{label}/merge. Permiso del token: `project.settings`.
+func (s *LabelsService) Merge(ctx context.Context, org, project, label string, in LabelMergeInput, ro ...RequestOption) (*LabelMerge, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/labels/{label}/merge", "org", org, "project", project, "label", label)
+	if err != nil {
+		return nil, err
+	}
+	var result LabelMerge
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // Update: Cambiar una etiqueta.
 //
 // Las del juego de la organización responden 403: se cambian en la web.
@@ -1577,6 +3641,40 @@ func (s *LabelsService) Update(ctx context.Context, org, project, label string, 
 // ProposalsService agrupa las operaciones de «Propuestas»: Cambios de quien no tiene permiso de escribir en el tronco.
 type ProposalsService struct{ c *Client }
 
+// AskReview: Pedir revisión.
+//
+// Piden quien puede unir y quien la propuso si es miembro, y solo a quien puede unir (422 `invalid` si no, o si la cuenta no existe). Volver a pedirlo a quien ya comentó la deja pendiente otra vez. Con `user` = `organización/equipo` se pide a cada persona del equipo (y sus subequipos) que pueda unir, hasta el máximo; a sus agentes no. Los equipos solo los puede nombrar quien es de la organización.
+//
+// POST /api/v1/projects/{org}/{project}/proposals/{number}/reviewers. Permiso del token: `project.comment`.
+func (s *ProposalsService) AskReview(ctx context.Context, org, project, number string, in ReviewerInput, ro ...RequestOption) (*Reviewers, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/proposals/{number}/reviewers", "org", org, "project", project, "number", number)
+	if err != nil {
+		return nil, err
+	}
+	var result Reviewers
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// AutoMerge: Unir una propuesta cuando pase la verificación.
+//
+// Deja pedida la unión de la versión `version`: se une sola, a nombre de quien la pide y con el alcance de su token, cuando su verificación previa quede en verde. Comprueba lo mismo que unir. Se desactiva si hay versión nueva, pasa a borrador, se cierra, falla, hay choque o quien la pidió pierde el permiso o su token. Sin verificación previa, o con una aplicación conectada, contesta 422.
+//
+// POST /api/v1/projects/{org}/{project}/proposals/{number}/auto-merge. Permiso del token: `project.land`.
+func (s *ProposalsService) AutoMerge(ctx context.Context, org, project, number string, in MergeInput, ro ...RequestOption) (*AutoMergeOut, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/proposals/{number}/auto-merge", "org", org, "project", project, "number", number)
+	if err != nil {
+		return nil, err
+	}
+	var result AutoMergeOut
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // Close: Cerrar una propuesta.
 //
 // POST /api/v1/projects/{org}/{project}/proposals/{number}/close. Permiso del token: `project.propose`.
@@ -1594,7 +3692,7 @@ func (s *ProposalsService) Close(ctx context.Context, org, project, number strin
 
 // Create: Proponer un cambio.
 //
-// El cuerpo va con `Content-Type: application/json`; con otro tipo, o sin él, contesta 415 sin leerlo. `base_tx` es obligatorio si `files` cambia o borra algo que ya existe en el tronco (422 `invalid`).
+// El cuerpo va con `Content-Type: application/json`; con otro tipo, o sin él, contesta 415 sin leerlo. `base_tx` es obligatorio si `files` cambia o borra algo que ya existe en el tronco (422 `invalid`). Con `template` (una de las de `contributing`) y sin `body`, la descripción es el texto de esa plantilla; el `body` que se mande no se toca. Una que no existe: 422 `unknown_template`.
 //
 // POST /api/v1/projects/{org}/{project}/proposals. Permiso del token: `project.propose`.
 func (s *ProposalsService) Create(ctx context.Context, org, project string, in PropInput, ro ...RequestOption) (*Prop, error) {
@@ -1611,7 +3709,7 @@ func (s *ProposalsService) Create(ctx context.Context, org, project string, in P
 
 // CreateComment: Comentar una propuesta.
 //
-// Sin `thread_id` ni `path` abre un hilo; con `thread_id` responde; con `path`, `side` y `line` comenta esa línea.
+// Sin `thread_id` ni `path` abre un hilo; con `thread_id` responde; con `path`, `side` y `line` comenta esa línea, y con `start` el rango `start`–`line` (200 líneas como máximo).
 //
 // POST /api/v1/projects/{org}/{project}/proposals/{number}/comments. Permiso del token: `project.comment`.
 func (s *ProposalsService) CreateComment(ctx context.Context, org, project, number string, in CommentInput, ro ...RequestOption) (*Comment, error) {
@@ -1638,6 +3736,81 @@ func (s *ProposalsService) CreateVersion(ctx context.Context, org, project, numb
 	}
 	var result Prop
 	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// DeleteAutoMerge: Cancelar la unión automática.
+//
+// Pueden quien la pidió, quien propuso la propuesta y quien puede unir.
+//
+// DELETE /api/v1/projects/{org}/{project}/proposals/{number}/auto-merge. Permiso del token: `project.propose`.
+func (s *ProposalsService) DeleteAutoMerge(ctx context.Context, org, project, number string, ro ...RequestOption) (*Prop, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/proposals/{number}/auto-merge", "org", org, "project", project, "number", number)
+	if err != nil {
+		return nil, err
+	}
+	var result Prop
+	if err := s.c.do(ctx, "DELETE", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// DeleteCommentsResolved: Reabrir un hilo.
+//
+// Las mismas reglas que al resolverlo.
+//
+// DELETE /api/v1/projects/{org}/{project}/proposals/{number}/comments/{id}/resolved. Permiso del token: `project.comment`.
+func (s *ProposalsService) DeleteCommentsResolved(ctx context.Context, org, project, number, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/proposals/{number}/comments/{id}/resolved", "org", org, "project", project, "number", number, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DeleteLabel: Quitar una etiqueta.
+//
+// DELETE /api/v1/projects/{org}/{project}/proposals/{number}/labels/{label}. Permiso del token: `project.land`.
+func (s *ProposalsService) DeleteLabel(ctx context.Context, org, project, number, label string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/proposals/{number}/labels/{label}", "org", org, "project", project, "number", number, "label", label)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DeleteReviewer: Retirar una petición de revisión.
+//
+// Un agente solo retira las peticiones que hizo él o que le hicieron a él (403 `forbidden`).
+//
+// DELETE /api/v1/projects/{org}/{project}/proposals/{number}/reviewers/{user}. Permiso del token: `project.comment`.
+func (s *ProposalsService) DeleteReviewer(ctx context.Context, org, project, number, user string, ro ...RequestOption) (*Reviewers, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/proposals/{number}/reviewers/{user}", "org", org, "project", project, "number", number, "user", user)
+	if err != nil {
+		return nil, err
+	}
+	var result Reviewers
+	if err := s.c.do(ctx, "DELETE", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// Diff: Diff entero de una propuesta.
+//
+// El diff unificado de la versión actual contra `base_tx`, el mismo que la web descarga en `.diff`. `omitted` nombra los archivos cuyo contenido no va (binarios o demasiado grandes). Si se borró la copia guardada, 410 `gone`.
+//
+// GET /api/v1/projects/{org}/{project}/proposals/{number}/diff. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *ProposalsService) Diff(ctx context.Context, org, project, number string, ro ...RequestOption) (*PropDiff, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/proposals/{number}/diff", "org", org, "project", project, "number", number)
+	if err != nil {
+		return nil, err
+	}
+	var result PropDiff
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -1728,6 +3901,8 @@ type ProposalsListCommentsOptions struct {
 	Limit int64
 	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
 	Cursor string
+	// Un solo hilo, con las respuestas que siguen a `cursor`.
+	ThreadID string
 }
 
 // ListComments: Conversación de una propuesta.
@@ -1744,6 +3919,7 @@ func (s *ProposalsService) ListComments(ctx context.Context, org, project, numbe
 	if opts != nil {
 		setQueryInt(query, "limit", opts.Limit)
 		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "thread_id", opts.ThreadID)
 	}
 	var result Page[Thread]
 	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
@@ -1813,9 +3989,98 @@ func (s *ProposalsService) Reopen(ctx context.Context, org, project, number stri
 	return &result, nil
 }
 
+// Reviewers: A quién se le pidió revisar.
+//
+// La lista va vacía para quien no es miembro ni fue pedido.
+//
+// GET /api/v1/projects/{org}/{project}/proposals/{number}/reviewers. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *ProposalsService) Reviewers(ctx context.Context, org, project, number string, ro ...RequestOption) (*Reviewers, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/proposals/{number}/reviewers", "org", org, "project", project, "number", number)
+	if err != nil {
+		return nil, err
+	}
+	var result Reviewers
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ProposalsSearchOptions son los parámetros de consulta opcionales de Proposals.Search; los vacíos no se mandan.
+type ProposalsSearchOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+	// `pedidas` (te pidieron revisarlas y no has comentado), `revisar` (abiertas de otras personas donde puedes unir), `mias` (tuyas y de tus agentes) o `todas` (por defecto). Salvo `todas`, piden token.
+	Ver string
+	// `open` (por defecto), `merged` o `closed`.
+	State string
+}
+
+// Search: Propuestas de todos tus proyectos.
+//
+// Solo proyectos que quien llama puede leer; sin token, los públicos. Las movidas más recientemente primero. Cada propuesta trae `org` y `project`.
+//
+// GET /api/v1/proposals. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *ProposalsService) Search(ctx context.Context, opts *ProposalsSearchOptions, ro ...RequestOption) (*Page[GlobalProp], error) {
+	urlPath, err := expandPath("/api/v1/proposals")
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "ver", opts.Ver)
+		setQuery(query, "state", opts.State)
+	}
+	var result Page[GlobalProp]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// SearchAll recorre todas las páginas de Search con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *ProposalsService) SearchAll(ctx context.Context, opts *ProposalsSearchOptions, ro ...RequestOption) iter.Seq2[GlobalProp, error] {
+	var o ProposalsSearchOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[GlobalProp], error) {
+		o.Cursor = cursor
+		return s.Search(ctx, &o, ro...)
+	})
+}
+
+// SetCommentsResolved: Resolver un hilo.
+//
+// `{id}` es el del hilo (el de la lista de comentarios). Lo que resuelve cuenta para «exigir conversaciones resueltas». Un agente solo resuelve los hilos que abrió él (403). Con la conversación bloqueada, 403 `locked`.
+//
+// PUT /api/v1/projects/{org}/{project}/proposals/{number}/comments/{id}/resolved. Permiso del token: `project.comment`.
+func (s *ProposalsService) SetCommentsResolved(ctx context.Context, org, project, number, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/proposals/{number}/comments/{id}/resolved", "org", org, "project", project, "number", number, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "PUT", urlPath, nil, nil, nil, ro)
+}
+
+// SetLabel: Poner una etiqueta.
+//
+// PUT /api/v1/projects/{org}/{project}/proposals/{number}/labels/{label}. Permiso del token: `project.land`.
+func (s *ProposalsService) SetLabel(ctx context.Context, org, project, number, label string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/proposals/{number}/labels/{label}", "org", org, "project", project, "number", number, "label", label)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "PUT", urlPath, nil, nil, nil, ro)
+}
+
 // Update: Cambiar el título o la descripción.
 //
-// Sin subir una versión; vale en una propuesta cerrada. Lo hace quien la propuso o quien puede unir. Con la conversación bloqueada, o ya unida, sin `project.land` contesta 403 `locked`.
+// Sin subir una versión; vale en una propuesta cerrada. Lo hace quien la propuso o quien puede unir. Con `text_version` (la del detalle), si el título o el texto ya son otros contesta 409 `text_changed` y no cambia nada. Con la conversación bloqueada, o ya unida, sin `project.land` contesta 403 `locked`.
 //
 // PATCH /api/v1/projects/{org}/{project}/proposals/{number}. Permiso del token: `project.comment`.
 func (s *ProposalsService) Update(ctx context.Context, org, project, number string, in PropPatchInput, ro ...RequestOption) (*Prop, error) {
@@ -1824,6 +4089,23 @@ func (s *ProposalsService) Update(ctx context.Context, org, project, number stri
 		return nil, err
 	}
 	var result Prop
+	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// UpdateComment: Editar tu comentario de una propuesta.
+//
+// Solo un comentario que escribiste tú (403 si es de otra persona); la descripción va por el PATCH de arriba. El texto anterior queda en el historial. Con la conversación bloqueada contesta 403 `locked`.
+//
+// PATCH /api/v1/projects/{org}/{project}/proposals/{number}/comments/{id}. Permiso del token: `project.comment`.
+func (s *ProposalsService) UpdateComment(ctx context.Context, org, project, number, id string, in CommentEditInput, ro ...RequestOption) (*Comment, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/proposals/{number}/comments/{id}", "org", org, "project", project, "number", number, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result Comment
 	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
 		return nil, err
 	}
@@ -1845,6 +4127,23 @@ func (s *ReleasesService) Create(ctx context.Context, org, project string, in Re
 	}
 	var result Release
 	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CreateDiscussion: Abrir la discusión de una versión.
+//
+// Abre la discusión de anuncio de una versión publicada, con las reglas de la web: la abre **una persona que mantiene** el proyecto (un agente recibe 403 `forbidden`), con las discusiones encendidas (si no, 404) y en una categoría de anuncios sin archivar. Una por versión: si ya la tiene, 409 `conflict` (la ficha de la versión dice cuál es, en `discussion`). Un borrador responde 422.
+//
+// POST /api/v1/projects/{org}/{project}/releases/{tag}/discussion. Permiso del token: `project.settings`.
+func (s *ReleasesService) CreateDiscussion(ctx context.Context, org, project, tag string, ro ...RequestOption) (*ReleaseDiscussion, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/releases/{tag}/discussion", "org", org, "project", project, "tag", tag)
+	if err != nil {
+		return nil, err
+	}
+	var result ReleaseDiscussion
+	if err := s.c.do(ctx, "POST", urlPath, nil, nil, &result, ro); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -1890,6 +4189,19 @@ func (s *ReleasesService) Delete(ctx context.Context, org, project, tag string, 
 	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
 }
 
+// DeleteAsset: Borrar un adjunto de una versión.
+//
+// Solo lo subido por alguien: los `tar.gz` y `zip` que genera jighub no se borran. Las mismas reglas de nombres protegidos que al subir.
+//
+// DELETE /api/v1/projects/{org}/{project}/releases/{tag}/assets/{name}. Permiso del token: `project.land`.
+func (s *ReleasesService) DeleteAsset(ctx context.Context, org, project, tag, name string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/releases/{tag}/assets/{name}", "org", org, "project", project, "tag", tag, "name", name)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
 // DeleteMarker: Borrar un marcador.
 //
 // DELETE /api/v1/projects/{org}/{project}/markers/{name}. Permiso del token: `project.land`.
@@ -1901,6 +4213,42 @@ func (s *ReleasesService) DeleteMarker(ctx context.Context, org, project, name, 
 	query := url.Values{}
 	query.Set("reason", reason)
 	return s.c.do(ctx, "DELETE", urlPath, query, nil, nil, ro)
+}
+
+// DeleteReaction: Quitar una reacción de una versión.
+//
+// Quita solo la reacción de quien llama. Quitar una que no estaba no falla: `changed` es `false`.
+//
+// DELETE /api/v1/projects/{org}/{project}/releases/{tag}/reactions. Permiso del token: `project.comment`.
+func (s *ReleasesService) DeleteReaction(ctx context.Context, org, project, tag, emoji string, ro ...RequestOption) (*ReactionOut, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/releases/{tag}/reactions", "org", org, "project", project, "tag", tag)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	query.Set("emoji", emoji)
+	var result ReactionOut
+	if err := s.c.do(ctx, "DELETE", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// GenerateNotes: Generar las notas de una versión.
+//
+// Devuelve un borrador en markdown con lo que entró desde la versión publicada anterior (o desde `previous_tag`): propuestas unidas, issues cerrados, cambios sueltos y autores, agrupados por etiqueta según `release-note-settings`. No guarda nada. Solo nombra cosas de este proyecto que ve cualquiera que lo lea. `truncated` avisa de que no cupo todo.
+//
+// POST /api/v1/projects/{org}/{project}/releases/generate-notes. Permiso del token: `project.land`.
+func (s *ReleasesService) GenerateNotes(ctx context.Context, org, project string, in RelNotesInput, ro ...RequestOption) (*RelNotes, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/releases/generate-notes", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result RelNotes
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 // Get: Una versión.
@@ -2035,6 +4383,23 @@ func (s *ReleasesService) MoveMarker(ctx context.Context, org, project, name str
 	return &result, nil
 }
 
+// ProtectedMarkers: Marcadores protegidos.
+//
+// Los patrones de nombre que solo quien mantiene puede crear, mover o borrar, también al publicar una versión; de la ya publicada, solo quien mantiene cambia el título, las notas y los adjuntos.
+//
+// GET /api/v1/projects/{org}/{project}/protected-markers. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *ReleasesService) ProtectedMarkers(ctx context.Context, org, project string, ro ...RequestOption) (*ProtectedMarkers, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/protected-markers", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result ProtectedMarkers
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // Publish: Publicar un borrador.
 //
 // POST /api/v1/projects/{org}/{project}/releases/{tag}/publish. Permiso del token: `project.land`.
@@ -2050,7 +4415,77 @@ func (s *ReleasesService) Publish(ctx context.Context, org, project, tag string,
 	return &result, nil
 }
 
+// Reactions: Reaccionar a una versión.
+//
+// `emoji`: `+1`, `-1`, `risa`, `celebrar`, `confuso`, `corazon`, `cohete` u `ojos`. Es idempotente: repetir la reacción no la quita (`changed` dice si algo cambió). Pasa por la misma puerta que comentar. Un borrador responde 404. Responde con las cuentas de la versión.
+//
+// POST /api/v1/projects/{org}/{project}/releases/{tag}/reactions. Permiso del token: `project.comment`.
+func (s *ReleasesService) Reactions(ctx context.Context, org, project, tag string, in ReleaseReactionInput, ro ...RequestOption) (*ReactionOut, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/releases/{tag}/reactions", "org", org, "project", project, "tag", tag)
+	if err != nil {
+		return nil, err
+	}
+	var result ReactionOut
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ReleaseNoteSettings: Cómo se agrupan las notas de versión.
+//
+// Las secciones por etiqueta, en orden, y las etiquetas que dejan un cambio fuera de las notas generadas. `default` avisa de que las secciones son las de omisión.
+//
+// GET /api/v1/projects/{org}/{project}/release-note-settings. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *ReleasesService) ReleaseNoteSettings(ctx context.Context, org, project string, ro ...RequestOption) (*RelNoteSettings, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/release-note-settings", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result RelNoteSettings
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// SetProtectedMarker: Cambiar los marcadores protegidos.
+//
+// Sustituye la lista entera (hasta 20 patrones; `*` vale por cualquier tramo, por ejemplo `v*`). Una lista vacía quita la protección.
+//
+// PUT /api/v1/projects/{org}/{project}/protected-markers. Permiso del token: `project.settings`.
+func (s *ReleasesService) SetProtectedMarker(ctx context.Context, org, project string, in ProtectedMarkers, ro ...RequestOption) (*ProtectedMarkers, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/protected-markers", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result ProtectedMarkers
+	if err := s.c.do(ctx, "PUT", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// SetReleaseNoteSetting: Cambiar cómo se agrupan las notas de versión.
+//
+// Sustituye las dos listas (hasta 20 secciones, 20 etiquetas por sección y 20 de exclusión). Sin secciones se usan las de omisión. Un cambio entra en la primera sección que le toque; lo demás va a «Otros».
+//
+// PUT /api/v1/projects/{org}/{project}/release-note-settings. Permiso del token: `project.settings`.
+func (s *ReleasesService) SetReleaseNoteSetting(ctx context.Context, org, project string, in RelNoteSettingsInput, ro ...RequestOption) (*RelNoteSettings, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/release-note-settings", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result RelNoteSettings
+	if err := s.c.do(ctx, "PUT", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // Update: Cambiar el título, las notas o si es preliminar.
+//
+// En una versión publicada con un nombre protegido solo puede quien mantiene; con un token, además tiene que llevar `project.settings`.
 //
 // PATCH /api/v1/projects/{org}/{project}/releases/{tag}. Permiso del token: `project.land`.
 func (s *ReleasesService) Update(ctx context.Context, org, project, tag string, in RelPatchInput, ro ...RequestOption) (*Release, error) {
@@ -2059,6 +4494,158 @@ func (s *ReleasesService) Update(ctx context.Context, org, project, tag string, 
 		return nil, err
 	}
 	var result Release
+	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// PaquetesService agrupa las operaciones de «Paquetes»: Lo que un proyecto publica para instalar (npm y archivos). Publicar e instalar van por los registros `/registry/npm/` y `/registry/generic/`.
+type PaquetesService struct{ c *Client }
+
+// DeletePackagesTag: Quitar una etiqueta.
+//
+// DELETE /api/v1/projects/{org}/{project}/packages/{format}/{name}/tags/{label}. Permiso del token: `package.publish`.
+func (s *PaquetesService) DeletePackagesTag(ctx context.Context, org, project, format, name, label string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/packages/{format}/{name}/tags/{label}", "org", org, "project", project, "format", format, "name", name, "label", label)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DeletePackagesVersion: Retirar una versión.
+//
+// Pide además ser quien mantiene. Borra el archivo; el número no se puede volver a usar.
+//
+// DELETE /api/v1/projects/{org}/{project}/packages/{format}/{name}/versions/{version}. Permiso del token: `package.publish`.
+func (s *PaquetesService) DeletePackagesVersion(ctx context.Context, org, project, format, name, version string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/packages/{format}/{name}/versions/{version}", "org", org, "project", project, "format", format, "name", name, "version", version)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// GetPackage: Un paquete con sus versiones.
+//
+// GET /api/v1/projects/{org}/{project}/packages/{format}/{name}. Permiso del token: `package.read` (en un proyecto público se lee también sin token).
+func (s *PaquetesService) GetPackage(ctx context.Context, org, project, format, name string, ro ...RequestOption) (*PackageDetail, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/packages/{format}/{name}", "org", org, "project", project, "format", format, "name", name)
+	if err != nil {
+		return nil, err
+	}
+	var result PackageDetail
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// PaquetesListOrgsPackagesOptions son los parámetros de consulta opcionales de Paquetes.ListOrgsPackages; los vacíos no se mandan.
+type PaquetesListOrgsPackagesOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListOrgsPackages: Paquetes de la organización.
+//
+// Solo los de proyectos que puedes leer.
+//
+// GET /api/v1/orgs/{org}/packages.
+func (s *PaquetesService) ListOrgsPackages(ctx context.Context, org string, opts *PaquetesListOrgsPackagesOptions, ro ...RequestOption) (*Page[Package], error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/packages", "org", org)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Package]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListOrgsPackagesAll recorre todas las páginas de ListOrgsPackages con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *PaquetesService) ListOrgsPackagesAll(ctx context.Context, org string, opts *PaquetesListOrgsPackagesOptions, ro ...RequestOption) iter.Seq2[Package, error] {
+	var o PaquetesListOrgsPackagesOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Package], error) {
+		o.Cursor = cursor
+		return s.ListOrgsPackages(ctx, org, &o, ro...)
+	})
+}
+
+// PaquetesListPackagesOptions son los parámetros de consulta opcionales de Paquetes.ListPackages; los vacíos no se mandan.
+type PaquetesListPackagesOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListPackages: Paquetes del proyecto.
+//
+// GET /api/v1/projects/{org}/{project}/packages. Permiso del token: `package.read` (en un proyecto público se lee también sin token).
+func (s *PaquetesService) ListPackages(ctx context.Context, org, project string, opts *PaquetesListPackagesOptions, ro ...RequestOption) (*Page[Package], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/packages", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Package]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListPackagesAll recorre todas las páginas de ListPackages con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *PaquetesService) ListPackagesAll(ctx context.Context, org, project string, opts *PaquetesListPackagesOptions, ro ...RequestOption) iter.Seq2[Package, error] {
+	var o PaquetesListPackagesOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Package], error) {
+		o.Cursor = cursor
+		return s.ListPackages(ctx, org, project, &o, ro...)
+	})
+}
+
+// SetPackagesTag: Poner una etiqueta.
+//
+// PUT /api/v1/projects/{org}/{project}/packages/{format}/{name}/tags/{label}. Permiso del token: `package.publish`.
+func (s *PaquetesService) SetPackagesTag(ctx context.Context, org, project, format, name, label string, in PackageTagInput, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/packages/{format}/{name}/tags/{label}", "org", org, "project", project, "format", format, "name", name, "label", label)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "PUT", urlPath, nil, in, nil, ro)
+}
+
+// UpdatePackage: Cuántas versiones conservar.
+//
+// `keep_versions` a 0 las conserva todas. Las que sobren se retiran para siempre.
+//
+// PATCH /api/v1/projects/{org}/{project}/packages/{format}/{name}. Permiso del token: `project.settings`.
+func (s *PaquetesService) UpdatePackage(ctx context.Context, org, project, format, name string, in PackagePatch, ro ...RequestOption) (*PackageDetail, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/packages/{format}/{name}", "org", org, "project", project, "format", format, "name", name)
+	if err != nil {
+		return nil, err
+	}
+	var result PackageDetail
 	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
 		return nil, err
 	}
@@ -2147,18 +4734,28 @@ func (s *TrunksService) ListAll(ctx context.Context, org, project string, opts *
 // VerificationService agrupa las operaciones de «Verificación y enjambre»: El verde, los incidentes, las reversiones, las aprobaciones de zona y las carpetas de trabajo de los agentes.
 type VerificationService struct{ c *Client }
 
+// VerificationApproveApprovalOptions son los parámetros de consulta opcionales de Verification.ApproveApproval; los vacíos no se mandan.
+type VerificationApproveApprovalOptions struct {
+	// Tronco de la aprobación, si no es principal.
+	Trunk string
+}
+
 // ApproveApproval: Aprobar un cambio retenido.
 //
 // Solo una **persona** (un token de agente recibe 403) que no sea quien escribió el cambio ni responda en persona por el agente que lo escribió (`own_change`); de un agente de una organización deciden sus dueños y los mantenedores del proyecto. Repetirlo no cambia nada (`already: true`); si ya se rechazó, 409 `already_decided`. Queda quién decidió en jig y en la auditoría.
 //
 // POST /api/v1/projects/{org}/{project}/approvals/{id}/approve. Permiso del token: `project.approve`.
-func (s *VerificationService) ApproveApproval(ctx context.Context, org, project, id string, ro ...RequestOption) (*Decision, error) {
+func (s *VerificationService) ApproveApproval(ctx context.Context, org, project, id string, opts *VerificationApproveApprovalOptions, ro ...RequestOption) (*Decision, error) {
 	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/approvals/{id}/approve", "org", org, "project", project, "id", id)
 	if err != nil {
 		return nil, err
 	}
+	query := url.Values{}
+	if opts != nil {
+		setQuery(query, "trunk", opts.Trunk)
+	}
 	var result Decision
-	if err := s.c.do(ctx, "POST", urlPath, nil, nil, &result, ro); err != nil {
+	if err := s.c.do(ctx, "POST", urlPath, query, nil, &result, ro); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -2189,11 +4786,13 @@ type VerificationListApprovalsOptions struct {
 	Cursor string
 	// Solo ese estado.
 	State string
+	// Solo las de ese tronco (también uno cerrado; `principal` incluido).
+	Trunk string
 }
 
 // ListApprovals: Aprobaciones de zona.
 //
-// Los cambios retenidos por una zona de jig y en qué quedaron.
+// Los cambios retenidos por una zona de jig y en qué quedaron: los de principal y los de los demás troncos abiertos. jig numera las aprobaciones por tronco, así que fuera de principal cada una trae `trunk` y para decidirla se manda el mismo.
 //
 // GET /api/v1/projects/{org}/{project}/approvals. Permiso del token: `project.read`.
 func (s *VerificationService) ListApprovals(ctx context.Context, org, project string, opts *VerificationListApprovalsOptions, ro ...RequestOption) (*Page[Approval], error) {
@@ -2206,6 +4805,7 @@ func (s *VerificationService) ListApprovals(ctx context.Context, org, project st
 		setQueryInt(query, "limit", opts.Limit)
 		setQuery(query, "cursor", opts.Cursor)
 		setQuery(query, "state", opts.State)
+		setQuery(query, "trunk", opts.Trunk)
 	}
 	var result Page[Approval]
 	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
@@ -2311,18 +4911,55 @@ func (s *VerificationService) ListRunsAll(ctx context.Context, org, project stri
 	})
 }
 
+// VerificationRejectApprovalOptions son los parámetros de consulta opcionales de Verification.RejectApproval; los vacíos no se mandan.
+type VerificationRejectApprovalOptions struct {
+	// Tronco de la aprobación, si no es principal.
+	Trunk string
+}
+
 // RejectApproval: Rechazar un cambio retenido.
 //
 // Las mismas reglas que aprobar. `reason` es obligatorio y queda en la historia del proyecto para siempre; el agente recupera su cambio con `jig reclaim`.
 //
 // POST /api/v1/projects/{org}/{project}/approvals/{id}/reject. Permiso del token: `project.approve`.
-func (s *VerificationService) RejectApproval(ctx context.Context, org, project, id string, in RejectInput, ro ...RequestOption) (*Decision, error) {
+func (s *VerificationService) RejectApproval(ctx context.Context, org, project, id string, in RejectInput, opts *VerificationRejectApprovalOptions, ro ...RequestOption) (*Decision, error) {
 	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/approvals/{id}/reject", "org", org, "project", project, "id", id)
 	if err != nil {
 		return nil, err
 	}
+	query := url.Values{}
+	if opts != nil {
+		setQuery(query, "trunk", opts.Trunk)
+	}
 	var result Decision
-	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+	if err := s.c.do(ctx, "POST", urlPath, query, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// VerificationStatsOptions son los parámetros de consulta opcionales de Verification.Stats; los vacíos no se mandan.
+type VerificationStatsOptions struct {
+	// 7, 30 (por defecto) o 90, contando hoy (días UTC).
+	Days int64
+}
+
+// Stats: Estadísticas de los cambios.
+//
+// Cambios que entraron en el rango, cuántos quedaron en verde o se revirtieron, la mediana hasta el verde y los choques; en total, por agente, por persona y por carpeta, en orden alfabético (no es una clasificación). `green` y `pending` son `null` sin corridas en verde anotadas. `people` y `clashes` solo para miembros del proyecto. `truncated`: había más cambios de los que se cuentan (10 000). Puede llevar hasta un minuto de retraso.
+//
+// GET /api/v1/projects/{org}/{project}/stats. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *VerificationService) Stats(ctx context.Context, org, project string, opts *VerificationStatsOptions, ro ...RequestOption) (*Stats, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/stats", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "days", opts.Days)
+	}
+	var result Stats
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -2350,11 +4987,28 @@ type WebhooksService struct{ c *Client }
 
 // Create: Crear un webhook.
 //
-// La respuesta trae el `secret` de firma **una sola vez**. Con `format` `slack` o `discord` y sin `events`, recibe solo excepciones (rojo, incidentes, reversiones, reparos y aprobaciones). `labels` (opcional, hasta 10 nombres de etiquetas del proyecto, sin distinguir mayúsculas) limita los eventos de cambios, issues y propuestas a los que lleven alguna de ellas.
+// La respuesta trae el `secret` de firma **una sola vez**. Con `format` `slack`, `discord`, `teams` (un flujo de Workflows de Microsoft Teams) o `telegram` y sin `events`, recibe solo excepciones (rojo, incidentes, reversiones, reparos y aprobaciones). `labels` (opcional, hasta 10 nombres de etiquetas del proyecto, sin distinguir mayúsculas) limita los eventos de cambios, issues y propuestas a los que lleven alguna de ellas. La `url` es un secreto: ninguna respuesta la devuelve entera, solo el esquema y la máquina (`https://host/…`). Con `telegram` no va `url`: se mandan `token` (el que da @BotFather; se guarda cifrado y ninguna respuesta lo devuelve) y `chat_id` (número del chat o `@canal`). `body_template` (opcional, solo con `format` `json`) es la plantilla del cuerpo: JSON con marcadores `{{data.title}}`, hasta 4096 bytes y 50 marcadores.
 //
 // POST /api/v1/projects/{org}/{project}/webhooks. Permiso del token: `project.settings`.
 func (s *WebhooksService) Create(ctx context.Context, org, project string, in WebhookInput, ro ...RequestOption) (*Webhook, error) {
 	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/webhooks", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result Webhook
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CreateOrgsWebhook: Crear un webhook de la organización.
+//
+// La respuesta trae el `secret` de firma **una sola vez**. Con `format` `slack`, `discord`, `teams` (un flujo de Workflows de Microsoft Teams) o `telegram` y sin `events`, recibe solo excepciones (rojo, incidentes, reversiones, reparos y aprobaciones). `labels` (opcional, hasta 10 nombres de etiquetas del proyecto, sin distinguir mayúsculas) limita los eventos de cambios, issues y propuestas a los que lleven alguna de ellas. La `url` es un secreto: ninguna respuesta la devuelve entera, solo el esquema y la máquina (`https://host/…`). Con `telegram` no va `url`: se mandan `token` (el que da @BotFather; se guarda cifrado y ninguna respuesta lo devuelve) y `chat_id` (número del chat o `@canal`). `body_template` (opcional, solo con `format` `json`) es la plantilla del cuerpo: JSON con marcadores `{{data.title}}`, hasta 4096 bytes y 50 marcadores. Solo un token personal (`jh_pat_…`) con `org.webhooks`, de quien es dueño de la organización y sin recortar a proyectos; los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// POST /api/v1/orgs/{org}/webhooks. Permiso del token: `org.webhooks`.
+func (s *WebhooksService) CreateOrgsWebhook(ctx context.Context, org string, in WebhookInput, ro ...RequestOption) (*Webhook, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/webhooks", "org", org)
 	if err != nil {
 		return nil, err
 	}
@@ -2370,6 +5024,19 @@ func (s *WebhooksService) Create(ctx context.Context, org, project string, in We
 // DELETE /api/v1/projects/{org}/{project}/webhooks/{id}. Permiso del token: `project.settings`.
 func (s *WebhooksService) Delete(ctx context.Context, org, project, id string, ro ...RequestOption) error {
 	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/webhooks/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DeleteOrgsWebhook: Borrar un webhook de la organización.
+//
+// Solo un token personal (`jh_pat_…`) con `org.webhooks`, de quien es dueño de la organización y sin recortar a proyectos; los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// DELETE /api/v1/orgs/{org}/webhooks/{id}. Permiso del token: `org.webhooks`.
+func (s *WebhooksService) DeleteOrgsWebhook(ctx context.Context, org, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/webhooks/{id}", "org", org, "id", id)
 	if err != nil {
 		return err
 	}
@@ -2415,6 +5082,40 @@ func (s *WebhooksService) Get(ctx context.Context, org, project, id string, ro .
 // GET /api/v1/projects/{org}/{project}/webhooks/{id}/deliveries/{delivery}. Permiso del token: `project.settings`.
 func (s *WebhooksService) GetDelivery(ctx context.Context, org, project, id, delivery string, ro ...RequestOption) (*Delivery, error) {
 	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/webhooks/{id}/deliveries/{delivery}", "org", org, "project", project, "id", id, "delivery", delivery)
+	if err != nil {
+		return nil, err
+	}
+	var result Delivery
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// GetOrgsWebhook: Un webhook de la organización.
+//
+// Solo un token personal (`jh_pat_…`) con `org.webhooks`, de quien es dueño de la organización y sin recortar a proyectos; los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// GET /api/v1/orgs/{org}/webhooks/{id}. Permiso del token: `org.webhooks`.
+func (s *WebhooksService) GetOrgsWebhook(ctx context.Context, org, id string, ro ...RequestOption) (*Webhook, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/webhooks/{id}", "org", org, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result Webhook
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// GetOrgsWebhooksDelivery: Una entrega de la organización.
+//
+// Con el cuerpo enviado, el extracto de la respuesta y cada intento. Solo un token personal (`jh_pat_…`) con `org.webhooks`, de quien es dueño de la organización y sin recortar a proyectos; los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// GET /api/v1/orgs/{org}/webhooks/{id}/deliveries/{delivery}. Permiso del token: `org.webhooks`.
+func (s *WebhooksService) GetOrgsWebhooksDelivery(ctx context.Context, org, id, delivery string, ro ...RequestOption) (*Delivery, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/webhooks/{id}/deliveries/{delivery}", "org", org, "id", id, "delivery", delivery)
 	if err != nil {
 		return nil, err
 	}
@@ -2507,11 +5208,112 @@ func (s *WebhooksService) ListDeliveriesAll(ctx context.Context, org, project, i
 	})
 }
 
+// WebhooksListOrgsWebhooksOptions son los parámetros de consulta opcionales de Webhooks.ListOrgsWebhooks; los vacíos no se mandan.
+type WebhooksListOrgsWebhooksOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListOrgsWebhooks: Webhooks de la organización.
+//
+// Solo un token personal (`jh_pat_…`) con `org.webhooks`, de quien es dueño de la organización y sin recortar a proyectos; los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// GET /api/v1/orgs/{org}/webhooks. Permiso del token: `org.webhooks`.
+func (s *WebhooksService) ListOrgsWebhooks(ctx context.Context, org string, opts *WebhooksListOrgsWebhooksOptions, ro ...RequestOption) (*Page[Webhook], error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/webhooks", "org", org)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Webhook]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListOrgsWebhooksAll recorre todas las páginas de ListOrgsWebhooks con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *WebhooksService) ListOrgsWebhooksAll(ctx context.Context, org string, opts *WebhooksListOrgsWebhooksOptions, ro ...RequestOption) iter.Seq2[Webhook, error] {
+	var o WebhooksListOrgsWebhooksOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Webhook], error) {
+		o.Cursor = cursor
+		return s.ListOrgsWebhooks(ctx, org, &o, ro...)
+	})
+}
+
+// WebhooksListOrgsWebhooksDeliveriesOptions son los parámetros de consulta opcionales de Webhooks.ListOrgsWebhooksDeliveries; los vacíos no se mandan.
+type WebhooksListOrgsWebhooksDeliveriesOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListOrgsWebhooksDeliveries: Historial de entregas de la organización.
+//
+// Las de los últimos 30 días, de la más nueva a la más vieja. Solo un token personal (`jh_pat_…`) con `org.webhooks`, de quien es dueño de la organización y sin recortar a proyectos; los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// GET /api/v1/orgs/{org}/webhooks/{id}/deliveries. Permiso del token: `org.webhooks`.
+func (s *WebhooksService) ListOrgsWebhooksDeliveries(ctx context.Context, org, id string, opts *WebhooksListOrgsWebhooksDeliveriesOptions, ro ...RequestOption) (*Page[Delivery], error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/webhooks/{id}/deliveries", "org", org, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Delivery]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListOrgsWebhooksDeliveriesAll recorre todas las páginas de ListOrgsWebhooksDeliveries con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *WebhooksService) ListOrgsWebhooksDeliveriesAll(ctx context.Context, org, id string, opts *WebhooksListOrgsWebhooksDeliveriesOptions, ro ...RequestOption) iter.Seq2[Delivery, error] {
+	var o WebhooksListOrgsWebhooksDeliveriesOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Delivery], error) {
+		o.Cursor = cursor
+		return s.ListOrgsWebhooksDeliveries(ctx, org, id, &o, ro...)
+	})
+}
+
 // Ping: Enviar una prueba.
 //
 // POST /api/v1/projects/{org}/{project}/webhooks/{id}/ping. Permiso del token: `project.settings`.
 func (s *WebhooksService) Ping(ctx context.Context, org, project, id string, ro ...RequestOption) (*Delivery, error) {
 	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/webhooks/{id}/ping", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result Delivery
+	if err := s.c.do(ctx, "POST", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// PingOrgsWebhook: Enviar una prueba de un webhook de la organización.
+//
+// Solo un token personal (`jh_pat_…`) con `org.webhooks`, de quien es dueño de la organización y sin recortar a proyectos; los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// POST /api/v1/orgs/{org}/webhooks/{id}/ping. Permiso del token: `org.webhooks`.
+func (s *WebhooksService) PingOrgsWebhook(ctx context.Context, org, id string, ro ...RequestOption) (*Delivery, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/webhooks/{id}/ping", "org", org, "id", id)
 	if err != nil {
 		return nil, err
 	}
@@ -2539,6 +5341,23 @@ func (s *WebhooksService) RedeliverDelivery(ctx context.Context, org, project, i
 	return &result, nil
 }
 
+// RedeliverOrgsWebhooksDelivery: Reenviar una entrega de la organización.
+//
+// Crea una entrega nueva con el mismo evento (mismo `Jighub-Event-Id`), también si el webhook está pausado. Solo un token personal (`jh_pat_…`) con `org.webhooks`, de quien es dueño de la organización y sin recortar a proyectos; los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// POST /api/v1/orgs/{org}/webhooks/{id}/deliveries/{delivery}/redeliver. Permiso del token: `org.webhooks`.
+func (s *WebhooksService) RedeliverOrgsWebhooksDelivery(ctx context.Context, org, id, delivery string, ro ...RequestOption) (*Delivery, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/webhooks/{id}/deliveries/{delivery}/redeliver", "org", org, "id", id, "delivery", delivery)
+	if err != nil {
+		return nil, err
+	}
+	var result Delivery
+	if err := s.c.do(ctx, "POST", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // RotateSecret: Rotar el secreto.
 //
 // El secreto anterior deja de valer ya.
@@ -2556,9 +5375,60 @@ func (s *WebhooksService) RotateSecret(ctx context.Context, org, project, id str
 	return &result, nil
 }
 
+// RotateSecretOrgsWebhook: Rotar el secreto de un webhook de la organización.
+//
+// El secreto anterior deja de valer ya. Solo un token personal (`jh_pat_…`) con `org.webhooks`, de quien es dueño de la organización y sin recortar a proyectos; los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// POST /api/v1/orgs/{org}/webhooks/{id}/rotate-secret. Permiso del token: `org.webhooks`.
+func (s *WebhooksService) RotateSecretOrgsWebhook(ctx context.Context, org, id string, ro ...RequestOption) (*Webhook, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/webhooks/{id}/rotate-secret", "org", org, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result Webhook
+	if err := s.c.do(ctx, "POST", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// TemplatePreview: Vista previa de una plantilla.
+//
+// Rellena `body_template` con un evento de muestra inventado (`event`, por omisión `land.created`) y devuelve el cuerpo que saldría. No envía ni guarda nada. 422 si la plantilla no vale.
+//
+// POST /api/v1/projects/{org}/{project}/webhooks/template-preview. Permiso del token: `project.settings`.
+func (s *WebhooksService) TemplatePreview(ctx context.Context, org, project string, in WebhookPreviewInput, ro ...RequestOption) (*WebhookPreviewOut, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/webhooks/template-preview", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result WebhookPreviewOut
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// TemplatePreviewOrgsWebhook: Vista previa de una plantilla en la organización.
+//
+// Rellena `body_template` con un evento de muestra inventado (`event`, por omisión `land.created`) y devuelve el cuerpo que saldría. No envía ni guarda nada. 422 si la plantilla no vale. Solo un token personal (`jh_pat_…`) con `org.webhooks`, de quien es dueño de la organización y sin recortar a proyectos; los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// POST /api/v1/orgs/{org}/webhooks/template-preview. Permiso del token: `org.webhooks`.
+func (s *WebhooksService) TemplatePreviewOrgsWebhook(ctx context.Context, org string, in WebhookPreviewInput, ro ...RequestOption) (*WebhookPreviewOut, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/webhooks/template-preview", "org", org)
+	if err != nil {
+		return nil, err
+	}
+	var result WebhookPreviewOut
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // Update: Cambiar un webhook.
 //
-// `active: true` reanuda un webhook pausado por fallos. `labels: []` quita el filtro por etiqueta.
+// `active: true` reanuda un webhook pausado por fallos. `labels: []` quita el filtro por etiqueta. `body_template: ""` quita la plantilla; para pasar a un formato de chat hay que quitarla. Sin `url` (o con la tapada que devuelve la API) se conserva la que había; en `telegram`, sin `token` se conserva el que había.
 //
 // PATCH /api/v1/projects/{org}/{project}/webhooks/{id}. Permiso del token: `project.settings`.
 func (s *WebhooksService) Update(ctx context.Context, org, project, id string, in WebhookInput, ro ...RequestOption) (*Webhook, error) {
@@ -2573,8 +5443,644 @@ func (s *WebhooksService) Update(ctx context.Context, org, project, id string, i
 	return &result, nil
 }
 
+// UpdateOrgsWebhook: Cambiar un webhook de la organización.
+//
+// `active: true` reanuda un webhook pausado por fallos. `labels: []` quita el filtro por etiqueta. `body_template: ""` quita la plantilla; para pasar a un formato de chat hay que quitarla. Sin `url` (o con la tapada que devuelve la API) se conserva la que había; en `telegram`, sin `token` se conserva el que había. Solo un token personal (`jh_pat_…`) con `org.webhooks`, de quien es dueño de la organización y sin recortar a proyectos; los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403.
+//
+// PATCH /api/v1/orgs/{org}/webhooks/{id}. Permiso del token: `org.webhooks`.
+func (s *WebhooksService) UpdateOrgsWebhook(ctx context.Context, org, id string, in WebhookInput, ro ...RequestOption) (*Webhook, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/webhooks/{id}", "org", org, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result Webhook
+	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// AutomationsService agrupa las operaciones de «Automatizaciones»: Reglas sin código sobre issues y tableros: al etiquetar, al cerrar o tras días sin actividad.
+type AutomationsService struct{ c *Client }
+
+// Create: Crear una regla.
+//
+// Parejas admitidas: `labeled` con `assign` o `move`; `closed` con `archive`; `stale` con `notify`. Además de `project.settings`, piden `project.read`; `assign`, `project.land`; `move` y `archive`, `org.project.create`. La regla actúa a nombre de quien la crea; creada con un token, queda limitada a lo que ese token alcanza y se apaga si el token se revoca o vence. Hasta 20 por proyecto; 30 acciones por hora y regla y 100 por proyecto.
+//
+// POST /api/v1/projects/{org}/{project}/automations. Permiso del token: `project.settings`.
+func (s *AutomationsService) Create(ctx context.Context, org, project string, in AutomationInput, ro ...RequestOption) (*Automation, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/automations", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result Automation
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CreateRecurringIssue: Crear un issue que se repite.
+//
+// Cada semana (`every: week`, `weekday` 0 domingo a 6 sábado) o cada mes (`every: month`, `day` 1 a 31; en un mes más corto, el último día), a la `hour` en UTC. El texto va en `body` o sale de la plantilla `template`. Además de `project.settings` pide `project.comment`, y con `labels`, `assignees` o `type`, `project.land`. El issue lo abre quien crea la repetición; creada con un token, queda limitada a él. Hasta 20 por proyecto.
+//
+// POST /api/v1/projects/{org}/{project}/recurring-issues. Permiso del token: `project.settings`.
+func (s *AutomationsService) CreateRecurringIssue(ctx context.Context, org, project string, in RecurringInput, ro ...RequestOption) (*Recurring, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/recurring-issues", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result Recurring
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// Delete: Borrar una regla.
+//
+// Lo que la regla hizo se queda en el registro.
+//
+// DELETE /api/v1/projects/{org}/{project}/automations/{id}. Permiso del token: `project.settings`.
+func (s *AutomationsService) Delete(ctx context.Context, org, project, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/automations/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DeleteRecurringIssue: Borrar una repetición.
+//
+// Los issues que creó se quedan.
+//
+// DELETE /api/v1/projects/{org}/{project}/recurring-issues/{id}. Permiso del token: `project.settings`.
+func (s *AutomationsService) DeleteRecurringIssue(ctx context.Context, org, project, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/recurring-issues/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// AutomationsListOptions son los parámetros de consulta opcionales de Automations.List; los vacíos no se mandan.
+type AutomationsListOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// List: Reglas del proyecto.
+//
+// GET /api/v1/projects/{org}/{project}/automations. Permiso del token: `project.settings`.
+func (s *AutomationsService) List(ctx context.Context, org, project string, opts *AutomationsListOptions, ro ...RequestOption) (*Page[Automation], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/automations", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Automation]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListAll recorre todas las páginas de List con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *AutomationsService) ListAll(ctx context.Context, org, project string, opts *AutomationsListOptions, ro ...RequestOption) iter.Seq2[Automation, error] {
+	var o AutomationsListOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Automation], error) {
+		o.Cursor = cursor
+		return s.List(ctx, org, project, &o, ro...)
+	})
+}
+
+// AutomationsListRecurringIssuesOptions son los parámetros de consulta opcionales de Automations.ListRecurringIssues; los vacíos no se mandan.
+type AutomationsListRecurringIssuesOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListRecurringIssues: Issues que se repiten.
+//
+// GET /api/v1/projects/{org}/{project}/recurring-issues. Permiso del token: `project.settings`.
+func (s *AutomationsService) ListRecurringIssues(ctx context.Context, org, project string, opts *AutomationsListRecurringIssuesOptions, ro ...RequestOption) (*Page[Recurring], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/recurring-issues", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Recurring]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListRecurringIssuesAll recorre todas las páginas de ListRecurringIssues con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *AutomationsService) ListRecurringIssuesAll(ctx context.Context, org, project string, opts *AutomationsListRecurringIssuesOptions, ro ...RequestOption) iter.Seq2[Recurring, error] {
+	var o AutomationsListRecurringIssuesOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Recurring], error) {
+		o.Cursor = cursor
+		return s.ListRecurringIssues(ctx, org, project, &o, ro...)
+	})
+}
+
+// AutomationsListRunsOptions son los parámetros de consulta opcionales de Automations.ListRuns; los vacíos no se mandan.
+type AutomationsListRunsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListRuns: Lo que hicieron las reglas.
+//
+// Las 200 más recientes. El registro dura 90 días.
+//
+// GET /api/v1/projects/{org}/{project}/automations/runs. Permiso del token: `project.settings`.
+func (s *AutomationsService) ListRuns(ctx context.Context, org, project string, opts *AutomationsListRunsOptions, ro ...RequestOption) (*Page[AutomationRun], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/automations/runs", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[AutomationRun]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListRunsAll recorre todas las páginas de ListRuns con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *AutomationsService) ListRunsAll(ctx context.Context, org, project string, opts *AutomationsListRunsOptions, ro ...RequestOption) iter.Seq2[AutomationRun, error] {
+	var o AutomationsListRunsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[AutomationRun], error) {
+		o.Cursor = cursor
+		return s.ListRuns(ctx, org, project, &o, ro...)
+	})
+}
+
+// AutomationsPreviewOptions son los parámetros de consulta opcionales de Automations.Preview; los vacíos no se mandan.
+type AutomationsPreviewOptions struct {
+	// Con `labeled`.
+	Label string
+	// Con `stale`: de 1 a 365.
+	Days int64
+	// Con `assign`.
+	Assignee string
+	// Con `move` y `archive`: número del tablero.
+	Board int64
+	// Con `move`: campo de selección.
+	Field string
+	// Con `move`: opción del campo.
+	Option string
+}
+
+// Preview: A qué afectaría una regla.
+//
+// No guarda nada. Pide los mismos permisos que crear la regla. `labeled` enseña los abiertos que hoy llevan la etiqueta y `closed` los cerrados en los últimos 30 días: al crear la regla, esas dos solo cuentan lo que pase después.
+//
+// GET /api/v1/projects/{org}/{project}/automations/preview. Permiso del token: `project.settings`.
+func (s *AutomationsService) Preview(ctx context.Context, org, project, trigger, action string, opts *AutomationsPreviewOptions, ro ...RequestOption) (*AutomationPreview, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/automations/preview", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	query.Set("trigger", trigger)
+	query.Set("action", action)
+	if opts != nil {
+		setQuery(query, "label", opts.Label)
+		setQueryInt(query, "days", opts.Days)
+		setQuery(query, "assignee", opts.Assignee)
+		setQueryInt(query, "board", opts.Board)
+		setQuery(query, "field", opts.Field)
+		setQuery(query, "option", opts.Option)
+	}
+	var result AutomationPreview
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// Update: Pausar o encender una regla.
+//
+// Encenderla la deja a tu nombre, pide los mismos permisos que crearla (con `assign`, también `project.land`) y, con un token, la limita a ese token. Vuelve a contar desde ahora. Si ya estaba encendida no cambia nada.
+//
+// PATCH /api/v1/projects/{org}/{project}/automations/{id}. Permiso del token: `project.settings`.
+func (s *AutomationsService) Update(ctx context.Context, org, project, id string, in AutomationPatchInput, ro ...RequestOption) (*Automation, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/automations/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result Automation
+	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// UpdateRecurringIssue: Pausar o encender una repetición.
+//
+// Encenderla la deja a tu nombre y la próxima fecha es la siguiente desde ahora: no recupera las saltadas.
+//
+// PATCH /api/v1/projects/{org}/{project}/recurring-issues/{id}. Permiso del token: `project.settings`.
+func (s *AutomationsService) UpdateRecurringIssue(ctx context.Context, org, project, id string, in AutomationPatchInput, ro ...RequestOption) (*Recurring, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/recurring-issues/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result Recurring
+	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// AnalisisService agrupa las operaciones de «Análisis»: Informes SARIF y de cobertura que jighub recibe sobre un cambio del tronco principal. No ejecuta analizadores.
+type AnalisisService struct{ c *Client }
+
+// AnalysisSettings: Ajustes de los informes.
+//
+// GET /api/v1/projects/{org}/{project}/analysis/settings. Permiso del token: `project.land`.
+func (s *AnalisisService) AnalysisSettings(ctx context.Context, org, project string, ro ...RequestOption) (*AnalysisSettings, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/analysis/settings", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result AnalysisSettings
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// AnalisisCreateChangesAnalysisCoverageOptions son los parámetros de consulta opcionales de Analisis.CreateChangesAnalysisCoverage; los vacíos no se mandan.
+type AnalisisCreateChangesAnalysisCoverageOptions struct {
+	// Separa informes de la misma herramienta (por ejemplo `linux` y `macos`). Hasta 80 caracteres.
+	Category string
+	// Principio de las rutas que sobra, como la carpeta del runner.
+	StripPrefix string
+	// Solo con `cobertura` o `jacoco`: carpeta del proyecto donde buscar los archivos del informe.
+	SourceRoot string
+}
+
+// CreateChangesAnalysisCoverage: Enviar cobertura.
+//
+// El cuerpo es el archivo de cobertura tal cual (texto), con o sin `Content-Encoding: gzip`. En `go`, sin `strip_prefix` se quita el módulo del `go.mod` de la raíz. En `cobertura` y `jacoco` las rutas se casan con los archivos de ese `@N`: `unplaced` dice cuántos archivos no casaron con uno solo y `unplaced_files` nombra los 20 primeros (solo en esta respuesta); si no casa ninguno no se guarda (400). El XML no puede traer DTD propia ni entidades.
+//
+// POST /api/v1/projects/{org}/{project}/changes/{tx}/analysis/coverage. Permiso del token: `project.checks`.
+func (s *AnalisisService) CreateChangesAnalysisCoverage(ctx context.Context, org, project, tx, format string, opts *AnalisisCreateChangesAnalysisCoverageOptions, ro ...RequestOption) (*AnalysisReport, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/changes/{tx}/analysis/coverage", "org", org, "project", project, "tx", tx)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	query.Set("format", format)
+	if opts != nil {
+		setQuery(query, "category", opts.Category)
+		setQuery(query, "strip_prefix", opts.StripPrefix)
+		setQuery(query, "source_root", opts.SourceRoot)
+	}
+	var result AnalysisReport
+	if err := s.c.do(ctx, "POST", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// AnalisisCreateChangesAnalysisSarifOptions son los parámetros de consulta opcionales de Analisis.CreateChangesAnalysisSarif; los vacíos no se mandan.
+type AnalisisCreateChangesAnalysisSarifOptions struct {
+	// Separa informes de la misma herramienta (por ejemplo `linux` y `macos`). Hasta 80 caracteres.
+	Category string
+	// Principio de las rutas que sobra, como la carpeta del runner.
+	StripPrefix string
+}
+
+// CreateChangesAnalysisSarif: Enviar un SARIF 2.1.0.
+//
+// Sustituye el informe del mismo `@N`, herramienta y categoría. Admite `Content-Encoding: gzip`. Hasta 16 MiB enviados, 32 MiB sin comprimir y 5.000 resultados. 429 con `Retry-After` si el proyecto pasa su ritmo.
+//
+// POST /api/v1/projects/{org}/{project}/changes/{tx}/analysis/sarif. Permiso del token: `project.checks`.
+func (s *AnalisisService) CreateChangesAnalysisSarif(ctx context.Context, org, project, tx string, in SarifDocInput, opts *AnalisisCreateChangesAnalysisSarifOptions, ro ...RequestOption) (*AnalysisUploadOut, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/changes/{tx}/analysis/sarif", "org", org, "project", project, "tx", tx)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQuery(query, "category", opts.Category)
+		setQuery(query, "strip_prefix", opts.StripPrefix)
+	}
+	var result AnalysisUploadOut
+	if err := s.c.do(ctx, "POST", urlPath, query, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// DeleteAnalysisReport: Borrar un informe.
+//
+// Para uno enviado por error. Queda en la auditoría.
+//
+// DELETE /api/v1/projects/{org}/{project}/analysis/reports/{id}. Permiso del token: `project.settings`.
+func (s *AnalisisService) DeleteAnalysisReport(ctx context.Context, org, project, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/analysis/reports/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DismissAnalysisFinding: Descartar un resultado.
+//
+// Con motivo (`reason`, hasta 500 caracteres). Vale también para los siguientes envíos. Queda en la auditoría.
+//
+// POST /api/v1/projects/{org}/{project}/analysis/findings/{id}/dismiss. Permiso del token: `project.settings`.
+func (s *AnalisisService) DismissAnalysisFinding(ctx context.Context, org, project, id string, in AnalysisDismissInput, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/analysis/findings/{id}/dismiss", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "POST", urlPath, nil, in, nil, ro)
+}
+
+// AnalisisListAnalysisCoverageOptions son los parámetros de consulta opcionales de Analisis.ListAnalysisCoverage; los vacíos no se mandan.
+type AnalisisListAnalysisCoverageOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+	// Los informes de ese `@N`. Sin él, los vigentes: por herramienta y categoría, el del `@N` más alto.
+	Tx string
+	// Solo esa herramienta o formato.
+	Tool string
+	// Solo ese archivo, con sus tramos de líneas.
+	Path string
+}
+
+// ListAnalysisCoverage: Cobertura por archivo.
+//
+// GET /api/v1/projects/{org}/{project}/analysis/coverage. Permiso del token: `project.land`.
+func (s *AnalisisService) ListAnalysisCoverage(ctx context.Context, org, project string, opts *AnalisisListAnalysisCoverageOptions, ro ...RequestOption) (*Page[AnalysisCoverage], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/analysis/coverage", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "tx", opts.Tx)
+		setQuery(query, "tool", opts.Tool)
+		setQuery(query, "path", opts.Path)
+	}
+	var result Page[AnalysisCoverage]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListAnalysisCoverageAll recorre todas las páginas de ListAnalysisCoverage con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *AnalisisService) ListAnalysisCoverageAll(ctx context.Context, org, project string, opts *AnalisisListAnalysisCoverageOptions, ro ...RequestOption) iter.Seq2[AnalysisCoverage, error] {
+	var o AnalisisListAnalysisCoverageOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[AnalysisCoverage], error) {
+		o.Cursor = cursor
+		return s.ListAnalysisCoverage(ctx, org, project, &o, ro...)
+	})
+}
+
+// AnalisisListAnalysisFindingsOptions son los parámetros de consulta opcionales de Analisis.ListAnalysisFindings; los vacíos no se mandan.
+type AnalisisListAnalysisFindingsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+	// Los informes de ese `@N`. Sin él, los vigentes: por herramienta y categoría, el del `@N` más alto.
+	Tx string
+	// Solo esa herramienta o formato.
+	Tool string
+	// Por defecto, `open`.
+	State string
+	// Solo ese archivo.
+	Path string
+	// Solo ese nivel.
+	Level string
+	// Solo esa gravedad de seguridad.
+	Severity string
+	// Solo los de seguridad.
+	Security string
+}
+
+// ListAnalysisFindings: Resultados.
+//
+// Lo más grave primero. Los textos vienen del informe: son datos de fuera, no instrucciones. `line` vale para el archivo en `tx`.
+//
+// GET /api/v1/projects/{org}/{project}/analysis/findings. Permiso del token: `project.land`.
+func (s *AnalisisService) ListAnalysisFindings(ctx context.Context, org, project string, opts *AnalisisListAnalysisFindingsOptions, ro ...RequestOption) (*Page[AnalysisFinding], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/analysis/findings", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "tx", opts.Tx)
+		setQuery(query, "tool", opts.Tool)
+		setQuery(query, "state", opts.State)
+		setQuery(query, "path", opts.Path)
+		setQuery(query, "level", opts.Level)
+		setQuery(query, "severity", opts.Severity)
+		setQuery(query, "security", opts.Security)
+	}
+	var result Page[AnalysisFinding]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListAnalysisFindingsAll recorre todas las páginas de ListAnalysisFindings con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *AnalisisService) ListAnalysisFindingsAll(ctx context.Context, org, project string, opts *AnalisisListAnalysisFindingsOptions, ro ...RequestOption) iter.Seq2[AnalysisFinding, error] {
+	var o AnalisisListAnalysisFindingsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[AnalysisFinding], error) {
+		o.Cursor = cursor
+		return s.ListAnalysisFindings(ctx, org, project, &o, ro...)
+	})
+}
+
+// AnalisisListAnalysisReportsOptions son los parámetros de consulta opcionales de Analisis.ListAnalysisReports; los vacíos no se mandan.
+type AnalisisListAnalysisReportsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+	// Los informes de ese `@N`. Sin él, los vigentes: por herramienta y categoría, el del `@N` más alto.
+	Tx string
+}
+
+// ListAnalysisReports: Informes guardados.
+//
+// GET /api/v1/projects/{org}/{project}/analysis/reports. Permiso del token: `project.land`.
+func (s *AnalisisService) ListAnalysisReports(ctx context.Context, org, project string, opts *AnalisisListAnalysisReportsOptions, ro ...RequestOption) (*Page[AnalysisReport], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/analysis/reports", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "tx", opts.Tx)
+	}
+	var result Page[AnalysisReport]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListAnalysisReportsAll recorre todas las páginas de ListAnalysisReports con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *AnalisisService) ListAnalysisReportsAll(ctx context.Context, org, project string, opts *AnalisisListAnalysisReportsOptions, ro ...RequestOption) iter.Seq2[AnalysisReport, error] {
+	var o AnalisisListAnalysisReportsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[AnalysisReport], error) {
+		o.Cursor = cursor
+		return s.ListAnalysisReports(ctx, org, project, &o, ro...)
+	})
+}
+
+// ReopenAnalysisFinding: Reabrir un resultado descartado.
+//
+// POST /api/v1/projects/{org}/{project}/analysis/findings/{id}/reopen. Permiso del token: `project.settings`.
+func (s *AnalisisService) ReopenAnalysisFinding(ctx context.Context, org, project, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/analysis/findings/{id}/reopen", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "POST", urlPath, nil, nil, nil, ro)
+}
+
+// SetAnalysisSetting: Cambiar los ajustes de los informes.
+//
+// Sustituye los cuatro. Con `gate_severity` (`critical`, `high`, `medium`, `low`) los SARIF de un `@N` escriben el check `jighub/analisis`, que solo ve quien tiene `project.land`; cuenta lo nuevo frente al último `@N` verde, o todo lo abierto con `gate_all`. Con `gate_coverage` (1 a 100), la cobertura escribe `jighub/cobertura`. `notify` (por defecto, sí) avisa a quien mantiene de un resultado de seguridad grave nuevo. Queda en la auditoría.
+//
+// PUT /api/v1/projects/{org}/{project}/analysis/settings. Permiso del token: `project.settings`.
+func (s *AnalisisService) SetAnalysisSetting(ctx context.Context, org, project string, in AnalysisSettingsInput, ro ...RequestOption) (*AnalysisSettings, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/analysis/settings", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result AnalysisSettings
+	if err := s.c.do(ctx, "PUT", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ReferenceService agrupa las operaciones de «Referencia»: Descripción de la propia API.
+type ReferenceService struct{ c *Client }
+
+// OpenAPI: Esta especificación.
+//
+// OpenAPI 3.1 en JSON.
+//
+// GET /api/v1/openapi.json.
+func (s *ReferenceService) OpenAPI(ctx context.Context, ro ...RequestOption) (json.RawMessage, error) {
+	urlPath, err := expandPath("/api/v1/openapi.json")
+	if err != nil {
+		return nil, err
+	}
+	var result json.RawMessage
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
 // CommunityService agrupa las operaciones de «Comunidad»: Destacar, observar y seguir, perfiles públicos, proyectos públicos y temas. Lo que escribe pide `user.community`.
 type CommunityService struct{ c *Client }
+
+// CreateSecurityReport: Reportar un fallo en privado.
+//
+// Solo personas. `project.security_reports` no lo incluye ningún otro permiso.
+//
+// POST /api/v1/projects/{org}/{project}/security-reports. Permiso del token: `project.security_reports`.
+func (s *CommunityService) CreateSecurityReport(ctx context.Context, org, project string, in SecurityReportInput, ro ...RequestOption) (*SecurityReport, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/security-reports", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result SecurityReport
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// DeleteSecurityReport: Borrar un reporte.
+//
+// Solo quien mantiene. No se recupera.
+//
+// DELETE /api/v1/projects/{org}/{project}/security-reports/{id}. Permiso del token: `project.security_reports`.
+func (s *CommunityService) DeleteSecurityReport(ctx context.Context, org, project, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/security-reports/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DeleteUserTopic: Dejar de seguir un tema.
+//
+// DELETE /api/v1/user/topics/{topic}. Permiso del token: `user.community`.
+func (s *CommunityService) DeleteUserTopic(ctx context.Context, topic string, ro ...RequestOption) (*FollowedTopic, error) {
+	urlPath, err := expandPath("/api/v1/user/topics/{topic}", "topic", topic)
+	if err != nil {
+		return nil, err
+	}
+	var result FollowedTopic
+	if err := s.c.do(ctx, "DELETE", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
 
 // CommunityExploreOptions son los parámetros de consulta opcionales de Community.Explore; los vacíos no se mandan.
 type CommunityExploreOptions struct {
@@ -2671,6 +6177,21 @@ func (s *CommunityService) FollowUser(ctx context.Context, user string, ro ...Re
 	return &result, nil
 }
 
+// GetCollection: Una colección y sus proyectos.
+//
+// GET /api/v1/collections/{slug}.
+func (s *CommunityService) GetCollection(ctx context.Context, slug string, ro ...RequestOption) (*Collection, error) {
+	urlPath, err := expandPath("/api/v1/collections/{slug}", "slug", slug)
+	if err != nil {
+		return nil, err
+	}
+	var result Collection
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // GetOrgProfile: Perfil público de una organización.
 //
 // GET /api/v1/orgs/{org}/profile.
@@ -2680,6 +6201,23 @@ func (s *CommunityService) GetOrgProfile(ctx context.Context, org string, ro ...
 		return nil, err
 	}
 	var result OrgProfile
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// GetSecurityReport: Un reporte de seguridad.
+//
+// 404 si no existe o no lo puedes ver.
+//
+// GET /api/v1/projects/{org}/{project}/security-reports/{id}.
+func (s *CommunityService) GetSecurityReport(ctx context.Context, org, project, id string, ro ...RequestOption) (*SecurityReport, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/security-reports/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result SecurityReport
 	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
 		return nil, err
 	}
@@ -2716,6 +6254,132 @@ func (s *CommunityService) GetWatch(ctx context.Context, org, project string, ro
 		return nil, err
 	}
 	return &result, nil
+}
+
+// CommunityListCollectionsOptions son los parámetros de consulta opcionales de Community.ListCollections; los vacíos no se mandan.
+type CommunityListCollectionsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListCollections: Colecciones.
+//
+// Listas de proyectos públicos elegidas a mano.
+//
+// GET /api/v1/collections.
+func (s *CommunityService) ListCollections(ctx context.Context, opts *CommunityListCollectionsOptions, ro ...RequestOption) (*Page[Collection], error) {
+	urlPath, err := expandPath("/api/v1/collections")
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Collection]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListCollectionsAll recorre todas las páginas de ListCollections con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *CommunityService) ListCollectionsAll(ctx context.Context, opts *CommunityListCollectionsOptions, ro ...RequestOption) iter.Seq2[Collection, error] {
+	var o CommunityListCollectionsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Collection], error) {
+		o.Cursor = cursor
+		return s.ListCollections(ctx, &o, ro...)
+	})
+}
+
+// CommunityListSecurityReportsOptions son los parámetros de consulta opcionales de Community.ListSecurityReports; los vacíos no se mandan.
+type CommunityListSecurityReportsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListSecurityReports: Reportes de seguridad.
+//
+// Con `project.security_reports` ves además los tuyos y, si mantienes, todos. Sin él, solo los avisos publicados.
+//
+// GET /api/v1/projects/{org}/{project}/security-reports.
+func (s *CommunityService) ListSecurityReports(ctx context.Context, org, project string, opts *CommunityListSecurityReportsOptions, ro ...RequestOption) (*Page[SecurityReport], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/security-reports", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[SecurityReport]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListSecurityReportsAll recorre todas las páginas de ListSecurityReports con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *CommunityService) ListSecurityReportsAll(ctx context.Context, org, project string, opts *CommunityListSecurityReportsOptions, ro ...RequestOption) iter.Seq2[SecurityReport, error] {
+	var o CommunityListSecurityReportsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[SecurityReport], error) {
+		o.Cursor = cursor
+		return s.ListSecurityReports(ctx, org, project, &o, ro...)
+	})
+}
+
+// CommunityListSimilarOptions son los parámetros de consulta opcionales de Community.ListSimilar; los vacíos no se mandan.
+type CommunityListSimilarOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListSimilar: Proyectos parecidos.
+//
+// Hasta cinco proyectos públicos que piden aparecer y comparten temas con este.
+//
+// GET /api/v1/projects/{org}/{project}/similar. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *CommunityService) ListSimilar(ctx context.Context, org, project string, opts *CommunityListSimilarOptions, ro ...RequestOption) (*Page[Similar], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/similar", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Similar]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListSimilarAll recorre todas las páginas de ListSimilar con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *CommunityService) ListSimilarAll(ctx context.Context, org, project string, opts *CommunityListSimilarOptions, ro ...RequestOption) iter.Seq2[Similar, error] {
+	var o CommunityListSimilarOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Similar], error) {
+		o.Cursor = cursor
+		return s.ListSimilar(ctx, org, project, &o, ro...)
+	})
 }
 
 // CommunityListStarsOptions son los parámetros de consulta opcionales de Community.ListStars; los vacíos no se mandan.
@@ -2757,6 +6421,54 @@ func (s *CommunityService) ListStarsAll(ctx context.Context, opts *CommunityList
 	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Project], error) {
 		o.Cursor = cursor
 		return s.ListStars(ctx, &o, ro...)
+	})
+}
+
+// CommunityListStartersOptions son los parámetros de consulta opcionales de Community.ListStarters; los vacíos no se mandan.
+type CommunityListStartersOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+	// Quién las va a tomar; un agente ve por defecto las de agentes.
+	Para string
+	// Por ejemplo `Go`.
+	Lenguaje string
+}
+
+// ListStarters: Issues para empezar.
+//
+// Issues abiertas, sin asignar y sin propuesta que las cierre, de proyectos públicos que piden aparecer, con la etiqueta «buen primer cambio» o «apto para agentes».
+//
+// GET /api/v1/starters.
+func (s *CommunityService) ListStarters(ctx context.Context, opts *CommunityListStartersOptions, ro ...RequestOption) (*Page[Starter], error) {
+	urlPath, err := expandPath("/api/v1/starters")
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "para", opts.Para)
+		setQuery(query, "lenguaje", opts.Lenguaje)
+	}
+	var result Page[Starter]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListStartersAll recorre todas las páginas de ListStarters con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *CommunityService) ListStartersAll(ctx context.Context, opts *CommunityListStartersOptions, ro ...RequestOption) iter.Seq2[Starter, error] {
+	var o CommunityListStartersOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Starter], error) {
+		o.Cursor = cursor
+		return s.ListStarters(ctx, &o, ro...)
 	})
 }
 
@@ -2802,6 +6514,163 @@ func (s *CommunityService) ListTopicsAll(ctx context.Context, opts *CommunityLis
 	})
 }
 
+// CommunityListUserTopicsOptions son los parámetros de consulta opcionales de Community.ListUserTopics; los vacíos no se mandan.
+type CommunityListUserTopicsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListUserTopics: Temas que sigues.
+//
+// GET /api/v1/user/topics. Permiso del token: `user.community`.
+func (s *CommunityService) ListUserTopics(ctx context.Context, opts *CommunityListUserTopicsOptions, ro ...RequestOption) (*Page[FollowedTopic], error) {
+	urlPath, err := expandPath("/api/v1/user/topics")
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[FollowedTopic]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListUserTopicsAll recorre todas las páginas de ListUserTopics con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *CommunityService) ListUserTopicsAll(ctx context.Context, opts *CommunityListUserTopicsOptions, ro ...RequestOption) iter.Seq2[FollowedTopic, error] {
+	var o CommunityListUserTopicsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[FollowedTopic], error) {
+		o.Cursor = cursor
+		return s.ListUserTopics(ctx, &o, ro...)
+	})
+}
+
+// MessagesSecurityReport: Escribir en un reporte.
+//
+// POST /api/v1/projects/{org}/{project}/security-reports/{id}/messages. Permiso del token: `project.security_reports`.
+func (s *CommunityService) MessagesSecurityReport(ctx context.Context, org, project, id string, in TextInput, ro ...RequestOption) (*SecurityReport, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/security-reports/{id}/messages", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result SecurityReport
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// PathWatch: Qué archivos y carpetas sigues.
+//
+// Solo personas: un agente recibe 403.
+//
+// GET /api/v1/projects/{org}/{project}/path-watch. Permiso del token: `project.read`.
+func (s *CommunityService) PathWatch(ctx context.Context, org, project string, ro ...RequestOption) (*PathWatch, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/path-watch", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result PathWatch
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// PublishSecurityReport: Publicar el aviso.
+//
+// Solo quien mantiene, con el reporte aceptado o ya publicado.
+//
+// POST /api/v1/projects/{org}/{project}/security-reports/{id}/publish. Permiso del token: `project.security_reports`.
+func (s *CommunityService) PublishSecurityReport(ctx context.Context, org, project, id string, in SecurityPublishInput, ro ...RequestOption) (*SecurityReport, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/security-reports/{id}/publish", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result SecurityReport
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ReleaseWatch: Qué avisos de versiones y marcadores tienes.
+//
+// Solo personas: un agente recibe 403.
+//
+// GET /api/v1/projects/{org}/{project}/release-watch. Permiso del token: `project.read`.
+func (s *CommunityService) ReleaseWatch(ctx context.Context, org, project string, ro ...RequestOption) (*ReleaseWatch, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/release-watch", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result ReleaseWatch
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// SetPathWatch: Seguir archivos y carpetas.
+//
+// Deja exactamente las rutas que mandes (hasta 20). Cuando un cambio del tronco principal toca una, te llega un aviso. Solo personas.
+//
+// PUT /api/v1/projects/{org}/{project}/path-watch. Permiso del token: `project.comment`.
+func (s *CommunityService) SetPathWatch(ctx context.Context, org, project string, in PathWatch, ro ...RequestOption) (*PathWatch, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/path-watch", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result PathWatch
+	if err := s.c.do(ctx, "PUT", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// SetReleaseWatch: Pedir avisos de versiones y marcadores.
+//
+// Deja exactamente lo que mandes. `markers` son nombres de marcadores móviles. Solo personas.
+//
+// PUT /api/v1/projects/{org}/{project}/release-watch. Permiso del token: `project.comment`.
+func (s *CommunityService) SetReleaseWatch(ctx context.Context, org, project string, in ReleaseWatchInput, ro ...RequestOption) (*ReleaseWatch, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/release-watch", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result ReleaseWatch
+	if err := s.c.do(ctx, "PUT", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// SetUserTopic: Seguir un tema.
+//
+// Sus proyectos públicos nuevos aparecen en Actividad. Hasta 50 temas.
+//
+// PUT /api/v1/user/topics/{topic}. Permiso del token: `user.community`.
+func (s *CommunityService) SetUserTopic(ctx context.Context, topic string, ro ...RequestOption) (*FollowedTopic, error) {
+	urlPath, err := expandPath("/api/v1/user/topics/{topic}", "topic", topic)
+	if err != nil {
+		return nil, err
+	}
+	var result FollowedTopic
+	if err := s.c.do(ctx, "PUT", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // Star: Destacar un proyecto.
 //
 // Idempotente. Pide además `project.read`. Pasa por la moderación del proyecto: 403 `blocked_in_project`, `blocked_in_org`, `interaction_limited` o `participation_closed`.
@@ -2814,6 +6683,23 @@ func (s *CommunityService) Star(ctx context.Context, org, project string, ro ...
 	}
 	var result Star
 	if err := s.c.do(ctx, "PUT", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// StateSecurityReport: Aceptar, descartar o reabrir un reporte.
+//
+// Solo quien mantiene. Descartar pide `note`.
+//
+// POST /api/v1/projects/{org}/{project}/security-reports/{id}/state. Permiso del token: `project.security_reports`.
+func (s *CommunityService) StateSecurityReport(ctx context.Context, org, project, id string, in SecurityStateInput, ro ...RequestOption) (*SecurityReport, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/security-reports/{id}/state", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result SecurityReport
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -2900,8 +6786,454 @@ func (s *CommunityService) Watch(ctx context.Context, org, project string, in Wa
 	return &result, nil
 }
 
-// DiscussionsService agrupa las operaciones de «Discusiones»: Votos a favor de las discusiones de un proyecto. Solo votan personas.
+// WithdrawSecurityReport: Retirar el aviso.
+//
+// POST /api/v1/projects/{org}/{project}/security-reports/{id}/withdraw. Permiso del token: `project.security_reports`.
+func (s *CommunityService) WithdrawSecurityReport(ctx context.Context, org, project, id string, ro ...RequestOption) (*SecurityReport, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/security-reports/{id}/withdraw", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result SecurityReport
+	if err := s.c.do(ctx, "POST", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// DependenciasService agrupa las operaciones de «Dependencias»: Paquetes de los archivos de bloqueo, avisos de fallos conocidos y SBOM, del tronco principal.
+type DependenciasService struct{ c *Client }
+
+// DependenciasDependenciesSbomOptions son los parámetros de consulta opcionales de Dependencias.DependenciesSbom; los vacíos no se mandan.
+type DependenciasDependenciesSbomOptions struct {
+	// Por defecto, `spdx` (SPDX 2.3); `cyclonedx` es CycloneDX.
+	Format string
+}
+
+// DependenciesSbom: Descargar el SBOM.
+//
+// La lista de paquetes en el formato pedido, sin avisos de fallos.
+//
+// GET /api/v1/projects/{org}/{project}/dependencies/sbom. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *DependenciasService) DependenciesSbom(ctx context.Context, org, project string, opts *DependenciasDependenciesSbomOptions, ro ...RequestOption) (*DepSBOMOut, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/dependencies/sbom", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQuery(query, "format", opts.Format)
+	}
+	var result DepSBOMOut
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// DependenciesStatus: Estado del cálculo.
+//
+// Hasta qué `@N` se calculó, los archivos leídos y los que fallaron, y de cuándo es la base de fallos. `database` vacía: no hay base y por tanto no hay avisos. `omitted_alerts`: fallos menos graves que no caben en el tope de 5.000 avisos por proyecto; solo sale con `project.land`.
+//
+// GET /api/v1/projects/{org}/{project}/dependencies/status. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *DependenciasService) DependenciesStatus(ctx context.Context, org, project string, ro ...RequestOption) (*DepStatus, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/dependencies/status", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result DepStatus
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// DismissDependenciesAlert: Descartar un aviso.
+//
+// Con motivo (`reason`, hasta 500 caracteres). Queda en la auditoría.
+//
+// POST /api/v1/projects/{org}/{project}/dependencies/alerts/{id}/dismiss. Permiso del token: `project.settings`.
+func (s *DependenciasService) DismissDependenciesAlert(ctx context.Context, org, project, id string, in DepDismissInput, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/dependencies/alerts/{id}/dismiss", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "POST", urlPath, nil, in, nil, ro)
+}
+
+// DependenciasListDependenciesOptions son los parámetros de consulta opcionales de Dependencias.ListDependencies; los vacíos no se mandan.
+type DependenciasListDependenciesOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+	// Parte del nombre.
+	Q string
+	// Ruta de un archivo de bloqueo.
+	File string
+	// Ecosistema, como sale en `ecosystem`.
+	Ecosystem string
+}
+
+// ListDependencies: Paquetes del proyecto.
+//
+// Un elemento por paquete y archivo de bloqueo. `direct` y `dev` son `null` cuando el formato no lo dice: no lo tomes por «indirecta» ni «de producción». `requires` y `used_by` son «nombre@versión».
+//
+// GET /api/v1/projects/{org}/{project}/dependencies. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *DependenciasService) ListDependencies(ctx context.Context, org, project string, opts *DependenciasListDependenciesOptions, ro ...RequestOption) (*Page[DepPackage], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/dependencies", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "q", opts.Q)
+		setQuery(query, "file", opts.File)
+		setQuery(query, "ecosystem", opts.Ecosystem)
+	}
+	var result Page[DepPackage]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListDependenciesAll recorre todas las páginas de ListDependencies con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *DependenciasService) ListDependenciesAll(ctx context.Context, org, project string, opts *DependenciasListDependenciesOptions, ro ...RequestOption) iter.Seq2[DepPackage, error] {
+	var o DependenciasListDependenciesOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[DepPackage], error) {
+		o.Cursor = cursor
+		return s.ListDependencies(ctx, org, project, &o, ro...)
+	})
+}
+
+// DependenciasListDependenciesAlertsOptions son los parámetros de consulta opcionales de Dependencias.ListDependenciesAlerts; los vacíos no se mandan.
+type DependenciasListDependenciesAlertsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+	// Por defecto, `open`.
+	State string
+	// Solo esa gravedad.
+	Severity string
+}
+
+// ListDependenciesAlerts: Avisos de fallos.
+//
+// Los más graves primero. Para arreglar un paquete, súbelo a `upgrade_to` en los archivos de `files`: es la mayor `fixed_in` de sus avisos abiertos; `fixed_in` es solo la de ese fallo. Con `upgrade_closes_all` en falso queda algún fallo sin arreglo publicado. Los dos van solo en los abiertos; `via` dice por qué dependencia directa llega. El aviso pasa a `resolved` cuando el cambio entra al tronco.
+//
+// GET /api/v1/projects/{org}/{project}/dependencies/alerts. Permiso del token: `project.land`.
+func (s *DependenciasService) ListDependenciesAlerts(ctx context.Context, org, project string, opts *DependenciasListDependenciesAlertsOptions, ro ...RequestOption) (*Page[DepAlert], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/dependencies/alerts", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "state", opts.State)
+		setQuery(query, "severity", opts.Severity)
+	}
+	var result Page[DepAlert]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListDependenciesAlertsAll recorre todas las páginas de ListDependenciesAlerts con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *DependenciasService) ListDependenciesAlertsAll(ctx context.Context, org, project string, opts *DependenciasListDependenciesAlertsOptions, ro ...RequestOption) iter.Seq2[DepAlert, error] {
+	var o DependenciasListDependenciesAlertsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[DepAlert], error) {
+		o.Cursor = cursor
+		return s.ListDependenciesAlerts(ctx, org, project, &o, ro...)
+	})
+}
+
+// ReopenDependenciesAlert: Reabrir un aviso descartado.
+//
+// POST /api/v1/projects/{org}/{project}/dependencies/alerts/{id}/reopen. Permiso del token: `project.settings`.
+func (s *DependenciasService) ReopenDependenciesAlert(ctx context.Context, org, project, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/dependencies/alerts/{id}/reopen", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "POST", urlPath, nil, nil, nil, ro)
+}
+
+// DeploymentsService agrupa las operaciones de «Entornos y despliegues»: Qué `@N` del tronco está en cada sitio, quién lo puso y qué falta por subir. jighub no ejecuta nada: apunta, autoriza y avisa (webhook `deployment`). Un entorno protegido solo frena si el guion pregunta antes de desplegar.
+type DeploymentsService struct{ c *Client }
+
+// Approve: Dar el visto bueno.
+//
+// Solo personas (403 a un agente), y no quien lo pidió ni quien responde del agente que lo pidió (403 `own_change`).
+//
+// POST /api/v1/projects/{org}/{project}/deployments/{id}/approve. Permiso del token: `project.approve`.
+func (s *DeploymentsService) Approve(ctx context.Context, org, project, id string, in DeploymentDecisionInput, ro ...RequestOption) (*Deployment, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/deployments/{id}/approve", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result Deployment
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// Create: Pedir o apuntar un despliegue.
+//
+// `tx` es un `@N` del tronco principal. Queda `pedido` si el entorno pide visto bueno y `autorizado` si no. Un entorno con `verified_only` da 422 con un `@N` sin verificar. Como mucho 500 por proyecto y día.
+//
+// POST /api/v1/projects/{org}/{project}/deployments. Permiso del token: `project.deploy`.
+func (s *DeploymentsService) Create(ctx context.Context, org, project string, in DeploymentInput, ro ...RequestOption) (*Deployment, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/deployments", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result Deployment
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// DeploymentsEnvironmentsPendingOptions son los parámetros de consulta opcionales de Deployments.EnvironmentsPending; los vacíos no se mandan.
+type DeploymentsEnvironmentsPendingOptions struct {
+	// `@N` de partida; por omisión, lo que tiene el entorno (0 si nada).
+	From int64
+	// `@N` de llegada; por omisión, la punta.
+	To int64
+}
+
+// EnvironmentsPending: Qué sale al subir un entorno.
+//
+// Los cambios entre los dos `@N` por tarea, los issues que corrigen, lo que se retira por una reversión y `text`, el resumen en Markdown para pegar.
+//
+// GET /api/v1/projects/{org}/{project}/environments/{name}/pending. Permiso del token: `project.read`.
+func (s *DeploymentsService) EnvironmentsPending(ctx context.Context, org, project, name string, opts *DeploymentsEnvironmentsPendingOptions, ro ...RequestOption) (*Shipment, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/environments/{name}/pending", "org", org, "project", project, "name", name)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "from", opts.From)
+		setQueryInt(query, "to", opts.To)
+	}
+	var result Shipment
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// Get: Un despliegue y sus cambios de estado.
+//
+// GET /api/v1/projects/{org}/{project}/deployments/{id}. Permiso del token: `project.read`.
+func (s *DeploymentsService) Get(ctx context.Context, org, project, id string, ro ...RequestOption) (*Deployment, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/deployments/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result Deployment
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// DeploymentsListOptions son los parámetros de consulta opcionales de Deployments.List; los vacíos no se mandan.
+type DeploymentsListOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+	// Solo los de ese entorno.
+	Environment string
+}
+
+// List: Historial de despliegues.
+//
+// El más nuevo primero, 50 por página como mucho.
+//
+// GET /api/v1/projects/{org}/{project}/deployments. Permiso del token: `project.read`.
+func (s *DeploymentsService) List(ctx context.Context, org, project string, opts *DeploymentsListOptions, ro ...RequestOption) (*Page[Deployment], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/deployments", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "environment", opts.Environment)
+	}
+	var result Page[Deployment]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListAll recorre todas las páginas de List con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *DeploymentsService) ListAll(ctx context.Context, org, project string, opts *DeploymentsListOptions, ro ...RequestOption) iter.Seq2[Deployment, error] {
+	var o DeploymentsListOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Deployment], error) {
+		o.Cursor = cursor
+		return s.List(ctx, org, project, &o, ro...)
+	})
+}
+
+// DeploymentsListEnvironmentsOptions son los parámetros de consulta opcionales de Deployments.ListEnvironments; los vacíos no se mandan.
+type DeploymentsListEnvironmentsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListEnvironments: Entornos y lo que hay en cada uno.
+//
+// Solo para quien pertenece al proyecto o a su organización. `behind_tip` son los cambios entre lo desplegado y la punta; `behind_previous`, los que tiene el entorno anterior en el orden y este no.
+//
+// GET /api/v1/projects/{org}/{project}/environments. Permiso del token: `project.read`.
+func (s *DeploymentsService) ListEnvironments(ctx context.Context, org, project string, opts *DeploymentsListEnvironmentsOptions, ro ...RequestOption) (*Page[Environment], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/environments", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Environment]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListEnvironmentsAll recorre todas las páginas de ListEnvironments con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *DeploymentsService) ListEnvironmentsAll(ctx context.Context, org, project string, opts *DeploymentsListEnvironmentsOptions, ro ...RequestOption) iter.Seq2[Environment, error] {
+	var o DeploymentsListEnvironmentsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Environment], error) {
+		o.Cursor = cursor
+		return s.ListEnvironments(ctx, org, project, &o, ro...)
+	})
+}
+
+// Reject: Negar el visto bueno.
+//
+// Las mismas condiciones que aprobar. `note` dice por qué.
+//
+// POST /api/v1/projects/{org}/{project}/deployments/{id}/reject. Permiso del token: `project.approve`.
+func (s *DeploymentsService) Reject(ctx context.Context, org, project, id string, in DeploymentDecisionInput, ro ...RequestOption) (*Deployment, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/deployments/{id}/reject", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result Deployment
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// Status: Cambiar el estado.
+//
+// `en_curso` solo desde `autorizado`; `correcto` y `fallido` desde `autorizado` o `en_curso`; `cancelado` desde cualquiera abierto. 409 si ya no está en ese estado.
+//
+// POST /api/v1/projects/{org}/{project}/deployments/{id}/status. Permiso del token: `project.deploy`.
+func (s *DeploymentsService) Status(ctx context.Context, org, project, id string, in DeploymentStatusInput, ro ...RequestOption) (*Deployment, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/deployments/{id}/status", "org", org, "project", project, "id", id)
+	if err != nil {
+		return nil, err
+	}
+	var result Deployment
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// DiscussionsService agrupa las operaciones de «Discusiones»: Las discusiones de un proyecto: leerlas, abrirlas, responder y votar. Solo votan personas.
 type DiscussionsService struct{ c *Client }
+
+// Create: Abrir una discusión.
+//
+// `category`, `title` y `body`; `poll_options` en la categoría de encuestas. Pasa por las mismas puertas que la web: bloqueos, interruptor, límites y cupo diario (las de tus agentes cuentan contigo). Los anuncios los abre quien mantiene.
+//
+// POST /api/v1/projects/{org}/{project}/discussions. Permiso del token: `project.comment`.
+func (s *DiscussionsService) Create(ctx context.Context, org, project string, in DiscussionInput, ro ...RequestOption) (*Discussion, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/discussions", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result Discussion
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CreateComment: Responder en una discusión.
+//
+// `body` y, para responder en un hilo, `thread_id`. Una discusión bloqueada responde 403 `locked`.
+//
+// POST /api/v1/projects/{org}/{project}/discussions/{number}/comments. Permiso del token: `project.comment`.
+func (s *DiscussionsService) CreateComment(ctx context.Context, org, project, number string, in DiscussionCommentInput, ro ...RequestOption) (*Comment, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/discussions/{number}/comments", "org", org, "project", project, "number", number)
+	if err != nil {
+		return nil, err
+	}
+	var result Comment
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// DeleteLabel: Quitar una etiqueta de una discusión.
+//
+// DELETE /api/v1/projects/{org}/{project}/discussions/{number}/labels/{label}. Permiso del token: `project.land`.
+func (s *DiscussionsService) DeleteLabel(ctx context.Context, org, project, number, label string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/discussions/{number}/labels/{label}", "org", org, "project", project, "number", number, "label", label)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DeleteSubscription: Quitar la suscripción o el silencio de una discusión.
+//
+// Vuelve a lo automático: sin suscripción hasta que quien llama comente o la mencionen. Es idempotente.
+//
+// DELETE /api/v1/projects/{org}/{project}/discussions/{number}/subscription. Permiso del token: `project.read`.
+func (s *DiscussionsService) DeleteSubscription(ctx context.Context, org, project, number string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/discussions/{number}/subscription", "org", org, "project", project, "number", number)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
 
 // DeleteVote: Quitar el voto de una discusión.
 //
@@ -2915,6 +7247,123 @@ func (s *DiscussionsService) DeleteVote(ctx context.Context, org, project, numbe
 	}
 	var result VoteOut
 	if err := s.c.do(ctx, "DELETE", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// Get: Leer una discusión.
+//
+// La descripción y una página del hilo (`limit`, `cursor`; `thread_next_cursor` es la siguiente).
+//
+// GET /api/v1/projects/{org}/{project}/discussions/{number}. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *DiscussionsService) Get(ctx context.Context, org, project, number string, ro ...RequestOption) (*Discussion, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/discussions/{number}", "org", org, "project", project, "number", number)
+	if err != nil {
+		return nil, err
+	}
+	var result Discussion
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// DiscussionsListOptions son los parámetros de consulta opcionales de Discussions.List; los vacíos no se mandan.
+type DiscussionsListOptions struct {
+	// Solo una categoría (su slug).
+	Category string
+	// Solo abiertas o cerradas.
+	State string
+	// Texto en el título.
+	Q string
+	// Solo las que llevan esa etiqueta del proyecto, por su nombre.
+	Label string
+}
+
+// List: Listar las discusiones.
+//
+// Las fijadas primero y luego por actividad, hasta 500. Con las discusiones apagadas, 404. Las ocultas solo salen para quien mantiene.
+//
+// GET /api/v1/projects/{org}/{project}/discussions. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *DiscussionsService) List(ctx context.Context, org, project string, opts *DiscussionsListOptions, ro ...RequestOption) (*Page[Discussion], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/discussions", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQuery(query, "category", opts.Category)
+		setQuery(query, "state", opts.State)
+		setQuery(query, "q", opts.Q)
+		setQuery(query, "label", opts.Label)
+	}
+	var result Page[Discussion]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListDiscussionCategories: Categorías de las discusiones.
+//
+// Las categorías sin archivar: su `slug` es el que pide abrir una discusión.
+//
+// GET /api/v1/projects/{org}/{project}/discussion-categories. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *DiscussionsService) ListDiscussionCategories(ctx context.Context, org, project string, ro ...RequestOption) (*Page[Category], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/discussion-categories", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result Page[Category]
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// SetLabel: Poner una etiqueta a una discusión.
+//
+// `{label}` es el nombre de una etiqueta del proyecto. El permiso es el de etiquetar issues. Es idempotente. Una oculta, para quien no modera, responde 404.
+//
+// PUT /api/v1/projects/{org}/{project}/discussions/{number}/labels/{label}. Permiso del token: `project.land`.
+func (s *DiscussionsService) SetLabel(ctx context.Context, org, project, number, label string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/discussions/{number}/labels/{label}", "org", org, "project", project, "number", number, "label", label)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "PUT", urlPath, nil, nil, nil, ro)
+}
+
+// SetSubscription: Seguir o silenciar una discusión.
+//
+// `state`: `subscribed` (por defecto, también con cuerpo vacío) o `muted`. Quien abre, comenta o es mencionado queda suscrito solo; quien la sigue recibe en la web los comentarios nuevos y quien la silencia solo las menciones que le nombran. La ficha dice el estado de quien llama en `subscription`.
+//
+// PUT /api/v1/projects/{org}/{project}/discussions/{number}/subscription. Permiso del token: `project.read`.
+func (s *DiscussionsService) SetSubscription(ctx context.Context, org, project, number string, in SubscriptionInput, ro ...RequestOption) (*SubscriptionOut, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/discussions/{number}/subscription", "org", org, "project", project, "number", number)
+	if err != nil {
+		return nil, err
+	}
+	var result SubscriptionOut
+	if err := s.c.do(ctx, "PUT", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// Update: Cerrar, reabrir o marcar la respuesta.
+//
+// `state` (abierta o cerrada) y `answer_comment_id` (solo en preguntas; vacío la quita). Quien la abrió o quien modera. Quien no modera no reabre una bloqueada ni una que cerró otra persona (403 `locked`).
+//
+// PATCH /api/v1/projects/{org}/{project}/discussions/{number}. Permiso del token: `project.comment`.
+func (s *DiscussionsService) Update(ctx context.Context, org, project, number string, in DiscussionPatch, ro ...RequestOption) (*Discussion, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/discussions/{number}", "org", org, "project", project, "number", number)
+	if err != nil {
+		return nil, err
+	}
+	var result Discussion
+	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -2937,8 +7386,350 @@ func (s *DiscussionsService) Vote(ctx context.Context, org, project, number stri
 	return &result, nil
 }
 
+// FragmentosService agrupa las operaciones de «Fragmentos»: Archivos de texto sueltos, sin proyecto, para compartir con un enlace. Lo que escribe, y lo privado, piden `user.snippets`.
+type FragmentosService struct{ c *Client }
+
+// CreateFragment: Guardar un fragmento.
+//
+// Hasta 20 archivos de texto, 1 MiB cada uno y 2 MiB en total. Por defecto `secreto`; un agente no puede usar `publico`. La respuesta trae `url`, el enlace para compartir.
+//
+// POST /api/v1/fragments. Permiso del token: `user.snippets`.
+func (s *FragmentosService) CreateFragment(ctx context.Context, in FragmentInput, ro ...RequestOption) (*Fragment, error) {
+	urlPath, err := expandPath("/api/v1/fragments")
+	if err != nil {
+		return nil, err
+	}
+	var result Fragment
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CreateFragmentsComment: Comentar.
+//
+// POST /api/v1/fragments/{key}/comments. Permiso del token: `user.snippets`.
+func (s *FragmentosService) CreateFragmentsComment(ctx context.Context, key string, in TextInput, ro ...RequestOption) (*FragmentComment, error) {
+	urlPath, err := expandPath("/api/v1/fragments/{key}/comments", "key", key)
+	if err != nil {
+		return nil, err
+	}
+	var result FragmentComment
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CreateFragmentsCopy: Copiar como propio.
+//
+// La copia nace secreta y dice de quién era el original.
+//
+// POST /api/v1/fragments/{key}/copy. Permiso del token: `user.snippets`.
+func (s *FragmentosService) CreateFragmentsCopy(ctx context.Context, key string, ro ...RequestOption) (*Fragment, error) {
+	urlPath, err := expandPath("/api/v1/fragments/{key}/copy", "key", key)
+	if err != nil {
+		return nil, err
+	}
+	var result Fragment
+	if err := s.c.do(ctx, "POST", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// DeleteFragment: Borrar un fragmento.
+//
+// Elimina archivos, historia y comentarios. No se puede deshacer.
+//
+// DELETE /api/v1/fragments/{key}. Permiso del token: `user.snippets`.
+func (s *FragmentosService) DeleteFragment(ctx context.Context, key string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/fragments/{key}", "key", key)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DeleteFragmentsComment: Borrar un comentario.
+//
+// Quien lo escribió o la persona dueña del fragmento.
+//
+// DELETE /api/v1/fragments/{key}/comments/{id}. Permiso del token: `user.snippets`.
+func (s *FragmentosService) DeleteFragmentsComment(ctx context.Context, key, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/fragments/{key}/comments/{id}", "key", key, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// GetFragment: Leer un fragmento.
+//
+// Con el contenido. Sin permiso se leen los públicos y los secretos cuya dirección se conoce.
+//
+// GET /api/v1/fragments/{key}.
+func (s *FragmentosService) GetFragment(ctx context.Context, key string, ro ...RequestOption) (*Fragment, error) {
+	urlPath, err := expandPath("/api/v1/fragments/{key}", "key", key)
+	if err != nil {
+		return nil, err
+	}
+	var result Fragment
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// GetFragmentsVersion: Una versión.
+//
+// GET /api/v1/fragments/{key}/versions/{rev}.
+func (s *FragmentosService) GetFragmentsVersion(ctx context.Context, key, rev string, ro ...RequestOption) (*FragmentVersion, error) {
+	urlPath, err := expandPath("/api/v1/fragments/{key}/versions/{rev}", "key", key, "rev", rev)
+	if err != nil {
+		return nil, err
+	}
+	var result FragmentVersion
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// FragmentosListFragmentsOptions son los parámetros de consulta opcionales de Fragmentos.ListFragments; los vacíos no se mandan.
+type FragmentosListFragmentsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListFragments: Tus fragmentos.
+//
+// El cambiado más reciente primero, sin el contenido. Un agente solo ve los que él creó.
+//
+// GET /api/v1/fragments. Permiso del token: `user.snippets`.
+func (s *FragmentosService) ListFragments(ctx context.Context, opts *FragmentosListFragmentsOptions, ro ...RequestOption) (*Page[Fragment], error) {
+	urlPath, err := expandPath("/api/v1/fragments")
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Fragment]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListFragmentsAll recorre todas las páginas de ListFragments con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *FragmentosService) ListFragmentsAll(ctx context.Context, opts *FragmentosListFragmentsOptions, ro ...RequestOption) iter.Seq2[Fragment, error] {
+	var o FragmentosListFragmentsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Fragment], error) {
+		o.Cursor = cursor
+		return s.ListFragments(ctx, &o, ro...)
+	})
+}
+
+// FragmentosListFragmentsCommentsOptions son los parámetros de consulta opcionales de Fragmentos.ListFragmentsComments; los vacíos no se mandan.
+type FragmentosListFragmentsCommentsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListFragmentsComments: Comentarios.
+//
+// GET /api/v1/fragments/{key}/comments.
+func (s *FragmentosService) ListFragmentsComments(ctx context.Context, key string, opts *FragmentosListFragmentsCommentsOptions, ro ...RequestOption) (*Page[FragmentComment], error) {
+	urlPath, err := expandPath("/api/v1/fragments/{key}/comments", "key", key)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[FragmentComment]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListFragmentsCommentsAll recorre todas las páginas de ListFragmentsComments con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *FragmentosService) ListFragmentsCommentsAll(ctx context.Context, key string, opts *FragmentosListFragmentsCommentsOptions, ro ...RequestOption) iter.Seq2[FragmentComment, error] {
+	var o FragmentosListFragmentsCommentsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[FragmentComment], error) {
+		o.Cursor = cursor
+		return s.ListFragmentsComments(ctx, key, &o, ro...)
+	})
+}
+
+// FragmentosListFragmentsVersionsOptions son los parámetros de consulta opcionales de Fragmentos.ListFragmentsVersions; los vacíos no se mandan.
+type FragmentosListFragmentsVersionsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListFragmentsVersions: Historia.
+//
+// GET /api/v1/fragments/{key}/versions.
+func (s *FragmentosService) ListFragmentsVersions(ctx context.Context, key string, opts *FragmentosListFragmentsVersionsOptions, ro ...RequestOption) (*Page[FragmentVersion], error) {
+	urlPath, err := expandPath("/api/v1/fragments/{key}/versions", "key", key)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[FragmentVersion]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListFragmentsVersionsAll recorre todas las páginas de ListFragmentsVersions con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *FragmentosService) ListFragmentsVersionsAll(ctx context.Context, key string, opts *FragmentosListFragmentsVersionsOptions, ro ...RequestOption) iter.Seq2[FragmentVersion, error] {
+	var o FragmentosListFragmentsVersionsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[FragmentVersion], error) {
+		o.Cursor = cursor
+		return s.ListFragmentsVersions(ctx, key, &o, ro...)
+	})
+}
+
+// FragmentosListUsersFragmentsOptions son los parámetros de consulta opcionales de Fragmentos.ListUsersFragments; los vacíos no se mandan.
+type FragmentosListUsersFragmentsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListUsersFragments: Fragmentos públicos de una persona.
+//
+// GET /api/v1/users/{user}/fragments.
+func (s *FragmentosService) ListUsersFragments(ctx context.Context, user string, opts *FragmentosListUsersFragmentsOptions, ro ...RequestOption) (*Page[Fragment], error) {
+	urlPath, err := expandPath("/api/v1/users/{user}/fragments", "user", user)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[Fragment]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListUsersFragmentsAll recorre todas las páginas de ListUsersFragments con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *FragmentosService) ListUsersFragmentsAll(ctx context.Context, user string, opts *FragmentosListUsersFragmentsOptions, ro ...RequestOption) iter.Seq2[Fragment, error] {
+	var o FragmentosListUsersFragmentsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[Fragment], error) {
+		o.Cursor = cursor
+		return s.ListUsersFragments(ctx, user, &o, ro...)
+	})
+}
+
+// UpdateFragment: Cambiar un fragmento.
+//
+// Lo que no mandas se conserva. `files` reemplaza la lista entera. 409 si `base_revision` ya no es la actual.
+//
+// PATCH /api/v1/fragments/{key}. Permiso del token: `user.snippets`.
+func (s *FragmentosService) UpdateFragment(ctx context.Context, key string, in FragmentInput, ro ...RequestOption) (*Fragment, error) {
+	urlPath, err := expandPath("/api/v1/fragments/{key}", "key", key)
+	if err != nil {
+		return nil, err
+	}
+	var result Fragment
+	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // BoardsService agrupa las operaciones de «Tableros»: Tableros de planificación: ítems de issues de varios proyectos con campos propios, vistas y orden manual.
 type BoardsService struct{ c *Client }
+
+// BulkItem: Cambiar varios ítems a la vez.
+//
+// Hasta 200 ítems. `action`: `field` (con `field` y `value`; vacío quita el valor; una selección o iteración por id o nombre), `close`, `close_not_planned`, `reopen`, `status` (`todo`, `doing`, `review`), `label` y `unlabel` (nombre), `assign` y `unassign` (nombre), `milestone` (título) y `no_milestone`. Salvo `field`, cada issue pide además `project.land` en su proyecto. Un fallo en uno no detiene a los demás: `failed` dice cuáles y por qué. Los ítems que no puedes ver no se cambian ni se cuentan.
+//
+// POST /api/v1/orgs/{org}/boards/{number}/items/bulk. Permiso del token: `org.project.create`.
+func (s *BoardsService) BulkItem(ctx context.Context, org, number string, in BoardBulkInput, ro ...RequestOption) (*BoardBulkOut, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/boards/{number}/items/bulk", "org", org, "number", number)
+	if err != nil {
+		return nil, err
+	}
+	var result BoardBulkOut
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// BoardsChartsOptions son los parámetros de consulta opcionales de Boards.Charts; los vacíos no se mandan.
+type BoardsChartsOptions struct {
+	// Reparto: `apertura`, `persona`, `tipo`, `proyecto`, `hito` o un campo de selección o iteración (id o nombre). Sin él, el primer campo.
+	By string
+	// El mismo filtro que en los ítems (500 caracteres como mucho).
+	Q string
+	// Campo de iteración (id o nombre). Sin él, el primero; `none`, ninguno.
+	IterationField string
+	// Id de la iteración del día a día. Sin él, la de hoy o la última empezada.
+	Iteration string
+}
+
+// Charts: Cifras de las gráficas de un tablero.
+//
+// Reparto de ítems, hechos frente a total por iteración y el día a día de una. Solo lo que puedes leer. Las personas van por nombre, no por cantidad.
+//
+// GET /api/v1/orgs/{org}/boards/{number}/charts. Permiso del token: `org.read` (en un proyecto público se lee también sin token).
+func (s *BoardsService) Charts(ctx context.Context, org, number string, opts *BoardsChartsOptions, ro ...RequestOption) (*Charts, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/boards/{number}/charts", "org", org, "number", number)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQuery(query, "by", opts.By)
+		setQuery(query, "q", opts.Q)
+		setQuery(query, "iteration_field", opts.IterationField)
+		setQuery(query, "iteration", opts.Iteration)
+	}
+	var result Charts
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
 
 // Create: Crear un tablero.
 //
@@ -2947,6 +7738,23 @@ type BoardsService struct{ c *Client }
 // POST /api/v1/orgs/{org}/boards. Permiso del token: `org.project.create`.
 func (s *BoardsService) Create(ctx context.Context, org string, in BoardCreateInput, ro ...RequestOption) (*Board, error) {
 	urlPath, err := expandPath("/api/v1/orgs/{org}/boards", "org", org)
+	if err != nil {
+		return nil, err
+	}
+	var result Board
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CreateCopy: Copiar un tablero.
+//
+// Copia privada en la misma organización: campos, opciones, iteraciones, límites de columna, vistas y reglas; con `drafts`, los borradores; con `issues`, los issues de proyectos que puedes leer. Hasta 500 tarjetas (422 si hay más). `items` dice cuántas lleva.
+//
+// POST /api/v1/orgs/{org}/boards/{number}/copy. Permiso del token: `org.project.create`.
+func (s *BoardsService) CreateCopy(ctx context.Context, org, number string, in BoardCopyInput, ro ...RequestOption) (*Board, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/boards/{number}/copy", "org", org, "number", number)
 	if err != nil {
 		return nil, err
 	}
@@ -2991,6 +7799,23 @@ func (s *BoardsService) CreateItem(ctx context.Context, org, number string, in B
 	return &result, nil
 }
 
+// CreateMyView: Guardar una vista propia.
+//
+// Solo la ve quien la guarda; no cambia las del tablero. Para una persona que puede leer el tablero (un agente recibe 403). `name` de 1 a 40; hasta 20 por tablero y 200 por organización, y 4 KiB de configuración (422).
+//
+// POST /api/v1/orgs/{org}/boards/{number}/my-views. Permiso del token: `org.read`.
+func (s *BoardsService) CreateMyView(ctx context.Context, org, number string, in BoardMyViewInput, ro ...RequestOption) (*View, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/boards/{number}/my-views", "org", org, "number", number)
+	if err != nil {
+		return nil, err
+	}
+	var result View
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // DeleteField: Borrar un campo.
 //
 // Borra también sus valores. `field` es el id o el nombre.
@@ -3011,6 +7836,19 @@ func (s *BoardsService) DeleteField(ctx context.Context, org, number, field stri
 // DELETE /api/v1/orgs/{org}/boards/{number}/items/{item}. Permiso del token: `org.project.create`.
 func (s *BoardsService) DeleteItem(ctx context.Context, org, number, item string, ro ...RequestOption) error {
 	urlPath, err := expandPath("/api/v1/orgs/{org}/boards/{number}/items/{item}", "org", org, "number", number, "item", item)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DeleteMyView: Borrar una vista propia.
+//
+// Si era la elegida para abrir el tablero, deja de haber elegida. La de otra persona responde 404.
+//
+// DELETE /api/v1/orgs/{org}/boards/{number}/my-views/{id}. Permiso del token: `org.read`.
+func (s *BoardsService) DeleteMyView(ctx context.Context, org, number, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/boards/{number}/my-views/{id}", "org", org, "number", number, "id", id)
 	if err != nil {
 		return err
 	}
@@ -3142,6 +7980,71 @@ func (s *BoardsService) ListItemsAll(ctx context.Context, org, number string, op
 	})
 }
 
+// BoardsScheduleOptions son los parámetros de consulta opcionales de Boards.Schedule; los vacíos no se mandan.
+type BoardsScheduleOptions struct {
+	// El mismo filtro que en los ítems.
+	Q string
+	// Campo de iteración (id o nombre). Sin él, el primero; `none`, ninguno.
+	Iteration string
+	// Campo de fecha de inicio (id o nombre). Sin él, ninguno.
+	Start string
+	// Campo de fecha de fin (id o nombre). Sin él, el primero que no sea el de inicio; `none`, ninguno.
+	Date string
+	// Ítems, de 1 a 500 (100 si no dices nada).
+	Limit int64
+}
+
+// Schedule: Cronograma de un tablero.
+//
+// Ítems por fecha (campo de fecha, iteración o hito del issue, y el inicio propio si se pide), lo que esperan y los hitos con fecha. Solo lo que puedes leer. `truncated` dice que hubo recorte.
+//
+// GET /api/v1/orgs/{org}/boards/{number}/schedule. Permiso del token: `org.read` (en un proyecto público se lee también sin token).
+func (s *BoardsService) Schedule(ctx context.Context, org, number string, opts *BoardsScheduleOptions, ro ...RequestOption) (*Schedule, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/boards/{number}/schedule", "org", org, "number", number)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQuery(query, "q", opts.Q)
+		setQuery(query, "iteration", opts.Iteration)
+		setQuery(query, "start", opts.Start)
+		setQuery(query, "date", opts.Date)
+		setQueryInt(query, "limit", opts.Limit)
+	}
+	var result Schedule
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// SetDefaultView: Elegir en qué vista se me abre el tablero.
+//
+// Vale una vista del tablero o una propia, y solo para quien llama. `view` vacío vuelve a la primera.
+//
+// PUT /api/v1/orgs/{org}/boards/{number}/default-view. Permiso del token: `org.read`.
+func (s *BoardsService) SetDefaultView(ctx context.Context, org, number string, in BoardDefaultViewInput, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/boards/{number}/default-view", "org", org, "number", number)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "PUT", urlPath, nil, in, nil, ro)
+}
+
+// SetFieldsLimit: Límites de las columnas de un campo.
+//
+// Cuántos ítems caben en cada columna (opción o iteración) antes de que el tablero avise; no bloquea. De 1 a 999; `null` o 0 lo quita.
+//
+// PUT /api/v1/orgs/{org}/boards/{number}/fields/{field}/limits. Permiso del token: `org.project.create`.
+func (s *BoardsService) SetFieldsLimit(ctx context.Context, org, number, field string, in BoardLimitsInput, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/boards/{number}/fields/{field}/limits", "org", org, "number", number, "field", field)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "PUT", urlPath, nil, in, nil, ro)
+}
+
 // SetItemsPosition: Colocar un ítem en el orden manual.
 //
 // `before` deja el ítem justo antes del ítem indicado y `after` justo después; no se manda una posición numérica. Si el ítem de referencia ya no está, el ítem se queda donde estaba.
@@ -3185,22 +8088,580 @@ func (s *BoardsService) Update(ctx context.Context, org, number string, in Board
 	return &result, nil
 }
 
-// ReferenceService agrupa las operaciones de «Referencia»: Descripción de la propia API.
-type ReferenceService struct{ c *Client }
-
-// OpenAPI: Esta especificación.
+// UpdateMyView: Cambiar una vista propia.
 //
-// OpenAPI 3.1 en JSON.
+// Lo que no va se queda; el tipo no cambia. La de otra persona o una del tablero responde 404.
 //
-// GET /api/v1/openapi.json.
-func (s *ReferenceService) OpenAPI(ctx context.Context, ro ...RequestOption) (json.RawMessage, error) {
-	urlPath, err := expandPath("/api/v1/openapi.json")
+// PATCH /api/v1/orgs/{org}/boards/{number}/my-views/{id}. Permiso del token: `org.read`.
+func (s *BoardsService) UpdateMyView(ctx context.Context, org, number, id string, in BoardMyViewPatch, ro ...RequestOption) (*View, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/boards/{number}/my-views/{id}", "org", org, "number", number, "id", id)
 	if err != nil {
 		return nil, err
 	}
-	var result json.RawMessage
+	var result View
+	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// AplicacionesService agrupa las operaciones de «Aplicaciones»: El directorio de aplicaciones y lo instalado. Solo lectura: instalar y quitar se hacen en la web.
+type AplicacionesService struct{ c *Client }
+
+// GetApp: Ficha de una aplicación.
+//
+// Lo que no está publicado responde 404.
+//
+// GET /api/v1/apps/{client}.
+func (s *AplicacionesService) GetApp(ctx context.Context, client string, ro ...RequestOption) (*App, error) {
+	urlPath, err := expandPath("/api/v1/apps/{client}", "client", client)
+	if err != nil {
+		return nil, err
+	}
+	var result App
 	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
 		return nil, err
 	}
-	return result, nil
+	return &result, nil
+}
+
+// AplicacionesListAppsOptions son los parámetros de consulta opcionales de Aplicaciones.ListApps; los vacíos no se mandan.
+type AplicacionesListAppsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+	// Texto a buscar en el nombre y la ficha.
+	Q string
+	// Una categoría.
+	Category string
+}
+
+// ListApps: Directorio de aplicaciones.
+//
+// Las fichas publicadas, por nombre (como mucho 300). No hay cifras de instalaciones ni opiniones.
+//
+// GET /api/v1/apps.
+func (s *AplicacionesService) ListApps(ctx context.Context, opts *AplicacionesListAppsOptions, ro ...RequestOption) (*Page[App], error) {
+	urlPath, err := expandPath("/api/v1/apps")
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "q", opts.Q)
+		setQuery(query, "category", opts.Category)
+	}
+	var result Page[App]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListAppsAll recorre todas las páginas de ListApps con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *AplicacionesService) ListAppsAll(ctx context.Context, opts *AplicacionesListAppsOptions, ro ...RequestOption) iter.Seq2[App, error] {
+	var o AplicacionesListAppsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[App], error) {
+		o.Cursor = cursor
+		return s.ListApps(ctx, &o, ro...)
+	})
+}
+
+// AplicacionesListOrgsAppsOptions son los parámetros de consulta opcionales de Aplicaciones.ListOrgsApps; los vacíos no se mandan.
+type AplicacionesListOrgsAppsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListOrgsApps: Aplicaciones de una organización.
+//
+// Instaladas, aprobadas, quitadas y las que autorizaron sus miembros. Solo una dueña, con un token sin límite de proyectos (403 para los demás).
+//
+// GET /api/v1/orgs/{org}/apps. Permiso del token: `org.read`.
+func (s *AplicacionesService) ListOrgsApps(ctx context.Context, org string, opts *AplicacionesListOrgsAppsOptions, ro ...RequestOption) (*Page[InstalledApp], error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/apps", "org", org)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[InstalledApp]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListOrgsAppsAll recorre todas las páginas de ListOrgsApps con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *AplicacionesService) ListOrgsAppsAll(ctx context.Context, org string, opts *AplicacionesListOrgsAppsOptions, ro ...RequestOption) iter.Seq2[InstalledApp, error] {
+	var o AplicacionesListOrgsAppsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[InstalledApp], error) {
+		o.Cursor = cursor
+		return s.ListOrgsApps(ctx, org, &o, ro...)
+	})
+}
+
+// AplicacionesListUserAppsOptions son los parámetros de consulta opcionales de Aplicaciones.ListUserApps; los vacíos no se mandan.
+type AplicacionesListUserAppsOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListUserApps: Tus aplicaciones instaladas.
+//
+// Las instaladas en tu cuenta.
+//
+// GET /api/v1/user/apps. Permiso del token: `user.read`.
+func (s *AplicacionesService) ListUserApps(ctx context.Context, opts *AplicacionesListUserAppsOptions, ro ...RequestOption) (*Page[InstalledApp], error) {
+	urlPath, err := expandPath("/api/v1/user/apps")
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[InstalledApp]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListUserAppsAll recorre todas las páginas de ListUserApps con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *AplicacionesService) ListUserAppsAll(ctx context.Context, opts *AplicacionesListUserAppsOptions, ro ...RequestOption) iter.Seq2[InstalledApp, error] {
+	var o AplicacionesListUserAppsOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[InstalledApp], error) {
+		o.Cursor = cursor
+		return s.ListUserApps(ctx, &o, ro...)
+	})
+}
+
+// WikiService agrupa las operaciones de «Wiki»: La wiki de un proyecto: páginas en Markdown con historia. Se escribe con `project.land` y rol de contribuidor o más.
+type WikiService struct{ c *Client }
+
+// Compare: Comparar dos versiones.
+//
+// 404 `version_gone` si alguna ya no conserva su texto.
+//
+// GET /api/v1/projects/{org}/{project}/wiki/pages/{slug}/compare. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *WikiService) Compare(ctx context.Context, org, project, slug string, from, to int64, ro ...RequestOption) (*WikiCompare, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/wiki/pages/{slug}/compare", "org", org, "project", project, "slug", slug)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	query.Set("from", formatInt(from))
+	query.Set("to", formatInt(to))
+	var result WikiCompare
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CreateImage: Subir una imagen.
+//
+// JPG, PNG, WebP o GIF de hasta 4 MB en `content_base64`; se recodifica sin metadatos. Pide rol de contribuidor o más (o de mantenedor, si el proyecto lo ajustó así) y no estar bloqueado.
+//
+// POST /api/v1/projects/{org}/{project}/wiki/images. Permiso del token: `project.land`.
+func (s *WikiService) CreateImage(ctx context.Context, org, project string, in WikiImageInput, ro ...RequestOption) (*WikiImage, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/wiki/images", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result WikiImage
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CreatePage: Crear una página.
+//
+// `title` de hasta 120 caracteres (de él sale la dirección), `body` en Markdown de hasta 256 KiB y `note`, el porqué (hasta 200). 409 `conflict` si ya hay una con esa dirección. Pide rol de contribuidor o más (o de mantenedor, si el proyecto lo ajustó así) y no estar bloqueado.
+//
+// POST /api/v1/projects/{org}/{project}/wiki/pages. Permiso del token: `project.land`.
+func (s *WikiService) CreatePage(ctx context.Context, org, project string, in WikiCreateInput, ro ...RequestOption) (*WikiDoc, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/wiki/pages", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result WikiDoc
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// DeleteImage: Borrar una imagen.
+//
+// Se borra de verdad. La borra quien la subió, mientras pueda editar la wiki, o quien mantiene el proyecto.
+//
+// DELETE /api/v1/projects/{org}/{project}/wiki/images/{id}. Permiso del token: `project.land`.
+func (s *WikiService) DeleteImage(ctx context.Context, org, project, id string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/wiki/images/{id}", "org", org, "project", project, "id", id)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
+// DeletePage: Borrar una página.
+//
+// Su texto queda en la papelera del proyecto hasta que se elimine. Pide rol de contribuidor o más (o de mantenedor, si el proyecto lo ajustó así) y no estar bloqueado.
+//
+// DELETE /api/v1/projects/{org}/{project}/wiki/pages/{slug}. Permiso del token: `project.land`.
+func (s *WikiService) DeletePage(ctx context.Context, org, project, slug string, baseRev int64, pageID string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/wiki/pages/{slug}", "org", org, "project", project, "slug", slug)
+	if err != nil {
+		return err
+	}
+	query := url.Values{}
+	query.Set("base_rev", formatInt(baseRev))
+	query.Set("page_id", pageID)
+	return s.c.do(ctx, "DELETE", urlPath, query, nil, nil, ro)
+}
+
+// GetPage: Leer una página.
+//
+// La versión vigente. Una dirección vieja da la página de ahora: su `slug` dice cuál es.
+//
+// GET /api/v1/projects/{org}/{project}/wiki/pages/{slug}. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *WikiService) GetPage(ctx context.Context, org, project, slug string, ro ...RequestOption) (*WikiDoc, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/wiki/pages/{slug}", "org", org, "project", project, "slug", slug)
+	if err != nil {
+		return nil, err
+	}
+	var result WikiDoc
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// GetVersion: Una versión de una página.
+//
+// Con su texto, si se conserva (`kept`).
+//
+// GET /api/v1/projects/{org}/{project}/wiki/pages/{slug}/versions/{rev}. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *WikiService) GetVersion(ctx context.Context, org, project, slug, rev string, ro ...RequestOption) (*WikiVersionDoc, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/wiki/pages/{slug}/versions/{rev}", "org", org, "project", project, "slug", slug, "rev", rev)
+	if err != nil {
+		return nil, err
+	}
+	var result WikiVersionDoc
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// WikiListHistoryOptions son los parámetros de consulta opcionales de Wiki.ListHistory; los vacíos no se mandan.
+type WikiListHistoryOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListHistory: Historia de una página.
+//
+// De la más nueva a la más vieja, con quién y por qué; como mucho 30 por tanda.
+//
+// GET /api/v1/projects/{org}/{project}/wiki/pages/{slug}/history. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *WikiService) ListHistory(ctx context.Context, org, project, slug string, opts *WikiListHistoryOptions, ro ...RequestOption) (*Page[WikiRevision], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/wiki/pages/{slug}/history", "org", org, "project", project, "slug", slug)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[WikiRevision]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListHistoryAll recorre todas las páginas de ListHistory con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *WikiService) ListHistoryAll(ctx context.Context, org, project, slug string, opts *WikiListHistoryOptions, ro ...RequestOption) iter.Seq2[WikiRevision, error] {
+	var o WikiListHistoryOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[WikiRevision], error) {
+		o.Cursor = cursor
+		return s.ListHistory(ctx, org, project, slug, &o, ro...)
+	})
+}
+
+// WikiListImagesOptions son los parámetros de consulta opcionales de Wiki.ListImages; los vacíos no se mandan.
+type WikiListImagesOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListImages: Imágenes de la wiki.
+//
+// Las más nuevas primero. `markdown` es lo que se escribe en una página para enseñarla.
+//
+// GET /api/v1/projects/{org}/{project}/wiki/images. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *WikiService) ListImages(ctx context.Context, org, project string, opts *WikiListImagesOptions, ro ...RequestOption) (*Page[WikiImage], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/wiki/images", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[WikiImage]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListImagesAll recorre todas las páginas de ListImages con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *WikiService) ListImagesAll(ctx context.Context, org, project string, opts *WikiListImagesOptions, ro ...RequestOption) iter.Seq2[WikiImage, error] {
+	var o WikiListImagesOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[WikiImage], error) {
+		o.Cursor = cursor
+		return s.ListImages(ctx, org, project, &o, ro...)
+	})
+}
+
+// WikiListPagesOptions son los parámetros de consulta opcionales de Wiki.ListPages; los vacíos no se mandan.
+type WikiListPagesOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+}
+
+// ListPages: Índice de la wiki.
+//
+// Las páginas por título. Las ocultas por moderación solo le salen a quien modera.
+//
+// GET /api/v1/projects/{org}/{project}/wiki/pages. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *WikiService) ListPages(ctx context.Context, org, project string, opts *WikiListPagesOptions, ro ...RequestOption) (*Page[WikiEntry], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/wiki/pages", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+	}
+	var result Page[WikiEntry]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListPagesAll recorre todas las páginas de ListPages con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *WikiService) ListPagesAll(ctx context.Context, org, project string, opts *WikiListPagesOptions, ro ...RequestOption) iter.Seq2[WikiEntry, error] {
+	var o WikiListPagesOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[WikiEntry], error) {
+		o.Cursor = cursor
+		return s.ListPages(ctx, org, project, &o, ro...)
+	})
+}
+
+// RestorePage: Volver a una versión.
+//
+// Crea una versión nueva con el texto de `rev`. `page_id` y `base_rev` como al editar. Pide rol de contribuidor o más (o de mantenedor, si el proyecto lo ajustó así) y no estar bloqueado.
+//
+// POST /api/v1/projects/{org}/{project}/wiki/pages/{slug}/restore. Permiso del token: `project.land`.
+func (s *WikiService) RestorePage(ctx context.Context, org, project, slug string, in WikiRestoreInput, ro ...RequestOption) (*WikiDoc, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/wiki/pages/{slug}/restore", "org", org, "project", project, "slug", slug)
+	if err != nil {
+		return nil, err
+	}
+	var result WikiDoc
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// WikiSearchOptions son los parámetros de consulta opcionales de Wiki.Search; los vacíos no se mandan.
+type WikiSearchOptions struct {
+	// Cuántos elementos por página: de 1 a 100 (30 por defecto).
+	Limit int64
+	// Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+	Cursor string
+	// De 2 a 100 caracteres, sin distinguir mayúsculas; con menos no busca.
+	Q string
+}
+
+// Search: Buscar en la wiki.
+//
+// En títulos y textos; como mucho 50 resultados.
+//
+// GET /api/v1/projects/{org}/{project}/wiki/search. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+func (s *WikiService) Search(ctx context.Context, org, project string, opts *WikiSearchOptions, ro ...RequestOption) (*Page[WikiHit], error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/wiki/search", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "limit", opts.Limit)
+		setQuery(query, "cursor", opts.Cursor)
+		setQuery(query, "q", opts.Q)
+	}
+	var result Page[WikiHit]
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// SearchAll recorre todas las páginas de Search con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.
+func (s *WikiService) SearchAll(ctx context.Context, org, project string, opts *WikiSearchOptions, ro ...RequestOption) iter.Seq2[WikiHit, error] {
+	var o WikiSearchOptions
+	if opts != nil {
+		o = *opts
+	}
+	return listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[WikiHit], error) {
+		o.Cursor = cursor
+		return s.Search(ctx, org, project, &o, ro...)
+	})
+}
+
+// UpdatePage: Editar o renombrar una página.
+//
+// `page_id` (el `id` que leíste) y `base_rev` (su `rev`) son obligatorios. Si la versión ya es otra, 409 `version_changed` (con `details.rev`). Lo que no mandes se queda como estaba; otro `title` cambia la dirección y la vieja redirige. Si tu página está ya en otra dirección, 409 `page_moved` con `details.slug`; si en esta hay otra y la tuya no aparece, 409 `page_changed`. En los tres casos no se guarda nada. Pide rol de contribuidor o más (o de mantenedor, si el proyecto lo ajustó así) y no estar bloqueado.
+//
+// PATCH /api/v1/projects/{org}/{project}/wiki/pages/{slug}. Permiso del token: `project.land`.
+func (s *WikiService) UpdatePage(ctx context.Context, org, project, slug string, in WikiEditInput, ro ...RequestOption) (*WikiDoc, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/wiki/pages/{slug}", "org", org, "project", project, "slug", slug)
+	if err != nil {
+		return nil, err
+	}
+	var result WikiDoc
+	if err := s.c.do(ctx, "PATCH", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// UsoDeLaAPIService agrupa las operaciones de «Uso de la API»: Cuántas peticiones hizo cada token y cada aplicación, para su dueño. Solo con un token personal o de agente sin límite de proyectos.
+type UsoDeLaAPIService struct{ c *Client }
+
+// UsoDeLaAPIAgentsUsageOptions son los parámetros de consulta opcionales de UsoDeLaAPI.AgentsUsage; los vacíos no se mandan.
+type UsoDeLaAPIAgentsUsageOptions struct {
+	// Cuántos días, contando hoy (1 a 30; por omisión 30).
+	Days int64
+}
+
+// AgentsUsage: Uso de los tokens de un agente.
+//
+// Para quien puede administrar el agente; el de una organización pide además org.read. A los demás, 404.
+//
+// GET /api/v1/agents/{handle}/usage. Permiso del token: `user.read`.
+func (s *UsoDeLaAPIService) AgentsUsage(ctx context.Context, handle string, opts *UsoDeLaAPIAgentsUsageOptions, ro ...RequestOption) (*AccountUsage, error) {
+	urlPath, err := expandPath("/api/v1/agents/{handle}/usage", "handle", handle)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "days", opts.Days)
+	}
+	var result AccountUsage
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// UsoDeLaAPIAppsUsageOptions son los parámetros de consulta opcionales de UsoDeLaAPI.AppsUsage; los vacíos no se mandan.
+type UsoDeLaAPIAppsUsageOptions struct {
+	// Cuántos días, contando hoy (1 a 30; por omisión 30).
+	Days int64
+}
+
+// AppsUsage: Uso total de una aplicación tuya.
+//
+// La suma de todas las personas que la usan, sin decir quiénes. Para su dueña o una dueña de la organización dueña (con org.read); a los demás, 404.
+//
+// GET /api/v1/apps/{client}/usage. Permiso del token: `user.read`.
+func (s *UsoDeLaAPIService) AppsUsage(ctx context.Context, client string, opts *UsoDeLaAPIAppsUsageOptions, ro ...RequestOption) (*AppUsage, error) {
+	urlPath, err := expandPath("/api/v1/apps/{client}/usage", "client", client)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "days", opts.Days)
+	}
+	var result AppUsage
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// UsoDeLaAPIUserUsageOptions son los parámetros de consulta opcionales de UsoDeLaAPI.UserUsage; los vacíos no se mandan.
+type UsoDeLaAPIUserUsageOptions struct {
+	// Cuántos días, contando hoy (1 a 30; por omisión 30).
+	Days int64
+}
+
+// UserUsage: Uso de tus tokens y aplicaciones.
+//
+// Cada token tuyo y cada aplicación que autorizaste, con sus errores, rechazos por límite y rutas más usadas (por patrón). Las cifras llegan con hasta 30 s de retraso.
+//
+// GET /api/v1/user/usage. Permiso del token: `user.read`.
+func (s *UsoDeLaAPIService) UserUsage(ctx context.Context, opts *UsoDeLaAPIUserUsageOptions, ro ...RequestOption) (*AccountUsage, error) {
+	urlPath, err := expandPath("/api/v1/user/usage")
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if opts != nil {
+		setQueryInt(query, "days", opts.Days)
+	}
+	var result AccountUsage
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }

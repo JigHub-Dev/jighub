@@ -40,3 +40,20 @@ func TestAprobarEnLaWebSegunElResponsableDelAgente(t *testing.T) {
 		})
 	}
 }
+
+// Si lo que jig retuvo es la unión de una propuesta, la tarjeta enlaza a sus cambios: lo retenido no tiene diff propio.
+func TestAprobacionDeUnaPropuestaEnlazaASusCambios(t *testing.T) {
+	e := newVivoEnv(t)
+	e.login(t)
+	const enlace = `href="/equipo/jig/propuestas/99/archivos"`
+	if b := body(e.get(t, "/equipo/jig/aprobaciones")); strings.Contains(b, enlace) {
+		t.Fatal("enlazó una propuesta que no existe")
+	}
+	if _, err := e.pool(t).Exec(context.Background(), `INSERT INTO proposals (project_id, number, title, base_tx, author_kind, author_name, pending_approval)
+		SELECT id, 99, 'Toca una zona', 1, 'user', 'bea', 'A3' FROM projects WHERE slug = 'jig'`); err != nil {
+		t.Fatal(err)
+	}
+	if b := body(e.get(t, "/equipo/jig/aprobaciones")); !strings.Contains(b, enlace) {
+		t.Fatal("falta el enlace a los cambios de la propuesta")
+	}
+}

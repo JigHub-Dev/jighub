@@ -67,21 +67,33 @@ func TestConversacionLargaSinSitio(t *testing.T) {
 	if code, obj, _ := f.send("POST", trunkBase+"/issues/2/comments", maint, `{"body":"breve"}`); code != http.StatusCreated {
 		t.Fatalf("comentario breve: %d %v", code, obj)
 	}
+	// Un hilo que pesa de por sí: releerlo tras responder pide sitio.
+	code, root, _ := f.send("POST", trunkBase+"/changes/2/comments", maint, `{"body":"`+long+`"}`)
+	if code != http.StatusCreated {
+		t.Fatalf("hilo largo: %d %v", code, root)
+	}
+	thread, _ := root["id"].(string)
+	for range 3 {
+		if code, obj, _ := f.send("POST", trunkBase+"/changes/2/comments", maint, `{"body":"`+long+`","thread_id":"`+thread+`"}`); code != http.StatusCreated {
+			t.Fatalf("respuesta larga: %d %v", code, obj)
+		}
+	}
 
 	free := fillHeavy(t)
-	big := []string{"/issues/1", "/changes/2/comments", "/changes/2/comments?limit=1", "/changes/2/reviews"}
+	big := []string{"/issues/1", "/changes/2/comments", "/changes/2/reviews"}
 	for _, p := range big {
 		code, obj, _, h := f.get(trunkBase+p, "")
 		if code != http.StatusServiceUnavailable || errCode(obj) != "server_busy" || h.Get("Retry-After") == "" {
 			t.Errorf("%s sin sitio: %d %v %v", p, code, obj, h)
 		}
 	}
-	for _, p := range []string{"/issues/2", "/changes/2"} {
+	// Una página de un solo comentario es pequeña aunque la conversación sea larga.
+	for _, p := range []string{"/issues/2", "/changes/2", "/issues/1?limit=1", "/changes/2/comments?limit=1"} {
 		if code, obj, _, _ := f.get(trunkBase+p, ""); code != http.StatusOK {
 			t.Errorf("%s sin sitio: %d %v", p, code, obj)
 		}
 	}
-	if code, obj, _ := f.send("POST", trunkBase+"/changes/2/comments", maint, `{"body":"ya guardado"}`); code != http.StatusCreated || obj["id"] == nil || obj["comments"] != nil {
+	if code, obj, _ := f.send("POST", trunkBase+"/changes/2/comments", maint, `{"body":"ya guardado","thread_id":"`+thread+`"}`); code != http.StatusCreated || obj["id"] == nil || obj["comments"] != nil {
 		t.Errorf("comentar sin sitio: %d %v", code, obj)
 	}
 	free()

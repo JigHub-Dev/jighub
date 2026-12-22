@@ -1,0 +1,58 @@
+package web
+
+import (
+	"jighub/internal/secciones"
+	"jighub/internal/web/ui"
+)
+
+// ---------- Organización → Proyectos nuevos ----------
+
+templ orgNewProjectsPage(vm OrgNewProjectsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@orgHeader(vm.OrgVM, "Proyectos nuevos", "Con qué empieza cada proyecto que se cree desde ahora en la organización. Los que ya existen no cambian.")
+			<section class="seccion" aria-labelledby="pn-t">
+				<h2 id="pn-t">Valores por omisión</h2>
+				if vm.Error != "" {
+					@ui.Flash("peligro", vm.Error)
+				}
+				<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/proyectos-nuevos") } novalidate>
+					<fieldset class="opciones">
+						<legend>Visibilidad</legend>
+						@newProjectRadio("", "Sin ajuste", "Se propone «Privado».", vm.Visibility)
+						@newProjectRadio("private", "Privado", "Solo quien tenga acceso al proyecto.", vm.Visibility)
+						@newProjectRadio("internal", "Interno", "Toda la organización lo lee.", vm.Visibility)
+						@newProjectRadio("public", "Público", "Cualquiera lo lee. Solo en organizaciones públicas.", vm.Visibility)
+					</fieldset>
+					<p class="campo-ayuda">Es la que sale marcada al crear un proyecto y la que vale si no se dice otra. Nunca hace un proyecto más visible que su origen (importado, migrado, traído, derivado o de una plantilla) ni salta las reglas de la organización.</p>
+					<fieldset class="opciones">
+						<legend>Secciones apagadas</legend>
+						@newProjectSection(vm, secciones.Issues, "Lista, tablero, hitos, preguntas de los agentes y cola de trabajo. Apagados, lo que entre al tronco no los cierra ni los enlaza.")
+						@newProjectSection(vm, secciones.Wiki, "Las páginas, su historia y sus imágenes.")
+						@newProjectSection(vm, secciones.Discussions, "El foro por categorías y su feed.")
+					</fieldset>
+					<p class="campo-ayuda">Los proyectos nuevos nacen sin las que marques; quien administra cada uno puede encenderlas en sus ajustes. Si una migración trae contenido para una de ellas, en ese proyecto se deja encendida y lo dice.</p>
+					@ui.TextArea(ui.FieldProps{ID: "pn-etiquetas", Name: "etiquetas", Label: "Etiquetas de issue", Value: vm.Labels, Optional: true, Rows: 10, Hint: "Una por línea: nombre, color en seis cifras hexadecimales, descripción. Sustituyen a las de fábrica en los proyectos nuevos; vacío, las de fábrica."})
+					<p class="campo-ayuda"><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/proyectos-nuevos?de=fabrica") }>Partir de las de fábrica</a> (rellena el cuadro, no guarda). «Para empezar» busca las etiquetas «buen primer cambio» y «apto para agentes».</p>
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit"})
+					</div>
+				</form>
+			</section>
+		</div>
+	}
+}
+
+templ newProjectSection(vm OrgNewProjectsVM, s secciones.Section, hint string) {
+	<label class="opcion">
+		<input type="checkbox" name="apagada" value={ string(s) } checked?={ vm.off(s) }/>
+		<span>{ s.Name() }<small>{ hint }</small></span>
+	</label>
+}
+
+templ newProjectRadio(value, label, hint, current string) {
+	<label class="opcion">
+		<input type="radio" name="visibilidad" value={ value } checked?={ value == current }/>
+		<span>{ label }<small>{ hint }</small></span>
+	</label>
+}

@@ -25,8 +25,29 @@ type RichOptions struct {
 	// Tasks, si no es nil, vuelve marcables las casillas `- [ ]`: cada una sale como un botón de envío ligado a un
 	// formulario que el propio HTML trae al final.
 	Tasks *TaskForm
+	// Subs son los sub-issues del issue cuya descripción se pinta: la casilla que empieza por «#N» de uno de ellos se ve marcada
+	// según su estado, sin tocar el texto. Lista ordenada por número (y no un mapa): la petición al pintor es la clave de su caché.
+	Subs []SubTask
 	// Suggest, si no es nil, vuelve un cambio sugerido cada bloque ```suggestion (solo tiene sentido en un comentario por línea).
 	Suggest *Suggest
+	// Wiki, si no es nil, activa los enlaces `[[Título]]` y resuelve las direcciones relativas contra la wiki (wiki.go).
+	Wiki *WikiLinks
+}
+
+// SubTask es un sub-issue para pintar la casilla que lo nombra.
+type SubTask struct {
+	N      uint64
+	Closed bool
+}
+
+// SubState busca el sub-issue número n en la lista; ok dice si está.
+func SubState(subs []SubTask, n uint64) (closed, ok bool) {
+	for _, s := range subs {
+		if s.N == n {
+			return s.Closed, true
+		}
+	}
+	return false, false
 }
 
 // TaskForm describe el formulario con el que se marcan las casillas de un texto.
@@ -34,6 +55,8 @@ type TaskForm struct {
 	ID     string // id del <form> que se emite («tarea-<id del comentario>»)
 	Action string // URL del POST que alterna una casilla
 	Rev    int    // revisión del texto mostrado: el servidor rechaza el envío si el texto ya cambió
+	// Convert, si no está vacío, pone en cada casilla sin marcar un botón que la envía ahí para volverla sub-issue.
+	Convert string
 }
 
 var (
@@ -94,10 +117,12 @@ func (richExtension) Extend(m goldmark.Markdown) {
 		parser.WithBlockParsers(util.Prioritized(detailsParser{}, 650)),
 		mathParsers(),
 		mathInlineParsers(),
+		parser.WithInlineParsers(util.Prioritized(wikiParser{}, 199)), // antes que los enlaces (200)
 		parser.WithASTTransformers(
 			util.Prioritized(optsTransformer{}, 100),
 			util.Prioritized(alertTransformer{}, 800),
 			util.Prioritized(urlTransformer{}, 850),
+			util.Prioritized(wikiTransformer{}, 855),
 			util.Prioritized(imageTransformer{}, 860),
 			util.Prioritized(emojiTransformer{}, 950),
 			util.Prioritized(taskTransformer{}, 960),
@@ -121,6 +146,7 @@ var rich = goldmark.New(
 			extension.WithFootnoteBacklinkHTML(`<span aria-hidden="true">&#x21a9;&#xfe0e;</span><span class="sr">Volver al texto</span>`),
 		),
 		refExtension{},
+		autolinkExtension{},
 		richExtension{},
 	),
 	goldmark.WithRendererOptions(html.WithHardWraps()),
@@ -145,6 +171,9 @@ func renderRich(src []byte, l Linker, o RichOptions) (string, error) {
 		pc := parser.NewContext()
 		if l != nil {
 			pc.Set(keyLinker, l)
+		}
+		if a, ok := l.(Autolinker); ok {
+			pc.Set(keyAutolinks, a.Autolinks())
 		}
 		st = &richState{RichOptions: o}
 		pc.Set(keyOpts, st)

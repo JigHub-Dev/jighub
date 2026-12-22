@@ -37,28 +37,32 @@ func init() {
 		ops   []string
 	}{
 		{opScope{class: scope.Read}, []string{
-			"ping", "projects", "health", "log", "show", "diff", "cat", "tree", "blame", "why", "search", "events", "board", "queue",
+			"ping", "projects", "log", "show", "diff", "cat", "tree", "blame", "why", "search", "events", "board", "queue",
 			"runs", "tests", "folders", "concerns", "verify_status", "approvals", "approval", "approval_policy", "zone_for",
 			"git_mirror", "git_index", "markers", "trunks", "derivatives", "project_info", "import_status", "stats", "cuts",
 			"notices", "usage",
 		}},
 		{opScope{class: scope.Read, also: scope.Create}, []string{"project_copy"}},
-		// jig pide `land` para `authorship` aunque solo se liste: sin una persona no se lee.
-		{opScope{class: scope.Land, by: byPerson}, []string{"land", "revert", "blob_missing", "blob_put", "cuts_resolve", "authorship"}},
+		{opScope{class: scope.Land, by: byPerson}, []string{"land", "blob_missing", "blob_put", "cuts_resolve"}},
+		// Lo que responde `revert` (sobre todo su ensayo) es la historia del proyecto: jig pide además leerlo.
+		{opScope{class: scope.Land, own: scope.Read, by: byPerson}, []string{"revert"}},
 		{opScope{class: scope.Trunk, by: byPerson}, []string{"graft", "trunk_create", "trunk_close", "mark_create", "mark_move", "mark_delete"}},
-		{opScope{class: scope.Approve, by: byPerson}, []string{"approve", "reject", "run_approve"}},
+		{opScope{class: scope.Approve, by: byPerson}, []string{"approve", "reject"}},
 		// La copia de una revisión posterior: jig la firma con quien diga el token.
 		{opScope{class: scope.Note, by: byPerson}, []string{"note"}},
 		{opScope{class: scope.Create}, []string{"project_create"}},
-		// Sin `admin` sobre el proyecto que crea, jig solo deja importar desde `[intake] import_roots` o https, y jighub importa de la
-		// carpeta donde clonó. Vale solo para ese proyecto.
-		{opScope{class: scope.Create, own: scope.Admin}, []string{"git_import"}},
+		// Un jigd que solo aloja (`host_only`) no lee una carpeta suya para nadie que llegue por red sin `all:admin` (jig @321), y jighub
+		// importa de la carpeta donde clonó. El emisor lo firma solo para una importación que él mismo comprueba (jigdauth/importar.go);
+		// los permisos del proyecto van para atar el token a su nombre.
+		{opScope{class: scope.Create, own: scope.Admin, also: scope.Admin}, []string{"git_import"}},
 		{opScope{class: scope.Admin}, []string{"git_push", "verify_cancel"}},
 		{opScope{class: scope.Admin, by: byEither}, []string{"project_access", "project_delete"}},
 		// El tope de disco lo decide jighub, también cuando la petición que lo provoca es de una persona. De quién es un proyecto
 		// (qué runners lo prueban), también: jig se lo pide a quien administra el servidor.
-		{opScope{class: scope.Admin, also: scope.Admin}, []string{"project_quota", "project_org"}},
+		{opScope{class: scope.Admin, also: scope.Admin}, []string{"project_quota", "project_group"}},
 		{opScope{class: scope.Runners}, []string{"runner_revoke"}},
+		// La cola de tareas: una clase estrecha que no deja hacer nada más (tareas.go). La firma el servicio: también hay disparadores.
+		{opScope{class: scope.Jobs}, []string{"job_submit", "job_status", "job_cancel"}},
 	}
 	for _, r := range rows {
 		for _, op := range r.ops {

@@ -36,6 +36,20 @@ type Rights struct {
 // Reopen es ErrState. Con el bloqueo, quien lo abrió tampoco edita sus comentarios (EditComments). Cerrarlo sí puede: la pantalla le avisa antes de que no podrá reabrirlo.
 // Que la cuenta pueda comentar en el proyecto lo comprueba quien llama.
 func (s *Service) RightsOf(ctx context.Context, p conv.Project, i Issue, actor conv.Actor, triage bool) (Rights, error) {
+	r, err := s.rightsOf(ctx, p, i, actor, triage)
+	if err != nil || i.Open() {
+		return r, err
+	}
+	// Convertido en discusión no se reabre, tampoco con triaje: el trabajo sigue allí.
+	if err := s.notConverted(ctx, p, i.Number); errors.Is(err, ErrConverted) {
+		r.Reopen, r.NeedsReason = err, false
+	} else if err != nil {
+		return Rights{}, err
+	}
+	return r, nil
+}
+
+func (s *Service) rightsOf(ctx context.Context, p conv.Project, i Issue, actor conv.Actor, triage bool) (Rights, error) {
 	var r Rights
 	if i.Open() {
 		r.Reopen = ErrState

@@ -94,6 +94,11 @@ type sweepImportsWorker struct {
 	svc *onboarding.Service
 }
 
+// Timeout: borrar de jig lo que dejó una importación incluye su respaldo, que pasa del minuto que River concede por omisión.
+func (*sweepImportsWorker) Timeout(*river.Job[SweepImportsArgs]) time.Duration {
+	return 30 * time.Minute
+}
+
 func (w *sweepImportsWorker) Work(ctx context.Context, _ *river.Job[SweepImportsArgs]) error {
 	w.svc.Sweep(ctx)
 	return nil

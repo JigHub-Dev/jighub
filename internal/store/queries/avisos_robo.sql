@@ -51,7 +51,7 @@ ORDER BY m.id
 LIMIT $1;
 
 -- name: MarkSecurityMailSent :exec
-UPDATE security_mails SET sent_at = now() WHERE id = $1;
+UPDATE security_mails SET sent_at = now(), address = CASE WHEN href = 'baja' THEN '' ELSE address END WHERE id = $1;
 
 -- name: PurgeFormerSecurityAddresses :exec
 -- Pasada una semana se olvidan, salvo que todavía las necesite un aviso de seguridad sin enviar.

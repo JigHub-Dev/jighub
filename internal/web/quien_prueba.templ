@@ -14,7 +14,7 @@ templ conectarMaquina(puede bool) {
 func troncoIntro(st Status) string {
 	const inicio, verde = "El tronco es la historia del proyecto: cada cambio entra con un número", " «Verde» es el último que pasó las pruebas."
 	if st.sinRunner() {
-		return inicio + ". " + jigd.SinRunner
+		return inicio + ". " + st.avisoSinRunner()
 	}
 	if st.Prueba == jigd.PruebasNadie {
 		return inicio + ". " + jigd.SinVerificacion
@@ -33,6 +33,9 @@ func troncoIntro(st Status) string {
 // porQueSinProbar completa «N sin probar».
 func porQueSinProbar(st Status) string {
 	if st.sinRunner() {
+		if st.SinConexion {
+			return ": aquí todavía no se pueden conectar máquinas de pruebas"
+		}
 		return ", no hay ningún runner conectado"
 	}
 	switch st.Prueba {

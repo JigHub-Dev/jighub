@@ -27,6 +27,13 @@ WITH RECURSIVE down AS (
     SELECT ip.child_id, down.depth + 1 FROM down JOIN issue_parents ip ON ip.parent_id = down.id WHERE down.depth < 32
 ) SELECT COALESCE(max(down.depth), 1)::integer AS height FROM down;
 
+-- Los cerrados como duplicado de este issue. Uno que se transfirió ya no vive aquí. Uno más que el tope, para saber que hay más.
+-- name: ListDuplicatesOf :many
+SELECT d.number, d.title, d.state, d.close_reason FROM issues d
+WHERE d.project_id = sqlc.arg(project_id) AND d.duplicate_of = sqlc.arg(number)::integer
+  AND NOT EXISTS (SELECT 1 FROM issue_transfers t WHERE t.from_project_id = d.project_id AND t.from_number = d.number)
+ORDER BY d.number LIMIT 101;
+
 -- name: ListIssueChildren :many
 SELECT c.id, c.number, c.title, c.state, c.close_reason FROM issue_parents ip JOIN issues c ON c.id = ip.child_id
 WHERE ip.parent_id = $1 ORDER BY c.number;

@@ -1,0 +1,115 @@
+package web
+
+import (
+	"jighub/internal/onboarding"
+	"jighub/internal/web/ui"
+)
+
+// Espejo saliente (docs/diseno/ESPEJO-SALIENTE.md): la pestaña «Envío a git» de los ajustes del proyecto.
+
+templ pushMirrorPage(vm PushMirrorVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de { vm.Ref.Project.Name }</h1>
+					<p>Envía cada cambio del tronco a un repositorio git tuyo.</p>
+				</div>
+			</header>
+			@projSettingsTabs(vm.ProjectSettingsVM)
+			<section class="seccion" aria-labelledby="env-t">
+				<h2 id="env-t">Envío a un repositorio git</h2>
+				@ui.Flash("aviso", "El código de este proyecto sale de esta instalación: el tronco principal entero, con su historia, se copia al servidor que indiques, y quien pueda leer allí podrá leerlo.")
+				if vm.Private {
+					<p><strong>Este proyecto no es público</strong>: con el envío, su código queda además en otro sitio, donde mandan los permisos de allí y no los de este proyecto.</p>
+				}
+				<p class="mut">
+					Cada cambio que entra en el tronco (@N) llega solo al destino como una confirmación, para que sigan funcionando los despliegues
+					y las integraciones que ya tienes en GitHub, GitLab u otro servidor de git. Nunca se fuerza: el destino tiene que estar vacío o
+					contener solo lo que envió este proyecto. Si alguien confirma allí, el envío se para y lo dice.
+				</p>
+				if vm.Off != "" {
+					@ui.Flash("aviso", vm.Off)
+				}
+				if vm.Enabled {
+					@pushMirrorPanel(vm)
+				} else if vm.Off == "" && vm.CanAccess {
+					@pushMirrorForm(vm)
+				} else if vm.Off == "" {
+					<p>Solo un dueño del proyecto puede configurar el envío.</p>
+				}
+			</section>
+			if vm.PublicKey != "" {
+				<section class="seccion imp" aria-labelledby="env-llave-t">
+					<h2 id="env-llave-t">Clave de despliegue</h2>
+					<p>
+						El envío entra por ssh con esta clave. Tiene que estar en { vm.KeyPlace }, con permiso de escritura.
+						if vm.KeyHref != "" {
+							<a href={ templ.SafeURL(vm.KeyHref) } rel="noreferrer" target="_blank">Abrir esa pantalla</a>
+						}
+					</p>
+					@ssoAddress(vm.PublicKey, "la clave pública", "Clave copiada")
+				</section>
+			}
+			if vm.Enabled {
+				<div class="zona-peligro">
+					<p>Apagar el envío borra el destino y el token guardado. Lo ya enviado sigue en el destino.</p>
+					<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/envio/apagar") }>
+						@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Apagar el envío", Type: "submit"})
+					</form>
+				</div>
+			}
+		</div>
+	}
+}
+
+templ pushMirrorForm(vm PushMirrorVM) {
+	<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/envio") } autocomplete="off" novalidate>
+		@ui.TextInput(ui.FieldProps{ID: "v-url", Name: "url", Label: "Dirección del repositorio de destino", Required: true, Placeholder: "https://github.com/organizacion/proyecto.git", Hint: "Mejor uno vacío. https o ssh (git@host:organizacion/proyecto.git)."})
+		@ui.TextInput(ui.FieldProps{ID: "v-rama", Name: "rama", Label: "Rama de destino", Value: "main", Required: true})
+		@ui.Field(ui.FieldProps{ID: "v-token", Label: "Token con permiso de escritura", Optional: true, Hint: "Obligatorio por https. Dale acceso solo a ese repositorio. Se guarda cifrado y nunca vuelve a esta página. Por ssh se usa la clave de despliegue del proyecto."}) {
+			<input class="entrada mono" id="v-token" name="token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="v-token-ayuda"/>
+		}
+		<div class="form-acciones">
+			@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Enviar el código a este destino", Type: "submit"})
+		</div>
+	</form>
+}
+
+templ pushMirrorPanel(vm PushMirrorVM) {
+	<div class="imp">
+		<div class="imp-cab">
+			@ui.Pill(vm.Pill, vm.PillLabel)
+			<p class="imp-estado" role="status">
+				if vm.M.LastTx > 0 {
+					<span>
+						{ "Último enviado: @" + itoaC(int(vm.M.LastTx)) + ", " }
+						@ui.TimeEl(vm.LastSent)
+					</span>
+				} else {
+					<span>Todavía no se envió nada.</span>
+				}
+			</p>
+		</div>
+		<p class="mut">Destino <span class="mono">{ vm.M.Url }</span>, rama <span class="mono">{ vm.M.Branch }</span>.</p>
+		if vm.Paused && vm.M.PauseReason == onboarding.PauseKey {
+			@ui.Flash("aviso", "Falta un paso: añade la clave de despliegue al destino, con permiso de escritura, y pulsa «Reintentar».")
+		} else if vm.M.Error != "" {
+			@ui.Flash("peligro", vm.M.Error)
+		} else if vm.Paused {
+			@ui.Flash("aviso", "El envío está parado. Revisa el destino y reinténtalo.")
+		}
+		if vm.Off == "" {
+			<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/envio/reintentar") } class="form form-ancho" autocomplete="off">
+				if !vm.BySSH && vm.CanAccess {
+					@ui.Field(ui.FieldProps{ID: "r-token", Label: "Token nuevo", Optional: true, Hint: "Solo si cambió: reemplaza al guardado."}) {
+						<input class="entrada mono" id="r-token" name="token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="r-token-ayuda"/>
+					}
+				}
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Reintentar", Icon: "refresh-cw", Type: "submit", Disabled: vm.Running})
+				</div>
+			</form>
+		}
+	</div>
+}

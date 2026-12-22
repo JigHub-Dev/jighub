@@ -15,14 +15,13 @@ func sinceText(prev string) string {
 	return "desde " + prev
 }
 
-func relCounts(r releases.Release) string {
-	n := r.Summary.Total
+func relCounts(n, tasks int) string {
 	if n == 0 {
 		return "sin cambios nuevos"
 	}
 	t := plural(n, "cambio", "cambios")
-	if k := len(r.Summary.Tasks); k > 0 {
-		t += " en " + plural(k, "tarea", "tareas")
+	if tasks > 0 {
+		t += " en " + plural(tasks, "tarea", "tareas")
 	}
 	return t
 }
@@ -90,6 +89,9 @@ templ relListView(vm RelListVM) {
 					<p>Una versión es un marcador fijo del tronco más sus notas y sus archivos. <code>jig release</code> no es una versión: solo libera la carpeta de un agente.</p>
 				</div>
 				<div class="pagina-acciones">
+					if vm.Page.User != nil {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Avisarme", Href: vm.Proj.Base() + "/avisos-de-version", Icon: "bell"})
+					}
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Marcadores", Href: vm.Proj.Base() + "/troncos#marcadores", Icon: "tag"})
 					if vm.CanLand {
 						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nueva versión", Href: vm.Base + "/nueva", Icon: "plus"})
@@ -104,7 +106,7 @@ templ relListView(vm RelListVM) {
 					<span class="mut">Ordenar por fecha:</span>
 					<a href={ templ.SafeURL(vm.Base) } aria-current={ boolStr(vm.Order == "nuevas") }>más nuevas primero</a>
 					<a href={ templ.SafeURL(vm.Base + "?orden=antiguas") } aria-current={ boolStr(vm.Order == "antiguas") }>más antiguas primero</a>
-					if len(vm.Items) > 1 {
+					if len(vm.Items) > 1 || vm.Prev != "" {
 						<a class="rel-orden-comp" href={ templ.SafeURL(vm.Base + "/comparar") }>Comparar dos versiones</a>
 					}
 				</p>
@@ -117,7 +119,7 @@ templ relListView(vm RelListVM) {
 							</div>
 							<p class="rel-meta">
 								<a class="mono" href={ templ.SafeURL(txHref(vm.Proj.Base(), it.R.Tx)) }>{ txs(it.R.Tx) }</a>
-								<span>{ relCounts(it.R) }</span>
+								<span>{ relCounts(it.Changes, it.Tasks) }</span>
 								if it.R.PrevTag != "" {
 									<span>desde { it.R.PrevTag }</span>
 								}
@@ -125,6 +127,9 @@ templ relListView(vm RelListVM) {
 									@ui.TimeEl(it.R.Published)
 								}
 								<span>por { it.R.CreatedBy }</span>
+								if it.Latest && relSinceCount(it.R, vm.Status) > 0 {
+									<a href={ templ.SafeURL(relSinceHref(vm.Proj.Base(), it.R, vm.Status)) }>{ relSinceText(relSinceCount(it.R, vm.Status)) }</a>
+								}
 							</p>
 							if len(it.Assets) > 0 || len(it.Attachments) > 0 {
 								<p class="rel-archivos">
@@ -141,6 +146,16 @@ templ relListView(vm RelListVM) {
 						</li>
 					}
 				</ul>
+				if vm.Prev != "" || vm.Next != "" {
+					<nav class="paginas" aria-label="Páginas de versiones">
+						if vm.Prev != "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Página anterior", Href: vm.Prev})
+						}
+						if vm.Next != "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Página siguiente", Href: vm.Next})
+						}
+					</nav>
+				}
 			}
 		</div>
 	}
@@ -153,9 +168,12 @@ templ relFormView(vm RelFormVM) {
 				<div>
 					<h1>Nueva versión</h1>
 					<p>
-						Fija un nombre en un { "@N" } del tronco. Las notas incluyen solas los cambios que entraron { sinceText(vm.PrevTag) }, agrupados
-						por tarea y etiqueta.
+						Fija un nombre en un { "@N" } del tronco. Las notas vienen ya escritas con lo que entró { sinceText(vm.PrevTag) }, agrupado
+						por etiqueta: cámbialas como quieras. Nada se publica hasta que lo pidas.
 					</p>
+					if vm.CanSettings {
+						<p><a href={ templ.SafeURL(vm.Proj.Base() + "/ajustes/notas-de-version") }>Qué etiquetas forman sección</a></p>
+					}
 				</div>
 			</header>
 			if vm.Alert != "" {
@@ -189,7 +207,15 @@ templ relFormView(vm RelFormVM) {
 					<label for="v-notas">Notas <span class="opcional">(markdown, opcional)</span></label>
 					<textarea class="entrada" id="v-notas" name="notas" rows="8" maxlength="100000" placeholder="Qué trae esta versión, lo que hay que saber al actualizar.">{ vm.Notes }</textarea>
 				</div>
+				@relGenerateRow("v-desde", vm.Tags, vm.Since, vm.Notice)
+				if vm.AutoNotes != "" {
+					<input type="hidden" name="notas_auto" value={ vm.AutoNotes }/>
+					<input type="hidden" name="cambio_auto" value={ vm.AutoTx }/>
+				}
 				<label class="prop-borrar"><input type="checkbox" name="preliminar" value="1" checked?={ vm.Pre }/> <span>Es preliminar (no cuenta como la última versión)</span></label>
+				if vm.CanAnnounce {
+					@relAnnounceBox(vm.Announce)
+				}
 				<div class="form-acciones">
 					<button class="btn btn-primario" type="submit" name="accion" value="publicar">Publicar</button>
 					<button class="btn btn-secundario" type="submit" name="accion" value="borrador">Guardar borrador</button>
@@ -198,6 +224,26 @@ templ relFormView(vm RelFormVM) {
 			</form>
 		</div>
 	}
+}
+
+// relGenerateRow es «Generar notas» y desde qué versión. Es un envío del mismo formulario: no guarda nada.
+templ relGenerateRow(id string, tags []string, chosen, notice string) {
+	<div class="campo">
+		<label for={ id }>Generar las notas desde</label>
+		<div class="form-acciones">
+			<select class="entrada" id={ id } name="desde">
+				<option value="">La versión anterior</option>
+				for _, t := range tags {
+					<option value={ t } selected?={ t == chosen }>{ t }</option>
+				}
+			</select>
+			<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="generar" formnovalidate>@ui.Icon("list")<span>Generar notas</span></button>
+		</div>
+		<p class="campo-ayuda">Añade un borrador con las propuestas unidas, los issues cerrados, los demás cambios y sus autores.</p>
+		if notice != "" {
+			<p class="prop-aviso" role="status">@ui.Icon("info")<span>{ notice }</span></p>
+		}
+	</div>
 }
 
 // ---------- una versión ----------
@@ -218,10 +264,10 @@ templ relPageView(vm RelVM) {
 			<header class="pagina-cab cambio-cab">
 				<div>
 					<p class="cambio-id">@relTag(vm.R, vm.Latest)</p>
-					<h1>{ vm.R.Title }</h1>
+					<h1>@autolinked(vm.R.Title, vm.Autolinks)</h1>
 					<p class="cambio-meta">
 						<span>apunta a <a class="mono" href={ templ.SafeURL(txHref(vm.Proj.Base(), vm.R.Tx)) }>{ txs(vm.R.Tx) }</a></span>
-						<span>{ relCounts(vm.R) }</span>
+						<span>{ relCounts(vm.R.Summary.Total, len(vm.R.Summary.Tasks)) }</span>
 						if !vm.R.Published.IsZero() {
 							@ui.TimeEl(vm.R.Published)
 						}
@@ -234,11 +280,19 @@ templ relPageView(vm RelVM) {
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Qué cambió desde " + vm.R.PrevTag, Href: vm.DiffHref, Icon: "git-compare", Small: true})
 					}
 					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Comparar con otra", Href: vm.Base + "/comparar?a=" + qs(vm.R.Tag), Icon: "git-compare", Small: true})
+					@relDiscussionActions(vm)
 				</div>
 			</header>
 			if vm.Alert != "" {
 				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
 			}
+			if vm.Locked != "" {
+				<p class="prop-aviso">
+					@ui.Icon("lock")
+					<span>El nombre está protegido por <code>{ vm.Locked }</code>: el título, las notas y los adjuntos de esta versión solo los cambia quien mantiene el proyecto.</span>
+				</p>
+			}
+			@relSince(vm.Base, vm.Proj.Base(), vm.R, vm.Status, vm.CanLand)
 			<div class="cambio-cols">
 				<div class="cambio-col">
 					if vm.R.Draft && vm.CanLand {
@@ -248,6 +302,9 @@ templ relPageView(vm RelVM) {
 						</p>
 						<div class="prop-acciones">
 							<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.R.Tag + "/publicar") }>
+								if vm.Social.CanAnnounce {
+									@relAnnounceBox(false)
+								}
 								<button class="btn btn-primario" type="submit">Publicar</button>
 							</form>
 							<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.R.Tag + "/borrar") }>
@@ -261,7 +318,7 @@ templ relPageView(vm RelVM) {
 						} else {
 							<p class="mut">Esta versión no tiene notas escritas; abajo está lo que cambió.</p>
 						}
-						if vm.CanLand {
+						if vm.CanChange {
 							<details class="editor desc-editor" open?={ vm.Edit != nil }>
 								<summary class="btn btn-secundario btn-pequeno">@ui.Icon("pencil")<span>Editar las notas</span></summary>
 								<form class="form-com" method="post" action={ templ.SafeURL(vm.Base + "/" + vm.R.Tag + "/editar") }>
@@ -280,9 +337,13 @@ templ relPageView(vm RelVM) {
 									<div class="form-acciones">
 										<button class="btn btn-primario btn-pequeno" type="submit">Guardar</button>
 									</div>
+									@relGenerateRow("e-desde", vm.Older, vm.editFields().Since, vm.editFields().Notice)
 								</form>
 							</details>
 						}
+					}
+					if len(vm.Social.Reactions.Reactions) > 0 || vm.Social.Talk.X.CanComment {
+						@relReactions(vm)
 					}
 					@relChanges(vm)
 				</div>
@@ -327,6 +388,9 @@ templ relPageView(vm RelVM) {
 									<button class="btn btn-fantasma btn-pequeno" type="submit">Volver a preparar los que fallaron</button>
 								</form>
 							}
+						}
+						if vm.LastBase != "" && len(vm.Assets) > 0 {
+							<p class="rel-suma mut">Para un guion, el código de la última versión está siempre en <a href={ templ.SafeURL(vm.LastBase + "codigo.tar.gz") } hx-boost="false"><code>{ vm.LastBase + "codigo.tar.gz" }</code></a>. Vale también <code>codigo.zip</code>, o el nombre de un adjunto.</p>
 						}
 					}
 					@relAttachments(vm)
@@ -387,7 +451,7 @@ templ relPageView(vm RelVM) {
 }
 
 templ relAttachments(vm RelVM) {
-	if len(vm.Attach) > 0 || vm.CanLand {
+	if len(vm.Attach) > 0 || vm.CanChange {
 		@ui.Panel(ui.PanelProps{Title: "Adjuntos"}) {
 			if len(vm.Attach) == 0 {
 				<p class="mut">Esta versión no tiene adjuntos: binarios compilados, firmas…</p>
@@ -401,7 +465,7 @@ templ relAttachments(vm RelVM) {
 							</div>
 							<p class="rel-suma"><span class="mut">SHA-256</span> <code>{ a.SHA256 }</code> <a href={ templ.SafeURL(attachHref(vm.Base, vm.R.Tag, a.Name) + ".sha256") } hx-boost="false">.sha256</a></p>
 							<p class="rel-suma mut">subido por { a.UploadedBy } <span class="rel-adj-fecha">@ui.TimeEl(a.UploadedAt)</span></p>
-							if vm.CanLand {
+							if vm.CanChange {
 								<form class="prop-mover" method="post" action={ templ.SafeURL(vm.Base + "/" + vm.R.Tag + "/adjuntos/" + a.ID.String() + "/borrar") }>
 									<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ "¿Borrar el adjunto «" + a.Name + "»? Quien lo tenga enlazado ya no podrá bajarlo." }>@ui.Icon("trash-2")<span>Borrar</span></button>
 								</form>
@@ -411,7 +475,7 @@ templ relAttachments(vm RelVM) {
 				</ul>
 				@reportLink(vm.Base + "/" + vm.R.Tag)
 			}
-			if vm.CanLand {
+			if vm.CanChange {
 				<form class="form-com rel-subir" method="post" enctype="multipart/form-data" hx-boost="false" action={ templ.SafeURL(vm.Base + "/" + vm.R.Tag + "/adjuntos") }>
 					<div class="campo">
 						<label for="adj-archivo">Subir archivos</label>

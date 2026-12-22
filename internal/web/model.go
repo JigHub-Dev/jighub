@@ -24,6 +24,7 @@ type Status struct {
 	GreenScope string
 	Unverified int
 	Incident   bool
+	Held       int // cambios retenidos sin revertir (jigd.Held)
 	Verifying  bool
 	Busy       int
 	Folders    []jigd.Folder
@@ -32,6 +33,8 @@ type Status struct {
 	VerifyOn   bool
 	VerifyMode string       // manual | idle | continuous
 	Prueba     jigd.Pruebas // quién prueba lo que entra; decide qué se puede prometer
+
+	SinConexion bool // desde esta instalación todavía no se puede conectar ninguna máquina de pruebas
 }
 
 // loadStatus pide `folders` y `verify_status` a jigd; se guarda unos segundos porque la franja se sondea.
@@ -41,7 +44,7 @@ func (s *Server) loadStatus(ctx context.Context, p store.Project) (Status, error
 		if err != nil {
 			return Status{}, err
 		}
-		st := Status{Tip: f.Tip, Unverified: f.Trunk.Unverified, Verifying: f.Trunk.Verifying, Busy: f.Busy(), Folders: f.Folders, Reverts: map[uint64]uint64{}, ByVerifier: map[uint64]bool{}}
+		st := Status{SinConexion: s.jigAccess().unreachable(), Tip: f.Tip, Unverified: f.Trunk.Unverified, Verifying: f.Trunk.Verifying, Busy: f.Busy(), Folders: f.Folders, Reverts: map[uint64]uint64{}, ByVerifier: map[uint64]bool{}}
 		if f.Trunk.Green != nil {
 			st.Green = *f.Trunk.Green
 		}
@@ -58,6 +61,7 @@ func (s *Server) loadStatus(ctx context.Context, p store.Project) (Status, error
 		st.Prueba = jigd.QuienPrueba(ctx, v, err, runners.TestersOf(s.q), p.ID)
 		if err == nil {
 			st.VerifyOn = v.Enabled
+			st.Held = len(v.Held)
 			st.VerifyMode = v.Mode
 			for _, r := range v.Reverts {
 				st.Reverts[r.Tx] = r.RevertTx
@@ -85,11 +89,19 @@ func (st Status) pendienteSinRunner() bool {
 	return st.sinRunner() && (st.Green == 0 || st.Unverified > 0)
 }
 
+// avisoSinRunner es la frase de sinRunner: no habla de conectar un runner donde no se puede.
+func (st Status) avisoSinRunner() string {
+	if st.SinConexion {
+		return jigd.SinMaquinas
+	}
+	return jigd.SinRunner
+}
+
 // porQueSigueSinProbar explica un @N sin cubrir. Solo con PruebasSolas está en cola: en lo demás no hay turno que esperar.
 func (st Status) porQueSigueSinProbar() string {
 	switch {
 	case st.sinRunner():
-		return jigd.SinRunner
+		return st.avisoSinRunner()
 	case st.Prueba == jigd.PruebasNadie:
 		return jigd.SinVerificacion
 	case st.Prueba == jigd.PruebasAlConectar:
@@ -262,6 +274,8 @@ type Change struct {
 	Tip        uint64
 	LinksOut   []jigd.Link
 	LinksIn    []jigd.Link
+	// Autolinks son las referencias automáticas del proyecto (referencias.go).
+	Autolinks []md.Autolink
 }
 
 func (s *Server) loadChange(ctx context.Context, p store.Project, st Status, tx uint64) (Change, error) {
@@ -280,13 +294,15 @@ func (s *Server) loadChange(ctx context.Context, p store.Project, st Status, tx 
 			return Change{}, err
 		}
 	}
+	show.ServerSaw.GraftedTo = s.graftedNow(ctx, p, tx, show.ServerSaw.GraftedTo)
 	c := Change{Show: show, State: st.stateOf(show.Record), Files: files, Tip: st.Tip, LinksOut: show.LinkSet.Out, LinksIn: show.LinkSet.In}
 	c.LinksOut, c.LinksIn = slices.Clone(c.LinksOut), slices.Clone(c.LinksIn) // lo de jig está en la caché
 	link := func(l *jigd.Link) *string { return &l.Motive }
 	s.titleMotives(ctx, p.ID, append(append(motiveFields(c.LinksOut, link), motiveFields(c.LinksIn, link)...), &c.Show.Motive)...)
+	c.Autolinks = s.conv.Autolinks(ctx, p.ID)
 	if show.AgentSays.Notes != nil && show.AgentSays.Notes.Text != "" {
 		c.NotesRaw = show.AgentSays.Notes.Text
-		if html, err := md.Render(ctx, []byte(c.NotesRaw)); err == nil || errors.Is(err, md.ErrBusy) { // sin hueco llega en texto plano
+		if html, err := md.RenderAutolinked(ctx, []byte(c.NotesRaw), c.Autolinks); err == nil || errors.Is(err, md.ErrBusy) { // sin hueco llega en texto plano
 			c.Notes = html
 		}
 	}

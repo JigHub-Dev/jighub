@@ -32,6 +32,9 @@ templ myInvites(rows []NamedInvite) {
 									if !i.Expires.IsZero() {
 										· vence { fecha(i.Expires) }
 									}
+									if i.AccessUntil != "" {
+										· el acceso caduca el { i.AccessUntil }
+									}
 								</small>
 							</div>
 						</div>
@@ -69,7 +72,12 @@ templ sentInvites(rows []NamedInvite, base string) {
 								if i.Expires.IsZero() {
 									<small>La pidió el directorio</small>
 								} else {
-									<small>Vence { fecha(i.Expires) }</small>
+									<small>
+										Vence { fecha(i.Expires) }
+										if i.AccessUntil != "" {
+											· el acceso caducará el { i.AccessUntil }
+										}
+									</small>
 								}
 							</div>
 						</div>

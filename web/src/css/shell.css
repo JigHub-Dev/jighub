@@ -9,8 +9,14 @@
 .cab { flex: none; min-width: 0; border-bottom: 1px solid var(--borde) }
 .cab-fila, .cab-marco { max-width: var(--ancho-marco); margin-inline: auto; padding-inline: var(--margen) }
 .cab-fila { display: flex; align-items: center; gap: var(--e3); height: var(--alto-cab) }
-.marca { display: grid; place-items: center; flex: none; width: 24px; height: 32px; border-radius: var(--r-control); color: var(--texto) }
-.marca .i { width: 22px; height: 22px; color: var(--accion-texto) }
+.marca { display: grid; place-items: center; flex: none; min-width: 24px; height: 32px; border-radius: var(--r-control); color: var(--texto) }
+/* el logo se centra por la parte alta de las letras, no por las descendentes */
+.marca .logo { position: relative; top: 3px }
+.marca .logo-ancho { display: none }
+@media (min-width: 761px) {
+  .marca .logo-ancho { display: block }
+  .marca .logo-corto { display: none }
+}
 .cab-der { display: flex; align-items: center; gap: var(--e2); margin-left: auto; flex: none }
 .cab-mirar { display: inline-flex; align-items: center; gap: var(--e2); height: 32px; padding: 0 var(--e3); border-radius: var(--r-control); color: var(--texto-2); text-decoration: none; font-weight: 500; white-space: nowrap }
 .cab-mirar:hover { background: var(--sup-hover); color: var(--texto) }
@@ -105,6 +111,9 @@
 .flash.aviso { background: var(--aviso-fondo); color: var(--aviso-texto) }
 .flash.peligro { background: var(--peligro-fondo); color: var(--peligro-texto) }
 .flash.info { background: var(--info-fondo); color: var(--info-texto) }
+/* Aviso de la instalación: el texto ocupa la franja y el botón de cerrar queda al final sin hacerla más alta. */
+.aviso-instalacion p { flex: 1; margin: 0; overflow-wrap: anywhere }
+.aviso-instalacion form { margin: calc(-1 * var(--e2)) calc(-1 * var(--e2)) calc(-1 * var(--e2)) 0 }
 
 /* Notificaciones de la interfaz (errores de red, copiado). Flotan: solo sombra. */
 .toasts { position: fixed; z-index: 90; left: var(--e4); right: var(--e4); bottom: var(--e6); display: flex; flex-direction: column; gap: var(--e2); align-items: center; pointer-events: none }
@@ -142,6 +151,8 @@
 
 /* ---------- responsive ---------- */
 @media (max-width: 1100px) {
+  /* nueve destinos en «Tu espacio»: más juntos para que quepan sin recortarse */
+  .cab-tabs > .cab-marco, .cab-tabs ul { gap: var(--e4) }
   .cab .paleta-boton { min-width: 0; width: 32px; padding: 0; justify-content: center }
   .cab .paleta-boton span, .cab .paleta-boton kbd { display: none }
 }

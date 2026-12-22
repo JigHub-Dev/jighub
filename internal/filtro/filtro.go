@@ -50,6 +50,9 @@ func Refusal(err error) (string, bool) {
 	if !errors.As(err, &je) {
 		return "", false
 	}
+	if jigd.TooManyProjects(err) {
+		return jigd.TooManyProjectsMessage, true
+	}
 	if je.Code == "QuotaExceeded" {
 		return "No entró: no queda espacio para este cambio. Para hacer sitio borra adjuntos o la copia de tus propuestas cerradas o unidas (Ajustes → Espacio). Si borras un proyecto, la copia que se guarda de él sigue contando hasta que caduca; quitar archivos del código no libera, y nada se borra solo.", true
 	}
@@ -75,6 +78,8 @@ func Refusal(err error) (string, bool) {
 			return "No entró: solo se versiona código fuente. " + je.Message, true
 		}
 		return "No entró: solo se versiona código fuente. " + strings.Join(parts, " "), true
+	case "secret_held":
+		return je.Message, true
 	case "ignored_path":
 		return "No entró: trae archivos que .gitignore o .jigignore ignoran. " + je.Message, true
 	case "land_too_large":

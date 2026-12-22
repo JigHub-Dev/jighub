@@ -1,0 +1,96 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/conv"
+	"jighub/internal/web/ui"
+)
+
+// issueDiscussionBanner dice en la ficha en qué discusión se convirtió el issue.
+templ issueDiscussionBanner(vm IssueVM) {
+	if vm.ToDisc.Number > 0 {
+		<p class="iss-aviso iss-aviso-espera">
+			@ui.Icon("messages-square")
+			if vm.ToDisc.Href != "" {
+				<span>Se convirtió en la <a href={ templ.SafeURL(vm.ToDisc.Href) }>discusión #{ strconv.Itoa(vm.ToDisc.Number) }</a>: el trabajo sigue allí.</span>
+			} else {
+				<span>Se convirtió en la discusión #{ strconv.Itoa(vm.ToDisc.Number) }, que ahora no está a la vista.</span>
+			}
+		</p>
+	}
+}
+
+// issueDiscussionEvent es la entrada de la línea de tiempo de la conversión.
+templ issueDiscussionEvent(vm IssueVM, e conv.Event) {
+	<p class="ev">
+		<span class="ev-i">@ui.Icon("messages-square")</span>
+		<span class="ev-t">
+			<b>{ e.Actor.Name }</b>
+			if e.Kind == "closed" {
+				lo cerró al convertirlo en la
+			} else {
+				lo convirtió en la
+			}
+			if vm.ToDisc.Href != "" && int(eventUint(e.Data["discussion"])) == vm.ToDisc.Number {
+				<a href={ templ.SafeURL(vm.ToDisc.Href) }>discusión #{ strconv.FormatUint(eventUint(e.Data["discussion"]), 10) }</a>
+			} else {
+				discusión #{ strconv.FormatUint(eventUint(e.Data["discussion"]), 10) }
+			}
+			@ui.TimeEl(e.At)
+		</span>
+	</p>
+}
+
+// issueToDiscForm: «Convertir en discusión…», con confirmación.
+templ issueToDiscForm(vm IssueVM) {
+	if len(vm.ToDisc.Cats) > 0 {
+		<details class="editor">
+			<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("messages-square")<span>Convertir en discusión…</span></summary>
+			<form method="post" action={ templ.SafeURL(vm.Base + "/convertir") }>
+				<label for="discusion-categoria">Categoría</label>
+				<select class="entrada" id="discusion-categoria" name="categoria" required>
+					for _, c := range vm.ToDisc.Cats {
+						<option value={ c.Slug } selected?={ c.Slug == "general" }>{ c.Name }</option>
+					}
+				</select>
+				<p class="mut">Se abre una discusión a tu nombre con el título y la descripción. El issue queda cerrado, con sus comentarios, y no se reabre.</p>
+				<label><input type="checkbox" name="confirmar" value="si" required/> Sí, convertir este issue</label>
+				<div class="form-acciones"><button class="btn btn-secundario btn-pequeno" type="submit">Convertir en discusión</button></div>
+			</form>
+		</details>
+	}
+}
+
+// discussionFromIssue enlaza el issue del que salió la discusión.
+templ discussionFromIssue(vm DiscussionVM) {
+	if vm.FromIssue > 0 {
+		<span class="disc-convertida">
+			@ui.PillIcon("accion", "circle-dot", "Salió de un issue")
+			if vm.FromIssueHref != "" {
+				<a href={ templ.SafeURL(vm.FromIssueHref) }>{ "Issue #" + itoaC(vm.FromIssue) }</a>
+			} else {
+				<span>{ "Issue #" + itoaC(vm.FromIssue) }</span>
+			}
+		</span>
+	}
+}
+
+// discussionMoveForm: «Cambiar categoría…», solo para quien mantiene el proyecto y con confirmación.
+templ discussionMoveForm(vm DiscussionVM) {
+	if len(vm.MoveTo) > 0 {
+		<details class="editor">
+			<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("tag")<span>Cambiar categoría…</span></summary>
+			<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/categoria") }>
+				<label for="mover-categoria">Nueva categoría</label>
+				<select class="entrada" id="mover-categoria" name="categoria" required>
+					for _, c := range vm.MoveTo {
+						<option value={ c.Slug }>{ c.Name }</option>
+					}
+				</select>
+				<label><input type="checkbox" name="confirmar" value="si" required/> Sí, cambiar la categoría</label>
+				<div class="form-acciones"><button class="btn btn-secundario btn-pequeno" type="submit">Cambiar categoría</button></div>
+			</form>
+		</details>
+	}
+}

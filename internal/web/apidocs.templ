@@ -262,10 +262,11 @@ templ apiDocsPage(vm APIDocsVM) {
 							30 s, 2 min, 8 min, 32 min y 2 h. Tras { fmt.Sprint(webhooks.MaxFailures) } entregas seguidas que agotan sus reintentos (o un <code>410</code>) el webhook se pausa solo y deja de enviar
 							hasta que lo reanudes. El historial de cada webhook guarda 30 días de entregas y permite reenviar.
 						</p>
-						<h3>Slack y Discord</h3>
+						<h3>Slack, Discord, Teams y Telegram</h3>
 						<p>
-							Con formato <code>slack</code> o <code>discord</code> el cuerpo es un mensaje listo para ese servicio (sin firma que verificar). Por defecto reciben solo
-							excepciones: tronco en rojo, incidentes, reversiones, reparos y aprobaciones pendientes.
+							Con formato <code>slack</code>, <code>discord</code>, <code>teams</code> o <code>telegram</code> el cuerpo es un mensaje listo para ese servicio (sin firma que verificar). Por defecto reciben solo
+							excepciones: tronco en rojo, incidentes, reversiones, reparos y aprobaciones pendientes. <code>telegram</code> no lleva <code>url</code>: pide <code>token</code> (el del bot, que se guarda cifrado y no se devuelve)
+							y <code>chat_id</code>.
 						</p>
 					</section>
 					<section id="insignia">

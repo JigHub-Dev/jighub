@@ -16,7 +16,7 @@ import (
 func TestTemplateCatalogIsPerProjectRow(t *testing.T) {
 	jd := jigdtest.Start(t)
 	const dir = ".jighub/ISSUE_TEMPLATE/"
-	jd.Import("repetido", map[string]string{dir + "secreta.md": "solo del primero\n"})
+	jd.Create("repetido", map[string]string{dir + "secreta.md": "solo del primero\n"})
 	client := jigd.New(jd.Socket)
 	load := func(p store.Project) int {
 		t.Helper()

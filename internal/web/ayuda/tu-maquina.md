@@ -10,6 +10,8 @@ Funciona en macOS, en Linux (x86_64 y ARM64) y en Windows con WSL2. Cambia `mi-o
 
 {{ordenes}}
 
+¿El código ya está en un repositorio de tu computadora? [Súbelo con su historia](/ayuda/traer-repositorio).
+
 ## Con tu agente
 
 Dale a tu agente estas mismas órdenes: cada uno pide su carpeta con `jig start` y entra sus cambios con `jig land`. Para que además lea y abra issues, revise y proponga cambios, [conéctalo a jighub](/ajustes/conectar).

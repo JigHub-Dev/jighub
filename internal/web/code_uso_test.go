@@ -20,8 +20,8 @@ import (
 // con visor propio (tabla, JSON) también se edita. Y un proyecto sin archivos dice que no los tiene, no que «la carpeta está vacía».
 func TestCarpetasYVisoresContraJigd(t *testing.T) {
 	jd := jigdtest.Start(t)
-	jd.Import("demo", map[string]string{"dir/a.go": "package dir\n", "datos.csv": "a,b\n1,2\n", "c.json": "{}\n"})
-	jd.Import("nada", map[string]string{})
+	jd.Create("demo", map[string]string{"dir/a.go": "package dir\n", "datos.csv": "a,b\n1,2\n", "c.json": "{}\n"})
+	jd.Create("nada", map[string]string{})
 	pool := dbtest.Pool(t)
 	ctx := context.Background()
 	cfg := config.Config{Mode: config.ModeSingle, BaseURL: "http://localhost:8080", OrgSlug: "equipo", OrgName: "Equipo", OrgPublic: true, SyncAll: true, DataDir: t.TempDir()}

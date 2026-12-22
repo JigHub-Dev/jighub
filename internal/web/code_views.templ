@@ -1,6 +1,7 @@
 package web
 
 import (
+	"jighub/internal/autoria"
 	"jighub/internal/onboarding"
 	"strconv"
 	"strings"
@@ -54,6 +55,9 @@ templ codePage(vm CodeVM) {
 			<div class="portada-cols">
 				<div class={ "portada-grid", templ.KV("con-acerca", vm.Front != nil && vm.Front.Acerca != nil) }>
 					<div class="portada-main">
+						if vm.Front != nil {
+							@homeTalkView(vm.Front.Talk)
+						}
 						@codeBar(vm)
 						if vm.Front != nil && vm.Front.Write != "" {
 							<p class="cod-sin-readme"><a href={ templ.SafeURL(vm.Front.Write + "?readme=1") }>Añade un README para presentar el proyecto</a></p>
@@ -181,10 +185,22 @@ func blameAt(vm FileVM, i int) (BlameLine, bool) {
 }
 
 func lineClass(vm FileVM, i int) string {
+	class := "f"
 	if b, ok := blameAt(vm, i); ok && b.Head {
-		return "f f-cab"
+		class = "f f-cab"
 	}
-	return "f"
+	if marks := vm.Analysis.Class(i + 1); marks != "" {
+		class += " " + marks
+	}
+	return class
+}
+
+// lineLabel es el nombre del número de línea, con lo que digan los informes de análisis.
+func lineLabel(vm FileVM, i int) string {
+	if extra := vm.Analysis.Label(i + 1); extra != "" {
+		return "Línea " + lineNum(i) + ", " + extra
+	}
+	return "Línea " + lineNum(i)
 }
 
 func lineTx(vm FileVM, i int) string {
@@ -195,7 +211,11 @@ func lineTx(vm FileVM, i int) string {
 }
 
 func blameTitle(b BlameLine) string {
-	return at(b.Tx) + " · " + b.Agent + " · " + b.Motive
+	title := at(b.Tx) + " · " + b.Agent + " · " + b.Motive
+	if b.Skipped > 0 {
+		title += " · " + skippedTitle(b.Skipped)
+	}
+	return title
 }
 
 func fileKindLabel(vm FileVM) string {
@@ -288,6 +308,20 @@ templ filePage(vm FileVM) {
 							@ui.Icon("link")
 							<span>Enlace permanente</span>
 						</button>
+						<button type="button" class="btn btn-pequeno btn-fantasma" data-copiar-lineas hidden>
+							@ui.Icon("copy")
+							<span>Copiar líneas</span>
+						</button>
+						<a class="btn btn-pequeno btn-fantasma" data-historia-lineas={ vm.L.LineHistory(vm.Path) } href={ templ.SafeURL(vm.L.LineHistory(vm.Path)) } title="Por qué cambios pasaron las líneas elegidas" data-sin-impulso hx-boost="false" hidden>
+							@ui.Icon("history")
+							<span>Historia de las líneas</span>
+						</a>
+						if vm.User != nil && issuesOn(vm.Page) {
+							<a class="btn btn-pequeno btn-fantasma" data-issue-lineas={ vm.Perma } href={ templ.SafeURL(vm.L.Base + "/issues/nuevo") } data-sin-impulso hx-boost="false" hidden>
+								@ui.Icon("circle-dot")
+								<span>Abrir issue</span>
+							</a>
+						}
 						@fileTools(vm)
 						<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(vm.L.Raw(vm.Path)) } target="_blank" rel="noopener" data-sin-impulso hx-boost="false">
 							@ui.Icon("file")
@@ -349,7 +383,7 @@ templ fileBody(vm FileVM) {
 					<p>Enlace simbólico a <code>{ vm.Target }</code></p>
 				}
 			</div>
-		case KindImage, KindSVG, KindTable, KindNotebook, KindJSON:
+		case KindImage, KindSVG, KindTable, KindNotebook, KindJSON, KindGeo, KindPDF:
 			@visorBody(vm)
 		case KindBinary:
 			<div class="cuerpo-aviso" id="vista-codigo">
@@ -424,7 +458,15 @@ templ codeView(vm FileVM) {
 					</p>
 				}
 		}
+		@formatoNote(vm)
 		@visorNote(vm)
+		@fileAnalysisNote(vm)
+		if vm.SymsPending {
+			<p class="aviso-autoria" role="note">
+				@ui.Icon("info")
+				Indexando símbolos: algunos nombres aún no son enlaces.
+			</p>
+		}
 		if vm.Kind == KindHuge {
 			<p class="aviso-autoria" role="note">
 				@ui.Icon("triangle-alert")
@@ -443,14 +485,25 @@ templ codeView(vm FileVM) {
 									<span class={ "bl", templ.KV("bl-cont", !bl.Head) } { blameAttrs(bl)... }>
 										if bl.Head || i%chunkLines == 0 {
 											<a class="bl-n" href={ templ.SafeURL(bl.Href) }>{ at(bl.Tx) }</a>
+											if bl.Skipped > 0 {
+												<span class="bl-salto" title={ skippedTitle(bl.Skipped) }>~</span>
+											}
 											<span class="bl-ag">{ ui.NombreVisible(bl.Agent) }</span>
 											<span class="bl-mo">{ bl.Motive }</span>
 											@ui.TimeEl(bl.At)
 											@blamePrior(bl)
+											if bl.Head {
+												@blameRangeLink(vm.L, vm.Path, i+1, bl.Count)
+											}
 										}
 									</span>
 								}
-								<a class="n" href={ templ.SafeURL("#" + lineID(i)) } aria-label={ "Línea " + lineNum(i) } data-n={ lineNum(i) }>{ lineNum(i) }</a>
+								<a class="n" href={ templ.SafeURL("#" + lineID(i)) } aria-label={ lineLabel(vm, i) }
+									if vm.Analysis.Label(i+1) != "" {
+										title={ vm.Analysis.Label(i + 1) }
+									}
+									data-n={ lineNum(i) }
+								>{ lineNum(i) }</a>
 								<span class="l">
 									@templ.Raw(vm.Lines[i])
 								</span>
@@ -499,27 +552,62 @@ templ historyPageView(vm CodeHistoryVM) {
 					} else if vm.Path != "" && !vm.none() {
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver la carpeta", Href: vm.L.Tree(vm.Path), Icon: "folder"})
 					}
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Buscar un texto", Href: vm.L.TextHistory("", vm.Path), Icon: "search"})
+					if vm.Path != "" && !vm.none() && vm.Proj.Trunk == "" {
+						<a class="btn btn-secundario" href={ templ.SafeURL(feedHref(vm.Proj.Base(), vm.Path)) } title="Feed Atom: tu lector avisa cuando entra un cambio aquí" hx-boost="false">Seguir con un lector</a>
+					}
+					if vm.CanWatch {
+						@pathWatchButton(vm.Proj.Base(), vm.Path, vm.Watching)
+					}
 				</div>
 			</header>
 			@troncoAviso(vm.Tronco)
 			if !vm.Pending {
+				if !vm.none() && !(vm.Note != "" && vm.IsDir) {
+					@histFiltros(vm)
+				}
+				if len(vm.Authors) > 0 {
+					@pathAuthorsLine(vm)
+				}
 				if vm.Note != "" {
 					if vm.NoteHref != "" {
 						@ui.EmptyState("No hay historia que mostrar", vm.Note, ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver su historia en principal", Href: vm.NoteHref, Icon: "history"}))
 					} else {
 						@ui.EmptyState("No hay historia que mostrar", vm.Note, nil)
 					}
+				} else if len(vm.Rows) == 0 && vm.Filter.Active() {
+					if vm.NextTo > 0 {
+						@ui.EmptyState("Nada todavía con esos filtros", "Se miraron los cambios más nuevos y queda historia por mirar.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Buscar más atrás", Href: vm.olderHref(), Icon: "arrow-down"}))
+					} else {
+						@ui.EmptyState("Ningún cambio con esos filtros", "El agente y la persona se comparan tal cual están escritos, y las fechas van en UTC.", nil)
+					}
 				} else if len(vm.Rows) == 0 {
 					@ui.EmptyState("Ningún cambio tocó esa ruta", "Revisa que esté bien escrita: la ruta se compara tal cual está en el tronco.", nil)
 				} else {
+					if vm.pickable() {
+						<form id="hist-comparar" class="hist-comparar" method="get" action={ templ.SafeURL(vm.Proj.Base() + "/comparar") } hx-boost="false">
+							<input type="hidden" name="ruta" value={ vm.Path }/>
+							if vm.Proj.Trunk != "" {
+								<input type="hidden" name="tronco" value={ vm.Proj.Trunk }/>
+							}
+							<span>Marca en la lista desde qué versión y hasta cuál.</span>
+							<button type="submit" class="btn btn-pequeno">
+								@ui.Icon("git-compare")
+								<span>Comparar las elegidas</span>
+							</button>
+						</form>
+					}
 					<ol class="hist" aria-label="Historia">
-						for _, row := range vm.Rows {
+						for i, row := range vm.Rows {
 							<li class="hist-fila">
 								<a class="via-n" href={ templ.SafeURL(vm.Proj.TxHref(row.Tx)) }>{ at(row.Tx) }</a>
 								<div class="hist-cuerpo">
 									<p class="hist-motivo">{ row.Motive }</p>
 									<p class="hist-meta">
 										@ui.Agent(row.Agent)
+										if row.Human != "" && row.Human != row.Agent {
+											<span>de { row.Human }</span>
+										}
 										@ui.TimeEl(row.At)
 										if row.Task != "" {
 											<span>tarea: { row.Task }</span>
@@ -540,12 +628,21 @@ templ historyPageView(vm CodeHistoryVM) {
 										@ui.Pill(opKind(row.Op), opText(row.Op))
 									}
 									@ui.Pill(pillKind(row.State.Kind), row.State.Label)
+									if vm.pickable() {
+										<span class="hist-elegir">
+											<label><input type="radio" form="hist-comparar" aria-label={ "Comparar desde " + at(row.Tx) } name="de" value={ at(row.Tx) } checked?={ i == 1 }/>desde</label>
+											<label><input type="radio" form="hist-comparar" aria-label={ "Comparar hasta " + at(row.Tx) } name="a" value={ at(row.Tx) } checked?={ i == 0 }/>hasta</label>
+										</span>
+									}
 									<span class="hist-enlaces">
 										if !vm.IsDir && row.Op != "delete" {
 											<a href={ templ.SafeURL(vm.L.codeAt(row.Tx).File(vm.Path)) }>Ver en { at(row.Tx) }</a>
 										}
 										if !vm.IsDir && row.Prev > 0 && row.Op != "delete" {
 											<a href={ templ.SafeURL(vm.Proj.Base() + "/comparar/" + rangeSeg(vm.Proj.Trunk, row.Prev, row.Tx) + "?ruta=" + escQuery(vm.Path)) }>Qué cambió</a>
+										}
+										if vm.restorable(row) {
+											<a href={ templ.SafeURL(restoreHref(vm.Proj.Base(), vm.Path, row.Tx)) } aria-label={ "Restaurar la versión de " + at(row.Tx) }>Restaurar</a>
 										}
 									</span>
 								</div>
@@ -554,13 +651,59 @@ templ historyPageView(vm CodeHistoryVM) {
 					</ol>
 					if vm.NextTo > 0 {
 						<div class="mas-viejos">
-							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Cambios más antiguos", Href: vm.L.codeAt(vm.NextTo).History(vm.Path), Icon: "arrow-down"})
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Cambios más antiguos", Href: vm.olderHref(), Icon: "arrow-down"})
 						</div>
 					}
 				}
 			}
 		</div>
 	}
+}
+
+// pathAuthorsLine dice a quién preguntar por la ruta: quién hizo más cambios en ella, con su historia filtrada a un clic.
+templ pathAuthorsLine(vm CodeHistoryVM) {
+	<p class="hist-autores">
+		<strong>Quién ha trabajado aquí:</strong>
+		for _, a := range vm.Authors {
+			<span>
+				<a href={ templ.SafeURL(vm.Proj.Base() + "/historia/" + escPath(vm.Path) + "?agente=" + escQuery(a.Agent)) }>{ ui.NombreVisible(a.Agent) }</a>
+				if a.Human != "" && a.Human != a.Agent {
+					de { a.Human }
+				}
+				<span class="mut">({ plural(a.Changes, "cambio", "cambios") }, el último { at(uint64(a.LastTx)) })</span>
+			</span>
+		}
+		if vm.Authors[0].Looked >= autoria.MaxPathChanges {
+			<span class="mut">Solo los { milesEs(autoria.MaxPathChanges) } cambios más nuevos.</span>
+		}
+	</p>
+}
+
+// histFiltros es el formulario de la historia. Filtrar empieza siempre por la punta; en otro tronco, por la suya.
+templ histFiltros(vm CodeHistoryVM) {
+	<form class="filtros" method="get" action={ templ.SafeURL(vm.Proj.Base() + "/historia/" + escPath(vm.Path)) } role="search" aria-label="Filtrar la historia">
+		if vm.Proj.Trunk != "" {
+			<input type="hidden" name="hasta" value={ tipSeg(vm.Proj.Trunk) }/>
+		}
+		<div class="filtros-fila">
+			@ui.TextInput(ui.FieldProps{ID: "h-agente", Name: "agente", Label: "Agente", Value: vm.Filter.Agente, Autocomplete: "off"})
+			@ui.TextInput(ui.FieldProps{ID: "h-persona", Name: "persona", Label: "Persona", Value: vm.Filter.Persona, Autocomplete: "off"})
+			@ui.TextInput(ui.FieldProps{ID: "h-desde", Name: "desde", Type: "date", Label: "Desde", Value: vm.Filter.Desde})
+			@ui.TextInput(ui.FieldProps{ID: "h-hasta", Name: "hasta_dia", Type: "date", Label: "Hasta", Value: vm.Filter.HastaDia})
+		</div>
+		<div class="filtros-acciones">
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Filtrar", Type: "submit"})
+			if vm.Filter.Active() {
+				@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Quitar filtros", Href: vm.unfilteredHref()})
+			}
+		</div>
+	</form>
+}
+
+func (vm CodeHistoryVM) olderHref() string { return vm.Filter.keep(vm.L.codeAt(vm.NextTo).History(vm.Path)) }
+
+func (vm CodeHistoryVM) unfilteredHref() string {
+	return codeLinks{Base: vm.L.Base, Trunk: vm.L.Trunk, AtTip: true}.History(vm.Path)
 }
 
 func (l codeLinks) codeAt(tx uint64) codeLinks { return codeLinks{Base: l.Base, Trunk: l.Trunk, Tx: tx} }

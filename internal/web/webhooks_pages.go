@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,11 @@ import (
 
 // Pantallas de webhooks: Ajustes de proyecto → Webhooks (project.settings) y Organización → Webhooks (org.settings, solo dueños).
 // Las dos comparten lógica y vistas; solo cambia el alcance y las migas. El secreto de firma se muestra una sola vez.
+
+func init() {
+	auditLabels[audit.OrgWebhookNotice] = "Cambió un webhook de una organización tuya"
+	auditLabels[audit.OrgWebhookReview] = "Te tocó revisar webhooks de una organización tuya"
+}
 
 // HookRow es un webhook para pintar.
 type HookRow struct {
@@ -48,7 +54,7 @@ type WebhooksVM struct {
 	Next    string // cursor de «Más antiguas»
 	Secret  string // solo justo tras crear o rotar
 	Types   []webhooks.Type
-	Chat    []string // eventos por defecto de Slack y Discord
+	Chat    []string // eventos por defecto de los formatos de chat
 	Max     int
 	NowText string
 	Private bool // esta instalación entrega también a http y a redes privadas
@@ -108,8 +114,10 @@ func (s *Server) orgHook(f func(*hookCtx)) http.HandlerFunc {
 
 func hookErr(err error) error {
 	var ue *webhooks.UnknownEventError
+	var te *webhooks.TemplateError
 	switch {
-	case errors.As(err, &ue), errors.Is(err, webhooks.ErrName), errors.Is(err, webhooks.ErrURL), errors.Is(err, webhooks.ErrFormat), errors.Is(err, webhooks.ErrEvents), errors.Is(err, webhooks.ErrLabels):
+	case errors.As(err, &te), errors.Is(err, webhooks.ErrTemplateFormat), errors.As(err, &ue), errors.Is(err, webhooks.ErrName), errors.Is(err, webhooks.ErrURL), errors.Is(err, webhooks.ErrFormat), errors.Is(err, webhooks.ErrEvents), errors.Is(err, webhooks.ErrLabels),
+		errors.Is(err, webhooks.ErrTelegramToken), errors.Is(err, webhooks.ErrTelegramChat), errors.Is(err, webhooks.ErrTelegramURL), errors.Is(err, webhooks.ErrURLIsTelegram):
 		return &accounts.Error{Kind: accounts.KindInvalid, Msg: err.Error()}
 	case errors.Is(err, webhooks.ErrLimit):
 		return &accounts.Error{Kind: accounts.KindConflict, Msg: err.Error()}
@@ -123,8 +131,13 @@ func hookErr(err error) error {
 
 func (s *Server) hookRow(h webhooks.Hook, base string) HookRow {
 	row := HookRow{Hook: h, Href: base + "/" + h.ID.String()}
-	if len(h.Events) == 1 && h.Events[0] == webhooks.Wildcard {
+	if slices.Contains(h.Events, webhooks.Wildcard) {
 		row.EventText = "Todos los eventos"
+		for _, e := range h.Events {
+			if webhooks.Explicit(e) {
+				row.EventText += " y " + strings.ToLower(webhooks.TypeLabel(e))
+			}
+		}
 	} else {
 		var names []string
 		for _, e := range h.Events {
@@ -174,15 +187,19 @@ func (s *Server) hookList(h *hookCtx) {
 	s.render(h.w, h.r, http.StatusOK, hookListPage(h.vm))
 }
 
-// formEvents lee qué recibe el webhook: «excepciones» (lo que pide atención humana), «todos» o los marcados a mano.
+// formEvents lee qué recibe el webhook: «excepciones» (lo que pide atención humana), «todos» o los marcados a mano, más los
+// que se marcan aparte (webhooks.Explicit), con cualquiera de las tres.
 func formEvents(r *http.Request) []string {
+	var events []string
 	switch r.PostFormValue("alcance") {
 	case "todos":
-		return []string{webhooks.Wildcard}
+		events = []string{webhooks.Wildcard}
 	case "elegir":
-		return r.PostForm["evento"]
+		events = slices.Clone(r.PostForm["evento"])
+	default:
+		events = webhooks.ExceptionTypes()
 	}
-	return webhooks.ExceptionTypes()
+	return append(events, r.PostForm["aparte"]...)
 }
 
 // formLabels lee el campo «Etiquetas» (nombres separados por comas; una etiqueta no puede llevar comas).
@@ -190,6 +207,7 @@ func formLabels(r *http.Request) []string { return strings.Split(formVal(r, "eti
 
 // hookScopeKey dice qué opción de «Qué recibe» corresponde a una lista de eventos.
 func hookScopeKey(events []string) string {
+	events = slices.DeleteFunc(slices.Clone(events), webhooks.Explicit)
 	if len(events) == 1 && events[0] == webhooks.Wildcard {
 		return "todos"
 	}
@@ -229,7 +247,8 @@ func (s *Server) hookCreate(h *hookCtx) {
 	format := formVal(h.r, "formato")
 	events := formEvents(h.r)
 	uid := h.u.ID
-	hk, secret, err := s.hooks.Create(h.r.Context(), h.scope, &uid, webhooks.Input{Name: formVal(h.r, "nombre"), URL: formVal(h.r, "url"), Format: format, Events: events, Labels: formLabels(h.r)})
+	hk, secret, err := s.hooks.Create(h.r.Context(), h.scope, &uid, webhooks.Input{Name: formVal(h.r, "nombre"), URL: formVal(h.r, "url"), Format: format, Events: events, Labels: formLabels(h.r),
+		Chat: formVal(h.r, "chat"), Token: formVal(h.r, "token"), Template: formVal(h.r, "plantilla")})
 	if err != nil {
 		s.finish(h.w, h.r, h.base, hookErr(err), "")
 		return
@@ -243,6 +262,19 @@ func (s *Server) hookCreate(h *hookCtx) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// hookPreviewTemplate rellena la plantilla del formulario con un evento de muestra; no guarda ni envía nada.
+func (s *Server) hookPreviewTemplate(h *hookCtx) {
+	if !s.formOrFail(h.w, h.r) {
+		return
+	}
+	body, err := s.hooks.Preview(formVal(h.r, "plantilla"), formVal(h.r, "muestra"))
+	problem := ""
+	if err != nil {
+		problem = err.Error() // errores de validación: texto fijo y nombres de la propia plantilla
+	}
+	s.render(h.w, h.r, http.StatusOK, hookPreview(string(body), problem))
+}
 
 // ---- detalle ----
 
@@ -295,7 +327,8 @@ func (s *Server) hookUpdate(h *hookCtx) {
 		return
 	}
 	events := formEvents(h.r)
-	_, err := s.hooks.Update(h.r.Context(), hk.ID, webhooks.Input{Name: formVal(h.r, "nombre"), URL: formVal(h.r, "url"), Format: formVal(h.r, "formato"), Events: events, Labels: formLabels(h.r)})
+	_, err := s.hooks.Update(h.r.Context(), hk.ID, webhooks.Input{Name: formVal(h.r, "nombre"), URL: formVal(h.r, "url"), Format: formVal(h.r, "formato"), Events: events, Labels: formLabels(h.r),
+		Chat: formVal(h.r, "chat"), Token: formVal(h.r, "token"), Template: formVal(h.r, "plantilla")})
 	if err == nil {
 		s.auditHook(h, audit.WebhookUpdated, hk.ID.String())
 	}
@@ -383,6 +416,7 @@ func (s *Server) routesWebhooksProject(p *http.ServeMux) {
 	b := "/{org}/{proj}/ajustes/webhooks"
 	p.HandleFunc("GET "+b, s.projHook(s.hookList))
 	p.HandleFunc("POST "+b, s.projHook(s.hookCreate))
+	p.HandleFunc("POST "+b+"/vista-previa", s.projHook(s.hookPreviewTemplate))
 	p.HandleFunc("GET "+b+"/{id}", s.projHook(s.hookDetail))
 	p.HandleFunc("POST "+b+"/{id}", s.projHook(s.hookUpdate))
 	p.HandleFunc("POST "+b+"/{id}/activo", s.projHook(s.hookToggle))
@@ -396,6 +430,7 @@ func (s *Server) routesWebhooksOrg(g *http.ServeMux) {
 	b := "/orgs/{org}/webhooks"
 	g.HandleFunc("GET "+b, s.orgHook(s.hookList))
 	g.HandleFunc("POST "+b, s.orgHook(s.hookCreate))
+	g.HandleFunc("POST "+b+"/vista-previa", s.orgHook(s.hookPreviewTemplate))
 	g.HandleFunc("GET "+b+"/{id}", s.orgHook(s.hookDetail))
 	g.HandleFunc("POST "+b+"/{id}", s.orgHook(s.hookUpdate))
 	g.HandleFunc("POST "+b+"/{id}/activo", s.orgHook(s.hookToggle))

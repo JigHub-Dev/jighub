@@ -28,6 +28,7 @@ a.filtro[aria-current='true'] { background: var(--accion-suave); color: var(--ac
 .bandeja-pospuestos { display: grid; gap: var(--e2) }
 .bandeja-pospuestos h2 { display: flex; align-items: center; gap: var(--e2); margin: 0; font: 600 var(--t-pequeno)/1.3 var(--f-ui); color: var(--texto-2) }
 .bandeja-pospuestos .bandeja-icono { color: var(--texto-3) }
+.bandeja-esperando { margin-bottom: var(--e4) }
 
 .bandeja-estados { display: flex; flex-wrap: wrap; gap: 0 var(--e3); margin-top: 2px }
 .estado-fila { display: inline-flex; align-items: center; gap: var(--e1); font-size: var(--t-micro); color: var(--texto-2) }

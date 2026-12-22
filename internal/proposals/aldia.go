@@ -195,8 +195,9 @@ func (s *Service) logAside(ctx context.Context, project string, from, to uint64,
 
 // PullFile es un archivo que entraría.
 type PullFile struct {
-	Path string
-	Op   string // add | modify | delete
+	Path    string
+	Op      string // add | modify | delete
+	OldPath string // en un renombre, la ruta de antes
 }
 
 // Pull es lo que entraría al traer: el rango del original, sus cambios, los archivos y los choques.
@@ -323,7 +324,7 @@ func (s *Service) planPull(ctx context.Context, derived, origin store.Project, u
 		return out, nil, pullError(err)
 	}
 	for _, t := range ts {
-		out.Files = append(out.Files, PullFile{Path: t.path, Op: t.op})
+		out.Files = append(out.Files, PullFile{Path: t.path, Op: t.op, OldPath: t.oldPath})
 	}
 	return out, ts, nil
 }

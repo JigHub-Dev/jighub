@@ -38,10 +38,21 @@ var ErrTooBig = errors.New("El diseño es demasiado grande: como mucho 256 KB en
 // Blocks son los bloques de jighub que se colocan con <jh-NOMBRE>. Cada uno sale una sola vez.
 var Blocks = []string{"readme", "fijados", "calendario", "actividad", "agentes", "organizaciones", "datos", "foto", "seguidores", "insignias"}
 
+// OrgBlocks son los de la página de una organización: los que tienen algo que enseñar de ella.
+var OrgBlocks = []string{"readme", "fijados", "proyectos", "miembros", "datos", "seguidores"}
+
 // Rules es lo que hace falta saber para juzgar un enlace.
 type Rules struct {
 	Host     string   // el de esta instalación
 	Reserved []string // primeras partes de una ruta que no son de una persona ni de un proyecto (/oauth, /api…)
+	Blocks   []string // los bloques que admite el diseño; nil: los de un perfil
+}
+
+func (r Rules) blocks() []string {
+	if r.Blocks != nil {
+		return r.Blocks
+	}
+	return Blocks
 }
 
 // Page es el diseño ya limpio. Body lleva una marca Marker(nombre) donde va cada bloque, y «jh-img:N~» donde va la imagen
@@ -225,7 +236,7 @@ func (c *cleaner) walk(dst, n *html.Node, depth int) error {
 	}
 	if name, ok := strings.CutPrefix(n.Data, "jh-"); ok {
 		switch {
-		case !slices.Contains(Blocks, name):
+		case !slices.Contains(c.rules.blocks(), name):
 			c.note("<jh-" + name + ">: no es un bloque de jighub")
 		case slices.Contains(c.page.Blocks, name):
 			c.note("<jh-" + name + ">: cada bloque sale una sola vez")

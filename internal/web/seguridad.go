@@ -6,14 +6,18 @@ import (
 	"jighub/internal/mcpsrv"
 	"jighub/internal/tope"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"jighub/internal/api"
 	"jighub/internal/config"
 	"jighub/internal/diseno"
 	"jighub/internal/obs"
+	"jighub/internal/releases"
+	"jighub/internal/tasks"
 )
 
 // Endurecimiento HTTP de la web (docs/SEGURIDAD.md): cabeceras que dependen de la ruta, caché de lo que depende de la
@@ -23,9 +27,10 @@ const (
 	// globalRatePerMinute es el tope de peticiones dinámicas por IP y minuto: generoso, solo frena abuso evidente.
 	globalRatePerMinute = 600
 
-	bodyLimitWeb       = 256 << 10 // formularios y JSON de la web
-	bodyLimitProposals = 4 << 20   // propuestas: llevan parches y archivos (writerMax)
-	bodyLimitAPI       = 16 << 20  // /api/: cada ruta aprieta el suyo (propuestas 12 MiB, incidencias 256 KiB)
+	bodyLimitWeb        = 256 << 10 // formularios y JSON de la web
+	bodyLimitTaskOutbox = 26 << 20  // el buzón de las tareas (ejecuciones.go pone el tope de cada petición)
+	bodyLimitProposals  = 4 << 20   // propuestas: llevan parches y archivos (writerMax)
+	bodyLimitAPI        = 16 << 20  // /api/: cada ruta aprieta el suyo (propuestas 12 MiB, incidencias 256 KiB)
 )
 
 // writeBudget es el plazo para escribir una respuesta. Las que transmiten (SSE) lo quitan al empezar.
@@ -99,27 +104,41 @@ func unlimited(path string) bool {
 
 func bodyLimit(path string) int64 {
 	switch {
+	case strings.HasPrefix(path, registryPrefix): // va primero: un paquete puede llamarse «propuestas» o «subir»
+		return registryBodyLimit(path)
+	case api.IsIssueArchiveUpload(path): // un archivo de issues, como en la web
+		return issueLoadBodyLimit
+	case api.IsReleaseAssetUpload(path): // un adjunto de una versión
+		return releases.MaxAttachmentSize + 1
 	case strings.HasPrefix(path, "/api/"):
 		return bodyLimitAPI
 	case path == "/mcp": // lleva los mismos archivos que la API (mcpsrv los recibe con ritmo, plazo y tope)
 		return mcpsrv.MaxBody
 	case strings.HasPrefix(path, mirrorHookPrefix):
 		return bodyLimitHook
+	case strings.HasPrefix(path, tasks.OutboxPrefix): // un archivo de una ejecución, de hasta 25 MiB
+		return bodyLimitTaskOutbox
 	case isFilesUpload(path): // archivos y carpetas (code_subir.go)
 		return uploadBodyMax
 	case isFilesReview(path):
 		return uploadReviewBody
 	case strings.Contains(path, "/propuestas"):
 		return bodyLimitProposals
+	case path == fragmentsPath || strings.HasPrefix(path, fragmentsPath+"/"):
+		return fragmentFormBody
 	case isFileEditor(path): // un archivo de hasta 1 MiB codificado en un formulario
 		return maxEditBody
+	case isIssueLoadUpload(path):
+		return issueLoadBodyLimit
+	case isIssueCSVUpload(path):
+		return issueCSVBodyLimit
 	case isAttachmentUpload(path):
 		return attachmentBodyLimit
-	case isCoverUpload(path):
+	case isCoverUpload(path), isShotUpload(path), isIssueImageUpload(path):
 		return coverBodyLimit
 	case isPhotoUpload(path):
 		return photoBodyLimit
-	case path == "/ajustes/perfil/diseno": // HTML y CSS hasta 256 KiB, codificados en un formulario
+	case path == "/ajustes/perfil/diseno" || strings.HasPrefix(path, "/orgs/") && strings.HasSuffix(path, "/diseno") && strings.Count(path, "/") == 3: // HTML y CSS hasta 256 KiB, codificados en un formulario
 		return 4 * diseno.MaxSource
 	case isSAMLACS(path): // una respuesta con muchos grupos pasa del tope de formularios
 		return maxACSBody
@@ -149,7 +168,20 @@ func isFileEditor(path string) bool {
 // bearsToken dice si es una petición a la API o a /mcp que trae un token.
 func bearsToken(r *http.Request) bool {
 	scheme, _, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-	return strings.EqualFold(scheme, "Bearer") && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp")
+	return strings.EqualFold(scheme, "Bearer") && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, registryPrefix))
+}
+
+// routePath es la dirección partida como la parte el enrutador: cada segmento decodificado, con las barras que iban dentro de él
+// (%2F) sin convertirse en separadores. Lo que decida por el principio, el final o los segmentos de una dirección antes de que haya
+// ruta casada usa esta y no r.URL.Path.
+func routePath(u *url.URL) string {
+	segs := strings.Split(u.EscapedPath(), "/")
+	for i, seg := range segs {
+		if s, err := url.PathUnescape(seg); err == nil {
+			segs[i] = strings.ReplaceAll(s, "/", "%2F")
+		}
+	}
+	return strings.Join(segs, "/")
 }
 
 // guard aplica el límite de uso por IP (la que dejó clientAddr, ip_cliente.go) y pone un tope al cuerpo de las
@@ -166,7 +198,8 @@ func (s *Server) guardWith(next http.Handler, lim *windowLimiter) http.Handler {
 		withToken = newWindowLimiter(s.cfg.OrgAgentsPerMinute, time.Minute)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !unlimited(r.URL.Path) {
+		path := routePath(r.URL)
+		if !unlimited(path) {
 			l := lim
 			if withToken != nil && bearsToken(r) {
 				l = withToken
@@ -185,10 +218,17 @@ func (s *Server) guardWith(next http.Handler, lim *windowLimiter) http.Handler {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 		default:
-			max := bodyLimit(r.URL.Path)
+			max := bodyLimit(path)
 			if r.ContentLength > max {
 				obs.CountBodyTooLarge()
-				refuseEarly(w, r, http.StatusRequestEntityTooLarge, "Es demasiado grande para enviarlo", "Vuelve atrás y acórtalo, o súbelo como archivo.",
+				detail := "Vuelve atrás y acórtalo, o súbelo como archivo."
+				if isIssueLoadUpload(r.URL.Path) {
+					detail = "El archivo de issues puede pesar hasta 256 MiB. Vuelve atrás y elige otro."
+				}
+				if isIssueCSVUpload(r.URL.Path) {
+					detail = "El CSV puede pesar hasta 5 MiB. Pártelo en varios: lo ya importado no se duplica."
+				}
+				refuseEarly(w, r, http.StatusRequestEntityTooLarge, "Es demasiado grande para enviarlo", detail,
 					"El cuerpo de la petición es demasiado grande.")
 				return
 			}
@@ -205,7 +245,7 @@ func refuseEarly(w http.ResponseWriter, r *http.Request, status int, head, detai
 	setNotice(w, r, head+". "+detail)
 	var body bytes.Buffer
 	browser := r.Header.Get("HX-Request") != "" || strings.Contains(r.Header.Get("Accept"), "text/html")
-	if !browser || errorPage(ErrVM{Page: Page{Title: head}, Code: status, Head: head, Detail: detail}).Render(r.Context(), &body) != nil {
+	if !browser || errorPage(unreadSessionError(r, status, head, detail)).Render(r.Context(), &body) != nil {
 		http.Error(w, plain, status)
 		return
 	}
@@ -278,7 +318,9 @@ func (w *guardWriter) prepare(status int) {
 	if strings.HasPrefix(w.path, "/static/") || status == http.StatusNotModified {
 		return
 	}
-	if cc := h.Get("Cache-Control"); cc == "" || (cc == "private, no-cache" && (ct == "" || strings.HasPrefix(ct, "text/html") || strings.HasPrefix(ct, "application/json"))) {
+	// La API va con token, no con sesión: sus lecturas conservan el «private, no-cache» con ETag de docs/API.md.
+	ofSession := !strings.HasPrefix(w.path, "/api/v1/") && (ct == "" || strings.HasPrefix(ct, "text/html") || strings.HasPrefix(ct, "application/json"))
+	if cc := h.Get("Cache-Control"); cc == "" || (cc == "private, no-cache" && ofSession) {
 		h.Set("Cache-Control", "no-store")
 	}
 }

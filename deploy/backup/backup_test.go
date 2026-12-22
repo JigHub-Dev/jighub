@@ -175,3 +175,113 @@ func TestAvisaDeLosDiasQueQuedan(t *testing.T) {
 		t.Fatalf("sin aviso de días: %q %v\n%s", aviso, err, salida)
 	}
 }
+
+// «--probar» restaura aparte y tira la prueba: nunca toca la base ni el hogar de jigd en uso.
+func TestProbarRestauracion(t *testing.T) {
+	for _, programa := range []string{"bash", "sha256sum"} {
+		if _, err := exec.LookPath(programa); err != nil {
+			t.Skipf("sin %s", programa)
+		}
+	}
+	for nombre, falla := range map[string]bool{"bien": false, "el volcado no entra": true} {
+		raiz := t.TempDir()
+		copia := filepath.Join(raiz, "jighub-20260101T000000Z")
+		for _, dir := range []string{filepath.Join(copia, "jigd"), filepath.Join(raiz, "bin"), filepath.Join(raiz, "home")} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for archivo, texto := range map[string]string{"jighub.pgdump": "volcado", "jigd/blob": "x"} {
+			if err := os.WriteFile(filepath.Join(copia, archivo), []byte(texto), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		suma := exec.Command("bash", "-c", "sha256sum jighub.pgdump jigd/blob >MANIFEST.sha256")
+		suma.Dir = copia
+		if out, err := suma.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		salida := "0"
+		if falla {
+			salida = "1"
+		}
+		for programa, cuerpo := range map[string]string{
+			"psql":       `echo "psql $*" >>"$REGISTRO"; echo "2 cuentas, 1 proyectos"`,
+			"pg_restore": `echo "pg_restore $*" >>"$REGISTRO"; exit ` + salida,
+			"jig":        `echo "jig $*" >>"$REGISTRO"`,
+		} {
+			if err := os.WriteFile(filepath.Join(raiz, "bin", programa), []byte("#!/bin/sh\n"+cuerpo+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		registro := filepath.Join(raiz, "registro")
+		cmd := exec.Command("bash", "restore.sh", "--probar", copia)
+		cmd.Env = []string{"PATH=" + filepath.Join(raiz, "bin") + ":" + os.Getenv("PATH"), "REGISTRO=" + registro,
+			"PGDATABASE=jighub", "JIG_HOME=" + filepath.Join(raiz, "home"), "BACKUP_DIR=" + raiz}
+		out, err := cmd.CombinedOutput()
+		hecho, _ := os.ReadFile(registro)
+		if (err != nil) != falla {
+			t.Errorf("%s: %v\n%s", nombre, err, out)
+		}
+		for _, linea := range strings.Split(strings.TrimSpace(string(hecho)), "\n") {
+			if strings.Contains(linea, `database "jighub"`) || strings.Contains(linea, "--dbname=jighub ") || strings.Contains(linea, filepath.Join(raiz, "home")) {
+				t.Errorf("%s: toca lo que está en uso: %s", nombre, linea)
+			}
+		}
+		if !strings.Contains(string(hecho), `drop database if exists "jighub_prueba_`) {
+			t.Errorf("%s: no borra la base de prueba:\n%s", nombre, hecho)
+		}
+	}
+}
+
+func TestAnotaTamanoYComprobacion(t *testing.T) {
+	d := nuevoDisco(t, disco{total: 100 * mb, base: mb, copia: mb})
+	codigo, salida := d.respaldar(t)
+	if codigo != 0 {
+		t.Fatalf("salió con %d\n%s", codigo, salida)
+	}
+	lee := func(nombre string) []string {
+		b, err := os.ReadFile(filepath.Join(d.raiz, "estado", nombre))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Fields(string(b))
+	}
+	info, ultimo := lee("last_success_info"), lee("last_success")
+	if len(info) != 3 || info[0] != ultimo[0] || info[1] == "0" || info[2] != "comprobado" {
+		t.Fatalf("last_success_info: %v (last_success %v)\n%s", info, ultimo, salida)
+	}
+}
+
+// El bucle recoge el pedido de la web, una sola vez.
+func TestElBucleRecogeElPedido(t *testing.T) {
+	if exec.Command("date", "-u", "-d", "today 03:17", "+%s").Run() != nil {
+		t.Skip("el bucle necesita el date de GNU")
+	}
+	d := nuevoDisco(t, disco{total: 100 * mb, base: mb, copia: mb})
+	pedido := filepath.Join(d.raiz, "pedir-respaldo")
+	if err := os.WriteFile(pedido, []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "backup.sh", "loop")
+	cmd.Env = []string{
+		"PATH=" + filepath.Join(d.raiz, "bin") + ":" + os.Getenv("PATH"),
+		"BACKUP_DIR=" + filepath.Join(d.raiz, "copias"),
+		"BACKUP_STATUS_DIR=" + filepath.Join(d.raiz, "estado"),
+		"BACKUP_REQUEST_FILE=" + pedido, "BACKUP_POLL=1", "BACKUP_ON_START=0",
+		"BACKUP_HORA=" + time.Now().UTC().Add(12*time.Hour).Format("15:04"),
+		"JIG_HOME=" + filepath.Join(d.raiz, "no-hay-jigd"),
+		"JIGHUB_DATA=" + filepath.Join(d.raiz, "no-hay-datos"),
+		fmt.Sprintf("FALSO_TOTAL=%d", d.total), "FALSO_OTROS=0",
+		fmt.Sprintf("FALSO_BASE=%d", d.base), fmt.Sprintf("FALSO_COPIA=%d", d.copia),
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Second)
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	if c := d.copias(t); len(c) != 1 {
+		t.Fatalf("se esperaba un respaldo del pedido: %v", c)
+	}
+}

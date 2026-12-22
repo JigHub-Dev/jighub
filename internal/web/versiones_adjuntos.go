@@ -181,6 +181,8 @@ func (s *Server) relAttach(w http.ResponseWriter, r *http.Request, ref ProjectRe
 			}
 			s.fail(w, r, refused.status, "No se guardó el adjunto", msg)
 			return
+		case releases.IsForbidden(failure):
+			status = http.StatusForbidden
 		case releases.IsUserError(failure):
 		case errors.Is(failure, errFormExtra):
 			status, msg = http.StatusRequestEntityTooLarge, "El formulario trae demasiadas cosas además de los archivos. Envía solo los archivos."
@@ -273,9 +275,13 @@ func (s *Server) relAttachDelete(w http.ResponseWriter, r *http.Request, ref Pro
 		s.notFound(w, r)
 		return
 	}
-	if err := s.rels.DeleteAttachment(ctx, rel, id); err != nil {
+	if err := s.rels.DeleteAttachment(ctx, ref.Project, trunkActor(u), rel, id); err != nil {
 		if errors.Is(err, releases.ErrNotFound) {
 			s.notFound(w, r)
+			return
+		}
+		if releases.IsForbidden(err) {
+			s.relRender(w, r, ref, &u, err.Error(), http.StatusForbidden)
 			return
 		}
 		s.logErr(r, err)

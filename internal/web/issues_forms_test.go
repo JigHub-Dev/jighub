@@ -34,8 +34,8 @@ func TestIssuesFormsFactory(t *testing.T) {
 			t.Fatalf("el formulario de fallo lleva %q", want)
 		}
 	}
-	if !strings.Contains(b, `id="campo-que-paso"`) || !strings.Contains(b, "required") || strings.Contains(b, `name="body"`) || strings.Contains(b, "Vista previa") {
-		t.Fatal("un formulario no tiene el cuadro de descripción ni vista previa, y marca lo requerido")
+	if !strings.Contains(b, `id="campo-que-paso"`) || !strings.Contains(b, "required") || strings.Contains(b, `name="body"`) || !strings.Contains(b, formsBase+"/-/vista-previa") {
+		t.Fatal("un formulario no tiene el cuadro de descripción, ofrece vista previa y marca lo requerido")
 	}
 
 	// Faltan los dos campos requeridos: 422, errores junto al campo y todo lo demás se conserva.
@@ -192,5 +192,34 @@ func TestIssuesFormsProject(t *testing.T) {
 	rep.sessionFor(t, beto.ID)
 	if w := rep.get(t, formsBase+"/nuevo"); w.Code == http.StatusOK && strings.Contains(body(w), "rota.yml") {
 		t.Fatal("los avisos de plantilla son de quien mantiene el proyecto")
+	}
+}
+
+// Valor inicial, casilla obligatoria y vista previa: la página los pinta, el servidor comprueba y la vista previa no abre nada.
+func TestIssuesFormsValueRequiredOptionPreview(t *testing.T) {
+	e := newEnv(t)
+	setFakeTemplates(t, map[string]string{"alta.yml": "name: Alta\nbody:\n" +
+		"  - type: input\n    id: version\n    label: Versión\n    value: \"@81\"\n" +
+		"  - type: checkboxes\n    id: antes\n    label: Antes\n    options:\n      - Probé\n      - label: Busqué\n        required: true\n"})
+	e.login(t)
+	e.get(t, "/equipo/jig/tronco")
+
+	b := body(e.get(t, formsBase+"/nuevo?plantilla=alta"))
+	if !strings.Contains(b, `value="@81"`) || !strings.Contains(b, "(obligatoria)") || !strings.Contains(b, `value="Busqué" required`) {
+		t.Fatalf("valor inicial y casilla obligatoria: %s", b[:min(len(b), 600)])
+	}
+
+	// Lo que se borró no vuelve a rellenarse al repintar.
+	w := e.post(t, formsBase, url.Values{"plantilla": {"alta"}, "titulo": {"x"}, "campo_version": {""}}, nil)
+	if b = body(w); w.Code != http.StatusUnprocessableEntity || !strings.Contains(b, "Falta marcar «Busqué».") || strings.Contains(b, `value="@81"`) {
+		t.Fatalf("sin la casilla: %d", w.Code)
+	}
+
+	w = e.post(t, formsBase+"/-/vista-previa", url.Values{"plantilla": {"alta"}, "campo_version": {"<script>x</script> @82"}}, nil)
+	if b = body(w); w.Code != http.StatusOK || !strings.Contains(b, "Versión") || !strings.Contains(b, "Falta marcar") || strings.Contains(b, "<script>") {
+		t.Fatalf("vista previa: %d %s", w.Code, b)
+	}
+	if !strings.Contains(body(e.get(t, formsBase)), "Todavía no hay issues") {
+		t.Fatal("la vista previa y el envío incompleto no abren nada")
 	}
 }

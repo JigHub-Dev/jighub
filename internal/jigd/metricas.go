@@ -25,6 +25,12 @@ func (c *Client) Call(ctx context.Context, op string, args map[string]any, out a
 	if err := admit(ctx, op, args); err != nil {
 		return err
 	}
+	if err := c.reviewGate(ctx, op, args); err != nil {
+		return err
+	}
+	if err := c.freezeGate(ctx, op, args); err != nil {
+		return err
+	}
 	if project, _ := args["project"].(string); project != "" {
 		if err := c.holds(op, project, args); err != nil {
 			return err

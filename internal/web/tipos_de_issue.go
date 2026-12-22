@@ -1,0 +1,102 @@
+package web
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/accounts"
+	"jighub/internal/authz"
+	"jighub/internal/issues"
+	"jighub/internal/store"
+)
+
+// Tipos de issue de una organización (`/orgs/{org}/tipos-de-issue`): los administra quien administra la organización, también
+// en un espacio personal. Para los demás la página no existe: los nombres sin usar no se ven desde fuera.
+// docs/diseno/TIPOS-DE-ISSUE.md.
+
+// OrgTypesVM es el dato de la página.
+type OrgTypesVM struct {
+	OrgVM
+	IssueTypes []issues.Type
+}
+
+func (s *Server) routesIssueTypes(g *http.ServeMux) {
+	const b = "/orgs/{org}/tipos-de-issue"
+	g.HandleFunc("GET "+b, s.acct(s.orgTypes))
+	g.HandleFunc("POST "+b, s.acct(s.orgTypeCreate))
+	g.HandleFunc("POST "+b+"/{id}/editar", s.acct(s.orgTypeEdit))
+	g.HandleFunc("POST "+b+"/{id}/borrar", s.acct(s.orgTypeDelete))
+}
+
+func (s *Server) loadOrgTypes(w http.ResponseWriter, r *http.Request, c accounts.Caller) (store.Organization, authz.Role, bool) {
+	org, role, ok := s.loadOrg(w, r, c)
+	if ok && !s.authz.Can(r.Context(), c.Actor, authz.OrgSettings, authz.OrgRes(org.ID)) {
+		s.notFound(w, r)
+		return org, role, false
+	}
+	return org, role, ok
+}
+
+func (s *Server) orgTypes(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, role, ok := s.loadOrgTypes(w, r, c)
+	if !ok {
+		return
+	}
+	list, err := s.issues.Types(r.Context(), org.ID)
+	if err != nil {
+		s.logErr(r, err)
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los tipos de issue", "Vuelve a intentarlo.")
+		return
+	}
+	s.render(w, r, http.StatusOK, orgTypesPage(OrgTypesVM{OrgVM: s.orgBase(w, r, u, c, org, role, "tipos", "Tipos de issue"), IssueTypes: list}))
+}
+
+// typeDone vuelve a la página con el aviso que toque.
+func (s *Server) typeDone(w http.ResponseWriter, r *http.Request, org store.Organization, err error, ok string) {
+	to := "/orgs/" + org.Slug + "/tipos-de-issue"
+	for _, e := range []error{issues.ErrTypeName, issues.ErrTypeReserved, issues.ErrTypeColor, issues.ErrTypeTaken, issues.ErrTypeLimit, issues.ErrType} {
+		if errors.Is(err, e) {
+			s.avisoSet(w, "aviso", capitalize(e.Error())+".")
+			http.Redirect(w, r, to, http.StatusSeeOther)
+			return
+		}
+	}
+	s.finish(w, r, to, err, ok)
+}
+
+func (s *Server) orgTypeCreate(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
+	org, _, ok := s.loadOrgTypes(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	_, err := s.issues.CreateType(r.Context(), org.ID, formVal(r, "nombre"), formVal(r, "color"))
+	s.typeDone(w, r, org, err, "Tipo creado.")
+}
+
+func (s *Server) orgTypeEdit(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
+	org, _, ok := s.loadOrgTypes(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	s.typeDone(w, r, org, s.issues.UpdateType(r.Context(), org.ID, id, formVal(r, "nombre"), formVal(r, "color")), "Tipo guardado.")
+}
+
+func (s *Server) orgTypeDelete(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
+	org, _, ok := s.loadOrgTypes(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	s.typeDone(w, r, org, s.issues.DeleteType(r.Context(), org.ID, id), "Tipo borrado. Sus issues quedaron sin tipo.")
+}

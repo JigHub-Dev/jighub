@@ -104,3 +104,39 @@ func TestVisitaSinMemoriaDevuelveTurnoYHueco(t *testing.T) {
 		t.Fatalf("quedó tomado el turno o el hueco: %v", err)
 	}
 }
+
+// Sin sesión, las lecturas pesadas de una dirección hacen cola; otra dirección pasa, y al quedar un turno libre, ella también.
+func TestLecturasPesadasSinSesionPorDireccion(t *testing.T) {
+	var held []func()
+	for range tope.VisitorReadsPerOrigin {
+		release, ok := tope.VisitorRead(visitor(230))
+		if !ok {
+			t.Fatal("sin turno antes del tope")
+		}
+		held = append(held, release)
+	}
+	defer func() {
+		for _, f := range held[1:] {
+			f()
+		}
+	}()
+	ran := false
+	h := (&Server{}).visitorTurn(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran = true }))
+	ask := func(n int) bool {
+		ran = false
+		ctx, cancel := context.WithTimeout(visitor(n), 20*time.Millisecond)
+		defer cancel()
+		h(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/x", nil))
+		return ran
+	}
+	if ask(230) {
+		t.Fatal("con todos los turnos tomados no debía atender")
+	}
+	if !ask(231) {
+		t.Fatal("otra dirección no hace esa cola")
+	}
+	held[0]()
+	if !ask(230) {
+		t.Fatal("con un turno libre debía atender")
+	}
+}

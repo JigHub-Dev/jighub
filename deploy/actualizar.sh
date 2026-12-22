@@ -4,7 +4,12 @@
 #   JIGHUB_IMAGE=registro/jighub:1.2.0 JIGD_IMAGE=... deploy/actualizar.sh   usa imágenes publicadas (en .env o en el entorno)
 # Marcha atrás (las migraciones solo suben): antes de tocar nada guarda las imágenes en marcha como localhost/jighub/…:antes-<UTC> y
 # dice cómo volver a ellas; después se restaura el respaldo del principio con deploy/restaurar.sh <nombre> (docs/ACTUALIZAR.md).
+# Con JIGHUB_DEPLOY_URL, JIGHUB_DEPLOY_TOKEN y JIGHUB_DEPLOY_TX (el @N que se sube) en el entorno, lo cuenta en la pestaña Entornos
+# al empezar y al acabar (deploy/avisar-despliegue.sh); sin ellas no hace nada.
 source "$(dirname "$0")/lib.sh"
+source "$ROOT/deploy/avisar-despliegue.sh"
+despliegue_empieza "${JIGHUB_DEPLOY_TX:-}"
+trap 'despliegue_termina $?' EXIT
 echo "== respaldo previo"
 dc exec -T backup /usr/local/bin/backup.sh once
 echo "== guardando las imágenes en marcha; para volver a ellas:"

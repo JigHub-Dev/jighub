@@ -39,8 +39,12 @@ type projectOrgsWorker struct {
 
 func (w *projectOrgsWorker) Work(ctx context.Context, _ *river.Job[ProjectOrgsArgs]) error {
 	ctx = authz.AsSystem(ctx) // pone jig al día con lo que jighub ya decidió: no actúa por nadie
+	// Lo que se escribía mientras un proyecto se traspasaba (accounts/traspaso.go).
+	if err := w.q.SettleTransfers(ctx); err != nil {
+		return err
+	}
 	// Un jigd sin la capacidad sigue igual que antes: no se le envía nada ni se apunta nada, y al actualizarlo entra solo.
-	if ok, err := w.jd.SupportsProjectOrg(ctx); err != nil || !ok {
+	if ok, err := w.jd.SupportsProjectGroup(ctx); err != nil || !ok {
 		return err
 	}
 	projects, err := w.q.ListProjectsWithoutJigOrg(ctx, w.issuer)
@@ -49,32 +53,27 @@ func (w *projectOrgsWorker) Work(ctx context.Context, _ *river.Job[ProjectOrgsAr
 	}
 	var failed []error
 	responsible := map[uuid.UUID]string{}
-	// Un nombre de jig registrado en dos organizaciones (solo lo hace la administración) es de la fila más antigua: la lista
-	// llega por antigüedad. Sin esto el proyecto pasaría a las máquinas de la última.
-	owned := map[string]bool{}
 	for _, p := range projects {
 		if responsible[p.OrgID] == "" {
 			if responsible[p.OrgID], err = tokens.OrgResponsible(ctx, w.q, p.OrgID); err != nil {
 				return err
 			}
 		}
-		org := tokens.JigOrg(responsible[p.OrgID])
-		told := w.issuer + " " + org
+		group := tokens.JigGroup(w.issuer, responsible[p.OrgID])
 		// En duda o desligada, ese nombre en jig puede ser de otro proyecto (D27): no se le dice nada hasta que se decida.
-		if p.JigdDoubtMs != nil || accounts.Replaced(p.JigdProject) || owned[p.JigdProject] {
+		if p.JigdDoubtMs != nil || accounts.Replaced(p.JigdProject) {
 			continue
 		}
-		owned[p.JigdProject] = true
-		if p.JigOrg != nil && *p.JigOrg == told {
+		if group == "" || p.JigOrg != nil && *p.JigOrg == group {
 			continue
 		}
-		if err := w.jd.SetProjectOrg(ctx, p.JigdProject, org, w.issuer); errors.Is(err, jigd.ErrUnavailable) || ctx.Err() != nil {
+		if err := w.jd.SetProjectGroup(ctx, p.JigdProject, group); errors.Is(err, jigd.ErrUnavailable) || ctx.Err() != nil {
 			return err // los que faltan, en la pasada siguiente
 		} else if err != nil {
 			failed = append(failed, fmt.Errorf("%s: %w", p.JigdProject, err))
 			continue
 		}
-		if err := w.q.SetProjectJigOrg(ctx, store.SetProjectJigOrgParams{ID: p.ID, JigOrg: &told}); err != nil {
+		if err := w.q.SetProjectJigOrg(ctx, store.SetProjectJigOrgParams{ID: p.ID, JigOrg: &group}); err != nil {
 			return err
 		}
 	}

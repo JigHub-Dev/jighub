@@ -25,6 +25,7 @@ type fakeGitLab struct {
 	mu       sync.Mutex
 	issues   []map[string]any
 	notes    map[int][]map[string]any
+	awards   map[int][]map[string]any // reacciones de cada issue
 	perPage  int
 	budget   int // peticiones antes de agotar el límite; 0 = sin límite
 	served   int
@@ -109,6 +110,13 @@ func (f *fakeGitLab) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		n, _ := strconv.Atoi(strings.Split(esc, "/")[len(strings.Split(esc, "/"))-2])
 		_ = json.NewEncoder(w).Encode(f.notes[n])
+	case strings.HasPrefix(esc, root+"/issues/") && strings.HasSuffix(esc, "/award_emoji"):
+		if f.private && r.Header.Get("PRIVATE-TOKEN") == "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		n, _ := strconv.Atoi(strings.Split(esc, "/")[len(strings.Split(esc, "/"))-2])
+		_ = json.NewEncoder(w).Encode(f.awards[n])
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -372,7 +380,7 @@ func TestGitLabRateLimitStopsAndResumes(t *testing.T) {
 	e := setup(t)
 	f := newFakeGL(t)
 	seedGL(f)
-	f.budget = 4 // proyecto, estadísticas, una página y las notas de su primer issue
+	f.budget = 5 // proyecto, estadísticas, una página y las notas y reacciones de su primer issue
 	r := e.runGL(t, f, issueimport.StartInput{IncludeClosed: true})
 	if r.Status != issueimport.RateLimited || !strings.HasPrefix(r.Message, "GitLab agotó el límite") || !strings.Contains(r.Message, "Se libera a las") || r.ResetAt.IsZero() {
 		t.Fatalf("debía parar por el límite: %+v", r)

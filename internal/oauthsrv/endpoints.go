@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -216,7 +217,7 @@ func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if int(n) >= s.DynamicPerHour {
 		w.Header().Set("Retry-After", "3600")
-		writeError(w, oerr(http.StatusTooManyRequests, "slow_down", "demasiados registros desde esta dirección; espera una hora"))
+		writeError(w, oerr(http.StatusTooManyRequests, "slow_down", fmt.Sprintf("llegaste al máximo de %d registros de clientes por hora desde esta dirección; espera una hora", s.DynamicPerHour)))
 		return
 	}
 	_ = s.q.PruneDynamicOAuthApps(ctx)

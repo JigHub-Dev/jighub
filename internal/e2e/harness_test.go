@@ -45,48 +45,37 @@ func eventually(t *testing.T, timeout time.Duration, what string, fn func() stri
 	}
 }
 
-// ---------- jigd y la CLI ----------
+// ---------- jigd ----------
 
-// jigdEnv es un jigd real propio (internal/jigdtest) y su CLI. Nunca toca ~/.jig ni el jigd de uso.
+// jigdEnv es un jigd real propio (internal/jigdtest), del lado del servidor y con un runner para probar. Nunca toca ~/.jig ni el
+// jigd de uso.
 type jigdEnv struct {
 	*jigdtest.Server
 	t    *testing.T
-	jig  string // ruta de la CLI
 	flag string // archivo que, si existe, hace fallar la verificación de un árbol que contenga BAD
 }
 
 func startJigd(t *testing.T) *jigdEnv {
 	t.Helper()
-	s := jigdtest.Start(t)
-	return &jigdEnv{Server: s, t: t, jig: jigdtest.CLI(t), flag: filepath.Join(s.Home, "flag")}
+	s := jigdtest.Start(t, jigdtest.Runner())
+	return &jigdEnv{Server: s, t: t, flag: filepath.Join(s.Home, "flag")}
 }
 
-// run ejecuta la CLI de jig contra el jigd de prueba y devuelve su salida combinada.
-func (e *jigdEnv) run(dir, stdin string, args ...string) (string, error) {
-	return e.Run(e.jig, dir, stdin, args...)
-}
-
-func (e *jigdEnv) must(dir, stdin string, args ...string) string {
+// entra mete los archivos en el tronco del proyecto como el agente `e2e-agente` y devuelve su @N.
+func (e *jigdEnv) entra(motive, notes string, files map[string]string) uint64 {
 	e.t.Helper()
-	out, err := e.run(dir, stdin, args...)
-	if err != nil {
-		e.t.Fatalf("jig %s: %v\n%s", strings.Join(args, " "), err, out)
+	list := []map[string]any{}
+	for path, body := range files {
+		list = append(list, map[string]any{"path": path, "content": body})
 	}
-	return out
-}
-
-// start abre una carpeta de trabajo y devuelve su ruta (la primera línea de la salida).
-func (e *jigdEnv) start(task, project string) string {
-	e.t.Helper()
-	out := e.must("", "", "start", task, "--project", project)
-	return strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
-}
-
-// verify pide la verificación de la punta y espera su resultado. No falla si el resultado es rojo: eso lo comprueba quien llama.
-func (e *jigdEnv) verify(project string) string {
-	e.t.Helper()
-	out, _ := e.run("", "", "verify", "--now", "--wait", "--project", project)
-	return out
+	var landed struct {
+		Tx uint64 `json:"tx"`
+	}
+	raw := e.Call("land", map[string]any{"project": project, "files": list, "motive": motive, "task": motive, "notes": notes, "agent": "e2e-agente"})
+	if err := json.Unmarshal(raw, &landed); err != nil || landed.Tx == 0 {
+		e.t.Fatalf("land de %q: %v %s", motive, err, raw)
+	}
+	return landed.Tx
 }
 
 // ---------- cliente HTTP con sesión ----------

@@ -100,7 +100,7 @@ func TestPiezasEnOrdenYValidas(t *testing.T) {
 	if migrate.Pieces[0] != migrate.PieceCode {
 		t.Error("el código va primero: lo demás se enlaza con los @N que su historia crea")
 	}
-	if got := strings.Join(migrate.Pieces, ","); got != "code,labels,milestones,issues,releases,pulls" {
+	if got := strings.Join(migrate.Pieces, ","); got != "code,labels,milestones,issues,releases,pulls,wiki,discussions" {
 		t.Errorf("orden de piezas = %s", got)
 	}
 	for _, p := range migrate.Pieces {
@@ -108,7 +108,7 @@ func TestPiezasEnOrdenYValidas(t *testing.T) {
 			t.Errorf("la pieza %q debe ser válida y tener un nombre para la persona", p)
 		}
 	}
-	if migrate.ValidPiece("wiki") || migrate.ValidPiece("") {
-		t.Error("«wiki» y vacío no son piezas")
+	if migrate.ValidPiece("paquetes") || migrate.ValidPiece("") {
+		t.Error("«paquetes» y vacío no son piezas")
 	}
 }

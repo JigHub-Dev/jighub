@@ -31,12 +31,14 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/anfitrion"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/candado"
 	"jighub/internal/codesearch"
 	"jighub/internal/config"
 	"jighub/internal/db"
+	"jighub/internal/deps/osv"
 	"jighub/internal/gitsandbox"
 	"jighub/internal/jigd"
 	"jighub/internal/jigdauth"
@@ -47,9 +49,11 @@ import (
 	"jighub/internal/obs"
 	"jighub/internal/onboarding"
 	"jighub/internal/pintor"
+	"jighub/internal/purgados"
 	"jighub/internal/rls"
 	"jighub/internal/secretbox"
 	"jighub/internal/store"
+	"jighub/internal/symbols"
 	"jighub/internal/tokens"
 	"jighub/internal/tope"
 	"jighub/internal/web"
@@ -117,6 +121,7 @@ func serve() error {
 	}
 	slog.SetDefault(obs.NewLogger(obs.LogFormat(), os.Stderr))
 	avisarPocaMemoria(tope.Limit())
+	codesearch.SetRegexOff(!cfg.Regex)
 	netguard.SetPublicURL(cfg.BaseURL) // lo que resuelva es este servidor: nadie de fuera lo alcanza desde dentro
 	web.Version = version
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -155,7 +160,11 @@ func serve() error {
 	q := store.New(db.Joined{Pool: pool})
 	var issuer *jigdauth.Issuer
 	if cfg.JigdURL != "" {
-		issuer = &jigdauth.Issuer{Iss: cfg.BaseURL, Aud: cfg.JigdAudiences[0], Accounts: q, Authz: authz.New(q)}
+		importDir, err := filepath.Abs(cfg.ImportDir) // la misma ruta que onboarding le da a jigd
+		if err != nil {
+			return err
+		}
+		issuer = &jigdauth.Issuer{Iss: cfg.BaseURL, Aud: cfg.JigdAudiences[0], Accounts: q, Authz: authz.New(q), ImportDir: importDir}
 		jd, err = jigd.NewNet(jigd.NetConfig{URL: cfg.JigdURL, PublicURL: cfg.JigdPublicURL, CAFile: cfg.JigdCAFile, Auth: issuer})
 		if err != nil {
 			return err
@@ -165,6 +174,7 @@ func serve() error {
 	jd.WaitFor(jigd.DefaultWait) // un reinicio de jigd se espera en vez de enseñarse como error
 	codesearch.SetMaxIndexing(cfg.MaxIndexing)
 	codesearch.SetMaxProjectBytes(cfg.SearchIndexMB << 20)
+	symbols.SetLimits(0, cfg.SymbolsMaxMB<<20)
 	codesearch.SetMaxTotalBytes(cfg.SearchIndexTotalMB << 20)
 	codesearch.SetVisitors(time.Duration(cfg.SearchVisitorSeconds)*time.Second, time.Duration(cfg.SearchVisitorWaitSeconds)*time.Second,
 		cfg.SearchVisitorQueue)
@@ -195,6 +205,10 @@ func serve() error {
 	defer pintores.Close()
 	if issuer != nil {
 		issuer.SetKeys(srv.Keyring())
+	}
+	// Lo eliminado para siempre no vuelve con un respaldo anterior: antes de atender nada y de arrancar la cola.
+	if err := srv.ReapplyPurged(ctx); err != nil {
+		return err
 	}
 	srv.Bootstrap(ctx)
 	// Con dos procesos sobre la misma base (una actualización) solo uno hace el trabajo de fondo que no se puede repetir.
@@ -231,7 +245,8 @@ func serve() error {
 	// Crear proyectos e importarlos desde git (docs/PROYECTOS.md).
 	imports, err := onboarding.New(pool, jd, authz.New(q), master, onboarding.Settings{WorkDir: cfg.ImportDir, MaxMB: cfg.ImportMaxMB,
 		AllowHTTP: cfg.ImportAllowHTTP, AllowPrivate: cfg.ImportAllowPrivate, Cloud: cfg.Mode == config.ModeCloud, SSHDir: filepath.Join(cfg.DataDir, "ssh"),
-		GitSocket: cfg.GitSocket, GitImportOff: !cfg.GitImport, GitMirrorOff: !cfg.GitMirror})
+		GitSocket: cfg.GitSocket, GitImportOff: !cfg.GitImport, GitMirrorOff: !cfg.GitMirror, PushMirrorOff: !cfg.GitPushMirror,
+		PushAllowPrivate: cfg.WebhooksAllowPrivate || cfg.Dev})
 	if err != nil {
 		return err
 	}
@@ -247,10 +262,18 @@ func serve() error {
 	migrations := srv.NewMigrations(q, master)
 	migrations.SetOff(!cfg.Migrate)
 
+	var osvSync jobs.OSVSyncer // nil con JIGHUB_OSV=off: no se descarga nada
+	if cfg.OSV {
+		osvSync = osv.NewSyncer(pool, osv.Config{URL: cfg.OSVURL, MaxBytes: cfg.OSVMaxMB << 20, DBMaxBytes: cfg.OSVDBMaxMB << 20, Dir: filepath.Join(cfg.DataDir, "osv")})
+	}
+
 	rc, err := jobs.New(pool, q, jd, jobs.WithMailer(mailer), jobs.WithWebhooks(srv.Webhooks()), jobs.WithImports(imports),
-		jobs.WithMigrations(migrations), jobs.WithSecurityNotices(hub), jobs.WithSpace(srv.Space()), jobs.WithPurge(srv.Conversation()), jobs.WithCopies(srv),
+		jobs.WithMigrations(migrations), jobs.WithSecurityNotices(hub), jobs.WithQueueSweep(srv), jobs.WithAccessExpiry(srv.Accounts()), jobs.WithSpace(srv.Space()), jobs.WithPurge(srv.Conversation()), jobs.WithCopies(srv), jobs.WithAutoMerge(srv), jobs.WithSecrets(srv.Secrets()),
+		jobs.WithAutomations(srv.Automations()),
+		jobs.WithIssueExports(srv.IssueExports()), jobs.WithIssueLoads(srv.IssueLoads()), jobs.WithProjectExports(srv.ProjectExports()),
 		jobs.WithMaxImports(cfg.MaxImports), jobs.WithMaxIndexing(cfg.MaxIndexing),
-		jobs.WithProjectOrgs(strings.TrimRight(cfg.BaseURL, "/")))
+		jobs.WithProjectOrgs(strings.TrimRight(cfg.BaseURL, "/")), jobs.WithPush(srv.Push()), jobs.WithAuditStreams(srv.AuditStreams()), jobs.WithOSV(osvSync), taskClock(srv),
+		jobs.WithUpdateCheck(cfg.UpdateCheckURL), adminAlerts(cfg, pool, q, mailer, srv))
 	if err != nil {
 		return err
 	}
@@ -261,10 +284,12 @@ func serve() error {
 	vivoDone := make(chan struct{})
 	go func() { watcher.Run(ctx); close(vivoDone) }()
 	migrations.Enqueue = jobs.EnqueueMigration(rc)
+	migrations.EnqueueAccount = jobs.EnqueueAccount(rc)
 	srv.SetMigrations(migrations)
 	go imports.SweepKeys(ctx)
 	imports.Enqueue = jobs.EnqueueImport(rc)
 	imports.EnqueueMirror = jobs.EnqueueMirror(rc)
+	imports.EnqueuePushMirror = jobs.EnqueuePushMirror(rc)
 	imports.AfterRegister = func(ctx context.Context, p store.Project) {
 		if _, err := rc.Insert(ctx, jobs.RefreshTrunkArgs{ProjectID: p.ID}, nil); err != nil {
 			slog.Warn("importar: no se pudo pedir el índice del tronco", "proyecto", p.Slug, "error", err)
@@ -273,7 +298,10 @@ func serve() error {
 	srv.SetJobs(rc)
 	// El supervisor arranca la cola cuando la base responde y la reinicia si se detiene, se atasca o cae PostgreSQL
 	// (internal/jobs/supervisor.go). Al terminar espera a que pare el cliente antes de cerrar el pool.
-	limits := append(jobs.QueueLimits(cfg.MaxImports, cfg.MaxIndexing), jobs.CopyQueueLimit()) // arriba va WithCopies
+	limits := append(jobs.QueueLimits(cfg.MaxImports, cfg.MaxIndexing), jobs.CopyQueueLimit(), jobs.ExportQueueLimit(), jobs.AutoMergeQueueLimit()) // arriba van WithCopies, WithIssueExports y WithAutoMerge
+	if srv.TaskRuns() != nil {
+		limits = append(limits, jobs.TaskQueueLimit())
+	}
 	queue := jobs.NewSupervisor(rc, jobs.SupervisorConfig{
 		Ping:         pool.Ping,
 		Stalled:      jobs.StallProbe(pool, limits, 3*time.Minute),
@@ -293,7 +321,8 @@ func serve() error {
 		}
 	}()
 
-	httpSrv := web.HTTPServer(cfg.Addr, srv.Handler()) // plazos y topes en internal/web/seguridad.go
+	// Por delante de todo: un nombre que no es el nuestro no llega a la web (internal/anfitrion).
+	httpSrv := web.HTTPServer(cfg.Addr, anfitrion.Guardia(cfg.BaseURL, cfg.SitesDomain, srv.Handler())) // plazos y topes en internal/web/seguridad.go
 	errc := make(chan error, 1)
 	go func() { errc <- httpSrv.ListenAndServe() }()
 	slog.Info("jighub escuchando", "dirección", cfg.Addr, "modo", cfg.Mode, "url", cfg.BaseURL, "versión", version)
@@ -318,9 +347,15 @@ func connectDB(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error) {
 }
 
 func admin(args []string) error {
-	if len(args) == 0 || !slices.Contains([]string{"crear-dueno", "reparar-dueno", "enlace", "rotar-claves", "dos-pasos-quitar", "migraciones-pendientes", "migrar"}, args[0]) ||
+	if len(args) > 0 && args[0] == "comprobar" { // lee los ajustes y la base por su cuenta: un fallo suyo es parte del informe
+		return adminComprobar(args[1:], os.Stdout)
+	}
+	if len(args) > 0 && args[0] == "diagnostico" { // igual: tiene que salir aunque los ajustes o la base fallen
+		return adminDiagnostico(args[1:], os.Stdout)
+	}
+	if len(args) == 0 || !slices.Contains([]string{"crear-dueno", "reparar-dueno", "enlace", "rotar-claves", "dos-pasos-quitar", "redes-quitar", "cerrar-sesiones", "colas", "mantenimiento", "aviso", "cuentas", "importaciones", "migraciones-pendientes", "migrar", "purgados-rehacer", "rotar-secreto"}, args[0]) ||
 		(args[0] == "crear-dueno" && len(args) < 2) {
-		return errors.New("uso: jighub admin crear-dueno <usuario> [nombre] | reparar-dueno [usuario] | enlace [usuario] | rotar-claves | dos-pasos-quitar <usuario> | migraciones-pendientes | migrar")
+		return errors.New("uso: jighub admin crear-dueno <usuario> [nombre] | reparar-dueno [usuario] | enlace [usuario] | rotar-claves | dos-pasos-quitar <usuario> | redes-quitar <organización> | cerrar-sesiones <usuario>|--todas [--con-tokens] | colas [reintentar] | mantenimiento [activar|quitar] | aviso [poner|quitar] | cuentas | importaciones [olvidar <id>] | migraciones-pendientes | migrar | purgados-rehacer | rotar-secreto [--probar] | comprobar [--correo destino] | diagnostico")
 	}
 	cfg, err := config.FromEnv()
 	if err != nil {
@@ -348,11 +383,46 @@ func admin(args []string) error {
 		}
 		return db.Migrate(ctx, pool)
 	}
+	if args[0] == "purgados-rehacer" { // la lista de lo eliminado se perdió o quedó cortada: se completa desde la base
+		n, aside, err := purgados.In(cfg.DataDir).Rebuild(ctx, store.New(pool))
+		if err != nil {
+			return err
+		}
+		if aside != "" {
+			fmt.Fprintf(os.Stderr, "la lista tenía líneas que no se entienden; el archivo anterior quedó en %s. Míralo: lo que digan esas líneas y la base no tenga no se vuelve a eliminar.\n", aside)
+		}
+		fmt.Fprintf(os.Stderr, "líneas añadidas a la lista de lo eliminado: %d\n", n)
+		return nil
+	}
+	if args[0] == "rotar-secreto" {
+		return adminRotarSecreto(ctx, cfg, pool, args[1:], os.Getenv(claveNueva), os.Stderr)
+	}
 	if args[0] == "rotar-claves" {
 		return adminRotateKeys(ctx, cfg, pool)
 	}
 	if args[0] == "dos-pasos-quitar" {
 		return adminResetTwoFactor(ctx, cfg, pool, args[1:])
+	}
+	if args[0] == "redes-quitar" {
+		return adminRemoveNetworks(ctx, pool, args[1:])
+	}
+	if args[0] == "cerrar-sesiones" {
+		return adminCerrarSesiones(ctx, cfg, pool, args[1:], os.Stdout)
+	}
+	if args[0] == "colas" {
+		return adminColas(ctx, pool, args[1:], os.Stdout)
+	}
+	if args[0] == "mantenimiento" {
+		return adminMantenimiento(ctx, pool, args[1:], os.Stdout)
+	}
+	if args[0] == "aviso" {
+		return adminAviso(ctx, pool, args[1:], os.Stdout)
+	}
+	if args[0] == "cuentas" {
+		return adminCuentas(ctx, pool, args[1:], os.Stdout)
+	}
+	if args[0] == "importaciones" {
+		return adminImportaciones(ctx, pool, args[1:], os.Stdout)
 	}
 	a, err := auth.New(pool, store.New(pool), cfg.BaseURL, cfg.Secure())
 	if err != nil {
@@ -442,4 +512,12 @@ func healthcheck() error {
 		return fmt.Errorf("/salud respondió %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// taskClock activa el reloj de las tareas en runners cuando el servidor las tiene (hace falta jigd).
+func taskClock(srv *web.Server) jobs.Option {
+	if runs := srv.TaskRuns(); runs != nil {
+		return jobs.WithTasks(runs)
+	}
+	return jobs.WithTasks(nil)
 }

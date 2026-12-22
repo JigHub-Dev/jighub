@@ -202,6 +202,9 @@ func (g *generator) genServices() {
 		taken[so.def.Name] = grp.Tag
 		names := map[string]string{}
 		for _, op := range grp.Ops {
+			if op.Upload != "" || op.Download != "" { // subir o bajar un archivo no es JSON: el SDK no lo genera
+				continue
+			}
 			m := &method{op: op, svc: so.def, name: methodName(op, so.def)}
 			for _, p := range op.Params {
 				if skipParams[op.ID+":"+p.Name] {

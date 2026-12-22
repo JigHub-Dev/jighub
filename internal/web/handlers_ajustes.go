@@ -146,14 +146,16 @@ func (s *Server) securityView(w http.ResponseWriter, r *http.Request, u store.Us
 		}
 	}
 	vm.CanRemove = len(creds)+len(ids) > 1
-	if rows, err := s.q.ListAuditForActor(ctx, store.ListAuditForActorParams{ActorID: &u.ID, ID: 1 << 62, Limit: 12}); err == nil {
-		for _, a := range rows {
-			label := auditLabels[a.Action]
-			if label == "" {
-				label = a.Action
-			}
-			vm.Activity = append(vm.Activity, AuditRow{At: a.At.Time, Action: label, Resource: auditResource(a.ResourceKind, a.ResourceID), Result: a.Result, IP: a.Ip, Detail: auditDetail(a.Detail)})
-		}
+	rows, err := s.accounts.SecurityLog(ctx, c, accounts.SecurityLogFilter{}, 0, 12)
+	switch {
+	case accounts.KindOf(err) == accounts.KindForbidden:
+		vm.LogHidden = true
+	case err != nil:
+		slog.ErrorContext(ctx, "seguridad: no se pudo leer la actividad de la cuenta", "error", err)
+	}
+	for _, a := range rows {
+		row, _ := securityLogRow(u, a)
+		vm.Activity = append(vm.Activity, row)
 	}
 	s.render(w, r, http.StatusOK, securityPage(vm))
 }
@@ -236,9 +238,15 @@ func (s *Server) projectOpts(r *http.Request, u store.User) ([]ProjectOpt, map[u
 	return opts, names
 }
 
-func permOpts(checked map[string]bool) []PermOpt {
+// permOpts son las casillas del formulario de un token. personal: es el token que la persona crea para sí, el único que admite
+// los permisos de authz.PersonalOnly.
+func permOpts(checked map[string]bool, personal bool) []PermOpt {
 	var out []PermOpt
-	for _, a := range authz.TokenGrantable {
+	offered := authz.TokenGrantable
+	if personal {
+		offered = slices.Concat(authz.TokenGrantable, authz.PersonalOnly)
+	}
+	for _, a := range offered {
 		out = append(out, PermOpt{Action: string(a), Label: authz.ActionLabel(a), Checked: checked[string(a)]})
 	}
 	return out
@@ -251,7 +259,7 @@ func (s *Server) tokensVM(w http.ResponseWriter, r *http.Request, u store.User, 
 		return TokensVM{}, err
 	}
 	opts, names := s.projectOpts(r, u)
-	vm := TokensVM{Page: pg, Owner: owner, Base: base, Perms: permOpts(map[string]bool{string(authz.ProjectRead): true}), Projects: opts, TTLDays: ttlChoices}
+	vm := TokensVM{Page: pg, Owner: owner, Base: base, Perms: permOpts(map[string]bool{string(authz.ProjectRead): true}, owner.ID == u.ID), Projects: opts, TTLDays: ttlChoices}
 	replaced := map[uuid.UUID]bool{} // los que ya tienen sucesor y solo esperan a apagarse
 	for _, t := range rows {
 		if t.RotatedFrom != nil {
@@ -264,7 +272,7 @@ func (s *Server) tokensVM(w http.ResponseWriter, r *http.Request, u store.User, 
 		for _, p := range t.Permissions {
 			have[p] = true
 		}
-		for _, a := range authz.TokenGrantable { // en el orden del formulario, no el alfabético
+		for _, a := range slices.Concat(authz.TokenGrantable, authz.PersonalOnly) { // en el orden del formulario, no el alfabético
 			if have[string(a)] {
 				row.Perms = append(row.Perms, authz.ActionLabel(a))
 			}
@@ -308,7 +316,7 @@ func preloadTokenForm(vm *TokensVM, r *http.Request) {
 			}
 		}
 		if len(set) > 0 {
-			vm.Perms = permOpts(set)
+			vm.Perms = permOpts(set, true) // los de PersonalOnly nunca llegan marcados por una dirección
 		}
 	}
 	for _, label := range q["proyecto"] {
@@ -474,7 +482,7 @@ func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User
 		}
 	}
 	crumbs := []Crumb{{Label: "Ajustes", Href: "/ajustes/perfil"}, {Label: "Agentes", Href: "/ajustes/agentes"}, {Label: a.Handle}}
-	vm := AgentVM{Agent: a, Base: base}
+	vm := AgentVM{Agent: a, Base: base, Hours: s.agentHoursSummary(ctx, a.ID)}
 	switch {
 	case a.ResponsibleOrgID != nil:
 		o, err := s.q.GetOrg(ctx, *a.ResponsibleOrgID)
@@ -509,6 +517,7 @@ func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User
 		return vm, false
 	}
 	vm.Tokens = tv
+	vm.Limits = s.agentLimitsVM(ctx, a)
 	return vm, true
 }
 
@@ -630,10 +639,9 @@ func (s *Server) socialAsk(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	invitation := strings.TrimSpace(r.URL.Query().Get("invitacion"))
 	vm := SocialAskVM{AuthPage: AuthPage{Title: "Entrar con " + p.Label(), Origin: s.origin, Terms: s.terms()},
-		Creates: s.cfg.Signup == auth.SignupOpen || invitation != ""}
-	for _, l := range s.providerLinks(invitation) {
+		Creates: s.cfg.Signup == auth.SignupOpen}
+	for _, l := range s.providerLinks("") {
 		if l.Name == p.Name() {
 			vm.Provider = l
 		}
@@ -650,7 +658,11 @@ func (s *Server) socialStart(w http.ResponseWriter, r *http.Request) {
 	if s.entryLimited(w, r) {
 		return
 	}
-	s.beginSocial(w, r, p, nil, strings.TrimSpace(r.URL.Query().Get("invitacion")))
+	invitation := r.PathValue("token") // solo en /invitacion/{token}/con/{provider}
+	if invitation != "" {
+		s.rememberReturn(w, "/invitacion/"+escape(invitation)) // al volver del proveedor, a aceptar
+	}
+	s.beginSocial(w, r, p, nil, invitation)
 }
 
 func (s *Server) socialLink(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -724,7 +736,7 @@ func (s *Server) socialCallback(w http.ResponseWriter, r *http.Request) {
 		Policy: s.cfg.Signup, UserAgent: r.UserAgent(), IP: clientIP(r), NoFirst: true, AllowNew: s.auth.AllowNewAccount,
 		OnCreate: func(ctx context.Context, q *store.Queries, u store.User, first bool) error {
 			if first { // el primero de la instalación es dueño de su organización
-				return q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: s.org.ID, UserID: u.ID, Role: string(authz.RoleOwner)})
+				return q.AddOrgMember(ctx, store.AddOrgMemberParams{OrgID: s.org.ID, UserID: u.ID, Role: string(authz.RoleOwner)})
 			}
 			return nil
 		},
@@ -749,7 +761,7 @@ func (s *Server) socialCallback(w http.ResponseWriter, r *http.Request) {
 	if out.Created {
 		s.newAccount(r, out.User, viaSignupProvider)
 	}
-	if out.Created && s.needsOrg(ctx, out.User) {
+	if out.Created && !d.Invited() && s.needsOrg(ctx, out.User) {
 		s.avisoSet(w, "info", "Tu cuenta está lista. Crea tu organización para empezar.")
 		http.Redirect(w, r, "/orgs", http.StatusSeeOther)
 		return

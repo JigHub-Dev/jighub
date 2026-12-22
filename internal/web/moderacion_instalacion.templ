@@ -35,7 +35,7 @@ templ orgModerationPage(vm OrgModerationVM) {
 			@orgHeader(vm.OrgVM, "Moderación", "Bloquea a una cuenta en todos los proyectos de la organización. Los reportes y las sanciones de un proyecto los atiende quien lo mantiene.")
 			<section class="seccion" aria-labelledby="ob-t">
 				<h2 id="ob-t">Bloqueadas en la organización <span class="mut">{ itoaC(len(vm.Blocks)) }</span></h2>
-				<p class="mut">No pueden comentar, proponer cambios, abrir discusiones ni destacar los proyectos de { vm.Org.Name }. El bloqueo recae en la persona responsable y en todos sus agentes. Quien tiene un rol en la organización o en un proyecto sigue participando: a esa cuenta se la sanciona en el proyecto.</p>
+				<p class="mut">No pueden comentar, proponer cambios, abrir discusiones ni destacar los proyectos de { vm.Org.Name }, ni entrar en la organización por invitación, enlace, directorio o entrada única. El bloqueo recae en la persona responsable y en todos sus agentes. Tampoco reciben rol en ninguno de sus proyectos, y si tenían alguno como persona de fuera lo pierden. A un miembro se le veta desde su equipo, o quítalo antes de los miembros.</p>
 				if len(vm.Blocks) == 0 {
 					@ui.EmptyState("Nadie está bloqueado", "Una cuenta bloqueada lee tu motivo la próxima vez que intente participar.", nil)
 				} else {

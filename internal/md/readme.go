@@ -18,7 +18,7 @@ import (
 // HTML crudo se reduce a texto (crudo.go) salvo en el proceso pintor, que pinta lo permitido (html.go). Sin saltos de línea duros, como en GitHub: una fila de insignias escrita en varias
 // líneas queda en una sola.
 var readmeEngine = goldmark.New(
-	goldmark.WithExtensions(extension.GFM, noRawHTML{}, extension.NewFootnote(extension.WithFootnoteIDPrefix(idPrefix))),
+	goldmark.WithExtensions(extension.GFM, noRawHTML{}, extension.NewFootnote(extension.WithFootnoteIDPrefix(idPrefix)), autolinkExtension{}),
 	goldmark.WithParserOptions(
 		parser.WithAutoHeadingID(),
 		parser.WithBlockParsers(util.Prioritized(detailsParser{}, 650)),
@@ -45,6 +45,7 @@ func renderReadme(src []byte, o HTMLOptions, user *userHTML) (string, error) {
 	out, doc, rest, err := convertDoc(readmeEngine, src, o.Full, func() parser.Context {
 		pc := parser.NewContext(parser.WithIDs(&ids{prefix: idPrefix, used: map[string]int{}}))
 		pc.Set(keyHTMLOpts, o)
+		pc.Set(keyAutolinks, o.Autolinks) // sin reglas no hace nada
 		if user != nil {
 			pc.Set(keyUserHTML, user)
 		}

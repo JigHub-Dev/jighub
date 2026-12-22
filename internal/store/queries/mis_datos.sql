@@ -24,6 +24,21 @@ SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     FROM profile_design_images i WHERE i.user_id = sqlc.arg(user_id)::uuid ORDER BY i.src
 ) t;
 
+-- name: MisDatosDisenoOrganizaciones :one
+-- El de la página de las organizaciones de las que es dueña.
+SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
+    SELECT o.slug AS organizacion, d.draft AS borrador, d.published AS publicado, d.previous AS anterior, d.updated_at AS cambiado
+    FROM org_designs d JOIN organizations o ON o.id = d.org_id
+    JOIN org_members m ON m.org_id = d.org_id AND m.user_id = sqlc.arg(user_id)::uuid AND m.role = 'owner' ORDER BY o.slug
+) t;
+
+-- name: MisDatosDisenoImagenesOrganizaciones :one
+SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
+    SELECT o.slug AS organizacion, i.src AS origen, i.content_type AS tipo, i.public AS publica, translate(encode(i.data, 'base64'), E'\n', '') AS base64
+    FROM org_design_images i JOIN organizations o ON o.id = i.org_id
+    JOIN org_members m ON m.org_id = i.org_id AND m.user_id = sqlc.arg(user_id)::uuid AND m.role = 'owner' ORDER BY o.slug, i.src
+) t;
+
 -- name: MisDatosCorreos :one
 SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     SELECT a.email AS correo, a.verified_at AS demostrado FROM account_emails a WHERE a.user_id = sqlc.arg(user_id)::uuid ORDER BY a.email
@@ -67,13 +82,14 @@ SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
 -- name: MisDatosOrganizaciones :one
 SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     SELECT o.slug AS organizacion, m.role AS rol, m.created_at AS desde,
-           ARRAY(SELECT te.name FROM team_members tm JOIN teams te ON te.id = tm.team_id WHERE tm.user_id = m.user_id AND tm.org_id = o.id ORDER BY te.name) AS equipos
+           ARRAY(SELECT te.name FROM team_members tm JOIN teams te ON te.id = tm.team_id WHERE tm.user_id = m.user_id AND tm.org_id = o.id ORDER BY te.name) AS equipos,
+           ARRAY(SELECT te.name || ' (' || j.status || ')' FROM team_join_requests j JOIN teams te ON te.id = j.team_id WHERE j.user_id = m.user_id AND j.org_id = o.id ORDER BY j.created_at) AS peticiones_de_equipo
     FROM org_members m JOIN organizations o ON o.id = m.org_id WHERE m.user_id = sqlc.arg(user_id)::uuid ORDER BY o.slug
 ) t;
 
 -- name: MisDatosAccesos :one
 SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
-    SELECT r.project_id AS proyecto_id, r.role AS rol, r.created_at AS desde
+    SELECT r.project_id AS proyecto_id, r.role AS rol, r.created_at AS desde, r.expires_at AS caduca
     FROM project_roles r WHERE r.user_id = sqlc.arg(user_id)::uuid ORDER BY r.created_at
 ) t;
 
@@ -109,14 +125,27 @@ SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
 SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     SELECT u.handle AS de, a.name AS aplicacion, g.scopes AS alcances, g.created_at AS autorizada, g.revoked_at AS revocada
     FROM oauth_grants g JOIN oauth_apps a ON a.id = g.app_id JOIN users u ON u.id = g.user_id
-    WHERE g.user_id = ANY(sqlc.arg(ids)::uuid[]) ORDER BY g.created_at
+    WHERE g.user_id = ANY(sqlc.arg(ids)::uuid[])
+    UNION ALL
+    SELECT u.handle, a.name, i.scopes, i.created_at, NULL::timestamptz
+    FROM app_installations i JOIN oauth_apps a ON a.id = i.app_id JOIN users u ON u.id = i.user_id
+    WHERE i.user_id = ANY(sqlc.arg(ids)::uuid[])
+    ORDER BY autorizada
 ) t;
 
 -- name: MisDatosAvisos :one
 SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
-    SELECT p.email AS correo_de_avisos, p.email_immediate AS correo_inmediato, p.digest AS resumen,
+    SELECT p.email AS correo_de_avisos, p.email_immediate AS correo_inmediato, p.digest AS resumen, p.daily_summary AS correo_diario_de_hoy,
            ARRAY(SELECT m.agent FROM muted_agents m WHERE m.user_id = p.user_id ORDER BY m.agent) AS agentes_silenciados
     FROM notification_prefs p WHERE p.user_id = sqlc.arg(user_id)::uuid
+) t;
+
+-- name: MisDatosTelefonos :one
+-- Sin la dirección de envío ni las claves: quien las tenga puede mandar avisos a ese navegador.
+SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
+    SELECT d.name AS dispositivo, d.tz AS zona_horaria, d.created_at AS activado, d.broken AS algo_roto, d.review AS revisiones,
+           d.mentions AS menciones, d.show_text AS con_texto, d.quiet_from AS silencio_desde_min, d.quiet_to AS silencio_hasta_min
+    FROM push_devices d WHERE d.user_id = sqlc.arg(user_id)::uuid ORDER BY d.created_at
 ) t;
 
 -- name: MisDatosSuscripciones :one
@@ -164,11 +193,29 @@ SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     SELECT r.title AS titulo, r.body AS texto, r.created_at AS creada FROM saved_replies r WHERE r.user_id = sqlc.arg(user_id)::uuid ORDER BY r.created_at
 ) t;
 
+-- name: MisDatosVistasDeTablero :one
+SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
+    SELECT o.slug AS organizacion, b.number AS tablero, v.name AS nombre, v.layout AS tipo, v.config AS configuracion,
+           v.created_at AS creada,
+           EXISTS (SELECT 1 FROM board_view_defaults d
+                   WHERE d.board_id = v.board_id AND d.user_id = v.user_id AND d.view_id = v.id) AS por_omision
+    FROM board_user_views v JOIN boards b ON b.id = v.board_id JOIN organizations o ON o.id = b.org_id
+    WHERE v.user_id = sqlc.arg(user_id)::uuid ORDER BY v.created_at
+) t;
+
+-- name: MisDatosFiltros :one
+-- Solo los propios: los compartidos son del proyecto, que quizá ya no lee.
+SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
+    SELECT f.name AS nombre, f.search AS busqueda, f.project_id AS proyecto_id, f.created_at AS creado,
+           EXISTS (SELECT 1 FROM issue_filter_alerts a WHERE a.filter_id = f.id AND a.user_id = f.owner_id) AS con_aviso
+    FROM issue_filters f WHERE f.owner_id = sqlc.arg(user_id)::uuid ORDER BY f.created_at
+) t;
+
 -- name: MisDatosComentarios :one
 -- Incluye descripciones de issues, propuestas y discusiones: en jighub son comentarios.
 SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     SELECT c.project_id AS proyecto_id, c.author_name AS autor, c.subject_kind AS en, c.subject_key AS numero, c.role AS tipo,
-           c.body AS texto, c.anchor_path AS archivo, c.anchor_line AS linea, c.created_at AS escrito, c.edited_at AS editado,
+           c.body AS texto, c.anchor_path AS archivo, c.anchor_start AS linea_desde, c.anchor_line AS linea, c.created_at AS escrito, c.edited_at AS editado,
            c.deleted_at AS borrado,
            (
                -- Sin ediciones; o un comentario (su autor no cambia al editarlo) con historial y sin ediciones ajenas. Una
@@ -221,6 +268,15 @@ SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     FROM incident_notes n WHERE n.author_id = ANY(sqlc.arg(ids)::uuid[]) ORDER BY n.created_at
 ) t;
 
+-- name: MisDatosDespliegues :one
+SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
+    SELECT e.project_id AS proyecto_id, d.tx AS cambio, e.state AS estado,
+           (CASE WHEN e.note = '' AND e.actor_id = d.requested_by_id AND e.state IN ('pedido', 'autorizado') THEN d.note ELSE e.note END) AS texto,
+           e.created_at AS cuando, true AS solo_tuyo
+    FROM deployment_events e JOIN deployments d ON d.id = e.deployment_id AND d.project_id = e.project_id
+    WHERE e.actor_id = ANY(sqlc.arg(ids)::uuid[]) ORDER BY e.created_at, e.id
+) t;
+
 -- name: MisDatosReportes :one
 SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     SELECT r.reason AS motivo, r.detail AS detalle, r.state AS estado, r.created_at AS cuando
@@ -245,7 +301,7 @@ SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
 -- Los de las organizaciones donde es dueña y los que tienen su acceso directo como dueña.
 SELECT sqlc.embed(p), o.slug AS org_slug FROM projects p JOIN organizations o ON o.id = p.org_id
 WHERE EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = sqlc.arg(user_id)::uuid AND m.role = 'owner')
-   OR EXISTS (SELECT 1 FROM project_roles r WHERE r.project_id = p.id AND r.user_id = sqlc.arg(user_id)::uuid AND r.role = 'owner')
+   OR EXISTS (SELECT 1 FROM project_roles_live r WHERE r.project_id = p.id AND r.user_id = sqlc.arg(user_id)::uuid AND r.role = 'owner')
 ORDER BY o.slug, p.slug;
 
 -- name: ProyectosPorID :many

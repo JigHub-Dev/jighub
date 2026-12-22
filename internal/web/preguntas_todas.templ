@@ -1,0 +1,55 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// La página «Preguntas» de todos los proyectos. Comparte con la de un proyecto cómo se pinta y se contesta una pregunta.
+
+templ allQuestionsView(vm AllQuestionsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Preguntas</h1>
+					<p>Lo que los agentes esperan de una persona, en todos tus proyectos. Primero lo que tiene parado a un agente. Sin respuesta, cada pregunta caduca a las 72 horas.</p>
+				</div>
+			</header>
+			if len(vm.Mine) == 0 && len(vm.Others) == 0 {
+				@ui.EmptyState("Nadie espera respuesta", "Cuando un agente necesite una decisión que puedas tomar, aparecerá aquí.", nil)
+			}
+			if len(vm.Mine) > 0 {
+				<h2>De tus agentes</h2>
+				for _, q := range vm.Mine {
+					@allQuestionBox(q)
+				}
+			}
+			if len(vm.Others) > 0 {
+				<h2>De otros agentes, donde gestionas issues</h2>
+				for _, q := range vm.Others {
+					@allQuestionBox(q)
+				}
+			}
+			if vm.More {
+				<p class="mut">Hay más: aparecen al contestar estas.</p>
+			}
+		</div>
+	}
+}
+
+templ allQuestionBox(q AllQuestionRow) {
+	<section class="caja" id={ "p-" + q.ID.String() }>
+		<header class="caja-cab">
+			<h3>
+				@ui.Agent(q.Agent)
+				if q.Blocked {
+					{ " está parado esperando" }
+				} else {
+					{ " pregunta" }
+				}
+			</h3>
+			<a href={ templ.SafeURL("/" + q.Project + "/preguntas#p-" + q.ID.String()) }>{ q.Project }</a>
+		</header>
+		<div class="caja-cuerpo">
+			@questionWaiting("/"+q.Project, allQuestionsPath, q.QuestionRow)
+		</div>
+	</section>
+}

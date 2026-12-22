@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -33,5 +34,17 @@ func responsibleKind(responsible string) string {
 	return "person"
 }
 
-// JigOrg es el `org` que `project_org` espera para los proyectos de ese responsable: el mismo que jig lee en sus runners.
-func JigOrg(responsible string) string { return responsibleKind(responsible) + ":" + responsible }
+// JigGroup es el `group` con el que jig sabe de quién es algo: «<iss> <kind>:<id>». Es la única que arma esa cadena, y sirve
+// para los dos lados que jig compara: la reclamación `group` de los tokens (Mint) y lo que `project_group` dice de cada proyecto.
+// jig solo admite de 1 a 512 bytes sin caracteres de control, y que empiece por el `iss` del token y un espacio; fuera de eso
+// devuelve "" (sin grupo).
+func JigGroup(issuer, responsible string) string {
+	if issuer == "" || responsible == "" {
+		return ""
+	}
+	group := issuer + " " + responsibleKind(responsible) + ":" + responsible
+	if len(group) > 512 || strings.ContainsFunc(group, unicode.IsControl) {
+		return ""
+	}
+	return group
+}

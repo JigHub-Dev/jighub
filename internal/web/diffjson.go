@@ -3,18 +3,24 @@ package web
 import (
 	"encoding/json"
 	"io"
+	"path"
+	"strings"
 
 	"jighub/internal/jigd"
 )
 
 type islandFile struct {
-	Path      string `json:"path"`
-	OldPath   string `json:"old_path,omitempty"`
-	Op        string `json:"op"`
-	Added     int    `json:"added"`
-	Removed   int    `json:"removed"`
-	Diff      string `json:"diff,omitempty"`
-	Binary    bool   `json:"binary,omitempty"`
+	Path    string `json:"path"`
+	OldPath string `json:"old_path,omitempty"`
+	Op      string `json:"op"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+	Diff    string `json:"diff,omitempty"`
+	Binary  bool   `json:"binary,omitempty"`
+	// Image: por su nombre es una imagen; la isla enseña antes y después y pide los datos con ?imagen=1 (comparar_imagenes.go).
+	Image bool `json:"image,omitempty"`
+	// Cells: «tabla» o «cuaderno»; la isla ofrece comparar por celdas y pide los datos con ?celdas=1 (comparar_celdas.go).
+	Cells     string `json:"cells,omitempty"`
 	Truncated bool   `json:"truncated,omitempty"`
 	// Pending: tiene líneas cambiadas pero su texto no viajó; la isla lo pide con ?archivo= al elegirlo.
 	Pending bool   `json:"pending,omitempty"`
@@ -35,7 +41,8 @@ func diffJSON(w io.Writer, d jigd.Diff) error {
 		Label   jigd.DiffLabel `json:"label"`
 	}{Added: d.Added, Removed: d.Removed, Label: d.Label, Files: make([]islandFile, 0, len(d.Files))}
 	for _, f := range d.Files {
-		file := islandFile{Path: f.Path, OldPath: f.OldPath, Op: f.Op, Added: f.Added, Removed: f.Removed, Diff: f.Diff, Note: f.Note, Binary: f.Binary, Hash: fileHash(f)}
+		file := islandFile{Path: f.Path, OldPath: f.OldPath, Op: f.Op, Added: f.Added, Removed: f.Removed, Diff: f.Diff, Note: f.Note, Binary: f.Binary, Hash: fileHash(f),
+			Image: imageExt[strings.ToLower(path.Ext(f.Path))] != "", Cells: cellsKind(f.Path)}
 		if f.Note == "archivo binario" {
 			file.Binary = true
 		}

@@ -38,51 +38,22 @@ name = "pagos"
 paths = ["pagos/**"]
 `
 
-// verified pide la verificación completa del tronco y espera a que el verificador termine con él.
-func verified(t *testing.T, jd *jigdtest.Server, project, trunk string) {
-	t.Helper()
-	args := func() map[string]any {
-		a := map[string]any{"project": project}
-		if trunk != "" {
-			a["trunk"] = trunk
-		}
-		return a
-	}
-	full := args()
-	full["full"] = true
-	jd.Call("verify_now", full)
-	c := jigd.New(jd.Socket)
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		v, err := c.VerifyFull(jigd.WithTrunk(context.Background(), trunk), project)
-		if err != nil {
-			t.Fatalf("verify_status: %v", err)
-		}
-		if on, _, _ := v.Running(); !on && v.Unverified == 0 && v.Green != nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("el verificador no terminó: %+v\n%s", v, jd.Log())
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
 // TestRealReads pasa cada lectura del cliente por un jigd real, en `principal` y en otro tronco: lo que no coincida con los tipos
 // de este paquete falla aquí.
 func TestRealReads(t *testing.T) {
-	jd := jigdtest.Start(t)
+	jd := jigdtest.Start(t, jigdtest.Runner())
 	p := jd.NewProject(map[string]string{"jig.toml": realToml, "README.md": "# demo\n\nhola\n", "src/a.go": "package src\n"})
+	jd.StartRunner()
 	c := jigd.New(jd.Socket)
 	ctx := context.Background()
 
 	jd.Land(p, "", "segundo", map[string]string{"src/a.go": "package src\n\n// dos\n"})
-	verified(t, jd, p, "")
+	jd.Verify(p, "")
 	if err := c.TrunkCreate(ctx, p, jigd.TrunkCreateInput{Name: "v1", Purpose: "versión uno", Origin: "principal@2", By: "ana"}); err != nil {
 		t.Fatal(err)
 	}
 	jd.Land(p, "v1", "cambio en v1", map[string]string{"src/b.go": "package src\n"})
-	verified(t, jd, p, "v1")
+	jd.Verify(p, "v1")
 	// Un cambio que falla: el verificador lo revierte y quedan las formas de una corrida roja y de una reversión.
 	jd.Land(p, "", "rompe", map[string]string{"BAD": "x\n"})
 	jd.Call("verify_now", map[string]any{"project": p, "full": true})
@@ -207,10 +178,8 @@ func TestRealReads(t *testing.T) {
 	}
 
 	// Aprobaciones: un cambio en la zona queda retenido y una persona lo aprueba.
-	st := folder(jd, p, "", "cobro", "robot")
-	jigdtest.Write(t, st.Path, map[string]string{"pagos/x.go": "package pagos\n"})
 	var held jigd.Landed
-	if err := json.Unmarshal(jd.Call("land", map[string]any{"folder": st.Folder, "agent": "robot", "motive": "cobra"}), &held); err != nil || !held.IsPending() || held.Approval == "" {
+	if err := json.Unmarshal(jd.Call("land", map[string]any{"project": p, "files": []map[string]any{{"path": "pagos/x.go", "content": "package pagos\n"}}, "task": "cobro", "agent": "robot", "motive": "cobra"}), &held); err != nil || !held.IsPending() || held.Approval == "" {
 		t.Fatalf("land retenido: %+v %v", held, err)
 	}
 	list, err := c.Approvals(ctx, p)
@@ -239,14 +208,17 @@ func TestRealReads(t *testing.T) {
 		t.Fatalf("git_mirror: %v", err)
 	}
 
-	// Una reversión pedida por el socket y firmada como «jigd» no se hace pasar por el verificador.
+	// Nadie se hace pasar por el verificador: jig reserva su nombre, y una reversión pedida a mano no cuenta como suya.
+	if _, err := jd.Request("revert", map[string]any{"project": p, "tx": 2, "motive": "a mano", "agent": "jigd"}); err == nil || !strings.Contains(err.Error(), "reserved_agent_name") {
+		t.Fatalf("revertir firmando como «jigd»: %v", err)
+	}
 	var manual struct {
 		Tx uint64 `json:"tx"`
 	}
-	if err := json.Unmarshal(jd.Call("revert", map[string]any{"project": p, "tx": 2, "motive": "a mano", "agent": "jigd"}), &manual); err != nil || manual.Tx == 0 {
+	if err := json.Unmarshal(jd.Call("revert", map[string]any{"project": p, "tx": 2, "motive": "a mano", "agent": "ana"}), &manual); err != nil || manual.Tx == 0 {
 		t.Fatalf("revert a mano: %+v %v", manual, err)
 	}
-	if sh, err := c.Show(ctx, p, manual.Tx); err != nil || sh.Agent != "jigd" || sh.Kind.Type != "revert" || sh.ByVerifier() {
+	if sh, err := c.Show(ctx, p, manual.Tx); err != nil || sh.Agent != "ana" || sh.Kind.Type != "revert" || sh.ByVerifier() {
 		t.Fatalf("show de la reversión a mano: %+v %v", sh, err)
 	}
 }
@@ -304,17 +276,11 @@ func TestRealTrunksAndMarkers(t *testing.T) {
 	if err != nil || v1.PendingCount() != 2 || v1.PendingGraft.To != jigd.Principal || v1.PendingGraft.Ranges[0] != (jigd.GraftRange{From: 2, To: 3}) {
 		t.Fatalf("pendiente: %+v %v", v1.PendingGraft, err)
 	}
-	// `v1` no está en `idle_close_for`: nunca se cierra solo. `v2` sí: plazo y fecha, que se apaga mientras una carpeta trabaja.
+	// `v1` no está en `idle_close_for`: nunca se cierra solo. `v2` sí: plazo y fecha.
 	v2, _ := list.Find("v2")
 	if v1.IdleCloseMs != nil || v1.ClosesAtMs != nil || v2.IdleCloseMs == nil || *v2.IdleCloseMs != 360000 || v2.ClosesAtMs == nil || *v2.ClosesAtMs != v2.LastLandMs+360000 {
 		t.Fatalf("cierre por inactividad: v1 %+v v2 %+v", v1, v2)
 	}
-	busy := folder(jd, p, "v2", "ocupada", "ana")
-	list, err = c.Trunks(ctx, p)
-	if v2, _ = list.Find("v2"); err != nil || v2.BusyFolders != 1 || v2.IdleCloseMs == nil || v2.ClosesAtMs != nil {
-		t.Fatalf("v2 con una carpeta: %+v %v", v2, err)
-	}
-	jd.Call("release", map[string]any{"folder": busy.Folder})
 	if v1.Origin == nil || v1.Origin.Trunk != jigd.Principal || v1.Origin.Tx != 1 || v1.Tip != 3 || v1.CreatedBy == "" || v1.CreatedMs == 0 || v1.LastLandMs == 0 {
 		t.Fatalf("fila de v1: %+v", v1)
 	}
@@ -328,13 +294,11 @@ func TestRealTrunksAndMarkers(t *testing.T) {
 	}
 
 	// Injertos: con autoría delegada, y la ficha de los dos lados.
-	st := folder(jd, p, "", "injertar", "ana")
 	var g jigd.Grafted
-	raw := jd.Call("graft", map[string]any{"folder": st.Folder, "agent": "ana", "source": "v1@2..v1@3", "motive": "lleva v1", "squash": true, "author": "Ana <ana@x>"})
+	raw := jd.Call("graft", map[string]any{"project": p, "agent": "ana", "source": "v1@2..v1@3", "motive": "lleva v1", "squash": true, "author": "Ana <ana@x>"})
 	if err := json.Unmarshal(raw, &g); err != nil || !g.Landed || g.Tx != 2 {
 		t.Fatalf("graft: %+v %v", g, err)
 	}
-	jd.Call("release", map[string]any{"folder": st.Folder, "agent": "ana"})
 	into, err := c.Show(ctx, p, 2)
 	gf := into.ServerSaw.GraftedFrom
 	if err != nil || gf == nil || gf.Trunk != "v1" || gf.From != 2 || gf.To != 3 || !gf.Squash || into.MergedBy == nil {
@@ -393,8 +357,9 @@ func TestRealTrunksAndMarkers(t *testing.T) {
 	if err := c.TrunkClose(ctx, p, jigd.TrunkCloseInput{Name: "v1", GraftedTo: jigd.Principal, By: "ana"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := jd.Request("start", map[string]any{"project": p, "trunk": "v1", "task": "tarde", "agent": "ana"}); err == nil || !strings.Contains(err.Error(), "Closed") {
-		t.Fatalf("start en un tronco cerrado: %v", err)
+	late := map[string]any{"project": p, "trunk": "v1", "files": []map[string]any{{"path": "tarde.txt", "content": "x\n"}}, "task": "tarde", "motive": "tarde", "agent": "ana"}
+	if _, err := jd.Request("land", late); err == nil || !strings.Contains(err.Error(), "Closed") {
+		t.Fatalf("land en un tronco cerrado: %v", err)
 	}
 	if _, err := c.Log(inV1, p, 0, 0, 5); err != nil {
 		t.Fatalf("las lecturas siguen: %v", err)
@@ -406,19 +371,6 @@ func TestRealTrunksAndMarkers(t *testing.T) {
 	if err := c.TrunkClose(ctx, p, jigd.TrunkCloseInput{Name: jigd.Principal}); err == nil {
 		t.Fatal("principal no se cierra")
 	}
-}
-
-// folder abre una carpeta de trabajo como un agente, por el protocolo: prepara lo que las pruebas de lectura necesitan ver.
-func folder(jd *jigdtest.Server, project, trunk, task, agent string) (st struct {
-	Folder string `json:"folder"`
-	Path   string `json:"path"`
-}) {
-	args := map[string]any{"project": project, "task": task, "agent": agent}
-	if trunk != "" {
-		args["trunk"] = trunk
-	}
-	_ = json.Unmarshal(jd.Call("start", args), &st)
-	return st
 }
 
 // TestRealEntrar pasa `land` con los archivos dentro (también uno que sube por `blob_put`), el ensayo de `graft` y `graft` por un

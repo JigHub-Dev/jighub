@@ -14,7 +14,8 @@ import (
 )
 
 var (
-	comentarioID = regexp.MustCompile(`/comentarios/([0-9a-f-]{36})/`)
+	// El artículo de un comentario. La descripción no lo es, aunque su menú lleve enlaces /comentarios/{id}/.
+	comentarioID = regexp.MustCompile(`id="c-([0-9a-f-]{36})"`)
 	versionForm  = regexp.MustCompile(`action="(/equipo/jig/comentarios/[0-9a-f-]{36}/versiones/\d+/borrar)"`)
 )
 
@@ -414,7 +415,9 @@ func TestElMensajeDeLoGuardadoNoDiceElMotivo(t *testing.T) {
 	}
 	e.sql(t, `INSERT INTO reports (target_kind, target_id, project_id, reason) SELECT 'comment', id::text, project_id, 'abuso' FROM conv_comments WHERE id = $1`, found[1])
 	page := expect(t, e.get(t, com+"/historial"), 200, "Este texto no se puede eliminar del todo por ahora", `href="/legal/abuso"`)
-	if strings.Contains(page, "/versiones/") || strings.Contains(page, "reporte") {
+	// El menú enlaza los reportes de seguridad del proyecto en todas sus páginas: ese enlace no es el motivo.
+	told := strings.ReplaceAll(page, "/equipo/jig/reportes-de-seguridad", "")
+	if strings.Contains(told, "/versiones/") || strings.Contains(told, "reporte") {
 		t.Errorf("ofrece eliminar o dice el motivo: %.900s", page)
 	}
 	w := e.cpost(t, f[1], url.Values{"confirmar": {"si"}})

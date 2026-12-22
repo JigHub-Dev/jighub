@@ -10,6 +10,8 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/candado"
+	"jighub/internal/miembros"
+	"jighub/internal/purgados"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -20,6 +22,8 @@ import (
 
 // DeletedHandlePrefix empieza el nombre que queda en una cuenta borrada. Nadie puede elegir uno así.
 const DeletedHandlePrefix = "cuenta-borrada"
+
+const closingDisabled = "Esta cuenta está desactivada: no se puede borrar."
 
 // ClosingBlocker es algo que la persona tiene que resolver antes. Href vacío: no hay pantalla a la que ir.
 type ClosingBlocker struct{ Msg, Href, Label string }
@@ -47,9 +51,17 @@ type ClosingInput struct {
 	Typed       string             // su nombre de usuario, escrito
 	Delete      map[uuid.UUID]bool // proyectos que marcó para borrar
 	InstanceOrg uuid.UUID          // la organización de la instalación: no se vacía
+	// CheckProject se pregunta por todos antes de borrar el primero: con un error no se borra ninguno. nil: no se comprueba.
+	CheckProject func(context.Context, store.Project) error
 	// DeleteProject borra un proyecto por el camino de siempre (jig primero).
 	DeleteProject func(context.Context, store.Project) error
+	// Farewell es el aviso a la dirección que tenía la cuenta; nil: no se avisa.
+	Farewell *Farewell
 }
+
+// Farewell es el aviso de que la cuenta se borró. Queda en la cola de correo (security_mails) en la misma transacción que
+// el borrado: se reintenta una semana hasta que sale, y al salir se olvida la dirección.
+type Farewell struct{ Subject, Body, Href string }
 
 // Closed es lo que quedó hecho.
 type Closed struct {
@@ -208,21 +220,63 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 			return done, invalid("Marca %s para borrarlo, o dale otra dueña a su organización para que siga.", p.Name)
 		}
 	}
+	if in.CheckProject != nil {
+		for _, p := range plan.Projects {
+			if err := in.CheckProject(ctx, p.Project); err != nil {
+				return done, err
+			}
+		}
+	}
 	ctx = context.WithoutCancel(ctx) // cerrar la pestaña no deja la cuenta a medio borrar
+	var ids []uuid.UUID              // la persona y sus agentes, mientras se borran los proyectos
+	if len(plan.Projects) > 0 {
+		cl, err := s.closingOf(crossOrg(ctx), s.q, c.Actor.ID)
+		if err != nil {
+			return done, err
+		}
+		ids = cl.ids
+	}
 	for _, p := range plan.Projects {
 		if in.DeleteProject == nil {
 			return done, conflict("Esta instalación no puede borrar proyectos ahora mismo.")
+		}
+		// Borrar proyectos tarda: si entretanto la desactivan o la suspenden, no se borra ni uno más.
+		if ok, err := Active(ctx, s.q, c.Actor.ID); err != nil {
+			return done, err
+		} else if !ok {
+			return done, conflict(closingDisabled)
+		}
+		had, err := s.q.BajaImagenesQueTiene(crossOrg(ctx), ids)
+		if err != nil {
+			return done, err
 		}
 		if err := in.DeleteProject(ctx, p.Project); err != nil {
 			return done, err
 		}
 		done.Projects++
+		// Aquí y no al final: si la cuenta no llega a borrarse, estas ya no están y al repetirlo no se verían.
+		if err := s.noteImagesGone(crossOrg(ctx), ids, had); err != nil {
+			return done, err
+		}
 	}
 
 	all := crossOrg(ctx)
 	err = s.tx(all, nil, func(q *store.Queries) error {
+		// En el orden de siempre: el cerrojo de acceso de sus cuentas, las organizaciones y después las filas.
 		if err := lockOut(all, q, c.Actor.ID); err != nil {
 			return err
+		}
+		if _, err := q.BajaBloquearOrgs(all, c.Actor.ID); err != nil {
+			return err
+		}
+		// Las filas de quienes administran la instalación, antes que la propia y en su orden: dos que se van a la vez no se
+		// abrazan en lastAdminGuard.
+		if u, err := q.GetUser(all, c.Actor.ID); err != nil {
+			return err
+		} else if u.IsInstanceAdmin {
+			if _, err := q.LockActiveInstanceAdmins(all); err != nil {
+				return err
+			}
 		}
 		locked, err := q.BajaBloquearCuenta(all, c.Actor.ID)
 		if err != nil {
@@ -231,8 +285,9 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 		if locked.DeletedAt.Valid {
 			return conflict("Esta cuenta ya está borrada.")
 		}
-		if _, err := q.BajaBloquearOrgs(all, c.Actor.ID); err != nil {
-			return err
+		// Desactivada o suspendida mientras se borraban los proyectos: anonimizarla liberaría su correo y sus entradas.
+		if locked.DisabledAt.Valid {
+			return conflict(closingDisabled)
 		}
 		cl, err := s.closingOf(all, q, c.Actor.ID)
 		if err != nil {
@@ -275,6 +330,13 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 				return conflict("%s tiene un proyecto nuevo: vuelve a revisar lo que se borra.", o.Slug)
 			}
 		}
+		// Lo del directorio, antes de que se borre su ficha y su correo.
+		if err := q.BajaEnlacesDeDirectorio(all, c.Actor.ID); err != nil {
+			return err
+		}
+		if err := q.BajaHuellasDeDirectorio(all, c.Actor.ID); err != nil {
+			return err
+		}
 		// El corte común a salir, ser desactivada y borrar la cuenta (cortar.go); después, lo que solo pasa al borrarla.
 		cut, err := RevokeAccess(all, q, Cut{User: c.Actor.ID, By: &c.Actor.ID, Reason: "cuenta borrada"})
 		if err != nil {
@@ -288,7 +350,15 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 		if err := q.BajaAccesos(all, store.BajaAccesosParams{UserID: c.Actor.ID, Ids: cl.ids, Orgs: cl.orgIDs, Runners: done.Runners}); err != nil {
 			return err
 		}
+		images, err := q.BajaImagenes(all, cl.ids)
+		if err != nil {
+			return err
+		}
 		if err := q.BajaPreferencias(all, store.BajaPreferenciasParams{Ids: cl.ids, Orgs: cl.orgIDs}); err != nil {
+			return err
+		}
+		// Antes de salir: las dueñas de las organizaciones que siguen revisan los webhooks que creó.
+		if err := miembros.Baja(all, q, c.Actor.ID, cl.orgIDs); err != nil {
 			return err
 		}
 		if err := q.BajaPertenencias(all, store.BajaPertenenciasParams{Ids: cl.ids, Orgs: cl.orgIDs}); err != nil {
@@ -313,6 +383,12 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 		if err := q.BajaCorreos(all, cl.ids); err != nil {
 			return err
 		}
+		// Después de BajaCorreos, que vacía la cola de la cuenta.
+		if f := in.Farewell; f != nil && cl.user.Email != nil && *cl.user.Email != "" {
+			if err := q.InsertSecurityMail(all, store.InsertSecurityMailParams{UserID: c.Actor.ID, Address: *cl.user.Email, Subject: f.Subject, Body: f.Body, Href: f.Href}); err != nil {
+				return err
+			}
+		}
 		for _, o := range cl.orgs {
 			if err := q.BajaVaciarOrganizacion(all, o.ID); err != nil {
 				return err
@@ -334,11 +410,44 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 				return err
 			}
 		}
-		return audit.Write(all, q, audit.Event{Action: audit.AccountDeleted, ResourceKind: "user", ResourceID: done.Handle, IP: c.IP,
-			Detail: map[string]any{"proyectos_borrados": done.Projects, "organizaciones_vaciadas": len(cl.orgs), "agentes": len(cl.agents)}}.By(actor))
+		if err := audit.Write(all, q, audit.Event{Action: audit.AccountDeleted, ResourceKind: "user", ResourceID: done.Handle, IP: c.IP,
+			Detail: map[string]any{"proyectos_borrados": done.Projects, "organizaciones_vaciadas": len(cl.orgs), "agentes": len(cl.agents)}}.By(actor)); err != nil {
+			return err
+		}
+		gone := make([]purgados.Entry, len(images))
+		for i, img := range images {
+			gone[i] = purgados.NewRow(purgados.Image, img.ProjectID, img.ID)
+		}
+		return s.Purged.Record(all, q, gone...) // lo último antes de confirmar
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return done, notFound("La cuenta no existe.")
 	}
 	return done, err
+}
+
+// noteImagesGone anota en la lista de lo eliminado las imágenes de had que la cuenta ya no tiene: se las llevó el borrado de
+// un proyecto. Las que otra persona subió a ese proyecto no se anotan: son del borrado del proyecto, no de la baja.
+func (s *Service) noteImagesGone(ctx context.Context, ids []uuid.UUID, had []store.BajaImagenesQueTieneRow) error {
+	if len(had) == 0 {
+		return nil
+	}
+	left, err := s.q.BajaImagenesQueTiene(ctx, ids)
+	if err != nil {
+		return err
+	}
+	still := map[uuid.UUID]bool{}
+	for _, img := range left {
+		still[img.ID] = true
+	}
+	var gone []purgados.Entry
+	for _, img := range had {
+		if !still[img.ID] {
+			gone = append(gone, purgados.NewRow(purgados.Image, img.ProjectID, img.ID))
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	return s.tx(ctx, nil, func(q *store.Queries) error { return s.Purged.Record(ctx, q, gone...) })
 }

@@ -1,0 +1,137 @@
+package web
+
+import (
+	"jighub/internal/issues"
+	"jighub/internal/web/ui"
+)
+
+// La página «Cola» y el panel de la ficha de un issue.
+
+templ issueQueueView(vm AgentQueueVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Cola de agentes</h1>
+					<p>Issues que una persona puso para los agentes. Un agente pide el siguiente y lo tiene 2 horas, que puede renovar. Sale primero la prioridad alta y, entre iguales, lo que lleva más tiempo.</p>
+				</div>
+			</header>
+			if len(vm.Items) == 0 {
+				@ui.EmptyState("La cola está vacía", "Para poner un issue, ábrelo y usa «Poner en la cola». Hace falta poder gestionar issues.", nil)
+			} else {
+				<div class="tabla-envoltura">
+					<table class="tabla">
+						<thead>
+							<tr>
+								<th scope="col">Issue</th>
+								<th scope="col">Prioridad</th>
+								<th scope="col">Quién lo tiene</th>
+								<th scope="col">Desde</th>
+								<th scope="col">Caduca</th>
+								<th scope="col">Acciones</th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, i := range vm.Items {
+								<tr>
+									<th scope="row"><a href={ templ.SafeURL(rowHref(vm.Base, i.Number)) }>{ "#" + nstr(i.Number) + " " + i.Title }</a></th>
+									<td>{ issues.PriorityLabel(i.Priority) }</td>
+									<td>
+										if i.Holder != "" {
+											@ui.Agent(i.Holder)
+										} else {
+											<span class="mut">Libre</span>
+											if i.Waiting() != "" {
+												<span class="mut">{ " · " + i.Waiting() }</span>
+											}
+										}
+										if i.ReleaseReason != "" && i.Holder == "" {
+											<p class="mut">Volvió a la cola: { i.ReleaseReason }</p>
+										}
+									</td>
+									<td>
+										if i.Holder != "" {
+											@ui.TimeEl(i.TakenAt)
+										} else {
+											<span class="mut">en la cola </span>
+											@ui.TimeEl(i.AddedAt)
+										}
+									</td>
+									<td>
+										if i.Awaiting {
+											<span class="mut">no caduca: espera las pruebas</span>
+										} else if i.Holder != "" {
+											{ ui.FechaHora(i.ExpiresAt.Local()) }
+										}
+									</td>
+									<td>
+										if vm.CanRelease(i) {
+											<form class="etq-poner" method="post" action={ templ.SafeURL(rowHref(vm.Base, i.Number) + "/soltar") }>
+												<input type="hidden" name="volver" value={ vm.Base + "/cola" }/>
+												<input class="entrada" name="motivo" type="text" required maxlength="200" placeholder="Motivo" aria-label={ "Motivo para soltar #" + nstr(i.Number) }/>
+												<button class="btn btn-secundario btn-pequeno" type="submit">Soltar</button>
+											</form>
+										}
+										if vm.Triage {
+											if i.Changed {
+												<form method="post" action={ templ.SafeURL(rowHref(vm.Base, i.Number) + "/cola") }>
+													<input type="hidden" name="volver" value={ vm.Base + "/cola" }/>
+													<input type="hidden" name="prioridad" value={ issues.PriorityLabel(i.Priority) }/>
+													<button class="btn btn-secundario btn-pequeno" type="submit">Volver a ponerlo</button>
+												</form>
+											}
+											<form method="post" action={ templ.SafeURL(rowHref(vm.Base, i.Number) + "/cola") }>
+												<input type="hidden" name="volver" value={ vm.Base + "/cola" }/>
+												<input type="hidden" name="accion" value="sacar"/>
+												<button class="btn btn-fantasma btn-pequeno" type="submit" aria-label={ "Sacar #" + nstr(i.Number) + " de la cola" }>Sacar</button>
+											</form>
+										}
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+		</div>
+	}
+}
+
+templ issueQueuePanel(vm IssueVM) {
+	<section class="caja" id="cola">
+		<header class="caja-cab"><h2>Cola de agentes</h2></header>
+		<div class="caja-cuerpo">
+			if !vm.Queue.In {
+				<p class="mut">No está en la cola: ningún agente lo toma por su cuenta. Si lo pones, el título y la descripción llegarán a un agente; léelos antes.</p>
+			} else if vm.Queue.Holder != "" {
+				<p>Lo tiene { ui.NombreVisible(vm.Queue.Holder) }.</p>
+			} else {
+				<p>En la cola, prioridad { issues.PriorityLabel(vm.Queue.Priority) }.</p>
+			}
+			<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base + "/cola") }>
+				<input type="hidden" name="volver" value={ vm.Base }/>
+				<label class="sr" for="cola-prioridad">Prioridad</label>
+				<select class="entrada" id="cola-prioridad" name="prioridad">
+					for _, p := range []string{"alta", "normal", "baja"} {
+						<option value={ p } selected?={ p == issues.PriorityLabel(vm.Queue.Priority) }>{ "Prioridad " + p }</option>
+					}
+				</select>
+				<button class="btn btn-secundario btn-pequeno" type="submit">
+					if vm.Queue.In {
+						Guardar
+					} else {
+						Poner en la cola
+					}
+				</button>
+			</form>
+			if vm.Queue.In {
+				<form method="post" action={ templ.SafeURL(vm.Base + "/cola") }>
+					<input type="hidden" name="volver" value={ vm.Base }/>
+					<input type="hidden" name="accion" value="sacar"/>
+					<button class="btn btn-fantasma btn-pequeno" type="submit">Sacar de la cola</button>
+				</form>
+			}
+			<p class="mut"><a href={ templ.SafeURL(vm.Proj.Base() + "/issues/cola") }>Ver la cola de agentes</a></p>
+		</div>
+	</section>
+}

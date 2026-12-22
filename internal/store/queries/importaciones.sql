@@ -6,8 +6,10 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *;
 
 -- Los nombres de jig que una importación tiene tomados: en curso, o sin terminar bien. Una fallida o cancelada pudo dejar el
 -- proyecto escrito en jig sin llegar a apuntarlo (respuesta perdida), así que tampoco cuenta `jigd_done_at` (con rls.Maintenance).
+-- Lo que sigue apuntado como escrito cuenta aunque su importación ya no exista.
 -- name: ListImportingJigdNames :many
-SELECT jigd_project FROM project_imports WHERE state <> 'done' AND project_id IS NULL;
+SELECT jigd_project FROM project_imports WHERE state <> 'done' AND project_id IS NULL
+UNION SELECT jigd_project FROM project_import_writes;
 
 -- name: GetImport :one
 SELECT * FROM project_imports WHERE id = $1;
@@ -155,8 +157,49 @@ ON CONFLICT (project_id) DO UPDATE SET public_key = EXCLUDED.public_key, key_sea
 -- name: CountProjectStuff :one
 SELECT
     (SELECT count(*) FROM trunk_index t WHERE t.project_id = $1)::int AS lands,
-    (SELECT count(*) FROM project_roles r WHERE r.project_id = $1)::int AS roles;
+    (SELECT count(*) FROM project_roles_live r WHERE r.project_id = $1)::int AS roles;
 
 -- La importación más reciente que dio origen a un proyecto (para «Primeros pasos» y los autores).
 -- name: LatestImportOfProject :one
 SELECT * FROM project_imports WHERE project_id = $1 AND state = 'done' ORDER BY created_at DESC LIMIT 1;
+
+-- Lo que una importación pidió escribir en jig (project_import_writes).
+-- name: GetImportWrite :one
+SELECT * FROM project_import_writes WHERE import_id = $1;
+
+-- Antes de pedírselo a jig. Repetirlo no cambia lo apuntado.
+-- name: NoteImportWrite :one
+INSERT INTO project_import_writes (import_id, org_id, jigd_project) VALUES ($1, $2, $3)
+ON CONFLICT (import_id) DO UPDATE SET jigd_project = EXCLUDED.jigd_project RETURNING *;
+
+-- name: SetImportWriteMade :exec
+UPDATE project_import_writes SET made_id = $2, made_ms = $3, made_tip = $4 WHERE import_id = $1;
+
+-- name: DropImportWrite :exec
+DELETE FROM project_import_writes WHERE import_id = $1;
+
+-- name: ImportWriteUndoing :one
+SELECT EXISTS (SELECT 1 FROM project_import_writes WHERE import_id = $1 AND undo_until > now())::boolean AS undoing;
+
+-- Quien va a deshacer bloquea primero la fila de la importación: así «Reanudar» no la devuelve a la cola entre que se mira su
+-- estado y se aparta lo escrito.
+-- name: LockImportState :one
+SELECT state FROM project_imports WHERE id = $1 FOR UPDATE;
+
+-- name: ClaimImportWrite :one
+UPDATE project_import_writes SET undo_until = now() + interval '30 minutes'
+WHERE import_id = $1 AND (undo_until IS NULL OR undo_until <= now()) RETURNING *;
+
+-- name: ReleaseImportWrite :exec
+UPDATE project_import_writes SET undo_until = now(), kept = $2 WHERE import_id = $1;
+
+-- Lo apuntado cuya importación ya no va a seguir, lo que hace más que no se mira primero (con rls.Maintenance).
+-- name: ListDeadImportWrites :many
+SELECT w.import_id FROM project_import_writes w
+WHERE NOT EXISTS (SELECT 1 FROM project_imports i WHERE i.id = w.import_id AND i.state IN ('awaiting_key', 'queued', 'cloning', 'importing', 'registering', 'done'))
+  AND (w.undo_until IS NULL OR w.undo_until <= now())
+ORDER BY w.undo_until NULLS FIRST, w.requested_at LIMIT 20;
+
+-- En jig ya no está lo que escribió: si se reanuda, lo vuelve a importar.
+-- name: ForgetImportJigdDone :exec
+UPDATE project_imports SET jigd_done_at = NULL, updated_at = now() WHERE id = $1 AND state <> 'done';

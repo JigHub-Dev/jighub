@@ -12,8 +12,8 @@ import (
 
 // BulkAction es una acción en lote sobre varios issues a la vez.
 type BulkAction struct {
-	Do    string // close | reopen | label | unlabel | assign | unassign | milestone | status | parent | blocked_by
-	Value string // motivo (close: resolved|not_planned), etiqueta (id), persona, hito (id; vacío lo quita), columna, número del padre o del bloqueador (`7` o `#7`)
+	Do    string // close | reopen | label | unlabel | assign | unassign | milestone | status | parent | blocked_by | queue | dequeue
+	Value string // motivo (close: resolved|not_planned), etiqueta (id), persona, hito (id; vacío lo quita), columna, número del padre o del bloqueador (`7` o `#7`), prioridad en la cola
 }
 
 // BulkResult dice qué pasó con cada issue: los que cambiaron y los que se saltaron (ya estaban así) o fallaron.
@@ -27,6 +27,9 @@ type BulkResult struct {
 
 // Bulk aplica la acción a cada issue. Un fallo en uno no detiene a los demás. Quien llama ya comprobó los permisos.
 func (s *Service) Bulk(ctx context.Context, p conv.Project, numbers []int, actor conv.Actor, a BulkAction) BulkResult {
+	if a.Do == "queue" || a.Do == "dequeue" {
+		return s.bulkQueue(ctx, p, numbers, actor, a) // bulk_cola.go
+	}
 	res := BulkResult{Failed: map[int]string{}, Errs: map[int]error{}}
 	for _, n := range numbers {
 		var err error

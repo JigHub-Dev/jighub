@@ -59,7 +59,7 @@ func TestPortadaSubirYQuitar(t *testing.T) {
 	e.login(t)
 	const page, up = "/equipo/jig/ajustes/presentacion", "/equipo/jig/ajustes/portada"
 
-	b := expect(t, e.get(t, page), 200, "Portada", `class="portada-gen"`, "portada generada", `enctype="multipart/form-data"`)
+	b := expect(t, e.get(t, page), 200, "Imagen del proyecto", `class="portada-gen"`, "portada generada", `enctype="multipart/form-data"`)
 	if strings.Contains(b, "Quitar la imagen subida") {
 		t.Error("sin imagen subida no hay nada que quitar")
 	}
@@ -88,7 +88,7 @@ func TestPortadaSubirYQuitar(t *testing.T) {
 
 	w := e.postCover(t, up, origin, photo(t))
 	expect(t, w, 303)
-	b = expect(t, e.follow(t, w, page), 200, "Portada guardada.", "la imagen que subiste", "Quitar la imagen subida")
+	b = expect(t, e.follow(t, w, page), 200, "Imagen guardada.", "la imagen que subiste", "Quitar la imagen subida")
 	src := regexp.MustCompile(`/equipo/jig/portada\?v=[0-9a-f]{16}`).FindString(b)
 	if src == "" {
 		t.Fatal("la vista previa no apunta a la portada subida")
@@ -142,7 +142,7 @@ func TestPortadaSubirYQuitar(t *testing.T) {
 	e.cookie = owner
 	w = e.cpost(t, up+"/quitar", url.Values{})
 	expect(t, w, 303)
-	expect(t, e.follow(t, w, page), 200, "Portada quitada.", "portada generada")
+	expect(t, e.follow(t, w, page), 200, "Imagen quitada.", "portada generada")
 	expect(t, e.get(t, "/equipo/jig/portada"), 404)
 }
 

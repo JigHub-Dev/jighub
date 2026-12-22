@@ -18,6 +18,9 @@ type jigAccess struct {
 	site      string // dirección de jighub, que sirve el instalador de jig
 }
 
+// unreachable: desde fuera todavía no hay forma de conectar jig, ni por tanto una máquina de pruebas.
+func (a jigAccess) unreachable() bool { return a.noFolders && a.remote == "" }
+
 type keyJigAccess struct{}
 
 func (s *Server) jigFolders() bool { return s.cfg.Mode != config.ModeCloud }
@@ -47,10 +50,7 @@ func jigRemote(ctx context.Context) string { return jigAccessOf(ctx).remote }
 func jigSite(ctx context.Context) string { return jigAccessOf(ctx).site }
 
 // jigUnreachable dice que desde fuera todavía no hay forma de conectar jig.
-func jigUnreachable(ctx context.Context) bool {
-	a := jigAccessOf(ctx)
-	return a.noFolders && a.remote == ""
-}
+func jigUnreachable(ctx context.Context) bool { return jigAccessOf(ctx).unreachable() }
 
 // helpFromYourMachine rellena el hueco de la ayuda de la nube (ayuda/conectar-jig.nube.md).
 func helpFromYourMachine(site, remote string) string {

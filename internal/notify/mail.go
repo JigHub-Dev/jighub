@@ -2,11 +2,9 @@ package notify
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"net"
 	"net/mail"
 	"net/smtp"
 	"os"
@@ -16,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/estado"
 	"jighub/internal/quota"
 	"jighub/internal/secret"
 	"jighub/internal/store"
@@ -72,14 +71,6 @@ type Sender func(to, subject, body, unsubscribe, hilo string) error
 // contraseña.
 func (c MailConfig) SMTPSender() Sender {
 	return func(to, subject, body, unsubscribe, hilo string) error {
-		host := c.Addr
-		if i := strings.LastIndex(host, ":"); i >= 0 {
-			host = host[:i]
-		}
-		var auth smtp.Auth
-		if c.User != "" {
-			auth = smtp.PlainAuth("", c.User, c.Pass, host)
-		}
 		// En el sobre SMTP va solo la dirección; en la cabecera, también el nombre (codificado si no es ASCII).
 		from, header := c.From, c.From
 		if a, err := mail.ParseAddress(c.From); err == nil {
@@ -89,43 +80,18 @@ func (c MailConfig) SMTPSender() Sender {
 		if err != nil {
 			return err
 		}
-		return enviar(c.Addr, host, auth, from, to, msg)
+		return enviar(c.Addr, c.host(), c.auth(), from, to, msg)
 	}
 }
 
 // enviar es smtp.SendMail con dos diferencias: tiene plazo (un servidor que no contesta no deja la pasada colgada) y, una vez
 // que el servidor aceptó el mensaje, un fallo al despedirse no cuenta como fallo del envío (se reenviaría).
 func enviar(addr, host string, auth smtp.Auth, from, to string, msg []byte) error {
-	conn, err := net.DialTimeout("tcp", addr, plazoConexion)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(plazoMensaje)); err != nil {
-		return err
-	}
-	cifrado := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: raicesTLS}
-	if _, port, err := net.SplitHostPort(addr); err == nil && port == puertoTLS {
-		conn = tls.Client(conn, cifrado) // net/smtp reconoce la conexión cifrada y deja autenticar
-	}
-	cl, err := smtp.NewClient(conn, host)
+	cl, err := conectar(addr, host, auth, plazoMensaje)
 	if err != nil {
 		return err
 	}
 	defer cl.Close()
-	if ok, _ := cl.Extension("STARTTLS"); ok {
-		if err := cl.StartTLS(cifrado); err != nil {
-			return err
-		}
-	}
-	if auth != nil {
-		if ok, _ := cl.Extension("AUTH"); !ok {
-			return errors.New("smtp: el servidor no admite autenticación")
-		}
-		if err := cl.Auth(auth); err != nil {
-			return err
-		}
-	}
 	if err := cl.Mail(from); err != nil {
 		return err
 	}
@@ -162,6 +128,8 @@ type Mailer struct {
 	// Subject nombra el asunto de una conversación («el issue #3») y da su ruta dentro del proyecto («/issues/3»). Lo pone
 	// la capa web, que es quien registra los tipos; sin él el correo enlaza a /avisos.
 	Subject func(kind, key string) (ref, path string)
+	// Status es la base de quienes siguen el estado del servicio (estado.go); sin ella no sale nada de eso.
+	Status estado.DB
 }
 
 func (m *Mailer) now() time.Time {
@@ -204,6 +172,11 @@ func (m *Mailer) Flush(ctx context.Context) (int, error) {
 		}
 	}
 	n, err = m.flushNotices(ctx, rest)
+	sent += n
+	if err != nil {
+		return sent, err
+	}
+	n, err = m.flushStatus(ctx)
 	return sent + n, err
 }
 
@@ -261,6 +234,10 @@ func (m *Mailer) flushSecurity(ctx context.Context, rows []store.ListPendingSecu
 	return sent, nil
 }
 
+// FarewellHref marca en security_mails el aviso de cuenta borrada. Al darlo por enviado se olvida su dirección
+// (MarkSecurityMailSent).
+const FarewellHref = "baja"
+
 // flushDirect envía los correos que van a una dirección concreta: los avisos de cambio de correo (a la anterior y a la
 // nueva) y los enlaces para confirmar una dirección. No dependen de las preferencias.
 func (m *Mailer) flushDirect(ctx context.Context) (int, error) {
@@ -276,6 +253,9 @@ func (m *Mailer) flushDirect(ctx context.Context) (int, error) {
 		body := "Hola " + n.DisplayName + ",\n\n" + n.Subject + " (@" + n.Handle + ").\n" + n.Body + "\n" + m.Cfg.BaseURL + n.Href + "\n"
 		if n.Href != quota.StoragePath { // los de espacio que se reintentan (internal/espacio) no son de seguridad
 			body += "\nLos avisos de seguridad de tu cuenta no se pueden apagar.\n"
+		}
+		if n.Href == FarewellHref { // la cuenta ya no existe: ni saludo ni enlace
+			body = n.Body
 		}
 		devolver, ok, err := m.take(ctx, capKey{key: "correo:cambio:" + n.Handle + ":" + addressKey(n.Address), window: oneDay, max: emailChangePerDay})
 		if err != nil {

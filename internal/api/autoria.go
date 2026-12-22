@@ -40,7 +40,7 @@ func (a *API) unlinkedNames(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo comprobar tu rol.")
 		return
 	}
-	if !c.actor.IsHuman() || role != authz.RoleOwner || c.actor.Token != nil && len(c.actor.Token.ProjectIDs) > 0 {
+	if !c.actor.IsHuman() || role != authz.RoleOwner || c.actor.Token.ProjectBounded(org.ID) {
 		a.deny(w, r, c, authz.OrgRead, "org", org.Slug)
 		return
 	}

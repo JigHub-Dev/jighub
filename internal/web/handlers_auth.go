@@ -3,7 +3,9 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -176,7 +178,16 @@ func (s *Server) recover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	privateLink(w)
-	s.render(w, r, http.StatusOK, recoverLinkPage(token))
+	var account string
+	mail := auth.IsMailLink(token)
+	if mail {
+		handles, err := s.auth.MailLinkAccounts(r.Context(), token)
+		if err != nil {
+			slog.WarnContext(r.Context(), "no se pudo leer de quién es un enlace de recuperación", "error", err)
+		}
+		account = strings.Join(handles, ", ")
+	}
+	s.render(w, r, http.StatusOK, recoverLinkPage(token, mail, account))
 }
 
 // privateLink marca una respuesta que lleva un enlace de un solo uso: no se guarda y como referente sale solo el origen.
@@ -194,6 +205,10 @@ func (s *Server) recoverLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.formOrFail(w, r) {
+		return
+	}
+	if t := r.PostForm.Get("t"); auth.IsMailLink(t) && s.accessMail != nil {
+		s.recoverByMailLink(w, r, t)
 		return
 	}
 	ru, token, pending, err := s.auth.UseRecovery(r.Context(), r.PostForm.Get("t"), clientOf(r))

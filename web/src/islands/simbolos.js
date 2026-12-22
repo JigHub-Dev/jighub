@@ -14,6 +14,7 @@ const movil = () => matchMedia('(max-width: 700px)').matches
 let volver = null // lo que tenía el foco al abrir el panel
 let pedido = 0 // número de la última petición: las respuestas viejas se descartan
 let modo = '' // esquema | nombre | linea
+let reintenta = null // repite la petición que falló
 
 const abre = (p) => {
   if (!p.open) {
@@ -50,9 +51,10 @@ const espera = (p, texto) => {
   p.setAttribute('aria-busy', 'true')
   $('[data-sim-cuerpo]', p).innerHTML = `<p class="sim-nota" role="status">${texto}</p>`
 }
-const fallo = (p) => {
+const fallo = (p, otraVez) => {
   p.removeAttribute('aria-busy')
-  $('[data-sim-cuerpo]', p).innerHTML = '<p class="sim-nota" role="alert">No se pudo cargar. Reintenta en unos segundos.</p>'
+  reintenta = otraVez
+  $('[data-sim-cuerpo]', p).innerHTML = '<p class="sim-nota" role="alert">No se pudo cargar.</p><button type="button" class="btn btn-pequeno" data-sim-reintentar>Reintentar</button>'
 }
 
 // ---------- esquema del archivo ----------
@@ -72,7 +74,7 @@ const muestraEsquema = async () => {
     if (f) f.focus({ preventScroll: true })
     else $('#panel-sim-t', p).focus({ preventScroll: true })
   } catch {
-    if (n === pedido) fallo(p)
+    if (n === pedido) fallo(p, muestraEsquema)
   }
 }
 
@@ -90,18 +92,20 @@ const filtra = (campo) => {
   est.textContent = terminos.length ? `${vistos} de ${filas.length} símbolos` : `${filas.length} ${filas.length === 1 ? 'símbolo' : 'símbolos'}`
   $('[data-sim-sin]', c).hidden = vistos > 0
 }
-const filasVisibles = (c) => $$('[data-sim-lista] > li:not([hidden]) > a', c)
+const filasVisibles = (c) => $$('[data-sim-lista] > li:not([hidden]) > .sim-fila', c)
 
 // ---------- definiciones y referencias de un nombre ----------
-const muestraNombre = async (nombre) => {
+// `cerca` es el archivo de la línea pulsada en un diff: solo ordena las candidatas (la página no es ese archivo).
+const muestraNombre = async (nombre, cerca) => {
   const p = panel()
   if (!p) return
   abre(p)
   modo = 'nombre'
   const n = ++pedido
-  titulo(p, 'Definiciones de ' + nombre)
+  titulo(p, nombre)
   espera(p, 'Buscando definiciones…')
   const q = new URLSearchParams({ nombre, en: p.dataset.en, desde: p.dataset.ruta })
+  if (cerca) q.set('cerca', cerca)
   try {
     const html = await carga(`${p.dataset.base}/simbolos/definiciones?${q}`)
     if (n !== pedido) return
@@ -117,7 +121,7 @@ const muestraNombre = async (nombre) => {
       }
     }
   } catch {
-    if (n === pedido) fallo(p)
+    if (n === pedido) fallo(p, () => muestraNombre(nombre, cerca))
   }
 }
 
@@ -125,14 +129,15 @@ const muestraNombre = async (nombre) => {
 const filaElegida = () => {
   const a = document.activeElement
   const f = a && a.closest ? a.closest('.f') : null
-  return f || $('.f.sel')
+  return f || $('.f.sel') || $('.f.cur') // .cur: la línea del cursor del diff
 }
 const nombresDe = (fila) => [...new Set($$('a.sim', fila).map((a) => a.textContent.trim()))]
 const muestraLinea = (fila) => {
   const nombres = nombresDe(fila)
-  const num = fila.id.slice(1)
+  const num = fila.dataset.linea || fila.id.slice(1)
+  const cerca = $('a.sim', fila)?.dataset.simRuta
   if (!nombres.length) return toast(`La línea ${num} no tiene nombres con definición en el proyecto.`, 'info')
-  if (nombres.length === 1) return muestraNombre(nombres[0])
+  if (nombres.length === 1) return muestraNombre(nombres[0], cerca)
   const p = panel()
   abre(p)
   modo = 'linea'
@@ -141,12 +146,14 @@ const muestraLinea = (fila) => {
   raiz.dataset.titulo = `Nombres de la línea ${num}`
   const ul = document.createElement('ul')
   ul.className = 'sim-lista'
+  ul.dataset.simLista = ''
   for (const nom of nombres) {
     const li = document.createElement('li')
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'sim-fila'
     b.dataset.simNombre = nom
+    if (cerca) b.dataset.simRuta = cerca
     const s = document.createElement('span')
     s.className = 'sim-nombre mono'
     s.textContent = nom
@@ -186,13 +193,17 @@ const alClic = (e) => {
     return
   }
   if (t.closest('[data-sim-cerrar]')) return cierra()
+  if (t.closest('[data-sim-reintentar]')) {
+    $('#panel-sim-t', panel()).focus({ preventScroll: true }) // el botón desaparece: el foco no se cae al <body>
+    return reintenta()
+  }
   const nom = t.closest('[data-sim-nombre]')
-  if (nom && nom.tagName === 'BUTTON') return muestraNombre(nom.dataset.simNombre)
+  if (nom && nom.tagName === 'BUTTON') return muestraNombre(nom.dataset.simNombre, nom.dataset.simRuta)
   const sim = t.closest('a.sim')
   if (sim && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button)) {
     e.preventDefault()
     e.stopPropagation()
-    return muestraNombre(sim.textContent.trim())
+    return muestraNombre(sim.textContent.trim(), sim.dataset.simRuta)
   }
   // enlaces a una línea del mismo archivo dentro del panel: sin recargar, y en móvil el panel deja ver el código
   const p = panel()
@@ -200,8 +211,12 @@ const alClic = (e) => {
   if (enlace && p.contains(enlace)) {
     e.preventDefault()
     e.stopPropagation()
-    iraLinea(enlace.getAttribute('href'))
-    if (movil()) cierra()
+    const hash = enlace.getAttribute('href')
+    iraLinea(hash)
+    if (movil()) {
+      cierra()
+      $(`${hash.split('-')[0]} > .n`)?.focus({ preventScroll: true }) // el panel tapaba el código: el foco va adonde se saltó
+    }
   }
 }
 
@@ -216,8 +231,8 @@ const alTeclado = (e) => {
     e.preventDefault()
     return cierra()
   }
-  // dentro del esquema: ↓ y ↑ pasan del campo a las filas y entre ellas
-  if (p && p.open && p.contains(e.target) && modo === 'esquema' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+  // dentro del esquema y de los nombres de una línea: ↓ y ↑ pasan del campo a las filas y entre ellas
+  if (p && p.open && p.contains(e.target) && (modo === 'esquema' || modo === 'linea') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
     const filas = filasVisibles(p)
     const campo = $('[data-sim-filtro]', p)
     const i = filas.indexOf(document.activeElement)
@@ -235,7 +250,7 @@ const alTeclado = (e) => {
   if (e.key === '.' && !e.metaKey && !e.ctrlKey && !e.altKey && !enCampo(e.target)) {
     if (!p || (window.jighub?.atajos && !window.jighub.atajos())) return
     const fila = filaElegida()
-    if (!fila) return toast('Elige una línea (clic en su número) y pulsa . para ver sus nombres.', 'info')
+    if (!fila) return toast('Elige una línea (clic en su número, o las flechas en un diff) y pulsa . para ver sus nombres.', 'info')
     e.preventDefault()
     muestraLinea(fila)
   }

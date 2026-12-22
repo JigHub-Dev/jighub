@@ -392,32 +392,6 @@ templ swarmCard(c SwarmCard, vm SwarmVM) {
 		} else {
 			<p class="mut">Sin cambios en el borrador todavía.</p>
 		}
-		if len(c.Authors) > 0 {
-			<section class="subagentes" aria-label="Agentes en esta carpeta compartida">
-				<h3 class="subtitulo">{ strconv.Itoa(len(c.Authors)) } agentes comparten esta carpeta</h3>
-				<ul class="autores" role="list">
-					for _, a := range c.Authors {
-						<li>
-							@ui.Agent(a.Agent)
-							if a.Task != "" {
-								<span>{ a.Task }</span>
-							}
-							if a.Shared > 0 {
-								<span class="mut">{ plural(a.Shared, "archivo tocado", "archivos tocados") } también por otro</span>
-							}
-							<ul class="rutas" role="list">
-								for _, p := range a.Files {
-									<li class="mono">{ p }</li>
-								}
-								if a.More > 0 {
-									<li class="mut">… y { burbuja(a.More) } más</li>
-								}
-							</ul>
-						</li>
-					}
-				</ul>
-			</section>
-		}
 		if len(c.Recent) > 0 {
 			<ul class="tarjeta-recientes" role="list">
 				for _, l := range c.Recent {

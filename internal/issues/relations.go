@@ -17,11 +17,16 @@ import (
 //   - Dependencias: «A bloquea a B» (B está bloqueado por A); sin ciclos. Un issue abierto con algún bloqueador abierto está
 //     «bloqueado». Al cerrarse el último bloqueador, quien tiene asignado el issue desbloqueado recibe un aviso `unblocked`.
 //
+// La ficha del original lista además sus duplicados (issues.duplicate_of, lo pone el cierre y lo borra la reapertura).
+//
 // Viven en las tablas issue_parents e issue_blocks; los dos lados de cada cambio dejan su evento en la línea de tiempo
 // (`sub_added`/`sub_removed` y `dep_added`/`dep_removed`, con `rel` y `n`). Guía: docs/ISSUES.md, «Sub-issues y dependencias».
 
 // MaxDepth es la profundidad máxima de un árbol de sub-issues.
 const MaxDepth = 8
+
+// MaxDuplicates es cuántos duplicados de un issue se listan.
+const MaxDuplicates = 100
 
 var (
 	ErrSelfRelation = errors.New("un issue no puede relacionarse consigo mismo")
@@ -48,6 +53,9 @@ type Relations struct {
 	Children  []Ref
 	BlockedBy []Ref // los que lo bloquean
 	Blocking  []Ref // los que él bloquea
+	// Duplicates son los cerrados como duplicado de este, hasta MaxDuplicates; MoreDuplicates, que hay más.
+	Duplicates     []Ref
+	MoreDuplicates bool
 }
 
 // OpenChildren cuenta los hijos abiertos.
@@ -120,6 +128,16 @@ func (s *Service) Relations(ctx context.Context, p conv.Project, number int) (Re
 	}
 	for _, b := range bl {
 		out.Blocking = append(out.Blocking, ref(b.Number, b.Title, b.State, b.CloseReason))
+	}
+	dups, err := s.q.ListDuplicatesOf(ctx, store.ListDuplicatesOfParams{ProjectID: p.ID, Number: int32(number)})
+	if err != nil {
+		return out, err
+	}
+	if len(dups) > MaxDuplicates {
+		dups, out.MoreDuplicates = dups[:MaxDuplicates], true
+	}
+	for _, d := range dups {
+		out.Duplicates = append(out.Duplicates, ref(d.Number, d.Title, d.State, d.CloseReason))
 	}
 	return out, nil
 }

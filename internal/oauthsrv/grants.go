@@ -107,10 +107,25 @@ func (s *Service) ApproveForOrg(ctx context.Context, c accounts.Caller, org uuid
 		return bad("No hay ninguna aplicación con ese identificador de cliente. Pídeselo a quien la hizo: empieza por «" + PrefixClient + "».")
 	}
 	if app.OwnerOrgID != nil && *app.OwnerOrgID == org {
-		return bad("Esa aplicación es de esta organización: no necesita aprobación.")
+		// Lo único que la propia organización puede necesitar es deshacer un «quitar».
+		return s.txDir(ctx, func(ctx context.Context, q *store.Queries) error {
+			tag, err := s.raw().Exec(ctx, `DELETE FROM app_installations WHERE org_id = $1 AND app_id = $2 AND removed_at IS NOT NULL`, org, app.ID)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return bad("Esa aplicación es de esta organización: no necesita aprobación.")
+			}
+			return audit.Write(ctx, q, audit.Event{OrgID: &org, Action: audit.OAuthOrgAppApproved, ResourceKind: "oauth_app", ResourceID: app.ID.String(), IP: c.IP,
+				Detail: map[string]any{"aplicación": app.Name, "cliente": app.ClientID}}.By(c.Actor))
+		})
 	}
-	return s.tx(ctx, func(q *store.Queries) error {
-		if err := q.ApproveOAuthOrgApp(ctx, store.ApproveOAuthOrgAppParams{OrgID: org, AppID: app.ID, ApprovedBy: &c.Actor.ID, AppName: app.Name, ClientID: app.ClientID}); err != nil {
+	return s.txDir(ctx, func(ctx context.Context, q *store.Queries) error {
+		if err := q.ApproveOAuthOrgApp(ctx, store.ApproveOAuthOrgAppParams{OrgID: org, AppID: app.ID, ApprovedBy: &c.Actor.ID, AppName: app.Name, ClientID: app.ClientID, Scopes: app.Scopes}); err != nil {
+			return err
+		}
+		// Aprobar deshace un «quitar»: la instalación retirada se borra (una vigente se queda con su techo).
+		if _, err := s.raw().Exec(ctx, `DELETE FROM app_installations WHERE org_id = $1 AND app_id = $2 AND removed_at IS NOT NULL`, org, app.ID); err != nil {
 			return err
 		}
 		if _, err := q.DeleteOAuthOrgRequests(ctx, store.DeleteOAuthOrgRequestsParams{OrgID: org, AppID: app.ID}); err != nil {
@@ -129,13 +144,17 @@ func (s *Service) RemoveApproval(ctx context.Context, c accounts.Caller, org, ap
 	if err := s.authorizeOwner(ctx, c, Owner{OrgID: org}); err != nil {
 		return err
 	}
-	return s.tx(ctx, func(q *store.Queries) error {
+	return s.txDir(ctx, func(ctx context.Context, q *store.Queries) error {
 		n, err := q.UnapproveOAuthOrgApp(ctx, store.UnapproveOAuthOrgAppParams{OrgID: org, AppID: appID})
 		if err != nil {
 			return err
 		}
 		if n == 0 {
 			return &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa aplicación no estaba en la lista."}
+		}
+		// Si estaba instalada, quitarla de la lista no puede dejarla con más que antes (sin su techo): queda quitada.
+		if _, err := s.raw().Exec(ctx, `UPDATE app_installations SET removed_at = now(), updated_at = now() WHERE org_id = $1 AND app_id = $2 AND removed_at IS NULL`, org, appID); err != nil {
+			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org, Action: audit.OAuthOrgAppRemoved, ResourceKind: "oauth_app", ResourceID: appID.String(), IP: c.IP}.By(c.Actor))
 	})

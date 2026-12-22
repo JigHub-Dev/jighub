@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/accounts"
+	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/config"
@@ -42,6 +44,10 @@ func (s *Server) orgsView(w http.ResponseWriter, r *http.Request, u store.User, 
 	}
 	if vm.Invited, err = s.myInvites(ctx, u.ID); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus invitaciones", err.Error())
+		return
+	}
+	if vm.Transfers, err = s.incomingTransfers(ctx, u.ID); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las peticiones de traspaso", err.Error())
 		return
 	}
 	s.render(w, r, http.StatusOK, orgsPage(vm))
@@ -127,12 +133,24 @@ func (s *Server) orgProjects(w http.ResponseWriter, r *http.Request, u store.Use
 		return
 	}
 	registered := map[string]bool{}
+	var own []store.Project
 	for _, p := range visible {
-		if p.OrgID != org.ID {
-			continue
+		if p.OrgID == org.ID {
+			own = append(own, p)
 		}
+	}
+	several := len(own) > 1
+	own, filter, props, err := s.orgPropertyFilter(r, org.ID, own)
+	if err != nil {
+		s.logErr(r, err)
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los proyectos", "Vuelve a cargar la página.")
+		return
+	}
+	vm.Filter = filter
+	for _, p := range own {
 		pr, _ := s.authz.ProjectRole(ctx, c.Actor, authz.ProjectRes(p))
-		vm.Projects = append(vm.Projects, OrgProjectRow{Jig: p.JigdProject, Name: p.Name, Href: "/" + org.Slug + "/" + p.Slug, Visibility: p.Visibility, Role: pr})
+		vm.CanCopySettings = vm.CanCopySettings || several && pr.AtLeast(authz.RoleMaintainer)
+		vm.Projects = append(vm.Projects, OrgProjectRow{Jig: p.JigdProject, Name: p.Name, Href: "/" + org.Slug + "/" + p.Slug, Visibility: p.Visibility, Role: pr, Props: props[p.ID].Set, Missing: props[p.ID].Missing})
 	}
 	all, _ := s.q.ListProjects(ctx, org.ID)
 	for _, p := range all {
@@ -213,19 +231,19 @@ func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, u store.U
 		return
 	}
 	for _, m := range rows {
-		vm.Members = append(vm.Members, MemberRow{UserID: m.UserID, Handle: m.Handle, Name: m.DisplayName, Kind: m.Kind, Role: authz.Role(m.Role), Joined: m.CreatedAt.Time, Self: m.UserID == u.ID, OwnerPending: m.OwnerPending})
+		vm.Members = append(vm.Members, MemberRow{UserID: m.UserID, Handle: m.Handle, Name: m.DisplayName, Kind: m.Kind, Role: authz.Role(m.Role), Joined: m.CreatedAt.Time, Self: m.UserID == u.ID, OwnerPending: m.OwnerPending, FromDirectory: m.FromDirectory})
 	}
 	vm.ByInvite = s.invitesAccepted()
+	vm.CanVeto = c.Actor.IsHuman() && s.authz.Can(ctx, c.Actor, authz.OrgSettings, authz.OrgRes(org.ID)) &&
+		s.authz.Can(ctx, c.Actor, authz.OrgMembersManage, authz.OrgRes(org.ID))
 	vm.Providers = s.providerLinks("")
 	if vm.CanManage {
 		pending, _ := s.q.ListOrgMemberInvites(ctx, org.ID)
 		for _, i := range pending {
 			vm.Pending = append(vm.Pending, sentInvite(i.ID, i.Handle, i.Kind, i.Role, i.ExpiresAt.Time))
 		}
-		invs, _ := s.q.ListInvitations(ctx, org.ID)
-		for _, i := range invs {
-			vm.Invites = append(vm.Invites, InviteRow{ID: i.ID, Role: authz.Role(i.Role), Note: i.Note, Created: i.CreatedAt.Time, Expires: i.ExpiresAt.Time})
-		}
+		vm.Invites = s.linkRows(ctx, org.ID, nil)
+		vm.LinkSignup = s.linkSignupNote(u)
 	}
 	vm.NewInvite = newInvite
 	if newInvite != "" {
@@ -244,8 +262,14 @@ func (s *Server) orgMemberAdd(w http.ResponseWriter, r *http.Request, u store.Us
 	if s.ownerChange(r.Context(), org.ID, target.ID, role) && !s.requireConfirmed(w, r, u) {
 		return
 	}
+	msg, err := s.addOrgMember(r, u, c, org, target.ID, handle, role)
+	s.finish(w, r, "/orgs/"+org.Slug+"/miembros", err, msg)
+}
+
+// addOrgMember suma (o invita) a una cuenta, avisa a quien toque y devuelve el mensaje para quien lo pidió.
+func (s *Server) addOrgMember(r *http.Request, u store.User, c accounts.Caller, org store.Organization, targetID uuid.UUID, handle string, role authz.Role) (string, error) {
 	msg := "Miembro añadido."
-	if role == authz.RoleOwner && target.ID != u.ID {
+	if role == authz.RoleOwner && targetID != u.ID {
 		msg = "Añadido como mantenedor: será dueño cuando lo acepte en Organizaciones."
 	}
 	err := s.accounts.AddMember(r.Context(), c, org, handle, role)
@@ -259,7 +283,10 @@ func (s *Server) orgMemberAdd(w http.ResponseWriter, r *http.Request, u store.Us
 		s.evAccess(r.Context(), u, handle, org.ID, "organizacion:"+org.ID.String(), notify.Event{Href: "/" + org.Slug,
 			Title: "Te añadieron a la organización @" + org.Slug, Body: "@" + u.Handle + " te dio el rol de " + role.Label() + "."})
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/miembros", err, msg)
+	if err == nil {
+		msg += s.tokensInherit(r.Context(), nil, targetID)
+	}
+	return msg, err
 }
 
 func (s *Server) orgMemberRole(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -285,6 +312,9 @@ func (s *Server) orgMemberRole(w http.ResponseWriter, r *http.Request, u store.U
 		if to, toErr := s.q.GetUser(r.Context(), uid); toErr == nil {
 			s.evOwnerOffer(r.Context(), u, org, to.Handle, "Te proponen ser dueño de la organización @"+org.Slug)
 		}
+	}
+	if err == nil {
+		msg += s.tokensInherit(r.Context(), nil, uid)
 	}
 	s.finish(w, r, "/orgs/"+org.Slug+"/miembros", err, msg)
 }
@@ -382,6 +412,33 @@ func (s *Server) orgInviteRevoke(w http.ResponseWriter, r *http.Request, u store
 	s.finish(w, r, "/orgs/"+org.Slug+"/miembros", s.accounts.RevokeInvitation(r.Context(), c, org, id), "Invitación anulada.")
 }
 
+// linkSignupNote dice a quien crea enlaces qué pasa con quien no tiene cuenta cuando el registro está cerrado: solo el de la
+// administración de la instalación la crea (auth.invitedAccount). Vacío, el registro no está cerrado.
+func (s *Server) linkSignupNote(creator store.User) string {
+	switch {
+	case s.cfg.Signup == auth.SignupInvite || s.cfg.Signup == auth.SignupOpen:
+		return ""
+	case creator.IsInstanceAdmin:
+		return "El registro de esta instalación está cerrado, pero tú la administras: tu enlace sí crea la cuenta de quien no la tiene."
+	}
+	return "El registro de esta instalación está cerrado: este enlace no crea cuentas, solo sirve a quien ya tiene una."
+}
+
+// linkRows son los enlaces pendientes de la organización (project nil) o de un proyecto.
+func (s *Server) linkRows(ctx context.Context, org uuid.UUID, project *uuid.UUID) []InviteRow {
+	rows, err := s.q.ListInvitations(ctx, store.ListInvitationsParams{OrgID: org, ProjectID: project})
+	if err != nil {
+		slog.ErrorContext(ctx, "no se pudieron leer los enlaces de invitación", "error", err)
+	}
+	out := make([]InviteRow, 0, len(rows))
+	for _, i := range rows {
+		row := InviteRow{ID: i.ID, Role: authz.Role(i.Role), Note: i.Note, Expires: i.ExpiresAt.Time, By: i.CreatedHandle, Claimed: i.ClaimedHandle}
+		row.AccessUntil, _ = accessDay(i.AccessExpiresAt)
+		out = append(out, row)
+	}
+	return out
+}
+
 // ---- equipos ----
 
 func (s *Server) orgTeams(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -395,9 +452,7 @@ func (s *Server) orgTeams(w http.ResponseWriter, r *http.Request, u store.User, 
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los equipos", err.Error())
 		return
 	}
-	for _, t := range rows {
-		vm.Teams = append(vm.Teams, TeamRow{ID: t.ID, Slug: t.Slug, Name: t.Name, Desc: t.Description, Members: int(t.Members)})
-	}
+	vm.Teams = teamTree(rows)
 	s.render(w, r, http.StatusOK, orgTeamsPage(vm))
 }
 
@@ -440,6 +495,14 @@ func (s *Server) orgTeam(w http.ResponseWriter, r *http.Request, u store.User, c
 		return
 	}
 	vm.Team = &TeamVM{Team: t, Members: members}
+	if err := s.teamNesting(r.Context(), c, vm.Team); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el equipo", err.Error())
+		return
+	}
+	if err := s.teamJoining(r.Context(), u, c, vm.Team, vm.CanTeams); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el equipo", err.Error())
+		return
+	}
 	s.render(w, r, http.StatusOK, orgTeamPage(vm))
 }
 
@@ -448,8 +511,15 @@ func (s *Server) orgTeamMemberAdd(w http.ResponseWriter, r *http.Request, u stor
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	err := s.accounts.AddTeamMember(r.Context(), c, org, t.ID, strings.TrimPrefix(formVal(r, "usuario"), "@"))
-	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, err, "Añadido al equipo.")
+	handle := strings.TrimPrefix(formVal(r, "usuario"), "@")
+	err := s.accounts.AddTeamMember(r.Context(), c, org, t.ID, handle)
+	msg := "Añadido al equipo."
+	if err == nil {
+		if target, tErr := s.q.GetUserByHandle(r.Context(), handle); tErr == nil {
+			msg += s.tokensInherit(r.Context(), nil, target.ID)
+		}
+	}
+	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, err, msg)
 }
 
 func (s *Server) orgTeamMemberRemove(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

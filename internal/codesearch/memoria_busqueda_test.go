@@ -336,3 +336,50 @@ func TestSearchCountsBrokenFiles(t *testing.T) {
 		t.Errorf("%d rotos y %d con resultado; esperaba %d y 0", res.Broken, len(res.Files), len(files))
 	}
 }
+
+// countDB apunta la consulta con más huellas.
+type countDB struct {
+	*memDB
+	most int
+}
+
+func (d *countDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	d.mu.Lock()
+	d.most = max(d.most, len(args[1].([]string)))
+	d.mu.Unlock()
+	return d.memDB.Query(ctx, sql, args...)
+}
+
+// Con muchos archivos no se preparan todas las huellas de una vez (su memoria crece con el árbol), y se busca en todos.
+func TestSearchPreselectsInSlices(t *testing.T) {
+	n := 2*filesChunk + 5
+	d, files, _ := corpus("t", n, func(i int) string {
+		if i == n-1 {
+			return "aguja\n"
+		}
+		return "nada\n"
+	})
+	all, noise, err := Select(context.Background(), Filters{}, files)
+	if err != nil || noise != 0 || len(all) != n || &all[0] != &files[0] {
+		t.Fatalf("sin nada fuera Select copió o perdió archivos: %d, %d, %v", len(all), noise, err)
+	}
+	some, noise, err := Select(context.Background(), Filters{}, []File{{Path: "a.go"}, {Path: "go.sum"}, {Path: "b.go"}})
+	if err != nil || noise != 1 || len(some) != 2 || some[0].Path != "a.go" || some[1].Path != "b.go" {
+		t.Fatalf("con ruido: %+v, %d, %v", some, noise, err)
+	}
+	m, err := Compile(Options{Pattern: "aguja"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := &countDB{memDB: d}
+	res, err := Search(context.Background(), db, Request{Project: uuid.New(), Files: all, Matcher: m})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Slow || len(res.Files) != 1 || res.Files[0].Path != files[n-1].Path || res.Candidates != n || res.Unindexed != 0 {
+		t.Fatalf("cortada %v, %d archivos, %d candidatos, %d sin índice", res.Slow, len(res.Files), res.Candidates, res.Unindexed)
+	}
+	if db.most > filesChunk {
+		t.Errorf("una consulta llevó %d huellas, de %d como mucho", db.most, filesChunk)
+	}
+}

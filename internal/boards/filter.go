@@ -1,6 +1,7 @@
 package boards
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/issues"
+	"jighub/internal/labels"
 )
 
 // Filter es el filtro de una vista: la sintaxis de búsqueda de issues (`is:open etiqueta:bug asignado:ana hito:v1 texto`)
@@ -126,6 +128,18 @@ func (f Filter) ResolveMe(me string) Filter {
 	if isSelf(f.Query.Author) {
 		f.Query.Author = me
 	}
+	all := func(vs []string) []string { // copia: f es una copia, pero sus listas no
+		var out []string
+		for _, v := range vs {
+			if isSelf(v) {
+				v = me
+			}
+			out = append(out, v)
+		}
+		return out
+	}
+	f.Query.Authors, f.Query.Assignees = all(f.Query.Authors), all(f.Query.Assignees)
+	f.Query.NotAuthors, f.Query.NotAssignees = all(f.Query.NotAuthors), all(f.Query.NotAssignees)
 	return f
 }
 
@@ -134,33 +148,43 @@ func (f Filter) Mine(me string) Filter {
 	if me == "" {
 		me = noOne
 	}
-	f.Query.Assignee, f.Query.AssigneeKind = me, ""
+	f.Query.Assignee, f.Query.Assignees, f.Query.AssigneeKind = me, nil, ""
 	return f
 }
 
 // Empty dice si el filtro no restringe nada.
 func (f Filter) Empty() bool {
 	q := f.Query
-	return len(f.Projects) == 0 && f.Drafts == "" && len(f.Fields) == 0 && q.State == "" && q.Reason == "" && q.Kind == "" && q.Status == "" &&
-		q.Author == "" && q.AuthorKind == "" && q.Assignee == "" && q.AssigneeKind == "" && q.Milestone == "" && len(q.Labels) == 0 && !q.NoLabel && q.Text == ""
+	return len(f.Projects) == 0 && f.Drafts == "" && len(f.Fields) == 0 && q.State == "" && q.Reason == "" && q.Kind == "" && q.TypeName == "" && q.Status == "" &&
+		q.Author == "" && q.AuthorKind == "" && q.Assignee == "" && q.AssigneeKind == "" && q.Milestone == "" && len(q.Labels) == 0 && len(q.NotLabels) == 0 && !q.NoLabel && q.Text == "" && q.Commenter == "" && q.Involves == "" &&
+		len(q.AnyLabels)+len(q.Authors)+len(q.Assignees)+len(q.NotAuthors)+len(q.NotAssignees)+len(q.NotMilestones) == 0 &&
+		q.Created.IsZero() && q.Updated.IsZero() && q.Closed.IsZero()
 }
 
 // Match dice si el ítem pasa el filtro. today sirve para `@actual`, `@anterior` y `@siguiente` en las iteraciones.
 func (f Filter) Match(d *Data, it Item, today time.Time) bool {
 	q := f.Query
+	// El tablero no lee los comentarios: `comenta:` y `participa:` no encuentran nada, mejor que no filtrar.
+	if q.Commenter != "" || q.Involves != "" {
+		return false
+	}
 	if it.Draft {
 		if f.Drafts == "none" {
 			return false
 		}
 		// Un borrador no tiene nada de lo que filtra un issue salvo el texto, «abierto», «sin asignado/hito/etiqueta» y sus campos propios.
 		if q.State == "closed" || q.Reason != "" || q.Kind != "" || q.Status != "" || q.Author != "" || q.AuthorKind != "" || q.AssigneeKind != "" ||
-			len(q.Labels) > 0 || len(f.Projects) > 0 {
+			len(q.Labels) > 0 || len(f.Projects) > 0 || len(q.AnyLabels) > 0 || len(q.Authors) > 0 || len(q.Assignees) > 0 ||
+			!q.Created.IsZero() || !q.Updated.IsZero() || !q.Closed.IsZero() {
 			return false
 		}
 		if q.Assignee != "" && q.Assignee != "ninguno" {
 			return false
 		}
 		if q.Milestone != "" && q.Milestone != "ninguno" {
+			return false
+		}
+		if q.TypeName != "" && q.TypeName != issues.NoType {
 			return false
 		}
 		if q.Text != "" && !strings.Contains(strings.ToLower(it.Title+" "+it.Body), strings.ToLower(q.Text)) {
@@ -179,6 +203,17 @@ func (f Filter) Match(d *Data, it Item, today time.Time) bool {
 	}
 	if q.Kind != "" && it.Kind != q.Kind {
 		return false
+	}
+	switch q.TypeName {
+	case "":
+	case issues.NoType:
+		if it.Type != "" {
+			return false
+		}
+	default:
+		if !strings.EqualFold(it.Type, q.TypeName) {
+			return false
+		}
 	}
 	if q.Status != "" && (it.State != "open" || it.Status != q.Status) {
 		return false
@@ -200,7 +235,7 @@ func (f Filter) Match(d *Data, it Item, today time.Time) bool {
 			return false
 		}
 	}
-	if !matchAssignee(it, q) {
+	if !matchAssignee(it, q) || !matchQualifiers(it, q) {
 		return false
 	}
 	switch q.Milestone {
@@ -221,10 +256,17 @@ func (f Filter) Match(d *Data, it Item, today time.Time) bool {
 	if q.NoLabel && len(it.Labels) > 0 {
 		return false
 	}
+	for _, not := range q.NotLabels {
+		for _, l := range it.Labels {
+			if l.Is(not) {
+				return false
+			}
+		}
+	}
 	for _, want := range q.Labels {
 		found := false
 		for _, l := range it.Labels {
-			if strings.EqualFold(l.Name, want) {
+			if l.Is(want) {
 				found = true
 			}
 		}
@@ -240,6 +282,36 @@ func (f Filter) Match(d *Data, it Item, today time.Time) bool {
 		}
 	}
 	return f.matchFields(d, it, today)
+}
+
+// matchQualifiers son los varios valores, las negaciones y las fechas de la búsqueda de issues.
+func matchQualifiers(it Item, q issues.Query) bool {
+	among := func(v string, vs []string) bool {
+		return slices.ContainsFunc(vs, func(x string) bool { return strings.EqualFold(x, v) })
+	}
+	for _, group := range q.AnyLabels {
+		names := strings.Split(group, ",")
+		if !slices.ContainsFunc(it.Labels, func(l labels.Label) bool { return slices.ContainsFunc(names, l.Is) }) {
+			return false
+		}
+	}
+	if len(q.Authors) > 0 && !among(it.Author, q.Authors) || among(it.Author, q.NotAuthors) {
+		return false
+	}
+	assigned := func(vs []string) bool {
+		return slices.ContainsFunc(it.Assignees, func(a issues.Assignee) bool { return among(a.Name, vs) })
+	}
+	if len(q.Assignees) > 0 && !assigned(q.Assignees) || assigned(q.NotAssignees) {
+		return false
+	}
+	if it.Milestone != "" && among(it.Milestone, q.NotMilestones) {
+		return false
+	}
+	var closed time.Time
+	if it.ClosedAt != nil {
+		closed = *it.ClosedAt
+	}
+	return q.Created.Has(it.CreatedAt) && q.Updated.Has(it.UpdatedAt) && q.Closed.Has(closed)
 }
 
 func matchAssignee(it Item, q issues.Query) bool {
@@ -453,6 +525,8 @@ func (d *Data) sortKey(it Item, key string) (num float64, txt string, set bool) 
 		return 0, strings.ToLower(it.ProjectSlug), !it.Draft
 	case ColKind:
 		return 0, it.Kind, !it.Draft
+	case ColType:
+		return 0, strings.ToLower(it.Type), it.Type != ""
 	case ColColumn:
 		for i, s := range issues.Statuses {
 			if it.Status == s && it.State == "open" {
@@ -707,6 +781,12 @@ func (d *Data) GroupBy(items []Item, key string) []Group {
 				add(it.Kind, it.Kind, "", it)
 			} else {
 				add("", "Borradores", "", it)
+			}
+		case ColType:
+			if it.Type != "" {
+				add(strings.ToLower(it.Type), it.Type, it.TypeColor, it)
+			} else {
+				add("", "Sin tipo", "", it)
 			}
 		case ColColumn:
 			if it.Draft {

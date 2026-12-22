@@ -122,7 +122,11 @@ type linkTable struct {
 	Targets    []linkTarget // ordenados por Key: la petición es la clave de la caché y tiene que salir siempre igual
 	Org, Proj  string
 	HasProject bool
+	Auto       []Autolink // referencias automáticas del proyecto (autoenlaces.go)
 }
+
+// Autolinks cumple Autolinker.
+func (t linkTable) Autolinks() []Autolink { return t.Auto }
 
 func landKey(p string, n uint64) string { return "@" + p + "|" + strconv.FormatUint(n, 10) }
 func itemKey(p string, n uint64) string { return "#" + p + "|" + strconv.FormatUint(n, 10) }
@@ -170,6 +174,9 @@ func tableOf(ctx context.Context, src []byte, l Linker) (linkTable, error) {
 	if loc, ok := l.(Local); ok {
 		t.Org, t.Proj = loc.Local()
 		t.HasProject = true
+	}
+	if a, ok := l.(Autolinker); ok {
+		t.Auto = a.Autolinks()
 	}
 	toks, err := Tokens(ctx, src)
 	if err != nil {
@@ -449,10 +456,16 @@ func init() {
 		}
 		return pageOf(renderRichWithHere(src, l, j.Opts))
 	})
+	pintor.Register("md.autolinked", func(src []byte, j autolinkJob) (string, error) {
+		j.Env.apply()
+		return renderAutolinkedHere(src, j.Rules)
+	})
 	pintor.Register("md.tokens", func(src []byte, e Env) ([]Token, error) { e.apply(); return tokensHere(src) })
 	pintor.Register("md.neutralize", func(src []byte, e Env) (string, error) { e.apply(); return neutralizeHere(string(src)) })
 	pintor.Register("md.qualify", func(src []byte, project string) (string, error) { return qualifyHere(string(src), project) })
 	pintor.Register("md.tasks", func(src []byte, _ string) (TaskCount, error) { return tasksHere(src) })
+	pintor.Register("md.tasklist", func(src []byte, _ string) ([]Task, error) { return taskListHere(src) })
+	pintor.Register("md.linktask", func(src []byte, at [2]int) (toggled, error) { return linkTask(string(src), at[0], at[1]) })
 	pintor.Register("md.toggle", func(src []byte, n int) (toggled, error) { return toggle(string(src), n) })
 	pintor.Register("md.suggestions", func(src []byte, _ string) ([][]string, error) { return suggestionBlocksHere(src) })
 }

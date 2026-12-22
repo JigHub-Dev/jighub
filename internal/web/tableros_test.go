@@ -136,8 +136,8 @@ func TestBoardsWeb(t *testing.T) {
 	e.post(t, base+"/1/vistas/"+vid, url.Values{"q": {""}}, nil) // la vista vuelve a mostrar todo
 
 	// Tablero de tarjetas: la isla lee los datos y el arrastre guarda el valor.
-	vistas := regexp.MustCompile(`\?v=([0-9a-f-]{36})`).FindAllStringSubmatch(page, -1)
-	if len(vistas) < 2 {
+	vistas := viewTabs(page)
+	if len(vistas) != 2 {
 		t.Fatalf("vistas: %v", vistas)
 	}
 	cards := html.UnescapeString(body(e.get(t, base+"/1?v="+vistas[1][1])))
@@ -212,6 +212,11 @@ func TestBoardsWeb(t *testing.T) {
 	if w := e.get(t, "/equipo/tableros/zzz"); w.Code != http.StatusNotFound {
 		t.Fatalf("tablero inexistente: %d", w.Code)
 	}
+}
+
+// viewTabs son las vistas en el orden de sus pestañas: hay otros enlaces con ?v= (el CSV de la vista abierta) antes de ellas.
+func viewTabs(page string) [][]string {
+	return regexp.MustCompile(`class="tab" href="[^"?]*\?v=([0-9a-f-]{36})"`).FindAllStringSubmatch(page, -1)
 }
 
 func firstView(t *testing.T, page string) string {

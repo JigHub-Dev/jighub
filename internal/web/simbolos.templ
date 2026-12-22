@@ -3,13 +3,19 @@ package web
 import (
 	"strconv"
 
+	"jighub/internal/symbols"
 	"jighub/internal/web/ui"
 )
 
 // symPanel es el diálogo no modal donde se muestran el esquema del archivo y las definiciones y referencias de un nombre. Vive fuera de
 // #vista-codigo para sobrevivir al sondeo de la autoría. Su contenido llega de los fragmentos de abajo (web/src/js/simbolos.js).
 templ symPanel(vm FileVM) {
-	<dialog id="panel-sim" class="panel-sim" aria-labelledby="panel-sim-t" data-base={ vm.Proj.Base() } data-en={ at(vm.Ref.Tx) } data-ruta={ vm.Path } data-esquema={ vm.Proj.Base() + "/simbolos/archivo/@" + strconv.FormatUint(vm.Ref.Tx, 10) + "/" + escPath(vm.Path) }>
+	@symDialog(vm.Proj.Base(), vm.Ref.Tx, vm.Path, vm.Proj.Base()+"/simbolos/archivo/@"+strconv.FormatUint(vm.Ref.Tx, 10)+"/"+escPath(vm.Path))
+}
+
+// symDialog es el panel. En el diff de un @N no hay un archivo fijo: path y outline van vacíos.
+templ symDialog(base string, tx uint64, path, outline string) {
+	<dialog id="panel-sim" class="panel-sim" aria-labelledby="panel-sim-t" data-base={ base } data-en={ at(tx) } data-ruta={ path } data-esquema={ outline }>
 		<header class="panel-sim-cab">
 			<h2 id="panel-sim-t" tabindex="-1">Símbolos</h2>
 			<button type="button" class="btn btn-pequeno btn-fantasma" data-sim-cerrar aria-label="Cerrar el panel de símbolos">
@@ -31,10 +37,13 @@ templ symOutlineFragment(vm SymOutlineVM) {
 			<p class="sim-nota">Todavía no entendemos el lenguaje de este archivo. Se indexan Go, Python, JavaScript, TypeScript, Rust, C, C++, Java, Ruby, PHP, shell, Kotlin, Swift y templ.</p>
 		} else if vm.Err != "" {
 			<p class="sim-nota" role="alert">{ vm.Err }</p>
-		} else if vm.Skip != "" {
+		} else if vm.Skip != "" && vm.Skip != symbols.SkipCut {
 			<p class="sim-nota">Este archivo no se indexa: { symSkipText(vm.Skip) }.</p>
 		} else if len(vm.Rows) == 0 {
 			<p class="sim-nota">No hay definiciones en este archivo (funciones, tipos, constantes…).</p>
+			if vm.Skip == symbols.SkipCut {
+				@symCutNote()
+			}
 		} else {
 			<div class="sim-filtro">
 				<label class="sr" for="sim-filtro">Filtrar los símbolos de este archivo</label>
@@ -42,6 +51,9 @@ templ symOutlineFragment(vm SymOutlineVM) {
 				<input id="sim-filtro" class="entrada" type="search" placeholder="Filtrar por nombre, tipo o ámbito…" autocomplete="off" spellcheck="false" data-sim-filtro/>
 			</div>
 			<p class="sim-estado" role="status" aria-live="polite" data-sim-estado data-total={ strconv.Itoa(len(vm.Rows)) }>{ plural(len(vm.Rows), "símbolo", "símbolos") }</p>
+			if vm.Skip == symbols.SkipCut {
+				@symCutNote()
+			}
 			<ul class="sim-lista" data-sim-lista>
 				for _, r := range vm.Rows {
 					<li data-buscar={ symFilterKey(r) }>
@@ -83,7 +95,17 @@ func symFilterKey(r SymOutlineRow) string {
 templ symDefsFragment(vm SymDefsVM) {
 	<div data-titulo={ "Definiciones de " + vm.Name } data-sim-nombre={ vm.Name }>
 		<section aria-labelledby="sim-def-t">
-			<h3 id="sim-def-t" class="sim-sub">Definiciones <span class="cuenta">{ strconv.Itoa(len(vm.Rows)) }{ symMore(vm.More) }</span></h3>
+			<h3 id="sim-def-t" class="sim-sub">
+				if len(vm.Rows) > 1 {
+					Candidatas
+				} else {
+					Definición
+				}
+				<span class="cuenta">{ strconv.Itoa(len(vm.Rows)) }{ symMore(vm.More) }</span>
+			</h3>
+			if len(vm.Rows) > 1 {
+				<p class="sim-nota">Se compara el nombre, no los tipos: puede ser cualquiera de estas. Van primero las más cercanas al archivo que miras.</p>
+			}
 			if len(vm.Rows) == 0 && !vm.Paths {
 				<p class="sim-nota">No hay ninguna definición de <code>{ vm.Name }</code> en <span class="mono">{ at(vm.At) }</span>. Puede venir de una biblioteca externa, de un lenguaje que todavía no indexamos o de un archivo que aún se está indexando.</p>
 			} else if len(vm.Rows) > 0 {
@@ -98,6 +120,9 @@ templ symDefsFragment(vm SymDefsVM) {
 							if r.Sig != "" {
 								<code class="sim-sig">{ r.Sig }</code>
 							}
+							if r.Why != nil {
+								@symWhy(r.Why, "Última vez cambiada", "Último cambio del archivo")
+							}
 						</li>
 					}
 				</ul>
@@ -109,6 +134,55 @@ templ symDefsFragment(vm SymDefsVM) {
 		</div>
 		<p class="sim-pie"><a href={ templ.SafeURL(vm.SymURL) }>Abrir en la página de símbolos</a></p>
 	</div>
+}
+
+// symCutNote avisa de un archivo indexado solo en parte.
+templ symCutNote() {
+	<p class="sim-nota" role="note">@ui.Icon("info") Este archivo se indexó en parte: tiene más símbolos o nombres de los que se guardan, así que puede faltar alguno.</p>
+}
+
+// symWhy es quién cambió algo por última vez y por qué. exact es la frase cuando se miraron las líneas de la definición.
+templ symWhy(w *SymWhy, exact, whole string) {
+	<p class="sim-porque">
+		<span class="mut">
+			if w.WholeFile {
+				{ whole }
+			} else {
+				{ exact }
+			}
+			en
+		</span>
+		<a class="mono" href={ templ.SafeURL(w.Href) }>{ at(w.Tx) }</a>
+		<span class="mut">por { w.Agent }
+			if w.Human != "" {
+				, de { w.Human }
+			}
+		</span>
+		if !w.At.IsZero() {
+			<span class="mut">· @ui.TimeEl(w.At)</span>
+		}
+		if w.Motive != "" {
+			<span class="sim-motivo" title={ w.Motive }>{ w.Motive }</span>
+		}
+	</p>
+}
+
+// symCoverage dice lo que no está en el índice y por qué.
+templ symCoverage(c symbols.Coverage) {
+	if c.Skipped > 0 || c.Cut > 0 || c.Over > 0 {
+		<p class="sim-nota" role="note">
+			@ui.Icon("info")
+			if c.Skipped > 0 {
+				{ plural(c.Skipped, "archivo no se indexa", "archivos no se indexan") } (grandes, generados, minificados o ilegibles).
+			}
+			if c.Cut > 0 {
+				{ plural(c.Cut, "archivo indexado solo en parte", "archivos indexados solo en parte") }.
+			}
+			if c.Over > 0 {
+				{ plural(c.Over, "archivo queda fuera", "archivos quedan fuera") } por el tope de este proyecto.
+			}
+		</p>
+	}
 }
 
 templ symIndexNote(left int, paths bool) {
@@ -144,6 +218,9 @@ templ symRefsFragment(vm SymRefsVM) {
 				for _, f := range vm.Files {
 					<li>
 						<p class="sim-ref-ruta"><a class="mono" href={ templ.SafeURL(f.Href) }>{ f.Path }</a> <span class="mut">{ strconv.Itoa(f.Count) }</span></p>
+						if f.Why != nil {
+							@symWhy(f.Why, "Archivo cambiado", "Archivo cambiado")
+						}
 						<ul class="sim-ref-lineas">
 							for _, o := range f.Occ {
 								<li>
@@ -221,6 +298,7 @@ templ symbolsPageView(vm SymbolsVM) {
 				</div>
 			</form>
 			@symIndexNote(vm.Left, vm.Paths)
+			@symCoverage(vm.Cover)
 			if vm.Q == "" {
 				if vm.Totals.Symbols == 0 && vm.Left == 0 && !vm.Paths {
 					@ui.EmptyState("Todavía no hay símbolos indexados", "Aparecen cuando el proyecto tiene archivos de código en un lenguaje que entendemos y el índice termina de leerlos.", nil)

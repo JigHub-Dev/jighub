@@ -1,0 +1,132 @@
+package web
+
+import (
+	"jighub/internal/store"
+	"jighub/internal/web/ui"
+)
+
+templ ssoTokensPage(vm SSOTokensVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					if vm.One && len(vm.Orgs) == 1 {
+						<h1>Tus tokens en { vm.Orgs[0].Org.Name }</h1>
+						<p>La organización exige inicio de sesión único. Lo que no autorices aquí solo ve allí lo público.</p>
+					} else {
+						<h1>SSO y tokens</h1>
+						<p>Las organizaciones que exigen inicio de sesión único no aceptan tus tokens, aplicaciones ni sesiones de terminal hasta que los autorizas, con una sesión SSO vigente de cada una. Hasta entonces solo ven allí lo público.</p>
+					}
+				</div>
+			</header>
+			if !vm.One {
+				@settingsTabs("sso")
+				if len(vm.Orgs) == 0 {
+					<p class="mut">Ninguna de tus organizaciones exige inicio de sesión único: no hay nada que autorizar.</p>
+				}
+			}
+			for _, o := range vm.Orgs {
+				@ssoTokenSection(o, vm.One)
+			}
+		</div>
+	}
+}
+
+templ ssoTokenSection(o SSOTokenOrg, one bool) {
+	<section class="seccion" aria-labelledby={ "sso-" + o.Org.Slug }>
+		<h2 id={ "sso-" + o.Org.Slug }>
+			if one {
+				Credenciales
+			} else {
+				{ o.Org.Name }
+			}
+		</h2>
+		if o.Narrowed {
+			<p>Entraste con el inicio de sesión único de { o.Org.Name }: aquí solo se ve lo que ya está autorizado para ella. Para autorizar algo más, sal, entra con tu passkey o tu acceso normal y vuelve aquí con el inicio de sesión único.</p>
+		} else if !o.Active {
+			<p>Para autorizar, entra antes con el inicio de sesión único de { o.Org.Name }. Retirar una autorización no lo pide.</p>
+			@ssoEnterButton(o.Org, "secundario")
+		}
+		if len(o.Rows) == 0 && o.Narrowed {
+			<p class="mut">No hay nada autorizado para { o.Org.Name }.</p>
+		} else if len(o.Rows) == 0 {
+			<p class="mut">No tienes tokens, aplicaciones ni sesiones de terminal vivas.</p>
+		} else {
+			<ul class="filas" role="list">
+				for _, row := range o.Rows {
+					<li class="fila">
+						<div class="fila-id">
+							if row.IsGrant {
+								@ui.Icon("monitor")
+							} else {
+								@ui.Icon("key-round")
+							}
+							<div>
+								<b>{ row.Name }</b>
+								<small>{ row.Detail }</small>
+								if row.Agent != "" {
+									<small>De tu agente <span class="mono">{ "@" + row.Agent }</span></small>
+								}
+							</div>
+						</div>
+						<div class="fila-datos">
+							if row.Authorized.IsZero() {
+								<span>Sin autorizar</span>
+							} else {
+								<span>
+									{ "Autorizado " }
+									@ui.TimeEl(row.Authorized)
+								</span>
+							}
+						</div>
+						<div class="fila-acciones">
+							if !row.Authorized.IsZero() {
+								@ssoTokenButton(o.Org.Slug, one, row, "/retirar", "fantasma", "Retirar")
+							} else if o.Active {
+								@ssoTokenButton(o.Org.Slug, one, row, "", "secundario", "Autorizar")
+							}
+						</div>
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}
+
+templ ssoTokenButton(org string, one bool, row SSOTokenRow, path, variant, label string) {
+	<form method="post" action={ templ.SafeURL("/orgs/" + org + "/autorizaciones" + path) } hx-boost="false">
+		<input type="hidden" name="credencial" value={ row.ID.String() }/>
+		if !one {
+			<input type="hidden" name="desde" value="ajustes"/>
+		}
+		@ui.Button(ui.ButtonProps{Variant: variant, Label: label, Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": label + " " + row.Name}})
+	</form>
+}
+
+// ssoPendingNote dice, al aprobar una máquina o una aplicación, dónde falta autorizarla y lleva allí; no autoriza nada.
+// before es la pantalla en la que todavía no se ha decidido: los enlaces abren otra pestaña para no perder la petición.
+templ ssoPendingNote(orgs []store.ListSSOGatedOrgsRow, before bool) {
+	if len(orgs) > 0 {
+		<div>
+			<p>
+				Actuando por ti no entra en las organizaciones que exigen inicio de sesión único hasta que la autorizas en cada una.
+				if before {
+					Hazlo después de aprobar; se abren en otra pestaña.
+				}
+			</p>
+			<ul role="list">
+				for _, o := range orgs {
+					<li>
+						<a
+							href={ templ.SafeURL("/orgs/" + o.Slug + "/autorizaciones") }
+							if before {
+								target="_blank"
+								rel="noopener"
+							}
+						>Autorizar en { o.Name }</a>
+					</li>
+				}
+			</ul>
+		</div>
+	}
+}

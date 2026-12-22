@@ -53,6 +53,7 @@ type SecurityVM struct {
 	Linkable   []ProviderLink // proveedores configurados que aún no están vinculados
 	CanRemove  bool           // hay más de una forma de entrar
 	Activity   []AuditRow     // lo último que pasó en tu cuenta
+	LogHidden  bool           // esta sesión no puede ver el registro (nació de un SSO)
 }
 
 // PermOpt es un permiso que se puede poner en un token.
@@ -127,6 +128,7 @@ type AgentRoleRow struct {
 
 // AgentVM es la pantalla de un agente.
 type AgentVM struct {
+	Hours string // cómo está su horario ahora (agent_hours.go)
 	Page
 	Agent     store.User
 	Base      string // ruta base de la gestión del agente
@@ -137,6 +139,7 @@ type AgentVM struct {
 	CanGrant  bool
 	OrgBound  bool // responde por una organización privada: solo actúa dentro de ella
 	PhotoHash string
+	Limits    AgentLimitsVM // sección «Topes» (topes_agente.go)
 }
 
 // OrgsVM es la lista de organizaciones de una persona.
@@ -145,7 +148,8 @@ type OrgsVM struct {
 	Rows      []OrgRow
 	CanCreate bool
 	Form      struct{ Slug, Name string }
-	Invited   []NamedInvite // invitaciones por contestar (la nube)
+	Invited   []NamedInvite                           // invitaciones por contestar (la nube)
+	Transfers []store.ListIncomingTransferRequestsRow // peticiones de traspaso por contestar
 }
 
 // OrgRow es una organización en una lista.
@@ -167,23 +171,28 @@ type OrgVM struct {
 	Tab  string
 	// Se rellena según la pestaña.
 	Projects   []OrgProjectRow
-	Unregister []string // proyectos de jigd que aún no están en jighub
+	Filter     *PropertyFilterVM // filtro por propiedades (propiedades.go); nil si no hay ninguna definida
+	Unregister []string          // proyectos de jigd que aún no están en jighub
 	Members    []MemberRow
 	Invites    []InviteRow
 	NewInvite  string // enlace recién creado
+	LinkSignup string // con el registro cerrado, para qué sirve el enlace de quien mira (linkSignupNote)
 	// ByInvite: aquí sumar por nombre es invitar (la nube). Pending son las que no se han contestado.
 	ByInvite   bool
 	Pending    []NamedInvite
 	Providers  []ProviderLink // con qué se puede crear la cuenta desde un enlace de invitación
 	Teams      []TeamRow
 	Team       *TeamVM
+	CanVeto    bool // puede vetar a quien puso el directorio
 	CanManage  bool // dueño: miembros y auditoría
 	CanTeams   bool // mantenedor: equipos y proyectos
 	CanBilling bool // mantenedor en el modo cloud: la pestaña «Plan y facturación»
 	// CanNewProject: puede crear proyectos aquí (pestaña Proyectos).
 	CanNewProject bool
-	Roles         []authz.Role
-	Agents        AgentsVM
+	// CanCopySettings: administra alguno y hay más de uno: se le ofrece copiar ajustes (copiar_ajustes.go).
+	CanCopySettings bool
+	Roles           []authz.Role
+	Agents          AgentsVM
 }
 
 // OrgProjectRow es un proyecto de una organización.
@@ -193,6 +202,8 @@ type OrgProjectRow struct {
 	Href       string
 	Visibility string
 	Role       authz.Role
+	Props      []string // «nombre: valor» de cada propiedad puesta
+	Missing    []string // nombres de las propiedades obligatorias sin valor
 }
 
 // MemberRow es un miembro de una organización.
@@ -206,6 +217,8 @@ type MemberRow struct {
 	Self   bool
 	// OwnerPending: se le propuso ser dueña y todavía no lo aceptó.
 	OwnerPending bool
+	// FromDirectory: la puso el directorio; desde aquí no se quita.
+	FromDirectory bool
 }
 
 // InviteRow es una invitación pendiente.
@@ -213,23 +226,65 @@ type InviteRow struct {
 	ID      uuid.UUID
 	Role    authz.Role
 	Note    string
-	Created time.Time
 	Expires time.Time
+	By      string // quién lo creó
+	Claimed string // quién creó su cuenta con él y todavía no aceptó
+	// AccessUntil es el día en que caducará el acceso que da, ya escrito; vacío si no caduca.
+	AccessUntil string
 }
 
-// TeamRow es un equipo en una lista.
+// TeamRow es un equipo en la lista, con sus subequipos.
 type TeamRow struct {
-	ID      uuid.UUID
-	Slug    string
-	Name    string
-	Desc    string
-	Members int
+	ID       uuid.UUID
+	Slug     string
+	Name     string
+	Desc     string
+	Members  int
+	Children []TeamRow
 }
 
-// TeamVM es un equipo con sus miembros.
+// TeamLink nombra un equipo que la ficha enlaza u ofrece.
+type TeamLink struct {
+	ID   uuid.UUID
+	Slug string
+	Name string
+}
+
+// TeamAccessRow es un proyecto al que llega un equipo; From es el antepasado del que lo hereda (nil: dado a él).
+type TeamAccessRow struct {
+	Slug string
+	Name string
+	Role authz.Role
+	From *TeamLink
+}
+
+// TeamVM es un equipo con sus miembros y su sitio en el árbol.
 type TeamVM struct {
-	Team    store.Team
-	Members []store.ListTeamMembersRow
+	Team        store.Team
+	Members     []store.ListTeamMembersRow
+	Parent      *TeamLink
+	Children    []TeamLink
+	Options     []TeamLink // de los que puede colgar
+	Access      []TeamAccessRow
+	ViaSubteams []store.ListSubteamMembersRow
+	// Pedir entrar (equipos_peticiones.go).
+	CanMembers bool // administra equipos o mantiene este: suma, quita y contesta
+	CanAsk     bool // miembro de la organización que puede pedir entrar
+	Asked      bool // ya lo pidió y está sin contestar
+	SelfFed    bool // lo llena el proveedor de identidad
+	CanVeto    bool // puede vetar en la organización a quien puso el directorio
+	Requests   []store.ListPendingTeamJoinRequestsRow
+	// Fed son el equipo y los subequipos suyos que llena el proveedor de identidad; Choices, lo que heredarían con cada
+	// padre posible. CanAllow: cuelga de otro, hay proveedor y aún no puede llenarlo.
+	Fed      []string
+	Choices  []TeamChoice
+	CanAllow bool
+}
+
+// TeamChoice es un padre posible y lo que da.
+type TeamChoice struct {
+	Name   string
+	Access []TeamAccessRow
 }
 
 // AuditRow es una línea de la auditoría.
@@ -253,6 +308,7 @@ type ProjectSettingsVM struct {
 	Tab        string
 	MyRole     authz.Role
 	CanAccess  bool // dueño del proyecto: acceso, visibilidad
+	CanPush    bool // hay pestaña «Envío a git»: la instalación lo admite o ya hay un destino que apagar
 	Visibility []VisOpt
 	Roles      []ProjectRoleRow
 	Teams      []store.Team
@@ -263,7 +319,9 @@ type ProjectSettingsVM struct {
 	JigLink    string  // página del enlace con jig, si el registro está desligado
 	ByInvite   bool    // la nube: quien no es de la organización acepta antes de tener acceso
 	Pending    []NamedInvite
-	SignupURL  string // dirección de registro, para mandarla a quien no tiene cuenta; vacía si no está abierto
+	Links      []InviteRow
+	NewLink    string // enlace recién creado
+	LinkSignup string // con el registro cerrado, para qué sirve el enlace de quien mira (linkSignupNote)
 }
 
 // VisOpt es una opción de visibilidad.
@@ -279,25 +337,34 @@ type VisOpt struct {
 
 // ProjectRoleRow es un acceso directo a un proyecto.
 type ProjectRoleRow struct {
-	ID     uuid.UUID
-	Kind   string // user | agent | team
-	Handle string
-	Name   string
-	Role   authz.Role
+	ID      uuid.UUID
+	Kind    string // user | agent | team
+	Handle  string
+	Name    string
+	Role    authz.Role
+	Inherit string // de un equipo: los subequipos que también lo tienen, ya unidos
+	// Expires es cuándo caduca, ya escrito; ExpiresValue, el día del campo de fecha. Vacíos: no caduca.
+	Expires, ExpiresValue string
+	Next                  authz.Role // a qué rol vuelve al vencer; vacío si a ninguno
 }
 
 // InvitePage es la pantalla pública de una invitación.
 type InvitePage struct {
-	Title     string
-	Token     string
-	Org       store.Organization
-	Role      authz.Role
-	Note      string
-	Providers []ProviderLink
-	Current   *store.User // quien ya entró, si hay
-	Terms     string      // condiciones que acepta quien cree aquí su cuenta (legal.go)
-	Origin    string
-	Flash     string
+	// AccessUntil es el día en que caducará el acceso que ofrece el enlace; vacío si no caduca.
+	AccessUntil string
+	Title       string
+	Token       string
+	Org         store.Organization
+	Project     *store.Project // nil en una invitación a la organización
+	Inviter     store.User
+	Held        authz.Role // lo que quien mira ya tiene y hace que no haya nada que aceptar
+	Role        authz.Role
+	Note        string
+	Providers   []ProviderLink
+	Current     *store.User // quien ya entró, si hay
+	Terms       string      // condiciones que acepta quien cree aquí su cuenta (legal.go)
+	Origin      string
+	Flash       string
 	// Closed dice por qué con esta invitación no se puede crear una cuenta; vacío, se puede.
 	Closed string
 	// NeedsEmail: hay que demostrar el correo antes; Mail: la instalación puede mandar el código. Step es por dónde va.

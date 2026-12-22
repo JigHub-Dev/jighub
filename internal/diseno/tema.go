@@ -37,6 +37,7 @@ var (
 	Density  = []string{"normal", "compacta", "amplia"}
 	Variants = map[string][]string{
 		"fijados":    {"tarjetas", "lista", "destacado"},
+		"proyectos":  {"tarjetas", "lista", "destacado"},
 		"calendario": {"completo", "compacto"},
 		"actividad":  {"detallada", "resumida"},
 		"foto":       {"redonda", "cuadrada", "pequena"},
@@ -63,12 +64,15 @@ func color(v string) string {
 }
 
 // Valid deja el tema y los bloques solo con valores conocidos; un bloque desconocido o repetido se ignora.
-func Valid(t Theme, blocks []Block) (Theme, []Block) {
+func Valid(t Theme, blocks []Block) (Theme, []Block) { return ValidFor(t, blocks, Blocks) }
+
+// ValidFor es Valid con la lista de bloques que admite el diseño (la de un perfil o la de una organización).
+func ValidFor(t Theme, blocks []Block, allowed []string) (Theme, []Block) {
 	t = Theme{Background: color(t.Background), Accent: color(t.Accent), Font: one(t.Font, Fonts), Corners: one(t.Corners, Corners), Borders: one(t.Borders, Borders), Density: one(t.Density, Density)}
 	var out []Block
 	seen := map[string]bool{}
 	for _, b := range blocks {
-		if !slices.Contains(Blocks, b.ID) || seen[b.ID] {
+		if !slices.Contains(allowed, b.ID) || seen[b.ID] {
 			continue
 		}
 		seen[b.ID] = true
@@ -177,8 +181,11 @@ func (t Theme) Variables() string {
 }
 
 // Generate arma el HTML y el CSS del modo sin código.
-func Generate(t Theme, blocks []Block) (string, string) {
-	t, blocks = Valid(t, blocks)
+func Generate(t Theme, blocks []Block) (string, string) { return GenerateFor(t, blocks, Blocks) }
+
+// GenerateFor es Generate con la lista de bloques que admite el diseño.
+func GenerateFor(t Theme, blocks []Block, allowed []string) (string, string) {
+	t, blocks = ValidFor(t, blocks, allowed)
 	var narrow, wide strings.Builder
 	for _, bl := range blocks {
 		b := &wide
@@ -225,6 +232,27 @@ var Presets = []Preset{
 		Theme{Background: "#f4f1e8", Accent: "#0f6b4f", Font: "mono", Corners: "rectas", Borders: "marcados", Density: "compacta"},
 		[]Block{{ID: "calendario", Variant: "completo", Boxed: true}, {ID: "actividad", Variant: "detallada", Boxed: true}, {ID: "fijados", Variant: "lista", Boxed: true},
 			{ID: "foto", Narrow: true, Variant: "cuadrada"}, {ID: "datos", Narrow: true}, {ID: "agentes", Narrow: true}, {ID: "insignias", Narrow: true}, {ID: "readme"}}},
+}
+
+// OrgDefaultBlocks es la colocación de partida de una organización.
+func OrgDefaultBlocks() []Block {
+	return []Block{
+		{ID: "datos", Narrow: true}, {ID: "seguidores", Narrow: true}, {ID: "miembros", Narrow: true},
+		{ID: "readme"}, {ID: "fijados"}, {ID: "proyectos"},
+	}
+}
+
+// OrgPresets son los mismos temas, con los bloques de una organización.
+var OrgPresets = []Preset{
+	{"sobrio", "Sobrio", "Claro u oscuro según quien mira, una columna de datos y lo importante a lo ancho.",
+		Presets[0].Theme, OrgDefaultBlocks()},
+	{"escaparate", "Escaparate", "Fondo oscuro, letra grande y los proyectos como protagonistas.",
+		Presets[1].Theme,
+		[]Block{{ID: "datos"}, {ID: "fijados", Variant: "destacado", Boxed: true}, {ID: "readme"}, {ID: "proyectos"}, {ID: "miembros"}}},
+	{"taller", "Taller", "Monoespaciada, recto y denso: los proyectos primero.",
+		Presets[2].Theme,
+		[]Block{{ID: "proyectos", Variant: "lista", Boxed: true}, {ID: "readme"}, {ID: "datos", Narrow: true}, {ID: "seguidores", Narrow: true},
+			{ID: "miembros", Narrow: true}}},
 }
 
 // Base son los estilos de partida de los bloques. Van en una capa: cualquier regla de la persona los pisa sin !important.

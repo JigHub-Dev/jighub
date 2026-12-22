@@ -3,14 +3,18 @@ package community
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/accounts"
 	"jighub/internal/store"
+	"jighub/internal/tope"
 )
 
 // Motivos de un reporte, en el orden en que se ofrecen.
@@ -118,7 +122,7 @@ func (s *Service) BlockInProject(ctx context.Context, by store.User, projectID u
 // ReportInput es lo que pide un reporte.
 type ReportInput struct {
 	Reporter   store.User
-	Kind       string // user | project | discussion | comment | issue | proposal | org | app | attachment | url
+	Kind       string // user | project | discussion | comment | issue | proposal | org | app | attachment | url | snippet | snippet-comment | package
 	TargetID   string
 	Label      string     // cómo se llama lo reportado, para la cola
 	Href       string     // dónde está
@@ -158,7 +162,7 @@ func (s *Service) Escalates(ctx context.Context, projectID uuid.UUID, target *uu
 // ReportKind dice si es un tipo de cosa reportable.
 func ReportKind(k string) bool {
 	switch k {
-	case "user", "project", "discussion", "comment", "issue", "proposal", "org", "app", "attachment", "url":
+	case "user", "project", "discussion", "comment", "issue", "proposal", "org", "app", "attachment", "url", "snippet", "snippet-comment", "package":
 		return true
 	}
 	return false
@@ -168,16 +172,21 @@ func ReportKind(k string) bool {
 const maxAnonymousOpen = 500
 
 // ReportAnonymous guarda un reporte sin cuenta. Va siempre a quien administra la instalación y no manda avisos. Repetir la misma
-// dirección con el mismo motivo mientras siga abierta no crea otro.
-func (s *Service) ReportAnonymous(ctx context.Context, address, href, reason, detail string) error {
+// dirección con el mismo motivo mientras siga abierta no crea otro. target dice qué es lo reportado (tipo, identificador,
+// nombre y quién responde) cuando la dirección es de algo que se puede ocultar desde la cola; sin él queda como una dirección.
+func (s *Service) ReportAnonymous(ctx context.Context, address, href, reason, detail string, target ...ReportInput) error {
 	address = strings.TrimSpace(address)
 	if !ValidReason(reason) || address == "" || utf8.RuneCountInString(address) > 500 {
 		return userError("escribe la dirección de lo que reportas (hasta 500 caracteres) y elige un motivo")
 	}
+	what := ReportInput{Kind: "url", TargetID: address, Label: address, Href: href}
+	if len(target) > 0 && ReportKind(target[0].Kind) {
+		what = target[0]
+	}
 	var open int
 	var dup bool
-	if err := s.pool.QueryRow(ctx, `SELECT count(*), coalesce(bool_or(target_kind = 'url' AND target_id = $1 AND reason = $2), false)
-		FROM reports WHERE state = 'abierto' AND reporter_id IS NULL`, address, reason).Scan(&open, &dup); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*), coalesce(bool_or(target_kind = $3 AND target_id = $1 AND reason = $2), false)
+		FROM reports WHERE state = 'abierto' AND reporter_id IS NULL`, what.TargetID, reason, what.Kind).Scan(&open, &dup); err != nil {
 		return err
 	}
 	if dup {
@@ -186,9 +195,21 @@ func (s *Service) ReportAnonymous(ctx context.Context, address, href, reason, de
 	if open >= maxAnonymousOpen {
 		return ErrQuota
 	}
-	_, err := s.q.CreateReport(ctx, store.CreateReportParams{TargetKind: "url", TargetID: address, TargetLabel: clip(address, 200), TargetHref: href,
-		Reason: reason, Detail: clip(strings.TrimSpace(detail), 2000)})
+	_, err := s.q.CreateReport(ctx, store.CreateReportParams{TargetKind: what.Kind, TargetID: what.TargetID, TargetLabel: clip(what.Label, 200), TargetHref: what.Href,
+		TargetUserID: what.TargetUser, Reason: reason, Detail: clip(strings.TrimSpace(detail), 2000)})
 	return err
+}
+
+// reportsSpent es el aviso del cupo diario de reportes: vuelve a caber uno cuando el most-ésimo más nuevo cumple 24 horas.
+func (s *Service) reportsSpent(ctx context.Context, who uuid.UUID, most int) error {
+	var at time.Time
+	if err := s.pool.QueryRow(ctx, `SELECT created_at FROM reports WHERE reporter_id = $1 AND created_at > $2
+		ORDER BY created_at DESC OFFSET $3 LIMIT 1`, who, since24h(), most-1).Scan(&at); err != nil {
+		return err
+	}
+	retry := max(time.Until(at.Add(24*time.Hour)), time.Second)
+	return spentQuota{&accounts.Error{Kind: accounts.KindRate, Retry: retry, Msg: fmt.Sprintf(
+		"Llegaste al máximo de %d reportes en 24 horas. Puedes volver a intentarlo dentro de %s.", most, tope.Wait(retry))}}
 }
 
 // Report guarda un reporte. Es idempotente: reportar dos veces lo mismo mientras esté abierto no crea otro. Solo reportan
@@ -221,8 +242,8 @@ func (s *Service) Report(ctx context.Context, in ReportInput) (store.Report, err
 	if err != nil {
 		return store.Report{}, err
 	}
-	if int(n) >= QuotasFor(rep.Level).ReportsPerDay {
-		return store.Report{}, ErrQuota
+	if most := QuotasFor(rep.Level).ReportsPerDay; int(n) >= most {
+		return store.Report{}, s.reportsSpent(ctx, in.Reporter.ID, most)
 	}
 	escalated := false
 	if in.Project != nil {

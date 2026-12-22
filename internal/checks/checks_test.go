@@ -110,7 +110,7 @@ func TestReportUpsertHistoryYResumen(t *testing.T) {
 		t.Fatalf("avisos: %d", len(avisos))
 	}
 
-	list, err := svc.List(ctx, p.ID, 1)
+	list, err := svc.List(ctx, p.ID, 1, checks.Anyone)
 	if err != nil || len(list) != 4 || list[0].Name != "build" || list[0].State != "failure" || list[0].URL == "" {
 		t.Fatalf("lista: %+v %v", list, err)
 	}
@@ -118,7 +118,7 @@ func TestReportUpsertHistoryYResumen(t *testing.T) {
 	if err != nil || len(h) != 2 || h[0].State != "pending" || h[1].State != "failure" {
 		t.Fatalf("historial: %+v %v", h, err)
 	}
-	sum, err := svc.Summaries(ctx, p.ID, []uint64{1, 2, 3})
+	sum, err := svc.Summaries(ctx, p.ID, []uint64{1, 2, 3}, checks.Anyone)
 	if err != nil {
 		t.Fatal(err)
 	}

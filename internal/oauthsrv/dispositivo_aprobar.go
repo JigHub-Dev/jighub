@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -33,14 +34,25 @@ const (
 	guessPerIP      = 30
 )
 
-// ErrTooManyGuesses es haber probado demasiados códigos.
+// ErrTooManyGuesses es haber probado demasiados códigos. FindDevice lo devuelve dentro de un guessesSpent.
 var ErrTooManyGuesses = &accounts.Error{Kind: accounts.KindForbidden, Msg: "Demasiados códigos que no existen. Espera 15 minutos antes de volver a probar."}
+
+// guessesSpent es ErrTooManyGuesses diciendo qué tope es y cuándo vuelve a caber: errors.Is encuentra ErrTooManyGuesses y
+// errors.As, el *accounts.Error de tipo KindRate.
+type guessesSpent struct{ e *accounts.Error }
+
+func (g guessesSpent) Error() string   { return g.e.Msg }
+func (g guessesSpent) Unwrap() []error { return []error{g.e, ErrTooManyGuesses} }
 
 // ErrNoSuchCode es un código que no existe, venció o ya se decidió; no se distingue.
 var ErrNoSuchCode = &accounts.Error{Kind: accounts.KindNotFound, Msg: "Ese código no existe o ya venció. Pide uno nuevo en la máquina."}
 
 // MachinePermissions son los permisos que se pueden dar a `jig login`, en el orden en que se ofrecen.
 var MachinePermissions = []authz.Action{authz.ProjectRead, authz.ProjectLand}
+
+// TerminalPermissions son los permisos de proyecto que se pueden dar al programa de terminal, en el orden en que se ofrecen.
+// Leer el proyecto y la cuenta propia (avisos) van siempre.
+var TerminalPermissions = []authz.Action{authz.ProjectRead, authz.ProjectComment, authz.ProjectPropose, authz.ProjectLand, authz.ProjectApprove}
 
 func marshalJWK(k tokens.JWK) ([]byte, error) { return json.Marshal(k) }
 
@@ -55,6 +67,7 @@ func Fingerprint(jkt string) string {
 // DeviceRequest es una petición de entrada pendiente, como se le enseña a quien la va a decidir.
 type DeviceRequest struct {
 	Runner      bool
+	Terminal    bool   // el programa de terminal: actúa sobre la API en nombre de la persona
 	Machine     string // lo que la máquina dice de sí misma: no está comprobado
 	MachineOS   string
 	AgentHint   string
@@ -83,16 +96,19 @@ func (s *Service) FindDevice(ctx context.Context, c accounts.Caller, raw string)
 	}
 	window := pgtype.Timestamptz{Time: s.now().UTC().Truncate(guessWindow), Valid: true}
 	limits := []struct {
-		key string
-		max int32
-	}{{"u:" + c.Actor.ID.String(), guessPerAccount}, {"ip:" + tope.OriginKey(c.IP), guessPerIP}}
+		key   string
+		max   int32
+		whose string
+	}{{"u:" + c.Actor.ID.String(), guessPerAccount, "con tu cuenta"}, {"ip:" + tope.OriginKey(c.IP), guessPerIP, "desde tu conexión"}}
 	for _, l := range limits {
 		n, err := s.q.CountDeviceAttempt(ctx, store.CountDeviceAttemptParams{Key: l.key, WindowStart: window})
 		if err != nil {
 			return zero, err
 		}
 		if n > l.max {
-			return zero, ErrTooManyGuesses
+			retry := max(window.Time.Add(guessWindow).Sub(s.now()), time.Second)
+			return zero, guessesSpent{&accounts.Error{Kind: accounts.KindRate, Retry: retry, Msg: fmt.Sprintf(
+				"Demasiados códigos que no existen: el máximo es de %d %s %s. Vuelve a probar dentro de %s.", l.max, tope.Every(guessWindow), l.whose, tope.Wait(retry))}}
 		}
 	}
 	row, err := s.q.GetPendingDeviceCode(ctx, secret.Hash(code))
@@ -107,7 +123,7 @@ func (s *Service) FindDevice(ctx context.Context, c accounts.Caller, raw string)
 			return zero, err
 		}
 	}
-	return DeviceRequest{Runner: row.AppClientID == ClientRunner, Machine: row.Machine, MachineOS: row.MachineOs, AgentHint: row.AgentHint,
+	return DeviceRequest{Runner: row.AppClientID == ClientRunner, Terminal: row.AppClientID == ClientTerminal, Machine: row.Machine, MachineOS: row.MachineOs, AgentHint: row.AgentHint,
 		IP: row.Ip, Fingerprint: Fingerprint(row.Jkt), Created: row.CreatedAt.Time, Expires: row.ExpiresAt.Time,
 		id: row.ID, appID: row.AppID, jkt: row.Jkt, jwk: row.PublicJwk, audience: row.Audience}, nil
 }
@@ -151,13 +167,14 @@ type DeviceApproval struct {
 
 // Approved es lo que quedó aprobado.
 type Approved struct {
-	Runner  bool
-	Name    string // del runner, o de la máquina
-	As      string // cuenta en cuyo nombre actúa
-	Scopes  []string
-	Grant   uuid.UUID
-	Pending bool // la máquina todavía no recogió su sesión (siempre al aprobar)
-	Left    int  // proyectos que no caben en el token de la máquina (tokens.MaxTokenBytes)
+	Runner   bool
+	Terminal bool   // el programa de terminal
+	Name     string // del runner, o de la máquina
+	As       string // cuenta en cuyo nombre actúa
+	Scopes   []string
+	Grant    uuid.UUID
+	Pending  bool // la máquina todavía no recogió su sesión (siempre al aprobar)
+	Left     int  // proyectos que no caben en el token de la máquina (tokens.MaxTokenBytes)
 }
 
 func badInput(msg string) error { return &accounts.Error{Kind: accounts.KindInvalid, Msg: msg} }
@@ -172,7 +189,7 @@ func (s *Service) ApproveDevice(ctx context.Context, c accounts.Caller, in Devic
 	}
 	grant := store.CreateMachineGrantParams{AppID: req.appID, UserID: c.Actor.ID, Jkt: req.jkt, ApprovedBy: &c.Actor.ID,
 		Machine: req.Machine, MachineOs: req.MachineOS, Resource: req.audience}
-	out := Approved{Runner: req.Runner, As: c.Actor.Handle, Name: req.Machine, Pending: true}
+	out := Approved{Runner: req.Runner, Terminal: req.Terminal, As: c.Actor.Handle, Name: req.Machine, Pending: true}
 	var runner runners.NewRunner
 	orgs := map[uuid.UUID]bool{}
 	var agentOrg *uuid.UUID
@@ -191,6 +208,20 @@ func (s *Service) ApproveDevice(ctx context.Context, c accounts.Caller, in Devic
 		runner = runners.NewRunner{Org: org, Projects: projects, Name: name, JKT: req.jkt, JWK: req.jwk, OS: req.MachineOS}
 		grant.Scopes, out.Name, out.Scopes = []string{"run"}, name, []string{"run"}
 		orgs[org] = true
+	} else if req.Terminal {
+		if in.AgentID != uuid.Nil {
+			return zero, badInput("El programa de terminal entra como tú. Un agente usa su token jh_agt_.")
+		}
+		grant.Scopes = []string{string(authz.UserRead)}
+		for _, p := range TerminalPermissions {
+			if p == authz.ProjectRead || slices.Contains(in.Scopes, string(p)) {
+				grant.Scopes = append(grant.Scopes, string(p))
+			}
+		}
+		if err := s.pickProjects(ctx, c.Actor, in, &grant, orgs); err != nil {
+			return zero, err
+		}
+		out.Scopes = grant.Scopes
 	} else {
 		for _, p := range MachinePermissions {
 			if p == authz.ProjectRead || slices.Contains(in.Scopes, string(p)) {
@@ -204,30 +235,10 @@ func (s *Service) ApproveDevice(ctx context.Context, c accounts.Caller, in Devic
 			}
 			grant.UserID, out.As, agentOrg = agent.ID, agent.Handle, agent.ResponsibleOrgID
 		}
-		if !in.All {
-			if len(in.ProjectIDs) == 0 {
-				return zero, badInput("Marca al menos un proyecto, o elige «Todos».")
-			}
-			mine, err := s.az.VisibleProjects(ctx, c.Actor)
-			if err != nil {
-				return zero, err
-			}
-			byID := map[uuid.UUID]store.Project{}
-			for _, p := range mine {
-				byID[p.ID] = p
-			}
-			for _, id := range in.ProjectIDs {
-				p, ok := byID[id]
-				if !ok {
-					return zero, &accounts.Error{Kind: accounts.KindForbidden, Msg: "Solo puedes dar acceso a proyectos que tú puedes ver."}
-				}
-				if !slices.Contains(grant.ProjectIds, id) {
-					grant.ProjectIds = append(grant.ProjectIds, id)
-					orgs[p.OrgID] = true
-				}
-			}
+		if err := s.pickProjects(ctx, c.Actor, in, &grant, orgs); err != nil {
+			return zero, err
 		}
-		account, effective, err := s.machineScopes(ctx, grant.UserID, c.Actor.ID, grant.Scopes, grant.ProjectIds)
+		account, effective, err := s.machineScopes(ctx, uuid.Nil, grant.UserID, c.Actor.ID, grant.Scopes, grant.ProjectIds, time.Now())
 		if err != nil {
 			return zero, badInput(err.Error())
 		}
@@ -298,6 +309,36 @@ func (s *Service) ApproveDevice(ctx context.Context, c accounts.Caller, in Devic
 		return nil
 	})
 	return out, err
+}
+
+// pickProjects pone en la sesión los proyectos marcados, todos visibles para quien aprueba, y anota sus organizaciones. Con
+// «Todos» no limita.
+func (s *Service) pickProjects(ctx context.Context, actor authz.Actor, in DeviceApproval, grant *store.CreateMachineGrantParams, orgs map[uuid.UUID]bool) error {
+	if in.All {
+		return nil
+	}
+	if len(in.ProjectIDs) == 0 {
+		return badInput("Marca al menos un proyecto, o elige «Todos».")
+	}
+	mine, err := s.az.VisibleProjects(ctx, actor)
+	if err != nil {
+		return err
+	}
+	byID := map[uuid.UUID]store.Project{}
+	for _, p := range mine {
+		byID[p.ID] = p
+	}
+	for _, id := range in.ProjectIDs {
+		p, ok := byID[id]
+		if !ok {
+			return &accounts.Error{Kind: accounts.KindForbidden, Msg: "Solo puedes dar acceso a proyectos que tú puedes ver."}
+		}
+		if !slices.Contains(grant.ProjectIds, id) {
+			grant.ProjectIds = append(grant.ProjectIds, id)
+			orgs[p.OrgID] = true
+		}
+	}
+	return nil
 }
 
 // DenyDevice rechaza una petición: la máquina recibe `access_denied`.

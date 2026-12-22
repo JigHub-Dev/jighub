@@ -130,8 +130,8 @@ require_client_id = true
 			t.Fatalf("jigd no escucha por la red: %v\n%s", err, jd.Log())
 		}
 	}
-	jd.Import("mio", map[string]string{"README.md": "# Mío\n\nuno\n", "docs/a.txt": "a\n"})
-	jd.Import("ajeno", map[string]string{"README.md": "# Ajeno\n"})
+	jd.Create("mio", map[string]string{"README.md": "# Mío\n\nuno\n", "docs/a.txt": "a\n"})
+	jd.Create("ajeno", map[string]string{"README.md": "# Ajeno\n"})
 
 	issuer := &jigdauth.Issuer{Iss: "http://localhost:8080", Aud: public, Accounts: q, Authz: authz.New(q)}
 	issuer.SetKeys(keys)

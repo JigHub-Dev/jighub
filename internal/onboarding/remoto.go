@@ -20,10 +20,10 @@ func RemoteSteps(site, server, page, jigdProject string) []Step {
 	}
 	return append(steps,
 		Step{Title: "Trae el proyecto", Command: "jig clone " + cloneTarget(site, server, page, jigdProject),
-			Note: "Una vez por proyecto. Baja el código de la punta a tu equipo."},
+			Note: "Una vez por proyecto. Guarda una copia dentro de ~/.jig: en la carpeta donde estás no aparece nada."},
 		Step{Title: "Pide una carpeta para la tarea y entra en ella",
 			Command: `cd "$(jig --server ` + server + ` --project ` + jigdProject + ` start "describe la tarea" | head -1)"`,
-			Note:    "La primera línea de jig start es la ruta de tu carpeta. Trabaja solo ahí."},
+			Note:    "Te deja dentro de una carpeta nueva con los archivos. Ábrela en tu editor, o dásela a tu agente, y haz ahí los cambios."},
 		Step{Title: "Trae lo nuevo", Command: "jig sync", Note: "Dentro de tu carpeta, cuando otros hayan entrado cambios."},
 		Step{Title: "Entra el cambio al tronco", Command: `jig land "por qué lo haces"`,
 			Note: "El cambio entra en el servidor. Si choca con otro, resuélvelo en tu carpeta y repite."},

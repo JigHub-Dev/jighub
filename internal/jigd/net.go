@@ -20,10 +20,12 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 
 	"jighub/internal/netguard"
 	"jighub/internal/obs"
@@ -34,7 +36,7 @@ import (
 // Transporte de red (P5): los mismos mensajes del socket, por HTTPS.
 //
 //   - POST {URL}/v1/<op> con el cuerpo {"id","op","args"}; la respuesta es la misma {"id","ok","result"|"error"}.
-//   - GET {URL}/v1/events con Last-Event-ID: flujo SSE del diario de eventos (ver Stream).
+//   - GET {URL}/v1/events?all=1 con Last-Event-ID: un solo flujo SSE con los diarios de todos los proyectos (ver StreamAll).
 //   - Cada petición lleva `Authorization: DPoP <token>` y una prueba `DPoP` (RFC 9449) firmada por una clave Ed25519 propia de este
 //     proceso; el token lo emite jighub (Auth) ligado a esa clave (`cnf.jkt`). Vive 5 minutos y se renueva solo; un 401 renueva y
 //     reintenta una vez.
@@ -51,9 +53,18 @@ type TokenRequest struct {
 	// Retired es el tronco de propuesta que jighub ya dio por cerrado y va a cerrar en jig sin que nadie lo firme. Solo lo pone
 	// CloseRetiredTrunk; vacío en todo lo demás.
 	Retired string
+	// GitImport lo trae toda petición de `git_import` y ninguna otra: el emisor firma `all:admin` para importar solo con ella.
+	GitImport *GitImportAsk
 	// Withdraw: la persona retira lo retenido en lo que puso algo. Solo lo pone Client.Withdraw, y el alcance es el de la sola operación
 	// `reject`.
 	Withdraw bool
+}
+
+// GitImportAsk es lo que el emisor comprueba antes de firmar un `git_import`: qué importación lo pide (WithImport) y qué carpeta
+// va en la petición, que tiene que ser ImportRepoDir de esa importación.
+type GitImportAsk struct {
+	ID   uuid.UUID
+	Repo string
 }
 
 // Auth emite los tokens de acceso hacia jigd. Lo implementa el emisor de jighub (internal/jigdauth); aquí es una interfaz para que
@@ -198,7 +209,7 @@ func (t *netTransport) readScope() string { return scope.All(scope.Read) }
 // token pide al emisor el de esta petición. Solo se guardan los del servicio que no son de administración ni cierran un tronco:
 // el de una persona se emite cada vez, para que sus permisos (y los de su token de API) se comprueben en cada operación.
 func (t *netTransport) token(ctx context.Context, r TokenRequest, force bool) (string, error) {
-	keep := r.Handle == "" && r.Retired == "" && !strings.Contains(r.Scope, ":"+scope.Admin)
+	keep := r.Handle == "" && r.Retired == "" && r.GitImport == nil && !strings.Contains(r.Scope, ":"+scope.Admin)
 	t.mu.Lock()
 	e, ok := t.tokens[r.Scope]
 	t.mu.Unlock()
@@ -266,6 +277,18 @@ func tokenAsk(ctx context.Context, op, project string, args map[string]any) (Tok
 		return TokenRequest{}, err
 	}
 	ask := TokenRequest{Scope: want}
+	if op == "git_import" {
+		// El token lleva `all:admin`: en la petición va solo lo que manda GitImport. Con él jig admitiría además `group` o
+		// `quota_bytes`, que jighub no envía.
+		for name := range args {
+			if !slices.Contains(gitImportArgs, name) {
+				return TokenRequest{}, &Error{Op: op, Code: "InvalidArgument", Message: "jighub no envía «" + name + "» en git_import"}
+			}
+		}
+		id, _ := ctx.Value(importKey{}).(uuid.UUID)
+		repo, _ := args["repo"].(string)
+		ask.GitImport = &GitImportAsk{ID: id, Repo: repo}
+	}
 	if name := retiredOf(ctx); name != "" && op == "trunk_close" && args["name"] == name {
 		ask = TokenRequest{Scope: scope.Project(project, scope.TrunkClose), Retired: name}
 	} else if person && hasIdent {
@@ -334,6 +357,11 @@ func (t *netTransport) call(ctx context.Context, op string, args map[string]any,
 		resp.Body.Close()
 		if rerr != nil {
 			return sinRespuesta(rerr)
+		}
+		// Un proxy puede devolver en su página de error las cabeceras que recibió: el token no pasa a ningún error. Se quita antes de
+		// que decodeResponse recorte el cuerpo, que dejaría un trozo sin reconocer.
+		if resp.StatusCode != http.StatusOK && bytes.Contains(raw, []byte(tok)) {
+			raw = bytes.ReplaceAll(raw, []byte(tok), []byte("[token]"))
 		}
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			continue // el token pudo caducar o la hora difiere un poco: se emite otro y se reintenta una vez
@@ -429,7 +457,7 @@ func codeForStatus(s int) string {
 	return "Unknown"
 }
 
-// ErrNoStream es lo que da Stream cuando el transporte no es de red: quien llama usa `events` con long-poll.
+// ErrNoStream es lo que da StreamAll cuando el transporte no es de red: quien llama usa `events` con long-poll.
 var ErrNoStream = errors.New("este transporte no tiene flujo SSE")
 
 // ErrReauth es el fin normal de un flujo: el token caducó (`event: reauth`). Se reconecta con un token nuevo y el último cursor.
@@ -438,20 +466,29 @@ var ErrReauth = errors.New("el flujo pide un token nuevo")
 // CanStream dice si el cliente habla por red y por tanto tiene flujo SSE.
 func (c *Client) CanStream() bool { return c.net != nil }
 
-// Stream abre GET /v1/events con Last-Event-ID y llama a fn por cada evento, en orden. Devuelve cuando el flujo termina: ErrReauth
-// si caducó el token, un `Gone` si el cursor se perdió, o el error de conexión. after < 0 empieza desde ahora; el cursor del
-// último evento entregado va en el primer resultado para reconectar sin perder ni repetir.
-func (c *Client) Stream(ctx context.Context, project string, after int64, fn func(Event) error) (int64, error) {
-	if err := c.holds("events", project, nil); err != nil {
-		return after, err
-	}
+// ErrNoAllStream es lo que da StreamAll cuando el jigd conectado no conoce `all=1` (anterior a jig @224): lo contesta como el
+// flujo de un proyecto al que le falta el nombre. No hay otro camino: hasta que se actualice no hay avisos por el diario.
+var ErrNoAllStream = errors.New("el jigd conectado no admite el flujo de eventos de todos los proyectos (all=1, jig @224 o posterior)")
+
+// StreamAll abre GET /v1/events?all=1, los diarios de todos los proyectos y troncos en una sola conexión, y llama a fn por cada
+// evento, en orden; los de un nombre en duda no le llegan (en_duda.go). after es el cursor (el `id` del SSE, que se reenvía tal
+// cual); vacío empieza desde ahora. opened, si está, se llama una vez cuando jigd ya fijó desde dónde envía: lo anterior a ese
+// momento que no esté tras el cursor no va a llegar. Devuelve el cursor al que se llegó y por qué terminó: ErrReauth si caducó el
+// token, ErrNoAllStream, o el error de conexión. Un cursor vacío tras pasar uno quiere decir que jigd ya no lo admite. Lo que se
+// perdiera de un proyecto llega como evento `reset` sin cortar el flujo.
+func (c *Client) StreamAll(ctx context.Context, after string, opened func(), fn func(Event) error) (string, error) {
 	if c.net == nil {
 		return after, ErrNoStream
 	}
-	return c.net.sse(ctx, project, after, fn)
+	return c.net.sse(ctx, after, opened, func(ev Event) error {
+		if ev.Project != "" && c.holds("events", ev.Project, nil) != nil {
+			return nil
+		}
+		return fn(ev)
+	})
 }
 
-func (t *netTransport) sse(ctx context.Context, project string, after int64, fn func(Event) error) (int64, error) {
+func (t *netTransport) sse(ctx context.Context, after string, opened func(), fn func(Event) error) (string, error) {
 	last := after
 	tok, err := t.token(ctx, TokenRequest{Scope: t.readScope()}, false)
 	if err != nil {
@@ -462,10 +499,9 @@ func (t *netTransport) sse(ctx context.Context, project string, after int64, fn 
 	if err != nil {
 		return last, err
 	}
-	q := url.Values{"project": {project}}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.base+"/v1/events?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.base+"/v1/events?all=1", nil)
 	if err != nil {
 		return last, err
 	}
@@ -475,8 +511,8 @@ func (t *netTransport) sse(ctx context.Context, project string, after int64, fn 
 	if rid := obs.RequestID(ctx); rid != "" {
 		req.Header.Set(obs.RequestIDHeader, rid)
 	}
-	if after >= 0 {
-		req.Header.Set("Last-Event-ID", strconv.FormatInt(after, 10))
+	if after != "" {
+		req.Header.Set("Last-Event-ID", after)
 	}
 	// Vigilante: jigd manda un latido cada pocos segundos; si pasa un minuto sin una sola línea (tampoco las cabeceras), la
 	// conexión está muerta. Es el único plazo del flujo, que no termina solo.
@@ -505,16 +541,32 @@ func (t *netTransport) sse(ctx context.Context, project string, after int64, fn 
 			delete(t.tokens, t.readScope()) // el próximo intento pide otro
 			t.mu.Unlock()
 		}
-		return last, markLimited(decodeResponse("events", resp.StatusCode, raw, nil), resp)
+		err := decodeResponse("events", resp.StatusCode, raw, nil)
+		var e *Error
+		switch {
+		case resp.StatusCode == http.StatusRequestHeaderFieldsTooLarge || cursorUnusable(err):
+			last = "" // jigd no admite ese cursor: se empieza desde ahora
+		case resp.StatusCode == http.StatusBadRequest && errors.As(err, &e) && !e.NotJig:
+			return last, fmt.Errorf("%w: %v", ErrNoAllStream, err)
+		}
+		return last, markLimited(err, resp)
 	}
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
-	var evName, data string
-	var id int64 = -1
+	var evName, data, id string
+	// El cursor avanza con cada trama que lo trae, también las que solo traen `id` (la primera, al abrir, es una).
+	advance := func() {
+		if id != "" {
+			last = id
+		}
+	}
 	flush := func() error {
-		defer func() { evName, data, id = "", "", -1 }()
+		defer func() { evName, data, id = "", "", "" }()
 		switch evName {
-		case "reauth":
+		case "reauth": // caducado o revocado: el próximo intento pide otro token
+			t.mu.Lock()
+			delete(t.tokens, t.readScope())
+			t.mu.Unlock()
 			return ErrReauth
 		case "error":
 			var e struct {
@@ -524,14 +576,19 @@ func (t *netTransport) sse(ctx context.Context, project string, after int64, fn 
 			_ = json.Unmarshal([]byte(data), &e)
 			return &Error{Op: "events", Code: e.Code, Message: e.Message}
 		case "":
+			advance()
+			if id != "" && opened != nil {
+				opened()
+				opened = nil
+			}
 			return nil
 		}
 		var ev Event
-		if err := json.Unmarshal([]byte(data), &ev); err != nil {
+		var mismatch *json.UnmarshalTypeError
+		// Con un campo de otra forma queda lo demás, que basta para despertar a su proyecto.
+		if err := json.Unmarshal([]byte(data), &ev); err != nil && !errors.As(err, &mismatch) {
+			advance()
 			return nil // un evento que no se entiende no corta el flujo
-		}
-		if ev.Seq == 0 && id >= 0 {
-			ev.Seq = id
 		}
 		if ev.Type == "" {
 			ev.Type = evName
@@ -539,9 +596,7 @@ func (t *netTransport) sse(ctx context.Context, project string, after int64, fn 
 		if err := fn(ev); err != nil {
 			return err
 		}
-		if ev.Seq > last {
-			last = ev.Seq
-		}
+		advance()
 		return nil
 	}
 	for sc.Scan() {
@@ -557,7 +612,7 @@ func (t *netTransport) sse(ctx context.Context, project string, after int64, fn 
 			}
 		case strings.HasPrefix(line, ":"):
 		case strings.HasPrefix(line, "id:"):
-			id, _ = strconv.ParseInt(strings.TrimSpace(line[3:]), 10, 64)
+			id = strings.TrimSpace(line[3:])
 		case strings.HasPrefix(line, "event:"):
 			evName = strings.TrimSpace(line[6:])
 		case strings.HasPrefix(line, "data:"):
@@ -568,7 +623,19 @@ func (t *netTransport) sse(ctx context.Context, project string, after int64, fn 
 		}
 	}
 	if err := sc.Err(); err != nil && ctx.Err() == nil {
+		if errors.Is(err, bufio.ErrTooLong) {
+			last = "" // repetir desde el mismo cursor daría la misma línea y pararía el flujo de todos: se empieza desde ahora
+		}
 		return last, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	return last, io.EOF
+}
+
+// cursorUnusable dice si jigd rechazó el cursor de `all=1` (mal escrito o de otra versión).
+func cursorUnusable(err error) bool {
+	var e *Error
+	var d struct {
+		Reason string `json:"reason"`
+	}
+	return errors.As(err, &e) && e.Code == "InvalidArgument" && json.Unmarshal(e.Details, &d) == nil && d.Reason == "cursor_unusable"
 }

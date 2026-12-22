@@ -1,7 +1,9 @@
-// Código: selección de líneas (#L10 y #L10-L20), la tecla «y», conmutador de autoría y resaltado del bloque de un cambio. Los
+// Código: selección de líneas (#L10 y #L10-L20), la tecla «y», conmutador de autoría, resaltado del bloque de un cambio y
+// plegado de bloques (plegado.js). Los
 // botones de copiar son de shell.js. Se carga solo en las pantallas con código (MODULOS en shell.js).
 // Todo se engancha al documento (delegación), así sobrevive a los intercambios de htmx.
 import { abreHoja, cierraHoja } from './hoja-autoria.js'
+import { alterna, pliegaTodo, prepara, recuerda, revela } from './plegado.js'
 
 const $ = (s, r = document) => r.querySelector(s)
 const $$ = (s, r = document) => [...r.querySelectorAll(s)]
@@ -19,10 +21,34 @@ const lee = (hash) => {
   const b = m[2] ? +m[2] : a
   return a <= b ? [a, b] : [b, a]
 }
+// «Copiar líneas», «Historia de las líneas» y «Abrir issue» salen solo con líneas elegidas. El issue lleva el enlace
+// permanente, no el código.
+const acciones = (rango) => {
+  const hay = !!(rango && document.getElementById('L' + rango[0]))
+  const copia = $('[data-copiar-lineas]')
+  if (copia) copia.hidden = !hay
+  const historia = $('[data-historia-lineas]')
+  if (historia) {
+    historia.hidden = !hay
+    if (hay) historia.setAttribute('href', `${historia.dataset.historiaLineas}?l=${rango[0]}-${rango[1]}`)
+  }
+  const issue = $('[data-issue-lineas]')
+  if (!issue) return
+  issue.hidden = !hay
+  if (!hay) return
+  const [a, b] = rango
+  const url = location.origin + issue.dataset.issueLineas + (a === b ? `#L${a}` : `#L${a}-L${b}`)
+  // Sin un dominio con punto (localhost, una IP) el enlace suelto no se enlaza solo: va entre ángulos.
+  const texto = /\.[a-z]+(:\d+)?$/i.test(location.host) ? url : `<${url}>`
+  issue.setAttribute('href', issue.getAttribute('href').split('?')[0] + '?cuerpo=' + encodeURIComponent(texto + '\n'))
+}
 const marca = (rango, desplaza) => {
   for (const f of $$('.f.sel')) f.classList.remove('sel')
+  acciones(rango)
   if (!rango) return
   const [a, b] = rango
+  // Quien llega a una línea plegada (un enlace, una definición) la ve.
+  if (desplaza) revela(a, b)
   for (let i = a; i <= b; i++) {
     const f = document.getElementById('L' + i)
     if (!f) break
@@ -32,11 +58,58 @@ const marca = (rango, desplaza) => {
   if (desplaza && primera) primera.scrollIntoView({ block: 'center' })
 }
 const aplica = (desplaza) => marca(lee(location.hash), desplaza)
+// Quien llega a una línea (una definición, un enlace con #L) no se queda en <body>: el foco va a su número.
+const enfocaLinea = () => {
+  const r = lee(location.hash)
+  const a = document.activeElement
+  if (r && (a === document.body || a?.id === 'contenido')) document.querySelector(`#L${r[0]} > .n`)?.focus({ preventScroll: true })
+}
 const pon = (a, b) => {
   const h = a === b ? `#L${a}` : `#L${a}-L${b}`
   history.replaceState(null, '', location.pathname + location.search + h)
   marca([a, b], false)
 }
+
+// ---------- ir a línea (botón y tecla «l») ----------
+// Devuelve false si la página no trae el código (una imagen, un Markdown visto como documento).
+const abreIrLinea = () => {
+  const d = $('[data-ir-linea]')
+  if (!d || d.open || !$('.codigo .f > .n')) return false
+  const campo = $('input', d)
+  campo.value = ''
+  campo.removeAttribute('aria-invalid')
+  $('[data-ir-linea-error]', d).textContent = ''
+  d.showModal()
+  campo.focus()
+  return true
+}
+const irLinea = (form) => {
+  const campo = form.elements.linea
+  const m = /^\s*#?L?(\d+)\s*(?:[-:]\s*L?(\d+))?\s*$/i.exec(campo.value)
+  if (!m || !+m[1]) {
+    campo.setAttribute('aria-invalid', 'true')
+    $('[data-ir-linea-error]', form).textContent = 'Escribe un número de línea, o dos separados por un guion.'
+    campo.focus()
+    return
+  }
+  const ultima = +$$('.codigo .f > .n').at(-1).dataset.n
+  const pedidas = [+m[1], +(m[2] || m[1])].sort((x, y) => x - y)
+  const [a, b] = pedidas.map((n) => Math.min(Math.max(n, 1), ultima))
+  form.closest('dialog').close()
+  if (pedidas[1] > ultima) toast(`Aquí se ven ${ultima} líneas`, 'error')
+  ancla = a
+  revela(a, b)
+  pon(a, b)
+  const fila = document.getElementById('L' + a)
+  if (!fila) return
+  fila.scrollIntoView({ block: 'center' })
+  $('.n', fila)?.focus({ preventScroll: true })
+}
+document.addEventListener('submit', (e) => {
+  if (!e.target.matches?.('[data-ir-linea-form]')) return
+  e.preventDefault()
+  irLinea(e.target)
+})
 
 // ---------- autoría ----------
 const guardada = () => {
@@ -92,6 +165,12 @@ const resalta = (fila) => {
 
 document.addEventListener('click', (e) => {
   const t = e.target
+  const pliegue = t.closest && t.closest('.f > .pliegue')
+  if (pliegue) return alterna(pliegue)
+  if (t.closest && t.closest('[data-plegar-todo]')) {
+    toast(pliegaTodo() ? 'Bloques plegados' : 'Bloques desplegados', 'ok')
+    return
+  }
   const n = t.closest && t.closest('.f > .n')
   if (n) {
     e.preventDefault()
@@ -107,6 +186,15 @@ document.addEventListener('click', (e) => {
   const texto = t.closest && t.closest('.vista-codigo .f > .l')
   if (texto && !t.closest('a, button') && getSelection().isCollapsed) {
     muestraAutoria(texto.parentElement, false)
+    return
+  }
+  if (t.closest && t.closest('[data-ir-linea-abrir]')) {
+    abreIrLinea()
+    return
+  }
+  if (t.closest && t.closest('[data-copiar-lineas]')) {
+    const texto = $$('.f.sel > .l').map((l) => l.textContent).join('\n')
+    navigator.clipboard?.writeText(texto).then(() => toast('Líneas copiadas', 'ok'), () => toast('No se pudo copiar', 'error'))
     return
   }
   const au = t.closest && t.closest('[data-autoria-conmutar]')
@@ -127,6 +215,21 @@ document.addEventListener('mouseout', (e) => {
   if (!a || !a.closest || !a.closest('.codigo')) resalta(null)
 })
 
+// l: ir a una línea; b: mostrar u ocultar la autoría
+document.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || enCampo(e.target)) return
+  if ((e.key !== 'l' && e.key !== 'b') || (window.jighub?.atajos && !window.jighub.atajos())) return
+  if (e.key === 'l') {
+    if (abreIrLinea()) e.preventDefault()
+    return
+  }
+  const autoria = $('[data-autoria-conmutar]')
+  if (!autoria) return
+  e.preventDefault()
+  autoria.click()
+  toast(guardada() === '0' ? 'Autoría oculta' : 'Autoría visible', 'ok')
+})
+
 // y: fija la dirección a la permanente (con @N) sin recargar, como en GitHub
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || enCampo(e.target)) return
@@ -144,6 +247,7 @@ document.addEventListener('keydown', (e) => {
 // conservaría el nodo que sondea y «load» no se volvería a disparar.
 let focoCodigo = ''
 document.addEventListener('htmx:beforeSwap', (e) => {
+  recuerda()
   const v = e.detail.target
   if (v?.id !== 'vista-codigo') return
   const a = document.activeElement
@@ -161,11 +265,16 @@ document.addEventListener('htmx:afterSettle', (e) => {
   txResaltado = ''
   pintaAutoria()
   // Salta a la línea de la dirección solo si lo cambiado trae el código: abrir una carpeta del árbol no mueve la lectura.
-  aplica(!!(e.target.closest?.('#vista-codigo') || e.target.querySelector?.('.codigo')))
+  const trae = !!(e.target.closest?.('#vista-codigo') || e.target.querySelector?.('.codigo'))
+  prepara()
+  aplica(trae)
+  if (trae) enfocaLinea()
 })
 const arranque = () => {
   pintaAutoria()
+  prepara()
   aplica(true)
+  enfocaLinea()
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', arranque)
 else arranque()

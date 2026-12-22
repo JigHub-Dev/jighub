@@ -188,6 +188,9 @@ func (s *Server) codeHealth(ctx context.Context, ref ProjectRef, st Status) Code
 		h.Kind, h.Head = "peligro", "En rojo"
 	case st.pendienteSinRunner():
 		h.Head = "No hay ningún runner conectado"
+		if st.SinConexion {
+			h.Head = "Aquí todavía no se pueden conectar máquinas de pruebas"
+		}
 	case st.Green > 0:
 		h.Kind, h.Head = "ok", "Verde"
 	}

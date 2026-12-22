@@ -1,5 +1,7 @@
 // Comportamiento del shell: tema, cabecera, atajos, avisos, foco tras navegar y carga de islas bajo demanda.
 // Todo se engancha al documento (delegación), así sobrevive a los intercambios de htmx.
+import { muestraSecreto } from './secreto.js'
+import { anclaDeHash } from './ancla.js'
 
 const $ = (s, r = document) => r.querySelector(s)
 const $$ = (s, r = document) => [...r.querySelectorAll(s)]
@@ -28,13 +30,14 @@ const pintaTema = () => {
   for (const b of $$('[data-tema-set]')) b.setAttribute('aria-pressed', b.dataset.temaSet === t)
   fuentesPorTema()
 }
-// Los <picture> de un README siguen el tema elegido. El servidor ya los pinta así: esto es para cambiarlo sin recargar.
+// Los <picture> de un README y el theme-color siguen el tema elegido. El servidor ya los pinta así: esto es para cambiarlo
+// sin recargar.
 const fuentesPorTema = () => {
   const t = H.dataset.tema
-  for (const s of $$('source[data-esquema]')) {
+  for (const s of $$('source[data-esquema], meta[data-esquema]')) {
     const e = s.dataset.esquema
     const m = t === 'claro' || t === 'oscuro' ? ((t === 'oscuro') === (e === 'dark') ? 'all' : 'not all') : `(prefers-color-scheme: ${e})`
-    if (s.media !== m) s.media = m
+    if (s.getAttribute('media') !== m) s.setAttribute('media', m)
   }
 }
 addEventListener('htmx:load', fuentesPorTema)
@@ -166,6 +169,7 @@ document.addEventListener('click', (e) => {
   // data-copiar lleva una ruta del sitio (se le pone el origen) o, si no empieza por «/», un texto que se copia tal cual;
   // data-copiar-lista copia la lista de su sección línea a línea (los códigos de recuperación no se repiten en el HTML)
   if (!fijo) return
+  fijo.closest('.com-menu')?.removeAttribute('open')
   const d = fijo.dataset
   const x = d.copiar
   copia(x == null ? fijo.closest('section').querySelector('ul').innerText : (x[0] == '/' ? location.origin : '') + x, d.copiado)
@@ -174,6 +178,11 @@ document.addEventListener('click', (e) => {
 // ---------- clics ----------
 document.addEventListener('click', (e) => {
   const t = e.target
+  // «Volver» de una página de rechazo: atrás en el historial conserva lo escrito; sin historial, sigue el enlace.
+  if (t.closest('[data-volver]') && history.length > 1 && !(e.metaKey || e.ctrlKey || e.shiftKey)) {
+    e.preventDefault()
+    return history.back()
+  }
   const tema = t.closest('[data-tema-set]')
   if (tema) return guardaTema(tema.dataset.temaSet)
   cierraMenus(t)
@@ -202,6 +211,15 @@ document.addEventListener('keydown', (e) => {
   if (e.key === '?') {
     const d = $('#ayuda')
     if (d && !d.open) d.showModal()
+    return
+  }
+  if (e.repeat) return
+  if (e.key === 't' && $('[data-island=paleta]')?.dataset.proyecto) {
+    e.preventDefault() // sin esto la «t» se escribe en el cuadro que se abre
+    abrePaleta('archivos')
+  } else if (e.key === 'e') {
+    const editar = $('[data-atajo="e"]')
+    if (editar) (e.preventDefault(), editar.click())
   }
 })
 
@@ -223,10 +241,11 @@ document.addEventListener('htmx:afterSettle', (e) => {
   pintaAtajos()
   marcaDesplazables()
   programaRecarga()
+  const secreto = muestraSecreto(document) // manda sobre el principio de la página
   if (location.pathname !== rutaPrevia) {
     rutaPrevia = location.pathname
     const c = $('#contenido')
-    if (c) {
+    if (c && !secreto) {
       c.scrollTop = 0
       c.focus({ preventScroll: true })
     }
@@ -290,7 +309,7 @@ function limpiaIslas() {
 // ---------- guiones de una sola clase de página (ninguna es la del diff): se descargan donde hacen falta ----------
 const porPagina = [
   ['passkeys', 'form[data-passkey]'], ['issues', '[data-issues], [data-issue]'], ['codigo', '#vista-codigo, .codigo'], ['mirar', '[data-bandeja]'],
-  ['busqueda', '[data-busqueda]'],
+  ['citar', '[data-citar]'], ['busqueda', '[data-busqueda]'], ['telefono', '[data-telefono]'], ['adjuntar', '[data-imagenes]'], ['lineas', '.prosa a[href*="/archivo/"][href*="#L"]'],
 ]
 let conPasskeys = false
 const cargaPorPagina = () =>
@@ -313,6 +332,11 @@ const acercaRespuestas = (e) => e.target.closest?.('form')?.querySelector('[data
 document.addEventListener('focusin', acercaRespuestas)
 document.addEventListener('pointerover', acercaRespuestas)
 
+// Las sugerencias de @ y # se descargan al entrar en un cuadro de texto; el guion decide en cuáles actúa.
+document.addEventListener('focusin', (e) => e.target.tagName === 'TEXTAREA' && cargaIsla('autocompletar').catch(() => {}))
+// Igual los atajos de markdown (negrita, enlaces, listas).
+document.addEventListener('focusin', (e) => e.target.tagName === 'TEXTAREA' && cargaIsla('escribir').catch(() => {}))
+
 // ---------- diagramas mermaid: el gestor se descarga solo si la página tiene uno ----------
 // Un observador cubre todo lo que trae HTML después (htmx, la vista previa del editor, los comentarios del diff).
 const diagramas = document.getElementsByClassName('diagrama')
@@ -320,11 +344,12 @@ const miraDiagramas = () => diagramas.length && cargaIsla('diagrama').then((m) =
 
 // ---------- paleta ⌘K: se descarga en un rato libre (así ⌘K no espera ni pierde teclas) y se monta al pedirla ----------
 addEventListener('load', () => setTimeout(() => $('[data-island=paleta]') && cargaIsla('paleta').catch(() => {}), 500))
-const abrePaleta = () => {
+const abrePaleta = (solo = '') => {
   const el = $('[data-island=paleta]')
   if (!el) return false
+  el.dataset.solo = solo // si la isla aún no está montada, lo lee al montarse
   if (el.dataset.montada) {
-    el.dispatchEvent(new CustomEvent('jighub:paleta'))
+    el.dispatchEvent(new CustomEvent('jighub:paleta', { detail: { solo } }))
     return true
   }
   el.dataset.abrir = '1'
@@ -343,7 +368,9 @@ document.addEventListener('keydown', (e) => {
   }
 })
 document.addEventListener('click', (e) => {
-  if (e.target.closest && e.target.closest('[data-paleta]')) abrePaleta()
+  if (!e.target.closest) return
+  if (e.target.closest('[data-paleta]')) abrePaleta()
+  else if (e.target.closest('[data-ir-archivo]')) abrePaleta('archivos')
 })
 
 // Lo visitado (proyectos, archivos, cambios, issues y personas) se anota en el navegador, por cuenta: la paleta lo sube en los
@@ -411,12 +438,29 @@ const marcaDesplazables = () => {
 }
 
 // Los id de un README llevan «u-» (para que no imiten anclas de jighub): un enlace a `#titulo` sigue llegando a su sitio.
-const anclaDeUsuario = () => {
-  const h = decodeURIComponent(location.hash.slice(1))
-  if (h && !document.getElementById(h)) document.getElementById('u-' + h)?.scrollIntoView()
-}
+const anclaDeUsuario = () => anclaDeHash(location.hash, document)?.scrollIntoView()
 addEventListener('hashchange', anclaDeUsuario)
 addEventListener('DOMContentLoaded', anclaDeUsuario)
+// Al navegar con boost no hay ninguno de los dos, y htmx busca el id sin «u-».
+document.addEventListener('htmx:afterSettle', (e) => e.detail.boosted && anclaDeUsuario())
+
+// Una conversación larga llega por tramos, igual que las revisiones de un cambio: un enlace a un comentario o a una revisión
+// que no vino en la página pide el suyo (`?comentario=`, `?revision=`).
+const anclaDeComentario = () => {
+  const m = /^#(c|rev)-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(location.hash)
+  if (!m) return
+  const [, tipo, id] = m
+  const [lista, param, otros] = tipo === 'c' ? ['conversacion', 'comentario', ['tras', 'hilo', 'desde']] : ['revision', 'revision', ['rtras']]
+  if (document.getElementById(`${tipo}-${id}`) || !document.getElementById(lista)) return
+  const u = new URL(location.href)
+  if (u.searchParams.get(param) === id) return
+  for (const p of otros) u.searchParams.delete(p)
+  u.searchParams.set(param, id)
+  location.replace(u)
+}
+addEventListener('hashchange', anclaDeComentario)
+addEventListener('DOMContentLoaded', anclaDeComentario)
+document.addEventListener('htmx:afterSettle', anclaDeComentario)
 
 // ---------- arranque ----------
 const arranque = () => {
@@ -433,3 +477,6 @@ const arranque = () => {
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', arranque)
 else arranque()
+
+// Una página cargada entera con un secreto recién creado.
+muestraSecreto(document)

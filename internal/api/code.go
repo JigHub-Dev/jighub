@@ -7,6 +7,9 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"jighub/internal/blame"
+	"jighub/internal/jigd"
 )
 
 // maxFileBytes es lo más grande que la API entrega de un archivo (jigd rechaza más de 2 MiB en línea).
@@ -139,6 +142,8 @@ type blameRangeJSON struct {
 	Task      string     `json:"task,omitempty"`
 	Motive    string     `json:"motive,omitempty"`
 	CreatedAt *time.Time `json:"created_at,omitempty"`
+	// Skipped: el cambio de solo formato que se saltó para llegar a tx (skip_formatting).
+	Skipped *uint64 `json:"skipped,omitempty"`
 }
 
 type blameJSON struct {
@@ -147,6 +152,8 @@ type blameJSON struct {
 	Lines     int              `json:"lines"`
 	Truncated bool             `json:"truncated"`
 	Ranges    []blameRangeJSON `json:"ranges"`
+	// SkippedChanges: los cambios de la lista que se saltaron en alguna línea (skip_formatting).
+	SkippedChanges []uint64 `json:"skipped_changes,omitempty"`
 }
 
 // blame da la autoría línea a línea: cada tramo dice qué cambio lo escribió, quién (agente, modelo, persona) y por qué (motivo).
@@ -164,7 +171,12 @@ func (a *API) blame(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusBadRequest, "invalid_request", "Falta path (la ruta de un archivo).")
 		return
 	}
-	if r, good = a.heavy(w, r, readMemory); !good {
+	skip := r.URL.Query().Get("skip_formatting") == "true"
+	memory := int64(readMemory)
+	if skip {
+		memory = blame.SkipMemory
+	}
+	if r, good = a.heavy(w, r, memory); !good {
 		return
 	}
 	res, err := a.t.JD.Blame(r.Context(), p.JigdProject, path, tx)
@@ -174,17 +186,24 @@ func (a *API) blame(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	out := blameJSON{Path: res.Path, Tx: res.Tx, Lines: res.Lines, Truncated: res.Truncated, Ranges: make([]blameRangeJSON, 0, len(res.Ranges))}
 	for _, rg := range res.Ranges {
-		j := blameRangeJSON{From: rg.From, To: rg.To, Tx: rg.Tx, Agent: rg.Agent, Model: rg.Model, Human: rg.Human, Task: rg.Task, Motive: rg.Motive}
-		if rg.TimeUnixMs > 0 {
-			t := time.UnixMilli(rg.TimeUnixMs).UTC()
-			j.CreatedAt = &t
-		}
-		out.Ranges = append(out.Ranges, j)
+		out.Ranges = append(out.Ranges, blameRange(rg))
 	}
-	if fixed {
+	if skip && !a.skipFormatting(w, r, p, res, &out) {
+		return
+	}
+	if fixed && !skip { // la lista se lee de la punta: con ella la respuesta puede cambiar
 		immutable(w, p)
 	}
 	ok(w, out)
+}
+
+func blameRange(rg jigd.BlameRange) blameRangeJSON {
+	j := blameRangeJSON{From: rg.From, To: rg.To, Tx: rg.Tx, Agent: rg.Agent, Model: rg.Model, Human: rg.Human, Task: rg.Task, Motive: rg.Motive}
+	if rg.TimeUnixMs > 0 {
+		t := time.UnixMilli(rg.TimeUnixMs).UTC()
+		j.CreatedAt = &t
+	}
+	return j
 }
 
 func base64Std(b []byte) string { return base64.StdEncoding.EncodeToString(b) }

@@ -6,6 +6,13 @@ import "context"
 // cerró a la vez). Lleva lo mismo que ProposalMerged, sin dar la propuesta por unida.
 const ProposalLandedUnmarked = "proposal.landed_unmarked"
 
+// ProposalAutoMergeOn y Off: se dejó pedida la unión de una propuesta «cuando pase», o se quitó sin unirla (cancelada a mano o
+// desactivada porque ya no podía cumplirse, con su motivo).
+const (
+	ProposalAutoMergeOn  = "proposal.automerge_on"
+	ProposalAutoMergeOff = "proposal.automerge_off"
+)
+
 type ipKey struct{}
 
 // WithIP deja en el contexto la dirección de la petición, para lo que un servicio anota por ella sin recibirla.

@@ -244,6 +244,12 @@ func (s *Service) scanLand(ctx context.Context, proj store.Project, p conv.Proje
 		if !ok {
 			continue
 		}
+		// Con los issues apagados el land no los toca ni deja enlace (docs/diseno/secciones-del-proyecto.md).
+		if off, err := s.issuesOff(ctx, t.project); err != nil {
+			return err
+		} else if off {
+			continue
+		}
 		why := ""
 		if rel == "fixes" {
 			// Transferido antes de leer este land: el `fixes` va al issue donde está hoy, y el permiso se mira allí.
@@ -253,6 +259,11 @@ func (s *Service) scanLand(ctx context.Context, proj store.Project, p conv.Proje
 			}
 			if moved {
 				t.project, t.n = mv.ToProjectID, mv.ToNumber
+				if off, err := s.issuesOff(ctx, t.project); err != nil {
+					return err
+				} else if off {
+					continue
+				}
 			}
 			may, err := s.mayClose(ctx, p.ID, uint64(r.Tx), t.project)
 			if err != nil {
@@ -441,6 +452,15 @@ func (s *Service) targetProject(ctx context.Context, own conv.Project, slug stri
 		return conv.Project{}, false, nil
 	}
 	return conv.Project{ID: row.ID, OrgID: row.OrgID, OrgSlug: own.OrgSlug, Slug: row.Slug}, true, nil
+}
+
+// issuesOff dice si el proyecto tiene los issues apagados.
+func (s *Service) issuesOff(ctx context.Context, project uuid.UUID) (bool, error) {
+	row, err := s.q.ProjectByID(ctx, project)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return row.IssuesOff, err
 }
 
 // reopenReverted reabre los issues que cerró un @N que después se revirtió.

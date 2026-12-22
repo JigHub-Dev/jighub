@@ -65,3 +65,18 @@ func TestTrustedProxies(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateCheckURL(t *testing.T) {
+	c := Config{Mode: ModeSingle, Billing: "sim", ProjectCreation: "all", Signup: "invite"}
+	for address, ok := range map[string]bool{
+		"": true, "https://ejemplo.net/jighub.json": true, "http://espejo.interno/v.json": true,
+		"ftp://ejemplo.net/v": false, "ejemplo.net/v": false, "https://u:p@ejemplo.net/v": false,
+		"https://ejemplo.net/v?id=1": false, "https://ejemplo.net/v#x": false,
+	} {
+		c.UpdateCheckURL = address
+		err := c.validate()
+		if got := err == nil || !strings.Contains(err.Error(), "JIGHUB_UPDATE_CHECK_URL"); got != ok {
+			t.Errorf("%q: %v", address, err)
+		}
+	}
+}

@@ -17,14 +17,13 @@ import (
 // Un proyecto con la verificación encendida y ningún runner: ninguna página deja creer que alguien lo va a probar.
 func TestSinRunnerSeDiceEnCadaPagina(t *testing.T) {
 	jd := jigdtest.Start(t)
-	jd.Import("jig", map[string]string{"jig.toml": "[verify]\nenabled = true\nmode = \"manual\"\ncommand = \"true\"\n", "a.txt": "a\n"})
+	jd.Create("jig", map[string]string{"jig.toml": "[verify]\nenabled = true\nmode = \"manual\"\ncommand = \"true\"\n", "a.txt": "a\n"})
 	jd.Land("jig", "", "primer cambio", map[string]string{"b.txt": "b\n"})
-	socket, _ := dobleRunners(t, jd.Socket, "no_runner")
 
 	pool := dbtest.Pool(t)
 	ctx := context.Background()
 	cfg := config.Config{Mode: config.ModeSingle, BaseURL: "http://localhost:8080", OrgSlug: "equipo", OrgName: "Equipo", OrgPublic: true, SyncAll: true, DataDir: t.TempDir()}
-	srv, err := web.New(ctx, cfg, pool, jigd.New(socket))
+	srv, err := web.New(ctx, cfg, pool, jigd.New(jd.Socket))
 	if err != nil {
 		t.Fatal(err)
 	}

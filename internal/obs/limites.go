@@ -18,9 +18,10 @@ const (
 	LimiterEdicion     = "edicion"      // guardados seguidos del editor web
 	LimiterDescargas   = "descargas"    // descargas simultáneas por proyecto
 	LimiterReportes    = "reportes"     // reportes sin cuenta por IP (/reportar)
+	LimiterCSV         = "csv"          // descargas en CSV de issues y tableros, por persona
 )
 
-var limiterNames = []string{LimiterGlobal, LimiterCeremonias, LimiterCodigos, LimiterBloqueo, LimiterToken, LimiterAPI, LimiterCuotaIssues, LimiterEdicion, LimiterDescargas, LimiterReportes}
+var limiterNames = []string{LimiterGlobal, LimiterCeremonias, LimiterCodigos, LimiterBloqueo, LimiterToken, LimiterAPI, LimiterCuotaIssues, LimiterEdicion, LimiterDescargas, LimiterReportes, LimiterCSV}
 
 // RateLimited cuenta las respuestas 429 por límite de uso, por limitador. Es la cifra exacta: jighub_http_requests_total{code="4xx"}
 // mezcla los 429 con todos los demás 4xx.

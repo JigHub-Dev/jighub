@@ -13,9 +13,13 @@ templ issueImportView(vm IssueImportVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>Importar issues</h1>
-					<p>Trae los issues de un repositorio de GitHub o de un proyecto de GitLab a este proyecto, con sus comentarios, etiquetas, hitos y fechas originales. Se puede repetir: lo ya importado no se duplica y se ponen al día los comentarios nuevos y el estado.</p>
+					<p>Trae los issues de un repositorio de GitHub, Gitea o Forgejo, o de un proyecto de GitLab, a este proyecto, con sus comentarios, etiquetas, hitos y fechas originales. Se puede repetir: lo ya importado no se duplica y se ponen al día los comentarios nuevos y el estado.</p>
 				</div>
 			</header>
+			<p>
+				¿Vienes de Jira, Linear o una hoja de cálculo?
+				<a href={ templ.SafeURL(vm.Base + "/importar/csv") }>Importar desde un archivo CSV</a>.
+			</p>
 			if vm.Last != nil {
 				<p class="imp-ultima">
 					@ui.Icon("history")
@@ -36,10 +40,14 @@ templ issueImportView(vm IssueImportVM) {
 						<input type="radio" name="origen" value="gitlab" checked?={ vm.Kind == issueimport.KindGitLab }/>
 						<span>GitLab<small>gitlab.com o un servidor propio de GitLab.</small></span>
 					</label>
+					<label class="opcion">
+						<input type="radio" name="origen" value="gitea" checked?={ vm.Kind == issueimport.KindGitea }/>
+						<span>Gitea o Forgejo<small>Codeberg o una instalación propia; hace falta su dirección.</small></span>
+					</label>
 				</fieldset>
-				@ui.TextInput(ui.FieldProps{ID: "imp-repo", Name: "repo", Label: "Repositorio o proyecto", Value: vm.Repo, Placeholder: "dueño/repo o grupo/subgrupo/proyecto", Required: true, AutoFocus: true, Autocomplete: "off", Hint: "En GitHub, dueño/repo (por ejemplo golang/go). En GitLab, la ruta completa del proyecto con sus subgrupos. También vale la dirección completa; en GitLab, su servidor manda sobre el campo de abajo."})
-				@ui.TextInput(ui.FieldProps{ID: "imp-servidor", Name: "servidor", Label: "Servidor de GitLab", Type: "url", Value: vm.Server, Placeholder: "https://gitlab.com", Optional: true, Autocomplete: "off", Hint: "Solo para GitLab. Vacío es gitlab.com; para un servidor propio, su dirección https (http solo vale en localhost)."})
-				@ui.TextInput(ui.FieldProps{ID: "imp-token", Name: "token", Label: "Token de acceso", Type: "password", Optional: true, Autocomplete: "off", Hint: "Solo se usa para esta importación y no se guarda. Sin token, GitHub permite 60 peticiones por hora y GitLab aplica su límite anónimo: alcanza para un proyecto público pequeño. Para uno grande o privado, pega un token de solo lectura (en GitLab, con permiso read_api)."})
+				@ui.TextInput(ui.FieldProps{ID: "imp-repo", Name: "repo", Label: "Repositorio o proyecto", Value: vm.Repo, Placeholder: "dueño/repo o grupo/subgrupo/proyecto", Required: true, AutoFocus: true, Autocomplete: "off", Hint: "En GitHub, Gitea y Forgejo, dueño/repo (por ejemplo golang/go). En GitLab, la ruta completa del proyecto con sus subgrupos. También vale la dirección completa; en GitLab, Gitea y Forgejo, su servidor manda sobre el campo de abajo."})
+				@ui.TextInput(ui.FieldProps{ID: "imp-servidor", Name: "servidor", Label: "Servidor", Type: "url", Value: vm.Server, Placeholder: "https://gitlab.com", Optional: true, Autocomplete: "off", Hint: "Para GitLab, Gitea y Forgejo. En GitLab, vacío es gitlab.com; para un servidor propio, su dirección https (http solo vale en localhost). En Gitea y Forgejo hace falta si arriba no va la dirección completa (https://codeberg.org, o https://empresa.com/gitea si está bajo una subruta)."})
+				@ui.TextInput(ui.FieldProps{ID: "imp-token", Name: "token", Label: "Token de acceso", Type: "password", Optional: true, Autocomplete: "off", Hint: "Solo se usa para esta importación y no se guarda. Sin token, GitHub permite 60 peticiones por hora y GitLab, Gitea y Forgejo aplican el suyo: alcanza para un proyecto público pequeño. Para uno grande o privado, pega un token de solo lectura (en GitLab, con permiso read_api; en Gitea y Forgejo, de repositorios e issues)."})
 				<label class="marca-fila"><input type="checkbox" name="cerrados" checked?={ vm.IncludeClosed }/> <span>Incluir los issues cerrados</span></label>
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Importar", Icon: "arrow-down", Type: "submit"})
@@ -51,16 +59,18 @@ templ issueImportView(vm IssueImportVM) {
 				<ul>
 					<li>Título, texto en markdown, estado y motivo del cierre (resuelto o no se hará), con las fechas de creación y cierre del origen.</li>
 					<li>Etiquetas con su color y hitos con su fecha límite: se crean aquí si no existen.</li>
-					<li>Asignados: solo si su usuario de GitHub o GitLab coincide con un usuario de jighub. Los demás quedan anotados en el texto.</li>
-					<li>Comentarios, con su autor como <code>github:usuario</code> o <code>gitlab:usuario</code> y un enlace al original.</li>
-					<li>Cada issue termina con «Importado de github.com/dueño/repo#N» o «Importado de gitlab.com/grupo/proyecto#N».</li>
+					<li>Asignados: solo si su usuario del origen coincide con un usuario de jighub. Los demás quedan anotados en el texto.</li>
+					<li>Comentarios, con su autor como <code>github:usuario</code>, <code>gitlab:usuario</code> o <code>gitea:usuario</code> y un enlace al original.</li>
+					<li>Cada issue termina con «Importado de …#N» y la dirección del repositorio de origen (github.com/dueño/repo, gitlab.com/grupo/proyecto, codeberg.org/dueño/repo).</li>
+					<li>Reacciones, como un recuento escrito en el texto (👍 ×3). No se atribuyen a nadie de aquí.</li>
 				</ul>
 				<h2>Qué no</h2>
 				<ul>
 					<li>Los pull requests de GitHub, que se mezclan con los issues.</li>
 					<li>Los issues confidenciales de GitLab ni sus notas internas, ni las notas que escribe el sistema («cambió la etiqueta»).</li>
 					<li>Los <code>#N</code> y <code>{ "@usuario" }</code> del texto original: son del origen y no se enlazan aquí ni avisan a nadie.</li>
-					<li>Reacciones, adjuntos ni el historial de ediciones.</li>
+					<li>Adjuntos ni el historial de ediciones.</li>
+					<li>Las reacciones a comentarios de GitLab.</li>
 				</ul>
 			</section>
 		</div>
@@ -77,10 +87,12 @@ templ issueImportRunView(vm IssueImportRunVM) {
 					<h1>Importación de { vm.Run.Repo }</h1>
 					<p>
 						Desde { vm.Run.Name }, empezó { importAgo(vm.Run.StartedAt) }
-						if vm.Run.Authenticated {
-							con un token que no se guarda.
-						} else {
-							sin token.
+						if vm.Run.Kind != issueimport.KindCSV {
+							if vm.Run.Authenticated {
+								con un token que no se guarda.
+							} else {
+								sin token.
+							}
 						}
 					</p>
 				</div>
@@ -152,7 +164,8 @@ templ importProgress(vm IssueImportRunVM) {
 				}
 			</div>
 		}
-		if len(vm.Run.Errors) > 0 {
+		// Las filas de un CSV son muchas: se listan al terminar y no en cada refresco.
+		if len(vm.Run.Errors) > 0 && (vm.Run.Finished() || vm.Run.Kind != issueimport.KindCSV) {
 			<div class="imp-errores">
 				<h2>Issues que no se pudieron importar</h2>
 				<ul>
@@ -198,6 +211,9 @@ func importMessageKind(r issueimport.Run) string {
 
 // importSkippedLabel dice qué se salta en cada origen.
 func importSkippedLabel(r issueimport.Run) string {
+	if r.Kind == issueimport.KindCSV {
+		return "Saltados"
+	}
 	if r.Kind == issueimport.KindGitLab {
 		return "Confidenciales saltados"
 	}

@@ -60,3 +60,42 @@
 .prosa li:has(> input[type='checkbox']) { list-style: none; margin-left: -1.3em }
 .prosa input[type='checkbox'][disabled] { vertical-align: -1px; accent-color: var(--accion) }
 .prosa table:focus-visible, .prosa pre:focus-visible { outline-offset: 0 }
+
+/* ---------- mapa GeoJSON ---------- */
+.mapa { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; background: var(--sup-panel) }
+.mapa-lienzo { position: relative; min-width: 0; background: var(--sup-panel-2) }
+.mapa-dibujo { display: block; width: 100%; height: min(70vh, 40rem); min-height: 18rem; cursor: grab; touch-action: none; user-select: none }
+.mapa-dibujo:active { cursor: grabbing }
+.mapa-dibujo:focus-visible { outline-offset: -2px }
+.mapa-botones { position: absolute; top: var(--e2); right: var(--e2); display: flex; gap: var(--e1) }
+.mapa-botones[hidden] { display: none }
+.geo { cursor: pointer }
+.geo path { vector-effect: non-scaling-stroke; stroke: var(--accion); stroke-linecap: round; stroke-linejoin: round }
+.geo-area { fill: var(--accion); fill-opacity: .16; fill-rule: evenodd; stroke-width: 1.5 }
+.geo-linea { fill: none; stroke-width: 2.5 }
+.geo-punto { fill: none; stroke-width: 10 }
+.geo:hover path { stroke: var(--texto) }
+.geo.elegido path { stroke: var(--texto) }
+.geo.elegido .geo-area { fill-opacity: .4; stroke-width: 3 }
+.geo.elegido .geo-linea { stroke-width: 5 }
+.geo.elegido .geo-punto { stroke-width: 15 }
+.mapa-lista { overflow: auto; max-height: min(70vh, 40rem); border-left: 1px solid var(--borde); font-size: var(--t-pequeno) }
+.geo-ficha { padding: var(--e2) var(--e3); border-bottom: 1px solid var(--borde) }
+.geo-ficha.elegido { background: var(--accion-suave) }
+.geo-ficha summary { cursor: pointer; overflow-wrap: anywhere }
+.geo-nombre { font-weight: 600; color: var(--texto) }
+.geo-ficha dl { margin: var(--e2) 0 0 }
+.geo-ficha dt { color: var(--texto-3); overflow-wrap: anywhere }
+.geo-ficha dd { margin: 0 0 var(--e2); color: var(--texto); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--f-codigo) }
+.mapa-pie { padding: var(--e2) var(--e3); border-top: 1px solid var(--borde); font-size: var(--t-pequeno) }
+@media (max-width: 700px) {
+  .mapa { grid-template-columns: minmax(0, 1fr) }
+  .mapa-dibujo { height: 60vh }
+  .mapa-lista { max-height: 50vh; border-left: 0; border-top: 1px solid var(--borde) }
+}
+
+/* ---------- tabla: filtro y orden ---------- */
+.tabla-filtro { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2); padding: var(--e2) var(--e3); border-bottom: 1px solid var(--borde); background: var(--sup-panel-2); font-size: var(--t-pequeno) }
+.tabla-filtro .entrada { max-width: 20rem }
+.tabla-datos thead th a { display: inline-flex; align-items: center; gap: var(--e1); min-height: 24px; color: inherit; text-decoration: none }
+.tabla-datos thead th a:hover { text-decoration: underline }

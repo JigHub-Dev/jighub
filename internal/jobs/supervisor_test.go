@@ -346,10 +346,10 @@ func TestStalledQueueRule(t *testing.T) {
 }
 
 func TestQueueLimits(t *testing.T) {
-	if l := QueueLimits(0, 0); len(l) != 8 || l[3].Name != QueueRefresh || l[0].MaxWorkers != defaultWorkers || l[1].Name != QueueIndex || l[1].MaxWorkers != 1 || l[2].Name != QueueWebhooks || l[2].MaxWorkers != webhookWorkers {
+	if l := QueueLimits(0, 0); len(l) != 9 || l[8].Name != QueueAudit || l[3].Name != QueueRefresh || l[0].MaxWorkers != defaultWorkers || l[1].Name != QueueIndex || l[1].MaxWorkers != 1 || l[2].Name != QueueWebhooks || l[2].MaxWorkers != webhookWorkers {
 		t.Errorf("sin importaciones: %+v", l)
 	}
-	if l := QueueLimits(3, 2); len(l) != 10 || l[1].MaxWorkers != 2 || l[8].Name != QueueImport || l[8].MaxWorkers != 3 || l[9].Name != QueueMirror || l[9].MaxWorkers != 3 {
+	if l := QueueLimits(3, 2); len(l) != 12 || l[11].Name != QueuePush || l[1].MaxWorkers != 2 || l[9].Name != QueueImport || l[9].MaxWorkers != 3 || l[10].Name != QueueMirror || l[10].MaxWorkers != 3 {
 		t.Errorf("con importaciones: %+v", l)
 	}
 }

@@ -43,6 +43,7 @@ func init() {
 	auditLabels[audit.LoginEmailRecovery] = "Recuperó el acceso con un código por correo"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		s.auth.MaxAccounts, s.auth.Signup = s.cfg.MaxAccounts, s.cfg.Signup
+		s.auth.SignupDomains = s.cfg.SignupDomains
 		s.auth.SignupsPerDay, s.accounts.SignupsPerDay = s.cfg.SignupsPerDay, s.cfg.SignupsPerDay
 		s.accounts.NewDirectoryAccount, s.accounts.MaxAccounts = s.auth.DirectoryAccount, s.cfg.MaxAccounts
 		g.HandleFunc("POST /registro/correo", s.codeStart(auth.CodeSignup))
@@ -68,6 +69,7 @@ func init() {
 type AccessMailer interface {
 	Deliver(ctx context.Context, class notify.Class, to, subject, body string) error
 	HasRoom(ctx context.Context, class notify.Class) (bool, error)
+	Hold(ctx context.Context, class notify.Class) error
 }
 
 // accessMail envía los correos de alta y recuperación después de contestar: quien pide un código espera lo mismo tenga o
@@ -105,7 +107,15 @@ func (m *accessMail) enqueue(class notify.Class, msg auth.Mail) {
 		defer func() { <-m.slots }()
 		ctx, cancel := context.WithTimeout(rls.Maintenance(context.Background(), "correo de acceso: cupo del día"), time.Minute)
 		defer cancel()
-		if err := m.mailer.Deliver(ctx, class, msg.To, msg.Subject, msg.Body); err != nil {
+		var err error
+		if msg.Silent {
+			if err = m.mailer.Hold(ctx, class); errors.Is(err, notify.ErrDailyLimit) {
+				err = nil
+			}
+		} else {
+			err = m.mailer.Deliver(ctx, class, msg.To, msg.Subject, msg.Body)
+		}
+		if err != nil {
 			slog.Warn("no se pudo enviar un correo de acceso", "error", err)
 		}
 	}()
@@ -314,7 +324,11 @@ func (s *Server) requestCode(w http.ResponseWriter, r *http.Request, purpose str
 			return id, http.StatusInternalServerError, "", false
 		}
 		s.rechazo(r, auth.DoorReason(err))
-		return id, status, capitalize(err.Error()) + ".", false
+		problem = capitalize(err.Error()) + "."
+		if purpose == auth.CodeRecover && errors.Is(err, auth.ErrThrottled) {
+			problem += " Si hoy ya te llegó un correo de recuperación, el enlace que trae sigue sirviendo."
+		}
+		return id, status, problem, false
 	}
 	if msg != nil {
 		class := accessClass(purpose)
@@ -396,15 +410,41 @@ func (s *Server) codeSubmit(purpose string) http.HandlerFunc {
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos comprobar el código", err.Error())
 			return
 		}
-		s.keepReturn(w, r)
-		if purpose == auth.CodeRecover {
-			if list, err := s.auth.RecoveryCandidates(r.Context(), id); err == nil && len(list) == 1 {
-				s.proceedRecovery(w, r, id, list[0].ID)
-				return
-			}
-		}
-		http.Redirect(w, r, next, http.StatusSeeOther)
+		s.codeProven(w, r, purpose, id, next)
 	}
+}
+
+// codeProven sigue después de demostrar la dirección, con el código escrito o con el enlace del correo.
+func (s *Server) codeProven(w http.ResponseWriter, r *http.Request, purpose string, id uuid.UUID, next string) {
+	s.keepReturn(w, r)
+	if purpose == auth.CodeRecover {
+		if list, err := s.auth.RecoveryCandidates(r.Context(), id); err == nil && len(list) == 1 {
+			s.proceedRecovery(w, r, id, list[0].ID)
+			return
+		}
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+// recoverByMailLink es el botón del enlace que va en el correo de recuperación (handlers_auth.go).
+func (s *Server) recoverByMailLink(w http.ResponseWriter, r *http.Request, token string) {
+	id, err := s.auth.UseMailLink(r.Context(), token, clientIP(r))
+	switch {
+	case err == nil:
+	case errors.Is(err, auth.ErrThrottled):
+		s.fail(w, r, limitStatus(w, r, err, http.StatusTooManyRequests), "Demasiados intentos", capitalize(err.Error())+".")
+		return
+	case errors.Is(err, auth.ErrCodeExpired), errors.Is(err, auth.ErrBadCode):
+		s.rechazo(r, auth.DoorReason(err))
+		s.fail(w, r, http.StatusUnauthorized, "Ese enlace ya no sirve", "El enlace del correo vale una vez y durante 24 horas. Pide otro código.")
+		return
+	default:
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos comprobar el enlace", err.Error())
+		return
+	}
+	cookie, _, _, next := codePaths(auth.CodeRecover)
+	s.auth.SetCookie(w, cookie, id.String(), auth.VerifiedTTL)
+	s.codeProven(w, r, auth.CodeRecover, id, next)
 }
 
 // ---- alta con correo: nombre de usuario y passkey ----

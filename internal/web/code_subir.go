@@ -23,6 +23,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/escritura"
 	"jighub/internal/filtro"
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
@@ -50,7 +51,6 @@ const (
 	uploadBodyMax    = 100 << 20
 	uploadReviewBody = 8 << 20
 	uploadFieldMax   = 128 << 10
-	uploadZoneChecks = 100
 	uploadListed     = 200 // rutas que se nombran en una respuesta
 	uploadGateEvery  = 4 << 20
 	uploadReadTime   = 15 * time.Minute
@@ -297,7 +297,7 @@ func (s *Server) uploadPage(ctx context.Context, ref ProjectRef, u *store.User, 
 	}
 	l := codeLinks{Base: ref.Base(), Tx: tip, AtTip: true}
 	vm := UploadVM{Page: pg, Action: ref.Base() + "/subir", ReviewURL: ref.Base() + "/subir/revisar", BackHref: l.Tree(dir), Dir: dir,
-		Direct: s.can(ctx, u, authz.ProjectLand, ref), Base: tip}
+		Direct: s.canDirect(ctx, u, ref), Base: tip}
 	if dir != "" {
 		vm.Crumbs = append([]Crumb{{Label: ref.Project.Name, Href: ref.Base()}}, append(s.pathCrumbs(l, dir, true), Crumb{Label: "Subir archivos"})...)
 	} else {
@@ -329,90 +329,6 @@ func (s *Server) uploadOpen(w http.ResponseWriter, r *http.Request, ref ProjectR
 	s.render(w, r, http.StatusOK, uploadPageView(vm))
 }
 
-// ---------- lo que hay en el tronco ----------
-
-// uploadTree lee las carpetas de @tx que hacen falta, una vez cada una.
-type uploadTree struct {
-	s       *Server
-	project string
-	tx      uint64
-	dirs    map[string]map[string]jigd.TreeEntry
-	folds   map[string]map[string]string // por carpeta: nombre plegado -> nombre
-}
-
-func (t *uploadTree) list(ctx context.Context, dir string) (map[string]jigd.TreeEntry, error) {
-	if m, ok := t.dirs[dir]; ok {
-		return m, nil
-	}
-	m := map[string]jigd.TreeEntry{}
-	if t.tx > 0 {
-		tr, err := t.s.jd.Tree(ctx, t.project, t.tx, dir)
-		if err != nil && !(dir == "" && jigd.IsNotFound(err)) {
-			return nil, err
-		}
-		for _, e := range tr.Entries {
-			m[e.Name] = e
-		}
-	}
-	t.dirs[dir] = m
-	return m, nil
-}
-
-// folded indexa una carpeta por nombre plegado, una sola vez.
-func (t *uploadTree) folded(dir string, entries map[string]jigd.TreeEntry) map[string]string {
-	if m, ok := t.folds[dir]; ok {
-		return m
-	}
-	m := make(map[string]string, len(entries))
-	for name := range entries {
-		m[foldPath(name)] = name
-	}
-	if t.folds == nil {
-		t.folds = map[string]map[string]string{}
-	}
-	t.folds[dir] = m
-	return m
-}
-
-// uploadTarget es lo que hay en el tronco donde iría una ruta.
-type uploadTarget struct {
-	Replaces bool
-	LastTx   uint64 // el último cambio que tocó el archivo que se reemplaza
-	Why      string // por qué no se puede escribir ahí
-}
-
-func (t *uploadTree) target(ctx context.Context, p string) (uploadTarget, error) {
-	segs := strings.Split(p, "/")
-	dir := ""
-	for i, seg := range segs {
-		entries, err := t.list(ctx, dir)
-		if err != nil {
-			return uploadTarget{}, err
-		}
-		here := path.Join(dir, seg)
-		e, ok := entries[seg]
-		last := i == len(segs)-1
-		if !ok {
-			if name, clash := t.folded(dir, entries)[foldPath(seg)]; clash {
-				return uploadTarget{Why: fmt.Sprintf("En el proyecto ya está «%s», que solo se diferencia en mayúsculas o acentos.", path.Join(dir, name))}, nil
-			}
-			return uploadTarget{}, nil // desde aquí todo es nuevo
-		}
-		switch {
-		case e.Kind == "symlink":
-			return uploadTarget{Why: fmt.Sprintf("«%s» es un enlace simbólico en el proyecto: no se escribe encima ni dentro.", here)}, nil
-		case last && e.Kind == "dir":
-			return uploadTarget{Why: fmt.Sprintf("Ya hay una carpeta llamada «%s».", here)}, nil
-		case last:
-			return uploadTarget{Replaces: true, LastTx: e.LastTx}, nil
-		case e.Kind != "dir":
-			return uploadTarget{Why: fmt.Sprintf("«%s» es un archivo, no una carpeta.", here)}, nil
-		}
-		dir = here
-	}
-	return uploadTarget{}, nil
-}
-
 // ---------- revisar antes de subir ----------
 
 type uploadReviewRequest struct {
@@ -434,7 +350,9 @@ type uploadReviewReply struct {
 	Base  uint64             `json:"base"`
 	Items []uploadReviewItem `json:"items"`
 	Zones []string           `json:"zones,omitempty"`
-	Full  string             `json:"full,omitempty"` // no queda espacio para esto
+	// ZoneUnsure avisa de que de alguna ruta no se pudo saber si está en una zona: se trata como si lo estuviera.
+	ZoneUnsure string `json:"zoneUnsure,omitempty"`
+	Full       string `json:"full,omitempty"` // no queda espacio para esto
 }
 
 func (s *Server) uploadReview(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
@@ -490,7 +408,7 @@ func (s *Server) uploadReview(w http.ResponseWriter, r *http.Request, ref Projec
 		fail(gone.Status, gone.Msg)
 		return
 	}
-	direct := s.can(ctx, &u, authz.ProjectLand, ref)
+	direct := s.canDirect(ctx, &u, ref)
 	limits, err := s.uploadLimits(ctx, direct)
 	if err != nil {
 		s.logErr(r, err)
@@ -521,14 +439,14 @@ func (s *Server) uploadReview(w http.ResponseWriter, r *http.Request, ref Projec
 	for _, p := range uploadClashes(paths) {
 		why[p.Path] = p.Why
 	}
-	tree := &uploadTree{s: s, project: ref.Project.JigdProject, tx: tip, dirs: map[string]map[string]jigd.TreeEntry{}}
+	tree := escritura.NewTree(s.jd, ref.Project.JigdProject, tip)
 	reply := uploadReviewReply{Base: tip, Items: []uploadReviewItem{}}
-	checked := 0
+	var zonePaths []string
 	for i, f := range req.Files {
 		p := paths[i]
 		it := uploadReviewItem{Path: f.Path, Why: why[p]} // la página reconoce cada archivo por la ruta que mandó
 		if it.Why == "" {
-			t, err := tree.target(ctx, p)
+			t, err := tree.Target(ctx, p)
 			if err != nil {
 				s.logErr(r, err)
 				fail(http.StatusServiceUnavailable, jigd.Plain(err))
@@ -538,17 +456,19 @@ func (s *Server) uploadReview(w http.ResponseWriter, r *http.Request, ref Projec
 			if f.Size > limits.FileBytes {
 				it.Why = fmt.Sprintf("Pesa %s y el máximo por archivo es %s.", humanSize(f.Size), humanSize(limits.FileBytes))
 			}
-			if direct && it.Why == "" && checked < uploadZoneChecks {
-				checked++
-				if n := s.zoneNote(ctx, ref.Project, p); n != nil {
-					reply.Zones = appendNew(reply.Zones, n.Zones...)
-				}
+			if direct && it.Why == "" {
+				zonePaths = append(zonePaths, p)
 			}
 		}
 		if it.Replace || it.Secret || it.Why != "" {
 			reply.Items = append(reply.Items, it)
 		}
 	}
+	zones := s.askZones(ctx, ref.Project, zonePaths, zoneAskTime)
+	if n := zones.Union(); n != nil {
+		reply.Zones = n.Zones
+	}
+	reply.ZoneUnsure = zones.Unsure("lo que vas a subir")
 	if err := s.uploadRoom(ctx, ref, u, direct, total); err != nil {
 		_, reply.Full = s.uploadSpaceMessage(ctx, r, ref, u, direct, total, err)
 	}
@@ -682,7 +602,7 @@ func readUpload(body io.Reader, boundary, dir string, limits UploadLimits, gate 
 				case gr.err != nil:
 					fail = gateFail(gr.err)
 				case errors.Is(err, jigd.ErrSpoolTooLarge):
-					oversize = append(oversize, UploadProblem{p, "Pesa más de " + humanSize(limits.FileBytes) + ", el máximo por archivo."})
+					oversize = append(oversize, UploadProblem{Path: p, Why: "Pesa más de " + humanSize(limits.FileBytes) + ", el máximo por archivo."})
 				case err != nil:
 					var pe *os.PathError
 					if errors.As(err, &pe) {
@@ -827,7 +747,7 @@ func (s *Server) uploadPost(w http.ResponseWriter, r *http.Request, ref ProjectR
 		return
 	}
 	who := u.ID.String()
-	direct := s.can(ctx, &u, authz.ProjectLand, ref)
+	direct := s.canDirect(ctx, &u, ref)
 	if proposalTooBig(direct, r.ContentLength) { // antes de ocupar un turno: quien solo propone no retiene uno con lo que no cabe
 		answer(uploadError(http.StatusRequestEntityTooLarge, "Una propuesta admite hasta %s en total. Sube menos archivos a la vez.", humanSize(proposals.MaxTotal)))
 		return
@@ -945,7 +865,7 @@ func (s *Server) uploadRecheck(ctx context.Context, r *http.Request, ref Project
 	if blocked, _ := s.com.BlockedInProject(ctx, p.ID, u); blocked || s.com.CheckOrgBlock(ctx, p, u) != nil {
 		return ref, u, false, uploadError(http.StatusForbidden, "Quien mantiene este proyecto limitó tu participación. No se guardó nada.")
 	}
-	if direct && !s.can(ctx, &u, authz.ProjectLand, ref) {
+	if direct && !s.canDirect(ctx, &u, ref) {
 		return ref, u, false, uploadError(http.StatusForbidden, "Ya no puedes escribir directo en el tronco. No se guardó nada: vuelve a cargar la página para proponerlo.")
 	}
 	return ref, u, direct, nil
@@ -988,19 +908,19 @@ func (s *Server) uploadSave(ctx context.Context, r *http.Request, ref ProjectRef
 	if base > tip {
 		return none, uploadError(http.StatusUnprocessableEntity, "El @%d de la revisión no existe: el tronco va en @%d. Vuelve a cargar la página.", base, tip)
 	}
-	tree := &uploadTree{s: s, project: ref.Project.JigdProject, tx: tip, dirs: map[string]map[string]jigd.TreeEntry{}}
+	tree := escritura.NewTree(s.jd, ref.Project.JigdProject, tip)
 	var bad, changed []UploadProblem
 	var replace, secrets []string
 	for _, x := range f.Files {
-		t, err := tree.target(ctx, x.Path)
+		t, err := tree.Target(ctx, x.Path)
 		if err != nil {
 			return none, broken(err)
 		}
 		switch {
 		case t.Why != "":
-			bad = append(bad, UploadProblem{x.Path, t.Why})
+			bad = append(bad, UploadProblem{Path: x.Path, Why: t.Why})
 		case t.Replaces && t.LastTx > base:
-			changed = append(changed, UploadProblem{x.Path, fmt.Sprintf("Cambió en @%d, después de que revisaras la lista.", t.LastTx)})
+			changed = append(changed, UploadProblem{Path: x.Path, Why: fmt.Sprintf("Cambió en @%d, después de que revisaras la lista.", t.LastTx)})
 		case t.Replaces && (f.Base == 0 || !f.Replace[x.Path]): // una confirmación sin @N no dice qué se vio
 			replace = append(replace, x.Path)
 		}
@@ -1125,12 +1045,12 @@ func (s *Server) uploadRefused(ctx context.Context, r *http.Request, ref Project
 			if f.Fix != "" {
 				why += ". " + f.Fix
 			}
-			out.Problems = append(out.Problems, UploadProblem{f.Path, strings.TrimSuffix(why, ".") + "."})
+			out.Problems = append(out.Problems, UploadProblem{Path: f.Path, Why: strings.TrimSuffix(why, ".") + "."})
 		}
 	case d.Reason == "ignored_path":
 		out.Msg = "El proyecto ignora estos archivos (.gitignore o .jigignore). No se subió nada: quítalos y vuelve a subir."
 		for _, p := range d.Paths {
-			out.Problems = append(out.Problems, UploadProblem{p, "El proyecto lo ignora."})
+			out.Problems = append(out.Problems, UploadProblem{Path: p, Why: "El proyecto lo ignora."})
 		}
 		if len(out.Problems) == 0 {
 			out.Msg += " " + je.Message
@@ -1138,10 +1058,10 @@ func (s *Server) uploadRefused(ctx context.Context, r *http.Request, ref Project
 	case d.Reason == "changed_since" || d.Reason == "merge":
 		out.Status, out.Msg = http.StatusConflict, "Alguien cambió esos archivos mientras preparabas la subida. No se subió nada: revisa la lista y vuelve a subir."
 		for _, c := range d.Changed {
-			out.Problems = append(out.Problems, UploadProblem{c.Path, fmt.Sprintf("Cambió en @%d.", c.Tx)})
+			out.Problems = append(out.Problems, UploadProblem{Path: c.Path, Why: fmt.Sprintf("Cambió en @%d.", c.Tx)})
 		}
 		for _, c := range d.Conflicts {
-			out.Problems = append(out.Problems, UploadProblem{c.Path, "Cambió en el tronco."})
+			out.Problems = append(out.Problems, UploadProblem{Path: c.Path, Why: "Cambió en el tronco."})
 		}
 	case je.Code == "QuotaExceeded":
 		out.Status = http.StatusPaymentRequired

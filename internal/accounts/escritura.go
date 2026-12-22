@@ -268,7 +268,8 @@ func (l *TextLimit) class(kind string) string {
 
 // textClass junta lo que cuenta contra el mismo tope: los comentarios van juntos; issues y discusiones, cada uno aparte.
 func textClass(kind string) string {
-	if kind == conv.WriteIssue || kind == conv.WriteDiscussion || kind == conv.WriteLabel {
+	// «fragmento» lo apunta internal/fragmentos, con su propio tope: no gasta el de comentarios.
+	if kind == conv.WriteIssue || kind == conv.WriteDiscussion || kind == conv.WriteLabel || kind == "fragmento" {
 		return kind
 	}
 	return conv.WriteComment

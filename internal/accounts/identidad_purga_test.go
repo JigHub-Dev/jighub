@@ -17,7 +17,8 @@ import (
 
 // rebuilt son las cachés de lo leído de jig que se borran al decidir el enlace de una fila.
 var rebuilt = []string{"trunk_index", "trunk_index_state", "trunk_counts", "path_touch", "path_current", "blame_cache", "symbol_file", "symbol_def",
-	"code_file", "code_index_state", "project_gallery", "project_facets", "project_figures"}
+	"code_file", "code_index_state", "project_gallery", "project_facets", "project_figures",
+	"deps_state", "deps_file", "deps_package"}
 
 // fillRead guarda una fila en cada caché, como lo harían los trabajos que leen jig.
 func fillRead(t *testing.T, e *env, id uuid.UUID) {
@@ -43,6 +44,17 @@ func fillRead(t *testing.T, e *env, id uuid.UUID) {
 	must(e.q.UpsertProjectGallery(ctx, store.UpsertProjectGalleryParams{ProjectID: id, Summary: "secreto", Tip: 1}))
 	must(e.q.UpsertProjectFacets(ctx, store.UpsertProjectFacetsParams{ProjectID: id, Tip: 1, Languages: []string{"Go"}, License: "MIT"}))
 	must(e.q.RefreshProjectFigures(ctx, id))
+	for _, sql := range []string{
+		`INSERT INTO deps_state (project_id, tx) VALUES ($1, 1) ON CONFLICT DO NOTHING`,
+		`INSERT INTO deps_file (project_id, path, tx) VALUES ($1, 'go.sum', 1) ON CONFLICT DO NOTHING`,
+		`INSERT INTO deps_package (project_id, path, ecosystem, name, version, direct, dev, since_tx)
+			VALUES ($1, 'go.sum', 'Go', 'secreto', '1.0.0', true, false, 1) ON CONFLICT DO NOTHING`,
+		`INSERT INTO deps_alert (project_id, ecosystem, name, version, vuln_id, first_tx, dismissed_at, dismiss_reason)
+			VALUES ($1, 'Go', 'secreto', '1.0.0', 'GO-1', 1, now(), 'no llamamos a eso') ON CONFLICT DO NOTHING`,
+	} {
+		_, err := e.pool.Exec(ctx, sql, id)
+		must(err)
+	}
 }
 
 func countRows(t *testing.T, e *env, table string, id uuid.UUID) (n int) {
@@ -72,6 +84,9 @@ func TestDesligadaNoConservaNiRecibeLoLeidoDeJig(t *testing.T) {
 			t.Fatalf("%s: la prueba no llenó la tabla", table)
 		}
 	}
+	if countRows(t, e, "deps_alert", p.ID) != 1 {
+		t.Fatal("deps_alert: la prueba no llenó la tabla")
+	}
 	name := "reemplazado-" + p.ID.String()
 	if n, err := e.q.UnlinkProject(ctx, store.UnlinkProjectParams{ID: p.ID, OldName: "web", NewName: name}); err != nil || n != 1 {
 		t.Fatalf("desligar: %d %v", n, err)
@@ -80,6 +95,9 @@ func TestDesligadaNoConservaNiRecibeLoLeidoDeJig(t *testing.T) {
 		if n := countRows(t, e, table, p.ID); n != 0 {
 			t.Errorf("%s: quedan %d filas al desligar", table, n)
 		}
+	}
+	if n := countRows(t, e, "deps_alert", p.ID); n != 0 {
+		t.Errorf("deps_alert: quedan %d filas al desligar", n)
 	}
 	// Los `fixes` pendientes se conservan: al volver a enlazar, el índice no mira otra vez esos @N.
 	if n := countRows(t, e, "issue_land_links", p.ID); n != 2 {
@@ -102,7 +120,7 @@ func TestDesligadaNoConservaNiRecibeLoLeidoDeJig(t *testing.T) {
 	if err := e.q.RecordVerifyRun(ctx, store.RecordVerifyRunParams{ProjectID: p.ID, RunMs: sink.created + 1, Ok: true, Scope: "full", Tip: 1}); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"change_authorship", "verify_runs"} {
+	for _, table := range []string{"change_authorship", "verify_runs", "deps_alert"} {
 		if n := countRows(t, e, table, p.ID); n != 0 {
 			t.Errorf("%s: se guardó en una fila desligada", table)
 		}
@@ -142,5 +160,10 @@ func TestSalirDeLaDudaRehaceLasCaches(t *testing.T) {
 		if n := countRows(t, e, table, p.ID); n != 0 {
 			t.Errorf("%s: quedan %d filas al salir de la duda", table, n)
 		}
+	}
+	// «Es el mismo proyecto»: los avisos se quedan, con el motivo que escribió una persona.
+	var reason string
+	if err := e.pool.QueryRow(ctx, `SELECT dismiss_reason FROM deps_alert WHERE project_id = $1`, p.ID).Scan(&reason); err != nil || reason != "no llamamos a eso" {
+		t.Errorf("el aviso descartado no se conservó: %q %v", reason, err)
 	}
 }

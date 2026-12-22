@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"jighub/internal/config"
 	"jighub/internal/jigd"
 )
 
@@ -59,6 +60,31 @@ func TestParaMirarDiceQueNadieLoProbara(t *testing.T) {
 	}
 	if b := vista(false); !strings.Contains(b, jigd.SinRunner) || strings.Contains(b, enlace) {
 		t.Errorf("quien no puede: %s", b)
+	}
+}
+
+// Donde no se puede conectar ninguna máquina no se habla de runners: se dice eso y qué es el verde.
+func TestSinConexionNoHablaDeRunners(t *testing.T) {
+	st := Status{Tip: 3, Unverified: 3, VerifyOn: true, Prueba: jigd.PruebasNadie, SinConexion: true}
+	_, _, pruebas := positionTxt(jigd.Coverage{Tx: 2, Position: "after_green"}, &st)
+	for sitio, got := range map[string]string{"cambio": st.stateOf(jigd.Record{Tx: 2}).Detail, "tronco": troncoIntro(st), "pestaña Pruebas": pruebas} {
+		if !strings.HasSuffix(got, jigd.SinMaquinas) || strings.Contains(got, "runner") {
+			t.Errorf("%s: %q", sitio, got)
+		}
+	}
+	franja := pintado(t, statusStrip(ProjectRef{}, st))
+	if !strings.Contains(franja, "no se pueden conectar máquinas de pruebas") || !strings.Contains(franja, jigd.QueEsVerde) || strings.Contains(franja, "runner") {
+		t.Errorf("franja: %s", franja)
+	}
+	if got := porQueSinProbar(st); strings.Contains(got, "runner") {
+		t.Errorf("banda del tronco: %q", got)
+	}
+	if got := BadgeFor(st).Value; got != "sin probar" {
+		t.Errorf("insignia: %q", got)
+	}
+	nube := &Server{cfg: config.Config{Mode: config.ModeCloud}}
+	if !nube.jigAccess().unreachable() || (&Server{}).jigAccess().unreachable() {
+		t.Error("solo la nube sin jigd expuesto queda sin conexión")
 	}
 }
 

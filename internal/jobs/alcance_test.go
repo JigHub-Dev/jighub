@@ -84,6 +84,11 @@ func TestAlcanceDeLosTrabajosConRLS(t *testing.T) {
 		return ids
 	}
 	acme, bravo := projects["acme"].ID, projects["bravo"].ID
+	var push uuid.UUID
+	if err := admin.QueryRow(ctx, `INSERT INTO project_push_mirrors (org_id, project_id, url, branch) VALUES ($1, $2, 'https://git.example.com/a.git', 'main') RETURNING id`,
+		projects["acme"].OrgID, acme).Scan(&push); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		name string
 		kind string
@@ -93,6 +98,8 @@ func TestAlcanceDeLosTrabajosConRLS(t *testing.T) {
 		{"índice del tronco", "refresh_trunk_index", RefreshTrunkArgs{ProjectID: acme}, []uuid.UUID{acme}},
 		{"autoría", "blame_file", BlameFileArgs{ProjectID: bravo}, []uuid.UUID{bravo}},
 		{"refresco de todos", "refresh_all_trunks", RefreshAllArgs{}, []uuid.UUID{acme, bravo}},
+		{"envío a git", "push_mirror", PushMirrorArgs{MirrorID: push}, []uuid.UUID{acme}},
+		{"reloj de los envíos", "push_mirror_tick", PushTickArgs{}, []uuid.UUID{acme, bravo}},
 		{"sin declarar", "trabajo_nuevo", struct{}{}, nil},
 		{"dato borrado", "refresh_trunk_index", RefreshTrunkArgs{ProjectID: uuid.New()}, nil},
 	} {

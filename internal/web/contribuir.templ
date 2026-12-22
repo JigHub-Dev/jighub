@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/url"
 	"strconv"
 
 	"jighub/internal/jigd"
@@ -95,8 +96,23 @@ templ contribPage(vm ContribVM) {
 				} else {
 					<p class="mut">El proyecto no publicó una guía de contribución (<span class="mono">CONTRIBUTING.md</span>). Aplica lo que sigue.</p>
 				}
-				if vm.Info.TemplatePath != "" {
-					<p>Las propuestas nuevas arrancan con la plantilla del proyecto (<a class="mono" href={ templ.SafeURL(vm.Base + "/archivo/" + vm.Info.TemplatePath) }>{ vm.Info.TemplatePath }</a>): llénala o bórrala.</p>
+				if len(vm.Templates) > 0 {
+					<p>Al proponer desde la web la descripción puede arrancar con una plantilla del proyecto. Llénala o bórrala.</p>
+					<ul>
+						for _, t := range vm.Templates {
+							<li>
+								if vm.CanPropose {
+									<a href={ templ.SafeURL(vm.Base + "/propuestas/nueva?plantilla=" + url.QueryEscape(t.Slug)) }>{ t.Name }</a>
+								} else {
+									{ t.Name }
+								}
+								(<a class="mono" href={ templ.SafeURL(vm.Base + "/archivo/" + t.Path) }>{ t.Path }</a>)
+								if t.About != "" {
+									<span class="mut">{ t.About }</span>
+								}
+							</li>
+						}
+					</ul>
 				}
 				if vm.Info.Conduct != "" || vm.Info.Security != "" {
 					<p>
@@ -231,17 +247,19 @@ templ contribPage(vm ContribVM) {
 			</section>
 			<section class="seccion contrib-sec" aria-labelledby="primeras-t">
 				<h2 id="primeras-t">Primeras contribuciones</h2>
-				<h3 class="contrib-sub">Issues para empezar</h3>
-				if len(vm.Starters) == 0 {
-					<p class="mut">Ahora no hay issues abiertos con la etiqueta «buen primer cambio». <a href={ templ.SafeURL(vm.Base + "/issues") }>Mira todos los issues</a> o abre uno con tu idea.</p>
-				} else {
-					<ul class="contrib-filas" role="list">
-						for _, it := range vm.Starters {
-							@contribRow(it)
+				if issuesOn(vm.Page) {
+					<h3 class="contrib-sub">Issues para empezar</h3>
+					if len(vm.Starters) == 0 {
+						<p class="mut">Ahora no hay issues abiertos con la etiqueta «buen primer cambio». <a href={ templ.SafeURL(vm.Base + "/issues") }>Mira todos los issues</a> o abre uno con tu idea.</p>
+					} else {
+						<ul class="contrib-filas" role="list">
+							for _, it := range vm.Starters {
+								@contribRow(it)
+							}
+						</ul>
+						if vm.StartersN > len(vm.Starters) {
+							<p><a href={ templ.SafeURL(vm.StartersAll) }>Ver los { contribN(vm.StartersN) } issues con «buen primer cambio»</a></p>
 						}
-					</ul>
-					if vm.StartersN > len(vm.Starters) {
-						<p><a href={ templ.SafeURL(vm.StartersAll) }>Ver los { contribN(vm.StartersN) } issues con «buen primer cambio»</a></p>
 					}
 				}
 				<h3 class="contrib-sub">Propuestas abiertas de otras personas</h3>

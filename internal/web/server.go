@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,105 +28,138 @@ import (
 	"github.com/riverqueue/river"
 
 	"jighub/internal/accounts"
+	"jighub/internal/analysis"
 	"jighub/internal/api"
+	"jighub/internal/apiusage"
 	"jighub/internal/audit"
+	"jighub/internal/auditstream"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
+	"jighub/internal/automations"
+	"jighub/internal/aviso"
 	"jighub/internal/billing"
 	"jighub/internal/checks"
+	"jighub/internal/claves"
 	"jighub/internal/community"
 	"jighub/internal/config"
+	"jighub/internal/congelacion"
 	"jighub/internal/conv"
 	"jighub/internal/db"
+	"jighub/internal/deployments"
+	"jighub/internal/deps"
 	"jighub/internal/espacio"
+	"jighub/internal/estadisticas"
 	"jighub/internal/imgproxy"
 	"jighub/internal/index"
 	"jighub/internal/issueimport"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/labels"
+	"jighub/internal/mantenimiento"
 	"jighub/internal/md"
 	"jighub/internal/migrate"
 	"jighub/internal/notify"
 	"jighub/internal/oauthsrv"
 	"jighub/internal/obs"
 	"jighub/internal/onboarding"
+	"jighub/internal/packages"
 	"jighub/internal/proposals"
+	"jighub/internal/purgados"
+	"jighub/internal/push"
 	"jighub/internal/quota"
 	"jighub/internal/releases"
 	"jighub/internal/review"
 	"jighub/internal/rls"
 	"jighub/internal/runners"
+	"jighub/internal/secciones"
 	"jighub/internal/secretbox"
 	"jighub/internal/social"
 	"jighub/internal/sponsors"
 	"jighub/internal/store"
+	"jighub/internal/tasks"
 	"jighub/internal/tokens"
 	"jighub/internal/tope"
+	"jighub/internal/topesagente"
 	"jighub/internal/trunks"
 	"jighub/internal/twofactor"
 	"jighub/internal/web/ui"
 	"jighub/internal/webhooks"
+	"jighub/internal/wiki"
 )
 
 // Server reúne las dependencias de todas las rutas.
 type Server struct {
-	attaching  attachSlots     // subidas de adjuntos en marcha por cuenta
-	photos     photoIndex      // qué cuentas tienen foto (foto.go)
-	accessMail *accessMail     // alta y recuperación por correo (puerta.go); nil: sin correo saliente
-	img        *imgproxy.Proxy // imágenes externas (README, notas, comentarios)
-	designKey  []byte          // firma las imágenes de un diseño de perfil sin publicar
-	cfg        config.Config
-	acerca     acercaEstado // panel «Acerca de» de la portada (code_acerca.go)
-	pool       *pgxpool.Pool
-	q          store.Querier
-	auth       *auth.Service
-	authz      *authz.Authorizer
+	attaching     attachSlots     // subidas de adjuntos en marcha por cuenta
+	photos        photoIndex      // qué cuentas tienen foto (foto.go)
+	accessMail    *accessMail     // alta y recuperación por correo (puerta.go); nil: sin correo saliente
+	img           *imgproxy.Proxy // imágenes externas (README, notas, comentarios)
+	designKey     []byte          // firma las imágenes de un diseño de perfil sin publicar
+	sites         *siteHost       // sitios web de los proyectos (sitios_host.go); nil: la función no existe
+	cfg           config.Config
+	acerca        acercaEstado // panel «Acerca de» de la portada (code_acerca.go)
+	pool          *pgxpool.Pool
+	gate          *mantenimiento.Gate // modo de solo lectura
+	announcements *aviso.Board        // aviso de la instalación (aviso_instalacion.go)
+	q             store.Querier
+	auth          *auth.Service
+	authz         *authz.Authorizer
 
 	twofactor   *twofactor.Service // segundo factor TOTP (dospasos.go)
 	codeLimit   *limiter           // intentos de código por IP: 10 cada 5 minutos
 	anonReports *limiter           // reportes sin cuenta por IP y hora (denunciar.go); nil: sin tope
 
 	accounts *accounts.Service
-	quota    *quota.Service   // límites de plan (modo cloud); en single no limita nada
-	billing  *billing.Service // «Plan y facturación»
+	quota    *quota.Service     // límites de plan (modo cloud); en single no limita nada
+	usage    *apiusage.Recorder // uso de la API por token y aplicación
+	billing  *billing.Service   // «Plan y facturación»
 	tokens   *tokens.Service
 	keys     *tokens.Keyring
 	exch     *tokens.Exchanger
-	oauth    *oauthsrv.Service // servidor OAuth 2.1 para aplicaciones de terceros y MCP (oauth.go)
-	runners  *runners.Service  // registro de runners de jig (dispositivo.go)
-	audit    *audit.Recorder
-	api      *api.API
-	social   *social.Registry
-	boards   boardsState // Tableros de planificación (tableros.go)
-	jd       *jigd.Client
-	cache    *cache
-	org      store.Organization
-	limit    *limiter
-	streams  liveState
-	vivo     vivoDeps
-	leader   func() bool              // este proceso hace el mantenimiento (SetLeader); nil: es el único
-	jigNames atomic.Pointer[[]string] // los proyectos de jig según la última comparación buena
-	apagado  apagado                  // drenado al apagarse (apagado.go)
-	conv     *conv.Service
-	unsubKey []byte // firma los enlaces de baja del correo (avisos_baja.go)
-	com      *community.Service
-	sp       *sponsors.Service // patrocinio simulado (patrocinio.go)
-	labels   *labels.Service
-	reviews  *review.Service
-	props    *proposals.Service // Propuestas (propuestas.go)
-	hooks    *webhooks.Service  // webhooks (webhooks.go)
-	bridge   webhooks.Bridge
-	trunks   *trunks.Service   // Troncos y Marcadores (troncos.go)
-	rels     *releases.Service // Versiones (versiones.go)
-	issues   *issues.Service
-	jobs     *river.Client[pgx.Tx]
-	onb      *onboarding.Service  // crear e importar proyectos (proyectos_nuevos.go)
-	mig      *migrate.Service     // migrar un repositorio de otro sistema (migrar.go)
-	imp      *issueimport.Manager // importar issues de GitHub y GitLab (issues_importar.go)
-	impMu    sync.Mutex
+	freeze   *congelacion.Service // ventanas de congelación (congelacion.go)
+	oauth    *oauthsrv.Service    // servidor OAuth 2.1 para aplicaciones de terceros y MCP (oauth.go)
+	runners  *runners.Service     // registro de runners de jig (dispositivo.go)
+	// agentLimits son los topes por agente (topes_agente.go).
+	agentLimits *topesagente.Service
+	audit       *audit.Recorder
+	api         *api.API
+	social      *social.Registry
+	boards      boardsState // Tableros de planificación (tableros.go)
+	jd          *jigd.Client
+	cache       *cache
+	cifras      estadisticas.Guardadas // estadísticas calculadas, un minuto (estadisticas.go)
+	org         store.Organization
+	limit       *limiter
+	// mentionLimit frena las sugerencias de `@` y `#`, por cuenta (autocompletar.go).
+	mentionLimit *limiter
+	streams      liveState
+	vivo         vivoDeps
+	leader       func() bool              // este proceso hace el mantenimiento (SetLeader); nil: es el único
+	jigNames     atomic.Pointer[[]string] // los proyectos de jig según la última comparación buena
+	apagado      apagado                  // drenado al apagarse (apagado.go)
+	conv         *conv.Service
+	wiki         *wiki.Service
+	unsubKey     []byte // firma los enlaces de baja del correo (avisos_baja.go)
+	com          *community.Service
+	sp           *sponsors.Service // patrocinio simulado (patrocinio.go)
+	labels       *labels.Service
+	reviews      *review.Service
+	props        *proposals.Service // Propuestas (propuestas.go)
+	hooks        *webhooks.Service  // webhooks (webhooks.go)
+	bridge       webhooks.Bridge
+	trunks       *trunks.Service   // Troncos y Marcadores (troncos.go)
+	rels         *releases.Service // Versiones (versiones.go)
+	pkgs         *packages.Service // Paquetes (paquetes.go)
+	issues       *issues.Service
+	jobs         *river.Client[pgx.Tx]
+	onb          *onboarding.Service  // crear e importar proyectos (proyectos_nuevos.go)
+	mig          *migrate.Service     // migrar un repositorio de otro sistema (migrar.go)
+	imp          *issueimport.Manager // importar issues de GitHub y GitLab (issues_importar.go)
+	impMu        sync.Mutex
 
 	checks *checks.Service // estados de CI sobre un @N (checks.go)
+
+	deploys *deployments.Service // Entornos y despliegues (despliegues.go)
+	claves  *claves.Service      // claves filtradas (claves.go)
 
 	edicion edicionEstado // límites de la edición de archivos desde la web (code_edicion.go)
 	subida  subidaEstado  // límites de la subida de archivos (code_subir.go)
@@ -145,11 +179,25 @@ type Server struct {
 
 	space *espacio.Service // tope de espacio por dueño (espacio.go)
 
+	deps        *deps.Service     // dependencias y avisos de fallos (deps_page.go)
+	analysis    *analysis.Service // analisis_page.go
+	taskSecrets *tasks.Secrets    // secretos y aceptaciones de las tareas en runners (tareas.go)
+	taskRuns    tasks.RunViews    // ejecuciones de tareas; lo pone wireTaskRuns (ejecuciones.go)
+	taskState   any               // lo demás que necesiten las ejecuciones
+	push        *push.Service     // avisos al teléfono (telefono.go); nil: apagados
+
 	proxyWarned sync.Once // el aviso de un proxy sin declarar sale una vez (ip_cliente.go)
+
+	envio       *auditstream.Service // envío continuo de la auditoría (auditoria_envio.go)
+	automations *automations.Service // automatizaciones de issues y tableros (automatizaciones.go)
 }
 
 // Space es el tope de espacio por dueño; la cola reparte y avisa con él.
 func (s *Server) Space() *espacio.Service { return s.space }
+
+// jigdProjects es cuántos proyectos admite jigd a la identidad de jighub en la nube: su `projects_total` por omisión y el
+// `projects_per_identity` que escribe deploy/linux.
+const jigdProjects = 500
 
 // Conversation es el servicio de conversación; la cola elimina con él lo borrado.
 func (s *Server) Conversation() *conv.Service { return s.conv }
@@ -182,22 +230,33 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	az := authz.New(q)
 	acc := accounts.New(pool, az)
 	acc.OpenOrgCreation = cfg.OpenOrgs
-	if cfg.Mode == config.ModeCloud { // sin planes no hay topes que multiplicar
+	acc.Purged = purgados.In(cfg.DataDir) // las imágenes de una cuenta borrada tampoco vuelven al restaurar
+	if cfg.Mode == config.ModeCloud {     // sin planes no hay topes que multiplicar
 		acc.FreeOrgs = cfg.FreeOrgsPerPerson
 	}
 	acc.Sink = jigdVisibility{jd: jd}
+	if jd != nil { // las reglas de organización: con revisión exigida nada entra solo al tronco (internal/jigd/revision.go)
+		jd.RequireReview(func(ctx context.Context, project string) (bool, error) {
+			return accounts.ReviewRequired(ctx, q, project)
+		})
+	}
 	qs := quota.New(pool, cfg.Mode == config.ModeCloud)
 	qs.StorageBaseMB = cfg.OwnerStorageMB
 	qs.MergedFreeMB = cfg.MergedFreeMB
 	space := espacio.New(pool, jd, qs)
 	space.BaseURL = cfg.BaseURL
 	space.Total = cfg.StorageTotalMB << 20
+	space.SmallRoom = quota.SmallChange
+	if cfg.Mode == config.ModeCloud {
+		space.MaxProjects = jigdProjects
+	}
 	// Un aviso de «no queda sitio» solo nombra los proyectos que quien lo lee puede ver.
 	space.CanRead = func(ctx context.Context, user uuid.UUID, p store.Project) bool {
 		u, err := q.GetUser(ctx, user)
 		return err == nil && az.Can(rls.WithOrg(ctx, p.OrgID), authz.ActorOf(u), authz.ProjectRead, authz.ProjectRes(p))
 	}
 	acc.Quota = qs
+	acc.TransferFits, acc.ProjectMoved = space.TransferFits, space.ProjectAdded
 	daily := &accounts.DailyLimit{Pool: pool, PerDay: cfg.ProjectsPerDay}
 	acc.Daily = daily
 	acc.AgentsPerPerson = cfg.AgentsPerPerson
@@ -229,10 +288,9 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	}
 	exch := tokens.NewExchanger(tk, keys, az, q, cfg.BaseURL, cfg.JigdAudiences)
 	exch.RequireDPoP = cfg.RequireDPoP
-	exch.ProjectCreation = func(a authz.Actor) bool { return cfg.Mode == config.ModeSingle || a.Admin }
-	exch.Allow = newLimiter(60, time.Minute).named(obs.LimiterToken).allow
+	exch.Allow = newLimiter(60, time.Minute).named(obs.LimiterToken).oauthAllow
 	oa := oauthsrv.New(pool, az, cfg.BaseURL)
-	oa.Allow = newLimiter(60, time.Minute).named(obs.LimiterToken).allow
+	oa.Allow = newLimiter(60, time.Minute).named(obs.LimiterToken).oauthAllow
 	oa.DynamicForced = cfg.OAuthDynamic
 	rn := runners.New(pool, az, jd)
 	acc.RunnerRevoked = func(ctx context.Context, id uuid.UUID, reason string) { rn.Notify(ctx, id, reason) }
@@ -240,21 +298,28 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	tk.OAuth = oa
 	u, _ := url.Parse(cfg.BaseURL)
 	s := &Server{
-		cfg: cfg, pool: pool, q: q, auth: a, authz: az, accounts: acc, space: space, tokens: tk, keys: keys, exch: exch, oauth: oa, runners: rn, audit: audit.New(q), api: api.New(api.Deps{Q: q, Authz: az, Tokens: tk, BaseURL: cfg.BaseURL, Version: Version, Accounts: acc}), jd: jd, cache: newCache(512), org: org,
-		limit: newLimiter(30, time.Minute).named(obs.LimiterCeremonias), origin: u.Scheme + "://" + u.Host,
-		img: img, designKey: designKey, twofactor: twofactor.New(pool, master), codeLimit: newLimiter(10, 5*time.Minute).named(obs.LimiterCodigos),
+		gate: mantenimiento.NewGate(pool), announcements: aviso.NewBoard(pool, cfg.Mode == config.ModeCloud),
+		cfg: cfg, pool: pool, q: q, auth: a, authz: az, accounts: acc, space: space, tokens: tk, keys: keys, exch: exch, oauth: oa, runners: rn, audit: audit.New(q), api: api.New(api.Deps{Q: q, Authz: az, Tokens: tk, BaseURL: cfg.BaseURL, Version: Version, Accounts: acc, Apps: oa}), jd: jd, cache: newCache(512), org: org,
+		mentionLimit: newLimiter(mentionPerMinute, time.Minute),
+		limit:        newLimiter(30, time.Minute).named(obs.LimiterCeremonias), origin: u.Scheme + "://" + u.Host,
+		img: img, designKey: designKey, sites: newSiteHost(cfg.SitesDomain, master), twofactor: twofactor.New(pool, master), codeLimit: newLimiter(10, 5*time.Minute).named(obs.LimiterCodigos),
 	}
 	if cfg.AnonReportsPerHour > 0 {
 		s.anonReports = newLimiter(cfg.AnonReportsPerHour, time.Hour).named(obs.LimiterReportes)
 	}
 	acc.Sink = jigdVisibility{jd: jd, forget: s.forgetJig}
 	acc.OnDoubt = s.notifyDoubt
+	exch.Frenos = append(exch.Frenos, tokens.FrenoHorario(q)) // docs/diseno/HORARIOS-DE-AGENTES.md
+	s.wireFreeze(pool, jd)                                    // docs/diseno/VENTANAS-DE-CONGELACION.md
+	s.api.SetEntryGate(exch)
 	exch.JigdProjects = s.jigProjects // lo que dijo la última comparación: canjear no llama a jig
 	s.descargas.maxTotal, s.descargas.maxBytes = cfg.MaxDownloads, cfg.DownloadMaxMB<<20
 	// Planes, cuotas y facturación (modo cloud): se enganchan aquí para no tocar la línea de arriba.
 	s.quota, s.billing = qs, billing.New(pool, az, prov, qs)
 	s.api.SetQuota(qs)
 	s.api.SetOrgAgentsLimit(cfg.OrgAgentsPerMinute)
+	s.usage = apiusage.NewRecorder(q) // uso por token y aplicación (uso_api.go)
+	s.api.SetUsage(s.usage)
 	if cfg.Mode == config.ModeCloud {
 		s.api.SetOrgLimit(cfg.APIOrgPerMinute)
 	}
@@ -266,7 +331,14 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 		providers = append(providers, social.NewGoogle(social.GoogleConfig{ClientID: cfg.Google.ClientID, ClientSecret: cfg.Google.ClientSecret}))
 	}
 	s.social = social.NewRegistry(providers...)
+	if cfg.Push {
+		if s.push, err = push.New(pool, q, master, cfg.BaseURL); err != nil {
+			return nil, err
+		}
+		s.push.Cloud, s.push.Subject = cfg.Mode == config.ModeCloud, s.MailSubject
+	}
 	s.conv = conv.New(pool, q)
+	s.conv.Purged = purgados.In(cfg.DataDir) // lo eliminado para siempre no vuelve al restaurar (purgados.go)
 	if cfg.Purge == config.PurgeDelete {
 		if err := s.conv.EnablePurge(ctx); err != nil {
 			slog.ErrorContext(ctx, "JIGHUB_PURGA=borrar sin la protección de lo que borró la moderación: se queda en contar", "error", err)
@@ -274,6 +346,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	}
 	md.SetOrigin(cfg.BaseURL)
 	s.com = community.New(pool, q)
+	s.com.Revoked = acc.NotifyRevokedRunners
 	s.conv.Meter = s.textLimit()
 	s.com.Meter = s.conv.Meter
 	s.limitNotices()
@@ -284,6 +357,10 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	}
 	s.com.Quota, s.com.Space, s.com.Daily = qs, space, daily
 	oa.Space = space
+	s.wiki = wiki.New(q, s.conv, az, s.com)
+	s.wiki.Room = space
+	s.api.SetWiki(api.WikiTools{Wiki: s.wiki})
+	s.api.SetPurged(s.conv.Purged)
 	s.sp = sponsors.New(pool, q)
 	s.conv.Register(discussionKind())
 	s.labels = labels.New(q, s.conv)
@@ -292,33 +369,54 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 		s.reviews.Jig, s.reviews.BaseURL = jd, cfg.BaseURL // cada revisión deja en la ficha del @N quién, el resultado y el enlace
 	}
 	s.wireWebhooks(master)
+	s.wireAuditStreams(master)
 	s.wireSSO(master)
 	s.wireCI()
 	s.wirePropuestas()
 	s.wireChecks()
+	s.wireClaves(master)
+	s.wireAgentLimits()
 	s.hookReleases()
+	s.wirePaquetes()
 	s.wireIssues()
-	s.api.SetTools(api.Tools{JD: jd, Conv: s.conv, Labels: s.labels, Reviews: s.reviews, Webhooks: s.hooks, OnApproval: s.approvalDecided, OnRevert: s.forgetReverted})
+	s.deps = &deps.Service{Q: q, Pool: pool, Authz: az}
+	s.analysis = &analysis.Service{Q: q, Pool: pool, Room: s.space.Fits, Checks: s.checks, OnAlert: s.bridge.AnalysisAlert} // tras wireChecks y wireWebhooks
+	s.taskSecrets = tasks.NewSecrets(pool, q, az, master)
+	s.wireTaskRuns()
+	s.api.SetTools(api.Tools{JD: jd, Conv: s.conv, Labels: s.labels, Reviews: s.reviews, Webhooks: s.hooks, Deps: s.deps, Analysis: s.analysis, AnalysisPerHour: cfg.AnalysisUploadsPerHour, AuditStreams: s.envio, OnApproval: s.approvalDecided, OnRevert: s.forgetReverted, Space: s.space, OnCommit: s.forgetReverted, OnGraft: s.forgetCarried, IndexSymbols: s.enqueueSymbols, IndexText: s.enqueueMissingText, SearchDB: pool})
+	s.api.SetFragments(s.frags(), s.fragmentCommented)
+	s.api.SetPackages(s.apiPaquetes())
+	s.api.SetIssueFiles(s.issueFileTools())
+	if cfg.IssueImages {
+		s.api.SetIssueImages(s.issueImageTools())
+	}
+	if s.sites != nil {
+		s.api.SetSites(api.SiteTools{URL: s.siteURL, Withdrawn: s.siteWithdrawn, FolderCheck: s.siteFolderCheck})
+	}
 	s.routes()
 	return s, nil
 }
 
 // Handler devuelve el manejador raíz con sus capas de seguridad y registro.
 func (s *Server) Handler() http.Handler {
-	return obs.WithRequestIDMiddleware(s.clientAddr(s.logging(compress(htmxOnlyPages(keepTyped(s.security(s.recoverer(s.dbGuard(s.withSession(s.guard(s.ssoScoped(s.scope(s.withActor(s.sameOrigin(s.diskGate(s.termsGate(s.uploadGate(s.withPhotos(s.withClosing(http.HandlerFunc(s.dispatch)))))))))))))))))))))
+	return obs.WithRequestIDMiddleware(s.clientAddr(s.logging(s.sitesFirst(compress(htmxOnlyPages(keepTyped(s.security(s.recoverer(s.dbGuard(s.gate.Wrap(s.withSession(s.guard(s.ssoScoped(s.scope(s.withActor(s.sameOrigin(s.diskGate(s.termsGate(s.uploadGate(s.withPhotos(s.withClosing(http.HandlerFunc(s.dispatch)))))))))))))))))))))))
 }
 
 // reserved son los primeros segmentos de ruta que no son una organización.
 var reserved = map[string]bool{
 	"tableros":  true, // /tableros lleva a los tableros de planificación de tu organización (tableros.go)
 	"actividad": true,
+	"hoy":       true, // el resumen del día (hoy.go)
+	"preguntas": true, // las de los agentes en todos tus proyectos (preguntas_todas.go)
 	"insignias": true,
 	"":          true, "static": true, "assets": true, "entrar": true, "registro": true, "recuperar": true, "salir": true,
-	"salud": true, "listo": true, "metrics": true, "proyectos": true, "para-mirar": true, "avisos": true, "ajustes": true, "api": true, "favicon.ico": true, "robots.txt": true, "sitemap.xml": true, "sitemap": true, "tarjeta.png": true,
+	"salud": true, "listo": true, "metrics": true, "proyectos": true, "para-mirar": true, "avisos": true, "ajustes": true, "api": true, "favicon.ico": true, "robots.txt": true, "sitemap.xml": true, "temas.atom": true, "sitemap": true, "tarjeta.png": true,
 	"orgs": true, "oauth": true, "dispositivo": true, ".well-known": true, "invitacion": true, "mcp": true,
-	"avatar": true, "scim": true, "nuevo": true, "importar": true, "importaciones": true, "colecciones": true, "para-empezar": true, "buscar": true, "u": true, "moderacion": true, "admin": true, "issues": true,
-	"migrar": true, "migraciones": true, "img": true, "enlace": true, "sso": true, "hooks": true, "paleta": true,
-	"v1": true, // con jigd abierto, el proxy manda /v1/ a jigd
+	"avatar": true, "temas": true, "scim": true, "nuevo": true, "importar": true, "importaciones": true, "colecciones": true, "para-empezar": true, "buscar": true, "u": true, "moderacion": true, "admin": true, "issues": true, "propuestas": true,
+	"migrar": true, "migraciones": true, "traer": true, "img": true, "enlace": true, "sso": true, "hooks": true, "paleta": true,
+	"v1":       true,                                                           // con jigd abierto, el proxy manda /v1/ a jigd
+	"registry": true,                                                           // registros de paquetes (paquetes_registro.go)
+	"push":     true, "pwa": true, "sw.js": true, "manifest.webmanifest": true, // el teléfono (telefono.go)
 }
 
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
@@ -332,7 +430,7 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.boards.owns(r) { // /{org}/tableros...: los tableros de planificación tienen su propio mux (tableros.go)
-		s.boards.mux.ServeHTTP(w, r)
+		s.serveBoards(w, r)
 		return
 	}
 	s.projects.ServeHTTP(w, r)
@@ -372,8 +470,8 @@ func (s *Server) routes() {
 	g.HandleFunc("POST /salir", s.logout)
 	g.Handle("/api/", s.oauth.WithResourceMetadata(s.api))
 	g.HandleFunc("GET /api/{$}", s.apiDocs)
-	g.Handle("/mcp", s.mcpHandler())
-	g.Handle("POST /oauth/token", s.oauth.TokenRoute(http.HandlerFunc(s.exch.HandleToken)))
+	g.Handle("/mcp", s.usage.Count(apiusage.RouteMCP, s.mcpHandler()))
+	g.Handle("POST /oauth/token", s.usage.Count(apiusage.RouteExchange, s.oauth.TokenRoute(http.HandlerFunc(s.exch.HandleToken))))
 	g.HandleFunc("GET /.well-known/jwks.json", s.exch.HandleJWKS)
 	g.Handle("GET /.well-known/oauth-authorization-server", s.oauth.MergeMetadata(http.HandlerFunc(s.exch.HandleMetadata)))
 	s.registerSeguridad(g)
@@ -382,39 +480,51 @@ func (s *Server) routes() {
 	g.HandleFunc("GET /proyectos/sin-acceso", s.accessLost)
 	g.HandleFunc("GET /para-mirar/contadores", s.needUser(s.inboxCounter))
 	g.HandleFunc("GET /issues", s.issuesGlobal)
+	g.HandleFunc("GET /propuestas", s.needUser(s.propGlobal))
 	g.HandleFunc("GET /paleta", s.paletteJSON)
 	s.routesVivoGlobal(g)
 	s.routesWebhooksOrg(g)
+	s.routesIssueTypes(g)
 	g.HandleFunc("GET /avisos", s.needUser(s.noticesPage))
 	g.HandleFunc("POST /avisos/leidos", s.needUser(s.noticesRead))
+	g.HandleFunc("GET "+mySubsPath, s.needUser(s.mySubsPage)) // suscripciones.go
+	g.HandleFunc("POST "+mySubsPath, s.needUser(s.mySubsDo))
+	g.HandleFunc("GET "+myWatchesPath, s.needUser(s.myWatchesPage)) // suscripciones_proyectos.go
+	g.HandleFunc("POST "+myWatchesPath, s.needUser(s.myWatchesDo))
 	s.global = g
 
 	p := http.NewServeMux()
 	p.HandleFunc("GET /{org}/{proj}/{$}", s.project(s.homePage))
 	p.HandleFunc("GET /{org}/{proj}/arbol/{path...}", s.project(s.codeDir))
-	p.HandleFunc("GET /{org}/{proj}/archivo/{path...}", s.project(s.codeFile))
+	p.HandleFunc("GET /{org}/{proj}/archivo/{path...}", s.visitorTurn(s.project(s.codeFile)))
+	p.HandleFunc("GET /{org}/{proj}/lineas/{path...}", s.project(s.codeLineQuote))
 	p.HandleFunc("GET /{org}/{proj}/arbol-lateral/{path...}", s.project(s.arbolLateral))
 	p.HandleFunc("GET /{org}/{proj}/crudo/{path...}", s.project(s.codeRaw))
 	p.HandleFunc("GET /{org}/{proj}/descargar/{file}", s.projectBearer(s.codeDownload)) // aparta su memoria dentro, tras tomar puesto
-	p.HandleFunc("GET /{org}/{proj}/historia/{path...}", s.project(s.codeHistory))
-	p.HandleFunc("GET /{org}/{proj}/historia", s.project(s.codeHistory))
-	p.HandleFunc("GET /{org}/{proj}/comparar/{range}", s.heavy(fixed(compareMemory), s.project(s.codeCompare)))
+	p.HandleFunc("GET /{org}/{proj}/historia-lineas/{path...}", s.visitorTurn(s.heavy(fixed(lineHistoryMemory), s.project(s.codeLineHistory))))
+	p.HandleFunc("GET /{org}/{proj}/quien-puso/{path...}", s.visitorTurn(s.heavy(fixed(textHistoryMemory), s.project(s.codeTextHistory))))
+	p.HandleFunc("GET /{org}/{proj}/quien-puso", s.visitorTurn(s.heavy(fixed(textHistoryMemory), s.project(s.codeTextHistory))))
+	p.HandleFunc("GET /{org}/{proj}/historia/{path...}", s.visitorTurn(s.project(s.codeHistory)))
+	p.HandleFunc("GET /{org}/{proj}/historia", s.visitorTurn(s.project(s.codeHistory)))
+	p.HandleFunc("GET /{org}/{proj}/comparar/{range}", s.visitorTurn(s.heavy(fixed(compareMemory), s.project(s.codeCompare))))
 	p.HandleFunc("GET /{org}/{proj}/comparar", s.project(s.compareGo))
-	p.HandleFunc("GET /{org}/{proj}/diff-rango/{range}", s.heavy(fixed(compareMemory), s.project(s.codeCompareJSON)))
+	p.HandleFunc("GET /{org}/{proj}/diff-rango/{range}", s.visitorTurn(s.heavy(compareWeight, s.project(s.codeCompareJSON))))
 	p.HandleFunc("GET /{org}/{proj}/ir", s.project(s.goRef))
 	p.HandleFunc("GET /{org}/{proj}/buscar", s.searchGate(s.project(s.searchPage)))
 	p.HandleFunc("GET /{org}/{proj}/contadores", s.project(s.projectCounters))
 	p.HandleFunc("GET /{org}/{proj}/acerca/lenguajes", s.project(s.acercaLenguajes))
 	p.HandleFunc("GET /{org}/{proj}/tronco", s.project(s.trunk))
-	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}", s.project(s.changeSummary))
-	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}/archivos", s.project(s.changeFiles))
-	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}/diff.json", s.project(s.changeDiffJSON))
+	p.HandleFunc("GET /{org}/{proj}/tronco.atom", s.projectBearer(s.trunkAtom))
+	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}", s.visitorTurn(s.project(s.changeSummary)))
+	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}/archivos", s.visitorTurn(s.project(s.changeFiles)))
+	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}/diff.json", s.visitorTurn(s.project(s.changeDiffJSON)))
 	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}/motivo.json", s.project(s.changeLineMotive))
 	p.HandleFunc("GET /{org}/{proj}/diff-rango/{range}/motivo.json", s.project(s.compareLineMotive))
 	p.HandleFunc("GET /{org}/{proj}/estado", s.project(s.statusFragment))
 	p.HandleFunc("GET /{org}/{proj}/acceso", s.projectAccess)
 	s.routesVivoProject(p)
 	s.routesIssues(p)
+	s.routesIssueImages(p)
 	s.routesWebhooksProject(p)
 	// Conversación, etiquetas y revisión (conversation.go, labels_page.go).
 	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}/revision", s.project(s.changeReview))
@@ -440,26 +550,39 @@ func (s *Server) routes() {
 	p.HandleFunc("POST /{org}/{proj}/comentarios/{id}/resolver", s.project(s.writer(authz.ProjectComment, s.resolveThread)))
 	p.HandleFunc("POST /{org}/{proj}/comentarios/{id}/tarea", s.project(s.writer(authz.ProjectComment, s.toggleTask)))
 	p.HandleFunc("GET /{org}/{proj}/comentarios/{id}/historial", s.project(s.commentHistory))
+	p.HandleFunc("GET /{org}/{proj}/comentarios/{id}/cita", s.project(s.commentCite))
 	p.HandleFunc("POST /{org}/{proj}/vista-previa", s.project(s.writer(authz.ProjectComment, s.mdPreview)))
+	p.HandleFunc("GET /{org}/{proj}/autocompletar", s.project(s.autocomplete))
 	p.HandleFunc("GET /{org}/{proj}/etiquetas", s.project(s.labelsPage))
 	p.HandleFunc("POST /{org}/{proj}/etiquetas", s.project(s.writer(authz.ProjectSettings, s.labelCreate)))
 	p.HandleFunc("POST /{org}/{proj}/etiquetas/{id}/editar", s.project(s.writer(authz.ProjectSettings, s.labelEdit)))
 	p.HandleFunc("POST /{org}/{proj}/etiquetas/{id}/borrar", s.project(s.writer(authz.ProjectSettings, s.labelDelete)))
+	p.HandleFunc("POST /{org}/{proj}/etiquetas/de-la-organizacion", s.project(s.writer(authz.ProjectSettings, s.labelAddDefaults)))
+	p.HandleFunc("GET /{org}/{proj}/etiquetas/{id}/fusionar", s.project(s.labelMergePage))
+	p.HandleFunc("POST /{org}/{proj}/etiquetas/{id}/fusionar", s.project(s.writer(authz.ProjectSettings, s.labelMerge)))
 	s.routesSimbolos(p)
+	s.routesDeps(p)
 	s.registerEdicion(p)
 	s.registerBorrado(p)
 	s.registerGestion(p)
 	s.registerSubida(p)
 	s.registerRevertir(p)
+	s.registerLlevar(p)
 	p.HandleFunc("GET /{org}/{proj}/{rest...}", s.notFound)
 	s.registerPropuestas(p)
 	s.registerCuentas(g, p)
 	s.registerComunidad(g, p)
 	s.registerSEO(g, p) // robots, sitemap, tarjetas sociales e insignia (seo.go, tarjeta.go)
 	s.registerProyectosNuevos(g, p)
+	s.registerPaquetes(g, p)
 	s.registerEspejo(p)
+	s.registerEnvio(p)
 	s.registerPortadas(p)
+	s.registerWiki(p)
 	s.registerMigrar(g)
+	s.registerTraer(g)
+	s.registerTareas(p)
+	s.routesTaskRuns(g, p)
 	g.HandleFunc("POST "+mirrorHookPrefix+"{id}", s.mirrorHook)
 	s.projects = p
 }
@@ -497,6 +620,7 @@ func (s *Server) security(next http.Handler) http.Handler {
 		w = &guardWriter{ResponseWriter: w, path: r.URL.Path}
 		ctx := templ.WithNonce(context.WithValue(r.Context(), keyNonce, nonce), nonce)
 		ctx = withJigAccess(ctx, s.jigAccess())
+		ctx = withSites(ctx, s.sites != nil)
 		if s.cfg.DiffColor {
 			ctx = ui.ConColorDeDiff(ctx)
 		}
@@ -514,7 +638,7 @@ func (s *Server) security(next http.Handler) http.Handler {
 func (s *Server) withActor(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		cookie := !strings.HasPrefix(p, "/api/") && p != "/mcp" && !strings.HasPrefix(p, "/scim/") && !oauthMachinePath(p)
+		cookie := !strings.HasPrefix(p, "/api/") && p != "/mcp" && !strings.HasPrefix(p, "/scim/") && !oauthMachinePath(p) && !strings.HasPrefix(p, registryPrefix)
 		seen := r.WithContext(context.WithoutCancel(r.Context()))
 		next.ServeHTTP(w, r.WithContext(authz.WithActor(tope.WithOrigin(r.Context(), clientIP(r)), func() authz.Actor {
 			if cookie {
@@ -542,12 +666,20 @@ func (s *Server) sameOrigin(next http.Handler) http.Handler {
 			if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/scim/") || oauthMachinePath(r.URL.Path) {
 				break
 			}
+			// Los registros de paquetes solo miran el token; la cookie ahí no vale.
+			if strings.HasPrefix(r.URL.Path, registryPrefix) {
+				break
+			}
 			// El webhook del espejo lo llama un servidor de git, sin cookie: lo autentica la firma (espejo.go).
 			if strings.HasPrefix(r.URL.Path, mirrorHookPrefix) {
 				break
 			}
+			// El buzón de las tareas lo llama la máquina que las ejecuta, sin cookie: la autentican su token y la prueba DPoP.
+			if strings.HasPrefix(r.URL.Path, tasks.OutboxPrefix) {
+				break
+			}
 			// La baja del correo se aplica sin sesión ni cookie (un clic desde el cliente de correo): la autoriza el token firmado.
-			if r.URL.Path == notify.UnsubscribePath {
+			if r.URL.Path == notify.UnsubscribePath || r.URL.Path == statusUnsubPath {
 				break
 			}
 			// El ACS de SAML recibe el POST del proveedor de identidad, de otro origen por definición: samlACS no procesa una petición de
@@ -777,8 +909,16 @@ func (s *Server) project(h func(http.ResponseWriter, *http.Request, ProjectRef, 
 			s.fail(w, r, http.StatusServiceUnavailable, "No pudimos abrir el proyecto", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
 			return
 		}
+		if errors.Is(err, pgx.ErrNoRows) && s.movedProject(w, r, org, actorOf(up)) {
+			return // se traspasó: la dirección vieja lleva a la nueva a quien puede verlo
+		}
 		if err != nil || !s.canView(r.Context(), p, up) {
 			s.notFound(w, r) // lo privado responde como lo que no existe, con sesión y sin ella
+			return
+		}
+		// Sección apagada: ni se lee ni se escribe. Va después de canView, así quien no ve el proyecto recibe lo de siempre.
+		if sec, off := secciones.FirstOff(p, secciones.Web(r.Pattern)); off {
+			s.sectionOff(w, r, sec)
 			return
 		}
 		if p.JigdDoubtMs != nil && r.URL.Path != "/"+r.PathValue("org")+"/"+r.PathValue("proj")+"/enlace" { // en duda (solo llegan sus dueños): primero se decide
@@ -797,9 +937,10 @@ func (s *Server) project(h func(http.ResponseWriter, *http.Request, ProjectRef, 
 			s.fail(w, r, http.StatusForbidden, "Este proyecto está archivado", "Un proyecto archivado es de solo lectura. Quien es dueño puede reabrirlo en Ajustes → Avanzado.")
 			return
 		}
-		r = s.withProjectModBadge(r, p, up) // contador de reportes y apelaciones en el menú de quien modera (moderacion_sanciones.go)
-		r = s.withNav(r, p)                 // cifras de las pestañas (navegacion.go)
-		r = s.withReadable(r, up)           // qué otros proyectos lee quien mira, para enlazar `otro#12` solo si puede (issues_entre_proyectos.go)
+		r = s.withProjectModBadge(r, p, up)                   // contador de reportes y apelaciones en el menú de quien modera (moderacion_sanciones.go)
+		r = s.withNav(r, p)                                   // cifras de las pestañas (navegacion.go)
+		r = s.withFreeze(r, ProjectRef{Org: org, Project: p}) // aviso de congelación (congelacion.go)
+		r = s.withReadable(r, up)                             // qué otros proyectos lee quien mira, para enlazar `otro#12` solo si puede (issues_entre_proyectos.go)
 		ref := ProjectRef{Org: org, Project: p}
 		if p.Visibility != authz.VisPublic {
 			w = &sinGuardar{ResponseWriter: w}
@@ -851,12 +992,17 @@ func (s *Server) syncProjects(ctx context.Context) error {
 		if err != nil {
 			return struct{}{}, err
 		}
+		// La dirección que dejó libre un proyecto traspasado está reservada: un proyecto de jig con ese nombre no se registra aquí.
+		moved, err := s.q.ListRedirectSlugs(all, s.org.ID)
+		if err != nil {
+			return struct{}{}, err
+		}
 		// Lo ya registrado, en cualquier organización: una segunda fila privada aquí impediría abrirlo en jig.
 		projects, err := s.q.ListAllProjects(all)
 		if err != nil {
 			return struct{}{}, err
 		}
-		for _, n := range append(reserved, importing...) {
+		for _, n := range slices.Concat(reserved, importing, moved) {
 			skip[n] = true
 		}
 		for _, p := range projects {
@@ -919,6 +1065,8 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, c te
 	}
 	r = s.withBadge(r)
 	r = s.withLoginAlerts(r)
+	r = r.WithContext(context.WithValue(r.Context(), ctxNotice{}, s.gate.State(r.Context()).Banner()))
+	r = s.withAnnouncement(r)
 	r = s.conResponsables(r)
 	// Se pinta entero antes de responder: si una plantilla entra en pánico, sale la página de error y no media página con un 200.
 	var page bytes.Buffer
@@ -936,11 +1084,17 @@ func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// notFoundHead es el título de esa página, que además lleva su dibujo (errorPage).
+const notFoundHead = "No encontramos esa página"
+
 // notFound es la misma página para lo que no existe y para lo que no se puede ver. Sin sesión ofrece entrar y volver a la
 // misma dirección (volver.go).
 func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
+	if s.networkWall(w, r) {
+		return
+	}
 	const detail = "La dirección no existe o no tienes acceso. "
-	vm := s.errorVM(r, http.StatusNotFound, "No encontramos esa página", detail+"Revisa que esté bien escrita.", "")
+	vm := s.errorVM(r, http.StatusNotFound, notFoundHead, detail+"Revisa que esté bien escrita.", "")
 	if vm.User == nil && htmxWrite(r) { // en un proyecto privado, sin sesión el envío acaba aquí
 		s.toLogin(w, r)
 		return
@@ -1041,3 +1195,6 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	}
 	s.writeJSON(w, code, out)
 }
+
+// ctxNotice lleva hasta la plantilla el aviso del mantenimiento.
+type ctxNotice struct{}

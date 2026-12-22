@@ -91,7 +91,7 @@ func KnownByKey(key string) (Issuer, bool) {
 
 // Grantable son las acciones que una política puede dar: lo que un trabajo de CI necesita. Nunca aprobar zonas protegidas ni
 // ajustar el proyecto, y tampoco crear proyectos ni ver la organización.
-var Grantable = []authz.Action{authz.ProjectRead, authz.ProjectComment, authz.ProjectPropose, authz.ProjectLand, authz.ProjectChecks}
+var Grantable = []authz.Action{authz.ProjectRead, authz.ProjectComment, authz.ProjectPropose, authz.ProjectLand, authz.ProjectChecks, authz.ProjectDeploy, authz.PackageRead, authz.PackagePublish}
 
 // IsGrantable dice si una política puede dar esa acción.
 func IsGrantable(a authz.Action) bool {

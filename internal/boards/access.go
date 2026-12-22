@@ -26,7 +26,8 @@ func (a Access) CanRead(ctx context.Context, actor authz.Actor, b Board) bool {
 	}
 	switch b.Visibility {
 	case authz.VisPublic:
-		return true
+		// Público no quiere decir fuera de la organización: a quien ella deja fuera tampoco se lo enseña con su cuenta.
+		return a.Authz.SeesPublic(ctx, actor, b.OrgID)
 	case authz.VisInternal:
 		return a.Authz.Can(ctx, actor, authz.OrgRead, authz.OrgRes(b.OrgID))
 	}
@@ -39,6 +40,12 @@ func (a Access) CanRead(ctx context.Context, actor authz.Actor, b Board) bool {
 // CanEdit dice si el actor puede cambiar el tablero.
 func (a Access) CanEdit(ctx context.Context, actor authz.Actor, orgID uuid.UUID) bool {
 	return a.Authz.Can(ctx, actor, authz.OrgProjectCreate, authz.OrgRes(orgID))
+}
+
+// CanKeepViews dice si el actor guarda vistas suyas en el tablero: una persona que lo puede leer y a la que la organización
+// trata como quien es (fuera de sus redes cuenta como nadie: lee lo público y no guarda nada). Sin esto no las ve.
+func (a Access) CanKeepViews(ctx context.Context, actor authz.Actor, b Board) bool {
+	return a.CanRead(ctx, actor, b) && a.Authz.KeepsOwn(ctx, actor, b.OrgID)
 }
 
 // Readable arma la función que dice qué proyectos puede leer el actor (los ítems de los demás no salen).

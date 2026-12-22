@@ -228,11 +228,8 @@ func TestBloqueoPorIntentos(t *testing.T) {
 	if _, err := e.svc.Verify(ctx, e.user, e.code(t, enr, 0), "ip"); !errors.As(err, &locked) {
 		t.Fatalf("el código bueno tampoco pasa bloqueado: %v", err)
 	}
-	if _, err := e.svc.Verify(ctx, e.user, codes[0], "ip"); !errors.As(err, &locked) {
-		t.Fatalf("ni el de recuperación: %v", err)
-	}
-	if st, _ := e.svc.Status(ctx, e.user.ID); st.RecoveryLeft != 10 {
-		t.Fatal("bloqueado no gasta códigos")
+	if m, err := e.svc.Verify(ctx, e.user, codes[0], "ip"); err != nil || m != twofactor.MethodRecovery {
+		t.Fatalf("el de recuperación sí pasa: %v %v", m, err)
 	}
 	rows, _ := e.q.ListAuditForActor(ctx, store.ListAuditForActorParams{ActorID: &e.user.ID, ID: 1 << 62, Limit: 50})
 	var lockedAudit bool
@@ -249,6 +246,87 @@ func TestBloqueoPorIntentos(t *testing.T) {
 	}
 	if _, err := e.svc.Verify(ctx, e.user, "000000", "ip"); !errors.Is(err, twofactor.ErrInvalidCode) {
 		t.Fatalf("un fallo suelto no bloquea: %v", err)
+	}
+}
+
+// La espera crece con los fallos del día, el día tiene tope y solo el primer bloqueo avisa.
+func TestEscalaYTopeDiario(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	enr, codes := e.enable(t)
+	var locked *twofactor.LockedError
+	for _, want := range []time.Duration{twofactor.LockFor, twofactor.LockForSecond, twofactor.LockForLong, 0} {
+		for i := 1; i < twofactor.MaxAttempts; i++ {
+			if _, err := e.svc.Verify(ctx, e.user, "000000", "ip"); !errors.Is(err, twofactor.ErrInvalidCode) {
+				t.Fatalf("intento %d: %v", i, err)
+			}
+		}
+		if _, err := e.svc.Verify(ctx, e.user, "000000", "ip"); !errors.As(err, &locked) {
+			t.Fatalf("el quinto bloquea: %v", err)
+		}
+		if want != 0 {
+			if locked.In != want {
+				t.Fatalf("espera %v, quería %v", locked.In, want)
+			}
+			e.now = e.now.Add(want + time.Second)
+		}
+	}
+	if locked.In < 22*time.Hour {
+		t.Fatalf("con 20 fallos se espera al fin del día: %v", locked.In)
+	}
+	if m, err := e.svc.Verify(ctx, e.user, codes[0], "ip"); err != nil || m != twofactor.MethodRecovery {
+		t.Fatalf("la salida sigue abierta: %v %v", m, err)
+	}
+	rows, _ := e.q.ListAuditForActor(ctx, store.ListAuditForActorParams{ActorID: &e.user.ID, ID: 1 << 62, Limit: 100})
+	n := map[string]int{}
+	for _, r := range rows {
+		n[r.Action]++
+	}
+	if n[audit.TOTPLocked] != 1 || n[audit.TOTPLockedQuiet] != 3 {
+		t.Fatalf("avisos %d, bloqueos sin aviso %d", n[audit.TOTPLocked], n[audit.TOTPLockedQuiet])
+	}
+	e.now = e.now.Add(locked.In + time.Second)
+	if _, err := e.svc.Verify(ctx, e.user, e.code(t, enr, 0), "ip"); err != nil {
+		t.Fatalf("pasado el día vuelve a valer: %v", err)
+	}
+}
+
+// El freno de recuperación es por conexión: quien falla desde otra no deja fuera a la persona.
+func TestFrenoDeRecuperacion(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	_, codes := e.enable(t)
+	var locked *twofactor.LockedError
+	for i := 1; i <= twofactor.MaxAttempts; i++ {
+		_, err := e.svc.Verify(ctx, e.user, "2222-2222-2222-2222", "203.0.113.9")
+		if errors.As(err, &locked) != (i == twofactor.MaxAttempts) {
+			t.Fatalf("intento %d: %v", i, err)
+		}
+	}
+	if _, err := e.svc.Verify(ctx, e.user, codes[0], "203.0.113.9"); !errors.As(err, &locked) {
+		t.Fatalf("la conexión frenada espera: %v", err)
+	}
+	if _, err := e.svc.Verify(ctx, e.user, codes[0], "198.51.100.7"); err != nil {
+		t.Fatalf("desde otra conexión sí: %v", err)
+	}
+}
+
+// En el alta se frenan los fallos seguidos, pero no cuentan para el día ni avisan: quien está en ella ya ve el secreto.
+func TestElAltaNoCuentaParaElDia(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, err := e.svc.Begin(ctx, e.user); err != nil {
+		t.Fatal(err)
+	}
+	var locked *twofactor.LockedError
+	for i := 1; i <= twofactor.MaxAttempts; i++ {
+		_, err := e.svc.Confirm(ctx, e.user, "000000", "ip")
+		if errors.As(err, &locked) != (i == twofactor.MaxAttempts) {
+			t.Fatalf("intento %d: %v", i, err)
+		}
+	}
+	if row, err := e.q.GetUserTOTP(ctx, e.user.ID); err != nil || row.DayFailures != 0 || row.AlertedAt.Valid {
+		t.Fatalf("el alta no cuenta para el día: %+v %v", row, err)
 	}
 }
 

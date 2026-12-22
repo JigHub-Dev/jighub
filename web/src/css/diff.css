@@ -1,5 +1,5 @@
 /*
- * Isla del diff. Lista de archivos a la izquierda, diff unificado virtualizado a la derecha (filas de 24 px).
+ * Isla del diff. Lista de archivos a la izquierda, diff virtualizado a la derecha (filas de 24 px), unificado o en dos columnas.
  * Se carga bajo demanda junto con diff.js. Agregado y borrado llevan signo y gutter además del color.
  */
 
@@ -38,14 +38,14 @@
 /* Archivos vistos: la casilla es el estado (y lleva su texto); el nombre pierde peso, no contraste. */
 .dl-vistos { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--texto-2) }
 .dl-vistos + .dl-cerrar { margin-left: var(--e2) }
-.dl-visto, .dv-visto input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accion); cursor: pointer }
+.dl-visto, .dv-visto input, .dv-esp input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accion); cursor: pointer }
 /* La de la lista va dentro de una fila pulsable: 24 px para no abrir el archivo al fallar (WCAG 2.5.8). */
 .dl-visto { width: 24px; height: 24px }
 .dl-item[data-visto='si'] .dl-nom { font-weight: 400; color: var(--texto-2) }
-.dv-visto { flex: none; display: inline-flex; align-items: center; gap: var(--e2); min-height: 32px; padding: 0 var(--e3); border: 1px solid var(--borde-control); border-radius: var(--r-control); background: var(--sup-panel); font-size: var(--t-pequeno); cursor: pointer; user-select: none }
-.dv-visto:hover { background: var(--sup-hover) }
-.dv-visto:has(input:checked) { background: var(--accion-suave); color: var(--accion-texto); border-color: transparent }
-.dv-visto:has(:focus-visible) { outline: 2px solid var(--foco); outline-offset: 1px }
+.dv-visto, .dv-esp { flex: none; display: inline-flex; align-items: center; gap: var(--e2); min-height: 32px; padding: 0 var(--e3); border: 1px solid var(--borde-control); border-radius: var(--r-control); background: var(--sup-panel); font-size: var(--t-pequeno); cursor: pointer; user-select: none }
+.dv-visto:hover, .dv-esp:hover { background: var(--sup-hover) }
+.dv-visto:has(input:checked), .dv-esp:has(input:checked) { background: var(--accion-suave); color: var(--accion-texto); border-color: transparent }
+.dv-visto:has(:focus-visible), .dv-esp:has(:focus-visible) { outline: 2px solid var(--foco); outline-offset: 1px }
 .dl-nada { padding: var(--e4) var(--e3); color: var(--texto-3); font-size: var(--t-pequeno) }
 
 /* ---------- vista del archivo ---------- */
@@ -76,6 +76,11 @@
 .f-add { background-color: var(--diff-add-fondo) }
 .f-del { background-color: var(--diff-del-fondo) }
 .f.cur { box-shadow: inset 0 0 0 2px var(--foco) }
+/* Rangos: la barra junto a los números marca lo comentado; al elegir, además, se tiñen los números. */
+.f.marca .g, .f.elegida .g { box-shadow: inset 3px 0 0 var(--accion) }
+.f.elegida .no, .f.elegida .sg { background: var(--accion-suave); color: var(--accion-texto) }
+@media (pointer: fine) { .dv-scroll[data-rango] .no:not(:empty) { cursor: pointer } }
+.dv-scroll[data-arrastra] .c { user-select: none; -webkit-user-select: none }
 .g { position: sticky; left: 0; z-index: 2; display: flex; flex: none; background-color: inherit }
 .f-ctx .g { background-color: var(--sup-panel) }
 .no { width: 52px; padding-right: 12px; text-align: right; color: var(--texto-3); font-size: 12px; user-select: none; -webkit-user-select: none }
@@ -83,6 +88,18 @@
 .f-add .no, .f-add .sg { background: var(--diff-add-gutter); color: var(--diff-add-texto) }
 .f-del .no, .f-del .sg { background: var(--diff-del-gutter); color: var(--diff-del-texto) }
 .f-add .no.v, .f-del .no.v { color: transparent }
+/* Lo que dicen los informes de análisis, en el número de la línea como queda: las mismas señales que la vista de archivo. */
+.f.an-cubierta .no.an { background: var(--ok-fondo); color: var(--ok-texto) }
+.f.an-sin-cubrir .no.an { background: var(--peligro-fondo); color: var(--peligro-texto); box-shadow: inset -3px 0 0 var(--peligro-texto) }
+.f.an-res .no.an { font-weight: 700; text-decoration: underline wavy; background: var(--aviso-fondo); color: var(--aviso-texto) }
+/* Los resultados, bajo su línea; en dos columnas, bajo la de la derecha. Sin márgenes: la isla mide su alto. */
+.an-nota { position: sticky; left: 0; box-sizing: border-box; padding: var(--e2) var(--e3) var(--e2) 76px; background: var(--sup-panel-2); border-block: 1px solid var(--borde); font: 400 var(--t-pequeno)/1.5 var(--f-ui); white-space: normal; overflow-wrap: anywhere }
+.an-nota p { margin: 0 }
+.an-nota .peligro { color: var(--peligro-texto) }
+.an-nota .aviso { color: var(--aviso-texto) }
+@container diff (max-width: 760px) { .an-nota { padding-left: var(--e3) } }
+.an-par { position: sticky; left: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.an-par > .an-nota { grid-column: 2; position: static; min-width: 0; padding-left: var(--e3) }
 .c { flex: 1; min-width: 0; padding: 0 var(--e4) 0 8px; white-space: pre; color: var(--texto) }
 /* Color de sintaxis (lo manda el servidor por tramos): los mismos tokens que la vista de archivo (codigo.css). */
 .c .hl-k { color: var(--sx-clave) } .c .hl-m { color: var(--sx-numero) } .c .hl-kt { color: var(--sx-tipo) }
@@ -104,6 +121,22 @@
 .pl > span { position: sticky; left: 76px; display: inline-flex; align-items: center; gap: var(--e2) }
 .pl:hover { background: var(--sup-activa) }
 .pl .i { width: 14px; height: 14px }
+
+/* ---------- dos columnas: antes a la izquierda, después a la derecha ---------- */
+/* El lienzo sobra por la derecha lo que la línea más larga no cabe en media vista; las filas se quedan quietas (sticky) y el
+   desplazamiento (--dx, lo pone la isla) corre el texto de las dos columnas bajo números fijos. */
+.dv-lienzo.dos { --g: 100px; width: calc(100% + max(0px, var(--tx) + var(--g) - 50%)); font-family: var(--f-codigo); font-size: var(--t-codigo) }
+.par { position: sticky; left: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); height: 24px }
+.par > * { min-width: 0 }
+.par > [data-lado='n'], .cm-par > :last-child { border-left: 1px solid var(--borde) }
+.par .c { overflow: hidden }
+.par .tx { display: inline-block; transform: translateX(calc(-1 * var(--dx, 0px))) }
+.hueco { background: var(--sup-panel-2) }
+.dv-scroll[data-sel='o'] .par > [data-lado='n'] .c, .dv-scroll[data-sel='n'] .par > [data-lado='o'] .c { user-select: none; -webkit-user-select: none }
+/* La barra con el conmutador se parte antes que dejar sin sitio a la ruta. */
+.dv-barra:has(.dv-modo), .dv-barra:has(.dv-esp) { flex-wrap: wrap; row-gap: var(--e1) }
+.dv-barra:has(.dv-modo) .dv-ruta, .dv-barra:has(.dv-esp) .dv-ruta { min-width: 220px }
+.dv-modo { flex: none }
 
 /* ---------- etiqueta de motivo por línea (flotante: solo sombra) ---------- */
 .dv-why {
@@ -144,8 +177,8 @@
 }
 @media (max-width: 700px), (pointer: coarse) {
   .dl-item { height: 44px }
-  .dv-visto input { width: 22px; height: 22px }
-  .dv-visto { min-height: 44px }
+  .dv-visto input, .dv-esp input { width: 22px; height: 22px }
+  .dv-visto, .dv-esp { min-height: 44px }
   .dl-filtro input, .dv-busca input { height: 44px }
 }
 
@@ -158,7 +191,7 @@
   .dv-visto { margin-left: auto }
   .dv-busca { flex: 1 0 100%; padding-bottom: var(--e1) }
   .dv-busca input { flex: 1; min-width: 0; width: auto }
-  .f:not(.f-del) .g > .no:nth-of-type(1), .f-del .g > .no:nth-of-type(2) { display: none }
+  .dv-ventana > .f:not(.f-del) .g > .no:nth-of-type(1), .dv-ventana > .f-del .g > .no:nth-of-type(2) { display: none }
 }
 
 /* El contenedor de las @container es el padre de .diff: una consulta no puede cambiar el estilo de su propio contenedor. */
@@ -175,17 +208,28 @@
 @media (pointer: coarse) {
   .cm-mas { opacity: 1; width: 24px; height: 24px; top: 0; background: transparent; color: var(--accion-texto); box-shadow: inset 0 0 0 1px var(--borde-fuerte) }
   .dv:has(.cm-mas) .g { padding-left: 30px } /* sitio propio: el botón siempre visible no tapa el número */
+  .dv:has(.cm-mas) .dv-lienzo.dos { --g: 130px }
 }
 .cm-col { position: sticky; left: 0; box-sizing: border-box; display: grid; gap: var(--e2); padding: var(--e2) var(--e3) var(--e3) 76px; background: var(--sup-panel-2); border-block: 1px solid var(--borde); font: 400 var(--t-cuerpo)/1.5 var(--f-ui); white-space: normal; tab-size: 4 }
 @container diff (max-width: 760px) { .cm-col { padding-left: var(--e3) } }
 .cm-col .hilo { background: var(--sup-panel) }
+/* En dos columnas cada hilo cuelga bajo la suya, a media vista. */
+.cm-par { position: sticky; left: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.cm-par > .cm-col { position: static; min-width: 0; align-content: start; padding-left: var(--e3) }
+.cm-vacio { background: var(--sup-panel-2); border-block: 1px solid var(--borde) }
 .cm-col .hilo-resuelto { background: var(--sup-panel-2) }
 .cm-resuelto { display: flex; align-items: center; gap: var(--e2); padding: var(--e1) var(--e4); border-bottom: 1px solid var(--borde); color: var(--ok-texto); font-size: var(--t-pequeno) }
 .cm-form { display: flex; flex-direction: column; gap: var(--e2); width: 100% }
 .cm-form textarea { min-height: 72px }
 .cm-form .composer-ayuda { font-size: var(--t-micro); color: var(--texto-3) }
 .cm-form .form-acciones { flex-wrap: wrap }
+@media (max-width: 700px), (pointer: coarse) { .cm-form .btn, .lote .btn { min-height: 44px } }
 .cm-nuevo .hilo-pie { border-top: 0 }
+.cm-rango { padding: var(--e1) var(--e4); border-bottom: 1px solid var(--borde); color: var(--texto-2); font-size: var(--t-pequeno); font-variant-numeric: tabular-nums }
+.cm-desde { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); width: 100%; font-size: var(--t-pequeno); color: var(--texto-2) }
+.cm-desde input { width: 9ch; min-height: 32px; font-variant-numeric: tabular-nums }
+.cm-desde-nota { width: 100%; margin: 0; font-size: var(--t-micro) }
+@media (max-width: 700px), (pointer: coarse) { .cm-desde input { min-height: 44px } }
 /* revisión por lotes: comentario pendiente (solo lo ve su autor) y el panel fijo para enviarla */
 .com-pendiente { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: var(--r-pildora); background: var(--aviso-fondo); color: var(--aviso-texto); font-size: var(--t-micro); font-weight: 600 }
 .com-pendiente .i { width: 12px; height: 12px }
@@ -202,3 +246,78 @@
 .lote textarea { min-height: 72px }
 @container diff (max-width: 760px) { .lote { right: var(--e2); bottom: var(--e2); width: calc(100% - 16px) } }
 .cm-aviso { position: absolute; z-index: 30; top: var(--e3); right: var(--e3); display: flex; align-items: center; gap: var(--e2); max-width: min(420px, calc(100% - 24px)); padding: var(--e2) var(--e3); border-radius: var(--r-control); background: var(--peligro-fondo); color: var(--peligro-texto); box-shadow: var(--sombra-flotante); font-size: var(--t-pequeno) }
+.cm-aviso-nota { background: var(--sup-panel); color: var(--texto); border: 1px solid var(--borde-fuerte) }
+
+/* ---------- conmutador con botones (el de codigo.css es de enlaces) ---------- */
+.conmutador button { min-height: 28px; padding: 3px var(--e3); border: 0; border-radius: var(--r-fila); background: none; color: var(--texto-2); font-size: var(--t-pequeno); font-weight: 500; cursor: pointer }
+.conmutador button:hover { color: var(--texto) }
+.conmutador button[aria-pressed='true'] { background: var(--sup-panel); color: var(--texto); box-shadow: 0 0 0 1px var(--borde) }
+.conmutador button:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px }
+
+/* ---------- comparar imágenes (imagenes.jsx) ---------- */
+.cimg { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--e3); padding: var(--e4) }
+.cimg-dicho { color: var(--texto-2); font-size: var(--t-pequeno) }
+.cimg-mandos { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e4) }
+.cimg-control { display: flex; flex: 1; align-items: center; gap: var(--e2); min-width: 200px; max-width: 360px; font-size: var(--t-pequeno); color: var(--texto-2) }
+.cimg-control input { flex: 1; min-width: 0; height: 32px; margin: 0; accent-color: var(--accion); cursor: pointer }
+/* Dos columnas. Al superponer, los rótulos se quedan arriba, uno en cada columna, y las dos capas comparten la fila de abajo. */
+.cimg-lienzo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--e2) var(--e4) }
+.cimg-lienzo[data-lados='1'] { grid-template-columns: minmax(0, 1fr) }
+.cimg-lado { display: flex; flex-direction: column; gap: var(--e2); min-width: 0; margin: 0 }
+.cimg-lado figcaption { display: flex; flex-wrap: wrap; gap: 0 var(--e2); justify-content: center; font-size: var(--t-pequeno); color: var(--texto-2); font-variant-numeric: tabular-nums }
+.cimg-lado figcaption b { color: var(--texto); font-weight: 600 }
+.cimg-capa { align-self: center; width: 100%; max-width: min(var(--cimg-ancho), calc(70vh * var(--cimg-razon))); aspect-ratio: var(--cimg-razon); background: repeating-conic-gradient(var(--sup-panel-2) 0 25%, var(--sup-panel) 0 50%) 0 0 / 20px 20px }
+.cimg-capa img { display: block; max-width: 100%; height: auto }
+.cimg-capa.cimg-nota { display: grid; place-items: center; aspect-ratio: auto; min-height: 120px; max-width: 420px; padding: var(--e4); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel-2); text-align: center; font-size: var(--t-pequeno); color: var(--texto-2) }
+.cimg-nota > div { display: flex; flex-direction: column; align-items: center; gap: var(--e2) }
+.cimg-lienzo:is([data-modo='superpuesta'], [data-modo='cortina']) .cimg-lado { display: contents }
+.cimg-lienzo:is([data-modo='superpuesta'], [data-modo='cortina']) .cimg-antes figcaption { grid-area: 1 / 1 }
+.cimg-lienzo:is([data-modo='superpuesta'], [data-modo='cortina']) .cimg-despues figcaption { grid-area: 1 / 2 }
+.cimg-lienzo:is([data-modo='superpuesta'], [data-modo='cortina']) :is(.cimg-capa, .cimg-linea) { grid-area: 2 / 1 / 3 / -1; justify-self: center }
+.cimg-lienzo[data-modo='superpuesta'] .cimg-despues .cimg-capa { background: none }
+.cimg-lienzo[data-modo='cortina'] .cimg-antes .cimg-capa { clip-path: inset(0 calc(100% - var(--cimg-pos)) 0 0) }
+.cimg-lienzo[data-modo='cortina'] .cimg-despues .cimg-capa { clip-path: inset(0 0 0 var(--cimg-pos)) }
+.cimg-linea { position: relative; align-self: stretch; width: 100%; max-width: min(var(--cimg-ancho), calc(70vh * var(--cimg-razon))); pointer-events: none }
+.cimg-linea::after { content: ''; position: absolute; top: 0; bottom: 0; left: var(--cimg-pos); width: 2px; margin-left: -1px; background: var(--accion); box-shadow: 0 0 0 1px var(--sup-panel) }
+@container diff (max-width: 760px) {
+  .cimg { padding: var(--e3) }
+  .cimg-lienzo[data-modo='lado'] { grid-template-columns: minmax(0, 1fr) }
+}
+@media (max-width: 700px), (pointer: coarse) {
+  .conmutador button, .cimg-control input { min-height: 44px }
+}
+
+/* Hilos cuya línea ya no está en la versión actual: aparte, sobre el diff. */
+.dv-viejos { flex: none; max-height: 45%; overflow: auto; padding: var(--e2) var(--e3); border-bottom: 1px solid var(--borde); background: var(--sup-panel-2); font-size: var(--t-pequeno) }
+.dv-viejos > summary { cursor: pointer; min-height: 24px; align-content: center }
+.dv-viejo { display: grid; gap: var(--e1); margin-top: var(--e2); max-width: 90ch }
+.dv-viejo-codigo { margin: 0; padding: var(--e2); overflow-x: auto; border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel); font-family: var(--f-codigo); line-height: 1.5 }
+.dv-viejo-codigo .sel { display: inline-block; min-width: 100%; font-weight: 600 }
+
+/* ---------- comparar por celdas (celdas.jsx) ---------- */
+.cel { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--e3); padding: var(--e4) }
+.cel-resumen { font-weight: 600 }
+.cel-nota { color: var(--texto-2); font-size: var(--t-pequeno) }
+.cel-marco { overflow: auto; flex: none; max-width: 100% }
+.cel-tabla { border-collapse: collapse; font-size: var(--t-pequeno) }
+.cel-tabla th, .cel-tabla td { padding: 4px var(--e2); border: 1px solid var(--borde); text-align: left; vertical-align: top; max-width: 420px; white-space: pre-wrap; overflow-wrap: anywhere }
+.cel-tabla thead th { background: var(--sup-panel-2); font-weight: 600 }
+.cel-tabla .cel-n { color: var(--texto-2); font-variant-numeric: tabular-nums; text-align: right }
+.cel-tabla tr[data-op='add'] > *, .cel-tabla [data-op='add'] { background: var(--diff-add-fondo) }
+.cel-tabla tr[data-op='del'] > *, .cel-tabla [data-op='del'] { background: var(--diff-del-fondo) }
+.cel-tabla del, .cel-tabla ins { display: block; text-decoration-thickness: 1px }
+.cel-tabla del { background: var(--diff-del-fondo); color: var(--diff-del-texto) }
+.cel-tabla ins { background: var(--diff-add-fondo); color: var(--diff-add-texto); text-decoration: none }
+.cel-hueco { color: var(--texto-2); font-size: var(--t-pequeno); text-align: center }
+.cel-celdas { display: flex; flex-direction: column; gap: var(--e3); margin: 0; padding: 0; list-style: none }
+.cel-celda { display: flex; flex-direction: column; gap: var(--e2); padding: var(--e3); border: 1px solid var(--borde); border-radius: var(--r-control) }
+.cel-celda h3 { margin: 0; font-size: var(--t-pequeno); font-weight: 600 }
+.cel-codigo { margin: 0; overflow-x: auto; font-family: var(--f-codigo); font-size: var(--t-pequeno); white-space: pre-wrap; overflow-wrap: anywhere }
+.cel-codigo[data-clase='error'] { color: var(--peligro-texto) }
+.cel-linea { display: block }
+.cel-linea[data-op='add'] { background: var(--diff-add-fondo) }
+.cel-linea[data-op='del'] { background: var(--diff-del-fondo) }
+.cel-salidas { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--e3) }
+.cel-lado { display: flex; flex-direction: column; gap: var(--e2); min-width: 0 }
+.cel-lado h4 { margin: 0; font-size: var(--t-pequeno); font-weight: 600; color: var(--texto-2) }
+.cel-lado img { max-width: 100%; height: auto; align-self: flex-start }

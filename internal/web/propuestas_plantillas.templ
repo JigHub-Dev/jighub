@@ -1,0 +1,39 @@
+package web
+
+import "jighub/internal/community"
+
+// propTemplateChoice es la lista de plantillas del formulario de una propuesta nueva. El botón envía el formulario entero, así
+// lo escrito vuelve tal cual.
+templ propTemplateChoice(vm PropFormVM) {
+	<fieldset class="campo prop-plantillas">
+		<legend>Plantilla de la descripción</legend>
+		for _, t := range vm.Templates {
+			@propTemplateOption(t.Slug, t.Name, t.About, vm.TemplateSlug == t.Slug)
+		}
+		@propTemplateOption(community.NoProposalTemplate, "Sin plantilla", "", vm.TemplateSlug == community.NoProposalTemplate)
+		<div>
+			<button class="btn btn-secundario btn-pequeno" type="submit" name="usar_plantilla" value="1" formnovalidate>Usar esta plantilla</button>
+		</div>
+		if vm.TemplateNotice != "" {
+			<p class="campo-ayuda" role="status">{ vm.TemplateNotice }</p>
+		}
+		if vm.TemplateOffered != "" {
+			<details class="prop-plantilla-texto">
+				<summary>Ver el texto de la plantilla para copiar lo que sirva</summary>
+				<pre tabindex="0">{ vm.TemplateOffered }</pre>
+			</details>
+		}
+	</fieldset>
+}
+
+templ propTemplateOption(slug, name, about string, checked bool) {
+	<label class="prop-plantilla">
+		<input type="radio" name="plantilla" value={ slug } checked?={ checked }/>
+		<span>
+			{ name }
+			if about != "" {
+				<span class="mut">{ about }</span>
+			}
+		</span>
+	</label>
+}

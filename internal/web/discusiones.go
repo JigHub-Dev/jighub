@@ -16,6 +16,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/labels"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
 )
@@ -35,13 +36,15 @@ func (s *Server) registerDiscusiones(p *http.ServeMux) {
 	p.HandleFunc("POST /{org}/{proj}/discusiones/{n}/respuesta", s.project(s.writer(authz.ProjectComment, s.discussionAnswer)))
 	p.HandleFunc("GET /{org}/{proj}/discusiones/{n}/reportar", s.project(s.reportDiscussionForm))
 	p.HandleFunc("POST /{org}/{proj}/discusiones/{n}/reportar", s.project(s.reportDiscussionPost))
+	p.HandleFunc("POST /{org}/{proj}/discusiones/{n}/suscripcion", s.project(s.writer(authz.ProjectRead, s.discussionSubscription)))
+	p.HandleFunc("POST /{org}/{proj}/discusiones/{n}/etiquetas", s.project(s.writer(authz.ProjectLand, s.discussionLabel))) // discusiones_etiquetas.go
 	s.registerDiscusionesAvanzadas(p)
 }
 
 // discussionKind es el tipo de sujeto que se registra en el módulo de conversación.
 func discussionKind() conv.Kind {
 	return conv.Kind{
-		Name: "discussion", Label: "discusión",
+		Name: "discussion", Label: "discusión", Subscribable: true,
 		Ref:  func(key string) string { return "discusión #" + key },
 		Path: func(key string) string { return "/discusiones/" + key },
 		Exists: func(ctx context.Context, q store.Querier, projectID uuid.UUID, key string) (bool, error) {
@@ -113,13 +116,13 @@ type DiscRow struct {
 	Poll        bool
 	Issue       int // número del issue en que se convirtió; 0 si no
 	At          time.Time
+	Labels      []labels.Label
 }
 
 // DiscussionsVM es la lista de discusiones de un proyecto.
 type DiscussionsVM struct {
 	Page
 	Ref         ProjectRef
-	Off         bool
 	Cats        []CatVM
 	Active      string
 	State       string
@@ -133,6 +136,14 @@ type DiscussionsVM struct {
 	Sort        string        // "" (recientes) o "votos"
 	FeedHref    string        // feed Atom; solo proyectos públicos
 	AgentFilter AgentFilterVM // chip «Ocultar agentes»: oculta las discusiones de autores agentes (agentes_filtro.go)
+	Label       string        // etiqueta por la que se filtra; "" todas
+	AllLabels   []labels.Label
+}
+
+// withLabel es la misma lista filtrando por la etiqueta name ("" la quita), para armar sus enlaces.
+func (vm DiscussionsVM) withLabel(name string) DiscussionsVM {
+	vm.Label = name
+	return vm
 }
 
 const discPageSize = 25
@@ -143,11 +154,6 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref Proj
 	vm.Page = s.lite(w, r, ref, u, "discusiones", "Discusiones", Crumb{Label: "Discusiones"})
 	vm.CanModerate = s.canModerate(ctx, u, ref)
 	vm.CanSettings = vm.Page.CanSettings
-	if !ref.Project.DiscussionsOn {
-		vm.Off = true
-		s.render(w, r, http.StatusOK, discussionListView(vm))
-		return
-	}
 	if vm.State != "abierta" && vm.State != "cerrada" {
 		vm.State = ""
 	}
@@ -173,24 +179,36 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref Proj
 	if !known[vm.Active] {
 		vm.Active = ""
 	}
+	if vm.AllLabels, err = s.labels.Effective(ctx, convProject(ref)); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las etiquetas", err.Error())
+		return
+	}
+	if name := strings.TrimSpace(r.URL.Query().Get("etiqueta")); name != "" {
+		vm.Label = currentLabelName(vm.AllLabels, name)
+	}
 	page, _ := strconv.Atoi(r.URL.Query().Get("pagina"))
 	page = max(page, 1)
-	rows, err := s.q.ListDiscussions(ctx, store.ListDiscussionsParams{ProjectID: ref.Project.ID, Category: vm.Active, State: vm.State, ShowHidden: vm.CanModerate, Query: likeEscapeWeb(vm.Text), Sort: vm.Sort, HideAgents: vm.AgentFilter.On, Limit: discPageSize, Offset: int32((page - 1) * discPageSize)})
+	rows, err := s.q.ListDiscussions(ctx, store.ListDiscussionsParams{ProjectID: ref.Project.ID, Category: vm.Active, State: vm.State, ShowHidden: vm.CanModerate, Query: likeEscapeWeb(vm.Text), Sort: vm.Sort, HideAgents: vm.AgentFilter.On, Label: vm.Label, Limit: discPageSize, Offset: int32((page - 1) * discPageSize)})
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las discusiones", err.Error())
 		return
 	}
-	total, _ := s.q.CountDiscussions(ctx, store.CountDiscussionsParams{ProjectID: ref.Project.ID, Category: vm.Active, State: vm.State, ShowHidden: vm.CanModerate, Query: likeEscapeWeb(vm.Text), HideAgents: vm.AgentFilter.On})
+	total, _ := s.q.CountDiscussions(ctx, store.CountDiscussionsParams{ProjectID: ref.Project.ID, Category: vm.Active, State: vm.State, ShowHidden: vm.CanModerate, Query: likeEscapeWeb(vm.Text), HideAgents: vm.AgentFilter.On, Label: vm.Label})
 	vm.Total = int(total)
 	keys := make([]string, len(rows))
 	for i, d := range rows {
 		keys[i] = strconv.Itoa(int(d.Number))
 	}
 	counts, _ := s.conv.Counts(ctx, convProject(ref), "discussion", keys)
+	applied, err := s.labels.ForSubjects(ctx, convProject(ref), "discussion", keys)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las etiquetas", err.Error())
+		return
+	}
 	for i, d := range rows {
 		vm.Rows = append(vm.Rows, DiscRow{Number: d.Number, Title: d.Title, Href: ref.Base() + "/discusiones/" + keys[i], Category: d.CategoryName, Author: d.AuthorName, AuthorAgent: s.esAgente(ctx, d.AuthorName), AuthorID: d.AuthorID,
 			Comments: counts[keys[i]], Answered: d.AnswerCommentID != nil, Closed: d.State == "cerrada", Locked: d.Locked, Pinned: d.Pinned, Hidden: d.Hidden,
-			Question: d.CategoryKind == community.CatQuestion, Votes: int(d.Votes), Poll: d.Poll, At: d.LastActivityAt.Time})
+			Question: d.CategoryKind == community.CatQuestion, Votes: int(d.Votes), Poll: d.Poll, At: d.LastActivityAt.Time, Labels: applied[keys[i]]})
 		if d.ConvertedIssue != nil {
 			vm.Rows[len(vm.Rows)-1].Issue = int(*d.ConvertedIssue)
 		}
@@ -212,6 +230,9 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref Proj
 		if vm.AgentFilter.On {
 			q = append(q, agentsParam+"="+agentsHide)
 		}
+		if vm.Label != "" {
+			q = append(q, "etiqueta="+url.QueryEscape(vm.Label))
+		}
 		if p > 1 {
 			q = append(q, "pagina="+strconv.Itoa(p))
 		}
@@ -226,7 +247,7 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref Proj
 	if page*discPageSize < vm.Total {
 		vm.Next = link(page + 1)
 	}
-	if vm.Text == "" && vm.State == "" {
+	if vm.Text == "" && vm.State == "" && vm.Label == "" {
 		pathq := ref.Base() + "/discusiones"
 		if page > 1 {
 			pathq += "?pagina=" + strconv.Itoa(page)
@@ -309,6 +330,10 @@ func (s *Server) discussionCreate(w http.ResponseWriter, r *http.Request, ref Pr
 		s.finish(w, r, to, comErr(err), "")
 		return
 	}
+	// Quien la abre la sigue.
+	if err := s.conv.AutoSubscribe(ctx, discussionSubject(ref, d.Number), u.ID, conv.ReasonAuthor); err != nil {
+		slog.WarnContext(ctx, "quien abrió la discusión no quedó siguiéndola", "número", d.Number, "error", err)
+	}
 	if err := s.conv.SetDescription(conv.Charged(ctx), discussionSubject(ref, d.Number), convActor(u), body); err != nil {
 		slog.ErrorContext(ctx, "la discusión se abrió sin texto", "número", d.Number, "error", err)
 		s.finish(w, r, ref.Base()+"/discusiones/"+strconv.Itoa(int(d.Number)),
@@ -351,7 +376,18 @@ type DiscussionVM struct {
 	Converted     int // número del issue en que se convirtió; 0 si no
 	ConvertedHref string
 	CanConvert    bool
-	CanReopen     bool // false: bloqueada, o la cerró otra persona (D36)
+	CanReopen     bool   // false: bloqueada, o la cerró otra persona (D36)
+	Sub           string // conv.SubSubscribed, conv.SubMuted o "" (discusiones_seguir.go)
+	// Etiquetas (discusiones_etiquetas.go).
+	Labels    []labels.Label // puestas a esta discusión
+	Available []labels.Label // las que se pueden poner todavía
+	CanLabel  bool
+	// Cambiar de categoría y el issue del que salió (convertir_discusion.go).
+	FromIssue     int
+	FromIssueHref string // vacío si los issues están apagados
+	MoveTo        []CatVM
+	// La versión que anuncia (versiones_discusion.go); vacíos si no anuncia ninguna que quien mira pueda ver.
+	ReleaseTag, ReleaseHref string
 }
 
 func (s *Server) discussionView(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -390,10 +426,20 @@ func (s *Server) discussionView(w http.ResponseWriter, r *http.Request, ref Proj
 		viewer.FixedDescription = !vm.CanReopen
 		viewer.FixedComments = s.discussionRefusal(ctx, ref, *u, d, false) != nil
 	}
-	cv, err := s.conv.Load(ctx, discussionSubject(ref, n), viewer)
+	req := convRequest(r)
+	if d.AnswerCommentID != nil { // la respuesta marcada sale aunque quede en medio
+		req.Keep = []uuid.UUID{*d.AnswerCommentID}
+	}
+	cv, err := s.conv.LoadPage(ctx, discussionSubject(ref, n), viewer, req)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la conversación", err.Error())
 		return
+	}
+	if u != nil {
+		if vm.Sub, err = s.conv.SubscriptionOf(ctx, discussionSubject(ref, n), u.ID); err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus avisos", err.Error())
+			return
+		}
 	}
 	vm.DescHTML, vm.DescRaw = cv.Description.HTML, cv.Description.Raw
 	desc := vm.DescRaw
@@ -402,10 +448,20 @@ func (s *Server) discussionView(w http.ResponseWriter, r *http.Request, ref Proj
 	}
 	vm.Meta = s.metaProject(ref, u, "article", d.Title+" · "+ui.FullName(ref.Org.Slug, ref.Project.Slug), desc, base)
 	vm.CV = ChangeVM{Page: vm.Page, Base: base, X: ChangeConv{Conv: cv, CanComment: vm.CanReply, Emojis: conv.Emojis}}
+	vm.CV.X.Relaciones = s.relaciones(ctx, ref, u, discussionSubject(ref, n), cv, d.AuthorID)
 	if err := s.loadDiscussionExtras(ctx, &vm, u); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los votos", err.Error())
 		return
 	}
+	if err := s.loadDiscussionMoves(ctx, &vm); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las categorías", err.Error())
+		return
+	}
+	if err := s.loadDiscussionLabels(ctx, &vm, u); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las etiquetas", err.Error())
+		return
+	}
+	s.loadDiscussionRelease(r, &vm, u)
 	s.render(w, r, http.StatusOK, discussionView_(vm))
 }
 
@@ -532,7 +588,7 @@ func (s *Server) discussionState(w http.ResponseWriter, r *http.Request, ref Pro
 			msg = "Discusión desbloqueada."
 			err = s.q.SetDiscussionLocked(ctx, store.SetDiscussionLockedParams{ProjectID: d.ProjectID, Number: d.Number, Locked: false})
 		case "fijar":
-			msg = "Discusión fijada arriba."
+			msg = "Discusión fijada arriba de la lista y en el inicio del proyecto."
 			var pinned int64 // cero: está oculta, quizá desde hace un instante
 			pinned, err = s.q.SetDiscussionPinned(ctx, store.SetDiscussionPinnedParams{ProjectID: d.ProjectID, Number: d.Number, Pinned: true})
 			if err == nil && pinned == 0 {

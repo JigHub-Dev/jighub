@@ -162,15 +162,15 @@ SELECT ((SELECT count(*) FROM reports r WHERE r.project_id = @project_id AND r.s
 SELECT u.id FROM users u WHERE u.kind <> 'agent' AND u.disabled_at IS NULL AND (
     u.is_instance_admin
     OR EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = @org_id AND m.user_id = u.id AND (m.role = 'owner' OR (m.role = 'maintainer' AND @visibility::text <> 'private')))
-    OR EXISTS (SELECT 1 FROM project_roles pr WHERE pr.project_id = @project_id AND pr.user_id = u.id AND pr.role IN ('maintainer', 'owner'))
-    OR EXISTS (SELECT 1 FROM project_roles pr JOIN team_members tm ON tm.team_id = pr.team_id WHERE pr.project_id = @project_id AND tm.user_id = u.id AND pr.role IN ('maintainer', 'owner')));
+    OR EXISTS (SELECT 1 FROM project_roles_live pr WHERE pr.project_id = @project_id AND pr.user_id = u.id AND pr.role IN ('maintainer', 'owner'))
+    OR EXISTS (SELECT 1 FROM project_roles_live pr JOIN team_reach tm ON tm.team_id = pr.team_id WHERE pr.project_id = @project_id AND tm.user_id = u.id AND pr.role IN ('maintainer', 'owner')));
 
 -- ListProjectModerators sin quien solo entra por administrar la instalación: a quién cuenta una eliminación pedida (D111).
 -- name: ListProjectOwnModerators :many
 SELECT u.id FROM users u WHERE u.kind <> 'agent' AND u.disabled_at IS NULL AND (
     EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = @org_id AND m.user_id = u.id AND (m.role = 'owner' OR (m.role = 'maintainer' AND @visibility::text <> 'private')))
-    OR EXISTS (SELECT 1 FROM project_roles pr WHERE pr.project_id = @project_id AND pr.user_id = u.id AND pr.role IN ('maintainer', 'owner'))
-    OR EXISTS (SELECT 1 FROM project_roles pr JOIN team_members tm ON tm.team_id = pr.team_id WHERE pr.project_id = @project_id AND tm.user_id = u.id AND pr.role IN ('maintainer', 'owner')));
+    OR EXISTS (SELECT 1 FROM project_roles_live pr WHERE pr.project_id = @project_id AND pr.user_id = u.id AND pr.role IN ('maintainer', 'owner'))
+    OR EXISTS (SELECT 1 FROM project_roles_live pr JOIN team_reach tm ON tm.team_id = pr.team_id WHERE pr.project_id = @project_id AND tm.user_id = u.id AND pr.role IN ('maintainer', 'owner')));
 
 -- name: StrongestBlockingSanction :one
 SELECT * FROM sanctions

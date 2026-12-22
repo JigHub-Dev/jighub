@@ -147,6 +147,9 @@ templ activityRow(it ActivityItemVM) {
 					@ui.Icon("folders")
 					<div>
 						<b>Proyecto nuevo: <a href={ templ.SafeURL(it.Href) }>{ it.Project }</a></b>
+						if it.Topic != "" {
+							<small>Del tema <a href={ templ.SafeURL("/?tema=" + it.Topic) }>{ it.Topic }</a>, que sigues</small>
+						}
 						if it.Desc != "" {
 							<small>{ it.Desc }</small>
 						}

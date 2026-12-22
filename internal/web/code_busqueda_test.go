@@ -332,3 +332,26 @@ func TestTextSearchSaysWhenHistoryIsMissing(t *testing.T) {
 	mustContain(t, "historia incompleta", b, "Resultado parcial", "aún no está indexada del todo")
 	notContain(t, "historia incompleta", b, "No hay coincidencias")
 }
+
+// Una página de resultados no pesa más que su tope (con él cabe en lo que sigue apartado mientras se envía), y lo dice.
+func TestSearchPageIsBounded(t *testing.T) {
+	var wide strings.Builder
+	for i := range 2500 {
+		if i%5 == 0 {
+			wide.WriteString("x" + strings.Repeat(`"`, 300) + "\n")
+		} else {
+			wide.WriteString(strings.Repeat(`"`, 100) + "\n")
+		}
+	}
+	e := newBusqEnv(t, fakejigd.Repo{Project: "jig", Versions: []fakejigd.Version{
+		{Agent: "ana", Motive: "crea", Task: "t1", Files: map[string]string{"ancho.txt": wide.String(), "chico.txt": "visible\n"}},
+	}})
+	for range 2 { // la segunda sale del resultado guardado, que el recorte no toca
+		b := body(e.get(t, B+"&re=1&q="+escURL("x.*")))
+		mustContain(t, "página grande", b, "aquí solo las primeras líneas", "de algunos archivos se ven solo las primeras líneas")
+		if len(b) > 2<<20+200<<10 {
+			t.Errorf("la página pesa %d bytes", len(b))
+		}
+	}
+	notContain(t, "página corriente", body(e.get(t, B+"&q=visible")), "solo las primeras líneas")
+}

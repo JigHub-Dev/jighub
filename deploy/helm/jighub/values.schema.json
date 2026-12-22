@@ -27,6 +27,10 @@
       }
     },
     "signup": { "type": "string", "enum": ["invite", "open", "closed"] },
+    "signupDomains": { "type": "string", "description": "JIGHUB_SIGNUP_DOMAINS: dominios separados por comas" },
+    "signupBlockedDomains": { "type": "string", "description": "JIGHUB_SIGNUP_BLOCKED_DOMAINS: dominios separados por comas" },
+    "issueImages": { "type": "boolean", "description": "JIGHUB_ISSUE_IMAGES" },
+    "updateCheckUrl": { "type": "string", "description": "JIGHUB_UPDATE_CHECK_URL" },
     "dbMaxConns": { "type": "integer", "minimum": 1, "description": "JIGHUB_DB_MAX_CONNS" },
     "import": {
       "type": "object",
@@ -39,6 +43,14 @@
       }
     },
     "existingSecret": { "type": "string", "minLength": 1 },
+    "sites": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "domain": { "type": "string", "pattern": "^$|^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z][a-z0-9-]*$", "description": "JIGHUB_SITES_DOMAIN: sin https://, puerto ni barras" },
+        "tlsSecret": { "type": "string" }
+      }
+    },
     "ingress": {
       "type": "object",
       "additionalProperties": true,

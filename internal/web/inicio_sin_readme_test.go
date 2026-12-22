@@ -2,10 +2,8 @@ package web_test
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -23,8 +21,8 @@ import (
 // portada y al borrarlo se va otra vez. Sin ningún archivo salen los primeros pasos.
 func TestPortadaSegunHayaREADME(t *testing.T) {
 	jd := jigdtest.Start(t)
-	jd.Import("demo", map[string]string{"main.go": "package main\n"})
-	jd.Import("vacio", map[string]string{})
+	jd.Create("demo", map[string]string{"main.go": "package main\n"})
+	jd.Create("vacio", map[string]string{})
 	pool := dbtest.Pool(t)
 	ctx := context.Background()
 	cfg := config.Config{Mode: config.ModeSingle, BaseURL: "http://localhost:8080", OrgSlug: "equipo", OrgName: "Equipo", OrgPublic: true, SyncAll: true, DataDir: t.TempDir()}
@@ -75,20 +73,23 @@ func TestPortadaSegunHayaREADME(t *testing.T) {
 	}
 	expect(t, e.get(t, "/equipo/demo/arbol/"), 200, `class="caja cod-lista"`)
 
-	var started struct{ Folder, Path string }
-	if err := json.Unmarshal(jd.Call("start", map[string]any{"project": "demo", "task": "quita el README", "agent": "prueba"}), &started); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(started.Path, "README.md")); err != nil {
-		t.Fatal(err)
-	}
-	jd.Call("land", map[string]any{"folder": started.Folder, "agent": "prueba", "motive": "quita el README"})
-	jd.Call("release", map[string]any{"folder": started.Folder, "agent": "prueba"})
+	jd.Delete("demo", "quita el README", "README.md")
 	time.Sleep(3200 * time.Millisecond)
 	sinREADME("al borrarlo")
 
 	empty := expect(t, e.get(t, "/equipo/vacio/"), 200, "Primeros pasos en vacio")
 	if tabInicio(empty) {
 		t.Error("un proyecto vacío no tiene Inicio")
+	}
+
+	// Sin archivos, los primeros pasos enseñan las fijadas y los anuncios como el inicio; con archivos, no.
+	for _, p := range []string{"vacio", "demo"} {
+		expect(t, e.cpost(t, "/equipo/"+p+"/discusiones", url.Values{"categoria": {"general"}, "titulo": {"charla fijada"}, "texto": {"texto"}}), 303)
+		expect(t, e.cpost(t, "/equipo/"+p+"/discusiones/1/estado", url.Values{"accion": {"fijar"}}), 303)
+	}
+	expect(t, e.get(t, "/equipo/vacio/"), 200, "inicio-avisos", "charla fijada", `href="/equipo/vacio/discusiones/1"`)
+	expect(t, e.get(t, "/equipo/vacio/primeros-pasos"), 200, "inicio-avisos")
+	if b := expect(t, e.get(t, "/equipo/demo/primeros-pasos"), 200); strings.Contains(b, "inicio-avisos") {
+		t.Error("con archivos, los primeros pasos no repiten los avisos del inicio")
 	}
 }

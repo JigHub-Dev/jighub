@@ -1,0 +1,178 @@
+package conv
+
+// Imágenes de los issues (docs/diseno/IMAGENES-EN-ISSUES.md). El texto las nombra con una ruta relativa, «-/imagen/<id>», que
+// en la página del issue lleva a la ruta de su proyecto. La fila guarda los bytes ya recodificados y qué comentario la
+// publicó: la ve quien puede leer ese texto, y se va con él.
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/purgados"
+	"jighub/internal/store"
+)
+
+const (
+	// MaxImagesPerComment es cuántas imágenes puede nombrar un comentario o una descripción de issue.
+	MaxImagesPerComment = 10
+	// MaxImagesPerHour es cuántas sube una persona en una hora.
+	MaxImagesPerHour = 60
+)
+
+// issueSubject es el tipo de sujeto de los issues, los únicos que llevan imágenes.
+const issueSubject = "issue"
+
+type tooManyImages struct{}
+
+func (tooManyImages) Error() string { return "el texto lleva demasiadas imágenes: como mucho 10" }
+
+// Is deja que quien ya trata un texto demasiado largo trate esto igual.
+func (tooManyImages) Is(target error) bool { return target == ErrTooLong }
+
+var (
+	// ErrImages: más de MaxImagesPerComment.
+	ErrImages error = tooManyImages{}
+	// ErrImageRate: ya subió MaxImagesPerHour en la última hora.
+	ErrImageRate = errors.New("ya subiste demasiadas imágenes en la última hora: espera un rato")
+)
+
+var imageRef = regexp.MustCompile(`-/imagen/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
+
+// IssueImagePath es cómo se escribe una imagen en un issue: relativa, así sigue valiendo si cambian de nombre el proyecto o
+// su organización, o si el issue se transfiere.
+func IssueImagePath(id uuid.UUID) string { return "-/imagen/" + id.String() }
+
+// imageRefs son las imágenes que nombra body, sin repetir.
+func imageRefs(body string) []uuid.UUID {
+	seen := map[uuid.UUID]bool{}
+	var out []uuid.UUID
+	for _, m := range imageRef.FindAllStringSubmatch(body, -1) {
+		if id, err := uuid.Parse(m[1]); err == nil && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// ImageRefs son las imágenes que nombra un texto de issue (exportar).
+func ImageRefs(body string) []uuid.UUID { return imageRefs(body) }
+
+// looseImageRef es cualquier cosa que la ruta de una imagen aceptaría como identificador: con mayúsculas, sin guiones, entre
+// llaves, como URN o con la barra escapada.
+var looseImageRef = regexp.MustCompile(`(?i)imagen(?:/|%2f)(?:urn(?::|%3a)uuid(?::|%3a)|\{|%7b)?([0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12})(?:\}|%7d)?`)
+
+// lostImage es lo que queda donde había una imagen que no llegó: no lleva identificador y ninguna ruta lo sirve.
+const lostImage = "imagen-no-disponible"
+
+// RewriteImageRefs reescribe un texto que viene de fuera (importar issues): to dice qué imagen de aquí es cada una del origen.
+// Las que no tienen, y las que pasen de MaxImagesPerComment, pierden el identificador: ninguno ajeno sobrevive. lost son esas.
+func RewriteImageRefs(body string, to func(uuid.UUID) (uuid.UUID, bool)) (out string, lost int) {
+	named := map[uuid.UUID]bool{}
+	out = looseImageRef.ReplaceAllStringFunc(body, func(ref string) string {
+		id, err := uuid.Parse(looseImageRef.FindStringSubmatch(ref)[1])
+		if err == nil {
+			if here, ok := to(id); ok && (named[here] || len(named) < MaxImagesPerComment) {
+				named[here] = true
+				return "imagen/" + here.String()
+			}
+		}
+		lost++
+		return lostImage
+	})
+	return out, lost
+}
+
+// attachImages publica, en la transacción que guarda c, las subidas de actor que body nombra. Las de otra persona o de otro
+// proyecto se quedan como estaban: quien lea el comentario no las ve.
+func attachImages(ctx context.Context, q *store.Queries, sub Subject, c store.ConvComment, actor Actor, body string) error {
+	if sub.Kind != issueSubject {
+		return nil
+	}
+	ids := imageRefs(body)
+	if len(ids) > MaxImagesPerComment {
+		return ErrImages
+	}
+	if len(ids) == 0 || actor.UserID == nil {
+		return nil
+	}
+	return q.AttachIssueImages(ctx, store.AttachIssueImagesParams{CommentID: c.ID, ProjectID: sub.Project.ID, Ids: ids, UploaderID: *actor.UserID})
+}
+
+// AddIssueImage guarda sin publicar una imagen ya recodificada (gallery.PreparePicture). q es la transacción que aparta el
+// espacio de quien la sube.
+func AddIssueImage(ctx context.Context, q store.Querier, project, uploader uuid.UUID, mime string, data []byte) (uuid.UUID, error) {
+	id, err := q.InsertIssueImage(ctx, store.InsertIssueImageParams{ProjectID: project, UploaderID: uploader, Mime: mime, Data: data, MaxHour: MaxImagesPerHour})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrImageRate
+	}
+	return id, err
+}
+
+// IssueImage son los bytes de una imagen para v, que ya puede ver el proyecto (lo comprueba quien llama). La ve quien puede
+// leer el texto del comentario que la publicó (ReadsText); si ya no está en el texto y solo queda en el historial, quien
+// puede leer las versiones; sin publicar, solo quien la subió. Para los demás no existe.
+func (s *Service) IssueImage(ctx context.Context, project, id uuid.UUID, v Viewer) (mime string, data []byte, err error) {
+	img, err := s.q.GetIssueImage(ctx, store.GetIssueImageParams{ProjectID: project, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, ErrNotFound
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	if img.CommentID == nil {
+		if v.UserID == nil || *v.UserID != img.UploaderID {
+			return "", nil, ErrNotFound
+		}
+		return img.Mime, img.Data, nil
+	}
+	c, err := s.Comment(ctx, *img.CommentID)
+	if err != nil {
+		return "", nil, err
+	}
+	if c.ProjectID != project || c.SubjectKind != issueSubject || c.PurgedAt.Valid {
+		return "", nil, ErrNotFound
+	}
+	hidden, err := s.IsHidden(ctx, c.ID)
+	if err != nil {
+		return "", nil, err
+	}
+	if !ReadsText(c, hidden, v) {
+		return "", nil, ErrNotFound
+	}
+	if !strings.Contains(c.Body, IssueImagePath(id)) {
+		writer := c.AuthorID
+		if c.Role == "description" {
+			if by := s.creator(ctx, project, c.SubjectKind, c.SubjectKey); by != nil {
+				writer = by
+			}
+		}
+		if !ReadsVersions(c, hidden, v, writer) && !s.readsAsResponsible(ctx, c, hidden, v, writer) {
+			return "", nil, ErrNotFound
+		}
+	}
+	return img.Mime, img.Data, nil
+}
+
+// DropImages borra para siempre las imágenes de un comentario: lo usa quien modera (la capa web comprueba que lo sea). Cada
+// una queda en la lista de lo eliminado, para que un respaldo anterior no la devuelva.
+func (s *Service) DropImages(ctx context.Context, project, comment uuid.UUID) (n int, err error) {
+	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		ids, err := q.ModerateCommentImages(ctx, store.ModerateCommentImagesParams{ProjectID: project, CommentID: comment})
+		if err != nil {
+			return err
+		}
+		gone := make([]purgados.Entry, len(ids))
+		for i, id := range ids {
+			gone[i] = purgados.NewRow(purgados.Image, project, id)
+		}
+		n = len(ids)
+		return s.Purged.Record(ctx, q, gone...) // lo último antes de confirmar
+	})
+	return n, err
+}

@@ -22,7 +22,7 @@ func TestAyuda(t *testing.T) {
 	if len(h.Pages) < 15 {
 		t.Fatalf("faltan páginas de ayuda: %d", len(h.Pages))
 	}
-	for _, want := range []string{"empezar", "conectar-jig", "tronco", "enjambre", "para-mirar", "permisos", "tokens", "agentes", "comunidad", "derivados", "discusiones", "api", "de-github-a-jighub"} {
+	for _, want := range []string{"empezar", "conectar-jig", "tronco", "enjambre", "para-mirar", "permisos", "tokens", "agentes", "comunidad", "derivados", "discusiones", "api", "de-github-a-jighub", "wiki"} {
 		if _, ok := h.Page(want); !ok {
 			t.Errorf("falta la página de ayuda %q", want)
 		}

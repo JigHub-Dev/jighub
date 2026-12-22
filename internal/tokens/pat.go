@@ -7,9 +7,11 @@
 package tokens
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/accounts"
+	"jighub/internal/apiusage"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/db"
@@ -121,39 +124,54 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in CreateInput)
 	if err != nil {
 		return "", store.ApiToken{}, err
 	}
-	ttl := in.TTL
-	if ttl == 0 {
-		ttl = DefaultTTL
+	ttl, err := s.createTTL(ctx, in.Owner, in.ProjectIDs, in.TTL)
+	if err != nil {
+		return "", store.ApiToken{}, err
 	}
 	if ttl < time.Hour || ttl > MaxTTL {
 		return "", store.ApiToken{}, bad("El vencimiento va de 1 hora a %d días.", int(MaxTTL.Hours()/24))
 	}
+	// El agente de una organización puede tener roles fuera de ella, y la petición solo ve una: se mira viendo las de la lista.
+	seen := ctx
+	if in.Owner.ResponsibleOrgID != nil && len(in.ProjectIDs) > 0 {
+		all := rls.Maintenance(ctx, "token de un agente de organización: de qué organizaciones son los proyectos de la lista")
+		orgs, err := orgsReached(all, s.q, *in.Owner.ResponsibleOrgID, in.ProjectIDs, agentReach{})
+		if err != nil {
+			return "", store.ApiToken{}, err
+		}
+		seen = seeing(ctx, orgs)
+	}
 	for _, id := range in.ProjectIDs {
-		p, err := s.q.GetProjectByID(ctx, id)
-		if err != nil || !s.az.Can(ctx, c.Actor, authz.ProjectRead, authz.ProjectRes(p)) {
+		p, err := s.q.GetProjectByID(seen, id)
+		if err != nil || !s.az.Can(seen, c.Actor, authz.ProjectRead, authz.ProjectRes(p)) {
 			return "", store.ApiToken{}, bad("Uno de los proyectos elegidos no existe o no tienes acceso a él.")
 		}
 	}
-	raw, tok, err := s.insert(ctx, c, in.Owner, name, perms, in.ProjectIDs, ttl, nil, audit.TokenCreated)
+	raw, tok, err := s.insert(ctx, c, in.Owner, name, perms, in.ProjectIDs, ttl, nil, 0, audit.TokenCreated)
 	return raw, tok, err
 }
 
-func (s *Service) insert(ctx context.Context, c accounts.Caller, owner store.User, name string, perms []string, projects []uuid.UUID, ttl time.Duration, rotatedFrom *uuid.UUID, action string) (string, store.ApiToken, error) {
+func (s *Service) insert(ctx context.Context, c accounts.Caller, owner store.User, name string, perms []string, projects []uuid.UUID, ttl time.Duration, rotatedFrom *uuid.UUID, grace time.Duration, action string) (string, store.ApiToken, error) {
+	if err := ownPersonal(c, owner, perms); err != nil {
+		return "", store.ApiToken{}, err
+	}
 	raw := secret.New(prefixFor(owner), secretLen)
 	var tok store.ApiToken
 	err := func() error {
-		// Lo que el token de un agente de organización alcanza por sus roles, también fuera de ella. Antes de la transacción:
-		// el alcance de filas de la petición escondería lo que quien emite no ve.
-		var reach agentReach
+		// Las organizaciones que el token de un agente de organización alcanza, también fuera de la suya. Antes de la
+		// transacción, que nace viéndolas: el alcance de filas de la petición solo trae una.
+		ctx := ctx
+		var orgs []uuid.UUID
 		if owner.ResponsibleOrgID != nil {
-			var err error
 			all := rls.Maintenance(ctx, "token de un agente de organización: todo lo que alcanza")
-			if reach.projects, err = s.q.ListProjectAccessOfUser(all, &owner.ID); err != nil {
+			reach, err := readReach(all, s.q, owner.ID)
+			if err != nil {
 				return err
 			}
-			if reach.orgs, err = s.q.ListOrgsForUser(all, owner.ID); err != nil {
+			if orgs, err = orgsReached(all, s.q, *owner.ResponsibleOrgID, projects, reach); err != nil {
 				return err
 			}
+			ctx = seeing(ctx, orgs)
 		}
 		tx, err := s.pool.Begin(ctx)
 		if err != nil {
@@ -161,7 +179,7 @@ func (s *Service) insert(ctx context.Context, c accounts.Caller, owner store.Use
 		}
 		defer tx.Rollback(ctx)
 		q := store.New(tx)
-		if projects, err = s.stillAllowed(ctx, q, c, owner, projects, rotatedFrom, reach); err != nil {
+		if projects, err = s.stillAllowed(ctx, q, c, owner, projects, rotatedFrom, orgs); err != nil {
 			return err
 		}
 		if rotatedFrom == nil { // rotar reemplaza un token: no suma uno
@@ -179,6 +197,11 @@ func (s *Service) insert(ctx context.Context, c accounts.Caller, owner store.Use
 			CreatedBy: &by, ExpiresAt: pgtype.Timestamptz{Time: s.now().Add(ttl), Valid: true}, RotatedFrom: rotatedFrom,
 		}); err != nil {
 			return err
+		}
+		if rotatedFrom != nil { // el viejo se acorta aquí mismo: o hay token nuevo y el viejo vence pronto, o no pasó nada
+			if err := q.ShortenTokenExpiry(ctx, store.ShortenTokenExpiryParams{ID: *rotatedFrom, ExpiresAt: pgtype.Timestamptz{Time: s.now().Add(grace), Valid: true}}); err != nil {
+				return err
+			}
 		}
 		if err := audit.Write(ctx, q, audit.Event{OrgID: owner.ResponsibleOrgID, Action: action, ResourceKind: "token", ResourceID: tok.ID.String(), IP: c.IP,
 			Detail: map[string]any{"titular": owner.Handle, "nombre": name, "permisos": perms, "proyectos": len(projects), "vence": tok.ExpiresAt.Time.Format(time.RFC3339)}}.By(c.Actor)); err != nil {
@@ -198,6 +221,64 @@ func (s *Service) insert(ctx context.Context, c accounts.Caller, owner store.Use
 type agentReach struct {
 	projects []store.ListProjectAccessOfUserRow
 	orgs     []store.ListOrgsForUserRow
+}
+
+func readReach(ctx context.Context, q *store.Queries, agent uuid.UUID) (r agentReach, err error) {
+	if r.projects, err = q.ListProjectAccessOfUser(ctx, &agent); err != nil {
+		return r, err
+	}
+	r.orgs, err = q.ListOrgsForUser(ctx, agent)
+	return r, err
+}
+
+// orgsReached son la organización responsable, las de esos proyectos y las de todo lo que hay en reach.
+func orgsReached(ctx context.Context, q *store.Queries, responsible uuid.UUID, projects []uuid.UUID, reach agentReach) ([]uuid.UUID, error) {
+	out := []uuid.UUID{responsible}
+	for _, o := range reach.orgs {
+		out = append(out, o.ID)
+	}
+	ids := slices.Clone(projects)
+	for _, g := range reach.projects {
+		ids = append(ids, g.ProjectID)
+	}
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	for _, id := range slices.Compact(ids) {
+		p, err := q.GetProjectByID(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(out, p.OrgID) {
+			out = append(out, p.OrgID)
+		}
+	}
+	return out, nil
+}
+
+// seeing es ctx viendo además esas organizaciones. En mantenimiento ya se ve todo.
+func seeing(ctx context.Context, orgs []uuid.UUID) context.Context {
+	sc := rls.From(ctx)
+	if sc.Maintenance {
+		return ctx
+	}
+	return rls.WithOrgs(ctx, append(sc.Orgs(), orgs...)...)
+}
+
+// admits falla si alguna de esas organizaciones deja hoy fuera a quien actúa: 2FA o passkey, SSO (con su sesión o con su
+// token) o el tope de días de su credencial. El token del agente no pasa por nada de eso al usarse fuera de la suya.
+func admits(ctx context.Context, az *authz.Authorizer, actor authz.Actor, orgs []uuid.UUID) error {
+	for _, org := range orgs {
+		why, err := az.Shuts(ctx, actor, org)
+		if err != nil {
+			return err
+		}
+		if why != "" {
+			return &accounts.Error{Kind: accounts.KindForbidden, Msg: "Ese agente llega a una organización que hoy no te deja pasar (" + why + "): cumple lo que pide, limita el token a proyectos de otras o pide que lo emita quien sí pasa."}
+		}
+	}
+	return nil
 }
 
 // within falla si el agente tiene en algún sitio más de lo que actor tiene ahí.
@@ -224,16 +305,13 @@ func (r agentReach) within(ctx context.Context, az *authz.Authorizer, actor auth
 	return nil
 }
 
-// stillAllowed toma el cerrojo de acceso de lo que nombra el token (los proyectos de la lista y la organización de un agente
-// suyo) y, con él, vuelve a comprobarlo: el token no puede nacer con algo de donde están sacando a la persona. Al rotar se copia
-// la lista que el viejo tiene ahora, no la que se leyó antes. reach son los roles de un agente de organización: sin lista, el
-// token los lleva todos, así que quien lo emite o lo rota tiene que tener ya al menos lo mismo; con lista, en cada proyecto de
-// ella. Devuelve los proyectos del token nuevo.
-func (s *Service) stillAllowed(ctx context.Context, q *store.Queries, c accounts.Caller, owner store.User, projects []uuid.UUID, rotatedFrom *uuid.UUID, reach agentReach) ([]uuid.UUID, error) {
-	var orgs []uuid.UUID
-	if owner.ResponsibleOrgID != nil {
-		orgs = append(orgs, *owner.ResponsibleOrgID)
-	}
+// stillAllowed toma el cerrojo de acceso de lo que nombra el token (los proyectos de la lista y, en un agente de organización,
+// todas las que alcanza: orgs) y, con él, vuelve a comprobarlo: el token no puede nacer con algo de donde están sacando a la
+// persona. Al rotar se copia la lista que el viejo tiene ahora, no la que se leyó antes. Sin lista, el token de un agente de
+// organización lleva todos sus roles, así que quien lo emite o lo rota tiene que tener ya al menos lo mismo; con lista, en cada
+// proyecto de ella. Y en los dos casos tiene que pasar lo que exige cada organización alcanzada. Devuelve los proyectos del
+// token nuevo.
+func (s *Service) stillAllowed(ctx context.Context, q *store.Queries, c accounts.Caller, owner store.User, projects []uuid.UUID, rotatedFrom *uuid.UUID, orgs []uuid.UUID) ([]uuid.UUID, error) {
 	if err := accounts.LockAccess(ctx, q, orgs, projects, c.Actor.ID, owner.ID); err != nil {
 		return nil, err
 	}
@@ -265,7 +343,22 @@ func (s *Service) stillAllowed(ctx context.Context, q *store.Queries, c accounts
 		}
 		projects = old.ProjectIds // rotar entrega el secreto a quien rota: se comprueba como al emitir
 	}
-	if len(projects) == 0 {
+	if owner.ResponsibleOrgID != nil {
+		// Los roles se leen con el cerrojo ya tomado. Con lista, el token no llega a los demás.
+		var reach agentReach
+		if len(projects) == 0 {
+			var err error
+			if reach, err = readReach(ctx, q, owner.ID); err != nil {
+				return nil, err
+			}
+		}
+		reached, err := orgsReached(ctx, q, *owner.ResponsibleOrgID, projects, reach)
+		if err != nil {
+			return nil, err
+		}
+		if err := admits(ctx, az, c.Actor, reached); err != nil {
+			return nil, err
+		}
 		if err := reach.within(ctx, az, c.Actor); err != nil {
 			return nil, err
 		}
@@ -302,7 +395,7 @@ func normalizePerms(in []authz.Action) ([]string, error) {
 	seen := map[authz.Action]bool{}
 	var out []string
 	for _, a := range in {
-		if !authz.IsTokenGrantable(a) {
+		if !authz.IsTokenGrantable(a) && !authz.IsPersonalOnly(a) {
 			return nil, bad("El permiso «%s» no puede ir en un token.", a)
 		}
 		if !seen[a] {
@@ -317,12 +410,25 @@ func normalizePerms(in []authz.Action) ([]string, error) {
 	return out, nil
 }
 
+// ownPersonal niega, al emitir y al rotar, los permisos de authz.PersonalOnly a todo lo que no sea una persona creando su
+// propio token: ni el de un agente, ni el que crea o rota la administración en nombre de otro (vería el secreto).
+func ownPersonal(c accounts.Caller, owner store.User, perms []string) error {
+	for _, p := range perms {
+		if a := authz.Action(p); authz.IsPersonalOnly(a) && (owner.Kind == "agent" || c.Actor.ID != owner.ID || c.Actor.Token != nil) {
+			return &accounts.Error{Kind: accounts.KindForbidden, Msg: fmt.Sprintf("El permiso «%s» solo puede llevarlo el token personal que creas para ti.", a)}
+		}
+	}
+	return nil
+}
+
 // Principal es lo que resulta de autenticar un token.
 type Principal struct {
 	Actor authz.Actor
 	Token store.ApiToken
 	// Audience es el recurso para el que se emitió (RFC 8707): vacío en un token personal o de agente, que vale en todos.
 	Audience string
+	// App es la aplicación autorizada de un token OAuth; cero en un token personal o de agente.
+	App uuid.UUID
 }
 
 // Los recursos de un token OAuth. Un token emitido para uno no vale en el otro.
@@ -337,7 +443,7 @@ func ScopeOf(t store.ApiToken) authz.TokenScope {
 	if t.CreatedBy != nil {
 		issuer = *t.CreatedBy
 	}
-	sc := authz.TokenScope{ID: t.ID, Permissions: map[authz.Action]bool{}, Issuer: &issuer}
+	sc := authz.TokenScope{ID: t.ID, Permissions: map[authz.Action]bool{}, Issuer: &issuer, Born: t.CreatedAt.Time, Expires: t.ExpiresAt.Time}
 	for _, p := range t.Permissions {
 		sc.Permissions[authz.Action(p)] = true
 	}
@@ -374,7 +480,12 @@ func (s *Service) authenticate(ctx context.Context, raw, ip string) (Principal, 
 		if s.OAuth == nil || len(raw) > 200 {
 			return Principal{}, ErrInvalidToken
 		}
-		return s.OAuth.Authenticate(ctx, raw, ip)
+		pr, err := s.OAuth.Authenticate(ctx, raw, ip)
+		if err == nil {
+			authz.Identify(ctx, pr.Actor.ID)
+			apiusage.Identify(ctx, apiusage.KindApp, pr.App, pr.Actor.ID)
+		}
+		return pr, err
 	}
 	if !strings.HasPrefix(raw, PrefixPerson) && !strings.HasPrefix(raw, PrefixAgent) || len(raw) > 200 {
 		return Principal{}, ErrInvalidToken
@@ -392,12 +503,14 @@ func (s *Service) authenticate(ctx context.Context, raw, ip string) (Principal, 
 	tok := store.ApiToken{ID: row.ID, UserID: row.UserID, Name: row.Name, Prefix: row.Prefix, TokenHash: row.TokenHash, Permissions: row.Permissions,
 		ProjectIds: row.ProjectIds, CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt, LastUsedAt: row.LastUsedAt}
 	actor := authz.Actor{ID: row.UserID, Kind: row.OwnerKind, Handle: row.OwnerHandle, Admin: row.OwnerAdmin}.WithToken(ScopeOf(tok))
+	authz.Identify(ctx, actor.ID) // de quién es la petición, para las redes de cada organización (authz/redes.go)
 	if ok, err := s.az.Usable(ctx, actor); err != nil {
 		return Principal{}, err
 	} else if !ok { // el agente de quien ya no está, o que ya no puede administrarlo
 		return Principal{}, ErrInvalidToken
 	}
 	_ = s.q.TouchToken(ctx, store.TouchTokenParams{ID: row.ID, LastUsedIp: &ip})
+	apiusage.Identify(ctx, apiusage.KindToken, tok.ID, actor.ID)
 	return Principal{Actor: actor, Token: tok}, nil
 }
 
@@ -458,12 +571,11 @@ func (s *Service) Rotate(ctx context.Context, c accounts.Caller, id uuid.UUID, g
 	// Se redondea al minuto: created_at lo pone la base al abrir la transacción y el vencimiento se calcula un poco después;
 	// sin redondear, cada rotación alargaría algo la vida.
 	ttl := min(old.ExpiresAt.Time.Sub(old.CreatedAt.Time).Round(time.Minute), MaxTTL)
-	raw, tok, err := s.insert(ctx, c, owner, old.Name, old.Permissions, old.ProjectIds, ttl, &old.ID, audit.TokenRotated)
-	if err != nil {
-		return "", tok, err
+	// Rotar no puede dejar uno que la regla ya no deje usar: se acorta al tope de lo que alcanza.
+	if most, err := s.dayCap(ctx, owner, old.ProjectIds); err != nil {
+		return "", store.ApiToken{}, err
+	} else if most > 0 {
+		ttl = min(ttl, most)
 	}
-	if err := s.q.ShortenTokenExpiry(ctx, store.ShortenTokenExpiryParams{ID: old.ID, ExpiresAt: pgtype.Timestamptz{Time: s.now().Add(grace), Valid: true}}); err != nil {
-		return "", tok, err
-	}
-	return raw, tok, nil
+	return s.insert(ctx, c, owner, old.Name, old.Permissions, old.ProjectIds, ttl, &old.ID, grace, audit.TokenRotated)
 }

@@ -30,6 +30,7 @@
 .pagina-codigo, .pagina-inicio { padding-top: var(--e5) }
 .cod-cab { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--e1) var(--e6); margin-bottom: var(--e5) }
 .cod-nombre { grid-column: 1; display: flex; align-items: center; gap: var(--e3); min-width: 0; min-height: 32px }
+.cod-imagen { flex: none; width: 48px; height: 32px; object-fit: cover; border: 1px solid var(--borde-fuerte); border-radius: var(--r-fila) }
 .cod-nombre h1 { font: 600 var(--t-seccion)/1.25 var(--f-titulo); letter-spacing: -.018em; overflow-wrap: anywhere }
 .cod-vis { flex: none; padding: 2px var(--e2); border: 1px solid var(--borde-fuerte); border-radius: var(--r-pildora); color: var(--texto-3); font-size: var(--t-micro); font-weight: 500 }
 .cod-desc, .cod-origen { grid-column: 1 / -1; color: var(--texto-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -155,6 +156,10 @@
 .trozo { content-visibility: auto; contain-intrinsic-block-size: auto 2400px }
 .f { display: flex; height: 24px }
 .f > .l { flex: 1 0 auto; padding: 0 var(--e4); white-space: pre; min-width: 0 }
+/* Marcas de análisis en el número: subrayado si hay resultados; fondo y trazo para la cobertura (no solo el color). */
+.f.an-cubierta > .n { background: var(--ok-fondo); color: var(--ok-texto) }
+.f.an-sin-cubrir > .n { background: var(--peligro-fondo); color: var(--peligro-texto); box-shadow: inset -3px 0 0 var(--peligro-texto) }
+.f.an-res > .n { font-weight: 700; text-decoration: underline wavy; background: var(--aviso-fondo); color: var(--aviso-texto) }
 .f > .n {
   position: sticky; left: 0; z-index: 2; flex: none; width: 56px; padding: 0 var(--e3) 0 var(--e2); text-align: right; text-decoration: none; user-select: none;
   background: var(--sup-panel-2); border-right: 1px solid var(--borde); color: var(--texto-3); font-variant-numeric: tabular-nums;
@@ -169,6 +174,21 @@
 .cols-400 .f > .l { min-width: calc(400ch + 2 * var(--e4)) } .cols-600 .f > .l { min-width: calc(600ch + 2 * var(--e4)) } .cols-800 .f > .l { min-width: calc(800ch + 2 * var(--e4)) }
 .cols-1200 .f > .l { min-width: calc(1200ch + 2 * var(--e4)) } .cols-2000 .f > .l { min-width: calc(2000ch + 2 * var(--e4)) } .cols-4000 .f > .l { min-width: calc(4000ch + 2 * var(--e4)) }
 
+/* Plegar bloques (js/plegado.js). El botón va sobre el margen izquierdo del código y sigue pegado al número al desplazar. */
+.f.f-oculta { display: none }
+.trozo.trozo-plegado { content-visibility: visible }
+.codigo[data-plegable]:not([data-plegable='0']) .f > .l { padding-left: 24px }
+.f > .pliegue { position: sticky; left: 56px; z-index: 2; flex: none; width: 24px; height: 24px; margin-right: -24px; padding: 0; border: 0; background: var(--sup-panel); color: var(--texto-2); cursor: pointer }
+.vista-codigo[data-autoria='lista'] .f > .pliegue { left: calc(56px + var(--ancho-autoria)) }
+.f:target > .pliegue, .f.sel > .pliegue { background: var(--accion-suave) }
+.f > .pliegue::before { content: ''; display: inline-block; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg) }
+.f > .pliegue[aria-expanded='false']::before { transform: rotate(-45deg) }
+.f > .pliegue[aria-expanded='true']::before { opacity: 0 }
+.f:hover > .pliegue[aria-expanded='true']::before, .f > .pliegue[aria-expanded='true']:focus-visible::before { opacity: 1 }
+.f > .pliegue:focus-visible { outline-offset: -2px }
+@media (hover: none) { .f > .pliegue[aria-expanded='true']::before { opacity: 1 } }
+.f.f-plegada > .l::after { content: '⋯'; margin-left: var(--e2); padding: 0 6px; border: 1px solid var(--borde); border-radius: var(--r-fila); color: var(--texto-2) }
+
 /* autoría por línea: una columna fija a la izquierda; la primera línea de cada bloque lleva @N, agente, motivo y fecha */
 .bl {
   position: sticky; left: 0; z-index: 3; flex: none; display: flex; align-items: center; gap: var(--e2); width: var(--ancho-autoria); padding: 0 var(--e3);
@@ -180,6 +200,7 @@
 .bl-cont { opacity: .55 }
 .bl-n { flex: none; min-width: 4.4ch; padding: 0 5px; border-radius: 5px; background: var(--sup-hover); color: var(--texto); font: 600 12px/18px var(--f-codigo); text-decoration: none; text-align: center }
 .bl-n:hover { background: var(--sup-activa) }
+.bl-salto { flex: none; cursor: help }
 .bl-ag { flex: none; max-width: 7rem; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--texto) }
 .bl-mo { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--texto-2) }
 .bl time { flex: none; color: var(--texto-3); font-size: 12px }
@@ -189,6 +210,7 @@ a.bl-prev:hover { background: var(--sup-activa); color: var(--accion-texto) }
 .bl-prev-no { opacity: .6; cursor: help }
 html[data-autoria-vista='oculta'] .bl { display: none }
 html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .f > .n { left: 0 }
+html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .f > .pliegue { left: 56px }
 /* En estrecho no hay columna: al tocar una línea, codigo.js enseña quién la escribió y por qué (--autoria-al-tocar se lo dice). */
 .autoria-pista { display: none }
 .autoria-linea { position: fixed; z-index: 40; left: 0; right: 0; bottom: 0; max-height: 50dvh; overflow: auto; display: grid; gap: var(--e1); padding: var(--e2) var(--e4) calc(var(--e3) + env(safe-area-inset-bottom)); background: var(--sup-elevada); box-shadow: var(--sombra-flotante); font-size: var(--t-cuerpo); color: var(--texto-2) }
@@ -202,6 +224,7 @@ html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .f > .n { 
   .autoria-pista { display: flex }
   .bl { display: none }
   .vista-codigo[data-autoria='lista'] .f > .n { left: 0 }
+  .vista-codigo[data-autoria='lista'] .f > .pliegue { left: 56px }
   [data-autoria-conmutar] { display: none }
 }
 /* Lo mismo si la caja es estrecha aunque la ventana no lo sea (árbol y panel de símbolos abiertos): con la columna de autoría no se vería el código. */
@@ -210,6 +233,7 @@ html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .f > .n { 
   .autoria-pista { display: flex }
   .bl { display: none }
   .vista-codigo[data-autoria='lista'] .f > .n { left: 0 }
+  .vista-codigo[data-autoria='lista'] .f > .pliegue { left: 56px }
   [data-autoria-conmutar] { display: none }
 }
 
@@ -236,6 +260,10 @@ html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .f > .n { 
 .hist-enlaces { display: inline-flex; gap: var(--e3); font-size: var(--t-pequeno) }
 .hist-enlaces a { color: var(--accion-texto); text-decoration: none; white-space: nowrap }
 .hist-enlaces a:hover { text-decoration: underline; text-underline-offset: 3px }
+.hist-comparar { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--e2) var(--e3); margin-bottom: var(--e3); color: var(--texto-2); font-size: var(--t-pequeno) }
+.hist-elegir { display: inline-flex; gap: var(--e3); color: var(--texto-2); font-size: var(--t-pequeno) }
+.hist-elegir label { display: inline-flex; align-items: center; gap: var(--e1); min-height: 28px; cursor: pointer }
+@media (max-width: 800px) { .hist-elegir label { min-height: 44px } }
 @media (max-width: 800px) { .hist-fila { grid-template-columns: auto minmax(0, 1fr) } .hist-der { grid-column: 2; justify-content: flex-start } }
 
 /* ---------- búsqueda ---------- */
@@ -254,6 +282,7 @@ html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .f > .n { 
 .res-fila a:not(.via-n):hover { color: var(--accion-texto); text-decoration: underline; text-underline-offset: 3px }
 .res-fila .i { color: var(--texto-3) }
 .res-motivo { min-width: 0; flex: 1 1 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.hist-autores { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--e1) var(--e4); font-size: var(--t-pequeno) }
 .res-meta { margin-left: auto; display: inline-flex; align-items: center; gap: var(--e3); font-size: var(--t-pequeno); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0 }
 .res-codigo { list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e3) }
 .res-bloque { min-width: 0 }
@@ -265,7 +294,7 @@ html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .f > .n { 
 .res-pre { margin: 0; padding: var(--e2) 0; border-top: 1px solid var(--borde); background: var(--sup-panel-2); overflow-x: auto; font: 400 var(--t-codigo)/22px var(--f-codigo); tab-size: 4 }
 .res-pre code { padding: 0; background: none; font-size: inherit; display: block; width: max-content; min-width: 100% }
 .res-n { display: inline-block; width: 4ch; margin-right: var(--e3); padding-left: var(--e3); color: var(--texto-3); text-align: right; user-select: none; box-sizing: content-box }
-.res-pre mark { background: var(--diff-coincide); color: inherit; border-radius: 3px; padding: 0 1px }
+.res-pre mark, .hlin-t mark { background: var(--diff-coincide); color: inherit; border-radius: 3px; padding: 0 1px }
 
 /* ---------- paleta ⌘K: el botón de la barra superior ---------- */
 .paleta-boton {
@@ -298,3 +327,40 @@ html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .f > .n { 
   .cod-barra .sel-tronco { position: static }
   .cod-barra .sel-panel { top: 48px; left: 0; right: 0; min-width: 0; max-width: none }
 }
+
+/* ---------- líneas elegidas y citas de código en los textos ---------- */
+[data-copiar-lineas][hidden], [data-issue-lineas][hidden], [data-historia-lineas][hidden] { display: none }
+.prosa .cita-codigo { margin: var(--e2) 0 var(--e3); border: 1px solid var(--borde); border-radius: var(--r-control); overflow: hidden; background: var(--sup-panel) }
+.cita-cab { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--e1) var(--e4); padding: var(--e2) var(--e3); border-bottom: 1px solid var(--borde); background: var(--sup-panel-2); font-size: var(--t-pequeno); color: var(--texto-3) }
+.cita-cab > a { overflow-wrap: anywhere; min-width: 0 }
+.cita-cuerpo { overflow: auto; max-height: 32rem; font: 400 var(--t-codigo)/22px var(--f-codigo); tab-size: 4 }
+.cita-f { display: flex; min-height: 22px }
+.cita-n { flex: none; width: 6ch; padding-right: var(--e2); text-align: right; color: var(--texto-3); user-select: none }
+.cita-f > .l { flex: 1 0 auto; padding-inline: var(--e3); white-space: pre }
+.cita-mas { display: block; padding: var(--e1) var(--e3); border-top: 1px solid var(--borde); font-size: var(--t-pequeno) }
+
+/* ---------- historia de un tramo de líneas ---------- */
+.hlin-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); margin-bottom: var(--e4) }
+.hlin-form .entrada { width: 12ch }
+.hlin-ahora { margin: 0 0 var(--e4); border: 1px solid var(--borde); border-radius: var(--r-control); overflow: hidden; background: var(--sup-panel) }
+.hlin-aviso { margin: var(--e3) 0; color: var(--texto-3) }
+.hlin-paso { padding: var(--e3) var(--e4) }
+.hlin-paso + .hlin-paso { border-top: 1px solid var(--borde) }
+.hlin-cab { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: var(--e4) }
+.hlin-diff { margin-top: var(--e2); overflow: auto; max-height: 24rem; border: 1px solid var(--borde); border-radius: var(--r-control); font: 400 var(--t-codigo)/22px var(--f-codigo); tab-size: 4 }
+.hlin-f { display: flex; width: max-content; min-width: 100%; min-height: 22px }
+.hlin-n { flex: none; width: 6ch; padding-right: var(--e2); text-align: right; color: var(--texto-3); user-select: none }
+.hlin-s { flex: none; width: 3ch; text-align: center; user-select: none }
+.hlin-t { flex: 1 0 auto; padding-right: var(--e3); white-space: pre }
+.hlin-mas { background: var(--diff-add-fondo) }
+.hlin-mas > .hlin-s { color: var(--diff-add-texto) }
+.hlin-menos { background: var(--diff-del-fondo) }
+.hlin-menos > .hlin-s { color: var(--diff-del-texto) }
+.hlin-hueco { padding-left: var(--e3); color: var(--texto-3) }
+@media (max-width: 800px) { .hlin-cab { grid-template-columns: auto minmax(0, 1fr) } .hlin-cab > .hist-der { grid-column: 2; justify-content: flex-start } }
+
+/* «Ir a línea» (tecla l) */
+.ir-linea { display: grid; gap: var(--e2); padding: var(--e2) var(--e5) var(--e5); min-width: min(320px, 86vw) }
+.ir-linea-error { color: var(--peligro-texto); font-size: var(--t-pequeno) }
+.ir-linea-error:empty { display: none }
+.ir-linea button { justify-self: end }

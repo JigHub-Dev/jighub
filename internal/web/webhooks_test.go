@@ -33,11 +33,22 @@ func TestWebhooksDelProyectoDesdeLaWeb(t *testing.T) {
 	}
 	id := hookIDRe.FindStringSubmatch(b)[1]
 	detail := base + "/" + id
+	// La dirección es un secreto: ni el detalle ni la lista la enseñan entera.
+	for _, path := range []string{detail, base} {
+		if b := expect(t, e.get(t, path), 200, "https://ci.example.com/…"); strings.Contains(b, "ci.example.com/hook") {
+			t.Fatalf("%s enseña la dirección", path)
+		}
+	}
+	// Guardar sin dirección conserva la que había.
+	if w := e.cpost(t, detail, url.Values{"nombre": {"CI"}, "url": {""}, "formato": {"teams"}, "alcance": {"excepciones"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("guardar sin dirección: %d", w.Code)
+	}
+	expect(t, e.get(t, detail), 200, "Microsoft Teams", "https://ci.example.com/…")
 	// Al volver a abrirlo el secreto ya no está.
 	if b := expect(t, e.get(t, detail), 200, "Historial de entregas", "Enviar prueba"); strings.Contains(b, "whsec_") {
 		t.Fatal("el secreto no se vuelve a mostrar")
 	}
-	expect(t, e.get(t, base), 200, "CI", "Slack", "Activo")
+	expect(t, e.get(t, base), 200, "CI", "Microsoft Teams", "Activo")
 
 	// Editar, apagar, probar, rotar y borrar.
 	if w := e.cpost(t, detail, url.Values{"nombre": {"CI nuevo"}, "url": {"https://ci.example.com/otro"}, "formato": {"discord"}, "alcance": {"elegir"}, "evento": {"land.created", "issue.closed"}}); w.Code != http.StatusSeeOther {

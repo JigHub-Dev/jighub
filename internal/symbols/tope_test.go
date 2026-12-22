@@ -35,3 +35,34 @@ func TestExtractSigWithoutNUL(t *testing.T) {
 		t.Fatalf("símbolos: %+v", syms)
 	}
 }
+
+// Ataque: 1 MiB con medio millón de apariciones de la palabra. Se copiaba la línea en cada una (unos 125 MB por archivo, y
+// se leían seis a la vez); lo que se guarda y lo que se pide de paso no puede crecer con ellas.
+func TestOccurrencesAttackManyUses(t *testing.T) {
+	line := strings.Repeat("ab ", 99) + "\n"
+	src := []byte(strings.Repeat(line, MaxBytes/len(line)))
+	for _, lang := range []string{Python, Go, JavaScript} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		u := OccurrencesIn(lang, src, "ab")
+		runtime.ReadMemStats(&after)
+		if used := after.TotalAlloc - before.TotalAlloc; used > 24<<20 {
+			t.Errorf("%s: pidió %d MiB", lang, used>>20)
+		}
+		if u.Count != 99*(MaxBytes/len(line)) || len(u.Lines) != keptUses || u.Lines[0].Text == "" || u.Lines[1].Line != 1 || u.Lines[1].Col != 4 {
+			t.Errorf("%s: %d usos, %d líneas", lang, u.Count, len(u.Lines))
+		}
+	}
+}
+
+// Miles de líneas en blanco tras una declaración no se recorren una vez por línea.
+func TestExtentAttackBlankLines(t *testing.T) {
+	src := []byte("const a =\n" + strings.Repeat("\n", 900_000) + "1;\n")
+	start := time.Now()
+	for range 6 {
+		Extent(TypeScript, src, 1)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("tardó %s", d)
+	}
+}

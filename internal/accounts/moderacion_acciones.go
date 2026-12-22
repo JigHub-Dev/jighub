@@ -18,7 +18,8 @@ import (
 	"jighub/internal/store"
 )
 
-// Acciones de la cola de moderación de la instalación: ocultar un proyecto y vaciar los datos públicos de un perfil. No borran
+// Acciones de la cola de moderación de la instalación: ocultar un proyecto, vaciar los datos públicos de un perfil y retirar
+// el diseño propio de la página de una organización. No borran
 // nada: lo que había queda en moderation_actions, con quién y por qué, y deshacer lo devuelve. Mientras la acción siga vigente,
 // el proyecto no se puede volver a abrir (setVisibility) y el perfil no se vuelve a llenar (disparadores de la base).
 
@@ -27,7 +28,7 @@ var errModerationHidden = conflict("Quien administra la instalación ocultó est
 // ModerationAction es una acción vigente.
 type ModerationAction struct {
 	ID         uuid.UUID
-	Label      string // «org/proyecto» o «@cuenta»
+	Label      string // «org/proyecto», «@cuenta» o «diseño de org»
 	Href       string
 	Reason, By string
 	At         time.Time
@@ -160,6 +161,54 @@ func (s *Service) BlankProfile(ctx context.Context, c Caller, handle, reason str
 	return u, tx.Commit(all)
 }
 
+// BlankOrgDesign guarda y retira el diseño propio de la página de una organización. Mientras la acción siga vigente, los
+// dueños no pueden publicarlo de nuevo (disparadores de la base).
+func (s *Service) BlankOrgDesign(ctx context.Context, c Caller, slug, reason string) (store.Organization, error) {
+	reason, err := s.moderationReason(ctx, c, reason)
+	if err != nil {
+		return store.Organization{}, err
+	}
+	all := moderationCtx(ctx)
+	slug = strings.ToLower(strings.Trim(strings.TrimSpace(slug), "/"))
+	org, err := s.q.GetOrgBySlug(all, slug)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return org, notFound("No hay ninguna organización con el nombre «%s».", slug)
+	}
+	if err != nil {
+		return org, err
+	}
+	tx, err := s.pool.Begin(all)
+	if err != nil {
+		return org, err
+	}
+	defer tx.Rollback(all)
+	_, err = tx.Exec(all, `
+		INSERT INTO moderation_actions (organization_id, reason, by_id, saved)
+		SELECT o.id, $2, $3, jsonb_build_object(
+			'design', (SELECT d.published FROM org_designs d WHERE d.org_id = o.id),
+			'images', coalesce((SELECT jsonb_agg(i.hash) FROM org_design_images i WHERE i.org_id = o.id AND i.public), '[]'::jsonb))
+		FROM organizations o WHERE o.id = $1`, org.ID, reason, c.Actor.ID)
+	if err != nil {
+		if isUnique(err) {
+			return org, conflict("El diseño de esa organización ya está retirado.")
+		}
+		return org, err
+	}
+	for _, q := range []string{
+		`UPDATE org_designs SET published = NULL WHERE org_id = $1`,
+		`UPDATE org_design_images SET public = false WHERE org_id = $1`,
+	} {
+		if _, err := tx.Exec(all, q, org.ID); err != nil {
+			return org, err
+		}
+	}
+	if err := audit.Write(all, store.New(tx), audit.Event{OrgID: &org.ID, Action: "moderation.org.design.blank", ResourceKind: "org", ResourceID: org.Slug, IP: c.IP,
+		Detail: map[string]any{"motivo": reason}}.By(c.Actor)); err != nil {
+		return org, err
+	}
+	return org, tx.Commit(all)
+}
+
 // UndoModeration deshace una acción vigente y devuelve lo que guardó.
 func (s *Service) UndoModeration(ctx context.Context, c Caller, id uuid.UUID) error {
 	if err := s.mustAdmin(ctx, c, "moderacion"); err != nil {
@@ -171,11 +220,11 @@ func (s *Service) UndoModeration(ctx context.Context, c Caller, id uuid.UUID) er
 		return err
 	}
 	defer tx.Rollback(all)
-	var project, user *uuid.UUID
+	var project, user, organization *uuid.UUID
 	var raw []byte
 	// Primero se cierra la acción, en la misma transacción: con ella cerrada los disparadores dejan volver lo guardado.
 	err = tx.QueryRow(all, `UPDATE moderation_actions SET undone_at = now(), undone_by = $2 WHERE id = $1 AND undone_at IS NULL
-		RETURNING project_id, user_id, saved`, id, c.Actor.ID).Scan(&project, &user, &raw)
+		RETURNING project_id, user_id, organization_id, saved`, id, c.Actor.ID).Scan(&project, &user, &organization, &raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return conflict("Esa acción ya estaba deshecha.")
 	}
@@ -201,6 +250,18 @@ func (s *Service) UndoModeration(ctx context.Context, c Caller, id uuid.UUID) er
 				WHERE a.id = $1 AND d.user_id = a.user_id AND jsonb_typeof(a.saved->'design') = 'object'`,
 			`UPDATE profile_design_images i SET public = true FROM moderation_actions a
 				WHERE a.id = $1 AND i.user_id = a.user_id AND a.saved->'images' ? i.hash`,
+		} {
+			if _, err := tx.Exec(all, q, id); err != nil {
+				return err
+			}
+		}
+	}
+	if organization != nil {
+		for _, q := range []string{
+			`UPDATE org_designs d SET published = a.saved->'design' FROM moderation_actions a
+				WHERE a.id = $1 AND d.org_id = a.organization_id AND jsonb_typeof(a.saved->'design') = 'object'`,
+			`UPDATE org_design_images i SET public = true FROM moderation_actions a
+				WHERE a.id = $1 AND i.org_id = a.organization_id AND a.saved->'images' ? i.hash`,
 		} {
 			if _, err := tx.Exec(all, q, id); err != nil {
 				return err
@@ -260,12 +321,15 @@ func (s *Service) ModerationActions(ctx context.Context, c Caller) ([]Moderation
 		return nil, err
 	}
 	rows, err := s.pool.Query(moderationCtx(ctx), `
-		SELECT a.id, CASE WHEN a.user_id IS NULL THEN o.slug || '/' || p.slug ELSE '@' || t.handle END,
-			CASE WHEN a.user_id IS NULL THEN '/' || o.slug || '/' || p.slug ELSE '/u/' || t.handle END,
+		SELECT a.id, CASE WHEN a.organization_id IS NOT NULL THEN 'diseño de ' || m.slug
+				WHEN a.user_id IS NULL THEN o.slug || '/' || p.slug ELSE '@' || t.handle END,
+			CASE WHEN a.organization_id IS NOT NULL THEN '/' || m.slug
+				WHEN a.user_id IS NULL THEN '/' || o.slug || '/' || p.slug ELSE '/u/' || t.handle END,
 			a.reason, coalesce(b.handle, ''), a.created_at
 		FROM moderation_actions a
 		LEFT JOIN projects p ON p.id = a.project_id
 		LEFT JOIN organizations o ON o.id = p.org_id
+		LEFT JOIN organizations m ON m.id = a.organization_id
 		LEFT JOIN users t ON t.id = a.user_id
 		LEFT JOIN users b ON b.id = a.by_id
 		WHERE a.undone_at IS NULL ORDER BY a.created_at DESC LIMIT 200`)

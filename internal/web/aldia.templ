@@ -92,10 +92,16 @@ templ pullPlanView(vm PullVM) {
 			}
 			if len(vm.Zones) > 0 {
 				@ui.Flash("aviso", zoneHoldText(vm.Zones, vm.ZonePaths))
-			} else if len(vm.Pull.Files) > 0 {
+			}
+			if vm.ZoneUnsure != "" {
+				@ui.Flash("aviso", vm.ZoneUnsure)
+			} else if len(vm.Zones) == 0 && len(vm.Pull.Files) > 0 {
 				<p class="mut">Si toca una zona protegida no entra directo: queda esperando aprobación.</p>
 			}
-			if len(vm.Pull.Files) > 0 || len(vm.Pull.Excluded) == 0 || vm.configChoice() {
+			if vm.ReviewHeld {
+				@ui.Flash("aviso", "Este proyecto exige revisión: lo del original no entra de una vez al tronco. Pon estos archivos con una propuesta, o quita la revisión exigida en las reglas y vuelve aquí.")
+				<p><a href={ templ.SafeURL(vm.Ref.Base() + "/propuestas") }>Propuestas</a> · <a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/reglas") }>Reglas del proyecto</a></p>
+			} else if len(vm.Pull.Files) > 0 || len(vm.Pull.Excluded) == 0 || vm.configChoice() {
 				@pullButton(vm)
 			}
 		</section>
@@ -116,6 +122,8 @@ templ pullButton(vm PullVM) {
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Marcar como al día", Type: "submit"})
 				case len(vm.Zones) > 0:
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Pedir aprobación para traer hasta " + atTx(int64(vm.Pull.To)), Type: "submit", Icon: "shield-check"})
+				case vm.ZoneUnsure != "":
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Traer hasta " + atTx(int64(vm.Pull.To)) + " (puede quedar en aprobación)", Type: "submit", Icon: "shield-check"})
 				default:
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Traer hasta " + atTx(int64(vm.Pull.To)), Type: "submit", Icon: "git-fork"})
 			}

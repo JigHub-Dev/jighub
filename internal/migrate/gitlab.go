@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/url"
 	"sort"
 	"strconv"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"jighub/internal/issueimport"
+	"jighub/internal/releases"
 )
 
 // El origen GitLab: la API REST v4 de gitlab.com o de una instalación propia (dirección https), con el mismo cliente que usa la importación
@@ -70,7 +73,16 @@ var (
 	_ IssueImporter = (*GitLab)(nil)
 	_ RepoRefer     = (*GitLab)(nil)
 	_ CustomServer  = (*GitLab)(nil)
+	_ FileFetcher   = (*GitLab)(nil)
 )
+
+// AllowPrivateRedirects es issueimport.Core.AllowPrivateRedirects (Service.openProvider).
+func (g *GitLab) AllowPrivateRedirects() { g.gl.AllowPrivateRedirects() }
+
+// FetchFile implementa FileFetcher.
+func (g *GitLab) FetchFile(ctx context.Context, f ReleaseFile, save func(io.Reader) error) error {
+	return wrap(g.gl.Attachment(ctx, f.ID, save))
+}
 
 func (g *GitLab) Name() string   { return "gitlab" }
 func (g *GitLab) Source() string { return g.gl.Origin().Source }
@@ -101,6 +113,7 @@ func (g *GitLab) ServerURL() string {
 }
 
 type glInfo struct {
+	ID            int64  `json:"id"`
 	Path          string `json:"path_with_namespace"`
 	WebURL        string `json:"web_url"`
 	Visibility    string `json:"visibility"`
@@ -235,6 +248,9 @@ func (g *GitLab) Releases(ctx context.Context, fn func(Release) error) error {
 		Links struct {
 			Self string `json:"self"`
 		} `json:"_links"`
+		Assets struct {
+			Links []glAssetLink `json:"links"`
+		} `json:"assets"` // `sources` son los empaquetados del código: jighub hace los suyos
 	}
 	p := g.gl.Project()
 	q := url.Values{"order_by": {"released_at"}, "sort": {"asc"}}
@@ -244,9 +260,13 @@ func (g *GitLab) Releases(ctx context.Context, fn func(Release) error) error {
 		if link == "" {
 			link = p.Server + "/" + p.Path + "/-/releases/" + url.PathEscape(x.TagName)
 		}
+		files, over, body, err := g.releaseAssets(ctx, x.Assets.Links, x.Description)
+		if err != nil {
+			return err
+		}
 		// GitLab no tiene borradores: la «próxima versión» (fecha de publicación futura) es lo más parecido, y no se migra como publicada.
-		return list.add(Release{Tag: x.TagName, Title: x.Name, Body: x.Description, Author: glLogin(x.Author), URL: link, CommitSHA: x.Commit.ID,
-			Draft: x.Upcoming, CreatedAt: x.CreatedAt, PublishedAt: x.ReleasedAt})
+		return list.add(Release{Tag: x.TagName, Title: x.Name, Body: body, Author: glLogin(x.Author), URL: link, CommitSHA: x.Commit.ID,
+			Draft: x.Upcoming, CreatedAt: x.CreatedAt, PublishedAt: x.ReleasedAt, Files: files, FilesOver: over})
 	})
 	over := err
 	if err != nil && !errors.Is(err, issueimport.ErrLimit) {
@@ -265,6 +285,78 @@ func (g *GitLab) Releases(ctx context.Context, fn func(Release) error) error {
 		}
 	}
 	return over
+}
+
+type glAssetLink struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+const (
+	// maxAssetLinks y maxAssetLinksText topan los enlaces de una versión que se copian a sus notas.
+	maxAssetLinks     = 100
+	maxAssetLinksText = 20000
+	// maxLinkedBody es lo que ocupan juntos la descripción y esos enlaces: deja sitio al pie que se añade a las notas.
+	maxLinkedBody = 90000
+)
+
+// releaseAssets reparte los enlaces de una versión: los archivos subidos al propio proyecto son adjuntos (se piden con el
+// token) y los demás no se descargan, quedan como enlaces al final de las notas, que es lo que devuelve body.
+func (g *GitLab) releaseAssets(ctx context.Context, links []glAssetLink, description string) (files []ReleaseFile, over int, body string, err error) {
+	p := g.gl.Project()
+	var section strings.Builder
+	listed, more := 0, 0
+	for _, l := range links {
+		var id int64
+		if strings.Contains(l.URL, "/-/project/") { // ese formato lleva el número del proyecto
+			in, err := g.projectInfo(ctx)
+			if err != nil {
+				return nil, 0, "", err
+			}
+			id = in.ID
+		}
+		if upload, ok := p.Upload(l.URL, id); ok {
+			if len(files) >= releases.MaxAttachmentCount {
+				over++
+				continue
+			}
+			_, name, _ := strings.Cut(upload, "/")
+			files = append(files, ReleaseFile{ID: upload, Name: name, NoSize: true})
+			continue
+		}
+		line := linkLine(l.Name, l.URL)
+		if line == "" || listed >= maxAssetLinks || section.Len()+len(line) > maxAssetLinksText {
+			more++
+			continue
+		}
+		listed++
+		section.WriteString(line)
+	}
+	if more > 0 {
+		fmt.Fprintf(&section, "\nEnlaces de la versión que no se copiaron: %d.\n", more)
+	}
+	if section.Len() == 0 {
+		return files, over, description, nil
+	}
+	tail := "\n\n**Enlaces de la versión**\n\n" + section.String()
+	return files, over, issueimport.Clip(description, maxLinkedBody-len(tail)) + tail, nil
+}
+
+// linkLine es un enlace como elemento de lista en markdown; vacío si no es una dirección http o https que se pueda copiar.
+func linkLine(name, address string) string {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.User != nil {
+		return ""
+	}
+	target := strings.NewReplacer("(", "%28", ")", "%29", " ", "%20", "<", "%3C", ">", "%3E").Replace(u.String())
+	if len(target) > 2000 {
+		return ""
+	}
+	name = oneLine(issueimport.Clip(name, 200))
+	if name == "" {
+		name = u.Host
+	}
+	return "- [" + escMD(name) + "](" + target + ")\n"
 }
 
 // mrURL es la dirección de un merge request.

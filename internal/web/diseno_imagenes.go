@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/diseno"
 	"jighub/internal/espacio"
 	"jighub/internal/imaging"
@@ -77,6 +79,60 @@ func recodeDesignImage(ctx context.Context, data []byte) ([]byte, string, error)
 	return b.Bytes(), ctype, nil
 }
 
+// freshImage es una imagen recién traída y recodificada, todavía sin guardar.
+type freshImage struct {
+	hash, src, ctype string
+	data             []byte
+}
+
+// downloadDesignImages trae las imágenes que faltan. by es la cuenta que guarda (el tope de descargas es suyo); owner, de
+// quién es el diseño (una persona o una organización); total, lo que ya ocupan sus imágenes. add es lo que suman las nuevas.
+func (s *Server) downloadDesignImages(ctx context.Context, by, owner uuid.UUID, images []string, have map[string]bool, total int64) (fresh []freshImage, add int64, failed []string) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	busy, waiting := false, 0
+	if slices.ContainsFunc(images, func(src string) bool { return !have[src] }) {
+		if _, busy = designFetching.LoadOrStore(by, true); !busy {
+			defer designFetching.Delete(by)
+		}
+	}
+	for _, src := range images {
+		if have[src] {
+			continue
+		}
+		fail := func(why string) { failed = append(failed, "La imagen "+clip(src, 60)+": "+why) }
+		// El diseño solo enseña copias guardadas, y el proxy no llega a la propia máquina.
+		if _, own := s.img.Own(src); own {
+			fail("las imágenes de este mismo sitio no se copian al diseño")
+			continue
+		}
+		if busy || !designFetches.allow(by.String()) {
+			waiting++
+			continue
+		}
+		data, _, err := s.img.Fetch(ctx, by.String(), src) // el tope de descargas es por cuenta
+		if err != nil {
+			fail("no se pudo traer")
+			continue
+		}
+		out, ctype, err := recodeDesignImage(ctx, data)
+		switch {
+		case err != nil:
+			fail(imageError(err).Error())
+		case total+add+int64(len(out)) > maxDesignTotal:
+			fail("no cabe: las imágenes de un diseño suman como mucho 8 MB")
+		default:
+			sum := sha256.Sum256(append(owner[:], out...))
+			fresh = append(fresh, freshImage{hash: hex.EncodeToString(sum[:16]), src: src, ctype: ctype, data: out})
+			add += int64(len(out))
+		}
+	}
+	if waiting > 0 { // un solo aviso: van en la cookie de la respuesta
+		failed = append([]string{"Imágenes que quedan para después: " + strconv.Itoa(waiting) + " (una descarga a la vez y diez por minuto); guarda otra vez en un minuto"}, failed...)
+	}
+	return fresh, add, failed
+}
+
 // fetchDesignImages trae y guarda las imágenes que un diseño pide y todavía no están. Devuelve lo que se quitó o no se pudo.
 func (s *Server) fetchDesignImages(ctx context.Context, who store.User, d savedDesign) (removed, failed []string, err error) {
 	body, css := d.source()
@@ -92,49 +148,10 @@ func (s *Server) fetchDesignImages(ctx context.Context, who store.User, d savedD
 	for _, r := range rows {
 		have[r.Src], total = true, total+int64(r.Size)
 	}
+	got, add, failed := s.downloadDesignImages(ctx, who.ID, who.ID, page.Images, have, total)
 	var fresh []store.PutProfileDesignImageParams
-	add := int64(0)
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	busy, waiting := false, 0
-	if slices.ContainsFunc(page.Images, func(src string) bool { return !have[src] }) {
-		if _, busy = designFetching.LoadOrStore(who.ID, true); !busy {
-			defer designFetching.Delete(who.ID)
-		}
-	}
-	for _, src := range page.Images {
-		if have[src] {
-			continue
-		}
-		fail := func(why string) { failed = append(failed, "La imagen "+clip(src, 60)+": "+why) }
-		// El perfil solo enseña copias guardadas, y el proxy no llega a la propia máquina.
-		if _, own := s.img.Own(src); own {
-			fail("las imágenes de este mismo sitio no se copian al perfil")
-			continue
-		}
-		if busy || !designFetches.allow(who.ID.String()) {
-			waiting++
-			continue
-		}
-		data, _, err := s.img.Fetch(ctx, who.ID.String(), src) // el tope de descargas es por cuenta
-		if err != nil {
-			fail("no se pudo traer")
-			continue
-		}
-		out, ctype, err := recodeDesignImage(ctx, data)
-		switch {
-		case err != nil:
-			fail(imageError(err).Error())
-		case total+add+int64(len(out)) > maxDesignTotal:
-			fail("no cabe: las imágenes de un perfil suman como mucho 8 MB")
-		default:
-			sum := sha256.Sum256(append(who.ID[:], out...))
-			fresh = append(fresh, store.PutProfileDesignImageParams{UserID: who.ID, Hash: hex.EncodeToString(sum[:16]), Src: src, ContentType: ctype, Data: out})
-			add += int64(len(out))
-		}
-	}
-	if waiting > 0 { // un solo aviso: van en la cookie de la respuesta
-		failed = append([]string{"Imágenes que quedan para después: " + strconv.Itoa(waiting) + " (una descarga a la vez y diez por minuto); guarda otra vez en un minuto"}, failed...)
+	for _, g := range got {
+		fresh = append(fresh, store.PutProfileDesignImageParams{UserID: who.ID, Hash: g.hash, Src: g.src, ContentType: g.ctype, Data: g.data})
 	}
 	if len(fresh) == 0 {
 		return page.Removed, failed, nil
@@ -147,18 +164,25 @@ func (s *Server) fetchDesignImages(ctx context.Context, who store.User, d savedD
 		}
 		return nil
 	}
+	return page.Removed, failed, s.storeDesignImages(ctx, func(context.Context) (espacio.Owner, error) { return espacio.Person(who.ID), nil }, add, put)
+}
+
+// storeDesignImages guarda las imágenes nuevas contando lo que ocupan contra el espacio de su dueño.
+func (s *Server) storeDesignImages(ctx context.Context, owner func(context.Context) (espacio.Owner, error), add int64, put func(context.Context, store.Querier) error) error {
 	if !s.space.Enforced() {
-		return page.Removed, failed, put(ctx, s.q)
+		return put(ctx, s.q)
 	}
-	_, err = s.space.Balance(ctx, espacio.Person(who.ID), add, func(ctx context.Context, q store.Querier) error {
-		return put(ctx, q)
-	})
+	o, err := owner(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = s.space.Balance(ctx, o, add, put)
 	var full *quota.Exceeded
 	if errors.As(err, &full) && full.Installation {
-		return page.Removed, failed, errString("No se guardó: " + full.Error() + ".")
+		return errString("No se guardó: " + full.Error() + ".")
 	}
 	if errors.As(err, &full) {
-		return page.Removed, failed, errString("No queda espacio para las imágenes del diseño. Libera sitio en Ajustes → Espacio.")
+		return errString("No queda espacio para las imágenes del diseño. Libera sitio en Ajustes → Espacio.")
 	}
-	return page.Removed, failed, err
+	return err
 }

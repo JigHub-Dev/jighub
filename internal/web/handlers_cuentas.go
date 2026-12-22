@@ -116,7 +116,7 @@ func isUserFacing(err error) bool {
 	if errors.As(err, &es) {
 		return true
 	}
-	for _, e := range []error{auth.ErrIdentityTaken, auth.ErrLastSignInMethod, auth.ErrSignupClosed, auth.ErrAccountDisabled, auth.ErrHandleUnavailable, auth.ErrSessionNotFound, auth.ErrNeedOwner, auth.ErrThrottled, auth.ErrFull} {
+	for _, e := range []error{auth.ErrIdentityTaken, auth.ErrLastSignInMethod, auth.ErrSignupClosed, auth.ErrDomainNotAllowed, auth.ErrAccountDisabled, auth.ErrHandleUnavailable, auth.ErrSessionNotFound, auth.ErrNeedOwner, auth.ErrThrottled, auth.ErrFull} {
 		if errors.Is(err, e) {
 			return true
 		}
@@ -157,12 +157,13 @@ func (s *Server) registerCuentas(g, p *http.ServeMux) {
 	g.HandleFunc("GET /entrar/{provider}", s.socialAsk)
 	g.HandleFunc("POST /entrar/{provider}", s.socialStart)
 	g.HandleFunc("GET /entrar/{provider}/retorno", s.socialCallback)
-	g.HandleFunc("GET /invitacion/{token}", s.inviteView)
-	g.HandleFunc("POST /invitacion/{token}/correo", s.inviteEmail)
-	g.HandleFunc("POST /invitacion/{token}/codigo", s.inviteCode)
-	g.HandleFunc("POST /invitacion/{token}/inicio", s.inviteBegin)
-	g.HandleFunc("POST /invitacion/{token}/fin", s.inviteFinish)
-	g.HandleFunc("POST /invitacion/{token}/aceptar", s.acct(s.inviteAccept))
+	g.HandleFunc("GET /invitacion/{token}", secretPage(s.inviteView))
+	g.HandleFunc("POST /invitacion/{token}/con/{provider}", secretPage(s.socialStart))
+	g.HandleFunc("POST /invitacion/{token}/correo", secretPage(s.inviteEmail))
+	g.HandleFunc("POST /invitacion/{token}/codigo", secretPage(s.inviteCode))
+	g.HandleFunc("POST /invitacion/{token}/inicio", secretPage(s.inviteBegin))
+	g.HandleFunc("POST /invitacion/{token}/fin", secretPage(s.inviteFinish))
+	g.HandleFunc("POST /invitacion/{token}/aceptar", secretPage(s.acct(s.inviteAccept)))
 
 	// ajustes de la cuenta
 	g.HandleFunc("GET /ajustes", s.needUser(func(w http.ResponseWriter, r *http.Request, _ store.User) {
@@ -202,6 +203,7 @@ func (s *Server) registerCuentas(g, p *http.ServeMux) {
 	g.HandleFunc("POST /orgs/{org}/miembros", s.acct(s.orgMemberAdd))
 	g.HandleFunc("POST /orgs/{org}/miembros/{uid}/rol", s.acct(s.orgMemberRole))
 	g.HandleFunc("POST /orgs/{org}/miembros/{uid}/quitar", s.acct(s.orgMemberRemove))
+	g.HandleFunc("POST /orgs/{org}/miembros/{uid}/vetar", s.acct(s.orgMemberVeto))
 	g.HandleFunc("POST /orgs/{org}/invitaciones", s.acct(s.orgInviteCreate))
 	g.HandleFunc("POST /orgs/{org}/invitaciones/{id}/revocar", s.acct(s.orgInviteRevoke))
 	g.HandleFunc("GET /orgs/{org}/equipos", s.acct(s.orgTeams))
@@ -209,7 +211,15 @@ func (s *Server) registerCuentas(g, p *http.ServeMux) {
 	g.HandleFunc("GET /orgs/{org}/equipos/{team}", s.acct(s.orgTeam))
 	g.HandleFunc("POST /orgs/{org}/equipos/{team}/miembros", s.acct(s.orgTeamMemberAdd))
 	g.HandleFunc("POST /orgs/{org}/equipos/{team}/miembros/{uid}/quitar", s.acct(s.orgTeamMemberRemove))
+	g.HandleFunc("POST /orgs/{org}/equipos/{team}/miembros/{uid}/vetar", s.acct(s.orgTeamMemberVeto))
+	g.HandleFunc("POST /orgs/{org}/equipos/{team}/miembros/{uid}/mantenedor", s.acct(s.orgTeamMaintainer))
+	g.HandleFunc("POST /orgs/{org}/equipos/{team}/peticiones", s.acct(s.orgTeamAsk))
+	g.HandleFunc("POST /orgs/{org}/equipos/{team}/peticiones/anular", s.acct(s.orgTeamAskCancel))
+	g.HandleFunc("POST /orgs/{org}/equipos/{team}/peticiones/{rid}/aceptar", s.acct(s.orgTeamAskAccept))
+	g.HandleFunc("POST /orgs/{org}/equipos/{team}/peticiones/{rid}/rechazar", s.acct(s.orgTeamAskReject))
 	g.HandleFunc("POST /orgs/{org}/equipos/{team}/borrar", s.acct(s.orgTeamDelete))
+	g.HandleFunc("POST /orgs/{org}/equipos/{team}/padre", s.acct(s.orgTeamParent))
+	g.HandleFunc("POST /orgs/{org}/equipos/{team}/proveedor", s.acct(s.orgTeamProvider))
 	g.HandleFunc("GET /orgs/{org}/agentes", s.acct(s.orgAgents))
 	g.HandleFunc("POST /orgs/{org}/agentes", s.acct(s.orgAgentCreate))
 	g.HandleFunc("GET /orgs/{org}/agentes/{handle}", s.acct(s.agentView))
@@ -227,7 +237,10 @@ func (s *Server) registerCuentas(g, p *http.ServeMux) {
 	p.HandleFunc("POST /{org}/{proj}/ajustes/visibilidad", s.project(s.projVisibility))
 	p.HandleFunc("GET /{org}/{proj}/ajustes/acceso", s.project(s.projAccess))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/acceso/usuario", s.project(s.projAccessUser))
+	p.HandleFunc("POST /{org}/{proj}/ajustes/acceso/enlaces", s.project(s.projLinkCreate))
+	p.HandleFunc("POST /{org}/{proj}/ajustes/acceso/enlaces/{id}/revocar", s.project(s.projLinkRevoke))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/acceso/equipo", s.project(s.projAccessTeam))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/acceso/{id}/quitar", s.project(s.projAccessRemove))
+	p.HandleFunc("POST /{org}/{proj}/ajustes/acceso/{id}/caduca", s.project(s.projAccessExpiry))
 	p.HandleFunc("POST /{org}/{proj}/dejar", s.project(s.projLeave))
 }

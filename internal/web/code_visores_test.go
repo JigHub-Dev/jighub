@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -91,6 +92,9 @@ func visoresJigd(t *testing.T, files map[string][]byte) *jigd.Client {
 			}
 			return info, nil
 		case "tree":
+			if p, _ := args["path"].(string); p != "" && p != "." && !slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, p+"/") }) {
+				return nil, &jigd.Error{Code: "NotFound", Message: "no existe la carpeta " + p} // como jig
+			}
 			entries := []map[string]any{}
 			for _, n := range names {
 				entries = append(entries, map[string]any{"name": n, "path": n, "kind": "file", "size": len(files[n]), "mode": "0644", "hash": "h", "last_tx": 1, "files": 0})
@@ -237,7 +241,7 @@ func visorTablas(t *testing.T, e *env) {
 	b := body(e.get(t, "/equipo/jig/archivo/tabla.csv"))
 	mustContain(t, "csv", b, `class="tabla-datos"`, `scope="col"`, "nombre", "Pérez, Ana", "línea uno\nlínea dos", "hola", `role="region"`, `tabindex="0"`,
 		`aria-label="Tabla de tabla.csv"`, "2 filas", "3 columnas", "separador: coma", `class="conmutador"`, `href="/equipo/jig/archivo/tabla.csv?fuente=1"`)
-	mustContain(t, "números a la derecha", b, `<th scope="col" class="num">nota</th>`, `<td class="num">9.5</td>`)
+	mustContain(t, "números a la derecha", b, `<th scope="col" class="num">`, `?orden=`, `<td class="num">9.5</td>`)
 	mustContain(t, "filas numeradas", b, `<th scope="row" class="tn">1</th>`, `<th scope="row" class="tn">2</th>`)
 	mustNotContain(t, "csv", b, `id="L1"`)
 

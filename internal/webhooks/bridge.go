@@ -47,6 +47,7 @@ func (b Bridge) withLabels(ctx context.Context, ev *Event, kind, key string) {
 	}
 	for _, l := range m[key] {
 		ev.Labels = append(ev.Labels, l.Name)
+		ev.Labels = append(ev.Labels, l.Formerly...) // el filtro que nombra la que se fusionó en ella sigue valiendo
 	}
 }
 
@@ -124,6 +125,9 @@ func (b Bridge) convert(ctx context.Context, ev store.Event) (Event, bool) {
 		out.Type = LandCreated
 		out.Data = map[string]any{"tx": ev.Tx, "agent": ev.Actor, "motive": ev.Body, "task": ev.Task, "url": u("/cambio/" + tx)}
 		b.withLabels(ctx, &out, "land", tx)
+	case notify.KindHistory:
+		out.Type = HistoryUploaded
+		out.Data = map[string]any{"from": data["from"], "to": data["to"], "url": u("")}
 	case notify.KindIncident:
 		out.Type = IncidentOpened
 		out.Data = map[string]any{"id": ev.Subject, "summary": ev.Body, "tests": data["tests"], "suspects": data["suspects"], "url": u("/verificacion")}
@@ -140,6 +144,9 @@ func (b Bridge) convert(ctx context.Context, ev store.Event) (Event, bool) {
 	case notify.KindApproval:
 		out.Type = ApprovalPending
 		out.Data = map[string]any{"id": ev.Subject, "agent": ev.Actor, "motive": ev.Body, "url": u("/aprobaciones")}
+		if trunk, _ := data["tronco"].(string); trunk != "" { // cada tronco numera las suyas
+			out.Data["id"], out.Data["trunk"] = data["aprobacion"], trunk
+		}
 	case notify.KindIssueOpened:
 		number, _ := data["number"].(float64)
 		issue, err := b.S.q.GetIssue(ctx, store.GetIssueParams{ProjectID: p.ID, Number: int32(number)})
@@ -149,6 +156,7 @@ func (b Bridge) convert(ctx context.Context, ev store.Event) (Event, bool) {
 		out.Type = IssueOpened
 		out.Data = map[string]any{"number": int(number), "title": issue.Title, "kind": issue.Kind, "url": u("/issues/" + strconv.Itoa(int(number)))}
 		ids, _ := data["labels"].([]any)
+		var put []uuid.UUID
 		for _, raw := range ids {
 			s, _ := raw.(string)
 			id, err := uuid.Parse(s)
@@ -159,6 +167,14 @@ func (b Bridge) convert(ctx context.Context, ev store.Event) (Event, bool) {
 				out.LabelsUnknown = true
 			} else {
 				out.Labels = append(out.Labels, l.Name)
+				put = append(put, id)
+			}
+		}
+		if b.Labels != nil && len(put) > 0 {
+			if former, err := b.Labels.FormerNames(ctx, p.ID, put); err != nil {
+				out.LabelsUnknown = true
+			} else {
+				out.Labels = append(out.Labels, former...)
 			}
 		}
 	default:
@@ -172,6 +188,8 @@ func TypeOfHubKind(kind string) (string, bool) {
 	switch notify.Kind(kind) {
 	case notify.KindLand:
 		return LandCreated, true
+	case notify.KindHistory:
+		return HistoryUploaded, true
 	case notify.KindIncident:
 		return IncidentOpened, true
 	case notify.KindIncidentClosed:
@@ -238,6 +256,9 @@ func (b Bridge) Hook(ctx context.Context, o conv.Occurrence) {
 		if o.CommentID != nil {
 			d["comment_id"] = o.CommentID.String()
 		}
+		if b.S.listening(ctx, org.ID, p.ID) && hiddenMarkdown(o.Body) { // sobre el comentario entero: el extracto lo corta
+			d["hidden_text"] = true
+		}
 		ev.Data = d
 	case o.Subject.Kind == "issue" && o.Kind == "closed":
 		ev.Type = IssueClosed
@@ -290,6 +311,29 @@ func (b Bridge) ReleasePublished(ctx context.Context, p store.Project, rel relea
 	}}
 	b.record(ctx, ev, nil, txOf(rel.Tx))
 	b.S.Emit(ctx, ev)
+}
+
+// PackagePublished avisa de una versión de paquete publicada. name es «@organización/paquete».
+func (b Bridge) PackagePublished(ctx context.Context, p store.Project, name, format, version string, tx uint64, by string) {
+	b.packageEvent(ctx, p, PackagePublished, name, format, by, map[string]any{"version": version, "tx": tx})
+}
+
+// PackageRetracted avisa de una versión de paquete retirada.
+func (b Bridge) PackageRetracted(ctx context.Context, p store.Project, name, format, version, by string) {
+	b.packageEvent(ctx, p, PackageRetracted, name, format, by, map[string]any{"version": version})
+}
+
+func (b Bridge) packageEvent(ctx context.Context, p store.Project, kind, name, format, by string, data map[string]any) {
+	ctx, cancel := detached(ctx)
+	defer cancel()
+	org, err := b.S.q.OrgByID(ctx, p.OrgID)
+	if err != nil {
+		return
+	}
+	_, short, _ := strings.Cut(name, "/")
+	data["name"], data["format"] = name, format
+	data["url"] = b.S.ProjectURL(org, p, "/paquetes/"+format+"/"+short)
+	b.S.Emit(ctx, Event{Org: org, Project: p, Type: kind, Actor: by, Data: data})
 }
 
 // OpenedIssue avisa de un issue recién creado (conv no tiene entrada de línea de tiempo para «abierto»).

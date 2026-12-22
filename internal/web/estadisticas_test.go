@@ -274,3 +274,46 @@ func TestSinIncidentesNoHayTiempoRoto(t *testing.T) {
 		}
 	}
 }
+
+// Lo de cada persona y los choques (trabajo que no entró) son de los miembros: quien solo puede leer un proyecto público no
+// lo ve ni en las cifras de arriba ni en las tablas, tampoco después de que un miembro las haya calculado.
+func TestStatsPersonasYChoquesSoloParaMiembros(t *testing.T) {
+	e := newEstadisticasEnv(t, true)
+	e.login(t)
+	ctx := context.Background()
+	org, _ := e.q.GetOrgBySlug(ctx, "equipo")
+	p, _ := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"})
+	now := time.Now()
+	for _, r := range []struct {
+		ago time.Duration
+		tip int64
+	}{{80 * time.Hour, 0}, {5 * time.Minute, 5}} {
+		if err := e.q.RecordVerifyRun(ctx, store.RecordVerifyRunParams{ProjectID: p.ID, RunMs: now.Add(-r.ago).UnixMilli(), Ok: true, Scope: "full", Tip: r.tip}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.q.RecordLandClash(ctx, store.RecordLandClashParams{ProjectID: p.ID, Seq: 1, AtMs: now.UnixMilli(), Agent: "solo-choca", Paths: []string{"secreto/plan/a.txt"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	b := body(e.get(t, "/equipo/jig/estadisticas"))
+	for _, want := range []string{"Cambios por agente", "Cambios por persona", "Cambios por carpeta", "Choques", "solo-choca", "secreto/plan/", "Quedaron en verde", "Hasta el verde"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("miembro: falta %q", want)
+		}
+	}
+
+	if _, err := e.q.SetProjectVisibility(ctx, store.SetProjectVisibilityParams{ID: p.ID, Visibility: "public"}); err != nil {
+		t.Fatal(err)
+	}
+	anon := &env{h: e.h, q: e.q}
+	b = body(anon.get(t, "/equipo/jig/estadisticas"))
+	if !strings.Contains(b, "Cambios por agente") {
+		t.Error("quien puede leer el proyecto ve las cifras por agente")
+	}
+	for _, no := range []string{"Cambios por persona", "Choques", "solo-choca", "secreto/plan/"} {
+		if strings.Contains(b, no) {
+			t.Errorf("quien no es miembro no debe ver %q", no)
+		}
+	}
+}

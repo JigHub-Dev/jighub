@@ -156,6 +156,24 @@ func (h holding) againstSweep(since time.Time) bool {
 	return h.reported || h.hidden || !h.removedAt.Before(since) || !h.editedAt.Before(since)
 }
 
+// removedByWriter dice si x es una página de la wiki que borró uno de quienes la escribieron. Lo escrito entre varios no es «de
+// quien lo borra» (deleted_by_author es falso: el barrido no lo toca y eliminarlo pide una segunda persona), pero borrarlo
+// tampoco es moderación: sin esto, ninguno de los dos podría eliminarlo nunca. Lo que borra alguien de fuera, sí se guarda.
+func (s *Service) removedByWriter(ctx context.Context, q store.Querier, chain []store.ConvComment, x store.ConvComment) (bool, error) {
+	if x.SubjectKind != WikiKind || x.DeletedByAuthor == nil || x.DeletedBy == nil {
+		return false, nil
+	}
+	u, err := q.GetUserByHandle(ctx, *x.DeletedBy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, in, err := s.wroteInto(ctx, q, chain, x, u.ID)
+	return in, err
+}
+
 // holdingOf mira la cadena de traslados de self. writer es quien pide eliminar y escribió el texto, o uuid.Nil.
 func (s *Service) holdingOf(ctx context.Context, q store.Querier, chain []store.ConvComment, self, writer uuid.UUID) (holding, error) {
 	var h holding
@@ -170,7 +188,13 @@ func (s *Service) holdingOf(ctx context.Context, q store.Querier, chain []store.
 		}
 		h.reported, h.hidden = h.reported || open, h.hidden || hidden
 		if !x.PurgedAt.Valid && RemovedByModeration(x) && x.DeletedAt.Time.After(h.removedAt) {
-			h.removedAt = x.DeletedAt.Time
+			ours, err := s.removedByWriter(ctx, q, chain, x)
+			if err != nil {
+				return h, err
+			}
+			if !ours {
+				h.removedAt = x.DeletedAt.Time
+			}
 		}
 		if !x.EditedAt.Valid {
 			continue

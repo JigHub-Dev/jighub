@@ -1,6 +1,7 @@
 package api
 
 import (
+	"github.com/jackc/pgx/v5/pgxpool"
 	"log/slog"
 	"net/http"
 
@@ -8,6 +9,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/relwatch"
 	"jighub/internal/store"
 )
 
@@ -25,13 +27,23 @@ type CommunityTools struct {
 	Com *community.Service
 	// Access dice qué lugar tiene una cuenta en un proyecto (la misma consulta de la web).
 	Access community.Access
+	// Pool y Jig son de los reportes de seguridad y de «Avisarme» (avisos.go). Sin Pool esas rutas contestan 503.
+	Pool *pgxpool.Pool
+	Jig  relwatch.Jig
 }
 
 // SetCommunity conecta la puerta de moderación de las escrituras y registra las rutas que solo existen con la capa de comunidad
 // (votos de discusión, discusiones.go).
 func (a *API) SetCommunity(t CommunityTools) {
+	a.registerAvisos()
 	a.com = t
 	a.registerDiscussions()
+	a.registerContributing() // contribuir.go
+	a.registerStarters()     // para_empezar.go
+	a.registerSimilar()      // parecidos.go
+	a.registerTopicFollows() // temas.go
+	a.registerCollections()  // colecciones.go
+	a.registerCitation()     // cita.go
 }
 
 const blockedMessage = "Quien mantiene este proyecto limitó tu participación: puedes leerlo, no participar. Mira la nota y cómo apelar en la pestaña Comunidad."

@@ -255,8 +255,8 @@ func TestRefreshPathsFillsPathTouchUnderRLS(t *testing.T) {
 			if root, err := community.New(mode.pool, q).RootFiles(ctx, p.ID); err != nil || len(root) != 1 {
 				t.Fatalf("raíz y docs/ para comunidad: %v err=%v", root, err)
 			}
-			if n, err := q.SymbolMissingCount(ctx, store.SymbolMissingCountParams{ProjectID: p.ID, Tx: 3, Exts: []string{".go"}}); err != nil || n != bigTx-1 {
-				t.Fatalf("símbolos por indexar: %d err=%v", n, err)
+			if c, err := q.SymbolCoverage(ctx, store.SymbolCoverageParams{ProjectID: p.ID, Tx: 3, Exts: []string{".go"}, MaxFiles: 1 << 40, MaxBytes: 1 << 60}); err != nil || c.Missing != bigTx-1 {
+				t.Fatalf("símbolos por indexar: %d err=%v", c.Missing, err)
 			}
 
 			if mode.pool == cloud { // otra organización no ve el índice ni puede escribirlo

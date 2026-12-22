@@ -3,6 +3,7 @@ package web_test
 import (
 	"context"
 	"net/url"
+	"strings"
 	"testing"
 
 	"jighub/internal/accounts"
@@ -43,6 +44,12 @@ func TestVaciarUnPerfilSeDeshace(t *testing.T) {
 	}
 	if bio() != "" {
 		t.Errorf("un perfil vaciado no se vuelve a llenar: %q", bio())
+	}
+	// El editor del diseño no dice que se ve.
+	expect(t, m.other.get(t, "/ajustes/perfil/diseno"), 200, "La instalación retiró este diseño por moderación")
+	w := m.other.cpost(t, "/ajustes/perfil/diseno", url.Values{"accion": {"publicar"}, "modo": {"codigo"}, "html": {"<p>x</p>"}, "css": {""}})
+	if f := flashText(t, w); !strings.Contains(f, "no se ve") || strings.Contains(f, "Publicado") {
+		t.Errorf("publicar retirado: %q", f)
 	}
 	acciones, err := acc.ModerationActions(ctx, c)
 	if err != nil || len(acciones) != 1 {

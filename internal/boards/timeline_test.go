@@ -1,6 +1,7 @@
 package boards_test
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -221,5 +222,87 @@ func TestGroupByAssigneeLoad(t *testing.T) {
 	d2 := &boards.Data{}
 	if g := d2.GroupBy(items[:1], boards.ColAssignees); g[0].Load.EffortName != "" || g[0].Load.Open != 1 {
 		t.Fatalf("sin campo numérico: %+v", g[0].Load)
+	}
+}
+
+// linkAt es lo que de las flechas hay en la columna col de una fila: solo lo dice la celda que empieza ahí o la que la abarca.
+func linkAt(r boards.TLRow, col int) boards.LinkMask {
+	at := 0
+	for _, c := range r.Cells {
+		if col < at+c.Span {
+			return c.Link
+		}
+		at += c.Span
+	}
+	return 0
+}
+
+// La flecha sale del final de la fila que bloquea, baja (o sube) por la semana en que empieza la que espera y la apunta.
+func TestBuildTimelineLinks(t *testing.T) {
+	a := boards.TLItem{Key: "a", BarStart: day(2027, 1, 4), BarEnd: day(2027, 1, 10)}
+	mid := boards.TLItem{Key: "m", Mark: day(2027, 1, 12)}
+	b := boards.TLItem{Key: "b", BarStart: day(2027, 1, 18), BarEnd: day(2027, 1, 24), Waits: []boards.TLWait{{Key: "a"}, {Key: "no está"}}}
+	tl := boards.BuildTimeline(boards.TimelineInput{Today: day(2025, 1, 1), Items: []boards.TLItem{a, mid, b}})
+	if tl.Links != 1 || tl.Clashing != 0 || tl.LinksCut != 0 {
+		t.Fatalf("flechas: %+v", tl)
+	}
+	from, through, to := tl.Items[0], tl.Items[1], tl.Items[2]
+	if !linkAt(from, 1).Run() || linkAt(from, 2).Vertical() != "abajo" || linkAt(from, 2).Run() {
+		t.Fatalf("salida: %+v", from.Cells)
+	}
+	if linkAt(through, 2).Vertical() != "entera" || linkAt(through, 1) != 0 {
+		t.Fatalf("paso: %+v", through.Cells)
+	}
+	if m := linkAt(to, 2); m.Vertical() != "arriba" || !m.Arrow() || m.DashV() {
+		t.Fatalf("punta: %+v", to.Cells)
+	}
+
+	// Contradicha y hacia arriba: lo que bloquea está debajo y acaba después de que empiece la otra.
+	waiting := boards.TLItem{Key: "b", BarStart: day(2027, 1, 4), BarEnd: day(2027, 1, 24), Waits: []boards.TLWait{{Key: "a", Conflict: true}}}
+	blocker := boards.TLItem{Key: "a", BarStart: day(2027, 1, 18), BarEnd: day(2027, 1, 31)}
+	tl = boards.BuildTimeline(boards.TimelineInput{Today: day(2025, 1, 1), Items: []boards.TLItem{waiting, blocker}})
+	if tl.Links != 1 || tl.Clashing != 1 {
+		t.Fatalf("contradicha: %+v", tl)
+	}
+	if m := linkAt(tl.Items[0], 0); m.Vertical() != "abajo" || !m.Arrow() || !m.DashV() {
+		t.Fatalf("punta hacia arriba: %+v", tl.Items[0].Cells)
+	}
+	for col := 0; col < 4; col++ {
+		if m := linkAt(tl.Items[1], col); !m.Run() || !m.DashH() {
+			t.Fatalf("tramo hacia atrás en %d: %+v", col, tl.Items[1].Cells)
+		}
+	}
+	if linkAt(tl.Items[1], 0).Vertical() != "arriba" {
+		t.Fatalf("salida hacia arriba: %+v", tl.Items[1].Cells)
+	}
+
+	// El tope: las que pasan de MaxLinks se cuentan y no se dibujan.
+	many := []boards.TLItem{a}
+	for i := 0; i < boards.MaxLinks+3; i++ {
+		many = append(many, boards.TLItem{Key: strconv.Itoa(i), Mark: day(2027, 1, 25), Waits: []boards.TLWait{{Key: "a"}}})
+	}
+	tl = boards.BuildTimeline(boards.TimelineInput{Today: day(2025, 1, 1), Items: many})
+	if tl.Links != boards.MaxLinks || tl.LinksCut != 3 {
+		t.Fatalf("tope: %d y %d", tl.Links, tl.LinksCut)
+	}
+}
+
+// Con inicio propio, empezar antes de que acabe lo que se espera también contradice la dependencia, aunque acabe a tiempo.
+func TestBuildScheduleStartsBefore(t *testing.T) {
+	project := uuid.New()
+	start := boards.Field{ID: uuid.New(), Kind: boards.KindDate}
+	end := boards.Field{ID: uuid.New(), Kind: boards.KindDate}
+	blocker := boards.Item{ID: uuid.New(), ProjectID: project, Number: 1, State: "open", Values: map[uuid.UUID]boards.Value{end.ID: {Date: day(2027, 3, 10)}}}
+	waiting := boards.Item{ID: uuid.New(), ProjectID: project, Number: 2, State: "open", Blockers: []int{1},
+		Values: map[uuid.UUID]boards.Value{start.ID: {Date: day(2027, 3, 1)}, end.ID: {Date: day(2027, 3, 20)}}}
+	all := []boards.Item{blocker, waiting}
+	s := boards.BuildSchedule(all, all, nil, &start, &end, day(2027, 2, 1))
+	got := s.Dated[1]
+	if w := got.Waits[0]; w.After || !w.Before || !got.Clashes() {
+		t.Fatalf("empieza antes: %+v", got.Waits)
+	}
+	// Sin campo de inicio no hay inicio que contradecir.
+	if s = boards.BuildSchedule(all, all, nil, nil, &end, day(2027, 2, 1)); s.Dated[1].Clashes() {
+		t.Fatalf("sin inicio: %+v", s.Dated[1].Waits)
 	}
 }

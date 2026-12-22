@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+
+	"jighub/internal/authz"
 )
 
 // La IP del cliente se decide en un solo sitio: clientAddr, la capa de fuera, la deja en RemoteAddr y de ahí la leen
@@ -22,7 +24,11 @@ func (s *Server) clientAddr(next http.Handler) http.Handler {
 		} else {
 			r.RemoteAddr = ip
 		}
-		next.ServeHTTP(w, r)
+		// El origen lo lee authz para las redes de cada organización (redes.go), y lo que rechace queda anotado al acabar.
+		ctx := authz.WithOrigin(r.Context(), ip)
+		defer s.auditNetworkRejections(ctx, ip)
+		defer s.auditSSOTokenRejections(ctx, ip)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

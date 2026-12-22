@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"jighub/internal/geojson"
 	"jighub/internal/highlight"
 	"jighub/internal/imaging"
 	"jighub/internal/md"
@@ -36,11 +37,13 @@ const (
 	KindNotebook FileKind = "cuaderno"
 	KindSVG      FileKind = "svg"
 	KindJSON     FileKind = "json"
+	KindGeo      FileKind = "mapa"
 )
 
 const (
 	maxNotebookBytes = 8 << 20 // un notebook con gráficos pesa mucho más que 1 MiB
 	tableRowsPerPage = 1000
+	maxPageCells     = 50_000    // filas × columnas de una página de tabla: con muchas columnas entran menos filas
 	imageHeadBytes   = 512 << 10 // la cabecera de un JPEG con EXIF cabe de sobra
 	svgHeadBytes     = 32 << 10
 	jsonMaxLines     = 10000
@@ -54,10 +57,23 @@ type VisorVM struct {
 	Meta   string // dato corto de la barra («1 234 filas · 5 columnas»)
 	Note   string // por qué se muestra el código en vez de la vista
 	Pagina int    // ?pagina= pedida (tabla)
-	Table  *TableVM
-	NB     *NBVM
-	JSON   *JSONVM
-	Img    *ImgVM
+	Query  tableQuery
+	// Sortable dice que la tabla se puede filtrar y ordenar (la vista de un archivo, no un fragmento).
+	Sortable bool
+	ID       string // id de la vista cuando la página pinta varias; vacío: «vista-codigo»
+	Table    *TableVM
+	NB       *NBVM
+	JSON     *JSONVM
+	Geo      *geojson.Map
+	Img      *ImgVM
+}
+
+// viewID es el id del bloque de la vista, el destino del conmutador Vista | Código.
+func (vm FileVM) viewID() string {
+	if vm.V.ID != "" {
+		return vm.V.ID
+	}
+	return "vista-codigo"
 }
 
 // hasSwitch dice si la barra lleva el conmutador Vista | Código.
@@ -86,6 +102,10 @@ func (s *Server) fillVisor(ctx context.Context, vm *FileVM, p store.Project, rel
 		return s.visorNotebook(ctx, vm, p, rel)
 	case ".json":
 		return s.visorJSON(ctx, vm, p, rel)
+	case ".geojson":
+		return s.visorGeo(ctx, vm, p, rel)
+	case ".pdf":
+		return s.visorPDF(ctx, vm, p, rel)
 	}
 	return false
 }
@@ -404,6 +424,13 @@ type TableVM struct {
 	Lenient   bool
 	Truncated bool
 	Sep       string
+
+	// Solo en la vista de un archivo, no en un fragmento: filtrar y ordenar (code_tabla.go).
+	Query  tableQuery
+	Action string // a dónde va el formulario del filtro; vacío: sin filtro ni orden
+	First  string // la primera página, con el filtro y el orden
+	Clear  string // sin filtro
+	All    int    // filas del archivo, sin filtrar
 }
 
 type TCell struct {
@@ -411,6 +438,8 @@ type TCell struct {
 	Title string
 	Num   bool
 	Empty bool
+	Href  string // encabezado: ordenar por esta columna
+	Sort  string // encabezado: "ascending" o "descending" si se ordena por ella
 }
 
 type TRow struct {
@@ -458,6 +487,7 @@ func (s *Server) visorTable(ctx context.Context, vm *FileVM, p store.Project, re
 	}
 	vm.Kind, vm.BState = KindTable, BlameNone
 	vm.V.Alt = true
+	vm.V.Sortable = true
 	vm.V.Table = tablePage(vm, td, vm.V.Pagina)
 	t := td.T
 	vm.V.Meta = fmt.Sprintf("%s · %s · separador: %s", pluralMiles(len(t.Rows), "fila", "filas"), pluralMiles(t.Cols, "columna", "columnas"), tabular.SepName(t.Sep))
@@ -475,12 +505,26 @@ func capitalizeEnd(s string) string {
 
 func tablePage(vm *FileVM, td *tableData, page int) *TableVM {
 	t := td.T
+	q := vm.V.Query
+	sortable := vm.V.Sortable
+	if !sortable {
+		q = tableQuery{}
+	}
+	if q.Col > t.Cols {
+		q.Col, q.Desc = 0, false
+	}
+	var order []int // nil: todas las filas en el orden del archivo
 	total := len(t.Rows)
-	pages := max(1, (total+tableRowsPerPage-1)/tableRowsPerPage)
+	if q.Filter != "" || q.Col > 0 {
+		order = t.Select(q.Filter, q.Col, q.Desc)
+		total = len(order)
+	}
+	perPage := max(1, min(tableRowsPerPage, maxPageCells/max(t.Cols, 1)))
+	pages := max(1, (total+perPage-1)/perPage)
 	page = min(max(page, 1), pages)
-	from := (page - 1) * tableRowsPerPage
-	to := min(from+tableRowsPerPage, total)
-	tv := &TableVM{Page: page, Pages: pages, Total: total, Lenient: t.Lenient, Truncated: td.Truncated, Sep: tabular.SepName(t.Sep)}
+	from := (page - 1) * perPage
+	to := min(from+perPage, total)
+	tv := &TableVM{Page: page, Pages: pages, Total: total, Lenient: t.Lenient, Truncated: td.Truncated, Sep: tabular.SepName(t.Sep), Query: q, All: len(t.Rows)}
 	if total > 0 {
 		tv.From, tv.To = from+1, to
 	}
@@ -490,45 +534,64 @@ func tablePage(vm *FileVM, td *tableData, page int) *TableVM {
 			c.Text, c.Empty = "Columna "+strconv.Itoa(i+1), true
 		}
 		c.Num = t.Numeric[i]
+		if sortable {
+			c.Href, c.Sort = q.header(vm.L.File(vm.Path), i+1)
+		}
 		tv.Head = append(tv.Head, c)
 	}
-	for r := from; r < to; r++ {
-		row := TRow{N: r + 1}
-		for i, v := range t.Rows[r] {
+	for n := from; n < to; n++ {
+		r := n
+		if order != nil {
+			r = order[n]
+		}
+		row := TRow{N: r + 1, Cells: make([]TCell, 0, t.Cols)}
+		for i := range t.Cols {
+			v := "" // una fila corta se completa aquí, solo para lo que se pinta
+			if i < len(t.Rows[r]) {
+				v = t.Rows[r][i]
+			}
 			row.Cells = append(row.Cells, cell(v, t.Numeric[i]))
 		}
 		tv.Rows = append(tv.Rows, row)
 	}
 	base := vm.L.File(vm.Path)
+	if sortable {
+		tv.Action, tv.Clear = base, base+tableQuery{Col: q.Col, Desc: q.Desc}.encode(1)
+	}
+	tv.First = base + q.encode(1)
 	if page > 1 {
-		tv.Prev = base + pageQuery(page-1)
+		tv.Prev = base + q.encode(page-1)
 	}
 	if page < pages {
-		tv.Next = base + pageQuery(page+1)
+		tv.Next = base + q.encode(page+1)
 	}
 	return tv
-}
-
-func pageQuery(n int) string {
-	if n <= 1 {
-		return ""
-	}
-	return "?pagina=" + strconv.Itoa(n)
 }
 
 // cell prepara una celda: recorta las muy largas y deja el texto completo (con tope) en el título.
 func cell(v string, num bool) TCell {
 	c := TCell{Text: v, Num: num, Empty: strings.TrimSpace(v) == ""}
-	if utf8.RuneCountInString(v) > cellMaxRunes {
-		c.Text = string([]rune(v)[:cellMaxRunes]) + "…"
+	if head, cut := firstRunes(v, cellMaxRunes); cut {
+		c.Text = head + "…"
 	}
-	if utf8.RuneCountInString(v) > 40 || strings.ContainsAny(v, "\n\r") {
+	if _, long := firstRunes(v, 40); long || strings.ContainsAny(v, "\n\r") {
 		c.Title = v
-		if utf8.RuneCountInString(v) > cellTitleRunes {
-			c.Title = string([]rune(v)[:cellTitleRunes]) + "…"
+		if head, cut := firstRunes(v, cellTitleRunes); cut {
+			c.Title = head + "…"
 		}
 	}
 	return c
+}
+
+// firstRunes devuelve los primeros n caracteres de s, sin copiarlo, y si quedó algo fuera.
+func firstRunes(s string, n int) (string, bool) {
+	for i := range s {
+		if n == 0 {
+			return s[:i], true
+		}
+		n--
+	}
+	return s, false
 }
 
 // ---------- notebooks ----------
@@ -704,6 +767,9 @@ func buildNotebook(ctx context.Context, nb *notebook.Notebook, mo md.Options) *N
 				out.HasHTML = true
 			}
 			nc.Outputs = append(nc.Outputs, no)
+		}
+		if c.MoreOutputs > 0 && !full {
+			nc.Outputs = append(nc.Outputs, NBOut{Kind: notebook.OutOmit, Note: "Esta celda trae " + pluralMiles(c.MoreOutputs, "salida más, que no se muestra.", "salidas más, que no se muestran.")})
 		}
 		out.Cells = append(out.Cells, nc)
 		if full {

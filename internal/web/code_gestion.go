@@ -320,11 +320,16 @@ type GestionVM struct {
 	Blocked    string // por qué la web no puede hacerlo
 	Alert      string
 	Zone       *ZoneNote
-	Config     bool // toca jig.toml
-	Conflict   *GestionConflict
-	Mass       *GestionMass
-	Gone       bool // ya no está en el tronco
-	CancelHref string
+	ZoneUnsure string // no se pudo saber de alguna ruta: se trata como si hubiera zona
+	Config     bool   // toca jig.toml
+	// Lo que gestionRender pregunta por zonas (gestionFill): solo cuando hay página que pintar, no al guardar.
+	zoneProject store.Project
+	zonePaths   []string
+	zoneUnread  bool // la carpeta es tan grande que no se recorrió
+	Conflict    *GestionConflict
+	Mass        *GestionMass
+	Gone        bool // ya no está en el tronco
+	CancelHref  string
 }
 
 func (vm GestionVM) Action() string {
@@ -352,7 +357,7 @@ func (vm GestionVM) Intro() string {
 	case vm.Direct:
 		return "Entra al tronco como un cambio nuevo. Lo eliminado sigue en la historia: puedes verlo en un @N anterior."
 	}
-	return "No tienes permiso de escritura directa: se crea una propuesta que un miembro del proyecto tiene que unir."
+	return "Aquí no entras directo al tronco: se crea una propuesta que un miembro del proyecto tiene que unir."
 }
 
 func (vm GestionVM) Button() string {
@@ -402,34 +407,50 @@ func (s *Server) gestionFill(ctx context.Context, ref ProjectRef, vm *GestionVM,
 	rel := vm.Form.Orig
 	vm.Dir, vm.Count, vm.Size = g.Dir, g.Count, g.Size
 	touched := []string{rel}
-	if vm.Form.Dest != "" && vm.Form.Dest != rel {
-		touched = append(touched, vm.Form.Dest)
+	dest, err := gestionDest(vm.Form.Dest, rel)
+	moved := err == nil && dest != rel // un destino que no vale no se pregunta: tampoco se escribe
+	if moved {
+		touched = append(touched, dest)
 	}
 	if g.Dir {
 		for _, f := range g.Files[:min(len(g.Files), gestionListMax)] {
 			vm.Paths = append(vm.Paths, f.Path)
 		}
 		vm.More = g.Count - len(vm.Paths)
-		touched = append(touched, vm.Paths...)
+		for _, f := range g.Files { // todos, no solo los que se enseñan, y donde quedarían
+			touched = append(touched, f.Path)
+			if vm.Move && moved {
+				touched = append(touched, movedTo(f.Path, rel, dest))
+			}
+		}
 	}
 	l := codeLinks{Base: ref.Base(), Tx: vm.Tip, AtTip: true}
 	if g.Dir {
 		vm.CancelHref = l.Tree(rel)
 	}
 	vm.Blocked = gestionTope(g, rel, vm.Move, vm.Direct, vm.Limits)
-	for _, n := range s.zonesFor(ctx, ref.Project, touched) {
-		if vm.Zone == nil {
-			vm.Zone = &ZoneNote{}
-		}
-		vm.Zone.Zones = appendNew(vm.Zone.Zones, n.Zones...)
-		vm.Zone.Rules = appendNew(vm.Zone.Rules, n.Rules...)
-	}
+	vm.zoneProject, vm.zonePaths, vm.zoneUnread = ref.Project, touched, g.TooMany
 	vm.Config = vm.Form.Dest == "jig.toml" || slices.ContainsFunc(g.Files, func(f gestionFile) bool { return f.Path == "jig.toml" })
 }
 
 func (s *Server) gestionRender(w http.ResponseWriter, r *http.Request, vm GestionVM, status int, msg string) {
 	vm.Alert = msg
+	s.gestionZones(r.Context(), &vm)
 	s.render(w, r, status, gestionPage(vm))
+}
+
+// gestionZones pone en la página las zonas de todo lo que toca, o el aviso de que no se pudo saber.
+func (s *Server) gestionZones(ctx context.Context, vm *GestionVM) {
+	if vm.zonePaths == nil {
+		return
+	}
+	zones := s.askZones(ctx, vm.zoneProject, vm.zonePaths, zoneAskTime)
+	vm.Zone, vm.ZoneUnsure = zones.Union(), zones.Unsure("lo que toca")
+	if vm.zoneUnread {
+		if pol, err := s.zonePolicy(ctx, vm.zoneProject); err != nil || pol.Enabled && len(pol.Zones) > 0 {
+			vm.ZoneUnsure = unsureZoneText("lo que toca", "la carpeta tiene demasiados archivos para mirarlos")
+		}
+	}
 }
 
 // ---------- abrir ----------
@@ -608,7 +629,7 @@ func (s *Server) gestionPost(move bool) writeFn {
 				if errors.As(err, &je) && je.Code == "Conflict" { // alguien entró algo entre la comprobación y el `land`
 					if tip, terr := s.editTip(ctx, ref.Project); terr == nil {
 						if now, serr := s.gestionSnapshot(ctx, project, tip, rel); serr == nil && (!now.Exists || now.Stamp() != f.Stamp) {
-							vm.Tip, vm.Zone, vm.Paths = tip, nil, nil
+							vm.Tip, vm.Zone, vm.Paths, vm.zonePaths = tip, nil, nil, nil
 							s.gestionConflict(w, r, ref, vm, base, now, tip)
 							return
 						}

@@ -18,6 +18,7 @@ import (
 	"jighub/internal/md"
 	"jighub/internal/motivo"
 	"jighub/internal/releases"
+	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/trunks"
 )
@@ -51,6 +52,10 @@ func (r *runner) label() string {
 		return "GitHub"
 	case "gitlab":
 		return "GitLab"
+	case "gitea":
+		return "Gitea/Forgejo"
+	case "bitbucket":
+		return "Bitbucket"
 	}
 	return r.m.Provider
 }
@@ -125,6 +130,12 @@ func (r *runner) labelsPiece(ctx context.Context, pr *progress) error {
 			pr.created++
 		case err == nil:
 			pr.existing++
+			// En un proyecto que crea la propia migración, la del origen gana a la homónima del juego por omisión.
+			if name := issues.CleanLabelName(l.Name); r.m.Target == TargetNew && name != "" {
+				if err := r.s.Labels.Yield(ctx, r.cp, labels.Input{Name: name, Color: normColor(l.Color), Description: issueimport.Clip(strings.TrimSpace(l.Description), 200)}); err != nil {
+					return err
+				}
+			}
 		case errors.Is(err, labels.ErrName), errors.Is(err, labels.ErrColor), errors.Is(err, labels.ErrDesc):
 			pr.failed++
 			r.addNote(ctx, PieceLabels, l.Name, "jighub no admite esa etiqueta: "+err.Error(), "", "")
@@ -144,6 +155,9 @@ func (r *runner) milestonesPiece(ctx context.Context, pr *progress) error {
 		}
 		m.Title, m.Description = issueimport.Clip(m.Title, 500), issueimport.Clip(m.Description, maxBodyText)
 		pr.total++
+		if err := r.openSection(ctx, pr, secciones.Issues); err != nil {
+			return err
+		}
 		created, err := r.s.Issues.EnsureMilestone(ctx, r.cp, issues.ImportMilestone{Title: m.Title, Description: m.Description, Due: m.Due, Closed: m.Closed}, r.by)
 		switch {
 		case err != nil:
@@ -188,6 +202,12 @@ func (r *runner) issuesPiece(ctx context.Context, pr *progress) error {
 			pr.detail += "; "
 		}
 		pr.detail += "Sin token, GitLab no da los comentarios"
+	}
+	// También si la importación se cortó a medias: lo que ya entró no puede quedar escondido.
+	if res.Created+res.Updated+res.Unchanged > 0 {
+		if oerr := r.openSection(ctx, pr, secciones.Issues); oerr != nil && err == nil {
+			err = oerr
+		}
 	}
 	for _, e := range res.Errors {
 		ref, msg, _ := strings.Cut(e, ": ")
@@ -295,11 +315,16 @@ func (r *runner) releasesPiece(ctx context.Context, pr *progress) error {
 		return err
 	}
 	who := trunks.Actor{Kind: "user", ID: r.user, Name: r.by, ResponsibleID: r.user}
-	return r.prov.Releases(ctx, func(rel Release) error {
+	att := r.newFiles(who)
+	err = r.prov.Releases(ctx, func(rel Release) error {
 		pr.total++
 		tag := NormalizeTag(rel.Tag)
 		unlink := func(why string) error {
 			pr.unlinked++
+			if n := len(rel.Files) + rel.FilesOver; n > 0 && att.fetch != nil {
+				att.left += n
+				why += fmt.Sprintf(" Sus adjuntos (%d) no se trajeron.", n)
+			}
 			notes, err := r.releaseNotes(rel, tag)
 			if err != nil {
 				return err
@@ -313,8 +338,15 @@ func (r *runner) releasesPiece(ctx context.Context, pr *progress) error {
 		case tag == "":
 			return unlink("El nombre de la etiqueta no sirve como marcador de jig.")
 		}
-		if _, err := r.s.Releases.Get(ctx, r.proj.ID, tag); err == nil {
+		if have, err := r.s.Releases.Get(ctx, r.proj.ID, tag); err == nil {
 			pr.existing++
+			// Una migración cortada a medias deja la versión creada y sin todos sus adjuntos.
+			if ours(have, rel) {
+				if err := att.bring(ctx, have, rel); err != nil {
+					return err
+				}
+			}
+			pr.detail = att.detail()
 			return pr.tick(ctx)
 		} else if !errors.Is(err, releases.ErrNotFound) {
 			return err
@@ -344,17 +376,23 @@ func (r *runner) releasesPiece(ctx context.Context, pr *progress) error {
 		if nerr != nil {
 			return nerr
 		}
-		_, err := r.s.Releases.Create(ctx, r.proj, r.cp, who, ix.Tip(), releases.Input{Tag: tag, Title: title, Notes: clip(notes, 100000), Tx: at.Tx,
+		made, err := r.s.Releases.Create(ctx, r.proj, r.cp, who, ix.Tip(), releases.Input{Tag: tag, Title: title, Notes: clip(notes, 100000), Tx: at.Tx,
 			Prerelease: rel.Prerelease, Publish: true, Imported: true, CreatedAt: rel.CreatedAt, PublishedAt: rel.PublishedAt})
 		switch {
 		case err == nil:
 			pr.created++
+			if err := att.bring(ctx, made, rel); err != nil {
+				return err
+			}
+			pr.detail = att.detail()
 			return pr.tick(ctx)
 		case releases.IsUserError(err), trunks.IsUserError(err):
 			return unlink(err.Error())
 		}
 		return err
 	})
+	pr.detail = att.detail()
+	return err
 }
 
 // ---- pull requests ----

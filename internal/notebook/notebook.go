@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -22,6 +23,8 @@ const (
 	MaxImagesTotal = 6 << 20
 	// MaxCells es cuántas celdas se leen; las demás se cuentan.
 	MaxCells = 400
+	// MaxOutputs es cuántas salidas se leen de cada celda; las demás se cuentan.
+	MaxOutputs = 100
 )
 
 // Kinds de salida.
@@ -47,6 +50,7 @@ type Cell struct {
 	Source      string
 	Exec        int // número de ejecución; 0 si no tiene
 	Outputs     []Output
+	MoreOutputs int               // salidas que pasan de MaxOutputs
 	Attachments map[string]string // nombre → data: URI de imágenes pegadas en una celda markdown
 }
 
@@ -73,7 +77,7 @@ var ansi = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:
 func StripANSI(s string) string { return ansi.ReplaceAllString(s, "") }
 
 type rawNB struct {
-	Cells    []rawCell       `json:"cells"`
+	Cells    rawCells        `json:"cells"`
 	Metadata json.RawMessage `json:"metadata"`
 	Format   *int            `json:"nbformat"`
 	Minor    int             `json:"nbformat_minor"`
@@ -83,7 +87,7 @@ type rawCell struct {
 	Type        string                          `json:"cell_type"`
 	Source      multiline                       `json:"source"`
 	Exec        *int                            `json:"execution_count"`
-	Outputs     []rawOutput                     `json:"outputs"`
+	Outputs     rawOutputs                      `json:"outputs"`
 	Attachments map[string]map[string]multiline `json:"attachments"`
 }
 
@@ -95,7 +99,93 @@ type rawOutput struct {
 	Exec      *int                 `json:"execution_count"`
 	EName     string               `json:"ename"`
 	EValue    string               `json:"evalue"`
-	Traceback []string             `json:"traceback"`
+	Traceback traceback            `json:"traceback"`
+}
+
+// Las listas de celdas y de salidas no se decodifican enteras: en 8 MiB caben millones de `{}`, y cada uno ocupa en memoria
+// muchas veces lo que en el archivo. Se guardan las primeras y las demás solo se cuentan.
+type rawCells struct {
+	list  []rawCell
+	total int
+}
+
+func (c *rawCells) UnmarshalJSON(b []byte) (err error) {
+	c.list, c.total, err = firstOf[rawCell](b, MaxCells)
+	return err
+}
+
+type rawOutputs struct {
+	list  []rawOutput
+	total int
+}
+
+func (o *rawOutputs) UnmarshalJSON(b []byte) (err error) {
+	o.list, o.total, err = firstOf[rawOutput](b, MaxOutputs)
+	return err
+}
+
+// firstOf decodifica los primeros limit elementos de una lista y cuenta todos.
+func firstOf[T any](b []byte, limit int) (list []T, total int, err error) {
+	var skip json.RawMessage // reutiliza su memoria de un elemento al siguiente
+	err = each(b, func(dec *json.Decoder) error {
+		total++
+		if len(list) >= limit {
+			return dec.Decode(&skip)
+		}
+		var v T
+		if err := dec.Decode(&v); err != nil {
+			return err
+		}
+		list = append(list, v)
+		return nil
+	})
+	return list, total, err
+}
+
+// each recorre una lista JSON; item consume un elemento. `null` es una lista vacía.
+func each(b []byte, item func(*json.Decoder) error) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	t, err := dec.Token()
+	if err != nil || t == nil {
+		return err
+	}
+	if t != json.Delim('[') {
+		return errors.New("se esperaba una lista")
+	}
+	for dec.More() {
+		if err := item(dec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// joinStrings une una lista de cadenas sin guardarla como lista.
+func joinStrings(b []byte, sep string) (string, error) {
+	var out strings.Builder
+	n := 0
+	err := each(b, func(dec *json.Decoder) error {
+		var s string
+		if err := dec.Decode(&s); err != nil {
+			return err
+		}
+		if n > 0 {
+			out.WriteString(sep)
+		}
+		n++
+		out.WriteString(s)
+		return nil
+	})
+	return out.String(), err
+}
+
+// traceback es la lista de líneas de un error, ya unidas.
+type traceback string
+
+func (t *traceback) UnmarshalJSON(b []byte) error {
+	s, err := joinStrings(b, "\n")
+	*t = traceback(s)
+	return err
 }
 
 // multiline es el texto de nbformat: una cadena o una lista de cadenas que se concatenan.
@@ -106,12 +196,9 @@ func (m *multiline) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	if len(b) > 0 && b[0] == '[' {
-		var parts []string
-		if err := json.Unmarshal(b, &parts); err != nil {
-			return err
-		}
-		*m = multiline(strings.Join(parts, ""))
-		return nil
+		s, err := joinStrings(b, "")
+		*m = multiline(s)
+		return err
 	}
 	var s string
 	if err := json.Unmarshal(b, &s); err != nil {
@@ -134,13 +221,10 @@ func Parse(data []byte) (*Notebook, error) {
 	if *raw.Format < 4 {
 		return nil, fmt.Errorf("nbformat %d: solo se leen los notebooks de la versión 4 en adelante", *raw.Format)
 	}
-	nb := &Notebook{Version: fmt.Sprintf("%d.%d", *raw.Format, raw.Minor), Total: len(raw.Cells), Lang: language(raw.Metadata)}
+	nb := &Notebook{Version: fmt.Sprintf("%d.%d", *raw.Format, raw.Minor), Total: raw.Cells.total, Lang: language(raw.Metadata)}
 	images := 0
-	for i, rc := range raw.Cells {
-		if i >= MaxCells {
-			break
-		}
-		c := Cell{Type: rc.Type, Source: string(rc.Source)}
+	for _, rc := range raw.Cells.list {
+		c := Cell{Type: rc.Type, Source: string(rc.Source), MoreOutputs: rc.Outputs.total - len(rc.Outputs.list)}
 		if rc.Exec != nil {
 			c.Exec = *rc.Exec
 		}
@@ -158,7 +242,7 @@ func Parse(data []byte) (*Notebook, error) {
 				}
 			}
 		}
-		for _, ro := range rc.Outputs {
+		for _, ro := range rc.Outputs.list {
 			if o, ok := output(ro, &images); ok {
 				c.Outputs = append(c.Outputs, o)
 			}
@@ -197,13 +281,14 @@ func output(ro rawOutput, images *int) (Output, bool) {
 		}
 		return o, o.Text != ""
 	case "error":
-		o := Output{Kind: OutError, Name: ro.EName, Value: ro.EValue}
-		tb := StripANSI(strings.Join(ro.Traceback, "\n"))
-		o.Text, o.Truncated = clip(tb)
-		if o.Truncated {
-			o.Note = "Traceback recortado a los primeros 200 KB."
+		o := Output{Kind: OutError}
+		var cutName, cutValue, cutText bool
+		o.Name, cutName = clip(ro.EName)
+		o.Value, cutValue = clip(StripANSI(ro.EValue))
+		o.Text, cutText = clip(StripANSI(string(ro.Traceback)))
+		if o.Truncated = cutName || cutValue || cutText; o.Truncated {
+			o.Note = "Error recortado a los primeros 200 KB de cada parte."
 		}
-		o.Value = StripANSI(o.Value)
 		return o, true
 	case "execute_result", "display_data", "update_display_data":
 		exec := 0

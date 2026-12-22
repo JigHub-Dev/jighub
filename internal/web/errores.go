@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"jighub/internal/auth"
@@ -18,12 +19,21 @@ type ErrVM struct {
 	Code      int
 	Head      string
 	Detail    string
-	Back      string // sin sesión en un 404: la dirección a la que «Entrar» vuelve (volver.go)
+	Back      string // sin sesión en un 404: la dirección a la que «Entrar» vuelve (volver.go); con SesionSinLeer, la de «Volver»
 	ProjHref  string // el proyecto visible dentro del que está la ruta, para volver a él
 	ProjName  string
 	RequestID string // en un 5xx: el identificador con que el fallo sale en el registro del servidor
 	Tech      string // detalle técnico, solo para quien administra la instalación
 	Retry     bool   // la página se vuelve a pedir sola (shell.js, data-recargar)
+}
+
+// unreadSessionError es la página de un rechazo que sale sin leer la sesión: sus salidas valen con y sin ella.
+func unreadSessionError(r *http.Request, code int, head, detail string) ErrVM {
+	back := "/"
+	if ref, err := url.Parse(r.Referer()); err == nil && ref.Host == r.Host && safeReturn(ref.RequestURI()) {
+		back = ref.RequestURI()
+	}
+	return ErrVM{Page: Page{Title: head, SesionSinLeer: true}, Code: code, Head: head, Detail: detail, Back: back}
 }
 
 // failGeneric es lo que lee cualquiera cuando el fallo es nuestro: el detalle del error no le sirve y puede contar de más.
@@ -81,7 +91,7 @@ func (s *Server) ceremonyFail(w http.ResponseWriter, r *http.Request, status int
 	case errors.Is(err, auth.ErrPasskey): // lo que añade la biblioteca es técnico
 		slog.InfoContext(r.Context(), "passkey no verificada", "error", err)
 		msg = auth.ErrPasskey.Error()
-	case isUserFacing(err), errors.Is(err, auth.ErrSetupClosed), errors.Is(err, auth.ErrInviteClosed), errors.Is(err, auth.ErrNeedProvenEmail):
+	case isUserFacing(err), errors.Is(err, auth.ErrSetupClosed), errors.Is(err, auth.ErrInviteClosed), errors.Is(err, auth.ErrNeedProvenEmail), errors.Is(err, auth.ErrDomainNotAllowed):
 		msg = err.Error()
 	default:
 		status, msg = http.StatusInternalServerError, ownFault(r.Context(), ours, err)

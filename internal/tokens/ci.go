@@ -110,11 +110,15 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 	if jigd == "" && len(e.Audiences) == 1 {
 		jigd = e.Audiences[0]
 	}
-	if jigd == "" || !e.audienceOK(jigd) {
+	registry := jigd == e.RegistryAudience() // publicar paquetes desde CI (ci_paquetes.go)
+	if jigd == "" || !registry && !e.audienceOK(jigd) {
 		return zero, oerr(400, "invalid_target", "audience desconocida: indica el jigd para el que pides el token")
 	}
 	var jkt string
 	switch {
+	case registry && !e.RequireDPoP: // npm y curl no firman pruebas DPoP
+	case registry: // y el token del registro es Bearer: donde se exige DPoP no se entrega
+		return deny("dpop requerido: el registro de paquetes no lo admite", nil, nil)
 	case r.DPoP != "":
 		var err error
 		if jkt, err = e.dpop.Verify(ctx, r.DPoP, http.MethodPost, e.TokenURL()); err != nil {
@@ -230,6 +234,9 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 			ts.ProjectIDs[p.ID] = true
 		}
 	}
+	if registry {
+		return e.registryToken(ctx, r, pol, agent, owner, ts, issuer, short(tok.Subject))
+	}
 	var allowed []string
 	if len(ts.ProjectIDs) > 0 { // sin proyectos, TokenScope vacío significaría «todos»: no se llama
 		if allowed, err = e.scopesFor(ctx, authz.ActorOf(agent).WithToken(ts), false, nil); err != nil {
@@ -270,7 +277,7 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 	if r.RequestedTokenType == TypeJWT {
 		issued = TypeJWT
 	}
-	return ExchangeResponse{AccessToken: signed, IssuedTokenType: issued, TokenType: typ, ExpiresIn: int(ttl / time.Second), Scope: claims.Scope}, nil
+	return ExchangeResponse{AccessToken: signed, IssuedTokenType: issued, TokenType: typ, ExpiresIn: int(claims.Exp - claims.Iat), Scope: claims.Scope}, nil
 }
 
 // ciHit es una política que casa y vale, con su agente y quien responde por él.
@@ -323,6 +330,9 @@ func (e *Exchanger) policyStands(ctx context.Context, pol store.TrustPolicy, age
 		return false, err
 	}
 	by := authz.ActorOf(u)
+	// Si la política sigue en pie es cosa de quién puede qué, no de la red del trabajo: la red recorta lo que se le da al
+	// agente después (scopesFor).
+	ctx = authz.WithoutOrigin(ctx)
 	if !e.az.Can(ctx, by, authz.AgentManage, authz.AgentRes(agent)) {
 		return false, nil
 	}

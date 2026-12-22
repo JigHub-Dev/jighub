@@ -1,0 +1,93 @@
+package authz
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/db"
+	"jighub/internal/rls"
+	"jighub/internal/store"
+)
+
+// Tokens autorizados con SSO (docs/diseno/tokens-con-sso.md): una organización que exige SSO no acepta un token personal,
+// una aplicación OAuth ni una sesión de jig o de la terminal hasta que quien responde por ella la autoriza con una sesión
+// SSO de la organización. Sin autorizar, la credencial cuenta allí como nadie: le queda lo público. Aquí está la única
+// regla; authz la aplica en los mismos sitios que las redes (Decide, los roles, los listados y Member).
+
+// SSOTokenUnauthorized es la razón de un rechazo por credencial sin autorizar.
+const SSOTokenUnauthorized = "la organización exige autorizar este token con su inicio de sesión único (SSO)"
+
+type ssoKey struct{ org, account, credential uuid.UUID }
+
+// SSOShutsToken dice si la organización deja fuera al token de quien actúa. Lo apunta entre los rechazos de la petición.
+func (a *Authorizer) SSOShutsToken(ctx context.Context, actor Actor, org uuid.UUID) (bool, error) {
+	if actor.IsAnonymous() || actor.Token == nil || actor.Token.Pending || org == uuid.Nil {
+		return false, nil
+	}
+	o := originOf(ctx)
+	key := ssoKey{org, actor.ID, actor.Token.ID}
+	if o != nil {
+		o.mu.Lock()
+		got, known := o.ssoSeen[key]
+		o.mu.Unlock()
+		if known && time.Since(got.at) < originCacheTTL {
+			return got.outside, nil
+		}
+	}
+	adminOnly, _ := ctx.Value(adminEnterpriseKey{}).(bool)
+	shut := false
+	read := func(ctx context.Context) (err error) {
+		shut, err = a.q.SSOTokenShut(ctx, store.SSOTokenShutParams{OrgID: org, UserID: actor.ID, CredentialID: actor.Token.ID, AdminOnly: adminOnly})
+		return err
+	}
+	// Como con las redes: lo de otra organización no se puede quedar sin ver, o se dejaría pasar.
+	var err error
+	if rls.From(ctx).Covers(rls.Scope{Org: org}) {
+		err = read(ctx)
+	} else {
+		err = db.Seeing(ctx, org, "authz: token autorizado con SSO", read)
+	}
+	if err != nil {
+		return false, err
+	}
+	if o != nil {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if o.ssoSeen == nil {
+			o.ssoSeen = map[ssoKey]netAnswer{}
+		}
+		o.ssoSeen[key] = netAnswer{outside: shut, at: time.Now()}
+		if shut && !slices.ContainsFunc(o.ssoRejected, func(r Rejection) bool { return r.Org == org && r.Account == actor.ID }) {
+			id := actor.Token.ID
+			o.ssoRejected = append(o.ssoRejected, Rejection{Org: org, Account: actor.ID, Kind: actor.Kind, TokenID: &id})
+		}
+	}
+	return shut, nil
+}
+
+// SSORejections son los recortes por token sin autorizar que ha habido en la petición, uno por cuenta y organización.
+func SSORejections(ctx context.Context) []Rejection {
+	o := originOf(ctx)
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.ssoRejected)
+}
+
+// fromCredential es quien actúa visto desde la política de SSO de la organización del recurso: nadie, si su token no está
+// autorizado. Sin poder comprobarlo, también.
+func (a *Authorizer) fromCredential(ctx context.Context, actor Actor, org uuid.UUID) (Actor, bool, error) {
+	shut, err := a.SSOShutsToken(ctx, actor, org)
+	if err != nil {
+		return Anonymous(), true, err
+	}
+	if shut {
+		return Anonymous(), true, nil
+	}
+	return actor, false, nil
+}

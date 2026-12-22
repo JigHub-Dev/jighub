@@ -2,6 +2,8 @@
 // ligado a la clave DPoP del cliente con las mismas claves que publica en su JWKS. Es jighub quien emite, así que no hace falta
 // pasar por /oauth/token.
 //
+// El de importar es del servicio y es el único que lleva `all:admin` por una importación: tiene su propio camino (importar.go).
+//
 // Hay dos identidades y ninguna otra:
 //
 //   - El de una persona (o agente): para escribir en un proyecto (`land`, `trunk`, `approve`, `note` o `admin`), con el alcance
@@ -44,6 +46,8 @@ type Accounts interface {
 	GetUserByHandle(ctx context.Context, handle string) (store.User, error)
 	ListProjectsByJigdName(ctx context.Context, jigdProject string) ([]store.Project, error)
 	ProposalTrunkRetired(ctx context.Context, arg store.ProposalTrunkRetiredParams) (bool, error)
+	GetImport(ctx context.Context, id uuid.UUID) (store.ProjectImport, error)
+	GetImportWrite(ctx context.Context, importID uuid.UUID) (store.ProjectImportWrite, error)
 }
 
 // proposalTrunk son los nombres que jighub da a los troncos de sus propuestas (proposals.TrunkName).
@@ -56,6 +60,8 @@ type Issuer struct {
 	// Accounts y Authz deciden los tokens de persona; sin ellos no se emite ninguno.
 	Accounts Accounts
 	Authz    *authz.Authorizer
+	// ImportDir es JIGHUB_IMPORT_DIR como ruta absoluta, la misma que usa onboarding; vacío, no se firma ningún `git_import`.
+	ImportDir string
 
 	keys atomic.Pointer[tokens.Keyring]
 	now  func() time.Time
@@ -89,6 +95,12 @@ func (i *Issuer) Token(ctx context.Context, r jigd.TokenRequest) (string, time.T
 	var backer uuid.UUID
 	service := tokens.Claims{Sub: ServiceHandle, Handle: ServiceHandle, Kind: "agent"}
 	switch {
+	case r.GitImport != nil:
+		if err := i.gitImport(ctx, r); err != nil {
+			return "", time.Time{}, err
+		}
+		c = service
+		c.Exp = now.Add(ImportTTL).Unix()
 	case r.Retired != "":
 		if err := i.retiredTrunk(ctx, r); err != nil {
 			return "", time.Time{}, err
@@ -157,7 +169,14 @@ func (i *Issuer) personClaims(ctx context.Context, r jigd.TokenRequest) (tokens.
 	if !ok || actor.IsAnonymous() || actor.Handle != r.Handle {
 		return none, refuse(r, "la petición no viene de esa cuenta")
 	}
-	name, class, ok := projectScope(r.Scope)
+	// `revert` pide además leer el mismo proyecto. Es la única pareja que se le da a una persona, y exige también poder leerlo.
+	asked, reads := r.Scope, false
+	if first, second, two := strings.Cut(r.Scope, " "); two {
+		if name, class, ok := projectScope(first); ok && class == scope.Land && second == scope.Project(name, scope.Read) {
+			asked, reads = first, true
+		}
+	}
+	name, class, ok := projectScope(asked)
 	action, known := personActions[class]
 	if class == scope.Reject && r.Withdraw {
 		// Retirar: solo desde la sesión, nunca con un token, y sin haber perdido de vista el proyecto. Quién puede retirar ese
@@ -198,7 +217,7 @@ func (i *Issuer) personClaims(ctx context.Context, r jigd.TokenRequest) (tokens.
 		if p.JigdDoubtMs != nil { // nadie escribe en jig, tampoco su dueño, hasta que se diga si es el mismo proyecto
 			return none, refuse(r, "el proyecto está en espera de que alguien diga si es el mismo")
 		}
-		if !i.Authz.Can(ctx, now, action, authz.ProjectRes(p)) {
+		if !i.Authz.Can(ctx, now, action, authz.ProjectRes(p)) || reads && !i.Authz.Can(ctx, now, authz.ProjectRead, authz.ProjectRes(p)) {
 			return none, refuse(r, "no tienes permiso para esto en el proyecto")
 		}
 	}
@@ -235,17 +254,10 @@ func serviceScope(s string) bool {
 	case scope.All(scope.Read), scope.All(scope.Read) + " " + scope.All(scope.Create): // leer y copiar un proyecto
 		return true
 	}
-	// Importar: crear un proyecto y administrar ese mismo, para que jig deje leer la carpeta donde jighub clonó.
-	if create, admin, two := strings.Cut(s, " "); two {
-		name, class, ok := projectScope(create)
-		if ok && class == scope.Create && admin == scope.Project(name, scope.Admin) {
-			return true
-		}
-	}
 	// Fijar la cuota de un proyecto pide además `all:admin` a jig (que quien administra un proyecto no suba su propio tope).
 	s, quota := strings.CutSuffix(s, " "+scope.All(scope.Admin))
 	_, class, ok := projectScope(s)
-	return ok && (class == scope.Admin || class == scope.Create && !quota)
+	return ok && (class == scope.Admin || (class == scope.Create || class == scope.Jobs) && !quota)
 }
 
 // serviceMayAsk aplica a la identidad de servicio el cierre del código (authz/codigo.go): sus tokens no pasan por authz.Can, así

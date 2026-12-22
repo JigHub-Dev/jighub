@@ -8,21 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"jighub/internal/store"
 )
 
-// sinBase deja anotar en la bitácora sin base de datos: es lo único que se le pide aquí.
-type sinBase struct{ store.DBTX }
-
-func (sinBase) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
-	return pgconn.CommandTag{}, nil
-}
-
-// Cuando se relacionan las confirmaciones, jig ya tiene el proyecto: una historia cuya lista no cabe en lo que se guarda de git se
-// queda sin enlaces, no deja la importación a medias para siempre. Los correos largos hacen que baste con pocas confirmaciones.
-func TestHistoriaEnormeSinEnlaces(t *testing.T) {
+// Una lista de confirmaciones que pasa de lo que se guarda de la salida de git (32 MiB) se lee en flujo y se relaciona entera,
+// antes de que jig escriba; los correos que no pueden ser de nadie no se quedan en memoria.
+func TestHistoriaEnormeSeLeeEnFlujo(t *testing.T) {
 	dir := t.TempDir()
 	run := func(stdin string, args ...string) {
 		t.Helper()
@@ -41,9 +32,14 @@ func TestHistoriaEnormeSinEnlaces(t *testing.T) {
 	}
 	run(in.String(), "fast-import", "--quiet")
 
-	s := &Service{Q: store.New(sinBase{})} // sin JD: no llega a preguntarle nada a jig
-	out, err := s.sourceCommits(context.Background(), store.ProjectImport{History: true}, dir, "main")
-	if err != nil || out != nil {
-		t.Fatalf("debía seguir sin enlaces: %d, %v", len(out), err)
+	h, err := (&Service{}).readHistory(context.Background(), store.ProjectImport{History: true}, dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.skip || h.chain != 9000 || len(h.commits) != 9000 {
+		t.Fatalf("leídas %d (de primer padre %d, sin relacionar %v)", len(h.commits), h.chain, h.skip)
+	}
+	if first := h.commits[0]; first.tx != 1 || first.email != "" {
+		t.Fatalf("primera: @%d, correo de %d bytes", first.tx, len(first.email))
 	}
 }

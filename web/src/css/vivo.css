@@ -144,6 +144,17 @@
 .rechazo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) }
 .rechazo input { width: 15rem; height: 32px }
 
+/* Aprobar y rechazar con el pulgar. En el teléfono cada acción ocupa su línea: no se toca una por otra. */
+@media (max-width: 700px), (pointer: coarse) {
+  .aprobacion-pie .btn { min-height: 44px }
+  .rechazo input { height: 44px }
+}
+@media (max-width: 700px) {
+  .aprobacion { padding: var(--e4) }
+  .aprobacion-pie > form { flex: 1 1 100% }
+  .aprobacion-pie > form > .btn, .rechazo input, .rechazo .btn { width: 100% }
+}
+
 .lote-ahora { display: flex; align-items: center; gap: var(--e3); margin-bottom: var(--e2); font-size: var(--t-pequeno) }
 .subtitulo { margin: var(--e4) 0 var(--e2); font-size: var(--t-pequeno); font-weight: 600; color: var(--texto-2) }
 
@@ -153,6 +164,8 @@
 .pagina > .franja :is(.fr-punta, .fr-enjambre, [data-vivo-estado='en-vivo']), .pagina > .vivo > .franja :is(.fr-punta, .fr-enjambre, [data-vivo-estado='en-vivo']) { display: none }
 /* Si la lista ya dice cuántos faltan por probar, la línea del verde no lo repite. */
 .pagina-tronco:has(.via-banda-pendiente) > .franja .fr-sinprobar { display: none }
+/* La cabecera del tronco ya lo dice. */
+.pagina-tronco > .franja .fr-nota { display: none }
 
 .tropiezos { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e3) }
 .tropiezos li + li { border-top: 1px solid var(--borde); padding-top: var(--e3) }
@@ -164,6 +177,4 @@
 .tropiezo form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--e3); margin-top: var(--e2) }
 .tropiezo label { display: grid; gap: var(--e1); min-width: 0 }
 .tropiezo input { height: 32px; max-width: 100% }
-.autores { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e3); font-size: var(--t-pequeno); overflow-wrap: anywhere }
-.autores > li { display: grid; gap: var(--e1); justify-items: start; min-width: 0 }
 .sub-hecho { display: flex; flex-wrap: wrap; gap: var(--e1) var(--e3); margin: var(--e1) 0 0; min-width: 0; overflow-wrap: anywhere }

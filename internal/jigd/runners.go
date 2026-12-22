@@ -17,8 +17,8 @@ type RunnerRevoked struct {
 	Requeued int  `json:"requeued"` // trabajos que tenía y vuelven a la cola
 }
 
-// RevokeRunner revoca un runner en jigd. `id` es su `sub` entero (`runner:<id>`): jigd compara con él y contesta que sí
-// también a uno que no conoce.
+// RevokeRunner revoca un runner en jigd. `id` es su `sub` entero (`runner:<id>`). A uno que nunca pidió trabajo jigd no lo
+// conoce y contesta NotFound: no queda anotado, y su token caduca solo.
 func (c *Client) RevokeRunner(ctx context.Context, id, reason string) (RunnerRevoked, error) {
 	var out RunnerRevoked
 	err := c.Call(ctx, "runner_revoke", map[string]any{"id": id, "reason": reason}, &out)

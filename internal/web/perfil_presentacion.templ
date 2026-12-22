@@ -82,6 +82,9 @@ templ presentationEditPage(vm ProfileEditVM) {
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar presentación", Type: "submit"})
 				</div>
 			</form>
+			if vm.Discussions != nil {
+				@orgDiscussionsChoice(*vm.Discussions)
+			}
 			if vm.Visibility != nil {
 				@orgVisibilitySection(*vm.Visibility)
 			}
@@ -229,7 +232,7 @@ func pinSource(kind string) string {
 	case "agent":
 		return "Se pueden fijar los proyectos públicos de las organizaciones de su responsable y aquellos donde el agente ya tiene lands."
 	}
-	return "Se pueden fijar los públicos de tus organizaciones y aquellos donde ya tienes lands."
+	return "Se pueden fijar los públicos de tus organizaciones y aquellos donde ya entraron cambios tuyos."
 }
 
 func readmeHint(vm ProfileEditVM) string {

@@ -85,3 +85,7 @@ SELECT * FROM trust_policies WHERE expires_at > now() AND created_by IS NOT NULL
 -- name: ExpireTrustPolicy :execrows
 UPDATE trust_policies SET expires_at = now(), updated_at = now()
 WHERE id = sqlc.arg(id) AND created_by = sqlc.arg(created_by)::uuid AND expires_at > now();
+
+-- La política de un token que ya se entregó, si hoy sigue valiendo (tokens/ci_paquetes.go).
+-- name: GetTrustPolicyForToken :one
+SELECT * FROM trust_policies WHERE id = $1 AND enabled AND expires_at > now() AND created_by IS NOT NULL;

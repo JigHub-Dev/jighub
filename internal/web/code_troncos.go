@@ -422,6 +422,20 @@ func (s *Server) fillBlameTrunk(ctx context.Context, vm *FileVM, p store.Project
 		vm.BState, vm.BNote = BlameFailed, mismatch
 		return
 	}
+	lineTx := make([]uint64, len(lines))
+	for i := range lines {
+		lineTx[i] = lines[i].Tx
+	}
+	if sk, ok := s.skipFormat(ctx, vm, p, rel, data, tx, lineTx, br.RenamedFrom); ok {
+		for i, skipped := range sk.Skipped {
+			if skipped == 0 {
+				continue
+			}
+			older := sk.LineTx[i]
+			rg := sk.Info[older]
+			lines[i] = BlameLine{Tx: older, Agent: rg.Agent, Motive: rg.Motive, At: time.UnixMilli(rg.TimeUnixMs), Href: vm.Proj.TxHref(older), Skipped: skipped}
+		}
+	}
 	s.titleMotives(ctx, p.ID, motiveFields(lines, blameMotive)...)
 	vm.setBlame(lines, blame.Result{Tx: tx, RenamedFrom: br.RenamedFrom, Truncated: br.Truncated})
 }
@@ -446,8 +460,22 @@ func realignBlame(lines []BlameLine, data []byte) []BlameLine {
 // una carpeta no se puede leer: jig solo filtra `log` por archivo (C8).
 func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *http.Request, vm *CodeHistoryVM, st Status, rel string, upTo uint64) {
 	p := vm.Proj.Project
+	filter := vm.Filter
 	var recs []jigd.Record
+	var older uint64 // con filtros: jig paró de mirar aquí y queda historia por debajo
+	query := func(q jigd.LogQuery, failed string) {
+		pg, err := s.jd.LogQuery(ctx, p.JigdProject, filter.logQuery(q))
+		if err != nil {
+			vm.Note = failed + " " + jigd.Plain(err)
+		}
+		recs = pg.Records
+		if filter.Active() && pg.More && pg.NextBefore != nil && *pg.NextBefore > 1 {
+			older = *pg.NextBefore - 1
+		}
+	}
 	switch {
+	case rel == "" && filter.Active():
+		query(jigd.LogQuery{To: upTo, Limit: historyPage + 1}, "No pudimos leer los cambios.")
 	case rel == "":
 		lr, err := s.jd.Log(ctx, p.JigdProject, 0, upTo, historyPage+1)
 		if err != nil {
@@ -462,14 +490,12 @@ func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *htt
 			vm.NoteHref = vm.Proj.Base() + "/historia/" + escPath(rel)
 			break
 		}
-		pg, err := s.jd.LogQuery(ctx, p.JigdProject, jigd.LogQuery{Path: rel, To: upTo, Limit: historyPage + 1})
-		if err != nil {
-			vm.Note = "No pudimos leer la historia del archivo. " + jigd.Plain(err)
-		}
-		recs = pg.Records
+		query(jigd.LogQuery{Path: rel, To: upTo, Limit: historyPage + 1}, "No pudimos leer la historia del archivo.")
 	}
 	if len(recs) > historyPage {
 		vm.NextTo = recs[historyPage-1].Tx - 1
+	} else {
+		vm.NextTo = older
 	}
 	for i, rec := range recs {
 		if i >= historyPage {
@@ -479,7 +505,13 @@ func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *htt
 		if rec.Kind.Of != nil {
 			row.RevertOf = *rec.Kind.Of
 		}
-		if i+1 < len(recs) {
+		if rec.Human != nil {
+			row.Human = *rec.Human
+		}
+		switch {
+		case filter.Active():
+			row.Prev = rec.Tx - 1
+		case i+1 < len(recs):
 			row.Prev = recs[i+1].Tx
 		}
 		vm.Rows = append(vm.Rows, row)

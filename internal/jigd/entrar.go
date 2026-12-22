@@ -108,6 +108,11 @@ func (c *Client) Land(ctx context.Context, in LandInput) (Landed, error) {
 		return Landed{}, outdatedErr("land", "su «land» no une contra la base de la edición")
 	}
 	ctx = WithTrunk(ctx, in.Trunk)
+	if c.Guard != nil {
+		if err := c.Guard.CheckLand(ctx, in); err != nil {
+			return Landed{}, err
+		}
+	}
 	files, big, err := wireFiles(in.Files, slices.Contains(caps, CapBlobPut))
 	if err != nil {
 		return Landed{}, err
@@ -187,6 +192,8 @@ type GraftInput struct {
 	Author string
 	// Notes son las notas largas de la ficha, como en `land`.
 	Notes string
+	// Task y Human quedan en la ficha como la tarea y la persona declarada. Por red, la persona la pone el token.
+	Task, Human string
 }
 
 func (in GraftInput) args() map[string]any {
@@ -202,6 +209,12 @@ func (in GraftInput) args() map[string]any {
 	}
 	if in.Notes != "" {
 		args["notes"] = in.Notes
+	}
+	if in.Task != "" {
+		args["task"] = in.Task
+	}
+	if in.Human != "" {
+		args["human"] = in.Human
 	}
 	return args
 }
@@ -222,6 +235,11 @@ func (g Grafted) IsPending() bool { return held(g.Pending) }
 // Graft une en el servidor, todo o nada. Un choque es `Conflict` (ver ConflictOf).
 func (c *Client) Graft(ctx context.Context, in GraftInput) (Grafted, error) {
 	var out Grafted
+	if c.Guard != nil {
+		if err := c.Guard.CheckGraft(ctx, in); err != nil {
+			return out, err
+		}
+	}
 	err := c.Call(WithTrunk(ctx, in.Trunk), "graft", in.args(), &out)
 	return out, err
 }
@@ -230,6 +248,10 @@ func (c *Client) Graft(ctx context.Context, in GraftInput) (Grafted, error) {
 type Rehearsal struct {
 	DryRun bool `json:"dry_run"`
 	Clean  bool `json:"clean"`
+	// NothingToLand dice que el destino ya tiene lo que se quería entrar.
+	NothingToLand bool `json:"nothing_to_land"`
+	// Zones son las zonas protegidas que retendrían el cambio.
+	Zones []string `json:"zones"`
 	MergeConflict
 }
 

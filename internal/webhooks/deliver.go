@@ -137,6 +137,7 @@ type Result struct {
 	Retry     bool // volver a intentar más tarde
 	Status    int
 	Err       string
+	After     time.Duration // espera mínima que pidió el destino antes de reintentar (429)
 }
 
 // Deliver hace un intento de entrega. `attempt` es el número de este intento (desde 1) y `max` el último permitido. Cuando el
@@ -168,7 +169,11 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 	body, err := s.body(w, d)
 	if err != nil {
 		slog.Warn("webhooks: no se pudo preparar el cuerpo", "entrega", d.ID, "error", err) // el detalle, solo aquí
-		s.record(ctx, d.ID, "failed", 0, "no se pudo preparar el mensaje para este formato", "", 0, attempt)
+		msg := "no se pudo preparar el mensaje para este formato"
+		if errors.Is(err, ErrTemplateBodySize) {
+			msg = err.Error() // texto fijo: no lleva nada del evento
+		}
+		s.record(ctx, d.ID, "failed", 0, msg, "", 0, attempt)
 		return Result{}, nil
 	}
 	sec, err := open(s.master, w.SecretSealed)
@@ -176,7 +181,12 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 		s.record(ctx, d.ID, "failed", 0, "no se pudo leer el secreto", "", 0, attempt)
 		return Result{}, nil
 	}
-	if err := s.client.checkURL(w.Url); err != nil {
+	address, token, err := s.sendTo(w)
+	if err != nil {
+		s.record(ctx, d.ID, "failed", 0, "no se pudo leer el token del bot", "", 0, attempt)
+		return Result{}, nil
+	}
+	if err := s.client.checkURL(address); err != nil {
 		s.record(ctx, d.ID, "failed", 0, "la dirección ya no es válida: "+err.Error(), "", 0, attempt)
 		s.fail(ctx, w, "La dirección no es válida con la política de esta instalación.", true)
 		return Result{}, nil
@@ -191,7 +201,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 	}
 
 	start := time.Now()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, w.Url, bytes.NewReader(body))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	req.Header.Set("User-Agent", "jighub-webhooks/1")
 	req.Header.Set(HeaderEvent, d.EventType)
@@ -206,12 +216,23 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 		if errors.As(err, &ue) {
 			err = ue.Err // sin la dirección, que puede llevar un secreto en la ruta
 		}
-		slog.Info("webhooks: la entrega no salió", "entrega", d.ID, "error", err)
+		slog.Info("webhooks: la entrega no salió", "entrega", d.ID, "error", scrub(err.Error(), address, token))
 		return s.afterFailure(ctx, w, d, attempt, max, 0, msg, "", ms), nil
 	}
 	defer resp.Body.Close()
-	excerpt, _ := io.ReadAll(io.LimitReader(resp.Body, excerptMaxBytes))
-	ex := strings.ToValidUTF8(strings.TrimSpace(string(excerpt)), "")
+	// Se lee de más para que el corte no deje media dirección sin tapar.
+	excerpt, _ := io.ReadAll(io.LimitReader(resp.Body, int64(excerptMaxBytes+3*len(address))))
+	var after time.Duration
+	if w.Format == FormatTelegram { // solo su explicación: la respuesta repite el mensaje y los datos del chat
+		var said string
+		said, after = telegramReply(excerpt)
+		excerpt = []byte(said)
+	}
+	ex := scrub(string(excerpt), address, token)
+	if len(ex) > excerptMaxBytes {
+		ex = ex[:excerptMaxBytes]
+	}
+	ex = strings.ToValidUTF8(strings.TrimSpace(ex), "")
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		s.record(ctx, d.ID, "delivered", resp.StatusCode, "", ex, ms, attempt)
 		_ = s.q.ResetWebhookFailures(ctx, w.ID)
@@ -223,7 +244,11 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 		s.fail(ctx, w, "El destino respondió 410 (ya no existe).", true)
 		return Result{Status: resp.StatusCode, Err: msg}, nil
 	}
-	return s.afterFailure(ctx, w, d, attempt, max, resp.StatusCode, msg, ex, ms), nil
+	res := s.afterFailure(ctx, w, d, attempt, max, resp.StatusCode, msg, ex, ms)
+	if resp.StatusCode == http.StatusTooManyRequests {
+		res.After = after
+	}
+	return res, nil
 }
 
 func (s *Service) afterFailure(ctx context.Context, w store.Webhook, d store.WebhookDelivery, attempt, max, status int, msg, excerpt string, ms int) Result {
@@ -318,8 +343,11 @@ func cleanErr(err error) string {
 
 // body arma lo que se envía según el formato del webhook.
 func (s *Service) body(w store.Webhook, d store.WebhookDelivery) ([]byte, error) {
-	if w.Format == "json" {
-		return d.Payload, nil
+	if w.Format == "json" { // la plantilla es solo de este formato
+		if w.BodyTemplate == "" {
+			return d.Payload, nil
+		}
+		return RenderTemplate(w.BodyTemplate, d.Payload)
 	}
 	var env Envelope
 	if err := json.Unmarshal(d.Payload, &env); err != nil {
@@ -330,6 +358,10 @@ func (s *Service) body(w store.Webhook, d store.WebhookDelivery) ([]byte, error)
 		return SlackBody(env), nil
 	case "discord":
 		return DiscordBody(env), nil
+	case "teams":
+		return TeamsBody(env), nil
+	case FormatTelegram:
+		return TelegramBody(env, w.TelegramChat), nil
 	}
 	return nil, fmt.Errorf("formato desconocido %q", w.Format)
 }

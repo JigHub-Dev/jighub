@@ -50,7 +50,7 @@ func TestSubirSecretos(t *testing.T) {
 			t.Errorf("%q se marcó", p)
 		}
 	}
-	if !secretContent([]byte("x\n-----BEGIN OPENSSH " + "PRIVATE KEY-----\n")) || secretContent([]byte("package a\n")) {
+	if !secretContent([]byte("x\n-----BEGIN OPENSSH "+"PRIVATE KEY-----\n")) || secretContent([]byte("package a\n")) {
 		t.Error("secretContent")
 	}
 }

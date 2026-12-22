@@ -9,6 +9,11 @@ import (
 templ approvalsHistoryFilters(vm AprobHistoryVM) {
 	<form class="filtros" method="get" action={ templ.SafeURL(vm.Base) } role="search" aria-label="Filtrar el historial de aprobaciones">
 		<div class="filtros-fila">
+			if len(vm.Trunks) > 0 {
+				@ui.Field(ui.FieldProps{ID: "ah-tronco", Label: "Tronco"}) {
+					@auditSelect("ah-tronco", "destino", vm.Q.Tronco, histOptions("principal", vm.Q.Tronco, vm.Trunks))
+				}
+			}
 			@ui.TextInput(ui.FieldProps{ID: "ah-q", Name: "q", Type: "search", Label: "Buscar", Value: vm.Q.Q, Placeholder: "motivo, tarea o A3"})
 			@ui.Field(ui.FieldProps{ID: "ah-estado", Label: "Estado"}) {
 				@auditSelect("ah-estado", "estado", vm.Q.Estado, histStateOptions())
@@ -95,7 +100,7 @@ templ approvalsHistoryRow(vm AprobHistoryVM, a AprobHistRow) {
 				}
 				if a.Entered != "" {
 					<dt>Entró como</dt>
-					<dd><a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + a.Entered[1:]) }>{ a.Entered }</a></dd>
+					<dd><a class="mono" href={ templ.SafeURL(vm.EnteredHref(a)) }>{ vm.Q.Tronco }{ a.Entered }</a></dd>
 				}
 			}
 		</dl>
@@ -114,11 +119,13 @@ templ approvalsHistoryPage(vm AprobHistoryVM) {
 			</header>
 			if vm.Outsider {
 				@ui.EmptyState("El historial es de los miembros", "Quien no es miembro del proyecto no ve las aprobaciones.", nil)
-			} else if vm.Hist.Total == 0 {
+			} else if vm.Hist.Total == 0 && len(vm.Trunks) == 0 {
 				@ui.EmptyState("Aún no hay aprobaciones", "Cuando un land toque una zona protegida y espere a una persona, queda aquí con su decisión.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver la política de zonas", Href: vm.Proj.Base() + "/aprobaciones"}))
 			} else {
 				@approvalsHistoryFilters(vm)
-				if len(vm.Hist.Rows) == 0 {
+				if vm.Hist.Total == 0 {
+					@ui.EmptyState("Nada en este tronco", "Ninguna zona protegida ha retenido un cambio aquí. Elige otro tronco en el filtro.", nil)
+				} else if len(vm.Hist.Rows) == 0 {
 					if vm.Q.Antes > 0 && vm.Hist.Matching > 0 {
 						@ui.EmptyState("No hay más antiguas", "Ya viste todas las que cumplen los filtros.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver a las más nuevas", Href: vm.FirstHref}))
 					} else {

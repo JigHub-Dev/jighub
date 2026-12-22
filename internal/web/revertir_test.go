@@ -44,9 +44,28 @@ func (j *edToy) revert(args map[string]any) (any, *jigd.Error) {
 	}
 	nothing := len(conflicts) == 0 && len(j.changes(tx)) > 0 && edEqual(cur, next)
 	if args["dry_run"] == true {
-		return map[string]any{"dry_run": true, "landed": false, "clean": len(conflicts) == 0, "tip": j.tip(), "conflicts": conflicts, "zones": []string{}, "nothing_to_land": nothing}, nil
+		mine, later := map[string]bool{}, []any{}
+		for _, c := range j.changes(tx) {
+			mine[c["path"].(string)] = true
+		}
+		for n := tx + 1; n <= j.tip(); n++ {
+			paths := []string{}
+			for _, c := range j.changes(n) {
+				if p := c["path"].(string); mine[p] {
+					paths = append(paths, p)
+				}
+			}
+			if len(paths) > 0 {
+				later = append(later, map[string]any{"tx": n, "agent": j.agents[n], "motive": j.motives[n], "task": "t", "paths": paths})
+			}
+		}
+		return map[string]any{"dry_run": true, "landed": false, "clean": len(conflicts) == 0, "tip": j.tip(), "conflicts": conflicts, "zones": []string{}, "nothing_to_land": nothing,
+			"files": j.changes(tx), "later": later}, nil
 	}
 	j.reverts = append(j.reverts, args)
+	if j.noEntra == tx {
+		return nil, &jigd.Error{Code: "CheckFailed", Message: "la comprobación falló"}
+	}
 	if f := j.onRevert; f != nil {
 		j.onRevert = nil
 		f()
@@ -57,11 +76,20 @@ func (j *edToy) revert(args map[string]any) (any, *jigd.Error) {
 	case nothing:
 		return map[string]any{"landed": false, "nothing_to_land": true}, nil
 	case j.hold:
+		m, _ := args["motive"].(string)
+		j.waiting = append(j.waiting, m+" (revierte @"+strconv.Itoa(tx)+")")
 		return map[string]any{"landed": false, "pending": true, "approval": "A1"}, nil
 	}
 	agent, _ := args["agent"].(string)
 	motive, _ := args["motive"].(string)
 	n := j.push(agent, motive+" (revierte @"+strconv.Itoa(tx)+")", next)
+	if j.undone == nil {
+		j.undone, j.revOf = map[int]int{}, map[int]int{}
+	}
+	j.revOf[n] = tx
+	if _, again := j.undone[tx]; !again {
+		j.undone[tx] = n
+	}
 	return map[string]any{"landed": true, "tx": n, "reverts": tx}, nil
 }
 

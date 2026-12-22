@@ -173,13 +173,28 @@ templ fileTools(vm FileVM) {
 		@ui.Icon("copy")
 		<span>Copiar ruta</span>
 	</button>
+	if vm.copiable() {
+		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-copiar-contenido={ vm.L.Raw(vm.Path) } title="Copia el archivo entero">
+			@ui.Icon("copy")
+			<span>Copiar contenido</span>
+		</button>
+	}
 	if vm.Kind == KindText || vm.Kind == KindHuge {
+		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-ir-linea-abrir aria-haspopup="dialog" aria-keyshortcuts="l" title="Ir a una línea ( l )">
+			@ui.Icon("list")
+			<span>Ir a línea</span>
+		</button>
+		@irLineaDialogo()
 		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-ajuste-conmutar aria-pressed="false" title="Parte las líneas largas en vez de desplazar en horizontal">
 			@ui.Icon("corner-down-right")
 			<span>Ajustar líneas</span>
 		</button>
 	}
 	if vm.Kind != KindLink {
+		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-plegar-todo title="Pliega o despliega los bloques según su sangrado" hidden>
+			@ui.Icon("chevrons-up-down")
+			<span>Plegar todo</span>
+		</button>
 		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-ancho-conmutar aria-pressed="false" title="Quita el ancho máximo de la página">
 			@ui.Icon("move-horizontal")
 			<span>Modo ancho</span>
@@ -193,4 +208,22 @@ templ fileTools(vm FileVM) {
 	}
 	<span class="sr" role="status" aria-live="polite" data-archivo-aviso></span>
 	<span data-island="archivo" hidden></span>
+}
+
+// irLineaDialogo es el cuadro de «Ir a línea» (tecla l; js/codigo.js).
+templ irLineaDialogo() {
+	<dialog class="dialogo" data-ir-linea aria-labelledby="ir-linea-t">
+		<div class="dialogo-cab">
+			<h2 id="ir-linea-t">Ir a línea</h2>
+			<button type="button" class="boton-icono" data-cerrar-dialogo aria-label="Cerrar">
+				@ui.Icon("x")
+			</button>
+		</div>
+		<form method="dialog" class="ir-linea" data-ir-linea-form novalidate>
+			<label for="ir-linea-n">Línea o tramo, como <span class="mono">120</span> o <span class="mono">10-20</span></label>
+			<input id="ir-linea-n" class="mono" type="text" name="linea" autocomplete="off" spellcheck="false" aria-describedby="ir-linea-error"/>
+			<p id="ir-linea-error" class="ir-linea-error" role="alert" data-ir-linea-error></p>
+			<button type="submit" class="btn btn-primario">Ir</button>
+		</form>
+	</dialog>
 }

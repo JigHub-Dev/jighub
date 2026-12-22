@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/md"
 )
@@ -64,6 +65,9 @@ func IssueBody(o Origin, i Issue, unmatched []string) (string, error) {
 	if body != orig {
 		foot.WriteString(refsNote(o))
 	}
+	if r := i.Reactions.text(); r != "" {
+		foot.WriteString(" Reacciones en " + o.Name + " al importar: " + r + ".")
+	}
 	if len(unmatched) > 0 {
 		var l []string
 		for _, u := range unmatched {
@@ -91,7 +95,12 @@ func CommentBody(o Origin, c Comment) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return head + "\n\n" + strings.TrimSpace(body), nil
+	foot := ""
+	if r := c.Reactions.text(); r != "" {
+		foot = "\n\n*Reacciones en " + o.Name + " al importar: " + r + "*"
+	}
+	// Se recorta el texto y no el pie: issues.TrimBody cortaría por el final.
+	return head + "\n\n" + Clip(strings.TrimSpace(body), max(0, conv.MaxBody-len(head)-len(foot)-2)) + foot, nil
 }
 
 // ToInput convierte un issue de origen (con sus comentarios ya leídos) en lo que guarda issues.Service.Import.
@@ -103,7 +112,7 @@ func ToInput(o Origin, i Issue, comments []Comment, matched, unmatched []string,
 	in := issues.ImportInput{
 		Source: o.Source, SourceNumber: i.Number, SourceUpdated: i.UpdatedAt, Title: i.Title,
 		Body: body, Open: i.Open, CreatedAt: i.CreatedAt, ClosedAt: i.ClosedAt,
-		Assignees: matched, By: by, Author: o.AuthorName(i.Author), Labels: i.Labels, Milestone: i.Milestone,
+		Assignees: matched, By: by, Author: o.AuthorName(i.Author), Labels: i.Labels, Milestone: i.Milestone, Type: i.Type,
 	}
 	if !in.Open {
 		in.Reason = i.Reason

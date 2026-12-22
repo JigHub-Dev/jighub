@@ -48,6 +48,7 @@ const (
 	CodeQuota    = "cuota"     // el plan de la organización no admite otro proyecto
 	CodeCanceled = "cancelada"
 	CodeHostKey  = "clave_servidor" // la clave de host ssh no es la conocida
+	CodeMoved    = "movido"         // el servidor redirige y con token no se le sigue
 )
 
 // CloneOpts son los datos de un clon.
@@ -75,8 +76,9 @@ func CloneDone(dir string) bool {
 	return err == nil
 }
 
-// Clone trae el repositorio completo como repositorio desnudo en Dir. El token viaja solo por el entorno del proceso de git, limitado a
-// esa máquina (`http.<url>.extraHeader`), así que no aparece en `ps`, en `.git/config` ni en la dirección.
+// Clone trae el repositorio completo como repositorio desnudo en Dir. El token viaja solo por el entorno del proceso de git y lo
+// entrega un ayudante de credenciales para esa ruta exacta (credencial.go), así que no aparece en `ps`, en `.git/config` ni en la
+// dirección.
 func Clone(ctx context.Context, o CloneOpts) error {
 	if o.Timeout == 0 {
 		o.Timeout = time.Hour
@@ -165,6 +167,9 @@ func Clone(ctx context.Context, o CloneOpts) error {
 		return &Failure{Code: CodeCanceled, Permanent: true, Msg: "Importación cancelada."}
 	}
 	if f := limitFailure(tail.String()); f != nil {
+		return f
+	}
+	if f := tr.moved(ctx, tail.String(), "git-upload-pack"); f != nil {
 		return f
 	}
 	if o.URL.Scheme == "ssh" {
@@ -275,12 +280,15 @@ func writeMarker(path string) error {
 
 // transport son los `-c` de git y su entorno para hablar con un origen: https por el proxy de netguard, o ssh con la llave ya puesta.
 type transport struct {
-	args, env []string
-	proxy     *netguard.Proxy
+	args, env    []string
+	proxy        *netguard.Proxy
+	u            *url.URL
+	token        string // vacío: sin credencial (o por ssh)
+	allowPrivate bool
 }
 
 func newTransport(u *url.URL, token string, sshEnv []string, allowHTTP, allowPrivate bool) (*transport, error) {
-	t := &transport{args: []string{"-c", "protocol.allow=never", "-c", "core.fsmonitor=false", "-c", "credential.helper="}, env: gitEnv(u, token)}
+	t := &transport{args: []string{"-c", "protocol.allow=never", "-c", "core.fsmonitor=false", "-c", "credential.helper="}, env: gitEnv(), u: u, allowPrivate: allowPrivate}
 	if u.Scheme == "ssh" {
 		if len(sshEnv) == 0 {
 			return nil, errors.New("falta la llave ssh")
@@ -299,6 +307,10 @@ func newTransport(u *url.URL, token string, sshEnv []string, allowHTTP, allowPri
 	if allowHTTP {
 		t.args = append(t.args, "-c", "protocol.http.allow=always")
 	}
+	if token != "" {
+		t.token = token
+		t.useCredential()
+	}
 	return t, nil
 }
 
@@ -310,18 +322,12 @@ func (t *transport) close() {
 
 func (t *transport) blocked() bool { return t.proxy != nil && t.proxy.Blocked() }
 
-// gitEnv es el entorno de git: sin configuración del sistema ni del usuario, sin preguntar nada por terminal, y con el token (si lo hay)
-// como cabecera de esa máquina.
-func gitEnv(u *url.URL, token string) []string {
-	env := []string{
+// gitEnv es el entorno de git: sin configuración del sistema ni del usuario y sin preguntar nada por terminal.
+func gitEnv() []string {
+	return []string{
 		"PATH=" + os.Getenv("PATH"), "HOME=" + os.TempDir(), "LANG=C", "LC_ALL=C",
 		"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_ASKPASS=/usr/bin/true", "GIT_LFS_SKIP_SMUDGE=1",
 	}
-	if token != "" {
-		cred := base64.StdEncoding.EncodeToString([]byte(basicUser(u.Hostname()) + ":" + token))
-		env = append(env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http."+u.Scheme+"://"+u.Host+"/.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic "+cred)
-	}
-	return env
 }
 
 // redact quita el token (y su forma en base64) de un texto antes de que se guarde o se muestre.
@@ -424,6 +430,8 @@ func blockedFailure() *Failure {
 func classify(out, branch string, hadToken bool) error {
 	low := strings.ToLower(out)
 	switch {
+	case strings.Contains(low, "wiki doesn't exist"): // Gitea y Forgejo, con la wiki sin estrenar
+		return &Failure{Code: CodeNotFound, Permanent: true, Msg: "Ese repositorio no tiene wiki."}
 	case strings.Contains(low, "remote branch") && strings.Contains(low, "not found"):
 		return &Failure{Code: CodeNotFound, Permanent: true, Msg: "La rama «" + branch + "» no existe en ese repositorio."}
 	case strings.Contains(low, "authentication failed"), strings.Contains(low, "could not read username"), strings.Contains(low, "could not read password"),

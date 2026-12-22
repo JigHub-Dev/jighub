@@ -19,14 +19,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"jighub/internal/authz"
 	"jighub/internal/dbtest"
 	"jighub/internal/jigd"
 	"jighub/internal/jigdauth"
 	"jighub/internal/jigdtest"
+	"jighub/internal/onboarding"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
 )
@@ -125,8 +130,8 @@ import_roots = [%q]
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	// Un proyecto de prueba, creado por el socket local (la red no hace `import`).
-	jd.Import("e2e", map[string]string{"README.md": "# e2e\n\nhola por red\n", "docs/a.txt": "a\n"})
+	// Un proyecto de prueba, creado por el socket local.
+	jd.Create("e2e", map[string]string{"README.md": "# e2e\n\nhola por red\n", "docs/a.txt": "a\n"})
 
 	// En jighub: ana mantiene el proyecto e2e y el que se crea y borra por red.
 	org, err := q.CreateOrg(ctx, store.CreateOrgParams{Slug: "e2e", Name: "E2E"})
@@ -151,7 +156,7 @@ import_roots = [%q]
 		return jigd.WithIdentity(authz.WithActor(ctx, func() authz.Actor { return who }), jigd.Identity{Handle: ana.Handle})
 	}
 
-	issuer := &jigdauth.Issuer{Iss: "https://jighub.e2e.test", Aud: public, Accounts: q, Authz: authz.New(q)}
+	issuer := &jigdauth.Issuer{Iss: "https://jighub.e2e.test", Aud: public, Accounts: q, Authz: authz.New(q), ImportDir: intake}
 	issuer.SetKeys(keys)
 	c, err := jigd.NewNet(jigd.NetConfig{URL: public, CAFile: certFile, Auth: issuer})
 	if err != nil {
@@ -228,48 +233,139 @@ import_roots = [%q]
 		t.Fatalf("tras borrar: %v %v", names, err)
 	}
 
-	// jighub no pide `admin` para importar: jigd solo lee del disco las carpetas de `[intake] import_roots`. El mismo nombre, fuera
-	// de ellas, se niega; dentro, entra.
-	outside := gitRepo(t, t.TempDir())
-	if _, err := c.GitImport(ctx, "traido", outside, "main", false); !asErr(err, &je) || je.Code != "Forbidden" {
-		t.Fatalf("git_import de fuera de las raíces declaradas: %v", err)
+	// Importar, con jigd solo alojando (`host_only`, lo pone jigdtest): jighub firma `all:admin` para la importación que ana pidió y
+	// puede pedir, y jigd lee su clon porque está en `[intake] import_roots`.
+	if err := q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: org.ID, UserID: ana.ID, Role: "maintainer"}); err != nil {
+		t.Fatal(err)
 	}
-	inside := gitRepo(t, filepath.Join(intake, "repo"))
-	if _, err := c.GitImport(ctx, "traido", inside, "main", false); err != nil {
-		t.Fatalf("git_import por red: %v", err)
+	imp := uuid.New()
+	if _, err := q.CreateImport(ctx, store.CreateImportParams{ID: imp, OrgID: org.ID, RequestedBy: &ana.ID, SourceUrl: "https://git.example/x.git",
+		Slug: "traido", Name: "traido", Visibility: "private", JigdProject: "traido"}); err != nil {
+		t.Fatal(err)
 	}
-
-	// SSE: un evento nuevo llega por el flujo sin sondear.
-	res, err := c.Events(ctx, "e2e", -1, 0)
+	if _, err := q.SetImportState(ctx, store.SetImportStateParams{ID: imp, State: onboarding.StImporting}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.NoteImportWrite(ctx, store.NoteImportWriteParams{ImportID: imp, OrgID: org.ID, JigdProject: "traido"}); err != nil {
+		t.Fatal(err)
+	}
+	importing := jigd.WithImport(asAna, imp)
+	// Sin decir de qué importación es, el emisor no firma nada y a jigd no llega.
+	clone := gitRepo(t, jigd.ImportRepoDir(intake, imp))
+	if _, err := c.GitImport(asAna, "traido", clone, "main", false); !errors.As(err, &je) || !strings.Contains(string(je.Details), jigd.ReasonNoRole) {
+		t.Fatalf("git_import sin importación: %v", err)
+	}
+	// Aunque jighub firmara para otra carpeta (un emisor mal configurado), jigd solo lee la de sus raíces.
+	elsewhere := t.TempDir()
+	wrong := &jigdauth.Issuer{Iss: "https://jighub.e2e.test", Aud: public, Accounts: q, Authz: authz.New(q), ImportDir: elsewhere}
+	wrong.SetKeys(keys)
+	cw, err := jigd.NewNet(jigd.NetConfig{URL: public, CAFile: certFile, Auth: wrong})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	got := make(chan jigd.Event, 8)
-	done := make(chan error, 1)
-	go func() {
-		_, err := c.Stream(sctx, "e2e", res.Cursor, func(e jigd.Event) error { got <- e; return nil })
-		done <- err
-	}()
-	time.Sleep(500 * time.Millisecond)
-	jd.Call("start", map[string]any{"project": "e2e", "task": "probar el flujo", "agent": "e2e-agente"})
-	// jigd anota en el diario cada acceso por red (`access`): se ignoran; lo que importa es que llegue el del trabajo.
-	for found := false; !found; {
-		select {
-		case e := <-got:
-			if e.Seq <= res.Cursor {
-				t.Fatalf("el flujo repite un evento anterior al cursor: %+v", e)
+	outside := gitRepo(t, jigd.ImportRepoDir(elsewhere, imp))
+	if _, err := cw.GitImport(importing, "traido", outside, "main", false); !asErr(err, &je) || je.Code != "Forbidden" ||
+		!strings.Contains(string(je.Details), "import_root") {
+		t.Fatalf("git_import de fuera de las raíces declaradas: %v", err)
+	}
+	made1, err := c.GitImport(jigd.WithRequestID(importing, "e2e-importar"), "traido", clone, "main", false)
+	if err != nil {
+		t.Fatalf("git_import por red con host_only (pide jig v300): %v", err)
+	}
+	// Repetido con el mismo id, jig contesta lo mismo: así se demuestra qué escribió una importación.
+	if again, err := c.GitImport(jigd.WithRequestID(importing, "e2e-importar"), "traido", clone, "main", false); err != nil || again.Tx != made1.Tx {
+		t.Fatalf("git_import repetido: %+v %v", again, err)
+	}
+
+	// SSE: un solo flujo para todos los proyectos. Se corta, pasan cosas, y al volver con el cursor no falta nada de ninguno.
+	e2eStream(t, c, jd)
+}
+
+// e2eStream corre el flujo de todos los proyectos contra ese jigd: en vivo con dos proyectos, y retomado tras un corte durante el
+// que entra un cambio en cada uno, se crea un proyecto, se borra otro y otro se borra y se vuelve a crear.
+func e2eStream(t *testing.T, c *jigd.Client, jd *jigdtest.Server) {
+	t.Helper()
+	probe, opened := context.WithTimeout(context.Background(), 10*time.Second)
+	defer opened()
+	if _, err := c.StreamAll(probe, "", opened, func(jigd.Event) error { return nil }); errors.Is(err, jigd.ErrNoAllStream) {
+		t.Logf("sin probar el flujo de eventos: %v; hace falta subir scripts/jig/JIG_VERSION", err)
+		return
+	}
+	for _, p := range []string{"flujo-a", "flujo-b", "flujo-borrado", "flujo-recreado"} {
+		jd.Create(p, map[string]string{"README.md": p + "\n"})
+	}
+	// follow lee el flujo desde cursor hasta que llegó todo lo pedido (proyecto:tipo, con :@N si es un land) y devuelve dónde quedó.
+	follow := func(cursor string, opened func(), want func() []string) (string, []string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		var seen []string
+		missing := func() (out []string) {
+			for _, w := range want() {
+				if !slices.Contains(seen, w) {
+					out = append(out, w)
+				}
 			}
-			found = e.Type == "folder_started"
-		case err := <-done:
-			t.Fatalf("el flujo terminó sin el evento: %v", err)
-		case <-time.After(15 * time.Second):
-			t.Fatal("no llegó el evento por SSE")
+			return out
+		}
+		last, err := c.StreamAll(ctx, cursor, opened, func(e jigd.Event) error {
+			// jigd anota en el diario cada acceso por red (`access`): no cuenta.
+			if e.Type != "access" {
+				key := e.Project + ":" + e.Type
+				if e.Tx != 0 {
+					key += fmt.Sprintf(":%d", e.Tx)
+				}
+				seen = append(seen, key)
+			}
+			if len(missing()) == 0 {
+				return errDone
+			}
+			return nil
+		})
+		if left := missing(); len(left) != 0 {
+			t.Fatalf("faltan %v por el flujo (terminó con %v): %v", left, err, seen)
+		}
+		return last, seen
+	}
+	landed := func(project, motive, file string) string {
+		t.Helper()
+		return fmt.Sprintf("%s:land_entered:%d", project, jd.Land(project, "", motive, map[string]string{file: project + "\n"}))
+	}
+	// En vivo: el cambio de dos proyectos distintos llega por la misma conexión. El evento que cierra la lectura (errDone) no
+	// avanza el cursor, así que se repite al volver.
+	var live []string
+	cursor, _ := follow("", func() {
+		live = []string{landed("flujo-a", "en vivo", "vivo.txt"), landed("flujo-b", "en vivo", "vivo.txt")}
+	}, func() []string { return live })
+	if cursor == "" || len(live) != 2 {
+		t.Fatal("el flujo no dejó cursor o no llegó a abrir")
+	}
+	// Cortado: nadie escucha.
+	a := landed("flujo-a", "durante el corte", "corte.txt")
+	b := landed("flujo-b", "durante el corte", "corte.txt")
+	jd.Create("flujo-nuevo", map[string]string{"README.md": "nuevo\n"})
+	n := landed("flujo-nuevo", "durante el corte", "corte.txt")
+	jd.Call("project_delete", map[string]any{"project": "flujo-borrado", "confirm": "flujo-borrado"})
+	jd.Call("project_delete", map[string]any{"project": "flujo-recreado", "confirm": "flujo-recreado"})
+	jd.Create("flujo-recreado", map[string]string{"README.md": "otra vez\n"})
+	r := landed("flujo-recreado", "durante el corte", "corte.txt")
+	_, seen := follow(cursor, nil, func() []string {
+		return []string{a, b, n, r, "flujo-nuevo:reset", "flujo-borrado:reset", "flujo-recreado:reset"}
+	})
+	t.Logf("retomado desde %s: %v", cursor, seen)
+
+	// En duda mientras estaba cortado: nada suyo llega, lo de los demás sí.
+	c.SetHeld([]string{"flujo-a"})
+	defer c.SetHeld(nil)
+	_, seen = follow(cursor, nil, func() []string { return []string{b, n, r} })
+	for _, s := range seen {
+		if strings.HasPrefix(s, "flujo-a:") {
+			t.Fatalf("un nombre en duda no sale: %v", seen)
 		}
 	}
-	cancel()
 }
+
+var errDone = errors.New("ya llegó lo que se esperaba")
 
 func asErr(err error, target **jigd.Error) bool {
 	e, ok := err.(*jigd.Error)

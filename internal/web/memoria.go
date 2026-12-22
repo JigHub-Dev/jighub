@@ -6,12 +6,15 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
 
 	"jighub/internal/codesearch"
+	"jighub/internal/geojson"
 	"jighub/internal/jigd"
+	"jighub/internal/obs"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 )
@@ -22,11 +25,45 @@ const (
 	searchMemory   = codesearch.MemoryPerSearch // recorrer la foto del código, ponerla al día si toca y buscar en ella
 	downloadMemory = 32 << 20                   // zip o tar.gz: el archivo que se está comprimiendo y sus búferes
 	exportMemory   = 96 << 20                   // todos los datos de la cuenta en un JSON
+	fragmentMemory = 48 << 20                   // un fragmento pintado: sus archivos y una página de comentarios, o el diff de dos versiones
 )
 
 // searchPageMemory es lo que se queda apartado mientras se pinta y se envía un resultado, ya sin hueco: se suma a lo de las
-// búsquedas en marcha (codesearch.MemoryAll como mucho) y puede haber varias páginas pintándose.
+// búsquedas en marcha (codesearch.MemoryAll como mucho) y puede haber varias páginas pintándose. Alcanza porque las líneas de
+// una página no pasan de textPageBytes.
 const searchPageMemory = 8 << 20
+
+// Las vistas de archivo que arman la página entera a partir del contenido. La tabla: las copias de la lectura, las celdas
+// leídas, la página de filas y su HTML. El cuaderno: lo mismo con las celdas decodificadas, las imágenes y hasta
+// maxNotebookHTML de marcado.
+func tableMemory(size int64) int64 { return capped(8<<20 + 48*min(max(size, 0), maxViewBytes)) }
+
+func notebookMemory(size int64) int64 {
+	return capped(8<<20 + 12*min(max(size, 0), maxNotebookBytes))
+}
+
+// El mapa: las copias por nivel del GeoJSON, los vértices, los trazos, las propiedades y el HTML.
+func geoMemory(size int64) int64 { return capped(16<<20 + 12*min(max(size, 0), geojson.MaxBytes)) }
+
+// fileViewMemory es lo que hay que apartar antes de leer el archivo rel para su vista; 0 si no la tiene o no llegará a leerlo.
+func fileViewMemory(rel string, info jigd.CatInfo, source bool) int64 {
+	if source || info.Target != "" || info.Kind == "symlink" || info.Kind == "link" {
+		return 0
+	}
+	switch strings.ToLower(path.Ext(rel)) {
+	case ".csv", ".tsv":
+		return tableMemory(info.Size)
+	case ".ipynb":
+		if info.Size <= maxNotebookBytes {
+			return notebookMemory(info.Size)
+		}
+	case ".geojson":
+		if info.Size <= geojson.MaxBytes {
+			return geoMemory(info.Size)
+		}
+	}
+	return 0
+}
 
 // capped deja lo que se pide dentro del fondo de las peticiones: una ruta nunca es «demasiado grande».
 func capped(n int64) int64 { return min(n, tope.Heavy.Max()) }
@@ -44,14 +81,23 @@ func memoryWeights() []tope.Weight {
 	big := gestionSnap{Files: []gestionFile{{Size: 1 << 30}}}
 	return []tope.Weight{
 		{Name: "comparar", Min: capped(compareMemory), Max: capped(compareMemory)},
+		{Name: "comparar por celdas", Min: capped(cellsMemory), Max: capped(cellsMemory)},
+		{Name: "historia de líneas", Min: capped(lineHistoryMemory), Max: capped(lineHistoryMemory)},
+		{Name: "texto en la historia", Min: capped(textHistoryMemory), Max: capped(textHistoryMemory)},
+		{Name: "símbolos", Min: capped(symbolsMemory), Max: capped(symbolsMemory)},
 		{Name: "buscar", Min: capped(searchMemory), Max: capped(searchMemory)},
 		{Name: "zip y tar.gz", Min: capped(downloadMemory), Max: capped(downloadMemory)},
 		{Name: "descargar mis datos", Min: capped(exportMemory), Max: capped(exportMemory)},
+		{Name: "fragmento", Min: capped(fragmentMemory), Max: capped(fragmentMemory)},
 		{Name: "subir una carpeta", Min: uploadMemory(0), Max: uploadMemory(-1)},
 		{Name: "editor", Min: editorMemory(editBigBody), Max: editorMemory(-1)},
 		{Name: "mover o renombrar", Min: moveMemory(gestionSnap{}), Max: moveMemory(big)},
+		{Name: "dependencias y SBOM", Min: capped(depsMemory), Max: capped(depsMemory)},
 		{Name: "pintar un README", Min: readmeMemory(nil), Max: readmeMemory(make([]byte, 1<<20))},
 		{Name: "archivo tal cual", Min: rawMemory(0), Max: rawMemory(1 << 30)},
+		{Name: "índice de npm", Min: packumentWeight(0), Max: packumentWeight(1 << 30)},
+		{Name: "ver una tabla", Min: tableMemory(0), Max: tableMemory(maxViewBytes)},
+		{Name: "ver un cuaderno", Min: notebookMemory(0), Max: notebookMemory(maxNotebookBytes)},
 	}
 }
 
@@ -194,6 +240,24 @@ func (s *Server) heavy(weight func(*http.Request) int64, next http.Handler) http
 	}
 }
 
+// visitorTurn pone en cola las lecturas caras sin sesión de una misma dirección (tope.VisitorRead). Va por fuera de heavy: quien
+// espera turno no tiene memoria apartada.
+func (s *Server) visitorTurn(next http.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		release, ok := tope.VisitorRead(r.Context())
+		if !ok {
+			if r.Context().Err() == nil {
+				obs.CountRateLimited(obs.LimiterGlobal)
+				w.Header().Set("Retry-After", "5")
+				s.fail(w, r, http.StatusTooManyRequests, "Hay demasiadas lecturas a la vez desde tu dirección", "Sin sesión se atienden "+strconv.Itoa(tope.VisitorReadsPerOrigin)+" a la vez. Inicia sesión o vuelve a intentarlo en unos segundos.")
+			}
+			return
+		}
+		defer release()
+		next.ServeHTTP(w, r)
+	}
+}
+
 // searchGate es heavy para /buscar: la búsqueda de texto espera su hueco antes de apartar memoria, no con ella apartada. Quien
 // no lo consigue recibe la página que lo dice, sin apartar nada. El formulario sin texto no busca y no aparta.
 func (s *Server) searchGate(next http.Handler) http.HandlerFunc {
@@ -211,15 +275,33 @@ func (s *Server) searchGate(next http.Handler) http.HandlerFunc {
 			s.visitorSearch(w, r, next)
 			return
 		}
-		ctx := codesearch.Enter(r.Context())
-		defer codesearch.Leave(ctx)
-		switch {
-		case r.Context().Err() != nil: // quien pedía se fue
-		case codesearch.Refused(ctx) != nil:
-			next.ServeHTTP(w, r.WithContext(ctx))
-		default:
-			heavy(w, r.WithContext(ctx))
+		accountSearch(w, r, next, heavy)
+	}
+}
+
+// accountSearch es el hueco de búsqueda de una cuenta: primero el hueco y después la memoria.
+func accountSearch(w http.ResponseWriter, r *http.Request, next, heavy http.Handler) {
+	ctx := codesearch.Enter(r.Context())
+	defer codesearch.Leave(ctx)
+	switch {
+	case r.Context().Err() != nil: // quien pedía se fue
+	case codesearch.Refused(ctx) != nil:
+		next.ServeHTTP(w, r.WithContext(ctx))
+	default:
+		heavy.ServeHTTP(w, r.WithContext(ctx))
+	}
+}
+
+// globalCodeGate es searchGate para /buscar/codigo: gasta lo mismo que una búsqueda de texto. Sin consulta no busca ni aparta, y
+// sin sesión no se busca (la página manda a entrar).
+func (s *Server) globalCodeGate(next http.Handler) http.HandlerFunc {
+	heavy := s.heavy(fixed(searchMemory), next)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, _, anon := tope.Who(r.Context()); anon || strings.TrimSpace(r.URL.Query().Get("q")) == "" {
+			next.ServeHTTP(w, r)
+			return
 		}
+		accountSearch(w, r, next, heavy)
 	}
 }
 

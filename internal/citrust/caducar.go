@@ -22,7 +22,8 @@ func CreatorStands(ctx context.Context, q store.Querier, az *authz.Authorizer, p
 	if pol.CreatedBy == nil {
 		return false, nil
 	}
-	ctx = authz.WithoutSession(ctx)
+	// Si la política sigue valiendo no depende de por dónde llega la petición que lo pregunta.
+	ctx = authz.WithoutOrigin(authz.WithoutSession(ctx))
 	u, err := q.GetUser(ctx, *pol.CreatedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil

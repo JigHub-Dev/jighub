@@ -2,6 +2,7 @@ package issues
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,6 +23,7 @@ type Query struct {
 	State        string   // open | closed | "" (todos)
 	Reason       string   // resolved | not_planned | duplicate
 	Kind         string   // issue | pregunta | idea
+	TypeName     string   // tipo de issue de la organización (tipos.go), o `ninguno`
 	Status       string   // todo | doing | review
 	Author       string   // nombre de quien lo abrió
 	AuthorKind   string   // user | agent
@@ -29,11 +31,26 @@ type Query struct {
 	AssigneeKind string   // person | agent
 	Milestone    string   // título, `*` (alguno) o `ninguno`
 	Labels       []string // todas deben estar puestas
+	NotLabels    []string // ninguna puede estarlo (`-etiqueta:`)
+	Commenter    string   // comenta:<nombre>: tiene un comentario suyo
+	Involves     string   // participa:<nombre>: lo abrió, lo tiene asignado, comentó o la mencionaron
 	NoLabel      bool
 	Text         string
 	Sort         string // recientes (por defecto) | antiguos | actualizados | comentados
 	Page         int
 	Numbers      []int // solo estos números (lo usa el tablero y los lands)
+
+	// Varios valores, negaciones y fechas (docs/diseno/CALIFICADORES-DE-BUSQUEDA.md, calificadores.go).
+	AnyLabels     []string // cada elemento son nombres separados por coma, y basta una puesta (`etiqueta:a,b`)
+	Authors       []string // `autor:a,b`: cualquiera de ellos. Con uno solo va en Author
+	Assignees     []string // `asignado:a,b`. Con uno solo va en Assignee
+	NotAuthors    []string // `-autor:`
+	NotAssignees  []string // `-asignado:`
+	NotMilestones []string // `-hito:`
+	Created       DateRange
+	Updated       DateRange
+	Closed        DateRange
+	TooBig        bool // algún calificador pide más de MaxValues: no se busca nada
 
 	// Alcance de la búsqueda entre proyectos (`/issues`): no cambia el SQL, estrecha la lista de proyectos legibles.
 	Projects []string // proyecto:<slug>, cualquiera de ellos
@@ -45,6 +62,8 @@ type Query struct {
 	Blocked  string   // si | no: abierto con algún bloqueador abierto (`bloqueado:si`)
 	Pinned   bool     // solo los fijados (`is:fijado`)
 }
+
+// Varios valores separados por coma (`etiqueta:a,b`), negaciones con `-` y fechas (`creado:>2026-01-01`) en calificadores.go.
 
 // ParseQuery lee la cadena que escribe la persona. Lo que no se entiende queda como texto libre.
 func ParseQuery(q string) Query {
@@ -64,17 +83,69 @@ func ParseQuery(q string) Query {
 				rest = append(rest, tok)
 			}
 		case "etiqueta", "label":
-			out.Labels = append(out.Labels, v)
+			switch vs := splitList(val); len(vs) {
+			case 0:
+				rest = append(rest, tok)
+			case 1:
+				out.Labels = append(out.Labels, vs[0])
+			default:
+				out.AnyLabels = append(out.AnyLabels, strings.Join(vs, ","))
+			}
+		case "-etiqueta", "-label":
+			if vs := splitList(val); len(vs) > 0 {
+				out.NotLabels = append(out.NotLabels, vs...)
+			} else {
+				rest = append(rest, tok)
+			}
+		case "comenta", "comentó", "comento", "commenter":
+			out.Commenter = strings.TrimPrefix(v, "@")
+		case "participa", "involucra", "involves":
+			out.Involves = strings.TrimPrefix(v, "@")
 		case "asignado", "assignee":
-			out.Assignee = strings.TrimPrefix(v, "@")
-		case "hito", "milestone":
+			if !out.setAssignee(val) {
+				rest = append(rest, tok)
+			}
+		case "hito", "milestone": // un título puede llevar comas: no se parte
 			out.Milestone = v
 		case "autor", "author":
-			out.Author = strings.TrimPrefix(v, "@")
+			switch vs := names(val); len(vs) {
+			case 0:
+				rest = append(rest, tok)
+			case 1:
+				out.Author, out.Authors = vs[0], nil
+			default:
+				out.Author, out.Authors = "", vs
+			}
 		case "agente", "agent":
 			out.AssigneeKind = "agent"
-			if v != "*" {
-				out.Assignee = strings.TrimPrefix(v, "@")
+			if v != "*" && !out.setAssignee(val) {
+				rest = append(rest, tok)
+			}
+		case "-autor", "-author":
+			if vs := names(val); len(vs) > 0 {
+				out.NotAuthors = append(out.NotAuthors, vs...)
+			} else {
+				rest = append(rest, tok)
+			}
+		case "-asignado", "-assignee":
+			if vs := names(val); len(vs) > 0 {
+				out.NotAssignees = append(out.NotAssignees, vs...)
+			} else {
+				rest = append(rest, tok)
+			}
+		case "-hito", "-milestone":
+			out.NotMilestones = append(out.NotMilestones, v)
+		case "creado", "created":
+			if !out.Created.narrow(v) {
+				rest = append(rest, tok)
+			}
+		case "actualizado", "updated":
+			if !out.Updated.narrow(v) {
+				rest = append(rest, tok)
+			}
+		case "cerrado", "closed":
+			if !out.Closed.narrow(v) {
+				rest = append(rest, tok)
 			}
 		case "proyecto", "project":
 			out.Projects = append(out.Projects, strings.ToLower(v))
@@ -110,9 +181,14 @@ func ParseQuery(q string) Query {
 			}
 		case "motivo", "reason":
 			out.Reason = reasonOf(strings.ToLower(v))
-		case "tipo", "type":
-			if has(Kinds, strings.ToLower(v)) {
-				out.Kind = strings.ToLower(v)
+		case "tipo", "type": // la clase (issue, pregunta, idea) o, si no es una de ellas, un tipo de la organización
+			switch lv := strings.ToLower(v); {
+			case has(Kinds, lv):
+				out.Kind = lv
+			case lv == NoType || lv == "none":
+				out.TypeName = NoType
+			default:
+				out.TypeName = v
 			}
 		case "columna", "status":
 			if has(Statuses, strings.ToLower(v)) {
@@ -122,10 +198,12 @@ func ParseQuery(q string) Query {
 			switch strings.ToLower(v) {
 			case "label", "etiqueta":
 				out.NoLabel = true
-			case "assignee", "asignado":
-				out.Assignee = "ninguno"
+			case "assignee", "asignado", "responsable":
+				out.Assignee, out.Assignees = "ninguno", nil
 			case "milestone", "hito":
 				out.Milestone = "ninguno"
+			case "type", "tipo":
+				out.TypeName = NoType
 			case "parent", "padre":
 				out.NoParent = true
 			case "children", "hijos":
@@ -137,11 +215,11 @@ func ParseQuery(q string) Query {
 			switch strings.ToLower(v) {
 			case "antiguos", "oldest", "created-asc":
 				out.Sort = "antiguos"
-			case "actualizados", "updated", "updated-desc":
+			case "actualizados", "actualizado", "updated", "updated-desc":
 				out.Sort = "actualizados"
-			case "comentados", "comments", "comments-desc":
+			case "comentados", "comentarios", "comments", "comments-desc":
 				out.Sort = "comentados"
-			case "recientes", "newest", "created-desc":
+			case "recientes", "newest", "creado", "created", "created-desc":
 				out.Sort = ""
 			default:
 				rest = append(rest, tok)
@@ -151,14 +229,33 @@ func ParseQuery(q string) Query {
 		}
 	}
 	out.Text = strings.Join(rest, " ")
+	labelCount := len(out.Labels)
+	for _, g := range out.AnyLabels {
+		labelCount += strings.Count(g, ",") + 1
+	}
+	out.TooBig = max(labelCount, len(out.NotLabels), len(out.Authors), len(out.Assignees), len(out.NotAuthors),
+		len(out.NotAssignees), len(out.NotMilestones)) > MaxValues
 	return out
+}
+
+// setAssignee pone uno o varios asignados; el último `asignado:` manda. false = no había ningún nombre.
+func (q *Query) setAssignee(raw string) bool {
+	switch vs := names(raw); len(vs) {
+	case 0:
+		return false
+	case 1:
+		q.Assignee, q.Assignees = vs[0], nil
+	default:
+		q.Assignee, q.Assignees = "", vs
+	}
+	return true
 }
 
 func reasonOf(v string) string {
 	switch v {
 	case "resolved", "resuelto":
 		return Resolved
-	case "not_planned", "no-se-hara", "no-planeado", "wontfix":
+	case "not_planned", "no-se-hara", "no-planeado", "wontfix", "no se hará", "no se hara": // "no se hará" es como lo escribe String()
 		return NotPlanned
 	case "duplicate", "duplicado":
 		return Duplicate
@@ -201,19 +298,28 @@ func (q Query) String() string {
 		}
 	}
 	add("tipo", q.Kind)
+	add("tipo", q.TypeName)
 	add("columna", q.Status)
 	for _, l := range q.Labels {
 		add("etiqueta", l)
 	}
+	for _, g := range q.AnyLabels {
+		p = append(p, "etiqueta:"+writeList(strings.Split(g, ",")))
+	}
 	if q.NoLabel {
 		p = append(p, "no:etiqueta")
 	}
-	if q.AssigneeKind == "agent" && q.Assignee == "" {
+	assignee := quote(q.Assignee)
+	if len(q.Assignees) > 0 {
+		assignee = writeList(q.Assignees)
+	}
+	switch {
+	case q.AssigneeKind == "agent" && assignee == "":
 		p = append(p, "agente:*")
-	} else if q.AssigneeKind == "agent" {
-		add("agente", q.Assignee)
-	} else {
-		add("asignado", q.Assignee)
+	case q.AssigneeKind == "agent":
+		p = append(p, "agente:"+assignee)
+	case assignee != "":
+		p = append(p, "asignado:"+assignee)
 	}
 	add("hito", q.Milestone)
 	if q.Parent > 0 {
@@ -230,7 +336,31 @@ func (q Query) String() string {
 	}
 	add("bloqueado", q.Blocked)
 	add("autor", q.Author)
+	if len(q.Authors) > 0 {
+		p = append(p, "autor:"+writeList(q.Authors))
+	}
+	for _, neg := range []struct {
+		key string
+		vs  []string
+	}{{"-autor", q.NotAuthors}, {"-asignado", q.NotAssignees}, {"-hito", q.NotMilestones}} {
+		for _, v := range neg.vs {
+			add(neg.key, v)
+		}
+	}
+	for _, d := range []struct {
+		key string
+		r   DateRange
+	}{{"creado", q.Created}, {"actualizado", q.Updated}, {"cerrado", q.Closed}} {
+		if v := d.r.value(); v != "" {
+			p = append(p, d.key+":"+v)
+		}
+	}
 	add("menciona", q.Mentions)
+	for _, l := range q.NotLabels {
+		add("-etiqueta", l)
+	}
+	add("comenta", q.Commenter)
+	add("participa", q.Involves)
 	add("org", q.Org)
 	for _, pr := range q.Projects {
 		add("proyecto", pr)
@@ -254,7 +384,7 @@ func (q Query) String() string {
 }
 
 func quote(v string) string {
-	if strings.ContainsAny(v, " \t") {
+	if strings.ContainsAny(v, " \t,") { // la coma separa valores: entre comillas es parte del nombre
 		return strconv.Quote(v)
 	}
 	return v
@@ -331,7 +461,7 @@ func Scope(ps []conv.Project, q Query) []conv.Project {
 	return out
 }
 
-// Resolve cambia `yo`/`me` por el nombre de quien mira en asignado, autor y menciona (la búsqueda «lo mío» de `/issues`).
+// Resolve cambia `yo`/`me` por el nombre de quien mira donde se nombra a alguien (la búsqueda «lo mío» de `/issues`).
 func (q Query) Resolve(me string) Query {
 	self := func(v string) string {
 		if l := strings.ToLower(v); l == "yo" || l == "me" {
@@ -340,6 +470,16 @@ func (q Query) Resolve(me string) Query {
 		return v
 	}
 	q.Assignee, q.Author, q.Mentions = self(q.Assignee), self(q.Author), self(q.Mentions)
+	q.Commenter, q.Involves = self(q.Commenter), self(q.Involves)
+	all := func(vs []string) []string { // copia: q es una copia, pero sus listas no
+		var out []string
+		for _, v := range vs {
+			out = append(out, self(v))
+		}
+		return out
+	}
+	q.Authors, q.Assignees = all(q.Authors), all(q.Assignees)
+	q.NotAuthors, q.NotAssignees = all(q.NotAuthors), all(q.NotAssignees)
 	return q
 }
 
@@ -384,10 +524,14 @@ func (s *Service) Counts(ctx context.Context, ps []conv.Project, q Query) (open,
 
 func (s *Service) counts(ctx context.Context, p store.ListIssuesParams) (open, closed int, err error) {
 	rows, err := s.q.CountIssuesFiltered(ctx, store.CountIssuesFilteredParams{
-		ProjectIds: p.ProjectIds, Reason: p.Reason, Kind: p.Kind, Status: p.Status, Author: p.Author, AuthorKind: p.AuthorKind,
+		ProjectIds: p.ProjectIds, Reason: p.Reason, Kind: p.Kind, TypeName: p.TypeName, Status: p.Status, Author: p.Author, AuthorKind: p.AuthorKind,
 		Milestone: p.Milestone, Assignee: p.Assignee, AssigneeKind: p.AssigneeKind, NoLabel: p.NoLabel, LabelNames: p.LabelNames,
+		NotLabels: p.NotLabels, Commenter: p.Commenter, Involves: p.Involves, InvolvesUser: p.InvolvesUser,
 		MentionedUser: p.MentionedUser, Text: p.Text, Parent: p.Parent, Children: p.Children, NoParent: p.NoParent,
 		Blocked: p.Blocked, OnlyNumbers: p.OnlyNumbers, PinnedOnly: p.PinnedOnly,
+		AnyLabels: p.AnyLabels, AnyAuthors: p.AnyAuthors, NotAuthors: p.NotAuthors, AnyAssignees: p.AnyAssignees,
+		NotAssignees: p.NotAssignees, NotMilestones: p.NotMilestones, CreatedFrom: p.CreatedFrom, CreatedTo: p.CreatedTo,
+		UpdatedFrom: p.UpdatedFrom, UpdatedTo: p.UpdatedTo, ClosedFrom: p.ClosedFrom, ClosedTo: p.ClosedTo,
 	})
 	if err != nil {
 		return 0, 0, err
@@ -426,10 +570,12 @@ func stateTotal(state string, open, closed int) int {
 	return open + closed
 }
 
-// UsesMe dice si la búsqueda se refiere a quien mira (`asignado:yo`, `autor:yo`, `menciona:yo`).
+// UsesMe dice si la búsqueda se refiere a quien mira (`asignado:yo`, `-autor:yo`, `menciona:yo`, `participa:yo`…).
 func (q Query) UsesMe() bool {
 	me := func(v string) bool { l := strings.ToLower(v); return l == "yo" || l == "me" }
-	return me(q.Assignee) || me(q.Author) || me(q.Mentions)
+	return me(q.Assignee) || me(q.Author) || me(q.Mentions) || me(q.Commenter) || me(q.Involves) ||
+		slices.ContainsFunc(q.Authors, me) || slices.ContainsFunc(q.Assignees, me) ||
+		slices.ContainsFunc(q.NotAuthors, me) || slices.ContainsFunc(q.NotAssignees, me)
 }
 
 // decorate añade etiquetas y asignados a las filas. Las etiquetas se piden por proyecto (cada uno hereda las de su organización).
@@ -455,33 +601,52 @@ func (s *Service) decorate(ctx context.Context, ps []conv.Project, rows []store.
 			return nil, err
 		}
 	}
+	refs := make([]*Issue, len(items))
 	for i := range items {
 		items[i].Assignees = as[items[i].ID]
 		items[i].Labels = ls[items[i].ProjectID][strconv.Itoa(items[i].Number)]
+		refs[i] = &items[i]
 	}
-	return items, nil
+	return items, s.fillTypes(ctx, ps, refs)
 }
 
-// params traduce la búsqueda a parámetros de la consulta. empty = no puede haber resultados (no hay proyectos, o la persona
-// que `menciona:` no existe). Las etiquetas y el hito se comparan por nombre en la propia consulta, así que valen igual en un
+// params traduce la búsqueda a parámetros de la consulta. empty = no puede haber resultados (no hay proyectos, la persona
+// que `menciona:` no existe o la búsqueda pasa de MaxValues). Las etiquetas y el hito se comparan por nombre en la propia consulta, así que valen igual en un
 // proyecto que en varios.
 func (s *Service) params(ctx context.Context, ps []conv.Project, q Query) (store.ListIssuesParams, bool, error) {
 	pr := store.ListIssuesParams{
-		State: q.State, Reason: q.Reason, Kind: q.Kind, Status: q.Status, Author: q.Author, AuthorKind: q.AuthorKind,
+		State: q.State, Reason: q.Reason, Kind: q.Kind, TypeName: q.TypeName, Status: q.Status, Author: q.Author, AuthorKind: q.AuthorKind,
 		Milestone: q.Milestone, Assignee: q.Assignee, AssigneeKind: q.AssigneeKind, NoLabel: q.NoLabel, Text: q.Text, Sort: q.Sort,
+		NotLabels: []string{}, Commenter: q.Commenter, Involves: q.Involves,
 		LabelNames: append([]string{}, q.Labels...), ProjectIds: make([]uuid.UUID, 0, len(ps)), MaxRows: PerPage,
 		Parent: int32(q.Parent), NoParent: q.NoParent, Children: q.Children, Blocked: q.Blocked, PinnedOnly: q.Pinned,
 		// Los fijados van arriba solo en la lista sin filtros: con una búsqueda, el orden es el de la búsqueda.
 		PinnedFirst: len(ps) == 1 && q.Sort == "" && (q.String() == "is:open" || q.String() == ""),
+		AnyLabels:   append([]string{}, q.AnyLabels...), AnyAuthors: lowered(q.Authors), NotAuthors: lowered(q.NotAuthors),
+		AnyAssignees: lowered(q.Assignees), NotAssignees: lowered(q.NotAssignees), NotMilestones: lowered(q.NotMilestones),
+		CreatedFrom: stamp(q.Created.From), CreatedTo: stamp(q.Created.To), UpdatedFrom: stamp(q.Updated.From),
+		UpdatedTo: stamp(q.Updated.To), ClosedFrom: stamp(q.Closed.From), ClosedTo: stamp(q.Closed.To),
 	}
 	for _, p := range ps {
 		pr.ProjectIds = append(pr.ProjectIds, p.ID)
+	}
+	if q.TooBig {
+		pr.ProjectIds = pr.ProjectIds[:0] // quien pide filas sin contar mira los proyectos para saber si hay algo que leer
+		return pr, true, nil
 	}
 	if len(pr.ProjectIds) == 0 {
 		return pr, true, nil
 	}
 	for _, n := range q.Numbers {
 		pr.OnlyNumbers = append(pr.OnlyNumbers, int32(n))
+	}
+	for _, l := range q.NotLabels {
+		pr.NotLabels = append(pr.NotLabels, strings.ToLower(l))
+	}
+	if q.Involves != "" { // un agente no tiene cuenta: sus menciones se buscan por nombre
+		if u, err := s.q.AssigneeUser(ctx, q.Involves); err == nil {
+			pr.InvolvesUser = u.ID
+		}
 	}
 	if q.Mentions != "" {
 		u, err := s.q.AssigneeUser(ctx, q.Mentions)

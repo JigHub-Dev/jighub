@@ -26,7 +26,7 @@ import (
 // B8 y D61 contra jighub entero y un jigd de verdad, por los tres caminos: el formulario de la web, la API y /mcp.
 func TestPropuestasRutasYModeracionPorLosTresCaminos(t *testing.T) {
 	jd := jigdtest.Start(t)
-	jd.Import("demo", map[string]string{"README.md": "# demo\n", "main.go": "package main\n", "Docs/a.md": "a\n"})
+	jd.Create("demo", map[string]string{"README.md": "# demo\n", "main.go": "package main\n", "Docs/a.md": "a\n"})
 	pool := dbtest.Pool(t)
 	ctx := context.Background()
 	cfg := config.Config{Mode: config.ModeSingle, BaseURL: "http://localhost:8080", OrgSlug: "equipo", OrgName: "Equipo", OrgPublic: true, SyncAll: true, DataDir: t.TempDir()}

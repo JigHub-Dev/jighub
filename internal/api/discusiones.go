@@ -23,8 +23,13 @@ import (
 const voteBase = "/api/v1/projects/{org}/{project}/discussions/{number}/vote"
 
 func (a *API) registerDiscussions() {
+	a.registerDiscussionReading() // discusiones_lectura.go
 	a.handle("POST "+voteBase, a.need(a.discussionVote))
 	a.handle("DELETE "+voteBase, a.need(a.discussionUnvote))
+	a.handle("PUT "+discussionSubscriptionPath, a.need(a.discussionSubscribe)) // discusiones_seguir.go
+	a.handle("DELETE "+discussionSubscriptionPath, a.need(a.discussionUnsubscribe))
+	a.handle("PUT "+discussionLabelPath, a.need(a.discussionLabelPut)) // discusiones_etiquetas.go
+	a.handle("DELETE "+discussionLabelPath, a.need(a.discussionLabelDelete))
 }
 
 // voteOut es el estado del voto de quien llama sobre la discusión, con el total.

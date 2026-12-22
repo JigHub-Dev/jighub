@@ -19,7 +19,8 @@ import (
 )
 
 // Qué texto escrito por una persona se le pasa a un agente. Solo lo que la página enseña: se pinta con el mismo pintor que la
-// ficha y el texto sale de ese HTML ya saneado, nunca del original. Este archivo y limpieza.go no dependen del resto del paquete.
+// ficha y el texto sale de ese HTML ya saneado, nunca del original. No tocan la base de datos; con pagina.go comparten la
+// búsqueda de direcciones sueltas y de comentarios.
 
 // VisibleText pinta raw (markdown escrito por una persona) como la ficha y devuelve lo que ahí se ve. De un enlace va su texto y
 // el dominio; de una imagen, «[imagen]»: la ruta, los parámetros y el texto alternativo no se copian. project es la dirección
@@ -43,6 +44,7 @@ func VisibleText(ctx context.Context, raw string, project ...string) (body strin
 		return endLink(b, start, href, project, visible)
 	})
 	body, _ = copyableText(text)
+	body, flat := md.Flatten(body) // huecos y marcas apiladas que sacan de la vista lo que sigue
 	written := unescapePercent(raw)
 	_, hidden := copyableText(raw)
 	for _, decoded := range []string{written, html.UnescapeString(raw)} {
@@ -50,14 +52,40 @@ func VisibleText(ctx context.Context, raw string, project ...string) (body strin
 			hidden = true
 		}
 	}
-	return strings.TrimSpace(body), cut || hidden || drawn || lost(written, linkNote.ReplaceAllString(body, " ")), true
+	removed = cut || hidden || drawn || flat || unreadURL(written, page, visible) || lost(written, linkNote.ReplaceAllString(body, " "))
+	return strings.TrimSpace(body), removed, true
 }
 
 // VisibleLine es VisibleText para un texto de una línea que no es markdown (un título, un nombre): sin caracteres
-// ocultos y en una sola línea. Un «<!--» se queda: la web lo enseña como texto.
+// ocultos, sin marcas apiladas y en una sola línea. Un «<!--» se queda: la web lo enseña como texto.
 func VisibleLine(s string) (string, bool) {
 	clean, hidden := copyableText(s)
-	return strings.Join(strings.Fields(clean), " "), hidden
+	clean, flat := md.Flatten(strings.Join(strings.Fields(clean), " "))
+	return clean, hidden || flat
+}
+
+// unreadURL dice si written trae una dirección suelta que la página no enseña: la de un comentario HTML o la de una
+// referencia sin usar. Lleva texto de quien la escribió y lost la perdona. visible es el texto de la ficha en minúsculas.
+func unreadURL(written, page, visible string) bool {
+	found := bareURL.FindAllString(written, maxURLs+1)
+	if len(found) > maxURLs {
+		return true
+	}
+	if len(found) == 0 {
+		return false
+	}
+	linked := strings.ToLower(unescapePercent(html.UnescapeString(page)))
+	for _, m := range found {
+		if strings.HasPrefix(m, "](") { // el destino de un enlace: la ficha lo enseña al pasar por encima
+			continue
+		}
+		m = strings.ToLower(strings.TrimRight(m, ".,;:!?*_~"))
+		// La de una imagen va codificada dentro de la dirección que la sirve.
+		if !strings.Contains(visible, m) && !strings.Contains(linked, m) && !strings.Contains(linked, strings.ToLower(url.QueryEscape(m))) {
+			return true
+		}
+	}
+	return false
 }
 
 // unrendered dice si page es el aviso de «sin formato» de md seguido del texto tal cual (o de su principio).
@@ -228,6 +256,7 @@ func shownText(page string, link func(b *bytes.Buffer, start int, href string) (
 	skip, depth := "", 0 // elemento que no se ve y cuántos de su mismo nombre hay abiertos dentro
 	href, start := "", 0 // enlace abierto y dónde empezó su texto
 	mermaid := false     // dentro del código de un diagrama, que ya quedó anotado
+	code := 0            // dónde empezó el texto del bloque de código abierto
 	md.EachHTMLToken([]byte(page), func(tt nethtml.TokenType, name string, z *nethtml.Tokenizer) {
 		if skip != "" {
 			switch {
@@ -279,6 +308,7 @@ func shownText(page string, link func(b *bytes.Buffer, start int, href string) (
 				}
 			case "pre":
 				b.WriteString("\n```\n")
+				code = b.Len()
 			case "td", "th":
 				b.WriteString(" | ")
 			case "li":
@@ -300,6 +330,12 @@ func shownText(page string, link func(b *bytes.Buffer, start int, href string) (
 				}
 				href = ""
 			case "pre":
+				// Como el botón «Copiar»: un bloque que la página enseña en otro orden que el escrito no se entrega.
+				if clean, _ := copyableText(string(b.Bytes()[code:])); md.Reordered(clean) {
+					b.Truncate(code)
+					b.WriteString("[bloque que en pantalla se lee en otro orden: ver la ficha]")
+					drawn = true
+				}
 				b.WriteString("\n```\n")
 			case "details":
 				b.WriteString("\n[fin de lo plegado]\n")

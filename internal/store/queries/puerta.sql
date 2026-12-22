@@ -1,10 +1,5 @@
 -- La puerta para gente nueva: códigos por correo, frenos, direcciones demostradas (internal/auth/puerta.go).
 
--- name: KnownOriginForEmail :one
--- Si desde esa IP ya se usó una cuenta que demuestra la dirección.
-SELECT EXISTS (SELECT 1 FROM account_emails a JOIN known_devices d ON d.user_id = a.user_id
-               WHERE a.email = sqlc.arg(email) AND d.last_ip = sqlc.arg(ip))::boolean;
-
 -- name: HitThrottle :one
 -- Suma un intento a la clave y devuelve cuántos lleva en la ventana en curso y cuándo empezó (para decir cuánto falta).
 INSERT INTO auth_throttle (key) VALUES (sqlc.arg(key))

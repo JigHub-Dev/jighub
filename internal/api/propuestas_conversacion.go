@@ -25,31 +25,7 @@ func (a *API) propComments(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
-	if r, good = a.talk(w, r, a.t.Conv, proposals.Subject(cp, pr.Number)); !good {
-		return
-	}
-	cv, err := a.t.Conv.Load(r.Context(), proposals.Subject(cp, pr.Number), conv.Viewer{})
-	if err != nil {
-		a.failConv(w, err)
-		return
-	}
-	threads := []threadJSON{}
-	seen := map[string]bool{}
-	for _, e := range cv.Entries {
-		if e.Thread != nil && !e.Thread.Root.Deleted {
-			t := threadOf(*e.Thread)
-			seen[t.ID] = true
-			threads = append(threads, t)
-		}
-	}
-	for _, l := range cv.Lines {
-		if !l.Root.Deleted && !seen[l.Root.ID.String()] {
-			threads = append(threads, threadOf(l))
-		}
-	}
-	if pg, good := paginate(w, r, threads, func(t threadJSON) string { return t.ID }, seqKey); good {
-		ok(w, pg)
-	}
+	a.threadPage(w, r, a.t.Conv, proposals.Subject(cp, pr.Number))
 }
 
 func (a *API) propComment(w http.ResponseWriter, r *http.Request, c caller) {
@@ -94,15 +70,15 @@ func (a *API) propComment(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 		var lines []conv.CtxLine
-		found := false
+		bad := conv.ErrBadAnchor
 		if there {
-			lines, found = conv.ContextFromDiff(diff, in.Side, in.Line, 3)
+			lines, bad = conv.RangeFromDiff(diff, in.Side, in.Start, in.Line, 3)
 		}
-		if !found {
-			a.failConv(w, conv.ErrBadAnchor)
+		if bad != nil {
+			a.failConv(w, bad)
 			return
 		}
-		ci.Anchor = &conv.Anchor{Tx: uint64(pr.Rev), Path: in.Path, Side: in.Side, Line: in.Line, Ctx: lines}
+		ci.Anchor = &conv.Anchor{Tx: uint64(pr.Rev), Path: in.Path, Side: in.Side, Start: in.Start, Line: in.Line, Ctx: lines}
 	}
 	cm, err := a.t.Conv.AddComment(a.triageCtx(r, c, p), proposals.Subject(cp, pr.Number), c.convActor(), ci)
 	if err != nil {

@@ -46,8 +46,9 @@ func TestGrupoScimYBorradoDeUnaCoduenaNoSeAbrazan(t *testing.T) {
 		t.Fatal(err)
 	}
 	add, closeAccount := e.borradoContraGrupo(t, ctx, e.outsider)
-	// El grupo se queda justo antes de guardar al miembro, ya con sus cerrojos.
-	hold, pid := e.retiene(t, "LOCK TABLE team_members IN SHARE MODE")
+	// El grupo se queda al guardar al miembro, ya con sus cerrojos: la clave ajena pide la fila de la cuenta. Un cerrojo de
+	// toda team_members lo paraba antes, en el paso de las bajas, que aún no tiene el de la cuenta.
+	hold, pid := e.retiene(t, "SELECT 1 FROM users WHERE id = $1 FOR UPDATE", e.outsider.ID)
 	added, closed := make(chan error, 1), make(chan error, 1)
 	go func() { added <- add() }()
 	adding := e.bloqueada(t, pid, "sumar al grupo")

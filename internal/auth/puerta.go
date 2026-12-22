@@ -46,6 +46,11 @@ const (
 	CodeTTL      = 10 * time.Minute
 	VerifiedTTL  = 15 * time.Minute
 	codeAttempts = 5
+	// linkTTL es lo que vale el enlace del correo de recuperación: lo que dura el tope diario de la dirección, para que
+	// quien lo gasta pidiendo códigos ajenos deje en el buzón con qué entrar (docs/PUERTA-TOPES.md).
+	linkTTL = 24 * time.Hour
+	// mailLinkPrefix distingue ese enlace de los de un solo uso que da quien administra (que no llevan puntos).
+	mailLinkPrefix = "correo."
 )
 
 // Frenos. Van en la base: valen entre réplicas. Los de envío tienen tope por hora y por día, por IP, por red (/24 en IPv4;
@@ -146,7 +151,7 @@ func DoorReason(err error) string {
 		err    error
 		reason string
 	}{
-		{ErrNoMoreCodes, "sin-cupo"}, {ErrThrottled, "frecuencia"}, {ErrBadEmail, "correo-invalido"}, {ErrDisposable, "correo-desechable"},
+		{ErrNoMoreCodes, "sin-cupo"}, {ErrThrottled, "frecuencia"}, {ErrBadEmail, "correo-invalido"}, {ErrDisposable, "correo-desechable"}, {ErrDomainNotAllowed, "dominio"},
 		{ErrBadCode, "codigo"}, {ErrCodeExpired, "vencido"}, {errStartAgain, "vencido"}, {errRecoverAgain, "vencido"},
 		{ErrNeedOwner, "sin-dueno"}, {ErrDayFull, "lleno-hoy"}, {ErrFull, "lleno"}, {ErrInviteClosed, "cerrado"}, {ErrNeedProvenEmail, "sin-correo"}, {ErrHandleUnavailable, accounts.HandleTaken}, {ErrPasskey, "passkey"}, {ErrAccountDisabled, "desactivada"},
 	} {
@@ -223,7 +228,14 @@ func throttleAddress(email string) string {
 	if domain == "gmail.com" || domain == "googlemail.com" {
 		local, domain = strings.ReplaceAll(local, ".", ""), "gmail.com"
 	}
-	sum := sha256.Sum256([]byte(local + "@" + domain))
+	return exactAddress(local + "@" + domain)
+}
+
+// exactAddress resume la dirección tal cual. Es la que cuenta al recuperar: la cuenta se busca por la exacta, así que
+// pedir para una variante sin cuenta no puede gastar los envíos de la que sí la tiene. A un buzón no le llegan más por eso:
+// solo se envía a direcciones que alguien demostró.
+func exactAddress(email string) string {
+	sum := sha256.Sum256([]byte(email))
 	return hex.EncodeToString(sum[:16])
 }
 
@@ -302,8 +314,11 @@ func (s *Service) Full(ctx context.Context) (bool, error) {
 // Mail es un correo por enviar.
 type Mail struct {
 	To, Subject, Body string
-	// First: es de los primeros códigos del día para una cuenta que existe, y puede usar lo último del cupo de correo.
+	// First: es de los primeros códigos del día de la dirección, y puede usar lo último del cupo de correo.
 	First bool
+	// Silent: no hay a quién escribir (recuperar una dirección sin cuenta). No se envía, pero gasta cupo como si saliera:
+	// lo que quede del cupo no dice si la dirección tiene cuenta.
+	Silent bool
 }
 
 // EmailRequest es lo que se pide al escribir la dirección.
@@ -315,8 +330,9 @@ type EmailRequest struct {
 	Tight *bool
 }
 
-// StartEmailCode deja un código para la dirección y devuelve el correo que hay que mandar (nil: ninguno). Lo que devuelve
-// y lo que tarda no dependen de que la dirección tenga cuenta: quien llama contesta igual y envía después.
+// StartEmailCode deja un código para la dirección y devuelve el correo que hay que mandar (nil: ninguno; Silent: solo se
+// gasta su cupo). Lo que tarda, lo que gasta y si devuelve nil no dependen de que la dirección tenga cuenta: quien llama
+// contesta igual y envía después.
 func (s *Service) StartEmailCode(ctx context.Context, r EmailRequest) (uuid.UUID, *Mail, error) {
 	email, err := NormalizeEmail(r.Email)
 	if err != nil {
@@ -330,17 +346,10 @@ func (s *Service) StartEmailCode(ctx context.Context, r EmailRequest) (uuid.UUID
 			return uuid.Nil, nil, err
 		}
 	}
-	// Al recuperar desde donde la cuenta ya se usó, la dirección se cuenta aparte: pidiendo códigos desde fuera no se gastan
-	// los suyos, ni los frenos ni los garantizados. Se consulta tenga cuenta o no.
+	// Los topes son iguales para toda dirección y toda conexión: ninguno depende de lo que jighub sepa de la cuenta.
 	who := throttleAddress(email)
 	if r.Purpose == CodeRecover {
-		known, err := s.q.KnownOriginForEmail(ctx, store.KnownOriginForEmailParams{Email: email, Ip: r.IP})
-		if err != nil {
-			return uuid.Nil, nil, err
-		}
-		if known {
-			who = "conocido:" + who
-		}
+		who = exactAddress(email)
 	}
 	if err := s.throttleMail(ctx, r.Purpose, r.IP, who); err != nil {
 		return uuid.Nil, nil, err
@@ -378,8 +387,9 @@ func (s *Service) StartEmailCode(ctx context.Context, r EmailRequest) (uuid.UUID
 		msg = &Mail{Subject: "Tu código para recuperar el acceso a " + host, Body: "Tu código es " + code + "\n\nVale 10 minutos y una sola vez.\n\n" + ignore}
 	default:
 		sum = randomHash()
+		msg = &Mail{Silent: true}
 	}
-	if msg != nil {
+	if msg != nil && !msg.Silent {
 		msg.To = email
 	}
 	// Al recuperar, los primeros códigos del día de cada dirección salen aunque el techo esté gastado: quien lo gasta pidiendo
@@ -409,8 +419,10 @@ func (s *Service) StartEmailCode(ctx context.Context, r EmailRequest) (uuid.UUID
 			if r.Tight != nil {
 				*r.Tight = true
 			}
-			if !first && msg != nil {
-				slog.WarnContext(ctx, "correo: el techo diario de recuperaciones está gastado; no se envía el código")
+			if !first {
+				if !msg.Silent {
+					slog.WarnContext(ctx, "correo: el techo diario de recuperaciones está gastado; no se envía el código")
+				}
 				msg, sum = nil, randomHash()
 			}
 		}
@@ -423,7 +435,74 @@ func (s *Service) StartEmailCode(ctx context.Context, r EmailRequest) (uuid.UUID
 	if err := s.q.CreateEmailCode(ctx, store.CreateEmailCodeParams{ID: id, Purpose: r.Purpose, Email: email, CodeHash: sum, ExpiresAt: ts(s.now().Add(CodeTTL))}); err != nil {
 		return uuid.Nil, nil, err
 	}
+	if r.Purpose == CodeRecover {
+		if err := s.addMailLink(ctx, email, base, msg); err != nil {
+			return uuid.Nil, nil, err
+		}
+	}
 	return id, msg, nil
+}
+
+// linkSecrets es el tamaño del secreto del enlace: 39 cifras al azar, algo más de 128 bits (cifras porque
+// CheckEmailCode solo conserva cifras). En la base queda su huella, de la que no se saca.
+var linkSecrets = new(big.Int).Exp(big.NewInt(10), big.NewInt(39), nil)
+
+// addMailLink deja una segunda fila y pone en el correo el enlace que la gasta. Sirve desde cualquier navegador, así que no hace falta pedir otro código para entrar. La fila se guarda
+// también sin correo que enviar: el trabajo es el mismo.
+func (s *Service) addMailLink(ctx context.Context, email, base string, msg *Mail) error {
+	n, err := rand.Int(rand.Reader, linkSecrets)
+	if err != nil {
+		return err
+	}
+	id, code := uuid.New(), fmt.Sprintf("%039d", n)
+	sum, send := codeHash(id, code), msg != nil && !msg.Silent
+	if !send {
+		sum = randomHash()
+	}
+	if err := s.q.CreateEmailCode(ctx, store.CreateEmailCodeParams{ID: id, Purpose: CodeRecover, Email: email, CodeHash: sum, ExpiresAt: ts(s.now().Add(linkTTL))}); err != nil {
+		return err
+	}
+	if send {
+		msg.Body += "\n\nTambién puedes entrar con este enlace, desde cualquier aparato (vale 24 horas y una sola vez):\n" +
+			base + "/recuperar?t=" + mailLinkPrefix + id.String() + "." + code
+	}
+	return nil
+}
+
+// IsMailLink dice si el token de /recuperar es el enlace de un correo de recuperación.
+func IsMailLink(token string) bool { return strings.HasPrefix(token, mailLinkPrefix) }
+
+// UseMailLink gasta ese enlace: la dirección queda demostrada, igual que al escribir el código.
+func (s *Service) UseMailLink(ctx context.Context, token, ip string) (uuid.UUID, error) {
+	raw, code, _ := strings.Cut(strings.TrimPrefix(token, mailLinkPrefix), ".")
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return uuid.Nil, ErrCodeExpired
+	}
+	return id, s.CheckEmailCode(ctx, id, CodeRecover, code, ip)
+}
+
+// MailLinkAccounts son los usuarios que se pueden recuperar con ese enlace, para que la pantalla diga de quién es antes
+// de gastarlo. No gasta nada; con un enlace que no sirve no devuelve ninguno.
+func (s *Service) MailLinkAccounts(ctx context.Context, token string) ([]string, error) {
+	raw, code, _ := strings.Cut(strings.TrimPrefix(token, mailLinkPrefix), ".")
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return nil, nil
+	}
+	row, err := s.q.GetEmailCode(ctx, store.GetEmailCodeParams{ID: id, Purpose: CodeRecover})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil || row.VerifiedAt.Valid || subtle.ConstantTimeCompare(row.CodeHash, codeHash(id, code)) != 1 {
+		return nil, err
+	}
+	users, err := s.q.ListAccountsByProvenEmail(ctx, row.Email)
+	handles := make([]string, len(users))
+	for i, u := range users {
+		handles[i] = "@" + u.Handle
+	}
+	return handles, err
 }
 
 // codeCeiling es el techo diario de la instalación para un propósito: una cuarta parte queda para recuperar, de modo que
@@ -558,8 +637,12 @@ type emailAccountData struct {
 
 // BeginEmailAccount empieza la passkey de quien ya demostró su dirección y elige su nombre de usuario.
 func (s *Service) BeginEmailAccount(ctx context.Context, code uuid.UUID, handle, displayName string) (uuid.UUID, *protocol.CredentialCreation, error) {
-	if _, verified, err := s.PendingEmail(ctx, code, CodeSignup); err != nil || !verified {
+	proven, verified, err := s.PendingEmail(ctx, code, CodeSignup)
+	if err != nil || !verified {
 		return uuid.Nil, nil, errStartAgain
+	}
+	if !s.signupDomainOK(proven, true) { // antes de crear la passkey en su aparato
+		return uuid.Nil, nil, ErrDomainNotAllowed
 	}
 	if open, err := s.SetupOpen(ctx); err != nil || open {
 		return uuid.Nil, nil, errors.Join(err, ErrNeedOwner)
@@ -623,6 +706,9 @@ func (s *Service) FinishEmailAccount(ctx context.Context, ceremony uuid.UUID, r 
 		email, err := takeProvenEmail(ctx, q, d.Code)
 		if err != nil {
 			return err
+		}
+		if !s.signupDomainOK(email, true) {
+			return ErrDomainNotAllowed
 		}
 		if err := accounts.CheckNewHandle(ctx, q, d.Handle); err != nil {
 			return err

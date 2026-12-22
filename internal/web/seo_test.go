@@ -237,7 +237,7 @@ func TestSEORobotsYSitemap(t *testing.T) {
 
 	b := expect(t, anon.get(t, "/sitemap.xml"), 200, `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`, "<loc>http://localhost:8080/</loc>",
 		"<loc>http://localhost:8080/equipo</loc>", "<loc>http://localhost:8080/equipo/jig/</loc>", "<loc>http://localhost:8080/?tema=agentes</loc>", "<loc>http://localhost:8080/ayuda</loc>", "<loc>http://localhost:8080/ayuda/descubrir</loc>", "<lastmod>")
-	for _, no := range []string{"/equipo/lado", "/equipo/secreto", "/ajustes", "/entrar"} {
+	for _, no := range []string{"/equipo/lado", "/equipo/secreto", "/ajustes", "<loc>http://localhost:8080/entrar"} {
 		if strings.Contains(b, no) {
 			t.Errorf("el sitemap solo lleva proyectos públicos y listados: aparece %q", no)
 		}

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,15 +27,30 @@ import (
 // SetOnboarding conecta el servicio que crea e importa proyectos.
 func (s *Server) SetOnboarding(o *onboarding.Service) {
 	o.Quota, o.Space, o.Daily = s.quota, s.space, s.accounts.Daily
-	o.RemoveFiles, o.SweepFiles = s.rels.RemoveProjectFiles, s.rels.SweepFiles
+	o.Copier = s.copier()
+	o.RemoveFiles = func(id uuid.UUID) {
+		s.rels.RemoveProjectFiles(id)
+		s.pkgs.RemoveProjectFiles(id)
+		if runs := s.TaskRuns(); runs != nil {
+			runs.RemoveProjectFiles(id)
+		}
+	}
+	o.SweepFiles = func(ctx context.Context) {
+		s.rels.SweepFiles(ctx)
+		s.pkgs.SweepFiles(ctx)
+	}
 	o.ConfirmClosed = s.accounts.ConfirmClosed
 	s.onb = o
+	s.api.SetTemplates(o)
 }
 
 func (s *Server) registerProyectosNuevos(g, p *http.ServeMux) {
 	g.HandleFunc("GET /nuevo", s.acct(s.opening(s.newProjectForm)))
 	g.HandleFunc("POST /nuevo", s.acct(s.opening(s.newProjectPost)))
 	g.HandleFunc("GET /nuevo/nombre", s.acct(s.nameCheck))
+	g.HandleFunc("GET /nuevo/visibilidad", s.acct(s.opening(s.visibilityField)))
+	g.HandleFunc("GET /nuevo/plantilla", s.acct(s.opening(s.fromTemplateForm)))
+	g.HandleFunc("POST /nuevo/plantilla", s.acct(s.opening(s.fromTemplatePost)))
 	g.HandleFunc("GET /importar", s.acct(s.opening(s.importForm)))
 	g.HandleFunc("POST /importar", s.acct(s.opening(s.importPost)))
 	g.HandleFunc("GET /importaciones/{id}", s.acct(s.importPage))
@@ -46,6 +62,9 @@ func (s *Server) registerProyectosNuevos(g, p *http.ServeMux) {
 	p.HandleFunc("GET /{org}/{proj}/ajustes/avanzado", s.project(s.advancedSettings))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/archivar", s.project(s.archivePost))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/borrar", s.project(s.deletePost))
+	p.HandleFunc("GET /{org}/{proj}/ajustes/traspasar", s.project(s.transferPage))
+	p.HandleFunc("POST /{org}/{proj}/ajustes/traspasar", s.project(s.transferPost))
+	p.HandleFunc("POST /{org}/{proj}/ajustes/plantilla", s.project(s.writer(authz.ProjectSettings, s.templateMarkPost)))
 }
 
 // ---------- formularios ----------
@@ -66,6 +85,7 @@ type NewProjectVM struct {
 	Templates []onboarding.Template
 	Lic       []onboarding.License
 	Error     string
+	CanUpload bool // jig está abierto por red: se ofrece «Voy a subir un repositorio que ya tengo»
 }
 
 // ImportFormVM es el formulario «Importar desde git».
@@ -97,8 +117,19 @@ func (s *Server) newProjectVis(ctx context.Context, u store.User, orgs []OrgChoi
 	out := visOptions(selected)
 	for _, o := range orgs {
 		if o.Selected {
-			if org, err := s.q.GetOrgBySlug(ctx, o.Slug); err == nil && org.Private {
+			org, err := s.q.GetOrgBySlug(ctx, o.Slug)
+			if err != nil {
+				continue
+			}
+			if org.Private {
 				s.visSwitchLink(ctx, &out[len(out)-1], u, org, "/nuevo?org="+org.Slug)
+			}
+			if rules, err := accounts.RulesOfOrg(ctx, s.q, org.ID); err == nil {
+				for i := range out {
+					if !accounts.VisibilityAllowed(rules, out[i].Value) {
+						out[i].Disabled, out[i].Hint, out[i].Link = true, "No la admiten las reglas de "+org.Name+".", ""
+					}
+				}
 			}
 		}
 	}
@@ -139,8 +170,10 @@ func (s *Server) newProjectForm(w http.ResponseWriter, r *http.Request, u store.
 	if !s.onbReady(w, r) || s.sentToCreateOrg(w, r, u) {
 		return
 	}
-	vm := NewProjectVM{Orgs: s.orgChoices(r.Context(), u, r.URL.Query().Get("org")), Val: map[string]string{"visibilidad": authz.VisPrivate, "plantilla": onboarding.TemplateEmpty},
-		Checked: map[string]bool{"readme": true, "gitignore": true, "jigtoml": s.jigFolders()}, Templates: onboarding.Templates, Lic: onboarding.Licenses}
+	orgs := s.orgChoices(r.Context(), u, r.URL.Query().Get("org"))
+	vm := NewProjectVM{Orgs: orgs, Val: map[string]string{"visibilidad": s.proposedFor(r.Context(), orgs), "plantilla": onboarding.TemplateEmpty},
+		Checked: map[string]bool{"readme": true, "gitignore": true, "jigtoml": s.jigFolders()}, Templates: onboarding.Templates, Lic: onboarding.Licenses,
+		CanUpload: s.cfg.JigdRemoteURL() != ""}
 	vm.Vis = s.newProjectVis(r.Context(), u, vm.Orgs, vm.Val["visibilidad"])
 	vm.Page = s.pageFor(w, r, u, "Nuevo proyecto", "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Nuevo"})
 	s.render(w, r, http.StatusOK, newProjectPage(vm))
@@ -179,19 +212,28 @@ func (s *Server) userMessage(err error) (msg string, status int) {
 }
 
 func (s *Server) newProjectPost(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	if !s.onbReady(w, r) || !s.formOrFail(w, r) || !s.confirmedPublic(w, r, u) {
+	if !s.onbReady(w, r) || !s.formOrFail(w, r) {
 		return
 	}
 	ctx := r.Context()
 	org, err := s.q.GetOrgBySlug(ctx, formVal(r, "org"))
 	val := map[string]string{"org": formVal(r, "org"), "nombre": formVal(r, "nombre"), "titulo": formVal(r, "titulo"), "descripcion": formVal(r, "descripcion"),
 		"visibilidad": formVal(r, "visibilidad"), "plantilla": formVal(r, "plantilla"), "licencia": formVal(r, "licencia"), "titular": formVal(r, "titular")}
+	// Sin decir nada vale la de la organización, resuelta aquí: si es pública también pide confirmar.
+	if val["visibilidad"] == "" {
+		val["visibilidad"] = s.proposedFor(ctx, s.orgChoices(ctx, u, val["org"]))
+	}
+	if val["visibilidad"] == authz.VisPublic && !s.requireConfirmed(w, r, u) {
+		return
+	}
 	if val["plantilla"] == "" {
 		val["plantilla"] = onboarding.TemplateEmpty
 	}
 	checked := map[string]bool{"readme": r.PostFormValue("readme") != "", "gitignore": r.PostFormValue("gitignore") != "", "jigtoml": r.PostFormValue("jigtoml") != ""}
+	upload := r.PostFormValue("subir_repo") != "" && s.cfg.JigdRemoteURL() != ""
+	checked["subir_repo"] = upload
 	redo := func(msg string, status int) {
-		vm := NewProjectVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Checked: checked, Vis: s.newProjectVis(ctx, u, s.orgChoices(ctx, u, val["org"]), val["visibilidad"]), Templates: onboarding.Templates, Lic: onboarding.Licenses, Error: msg}
+		vm := NewProjectVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Checked: checked, Vis: s.newProjectVis(ctx, u, s.orgChoices(ctx, u, val["org"]), val["visibilidad"]), Templates: onboarding.Templates, Lic: onboarding.Licenses, Error: msg, CanUpload: s.cfg.JigdRemoteURL() != ""}
 		vm.Page = s.pageFor(w, r, u, "Nuevo proyecto", "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Nuevo"})
 		s.render(w, r, status, newProjectPage(vm))
 	}
@@ -199,15 +241,23 @@ func (s *Server) newProjectPost(w http.ResponseWriter, r *http.Request, u store.
 		redo("Elige la organización donde se crea el proyecto.", http.StatusUnprocessableEntity)
 		return
 	}
+	initial := onboarding.Initial{Readme: checked["readme"], License: val["licencia"], Gitignore: checked["gitignore"], JigToml: checked["jigtoml"],
+		Template: val["plantilla"], Holder: val["titular"]}
+	if upload { // jig solo admite una historia en un proyecto sin ningún archivo, venga lo que venga marcado
+		initial = onboarding.Initial{Template: onboarding.TemplateEmpty}
+	}
 	p, err := s.onb.Create(ctx, c, onboarding.NewProject{Org: org, Name: val["nombre"], Title: val["titulo"], Description: val["descripcion"], Visibility: val["visibilidad"],
-		Initial: onboarding.Initial{Readme: checked["readme"], License: val["licencia"], Gitignore: checked["gitignore"], JigToml: checked["jigtoml"],
-			Template: val["plantilla"], Holder: val["titular"]}})
+		Initial: initial})
 	if err != nil {
 		msg, status := s.userMessage(err)
 		redo(msg, limitStatus(w, r, err, status))
 		return
 	}
-	http.Redirect(w, r, "/"+org.Slug+"/"+p.Slug+"/primeros-pasos?nuevo=1", http.StatusSeeOther)
+	to := "/" + org.Slug + "/" + p.Slug + "/primeros-pasos?nuevo=1"
+	if upload {
+		to += "&subir=1#traer-repo"
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
 // nameCheck responde el estado de un nombre mientras se escribe: un fragmento, no una página.
@@ -536,10 +586,12 @@ type FirstStepsVM struct {
 	Authors []ImportAuthorRow
 	Matched int
 	Empty   bool
-	WebOnly bool // nube: no hay carpetas de jig para quien lee, así que van los pasos desde la web
+	Talk    []HomeTalk // como en el inicio, solo si el proyecto no tiene archivos (inicio_discusiones.go)
+	WebOnly bool       // nube: no hay carpetas de jig para quien lee, así que van los pasos desde la web
 	Prueba  jigd.Pruebas
 	// Lo que quien mira puede hacer: los pasos solo ofrecen eso.
 	CanLand, CanAccess bool
+	Repo               repoUpload // «Traer un repositorio que tienes en tu computadora» (subir_repo.go)
 }
 
 func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -572,9 +624,29 @@ func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref ProjectR
 			hasToml = !jigd.IsNotFound(err)
 		}
 	}
+	// Sin archivos esta pantalla hace de inicio: enseña las mismas fijadas y anuncios.
+	if err == nil {
+		var entries []Entry
+		var terr error
+		if st.Tip > 0 {
+			entries, terr = s.treeMemo(ctx, ref.Project, st.Tip, "")
+		}
+		if terr == nil && len(entries) == 0 {
+			vm.Talk = s.homeTalk(r, ref)
+		}
+	}
 	vm.Guide = onboarding.FirstSteps(ref.Project.JigdProject, lang, hasToml)
 	vm.WebOnly = !s.jigFolders()
+	if err == nil {
+		vm.Repo = s.repoUploadOf(ctx, ref, u, st.Tip)
+	}
+	if r.URL.Query().Get("subir") != "1" {
+		vm.Repo.Blocked = "" // solo se le explica a quien venía a subir
+	}
 	vm.Page = s.lite(w, r, ref, u, "", "Primeros pasos", Crumb{Label: "Primeros pasos"})
+	if kind, text := s.takeFlash(w, r); text != "" {
+		vm.Page.Flash, vm.Page.FlashKind = text, kind
+	}
 	s.render(w, r, http.StatusOK, firstStepsPage(vm))
 }
 
@@ -584,9 +656,12 @@ func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref ProjectR
 type AdvancedVM struct {
 	ProjectSettingsVM
 	Archived  bool
-	CanDanger bool // archivar y reabrir: dueño del proyecto
-	CanDelete bool // borrar: dueño de la organización
+	CanDanger bool   // archivar y reabrir: dueño del proyecto
+	CanDelete bool   // borrar: dueño de la organización
+	JigID     string // id de jig del proyecto que se enseña: viaja con la confirmación del borrado
 	Lands     int
+	// IsTemplate: está marcado como plantilla (se puede crear proyectos a partir de él).
+	IsTemplate bool
 }
 
 func (s *Server) advancedSettings(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -599,6 +674,14 @@ func (s *Server) advancedSettings(w http.ResponseWriter, r *http.Request, ref Pr
 		CanDelete: s.authz.Can(r.Context(), authz.ActorOf(*u), authz.ProjectDelete, authz.ProjectRes(ref.Project))}
 	if n, err := s.q.CountProjectStuff(r.Context(), ref.Project.ID); err == nil {
 		vm.Lands = int(n.Lands)
+	}
+	var err error
+	if vm.IsTemplate, err = s.q.IsProjectTemplate(r.Context(), ref.Project.ID); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos cargar los ajustes", "Es un fallo nuestro; mira el registro del servidor.")
+		return
+	}
+	if vm.CanDelete {
+		vm.JigID = s.seenJigID(r.Context(), ref.Project)
 	}
 	s.render(w, r, http.StatusOK, advancedPage(vm))
 }
@@ -622,22 +705,40 @@ func (s *Server) deletePost(w http.ResponseWriter, r *http.Request, ref ProjectR
 	if !ok || !s.onbReady(w, r) || !s.formOrFail(w, r) {
 		return
 	}
-	res, err := s.onb.Delete(r.Context(), c, ref.Project, formVal(r, "confirmar"))
+	res, err := s.onb.Delete(r.Context(), c, ref.Project, formVal(r, "confirmar"), formVal(r, "jig_id"))
 	s.cache.drop("") // lo guardado por nombre de jig (diffs, árboles…) no puede salir en un proyecto nuevo con el mismo nombre
 	if err != nil {
 		s.finish(w, r, ref.Base()+"/ajustes/avanzado", err, "")
 		return
 	}
-	var after []string
-	if !s.jigFolders() {
-		who := "escribe a soporte."
-		if c := s.cfg.AbuseContact; c != "" {
-			who = "escribe a soporte: " + c + "."
-		}
-		after = []string{"Para recuperarlo, " + who}
-	}
-	s.avisoSet(w, "ok", deletedNotice(ref.Project.Name, res, after...))
+	s.avisoSet(w, "ok", deletedNotice(ref.Project.Name, res, s.recoverHow()...))
 	http.Redirect(w, r, "/proyectos", http.StatusSeeOther)
+}
+
+// seenJigID es el id de jig del proyecto que la persona ve al confirmar un borrado: el que jighub registró y, si aún no tiene,
+// el que jig da ahora. Vacío si no se sabe.
+func (s *Server) seenJigID(ctx context.Context, p store.Project) string {
+	if p.JigdProjectID != nil {
+		return *p.JigdProjectID
+	}
+	info, err := s.jd.ProjectInfo(ctx, p.JigdProject)
+	if err != nil {
+		return ""
+	}
+	return info.ProjectID
+}
+
+// recoverHow es cómo se pide recuperar un proyecto borrado donde no hay acceso al servidor de jig (la nube). Vacío: lo que
+// dice deletedNotice por defecto.
+func (s *Server) recoverHow() []string {
+	if s.jigFolders() {
+		return nil
+	}
+	who := "escribe a soporte."
+	if c := s.cfg.AbuseContact; c != "" {
+		who = "escribe a soporte: " + c + "."
+	}
+	return []string{"Para recuperarlo, " + who}
 }
 
 // deletedNotice dice qué quedó tras borrar: con respaldo, o que no se puede recuperar.
@@ -665,20 +766,31 @@ func deletedNotice(name string, res jigd.Deleted, after ...string) string {
 	return msg
 }
 
-// archivedRefuses dice si un proyecto archivado rechaza esta petición: todo lo que escribe, salvo reabrirlo, borrarlo y dar estrella o
-// seguirlo (eso no cambia el proyecto).
+// archivedWrites es la lista cerrada de lo que se puede escribir en un proyecto archivado: reabrirlo, borrarlo y lo que no lo cambia.
+// Son patrones tal como se registran: una ruta nueva queda bloqueada mientras nadie la añada aquí.
+var archivedWrites = []string{
+	"POST /{org}/{proj}/ajustes/archivar",
+	"POST /{org}/{proj}/ajustes/borrar",
+	// Apagar el sitio web deja de publicar: no cambia el proyecto.
+	"POST /{org}/{proj}/ajustes/sitio/apagar",
+	"POST /{org}/{proj}/issues/exportar",
+	// Exportar el proyecto lee: archivado también se puede llevar.
+	"POST /{org}/{proj}/ajustes/exportar",
+	// Destacar, seguir e irse son de quien llama.
+	"POST /{org}/{proj}/estrella",
+	"POST /{org}/{proj}/observar",
+	"POST /{org}/{proj}/dejar",
+	// Cortar una ejecución que quedó viva, o borrar lo que dejó escrito, tampoco reabre nada.
+	"POST /{org}/{proj}/tareas/ejecuciones/{id}/cancelar",
+	"POST /{org}/{proj}/tareas/ejecuciones/{id}/borrar",
+}
+
+// archivedRefuses dice si un proyecto archivado rechaza esta petición: todo lo que escribe, salvo archivedWrites. Decide la ruta que
+// casó, nunca la dirección: llega decodificada y un %2F dentro de un parámetro la hace acabar en lo que se quiera.
 func archivedRefuses(r *http.Request) bool {
-	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return false
 	}
-	// Irse de un proyecto es de quien llama, como la estrella: POST /{org}/{proj}/dejar.
-	if strings.HasSuffix(r.URL.Path, "/dejar") && strings.Count(r.URL.Path, "/") == 3 {
-		return false
-	}
-	for _, ok := range []string{"/ajustes/archivar", "/ajustes/borrar", "/estrella", "/observar"} {
-		if strings.HasSuffix(r.URL.Path, ok) {
-			return false
-		}
-	}
-	return true
+	return !slices.Contains(archivedWrites, r.Pattern)
 }

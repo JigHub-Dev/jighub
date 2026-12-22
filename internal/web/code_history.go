@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"jighub/internal/authz"
+	"jighub/internal/autoria"
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/store"
@@ -28,6 +30,7 @@ type HistRow struct {
 	Prev     uint64 // @N anterior que tocó la ruta (0 si es el primero); sirve para comparar
 	RevertOf uint64
 	Git      string // confirmación Git del espejo (abreviada), vacía si todavía no la exportó
+	Human    string // la persona detrás del cambio, como la declaró jig
 }
 
 // CodeHistoryVM es el dato de la historia de una ruta.
@@ -43,13 +46,29 @@ type CodeHistoryVM struct {
 	Note    string // lo que no se pudo leer (en otro tronco, la historia de una carpeta); sustituye a la lista
 	// NoteHref: la misma historia en principal, cuando Note dice que solo se lee allí.
 	NoteHref string
+	// CanRestore: quien mira puede dejar el archivo como estaba en una versión de la lista (code_restaurar.go).
+	CanRestore bool
+	Filter     histFilter
+	Latest     uint64 // en un archivo, el último @N que lo tocó aunque los filtros no lo enseñen
+	// CanWatch: quien mira es una persona y la ruta es de principal; Watching, que ya la sigue (avisos_ruta.go).
+	CanWatch, Watching bool
+	// Authors: quién hizo más cambios en la ruta (principal, sin filtros).
+	Authors []autoria.PathAuthor
+}
+
+// pickable dice si la lista deja marcar dos versiones para compararlas: la historia de un archivo con al menos dos a la vista.
+func (vm CodeHistoryVM) pickable() bool { return !vm.IsDir && vm.Path != "" && len(vm.Rows) > 1 }
+
+// restorable dice si la fila i ofrece restaurar: un archivo que existía en ese @N y que no es ya la versión de la punta.
+func (vm CodeHistoryVM) restorable(row HistRow) bool {
+	return vm.CanRestore && !vm.IsDir && row.Op != "delete" && !(vm.L.AtTip && row.Tx == vm.Latest)
 }
 
 const historyPage = 60
 
 // none: se buscó una ruta que ningún cambio tocó; no hay archivo ni carpeta que ofrecer.
 func (vm CodeHistoryVM) none() bool {
-	return vm.Path != "" && len(vm.Rows) == 0 && vm.Note == "" && !vm.Pending
+	return vm.Path != "" && len(vm.Rows) == 0 && vm.Note == "" && !vm.Pending && !vm.Filter.Active()
 }
 
 // codeHistory lista los @N que tocaron un archivo o una carpeta (el `log --path` de jig), con las ediciones y su motivo.
@@ -62,6 +81,11 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref Project
 	trunk, hn, hastaTip, ok := parseTxRef(r.URL.Query().Get("hasta"), "")
 	if !ok {
 		s.fail(w, r, http.StatusBadRequest, "Ese @N no vale", "Usa un número de cambio, por ejemplo ?hasta=@35 (o ?hasta=v1@35 en otro tronco).")
+		return
+	}
+	filter, wrong := parseHistFilter(r.URL.Query())
+	if wrong != "" {
+		s.fail(w, r, http.StatusBadRequest, "Ese filtro no vale", wrong)
 		return
 	}
 	ctx, ref, ok := s.scopeTrunk(w, r, ref, trunk)
@@ -80,7 +104,7 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref Project
 		upTo, atTip = hn, false
 	}
 	l := codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: upTo, AtTip: atTip}
-	vm := CodeHistoryVM{Page: pg, L: l, Path: rel}
+	vm := CodeHistoryVM{Page: pg, L: l, Path: rel, Filter: filter}
 	vm.Title = "Historia de " + rel + " · " + ref.Project.Name
 	if rel == "" {
 		vm.Title = "Historia · " + ref.Project.Name
@@ -104,6 +128,13 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref Project
 	}
 	switch {
 	case rel != "" && len(files) > 0:
+		vm.Latest = uint64(files[0].Tx)
+		if filter.Active() {
+			if files, err = s.filteredFileHistory(ctx, p, rel, upTo, filter); err != nil {
+				s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la historia", err.Error())
+				return
+			}
+		}
 		next := uint64(0)
 		if len(files) > historyPage {
 			next = uint64(files[historyPage-1].Tx) - 1
@@ -118,7 +149,13 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref Project
 			if f.OfTx != nil {
 				row.RevertOf = uint64(*f.OfTx)
 			}
-			if i+1 < len(files) {
+			if f.Human != nil {
+				row.Human = *f.Human
+			}
+			switch {
+			case filter.Active(): // la fila de abajo no es la versión anterior: «Qué cambió» mira justo ese @N
+				row.Prev = row.Tx - 1
+			case i+1 < len(files):
 				row.Prev = uint64(files[i+1].Tx)
 			}
 			vm.Rows = append(vm.Rows, row)
@@ -128,7 +165,18 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref Project
 		if rel != "" {
 			prefix = rel + "/"
 		}
-		dirs, err := s.q.DirHistory(ctx, store.DirHistoryParams{ProjectID: p.ID, Column2: prefix, Tx: int64(upTo), Limit: historyPage + 1})
+		limit := int32(historyPage + 1)
+		if filter.Active() {
+			limit = 1 // solo para saber si la carpeta existe
+		}
+		dirs, err := s.q.DirHistory(ctx, store.DirHistoryParams{ProjectID: p.ID, Column2: prefix, Tx: int64(upTo), Limit: limit})
+		if err == nil && filter.Active() {
+			if len(dirs) == 0 && rel != "" {
+				vm.Filter = histFilter{} // la ruta no existe: se dice eso, no que los filtros no encontraron nada
+			} else {
+				dirs, err = s.filteredDirHistory(ctx, p, prefix, upTo, filter)
+			}
+		}
 		if err != nil {
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la historia", err.Error())
 			return
@@ -146,12 +194,21 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref Project
 			if d.OfTx != nil {
 				row.RevertOf = uint64(*d.OfTx)
 			}
+			if d.Human != nil {
+				row.Human = *d.Human
+			}
 			vm.Rows = append(vm.Rows, row)
 		}
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(vm.Rows, histMotive)...)
 	vm.Total = len(vm.Rows)
+	if rel != "" && !filter.Active() && len(vm.Rows) > 0 {
+		if vm.Authors, err = autoria.PathAuthors(ctx, s.pool, p.ID, rel, int64(upTo)); err != nil {
+			s.logErr(r, err) // la historia se enseña igual, sin esta línea
+		}
+	}
 	s.fillGit(ctx, ref.Project, vm.Rows)
+	vm.CanRestore = !vm.IsDir && u != nil && !ref.Project.ArchivedAt.Valid && !codeClosed(ctx) && s.can(ctx, u, authz.ProjectPropose, ref)
 	if rel != "" {
 		crumbs := s.pathCrumbs(l, rel, true)
 		if !vm.IsDir {
@@ -159,6 +216,13 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref Project
 		}
 		vm.Crumbs = append(vm.Crumbs, crumbs...)
 		vm.Crumbs = append(vm.Crumbs, Crumb{Label: "historia"})
+		if u != nil && u.Kind != "agent" && !vm.none() {
+			if paths, err := s.pathWatches().List(ctx, p.ID, u.ID); err != nil {
+				s.logErr(r, err) // la historia se enseña igual, sin el botón
+			} else {
+				vm.CanWatch, vm.Watching = true, slices.Contains(paths, rel)
+			}
+		}
 	}
 	s.render(w, r, http.StatusOK, historyPageView(vm))
 }
@@ -475,6 +539,14 @@ func (s *Server) codeCompareJSON(w http.ResponseWriter, r *http.Request, ref Pro
 	st, err := s.loadStatus(ctx, p)
 	if err != nil || b > st.Tip {
 		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "ese @N todavía no existe"})
+		return
+	}
+	if r.URL.Query().Get("imagen") != "" {
+		s.imageDiffJSON(ctx, w, r, ref, a, b, file)
+		return
+	}
+	if r.URL.Query().Get("celdas") != "" {
+		s.cellsDiffJSON(ctx, w, r, ref, a, b, file)
 		return
 	}
 	d, err := memo(s.cache, "cmpdiff:"+scopeKey(ctx, p)+":"+strconv.FormatUint(a, 10)+":"+strconv.FormatUint(b, 10)+":"+rel+":"+file, forever, func() (jigd.Diff, error) {

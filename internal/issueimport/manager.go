@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -43,6 +44,7 @@ const (
 	maxKept               = 50
 	maxErrors             = 25
 	maxOmitted            = 25
+	maxUnknownTypes       = 10 // nombres de tipos que aquí no existen que se dicen en el resumen
 	runTimeout            = 3 * time.Hour
 	queueTimeout          = 12 * time.Hour
 	crowdedAfter          = 30 * time.Minute // con todos los puestos llenos, una más vieja que esto deja sitio
@@ -109,6 +111,10 @@ type run struct {
 	mu       sync.Mutex
 	r        Run
 	done     chan struct{}
+	// lostReactions y lo de los asignados de un CSV solo los toca la goroutine que importa.
+	lostReactions int
+	textOnly      []string // asignados del archivo que no se asignaron (unos cuantos nombres)
+	textOnlyOn    int      // y en cuántos issues
 }
 
 func (x *run) snap() Run {
@@ -145,7 +151,9 @@ type Manager struct {
 	// GitHubBase es la API de GitHub (vacío: la pública). Las pruebas la apuntan a un httptest. La de GitLab sale del
 	// servidor que escribe quien importa.
 	GitHubBase string
-	// AllowPrivate deja que el servidor de GitLab que escribe quien importa esté en la red interna (JIGHUB_IMPORT_ALLOW_PRIVATE).
+	// GiteaBase es la API de Gitea o Forgejo (vacío: la del servidor que escribe quien importa). Solo para pruebas.
+	GiteaBase string
+	// AllowPrivate deja que el servidor de GitLab o Gitea que escribe quien importa esté en la red interna (JIGHUB_IMPORT_ALLOW_PRIVATE).
 	AllowPrivate bool
 	// OnFinish se llama al terminar con el resumen (la web escribe ahí la auditoría).
 	OnFinish func(Run)
@@ -154,6 +162,8 @@ type Manager struct {
 
 	mu   sync.Mutex
 	runs map[string]*run
+	// uploads son los archivos CSV a la espera de que se elijan sus columnas (csv.go).
+	uploads map[string]*CSVFile
 }
 
 // NewManager crea el gestor.
@@ -165,18 +175,23 @@ func NewManager(svc *issues.Service) *Manager {
 type StartInput struct {
 	// Check vuelve a mirar, mientras corre, que quien importa siga pudiendo.
 	Check         func(context.Context) error
-	Kind          string // github | gitlab
+	Kind          string // github | gitlab | gitea
 	Repo          string
-	Server        string // solo GitLab; vacío es gitlab.com
+	Server        string // GitLab (vacío es gitlab.com) y Gitea/Forgejo (puede llevar subruta)
 	Token         string
 	IncludeClosed bool
 	By            string
 	ByID          uuid.UUID
 	From          string // dirección de quien pide (tope.OriginKey); limita las comprobaciones a la vez
+	// Source es un origen ya preparado (un archivo CSV); con él no se miran Kind, Repo, Server ni Token.
+	Source Provider
 }
 
 // provider crea el origen de una importación y valida lo que escribió el usuario.
 func (m *Manager) provider(in StartInput) (Provider, error) {
+	if in.Source != nil {
+		return in.Source, nil
+	}
 	switch in.Kind {
 	case KindGitHub:
 		repo, err := ParseRepo(in.Repo)
@@ -196,6 +211,19 @@ func (m *Manager) provider(in StartInput) (Provider, error) {
 		}
 		g := NewGitLab(in.Token, p)
 		if !m.AllowPrivate {
+			g.BlockPrivate()
+		}
+		g.Now = m.Now
+		return g, nil
+	case KindGitea:
+		p, err := ParseGitea(in.Server, in.Repo)
+		if err != nil {
+			return nil, err
+		}
+		g := NewGitea(in.Token, p)
+		if m.GiteaBase != "" {
+			g.Base = m.GiteaBase
+		} else if !m.AllowPrivate { // no hay servicio público por omisión: la dirección siempre la escribe quien importa
 			g.BlockPrivate()
 		}
 		g.Now = m.Now
@@ -468,7 +496,21 @@ func (m *Manager) importAll(ctx context.Context, x *run, prov Provider, p conv.P
 	labels, milestones := map[string]bool{}, map[string]bool{}
 	labelsFull, milestonesFull := false, false
 	skipped := prov.Oversized()
+	untyped, unknownTypes := 0, []string(nil)
 	defer func() {
+		if x.lostReactions > 0 {
+			x.omit(fmt.Sprintf("las reacciones de %d issues de %s, que no se pudieron leer: entraron solo con las que da la lista", x.lostReactions, o.Name))
+		}
+		if x.textOnlyOn > 0 {
+			// Como el tipo: va aunque la lista esté llena.
+			msg := fmt.Sprintf("los asignados de %d issues, que quedaron solo como texto porque no son un miembro que pueda leer el proyecto: «%s»", x.textOnlyOn, strings.Join(x.textOnly, "», «"))
+			x.update(func(r *Run) { r.Omitted = append(r.Omitted, msg) })
+		}
+		if untyped > 0 {
+			msg := fmt.Sprintf("el tipo de %d issues, que entraron sin tipo porque aquí no hay uno con ese nombre: «%s»", untyped, strings.Join(unknownTypes, "», «"))
+			// Va aunque la lista esté llena: es lo único que dice que se perdió el tipo.
+			x.update(func(r *Run) { r.Omitted = append(r.Omitted, msg) })
+		}
 		if n := prov.Oversized() - skipped; n > 0 {
 			x.omit(fmt.Sprintf("elementos de %s de más de %d MiB, que se saltaron: %d", o.Name, max.ElementBytes>>20, n))
 		}
@@ -498,6 +540,10 @@ func (m *Manager) importAll(ctx context.Context, x *run, prov Provider, p conv.P
 			return err
 		}
 		seen++
+		if i.csv != nil && i.csv.bad != "" { // la fila no se puede importar: se dice cuál y por qué
+			x.failed(o, i.Number, i.csv.bad)
+			return nil
+		}
 		if i.Skipped {
 			x.update(func(r *Run) { r.Skipped++ })
 			return nil
@@ -545,13 +591,14 @@ func (m *Manager) importAll(ctx context.Context, x *run, prov Provider, p conv.P
 			if lost != nil || errors.As(err, &rl) || errors.Is(err, ErrAuth) || errors.Is(err, ErrBudget) || ctx.Err() != nil {
 				return err
 			}
-			x.update(func(r *Run) {
-				r.Failed++
-				if len(r.Errors) < maxErrors {
-					r.Errors = append(r.Errors, fmt.Sprintf("#%d de %s: %s", i.Number, o.Name, oneLine(Reason(err))))
-				}
-			})
+			x.failed(o, i.Number, oneLine(Reason(err)))
 			return nil
+		}
+		if t := res.UnknownType; t != "" {
+			untyped++
+			if len(unknownTypes) < maxUnknownTypes && !slices.ContainsFunc(unknownTypes, func(x string) bool { return strings.EqualFold(x, t) }) {
+				unknownTypes = append(unknownTypes, t)
+			}
 		}
 		x.update(func(r *Run) {
 			switch {
@@ -569,9 +616,96 @@ func (m *Manager) importAll(ctx context.Context, x *run, prov Provider, p conv.P
 	})
 }
 
+// failed cuenta un issue que no entró. De un archivo CSV se listan todas las filas; de los demás orígenes, las primeras.
+func (x *run) failed(o Origin, number int, why string) {
+	what, keep := fmt.Sprintf("#%d de %s: %s", number, o.Name, why), maxErrors
+	if o.Kind == KindCSV {
+		what, keep = fmt.Sprintf("Fila %d: %s", number, why), CSVMaxRows
+	}
+	x.update(func(r *Run) {
+		r.Failed++
+		if len(r.Errors) < keep {
+			r.Errors = append(r.Errors, what)
+		}
+	})
+}
+
+// rowAssignees dice a quién se asigna una fila: lo emparejado a mano o, sin emparejar, el nombre que sea entero el handle
+// de un miembro que puede leer el proyecto. text son los del archivo que se quedan sin asignar.
+func (m *Manager) rowAssignees(ctx context.Context, p conv.Project, r *csvRow) (matched, text []string, err error) {
+	for _, name := range r.assignees {
+		handles := []string{name}
+		if v, chosen := r.people[name]; chosen {
+			handles = SplitHandles(v)
+		}
+		found := false
+		for _, h := range handles {
+			handle, ok, err := m.svc.MemberHandle(ctx, p, h)
+			if err != nil {
+				return nil, nil, err
+			}
+			if ok {
+				found = true
+				if !slices.Contains(matched, handle) {
+					matched = append(matched, handle)
+				}
+			}
+		}
+		if !found {
+			text = append(text, name)
+		}
+	}
+	return matched, text, nil
+}
+
+// importRow guarda una fila de un archivo CSV. La que ya se importó no se vuelve a tocar.
+func (m *Manager) importRow(ctx context.Context, x *run, p conv.Project, o Origin, i Issue, by string, still func(bool) error) (res issues.ImportResult, unchanged bool, comments int, err error) {
+	st, err := m.svc.ImportStateOf(ctx, p, i.csv.source, 1)
+	if err != nil {
+		return res, false, 0, err
+	}
+	if st.Known {
+		return issues.ImportResult{Number: st.Number}, true, 0, nil
+	}
+	in, err := csvInput(ctx, o.Repo, i, by)
+	if err != nil {
+		return res, false, 0, err
+	}
+	matched, text, err := m.rowAssignees(ctx, p, i.csv)
+	if err != nil {
+		return res, false, 0, err
+	}
+	in.Assignees = matched
+	if err := still(false); err != nil {
+		return res, false, 0, err
+	}
+	res, err = m.svc.Import(ctx, p, in)
+	if err != nil {
+		return res, false, 0, err
+	}
+	if len(text) > 0 {
+		x.textOnlyOn++
+		for _, name := range text {
+			if len(x.textOnly) < maxUnknownTypes && !slices.Contains(x.textOnly, name) {
+				x.textOnly = append(x.textOnly, name)
+			}
+		}
+	}
+	for _, why := range i.csv.notes {
+		x.omit(fmt.Sprintf("Fila %d, %s", i.Number, why))
+	}
+	if n := i.csv.moreNotes; n > 0 {
+		x.omit(fmt.Sprintf("Fila %d: %d comentarios más", i.Number, n))
+	}
+	return res, false, res.NewComments, nil
+}
+
 // importOne guarda un issue. unchanged es true si no había nada nuevo en el origen.
 func (m *Manager) importOne(ctx context.Context, x *run, prov Provider, p conv.Project, i Issue, by string, still func(bool) error) (res issues.ImportResult, unchanged bool, comments int, err error) {
 	o := prov.Origin()
+	if i.csv != nil {
+		return m.importRow(ctx, x, p, o, i, by, still)
+	}
 	st, err := m.svc.ImportStateOf(ctx, p, o.Source, i.Number)
 	if err != nil {
 		return res, false, 0, err
@@ -604,6 +738,17 @@ func (m *Manager) importOne(ctx context.Context, x *run, prov Provider, p conv.P
 	}
 	if err := still(false); err != nil { // pedir el hilo puede haber llevado mucho
 		return res, false, 0, err
+	}
+	if r, ok := prov.(issueReactor); ok && !st.Known {
+		got, err := r.IssueReactions(ctx, i)
+		var rl *RateLimitError
+		switch {
+		case errors.As(err, &rl), errors.Is(err, ErrBudget), ctx.Err() != nil: // los mismos frenos que el resto
+			return res, false, 0, err
+		case err != nil: // son un adorno: el issue entra igual
+			x.lostReactions++
+		}
+		i.Reactions = got
 	}
 	matched, unmatched, err := m.svc.MatchAssignees(ctx, p, i.Assignees)
 	if err != nil {

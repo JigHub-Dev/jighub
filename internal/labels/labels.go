@@ -6,6 +6,7 @@ package labels
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -36,6 +37,7 @@ type Label struct {
 	Description string
 	Inherited   bool // viene del juego de la organización
 	Uses        int
+	Formerly    []string // nombres de las que se fusionaron en ella (former.go); solo en Effective y ForSubjects
 }
 
 // Hex es el color con almohadilla, para fill y style.
@@ -83,9 +85,9 @@ func ValidName(name string) bool {
 
 // Input es lo que se escribe al crear o cambiar una etiqueta.
 type Input struct {
-	Name        string
-	Color       string
-	Description string
+	Name        string `json:"name"`
+	Color       string `json:"color"`
+	Description string `json:"description"`
 }
 
 func (in Input) clean() (Input, error) {
@@ -102,6 +104,91 @@ func (in Input) clean() (Input, error) {
 		return in, ErrDesc
 	}
 	return in, nil
+}
+
+// MaxSet es cuántas etiquetas admite el juego por omisión de una organización para sus proyectos nuevos.
+const MaxSet = 50
+
+// ParseSet lee ese juego, una etiqueta por línea: «nombre, color, descripción» (el color y la descripción son opcionales; la
+// descripción puede llevar comas). Las líneas en blanco se saltan. El error dice en qué línea está.
+func ParseSet(text string) ([]Input, error) {
+	out := []Input{}
+	seen := map[string]bool{}
+	for n, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		parts := strings.SplitN(line, ",", 3)
+		in := Input{Name: parts[0]}
+		if len(parts) > 1 {
+			in.Color = strings.TrimSpace(parts[1])
+		}
+		if len(parts) > 2 {
+			in.Description = parts[2]
+		}
+		if in.Color == "" {
+			in.Color = "6b7280"
+		}
+		in, err := in.clean()
+		if err == nil && seen[strings.ToLower(in.Name)] {
+			err = fmt.Errorf("la etiqueta «%s» está repetida", in.Name)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("línea %d: %w", n+1, err)
+		}
+		seen[strings.ToLower(in.Name)] = true
+		out = append(out, in)
+	}
+	if len(out) > MaxSet {
+		return nil, fmt.Errorf("el juego admite %d etiquetas como mucho", MaxSet)
+	}
+	return out, nil
+}
+
+// FormatSet vuelve a escribir un juego como lo lee ParseSet.
+func FormatSet(set []Input) string {
+	var b strings.Builder
+	for _, in := range set {
+		b.WriteString(in.Name + ", " + in.Color)
+		if in.Description != "" {
+			b.WriteString(", " + strings.NewReplacer("\r", " ", "\n", " ").Replace(in.Description))
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+// FactorySet es el juego de fábrica, para partir de él al escribir el de la organización.
+func FactorySet() []Input {
+	out := make([]Input, len(Default))
+	for i, d := range Default {
+		out[i] = Input{Name: d.Name, Color: d.Color, Description: d.Desc}
+	}
+	return out
+}
+
+// IsFactory dice si ese nombre es de una etiqueta de fábrica.
+func IsFactory(name string) bool {
+	for _, d := range Default {
+		if strings.EqualFold(d.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// Yield cede una etiqueta del juego por omisión a la homónima que trae una importación: toma su color y su descripción. En un
+// proyecto que no nació con el juego de su organización no hace nada.
+func (s *Service) Yield(ctx context.Context, p conv.Project, in Input) error {
+	own, err := s.q.ProjectHasOwnLabels(ctx, p.ID)
+	if err != nil || !own {
+		return err
+	}
+	in, err = in.clean()
+	if err != nil {
+		return err
+	}
+	return s.q.RecolorProjectLabel(ctx, store.RecolorProjectLabelParams{ProjectID: p.ID, Name: in.Name, Color: in.Color, Description: in.Description})
 }
 
 // SeedOrg crea el juego por defecto de la organización la primera vez (una sola vez: si alguien borra todas, no vuelven).
@@ -135,6 +222,11 @@ func (s *Service) Effective(ctx context.Context, p conv.Project) ([]Label, error
 	if err != nil {
 		return nil, err
 	}
+	// Un proyecto que nació con el juego de su organización no hereda las de fábrica.
+	own, err := s.q.ProjectHasOwnLabels(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
 	uses := map[uuid.UUID]int{}
 	for _, u := range usage {
 		uses[u.LabelID] = int(u.N)
@@ -146,11 +238,18 @@ func (s *Service) Effective(ctx context.Context, p conv.Project) ([]Label, error
 		out = append(out, Label{ID: l.ID, Name: l.Name, Color: l.Color, Description: l.Description, Uses: uses[l.ID]})
 	}
 	for _, l := range org {
-		if !taken[strings.ToLower(l.Name)] {
+		if !taken[strings.ToLower(l.Name)] && !(own && IsFactory(l.Name)) {
 			out = append(out, Label{ID: l.ID, Name: l.Name, Color: l.Color, Description: l.Description, Inherited: true, Uses: uses[l.ID]})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	former, err := s.former(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Formerly = former[out[i].ID]
+	}
 	return out, nil
 }
 
@@ -236,6 +335,15 @@ func (s *Service) visible(ctx context.Context, p conv.Project, id uuid.UUID) (st
 		return l, err
 	}
 	if l.ProjectID == nil {
+		if IsFactory(l.Name) {
+			own, err := s.q.ProjectHasOwnLabels(ctx, p.ID)
+			if err != nil {
+				return l, err
+			}
+			if own {
+				return l, ErrNotFound
+			}
+		}
 		mine, err := s.q.ListProjectLabels(ctx, &p.ID)
 		if err != nil {
 			return l, err
@@ -259,8 +367,14 @@ func (s *Service) ForSubjects(ctx context.Context, p conv.Project, kind string, 
 	if err != nil {
 		return nil, err
 	}
+	var former map[uuid.UUID][]string
+	if len(rows) > 0 {
+		if former, err = s.former(ctx, p.ID); err != nil {
+			return nil, err
+		}
+	}
 	for _, r := range rows {
-		out[r.SubjectKey] = append(out[r.SubjectKey], Label{ID: r.ID, Name: r.Name, Color: r.Color, Description: r.Description, Inherited: r.ProjectID == nil})
+		out[r.SubjectKey] = append(out[r.SubjectKey], Label{ID: r.ID, Name: r.Name, Color: r.Color, Description: r.Description, Inherited: r.ProjectID == nil, Formerly: former[r.ID]})
 	}
 	return out, nil
 }
@@ -274,6 +388,11 @@ func (s *Service) Filter(ctx context.Context, p conv.Project, kind string, names
 	}
 	byName := map[string]uuid.UUID{}
 	for _, l := range all {
+		for _, f := range l.Formerly {
+			byName[strings.ToLower(f)] = l.ID
+		}
+	}
+	for _, l := range all { // el nombre de hoy manda sobre uno viejo
 		byName[strings.ToLower(l.Name)] = l.ID
 	}
 	var ids []uuid.UUID

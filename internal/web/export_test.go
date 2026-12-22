@@ -9,6 +9,7 @@ import (
 	"jighub/internal/billing"
 	"jighub/internal/issueimport"
 	"jighub/internal/issues"
+	"jighub/internal/sites"
 	"jighub/internal/social"
 	"jighub/internal/store"
 )
@@ -20,6 +21,12 @@ func ShortenUploadsForTest(wait time.Duration, shared int) (restore func()) {
 	uploadGrace, uploadStall, maxAttachShared = wait, wait, shared
 	return func() { uploadGrace, uploadStall, maxAttachShared = grace, stall, each }
 }
+
+// BoardRoutesForTest son los patrones registrados bajo /{org}/tableros.
+func (s *Server) BoardRoutesForTest() []string { return append([]string{}, s.boards.routes...) }
+
+// APIRoutesForTest son los patrones de la API, tableros incluidos.
+func (s *Server) APIRoutesForTest() []string { return s.api.Routes() }
 
 // AttachingForTest dice cuántas subidas de adjuntos tienen sitio ahora.
 func (s *Server) AttachingForTest() int {
@@ -75,3 +82,22 @@ func (s *Server) TakeCopySlot(by uuid.UUID) func() {
 func (s *Server) VeMaquinaForTest(ctx context.Context, ref ProjectRef, u *store.User, l issues.LandLink, puedeAqui bool) bool {
 	return s.veMaquina(ctx, ref, u, l, puedeAqui)
 }
+
+// SiteLimitForTest baja el tope de peticiones por sitio, para llegar a él.
+func (s *Server) SiteLimitForTest(n int) { s.sites.perSite = newWindowLimiter(n, time.Minute) }
+
+// ForgetJigForTest olvida lo leído de jig, para probar qué pasa cuando deja de contestar.
+func (s *Server) ForgetJigForTest() { s.forgetJig() }
+
+// SiteSealForTest firma un pase o una cookie de sitios con la clave de este servidor, para probar los que no valen.
+func (s *Server) SiteSealForTest(kind string, c sites.Claims) string {
+	return s.sites.signer.Seal(kind, c)
+}
+
+// ImportCheck es lo que una importación vuelve a mirar mientras corre.
+func (s *Server) ImportCheck(user, project uuid.UUID) func(context.Context) error {
+	return s.importCheck(user, project)
+}
+
+// BlockSpan es el tramo de un bloque de la autoría.
+var BlockSpan = blockSpan

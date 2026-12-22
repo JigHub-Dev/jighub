@@ -83,6 +83,10 @@ const needsSquash = "La propuesta toca una parte protegida del proyecto que nece
 // mapLandErr traduce los errores de `land` y `graft` a lo que se le dice a quien une. tip es la punta que se miró y seen, los
 // choques que ya se conocían, por si jig no los nombra.
 func mapLandErr(err error, tip uint64, seen []Clash) error {
+	var shut *jigd.ClosedGate
+	if errors.As(err, &shut) { // tal cual: su frase ya está escrita y «Unir cuando pase» la reconoce
+		return shut
+	}
 	var je *jigd.Error
 	if !errors.As(err, &je) {
 		return err
@@ -112,7 +116,7 @@ func mapLandErr(err error, tip uint64, seen []Clash) error {
 	case je.Code == "Closed":
 		return fail("No se unió porque su copia de prueba está cerrada. Vuelve a pulsar «Unir»; si sigue igual, sube una versión nueva.")
 	case je.Code == "Busy":
-		return fail("El proyecto está ocupado con otros cambios. Espera unos segundos y pulsa «Unir» otra vez.")
+		return pasajero{fail("El proyecto está ocupado con otros cambios. Espera unos segundos y pulsa «Unir» otra vez.")}
 	case je.Code == jigd.CodeOutdated:
 		return fail("%s", jigd.Plain(err))
 	case d.Reason == "needs_squash":

@@ -23,15 +23,23 @@ import (
 
 // Acciones registradas. Los nombres son estables: los consumen la API y los webhooks.
 const (
-	LoginPasskey      = "auth.login.passkey"
-	LoginGitHub       = "auth.login.github"
-	LoginGoogle       = "auth.login.google"
-	LoginRecovery     = "auth.login.recovery"
-	LoginFailed       = "auth.login.failed"
-	LoginNewDevice    = "auth.login.new_device"
-	Logout            = "auth.logout"
-	SessionRevoked    = "auth.session.revoked"
-	OthersRevoked     = "auth.session.revoked_others"
+	LoginPasskey   = "auth.login.passkey"
+	LoginGitHub    = "auth.login.github"
+	LoginGoogle    = "auth.login.google"
+	LoginRecovery  = "auth.login.recovery"
+	LoginFailed    = "auth.login.failed"
+	LoginNewDevice = "auth.login.new_device"
+	Logout         = "auth.logout"
+	SessionRevoked = "auth.session.revoked"
+	OthersRevoked  = "auth.session.revoked_others"
+	// ImportLeftoverForgotten: quien administra cerró a mano lo que una importación dejó apuntado en jig.
+	ImportLeftoverForgotten = "instance.import.forgotten"
+
+	NoticeSet         = "instance.notice.set"
+	NoticeCleared     = "instance.notice.cleared"
+	MaintenanceOn     = "instance.maintenance.on"
+	MaintenanceOff    = "instance.maintenance.off"
+	AccessClosed      = "auth.access.closed" // sesiones y tokens cortados desde el servidor tras un incidente
 	SignUp            = "auth.signup"
 	PasskeyAdded      = "auth.passkey.added"
 	PasskeyRemoved    = "auth.passkey.removed"
@@ -47,34 +55,70 @@ const (
 	MemberAdded       = "org.member.added"
 	MemberRole        = "org.member.role"
 	MemberRemoved     = "org.member.removed"
+	OutsideRemoved    = "org.outside.removed" // se le quitó todo a un colaborador externo
+	OutsideExported   = "org.outside.exported"
 	AccessCut         = "account.access.cut" // lo que una cuenta perdió al salir de una organización; es suyo, sin organización
 	InvitationCreated = "org.invitation.created"
 	InvitationUsed    = "org.invitation.used"
+	InvitationClaimed = "org.invitation.claimed" // se creó una cuenta con el enlace; todavía no aceptó
 	InvitationRevoked = "org.invitation.revoked"
 	InvitationRefused = "org.invitation.rejected"
 	TeamCreated       = "team.created"
 	TeamDeleted       = "team.deleted"
 	TeamMemberAdded   = "team.member.added"
 	TeamMemberRemoved = "team.member.removed"
-	ProjectCreated    = "project.created"
-	ProposalMerged    = "proposal.merged"
-	ProjectRoleSet    = "project.role.set"
-	ProjectRoleGone   = "project.role.removed"
-	ProjectVisibility = "project.visibility"
-	VisibilitySynced  = "project.visibility.sync"
+	TeamParentSet     = "team.parent.set"
+	TeamProviderAllow = "team.provider.allow"
+	// TeamJoined va en el registro de seguridad de quien entra en un equipo, con quién lo aprobó; es suyo, sin organización.
+	TeamJoined = "account.team.joined"
+	// Pedir entrar a un equipo; aceptar es un team.member.added con «por_peticion».
+	TeamJoinRequested     = "team.join.requested"
+	TeamJoinCancelled     = "team.join.cancelled"
+	TeamJoinRejected      = "team.join.rejected"
+	TeamMaintainerAdded   = "team.maintainer.added"
+	TeamMaintainerRemoved = "team.maintainer.removed"
+	ProjectCreated        = "project.created"
+	ProposalMerged        = "proposal.merged"
+	ProjectRoleSet        = "project.role.set"
+	ProjectRoleGone       = "project.role.removed"
+	// Poner o quitar la fecha de un acceso, y retirar el que venció (accounts/accesos_caducidad.go).
+	ProjectRoleExpiry  = "project.role.expiry"
+	ProjectRoleExpired = "project.role.expired"
+	ProjectVisibility  = "project.visibility"
+	VisibilitySynced   = "project.visibility.sync"
 	// El proyecto de jig se volvió a crear por fuera (accounts/identidad.go).
 	ProjectJigDoubt    = "project.jig.doubt"
 	ProjectJigRelinked = "project.jig.relinked"
 	ProjectJigUnlinked = "project.jig.unlinked"
 	ProjectUpdated     = "project.updated"
-	AgentCreated       = "agent.created"
-	AgentUpdated       = "agent.updated"
-	AgentDisabled      = "agent.disabled"
-	AccessDenied       = "access.denied"
-	WebhookCreated     = "webhook.created"
-	WebhookUpdated     = "webhook.updated"
-	WebhookDeleted     = "webhook.deleted"
-	WebhookSecret      = "webhook.secret.rotated"
+	// Encender o apagar secciones del proyecto (issues, wiki, discusiones).
+	ProjectSections = "project.sections"
+	// Descartar y reabrir un aviso de una dependencia (internal/deps).
+	DependencyDismissed = "project.dependency.dismissed"
+	DependencyReopened  = "project.dependency.reopened"
+	// Descartar y reabrir un resultado de análisis y borrar un informe (internal/analysis).
+	AnalysisDismissed     = "project.analysis.dismissed"
+	AnalysisReopened      = "project.analysis.reopened"
+	AnalysisReportDeleted = "project.analysis.report.deleted"
+	// Cambiar los umbrales y el aviso de los informes de análisis.
+	AnalysisSettings = "project.analysis.settings"
+	// Un envío que deja fuera resultados abiertos (un informe vacío, por ejemplo): queda quién lo mandó.
+	AnalysisResultsGone = "project.analysis.results.gone"
+	AgentCreated        = "agent.created"
+	AgentUpdated        = "agent.updated"
+	AgentDisabled       = "agent.disabled"
+	AccessDenied        = "access.denied"
+	WebhookCreated      = "webhook.created"
+	WebhookUpdated      = "webhook.updated"
+	WebhookDeleted      = "webhook.deleted"
+	WebhookSecret       = "webhook.secret.rotated"
+
+	// Automatizaciones de issues y tableros (internal/automations). Disabled es la que jighub apaga sola.
+	AutomationCreated  = "automation.created"
+	AutomationPaused   = "automation.paused"
+	AutomationEnabled  = "automation.enabled"
+	AutomationDeleted  = "automation.deleted"
+	AutomationDisabled = "automation.disabled"
 
 	// LoginEmailRecovery es recuperar el acceso con un código por correo y una passkey nueva.
 	LoginEmailRecovery = "auth.recovery.email"

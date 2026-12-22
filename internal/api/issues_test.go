@@ -15,6 +15,9 @@ import (
 
 func (f *fixture) withIssues() {
 	c := conv.New(f.pool, f.q)
+	// La web registra en este mismo servicio la conversación de las discusiones (discussionKind), que la API usa al abrirlas.
+	c.Register(conv.Kind{Name: "discussion", Label: "discusión", Subscribable: true,
+		Ref: func(k string) string { return "#" + k }, Path: func(k string) string { return "/discusiones/" + k }})
 	l := labels.New(f.q, c)
 	f.a.SetIssues(api.IssueTools{Issues: issues.New(f.pool, f.q, c, l), Conv: c, Labels: l})
 }
@@ -48,6 +51,9 @@ func TestIssuesAPI(t *testing.T) {
 	// sin token solo se lee; con token de solo lectura no se crea
 	if code, _, _ := f.send("POST", base+"/issues", "", `{"title":"x"}`); code != 401 {
 		t.Fatalf("sin token: %d", code)
+	}
+	if code, _, _ := f.send("GET", base+"/issue-types", "", ""); code != 401 {
+		t.Fatalf("los tipos son de quien mantiene: sin token, 401 y no «tu token no lo permite»: %d", code)
 	}
 	code, obj, _ := f.send("POST", base+"/issues", maint, `{"title":"  El login falla ","body":"Pasa con @beto","labels":[],"assignees":["ana"]}`)
 	if code != 201 || obj["number"].(float64) != 1 || obj["title"] != "El login falla" {
@@ -110,6 +116,18 @@ func TestIssuesAPI(t *testing.T) {
 	code, _, arr = f.send("GET", base+"/milestones", "", "")
 	if code != 200 || len(arr) != 1 || arr[0].(map[string]any)["open_issues"].(float64) != 1 {
 		t.Fatalf("hitos: %d %v", code, arr)
+	}
+	// un hito con sus issues: lo lee cualquiera que lea el proyecto
+	id := arr[0].(map[string]any)["id"].(string)
+	code, obj, _ = f.send("GET", base+"/milestones/"+id, "", "")
+	if code != 200 || obj["pages"].(float64) != 1 || len(obj["issues"].([]any)) != 1 || len(obj["chart"].([]any)) < 2 {
+		t.Fatalf("hito con sus issues: %d %v", code, obj)
+	}
+	if code, obj, _ := f.send("GET", base+"/milestones/"+id+"?state=closed", "", ""); code != 200 || len(obj["issues"].([]any)) != 0 {
+		t.Fatalf("cerradas del hito: %d %v", code, obj)
+	}
+	if code, _, _ := f.send("GET", "/api/v1/projects/acme/cerrado/milestones/"+id, reader, ""); code != 404 {
+		t.Fatalf("el hito de un proyecto sin acceso: %d", code)
 	}
 	// un proyecto privado no se revela, tampoco por sus issues
 	if code, _, _ := f.send("GET", "/api/v1/projects/acme/cerrado/issues", "", ""); code != 404 {

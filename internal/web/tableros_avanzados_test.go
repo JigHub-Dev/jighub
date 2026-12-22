@@ -47,7 +47,7 @@ func TestBoardsAdvancedWeb(t *testing.T) {
 	if len(items) != 3 {
 		t.Fatalf("ítems en la tabla: %v", items)
 	}
-	vistas := regexp.MustCompile(`\?v=([0-9a-f-]{36})`).FindAllStringSubmatch(page, -1)
+	vistas := regexp.MustCompile(`class="tab" href="[^"]*\?v=([0-9a-f-]{36})"`).FindAllStringSubmatch(page, -1) // solo las pestañas: «Descargar CSV» también lleva ?v=
 	if len(vistas) < 2 {
 		t.Fatalf("vistas: %v", vistas)
 	}
@@ -115,7 +115,7 @@ func TestBoardsAdvancedWeb(t *testing.T) {
 	}
 	road := w.Header().Get("Location")
 	rp := body(e.get(t, road))
-	for _, want := range []string{"Línea de tiempo", "tb-tl-tabla", `aria-hidden="true"`, "Iteración 1", "Iteración 2", "Escala: semanas", "Hitos por fecha"} {
+	for _, want := range []string{"Línea de tiempo", "tb-tl-tabla", `aria-hidden="true"`, "Iteración 1", "Iteración 2", "Escala: semanas", "Fecha de cada ítem", "Fecha: Entrega"} {
 		if !strings.Contains(rp, want) {
 			t.Fatalf("la hoja de ruta no tiene %q: %s", want, rp[:min(len(rp), 500)])
 		}

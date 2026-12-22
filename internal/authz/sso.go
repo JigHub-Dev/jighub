@@ -14,11 +14,11 @@ import (
 // la conexión SSO de esa organización hace menos de `session_hours` (la conexión lo fija; por defecto una semana). Entrar con
 // passkey, GitHub, Google o el enlace de recuperación no basta para esa organización, aunque sí para el resto de jighub.
 //
+// Los tokens, las aplicaciones OAuth y las sesiones de jig y de la terminal que actúan por una persona no miran la sesión:
+// se autorizan una vez con una sesión SSO vigente (sso_tokens.go). No pasan por ahí los agentes de la organización ni CI.
+//
 // Qué NO frena, a propósito:
-//   - Los tokens (jh_pat_, de agentes y los que se cambian por un token hacia jigd): salen de una sesión que la persona
-//     ya tuvo y llevan su propio vencimiento y alcance. Un token sigue valiendo aunque la persona no tenga sesión SSO
-//     reciente; para cortarlo, se revoca el token o se desactiva la cuenta (y, con SCIM, el proveedor lo hará solo).
-//   - Quien actúa sin sesión web (la API, tareas internas): la decisión no sabe de sesiones, solo la puerta web las tiene.
+//   - Quien actúa sin sesión web ni token (tareas internas): la decisión no sabe de sesiones, solo la puerta web las tiene.
 //
 // La sesión no viaja en el actor sino en el contexto (WithSession): la pone un middleware con el hash de la cookie, así
 // los cientos de sitios que ya arman un actor con ActorOf no cambian. Decide solo aplica la política si la sesión es de

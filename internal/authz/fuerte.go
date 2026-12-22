@@ -15,7 +15,7 @@ import (
 // (un token no es un segundo factor: sale de la sesión de una persona y no prueba nada sobre ella). Un agente no tiene
 // segundo factor propio: la política recae en su responsable persona, y si este no cumple, el agente queda fuera con él.
 // Un agente que responde ante una organización (sin persona) no se bloquea. Todo esto es una sola consulta SQL
-// (StrongAuthBlocked) y una sola puerta: Decide.
+// (StrongAuthBlocked) y una sola puerta: Decide, y SeesPublic para lo público que no pide un rol (publico.go).
 //
 // Única excepción: OrgSecurity (la pestaña Seguridad de la organización, solo dueños). Nadie queda atrapado: un dueño
 // sin factor puede entrar ahí y apagar la política. Encenderla, en cambio, lo impide quien no cumple.

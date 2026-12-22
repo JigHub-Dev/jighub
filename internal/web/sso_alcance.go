@@ -26,7 +26,8 @@ import (
 // ssoOwnPath dice si la ruta es de la organización (slug y la referencia de su SSO): sus proyectos y tableros, su
 // administración, su propio SSO, salir, aceptar las condiciones, «confirma que eres tú», que solo confirma esta misma
 // sesión, y /ajustes/sesion, que solo dice si sigue abierta (conserva.js la pregunta antes de enviar). Lo de la persona que
-// cuelga de /orgs/{org} (seguirla, enseñarla en el perfil, patrocinarla, contestar a que la nombren dueña) no entra.
+// cuelga de /orgs/{org} (seguirla, enseñarla en el perfil, patrocinarla, contestar a una invitación, a que la nombren dueña o a
+// una petición de traspaso) no entra.
 func ssoOwnPath(path, slug, ref string) bool {
 	seg := strings.Split(strings.TrimPrefix(path, "/"), "/")
 	switch {
@@ -35,7 +36,7 @@ func ssoOwnPath(path, slug, ref string) bool {
 	case seg[0] == "sso":
 		return len(seg) >= 3 && ref != "" && seg[1] == ref
 	case seg[0] == "orgs":
-		return len(seg) >= 2 && seg[1] == slug && (len(seg) == 2 || !slices.Contains([]string{"en-mi-perfil", "seguir", "patrocinar", "ser-duena"}, seg[2]))
+		return len(seg) >= 2 && seg[1] == slug && (len(seg) == 2 || !slices.Contains([]string{"en-mi-perfil", "seguir", "patrocinar", "ser-duena", "responder-invitacion", "peticiones-de-traspaso"}, seg[2]))
 	}
 	return seg[0] == slug && !reserved[seg[0]]
 }
@@ -87,6 +88,9 @@ func (s *Server) ssoScoped(next http.Handler) http.Handler {
 				if !ss.Open && ssoEnrolPath(r.URL.Path) {
 					ss.Open = s.ssoOnlyWayIn(r.Context(), row.UserID, row.OrgID)
 				}
+				if !ss.Open {
+					ss.Open = s.ssoInvitation(r, row.UserID, row.OrgID)
+				}
 				// La portada y «Proyectos» (adonde llevan el logo y el final del segundo paso) son, para esta sesión, los de su
 				// organización: mandarla a /entrar sería echarla.
 				if !ss.Open && r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/proyectos") {
@@ -98,6 +102,18 @@ func (s *Server) ssoScoped(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// ssoInvitation dice si la petición es de un enlace de invitación de la organización de la sesión: es la única forma de que
+// quien tiene que entrar con su SSO pueda aceptarlo. Los de otra organización quedan fuera.
+func (s *Server) ssoInvitation(r *http.Request, user, org uuid.UUID) bool {
+	rest, ok := strings.CutPrefix(r.URL.Path, "/invitacion/")
+	if !ok {
+		return false
+	}
+	token, _, _ := strings.Cut(rest, "/")
+	link, err := s.accounts.LookupInvitation(rls.Maintenance(r.Context(), "de qué organización es el enlace de invitación"), token, user)
+	return err == nil && link.Org.ID == org
 }
 
 // ssoOutsideNotice explica por qué se pide entrar a quien ya entró con SSO y abre algo de fuera de su organización.

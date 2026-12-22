@@ -1,6 +1,6 @@
 // Package estadisticas hace los cálculos de la pantalla «Estadísticas» del proyecto: tiempo en verde, recuperación,
-// reversiones por semana, lands por día y tendencia de las corridas. No toca la red ni la base: recibe datos ya leídos
-// (los incidentes de jig, las filas del índice del tronco, las corridas) y devuelve cifras que se pueden probar sin servidor.
+// reversiones, lands por día, tendencia de las corridas y, por agente, persona y carpeta, verde, tiempo hasta verde y choques.
+// Los cálculos reciben datos ya leídos y se prueban sin servidor; solo cargar.go lee la base (con topes).
 package estadisticas
 
 import (

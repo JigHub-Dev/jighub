@@ -132,6 +132,9 @@ func StandardsOf(in StandardInput) []Standard {
 			break
 		}
 	}
+	if named := namedProposalTemplates(in.Root); !prop.Done && len(named) > 0 {
+		prop.Done, prop.Detail = true, named[0]
+	}
 	out = append(out, tpl, prop,
 		Standard{Key: "temas", Label: "Temas", Help: "Palabras que permiten encontrar el proyecto en el inicio.", Setting: true, Done: len(in.Topics) > 0},
 		Standard{Key: "discusiones", Label: "Discusiones activadas", Help: "Un lugar para preguntas e ideas que no son un issue.", Setting: true, Done: in.DiscussionsOn},

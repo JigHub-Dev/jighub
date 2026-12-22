@@ -206,6 +206,13 @@ func (s *Service) setDisabled(ctx context.Context, c Caller, handle string, disa
 			if cut, err = RevokeAccess(ctx, q, Cut{User: cur.ID, By: &by, Reason: reason}); err != nil {
 				return err
 			}
+			if cur.Kind == "person" { // con un enlace sin usar volvería con otra cuenta
+				n, err := q.RevokeUnclaimedLinksReaching(ctx, cur.ID)
+				if err != nil {
+					return err
+				}
+				cut.Invitations += n
+			}
 			action, detail = audit.UserDisabled, cut.detail(detail)
 		}
 		target = cur

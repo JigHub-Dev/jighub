@@ -22,6 +22,10 @@ import (
 	"jighub/internal/store"
 )
 
+// SmallChange es lo que ocupa como mucho un cambio «que casi no ocupa» (un arreglo de pocas líneas): el tope de espacio no lo
+// frena en jighub, y en jig cada proyecto sin sitio conserva esa holgura (espacio.Service.SmallRoom).
+const SmallChange = 256 << 10
+
 // Resource es lo que un plan limita.
 type Resource string
 
@@ -147,7 +151,7 @@ func (e *Exceeded) Error() string {
 		if e.Add > 1 {
 			need = " y esto necesita " + Size(int64(e.Add)<<20) + " más"
 		}
-		return fmt.Sprintf("No queda espacio: el dueño de este proyecto ya ocupa %s de %s entre código, historial y adjuntos%s. Para hacer sitio borra adjuntos o la copia de tus propuestas cerradas o unidas (Ajustes → Espacio). Si borras un proyecto, la copia que se guarda de él sigue contando hasta que caduca; quitar archivos del código no libera, y nada se borra solo.",
+		return fmt.Sprintf("No queda espacio: el dueño de este proyecto ya ocupa %s de %s entre código, historial, adjuntos y paquetes%s. Para hacer sitio borra adjuntos, retira versiones de paquetes o borra la copia de tus propuestas cerradas o unidas (Ajustes → Espacio). Si borras un proyecto, la copia que se guarda de él sigue contando hasta que caduca; quitar archivos del código no libera, y nada se borra solo.",
 			Size(int64(e.Used)<<20), Size(int64(e.Limit)<<20), need)
 	case e.Resource == TokensPerUser && e.Manual:
 		return fmt.Sprintf("El administrador de la instalación fijó el límite de esta organización en %s y %s ya tiene %d. Revoca alguno o pídele que lo suba.", limit, e.Subject, e.Used)
@@ -616,5 +620,5 @@ func (s *Service) storageUsed(ctx context.Context, q store.Querier, org uuid.UUI
 		return s.StorageUsed(ctx, org)
 	}
 	f, err := q.SumStoredFileBytes(ctx, store.SumStoredFileBytesParams{OrgIds: []uuid.UUID{org}})
-	return f.Releases + f.Proposals + f.Covers + f.Logos + f.Mirrors + f.Photos + f.Checks + f.Texts, err
+	return f.Releases + f.Proposals + f.Covers + f.Logos + f.Mirrors + f.Photos + f.Checks + f.Texts + f.TaskFiles + f.IssueImages, err
 }

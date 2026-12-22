@@ -62,47 +62,57 @@ func (s *Server) can(ctx context.Context, u *store.User, act authz.Action, ref P
 
 // Los avisos tras un formulario viajan en una cookie de 30 s con un código (nunca texto libre), y se muestran una vez.
 var flashTexts = map[string][2]string{
-	"vacio":          {"aviso", "Escribe algo antes de enviar."},
-	"largo":          {"aviso", "El texto es demasiado largo."},
-	"etiqueta":       {"aviso", "No se pudo cambiar la etiqueta."},
-	"sin-reparo":     {"aviso", "Ese reparo ya está resuelto o ya no existe."},
-	"sin-hilo":       {"aviso", "Ese hilo ya no existe. Envía tu respuesta como un comentario nuevo."},
-	"no-guardado":    {"peligro", "No pudimos confirmar que se guardara. Es un fallo nuestro: comprueba si aparece antes de enviarlo otra vez."},
-	"enlace":         {"aviso", "No encontré ese destino: escribe @12, #7 o proyecto@3."},
-	"enlazado":       {"ok", "Enlace guardado."},
-	"sinlinea":       {"aviso", "Esa línea ya no está en el diff."},
-	"guardado":       {"ok", "Guardado."},
-	"descrito":       {"ok", "Descripción guardada."},
-	"revisado":       {"ok", "Marcado como revisado. El tronco sigue igual: la revisión nunca lo bloquea."},
-	"reparo":         {"ok", "Reparo anotado. El agente que entró el cambio recibe un aviso."},
-	"resuelto":       {"ok", "Reparo resuelto."},
-	"nopuedes":       {"peligro", "No tienes permiso para hacer eso."},
-	"etiq-ok":        {"ok", "Etiqueta guardada."},
-	"etiq-borra":     {"ok", "Etiqueta borrada."},
-	"reparo-sin":     {"aviso", "Explica el reparo: qué ves y qué esperabas."},
-	"parte":          {"aviso", "Esa persona o agente tiene parte en este cambio y no puede darle el visto bueno. Pídesela a otra."},
-	"propio":         {"aviso", "Este cambio es en parte tuyo: el visto bueno lo da otra persona. Sí puedes dejar un reparo."},
-	"nombre":         {"aviso", "El nombre debe tener entre 1 y 50 caracteres y no puede llevar comillas ni comas."},
-	"color":          {"aviso", "El color debe tener seis cifras hexadecimales, por ejemplo 2563eb."},
-	"repetida":       {"aviso", "Ya hay una etiqueta con ese nombre."},
-	"descripcion":    {"aviso", "La descripción admite hasta 200 caracteres."},
-	"pedida":         {"ok", "Revisión pedida. Lo verá en «Para mirar»; se marca hecha cuando deje su revisión."},
-	"ya-pedida":      {"aviso", "Esa revisión ya estaba pedida."},
-	"retirada":       {"ok", "Solicitud de revisión retirada."},
-	"sin-revisor":    {"aviso", "Esa persona o agente no está en el proyecto."},
-	"a-ti":           {"aviso", "No puedes pedirte la revisión a ti mismo."},
-	"nota-larga":     {"aviso", "La nota de la solicitud admite hasta 500 caracteres."},
-	"sin-solicitud":  {"aviso", "Esa solicitud ya no está pendiente."},
-	"tarea-vieja":    {"aviso", "El texto cambió mientras lo mirabas. Revisa la lista y vuelve a marcar."},
-	"bloqueada":      {"aviso", "La conversación está bloqueada: solo quien mantiene el proyecto puede comentar."},
-	"moderada":       {"aviso", "Quien mantiene el proyecto bloqueó la conversación de esta propuesta: no puedes comentar en ella, cambiar su título o descripción ni reabrirla. Sí puedes borrar tus comentarios."},
-	"pendiente-fija": {"aviso", "La propuesta espera la aprobación de una zona protegida: hasta que jig la decida, solo quien puede unir en este proyecto cambia su título o descripción."},
-	"unida-fija":     {"aviso", "La propuesta ya está unida: su título y su descripción son el registro de lo que entró, y solo quien puede unir en este proyecto los cambia."},
-	"lote-enviado":   {"ok", "Revisión enviada. Tus comentarios pendientes ya están publicados."},
-	"lote-descarte":  {"ok", "Revisión descartada. Los comentarios pendientes se borraron."},
-	"lote-vacio":     {"aviso", "No tienes comentarios pendientes que enviar en este cambio."},
-	"lote-estado":    {"aviso", "Elige cómo enviar la revisión: comentar, revisado o con reparos."},
-	"lote-invalido":  {"aviso", "Un comentario pendiente solo puede ser un comentario nuevo sobre una línea del diff."},
+	"vacio":            {"aviso", "Escribe algo antes de enviar."},
+	"largo":            {"aviso", "El texto es demasiado largo."},
+	"etiqueta":         {"aviso", "No se pudo cambiar la etiqueta."},
+	"sin-reparo":       {"aviso", "Ese reparo ya está resuelto o ya no existe."},
+	"sin-hilo":         {"aviso", "Ese hilo ya no existe. Envía tu respuesta como un comentario nuevo."},
+	"no-guardado":      {"peligro", "No pudimos confirmar que se guardara. Es un fallo nuestro: comprueba si aparece antes de enviarlo otra vez."},
+	"enlace":           {"aviso", "No encontré ese destino: escribe @12, #7 o proyecto@3."},
+	"enlazado":         {"ok", "Enlace guardado."},
+	"sinlinea":         {"aviso", "Esa línea ya no está en el diff."},
+	"guardado":         {"ok", "Guardado."},
+	"descrito":         {"ok", "Descripción guardada."},
+	"revisado":         {"ok", "Marcado como revisado. El tronco sigue igual: la revisión nunca lo bloquea."},
+	"reparo":           {"ok", "Reparo anotado. El agente que entró el cambio recibe un aviso."},
+	"resuelto":         {"ok", "Reparo resuelto."},
+	"nopuedes":         {"peligro", "No tienes permiso para hacer eso."},
+	"etiq-ok":          {"ok", "Etiqueta guardada."},
+	"deps-descarte":    {"ok", "Aviso descartado. Queda con su motivo en la lista de descartados."},
+	"deps-reabierto":   {"ok", "Aviso reabierto."},
+	"deps-motivo":      {"aviso", "Escribe el motivo, de hasta 500 caracteres."},
+	"deps-estado":      {"aviso", "Ese aviso ya estaba así o ya no existe."},
+	"etiq-borra":       {"ok", "Etiqueta borrada."},
+	"reparo-sin":       {"aviso", "Explica el reparo: qué ves y qué esperabas."},
+	"parte":            {"aviso", "Esa persona o agente tiene parte en este cambio y no puede darle el visto bueno. Pídesela a otra."},
+	"propio":           {"aviso", "Este cambio es en parte tuyo: el visto bueno lo da otra persona. Sí puedes dejar un reparo."},
+	"nombre":           {"aviso", "El nombre debe tener entre 1 y 50 caracteres y no puede llevar comillas ni comas."},
+	"color":            {"aviso", "El color debe tener seis cifras hexadecimales, por ejemplo 2563eb."},
+	"repetida":         {"aviso", "Ya hay una etiqueta con ese nombre."},
+	"descripcion":      {"aviso", "La descripción admite hasta 200 caracteres."},
+	"pedida":           {"ok", "Revisión pedida. Lo verá en «Para mirar»; se marca hecha cuando deje su revisión."},
+	"ya-pedida":        {"aviso", "Esa revisión ya estaba pedida."},
+	"retirada":         {"ok", "Solicitud de revisión retirada."},
+	"rev-pedida":       {"ok", "Revisión pedida. Lo verá en «Para mirar» y en sus propuestas por revisar."},
+	"rev-no":           {"aviso", "Solo se le puede pedir a quien puede unir en este proyecto."},
+	"rev-equipo":       {"ok", "Revisión pedida a las personas del equipo que pueden unir aquí."},
+	"rev-equipo-nadie": {"aviso", "No se pidió a nadie: en ese equipo no hay otra persona que pueda unir aquí y no la tenga ya pedida."},
+	"rev-sin-equipo":   {"aviso", "No hay ningún equipo con ese nombre al que puedas pedírselo."},
+	"rev-regla":        {"aviso", "No se pudo pedir: la propuesta ya no está abierta, es de esa persona o ya llegó al máximo de peticiones."},
+	"sin-revisor":      {"aviso", "Esa persona o agente no está en el proyecto."},
+	"a-ti":             {"aviso", "No puedes pedirte la revisión a ti mismo."},
+	"nota-larga":       {"aviso", "La nota de la solicitud admite hasta 500 caracteres."},
+	"sin-solicitud":    {"aviso", "Esa solicitud ya no está pendiente."},
+	"tarea-vieja":      {"aviso", "El texto cambió mientras lo mirabas. Revisa la lista y vuelve a marcar."},
+	"bloqueada":        {"aviso", "La conversación está bloqueada: solo quien mantiene el proyecto puede comentar."},
+	"moderada":         {"aviso", "Quien mantiene el proyecto bloqueó la conversación de esta propuesta: no puedes comentar en ella, cambiar su título o descripción ni reabrirla. Sí puedes borrar tus comentarios."},
+	"pendiente-fija":   {"aviso", "La propuesta espera la aprobación de una zona protegida: hasta que jig la decida, solo quien puede unir en este proyecto cambia su título o descripción."},
+	"unida-fija":       {"aviso", "La propuesta ya está unida: su título y su descripción son el registro de lo que entró, y solo quien puede unir en este proyecto los cambia."},
+	"lote-enviado":     {"ok", "Revisión enviada. Tus comentarios pendientes ya están publicados."},
+	"lote-descarte":    {"ok", "Revisión descartada. Los comentarios pendientes se borraron."},
+	"lote-vacio":       {"aviso", "No tienes comentarios pendientes que enviar en este cambio."},
+	"lote-estado":      {"aviso", "Elige cómo enviar la revisión: comentar, revisado o con reparos."},
+	"lote-invalido":    {"aviso", "Un comentario pendiente solo puede ser un comentario nuevo sobre una línea del diff."},
 }
 
 func (s *Server) setFlash(w http.ResponseWriter, code string) {
@@ -301,6 +311,7 @@ type commentIn struct {
 	Path   string `json:"path"`
 	Side   string `json:"side"`
 	Line   int    `json:"line"`
+	Start  int    `json:"start"` // primera línea de un rango que acaba en line; 0, una sola
 	// Pending: el comentario por línea queda como pendiente de una revisión por lotes (lote.go): solo su autor lo ve.
 	Pending bool `json:"pending"`
 }
@@ -313,6 +324,7 @@ func (s *Server) parseComment(r *http.Request) commentIn {
 	}
 	in.Body, in.Thread, in.Path, in.Side = r.FormValue("body"), r.FormValue("thread"), r.FormValue("path"), r.FormValue("side")
 	in.Line, _ = strconv.Atoi(r.FormValue("line"))
+	in.Start, _ = strconv.Atoi(r.FormValue("start"))
 	in.Pending = r.FormValue("pendiente") == "1"
 	return in
 }
@@ -348,12 +360,12 @@ func (s *Server) postComment(w http.ResponseWriter, r *http.Request, ref Project
 		}
 		ci.ThreadID = &id
 	} else if in.Path != "" {
-		ctxLines, found := s.diffContext(ctx, ref, tx, in.Path, in.Side, in.Line)
-		if !found {
-			s.commentFail(w, r, ref, conv.ErrBadAnchor)
+		ctxLines, err := s.diffContext(ctx, ref, tx, in.Path, in.Side, in.Start, in.Line)
+		if err != nil {
+			s.commentFail(w, r, ref, err)
 			return
 		}
-		ci.Anchor = &conv.Anchor{Tx: tx, Path: in.Path, Side: in.Side, Line: in.Line, Ctx: ctxLines}
+		ci.Anchor = &conv.Anchor{Tx: tx, Path: in.Path, Side: in.Side, Start: in.Start, Line: in.Line, Ctx: ctxLines}
 	}
 	ci.Pending = in.Pending
 	if ci.Pending {
@@ -382,7 +394,7 @@ func (s *Server) commentFail(w http.ResponseWriter, r *http.Request, ref Project
 	status := http.StatusInternalServerError
 	msg := "No se pudo guardar. Reintenta."
 	switch {
-	case errors.Is(err, conv.ErrOwnRestore):
+	case errors.Is(err, conv.ErrOwnRestore), errors.Is(err, conv.ErrNotYourThread):
 		status, msg = http.StatusForbidden, firstUpper(err.Error())+"."
 	case errors.Is(err, conv.ErrEmpty), errors.Is(err, conv.ErrTooLong), errors.Is(err, conv.ErrBadAnchor), errors.Is(err, conv.ErrBadThread), errors.Is(err, conv.ErrNotFound), errors.Is(err, conv.ErrBadEmoji), errors.Is(err, conv.ErrStale), errors.Is(err, conv.ErrBadTask), errors.Is(err, conv.ErrLocked),
 		errors.Is(err, conv.ErrNoPending), errors.Is(err, conv.ErrBadPending), errors.Is(err, review.ErrNeedBody), errors.Is(err, review.ErrBatchState), errors.Is(err, review.ErrNoLand),
@@ -396,25 +408,26 @@ func (s *Server) commentFail(w http.ResponseWriter, r *http.Request, ref Project
 		s.writeJSON(w, status, map[string]string{"error": msg})
 		return
 	}
-	if proposals.IsUserError(err) && !errors.Is(err, conv.ErrLocked) { // su texto dice qué hacer: no cabe en un aviso fijo
+	// Su texto dice qué hacer: no cabe en un aviso fijo.
+	if (proposals.IsUserError(err) && !errors.Is(err, conv.ErrLocked)) || errors.Is(err, conv.ErrNotYourThread) {
 		s.fail(w, r, status, "No se guardó", msg)
 		return
 	}
 	s.done(w, r, ref, flashFor(err), "")
 }
 
-// diffContext busca en el diff del archivo en @N (cacheado para siempre) el contexto de una línea.
-func (s *Server) diffContext(ctx context.Context, ref ProjectRef, tx uint64, path, side string, line int) ([]conv.CtxLine, bool) {
+// diffContext busca en el diff del archivo en @N (cacheado para siempre) el contexto de una línea, o de un rango si start > 0.
+func (s *Server) diffContext(ctx context.Context, ref ProjectRef, tx uint64, path, side string, start, line int) ([]conv.CtxLine, error) {
 	d, err := s.fileDiff(ctx, ref, tx, path)
 	if err != nil {
-		return nil, false
+		return nil, conv.ErrBadAnchor
 	}
 	for _, f := range d.Files {
 		if f.Path == path && f.Diff != "" {
-			return conv.ContextFromDiff(f.Diff, side, line, 3)
+			return conv.RangeFromDiff(f.Diff, side, start, line, 3)
 		}
 	}
-	return nil, false
+	return nil, conv.ErrBadAnchor
 }
 
 func (s *Server) logErr(r *http.Request, err error) {
@@ -429,7 +442,7 @@ func (s *Server) commentOf(r *http.Request, ref ProjectRef) (store.ConvComment, 
 		return store.ConvComment{}, false
 	}
 	c, err := s.conv.Comment(r.Context(), id)
-	if err != nil || c.ProjectID != ref.Project.ID || s.discussionWithheld(r, ref, c) {
+	if err != nil || c.ProjectID != ref.Project.ID || subjectOff(ref, c.SubjectKind) || s.discussionWithheld(r, ref, c) {
 		return store.ConvComment{}, false
 	}
 	return c, true
@@ -443,7 +456,7 @@ func (s *Server) ownWithheld(r *http.Request, ref ProjectRef, u store.User) (sto
 		return store.ConvComment{}, false
 	}
 	c, err := s.conv.Comment(r.Context(), id)
-	if err != nil || c.ProjectID != ref.Project.ID || c.PendingBy != nil || !s.discussionWithheld(r, ref, c) {
+	if err != nil || c.ProjectID != ref.Project.ID || subjectOff(ref, c.SubjectKind) || c.PendingBy != nil || !s.discussionWithheld(r, ref, c) {
 		return store.ConvComment{}, false
 	}
 	wrote, err := s.conv.IsWriter(r.Context(), c, u.ID)
@@ -483,6 +496,9 @@ func (s *Server) discussionWithheld(r *http.Request, ref ProjectRef, c store.Con
 }
 
 func (s *Server) canEditComment(ctx context.Context, c store.ConvComment, u store.User, ref ProjectRef) bool {
+	if c.SubjectKind == conv.WikiKind { // el texto de una página se edita desde la wiki (wiki.go)
+		return false
+	}
 	// La descripción de una propuesta es de quien la propuso, no de quien la escribió el último.
 	if c.Role == "description" && c.SubjectKind == "proposal" {
 		n, err := strconv.Atoi(c.SubjectKey)
@@ -823,6 +839,12 @@ func (s *Server) commentHistory(w http.ResponseWriter, r *http.Request, ref Proj
 	case "discussion":
 		active, section, label, back = "discusiones", "Discusiones", "#"+c.SubjectKey, ref.Base()+"/discusiones/"+c.SubjectKey
 		where, volver = "la discusión", "Volver a la discusión"
+	case conv.WikiKind:
+		active, section, label, back = "wiki", "Wiki", "Página", ref.Base()+"/wiki/-/p/"+c.SubjectKey
+		where, volver = "la página", "Volver a la página"
+	case conv.ReleaseKind:
+		active, section, label, back = "versiones", "Versiones", c.SubjectKey, ref.Base()+"/versiones/"+c.SubjectKey
+		where, volver = "la versión", "Volver a la versión"
 	}
 	vm := HistoryVM{Page: Page{Title: "Historial de ediciones", User: up, Proj: &ref, Active: active, Crumbs: []Crumb{{Label: ref.Project.Name, Href: ref.Base()}, {Label: section, Href: ref.Base() + "/" + active}, {Label: label, Href: back}, {Label: "Historial"}}},
 		Revisions: hist, Author: c.AuthorName, Description: c.Role == "description", Deleted: c.DeletedAt.Valid, Hidden: hidden, Withheld: withheld, Back: back + "#c-" + c.ID.String(), Where: where, BackLabel: volver,
@@ -878,6 +900,10 @@ type jsonComment struct {
 	DeletedAt  string         `json:"deletedAt,omitempty"`
 	CanHistory bool           `json:"canHistory,omitempty"`
 	Reactions  []jsonReaction `json:"reactions,omitempty"`
+	// Qué es del proyecto quien escribió, en una palabra, y su explicación (relacion.go). Creado no viaja: decide «Primera vez».
+	Rel    string    `json:"rel,omitempty"`
+	RelWhy string    `json:"relWhy,omitempty"`
+	Creado time.Time `json:"-"`
 }
 
 type jsonThread struct {
@@ -885,16 +911,19 @@ type jsonThread struct {
 	Path     string         `json:"path"`
 	Side     string         `json:"side"`
 	Line     int            `json:"line"`
+	Start    int            `json:"start,omitempty"` // primera línea del rango; sin él, solo line
 	Resolved bool           `json:"resolved,omitempty"`
 	Pending  bool           `json:"pending,omitempty"`
 	By       string         `json:"by,omitempty"`
 	Ctx      []conv.CtxLine `json:"ctx,omitempty"`
 	Comments []jsonComment  `json:"comments"`
+	Omitted  int            `json:"omitted,omitempty"`  // respuestas que no van aquí: se leen en la conversación
+	Outdated bool           `json:"outdated,omitempty"` // su línea ya no está: sale aparte, con lo que comentaba (Ctx)
 }
 
 func toJSONComment(c conv.Comment, base string) jsonComment {
 	j := jsonComment{ID: c.ID.String(), Author: ui.NombreVisible(c.Author.Name), AuthorID: c.Author.ID, Agent: c.Author.Kind == "agent", HTML: c.HTML, Raw: c.Raw, At: ui.Rel(c.CreatedAt),
-		Title: ui.FechaHora(c.CreatedAt.Local()), Edited: c.EditedAt != nil, Deleted: c.Deleted, CanEdit: c.CanEdit, Pending: c.Pending, Hidden: c.Hidden != nil, Mine: c.Mine}
+		Title: ui.FechaHora(c.CreatedAt.Local()), Edited: c.EditedAt != nil, Deleted: c.Deleted, CanEdit: c.CanEdit, Pending: c.Pending, Hidden: c.Hidden != nil, Mine: c.Mine, Creado: c.CreatedAt}
 	j.CanHistory = c.CanHistory
 	if c.EditedAt != nil {
 		j.EditedAt = ui.Rel(*c.EditedAt)
@@ -918,8 +947,9 @@ func toJSONThread(t conv.Thread, base string) jsonThread {
 	a := t.Root.Anchor
 	j := jsonThread{ID: t.Root.ID.String(), Resolved: t.Resolved, By: t.ResolvedBy, Pending: t.Root.Pending}
 	if a != nil {
-		j.Path, j.Side, j.Line, j.Ctx = a.Path, a.Side, a.Line, a.Ctx
+		j.Path, j.Side, j.Start, j.Line, j.Ctx = a.Path, a.Side, a.Start, a.Line, a.Ctx
 	}
+	j.Omitted, j.Outdated = t.Omitted, t.Outdated
 	j.Comments = append(j.Comments, toJSONComment(t.Root, base))
 	for _, c := range t.Replies {
 		j.Comments = append(j.Comments, toJSONComment(c, base))
@@ -957,7 +987,11 @@ func (s *Server) viewerOf(ctx context.Context, ref ProjectRef, u *store.User, ad
 func (s *Server) threadJSONFor(ctx context.Context, ref ProjectRef, tx uint64, u *store.User, root uuid.UUID) any {
 	v := s.viewerOf(ctx, ref, u, s.can(ctx, u, authz.ProjectSettings, ref))
 	v.ApplySuggestions, v.ApplyBlocked = s.can(ctx, u, authz.ProjectLand, ref), s.suggestionBlocked(ctx, ref, u)
-	return s.threadIn(ctx, landSubject(ref, tx), v, u, root)
+	out := s.threadIn(ctx, landSubject(ref, tx), v, u, root)
+	if j, ok := out.(jsonThread); ok {
+		s.conRelacionesJSON(ctx, ref, u, landSubject(ref, tx), []jsonThread{j})
+	}
+	return out
 }
 
 // threadJSONOf repinta el hilo de un comentario que ya existe, cuelgue de un cambio del tronco o de una propuesta.
@@ -974,16 +1008,22 @@ func (s *Server) threadJSONOf(ctx context.Context, ref ProjectRef, c store.ConvC
 }
 
 func (s *Server) threadIn(ctx context.Context, sub conv.Subject, v conv.Viewer, u *store.User, root uuid.UUID) any {
-	cv, err := s.conv.Load(ctx, sub, v)
+	t, err := s.conv.LoadThread(ctx, sub, v, root)
 	if err != nil {
 		return unreadThread(ctx, err)
 	}
-	for _, t := range cv.Lines {
-		if t.Root.ID == root {
-			return s.conResponsablesJSON(ctx, s.responsables(ctx, u), toJSONThread(t, "/"+sub.Project.OrgSlug+"/"+sub.Project.Slug))
-		}
+	if t != nil && t.Root.Anchor != nil {
+		return s.conResponsablesJSON(ctx, s.responsables(ctx, u), toJSONThread(*t, "/"+sub.Project.OrgSlug+"/"+sub.Project.Slug))
 	}
 	return map[string]string{"gone": root.String()}
+}
+
+// lineCursor es el `?antes=` con el que la isla pide los hilos por línea anteriores; sin él, o ilegible, los más nuevos.
+func lineCursor(r *http.Request) *uuid.UUID {
+	if id, err := uuid.Parse(r.URL.Query().Get("antes")); err == nil {
+		return &id
+	}
+	return nil
 }
 
 // changeComments entrega los hilos por línea de un cambio y lo que la isla necesita para comentar.
@@ -996,7 +1036,11 @@ func (s *Server) changeComments(w http.ResponseWriter, r *http.Request, ref Proj
 	ctx := r.Context()
 	v := s.viewerOf(ctx, ref, u, s.can(ctx, u, authz.ProjectSettings, ref))
 	v.ApplySuggestions, v.ApplyBlocked = s.can(ctx, u, authz.ProjectLand, ref), s.suggestionBlocked(ctx, ref, u)
-	cv, err := s.conv.Load(ctx, landSubject(ref, tx), v)
+	threads, next, pending, err := s.conv.LinePage(ctx, landSubject(ref, tx), v, lineCursor(r))
+	if errors.Is(err, conv.ErrBadCursor) {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "La lista cambió: recarga la página."})
+		return
+	}
 	if err != nil {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, "No pudimos leer los comentarios.", err)})
 		return
@@ -1013,15 +1057,20 @@ func (s *Server) changeComments(w http.ResponseWriter, r *http.Request, ref Proj
 		CanReview bool `json:"canReview"`
 		// OwnChange: es en parte de quien mira, así que puede dejar un reparo pero no el visto bueno.
 		OwnChange bool `json:"ownChange"`
-	}{Threads: []jsonThread{}, CanComment: s.can(ctx, u, authz.ProjectComment, ref), LoggedIn: u != nil, Batch: true, Pending: cv.Pending}
+		// Next pide los hilos anteriores (`?antes=`); Conversation es la página donde se leen enteros los hilos largos.
+		Next         *uuid.UUID `json:"next,omitempty"`
+		Conversation string     `json:"conversation"`
+	}{Threads: []jsonThread{}, CanComment: s.can(ctx, u, authz.ProjectComment, ref), LoggedIn: u != nil, Batch: true, Pending: pending,
+		Next: next, Conversation: ref.Base() + "/cambio/" + strconv.FormatUint(tx, 10)}
 	out.CanReview = out.CanComment && s.can(ctx, u, authz.ProjectLand, ref)
 	if out.CanReview {
 		out.OwnChange = s.ownChange(ctx, ref, u, tx)
 	}
 	de := s.responsables(ctx, u)
-	for _, t := range cv.Lines {
+	for _, t := range threads {
 		out.Threads = append(out.Threads, s.conResponsablesJSON(ctx, de, toJSONThread(t, ref.Base())))
 	}
+	s.conRelacionesJSON(ctx, ref, u, landSubject(ref, tx), out.Threads)
 	for _, e := range conv.Emojis {
 		out.Emojis = append(out.Emojis, jsonReaction{Key: e.Key, Glyph: e.Glyph, Label: e.Label})
 	}
@@ -1138,6 +1187,10 @@ func (s *Server) resolveReview(w http.ResponseWriter, r *http.Request, ref Proje
 		if s.overLimit(w, r, err) {
 			return
 		}
+		if errors.Is(err, review.ErrNotYourConcern) { // su texto dice qué hacer: no cabe en un aviso fijo
+			s.fail(w, r, http.StatusForbidden, "No se cerró el reparo", firstUpper(err.Error())+".")
+			return
+		}
 		s.done(w, r, ref, flashFor(err), "revision")
 		return
 	}
@@ -1179,6 +1232,20 @@ func parseJigNotes(raw []json.RawMessage) []JigNote {
 		out = append(out, n)
 	}
 	return out
+}
+
+// jigNoteRefs son los ids de las notas y las revisiones que enlazan: con eso se buscan sus copias sin traerlas todas.
+func jigNoteRefs(notes []JigNote) (ids []string, linked []uuid.UUID) {
+	ids, linked = []string{}, []uuid.UUID{}
+	for _, n := range notes {
+		ids = append(ids, n.ID)
+		if i := strings.LastIndex(n.Text, "#rev-"); i >= 0 {
+			if id, err := uuid.Parse(n.Text[i+len("#rev-"):]); err == nil {
+				linked = append(linked, id)
+			}
+		}
+	}
+	return ids, linked
 }
 
 // otherJigNotes quita las notas que son la copia de una revisión que ya se ve al lado. La de un reparo que alguien cerró en jig y
@@ -1274,6 +1341,7 @@ type ChangeConv struct {
 	Labels      []labels.Label // puestas a este cambio
 	Available   []labels.Label // las que se pueden poner todavía
 	Review      []review.Item
+	ReviewGaps  []review.Gap // revisiones sin cargar (review.LoadPage)
 	RevSummary  review.Summary
 	JigNotes    []JigNote
 	Links       []conv.Link
@@ -1288,10 +1356,14 @@ type ChangeConv struct {
 	CanSettings bool
 	Emojis      []conv.Emoji
 	Viewed      int // archivos que quien mira marcó como vistos (vistos.go)
+	// Relaciones dice qué es del proyecto cada quien firma (relacion.go).
+	Relaciones *community.Relations
+	// Purge son los textos de revisión que quien mira puede eliminar, por objetivo (borrado_revisiones.go).
+	Purge map[string]PurgeButton
 }
 
 // loadConv arma la conversación, etiquetas y revisión de un cambio para quien mira.
-func (s *Server) loadConv(ctx context.Context, ref ProjectRef, u *store.User, c Change) (ChangeConv, error) {
+func (s *Server) loadConv(ctx context.Context, ref ProjectRef, u *store.User, c Change, req conv.PageRequest, rreq review.PageRequest) (ChangeConv, error) {
 	var out ChangeConv
 	tx := c.Show.Tx
 	sub := landSubject(ref, tx)
@@ -1300,20 +1372,24 @@ func (s *Server) loadConv(ctx context.Context, ref ProjectRef, u *store.User, c 
 	out.CanSettings = s.can(ctx, u, authz.ProjectSettings, ref)
 	out.Emojis = conv.Emojis
 	// Las referencias del motivo y de las notas del agente se registran una sola vez por cambio.
-	_, _ = memo(s.cache, "refs:"+jigKey(ref.Project)+":"+strconv.FormatUint(tx, 10), forever, func() (struct{}, error) {
-		return struct{}{}, s.conv.SyncSourceRefs(ctx, sub, c.Show.AgentSays.Motive+"\n\n"+c.NotesRaw)
-	})
+	// Las de la historia subida desde git no: un `#3` de un mensaje viejo no comenta nada en el issue de hoy.
+	if !c.Show.Uploaded() {
+		_, _ = memo(s.cache, "refs:"+jigKey(ref.Project)+":"+strconv.FormatUint(tx, 10), forever, func() (struct{}, error) {
+			return struct{}{}, s.conv.SyncSourceRefs(ctx, sub, c.Show.AgentSays.Motive+"\n\n"+c.NotesRaw)
+		})
+	}
 	if out.CanWrite {
 		out.OwnChange = s.ownChange(ctx, ref, u, tx)
 	}
 	v := s.viewerOf(ctx, ref, u, out.CanSettings)
 	v.EditsDescription = out.CanWrite
 	v.ApplySuggestions, v.ApplyBlocked = out.CanWrite, s.suggestionBlocked(ctx, ref, u)
-	cv, err := s.conv.Load(ctx, sub, v)
+	cv, err := s.conv.LoadPage(ctx, sub, v, req)
 	if err != nil {
 		return out, err
 	}
 	out.Conv = cv
+	out.Relaciones = s.relaciones(ctx, ref, u, sub, cv)
 	if cv.Lock != nil && !cv.Moderator { // hilo bloqueado: sin respuestas ni reacciones nuevas para quien no modera
 		out.CanComment = false
 	}
@@ -1336,18 +1412,30 @@ func (s *Server) loadConv(ctx context.Context, ref ProjectRef, u *store.User, c 
 			out.Available = append(out.Available, l)
 		}
 	}
-	if out.Review, err = s.reviews.List(ctx, convProject(ref), tx); err != nil {
+	paged, err := s.reviews.LoadPage(ctx, convProject(ref), tx, rreq)
+	if err != nil {
 		return out, err
 	}
+	out.Review, out.ReviewGaps = paged.Items, paged.Gaps
 	sums, err := s.reviews.Summaries(ctx, convProject(ref), []uint64{tx})
 	if err != nil {
 		return out, err
 	}
 	out.RevSummary = sums[tx]
-	if out.Solic, err = s.loadSolicitudes(ctx, ref, u, c, out.Review); err != nil {
+	reviewers, err := s.reviews.Reviewers(ctx, convProject(ref), tx)
+	if err != nil {
 		return out, err
 	}
-	out.JigNotes = otherJigNotes(parseJigNotes(c.Show.PostNotes), out.Review)
+	if out.Solic, err = s.loadSolicitudes(ctx, ref, u, c, reviewers); err != nil {
+		return out, err
+	}
+	notes := parseJigNotes(c.Show.PostNotes)
+	noteIDs, linked := jigNoteRefs(notes)
+	copies, err := s.reviews.Copies(ctx, convProject(ref), tx, noteIDs, linked)
+	if err != nil {
+		return out, err
+	}
+	out.JigNotes = otherJigNotes(notes, copies)
 	out.Issues, _ = s.issues.IssuesOfLand(ctx, convProject(ref), tx)
 	if out.Links, err = s.conv.Links(ctx, sub); err != nil {
 		return out, err
@@ -1367,7 +1455,8 @@ func changeGrafts(c Change) (into, out []trunks.Graft) {
 
 // mdPreview devuelve el HTML de un texto para la vista previa del editor.
 func (s *Server) mdPreview(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
-	html := s.conv.RenderMarkdown(r.Context(), convProject(ref), r.FormValue("body"))
+	// «texto» es como llama al suyo el formulario de una discusión nueva.
+	html := s.conv.RenderMarkdown(r.Context(), convProject(ref), firstNonEmpty(r.FormValue("body"), r.FormValue("texto")))
 	if html == "" {
 		html = "<p class=\"mut\">Nada que mostrar todavía.</p>"
 	}
@@ -1386,6 +1475,8 @@ type TrunkExtra struct {
 	Query    string   // lo que escribió la persona
 	Wanted   []string // etiquetas del filtro
 	Unknown  []string // etiquetas del filtro que no existen
+	Problem  string   // por qué no se pudo leer la búsqueda
+	Cut      uint64   // no nulo: esta página solo miró los cambios posteriores a este @N
 	All      []labels.Label
 	Markers  map[uint64][]ui.MarkerChip // marcadores que apuntan a cada @N (troncos.go)
 }
@@ -1411,13 +1502,30 @@ func (s *Server) loadTrunkFiltered(ctx context.Context, ref ProjectRef, u *store
 			}
 		}
 	}
-	only = intersectTxs(only, extra) // filtros de tarea y ruta (tronco_vivo.go)
+	only = intersectTxs(only, extra)                                                         // filtros de tarea y ruta (tronco_vivo.go)
+	text, only, badReview, reviewCut, err := s.trunkByReview(ctx, ref, st, to, q.Text, only) // revisión:x (tronco_revision.go)
+	if err != nil {
+		return TrunkPage{}, err
+	}
+	only, problem, cut, err := s.trunkByMotive(ctx, ref, st, to, agent, text, only) // palabras, fechas… (cambios_global.go)
+	if err != nil {
+		return TrunkPage{}, err
+	}
+	if badReview != "" {
+		problem = badReview
+	}
+	cut = max(cut, reviewCut)
 	tp, err := s.loadTrunkOnly(ctx, ref.Project, st, to, agent, only)
 	if err != nil {
 		return tp, err
 	}
+	if cut > 0 && tp.NextTo == 0 {
+		tp.NextTo = cut
+	} else {
+		cut = 0
+	}
 	tp.Agent = agent
-	tp.X = TrunkExtra{Query: strings.TrimSpace(rawQ), Wanted: q.Labels, Unknown: unknown}
+	tp.X = TrunkExtra{Query: strings.TrimSpace(rawQ), Wanted: q.Labels, Unknown: unknown, Problem: problem, Cut: cut}
 	if tp.X.All, err = s.labels.Effective(ctx, convProject(ref)); err != nil {
 		return tp, err
 	}

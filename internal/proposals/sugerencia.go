@@ -1,14 +1,19 @@
 package proposals
 
 // Aplicar una sugerencia (bloque ```suggestion de un comentario por línea). En una propuesta sube una versión nueva; sobre un
-// cambio del tronco lo entra como un @N nuevo (un `land` con el archivo, sobre la punta). En los dos casos la línea comentada tiene
-// que seguir igual: si cambió, no se entra nada.
+// cambio del tronco lo entra como un @N nuevo (un `land` con el archivo, sobre la punta). En los dos casos la línea comentada, o el
+// rango entero, tiene que seguir igual y seguido: si cambió, la sugerencia caducó y no se entra nada.
+//
+// Se pueden aplicar varias de una vez (hasta MaxSuggestions, docs/diseno/SUGERENCIAS-JUNTAS.md): una sola versión o un solo @N,
+// por la misma puerta. O entran todas o no entra ninguna.
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,12 +34,16 @@ type Suggestion struct {
 	ID       uuid.UUID // del comentario
 	Path     string
 	At       uint64 // dónde se comentó: la versión de la propuesta o el @N del cambio
-	Line     int    // línea del lado nuevo en At
-	Original string // texto de esa línea cuando se comentó
+	Start    int    // primera línea de un rango, en el lado nuevo en At; 0, solo Line
+	Line     int    // línea del lado nuevo en At, o la última del rango
+	Original string // texto de esas líneas cuando se comentó, unidas con "\n"
 	Lines    []string
 	By       string   // handle de quien sugirió
 	Editors  []string // quienes editaron el texto de la sugerencia: tampoco la aprueban
 }
+
+// MaxSuggestions es cuántas sugerencias se aplican de una vez.
+const MaxSuggestions = 30
 
 // AppliedChange es el resultado de aplicar una sugerencia sobre el tronco: entró (Tx) o espera una aprobación de zona.
 type AppliedChange struct {
@@ -42,43 +51,125 @@ type AppliedChange struct {
 	Approval string
 }
 
-// LockSuggestion serializa las peticiones de aplicar un mismo comentario: quien la llama lee el hilo y aplica con el cerrojo
-// puesto, así un doble envío no la aplica dos veces. Devuelve cómo soltarlo.
-func (s *Service) LockSuggestion(comment string) func() {
-	id, err := uuid.Parse(comment)
-	if err != nil {
-		return func() {}
-	}
-	mu := s.lockFor(id)
+// LockSuggestions serializa las peticiones de aplicar sugerencias de una conversación (`kind` y `key` de su sujeto): quien la
+// llama lee los hilos y aplica con el cerrojo puesto, así un doble envío no las aplica dos veces. Es uno por conversación y no
+// por comentario porque aplicar varias no puede esperar varios cerrojos de turno a la vez (internal/candado). Devuelve cómo
+// soltarlo.
+func (s *Service) LockSuggestions(project uuid.UUID, kind, key string) func() {
+	mu := s.lockFor(uuid.NewSHA1(project, []byte("sugerencias:"+kind+":"+key)))
 	mu.Lock()
 	return mu.Unlock
 }
 
+// first es la primera línea que reemplaza la sugerencia.
+func (sg Suggestion) first() int {
+	if sg.Start > 0 && sg.Start < sg.Line {
+		return sg.Start
+	}
+	return sg.Line
+}
+
+// where es «ruta:12» o «ruta:10-14».
+func (sg Suggestion) where() string {
+	if sg.first() < sg.Line {
+		return fmt.Sprintf("%s:%d-%d", sg.Path, sg.first(), sg.Line)
+	}
+	return fmt.Sprintf("%s:%d", sg.Path, sg.Line)
+}
+
 func changedLine(sg Suggestion) error {
-	return fail("La línea %d de %s cambió desde que se comentó: la sugerencia no se aplica y no se tocó nada. Coméntala de nuevo sobre el texto actual.", sg.Line, sg.Path)
+	if sg.first() < sg.Line {
+		return fail("La sugerencia caducó: las líneas %d–%d de %s cambiaron desde que se comentaron y no se tocó nada. Coméntalas de nuevo sobre el texto actual.", sg.first(), sg.Line, sg.Path)
+	}
+	return fail("La sugerencia caducó: la línea %d de %s cambió desde que se comentó y no se tocó nada. Coméntala de nuevo sobre el texto actual.", sg.Line, sg.Path)
 }
 
 func tooCostly(sg Suggestion) error {
 	return fail("%s es demasiado grande o costoso de comparar: la sugerencia no se aplica y no se tocó nada. Haz el cambio editando el archivo.", sg.Path)
 }
 
-// replaceLine cambia, en cur, la línea que en old era la `sg.Line`. La línea se sigue aunque se haya movido, pero solo si sigue
-// ahí sin tocar: con el mismo texto y, si ese texto se repite, junto a alguna de sus vecinas. Conserva los saltos de línea.
+// replaceLine cambia, en cur, las líneas que en old eran la `sg.Line` o el rango que acaba en ella. Se siguen aunque se hayan
+// movido, pero solo si siguen ahí sin tocar y seguidas: con el mismo texto y, si ese texto se repite, junto a alguna de sus
+// vecinas. Nunca escribe sobre líneas que no sean esas. Conserva los saltos de línea.
 func replaceLine(ctx context.Context, old, cur []byte, sg Suggestion) ([]byte, error) {
-	if bytes.Count(old, []byte("\n")) > udiff.MaxLines || bytes.Count(cur, []byte("\n")) > udiff.MaxLines {
-		return nil, tooCostly(sg)
+	return replaceLines(ctx, cur, [][]byte{old}, []Suggestion{sg})
+}
+
+// splitLines parte en líneas, cada una con su salto.
+func splitLines(b []byte) []string {
+	out := strings.SplitAfter(string(b), "\n")
+	if out[len(out)-1] == "" {
+		out = out[:len(out)-1]
 	}
-	a, b := strings.SplitAfter(string(old), "\n"), strings.SplitAfter(string(cur), "\n")
-	if a[len(a)-1] == "" {
-		a = a[:len(a)-1]
+	return out
+}
+
+func lineText(l string) string { return strings.TrimRight(l, "\r\n") }
+
+// replaceLines aplica a un archivo varias sugerencias; olds[i] es el archivo tal como lo veía sgs[i]. Todas se buscan en cur
+// antes de cambiar nada: si una caducó, o dos cambian las mismas líneas, no sale nada.
+func replaceLines(ctx context.Context, cur []byte, olds [][]byte, sgs []Suggestion) ([]byte, error) {
+	if bytes.Count(cur, []byte("\n")) > udiff.MaxLines {
+		return nil, tooCostly(sgs[0])
 	}
-	if b[len(b)-1] == "" {
-		b = b[:len(b)-1]
+	b := splitLines(cur)
+	type piece struct {
+		at, n int
+		text  string
+		sg    Suggestion
 	}
-	text := func(l string) string { return strings.TrimRight(l, "\r\n") }
-	at := sg.Line - 1
-	if at < 0 || at >= len(a) || text(a[at]) != strings.TrimRight(sg.Original, "\r") {
-		return nil, changedLine(sg)
+	pieces := make([]piece, 0, len(sgs))
+	for i, sg := range sgs {
+		j, n, err := locate(ctx, olds[i], b, sg)
+		if err != nil {
+			return nil, err
+		}
+		repl := replacement(b, j, n, cur, sg)
+		if repl == strings.Join(b[j:j+n], "") {
+			if n > 1 {
+				return nil, fail("La sugerencia deja las líneas %d–%d de %s como están: no hay nada que aplicar.", sg.first(), sg.Line, sg.Path)
+			}
+			return nil, fail("La sugerencia deja la línea %d de %s como está: no hay nada que aplicar.", sg.Line, sg.Path)
+		}
+		pieces = append(pieces, piece{j, n, repl, sg})
+	}
+	slices.SortStableFunc(pieces, func(x, y piece) int { return cmp.Compare(x.at, y.at) })
+	var out strings.Builder
+	next := 0
+	for i, pc := range pieces {
+		if pc.at < next {
+			return nil, fail("Dos de las sugerencias elegidas cambian las mismas líneas de %s (%s y %s): deja una sola. No se tocó nada.",
+				pc.sg.Path, pieces[i-1].sg.where(), pc.sg.where())
+		}
+		out.WriteString(strings.Join(b[next:pc.at], ""))
+		out.WriteString(pc.text)
+		next = pc.at + pc.n
+		if out.Len() > MaxFileBytes {
+			break
+		}
+	}
+	out.WriteString(strings.Join(b[next:], ""))
+	if out.Len() > MaxFileBytes {
+		return nil, fail("Con la sugerencia, %s pasaría de %d KiB.", sgs[0].Path, MaxFileBytes>>10)
+	}
+	return []byte(out.String()), nil
+}
+
+// locate dice dónde están hoy, en las líneas b, las que en old eran la `sg.Line` o el rango que acaba en ella: desde j, n líneas.
+func locate(ctx context.Context, old []byte, b []string, sg Suggestion) (int, int, error) {
+	if bytes.Count(old, []byte("\n")) > udiff.MaxLines {
+		return 0, 0, tooCostly(sg)
+	}
+	a := splitLines(old)
+	want := strings.Split(sg.Original, "\n")
+	at, n := sg.first()-1, sg.Line-sg.first()+1
+	if at < 0 || at+n > len(a) || len(want) != n {
+		return 0, 0, changedLine(sg)
+	}
+	for k, w := range want {
+		if lineText(a[at+k]) != strings.TrimRight(w, "\r") {
+			return 0, 0, changedLine(sg)
+		}
 	}
 	ids := map[string]int32{}
 	toIDs := func(ls []string) []int32 {
@@ -95,34 +186,51 @@ func replaceLine(ctx context.Context, old, cur []byte, sg Suggestion) ([]byte, e
 	}
 	release, ok := tope.Compare.Acquire(ctx)
 	if !ok {
-		return nil, fail("Hay demasiadas comparaciones de texto a la vez: espera unos segundos y vuelve a intentarlo.")
+		return 0, 0, fail("Hay demasiadas comparaciones de texto a la vez: espera unos segundos y vuelve a intentarlo.")
 	}
 	defer release()
 	mctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	match, err := blame.Match(mctx, toIDs(a), toIDs(b))
 	if err != nil {
-		return nil, tooCostly(sg)
+		return 0, 0, tooCostly(sg)
 	}
 	j, copies := -1, 0
 	for k, i := range match {
 		if i == at {
 			j = k
 		}
-		if text(b[k]) == text(a[at]) {
+	}
+	for k := 0; k+n <= len(b); k++ {
+		same := 0
+		for same < n && lineText(b[k+same]) == lineText(a[at+same]) {
+			same++
+		}
+		if same == n {
 			copies++
 		}
 	}
-	if j < 0 {
-		return nil, changedLine(sg)
+	if j < 0 || j+n > len(b) {
+		return 0, 0, changedLine(sg)
 	}
+	for k := range n { // el rango entero, seguido: ni una línea cambiada, quitada o metida en medio
+		if match[j+k] != at+k {
+			return 0, 0, changedLine(sg)
+		}
+	}
+	last, jlast := at+n-1, j+n-1
 	before := (at == 0 && j == 0) || (at > 0 && j > 0 && match[j-1] == at-1)
-	after := (at == len(a)-1 && j == len(b)-1) || (at < len(a)-1 && j < len(b)-1 && match[j+1] == at+1)
+	after := (last == len(a)-1 && jlast == len(b)-1) || (last < len(a)-1 && jlast < len(b)-1 && match[jlast+1] == last+1)
 	if copies > 1 && !before && !after {
-		return nil, changedLine(sg)
+		return 0, 0, changedLine(sg)
 	}
+	return j, n, nil
+}
 
-	end := b[j][len(text(b[j])):] // el salto de la línea que se reemplaza
+// replacement es el texto que pone sg en lugar de las n líneas de b desde j, con los saltos del archivo.
+func replacement(b []string, j, n int, cur []byte, sg Suggestion) string {
+	last := b[j+n-1]
+	end := last[len(lineText(last)):] // el salto de la última línea que se reemplaza
 	sep := end
 	if sep == "" {
 		sep = "\n"
@@ -139,14 +247,7 @@ func replaceLine(ctx context.Context, old, cur []byte, sg Suggestion) ([]byte, e
 			repl.WriteString(end)
 		}
 	}
-	out := strings.Join(b[:j], "") + repl.String() + strings.Join(b[j+1:], "")
-	if out == string(cur) {
-		return nil, fail("La sugerencia deja la línea %d de %s como está: no hay nada que aplicar.", sg.Line, sg.Path)
-	}
-	if len(out) > MaxFileBytes {
-		return nil, fail("Con la sugerencia, %s pasaría de %d KiB.", sg.Path, MaxFileBytes>>10)
-	}
-	return []byte(out), nil
+	return repl.String()
 }
 
 // fileAtRev es un archivo tal como lo dejaba la versión rev de la propuesta.
@@ -171,17 +272,71 @@ func (s *Service) fileAtRev(ctx context.Context, p store.Project, pr Proposal, r
 	return b, err
 }
 
-// ApplySuggestion sube una versión nueva de la propuesta con la sugerencia aplicada sobre la versión version, la que se miraba.
-// Quién puede hacerlo lo decide la capa web.
-func (s *Service) ApplySuggestion(ctx context.Context, p store.Project, u store.User, number, version int, sg Suggestion) (Proposal, error) {
-	ctx, release, err := tryReserve(ctx, unknownInput) // quien llama puede tener puesto el cerrojo del comentario
+// byPath agrupa las sugerencias por archivo, en el orden en que aparece cada uno.
+func byPath(sgs []Suggestion) (paths []string, of map[string][]Suggestion, err error) {
+	switch {
+	case len(sgs) == 0:
+		return nil, nil, fail("Marca al menos una sugerencia.")
+	case len(sgs) > MaxSuggestions:
+		return nil, nil, fail("De una vez se aplican hasta %d sugerencias.", MaxSuggestions)
+	}
+	of = map[string][]Suggestion{}
+	for _, sg := range sgs {
+		if err := udiff.ValidPath(sg.Path); err != nil {
+			return nil, nil, fail("%v", err)
+		}
+		if of[sg.Path] == nil {
+			paths = append(paths, sg.Path)
+		}
+		of[sg.Path] = append(of[sg.Path], sg)
+	}
+	return paths, of, nil
+}
+
+// suggesters son quienes sugirieron, sin repetir; contributorsOf, además, quienes editaron alguna.
+func suggesters(sgs []Suggestion) []string {
+	var out []string
+	for _, sg := range sgs {
+		if !slices.Contains(out, sg.By) {
+			out = append(out, sg.By)
+		}
+	}
+	return out
+}
+
+func contributorsOf(sgs []Suggestion) []string {
+	out := suggesters(sgs)
+	for _, sg := range sgs {
+		for _, e := range sg.Editors {
+			if !slices.Contains(out, e) {
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
+// wherePaths nombra lo que tocan varias sugerencias: el archivo, o cuántos son.
+func wherePaths(paths []string) string {
+	if len(paths) == 1 {
+		return paths[0]
+	}
+	return fmt.Sprintf("%d archivos", len(paths))
+}
+
+// ApplySuggestion sube una versión nueva de la propuesta con las sugerencias aplicadas sobre la versión version, la que se
+// miraba. Quién puede hacerlo lo decide la capa web. La versión nueva es otra para todo lo demás: lo que se pidió o miró de la
+// anterior (unirla, unirla cuando pase) no la cubre, y quien aplica queda entre quienes pusieron algo.
+func (s *Service) ApplySuggestion(ctx context.Context, p store.Project, u store.User, number, version int, sgs ...Suggestion) (Proposal, error) {
+	paths, of, err := byPath(sgs)
+	if err != nil {
+		return Proposal{}, err
+	}
+	ctx, release, err := tryReserve(ctx, len(paths)*unknownInput) // quien llama puede tener puesto el cerrojo de la conversación
 	if err != nil {
 		return Proposal{}, err
 	}
 	defer release()
-	if err := udiff.ValidPath(sg.Path); err != nil {
-		return Proposal{}, fail("%v", err)
-	}
 	pr, err := s.Get(ctx, p, number)
 	if err != nil {
 		return Proposal{}, err
@@ -200,15 +355,18 @@ func (s *Service) ApplySuggestion(ctx context.Context, p store.Project, u store.
 	if err != nil {
 		return Proposal{}, err
 	}
-	var cur []byte
-	var exec, found bool
+	type file struct {
+		cur         []byte
+		exec, found bool
+	}
+	touched := map[string]*file{}
 	var files []FileInput
 	for _, c := range full {
-		if c.Path == sg.Path {
+		if of[c.Path] != nil {
 			if c.Op == "delete" {
-				return Proposal{}, changedLine(sg)
+				return Proposal{}, changedLine(of[c.Path][0])
 			}
-			cur, exec, found = c.content, c.Executable, true
+			touched[c.Path] = &file{c.content, c.Executable, true}
 		} else {
 			files = append(files, FileInput{Path: c.Path, Content: c.content, Delete: c.Op == "delete", Executable: c.Executable})
 		}
@@ -216,82 +374,135 @@ func (s *Service) ApplySuggestion(ctx context.Context, p store.Project, u store.
 			files = append(files, FileInput{Path: c.OldPath, Delete: true})
 		}
 	}
-	if !found {
-		var exists bool
-		if cur, exec, exists, err = s.readBase(ctx, p.JigdProject, pr.BaseTx, sg.Path); err != nil {
-			return Proposal{}, err
-		} else if !exists {
-			return Proposal{}, changedLine(sg)
+	total := 0
+	for _, path := range paths {
+		group := of[path]
+		f := touched[path]
+		if f == nil {
+			f = &file{}
+			if f.cur, f.exec, f.found, err = s.readBase(ctx, p.JigdProject, pr.BaseTx, path); err != nil {
+				return Proposal{}, err
+			} else if !f.found {
+				return Proposal{}, changedLine(group[0])
+			}
 		}
+		seen := map[uint64][]byte{}
+		olds := make([][]byte, len(group))
+		for i, sg := range group {
+			old, ok := seen[sg.At]
+			if !ok {
+				if old, err = s.fileAtRev(ctx, p, pr, int(sg.At), path); err != nil {
+					return Proposal{}, err
+				}
+				seen[sg.At] = old
+			}
+			olds[i] = old
+		}
+		next, err := replaceLines(ctx, f.cur, olds, group)
+		if err != nil {
+			return Proposal{}, err
+		}
+		if total += len(next); total > MaxTotal {
+			return Proposal{}, fail("Son demasiados archivos grandes para una vez: aplica menos sugerencias juntas.")
+		}
+		files = append(files, FileInput{Path: path, Content: next, Executable: f.exec})
 	}
-	old, err := s.fileAtRev(ctx, p, pr, int(sg.At), sg.Path)
-	if err != nil {
-		return Proposal{}, err
+	note := fmt.Sprintf("Sugerencia de @%s en %s", sgs[0].By, sgs[0].where())
+	if len(sgs) > 1 {
+		note = fmt.Sprintf("%d sugerencias de @%s en %s", len(sgs), strings.Join(suggesters(sgs), ", @"), wherePaths(paths))
 	}
-	next, err := replaceLine(ctx, old, cur, sg)
-	if err != nil {
-		return Proposal{}, err
-	}
-	files = append(files, FileInput{Path: sg.Path, Content: next, Executable: exec})
 	return s.AddRevision(ctx, p, u, number, Input{
-		BaseTx: pr.BaseTx, Files: files, expectRev: pr.Rev, who: who, keepPayer: true, uncut: true, contributors: append([]string{sg.By}, sg.Editors...),
-		Note: fmt.Sprintf("Sugerencia de @%s en %s:%d", sg.By, sg.Path, sg.Line),
+		BaseTx: pr.BaseTx, Files: files, expectRev: pr.Rev, who: who, keepPayer: true, uncut: true, contributors: contributorsOf(sgs),
+		Note: note,
 	})
 }
 
-// ApplySuggestionToChange entra la sugerencia como un cambio nuevo del tronco, con la autoría de quien sugirió (`land --author`)
-// y `merged_by` de jighub. Quién puede hacerlo lo decide la capa web.
-func (s *Service) ApplySuggestionToChange(ctx context.Context, p store.Project, u store.User, sg Suggestion) (AppliedChange, error) {
-	ctx, release, err := tryReserve(ctx, unknownInput) // quien llama puede tener puesto el cerrojo del comentario
+// ApplySuggestionToChange entra las sugerencias como un solo cambio nuevo del tronco y `merged_by` de jighub. Si las escribió
+// una sola persona, con su autoría (`land --author`); si varias, consta quien las aplica y el motivo nombra a todas, que así no
+// pueden aprobarlo (approvals.Editors). Pasa por la misma puerta que cualquier `land`: revisión exigida, claves y zonas, que
+// lo retienen como a un cambio nuevo. Quién puede hacerlo lo decide la capa web.
+func (s *Service) ApplySuggestionToChange(ctx context.Context, p store.Project, u store.User, sgs ...Suggestion) (AppliedChange, error) {
+	paths, of, err := byPath(sgs)
+	if err != nil {
+		return AppliedChange{}, err
+	}
+	for _, sg := range sgs {
+		if sg.At != sgs[0].At {
+			return AppliedChange{}, fail("Las sugerencias elegidas no son del mismo cambio.")
+		}
+	}
+	ctx, release, err := tryReserve(ctx, len(paths)*unknownInput) // quien llama puede tener puesto el cerrojo de la conversación
 	if err != nil {
 		return AppliedChange{}, err
 	}
 	defer release()
-	if err := udiff.ValidPath(sg.Path); err != nil {
-		return AppliedChange{}, fail("%v", err)
-	}
 	ctx = s.actAs(ctx, p, u, uuid.Nil) // no hay propuesta: sin origen
-	old, _, exists, err := s.readBase(ctx, p.JigdProject, sg.At, sg.Path)
-	if err != nil {
-		return AppliedChange{}, err
-	}
-	if !exists {
-		return AppliedChange{}, changedLine(sg)
-	}
+	from := sgs[0].At
 	last, err := s.jig.Log(ctx, p.JigdProject, 0, 0, 1)
 	if err != nil {
 		return AppliedChange{}, err
 	}
-	cur, info, err := s.jig.ReadFile(ctx, p.JigdProject, last.Tip, sg.Path, MaxFileBytes)
-	switch {
-	case jigd.IsNotFound(err) || err == nil && info.Kind != "" && info.Kind != "file":
-		return AppliedChange{}, changedLine(sg)
-	case err != nil:
-		return AppliedChange{}, err
+	var files []jigd.LandFile
+	total := 0
+	for _, path := range paths {
+		group := of[path]
+		old, _, exists, err := s.readBase(ctx, p.JigdProject, from, path)
+		if err != nil {
+			return AppliedChange{}, err
+		}
+		if !exists {
+			return AppliedChange{}, changedLine(group[0])
+		}
+		cur, info, err := s.jig.ReadFile(ctx, p.JigdProject, last.Tip, path, MaxFileBytes)
+		switch {
+		case jigd.IsNotFound(err) || err == nil && info.Kind != "" && info.Kind != "file":
+			return AppliedChange{}, changedLine(group[0])
+		case err != nil:
+			return AppliedChange{}, err
+		}
+		olds := make([][]byte, len(group))
+		for i := range olds {
+			olds[i] = old
+		}
+		next, err := replaceLines(ctx, cur, olds, group)
+		if err != nil {
+			return AppliedChange{}, err
+		}
+		if total += len(next); total > MaxTotal {
+			return AppliedChange{}, fail("Son demasiados archivos grandes para una vez: aplica menos sugerencias juntas.")
+		}
+		mode, _ := strconv.ParseUint(info.Mode, 8, 32)
+		files = append(files, jigd.LandFile{Path: path, Content: next, Exec: info.Executable || mode&0o111 != 0})
 	}
-	next, err := replaceLine(ctx, old, cur, sg)
-	if err != nil {
-		return AppliedChange{}, err
-	}
-	mode, _ := strconv.ParseUint(info.Mode, 8, 32)
-	at := "@" + strconv.FormatUint(sg.At, 10)
+	at := "@" + strconv.FormatUint(from, 10)
 	mark, err := issues.Marcar(ctx, s.q, p.ID, u.ID, 0, nil, issues.Entra{}) // el motivo lo escribe jighub (con la ruta): no cierra nada
 	if err != nil {
 		return AppliedChange{}, err
 	}
 	in := jigd.LandInput{
-		Project: p.JigdProject, Base: last.Tip, Agent: u.Handle, Links: []jigd.LandLink{{Kind: "follows", To: sg.At}},
-		Files:  []jigd.LandFile{{Path: sg.Path, Content: next, Exec: info.Executable || mode&0o111 != 0}},
-		Task:   fmt.Sprintf("Aplicar la sugerencia de @%s en %s:%d", sg.By, sg.Path, sg.Line),
-		Motive: fmt.Sprintf("Aplica la sugerencia de @%s en %s:%d %s (comentada en %s, aplicada por @%s)", sg.By, sg.Path, sg.Line, mark, at, u.Handle),
+		Project: p.JigdProject, Base: last.Tip, Agent: u.Handle, Links: []jigd.LandLink{{Kind: "follows", To: from}},
+		Files: files,
 	}
-	for _, e := range sg.Editors {
-		in.Motive += ", editada por @" + e // approvals.contributed lo lee: quien la editó no la aprueba
-	}
-	if sg.By == u.Handle {
-		in.Human = u.Handle
+	names := suggesters(sgs)
+	// approvals.contributed lee estos motivos: a quien nombran no puede aprobar el cambio.
+	if len(sgs) == 1 {
+		sg := sgs[0]
+		in.Task = fmt.Sprintf("Aplicar la sugerencia de @%s en %s", sg.By, sg.where())
+		in.Motive = fmt.Sprintf("Aplica la sugerencia de @%s en %s %s (comentada en %s, aplicada por @%s)", sg.By, sg.where(), mark, at, u.Handle)
+		for _, e := range sg.Editors {
+			in.Motive += ", editada por @" + e
+		}
 	} else {
-		in.Author = sg.By
+		in.Task = fmt.Sprintf("Aplicar %d sugerencias en %s", len(sgs), wherePaths(paths))
+		in.Motive = fmt.Sprintf("Aplica %d sugerencias en %s %s (comentadas en %s, aplicadas por @%s)", len(sgs), wherePaths(paths), mark, at, u.Handle)
+		for _, name := range contributorsOf(sgs) {
+			in.Motive += ", con parte de @" + name
+		}
+	}
+	if len(names) == 1 && names[0] != u.Handle {
+		in.Author = names[0]
+	} else {
+		in.Human = u.Handle
 	}
 	ctx, cancel := jigd.Uncut(ctx) // desde aquí jig puede entrar el cambio aunque se corte la petición
 	defer cancel()
@@ -307,14 +518,18 @@ func (s *Service) ApplySuggestionToChange(ctx context.Context, p store.Project, 
 		if msg, ok := filtro.Refusal(err); ok {
 			return AppliedChange{}, fail("%s", msg)
 		}
+		var shut *jigd.ClosedGate
+		if errors.As(err, &shut) {
+			return AppliedChange{}, fail("%s", shut.Motivo)
+		}
 		switch je.Code {
 		case jigd.CodeOutdated:
 			return AppliedChange{}, fail("%s", jigd.Plain(err))
 		case "Conflict":
-			return AppliedChange{}, changedLine(sg)
+			return AppliedChange{}, changedLine(sgs[0])
 		case "Forbidden":
 			return AppliedChange{}, forbidden(je)
-		case "CheckFailed":
+		case "CheckFailed", jigd.CodeSecretHeld:
 			return AppliedChange{}, fail("No se aplicó la sugerencia. %s", jigd.Plain(err))
 		}
 		return AppliedChange{}, err
@@ -325,10 +540,14 @@ func (s *Service) ApplySuggestionToChange(ctx context.Context, p store.Project, 
 	case landed.IsPending():
 		return AppliedChange{Approval: landed.Approval}, nil
 	}
-	// Lo escribió quien comentó la sugerencia (la cuenta del comentario, no el nombre) y lo unió quien la aplica.
-	var author uuid.UUID
-	if id, err := s.q.ConvCommentAuthor(ctx, sg.ID); err == nil && id != nil {
-		author = *id
+	// Lo escribió quien comentó la sugerencia (la cuenta del comentario, no el nombre) y lo unió quien la aplica. De varias
+	// personas no hay una sola autora: consta quien las aplicó, que no puede revisarlo.
+	author := u.ID
+	if len(names) == 1 {
+		author = uuid.Nil
+		if id, err := s.q.ConvCommentAuthor(ctx, sgs[0].ID); err == nil && id != nil {
+			author = *id
+		}
 	}
 	s.recordAuthorship(ctx, p, "", landed.Tx, author, u.ID)
 	return AppliedChange{Tx: landed.Tx}, nil

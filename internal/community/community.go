@@ -64,6 +64,8 @@ type Service struct {
 	Daily *accounts.DailyLimit
 	// Meter son los topes de lo que se escribe (nil: sin topes).
 	Meter conv.Meter
+	// Revoked avisa a jigd de los runners que un veto revocó (accounts.Service); lo conecta la capa web. nil: nadie avisa.
+	Revoked func(ctx context.Context, runners []uuid.UUID, reason string)
 }
 
 // New crea el servicio.

@@ -1,0 +1,187 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"jighub/internal/accounts"
+	"jighub/internal/audit"
+	"jighub/internal/authz"
+	"jighub/internal/jigd"
+	"jighub/internal/live"
+	"jighub/internal/notify"
+	"jighub/internal/rls"
+	"jighub/internal/store"
+	"jighub/internal/topesagente"
+)
+
+// Topes por agente en la web (docs/diseno/TOPES-DE-AGENTES.md): se ven y se cambian en la página del agente, solo quien lo
+// gestiona (loadAgent: authz.AgentManage, una persona con sesión). Ningún token lleva ese permiso: un agente no se los cambia.
+
+func init() {
+	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
+		for _, base := range []string{"/ajustes/agentes/{handle}", "/orgs/{org}/agentes/{handle}"} {
+			g.HandleFunc("POST "+base+"/topes", s.acct(s.agentLimitsSave))
+			g.HandleFunc("POST "+base+"/topes/reanudar", s.acct(s.agentLimitsResume))
+		}
+	})
+	auditLabels[audit.AgentLimitsSet] = "Cambió los topes de un agente"
+	auditLabels[audit.AgentResumed] = "Reanudó a un agente parado"
+}
+
+// AgentLimitsVM es la sección «Topes» de la página de un agente.
+type AgentLimitsVM struct {
+	topesagente.State
+	Failed bool
+}
+
+// wireAgentLimits arma el servicio, lo pone en la puerta de entrada y en lo que jighub hace entrar, y conecta la API. Va
+// después de wireClaves: envuelve su guardia.
+func (s *Server) wireAgentLimits() {
+	s.agentLimits = &topesagente.Service{Q: s.q}
+	s.exch.Frenos = append(s.exch.Frenos, s.agentLimits.Freno())
+	if s.jd != nil {
+		s.jd.Guard = entryGuard{s: s, next: s.jd.Guard}
+	}
+	s.api.SetAgentLimits(s.agentLimits)
+}
+
+// watchAgentLimits avisa cuando un cambio que entró deja parado a su agente.
+func (s *Server) watchAgentLimits(h *notify.Hub, w *live.Watcher) {
+	if h != nil {
+		s.agentLimits.Hub = h
+	}
+	if w != nil {
+		w.OnLand = s.agentLimits.OnLand
+	}
+}
+
+// entryGuard aplica la puerta a lo que jighub hace entrar por su cuenta (web, API, MCP, propuestas): ahí el token no pasa por
+// el intercambio, y ahí sí se puede negar un cambio antes de que entre.
+type entryGuard struct {
+	s    *Server
+	next jigd.Guard
+}
+
+func (g entryGuard) CheckLand(ctx context.Context, in jigd.LandInput) error {
+	if err := g.s.entryAllowed(ctx, in.Project, in.Trunk, len(in.Files)); err != nil {
+		return err
+	}
+	if g.next == nil {
+		return nil
+	}
+	return g.next.CheckLand(ctx, in)
+}
+
+func (g entryGuard) CheckGraft(ctx context.Context, in jigd.GraftInput) error {
+	if err := g.s.entryAllowed(ctx, in.Project, in.Trunk, 0); err != nil {
+		return err
+	}
+	if g.next == nil {
+		return nil
+	}
+	return g.next.CheckGraft(ctx, in)
+}
+
+// entryAllowed dice si quien escribe puede entrar `files` archivos en el tronco principal. Lo que va al tronco de una
+// propuesta no cuenta: todavía no entró nada en el proyecto.
+func (s *Server) entryAllowed(ctx context.Context, jigdProject, trunk string, files int) error {
+	actor, ok := authz.ActorFrom(ctx)
+	if !ok || actor.IsAnonymous() || trunk != "" && trunk != "principal" {
+		return nil
+	}
+	projects, err := s.q.ListProjectsByJigdName(rls.Maintenance(ctx, "puerta de entrada: de qué proyecto es"), jigdProject)
+	if err != nil {
+		return err
+	}
+	for _, p := range projects {
+		if v := s.exch.PuedeEntrar(ctx, actor, p); v != nil {
+			return &jigd.ClosedGate{Motivo: v.Motivo}
+		}
+	}
+	if actor.Kind != "agent" {
+		return nil
+	}
+	now := s.agentLimits.Clock()
+	st, err := s.agentLimits.State(ctx, actor.ID, actor.Handle, now)
+	if err != nil {
+		return err
+	}
+	if st.MaxFiles == 0 || files <= st.MaxFiles {
+		return nil
+	}
+	why := fmt.Sprintf("Este cambio toca %d archivos y el tope de este agente es de %d por cambio. No entró nada: pártelo en cambios más pequeños.", files, st.MaxFiles)
+	if agent, err := s.q.GetUser(ctx, actor.ID); err == nil { // como mucho un aviso por hora de reloj
+		s.agentLimits.Tell(ctx, agent, agent.Handle+" intentó un cambio mayor que su tope", why, "rechazo:"+now.UTC().Format("2006010215"))
+	}
+	return &jigd.ClosedGate{Motivo: why}
+}
+
+func (s *Server) agentLimitsVM(ctx context.Context, a store.User) AgentLimitsVM {
+	s.agentLimits.Forget(a.ID) // la página enseña lo de ahora
+	st, err := s.agentLimits.State(ctx, a.ID, a.Handle, s.agentLimits.Clock())
+	return AgentLimitsVM{State: st, Failed: err != nil}
+}
+
+// limitValue es lo que enseña el campo de un tope: vacío si no lo hay.
+func limitValue(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
+// limitField lee un número de los topes; vacío es «sin tope».
+func limitField(r *http.Request, name string) (int, error) {
+	raw := strings.TrimSpace(r.PostFormValue(name))
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 0, topesagente.ErrRange
+	}
+	return n, nil
+}
+
+func (s *Server) agentLimitsSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	a, base, ok := s.loadAgent(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	perHour, errHour := limitField(r, "por_hora")
+	maxFiles, errFiles := limitField(r, "archivos")
+	err := errors.Join(errHour, errFiles)
+	if err == nil {
+		err = s.agentLimits.Save(r.Context(), a.ID, u.ID, topesagente.Limits{PerHour: perHour, MaxFiles: maxFiles})
+	}
+	if errors.Is(err, topesagente.ErrRange) {
+		s.finish(w, r, base, errString(capitalize(topesagente.ErrRange.Error())+"."), "")
+		return
+	}
+	msg := "Topes guardados."
+	if perHour == 0 && maxFiles == 0 {
+		msg = "Este agente ya no tiene topes."
+	}
+	if err == nil {
+		s.audit.Log(r.Context(), audit.Event{OrgID: a.ResponsibleOrgID, Action: audit.AgentLimitsSet, ResourceKind: "agent", ResourceID: a.Handle, IP: c.IP,
+			Detail: map[string]any{"cambios_por_hora": perHour, "archivos_por_cambio": maxFiles}}.By(c.Actor))
+	}
+	s.finish(w, r, base, err, msg)
+}
+
+func (s *Server) agentLimitsResume(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	a, base, ok := s.loadAgent(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	err := s.agentLimits.Resume(r.Context(), a.ID)
+	if err == nil {
+		s.audit.Log(r.Context(), audit.Event{OrgID: a.ResponsibleOrgID, Action: audit.AgentResumed, ResourceKind: "agent", ResourceID: a.Handle, IP: c.IP}.By(c.Actor))
+	}
+	s.finish(w, r, base, err, "Agente reanudado. Con su próximo token vuelve a poder entrar cambios.")
+}

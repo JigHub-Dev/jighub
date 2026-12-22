@@ -1,0 +1,37 @@
+package web
+
+import (
+	"jighub/internal/blame"
+	"jighub/internal/web/ui"
+)
+
+// formatoNote dice qué cambios de solo formato se saltaron en la autoría y deja verla sin saltarlos.
+templ formatoNote(vm FileVM) {
+	if vm.Formato.Note != "" {
+		<p class="aviso-autoria" role="note">
+			@ui.Icon("info")
+			{ vm.Formato.Note }
+		</p>
+	}
+	if len(vm.Formato.Txs) > 0 {
+		<p class="aviso-autoria" role="note">
+			@ui.Icon("info")
+			<span>
+				La autoría salta { txList(vm.Formato.Txs) }, de la lista <code>{ blame.IgnoreFile }</code>: las líneas con «~» pasan a
+				quien había escrito lo que dicen. <a href={ templ.SafeURL(vm.formatoHref(true)) }>Ver sin saltar</a>
+			</span>
+		</p>
+	}
+	if len(vm.Formato.Kept) > 0 {
+		<p class="aviso-autoria" role="note">
+			@ui.Icon("info")
+			<span>Siguen con líneas { txList(vm.Formato.Kept) }, aunque está en la lista: dicen algo que antes no estaba o no se pueden seguir más atrás.</span>
+		</p>
+	}
+	if len(vm.Formato.Listed) > 0 {
+		<p class="aviso-autoria" role="note">
+			@ui.Icon("info")
+			<span>Autoría sin saltar { txList(vm.Formato.Listed) }, de la lista de solo formato. <a href={ templ.SafeURL(vm.formatoHref(false)) }>Saltar</a></span>
+		</p>
+	}
+}

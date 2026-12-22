@@ -90,13 +90,14 @@ func (s *Server) SetSSOResolver(r sso.Resolver) { s.accounts.SSO.DNS = r }
 // withSession deja en el contexto la sesión web de la petición para la política «exigir SSO» (authz.WithSession).
 func (s *Server) withSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if tok := sessionToken(r); tok != "" {
-			ctx := authz.WithSession(r.Context(), auth.SessionHash(tok))
-			if s.auth.EnterpriseAdminOnly {
-				ctx = authz.OnlyAdminEnterprise(ctx)
-			}
-			r = r.WithContext(ctx)
+		ctx := r.Context()
+		if s.auth.EnterpriseAdminOnly { // también sin cookie: lo mira la regla de los tokens (authz/sso_tokens.go)
+			ctx = authz.OnlyAdminEnterprise(ctx)
 		}
+		if tok := sessionToken(r); tok != "" {
+			ctx = authz.WithSession(ctx, auth.SessionHash(tok))
+		}
+		r = r.WithContext(ctx)
 		next.ServeHTTP(w, r)
 	})
 }

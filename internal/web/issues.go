@@ -19,9 +19,11 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
 	"jighub/internal/conv"
+	"jighub/internal/issueload"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/labels"
+	"jighub/internal/md"
 	"jighub/internal/notify"
 	"jighub/internal/runners"
 	"jighub/internal/store"
@@ -52,16 +54,29 @@ func init() {
 		"issue-bloqueado":     {"aviso", "La conversación está bloqueada: solo quien mantiene el proyecto puede comentar."},
 		"issue-sin-plantilla": {"aviso", "Este proyecto no admite issues en blanco: elige una de sus plantillas."},
 		"issue-hito":          {"aviso", "Ese hito no existe."},
+		"issue-tipo":          {"aviso", "Ese tipo de issue ya no existe."},
+		"issue-importando":    {"aviso", "Se están trayendo los issues de otra instalación a este proyecto. Espera a que termine."},
 		"issue-fijado":        {"ok", "Issue fijado arriba de la lista."},
 		"issue-desfijado":     {"ok", "Issue desfijado."},
 		"issue-fijar-tope":    {"aviso", "Ya hay 3 issues fijados en este proyecto. Desfija uno para fijar este."},
 		"issue-suscrito":      {"ok", "Te suscribiste: recibirás los avisos de este issue."},
 		"issue-silenciado":    {"ok", "Issue silenciado. Solo te avisaremos si te asignan o te mencionan."},
+		"cola-puesto":         {"ok", "En la cola: un agente puede tomarlo."},
+		"cola-sacado":         {"ok", "Fuera de la cola."},
+		"cola-soltado":        {"ok", "Soltado: vuelve a la cola."},
+		"cola-motivo":         {"aviso", "Di en pocas palabras por qué lo sueltas (hasta 200 caracteres)."},
+		"cola-no":             {"aviso", "Ese issue ya no está en la cola o no lo tiene ese agente."},
+		"cola-llena":          {"aviso", "La cola de este proyecto está llena."},
+		"pregunta-respondida": {"ok", "Respuesta enviada: el agente la recogerá."},
+		"pregunta-vacia":      {"aviso", "Elige una opción o escribe la respuesta (hasta 2000 caracteres)."},
+		"pregunta-cerrada":    {"aviso", "Esa pregunta ya no espera respuesta."},
 		"hito-ok":             {"ok", "Hito guardado."},
 		"hito-borrado":        {"ok", "Hito borrado. Sus issues quedaron sin hito."},
 		"hito-titulo":         {"aviso", "El título del hito debe tener entre 1 y 80 caracteres y no puede llevar comillas ni comas."},
 		"hito-fecha":          {"aviso", "La fecha del hito se escribe AAAA-MM-DD."},
 		"hito-repetido":       {"aviso", "Ya hay un hito con ese título."},
+		"hito-orden":          {"aviso", "No se movió: esa issue ya no está abierta en este hito."},
+		"hito-orden-tope":     {"aviso", "Este hito tiene demasiadas issues abiertas para ordenarlas a mano."},
 		"lote-ok":             {"ok", "Hecho."},
 		"lote-nada":           {"aviso", "Marca al menos un issue."},
 		"lote-parcial":        {"aviso", "Se aplicó a los que podía; los demás ya estaban así o no existen."},
@@ -84,12 +99,22 @@ func issueFlash(err error) string {
 	switch {
 	case errors.Is(err, issues.ErrTitle):
 		return "issue-titulo"
+	case errors.Is(err, issues.ErrImporting):
+		return "issue-importando"
 	case errors.Is(err, issues.ErrReason):
 		return "issue-motivo"
+	case errors.Is(err, issues.ErrQueueReason):
+		return "cola-motivo"
+	case errors.Is(err, issues.ErrNotQueued), errors.Is(err, issues.ErrNotHolder), errors.Is(err, issues.ErrPriority):
+		return "cola-no"
+	case errors.Is(err, issues.ErrQueueFull):
+		return "cola-llena"
 	case errors.Is(err, issues.ErrDuplicate):
 		return "issue-duplicado"
 	case errors.Is(err, issues.ErrState):
 		return "issue-estado"
+	case errors.Is(err, issues.ErrConverted):
+		return "issue-convertido"
 	case errors.Is(err, issues.ErrAssignee):
 		return "issue-asignado"
 	case errors.Is(err, issues.ErrAgentName):
@@ -98,6 +123,8 @@ func issueFlash(err error) string {
 		return "issue-fijar-tope"
 	case errors.Is(err, issues.ErrMilestone):
 		return "issue-hito"
+	case errors.Is(err, issues.ErrType):
+		return "issue-tipo"
 	case errors.Is(err, issues.ErrMilestoneTit):
 		return "hito-titulo"
 	case errors.Is(err, issues.ErrMilestoneDue):
@@ -159,11 +186,19 @@ func isAuthor(i issues.Issue, u *store.User) bool {
 
 // routesIssues registra Issues y Hitos. Se llama antes del comodín del proyecto.
 func (s *Server) routesIssues(p *http.ServeMux) {
+	s.routesFilters(p)
 	b := "/{org}/{proj}/issues"
 	p.HandleFunc("GET "+b, s.project(s.issueList))
 	p.HandleFunc("GET "+b+"/nuevo", s.project(s.issueNew))
+	p.HandleFunc("GET "+b+"/csv", s.project(s.issueCSV(newWindowLimiter(csvPerMinute, time.Minute)))) // issues_csv.go
 	p.HandleFunc("POST "+b, s.project(s.writer(authz.ProjectComment, s.issueCreate)))
 	p.HandleFunc("GET "+b+"/tablero", s.project(s.issueBoard))
+	p.HandleFunc("POST "+b+"/-/vista-previa", s.project(s.writer(authz.ProjectComment, s.issueFormPreview)))
+	p.HandleFunc("GET /{org}/{proj}/preguntas", s.project(s.questionsPage)) // preguntas.go
+	p.HandleFunc("POST /{org}/{proj}/preguntas/{id}", s.project(s.writer(authz.ProjectComment, s.questionAnswer)))
+	p.HandleFunc("GET "+b+"/cola", s.project(s.agentQueuePage)) // cola_agentes.go
+	p.HandleFunc("POST "+b+"/{n}/cola", s.project(s.writer(authz.ProjectLand, s.agentQueueSet)))
+	p.HandleFunc("POST "+b+"/{n}/soltar", s.project(s.writer(authz.ProjectComment, s.agentQueueRelease)))
 	p.HandleFunc("POST "+b+"/lote", s.project(s.writer(authz.ProjectLand, s.issueBulk)))
 	p.HandleFunc("GET "+b+"/{n}", s.project(s.issuePage))
 	p.HandleFunc("GET /{org}/{proj}/vivo/issue/{n}", s.project(s.issueLive))
@@ -185,9 +220,12 @@ func (s *Server) routesIssues(p *http.ServeMux) {
 	p.HandleFunc("POST "+b+"/{n}/mover", s.project(s.writer(authz.ProjectLand, s.issueMove)))
 	p.HandleFunc("POST "+b+"/{n}/padre", s.project(s.writer(authz.ProjectLand, s.issueParent)))
 	p.HandleFunc("POST "+b+"/{n}/hijos", s.project(s.writer(authz.ProjectLand, s.issueChildren)))
+	p.HandleFunc("POST "+b+"/{n}/casilla", s.project(s.writer(authz.ProjectComment, s.issueTaskConvert)))
 	p.HandleFunc("POST "+b+"/{n}/dependencias", s.project(s.writer(authz.ProjectLand, s.issueDeps)))
 	p.HandleFunc("POST "+b+"/{n}/transferir", s.project(s.writer(authz.ProjectLand, s.issueTransfer)))
 	p.HandleFunc("GET /{org}/{proj}/hitos", s.project(s.milestonesPage))
+	p.HandleFunc("GET /{org}/{proj}/hitos/{id}", s.project(s.milestoneDetailPage))
+	p.HandleFunc("POST /{org}/{proj}/hitos/{id}/orden", s.project(s.writer(authz.ProjectLand, s.milestoneOrder)))
 	p.HandleFunc("POST /{org}/{proj}/hitos", s.project(s.writer(authz.ProjectLand, s.milestoneCreate)))
 	p.HandleFunc("POST /{org}/{proj}/hitos/{id}/editar", s.project(s.writer(authz.ProjectLand, s.milestoneEdit)))
 	p.HandleFunc("POST /{org}/{proj}/hitos/{id}/estado", s.project(s.writer(authz.ProjectLand, s.milestoneState)))
@@ -213,13 +251,13 @@ func (s *Server) wireIssues() {
 		return err == nil && s.com.AgentReach(ctx, u, p.OrgID) == nil && s.accountCan(ctx, u, authz.ProjectLand, target)
 	}
 	s.issues.Jig = s.jd
-	s.api.SetIssues(api.IssueTools{Issues: s.issues, Conv: s.conv, Labels: s.labels})
+	s.api.SetIssues(api.IssueTools{Issues: s.issues, Conv: s.conv, Labels: s.labels, Tests: s.pruebasDe})
 	// El webhook de «issue abierto» se guarda con el issue (notify, reparto): no depende de que la petición llegue al final.
 	s.issues.Opening = func(ctx context.Context, p conv.Project, actor conv.Actor, number int, labelIDs []uuid.UUID) error {
 		if s.vivo.hub == nil || !s.vivo.hub.Durable() {
 			return nil
 		}
-		_, err := s.vivo.hub.Publish(ctx, issueOpened(p, actor, number, labelIDs))
+		_, err := s.vivo.hub.Publish(ctx, s.issueNotice(ctx, p, actor, number, labelIDs))
 		return err
 	}
 	s.issues.OnOpen = func(ctx context.Context, p conv.Project, actor conv.Actor, i issues.Issue) {
@@ -233,7 +271,7 @@ func (s *Server) wireIssues() {
 		for _, l := range i.Labels {
 			ids = append(ids, l.ID)
 		}
-		if _, err := s.vivo.hub.Publish(ctx, issueOpened(p, actor, i.Number, ids)); err != nil {
+		if _, err := s.vivo.hub.Publish(ctx, s.issueNotice(ctx, p, actor, i.Number, ids)); err != nil {
 			slog.Warn("webhooks: no se pudo guardar el aviso de issue abierto", "proyecto", p.Slug, "issue", i.Number, "error", err)
 		}
 	}
@@ -275,22 +313,26 @@ func (s *Server) onVerify(ctx context.Context, p store.Project, v jigd.VerifyFul
 // IssueListVM es el dato de la lista de issues.
 type IssueListVM struct {
 	Page
-	Perms      issuePerms
-	Q          issues.Query
-	QText      string
-	Res        issues.Result
-	Labels     []labels.Label
-	Milestones []issues.Milestone
-	People     []issues.Candidate
-	Unknown    bool // la búsqueda nombra una etiqueta u hito que no existe
-	AnyIssue   bool // el proyecto tiene issues (aunque este filtro no devuelva ninguno)
-	Base       string
-	OpenTotal  int
-	ClosedTot  int
-	Working    map[string]bool // issues con una carpeta trabajándolos ahora (issues.WorkingKey); vacío para un anónimo
-	Marked     map[int]bool    // issues que llegan marcados (los que un lote rechazó), para no perder la selección
-	Report     *BulkReportVM   // qué pasó con cada issue en el último lote de Padre o Bloqueado por
-	BulkDo     string          // la acción de ese lote, que vuelve elegida en la barra
+	Perms       issuePerms
+	Q           issues.Query
+	QText       string
+	Res         issues.Result
+	Labels      []labels.Label
+	Milestones  []issues.Milestone
+	People      []issues.Candidate
+	Types       []issues.Type // tipos de issue; la lista completa solo la ve quien hace triaje
+	Unknown     bool          // la búsqueda nombra una etiqueta u hito que no existe
+	AnyIssue    bool          // el proyecto tiene issues (aunque este filtro no devuelva ninguno)
+	Base        string
+	Member      bool // ve la cola de agentes
+	OpenTotal   int
+	ClosedTot   int
+	Working     map[string]bool      // issues con una carpeta trabajándolos ahora (issues.WorkingKey); vacío para un anónimo
+	Marked      map[int]bool         // issues que llegan marcados (los que un lote rechazó), para no perder la selección
+	Saved       []issues.SavedFilter // los filtros guardados que ve quien mira (filtros.go)
+	FiltersBase string
+	Report      *BulkReportVM // qué pasó con cada issue en el último lote de Padre o Bloqueado por
+	BulkDo      string        // la acción de ese lote, que vuelve elegida en la barra
 
 	Prueba jigd.Pruebas // quién prueba lo que entra: qué se dice de `fixes #N`
 }
@@ -315,20 +357,19 @@ func (s *Server) issueList(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	if kind, text := s.takeFlash(w, r); text != "" {
 		pg.Flash, pg.FlashKind = text, kind
 	}
-	qs := r.URL.Query().Get("q")
-	if !r.URL.Query().Has("q") {
-		qs = "is:open"
-	}
-	q := issues.ParseQuery(qs)
-	q.Page, _ = strconv.Atoi(r.URL.Query().Get("pagina"))
+	q, lq := issueListQuery(r, u)
 	p := convProject(ref)
-	res, err := s.issues.List(ctx, p, q)
+	if q.TooBig {
+		pg.Flash, pg.FlashKind = issues.ErrFilterTerms.Error(), "error"
+	}
+	res, err := s.issues.List(ctx, p, lq)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los issues", err.Error())
 		return
 	}
 	vm := IssueListVM{Page: pg, Perms: s.issuePerms(ctx, u, ref), Q: q, QText: q.String(), Res: res, Base: ref.Base() + "/issues"}
 	vm.Prueba = s.pruebasDe(ctx, ref.Project)
+	vm.Member = s.isMember(ctx, ref.Project, u)
 	if vm.Perms.Triage { // solo quien hace triaje ve la barra de lote y su resultado
 		vm.Report, vm.Marked = parseBulkReport(r.URL.Query())
 		vm.BulkDo = r.URL.Query().Get("lote")
@@ -342,6 +383,21 @@ func (s *Server) issueList(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		return
 	}
 	vm.People, _ = s.issues.Candidates(ctx, p)
+	if vm.Perms.Triage {
+		if vm.Types, err = s.issues.Types(ctx, p.OrgID); err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los tipos de issue", err.Error())
+			return
+		}
+	}
+	vm.FiltersBase = ref.Base() + "/filtros"
+	who := issues.FilterUser{Triage: vm.Perms.Triage}
+	if u != nil {
+		who.ID, who.Name = u.ID, u.Handle
+	}
+	if vm.Saved, err = s.issues.Filters(ctx, p, who); err != nil {
+		// Sin ellos la lista sigue sirviendo.
+		slog.ErrorContext(ctx, "filtros: no se pudieron leer", "error", err)
+	}
 	vm.Unknown = res.Total == 0 && labelOrMilestoneUnknown(q, vm.Labels, vm.Milestones)
 	counts, _ := s.q.CountIssues(ctx, ref.Project.ID)
 	for _, c := range counts {
@@ -397,13 +453,15 @@ func hrefWith(vm IssueListVM, what, val string) string {
 		case "label":
 			q.Labels = append(append([]string{}, q.Labels...), val)
 		case "assignee":
-			q.Assignee, q.AssigneeKind = val, ""
+			q.Assignee, q.Assignees, q.AssigneeKind = val, nil, ""
 		case "agents":
-			q.Assignee, q.AssigneeKind = "", "agent"
+			q.Assignee, q.Assignees, q.AssigneeKind = "", nil, "agent"
 		case "milestone":
 			q.Milestone = val
 		case "kind":
 			q.Kind = val
+		case "type":
+			q.TypeName = val
 		case "sort":
 			q.Sort = val
 		}
@@ -448,8 +506,11 @@ type IssueNewVM struct {
 	Picked     map[uuid.UUID]bool
 	Milestones []issues.Milestone
 	People     []issues.Candidate
+	From       string // comentario del que parte: viaja por el selector de plantillas en lugar de su cita
 	Assignee   string // asignado preseleccionado
 	Milestone  string // hito preseleccionado
+	Types      []issues.Type
+	TypeName   string // tipo preseleccionado
 	Base       string
 }
 
@@ -471,6 +532,8 @@ type newDraft struct {
 	Redo                bool
 	Labels              map[uuid.UUID]bool
 	Assignee, Milestone string
+	TypeName            string
+	From                string // el comentario del que parte (`?desde=`); Body trae su cita
 }
 
 func (s *Server) newIssueVM(ctx context.Context, ref ProjectRef, u *store.User, perms issuePerms, d newDraft) (IssueNewVM, error) {
@@ -482,9 +545,12 @@ func (s *Server) newIssueVM(ctx context.Context, ref ProjectRef, u *store.User, 
 	cat := s.catalogFor(ctx, ref)
 	vm := IssueNewVM{Page: pg, Perms: perms, Templates: cat.Templates, Blank: cat.BlankEnabled, Links: cat.Links, Base: ref.Base() + "/issues",
 		Picked: map[uuid.UUID]bool{}, Title: strings.TrimSpace(d.Title), Body: d.Body, TitleError: d.TitleError, Answers: d.Answers, Errors: d.Errors,
-		Assignee: d.Assignee, Milestone: d.Milestone}
+		Assignee: d.Assignee, Milestone: d.Milestone, TypeName: d.TypeName, From: d.From}
 	if perms.Triage {
 		vm.Warnings = cat.Warnings
+	}
+	if d.Slug == "" && d.From != "" && cat.BlankEnabled {
+		d.Slug = "-" // desde un comentario se va directo al formulario
 	}
 	switch d.Slug {
 	case "":
@@ -506,6 +572,26 @@ func (s *Server) newIssueVM(ctx context.Context, ref ProjectRef, u *store.User, 
 	}
 	if vm.Body == "" && !d.Redo {
 		vm.Body = vm.Chosen.Body
+	} else if d.From != "" && vm.Chosen.Body != "" {
+		vm.Body += "\n" + vm.Chosen.Body // la cita no desplaza lo que pide la plantilla
+	}
+	// La primera vez se pintan los valores iniciales del formulario; tras un envío que no pasó, solo lo que se escribió. Un
+	// formulario no tiene cuerpo: la cita va delante en su primer campo de texto largo.
+	if vm.Chosen.Form && !d.Redo {
+		vm.Answers = vm.Chosen.InitialAnswers()
+		if d.From != "" {
+			for _, f := range vm.Chosen.Fields {
+				if f.Type != issues.FieldTextarea {
+					continue
+				}
+				quote := d.Body
+				if f.Value != "" {
+					quote += "\n" + f.Value
+				}
+				vm.Answers[f.ID] = []string{quote}
+				break
+			}
+		}
 	}
 	if vm.Chosen.Form {
 		vm.Info = map[int]string{}
@@ -521,6 +607,10 @@ func (s *Server) newIssueVM(ctx context.Context, ref ProjectRef, u *store.User, 
 	}
 	vm.Milestones, _ = s.issues.Milestones(ctx, p)
 	if perms.Triage {
+		vm.Types, _ = s.issues.Types(ctx, p.OrgID)
+		if !d.Redo {
+			vm.TypeName = vm.Chosen.Type
+		}
 		vm.People, _ = s.issues.Candidates(ctx, p)
 		if d.Redo {
 			vm.Picked = d.Labels
@@ -543,7 +633,16 @@ func (s *Server) issueNew(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		return
 	}
 	q := r.URL.Query()
-	vm, err := s.newIssueVM(ctx, ref, u, perms, newDraft{Slug: q.Get("plantilla"), Title: q.Get("titulo"), Body: q.Get("cuerpo")})
+	d := newDraft{Slug: q.Get("plantilla"), Title: q.Get("titulo"), Body: q.Get("cuerpo")}
+	if id := q.Get("desde"); id != "" {
+		body, ok := s.issueFromComment(r, ref, id)
+		if !ok {
+			s.notFound(w, r)
+			return
+		}
+		d.Body, d.From = body, id
+	}
+	vm, err := s.newIssueVM(ctx, ref, u, perms, d)
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -597,15 +696,10 @@ func (s *Server) issueCreate(w http.ResponseWriter, r *http.Request, ref Project
 	in := issues.CreateInput{Title: r.FormValue("titulo"), Body: r.FormValue("body"), Kind: r.FormValue("tipo")}
 	p := convProject(ref)
 	draft := newDraft{Slug: firstNonEmpty(slug, "-"), Title: in.Title, Body: in.Body, Labels: map[uuid.UUID]bool{},
-		Assignee: r.FormValue("asignado"), Milestone: r.FormValue("hito")}
+		Assignee: r.FormValue("asignado"), Milestone: r.FormValue("hito"), TypeName: r.FormValue("tipo_issue")}
 	// Con formulario, la descripción se compone de las respuestas; si algo no vale, vuelve la misma página con lo escrito.
 	if tpl != nil && tpl.Form {
-		draft.Answers = issues.Answers{}
-		for _, f := range tpl.Fields {
-			if f.Answerable() {
-				draft.Answers[f.ID] = r.Form["campo_"+f.ID]
-			}
-		}
+		draft.Answers = postedAnswers(*tpl, r.Form)
 		body, errs := tpl.Compose(draft.Answers)
 		if strings.TrimSpace(in.Title) == "" {
 			draft.TitleError = "Escribe un título."
@@ -662,6 +756,25 @@ func (s *Server) issueCreate(w http.ResponseWriter, r *http.Request, ref Project
 		s.issueNewAgain(w, r, ref, u, perms, draft, issueFlash(err))
 		return
 	}
+	// El tipo: el que fija la plantilla y, con triaje, el que se eligió. Uno que la organización no tiene (o que se borró
+	// mientras se escribía) se deja fuera.
+	typeName := ""
+	if tpl != nil {
+		typeName = tpl.Type
+	}
+	if perms.Triage && r.PostForm.Has("tipo_issue") {
+		typeName = r.PostFormValue("tipo_issue")
+	}
+	if typeName != "" {
+		t, err := s.issues.TypeByName(ctx, p.OrgID, typeName)
+		if err == nil {
+			in.TypeID = &t.ID
+		} else if !errors.Is(err, issues.ErrType) {
+			s.logErr(r, err)
+			s.issueNewAgain(w, r, ref, u, perms, draft, "issue-fallo")
+			return
+		}
+	}
 	i, err := s.issues.Create(ctx, p, convActor(u), in)
 	if err != nil {
 		if s.overLimit(w, r, err) {
@@ -702,32 +815,38 @@ type IssueVM struct {
 	CanComment  bool   // false en un issue bloqueado sin triaje
 	// CanPurgeTitles: puede eliminar títulos anteriores (borrado.go).
 	CanPurgeTitles bool
+	Salida         *Salida // cerrado por un cambio de este proyecto: en qué versión y entornos está ya
 	Lands          []issues.LandLink
 	VerifyMode     string // modo del verificador ("" si no hay); solo se lee cuando un land espera @verde
 	Live           IssueLiveVM
 	People         []issues.Candidate
 	Milestones     []issues.Milestone
+	Types          []issues.Type // solo con triaje
 	Duplicates     []issues.Issue
 	Next           string
 	Rel            issues.Relations    // padre, hijos y dependencias
 	Sub            issues.Subscription // si quien mira sigue el issue o lo silenció (solo con cuenta)
+	ToDisc         IssueToDiscVM       // convertirlo en discusión, o en cuál se convirtió (convertir_discusion.go)
 	// Transfer es de dónde vino y a dónde fue el issue si se transfirió; Targets, los proyectos a los que quien tiene triaje puede
 	// transferirlo (vacío: no hay a dónde).
 	Transfer issues.TransferInfo
 	Targets  []TransferTarget
-	Original bool // se pidió el original de un issue transferido (?original), no la redirección
+	Queue    issueQueueState // la cola de agentes; solo con triaje
+	Original bool            // se pidió el original de un issue transferido (?original), no la redirección
 
 	// Espera dice, para cada proyecto con un `fixes` que espera @verde, cómo están sus pruebas ahora (clave: LandLink.Project;
 	// vacía, el propio). Un proyecto que quien mira no puede leer no se consulta.
 	Espera map[string]esperaPruebas
 	// CanLinkName: quien mira puede vincular nombres de jig a cuentas (administra la organización).
 	CanLinkName bool
+	// Linked son los autores importados que confirmaron desde su cuenta quiénes son aquí (solo en un issue importado).
+	Linked []issueload.Link
 }
 
 // cuentaVinculadaDespues es un `fixes` que entró sin cuenta y cuyo nombre se vinculó más tarde.
 const cuentaVinculadaDespues = "sin_cuenta_al_entrar"
 
-func (s *Server) loadIssue(ctx context.Context, ref ProjectRef, u *store.User, n int) (IssueVM, error) {
+func (s *Server) loadIssue(ctx context.Context, ref ProjectRef, u *store.User, n int, req conv.PageRequest) (IssueVM, error) {
 	var vm IssueVM
 	p := convProject(ref)
 	i, err := s.issues.Load(ctx, p, n)
@@ -735,6 +854,10 @@ func (s *Server) loadIssue(ctx context.Context, ref ProjectRef, u *store.User, n
 		return vm, err
 	}
 	vm.Issue = i
+	if !i.Open() && i.ClosedByTx > 0 && i.ClosedByProjectID == uuid.Nil {
+		vm.Salida = s.salidaDe(ctx, ref, u, i.ClosedByTx)
+	}
+	vm.Autolinks = s.conv.Autolinks(ctx, ref.Project.ID)
 	vm.Perms = s.issuePerms(ctx, u, ref)
 	var rights issues.Rights
 	if u != nil {
@@ -745,6 +868,9 @@ func (s *Server) loadIssue(ctx context.Context, ref ProjectRef, u *store.User, n
 	own := isAuthor(i, u) && vm.Perms.Comment
 	vm.CanEdit = vm.Perms.Triage || (own && rights.Rewrite == nil)
 	vm.CanClose = vm.Perms.Triage || (own && (i.Open() || rights.Reopen == nil))
+	if errors.Is(rights.Reopen, issues.ErrConverted) { // convertido en discusión: tampoco con triaje
+		vm.CanClose = false
+	}
 	if own && !vm.Perms.Triage {
 		vm.NoReturn = i.Open() && errors.Is(rights.Rewrite, issues.ErrAuthorLocked)
 		vm.NeedsReason = !i.Open() && rights.Reopen == nil && rights.NeedsReason
@@ -762,9 +888,21 @@ func (s *Server) loadIssue(ctx context.Context, ref ProjectRef, u *store.User, n
 	viewer := s.viewerOf(ctx, ref, u, vm.Perms.Admin)
 	viewer.FixedDescription = rights.Rewrite != nil // sin casillas que marcar en una descripción que no puede reescribir
 	viewer.FixedComments = rights.EditComments != nil
-	if x.Conv, err = s.conv.Load(ctx, sub, viewer); err != nil {
+	// Las casillas enlazadas a un sub-issue se pintan según su estado, y se ofrece convertir las demás a quien puede abrir issues
+	// y reescribir la descripción (issues_casilla.go).
+	if vm.Rel, err = s.issues.Relations(ctx, p, n); err != nil {
 		return vm, err
 	}
+	for _, c := range vm.Rel.Children {
+		viewer.SubTasks = append(viewer.SubTasks, md.SubTask{N: uint64(c.Number), Closed: !c.Open()})
+	}
+	if vm.CanEdit && vm.Perms.Comment && (vm.Perms.Triage || s.catalogFor(ctx, ref).BlankEnabled) {
+		viewer.ConvertTask = issueBase(ref, n) + "/casilla"
+	}
+	if x.Conv, err = s.conv.LoadPage(ctx, sub, viewer, req); err != nil {
+		return vm, err
+	}
+	x.Relaciones = s.relaciones(ctx, ref, u, sub, x.Conv, i.AuthorID)
 	x.Labels = i.Labels
 	all, err := s.labels.Effective(ctx, p)
 	if err != nil {
@@ -805,10 +943,10 @@ func (s *Server) loadIssue(ctx context.Context, ref ProjectRef, u *store.User, n
 		motives[k] = motiveIn{vm.Lands[k].ProjectID, &vm.Lands[k].Motive}
 	}
 	s.titleMotivesIn(ctx, motives)
-	if vm.Rel, err = s.issues.Relations(ctx, p, n); err != nil {
+	if vm.Transfer, err = s.issues.TransferInfoOf(ctx, p, n); err != nil {
 		return vm, err
 	}
-	if vm.Transfer, err = s.issues.TransferInfoOf(ctx, p, n); err != nil {
+	if vm.ToDisc, err = s.issueToDiscVM(ctx, ref, u, i, vm.Transfer.To != nil); err != nil {
 		return vm, err
 	}
 	vm.Live = s.liveOfIssue(ctx, ref, u, i, vm.Lands)
@@ -850,6 +988,12 @@ func (s *Server) loadIssue(ctx context.Context, ref ProjectRef, u *store.User, n
 		}
 	}
 	if vm.Perms.Triage {
+		if vm.Types, err = s.issues.Types(ctx, p.OrgID); err != nil {
+			return vm, err
+		}
+		if vm.Queue.In, vm.Queue.Priority, vm.Queue.Holder, err = s.issues.Queued(ctx, i.ID); err != nil {
+			return vm, err
+		}
 		vm.People, _ = s.issues.Candidates(ctx, p)
 		vm.Milestones, _ = s.issues.Milestones(ctx, p)
 		if vm.Transfer.To == nil {
@@ -875,7 +1019,7 @@ func (s *Server) issuePage(w http.ResponseWriter, r *http.Request, ref ProjectRe
 			return
 		}
 	}
-	vm, err := s.loadIssue(ctx, ref, u, n)
+	vm, err := s.loadIssue(ctx, ref, u, n, convRequest(r))
 	if errors.Is(err, issues.ErrNotFound) {
 		s.fail(w, r, http.StatusNotFound, "Ese issue no existe", "El número #"+strconv.Itoa(n)+" no es un issue de este proyecto (puede ser una propuesta, o no existir todavía).")
 		return
@@ -894,8 +1038,42 @@ func (s *Server) issuePage(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	vm.Page = pg
 	vm.Proj = &ref
 	vm.Original = original
+	// El vínculo de un nombre vale para lo que trajo el archivo: en un issue que llegó transferido, los nombres «importado:» son
+	// los de otro proyecto y pueden ser de otra persona.
+	if names := importedAuthors(vm); vm.Transfer.From == nil && len(names) > 0 {
+		links, err := s.IssueLoads().Links(ctx, ref.Project)
+		if err != nil {
+			s.logErr(r, err) // sin ellos el issue se lee igual
+		}
+		for _, l := range links {
+			if l.Confirmed && names[l.Name] {
+				vm.Linked = append(vm.Linked, l)
+			}
+		}
+	}
 	s.touch(ref)
 	s.render(w, r, http.StatusOK, issuePageView(vm))
+}
+
+// importedAuthors son los nombres «importado:» que firman el issue o alguno de sus comentarios.
+func importedAuthors(vm IssueVM) map[string]bool {
+	names := map[string]bool{}
+	add := func(a conv.Author) {
+		if a.ID == nil && strings.HasPrefix(a.Name, issueload.Prefix) {
+			names[a.Name] = true
+		}
+	}
+	add(vm.Issue.Author)
+	for _, e := range vm.X.Conv.Entries {
+		if e.Thread == nil {
+			continue
+		}
+		add(e.Thread.Root.Author)
+		for _, c := range e.Thread.Replies {
+			add(c.Author)
+		}
+	}
+	return names
 }
 
 // issueOf carga el issue de la ruta o responde 404.
@@ -1103,7 +1281,7 @@ func (s *Server) issueState(w http.ResponseWriter, r *http.Request, ref ProjectR
 		return
 	}
 	if r.FormValue("accion") == "cerrar" && r.FormValue("por_cambio") != "" {
-		vm, verr := s.loadIssue(ctx, ref, &u, i.Number)
+		vm, verr := s.loadIssue(ctx, ref, &u, i.Number, conv.PageRequest{})
 		if verr != nil {
 			s.issueBack(w, r, ref, i, verr, "", "")
 			return
@@ -1122,7 +1300,7 @@ func (s *Server) issueState(w http.ResponseWriter, r *http.Request, ref ProjectR
 	}
 	if r.FormValue("accion") == "cerrar" && r.FormValue("sin_pruebas") != "" {
 		// Lo que la ficha no ofrece tampoco se hace por el formulario.
-		vm, verr := s.loadIssue(ctx, ref, &u, i.Number)
+		vm, verr := s.loadIssue(ctx, ref, &u, i.Number, conv.PageRequest{})
 		if verr != nil {
 			s.issueBack(w, r, ref, i, verr, "", "")
 			return
@@ -1267,6 +1445,9 @@ func (s *Server) issueKind(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	if err == nil && r.FormValue("tipo") != "" {
 		err = s.issues.SetKind(r.Context(), convProject(ref), i.Number, convActor(u), r.FormValue("tipo"))
 	}
+	if err == nil && r.PostForm.Has("tipo_issue") { // vacío: quitarlo
+		err = s.issues.SetType(r.Context(), convProject(ref), i.Number, convActor(u), r.PostFormValue("tipo_issue"))
+	}
 	s.issueBack(w, r, ref, i, err, "", "")
 }
 
@@ -1396,6 +1577,8 @@ func (s *Server) issueBulk(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		a.Value = r.FormValue("valor-padre")
 	case "bloqueado-por":
 		a.Value = r.FormValue("valor-bloqueador")
+	case "cola":
+		a.Value = r.FormValue("valor-prioridad")
 	}
 	if a.Do == "padre" || a.Do == "bloqueado-por" {
 		if _, good := issueRef(a.Value); !good { // sin destino válido no se toca nada y la selección se queda
@@ -1427,6 +1610,10 @@ func (s *Server) issueBulk(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		a.Do = "parent"
 	case "bloqueado-por":
 		a.Do = "blocked_by"
+	case "cola":
+		a.Do = "queue"
+	case "sacar-cola":
+		a.Do = "dequeue"
 	}
 	res := s.issues.Bulk(ctx, convProject(ref), nums, convActor(u), a)
 	if a.Do == "parent" || a.Do == "blocked_by" {
@@ -1438,6 +1625,9 @@ func (s *Server) issueBulk(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	code := "lote-ok"
 	if len(res.Failed) > 0 || (len(res.Skipped) > 0 && len(res.Done) > 0) {
 		code = "lote-parcial"
+	}
+	if a.Do == "queue" || a.Do == "dequeue" {
+		code = bulkQueueFlash(a.Do, res) // issues_lote.go
 	}
 	s.setFlash(w, code)
 	http.Redirect(w, r, back, http.StatusSeeOther)
@@ -1476,6 +1666,9 @@ type BoardCol struct {
 	Rest int    `json:"resto,omitempty"`
 	More string `json:"mas,omitempty"`
 	All  string `json:"todas,omitempty"`
+	// Tableros de planificación: límite de la columna y cuántos de sus ítems deja fuera el filtro (cuentan para el límite).
+	Max int `json:"limite,omitempty"`
+	Out int `json:"fuera,omitempty"`
 }
 
 // BoardData es lo que se entrega a la isla.
@@ -1488,6 +1681,10 @@ type BoardData struct {
 	Can   bool        `json:"puede"`
 	// Order dice que las tarjetas se pueden reordenar dentro de una columna (el servidor guarda el orden manual).
 	Order bool `json:"ordena,omitempty"`
+	// Select pone una casilla en cada tarjeta, para cambiar varias a la vez (tableros de planificación).
+	Select bool `json:"marca,omitempty"`
+	// New es el formulario «Añadir aquí» de cada columna; nil si quien mira no puede añadir.
+	New *BoardNew `json:"nuevo,omitempty"`
 }
 
 // IssueBoardVM es el dato de la página del tablero.
@@ -1559,6 +1756,9 @@ func (s *Server) issueBoard(w http.ResponseWriter, r *http.Request, ref ProjectR
 			c.Reason = issues.ReasonLabel(i.CloseReason)
 		}
 		c.SubDone, c.SubTotal = i.SubClosed, i.SubTotal
+		if i.Type != "" {
+			c.Extras = append(c.Extras, i.Type)
+		}
 		if i.Blocked() {
 			c.Blocked = i.OpenBlockers
 		}
@@ -1856,7 +2056,36 @@ func (s *Server) milestoneDelete(w http.ResponseWriter, r *http.Request, ref Pro
 	http.Redirect(w, r, ref.Base()+"/hitos", http.StatusSeeOther)
 }
 
-// issueOpened es el hecho «se abrió un issue»: no avisa a nadie, sale por webhook.
+// securityLabels son los nombres de etiqueta con los que un issue nuevo avisa al momento a quien mantiene.
+var securityLabels = []string{"seguridad", "security"}
+
+// issueNotice es el hecho «se abrió un issue» con lo que necesita el aviso a quien mantiene: el enlace, el día del resumen, a
+// quién no avisar (quien lo abrió) y si corre prisa. Si las etiquetas no se pueden leer, va al resumen.
+func (s *Server) issueNotice(ctx context.Context, p conv.Project, actor conv.Actor, number int, labelIDs []uuid.UUID) notify.Event {
+	ev := issueOpened(p, actor, number, labelIDs)
+	ev.Href = p.Base() + "/issues/" + strconv.Itoa(number)
+	ev.Data["day"] = time.Now().UTC().Format(time.DateOnly)
+	if actor.UserID != nil {
+		ev.Except = []uuid.UUID{*actor.UserID}
+	}
+	if len(labelIDs) == 0 {
+		return ev
+	}
+	all, err := s.labels.Effective(ctx, p)
+	if err != nil {
+		slog.Warn("avisos: no se pudieron leer las etiquetas del issue", "proyecto", p.Slug, "issue", number, "error", err)
+		return ev
+	}
+	for _, l := range all {
+		if slices.Contains(labelIDs, l.ID) && slices.ContainsFunc(securityLabels, func(n string) bool { return strings.EqualFold(n, l.Name) }) {
+			ev.Data["urgent"] = true
+			ev.Body = "Lleva la etiqueta «" + l.Name + "»."
+		}
+	}
+	return ev
+}
+
+// issueOpened es el hecho «se abrió un issue»: sale por webhook y avisa a quien mantiene.
 func issueOpened(p conv.Project, actor conv.Actor, number int, labelIDs []uuid.UUID) notify.Event {
 	ids := make([]string, len(labelIDs))
 	for i, id := range labelIDs {

@@ -77,6 +77,9 @@ func RevokeAccess(ctx context.Context, q *store.Queries, c Cut) (CutDone, error)
 	}
 	var grants []uuid.UUID
 	if c.Org == nil {
+		if err = q.DeleteRecoveryEmailCodesOfUser(ctx, c.User); err != nil {
+			return d, err
+		}
 		if d.Sessions, err = q.CortarSesiones(ctx, ids); err != nil {
 			return d, err
 		}

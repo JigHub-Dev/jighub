@@ -66,3 +66,29 @@ func TestSearchSaysMarksAreCapped(t *testing.T) {
 		t.Errorf("con marcas recortadas dice %q", got)
 	}
 }
+
+// Poner al día el índice de un árbol grande aparta según sus archivos, y lo que pide cabe aun con la búsqueda y una lista entera
+// ya tomadas, con el reparto de un servidor de 896 MiB: si no cupiera, el árbol no saldría nunca de «indexando».
+func TestSearchIndexReservesByFiles(t *testing.T) {
+	m := tope.NewMemory(tope.MinTotal)
+	if got := indexExtra(indexFreeFiles, m); got != 0 {
+		t.Errorf("un árbol corriente aparta %d de más", got)
+	}
+	ctx := tope.WithOrigin(authz.WithActor(context.Background(), func() authz.Actor { return authz.Actor{ID: uuid.New()} }), "192.0.2.1")
+	_, search, err := m.TryReserve(ctx, searchMemory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer search()
+	list, ok := m.TryLend(codesearch.ListLimit(m))
+	if !ok {
+		t.Fatal("no cabe la lista")
+	}
+	defer list()
+	extra := indexExtra(190_000, m)
+	index, ok := m.TryLend(extra)
+	if extra <= 0 || !ok {
+		t.Fatalf("190 000 archivos piden %d y no caben", extra)
+	}
+	index()
+}

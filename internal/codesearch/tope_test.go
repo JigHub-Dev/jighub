@@ -172,3 +172,20 @@ func TestSearchQueue(t *testing.T) {
 	}
 	done()
 }
+
+// La negativa por tiempo gastado dice cuánto cabe y cuánto falta.
+func TestSearchBudgetSaysHowLong(t *testing.T) {
+	who, now := uuid.New(), time.Now()
+	charge(who, now.Add(-budgetTime), now)
+	d := budgetWait(who, now)
+	if d <= 0 || d > budgetWindow {
+		t.Fatalf("espera: %v", d)
+	}
+	var err error = overTime{d}
+	if !errors.Is(err, ErrQuota) || tope.RetryIn(err) != d {
+		t.Fatalf("%v: %v", err, tope.RetryIn(err))
+	}
+	if hint := QuotaHint(err); !strings.Contains(hint, "30 s de búsqueda por minuto") || !strings.Contains(hint, "dentro de "+tope.Wait(d)) {
+		t.Fatal(hint)
+	}
+}

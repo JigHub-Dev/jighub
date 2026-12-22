@@ -1,0 +1,17 @@
+{
+  "titulos": ["Sección", "Año nuevo", "Sección", "¿Qué es?", "U turn"],
+  "ids": ["u-seccion", "u-ano-nuevo", "u-seccion-1", "u-que-es", "u-u-turn"],
+  "casos": [
+    { "enlace": "#sección", "wiki": "#secci%C3%B3n", "readme": "#u-secci%C3%B3n", "llega": "u-seccion" },
+    { "enlace": "#Sección", "wiki": "#Secci%C3%B3n", "readme": "#u-Secci%C3%B3n", "llega": "u-seccion" },
+    { "enlace": "#seccion", "wiki": "#seccion", "readme": "#u-seccion", "llega": "u-seccion" },
+    { "enlace": "#sección-1", "wiki": "#secci%C3%B3n-1", "readme": "#u-secci%C3%B3n-1", "llega": "u-seccion-1" },
+    { "enlace": "#seccion-1", "wiki": "#seccion-1", "readme": "#u-seccion-1", "llega": "u-seccion-1" },
+    { "enlace": "#año-nuevo", "wiki": "#a%C3%B1o-nuevo", "readme": "#u-a%C3%B1o-nuevo", "llega": "u-ano-nuevo" },
+    { "enlace": "#AÑO-NUEVO", "wiki": "#A%C3%91O-NUEVO", "readme": "#u-A%C3%91O-NUEVO", "llega": "u-ano-nuevo" },
+    { "enlace": "#¿qué-es?", "wiki": "#%C2%BFqu%C3%A9-es?", "readme": "#u-%C2%BFqu%C3%A9-es?", "llega": "u-que-es" },
+    { "enlace": "#u-turn", "wiki": "#u-turn", "readme": "#u-turn", "llega": "u-u-turn" },
+    { "enlace": "#U-Turn", "wiki": "#U-Turn", "readme": "#u-U-Turn", "llega": "u-u-turn" },
+    { "enlace": "#no-está", "wiki": "#no-est%C3%A1", "readme": "#u-no-est%C3%A1", "llega": null }
+  ]
+}

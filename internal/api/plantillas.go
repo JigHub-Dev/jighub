@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -21,6 +22,7 @@ type issueTemplateJSON struct {
 	About       string                   `json:"about"`
 	TitlePrefix string                   `json:"title_prefix"`
 	Kind        string                   `json:"kind"`
+	Type        string                   `json:"type,omitempty"` // tipo de issue que fija
 	Labels      []string                 `json:"labels"`
 	Assignees   []string                 `json:"assignees"`
 	Body        string                   `json:"body"` // texto inicial de `body`; vacío con formulario
@@ -35,6 +37,10 @@ type issueTemplateFieldJSON struct {
 	Required    bool     `json:"required"`
 	Options     []string `json:"options"`
 	Multiple    bool     `json:"multiple"`
+	// RequiredOptions: casillas que hay que mandar marcadas. Value: lo que la web trae puesto; por API se manda en `fields`
+	// como cualquier respuesta, o no va.
+	RequiredOptions []string `json:"required_options"`
+	Value           string   `json:"value"`
 }
 
 type issueCatalogJSON struct {
@@ -51,6 +57,7 @@ type issueNewIn struct {
 	Labels    *[]string      `json:"labels,omitempty"`
 	Assignees *[]string      `json:"assignees,omitempty"`
 	Milestone *string        `json:"milestone,omitempty"` // título
+	Type      *string        `json:"type,omitempty"`      // tipo de issue por nombre (con `project.land`)
 	Template  *string        `json:"template,omitempty"`
 	Fields    map[string]any `json:"fields,omitempty"`
 }
@@ -76,12 +83,13 @@ func (a *API) issueTemplates(w http.ResponseWriter, r *http.Request, c caller) {
 	cat := a.catalog(r.Context(), p)
 	out := issueCatalogJSON{BlankEnabled: cat.BlankEnabled, Templates: []issueTemplateJSON{}}
 	for _, t := range cat.Templates {
-		j := issueTemplateJSON{Template: t.Slug, Name: t.Name, About: t.About, TitlePrefix: t.Title, Kind: t.Kind,
+		j := issueTemplateJSON{Template: t.Slug, Name: t.Name, About: t.About, TitlePrefix: t.Title, Kind: t.Kind, Type: t.Type,
 			Labels: append([]string{}, t.Labels...), Assignees: append([]string{}, t.Assignees...), Body: t.Body, Fields: []issueTemplateFieldJSON{}}
 		for _, f := range t.Fields {
 			if f.Answerable() {
 				j.Fields = append(j.Fields, issueTemplateFieldJSON{ID: f.ID, Type: f.Type, Label: f.Label, Description: f.Description,
-					Required: f.Required, Options: append([]string{}, f.Options...), Multiple: f.Multiple})
+					Required: f.Required, Options: append([]string{}, f.Options...), Multiple: f.Multiple,
+					RequiredOptions: append([]string{}, f.RequiredOptions...), Value: f.Value})
 			}
 		}
 		out.Templates = append(out.Templates, j)
@@ -162,6 +170,15 @@ func (a *API) useTemplate(w http.ResponseWriter, r *http.Request, p store.Projec
 			return false
 		}
 		ci.Assignees = t.AssigneesAmong(people)
+	}
+	if t.Type != "" { // uno que la organización no tiene se deja fuera
+		typ, err := a.iss.Issues.TypeByName(r.Context(), cp.OrgID, t.Type)
+		if err == nil {
+			ci.TypeID = &typ.ID
+		} else if !errors.Is(err, issues.ErrType) {
+			a.failIssue(w, err)
+			return false
+		}
 	}
 	return true
 }

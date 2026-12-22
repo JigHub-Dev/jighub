@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/db"
+	"jighub/internal/purgados"
 	"jighub/internal/store"
 )
 
@@ -40,6 +41,8 @@ var (
 	ErrBadPending = errors.New("un comentario pendiente solo puede ser un comentario nuevo sobre una línea del diff")
 	// ErrNoPending: no hay nada que enviar.
 	ErrNoPending = errors.New("no tienes comentarios pendientes en este cambio")
+	// ErrNotYourThread: un agente intentó resolver o reabrir un hilo que no abrió (SetResolved).
+	ErrNotYourThread = errors.New("un agente solo resuelve o reabre los hilos que abrió él: en este puede contestar («hecho en @N») y lo cierra quien lo abrió o quien revisa")
 )
 
 // MaxBody es el tope de un comentario o descripción, en bytes.
@@ -160,6 +163,9 @@ type Service struct {
 	// PurgeEnabled elimina de verdad lo borrado (purga.go): con él, un borrado sigue contando en la cuota hasta que se
 	// elimina; sin él, la cuota vuelve al borrar y nada se elimina.
 	PurgeEnabled bool
+	// Purged es la lista, fuera de la base, de lo eliminado para siempre: cada eliminación la anota (internal/purgados). Nil:
+	// no se anota.
+	Purged *purgados.List
 }
 
 // Tipos de escritura para los topes.
@@ -304,6 +310,8 @@ func (s *Service) occurred(ctx context.Context, o Occurrence) {
 func New(pool *pgxpool.Pool, q store.Querier) *Service {
 	s := &Service{pool: pool, q: q, kinds: map[string]Kind{}}
 	s.Register(landKind())
+	s.Register(wikiKind()) // aquí, para que todo quien tenga el servicio rechace editarlas por los caminos genéricos
+	s.Register(releaseKind())
 	return s
 }
 

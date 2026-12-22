@@ -22,16 +22,18 @@ type CtxLine struct {
 	Old  int    `json:"old,omitempty"`
 	New  int    `json:"new,omitempty"`
 	Text string `json:"text"`
-	Sel  bool   `json:"sel,omitempty"` // la línea comentada
+	Sel  bool   `json:"sel,omitempty"` // una de las líneas comentadas
 }
 
-// Anchor ubica un comentario en el diff de un land: archivo, lado (`old` o `new`) y número de línea, con su contexto.
+// Anchor ubica un comentario en el diff de un land: archivo, lado (`old` o `new`) y número de línea, con su contexto. Sobre un
+// rango, Start es la primera línea y Line la última; 0 (o igual a Line), una sola.
 type Anchor struct {
-	Tx   uint64
-	Path string
-	Side string
-	Line int
-	Ctx  []CtxLine
+	Tx    uint64
+	Path  string
+	Side  string
+	Start int
+	Line  int
+	Ctx   []CtxLine
 }
 
 // CommentInput es lo que hace falta para escribir un comentario.
@@ -59,7 +61,7 @@ func (s *Service) AddComment(ctx context.Context, sub Subject, actor Actor, in C
 	if err := s.Writable(ctx, sub); err != nil {
 		return store.ConvComment{}, err
 	}
-	if in.Pending && (sub.Kind != "land" || actor.Kind != "user" || actor.UserID == nil || in.Anchor == nil || in.ThreadID != nil) {
+	if in.Pending && (sub.Kind != "land" && sub.Kind != "proposal" || actor.Kind != "user" || actor.UserID == nil || in.Anchor == nil || in.ThreadID != nil) {
 		return store.ConvComment{}, ErrBadPending
 	}
 	var refs *reading
@@ -87,6 +89,13 @@ func (s *Service) AddComment(ctx context.Context, sub Subject, actor Actor, in C
 			if a.Path == "" || a.Line < 1 || (a.Side != "old" && a.Side != "new") {
 				return ErrBadAnchor
 			}
+			start, err := RangeStart(a.Start, a.Line)
+			if err != nil {
+				return err
+			}
+			if start > 0 {
+				p.AnchorStart = ptr(int32(start))
+			}
 			ctxJSON, _ := json.Marshal(clipContext(a.Ctx))
 			p.AnchorTx, p.AnchorPath, p.AnchorSide, p.AnchorLine, p.AnchorCtx = ptr(int64(a.Tx)), &a.Path, &a.Side, ptr(int32(a.Line)), ctxJSON
 		}
@@ -111,6 +120,11 @@ func (s *Service) AddComment(ctx context.Context, sub Subject, actor Actor, in C
 		}
 		if actor.UserID != nil {
 			if err := s.autoSubscribe(ctx, q, sub, *actor.UserID, ReasonComment); err != nil {
+				return err
+			}
+		}
+		if sub.Kind == "land" && actor.Kind == "agent" {
+			if err := s.noticeConcerns(ctx, q, sub, c, actor, body); err != nil {
 				return err
 			}
 		}
@@ -146,6 +160,9 @@ func (s *Service) AddComment(ctx context.Context, sub Subject, actor Actor, in C
 	if err == nil && !in.Pending {
 		cid := out.ID
 		s.occurred(ctx, Occurrence{Subject: sub, Actor: actor, Kind: "comment", CommentID: &cid, Body: body})
+		if sub.Kind == "discussion" {
+			s.noticeDiscussionFollowers(ctx, sub, actor, out)
+		}
 	}
 	return out, err
 }
@@ -167,6 +184,66 @@ func clipContext(lines []CtxLine) []CtxLine {
 		out[i] = l
 	}
 	return out
+}
+
+// noticeConcerns avisa de lo que un agente contesta en un cambio a quien puso cada reparo que sigue abierto y no es suyo: el
+// agente no puede cerrarlo (review.Resolve) y así quien lo puso se entera para hacerlo. De un agente se enteran él, por su
+// nombre, y quien responde por él. Quien ya recibió aviso de este comentario no recibe otro.
+func (s *Service) noticeConcerns(ctx context.Context, q *store.Queries, sub Subject, c store.ConvComment, actor Actor, body string) error {
+	tx, err := strconv.ParseInt(sub.Key, 10, 64)
+	if err != nil {
+		return ErrBadSubject
+	}
+	rows, err := q.ListReviews(ctx, store.ListReviewsParams{ProjectID: sub.Project.ID, Tx: tx})
+	if err != nil {
+		return err
+	}
+	send := func(user *uuid.UUID, agent *string) error {
+		if user != nil {
+			if actor.UserID != nil && *actor.UserID == *user || !s.reads(ctx, *user, sub.Project.ID) {
+				return nil
+			}
+			if muted, err := s.isMuted(ctx, q, sub, *user); err != nil || muted {
+				return err
+			}
+		}
+		_, err := s.notice(ctx, q, actor, outgoing{InsertNoticeParams: store.InsertNoticeParams{
+			RecipientUserID: user, RecipientAgent: agent, ProjectID: sub.Project.ID, Kind: "reply", SubjectKind: sub.Kind, SubjectKey: sub.Key,
+			CommentID: &c.ID, FromName: actor.Name, Excerpt: md.Excerpt(body, 160),
+		}})
+		return err
+	}
+	for _, r := range rows {
+		if r.State != "concern" || r.ResolvedAt.Valid || r.ReviewerID != nil && actor.UserID != nil && *r.ReviewerID == *actor.UserID {
+			continue
+		}
+		if r.ReviewerKind != "agent" {
+			if r.ReviewerID != nil {
+				if err := send(r.ReviewerID, nil); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if name := r.ReviewerName; name != actor.Name {
+			if err := send(nil, &name); err != nil {
+				return err
+			}
+		}
+		if r.ReviewerID == nil {
+			continue
+		}
+		u, err := q.GetUser(ctx, *r.ReviewerID)
+		if err != nil {
+			return err
+		}
+		if u.ResponsibleUserID != nil {
+			if err := send(u.ResponsibleUserID, nil); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // noticeAuthor avisa a quien abrió un issue de un comentario nuevo que no va en un hilo: es una respuesta a lo suyo. Si el
@@ -416,12 +493,17 @@ func (s *Service) RetireMoved(ctx context.Context, q *store.Queries, old store.C
 	return q.SetMovedTo(ctx, store.SetMovedToParams{ID: old.ID, MovedTo: copy})
 }
 
-// SetResolved marca un hilo como resuelto (o lo reabre).
+// SetResolved marca un hilo como resuelto (o lo reabre). Un agente solo el que abrió él (ErrNotYourThread), tampoco con
+// WithModerator: con «exigir conversaciones resueltas», cerrar lo que señaló otro sería quitarse de en medio la revisión de su
+// propio cambio. Es el único sitio que escribe resolved_at: la regla vale para todas las rutas.
 func (s *Service) SetResolved(ctx context.Context, threadID uuid.UUID, resolved bool, actor Actor) error {
 	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		c, err := q.GetComment(ctx, threadID)
 		if err != nil || c.ThreadID != nil || c.Role != "comment" || c.PendingBy != nil {
 			return ErrNotFound
+		}
+		if actor.Kind == "agent" && (actor.UserID == nil || c.AuthorID == nil || *c.AuthorID != *actor.UserID) {
+			return ErrNotYourThread
 		}
 		if err := s.Writable(ctx, subjectOf(c)); err != nil {
 			return err
@@ -763,14 +845,22 @@ func (s *Service) afterWrite(ctx context.Context, q *store.Queries, sub Subject,
 	if err := s.storeRefs(ctx, q, sub, &c.ID, toks); err != nil {
 		return err
 	}
+	if err := attachImages(ctx, q, sub, c, actor, body); err != nil {
+		return err
+	}
+	orgSlug, err := teamOrg(ctx, q, sub, toks)
+	if err != nil {
+		return err
+	}
 	var handles []string
 	for _, t := range toks {
-		if t.Kind == md.TokMention && !prev[t.Key()] {
+		// `@org/equipo` de esta organización nombra al equipo, no a una cuenta o a un agente que se llame como ella.
+		if t.Kind == md.TokMention && !t.Quoted && (t.Team == "" || t.Name != orgSlug) && !prev[t.Key()] {
 			handles = append(handles, t.Name)
 		}
 	}
 	if len(handles) == 0 {
-		return nil
+		return s.mentionTeams(ctx, q, sub, c, actor, body, toks, prev)
 	}
 	users, err := q.UsersByHandles(ctx, handles)
 	if err != nil {
@@ -800,6 +890,9 @@ func (s *Service) afterWrite(ctx context.Context, q *store.Queries, sub Subject,
 			return err
 		}
 	}
+	if err := s.mentionTeams(ctx, q, sub, c, actor, body, toks, prev); err != nil {
+		return err
+	}
 	var rest []string
 	for _, h := range handles {
 		if !isUser[h] {
@@ -826,6 +919,28 @@ func (s *Service) afterWrite(ctx context.Context, q *store.Queries, sub Subject,
 		}
 	}
 	return nil
+}
+
+// target dice a qué tipo de sujeto apunta una referencia y si existe. Issues y propuestas comparten la numeración: un `#7`
+// (kind «issue») es uno u otro.
+func (s *Service) target(ctx context.Context, q store.Querier, kind string, project uuid.UUID, key string) (Kind, bool, error) {
+	names := []string{kind}
+	if kind == "issue" {
+		names = append(names, "proposal")
+	}
+	for _, name := range names {
+		k, ok := s.KindOf(name)
+		if !ok {
+			continue
+		}
+		if k.Exists == nil {
+			return k, true, nil
+		}
+		if ex, err := k.Exists(ctx, q, project, key); err != nil || ex {
+			return k, ex, err
+		}
+	}
+	return Kind{}, false, nil
 }
 
 // storeRefs guarda como referencias cruzadas los `@N`, `#N` y `proyecto@N` que apuntan a algo que existe.
@@ -865,25 +980,16 @@ func (s *Service) storeRefs(ctx context.Context, q *store.Queries, sub Subject, 
 			target = p.ID
 		}
 		key := strconv.FormatUint(t.Num, 10)
-		if target == sub.Project.ID && kind == sub.Kind && key == sub.Key {
-			continue // no se referencia a sí mismo
+		k, ok, err := s.target(ctx, q, kind, target, key)
+		if err != nil {
+			return err
 		}
-		k, ok := s.KindOf(kind)
-		if !ok {
-			continue
-		}
-		if k.Exists != nil {
-			ex, err := k.Exists(ctx, q, target, key)
-			if err != nil {
-				return err
-			}
-			if !ex {
-				continue
-			}
+		if !ok || target == sub.Project.ID && k.Name == sub.Kind && key == sub.Key {
+			continue // no existe, o se referencia a sí mismo
 		}
 		if err := q.InsertRef(ctx, store.InsertRefParams{
 			ProjectID: sub.Project.ID, SourceKind: sub.Kind, SourceKey: sub.Key, CommentID: commentID,
-			TargetProjectID: target, TargetKind: kind, TargetKey: key,
+			TargetProjectID: target, TargetKind: k.Name, TargetKey: key,
 		}); err != nil {
 			return err
 		}
@@ -892,3 +998,14 @@ func (s *Service) storeRefs(ctx context.Context, q *store.Queries, sub Subject, 
 }
 
 var uuidNil = uuid.UUID{}
+
+// NotifyProposalReviewRequest avisa a userID de que le pidieron revisar una propuesta. Es el mismo aviso que el de un land, sin
+// solicitud en review_requests (esa tabla es por @N): quién puede recibirlo y los topes los aplica notice.
+func (s *Service) NotifyProposalReviewRequest(ctx context.Context, sub Subject, userID uuid.UUID, from Actor, excerpt string) error {
+	n := outgoing{InsertNoticeParams: store.InsertNoticeParams{RecipientUserID: &userID, ProjectID: sub.Project.ID,
+		Kind: "review_request", SubjectKind: sub.Kind, SubjectKey: sub.Key, FromName: from.Name, Excerpt: md.Excerpt(excerpt, 160)}}
+	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		_, err := s.notice(ctx, q, from, n)
+		return err
+	})
+}

@@ -23,7 +23,7 @@ func shellWord(s string) string {
 type Encargo struct {
 	Text        string
 	HiddenBody  bool // se quitó texto oculto de la descripción
-	HiddenOther bool // se quitó texto oculto del título o del nombre del autor
+	HiddenOther bool // se quitó texto oculto del título, del nombre del autor o del agente
 }
 
 // Brief es el encargo que una persona pega a un agente: qué issue, cómo tomarlo con jig y cómo cerrarlo. Se basta solo (no
@@ -34,7 +34,8 @@ type Encargo struct {
 func Brief(ctx context.Context, agent, jigProject, url string, i Issue, raw string, pruebas jigd.Pruebas) Encargo {
 	title, hiddenTitle := VisibleLine(i.Title)
 	author, hiddenAuthor := VisibleLine(i.Author.Name)
-	project := url // la de la ficha sin «/issues/N»
+	agent, hiddenAgent := VisibleLine(agent) // va en las instrucciones: ni letras de relleno invisibles ni saltos
+	project := url                           // la de la ficha sin «/issues/N»
 	if k := strings.LastIndex(url, "/issues/"); k >= 0 {
 		project = url[:k]
 	}
@@ -43,6 +44,12 @@ func Brief(ctx context.Context, agent, jigProject, url string, i Issue, raw stri
 		body = "(La descripción no va aquí porque no se pudo pintar. Léela en " + url + ")"
 	}
 	data := "Autor: " + author + "\nTítulo: " + title
+	hiddenType := false
+	if i.Type != "" {
+		var kind string
+		kind, hiddenType = VisibleLine(i.Type)
+		data += "\nTipo: " + kind
+	}
 	if body != "" {
 		data += "\n\n" + body
 	}
@@ -63,5 +70,5 @@ func Brief(ctx context.Context, agent, jigProject, url string, i Issue, raw stri
 	}
 	fmt.Fprintf(&b, "%s. Ficha: %s\n\n", cuando, url)
 	b.WriteString(Envelope(data))
-	return Encargo{Text: b.String(), HiddenBody: hiddenBody, HiddenOther: hiddenTitle || hiddenAuthor}
+	return Encargo{Text: b.String(), HiddenBody: hiddenBody, HiddenOther: hiddenTitle || hiddenAuthor || hiddenAgent || hiddenType}
 }

@@ -73,7 +73,7 @@ templ ssoWallPage(vm SSOWallVM) {
 				<div class="acciones">
 					@ssoEnterButton(vm.Org, "primario")
 				</div>
-				<p class="mut">Tus tokens siguen valiendo; solo la sesión del navegador se pide de nuevo.</p>
+				<p class="mut">Tus tokens no dependen de esta sesión: se autorizan una vez en <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/autorizaciones") }>tus tokens en la organización</a>.</p>
 				if vm.CanTurnOff {
 					<p class="mut">Eres dueño de la organización: también puedes <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad/sso") }>cambiar la política</a>.</p>
 				}
@@ -342,7 +342,7 @@ templ ssoRequired(vm SSOSettingsVM) {
 				@ui.Pill("neutro", "Apagado")
 			}
 		</h2>
-		<p class="mut">Con esto encendido, los miembros solo abren los proyectos y las páginas de la organización con una sesión que entró por tu proveedor hace menos de { itoaN(int(vm.State.Connection.SessionHours)) } horas. Entrar con passkey, GitHub o Google deja de bastar para esta organización (sí vale para el resto de jighub). Los tokens que ya existen siguen valiendo hasta que vencen o los revoques: la política es sobre la sesión del navegador.</p>
+		<p class="mut">Con esto encendido, los miembros solo abren los proyectos y las páginas de la organización con una sesión que entró por tu proveedor hace menos de { itoaN(int(vm.State.Connection.SessionHours)) } horas. Entrar con passkey, GitHub o Google deja de bastar para esta organización (sí vale para el resto de jighub). Los tokens personales, las aplicaciones y las sesiones de terminal de los miembros dejan de valer aquí hasta que cada dueño los autorice con su inicio de sesión único; reciben un aviso. Los agentes de la organización y CI no cambian.</p>
 		if !vm.State.Required && vm.State.CallerIsMember && !vm.State.CallerHasSession {
 			@ui.Flash("aviso", "Para encenderlo tienes que haber entrado tú con inicio de sesión único: si no, te quedarías fuera. Entra ahora y vuelve aquí.")
 			<div class="form-acciones">

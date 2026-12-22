@@ -30,6 +30,12 @@ func bounded(w http.ResponseWriter, r *http.Request) (*http.Request, context.Can
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		d = readDeadline
 	}
+	if r.Method == http.MethodPost && IsIssueArchiveUpload(r.URL.EscapedPath()) {
+		d = issueUploadDeadline
+	}
+	if r.Method == http.MethodPost && IsReleaseAssetUpload(r.URL.EscapedPath()) {
+		d = issueUploadDeadline // el mismo plazo: es otro archivo grande
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), d)
 	return r.WithContext(ctx), cancel, true
 }

@@ -21,7 +21,14 @@ code { font-family: var(--mono); font-size: .9em }
 .salto:focus { left: 16px; top: 16px; z-index: 9; background: var(--boton); color: var(--boton-letra); padding: 10px 14px }
 
 .cab { position: absolute; z-index: 3; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between; padding: 16px var(--margen) }
-.nombre { font: 400 32px/1 var(--titulo); text-decoration: none; min-height: 44px; display: flex; align-items: center }
+.nombre { min-height: 44px; display: flex; align-items: center }
+/* Aviso de la instalación: una franja arriba. La cabecera, absoluta, queda a continuación y no encima. */
+.aviso-instalacion { display: flex; align-items: center; gap: 12px; padding: 6px var(--margen); border-bottom: 1px solid var(--linea); font-size: 15px }
+.aviso-instalacion ~ .cab { top: auto }
+.aviso-instalacion p { flex: 1; margin: 0; overflow-wrap: anywhere }
+.aviso-instalacion a { color: inherit }
+.aviso-instalacion .i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5 }
+.aviso-instalacion button { display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer }
 .cab nav { display: flex; align-items: center; gap: 28px }
 .enlace { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: var(--letra-2) }
 .enlace:hover { color: var(--letra); text-decoration: underline; text-underline-offset: 4px }
@@ -99,7 +106,7 @@ h2 { margin: 0; font: 400 clamp(34px, 4vw, 58px)/1.06 var(--titulo); letter-spac
 }
 @media (max-width: 760px) {
   .ancla { display: none !important }
-  .cab { padding: 10px 16px } .nombre { font-size: 28px }
+  .cab { padding: 10px 16px } .nombre svg { width: 101px; height: 30px }
   .portada { padding-top: 68px }
   h1 { font-size: clamp(36px, 10.6vw, 56px) }
   .texto p { margin-top: 12px }

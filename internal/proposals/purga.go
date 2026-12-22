@@ -23,6 +23,7 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/issues"
+	"jighub/internal/purgados"
 	"jighub/internal/store"
 )
 
@@ -301,30 +302,14 @@ func (s *Service) PurgeTitle(ctx context.Context, p store.Project, number int, e
 		} else if err := q.CloseTargetPurgeRequests(ctx, store.CloseTargetPurgeRequestsParams{ProjectID: p.ID, Target: ask.Target}); err != nil {
 			return err
 		}
-		// Cada vez que se puso sin subir una versión se le cobró a quien lo puso (Rewrite).
-		var paid []uuid.UUID
-		for i, e := range events {
-			data, changed := renamed[i], false
-			if t, _ := data["to"].(string); t == title && e.ChargedTo != nil {
-				paid = append(paid, *e.ChargedTo)
-			}
-			for _, f := range titleFields {
-				if t, _ := data[f].(string); t == title {
-					delete(data, f)
-					data[f+"_purged"] = true
-					changed = true
-				}
-			}
-			if !changed {
-				continue
-			}
-			b, err := json.Marshal(data)
-			if err != nil {
-				return err
-			}
-			if err := q.SetEventData(ctx, store.SetEventDataParams{ID: e.ID, Data: b}); err != nil {
-				return err
-			}
+		// Cuándo estuvo puesto, para la lista de lo eliminado: antes de quitarlo de los eventos.
+		gone, err := purgados.TitleEntries(purgados.ProposalTitle, p.ID, number, row.CreatedAt.Time, row.Title, events, title)
+		if err != nil {
+			return err
+		}
+		paid, err := dropTitle(ctx, q, events, title)
+		if err != nil {
+			return err
 		}
 		if err := scrubTitleCopies(ctx, q, p.ID, number, title); err != nil {
 			return err
@@ -342,7 +327,7 @@ func (s *Service) PurgeTitle(ctx context.Context, p store.Project, number int, e
 				return err
 			}
 		}
-		return nil
+		return s.conv.Purged.Record(ctx, q, gone...) // lo último antes de confirmar
 	})
 	if err == nil && pending != nil {
 		if pending.New {
@@ -481,4 +466,87 @@ func scrubReversions(ctx context.Context, q store.Querier, project uuid.UUID, tx
 		}
 	}
 	return nil
+}
+
+// dropTitle quita title de los «renamed» events y devuelve a quién se le cobró cada vez que se puso sin subir una versión
+// (Rewrite).
+func dropTitle(ctx context.Context, q store.Querier, events []store.ConvEvent, title string) ([]uuid.UUID, error) {
+	var paid []uuid.UUID
+	for _, e := range events {
+		data := map[string]any{}
+		if err := json.Unmarshal(e.Data, &data); err != nil {
+			return nil, err
+		}
+		changed := false
+		if t, _ := data["to"].(string); t == title && e.ChargedTo != nil {
+			paid = append(paid, *e.ChargedTo)
+		}
+		for _, f := range titleFields {
+			if t, _ := data[f].(string); t == title {
+				delete(data, f)
+				data[f+"_purged"] = true
+				changed = true
+			}
+		}
+		if !changed {
+			continue
+		}
+		b, err := json.Marshal(data)
+		if err != nil {
+			return nil, err
+		}
+		if err := q.SetEventData(ctx, store.SetEventDataParams{ID: e.ID, Data: b}); err != nil {
+			return nil, err
+		}
+	}
+	return paid, nil
+}
+
+// ReapplyTitle vuelve a eliminar, en una base restaurada, el título que dice la línea e de la lista de lo eliminado
+// (issues.ReapplyTitle). Solo lo llama el arranque.
+func (s *Service) ReapplyTitle(ctx context.Context, p store.Project, e purgados.Entry) error {
+	return s.inTx(ctx, func(ctx context.Context, q store.Querier) error {
+		number := int(e.Number)
+		row, events, err := lockTitles(ctx, q, p, number)
+		if errors.Is(err, conv.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		title, err := purgados.TitleOf(e, row.CreatedAt.Time, row.Title, events)
+		if err != nil || title == "" {
+			return err
+		}
+		if title == row.Title {
+			if err := q.ReapplyProposalTitle(ctx, store.ReapplyProposalTitleParams{ProjectID: p.ID, Number: row.Number, Title: purgados.TitlePlaceholder}); err != nil {
+				return err
+			}
+		}
+		if _, err := dropTitle(ctx, q, events, title); err != nil {
+			return err
+		}
+		return scrubTitleCopies(ctx, q, p.ID, number, title)
+	})
+}
+
+// ReapplyContent es lo mismo para el contenido de una versión que se borró en Ajustes → Espacio. Como al borrarlo, la
+// propuesta no queda abierta.
+func (s *Service) ReapplyContent(ctx context.Context, e purgados.Entry) error {
+	return s.inTx(ctx, func(ctx context.Context, q store.Querier) error {
+		if err := q.ReapplyCloseEmptied(ctx, store.ReapplyCloseEmptiedParams{ClosedBy: "restauración", RevisionID: e.ID}); err != nil {
+			return err
+		}
+		if err := q.ReapplyCloseEmptiedTrunk(ctx, e.ID); err != nil {
+			return err
+		}
+		if e.Kind == purgados.Entered {
+			_, err := q.PurgeEnteredContent(ctx, e.ID)
+			return err
+		}
+		if _, err := q.DeleteProposalContent(ctx, []uuid.UUID{e.ID}); err != nil {
+			return err
+		}
+		return q.EmptyProposalRevisions(ctx, []uuid.UUID{e.ID})
+	})
 }

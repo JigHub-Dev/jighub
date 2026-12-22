@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -13,10 +14,12 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/checks"
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/index"
 	"jighub/internal/jigd"
+	"jighub/internal/review"
 	"jighub/internal/store"
 )
 
@@ -30,11 +33,16 @@ func (a *API) SetTools(t Tools) {
 	a.handle("GET "+b+"/changes/{tx}", a.any(a.changeGet))
 	a.handle("GET "+b+"/changes/{tx}/diff", a.any(a.changeDiff))
 	a.handle("POST "+b+"/changes/{tx}/revert", a.need(a.changeRevert))
+	a.handle("POST "+b+"/reverts", a.need(a.revertMany))
+	a.handle("GET "+b+"/changes/{tx}/graft", a.need(a.graftList))
+	a.handle("POST "+b+"/changes/{tx}/graft", a.need(a.changeGraft))
+	a.registerCommits() // commits.go: escribir archivos
 	a.handle("GET "+b+"/compare", a.any(a.compare))
 	// La capa de jighub sobre un @N: descripción, conversación, etiquetas y revisión.
 	a.handle("PUT "+b+"/changes/{tx}/description", a.need(a.changeDescribe))
 	a.handle("GET "+b+"/changes/{tx}/comments", a.any(a.changeComments))
 	a.handle("POST "+b+"/changes/{tx}/comments", a.need(a.changeComment))
+	a.handle("PATCH "+b+"/changes/{tx}/comments/{id}", a.need(a.changeCommentEdit)) // comentarios_editar.go
 	a.handle("PUT "+b+"/changes/{tx}/labels/{label}", a.need(a.changeLabelPut))
 	a.handle("DELETE "+b+"/changes/{tx}/labels/{label}", a.need(a.changeLabelDelete))
 	a.handle("GET "+b+"/changes/{tx}/reviews", a.any(a.reviewList))
@@ -44,11 +52,17 @@ func (a *API) SetTools(t Tools) {
 	a.handle("GET "+b+"/tree", a.any(a.tree))
 	a.handle("GET "+b+"/file", a.any(a.file))
 	a.handle("GET "+b+"/blame", a.any(a.blame))
+	a.handle("GET "+b+"/line-history", a.any(a.lineHistory))
+	a.handle("GET "+b+"/text-history", a.any(a.textHistory))
+	a.handle("GET "+b+"/path-authors", a.any(a.pathAuthors))
+	a.registerSymbols()
 	// Etiquetas del proyecto.
 	a.handle("GET "+b+"/labels", a.any(a.labelList))
 	a.handle("POST "+b+"/labels", a.need(a.labelCreate))
 	a.handle("PATCH "+b+"/labels/{label}", a.need(a.labelPatch))
 	a.handle("DELETE "+b+"/labels/{label}", a.need(a.labelDelete))
+	a.handle("POST "+b+"/labels/defaults", a.need(a.labelAddDefaults))
+	a.handle("POST "+b+"/labels/{label}/merge", a.need(a.labelMerge))
 	// Enjambre, verificación y eventos.
 	a.handle("GET "+b+"/swarm", a.any(a.swarm))
 	a.handle("GET "+b+"/verification", a.any(a.verification))
@@ -59,16 +73,27 @@ func (a *API) SetTools(t Tools) {
 	a.handle("GET "+b+"/events", a.any(a.events))
 	// Notificaciones de quien llama.
 	a.handle("GET /api/v1/user/notifications", a.need(a.notifications))
+	a.handle("PUT /api/v1/user/notifications/{id}", a.need(a.markNotification)) // notificaciones_marcar.go
+	a.handle("GET /api/v1/user/subscriptions", a.need(a.mySubscriptions))       // suscripciones.go
+	a.handle("GET /api/v1/user/subscriptions/projects", a.need(a.myWatchedProjects))
 	// Webhooks del proyecto.
 	a.webhookRoutes()
+	a.auditStreamRoutes()
 	// Lo borrado del proyecto (borrado.go).
 	a.trashRoutes()
+	// Dependencias y avisos de fallos (dependencias.go).
+	a.registerDependencies()
+	// Resultados de análisis: SARIF y cobertura (analisis.go).
+	a.registerAnalysis()
 }
 
 // ---- errores de jigd ----
 
 func (a *API) failJD(w http.ResponseWriter, err error) {
+	var shut *jigd.ClosedGate
 	switch {
+	case errors.As(err, &shut):
+		fail(w, http.StatusForbidden, "cannot_land_now", shut.Motivo)
 	case jigd.IsNotFound(err):
 		fail(w, http.StatusNotFound, "not_found", "No existe eso en el tronco.")
 	case jigd.IsUnsupportedFile(err):
@@ -161,8 +186,9 @@ func (a *API) changeView(base string, r store.TrunkIndex) changeJSON {
 	return j
 }
 
-// enrich pone etiquetas, comentarios y estado de revisión a una lista de cambios, en tres consultas para todos.
-func (a *API) enrich(ctx context.Context, cp conv.Project, list []changeJSON) {
+// enrich pone etiquetas, comentarios y estado de revisión a una lista de cambios, en tres consultas para todos. see son los
+// checks que cuenta: los que ve quien pide la lista.
+func (a *API) enrich(ctx context.Context, cp conv.Project, list []changeJSON, see checks.Sight) {
 	if len(list) == 0 {
 		return
 	}
@@ -189,7 +215,7 @@ func (a *API) enrich(ctx context.Context, cp conv.Project, list []changeJSON) {
 		}
 	}
 	if a.checks.Checks != nil {
-		if m, err := a.checks.Checks.Summaries(ctx, cp.ID, txs); err == nil {
+		if m, err := a.checks.Checks.Summaries(ctx, cp.ID, txs, see); err == nil {
 			for i, tx := range txs {
 				if s, ok := m[tx]; ok {
 					list[i].Checks = checkSummaryJSON{Total: s.Total, Success: s.Success, Failure: s.Failure, Pending: s.Pending}
@@ -275,7 +301,18 @@ func (a *API) changeList(w http.ResponseWriter, r *http.Request, c caller) {
 		before = n - 1
 	}
 	ctx := r.Context()
+	// La primera página enseña la punta, así que el índice se pone al día antes de leerlo, como en la web: el vigía tarda (hasta
+	// 30 s en un proyecto recién creado) y justo después de unir salía «No hay cambios». Si jig no contesta, sale lo indexado.
+	if cursor == "" && a.t.JD != nil && p.JigdUnlinkedName == nil {
+		cctx, cancel := context.WithTimeout(ctx, landRefreshBudget)
+		if _, _, err := index.Refresh(cctx, a.d.Q, a.t.JD, p); err != nil {
+			slog.WarnContext(ctx, "api: índice del tronco sin poner al día", "proyecto", p.Slug, "error", err)
+		}
+		cancel()
+	}
 	path, since, agent, kind, label := q.Get("path"), q.Get("since"), q.Get("agent"), q.Get("kind"), q.Get("label")
+	human, until := q.Get("human"), q.Get("until")
+	since, until = dayBound(since, false), dayBound(until, true)
 	var txs []int64             // con `label`: los cambios que las llevan todas
 	var labelled map[int64]bool // los mismos, para preguntar por uno
 	if label != "" {
@@ -295,38 +332,80 @@ func (a *API) changeList(w http.ResponseWriter, r *http.Request, c caller) {
 			}
 		}
 	}
+	// Una carpeta se resuelve con el índice de rutas y desde ahí se cruza como las etiquetas (cambios_carpeta.go).
+	narrowed := label != ""
+	var floor int64 // queda historia de la carpeta por debajo de este @N
+	if path != "" {
+		if prefix, isDir := a.folderPath(ctx, p, path); isDir {
+			path = ""
+			if prefix != "" {
+				in, f, ok := a.folderTxs(w, ctx, p, prefix, before)
+				if !ok {
+					return
+				}
+				if floor = f; narrowed {
+					in = slices.DeleteFunc(in, func(tx int64) bool { return !labelled[tx] })
+				}
+				txs, labelled, narrowed = in, make(map[int64]bool, len(in)), true
+				for _, tx := range in {
+					labelled[tx] = true
+				}
+			}
+		}
+	}
+	if v := q.Get("review"); v != "" {
+		state, known := review.FilterState(v)
+		if !known {
+			fail(w, http.StatusUnprocessableEntity, "invalid", "review admite "+strings.Join(review.FilterStates, ", ")+".")
+			return
+		}
+		set, err := a.d.Q.TrunkTxsByReview(ctx, store.TrunkTxsByReviewParams{ProjectID: p.ID, Upto: before, Want: state, N: review.FilterWindow})
+		if err != nil {
+			fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer el tronco.")
+			return
+		}
+		if len(set) == review.FilterWindow {
+			floor = max(floor, set[len(set)-1]) // quedan más antiguos: la página siguiente sigue desde aquí
+		}
+		in := append([]int64{}, set...)
+		if narrowed {
+			in = slices.DeleteFunc(in, func(tx int64) bool { return !labelled[tx] })
+		}
+		txs, labelled, narrowed = in, make(map[int64]bool, len(in)), true
+		for _, tx := range in {
+			labelled[tx] = true
+		}
+	}
 	// Los filtros se combinan: el que no va en la consulta se aplica aquí.
 	match := func(rec store.TrunkIndex) bool {
-		return (kind == "" || rec.Kind == kind) && (label == "" || labelled[rec.Tx])
+		return (kind == "" || rec.Kind == kind) && (!narrowed || labelled[rec.Tx]) && (human == "" || rec.Human != nil && *rec.Human == human)
 	}
 	var rows []store.TrunkIndex
 	var resume int64 // la página siguiente son los @N menores que este; 0: no hay más
 	var err error
 	switch {
 	case kind != "" && kind != "land" && kind != "revert" && kind != "import": // no hay de esos: ni se busca
-	case path != "" || since != "":
-		if label != "" && len(txs) == 0 {
-			break
-		}
-		lq := jigd.LogQuery{Path: path, Agent: agent, Kind: kind, Since: since, Before: uint64(before) + 1, Limit: limit}
-		if label != "" {
-			// jig no sabe de etiquetas: se pide su página más grande y se cruza aquí, sin mirar por encima del último etiquetado.
+	case narrowed && len(txs) == 0:
+	case path != "" || since != "" || until != "":
+		lq := jigd.LogQuery{Path: path, Agent: agent, Human: human, Kind: kind, Since: since, Until: until, Before: uint64(before) + 1, Limit: limit}
+		if narrowed {
+			// jig no sabe de etiquetas ni de carpetas: se pide su página más grande y se cruza aquí, sin mirar por encima del último etiquetado.
 			lq.Before, lq.Limit = uint64(min(before, slices.Max(txs)))+1, jigLogPage
 		}
 		if rows, resume, err = a.trunkByJig(ctx, p, lq, labelled); err != nil {
 			a.failJD(w, err)
 			return
 		}
-		if label != "" && resume <= slices.Min(txs) {
-			resume = 0 // por debajo del primer etiquetado no queda nada
+		if narrowed && resume <= slices.Min(txs) {
+			resume = 0 // por debajo del primero de la lista no queda nada
 		}
 	default:
 		fetch := func(before int64, n int32) ([]store.TrunkIndex, error) {
 			return a.d.Q.ListTrunk(ctx, store.ListTrunkParams{ProjectID: p.ID, Tx: before, Limit: n})
 		}
-		filtered := kind != "" // queda algo por filtrar después de la consulta
+		filtered := kind != "" || human != "" // queda algo por filtrar después de la consulta
 		switch {
-		case label != "":
+		case narrowed:
 			fetch = func(before int64, n int32) ([]store.TrunkIndex, error) {
 				return a.d.Q.ListTrunkByTxs(ctx, store.ListTrunkByTxsParams{ProjectID: p.ID, Column2: txs, Tx: before, Limit: n})
 			}
@@ -350,6 +429,8 @@ func (a *API) changeList(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	if len(rows) > limit {
 		rows, resume = rows[:limit], rows[limit-1].Tx
+	} else if floor > 0 && resume == 0 {
+		resume = floor
 	}
 	pg := Page[changeJSON]{Data: []changeJSON{}}
 	base := a.base(org, p)
@@ -361,8 +442,22 @@ func (a *API) changeList(w http.ResponseWriter, r *http.Request, c caller) {
 		pg.NextCursor = &enc
 		setNextLink(w, r, enc)
 	}
-	a.enrich(ctx, cp, pg.Data)
+	a.enrich(ctx, cp, pg.Data, a.checkSight(ctx, c, p))
 	ok(w, pg)
+}
+
+// dayBound convierte una fecha `AAAA-MM-DD` (UTC, el día entero) en los milisegundos que jig entiende en `since` y `until`,
+// que incluyen los dos extremos. Lo demás (`2h`, `@N`, milisegundos) pasa tal cual y lo juzga jig.
+func dayBound(v string, end bool) string {
+	d, err := time.Parse(time.DateOnly, v)
+	if err != nil || d.Year() < 1970 {
+		return v
+	}
+	ms := d.UnixMilli()
+	if end {
+		ms = d.AddDate(0, 0, 1).UnixMilli() - 1
+	}
+	return strconv.FormatInt(ms, 10)
 }
 
 // scanBatches es cuántas tandas del índice lee como mucho una petición.
@@ -408,7 +503,11 @@ func (a *API) trunkByJig(ctx context.Context, p store.Project, q jigd.LogQuery, 
 		if only != nil && !only[int64(rec.Tx)] {
 			continue
 		}
-		row := store.TrunkIndex{Tx: int64(rec.Tx), Parent: int64(rec.Parent), Kind: rec.Kind.Type, Agent: rec.Agent, Model: rec.Model, Human: rec.Human,
+		kind := rec.IndexKind() // como en el índice: la historia traída es `import`
+		if q.Kind != "" && q.Kind != kind {
+			continue
+		}
+		row := store.TrunkIndex{Tx: int64(rec.Tx), Parent: int64(rec.Parent), Kind: kind, Agent: rec.Agent, Model: rec.Model, Human: rec.Human,
 			Motive: rec.Motive, Task: rec.Task, Folder: rec.Folder, Files: int32(rec.Files), HasNotes: rec.HasNotes}
 		if rec.Kind.Of != nil {
 			v := int64(*rec.Kind.Of)
@@ -527,7 +626,7 @@ func (a *API) changeGet(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	out.Links.In, out.Links.Out = append([]jigd.Link{}, show.LinkSet.In...), append([]jigd.Link{}, show.LinkSet.Out...)
 	one := []changeJSON{out.changeJSON}
-	a.enrich(r.Context(), cp, one)
+	a.enrich(r.Context(), cp, one, a.checkSight(r.Context(), c, p))
 	out.changeJSON = one[0]
 	if d, err := a.t.Conv.Description(r.Context(), a.landSubject(cp, tx)); err == nil && d.Raw != "" {
 		raw := d.Raw
@@ -702,6 +801,8 @@ type anchorJSON struct {
 	Path string `json:"path"`
 	Side string `json:"side"`
 	Line int    `json:"line"`
+	// Start es la primera línea cuando el comentario abarca un rango que acaba en line.
+	Start int `json:"start,omitempty"`
 }
 
 type landCommentJSON struct {
@@ -720,6 +821,8 @@ type threadJSON struct {
 	Resolved   bool              `json:"resolved"`
 	ResolvedBy string            `json:"resolved_by,omitempty"`
 	Comments   []landCommentJSON `json:"comments"`
+	// MoreReplies son las respuestas que no van en esta página: se piden con `thread_id`.
+	MoreReplies int `json:"more_replies,omitempty"`
 }
 
 func commentOf(cm conv.Comment) landCommentJSON {
@@ -728,13 +831,13 @@ func commentOf(cm conv.Comment) landCommentJSON {
 		j.Reactions = append(j.Reactions, reactionJSON{Emoji: rc.Emoji.Key, Count: rc.Count})
 	}
 	if cm.Anchor != nil {
-		j.Anchor = &anchorJSON{Tx: cm.Anchor.Tx, Path: cm.Anchor.Path, Side: cm.Anchor.Side, Line: cm.Anchor.Line}
+		j.Anchor = &anchorJSON{Tx: cm.Anchor.Tx, Path: cm.Anchor.Path, Side: cm.Anchor.Side, Line: cm.Anchor.Line, Start: cm.Anchor.Start}
 	}
 	return j
 }
 
 func threadOf(t conv.Thread) threadJSON {
-	j := threadJSON{ID: t.Root.ID.String(), Resolved: t.Resolved, ResolvedBy: t.ResolvedBy, Comments: []landCommentJSON{commentOf(t.Root)}}
+	j := threadJSON{ID: t.Root.ID.String(), Resolved: t.Resolved, ResolvedBy: t.ResolvedBy, Comments: []landCommentJSON{commentOf(t.Root)}, MoreReplies: t.Omitted}
 	for _, rp := range t.Replies {
 		if !rp.Deleted {
 			j.Comments = append(j.Comments, commentOf(rp))
@@ -756,36 +859,7 @@ func (a *API) changeComments(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese cambio.")
 		return
 	}
-	if r, good = a.talk(w, r, a.t.Conv, a.landSubject(cp, tx)); !good {
-		return
-	}
-	cv, err := a.t.Conv.Load(r.Context(), a.landSubject(cp, tx), conv.Viewer{})
-	if err != nil {
-		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer la conversación.")
-		return
-	}
-	var threads []threadJSON
-	seen := map[string]bool{}
-	for _, e := range cv.Entries {
-		if e.Thread != nil && !e.Thread.Root.Deleted {
-			t := threadOf(*e.Thread)
-			seen[t.ID] = true
-			threads = append(threads, t)
-		}
-	}
-	for _, l := range cv.Lines {
-		if !l.Root.Deleted && !seen[l.Root.ID.String()] {
-			threads = append(threads, threadOf(l))
-		}
-	}
-	if threads == nil {
-		threads = []threadJSON{}
-	}
-	pg, good := paginate(w, r, threads, func(t threadJSON) string { return t.ID }, seqKey)
-	if !good {
-		return
-	}
-	ok(w, pg)
+	a.threadPage(w, r, a.t.Conv, a.landSubject(cp, tx))
 }
 
 type commentIn struct {
@@ -794,6 +868,8 @@ type commentIn struct {
 	Path   string `json:"path,omitempty"`
 	Side   string `json:"side,omitempty"`
 	Line   int    `json:"line,omitempty"`
+	// Start abre el comentario sobre el rango start..line, del mismo lado y seguido en el diff.
+	Start int `json:"start,omitempty"`
 }
 
 func (a *API) failConv(w http.ResponseWriter, err error) {
@@ -801,6 +877,8 @@ func (a *API) failConv(w http.ResponseWriter, err error) {
 		return
 	}
 	switch {
+	case errors.Is(err, conv.ErrNotYourThread):
+		fail(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, conv.ErrLocked):
 		fail(w, http.StatusForbidden, "locked", err.Error())
 	case errors.Is(err, conv.ErrEmpty), errors.Is(err, conv.ErrTooLong), errors.Is(err, conv.ErrBadThread), errors.Is(err, conv.ErrBadAnchor):
@@ -861,17 +939,17 @@ func (a *API) changeComment(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 		var lines []conv.CtxLine
-		found := false
+		bad := conv.ErrBadAnchor
 		for _, f := range d.Files {
 			if f.Path == in.Path && f.Diff != "" {
-				lines, found = conv.ContextFromDiff(f.Diff, in.Side, in.Line, 3)
+				lines, bad = conv.RangeFromDiff(f.Diff, in.Side, in.Start, in.Line, 3)
 			}
 		}
-		if !found {
-			a.failConv(w, conv.ErrBadAnchor)
+		if bad != nil {
+			a.failConv(w, bad)
 			return
 		}
-		ci.Anchor = &conv.Anchor{Tx: tx, Path: in.Path, Side: in.Side, Line: in.Line, Ctx: lines}
+		ci.Anchor = &conv.Anchor{Tx: tx, Path: in.Path, Side: in.Side, Start: in.Start, Line: in.Line, Ctx: lines}
 	}
 	cm, err := a.t.Conv.AddComment(a.triageCtx(r, c, p), a.landSubject(cp, tx), c.convActor(), ci)
 	if err != nil {
@@ -882,24 +960,14 @@ func (a *API) changeComment(w http.ResponseWriter, r *http.Request, c caller) {
 	if cm.ThreadID != nil {
 		root = *cm.ThreadID
 	}
-	// El comentario ya está guardado: sin sitio para releer la conversación no es un error, se contesta solo su id.
-	var cv conv.Conversation
-	r, fits := a.talkIfRoom(w, r, a.t.Conv, a.landSubject(cp, tx))
-	if fits {
-		cv, err = a.t.Conv.Load(r.Context(), a.landSubject(cp, tx), conv.Viewer{})
-	}
-	if fits && err == nil {
-		all := []conv.Thread{}
-		for _, e := range cv.Entries {
-			if e.Thread != nil {
-				all = append(all, *e.Thread)
-			}
-		}
-		all = append(all, cv.Lines...)
-		for _, t := range all {
-			if t.Root.ID == root {
+	// El comentario ya está guardado: sin sitio para releer el hilo no es un error, se contesta solo su id.
+	sub := a.landSubject(cp, tx)
+	if plan, err := a.t.Conv.PlanLatest(r.Context(), sub, root); err == nil {
+		var fits bool
+		if r, fits = a.talkIfRoom(w, r, plan.Bytes, plan.Rows); fits {
+			if ts, err := a.t.Conv.ReadThreads(r.Context(), sub, conv.Viewer{}, plan); err == nil && len(ts) == 1 {
 				w.WriteHeader(http.StatusCreated)
-				_ = json.NewEncoder(w).Encode(threadOf(t))
+				_ = json.NewEncoder(w).Encode(threadOf(ts[0]))
 				return
 			}
 		}

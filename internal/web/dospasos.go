@@ -44,7 +44,8 @@ func init() {
 		audit.TOTPEnabled:              "Activó la verificación en dos pasos",
 		audit.TOTPDisabled:             "Desactivó la verificación en dos pasos",
 		audit.TOTPFailed:               "Código de segundo factor incorrecto",
-		audit.TOTPLocked:               "Cuenta bloqueada por intentos fallidos",
+		audit.TOTPLocked:               "Segundo paso frenado por intentos fallidos",
+		audit.TOTPLockedQuiet:          "Segundo paso frenado de nuevo por intentos fallidos",
 		audit.RecoveryCodeUsed:         "Usó un código de recuperación",
 		audit.RecoveryCodesRegenerated: "Generó códigos de recuperación nuevos",
 		audit.SecondFactorRequired:     "Se pidió el segundo factor",
@@ -70,6 +71,7 @@ type DosPasosVM struct {
 	CodesTitle string
 	Passkeys   int
 	PolicyOrgs []string // organizaciones que exigen un factor (impiden desactivarlo sin passkey)
+	SoloAlta   bool     // sesión de SSO: activa el TOTP y no lo cambia (web/sso_alcance.go)
 }
 
 // SegundoFactorVM es la pantalla de entrada «Verificación en dos pasos».
@@ -148,7 +150,7 @@ func tfErr(err error) error {
 
 func (s *Server) dosPasosVM(w http.ResponseWriter, r *http.Request, u store.User) (DosPasosVM, error) {
 	ctx := r.Context()
-	vm := DosPasosVM{Page: s.pageFor(w, r, u, "Verificación en dos pasos", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Dos pasos"}), Account: u.Handle}
+	vm := DosPasosVM{Page: s.pageFor(w, r, u, "Verificación en dos pasos", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Dos pasos"}), Account: u.Handle, SoloAlta: authz.Narrowed(ctx, u.ID)}
 	st, err := s.twofactor.Status(ctx, u.ID)
 	if err != nil {
 		return vm, err

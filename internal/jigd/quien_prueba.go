@@ -14,6 +14,12 @@ const NadiePrueba = "Nadie prueba los cambios de este proyecto todavía."
 // SinRunner es lo que se dice cuando la verificación está encendida y no hay ningún runner: aquí conectar uno sí lo arregla.
 const SinRunner = "Sin probar, no hay ningún runner conectado."
 
+// QueEsVerde explica el verde a quien llega de nuevo.
+const QueEsVerde = "«Verde» es el último cambio del tronco que pasó las pruebas."
+
+// SinMaquinas sustituye a SinRunner donde desde esta instalación todavía no se puede conectar ninguna máquina.
+const SinMaquinas = "Sin probar: aquí todavía no se pueden conectar máquinas de pruebas. " + QueEsVerde
+
 // SinVerificacion es lo que se dice de un cambio cuando el proyecto no tiene la verificación encendida.
 const SinVerificacion = "Sin probar: el proyecto no tiene la verificación encendida en su jig.toml."
 
@@ -56,7 +62,7 @@ func QuienPrueba(ctx context.Context, v VerifyStatus, err error, m Maquinas, pro
 		return PruebasNadie
 	}
 	ahoraNadie := v.CanRun != nil && !*v.CanRun ||
-		v.CanRun == nil && v.Untested != nil && v.Untested.Reason != "needs_run_approval"
+		v.CanRun == nil && v.Untested != nil
 	if ahoraNadie {
 		// El registro es de la organización del proyecto y quien mira puede no ser de ella: solo sale un sí o un no.
 		vista, err := m.ProjectHasRecentRunner(rls.Maintenance(ctx, "¿hay una máquina que pruebe este proyecto?"), project)

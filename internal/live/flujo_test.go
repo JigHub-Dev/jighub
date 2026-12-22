@@ -1,0 +1,237 @@
+package live
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/jigd"
+	"jighub/internal/store"
+)
+
+// bucle es el bucle de una fila visto desde el flujo.
+type bucle struct {
+	id   uuid.UUID
+	kick chan struct{}
+}
+
+func apunta(w *Watcher, jigdProject string) bucle {
+	b := bucle{uuid.New(), make(chan struct{}, 1)}
+	w.listen(store.Project{ID: b.id, JigdProject: jigdProject}, b.kick)
+	return b
+}
+
+// despertado vacía lo pendiente de un bucle: si lo despertaron y si pidieron releer todo.
+func (b bucle) despertado(w *Watcher) (kicked, full bool) {
+	select {
+	case <-b.kick:
+		kicked = true
+	default:
+	}
+	return kicked, w.takeForced(b.id)
+}
+
+// Un solo flujo para todos: cada evento despierta a los bucles de su proyecto (dos filas pueden seguir el mismo) y a ningún otro,
+// y un bucle que no atiende no frena a los demás.
+func TestDeliverWakesOnlyTheProjectOfTheEvent(t *testing.T) {
+	w := &Watcher{}
+	a, a2, b := apunta(w, "a"), apunta(w, "a"), apunta(w, "b")
+	check := func(caso string, want map[string][2]bool) {
+		t.Helper()
+		for name, x := range map[string]bucle{"a": a, "a2": a2, "b": b} {
+			kicked, full := x.despertado(w)
+			if got := [2]bool{kicked, full}; got != want[name] {
+				t.Errorf("%s: %s = %v, se esperaba %v", caso, name, got, want[name])
+			}
+		}
+	}
+	for _, ev := range []jigd.Event{
+		{Project: "a", Type: "access"},
+		{Project: "a", Type: "land_entered", Trunk: "propuesta/1"},
+		{Project: "a", Type: "reset", Trunk: "propuesta/1"},
+		{Project: "ajeno", Type: "land_entered"},
+		{Type: "folder_started"},
+	} {
+		_ = w.deliver(ev)
+	}
+	check("nada que despertar", nil)
+	_ = w.deliver(jigd.Event{Project: "a", Type: "folder_snapshot"})
+	_ = w.deliver(jigd.Event{Project: "a", Type: "folder_snapshot"}) // con un paso pendiente no se bloquea
+	check("foto", map[string][2]bool{"a": {true, false}, "a2": {true, false}})
+	_ = w.deliver(jigd.Event{Project: "a", Type: "land_entered", Trunk: "principal"}) // `a` y `a2` sin atender
+	_ = w.deliver(jigd.Event{Project: "b", Type: "reset", Trunk: "principal"})
+	check("reset relee todo ese proyecto", map[string][2]bool{"a": {true, true}, "a2": {true, true}, "b": {true, true}})
+	_ = w.deliver(jigd.Event{Type: "reset"})
+	check("un reset sin proyecto relee todos", map[string][2]bool{"a": {true, true}, "a2": {true, true}, "b": {true, true}})
+	w.stop(b.id)
+	_ = w.deliver(jigd.Event{Type: "reset"})
+	check("un bucle que terminó ya no se apunta", map[string][2]bool{"a": {true, true}, "a2": {true, true}})
+}
+
+type fichaFija struct{}
+
+func (fichaFija) Token(context.Context, jigd.TokenRequest) (string, time.Time, error) {
+	return "ficha", time.Now().Add(5 * time.Minute), nil
+}
+
+type respuesta struct {
+	status int
+	body   string
+}
+
+// flujoDeJuguete contesta cada conexión con la siguiente respuesta de la lista (un 200 se cierra al terminar de escribirla; sin
+// más respuestas, se queda abierto) y anota el Last-Event-ID de cada una.
+func flujoDeJuguete(t *testing.T, respuestas []respuesta) (*jigd.Client, chan string) {
+	t.Helper()
+	var mu sync.Mutex
+	cursors := make(chan string, 32)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		var next *respuesta
+		if len(respuestas) > 0 {
+			next, respuestas = &respuestas[0], respuestas[1:]
+		}
+		cursors <- r.Header.Get("Last-Event-ID")
+		mu.Unlock()
+		if next == nil {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "id: v3.ff\n\n")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		w.WriteHeader(next.status)
+		_, _ = io.WriteString(w, next.body)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := jigd.NewNet(jigd.NetConfig{URL: srv.URL, Auth: fichaFija{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, cursors
+}
+
+func siguiente(t *testing.T, cursors chan string) string {
+	t.Helper()
+	select {
+	case c := <-cursors:
+		return c
+	case <-time.After(20 * time.Second):
+		t.Fatal("no volvió a conectar")
+		return ""
+	}
+}
+
+func aguarda(t *testing.T, caso string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(time.Minute); !cond(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal(caso)
+		}
+	}
+}
+
+// Al conectar sin cursor cada proyecto relee su estado; tras un corte se retoma con el cursor, sin releer los callados; con un
+// cursor que jig ya no admite se vuelve a empezar y todos releen.
+func TestFollowAllResumesAndReloads(t *testing.T) {
+	c, cursors := flujoDeJuguete(t, []respuesta{
+		{200, "id: v3.1\n\nid: v3.2\nevent: land_entered\ndata: {\"project\":\"a\",\"type\":\"land_entered\"}\n\n"},
+		{503, "no"},
+		{200, "id: v3.2\n\nid: v3.3\nevent: folder_snapshot\ndata: {\"project\":\"a\",\"type\":\"folder_snapshot\"}\n\n"},
+		{400, `{"ok":false,"error":{"code":"InvalidArgument","message":"el cursor no sirve","details":{"reason":"cursor_unusable"}}}`},
+	})
+	w := &Watcher{JD: c}
+	a, quiet := apunta(w, "a"), apunta(w, "callado")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); w.followAll(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	if got := siguiente(t, cursors); got != "" {
+		t.Fatalf("la primera conexión no lleva cursor: %q", got)
+	}
+	if got := siguiente(t, cursors); got != "v3.2" { // la del 503
+		t.Fatalf("retoma en %q", got)
+	}
+	if k, full := quiet.despertado(w); !k || !full {
+		t.Fatalf("al conectar por primera vez todos releen: %v %v", k, full)
+	}
+	if k, full := a.despertado(w); !k || !full {
+		t.Fatalf("a: %v %v", k, full)
+	}
+	if got := siguiente(t, cursors); got != "v3.2" { // tras el 503 el cursor es el mismo
+		t.Fatalf("retoma en %q", got)
+	}
+	if got := siguiente(t, cursors); got != "v3.3" { // la del cursor que no sirve
+		t.Fatalf("retoma en %q", got)
+	}
+	if k, full := a.despertado(w); !k || full {
+		t.Fatalf("la foto de a lo despierta: %v %v", k, full)
+	}
+	if k, full := quiet.despertado(w); k || full {
+		t.Fatalf("retomar no relee a los callados: %v %v", k, full)
+	}
+	if got := siguiente(t, cursors); got != "" {
+		t.Fatalf("con un cursor que no sirve se empieza de cero: %q", got)
+	}
+	aguarda(t, "perdido el cursor no releyeron", func() bool { return len(a.kick) == 1 && len(quiet.kick) == 1 })
+	if !w.streaming.Load() {
+		t.Fatal("el flujo está abierto")
+	}
+	for name, x := range map[string]bucle{"a": a, "callado": quiet} {
+		if k, full := x.despertado(w); !k || !full {
+			t.Fatalf("perdido el cursor, %s relee todo: %v %v", name, k, full)
+		}
+	}
+}
+
+type registro struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (r *registro) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.b.Write(p)
+}
+
+func (r *registro) String() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.b.String()
+}
+
+// Con un jigd anterior a `all=1` se dice al conectar, como error y con lo que hay que hacer, y los bucles siguen sondeando.
+func TestFollowAllSaysSoWhenJigdIsTooOld(t *testing.T) {
+	old := respuesta{400, `{"ok":false,"error":{"code":"InvalidArgument","message":"falta el parámetro project"}}`}
+	c, cursors := flujoDeJuguete(t, []respuesta{old, old})
+	out := &registro{}
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(out, nil)))
+	defer slog.SetDefault(before)
+	w := &Watcher{JD: c}
+	a := apunta(w, "a")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); w.followAll(ctx) }()
+	siguiente(t, cursors)
+	siguiente(t, cursors)
+	cancel()
+	<-done
+	if got := out.String(); !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "all=1, jig @224") || !strings.Contains(got, "actualizar jigd") {
+		t.Fatalf("registro: %s", got)
+	}
+	if k, _ := a.despertado(w); k || w.streaming.Load() {
+		t.Fatal("sin flujo no hay avisos ni se da por abierto")
+	}
+}

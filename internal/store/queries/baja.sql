@@ -11,9 +11,14 @@ WHERE EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = o.id AND m.user_id = 
 ORDER BY o.slug;
 
 -- name: BajaBloquearOrgs :many
--- Se toman antes de mirar quién queda de dueña: dos codueñas que se van a la vez pasan de una en una.
+-- Todas las organizaciones donde están ella o sus agentes, no solo las suyas: dar y quitar acceso toman este cerrojo
+-- (acceso.go), y dos codueñas que se van a la vez pasan de una en una. Va antes que cualquier fila, la de la cuenta incluida.
 SELECT o.id FROM organizations o
-WHERE o.id IN (SELECT m.org_id FROM org_members m WHERE m.user_id = sqlc.arg(user_id)::uuid AND m.role = 'owner')
+WHERE o.id IN (SELECT m.org_id FROM org_members m JOIN users u ON u.id = m.user_id
+               WHERE u.id = sqlc.arg(user_id)::uuid OR u.responsible_user_id = sqlc.arg(user_id)::uuid
+               UNION
+               SELECT r.org_id FROM project_roles r JOIN users v ON v.id = r.user_id
+               WHERE v.id = sqlc.arg(user_id)::uuid OR v.responsible_user_id = sqlc.arg(user_id)::uuid)
 ORDER BY o.id FOR NO KEY UPDATE;
 
 -- name: BajaOtrasPersonas :one
@@ -41,7 +46,7 @@ SELECT ((SELECT count(*) FROM project_imports i
            AND (g.requested_by = sqlc.arg(user_id)::uuid OR g.org_id = ANY(sqlc.arg(orgs)::uuid[]))))::int;
 
 -- name: BajaPersonasConAcceso :one
-SELECT count(DISTINCT r.user_id)::int FROM project_roles r
+SELECT count(DISTINCT r.user_id)::int FROM project_roles_live r
 WHERE r.project_id = sqlc.arg(project_id) AND r.user_id IS NOT NULL AND NOT r.user_id = ANY(sqlc.arg(ids)::uuid[]);
 
 -- name: BajaRecuento :one
@@ -57,6 +62,24 @@ SELECT * FROM users WHERE id = $1 FOR UPDATE;
 
 -- ---- el borrado ----
 
+-- name: BajaEnlacesDeDirectorio :exec
+-- Va antes de BajaAccesos, que quita su ficha SCIM. Sin ficha, la baja que el proveedor mande después ya no la encuentra: se
+-- hace ahora lo que esa baja haría con los enlaces (no van atados a un correo y ella puede guardar uno).
+UPDATE org_invitations SET revoked_at = now()
+WHERE org_id IN (SELECT r.org_id FROM scim_resources r WHERE r.user_id = sqlc.arg(user_id)::uuid AND r.kind = 'user')
+  AND used_at IS NULL AND revoked_at IS NULL;
+
+-- name: BajaHuellasDeDirectorio :exec
+-- De quien el proveedor ya había dado de baja queda la huella. Va antes de BajaAccesos y de anonimizar, que quita su correo.
+INSERT INTO scim_bajas (org_id, email_hash)
+SELECT e.org_id, sha256(convert_to(e.correo, 'UTF8'))
+FROM (SELECT r.org_id, lower(u.email) AS correo FROM scim_resources r JOIN users u ON u.id = r.user_id
+      WHERE r.user_id = sqlc.arg(user_id)::uuid AND r.kind = 'user' AND NOT r.active
+      UNION SELECT s.org_id, lower(s.user_name) FROM scim_resources s
+      WHERE s.user_id = sqlc.arg(user_id)::uuid AND s.kind = 'user' AND NOT s.active) e
+WHERE coalesce(e.correo, '') <> ''
+ON CONFLICT (org_id, email_hash) DO UPDATE SET created_at = now(), lifted_at = NULL WHERE scim_bajas.lifted_at IS NOT NULL;
+
 -- name: BajaRevocarRunners :many
 UPDATE runners SET revoked_at = now(), revoked_by = sqlc.arg(user_id)::uuid, revoked_reason = 'cuenta borrada', name = 'runner revocado',
        last_seen_ip = ''
@@ -70,6 +93,7 @@ WITH pk AS (DELETE FROM webauthn_credentials WHERE user_id = ANY(sqlc.arg(ids)::
      ce AS (DELETE FROM auth_ceremonies WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      idn AS (DELETE FROM identities WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      tk AS (DELETE FROM api_tokens WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     au AS (DELETE FROM api_usage WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      dc AS (DELETE FROM device_codes WHERE decided_by = ANY(sqlc.arg(ids)::uuid[])),
      og AS (DELETE FROM oauth_grants WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      -- las de los runners de las organizaciones que quedan vacías (los de la persona ya los cortó RevokeAccess)
@@ -79,6 +103,7 @@ WITH pk AS (DELETE FROM webauthn_credentials WHERE user_id = ANY(sqlc.arg(ids)::
      ogt AS (UPDATE oauth_tokens SET revoked_at = now() WHERE grant_id IN (SELECT id FROM oga) AND revoked_at IS NULL),
      app AS (DELETE FROM oauth_apps WHERE owner_user_id = sqlc.arg(user_id)::uuid OR owner_org_id = ANY(sqlc.arg(orgs)::uuid[])),
      orq AS (DELETE FROM oauth_org_requests WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     ins AS (DELETE FROM app_installations WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      kd AS (DELETE FROM known_devices WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      la AS (DELETE FROM login_alerts WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      totp AS (DELETE FROM user_totp WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
@@ -86,20 +111,44 @@ WITH pk AS (DELETE FROM webauthn_credentials WHERE user_id = ANY(sqlc.arg(ids)::
      sf AS (DELETE FROM second_factor_challenges WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      sc AS (DELETE FROM scim_resources WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      tp AS (DELETE FROM trust_policies WHERE agent_id = ANY(sqlc.arg(ids)::uuid[]) OR org_id = ANY(sqlc.arg(orgs)::uuid[])),
-     -- los avisos salientes que creó en organizaciones ajenas dejan de enviarse (su dueña puede reanudarlos con otro destino)
+     -- los avisos salientes de proyecto que creó en organizaciones ajenas dejan de enviarse (su dueña puede reanudarlos con
+     -- otro destino); los de organización siguen y sus dueñas reciben el aviso para revisarlos (internal/miembros)
      wh AS (UPDATE webhooks SET active = false, paused_at = now(), paused_reason = 'la cuenta que lo creó se borró', updated_at = now()
-            WHERE created_by = sqlc.arg(user_id)::uuid AND NOT org_id = ANY(sqlc.arg(orgs)::uuid[]) AND active),
+            WHERE created_by = sqlc.arg(user_id)::uuid AND project_id IS NOT NULL AND NOT org_id = ANY(sqlc.arg(orgs)::uuid[]) AND active),
      jl AS (DELETE FROM jig_name_links WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     -- una importación por ssh a medias guarda la llave que ella autorizó en su servidor de git: nadie más puede lanzarla
+     imp AS (UPDATE project_imports SET state = 'canceled', detail = 'Descartada: la cuenta se borró', ssh_key_sealed = NULL,
+                    finished_at = COALESCE(finished_at, now()), updated_at = now()
+             WHERE requested_by = sqlc.arg(user_id)::uuid
+               AND (state = 'awaiting_key' OR state = 'failed' AND ssh_key_sealed IS NOT NULL)),
      -- la credencial que dio para espejar el repositorio de otra organización es suya
      mir AS (UPDATE project_mirrors SET token_sealed = NULL, status = 'pausado', pause_reason = 'la cuenta que puso el token se borró',
                     updated_at = now()
-             WHERE created_by = sqlc.arg(user_id)::uuid AND token_sealed IS NOT NULL)
+             WHERE created_by = sqlc.arg(user_id)::uuid AND token_sealed IS NOT NULL),
+     -- y la que dio para escribir en un repositorio externo: el envío se para y se olvida
+     env AS (UPDATE project_push_mirrors SET token_sealed = NULL, status = 'pausado', pause_reason = 'la cuenta que lo configuró se borró',
+                    updated_at = now()
+             WHERE created_by = sqlc.arg(user_id)::uuid)
 SELECT 1;
+
+-- Las imágenes que la persona y sus agentes pegaron en issues, también en los ajenos: el texto se queda, la imagen no.
+-- Devuelve cuáles, para la lista de lo eliminado. Va antes de BajaPreferencias, que borra sus borradores y se las llevaría
+-- sin decir cuáles.
+-- name: BajaImagenes :many
+DELETE FROM issue_images WHERE uploader_id = ANY(sqlc.arg(ids)::uuid[]) RETURNING id, project_id;
+
+-- Las que tienen ahora: se miran antes y después de borrar cada proyecto suyo, que se las lleva en cascada.
+-- name: BajaImagenesQueTiene :many
+SELECT id, project_id FROM issue_images WHERE uploader_id = ANY(sqlc.arg(ids)::uuid[]);
 
 -- name: BajaPreferencias :exec
 WITH np AS (DELETE FROM notification_prefs WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      ma AS (DELETE FROM muted_agents WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     pdv AS (DELETE FROM push_devices WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      ps AS (DELETE FROM project_subscriptions WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     rw AS (DELETE FROM release_watches WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     pw AS (DELETE FROM path_watches WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     tf AS (DELETE FROM topic_follows WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      cs AS (DELETE FROM conv_subscriptions WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      cn AS (DELETE FROM conv_notices WHERE recipient_user_id = ANY(sqlc.arg(ids)::uuid[])),
      cd AS (DELETE FROM conv_comments WHERE pending_by = ANY(sqlc.arg(ids)::uuid[])),
@@ -110,6 +159,13 @@ WITH np AS (DELETE FROM notification_prefs WHERE user_id = ANY(sqlc.arg(ids)::uu
      -- los suyos; los que otros le pusieron siguen siendo de quien los puso
      ub AS (DELETE FROM user_blocks WHERE blocker_id = ANY(sqlc.arg(ids)::uuid[])),
      sr AS (DELETE FROM saved_replies WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     buv AS (DELETE FROM board_user_views WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     bvd AS (DELETE FROM board_view_defaults WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     -- sus filtros propios y sus avisos; los compartidos son del proyecto
+     ifi AS (DELETE FROM issue_filters WHERE owner_id = ANY(sqlc.arg(ids)::uuid[])),
+     ifa AS (DELETE FROM issue_filter_alerts WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     -- sus fragmentos, con su historia y sus comentarios
+     sn AS (DELETE FROM snippets WHERE owner_id = ANY(sqlc.arg(ids)::uuid[])),
      pl AS (DELETE FROM project_lists WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      pli AS (DELETE FROM profile_links WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      pst AS (DELETE FROM profile_status WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
@@ -120,13 +176,17 @@ WITH np AS (DELETE FROM notification_prefs WHERE user_id = ANY(sqlc.arg(ids)::uu
      fv AS (DELETE FROM file_views WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      io AS (DELETE FROM incident_owners WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      ia AS (DELETE FROM issue_assignees WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     -- los nombres de otra instalación que dijo (o le propusieron) que eran suyos quedan libres
+     iip AS (DELETE FROM issue_import_people WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      rr AS (DELETE FROM review_requests WHERE requested_user_id = ANY(sqlc.arg(ids)::uuid[]) AND state = 'pending'),
+     prr AS (DELETE FROM proposal_review_requests WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      rp AS (DELETE FROM reputation WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      rm AS (DELETE FROM reputation_marks WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      spp AS (DELETE FROM sponsor_profiles WHERE user_id = ANY(sqlc.arg(ids)::uuid[]) OR org_id = ANY(sqlc.arg(orgs)::uuid[])),
      sps AS (DELETE FROM sponsorships WHERE sponsor_id = ANY(sqlc.arg(ids)::uuid[])),
      sg AS (DELETE FROM storage_grants WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      ag AS (DELETE FROM agent_grants WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     ah AS (DELETE FROM agent_hours WHERE agent_id = ANY(sqlc.arg(ids)::uuid[])),
      sa AS (DELETE FROM storage_alerts WHERE owner_kind = 'persona' AND owner_id = ANY(sqlc.arg(ids)::uuid[])),
      ta AS (UPDATE terms_acceptances SET ip = '' WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      rn AS (UPDATE runners SET name = 'runner revocado', last_seen_ip = '' WHERE owner_user_id = ANY(sqlc.arg(ids)::uuid[]))
@@ -138,12 +198,21 @@ WITH tm AS (DELETE FROM team_members WHERE user_id = ANY(sqlc.arg(ids)::uuid[]) 
      pr AS (DELETE FROM project_roles WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      om AS (DELETE FROM org_members WHERE user_id = ANY(sqlc.arg(ids)::uuid[]) OR org_id = ANY(sqlc.arg(orgs)::uuid[])),
      inv AS (UPDATE org_invitations SET revoked_at = now() WHERE org_id = ANY(sqlc.arg(orgs)::uuid[]) AND used_at IS NULL AND revoked_at IS NULL),
+     -- las invitaciones por nombre del directorio o de quien administra la instalación no se anulan solas: aceptada después,
+     -- una metería a alguien en una organización sin dueña
+     minv AS (UPDATE org_member_invites SET outcome = 'revoked', closed_at = now()
+              WHERE org_id = ANY(sqlc.arg(orgs)::uuid[]) AND (outcome IS NULL OR from_directory AND outcome = 'rejected')),
+     sp AS (DELETE FROM scim_team_pending WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      wh AS (DELETE FROM webhooks WHERE org_id = ANY(sqlc.arg(orgs)::uuid[])),
      sso AS (DELETE FROM sso_connections WHERE org_id = ANY(sqlc.arg(orgs)::uuid[])),
      dom AS (DELETE FROM org_domains WHERE org_id = ANY(sqlc.arg(orgs)::uuid[])),
      scim AS (DELETE FROM scim_tokens WHERE org_id = ANY(sqlc.arg(orgs)::uuid[])),
      jn AS (DELETE FROM jig_name_links WHERE org_id = ANY(sqlc.arg(orgs)::uuid[])),
      bd AS (DELETE FROM boards WHERE org_id = ANY(sqlc.arg(orgs)::uuid[])),
+     -- el diseño propio de su página, sus imágenes y lo que la moderación guardó de él
+     od AS (DELETE FROM org_designs WHERE org_id = ANY(sqlc.arg(orgs)::uuid[])),
+     odi AS (DELETE FROM org_design_images WHERE org_id = ANY(sqlc.arg(orgs)::uuid[])),
+     odm AS (DELETE FROM moderation_actions WHERE organization_id = ANY(sqlc.arg(orgs)::uuid[])),
      col AS (DELETE FROM collections WHERE org_id = ANY(sqlc.arg(orgs)::uuid[])),
      tms AS (DELETE FROM teams WHERE org_id = ANY(sqlc.arg(orgs)::uuid[]))
 SELECT 1;
@@ -154,6 +223,9 @@ SELECT 1;
 -- o un agente de otra persona, y compararlo reescribiría actividad ajena sin vuelta atrás. El historial de los checks de CI
 -- guarda solo el nombre de la cuenta que reportó: se enlaza por `user_handles` (quién tenía ese nombre en ese momento).
 WITH cc AS (UPDATE conv_comments SET author_name = sqlc.arg(nuevo)::text WHERE author_id = sqlc.arg(user_id)::uuid),
+     wk AS (UPDATE wiki_revisions SET author_name = sqlc.arg(nuevo)::text WHERE author_id = sqlc.arg(user_id)::uuid),
+     wi AS (UPDATE wiki_images SET uploaded_by_name = sqlc.arg(nuevo)::text WHERE uploaded_by = sqlc.arg(user_id)::uuid),
+     snc AS (UPDATE snippet_comments SET author_name = sqlc.arg(nuevo)::text WHERE author_id = sqlc.arg(user_id)::uuid),
      cm AS (UPDATE conv_moderation SET by_name = sqlc.arg(nuevo)::text WHERE by_id = sqlc.arg(user_id)::uuid),
      cr AS (UPDATE conv_revisions SET
                 by_name = CASE WHEN by_id = sqlc.arg(user_id)::uuid THEN sqlc.arg(nuevo)::text ELSE by_name END,
@@ -164,7 +236,11 @@ WITH cc AS (UPDATE conv_comments SET author_name = sqlc.arg(nuevo)::text WHERE a
                 confirmed_by_name = CASE WHEN confirmed_by = sqlc.arg(user_id)::uuid THEN sqlc.arg(nuevo)::text ELSE confirmed_by_name END,
                 cancelled_by_name = CASE WHEN cancelled_by = sqlc.arg(user_id)::uuid THEN sqlc.arg(nuevo)::text ELSE cancelled_by_name END
             WHERE requested_by = sqlc.arg(user_id)::uuid OR confirmed_by = sqlc.arg(user_id)::uuid OR cancelled_by = sqlc.arg(user_id)::uuid),
-     lr AS (UPDATE land_reviews SET reviewer_name = sqlc.arg(nuevo)::text WHERE reviewer_id = sqlc.arg(user_id)::uuid),
+     lr AS (UPDATE land_reviews SET
+                reviewer_name = CASE WHEN reviewer_id = sqlc.arg(user_id)::uuid THEN sqlc.arg(nuevo)::text ELSE reviewer_name END,
+                body_purged_by = CASE WHEN body_purged_by_id = sqlc.arg(user_id)::uuid THEN sqlc.arg(nuevo)::text ELSE body_purged_by END,
+                resolution_purged_by = CASE WHEN resolution_purged_by_id = sqlc.arg(user_id)::uuid THEN sqlc.arg(nuevo)::text ELSE resolution_purged_by END
+            WHERE reviewer_id = sqlc.arg(user_id)::uuid OR body_purged_by_id = sqlc.arg(user_id)::uuid OR resolution_purged_by_id = sqlc.arg(user_id)::uuid),
      dis AS (UPDATE discussions SET author_name = sqlc.arg(nuevo)::text WHERE author_id = sqlc.arg(user_id)::uuid),
      iss AS (UPDATE issues SET author_name = sqlc.arg(nuevo)::text WHERE author_id = sqlc.arg(user_id)::uuid),
      pro AS (UPDATE proposals SET
@@ -182,7 +258,23 @@ WITH cc AS (UPDATE conv_comments SET author_name = sqlc.arg(nuevo)::text WHERE a
              WHERE n.user_id = sqlc.arg(user_id)::uuid AND k.reported_by_name = n.handle
                AND k.reported_at >= n.desde AND (n.hasta IS NULL OR k.reported_at < n.hasta)),
      bo AS (UPDATE boards SET created_by_name = sqlc.arg(nuevo)::text WHERE created_by = sqlc.arg(user_id)::uuid),
-     rel AS (UPDATE releases SET created_by = sqlc.arg(nuevo)::text WHERE created_by_id = sqlc.arg(user_id)::uuid)
+     rel AS (UPDATE releases SET created_by = sqlc.arg(nuevo)::text WHERE created_by_id = sqlc.arg(user_id)::uuid),
+     -- Quien retiró una versión de un paquete solo consta por su nombre: se enlaza como los checks de CI.
+     pkg AS (UPDATE package_versions v SET
+                published_by = CASE WHEN v.published_by_id = sqlc.arg(user_id)::uuid THEN sqlc.arg(nuevo)::text ELSE v.published_by END,
+                retracted_by = CASE WHEN EXISTS (SELECT 1 FROM user_handles n WHERE n.user_id = sqlc.arg(user_id)::uuid AND v.retracted_by = n.handle
+                    AND v.retracted_at >= n.desde AND (n.hasta IS NULL OR v.retracted_at < n.hasta)) THEN sqlc.arg(nuevo)::text ELSE v.retracted_by END
+            WHERE v.published_by_id = sqlc.arg(user_id)::uuid OR EXISTS (SELECT 1 FROM user_handles n WHERE n.user_id = sqlc.arg(user_id)::uuid
+                    AND v.retracted_by = n.handle AND v.retracted_at >= n.desde AND (n.hasta IS NULL OR v.retracted_at < n.hasta))),
+     tr AS (UPDATE task_runs SET actor_name = sqlc.arg(nuevo)::text WHERE actor_id = sqlc.arg(user_id)::uuid),
+     -- Entornos y despliegues: los nombres copiados, el nombre que le puso a su token y su sitio entre las personas elegidas.
+     dep AS (UPDATE deployments SET
+                requested_by = CASE WHEN requested_by_id = sqlc.arg(user_id)::uuid THEN sqlc.arg(nuevo)::text ELSE requested_by END,
+                token_name = CASE WHEN requested_by_id = sqlc.arg(user_id)::uuid THEN '' ELSE token_name END,
+                decided_by = CASE WHEN decided_by_id = sqlc.arg(user_id)::uuid THEN sqlc.arg(nuevo)::text ELSE decided_by END
+            WHERE requested_by_id = sqlc.arg(user_id)::uuid OR decided_by_id = sqlc.arg(user_id)::uuid),
+     dev AS (UPDATE deployment_events SET actor = sqlc.arg(nuevo)::text, token_name = '' WHERE actor_id = sqlc.arg(user_id)::uuid),
+     ede AS (DELETE FROM environment_deployers WHERE user_id = sqlc.arg(user_id)::uuid)
 SELECT 1;
 
 -- name: BajaAnonimizarCuenta :exec
@@ -195,6 +287,10 @@ WHERE id = sqlc.arg(user_id)::uuid;
 -- name: BajaCorreos :exec
 -- Va después de anonimizar: quitar el correo de la cuenta lo anota como dirección anterior, y esa también se borra.
 WITH ms AS (DELETE FROM mail_suppressed WHERE address IN (SELECT lower(a.email) FROM account_emails a WHERE a.user_id = ANY(sqlc.arg(ids)::uuid[]))),
+     -- los reintentos de envío también guardan la dirección, aunque sea una que puso un directorio y no está en account_emails
+     rt AS (DELETE FROM mail_retries WHERE lower(address) IN (
+                SELECT a.email FROM account_emails a WHERE a.user_id = ANY(sqlc.arg(ids)::uuid[])
+                UNION SELECT lower(f.address) FROM former_security_addresses f WHERE f.user_id = ANY(sqlc.arg(ids)::uuid[]))),
      codes AS (DELETE FROM email_codes WHERE email IN (SELECT a.email FROM account_emails a WHERE a.user_id = ANY(sqlc.arg(ids)::uuid[]))),
      ae AS (DELETE FROM account_emails WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      ec AS (DELETE FROM email_confirmations WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),

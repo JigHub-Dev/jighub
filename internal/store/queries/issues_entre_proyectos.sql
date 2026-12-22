@@ -5,6 +5,10 @@ INSERT INTO issues (project_id, number, title, kind, state, close_reason, status
                     closed_by_tx, closed_by_project_id, locked, lock_reason)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) RETURNING *;
 
+-- El issue importado de otra instalación sigue siéndolo donde llegue.
+-- name: CopyIssueImportedAt :exec
+UPDATE issues t SET imported_at = f.imported_at FROM issues f WHERE t.id = sqlc.arg(to_id) AND f.id = sqlc.arg(from_id);
+
 -- Las reacciones de un comentario (o de la descripción) pasan a su copia en el destino.
 -- name: CopyReactions :exec
 INSERT INTO conv_reactions (comment_id, user_id, emoji, created_at)
@@ -60,5 +64,7 @@ SELECT t.*, p.slug AS from_project_slug FROM issue_transfers t JOIN projects p O
 WHERE t.to_project_id = $1 AND t.to_number = $2;
 
 -- name: IssueExistedAt :one
--- El issue ya existía cuando entró el land: un `fixes #5` escrito antes de que el #5 existiera no lo cierra.
-SELECT EXISTS (SELECT 1 FROM issues WHERE project_id = $1 AND number = $2 AND created_at <= $3);
+-- El issue ya existía cuando entró el land: un `fixes #5` escrito antes de que el #5 existiera no lo cierra. Uno importado de
+-- otra instalación existe aquí desde que llegó (imported_at).
+SELECT EXISTS (SELECT 1 FROM issues WHERE project_id = sqlc.arg(project_id) AND number = sqlc.arg(number)
+    AND created_at <= sqlc.arg(created_at)::timestamptz AND (imported_at IS NULL OR imported_at <= sqlc.arg(created_at)::timestamptz));

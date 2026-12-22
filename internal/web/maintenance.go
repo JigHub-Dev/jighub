@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"jighub/internal/apiusage"
 	"jighub/internal/audit"
 	"jighub/internal/backoff"
 	"jighub/internal/obs"
@@ -37,6 +38,10 @@ func (s *Server) Maintain(ctx context.Context) {
 			ok = false
 			slog.Error("no se pudieron purgar las pruebas DPoP vencidas", "error", err)
 		}
+		if _, err := apiusage.Purge(ctx, s.q, time.Now()); err != nil {
+			ok = false
+			slog.Error("mantenimiento: no se pudieron borrar las cifras de uso viejas", "error", err)
+		}
 		if err := s.oauth.PruneDevices(ctx); err != nil {
 			slog.Error("mantenimiento: códigos de dispositivo", "error", err)
 		}
@@ -61,6 +66,10 @@ func (s *Server) Maintain(ctx context.Context) {
 		if _, err := s.followDigests(ctx, time.Now()); err != nil {
 			ok = false
 			slog.Error("no se pudo dejar el resumen semanal de seguidos", "error", err)
+		}
+		if _, err := s.dailyDigests(ctx, time.Now()); err != nil {
+			ok = false
+			slog.Error("no se pudo dejar el resumen del día", "error", err)
 		}
 		if n, err := s.billing.RenewDue(ctx); err != nil {
 			ok = false

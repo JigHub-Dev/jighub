@@ -1,0 +1,53 @@
+package web
+
+import (
+	"jighub/internal/proposals"
+	"jighub/internal/web/ui"
+)
+
+// propReviewersPanel es «Revisión pedida» de una propuesta.
+templ propReviewersPanel(vm PropVM) {
+	if vm.CanAsk || len(vm.Reviewers) > 0 {
+		<section class="caja" id="revisores">
+			<header class="caja-cab"><h2>Revisión pedida</h2></header>
+			<div class="caja-cuerpo">
+				if len(vm.Reviewers) == 0 {
+					<p class="mut solic-vacia">A nadie se le pidió revisarla.</p>
+				} else {
+					<ul class="solic-lista" role="list">
+						for _, r := range vm.Reviewers {
+							<li>
+								<div class="solic-fila">
+									@ui.Cuenta(r.Handle, r.Kind == "agent")
+									<span class="mut">
+										if r.Answered {
+											comentó
+										} else {
+											pendiente desde
+											@ui.TimeEl(r.At)
+										}
+									</span>
+								</div>
+								if vm.P.State == proposals.StateOpen && (vm.CanAsk || r.UserID == vm.Me) {
+									<form method="post" action={ templ.SafeURL(vm.Base() + "/revisores/quitar") }>
+										<input type="hidden" name="quien" value={ r.Handle }/>
+										<input type="hidden" name="volver" value={ vm.Base() }/>
+										<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("x")<span>Quitar<span class="sr"> la petición a { r.Handle }</span></span></button>
+									</form>
+								}
+							</li>
+						}
+					</ul>
+				}
+				if vm.CanAsk && vm.P.State == proposals.StateOpen {
+					<form class="solic-nueva" method="post" action={ templ.SafeURL(vm.Base() + "/revisores") }>
+						<input type="hidden" name="volver" value={ vm.Base() }/>
+						<label class="sr" for="rev-quien">Usuario o equipo a quien pedírsela</label>
+						<input class="entrada" id="rev-quien" name="quien" type="text" required maxlength="100" autocomplete="off" placeholder="Usuario u organización/equipo"/>
+						<button class="btn btn-secundario btn-pequeno" type="submit">@ui.Icon("eye")<span>Pedir revisión</span></button>
+					</form>
+				}
+			</div>
+		</section>
+	}
+}

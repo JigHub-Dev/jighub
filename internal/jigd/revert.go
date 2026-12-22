@@ -48,9 +48,25 @@ func (r Reverted) IsPending() bool { return held(r.Pending) }
 // RevertRehearsal es lo que devuelve `revert` con `dry_run`.
 type RevertRehearsal struct {
 	Rehearsal
-	NothingToLand bool `json:"nothing_to_land"`
-	// Zones son las zonas protegidas que retendrían el cambio.
-	Zones []string `json:"zones"`
+	// Files son las rutas del @N que se desharía.
+	Files []RevertFile `json:"files"`
+	// Later son los cambios posteriores que tocan alguna de esas rutas, del más viejo al más nuevo y sin recortar.
+	Later []LaterChange `json:"later"`
+}
+
+// RevertFile es una ruta del @N que se ensaya revertir.
+type RevertFile struct {
+	Path string `json:"path"`
+	Op   string `json:"op"` // add | modify | delete
+}
+
+// LaterChange es un cambio posterior que toca rutas del que se ensaya revertir.
+type LaterChange struct {
+	Tx     uint64   `json:"tx"`
+	Agent  string   `json:"agent"`
+	Motive string   `json:"motive"`
+	Task   string   `json:"task"`
+	Paths  []string `json:"paths"`
 }
 
 // Revert deshace @in.Tx. Puede tardar: el servidor compila antes de contestar. Un choque es `Conflict` (ver ConflictOf).

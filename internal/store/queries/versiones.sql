@@ -64,3 +64,63 @@ SELECT count(*)::int FROM releases WHERE project_id = $1;
 -- ListReleases sin las notas ni el resumen, que juntos pueden sumar decenas de MiB: para las listas que no los enseñan.
 SELECT id, tag, tx, trunk, prev_tag, prev_tx, title, state, prerelease, created_by, created_at, published_at
 FROM releases WHERE project_id = $1 AND ($2::boolean OR state = 'published') ORDER BY COALESCE(published_at, created_at) DESC, tx DESC;
+
+-- name: ListReleasesPage :many
+-- La lista de la web, por páginas: sin las notas y, del resumen, solo cuántos cambios y tareas trae.
+SELECT id, tag, tx, trunk, prev_tag, prev_tx, title, state, prerelease, created_by, created_at, published_at,
+    COALESCE((summary->>'total')::int, 0)::int AS changes,
+    (CASE WHEN jsonb_typeof(summary->'tasks') = 'array' THEN jsonb_array_length(summary->'tasks') ELSE 0 END)::int AS tasks
+FROM releases
+WHERE project_id = sqlc.arg(project_id)::uuid AND (sqlc.arg(drafts)::boolean OR state = 'published')
+ORDER BY
+    CASE WHEN sqlc.arg(oldest)::boolean THEN COALESCE(published_at, created_at) END ASC,
+    CASE WHEN sqlc.arg(oldest)::boolean THEN tx END ASC,
+    CASE WHEN NOT sqlc.arg(oldest)::boolean THEN COALESCE(published_at, created_at) END DESC,
+    CASE WHEN NOT sqlc.arg(oldest)::boolean THEN tx END DESC
+LIMIT sqlc.arg(n)::int OFFSET sqlc.arg(skip)::int;
+
+-- name: ListReleasesNewest :many
+-- Las n publicadas más nuevas, enteras: el feed Atom.
+SELECT * FROM releases WHERE project_id = sqlc.arg(project_id)::uuid AND state = 'published'
+ORDER BY COALESCE(published_at, created_at) DESC, tx DESC LIMIT sqlc.arg(n)::int;
+
+-- name: ReleasesContaining :many
+-- Las versiones publicadas cortadas en ese cambio o después, la más vieja primero.
+SELECT tag, tx, prerelease FROM releases
+WHERE project_id = sqlc.arg(project_id)::uuid AND trunk = sqlc.arg(trunk)::text AND state = 'published' AND tx >= sqlc.arg(since)::bigint
+ORDER BY tx, published_at LIMIT 50;
+
+-- name: ReleaseNoteProposals :many
+-- Las propuestas de este proyecto que entraron en esos @N, para las notas generadas de una versión. hidden: la moderación ocultó su
+-- descripción, y entonces de ella no se cuenta nada (ni el motivo del cambio, que lleva su título).
+SELECT p.number, p.title, p.merged_tx::bigint AS merged_tx, p.author_name,
+    (EXISTS (SELECT 1 FROM conv_comments c JOIN conv_moderation h ON h.comment_id = c.id AND h.kind = 'hidden'
+             WHERE c.project_id = p.project_id AND c.subject_kind = 'proposal' AND c.subject_key = p.number::text
+               AND c.role = 'description'))::boolean AS hidden
+FROM proposals p
+WHERE p.project_id = sqlc.arg(project_id)::uuid AND p.state = 'merged' AND p.merged_tx = ANY(sqlc.arg(txs)::bigint[])
+ORDER BY p.number;
+
+-- name: ReleaseNoteIssues :many
+-- Los issues que cerraron esos cambios. Solo los del mismo proyecto (los de otro pueden ser privados) y sin los que la moderación
+-- ocultó: las notas las lee cualquiera que vea el proyecto.
+SELECT DISTINCT i.number, i.title, l.tx
+FROM issue_land_links l
+JOIN issues i ON i.project_id = l.issue_project_id AND i.number = l.issue_number
+WHERE l.project_id = sqlc.arg(project_id)::uuid AND l.issue_project_id = sqlc.arg(project_id)::uuid
+  AND l.tx = ANY(sqlc.arg(txs)::bigint[]) AND l.rel = 'fixes' AND l.state = 'closed'
+  AND i.state = 'closed' AND i.close_reason = 'resolved'
+  AND NOT EXISTS (SELECT 1 FROM conv_comments c JOIN conv_moderation h ON h.comment_id = c.id AND h.kind = 'hidden'
+                  WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = i.number::text
+                    AND c.role = 'description')
+ORDER BY i.number, l.tx;
+
+-- name: GetReleaseNoteSettings :one
+SELECT * FROM release_note_settings WHERE project_id = $1;
+
+-- name: UpsertReleaseNoteSettings :exec
+INSERT INTO release_note_settings (project_id, sections, exclude) VALUES ($1, $2, $3)
+ON CONFLICT (project_id) DO UPDATE SET sections = EXCLUDED.sections, exclude = EXCLUDED.exclude, updated_at = now();
+
+-- name: DeleteReleaseNoteSettings :exec
+DELETE FROM release_note_settings WHERE project_id = $1;

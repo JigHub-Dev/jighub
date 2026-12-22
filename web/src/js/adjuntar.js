@@ -1,0 +1,142 @@
+// Imágenes en los cuadros de un issue: pegar, soltar o elegir. La página dice adónde se suben con [data-imagenes] (solo si
+// la instalación lo permite); sin JavaScript no sale ningún botón. Cada imagen se escribe en el texto como markdown, donde
+// está el cursor.
+const TIPOS = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+const TOPE = 4 * 1024 * 1024
+const POR_TEXTO = 10
+const CUADRO = 'textarea[name=body]'
+
+const destino = () => document.querySelector('[data-imagenes]')?.dataset.imagenes
+const cuadroDe = (e) => (e.target instanceof Element ? e.target.closest(CUADRO) : null)
+const imagenes = (datos) => [...(datos?.files || [])].filter((f) => f.type.startsWith('image/'))
+
+// El botón y el aviso de cada cuadro, justo debajo.
+function controles(t) {
+  if (t.nextElementSibling?.matches('[data-adj]')) return t.nextElementSibling
+  const caja = document.createElement('div')
+  caja.dataset.adj = ''
+  caja.className = 'form-acciones'
+  const boton = document.createElement('button')
+  boton.type = 'button'
+  boton.className = 'btn btn-fantasma btn-pequeno'
+  boton.textContent = 'Adjuntar imagen'
+  const campo = document.createElement('input')
+  campo.type = 'file'
+  campo.accept = TIPOS.join(',')
+  campo.multiple = true
+  campo.hidden = true
+  const aviso = document.createElement('span')
+  aviso.className = 'mut'
+  aviso.setAttribute('role', 'status')
+  aviso.dataset.adjAviso = ''
+  boton.addEventListener('click', () => campo.click())
+  campo.addEventListener('change', () => {
+    sube(t, [...campo.files])
+    campo.value = ''
+  })
+  caja.append(boton, campo, aviso)
+  t.insertAdjacentElement('afterend', caja)
+  return caja
+}
+
+const dice = (t, texto) => {
+  controles(t).querySelector('[data-adj-aviso]').textContent = texto
+}
+
+const cambiado = (t) => t.dispatchEvent(new Event('input', { bubbles: true }))
+
+function escribe(t, texto) {
+  t.setRangeText(texto, t.selectionStart, t.selectionEnd, 'end')
+  cambiado(t)
+}
+
+// cambia sustituye la marca de «subiendo» sin mover el cursor de quien sigue escribiendo.
+function cambia(t, marca, por) {
+  const i = t.value.indexOf(marca)
+  if (i < 0) return por && escribe(t, por)
+  t.setRangeText(por, i, i + marca.length, 'preserve')
+  cambiado(t)
+}
+
+let serie = 0
+
+async function sube(t, archivos) {
+  const url = destino()
+  if (!url) return
+  for (const f of archivos) {
+    if (!TIPOS.includes(f.type)) {
+      dice(t, 'Solo imágenes JPG, PNG, WebP o GIF.')
+      continue
+    }
+    if (f.size > TOPE) {
+      dice(t, 'La imagen pesa más de 4 MB. Redúcela y vuelve a subirla.')
+      continue
+    }
+    if ((t.value.match(/-\/imagen\//g) || []).length >= POR_TEXTO) {
+      dice(t, 'Como mucho 10 imágenes por texto.')
+      return
+    }
+    const marca = `![Subiendo imagen ${++serie}…]()`
+    escribe(t, marca)
+    const form = t.form
+    if (form) form.dataset.subiendo = Number(form.dataset.subiendo || 0) + 1
+    dice(t, 'Subiendo la imagen…')
+    try {
+      const cuerpo = new FormData()
+      cuerpo.append('imagen', f)
+      const r = await fetch(url, { method: 'POST', body: cuerpo, headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+      const datos = await r.json().catch(() => ({}))
+      if (!r.ok || !datos.markdown) throw new Error(datos.error || 'No se pudo subir la imagen. Recarga la página y prueba otra vez.')
+      cambia(t, marca, datos.markdown)
+      dice(t, 'Imagen añadida. La verán los demás cuando guardes el texto.')
+    } catch (e) {
+      cambia(t, marca, '')
+      dice(t, e instanceof TypeError ? 'No se pudo subir la imagen: revisa la conexión.' : e.message)
+    } finally {
+      if (form) form.dataset.subiendo = Number(form.dataset.subiendo) - 1
+    }
+  }
+}
+
+document.addEventListener('paste', (e) => {
+  const t = cuadroDe(e)
+  const fs = imagenes(e.clipboardData)
+  // Con texto además de la imagen (una hoja de cálculo, un documento) se pega el texto, como siempre.
+  if (!t || !destino() || !fs.length || e.clipboardData.types.includes('text/plain')) return
+  e.preventDefault()
+  sube(t, fs)
+})
+
+document.addEventListener('dragover', (e) => {
+  if (cuadroDe(e) && destino() && e.dataTransfer?.types.includes('Files')) e.preventDefault()
+})
+
+document.addEventListener('drop', (e) => {
+  const t = cuadroDe(e)
+  const fs = [...(e.dataTransfer?.files || [])]
+  if (!t || !destino() || !fs.length) return
+  e.preventDefault()
+  sube(t, fs)
+})
+
+// Enviar con una subida a medias guardaría la marca: se espera. En captura, antes que htmx.
+document.addEventListener(
+  'submit',
+  (e) => {
+    const f = e.target
+    if (!(Number(f.dataset.subiendo) > 0)) return
+    e.preventDefault()
+    e.stopPropagation()
+    const t = f.querySelector(CUADRO)
+    if (t) dice(t, 'Espera a que termine de subir la imagen.')
+  },
+  true,
+)
+
+const pon = () => destino() && document.querySelectorAll(CUADRO).forEach(controles)
+pon()
+document.addEventListener('htmx:afterSettle', pon)
+document.addEventListener('focusin', (e) => {
+  const t = cuadroDe(e)
+  if (t && destino()) controles(t)
+})

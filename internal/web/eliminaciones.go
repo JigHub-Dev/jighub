@@ -108,19 +108,19 @@ func (p PendingPurge) confirmLabel() string {
 	return "Eliminar"
 }
 
-func (s *Server) pendingOf(ctx context.Context, row store.PurgeRequest, c store.ConvComment, viewer uuid.UUID) (PendingPurge, error) {
+func (s *Server) pendingOf(ctx context.Context, row store.PurgeRequest, ask conv.PurgeAsk, viewer uuid.UUID) (PendingPurge, error) {
 	out := PendingPurge{By: row.RequestedByName, At: row.RequestedAt.Time}
 	if row.RequestedBy == nil {
 		return out, nil
 	}
 	out.Mine = *row.RequestedBy == viewer
-	a, err := s.conv.ApproversOf(ctx, c, *row.RequestedBy)
+	a, err := s.conv.ApproversFor(ctx, ask, *row.RequestedBy)
 	if err != nil {
 		return out, err
 	}
 	if a.Known && len(a.Local) == 0 {
 		out.Alone = true
-		if out.AloneFrom, err = s.conv.AloneFrom(ctx, row, c); err != nil {
+		if out.AloneFrom, err = s.conv.AloneFrom(ctx, row, ask); err != nil {
 			return out, err
 		}
 	}
@@ -139,11 +139,11 @@ func (s *Server) pendingPurges(ctx context.Context, ref ProjectRef, viewer uuid.
 		if !ok || row.DoneAt.Valid || row.CancelledAt.Valid || !keep(t) {
 			continue
 		}
-		c, err := s.conv.Comment(ctx, row.CommentID)
+		ask, err := s.conv.RequestText(ctx, row)
 		if err != nil {
 			return nil, err
 		}
-		if out[row.Target], err = s.pendingOf(ctx, row, c, viewer); err != nil {
+		if out[row.Target], err = s.pendingOf(ctx, row, ask, viewer); err != nil {
 			return nil, err
 		}
 	}
@@ -163,15 +163,23 @@ func (s *Server) auditPurgeRequest(r *http.Request, ref ProjectRef, u *store.Use
 // reportOwnHref es a dónde reporta quien escribió c, si otra persona lo editó, ocultó, borró o pidió eliminar algo suyo; vacío
 // si no.
 func (s *Server) reportOwnHref(ctx context.Context, ref ProjectRef, c store.ConvComment, viewer uuid.UUID) (string, error) {
+	href := ref.Base() + "/comentarios/" + c.ID.String() + "/reportar"
 	wrote, err := s.conv.IsWriter(ctx, c, viewer)
-	if err != nil || !wrote {
+	if err != nil {
 		return "", err
+	}
+	if !wrote { // puede haber escrito una revisión de ese cambio que se pidió eliminar
+		asked, err := s.conv.AskedOfReview(ctx, c, viewer)
+		if err != nil || !asked {
+			return "", err
+		}
+		return href, nil
 	}
 	touched, err := s.conv.TouchedByOthers(ctx, c)
 	if err != nil || !touched {
 		return "", err
 	}
-	return ref.Base() + "/comentarios/" + c.ID.String() + "/reportar", nil
+	return href, nil
 }
 
 // PurgeReqRow es una petición en la página. Sin el texto.
@@ -243,11 +251,12 @@ func (s *Server) purgeReqRow(ctx context.Context, ref ProjectRef, row store.Purg
 	if !ok {
 		return out, false, nil
 	}
-	c, err := s.conv.Comment(ctx, row.CommentID)
+	ask, err := s.conv.RequestText(ctx, row)
 	if err != nil {
 		return out, false, err
 	}
-	wrote, err := s.conv.IsWriter(ctx, c, who.UserID)
+	c := ask.Text
+	wrote, err := s.conv.Writes(ctx, ask, who.UserID)
 	if err != nil || !wrote && !who.Moderator {
 		return out, false, err
 	}
@@ -263,6 +272,13 @@ func (s *Server) purgeReqRow(ctx context.Context, ref ProjectRef, row store.Purg
 		out.What = "Una versión anterior"
 	case "comment":
 		out.What = "Un comentario borrado"
+	case "review":
+		out.What = "El resumen de una revisión"
+		if t.Field == conv.ReviewResolution {
+			out.What = "Cómo se resolvió un reparo"
+		}
+	case "summary":
+		out.What = "El resumen de una revisión"
 	default:
 		out.What = "Un título anterior"
 		section := "issues"
@@ -279,7 +295,7 @@ func (s *Server) purgeReqRow(ctx context.Context, ref ProjectRef, row store.Purg
 		out.ClosedBy, out.ClosedAt = row.ConfirmedByName, row.DoneAt.Time
 		return out, true, nil
 	}
-	if out.Pending, err = s.pendingOf(ctx, row, c, who.UserID); err != nil {
+	if out.Pending, err = s.pendingOf(ctx, row, ask, who.UserID); err != nil {
 		return out, false, err
 	}
 	if out.Reported, err = s.conv.Reported(ctx, c); err != nil {
@@ -297,12 +313,19 @@ func (s *Server) purgeReqRow(ctx context.Context, ref ProjectRef, row store.Purg
 	case "comment":
 		out.ReadHref = history
 		out.Action, out.Fields = ref.Base()+"/ajustes/borrado/eliminar", [][2]string{{"id", c.ID.String()}}
+	case "review":
+		out.ReadHref = ref.Base() + "/cambio/" + c.SubjectKey + "/revision#rev-" + t.Review.String()
+		out.Action = ref.Base() + "/revision/" + t.Review.String() + "/eliminar"
+		out.Fields = [][2]string{{"campo", t.Field}}
+	case "summary":
+		out.ReadHref = ref.Base() + "/cambio/" + c.SubjectKey + "#conversacion"
+		out.Action = ref.Base() + "/cambio/" + c.SubjectKey + "/resumenes/" + strconv.FormatInt(t.Event, 10) + "/eliminar"
 	default:
 		out.ReadHref = titles
 		out.Action = titles + "/borrar"
 		out.Fields = [][2]string{{"cambio", strconv.FormatInt(t.Event, 10)}, {"campo", t.Field}}
 	}
-	if out.Reported || !out.Pending.Ready() || !s.conv.PurgeEnabled && t.Kind == "comment" {
+	if out.Reported || !out.Pending.Ready() || t.Kind == "comment" && !s.conv.PurgesByHand(c.SubjectKind) {
 		out.Action = ""
 	}
 	return out, true, nil

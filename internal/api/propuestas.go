@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -21,6 +22,7 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
+	"jighub/internal/jigd"
 	"jighub/internal/md"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
@@ -40,19 +42,31 @@ type ProposalTools struct {
 // SetProposals registra las rutas de propuestas.
 func (a *API) SetProposals(t ProposalTools) {
 	a.prop = t
+	a.handle("GET /api/v1/proposals", a.any(a.propSearch))
 	b := "/api/v1/projects/{org}/{project}/proposals"
 	a.handle("GET "+b, a.any(a.propList))
 	a.handle("POST "+b, a.need(a.propCreate))
 	a.handle("GET "+b+"/{number}", a.any(a.propGet))
+	a.handle("GET "+b+"/{number}/diff", a.any(a.propDiff)) // propuestas_diff.go
 	a.handle("PATCH "+b+"/{number}", a.need(a.propPatch))
 	a.handle("POST "+b+"/{number}/versions", a.need(a.propRevise))
 	a.handle("POST "+b+"/{number}/close", a.need(a.propClose))
 	a.handle("POST "+b+"/{number}/reopen", a.need(a.propReopen))
 	a.handle("POST "+b+"/{number}/ready", a.need(a.propReady(true)))
 	a.handle("POST "+b+"/{number}/draft", a.need(a.propReady(false)))
+	a.handle("PUT "+b+"/{number}/labels/{label}", a.need(a.propLabelPut))
+	a.handle("DELETE "+b+"/{number}/labels/{label}", a.need(a.propLabelDelete))
 	a.handle("POST "+b+"/{number}/merge", a.need(a.propMerge))
+	a.handle("POST "+b+"/{number}/auto-merge", a.need(a.propAutoMerge))
+	a.handle("DELETE "+b+"/{number}/auto-merge", a.need(a.propAutoMergeCancel))
 	a.handle("GET "+b+"/{number}/comments", a.any(a.propComments))
 	a.handle("POST "+b+"/{number}/comments", a.need(a.propComment))
+	a.handle("PATCH "+b+"/{number}/comments/{id}", a.need(a.propCommentEdit))          // comentarios_editar.go
+	a.handle("PUT "+b+"/{number}/comments/{id}/resolved", a.need(a.propResolve(true))) // propuestas_hilos.go
+	a.handle("DELETE "+b+"/{number}/comments/{id}/resolved", a.need(a.propResolve(false)))
+	a.handle("GET "+b+"/{number}/reviewers", a.any(a.propReviewers))
+	a.handle("POST "+b+"/{number}/reviewers", a.need(a.propAskReview))
+	a.handle("DELETE "+b+"/{number}/reviewers/{user}", a.need(a.propDropReview))
 }
 
 type propFileIn struct {
@@ -71,6 +85,8 @@ type propIn struct {
 	Files  fileList `json:"files"`
 	Note   string   `json:"note"`
 	Draft  bool     `json:"draft"` // al crear: subirla como borrador
+	// Template solo vale al crear: con `body` vacío, la descripción es el texto de esa plantilla (`contributing`).
+	Template string `json:"template,omitempty"`
 }
 
 // fileList corta mientras decodifica: 12 MiB de `[{},{},…]` son millones de elementos y cientos de MiB si se decodifica entero.
@@ -153,10 +169,19 @@ type propJSON struct {
 	UpdatedAt       time.Time `json:"updated_at"`
 	URL             string    `json:"url"`
 	Body            string    `json:"body,omitempty"` // solo en el detalle
-	Changes         []propChg `json:"changes,omitempty"`
-	Checks          []propChk `json:"checks,omitempty"`
+	// TextVersion y Labels, en el detalle: la marca del título y el texto (`text_version` en PATCH) y las etiquetas puestas.
+	TextVersion string      `json:"text_version,omitempty"`
+	Labels      []labelJSON `json:"labels,omitempty"`
+	Changes     []propChg   `json:"changes,omitempty"`
+	Checks      []propChk   `json:"checks,omitempty"`
 	// Fixes, en el detalle de una propuesta abierta: los issues que su texto pide cerrar y si `closes` al unirla quien pregunta.
 	Fixes []mergeFix `json:"fixes,omitempty"`
+	// AutoMerge, en el detalle: está pedido que se una sola cuando pase la verificación previa.
+	AutoMerge *autoMergeJSON `json:"auto_merge,omitempty"`
+	// AutoMergePending, en las listas y en el detalle: espera para unirse sola. No dice quién lo pidió.
+	AutoMergePending bool `json:"auto_merge_pending,omitempty"`
+	// MyReviewedVersion, en el detalle con sesión: la última versión en la que quien pregunta comentó una línea.
+	MyReviewedVersion int `json:"my_reviewed_version,omitempty"`
 }
 
 type propChg struct {
@@ -215,7 +240,10 @@ func (a *API) failProp(w http.ResponseWriter, err error) {
 	var user *proposals.Error
 	var moved *proposals.ErrVersionChanged
 	var mem *tope.MemoryError
+	var shut *jigd.ClosedGate
 	switch {
+	case errors.As(err, &shut):
+		fail(w, http.StatusForbidden, "cannot_land_now", shut.Motivo)
 	case errors.Is(err, md.ErrUnavailable):
 		failLimit(w, err)
 	case errors.As(err, &mem):
@@ -232,11 +260,15 @@ func (a *API) failProp(w http.ResponseWriter, err error) {
 		failDetails(w, http.StatusConflict, "version_changed", err.Error(), versionChanged{Seen: moved.Seen, Version: moved.Current, Changed: append([]string{}, moved.Paths...)})
 	case errors.Is(err, proposals.ErrNotFound):
 		fail(w, http.StatusNotFound, "not_found", "No existe esa propuesta.")
+	case errors.Is(err, proposals.ErrNotYourReviewRequest):
+		fail(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.As(err, &need):
 		failDetails(w, http.StatusConflict, "needs_update", err.Error(),
 			needsUpdate{Tip: need.Tip, ClashesAt: need.At, Conflicts: clashesJSON(need.Clashes), Next: proposals.NextStep})
 	case errors.Is(err, conv.ErrLocked):
 		fail(w, http.StatusForbidden, "locked", err.Error())
+	case errors.Is(err, conv.ErrStale):
+		failTextChanged(w)
 	case errors.Is(err, proposals.ErrTitleChanged):
 		fail(w, http.StatusConflict, "title_changed", err.Error())
 	case proposals.IsUserError(err):
@@ -277,9 +309,16 @@ func (a *API) propList(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	out := make([]propJSON, 0, len(items))
 	member := a.member(r.Context(), c, p)
+	waiting, err := a.prop.Props.AutoMergesOf(r.Context(), p, items)
+	if err != nil {
+		a.failProp(w, err)
+		return
+	}
 	for _, it := range items {
 		it.PendingApproval = authz.MembersOnly(member, it.PendingApproval)
-		out = append(out, a.propView(a.projectBase(org.Slug, p.Slug), it))
+		j := a.propView(a.projectBase(org.Slug, p.Slug), it)
+		j.AutoMergePending = waiting[it.ID]
+		out = append(out, j)
 	}
 	if pg, good := paginate(w, r, out, func(p propJSON) string { return strconv.Itoa(p.Number) }, seqKey); good {
 		ok(w, pg)
@@ -320,12 +359,20 @@ func (a *API) propGet(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		r = hold(w, r, ctx, 0, release)
 	}
+	j.AutoMerge = a.autoMergeView(r.Context(), c, p, pr)
+	j.AutoMergePending = j.AutoMerge != nil
+	if !c.actor.IsAnonymous() { // si no se puede leer, el campo no va
+		if seen, err := a.prop.Props.LastReviewed(r.Context(), p, store.User{ID: c.actor.ID}, pr.Number); err == nil {
+			j.MyReviewedVersion = seen[pr.Number].Line
+		}
+	}
 	if a.t.Conv != nil {
 		if d, err := a.t.Conv.Description(r.Context(), proposals.Subject(cp, pr.Number)); err == nil {
-			j.Body = d.Raw
+			j.Body, j.TextVersion = d.Raw, textVersion(j.Title, d.Raw)
 			j.HiddenText = j.HiddenText || hiddenMarkdown(j.Body, d.HTML)
 		}
 	}
+	j.Labels = a.propLabels(r.Context(), cp, pr.Number)
 	// La lista no carga contenidos ni diffs; se trae solo el diff que se pide.
 	if cs, err := a.prop.Props.Files(r.Context(), pr, 0); err == nil {
 		for _, ch := range cs {
@@ -397,7 +444,7 @@ func (a *API) reserveBody(w http.ResponseWriter, r *http.Request) (*http.Request
 		if errors.As(err, &busy) {
 			a.failProp(w, err)
 		} else if errors.As(err, &tooLarge) {
-			fail(w, http.StatusBadRequest, "invalid_request", badProposalBody)
+			fail(w, http.StatusRequestEntityTooLarge, "too_large", "El cuerpo pasa de 12 MiB.")
 		} else {
 			fail(w, http.StatusRequestTimeout, "too_slow", "El cuerpo llegaba demasiado despacio. Vuelve a enviarlo.")
 		}
@@ -417,15 +464,15 @@ func (a *API) reserveBody(w http.ResponseWriter, r *http.Request) (*http.Request
 const badProposalBody = "El cuerpo debe ser JSON válido (hasta 12 MiB)."
 
 // inputOf lee el cuerpo sobre `out`, que ya trae la petición contada (proposals.Service.Admit). El int es `version`, que solo
-// lee quien sube una versión nueva.
-func (a *API) inputOf(w http.ResponseWriter, r *http.Request, out proposals.Input) (proposals.Input, int, bool) {
+// lee quien sube una versión nueva, y el texto es `template`, que solo vale al crear.
+func (a *API) inputOf(w http.ResponseWriter, r *http.Request, out proposals.Input) (proposals.Input, int, string, bool) {
 	var in propVersionIn
 	if err := json.NewDecoder(r.Body).Decode(&in); errors.Is(err, errTooManyFiles) {
 		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
-		return out, 0, false
+		return out, 0, "", false
 	} else if err != nil {
 		fail(w, http.StatusBadRequest, "invalid_request", badProposalBody)
-		return out, 0, false
+		return out, 0, "", false
 	}
 	out.Title, out.Body, out.BaseTx, out.Note, out.Draft = in.Title, in.Body, in.BaseTx, in.Note, in.Draft
 	out.RequireBase = true
@@ -436,13 +483,44 @@ func (a *API) inputOf(w http.ResponseWriter, r *http.Request, out proposals.Inpu
 			b, err := base64.StdEncoding.DecodeString(f.ContentBase64)
 			if err != nil {
 				fail(w, http.StatusBadRequest, "invalid_request", "content_base64 de "+f.Path+" no es base64 válido.")
-				return out, 0, false
+				return out, 0, "", false
 			}
 			content = b
 		}
 		out.Files = append(out.Files, proposals.FileInput{Path: f.Path, Content: content, Delete: f.Delete, Executable: f.Executable})
 	}
-	return out, in.Version, true
+	return out, in.Version, strings.TrimSpace(in.Template), true
+}
+
+// useProposalTemplate pone en la descripción vacía el texto de la plantilla pedida; la escrita no se toca. Responde el error y
+// devuelve false si la plantilla no existe.
+func (a *API) useProposalTemplate(w http.ResponseWriter, r *http.Request, c caller, p store.Project, slug string, in *proposals.Input) bool {
+	if slug == "" {
+		return true
+	}
+	if !a.can(r.Context(), c, authz.ProjectRead, p) { // la plantilla es un archivo del proyecto
+		a.deny(w, r, c, authz.ProjectRead, "project", p.ID.String())
+		return false
+	}
+	if a.com.Com == nil {
+		fail(w, http.StatusServiceUnavailable, "unavailable", "La capa de comunidad no está disponible.")
+		return false
+	}
+	root, err := a.com.Com.RootFiles(r.Context(), p.ID)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los archivos del proyecto.")
+		return false
+	}
+	for _, t := range a.proposalTemplates(r.Context(), p, root) {
+		if t.Slug == slug {
+			if strings.TrimSpace(in.Body) == "" {
+				in.Body = t.Body
+			}
+			return true
+		}
+	}
+	fail(w, http.StatusUnprocessableEntity, "unknown_template", "El proyecto no tiene la plantilla «"+slug+"»: mira `templates` en `contributing`.")
+	return false
 }
 
 // uploading aparta un hueco de subida de la cuenta antes de leer el cuerpo (subidas.PorCuenta a la vez, con las de la web).
@@ -532,11 +610,14 @@ func (a *API) propCreate(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	defer release()
-	in, _, good := a.inputOf(w, r, counted)
+	in, _, template, good := a.inputOf(w, r, counted)
 	if !good {
 		return
 	}
-	if _, p, good = a.stillMay(w, r, c, p, authz.ProjectPropose); !good {
+	if c, p, good = a.stillMay(w, r, c, p, authz.ProjectPropose); !good {
+		return
+	}
+	if !a.useProposalTemplate(w, r, c, p, template, &in) {
 		return
 	}
 	pr, err := a.prop.Props.Create(r.Context(), p, u, in)
@@ -617,8 +698,12 @@ func (a *API) propRevise(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	defer release()
-	in, version, good := a.inputOf(w, r, counted)
+	in, version, template, good := a.inputOf(w, r, counted)
 	if !good {
+		return
+	}
+	if template != "" {
+		fail(w, http.StatusUnprocessableEntity, "invalid", "`template` solo vale al crear una propuesta.")
 		return
 	}
 	if c, p, good = a.stillMay(w, r, c, p, authz.ProjectPropose); !good {
@@ -642,8 +727,9 @@ func (a *API) propRevise(w http.ResponseWriter, r *http.Request, c caller) {
 }
 
 type propPatchIn struct {
-	Title *string `json:"title,omitempty"`
-	Body  *string `json:"body,omitempty"`
+	Title       *string `json:"title,omitempty"`
+	Body        *string `json:"body,omitempty"`
+	TextVersion *string `json:"text_version,omitempty"` // la del detalle: title y body solo se escriben si siguen siendo esos
 }
 
 // propPatch cambia el título o la descripción sin subir una versión; quién puede lo decide proposals.Rewrite, como en la web.
@@ -678,12 +764,84 @@ func (a *API) propPatch(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer la cuenta.")
 		return
 	}
-	out, err := a.prop.Props.Rewrite(r.Context(), p, u, pr.Number, in.Title, in.Body)
+	ctx := r.Context()
+	if in.TextVersion != nil && (in.Title != nil || in.Body != nil) {
+		if a.t.Conv == nil {
+			failTextChanged(w) // sin la conversación no hay con qué comparar: no se escribe a ciegas
+			return
+		}
+		_, _, cp, _ := a.projectFor(w, r, c)
+		body, good := sameText(w, r, a.t.Conv, proposals.Subject(cp, pr.Number), pr.Title, *in.TextVersion)
+		if !good {
+			return
+		}
+		ctx = proposals.WithSeenTitle(conv.WithSeenText(ctx, body), pr.Title)
+	}
+	out, err := a.prop.Props.Rewrite(ctx, p, u, pr.Number, in.Title, in.Body)
 	if err != nil {
 		a.failProp(w, err)
 		return
 	}
 	ok(w, a.propView(a.projectBase(org.Slug, p.Slug), out))
+}
+
+// propLabels son las etiquetas puestas en la propuesta n, para su detalle.
+func (a *API) propLabels(ctx context.Context, cp conv.Project, n int) []labelJSON {
+	if a.t.Labels == nil {
+		return nil
+	}
+	key := strconv.Itoa(n)
+	byKey, err := a.t.Labels.ForSubjects(ctx, cp, "proposal", []string{key})
+	if err != nil {
+		slog.Warn("api: no se pudieron leer las etiquetas de la propuesta", "error", err)
+		return nil
+	}
+	var out []labelJSON
+	for _, l := range byKey[key] {
+		out = append(out, labelJSON{Name: l.Name, Color: l.Color})
+	}
+	return out
+}
+
+func (a *API) propLabelPut(w http.ResponseWriter, r *http.Request, c caller) {
+	a.propLabel(w, r, c, true)
+}
+
+func (a *API) propLabelDelete(w http.ResponseWriter, r *http.Request, c caller) {
+	a.propLabel(w, r, c, false)
+}
+
+// propLabel pone o quita una etiqueta, con el permiso de la web (project.land).
+func (a *API) propLabel(w http.ResponseWriter, r *http.Request, c caller, on bool) {
+	_, pr, good := a.propFor(w, r, c)
+	if !good {
+		return
+	}
+	_, p, cp, _ := a.projectFor(w, r, c)
+	if !a.can(r.Context(), c, authz.ProjectLand, p) {
+		a.deny(w, r, c, authz.ProjectLand, "proposal", strconv.Itoa(pr.Number))
+		return
+	}
+	if a.t.Labels == nil {
+		fail(w, http.StatusNotFound, "not_found", "No existe esa etiqueta en el proyecto.")
+		return
+	}
+	id, found := a.labelByName(r.Context(), cp, r.PathValue("label"))
+	if !found {
+		fail(w, http.StatusNotFound, "not_found", "No existe esa etiqueta en el proyecto.")
+		return
+	}
+	var err error
+	if on {
+		_, err = a.t.Labels.Apply(r.Context(), proposals.Subject(cp, pr.Number), id, c.convActor())
+	} else {
+		_, err = a.t.Labels.Remove(r.Context(), proposals.Subject(cp, pr.Number), id, c.convActor())
+	}
+	if err != nil {
+		a.failConv(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *API) propClose(w http.ResponseWriter, r *http.Request, c caller) {
@@ -728,6 +886,9 @@ func (a *API) propMerge(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	if c, p, good = a.stillMay(w, r, c, p, authz.ProjectLand); !good { // recibir el cuerpo puede tardar
+		return
+	}
+	if !a.canEnter(w, r, c, p) {
 		return
 	}
 	if in.Version <= 0 {

@@ -78,7 +78,7 @@ func (s *Service) Starters(ctx context.Context, q StarterQuery) (StarterResult, 
 		LEFT JOIN project_facets f ON f.project_id = p.id
 		LEFT JOIN users a ON a.id = i.author_id
 		WHERE i.state = 'open' AND NOT i.locked
-		  AND p.visibility = 'public' AND p.listed AND p.archived_at IS NULL
+		  AND p.visibility = 'public' AND p.listed AND p.archived_at IS NULL AND NOT p.issues_off
 		  AND EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
 		              WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text) AND lower(l.name) = lower($1) OFFSET 0)
 		  AND NOT EXISTS (SELECT 1 FROM issue_assignees x WHERE x.issue_id = i.id)

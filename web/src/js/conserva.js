@@ -5,6 +5,8 @@
 //    el servidor dice que entró (cookie jighub_entro, internal/web/envio.go).
 // Los campos secretos y los archivos no se guardan nunca.
 
+import { retiraResultado } from './resultado.js'
+
 export const PREFIJO = 'jighub:conserva:'
 const ENVIADO = 'jighub:enviado'
 const DIAS = 7
@@ -164,7 +166,10 @@ function arranca() {
       if (preguntando) return
       preguntando = true
       const quien = usuario()
-      const no = (texto, enlace) => window.jighub.toast(`${texto} No se envió nada: lo que escribiste sigue aquí.`, 'peligro', enlace)
+      const no = (texto, enlace) => {
+        retiraResultado(document)
+        window.jighub.toast(`${texto} No se envió nada: lo que escribiste sigue aquí.`, 'peligro', enlace)
+      }
       const entrar = { texto: 'Entrar', href: '/entrar' }
       try {
         const r = await fetch('/ajustes/sesion', { cache: 'no-store', credentials: 'same-origin' })

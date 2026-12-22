@@ -36,7 +36,11 @@ type Token struct {
 	Project string
 	Num     uint64
 	Name    string // en menciones y marcadores, en minúsculas
-	Raw     string // el texto tal como se escribió
+	// Team es el equipo de `@org/equipo`, en minúsculas; Name es entonces la organización. El texto se pinta igual que sin él.
+	Team string
+	Raw  string // el texto tal como se escribió
+	// Quoted: solo sale dentro de una cita (`> …`). Se pinta y enlaza igual, pero una mención citada no avisa otra vez.
+	Quoted bool
 }
 
 // Qualifier es el proyecto de la referencia tal como se escribió: `proyecto`, `org/proyecto` o vacío (el mismo proyecto).
@@ -55,6 +59,9 @@ func (t Token) Key() string {
 		return "land:" + t.Qualifier() + ":" + itoa(t.Num)
 	case TokItem:
 		return "item:" + t.Qualifier() + ":" + itoa(t.Num)
+	}
+	if t.Team != "" {
+		return "mention:" + t.Name + "/" + t.Team
 	}
 	return "mention:" + t.Name
 }
@@ -198,10 +205,32 @@ func scan(s string) []hit {
 		if isMarker(name) {
 			k = TokMarker
 		}
-		out = append(out, hit{tok: Token{Kind: k, Name: name, Raw: s[i:j]}, from: i, to: j})
+		team := ""
+		if k == TokMention {
+			team = teamAfter(s, j)
+		}
+		out = append(out, hit{tok: Token{Kind: k, Name: name, Team: team, Raw: s[i:j]}, from: i, to: j})
 		i = j - 1
 	}
 	return out
+}
+
+// teamAfter lee el `/equipo` que puede seguir a `@org` en la posición i. Lo que sigue siendo ruta (`@org/equipo/x`,
+// `@org/archivo.go`) no nombra un equipo.
+func teamAfter(s string, i int) string {
+	if i+1 >= len(s) || s[i] != '/' || !isAlnum(s[i+1]) {
+		return ""
+	}
+	j := i + 1
+	for j < len(s) && (isAlnum(s[j]) || s[j] == '-') {
+		j++
+	}
+	slug := strings.ToLower(strings.TrimRight(s[i+1:j], "-"))
+	j = i + 1 + len(slug)
+	if len(slug) > 39 || j < len(s) && (isWord(s[j]) || s[j] == '/' || s[j] == '.' && j+1 < len(s) && isWord(s[j+1])) {
+		return ""
+	}
+	return slug
 }
 
 func isAlnum(c byte) bool {
@@ -239,6 +268,7 @@ func (n *refNode) Dump(source []byte, level int) { ast.DumpHelper(n, source, lev
 // (`#12`, `@7`) delante de las que Qualify pone el proyecto.
 var keyEsc = parser.NewContextKey()
 var keyQual = parser.NewContextKey()
+var keyWhere = parser.NewContextKey() // Locate (ubicar.go)
 
 // escapedAt dice si el carácter en pos va precedido de una barra invertida que lo escapa (un número impar de barras).
 func escapedAt(src []byte, pos int) bool {
@@ -247,6 +277,16 @@ func escapedAt(src []byte, pos int) bool {
 		n++
 	}
 	return n%2 == 1
+}
+
+// inQuote dice si n está dentro de una cita. Las alertas (`> [!NOTE]`) ya no lo son aquí: su transformador pasa antes.
+func inQuote(n ast.Node) bool {
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		if p.Kind() == ast.KindBlockquote {
+			return true
+		}
+	}
+	return false
 }
 
 type refTransformer struct{}
@@ -262,6 +302,7 @@ func (refTransformer) Transform(doc *ast.Document, reader text.Reader, pc parser
 	}
 	esc, _ := pc.Get(keyEsc).(*[]int)
 	qual, _ := pc.Get(keyQual).(*[]int)
+	where, _ := pc.Get(keyWhere).(*[]Located)
 	src := reader.Source()
 	var texts []*ast.Text
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
@@ -283,6 +324,7 @@ func (refTransformer) Transform(doc *ast.Document, reader text.Reader, pc parser
 			continue
 		}
 		parent := t.Parent()
+		quoted := inQuote(t)
 		prev := 0
 		after := ast.Node(t)
 		cut := func(a, b int) {
@@ -300,10 +342,15 @@ func (refTransformer) Transform(doc *ast.Document, reader text.Reader, pc parser
 				continue
 			}
 			if toks != nil {
-				*toks = append(*toks, h.tok)
+				tok := h.tok
+				tok.Quoted = quoted
+				*toks = append(*toks, tok)
 			}
 			if esc != nil {
 				*esc = append(*esc, seg.Start+h.from)
+			}
+			if where != nil {
+				*where = append(*where, Located{At: seg.Start + h.from, Token: h.tok})
 			}
 			if qual != nil && h.tok.Project == "" && (h.tok.Kind == TokLand || h.tok.Kind == TokItem) {
 				*qual = append(*qual, seg.Start+h.from)
@@ -413,7 +460,7 @@ func tokensHere(src []byte) ([]Token, error) {
 	if read, err := study(src, func() { parseRich(src, keyTokens, &toks) }); !read {
 		return nil, err
 	}
-	seen := map[string]bool{}
+	seen := map[string]int{} // posición en out; -1, no entró
 	var out []Token
 	numbered := 0
 	for _, t := range toks {
@@ -421,16 +468,20 @@ func tokensHere(src []byte) ([]Token, error) {
 			continue
 		}
 		k := t.Key()
-		if seen[k] {
+		if i, ok := seen[k]; ok {
+			if i >= 0 && !t.Quoted { // una vez fuera de una cita basta para que no cuente como citada
+				out[i].Quoted = false
+			}
 			continue
 		}
-		seen[k] = true
+		seen[k] = -1
 		if t.Kind == TokLand || t.Kind == TokItem {
 			if numbered == maxTextRefs {
 				continue
 			}
 			numbered++
 		}
+		seen[k] = len(out)
 		out = append(out, t)
 	}
 	return out, nil

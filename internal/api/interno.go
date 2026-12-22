@@ -23,6 +23,11 @@ type internalCaller struct {
 // Internal marca una petición hecha desde dentro del proceso en nombre de quien ya se autenticó. La marca va en el
 // contexto: ninguna petición de fuera puede ponerla.
 func Internal(ctx context.Context, pr tokens.Principal, ip string) context.Context {
+	// Las llamadas de MCP no pasan por el servidor web: la red de quien llama se anota aquí (authz/redes.go).
+	if !authz.HasOrigin(ctx) {
+		ctx = authz.WithOrigin(ctx, ip)
+	}
+	authz.Identify(ctx, pr.Actor.ID)
 	return context.WithValue(ctx, internalKey{}, internalCaller{pr, ip})
 }
 

@@ -144,6 +144,44 @@ templ orgWithoutProjects(vm OrgProfileVM) {
 	}
 }
 
+// orgActions son los botones de la cabecera de una organización; report: ofrecer «Reportar» a quien no es miembro (la página
+// con diseño propio ya lo lleva en su barra).
+templ orgActions(vm OrgProfileVM, report bool) {
+	<div class="perfil-acciones">
+		if vm.LoggedIn {
+			<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguir") }>
+				if vm.Follows {
+					<input type="hidden" name="accion" value="quitar"/>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Siguiendo", Icon: "check", Type: "submit", Attrs: templ.Attributes{"aria-label": "Siguiendo, dejar de seguir"}})
+				} else {
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Seguir", Icon: "plus", Type: "submit"})
+				}
+			</form>
+		}
+		if vm.Intro.EditHref != "" {
+			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Editar presentación", Href: vm.Intro.EditHref, Icon: "pencil"})
+		}
+		if vm.DesignHref != "" {
+			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Diseñar la página", Href: vm.DesignHref, Icon: "pencil"})
+		}
+		if vm.DesignSee != "" {
+			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Ver el diseño propio", Href: vm.DesignSee})
+		}
+		@orgDiscussionsLink(vm.Discussions)
+		if vm.Sponsor != nil {
+			@sponsorButton(vm.Sponsor.Href, vm.Sponsor.Label)
+		}
+		if vm.SponsorManage != "" {
+			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Patrocinio", Href: vm.SponsorManage, Icon: "heart"})
+		}
+		if vm.IsMember {
+			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Administrar", Href: "/orgs/" + vm.Org.Slug, Icon: "ajustes"})
+		} else if report {
+			@reportLink("/" + vm.Org.Slug)
+		}
+	</div>
+}
+
 templ orgProfilePage(vm OrgProfileVM) {
 	@ui.Shell(shellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-perfil">
@@ -166,32 +204,7 @@ templ orgProfilePage(vm OrgProfileVM) {
 					if vm.Org.Description != "" {
 						<p class="perfil-bio">{ vm.Org.Description }</p>
 					}
-					<div class="perfil-acciones">
-						if vm.LoggedIn {
-							<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguir") }>
-								if vm.Follows {
-									<input type="hidden" name="accion" value="quitar"/>
-									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Siguiendo", Icon: "check", Type: "submit", Attrs: templ.Attributes{"aria-label": "Siguiendo, dejar de seguir"}})
-								} else {
-									@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Seguir", Icon: "plus", Type: "submit"})
-								}
-							</form>
-						}
-						if vm.Intro.EditHref != "" {
-							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Editar presentación", Href: vm.Intro.EditHref, Icon: "pencil"})
-						}
-						if vm.Sponsor != nil {
-							@sponsorButton(vm.Sponsor.Href, vm.Sponsor.Label)
-						}
-						if vm.SponsorManage != "" {
-							@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Patrocinio", Href: vm.SponsorManage, Icon: "heart"})
-						}
-						if vm.IsMember {
-							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Administrar", Href: "/orgs/" + vm.Org.Slug, Icon: "ajustes"})
-						} else {
-							@reportLink("/" + vm.Org.Slug)
-						}
-					</div>
+					@orgActions(vm, true)
 					<p class="perfil-red"><span><b>{ itoaC(vm.Followers) }</b> { palabra(vm.Followers, "seguidor", "seguidores") }</span></p>
 					if vm.Org.Website != "" {
 						<ul class="perfil-datos" role="list">
@@ -204,6 +217,7 @@ templ orgProfilePage(vm OrgProfileVM) {
 				</header>
 				<div class="perfil-principal">
 					@profileIntro(vm.Intro)
+					@orgDiscussionsSection(vm.Discussions)
 					<section class="seccion" aria-labelledby="op-t">
 						<h2 id="op-t">Proyectos</h2>
 						if len(vm.Projects) == 0 && !vm.Org.Private {
@@ -324,10 +338,6 @@ templ presentationPage(vm PresentationVM) {
 									}
 								</small>
 							</span>
-						</label>
-						<label class="opcion">
-							<input type="checkbox" name="discusiones" checked?={ vm.Ref.Project.DiscussionsOn }/>
-							<span>Discusiones<small>Un foro ligero con categorías, junto a los issues. Se pueden apagar en un clic.</small></span>
 						</label>
 					</fieldset>
 					<div class="form-acciones">

@@ -93,9 +93,12 @@
 .vacio > .i { width: 24px; height: 24px; color: var(--texto-3); margin-bottom: var(--e1) }
 .vacio h1, .vacio h2 { font: 600 var(--t-subtitulo)/1.3 var(--f-titulo); letter-spacing: -.015em }
 .vacio p { color: var(--texto-2); max-width: 60ch }
-.vacio .acciones { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--e2); margin-top: var(--e2) }
+.vacio .acciones { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--e2); margin-top: var(--e2); max-width: 100% }
 .pagina .flash { width: auto; margin: 0 0 var(--e2) }
 .vacio-error > .i { color: var(--peligro-texto) }
+/* la mascota (internal/marca): su punto toma el acento del tema */
+.mascota { --cobalto: var(--accion) }
+.mascota-404 { margin-bottom: var(--e2) }
 .vacio .error-dato { font-size: var(--t-pequeno); overflow-wrap: anywhere }
 
 /* ---------- formularios ---------- */
@@ -136,6 +139,7 @@ textarea.entrada { height: auto; min-height: 96px; padding: 8px 10px; resize: ve
 .fr-it dt { display: inline-flex; align-items: center; gap: 6px; color: var(--texto-3) }
 .fr-it dd { margin: 0; display: inline-flex; align-items: baseline; gap: var(--e2); color: var(--texto); font-weight: 500 }
 .fr-it dd small { font-size: var(--t-pequeno); font-weight: 400; color: var(--texto-2) }
+.fr-nota { flex-basis: 100%; margin: 0; color: var(--texto-2) }
 .fr-ok .i { color: var(--ok-texto) }
 .fr-peligro { padding: 0 var(--e2); border-radius: var(--r-fila); background: var(--peligro-fondo); color: var(--peligro-texto) }
 .fr-peligro .i, .fr-peligro dt, .fr-peligro dd, .fr-peligro dd small { color: var(--peligro-texto) }

@@ -2,7 +2,6 @@ package web_test
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"regexp"
 	"strings"
@@ -17,21 +16,12 @@ import (
 	"jighub/internal/web"
 )
 
-// Contra un jigd real de usar y tirar: tropiezos (`cuts`, `cuts_resolve`), carpeta compartida (P14) y reversión por agente
-// (`stats`).
-func TestCutsSharedFolderAndStatsAgainstRealJigd(t *testing.T) {
+// Contra un jigd real de usar y tirar: tropiezos (`cuts`, `cuts_resolve`) y reversión por agente (`stats`).
+func TestCutsAndStatsAgainstRealJigd(t *testing.T) {
 	jd := jigdtest.Start(t)
-	jd.Import("jig", map[string]string{"jig.toml": "[subagents]\nmode = \"shared\"\n", "src/a.go": "package a\n", "src/b.go": "package a\n"})
+	jd.Create("jig", map[string]string{"src/a.go": "package a\n", "src/b.go": "package a\n"})
 	tx := jd.Land("jig", "", "primer cambio", map[string]string{"src/c.go": "package a\n"})
 
-	var started struct{ Folder, Path string }
-	if err := json.Unmarshal(jd.Call("start", map[string]any{"project": "jig", "task": "dos a la vez", "agent": "sesion"}), &started); err != nil {
-		t.Fatal(err)
-	}
-	for agent, path := range map[string]string{"sesion/ana-sub": "src/a.go", "sesion/beto-sub": "src/b.go"} {
-		jigdtest.Write(t, started.Path, map[string]string{path: "package a // " + agent + "\n"})
-		jd.Call("authorship", map[string]any{"folder": started.Folder, "action": "record", "agent_path": agent, "paths": []string{path}})
-	}
 	if _, err := jd.Request("cat", map[string]any{"project": "jig", "path": "no/existe.go", "agent": "torpe"}); err == nil {
 		t.Fatal("se esperaba un error que jig anotara como tropiezo")
 	}
@@ -58,12 +48,7 @@ func TestCutsSharedFolderAndStatsAgainstRealJigd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	enjambre := body(e.get(t, "/equipo/jig/enjambre"))
-	for _, want := range []string{"2 agentes comparten esta carpeta", "sesion/ana-sub", "sesion/beto-sub", "/equipo/jig/enjambre/tropiezos"} {
-		if !strings.Contains(enjambre, want) {
-			t.Errorf("enjambre: falta %q", want)
-		}
-	}
+	mustContain(t, "enjambre", body(e.get(t, "/equipo/jig/enjambre")), "/equipo/jig/enjambre/tropiezos")
 	stats := body(e.get(t, "/equipo/jig/estadisticas"))
 	for _, want := range []string{"Reversión por agente", "jigdtest", "no hay tasa ni tendencia que comparar"} {
 		if !strings.Contains(stats, want) {

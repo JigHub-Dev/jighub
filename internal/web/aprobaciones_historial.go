@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"jighub/internal/approvals"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/web/ui"
 )
 
 // histPageSize es cuántas aprobaciones lleva cada página del historial.
@@ -37,6 +39,7 @@ type AprobHistQuery struct {
 	Decidio string
 	Q       string // texto: motivo del land, tarea, motivo de la decisión o número (A3)
 	Antes   int    // cursor: solo las de número menor (0 = desde la más nueva)
+	Tronco  string // de qué tronco (vacío: principal); en la URL es «destino». Cada uno numera las suyas
 }
 
 // Active dice si hay algún filtro puesto (el cursor no cuenta: es la página, no un filtro).
@@ -47,7 +50,7 @@ func (q AprobHistQuery) Active() bool {
 // Values arma la URL del historial con estos filtros y, si hay, el cursor.
 func (q AprobHistQuery) Values(antes int) url.Values {
 	v := url.Values{}
-	for k, x := range map[string]string{"estado": q.Estado, "zona": q.Zona, "agente": q.Agente, "decidio": q.Decidio, "q": q.Q} {
+	for k, x := range map[string]string{"estado": q.Estado, "zona": q.Zona, "agente": q.Agente, "decidio": q.Decidio, "q": q.Q, "destino": q.Tronco} {
 		if x != "" {
 			v.Set(k, x)
 		}
@@ -60,7 +63,10 @@ func (q AprobHistQuery) Values(antes int) url.Values {
 
 func histQueryOf(r *http.Request) AprobHistQuery {
 	g := func(k string) string { return strings.TrimSpace(r.URL.Query().Get(k)) }
-	q := AprobHistQuery{Estado: g("estado"), Zona: g("zona"), Agente: g("agente"), Decidio: g("decidio"), Q: g("q")}
+	q := AprobHistQuery{Estado: g("estado"), Zona: g("zona"), Agente: g("agente"), Decidio: g("decidio"), Q: g("q"), Tronco: g("destino")}
+	if q.Tronco == jigd.Principal {
+		q.Tronco = ""
+	}
 	if !validHistState(q.Estado) {
 		q.Estado = ""
 	}
@@ -254,6 +260,7 @@ type AprobHistoryVM struct {
 	Q         AprobHistQuery
 	Hist      AprobHistPage
 	Outsider  bool
+	Trunks    []string // los troncos que no son principal, abiertos y cerrados
 	States    []struct{ Key, Label string }
 	Base      string // /{org}/{proj}/aprobaciones/historial
 	NextHref  string
@@ -274,8 +281,20 @@ func (s *Server) approvalsHistory(w http.ResponseWriter, r *http.Request, ref Pr
 	// Como la cola, el historial es de los miembros (COMUNIDAD §7).
 	if u != nil {
 		p := ref.Project
-		list, err := memo(s.cache, "approvals:"+jigKey(p)+":historial", 3*time.Second, func() ([]jigd.Approval, error) {
-			return s.jd.ApprovalsAll(ctx, p.JigdProject, histFetch)
+		if res, err := s.trunkList(ctx, p); err == nil {
+			for _, t := range res.Trunks {
+				if t.Name != jigd.Principal {
+					vm.Trunks = append(vm.Trunks, t.Name)
+				}
+			}
+		} else {
+			s.logErr(r, err)
+		}
+		if q.Tronco != "" && !slices.Contains(vm.Trunks, q.Tronco) {
+			vm.Trunks = append(vm.Trunks, q.Tronco) // puesto a mano en la URL: se ve cuál es, y jig dirá si no existe
+		}
+		list, err := memo(s.cache, "approvals:"+jigKey(p)+":historial:"+q.Tronco, 3*time.Second, func() ([]jigd.Approval, error) {
+			return s.jd.ApprovalsAll(jigd.WithTrunk(ctx, q.Tronco), p.JigdProject, histFetch)
 		})
 		if err != nil {
 			s.jigdFail(w, r, err)
@@ -296,8 +315,21 @@ func (s *Server) approvalsHistory(w http.ResponseWriter, r *http.Request, ref Pr
 	s.render(w, r, http.StatusOK, approvalsHistoryPage(vm))
 }
 
-// ClearHref es el historial sin filtros.
-func (vm AprobHistoryVM) ClearHref() string { return vm.Base }
+// ClearHref es el historial sin filtros, del mismo tronco.
+func (vm AprobHistoryVM) ClearHref() string {
+	if vm.Q.Tronco != "" {
+		return vm.Base + "?destino=" + url.QueryEscape(vm.Q.Tronco)
+	}
+	return vm.Base
+}
+
+// EnteredHref es el enlace al cambio con el que entró una aprobada.
+func (vm AprobHistoryVM) EnteredHref(a AprobHistRow) string {
+	if vm.Q.Tronco != "" && a.Tx != nil {
+		return ui.TrunkChangeHref(vm.Proj.Base(), vm.Q.Tronco, *a.Tx)
+	}
+	return vm.Proj.Base() + "/cambio/" + strings.TrimPrefix(a.Entered, "@")
+}
 
 // histOptions son las opciones de un selector del historial: «todas» y los valores que hay. Un valor puesto a mano en la URL que
 // no esté entre ellos se conserva, para que el filtro no cambie sin que se vea.

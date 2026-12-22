@@ -169,8 +169,11 @@ WHERE id = sqlc.arg(id);
 UPDATE purge_requests SET done_at = now()
 WHERE project_id = sqlc.arg(project_id) AND target = sqlc.arg(target) AND done_at IS NULL AND cancelled_at IS NULL;
 
+-- Las de textos de revisión se anclan en el comentario sin ser suyas: eliminarlo no las cumple.
 -- name: CloseCommentPurgeRequests :exec
-UPDATE purge_requests SET done_at = now() WHERE comment_id = sqlc.arg(comment_id) AND done_at IS NULL AND cancelled_at IS NULL;
+UPDATE purge_requests SET done_at = now()
+WHERE comment_id = sqlc.arg(comment_id) AND done_at IS NULL AND cancelled_at IS NULL
+  AND target NOT LIKE 'review:%' AND target NOT LIKE 'summary:%';
 
 -- name: CancelPurgeRequest :execrows
 UPDATE purge_requests SET cancelled_at = now(), cancelled_by = sqlc.narg(cancelled_by), cancelled_by_name = sqlc.arg(cancelled_by_name)::text
@@ -300,3 +303,61 @@ UPDATE releases r SET summary = jsonb_set(r.summary, '{tasks}', (
     FROM jsonb_array_elements(r.summary->'tasks') WITH ORDINALITY AS g(grp, pos)))
 WHERE r.project_id = sqlc.arg(project_id)::uuid
   AND EXISTS (SELECT 1 FROM jsonb_path_query(r.summary, '$.tasks[*].items[*].motive') AS m(val) WHERE m.val #>> '{}' ~ sqlc.arg(pattern)::text);
+
+-- ---- textos de revisión (conv/purga_resenas.go) ----
+
+-- Quién tenía ese nombre en ese momento, para los textos que solo guardan el nombre de quien los escribió.
+-- name: HandleHolderAt :one
+SELECT user_id FROM user_handles
+WHERE handle = sqlc.arg(handle) AND desde <= sqlc.arg(moment) AND (hasta IS NULL OR sqlc.arg(moment) < hasta)
+ORDER BY desde DESC LIMIT 1;
+
+-- name: LockReview :one
+SELECT * FROM land_reviews WHERE id = sqlc.arg(id) AND project_id = sqlc.arg(project_id) FOR UPDATE;
+
+-- name: PurgeReviewBody :execrows
+UPDATE land_reviews SET body = '', body_purged_at = now(), body_purged_by = sqlc.arg(purged_by)::text, body_purged_by_id = sqlc.arg(purged_by_id)
+WHERE id = sqlc.arg(id) AND project_id = sqlc.arg(project_id) AND body_purged_at IS NULL;
+
+-- name: PurgeReviewResolution :execrows
+UPDATE land_reviews SET resolution = '', resolution_purged_at = now(), resolution_purged_by = sqlc.arg(purged_by)::text,
+    resolution_purged_by_id = sqlc.arg(purged_by_id)
+WHERE id = sqlc.arg(id) AND project_id = sqlc.arg(project_id) AND resolution_purged_at IS NULL;
+
+-- El extracto del resumen en la línea de tiempo.
+-- name: ScrubReviewEvents :exec
+UPDATE conv_events SET data = (data - 'body') || '{"body_purged": true}'::jsonb
+WHERE project_id = sqlc.arg(project_id) AND subject_kind = 'land' AND subject_key = sqlc.arg(subject_key)
+  AND kind IN ('reviewed', 'concern') AND data->>'review' = sqlc.arg(review)::text AND data->>'body' <> '';
+
+-- name: ScrubReviewNotices :exec
+UPDATE conv_notices SET excerpt = ''
+WHERE project_id = sqlc.arg(project_id) AND subject_kind = 'land' AND subject_key = sqlc.arg(subject_key)
+  AND kind IN ('review', 'review_ok') AND excerpt <> '';
+
+-- El resumen de una revisión por lotes sin resultado solo vive en su entrada de la línea de tiempo.
+-- name: GetSummaryEvent :one
+SELECT * FROM conv_events
+WHERE id = sqlc.arg(id) AND project_id = sqlc.arg(project_id) AND subject_kind = 'land' AND subject_key = sqlc.arg(subject_key)
+  AND kind = 'review_submitted';
+
+-- name: LockSummaryEvent :one
+SELECT * FROM conv_events
+WHERE id = sqlc.arg(id) AND project_id = sqlc.arg(project_id) AND subject_kind = 'land' AND subject_key = sqlc.arg(subject_key)
+  AND kind = 'review_submitted'
+FOR UPDATE;
+
+-- ---- la copia que deja convertir una discusión en issue (conv/purga.go, purgeIssueCopy) ----
+
+-- name: DescriptionID :one
+SELECT id FROM conv_comments
+WHERE project_id = sqlc.arg(project_id) AND subject_kind = sqlc.arg(subject_kind) AND subject_key = sqlc.arg(subject_key) AND role = 'description';
+
+-- Sustituye en la copia el texto eliminado; lo anterior no se guarda como versión.
+-- name: ReplaceCopiedBody :exec
+UPDATE conv_comments SET body = sqlc.arg(body) WHERE id = sqlc.arg(id);
+
+-- Una versión anterior de la copia a la que se le añadió texto: se quita la copia y lo añadido se queda.
+-- name: ReplaceCopiedRevision :exec
+UPDATE conv_revisions SET body = sqlc.arg(body)
+WHERE id = sqlc.arg(id) AND comment_id = sqlc.arg(comment_id) AND purged_at IS NULL;

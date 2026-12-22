@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/miembros"
 	"jighub/internal/store"
 )
 
@@ -223,7 +224,7 @@ func expel(ctx context.Context, q *store.Queries, c Cut) (CutDone, error) {
 		} else {
 			done.Runners = append(done.Runners, cut.Runners...)
 		}
-		if _, err := q.RemoveOrgMember(ctx, store.RemoveOrgMemberParams{OrgID: *c.Org, UserID: c.User}); err != nil {
+		if _, err := miembros.Quitar(ctx, q, store.RemoveOrgMemberParams{OrgID: *c.Org, UserID: c.User}); err != nil {
 			return done, err
 		}
 		left, err := q.CountAccessLeft(ctx, store.CountAccessLeftParams{OrgID: *c.Org, UserID: c.User, Ids: ids})

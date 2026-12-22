@@ -1,5 +1,7 @@
-// Package jigdtest arranca un `jigd` de usar y tirar para las pruebas: hogar y carpetas de trabajo temporales, proyectos de prueba
-// y apagado al terminar. Nunca toca ~/.jig ni el jigd de uso.
+// Package jigdtest arranca un `jigd` de usar y tirar para las pruebas: hogar temporal, proyectos de prueba y apagado al terminar.
+// Nunca toca ~/.jig ni el jigd de uso. Se usa como el servidor de jighub: arranca con `[server] host_only = true` (no tiene carpetas
+// de trabajo en uso ni ejecuta nada) y solo se le piden operaciones del servidor (internal/jigdops). Lo que haya que ejecutar lo
+// corre un runner de verdad (Runner y StartRunner).
 //
 // El binario es JIGHUB_E2E_JIGD o, sin esa variable, ~/.jig/bin/jigd. La prueba se salta solo si no hay binario; con binario,
 // cualquier fallo al arrancar la hace fallar.
@@ -11,19 +13,24 @@ package jigdtest
 
 import (
 	"bufio"
-	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
+
+	"jighub/internal/jigdops"
 )
 
 // maxSocketPath es el tope de la ruta de un socket Unix (104 en macOS, 108 en Linux).
@@ -63,6 +70,7 @@ type options struct {
 	delegates []string
 	config    string
 	args      []string
+	runner    bool
 }
 
 // Option ajusta el arranque.
@@ -72,8 +80,9 @@ type Option func(*options)
 // prueba, que es como se instala jighub junto a jigd; sin argumentos nadie lo tiene.
 func Delegates(users ...string) Option { return func(o *options) { o.delegates = users } }
 
-// Config añade TOML al `jigd.toml` del hogar de prueba, que solo admite `[net]`, `[auth]`, `[delegates]` y `[public]`. Lo demás
-// (`[trunks]`, `[verify]`, `[[approval.zones]]`) va en el `jig.toml` del proyecto.
+// Config añade TOML al `jigd.toml` del hogar de prueba, que aquí solo admite `[net]`, `[auth]`, `[intake]` y `[public]`
+// (`[server]` y `[delegates]` ya los pone Start). Lo demás (`[trunks]`, `[verify]`, `[[approval.zones]]`) va en el `jig.toml` del
+// proyecto.
 func Config(toml string) Option { return func(o *options) { o.config += toml + "\n" } }
 
 // Args añade argumentos a la línea de `jigd`.
@@ -82,13 +91,13 @@ func Args(args ...string) Option { return func(o *options) { o.args = append(o.a
 // Server es un jigd de prueba en marcha.
 type Server struct {
 	Home   string // hogar de jigd (también HOME y JIG_HOME de la CLI)
-	Work   string // carpetas de trabajo de jig
 	Socket string // <Home>/jigd.sock
 	Bin    string // el binario de jigd
 	User   string // usuario del sistema: por el socket jigd lo ve como `local:<usuario>`
 
-	t   testing.TB
-	seq atomic.Uint64
+	t      testing.TB
+	seq    atomic.Uint64
+	runner *runnerAccess // cómo entra el runner de prueba (Runner)
 }
 
 // Start arranca el jigd de prueba y lo apaga (y borra sus temporales) al terminar la prueba.
@@ -104,15 +113,20 @@ func Start(t testing.TB, opts ...Option) *Server {
 		f(&o)
 	}
 	home := tempHome(t)
-	s := &Server{Home: home, Work: filepath.Join(home, "work"), Socket: filepath.Join(home, "jigd.sock"), Bin: bin, User: me, t: t}
+	s := &Server{Home: home, Socket: filepath.Join(home, "jigd.sock"), Bin: bin, User: me, t: t}
 
-	conf := ""
+	conf := "[server]\nhost_only = true\n"
 	if len(o.delegates) > 0 {
 		q := make([]string, len(o.delegates))
 		for i, d := range o.delegates {
 			q[i] = fmt.Sprintf("%q", d)
 		}
-		conf = "[delegates]\nallow = [" + strings.Join(q, ", ") + "]\n"
+		conf += "[delegates]\nallow = [" + strings.Join(q, ", ") + "]\n"
+	}
+	if o.runner {
+		var net string
+		s.runner, net = newRunnerAccess(t, home)
+		conf += net
 	}
 	if err := os.WriteFile(filepath.Join(home, "jigd.toml"), []byte(conf+o.config), 0o600); err != nil {
 		t.Fatal(err)
@@ -123,7 +137,7 @@ func Start(t testing.TB, opts ...Option) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(bin, append([]string{"--home", home, "--work", s.Work}, o.args...)...)
+	cmd := exec.Command(bin, append([]string{"--home", home, "--work", filepath.Join(home, "work")}, o.args...)...)
 	// JIG_DIE_WITH_PID: si la prueba muere sin limpiar, el jigd de prueba se cierra solo.
 	cmd.Env = append(s.env(), fmt.Sprintf("JIG_DIE_WITH_PID=%d", os.Getpid()))
 	cmd.Stdout, cmd.Stderr = logf, logf
@@ -181,8 +195,12 @@ func (s *Server) Log() string {
 	return string(b)
 }
 
-// Request envía una operación por el socket y devuelve `result` tal cual lo da jigd (sirve para mirar su forma real).
+// Request envía una operación por el socket y devuelve `result` tal cual lo da jigd (sirve para mirar su forma real). Las que no
+// son del servidor de jighub no salen.
 func (s *Server) Request(op string, args map[string]any) (json.RawMessage, error) {
+	if !jigdops.Allowed(op) {
+		return nil, fmt.Errorf("jigdtest: «%s» no es una operación del servidor de jighub", op)
+	}
 	if args == nil {
 		args = map[string]any{}
 	}
@@ -237,19 +255,69 @@ var projects atomic.Uint64
 func (s *Server) NewProject(files map[string]string) string {
 	s.t.Helper()
 	name := fmt.Sprintf("prueba-%d", projects.Add(1))
-	s.Import(name, files)
+	s.Create(name, files)
 	return name
 }
 
-// Import crea el proyecto `name` en @1 con esos archivos (ruta → contenido).
-func (s *Server) Import(name string, files map[string]string) {
+// Create crea el proyecto `name` en @1 con esos archivos (ruta → contenido). Todos tienen que ser fuentes: jig rechaza el
+// proyecto entero si alguno quedaría fuera. Los que no caben en una petición entran con `git_import` desde un repositorio de paso.
+func (s *Server) Create(name string, files map[string]string) {
 	s.t.Helper()
-	src := filepath.Join(s.Home, "src-"+name)
-	Write(s.t, src, files)
-	s.Call("import", map[string]any{"project": name, "dir": src})
+	list := wire(files)
+	size, err := json.Marshal(list)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if len(size) <= maxInline {
+		s.Call("project_create", map[string]any{"project": name, "files": list, "agent": "jigdtest"})
+		return
+	}
+	s.createFromGit(name, files)
 }
 
-// Write escribe los archivos (ruta relativa → contenido) bajo dir: sirve para la carpeta que devuelve `start`.
+// maxInline son los archivos que caben en una petición de 4 MiB, con sitio para el resto.
+const maxInline = 4<<20 - 64<<10
+
+func (s *Server) createFromGit(name string, files map[string]string) {
+	s.t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		s.t.Skip("sin git")
+	}
+	dir := filepath.Join(s.Home, "origen-"+name)
+	Write(s.t, dir, files)
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-f", "."}, {"-c", "user.name=jigdtest", "-c", "user.email=jigdtest@example.test", "commit", "-qm", "proyecto creado"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + s.Home, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			s.t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	var imported struct {
+		ExcludedCount int `json:"excluded_count"`
+	}
+	raw := s.Call("git_import", map[string]any{"project": name, "repo": dir, "history": false})
+	if s.decode(raw, &imported); imported.ExcludedCount != 0 {
+		s.t.Fatalf("jig dejó archivos fuera: %s", raw)
+	}
+}
+
+// wire son los archivos como los lleva una petición.
+func wire(files map[string]string) []map[string]any {
+	out := []map[string]any{}
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		f := map[string]any{"path": path}
+		if body := files[path]; utf8.ValidString(body) {
+			f["content"] = body
+		} else {
+			f["content_base64"] = base64.StdEncoding.EncodeToString([]byte(body))
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// Write escribe los archivos (ruta relativa → contenido) bajo dir: para preparar un repositorio de git de origen.
 func Write(t testing.TB, dir string, files map[string]string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -266,31 +334,37 @@ func Write(t testing.TB, dir string, files map[string]string) {
 	}
 }
 
-// Land hace el ciclo completo de un cambio como lo haría un agente: `start` (en `trunk`; "" es principal), escribe los archivos,
-// `land` y `release`. Devuelve su @N. Sirve para preparar la historia de una prueba.
+// Land entra los archivos en `trunk` ("" es principal) con `land`, sin carpeta, y devuelve su @N. Sirve para preparar la historia
+// de una prueba.
 func (s *Server) Land(project, trunk, motive string, files map[string]string) uint64 {
 	s.t.Helper()
-	const agent = "jigdtest"
-	args := map[string]any{"project": project, "task": motive, "agent": agent}
+	args := map[string]any{"project": project, "files": wire(files), "motive": motive, "task": motive, "agent": "jigdtest"}
 	if trunk != "" {
 		args["trunk"] = trunk
 	}
-	var started struct {
-		Folder string `json:"folder"`
-		Path   string `json:"path"`
-	}
-	s.decode(s.Call("start", args), &started)
-	Write(s.t, started.Path, files)
 	var landed struct {
 		Landed bool   `json:"landed"`
 		Tx     uint64 `json:"tx"`
 	}
-	raw := s.Call("land", map[string]any{"folder": started.Folder, "agent": agent, "motive": motive})
+	raw := s.Call("land", args)
 	s.decode(raw, &landed)
-	s.Call("release", map[string]any{"folder": started.Folder, "agent": agent})
 	if !landed.Landed {
 		s.t.Fatalf("land de %q no entró: %s", motive, raw)
 	}
+	return landed.Tx
+}
+
+// Delete entra un cambio de `principal` que borra esos archivos y devuelve su @N.
+func (s *Server) Delete(project, motive string, paths ...string) uint64 {
+	s.t.Helper()
+	files := []map[string]any{}
+	for _, p := range paths {
+		files = append(files, map[string]any{"path": p, "delete": true})
+	}
+	var landed struct {
+		Tx uint64 `json:"tx"`
+	}
+	s.decode(s.Call("land", map[string]any{"project": project, "files": files, "motive": motive, "task": motive, "agent": "jigdtest"}), &landed)
 	return landed.Tx
 }
 
@@ -299,26 +373,4 @@ func (s *Server) decode(raw json.RawMessage, out any) {
 	if err := json.Unmarshal(raw, out); err != nil {
 		s.t.Fatalf("%v: %s", err, raw)
 	}
-}
-
-// Run ejecuta la CLI de jig (CLI(t)) contra este jigd, en dir ("" es el hogar) y devuelve su salida combinada.
-func (s *Server) Run(cli, dir, stdin string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, cli, args...)
-	cmd.Dir = dir
-	if dir == "" {
-		cmd.Dir = s.Home
-	}
-	cmd.Env = append(s.env(), "JIG_AGENT=e2e-agente")
-	if stdin != "" {
-		cmd.Stdin = strings.NewReader(stdin)
-	}
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	err := cmd.Run()
-	if ctx.Err() != nil {
-		err = fmt.Errorf("jig %v: tiempo agotado", args)
-	}
-	return out.String(), err
 }

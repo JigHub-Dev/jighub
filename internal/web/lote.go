@@ -5,8 +5,10 @@ package web
 
 import (
 	"net/http"
+	"strings"
 
 	"jighub/internal/authz"
+	"jighub/internal/conv"
 	"jighub/internal/review"
 	"jighub/internal/store"
 )
@@ -66,6 +68,64 @@ func (s *Server) discardBatch(w http.ResponseWriter, r *http.Request, ref Projec
 	}
 	quiet(r)
 	n, err := s.conv.DiscardPending(ctx, landSubject(ref, tx), u.ID)
+	if err != nil {
+		s.commentFail(w, r, ref, err)
+		return
+	}
+	if wantsJSON(r) {
+		s.writeJSON(w, http.StatusOK, map[string]any{"discarded": n})
+		return
+	}
+	s.done(w, r, ref, "lote-descarte", "")
+}
+
+// propSubmitBatch publica de golpe los pendientes de una propuesta. Solo hay «Comentar»: el visto bueno de una propuesta es
+// unirla. Sale un solo aviso por la revisión entera, no uno por comentario.
+func (s *Server) propSubmitBatch(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	ctx := r.Context()
+	pr, ok := s.propLoad(w, r, ref)
+	if !ok {
+		return
+	}
+	var in struct {
+		Body string `json:"body"`
+	}
+	if wantsJSON(r) {
+		_ = readInput(r, &in)
+	} else {
+		in.Body = r.FormValue("body")
+	}
+	body := strings.TrimSpace(in.Body)
+	if len(body) > conv.MaxBody {
+		s.commentFail(w, r, ref, conv.ErrTooLong)
+		return
+	}
+	var sent []store.ConvComment
+	n, err := s.conv.PublishPending(ctx, propSubject(s, ctx, ref, pr.Number), convActor(u), conv.Batch{State: review.BatchComment, Body: body, Sent: &sent})
+	if err == nil && n == 0 {
+		err = conv.ErrNoPending
+	}
+	if err != nil {
+		s.commentFail(w, r, ref, err)
+		return
+	}
+	s.props.NotifyComment(ctx, ref.Project, pr, u, sent[0])
+	if wantsJSON(r) {
+		s.writeJSON(w, http.StatusOK, map[string]any{"sent": n})
+		return
+	}
+	s.done(w, r, ref, "lote-enviado", "conversacion")
+}
+
+// propDiscardBatch borra los pendientes de quien mira en una propuesta.
+func (s *Server) propDiscardBatch(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	ctx := r.Context()
+	pr, ok := s.propLoad(w, r, ref)
+	if !ok {
+		return
+	}
+	quiet(r)
+	n, err := s.conv.DiscardPending(ctx, propSubject(s, ctx, ref, pr.Number), u.ID)
 	if err != nil {
 		s.commentFail(w, r, ref, err)
 		return

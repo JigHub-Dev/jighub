@@ -15,12 +15,14 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/purgados"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -113,6 +115,10 @@ func (s *Service) Origins(ctx context.Context, c store.ConvComment) ([]store.Con
 	chain, err := s.q.CommentChain(ctx, c.ID)
 	return origins(chain, c.ID), err
 }
+
+// PurgesByHand dice si una persona puede eliminar a mano lo borrado de un sujeto de ese tipo. Con la eliminación apagada
+// (JIGHUB_PURGA=contar) no se elimina nada solo; una página de la wiki borrada no tiene otro camino que este.
+func (s *Service) PurgesByHand(kind string) bool { return s.PurgeEnabled || kind == WikiKind }
 
 // PurgeReady comprueba que el esquema guarda quién borró cada texto y a dónde se trasladó: sin eso no se sabe qué borró la
 // moderación y no se elimina nada.
@@ -485,11 +491,19 @@ type PurgedVersion struct {
 	Agent string
 	// AskedBy es quien pidió eliminar un texto ajeno («» si el texto era de quien lo elimina).
 	AskedBy string
+	// IssueCopy es el issue, nacido de la discusión, del que se quitó la copia (0: ninguno).
+	IssueCopy int32
+	// DiscussionCopy es la discusión, nacida del issue, de la que se quitó la copia (0: ninguna).
+	DiscussionCopy int32
 }
 
 // scrubCopies vacía, dentro de la transacción de q, todas las copias guardadas del texto de un comentario: extractos de
 // avisos, bandeja, eventos y entregas de webhook. Lo ya enviado (correos, webhooks) no se recoge.
 func scrubCopies(ctx context.Context, q *store.Queries, project, comment uuid.UUID) error {
+	// Las imágenes que solo nombraba lo eliminado se van con ello.
+	if err := q.DeleteUnnamedImages(ctx, comment); err != nil {
+		return err
+	}
 	if err := q.ScrubCommentNotices(ctx, comment); err != nil {
 		return err
 	}
@@ -589,10 +603,19 @@ func (s *Service) PurgeVersion(ctx context.Context, project, comment uuid.UUID, 
 			}
 			own = &o
 		}
-		if err := purgeInOrigins(ctx, q, origins(chain, comment), r.Body, carried, who, own); err != nil {
+		gone := []purgados.Entry{versionEntry(c, versions, r.ID)}
+		if err := purgeInOrigins(ctx, q, origins(chain, comment), r.Body, carried, who, own, &gone); err != nil {
 			return err
 		}
-		out = PurgedVersion{Rev: int(r.Rev), Bytes: len(r.Body), Agent: agent, AskedBy: askedBy}
+		// La descripción de una discusión o de un issue convertidos se copió a la del otro: se va con ella.
+		copied, err := s.purgeConvertedCopy(ctx, q, c, r.Body, own, who, &gone)
+		if err != nil {
+			return err
+		}
+		out = PurgedVersion{Rev: int(r.Rev), Bytes: len(r.Body), Agent: agent, AskedBy: askedBy, IssueCopy: copied}
+		if c.SubjectKind == "issue" {
+			out.IssueCopy, out.DiscussionCopy = 0, copied
+		}
 		if wrote {
 			if err := q.CloseTargetPurgeRequests(ctx, store.CloseTargetPurgeRequestsParams{ProjectID: project, Target: VersionTarget(comment, r.ID)}); err != nil {
 				return err
@@ -607,7 +630,10 @@ func (s *Service) PurgeVersion(ctx context.Context, project, comment uuid.UUID, 
 				return err
 			}
 		}
-		return scrubCopies(ctx, q, c.ProjectID, c.ID)
+		if err := scrubCopies(ctx, q, c.ProjectID, c.ID); err != nil {
+			return err
+		}
+		return s.Purged.Record(ctx, q, gone...) // lo último antes de confirmar
 	})
 	if err == nil && pending != nil {
 		if pending.New {
@@ -621,7 +647,7 @@ func (s *Service) PurgeVersion(ctx context.Context, project, comment uuid.UUID, 
 // purgeInOrigins elimina de los originales de un traslado el texto que se acaba de eliminar de la copia: las versiones que lo
 // repiten y, si era el texto con el que llegó (carried; allí puede tener las referencias sin traducir), el que tenía el
 // original al irse. own, si quien elimina escribió el texto, deja en paz lo que la moderación guardó allí.
-func purgeInOrigins(ctx context.Context, q *store.Queries, from []store.ConvComment, body string, carried bool, who Purger, own *Owners) error {
+func purgeInOrigins(ctx context.Context, q *store.Queries, from []store.ConvComment, body string, carried bool, who Purger, own *Owners, gone *[]purgados.Entry) error {
 	for _, o := range from {
 		versions, err := q.ListRevisions(ctx, o.ID)
 		if err != nil {
@@ -644,8 +670,10 @@ func purgeInOrigins(ctx context.Context, q *store.Queries, from []store.ConvComm
 			if _, err := q.PurgeRevision(ctx, store.PurgeRevisionParams{ID: v.ID, CommentID: o.ID, PurgedBy: who.Name, PurgedByID: &who.UserID}); err != nil {
 				return err
 			}
+			*gone = append(*gone, versionEntry(o, versions, v.ID))
 		}
 		if carried || body != "" && o.Body == body {
+			*gone = append(*gone, currentEntry(o, versions))
 			if err := q.EmptyDeletedBody(ctx, o.ID); err != nil {
 				return err
 			}
@@ -724,7 +752,7 @@ func (s *Service) PurgeBy(ctx context.Context, project, comment, by uuid.UUID, r
 // purge es PurgeBy; con since, que es como llama el barrido, además deja lo que la moderación guarda desde entonces (ErrKept).
 // sent son los avisos ya mandados en esta vuelta (EmptyTrash).
 func (s *Service) purge(ctx context.Context, project, comment, by uuid.UUID, record PurgeRecord, since time.Time, sent map[string]bool) (bytes int64, done bool, err error) {
-	if !s.PurgeEnabled {
+	if !s.PurgeEnabled && by == uuid.Nil {
 		return 0, false, ErrPurgeOff
 	}
 	writer := uuid.Nil
@@ -738,6 +766,9 @@ func (s *Service) purge(ctx context.Context, project, comment, by uuid.UUID, rec
 		}
 		if err != nil {
 			return 0, false, err
+		}
+		if !s.PurgesByHand(seen.SubjectKind) {
+			return 0, false, ErrPurgeOff
 		}
 		wrote, _, err := s.writerOf(ctx, seen, by)
 		if err != nil {
@@ -795,6 +826,7 @@ func (s *Service) purge(ctx context.Context, project, comment, by uuid.UUID, rec
 			}
 		}
 		var ids []uuid.UUID
+		var gone []purgados.Entry
 		for _, x := range append([]store.ConvComment{c}, origins(chain, c.ID)...) {
 			if !x.DeletedAt.Valid || x.PurgedAt.Valid {
 				continue
@@ -805,6 +837,7 @@ func (s *Service) purge(ctx context.Context, project, comment, by uuid.UUID, rec
 			}
 			if ok {
 				ids = append(ids, x.ID)
+				gone = append(gone, purgados.NewRow(purgados.Comment, x.ProjectID, x.ID))
 				// Lo que quedara pedido sobre sus versiones ya no tiene objeto.
 				if err := q.CloseCommentPurgeRequests(ctx, x.ID); err != nil {
 					return err
@@ -815,9 +848,11 @@ func (s *Service) purge(ctx context.Context, project, comment, by uuid.UUID, rec
 			}
 		}
 		if done && record != nil {
-			return record(ctx, q, c, ids, bytes, askedBy)
+			if err := record(ctx, q, c, ids, bytes, askedBy); err != nil {
+				return err
+			}
 		}
-		return nil
+		return s.Purged.Record(ctx, q, gone...) // lo último antes de confirmar
 	})
 	if err == nil && pending != nil {
 		if pending.New {
@@ -884,6 +919,9 @@ func (s *Service) purgeRow(ctx context.Context, q *store.Queries, c store.ConvCo
 		return 0, false, err
 	}
 	if err := q.DeleteReactionsOfComment(ctx, c.ID); err != nil {
+		return 0, false, err
+	}
+	if err := q.DeleteImagesOfComment(ctx, c.ID); err != nil {
 		return 0, false, err
 	}
 	if err := scrubCopies(ctx, q, c.ProjectID, c.ID); err != nil {
@@ -1069,4 +1107,181 @@ func (s *Service) PurgeExpired(ctx context.Context, now time.Time, record PurgeR
 			return rep, nil
 		}
 	}
+}
+
+// CopySeparator va, en la descripción de un issue convertido, entre el texto de la discusión y la nota de su origen.
+const CopySeparator = "\n\n---\n\n"
+
+// purgedCopy queda donde estaba el texto copiado.
+const purgedCopy = "*(texto eliminado)*"
+
+// isCopy dice si text es la copia de body que dejó convertir la discusión, con su nota o sin ella.
+func isCopy(text, body string) bool {
+	return text == body || strings.HasPrefix(text, body+CopySeparator)
+}
+
+// purgeConvertedCopy quita de lo que nació al convertir el sujeto de c (el issue de una discusión, o la discusión de un issue)
+// la copia del texto body que se acaba de eliminar: las versiones de
+// su descripción que empiezan por él y, si la vigente todavía empieza por él, lo sustituye. Solo reconoce la copia entera: lo
+// que alguien reescribió en el destino se elimina desde su historial. Devuelve el número del destino si quitó algo. Con un reporte
+// abierto sobre la copia, o con la copia oculta si elimina quien lo escribió, no se elimina nada (tampoco en la discusión).
+// own, si quien elimina escribió el texto, deja en paz lo que la moderación guardó en el issue. De una versión a la que se le
+// añadió texto solo se quita la copia.
+func (s *Service) purgeConvertedCopy(ctx context.Context, q *store.Queries, c store.ConvComment, body string, own *Owners, who Purger, gone *[]purgados.Entry) (int32, error) {
+	body = strings.TrimSpace(body)
+	number, err := strconv.ParseInt(c.SubjectKey, 10, 32)
+	if body == "" || c.Role != "description" || err != nil {
+		return 0, nil
+	}
+	var target store.DescriptionIDParams
+	var to int32
+	switch c.SubjectKind {
+	case "discussion":
+		d, err := q.GetDiscussion(ctx, store.GetDiscussionParams{ProjectID: c.ProjectID, Number: int32(number)})
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && d.ConvertedIssue == nil {
+			return 0, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+		to = *d.ConvertedIssue
+		target = store.DescriptionIDParams{ProjectID: c.ProjectID, SubjectKind: "issue", SubjectKey: strconv.Itoa(int(to))}
+	case "issue":
+		became, _, err := IssueDiscussions(ctx, q, c.ProjectID, int32(number))
+		if err != nil || became == nil {
+			return 0, err
+		}
+		to = became.Number
+		target = store.DescriptionIDParams{ProjectID: became.ProjectID, SubjectKind: "discussion", SubjectKey: strconv.Itoa(int(to))}
+	default:
+		return 0, nil
+	}
+	id, err := q.DescriptionID(ctx, target)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	// Con sus traslados: el issue puede haberse ido a otro proyecto.
+	chain, _, err := lockChain(ctx, q, id)
+	if err != nil {
+		return 0, err
+	}
+	var found int32
+	for _, x := range chain {
+		versions, err := q.ListRevisions(ctx, x.ID)
+		if err != nil {
+			return 0, err
+		}
+		current := isCopy(x.Body, body)
+		if !current && !slices.ContainsFunc(versions, func(v store.ConvRevision) bool { return isCopy(v.Body, body) }) {
+			continue
+		}
+		reported, err := hasOpenReport(ctx, q, x)
+		if err != nil {
+			return 0, err
+		}
+		if reported {
+			return 0, ErrReported
+		}
+		if own != nil {
+			hidden, err := isHidden(ctx, q, x)
+			if err != nil {
+				return 0, err
+			}
+			if hidden {
+				return 0, ErrKept
+			}
+		}
+		var kept int64
+		if own != nil {
+			if _, kept, _, err = moderations(ctx, versions, *own); err != nil {
+				return 0, err
+			}
+		}
+		// Devuelve a la cuota lo que deja de ocupar la versión r; lo retenido de un borrado se va gastando.
+		release := func(r store.ConvRevision) error {
+			n := len(r.Body)
+			if r.Action == "delete" {
+				n = len(x.Body)
+			}
+			if err := s.releaseVersion(ctx, q, x, r); err != nil {
+				return err
+			}
+			if x.DeletedAt.Valid && x.HeldBytes != nil {
+				left := *x.HeldBytes - min(int32(n), *x.HeldBytes)
+				x.HeldBytes = &left
+			}
+			return nil
+		}
+		// Lo que gana el proyecto al cambiar la copia por la marca.
+		saved := store.ConvRevision{Action: "edit", Body: body[:max(0, len(body)-len(purgedCopy))]}
+		for _, v := range versions {
+			if v.ID <= kept || v.PurgedAt.Valid || !isCopy(v.Body, body) {
+				continue
+			}
+			if added := v.Body[len(body):]; added != "" {
+				if err := q.ReplaceCopiedRevision(ctx, store.ReplaceCopiedRevisionParams{ID: v.ID, CommentID: x.ID, Body: purgedCopy + added}); err != nil {
+					return 0, err
+				}
+				line := versionEntry(x, versions, v.ID)
+				line.Copy = int64(len(body)) // al volver a aplicar, lo añadido se queda
+				*gone = append(*gone, line)
+				if v.Action != "delete" { // la copia que guarda un borrado no sumó nada
+					if err := release(saved); err != nil {
+						return 0, err
+					}
+				}
+				continue
+			}
+			n, err := q.PurgeRevision(ctx, store.PurgeRevisionParams{ID: v.ID, CommentID: x.ID, PurgedBy: who.Name, PurgedByID: &who.UserID})
+			if err != nil {
+				return 0, err
+			}
+			if n == 1 {
+				*gone = append(*gone, versionEntry(x, versions, v.ID))
+				if err := release(v); err != nil {
+					return 0, err
+				}
+			}
+		}
+		if current {
+			line := currentEntry(x, versions)
+			line.Copy = int64(len(body))
+			*gone = append(*gone, line)
+			if err := q.ReplaceCopiedBody(ctx, store.ReplaceCopiedBodyParams{ID: x.ID, Body: purgedCopy + x.Body[len(body):]}); err != nil {
+				return 0, err
+			}
+			if err := release(saved); err != nil {
+				return 0, err
+			}
+		}
+		if err := scrubCopies(ctx, q, x.ProjectID, x.ID); err != nil {
+			return 0, err
+		}
+		found = to
+	}
+	return found, nil
+}
+
+// setAt es desde cuándo es vigente el texto que dejan las versiones before: la última que lo cambió o la creación.
+func setAt(c store.ConvComment, before []store.ConvRevision) time.Time {
+	for i := len(before) - 1; i >= 0; i-- {
+		if before[i].Action != "delete" {
+			return before[i].At.Time
+		}
+	}
+	return c.CreatedAt.Time
+}
+
+// versionEntry es la línea de la lista de lo eliminado para la versión revision de c, con sus versiones versions.
+func versionEntry(c store.ConvComment, versions []store.ConvRevision, revision int64) purgados.Entry {
+	i := slices.IndexFunc(versions, func(v store.ConvRevision) bool { return v.ID == revision })
+	return purgados.NewVersion(c.ProjectID, c.ID, setAt(c, versions[:i]), versions[i].At.Time)
+}
+
+// currentEntry es la del texto vigente de c.
+func currentEntry(c store.ConvComment, versions []store.ConvRevision) purgados.Entry {
+	return purgados.NewVersion(c.ProjectID, c.ID, setAt(c, versions), purgados.StillCurrent())
 }

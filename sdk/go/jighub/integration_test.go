@@ -34,6 +34,8 @@ type specOp struct {
 	ID          string          `json:"operationId"`
 	Parameters  []specParam     `json:"parameters"`
 	RequestBody json.RawMessage `json:"requestBody"`
+	// Binary: sube o baja un archivo; el SDK no lo genera.
+	Binary bool `json:"x-binary"`
 }
 
 type route struct {
@@ -65,6 +67,9 @@ func loadRoutes(t *testing.T) []*route {
 	var routes []*route
 	for path, ops := range doc.Paths {
 		for method, op := range ops {
+			if op.Binary {
+				continue
+			}
 			r := &route{key: strings.ToUpper(method) + " " + path, method: strings.ToUpper(method), query: map[string]bool{}, body: len(op.RequestBody) > 0, id: op.ID}
 			var pat []string
 			for _, seg := range strings.Split(strings.Trim(path, "/"), "/") {

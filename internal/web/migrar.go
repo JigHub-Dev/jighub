@@ -25,8 +25,12 @@ func (s *Server) SetMigrations(m *migrate.Service) { s.mig = m }
 
 // NewMigrations arma el servicio de migraciones con los servicios que ya tiene el servidor. Enqueue lo conecta quien crea la cola.
 func (s *Server) NewMigrations(q *store.Queries, master []byte) *migrate.Service {
-	return &migrate.Service{Pool: s.pool, Q: q, Authz: s.authz, Code: s.onb, Labels: s.labels, Issues: s.issues, Releases: s.rels,
-		IssueMgr: s.importManager(), Mirror: s.jd, MasterKey: master, Policy: s.onboardingPolicy()}
+	m := &migrate.Service{Pool: s.pool, Q: q, Authz: s.authz, Code: s.onb, Labels: s.labels, Issues: s.issues, Releases: s.rels,
+		IssueMgr: s.importManager(), Mirror: s.jd, MasterKey: master, Policy: s.onboardingPolicy(), Wiki: s.wiki}
+	if s.onb != nil {
+		m.WikiSource, m.Space = s.onb, s.onb.Space
+	}
+	return m
 }
 
 func (s *Server) registerMigrar(g *http.ServeMux) {
@@ -67,6 +71,10 @@ func originLabel(name string) string {
 		return "GitHub"
 	case "gitlab":
 		return "GitLab"
+	case "gitea":
+		return "Gitea o Forgejo"
+	case "bitbucket":
+		return "Bitbucket Cloud"
 	}
 	return name
 }
@@ -79,16 +87,18 @@ type PieceOpt struct {
 
 func pieceOptions(origin string, checked map[string]bool, target string) []PieceOpt {
 	hints := map[string]string{
-		migrate.PieceCode:       "Un @N por confirmación, con su autor y su motivo. Solo en un proyecto nuevo: el resto se enlaza con esos @N.",
-		migrate.PieceLabels:     "Nombre, color y descripción. Se pintan con un punto de color y el nombre: el color nunca va solo.",
-		migrate.PieceMilestones: "Título, descripción, fecha y estado.",
-		migrate.PieceIssues:     "Con sus comentarios, etiquetas, hito y responsables que ya tengan cuenta aquí.",
-		migrate.PieceReleases:   "Cada release con su etiqueta como marcador fijo del @N de su commit y sus notas. Si el commit no aparece en el tronco, la versión queda anotada sin marcador y se dice por qué.",
-		migrate.PiecePulls:      pullHint(origin),
+		migrate.PieceCode:        "Un @N por confirmación, con su autor y su motivo. Solo en un proyecto nuevo: el resto se enlaza con esos @N.",
+		migrate.PieceLabels:      "Nombre, color y descripción. Se pintan con un punto de color y el nombre: el color nunca va solo.",
+		migrate.PieceMilestones:  "Título, descripción, fecha y estado.",
+		migrate.PieceIssues:      "Con sus comentarios, etiquetas, hito y responsables que ya tengan cuenta aquí.",
+		migrate.PieceReleases:    "Cada release con su etiqueta como marcador fijo del @N de su commit y sus notas. Si el commit no aparece en el tronco, la versión queda anotada sin marcador y se dice por qué.",
+		migrate.PiecePulls:       pullHint(origin),
+		migrate.PieceWiki:        "Sus páginas en Markdown y las imágenes propias que muestran; las que ya existan aquí no se tocan. Si el repositorio no tiene wiki, no pasa nada.",
+		migrate.PieceDiscussions: "Categorías, respuestas, la marcada y el estado. Pide un token (en uno de permisos finos, Discussions: read). No entran votos ni reacciones.",
 	}
 	var out []PieceOpt
 	for _, p := range migrate.Pieces {
-		if p == migrate.PieceCode && !onboarding.GitImportOpen() {
+		if (p == migrate.PieceCode || p == migrate.PieceWiki) && !onboarding.GitImportOpen() || !migrate.PieceOffered(origin, p) {
 			continue
 		}
 		o := PieceOpt{Key: p, Title: migrate.PieceTitleFor(origin, p), Hint: hints[p], Checked: checked[p]}
@@ -137,7 +147,7 @@ func (s *Server) migrateForm(w http.ResponseWriter, r *http.Request, u store.Use
 		target, val["existente"] = migrate.TargetExisting, ex
 	}
 	vm := MigrateFormVM{Origin: origin, Label: label, Terms: termsFor(origin, label), Server: migrate.AcceptsServer(origin), Orgs: s.orgChoices(r.Context(), u, q.Get("org")), Val: val, Target: target, Closed: true,
-		Pieces: pieceOptions(origin, map[string]bool{migrate.PieceLabels: true, migrate.PieceMilestones: true, migrate.PieceIssues: true, migrate.PieceReleases: true, migrate.PiecePulls: true}, target)}
+		Pieces: pieceOptions(origin, map[string]bool{migrate.PieceLabels: true, migrate.PieceMilestones: true, migrate.PieceIssues: true, migrate.PieceReleases: true, migrate.PiecePulls: true, migrate.PieceWiki: true, migrate.PieceDiscussions: true}, target)}
 	vm.Vis = visOptions(authz.VisPrivate)
 	vm.Page = s.pageFor(w, r, u, "Migrar desde "+label, "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Migrar desde " + label})
 	s.render(w, r, http.StatusOK, migrateFormPage(vm))

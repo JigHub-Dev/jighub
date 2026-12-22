@@ -72,8 +72,10 @@ func NewGitHub(token string, repo Repo) *GitHub {
 			}
 		},
 		limits: func(h http.Header) Limit {
-			// La búsqueda tiene su propio cupo (X-RateLimit-Resource: search): no cuenta contra el de las peticiones normales.
-			l := Limit{Remaining: -1, Ignore: h.Get("X-RateLimit-Resource") == "search"}
+			// La búsqueda y GraphQL tienen su propio cupo (X-RateLimit-Resource: search, graphql): no cuentan contra el de las
+			// peticiones normales. El de GraphQL lo mira quien lo pide (graphql.go).
+			resource := h.Get("X-RateLimit-Resource")
+			l := Limit{Remaining: -1, Ignore: resource == "search" || resource == "graphql"}
 			if v, err := strconv.Atoi(h.Get("X-RateLimit-Remaining")); err == nil {
 				l.Remaining = v
 			}
@@ -108,6 +110,11 @@ type ghLabel struct {
 	Description string `json:"description"`
 }
 
+// ghType es el tipo de issue de la organización de GitHub: viene dentro de cada issue.
+type ghType struct {
+	Name string `json:"name"`
+}
+
 type ghMilestone struct {
 	Title       string     `json:"title"`
 	Description string     `json:"description"`
@@ -127,20 +134,23 @@ type ghIssue struct {
 	ClosedBy    *ghUser          `json:"closed_by"`
 	Labels      Bounded[ghLabel] `json:"labels"`
 	Milestone   *ghMilestone     `json:"milestone"`
+	Type        *ghType          `json:"type"`
 	Assignees   Bounded[ghUser]  `json:"assignees"`
 	Comments    int              `json:"comments"`
 	CreatedAt   time.Time        `json:"created_at"`
 	UpdatedAt   time.Time        `json:"updated_at"`
 	ClosedAt    *time.Time       `json:"closed_at"`
 	PullRequest *struct{}        `json:"pull_request"`
+	Reactions   ghReactions      `json:"reactions"`
 }
 
 type ghComment struct {
-	ID        int64     `json:"id"`
-	Body      string    `json:"body"`
-	HTMLURL   string    `json:"html_url"`
-	User      *ghUser   `json:"user"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        int64       `json:"id"`
+	Body      string      `json:"body"`
+	HTMLURL   string      `json:"html_url"`
+	User      *ghUser     `json:"user"`
+	CreatedAt time.Time   `json:"created_at"`
+	Reactions ghReactions `json:"reactions"`
 }
 
 func ghLogin(u *ghUser) string {
@@ -154,6 +164,7 @@ func (g *GitHub) neutral(i ghIssue) Issue {
 	out := Issue{
 		Number: i.Number, Title: i.Title, Body: i.Body, Open: i.State != "closed", URL: i.HTMLURL, Author: ghLogin(i.User),
 		Comments: i.Comments, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt, ClosedAt: i.ClosedAt, Skipped: i.PullRequest != nil,
+		Reactions: i.Reactions.neutral(),
 	}
 	if !out.Open {
 		out.Reason = issues.Resolved
@@ -171,6 +182,9 @@ func (g *GitHub) neutral(i ghIssue) Issue {
 	}
 	for _, a := range i.Assignees {
 		out.Assignees = append(out.Assignees, a.Login)
+	}
+	if i.Type != nil {
+		out.Type = i.Type.Name
 	}
 	return out
 }
@@ -280,7 +294,7 @@ func (g *GitHub) Comments(ctx context.Context, i Issue) ([]Comment, error) {
 		if err := json.Unmarshal(raw, &c); err != nil {
 			return g.unreadable(err)
 		}
-		return t.add(Comment{ID: c.ID, Body: c.Body, URL: c.HTMLURL, Author: ghLogin(c.User), CreatedAt: c.CreatedAt})
+		return t.add(Comment{ID: c.ID, Body: c.Body, URL: c.HTMLURL, Author: ghLogin(c.User), CreatedAt: c.CreatedAt, Reactions: c.Reactions.neutral()})
 	})
 	return t.all, err
 }

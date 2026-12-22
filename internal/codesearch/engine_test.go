@@ -368,3 +368,16 @@ func TestLooksLikeRegex(t *testing.T) {
 		}
 	}
 }
+
+// Sin `ruta:`, lo generado y las dependencias quedan fuera, estén en la raíz del proyecto o dentro de otra carpeta.
+func TestIsNoiseDependencies(t *testing.T) {
+	for p, want := range map[string]bool{
+		"vendor/x/x.go": true, "a/vendor/x.go": true, "node_modules/x/i.js": true, "web/node_modules/i.js": true,
+		"dist/app.js": true, "web/Vendor/x.js": true,
+		"src/vendor.go": false, "src/myvendor/x.go": false, "distancia/a.go": false,
+	} {
+		if got := IsNoise(p); got != want {
+			t.Errorf("IsNoise(%q) = %v, se esperaba %v", p, got, want)
+		}
+	}
+}

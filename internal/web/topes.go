@@ -30,6 +30,15 @@ func (l *limiter) refusal(key, what string) (string, time.Duration) {
 	return fmt.Sprintf("Llegaste al máximo de %d %s %s. Vuelve a intentarlo dentro de %s.", l.max, what, tope.Every(l.window), tope.Wait(d)), d
 }
 
+// oauthAllow es allow para /oauth: al negar, da el aviso completo y lo que falta.
+func (l *limiter) oauthAllow(key string) (over string, retry time.Duration, ok bool) {
+	if l.allow(key) {
+		return "", 0, true
+	}
+	over, retry = l.refusal(key, "peticiones de OAuth desde tu conexión")
+	return over, retry, false
+}
+
 // rateReply prepara una respuesta 429: Retry-After con lo que falta (0: no se pone) y el motivo para htmx.
 func rateReply(w http.ResponseWriter, r *http.Request, d time.Duration, msg string) {
 	tope.SetRetryAfter(w.Header(), d)

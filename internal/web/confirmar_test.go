@@ -64,6 +64,9 @@ func TestLoSensiblePideConfirmar(t *testing.T) {
 		"/orgs/equipo/seguridad/scim/tokens", "/orgs/equipo/seguridad/scim/tokens/" + id + "/revocar",
 		"/orgs/equipo/aplicaciones/politica", "/orgs/equipo/aplicaciones/aprobar", "/orgs/equipo/aplicaciones/" + id + "/quitar",
 		"/orgs/equipo/identidad-ci", "/orgs/equipo/identidad-ci/" + id + "/estado", "/equipo/jig/ajustes/ci",
+		"/orgs/equipo/reglas", "/equipo/jig/ajustes/reglas", "/orgs/equipo/reglas/revocar", "/equipo/jig/ajustes/reglas/revocar",
+		"/orgs/equipo/redes", "/orgs/equipo/autorizaciones", "/admin/organizaciones/equipo/redes/quitar", "/orgs/equipo/proyectos-nuevos",
+		"/orgs/equipo/referencias", "/orgs/equipo/referencias/" + id + "/editar", "/orgs/equipo/referencias/" + id + "/quitar",
 		"/ajustes/desarrollador/aplicaciones", "/ajustes/desarrollador/aplicaciones/" + id + "/secreto",
 		"/orgs/equipo/aplicaciones", "/orgs/equipo/aplicaciones/" + id + "/secreto",
 		"/ajustes/seguridad/passkey/" + id + "/quitar", "/ajustes/seguridad/identidad/" + id + "/quitar",
@@ -76,6 +79,9 @@ func TestLoSensiblePideConfirmar(t *testing.T) {
 		"/orgs/equipo/seguridad/sso/dominios", "/orgs/equipo/seguridad/sso/dominios/" + id + "/verificar", "/orgs/equipo/seguridad/sso/dominios/" + id + "/quitar",
 		"/orgs/equipo/seguridad/sso/saml", "/orgs/equipo/seguridad/sso/saml/certificado/preparar",
 		"/orgs/equipo/seguridad/sso/saml/certificado/activar", "/orgs/equipo/seguridad/sso/saml/certificado/descartar",
+		"/orgs/equipo/auditoria/envio", "/orgs/equipo/auditoria/envio/" + id, "/orgs/equipo/auditoria/envio/" + id + "/estado",
+		"/orgs/equipo/auditoria/envio/" + id + "/reanudar", "/orgs/equipo/auditoria/envio/" + id + "/secreto",
+		"/orgs/equipo/auditoria/envio/" + id + "/borrar", "/admin/auditoria/envio", "/admin/auditoria/envio/" + id + "/borrar",
 	}
 	for _, p := range rutas {
 		w := e.cpost(t, p, url.Values{"nombre": {"escrito a mano"}, "rol": {"owner"}, "cargo": {"dar"}, "correo": {"nueva@otra.test"}, "activa": {"si"}})

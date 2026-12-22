@@ -24,7 +24,7 @@ import (
 
 func (s *Server) registerModeracionAvanzada(p *http.ServeMux) {
 	s.com.SetAccess(s.comAccess)
-	s.api.SetCommunity(api.CommunityTools{Com: s.com, Access: s.comAccess}) // la API pasa por la misma puerta que la web (internal/api/comunidad.go)
+	s.api.SetCommunity(api.CommunityTools{Com: s.com, Access: s.comAccess, Pool: s.pool, Jig: s.jd}) // la API pasa por la misma puerta que la web (internal/api/comunidad.go)
 	s.registerSanciones(p)
 	p.HandleFunc("POST /{org}/{proj}/moderacion/limite", s.project(s.limitSet))
 	p.HandleFunc("POST /{org}/{proj}/moderacion/limite/quitar", s.project(s.limitLift))
@@ -32,6 +32,7 @@ func (s *Server) registerModeracionAvanzada(p *http.ServeMux) {
 	// Escribir como moderador: el permiso mínimo es el de ajustes, y el handler exige además que sea una persona.
 	p.HandleFunc("POST /{org}/{proj}/comentarios/{id}/ocultar", s.project(s.writer(authz.ProjectSettings, s.commentHide)))
 	p.HandleFunc("POST /{org}/{proj}/comentarios/{id}/mostrar", s.project(s.writer(authz.ProjectSettings, s.commentShow)))
+	p.HandleFunc("POST /{org}/{proj}/comentarios/{id}/quitar-imagenes", s.project(s.writer(authz.ProjectSettings, s.commentDropImages)))
 	p.HandleFunc("POST /{org}/{proj}/conversacion/bloqueo", s.project(s.writer(authz.ProjectSettings, s.convLock)))
 }
 
@@ -309,6 +310,9 @@ func (s *Server) commentShow(w http.ResponseWriter, r *http.Request, ref Project
 		msg := "Comentario restaurado: todos lo ven otra vez."
 		if c.Role == "description" {
 			msg = "Descripción restaurada: todos la ven otra vez."
+		}
+		if c.SubjectKind == conv.WikiKind {
+			msg = "Página restaurada: todos la ven otra vez."
 		}
 		s.avisoSet(w, "ok", msg)
 	}

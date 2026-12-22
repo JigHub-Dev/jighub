@@ -18,6 +18,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/rls"
 	"jighub/internal/secret"
 	"jighub/internal/store"
 )
@@ -72,8 +73,19 @@ func (s *Service) CreateScimToken(ctx context.Context, c Caller, org store.Organ
 	if name == "" || len(name) > 80 {
 		return "", store.ScimToken{}, invalid("Ponle un nombre al token (hasta 80 caracteres), por ejemplo el del proveedor de identidad.")
 	}
+	rules, err := RulesOfOrg(rls.WithOrg(ctx, org.ID), s.q, org.ID)
+	if err != nil {
+		return "", store.ScimToken{}, err
+	}
+	most := ScimMaxTTL
+	if rules.MaxTokenDays != nil {
+		most = min(most, time.Duration(*rules.MaxTokenDays)*24*time.Hour)
+	}
 	if ttl == 0 {
-		ttl = ScimMaxTTL
+		ttl = most
+	}
+	if ttl > most && most < ScimMaxTTL {
+		return "", store.ScimToken{}, invalid("La organización admite tokens de %d días como mucho (Reglas).", *rules.MaxTokenDays)
 	}
 	if ttl < time.Hour || ttl > ScimMaxTTL {
 		return "", store.ScimToken{}, invalid("El vencimiento va de 1 hora a %d días.", int(ScimMaxTTL.Hours()/24))
@@ -87,7 +99,7 @@ func (s *Service) CreateScimToken(ctx context.Context, c Caller, org store.Organ
 	raw := secret.New(ScimPrefix, scimSecretLen)
 	var tok store.ScimToken
 	can := s.allowed(c, authz.OrgSecurity, authz.OrgRes(org.ID), org.ID, "org", org.Slug)
-	err := s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) (err error) {
+	err = s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) (err error) {
 		if n, err := q.CountActiveScimTokens(ctx, org.ID); err != nil {
 			return err
 		} else if n >= scimMaxActive {

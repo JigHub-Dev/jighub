@@ -25,6 +25,9 @@ func propN(n int) string { return "#" + strconv.Itoa(n) }
 
 // propPageURL es la dirección de la pestaña que se está mirando, para que el refresco en vivo pida la misma.
 func propPageURL(vm PropVM) string {
+	if vm.Compara != nil {
+		return vm.CV.Base + "/archivos?desde=" + strconv.Itoa(vm.Compara.From)
+	}
 	switch vm.Tab {
 	case "archivos", "versiones":
 		return vm.CV.Base + "/" + vm.Tab
@@ -83,10 +86,10 @@ type propView struct{ Label, Q, Icon string }
 func propViews(vm PropListVM) []propView {
 	var out []propView
 	if vm.LoggedIn {
-		out = append(out, propView{"Mis propuestas", "autor:yo", "inbox"})
+		out = append(out, propView{"Mis propuestas", "autor:yo", "inbox"}, propView{"Me piden revisión", "is:abierta revisor:yo", "eye"})
 	}
 	if vm.CanLand {
-		out = append(out, propView{"Esperan mi unión", "is:lista", "git-compare"})
+		out = append(out, propView{"Esperan mi unión", "is:lista", "git-compare"}, propView{"Se unen solas", "is:esperando", "clock"})
 	}
 	return append(out,
 		propView{"Borradores", "is:borrador", "circle-dashed"},
@@ -194,6 +197,24 @@ templ propListView(vm PropListVM) {
 				</div>
 			}
 			if vm.CanSet {
+				<section class="caja prop-ajustes" aria-labelledby="unir-t">
+					<header class="caja-cab"><h2 id="unir-t">Antes de unir</h2></header>
+					<div class="caja-cuerpo">
+						<form class="form-com" method="post" action={ templ.SafeURL(vm.Base + "/ajustes") }>
+							<input type="hidden" name="seccion" value="unir"/>
+							<label class="opcion">
+								<input type="checkbox" name="resueltas" value="si" checked?={ vm.RequireResolved }/>
+								<span>
+									Exigir conversaciones resueltas
+									<small>Una propuesta con hilos abiertos en el diff no se une, ni a mano, ni por la API, ni con «Unir cuando pase».</small>
+								</span>
+							</label>
+							<div class="form-acciones">
+								<button class="btn btn-secundario" type="submit">Guardar</button>
+							</div>
+						</form>
+					</div>
+				</section>
 				<section class="caja prop-ajustes" aria-labelledby="sm-t">
 					<header class="caja-cab"><h2 id="sm-t">Propuestas sin movimiento</h2></header>
 					<div class="caja-cuerpo">
@@ -327,6 +348,10 @@ templ propRowView(vm PropListVM, row PropRow) {
 				if row.P.PendingApproval != "" {
 					<span class="pill pill-aviso" title="Una zona protegida retuvo el cambio: entra cuando se apruebe">@ui.Icon("shield-check")<span>{ "Espera " + row.P.PendingApproval }</span></span>
 				}
+				if row.Auto {
+					<span class="pill pill-info" title="Se une sola cuando pase la verificación">@ui.Icon("clock")<span>Unir cuando pase</span></span>
+				}
+				@propMark(row)
 				for _, l := range row.Labels {
 					@ui.LabelChip(labelProps(l))
 				}
@@ -353,6 +378,9 @@ templ propRowView(vm PropListVM, row PropRow) {
 				@ui.TimeEl(row.P.UpdatedAt)
 				<span>{ propFiles(row.P.Files) } <span class="prop-mas">+{ strconv.Itoa(row.P.Added) }</span> <span class="prop-menos">−{ strconv.Itoa(row.P.Removed) }</span></span>
 				<span>sobre <span class="mono">{ txs(row.P.BaseTx) }</span></span>
+				if row.Cambio > 0 {
+					<span><a href={ templ.SafeURL(row.Href + "/archivos?desde=" + strconv.Itoa(row.Cambio)) }>Cambió desde tu revisión (versión { strconv.Itoa(row.Cambio) })</a></span>
+				}
 				if row.Origin != nil {
 					@propOrigen(row.Origin)
 				}
@@ -364,6 +392,24 @@ templ propRowView(vm PropListVM, row PropRow) {
 			}
 		</div>
 	</li>
+}
+
+// propMark es cómo van las comprobaciones de una abierta, según la última vez que se calcularon; lleva a verlas.
+templ propMark(row PropRow) {
+	if row.Mark != "" {
+		<a class="prop-marca" href={ templ.SafeURL(row.Href + "#estado") } title="Según la última comprobación">
+			switch row.Mark {
+				case proposals.MarkClash:
+					@ui.PillIcon("aviso", "triangle-alert", "Choca con el tronco")
+				case proposals.MarkRed:
+					@ui.PillIcon("peligro", "circle-x", "Pruebas fallan")
+				case proposals.MarkPending:
+					@ui.PillIcon("neutro", "loader", "Pruebas pendientes")
+				case proposals.MarkGreen:
+					@ui.PillIcon("ok", "circle-check", "Pruebas en verde")
+			}
+		</a>
+	}
 }
 
 // propOrigen dice de dónde viene una propuesta entre proyectos, hasta donde lo puede saber quien mira (PropOrigin).
@@ -436,6 +482,10 @@ templ propFormView(vm PropFormVM) {
 				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
 			}
 			<form class="prop-form form-com" method="post" action={ templ.SafeURL(propFormAction(vm)) }>
+				if vm.HasTemplateChoice() {
+					// Intro envía con el primer botón del formulario: que sea proponer y no el de cambiar de plantilla.
+					<button class="sr" type="submit" tabindex="-1" aria-hidden="true">Proponer el cambio</button>
+				}
 				if vm.BaseTx != "" {
 					<input type="hidden" name="base" value={ vm.BaseTx }/>
 				}
@@ -448,6 +498,11 @@ templ propFormView(vm PropFormVM) {
 					<label for="p-titulo">Título</label>
 					<input class="entrada" id="p-titulo" type="text" name="titulo" value={ vm.Title } required maxlength="200" autocomplete="off" placeholder="Qué cambia, en una frase"/>
 				</div>
+				if vm.HasTemplateChoice() {
+					@propTemplateChoice(vm)
+				} else if vm.TemplateNotice != "" {
+					<p class="campo-ayuda" role="status">{ vm.TemplateNotice }</p>
+				}
 				<div class="campo">
 					<label for="p-desc">Descripción <span class="opcional">(markdown, opcional)</span></label>
 					<textarea class="entrada" id="p-desc" name="descripcion" rows="5" maxlength="40000" placeholder="Por qué, cómo probarlo. @nombre avisa a alguien; #7 y @12 enlazan.">{ vm.Body }</textarea>
@@ -539,6 +594,13 @@ templ propFormView(vm PropFormVM) {
 templ propPageView(vm PropVM) {
 	@ui.Shell(shellProps(ctx, vm.CV.Page, island(vm.Tab))) {
 		<div class="pagina">
+			// Lo que dice la acción que acaba de fallar va fuera de la región viva: el refresco solo pide la página, que ya no lo trae.
+			if vm.Alert != "" {
+				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
+			}
+			if len(vm.Choques) > 0 {
+				@propChoques(vm.Proyecto, vm.Choques)
+			}
 			@liveRegion(vm.CV.Proj.Base()+"/vivo/proposal/"+nstr(vm.P.Number), propPageURL(vm)) {
 			<header class="pagina-cab cambio-cab">
 				<div>
@@ -549,7 +611,9 @@ templ propPageView(vm PropVM) {
 							<span class="pill pill-aviso">@ui.Icon("shield-check")<span>{ "Espera " + vm.P.PendingApproval }</span></span>
 						}
 					</p>
-					<h1>{ vm.P.Title }</h1>
+					<h1>
+						@autolinked(vm.P.Title, vm.CV.Autolinks)
+					</h1>
 					if vm.CV.X.CanDescribe {
 						<details class="editor desc-editor">
 							<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("pencil")<span>Cambiar el título</span></summary>
@@ -567,6 +631,7 @@ templ propPageView(vm PropVM) {
 						} else {
 							<span>{ vm.P.Author.Handle }</span>
 						}
+						@relacionAutor(vm.CV.X.Relaciones.Opened(&vm.P.Author.ID))
 						<span>
 							propone cambiar { propFiles(vm.P.Files) }
 							<span class="prop-mas">+{ strconv.Itoa(vm.P.Added) }</span> <span class="prop-menos">−{ strconv.Itoa(vm.P.Removed) }</span>
@@ -593,12 +658,6 @@ templ propPageView(vm PropVM) {
 				</div>
 			</header>
 			@ui.Tabs(propTabs(vm), vm.Tab)
-			if vm.Alert != "" {
-				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
-			}
-			if len(vm.Choques) > 0 {
-				@propChoques(vm.Proyecto, vm.Choques)
-			}
 			if vm.P.State == proposals.StateMerged && vm.purged() && vm.Tab != "versiones" {
 				<p class="mut" role="status">
 					Quien pagaba la copia de los archivos de esta propuesta la borró para liberar espacio. Lo que entró está en
@@ -608,17 +667,73 @@ templ propPageView(vm PropVM) {
 					}
 				</p>
 			}
+			if vm.Desde != nil && (vm.Compara == nil || vm.Compara.From != vm.Desde.K) {
+				@propDesdeAviso(vm)
+			}
 			switch vm.Tab {
 				case "archivos":
-					<div class="diff-marco">
-						@ui.DiffIsland(ui.DiffIslandProps{Src: vm.Base() + "/diff.json?v=" + strconv.Itoa(vm.P.Rev), Tx: vm.P.Rev, Why: vm.Base() + "/motivo.json?v=" + strconv.Itoa(vm.P.Rev) + "&archivo={path}&linea={line}&lado={side}", Comments: vm.Base()})
-					</div>
+					if vm.Compara != nil {
+						@propComparaView(vm)
+					} else {
+						if !vm.purged() {
+							<p class="mut">
+								Descargar esta propuesta: <a href={ templ.SafeURL(vm.Base() + ".patch") } download hx-boost="false">como .patch</a> o <a href={ templ.SafeURL(vm.Base() + ".diff") } download hx-boost="false">como .diff</a>.
+							</p>
+						}
+						<div class="diff-marco">
+							@ui.DiffIsland(ui.DiffIslandProps{Src: vm.Base() + "/diff.json?v=" + strconv.Itoa(vm.P.Rev), Tx: vm.P.Rev, Why: vm.Base() + "/motivo.json?v=" + strconv.Itoa(vm.P.Rev) + "&archivo={path}&linea={line}&lado={side}", Comments: vm.Base()})
+						</div>
+					}
 				case "versiones":
 					@propVersionsView(vm)
 				default:
 					@propSummaryView(vm)
 			}
 			}
+		</div>
+	}
+}
+
+templ propDesdeAviso(vm PropVM) {
+	<p class="contrib-pista">
+		@ui.Icon("refresh-cw")
+		<span>
+			if vm.Desde.Sight {
+				Cambió desde la versión que viste (versión { strconv.Itoa(vm.Desde.K) }).
+			} else {
+				Cambió desde tu revisión (versión { strconv.Itoa(vm.Desde.K) }).
+			}
+			if vm.Desde.Gone {
+				La copia de esa versión se borró para liberar espacio: no se puede comparar.
+			} else {
+				<a href={ templ.SafeURL(vm.Base() + "/archivos?desde=" + strconv.Itoa(vm.Desde.K)) }>Ver solo lo que cambió</a>
+			}
+		</span>
+	</p>
+}
+
+// propComparaView es Archivos con solo lo que cambió desde una versión anterior.
+templ propComparaView(vm PropVM) {
+	<p class="mut">
+		<strong>Lo que cambió de la versión { strconv.Itoa(vm.Compara.From) } a la { strconv.Itoa(vm.P.Rev) }.</strong>{ " " }
+		<a href={ templ.SafeURL(vm.Base() + "/archivos") }>Ver la propuesta entera</a>, que es donde se comenta por línea.
+		if (vm.CanMerge || vm.CanApprove) && vm.Seen < vm.P.Rev {
+			Esta comparación no cuenta como haber visto la versión { strconv.Itoa(vm.P.Rev) } para unirla.
+		}
+	</p>
+	if vm.Compara.Why != "" {
+		<p class="prop-aviso" role="status">@ui.Icon("triangle-alert")<span>{ vm.Compara.Why }</span></p>
+	} else if vm.Compara.Same {
+		<p class="mut" role="status">Las dos versiones dejan los archivos igual: no hay nada que comparar.</p>
+	} else {
+		if vm.Compara.BaseFrom != vm.Compara.BaseTo {
+			<p class="prop-aviso" role="status">
+				@ui.Icon("triangle-alert")
+				<span>Las dos versiones parten de puntos distintos del tronco ({ txs(vm.Compara.BaseFrom) } y { txs(vm.Compara.BaseTo) }). Los archivos que el tronco también cambió llevan un aviso: en ellos se mezclan cambios ajenos con los de quien propone.</span>
+			</p>
+		}
+		<div class="diff-marco">
+			@ui.DiffIsland(ui.DiffIslandProps{Src: vm.Base() + "/diff.json?v=" + strconv.Itoa(vm.P.Rev) + "&desde=" + strconv.Itoa(vm.Compara.From), Tx: vm.P.Rev})
 		</div>
 	}
 }
@@ -638,6 +753,13 @@ templ propSummaryView(vm PropVM) {
 			@descriptionPanel(vm.CV)
 			<section class="conversacion" aria-labelledby="conv-titulo">
 				<h2 id="conv-titulo" class="conv-titulo">Conversación <span class="tab-n">{ strconv.Itoa(vm.CV.X.Conv.Count) }</span></h2>
+				if vm.CV.X.Conv.Pending > 0 {
+					<p class="composer-nota lote-aviso">
+						@ui.Icon("messages-square")
+						<span>Tienes { pendientesTexto(vm.CV.X.Conv.Pending) } sin enviar. Solo tú los ves hasta que envíes la revisión.</span>
+						<a href={ templ.SafeURL(vm.Base() + "/archivos") }>Ir a Archivos</a>
+					</p>
+				}
 				if len(vm.CV.X.Conv.Entries) > 0 {
 					@timelineView(vm.CV)
 				} else {
@@ -648,6 +770,7 @@ templ propSummaryView(vm PropVM) {
 		</div>
 		<div class="cambio-col">
 			@labelsPanel(vm.CV)
+			@propReviewersPanel(vm)
 			@linksPanel(vm.CV)
 			@ui.Panel(ui.PanelProps{Title: "Archivos que toca", Actions: propFilesAction(vm)}) {
 				<ul class="tocados" role="list">
@@ -737,6 +860,7 @@ templ propMergeBox(vm PropVM) {
 							Entró al tronco como <a class="mono" href={ templ.SafeURL(txHref(vm.CV.Proj.Base(), vm.P.MergedTx)) }>{ txs(vm.P.MergedTx) }</a>,
 							unida por <strong>{ vm.P.MergedBy }</strong>,{ " " }
 							@ui.TimeEl(vm.P.MergedAt)
+							@salidaDonde(vm.CV.Proj.Base(), vm.Salida)
 						</span>
 					</p>
 					if vm.P.MergedBy != vm.P.Author.Handle {
@@ -744,6 +868,9 @@ templ propMergeBox(vm PropVM) {
 							@ui.Icon("info")
 							<span>En el historial el cambio queda a nombre de <strong>{ vm.P.Author.Handle }</strong>, que lo propuso, y no de quien lo unió.</span>
 						</p>
+					}
+					if vm.RevertHref != "" {
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Revertir", Href: vm.RevertHref, Icon: "undo-2", Small: true})
 					}
 				case proposals.StateClosed:
 					<p class="prop-resultado prop-resultado-cerrada">
@@ -808,6 +935,25 @@ templ propMergeBox(vm PropVM) {
 							</span>
 						</p>
 					}
+					if vm.Auto {
+						<div class="prop-acciones">
+							<p class="prop-aviso" role="status">
+								@ui.Icon("clock")
+								<span>
+									Se unirá sola cuando la verificación previa de la versión { strconv.Itoa(vm.P.Rev) } quede en verde
+									if vm.AutoBy != "" {
+										, a nombre de quien la pidió: <strong>{ vm.AutoBy }</strong>
+									}
+									. Si cambia la versión, pasa a borrador, falla o hay choque, se desactiva.
+								</span>
+							</p>
+							if vm.AutoCancel {
+								<form id="prop-cancelar-union" method="post" action={ templ.SafeURL(vm.Base() + "/cancelar-union") }>
+									<button class="btn btn-fantasma" type="submit">Cancelar la unión automática</button>
+								</form>
+							}
+						</div>
+					}
 					<div class="prop-acciones">
 						if vm.CanReady {
 							<form id="prop-lista" method="post" action={ templ.SafeURL(vm.Base() + "/lista") }>
@@ -820,6 +966,9 @@ templ propMergeBox(vm PropVM) {
 								<input type="hidden" name="titulo" value={ vm.P.Title }/>
 								@propCierres(vm.Cierres)
 								<button class={ "btn", templ.KV("btn-primario", vm.MergeWhy == "" && vm.Seen >= vm.P.Rev), templ.KV("btn-secundario", vm.MergeWhy != "" || vm.Seen < vm.P.Rev) } type="submit" disabled?={ vm.MergeWhy != "" || vm.Seen < vm.P.Rev } title={ vm.MergeWhy } hx-confirm={ "¿Unir " + propN(vm.P.Number) + " «" + vm.P.Title + "» al tronco? Entra como un solo cambio a nombre de " + vm.P.Author.Handle + "; tú quedas como quien la unió." + propRunWarning(vm.CanApprove, vm.CV.Page.Status.Prueba) }>@ui.Icon("git-compare")<span>Unir al tronco (versión { strconv.Itoa(vm.P.Rev) })</span></button>
+								if vm.AutoOffer {
+									<button class="btn btn-secundario" type="submit" formaction={ templ.SafeURL(vm.Base() + "/unir-cuando-pase") } disabled?={ vm.Seen < vm.P.Rev } title="Se une sola cuando la verificación previa de esta versión quede en verde" hx-confirm={ "¿Unir " + propN(vm.P.Number) + " «" + vm.P.Title + "» cuando pase? Se unirá sola, como si la unieras tú, cuando la versión " + strconv.Itoa(vm.P.Rev) + " quede en verde." }>@ui.Icon("clock")<span>Unir cuando pase</span></button>
+								}
 							</form>
 							@propQueFalta(vm)
 							if vm.CanApprove && vm.MergeWhy == "" {
@@ -832,7 +981,7 @@ templ propMergeBox(vm PropVM) {
 								<button class="btn btn-secundario" type="submit" title="Sube una versión nueva sobre la punta de ahora, si todo entra limpio">@ui.Icon("refresh-cw")<span>Poner al día con la punta</span></button>
 							</form>
 						}
-						if vm.CanApprove {
+						if vm.CanApprove && vm.SinProbar == "" {
 							<form id="prop-aprobar-pruebas" data-visto={ vm.Base() } method="post" action={ templ.SafeURL(vm.Base() + "/aprobar-pruebas") }>
 								<input type="hidden" name="version" value={ strconv.Itoa(vm.P.Rev) }/>
 								<button class="btn btn-fantasma" type="submit" title={ propAprobarTitulo(vm.CV.Page.Status.Prueba) }>Aprobar correr las pruebas de la versión { strconv.Itoa(vm.P.Rev) }</button>
@@ -849,6 +998,9 @@ templ propMergeBox(vm PropVM) {
 							</form>
 						}
 					</div>
+					if vm.SinProbar != "" {
+						<p class="prop-aviso" role="status">@ui.Icon("circle-dashed")<span>{ vm.SinProbar }</span></p>
+					}
 					if vm.MergeWhy != "" && vm.CanMerge && !vm.P.Draft && vm.ActAs == nil {
 						<p class="mut prop-porque" role="status">{ vm.MergeWhy }</p>
 					}

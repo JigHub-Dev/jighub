@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"jighub/internal/sites"
 )
 
 // Mode es la forma en que corre esta instalación.
@@ -40,10 +43,19 @@ type Config struct {
 	// SpoolDir es donde esperan los cuerpos grandes mientras llegan (tope.Receive); en disco de verdad.
 	SpoolDir string
 	Dev      bool // cookies sin Secure y plantillas con avisos
+	// IssueImages (JIGHUB_ISSUE_IMAGES, apagado) deja pegar, arrastrar o elegir imágenes en la descripción y los comentarios de
+	// issues (docs/diseno/IMAGENES-EN-ISSUES.md).
+	IssueImages bool
 	// PhotoUpload (JIGHUB_FOTO_SUBIDA, apagado) deja subir foto de perfil. Sin él salen las iniciales y solo se puede quitar.
 	PhotoUpload bool
+	// Push (JIGHUB_PUSH, apagado) activa los avisos en el teléfono (Web Push). El contenido pasa cifrado por Google, Mozilla,
+	// Apple o Microsoft.
+	Push bool
 	// DiffColor (JIGHUB_DIFF_COLOR, apagado) colorea la sintaxis en la vista de cambios. Apagado no se pide ni se calcula.
 	DiffColor bool
+	// Regex (JIGHUB_REGEX, apagado) admite expresiones regulares en las búsquedas de código y de la historia. Se enciende cuando
+	// se haya medido su memoria con los límites de la instalación.
+	Regex     bool
 	PollEvery time.Duration
 	// DrainTimeout (JIGHUB_DRAIN_TIMEOUT, 30s) es lo que se espera, al apagarse, a las peticiones y trabajos en curso.
 	DrainTimeout time.Duration
@@ -97,6 +109,9 @@ type Config struct {
 	SMTP         bool // hay correo saliente (JIGHUB_SMTP_ADDR y JIGHUB_SMTP_FROM; los lee internal/notify)
 	// SignupBlockedDomains (JIGHUB_SIGNUP_BLOCKED_DOMAINS) amplía la lista embebida de dominios de correo de usar y tirar.
 	SignupBlockedDomains []string
+	// SignupDomains (JIGHUB_SIGNUP_DOMAINS), si no está vacío, son los únicos dominios de correo que abren una cuenta por su
+	// cuenta; las invitaciones de quien administra, SSO y SCIM no lo miran.
+	SignupDomains []string
 	// AccessCodesPerDay (JIGHUB_ACCESS_CODES_PER_DAY) es el techo de peticiones de códigos por correo (alta y
 	// recuperación) en 24 h para toda la instalación: deja margen en el cupo de envío a los avisos de seguridad. 0: sin
 	// techo. Por defecto 40 en cloud y sin techo en la instalación propia.
@@ -119,6 +134,14 @@ type Config struct {
 	// AnonReportsPerHour (JIGHUB_ANON_REPORTS_PER_HOUR) es cuántos reportes sin cuenta admite cada dirección por hora en
 	// /reportar; 0: sin tope.
 	AnonReportsPerHour int
+	// SnippetsPerHour (JIGHUB_SNIPPETS_PER_HOUR) es cuántos cambios y comentarios en fragmentos admite cada cuenta por hora, y
+	// SnippetsPerPerson (JIGHUB_SNIPPETS_PER_PERSON) cuántos fragmentos guarda una persona. Por defecto 60 y 1000 en `cloud` y
+	// sin tope en `single`. 0: sin tope.
+	SnippetsPerHour   int
+	SnippetsPerPerson int
+	// AnalysisUploadsPerHour (JIGHUB_ANALYSIS_UPLOADS_PER_HOUR) es cuántos informes de análisis (SARIF y cobertura) admite
+	// cada proyecto por hora. Por defecto 60 en `cloud` y sin tope en `single`. 0: sin tope.
+	AnalysisUploadsPerHour int
 	// FreeOrgsPerPerson (JIGHUB_FREE_ORGS_PER_PERSON, solo cloud) es cuántas organizaciones gratis puede crear cada persona
 	// además de su espacio personal; 0: sin límite. Por defecto 1.
 	FreeOrgsPerPerson int
@@ -127,7 +150,7 @@ type Config struct {
 	OpenOrgs          bool     // JIGHUB_OPEN_ORG_CREATION: cualquier persona crea organizaciones (modo cloud)
 	Billing           string   // JIGHUB_BILLING: proveedor de facturación; solo existe «sim» (modo de prueba, no cobra nada)
 	// Purge es qué hace con lo borrado (DECISIONES D25). JIGHUB_PURGA: «contar» (por defecto: no elimina nada, solo anota lo que
-	// eliminaría) o «borrar».
+	// eliminaría, tampoco al arrancar sobre un respaldo restaurado) o «borrar».
 	Purge string
 	// Topes contra usar jighub para golpear a terceros; 0, sin tope (lo normal en single).
 	// ImagesPerHostPerMinute (JIGHUB_IMG_PER_HOST_PER_MINUTE, 120 en cloud): descargas del proxy de imágenes por dominio.
@@ -149,13 +172,24 @@ type Config struct {
 	// Topes de lo pesado, por proceso (docs/ACTUALIZAR.md «Topes»): un servidor pequeño no puede hacerlo todo a la vez.
 	// Un interruptor por función (on | off), cada uno cierra solo lo suyo. Los de git, sin valor, van on en una empresa y off en la
 	// nube; el de migrar va on en las dos.
-	GitImport   bool // JIGHUB_GIT_IMPORT: importar desde una dirección de git
-	GitMirror   bool // JIGHUB_GIT_MIRROR: espejos entrantes
-	Migrate     bool // JIGHUB_MIGRATE: migrar desde GitHub o GitLab
-	MaxImports  int  // JIGHUB_MAX_IMPORTS: importaciones, migraciones y espejos a la vez, de cada tipo (3)
-	MaxIndexing int  // JIGHUB_MAX_INDEXING: proyectos indexándose a la vez para la búsqueda (1)
+	GitImport     bool // JIGHUB_GIT_IMPORT: importar desde una dirección de git
+	GitMirror     bool // JIGHUB_GIT_MIRROR: espejos entrantes
+	GitPushMirror bool // JIGHUB_GIT_PUSH_MIRROR: envío del tronco a un repositorio externo
+	Migrate       bool // JIGHUB_MIGRATE: migrar desde GitHub o GitLab
+	MaxImports    int  // JIGHUB_MAX_IMPORTS: importaciones, migraciones y espejos a la vez, de cada tipo (3)
+	MaxIndexing   int  // JIGHUB_MAX_INDEXING: proyectos indexándose a la vez para la búsqueda (1)
+	// Fallos conocidos en dependencias (internal/deps/osv): se descarga entera la base pública de OSV; no se envía nada.
+	OSV      bool   // JIGHUB_OSV: on (por defecto) u off; con off no se descarga nada
+	OSVURL   string // JIGHUB_OSV_URL: de dónde se descarga <url>/<ecosistema>/all.zip
+	OSVMaxMB int64  // JIGHUB_OSV_MAX_MB: tope de cada descarga y de lo que ocupan sus tablas, en MB (1024)
+	// UpdateCheckURL (JIGHUB_UPDATE_CHECK_URL) es de dónde se pregunta una vez al día si hay versión nueva; vacía, apagado.
+	UpdateCheckURL string
 	// SearchIndexMB (JIGHUB_SEARCH_INDEX_MB) es el texto que guarda el índice de búsqueda de cada proyecto, en MB (256).
 	SearchIndexMB int64
+	// OSVDBMaxMB (JIGHUB_OSV_DB_MAX_MB) es cuánto pueden ocupar las tablas de OSV en la base de datos, en MB (2048).
+	OSVDBMaxMB int64
+	// SymbolsMaxMB (JIGHUB_SYMBOLS_MAX_MB) es el código de cada proyecto que entra al índice de símbolos, en MB (256).
+	SymbolsMaxMB int64
 	// SearchIndexTotalMB (JIGHUB_SEARCH_INDEX_TOTAL_MB) es el texto que guarda el índice entre todos los proyectos, en MB; al
 	// llegar no se indexan proyectos nuevos. 10240 en `cloud`; 0, sin tope.
 	SearchIndexTotalMB int64
@@ -180,6 +214,10 @@ type Config struct {
 	// ellos se creen las cabeceras de reenvío. Vacío: la IP del cliente es siempre la de la conexión.
 	TrustedProxies []netip.Prefix
 	ClientIPHeader string // JIGHUB_CLIENT_IP_HEADER: cabecera en la que un proxy declarado pone la IP del cliente (CF-Connecting-IP); vacía: X-Forwarded-For
+
+	// SitesDomain (JIGHUB_SITES_DOMAIN, «dominio» o «dominio:puerto») es el dominio aparte en el que se sirven los sitios web de
+	// los proyectos (docs/diseno/SITIOS.md). Vacío, la función no existe. No puede compartir dominio con BaseURL.
+	SitesDomain string
 
 	// Quién opera la instalación (JIGHUB_LEGAL_OWNER, _ADDRESS y _LAW): con los tres se enseñan y se piden las condiciones y la
 	// privacidad (LegalConfigured). Ponerlos es aprobar esos textos.
@@ -223,7 +261,9 @@ func FromEnv() (Config, error) {
 		SpoolDir:      get("JIGHUB_SPOOL_DIR", ""),
 		Dev:           getBool("JIGHUB_DEV", false),
 		PhotoUpload:   getBool("JIGHUB_FOTO_SUBIDA", false),
+		IssueImages:   getBool("JIGHUB_ISSUE_IMAGES", false),
 		DiffColor:     getBool("JIGHUB_DIFF_COLOR", false),
+		Regex:         getBool("JIGHUB_REGEX", false),
 		OrgSlug:       get("JIGHUB_ORG_SLUG", "equipo"),
 		OrgName:       get("JIGHUB_ORG_NAME", "Equipo"),
 		OrgPublic:     get("JIGHUB_ORG_VISIBILITY", "private") == "public",
@@ -238,6 +278,7 @@ func FromEnv() (Config, error) {
 		DiskFullFile:         get("JIGHUB_DISK_FULL_FILE", ""),
 		SMTP:                 get("JIGHUB_SMTP_ADDR", "") != "" && get("JIGHUB_SMTP_FROM", "") != "",
 		SignupBlockedDomains: splitList(get("JIGHUB_SIGNUP_BLOCKED_DOMAINS", "")),
+		SignupDomains:        signupDomains(get("JIGHUB_SIGNUP_DOMAINS", "")),
 		GitHub:               OAuthApp{ClientID: get("JIGHUB_GITHUB_CLIENT_ID", ""), ClientSecret: get("JIGHUB_GITHUB_CLIENT_SECRET", "")},
 		Google:               OAuthApp{ClientID: get("JIGHUB_GOOGLE_CLIENT_ID", ""), ClientSecret: get("JIGHUB_GOOGLE_CLIENT_SECRET", "")},
 		OpenOrgs:             getBool("JIGHUB_OPEN_ORG_CREATION", mode == ModeCloud),
@@ -252,7 +293,14 @@ func FromEnv() (Config, error) {
 		MaxImports:  int(atLeastOne("JIGHUB_MAX_IMPORTS", 3)),
 		MaxIndexing: int(atLeastOne("JIGHUB_MAX_INDEXING", 1)),
 
+		OSVURL:     strings.TrimRight(get("JIGHUB_OSV_URL", "https://osv-vulnerabilities.storage.googleapis.com"), "/"),
+		OSVMaxMB:   atLeastOne("JIGHUB_OSV_MAX_MB", 1024),
+		OSVDBMaxMB: atLeastOne("JIGHUB_OSV_DB_MAX_MB", 2048),
+
+		UpdateCheckURL: get("JIGHUB_UPDATE_CHECK_URL", ""),
+
 		SearchIndexMB:      atLeastOne("JIGHUB_SEARCH_INDEX_MB", 256),
+		SymbolsMaxMB:       atLeastOne("JIGHUB_SYMBOLS_MAX_MB", 256),
 		SearchIndexTotalMB: getInt("JIGHUB_SEARCH_INDEX_TOTAL_MB", searchIndexTotal(mode)),
 
 		SearchVisitorSeconds:     int(min(atLeastOne("JIGHUB_SEARCH_VISITOR_SECONDS", 2), 10)),
@@ -268,23 +316,26 @@ func FromEnv() (Config, error) {
 		MailReserve:      int(getInt("JIGHUB_MAIL_RESERVE", getInt("JIGHUB_MAIL_DAILY_LIMIT", dailyMail(mode))*2/5)),
 		MailGroupMinutes: int(getInt("JIGHUB_MAIL_GROUP_MINUTES", 10)),
 
-		SecurityContact:    get("JIGHUB_SECURITY_CONTACT", ""),
-		AbuseContact:       get("JIGHUB_ABUSE_CONTACT", get("JIGHUB_SECURITY_CONTACT", "")),
-		LegalOwner:         get("JIGHUB_LEGAL_OWNER", ""),
-		LegalAddress:       get("JIGHUB_LEGAL_ADDRESS", ""),
-		LegalLaw:           get("JIGHUB_LEGAL_LAW", ""),
-		ClientIPHeader:     get("JIGHUB_CLIENT_IP_HEADER", ""),
-		APIOrgPerMinute:    int(getInt("JIGHUB_API_ORG_PER_MINUTE", defaultAPIOrgPerMinute)),
-		AccessCodesPerDay:  int(getInt("JIGHUB_ACCESS_CODES_PER_DAY", defaultAccessCodes(mode))),
-		FreeOrgsPerPerson:  int(getInt("JIGHUB_FREE_ORGS_PER_PERSON", 1)),
-		OwnerStorageMB:     getInt("JIGHUB_OWNER_STORAGE_MB", ownerStorage(mode)),
-		MergedFreeMB:       getInt("JIGHUB_MERGED_FREE_MB", 100),
-		StorageTotalMB:     getInt("JIGHUB_STORAGE_TOTAL_MB", cloudOnly(mode, 30*1024)),
-		ProjectsPerDay:     int(getInt("JIGHUB_PROJECTS_PER_DAY", defaultProjectsPerDay(mode))),
-		AnonReportsPerHour: int(getInt("JIGHUB_ANON_REPORTS_PER_HOUR", defaultAnonReportsPerHour(mode))),
-		AgentsPerPerson:    int(getInt("JIGHUB_AGENTS_PER_PERSON", defaultAgentsPerPerson(mode))),
-		AgentsPerDay:       int(getInt("JIGHUB_AGENTS_PER_DAY", defaultAgentsPerDay(mode))),
-		SignupsPerDay:      int(getInt("JIGHUB_SIGNUPS_PER_DAY", defaultSignupsPerDay(mode))),
+		SecurityContact:        get("JIGHUB_SECURITY_CONTACT", ""),
+		AbuseContact:           get("JIGHUB_ABUSE_CONTACT", get("JIGHUB_SECURITY_CONTACT", "")),
+		LegalOwner:             get("JIGHUB_LEGAL_OWNER", ""),
+		LegalAddress:           get("JIGHUB_LEGAL_ADDRESS", ""),
+		LegalLaw:               get("JIGHUB_LEGAL_LAW", ""),
+		ClientIPHeader:         get("JIGHUB_CLIENT_IP_HEADER", ""),
+		APIOrgPerMinute:        int(getInt("JIGHUB_API_ORG_PER_MINUTE", defaultAPIOrgPerMinute)),
+		AccessCodesPerDay:      int(getInt("JIGHUB_ACCESS_CODES_PER_DAY", defaultAccessCodes(mode))),
+		FreeOrgsPerPerson:      int(getInt("JIGHUB_FREE_ORGS_PER_PERSON", 1)),
+		OwnerStorageMB:         getInt("JIGHUB_OWNER_STORAGE_MB", ownerStorage(mode)),
+		MergedFreeMB:           getInt("JIGHUB_MERGED_FREE_MB", 100),
+		StorageTotalMB:         getInt("JIGHUB_STORAGE_TOTAL_MB", cloudOnly(mode, 30*1024)),
+		ProjectsPerDay:         int(getInt("JIGHUB_PROJECTS_PER_DAY", defaultProjectsPerDay(mode))),
+		AnonReportsPerHour:     int(getInt("JIGHUB_ANON_REPORTS_PER_HOUR", defaultAnonReportsPerHour(mode))),
+		SnippetsPerHour:        int(getInt("JIGHUB_SNIPPETS_PER_HOUR", cloudOnly(mode, 60))),
+		SnippetsPerPerson:      int(getInt("JIGHUB_SNIPPETS_PER_PERSON", cloudOnly(mode, 1000))),
+		AnalysisUploadsPerHour: int(getInt("JIGHUB_ANALYSIS_UPLOADS_PER_HOUR", cloudOnly(mode, 60))),
+		AgentsPerPerson:        int(getInt("JIGHUB_AGENTS_PER_PERSON", defaultAgentsPerPerson(mode))),
+		AgentsPerDay:           int(getInt("JIGHUB_AGENTS_PER_DAY", defaultAgentsPerDay(mode))),
+		SignupsPerDay:          int(getInt("JIGHUB_SIGNUPS_PER_DAY", defaultSignupsPerDay(mode))),
 
 		ImagesPerHostPerMinute:   int(getInt("JIGHUB_IMG_PER_HOST_PER_MINUTE", cloudOnly(mode, 120))),
 		WebhooksPerHostPerMinute: int(getInt("JIGHUB_WEBHOOK_PER_HOST_PER_MINUTE", cloudOnly(mode, 60))),
@@ -303,7 +354,10 @@ func FromEnv() (Config, error) {
 	}{
 		{"JIGHUB_GIT_IMPORT", &c.GitImport, mode != ModeCloud},
 		{"JIGHUB_GIT_MIRROR", &c.GitMirror, mode != ModeCloud},
+		{"JIGHUB_GIT_PUSH_MIRROR", &c.GitPushMirror, mode != ModeCloud},
 		{"JIGHUB_MIGRATE", &c.Migrate, true},
+		{"JIGHUB_OSV", &c.OSV, true},
+		{"JIGHUB_PUSH", &c.Push, false},
 	} {
 		on, err := toggle(sw.key, get(sw.key, ""), mode == ModeCloud, sw.def)
 		if err != nil {
@@ -377,6 +431,13 @@ func FromEnv() (Config, error) {
 	if err := c.validate(); err != nil {
 		return c, err
 	}
+	if v := strings.TrimSpace(get("JIGHUB_SITES_DOMAIN", "")); v != "" {
+		d, err := sites.ParseDomain(v, c.BaseURL)
+		if err != nil {
+			return c, fmt.Errorf("JIGHUB_SITES_DOMAIN: %w", err)
+		}
+		c.SitesDomain = d
+	}
 	return c, nil
 }
 
@@ -396,6 +457,15 @@ func (c Config) validate() error {
 	case "", PurgeCount, PurgeDelete:
 	default:
 		return fmt.Errorf("JIGHUB_PURGA=%q no existe: usa contar o borrar", c.Purge)
+	}
+	if c.OSV && !strings.HasPrefix(c.OSVURL, "http://") && !strings.HasPrefix(c.OSVURL, "https://") {
+		return fmt.Errorf("JIGHUB_OSV_URL debe empezar por http:// o https://: %q", c.OSVURL)
+	}
+	if c.UpdateCheckURL != "" {
+		u, err := url.Parse(c.UpdateCheckURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+			return fmt.Errorf("JIGHUB_UPDATE_CHECK_URL debe ser una dirección http:// o https:// sin usuario, parámetros ni fragmento")
+		}
 	}
 	if c.Billing != "sim" {
 		return fmt.Errorf("JIGHUB_BILLING=%q no existe: solo se admite sim (modo de prueba, no cobra nada)", c.Billing)
@@ -430,6 +500,17 @@ func (c Config) validate() error {
 
 // Secure dice si las cookies deben llevar Secure (todo salvo desarrollo en http).
 func (c Config) Secure() bool { return strings.HasPrefix(c.BaseURL, "https://") && !c.Dev }
+
+// signupDomains lee los dominios admitidos: en minúsculas y sin la arroba que a veces se escribe delante.
+func signupDomains(s string) []string {
+	var out []string
+	for _, d := range splitList(s) {
+		if d = strings.ToLower(strings.TrimPrefix(d, "@")); d != "" {
+			out = append(out, d)
+		}
+	}
+	return out
+}
 
 func splitList(s string) []string {
 	var out []string

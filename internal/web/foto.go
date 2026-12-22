@@ -14,7 +14,6 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/avatar"
-	"jighub/internal/espacio"
 	"jighub/internal/quota"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
@@ -163,18 +162,11 @@ func (s *Server) photoRoom(ctx context.Context, who store.User, size int64) erro
 	if !s.space.Enforced() {
 		return nil
 	}
-	owner := espacio.Person(who.ID)
-	switch {
-	case who.ResponsibleUserID != nil:
-		owner = espacio.Person(*who.ResponsibleUserID)
-	case who.ResponsibleOrgID != nil:
-		o, err := s.space.OwnerOf(ctx, *who.ResponsibleOrgID)
-		if err != nil {
-			return err
-		}
-		owner = o
+	owner, err := s.payerOf(ctx, who)
+	if err != nil {
+		return err
 	}
-	_, err := s.space.Balance(ctx, owner, size, nil)
+	_, err = s.space.Balance(ctx, owner, size, nil)
 	var full *quota.Exceeded
 	if errors.As(err, &full) && full.Installation {
 		return errString("No se guardó la foto: " + full.Error() + ".")
@@ -232,6 +224,7 @@ func (s *Server) photosNow(ctx context.Context) map[string]ui.Foto {
 func (s *Server) withPhotos(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), photoUploadKey{}, s.cfg.PhotoUpload)
+		ctx = context.WithValue(ctx, issueImagesKey{}, s.cfg.IssueImages)
 		var m map[string]ui.Foto
 		var once sync.Once
 		next.ServeHTTP(w, r.WithContext(ui.ConFotos(ctx, func(handle string) ui.Foto {

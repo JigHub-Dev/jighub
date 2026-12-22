@@ -20,13 +20,15 @@ type AvisosKind struct {
 
 // mailKindLabels dice cada tipo con la frase de los ajustes, en el orden de notify.MailKinds.
 var mailKindLabels = map[notify.Kind]string{
-	notify.KindApproval: "Aprobaciones pendientes",
-	notify.KindIncident: "Incidentes sin dueño",
-	notify.KindRevert:   "Reversiones de lo tuyo",
-	notify.KindRepair:   "Reparaciones pendientes",
-	notify.KindStalled:  "Agentes parados",
-	notify.KindStuck:    "Cola de land atascada",
-	notify.KindProposal: "Propuestas",
+	notify.KindApproval:   "Aprobaciones pendientes",
+	notify.KindIncident:   "Incidentes sin dueño",
+	notify.KindRevert:     "Reversiones de lo tuyo",
+	notify.KindRepair:     "Reparaciones pendientes",
+	notify.KindStalled:    "Agentes parados",
+	notify.KindStuck:      "Cola de land atascada",
+	notify.KindProposal:   "Propuestas",
+	notify.KindDeployment: "Despliegues",
+	notify.KindHistory:    "Historia de git subida",
 
 	notify.KindAppRequest: "Solicitudes de aplicaciones (dueños)",
 }
@@ -38,6 +40,7 @@ var personalLabels = map[string]string{
 	notify.CatReview:  "Revisan algo mío o me piden revisar",
 	notify.CatMerge:   "Se une algo mío",
 	notify.CatInvite:  "Me invitan a una organización o a un proyecto",
+	notify.CatExpiry:  "Va a caducar un token o una credencial que administro",
 }
 
 // AvisosRow es un proyecto con el nivel de suscripción de la persona.

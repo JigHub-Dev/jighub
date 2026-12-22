@@ -76,6 +76,9 @@ type FeedItem struct {
 	Agents   []string
 	LastTx   int64
 
+	// ItemProject que llega por un tema seguido (vacío si es de una organización)
+	Topic string
+
 	// ItemStars: cuántas estrellas nuevas; ItemStarred: quién destacó
 	Stars int
 	Who   string
@@ -151,6 +154,32 @@ func (s *Service) Feed(ctx context.Context, in FeedInput) ([]FeedItem, time.Time
 		for rows.Next() {
 			it := FeedItem{Kind: ItemProject, Via: FeedFollowed}
 			if err := rows.Scan(&it.ProjectID, &it.At); err != nil {
+				rows.Close()
+				return nil, time.Time{}, err
+			}
+			out = append(out, it)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, time.Time{}, err
+		}
+	}
+	// Proyectos nuevos de temas seguidos: solo públicos, listados y que quien mira puede leer. Los de organizaciones que sigue ya
+	// salieron arriba.
+	if useFollowed && !filtered && len(in.Visible) > 0 {
+		rows, err := s.pool.Query(ctx, `
+			SELECT p.id, p.created_at, min(f.topic) FROM projects p
+			JOIN topic_follows f ON f.user_id = $1 AND f.topic = ANY(p.topics)
+			WHERE p.id = ANY($2) AND p.visibility = 'public' AND p.listed AND p.archived_at IS NULL AND NOT (p.org_id = ANY($6))
+			  AND p.created_at > now() - make_interval(days => $3) AND p.created_at < $4
+			GROUP BY p.id ORDER BY p.created_at DESC LIMIT $5`,
+			in.Viewer, in.Visible, in.Days, before, in.Limit+1, append([]uuid.UUID{}, in.OrgIDs...))
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		for rows.Next() {
+			it := FeedItem{Kind: ItemProject, Via: FeedFollowed}
+			if err := rows.Scan(&it.ProjectID, &it.At, &it.Topic); err != nil {
 				rows.Close()
 				return nil, time.Time{}, err
 			}

@@ -3,6 +3,7 @@ package web
 import (
 	"strconv"
 
+	"jighub/internal/terminalid"
 	"jighub/internal/web/ui"
 )
 
@@ -18,9 +19,9 @@ templ deviceCodePage(vm DeviceCodeVM) {
 				<div>
 					<h1>Conectar una máquina</h1>
 					if jigUnreachable(ctx) {
-						<p>Trabajar desde tu máquina con <span class="mono">jig</span> llegará pronto. Entonces aquí se aprueba el código que dé tu terminal.</p>
+						<p>Trabajar desde tu máquina con <span class="mono">jig</span> llegará pronto. Si ejecutaste <code>{ terminalid.Nombre + " entrar" }</code>, escribe aquí el código que ves en la terminal.</p>
 					} else {
-						<p>Escribe el código que ves en la terminal donde ejecutaste <code>jig login</code> o <code>jig runner login</code>.</p>
+						<p>Escribe el código que ves en la terminal donde ejecutaste <code>jig login</code>, <code>jig runner login</code> o <code>{ terminalid.Nombre + " entrar" }</code>.</p>
 					}
 				</div>
 			</header>
@@ -59,36 +60,14 @@ templ deviceApprovePage(vm DeviceApproveVM) {
 			if vm.Error != "" {
 				@ui.Flash("peligro", vm.Error)
 			}
-			<section class="seccion" aria-labelledby="pide-t">
-				<h2 id="pide-t">Quién lo pide</h2>
-				<dl class="oauth-datos maq-datos">
-					<dt>Pide desde la IP</dt>
-					<dd>
-						<span class="mono">{ vm.Req.IP }</span>
-						if vm.Req.IP == vm.MyIP {
-							<span class="mut">la misma que la tuya</span>
-						} else {
-							<span class="maq-otra">no es la tuya (<span class="mono">{ vm.MyIP }</span>)</span>
-						}
-					</dd>
-					<dt>Cuándo</dt>
-					<dd>
-						@ui.TimeEl(vm.Req.Created)
-					</dd>
-					<dt>Huella de su clave</dt>
-					<dd><code>{ vm.Req.Fingerprint }</code></dd>
-					<dt>Nombre que dice tener</dt>
-					<dd>{ orDash(vm.Req.Machine) }</dd>
-					<dt>Sistema que dice tener</dt>
-					<dd>{ orDash(vm.Req.MachineOS) }</dd>
-				</dl>
-			</section>
+			@deviceWho(vm)
 			<form class="form maq-form" method="post" action={ templ.SafeURL(devicePath + "/aprobar") } hx-boost="false" novalidate>
 				<input type="hidden" name="user_code" value={ vm.Code }/>
 				if vm.Req.Runner {
 					@ui.TextInput(ui.FieldProps{ID: "nombre", Label: "Nombre del runner", Value: vm.Name, Required: true, Hint: "Para reconocerlo en la lista."})
 					<fieldset class="opciones">
 						<legend>Proyectos que puede probar</legend>
+						<p class="mut">Este runner ejecutará en tu máquina lo que entren en los proyectos que marques, lo escribas tú o quien tenga permiso en ellos. No atiende a ningún otro.</p>
 						if len(vm.Projects) == 0 {
 							<p class="mut">No administras ningún proyecto: hace falta ser mantenedor o dueño de uno.</p>
 						}
@@ -111,23 +90,10 @@ templ deviceApprovePage(vm DeviceApproveVM) {
 						</select>
 					}
 					<fieldset class="opciones">
-						<legend>Qué podrá hacer</legend>
-						<p class="mut">Leer el código y la historia, siempre.</p>
-						<label class="opcion">
-							<input type="checkbox" name="permiso" value="project.land" checked?={ vm.Land }/>
-							<span>Entrar cambios al tronco<small>El tronco es la historia principal del proyecto. Con esto, lo que hagas en esa máquina entra ahí con <span class="mono">jig land</span>.</small></span>
-						</label>
-						<p class="maq-sin-land">Sin esta casilla la máquina solo lee: <span class="mono">jig land</span> fallará y habrá que repetir <span class="mono">jig login</span>.</p>
-					</fieldset>
-					<fieldset class="opciones">
 						<legend>En qué proyectos</legend>
 						<label class="opcion">
 							<input type="radio" name="alcance" value="algunos" checked?={ !vm.All }/>
 							<span>Solo los que marque</span>
-						</label>
-						<label class="opcion">
-							<input type="radio" name="alcance" value="todo" checked?={ vm.All }/>
-							<span>Todos en los que tengas un rol<small>También los que se te den más adelante. Un proyecto donde no tienes un rol, aunque lo veas, no entra: para usarlo, elige «Solo los que marque» y márcalo junto a los tuyos.</small></span>
 						</label>
 						<div class="opciones-lista maq-proyectos">
 							for _, p := range vm.Projects {
@@ -137,8 +103,33 @@ templ deviceApprovePage(vm DeviceApproveVM) {
 								</label>
 							}
 						</div>
+						<label class="opcion">
+							<input type="radio" name="alcance" value="todo" checked?={ vm.All }/>
+							<span>Todos en los que tengas un rol<small>También los que se te den más adelante. Un proyecto donde no tienes un rol, aunque lo veas, no entra: para usarlo, elige «Solo los que marque» y márcalo junto a los tuyos.</small></span>
+						</label>
+					</fieldset>
+					<fieldset class="opciones">
+						<legend>Qué podrá hacer</legend>
+						<p class="mut">Leer el código y la historia, siempre.</p>
+						<label class="opcion">
+							<input type="checkbox" name="permiso" value="project.land" checked?={ vm.Land }/>
+							<span>Entrar cambios al tronco<small>El tronco es la historia principal del proyecto. Con esto, lo que hagas en esa máquina entra ahí con <span class="mono">jig land</span>.</small></span>
+						</label>
+						<p class="maq-sin-land">Sin esta casilla la máquina solo lee: <span class="mono">jig land</span> fallará y habrá que repetir <span class="mono">jig login</span>.</p>
 					</fieldset>
 				}
+				if len(vm.Projects) > 0 {
+					<p class="maq-falta">
+						if vm.Req.Runner {
+							Para aprobar, marca al menos un proyecto.
+						} else {
+							Para aprobar, marca un proyecto o elige «Todos».
+						}
+					</p>
+				} else if !vm.Req.Runner {
+					<p class="maq-falta">Todavía no hay ningún proyecto que marcar. Crea uno antes de aprobar.</p>
+				}
+				@ssoPendingNote(vm.SSOOrgs, true)
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aprobar", Type: "submit"})
 					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rechazar", Type: "submit", Attrs: templ.Attributes{"formaction": devicePath + "/rechazar", "formnovalidate": true}})
@@ -146,6 +137,34 @@ templ deviceApprovePage(vm DeviceApproveVM) {
 			</form>
 		</div>
 	}
+}
+
+// deviceWho es lo que se sabe de quien pide entrar.
+templ deviceWho(vm DeviceApproveVM) {
+	<section class="seccion" aria-labelledby="pide-t">
+		<h2 id="pide-t">Quién lo pide</h2>
+		<dl class="oauth-datos maq-datos">
+			<dt>Pide desde la IP</dt>
+			<dd>
+				<span class="mono">{ vm.Req.IP }</span>
+				if vm.Req.IP == vm.MyIP {
+					<span class="mut">la misma que la tuya</span>
+				} else {
+					<span class="maq-otra">no es la tuya (<span class="mono">{ vm.MyIP }</span>)</span>
+				}
+			</dd>
+			<dt>Cuándo</dt>
+			<dd>
+				@ui.TimeEl(vm.Req.Created)
+			</dd>
+			<dt>Huella de su clave</dt>
+			<dd><code>{ vm.Req.Fingerprint }</code></dd>
+			<dt>Nombre que dice tener</dt>
+			<dd>{ orDash(vm.Req.Machine) }</dd>
+			<dt>Sistema que dice tener</dt>
+			<dd>{ orDash(vm.Req.MachineOS) }</dd>
+		</dl>
+	</section>
 }
 
 templ deviceDonePage(vm DeviceDoneVM) {
@@ -159,6 +178,9 @@ templ deviceDonePage(vm DeviceDoneVM) {
 					} else if vm.Runner {
 						<h1>Runner registrado</h1>
 						<p>«{ vm.Name }» recoge su sesión en unos segundos. Vuelve a la terminal.</p>
+					} else if vm.Terminal {
+						<h1>Terminal conectada</h1>
+						<p>Actuará como <span class="mono">{ "@" + vm.As }</span>. Vuelve a la terminal. Para cerrarla, <code>{ terminalid.Nombre + " salir" }</code> o revócala en Máquinas.</p>
 					} else {
 						<h1>Máquina conectada</h1>
 						<p>Actuará como <span class="mono">{ "@" + vm.As }</span>. Recoge su sesión en unos segundos: vuelve a la terminal.</p>
@@ -171,6 +193,9 @@ templ deviceDonePage(vm DeviceDoneVM) {
 					}
 				</div>
 			</header>
+			if !vm.Denied && !vm.Runner {
+				@ssoPendingNote(vm.SSOOrgs, false)
+			}
 			<p>
 				<a href={ templ.SafeURL(machinesPath) }>Ver las máquinas conectadas</a>
 			</p>
@@ -186,7 +211,7 @@ templ machinesPage(vm MachinesVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>Máquinas conectadas</h1>
-					<p>Máquinas que entran con <code>jig</code> y runners que verifican. Al revocar se deja de renovar su token; el que ya tienen vale como mucho 5 minutos.</p>
+					<p>Máquinas que entran con <code>jig</code> o con <code>{ terminalid.Nombre }</code>, y runners que verifican. Al revocar se deja de renovar su token; el de <code>jig</code> o el de un runner vale como mucho 5 minutos más y el de la terminal deja de valer al momento.</p>
 				</div>
 				if !jigUnreachable(ctx) {
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Escribir un código", Icon: "plus", Href: devicePath})
@@ -194,7 +219,7 @@ templ machinesPage(vm MachinesVM) {
 			</header>
 			@settingsTabs("maquinas")
 			<section class="seccion" aria-labelledby="sesiones-t">
-				<h2 id="sesiones-t">Sesiones de jig</h2>
+				<h2 id="sesiones-t">Sesiones de jig y de la terminal</h2>
 				if len(vm.Sessions) == 0 {
 					if jigUnreachable(ctx) {
 						<p class="mut">Ninguna. Conectar una máquina llegará pronto.</p>
@@ -208,6 +233,9 @@ templ machinesPage(vm MachinesVM) {
 								<div class="fila-id">
 									<div>
 										<b>{ machineName(m.Name) }</b>
+										if m.Terminal {
+											<small>Programa de terminal <span class="mono">{ terminalid.Nombre }</span></small>
+										}
 										<small>
 											Como <span class="mono">{ "@" + m.As }</span>
 										</small>
@@ -282,6 +310,9 @@ templ runnerList(rows []RunnerRow, showOwner bool) {
 							<small>De <span class="mono">{ "@" + x.Owner }</span></small>
 						}
 						<small>{ x.Projects }</small>
+						if x.Waiting != "" {
+							<small>{ x.Waiting }</small>
+						}
 					</div>
 				</div>
 				<div class="fila-datos">
@@ -347,7 +378,14 @@ templ runnerPage(vm RunnerVM) {
 					<ul class="filas" role="list">
 						for _, p := range vm.Projects {
 							<li class="fila">
-								<div class="fila-id"><span class="mono">{ p.Label }</span></div>
+								<div class="fila-id">
+									<div>
+										<span class="mono">{ p.Label }</span>
+										if p.Waiting != "" {
+											<small>{ p.Waiting }</small>
+										}
+									</div>
+								</div>
 								if p.CanRemove {
 									<div class="fila-acciones">
 										<form method="post" action={ templ.SafeURL(runnerURL(vm.Runner.ID) + "/proyectos/" + p.ID.String() + "/quitar") }>

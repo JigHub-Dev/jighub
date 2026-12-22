@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
@@ -16,7 +18,7 @@ import (
 	"jighub/internal/tope"
 )
 
-// Importar issues desde GitHub o GitLab (docs/ISSUES.md, «Importar issues desde GitHub y GitLab»). Solo quien tiene
+// Importar issues desde GitHub, GitLab, Gitea o Forgejo (docs/ISSUES.md, «Importar issues desde GitHub, GitLab y Gitea»). Solo quien tiene
 // project.settings. La importación corre en una goroutine con su estado en memoria (internal/issueimport): el token del
 // formulario vive solo ahí.
 
@@ -74,9 +76,9 @@ func (s *Server) issueImportFinished(r issueimport.Run) {
 type IssueImportVM struct {
 	Page
 	Base          string
-	Kind          string // github | gitlab
+	Kind          string // github | gitlab | gitea
 	Repo          string
-	Server        string // servidor de GitLab; vacío es gitlab.com
+	Server        string // servidor de GitLab (vacío es gitlab.com) o de Gitea/Forgejo
 	IncludeClosed bool
 	Last          *issueimport.Run
 }
@@ -143,15 +145,12 @@ func (s *Server) issueImportStart(w http.ResponseWriter, r *http.Request, ref Pr
 		}
 		defer release()
 	}
-	uid, project := u.ID, ref.Project
 	run, err := s.importManager().Start(r.Context(), convProject(ref), issueimport.StartInput{
-		Check: func(ctx context.Context) error {
-			return s.authz.Recheck(ctx, &uid, authz.ProjectSettings, authz.ProjectRes(project))
-		},
-		Kind: kind, Repo: repo, Server: server, Token: r.PostFormValue("token"), IncludeClosed: closed, By: u.Handle, ByID: u.ID, From: tope.OriginKey(clientIP(r)),
+		Check: s.importCheck(u.ID, ref.Project.ID),
+		Kind:  kind, Repo: repo, Server: server, Token: r.PostFormValue("token"), IncludeClosed: closed, By: u.Handle, ByID: u.ID, From: tope.OriginKey(clientIP(r)),
 	})
 	back := ref.Base() + "/issues/importar?origen=" + kind + "&repo=" + qs(importEcho(repo))
-	if kind == issueimport.KindGitLab && server != "" {
+	if (kind == issueimport.KindGitLab || kind == issueimport.KindGitea) && server != "" {
 		back += "&servidor=" + qs(importEcho(server))
 	}
 	if !closed {
@@ -177,6 +176,24 @@ func (s *Server) issueImportStart(w http.ResponseWriter, r *http.Request, ref Pr
 		Detail: map[string]any{"origen": run.Kind, "servidor": run.Server, "repo": run.Repo, "con_token": run.Authenticated, "incluye_cerrados": run.IncludeClosed},
 	}.By(authz.ActorOf(*u)))
 	http.Redirect(w, r, ref.Base()+"/issues/importar/run/"+run.ID, http.StatusSeeOther)
+}
+
+// importCheck vuelve a decidir, mientras corre una importación, que quien la pidió pueda seguir y que el proyecto aún admita
+// issues: la sección puede apagarse y el proyecto archivarse a media importación.
+func (s *Server) importCheck(uid, project uuid.UUID) func(context.Context) error {
+	return func(ctx context.Context) error {
+		p, err := s.q.ProjectByID(ctx, project)
+		if err != nil {
+			return err
+		}
+		if p.IssuesOff {
+			return issueimport.Stop("Los issues de este proyecto se apagaron. Lo importado hasta aquí se queda.")
+		}
+		if p.ArchivedAt.Valid {
+			return issueimport.Stop("El proyecto se archivó. Lo importado hasta aquí se queda.")
+		}
+		return s.authz.Recheck(ctx, &uid, authz.ProjectSettings, authz.ProjectRes(p))
+	}
 }
 
 // importEcho es lo que del formulario se puede poner en una dirección, para rellenarlo de nuevo. Con lo que parece llevar una
@@ -246,14 +263,17 @@ func (s *Server) issueImportStatus(w http.ResponseWriter, r *http.Request, ref P
 
 // importKind deja el origen del formulario en uno que se sabe importar (GitHub si no dice nada).
 func importKind(s string) string {
-	if s == issueimport.KindGitLab {
-		return issueimport.KindGitLab
+	if s == issueimport.KindGitLab || s == issueimport.KindGitea {
+		return s
 	}
 	return issueimport.KindGitHub
 }
 
 // importAgainHref es el formulario ya relleno con el origen y el repositorio de una importación.
 func importAgainHref(base string, r issueimport.Run) string {
+	if r.Kind == issueimport.KindCSV {
+		return base + "/importar/csv"
+	}
 	h := base + "/importar?origen=" + r.Kind + "&repo=" + qs(r.Repo)
 	if r.Server != "" {
 		h += "&servidor=" + qs(r.Server)

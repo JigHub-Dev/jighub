@@ -95,7 +95,7 @@ func TestProyectoPrivadoSinCopiasYSeCortaAlPerderElPermiso(t *testing.T) {
 	if err := e.q.SetOrgStrongAuth(ctx, store.SetOrgStrongAuthParams{ID: p.OrgID, RequireStrongAuth: false}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.pool(t).Exec(ctx, `ALTER TABLE project_roles RENAME COLUMN role TO role_roto`); err != nil {
+	if _, err := e.pool(t).Exec(ctx, `ALTER VIEW project_roles_live RENAME COLUMN role TO role_roto`); err != nil { // los roles se leen de la vista
 		t.Fatal(err)
 	}
 	if w := e.get(t, "/otra/reservado/acceso"); w.Code != http.StatusServiceUnavailable || w.Header().Get("Jighub-Acceso") != "" {

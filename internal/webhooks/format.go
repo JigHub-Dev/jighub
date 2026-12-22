@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"jighub/internal/md"
 )
 
 // Los títulos, resúmenes y enlaces llevan texto que escribe cualquiera (issues, comentarios, la CI). En el chat no puede
@@ -12,7 +14,7 @@ import (
 
 // SlackBody da formato de mensaje entrante de Slack (mrkdwn) a un evento.
 func SlackBody(e Envelope) []byte {
-	s := Summarize(e)
+	s := chatSummary(e)
 	icon := map[string]string{"ok": ":white_check_mark:", "warn": ":warning:", "info": ":information_source:"}[s.Severity]
 	head := oneLine(s.Title)
 	link := webURL(s.URL)
@@ -71,7 +73,7 @@ func ownURL(e Envelope, link string) bool {
 
 // DiscordBody da formato de webhook de Discord (un embed) a un evento.
 func DiscordBody(e Envelope) []byte {
-	s := Summarize(e)
+	s := chatSummary(e)
 	color := map[string]int{"ok": 0x2ea043, "warn": 0xd29922, "info": 0x2f5bea}[s.Severity]
 	embed := map[string]any{"title": clip(escapeDiscord(oneLine(s.Title)), 250), "color": color, "timestamp": e.CreatedAt.Format("2006-01-02T15:04:05Z07:00")}
 	detail := clip(escapeDiscord(s.Detail), 2000)
@@ -98,4 +100,14 @@ func clip(s string, n int) string {
 		return s
 	}
 	return string(r[:n-1]) + "…"
+}
+
+// chatSummary es el resumen sin lo que se copiaría sin verse: un chat no avisa de ello.
+func chatSummary(e Envelope) Summary {
+	s := Summarize(e)
+	for _, p := range []*string{&s.Title, &s.Detail} {
+		clean, _ := md.CopyableText(*p)
+		*p, _ = md.Flatten(clean)
+	}
+	return s
 }

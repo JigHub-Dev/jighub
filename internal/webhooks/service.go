@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,8 +23,8 @@ import (
 // Errores de validación que las capas de arriba traducen a respuestas.
 var (
 	ErrName     = errors.New("el nombre debe tener entre 1 y 80 caracteres")
-	ErrURL      = errors.New("la dirección debe ser https:// con un nombre público (sin usuario ni contraseña)")
-	ErrFormat   = errors.New("el formato debe ser json, slack o discord")
+	ErrURL      = errors.New("la dirección debe ser https:// con un nombre público (sin usuario ni contraseña) y entera, no la tapada que se enseña")
+	ErrFormat   = errors.New("el formato debe ser json, slack, discord, teams o telegram")
 	ErrEvents   = errors.New("elige al menos un evento, o «*» para todos")
 	ErrLabels   = errors.New("las etiquetas son hasta 10, de 1 a 50 caracteres, sin comillas, comas ni saltos de línea")
 	ErrNotFound = errors.New("no existe ese webhook")
@@ -65,6 +66,7 @@ type Service struct {
 	Inline bool
 	// Ritmo por destino y tope diario por dueño (Config).
 	perHost, perOwnerDay int
+	telegramAPI          string // la Bot API; solo las pruebas la cambian
 }
 
 // Config son los ajustes de despliegue del servicio.
@@ -77,27 +79,40 @@ type Config struct {
 	// PerHostPerMinute es cuántas entregas por minuto recibe un destino, sean de quien sean (las demás esperan), y
 	// PerOwnerPerDay, cuántos intentos al día salen por dueño de organizaciones. 0: sin tope.
 	PerHostPerMinute, PerOwnerPerDay int
+	// TelegramAPI cambia la dirección de la Bot API en las pruebas. Vacío: la de Telegram.
+	TelegramAPI string
 }
 
 // New crea el servicio.
 func New(q store.Querier, cfg Config) *Service {
-	return &Service{q: q, master: cfg.MasterKey, baseURL: strings.TrimRight(cfg.BaseURL, "/"), now: time.Now, client: newClient(cfg.AllowPrivate),
-		perHost: cfg.PerHostPerMinute, perOwnerDay: cfg.PerOwnerPerDay}
+	s := &Service{q: q, master: cfg.MasterKey, baseURL: strings.TrimRight(cfg.BaseURL, "/"), now: time.Now, client: newClient(cfg.AllowPrivate),
+		perHost: cfg.PerHostPerMinute, perOwnerDay: cfg.PerOwnerPerDay, telegramAPI: telegramAPI}
+	if cfg.TelegramAPI != "" {
+		s.telegramAPI = strings.TrimRight(cfg.TelegramAPI, "/")
+	}
+	return s
 }
 
 // SetEnqueuer conecta la cola de trabajos (nace después que el servicio).
 func (s *Service) SetEnqueuer(e Enqueuer) { s.enq = e }
 
-// Hook es un webhook tal como lo ven las capas de arriba (sin el secreto).
+// IsChat dice si el formato es un mensaje de chat; esos reciben por defecto solo excepciones.
+func IsChat(format string) bool {
+	return format == "slack" || format == "discord" || format == "teams" || format == FormatTelegram
+}
+
+// Hook es un webhook tal como lo ven las capas de arriba: sin el secreto de firma y con la dirección tapada (MaskURL).
 type Hook struct {
 	ID           uuid.UUID
 	OrgID        uuid.UUID
 	ProjectID    *uuid.UUID
 	Name         string
 	URL          string
+	Chat         string // solo Telegram; el token no sale nunca del servicio
 	Format       string
 	Events       []string
 	Labels       []string // filtro: solo eventos de sujetos con alguna de estas etiquetas; vacío: sin filtro
+	Template     string   // cuerpo propio del formato json (template.go); vacío: el evento completo
 	SecretHint   string
 	Active       bool
 	PausedAt     *time.Time
@@ -110,7 +125,7 @@ type Hook struct {
 func (h Hook) Paused() bool { return h.PausedAt != nil }
 
 func hookOf(w store.Webhook) Hook {
-	h := Hook{ID: w.ID, OrgID: w.OrgID, ProjectID: w.ProjectID, Name: w.Name, URL: w.Url, Format: w.Format, Events: w.Events, Labels: append([]string{}, w.Labels...), SecretHint: w.SecretHint,
+	h := Hook{ID: w.ID, OrgID: w.OrgID, ProjectID: w.ProjectID, Name: w.Name, URL: MaskURL(w.Url), Chat: w.TelegramChat, Format: w.Format, Events: w.Events, Labels: append([]string{}, w.Labels...), SecretHint: w.SecretHint, Template: w.BodyTemplate,
 		Active: w.Active, PausedReason: w.PausedReason, Failures: int(w.Failures), CreatedAt: w.CreatedAt.Time}
 	if w.PausedAt.Valid {
 		t := w.PausedAt.Time
@@ -127,6 +142,10 @@ type Input struct {
 	Events []string
 	// Labels filtra por etiqueta (nombres del proyecto); vacío recibe todos los eventos del webhook.
 	Labels []string
+	// Template es la plantilla del cuerpo; solo con el formato json. Vacía: se envía el evento completo.
+	Template string
+	// Chat y Token son de Telegram (en lugar de URL). Token vacío al editar conserva el que había.
+	Chat, Token string
 }
 
 // Scope dice dónde vive un webhook: en un proyecto, o en toda la organización si ProjectID es nil.
@@ -143,11 +162,31 @@ func (s *Service) clean(in Input) (Input, error) {
 	if in.Format == "" {
 		in.Format = "json"
 	}
-	if in.Format != "json" && in.Format != "slack" && in.Format != "discord" {
+	if in.Format != "json" && !IsChat(in.Format) {
 		return in, ErrFormat
 	}
-	if err := s.client.checkURL(in.URL); err != nil {
-		return in, ErrURL
+	if in.Template = normalizeTemplate(in.Template); in.Template != "" {
+		if in.Format != "json" {
+			return in, ErrTemplateFormat
+		}
+		if _, err := ParseTemplate(in.Template); err != nil {
+			return in, err
+		}
+	}
+	if in.Format == FormatTelegram {
+		var err error
+		if in, err = s.cleanTelegram(in); err != nil {
+			return in, err
+		}
+	} else {
+		in.Chat, in.Token = "", ""
+		if isTelegramHost(in.URL) { // la ruta llevaría el token del bot a la columna en claro
+			return in, ErrURLIsTelegram
+		}
+		// Lo que se enseña (tapado) no es una dirección a la que entregar.
+		if err := s.client.checkURL(in.URL); err != nil || strings.Contains(in.URL, hidden) {
+			return in, ErrURL
+		}
 	}
 	seen := map[string]bool{}
 	var ev []string
@@ -165,8 +204,8 @@ func (s *Service) clean(in Input) (Input, error) {
 	if len(ev) == 0 {
 		return in, ErrEvents
 	}
-	if seen[Wildcard] {
-		ev = []string{Wildcard}
+	if seen[Wildcard] { // los que hay que marcar se quedan junto al comodín
+		ev = append([]string{Wildcard}, slices.DeleteFunc(ev, func(e string) bool { return !Explicit(e) })...)
 	}
 	in.Events = ev
 	labels, err := cleanLabels(in.Labels)
@@ -230,6 +269,9 @@ func (s *Service) Create(ctx context.Context, sc Scope, by *uuid.UUID, in Input)
 	if err != nil {
 		return Hook{}, "", err
 	}
+	if in.Format == FormatTelegram && in.Token == "" {
+		return Hook{}, "", ErrTelegramToken
+	}
 	if n, err := s.countScope(ctx, sc); err != nil {
 		return Hook{}, "", err
 	} else if n >= MaxPerScope {
@@ -240,13 +282,22 @@ func (s *Service) Create(ctx context.Context, sc Scope, by *uuid.UUID, in Input)
 	if err != nil {
 		return Hook{}, "", err
 	}
-	w, err := s.q.InsertWebhook(ctx, store.InsertWebhookParams{
-		OrgID: sc.OrgID, ProjectID: sc.ProjectID, Name: in.Name, Url: in.URL, Format: in.Format, Events: in.Events,
-		SecretSealed: sealed, SecretHint: sec[len(sec)-4:], CreatedBy: by, Labels: in.Labels,
+	var w store.Webhook
+	err = s.atomic(ctx, func(ctx context.Context) error {
+		var err error
+		w, err = s.q.InsertWebhook(ctx, store.InsertWebhookParams{
+			OrgID: sc.OrgID, ProjectID: sc.ProjectID, Name: in.Name, Url: in.URL, Format: in.Format, Events: in.Events,
+			SecretSealed: sealed, SecretHint: sec[len(sec)-4:], CreatedBy: by, Labels: in.Labels, BodyTemplate: in.Template,
+		})
+		if err == nil && in.Format == FormatTelegram { // el token se ata a la fila: va después de crearla
+			w, err = s.setTelegram(ctx, w.ID, in, nil)
+		}
+		return err
 	})
 	if err != nil {
 		return Hook{}, "", err
 	}
+	s.noticeOrg(ctx, w, "creó")
 	return hookOf(w), sec, nil
 }
 
@@ -291,27 +342,84 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (Hook, error) {
 	return hookOf(w), nil
 }
 
-// Update cambia nombre, dirección, formato, eventos y filtro de etiquetas.
+// Update cambia nombre, dirección, formato, eventos, filtro de etiquetas y plantilla (vacía: se quita). Con la dirección vacía, o la tapada que se enseña,
+// se conserva la que había. En Telegram, lo mismo con el token vacío, y también el chat.
 func (s *Service) Update(ctx context.Context, id uuid.UUID, in Input) (Hook, error) {
-	in, err := s.clean(in)
-	if err != nil {
-		return Hook{}, err
-	}
-	w, err := s.q.UpdateWebhook(ctx, store.UpdateWebhookParams{ID: id, Name: in.Name, Url: in.URL, Format: in.Format, Events: in.Events, Labels: in.Labels})
+	old, err := s.q.GetWebhook(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Hook{}, ErrNotFound
 	} else if err != nil {
 		return Hook{}, err
 	}
+	wasTelegram, toTelegram := old.Format == FormatTelegram, in.Format == FormatTelegram
+	sameURL := in.URL == "" || in.URL == old.Url || in.URL == MaskURL(old.Url)
+	var keep []byte
+	switch {
+	case toTelegram:
+		if sameURL {
+			in.URL = ""
+		}
+		if wasTelegram {
+			keep = old.TokenSealed
+			if in.Chat == "" {
+				in.Chat = old.TelegramChat
+			}
+		}
+	case wasTelegram && sameURL: // al salir de Telegram hace falta una dirección nueva
+		return Hook{}, ErrURL
+	case in.URL == "" || in.URL == MaskURL(old.Url):
+		in.URL = old.Url
+	}
+	in, err = s.clean(in)
+	if err != nil {
+		return Hook{}, err
+	}
+	if toTelegram && in.Token == "" && len(keep) == 0 {
+		return Hook{}, ErrTelegramToken
+	}
+	var w store.Webhook
+	err = s.atomic(ctx, func(ctx context.Context) error {
+		if wasTelegram || toTelegram {
+			if _, err := s.setTelegram(ctx, id, in, keep); err != nil {
+				return err
+			}
+		}
+		var err error
+		w, err = s.q.UpdateWebhook(ctx, store.UpdateWebhookParams{ID: id, Name: in.Name, Url: in.URL, Format: in.Format, Events: in.Events, Labels: in.Labels, BodyTemplate: in.Template})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Hook{}, ErrNotFound
+	} else if err != nil {
+		return Hook{}, err
+	}
+	if edited(old, w) || toTelegram && in.Token != "" {
+		s.noticeOrg(ctx, w, "cambió")
+	}
 	return hookOf(w), nil
 }
 
 // Delete borra el webhook y su historial.
-func (s *Service) Delete(ctx context.Context, id uuid.UUID) error { return s.q.DeleteWebhook(ctx, id) }
+func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
+	w, err := s.q.GetWebhook(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := s.q.DeleteWebhook(ctx, id); err != nil {
+		return err
+	}
+	s.noticeOrg(ctx, w, "borró")
+	return nil
+}
 
 // RotateSecret emite un secreto nuevo (el anterior deja de valer ya) y lo devuelve.
 func (s *Service) RotateSecret(ctx context.Context, id uuid.UUID) (string, error) {
-	if _, err := s.Get(ctx, id); err != nil {
+	w, err := s.q.GetWebhook(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	} else if err != nil {
 		return "", err
 	}
 	sec := secret.New("whsec_", 32)
@@ -319,16 +427,33 @@ func (s *Service) RotateSecret(ctx context.Context, id uuid.UUID) (string, error
 	if err != nil {
 		return "", err
 	}
-	return sec, s.q.SetWebhookSecret(ctx, store.SetWebhookSecretParams{ID: id, SecretSealed: sealed, SecretHint: sec[len(sec)-4:]})
+	if err := s.q.SetWebhookSecret(ctx, store.SetWebhookSecretParams{ID: id, SecretSealed: sealed, SecretHint: sec[len(sec)-4:]}); err != nil {
+		return "", err
+	}
+	s.noticeOrg(ctx, w, "rotó el secreto de")
+	return sec, nil
 }
 
 // SetActive enciende o apaga el webhook; encender también quita una pausa por fallos y reinicia la cuenta.
 func (s *Service) SetActive(ctx context.Context, id uuid.UUID, on bool) (Hook, error) {
+	old, err := s.q.GetWebhook(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Hook{}, ErrNotFound
+	} else if err != nil {
+		return Hook{}, err
+	}
 	w, err := s.q.SetWebhookActive(ctx, store.SetWebhookActiveParams{ID: id, Active: on})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Hook{}, ErrNotFound
 	} else if err != nil {
 		return Hook{}, err
+	}
+	if old.Active != w.Active || old.PausedAt.Valid && !w.PausedAt.Valid {
+		change := "apagó"
+		if on {
+			change = "encendió"
+		}
+		s.noticeOrg(ctx, w, change)
 	}
 	return hookOf(w), nil
 }
@@ -504,6 +629,9 @@ type Event struct {
 func (s *Service) envelope(typ string, org store.Organization, p *store.Project, actor string, data map[string]any) Envelope {
 	if data == nil {
 		data = map[string]any{}
+	}
+	if hiddenData(data) {
+		data["hidden_text"] = true
 	}
 	e := Envelope{ID: uuid.NewString(), Type: typ, CreatedAt: s.now().UTC(), Org: org.Slug, Actor: actor, Data: data}
 	if p != nil {

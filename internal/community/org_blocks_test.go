@@ -205,3 +205,35 @@ func TestInstanceAppealsListAndAdminRule(t *testing.T) {
 		t.Errorf("ya no quedan abiertas: %d", n)
 	}
 }
+
+// El veto quita los roles que la cuenta tuviera en los proyectos de la organización, y mientras dure no recibe otro.
+func TestElVetoQuitaLosRolesYNoDejaDarOtros(t *testing.T) {
+	e := newEnv(t)
+	give := func() error {
+		return e.q.SetProjectUserRole(e.ctx, store.SetProjectUserRoleParams{OrgID: e.org.ID, ProjectID: e.proj.ID, UserID: &e.beto.ID, Role: "maintainer"})
+	}
+	roles := func() (n int) {
+		if err := e.pool.QueryRow(e.ctx, "SELECT count(*) FROM project_roles WHERE user_id = $1", e.beto.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if err := give(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.BlockInOrg(e.ctx, e.ana, e.org, e.beto, "Spam."); err != nil {
+		t.Fatal(err)
+	}
+	if n := roles(); n != 0 {
+		t.Fatalf("quedaron %d roles", n)
+	}
+	if err := give(); err == nil {
+		t.Fatal("la base dio un rol a quien está vetado")
+	}
+	if err := e.svc.UnblockInOrg(e.ctx, e.ana, e.org.ID, e.beto.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := give(); err != nil {
+		t.Fatal(err)
+	}
+}

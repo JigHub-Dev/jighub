@@ -22,7 +22,7 @@ const (
 
 // personalWrites son las escrituras de un proyecto que son de quien llama y no lo cambian: valen también archivado. Se comparan con
 // el patrón de la ruta, no con la dirección pedida (una etiqueta llamada «watch» no abre ninguna puerta).
-var personalWrites = []string{"/{project}/star", "/{project}/watch", "/issues/{number}/subscription"}
+var personalWrites = []string{"/{project}/star", "/{project}/watch", "/issues/{number}/subscription", "/{project}/issue-exports"}
 
 // blockedWhenArchived dice si la ruta (método y patrón) se rechaza en un proyecto archivado.
 func blockedWhenArchived(method, pattern string) bool {
@@ -31,6 +31,10 @@ func blockedWhenArchived(method, pattern string) bool {
 		return false
 	}
 	if !strings.Contains(pattern, "/{org}/{project}") {
+		return false
+	}
+	// Apagar el sitio web de un proyecto archivado vale: deja de publicar, no lo cambia.
+	if method == http.MethodDelete && strings.HasSuffix(pattern, "/{project}/site") {
 		return false
 	}
 	for _, s := range personalWrites {

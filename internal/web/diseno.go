@@ -59,11 +59,14 @@ func defaultDesign() savedDesign {
 	return savedDesign{Mode: "bloques", Theme: diseno.Presets[0].Theme, Blocks: diseno.DefaultBlocks()}
 }
 
-func (d savedDesign) source() (string, string) {
+func (d savedDesign) source() (string, string) { return d.sourceFor(diseno.Blocks) }
+
+// sourceFor es el HTML y el CSS que se pintan, con los bloques que admite el diseño.
+func (d savedDesign) sourceFor(allowed []string) (string, string) {
 	if d.Mode == "codigo" {
 		return d.HTML, d.CSS
 	}
-	return diseno.Generate(d.Theme, d.Blocks)
+	return diseno.GenerateFor(d.Theme, d.Blocks, allowed)
 }
 
 // profileDesign lee borrador, publicado y anterior; sin fila devuelve pgx.ErrNoRows.
@@ -72,14 +75,16 @@ func (s *Server) profileDesign(ctx context.Context, who store.User) (draft, publ
 	if err != nil {
 		return nil, nil, false, time.Time{}, err
 	}
-	read := func(b []byte) *savedDesign {
-		var d savedDesign
-		if len(b) == 0 || json.Unmarshal(b, &d) != nil {
-			return nil
-		}
-		return &d
+	return readDesign(row.Draft), readDesign(row.Published), len(row.Previous) > 0, row.UpdatedAt.Time, nil
+}
+
+// readDesign lee un diseño guardado; nil si no hay.
+func readDesign(b []byte) *savedDesign {
+	var d savedDesign
+	if len(b) == 0 || json.Unmarshal(b, &d) != nil {
+		return nil
 	}
-	return read(row.Draft), read(row.Published), len(row.Previous) > 0, row.UpdatedAt.Time, nil
+	return &d
 }
 
 // designShown dice si el perfil de who enseña su diseño propio: publicado, de una persona, y su perfil visible sin cuenta.
@@ -96,8 +101,12 @@ const designCookie = "jighub_diseno"
 
 // wantsDesign lee «?normal=1» (y «?normal=0» para volver) o la cookie. Vale aunque un diseño cuelgue la pestaña.
 func (s *Server) wantsDesign(w http.ResponseWriter, r *http.Request) bool {
+	return s.wantsDesignAt(w, r, designCookie, "/u/")
+}
+
+func (s *Server) wantsDesignAt(w http.ResponseWriter, r *http.Request, name, path string) bool {
 	set := func(value string, age int) {
-		http.SetCookie(w, &http.Cookie{Name: designCookie, Value: value, Path: "/u/", MaxAge: age, HttpOnly: true, Secure: s.cfg.Secure(), SameSite: http.SameSiteLaxMode})
+		http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: path, MaxAge: age, HttpOnly: true, Secure: s.cfg.Secure(), SameSite: http.SameSiteLaxMode})
 	}
 	switch r.URL.Query().Get("normal") {
 	case "1":
@@ -108,7 +117,7 @@ func (s *Server) wantsDesign(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	// Un navegador que no dice para qué pide (muy antiguo, o sin https) no podría llenar el marco: ve el diseño normal.
-	c, err := r.Cookie(designCookie)
+	c, err := r.Cookie(name)
 	return r.Header.Get("Sec-Fetch-Dest") != "" && (err != nil || c.Value != "normal")
 }
 
@@ -197,10 +206,14 @@ func (s *Server) designDocument(ctx context.Context, who store.User, d savedDesi
 		out = strings.Replace(out, diseno.Marker(name), diseno.Relink(b.String(), rules, moves...), 1)
 	}
 	out, styles := s.placeImages(ctx, who, page, out, draft)
+	return s.designShell("Perfil de @"+who.Handle, d.Theme, styles, out), nil
+}
 
+// designShell es el documento entero del marco, el mismo para un perfil y para una organización.
+func (s *Server) designShell(title string, chosen diseno.Theme, styles, out string) []byte {
 	var doc strings.Builder
 	doc.WriteString("<!DOCTYPE html>\n<html lang=\"es\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>")
-	doc.WriteString(templ.EscapeString("Perfil de @" + who.Handle))
+	doc.WriteString(templ.EscapeString(title))
 	// La primera capa declarada gana entre reglas !important; con un nombre al azar la persona no puede escribir en ella.
 	n := make([]byte, 8)
 	_, _ = rand.Read(n)
@@ -210,12 +223,12 @@ func (s *Server) designDocument(ctx context.Context, who store.User, d savedDesi
 		doc.WriteString("@font-face{font-family:'" + f[0] + "';font-weight:100 900;font-display:swap;src:url(\"" + s.origin + static.URL(f[1]) + "\") format(\"woff2\")}\n")
 	}
 	doc.WriteString("</style><style>" + diseno.Base + "</style><style>")
-	theme, _ := diseno.Valid(d.Theme, nil)
+	theme, _ := diseno.Valid(chosen, nil)
 	doc.WriteString(theme.Variables())
 	doc.WriteString("</style><style>" + styles + "</style></head><body>\n")
 	doc.WriteString(out)
 	doc.WriteString("\n</body></html>\n")
-	return []byte(doc.String()), nil
+	return []byte(doc.String())
 }
 
 // placeImages pone en el sitio de cada «jh-img:N~» la dirección de la imagen guardada; las que no se guardaron quedan vacías.
@@ -233,8 +246,13 @@ func (s *Server) placeImages(ctx context.Context, who store.User, page diseno.Pa
 			}
 		}
 	}
+	return putImages(page.Images, saved, body, css)
+}
+
+// putImages cambia cada «jh-img:N~» por la dirección de saved[images[N]].
+func putImages(images []string, saved map[string]string, body, css string) (string, string) {
 	var pairs []string
-	for i, src := range page.Images {
+	for i, src := range images {
 		pairs = append(pairs, "jh-img:"+strconv.Itoa(i)+"~", saved[src])
 	}
 	r := strings.NewReplacer(pairs...)
@@ -337,7 +355,7 @@ func (s *Server) designDoc(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h := w.Header()
-	h.Set("Content-Security-Policy", s.designCSP(who.Handle))
+	h.Set("Content-Security-Policy", s.designCSP("/u/"+who.Handle+"/"))
 	h.Set("X-Frame-Options", "SAMEORIGIN")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Content-Type", "text/html; charset=utf-8")
@@ -345,18 +363,18 @@ func (s *Server) designDoc(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-// designCSP: nada salvo estilos en línea, las imágenes de este perfil y las tipografías propias. «sandbox» también aquí, para
-// quien abra la dirección a mano.
-func (s *Server) designCSP(handle string) string {
-	return "sandbox " + designSandbox + "; default-src 'none'; style-src 'unsafe-inline'; img-src " + s.origin + "/u/" + handle + "/; font-src " +
+// designCSP: nada salvo estilos en línea, las imágenes de este perfil u organización (images, su carpeta) y las tipografías
+// propias. «sandbox» también aquí, para quien abra la dirección a mano.
+func (s *Server) designCSP(images string) string {
+	return "sandbox " + designSandbox + "; default-src 'none'; style-src 'unsafe-inline'; img-src " + s.origin + images + "; font-src " +
 		s.origin + static.URL("fonts/geist.woff2") + " " + s.origin + static.URL("fonts/geist-mono.woff2") + " " + s.origin + static.URL("fonts/bricolage.woff2") +
 		"; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 }
 
 // isDesignImage son las rutas de imágenes que pide el marco, sin cookies y desde un origen opaco.
 func isDesignImage(path string) bool {
-	p := strings.Split(path, "/") // "", "u", handle, "diseno-…"
-	return len(p) >= 4 && p[1] == "u" && (p[3] == "diseno-img" || p[3] == "diseno-foto" || p[3] == "diseno-web" || p[3] == "diseno-readme")
+	p := strings.Split(path, "/") // "", "u" u "orgs", nombre, "diseno-…"
+	return len(p) >= 4 && (p[1] == "u" || p[1] == "orgs") && (p[3] == "diseno-img" || p[3] == "diseno-foto" || p[3] == "diseno-web" || p[3] == "diseno-readme")
 }
 
 // designOwner es la cuenta de la foto y de las imágenes del README en el marco, si tiene un diseño y su perfil se ve sin
@@ -448,6 +466,12 @@ func (s *Server) designReadme(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := authz.WithActor(r.Context(), authz.Anonymous)
 	org, ok := s.ownOrg(ctx, who)
+	s.designReadmeFile(w, r.WithContext(ctx), org, ok)
+}
+
+// designReadmeFile sirve una imagen del proyecto «perfil» de org; el contexto ya es el de alguien sin cuenta.
+func (s *Server) designReadmeFile(w http.ResponseWriter, r *http.Request, org store.Organization, ok bool) {
+	ctx := r.Context()
 	cr, parsed := parseCodeRef(r.PathValue("path"))
 	rel, err := cleanPath(cr.Rest)
 	ctype := imageExt[strings.ToLower(path.Ext(rel))]
@@ -485,11 +509,14 @@ func (s *Server) designReadme(w http.ResponseWriter, r *http.Request) {
 type DesignVM struct {
 	Page      Page
 	Handle    string
+	Org       string // la organización que se diseña (diseno_org.go); vacío: el perfil propio
+	OrgHidden bool   // esa organización es privada
 	Design    savedDesign
 	Published bool
 	Changed   bool // el borrador no es lo publicado
 	CanUndo   bool
 	Public    bool // el perfil se ve sin cuenta: sin eso el diseño no se enseña
+	Withdrawn bool // la instalación lo retiró por moderación: se puede editar el borrador, pero no se ve
 	Notes     []string
 	Hidden    []string // bloques sin colocar
 	Focus     string   // el botón que recibe el foco: «subir:fijados»
@@ -521,6 +548,16 @@ func (s *Server) designRender(w http.ResponseWriter, r *http.Request, u store.Us
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tu diseño", err.Error())
 		return
 	}
+	if vm.Withdrawn, err = s.q.ModerationHoldsUser(ctx, u.ID); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tu diseño", err.Error())
+		return
+	}
+	s.designScreen(w, r, vm, s.designRules(), draft, pub, undo, typed, alert)
+}
+
+// designScreen completa y pinta el editor, igual para un perfil que para una organización.
+func (s *Server) designScreen(w http.ResponseWriter, r *http.Request, vm DesignVM, rules diseno.Rules, draft, pub *savedDesign, undo bool, typed *savedDesign, alert string) {
+	ctx := r.Context()
 	if draft != nil {
 		vm.Design = *draft
 	}
@@ -539,13 +576,13 @@ func (s *Server) designRender(w http.ResponseWriter, r *http.Request, u store.Us
 	for _, b := range vm.Design.Blocks {
 		placed[b.ID] = true
 	}
-	for _, id := range diseno.Blocks {
+	for _, id := range vm.allowed() {
 		if !placed[id] {
 			vm.Hidden = append(vm.Hidden, id)
 		}
 	}
-	body, css := vm.Design.source()
-	if page, err := diseno.Clean(ctx, body, css, s.designRules()); err != nil {
+	body, css := vm.Design.sourceFor(vm.allowed())
+	if page, err := diseno.Clean(ctx, body, css, rules); err != nil {
 		vm.Notes = []string{designNote(ctx, err, "No pudimos revisar tu diseño. Recarga la página.")}
 	} else {
 		vm.Notes = page.Removed
@@ -553,8 +590,8 @@ func (s *Server) designRender(w http.ResponseWriter, r *http.Request, u store.Us
 	s.render(w, r, status, designPage(vm))
 }
 
-// designForm lee el formulario sobre el borrador que había.
-func designForm(r *http.Request, d savedDesign) savedDesign {
+// designForm lee el formulario sobre el borrador que había; allowed son los bloques del perfil o de la organización.
+func designForm(r *http.Request, d savedDesign, allowed []string) savedDesign {
 	if m := r.PostFormValue("modo"); m == "codigo" || m == "bloques" {
 		d.Mode = m
 	}
@@ -577,18 +614,18 @@ func designForm(r *http.Request, d savedDesign) savedDesign {
 			d.Blocks[i].Boxed = r.PostFormValue("c_"+b.ID) != ""
 		}
 	}
-	d.Theme, d.Blocks = diseno.Valid(d.Theme, d.Blocks)
+	d.Theme, d.Blocks = diseno.ValidFor(d.Theme, d.Blocks, allowed)
 	if d.Mode == "codigo" && d.HTML == "" && d.CSS == "" { // al pasar a código se parte de lo que ya se veía
-		d.HTML, d.CSS = diseno.Generate(d.Theme, d.Blocks)
+		d.HTML, d.CSS = diseno.GenerateFor(d.Theme, d.Blocks, allowed)
 	}
 	return d
 }
 
 // moveBlock sube, baja, cambia de columna, quita o pone un bloque.
-func moveBlock(blocks []diseno.Block, verb, id string) []diseno.Block {
+func moveBlock(blocks []diseno.Block, verb, id string, allowed []string) []diseno.Block {
 	i := slices.IndexFunc(blocks, func(b diseno.Block) bool { return b.ID == id })
 	if verb == "poner" {
-		if i < 0 && slices.Contains(diseno.Blocks, id) {
+		if i < 0 && slices.Contains(allowed, id) {
 			return append(blocks, diseno.Block{ID: id})
 		}
 		return blocks
@@ -622,16 +659,74 @@ func moveBlock(blocks []diseno.Block, verb, id string) []diseno.Block {
 	return blocks
 }
 
+// designTarget es lo que cambia entre diseñar un perfil y la página de una organización: dónde se guarda y qué admite.
+type designTarget struct {
+	back      string
+	allowed   []string
+	start     savedDesign // de dónde se parte si no hay borrador
+	presets   []diseno.Preset
+	examples  []diseno.Example
+	draft     func() (*savedDesign, error) // nil sin error: todavía no hay
+	undo      func() error
+	unpublish func() error
+	save      func(raw []byte) error
+	fetch     func(d savedDesign) (failed []string, err error) // trae las imágenes que faltan
+	publish   func(d savedDesign) error
+	prune     func() error
+	files     func() (html, css string, err error)
+	render    func(typed *savedDesign, alert string)
+
+	held func() (bool, error) // si la instalación lo retiró por moderación
+
+	imported, normal, published, withdrawn string // lo que se dice al terminar
+}
+
 func (s *Server) designPost(w http.ResponseWriter, r *http.Request, u store.User) {
-	const back = "/ajustes/perfil/diseno"
+	ctx := r.Context()
+	s.designSubmit(w, r, designTarget{
+		back: "/ajustes/perfil/diseno", allowed: diseno.Blocks, start: defaultDesign(), presets: diseno.Presets, examples: diseno.Examples(),
+		draft: func() (*savedDesign, error) {
+			d, _, _, _, err := s.profileDesign(ctx, u)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, nil
+			}
+			return d, err
+		},
+		undo: func() error {
+			_, err := s.q.UndoProfileDraft(ctx, u.ID)
+			return err
+		},
+		unpublish: func() error { return s.unpublishDesign(ctx, u) },
+		save: func(raw []byte) error {
+			return s.q.SaveProfileDraft(ctx, store.SaveProfileDraftParams{UserID: u.ID, Draft: raw})
+		},
+		fetch: func(d savedDesign) ([]string, error) {
+			_, failed, err := s.fetchDesignImages(ctx, u, d)
+			return failed, err
+		},
+		publish:   func(d savedDesign) error { return s.publishDesign(ctx, u, d) },
+		prune:     func() error { return s.pruneDesignImages(ctx, u) },
+		files:     func() (string, string, error) { return s.designFromProject(ctx, u) },
+		render:    func(typed *savedDesign, alert string) { s.designRender(w, r, u, typed, alert) },
+		imported:  "Traídos perfil.html y perfil.css de tu proyecto «perfil».",
+		normal:    "Tu perfil vuelve al diseño normal. El borrador sigue aquí.",
+		published: "Publicado: ya se ve en tu perfil.",
+		held:      func() (bool, error) { return s.q.ModerationHoldsUser(ctx, u.ID) },
+		withdrawn: "La instalación retiró tu diseño: no se ve, aunque lo publiques. El borrador quedó guardado.",
+	})
+}
+
+// designSubmit atiende el formulario del editor.
+func (s *Server) designSubmit(w http.ResponseWriter, r *http.Request, t designTarget) {
+	back := t.back
 	ctx := r.Context()
 	if err := r.ParseForm(); err != nil {
 		s.finish(w, r, back, errors.New("No se pudo leer el formulario."), "")
 		return
 	}
-	d := defaultDesign()
-	draft, _, _, _, err := s.profileDesign(ctx, u)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	d := t.start
+	draft, err := t.draft()
+	if err != nil {
 		s.finish(w, r, back, err, "")
 		return
 	}
@@ -641,69 +736,73 @@ func (s *Server) designPost(w http.ResponseWriter, r *http.Request, u store.User
 	verb, arg, _ := strings.Cut(r.PostFormValue("accion"), ":")
 	switch verb {
 	case "deshacer":
-		_, err = s.q.UndoProfileDraft(ctx, u.ID)
-		s.finish(w, r, back, err, "Deshecho.")
+		s.finish(w, r, back, t.undo(), "Deshecho.")
 		return
 	case "normal":
-		s.finish(w, r, back, s.unpublishDesign(ctx, u), "Tu perfil vuelve al diseño normal. El borrador sigue aquí.")
+		s.finish(w, r, back, t.unpublish(), t.normal)
 		return
 	}
-	d = designForm(r, d)
-	ok := "Borrador guardado. Así se ve abajo."
+	d = designForm(r, d, t.allowed)
+	ok, held := "Borrador guardado. Así se ve abajo.", false
 	switch verb {
 	case "subir", "bajar", "pasar", "quitar", "poner":
-		d.Blocks = moveBlock(d.Blocks, verb, arg)
+		d.Blocks = moveBlock(d.Blocks, verb, arg, t.allowed)
 	case "tema":
-		for _, p := range diseno.Presets {
+		for _, p := range t.presets {
 			if p.ID == arg {
 				d.Mode, d.Theme, d.Blocks = "bloques", p.Theme, slices.Clone(p.Blocks)
 			}
 		}
 	case "ejemplo":
-		for _, e := range diseno.Examples() {
+		for _, e := range t.examples {
 			if e.ID == arg {
 				d.Mode, d.HTML, d.CSS = "codigo", e.HTML, e.CSS
 			}
 		}
 	case "partir": // del modo sin código al código que genera, para seguir a mano
-		d.HTML, d.CSS = diseno.Generate(d.Theme, d.Blocks)
+		d.HTML, d.CSS = diseno.GenerateFor(d.Theme, d.Blocks, t.allowed)
 		d.Mode = "codigo"
 	case "importar":
-		h, c, err := s.designFromProject(ctx, u)
+		h, c, err := t.files()
 		if err != nil {
-			s.designRender(w, r, u, &d, keptText(designNote(ctx, err, formNotSaved)))
+			t.render(&d, keptText(designNote(ctx, err, formNotSaved)))
 			return
 		}
 		d.Mode, d.HTML, d.CSS = "codigo", h, c
-		ok = "Traídos perfil.html y perfil.css de tu proyecto «perfil»."
+		ok = t.imported
 	}
 	if len(d.HTML)+len(d.CSS) > diseno.MaxSource {
-		s.designRender(w, r, u, &d, keptText(diseno.ErrTooBig.Error()))
+		t.render(&d, keptText(diseno.ErrTooBig.Error()))
 		return
 	}
 	raw, err := json.Marshal(d)
 	if err != nil {
-		s.designRender(w, r, u, &d, keptText(designNote(ctx, err, formNotSaved)))
+		t.render(&d, keptText(designNote(ctx, err, formNotSaved)))
 		return
 	}
 	// Primero las imágenes: si el diseño no se puede pintar, no se guarda.
-	_, failed, err := s.fetchDesignImages(ctx, u, d)
+	failed, err := t.fetch(d)
 	if err != nil {
-		s.designRender(w, r, u, &d, keptText(designNote(ctx, err, formNotSaved)))
+		t.render(&d, keptText(designNote(ctx, err, formNotSaved)))
 		return
 	}
-	if err := s.q.SaveProfileDraft(ctx, store.SaveProfileDraftParams{UserID: u.ID, Draft: raw}); err != nil {
-		s.designRender(w, r, u, &d, keptText(designNote(ctx, err, formNotSaved)))
+	if err := t.save(raw); err != nil {
+		t.render(&d, keptText(designNote(ctx, err, formNotSaved)))
 		return
 	}
 	if verb == "publicar" {
-		if err := s.publishDesign(ctx, u, d); err != nil {
-			s.designRender(w, r, u, &d, designNote(ctx, err, "No pudimos publicarlo. Es un fallo nuestro; inténtalo de nuevo.")+" El borrador sí quedó guardado.")
+		if err := t.publish(d); err != nil {
+			t.render(&d, designNote(ctx, err, "No pudimos publicarlo. Es un fallo nuestro; inténtalo de nuevo.")+" El borrador sí quedó guardado.")
 			return
 		}
-		ok = "Publicado: ya se ve en tu perfil."
+		ok = t.published
+		// Los disparadores de la base aceptan el «publicar» y lo dejan sin publicar: no se dice que se ve.
+		if held, err = t.held(); err != nil {
+			s.finish(w, r, back, err, "")
+			return
+		}
 	}
-	if err := s.pruneDesignImages(ctx, u); err != nil {
+	if err := t.prune(); err != nil {
 		slog.ErrorContext(ctx, "no se pudieron borrar imágenes sin uso", "error", err)
 	}
 	// El aviso viaja en una cookie y por encima de 400 bytes no se enseña: el primero y cuántos quedan.
@@ -722,6 +821,10 @@ func (s *Server) designPost(w http.ResponseWriter, r *http.Request, u store.User
 			to += "?foco=" + url.QueryEscape("campo:"+id)
 		}
 	}
+	if held {
+		s.finish(w, r, to, errString(t.withdrawn), "")
+		return
+	}
 	s.finish(w, r, to, nil, ok)
 }
 
@@ -731,20 +834,29 @@ func (s *Server) pruneDesignImages(ctx context.Context, who store.User) error {
 	if err != nil {
 		return err
 	}
+	keep, err := usedImages(ctx, s.designRules(), diseno.Blocks, row.Draft, row.Published, row.Previous)
+	if err != nil {
+		return err
+	}
+	return s.q.PruneProfileDesignImages(ctx, store.PruneProfileDesignImagesParams{UserID: who.ID, Keep: keep})
+}
+
+// usedImages son las imágenes que piden esos diseños guardados.
+func usedImages(ctx context.Context, rules diseno.Rules, allowed []string, saved ...[]byte) ([]string, error) {
 	keep := []string{}
-	for _, raw := range [][]byte{row.Draft, row.Published, row.Previous} {
+	for _, raw := range saved {
 		var d savedDesign
 		if len(raw) == 0 || json.Unmarshal(raw, &d) != nil {
 			continue
 		}
-		body, css := d.source()
-		page, err := diseno.Clean(ctx, body, css, s.designRules())
+		body, css := d.sourceFor(allowed)
+		page, err := diseno.Clean(ctx, body, css, rules)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		keep = append(keep, page.Images...)
 	}
-	return s.q.PruneProfileDesignImages(ctx, store.PruneProfileDesignImagesParams{UserID: who.ID, Keep: keep})
+	return keep, nil
 }
 
 // designFromProject lee perfil.html y perfil.css de la raíz del proyecto «perfil», el mismo del README del perfil: así se
@@ -755,6 +867,11 @@ func (s *Server) designFromProject(ctx context.Context, u store.User) (string, s
 	if !ok {
 		return "", "", missing
 	}
+	return s.designFiles(ctx, u, org, missing)
+}
+
+// designFiles lee los dos archivos del proyecto «perfil» de org, solo si u lo puede ver.
+func (s *Server) designFiles(ctx context.Context, u store.User, org store.Organization, missing error) (string, string, error) {
 	p, err := s.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: perfilProject})
 	if err != nil || !s.canView(ctx, p, &u) {
 		return "", "", missing

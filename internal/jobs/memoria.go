@@ -25,6 +25,8 @@ func MemoryWeights() []tope.Weight {
 	return []tope.Weight{
 		{Name: "autoría de un archivo", Min: blameMemory, Max: blameMemory},
 		{Name: "indexar código y símbolos", Min: indexingMemory, Max: indexingMemory},
+		{Name: "dependencias de un proyecto", Min: depsMemory, Max: depsMemory},
+		{Name: "exportar un proyecto entero", Min: projectExportMemory, Max: projectExportMemory},
 	}
 }
 

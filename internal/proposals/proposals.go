@@ -27,6 +27,7 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/db"
+	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/labels"
 	"jighub/internal/notify"
@@ -93,6 +94,7 @@ type Service struct {
 	hub       *notify.Hub        // opcional: avisos
 	now       func() time.Time
 	short     shortState // troncos cortos de las propuestas (troncos.go)
+	auto      autoWiring // «Unir cuando pase» (automerge.go)
 	// Explain, si está, dice a quien lo intenta por qué no queda sitio: cuánto ocupa el dueño y qué pesa (espacio.Explain).
 	Explain func(ctx context.Context, org, viewer uuid.UUID) string
 	// Space, si está, es el tope de espacio: el contenido de cada versión cuenta en el de quien la sube (espacio.go).
@@ -719,8 +721,10 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 		if err := s.openFits(ctx, q, p, u, open); err != nil {
 			return err
 		}
-		n, err := q.NextProjectNumber(ctx, p.ID)
-		if err != nil {
+		n, err := issues.NextNumber(ctx, q, p.ID)
+		if errors.Is(err, issues.ErrImporting) {
+			return &Error{Msg: "Se están trayendo los issues de otra instalación a este proyecto: espera a que termine."}
+		} else if err != nil {
 			return err
 		}
 		var resp *uuid.UUID
@@ -1004,6 +1008,7 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 		retitled(ctx)
 	}
 	_ = s.conv.RecordEvent(ctx, sub, convActor(u), "proposal_updated", map[string]any{"base_tx": base, "files": len(changes), "note": in.Note})
+	s.autoOff(ctx, p, cur.ID, "hay una versión nueva", &u.ID)
 	s.kickTrunk(ctx, p, u, number, true)
 	return s.Get(ctx, p, number)
 }
@@ -1403,6 +1408,7 @@ func (s *Service) Close(ctx context.Context, p store.Project, u store.User, numb
 	}
 	sub := Subject(s.cp(ctx, p), number)
 	_ = s.conv.RecordEvent(ctx, sub, convActor(u), "proposal_closed", map[string]any{"reason": reason, "note": note})
+	s.autoOff(ctx, p, r.ID, "se cerró", &u.ID)
 	s.closeTrunkOf(ctx, p, r.ID, "", "propuesta cerrada: "+reason)
 	if to, ok := recipientOf(r); ok && reason == ReasonManual && to != u.ID {
 		s.notifyAuthor(ctx, p, r, &u.ID, "@"+u.Handle, "cerró tu propuesta", "closed")
@@ -1441,6 +1447,13 @@ func (s *Service) closeRow(ctx context.Context, p store.Project, number int, u s
 // no puede entrar cambios no se sube al tronco corto de la propuesta ni se prueba (troncos.go, `mayRun`). Si entretanto entró
 // otra versión, no aprueba nada.
 func (s *Service) ApproveChecks(ctx context.Context, p store.Project, u store.User, number, rev int) error {
+	owners, err := s.RunnerOwners(ctx, p)
+	if err != nil {
+		return err
+	}
+	if why := RunnerVeto(owners, u.Handle); why != "" {
+		return fail("%s", why)
+	}
 	n, err := s.q.ApproveProposalChecks(ctx, store.ApproveProposalChecksParams{ProjectID: p.ID, Number: int32(number), ChecksApprovedBy: &u.Handle, Rev: int32(rev)})
 	if err != nil {
 		return err
@@ -1516,5 +1529,6 @@ func (s *Service) MarkDraft(ctx context.Context, p store.Project, u store.User, 
 		return err
 	}
 	_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), number), convActor(u), "proposal_drafted", nil)
+	s.autoOff(ctx, p, cur.ID, "pasó a borrador", &u.ID)
 	return nil
 }

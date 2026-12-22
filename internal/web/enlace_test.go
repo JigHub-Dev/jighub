@@ -35,5 +35,5 @@ func TestProyectoEnDudaPreguntaAQuienEsDueno(t *testing.T) {
 	if p, err = e.q.GetProjectByID(ctx, p.ID); err != nil || !accounts.Replaced(p.JigdProject) || p.JigdDoubtMs != nil {
 		t.Fatalf("desligado: %+v %v", p, err)
 	}
-	expect(t, e.get(t, "/equipo/jig/enlace"), 200, "para siempre de un solo proyecto de jig", "crea un proyecto nuevo")
+	expect(t, e.get(t, "/equipo/jig/enlace"), 200, "unido a un proyecto concreto de jig", "crea un proyecto nuevo")
 }

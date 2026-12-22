@@ -22,12 +22,14 @@ const (
 	PauseNotFound     = CodeNotFound   // el repositorio no existe
 	PauseTooBig       = CodeTooBig     // el clon pasa el tope de tamaño
 	PauseBranchGone   = "rama_borrada" // la rama ya no existe en el origen
+	PauseMoved        = CodeMoved      // el origen redirige y con token no se le sigue
 	PauseDiverged     = "divergencia"  // jig tiene @N propios que git no conoce
 	PauseNoCommonBase = "sin_punto_comun"
 	PauseRefused      = "rechazado"   // jig no aceptó una confirmación (check, choque, aprobación pendiente)
 	PausePermission   = "permiso"     // jigd no deja a jighub entrar cambios (falta all:admin del proyecto)
 	PauseNoObjects    = "sin_objetos" // jighub no puede leer el espejo git de jig
 	PauseUnsupported  = "no_admitido" // jigd no admite `git_push` aquí (por red con `host_only`)
+	PauseReview       = "revision"    // el proyecto exige revisión: nada entra solo al tronco
 )
 
 const upstreamRef = "refs/jighub/upstream"
@@ -103,6 +105,9 @@ func (s *Service) fetchUpstream(ctx context.Context, dir string, u *url.URL, bra
 		return stalledFailure(idleGit)
 	}
 	if f := limitFailure(text); f != nil {
+		return f
+	}
+	if f := tr.moved(ctx, text, "git-upload-pack"); f != nil {
 		return f
 	}
 	if ctx.Err() != nil {

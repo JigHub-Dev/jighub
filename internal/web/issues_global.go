@@ -108,6 +108,9 @@ func (s *Server) issuesGlobal(w http.ResponseWriter, r *http.Request) {
 	vm := IssueGlobalVM{Projects: refs, Active: tabKey(q)}
 	vm.IssueListVM = IssueListVM{Page: s.liteUser(w, r, u, "mis-issues", "Issues", Crumb{Label: "Issues"}), Q: q, QText: q.String(), Base: "/issues"}
 	vm.NoProject = len(cps) == 0
+	if q.TooBig {
+		vm.Page.Flash, vm.Page.FlashKind = issues.ErrFilterTerms.Error(), "error"
+	}
 	switch {
 	case q.UsesMe() && u == nil:
 		vm.NeedLogin = true

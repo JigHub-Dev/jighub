@@ -32,6 +32,7 @@ type LabelsVM struct {
 	Swatches    []string
 	OrgName     string
 	ProjectOnly int
+	Missing     []labels.Input // del juego de la organización que el proyecto no tiene (solo para quien gestiona etiquetas)
 }
 
 func (s *Server) labelsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -59,6 +60,13 @@ func (s *Server) labelsPage(w http.ResponseWriter, r *http.Request, ref ProjectR
 		if !l.Inherited {
 			vm.ProjectOnly++
 		}
+	}
+	if vm.CanEdit {
+		set, err := s.orgLabelSet(ctx, ref)
+		if err != nil { // la página sirve sin el botón
+			s.logErr(r, err)
+		}
+		vm.Missing = labels.Missing(list, set)
 	}
 	s.render(w, r, http.StatusOK, labelsPageView(vm))
 }

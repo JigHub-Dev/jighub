@@ -39,6 +39,7 @@
 .busq-archivo-cab { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); min-height: 40px; padding: 0 var(--e4); background: var(--sup-panel-2) }
 .busq-archivo-cab .res-ruta { padding: var(--e2) 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .busq-archivo-cab .res-meta { float: none; padding: 0; flex: none }
+.busq-motivo { margin: 0; padding: var(--e1) var(--e4); font-size: var(--t-pequeno); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .busq-dir { color: var(--texto-3); font-weight: 400 }
 .busq-codigo { padding: var(--e1) 0 }
 .busq-l { display: flex; align-items: baseline; width: max-content; min-width: 100% }

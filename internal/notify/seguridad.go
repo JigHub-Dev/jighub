@@ -23,7 +23,8 @@ var securityActions = []string{
 	audit.LoginNewDevice, audit.RecoveryCodeUsed, audit.RecoveryCodesRegenerated, audit.PasskeyAdded, audit.PasskeyRemoved, audit.TOTPEnabled,
 	audit.TOTPDisabled, audit.TOTPLocked, audit.IdentityLinked, audit.IdentityUnlinked, audit.SSOLinked, audit.LoginRecovery, audit.TokenCreated,
 	audit.TokenRotated, audit.OAuthGrantCreated, audit.AccountEmailChangeRequested, audit.AccountEmailChanged, audit.LoginEmailRecovery,
-	audit.DeviceApproved, audit.DeviceReuse, audit.AccessCut, audit.InstanceAdminGranted, audit.UserDisabled,
+	audit.DeviceApproved, audit.DeviceReuse, audit.AccessCut, audit.InstanceAdminGranted, audit.UserDisabled, audit.ProjectTransferNotice,
+	audit.SSOTokenRequired, audit.OrgWebhookNotice, audit.OrgWebhookReview,
 }
 
 // Quién cambió la dirección, cuando no fue la propia persona desde sus ajustes (detalle «origen» de la auditoría).
@@ -63,8 +64,10 @@ func SecurityText(action, resourceID, ip string, detail map[string]any) (title, 
 	case audit.TOTPDisabled:
 		title, href = "Se quitó el código de dos pasos de tu cuenta", "/ajustes/dos-pasos"
 	case audit.TOTPLocked:
-		title, href = "Se bloqueó el código de dos pasos de tu cuenta", "/ajustes/dos-pasos"
-		what = append(what, "Hubo varios códigos incorrectos seguidos y no se admite ninguno durante unos minutos. Para probarlos hay que haber pasado antes el primer paso o tener abierta una sesión de tu cuenta.")
+		title, href = "Alguien está fallando el segundo paso de tu cuenta", "/ajustes/dos-pasos"
+		what = append(what, "Hubo varios códigos incorrectos seguidos. Para llegar ahí hay que haber pasado antes el primer paso o tener abierta una sesión de tu cuenta: "+
+			"si no fuiste tú, alguien ya lo tiene, así que protege la cuenta o el correo con el que entras.",
+			"La espera para probar otro código de la app crece, hasta el resto del día. Tus códigos de recuperación y tu passkey, si tienes una, siguen sirviendo. Este aviso llega como mucho una vez al día.")
 	case audit.IdentityLinked:
 		title, href = "Se vinculó una cuenta externa a tu cuenta", "/ajustes/seguridad"
 		what = append(what, "Proveedor: "+providerName(resourceID)+".")
@@ -137,6 +140,45 @@ func SecurityText(action, resourceID, ip string, detail map[string]any) (title, 
 		what = append(what, "Puede que alguien copiara sus credenciales. Vuelve a conectarla solo si confías en ella.")
 	case audit.AccessCut:
 		return accessCutText(detail)
+	// Lo decide la organización al exigir SSO: sin IP ni «si no fuiste tú».
+	case audit.SSOTokenRequired:
+		return "Hay tokens tuyos que necesitan autorización", "La organización " + text("organización") + " exige inicio de sesión único: tus tokens, aplicaciones y sesiones de terminal no valen allí hasta que los autorices.",
+			"/orgs/" + text("organización") + "/autorizaciones"
+	case audit.ProjectTransferNotice: // a cada dueña de las dos organizaciones, la haya hecho o no
+		did := "@" + text("por") + " pasó " + text("de") + " a " + text("a")
+		if asked := text("pedido_por"); asked != "" { // traspaso aceptado: lo pidió una y lo aceptó otra
+			did = "@" + asked + " pidió pasar " + text("de") + " a " + text("a") + " y @" + text("por") + " lo aceptó"
+		}
+		return "Un proyecto cambió de organización", did + ". Los accesos que venían de la organización anterior ya no valen.", "/" + text("a")
+	case audit.OrgWebhookNotice: // a cada persona dueña menos quien lo hizo; de la dirección, solo la máquina
+		title = "Cambió un webhook de una organización tuya"
+		end := ". Un webhook de organización recibe los eventos de todos sus proyectos, también de los privados: si no lo esperabas, apágalo y habla con quien lo hizo."
+		switch text("cambio") {
+		case "creó":
+			title = "Se creó un webhook en una organización tuya"
+		case "borró":
+			title = "Se borró un webhook de una organización tuya"
+			end = ". Ese destino deja de recibir los eventos: si no lo esperabas, habla con quien lo hizo."
+		}
+		who := "Alguien"
+		if handle := text("por"); handle != "" {
+			who = "@" + handle
+		}
+		return title, who + " " + text("cambio") + " un webhook de la organización " + text("organización") + ". Destino: " + text("host_destino") + end,
+			"/orgs/" + text("organización") + "/webhooks"
+	case audit.OrgWebhookReview: // a las dueñas, cuando quien creó webhooks de la organización deja de serlo o sale
+		var hooks []string
+		if list, ok := detail["webhooks"].([]any); ok {
+			for _, v := range list {
+				if item, ok := v.(string); ok {
+					hooks = append(hooks, item)
+				}
+			}
+		}
+		return "Revisa los webhooks de una organización tuya",
+			"@" + text("de") + " dejó de ser dueña o salió de la organización " + text("organización") + ". Los webhooks de organización que creó siguen activos: " +
+				strings.Join(hooks, ", ") + ". Si alguno no debe seguir recibiendo los eventos de tus proyectos, apágalo o bórralo.",
+			"/orgs/" + text("organización") + "/webhooks"
 	// Los dos los hace otra persona: sin su IP ni el consejo de «si no fuiste tú».
 	case audit.InstanceAdminGranted:
 		return "Ahora administras esta instalación", "Si no lo esperabas, revísalo con quien administra la instalación.", "/ajustes/seguridad"

@@ -26,21 +26,23 @@ const (
 // GalleryVM es el dato del inicio.
 type GalleryVM struct {
 	Page
-	Text    string
-	Topic   string
-	Sort    string
-	Topics  []string
-	All     string // dirección de la galería sin filtros
-	Cards   []community.GalleryCard
-	Covers  []string // imagen de cada tarjeta, en el mismo orden; vacío: portada generada
-	People  []PersonRef
-	Orgs    []PersonRef
-	Total   int
-	Visitor bool
-	Invited int // invitaciones que la persona tiene por contestar (la nube)
-	Prev    string
-	Next    string
-	First   string // puesto solo si la página pedida queda después de la última: la primera de la misma vista
+	Text   string
+	Topic  string
+	Sort   string
+	Topics []string
+	// «Seguir este tema» (temas.go): solo con sesión y con un tema elegido
+	CanFollowTopic, FollowsTopic bool
+	All                          string // dirección de la galería sin filtros
+	Cards                        []community.GalleryCard
+	Covers                       []string // imagen de cada tarjeta, en el mismo orden; vacío: portada generada
+	People                       []PersonRef
+	Orgs                         []PersonRef
+	Total                        int
+	Visitor                      bool
+	Invited                      int // invitaciones que la persona tiene por contestar (la nube)
+	Prev                         string
+	Next                         string
+	First                        string // puesto solo si la página pedida queda después de la última: la primera de la misma vista
 }
 
 // galleryHref es el inicio con esos filtros; los valores por defecto no se escriben.
@@ -131,6 +133,15 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		if vm.Topics, err = s.com.GalleryTopics(ctx, only, galleryTopics); err != nil {
 			fail(err)
 			return
+		}
+		if vm.Topic != "" && up != nil {
+			vm.CanFollowTopic = true
+			followed, err := s.com.FollowedTopics(ctx, up.ID)
+			if err != nil {
+				fail(err)
+				return
+			}
+			vm.FollowsTopic = slices.Contains(followed, vm.Topic)
 		}
 		if vm.Topic != "" && !slices.Contains(vm.Topics, vm.Topic) {
 			vm.Topics = append(vm.Topics, vm.Topic)

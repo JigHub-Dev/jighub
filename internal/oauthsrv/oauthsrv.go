@@ -33,6 +33,7 @@ import (
 	"jighub/internal/runners"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
+	"jighub/internal/tope"
 )
 
 // Prefijos reconocibles por los escáneres de secretos.
@@ -66,8 +67,8 @@ const (
 type Service struct {
 	// Issuer es el origen público de jighub (JIGHUB_BASE_URL) sin barra final.
 	Issuer string
-	// Allow limita las peticiones por IP a los endpoints /oauth/*; nil no limita.
-	Allow func(ip string) bool
+	// Allow limita las peticiones por IP a los endpoints /oauth/*; nil no limita. Al negar dice qué tope es (over) y cuánto falta.
+	Allow func(ip string) (over string, retry time.Duration, ok bool)
 	// DynamicForced es JIGHUB_OAUTH_DYNAMIC_REGISTRATION; nil deja la decisión al interruptor de /admin (ver
 	// DynamicRegistrationOpen).
 	DynamicForced  *bool
@@ -137,6 +138,8 @@ type Error struct {
 	Status int
 	Code   string
 	Desc   string
+	// Retry, en un tope por tiempo: cuánto falta para que vuelva a caber (Retry-After).
+	Retry time.Duration
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Desc }
@@ -158,6 +161,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeError(w http.ResponseWriter, e *Error) {
+	tope.SetRetryAfter(w.Header(), e.Retry)
 	if e.Status == http.StatusUnauthorized {
 		w.Header().Set("WWW-Authenticate", `Basic realm="jighub-oauth", charset="UTF-8"`)
 	}
@@ -203,10 +207,18 @@ func (l *failLimiter) prune(key string, now time.Time) []time.Time {
 }
 
 // blocked dice si la clave ya llegó al tope.
-func (l *failLimiter) blocked(key string, now time.Time) bool {
+func (l *failLimiter) blocked(key string, now time.Time) bool { return l.wait(key, now) > 0 }
+
+// wait es cuánto falta para que la clave deje de estar en el tope; 0 si no lo está.
+func (l *failLimiter) wait(key string, now time.Time) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return len(l.prune(key, now)) >= l.max
+	hs := l.prune(key, now)
+	if len(hs) < l.max {
+		return 0
+	}
+	// Cabe cuando salga de la ventana el más viejo de los que sobran.
+	return max(hs[len(hs)-l.max].Add(l.window).Sub(now), time.Second)
 }
 
 func (l *failLimiter) fail(key string, now time.Time) {

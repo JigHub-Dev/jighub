@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/a-h/templ"
 	"jighub/internal/conv"
+	"jighub/internal/deployments"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -33,8 +34,12 @@ type Page struct {
 	CanSettings bool
 	// Visitante pone la cabecera mínima del inicio sin cuenta.
 	Visitante bool
+	// SesionSinLeer: la página sale sin haber leído la sesión (rechazo temprano, base caída): no ofrece «Entrar».
+	SesionSinLeer bool
 	// Tronco es el aviso de que se mira un tronco distinto de principal; nil en principal (code_troncos.go).
 	Tronco *TroncoVM
+	// NoFreezeBanner: la página ya enseña las ventanas de congelación (congelacion.go).
+	NoFreezeBanner bool
 	// Meta son los metadatos de buscador y tarjeta social; nil = noindex (seo.go). shellProps los descarta si hay sesión o el proyecto no es público.
 	Meta *ui.Meta
 }
@@ -182,6 +187,8 @@ func (s *Server) dbPage(ctx context.Context, ref ProjectRef, u *store.User, acti
 type TrunkVM struct {
 	Page
 	TrunkPage
+	// RevertManyHref lleva a revertir varios cambios; vacío para quien no puede.
+	RevertManyHref string
 }
 
 func (s *Server) trunk(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -212,7 +219,8 @@ func (s *Server) trunk(w http.ResponseWriter, r *http.Request, ref ProjectRef, u
 	s.decorateTrunk(ctx, ref, *pg.Status, &tp, task, path)
 	tp.PathCut = pathCut
 	tp.X.Markers = s.markerChips(ctx, ref, *pg.Status)
-	s.render(w, r, http.StatusOK, trunkPageView(TrunkVM{Page: pg, TrunkPage: tp}))
+	s.envChips(ctx, ref, u, tp.X.Markers)
+	s.render(w, r, http.StatusOK, trunkPageView(TrunkVM{Page: pg, TrunkPage: tp, RevertManyHref: s.revertManyHref(r, ref, u)}))
 }
 
 // ChangeVM es el dato de la página de un cambio.
@@ -234,10 +242,22 @@ type ChangeVM struct {
 	Batch *BatchRef
 	// Checks son los estados que una CI externa reportó sobre el cambio (internal/checks).
 	Checks []checks.Check
+	// Analysis es lo que dicen los informes enviados sobre este @N (analisis_page.go); nil si no hay o no se pueden ver.
+	Analysis *ChangeAnalysis
+	// DiffAnalysis es de dónde saca la pestaña «Archivos» las líneas marcadas (analisis_diff.go); vacío: no hay.
+	DiffAnalysis string
 	// RevertHref es la página para revertir el cambio; vacío para quien no puede.
 	RevertHref string
+	// CarryHref es la página para llevarlo a una versión (llevar.go); vacío para quien no puede o si no hay a dónde.
+	CarryHref string
+	// Envs son los entornos que tienen este cambio, solo para miembros (despliegues.go).
+	Envs []deployments.Presence
+	// Releases dice en qué versión publicada salió (versiones_incluido.go); nil si no hay nada que decir.
+	Releases *ChangeReleases
 	// CITokenHref lleva a crear el token de máquina de la CI, ya rellenado; vacío si la persona no puede reportar estados.
 	CITokenHref string
+	// NextUnreviewed es el cambio anterior que sigue sin revisar, para quien puede revisar; 0 si no hay.
+	NextUnreviewed uint64
 	// Extra son las acciones propias de la página para un comentario (voto y respuesta en una discusión); van en su fila.
 	Extra func(conv.Comment) templ.Component
 	// TitlesHref: en una propuesta, a dónde se eliminan los títulos anteriores (vacío: no puede, o no hay).
@@ -277,10 +297,16 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref ProjectR
 		s.jigdFail(w, r, err)
 		return
 	}
-	x, err := s.loadConv(ctx, ref, u, c)
+	x, err := s.loadConv(ctx, ref, u, c, convRequest(r), reviewRequest(r))
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la conversación", err.Error())
 		return
+	}
+	if who, ok := s.purgerOf(ctx, r, ref, u); ok {
+		if x.Purge, err = s.reviewPurges(ctx, ref, tx, who, x); err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las revisiones", err.Error())
+			return
+		}
 	}
 	member := s.isMember(ctx, ref.Project, u)
 	if !member {
@@ -301,9 +327,29 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref ProjectR
 	vm := ChangeVM{Page: pg, Change: c, Tab: tab, Base: ref.Base() + "/cambio/" + strconv.FormatUint(tx, 10), X: x}
 	vm.Autoria = s.autoriaDeCambio(ctx, ref, u, c.Show.Record)
 	vm.RevertHref = s.revertHref(r, ref, u, tx)
+	if x.CanWrite {
+		vm.NextUnreviewed = s.nextUnreviewed(ctx, ref, tx)
+	}
+	if member && s.deploys != nil { // en qué entornos está (despliegues.go)
+		if vm.Envs, err = s.deploys.Where(ctx, ref.Project, tx); err != nil {
+			s.logErr(r, err)
+		}
+	}
+	if vm.Releases, err = s.changeReleases(ctx, ref, tx); err != nil {
+		s.logErr(r, err)
+	}
+	if tab == "archivos" {
+		vm.DiffAnalysis = s.analysisDiffHref(ctx, ref, u, vm.Base)
+	}
+	vm.CarryHref = s.carryHref(r, ref, u, tx, vm.Releases != nil)
 	if tab == "resumen" {
 		vm.Listed, vm.Pag = folderPage(c.Files, r.URL.Query().Get("pagina"), vm.Base)
-		vm.Checks = s.changeChecks(ctx, ref.Project, tx)
+		vm.Checks = s.changeChecks(ctx, ref.Project, tx, checks.Sight(s.analysisMay(ctx, u, ref)))
+		changed := make([]string, 0, len(c.Files))
+		for _, f := range c.Files {
+			changed = append(changed, f.Path)
+		}
+		vm.Analysis = s.changeAnalysis(ctx, ref, u, tx, changed)
 		vm.SinCheck = s.sinCheckDeCambio(ctx, ref.Project.ID, c.Show.Record)
 		vm.CITokenHref = s.ciTokenHref(ctx, ref, u)
 		if id := c.Show.ServerSaw.BatchID; id != 0 && s.isMember(ctx, ref.Project, u) {
@@ -344,6 +390,14 @@ func (s *Server) changeDiffJSON(w http.ResponseWriter, r *http.Request, ref Proj
 	rel, err := cleanPath(r.URL.Query().Get("archivo"))
 	if err != nil {
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ruta inválida"})
+		return
+	}
+	if r.URL.Query().Get("imagen") != "" {
+		s.imageDiffJSON(r.Context(), w, r, ref, tx-1, tx, rel)
+		return
+	}
+	if r.URL.Query().Get("celdas") != "" {
+		s.cellsDiffJSON(r.Context(), w, r, ref, tx-1, tx, rel)
 		return
 	}
 	if s.colourOff(w, r) {

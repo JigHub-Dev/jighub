@@ -14,6 +14,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
 	"jighub/internal/jigd"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
@@ -143,6 +144,16 @@ func enqueueIndexTip(ctx context.Context, q store.Querier, p store.Project) erro
 		return nil
 	}
 	return EnqueueIndexCode(ctx, river.ClientFromContext[pgx.Tx](ctx), IndexCodeArgs{ProjectID: p.ID, Tx: uint64(st.IndexedTip), Tip: true})
+}
+
+// EnqueueIndexMissing pide el índice de texto de la punta de un proyecto que no lo tiene (lo usa la búsqueda entre proyectos).
+// Con el índice del tronco aún sin armar no hay punta que pedir: ya llegará con su refresco.
+func EnqueueIndexMissing(ctx context.Context, q store.Querier, rc *river.Client[pgx.Tx], p store.Project) error {
+	st, err := q.GetIndexState(rls.WithOrg(ctx, p.OrgID), p.ID)
+	if err != nil || st.IndexedTip <= 0 {
+		return nil
+	}
+	return EnqueueIndexCode(ctx, rc, IndexCodeArgs{ProjectID: p.ID, Tx: uint64(st.IndexedTip), Tip: true})
 }
 
 // registerBusqueda da de alta el trabajo de indexación del texto.

@@ -20,27 +20,7 @@ templ designBlock(name string, vm PublicProfileVM) {
 			if len(vm.Intro.Pins) > 0 {
 				<section class="jh-fijados">
 					<h2>Fijados</h2>
-					<ul class="jh-proyectos" role="list">
-						for _, c := range vm.Intro.Pins {
-							<li class="jh-proyecto">
-								<a href={ templ.SafeURL(c.Href) }>{ c.Title }</a>
-								if c.Description != "" {
-									<p>{ c.Description }</p>
-								}
-								<p class="jh-tenue">
-									if c.Stars > 0 {
-										<span>{ countLabel(c.Stars, "estrella", "estrellas") }</span>
-									}
-									if c.Stars > 0 && c.Agents > 0 {
-										@designSep()
-									}
-									if c.Agents > 0 {
-										<span>{ countLabel(c.Agents, "agente hoy", "agentes hoy") }</span>
-									}
-								</p>
-							</li>
-						}
-					</ul>
+					@designCards(vm.Intro.Pins)
 				</section>
 			}
 		case "calendario":
@@ -159,6 +139,30 @@ templ designBlock(name string, vm PublicProfileVM) {
 	}
 }
 
+templ designCards(cards []CardVM) {
+	<ul class="jh-proyectos" role="list">
+		for _, c := range cards {
+			<li class="jh-proyecto">
+				<a href={ templ.SafeURL(c.Href) }>{ c.Title }</a>
+				if c.Description != "" {
+					<p>{ c.Description }</p>
+				}
+				<p class="jh-tenue">
+					if c.Stars > 0 {
+						<span>{ countLabel(c.Stars, "estrella", "estrellas") }</span>
+					}
+					if c.Stars > 0 && c.Agents > 0 {
+						@designSep()
+					}
+					if c.Agents > 0 {
+						<span>{ countLabel(c.Agents, "agente hoy", "agentes hoy") }</span>
+					}
+				</p>
+			</li>
+		}
+	</ul>
+}
+
 // designSep separa dos datos seguidos: se leen aparte aunque el CSS de la persona quite los márgenes.
 templ designSep() {
 	<span class="jh-sep">{ " · " }</span>
@@ -238,6 +242,7 @@ templ outLinkPage(p Page, href, host, read string) {
 var designBlockNames = map[string]string{
 	"readme": "README", "fijados": "Fijados", "calendario": "Calendario", "actividad": "Actividad reciente", "agentes": "Agentes",
 	"organizaciones": "Organizaciones", "datos": "Datos", "foto": "Foto", "seguidores": "Seguidores", "insignias": "Logros",
+	"proyectos": "Proyectos", "miembros": "Miembros",
 }
 
 var designChoiceNames = map[string]string{
@@ -297,16 +302,31 @@ templ designPage(vm DesignVM) {
 	@ui.Shell(shellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-disenar">
 			<header class="pagina-cab">
-				<h1>Diseño del perfil</h1>
-				<p class="mut">
-					Lo que cambies se guarda como borrador. Nadie más lo ve hasta que publicas. El perfil se enseña como lo ve alguien sin cuenta.
-				</p>
+				if vm.Org == "" {
+					<h1>Diseño del perfil</h1>
+					<p class="mut">
+						Lo que cambies se guarda como borrador. Nadie más lo ve hasta que publicas. El perfil se enseña como lo ve alguien sin cuenta.
+					</p>
+				} else {
+					<h1>Diseño de la página de { vm.Org }</h1>
+					<p class="mut">
+						Lo que cambies se guarda como borrador. Solo los dueños lo ven hasta que publicas. La página se pinta como la ve alguien sin cuenta.
+					</p>
+				}
+				if vm.Withdrawn {
+					<p class="diseno-aviso">
+						La instalación retiró este diseño por moderación y no se ve. Puedes seguir editando el borrador, pero publicarlo no lo muestra mientras siga retirado.
+					</p>
+				}
 				if !vm.Public {
 					<p class="diseno-aviso">Tu perfil está oculto: el diseño propio no se enseña mientras siga así.</p>
 				}
+				if vm.OrgHidden {
+					<p class="diseno-aviso">La organización es privada: el diseño solo lo ve quien puede verla, y los bloques de proyectos salen sin proyectos.</p>
+				}
 			</header>
 			<div class="disenar">
-				<form method="post" action="/ajustes/perfil/diseno" class="disenar-controles" hx-boost="false" data-conserva>
+				<form method="post" action={ templ.SafeURL(vm.action()) } class="disenar-controles" hx-boost="false" data-conserva>
 					<input type="hidden" name="foco"/>
 					<fieldset class="opciones">
 						<legend>Cómo lo haces</legend>
@@ -334,7 +354,7 @@ templ designPage(vm DesignVM) {
 				</form>
 				<div class="disenar-vista">
 					<h2>Vista previa del borrador</h2>
-					<iframe class="diseno-marco" sandbox={ designSandbox } src={ "/u/" + vm.Handle + "/diseno-doc?borrador=1" } title="Vista previa de tu perfil" referrerpolicy="no-referrer"></iframe>
+					<iframe class="diseno-marco" sandbox={ designSandbox } src={ vm.preview() } title="Vista previa del diseño" referrerpolicy="no-referrer"></iframe>
 					if len(vm.Notes) > 0 {
 						<div class="diseno-aviso">
 							<p>Se quitó al pintar:</p>
@@ -355,7 +375,7 @@ templ designBlocks(vm DesignVM) {
 	<section aria-labelledby="temas-t">
 		<h2 id="temas-t">Empezar desde un tema</h2>
 		<ul class="disenar-temas disenar-miniaturas" role="list">
-			for _, p := range diseno.Presets {
+			for _, p := range vm.presets() {
 				<li>
 					<button type="submit" name="accion" value={ "tema:" + p.ID } class="disenar-tema">
 						<svg viewBox="0 0 120 88" aria-hidden="true">
@@ -438,11 +458,18 @@ templ designBlocks(vm DesignVM) {
 }
 
 templ designCode(vm DesignVM) {
+	if len(vm.examples()) > 0 {
+		@designExamples(vm)
+	}
+	@designSource(vm)
+}
+
+templ designExamples(vm DesignVM) {
 	<section aria-labelledby="ejemplos-t">
 		<h2 id="ejemplos-t">Partir de un ejemplo</h2>
 		<p class="mut">Sustituye el HTML y el CSS del borrador. Con «Deshacer» vuelven.</p>
 		<ul class="disenar-temas" role="list">
-			for _, e := range diseno.Examples() {
+			for _, e := range vm.examples() {
 				<li>
 					<button type="submit" name="accion" value={ "ejemplo:" + e.ID } class="disenar-tema">
 						<b>{ e.Name }</b>
@@ -452,6 +479,9 @@ templ designCode(vm DesignVM) {
 			}
 		</ul>
 	</section>
+}
+
+templ designSource(vm DesignVM) {
 	@ui.Field(ui.FieldProps{ID: "d-html", Label: "HTML"}) {
 		<textarea id="d-html" name="html" class="entrada mono disenar-codigo" rows="18" spellcheck="false">{ vm.Design.HTML }</textarea>
 	}
@@ -459,13 +489,21 @@ templ designCode(vm DesignVM) {
 		<textarea id="d-css" name="css" class="entrada mono disenar-codigo" rows="18" spellcheck="false">{ vm.Design.CSS }</textarea>
 	}
 	<details>
-		<summary>Diseña tu perfil con tu IA</summary>
+		<summary>Diséñalo con tu IA</summary>
 		<p class="mut">Copia este texto, pégalo en tu asistente y trae aquí los dos archivos.</p>
-		<textarea class="entrada disenar-codigo" rows="10" readonly aria-label="Texto para tu asistente">{ designPrompt(vm.Handle) }</textarea>
+		<textarea class="entrada disenar-codigo" rows="10" readonly aria-label="Texto para tu asistente">{ vm.prompt() }</textarea>
 	</details>
 	<details>
 		<summary>Subirlo con jig</summary>
-		<p class="mut">Pon <span class="mono">perfil.html</span> y <span class="mono">perfil.css</span> en la raíz de tu proyecto <span class="mono">perfil</span>, el mismo del README, y tráelos.</p>
-		@designAction("importar", "Traer de mi proyecto", "btn btn-secundario btn-pequeno")
+		<p class="mut">
+			Pon <span class="mono">perfil.html</span> y <span class="mono">perfil.css</span> en la raíz
+			if vm.Org == "" {
+				de tu proyecto
+			} else {
+				del proyecto de la organización
+			}
+			<span class="mono">perfil</span>, el mismo del README, y tráelos.
+		</p>
+		@designAction("importar", "Traer del proyecto perfil", "btn btn-secundario btn-pequeno")
 	</details>
 }

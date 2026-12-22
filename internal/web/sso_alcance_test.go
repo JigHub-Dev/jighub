@@ -6,11 +6,13 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/auth"
 	"jighub/internal/store"
+	"jighub/internal/totp"
 )
 
 // viva dice si la sesión sigue abierta en la base. UserFor no sirve con las de SSO: solo las da desde su organización.
@@ -59,7 +61,8 @@ func TestSSOSesionNoSaleDeSuOrganizacion(t *testing.T) {
 		t.Errorf("crear un token de la cuenta: %d %s", w.Code, w.Header().Get("Location"))
 	}
 
-	for _, p := range []string{"/orgs/equipo/seguir", "/orgs/equipo/patrocinar", "/orgs/equipo/ser-duena"} {
+	for _, p := range []string{"/orgs/equipo/seguir", "/orgs/equipo/patrocinar", "/orgs/equipo/ser-duena", "/orgs/equipo/responder-invitacion",
+		"/orgs/equipo/peticiones-de-traspaso/00000000-0000-0000-0000-000000000001"} {
 		if w := e.do(t, http.MethodPost, p, url.Values{}, ses); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/entrar" {
 			t.Errorf("%s es de la persona, no de la organización: %d %s", p, w.Code, w.Header().Get("Location"))
 		}
@@ -97,7 +100,8 @@ func TestSSOAltaRecortadaConDosPasosObligatorios(t *testing.T) {
 	e := newSSOEnv(t)
 	e.arm(t)
 	ctx := context.Background()
-	if _, err := e.q.CreateOrg(ctx, store.CreateOrgParams{Slug: "otra", Name: "Otra"}); err != nil {
+	otra, err := e.q.CreateOrg(ctx, store.CreateOrgParams{Slug: "otra", Name: "Otra"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := e.q.SetOrgStrongAuth(ctx, store.SetOrgStrongAuthParams{ID: mustOrg(t, e.env).ID, RequireStrongAuth: true}); err != nil {
@@ -121,11 +125,42 @@ func TestSSOAltaRecortadaConDosPasosObligatorios(t *testing.T) {
 	if w := e.do(t, http.MethodGet, "/ajustes/seguridad", nil, ses); w.Code != http.StatusSeeOther {
 		t.Errorf("las passkeys siguen cerradas: %d", w.Code)
 	}
-	// Con otra forma de entrar a su cuenta, tampoco el TOTP.
-	if _, err := e.q.CreateIdentity(ctx, store.CreateIdentityParams{UserID: mustUser(t, e.env, "nora").ID, Provider: "github", Subject: "7", Login: "nora-gh"}); err != nil {
+	// Con algo fuera de esta organización, tampoco el TOTP: otra forma de entrar, un rol en un proyecto ajeno o el espacio
+	// personal de otra persona.
+	nora := mustUser(t, e.env, "nora")
+	closed := func(que string) {
+		t.Helper()
+		if w := e.do(t, http.MethodGet, "/ajustes/dos-pasos", nil, ses); w.Code != http.StatusSeeOther {
+			t.Errorf("%s: %d", que, w.Code)
+		}
+	}
+	e.sql(t, `INSERT INTO identities (user_id, provider, subject, login, email_verified, display_name, avatar_url) VALUES ($1, 'github', '7', 'nora-gh', false, '', '')`, nora.ID)
+	closed("con GitHub ligado")
+	e.sql(t, `DELETE FROM identities WHERE user_id = $1 AND provider = 'github'`, nora.ID)
+	e.sql(t, `INSERT INTO projects (org_id, slug, name, jigd_project, visibility) VALUES ($1, 'ajeno', 'ajeno', 'otra-ajeno', 'private')`, otra.ID)
+	e.sql(t, `INSERT INTO project_roles (org_id, project_id, user_id, role) SELECT org_id, id, $1, 'reader' FROM projects WHERE jigd_project = 'otra-ajeno'`, nora.ID)
+	closed("con un rol en un proyecto de otra organización")
+	e.sql(t, `DELETE FROM project_roles WHERE user_id = $1`, nora.ID)
+	e.sql(t, `INSERT INTO org_origins (organization_id, created_by, personal) VALUES ($1, $2, true)`, otra.ID, mustUser(t, e.env, "ana").ID)
+	e.sql(t, `INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, 'reader')`, otra.ID, nora.ID)
+	closed("en el espacio personal de otra persona")
+	e.sql(t, `DELETE FROM org_members WHERE org_id = $1 AND user_id = $2`, otra.ID, nora.ID)
+
+	// Al activarlo se ven los códigos, sin los botones de cambiarlo.
+	page := expect(t, e.do(t, http.MethodGet, "/ajustes/dos-pasos", nil, ses), 200, "Configura tu app")
+	m := claveRe.FindStringSubmatch(page)
+	if m == nil {
+		t.Fatalf("no apareció la clave: %.600s", page)
+	}
+	secret, err := totp.DecodeSecret(m[1])
+	if err != nil {
 		t.Fatal(err)
 	}
-	if w := e.do(t, http.MethodGet, "/ajustes/dos-pasos", nil, ses); w.Code != http.StatusSeeOther {
-		t.Errorf("con GitHub ligado se activa desde una sesión propia: %d", w.Code)
+	done := expect(t, e.do(t, http.MethodPost, "/ajustes/dos-pasos/confirmar", url.Values{"codigo": {totp.Code(secret, totp.Step(time.Now()))}}, ses), 200, "Tus códigos de recuperación")
+	for _, boton := range []string{"Generar códigos nuevos", "Desactivar verificación en dos pasos"} {
+		if strings.Contains(done, boton) {
+			t.Errorf("la sesión de SSO ve «%s»", boton)
+		}
 	}
+	expect(t, e.do(t, http.MethodGet, "/orgs/equipo/proyectos", nil, ses), 200)
 }

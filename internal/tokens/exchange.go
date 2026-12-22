@@ -19,6 +19,7 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/scope"
 	"jighub/internal/store"
+	"jighub/internal/tope"
 )
 
 // Tipos de token de RFC 8693.
@@ -30,6 +31,9 @@ const (
 
 // scopeOps relaciona las operaciones de jigd con las acciones de jighub. El alcance de un token hacia jigd lista, por
 // proyecto de jig, las operaciones que la persona o el agente puede hacer ahora mismo.
+//
+// `create` no está, para nadie: los proyectos se crean en jighub, que escribe en jigd con su identidad de servicio
+// (internal/jigdauth).
 //
 // `approve` tampoco: jigd no sabe quién puso algo en un cambio retenido, así que aprobar solo se hace en jighub (web o API),
 // donde approvals.Standing lo mira.
@@ -77,6 +81,8 @@ type ExchangeResponse struct {
 	TokenType       string `json:"token_type"`
 	ExpiresIn       int    `json:"expires_in"`
 	Scope           string `json:"scope"`
+	// Frenos es por qué ahora no va `land` en algún proyecto (puerta_motivos.go). Extensión de jighub: RFC 8693 deja añadirlas.
+	Frenos []Frenado `json:"jighub_frenos,omitempty"`
 }
 
 // Exchanger cambia un token largo por un JWT corto para un jigd concreto.
@@ -84,14 +90,13 @@ type Exchanger struct {
 	Issuer      string   // origen público de jighub (iss)
 	Audiences   []string // los jigd para los que se emite (aud); uno solo es el caso normal
 	RequireDPoP bool     // exige DPoP en el intercambio (jigd lo exige por defecto en su lado: dpop = "required")
-	// JigdProjects lista los proyectos que conoce el jigd destino. Hace falta para emitir `all:<op>`, que solo es verdad si la
-	// persona puede esa operación en todos ellos.
+	// JigdProjects lista los proyectos que conoce el jigd destino. Hace falta para emitir `all:<op>`, que solo sale para
+	// la administración y si puede esa operación en todos ellos.
 	JigdProjects func(ctx context.Context) ([]string, error)
-	// ProjectCreation dice si esta instalación deja crear proyectos de jigd a esa persona (`all:create`): en modo single quien
-	// tenga permiso en una organización; en la nube solo el administrador. nil: nadie.
-	ProjectCreation func(actor authz.Actor) bool
-	// Allow limita las peticiones por IP; nil no limita.
-	Allow func(ip string) bool
+	// Allow limita las peticiones por IP; nil no limita. Al negar dice qué tope es (over) y cuánto falta.
+	Allow func(ip string) (over string, retry time.Duration, ok bool)
+	// Frenos pueden cerrar la entrada de cambios (PuedeEntrar): quien los tiene no recibe `land`.
+	Frenos []Freno
 	// Outside dice si un agente está fuera de donde puede actuar (el de una organización privada, en otra): allí solo recibe
 	// alcance de lectura. nil: nadie.
 	Outside func(ctx context.Context, actor authz.Actor, org uuid.UUID) bool
@@ -133,6 +138,9 @@ func (e *Exchanger) audienceOK(a string) bool {
 // MaxTokenBytes es el `max_token_bytes` por omisión de jigd: un token mayor lo rechaza entero.
 const MaxTokenBytes = 8192
 
+// justCreated es cuánto va delante, al recortar, un proyecto que la propia cuenta creó.
+const justCreated = 24 * time.Hour
+
 // ProjectsIn cuenta los proyectos distintos que nombra una lista de alcances.
 func ProjectsIn(scopes []string) int {
 	seen := map[string]bool{}
@@ -152,10 +160,12 @@ func scopeProject(s string) (string, bool) {
 	return parts[1], true
 }
 
-// mint firma c. Si no le cabe a jigd, deja fuera proyectos enteros hasta que quepa: primero los que `user` no tiene por un rol
-// propio, después los de organizaciones donde lo sumaron (antes los de las que creó, y luego los de las que aceptó) y, dentro
-// de cada grupo, los que tiene desde hace menos. Así quien meta a otra persona en cientos de proyectos suyos no le desplaza los
-// propios, ni los viejos ni los nuevos.
+// mint firma c. Si no le cabe a jigd, deja fuera proyectos enteros hasta que quepa. Delante de todo, lo que la cuenta creó en el
+// último día (`created_by`, que nadie puede ponerle a otra): quien acaba de crear un proyecto lo usa ya. Del resto, primero los que `user` no tiene por un rol
+// propio, después aquellos donde solo lo sumaron, luego los que eligió (invitación, SSO, directorio, alta de la
+// administración o estrella) y al final los de las organizaciones que creó; dentro de cada grupo, los que tiene desde hace
+// menos (ProjectsOfOwn). Así quien meta a otra persona en cientos de proyectos suyos no le desplaza los propios, ni los viejos
+// ni los nuevos.
 func (e *Exchanger) mint(ctx context.Context, c Claims, backer uuid.UUID, now time.Time) (string, Claims, error) {
 	tok, out, err := e.keys.Mint(ctx, c, backer, now)
 	if err != nil || len(tok) <= MaxTokenBytes {
@@ -170,6 +180,18 @@ func (e *Exchanger) mint(ctx context.Context, c Claims, backer uuid.UUID, now ti
 	for _, r := range rows {
 		since[r.JigdProject], joined[r.JigdProject] = r.Since.Time, r.Joined
 	}
+	recent := map[string]time.Time{}
+	if user != uuid.Nil {
+		mine, err := e.q.ListProjectsVisibleTo(ctx, user)
+		if err != nil {
+			return "", c, err
+		}
+		for _, p := range mine {
+			if p.CreatedBy != nil && *p.CreatedBy == user && now.Sub(p.CreatedAt.Time) < justCreated {
+				recent[p.JigdProject] = p.CreatedAt.Time
+			}
+		}
+	}
 	all := strings.Fields(c.Scope)
 	var names []string
 	for _, s := range all {
@@ -180,7 +202,15 @@ func (e *Exchanger) mint(ctx context.Context, c Claims, backer uuid.UUID, now ti
 	slices.SortFunc(names, func(a, b string) int {
 		ta, ownA := since[a]
 		tb, ownB := since[b]
+		ra, newA := recent[a]
+		rb, newB := recent[b]
 		switch {
+		case newA && !newB:
+			return -1
+		case newB && !newA:
+			return 1
+		case newA: // entre los recién creados, el último primero
+			return cmp.Or(rb.Compare(ra), cmp.Compare(a, b))
 		case ownA && !ownB:
 			return -1
 		case ownB && !ownA:
@@ -255,6 +285,16 @@ func (e *Exchanger) scopesFor(ctx context.Context, actor authz.Actor, withAll bo
 		return nil, err
 	}
 	closing = append(closing, held...)
+	// Con revisión exigida no se entra directo: nadie lleva `land` (docs/diseno/reglas-de-organizacion.md). Basta que una fila de
+	// jighub sobre ese proyecto de jig la pida.
+	names := make([]string, len(projects))
+	for i, p := range projects {
+		names[i] = p.JigdProject
+	}
+	reviewed, err := e.q.ListJigProjectsRequiringReview(rls.Maintenance(ctx, "token hacia jigd: qué proyectos exigen revisión"), names)
+	if err != nil {
+		return nil, err
+	}
 	var out []string
 	can := map[string]map[string]bool{} // operación -> proyectos de jigd donde puede
 	for _, p := range projects {
@@ -268,7 +308,8 @@ func (e *Exchanger) scopesFor(ctx context.Context, actor authz.Actor, withAll bo
 		}
 		outside := actor.Kind == "agent" && e.Outside != nil && e.Outside(ctx, actor, p.OrgID)
 		for _, op := range scopeOps {
-			if !e.az.Can(ctx, actor, op.act, authz.ProjectRes(p)) || (outside || p.ArchivedAt.Valid) && op.op != scope.Read {
+			if !e.az.Can(ctx, actor, op.act, authz.ProjectRes(p)) || (outside || p.ArchivedAt.Valid) && op.op != scope.Read ||
+				op.op == scope.Land && (slices.Contains(reviewed, p.JigdProject) || e.PuedeEntrar(ctx, actor, p) != nil) {
 				continue
 			}
 			if can[op.op] == nil {
@@ -278,9 +319,11 @@ func (e *Exchanger) scopesFor(ctx context.Context, actor authz.Actor, withAll bo
 			out = append(out, scope.Project(p.JigdProject, op.op))
 		}
 	}
-	// `all:<op>` vale para todos los proyectos y para las operaciones del servidor entero: solo se emite si la persona puede esa
-	// operación en todos los proyectos de ese jigd (entonces es verdad). Sin saber qué proyectos tiene jigd, no se emite.
-	if withAll && e.JigdProjects != nil {
+	// `all:<op>` vale para todos los proyectos, también los que se creen después de firmar o de leer la lista, y para las operaciones
+	// del servidor entero: solo se emite a la persona que administra la instalación (nunca a un agente, responda quien responda por
+	// él) y si además puede esa operación en todos los proyectos de ese jigd. Sin saber qué proyectos tiene jigd, no se emite.
+	// Tampoco a un token con límites: cubrir hoy todos los proyectos no le da los de mañana.
+	if withAll && actor.Admin && actor.IsHuman() && !bounded(actor.Token) && e.JigdProjects != nil {
 		if names, err := e.JigdProjects(ctx); err == nil && len(names) > 0 {
 			for op, have := range can {
 				every := true
@@ -293,43 +336,13 @@ func (e *Exchanger) scopesFor(ctx context.Context, actor authz.Actor, withAll bo
 			}
 		}
 	}
-	if withAll && e.mayCreate(ctx, actor) {
-		out = append(out, scope.All(scope.Create))
-	}
 	sort.Strings(out)
 	return out, nil
 }
 
-// mayCreate dice si el actor puede crear proyectos en jigd: lo permite la instalación, el alcance de su token incluye
-// org.project.create y Can() se lo concede en alguna organización.
-func (e *Exchanger) mayCreate(ctx context.Context, actor authz.Actor) bool {
-	if e.ProjectCreation == nil || !e.ProjectCreation(actor) {
-		return false
-	}
-	var ids []uuid.UUID
-	if actor.Admin {
-		orgs, err := e.q.ListAllOrgs(ctx)
-		if err != nil {
-			return false
-		}
-		for _, o := range orgs {
-			ids = append(ids, o.ID)
-		}
-	} else {
-		orgs, err := e.q.ListOrgsForUser(ctx, actor.ID)
-		if err != nil {
-			return false
-		}
-		for _, o := range orgs {
-			ids = append(ids, o.ID)
-		}
-	}
-	for _, id := range ids {
-		if e.az.Can(ctx, actor, authz.OrgProjectCreate, authz.OrgRes(id)) { // Can ya recorta por el alcance del token
-			return true
-		}
-	}
-	return false
+// bounded dice si el token está limitado a unos proyectos u organizaciones, o no vale en alguna.
+func bounded(t *authz.TokenScope) bool {
+	return t != nil && (len(t.ProjectIDs) > 0 || len(t.OrgIDs) > 0 || t.Only != nil || t.PerProject != nil || len(t.Ceilings) > 0 || len(t.DenyOrgs) > 0)
 }
 
 func narrow(allowed []string, requested string) ([]string, error) {
@@ -347,10 +360,16 @@ func narrow(allowed []string, requested string) ([]string, error) {
 		if have[r] {
 			matches = []string{r}
 		}
+		if len(matches) == 0 && strings.HasSuffix(r, ":"+scope.Create) {
+			return nil, errors.New("no se emiten tokens para crear proyectos en jigd: créalo primero en jighub (web en /nuevo, API o jh)")
+		}
 		if len(matches) == 0 && strings.HasSuffix(r, ":"+scope.Approve) {
 			return nil, errors.New("no se emiten tokens para aprobar en jigd: aprueba el cambio retenido en jighub (web o API …/approvals/{id}/approve)")
 		}
 		if len(matches) == 0 {
+			if strings.HasSuffix(r, ":"+scope.Land) {
+				return nil, errors.New("el alcance «" + r + "» no está permitido para ese token. Si el proyecto exige revisión no se entra directo: sube el cambio como propuesta")
+			}
 			return nil, errors.New("el alcance «" + r + "» no está permitido para ese token")
 		}
 		for _, m := range matches {
@@ -362,6 +381,27 @@ func narrow(allowed []string, requested string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// expandAll cambia en lo pedido cada `all:<op>` que no se concede por los `project:<nombre>:<op>` que sí: quien no administra la
+// instalación pide `all:read` y recibe sus proyectos. Si no hay ninguno lo deja como estaba, y narrow lo niega.
+func expandAll(requested string, allowed []string) string {
+	var out []string
+	for _, r := range strings.Fields(requested) {
+		var mine []string
+		if op, every := strings.CutPrefix(r, scope.All("")); every && !slices.Contains(allowed, r) {
+			for _, a := range allowed {
+				if _, ok := scopeProject(a); ok && strings.HasSuffix(a, ":"+op) {
+					mine = append(mine, a)
+				}
+			}
+		}
+		if len(mine) == 0 {
+			mine = []string{r}
+		}
+		out = append(out, mine...)
+	}
+	return strings.Join(out, " ")
 }
 
 // Backer es la persona que responde por lo que hace quien actúa además de él mismo: quien emitió su token largo.
@@ -456,9 +496,24 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	if err != nil {
 		return zero, oerr(500, "server_error", "no se pudo calcular el alcance")
 	}
-	scopes, err := narrow(allowed, r.Scope)
+	stopped, err := e.frenados(ctx, pr.Actor, landCandidates(r.Scope, allowed))
 	if err != nil {
-		return reject(oerr(400, "invalid_scope", err.Error()), "alcance")
+		return zero, oerr(500, "server_error", "no se pudo calcular el alcance")
+	}
+	scopes, err := narrow(allowed, sinFrenados(expandAll(r.Scope, allowed), stopped))
+	if err != nil {
+		why := err.Error()
+		if len(stopped) > 0 {
+			why += ". " + motivos(stopped)
+		}
+		// Si algo se quedó fuera porque el token no está autorizado con SSO, decir dónde se arregla (solo le pasa a un miembro).
+		if shut := authz.SSORejections(ctx); len(shut) > 0 {
+			if org, gerr := e.q.GetOrg(ctx, shut[0].Org); gerr == nil {
+				why += ". La organización " + org.Slug + " exige autorizar este token con su inicio de sesión único (SSO): " +
+					strings.TrimRight(e.Issuer, "/") + "/orgs/" + org.Slug + "/autorizaciones"
+			}
+		}
+		return reject(oerr(400, "invalid_scope", why), "alcance")
 	}
 	owner, err := e.q.GetUser(ctx, pr.Actor.ID)
 	if err != nil {
@@ -484,7 +539,7 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	if r.RequestedTokenType == TypeJWT {
 		issued = TypeJWT
 	}
-	return ExchangeResponse{AccessToken: tok, IssuedTokenType: issued, TokenType: typ, ExpiresIn: int(AccessTTL / time.Second), Scope: claims.Scope}, nil
+	return ExchangeResponse{AccessToken: tok, IssuedTokenType: issued, TokenType: typ, ExpiresIn: int(claims.Exp - claims.Iat), Scope: claims.Scope, Frenos: stopped}, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any, cache string) {
@@ -500,9 +555,12 @@ func writeJSON(w http.ResponseWriter, status int, v any, cache string) {
 // HandleToken es POST /oauth/token (intercambio de tokens, RFC 8693).
 func (e *Exchanger) HandleToken(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
-	if e.Allow != nil && !e.Allow(ip) {
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow_down", "error_description": "demasiadas peticiones; espera un minuto"}, "no-store")
-		return
+	if e.Allow != nil {
+		if over, retry, ok := e.Allow(ip); !ok {
+			tope.SetRetryAfter(w.Header(), retry)
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow_down", "error_description": over}, "no-store")
+			return
+		}
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/x-www-form-urlencoded") {

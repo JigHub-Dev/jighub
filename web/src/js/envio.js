@@ -4,6 +4,8 @@
 //  - Los borradores de los campos de texto con data-enviar-con-cmd y un id sobreviven a recargar la página: localStorage, siete
 //    días, separados por cuenta, hasta que el envío entra o se cierra la sesión.
 
+import { retiraResultado } from './resultado.js'
+
 const AVISO = 'X-Jighub-Aviso'
 const DESTINO = 'X-Jighub-Destino'
 export const PREFIJO = 'jighub:borrador:'
@@ -148,6 +150,7 @@ function arranca() {
     if (estado === 401) enlace = { texto: 'Entrar', href: '/entrar' }
     else if (/^\/(?![/\\])/.test(destino) && new URL(destino, location.href).pathname !== location.pathname)
       enlace = { texto: 'Ver', href: destino }
+    if (escritura) retiraResultado(document)
     window.jighub.toast(explica({ estado, aviso: xhr?.getResponseHeader(AVISO), escritura, escrito }), 'peligro', enlace)
   }
   document.addEventListener('htmx:responseError', (e) => falla(e, e.detail.xhr.status))

@@ -6,6 +6,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -15,6 +16,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/accounts"
+	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
 )
@@ -58,6 +61,8 @@ type Service struct {
 	SignupsPerDay int
 	// Signup es JIGHUB_SIGNUP para las altas con invitación de quien no administra la instalación (vacío: cerrado).
 	Signup string
+	// SignupDomains, si no está vacío, son los únicos dominios de correo que abren una cuenta por su cuenta (dominios.go).
+	SignupDomains []string
 	// CodesPerDay es el techo de peticiones de códigos por correo en 24 h para toda la instalación (0: sin techo).
 	CodesPerDay int
 	// EnterpriseAdminOnly (la nube): solo valen las conexiones SSO que puso la administración. Contact es el contacto público.
@@ -66,6 +71,8 @@ type Service struct {
 
 	touchMu sync.Mutex
 	touched map[[32]byte]touchMark
+
+	notes sync.WaitGroup // intentos fallidos que se están anotando (entrada_fallida.go)
 }
 
 // New crea el servicio. baseURL fija el Relying Party: el id es el host y el origen es el origen completo.
@@ -239,7 +246,14 @@ func (s *Service) BeginLogin(ctx context.Context) (uuid.UUID, *protocol.Credenti
 }
 
 // FinishLogin valida la passkey, actualiza el contador de la credencial y abre sesión.
-func (s *Service) FinishLogin(ctx context.Context, ceremony uuid.UUID, r *http.Request, c Client) (store.User, string, error) {
+func (s *Service) FinishLogin(ctx context.Context, ceremony uuid.UUID, r *http.Request, c Client) (u store.User, token string, err error) {
+	// known es la cuenta dueña de la passkey presentada, según la base; si luego la entrada falla, sale en su registro.
+	var known uuid.UUID
+	defer func() {
+		if err != nil && known != uuid.Nil {
+			s.noteFailedPasskey(known, err, c.IP)
+		}
+	}()
 	row, err := s.q.TakeCeremony(ctx, store.TakeCeremonyParams{ID: ceremony, Kind: "entrada"})
 	if err != nil {
 		return store.User{}, "", &accounts.Error{Kind: accounts.KindInvalid, Msg: "la ceremonia venció o no existe: empieza de nuevo"}
@@ -253,7 +267,12 @@ func (s *Service) FinishLogin(ctx context.Context, ceremony uuid.UUID, r *http.R
 		if err != nil {
 			return nil, errors.New("la passkey no pertenece a esta instalación")
 		}
-		return s.loadUser(ctx, id)
+		w, err := s.loadUser(ctx, id)
+		// El identificador de usuario solo no basta: lo escribe quien entra. La credencial tiene que ser de esa cuenta.
+		if err == nil && slices.ContainsFunc(w.creds, func(c webauthn.Credential) bool { return bytes.Equal(c.ID, rawID) }) {
+			known = id
+		}
+		return w, err
 	}
 	user, cred, err := s.wa.FinishPasskeyLogin(handler, session, r)
 	if err != nil {
@@ -263,9 +282,9 @@ func (s *Service) FinishLogin(ctx context.Context, ceremony uuid.UUID, r *http.R
 	if err := s.q.UpdateCredential(ctx, store.UpdateCredentialParams{CredentialID: cred.ID, Credential: credJSON}); err != nil {
 		return store.User{}, "", err
 	}
-	u := user.(waUser).u
+	u = user.(waUser).u
 	c.Proof = ProofPasskey
-	token, err := s.NewSession(ctx, u.ID, c)
+	token, err = s.NewSession(ctx, u.ID, c)
 	return u, token, err
 }
 
@@ -280,6 +299,9 @@ func (s *Service) UserFor(ctx context.Context, token string) (store.User, error)
 		in.SsoOrg = &ss.OrgID
 	}
 	u, err := s.q.GetSessionUser(ctx, in)
+	if err == nil {
+		authz.Identify(ctx, u.ID)
+	}
 	if err == nil && authz.Narrowed(ctx, u.ID) {
 		u.IsInstanceAdmin = false
 	}
@@ -321,6 +343,10 @@ func (s *Service) recoveryLinkFor(ctx context.Context, baseURL string, uid uuid.
 	})
 	if err != nil {
 		return "", err
+	}
+	// Alguien con acceso al servidor abrió una puerta a la cuenta: su dueña lo ve en su registro de seguridad.
+	if u, err := s.q.GetUser(ctx, uid); err == nil {
+		audit.New(s.q).Log(ctx, audit.Event{Action: audit.RecoveryLinkCreated, ResourceKind: "user", ResourceID: u.Handle})
 	}
 	return strings.TrimRight(baseURL, "/") + "/recuperar?t=" + token, nil
 }

@@ -2,6 +2,7 @@ package migrate
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"jighub/internal/jigd"
@@ -26,6 +27,8 @@ type Place struct {
 type CommitIndex struct {
 	bySHA map[string]Place
 	tip   uint64
+	// sorted son los SHA conocidos en orden, para buscar uno abreviado; nil hasta que hace falta.
+	sorted []string
 	// Missing es cuántos @N el espejo todavía no había exportado (sin SHA): un tag que caiga ahí no se puede enlazar.
 	Missing int
 }
@@ -61,14 +64,35 @@ func BuildIndex(ctx context.Context, m Mirror, project string) (*CommitIndex, er
 }
 
 // Add anota un SHA conocido; el último gana.
-func (ix *CommitIndex) Add(sha string, at Place) { ix.bySHA[strings.ToLower(sha)] = at }
+func (ix *CommitIndex) Add(sha string, at Place) {
+	ix.bySHA[strings.ToLower(sha)], ix.sorted = at, nil
+}
 
-// Find devuelve dónde quedó un SHA (completo, en minúsculas o mayúsculas), o Place{} si ninguno coincide.
+// abbrevMin es lo menos que mide un SHA abreviado para buscarlo (Bitbucket da el de la fusión con 12 cifras).
+const abbrevMin = 12
+
+// Find devuelve dónde quedó un SHA (en minúsculas o mayúsculas), o Place{} si ninguno coincide. Uno abreviado vale solo si un
+// único SHA conocido empieza así.
 func (ix *CommitIndex) Find(sha string) Place {
 	if ix == nil {
 		return Place{}
 	}
-	return ix.bySHA[strings.ToLower(strings.TrimSpace(sha))]
+	sha = strings.ToLower(strings.TrimSpace(sha))
+	if at, ok := ix.bySHA[sha]; ok || len(sha) < abbrevMin || len(sha) >= 40 {
+		return at
+	}
+	if ix.sorted == nil {
+		ix.sorted = make([]string, 0, len(ix.bySHA))
+		for full := range ix.bySHA {
+			ix.sorted = append(ix.sorted, full)
+		}
+		slices.Sort(ix.sorted)
+	}
+	i, _ := slices.BinarySearch(ix.sorted, sha)
+	if i == len(ix.sorted) || !strings.HasPrefix(ix.sorted[i], sha) || i+1 < len(ix.sorted) && strings.HasPrefix(ix.sorted[i+1], sha) {
+		return Place{}
+	}
+	return ix.bySHA[ix.sorted[i]]
 }
 
 // Tip es la punta del tronco cuando se armó el índice.

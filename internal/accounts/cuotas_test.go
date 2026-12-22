@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/quota"
@@ -104,7 +106,7 @@ func TestCuotaDeInvitaciones(t *testing.T) {
 	}
 	_, err = e.svc.AcceptInvitation(ctx, e.caller(e.outsider), tok)
 	wantKind(t, err, accounts.KindQuota, "aceptar con el cupo ya bajado")
-	if _, _, lerr := e.svc.LookupInvitation(ctx, tok); lerr != nil {
+	if _, lerr := e.svc.LookupInvitation(ctx, tok, uuid.Nil); lerr != nil {
 		t.Errorf("la invitación debe seguir pendiente: %v", lerr)
 	}
 	if _, rerr := e.q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: e.org.ID, UserID: e.outsider.ID}); rerr == nil {

@@ -1,0 +1,55 @@
+package autoria
+
+// A quién preguntar por un archivo o una carpeta: quién hizo los últimos cambios que lo tocaron
+// (docs/diseno/QUIEN-HA-TRABAJADO.md). Sale del índice de rutas del tronco principal.
+
+import (
+	"context"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	// MaxPathChanges son los cambios más nuevos de una ruta que se miran; MaxPathAuthors, quiénes se dan como mucho.
+	MaxPathChanges = 1000
+	MaxPathAuthors = 10
+)
+
+// PathAuthor es un agente, con la persona que había detrás, y lo que hizo en la ruta.
+type PathAuthor struct {
+	Agent, Human   string
+	Changes        int
+	LastTx, Looked int64 // Looked: cambios mirados entre todos
+	LastAt         time.Time
+}
+
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// El rango «ruta/» … «ruta0» es lo de dentro de una carpeta y usa los índices (los paréntesis hacen falta: ~>=~ y ||
+// tienen la misma precedencia). Las importaciones no cuentan: quien trae la historia no la escribió.
+const pathAuthorsSQL = `WITH latest AS (
+  SELECT i.agent, coalesce(i.human, '') AS human, i.tx, i.landed_at FROM trunk_index i
+  WHERE i.project_id = $1 AND i.tx <= $2 AND i.kind <> 'import'
+    AND EXISTS (SELECT 1 FROM path_touch t WHERE t.project_id = i.project_id AND t.tx = i.tx
+        AND (t.path = $3 OR (t.path ~>=~ ($3 || '/') AND t.path ~<~ ($3 || '0'))))
+  ORDER BY i.tx DESC LIMIT $4)
+SELECT agent, human, count(*), max(tx), sum(count(*)) OVER ()::bigint, max(landed_at) FROM latest
+GROUP BY agent, human ORDER BY count(*) DESC, max(tx) DESC LIMIT $5`
+
+// PathAuthors son quienes más cambios hicieron en rel (un archivo o una carpeta) entre los MaxPathChanges más nuevos hasta upTo.
+// El proyecto ya está autorizado y ctx lleva su organización.
+func PathAuthors(ctx context.Context, db querier, project uuid.UUID, rel string, upTo int64) ([]PathAuthor, error) {
+	rows, err := db.Query(ctx, pathAuthorsSQL, project, upTo, rel, MaxPathChanges, MaxPathAuthors)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (PathAuthor, error) {
+		var a PathAuthor
+		err := row.Scan(&a.Agent, &a.Human, &a.Changes, &a.LastTx, &a.Looked, &a.LastAt)
+		return a, err
+	})
+}

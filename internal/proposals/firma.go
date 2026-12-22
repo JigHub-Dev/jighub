@@ -87,7 +87,7 @@ func asRequester(ctx context.Context) context.Context {
 }
 
 // noTrunkRole es lo que se enseña en una propuesta cuya autora no puede escribir en el proyecto: por red no tiene tronco.
-const noTrunkRole = "Sin verificación previa: el tronco de una propuesta lo abre quien puede escribir en el proyecto. Se puede unir igual."
+const noTrunkRole = "Las pruebas no se han corrido porque quien envió la propuesta no tiene permiso para cambiar el proyecto. No hace falta enviarla otra vez: quien mantiene el proyecto puede aprobar que se corran o unirla sin probarla antes."
 
 // refusedByRole dice si fue jighub quien negó el token: quien pide no puede eso en el proyecto.
 func refusedByRole(err error) bool {

@@ -48,6 +48,10 @@ func (m *memJigd) ProjectDelete(_ context.Context, project, _, _ string) (jigd.D
 
 func (m *memJigd) AcceptsGitPush(context.Context) (bool, error) { return true, nil }
 
+func (m *memJigd) ReadFile(context.Context, string, uint64, string, int64) ([]byte, jigd.CatInfo, error) {
+	return nil, jigd.CatInfo{}, &jigd.Error{Code: "NotFound"}
+}
+
 func (m *memJigd) ImportStatus(context.Context, string) (jigd.ImportStatus, error) {
 	return jigd.ImportStatus{State: "unknown"}, nil
 }
@@ -57,6 +61,18 @@ func (m *memJigd) GitImport(context.Context, string, string, string, bool) (jigd
 }
 
 func (m *memJigd) ProjectInfo(context.Context, string) (jigd.Info, error) { return jigd.Info{}, nil }
+
+func (m *memJigd) ExpectProject(ctx context.Context, _ string) (context.Context, error) {
+	return ctx, nil
+}
+
+func (m *memJigd) ExpectDelete(ctx context.Context, _ string, _ map[string]uint64) (context.Context, error) {
+	return ctx, nil
+}
+
+func (m *memJigd) Trunks(context.Context, string) (jigd.TrunksResult, error) {
+	return jigd.TrunksResult{}, nil
+}
 
 func (m *memJigd) Log(context.Context, string, uint64, uint64, int) (jigd.LogResult, error) {
 	return jigd.LogResult{}, nil
@@ -311,7 +327,16 @@ func TestArchiveAndDeleteScreens(t *testing.T) {
 	if w := e.get(t, "/equipo/borrable/"); w.Code != 200 {
 		t.Fatalf("no debía borrarse con otro nombre: %d", w.Code)
 	}
-	done := e.cpost(t, "/equipo/borrable/ajustes/borrar", url.Values{"confirmar": {"borrable"}})
+	// La confirmación lleva el id de jig del proyecto que se enseña; con el de otro no se borra.
+	e.sql(t, `UPDATE projects SET jigd_project_id = 'id-visto' WHERE slug = 'borrable'`)
+	if b := body(e.get(t, "/equipo/borrable/ajustes/avanzado")); !strings.Contains(b, `name="jig_id" value="id-visto"`) {
+		t.Error("la confirmación no lleva el id de jig")
+	}
+	e.cpost(t, "/equipo/borrable/ajustes/borrar", url.Values{"confirmar": {"borrable"}, "jig_id": {"id-de-otro"}})
+	if w := e.get(t, "/equipo/borrable/"); w.Code != 200 {
+		t.Fatalf("no debía borrarse con el id de otro: %d", w.Code)
+	}
+	done := e.cpost(t, "/equipo/borrable/ajustes/borrar", url.Values{"confirmar": {"borrable"}, "jig_id": {"id-visto"}})
 	if done.Code != 303 || done.Header().Get("Location") != "/proyectos" {
 		t.Fatalf("borrar: %d %q", done.Code, done.Header().Get("Location"))
 	}

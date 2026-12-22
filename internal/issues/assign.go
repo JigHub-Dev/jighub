@@ -181,6 +181,9 @@ func (s *Service) assign(ctx context.Context, p conv.Project, i Issue, actor con
 	if err := s.conv.RecordEvent(ctx, sub, actor, "assigned", map[string]any{"who": a.Name, "kind": a.Kind}); err != nil {
 		return err
 	}
+	if s.OnAssigned != nil && i.Open() {
+		s.OnAssigned(ctx, p.ID, number)
+	}
 	if a.UserID != nil {
 		if err := s.conv.AutoSubscribe(ctx, sub, *a.UserID, conv.ReasonAssigned); err != nil {
 			return err

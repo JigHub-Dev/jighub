@@ -1,0 +1,35 @@
+/* Entornos y despliegues (internal/web/despliegues.templ). Usa las filas, píldoras y botones comunes; aquí solo la cabecera
+   de cada entorno y la línea de lo que tiene puesto. */
+.entornos-aviso { max-width: var(--medida-lectura); margin-bottom: var(--e6) }
+.entorno-cab { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e1) var(--e3); margin-bottom: var(--e2) }
+.entorno-cab h2 { font: 600 var(--t-subtitulo)/1.3 var(--f-titulo); letter-spacing: -.015em; overflow-wrap: anywhere }
+.entorno-cab h2 a { color: var(--texto); display: inline-flex; align-items: center; min-height: 32px }
+.entorno-url { font-size: var(--t-pequeno); overflow-wrap: anywhere; min-width: 0 }
+.entorno-ahora { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--e1) var(--e3); margin-bottom: var(--e2) }
+/* El @N desplegado es lo primero que se busca en esta pantalla. */
+.entorno-tx { font-size: var(--t-seccion); font-weight: 600 }
+.entorno-falta { list-style: none; margin: 0 0 var(--e3); padding: 0; color: var(--texto-2); font-size: var(--t-pequeno) }
+.entorno-abiertos, .entorno-acciones { margin-top: var(--e3) }
+.entorno-fallo { display: flex; gap: var(--e2); max-width: var(--medida-lectura); margin: var(--e2) 0 var(--e3); padding: var(--e2) var(--e3); border-radius: var(--r-control); background: var(--peligro-fondo); color: var(--peligro-texto); overflow-wrap: anywhere }
+.entorno-fallo > .i { flex: none; margin-top: 3px }
+.entorno-fallo > div { min-width: 0 }
+.entorno-fallo a { color: inherit }
+.entorno-fallo small, .entorno-fallo div > a { display: block; font-size: var(--t-pequeno) }
+.entorno-motivo { display: block; overflow-wrap: anywhere; white-space: pre-line }
+.entorno-rotulo { font-weight: 600 }
+.entorno-abierto b { margin-right: var(--e2) }
+.entorno-nota { display: flex; align-items: center; gap: var(--e2); font-size: var(--t-pequeno); color: var(--texto-2) }
+.entorno-nota .entrada { width: 14rem }
+.entorno-quitar { margin-top: var(--e3) }
+.entorno-paginas { margin-top: var(--e3) }
+@media (max-width: 700px) {
+  .entorno-url, .entorno-falta a, .entorno-ahora a, .entorno-fallo div > a { display: inline-flex; align-items: center; min-height: 44px }
+  .entorno-cab h2 a { min-height: 44px }
+  .entorno-abierto .fila-acciones { margin-left: 0; width: 100% }
+  .entorno-nota { width: 100%; flex-direction: column; align-items: stretch }
+  .entorno-nota .entrada { width: 100% }
+}
+.subida-texto { width: 100%; max-width: var(--medida-lectura); font-family: var(--f-codigo); font-size: var(--t-pequeno); margin-bottom: var(--e2) }
+/* Entornos en «Acerca de» de la portada */
+.acerca-entornos { list-style: none; margin: 0; padding: 0; font-size: var(--t-pequeno) }
+.acerca-entornos li { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--e2); min-height: 32px; overflow-wrap: anywhere }

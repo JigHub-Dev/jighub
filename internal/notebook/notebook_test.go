@@ -2,6 +2,7 @@ package notebook
 
 import (
 	"encoding/base64"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -110,6 +111,40 @@ func TestStripANSI(t *testing.T) {
 	got := StripANSI("\x1b[1;31mrojo\x1b[0m y \x1b]0;título\x07normal")
 	if got != "rojo y normal" {
 		t.Errorf("ansi: %q", got)
+	}
+}
+
+// Ataque: millones de elementos vacíos no se materializan; salen contados.
+func TestAttackManyEmptyElements(t *testing.T) {
+	empty := func(n int) string { return strings.TrimSuffix(strings.Repeat("{},", n), ",") }
+	in := `{"nbformat": 4, "cells": [{"cell_type": "code", "source": ["a", "b"], "outputs": [` +
+		strings.TrimSuffix(strings.Repeat(`{"output_type":"stream","text":"x"},`, MaxOutputs+7), ",") + `]},` + empty(200_000) + `]}`
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	nb, err := Parse([]byte(in))
+	runtime.ReadMemStats(&after)
+	if err != nil || len(nb.Cells) != MaxCells || nb.Total != 200_001 {
+		t.Fatalf("celdas: %v %d %d", err, len(nb.Cells), nb.Total)
+	}
+	if c := nb.Cells[0]; len(c.Outputs) != MaxOutputs || c.MoreOutputs != 7 || c.Source != "ab" {
+		t.Fatalf("salidas: %d y %d más, fuente %q", len(c.Outputs), c.MoreOutputs, c.Source)
+	}
+	if got := after.TotalAlloc - before.TotalAlloc; got > 16<<20 {
+		t.Errorf("reservó %d MiB para %d KiB de entrada", got>>20, len(in)>>10)
+	}
+}
+
+func TestErrorPartsAreClipped(t *testing.T) {
+	long := strings.Repeat("e", MaxText+10)
+	nb, err := Parse([]byte(`{"nbformat": 4, "cells": [{"cell_type": "code", "source": "", "outputs": [
+	 {"output_type": "error", "ename": "` + long + `", "evalue": "` + long + `", "traceback": ["uno", "dos"]}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := nb.Cells[0].Outputs[0]
+	if len(o.Name) != MaxText || len(o.Value) != MaxText || o.Text != "uno\ndos" || !o.Truncated || o.Note == "" {
+		t.Fatalf("error sin recortar: nombre %d, mensaje %d, texto %q, nota %q", len(o.Name), len(o.Value), o.Text, o.Note)
 	}
 }
 

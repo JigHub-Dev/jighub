@@ -41,6 +41,8 @@ type WelcomeVM struct {
 	Total  int
 	// NoAccess: organizaciones de las que no ve ningún proyecto (quien llega por un enlace de invitación).
 	NoAccess []string
+	// Nueva: la cuenta se acaba de crear (el último día): la recibe la ardilla.
+	Nueva bool
 }
 
 // WelcomeNotice es el aviso de primeros pasos de Para mirar, para una cuenta nueva y sin actividad.
@@ -153,6 +155,7 @@ func (s *Server) welcome(w http.ResponseWriter, r *http.Request, u store.User) {
 	}
 	vm := WelcomeVM{Page: s.liteUser(w, r, &u, "bienvenida", "Primeros pasos", Crumb{Label: "Primeros pasos"}), Groups: s.welcomeSteps(r.Context(), u, facts)}
 	vm.Done, vm.Total = welcomeCounts(vm.Groups)
+	vm.Nueva = u.CreatedAt.Valid && time.Since(u.CreatedAt.Time) < 24*time.Hour
 	if visible, err := s.authz.VisibleProjects(r.Context(), actorOf(&u)); err == nil {
 		vm.NoAccess = s.orgsWithoutProjects(r.Context(), u.ID, visible)
 	}

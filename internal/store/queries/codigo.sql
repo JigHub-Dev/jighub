@@ -39,7 +39,7 @@ WHERE project_id = @project_id AND path = ANY(@paths::text[]) AND tx <= @tx
 ORDER BY path, tx DESC;
 
 -- name: FileHistory :many
-SELECT t.tx, t.op, t.size, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, i.has_notes, i.landed_at
+SELECT t.tx, t.op, t.size, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, i.has_notes, i.landed_at, i.human
 FROM path_touch t
 JOIN trunk_index i ON i.project_id = t.project_id AND i.tx = t.tx
 WHERE t.project_id = $1 AND t.path = $2 AND t.tx <= $3
@@ -120,7 +120,8 @@ SELECT i.tx, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, i.has_notes, i
     (CASE WHEN $2::text = '' THEN i.files ELSE (
         SELECT count(*) FROM path_touch c
         WHERE c.project_id = i.project_id AND c.tx = i.tx AND c.path ~>=~ $2::text AND c.path ~<~ (left($2::text, -1) || '0')
-    ) END)::int AS files
+    ) END)::int AS files,
+    i.human
 FROM trunk_index i
 WHERE i.project_id = $1 AND i.tx <= $3
   AND ($2::text = '' OR EXISTS (
@@ -128,3 +129,35 @@ WHERE i.project_id = $1 AND i.tx <= $3
         WHERE t.project_id = i.project_id AND t.tx = i.tx AND t.path ~>=~ $2::text AND t.path ~<~ (left($2::text, -1) || '0')))
 ORDER BY i.tx DESC
 LIMIT $4;
+
+-- name: FileHistoryFiltered :many
+-- FileHistory con los filtros de la historia: agente y persona exactos («» no filtra) y landed_at en [since, until). Las mismas
+-- columnas y en el mismo orden, que Go convierte una fila en la otra.
+SELECT t.tx, t.op, t.size, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, i.has_notes, i.landed_at, i.human
+FROM path_touch t
+JOIN trunk_index i ON i.project_id = t.project_id AND i.tx = t.tx
+WHERE t.project_id = sqlc.arg(project_id) AND t.path = sqlc.arg(path) AND t.tx <= sqlc.arg(tx)
+  AND (sqlc.arg(agent)::text = '' OR i.agent = sqlc.arg(agent)::text)
+  AND (sqlc.arg(human)::text = '' OR i.human = sqlc.arg(human)::text)
+  AND i.landed_at >= sqlc.arg(since)::timestamptz AND i.landed_at < sqlc.arg(until)::timestamptz
+ORDER BY t.tx DESC
+LIMIT sqlc.arg(lim);
+
+-- name: DirHistoryFiltered :many
+-- DirHistory con los mismos filtros. Las columnas y su orden, los de DirHistory.
+SELECT i.tx, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, i.has_notes, i.landed_at,
+    (CASE WHEN sqlc.arg(prefix)::text = '' THEN i.files ELSE (
+        SELECT count(*) FROM path_touch c
+        WHERE c.project_id = i.project_id AND c.tx = i.tx AND c.path ~>=~ sqlc.arg(prefix)::text AND c.path ~<~ (left(sqlc.arg(prefix)::text, -1) || '0')
+    ) END)::int AS files,
+    i.human
+FROM trunk_index i
+WHERE i.project_id = sqlc.arg(project_id) AND i.tx <= sqlc.arg(tx)
+  AND (sqlc.arg(agent)::text = '' OR i.agent = sqlc.arg(agent)::text)
+  AND (sqlc.arg(human)::text = '' OR i.human = sqlc.arg(human)::text)
+  AND i.landed_at >= sqlc.arg(since)::timestamptz AND i.landed_at < sqlc.arg(until)::timestamptz
+  AND (sqlc.arg(prefix)::text = '' OR EXISTS (
+        SELECT 1 FROM path_touch t
+        WHERE t.project_id = i.project_id AND t.tx = i.tx AND t.path ~>=~ sqlc.arg(prefix)::text AND t.path ~<~ (left(sqlc.arg(prefix)::text, -1) || '0')))
+ORDER BY i.tx DESC
+LIMIT sqlc.arg(lim);

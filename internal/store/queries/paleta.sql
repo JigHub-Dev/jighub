@@ -11,6 +11,7 @@ WHERE s.project_id = ANY(sqlc.arg(project_ids)::uuid[]);
 -- name: PaletteIssues :many
 SELECT project_id, number, title, state FROM issues
 WHERE project_id = ANY(sqlc.arg(project_ids)::uuid[])
+  AND project_id NOT IN (SELECT x.id FROM projects x WHERE x.issues_off)
   AND (sqlc.arg(number)::integer = 0 OR number = sqlc.arg(number)::integer)
   AND translate(lower(title), 'áàäéèëíìïóòöúùüñ', 'aaaeeeiiiooouuun') LIKE ALL(sqlc.arg(patterns)::text[])
 ORDER BY (state = 'open') DESC, updated_at DESC

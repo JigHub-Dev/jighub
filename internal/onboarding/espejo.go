@@ -59,6 +59,9 @@ const (
 	DefaultMirrorInterval = 15 * time.Minute
 )
 
+// MirrorHeldByReview es lo que se dice de un espejo en un proyecto que exige revisión.
+const MirrorHeldByReview = "Este proyecto exige revisión: lo que llega de fuera no entra al tronco y el espejo no puede traer nada. Para que siga, quita la revisión exigida en las reglas y pulsa «Reanudar»; si no, desactiva el espejo."
+
 // MirrorNotHere es lo que se dice donde un espejo no puede funcionar.
 const MirrorNotHere = "Los espejos con git todavía no funcionan en esta instalación: el servidor de los proyectos no puede traer cambios de un origen."
 
@@ -217,6 +220,7 @@ func (s *Service) EnableMirror(ctx context.Context, c accounts.Caller, in Mirror
 		return store.ProjectMirror{}, err
 	}
 	defer back()
+	u = s.Policy.withGitSuffix(ctx, u, token, "git-upload-pack")
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return store.ProjectMirror{}, err
@@ -809,7 +813,13 @@ func pushFailure(err error) error {
 	if msg, ok := filtro.Refusal(err); ok {
 		return &Failure{Code: PauseRefused, Permanent: true, Msg: msg}
 	}
+	var review *jigd.ReviewError
+	var shut *jigd.ClosedGate
 	switch {
+	case errors.As(err, &shut): // una congelación acaba sola: no se pausa el espejo
+		return &Failure{Code: CodeJigd, Msg: "El proyecto está congelado y los cambios del origen esperan. Se reintenta solo."}
+	case errors.As(err, &review): // antes que el Forbidden de abajo: no es un permiso que falte
+		return &Failure{Code: PauseReview, Permanent: true, Msg: MirrorHeldByReview}
 	case je.Code == "Forbidden" || je.Code == "Unauthorized":
 		return &Failure{Code: PausePermission, Permanent: true, Msg: "Esta instalación no tiene permiso para traer cambios a este proyecto. Avisa a quien la administra."}
 	case strings.Contains(low, "el tronco avanzó"):

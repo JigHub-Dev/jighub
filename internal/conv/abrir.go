@@ -29,6 +29,11 @@ func ReadOpening(ctx context.Context, body string) (Opening, error) {
 // OpenIn deja, en la transacción de q que crea el sujeto, suscrito a quien lo abre y escrita la descripción: el sujeto no
 // existe sin ella. No cobra: el texto se cobra al crear el sujeto. Un sujeto nuevo no tiene bloqueo ni texto anterior.
 func (s *Service) OpenIn(ctx context.Context, q *store.Queries, sub Subject, actor Actor, o Opening) error {
+	return s.openIn(ctx, q, sub, actor, o, map[string]bool{})
+}
+
+// openIn es OpenIn; prev son las referencias que ya avisaron y no vuelven a avisar.
+func (s *Service) openIn(ctx context.Context, q *store.Queries, sub Subject, actor Actor, o Opening, prev map[string]bool) error {
 	if err := s.subjectOK(sub); err != nil {
 		return err
 	}
@@ -48,5 +53,5 @@ func (s *Service) OpenIn(ctx context.Context, q *store.Queries, sub Subject, act
 	if err := s.event(ctx, q, sub, actor, "described", map[string]any{"first": true}); err != nil {
 		return err
 	}
-	return s.afterWrite(ctx, q, sub, d, actor, o.body, map[string]bool{}, o.refs)
+	return s.afterWrite(ctx, q, sub, d, actor, o.body, prev, o.refs)
 }

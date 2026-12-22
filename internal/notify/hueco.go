@@ -15,3 +15,13 @@ func (m *Mailer) HasRoom(ctx context.Context, class Class) (bool, error) {
 	sent, err := m.Q.MailSentOn(ctx, pgtype.Date{Time: m.now().UTC(), Valid: true})
 	return int(sent) < m.ceiling(class), err
 }
+
+// Hold gasta un envío del cupo como Deliver, sin enviar nada: lo usa la recuperación de una dirección sin cuenta, para que
+// lo que quede del cupo no distinga un caso del otro.
+func (m *Mailer) Hold(ctx context.Context, class Class) error {
+	if !m.Cfg.Enabled() || m.Transport == nil {
+		return ErrMailOff
+	}
+	_, err := m.reserve(ctx, class)
+	return err
+}

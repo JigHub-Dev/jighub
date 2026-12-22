@@ -15,14 +15,20 @@ import (
 // Todo trabajo que pueda correr mucho rato, pesar en memoria o impedir el siguiente mientras está en curso (periodico.go)
 // deja un latido. River no rescata uno «en curso» hasta pasada una hora: el que deja de latir vuelve a la cola a los pocos
 // minutos. Si jighub muere con él varias veces (maxCaidas) se aparta, y durante caidaPausa no se vuelve a intentar.
-var latidoKinds = []string{ImportProjectArgs{}.Kind(), MigrateArgs{}.Kind(), MirrorSyncArgs{}.Kind(), CopyArgs{}.Kind()}
+var latidoKinds = []string{ImportProjectArgs{}.Kind(), MigrateArgs{}.Kind(), BringAccountArgs{}.Kind(), MirrorSyncArgs{}.Kind(), CopyArgs{}.Kind(), ScanSecretsArgs{}.Kind(),
+	ExportIssuesArgs{}.Kind(), SweepExportsArgs{}.Kind(), LoadIssuesArgs{}.Kind(), SweepLoadsArgs{}.Kind(),
+	ExportProjectArgs{}.Kind(), SweepProjectExportsArgs{}.Kind(),
+	TickTasksArgs{}.Kind(), CleanTasksArgs{}.Kind(),
+	SyncOSVArgs{}.Kind(), DepsArgs{}.Kind(), DepsSweepArgs{}.Kind(), PushMirrorArgs{}.Kind(), PushTickArgs{}.Kind(),
+	ExpiryNoticesArgs{}.Kind(), RetireAccessArgs{}.Kind(), UpdateCheckArgs{}.Kind()}
 
 // latidoNuevos son los que la versión anterior trabaja sin latir: durante una subida, sin latido anotado no se rescatan.
 var latidoNuevos = []string{
 	RefreshTrunkArgs{}.Kind(), RefreshAllArgs{}.Kind(), IndexCodeArgs{}.Kind(), IndexSymbolsArgs{}.Kind(), BlameFileArgs{}.Kind(),
 	FlushMailArgs{}.Kind(), SecurityNoticesArgs{}.Kind(), PurgeWebhooksArgs{}.Kind(), SweepImportsArgs{}.Kind(),
 	SweepMigrationsArgs{}.Kind(), MirrorTickArgs{}.Kind(), SweepSpaceArgs{}.Kind(), ProjectOrgsArgs{}.Kind(),
-	ExpireCIArgs{}.Kind(), PurgeTrashArgs{}.Kind(), SweepOrphansArgs{}.Kind(),
+	ExpireCIArgs{}.Kind(), PurgeTrashArgs{}.Kind(), SweepOrphansArgs{}.Kind(), SendPushArgs{}.Kind(), RunAutomationsArgs{}.Kind(),
+	AuditTickArgs{}.Kind(), AuditSendArgs{}.Kind(),
 }
 
 const (
@@ -159,6 +165,10 @@ RETURNING kind, coalesce(args->>'mirror_id', ''), state = 'discarded'`, latidoKi
 	}
 	if len(mirrors) > 0 { // la reserva de la corrida muerta impediría la nueva
 		if _, err = pool.Exec(ctx, `UPDATE project_mirrors SET running_since = NULL WHERE id = ANY($1::uuid[])`, mirrors); err != nil {
+			return n, err
+		}
+		// El envío saliente (espejo_saliente.go) usa el mismo argumento: sus ids no se cruzan con los de arriba.
+		if _, err = pool.Exec(ctx, `UPDATE project_push_mirrors SET running_since = NULL WHERE id = ANY($1::uuid[])`, mirrors); err != nil {
 			return n, err
 		}
 	}

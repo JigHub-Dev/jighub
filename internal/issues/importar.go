@@ -55,6 +55,7 @@ type ImportInput struct {
 	ClosedAt      *time.Time
 	Labels        []ImportLabel
 	Milestone     *ImportMilestone
+	Type          string   // nombre del tipo en el origen; se pone solo si la organización tiene uno que corresponda
 	Assignees     []string // handles de jighub ya comprobados con MatchAssignees
 	Comments      []ImportComment
 	By            string // quién importó (handle), para el registro
@@ -66,6 +67,8 @@ type ImportResult struct {
 	Created     bool // se abrió un issue nuevo
 	Changed     bool // ya existía y cambió algo (estado, comentarios, etiquetas…)
 	NewComments int
+	// UnknownType es el tipo que traía del origen y aquí no existe: el issue quedó sin tipo.
+	UnknownType string
 }
 
 // ImportState es lo que ya se sabe de un issue de origen.
@@ -121,6 +124,31 @@ func (s *Service) MatchAssignees(ctx context.Context, p conv.Project, logins []s
 		}
 	}
 	return matched, unmatched, nil
+}
+
+// MemberHandle dice si name es el handle de un miembro que puede leer el proyecto, y cómo se escribe. Es lo que se exige
+// para asignar al importar un archivo, donde los nombres los escribe cualquiera: más estricto que MatchAssignees (haber
+// escrito en el proyecto no basta). «No hay esa cuenta» y «no es miembro» responden igual, y por correo no se busca.
+func (s *Service) MemberHandle(ctx context.Context, p conv.Project, name string) (string, bool, error) {
+	name = strings.TrimPrefix(strings.TrimSpace(name), "@")
+	if name == "" {
+		return "", false, nil
+	}
+	u, err := s.q.AssigneeUser(ctx, name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	} else if err != nil {
+		return "", false, err
+	}
+	if s.conv.Member == nil || s.conv.Member(ctx, u.ID, p.ID) {
+		return u.Handle, true, nil
+	}
+	// Como en involved: Member niega a un colaborador cuando su organización exige SSO y se pregunta sin su sesión.
+	roles, err := s.q.RolesOfUserOnProject(ctx, store.RolesOfUserOnProjectParams{ProjectID: p.ID, UserID: &u.ID})
+	if err != nil || len(roles) == 0 {
+		return "", false, err
+	}
+	return u.Handle, true, nil
 }
 
 var (
@@ -279,6 +307,10 @@ func (s *Service) Import(ctx context.Context, p conv.Project, in ImportInput) (I
 	if err != nil {
 		return ImportResult{}, err
 	}
+	typeID, unknownType, err := s.importType(ctx, p, in.Type)
+	if err != nil {
+		return ImportResult{}, err
+	}
 	var res ImportResult
 	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		res = ImportResult{}
@@ -311,6 +343,19 @@ func (s *Service) Import(ctx context.Context, p conv.Project, in ImportInput) (I
 			}
 		}
 		sub := Subject(p, int(iss.Number))
+		// El tipo, como el hito: solo se pone si el issue no tiene uno.
+		if iss.TypeID == nil {
+			res.UnknownType = unknownType
+			if typeID != nil {
+				n, err := q.SetImportedIssueType(ctx, store.SetImportedIssueTypeParams{ProjectID: p.ID, Number: iss.Number, TypeID: *typeID})
+				if err != nil {
+					return err
+				}
+				if n > 0 && known {
+					res.Changed = true
+				}
+			}
+		}
 		if known {
 			changed, err := s.importState(ctx, q, p, sub, iss, in)
 			if err != nil {

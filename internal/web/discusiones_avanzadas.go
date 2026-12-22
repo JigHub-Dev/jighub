@@ -15,6 +15,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/md"
 	"jighub/internal/store"
@@ -29,6 +30,8 @@ func (s *Server) registerDiscusionesAvanzadas(p *http.ServeMux) {
 	p.HandleFunc("POST /{org}/{proj}/discusiones/{n}/voto", s.project(s.writer(authz.ProjectComment, s.discussionVote)))
 	p.HandleFunc("POST /{org}/{proj}/discusiones/{n}/encuesta", s.project(s.writer(authz.ProjectComment, s.discussionPoll)))
 	p.HandleFunc("POST /{org}/{proj}/discusiones/{n}/convertir", s.project(s.writer(authz.ProjectSettings, s.discussionConvert)))
+	p.HandleFunc("POST /{org}/{proj}/discusiones/{n}/categoria", s.project(s.writer(authz.ProjectSettings, s.discussionRecategorize)))
+	p.HandleFunc("POST /{org}/{proj}/issues/{n}/convertir", s.project(s.writer(authz.ProjectSettings, s.issueToDiscussion)))
 	p.HandleFunc("GET /{org}/{proj}/ajustes/discusiones", s.project(s.discussionCategories))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/discusiones", s.project(s.discussionCategoryCreate))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/discusiones/{slug}", s.project(s.discussionCategoryAct))
@@ -90,7 +93,7 @@ func (s *Server) loadDiscussionExtras(ctx context.Context, vm *DiscussionVM, u *
 		vm.Converted = int(*vm.D.ConvertedIssue)
 		vm.ConvertedHref = vm.Ref.Base() + "/issues/" + strconv.Itoa(vm.Converted)
 	}
-	vm.CanConvert = vm.CanModerate && vm.D.ConvertedIssue == nil
+	vm.CanConvert = vm.CanModerate && vm.D.ConvertedIssue == nil && vm.D.FromIssue == nil
 	return nil
 }
 
@@ -185,11 +188,21 @@ func (s *Server) discussionConvert(w http.ResponseWriter, r *http.Request, ref P
 		body := src.Body
 		note := fmt.Sprintf("Convertida desde la [discusión %d](%s) de %s, abierta por %s.", d.Number, base, cat.Name, src.AuthorName)
 		if body != "" {
-			body += "\n\n---\n\n"
+			body += conv.CopySeparator
 		}
-		is, err := s.issues.Create(ctx, convProject(ref), actor, issues.CreateInput{Title: title, Body: body + note,
+		labelIDs, err := s.usableDiscussionLabels(ctx, ref, d.Number)
+		if err != nil {
+			return 0, err
+		}
+		// Las etiquetas pasan en la misma transacción; con LabelIDs el aviso de issue nueva también las ve.
+		is, err := s.issues.Create(ctx, convProject(ref), actor, issues.CreateInput{Title: title, Body: body + note, LabelIDs: labelIDs,
 			Lock: s.com.LockForIssue(ref.Project.ID, d.Number, src),
-			InTx: func(ctx context.Context, q store.Querier, n int) error { return claim(ctx, q, int32(n)) }})
+			InTx: func(ctx context.Context, q store.Querier, n int) error {
+				if err := community.CopyLabels(ctx, q, ref.Project.ID, "discussion", d.Number, "issue", int32(n), actor.Name); err != nil {
+					return err
+				}
+				return claim(ctx, q, int32(n))
+			}})
 		if err != nil {
 			return 0, err
 		}

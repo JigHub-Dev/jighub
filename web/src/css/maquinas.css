@@ -7,7 +7,17 @@
 .maq-form { margin-top: var(--e8) }
 .maq-sin-land { display: none; margin: var(--e2) 0 0; color: var(--texto); font-weight: 600 }
 .maq-form:has(input[name="permiso"]:not(:checked)) .maq-sin-land { display: block }
-.maq-proyectos { border-top: 1px solid var(--borde); margin-top: var(--e1); padding-top: var(--e1) }
+/* La lista es de «Solo los que marque»: va justo debajo de esa opción, sangrada. */
+.maq-proyectos { padding-left: var(--e6) }
 .maq-proyectos:empty { display: none }
+/* Lo que falta para aprobar, sin JS: sale mientras no haya ni «Todos» ni un proyecto marcado. */
+.maq-falta { display: none; margin: 0; color: var(--texto); font-weight: 600 }
+.maq-form:not(:has(input[name="alcance"][value="todo"]:checked, input[name="proyecto"]:checked)) .maq-falta { display: block }
 .maq-form .form-acciones { flex-wrap: wrap }
 .maq-anadir { margin-top: var(--e4); max-width: 28rem }
+/* En el teléfono los datos de la petición van en dos columnas, para que los proyectos no queden tan abajo. */
+@media (max-width: 560px) {
+  .oauth-datos.maq-datos { grid-template-columns: minmax(0, 8rem) minmax(0, 1fr); gap: var(--e2) var(--e3) }
+  .oauth-datos.maq-datos dd + dt { margin-top: 0 }
+  .maq-form { margin-top: var(--e5) }
+}

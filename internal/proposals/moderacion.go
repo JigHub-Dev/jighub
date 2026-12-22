@@ -107,6 +107,14 @@ func actorFor(ctx context.Context, u store.User) authz.Actor {
 }
 
 // Rewrite cambia el título o la descripción (nil: se queda) sin subir una versión: vale también en una propuesta cerrada. Lo
+type seenTitleKey struct{}
+
+// WithSeenTitle ata a Rewrite el título que la persona tenía delante: si ya es otro, devuelve conv.ErrStale y no toca nada. El
+// texto se ata con conv.WithSeenText.
+func WithSeenTitle(ctx context.Context, title string) context.Context {
+	return context.WithValue(ctx, seenTitleKey{}, title)
+}
+
 // hace quien la propuso o quien puede unir, mientras Moderated lo deje.
 func (s *Service) Rewrite(ctx context.Context, p store.Project, u store.User, number int, title, body *string) (Proposal, error) {
 	cur, err := s.Get(ctx, p, number)
@@ -125,6 +133,9 @@ func (s *Service) Rewrite(ctx context.Context, p store.Project, u store.User, nu
 	defer ver.Unlock()
 	if cur, err = s.Get(ctx, p, number); err != nil {
 		return Proposal{}, err
+	}
+	if seen, ok := ctx.Value(seenTitleKey{}).(string); ok && cur.Title != seen {
+		return Proposal{}, conv.ErrStale
 	}
 	sub, actor := Subject(s.cp(ctx, p), number), convActor(u)
 	if err := s.guard(ctx, sub, actor, true); err != nil {

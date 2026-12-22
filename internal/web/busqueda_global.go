@@ -1,6 +1,7 @@
 package web
 
 import (
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -23,6 +24,8 @@ const (
 	searchDiscsAll    = 25 // en su pestaña
 	searchDiscsTodo   = 6  // en «Todo»; el resto, tras el enlace «Ver las N discusiones»
 	searchTopicsTodo  = 12
+	searchWikiAll     = 25 // en su pestaña
+	searchWikiTodo    = 6
 )
 
 // DiscussionHitVM es una discusión en los resultados.
@@ -64,6 +67,33 @@ func (s *Server) searchDiscussionsAndTopics(r *http.Request, viewer *store.User,
 	vm.Topics, _ = s.com.SearchTopics(ctx, vm.Text, searchTopicsLimit)
 }
 
+// WikiHitVM es una página de wiki en los resultados.
+type WikiHitVM struct{ Href, Title, Where, Snippet string }
+
+// searchWiki busca vm.Text en las wikis de los proyectos que quien mira puede leer, en una sola consulta: de lo que no puede ver
+// no sale ni cuenta nada. Como en la propia wiki, hacen falta dos caracteres.
+func (s *Server) searchWiki(r *http.Request, viewer *store.User, vm *GlobalSearchVM) {
+	if len([]rune(vm.Text)) < 2 {
+		return
+	}
+	ctx := r.Context()
+	_, ids := s.visibleProjects(ctx, viewer)
+	limit := searchWikiAll
+	if vm.Kind == "todo" {
+		limit = searchWikiTodo
+	}
+	rows, err := s.q.SearchWikiAcross(ctx, store.SearchWikiAcrossParams{ProjectIds: ids, Needle: vm.Text, MaxRows: int32(limit)})
+	if err != nil {
+		slog.Warn("búsqueda global: wiki", "error", err)
+		return
+	}
+	for _, h := range rows {
+		vm.WikiTotal = int(h.Total)
+		vm.WikiHits = append(vm.WikiHits, WikiHitVM{Href: "/" + h.OrgSlug + "/" + h.ProjectSlug + "/wiki/" + h.Slug, Title: h.Title,
+			Where: ui.FullName(h.OrgSlug, h.ProjectSlug), Snippet: h.Snippet})
+	}
+}
+
 // capCount escribe un recuento acotado: «30+» si la lista llegó a su tope y puede haber más.
 func capCount(n, limit int) string {
 	if n >= limit {
@@ -88,9 +118,12 @@ func globalSearchTabs(vm GlobalSearchVM) []ui.TabItem {
 		{Key: "todo", Label: "Todo"},
 		{Key: "proyectos", Label: "Proyectos"},
 		{Key: "discusiones", Label: "Discusiones"},
+		{Key: "wiki", Label: "Wiki"},
 		{Key: "temas", Label: "Temas"},
 		{Key: "personas", Label: "Personas y agentes"},
 		{Key: "orgs", Label: "Organizaciones"},
+		{Key: "codigo", Label: "Código"},
+		{Key: "cambios", Label: "Cambios"},
 	}
 	for i := range tabs {
 		tabs[i].Href = searchHref(tabs[i].Key, vm.Text)
@@ -98,6 +131,12 @@ func globalSearchTabs(vm GlobalSearchVM) []ui.TabItem {
 			tabs[i].Href = withAgentsParam(tabs[i].Href, vm.AgentFilter.On)
 		}
 		tabs[i].Count = vm.Counts[tabs[i].Key]
+		if tabs[i].Key == "codigo" { // tiene su propia página, y no se cuenta: buscar en el código cuesta
+			tabs[i].Href = globalCodeHref(vm.Text)
+		}
+		if tabs[i].Key == "cambios" { // igual que Código (cambios_global.go)
+			tabs[i].Href = globalChangesHref(vm.Text)
+		}
 	}
 	return tabs
 }

@@ -1,13 +1,52 @@
--- Estadísticas del proyecto: consultas pesadas sobre el índice del tronco. Los días se cuentan en UTC.
+-- Estadísticas del proyecto (docs/diseno/ESTADISTICAS.md). Cada consulta lee como mucho un número fijo de filas por el
+-- índice, tenga el tronco los cambios que tenga. Los días se cuentan en UTC.
 
+-- El primer cambio del tronco: el @N más bajo, por la clave.
 -- name: StatsFirstTrunk :one
-SELECT min(landed_at)::timestamptz AS first_at FROM trunk_index WHERE project_id = $1;
+SELECT landed_at FROM trunk_index WHERE project_id = $1 ORDER BY tx LIMIT 1;
 
--- name: StatsLandsPorDia :many
-SELECT (landed_at AT TIME ZONE 'UTC')::date AS dia,
-       count(*)::int AS lands
-FROM trunk_index
-WHERE project_id = $1 AND landed_at >= $2 AND kind = 'land'
-GROUP BY 1
-ORDER BY 1;
+-- Las últimas `tope` entradas del tronco; quien llama descarta las anteriores al rango.
+-- name: StatsVentana :many
+SELECT tx, kind, of_tx, agent, human, landed_at FROM trunk_index
+WHERE project_id = $1 ORDER BY tx DESC LIMIT sqlc.arg(tope)::int;
 
+-- La cuenta de la persona de cada @N: la del autor o, si el autor es un agente, la de quien responde por él. Un perfil oculto
+-- no se nombra.
+-- name: StatsCuentas :many
+SELECT a.tx, (CASE WHEN u.kind = 'agent' THEN coalesce(r.handle, '') ELSE u.handle END)::text AS cuenta
+FROM change_authors a
+JOIN users u ON u.id = a.author_id
+LEFT JOIN users r ON r.id = u.responsible_user_id AND u.kind = 'agent'
+WHERE a.project_id = $1 AND a.tx = ANY(sqlc.arg(txs)::bigint[]) AND NOT coalesce(r.profile_hidden, u.profile_hidden);
+
+-- name: StatsPrimeraCorrida :one
+SELECT run_ms FROM verify_runs WHERE project_id = $1 ORDER BY run_ms LIMIT 1;
+
+-- name: StatsCorridasVerdes :many
+SELECT run_ms, duration_ms, tip FROM verify_runs
+WHERE project_id = $1 AND run_ms >= sqlc.arg(desde_ms)::bigint AND ok
+ORDER BY run_ms DESC LIMIT sqlc.arg(tope)::int;
+
+-- Carpetas (dos niveles) que tocó cada @N desde desde_tx. Lee como mucho `tope` filas, las más nuevas; `archivos` dice cuántas
+-- leyó de cada par, para saber si se llegó al tope.
+-- name: StatsRutas :many
+SELECT f.tx, (CASE WHEN f.path LIKE '%/%/%' THEN split_part(f.path, '/', 1) || '/' || split_part(f.path, '/', 2) || '/'
+              WHEN f.path LIKE '%/%' THEN split_part(f.path, '/', 1) || '/'
+              ELSE '(raíz)' END)::text AS ruta, count(*)::int AS archivos
+FROM (SELECT tx, path FROM path_touch WHERE path_touch.project_id = $1 AND tx >= sqlc.arg(desde_tx)::bigint
+      ORDER BY tx DESC LIMIT sqlc.arg(tope)::int) f
+GROUP BY 1, 2;
+
+-- name: StatsChoques :many
+SELECT agent, paths FROM land_clashes
+WHERE project_id = $1 AND at_ms >= sqlc.arg(desde_ms)::bigint
+ORDER BY at_ms DESC LIMIT sqlc.arg(tope)::int;
+
+-- name: RecordLandClash :exec
+INSERT INTO land_clashes (project_id, seq, at_ms, agent, paths) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING;
+
+-- name: TrimLandClashes :exec
+DELETE FROM land_clashes WHERE project_id = $1 AND at_ms < sqlc.arg(antes_ms)::bigint;
+
+-- name: LastLandClashSeq :one
+SELECT coalesce(max(seq), 0)::bigint AS seq FROM land_clashes WHERE project_id = $1;

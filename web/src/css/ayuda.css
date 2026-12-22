@@ -16,7 +16,9 @@
 .ayuda mark { background: var(--diff-coincide); color: var(--texto); border-radius: 3px; padding: 0 2px }
 
 .ayuda-cols { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: var(--e12); align-items: start }
-.ayuda-nav { position: sticky; top: 0; max-height: calc(100dvh - var(--alto-superior) - var(--e8)); overflow: auto; padding-bottom: var(--e4) }
+/* top y max-height descuentan el relleno de .pagina, arriba (e8) y abajo (e16): si no, el menú sube con el texto al empezar
+   y al llegar al final. El relleno lateral deja sitio al recuadro del tema actual, que overflow recortaba. */
+.ayuda-nav { position: sticky; top: var(--e8); max-height: calc(100dvh - var(--alto-superior) - var(--e8) - var(--e16)); overflow: auto; overscroll-behavior: contain; padding: 0 var(--e2) var(--e4); margin-inline: calc(-1 * var(--e2)) }
 .ayuda-nav ul { list-style: none; display: grid; gap: 1px; padding: 0 }
 .ayuda-nav-g { margin: var(--e5) 0 var(--e1); font-size: var(--t-micro); font-weight: 600; color: var(--texto-3) }
 .ayuda-nav-g:first-child { margin-top: 0 }
@@ -43,7 +45,7 @@
 
 @media (max-width: 900px) {
   .ayuda-cols { grid-template-columns: minmax(0, 1fr); gap: var(--e5) }
-  .ayuda-nav { position: static; max-height: none; overflow: visible }
+  .ayuda-nav { position: static; max-height: none; overflow: visible; padding-inline: 0; margin-inline: 0 }
   .ayuda-nav-det { display: block }
   .ayuda-nav-fija { display: none }
   .ayuda-indice { grid-template-columns: minmax(0, 1fr) }

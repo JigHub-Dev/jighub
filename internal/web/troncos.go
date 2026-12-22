@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/a-h/templ"
 
@@ -18,12 +19,13 @@ import (
 
 func init() {
 	for k, v := range map[string][2]string{
-		"tronco-creado":    {"ok", "Tronco creado."},
-		"tronco-cerrado":   {"ok", "Tronco cerrado: queda como historia, de solo lectura."},
-		"tronco-ajustes":   {"ok", "Ajustes de troncos guardados."},
-		"marcador-creado":  {"ok", "Marcador creado."},
-		"marcador-movido":  {"ok", "Marcador movido."},
-		"marcador-borrado": {"ok", "Marcador borrado. Su nombre no se vuelve a usar."},
+		"tronco-creado":         {"ok", "Tronco creado."},
+		"tronco-cerrado":        {"ok", "Tronco cerrado: queda como historia, de solo lectura."},
+		"tronco-ajustes":        {"ok", "Ajustes de troncos guardados."},
+		"marcador-creado":       {"ok", "Marcador creado."},
+		"marcador-movido":       {"ok", "Marcador movido."},
+		"marcador-borrado":      {"ok", "Marcador borrado. Su nombre no se vuelve a usar."},
+		"marcadores-protegidos": {"ok", "Marcadores protegidos guardados."},
 	} {
 		flashTexts[k] = v
 	}
@@ -38,6 +40,7 @@ func (s *Server) registerTroncos(p *http.ServeMux) {
 	p.HandleFunc("POST "+b+"/troncos/cerrar", s.project(s.writer(authz.ProjectLand, s.trunkClose)))
 	p.HandleFunc("POST "+b+"/troncos/ajustes", s.project(s.writer(authz.ProjectSettings, s.trunkSettings)))
 	p.HandleFunc("POST "+b+"/marcadores", s.project(s.writer(authz.ProjectLand, s.markerCreate)))
+	p.HandleFunc("POST "+b+"/marcadores/protegidos", s.project(s.writer(authz.ProjectSettings, s.protectedSave)))
 	p.HandleFunc("POST "+b+"/marcadores/mover", s.project(s.writer(authz.ProjectLand, s.markerMove)))
 	p.HandleFunc("POST "+b+"/marcadores/borrar", s.project(s.writer(authz.ProjectLand, s.markerDelete)))
 }
@@ -76,6 +79,7 @@ func (s *Server) markerChips(ctx context.Context, ref ProjectRef, st Status) map
 // MarkerRow es un marcador en la tabla. Si es móvil y ya se movió, By, At y Reason son los del último movimiento.
 type MarkerRow struct {
 	trunks.Marker
+	Guard     string // patrón que lo protege en jighub ("" ninguno)
 	Href      string
 	MovedFrom uint64 // @N donde estaba antes del último movimiento (0 = no se ha movido)
 }
@@ -109,11 +113,13 @@ type TrunksVM struct {
 	Sel      string // el tronco cuyos marcadores se enseñan ("principal" si no se pidió otro)
 	SelOpen  bool   // el tronco de los marcadores admite cambios (no está cerrado)
 	Markers  []MarkerRow
-	Grafts   []trunks.Graft // injertos que entraron a `principal`, los más recientes primero
-	CanLand  bool
-	CanSet   bool
-	Tip      uint64
-	Alert    string
+	// Protected son los patrones de nombres protegidos, uno por línea.
+	Protected string
+	Grafts    []trunks.Graft // injertos que entraron a `principal`, los más recientes primero
+	CanLand   bool
+	CanSet    bool
+	Tip       uint64
+	Alert     string
 	// Lo que se escribió en un formulario que falló.
 	FName, FPurpose, FOrigin, FMarker, FKind, FTx, FReason string
 	FKeep                                                  bool
@@ -164,8 +170,18 @@ func (s *Server) trunksRender(w http.ResponseWriter, r *http.Request, ref Projec
 		s.fail(w, r, http.StatusBadGateway, "No pudimos leer los marcadores", err.Error())
 		return
 	}
+	patterns, err := s.trunks.Protected(ctx, ref.Project.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los ajustes", err.Error())
+		return
+	}
+	vm.Protected = strings.Join(patterns, "\n")
 	for _, m := range ms {
-		vm.Markers = append(vm.Markers, s.markerRow(ctx, ref, vm.Sel, m))
+		row := s.markerRow(ctx, ref, vm.Sel, m)
+		if m.Kind != "auto" {
+			row.Guard, _ = trunks.ProtectedBy(patterns, m.Name)
+		}
+		vm.Markers = append(vm.Markers, row)
 	}
 	if len(vm.Trunks) > 0 {
 		vm.Grafts = vm.Trunks[0].GraftsIn
@@ -260,6 +276,22 @@ func (s *Server) trunkSettings(w http.ResponseWriter, r *http.Request, ref Proje
 		return
 	}
 	s.setFlash(w, "tronco-ajustes")
+	http.Redirect(w, r, ref.Base()+"/troncos", http.StatusSeeOther)
+}
+
+// protectedSave guarda los patrones protegidos (uno por línea o separados por comas).
+func (s *Server) protectedSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	written := r.FormValue("patrones")
+	list := strings.FieldsFunc(written, func(c rune) bool { return c == ',' || unicode.IsSpace(c) })
+	if _, err := s.trunks.SaveProtected(r.Context(), ref.Project, trunkActor(u), list); err != nil {
+		if !trunks.IsUserError(err) {
+			s.fail(w, r, http.StatusInternalServerError, "No se guardaron los ajustes", err.Error())
+			return
+		}
+		s.trunksRender(w, r, ref, &u, "", err.Error(), http.StatusUnprocessableEntity, func(v *TrunksVM) { v.Protected = written })
+		return
+	}
+	s.setFlash(w, "marcadores-protegidos")
 	http.Redirect(w, r, ref.Base()+"/troncos", http.StatusSeeOther)
 }
 

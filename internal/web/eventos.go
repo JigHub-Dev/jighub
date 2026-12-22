@@ -60,14 +60,17 @@ func (s *Server) eventsSSE(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		if !view.allowed() {
 			return
 		}
-		// Lo que solo anota el feed es para quien sondea la API: la web en vivo no lo anuncia.
-		evs, err := s.q.ListEventsAfter(ctx, store.ListEventsAfterParams{ProjectID: &p.ID, AfterID: last, SkipKinds: webhooks.FeedOnlyKinds(), MaxRows: 200})
+		// Lo que solo anota el feed es para quien sondea la API: la web en vivo no lo anuncia. El aviso de un filtro guardado es
+		// de una sola persona, y los de fallos de dependencias, de quien puede entrar cambios: este flujo lo lee quien puede
+		// leer el código, así que no se cuentan aquí.
+		skip := append(webhooks.FeedOnlyKinds(), string(notify.KindFilter), string(notify.KindLeak), string(notify.KindDependency))
+		evs, err := s.q.ListEventsAfter(ctx, store.ListEventsAfterParams{ProjectID: &p.ID, AfterID: last, SkipKinds: skip, MaxRows: 200})
 		if err != nil {
 			return
 		}
 		for _, ev := range evs {
-			if !view.member && ev.Kind == string(notify.KindApproval) {
-				last = ev.ID // a quien no es miembro no se le anuncia que hay una aprobación pendiente
+			if !view.member && (ev.Kind == string(notify.KindApproval) || ev.Kind == string(notify.KindDeployment)) {
+				last = ev.ID // a quien no es miembro no se le anuncia que hay una aprobación pendiente ni un despliegue
 				continue
 			}
 			var tx uint64

@@ -1,0 +1,208 @@
+package web
+
+import "jighub/internal/web/ui"
+
+templ mySubsView(vm MySubsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Mis suscripciones</h1>
+					<p>Los issues, propuestas y discusiones que sigues o silenciaste, lo más reciente primero. <a href="/ayuda/para-mirar#mis-suscripciones">Cómo funciona</a>.</p>
+				</div>
+			</header>
+			@mySubsSections(false)
+			if vm.Hidden > 0 {
+				<section class="seccion">
+					<p>{ vm.hiddenLine() } Sus avisos no te llegan.</p>
+					if vm.CanClean {
+						<p class="mut">Si es porque te falta entrar con el inicio de sesión de la organización o estás fuera de su red, no las quites: vuelven a salir solas.</p>
+						<form method="post" action="/avisos/suscripciones">
+							<input type="hidden" name="volver" value={ vm.Back }/>
+							<div class="form-acciones">
+								<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="limpiar">Quitarlas</button>
+							</div>
+						</form>
+					}
+				</section>
+			}
+			if len(vm.Projects) > 0 {
+				<form method="get" action="/avisos/suscripciones" class="form-acciones">
+					<label class="campo-fila">
+						<span>Proyecto</span>
+						<select name="proyecto">
+							<option value="">Todos</option>
+							for _, p := range vm.Projects {
+								<option value={ p } selected?={ vm.Project == p }>{ p }</option>
+							}
+						</select>
+					</label>
+					<label class="campo-fila">
+						<span>Estado</span>
+						<select name="estado">
+							<option value="">Todos</option>
+							<option value="subscribed" selected?={ vm.State == "subscribed" }>Siguiendo</option>
+							<option value="muted" selected?={ vm.State == "muted" }>Silenciados</option>
+						</select>
+					</label>
+					<label class="campo-fila">
+						<span>Motivo</span>
+						<select name="motivo">
+							<option value="">Todos</option>
+							for _, m := range mySubReasons {
+								<option value={ m.Key } selected?={ vm.Reason == m.Key }>{ m.Label }</option>
+							}
+						</select>
+					</label>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Filtrar", Type: "submit", Small: true})
+				</form>
+			}
+			if len(vm.Rows) == 0 {
+				if vm.filtered() {
+					@ui.EmptyState("Nada con ese filtro", "Prueba a quitar el proyecto, el estado o el motivo.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver todo", Href: "/avisos/suscripciones"}))
+				} else {
+					@ui.EmptyState("No sigues ningún issue, propuesta ni discusión", "Sigues un issue, una propuesta o una discusión al abrirlo, comentar, recibirlo asignado, que te mencionen, o desde su página.", nil)
+				}
+			} else {
+				<p class="mut">{ vm.totalLine() }</p>
+				<form method="post" action="/avisos/suscripciones">
+					<input type="hidden" name="volver" value={ vm.Back }/>
+					<ul class="avisos" role="list">
+						for _, row := range vm.Rows {
+							<li class="aviso">
+								<div class="aviso-enlace">
+									<label class="marca-fila">
+										<input type="checkbox" name="s" value={ row.Value }/>
+										<span>Marcar { row.What } de { row.Project }</span>
+									</label>
+									if row.Href != "" {
+										<a href={ templ.SafeURL(row.Href) }>
+											if row.Title != "" {
+												{ row.Title }
+											} else {
+												Abrir
+											}
+										</a>
+									} else if row.Missing != "" {
+										<span class="mut">{ row.Missing }</span>
+									}
+									<span class="mut">
+										{ row.State } · motivo: { row.Reason } ·
+										@ui.TimeEl(row.At)
+									</span>
+								</div>
+							</li>
+						}
+					</ul>
+					<div class="form-acciones">
+						<button class="btn btn-secundario" type="submit" name="accion" value="quitar">Dejar de seguir</button>
+						<button class="btn btn-fantasma" type="submit" name="accion" value="silenciar">Silenciar</button>
+					</div>
+					<p class="mut">«Dejar de seguir» quita la fila, también un silencio: la sigues otra vez si comentas, te la asignan o te mencionan. «Silenciar» no se deshace solo.</p>
+				</form>
+			}
+			if vm.Prev != "" || vm.Next != "" {
+				<nav class="form-acciones" aria-label="Páginas">
+					if vm.Prev != "" {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Icon: "arrow-left", Small: true, Href: vm.Prev})
+					}
+					if vm.Next != "" {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Icon: "arrow-right", Small: true, Href: vm.Next})
+					}
+				</nav>
+			}
+		</div>
+	}
+}
+
+// mySubsSections son las dos secciones de «Mis suscripciones».
+templ mySubsSections(projects bool) {
+	<nav class="form-acciones" aria-label="Qué sigues">
+		<a
+			href="/avisos/suscripciones"
+			if !projects {
+				aria-current="page"
+			}
+		>Issues y propuestas</a>
+		<a
+			href="/avisos/suscripciones/proyectos"
+			if projects {
+				aria-current="page"
+			}
+		>Proyectos</a>
+	</nav>
+}
+
+templ myWatchesView(vm MyWatchesVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Proyectos que observas</h1>
+					<p>Los proyectos enteros que sigues y cuánto te avisa cada uno. <a href="/ayuda/para-mirar#mis-suscripciones">Cómo funciona</a>.</p>
+				</div>
+			</header>
+			@mySubsSections(true)
+			if vm.Hidden > 0 {
+				<section class="seccion">
+					<p>{ vm.hiddenLine() }</p>
+					if vm.CanClean {
+						<p class="mut">Si es porque te falta entrar con el inicio de sesión de la organización o estás fuera de su red, no los quites: vuelven a salir solos.</p>
+						<form method="post" action="/avisos/suscripciones/proyectos">
+							<input type="hidden" name="volver" value={ vm.Back }/>
+							<div class="form-acciones">
+								<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="limpiar">Quitarlos</button>
+							</div>
+						</form>
+					}
+				</section>
+			}
+			if len(vm.Rows) == 0 {
+				@ui.EmptyState("No observas ningún proyecto", "Se empieza a observar desde la página de cada proyecto.", nil)
+			} else {
+				<p class="mut">{ vm.totalLine() }</p>
+				<form method="post" action="/avisos/suscripciones/proyectos">
+					<input type="hidden" name="volver" value={ vm.Back }/>
+					<ul class="avisos" role="list">
+						for _, row := range vm.Rows {
+							<li class="aviso">
+								<div class="aviso-enlace">
+									<label class="marca-fila">
+										<input type="checkbox" name="p" value={ row.Value }/>
+										<span>Marcar { row.Project }</span>
+									</label>
+									<a href={ templ.SafeURL(row.Href) }>{ row.Project }</a>
+									<span class="mut">Nivel: { row.Level }</span>
+								</div>
+							</li>
+						}
+					</ul>
+					<div class="form-acciones">
+						<label class="campo-fila">
+							<span>Nivel</span>
+							<select name="nivel">
+								<option value="">Elegir…</option>
+								for _, l := range myWatchLevels {
+									<option value={ l.Key }>{ l.Label }</option>
+								}
+							</select>
+						</label>
+						<button class="btn btn-secundario" type="submit" name="accion" value="nivel">Cambiar nivel</button>
+						<button class="btn btn-fantasma" type="submit" name="accion" value="dejar">Dejar de observar</button>
+					</div>
+					<p class="mut">«Dejar de observar» conserva el nivel de avisos, que se cambia en <a href="/ajustes/avisos">Ajustes → Avisos</a>.</p>
+				</form>
+			}
+			if vm.Prev != "" || vm.Next != "" {
+				<nav class="form-acciones" aria-label="Páginas">
+					if vm.Prev != "" {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Icon: "arrow-left", Small: true, Href: vm.Prev})
+					}
+					if vm.Next != "" {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Icon: "arrow-right", Small: true, Href: vm.Next})
+					}
+				</nav>
+			}
+		</div>
+	}
+}

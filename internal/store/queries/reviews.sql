@@ -53,10 +53,10 @@ UPDATE review_requests SET state = 'done', closed_at = now(), closed_by = $4, re
 WHERE project_id = $1 AND tx = $2 AND lower(requested_name) = lower($3) AND state = 'pending' RETURNING *;
 
 -- name: InsertReviewRequestNotice :exec
-INSERT INTO conv_notices (recipient_user_id, recipient_agent, project_id, kind, subject_kind, subject_key, from_name, excerpt, request_id, mail_pending, stranger)
+INSERT INTO conv_notices (recipient_user_id, recipient_agent, project_id, kind, subject_kind, subject_key, from_name, excerpt, request_id, mail_pending, stranger, mail_capped)
 VALUES (sqlc.narg(recipient_user_id)::uuid, sqlc.narg(recipient_agent)::text, sqlc.arg(project_id)::uuid, 'review_request', 'land',
     sqlc.arg(subject_key)::text, sqlc.arg(from_name)::text, sqlc.arg(excerpt)::text, sqlc.narg(request_id)::uuid,
-    NOT sqlc.arg(quiet)::boolean, sqlc.arg(stranger)::boolean);
+    NOT sqlc.arg(quiet)::boolean, sqlc.arg(stranger)::boolean, sqlc.arg(quiet)::boolean);
 
 -- name: MarkReviewRequestNoticesRead :exec
 UPDATE conv_notices SET read_at = now() WHERE request_id = $1 AND read_at IS NULL;
@@ -82,7 +82,63 @@ SELECT path, diff_hash FROM file_views WHERE user_id = $1 AND project_id = $2 AN
 -- name: CountFileViews :one
 SELECT count(*)::bigint FROM file_views WHERE user_id = $1 AND project_id = $2 AND tx = $3;
 
--- name: ReviewsSize :one
--- Lo que pesan las revisiones de un cambio, sin leerlas: con eso se aparta la memoria antes.
-SELECT COALESCE(sum(octet_length(body) + octet_length(resolution)), 0)::bigint AS bytes, count(*)::bigint AS entries
-FROM land_reviews WHERE project_id = $1 AND tx = $2;
+-- name: PageReviewIDs :many
+-- Qué revisiones de un cambio enseña la pestaña, sin leer sus textos: las primeras (head), las últimas (tail), el tramo
+-- (skip, skip+span], la de focus y los reparos abiertos más nuevos (opens).
+SELECT x.id::uuid AS id, x.pos::bigint AS pos
+FROM (
+    SELECT r.id, (r.state = 'concern' AND r.resolved_at IS NULL) AS open,
+        row_number() OVER (ORDER BY r.created_at, r.id) AS pos,
+        count(*) OVER () AS total,
+        count(*) FILTER (WHERE r.state = 'concern' AND r.resolved_at IS NULL) OVER (ORDER BY r.created_at DESC, r.id DESC) AS open_rank
+    FROM land_reviews r
+    WHERE r.project_id = sqlc.arg(project_id)::uuid AND r.tx = sqlc.arg(tx)::bigint
+) x
+WHERE x.pos <= sqlc.arg(head)::bigint OR x.pos > x.total - sqlc.arg(tail)::bigint
+   OR (x.pos > sqlc.arg(skip)::bigint AND x.pos <= sqlc.arg(skip)::bigint + sqlc.arg(span)::bigint)
+   OR x.id = sqlc.arg(focus)::uuid OR (x.open AND x.open_rank <= sqlc.arg(opens)::bigint)
+ORDER BY x.pos;
+
+-- name: ReviewsAfter :many
+-- Las revisiones que siguen a after (de la más vieja a la más nueva), sin leer sus textos: la lista de la API.
+SELECT r.id::uuid AS id, (octet_length(r.body) + octet_length(r.resolution))::bigint AS bytes
+FROM land_reviews r
+LEFT JOIN land_reviews a ON a.id = sqlc.narg(after)::uuid
+WHERE r.project_id = sqlc.arg(project_id)::uuid AND r.tx = sqlc.arg(tx)::bigint
+  AND (a.id IS NULL OR r.created_at > a.created_at OR (r.created_at = a.created_at AND r.id > a.id))
+ORDER BY r.created_at, r.id
+LIMIT sqlc.arg(n)::int;
+
+-- name: ListReviewsByID :many
+SELECT * FROM land_reviews
+WHERE project_id = sqlc.arg(project_id)::uuid AND tx = sqlc.arg(tx)::bigint AND id = ANY(sqlc.arg(ids)::uuid[])
+ORDER BY created_at, id;
+
+-- name: ReviewerNames :many
+SELECT DISTINCT lower(reviewer_name)::text AS name FROM land_reviews
+WHERE project_id = sqlc.arg(project_id)::uuid AND tx = sqlc.arg(tx)::bigint;
+
+-- name: ReviewCopies :many
+-- Las revisiones que ya tienen copia en esas notas de jig, o que ids nombra, sin sus textos.
+SELECT id, reviewer_name, state, resolved_at, jig_note_id FROM land_reviews
+WHERE project_id = sqlc.arg(project_id)::uuid AND tx = sqlc.arg(tx)::bigint
+  AND (jig_note_id = ANY(sqlc.arg(notes)::text[]) OR id = ANY(sqlc.arg(ids)::uuid[]));
+
+-- name: TrunkTxsByReview :many
+-- Los @N hasta upto en ese estado de revisión (review.Summary.State), los más nuevos primero.
+SELECT t.tx FROM trunk_index t
+LEFT JOIN LATERAL (
+    SELECT count(*) FILTER (WHERE r.state = 'ok') AS ok,
+           count(*) FILTER (WHERE r.state = 'concern' AND r.resolved_at IS NULL) AS open,
+           count(*) FILTER (WHERE r.state = 'concern' AND r.resolved_at IS NOT NULL AND NOT r.by_party) AS resolved
+    FROM land_reviews r WHERE r.project_id = t.project_id AND r.tx = t.tx
+) s ON true
+WHERE t.project_id = sqlc.arg(project_id)::uuid AND t.tx <= sqlc.arg(upto)::bigint
+  AND sqlc.arg(want)::text = CASE
+        WHEN s.open > 0 THEN 'con-reparos'
+        WHEN s.ok > 0 THEN 'revisado'
+        WHEN s.resolved > 0 THEN 'reparos-resueltos'
+        ELSE 'sin-revisar'
+      END
+ORDER BY t.tx DESC
+LIMIT sqlc.arg(n)::int;

@@ -3,22 +3,23 @@ package web
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"path"
-	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
+	"jighub/internal/codesearch"
 	"jighub/internal/highlight"
 	"jighub/internal/jobs"
-	"jighub/internal/obs"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/tope"
 )
 
 // Navegación de símbolos: esquema de un archivo, ir a la definición de un nombre, referencias y búsqueda de símbolos por nombre.
@@ -30,10 +31,24 @@ import (
 // búsqueda exacta con trigramas (docs/PETICIONES-A-JIG.md).
 
 func (s *Server) routesSimbolos(p *http.ServeMux) {
-	p.HandleFunc("GET /{org}/{proj}/simbolos", s.project(s.symbolsPage))
-	p.HandleFunc("GET /{org}/{proj}/simbolos/archivo/{path...}", s.project(s.symbolsOutline))
-	p.HandleFunc("GET /{org}/{proj}/simbolos/definiciones", s.project(s.symbolsDefs))
-	p.HandleFunc("GET /{org}/{proj}/simbolos/referencias", s.project(s.symbolsRefs))
+	p.HandleFunc("GET /{org}/{proj}/simbolos", s.symGate(s.project(s.symbolsPage)))
+	p.HandleFunc("GET /{org}/{proj}/simbolos/archivo/{path...}", s.symGate(s.project(s.symbolsOutline)))
+	p.HandleFunc("GET /{org}/{proj}/simbolos/definiciones", s.symGate(s.project(s.symbolsDefs)))
+	p.HandleFunc("GET /{org}/{proj}/simbolos/referencias", s.symGate(s.project(s.symbolsRefs)))
+	p.HandleFunc("GET /{org}/{proj}/simbolos/nombres", s.symGate(s.project(s.symbolsNames)))
+}
+
+// symGate es la memoria de una consulta de símbolos. Sin sesión hace la misma cola que la búsqueda de texto (una por
+// dirección y con su fondo de memoria), también la página sin nada que buscar, que puede indexar al vuelo.
+func (s *Server) symGate(next http.Handler) http.HandlerFunc {
+	heavy := s.heavy(fixed(symbolsMemory), next)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, _, anon := tope.Who(r.Context()); anon {
+			s.visitorSearch(w, r, next)
+			return
+		}
+		heavy(w, r)
+	}
 }
 
 func (s *Server) symService() *symbols.Service { return &symbols.Service{Q: s.q, JD: s.jd} }
@@ -46,6 +61,7 @@ const (
 	symSearchLimit  = 100
 	symEnsureFiles  = 80
 	symEnsureBudget = 4 * time.Second
+	symbolsMemory   = 32 << 20 // leer y analizar unos pocos archivos de 1 MiB a la vez
 )
 
 var symKindLabels = map[string]string{
@@ -73,6 +89,7 @@ type SymRow struct {
 	Scope     string
 	Sig       string
 	Href      string
+	Why       *SymWhy // último cambio que escribió la definición (solo en el panel)
 }
 
 // symEnv reúne lo que comparten las rutas de símbolos: el proyecto y el @N que se mira.
@@ -144,7 +161,7 @@ func (s *Server) symEnsure(ctx context.Context, p store.Project, tx uint64, maxF
 }
 
 // symRows convierte definiciones en filas con su enlace permanente. Con `here` (ruta del archivo que se está mirando) las del mismo
-// archivo enlazan a la línea de la misma página y van primero.
+// archivo enlazan a la línea de la misma página.
 func (e symEnv) rows(defs []symbols.Def, here string) []SymRow {
 	out := make([]SymRow, 0, len(defs))
 	for _, d := range defs {
@@ -155,26 +172,7 @@ func (e symEnv) rows(defs []symbols.Def, here string) []SymRow {
 		out = append(out, SymRow{Name: d.Name, Kind: d.Kind, KindLabel: symKindLabel(d.Kind), Lang: d.Lang, LangLabel: symbols.LangLabel(d.Lang),
 			Path: d.Path, Line: d.Line, Scope: d.Scope, Sig: d.Sig, Href: href})
 	}
-	if here != "" {
-		sort.SliceStable(out, func(i, j int) bool { return (out[i].Path == here) && (out[j].Path != here) })
-	}
 	return out
-}
-
-// validName acepta un identificador de programa (lo que puede llevar `data-sim` o ir en `nombre=`).
-func validName(s string) bool {
-	if s == "" || len(s) > 120 || !utf8.ValidString(s) {
-		return false
-	}
-	for i, r := range s {
-		switch {
-		case r == '_' || r == '$' || r == '~' || unicode.IsLetter(r):
-		case i > 0 && (unicode.IsDigit(r) || r == '?' || r == '!'):
-		default:
-			return false
-		}
-	}
-	return true
 }
 
 // ---------- definiciones ----------
@@ -199,14 +197,17 @@ func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref Project
 		return
 	}
 	name := r.URL.Query().Get("nombre")
-	if !validName(name) {
+	if !symbols.ValidName(name) {
 		s.fail(w, r, http.StatusBadRequest, "Ese nombre no es un identificador", "Los símbolos son nombres de programa: letras, dígitos y guion bajo.")
 		return
 	}
 	here, _ := cleanPath(r.URL.Query().Get("desde"))
+	near := symNear(r, here)
 	ctx := r.Context()
 	left, pathsOK := s.symEnsure(ctx, ref.Project, e.tx, symEnsureFiles)
-	defs, err := s.symService().Defs(ctx, ref.Project, e.tx, name, symMaxDefs+1)
+	fctx, stop := symDeadline(ctx)
+	defer stop()
+	defs, err := s.symService().Defs(fctx, ref.Project, e.tx, name, symMaxDefs+1)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el índice de símbolos", err.Error())
 		return
@@ -215,10 +216,25 @@ func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref Project
 	if len(defs) > symMaxDefs {
 		vm.More, defs = true, defs[:symMaxDefs]
 	}
+	symbols.Rank(defs, near) // candidatas: se ordenan por cercanía y se enseñan todas
+	dctx, cancel := symDeadline(ctx)
+	defer cancel()
+	why := s.symService().Why(dctx, ref.Project, defs)
 	vm.Rows = e.rows(defs, here)
+	var motives []*string
+	for i := range vm.Rows {
+		if why[i] != nil {
+			vm.Rows[i].Why = e.why(*why[i])
+			motives = append(motives, &vm.Rows[i].Why.Motive)
+		}
+	}
+	s.titleMotives(ctx, ref.Project.ID, motives...)
 	q := url.Values{"nombre": {name}, "en": {at(e.tx)}}
 	if here != "" {
 		q.Set("desde", here)
+	}
+	if near != here {
+		q.Set("cerca", near)
 	}
 	vm.RefsURL = ref.Base() + "/simbolos/referencias?" + q.Encode()
 	vm.SymURL = ref.Base() + "/simbolos?q=" + url.QueryEscape(name) + "&en=" + at(e.tx)
@@ -242,6 +258,7 @@ type SymRefFileVM struct {
 	Occ   []SymOccVM
 	Count int
 	More  int
+	Why   *SymWhy // último cambio del archivo
 }
 
 // SymRefsVM es el contenido de «Referencias».
@@ -263,95 +280,160 @@ func (s *Server) symbolsRefs(w http.ResponseWriter, r *http.Request, ref Project
 		return
 	}
 	name := r.URL.Query().Get("nombre")
-	if !validName(name) {
+	if !symbols.ValidName(name) {
 		s.fail(w, r, http.StatusBadRequest, "Ese nombre no es un identificador", "Los símbolos son nombres de programa: letras, dígitos y guion bajo.")
 		return
 	}
 	here, _ := cleanPath(r.URL.Query().Get("desde"))
-	vm := s.symRefs(r.Context(), e, name, here)
+	vm := s.symRefs(r.Context(), e, name, here, symNear(r, here))
 	s.render(w, r, http.StatusOK, symRefsFragment(vm))
 }
 
-// symRefs busca las apariciones de la palabra completa en el árbol de @N: primero los archivos que la contienen (índice invertido),
-// luego sus líneas leyendo cada archivo una sola vez (se guarda por versión, que es inmutable).
-func (s *Server) symRefs(ctx context.Context, e symEnv, name, here string) SymRefsVM {
+// symNear es el archivo desde el que se pregunta, para ordenar: el que se mira (`desde`) o, en un diff, el de la línea
+// pulsada (`cerca`).
+func symNear(r *http.Request, here string) string {
+	if here != "" {
+		return here
+	}
+	near, _ := cleanPath(r.URL.Query().Get("cerca"))
+	return near
+}
+
+// symDeadline acota lo que se lee de jig para una respuesta: una visita sin cuenta, lo mismo que en la búsqueda de texto.
+func symDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	d := 8 * time.Second
+	if _, _, anon := tope.Who(ctx); anon {
+		d = codesearch.VisitorSearchTime
+	}
+	return context.WithTimeout(ctx, d)
+}
+
+// symRefs busca las apariciones de la palabra completa en el árbol de @N. Lo leído de cada versión se recuerda (es inmutable).
+func (s *Server) symRefs(ctx context.Context, e symEnv, name, here, near string) SymRefsVM {
 	p := e.ref.Project
 	vm := SymRefsVM{Name: name, At: e.tx, TextURL: e.ref.Base() + "/buscar?modo=texto&pal=1&q=" + url.QueryEscape(name) + "&en=" + at(e.tx)}
 	svc := s.symService()
 	_, pathsOK := s.symEnsure(ctx, p, e.tx, symEnsureFiles)
 	vm.Paths = !pathsOK
-	files, err := svc.RefFiles(ctx, p, e.tx, name, symMaxRefFiles+1)
+	dctx, cancel := symDeadline(ctx)
+	defer cancel()
+	refs, err := svc.References(dctx, p, e.tx, name, near, symbols.RefLimits{Files: symMaxRefFiles, PerFile: symMaxPerFile, Total: symMaxRefTotal},
+		func(f symbols.RefFile) (symbols.Uses, error) {
+			return memo(s.cache, fmt.Sprintf("symocc:%s:%d:%s:%s", jigKey(p), f.Tx, f.Path, name), forever, func() (symbols.Uses, error) {
+				// la carga la esperan todos los que preguntan lo mismo: no lleva el plazo corto de quien llegó primero
+				lctx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+				defer stop()
+				return svc.Occurrences(lctx, p, f, name)
+			})
+		})
 	if err != nil {
 		vm.Err = "No pudimos leer el índice de referencias."
 		return vm
 	}
-	if len(files) > symMaxRefFiles {
-		vm.MoreFiles, files = true, files[:symMaxRefFiles]
+	vm.Total, vm.MoreFiles, vm.Capped = refs.Total, refs.MoreFiles, refs.Capped
+	txs := make([]uint64, len(refs.Files))
+	for i, f := range refs.Files {
+		txs[i] = f.Tx
 	}
-	if here != "" {
-		sort.SliceStable(files, func(i, j int) bool { return files[i].Path == here && files[j].Path != here })
+	changes, err := svc.Changes(ctx, p, txs)
+	if err != nil {
+		slog.WarnContext(ctx, "símbolos: usos sin su último cambio", "error", err)
 	}
-	defs, _ := svc.Defs(ctx, p, e.tx, name, 300)
-	isDef := map[string]bool{}
-	for _, d := range defs {
-		isDef[d.Path+":"+strconv.Itoa(d.Line)] = true
-	}
-	type found struct {
-		occ []symbols.Occurrence
-		err error
-	}
-	res := make([]found, len(files))
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 6)
-	for i, f := range files {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			defer obs.Rescue("web.simbolos", &res[i].err)
-			occ, err := memo(s.cache, fmt.Sprintf("symocc:%s:%d:%s:%s", jigKey(p), f.Tx, f.Path, name), forever, func() ([]symbols.Occurrence, error) {
-				return svc.Occurrences(ctx, p, f, name)
-			})
-			res[i] = found{occ, err}
-		}()
-	}
-	wg.Wait()
-	failed := false
-	for i, f := range files {
-		if res[i].err != nil { // no se da la lista por completa
-			failed, vm.MoreFiles = true, true
-			continue
+	for _, f := range refs.Files {
+		fv := SymRefFileVM{Path: f.Path, Href: e.links.PermaFile(f.Path), Count: f.Count, More: f.More}
+		if c, ok := changes[f.Tx]; ok {
+			fv.Why = e.why(c)
 		}
-		if len(res[i].occ) == 0 {
-			continue
-		}
-		fv := SymRefFileVM{Path: f.Path, Href: e.links.PermaFile(f.Path), Count: len(res[i].occ)}
-		for _, o := range res[i].occ {
-			if vm.Total >= symMaxRefTotal {
-				vm.Capped = true
-				fv.More++
-				continue
-			}
-			if len(fv.Occ) >= symMaxPerFile {
-				fv.More++
-				continue
-			}
+		for _, o := range f.Lines {
 			href := fv.Href + "#L" + strconv.Itoa(o.Line)
 			if here != "" && f.Path == here {
 				href = "#L" + strconv.Itoa(o.Line)
 			}
-			fv.Occ = append(fv.Occ, SymOccVM{Line: o.Line, Text: o.Text, Href: href, IsDef: isDef[f.Path+":"+strconv.Itoa(o.Line)]})
-			vm.Total++
+			fv.Occ = append(fv.Occ, SymOccVM{Line: o.Line, Text: o.Text, Href: href, IsDef: o.IsDef})
 		}
-		if len(fv.Occ) > 0 {
-			vm.Files = append(vm.Files, fv)
-		}
+		vm.Files = append(vm.Files, fv)
 	}
-	if failed && len(vm.Files) == 0 {
+	s.titleMotives(ctx, p.ID, motiveFields(vm.Files, func(f *SymRefFileVM) *string {
+		if f.Why == nil {
+			return new(string)
+		}
+		return &f.Why.Motive
+	})...)
+	if refs.Failed && len(vm.Files) == 0 {
 		vm.Err = "No pudimos leer los archivos donde aparece. Vuelve a cargar en unos segundos."
 	}
 	return vm
+}
+
+// SymWhy es el último cambio de una definición (o de un archivo), listo para pintar.
+type SymWhy struct {
+	Tx        uint64
+	Href      string
+	Agent     string
+	Human     string
+	Motive    string
+	At        time.Time
+	WholeFile bool
+}
+
+func (e symEnv) why(c symbols.Change) *SymWhy {
+	return &SymWhy{Tx: c.Tx, Href: txHref(e.ref.Base(), c.Tx), Agent: c.Agent, Human: c.Human, Motive: c.Motive, At: c.At, WholeFile: c.WholeFile}
+}
+
+// ---------- nombres pulsables del diff ----------
+
+// symNamesMax son los nombres distintos de un archivo por los que se pregunta.
+const symNamesMax = 3000
+
+// symbolsNames dice qué nombres de un archivo tienen definición en el proyecto: la isla del diff los hace pulsables. Sin el
+// archivo (borrado en este @N, binario, otro lenguaje) la respuesta va vacía: no es un error.
+func (s *Server) symbolsNames(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	e, ok := s.symFor(w, r, ref)
+	if !ok {
+		return
+	}
+	out := struct {
+		Names []string `json:"names"`
+		Lang  string   `json:"lang,omitempty"` // con él, la isla salta comentarios y cadenas
+	}{Names: []string{}}
+	rel, err := cleanPath(r.URL.Query().Get("ruta"))
+	lang := symbols.LangOf(rel)
+	ctx := r.Context()
+	p := ref.Project
+	if err != nil || rel == "" || lang == "" || !s.ensurePaths(ctx, p, e.tx) {
+		s.writeJSON(w, http.StatusOK, out)
+		return
+	}
+	info, err := s.catMemo(ctx, p, e.tx, rel)
+	if err != nil || info.Size > symbols.MaxBytes {
+		s.writeJSON(w, http.StatusOK, out)
+		return
+	}
+	data, _, err := s.readMemo(ctx, p, e.tx, rel, symbols.MaxBytes, info.Hash, info.Size)
+	if err != nil || symbols.Skip(rel, data) != "" {
+		s.writeJSON(w, http.StatusOK, out)
+		return
+	}
+	out.Lang = lang
+	names := symbols.WordsIn(lang, data)
+	if len(names) > symNamesMax {
+		names = names[:symNamesMax]
+	}
+	if s.jobs == nil {
+		s.symEnsure(ctx, p, e.tx, symEnsureFiles)
+	}
+	s.kickSymbols(ctx, p, e.tx)
+	known, err := s.symService().Known(ctx, p, e.tx, names)
+	if err != nil {
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": "No pudimos leer el índice de símbolos."})
+		return
+	}
+	for _, n := range names {
+		if known[n] && symbols.ValidName(n) {
+			out.Names = append(out.Names, n)
+		}
+	}
+	s.writeJSON(w, http.StatusOK, out)
 }
 
 // ---------- esquema de un archivo ----------
@@ -463,6 +545,7 @@ type SymbolsVM struct {
 	Kinds    []SymOpt
 	Langs    []SymOpt
 	Filtered bool
+	Cover    symbols.Coverage // lo que se saltó o quedó fuera: se dice
 }
 
 func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -508,6 +591,12 @@ func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref Project
 	left, pathsOK := s.symEnsure(ctx, ref.Project, e.tx, symEnsureFiles)
 	vm.Left, vm.Paths = left, !pathsOK
 	svc := s.symService()
+	cover := func() (symbols.Coverage, error) { return svc.CoverageAt(ctx, ref.Project, e.tx) }
+	if left == 0 && pathsOK {
+		vm.Cover, _ = memo(s.cache, fmt.Sprintf("symcov:%s:%d", jigKey(ref.Project), e.tx), 5*time.Minute, cover)
+	} else {
+		vm.Cover, _ = cover()
+	}
 	// Contar todas las definiciones cuesta ~100 ms en un proyecto grande: con el índice completo, un @N ya no cambia.
 	totals := func() (symbols.Totals, error) { return svc.TotalsAt(ctx, ref.Project, e.tx) }
 	if left == 0 && pathsOK {
@@ -516,7 +605,9 @@ func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref Project
 		vm.Totals, _ = totals()
 	}
 	if text != "" {
-		defs, err := svc.Search(ctx, ref.Project, e.tx, symbols.Query{Text: text, Contains: vm.Contains, Kinds: kinds, Langs: langs, Limit: symSearchLimit + 1})
+		dctx, cancel := symDeadline(ctx)
+		defer cancel()
+		defs, err := svc.Search(dctx, ref.Project, e.tx, symbols.Query{Text: text, Contains: vm.Contains, Kinds: kinds, Langs: langs, Limit: symSearchLimit + 1})
 		if err != nil {
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos buscar símbolos", err.Error())
 			return
@@ -531,7 +622,7 @@ func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref Project
 			}
 		}
 		if vm.Exact != "" {
-			refs := s.symRefs(ctx, e, vm.Exact, "")
+			refs := s.symRefs(ctx, e, vm.Exact, "", "")
 			vm.Refs = &refs
 		}
 	}
@@ -588,6 +679,12 @@ func (s *Server) linkSymbols(ctx context.Context, p store.Project, vm *FileVM, d
 	if s.jobs == nil { // sin cola de trabajos (pruebas, instalaciones mínimas) se indexa lo que falte en la propia petición, con tope
 		s.symEnsure(ctx, p, vm.Ref.Tx, symEnsureFiles)
 	}
+	// Recién importado solo se enlazan los nombres de este archivo, y se dice. Contar lo que falta recorre el índice de rutas:
+	// va con tope (si no llega, la página no dice nada) y, entero el @N, no se vuelve a contar.
+	cctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	left, pathsOK := s.symEnsure(cctx, p, vm.Ref.Tx, 0)
+	cancel()
+	vm.SymsPending = left > 0 || !pathsOK
 	known, err := svc.Known(ctx, p, vm.Ref.Tx, names)
 	if err != nil || len(known) == 0 {
 		s.kickSymbols(ctx, p, vm.Ref.Tx)
@@ -603,6 +700,13 @@ func (s *Server) linkSymbols(ctx context.Context, p store.Project, vm *FileVM, d
 	})
 	s.kickSymbols(ctx, p, vm.Ref.Tx)
 	return out
+}
+
+// enqueueSymbols deja a la cola lo que falte del índice de un @N (la API, que no tiene la cola).
+func (s *Server) enqueueSymbols(ctx context.Context, projectID uuid.UUID, tx uint64) {
+	if s.jobs != nil {
+		_ = jobs.EnqueueSymbols(ctx, s.jobs, projectID, tx)
+	}
 }
 
 // kickSymbols pide indexar en segundo plano lo que falte de @tx (una vez cada 30 s por proyecto y @N). Si falta algo lo mira el

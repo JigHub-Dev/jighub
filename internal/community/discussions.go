@@ -80,6 +80,8 @@ type NewDiscussion struct {
 	PollOptions []string
 	// BodyBytes es lo que medirá el texto, para los topes de escritura.
 	BodyBytes int
+	// Release es la versión publicada que anuncia (discusion_de_version.go); cero: ninguna.
+	Release uuid.UUID
 }
 
 // OpenDiscussion crea la discusión (sin su cuerpo: el texto largo es la descripción de su conversación). Aplica el bloqueo del
@@ -119,6 +121,9 @@ func (s *Service) OpenDiscussion(ctx context.Context, in NewDiscussion) (store.D
 	}
 	if cat.Kind == CatAnnouncement && !in.IsMaintainer {
 		return store.Discussion{}, userError("los anuncios los abre quien mantiene el proyecto")
+	}
+	if in.Release != uuid.Nil && cat.Kind != CatAnnouncement {
+		return store.Discussion{}, userError("la discusión de una versión va en los anuncios")
 	}
 	if !in.IsMaintainer {
 		quotas, _, err := s.QuotasOf(ctx, in.Author)
@@ -161,8 +166,16 @@ func (s *Service) OpenDiscussion(ctx context.Context, in NewDiscussion) (store.D
 		out, err = q.CreateDiscussion(ctx, store.CreateDiscussionParams{
 			ProjectID: in.Project.ID, Number: n, CategoryID: cat.ID, Title: title, AuthorID: &in.Author.ID, AuthorName: in.Author.Handle,
 		})
-		if err != nil || len(options) == 0 {
+		if err != nil {
 			return err
+		}
+		if in.Release != uuid.Nil {
+			if err := linkRelease(ctx, q, out.ID, in.Release); err != nil {
+				return err
+			}
+		}
+		if len(options) == 0 {
+			return nil
 		}
 		if err := q.MarkDiscussionPoll(ctx, out.ID); err != nil {
 			return err

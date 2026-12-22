@@ -37,9 +37,14 @@ func (s *Server) SetMail(on bool) { s.vivo.mail = on }
 func (s *Server) SetVivo(h *notify.Hub, b *live.Bus, w *live.Watcher) {
 	s.vivo.hub, s.vivo.bus, s.vivo.watch = h, b, w
 	s.props.SetHub(h)
+	s.deps.Hub = h
+	if h != nil {
+		s.claves.Hub = h // sin Hub se detecta igual, sin avisar
+	}
 	if b != nil {
 		b.Before = s.dropLive
 	}
+	s.watchAgentLimits(h, w)
 	if h != nil {
 		h.SetSink(s.bridge) // los webhooks reciben cada evento, con el reparto
 		if b != nil {
@@ -95,7 +100,6 @@ func (s *Server) routesVivoProject(p *http.ServeMux) {
 	p.HandleFunc("GET /{org}/{proj}/verificacion/vivo", s.project(s.verifyFragment))
 	p.HandleFunc("POST /{org}/{proj}/verificacion/incidente/{id}/tomar", s.project(s.claimIncident))
 	p.HandleFunc("POST /{org}/{proj}/verificacion/cancelar", s.project(s.cancelVerify))
-	p.HandleFunc("POST /{org}/{proj}/verificacion/probar", s.project(s.approveRun))
 	p.HandleFunc("GET /{org}/{proj}/incidentes", s.project(s.incidentList))
 	p.HandleFunc("GET /{org}/{proj}/incidentes/vivo", s.project(s.incidentListFragment))
 	p.HandleFunc("GET /{org}/{proj}/incidentes/{id}", s.project(s.incidentPage))
@@ -110,6 +114,7 @@ func (s *Server) routesVivoProject(p *http.ServeMux) {
 	p.HandleFunc("GET /{org}/{proj}/aprobaciones", s.project(s.approvals))
 	p.HandleFunc("GET /{org}/{proj}/aprobaciones/vivo", s.project(s.approvalsFragment))
 	p.HandleFunc("GET /{org}/{proj}/aprobaciones/historial", s.project(s.approvalsHistory))
+	p.HandleFunc("GET /{org}/{proj}/aprobaciones/{id}/cambios", s.project(s.approvalChanges))
 	p.HandleFunc("POST /{org}/{proj}/aprobaciones/{id}/aprobar", s.project(s.decideApproval(true)))
 	p.HandleFunc("POST /{org}/{proj}/aprobaciones/{id}/rechazar", s.project(s.decideApproval(false)))
 	p.HandleFunc("POST /{org}/{proj}/aprobaciones/{id}/retirar", s.project(s.withdrawApproval))

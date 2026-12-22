@@ -201,6 +201,7 @@ type MirrorVM struct {
 	ProjectSettingsVM
 	Soon       bool // los espejos están apagados (JIGHUB_GIT_MIRROR=off)
 	NotHere    bool // jigd no admite `git_push`: aquí un espejo no puede funcionar
+	ReviewHeld bool // el proyecto exige revisión: el espejo no puede traer nada
 	Enabled    bool
 	M          store.ProjectMirror
 	URL        string
@@ -274,6 +275,8 @@ func pauseNote(reason string, bySSH bool) string {
 		return "El servidor de git rechazó el token. Pega uno nuevo con permiso de lectura y reanuda."
 	case onboarding.PauseNotFound:
 		return "El repositorio ya no existe, o el token no lo puede ver."
+	case onboarding.PauseMoved:
+		return "El repositorio se movió y jighub no sigue redirecciones con un token. Desactiva el espejo y crea otro con la dirección nueva."
 	case onboarding.PauseBranchGone:
 		return "La rama ya no existe en el origen. Desactiva el espejo y crea otro con la rama nueva."
 	case onboarding.PauseDiverged:
@@ -288,6 +291,8 @@ func pauseNote(reason string, bySSH bool) string {
 		return "jighub no puede leer el espejo git de jig: hace falta un disco común o una versión de jig que lo evite."
 	case onboarding.PauseUnsupported:
 		return onboarding.MirrorNotHere
+	case onboarding.PauseReview:
+		return onboarding.MirrorHeldByReview
 	case onboarding.PauseTooBig:
 		return "El repositorio pasa el tope de tamaño o de historia que admite esta instalación."
 	}
@@ -326,6 +331,7 @@ func (s *Server) mirrorVM(r *http.Request, base ProjectSettingsVM, ref ProjectRe
 	vm := MirrorVM{ProjectSettingsVM: base, Val: map[string]string{"rama": "main", "url": ""}, Intervals: intervalOptions(15)}
 	vm.Soon = s.onb.GitMirrorOff
 	vm.NotHere = !vm.Soon && !s.onb.MirrorsHere(ctx)
+	vm.ReviewHeld = s.reviewHeld(ctx, ref)
 	if st, err := s.loadStatus(ctx, ref.Project); err == nil { // sin estado no se dice nada de las pruebas
 		vm.Prueba = st.Prueba
 	}

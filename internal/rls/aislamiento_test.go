@@ -21,7 +21,7 @@ import (
 // pruebas no necesita ser superusuario: es el dueño del esquema de la prueba.
 
 // compartidas son las tablas donde un org_id nulo es visible para cualquier contexto (jighub_rls_aplicar, modo 'compartida').
-var compartidas = map[string]bool{"events": true, "notifications": true, "collections": true,
+var compartidas = map[string]bool{"api_usage": true, "app_installations": true, "events": true, "notifications": true, "collections": true,
 	"sponsor_profiles": true, "sponsor_tiers": true, "sponsorships": true,
 	"project_lists": true}
 

@@ -412,7 +412,8 @@ func (s *Service) DeleteSSO(ctx context.Context, c Caller, org store.Organizatio
 
 // SetRequireSSO enciende o apaga «exigir SSO». Encenderlo pide una conexión activa y que quien lo enciende ya tenga una
 // sesión SSO reciente de la organización (si es miembro): no expulsa a nadie, pero no puede dejar fuera a quien lo pulsa.
-// Los tokens existentes siguen valiendo (internal/authz/sso.go).
+// Los tokens que ya existen dejan de valer en la organización hasta que se autoricen (authz/sso_tokens.go); la base avisa a
+// sus dueños (migración 20261231730100).
 func (s *Service) SetRequireSSO(ctx context.Context, c Caller, org store.Organization, on bool) error {
 	if err := s.must(ctx, c, authz.OrgSecurity, authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
 		return err

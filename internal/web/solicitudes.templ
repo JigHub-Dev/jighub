@@ -157,8 +157,8 @@ templ suggestedOwners(vm ChangeVM) {
 				</p>
 			}
 		}
-		if vm.X.Solic.ZonesAfter > 0 {
-			<p class="mut revision-nota">Solo se preguntó por las zonas delicadas de las primeras { strconv.Itoa(maxZoneChecks) } rutas; quedan { strconv.Itoa(vm.X.Solic.ZonesAfter) } sin mirar aquí. jig las comprueba todas al entrar el cambio.</p>
+		if vm.X.Solic.ZonesUnknown > 0 {
+			@ui.Flash("aviso", unknownZonedText(vm.X.Solic.ZonesUnknown, vm.X.Solic.ZonesWhy))
 		}
 		if len(vm.X.Solic.Zoned) > 0 {
 			<div class="solic-zonas">
@@ -182,9 +182,20 @@ func zonedLabel(n int) string {
 	return strconv.Itoa(n) + " rutas en zona delicada"
 }
 
+func unknownZonedText(n int, why string) string {
+	rutas := "si 1 ruta de este cambio cae en una zona delicada"
+	if n != 1 {
+		rutas = "si " + strconv.Itoa(n) + " rutas de este cambio caen en una zona delicada"
+	}
+	return "No se pudo saber " + rutas + " (" + why + "): revísalas como si cayeran en una."
+}
+
 templ ownerPath(p OwnerPath) {
 	<li>
 		<span class="mono">{ p.Path }</span>
+		if p.Unknown {
+			<span class="solic-zona">@ui.Icon("triangle-alert")<span>zona sin comprobar</span></span>
+		}
 		if p.Zone != "" {
 			<span class="solic-zona">@ui.Icon("shield-check")<span>zona { p.Zone }</span></span>
 		}

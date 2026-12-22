@@ -4,11 +4,14 @@ package oauthsrv
 // conectadas»). La máquina trae su clave DPoP desde la primera petición; una persona aprueba en /dispositivo (dispositivo_aprobar.go);
 // la máquina recoge un token de acceso de 5 minutos para jigd y un refresco ligado a su clave, que rota como el de cualquier
 // aplicación (token.go) y exige demostrar la clave en cada uso.
+//
+// El programa de terminal (docs/diseno/TERMINAL.md) entra igual, pero recoge el par de tokens de la API y no uno para jigd.
 
 import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -24,14 +27,16 @@ import (
 	"jighub/internal/db"
 	"jighub/internal/secret"
 	"jighub/internal/store"
+	"jighub/internal/terminalid"
 	"jighub/internal/tokens"
 	"jighub/internal/tope"
 )
 
-// Los clientes propios de jig (filas de oauth_apps con `builtin`).
+// Los clientes propios (filas de oauth_apps con `builtin`).
 const (
-	ClientJig    = "jig"        // `jig login`: actúa como una persona o uno de sus agentes
-	ClientRunner = "jig-runner" // `jig runner login`: una máquina que verifica
+	ClientJig      = "jig"               // `jig login`: actúa como una persona o uno de sus agentes
+	ClientRunner   = "jig-runner"        // `jig runner login`: una máquina que verifica
+	ClientTerminal = terminalid.ClientID // el programa de terminal: actúa como una persona sobre la API
 )
 
 // GrantDeviceCode es la concesión del flujo de dispositivo.
@@ -135,8 +140,9 @@ func (s *Service) proof(r *http.Request, htu string) (string, tokens.JWK, *Error
 	return jkt, jwk, nil
 }
 
-// HandleDeviceAuthorization es POST /oauth/device_authorization. Parámetros: client_id (`jig` o `jig-runner`), la cabecera DPoP y,
-// opcionales, machine_name, machine_os, agent (el agente que la máquina propone) y resource (el jigd).
+// HandleDeviceAuthorization es POST /oauth/device_authorization. Parámetros: client_id (`jig`, `jig-runner` o el del programa de
+// terminal), la cabecera DPoP y, opcionales, machine_name, machine_os, agent (el agente que la máquina propone) y resource (el
+// jigd; el programa de terminal solo admite la API).
 func (s *Service) HandleDeviceAuthorization(w http.ResponseWriter, r *http.Request) {
 	if !s.allow(w, r) {
 		return
@@ -152,7 +158,7 @@ func (s *Service) HandleDeviceAuthorization(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if !app.Builtin {
-		writeError(w, oerr(http.StatusBadRequest, "unauthorized_client", "el flujo de dispositivo es solo para `jig` y `jig-runner`"))
+		writeError(w, oerr(http.StatusBadRequest, "unauthorized_client", "el flujo de dispositivo es solo para los programas de jighub"))
 		return
 	}
 	jkt, jwk, e := s.proof(r, s.Devices.DeviceAuthorizationURL())
@@ -168,7 +174,14 @@ func (s *Service) HandleDeviceAuthorization(w http.ResponseWriter, r *http.Reque
 	if resource == "" {
 		resource = r.PostForm.Get("audience")
 	}
-	audience, ok := s.Devices.Audience(resource)
+	agent := declared(r.PostForm.Get("agent"), 40)
+	var audience string
+	var ok bool
+	if app.ClientID == ClientTerminal {
+		audience, ok, agent = s.APIResource(), resource == "" || resource == s.APIResource(), ""
+	} else {
+		audience, ok = s.Devices.Audience(resource)
+	}
 	if !ok {
 		writeError(w, oerr(http.StatusBadRequest, "invalid_target", "resource desconocido: indica el jigd (su `audience`)"))
 		return
@@ -178,7 +191,10 @@ func (s *Service) HandleDeviceAuthorization(w http.ResponseWriter, r *http.Reque
 		writeError(w, serverErr())
 		return
 	} else if n >= maxPendingPerIP {
-		writeError(w, oerr(http.StatusTooManyRequests, "slow_down", "demasiadas peticiones sin aprobar desde esta dirección; espera unos minutos"))
+		// Cuándo vence la más vieja no se consulta: pasada la vigencia de un código ya no queda ninguna de las de ahora.
+		e := oerr(http.StatusTooManyRequests, "slow_down", fmt.Sprintf("llegaste al máximo de %d peticiones sin aprobar desde esta dirección; aprueba o rechaza alguna, o espera: vencen en %s como mucho", maxPendingPerIP, tope.Wait(DeviceCodeTTL)))
+		e.Retry = DeviceCodeTTL
+		writeError(w, e)
 		return
 	}
 	key, err := marshalJWK(jwk)
@@ -190,7 +206,7 @@ func (s *Service) HandleDeviceAuthorization(w http.ResponseWriter, r *http.Reque
 	err = s.q.CreateDeviceCode(ctx, store.CreateDeviceCodeParams{
 		DeviceHash: secret.Hash(device), UserHash: secret.Hash(user), AppID: app.ID, Jkt: jkt, PublicJwk: key,
 		Machine: declared(r.PostForm.Get("machine_name"), 64), MachineOs: declared(r.PostForm.Get("machine_os"), 40),
-		AgentHint: declared(r.PostForm.Get("agent"), 40), Ip: ip, UserAgent: declared(r.UserAgent(), 120), Audience: audience,
+		AgentHint: agent, Ip: ip, UserAgent: declared(r.UserAgent(), 120), Audience: audience,
 		ExpiresAt: s.ts(DeviceCodeTTL), IntervalS: pollInterval,
 	})
 	if err != nil {
@@ -207,7 +223,7 @@ func (s *Service) redeemDevice(ctx context.Context, app store.OauthApp, f url.Va
 	raw := f.Get("device_code")
 	bad := invalidGrant("el código de dispositivo no es válido")
 	if !app.Builtin {
-		return zero, oerr(http.StatusBadRequest, "unauthorized_client", "el flujo de dispositivo es solo para `jig` y `jig-runner`")
+		return zero, oerr(http.StatusBadRequest, "unauthorized_client", "el flujo de dispositivo es solo para los programas de jighub")
 	}
 	if len(raw) > 200 || !strings.HasPrefix(raw, PrefixDevice) {
 		return zero, bad
@@ -243,7 +259,8 @@ func (s *Service) redeemDevice(ctx context.Context, app store.OauthApp, f url.Va
 		interval, e := code.IntervalS, oerr(http.StatusBadRequest, "authorization_pending", "todavía no la aprobó nadie")
 		if code.LastPollAt.Valid && now.Sub(code.LastPollAt.Time) < time.Duration(interval)*time.Second {
 			interval += pollInterval
-			e = oerr(http.StatusBadRequest, "slow_down", "sondea más despacio")
+			e = oerr(http.StatusBadRequest, "slow_down", fmt.Sprintf("sondea más despacio: deja al menos %d s entre intentos", interval))
+			e.Retry = time.Duration(interval) * time.Second
 		}
 		if q.PollDeviceCode(ctx, store.PollDeviceCodeParams{ID: code.ID, LastPollAt: pgTime(now), IntervalS: interval}) != nil || tx.Commit(ctx) != nil {
 			return zero, serverErr()
@@ -302,9 +319,34 @@ func (s *Service) refreshMachine(ctx context.Context, tx pgx.Tx, app store.Oauth
 	return resp, nil
 }
 
-// issueMachine firma el token de acceso para jigd con el alcance de ahora mismo y crea el siguiente refresco.
+// issueTerminal da al programa de terminal el par de la API, como a cualquier aplicación: el de acceso vale una hora y el de
+// refresco sigue ligado a la clave de la máquina (grant.Jkt). Solo en nombre de la persona que lo aprobó.
+func (s *Service) issueTerminal(ctx context.Context, q *store.Queries, grant store.OauthGrant, ip string) (TokenResponse, *Error) {
+	var zero TokenResponse
+	if grant.RunnerID != nil || grant.ApprovedBy == nil || *grant.ApprovedBy != grant.UserID {
+		return zero, invalidGrant("la sesión no la aprobó quien la usa")
+	}
+	account, err := q.GetUser(ctx, grant.UserID)
+	if err != nil || account.DisabledAt.Valid || account.Kind == "agent" {
+		return zero, invalidGrant("la cuenta ya no está activa")
+	}
+	resp, err := s.issuePair(ctx, q, grant.ID, grant.CreatedAt.Time, grant.Scopes, grant.Scopes)
+	if err != nil {
+		return zero, serverErr()
+	}
+	if err := q.TouchOAuthGrant(ctx, store.TouchOAuthGrantParams{ID: grant.ID, LastUsedIp: &ip}); err != nil {
+		return zero, serverErr()
+	}
+	return resp, nil
+}
+
+// issueMachine firma el token de acceso para jigd con el alcance de ahora mismo y crea el siguiente refresco. El programa de
+// terminal no usa jigd: recibe los tokens de la API.
 func (s *Service) issueMachine(ctx context.Context, q *store.Queries, app store.OauthApp, grant store.OauthGrant, ip string) (TokenResponse, *Error) {
 	var zero TokenResponse
+	if app.ClientID == ClientTerminal {
+		return s.issueTerminal(ctx, q, grant, ip)
+	}
 	var access string
 	var claims tokens.Claims
 	if grant.RunnerID != nil {
@@ -326,7 +368,7 @@ func (s *Service) issueMachine(ctx context.Context, q *store.Queries, app store.
 		if grant.ApprovedBy == nil {
 			return zero, invalidGrant("la sesión no la aprobó nadie")
 		}
-		account, scopes, err := s.machineScopes(ctx, grant.UserID, *grant.ApprovedBy, grant.Scopes, grant.ProjectIds)
+		account, scopes, err := s.machineScopes(ctx, grant.ID, grant.UserID, *grant.ApprovedBy, grant.Scopes, grant.ProjectIds, grant.CreatedAt.Time)
 		if err != nil {
 			return zero, invalidGrant(err.Error())
 		}
@@ -347,12 +389,13 @@ func (s *Service) issueMachine(ctx context.Context, q *store.Queries, app store.
 	if err := q.TouchOAuthGrant(ctx, store.TouchOAuthGrantParams{ID: grant.ID, LastUsedIp: &ip}); err != nil {
 		return zero, serverErr()
 	}
-	return TokenResponse{AccessToken: access, TokenType: "DPoP", ExpiresIn: int(tokens.AccessTTL / time.Second), RefreshToken: refresh, Scope: claims.Scope}, nil
+	return TokenResponse{AccessToken: access, TokenType: "DPoP", ExpiresIn: int(claims.Exp - claims.Iat), RefreshToken: refresh, Scope: claims.Scope}, nil
 }
 
 // machineScopes es el alcance de la sesión de una persona o de un agente: lo que la cuenta puede hoy, recortado a lo aprobado y,
-// si es un agente, a lo que puede quien lo aprobó. Nunca más que ninguno de los dos.
-func (s *Service) machineScopes(ctx context.Context, accountID, approverID uuid.UUID, granted []string, projects []uuid.UUID) (store.User, []string, error) {
+// si es un agente, a lo que puede quien lo aprobó. Nunca más que ninguno de los dos. grantID es la sesión, con la que rige la
+// autorización por SSO; uuid.Nil al aprobar, cuando todavía no existe y el alcance solo se enseña.
+func (s *Service) machineScopes(ctx context.Context, grantID, accountID, approverID uuid.UUID, granted []string, projects []uuid.UUID, born time.Time) (store.User, []string, error) {
 	var zero store.User
 	account, err := s.q.GetUser(ctx, accountID)
 	if err != nil || account.DisabledAt.Valid {
@@ -361,7 +404,8 @@ func (s *Service) machineScopes(ctx context.Context, accountID, approverID uuid.
 	if ok, err := s.az.Usable(ctx, authz.ActorOf(account)); err != nil || !ok {
 		return zero, nil, errors.New("quien responde por ese agente ya no tiene acceso")
 	}
-	limit := authz.TokenScope{Permissions: map[authz.Action]bool{}}
+	// La sesión se renueva sola: el tope de días se cuenta desde que se aprobó.
+	limit := authz.TokenScope{ID: grantID, Pending: grantID == uuid.Nil, Permissions: map[authz.Action]bool{}, Born: born}
 	for _, sc := range granted {
 		limit.Permissions[authz.Action(sc)] = true
 	}
@@ -371,25 +415,44 @@ func (s *Service) machineScopes(ctx context.Context, accountID, approverID uuid.
 			limit.ProjectIDs[id] = true
 		}
 	}
-	scopes, err := s.Devices.ProjectScopes(ctx, authz.ActorOf(account).WithToken(limit))
+	var approver store.User
+	if accountID != approverID {
+		approver, err = s.q.GetUser(ctx, approverID)
+		if err != nil || approver.DisabledAt.Valid {
+			return zero, nil, errors.New("quien aprobó la sesión ya no está activo")
+		}
+		if account.Kind != "agent" || !s.az.Can(ctx, authz.ActorOf(approver), authz.AgentManage, authz.AgentRes(account)) {
+			return zero, nil, errors.New("quien aprobó la sesión ya no responde por ese agente")
+		}
+	}
+	allowed := func(limit authz.TokenScope) ([]string, error) {
+		scopes, err := s.Devices.ProjectScopes(ctx, authz.ActorOf(account).WithToken(limit))
+		if err != nil || accountID == approverID {
+			return scopes, err
+		}
+		theirs, err := s.Devices.ProjectCap(ctx, authz.ActorOf(approver).WithToken(limit))
+		if err != nil {
+			return nil, err
+		}
+		return intersect(scopes, theirs), nil
+	}
+	scopes, err := allowed(limit)
 	if err != nil {
 		return zero, nil, errors.New("no se pudo calcular el alcance")
 	}
-	if accountID == approverID {
-		return account, scopes, nil
+	// Sin nada solo por el tope de días: se dice, en vez de renovar una sesión que no sirve.
+	if len(scopes) == 0 {
+		undated := limit
+		undated.Born = time.Time{}
+		would, err := allowed(undated)
+		if err != nil {
+			return zero, nil, errors.New("no se pudo calcular el alcance")
+		}
+		if len(would) > 0 {
+			return zero, nil, errors.New(authz.TokenTooLongReason)
+		}
 	}
-	approver, err := s.q.GetUser(ctx, approverID)
-	if err != nil || approver.DisabledAt.Valid {
-		return zero, nil, errors.New("quien aprobó la sesión ya no está activo")
-	}
-	if account.Kind != "agent" || !s.az.Can(ctx, authz.ActorOf(approver), authz.AgentManage, authz.AgentRes(account)) {
-		return zero, nil, errors.New("quien aprobó la sesión ya no responde por ese agente")
-	}
-	theirs, err := s.Devices.ProjectCap(ctx, authz.ActorOf(approver).WithToken(limit))
-	if err != nil {
-		return zero, nil, errors.New("no se pudo calcular el alcance")
-	}
-	return account, intersect(scopes, theirs), nil
+	return account, scopes, nil
 }
 
 // PruneDevices borra las peticiones de entrada vencidas y las cuentas de intentos viejas.

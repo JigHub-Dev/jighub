@@ -66,6 +66,9 @@ func BadgeFor(st Status) Badge {
 		b.Kind, b.Value = badgeSinProbar, "sin probar ("+strconv.Itoa(n)+")"
 		if st.sinRunner() { // sin número: no hay cola que vaya a bajar
 			b.Value = "sin probar, sin runner"
+			if st.SinConexion {
+				b.Value = "sin probar"
+			}
 		}
 	}
 	return b

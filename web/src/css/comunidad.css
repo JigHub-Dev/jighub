@@ -122,6 +122,16 @@
 .disc-acciones { display: flex; gap: var(--e2); flex-wrap: wrap; margin-top: var(--e3) }
 .disc-acciones form { display: contents }
 
+/* Inicio del proyecto: fijadas y anuncios, una línea cada una sobre la portada. */
+.inicio-avisos { margin: 0 0 var(--e4); border-bottom: 1px solid var(--borde); padding-bottom: var(--e2); font-size: var(--t-pequeno) }
+.inicio-avisos ul { list-style: none; margin: 0; padding: 0 }
+.inicio-avisos li { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--e3) }
+.inicio-aviso-tipo { display: inline-flex; align-items: center; gap: 6px; min-width: 6.5rem; color: var(--texto-2) }
+.inicio-aviso-tipo .i { width: 14px; height: 14px }
+.inicio-avisos a { flex: 1 1 14rem; min-width: 0; padding: var(--e1) 0; color: var(--accion-texto); overflow-wrap: anywhere }
+.inicio-avisos time { color: var(--texto-3); white-space: nowrap }
+@media (pointer: coarse) { .inicio-avisos a { padding: var(--e2) 0 } }
+
 /* ---------- derivados ---------- */
 .pasos { counter-reset: paso; list-style: none; display: grid; gap: var(--e4); padding: 0; max-width: 46rem }
 .pasos > li { counter-increment: paso; display: grid; gap: var(--e2); padding-left: 2.2rem; position: relative }
@@ -144,6 +154,19 @@
 @media (pointer: coarse) { .sin-agentes { min-height: 36px } }
 .disc-filtros { display: flex; flex-wrap: wrap; gap: var(--e2) var(--e5); margin-bottom: var(--e3) }
 .disc-filtros .disc-cats { margin: 0 }
+/* El menú de etiquetas cuelga de la barra entera, no del botón: así no se sale por la derecha en el teléfono. */
+.disc-filtros { position: relative }
+.disc-filtros .iss-menu { position: static }
+.disc-etq-activa { max-width: 100% }
+.disc-etq-activa span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.disc-etq-activa .i { width: 14px; height: 14px; flex: none }
+.disc-filtros summary.disc-cat { border: 0; cursor: pointer }
+.disc-etqs { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--e2) var(--e4); margin-top: var(--e3) }
+.disc-etqs .etqs { margin: 0; padding: 0; list-style: none; min-width: 0 }
+.disc-etqs-panel { display: grid; gap: var(--e3); margin-top: var(--e2); max-width: 22rem }
+.disc-etqs-panel .etq-poner { margin: 0 }
+.disc-etqs-panel .etq-poner select { flex: 1; min-width: 0 }
+.disc-etqs-fila { padding: 0; list-style: none; margin-top: var(--e1) }
 .disc-votos { display: inline-flex; align-items: center; gap: var(--e1); min-width: 2.6ch; color: var(--texto-2); font-variant-numeric: tabular-nums }
 .disc-votos .i { width: 14px; height: 14px }
 .voto { display: contents }
