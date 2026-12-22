@@ -46,7 +46,7 @@ La facturación y el patrocinio son de prueba: no se cobra ni se mueve dinero.
 
 ## Empezar
 
-jighub lee el código de tus proyectos de `jigd`, el servidor de jig, que se publica aparte en [commonriskpro/jig](https://github.com/commonriskpro/jig). Si ese enlace te da un 404, jig todavía no ha salido: podrás compilar jighub, pero no usarlo.
+jighub lee el código de tus proyectos de `jigd`, el servidor de jig, que se publica aparte en [commonriskpro/jig](https://github.com/commonriskpro/jig).
 
 Para compilar hacen falta Go 1.27, Node 24 o posterior y conexión a internet la primera vez:
 
