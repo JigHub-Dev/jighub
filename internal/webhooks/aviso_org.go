@@ -20,7 +20,7 @@ func (s *Service) noticeOrg(ctx context.Context, w store.Webhook, change string)
 	ctx, cancel := audit.Detach(ctx)
 	defer cancel()
 	who, _ := authz.ActorFrom(ctx)
-	detail := map[string]any{"por": who.Handle, "cambio": change, "host_destino": audit.Destination(w.Url)}
+	detail := map[string]any{"por": who.Handle, "cambio": change, "host_destino": w.UrlHost}
 	if err := audit.TellOrgOwners(ctx, s.q, w.OrgID, who.ID, audit.OrgWebhookNotice, detail); err != nil {
 		slog.ErrorContext(ctx, "webhooks: aviso a las dueñas de la organización", "error", err)
 	}

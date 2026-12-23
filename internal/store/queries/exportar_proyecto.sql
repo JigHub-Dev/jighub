@@ -1,7 +1,7 @@
 -- Exportar un proyecto entero (internal/projectexport). Las lecturas van por páginas: nada carga el proyecto entero.
 
 -- name: InsertProjectExport :one
-INSERT INTO project_exports (project_id, requested_by, expires_at) VALUES ($1, $2, $3) RETURNING *;
+INSERT INTO project_exports (project_id, requested_by, expires_at, with_history) VALUES ($1, $2, $3, $4) RETURNING *;
 
 -- name: GetProjectExport :one
 SELECT * FROM project_exports WHERE id = $1;
@@ -78,3 +78,15 @@ SELECT id, actor_kind, actor_name, data, created_at FROM conv_events
 WHERE project_id = sqlc.arg(project_id) AND subject_kind = 'proposal' AND subject_key = sqlc.arg(subject_key)
   AND kind = 'review_submitted' AND id > sqlc.arg(after_id)
 ORDER BY id LIMIT sqlc.arg(max_rows);
+
+-- name: ExportProjectDiscussions :many
+-- Sin las ocultas (por quien modera o por la suspensión de su cuenta), tampoco para quien modera.
+SELECT d.id, d.number, d.title, d.author_name, d.state, d.close_reason, d.duplicate_of, d.locked, d.pinned, d.answer_comment_id,
+       d.converted_issue, d.poll, d.poll_closed, d.created_at, d.last_activity_at, c.slug AS category_slug,
+       (SELECT count(*) FROM discussion_votes v WHERE v.target_id = d.id)::int AS votes
+FROM discussions d JOIN discussion_categories c ON c.id = d.category_id
+WHERE d.project_id = sqlc.arg(project_id) AND NOT d.hidden AND d.number > sqlc.arg(after_number)
+ORDER BY d.number LIMIT sqlc.arg(max_rows);
+
+-- name: CountHiddenDiscussions :one
+SELECT count(*) FROM discussions WHERE project_id = $1 AND hidden;

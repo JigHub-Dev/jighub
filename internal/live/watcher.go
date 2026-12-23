@@ -48,6 +48,8 @@ type Watcher struct {
 	Slow  time.Duration
 	// HistoryQuiet es cuánto se espera a que una subida de historia deje de crecer antes de anunciarla; 0: historyQuiet.
 	HistoryQuiet time.Duration
+	// StreamBackoff es la primera espera antes de volver a pedir el diario tras un fallo (luego se dobla); 0: un segundo.
+	StreamBackoff time.Duration
 	// Lider dice si este proceso publica. Con dos procesos sobre la misma base (una actualización) solo uno escribe avisos, índice
 	// y webhooks; el otro solo mantiene vivas sus propias pantallas. nil: este proceso es el único.
 	Lider func() bool
@@ -120,10 +122,13 @@ type projState struct {
 	lastEvent      int64  // suplente: último evento durable repetido al Bus
 	link           string // el nombre de jig con el que se armó
 	incSet         bool   // ya se cerraron los avisos de incidentes que terminaron antes de este arranque
-	diary          *int64 // cursor propio del diario de jig (sincheck.go); nil: todavía sin leer
-	diarySeeded    bool   // ya se miró desde dónde seguir según lo guardado
-	brought        uint64 // último @N de historia subida sin anunciar (historia.go)
-	broughtSeen    time.Time
+	// Incidentes `frozen` de los demás troncos (congelado.go): el abierto de cada uno, si jig aplica ventanas y si ya se leyeron.
+	frozen               map[string]int64
+	frozenOn, frozenRead bool
+	diary                *int64 // cursor propio del diario de jig (sincheck.go); nil: todavía sin leer
+	diarySeeded          bool   // ya se miró desde dónde seguir según lo guardado
+	brought              uint64 // último @N de historia subida sin anunciar (historia.go)
+	broughtSeen          time.Time
 }
 
 // Touch anota que alguien mira el proyecto: el sondeo pasa a ser rápido unos segundos.
@@ -347,9 +352,9 @@ func (w *Watcher) runProject(ctx context.Context, p store.Project) {
 
 // streamWait es la espera creciente antes de volver a pedir el diario a un jig que no contesta o lo rechaza; si jig pide más, se le
 // hace caso.
-func streamWait(fails *int, err error) time.Duration {
+func (w *Watcher) streamWait(fails *int, err error) time.Duration {
 	after, _ := jigd.Limited(err)
-	d := backoff.Delay(*fails, time.Second, 2*time.Minute)
+	d := backoff.Delay(*fails, w.StreamBackoff, 2*time.Minute)
 	*fails++
 	return max(d, jigd.Jitter(after))
 }
@@ -441,7 +446,7 @@ func (w *Watcher) followAll(ctx context.Context) {
 		}
 		var wait time.Duration
 		if !ended || time.Since(started) < time.Second { // no girar en vacío si el servidor corta al instante
-			wait = streamWait(&fails, err)
+			wait = w.streamWait(&fails, err)
 		}
 		if !backoff.Sleep(ctx, wait) {
 			return
@@ -464,7 +469,7 @@ func (w *Watcher) follow(ctx context.Context, p store.Project, kick chan<- struc
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(streamWait(&fails, err)):
+			case <-time.After(w.streamWait(&fails, err)):
 			}
 			continue
 		}
@@ -589,6 +594,13 @@ func (w *Watcher) Step(ctx context.Context, p store.Project) error {
 				return err
 			}
 			slog.Debug("vivo: notices", "proyecto", p.Slug, "error", err)
+		}
+		// Antes que el verificador, que al arrancar cierra los avisos de incidentes que ya no están.
+		if err := w.frozenEvents(ctx, p, st); err != nil {
+			if errors.Is(err, errChanged) {
+				return err
+			}
+			slog.Debug("vivo: incidentes por congelación", "proyecto", p.Slug, "error", err)
 		}
 		if err := w.verifyEvents(ctx, p, st); err != nil {
 			if errors.Is(err, errChanged) {
@@ -733,11 +745,15 @@ func (w *Watcher) verifyEvents(ctx context.Context, p store.Project, st *projSta
 	if w.OnVerify != nil {
 		defer w.OnVerify(ctx, p, v)
 	}
-	if !st.incSet {
+	if !st.incSet && (!st.frozenOn || st.frozenRead) { // sin saber qué hay en los demás troncos no se cierra nada
 		// Primera lectura: un incidente que se cerró mientras nadie miraba ya no vuelve a salir por ningún sitio.
 		st.incSet = true
-		if v.Incident == nil {
-			w.Hub.ResolveExcept(ctx, p, notify.KindIncident, nil)
+		keep := st.frozenSubjects()
+		if v.Incident != nil {
+			keep = append(keep, "incidente "+strconv.FormatInt(v.Incident.ID, 10))
+		}
+		if v.Incident == nil || st.frozenOn {
+			w.Hub.ResolveExcept(ctx, p, notify.KindIncident, keep)
 		}
 	}
 	// El cierre se olvida solo cuando quedó guardado: si falla, sus avisos seguirían abiertos, así que se reintenta.
@@ -760,9 +776,13 @@ func (w *Watcher) verifyEvents(ctx context.Context, p store.Project, st *projSta
 			actor, task = in.Responsible.Agent, in.Responsible.Task
 		}
 		subject := "incidente " + strconv.FormatInt(in.ID, 10)
+		title := "Incidente abierto en " + w.fullName(p)
+		if in.Reason == reasonFrozenIncident {
+			title = frozenTitle(w.fullName(p))
+		}
 		_, _ = w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindIncident, Tx: firstTx(in.Suspects), Actor: actor, Task: task, Subject: subject,
-			Title: "Incidente abierto en " + w.fullName(p), Body: short(in.Summary, 280), Href: w.base(p) + "/verificacion",
+			Title: title, Body: short(in.Summary, 280), Href: w.base(p) + "/verificacion",
 			Data: map[string]any{"human": human, "tests": in.Tests, "suspects": in.Suspects}, Key: fmt.Sprintf("incidente:%s:%d", p.ID, in.ID),
 		})
 	}

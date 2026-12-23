@@ -54,6 +54,22 @@ func LoadMasterKey(fromEnv, dir string) ([]byte, error) {
 	return k, nil
 }
 
+// ErrSinClave dice que no hay clave maestra donde se la espera.
+var ErrSinClave = errors.New("falta la clave de cifrado: no hay JIGHUB_SECRET_KEY ni el archivo secret.key en la carpeta de datos")
+
+// LoadExistingMasterKey es LoadMasterKey sin generar nada: para cuando ya hay datos que una clave nueva no abriría.
+func LoadExistingMasterKey(fromEnv, dir string) ([]byte, error) {
+	if fromEnv == "" {
+		if dir == "" {
+			return nil, ErrSinClave
+		}
+		if _, err := os.Stat(filepath.Join(dir, "secret.key")); errors.Is(err, os.ErrNotExist) {
+			return nil, ErrSinClave
+		}
+	}
+	return LoadMasterKey(fromEnv, dir)
+}
+
 // Seal cifra plain con la clave maestra. El resultado es nonce || texto cifrado.
 func Seal(master []byte, aad string, plain []byte) ([]byte, error) {
 	gcm, err := newGCM(master)

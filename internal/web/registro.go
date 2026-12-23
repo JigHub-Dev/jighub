@@ -26,7 +26,7 @@ func init() {
 	auditLabels[audit.RecoveryLinkCreated] = "Emitió un enlace de recuperación de la cuenta"
 	auditLabels[audit.AccountLoginFailed] = "Intento de entrada fallido"
 	if auditLabels[audit.AccessClosed] == "" {
-		auditLabels[audit.AccessClosed] = "Cerró los accesos abiertos tras un incidente"
+		auditLabels[audit.AccessClosed] = "Cerró o revocó de golpe accesos de la cuenta"
 	}
 }
 
@@ -84,7 +84,7 @@ func securityLogRow(user store.User, a store.ListAccountLogRow) (AuditRow, []byt
 		switch {
 		case a.ActorKind == audit.ActorScim:
 			row.Actor = "directorio de @" + a.OrgSlug
-		case a.ActorKind == "system" || a.Action == audit.AccessCut || a.Action == audit.ProjectTransferNotice || a.Action == audit.OrgWebhookNotice || a.Action == audit.OrgWebhookReview:
+		case a.ActorKind == "system" || a.Action == audit.AccessCut || a.Action == audit.ProjectTransferNotice || a.Action == audit.OrgWebhookNotice || a.Action == audit.OrgWebhookReview || a.Action == audit.ScimMarkNotice:
 			row.Actor = "jighub"
 		case a.OrgSlug != "":
 			row.Actor = "administración de @" + a.OrgSlug

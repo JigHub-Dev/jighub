@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"jighub/internal/antes"
 	"jighub/internal/api"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
@@ -265,7 +266,7 @@ func (s *Server) commentHide(w http.ResponseWriter, r *http.Request, ref Project
 func (s *Server) markSpam(ctx context.Context, ref ProjectRef, c store.ConvComment, by store.User) {
 	author := c.AuthorID
 	if author == nil && c.AuthorKind == "agent" { // un agente comenta por su nombre de jig: se busca su cuenta
-		if a, err := s.q.GetUserByHandleLower(ctx, c.AuthorName); err == nil {
+		if a, err := antes.User(ctx, s.q, c.AuthorName); err == nil {
 			author = &a.ID
 		}
 	}
@@ -322,7 +323,7 @@ func (s *Server) commentShow(w http.ResponseWriter, r *http.Request, ref Project
 func (s *Server) unmarkSpam(ctx context.Context, ref ProjectRef, c store.ConvComment, by store.User) {
 	author := c.AuthorID
 	if author == nil && c.AuthorKind == "agent" {
-		if a, err := s.q.GetUserByHandleLower(ctx, c.AuthorName); err == nil {
+		if a, err := antes.User(ctx, s.q, c.AuthorName); err == nil {
 			author = &a.ID
 		}
 	}

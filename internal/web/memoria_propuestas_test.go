@@ -54,6 +54,7 @@ func TestPropuestaSinMemoria(t *testing.T) {
 	unlock := e.srv.Proposals().LockSuggestions(pj.ID, "proposal", "1")
 	defer unlock()
 	llenarMemoria(t)
+	t.Cleanup(tope.Heavy.SetWaitForTest(20 * time.Millisecond))
 	for _, path := range []string{"/equipo/jig/propuestas/1", "/equipo/jig/propuestas/1/diff.json", "/equipo/jig/propuestas/1/actualizar"} {
 		if w = e.get(t, path); w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" {
 			t.Errorf("%s: %d", path, w.Code)
@@ -111,11 +112,34 @@ func TestPropuestaSoloAdmiteElFormulario(t *testing.T) {
 	}
 }
 
+// pendiente avisa, una vez, cuando piden más cuerpo después de haber recibido los sent bytes que se mandaron.
+type pendiente struct {
+	io.ReadCloser
+	sent, got int
+	waiting   chan struct{}
+}
+
+func (p *pendiente) Read(b []byte) (int, error) {
+	if p.got >= p.sent && p.waiting != nil {
+		close(p.waiting)
+		p.waiting = nil
+	}
+	n, err := p.ReadCloser.Read(b)
+	p.got += n
+	return n, err
+}
+
 // Ataque: anunciar un cuerpo grande y no mandarlo. Mientras se espera no hay memoria apartada, y el plazo corta la espera.
 func TestPropuestaQueGoteaNoRetieneMemoria(t *testing.T) {
 	e := newEnv(t)
 	e.login(t)
-	srv := httptest.NewServer(e.h)
+	const mandado = "titulo=a"
+	// El plazo del cuerpo va acortado, y se anota el momento en que jighub pide lo que no se mandó.
+	waiting := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = &pendiente{ReadCloser: r.Body, sent: len(mandado), waiting: waiting}
+		e.h.ServeHTTP(w, r.WithContext(tope.WithBodyGraceForTest(r.Context(), time.Second)))
+	}))
 	t.Cleanup(srv.Close)
 	before := tope.Heavy.Used()
 	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
@@ -124,11 +148,15 @@ func TestPropuestaQueGoteaNoRetieneMemoria(t *testing.T) {
 	}
 	defer conn.Close()
 	_, err = io.WriteString(conn, "POST /equipo/jig/propuestas HTTP/1.1\r\nHost: localhost:8080\r\nOrigin: http://localhost:8080\r\n"+
-		"Content-Type: application/x-www-form-urlencoded\r\nCookie: "+e.cookie.String()+"\r\nContent-Length: 3000000\r\n\r\ntitulo=a")
+		"Content-Type: application/x-www-form-urlencoded\r\nCookie: "+e.cookie.String()+"\r\nContent-Length: 3000000\r\n\r\n"+mandado)
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(time.Second)
+	select {
+	case <-waiting:
+	case <-time.After(30 * time.Second):
+		t.Fatal("jighub no llegó a esperar el cuerpo")
+	}
 	if now := tope.Heavy.Used(); now != before {
 		t.Fatalf("memoria apartada mientras llega el cuerpo: %d (antes %d)", now, before)
 	}
@@ -160,6 +188,7 @@ func TestEditorSinMemoriaNoPierdeLoEscrito(t *testing.T) {
 		t.Fatal(err)
 	}
 	llenarMemoria(t)
+	t.Cleanup(tope.Heavy.SetWaitForTest(20 * time.Millisecond))
 	w := e.postForm(t, "/equipo/jig/mover", gesForm(3, h, "docs", "guias", "mueve las guías"))
 	expect(t, w, http.StatusServiceUnavailable, "Espera unos segundos", "mueve las guías", "guias")
 	if w.Header().Get("Retry-After") == "" {

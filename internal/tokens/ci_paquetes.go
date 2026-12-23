@@ -18,6 +18,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/citrust"
+	"jighub/internal/nombres"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -61,7 +62,9 @@ func (e *Exchanger) registryToken(ctx context.Context, r ExchangeRequest, pol st
 	}
 	// Con jighub_project, solo ese aunque la política sea de toda la organización.
 	named := strings.ToLower(strings.TrimSpace(r.Project))
-	projects := slices.DeleteFunc(all, func(p store.Project) bool { return !ts.ProjectIDs[p.ID] || named != "" && p.Slug != named })
+	projects := slices.DeleteFunc(all, func(p store.Project) bool {
+		return !ts.ProjectIDs[p.ID] || named != "" && !nombres.SameProject(p.Slug, named)
+	})
 	if len(projects) > maxPackageProjects {
 		return zero, oerr(400, "invalid_scope", "di el proyecto con jighub_project: son demasiados para un solo token")
 	}
@@ -69,7 +72,7 @@ func (e *Exchanger) registryToken(ctx context.Context, r ExchangeRequest, pol st
 	if len(projects) > 0 {
 		allowed = e.packageScopes(ctx, authz.ActorOf(agent).WithToken(ts), projects)
 	}
-	scopes, err := narrow(allowed, r.Scope)
+	scopes, err := narrow(allowed, asAllowed(r.Scope, allowed))
 	if err != nil || len(scopes) == 0 {
 		e.au.Log(ctx, audit.Event{OrgID: &pol.OrgID, Action: audit.CIExchange, ResourceKind: "trust_policy", ResourceID: pol.ID.String(), Result: audit.Denied, IP: r.IP,
 			Detail: map[string]any{"politica": pol.Name, "motivo": "sin permiso de paquetes en lo que cubre la política"}})

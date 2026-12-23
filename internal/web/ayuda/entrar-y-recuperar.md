@@ -35,7 +35,13 @@ En la pantalla de entrar, pulsa **No puedo entrar**.
 - Sin correo, o sin acceso a él, pide un enlace de un solo uso a quien administra la instalación. Vale 15 minutos. En la nube, escribe a soporte.
 - Si perdiste el teléfono y también los códigos de recuperación, solo la administración de la instalación puede quitar la verificación en dos pasos.
 
-Recuperar la cuenta cierra tus otras sesiones. No borra las passkeys anteriores: quita en Seguridad las que ya no tengas. Tampoco toca tus [tokens](/ayuda/tokens): revócalos si alguien pudo verlos.
+Recuperar la cuenta cierra tus otras sesiones. No borra las passkeys anteriores: quita en Seguridad las que ya no tengas. Tampoco revoca por sí solo tus [tokens](/ayuda/tokens) ni tus máquinas: si alguien pudo verlos, asegura la cuenta.
+
+## Si alguien pudo entrar en tu cuenta
+
+En [Ajustes, Seguridad](/ajustes/seguridad), **Asegurar la cuenta** cierra las demás sesiones y, si la eliges, quita una passkey. Para cambiar tu única passkey, añade antes la nueva. La casilla **Revocar también tokens, máquinas y aplicaciones** viene marcada: deja sin efecto tus tokens y los de tus agentes, las sesiones de `jig login` y de la terminal, los ejecutores que registraste y las aplicaciones que autorizaste. La CI, los scripts y las máquinas que los usen dejan de funcionar hasta que crees tokens nuevos o vuelvas a conectarlas. No toca lo de otras personas ni los tokens de los agentes de una organización.
+
+La misma casilla sale en [Sesiones](/ajustes/sesiones) al cerrar todas las demás. Salir de una sesión no desconecta `jig login`.
 
 ## Confirmar que eres tú
 

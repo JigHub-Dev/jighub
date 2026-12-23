@@ -19,12 +19,15 @@ templ freezePageView(vm FreezeVM) {
 			</header>
 			<section class="seccion" aria-labelledby="cg-t">
 				<h2 id="cg-t">Ventanas</h2>
-				if len(vm.Rows) == 0 {
+				if len(vm.Rows) == 0 && len(vm.Removing) == 0 {
 					<p class="mut">No hay ninguna puesta ni programada.</p>
 				} else {
 					<ul class="filas" role="list">
 						for _, row := range vm.Rows {
 							@freezeRow(vm, row)
+						}
+						for _, row := range vm.Removing {
+							@freezeRemoving(row)
 						}
 					</ul>
 				}
@@ -32,14 +35,36 @@ templ freezePageView(vm FreezeVM) {
 			<section class="seccion" aria-labelledby="cg-que-t">
 				<h2 id="cg-que-t">Qué frena</h2>
 				<ul>
-					<li>En la web y la API de jighub, siempre: editar, subir, unir propuestas, revertir, aplicar sugerencias, aprobar lo retenido y traer cambios de un espejo. Proponer y revisar se puede seguir.</li>
-					if vm.ByNetwork {
+					<li>
+						En la web y la API de jighub, siempre: editar, subir, unir propuestas, revertir, aplicar sugerencias, aprobar lo retenido y traer cambios de un espejo.
+						if vm.Enforced && !vm.ProposalsOpen {
+							Revisar se puede seguir.
+						} else {
+							Proponer y revisar se puede seguir.
+						}
+					</li>
+					if vm.Enforced {
+						<li>Con <code>jig</code> también, desde otra máquina o por el socket local de su servidor: la ventana la aplica jig, sea de todo el proyecto o de un solo tronco.</li>
+						<li>El verificador de jig tampoco revierte en un tronco congelado: abre un incidente que espera a una persona y sale en <a href="/para-mirar">Para mirar</a>.</li>
+						if vm.ProposalsOpen {
+							<li>Una ventana de todo el proyecto deja abiertos en jig los troncos de las propuestas: se pueden seguir subiendo versiones, pero no unirlas.</li>
+						} else {
+							<li>Una ventana de todo el proyecto cierra en jig también los troncos de las propuestas: no se pueden subir versiones nuevas. Para seguir proponiendo, congela solo <code>principal</code>.</li>
+						}
+						if vm.NoPasses {
+							<li>Esta instalación habla con jig por su socket local, donde jig no distingue a las personas: los pases no sirven. Para dejar entrar algo hay que quitar la ventana.</li>
+						}
+					} else if vm.ByTrunk {
+						<li>Con <code>jig</code> desde otra máquina también: no se recibe permiso para entrar cambios en el tronco congelado, o en ninguno si la ventana es de todo el proyecto. Un permiso entregado justo antes vale hasta 5 minutos.</li>
+					} else if vm.ByNetwork {
 						<li>Con <code>jig</code> desde otra máquina, solo si la ventana es de todo el proyecto: no se recibe permiso para entrar cambios. Un permiso entregado justo antes vale hasta 5 minutos.</li>
 						<li>La ventana de un solo tronco no frena a <code>jig</code>, porque su permiso es por proyecto: aquí solo queda el aviso. Para frenarlo, congela todo el proyecto.</li>
 					} else {
 						<li>Esta instalación habla con jig por su socket local, así que lo que entre con <code>jig</code> no se frena: aquí solo queda el aviso.</li>
 					}
-					<li>No frena lo que entra por el socket local del servidor de jig ni las reversiones que hace solo el verificador de jig.</li>
+					if !vm.Enforced {
+						<li>No frena lo que entra por el socket local del servidor de jig ni las reversiones que hace solo el verificador de jig.</li>
+					}
 				</ul>
 				<p class="mut"><a href="/ayuda/congelacion">Cómo funcionan las ventanas</a></p>
 			</section>
@@ -83,11 +108,26 @@ templ freezeRow(vm FreezeVM, row FreezeRow) {
 				} else {
 					@ui.Pill("neutro", "Programada")
 				}
+				if row.Pending {
+					@ui.Pill("aviso", "Sin aplicar en jig")
+				}
 			</p>
 			<p>Del { row.From } al { row.Until }.</p>
 			<p>Motivo: { row.Reason }</p>
 			<p class="mut">
-				if row.Network {
+				if row.Pending {
+					if row.Network {
+						Frena la web, la API y jig por red.
+					} else {
+						Frena la web y la API.
+					}
+					El servidor de jig aún no la tiene: se reintenta sola.
+					if row.JigError != "" {
+						{ row.JigError }
+					}
+				} else if row.Jig {
+					Frena la web, la API y jig.
+				} else if row.Network {
 					Frena la web, la API y jig por red.
 				} else {
 					Frena la web y la API; lo que entre con jig no se frena.
@@ -116,5 +156,20 @@ templ freezeRow(vm FreezeVM, row FreezeRow) {
 				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Quitar", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": "Quitar la ventana de " + row.Scope + " que acaba el " + row.Until}})
 			</form>
 		}
+	</li>
+}
+
+// freezeRemoving es una ventana quitada en jighub que jig aún no confirmó haber quitado.
+templ freezeRemoving(row FreezeRow) {
+	<li class="fila">
+		<div class="fila-id">
+			<p>
+				<strong>{ row.Scope }</strong>
+				@ui.Pill("aviso", "Quitada, sin aplicar en jig")
+			</p>
+			<p>Del { row.From } al { row.Until }.</p>
+			<p>Motivo: { row.Reason }</p>
+			<p class="mut">Ya no frena la web ni la API. jig aún no confirmó que la quitó y puede seguir frenando: se reintenta sola.</p>
+		</div>
 	</li>
 }

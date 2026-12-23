@@ -31,6 +31,12 @@ Si el proyecto tiene la verificación encendida y una máquina que pueda correrl
 
 Las propuestas y los issues comparten numeración: `#7` es una cosa o la otra.
 
+### Seguir o silenciar una propuesta
+
+Sigues una propuesta si la abriste, la comentaste, te mencionaron en ella o te pidieron revisarla. Quien la sigue recibe en [Para mirar](/ayuda/para-mirar) y en sus avisos los comentarios nuevos, las versiones nuevas y cuando se une o se cierra. También salen por correo y al teléfono según tus ajustes: en [Ajustes de avisos](/ajustes/avisos) el correo tiene su propio interruptor, «Hay novedades en algo que sigo», y darte de baja desde uno de esos correos no apaga las respuestas ni las menciones; en el teléfono van con los pedidos de revisión. Sin leer, los comentarios de una propuesta suman un solo aviso.
+
+En el panel **Avisos** de su página puedes seguirla o silenciarla. Silenciada, dejas de recibir lo suyo, también si es tu propuesta, pero te siguen llegando las menciones y los pedidos de revisión. Si no los quieres, usa **Silenciar también las menciones**. Desde la terminal, `propuesta seguir` y `propuesta silenciar` (con `--todo`, también las menciones); por la API, `PUT` y `DELETE …/proposals/{n}/subscription`.
+
 Para unirla sola con **Unir cuando pase**, ver lo que cambió desde tu revisión o descargarla como `.patch` o `.diff`, ve a [Cambiar, proponer, unir y deshacer](/ayuda/cambios).
 
 ## Referencias en el texto

@@ -120,7 +120,7 @@ func (s *Server) boardCSV(lim *windowLimiter) func(http.ResponseWriter, *http.Re
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el tablero", "Es un fallo nuestro; inténtalo de nuevo.")
 			return
 		}
-		sel := boardSelect(r, c, d, today(s))
+		sel := boardSelect(s.boards.svc, r, c, d, today(s))
 		cols := boardCSVColumns(d, sel.View, sel.Cfg)
 		header := make([]string, 0, len(cols)+1)
 		for _, cd := range cols {

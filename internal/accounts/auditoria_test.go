@@ -262,6 +262,10 @@ func TestAuditoriaExportacionConTope(t *testing.T) {
 	if _, err := e.pool.Exec(ctx, `INSERT INTO audit_events (org_id, action, resource_kind, resource_id) SELECT $1, 'project.updated', 'project', 'p' || g FROM generate_series(1, $2) g`, e.org.ID, extra); err != nil {
 		t.Fatal(err)
 	}
+	// Sin estadísticas, lo recién insertado se consulta con planes que ninguna base en uso haría.
+	if _, err := e.pool.Exec(ctx, "ANALYZE audit_events"); err != nil {
+		t.Fatal(err)
+	}
 	x, err := e.svc.OpenAuditExport(ctx, e.caller(e.owner), &e.org, accounts.AuditFilter{Action: audit.ProjectUpdated}, "jsonl")
 	if err != nil {
 		t.Fatal(err)

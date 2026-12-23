@@ -45,8 +45,16 @@ type FreezeVM struct {
 	Trunks []string
 	// ByNetwork: jighub habla con jig por red, así que una ventana de todo el proyecto también frena a `jig`.
 	ByNetwork bool
-	Form      FreezeForm
-	Error     string
+	// ByTrunk: además jig entiende el permiso por tronco, así que la de un solo tronco también le frena.
+	ByTrunk bool
+	// Enforced: jig aplica las ventanas, así que frena todo, también por su socket. NoPasses: y ahí un pase no sirve.
+	Enforced, NoPasses bool
+	// ProposalsOpen: la de todo el proyecto deja subir versiones de propuestas, porque jig las deja fuera.
+	ProposalsOpen bool
+	// Removing son las quitadas que jig aún puede estar aplicando.
+	Removing []FreezeRow
+	Form     FreezeForm
+	Error    string
 }
 
 // FreezeForm es lo escrito al poner una ventana, para no perderlo si se rechaza.
@@ -58,10 +66,13 @@ type FreezeForm struct {
 type FreezeRow struct {
 	ID, Scope, From, Until, Reason, By string
 	Active, Network                    bool
-	CanPass                            bool
-	MyPass                             string // hasta cuándo vale el pase abierto de quien mira
-	Exempt                             []string
-	Passes                             []FreezePassRow
+	// Jig: jig la aplica. Pending: tiene que aplicarla y aún no la tiene; JigError dice por qué, si no la aceptó.
+	Jig, Pending bool
+	JigError     string
+	CanPass      bool
+	MyPass       string // hasta cuándo vale el pase abierto de quien mira
+	Exempt       []string
+	Passes       []FreezePassRow
 }
 
 // FreezePassRow es un pase abierto.
@@ -96,7 +107,7 @@ func (s *Server) freezeVM(ctx context.Context, ref ProjectRef, u *store.User) (F
 		return FreezeVM{}, err
 	}
 	pg.NoFreezeBanner = true
-	vm := FreezeVM{Page: pg, Ref: ref, ByNetwork: s.freeze.ByNetwork}
+	vm := FreezeVM{Page: pg, Ref: ref, ByNetwork: s.freeze.ByNetwork, ByTrunk: s.freeze.BlocksJig(ctx, congelacion.Principal)}
 	actor := actorOf(u)
 	res := authz.ProjectRes(ref.Project)
 	member := u != nil && s.authz.Can(ctx, actor, authz.ProjectLand, res)
@@ -105,10 +116,22 @@ func (s *Server) freezeVM(ctx context.Context, ref ProjectRef, u *store.User) (F
 	if err != nil {
 		return FreezeVM{}, err
 	}
+	vm.Enforced = s.freeze.Enforcement(ctx) == congelacion.ByJig
+	vm.NoPasses = s.freeze.PassUseless(ctx)
+	vm.ProposalsOpen = s.freeze.ProposalsOpen(ctx)
 	now := s.freeze.Now()
+	removing, err := s.freeze.Removing(ctx, ref.Project.ID)
+	if err != nil {
+		return FreezeVM{}, err
+	}
+	for _, w := range removing {
+		vm.Removing = append(vm.Removing, FreezeRow{ID: w.ID.String(), Scope: freezeScope(w.Trunk), From: congelacion.When(w.Starts),
+			Until: congelacion.When(w.Ends), Reason: w.Reason, Pending: true})
+	}
 	for _, w := range windows {
 		row := FreezeRow{ID: w.ID.String(), Scope: freezeScope(w.Trunk), From: congelacion.When(w.Starts), Until: congelacion.When(w.Ends),
-			Reason: w.Reason, Active: w.Active(now), Network: w.Trunk == "" && vm.ByNetwork}
+			Reason: w.Reason, Active: w.Active(now), Network: s.freeze.BlocksJig(ctx, w.Trunk)}
+		row.Jig, row.Pending, row.JigError = w.Jig, w.Pending, w.JigError
 		if member { // quién puede saltársela y por qué lo hizo es de quienes meten cambios aquí
 			row.By, row.Exempt = w.CreatedBy, w.ExemptHandles
 			for _, p := range w.Passes {
@@ -117,7 +140,7 @@ func (s *Server) freezeVM(ctx context.Context, ref ProjectRef, u *store.User) (F
 					row.MyPass = congelacion.When(p.Expires)
 				}
 			}
-			row.CanPass = actor.IsHuman() && w.Open(now) && slices.Contains(w.Exempt, actor.ID)
+			row.CanPass = !vm.NoPasses && actor.IsHuman() && w.Open(now) && slices.Contains(w.Exempt, actor.ID)
 		}
 		vm.Rows = append(vm.Rows, row)
 	}
@@ -178,7 +201,12 @@ func (s *Server) freezeAdd(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		return
 	}
 	msg := "Ventana puesta hasta el " + congelacion.When(win.Ends) + "."
-	if win.Trunk != "" {
+	switch {
+	case win.Pending:
+		msg += " Aún no está aplicada en jig: se reintenta sola. La web y la API de jighub ya la respetan."
+	case win.Jig:
+		msg += " jig la aplica: frena también lo que entre con jig."
+	case win.Trunk != "" && !s.freeze.BlocksJig(r.Context(), win.Trunk):
 		msg += " Frena la web y la API de jighub; lo que entre con jig no se frena."
 	}
 	s.finish(w, r, ref.Base()+"/congelacion", nil, msg)
@@ -194,7 +222,14 @@ func (s *Server) freezeEnd(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, ref.Base()+"/congelacion", s.freeze.End(r.Context(), c, ref.Project, id), "Ventana quitada.")
+	err = s.freeze.End(r.Context(), c, ref.Project, id)
+	done := "Ventana quitada."
+	if err == nil {
+		if left, lerr := s.freeze.Removing(r.Context(), ref.Project.ID); lerr == nil && slices.ContainsFunc(left, func(x congelacion.Window) bool { return x.ID == id }) {
+			done = "Ventana quitada en jighub, pero jig aún no la quitó y puede seguir frenando. Se reintenta sola."
+		}
+	}
+	s.finish(w, r, ref.Base()+"/congelacion", err, done)
 }
 
 func (s *Server) freezePass(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -211,6 +246,9 @@ func (s *Server) freezePass(w http.ResponseWriter, r *http.Request, ref ProjectR
 	done := ""
 	if err == nil {
 		done = "Pase abierto hasta el " + congelacion.When(pass.Expires) + ". Vale para lo que hagas con tu cuenta."
+		if pass.Pending {
+			done += " jig aún no lo sabe: se reintenta solo y, hasta entonces, puede rechazar tus cambios."
+		}
 	}
 	s.finish(w, r, ref.Base()+"/congelacion", err, done)
 }
@@ -245,7 +283,10 @@ func (s *Server) withFreeze(r *http.Request, ref ProjectRef) *http.Request {
 		if w.Starts.After(now) {
 			text = "El " + congelacion.When(w.Starts) + " se congela " + what + ": " + w.Reason
 		}
-		if w.Trunk != "" {
+		switch {
+		case w.Pending:
+			text += " (aún sin aplicar en jig)"
+		case w.Trunk != "" && !w.Jig && !s.freeze.BlocksJig(ctx, w.Trunk):
 			text += " (lo que entre con jig no se frena)"
 		}
 		return &ui.Banner{Kind: "aviso", Text: text, Href: ref.Base() + "/congelacion", Link: "Ver la ventana"}

@@ -124,6 +124,13 @@ const (
 	catalogBytes = 16 << 20 // lo que pesan, como mucho, los archivos de los catálogos guardados
 )
 
+// Los topes de una carpeta de plantillas valen también para las de discusión (community.DiscussionTemplates).
+const (
+	MaxTemplateFiles = maxTemplateFiles
+	MaxTemplateBytes = maxTemplateBytes
+	MaxTemplateFile  = maxTemplateFile
+)
+
 var catalogs struct {
 	load  singleflight.Group
 	mu    sync.Mutex

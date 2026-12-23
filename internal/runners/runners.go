@@ -209,7 +209,7 @@ func tokenScopes(ctx context.Context, q store.Querier, az *authz.Authorizer, r s
 	closing = append(closing, held...)
 	out := []string{}
 	for _, p := range projects {
-		res := authz.Resource{Kind: authz.KindProject, OrgID: p.OrgID, ProjectID: p.ID, Visibility: p.Visibility, Held: p.JigdDoubtMs != nil}
+		res := authz.Resource{Kind: authz.KindProject, OrgID: p.OrgID, ProjectID: p.ID, Visibility: p.Visibility, Held: p.JigdDoubtMs != nil, Closed: p.QuarantinedAt.Valid}
 		if scope.ValidProject(p.JigdProject) && p.JigdDoubtMs == nil && p.JigdUnlinkedName == nil && !slices.Contains(closing, p.JigdProject) && az.Can(ctx, actor, authz.ProjectSettings, res) {
 			out = append(out, scope.Project(p.JigdProject, scope.Run))
 		}

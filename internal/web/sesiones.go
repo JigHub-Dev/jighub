@@ -2,8 +2,10 @@ package web
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,6 +58,7 @@ type SessionsVM struct {
 	Sessions []SessionRow
 	Others   int // sesiones que no son la de esta petición
 	NewCount int // accesos desde dispositivos nuevos que todavía no habías visto
+	Owned    auth.Owned
 }
 
 func (s *Server) sessionsView(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
@@ -77,6 +80,10 @@ func (s *Server) sessionsView(w http.ResponseWriter, r *http.Request, u store.Us
 		if x.NewDevice {
 			vm.NewCount++
 		}
+	}
+	if vm.Owned, err = s.auth.Revocable(ctx, u.ID); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus tokens y máquinas", err.Error())
+		return
 	}
 	// Al abrir esta pantalla desde jighub los accesos nuevos quedan vistos y el aviso del shell deja de salir. Por un enlace de
 	// fuera, no: ese aviso es de seguridad.
@@ -110,15 +117,68 @@ func (s *Server) sessionRevoke(w http.ResponseWriter, r *http.Request, u store.U
 }
 
 func (s *Server) sessionsRevokeOthers(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	n, err := s.auth.RevokeOtherSessions(r.Context(), u.ID, sessionToken(r), c.IP)
-	msg := "No había otras sesiones abiertas."
-	switch {
-	case n == 1:
-		msg = "Se cerró 1 sesión."
-	case n > 1:
-		msg = "Se cerraron " + strconv.FormatInt(n, 10) + " sesiones."
+	if !s.formOrFail(w, r) {
+		return
 	}
-	s.finish(w, r, "/ajustes/sesiones", err, msg)
+	s.secureAccountAndReport(w, r, u, c, "/ajustes/sesiones", nil)
+}
+
+// secureAccount es «Asegurar la cuenta» de Ajustes → Seguridad: lo de cerrar las demás sesiones y, si se elige, quitar una passkey.
+func (s *Server) secureAccount(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	if !s.formOrFail(w, r) {
+		return
+	}
+	var passkey []byte
+	if v := formVal(r, "passkey"); v != "" {
+		raw, err := base64.RawURLEncoding.DecodeString(v)
+		if err != nil {
+			s.notFound(w, r)
+			return
+		}
+		passkey = raw
+	}
+	s.secureAccountAndReport(w, r, u, c, "/ajustes/seguridad", passkey)
+}
+
+func (s *Server) secureAccountAndReport(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, back string, passkey []byte) {
+	revoke := formVal(r, "revocar") != ""
+	res, err := s.auth.SecureAccount(r.Context(), u.ID, auth.Securing{Current: sessionToken(r), IP: c.IP, Revoke: revoke, Passkey: passkey})
+	if err == nil {
+		s.accounts.NotifyRevokedRunners(r.Context(), res.Gone, "revocado en jighub por su dueña")
+	}
+	s.finish(w, r, back, err, securedText(res, revoke, passkey != nil))
+}
+
+// securedText dice qué se cortó.
+func securedText(res auth.Secured, revoke, passkey bool) string {
+	var parts []string
+	if passkey {
+		parts = append(parts, "Passkey quitada.")
+	}
+	switch {
+	case res.Sessions == 0:
+		parts = append(parts, "No había otras sesiones abiertas.")
+	case res.Sessions == 1:
+		parts = append(parts, "Se cerró 1 sesión.")
+	default:
+		parts = append(parts, "Se cerraron "+strconv.FormatInt(res.Sessions, 10)+" sesiones.")
+	}
+	switch {
+	case !revoke:
+	case res.Total() == 0:
+		parts = append(parts, "No había tokens, máquinas ni aplicaciones que revocar.")
+	default:
+		parts = append(parts, "Revocado: "+ownedText(res.Owned)+".")
+	}
+	return strings.Join(parts, " ")
+}
+
+// ownedText enumera tokens, máquinas, ejecutores y aplicaciones.
+func ownedText(o auth.Owned) string {
+	return plural(int(o.Tokens), "token", "tokens") + ", " +
+		plural(int(o.Machines), "máquina conectada", "máquinas conectadas") + ", " +
+		plural(int(o.Runners), "ejecutor", "ejecutores") + " y " +
+		plural(int(o.Apps), "aplicación autorizada", "aplicaciones autorizadas")
 }
 
 func newDevicesText(n int) string {

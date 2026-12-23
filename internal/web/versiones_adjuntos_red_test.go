@@ -27,7 +27,8 @@ const attachPath = "/equipo/jig/versiones/v1/adjuntos"
 // Con un servidor de verdad: quien declara más cuerpo del que manda y se calla no se queda con ningún sitio de adjuntos, recibe
 // respuesta, y otra cuenta puede subir.
 func TestAttachSlotsAreFreedWhenTheUploaderGoesQuiet(t *testing.T) {
-	const wait = 4 * time.Second
+	// Los dos plazos que vencen. Con sitio de sobra para abrir las ocho conexiones y la subida de más antes del primero.
+	const wait = 1500 * time.Millisecond
 	t.Cleanup(web.ShortenUploadsForTest(wait, 4)) // en la instalación de una empresa su única organización llena los 8 sitios
 	// El servidor de la prueba hace de su propio proxy: cada cuenta llega con la dirección que dice X-Forwarded-For.
 	e := newEnv(t, func(c *config.Config) {

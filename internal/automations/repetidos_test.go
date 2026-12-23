@@ -331,3 +331,20 @@ func TestRepetidoAvisaAQuienMantieneAlApagarse(t *testing.T) {
 		})
 	}
 }
+
+func TestRepetidoAsignaAQuienCambioDeNombre(t *testing.T) {
+	e := setup(t)
+	catalog := issues.Catalog{BlankEnabled: true, Templates: []issues.Template{{Slug: "ronda", Name: "Ronda", Kind: "issue", Assignees: []string{"@anita"}}}}
+	e.svc.Catalog = func(context.Context, store.Project) (issues.Catalog, error) { return catalog, nil }
+	e.exec(t, `INSERT INTO renamed_names (kind, slug, subject) VALUES ('user', 'anita', $1)`, e.ana.ID)
+	in := weekly
+	in.Template, in.Body = "ronda", "" // con plantilla, el texto sale de ella
+	e.recur(t, authz.ActorOf(e.ana), in)
+	e.due(t)
+	if got := e.tick(t); got != 1 {
+		t.Fatalf("no creó: %d", got)
+	}
+	if n := e.count(t, `SELECT count(*) FROM issue_assignees WHERE name = 'ana'`); n != 1 {
+		t.Fatalf("la plantilla escribe el nombre de antes y no se asignó: %d", n)
+	}
+}

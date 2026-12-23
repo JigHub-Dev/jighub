@@ -128,7 +128,7 @@ func Targets(ctx context.Context, az *authz.Authorizer, q store.Querier, actor a
 			return nil, false, err
 		}
 		// Las mismas reglas que la lista, con su política de segundo factor y de SSO.
-		seen, err := az.VisibleAmong(ctx, actor, []uuid.UUID{p.ID})
+		seen, err := az.ReadableAmong(ctx, actor, []uuid.UUID{p.ID})
 		if err != nil || len(seen) == 0 {
 			return nil, false, err
 		}

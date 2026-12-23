@@ -173,6 +173,7 @@ type options struct {
 	updateURL      string // vacía: no se pregunta por versiones nuevas
 	alerts         *AdminAlerts
 	queueSweep     QueueSweeper
+	freezes        FreezeSyncer
 }
 
 // WithWebhooks activa la entrega de webhooks y la depuración de su historial.
@@ -237,6 +238,9 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 	periodic = append(periodic, registerDeps(workers, indexQ, pool, jd, o.hub))
 	if o.issuer != "" {
 		periodic = append(periodic, registerProjectOrgs(workers, q, jd, o.issuer))
+	}
+	if o.freezes != nil {
+		periodic = append(periodic, registerFreezeSync(workers, o.freezes))
 	}
 	if o.webhooks != nil {
 		periodic = append(periodic, registerWebhooks(workers, o.webhooks)...)

@@ -181,6 +181,11 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 		s.record(ctx, d.ID, "failed", 0, "no se pudo leer el secreto", "", 0, attempt)
 		return Result{}, nil
 	}
+	// En la base la dirección solo está cifrada: desde aquí w.Url la lleva en claro, en memoria.
+	if w = s.opened(w); w.Url == "" {
+		s.record(ctx, d.ID, "failed", 0, "no se pudo leer la dirección", "", 0, attempt)
+		return Result{}, nil
+	}
 	address, token, err := s.sendTo(w)
 	if err != nil {
 		s.record(ctx, d.ID, "failed", 0, "no se pudo leer el token del bot", "", 0, attempt)

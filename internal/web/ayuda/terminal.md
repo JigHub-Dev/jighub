@@ -77,6 +77,8 @@ Salir borra el token de la máquina, pero no lo revoca: eso se hace en la págin
 {{terminal}} propuesta unir equipo/proyecto 5 --version 1 --cuando-pase
 {{terminal}} propuesta borrador equipo/proyecto 4
 {{terminal}} propuesta listo equipo/proyecto 4
+{{terminal}} propuesta seguir equipo/proyecto 4
+{{terminal}} propuesta silenciar equipo/proyecto 4
 {{terminal}} issue editar equipo/proyecto 12 --visto 1a2b3c4d5e6f7a8b --titulo "Falla al entrar con SSO"
 {{terminal}} issue etiquetas equipo/proyecto 12 --poner fallo,urgente --quitar duda
 {{terminal}} issue responsables equipo/proyecto 12 --poner ana

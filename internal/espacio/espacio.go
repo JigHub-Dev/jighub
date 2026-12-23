@@ -11,6 +11,7 @@
 package espacio
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -65,6 +66,8 @@ type Service struct {
 	Mail    Mailer
 	BaseURL string
 	Now     func() time.Time
+	// PlanWait acorta planWait en las pruebas; cero, planWait.
+	PlanWait time.Duration
 	// Total es el tope de todo el contenido de la instalación, en bytes (0: sin él; instalacion.go). Se fija antes de usarlo.
 	Total int64
 
@@ -345,7 +348,7 @@ func (s *Service) usedByOwnerOf(ctx context.Context, org uuid.UUID) (int64, erro
 	if err != nil {
 		return 0, err
 	}
-	asking, cancel := context.WithTimeout(ctx, planWait)
+	asking, cancel := context.WithTimeout(ctx, cmp.Or(s.PlanWait, planWait))
 	defer cancel()
 	st, err := s.Measure(asking, o)
 	if err != nil {

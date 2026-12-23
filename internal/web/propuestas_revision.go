@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/antes"
 	"jighub/internal/authz"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
@@ -41,7 +42,7 @@ func (s *Server) reviewAccount(r *http.Request) (store.User, bool, error) {
 	if handle == "" {
 		return store.User{}, false, nil
 	}
-	u, err := s.q.GetUserByHandle(r.Context(), handle)
+	u, err := antes.User(r.Context(), s.q, handle)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.User{}, false, nil
 	}

@@ -35,6 +35,9 @@ type Tools struct {
 	AnalysisPerHour int
 	// AuditStreams es el envío continuo de la auditoría.
 	AuditStreams *auditstream.Service
+	// MentionText da el título y la ruta de una mención de la conversación, con las palabras de «Para mirar»; nil: la lista
+	// de avisos no lleva menciones (avisos_menciones.go).
+	MentionText func(n store.ListNoticesForUserRow) (title, path string)
 	// OnApproval, si no es nil, se llama al decidir una aprobación por la API (la web cierra los avisos).
 	OnApproval func(ctx context.Context, p store.Project, id string)
 	// OnRevert, si no es nil, se llama al revertir @tx por la API (la web olvida lo que tenía guardado del proyecto).

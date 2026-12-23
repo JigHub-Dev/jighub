@@ -23,7 +23,7 @@ const CodeClosed = "crear proyectos y escribir en ellos se abrirá pronto"
 // codeActions son las acciones de Can que acaban en jigd (o entregan un permiso para escribir o ejecutar en él). `comment` no
 // está: comentar vive en jighub; su alcance `note` hacia jigd lo quita el firmado del token (internal/tokens).
 var codeActions = map[Action]bool{
-	OrgProjectCreate: true, ProjectPropose: true, ProjectLand: true, ProjectApprove: true,
+	OrgProjectCreate: true, ProjectCreate: true, ProjectPropose: true, ProjectLand: true, ProjectApprove: true,
 	ProjectSettings: true, ProjectVisibility: true, ProjectDelete: true,
 }
 

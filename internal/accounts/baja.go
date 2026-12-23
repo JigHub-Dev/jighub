@@ -414,9 +414,12 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 			Detail: map[string]any{"proyectos_borrados": done.Projects, "organizaciones_vaciadas": len(cl.orgs), "agentes": len(cl.agents)}}.By(actor)); err != nil {
 			return err
 		}
-		gone := make([]purgados.Entry, len(images))
-		for i, img := range images {
-			gone[i] = purgados.NewRow(purgados.Image, img.ProjectID, img.ID)
+		gone := make([]purgados.Entry, 0, len(images)+len(cl.ids))
+		for _, img := range images {
+			gone = append(gone, purgados.NewRow(purgados.Image, img.ProjectID, img.ID))
+		}
+		for _, id := range cl.ids { // la persona y sus agentes: un respaldo anterior no las deja entrar
+			gone = append(gone, purgados.NewRow(purgados.Account, uuid.Nil, id))
 		}
 		return s.Purged.Record(all, q, gone...) // lo último antes de confirmar
 	})

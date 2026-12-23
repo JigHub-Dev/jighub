@@ -22,6 +22,7 @@ import (
 func (s *Server) orgsView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
 	vm := OrgsVM{Page: s.pageFor(w, r, u, "Organizaciones", "orgs", Crumb{Label: "Organizaciones"}), CanCreate: u.IsInstanceAdmin || s.cfg.OpenOrgs}
+	s.ensureSpace(ctx, u)
 	rows, err := s.q.ListOrgsForUser(ctx, u.ID)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus organizaciones", err.Error())
@@ -40,6 +41,7 @@ func (s *Server) orgsView(w http.ResponseWriter, r *http.Request, u store.User, 
 		n, _ := s.q.CountOrgProjects(ctx, o.ID)
 		f := mine[o.ID]
 		vm.Rows = append(vm.Rows, OrgRow{Org: store.Organization{ID: o.ID, Slug: o.Slug, Name: o.Name, CreatedAt: o.CreatedAt}, Role: authz.Role(o.Role), Projects: int(n),
+			Personal:  s.isOwnSpace(ctx, u, o.ID),
 			OnProfile: f.OnProfile, OwnerOffered: f.OwnerOffered, OfferedBy: f.OfferedBy})
 	}
 	if vm.Invited, err = s.myInvites(ctx, u.ID); err != nil {
@@ -76,6 +78,10 @@ func (s *Server) needsOrg(ctx context.Context, u store.User) bool {
 		return false
 	}
 	orgs, err := s.q.ListOrgsForUser(ctx, u.ID)
+	if err == nil && len(orgs) == 0 {
+		s.ensureSpace(ctx, u)
+		orgs, err = s.q.ListOrgsForUser(ctx, u.ID)
+	}
 	return err == nil && len(orgs) == 0
 }
 
@@ -127,7 +133,7 @@ func (s *Server) orgProjects(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	ctx := r.Context()
 	vm := s.orgBase(w, r, u, c, org, role, "proyectos", "Proyectos")
-	visible, err := s.authz.VisibleProjects(ctx, c.Actor)
+	visible, err := s.authz.ReadableProjects(ctx, c.Actor)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los proyectos", err.Error())
 		return

@@ -31,6 +31,8 @@ func (c *Client) timeoutFor(op string) time.Duration {
 		return deleteTimeout
 	case "git_push": // un `land` por confirmación: puede traer cientos de golpe
 		return importTimeout
+	case "git_bundle":
+		return bundleTimeout
 	}
 	if importOps[op] {
 		return importTimeout

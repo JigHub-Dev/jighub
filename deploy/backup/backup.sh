@@ -1,6 +1,10 @@
 #!/bin/bash
 # Respaldos de jighub: PostgreSQL (pg_dump), almacén de jigd (`jig backup`, consistente sin parar jigd), datos de jighub
 # (secret.key y claves) y archivos S3 (RustFS local). Cada respaldo es una carpeta autónoma con MANIFEST.sha256.
+# Lo que no cambió desde el respaldo anterior (blobs de jigd, versiones publicadas, paquetes, S3) se guarda una sola vez: es un
+# enlace duro al mismo archivo. Cada carpeta sigue entera y se restaura, se copia o se borra sola. Un enlace duro no protege de un
+# archivo dañado en el disco: lo comparten las copias que lo tienen (la de otra máquina, no: docs/DESPLIEGUE.md). Nada escribe
+# encima de un archivo de un respaldo.
 #   backup.sh loop       espera a BACKUP_HORA (UTC, por omisión 03:17) y respalda cada día; el comando por omisión del contenedor
 #   backup.sh once       un respaldo ahora
 #   backup.sh list       los respaldos que hay
@@ -72,6 +76,105 @@ buenas() { # las copias completas, de la más vieja a la más nueva (el glob sal
   done
 }
 sobrantes() { buenas | sed '$d' | sed '$d'; } # todas menos las 2 más nuevas: lo único que se puede borrar
+# Lo que libera borrarlas: con enlaces duros es el total menos lo que ocupan las 2 que se quedan, no la suma de las que se van.
+liberable_kb() {
+  local d todas=() quedan=()
+  while IFS= read -r d; do todas+=("$d"); done < <(buenas)
+  [ ${#todas[@]} -gt 2 ] || { echo 0; return 0; }
+  while IFS= read -r d; do quedan+=("$d"); done < <(buenas | tail -n 2)
+  echo $(($(kb_de "${todas[@]}") - $(kb_de "${quedan[@]}")))
+}
+
+# compartir <nueva> <anterior>: cada archivo de «nueva» idéntico al de la misma ruta en «anterior» pasa a ser un enlace duro a
+# ese. Se compara byte a byte con lo recién copiado: un archivo dañado en la anterior no pasa a la nueva.
+compartir() {
+  local nueva="$1" anterior="$2" lista f
+  [ -d "$nueva" ] && [ -d "$anterior" ] || return 0
+  lista=$(mktemp) || return 1
+  (cd "$nueva" && find . -type f -print0) >"$lista" || { rm -f "$lista"; return 1; }
+  while IFS= read -r -d '' f; do
+    f=${f#./}
+    # «-ef»: ya es el mismo archivo (lo enlazó copiar_compartiendo).
+    [ -f "$anterior/$f" ] && [ ! -L "$anterior/$f" ] && [ ! "$anterior/$f" -ef "$nueva/$f" ] && cmp -s "$anterior/$f" "$nueva/$f" || continue
+    ln -f "$anterior/$f" "$nueva/$f" || { rm -f "$lista"; return 1; }
+  done <"$lista"
+  rm -f "$lista"
+}
+# copiar_compartiendo <origen> <destino> <anterior>: como «cp -Rp», pero lo que no cambió ni se escribe: es un enlace al de la copia
+# anterior. Sin «packages/tmp», que son subidas a medias.
+copiar_compartiendo() {
+  local origen="$1" destino="$2" anterior="$3" lista f
+  mkdir -p "$destino" || return 1
+  lista=$(mktemp) || return 1
+  (cd "$origen" && find . -path ./tmp -prune -o -type f -print0) >"$lista" || { rm -f "$lista"; return 1; }
+  while IFS= read -r -d '' f; do
+    f=${f#./}
+    mkdir -p "$destino/$(dirname "$f")" || { rm -f "$lista"; return 1; }
+    if [ -f "$anterior/$f" ] && cmp -s "$anterior/$f" "$origen/$f"; then
+      ln "$anterior/$f" "$destino/$f" || { rm -f "$lista"; return 1; }
+    else # lo que se borró mientras tanto no se copia
+      cp -p "$origen/$f" "$destino/$f" || [ ! -e "$origen/$f" ] || { rm -f "$lista"; return 1; }
+    fi
+  done <"$lista"
+  rm -f "$lista"
+}
+
+# Los proyectos de «otra» (una carpeta de «jig backup») pasan a «base», y su MANIFEST.json los nombra todos.
+unir_jigd() { # base otra
+  python3 -I - "$1" "$2" <<'PY'
+import json, os, sys
+
+base, otra = sys.argv[1], sys.argv[2]
+
+
+def lee(carpeta):
+    with open(os.path.join(carpeta, "MANIFEST.json")) as f:
+        return json.load(f)
+
+
+todo, uno = lee(base), lee(otra)
+for raiz, _, archivos in os.walk(otra):
+    destino = os.path.normpath(os.path.join(base, os.path.relpath(raiz, otra)))
+    os.makedirs(destino, exist_ok=True)
+    for a in archivos:
+        if raiz != otra or a != "MANIFEST.json":
+            os.replace(os.path.join(raiz, a), os.path.join(destino, a))
+todo["projects"] += uno["projects"]
+todo["home_dirs"] = sorted(set(todo.get("home_dirs", [])) | set(uno.get("home_dirs", [])))
+with open(os.path.join(base, "MANIFEST.json"), "w") as f:
+    json.dump(todo, f, indent=2)
+PY
+}
+
+# Un «jig backup» por proyecto, y cada uno comparte con la copia anterior antes de hacer el siguiente: mientras se copia solo sobra
+# en disco el proyecto en curso, no todo jigd. Queda una carpeta jig-backup como la de siempre, que «jig restore» no distingue.
+copiar_jigd() { # carpeta nueva, copia anterior (puede faltar)
+  local dir="$1" anterior="$2" antes="" base="" d p hecho proyectos=()
+  for d in "$anterior"/jigd/jig-backup-*; do [ ! -d "$d" ] || antes="$d"; done
+  for d in "$JIG_HOME"/projects/*; do
+    [ ! -f "$d/project.json" ] || proyectos+=("${d##*/}")
+  done
+  for p in ${proyectos[@]+"${proyectos[@]}"}; do
+    rm -rf "$dir/.jigd"
+    if ! JIG_HOME="$JIG_HOME" jig backup "$dir/.jigd" --project "$p" >&2; then
+      [ ! -f "$JIG_HOME/projects/$p/project.json" ] || return 1
+      continue # se borró mientras se copiaba
+    fi
+    hecho=""
+    for d in "$dir"/.jigd/jig-backup-*; do hecho="$d"; done
+    [ -f "$hecho/MANIFEST.json" ] || return 1
+    [ -z "$antes" ] || compartir "$hecho/projects/$p" "$antes/projects/$p" || return 1
+    if [ -z "$base" ]; then
+      base="$dir/jigd/${hecho##*/}"
+      mv "$hecho" "$base" || return 1
+    else
+      unir_jigd "$base" "$hecho" || return 1
+    fi
+  done
+  rm -rf "$dir/.jigd"
+  # Sin proyectos queda lo del hogar (resolvers, runners).
+  [ -n "$base" ] || JIG_HOME="$JIG_HOME" jig backup "$dir/jigd" >&2
+}
 leer_disco() { read -r TOTAL LIBRE < <(df -Pk "$BACKUP_DIR" | awk 'NR == 2 { print $2, $4 }'); }
 
 # Lo que hay que copiar, medido en el origen: así una base o un almacén que se multiplican de un día a otro se ven antes.
@@ -90,26 +193,37 @@ origen_kb() {
   fi
   echo $((kb + ${base:-0}))
 }
-# El peor caso de la copia que viene: lo del origen o la última y un 10 % más, lo que sea mayor.
+mayor_proyecto_kb() {
+  local d k mayor=0
+  for d in "$JIG_HOME"/projects/*; do
+    [ -f "$d/project.json" ] || continue
+    k=$(kb_de "$d")
+    [ "$k" -le "$mayor" ] || mayor=$k
+  done
+  echo "$mayor"
+}
+# Lo que la copia que viene puede llegar a ocupar de más. Sin una anterior, todo el origen. Con ella: lo que el origen creció, lo
+# de la última que no se comparte y un 10 % (volcado, archivos comprimidos, S3) y, mientras se copia, el proyecto de jigd mayor.
 estimar_kb() {
-  local peor ultima previa
-  peor=$(origen_kb)
+  local origen ultima total comparte=0 d nuevo
+  origen=$(origen_kb)
   ultima=$(buenas | tail -n 1)
-  if [ -n "$ultima" ]; then
-    previa=$(($(kb_de "$ultima") * 11 / 10))
-    [ "$previa" -le "$peor" ] || peor=$previa
-  fi
-  echo "$peor"
+  [ -n "$ultima" ] || { echo "$origen"; return 0; }
+  total=$(kb_de "$ultima")
+  for d in "$ultima/jigd" "$ultima/jighub-archivos"; do [ ! -d "$d" ] || comparte=$((comparte + $(kb_de "$d"))); done
+  nuevo=$((origen - total))
+  [ "$nuevo" -gt 0 ] || nuevo=0
+  echo $((nuevo + (total - comparte) * 11 / 10 + $(mayor_proyecto_kb)))
 }
 
 # abrir_sitio <KB>: antes de copiar. Primero se calcula: si ni borrando todo lo borrable cabe, no se borra nada y sale 1.
 abrir_sitio() {
-  local peor="$1" reserva liberable=0 d sobra=()
+  local peor="$1" reserva liberable d sobra=()
   leer_disco
   reserva=$((TOTAL * LIBRE_PCT / 100))
   [ $((LIBRE - peor)) -lt "$reserva" ] || return 0 # cabe: no se toca nada hasta que la nueva esté completa
   while IFS= read -r d; do sobra+=("$d"); done < <(sobrantes)
-  [ ${#sobra[@]} = 0 ] || liberable=$(kb_de "${sobra[@]}")
+  liberable=$(liberable_kb)
   if [ $((LIBRE + liberable - peor)) -lt "$reserva" ]; then
     log "no cabe: harían falta $((peor / 1024)) MB dejando libre el ${LIBRE_PCT} %; libres $((LIBRE / 1024)) de $((TOTAL / 1024)) MB y borrando lo que se puede, $((liberable / 1024)) MB más. No se borró nada"
     return 1
@@ -126,10 +240,11 @@ abrir_sitio() {
 # Avisa antes del límite. La holgura es lo que sobra para tener 2 copias y la siguiente dejando libre el mínimo; los días salen
 # de cuánto ha menguado en las últimas pasadas.
 avisar_sitio() {
-  local ultima holgura ahora t0 h0 dias aviso=""
+  local d dos=() siguiente holgura ahora t0 h0 dias aviso=""
   leer_disco
-  ultima=$(kb_de "$(buenas | tail -n 1)")
-  holgura=$((LIBRE + $(kb_de "$BACKUP_DIR") - TOTAL * LIBRE_PCT / 100 - 3 * ultima))
+  while IFS= read -r d; do dos+=("$d"); done < <(buenas | tail -n 2)
+  siguiente=$(estimar_kb)
+  holgura=$((LIBRE + $(kb_de "$BACKUP_DIR") - TOTAL * LIBRE_PCT / 100 - $(kb_de ${dos[@]+"${dos[@]}"}) - siguiente))
   ahora=$(date -u +%s)
   { # una línea por día (la última pasada de cada uno), las dos últimas semanas
     [ ! -f "$BACKUP_DIR/.holgura" ] || awk -v hoy=$((ahora / 86400)) 'int($1 / 86400) != hoy' "$BACKUP_DIR/.holgura" | tail -n 13
@@ -140,7 +255,7 @@ avisar_sitio() {
   if [ "$holgura" -gt 0 ] && [ $((ahora - t0)) -ge 86400 ] && [ "$h0" -gt "$holgura" ]; then
     dias=$((holgura * (ahora - t0) / (h0 - holgura) / 86400))
     [ "$dias" -ge 14 ] || aviso="quedan $dias días de sitio para respaldos"
-  elif [ "$holgura" -lt "$ultima" ]; then
+  elif [ "$holgura" -lt "$siguiente" ]; then
     aviso="queda poco sitio para respaldos: casi no caben dos copias y la siguiente"
   fi
   if [ -n "$aviso" ]; then
@@ -174,7 +289,8 @@ do_backup() {
 # OJO: `do_backup || ...` (más abajo) desactiva `set -e` dentro de la función; por eso cada paso que puede fallar lleva su `|| return 1`.
 # Sin ellos un pg_dump caído seguía adelante, escribía «listo» y daba por bueno un respaldo vacío.
 copiar() {
-  local ts dir now
+  local ts dir now anterior sub
+  anterior=$(buenas | tail -n 1)
   ts=$(date -u +%Y%m%dT%H%M%SZ)
   dir="$BACKUP_DIR/jighub-$ts"
   PARCIAL="$dir.partial"
@@ -194,15 +310,20 @@ copiar() {
 
   # `jig backup` exige un hogar con projects/ (un jigd recién instalado, sin proyectos, aún no lo tiene).
   if [ -d "$JIG_HOME/projects" ]; then
-    log "jigd → jig backup (verifica cada blob por hash)"
-    JIG_HOME="$JIG_HOME" jig backup "$dir.partial/jigd" >&2 || { log "FALLÓ jig backup"; return 1; }
+    log "jigd → jig backup, proyecto a proyecto (verifica cada blob por hash)"
+    copiar_jigd "$dir.partial" "$anterior" || { log "FALLÓ jig backup"; return 1; }
   else
     log "jigd: el hogar $JIG_HOME aún no tiene proyectos; se omite"
   fi
 
   if [ -d "$JIGHUB_DATA" ]; then
     log "datos de jighub → jighub-data.tar.gz (sin la caché de árboles, que se reconstruye, ni las exportaciones e importaciones de issues, que caducan)"
-    tar -C "$JIGHUB_DATA" --exclude='./pedir-respaldo*' --exclude=./trees --exclude=./recepcion --exclude=./exportaciones --exclude=./importaciones-issues --exclude=./packages/tmp -czf "$dir.partial/jighub-data.tar.gz" . || { log "FALLÓ tar de los datos de jighub"; return 1; }
+    tar -C "$JIGHUB_DATA" --exclude='./pedir-respaldo*' --exclude=./trees --exclude=./recepcion --exclude=./exportaciones --exclude=./importaciones-issues --exclude=./releases --exclude=./packages -czf "$dir.partial/jighub-data.tar.gz" . || { log "FALLÓ tar de los datos de jighub"; return 1; }
+    # Lo grande que no cambia una vez escrito va archivo a archivo, fuera del tar, para compartirse entre respaldos.
+    for sub in releases packages; do
+      [ ! -d "$JIGHUB_DATA/$sub" ] || copiar_compartiendo "$JIGHUB_DATA/$sub" "$dir.partial/jighub-archivos/$sub" "$anterior/jighub-archivos/$sub" ||
+        { log "FALLÓ copiar $sub"; return 1; }
+    done
   fi
 
   if [ -f "${JIGHUB_DESCARGAS:-}/install.sh" ]; then
@@ -218,6 +339,8 @@ copiar() {
     mkdir -p "$dir.partial/s3"
     rclone sync --quiet "s3:${S3_BUCKET:-jighub}" "$dir.partial/s3" >&2 || { log "FALLÓ rclone sync de S3"; return 1; }
   fi
+
+  compartir "$dir.partial" "$anterior" || { log "FALLÓ compartir con el respaldo anterior"; return 1; }
 
   {
     echo "jighub-backup 1"

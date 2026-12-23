@@ -2,6 +2,7 @@ package authz_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -392,7 +393,7 @@ func TestListaCoincideConCan(t *testing.T) {
 	}
 	actors["admin"] = authz.Actor{ID: uuid.New(), Kind: "person", Admin: true}
 	for name, actor := range actors {
-		visible, err := w.az.VisibleProjects(ctx, actor)
+		visible, err := w.az.ReadableProjects(ctx, actor)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -404,7 +405,7 @@ func TestListaCoincideConCan(t *testing.T) {
 		for i, p := range all {
 			ids[i] = p.ID
 		}
-		some, err := w.az.VisibleAmong(ctx, actor, ids)
+		some, err := w.az.ReadableAmong(ctx, actor, ids)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -416,6 +417,19 @@ func TestListaCoincideConCan(t *testing.T) {
 			want := w.az.Can(ctx, actor, authz.ProjectRead, authz.ProjectRes(p))
 			if want != in[p.ID] || want != among[p.ID] {
 				t.Errorf("%s sobre %s: Can=%v, la lista dice %v y entre unos cuantos %v", name, p.Slug, want, in[p.ID], among[p.ID])
+			}
+		}
+		// Lo que se le lista es lo mismo, salvo lo que solo alcanza por administrar la instalación.
+		listed, err := w.az.VisibleProjects(ctx, actor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain := actor
+		plain.Admin = false
+		for _, p := range all {
+			has := slices.ContainsFunc(listed, func(l store.Project) bool { return l.ID == p.ID })
+			if want := w.az.Can(ctx, plain, authz.ProjectRead, authz.ProjectRes(p)); actor.Admin && want != has {
+				t.Errorf("%s sobre %s: en su lista %v, sin administrar podría %v", name, p.Slug, has, want)
 			}
 		}
 	}

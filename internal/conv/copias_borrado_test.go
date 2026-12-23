@@ -61,6 +61,7 @@ var purgeLeaves = map[string]string{
 	"board_values":             "campos de texto de un tablero",
 	"issue_queue":              "nombre del agente que lo tiene y motivo corto de quien lo suelta: no es conversación; se pisa al volver a tomarlo y se borra al cerrar el issue",
 	"agent_hours":              "zona horaria, días y horas de un agente: no es texto de nadie ni conversación",
+	"agent_trunks":             "nombres de troncos donde puede entrar un agente: no es texto de nadie ni conversación",
 	"agent_questions":          "pregunta corta de un agente y la respuesta de una persona: no son conversación ni tienen vía de eliminar; se borran con el proyecto",
 	"incident_notes":           "notas de un incidente: su autora borra la suya; eliminar para siempre no pasa por ellas",
 	"migration_notes":          "notas de una migración: sin vía de eliminar",
@@ -105,7 +106,8 @@ var purgeLeaves = map[string]string{
 // dónde se revisó y lo que se saltó, con rutas del código. project_import_writes: nombre e identificador del proyecto en jig, y
 // en `kept` una de las frases fijas de onboarding, sin el detalle del error. audit_streams: ajustes del destino, credenciales
 // cifradas, y en last_error el código de respuesta o el error de red, nunca el cuerpo que devuelve el receptor.
-// proposal_auto_merges: su única columna de texto es la huella SHA-256 del título que vio quien pidió la unión.
+// proposal_auto_merges: su única columna de texto es la huella SHA-256 del título que vio quien pidió la unión. traffic_items: rutas
+// de páginas y dominios de procedencia contados (internal/trafico), se borran a los 14 días.
 var noConversationText = strings.Fields(`
 	analysis_alerted analysis_coverage analysis_report analysis_settings
 	account_emails account_suspensions api_tokens app_installations app_listings app_screenshots app_withdrawals audit_events audit_streams auth_ceremonies auth_throttle automation_rules automation_runs avatars
@@ -120,12 +122,12 @@ var noConversationText = strings.Fields(`
 	org_autolinks org_blocks org_design_images org_designs org_domains org_invitations org_member_invites org_members org_networks org_quota_overrides org_rules org_subscriptions organizations
 	leaked_secrets path_current path_touch path_watches plans profile_design_images profile_designs profile_links profile_status project_blocks push_devices
 	project_autolinks project_conduct project_covers project_deploy_keys project_facets project_gallery project_import_authors project_import_writes project_imports
-	project_interaction project_lists project_mirror_runs project_mirrors project_push_mirrors project_redirects project_reservations project_roles
+	project_interaction project_lists project_mirror_runs project_mirrors project_push_mirrors project_redirects project_reservations project_roles renamed_names
 	project_subscriptions project_transfer_requests projects proposal_auto_merges proposal_checks proposal_trunks pull_import_comments purge_requests recovery_codes
 	package_files package_numbers package_tags package_versions packages release_assets release_attachments release_downloads release_note_settings reputation runners saved_replies scim_bajas scim_resources scim_tokens
 	second_factor_challenges secret_scan_state security_mails sessions signing_keys source_commits sponsor_profiles sponsor_tiers sponsorships
 	sso_connections sso_saml_assertions sso_token_authorizations storage_alerts symbol_def symbol_file task_accepts task_marks task_secrets team_join_requests teams terms_acceptances text_writes topic_info
-	trunk_owners trunk_settings trust_policies trust_token_uses upstream_pulls user_handles user_totp users verify_runs
+	traffic_items trunk_owners trunk_settings trust_policies trust_token_uses upstream_pulls user_handles user_totp users verify_runs
 	webauthn_credentials webhooks
 	service_incidents service_incident_updates instance_announcement
 	account_import_repos account_imports api_usage org_new_project_settings org_properties project_property_values

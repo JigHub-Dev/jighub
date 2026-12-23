@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"regexp"
 
-	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
@@ -18,6 +17,7 @@ import (
 // repoUpload es ese apartado de los primeros pasos. Sin Steps no se ofrece; Blocked dice por qué a quien venía a subir.
 type repoUpload struct {
 	Steps   []onboarding.Step
+	Caps    string // los topes (uploadCaps)
 	Blocked string
 }
 
@@ -48,35 +48,16 @@ func (s *Server) repoUploadOf(ctx context.Context, ref ProjectRef, u *store.User
 	if s.jigFolders() {
 		steps = steps[2:]
 	}
-	return repoUpload{Steps: append(steps, repoUploadStep(remote, p.JigdProject))}
+	return repoUpload{Steps: append(steps, onboarding.UploadStep(remote, p.JigdProject)), Caps: uploadCaps(s.cfg.LandMaxMB, s.cfg.MaxFiles)}
 }
 
-// repoUploadStep es la orden que sube el repositorio de la carpeta donde se ejecuta.
-func repoUploadStep(remote, jigdProject string) onboarding.Step {
-	return onboarding.Step{Title: "Sube tu repositorio",
-		Command: "jig --server " + shellWord(remote) + " git upload . --project " + shellWord(jigdProject),
-		Note: "Ejecútala dentro de la carpeta de tu repositorio. Sube la rama en la que estás; para otra, añade --branch nombre. " +
-			"Si acabas de crear el proyecto y contesta que el token no tiene el alcance, ejecuta jig login otra vez."}
-}
-
-// reShellWord es lo que una consola toma tal cual como una sola palabra.
-var reShellWord = regexp.MustCompile(`^[A-Za-z0-9_./:][A-Za-z0-9_./:-]*$`)
-
-// shellWord deja v listo para pegarlo en una terminal: entre comillas solo si hace falta.
-func shellWord(v string) string {
-	if reShellWord.MatchString(v) {
-		return v
-	}
-	return shellQuote(v)
-}
-
-// Con importar apagado y jig abierto por red, /importar no trae nada: crea el proyecto vacío por el camino de siempre y los
+// Con importar apagado y jig abierto por red, traer el código es «Nuevo proyecto» (/importar redirige allí): se crea vacío y los
 // primeros pasos enseñan cómo subirlo. El servidor no se conecta a la dirección que se pegue ni la guarda: solo viaja en una cookie
 // de ese navegador hasta esos pasos, para poner delante el `git clone`.
 func (s *Server) uploadOnly() bool { return s.onb.GitImportOff && s.cfg.JigdRemoteURL() != "" }
 
 // reCloneAddress es lo único que entra en la orden `git clone`: https sin usuario, «?» ni «#», y sin nada que una consola
-// interprete. Lo que shellWord no toma tal cual («~», «+», «%20») va entre comillas.
+// interprete. Lo que onboarding.ShellWord no toma tal cual («~», «+», «%20») va entre comillas.
 var reCloneAddress = regexp.MustCompile(`^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/([A-Za-z0-9._~+-]|%[0-9A-Fa-f]{2})+)+/?$`)
 
 func validCloneAddress(v string) bool { return len(v) <= 400 && reCloneAddress.MatchString(v) }
@@ -106,54 +87,8 @@ func cloneStep(r *http.Request) (onboarding.Step, bool) {
 	if err != nil || !validCloneAddress(string(v)) {
 		return onboarding.Step{}, false
 	}
-	return onboarding.Step{Title: "Clona tu repositorio", Command: "git clone " + shellWord(string(v)),
+	return onboarding.Step{Title: "Clona tu repositorio", Command: "git clone " + onboarding.ShellWord(string(v)),
 		Note: "Si ya tienes la carpeta, sáltalo. Antes de «Sube tu repositorio», entra con cd en la carpeta del repositorio."}, true
-}
-
-// importEmptyPost es el POST de /importar cuando el servidor no importa.
-func (s *Server) importEmptyPost(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	ctx := r.Context()
-	noStore(w)
-	address := formVal(r, "url")
-	bad := address != "" && !validCloneAddress(address)
-	// La pantalla de confirmación copia el formulario entero: lo que no se puede repetir sale antes. El token solo llega de una
-	// página abierta cuando importar estaba encendido.
-	r.PostForm.Del("token")
-	if bad {
-		address = ""
-		r.PostForm.Del("url")
-	}
-	val := map[string]string{"org": formVal(r, "org"), "url": address, "nombre": formVal(r, "nombre"), "visibilidad": formVal(r, "visibilidad")}
-	if val["visibilidad"] == "" {
-		val["visibilidad"] = authz.VisPrivate
-	}
-	redo := func(msg string, status int) {
-		vm := ImportFormVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Vis: visOptions(val["visibilidad"]), Error: msg, Upload: true}
-		vm.Page = s.pageFor(w, r, u, uploadTitle, "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: uploadTitle})
-		s.render(w, r, status, importFormPage(vm))
-	}
-	if bad {
-		redo(badCloneAddress, http.StatusUnprocessableEntity)
-		return
-	}
-	org, err := s.q.GetOrgBySlug(ctx, val["org"])
-	if err != nil {
-		redo("Elige la organización donde se crea el proyecto.", http.StatusUnprocessableEntity)
-		return
-	}
-	if val["visibilidad"] == authz.VisPublic && !s.requireConfirmed(w, r, u) {
-		return
-	}
-	p, err := s.onb.Create(ctx, c, onboarding.NewProject{Org: org, Name: val["nombre"], Visibility: val["visibilidad"],
-		Initial: onboarding.Initial{Template: onboarding.TemplateEmpty}}) // jig solo admite una historia en un proyecto sin archivos
-	if err != nil {
-		msg, status := s.userMessage(err)
-		redo(msg, limitStatus(w, r, err, status))
-		return
-	}
-	base := "/" + org.Slug + "/" + p.Slug
-	s.setCloneAddress(w, base, address)
-	http.Redirect(w, r, base+"/primeros-pasos?nuevo=1&subir=1#traer-repo", http.StatusSeeOther)
 }
 
 // helpUpload son las órdenes de la ayuda (ayuda/traer-repositorio.md), con un nombre de proyecto de ejemplo.
@@ -161,7 +96,7 @@ func helpUpload(site, remote string) string {
 	if remote == "" {
 		return ""
 	}
-	steps := append(onboarding.RemoteSteps(site, remote, "", ""), repoUploadStep(remote, "mi-organizacion.mi-proyecto"))
+	steps := append(onboarding.RemoteSteps(site, remote, "", ""), onboarding.UploadStep(remote, "mi-organizacion.mi-proyecto"))
 	out := "```sh\n"
 	for _, st := range steps {
 		out += st.Command + "\n"

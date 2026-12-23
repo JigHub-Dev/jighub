@@ -101,7 +101,7 @@ type paletteQuery struct {
 	symbols bool   // «#nombre»
 }
 
-var paletteNumberRe = regexp.MustCompile(`^([a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)?)?([@#])([0-9]{1,9})$`)
+var paletteNumberRe = regexp.MustCompile(`^([a-z0-9][a-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?|[A-Za-z0-9][A-Za-z0-9._-]*)?([@#])([0-9]{1,9})$`)
 
 // parsePaletteQuery reconoce los atajos: `@123` (cambio), `#45` (issue), `123` (los dos), `proyecto#45`, `org/proyecto@123`,
 // `@nombre` (persona) y `#nombre` (símbolo). Lo demás es texto.

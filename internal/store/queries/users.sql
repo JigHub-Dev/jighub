@@ -55,7 +55,7 @@ INSERT INTO sessions (id, token_hash, user_id, expires_at, user_agent, ip, last_
 -- organización (sso_org): sin decirlo, no vale. La regla de qué peticiones son «desde» ella está en internal/web/sso_alcance.go.
 -- name: GetSessionUser :one
 SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
- WHERE s.token_hash = sqlc.arg(token_hash) AND s.expires_at > now() AND s.last_seen_at > now() - interval '14 days' AND u.disabled_at IS NULL
+ WHERE s.token_hash = sqlc.arg(token_hash) AND s.expires_at > now() AND s.last_seen_at > now() - interval '14 days' AND u.disabled_at IS NULL AND u.quarantined_at IS NULL
    AND (s.sso_only_org_id IS NULL OR s.sso_only_org_id = sqlc.narg(sso_org)::uuid);
 
 -- Si la sesión nació del SSO de una organización: cuál, de quién es y si es de las que abren la cuenta entera (la instalación
@@ -68,7 +68,7 @@ SELECT s.user_id, o.id AS org_id, o.slug, o.sso_ref,
 
 -- Nadie abre sesión con la cuenta desactivada: se toma la fila para que una desactivación a la vez no se cuele.
 -- name: LockActiveUser :one
-SELECT id FROM users WHERE id = $1 AND disabled_at IS NULL FOR SHARE;
+SELECT id FROM users WHERE id = $1 AND disabled_at IS NULL AND quarantined_at IS NULL FOR SHARE;
 
 -- name: TouchSession :exec
 UPDATE sessions SET last_seen_at = now(), last_ip = $2 WHERE token_hash = $1;

@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'preact/hooks'
 import { cambiaSugerencia } from '../js/visto.js'
 import { bloqueSugerencia } from '../js/rango.js'
+import { pregunta } from '../js/pregunta.js'
 
 const I = ({ n, iconos }) => (
   <svg class="i" aria-hidden="true" focusable="false"><use href={`${iconos}#${n}`} /></svg>
@@ -365,7 +366,7 @@ function Comentario({ c, com, base, hilo, onCita }) {
         : c.mine
           ? '¿Borrar este comentario? Deja de verse. Tú y quienes moderan el proyecto aún podéis leerlo en el historial. Los correos o avisos que ya salieron no se pueden retirar.'
           : '¿Borrar este comentario? Deja de verse. Quien lo escribió y quienes moderan el proyecto aún pueden leerlo en el historial. Los correos o avisos que ya salieron no se pueden retirar.'
-    if (!window.confirm(aviso)) return
+    if (!(await pregunta(aviso, { aceptar: 'Borrar', peligro: true }))) return
     const region = document.getElementById('c-' + c.id)?.closest('.dv-scroll')
     try {
       com.pon(await envia(`${base}/comentarios/${c.id}/borrar`, {}))
@@ -630,7 +631,7 @@ export function PanelRevision({ com, base, tx }) {
     setOcupado(false)
   }
   const envio = () => (estado === 'concern' && !texto.trim() ? setErr('Explica el reparo: qué ves y qué esperabas.') : accion('enviar', { state: estado, body: texto }))
-  const descarta = () => window.confirm(`¿Descartar ${n === 1 ? 'el comentario pendiente' : `los ${n} comentarios pendientes`}? No se puede deshacer.`) && accion('descartar', {})
+  const descarta = async () => (await pregunta(`¿Descartar ${n === 1 ? 'el comentario pendiente' : `los ${n} comentarios pendientes`}? No se puede deshacer.`, { aceptar: 'Descartar', peligro: true })) && accion('descartar', {})
   return (
     <section class="lote" ref={seccion} aria-label="Tu revisión" onKeyDown={(e) => { if (e.key === 'Escape' && abre) (e.stopPropagation(), cierra()) }}>
       <p class="lote-cuenta" role="status"><I n="circle-dashed" iconos={com.iconos} /><b>Tu revisión:</b> {n === 1 ? '1 comentario pendiente' : `${n} comentarios pendientes`}</p>

@@ -53,17 +53,10 @@ templ forkFormView(vm ForkFormVM) {
 				</div>
 			</header>
 			if len(vm.Orgs) == 0 {
-				@ui.EmptyState("No tienes dónde crearlo", "Para derivar necesitas ser mantenedor de una organización. Crea la tuya en Organizaciones.", ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Organizaciones", Href: "/orgs"}))
+				@ui.EmptyState("No tienes dónde crearlo", "Lo que no es público solo se deriva dentro de su organización, y ahí necesitas ser mantenedor.", ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Organizaciones", Href: "/orgs"}))
 			} else {
 				<form class="form" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/derivar") } novalidate>
-					<label class="campo">
-						<span class="campo-etiqueta">Organización</span>
-						<select class="entrada" name="org">
-							for _, o := range vm.Orgs {
-								<option value={ o.Slug }>{ o.Name }</option>
-							}
-						</select>
-					</label>
+					@orgSelect(vm.Orgs)
 					@ui.TextInput(ui.FieldProps{ID: "d-nombre", Name: "nombre", Label: "Nombre del proyecto de jig", Value: vm.Slug, Required: true, Hint: "Letras minúsculas, números, punto, guion y guion bajo. El nombre del proyecto de jig es único en todo el servidor."})
 					@ui.TextInput(ui.FieldProps{ID: "d-titulo", Name: "titulo", Label: "Título", Value: vm.Name, Optional: true})
 					@ui.TextInput(ui.FieldProps{ID: "d-corte", Name: "corte", Label: "Cortar en @N", Value: vm.Tx, Optional: true, Hint: "Vacío: la punta del tronco cuando se copie."})

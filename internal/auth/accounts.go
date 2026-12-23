@@ -603,27 +603,30 @@ func (s *Service) FinishAddPasskey(ctx context.Context, ceremony, expectUser uui
 
 // RemovePasskey quita una passkey; no deja a la cuenta sin ninguna forma de entrar.
 func (s *Service) RemovePasskey(ctx context.Context, user uuid.UUID, credentialID []byte, ip string) error {
-	return s.inTx(ctx, func(q *store.Queries) error {
-		if n, err := q.CountSignInMethods(ctx, user); err != nil {
-			return err
-		} else if n <= 1 {
-			return ErrLastSignInMethod
-		}
-		if err := guardLastFactor(ctx, q, user); err != nil {
-			return err
-		}
-		n, err := q.DeleteCredentialOf(ctx, store.DeleteCredentialOfParams{CredentialID: credentialID, UserID: user})
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return errors.New("esa passkey no existe")
-		}
-		if err := q.DeleteRecoveryEmailCodesOfUser(ctx, user); err != nil {
-			return err
-		}
-		return audit.Write(ctx, q, audit.Event{ActorID: user, Action: audit.PasskeyRemoved, ResourceKind: "passkey", IP: ip})
-	})
+	return s.inTx(ctx, func(q *store.Queries) error { return removePasskey(ctx, q, user, credentialID, ip) })
+}
+
+// removePasskey es RemovePasskey dentro de una transacción que tiene el cerrojo de inTx.
+func removePasskey(ctx context.Context, q *store.Queries, user uuid.UUID, credentialID []byte, ip string) error {
+	if n, err := q.CountSignInMethods(ctx, user); err != nil {
+		return err
+	} else if n <= 1 {
+		return ErrLastSignInMethod
+	}
+	if err := guardLastFactor(ctx, q, user); err != nil {
+		return err
+	}
+	n, err := q.DeleteCredentialOf(ctx, store.DeleteCredentialOfParams{CredentialID: credentialID, UserID: user})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errors.New("esa passkey no existe")
+	}
+	if err := q.DeleteRecoveryEmailCodesOfUser(ctx, user); err != nil {
+		return err
+	}
+	return audit.Write(ctx, q, audit.Event{ActorID: user, Action: audit.PasskeyRemoved, ResourceKind: "passkey", IP: ip})
 }
 
 // RemoveIdentity desvincula GitHub o Google; no deja a la cuenta sin ninguna forma de entrar.

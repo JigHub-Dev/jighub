@@ -24,6 +24,7 @@ import (
 	"jighub/internal/avatar"
 	"jighub/internal/db"
 	"jighub/internal/miembros"
+	"jighub/internal/nombres"
 	"jighub/internal/purgados"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
@@ -153,6 +154,8 @@ type Service struct {
 	now  func() time.Time
 	// OpenOrgCreation deja que cualquier persona cree organizaciones (modo cloud). Si no, solo el administrador.
 	OpenOrgCreation bool
+	// InstallOrg es el nombre corto de la organización de la instalación (configuración): no se le puede cambiar (renombrar.go).
+	InstallOrg string
 	// FreeOrgs es cuántas organizaciones gratis puede crear cada persona además de su espacio personal (0: sin límite).
 	FreeOrgs int
 	// Sink recibe lo que de la visibilidad de un proyecto también vive en jig (si es público). nil: nadie más lo guarda.
@@ -205,9 +208,8 @@ func New(pool *pgxpool.Pool, az *authz.Authorizer) *Service {
 }
 
 var (
-	handleRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,38}$`)
-	teamRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,38}$`)
-	projectRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,60}$`)
+	handleRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,38}$`)
+	teamRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,38}$`)
 )
 
 // Reserved son los nombres que no pueden ser una organización ni un usuario porque son rutas de jighub.
@@ -705,12 +707,12 @@ func (s *Service) CreateProject(ctx context.Context, c Caller, org store.Organiz
 	if authz.DiskFull() {
 		return store.Project{}, forbidden(authz.DiskFullMessage)
 	}
-	slug, name, jigdProject = strings.ToLower(strings.TrimSpace(slug)), strings.TrimSpace(name), strings.TrimSpace(jigdProject)
-	if !projectRe.MatchString(slug) {
-		return store.Project{}, invalid("El nombre corto del proyecto usa letras minúsculas, números, punto, guion y guion bajo.")
+	slug, name, jigdProject = strings.TrimSpace(slug), strings.TrimSpace(name), strings.TrimSpace(jigdProject)
+	if !nombres.ValidProject(slug) || nombres.ReservedProject(slug) {
+		return store.Project{}, invalid("El nombre corto del proyecto usa letras, números, punto, guion y guion bajo, y no puede ser uno reservado.")
 	}
 	if jigdProject == "" {
-		jigdProject = slug
+		jigdProject = nombres.Key(slug)
 	}
 	if !scope.ValidProject(jigdProject) { // jig no lo admitiría y su cierre se reintentaría sin fin
 		return store.Project{}, invalid("El nombre del proyecto en jig usa letras, números, punto, guion y guion bajo, sin empezar por punto.")
@@ -807,6 +809,15 @@ func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, 
 	}
 	if err := checkVisibility(visibility); err != nil {
 		return p, err
+	}
+	if visibility == authz.VisPublic {
+		org, err := s.q.GetOrg(ctx, p.OrgID)
+		if err != nil {
+			return p, err
+		}
+		if _, err := s.OpenOwnSpace(ctx, c, org, visibility); err != nil {
+			return p, err
+		}
 	}
 	// Las copias públicas bajan con su original (lo hace la base): se apuntan antes, para anotarlo en sus organizaciones.
 	var copies []store.ListPublicCopiesRow

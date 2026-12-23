@@ -82,11 +82,12 @@ WHERE r.target_project_id = $1 AND r.target_kind = $2 AND r.target_key = $3 AND 
 ORDER BY r.created_at, r.id;
 
 -- name: InsertNotice :exec
--- Menciones, respuestas y revisiones salen además por correo (ListPendingNoticeMail).
+-- Menciones, respuestas, revisiones y avisos a quien sigue salen además por correo (ListPendingNoticeMail).
 INSERT INTO conv_notices (recipient_user_id, recipient_agent, project_id, kind, subject_kind, subject_key, comment_id, from_name, excerpt, mail_pending, stranger, mail_capped)
 VALUES (sqlc.narg(recipient_user_id)::uuid, sqlc.narg(recipient_agent)::text, sqlc.arg(project_id)::uuid, sqlc.arg(kind)::text,
     sqlc.arg(subject_kind)::text, sqlc.arg(subject_key)::text, sqlc.narg(comment_id)::uuid, sqlc.arg(from_name)::text, sqlc.arg(excerpt)::text,
-    sqlc.arg(kind)::text IN ('mention', 'reply', 'review', 'review_ok', 'purge_request', 'purge_confirm') AND NOT sqlc.arg(quiet)::boolean, sqlc.arg(stranger)::boolean, sqlc.arg(quiet)::boolean);
+    sqlc.arg(kind)::text IN ('mention', 'reply', 'review', 'review_ok', 'purge_request', 'purge_confirm',
+        'follow_comment', 'follow_version', 'follow_merged', 'follow_closed', 'follow_approved', 'follow_changes') AND NOT sqlc.arg(quiet)::boolean, sqlc.arg(stranger)::boolean, sqlc.arg(quiet)::boolean);
 
 -- El extracto de un comentario borrado, oculto, de una discusión oculta o editado después del aviso no se pinta: se comprueba al leer.
 -- name: ListNoticesForUser :many
@@ -124,7 +125,7 @@ SELECT * FROM users WHERE handle = ANY($1::text[]);
 SELECT DISTINCT agent FROM trunk_index WHERE project_id = $1 AND agent = ANY($2::text[]);
 
 -- name: ProjectBySlug :one
-SELECT * FROM projects WHERE org_id = $1 AND slug = $2;
+SELECT * FROM projects WHERE org_id = sqlc.arg(org_id) AND jighub_clave(slug) = jighub_clave(sqlc.arg(slug)::text);
 
 -- name: UpdateDescription :one
 -- Escribirla por primera vez (estaba vacía y sin ediciones) no la marca como «editada».

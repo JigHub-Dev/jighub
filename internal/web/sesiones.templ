@@ -1,6 +1,18 @@
 package web
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/auth"
+	"jighub/internal/web/ui"
+)
+
+// revokeOwnedField es la casilla, marcada de fábrica, de revocar también máquinas y tokens, con lo que se rompe. id distingue
+// la nota en cada pantalla.
+templ revokeOwnedField(id string, o auth.Owned) {
+	<label class="marca-fila"><input type="checkbox" name="revocar" value="1" checked aria-describedby={ id }/> <span>Revocar también tokens, máquinas y aplicaciones</span></label>
+	<p class="mut" id={ id }>
+		Ahora mismo: { ownedText(o) }, contando los de tus agentes. La CI, los scripts y los agentes que usen esos tokens dejarán de funcionar, y en cada máquina habrá que volver a entrar con <code>jig login</code>. No se recuperan: se crean o se conectan de nuevo. Lo de otras personas y los tokens de los agentes de una organización no se tocan.
+	</p>
+}
 
 // ---------- Ajustes → Sesiones ----------
 
@@ -23,12 +35,19 @@ templ sessionsPage(vm SessionsVM) {
 						<h2 id="sesiones-t">Sesiones activas</h2>
 						<p class="mut">Cada sesión vence a los 30 días. Al cerrar una, quien la usaba tiene que volver a entrar.</p>
 					</div>
-					if vm.Others > 0 {
-						<form method="post" action="/ajustes/sesiones/cerrar-otras">
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cerrar todas las demás", Icon: "log-out", Type: "submit"})
-						</form>
-					}
 				</div>
+				if vm.Others > 0 || vm.Owned.Total() > 0 {
+					<form class="form cerrar-otras" method="post" action="/ajustes/sesiones/cerrar-otras">
+						@revokeOwnedField("cerrar-nota", vm.Owned)
+						<div>
+							if vm.Others > 0 {
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cerrar todas las demás", Icon: "log-out", Type: "submit"})
+							} else {
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Revocar tokens y máquinas", Type: "submit"})
+							}
+						</div>
+					</form>
+				}
 				<ul class="filas sesiones" role="list">
 					for _, r := range vm.Sessions {
 						<li class="fila" id={ "sesion-" + r.ID }>

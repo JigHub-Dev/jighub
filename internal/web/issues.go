@@ -614,7 +614,7 @@ func (s *Server) newIssueVM(ctx context.Context, ref ProjectRef, u *store.User, 
 		vm.People, _ = s.issues.Candidates(ctx, p)
 		if d.Redo {
 			vm.Picked = d.Labels
-		} else if names := vm.Chosen.AssigneesAmong(vm.People); len(names) > 0 {
+		} else if names := s.issues.CurrentAssignees(ctx, *vm.Chosen).AssigneesAmong(vm.People); len(names) > 0 {
 			vm.Assignee = names[0]
 		}
 	}
@@ -726,7 +726,7 @@ func (s *Server) issueCreate(w http.ResponseWriter, r *http.Request, ref Project
 		in.LabelIDs = tpl.LabelIDs(all)
 		if len(tpl.Assignees) > 0 {
 			people, _ := s.issues.Candidates(ctx, p)
-			in.Assignees = tpl.AssigneesAmong(people)
+			in.Assignees = s.issues.CurrentAssignees(ctx, *tpl).AssigneesAmong(people)
 		}
 	}
 	if perms.Triage {

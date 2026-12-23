@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/antes"
 	"jighub/internal/store"
 )
 
@@ -248,7 +249,7 @@ func (s *Service) params(ctx context.Context, p store.Project, q Query) (store.S
 		if (strings.EqualFold(v, "yo") || strings.EqualFold(v, "me")) && q.Me != "" {
 			return q.Me
 		}
-		return v
+		return antes.Now(ctx, s.q, v) // con un nombre de antes se busca lo de la misma cuenta
 	}
 	pr := store.SearchProposalsParams{
 		ProjectID: p.ID, State: q.State, Draft: q.Draft, Author: self(q.Author), Reviewer: self(q.Reviewer), Commenter: self(q.Commenter), Involves: self(q.Involves),

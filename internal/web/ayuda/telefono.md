@@ -20,7 +20,7 @@ Los avisos (notificaciones push) vienen apagados de fábrica. Quien instala jigh
 Se elige por dispositivo:
 
 - **Algo se rompió**: incidentes, reversiones, reparaciones pendientes y agentes atascados.
-- **Te piden revisión o aprobación**: aprobaciones de zonas, propuestas que esperan tu respuesta y pedidos de revisión.
+- **Te piden revisión o aprobación**: aprobaciones de zonas, propuestas que esperan tu respuesta y pedidos de revisión. Con este mismo interruptor llegan las novedades de las propuestas que sigues.
 - **Te mencionan**.
 
 Los resúmenes de lo que hacen los agentes no van al teléfono. Los bloqueos, el silencio de un proyecto y los agentes que silenciaste valen igual que en [Para mirar](/ayuda/para-mirar), y antes de enviar se comprueba otra vez que puedes leer aquello. Las menciones que no salen por correo porque quien escribe pasó su cupo tampoco van al teléfono.

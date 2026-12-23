@@ -44,6 +44,7 @@ func (a *API) SetTemplates(s *onboarding.Service) { a.onb = s }
 func (a *API) registerProjectTemplates() {
 	a.handle("GET /api/v1/orgs/{org}/templates", a.need(a.projectTemplates))
 	a.handle("POST /api/v1/orgs/{org}/projects/from-template", a.need(a.projectFromTemplate))
+	a.handle(emptyProjectRoute, a.need(a.projectEmpty))
 	a.handle("PUT "+projectGroup+"/template", a.need(a.projectTemplateMark))
 	a.handle("DELETE "+projectGroup+"/template", a.need(a.projectTemplateMark))
 }

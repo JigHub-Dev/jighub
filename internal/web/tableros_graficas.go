@@ -57,7 +57,7 @@ func (s *Server) boardCharts(w http.ResponseWriter, r *http.Request, c *boardCtx
 	if c.User != nil {
 		me = c.conv().Name
 	}
-	items := d.Apply(filter.ResolveMe(me), now)
+	items := d.Apply(s.boards.svc.CurrentNames(ctx, filter).ResolveMe(me), now)
 
 	var ok bool
 	if vm.Split, ok = d.Breakdown(q.Get("por"), items); !ok {

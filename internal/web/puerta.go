@@ -765,6 +765,6 @@ func (s *Server) recoverPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auth.SetCookie(w, recoverCookie, "", -1)
 	s.startSession(w, token)
-	s.avisoSet(w, "ok", "Passkey añadida. Quita las que ya no tengas.")
+	s.avisoSet(w, "ok", "Passkey añadida. Quita las que ya no tengas. Si alguien pudo entrar, usa «Asegurar la cuenta», más abajo.")
 	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": "/ajustes/seguridad"})
 }

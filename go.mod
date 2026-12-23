@@ -2,6 +2,9 @@ module jighub
 
 go 1.27
 
+// Lo compilado de Rust no tiene Go: sin esto «./...» lo recorre entero.
+ignore ./motor/target
+
 require (
 	github.com/a-h/templ v0.3.1118
 	github.com/alecthomas/chroma/v2 v2.27.0

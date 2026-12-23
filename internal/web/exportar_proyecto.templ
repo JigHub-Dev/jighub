@@ -15,8 +15,19 @@ templ projectExportView(vm ProjectExportVM) {
 				</div>
 			</header>
 			@projSettingsTabs(vm.ProjectSettingsVM)
-			@projectExportHistory(projectexport.History(vm.Ref.Project))
+			if !vm.HistoryGoes {
+				@projectExportNoHistory(projectexport.History(vm.Ref.Project))
+			}
 			@ui.Form(ui.FormProps{Action: vm.Ref.Base() + "/ajustes/exportar"}) {
+				if vm.HistoryGoes {
+					<label class="opcion">
+						<input type="checkbox" name="historia" value="1" aria-describedby="exp-historia-aviso"/>
+						<span>
+							Incluir la historia del código (<span class="mono">historia.bundle</span>, para Git)
+							<small id="exp-historia-aviso">{ projectexport.HistoryContents }</small>
+						</span>
+					</label>
+				}
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Preparar el archivo", Type: "submit"})
 					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Volver a Avanzado", Href: vm.Ref.Base() + "/ajustes/avanzado"})
@@ -26,16 +37,21 @@ templ projectExportView(vm ProjectExportVM) {
 			<section class="imp-nota" aria-labelledby="exp-que">
 				<h2 id="exp-que">Qué va en el archivo</h2>
 				<ul>
-					<li>El código actual de principal, sin historia.</li>
+					if vm.HistoryGoes {
+						<li>El código actual de principal; su historia, solo si marcas la casilla.</li>
+					} else {
+						<li>El código actual de principal, sin historia.</li>
+					}
 					<li>Los issues con sus comentarios, etiquetas e hitos, y las propuestas con su conversación y el diff vigente.</li>
 					<li>Las versiones con sus notas y adjuntos, y las páginas de la wiki con sus imágenes.</li>
+					<li>Las discusiones con sus comentarios, y las tarjetas de este proyecto en los tableros que puedes ver.</li>
 					<li>Un índice que dice qué se recortó por tamaño.</li>
 				</ul>
 				<h2>Qué no</h2>
 				<ul>
-					<li>Secretos, tokens, llaves, webhooks, correos, miembros ni avisos de seguridad.</li>
+					<li>Secretos, tokens, llaves, webhooks, correos, miembros ni avisos de seguridad (la historia, si la pides, lleva los correos de sus firmas).</li>
 					<li>El texto oculto por moderación, lo borrado, los borradores sin enviar ni los borradores de versión de otras personas.</li>
-					<li>La historia del código (arriba está cómo llevártela), las discusiones, los tableros, los paquetes y los resultados de CI.</li>
+					<li>Las discusiones ocultas, las tarjetas de otros proyectos, los otros troncos, los paquetes y los resultados de CI.</li>
 				</ul>
 				<p>El código y los textos van tal como están: si alguien escribió una clave en un archivo, va dentro.</p>
 				<p>Si alguien borra, oculta o elimina algo del proyecto, el archivo ya preparado caduca y hay que pedirlo otra vez.</p>
@@ -44,11 +60,11 @@ templ projectExportView(vm ProjectExportVM) {
 	}
 }
 
-// projectExportHistory avisa, antes de pedir el archivo, de que la historia no va y de cómo llevársela.
-templ projectExportHistory(h projectexport.CodeHistory) {
+// projectExportNoHistory dice, con un jigd que no sabe entregar la historia, cómo llevársela.
+templ projectExportNoHistory(h projectexport.CodeHistory) {
 	<section class="imp-nota" aria-labelledby="exp-historia">
 		<h2 id="exp-historia">La historia del código no va en el archivo</h2>
-		<p>El zip lleva el código como está ahora en principal. Para llevarte también la historia:</p>
+		<p>El jigd de este jighub todavía no sabe entregarla. El zip lleva el código como está ahora en principal. Para llevarte también la historia:</p>
 		<div class="ejemplo">
 			<pre tabindex="0" role="region" aria-label="Orden para llevarte la historia del código"><code>{ h.Command }</code></pre>
 		</div>
@@ -78,6 +94,9 @@ templ projectExportList(vm ProjectExportVM) {
 				<p class="imp-cuenta">
 					{ "Pedido " }
 					@ui.TimeEl(x.Asked)
+					if x.History {
+						{ ", con la historia del código" }
+					}
 					if x.State == "ready" {
 						{ ". " + humanSize(x.Bytes) + ". Caduca: " + fechaHora(x.Expires) + "." }
 					}
@@ -114,7 +133,7 @@ func projectExportPoll(vm ProjectExportVM) templ.Attributes {
 templ projectExportLink(ref ProjectRef) {
 	<section class="seccion" aria-labelledby="exp-t">
 		<h2 id="exp-t">Exportar el proyecto</h2>
-		<p class="mut">Llevarte el código, los issues, las propuestas, las versiones y la wiki en un archivo.</p>
+		<p class="mut">Llevarte el código, los issues, las propuestas, las discusiones, las versiones y la wiki en un archivo.</p>
 		<p><a href={ templ.SafeURL(ref.Base() + "/ajustes/exportar") }>Preparar un archivo</a></p>
 	</section>
 }

@@ -22,7 +22,7 @@ const (
 
 // personalWrites son las escrituras de un proyecto que son de quien llama y no lo cambian: valen también archivado. Se comparan con
 // el patrón de la ruta, no con la dirección pedida (una etiqueta llamada «watch» no abre ninguna puerta).
-var personalWrites = []string{"/{project}/star", "/{project}/watch", "/issues/{number}/subscription", "/{project}/issue-exports"}
+var personalWrites = []string{"/{project}/star", "/{project}/watch", "/issues/{number}/subscription", "/proposals/{number}/subscription", "/{project}/issue-exports"}
 
 // blockedWhenArchived dice si la ruta (método y patrón) se rechaza en un proyecto archivado.
 func blockedWhenArchived(method, pattern string) bool {

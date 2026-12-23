@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/nombres"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/store"
@@ -84,7 +85,7 @@ func Take(ctx context.Context, pool *pgxpool.Pool, q *quota.Service, r Request) 
 		return out, err
 	}
 	for _, s := range stale {
-		if s.OrgID != r.Org || s.Slug != r.Slug || s.JigdProject != r.JigdProject {
+		if s.OrgID != r.Org || !nombres.SameProject(s.Slug, r.Slug) || s.JigdProject != r.JigdProject {
 			continue
 		}
 		if same(s.OriginProjectID, r.Origin) {

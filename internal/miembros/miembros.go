@@ -73,7 +73,7 @@ func revisar(ctx context.Context, q store.Querier, org, user uuid.UUID) error {
 		if h.CreatedBy == nil || *h.CreatedBy != user {
 			continue
 		}
-		item := audit.Destination(h.Url) + " (" + h.Format
+		item := h.UrlHost + " (" + h.Format
 		if !h.Active || h.PausedAt.Valid {
 			item += ", parado"
 		}

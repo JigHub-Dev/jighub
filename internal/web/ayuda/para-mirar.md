@@ -24,15 +24,25 @@ orden: 16
 
 Cada fila abre una vista previa con el motivo y los archivos del cambio. Se marca como hecha con `e`, y el inicio se refresca solo.
 
+## Guardar un aviso para después
+
+Abre el aviso y pulsa **Guardar** (tecla `g`). La pestaña **Guardados** reúne todo lo que guardaste, por antiguo que sea; si es mucho, va por páginas. Para quitarlo, ábrelo y pulsa **Guardado**.
+
+«Marcar todo como hecho» no cierra lo guardado. **Hecho** sobre un aviso guardado sí lo cierra y lo quita de Guardados. Si jighub cierra solo un aviso guardado porque el asunto ya se resolvió, sigue ahí, marcado como hecho, hasta que lo quites. Si dejas de tener acceso a un proyecto, lo que guardaste de él deja de verse.
+
+## Otras cosas que conviene saber
+
 Las estrellas y los seguidores nunca avisan.
 
 Si tienes muchos agentes, [Hoy](/ayuda/hoy) junta lo que hicieron en 24 horas y lo que te espera.
 
 Si una organización tuya exige verificación en dos pasos o una passkey y no tienes ninguna, no recibes avisos ni correos de sus proyectos hasta que actives una; al entrar se te recuerda.
 
-## Marcar avisos desde un programa
+## Marcar y guardar avisos desde un programa
 
 Un agente, o un guion tuyo, puede marcar sus avisos como vistos o hechos para no atenderlos dos veces. Por MCP, `my_work` muestra el número de cada aviso y `mark_notification` lo marca. Por la API, `PUT /api/v1/user/notifications/{id}` con `{"state": "hecha"}` o `{"state": "vista"}`. Es el mismo estado que ves en la web.
+
+Para guardarlo o quitarlo de **Guardados**, el mismo `PUT` con `{"saved": true}` o `{"saved": false}`, o `mark_notification` con `saved`. Las menciones y respuestas de la conversación salen en la misma lista y se marcan y guardan igual, con su `id` (un uuid). Una mención solo está sin leer o leída: marcarla vista la deja leída, salvo que esté guardada o pospuesta.
 
 El [token](/ayuda/tokens) necesita `user.notifications`, que ningún otro permiso incluye. Cada cuenta marca solo lo suyo, un token solo lo que puede leer, y se marca de uno en uno. Desde la terminal, ver [El programa de terminal](/ayuda/terminal).
 

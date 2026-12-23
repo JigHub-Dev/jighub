@@ -35,7 +35,7 @@ func TestLosDelRelojNoSeAcumulan(t *testing.T) {
 		SweepImportsArgs{}, SweepMigrationsArgs{}, MirrorTickArgs{}, SweepSpaceArgs{}, ProjectOrgsArgs{}, ExpireCIArgs{},
 		PurgeTrashArgs{}, SweepOrphansArgs{}, SendPushArgs{}, RunAutomationsArgs{}, SweepExportsArgs{}, SweepLoadsArgs{},
 		TickTasksArgs{}, CleanTasksArgs{}, AuditTickArgs{}, AuditSendArgs{}, ExpiryNoticesArgs{}, RetireAccessArgs{},
-		UpdateCheckArgs{}} {
+		UpdateCheckArgs{}, FreezeSyncArgs{}} {
 		o := a.InsertOpts()
 		if o.MaxAttempts != periodicAttempts || len(o.UniqueOpts.ByState) != 5 || !late(a.Kind()) {
 			t.Errorf("%s: %+v", a.Kind(), o)

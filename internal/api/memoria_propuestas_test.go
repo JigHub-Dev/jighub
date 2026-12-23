@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -56,6 +57,22 @@ func TestPropuestaPorAPISinMemoria(t *testing.T) {
 	}
 }
 
+// leyendo avisa cuando el servidor, ya con parte del cuerpo, se pone a esperar lo que falta.
+type leyendo struct {
+	io.ReadCloser
+	n       int
+	waiting func()
+}
+
+func (l *leyendo) Read(p []byte) (int, error) {
+	if l.n > 0 {
+		l.waiting()
+	}
+	n, err := l.ReadCloser.Read(p)
+	l.n += n
+	return n, err
+}
+
 // Ataque: el cuerpo de una propuesta por la API, sin decir que es JSON o sin llegar a mandarlo. Lo primero no se lee; lo
 // segundo no retiene memoria y el plazo corta la espera.
 func TestPropuestaPorAPIQueGoteaNoRetieneMemoria(t *testing.T) {
@@ -85,7 +102,13 @@ func TestPropuestaPorAPIQueGoteaNoRetieneMemoria(t *testing.T) {
 		}
 	}
 
-	srv := httptest.NewServer(f.h)
+	waiting := make(chan struct{})
+	signal := sync.OnceFunc(func() { close(waiting) })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(tope.WithBodyGraceForTest(r.Context(), time.Second))
+		r.Body = &leyendo{ReadCloser: r.Body, waiting: signal}
+		f.h.ServeHTTP(w, r)
+	}))
 	t.Cleanup(srv.Close)
 	before := tope.Heavy.Used()
 	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
@@ -98,7 +121,11 @@ func TestPropuestaPorAPIQueGoteaNoRetieneMemoria(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(time.Second)
+	select {
+	case <-waiting:
+	case <-time.After(time.Minute):
+		t.Fatal("el servidor no llegó a esperar el cuerpo")
+	}
 	if now := tope.Heavy.Used(); now != before {
 		t.Fatalf("memoria apartada mientras llega el cuerpo: %d (antes %d)", now, before)
 	}

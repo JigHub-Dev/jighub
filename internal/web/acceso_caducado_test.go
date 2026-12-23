@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/live"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
 	"jighub/internal/web"
@@ -60,6 +61,16 @@ func TestAccesoCaducadoSeCortaEnWebAPIyEnVivo(t *testing.T) {
 
 			page := e.get(t, "/otra/temporal/issues").Code
 			code, _ := e.api(t, "/api/v1/projects/otra/temporal", raw)
+			if c.back {
+				if page != http.StatusOK || code != http.StatusOK {
+					t.Errorf("con rol anterior sigue leyendo: página %d, API %d", page, code)
+				}
+				// Pasada la respuesta guardada, la señal obliga a preguntar otra vez: que llegue es que el flujo sigue con permiso.
+				time.Sleep(300 * time.Millisecond)
+				e.bus.Send(live.Signal{Project: p.ID, Kind: "estado", Tx: 7})
+				flujo.hasta(t, `"tx":7`, time.Second)
+				return
+			}
 			fin := time.After(2 * time.Second)
 			closed := false
 			for waiting := true; waiting; {
@@ -71,12 +82,6 @@ func TestAccesoCaducadoSeCortaEnWebAPIyEnVivo(t *testing.T) {
 				case <-fin:
 					waiting = false
 				}
-			}
-			if c.back {
-				if page != http.StatusOK || code != http.StatusOK || closed {
-					t.Errorf("con rol anterior sigue leyendo: página %d, API %d, flujo cerrado %v", page, code, closed)
-				}
-				return
 			}
 			if page != http.StatusNotFound || code == http.StatusOK || !closed {
 				t.Errorf("vencido sigue llegando: página %d, API %d, flujo cerrado %v", page, code, closed)

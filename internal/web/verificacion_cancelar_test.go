@@ -93,7 +93,7 @@ func TestCancelVerificationRunAgainstRealJigd(t *testing.T) {
 		t.Fatalf("cancelar: %d %q %s", w.Code, w.Header().Get("Location"), w.Body.String())
 	}
 	waitRunning(false)
-	time.Sleep(3100 * time.Millisecond) // la copia de verify_status dura 3 s
+	e.srv.AdvanceCacheForTest(3100 * time.Millisecond) // la copia de verify_status dura 3 s
 	b := body(e.get(t, page+"?corrida=cancelada"))
 	for _, want := range []string{"Corrida cancelada", "<span>cancelada</span>", "no cuenta como fallo"} {
 		if !strings.Contains(b, want) {

@@ -2,7 +2,7 @@ package web_test
 
 import (
 	"context"
-	"sync"
+	"sync/atomic"
 	"testing"
 
 	"jighub/internal/accounts"
@@ -35,10 +35,14 @@ func TestSincronizacionNoReabreLoQueSeCerro(t *testing.T) {
 	}
 
 	paused, resume := make(chan struct{}), make(chan struct{})
-	var once sync.Once
+	var stopped atomic.Bool
 	accessMu.Lock()
 	onAccessRead = func(string) {
-		once.Do(func() { close(paused); <-resume })
+		// Solo la primera lectura se queda parada: con sync.Once las de SetVisibility esperaban detrás hasta agotar su plazo.
+		if stopped.CompareAndSwap(false, true) {
+			close(paused)
+			<-resume
+		}
 	}
 	accessMu.Unlock()
 	done := make(chan struct{})

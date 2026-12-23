@@ -1,0 +1,44 @@
+// El «¿Seguro?» de jighub, en un <dialog> de la página. No se usa window.confirm: los navegadores integrados en otras
+// aplicaciones y las pestañas con los avisos silenciados no lo enseñan y contestan «no», y el botón parece no hacer nada.
+
+export function pregunta(texto, { aceptar = 'Continuar', peligro = false } = {}) {
+  return new Promise((resuelve) => {
+    const d = document.createElement('dialog')
+    d.className = 'dialogo dialogo-pregunta'
+    d.setAttribute('role', 'alertdialog')
+    d.setAttribute('aria-labelledby', 'pregunta-t')
+    const p = document.createElement('p')
+    p.id = 'pregunta-t'
+    p.textContent = texto
+    const acciones = document.createElement('div')
+    acciones.className = 'form-acciones'
+    const pon = (rotulo, clase, valor) => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = `btn ${clase}`.trim()
+      b.textContent = rotulo
+      b.addEventListener('click', () => d.close(valor))
+      acciones.append(b)
+      return b
+    }
+    const cancelar = pon('Cancelar', '', '')
+    pon(aceptar, peligro ? 'btn-peligro' : 'btn-primario', 'si')
+    d.append(p, acciones)
+    d.addEventListener('close', () => {
+      d.remove()
+      resuelve(d.returnValue === 'si')
+    }, { once: true })
+    document.body.append(d)
+    d.showModal()
+    cancelar.focus()
+  })
+}
+
+// preguntaPorBoton toma del botón el rótulo y si es peligroso.
+export function preguntaPorBoton(texto, boton) {
+  const rotulo = boton?.textContent?.trim().replace(/\s+/g, ' ')
+  return pregunta(texto, {
+    aceptar: rotulo && rotulo.length <= 40 ? rotulo : 'Continuar',
+    peligro: Boolean(boton?.classList?.contains('btn-peligro')),
+  })
+}

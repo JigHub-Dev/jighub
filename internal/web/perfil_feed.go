@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"jighub/internal/community"
 	"jighub/internal/store"
 )
 
@@ -79,7 +78,7 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 			return
 		}
 	}
-	handles := community.Handles(fam)
+	handles := s.com.JigNames(ctx, fam)
 	famIDs := make([]uuid.UUID, len(fam))
 	for i, u := range fam {
 		famIDs[i] = u.ID

@@ -25,7 +25,6 @@ const (
 func init() {
 	reserved["estado-del-servicio"] = true
 	rlsNone["estado-del-servicio"] = true // solo tablas de la instalación: ajustes e incidentes
-	termsFree["estado-del-servicio"] = true
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		h := statusHandlers{s: s, board: estado.New(s.pool, estado.Probes{
 			DB:   func(ctx context.Context) error { return s.pool.Ping(ctx) },

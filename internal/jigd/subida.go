@@ -39,7 +39,7 @@ const (
 const (
 	uploadBytes     = 90 << 20
 	UploadFiles     = 5000     // el tope de archivos de una subida desde la web
-	uploadFileBytes = 10 << 20 // `[land] max_file_bytes` de jig por defecto
+	UploadFileBytes = 10 << 20 // `[land] max_file_bytes` de jig por defecto
 )
 
 // LandLimits dice cuánto admite un cambio con archivos según lo que anuncia jigd.
@@ -52,7 +52,7 @@ type LandLimits struct {
 
 func landLimits(capabilities []string) LandLimits {
 	if slices.Contains(capabilities, CapBlobPut) {
-		return LandLimits{Blobs: true, MaxFiles: UploadFiles, MaxBytes: uploadBytes, MaxFileBytes: uploadFileBytes}
+		return LandLimits{Blobs: true, MaxFiles: UploadFiles, MaxBytes: uploadBytes, MaxFileBytes: UploadFileBytes}
 	}
 	return LandLimits{MaxFiles: plainFiles, MaxBytes: inlineBytes, MaxFileBytes: inlineBytes}
 }

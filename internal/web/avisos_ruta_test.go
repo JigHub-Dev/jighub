@@ -45,9 +45,14 @@ func TestAvisosDeRuta(t *testing.T) {
 			VALUES (`+p+`, `+tx+`, `+tx+` - 1, 'land', 'robot', 'm', 't', 'f', 1, false, now())`)
 		e.sql(t, `INSERT INTO path_touch (project_id, path, tx, op, size) VALUES (`+p+`, $1, `+tx+`, 'add', 1)`, path)
 	}
+	// Un cambio que la propia persona firmó con su nombre de antes tampoco le avisa.
+	e.sql(t, `INSERT INTO renamed_names (kind, slug, subject) VALUES ('user', 'luisa', $1)`, luis.ID)
+	e.sql(t, `INSERT INTO trunk_index (project_id, tx, parent, kind, agent, human, motive, task, folder, files, has_notes, landed_at)
+		VALUES (`+p+`, 1003, 1002, 'land', 'robot', 'luisa', 'm', 't', 'f', 1, false, now())`)
+	e.sql(t, `INSERT INTO path_touch (project_id, path, tx, op, size) VALUES (`+p+`, 'src/c.go', 1003, 'add', 1)`)
 	e.sql(t, `UPDATE path_watches SET tx = 1000`)
-	e.sql(t, `INSERT INTO trunk_index_state (project_id, indexed_tip, touch_tip) VALUES (`+p+`, 1002, 1002)
-		ON CONFLICT (project_id) DO UPDATE SET indexed_tip = 1002, touch_tip = 1002`)
+	e.sql(t, `INSERT INTO trunk_index_state (project_id, indexed_tip, touch_tip) VALUES (`+p+`, 1003, 1003)
+		ON CONFLICT (project_id) DO UPDATE SET indexed_tip = 1003, touch_tip = 1003`)
 	svc := pathwatch.New(e.pool(t), e.q)
 	for range 2 { // la segunda pasada no repite
 		if err := svc.Sweep(ctx); err != nil {

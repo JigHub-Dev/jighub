@@ -16,13 +16,17 @@ import (
 // Qué cambia: los avisos de lo que pasa en el sujeto (cierre, reapertura, desbloqueo, respuestas) solo llegan a quien está
 // suscrito. Quien silencia sigue recibiendo lo que se le dirige a él: ser asignado y las menciones directas.
 //
-// Solo los tipos que se registran con `Kind.Subscribable` guardan suscripciones (issues y discusiones). En las discusiones,
-// además, quien está suscrito recibe los comentarios nuevos (discusiones_seguir.go).
+// Solo los tipos que se registran con `Kind.Subscribable` guardan suscripciones (issues, discusiones y propuestas). En las
+// discusiones, además, quien está suscrito recibe los comentarios nuevos (discusiones_seguir.go); en las propuestas, lo que
+// pasa en ellas (seguidores.go). En las que ofrecen `Kind.MuteAll` (propuestas) la persona puede elegir que el silencio calle
+// también lo dirigido a ella.
 
 // Estados de una suscripción.
 const (
 	SubSubscribed = "subscribed"
 	SubMuted      = "muted"
+	// SubMutedAll silencia también las menciones y los pedidos de revisión. Solo en los tipos con `Kind.MuteAll`.
+	SubMutedAll = "muted_all"
 )
 
 // Motivos de una suscripción.
@@ -60,7 +64,7 @@ func (s *Service) SetSubscription(ctx context.Context, sub Subject, userID uuid.
 	if err := s.subjectOK(sub); err != nil {
 		return err
 	}
-	if state != SubSubscribed && state != SubMuted {
+	if state != SubSubscribed && state != SubMuted && (state != SubMutedAll || !s.muteAll(sub)) {
 		return ErrBadSubscription
 	}
 	return s.q.SetSubjectSubscription(ctx, store.SetSubjectSubscriptionParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key, UserID: userID, State: state})

@@ -85,7 +85,7 @@ Los nombres que se reconocen, en orden de preferencia:
 | Soporte | `SUPPORT.md` (raíz, `docs/`, `.jighub/`), `SOPORTE.md` (raíz) |
 | Licencia | `LICENSE`, `LICENSE.md`, `LICENCIA.md` (raíz) |
 
-Un agente los recibe en una sola llamada, con quién puede proponer y las plantillas de propuesta: la herramienta MCP `contributing` o `GET …/contributing`.
+Un agente los recibe en una sola llamada, con quién puede proponer, las plantillas de propuesta y las de [discusión](/ayuda/discusiones): la herramienta MCP `contributing` o `GET …/contributing`.
 
 ## Plantillas de propuesta
 

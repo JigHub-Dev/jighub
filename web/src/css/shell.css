@@ -131,6 +131,9 @@
 .dialogo[open] { animation: dialogo-entra var(--dur-media) var(--ease) }
 .dialogo-cab { display: flex; align-items: center; justify-content: space-between; padding: var(--e3) var(--e3) var(--e1) var(--e5) }
 .dialogo-cab h2 { font: 600 var(--t-subtitulo)/1.3 var(--f-titulo); letter-spacing: -.015em }
+.dialogo-pregunta { width: min(440px, calc(100vw - 32px)); padding: var(--e5) }
+.dialogo-pregunta p { overflow-wrap: anywhere }
+.dialogo-pregunta .form-acciones { justify-content: flex-end; margin-top: var(--e5) }
 .atajos { margin: 0; padding: var(--e2) var(--e5) var(--e5); min-width: min(480px, 86vw) }
 .atajos > div { display: grid; grid-template-columns: 110px 1fr; gap: var(--e3); padding: 7px 0; align-items: baseline }
 .atajos dt { display: flex; gap: var(--e1) }

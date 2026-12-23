@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 
+	"jighub/internal/deployments"
 	"jighub/internal/jigd"
 	"jighub/internal/md"
 	"jighub/internal/runners"
@@ -28,7 +31,8 @@ type Status struct {
 	Verifying  bool
 	Busy       int
 	Folders    []jigd.Folder
-	Reverts    map[uint64]uint64 // @N revertido -> @N de su reversión
+	Reverts    map[uint64]uint64 // @N revertido -> @N de su reversión en pie
+	Restored   map[uint64]bool   // @N cuya reversión se revirtió: están en pie aunque jig diga `reverted_by`
 	ByVerifier map[uint64]bool   // @N de las reversiones que se sabe que hizo el verificador (jigd.Show.ByVerifier)
 	VerifyOn   bool
 	VerifyMode string       // manual | idle | continuous
@@ -68,8 +72,32 @@ func (s *Server) loadStatus(ctx context.Context, p store.Project) (Status, error
 				st.ByVerifier[r.RevertTx] = s.byVerifier(ctx, p, r.RevertTx)
 			}
 		}
+		if jigd.TrunkOf(ctx) == "" {
+			s.effectiveReverts(ctx, p, &st)
+		}
 		return st, nil
 	})
+}
+
+// effectiveReverts deja en st lo que hay revertido de verdad según el índice del tronco: también lo deshecho a mano, y sin lo
+// que volvió al revertirse su reversión.
+func (s *Server) effectiveReverts(ctx context.Context, p store.Project, st *Status) {
+	s.refreshInline(ctx, p, st.Tip)
+	rows, err := s.q.RevertsFrom(ctx, store.RevertsFromParams{ProjectID: p.ID, Since: 1})
+	if err != nil {
+		slog.Warn("web: no se pudieron leer las reversiones del índice", "error", err)
+		return
+	}
+	st.apply(deployments.Effective(rows))
+}
+
+// apply pone sobre lo que dijo el verificador el estado efectivo de las reversiones (deployments.Effective).
+func (st *Status) apply(by map[uint64]uint64, restored map[uint64]bool) {
+	maps.Copy(st.Reverts, by)
+	for tx := range restored {
+		delete(st.Reverts, tx)
+	}
+	st.Restored = restored
 }
 
 // byVerifier pregunta por la ficha de una reversión, que no cambia. Si no se puede leer, no se atribuye a nadie.
@@ -135,7 +163,7 @@ func (st Status) stateOf(r jigd.Record) TxState {
 			detail = "Las pruebas fallaron y el servidor lo revirtió."
 		}
 		return TxState{Kind: "revertido", Label: fmt.Sprintf("revertido en @%d", st.Reverts[r.Tx]), Detail: detail}
-	case r.RevertedBy != nil:
+	case r.RevertedBy != nil && !st.Restored[r.Tx]:
 		return TxState{Kind: "revertido", Label: fmt.Sprintf("revertido en @%d", *r.RevertedBy), Detail: fmt.Sprintf("Se deshizo con @%d.", *r.RevertedBy)}
 	case st.GreenFull != 0 && r.Tx <= st.GreenFull:
 		return TxState{Kind: "probado", Label: "probado", Detail: fmt.Sprintf("Cubierto por @verde-completo en @%d.", st.GreenFull)}
@@ -295,6 +323,12 @@ func (s *Server) loadChange(ctx context.Context, p store.Project, st Status, tx 
 		}
 	}
 	show.ServerSaw.GraftedTo = s.graftedNow(ctx, p, tx, show.ServerSaw.GraftedTo)
+	// En otro tronco no hay índice que diga qué sigue revertido: se sigue la cadena que da jig.
+	if jigd.TrunkOf(ctx) != "" && show.RevertedBy != nil && !s.revertStands(ctx, p, *show.RevertedBy) {
+		st.Reverts = maps.Clone(st.Reverts) // el mapa es el de la caché
+		delete(st.Reverts, tx)
+		st.Restored = map[uint64]bool{tx: true}
+	}
 	c := Change{Show: show, State: st.stateOf(show.Record), Files: files, Tip: st.Tip, LinksOut: show.LinkSet.Out, LinksIn: show.LinkSet.In}
 	c.LinksOut, c.LinksIn = slices.Clone(c.LinksOut), slices.Clone(c.LinksIn) // lo de jig está en la caché
 	link := func(l *jigd.Link) *string { return &l.Motive }
@@ -308,7 +342,7 @@ func (s *Server) loadChange(ctx context.Context, p store.Project, st Status, tx 
 	}
 	if r := st.Reverts[tx]; r != 0 {
 		c.RevertedBy = r
-	} else if show.RevertedBy != nil {
+	} else if show.RevertedBy != nil && !st.Restored[tx] {
 		c.RevertedBy = *show.RevertedBy
 	}
 	if tx > 1 {
@@ -324,6 +358,20 @@ func (s *Server) loadChange(ctx context.Context, p store.Project, st Status, tx 
 	c.Zones, c.Approval = zoneRows(show, pol)
 	c.Verified = compactJSON(show.ServerSaw.Verified)
 	return c, nil
+}
+
+// revertStands dice si la reversión sigue en pie siguiendo quién la revirtió, y quién a esa: una reversión revertida no
+// deshace nada. Si algo no se puede leer, cuenta como en pie.
+func (s *Server) revertStands(ctx context.Context, p store.Project, revert uint64) bool {
+	live := true
+	for range 100 {
+		show, err := s.jd.Show(ctx, p.JigdProject, revert)
+		if err != nil || show.RevertedBy == nil || *show.RevertedBy <= revert {
+			break
+		}
+		revert, live = *show.RevertedBy, !live
+	}
+	return live
 }
 
 // compactJSON devuelve un valor JSON opcional como texto corto, o "" si es null o vacío.

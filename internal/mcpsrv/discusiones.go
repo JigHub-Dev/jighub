@@ -17,6 +17,8 @@ type discussion struct {
 	Title    string    `json:"title"`
 	Category string    `json:"category"`
 	State    string    `json:"state"`
+	Reason   string    `json:"state_reason"`
+	Original int       `json:"duplicate_of"`
 	Locked   bool      `json:"locked"`
 	Author   person    `json:"author"`
 	Votes    int       `json:"votes"`
@@ -33,6 +35,7 @@ type discussionListInput struct {
 	Category string `json:"category,omitempty" jsonschema:"slug de la categoría"`
 	Query    string `json:"query,omitempty" jsonschema:"texto en el título"`
 	Label    string `json:"label,omitempty" jsonschema:"nombre de una etiqueta del proyecto"`
+	Reason   string `json:"state_reason,omitempty" jsonschema:"solo las cerradas como resolved, outdated o duplicate"`
 	textInput
 }
 
@@ -54,13 +57,26 @@ type discussionSetInput struct {
 	Number  int     `json:"number" jsonschema:"número de la discusión"`
 	State   string  `json:"state,omitempty" jsonschema:"abierta o cerrada"`
 	Answer  *string `json:"answer_comment_id,omitempty" jsonschema:"id del comentario que responde la pregunta; vacío lo quita"`
+	Reason  string  `json:"state_reason,omitempty" jsonschema:"al cerrar, opcional: resolved (resuelta), outdated (desactualizada) o duplicate (duplicada)"`
+	Of      int     `json:"duplicate_of,omitempty" jsonschema:"con duplicate: número de la discusión original"`
+}
+
+// closedState es el estado con su motivo: «cerrada (duplicate de 3)».
+func (d discussion) closedState() string {
+	switch {
+	case d.Reason == "":
+		return d.State
+	case d.Original > 0:
+		return d.State + " (" + d.Reason + " de " + strconv.Itoa(d.Original) + ")"
+	}
+	return d.State + " (" + d.Reason + ")"
 }
 
 func registerDiscussions(srv *mcp.Server, s *session) {
 	add(srv, "list_discussions", "Listar discusiones", "Las discusiones de un proyecto y sus categorías. Son aparte de los issues.", true, s.listDiscussions)
 	add(srv, "get_discussion", "Leer una discusión", "Una discusión con sus últimos comentarios.", true, s.getDiscussion)
 	add(srv, "open_discussion", "Abrir una discusión", "Abre una discusión (una pregunta o una idea; para un fallo, open_issue). Mira antes list_discussions. El token necesita project.comment.", false, s.openDiscussion)
-	add(srv, "set_discussion", "Cerrar o responder una discusión", "Cierra o reabre una discusión tuya, o marca qué comentario responde tu pregunta (get_discussion da los id).", false, s.setDiscussion)
+	add(srv, "set_discussion", "Cerrar o responder una discusión", "Cierra (con motivo si quieres) o reabre una discusión tuya, o marca qué comentario responde tu pregunta (get_discussion da los id).", false, s.setDiscussion)
 }
 
 func (s *session) listDiscussions(ctx context.Context, in discussionListInput) (string, error) {
@@ -77,6 +93,9 @@ func (s *session) listDiscussions(ctx context.Context, in discussionListInput) (
 	}
 	if in.Label != "" {
 		q.Set("label", in.Label)
+	}
+	if in.Reason != "" {
+		q.Set("state_reason", in.Reason)
 	}
 	var list struct {
 		Data []discussion `json:"data"`
@@ -102,7 +121,7 @@ func (s *session) listDiscussions(ctx context.Context, in discussionListInput) (
 	}
 	t.open()
 	for _, d := range list.Data {
-		t.line("%d · %s · %s · %d votos · %s · de %s", d.Number, t.inline(d.Category, 40), d.State, d.Votes, t.inline(d.Title, 120), t.who(d.Author))
+		t.line("%d · %s · %s · %d votos · %s · de %s", d.Number, t.inline(d.Category, 40), d.closedState(), d.Votes, t.inline(d.Title, 120), t.who(d.Author))
 	}
 	t.line("Categorías: %s", t.inline(orNone(slugs), 400))
 	t.close()
@@ -132,7 +151,7 @@ func (s *session) getDiscussion(ctx context.Context, in discussionRef) (string, 
 	}
 	t := newText(ctx, in.textInput)
 	t.inProject(d.URL)
-	t.line("Discusión %d de %s · %s · %d votos", d.Number, in.Project, d.State, d.Votes)
+	t.line("Discusión %d de %s · %s · %d votos", d.Number, in.Project, d.closedState(), d.Votes)
 	if d.Locked {
 		t.line("Está bloqueada: no admite respuestas.")
 	}
@@ -186,9 +205,15 @@ func (s *session) setDiscussion(ctx context.Context, in discussionSetInput) (str
 	if in.Answer != nil {
 		body["answer_comment_id"] = *in.Answer
 	}
+	if in.Reason != "" {
+		body["state_reason"] = in.Reason
+	}
+	if in.Of != 0 {
+		body["duplicate_of"] = in.Of
+	}
 	var d discussion
 	if err := s.call(ctx, http.MethodPatch, base+"/discussions/"+strconv.Itoa(in.Number), body, &d); err != nil {
 		return "", err
 	}
-	return "Discusión " + strconv.Itoa(d.Number) + " de " + in.Project + ": " + d.State + ".", nil
+	return "Discusión " + strconv.Itoa(d.Number) + " de " + in.Project + ": " + d.closedState() + ".", nil
 }

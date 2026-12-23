@@ -10,7 +10,7 @@ Un proyecto vive en una organización, y para crearlo o importarlo tienes que se
 ## Uno nuevo
 
 1. Abre [Nuevo proyecto](/nuevo).
-2. Elige la organización y escribe un nombre.
+2. Si sale marcada **Voy a subir un repositorio que ya tengo**, desmárcala: es para traer código. Elige la organización y escribe un nombre.
 3. Deja **Privado** si no quieres que lo lea nadie más.
 4. Pulsa **Crear proyecto**.
 

@@ -20,7 +20,7 @@ var latidoKinds = []string{ImportProjectArgs{}.Kind(), MigrateArgs{}.Kind(), Bri
 	ExportProjectArgs{}.Kind(), SweepProjectExportsArgs{}.Kind(),
 	TickTasksArgs{}.Kind(), CleanTasksArgs{}.Kind(),
 	SyncOSVArgs{}.Kind(), DepsArgs{}.Kind(), DepsSweepArgs{}.Kind(), PushMirrorArgs{}.Kind(), PushTickArgs{}.Kind(),
-	ExpiryNoticesArgs{}.Kind(), RetireAccessArgs{}.Kind(), UpdateCheckArgs{}.Kind()}
+	ExpiryNoticesArgs{}.Kind(), RetireAccessArgs{}.Kind(), UpdateCheckArgs{}.Kind(), FreezeSyncArgs{}.Kind()}
 
 // latidoNuevos son los que la versión anterior trabaja sin latir: durante una subida, sin latido anotado no se rescatan.
 var latidoNuevos = []string{

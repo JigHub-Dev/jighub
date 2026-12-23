@@ -18,7 +18,7 @@ import (
 
 // fullDiskOpen son las rutas (y lo que cuelga de ellas) para entrar, salir, la seguridad y la administración.
 var fullDiskOpen = []string{
-	"/entrar", "/salir", "/recuperar", "/sso", "/dispositivo", "/legal/aceptar", notify.UnsubscribePath, statusUnsubPath,
+	"/entrar", "/salir", "/recuperar", "/sso", "/dispositivo", notify.UnsubscribePath, statusUnsubPath,
 	"/oauth/token", "/oauth/revoke", "/oauth/introspect", "/oauth/device_authorization",
 	confirmPath, "/ajustes/seguridad", "/ajustes/dos-pasos", "/ajustes/sesiones", "/orgs/{org}/seguridad",
 	"/admin", "/moderacion", "/orgs/{org}/moderacion", "/{org}/{proj}/moderacion",

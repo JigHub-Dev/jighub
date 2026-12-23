@@ -536,7 +536,7 @@ func (s *Server) registerAyuda(g *http.ServeMux) {
 	if !s.jigFolders() {
 		cloud, err := cloudHelp(h, s.cfg.BaseURL, s.cfg.JigdRemoteURL())
 		if err == nil {
-			cloud, err = withGuide(cloud, only, s.cfg.BaseURL, s.cfg.JigdRemoteURL())
+			cloud, err = withGuide(cloud, only, s.cfg.BaseURL, s.cfg.JigdRemoteURL(), uploadCaps(s.cfg.LandMaxMB, s.cfg.MaxFiles))
 		}
 		if err != nil {
 			panic("ayuda: " + err.Error())
@@ -555,7 +555,7 @@ func (s *Server) registerAyuda(g *http.ServeMux) {
 	adapt := func(importOpen, migrateOpen bool) func() *Help {
 		return sync.OnceValue(func() *Help {
 			st := helpState{cloud: !s.jigFolders(), remote: s.cfg.JigdRemoteURL() != "", importOpen: importOpen, migrateOpen: migrateOpen, photo: s.cfg.PhotoUpload,
-				upload: helpUpload(s.cfg.BaseURL, s.cfg.JigdRemoteURL())}
+				upload: helpUpload(s.cfg.BaseURL, s.cfg.JigdRemoteURL()), caps: uploadCaps(s.cfg.LandMaxMB, s.cfg.MaxFiles)}
 			out, err := installHelp(h, st, helpFromYourMachine(s.cfg.BaseURL, s.cfg.JigdRemoteURL()))
 			if err != nil {
 				slog.Error("ayuda: no se pudo adaptar a la instalación", "error", err)

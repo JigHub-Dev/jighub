@@ -10,7 +10,7 @@ WHERE (SELECT count(*) FROM issue_images i JOIN users w ON w.id = i.uploader_id
 RETURNING id;
 
 -- name: GetIssueImage :one
-SELECT mime, data, comment_id, uploader_id FROM issue_images WHERE project_id = sqlc.arg(project_id) AND id = sqlc.arg(id);
+SELECT mime, data, comment_id, uploader_id FROM issue_images WHERE project_id = sqlc.arg(project_id) AND id = sqlc.arg(id) AND quarantined_at IS NULL;
 
 -- Publicar: solo lo propio, del mismo proyecto y que no sea ya de otro comentario.
 -- name: AttachIssueImages :exec
@@ -44,12 +44,12 @@ DELETE FROM issue_images WHERE id = sqlc.arg(id)::uuid;
 
 -- Las subidas que nadie publicó caducan en un día.
 -- name: SweepIssueImages :execrows
-DELETE FROM issue_images WHERE comment_id IS NULL AND created_at < now() - interval '24 hours';
+DELETE FROM issue_images WHERE comment_id IS NULL AND created_at < now() - interval '24 hours' AND quarantined_at IS NULL;
 
 -- Exportar: las de esos comentarios, sin los bytes (se leen de una en una).
 -- name: ExportIssueImages :many
 SELECT id, comment_id::uuid AS comment_id, octet_length(data)::bigint AS size FROM issue_images
-WHERE project_id = sqlc.arg(project_id)::uuid AND comment_id = ANY (sqlc.arg(comment_ids)::uuid[])
+WHERE project_id = sqlc.arg(project_id)::uuid AND comment_id = ANY (sqlc.arg(comment_ids)::uuid[]) AND quarantined_at IS NULL
 ORDER BY created_at, id;
 
 -- Importar: entra ya publicada y ya recodificada. La fecha la deja fuera del tope por hora, que es de las subidas.

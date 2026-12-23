@@ -91,6 +91,11 @@ const (
 	ProjectJigRelinked = "project.jig.relinked"
 	ProjectJigUnlinked = "project.jig.unlinked"
 	ProjectUpdated     = "project.updated"
+	// Alguien pidió al restaurar un respaldo que un proyecto borrado no se volviera a borrar (web/purgados.go).
+	ProjectRestoreKept   = "project.restore.kept"
+	ProjectRestoreClosed = "project.restore.closed"
+	// Quien administra volvió a eliminar lo que un respaldo había traído de vuelta (web/cuarentena.go).
+	RestorePurgeApplied = "instance.restore.purged"
 	// Encender o apagar secciones del proyecto (issues, wiki, discusiones).
 	ProjectSections = "project.sections"
 	// Descartar y reabrir un aviso de una dependencia (internal/deps).

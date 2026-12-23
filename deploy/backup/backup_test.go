@@ -176,6 +176,87 @@ func TestAvisaDeLosDiasQueQuedan(t *testing.T) {
 	}
 }
 
+// Lo que no cambió entre dos respaldos está una sola vez en disco, y cada uno sigue entero.
+func TestLoQueNoCambiaSeGuardaUnaVez(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("sin python3")
+	}
+	d := nuevoDisco(t, disco{total: 100 * mb, base: mb, copia: mb})
+	datos, hogar := filepath.Join(d.raiz, "datos"), filepath.Join(d.raiz, "hogar")
+	for ruta, texto := range map[string]string{
+		"datos/releases/p/r/adjunto": "igual", "datos/packages/p/paquete.tgz": "igual", "datos/packages/tmp/a-medias": "x",
+		"hogar/projects/uno/project.json": "{}", "hogar/projects/dos/project.json": "{}",
+	} {
+		ruta = filepath.Join(d.raiz, ruta)
+		if err := os.MkdirAll(filepath.Dir(ruta), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(ruta, []byte(texto), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// jig de mentira: «backup <destino> --project <p>», con un blob que no cambia.
+	jig := `#!/bin/sh
+d="$2/jig-backup-$(date +%s)-$4"
+mkdir -p "$d/projects/$4/blobs/ab"
+echo blob >"$d/projects/$4/blobs/ab/cd"
+printf '{"format":1,"projects":[{"name":"%s","tip":1}],"home_dirs":[]}' "$4" >"$d/MANIFEST.json"
+`
+	if err := os.WriteFile(filepath.Join(d.raiz, "bin", "jig"), []byte(jig), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		if i > 0 {
+			time.Sleep(1100 * time.Millisecond) // el nombre del respaldo lleva el segundo
+		}
+		cmd := exec.Command("bash", "backup.sh", "once")
+		cmd.Env = []string{"PATH=" + filepath.Join(d.raiz, "bin") + ":" + os.Getenv("PATH"),
+			"BACKUP_DIR=" + filepath.Join(d.raiz, "copias"), "BACKUP_STATUS_DIR=" + filepath.Join(d.raiz, "estado"),
+			"JIG_HOME=" + hogar, "JIGHUB_DATA=" + datos,
+			fmt.Sprintf("FALSO_TOTAL=%d", d.total), "FALSO_OTROS=0",
+			fmt.Sprintf("FALSO_BASE=%d", d.base), fmt.Sprintf("FALSO_COPIA=%d", d.copia)}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+	c := d.copias(t)
+	if len(c) != 2 {
+		t.Fatalf("copias: %v", c)
+	}
+	mismo := func(patron string) {
+		var infos []os.FileInfo
+		for _, copia := range c {
+			rutas, err := filepath.Glob(filepath.Join(d.raiz, "copias", copia, patron))
+			if err != nil || len(rutas) != 1 {
+				t.Fatalf("%s en %s: %v %v", patron, copia, rutas, err)
+			}
+			info, err := os.Stat(rutas[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			infos = append(infos, info)
+		}
+		if !os.SameFile(infos[0], infos[1]) {
+			t.Errorf("%s está dos veces en disco", patron)
+		}
+	}
+	mismo("jighub-archivos/releases/p/r/adjunto")
+	mismo("jighub-archivos/packages/p/paquete.tgz")
+	mismo("jigd/jig-backup-*/projects/uno/blobs/ab/cd")
+	mismo("jigd/jig-backup-*/projects/dos/blobs/ab/cd")
+	if m, _ := filepath.Glob(filepath.Join(d.raiz, "copias", c[1], "jighub-archivos", "packages", "tmp", "*")); len(m) != 0 {
+		t.Errorf("lleva subidas a medias: %v", m)
+	}
+	rutas, _ := filepath.Glob(filepath.Join(d.raiz, "copias", c[1], "jigd", "*", "MANIFEST.json"))
+	if len(rutas) != 1 {
+		t.Fatalf("un solo jig backup por respaldo: %v", rutas)
+	}
+	b, err := os.ReadFile(rutas[0])
+	if err != nil || !strings.Contains(string(b), `"uno"`) || !strings.Contains(string(b), `"dos"`) {
+		t.Errorf("el MANIFEST.json no nombra los dos proyectos: %s %v", b, err)
+	}
+}
+
 // «--probar» restaura aparte y tira la prueba: nunca toca la base ni el hogar de jigd en uso.
 func TestProbarRestauracion(t *testing.T) {
 	for _, programa := range []string{"bash", "sha256sum"} {

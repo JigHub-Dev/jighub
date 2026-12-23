@@ -7,18 +7,21 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/jigd"
 	"jighub/internal/onboarding"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
-// Espejo saliente (docs/diseno/ESPEJO-SALIENTE.md): contra un jigd real y un destino servido por git http-backend con receive-pack.
+// Espejo saliente (docs/diseno/ESPEJO-SALIENTE.md): contra un jigd real (con `host_only`) y un destino servido por git http-backend con
+// receive-pack. La historia llega por `git_bundle`; con un jigd que no lo tiene, estas pruebas se saltan.
 
 const pushToken = "s3creto"
 
@@ -31,6 +34,11 @@ type pushEnv struct {
 func newPushEnv(t *testing.T) *pushEnv {
 	t.Helper()
 	m := newMirrorEnv(t)
+	if ok, err := m.svc.JD.AcceptsGitBundle(m.ctx); err != nil {
+		t.Fatal(err)
+	} else if !ok {
+		t.Skip("este jigd no tiene git_bundle")
+	}
 	source := serveGit(t, m.linearRepo(), "")
 	m.importProject(source.URL + "/demo.git")
 	root := filepath.Join(m.root, "destino")
@@ -250,5 +258,161 @@ func TestPushMirrorCredentialDiesWithDisableTransferAndDelete(t *testing.T) {
 	}
 	if p.rows() != 0 {
 		t.Fatal("borrar el proyecto debía borrar la credencial")
+	}
+}
+
+// noTemporaries: ningún envío deja su repositorio temporal.
+func (p *pushEnv) noTemporaries() {
+	p.t.Helper()
+	left, err := filepath.Glob(filepath.Join(p.svc.WorkDir, "importaciones", "envio-*"))
+	if err != nil || len(left) != 0 {
+		p.t.Errorf("quedaron temporales: %v %v", left, err)
+	}
+}
+
+// basesSpy apunta desde qué @N se pidió cada vez la historia.
+type basesSpy struct {
+	onboarding.Jigd
+	bases []uint64
+}
+
+func (s *basesSpy) GitBundle(ctx context.Context, project string, base uint64, path string, max int64) (jigd.GitBundle, error) {
+	s.bases = append(s.bases, base)
+	return s.Jigd.GitBundle(ctx, project, base, path, max)
+}
+
+func TestPushMirrorSendsOnlyWhatIsNewAndResendsADeletedBranch(t *testing.T) {
+	p := newPushEnv(t)
+	spy := &basesSpy{Jigd: p.svc.JD}
+	p.svc.JD = spy
+	m := p.enablePush()
+	p.push(m.ID)
+	first := p.row()
+	p.jd.srv.Land(p.project.JigdProject, "", "tercero", map[string]string{"c.txt": "tres\n"})
+	p.push(m.ID)
+	second := p.row()
+	if second.LastTx != first.LastTx+1 || second.Error != "" || spy.bases[len(spy.bases)-1] != uint64(first.LastTx) {
+		t.Fatalf("tras el segundo: %+v, se pidió desde %v", second, spy.bases)
+	}
+	if head := git(t, p.bare, nil, "rev-parse", "main"); head != second.LastHead || git(t, p.bare, nil, "rev-parse", "main~1") != first.LastHead {
+		t.Fatalf("el destino quedó en %s", head)
+	}
+	git(t, p.bare, nil, "update-ref", "-d", "refs/heads/main")
+	p.push(m.ID)
+	if head := git(t, p.bare, nil, "rev-parse", "main"); head != second.LastHead || spy.bases[len(spy.bases)-1] != 0 {
+		t.Fatalf("la rama borrada vuelve entera: %s, se pidió desde %v", head, spy.bases)
+	}
+	p.noTemporaries()
+}
+
+func TestPushMirrorSendsNothingWithPrivatePaths(t *testing.T) {
+	p := newPushEnv(t)
+	m := p.enablePush()
+	p.push(m.ID)
+	before := git(t, p.bare, nil, "rev-parse", "main")
+	p.jd.srv.Land(p.project.JigdProject, "", "privado", map[string]string{"jig.toml": "[export]\nprivate = [\"secreto/**\"]\n", "secreto/x.txt": "x\n"})
+	p.push(m.ID)
+	if got := p.row(); got.Status != onboarding.MirrorPaused || got.PauseReason != onboarding.PushPrivate {
+		t.Fatalf("con rutas privadas debía pararse: %+v", got)
+	}
+	if head := git(t, p.bare, nil, "rev-parse", "main"); head != before {
+		t.Fatalf("salió algo: %s", head)
+	}
+	p.noTemporaries()
+}
+
+func TestPushMirrorSendsNothingAgainstTheExportRules(t *testing.T) {
+	p := newPushEnv(t)
+	rules := filepath.Join(p.jd.srv.Home, "export-scan")
+	if err := os.MkdirAll(rules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rules, p.project.JigdProject+".txt"), []byte("contenido\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := p.enablePush()
+	p.push(m.ID)
+	if got := p.row(); got.PauseReason != onboarding.PushContent || got.LastTx != 0 {
+		t.Fatalf("contra las reglas debía pararse: %+v", got)
+	}
+	if out := git(t, p.bare, nil, "for-each-ref"); out != "" {
+		t.Fatalf("salió algo: %s", out)
+	}
+	p.noTemporaries()
+}
+
+func TestPushMirrorRespectsTheSizeCap(t *testing.T) {
+	p := newPushEnv(t)
+	m := p.enablePush()
+	p.svc.MaxRepoBytes = 16
+	p.push(m.ID)
+	if got := p.row(); got.PauseReason != onboarding.CodeTooBig || got.Status != onboarding.MirrorPaused {
+		t.Fatalf("pasado el tope: %+v", got)
+	}
+	if out := git(t, p.bare, nil, "for-each-ref"); out != "" {
+		t.Fatalf("salió algo: %s", out)
+	}
+	p.noTemporaries()
+}
+
+// rewritten es un jigd cuya historia ya no continúa la enviada: la @N de partida es otra confirmación y la entera, otra historia.
+type rewritten struct{ onboarding.Jigd }
+
+func (r rewritten) GitBundle(ctx context.Context, _ string, base uint64, path string, max int64) (jigd.GitBundle, error) {
+	if base > 0 {
+		return jigd.GitBundle{Tip: base, Base: base, BaseCommit: strings.Repeat("0", 40), Head: strings.Repeat("1", 40), Size: 1}, nil
+	}
+	return r.Jigd.GitBundle(ctx, "otro", 0, path, max)
+}
+
+func TestPushMirrorNeverForcesARewrittenHistory(t *testing.T) {
+	p := newPushEnv(t)
+	m := p.enablePush()
+	p.push(m.ID)
+	before := git(t, p.bare, nil, "rev-parse", "main")
+	p.jd.srv.Create("otro", map[string]string{"otra.txt": "otra historia\n"})
+	p.svc.JD = rewritten{p.svc.JD}
+	p.push(m.ID)
+	if got := p.row(); got.PauseReason != onboarding.PushDiverged || !strings.Contains(got.Error, "se rehízo") {
+		t.Fatalf("con la historia rehecha: %+v", got)
+	}
+	if head := git(t, p.bare, nil, "rev-parse", "main"); head != before {
+		t.Fatalf("se pisó el destino: %s", head)
+	}
+	p.noTemporaries()
+}
+
+// noBundle es un jigd anterior a `git_bundle`.
+type noBundle struct{ onboarding.Jigd }
+
+func (noBundle) AcceptsGitBundle(context.Context) (bool, error) { return false, nil }
+
+func TestPushMirrorIsNotOfferedWithoutGitBundle(t *testing.T) {
+	m := newMirrorEnv(t)
+	m.svc.JD = noBundle{m.svc.JD}
+	if err := m.svc.PushMirrorsHere(m.ctx); !forbiddenKind(err) {
+		t.Fatalf("sin git_bundle el envío no está: %v", err)
+	}
+}
+
+func TestSweepRemovesOnlyTheLeftoversOfAPush(t *testing.T) {
+	m := newMirrorEnv(t)
+	root := filepath.Join(m.svc.WorkDir, "importaciones")
+	old, live := filepath.Join(root, "envio-viejo.git"), filepath.Join(root, "envio-vivo.git")
+	for _, dir := range []string{old, live} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past := time.Now().Add(-3 * time.Hour)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+	m.svc.Sweep(m.ctx)
+	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Error("lo de un corte debía borrarse")
+	}
+	if _, err := os.Stat(live); err != nil {
+		t.Error("un envío en marcha no se toca")
 	}
 }

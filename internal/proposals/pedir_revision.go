@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/conv"
 	"jighub/internal/store"
 )
 
@@ -86,6 +87,7 @@ func (s *Service) AskReview(ctx context.Context, p store.Project, pr Proposal, a
 	if err := s.q.UpsertProposalReviewRequest(ctx, store.UpsertProposalReviewRequestParams{ProjectID: p.ID, Number: int32(pr.Number), UserID: target.ID, RequestedBy: by}); err != nil {
 		return false, err
 	}
+	s.follow(ctx, p, pr.Number, target.ID, conv.ReasonAssigned)
 	return true, s.conv.NotifyProposalReviewRequest(ctx, Subject(s.cp(ctx, p), pr.Number), target.ID, convActor(asker), pr.Title)
 }
 

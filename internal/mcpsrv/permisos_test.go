@@ -18,8 +18,9 @@ var herramientas = map[string]struct {
 	args    []map[string]any
 	escribe []string
 }{
-	"my_work":    {args: []map[string]any{{}}},
-	"take_issue": {[]map[string]any{{"project": "a/b", "agent": "claude-1"}}, []string{"POST /api/v1/projects/a/b/queue/next"}},
+	"my_work":        {args: []map[string]any{{}}},
+	"create_project": {[]map[string]any{{"org": "a", "name": "b"}}, []string{"POST /api/v1/orgs/a/projects/empty"}},
+	"take_issue":     {[]map[string]any{{"project": "a/b", "agent": "claude-1"}}, []string{"POST /api/v1/projects/a/b/queue/next"}},
 	"queue_update": {[]map[string]any{{"project": "a/b", "number": 1, "action": "renew", "agent": "claude-1"}, {"project": "a/b", "number": 1, "action": "release", "agent": "claude-1", "reason": "r"}},
 		[]string{"POST /api/v1/projects/a/b/issues/1/queue/renew", "POST /api/v1/projects/a/b/issues/1/queue/release"}},
 	"ask_question": {[]map[string]any{{"project": "a/b", "agent": "claude-1", "question": "q"}}, []string{"POST /api/v1/projects/a/b/questions"}},
@@ -39,6 +40,7 @@ var herramientas = map[string]struct {
 	"can_land":        {args: []map[string]any{{"project": "a/b"}}},
 	"trunk_status":    {args: []map[string]any{{"project": "a/b"}, {"project": "a/b", "change": 3}}},
 	"find_symbol":     {args: []map[string]any{{"project": "a/b", "name": "Run"}, {"project": "a/b", "name": "no es", "change": 3}}},
+	"symbol_uses":     {args: []map[string]any{{"project": "a/b", "name": "Run"}, {"project": "a/b", "name": "Run", "path": "x.go", "line": 3, "after": "a/c"}}},
 	"file_outline":    {args: []map[string]any{{"project": "a/b", "path": "x.go"}}},
 	"line_history":    {args: []map[string]any{{"project": "a/b", "path": "x.go", "lines": "1-3", "change": 3}}},
 	"path_authors":    {args: []map[string]any{{"project": "a/b", "path": "src"}}},
@@ -69,7 +71,7 @@ var herramientas = map[string]struct {
 	"find_starter_issues": {args: []map[string]any{{}, {"language": "Go", "for_people": true}}},
 	"explore_projects":    {args: []map[string]any{{}, {"query": "x", "topic": "y"}, {"similar_to": "a/b"}, {"collection": "x"}}},
 	"list_collections":    {args: []map[string]any{{}}},
-	"mark_notification": {[]map[string]any{{"id": 7}},
+	"mark_notification": {[]map[string]any{{"id": "7"}},
 		[]string{"PUT /api/v1/user/notifications/7"}},
 	"set_discussion": {[]map[string]any{{"project": "a/b", "number": 1, "state": "cerrada"}},
 		[]string{"PATCH /api/v1/projects/a/b/discussions/1"}},

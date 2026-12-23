@@ -25,7 +25,6 @@ import (
 	"golang.org/x/net/idna"
 
 	"jighub/internal/authz"
-	"jighub/internal/community"
 	"jighub/internal/diseno"
 	"jighub/internal/imgproxy"
 	"jighub/internal/store"
@@ -166,7 +165,7 @@ func (s *Server) anonProfile(ctx context.Context, who store.User) (PublicProfile
 	vm.Joined = desde(who.CreatedAt.Time)
 	s.profileIdentity(ctx, &vm, nil, who, fam, ids)
 	vm.Intro = s.accountIntro(ctx, nil, who)
-	s.profileSummary(ctx, &vm, who, fam, community.Handles(fam), ids, byID)
+	s.profileSummary(ctx, &vm, who, fam, s.com.JigNames(ctx, fam), ids, byID)
 	vm.Logros = s.logrosOf(ctx, who, fam, projects, ids)
 	vm.Logros = slices.DeleteFunc(vm.Logros, func(l LogroVM) bool { return l.Key == "cuenta-desde" })
 	vm.Agents = s.withStatus(ctx, vm.Agents)

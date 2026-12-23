@@ -129,6 +129,15 @@ func fakeJigd(t *testing.T, blobDir string) *jigd.Client {
 				<-hold
 			}
 		}
+		if _, write := args["public"]; op == "project_access" && !write { // fuera del cerrojo: parado, lo demás sigue
+			accessMu.Lock()
+			hook := onAccessRead
+			accessMu.Unlock()
+			if hook != nil {
+				name, _ := args["project"].(string)
+				hook(name)
+			}
+		}
 		st.mu.Lock()
 		defer st.mu.Unlock()
 		if st.down {
@@ -369,12 +378,6 @@ func fakeJigd(t *testing.T, blobDir string) *jigd.Client {
 		}
 		if op == "project_access" {
 			name, _ := args["project"].(string)
-			accessMu.Lock()
-			hook := onAccessRead
-			accessMu.Unlock()
-			if _, write := args["public"]; !write && hook != nil {
-				hook(name)
-			}
 			accessMu.Lock()
 			defer accessMu.Unlock()
 			if v, ok := args["public"].(bool); ok {

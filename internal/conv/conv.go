@@ -132,6 +132,8 @@ type Kind struct {
 	// Subscribable dice que las personas pueden suscribirse o silenciar este tipo de sujeto (subscriptions.go). Quien comenta,
 	// abre, es asignado o es mencionado queda suscrito solo.
 	Subscribable bool
+	// MuteAll ofrece además silenciar lo dirigido a la persona (SubMutedAll).
+	MuteAll bool
 }
 
 // Service reúne la base de datos y los tipos de sujeto registrados.

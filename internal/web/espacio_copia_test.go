@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -48,6 +49,7 @@ func TestEspacioBorrarLaCopiaDeLoUnido(t *testing.T) {
 			t.Fatalf("sin memoria: %d %s", w.Code, w.Body.String())
 		}
 	}
+	t.Cleanup(tope.Heavy.SetWaitForTest(20 * time.Millisecond))
 	crowded("/equipo/jig/propuestas/1/diff.json?archivo=docs/uno.md")
 	page := e.get(t, "/ajustes/espacio")
 	expect(t, page, 200, "Borrar la copia de lo que entró")

@@ -34,7 +34,7 @@ WHERE project_id = $1 AND subject_kind = $2 AND subject_key = $3 AND state = 'su
 
 -- name: IsSubjectMuted :one
 SELECT EXISTS (SELECT 1 FROM conv_subscriptions
-               WHERE project_id = $1 AND subject_kind = $2 AND subject_key = $3 AND user_id = $4 AND state = 'muted');
+               WHERE project_id = $1 AND subject_kind = $2 AND subject_key = $3 AND user_id = $4 AND state IN ('muted', 'muted_all'));
 
 -- ---- fijados ----
 

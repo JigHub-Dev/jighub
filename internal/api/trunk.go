@@ -17,6 +17,7 @@ import (
 	"jighub/internal/checks"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/deployments"
 	"jighub/internal/index"
 	"jighub/internal/jigd"
 	"jighub/internal/review"
@@ -555,6 +556,20 @@ func rawOrNil(b json.RawMessage) json.RawMessage {
 	return b
 }
 
+// revertedNow es `reverted_by` con el estado efectivo: jig da la primera reversión aunque luego se revirtiera. Sin índice que
+// leer, lo que dijo jig.
+func (a *API) revertedNow(ctx context.Context, p store.Project, tx uint64, said json.RawMessage) json.RawMessage {
+	reverts, err := a.d.Q.RevertsFrom(ctx, store.RevertsFromParams{ProjectID: p.ID, Since: int64(tx)})
+	if err != nil {
+		return rawOrNil(said)
+	}
+	first, _ := strconv.ParseUint(string(said), 10, 64)
+	if by := deployments.Current(reverts, tx, first); by != 0 {
+		return json.RawMessage(strconv.FormatUint(by, 10))
+	}
+	return nil
+}
+
 func (a *API) changeGet(w http.ResponseWriter, r *http.Request, c caller) {
 	org, p, cp, good := a.projectFor(w, r, c)
 	if !good {
@@ -595,7 +610,7 @@ func (a *API) changeGet(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	s := show.ServerSaw
 	out.ServerSaw.Check, out.ServerSaw.BatchSize = s.Check, s.BatchSize
-	out.ServerSaw.Verified, out.ServerSaw.RevertedBy = rawOrNil(s.Verified), rawOrNil(s.RevertedBy)
+	out.ServerSaw.Verified, out.ServerSaw.RevertedBy = rawOrNil(s.Verified), a.revertedNow(r.Context(), p, tx, s.RevertedBy)
 	out.ServerSaw.Zones = rawOrNil(s.Zones)
 	if a.member(r.Context(), c, p) { // quién aprobó es de los miembros
 		out.ServerSaw.ApprovedBy = rawOrNil(s.ApprovedBy)

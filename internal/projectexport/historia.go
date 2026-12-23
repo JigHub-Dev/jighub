@@ -1,22 +1,53 @@
 package projectexport
 
-// El archivo no lleva la historia del código. La página, `LEEME.md` e `indice.json` lo dicen con el mismo texto y la misma orden.
-//
-// La orden es la del espejo git de jig (`jig help git`; `git_export` en su protocolo), y solo sirve en la máquina de jigd: por red,
-// jigd escribiría en su propio disco (o la rechaza, si solo aloja) y `jig clone` baja la punta sin historia.
+// La historia del código va en `historia.bundle`, el `git bundle` que jig entrega por `git_bundle`. Cuando no puede ir, la
+// página, `LEEME.md` e `indice.json` dicen por qué y dan la orden del espejo git de jig (`jig help git`), que solo sirve en la
+// máquina de jigd: por red, jigd escribiría en su propio disco (o la rechaza, si solo aloja) y `jig clone` no baja historia.
 
-import "jighub/internal/store"
+import (
+	"archive/zip"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"time"
 
-// CodeHistory es cómo llevarse la historia del código de un proyecto.
+	"jighub/internal/quota"
+	"jighub/internal/store"
+)
+
+// HistoryName es la entrada del zip con la historia.
+const HistoryName = "historia.bundle"
+
+const (
+	historyTimeout = 10 * time.Minute // deja margen dentro del plazo del trabajo
+	zipReserve     = 32 << 20         // lo que se deja libre bajo el tope del zip para el índice y el directorio
+)
+
+// HistoryContents es el aviso de lo que lleva la historia: va junto a la casilla que la pide y en el índice.
+const HistoryContents = "Lleva los correos de las firmas de cada confirmación (los que trajera de Git), tal como llegaron, y todo lo que " +
+	"alguna vez entró en el tronco principal, también lo borrado después, claves incluidas. No lleva los otros troncos ni etiquetas."
+
+// HistorySource deja en path un `git bundle` de la rama principal de p, de max bytes como mucho, y devuelve el @N hasta el que
+// llega. Si no puede darlo devuelve un *Skipped con el porqué. La pone la web, que tiene el cliente de jigd.
+type HistorySource func(ctx context.Context, p store.Project, path string, max int64) (uint64, error)
+
+// CodeHistory es la historia del código en el índice: dónde está y cómo abrirla, o por qué falta y cómo llevársela.
 type CodeHistory struct {
 	Included bool   `json:"incluida"`
-	Where    string `json:"donde_se_ejecuta"`
-	Command  string `json:"orden"`
-	Result   string `json:"que_deja"`
-	Private  string `json:"rutas_privadas"`
+	File     string `json:"archivo,omitempty"`
+	Tip      uint64 `json:"hasta,omitempty"`
+	Open     string `json:"como_abrirla,omitempty"`
+	Contents string `json:"que_lleva,omitempty"`
+	Why      string `json:"por_que_no,omitempty"`
+	Where    string `json:"donde_se_ejecuta,omitempty"`
+	Command  string `json:"orden,omitempty"`
+	Result   string `json:"que_deja,omitempty"`
+	Private  string `json:"rutas_privadas,omitempty"`
 }
 
-// History da la orden de p, con su nombre en jigd.
+// History es lo que se dice cuando la historia no va: la orden de p, con su nombre en jigd.
 func History(p store.Project) CodeHistory {
 	folder := p.Slug + "-git"
 	return CodeHistory{
@@ -27,4 +58,78 @@ func History(p store.Project) CodeHistory {
 			"por cada @N del tronco principal. Hace falta git en esa máquina.",
 		Private: "Si jig.toml tiene rutas [export] private, la orden se niega; con --include-private salen también, y esa copia no se publica.",
 	}
+}
+
+// history mete la historia en el zip si se pidió, jig la da y cabe. Va la última: así nunca deja sin sitio a lo demás.
+func (w *writing) history(ctx context.Context) error {
+	w.idx.History = History(w.p)
+	if !w.wantHistory {
+		// No es un recorte: no va a las notas.
+		w.idx.History.Why = "No se pidió al preparar este archivo: la casilla de la historia iba sin marcar."
+		return nil
+	}
+	skip := func(why string) error {
+		w.idx.History.Why = why
+		w.note("La historia del código no va: %s Cómo llevártela, en la máquina del servidor de jig: %s", why, w.idx.History.Command)
+		return nil
+	}
+	if w.s.History == nil {
+		return skip("este servidor no puede pedirla.")
+	}
+	room := min(w.max.HistoryBytes, w.max.ArchiveBytes-w.b.cw.n-min(zipReserve, w.max.ArchiveBytes/8))
+	if room <= 0 {
+		return skip("no cabe en el archivo.")
+	}
+	// Termina en .part y empieza por el id: si el proceso muere, el barrido la borra.
+	tmp, err := os.CreateTemp(w.s.dir(), w.id.String()+"-historia-*.part")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer func() { _ = os.Remove(name) }()
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	bounded, cancel := context.WithTimeout(ctx, historyTimeout)
+	defer cancel()
+	tip, err := w.s.History(bounded, w.p, name, room)
+	var skipped *Skipped
+	switch {
+	case errors.As(err, &skipped):
+		return skip(skipped.Why)
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		slog.Warn("exportar proyecto: no se pudo pedir la historia", "proyecto", w.p.Slug, "error", err)
+		return skip("jig no la entregó esta vez. Pide otra exportación.")
+	}
+	f, err := os.Open(name)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() == 0 {
+		return skip("el proyecto todavía no tiene cambios.")
+	}
+	var full *quota.Exceeded
+	if err := w.s.Space.CheckRoom(ctx, w.p.OrgID, w.b.cw.n+info.Size()); errors.As(err, &full) {
+		return skip("no cabe en el espacio de la organización.")
+	} else if err != nil {
+		return err
+	}
+	// Un bundle ya viene comprimido.
+	out, _, ok, err := w.b.create(HistoryName, zip.Store, false)
+	if err != nil || !ok {
+		return err
+	}
+	if _, err := io.Copy(out, f); err != nil {
+		return err
+	}
+	w.idx.History = CodeHistory{Included: true, File: HistoryName, Tip: tip, Contents: HistoryContents,
+		Open: "git clone -b main " + HistoryName + " " + w.p.Slug + "-git"}
+	return nil
 }

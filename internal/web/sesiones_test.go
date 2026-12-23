@@ -202,3 +202,37 @@ func TestCerrarSesionesExigeOrigen(t *testing.T) {
 		t.Fatal("un POST rechazado no cierra nada")
 	}
 }
+
+func TestRevocarTokensAlCerrarSesiones(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	ana := mustUser(t, e, "ana")
+	nuevo := func(nombre string) {
+		e.sql(t, `INSERT INTO api_tokens (user_id, name, prefix, token_hash, permissions, expires_at)
+			VALUES ($1, $2, 'p', sha256(convert_to($2, 'UTF8')), '{project.read}', now() + interval '1 day')`, ana.ID, nombre)
+	}
+	vivos := func() int { return e.cuenta(t, `SELECT count(*) FROM api_tokens WHERE revoked_at IS NULL`) }
+	nuevo("uno")
+
+	expect(t, e.get(t, "/ajustes/sesiones"), 200, `name="revocar" value="1" checked`, "Ahora mismo: 1 token,", "jig login")
+	expect(t, e.cpost(t, "/ajustes/sesiones/cerrar-otras", url.Values{}), 303)
+	if vivos() != 1 {
+		t.Fatal("desmarcado no revoca")
+	}
+	expect(t, e.cpost(t, "/ajustes/sesiones/cerrar-otras", url.Values{"revocar": {"1"}}), 303)
+	if vivos() != 0 {
+		t.Fatal("marcado revoca")
+	}
+
+	e.cookie = e.loginAs(t, "ana")
+	nuevo("dos")
+	expect(t, e.get(t, "/ajustes/seguridad"), 200, "Asegurar la cuenta", `name="revocar" value="1" checked`)
+	expect(t, e.cpost(t, "/ajustes/seguridad/asegurar", url.Values{}), 303)
+	if vivos() != 1 {
+		t.Fatal("asegurar desmarcado no revoca")
+	}
+	expect(t, e.cpost(t, "/ajustes/seguridad/asegurar", url.Values{"revocar": {"1"}}), 303)
+	if vivos() != 0 || !e.alive(e.cookie.Value) {
+		t.Fatal("asegurar marcado revoca y deja la sesión actual")
+	}
+}

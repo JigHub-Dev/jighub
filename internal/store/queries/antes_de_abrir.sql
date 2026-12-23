@@ -1,9 +1,6 @@
 -- name: AddTermsAcceptance :exec
 INSERT INTO terms_acceptances (user_id, version, via, ip) VALUES ($1, $2, $3, $4) ON CONFLICT (user_id, version) DO NOTHING;
 
--- name: HasTermsAcceptance :one
-SELECT EXISTS (SELECT 1 FROM terms_acceptances WHERE user_id = $1 AND version = $2)::boolean;
-
 -- name: GetSuspension :one
 SELECT * FROM account_suspensions WHERE user_id = $1;
 

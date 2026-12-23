@@ -1,5 +1,5 @@
-// Package projectexport prepara en segundo plano un zip con todo lo de un proyecto (código, issues, propuestas, versiones y
-// wiki) y lo entrega a quien lo pidió (docs/diseno/exportar-proyecto.md).
+// Package projectexport prepara en segundo plano un zip con todo lo de un proyecto (código y su historia, issues, propuestas,
+// versiones, wiki, discusiones y tableros) y lo entrega a quien lo pidió (docs/diseno/exportar-proyecto.md).
 //
 // Reglas: solo el dueño del proyecto, una persona; en el archivo no entran secretos, correos, miembros, avisos de seguridad,
 // texto oculto por moderación ni borradores ajenos; el permiso se mira al pedirlo, al prepararlo, antes de darlo por listo y en
@@ -26,6 +26,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/boards"
 	"jighub/internal/espacio"
 	"jighub/internal/issueexport"
 	"jighub/internal/releases"
@@ -59,12 +60,16 @@ type Limits struct {
 	AttachmentBytes  int64 // cada adjunto
 	AttachmentsBytes int64 // todos juntos
 	WikiImagesBytes  int64
+	HistoryBytes     int64 // el bundle con la historia del código: entero o nada
+	Discussions      int
+	Boards           int // tableros de los que salen tarjetas
 }
 
 // DefaultLimits son los de producción.
 var DefaultLimits = Limits{
 	ArchiveBytes: 2 << 30, Proposals: 5000, DiffBytes: 64 << 20, Releases: 1000,
 	AttachmentBytes: 100 << 20, AttachmentsBytes: 512 << 20, WikiImagesBytes: 100 << 20,
+	HistoryBytes: 1 << 30, Discussions: 5000, Boards: 100,
 }
 
 // Service pide, prepara, entrega y barre las exportaciones de proyecto.
@@ -77,9 +82,12 @@ type Service struct {
 	Wiki     *wiki.Service
 	Releases *releases.Service
 	Issues   *issueexport.Service
+	Boards   *boards.Service
 	// Code escribe los archivos de la punta; la pone la web, que tiene el recorrido de la descarga.
 	Code CodeSource
-	Dir  string // JIGHUB_DATA_DIR
+	// History trae la historia del código; la pone la web, como Code.
+	History HistorySource
+	Dir     string // JIGHUB_DATA_DIR
 	// Enqueue encola la preparación.
 	Enqueue func(ctx context.Context, id uuid.UUID) error
 	// Max son los topes del archivo; el cero son los de DefaultLimits.
@@ -127,8 +135,8 @@ func ShownState(x store.ProjectExport, now time.Time) string {
 	return x.State
 }
 
-// Request anota el pedido y lo encola.
-func (s *Service) Request(ctx context.Context, p store.Project, u store.User, ip string) (store.ProjectExport, error) {
+// Request anota el pedido y lo encola. history pide además la historia del código, con las firmas de sus confirmaciones.
+func (s *Service) Request(ctx context.Context, p store.Project, u store.User, history bool, ip string) (store.ProjectExport, error) {
 	var none store.ProjectExport
 	if !s.Allowed(ctx, p, u) {
 		s.log(ctx, p, authz.ActorIn(ctx, u), audit.ProjectExportRequested, audit.Denied, ip, nil)
@@ -141,7 +149,7 @@ func (s *Service) Request(ctx context.Context, p store.Project, u store.User, ip
 		return none, err
 	}
 	row, err := s.Q.InsertProjectExport(ctx, store.InsertProjectExportParams{ProjectID: p.ID, RequestedBy: u.ID,
-		ExpiresAt: pgtype.Timestamptz{Time: s.now().Add(TTL), Valid: true}})
+		ExpiresAt: pgtype.Timestamptz{Time: s.now().Add(TTL), Valid: true}, WithHistory: history})
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {
 		return none, ErrBusy
@@ -153,7 +161,7 @@ func (s *Service) Request(ctx context.Context, p store.Project, u store.User, ip
 		s.Fail(ctx, row.ID, "No se pudo encolar. Pide otra.")
 		return none, err
 	}
-	s.log(ctx, p, authz.ActorIn(ctx, u), audit.ProjectExportRequested, audit.OK, ip, map[string]any{"export": row.ID.String()})
+	s.log(ctx, p, authz.ActorIn(ctx, u), audit.ProjectExportRequested, audit.OK, ip, map[string]any{"export": row.ID.String(), "history": history})
 	return row, nil
 }
 
@@ -219,7 +227,7 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID) error {
 		_ = tmp.Close()
 		_ = os.Remove(tmp.Name()) // ya renombrado: no queda nada que borrar
 	}()
-	res, err := s.build(ctx, tmp, id, p, u)
+	res, err := s.build(ctx, tmp, id, p, u, row.WithHistory)
 	if errors.Is(err, errTooBig) {
 		return deny(errTooBig.Error())
 	}

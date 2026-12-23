@@ -34,6 +34,10 @@ UPDATE webhooks SET active = $2, paused_at = NULL, paused_reason = '', failures 
 -- name: PauseWebhook :exec
 UPDATE webhooks SET paused_at = now(), paused_reason = $2, updated_at = now() WHERE id = $1 AND paused_at IS NULL;
 
+-- La dirección solo se guarda cifrada (docs/diseno/WEBHOOKS-DIRECCION-CIFRADA.md): `url` queda vacía.
+-- name: SetWebhookURL :one
+UPDATE webhooks SET url = '', url_sealed = $2, url_host = $3 WHERE id = $1 RETURNING *;
+
 -- name: DeleteWebhook :exec
 DELETE FROM webhooks WHERE id = $1;
 

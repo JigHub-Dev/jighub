@@ -698,7 +698,7 @@ func (a *API) handleOf(ctx context.Context, seen map[string]string, id string) s
 // ---- notificaciones de quien llama ----
 
 type notificationJSON struct {
-	ID        int64     `json:"id"`
+	ID        string    `json:"id"` // número de un aviso de jighub, o el uuid de una mención
 	Kind      string    `json:"kind"`
 	Urgency   string    `json:"urgency"`
 	State     string    `json:"state"` // nueva | vista | hecha
@@ -740,7 +740,7 @@ func (a *API) notifications(w http.ResponseWriter, r *http.Request, c caller) {
 		if isSnoozed && !snoozed {
 			continue
 		}
-		j := notificationJSON{HiddenText: hiddenLines(n.Title, n.Body), Saved: n.SavedAt.Valid, ID: n.ID, Kind: n.Kind, Urgency: n.Urgency, State: n.State, Title: n.Title, Body: n.Body, Tx: n.Tx, Count: int(n.Count), UpdatedAt: n.UpdatedAt.Time}
+		j := notificationJSON{HiddenText: hiddenLines(n.Title, n.Body), Saved: n.SavedAt.Valid, ID: strconv.FormatInt(n.ID, 10), Kind: n.Kind, Urgency: n.Urgency, State: n.State, Title: n.Title, Body: n.Body, Tx: n.Tx, Count: int(n.Count), UpdatedAt: n.UpdatedAt.Time}
 		if n.Href != "" {
 			j.URL = base + n.Href
 		}
@@ -753,7 +753,14 @@ func (a *API) notifications(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		out = append(out, j)
 	}
-	if pg, good := paginate(w, r, out, func(n notificationJSON) string { return strconv.FormatInt(n.ID, 10) }, seqKey); good {
+	mentions, err := a.mentions(r.Context(), c, readers, r.URL.Query().Get("done") == "true", snoozed)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer las notificaciones.")
+		return
+	}
+	out = append(out, mentions...)
+	sortNotifications(out)
+	if pg, good := paginate(w, r, out, func(n notificationJSON) string { return n.ID }, seqKey); good {
 		ok(w, pg)
 	}
 }

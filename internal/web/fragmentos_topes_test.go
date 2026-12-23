@@ -7,10 +7,12 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/fragmentos"
+	"jighub/internal/tope"
 )
 
 // fragmentoPublico crea un fragmento público de ana y da su dirección, su clave y su cuenta.
@@ -92,6 +94,8 @@ func TestFragmentoConMuchosComentariosNoLosCargaTodosNiSinMemoria(t *testing.T) 
 
 	// Sin memoria libre no se pinta: se contesta 503, como las demás lecturas caras.
 	llenarMemoria(t)
+	// La memoria sigue llena hasta el final: hacer cola los 2 s de producción no cambia la respuesta.
+	t.Cleanup(tope.Heavy.SetWaitForTest(20 * time.Millisecond))
 	for _, path := range []string{href, href + "/comparar", href + "/archivo/a.txt"} {
 		if w := anon.get(t, path); w.Code != 503 {
 			t.Errorf("%s sin memoria: %d", path, w.Code)

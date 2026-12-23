@@ -105,8 +105,8 @@ func TestComunidadDiscusionesModeracionYDerivados(t *testing.T) {
 		t.Fatalf("abrir una discusión: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	expect(t, e.get(t, "/equipo/jig/discusiones/1"), 200, "¿Cómo se prueba?", "Quiero correr las pruebas", "Responder")
-	if w := e.cpost(t, "/equipo/jig/discusiones", url.Values{"categoria": {"preguntas"}, "titulo": {"Sin texto"}}); w.Code != 303 || strings.Contains(w.Header().Get("Location"), "/discusiones/2") {
-		t.Errorf("una discusión sin texto no se abre: %s", w.Header().Get("Location"))
+	if w := e.cpost(t, "/equipo/jig/discusiones", url.Values{"categoria": {"preguntas"}, "titulo": {"Sin texto"}}); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("una discusión sin texto no se abre: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	cm := e.cpost(t, "/equipo/jig/discusiones/1/comentarios", url.Values{"body": {"Con `jig test` y luego `jig land`."}})
 	if cm.Code != 303 || !strings.Contains(cm.Header().Get("Location"), "#c-") {

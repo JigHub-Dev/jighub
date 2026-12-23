@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -244,16 +245,24 @@ func stalledFailure(idle time.Duration) *Failure {
 	return &Failure{Code: CodeNetwork, Msg: "El servidor de git dejó de mandar datos (casi nada en " + idle.String() + ") y se cortó la descarga. Se puede reanudar."}
 }
 
-// limitFailure reconoce que git no pudo por el tamaño de lo que traía o porque venía mal formado; nil si fue otra cosa. No se
-// reintenta. Lo que mató el sistema (memoria) usa CodeGit y no CodeTooBig: puede haber sido por lo que pesaba otro trabajo a la
-// vez, así que no se borra el clon y se puede reanudar.
+// limitFailure reconoce que git no pudo por el tamaño de lo que traía, porque venía mal formado o porque lo mató el sistema;
+// nil si fue otra cosa. Lo que mató el sistema se reintenta (el git de importar es lo primero que cae cuando falta memoria, y
+// puede haber sido por lo que pesaba otra cosa a la vez), con los intentos que conceda la cola; lo demás, no. Usa CodeGit y no
+// CodeTooBig: así no se borra el clon y se puede reanudar.
 func limitFailure(out string) *Failure {
 	low := strings.ToLower(out)
-	for _, s := range []string{"died of signal", "signal: ", "out of memory", "cannot allocate memory", "mmap failed", "file too large", "límite del servidor",
-		"se detuvo antes de terminar", "más de lo que jighub admite"} {
-		if strings.Contains(low, s) {
-			return &Failure{Code: CodeGit, Permanent: true, Msg: "El repositorio necesita más memoria, disco o tiempo de los que admite este servidor, y se detuvo."}
-		}
+	has := func(marks ...string) bool {
+		return slices.ContainsFunc(marks, func(m string) bool { return strings.Contains(low, m) })
+	}
+	const tooMuch = "El repositorio necesita más memoria, disco o tiempo de los que admite este servidor, y se detuvo."
+	// Primero lo que daría lo mismo otra vez: la señal 25 es SIGXFSZ (archivo demasiado grande).
+	switch {
+	case has("died of signal 25", "file too large", "out of memory", "mmap failed", "más de lo que jighub admite"):
+		return &Failure{Code: CodeGit, Permanent: true, Msg: tooMuch}
+	case has("died of signal 9", "signal: killed", "cannot allocate memory", "límite del servidor", "se detuvo antes de terminar"):
+		return &Failure{Code: CodeGit, Msg: "El servidor detuvo git, por falta de memoria o por uno de sus límites. Si vuelve a pasar, el repositorio pide más de lo que admite este servidor."}
+	case has("died of signal", "signal: "):
+		return &Failure{Code: CodeGit, Permanent: true, Msg: tooMuch}
 	}
 	if strings.Contains(low, "fsck error") {
 		return &Failure{Code: CodeGit, Permanent: true, Msg: "El repositorio tiene objetos mal formados (git fsck los rechaza): no se importa."}

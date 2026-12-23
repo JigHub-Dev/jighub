@@ -1,7 +1,7 @@
 package jigd
 
-// ClosedGate es una negativa de jighub, no de jig: la puerta de entrada está cerrada para quien escribe (tokens.PuedeEntrar o
-// un tope de agente). No entró nada. Su motivo está escrito para la persona y el agente.
+// ClosedGate es una negativa con la puerta de entrada cerrada para quien escribe: la de jighub (tokens.PuedeEntrar, un tope de
+// agente) o la de jig por una congelación (frozenRefusal). No se aplicó nada. Su motivo está escrito para la persona y el agente.
 type ClosedGate struct{ Motivo string }
 
 func (e *ClosedGate) Error() string { return "jighub no deja entrar: " + e.Motivo }

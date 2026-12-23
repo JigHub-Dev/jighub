@@ -158,8 +158,8 @@ func TestWebhookDeTeamsYDireccionTapada(t *testing.T) {
 		if _, err := e.s.Update(e.ctx, h.ID, webhooks.Input{Name: "teams 2", URL: u, Format: "teams", Events: []string{"*"}}); err != nil {
 			t.Fatalf("conservar con %q: %v", u, err)
 		}
-		if w, err := e.q.GetWebhook(e.ctx, h.ID); err != nil || w.Url != secret {
-			t.Fatalf("se perdió la dirección: %v %q", err, w.Url)
+		if url, sealed := stored(t, e, h.ID); url != "" || opened(t, claveDePrueba, h.ID, sealed) != secret {
+			t.Fatalf("se perdió la dirección: %q", url)
 		}
 	}
 	if _, err := e.s.Update(e.ctx, h.ID, webhooks.Input{Name: "x", URL: "https://otro.example/…", Format: "teams", Events: []string{"*"}}); err != webhooks.ErrURL {

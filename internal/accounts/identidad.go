@@ -175,6 +175,8 @@ func (s *Service) judge(ctx context.Context, jigdProject string, rows []store.Pr
 	if pr == (JigPrint{}) {
 		return nil
 	}
+	// Las cerradas al restaurar no se juzgan: ni se sueltan solas ni cuentan como dueñas del nombre.
+	rows = slices.DeleteFunc(slices.Clone(rows), func(p store.Project) bool { return p.RestoreClosedAt.Valid })
 	created := pr.CreatedMs
 	// taken: otra fila sí registró el proyecto de ahora, así que el nombre no se bloquea; solo la fila vieja.
 	taken := slices.ContainsFunc(rows, func(p store.Project) bool { return SameJigPrint(p, pr) })

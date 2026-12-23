@@ -13,6 +13,9 @@ const hidden = "…"
 
 // MaskURL es la dirección tal como se enseña: el esquema y la máquina. La ruta y la consulta van tapadas.
 func MaskURL(raw string) string {
+	if raw == "" { // no se pudo descifrar (opened): se enseña vacía, no como una dirección tapada
+		return ""
+	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return hidden

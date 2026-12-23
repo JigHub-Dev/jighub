@@ -286,6 +286,7 @@ FROM discussions d JOIN discussion_categories c ON c.id = d.category_id
 WHERE d.project_id = $1
   AND (@category::text = '' OR c.slug = @category::text)
   AND (@state::text = '' OR d.state = @state::text)
+  AND (@reason::text = '' OR (d.state = 'cerrada' AND d.close_reason = @reason::text))
   AND (d.hidden = false OR @show_hidden::boolean)
   AND (@query::text = '' OR d.title ILIKE '%' || @query::text || '%')
   AND (NOT @hide_agents::boolean OR NOT EXISTS (SELECT 1 FROM users au WHERE au.id = d.author_id AND au.kind = 'agent'))
@@ -299,17 +300,21 @@ LIMIT $2 OFFSET $3;
 -- name: CountDiscussions :one
 SELECT count(*) FROM discussions d JOIN discussion_categories c ON c.id = d.category_id
 WHERE d.project_id = $1 AND (@category::text = '' OR c.slug = @category::text) AND (@state::text = '' OR d.state = @state::text)
+  AND (@reason::text = '' OR (d.state = 'cerrada' AND d.close_reason = @reason::text))
   AND (d.hidden = false OR @show_hidden::boolean)
   AND (@query::text = '' OR d.title ILIKE '%' || @query::text || '%')
   AND (NOT @hide_agents::boolean OR NOT EXISTS (SELECT 1 FROM users au WHERE au.id = d.author_id AND au.kind = 'agent'))
   AND (@label::text = '' OR EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
        WHERE la.project_id = d.project_id AND la.subject_kind = 'discussion' AND la.subject_key = (SELECT d.number::text) AND lower(l.name) = lower(@label::text)));
 
--- closed_by es quien la cerró y no cambia al cerrar una ya cerrada. Con `author` (quien la abrió, sin moderar ni triaje) solo se
+-- closed_by es quien la cerró y no cambia al cerrar una ya cerrada; el motivo (`reason`, `duplicate_of`) tampoco, así que nadie
+-- reescribe el que puso quien la cerró, y reabrir lo quita. Con `author` (quien la abrió, sin moderar ni triaje) solo se
 -- reabre si no está bloqueada y la cerró esa cuenta: la comprobación y el cambio son la misma sentencia (D36).
 -- name: SetDiscussionState :execrows
 UPDATE discussions SET state = $3,
     closed_by = CASE WHEN $3 = 'abierta' THEN NULL WHEN state = 'cerrada' THEN closed_by ELSE sqlc.arg(by)::uuid END,
+    close_reason = CASE WHEN $3 = 'abierta' THEN NULL WHEN state = 'cerrada' THEN close_reason ELSE sqlc.narg(reason)::text END,
+    duplicate_of = CASE WHEN $3 = 'abierta' THEN NULL WHEN state = 'cerrada' THEN duplicate_of ELSE sqlc.narg(duplicate_of)::integer END,
     last_activity_at = now()
 WHERE project_id = $1 AND number = $2
   AND ($3 <> 'abierta' OR sqlc.narg(author)::uuid IS NULL OR (NOT locked AND closed_by = sqlc.narg(author)::uuid));

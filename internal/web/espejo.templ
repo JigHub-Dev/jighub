@@ -12,7 +12,7 @@ import (
 
 // mirrorPoll hace que el panel se pida solo mientras el espejo sincroniza o le toca ya; pausado o en reposo, deja de pedirlo.
 func mirrorPoll(vm MirrorVM) templ.Attributes {
-	if !vm.Enabled || vm.Paused || vm.Off() || (!vm.Running && vm.Next.After(time.Now())) {
+	if !vm.Enabled || vm.Paused || vm.Soon || (!vm.Running && vm.Next.After(time.Now())) {
 		return nil
 	}
 	return templ.Attributes{"hx-get": vm.PollHref, "hx-trigger": "every 3s", "hx-swap": "morph:outerHTML", "data-pausa-oculta": true}
@@ -29,7 +29,7 @@ templ mirrorSettingsPage(vm MirrorVM) {
 			</header>
 			@projSettingsTabs(vm.ProjectSettingsVM)
 			// Si está pausado, la clave va antes: es lo que hay que hacer antes de reanudar.
-			if vm.PublicKey != "" && vm.Paused && !vm.Off() {
+			if vm.PublicKey != "" && vm.Paused && !vm.Soon {
 				@mirrorKeySection(vm)
 			}
 			<section class="seccion" aria-labelledby="esp-t">
@@ -50,8 +50,6 @@ templ mirrorSettingsPage(vm MirrorVM) {
 				</p>
 				if vm.Soon {
 					@ui.Flash("aviso", onboarding.GitMirrorSoon+" Mientras tanto no traen nada.")
-				} else if vm.NotHere {
-					@ui.Flash("aviso", onboarding.MirrorNotHere)
 				} else if vm.ReviewHeld && vm.M.PauseReason != onboarding.PauseReview {
 					// Pausado por esto, la nota del panel ya lo dice.
 					@ui.Flash("aviso", onboarding.MirrorHeldByReview)
@@ -59,14 +57,14 @@ templ mirrorSettingsPage(vm MirrorVM) {
 				}
 				if vm.Enabled {
 					@mirrorPanel(vm)
-				} else if !vm.Off() {
+				} else if !vm.Soon {
 					@mirrorEnableForm(vm)
 				}
 			</section>
-			if vm.PublicKey != "" && !vm.Paused && !vm.Off() {
+			if vm.PublicKey != "" && !vm.Paused && !vm.Soon {
 				@mirrorKeySection(vm)
 			}
-			if vm.HookURL != "" && !vm.Off() {
+			if vm.HookURL != "" && !vm.Soon {
 				@mirrorHookSection(vm)
 			}
 			if vm.Enabled {
@@ -134,7 +132,7 @@ templ mirrorPanel(vm MirrorVM) {
 				} else {
 					<span>Todavía no se sincronizó.</span>
 				}
-				if !vm.Paused && !vm.Running && !vm.Off() {
+				if !vm.Paused && !vm.Running && !vm.Soon {
 					<span>{ "Próximo intento " + inTime(vm.Next) + "." }</span>
 				}
 			</p>
@@ -148,7 +146,7 @@ templ mirrorPanel(vm MirrorVM) {
 		if vm.Paused {
 			// Donde no hay espejos, el aviso de arriba ya lo dice.
 			// La nota pide reanudar, y con los espejos apagados tampoco hay ese botón.
-			if !vm.Off() {
+			if !vm.Soon {
 				@ui.Flash("aviso", vm.PauseNote)
 				if vm.M.Error != "" && vm.M.PauseReason != "manual" && vm.M.Error != vm.PauseNote {
 					<p class="mut">{ vm.M.Error }</p>
@@ -159,7 +157,7 @@ templ mirrorPanel(vm MirrorVM) {
 		}
 		<div class="form-acciones imp-acciones">
 			if !vm.Paused {
-				if !vm.Off() && !vm.ReviewHeld {
+				if !vm.Soon && !vm.ReviewHeld {
 					<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/espejo/traer") }>
 						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Traer ahora", Icon: "refresh-cw", Type: "submit", Disabled: vm.Running})
 					</form>
@@ -169,7 +167,7 @@ templ mirrorPanel(vm MirrorVM) {
 				</form>
 			}
 		</div>
-		if vm.Paused && !vm.Off() {
+		if vm.Paused && !vm.Soon {
 			<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/espejo/reanudar") } class="form form-ancho" autocomplete="off">
 				if vm.NeedToken && vm.CanToken {
 					@ui.Field(ui.FieldProps{ID: "r-token", Label: "Token nuevo", Hint: "Con permiso de lectura sobre el repositorio. Reemplaza al guardado."}) {

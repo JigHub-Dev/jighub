@@ -5,6 +5,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"mime"
@@ -38,8 +39,8 @@ func init() {
 // ProjectExports es el servicio de exportaciones de proyecto de este servidor (lo usan las páginas y la cola).
 func (s *Server) ProjectExports() *projectexport.Service {
 	return &projectexport.Service{
-		Pool: s.pool, Q: s.q, Authz: s.authz, Audit: s.audit, Space: s.space, Wiki: s.wiki, Releases: s.rels, Issues: s.IssueExports(),
-		Code: s.exportCode, Dir: s.cfg.DataDir,
+		Pool: s.pool, Q: s.q, Authz: s.authz, Audit: s.audit, Space: s.space, Wiki: s.wiki, Releases: s.rels, Issues: s.IssueExports(), Boards: s.boards.svc,
+		Code: s.exportCode, History: s.exportHistory, Dir: s.cfg.DataDir,
 		Enqueue: func(ctx context.Context, id uuid.UUID) error {
 			if s.jobs == nil {
 				return errors.New("sin cola de trabajos")
@@ -83,6 +84,41 @@ func (s *Server) exportCode(ctx context.Context, p store.Project, prefix string,
 
 var _ escritorDescarga = salidaExportada{}
 
+// exportHistory trae la historia de principal como `git bundle` (jig la niega si no puede salir).
+func (s *Server) exportHistory(ctx context.Context, p store.Project, path string, max int64) (uint64, error) {
+	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil || accounts.Replaced(p.JigdProject) {
+		return 0, &projectexport.Skipped{Why: "jighub no puede asegurar cuál es el código de este registro."}
+	}
+	ok, err := s.jd.AcceptsGitBundle(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, &projectexport.Skipped{Why: "el jigd de este jighub todavía no sabe entregarla."}
+	}
+	bundle, err := s.jd.GitBundle(ctx, p.JigdProject, 0, path, max)
+	var refused *jigd.Error
+	var d struct {
+		Reason string `json:"reason"`
+	}
+	if errors.As(err, &refused) {
+		_ = json.Unmarshal(refused.Details, &d)
+	}
+	switch {
+	case errors.Is(err, jigd.ErrBundleTooLarge):
+		return 0, &projectexport.Skipped{Why: fmt.Sprintf("pasa de %s, lo más que cabe en este archivo.", humanSize(max))}
+	case d.Reason == "private_paths":
+		return 0, &projectexport.Skipped{Why: "algún cambio llevó una ruta que jig.toml marca [export] private, y jig no deja salir esa historia así."}
+	case d.Reason == "private_content":
+		return 0, &projectexport.Skipped{Why: "las reglas de exportación del servidor de jig encontraron contenido que no puede salir; la orden se negará igual hasta que quien administra el servidor las revise."}
+	case jigd.IsNotFound(err):
+		return 0, &projectexport.Skipped{Why: "el proyecto no está en jig."}
+	case err != nil:
+		return 0, err
+	}
+	return bundle.Tip, nil
+}
+
 // projectExportGate es la puerta de las páginas: el dueño del proyecto, y una persona.
 func (s *Server) projectExportGate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) bool {
 	if u == nil {
@@ -100,7 +136,8 @@ func (s *Server) projectExportGate(w http.ResponseWriter, r *http.Request, ref P
 // ProjectExportVM es la página de exportar el proyecto.
 type ProjectExportVM struct {
 	ProjectSettingsVM
-	Runs []ProjectExportRow
+	Runs        []ProjectExportRow
+	HistoryGoes bool // jigd sabe entregar la historia (puede negarse al preparar el archivo)
 }
 
 // ProjectExportRow es una exportación pedida por quien mira.
@@ -109,6 +146,7 @@ type ProjectExportRow struct {
 	State   string
 	Error   string
 	Notes   []string // lo que se recortó
+	History bool     // se pidió con la historia del código
 	Bytes   int64
 	Asked   time.Time
 	Expires time.Time
@@ -131,7 +169,7 @@ func (s *Server) projectExportRows(ctx context.Context, p store.Project, u store
 	}
 	out := make([]ProjectExportRow, len(rows))
 	for i, x := range rows {
-		out[i] = ProjectExportRow{ID: x.ID.String(), State: projectexport.ShownState(x, time.Now()), Error: x.Error, Notes: x.Notes,
+		out[i] = ProjectExportRow{ID: x.ID.String(), State: projectexport.ShownState(x, time.Now()), Error: x.Error, Notes: x.Notes, History: x.WithHistory,
 			Bytes: x.Bytes, Asked: x.CreatedAt.Time, Expires: x.ExpiresAt.Time}
 	}
 	return out, nil
@@ -150,7 +188,9 @@ func (s *Server) projectExportPage(w http.ResponseWriter, r *http.Request, ref P
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las exportaciones", "Es un fallo nuestro; mira el registro del servidor.")
 		return
 	}
-	s.render(w, r, http.StatusOK, projectExportView(ProjectExportVM{ProjectSettingsVM: base, Runs: runs}))
+	// Si no se puede preguntar, se anuncia: al preparar el archivo se dice si faltó.
+	takes, err := s.jd.AcceptsGitBundle(r.Context())
+	s.render(w, r, http.StatusOK, projectExportView(ProjectExportVM{ProjectSettingsVM: base, Runs: runs, HistoryGoes: err != nil || takes}))
 }
 
 func (s *Server) projectExportStatus(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -190,7 +230,7 @@ func (s *Server) projectExportRequest(w http.ResponseWriter, r *http.Request, re
 	if s.refuseFull(w, r, u) || !s.formOrFail(w, r) {
 		return
 	}
-	_, err := s.ProjectExports().Request(r.Context(), ref.Project, *u, clientIP(r))
+	_, err := s.ProjectExports().Request(r.Context(), ref.Project, *u, r.PostFormValue("historia") == "1", clientIP(r))
 	switch {
 	case err == nil:
 		s.avisoSet(w, "ok", "Se está preparando el archivo. Puedes cerrar esta página y volver luego.")

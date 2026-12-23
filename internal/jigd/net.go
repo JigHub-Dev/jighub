@@ -55,6 +55,8 @@ type TokenRequest struct {
 	Retired string
 	// GitImport lo trae toda petición de `git_import` y ninguna otra: el emisor firma `all:admin` para importar solo con ella.
 	GitImport *GitImportAsk
+	// GitPush, con `git_push`: el espejo que se está sincronizando.
+	GitPush *GitPushAsk
 	// Withdraw: la persona retira lo retenido en lo que puso algo. Solo lo pone Client.Withdraw, y el alcance es el de la sola operación
 	// `reject`.
 	Withdraw bool
@@ -65,6 +67,12 @@ type TokenRequest struct {
 type GitImportAsk struct {
 	ID   uuid.UUID
 	Repo string
+}
+
+// GitPushAsk es lo que el emisor comprueba antes de firmar el token de un `git_push`: el espejo y la carpeta que se le pide a jigd.
+type GitPushAsk struct {
+	Mirror uuid.UUID
+	Gitdir string
 }
 
 // Auth emite los tokens de acceso hacia jigd. Lo implementa el emisor de jighub (internal/jigdauth); aquí es una interfaz para que
@@ -209,7 +217,7 @@ func (t *netTransport) readScope() string { return scope.All(scope.Read) }
 // token pide al emisor el de esta petición. Solo se guardan los del servicio que no son de administración ni cierran un tronco:
 // el de una persona se emite cada vez, para que sus permisos (y los de su token de API) se comprueben en cada operación.
 func (t *netTransport) token(ctx context.Context, r TokenRequest, force bool) (string, error) {
-	keep := r.Handle == "" && r.Retired == "" && r.GitImport == nil && !strings.Contains(r.Scope, ":"+scope.Admin)
+	keep := r.Handle == "" && r.Retired == "" && r.GitImport == nil && r.GitPush == nil && !strings.Contains(r.Scope, ":"+scope.Admin)
 	t.mu.Lock()
 	e, ok := t.tokens[r.Scope]
 	t.mu.Unlock()
@@ -277,17 +285,24 @@ func tokenAsk(ctx context.Context, op, project string, args map[string]any) (Tok
 		return TokenRequest{}, err
 	}
 	ask := TokenRequest{Scope: want}
-	if op == "git_import" {
-		// El token lleva `all:admin`: en la petición va solo lo que manda GitImport. Con él jig admitiría además `group` o
-		// `quota_bytes`, que jighub no envía.
+	// El token de estas dos lleva `all:admin`: en la petición va solo lo que mandan GitImport y GitPush. Con él jig admitiría además
+	// `group`, `quota_bytes` o `pull`, que jighub no envía.
+	if allowed := folderOps[op]; allowed != nil {
 		for name := range args {
-			if !slices.Contains(gitImportArgs, name) {
-				return TokenRequest{}, &Error{Op: op, Code: "InvalidArgument", Message: "jighub no envía «" + name + "» en git_import"}
+			if !slices.Contains(allowed, name) {
+				return TokenRequest{}, &Error{Op: op, Code: "InvalidArgument", Message: "jighub no envía «" + name + "» en " + op}
 			}
 		}
+	}
+	switch op {
+	case "git_import":
 		id, _ := ctx.Value(importKey{}).(uuid.UUID)
 		repo, _ := args["repo"].(string)
 		ask.GitImport = &GitImportAsk{ID: id, Repo: repo}
+	case "git_push":
+		id, _ := ctx.Value(mirrorKey{}).(uuid.UUID)
+		gitdir, _ := args["gitdir"].(string)
+		ask.GitPush = &GitPushAsk{Mirror: id, Gitdir: gitdir}
 	}
 	if name := retiredOf(ctx); name != "" && op == "trunk_close" && args["name"] == name {
 		ask = TokenRequest{Scope: scope.Project(project, scope.TrunkClose), Retired: name}
@@ -353,17 +368,23 @@ func (t *netTransport) call(ctx context.Context, op string, args map[string]any,
 		if err != nil {
 			return sinRespuesta(err)
 		}
-		raw, rerr := io.ReadAll(io.LimitReader(resp.Body, maxLine))
+		limit := maxResponse(op)
+		raw, rerr := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 		resp.Body.Close()
 		if rerr != nil {
 			return sinRespuesta(rerr)
+		}
+		if len(raw) > limit {
+			return fmt.Errorf("jigd %s: respuesta demasiado grande", op)
 		}
 		// Un proxy puede devolver en su página de error las cabeceras que recibió: el token no pasa a ningún error. Se quita antes de
 		// que decodeResponse recorte el cuerpo, que dejaría un trozo sin reconocer.
 		if resp.StatusCode != http.StatusOK && bytes.Contains(raw, []byte(tok)) {
 			raw = bytes.ReplaceAll(raw, []byte(tok), []byte("[token]"))
 		}
-		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+		// Lo que entra por partes no se repite solo: el token puede caducar a mitad, y con parte ya dentro el mismo `base` parece que el
+		// tronco avanzó por otro lado.
+		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 && !porPartes[op] {
 			continue // el token pudo caducar o la hora difiere un poco: se emite otro y se reintenta una vez
 		}
 		if resp.StatusCode == http.StatusNotModified && haveCache {

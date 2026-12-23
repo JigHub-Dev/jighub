@@ -75,21 +75,12 @@ type redEnv struct {
 	cookies   map[string]*http.Cookie
 }
 
-func newRedEnv(t *testing.T) *redEnv {
+// redJigd arranca un jigd que solo escucha por HTTPS y admite los tokens firmados con keySet.
+func redJigd(t *testing.T, keySet any) (jd *jigdtest.Server, public, cert string) {
 	t.Helper()
-	jigdtest.Binary(t)
-	ctx := context.Background()
-	pool := dbtest.Pool(t)
-	q := store.New(pool)
-	master := make([]byte, 32)
-	_, _ = rand.Read(master)
-	keys, err := tokens.NewKeyring(ctx, q, master)
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir := t.TempDir()
 	jwks := filepath.Join(dir, "jwks.json")
-	jb, _ := json.Marshal(keys.JWKS(ctx))
+	jb, _ := json.Marshal(keySet)
 	if err := os.WriteFile(jwks, jb, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -100,8 +91,8 @@ func newRedEnv(t *testing.T) *redEnv {
 	}
 	addr := ln.Addr().String()
 	ln.Close()
-	public := "https://" + addr
-	jd := jigdtest.Start(t, jigdtest.Delegates(), jigdtest.Config(fmt.Sprintf(`[net]
+	public = "https://" + addr
+	jd = jigdtest.Start(t, jigdtest.Delegates(), jigdtest.Config(fmt.Sprintf(`[net]
 listen = %q
 tls_cert = %q
 tls_key = %q
@@ -130,6 +121,22 @@ require_client_id = true
 			t.Fatalf("jigd no escucha por la red: %v\n%s", err, jd.Log())
 		}
 	}
+	return jd, public, cert
+}
+
+func newRedEnv(t *testing.T) *redEnv {
+	t.Helper()
+	jigdtest.Binary(t)
+	ctx := context.Background()
+	pool := dbtest.Pool(t)
+	q := store.New(pool)
+	master := make([]byte, 32)
+	_, _ = rand.Read(master)
+	keys, err := tokens.NewKeyring(ctx, q, master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jd, public, cert := redJigd(t, keys.JWKS(ctx))
 	jd.Create("mio", map[string]string{"README.md": "# Mío\n\nuno\n", "docs/a.txt": "a\n"})
 	jd.Create("ajeno", map[string]string{"README.md": "# Ajeno\n"})
 

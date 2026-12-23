@@ -15,6 +15,7 @@ func init() {
 		"GET " + projectGroup + "/discussions": {Tag: tDiscs, Summary: "Listar las discusiones", Public: true, Perm: authz.ProjectRead, Resp: discussionJSON{}, List: true,
 			Query: []Param{{Name: "category", In: "query", Type: "string", Desc: "Solo una categoría (su slug)."},
 				{Name: "state", In: "query", Type: "string", Desc: "Solo abiertas o cerradas.", Enum: []string{"abierta", "cerrada"}},
+				{Name: "state_reason", In: "query", Type: "string", Desc: "Solo las cerradas con ese motivo.", Enum: []string{"resolved", "outdated", "duplicate"}},
 				{Name: "q", In: "query", Type: "string", Desc: "Texto en el título."},
 				{Name: "label", In: "query", Type: "string", Desc: "Solo las que llevan esa etiqueta del proyecto, por su nombre."}},
 			Desc: "Las fijadas primero y luego por actividad, hasta 500. Con las discusiones apagadas, 404. Las ocultas solo salen para quien mantiene."},
@@ -34,7 +35,7 @@ func init() {
 		"DELETE " + projectGroup + "/discussions/{number}/vote": {Tag: tDiscs, Summary: "Quitar el voto de una discusión", Perm: authz.ProjectComment, Resp: voteOut{},
 			Desc: "Quita solo el voto de quien llama. Quitar uno que no estaba no falla: `changed` es `false`. Quitar el propio no pasa por los límites ni por el bloqueo de la discusión, como en la web; un agente recibe 403."},
 		"PATCH " + projectGroup + "/discussions/{number}": {Tag: tDiscs, Summary: "Cerrar, reabrir o marcar la respuesta", Perm: authz.ProjectComment, Body: discussionPatch{}, Resp: discussionJSON{},
-			Desc: "`state` (abierta o cerrada) y `answer_comment_id` (solo en preguntas; vacío la quita). Quien la abrió o quien modera. Quien no modera no reabre una bloqueada ni una que cerró otra persona (403 `locked`)."},
+			Desc: "`state` (abierta o cerrada) y `answer_comment_id` (solo en preguntas; vacío la quita). Quien la abrió o quien modera. Al cerrar, `state_reason` (resolved, outdated o duplicate) es opcional; duplicate pide `duplicate_of`, el número de otra discusión del proyecto que puedas ver. Cerrar una ya cerrada no cambia su motivo y reabrir lo quita. Quien no modera no reabre una bloqueada ni una que cerró otra persona (403 `locked`)."},
 	} {
 		docs[k] = v
 	}

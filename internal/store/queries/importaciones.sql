@@ -107,9 +107,9 @@ SELECT (EXISTS (SELECT 1 FROM projects p WHERE p.jigd_project = $1)
     OR EXISTS (SELECT 1 FROM project_reservations r WHERE r.jigd_project = $1 AND r.expires_at > now()))::boolean AS taken;
 
 -- name: SlugTaken :one
-SELECT (EXISTS (SELECT 1 FROM projects p WHERE p.org_id = $1 AND p.slug = $2)
-    OR EXISTS (SELECT 1 FROM project_imports i WHERE i.org_id = $1 AND i.slug = $2 AND i.state IN ('awaiting_key', 'queued', 'cloning', 'importing', 'registering'))
-    OR EXISTS (SELECT 1 FROM project_reservations r WHERE r.org_id = $1 AND r.slug = $2 AND r.expires_at > now()))::boolean AS taken;
+SELECT (EXISTS (SELECT 1 FROM projects p WHERE p.org_id = sqlc.arg(org_id) AND jighub_clave(p.slug) = jighub_clave(sqlc.arg(slug)::text))
+    OR EXISTS (SELECT 1 FROM project_imports i WHERE i.org_id = sqlc.arg(org_id) AND jighub_clave(i.slug) = jighub_clave(sqlc.arg(slug)::text) AND i.state IN ('awaiting_key', 'queued', 'cloning', 'importing', 'registering'))
+    OR EXISTS (SELECT 1 FROM project_reservations r WHERE r.org_id = sqlc.arg(org_id) AND jighub_clave(r.slug) = jighub_clave(sqlc.arg(slug)::text) AND r.expires_at > now()))::boolean AS taken;
 
 -- name: ArchiveProject :one
 UPDATE projects SET archived_at = now(), archived_by = $2 WHERE id = $1 AND archived_at IS NULL RETURNING *;
@@ -119,7 +119,7 @@ UPDATE projects SET archived_at = NULL, archived_by = NULL WHERE id = $1 AND arc
 
 -- Las filas de `ids` son las que registraron el proyecto de jig que se borra (no las que están en duda).
 -- name: DeleteProjectsByJigdName :many
-DELETE FROM projects WHERE org_id = $1 AND jigd_project = $2 AND id = ANY(sqlc.arg(ids)::uuid[]) RETURNING slug;
+DELETE FROM projects WHERE org_id = $1 AND jigd_project = $2 AND id = ANY(sqlc.arg(ids)::uuid[]) RETURNING id, slug;
 
 -- Por ssh: la importación queda esperando a que se pegue la clave pública en el servidor de git.
 -- name: AwaitImportKey :one

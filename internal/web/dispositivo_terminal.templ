@@ -63,6 +63,10 @@ templ deviceTerminalPage(vm DeviceApproveVM) {
 						<input type="checkbox" name="permiso" value="project.approve" checked?={ slices.Contains(vm.Marked, "project.approve") }/>
 						<span>Aprobar zonas protegidas<small>Aprobar o rechazar lo que espera tu visto bueno.</small></span>
 					</label>
+					<label class="opcion">
+						<input type="checkbox" name="permiso" value="project.create" checked?={ slices.Contains(vm.Marked, "project.create") }/>
+						<span>Crear proyectos nuevos vacíos<small>Solo con «Todos los que puedes ver».</small></span>
+					</label>
 				</fieldset>
 				if len(vm.Projects) > 0 {
 					<p class="maq-falta">Para aprobar, marca un proyecto o elige «Todos».</p>

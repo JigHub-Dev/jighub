@@ -137,7 +137,7 @@ func (s *Service) TurnOf(ctx context.Context, delivery uuid.UUID) (t Turn, found
 	}
 	paused := d.RedeliveryOf == nil && d.EventType != Ping && (!w.Active || w.PausedAt.Valid)
 	host := ""
-	if u, err := url.Parse(w.Url); err == nil {
+	if u, err := url.Parse(s.opened(w).Url); err == nil {
 		host = strings.ToLower(u.Hostname())
 	}
 	return Turn{Owner: p.Payer, Org: p.OrgID, Hook: w.ID, Host: host, Sends: d.State != "delivered" && !paused}, true, nil

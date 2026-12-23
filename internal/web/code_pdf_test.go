@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -51,6 +52,7 @@ func TestVisorPDFTopesYPermisos(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
+	t.Cleanup(tope.Heavy.SetWaitForTest(20 * time.Millisecond))
 	for _, f := range []string{"ancha.csv", "mucho.ipynb"} {
 		if w := e.get(t, "/equipo/jig/archivo/"+f); w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" {
 			t.Errorf("%s sin memoria: %d %q", f, w.Code, w.Header().Get("Retry-After"))

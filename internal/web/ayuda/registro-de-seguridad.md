@@ -42,7 +42,7 @@ Elige un tipo y un rango de fechas. Sin fecha inicial salen los últimos 30 día
 
 ## Si algo no es tuyo
 
-Cierra esa sesión en [Sesiones](/ajustes/sesiones), revoca el token en [Tokens](/ajustes/tokens) y quita la forma de entrar en [Seguridad](/ajustes/seguridad).
+Cierra esa sesión en [Sesiones](/ajustes/sesiones), revoca el token en [Tokens](/ajustes/tokens) y quita la forma de entrar en [Seguridad](/ajustes/seguridad). Para cortarlo todo de una vez, usa **Asegurar la cuenta** en Seguridad ([qué hace](/ayuda/entrar-y-recuperar)).
 
 ## Si entraste con el inicio de sesión único
 

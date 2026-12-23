@@ -235,7 +235,7 @@ func (p *palette) named(name string) []ProjectRef {
 	for _, r := range p.refs {
 		full := strings.TrimPrefix(r.Base(), "/")
 		switch {
-		case r.Project.Slug == name || full == name:
+		case strings.EqualFold(r.Project.Slug, name) || strings.EqualFold(full, name):
 			exact = append(exact, r)
 		case strings.HasPrefix(r.Project.Slug, name) || strings.HasPrefix(full, name):
 			prefix = append(prefix, r)
@@ -707,7 +707,7 @@ func (p *palette) files(others []ProjectRef, text string) {
 				refs, terms = others[i:i+1], strings.Fields(strings.TrimPrefix(text, full))
 				break
 			}
-			if r.Project.Slug == head {
+			if strings.EqualFold(r.Project.Slug, head) {
 				refs, terms = others[i:i+1], strings.Fields(rest)
 				break
 			}

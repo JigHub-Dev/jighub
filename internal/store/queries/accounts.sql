@@ -354,12 +354,6 @@ WHERE (o.slug COLLATE "C", p.slug COLLATE "C") > (sqlc.arg(after_org)::text, sql
 ORDER BY o.slug COLLATE "C", p.slug COLLATE "C"
 LIMIT sqlc.arg(max_rows);
 
--- name: PageAllProjects :many
-SELECT p.* FROM projects p JOIN organizations o ON o.id = p.org_id
-WHERE (o.slug COLLATE "C", p.slug COLLATE "C") > (sqlc.arg(after_org)::text, sqlc.arg(after_slug)::text)
-ORDER BY o.slug COLLATE "C", p.slug COLLATE "C"
-LIMIT sqlc.arg(max_rows);
-
 -- ---- identidades externas ----
 
 -- name: GetIdentity :one
@@ -393,7 +387,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *;
 -- name: GetTokenByHash :one
 SELECT t.*, u.handle AS owner_handle, u.kind AS owner_kind, u.disabled_at AS owner_disabled_at, u.is_instance_admin AS owner_admin
 FROM api_tokens t JOIN users u ON u.id = t.user_id
-WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.expires_at > now();
+WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.expires_at > now() AND u.quarantined_at IS NULL;
 
 -- name: GetToken :one
 SELECT * FROM api_tokens WHERE id = $1;

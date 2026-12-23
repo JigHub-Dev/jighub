@@ -19,6 +19,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
 	"jighub/internal/jigd"
+	"jighub/internal/purgados"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/store"
@@ -317,11 +318,15 @@ func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project
 	}
 	// Las filas de este mismo proyecto de jig. Una en duda, o que registró el de antes, ni se borra ni manda sobre el de ahora.
 	ours := map[uuid.UUID][]uuid.UUID{}
-	var unnoted []store.Project // las que aún no tienen anotado el id de jig
+	jigIDs := map[uuid.UUID]string{} // por fila, para la lista de lo eliminado
+	var unnoted []store.Project      // las que aún no tienen anotado el id de jig
 	for _, row := range rows {
 		if row.JigdDoubtMs == nil && accounts.SameJigPrint(row, accounts.JigPrint{ID: info.ProjectID, CreatedMs: info.CreatedUnixMs}) {
 			ours[row.OrgID] = append(ours[row.OrgID], row.ID)
-			if row.JigdProjectID == nil && info.ProjectID != "" {
+			jigIDs[row.ID] = info.ProjectID
+			if row.JigdProjectID != nil { // jig puede no tenerlo ya
+				jigIDs[row.ID] = *row.JigdProjectID
+			} else if info.ProjectID != "" {
 				unnoted = append(unnoted, row)
 			}
 		}
@@ -393,16 +398,19 @@ func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project
 	}
 	for org, ids := range ours {
 		err := s.tx(rls.WithOrg(ctx, org), &org, func(q *store.Queries) error {
-			slugs, err := q.DeleteProjectsByJigdName(ctx, store.DeleteProjectsByJigdNameParams{OrgID: org, JigdProject: p.JigdProject, Ids: ids})
+			deleted, err := q.DeleteProjectsByJigdName(ctx, store.DeleteProjectsByJigdNameParams{OrgID: org, JigdProject: p.JigdProject, Ids: ids})
 			if err != nil {
 				return err
 			}
-			for _, slug := range slugs {
-				if err := audit.Write(ctx, q, audit.Event{OrgID: &org, Action: ActProjectDeleted, ResourceKind: "project", ResourceID: slug, IP: c.IP, Detail: detail}.By(c.Actor)); err != nil {
+			var listed []purgados.Entry
+			for _, row := range deleted {
+				if err := audit.Write(ctx, q, audit.Event{OrgID: &org, Action: ActProjectDeleted, ResourceKind: "project", ResourceID: row.Slug, IP: c.IP, Detail: detail}.By(c.Actor)); err != nil {
 					return err
 				}
+				listed = append(listed, purgados.NewProjectGone(row.ID, jigIDs[row.ID]))
 			}
-			return nil
+			// Al final: si no se puede apuntar, no se borra (un respaldo anterior lo devolvería).
+			return s.Purged.Record(ctx, q, listed...)
 		})
 		if err != nil {
 			return res, fmt.Errorf("jig ya borró «%s» (respaldo en %s) pero jighub no pudo quitarlo; repite el borrado: %w", p.JigdProject, res.Backup, err)
@@ -417,7 +425,10 @@ func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project
 // deleteRefused explica por qué jig no borró y qué hacer. En todos los casos en que jig contesta, no cambió nada.
 func deleteRefused(p store.Project, err error) error {
 	var je *jigd.Error
+	var shut *jigd.ClosedGate
 	switch folders := jigd.BusyFolders(err); {
+	case errors.As(err, &shut): // congelado: antes que el Forbidden, que habla de permisos
+		return conflict("%s", shut.Motivo)
 	case jigd.DeleteRefusal(err) == "project_mismatch":
 		return anotherByThatName(p)
 	case len(folders) > 0:
@@ -525,6 +536,11 @@ func (s *Service) sweepImports(ctx context.Context) {
 		}
 		if strings.HasPrefix(e.Name(), wikiDirPrefix) { // una wiki que se está leyendo; la que quedó de un corte sale después
 			if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) < time.Hour {
+				continue
+			}
+		}
+		if strings.HasPrefix(e.Name(), pushDirPrefix) { // un envío en marcha
+			if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) < pushLeftover {
 				continue
 			}
 		}

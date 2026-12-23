@@ -194,6 +194,11 @@ func (s *Server) statusBadge(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cross-Origin-Resource-Policy", "cross-origin")
 	ctx := r.Context()
 	p, ok := s.badgeProject(r)
+	if !ok { // una insignia ya incrustada sigue pintándose cuando su proyecto cambia de dirección
+		if org, err := s.q.GetOrgBySlug(ctx, r.PathValue("org")); err == nil && s.movedProject(w, r, org, actorOf(nil)) {
+			return
+		}
+	}
 	if !ok || !s.canView(ctx, p, nil) {
 		h.Set("Cache-Control", "public, max-age=10") // corto: al hacer público el proyecto, la imagen aparece enseguida
 		http.Error(w, "No encontrado", http.StatusNotFound)

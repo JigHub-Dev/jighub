@@ -179,66 +179,76 @@ func TestEnlaceConSesionDeSSO(t *testing.T) {
 func TestEnlaceSegunElRegistro(t *testing.T) {
 	ctx := context.Background()
 	for _, mode := range []string{auth.SignupInvite, auth.SignupOpen, auth.SignupClosed} {
-		for _, admin := range []bool{true, false} {
-			for _, ambito := range []string{"organizacion", "proyecto"} {
-				t.Run(fmt.Sprintf("%s/admin=%v/%s", mode, admin, ambito), func(t *testing.T) {
-					p := newPuerta(t, mode, true, true)
-					token := invitacionDe(t, p, "jefa", admin)
-					if ambito == "proyecto" {
-						q := p.q.(*store.Queries)
-						org, err := q.GetOrgBySlug(ctx, "equipo")
-						if err != nil {
+		// Una instalación por modo de registro: lo que hace un enlace no depende de los que haya creado otra cuenta.
+		t.Run(mode, func(t *testing.T) {
+			p := newPuerta(t, mode, true, true)
+			e := newEnv(t, func(c *config.Config) { c.Signup = mode })
+			e.login(t)
+			// Primero quien no administra: después ana asciende en e y ya no vuelve atrás.
+			for _, admin := range []bool{false, true} {
+				creador := "duena"
+				if admin {
+					creador = "jefa"
+				}
+				token := invitacionDe(t, p, creador, admin)
+				for _, ambito := range []string{"organizacion", "proyecto"} {
+					t.Run(fmt.Sprintf("admin=%v/%s", admin, ambito), func(t *testing.T) {
+						clear(p.jar) // quien abre el enlace no trae la cuenta del caso anterior
+						token := token
+						if ambito == "proyecto" {
+							q := p.q.(*store.Queries)
+							org, err := q.GetOrgBySlug(ctx, "equipo")
+							if err != nil {
+								t.Fatal(err)
+							}
+							pr, err := q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"})
+							if err != nil {
+								t.Fatal(err)
+							}
+							u, err := q.GetUserByHandle(ctx, creador)
+							if err != nil {
+								t.Fatal(err)
+							}
+							token, _, err = accounts.New(p.pl, authz.New(q)).CreateProjectInvitation(ctx, accounts.Caller{Actor: authz.ActorOf(u)}, pr, authz.RoleReader, "")
+							if err != nil {
+								t.Fatal(err)
+							}
+						}
+						path := "/invitacion/" + token
+						switch {
+						case admin:
+							expect(t, p.visit(t, path), 200, "Crear cuenta con passkey")
+							if w := register(t, p, path+"/inicio", path+"/fin", map[string]string{"handle": "eva-" + ambito}); w.Code != 200 || p.jar[auth.CookieName] == nil {
+								t.Fatalf("el enlace de la administración crea la cuenta: %d %s", w.Code, w.Body.String())
+							}
+						case mode == auth.SignupClosed:
+							expect(t, p.visit(t, path), 200, "solo sirve para una cuenta que ya exista")
+							sinAlta(t, p, token)
+						default:
+							expect(t, p.visit(t, path), 200, "Mandarme el código")
+						}
+					})
+				}
+				t.Run(fmt.Sprintf("admin=%v/al crear", admin), func(t *testing.T) {
+					if admin {
+						if err := e.q.SetInstanceAdmin(ctx, store.SetInstanceAdminParams{ID: mustUser(t, e, "ana").ID, IsInstanceAdmin: true}); err != nil {
 							t.Fatal(err)
 						}
-						pr, err := q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"})
-						if err != nil {
-							t.Fatal(err)
-						}
-						jefa, err := q.GetUserByHandle(ctx, "jefa")
-						if err != nil {
-							t.Fatal(err)
-						}
-						token, _, err = accounts.New(p.pl, authz.New(q)).CreateProjectInvitation(ctx, accounts.Caller{Actor: authz.ActorOf(jefa)}, pr, authz.RoleReader, "")
-						if err != nil {
-							t.Fatal(err)
-						}
+						expect(t, e.get(t, "/admin"), 200, mode+": ")
 					}
-					path := "/invitacion/" + token
-					switch {
-					case admin:
-						expect(t, p.visit(t, path), 200, "Crear cuenta con passkey")
-						if w := register(t, p, path+"/inicio", path+"/fin", map[string]string{"handle": "eva"}); w.Code != 200 || p.jar[auth.CookieName] == nil {
-							t.Fatalf("el enlace de la administración crea la cuenta: %d %s", w.Code, w.Body.String())
+					for _, ruta := range []string{"/orgs/equipo/invitaciones", "/equipo/jig/ajustes/acceso/enlaces"} {
+						page := expect(t, e.cpost(t, ruta, url.Values{"rol": {"reader"}}), 200, "Copia el enlace ahora")
+						closed := mode == auth.SignupClosed
+						if got := strings.Contains(page, "no crea cuentas"); got != (closed && !admin) {
+							t.Errorf("%s: el aviso de que no crea cuentas: %v", ruta, got)
 						}
-					case mode == auth.SignupClosed:
-						expect(t, p.visit(t, path), 200, "solo sirve para una cuenta que ya exista")
-						sinAlta(t, p, token)
-					default:
-						expect(t, p.visit(t, path), 200, "Mandarme el código")
+						if got := strings.Contains(page, "sí crea la cuenta"); got != (closed && admin) {
+							t.Errorf("%s: el aviso de la administración: %v", ruta, got)
+						}
 					}
 				})
 			}
-			t.Run(fmt.Sprintf("%s/admin=%v/al crear", mode, admin), func(t *testing.T) {
-				e := newEnv(t, func(c *config.Config) { c.Signup = mode })
-				e.login(t)
-				if admin {
-					if err := e.q.SetInstanceAdmin(ctx, store.SetInstanceAdminParams{ID: mustUser(t, e, "ana").ID, IsInstanceAdmin: true}); err != nil {
-						t.Fatal(err)
-					}
-					expect(t, e.get(t, "/admin"), 200, mode+": ")
-				}
-				for _, ruta := range []string{"/orgs/equipo/invitaciones", "/equipo/jig/ajustes/acceso/enlaces"} {
-					page := expect(t, e.cpost(t, ruta, url.Values{"rol": {"reader"}}), 200, "Copia el enlace ahora")
-					closed := mode == auth.SignupClosed
-					if got := strings.Contains(page, "no crea cuentas"); got != (closed && !admin) {
-						t.Errorf("%s: el aviso de que no crea cuentas: %v", ruta, got)
-					}
-					if got := strings.Contains(page, "sí crea la cuenta"); got != (closed && admin) {
-						t.Errorf("%s: el aviso de la administración: %v", ruta, got)
-					}
-				}
-			})
-		}
+		})
 	}
 }
 

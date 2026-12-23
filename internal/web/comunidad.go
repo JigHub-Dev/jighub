@@ -27,6 +27,7 @@ func (s *Server) registerComunidad(g, p *http.ServeMux) {
 	g.HandleFunc("GET /buscar", s.globalSearch)
 	g.HandleFunc("GET /buscar/codigo", s.globalCodeGate(s.needUser(s.globalCode))) // codigo_global.go
 	g.HandleFunc("GET /buscar/cambios", s.needUser(s.globalChanges))               // cambios_global.go
+	g.HandleFunc("GET /buscar/usos", s.usesGate(s.needUser(s.symbolUses)))         // usos.go
 	s.registerColecciones(g)
 
 	s.registerModeracion(g, p)

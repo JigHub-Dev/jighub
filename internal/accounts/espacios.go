@@ -3,10 +3,12 @@ package accounts
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
@@ -61,4 +63,63 @@ func (s *Service) CreatePersonalSpace(ctx context.Context, u store.User, ip stri
 	}
 	_, err := s.newOrg(ctx, authz.ActorOf(u), ip, u.Handle, name, true, true)
 	return err
+}
+
+// ErrSpaceNameTaken: la persona no puede tener espacio personal porque su nombre ya es el de una organización. Esa no se toca.
+var ErrSpaceNameTaken = errors.New("ya hay una organización con el nombre de la cuenta")
+
+// EnsurePersonalSpace da a una persona su espacio personal si todavía no lo tiene: la primera cuenta de la instalación, las
+// que nacieron antes de que existiera y las que no se dieron de alta ellas mismas.
+func (s *Service) EnsurePersonalSpace(ctx context.Context, u store.User, ip string) error {
+	if !s.OpenOrgCreation || u.Kind != "person" || u.DisabledAt.Valid || u.DeletedAt.Valid || u.QuarantinedAt.Valid {
+		return nil
+	}
+	ctx = rls.Maintenance(ctx, "espacio personal de una cuenta que no lo tenía")
+	if _, err := s.q.PersonalSpaceOf(ctx, u.ID); !errors.Is(err, pgx.ErrNoRows) {
+		return err // ya lo tiene, o no se pudo saber
+	}
+	if _, err := s.q.GetOrgBySlug(ctx, u.Handle); err == nil {
+		return ErrSpaceNameTaken
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	return s.CreatePersonalSpace(ctx, u, ip)
+}
+
+// EnsurePersonalSpaces es EnsurePersonalSpace para toda la que no lo tiene, al arrancar.
+func (s *Service) EnsurePersonalSpaces(ctx context.Context) {
+	if !s.OpenOrgCreation {
+		return
+	}
+	people, err := s.q.ListPeopleWithoutSpace(rls.Maintenance(ctx, "espacios personales que faltan"))
+	if err != nil {
+		slog.ErrorContext(ctx, "espacios personales: no se pudo ver a quién le falta", "error", err)
+		return
+	}
+	for _, u := range people {
+		if err := s.EnsurePersonalSpace(ctx, u, ""); err != nil {
+			slog.WarnContext(ctx, "espacios personales: queda sin el suyo", "usuario", u.Handle, "error", err)
+		}
+	}
+}
+
+// OpenOwnSpace deja publicar en el espacio propio sin pasos previos: si org es el espacio personal de quien actúa y pide
+// «Público», el espacio pasa a público; sus demás proyectos siguen como estaban. Devuelve la organización como queda. A una
+// organización de equipo no la toca: la hacen pública sus dueños.
+func (s *Service) OpenOwnSpace(ctx context.Context, c Caller, org store.Organization, visibility string) (store.Organization, error) {
+	if visibility != authz.VisPublic || !org.Private {
+		return org, nil
+	}
+	mine, err := s.q.PersonalSpaceOf(rls.Maintenance(ctx, "publicar en el espacio propio"), c.Actor.ID)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && mine != org.ID {
+		return org, nil
+	}
+	if err != nil {
+		return org, err
+	}
+	if _, err := s.SetOrgPrivate(rls.WithOrg(ctx, org.ID), c, org, false); err != nil {
+		return org, err
+	}
+	org.Private = false
+	return org, nil
 }

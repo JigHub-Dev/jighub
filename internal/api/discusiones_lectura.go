@@ -45,6 +45,8 @@ type discussionJSON struct {
 	URL            string       `json:"url"`
 	CreatedAt      time.Time    `json:"created_at"`
 	LastActivityAt time.Time    `json:"last_activity_at"`
+	StateReason    string       `json:"state_reason,omitempty"` // resolved, outdated o duplicate
+	DuplicateOf    int          `json:"duplicate_of,omitempty"` // número de la original; solo si quien llama la puede ver
 
 	// Solo en la ficha de una.
 	Body             *string       `json:"body,omitempty"`
@@ -73,6 +75,8 @@ type discussionIn struct {
 type discussionPatch struct {
 	State           *string `json:"state,omitempty"`             // abierta o cerrada
 	AnswerCommentID *string `json:"answer_comment_id,omitempty"` // "" quita la respuesta marcada
+	StateReason     *string `json:"state_reason,omitempty"`      // al cerrar: resolved, outdated o duplicate
+	DuplicateOf     *int    `json:"duplicate_of,omitempty"`      // con duplicate: número de la discusión original
 }
 
 type discussionCommentIn struct {
@@ -163,8 +167,14 @@ func (a *API) discussionList(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusBadRequest, "invalid_request", "state es «abierta» o «cerrada».")
 		return
 	}
+	why := q.Get("state_reason")
+	if why != "" && community.CloseReasonLabel(why) == "" {
+		fail(w, http.StatusBadRequest, "invalid_request", "state_reason es «resolved», «outdated» o «duplicate».")
+		return
+	}
+	mod := a.discussionModerator(r.Context(), c, p)
 	rows, err := a.d.Q.ListDiscussions(r.Context(), store.ListDiscussionsParams{ProjectID: p.ID, Category: q.Get("category"), State: state,
-		ShowHidden: a.discussionModerator(r.Context(), c, p), Query: discussionLike.Replace(q.Get("q")), Label: a.discussionLabelFilter(r.Context(), cp, q.Get("label")),
+		ShowHidden: mod, Reason: why, Query: discussionLike.Replace(q.Get("q")), Label: a.discussionLabelFilter(r.Context(), cp, q.Get("label")),
 		Limit: maxDiscussionList})
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer las discusiones.")
@@ -198,6 +208,7 @@ func (a *API) discussionList(w http.ResponseWriter, r *http.Request, c caller) {
 		out = append(out, discussionJSON{Number: int(d.Number), Title: d.Title, Category: d.CategorySlug, State: d.State, Locked: d.Locked,
 			Pinned: d.Pinned, Author: assigneeJSON{Handle: d.AuthorName, Kind: kind}, Votes: int(d.Votes), Labels: tags[d.Number], URL: a.discussionURL(org, p, d.Number),
 			CreatedAt: d.CreatedAt.Time, LastActivityAt: d.LastActivityAt.Time})
+		a.closing(r.Context(), &out[len(out)-1], p.ID, d.CloseReason, d.DuplicateOf, mod)
 	}
 	page, good := paginate(w, r, out, func(d discussionJSON) string { return strconv.Itoa(d.Number) }, seqKey)
 	if good {
@@ -253,6 +264,7 @@ func (a *API) discussionGet(w http.ResponseWriter, r *http.Request, c caller) {
 	if d.AnswerCommentID != nil {
 		out.AnswerCommentID = d.AnswerCommentID.String()
 	}
+	a.closing(r.Context(), &out, p.ID, d.CloseReason, d.DuplicateOf, a.discussionModerator(r.Context(), c, p))
 	if votes, err := a.com.Com.VotesOf(r.Context(), d, nil); err == nil {
 		out.Votes = votes.Counts[d.ID]
 	}
@@ -377,6 +389,21 @@ func (a *API) discussionReply(w http.ResponseWriter, r *http.Request, c caller) 
 	_ = json.NewEncoder(w).Encode(commentJSON{ID: cm.ID.String(), Author: assigneeJSON{Handle: cm.AuthorName, Kind: kindOf(cm.AuthorKind)}, Body: cm.Body, CreatedAt: cm.CreatedAt.Time})
 }
 
+// closing pone en out por qué se cerró. La original de un duplicado solo va si quien llama la puede ver.
+func (a *API) closing(ctx context.Context, out *discussionJSON, projectID uuid.UUID, reason *string, of *int32, mod bool) {
+	if out.State != "cerrada" || reason == nil {
+		return
+	}
+	out.StateReason = *reason
+	original, visible, err := a.com.Com.Original(ctx, projectID, of, mod)
+	if err != nil {
+		slog.WarnContext(ctx, "api: no se pudo leer la discusión original", "número", out.Number, "error", err)
+	}
+	if visible {
+		out.DuplicateOf = int(original.Number)
+	}
+}
+
 // discussionEdit cierra, reabre y marca la respuesta. Son las reglas de la web: quien la abrió o quien modera; quien no modera ni
 // hace triaje no reabre una bloqueada ni una que cerró otra persona.
 func (a *API) discussionEdit(w http.ResponseWriter, r *http.Request, c caller) {
@@ -401,6 +428,10 @@ func (a *API) discussionEdit(w http.ResponseWriter, r *http.Request, c caller) {
 	own := d.AuthorID != nil && *d.AuthorID == c.actor.ID
 	if !mod && !own {
 		fail(w, http.StatusForbidden, "forbidden", "Solo quien la abrió o quien modera.")
+		return
+	}
+	if (in.State == nil || *in.State != "cerrada") && (in.StateReason != nil || in.DuplicateOf != nil) {
+		fail(w, http.StatusUnprocessableEntity, "invalid", "state_reason y duplicate_of van con state «cerrada».")
 		return
 	}
 	if in.State == nil && in.AnswerCommentID == nil {
@@ -428,6 +459,30 @@ func (a *API) discussionEdit(w http.ResponseWriter, r *http.Request, c caller) {
 			answer = &id
 		}
 	}
+	// El motivo también se comprueba antes de escribir nada.
+	var reason *string
+	var original *int32
+	if in.State != nil && *in.State == "cerrada" {
+		why, of := "", 0
+		if in.StateReason != nil {
+			why = *in.StateReason
+		}
+		if in.DuplicateOf != nil {
+			of = *in.DuplicateOf
+			if why != community.CloseDuplicate {
+				fail(w, http.StatusUnprocessableEntity, "invalid", "duplicate_of va con state_reason «duplicate».")
+				return
+			}
+		}
+		var err error
+		if reason, original, err = a.com.Com.CheckCloseReason(ctx, d, why, of, mod); community.IsUser(err) {
+			fail(w, http.StatusUnprocessableEntity, "invalid", err.Error()+".")
+			return
+		} else if err != nil {
+			fail(w, http.StatusInternalServerError, "server_error", "No se pudo comprobar el motivo del cierre.")
+			return
+		}
+	}
 	if in.State != nil && *in.State != d.State {
 		var author *uuid.UUID // la sentencia vuelve a mirar quién la cerró
 		if *in.State == "abierta" {
@@ -447,7 +502,7 @@ func (a *API) discussionEdit(w http.ResponseWriter, r *http.Request, c caller) {
 				author = &c.actor.ID
 			}
 		}
-		changed, err := a.d.Q.SetDiscussionState(ctx, store.SetDiscussionStateParams{ProjectID: d.ProjectID, Number: d.Number, State: *in.State, By: c.actor.ID, Author: author})
+		changed, err := a.d.Q.SetDiscussionState(ctx, store.SetDiscussionStateParams{ProjectID: d.ProjectID, Number: d.Number, State: *in.State, By: c.actor.ID, Author: author, Reason: reason, DuplicateOf: original})
 		if err != nil {
 			fail(w, http.StatusInternalServerError, "server_error", "No se pudo cambiar la discusión.")
 			return
@@ -463,7 +518,7 @@ func (a *API) discussionEdit(w http.ResponseWriter, r *http.Request, c caller) {
 			}
 			a.au.Log(ctx, audit.Event{OrgID: &org.ID, Action: action, ResourceKind: "discussion", ResourceID: p.ID.String() + ":" + strconv.Itoa(int(d.Number)), IP: c.ip}.By(c.actor))
 		}
-		d.State = *in.State
+		d.State, d.CloseReason, d.DuplicateOf = *in.State, reason, original
 	}
 	if in.AnswerCommentID != nil {
 		if err := a.d.Q.SetDiscussionAnswer(ctx, store.SetDiscussionAnswerParams{ProjectID: d.ProjectID, Number: d.Number, AnswerCommentID: answer}); err != nil {
@@ -482,5 +537,6 @@ func (a *API) discussionEdit(w http.ResponseWriter, r *http.Request, c caller) {
 	if d.AnswerCommentID != nil {
 		out.AnswerCommentID = d.AnswerCommentID.String()
 	}
+	a.closing(ctx, &out, p.ID, d.CloseReason, d.DuplicateOf, mod)
 	ok(w, out)
 }

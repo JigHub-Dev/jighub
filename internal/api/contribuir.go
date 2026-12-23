@@ -11,6 +11,8 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/issues"
+	"jighub/internal/nombres"
 	"jighub/internal/store"
 )
 
@@ -31,7 +33,14 @@ type contributingJSON struct {
 	ProposalsWho          string             `json:"proposals_who"`
 	RequiresAcceptedIssue bool               `json:"requires_accepted_issue"`
 	Files                 []contribFileJSON  `json:"files"`
-	Templates             []propTemplateJSON `json:"templates"` // plantillas de propuesta
+	Templates             []propTemplateJSON `json:"templates"`            // plantillas de propuesta
+	DiscussionTemplates   []discTemplateJSON `json:"discussion_templates"` // texto con el que empieza cada categoría
+}
+
+type discTemplateJSON struct {
+	Category string `json:"category"` // lo que se manda en `category` al abrir la discusión
+	Path     string `json:"path"`
+	Body     string `json:"body"`
 }
 
 type propTemplateJSON struct {
@@ -56,15 +65,20 @@ func (a *API) registerContributing() {
 
 func init() {
 	docs["GET "+projectGroup+"/contributing"] = opDoc{Tag: tCodigo, Summary: "Cómo contribuir a un proyecto", Public: true, Perm: authz.ProjectRead, Resp: contributingJSON{},
-		Desc: "La guía, la política de agentes, el código de conducta, la política de seguridad y el soporte que el proyecto tiene en la punta del tronco (o hereda del proyecto `perfil` de su organización), las plantillas de propuesta y quién puede proponer. Léelo antes de proponer un cambio."}
+		Desc: "La guía, la política de agentes, el código de conducta, la política de seguridad y el soporte que el proyecto tiene en la punta del tronco (o hereda del proyecto `perfil` de su organización), las plantillas de propuesta y las de discusión por categoría, y quién puede proponer. Léelo antes de proponer un cambio."}
 }
 
 // contribText lee un archivo de la punta del tronco; lo que no se puede leer o no es texto queda vacío.
 func (a *API) contribText(ctx context.Context, p store.Project, path string) string {
+	return a.textUpTo(ctx, p, path, maxContribText)
+}
+
+// textUpTo es contribText con otro tope.
+func (a *API) textUpTo(ctx context.Context, p store.Project, path string, most int) string {
 	if a.t.JD == nil {
 		return ""
 	}
-	b, _, err := a.t.JD.ReadFile(ctx, p.JigdProject, 0, path, maxContribText)
+	b, _, err := a.t.JD.ReadFile(ctx, p.JigdProject, 0, path, int64(most))
 	if err != nil || !utf8.Valid(b) || strings.ContainsRune(string(b), 0) {
 		return ""
 	}
@@ -97,7 +111,7 @@ func (a *API) contributing(w http.ResponseWriter, r *http.Request, c caller) {
 	// Se hereda solo si quien llama puede leer el proyecto `perfil`.
 	var profile store.Project
 	var inherited []community.FoundFile
-	if p.Slug != orgProfileProject {
+	if !nombres.SameProject(p.Slug, orgProfileProject) {
 		pr, err := a.d.Q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: orgProfileProject})
 		if err == nil && pr.ID != p.ID && pr.JigdDoubtMs == nil && a.can(ctx, c, authz.ProjectRead, pr) {
 			if files, err := a.com.Com.RootFiles(ctx, pr.ID); err == nil {
@@ -105,7 +119,7 @@ func (a *API) contributing(w http.ResponseWriter, r *http.Request, c caller) {
 			}
 		}
 	}
-	out := contributingJSON{ProposalsWho: policy.ProposalsWho, RequiresAcceptedIssue: policy.RequiresAcceptedIssue, Files: []contribFileJSON{}, Templates: []propTemplateJSON{}}
+	out := contributingJSON{ProposalsWho: policy.ProposalsWho, RequiresAcceptedIssue: policy.RequiresAcceptedIssue, Files: []contribFileJSON{}, Templates: []propTemplateJSON{}, DiscussionTemplates: []discTemplateJSON{}}
 	for _, f := range community.ResolveFiles(community.FindCommunityFiles(root), inherited) {
 		if !f.Present || f.Key == "readme" || f.Key == "licencia" {
 			continue
@@ -119,6 +133,15 @@ func (a *API) contributing(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	for _, t := range a.proposalTemplates(ctx, p, root) {
 		out.Templates = append(out.Templates, propTemplateJSON{Template: t.Slug, Name: t.Name, About: t.About, Path: t.Path, Body: t.Body})
+	}
+	if p.DiscussionsOn {
+		list, _ := community.DiscussionTemplates(root, func(path string) (string, bool) {
+			text := a.textUpTo(ctx, p, path, issues.MaxTemplateFile)
+			return text, text != ""
+		})
+		for _, t := range list {
+			out.DiscussionTemplates = append(out.DiscussionTemplates, discTemplateJSON{Category: t.Category, Path: t.Path, Body: t.Body})
+		}
 	}
 	ok(w, out)
 }

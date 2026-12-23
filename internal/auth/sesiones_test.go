@@ -119,8 +119,8 @@ func TestNoSePuedeRevocarLaSesionDeOtraPersona(t *testing.T) {
 		t.Fatalf("un intento fallido no es una revocación: %d", n)
 	}
 	// «Cerrar las demás» solo toca las de la propia cuenta.
-	if n, err := a.s.RevokeOtherSessions(ctx, ana.ID, ta, ""); err != nil || n != 0 {
-		t.Fatalf("Ana no tiene otras sesiones: %d %v", n, err)
+	if out, err := a.s.SecureAccount(ctx, ana.ID, auth.Securing{Current: ta}); err != nil || out.Sessions != 0 {
+		t.Fatalf("Ana no tiene otras sesiones: %d %v", out.Sessions, err)
 	}
 	if _, err := a.s.UserFor(ctx, tb); err != nil {
 		t.Fatal("la sesión de Beto sigue viva tras «cerrar las demás» de Ana")
@@ -134,9 +134,9 @@ func TestCerrarLasDemasSesiones(t *testing.T) {
 	t1 := a.session(t, ana, uaFirefoxWin, "203.0.113.5")
 	t2 := a.session(t, ana, uaSafariIOS, "198.51.100.7")
 	t3 := a.session(t, ana, uaChromeMac, "192.0.2.9")
-	n, err := a.s.RevokeOtherSessions(ctx, ana.ID, t2, "203.0.113.5")
-	if err != nil || n != 2 {
-		t.Fatalf("cierra dos: %d %v", n, err)
+	out, err := a.s.SecureAccount(ctx, ana.ID, auth.Securing{Current: t2, IP: "203.0.113.5"})
+	if err != nil || out.Sessions != 2 {
+		t.Fatalf("cierra dos: %d %v", out.Sessions, err)
 	}
 	for tok, want := range map[string]bool{t1: false, t2: true, t3: false} {
 		if _, err := a.s.UserFor(ctx, tok); (err == nil) != want {

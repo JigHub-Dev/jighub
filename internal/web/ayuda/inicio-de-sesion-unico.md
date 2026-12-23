@@ -31,6 +31,8 @@ En la organización, pestaña **Seguridad**, apartado **Inicio de sesión único
 
 Si encienden la exigencia, tus tokens, aplicaciones y sesiones de terminal no valen en esa organización hasta que [los autorizas](/ayuda/tokens).
 
+Los tokens de agentes de organización emitidos antes siguen entrando. Quien es dueño los ve en la pestaña **Seguridad** y les puede [quitar el acceso](/ayuda/tokens) a su organización.
+
 ## Altas y bajas desde tu directorio (SCIM)
 
 En **Seguridad**, **Aprovisionamiento SCIM**, un dueño crea un token para que el proveedor de identidad dé de alta y de baja a las personas y maneje los equipos de la organización. El token se muestra una sola vez y siempre vence. SCIM no nombra dueños ni los quita. Una baja saca a la persona de la organización, pero no borra su cuenta ni lo que escribió.

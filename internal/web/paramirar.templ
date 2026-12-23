@@ -124,6 +124,16 @@ templ inboxLive(vm InboxVM) {
 							</ul>
 						</section>
 					}
+					if vm.PrevPage != "" || vm.NextPage != "" {
+						<nav class="paginas" aria-label="Páginas de guardados">
+							if vm.PrevPage != "" {
+								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Página anterior", Href: vm.PrevPage, Small: true})
+							}
+							if vm.NextPage != "" {
+								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Página siguiente", Href: vm.NextPage, Small: true})
+							}
+						</nav>
+					}
 				</div>
 				<section class="bandeja-vista" aria-label="Vista previa">
 					if vm.Selected != nil {
@@ -325,6 +335,8 @@ templ inboxPreview(vm InboxVM) {
 						</form>
 					</details>
 				}
+			}
+			if !vm.Selected.Done || vm.Selected.Saved {
 				<form method="post" action={ templ.SafeURL("/para-mirar/" + vm.Selected.Key + "/guardar") }>
 					@inboxHidden(vm)
 					if vm.Selected.Saved {

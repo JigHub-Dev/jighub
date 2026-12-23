@@ -1,0 +1,120 @@
+package web
+
+import "jighub/internal/web/ui"
+
+templ trafficPage(vm TrafficVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Tráfico</h1>
+					<p>Visitas a las páginas web del proyecto en los últimos 14 días. Solo lo ve quien puede cambiar sus ajustes.</p>
+				</div>
+			</header>
+			if vm.Off {
+				<p>El recuento está apagado en esta instalación (JIGHUB_TRAFFIC=off): no se anota ninguna visita.</p>
+			}
+			if vm.Views == 0 {
+				@ui.EmptyState("Todavía no hay visitas anotadas", "Cuando alguien abra una página del proyecto en su navegador, aparecerá aquí en un minuto o dos. Las tuyas cuentan, salvo las de esta página.", nil)
+			} else {
+				@trafficDays(vm)
+				@trafficPages(vm)
+				@trafficReferrers(vm)
+			}
+			@ui.Panel(ui.PanelProps{Title: "Qué se cuenta"}) {
+				<p class="panel-nota">Cuentan las páginas que se sirvieron a una persona en un navegador. No cuentan la API, lo que entra con un token, los robots evidentes ni los refrescos de una página ya abierta.</p>
+				<p class="panel-nota">Los clones y las sincronizaciones de jig no pasan por jighub, así que no salen aquí. Las descargas de los archivos de las versiones se cuentan aparte, en <a href={ templ.SafeURL(vm.Proj.Base() + "/versiones") }>Versiones</a>.</p>
+				<p class="panel-nota">Un visitante único es un navegador y una dirección en un día. Es una cifra aproximada: tras reiniciar el servidor, o con varios servidores, la misma persona puede contar más de una vez. No se guardan la IP, el navegador, cookies ni la cuenta de quien visita.</p>
+			}
+		</div>
+	}
+}
+
+templ trafficDays(vm TrafficVM) {
+	@ui.Panel(ui.PanelProps{Title: "Por día"}) {
+		<p class="panel-nota">{ plural(int(vm.Views), "visita", "visitas") } en los 14 días. Los días van en hora UTC.</p>
+		<div class="tabla-envoltura">
+			<table class="tabla tabla-trafico">
+				<thead>
+					<tr>
+						<th scope="col">Día</th>
+						<th scope="col">Visitas</th>
+						<th scope="col">Visitantes únicos</th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, d := range vm.Newest() {
+						<tr>
+							<th scope="row">{ diaCorto(d.Date) }</th>
+							<td class="num">{ trafficNumber(d.Views) }</td>
+							<td class="num">{ trafficNumber(d.Visitors) }</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}
+
+templ trafficPages(vm TrafficVM) {
+	@ui.Panel(ui.PanelProps{Title: "Páginas más vistas"}) {
+		<div class="tabla-envoltura">
+			<table class="tabla tabla-trafico">
+				<thead>
+					<tr>
+						<th scope="col">Página</th>
+						<th scope="col">Visitas</th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, p := range vm.Pages {
+						<tr>
+							<th scope="row" class="trafico-nombre"><a href={ templ.URL(vm.pageHref(p.Name)) }>{ pageLabel(p.Name) }</a></th>
+							<td class="num">{ trafficNumber(p.Views) }</td>
+						</tr>
+					}
+					if vm.OtherPages > 0 {
+						<tr>
+							<th scope="row">Otras páginas</th>
+							<td class="num">{ trafficNumber(vm.OtherPages) }</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}
+
+templ trafficReferrers(vm TrafficVM) {
+	@ui.Panel(ui.PanelProps{Title: "De dónde llegan"}) {
+		if len(vm.Referrers) == 0 && vm.OtherReferrers == 0 {
+			<p class="panel-nota">Ninguna visita llegó desde un enlace de otro sitio, o el navegador no dijo de cuál.</p>
+		} else {
+			<p class="panel-nota">Solo el dominio del sitio con el enlace, nunca la página concreta.</p>
+			<div class="tabla-envoltura">
+				<table class="tabla tabla-trafico">
+					<thead>
+						<tr>
+							<th scope="col">Dominio</th>
+							<th scope="col">Visitas</th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, r := range vm.Referrers {
+							<tr>
+								<th scope="row" class="trafico-nombre">{ r.Name }</th>
+								<td class="num">{ trafficNumber(r.Views) }</td>
+							</tr>
+						}
+						if vm.OtherReferrers > 0 {
+							<tr>
+								<th scope="row">Otros dominios</th>
+								<td class="num">{ trafficNumber(vm.OtherReferrers) }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+	}
+}

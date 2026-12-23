@@ -14,3 +14,13 @@ WHERE o.created_by = $1 AND NOT o.personal AND COALESCE(s.plan_key, 'gratis') = 
 -- name: GetPersonalSpaceOwner :one
 -- La persona de un espacio personal; sin filas si es una organización.
 SELECT created_by FROM org_origins WHERE organization_id = $1 AND personal;
+
+-- name: PersonalSpaceOf :one
+-- El espacio personal de una persona; sin filas si no lo tiene.
+SELECT organization_id FROM org_origins WHERE created_by = $1 AND personal LIMIT 1;
+
+-- name: ListPeopleWithoutSpace :many
+SELECT u.* FROM users u
+WHERE u.kind = 'person' AND u.disabled_at IS NULL AND u.deleted_at IS NULL AND u.quarantined_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM org_origins g WHERE g.created_by = u.id AND g.personal)
+ORDER BY u.created_at, u.id;

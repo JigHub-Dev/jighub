@@ -29,6 +29,7 @@ type cable struct {
 	mu    sync.Mutex
 	cut   bool
 	conns []net.Conn
+	no    int // conexiones rechazadas mientras estaba cortado
 }
 
 func nuevoCable(t *testing.T, to string) *cable {
@@ -48,6 +49,9 @@ func nuevoCable(t *testing.T, to string) *cable {
 			out, err := net.Dial("tcp", to)
 			c.mu.Lock()
 			if err != nil || c.cut {
+				if c.cut {
+					c.no++
+				}
 				in.Close()
 				if err == nil {
 					out.Close()
@@ -74,6 +78,12 @@ func (c *cable) set(cut bool) {
 		}
 		c.conns = nil
 	}
+}
+
+func (c *cable) rechazadas() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.no
 }
 
 // El flujo único contra un jigd real: dos proyectos a la vez, corte, y vuelta con lo que pasó mientras (incluido un proyecto
@@ -121,7 +131,7 @@ require_client_id = true
 		}
 		return err == nil
 	})
-	for _, p := range []string{"a", "b", "callado", "lento"} {
+	for _, p := range []string{"a", "b", "callado", "lento", "testigo"} {
 		jd.Create(p, map[string]string{"README.md": p + "\n"})
 	}
 
@@ -137,9 +147,9 @@ require_client_id = true
 	if _, err := c.StreamAll(probe, "", opened, func(jigd.Event) error { return nil }); errors.Is(err, jigd.ErrNoAllStream) {
 		t.Skipf("%v: hace falta subir scripts/jig/JIG_VERSION", err)
 	}
-	w := &Watcher{JD: c}
+	w := &Watcher{JD: c, StreamBackoff: 20 * time.Millisecond}
 	loops := map[string]bucle{}
-	for _, p := range []string{"a", "b", "nuevo", "callado", "lento"} {
+	for _, p := range []string{"a", "b", "nuevo", "callado", "lento", "testigo"} {
 		loops[p] = apunta(w, p)
 	}
 	fctx, cancel := context.WithCancel(ctx)
@@ -164,10 +174,9 @@ require_client_id = true
 			return len(missing) == 0
 		})
 	}
-	// quieto comprueba que esos no despertaron, con margen para que llegue lo que sobre (jigd mira cada medio segundo).
+	// quieto comprueba que esos no despertaron.
 	quieto := func(caso string, names ...string) {
 		t.Helper()
-		time.Sleep(1500 * time.Millisecond)
 		for _, n := range names {
 			if k, f := loops[n].despertado(w); k || f {
 				t.Errorf("%s: despertó %s (%v %v)", caso, n, k, f)
@@ -175,21 +184,32 @@ require_client_id = true
 		}
 	}
 
+	// llegado entra un cambio en `testigo` y espera su aviso: jigd manda los eventos de todos los proyectos en el orden en que
+	// ocurrieron, así que lo anterior a él ya se repartió.
+	llegado := func(caso string) {
+		t.Helper()
+		jd.Land("testigo", "", caso, map[string]string{"t.txt": caso + "\n"})
+		recibe(caso+" (testigo)", "testigo")
+	}
+
 	// cortar corta el cable y, ya sin flujo, descarta lo que quedara pendiente de antes.
+	antes := 0 // conexiones rechazadas antes del último corte
 	cortar := func() {
 		t.Helper()
+		antes = wire.rechazadas()
 		wire.set(true)
 		aguarda(t, "no notó el corte", func() bool { return !w.streaming.Load() })
-		for _, n := range []string{"a", "b", "nuevo", "callado"} {
+		for _, n := range []string{"a", "b", "nuevo", "callado", "testigo"} {
 			loops[n].despertado(w)
 		}
 	}
 
-	recibe("al conectar", "a", "b", "nuevo", "callado")
+	recibe("al conectar", "a", "b", "nuevo", "callado", "testigo")
 	jd.Land("lento", "", "en vivo", map[string]string{"x.txt": "1\n"})
 	jd.Land("a", "", "en vivo", map[string]string{"x.txt": "1\n"})
 	jd.Land("b", "", "en vivo", map[string]string{"x.txt": "1\n"})
 	recibe("en vivo, dos proyectos", "a", "b")
+	llegado("en vivo")
 	quieto("en vivo", "nuevo", "callado")
 
 	cortar()
@@ -198,9 +218,12 @@ require_client_id = true
 	jd.Land("nuevo", "", "durante el corte", map[string]string{"y.txt": "1\n"})
 	jd.Call("project_delete", map[string]any{"project": "b", "confirm": "b"})
 	jd.Create("b", map[string]string{"README.md": "otra vez\n"})
+	// El segundo intento rechazado dice que el fallo del primero ya se trató.
+	aguarda(t, "cortado no reintentó", func() bool { return wire.rechazadas() >= antes+2 })
 	quieto("cortado", "a", "b", "nuevo", "callado")
 	wire.set(false)
 	recibe("al volver", "a", "b", "nuevo")
+	llegado("al volver")
 	quieto("al volver se retoma, no se relee todo", "callado")
 
 	// En duda mientras estaba cortado: lo suyo no llega; lo de los demás sí.
@@ -210,6 +233,7 @@ require_client_id = true
 	c.SetHeld([]string{"a"})
 	wire.set(false)
 	recibe("con un nombre en duda", "b")
+	llegado("en duda")
 	quieto("el nombre en duda", "a", "callado")
 
 	if k, full := loops["lento"].despertado(w); !k || !full {

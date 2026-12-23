@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/antes"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
@@ -318,7 +319,7 @@ func accountsOf(ctx context.Context, q store.Querier, org uuid.UUID, name string
 		accounts = append(accounts, u)
 	}
 	for _, h := range []string{name, root} {
-		u, err := q.GetUserByHandleLower(ctx, h)
+		u, err := antes.User(ctx, q, h)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		} else if err != nil {
@@ -328,6 +329,15 @@ func accountsOf(ctx context.Context, q store.Querier, org uuid.UUID, name string
 		break
 	}
 	return accounts, nil
+}
+
+// isNamed dice si name, anotado por jig, es actor: con su nombre de ahora o con uno de antes.
+func isNamed(ctx context.Context, q store.Querier, name string, actor authz.Actor) bool {
+	if name == actor.Handle {
+		return true
+	}
+	u, err := antes.User(ctx, q, name)
+	return err == nil && u.ID == actor.ID
 }
 
 // Launchers son quienes lanzaron, en ese rato, al agente que jig llama `name`: lo que hizo es también de quien le dio la
@@ -376,7 +386,7 @@ func provenAccounts(ctx context.Context, q store.Querier, p store.Project, name 
 	}
 	root, _, _ := strings.Cut(name, "/")
 	for _, h := range []string{name, root} {
-		u, err := q.GetUserByHandleLower(ctx, h)
+		u, err := antes.User(ctx, q, h)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		} else if err != nil {
@@ -624,7 +634,7 @@ func (s *Service) Withdraw(ctx context.Context, actor authz.Actor, p store.Proje
 		return Result{}, err
 	}
 	// Quien ya lo retiró puede repetirlo: la propuesta dejó de esperar y puede no constar ya qué puso en ella.
-	if Withdrawn(a) && a.Decision.By == actor.Handle {
+	if Withdrawn(a) && isNamed(ctx, s.Q, a.Decision.By, actor) {
 		s.settlePulled(ctx, p, id, a)
 		out := resultOf(a)
 		out.Repeated = true
@@ -658,7 +668,7 @@ func (s *Service) Withdraw(ctx context.Context, actor authz.Actor, p store.Proje
 		s.settlePulled(ctx, p, id, after)
 	}
 	switch {
-	case rerr == nil && !after.Pending() && !(Withdrawn(after) && after.Decision.By == actor.Handle):
+	case rerr == nil && !after.Pending() && !(Withdrawn(after) && isNamed(ctx, s.Q, after.Decision.By, actor)):
 		return Result{}, ErrDecided
 	case err != nil:
 		return Result{}, err

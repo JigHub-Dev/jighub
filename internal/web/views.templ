@@ -59,6 +59,9 @@ func shellProps(ctx context.Context, p Page, island string) ui.ShellProps {
 		if p.CanSettings || p.Active == "analisis" {
 			sections = navAnalysis(sections, p.Proj.Base())
 		}
+		if p.CanSettings {
+			sections = navTraffic(sections, p.Proj.Base())
+		}
 		if n := projModBadgeOf(ctx); n > 0 && p.CanSettings { // reportes y apelaciones abiertos, solo para quien los atiende
 			for i := range sections {
 				if sections[i].Key == "comunidad" {

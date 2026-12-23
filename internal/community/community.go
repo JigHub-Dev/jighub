@@ -9,6 +9,7 @@ package community
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -113,6 +114,20 @@ func Handles(fam []store.User) []string {
 		out[i] = strings.ToLower(u.Handle)
 	}
 	return out
+}
+
+// JigNames son los nombres con los que jig anotó lo de estas cuentas: los de ahora (Handles) y los de antes de cambiarlos.
+// Si los de antes no se pueden leer, quedan los de ahora: cuenta menos, nunca de más.
+func (s *Service) JigNames(ctx context.Context, fam []store.User) []string {
+	ids := make([]uuid.UUID, len(fam))
+	for i, u := range fam {
+		ids[i] = u.ID
+	}
+	former, err := s.q.ListFormerHandles(ctx, ids)
+	if err != nil {
+		slog.ErrorContext(ctx, "comunidad: no se pudieron leer los nombres de antes", "error", err)
+	}
+	return append(Handles(fam), former...)
 }
 
 // ---------- estrellas ----------

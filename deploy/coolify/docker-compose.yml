@@ -67,6 +67,7 @@ services:
       JIGD_HOST_ONLY: ${JIGD_HOST_ONLY:-true}
       JIGD_TRUSTED_PROXIES: ${JIGD_TRUSTED_PROXIES:-}
       JIGHUB_IMPORT_DIR: /importaciones
+      JIGHUB_LAND_MAX_MB: ${JIGHUB_LAND_MAX_MB:-256}
       JIGD_JWKS_MODE: ${JIGD_JWKS_MODE:-file}
       JIGD_JWKS_FETCH: http://jighub:8080/.well-known/jwks.json
     volumes:
@@ -102,6 +103,7 @@ services:
       JIGHUB_BACKUP_STATUS_DIR: /backup-status
       JIGHUB_BACKUP_REQUEST_FILE: /data/pedir-respaldo   # «Pedir un respaldo» en /admin/respaldos: lo recoge el contenedor backup
       JIGHUB_IMPORT_DIR: /importaciones
+      JIGHUB_LAND_MAX_MB: ${JIGHUB_LAND_MAX_MB:-256} # la misma que recibe jigd: jighub lo dice en sus páginas
       JIGHUB_IMPORT_MAX_MB: ${JIGHUB_IMPORT_MAX_MB:-1024}
       JIGHUB_IMPORT_ALLOW_PRIVATE: ${JIGHUB_IMPORT_ALLOW_PRIVATE:-false}
       JIGHUB_IMPORT_ALLOW_HTTP: ${JIGHUB_IMPORT_ALLOW_HTTP:-false}
@@ -114,6 +116,7 @@ services:
       JIGHUB_UPDATE_CHECK_URL: ${JIGHUB_UPDATE_CHECK_URL:-} # aviso de versión nueva en /admin; vacío: apagado
       JIGHUB_OSV_MAX_MB: ${JIGHUB_OSV_MAX_MB:-}
       JIGHUB_OSV_DB_MAX_MB: ${JIGHUB_OSV_DB_MAX_MB:-}
+      JIGHUB_TRAFFIC: ${JIGHUB_TRAFFIC:-} # visitas por proyecto, sin guardar quién; off lo apaga; vacío: on
       JIGHUB_GITHUB_CLIENT_ID: ${JIGHUB_GITHUB_CLIENT_ID:-}
       JIGHUB_GITHUB_CLIENT_SECRET: ${JIGHUB_GITHUB_CLIENT_SECRET:-}
       JIGHUB_GOOGLE_CLIENT_ID: ${JIGHUB_GOOGLE_CLIENT_ID:-}

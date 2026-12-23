@@ -14,6 +14,7 @@ func TestRafagaAEspacioNoCuelgaElSitio(t *testing.T) {
 	e, _, check := oneConnEnv(t, fakeJigd(t, t.TempDir()))
 	e.login(t)
 	publicJig(t, e)
+	e.srv.SetPlanWaitForTest(200 * time.Millisecond) // facturación enseña lo anotado sin aguardar los 5 s
 	if _, err := e.pl.Exec(context.Background(), `INSERT INTO org_origins (organization_id, created_by, personal)
 		SELECT o.id, u.id, false FROM organizations o, users u WHERE o.slug = 'equipo' AND u.handle = 'ana'
 		ON CONFLICT (organization_id) DO UPDATE SET created_by = EXCLUDED.created_by`); err != nil {

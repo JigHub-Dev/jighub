@@ -63,6 +63,20 @@ func (s *Service) Candidates(ctx context.Context, p conv.Project) ([]Person, err
 	if err != nil {
 		return nil, err
 	}
+	// El nombre de antes de alguien que ya está en la lista no es un agente más.
+	old := make([]string, len(names))
+	for i, n := range names {
+		old[i] = strings.ToLower(n)
+	}
+	former, err := s.q.UsersByFormerHandles(ctx, old)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range former {
+		if seen[strings.ToLower(f.User.Handle)] {
+			seen[f.Written] = true
+		}
+	}
 	for _, n := range names {
 		if n != "" && n != "jighub" && !seen[strings.ToLower(n)] { // «jighub» firma lo que hace el sistema: no revisa
 			out = append(out, Person{Name: n, Kind: "agent"})
@@ -83,6 +97,18 @@ func (s *Service) Reviewer(ctx context.Context, p conv.Project, name string) (Pe
 	}
 	for _, c := range all {
 		if strings.EqualFold(c.Name, name) {
+			return c, nil
+		}
+	}
+	// Escrito con un nombre de antes (CODEOWNERS, un guion): es la misma cuenta.
+	u, err := s.q.GetUserByFormerHandle(ctx, strings.ToLower(name))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Person{}, ErrNoReviewer
+	} else if err != nil {
+		return Person{}, err
+	}
+	for _, c := range all {
+		if c.UserID != nil && *c.UserID == u.ID {
 			return c, nil
 		}
 	}

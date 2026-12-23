@@ -120,14 +120,14 @@ WHERE (SELECT count(*) FROM wiki_images i WHERE i.project_id = sqlc.arg(project_
 RETURNING id;
 
 -- name: GetWikiImage :one
-SELECT mime, data FROM wiki_images WHERE project_id = sqlc.arg(project_id) AND id = sqlc.arg(id);
+SELECT mime, data FROM wiki_images WHERE project_id = sqlc.arg(project_id) AND id = sqlc.arg(id) AND quarantined_at IS NULL;
 
 -- name: GetWikiImageUploader :one
 SELECT name, uploaded_by FROM wiki_images WHERE project_id = sqlc.arg(project_id) AND id = sqlc.arg(id);
 
 -- name: ListWikiImages :many
 SELECT id, name, mime, octet_length(data)::bigint AS bytes, uploaded_by, uploaded_by_name, uploaded_at
-FROM wiki_images WHERE project_id = $1
+FROM wiki_images WHERE project_id = $1 AND quarantined_at IS NULL
 ORDER BY uploaded_at DESC, id
 LIMIT 500;
 

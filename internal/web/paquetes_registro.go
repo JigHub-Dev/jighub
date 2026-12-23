@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/nombres"
 	"jighub/internal/packages"
 	"jighub/internal/releases"
 	"jighub/internal/store"
@@ -845,7 +846,7 @@ func (s *Server) genericRoute(w http.ResponseWriter, c regCall, rest string) {
 		return
 	}
 	found, err := s.visiblePackage(ctx, c.actor, orgSlug, packages.Generic, name)
-	if err == nil && found.p.Slug != project {
+	if err == nil && !nombres.SameProject(found.p.Slug, project) {
 		err = packages.ErrNotFound
 	}
 	if err != nil {

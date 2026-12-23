@@ -48,6 +48,8 @@ type Accounts interface {
 	ProposalTrunkRetired(ctx context.Context, arg store.ProposalTrunkRetiredParams) (bool, error)
 	GetImport(ctx context.Context, id uuid.UUID) (store.ProjectImport, error)
 	GetImportWrite(ctx context.Context, importID uuid.UUID) (store.ProjectImportWrite, error)
+	GetMirror(ctx context.Context, id uuid.UUID) (store.ProjectMirror, error)
+	GetProjectByID(ctx context.Context, id uuid.UUID) (store.Project, error)
 }
 
 // proposalTrunk son los nombres que jighub da a los troncos de sus propuestas (proposals.TrunkName).
@@ -100,7 +102,13 @@ func (i *Issuer) Token(ctx context.Context, r jigd.TokenRequest) (string, time.T
 			return "", time.Time{}, err
 		}
 		c = service
-		c.Exp = now.Add(ImportTTL).Unix()
+		c.Exp = now.Add(FolderTTL).Unix()
+	case r.GitPush != nil:
+		if err := i.gitPush(ctx, r); err != nil {
+			return "", time.Time{}, err
+		}
+		c = service
+		c.Exp = now.Add(FolderTTL).Unix()
 	case r.Retired != "":
 		if err := i.retiredTrunk(ctx, r); err != nil {
 			return "", time.Time{}, err

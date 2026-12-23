@@ -48,6 +48,6 @@ func (s *Service) WelcomeFacts(ctx context.Context, u store.User) (Welcome, erro
 		       (SELECT count(*) FROM api_tokens WHERE user_id = ANY($2) AND revoked_at IS NULL AND expires_at > now()),
 		       (SELECT count(*) FROM api_tokens WHERE user_id = ANY($2) AND last_used_at IS NOT NULL),
 		       (SELECT count(*) FROM trunk_index t WHERE t.kind = 'land' AND `+authored+`$3)))`,
-		u.ID, ids, Handles(fam)).Scan(&w.Passkeys, &w.Stars, &w.Watches, &w.Tokens, &w.TokensUsed, &w.Lands)
+		u.ID, ids, s.JigNames(ctx, fam)).Scan(&w.Passkeys, &w.Stars, &w.Watches, &w.Tokens, &w.TokensUsed, &w.Lands)
 	return w, err
 }

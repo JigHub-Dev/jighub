@@ -17,7 +17,7 @@ SELECT EXISTS (SELECT 1 FROM org_members WHERE org_id = $1 AND user_id = $2);
 SELECT * FROM projects WHERE org_id = $1 ORDER BY name;
 
 -- name: GetProject :one
-SELECT * FROM projects WHERE org_id = $1 AND slug = $2;
+SELECT * FROM projects WHERE org_id = sqlc.arg(org_id) AND jighub_clave(slug) = jighub_clave(sqlc.arg(slug)::text);
 
 -- name: GetProjectByID :one
 SELECT * FROM projects WHERE id = $1;

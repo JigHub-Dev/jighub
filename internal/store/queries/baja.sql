@@ -187,6 +187,7 @@ WITH np AS (DELETE FROM notification_prefs WHERE user_id = ANY(sqlc.arg(ids)::uu
      sg AS (DELETE FROM storage_grants WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      ag AS (DELETE FROM agent_grants WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      ah AS (DELETE FROM agent_hours WHERE agent_id = ANY(sqlc.arg(ids)::uuid[])),
+     atr AS (DELETE FROM agent_trunks WHERE agent_id = ANY(sqlc.arg(ids)::uuid[])),
      sa AS (DELETE FROM storage_alerts WHERE owner_kind = 'persona' AND owner_id = ANY(sqlc.arg(ids)::uuid[])),
      ta AS (UPDATE terms_acceptances SET ip = '' WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      rn AS (UPDATE runners SET name = 'runner revocado', last_seen_ip = '' WHERE owner_user_id = ANY(sqlc.arg(ids)::uuid[]))

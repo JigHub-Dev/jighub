@@ -169,7 +169,7 @@ func (a *API) useTemplate(w http.ResponseWriter, r *http.Request, p store.Projec
 			a.failIssue(w, err)
 			return false
 		}
-		ci.Assignees = t.AssigneesAmong(people)
+		ci.Assignees = a.iss.Issues.CurrentAssignees(r.Context(), t).AssigneesAmong(people)
 	}
 	if t.Type != "" { // uno que la organización no tiene se deja fuera
 		typ, err := a.iss.Issues.TypeByName(r.Context(), cp.OrgID, t.Type)

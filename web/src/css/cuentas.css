@@ -54,6 +54,7 @@ select.entrada.entrada-corta { width: auto; min-width: 9.5rem }
 .opciones-lista { max-height: 14rem; overflow: auto }
 /* Quien va a subir su repositorio crea el proyecto sin archivos: lo que los añade no se le enseña. */
 .form:has([name="subir_repo"]:checked) .con-archivos { display: none }
+form:not(:has([name="subir_repo"]:checked)) .con-direccion { display: none }
 
 /* Secreto que se muestra una sola vez. */
 .secreto { display: flex; align-items: center; gap: var(--e3); padding: var(--e3) var(--e4); border: 1px solid var(--borde-fuerte); border-radius: var(--r-control); background: var(--sup-panel-2) }

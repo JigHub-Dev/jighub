@@ -27,7 +27,6 @@ const (
 func init() {
 	reserved["aviso-instalacion"] = true
 	rlsNone["aviso-instalacion"] = true // cerrar el aviso no lee ni escribe en la base
-	termsFree["aviso-instalacion"] = true
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("POST "+announceDismissPath, s.dismissAnnouncement)
 		g.HandleFunc("GET "+announceAdminPath, s.adminOnly(s.adminAnnouncement))

@@ -44,10 +44,12 @@ func Pool(t *testing.T) *pgxpool.Pool {
 	if err != nil {
 		t.Fatalf("plantilla de la base de pruebas: %v", err)
 	}
+	// FILE_COPY (PostgreSQL 15 o posterior, como piden las migraciones): copiar los archivos de una plantilla ya migrada cuesta menos
+	// que pasarla entera por el WAL, que es lo que se hace por omisión.
 	// Lleva el nombre de la base que se dio: bateria.sh borra al empezar las copias de la suya, y no las de quien prueba en otra.
 	base := admin.Config().Database
 	name := base + "_t_" + strconv.FormatInt(time.Now().Unix(), 36) + "_" + uuid.NewString()[:8]
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name+" TEMPLATE "+template); err != nil {
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name+" TEMPLATE "+template+" STRATEGY FILE_COPY"); err != nil {
 		t.Fatalf("copiando la plantilla (¿el rol de pruebas tiene CREATEDB?): %v", err)
 	}
 	// En una batería en disco, la copia no se borra al terminar: PostgreSQL vacía todo lo pendiente a disco en cada borrado, y eso frena a todas las
@@ -111,7 +113,8 @@ func open(ctx context.Context, url, database string) (*pgxpool.Pool, error) {
 	}
 	cfg.ConnConfig.Database = database
 	cfg.ConnConfig.RuntimeParams["search_path"] = schema
-	cfg.ConnConfig.Tracer = db.Tracer() // como en producción: la web distingue un fallo de la base de un «no existe»
+	cfg.ConnConfig.RuntimeParams["jit"] = "off" // como db.Connect: compilar una consulta de milisegundos le añade 100-200 ms
+	cfg.ConnConfig.Tracer = db.Tracer()         // como en producción: la web distingue un fallo de la base de un «no existe»
 	return pgxpool.NewWithConfig(ctx, cfg)
 }
 

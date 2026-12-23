@@ -30,7 +30,7 @@ templ migrateFormPage(vm MigrateFormVM) {
 								Trae a un proyecto que ya está en jighub sus { vm.Terms.Pulls } cerrados.
 							}
 							if vm.Upload {
-								El código no lo descarga el servidor: <a href="/importar">súbelo desde tu computadora</a>.
+								El código no lo descarga el servidor: <a href="/nuevo">súbelo desde tu computadora</a>.
 							} else {
 								{ onboarding.GitImportSoon } Por ahora el código no se trae.
 							}
@@ -65,7 +65,7 @@ templ migrateFormPage(vm MigrateFormVM) {
 							</label>
 						</fieldset>
 						@orgSelect(vm.Orgs)
-						@ui.Field(ui.FieldProps{ID: "m-nombre", Label: "Nombre del proyecto nuevo", Optional: true, Hint: "Vacío usa el nombre del repositorio. Minúsculas, números, punto, guion y guion bajo."}) {
+						@ui.Field(ui.FieldProps{ID: "m-nombre", Label: "Nombre del proyecto nuevo", Optional: true, Hint: "Vacío usa el nombre del repositorio. Letras, números, punto, guion y guion bajo."}) {
 							<input class="entrada mono" id="m-nombre" name="nombre" type="text" value={ vm.Val["nombre"] } autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="61" aria-describedby="m-nombre-ayuda"/>
 						}
 						@ui.TextArea(ui.FieldProps{ID: "m-desc", Name: "descripcion", Label: "Descripción", Value: vm.Val["descripcion"], Optional: true, Rows: 2})

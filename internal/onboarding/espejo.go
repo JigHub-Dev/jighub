@@ -65,16 +65,9 @@ const MirrorHeldByReview = "Este proyecto exige revisión: lo que llega de fuera
 // MirrorNotHere es lo que se dice donde un espejo no puede funcionar.
 const MirrorNotHere = "Los espejos con git todavía no funcionan en esta instalación: el servidor de los proyectos no puede traer cambios de un origen."
 
-// MirrorsHere dice si en esta instalación un espejo puede traer cambios. Si no se puede preguntar no se da por cerrado: lo que no
-// admita jigd lo dirá al entrar los cambios (pushFailure).
-func (s *Service) MirrorsHere(ctx context.Context) bool {
-	ok, err := s.JD.AcceptsGitPush(ctx)
-	if err != nil {
-		slog.Warn("espejo: no se pudo preguntar si jigd admite git_push", "error", err)
-		return true
-	}
-	return ok
-}
+// mirrorBatch es cuántas confirmaciones entran en cada `git_push`. Por red el token vive 30 s y un jig posterior a v300 lo vuelve a
+// mirar en cada confirmación que escribe: una historia larga va por tandas. Es variable para las pruebas.
+var mirrorBatch = 20
 
 // mirrorTimedOut es lo que se anota cuando una corrida agota el plazo que le da la cola.
 const mirrorTimedOut = "La sincronización tardó más de lo que puede durar y se detuvo. Se volverá a intentar; si se repite, hay demasiado que traer para un espejo."
@@ -177,9 +170,6 @@ func (s *Service) EnableMirror(ctx context.Context, c accounts.Caller, in Mirror
 	}
 	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil {
 		return store.ProjectMirror{}, conflict(linkMessage)
-	}
-	if !s.MirrorsHere(ctx) {
-		return store.ProjectMirror{}, forbidden(MirrorNotHere)
 	}
 	u, err := s.Policy.CheckGit(ctx, in.URL)
 	if err != nil {
@@ -293,9 +283,6 @@ func (s *Service) SyncMirrorNow(ctx context.Context, c accounts.Caller, p store.
 	if err != nil {
 		return err
 	}
-	if !s.MirrorsHere(ctx) {
-		return forbidden(MirrorNotHere)
-	}
 	if m.Status != MirrorActive {
 		return conflict("El espejo está pausado: reanúdalo primero.")
 	}
@@ -352,9 +339,6 @@ func (s *Service) ResumeMirror(ctx context.Context, c accounts.Caller, p store.P
 	m, err := s.loadMirror(ctx, c, p, token != "")
 	if err != nil {
 		return err
-	}
-	if !s.MirrorsHere(ctx) {
-		return forbidden(MirrorNotHere)
 	}
 	if m.Status != MirrorPaused {
 		return conflict("El espejo no está pausado.")
@@ -475,13 +459,6 @@ func (s *Service) RunMirror(ctx context.Context, id uuid.UUID, manual, final boo
 	if m.Status != MirrorActive {
 		_ = s.Q.ReleaseMirror(ctx, id)
 		return nil
-	}
-	if !s.MirrorsHere(ctx) { // uno de antes, o de una instalación que pasó a solo alojar: no se baja nada del origen
-		_, err := s.Q.PauseMirror(ctx, store.PauseMirrorParams{ID: id, PauseReason: PauseUnsupported, Error: MirrorNotHere})
-		if err == nil {
-			s.mirrorAuditByID(ctx, m, ActMirrorPaused, map[string]any{"motivo": PauseUnsupported})
-		}
-		return err
 	}
 	release, ok := takeTurn(s.turnKeys(ctx, m.OrgID, m.CreatedBy)...)
 	if !ok {
@@ -627,7 +604,7 @@ func (s *Service) savePartial(ctx context.Context, m store.ProjectMirror, out mi
 	if !out.Pushed {
 		return
 	}
-	_, err := s.Q.MirrorSynced(ctx, store.MirrorSyncedParams{ID: m.ID, LastUpstreamSha: m.LastUpstreamSha, LastHead: out.Head, LastTx: out.Tx, LastCount: int32(out.Commits)})
+	_, err := s.Q.MirrorSynced(ctx, store.MirrorSyncedParams{ID: m.ID, LastUpstreamSha: out.Upstream, LastHead: out.Head, LastTx: out.Tx, LastCount: int32(out.Commits)})
 	if err != nil {
 		slog.Warn("espejo: no se pudo guardar el avance parcial", "espejo", m.ID, "error", err)
 	}
@@ -764,32 +741,46 @@ func (s *Service) syncMirror(ctx context.Context, m store.ProjectMirror) (mirror
 			return out, err
 		}
 	}
-	// 5. entrar las confirmaciones
-	sha := upTip
-	if synthetic {
-		if sha, err = syntheticChain(ctx, dir, head, fresh); err != nil {
-			return out, err
+	// 5. entrar las confirmaciones, por tandas: cada `git_push` lleva su token
+	for len(fresh) > 0 {
+		batch := fresh[:min(len(fresh), mirrorBatch)]
+		end := batch[len(batch)-1].Sha
+		sha := end
+		if synthetic {
+			if sha, err = syntheticChain(ctx, dir, head, batch); err != nil {
+				return out, err
+			}
 		}
-	}
-	if err := gitsandbox.CheckRepo(dir); err != nil { // jigd ve otras carpetas: se revisa lo que se le entrega
-		return out, &Failure{Code: CodeGit, Permanent: true, Msg: "El espejo no se trae: " + motivo.De(err, "no se pudo revisar el repositorio traído.")}
-	}
-	pushed, err := s.JD.GitPush(ctx, p.JigdProject, dir, sha, head)
-	if err != nil {
-		// Puede que algunas ya hayan entrado: se relee dónde quedó jig para no tomarlo por una divergencia.
-		// También si la corrida se quedó sin plazo o se canceló: sin releer, la siguiente lo tomaría por una divergencia.
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		defer cancel()
-		if cur, e := s.JD.GitMirror(rctx, p.JigdProject, true); e == nil && cur.HeadCommit != nil && int64(cur.Tip) != out.Tx {
-			out.Head, out.Tx, out.Pushed = *cur.HeadCommit, int64(cur.Tip), true
+		if err := gitsandbox.CheckRepo(dir); err != nil { // jigd ve otras carpetas: se revisa lo que se le entrega
+			return out, &Failure{Code: CodeGit, Permanent: true, Msg: "El espejo no se trae: " + motivo.De(err, "no se pudo revisar el repositorio traído.")}
 		}
-		return out, pushFailure(err)
+		pushed, err := s.JD.GitPush(jigd.WithMirror(ctx, m.ID), p.JigdProject, dir, sha, head)
+		if err != nil {
+			// Puede que algunas ya hayan entrado: se relee dónde quedó jig para no tomarlo por una divergencia.
+			// También si la corrida se quedó sin plazo o se canceló: sin releer, la siguiente lo tomaría por una divergencia.
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			if cur, e := s.JD.GitMirror(rctx, p.JigdProject, true); e == nil && cur.HeadCommit != nil && int64(cur.Tip) != out.Tx {
+				out.Head, out.Tx, out.Pushed = *cur.HeadCommit, int64(cur.Tip), true
+			}
+			return out, pushFailure(err)
+		}
+		if pushed.Commits == 0 {
+			pushed.Commits = len(batch) // las que no cambiaban nada no tienen @N, pero se procesaron
+		}
+		out.Commits += pushed.Commits
+		out.Head, out.Tx, out.Upstream = pushed.Head, int64(pushed.Tx), end
+		fresh = fresh[len(batch):]
+		if len(fresh) == 0 {
+			break
+		}
+		out.Pushed = true
+		if pushed.Head != sha { // jig escribió otra cabeza, que el clon no tiene: lo que falta va en la próxima corrida
+			out.To = end
+			break
+		}
+		head = pushed.Head
 	}
-	out.Commits = pushed.Commits
-	if pushed.Commits == 0 {
-		out.Commits = len(fresh) // las que no cambiaban nada no tienen @N, pero se procesaron
-	}
-	out.Head, out.Tx, out.Upstream = pushed.Head, int64(pushed.Tx), upTip
 	return out, nil
 }
 
@@ -808,6 +799,15 @@ func pushFailure(err error) error {
 	// entrando lo de otros a la vez): va antes de lo que se decide por el texto.
 	if je.Code == "Busy" {
 		return &Failure{Code: CodeJigd, Msg: "El proyecto está ocupado ahora mismo. Se reintenta solo."}
+	}
+	// El token caducó antes de acabar la tanda: lo que entró se queda y el resto va en el siguiente intento. Va antes de lo que se
+	// decide por el texto, porque jig dice además que la confirmación no entró.
+	if je.Code == "Unauthenticated" {
+		return &Failure{Code: CodeJigd, Msg: "La entrada de cambios tardó demasiado y se cortó. Se reintenta solo."}
+	}
+	// Una negativa del emisor de jighub (op `token`): la corrida siguiente vuelve a mirar el espejo y dice qué falta.
+	if je.Op == "token" {
+		return &Failure{Code: CodeJigd, Msg: "No se pudieron traer los cambios. Se reintenta solo."}
 	}
 	low := strings.ToLower(je.Message)
 	if msg, ok := filtro.Refusal(err); ok {

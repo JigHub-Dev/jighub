@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/antes"
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
 	"jighub/internal/conv"
@@ -48,6 +49,9 @@ func (a *API) ticketSearch(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	ctx := r.Context()
 	filter, scope, err := codesearch.ParseTickets(r.URL.Query().Get("q"), c.actor.Handle)
+	if err == nil { // `autor:` y `asignado:` con un nombre de antes
+		filter.Author, filter.Assignee = antes.Now(r.Context(), a.d.Q, filter.Author), antes.Now(r.Context(), a.d.Q, filter.Assignee)
+	}
 	if err != nil {
 		a.failTickets(w, r, err)
 		return

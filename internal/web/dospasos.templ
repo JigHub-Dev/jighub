@@ -254,6 +254,9 @@ templ orgSecurityPage(vm OrgSecurityVM) {
 					}
 				}
 			</section>
+			if vm.Report.Required || vm.Org.RequireSso {
+				@orgAgentTokens(vm)
+			}
 			<section class="seccion" aria-labelledby="sso-t">
 				<h2 id="sso-t">Inicio de sesión único</h2>
 				<p class="mut">Que las personas entren con el proveedor de identidad de la empresa (OIDC), con dominios verificados y alta al primer acceso.</p>

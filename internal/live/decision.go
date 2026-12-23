@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/antes"
 	"jighub/internal/approvals"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
@@ -91,7 +92,7 @@ func (w *Watcher) decisionEvent(ctx context.Context, p store.Project, h approval
 		Resolves: notify.KindApproval,
 	}
 	if by := DecidedBy(a); by != "" {
-		if u, err := w.Q.GetUserByHandleLower(ctx, strings.ToLower(by)); err == nil {
+		if u, err := antes.User(ctx, w.Q, strings.ToLower(by)); err == nil {
 			ev.Except = []uuid.UUID{u.ID}
 		}
 	}

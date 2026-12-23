@@ -11,8 +11,8 @@ import (
 // de «remoto» además piden que jigd tenga dirección pública. La de «sitios», con dominio de sitios (withSitesHelp).
 
 // withGuide añade a la documentación de la nube las páginas con «solo:», con sus huecos rellenos.
-func withGuide(cloud *Help, only []helpFile, site, remote string) (*Help, error) {
-	fill := strings.NewReplacer("{{ordenes}}", helpCycle(site, remote), "{{runner}}", helpRunner(remote), "{{subir}}", helpUpload(site, remote))
+func withGuide(cloud *Help, only []helpFile, site, remote, caps string) (*Help, error) {
+	fill := strings.NewReplacer("{{ordenes}}", helpCycle(site, remote), "{{runner}}", helpRunner(remote), "{{subir}}", helpUpload(site, remote), "{{topes}}", caps)
 	out := &Help{bySlug: map[string]*HelpPage{}}
 	add := func(p *HelpPage) {
 		out.Pages = append(out.Pages, p)

@@ -55,6 +55,7 @@ type origin struct {
 	// Lo mismo para los tokens sin autorizar con SSO (sso_tokens.go).
 	ssoSeen     map[ssoKey]netAnswer
 	ssoRejected []Rejection
+	cutSeen     map[ssoKey]netAnswer
 }
 
 // Rejection es un recorte de esta petición (por red o por SSO): a qué cuenta y en qué organización.

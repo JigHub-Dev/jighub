@@ -89,10 +89,10 @@ func (s *Server) projSettings(w http.ResponseWriter, r *http.Request, ref Projec
 	for _, v := range []VisOpt{
 		{Value: authz.VisPrivate, Label: "Privado", Hint: "Solo quien tiene acceso al proyecto (y los dueños de la organización)."},
 		{Value: authz.VisInternal, Label: "Interno", Hint: "Toda la organización lo lee; fuera de ella, nadie."},
-		{Value: authz.VisPublic, Label: "Público", Hint: "Cualquiera lo lee, también sin cuenta. Comentar y proponer cambios pide cuenta. Solo en organizaciones públicas."},
+		{Value: authz.VisPublic, Label: "Público", Hint: "Cualquiera lo lee, también sin cuenta. Comentar y proponer cambios pide cuenta. En una organización, solo si es pública."},
 	} {
 		v.Checked = v.Value == ref.Project.Visibility
-		if v.Value == authz.VisPublic && ref.Org.Private && !v.Checked {
+		if v.Value == authz.VisPublic && ref.Org.Private && !v.Checked && !s.isOwnSpace(r.Context(), *u, ref.Org.ID) {
 			v.Disabled, v.Hint = true, "Cualquiera lo lee, también sin cuenta. Antes hay que hacer pública la organización "+ref.Org.Name+"."
 			s.visSwitchLink(r.Context(), &v, *u, ref.Org, ref.Base()+"/ajustes")
 		}

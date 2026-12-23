@@ -137,6 +137,23 @@ func (s *AccountService) AgentLimits(ctx context.Context, ro ...RequestOption) (
 	return &result, nil
 }
 
+// AgentsTrunks: Troncos donde puede entrar un agente.
+//
+// Para el propio agente, su responsable o quien administra la organización responsable. `all` es sin límite. Solo se lee: lo cambia una persona en la web.
+//
+// GET /api/v1/agents/{handle}/trunks. Permiso del token: `user.read`.
+func (s *AccountService) AgentsTrunks(ctx context.Context, handle string, ro ...RequestOption) (*AgentTrunks, error) {
+	urlPath, err := expandPath("/api/v1/agents/{handle}/trunks", "handle", handle)
+	if err != nil {
+		return nil, err
+	}
+	var result AgentTrunks
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // CreateSavedReply: Guardar una respuesta.
 //
 // `title` de 1 a 60 caracteres, único entre tus respuestas sin contar mayúsculas (409 si se repite), y `body` de 1 a 4000. Cada persona guarda hasta 50: la 51 responde 409 `conflict`.
@@ -196,7 +213,7 @@ type AccountListNotificationsOptions struct {
 
 // ListNotifications: Tus notificaciones.
 //
-// La bandeja «Para mirar», las más recientes primero: menciones, incidentes, reversiones, aprobaciones pendientes y resúmenes por tarea. `project` es `organización/proyecto` y falta si el aviso no es de un proyecto. Un token limitado a proyectos u organizaciones (o de una aplicación que una organización no aprobó) solo recibe los de proyectos que alcanza.
+// La bandeja «Para mirar», las más recientes primero y lo hecho al final: menciones y respuestas de la conversación, incidentes, reversiones, aprobaciones pendientes y resúmenes por tarea. El `id` es texto: un número en los avisos de jighub y un uuid en las menciones. Una mención no trae el título de una discusión, y su `state` es `nueva` o `hecha` (leída). `project` es `organización/proyecto` y falta si el aviso no es de un proyecto. Un token limitado a proyectos u organizaciones (o de una aplicación que una organización no aprobó) solo recibe los de proyectos que alcanza.
 //
 // GET /api/v1/user/notifications. Permiso del token: `user.read`.
 func (s *AccountService) ListNotifications(ctx context.Context, opts *AccountListNotificationsOptions, ro ...RequestOption) (*Page[Notification], error) {
@@ -368,9 +385,9 @@ func (s *AccountService) ListSubscriptionsProjectsAll(ctx context.Context, opts 
 	})
 }
 
-// SetNotification: Marcar un aviso.
+// SetNotification: Marcar o guardar un aviso.
 //
-// `state` es `vista` o `hecha`. Solo los avisos de quien llama (un agente, los suyos, no los de su responsable) y que este token puede leer; si no, 404. Marcar `vista` una ya hecha no la reabre.
+// Manda `state` (`vista` o `hecha`) o `saved` (`true` guarda, `false` quita de «Guardados»), no los dos. Solo los avisos de quien llama (un agente, los suyos, no los de su responsable) y que este token puede leer; si no, 404. En una mención (`id` uuid), `hecha` la marca leída y `vista` también, salvo que esté guardada o pospuesta, que se queda como está. Marcar `vista` una ya hecha no la reabre, y marcar `hecha` un aviso guardado lo quita de guardados. Un aviso hecho o un resumen no se guardan: la respuesta trae `saved` en falso.
 //
 // PUT /api/v1/user/notifications/{id}. Permiso del token: `user.notifications`.
 func (s *AccountService) SetNotification(ctx context.Context, id string, in NotificationMark, ro ...RequestOption) (*NotificationMarked, error) {
@@ -904,7 +921,7 @@ func (s *ProjectsService) CreateAutolink(ctx context.Context, org, project strin
 
 // CreateFreeze: Poner una ventana de congelación.
 //
-// La pone una persona que administra el proyecto. `trunk` vacío congela todo el proyecto. Sin `starts_at`, desde ahora; dura como mucho 92 días y caben 20 sin acabar (409). `exempt` son hasta 20 personas que pueden meter cambios aquí: cada una abre su pase en la web, con un motivo. Una ventana de un solo tronco no frena a `jig` (ver `blocks_jig`).
+// La pone una persona que administra el proyecto. `trunk` vacío congela todo el proyecto. Sin `starts_at`, desde ahora; dura como mucho 92 días y caben 20 sin acabar (409). `exempt` son hasta 20 personas que pueden meter cambios aquí: cada una abre su pase en la web, con un motivo. Si el jig de la instalación aplica las ventanas, frena también a `jig`; si no contesta, la ventana se guarda con `jig_pending` y se le reintenta. Con uno anterior, la de un solo tronco frena a `jig` solo si distingue troncos en sus permisos (ver `blocks_jig`). Una de todo el proyecto deja subir versiones de propuestas, sin unirlas, solo si el jig de la instalación las deja fuera de la ventana (`proposals_open`); sin eso se cierran también.
 //
 // POST /api/v1/projects/{org}/{project}/freezes. Permiso del token: `project.settings`.
 func (s *ProjectsService) CreateFreeze(ctx context.Context, org, project string, in FreezeInput, ro ...RequestOption) (*Freeze, error) {
@@ -913,6 +930,23 @@ func (s *ProjectsService) CreateFreeze(ctx context.Context, org, project string,
 		return nil, err
 	}
 	var result Freeze
+	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CreateOrgsProjectsEmpty: Crear un proyecto vacío.
+//
+// Crea en jig un proyecto sin archivos, listo para subirle un repositorio con `upload_command`. `slug` es el nombre del proyecto; `name`, el que se muestra. Pide `project.create` en un token sin límite de proyectos y ser mantenedor de la organización; un agente crea donde puede quien responde por él, sin ser de ella, cuenta en su cupo, y el proyecto queda a nombre de esa persona (el agente, como contribuidor de ese proyecto y de nada más). Nace privado si no se manda `visibility` (private o internal); publicar pide confirmar identidad y se hace en la web. Para subirle la historia con el mismo token hacen falta además `project.read` y `project.land`.
+//
+// POST /api/v1/orgs/{org}/projects/empty. Permiso del token: `project.create`.
+func (s *ProjectsService) CreateOrgsProjectsEmpty(ctx context.Context, org string, in EmptyProjectInput, ro ...RequestOption) (*EmptyProject, error) {
+	urlPath, err := expandPath("/api/v1/orgs/{org}/projects/empty", "org", org)
+	if err != nil {
+		return nil, err
+	}
+	var result EmptyProject
 	if err := s.c.do(ctx, "POST", urlPath, nil, in, &result, ro); err != nil {
 		return nil, err
 	}
@@ -949,7 +983,7 @@ func (s *ProjectsService) DeleteAutolink(ctx context.Context, org, project, id s
 
 // DeleteFreeze: Quitar una ventana de congelación.
 //
-// Esté rigiendo o programada. Queda en la auditoría.
+// Esté rigiendo o programada. Queda en la auditoría. Si jig aún no la quitó, sigue saliendo en la lista con `removing`.
 //
 // DELETE /api/v1/projects/{org}/{project}/freezes/{id}. Permiso del token: `project.settings`.
 func (s *ProjectsService) DeleteFreeze(ctx context.Context, org, project, id string, ro ...RequestOption) error {
@@ -1150,7 +1184,7 @@ type ProjectsListFreezesOptions struct {
 
 // ListFreezes: Ventanas de congelación.
 //
-// Las que rigen y las programadas, la que antes empieza primero. Quién puede saltárselas y los pases abiertos solo van a quien puede meter cambios aquí.
+// Las que rigen y las programadas, la que antes empieza primero. Quién puede saltárselas y los pases abiertos solo van a quien puede meter cambios aquí. Si jig aplica las ventanas, `jig_pending` marca la que aún no tiene y `removing` la quitada que jig aún no confirmó.
 //
 // GET /api/v1/projects/{org}/{project}/freezes. Permiso del token: `project.read`.
 func (s *ProjectsService) ListFreezes(ctx context.Context, org, project string, opts *ProjectsListFreezesOptions, ro ...RequestOption) (*Page[Freeze], error) {
@@ -1371,6 +1405,23 @@ func (s *ProjectsService) Site(ctx context.Context, org, project string, ro ...R
 		return nil, err
 	}
 	var result Site
+	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// Traffic: Tráfico del proyecto.
+//
+// Visitas a las páginas web del proyecto en los últimos 14 días (UTC): por día, las páginas más vistas y los dominios desde los que llegan. No cuenta la API, los robots ni los clones de jig. `visitors` es aproximado. Sin el permiso de ajustes responde 404, como un proyecto que no existe.
+//
+// GET /api/v1/projects/{org}/{project}/traffic. Permiso del token: `project.settings`.
+func (s *ProjectsService) Traffic(ctx context.Context, org, project string, ro ...RequestOption) (*Traffic, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/traffic", "org", org, "project", project)
+	if err != nil {
+		return nil, err
+	}
+	var result Traffic
 	if err := s.c.do(ctx, "GET", urlPath, nil, nil, &result, ro); err != nil {
 		return nil, err
 	}
@@ -2087,7 +2138,7 @@ func (s *CodeService) Citation(ctx context.Context, org, project string, ro ...R
 
 // Contributing: Cómo contribuir a un proyecto.
 //
-// La guía, la política de agentes, el código de conducta, la política de seguridad y el soporte que el proyecto tiene en la punta del tronco (o hereda del proyecto `perfil` de su organización), las plantillas de propuesta y quién puede proponer. Léelo antes de proponer un cambio.
+// La guía, la política de agentes, el código de conducta, la política de seguridad y el soporte que el proyecto tiene en la punta del tronco (o hereda del proyecto `perfil` de su organización), las plantillas de propuesta y las de discusión por categoría, y quién puede proponer. Léelo antes de proponer un cambio.
 //
 // GET /api/v1/projects/{org}/{project}/contributing. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
 func (s *CodeService) Contributing(ctx context.Context, org, project string, ro ...RequestOption) (*Contributing, error) {
@@ -2256,6 +2307,47 @@ func (s *CodeService) SearchCode(ctx context.Context, q string, opts *CodeSearch
 		setQuery(query, "after", opts.After)
 	}
 	var result CodeSearch
+	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CodeSearchUsesOptions son los parámetros de consulta opcionales de Code.SearchUses; los vacíos no se mandan.
+type CodeSearchUsesOptions struct {
+	// Archivo donde se define; hace falta si el nombre se define en varios.
+	Path string
+	// Línea de la definición, si en el archivo hay más de una con ese nombre.
+	Line int64
+	// Mirar solo los proyectos de esa organización.
+	Org string
+	// Mirar solo ese proyecto, `organización/nombre`.
+	In string
+	// Para seguir: el `next` de la respuesta anterior.
+	After string
+}
+
+// SearchUses: Quién usa una función o un tipo desde otros proyectos.
+//
+// Solo mira y solo cuenta proyectos que el token puede leer. No compila ni ejecuta nada: lee manifiestos e importaciones de Go, TypeScript, JavaScript, Python y Rust. `certainty: sure` exige dependencia declarada e importación del módulo que publica el nombre; en lo demás es `possible` y `why` dice qué falta. `note` explica por qué no se buscó (no exportado, `package main`, lenguaje no analizado). Gasta el hueco y la cuota de una búsqueda; como mucho 50 proyectos por petición, 40 archivos de cada uno y 10 con usos (`next`, `stopped`, `unsearched`).
+//
+// GET /api/v1/search/uses. Permiso del token: `project.read`.
+func (s *CodeService) SearchUses(ctx context.Context, project, name string, opts *CodeSearchUsesOptions, ro ...RequestOption) (*SymbolUses, error) {
+	urlPath, err := expandPath("/api/v1/search/uses")
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	query.Set("project", project)
+	query.Set("name", name)
+	if opts != nil {
+		setQuery(query, "path", opts.Path)
+		setQueryInt(query, "line", opts.Line)
+		setQuery(query, "org", opts.Org)
+		setQuery(query, "in", opts.In)
+		setQuery(query, "after", opts.After)
+	}
+	var result SymbolUses
 	if err := s.c.do(ctx, "GET", urlPath, query, nil, &result, ro); err != nil {
 		return nil, err
 	}
@@ -3799,6 +3891,19 @@ func (s *ProposalsService) DeleteReviewer(ctx context.Context, org, project, num
 	return &result, nil
 }
 
+// DeleteSubscription: Quitar el seguimiento o el silencio de una propuesta.
+//
+// Vuelve a lo automático: no la sigue hasta que quien llama comente, la mencionen o le pidan revisarla. Es idempotente.
+//
+// DELETE /api/v1/projects/{org}/{project}/proposals/{number}/subscription. Permiso del token: `project.read`.
+func (s *ProposalsService) DeleteSubscription(ctx context.Context, org, project, number string, ro ...RequestOption) error {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/proposals/{number}/subscription", "org", org, "project", project, "number", number)
+	if err != nil {
+		return err
+	}
+	return s.c.do(ctx, "DELETE", urlPath, nil, nil, nil, ro)
+}
+
 // Diff: Diff entero de una propuesta.
 //
 // El diff unificado de la versión actual contra `base_tx`, el mismo que la web descarga en `.diff`. `omitted` nombra los archivos cuyo contenido no va (binarios o demasiado grandes). Si se borró la copia guardada, 410 `gone`.
@@ -4076,6 +4181,23 @@ func (s *ProposalsService) SetLabel(ctx context.Context, org, project, number, l
 		return err
 	}
 	return s.c.do(ctx, "PUT", urlPath, nil, nil, nil, ro)
+}
+
+// SetSubscription: Seguir o silenciar una propuesta.
+//
+// `state`: `subscribed` (por defecto, también con cuerpo vacío), `muted` o `muted_all`. Quien la abre, comenta, es mencionado o recibe un pedido de revisión la sigue solo. Quien la sigue recibe en sus avisos los comentarios, las versiones nuevas y cuando se une o se cierra. `muted` calla eso y lo demás de la propuesta, pero no las menciones ni los pedidos de revisión; `muted_all` calla también esos. El detalle de la propuesta dice el estado de quien llama en `subscription`.
+//
+// PUT /api/v1/projects/{org}/{project}/proposals/{number}/subscription. Permiso del token: `project.read`.
+func (s *ProposalsService) SetSubscription(ctx context.Context, org, project, number string, in SubscriptionInput, ro ...RequestOption) (*SubscriptionOut, error) {
+	urlPath, err := expandPath("/api/v1/projects/{org}/{project}/proposals/{number}/subscription", "org", org, "project", project, "number", number)
+	if err != nil {
+		return nil, err
+	}
+	var result SubscriptionOut
+	if err := s.c.do(ctx, "PUT", urlPath, nil, in, &result, ro); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 // Update: Cambiar el título o la descripción.
@@ -7275,6 +7397,8 @@ type DiscussionsListOptions struct {
 	Category string
 	// Solo abiertas o cerradas.
 	State string
+	// Solo las cerradas con ese motivo.
+	StateReason string
 	// Texto en el título.
 	Q string
 	// Solo las que llevan esa etiqueta del proyecto, por su nombre.
@@ -7295,6 +7419,7 @@ func (s *DiscussionsService) List(ctx context.Context, org, project string, opts
 	if opts != nil {
 		setQuery(query, "category", opts.Category)
 		setQuery(query, "state", opts.State)
+		setQuery(query, "state_reason", opts.StateReason)
 		setQuery(query, "q", opts.Q)
 		setQuery(query, "label", opts.Label)
 	}
@@ -7354,7 +7479,7 @@ func (s *DiscussionsService) SetSubscription(ctx context.Context, org, project, 
 
 // Update: Cerrar, reabrir o marcar la respuesta.
 //
-// `state` (abierta o cerrada) y `answer_comment_id` (solo en preguntas; vacío la quita). Quien la abrió o quien modera. Quien no modera no reabre una bloqueada ni una que cerró otra persona (403 `locked`).
+// `state` (abierta o cerrada) y `answer_comment_id` (solo en preguntas; vacío la quita). Quien la abrió o quien modera. Al cerrar, `state_reason` (resolved, outdated o duplicate) es opcional; duplicate pide `duplicate_of`, el número de otra discusión del proyecto que puedas ver. Cerrar una ya cerrada no cambia su motivo y reabrir lo quita. Quien no modera no reabre una bloqueada ni una que cerró otra persona (403 `locked`).
 //
 // PATCH /api/v1/projects/{org}/{project}/discussions/{number}. Permiso del token: `project.comment`.
 func (s *DiscussionsService) Update(ctx context.Context, org, project, number string, in DiscussionPatch, ro ...RequestOption) (*Discussion, error) {

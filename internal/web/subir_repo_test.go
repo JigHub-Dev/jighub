@@ -176,25 +176,25 @@ func (e *env) getWith(t *testing.T, path string, cookies []*http.Cookie) *httpte
 
 const jigdOpen = "https://jigd.ejemplo.dev"
 
-func importForm(address, name string) url.Values {
-	return url.Values{"org": {"equipo"}, "url": {address}, "nombre": {name}, "visibilidad": {"private"}}
+func uploadForm(address, name string) url.Values {
+	return url.Values{"org": {"equipo"}, "subir_repo": {"1"}, "url": {address}, "nombre": {name}, "visibilidad": {"private"}}
 }
 
-// Sin importar y con jig abierto por red, /importar crea el proyecto vacío y los primeros pasos enseñan el clone y la subida. El
-// servidor no se conecta a la dirección ni la guarda.
+// Sin importar y con jig abierto por red, «Nuevo proyecto» crea el proyecto vacío y los primeros pasos enseñan el clone y la
+// subida. El servidor no se conecta a la dirección ni la guarda.
 func TestImportarApagadoCreaVacioYEnsenaLosPasos(t *testing.T) {
 	var hits atomic.Int32
 	remote := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
 	defer remote.Close()
 	e, jd := newImportOffEnv(t, jigdOpen)
 
-	form := expect(t, e.get(t, "/importar"), 200, "Traer tu repositorio", `name="url"`, `name="nombre"`, `name="org"`, `name="visibilidad"`)
+	form := expect(t, e.get(t, "/nuevo"), 200, "Voy a subir un repositorio que ya tengo", `name="url"`, `name="nombre"`, `name="org"`, `name="visibilidad"`)
 	if strings.Contains(form, `name="token"`) || strings.Contains(form, "se abrirá pronto") {
-		t.Error("el formulario sigue siendo el de importar")
+		t.Error("el formulario pide lo de importar")
 	}
 
 	address := remote.URL + "/acme/tienda.git"
-	w := e.cpost(t, "/importar", importForm(address, "tienda"))
+	w := e.cpost(t, "/nuevo", uploadForm(address, "tienda"))
 	const to = "/equipo/tienda/primeros-pasos?nuevo=1&subir=1#traer-repo"
 	if w.Code != 303 || w.Header().Get("Location") != to {
 		t.Fatalf("crear: %d %q %s", w.Code, w.Header().Get("Location"), body(w))
@@ -212,7 +212,7 @@ func TestImportarApagadoCreaVacioYEnsenaLosPasos(t *testing.T) {
 		t.Error("el clone va delante de los demás pasos")
 	}
 	// Sin dirección no hay paso de clonar.
-	w = e.cpost(t, "/importar", importForm("", "blog"))
+	w = e.cpost(t, "/nuevo", uploadForm("", "blog"))
 	if w.Code != 303 {
 		t.Fatalf("sin dirección: %d %s", w.Code, body(w))
 	}
@@ -220,11 +220,11 @@ func TestImportarApagadoCreaVacioYEnsenaLosPasos(t *testing.T) {
 		t.Error("sin dirección no se enseña un clone")
 	}
 	// Lo que una consola interpretaría va entre comillas.
-	w = e.cpost(t, "/importar", importForm("https://git.example.com/~ana/web", "web"))
+	w = e.cpost(t, "/nuevo", uploadForm("https://git.example.com/~ana/web", "web"))
 	expect(t, e.getWith(t, "/equipo/web/primeros-pasos", w.Result().Cookies()), 200, "git clone &#39;https://git.example.com/~ana/web&#39;")
 	// Las mismas comprobaciones que al crear: nombre repetido, sin nombre y organización ajena.
-	for _, f := range []url.Values{importForm("", "tienda"), importForm("", ""), {"org": {"no-existe"}, "nombre": {"otro"}}} {
-		if w := e.cpost(t, "/importar", f); w.Code != 422 {
+	for _, f := range []url.Values{uploadForm("", "tienda"), uploadForm("", ""), {"org": {"no-existe"}, "subir_repo": {"1"}, "nombre": {"otro"}}} {
+		if w := e.cpost(t, "/nuevo", f); w.Code != 422 {
 			t.Errorf("%v: %d", f, w.Code)
 		}
 	}
@@ -232,7 +232,7 @@ func TestImportarApagadoCreaVacioYEnsenaLosPasos(t *testing.T) {
 		t.Errorf("el servidor llamó %d veces a la dirección pegada", n)
 	}
 	// Enviado desde otro sitio no crea nada.
-	r := httptest.NewRequest(http.MethodPost, origin+"/importar", strings.NewReader(importForm("", "ajeno").Encode()))
+	r := httptest.NewRequest(http.MethodPost, origin+"/nuevo", strings.NewReader(uploadForm("", "ajeno").Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Origin", "https://otro.example")
 	r.AddCookie(e.cookie)
@@ -247,7 +247,7 @@ func TestImportarApagadoCreaVacioYEnsenaLosPasos(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.sessionFor(t, other.ID)
-	if w := e.cpost(t, "/importar", importForm("", "colado")); w.Code != http.StatusForbidden {
+	if w := e.cpost(t, "/nuevo", uploadForm("", "colado")); w.Code != http.StatusForbidden {
 		t.Errorf("sin permiso: %d", w.Code)
 	}
 	_, foreign := jd.files["ajeno"]
@@ -284,11 +284,16 @@ func TestImportarApagadoNoRepiteDireccionesConClave(t *testing.T) {
 			for _, cookie := range []*http.Cookie{e.cookie, unconfirmed} {
 				session := e.cookie
 				e.cookie = cookie
-				f := importForm(address, "app")
+				f := uploadForm(address, "app")
 				f.Set("visibilidad", vis)
-				f.Set("token", secret) // de una página abierta cuando importar estaba encendido
-				w := e.cpost(t, "/importar", f)
+				w := e.cpost(t, "/nuevo", f)
+				// Una página de importar abierta de antes manda además el token: se la lleva a /nuevo sin leer nada.
+				f.Set("token", secret)
+				old := e.cpost(t, "/importar", f)
 				e.cookie = session
+				if old.Code != 303 || old.Header().Get("Location") != "/nuevo" || strings.Contains(body(old)+strings.Join(old.Header().Values("Set-Cookie"), ";"), secret) {
+					t.Fatalf("página vieja (%s): %d %q", vis, old.Code, old.Header().Get("Location"))
+				}
 				b := body(w)
 				if w.Code != 422 || strings.Contains(b, secret) || w.Header().Get("Location") != "" || strings.Contains(strings.Join(w.Header().Values("Set-Cookie"), ";"), secret) {
 					t.Fatalf("%s (%s): %d, lo repite %v", strings.ReplaceAll(address, secret, "…"), vis, w.Code, strings.Contains(b, secret))
@@ -296,14 +301,17 @@ func TestImportarApagadoNoRepiteDireccionesConClave(t *testing.T) {
 			}
 		}
 	}
-	// Con una dirección buena, pública y sin confirmar, la confirmación no copia el token de una página vieja.
+	// Con una dirección buena, pública y sin confirmar, la confirmación la conserva.
 	session := e.cookie
 	e.cookie = unconfirmed
-	f := importForm("https://github.com/acme/app", "app")
+	f := uploadForm("https://github.com/acme/app", "app")
 	f.Set("visibilidad", "public")
-	f.Set("token", secret)
-	if b := expect(t, e.cpost(t, "/importar", f), 200, pideConfirmar, `value="https://github.com/acme/app"`); strings.Contains(b, secret) || strings.Contains(b, `name="s.token"`) {
-		t.Error("la confirmación lleva el token")
+	expect(t, e.cpost(t, "/nuevo", f), 200, pideConfirmar, `value="https://github.com/acme/app"`, `subir_repo"`)
+	// Sin marcar la casilla, la dirección escondida ni se copia a la confirmación ni se guarda.
+	f.Del("subir_repo")
+	f.Set("url", "https://ana:"+secret+"@github.com/acme/app")
+	if b := expect(t, e.cpost(t, "/nuevo", f), 200, pideConfirmar); strings.Contains(b, secret) {
+		t.Error("la confirmación lleva la clave")
 	}
 	e.cookie = session
 	if strings.Contains(logs.String(), secret) {
@@ -325,7 +333,7 @@ func TestImportarApagadoNoDejaColarOrdenes(t *testing.T) {
 		"https://github.com/a/" + strings.Repeat("x", 500),
 	}
 	for _, address := range bad {
-		w := e.cpost(t, "/importar", importForm(address, "app"))
+		w := e.cpost(t, "/nuevo", uploadForm(address, "app"))
 		if b := body(w); w.Code != 422 || !strings.Contains(b, "tiene que ser https") || w.Header().Get("Location") != "" {
 			t.Errorf("%q: %d", address, w.Code)
 		}
@@ -333,7 +341,7 @@ func TestImportarApagadoNoDejaColarOrdenes(t *testing.T) {
 	if len(jd.files) != 0 {
 		t.Fatalf("no debía crearse nada: %v", jd.files)
 	}
-	if w := e.cpost(t, "/importar", importForm("", "app")); w.Code != 303 {
+	if w := e.cpost(t, "/nuevo", uploadForm("", "app")); w.Code != 303 {
 		t.Fatalf("crear: %d %s", w.Code, body(w))
 	}
 	for _, address := range []string{"https://github.com/a/b;id", "-oProxyCommand=id", "https://ana:clave@github.com/a/b"} {
@@ -344,8 +352,8 @@ func TestImportarApagadoNoDejaColarOrdenes(t *testing.T) {
 	}
 }
 
-// Con jig cerrado por red todo sigue como antes: /importar dice que llegará y no crea nada. Con jig abierto, migrar dice cómo traer
-// el código.
+// Con jig cerrado por red todo sigue como antes: /importar dice que llegará y no crea nada. Con jig abierto, /importar lleva a
+// /nuevo y migrar manda allí a traer el código.
 func TestImportarApagadoSegunJigPorRed(t *testing.T) {
 	for _, c := range []struct {
 		name, public string
@@ -354,18 +362,42 @@ func TestImportarApagadoSegunJigPorRed(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			e, jd := newImportOffEnv(t, c.public)
 			e.srv.SetMigrations(&migrate.Service{})
-			if b := expect(t, e.get(t, "/migrar/github"), 200); strings.Contains(b, `href="/importar"`) != c.open || strings.Contains(b, "Por ahora el código no se trae") == c.open {
+			if b := expect(t, e.get(t, "/migrar/github"), 200); strings.Contains(b, `<a href="/nuevo">súbelo desde tu computadora</a>`) != c.open || strings.Contains(b, "Por ahora el código no se trae") == c.open {
 				t.Error("lo que dice migrar no sigue a jig por red")
 			}
-			b := expect(t, e.get(t, "/importar"), 200)
-			if strings.Contains(b, onboarding.GitImportSoon) == c.open || strings.Contains(b, `action="/importar"`) != c.open {
-				t.Error("/importar no sigue a jig por red")
-			}
 			if c.open {
+				for from, to := range map[string]string{"/importar": "/nuevo", "/importar?org=equipo": "/nuevo?org=equipo"} {
+					if w := e.get(t, from); w.Code != 303 || w.Header().Get("Location") != to {
+						t.Errorf("%s: %d %q", from, w.Code, w.Header().Get("Location"))
+					}
+				}
 				return
 			}
-			if w := e.cpost(t, "/importar", importForm("https://github.com/a/b", "b")); w.Code != http.StatusForbidden || len(jd.files) != 0 {
+			if b := expect(t, e.get(t, "/importar"), 200, onboarding.GitImportSoon); strings.Contains(b, `action="/importar"`) {
+				t.Error("/importar ofrece un formulario")
+			}
+			if w := e.cpost(t, "/importar", uploadForm("https://github.com/a/b", "b")); w.Code != http.StatusForbidden || len(jd.files) != 0 {
 				t.Errorf("con jig cerrado no crea: %d %v", w.Code, jd.files)
+			}
+		})
+	}
+}
+
+// «Voy a subir un repositorio que ya tengo» es lo primero de /nuevo y sale marcada. Con jig cerrado por red no existe.
+func TestNuevoOfreceSubirPrimero(t *testing.T) {
+	for _, c := range []struct {
+		name, public string
+		open         bool
+	}{{"abierto", jigdOpen, true}, {"cerrado", "", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			e, _ := newImportOffEnv(t, c.public)
+			b := expect(t, e.get(t, "/nuevo"), 200, "Nuevo proyecto")
+			box := strings.Index(b, `name="subir_repo" value="1" checked`)
+			if (box >= 0) != c.open || strings.Contains(b, `name="url"`) != c.open {
+				t.Fatalf("casilla marcada en %d, abierto=%v", box, c.open)
+			}
+			if c.open && (box > strings.Index(b, `id="n-org"`) || box > strings.Index(b, `id="n-nombre"`) || box > strings.Index(b, `name="plantilla"`)) {
+				t.Error("no es la primera opción")
 			}
 		})
 	}

@@ -147,6 +147,7 @@ templ scimLink(org string) {
 		<p class="mut">Conecta Okta, Entra ID u otro proveedor para que cree, actualice y desactive a las personas y los equipos de la organización.</p>
 		<div class="form-acciones">
 			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Configurar SCIM", Href: "/orgs/" + org + "/seguridad/scim"})
+			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Levantar una baja", Href: "/orgs/" + org + "/seguridad/scim/bajas"})
 		</div>
 	</section>
 }

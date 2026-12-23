@@ -42,7 +42,7 @@ func TestPantallasConElIndiceDeRutasVacio(t *testing.T) {
 	lastJigd.mu.Lock()
 	lastJigd.noShow = false
 	lastJigd.mu.Unlock()
-	time.Sleep(3 * time.Second) // caducan las memorias cortas (rutas, estado y paleta)
+	e.srv.AdvanceCacheForTest(3 * time.Second) // caducan las memorias cortas (rutas, estado y paleta)
 	if b := expect(t, e.get(t, "/equipo/jig/historia/a.go"), 200, "rompe una prueba", "primero"); strings.Contains(b, "se está armando") {
 		t.Error("con el índice lleno la historia no puede decir que se está armando")
 	}

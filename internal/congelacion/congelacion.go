@@ -2,8 +2,10 @@
 // (docs/diseno/VENTANAS-DE-CONGELACION.md). jighub no decide los lands, los decide jigd, así que frena por dos sitios:
 //
 //   - lo que entra por jighub (web y API): la puerta de internal/jigd pregunta a Frozen, con el tronco;
-//   - lo que entra con `jig` desde una máquina: solo si la ventana es de todo el proyecto, Freno deja el token sin `land`. El
-//     alcance de jigd es por proyecto, así que la de un solo tronco ahí no se puede frenar, y la pantalla lo dice.
+//   - lo que entra con `jig` desde una máquina: si jigd anuncia `freeze_windows`, lo frena jig, al que se le pasan las
+//     ventanas (jig.go). Además, si la ventana es de todo el proyecto, Freno deja el token sin `land` (o solo con el de los
+//     troncos de las propuestas, si jig los deja fuera); si es de un tronco, Troncos (troncos.go) da `land` solo en los demás,
+//     cuando jigd lo entiende. Sin nada de eso la pantalla dice que no se frena.
 //
 // Saltársela es abrir un pase: lo abre desde la web una persona elegida al poner la ventana, con un motivo, y dura una hora.
 package congelacion
@@ -14,6 +16,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -58,6 +61,9 @@ type Window struct {
 	// ExemptHandles y Passes los rellena List.
 	ExemptHandles []string
 	Passes        []Pass
+	// Jig dice que jig ya la aplica; Pending, que la tiene que aplicar y aún no la tiene tal cual; JigError, por qué no la aceptó.
+	Jig, Pending bool
+	JigError     string
 }
 
 // Pass es un pase abierto para saltarse una ventana.
@@ -66,6 +72,8 @@ type Pass struct {
 	Reason  string
 	Created time.Time
 	Expires time.Time
+	// Pending lo rellena OpenPass: jig aplica las ventanas y aún no sabe de este pase.
+	Pending bool
 }
 
 // Active dice si rige en t.
@@ -95,7 +103,12 @@ type Service struct {
 	TrunkNames func(ctx context.Context, jigdProject string) ([]string, error)
 	// ByNetwork: jighub habla con jig por red, así que el token sin `land` también frena a `jig`.
 	ByNetwork bool
-	Now       func() time.Time
+	// Jig es a quien se le pasan las ventanas (jig.go). nil: solo jighub.
+	Jig Jigd
+	// TrunkScope dice si jigd entiende `land:<tronco>` (jigd.Client.LandTrunkScope). nil: no.
+	TrunkScope func(ctx context.Context) (bool, error)
+	Now        func() time.Time
+	locks      sync.Map // un candado por proyecto para lo que se manda a jig
 }
 
 // New crea el servicio.
@@ -114,6 +127,8 @@ type match struct {
 	Window
 	projectID, orgID uuid.UUID
 	pass             *string // motivo del pase abierto de quien pregunta
+	noPass           bool    // un pase no serviría (PassUseless): no se ofrece
+	proposals        bool    // es de todo el proyecto y deja subir versiones de propuestas (ProposalsOpen)
 }
 
 // stops dice si la ventana frena a actor: solo la pasa una persona con un pase abierto.
@@ -129,7 +144,10 @@ func (m match) message(actor authz.Actor, now time.Time) string {
 		when = " se congela el " + When(m.Starts) + " y sigue así hasta el " + When(m.Ends)
 	}
 	msg := fmt.Sprintf("%s%s. Motivo: %s.", what, when, strings.TrimRight(m.Reason, ". "))
-	if actor.IsHuman() && slices.Contains(m.Exempt, actor.ID) {
+	if m.proposals {
+		msg += proposalsNote
+	}
+	if !m.noPass && actor.IsHuman() && slices.Contains(m.Exempt, actor.ID) {
 		msg += " Puedes saltártela: abre un pase, con tu motivo, en la página Congelación del proyecto."
 	}
 	return msg
@@ -177,6 +195,8 @@ func (s *Service) Frozen(ctx context.Context, jigdProject, trunk, op string) (st
 	}
 	for _, m := range found {
 		if m.stops(actor) {
+			m.noPass = s.PassUseless(ctx)
+			m.proposals = m.Trunk == "" && s.ProposalsOpen(ctx)
 			if op != "" {
 				s.note(ctx, m, actor, audit.FreezeBlocked, audit.Denied, trunk, op)
 			}
@@ -191,8 +211,9 @@ func (s *Service) Frozen(ctx context.Context, jigdProject, trunk, op string) (st
 	return "", nil
 }
 
-// Freno es la ventana de todo el proyecto en la puerta de entrada (internal/tokens): quien no tenga pase no recibe `land`. Cuenta
-// la que empieza antes de que caduque el token que se va a firmar.
+// Freno es la ventana de todo el proyecto en la puerta de entrada (internal/tokens): quien no tenga pase no recibe `land`, salvo
+// el de los troncos de las propuestas cuando jig los deja fuera. Cuenta la que empieza antes de que caduque el token que se va a
+// firmar.
 func (s *Service) Freno() tokens.Freno {
 	return func(ctx context.Context, actor authz.Actor, p store.Project, ahora time.Time) (*tokens.Veto, error) {
 		found, err := s.matches(ctx, `w.project_id = $5`, p.ID, "", actor, ahora, ahora.Add(tokens.AccessTTL))
@@ -201,7 +222,8 @@ func (s *Service) Freno() tokens.Freno {
 		}
 		for _, m := range found {
 			if m.stops(actor) {
-				return &tokens.Veto{Motivo: m.message(actor, ahora), Hasta: m.Ends}, nil
+				m.noPass, m.proposals = s.PassUseless(ctx), s.ProposalsOpen(ctx)
+				return &tokens.Veto{Motivo: m.message(actor, ahora), Hasta: m.Ends, DejaPropuestas: m.proposals}, nil
 			}
 		}
 		return nil, nil
@@ -215,15 +237,20 @@ func (s *Service) Freno() tokens.Freno {
 func (s *Service) List(ctx context.Context, projectID uuid.UUID) ([]Window, error) {
 	now := s.Now()
 	rows, err := s.db().Query(ctx, `SELECT w.id, w.trunk, w.starts_at, w.ends_at, w.reason, w.exempt, COALESCE(u.handle, ''),
-  ARRAY(SELECT e.handle FROM users e WHERE e.id = ANY(w.exempt) ORDER BY e.handle)::text[]
+  ARRAY(SELECT e.handle FROM users e WHERE e.id = ANY(w.exempt) ORDER BY e.handle)::text[], w.jig_id, w.jig_exempt, w.jig_error
 FROM freeze_windows w LEFT JOIN users u ON u.id = w.created_by
 WHERE w.project_id = $1 AND w.cancelled_at IS NULL AND w.ends_at > $2 ORDER BY w.starts_at, w.id`, projectID, now)
 	if err != nil {
 		return nil, err
 	}
+	// Lo que jig tiene de cada una, hasta saber los pases.
+	jigIDs, jigExempt := map[uuid.UUID]*int64{}, map[uuid.UUID][]string{}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Window, error) {
 		var w Window
-		err := r.Scan(&w.ID, &w.Trunk, &w.Starts, &w.Ends, &w.Reason, &w.Exempt, &w.CreatedBy, &w.ExemptHandles)
+		var id *int64
+		var exempt []string
+		err := r.Scan(&w.ID, &w.Trunk, &w.Starts, &w.Ends, &w.Reason, &w.Exempt, &w.CreatedBy, &w.ExemptHandles, &id, &exempt, &w.JigError)
+		jigIDs[w.ID], jigExempt[w.ID] = id, exempt
 		return w, err
 	})
 	if err != nil || len(out) == 0 {
@@ -246,7 +273,28 @@ WHERE f.project_id = $1 AND f.expires_at > $2 ORDER BY f.created_at`, projectID,
 			out[i].Passes = append(out[i].Passes, p)
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if s.Enforcement(ctx) == OnlyJighub {
+		for i := range out {
+			out[i].JigError = ""
+		}
+		return out, nil
+	}
+	for i, w := range out {
+		passes := []string{}
+		if s.ByNetwork {
+			for _, p := range w.Passes {
+				if !slices.Contains(passes, p.Handle) {
+					passes = append(passes, p.Handle)
+				}
+			}
+		}
+		out[i].Jig = jigIDs[w.ID] != nil && sameSet(jigExempt[w.ID], passes)
+		out[i].Pending = !out[i].Jig
+	}
+	return out, nil
 }
 
 // Notice es la ventana de la que hay que avisar: una que rige (antes la de todo el proyecto) o, si no, la primera que empieza
@@ -404,6 +452,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, p.ID, w.Trunk, w.Starts, w.En
 	if err != nil {
 		return Window{}, err
 	}
+	w.Jig, w.Pending = s.push(ctx, p.ID, w.ID)
 	return w, nil
 }
 
@@ -413,9 +462,9 @@ func (s *Service) End(ctx context.Context, c accounts.Caller, p store.Project, i
 		return refuse(accounts.KindForbidden, onlyManagers)
 	}
 	now := s.Now().UTC()
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var trunk, reason string
-		err := tx.QueryRow(ctx, `UPDATE freeze_windows SET cancelled_at = $3, cancelled_by = $4
+		err := tx.QueryRow(ctx, `UPDATE freeze_windows SET cancelled_at = $3, cancelled_by = $4, jig_removing = true
 WHERE id = $1 AND project_id = $2 AND cancelled_at IS NULL AND ends_at > $3 RETURNING trunk, reason`, id, p.ID, now, c.Actor.ID).Scan(&trunk, &reason)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return refuse(accounts.KindNotFound, "Esa ventana no existe, ya acabó o ya la quitaron.")
@@ -426,6 +475,10 @@ WHERE id = $1 AND project_id = $2 AND cancelled_at IS NULL AND ends_at > $3 RETU
 		return audit.Write(ctx, store.New(tx), audit.Event{OrgID: &p.OrgID, Action: audit.FreezeEnded, ResourceKind: "project",
 			ResourceID: p.ID.String(), IP: c.IP, Detail: map[string]any{"ventana": id.String(), "tronco": trunk, "motivo": reason}}.By(c.Actor))
 	})
+	if err == nil {
+		s.push(ctx, p.ID, id)
+	}
+	return err
 }
 
 // OpenPass abre el pase de quien llama para la ventana id: una persona de la excepción, con su sesión en la web y un motivo.
@@ -433,6 +486,9 @@ func (s *Service) OpenPass(ctx context.Context, c accounts.Caller, p store.Proje
 	reason, err := cleanReason(why)
 	if err != nil {
 		return Pass{}, refuse(accounts.KindInvalid, "Escribe por qué te saltas la congelación (hasta %d caracteres): queda apuntado.", MaxReason)
+	}
+	if s.PassUseless(ctx) {
+		return Pass{}, refuse(accounts.KindConflict, "Esta instalación habla con jig por su socket local, donde jig no distingue a las personas: un pase no dejaría entrar nada. Para dejar entrar algo hay que quitar la ventana.")
 	}
 	now := s.Now().UTC()
 	out := Pass{Handle: c.Actor.Handle, Reason: reason, Created: now}
@@ -472,5 +528,6 @@ VALUES ($1, $2, $3, $4, $5, $6)`, p.ID, id, c.Actor.ID, reason, now, out.Expires
 	if err != nil {
 		return Pass{}, err
 	}
+	_, out.Pending = s.push(ctx, p.ID, id)
 	return out, nil
 }

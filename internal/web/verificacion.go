@@ -349,6 +349,8 @@ func reasonLabel(r string) string {
 		return "el tronco avanzaba demasiado rápido para revertir"
 	case "auto_revert_off":
 		return "la reversión automática está apagada"
+	case "frozen":
+		return "el tronco está congelado y deshacer el cambio espera a una persona"
 	case "tests_failed", "failed":
 		return "las pruebas fallaron"
 	}

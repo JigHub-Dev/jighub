@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -71,10 +73,22 @@ func TestEditorChecksPermissionBeforeReadingTheBody(t *testing.T) {
 // 500: el tope por IP (600 por minuto, seguridad.go) no llega a saltar, así que el 429 es el de la persona, venga de donde venga.
 func TestEditorLimitsEveryActionBeforeReadingTheBody(t *testing.T) {
 	e, _ := newEdEnv(t)
-	for i := 0; i < 720; i++ {
-		if w := e.postEditorFrom(fmt.Sprintf("198.51.100.%d", 1+i/500), &espia{r: strings.NewReader("x")}, "text/plain"); w.Code != http.StatusUnsupportedMediaType {
-			t.Fatalf("envío %d: %d", i, w.Code)
-		}
+	// Varios a la vez: el tope cuenta envíos, no el orden en que llegan, y el 721 va solo, después de todos.
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for i := int(next.Add(1)) - 1; i < 720; i = int(next.Add(1)) - 1 {
+				if w := e.postEditorFrom(fmt.Sprintf("198.51.100.%d", 1+i/500), &espia{r: strings.NewReader("x")}, "text/plain"); w.Code != http.StatusUnsupportedMediaType {
+					t.Errorf("envío %d: %d", i, w.Code)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if t.Failed() {
+		return
 	}
 	body := &espia{r: strings.NewReader("accion=editar&contenido=" + strings.Repeat("A", 2<<20))}
 	w := e.postEditorFrom("198.51.100.200", body, "application/x-www-form-urlencoded")

@@ -58,6 +58,7 @@ import (
 	"jighub/internal/mantenimiento"
 	"jighub/internal/md"
 	"jighub/internal/migrate"
+	"jighub/internal/nombres"
 	"jighub/internal/notify"
 	"jighub/internal/oauthsrv"
 	"jighub/internal/obs"
@@ -80,6 +81,7 @@ import (
 	"jighub/internal/tokens"
 	"jighub/internal/tope"
 	"jighub/internal/topesagente"
+	"jighub/internal/trafico"
 	"jighub/internal/trunks"
 	"jighub/internal/twofactor"
 	"jighub/internal/web/ui"
@@ -136,6 +138,7 @@ type Server struct {
 	leader       func() bool              // este proceso hace el mantenimiento (SetLeader); nil: es el único
 	jigNames     atomic.Pointer[[]string] // los proyectos de jig según la última comparación buena
 	apagado      apagado                  // drenado al apagarse (apagado.go)
+	traffic      *trafico.Counter         // visitas sin volcar (trafico.go); nil: JIGHUB_TRAFFIC=off
 	conv         *conv.Service
 	wiki         *wiki.Service
 	unsubKey     []byte // firma los enlaces de baja del correo (avisos_baja.go)
@@ -230,6 +233,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	az := authz.New(q)
 	acc := accounts.New(pool, az)
 	acc.OpenOrgCreation = cfg.OpenOrgs
+	acc.InstallOrg = cfg.OrgSlug
 	acc.Purged = purgados.In(cfg.DataDir) // las imágenes de una cuenta borrada tampoco vuelven al restaurar
 	if cfg.Mode == config.ModeCloud {     // sin planes no hay topes que multiplicar
 		acc.FreeOrgs = cfg.FreeOrgsPerPerson
@@ -310,7 +314,28 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	acc.Sink = jigdVisibility{jd: jd, forget: s.forgetJig}
 	acc.OnDoubt = s.notifyDoubt
 	exch.Frenos = append(exch.Frenos, tokens.FrenoHorario(q)) // docs/diseno/HORARIOS-DE-AGENTES.md
-	s.wireFreeze(pool, jd)                                    // docs/diseno/VENTANAS-DE-CONGELACION.md
+	// Troncos (internal/tokens/troncos.go): agentes limitados a unos. Una congelación de un solo tronco se suma a esta lista.
+	exch.Troncos = append(exch.Troncos, tokens.ReglaAgente(q))
+	if jd != nil {
+		exch.TrunkScope = jd.LandTrunkScope
+		exch.JigTrunks = func(ctx context.Context, project string) ([]string, error) {
+			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			res, err := jd.Trunks(jigd.WithTrunk(ctx, ""), project)
+			if err != nil {
+				return nil, err
+			}
+			var open []string
+			for _, t := range res.Trunks {
+				if !t.IsClosed() {
+					open = append(open, t.Name)
+				}
+			}
+			return open, nil
+		}
+		jd.RequireTrunk(exch.TroncoCerrado)
+	}
+	s.wireFreeze(pool, jd) // docs/diseno/VENTANAS-DE-CONGELACION.md
 	s.api.SetEntryGate(exch)
 	exch.JigdProjects = s.jigProjects // lo que dijo la última comparación: canjear no llama a jig
 	s.descargas.maxTotal, s.descargas.maxBytes = cfg.MaxDownloads, cfg.DownloadMaxMB<<20
@@ -383,7 +408,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	s.analysis = &analysis.Service{Q: q, Pool: pool, Room: s.space.Fits, Checks: s.checks, OnAlert: s.bridge.AnalysisAlert} // tras wireChecks y wireWebhooks
 	s.taskSecrets = tasks.NewSecrets(pool, q, az, master)
 	s.wireTaskRuns()
-	s.api.SetTools(api.Tools{JD: jd, Conv: s.conv, Labels: s.labels, Reviews: s.reviews, Webhooks: s.hooks, Deps: s.deps, Analysis: s.analysis, AnalysisPerHour: cfg.AnalysisUploadsPerHour, AuditStreams: s.envio, OnApproval: s.approvalDecided, OnRevert: s.forgetReverted, Space: s.space, OnCommit: s.forgetReverted, OnGraft: s.forgetCarried, IndexSymbols: s.enqueueSymbols, IndexText: s.enqueueMissingText, SearchDB: pool})
+	s.api.SetTools(api.Tools{JD: jd, Conv: s.conv, Labels: s.labels, Reviews: s.reviews, Webhooks: s.hooks, Deps: s.deps, Analysis: s.analysis, AnalysisPerHour: cfg.AnalysisUploadsPerHour, AuditStreams: s.envio, OnApproval: s.approvalDecided, OnRevert: s.forgetReverted, MentionText: s.MentionText, Space: s.space, OnCommit: s.forgetReverted, OnGraft: s.forgetCarried, IndexSymbols: s.enqueueSymbols, IndexText: s.enqueueMissingText, SearchDB: pool})
 	s.api.SetFragments(s.frags(), s.fragmentCommented)
 	s.api.SetPackages(s.apiPaquetes())
 	s.api.SetIssueFiles(s.issueFileTools())
@@ -393,13 +418,16 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	if s.sites != nil {
 		s.api.SetSites(api.SiteTools{URL: s.siteURL, Withdrawn: s.siteWithdrawn, FolderCheck: s.siteFolderCheck})
 	}
+	if cfg.Traffic {
+		s.traffic = trafico.New()
+	}
 	s.routes()
 	return s, nil
 }
 
 // Handler devuelve el manejador raíz con sus capas de seguridad y registro.
 func (s *Server) Handler() http.Handler {
-	return obs.WithRequestIDMiddleware(s.clientAddr(s.logging(s.sitesFirst(compress(htmxOnlyPages(keepTyped(s.security(s.recoverer(s.dbGuard(s.gate.Wrap(s.withSession(s.guard(s.ssoScoped(s.scope(s.withActor(s.sameOrigin(s.diskGate(s.termsGate(s.uploadGate(s.withPhotos(s.withClosing(http.HandlerFunc(s.dispatch)))))))))))))))))))))))
+	return obs.WithRequestIDMiddleware(s.clientAddr(s.logging(s.sitesFirst(compress(htmxOnlyPages(keepTyped(s.security(s.recoverer(s.dbGuard(s.gate.Wrap(s.withSession(s.guard(s.ssoScoped(s.scope(s.withActor(s.sameOrigin(s.diskGate(s.uploadGate(s.withPhotos(s.withClosing(http.HandlerFunc(s.dispatch))))))))))))))))))))))
 }
 
 // reserved son los primeros segmentos de ruta que no son una organización.
@@ -420,6 +448,9 @@ var reserved = map[string]bool{
 }
 
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
+	if s.followRenamed(w, r) { // direcciones de una organización o una cuenta que cambió de nombre (renombrar.go)
+		return
+	}
 	seg := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)[0]
 	if reserved[seg] {
 		if s.unknownPage(r) { // una dirección mal escrita en un navegador no acaba en el «404 page not found» de Go
@@ -916,6 +947,11 @@ func (s *Server) project(h func(http.ResponseWriter, *http.Request, ProjectRef, 
 			s.notFound(w, r) // lo privado responde como lo que no existe, con sesión y sin ella
 			return
 		}
+		// Escrito con otras mayúsculas: a la forma guardada. Solo al leer y solo a quien ya puede ver el proyecto.
+		if to, ok := writtenPath(r, ProjectRef{Org: org, Project: p}); ok {
+			http.Redirect(w, r, to, http.StatusFound)
+			return
+		}
 		// Sección apagada: ni se lee ni se escribe. Va después de canView, así quien no ve el proyecto recibe lo de siempre.
 		if sec, off := secciones.FirstOff(p, secciones.Web(r.Pattern)); off {
 			s.sectionOff(w, r, sec)
@@ -945,8 +981,30 @@ func (s *Server) project(h func(http.ResponseWriter, *http.Request, ProjectRef, 
 		if p.Visibility != authz.VisPublic {
 			w = &sinGuardar{ResponseWriter: w}
 		}
+		w, counted := s.countVisit(w, r, ref, up)
 		h(w, r.WithContext(context.WithValue(r.Context(), claveProyecto{}, ref)), ref, up) // de qué carriles se habla (responsables.go)
+		counted()                                                                          // la visita, si se sirvió la página (trafico.go)
 	}
+}
+
+// writtenPath es la dirección de la petición con el nombre del proyecto como está guardado, si es un GET que lo escribe de otra
+// manera. No es permanente: el dueño puede cambiar las mayúsculas y un 301 guardado haría un bucle.
+func writtenPath(r *http.Request, ref ProjectRef) (string, bool) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead || r.PathValue("proj") == ref.Project.Slug {
+		return "", false
+	}
+	seg := strings.SplitN(r.URL.EscapedPath(), "/", 4) // "", organización, proyecto, resto
+	if len(seg) < 3 {
+		return "", false
+	}
+	to := ref.Base()
+	if len(seg) == 4 {
+		to += "/" + seg[3]
+	}
+	if r.URL.RawQuery != "" {
+		to += "?" + r.URL.RawQuery
+	}
+	return to, true
 }
 
 // forgetJig olvida todo lo leído de jig que este proceso guarda.
@@ -1002,17 +1060,22 @@ func (s *Server) syncProjects(ctx context.Context) error {
 		if err != nil {
 			return struct{}{}, err
 		}
-		for _, n := range slices.Concat(reserved, importing, moved) {
-			skip[n] = true
+		// Lo borrado del todo que un respaldo de jig trajo de vuelta se está volviendo a borrar: no se registra otra vez.
+		gone, err := s.deletedInJig(ctx)
+		if err != nil {
+			return struct{}{}, err
+		}
+		for _, n := range slices.Concat(reserved, importing, moved, gone) {
+			skip[nombres.Key(n)] = true
 		}
 		for _, p := range projects {
-			skip[p.JigdProject] = true
+			skip[nombres.Key(p.JigdProject)] = true
 			if p.OrgID == s.org.ID { // una fila desligada conserva su nombre corto: el proyecto nuevo de jig no cabe con él
-				skip[p.Slug] = true
+				skip[nombres.Key(p.Slug)] = true
 			}
 		}
 		for _, n := range list.Projects {
-			if skip[n] {
+			if skip[nombres.Key(n)] {
 				continue
 			}
 			if _, err := s.q.EnsureProject(ctx, store.EnsureProjectParams{OrgID: s.org.ID, Slug: n, Name: n, JigdProject: n, Visibility: "private"}); err != nil {
@@ -1036,6 +1099,7 @@ func (s *Server) Bootstrap(ctx context.Context) {
 		slog.Error("no se pudieron cerrar las sesiones del SSO que ya no sirve", "error", err)
 	}
 	s.accounts.RefreshHeld(ctx) // antes de atender: lo que quedó en duda sigue sin tocarse
+	s.accounts.EnsurePersonalSpaces(ctx)
 	// Antes de atender: en la nube no queda ningún plan de pago conseguido sin pagar.
 	if _, err := s.billing.RevokeUnpaid(ctx); err != nil {
 		slog.Error("no se pudieron retirar los planes de pago sin cobro", "error", err)

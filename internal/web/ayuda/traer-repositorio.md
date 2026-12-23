@@ -11,7 +11,7 @@ Si tu código está en un repositorio de git en tu computadora, puedes subirlo c
 ## Antes: un proyecto sin archivos
 
 1. Abre [Nuevo proyecto](/nuevo).
-2. Marca **Voy a subir un repositorio que ya tengo**. El proyecto nace sin plantilla, README, `.gitignore`, `jig.toml` ni licencia.
+2. Deja marcada **Voy a subir un repositorio que ya tengo** (la primera casilla). El proyecto nace sin plantilla, README, `.gitignore`, `jig.toml` ni licencia.
 3. Al crearlo salen las órdenes con su nombre.
 
 Sube el repositorio antes de crear o subir nada desde la web: en cuanto el proyecto tiene un archivo o un cambio, ya no se puede.
@@ -34,8 +34,7 @@ La historia subida no manda avisos ni webhooks por cada confirmación, ni cierra
 
 ## Límites
 
-- Lo que se envía pesa como mucho 256 MB.
-- Entran como mucho 10 000 confirmaciones por subida.
+- {{topes}}
 - Todo se comprueba antes de que entre nada. Si un solo cambio toca algo que pide la aprobación de una persona, o una ruta bloqueada como `.env`, se rechaza la subida entera.
 - No vale un clon superficial: trae antes su historia con `git fetch --unshallow`.
 
@@ -48,3 +47,4 @@ Si la subida se corta cuando ya están entrando cambios, repite la misma orden: 
 - **El mismo error con un proyecto que no es nuevo**: ese nombre no existe en jighub o no tienes permiso en él. [Créalo primero en jighub](/nuevo) o copia la orden de sus primeros pasos. `jig git upload` no crea proyectos.
 - **`needs_approval`**: algún cambio pide la aprobación de una persona. Sácalo de la historia y entra ese cambio después.
 - **`too_many_commits`**: hay más de 10 000 confirmaciones. Súbelas por partes.
+- **`too_many_entries`** o **`files_per_project`**: hay más archivos de los que admite un proyecto. Cuenta cualquier confirmación de la historia, no solo la última. El mensaje dice el tope, pero no cuántos traes: cuéntalos con `git ls-files | wc -l`.

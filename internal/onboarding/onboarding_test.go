@@ -246,7 +246,7 @@ func TestValidateName(t *testing.T) {
 			t.Errorf("%q debía valer: %v", ok, err)
 		}
 	}
-	for bad, want := range map[string]string{"": "Falta", "a:b": "«:»", ".oculto": "punto", "Mayus": "minúsculas", "con espacio": "letras", "ñandú": "letras", strings.Repeat("a", 62): "hasta 61", "-x": "empieza"} {
+	for bad, want := range map[string]string{"": "Falta", "a:b": "«:»", ".oculto": "punto", "con espacio": "letras", "ñandú": "letras", strings.Repeat("a", 62): "hasta 61", "-x": "empieza"} {
 		_, err := onboarding.ValidateName(bad)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: error %v, se esperaba que dijera %q", bad, err, want)

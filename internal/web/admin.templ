@@ -17,6 +17,7 @@ func adminTabs(active string) []ui.TabItem {
 		{Key: "importaciones", Label: "Importaciones", Href: "/admin/importaciones"},
 		{Key: "auditoria", Label: "Auditoría", Href: "/admin/auditoria"},
 		{Key: "respaldos", Label: "Respaldos", Href: "/admin/respaldos"},
+		{Key: "borrados", Label: "Borrados restaurados", Href: restoredPath},
 		{Key: "estado", Label: "Estado", Href: statusAdminPath},
 		{Key: "aviso", Label: "Aviso", Href: announceAdminPath},
 	}
@@ -452,9 +453,11 @@ templ adminUnapplied(counts string) {
 			<div>
 				<h2 id="ad-purga-t">Cosas eliminadas que esta base todavía tiene</h2>
 				<p>
-					La lista de lo eliminado tiene líneas sin aplicar ({ counts }). Con <code>JIGHUB_PURGA=contar</code> no se borra
-					nada: lo que haya vuelto con una restauración sigue guardado y a la vista. Arrancar con <code>JIGHUB_PURGA=borrar</code>
-					lo elimina, y además enciende el borrado de lo que su autor borró hace más de 30 días.
+					La lista de lo eliminado tiene líneas sin aplicar ({ counts }). No se ha borrado nada de eso: lo que haya vuelto
+					con una restauración está en cuarentena. Las cuentas no entran, las imágenes y los fragmentos no se sirven y un
+					proyecto con textos eliminados queda cerrado. Arrancar con <code>JIGHUB_PURGA=borrar</code> elimina lo que no sean
+					cuentas, y además enciende el borrado de lo que su autor borró hace más de 30 días. O decide uno a uno en
+					<a href="/admin/borrados-restaurados">Borrados restaurados</a>.
 				</p>
 			</div>
 		</section>

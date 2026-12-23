@@ -62,6 +62,7 @@ type Memory struct {
 	turns             []turn        // cuentas que esperan el grande, en orden de llegada
 	drain             int64         // lo que los trabajos corrientes dejan libre para el grande que espera sitio
 	freed             chan struct{} // se cierra y se renueva cada vez que alguien suelta
+	patience          time.Duration // lo que hace cola una petición; 0: memoryWait
 	busy, tooBig      atomic.Uint64
 	warned            atomic.Int64
 }
@@ -308,11 +309,33 @@ func (m *Memory) retake(r *reservation, got int64, huge bool) bool {
 // se cancela, el error del contexto. release se llama siempre que no haya error, y da igual llamarlo dos veces. El ctx devuelto
 // recuerda la reserva: pedir otra vez con él no toma nada.
 func (m *Memory) Reserve(ctx context.Context, bytes int64) (context.Context, func(), error) {
-	wait := memoryWait
+	wait := m.requestWait()
 	if _, known, _ := Who(ctx); !known {
 		wait = backgroundWait
 	}
 	return m.reserve(ctx, bytes, wait)
+}
+
+func (m *Memory) requestWait() time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.patience > 0 {
+		return m.patience
+	}
+	return memoryWait
+}
+
+// SetWaitForTest cambia lo que una petición hace cola sin memoria y devuelve cómo dejarlo. Solo para pruebas.
+func (m *Memory) SetWaitForTest(d time.Duration) (restore func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	old := m.patience
+	m.patience = d
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.patience = old
+	}
 }
 
 // ReserveWithin es Reserve con la espera que diga quien llama: para lo que alguien pidió a propósito y vale la pena aguardar

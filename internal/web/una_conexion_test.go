@@ -13,7 +13,9 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/accounts"
@@ -28,6 +30,26 @@ import (
 	"jighub/internal/web"
 )
 
+// hurriedKey marca la petición que hurried no deja esperar db.AcquireTimeout por cada conexión.
+type hurriedKey struct{}
+
+// hurried es el trazador de producción con un plazo más corto para las peticiones marcadas: esperar db.AcquireTimeout en cada
+// consulta de una página son 40 s. Solo acorta el plazo que ya puso producción: sin él, la petición se queda colgada igual.
+type hurried struct {
+	pgx.QueryTracer
+	pgxpool.AcquireTracer
+}
+
+func (h hurried) TraceAcquireStart(ctx context.Context, p *pgxpool.Pool, d pgxpool.TraceAcquireStartData) context.Context {
+	limited := h.AcquireTracer.TraceAcquireStart(ctx, p, d)
+	if end, ok := limited.Deadline(); !ok || time.Until(end) > db.AcquireTimeout || ctx.Value(hurriedKey{}) == nil {
+		return limited
+	}
+	short, cancel := context.WithTimeout(limited, 100*time.Millisecond)
+	context.AfterFunc(limited, cancel)
+	return short
+}
+
 // oneConnEnv es un entorno cuyo servidor tiene un pool de una conexión; lo que prepara la prueba va por otro. check falla si
 // la petición no dio want o si algo se quedó esperando conexión.
 func oneConnEnv(t *testing.T, jd *jigd.Client) (e *env, one *pgxpool.Pool, check func(string, *httptest.ResponseRecorder, int)) {
@@ -36,6 +58,8 @@ func oneConnEnv(t *testing.T, jd *jigd.Client) (e *env, one *pgxpool.Pool, check
 	wide := dbtest.Pool(t)
 	pc := wide.Config()
 	pc.MaxConns, pc.MinConns = 1, 0
+	tracer := db.Tracer()
+	pc.ConnConfig.Tracer = hurried{tracer, tracer.(pgxpool.AcquireTracer)}
 	one, err := pgxpool.NewWithConfig(ctx, pc)
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +124,11 @@ func TestEscribirConUnaSolaConexion(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer held.Release()
-	if w := e.get(t, "/equipo/jig/"); w.Code != http.StatusServiceUnavailable {
+	r := httptest.NewRequest(http.MethodGet, origin+"/equipo/jig/", nil).WithContext(context.WithValue(context.Background(), hurriedKey{}, true))
+	r.AddCookie(e.cookie)
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("sin conexión libre: %d, se esperaba 503", w.Code)
 	}
 }

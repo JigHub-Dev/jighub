@@ -315,6 +315,10 @@ func TestIssueImagenesDeUnaCuentaBorradaNoVuelven(t *testing.T) {
 		t.Fatalf("lista de lo eliminado: publicada %d, suelta %d, ajena %d", listed(publicada), listed(suelta), listed(deAna))
 	}
 
+	if w.count(t, `SELECT count(*) FROM purged_log WHERE line LIKE '% cuenta %' AND position((SELECT id::text FROM users WHERE deleted_at IS NOT NULL LIMIT 1) IN line) > 0`) != 1 {
+		t.Error("la baja no anotó la cuenta en la lista")
+	}
+
 	// La base vuelve a como estaba antes de la baja; la lista, que va fuera, no.
 	w.sql(t, `DELETE FROM issue_images`)
 	w.sql(t, `INSERT INTO issue_images SELECT * FROM respaldo`)

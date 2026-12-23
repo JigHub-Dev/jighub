@@ -313,7 +313,12 @@ templ heldPage(vm HeldVM) {
 								if f.OldPath != "" {
 									, antes <span class="mono">{ f.OldPath }</span>
 								}
-								<span class="mono">+{ strconv.Itoa(f.Added) } −{ strconv.Itoa(f.Removed) }</span>
+								if f.Similarity > 0 && f.Similarity < 100 {
+									, { strconv.Itoa(f.Similarity) } % en común
+								}
+								if !f.Uncounted {
+									<span class="mono">+{ strconv.Itoa(f.Added) } −{ strconv.Itoa(f.Removed) }</span>
+								}
 							</span>
 						</header>
 						<div class="caja-cuerpo">

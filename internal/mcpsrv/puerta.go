@@ -22,13 +22,20 @@ func (s *session) canLand(ctx context.Context, in canLandInput) (string, error) 
 		Reasons []struct {
 			Reason string `json:"reason"`
 		} `json:"reasons"`
-		Until *time.Time `json:"until"`
+		Until      *time.Time `json:"until"`
+		TrunkRules []struct {
+			Reason string `json:"reason"`
+		} `json:"trunk_rules"`
 	}
 	if err := s.get(ctx, base+"/land-status", &got); err != nil {
 		return "", err
 	}
 	if got.CanLand {
-		return "Sí: ahora puedes entrar cambios en " + in.Project + ".", nil
+		yes := "Sí: ahora puedes entrar cambios en " + in.Project + "."
+		for _, r := range got.TrunkRules {
+			yes += "\n- No en cualquier tronco: " + r.Reason
+		}
+		return yes, nil
 	}
 	var why []string
 	for _, r := range got.Reasons {

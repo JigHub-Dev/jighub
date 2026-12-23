@@ -9,11 +9,11 @@ SELECT * FROM projects WHERE id = $1 FOR UPDATE;
 SELECT (CASE
     WHEN EXISTS (SELECT 1 FROM projects o WHERE o.jigd_project = sqlc.arg(jigd_project)::text AND o.id <> sqlc.arg(project_id)::uuid)
         THEN 'compartido'
-    WHEN EXISTS (SELECT 1 FROM projects o WHERE o.org_id = sqlc.arg(destination)::uuid AND o.slug = sqlc.arg(slug)::text)
-        OR EXISTS (SELECT 1 FROM project_reservations v WHERE v.org_id = sqlc.arg(destination)::uuid AND v.slug = sqlc.arg(slug)::text AND v.expires_at > now())
-        OR EXISTS (SELECT 1 FROM project_imports i WHERE i.org_id = sqlc.arg(destination)::uuid AND i.slug = sqlc.arg(slug)::text
+    WHEN EXISTS (SELECT 1 FROM projects o WHERE o.org_id = sqlc.arg(destination)::uuid AND jighub_clave(o.slug) = jighub_clave(sqlc.arg(slug)::text))
+        OR EXISTS (SELECT 1 FROM project_reservations v WHERE v.org_id = sqlc.arg(destination)::uuid AND jighub_clave(v.slug) = jighub_clave(sqlc.arg(slug)::text) AND v.expires_at > now())
+        OR EXISTS (SELECT 1 FROM project_imports i WHERE i.org_id = sqlc.arg(destination)::uuid AND jighub_clave(i.slug) = jighub_clave(sqlc.arg(slug)::text)
                    AND i.state IN ('awaiting_key', 'queued', 'cloning', 'importing', 'registering'))
-        OR EXISTS (SELECT 1 FROM project_redirects r WHERE r.org_id = sqlc.arg(destination)::uuid AND r.slug = sqlc.arg(slug)::text
+        OR EXISTS (SELECT 1 FROM project_redirects r WHERE r.org_id = sqlc.arg(destination)::uuid AND jighub_clave(r.slug) = jighub_clave(sqlc.arg(slug)::text)
                    AND r.project_id IS DISTINCT FROM sqlc.arg(project_id)::uuid)
         THEN 'nombre'
     WHEN EXISTS (SELECT 1 FROM moderation_actions m WHERE m.project_id = sqlc.arg(project_id)::uuid AND m.undone_at IS NULL)
@@ -45,7 +45,7 @@ SELECT jighub_traspasar_proyecto(sqlc.arg(project_id)::uuid, sqlc.arg(origin)::u
 SELECT jighub_asentar_traspasos();
 
 -- name: GetProjectRedirect :one
-SELECT project_id FROM project_redirects WHERE org_id = $1 AND slug = $2;
+SELECT project_id FROM project_redirects WHERE org_id = sqlc.arg(org_id) AND jighub_clave(slug) = jighub_clave(sqlc.arg(slug)::text);
 
 -- name: ListRedirectSlugs :many
 SELECT slug FROM project_redirects WHERE org_id = $1;

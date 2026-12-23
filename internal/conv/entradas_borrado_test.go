@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -54,6 +55,7 @@ var otherTextQueries = map[string]string{
 	"BajaPreferencias":          "baja de la cuenta, pedida por su dueño: sus borradores",
 	"BajaPropuestas":            "baja de la cuenta, pedida por su dueño: el contenido que pagaba",
 	"BajaFirmas":                "baja de la cuenta: cambia la firma, no el texto",
+	"RenameSignatures":          "cambio de nombre de usuario: cambia el nombre copiado junto a lo que hizo, no el texto",
 	"UpdateCommentBody":         "edición: lo anterior queda en el historial",
 	"UpdateDescription":         "edición: lo anterior queda en el historial",
 	"SetImportedDescription":    "llena la descripción de lo que se importa",
@@ -163,11 +165,12 @@ func TestTodaEliminacionPideLaSegundaPersona(t *testing.T) {
 	t.Error("no existe conv.SecondPerson")
 }
 
-// Lo que vuelve a eliminar la lista no pide la segunda persona: solo lo puede llamar quien la aplica al arrancar.
+// Lo que vuelve a eliminar la lista no pide la segunda persona: solo lo puede llamar quien la aplica al arrancar, o quien
+// administra al confirmarlo en «Borrados restaurados».
 func TestVolverAEliminarSoloDesdeElArranque(t *testing.T) {
 	funcs, _ := readGo(t, "..", filepath.Join("..", "..", "cmd"))
 	calls := map[string]string{"ReapplyPurge": "web.reapplyPurge", "ReapplyTitle": "web.reapplyPurge", "ReapplyContent": "web.reapplyPurge",
-		"reapplyPurge": "web.ReapplyPurged", "ReapplyPurged": "main.serve"}
+		"reapplyPurge": "web.applyPurge", "applyPurge": "web.ReapplyPurged web.adminQuarantinePurge", "ReapplyPurged": "main.serve"}
 	seen := map[string]bool{}
 	for _, f := range funcs {
 		for name, only := range calls {
@@ -178,7 +181,7 @@ func TestVolverAEliminarSoloDesdeElArranque(t *testing.T) {
 			if dir == "jighub" {
 				dir = "main"
 			}
-			if got := dir + "." + f.name; got != only {
+			if got := dir + "." + f.name; !slices.Contains(strings.Fields(only), got) {
 				t.Errorf("%s llama a %s: elimina sin la segunda persona y solo lo aplica %s", got, name, only)
 			}
 			seen[name] = true

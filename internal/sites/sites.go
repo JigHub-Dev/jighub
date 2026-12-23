@@ -17,6 +17,8 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/net/publicsuffix"
+
+	"jighub/internal/nombres"
 )
 
 // Cuándo se publica: al entrar cada cambio o solo lo probado.
@@ -136,6 +138,7 @@ func HostLabel(requestHost, domain string) (label string, ours bool) {
 // ambiguo (o se pueda confundir con una vista previa o con un nombre reservado de DNS, con «--» en el tercer y cuarto
 // carácter) lleva los nombres recortados y una huella del proyecto, sin «--», así que las dos formas no chocan.
 func Label(org, project string, id uuid.UUID) string {
+	project = nombres.Key(project) // una etiqueta DNS no distingue mayúsculas
 	l := project + "--" + org
 	if plainPart.MatchString(project) && plainPart.MatchString(org) && !previewName.MatchString(project) &&
 		len(l) <= maxLabel && l[2:4] != "--" {

@@ -1,0 +1,27 @@
+[package]
+name = "jighubd"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "jighubd"
+path = "src/main.rs"
+
+[dependencies]
+jig-server.workspace = true
+jig-net.workspace = true
+jig-types.workspace = true
+jig-fs.workspace = true
+bytes.workspace = true
+http-body-util = { workspace = true, features = ["channel"] }
+hyper = { workspace = true, features = ["server", "http1", "http2"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
+toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

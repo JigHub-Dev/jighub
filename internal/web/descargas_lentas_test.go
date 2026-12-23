@@ -21,7 +21,7 @@ import (
 // dos primeras se les corta y sueltan puesto y memoria.
 func TestDescargasSinLeerNoParanElServidor(t *testing.T) {
 	stall, grace, total := tope.SendStall, tope.SendGrace, tope.Heavy.Total()
-	tope.SendStall, tope.SendGrace = 5*time.Second, 5*time.Second
+	tope.SendStall, tope.SendGrace = 2*time.Second, 2*time.Second
 	tope.Heavy.SetTotal(350 << 20)
 	t.Cleanup(func() {
 		tope.SendStall, tope.SendGrace = stall, grace
@@ -119,7 +119,7 @@ func TestDescargasSinLeerNoParanElServidor(t *testing.T) {
 		defer g.mu.Unlock()
 		return len(g.de) == 0
 	}
-	for fin := time.Now().Add(30 * time.Second); !libre(); time.Sleep(100 * time.Millisecond) {
+	for fin := time.Now().Add(30 * time.Second); !libre(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(fin) {
 			t.Fatal("las descargas sin leer siguen abiertas")
 		}

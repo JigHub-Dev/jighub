@@ -166,6 +166,8 @@ type Config struct {
 	// Importar proyectos desde git (docs/PROYECTOS.md). ImportDir lo tiene que poder leer jigd con la misma ruta.
 	ImportDir          string // JIGHUB_IMPORT_DIR: dónde se arman los proyectos nuevos y se clonan los repositorios (por defecto <data>/importaciones)
 	ImportMaxMB        int64  // JIGHUB_IMPORT_MAX_MB: tope de un repositorio clonado, en MB (0, sin tope)
+	LandMaxMB          int64  // JIGHUB_LAND_MAX_MB: el [intake] land_max_mb que el despliegue pone en jigd.toml (0, no se sabe)
+	MaxFiles           int64  // JIGHUB_MAX_FILES: el [quota] files_per_project que el despliegue pone en jigd.toml (0, no se sabe)
 	ImportAllowHTTP    bool   // JIGHUB_IMPORT_ALLOW_HTTP: admite direcciones http:// (sin cifrar)
 	ImportAllowPrivate bool   // JIGHUB_IMPORT_ALLOW_PRIVATE: admite repositorios en la red interna (un GitLab de la empresa)
 	GitSocket          string // JIGHUB_GIT_SOCKET: servicio que corre git como otro usuario; en cloud, sin él no se importa ni se espeja
@@ -180,6 +182,7 @@ type Config struct {
 	MaxIndexing   int  // JIGHUB_MAX_INDEXING: proyectos indexándose a la vez para la búsqueda (1)
 	// Fallos conocidos en dependencias (internal/deps/osv): se descarga entera la base pública de OSV; no se envía nada.
 	OSV      bool   // JIGHUB_OSV: on (por defecto) u off; con off no se descarga nada
+	Traffic  bool   // JIGHUB_TRAFFIC: on (por defecto) u off; con off no se anota ninguna visita (internal/trafico)
 	OSVURL   string // JIGHUB_OSV_URL: de dónde se descarga <url>/<ecosistema>/all.zip
 	OSVMaxMB int64  // JIGHUB_OSV_MAX_MB: tope de cada descarga y de lo que ocupan sus tablas, en MB (1024)
 	// UpdateCheckURL (JIGHUB_UPDATE_CHECK_URL) es de dónde se pregunta una vez al día si hay versión nueva; vacía, apagado.
@@ -286,6 +289,8 @@ func FromEnv() (Config, error) {
 		SSOAllowPrivate:      getBool("JIGHUB_SSO_ALLOW_PRIVATE", false),
 		ImportDir:            get("JIGHUB_IMPORT_DIR", ""),
 		ImportMaxMB:          getInt("JIGHUB_IMPORT_MAX_MB", 1024),
+		LandMaxMB:            getInt("JIGHUB_LAND_MAX_MB", 0),
+		MaxFiles:             getInt("JIGHUB_MAX_FILES", 0),
 		ImportAllowHTTP:      getBool("JIGHUB_IMPORT_ALLOW_HTTP", false),
 		ImportAllowPrivate:   getBool("JIGHUB_IMPORT_ALLOW_PRIVATE", false),
 		GitSocket:            get("JIGHUB_GIT_SOCKET", ""),
@@ -358,6 +363,7 @@ func FromEnv() (Config, error) {
 		{"JIGHUB_MIGRATE", &c.Migrate, true},
 		{"JIGHUB_OSV", &c.OSV, true},
 		{"JIGHUB_PUSH", &c.Push, false},
+		{"JIGHUB_TRAFFIC", &c.Traffic, true},
 	} {
 		on, err := toggle(sw.key, get(sw.key, ""), mode == ModeCloud, sw.def)
 		if err != nil {

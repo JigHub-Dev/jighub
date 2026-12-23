@@ -13,9 +13,25 @@ Una organización puede tener sus discusiones: son las de uno de sus proyectos, 
 
 Quien no puede leer ese proyecto no ve nada de esto, y tampoco si las discusiones del proyecto están apagadas. Si el proyecto se archiva, se traspasa o se borra, la organización se queda sin discusiones hasta que se elija otro.
 
+## Cerrar con un motivo
+
+Al cerrar una discusión puedes decir por qué: **Resuelta**, **Desactualizada** o **Duplicada**. Es opcional. Para una duplicada escribe el número de la discusión original (por ejemplo `#7`): la ficha la enlaza, salvo a quien no puede verla. El motivo sale en la ficha y en la lista, y al mirar las **Cerradas** puedes filtrar por él.
+
+Lo pone quien cierra, con los permisos de siempre (quien la abrió o quien modera). Para cambiarlo hay que reabrir y volver a cerrar, así que el de una discusión que cerró quien modera no lo cambia quien la abrió. Reabrir quita el motivo.
+
 ## Por la API y para agentes
 
-Las discusiones se listan, se leen, se abren y se responden por la API (`…/discussions`, ver [API](/ayuda/api)) y por MCP (`list_discussions`, `get_discussion`, `open_discussion` y `comment`). Un agente participa como una persona y sus discusiones cuentan en el cupo de quien responde por él. Quien abrió una discusión también la cierra, la reabre y marca la respuesta (`set_discussion` o `PATCH`). Votar sigue siendo solo de personas.
+Las discusiones se listan, se leen, se abren y se responden por la API (`…/discussions`, ver [API](/ayuda/api)) y por MCP (`list_discussions`, `get_discussion`, `open_discussion` y `comment`). Un agente participa como una persona y sus discusiones cuentan en el cupo de quien responde por él. Quien abrió una discusión también la cierra, la reabre y marca la respuesta (`set_discussion` o `PATCH`), con `state_reason` (`resolved`, `outdated` o `duplicate` con `duplicate_of`) si quiere decir el motivo. Votar sigue siendo solo de personas.
+
+## Plantillas por categoría
+
+Cada categoría puede tener un texto con el que empieza la discusión. Se escribe en el propio proyecto, en `.jighub/DISCUSSION_TEMPLATE/`, un archivo de markdown por categoría con el nombre de su dirección: `preguntas.md`, `ideas.md`, `general.md`. La dirección es lo que sale tras `?categoria=` al mirar la categoría en la lista.
+
+Al abrir una discusión en esa categoría (desde la lista, con la categoría elegida, o con `/discusiones/nueva?categoria=preguntas`) el texto ya trae la plantilla. Si cambias de categoría en el formulario, pulsa **Cargar la plantilla de esta categoría**: nunca borra lo que hayas escrito.
+
+Valen los topes de las plantillas de [issue](/ayuda/issues): 50 archivos, 64 KiB cada uno y 1 MiB en total. Un encabezado `---` al principio no se copia. Los formularios `.yml` no se usan aquí. Un archivo que no vale no impide abrir la discusión, y quien modera ve el motivo en el formulario. No se heredan del proyecto `perfil` de la organización, igual que las de issue.
+
+Los agentes las reciben con la herramienta MCP `contributing` o `GET …/contributing`.
 
 ## Etiquetas
 

@@ -164,7 +164,9 @@ const (
 
 	OrgRead          Action = "org.read"
 	OrgProjectCreate Action = "org.project.create"
-	OrgTeamsManage   Action = "org.teams.manage"
+	// ProjectCreate es crear un proyecto nuevo y vacío con un token: se concede aparte de org.project.create (crear.go).
+	ProjectCreate  Action = "project.create"
+	OrgTeamsManage Action = "org.teams.manage"
 	// OrgTeamParticipate: lo que un miembro hace con su propia sesión sobre un equipo: pedir entrar, anular y, si es su
 	// mantenedor, cambiar quién está (eso último lo comprueba además internal/accounts).
 	OrgTeamParticipate Action = "org.team.participate"
@@ -231,6 +233,7 @@ var orgMin = map[Action]struct {
 }{
 	OrgRead:            {role: RoleReader},
 	OrgProjectCreate:   {role: RoleMaintainer},
+	ProjectCreate:      {role: RoleMaintainer},
 	OrgTeamsManage:     {role: RoleMaintainer, humanOnly: true},
 	OrgTeamParticipate: {role: RoleReader, humanOnly: true},
 	OrgMembersManage:   {role: RoleOwner, humanOnly: true},
@@ -245,7 +248,7 @@ var orgMin = map[Action]struct {
 
 // TokenGrantable son las acciones que un token puede llevar en su alcance. Las que deciden permisos, agentes y tokens
 // quedan fuera: se hacen con la sesión de una persona.
-var TokenGrantable = []Action{ProjectRead, ProjectComment, ProjectPropose, ProjectLand, ProjectChecks, ProjectDeploy, ProjectApprove, ProjectSettings, OrgProjectCreate, OrgRead, UserRead, UserReplies, UserCommunity, UserSnippets, UserNotifications, PackageRead, PackagePublish}
+var TokenGrantable = []Action{ProjectRead, ProjectComment, ProjectPropose, ProjectLand, ProjectChecks, ProjectDeploy, ProjectApprove, ProjectSettings, OrgProjectCreate, ProjectCreate, OrgRead, UserRead, UserReplies, UserCommunity, UserSnippets, UserNotifications, PackageRead, PackagePublish}
 
 // PersonalOnly son los permisos que solo puede llevar el token personal que su titular crea para sí. No van en TokenGrantable a
 // propósito: de esa lista salen lo que pide una aplicación OAuth y lo que ofrecen sus metadatos, y estos no los trae ningún
@@ -282,6 +285,8 @@ func ActionLabel(a Action) string {
 		return "Ajustar el proyecto"
 	case OrgProjectCreate:
 		return "Crear proyectos"
+	case ProjectCreate:
+		return "Crear proyectos nuevos vacíos"
 	case OrgRead:
 		return "Ver la organización y sus miembros"
 	case UserRead:
@@ -404,7 +409,7 @@ func Anonymous() Actor { return Actor{} }
 
 // ActorOf arma el actor de una cuenta (sesión web, sin token).
 func ActorOf(u store.User) Actor {
-	return Actor{ID: u.ID, Kind: u.Kind, Handle: u.Handle, Admin: u.IsInstanceAdmin, Disabled: u.DisabledAt.Valid}
+	return Actor{ID: u.ID, Kind: u.Kind, Handle: u.Handle, Admin: u.IsInstanceAdmin, Disabled: u.DisabledAt.Valid || u.QuarantinedAt.Valid}
 }
 
 // IsAnonymous dice si no hay cuenta.
@@ -436,6 +441,7 @@ type Resource struct {
 	// Held: el proyecto de jig se volvió a crear por fuera y nadie ha decidido si es el mismo (accounts/identidad.go). Solo lo
 	// ven sus dueños.
 	Held   bool
+	Closed bool // volvió algo eliminado con un respaldo (proyecto borrado del todo o cuarentena): nadie entra
 	UserID uuid.UUID
 	// Del agente (KindAgent): su responsable.
 	ResponsibleUser uuid.UUID
@@ -444,7 +450,7 @@ type Resource struct {
 
 // ProjectRes es el recurso de un proyecto ya leído.
 func ProjectRes(p store.Project) Resource {
-	return Resource{Kind: KindProject, OrgID: p.OrgID, ProjectID: p.ID, Visibility: p.Visibility, Held: p.JigdDoubtMs != nil}
+	return Resource{Kind: KindProject, OrgID: p.OrgID, ProjectID: p.ID, Visibility: p.Visibility, Held: p.JigdDoubtMs != nil, Closed: p.RestoreClosedAt.Valid || p.QuarantinedAt.Valid}
 }
 
 // OrgRes es el recurso de una organización.
@@ -496,6 +502,9 @@ func (a *Authorizer) Decide(ctx context.Context, actor Actor, act Action, res Re
 	if actor.Disabled {
 		return deny("la cuenta está desactivada")
 	}
+	if res.Closed {
+		return deny("el proyecto volvió con un respaldo y está cerrado hasta que la administración decida")
+	}
 	// Ver el perfil propio es como se pregunta si la cuenta sigue activa (cerrar la propia propuesta): no es de ninguna
 	// organización, así que no se recorta. Las demás acciones sobre la cuenta (tokens, agentes, respuestas, comunidad), sí.
 	ownProfile := act == UserRead && res.Kind == KindUser && res.UserID == actor.ID
@@ -523,8 +532,9 @@ func (a *Authorizer) Decide(ctx context.Context, actor Actor, act Action, res Re
 			return Decision{}, err
 		}
 	}
-	// Token sin autorizar en una organización que exige SSO (sso_tokens.go): allí cuenta como nadie.
-	unauthorized := false
+	// Token que no vale en la organización, sin autorizar con SSO (sso_tokens.go) o recortado (recorte_tokens.go): allí
+	// cuenta como nadie.
+	unfit := ""
 	if actor.Token != nil && !actor.IsAnonymous() {
 		org, err := a.resourceOrg(ctx, res)
 		if err != nil {
@@ -533,7 +543,7 @@ func (a *Authorizer) Decide(ctx context.Context, actor Actor, act Action, res Re
 		if res.Kind == KindAgent {
 			org = res.ResponsibleOrg
 		}
-		if actor, unauthorized, err = a.fromCredential(ctx, actor, org); err != nil {
+		if actor, unfit, err = a.credential(ctx, actor, org); err != nil {
 			return Decision{}, err
 		}
 	}
@@ -575,8 +585,8 @@ func (a *Authorizer) Decide(ctx context.Context, actor Actor, act Action, res Re
 	if outside && !d.Allowed {
 		d.Reason = NetworkBlocked
 	}
-	if unauthorized && !d.Allowed {
-		d.Reason = SSOTokenUnauthorized
+	if unfit != "" && !d.Allowed {
+		d.Reason = unfit
 	}
 	return d, nil
 }
@@ -592,6 +602,10 @@ func tokenAllows(t *TokenScope, act Action, res Resource) bool {
 	}
 	implied := act == PackageRead && (perms[ProjectRead] || perms[PackagePublish])
 	if !perms[act] && !implied {
+		return false
+	}
+	// Crear no es de ningún proyecto: un token limitado a unos, por la vía que sea, no crea.
+	if act == ProjectCreate && (len(t.ProjectIDs) > 0 || t.PerProject != nil || t.Only != nil) {
 		return false
 	}
 	if res.OrgID != uuid.Nil {
@@ -663,6 +677,9 @@ func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Re
 			return deny("sin acceso al proyecto")
 		}
 		return deny(fmt.Sprintf("hace falta el rol %s y el actual es %s", rule.role, role))
+	}
+	if act == ProjectCreate && actor.Kind == "agent" && res.Kind == KindOrg {
+		return a.agentMayCreate(ctx, actor, res)
 	}
 	if rule, ok := orgMin[act]; ok {
 		if res.Kind != KindOrg {
@@ -816,6 +833,9 @@ func (a *Authorizer) ownProjectRole(ctx context.Context, actor Actor, res Resour
 	vis := res.Visibility
 	org := res.OrgID
 	held := res.Held
+	if res.Closed {
+		return RoleNone, nil
+	}
 	if vis == "" || org == uuid.Nil {
 		p, err := a.q.GetProjectByID(ctx, res.ProjectID)
 		if err != nil {
@@ -823,6 +843,12 @@ func (a *Authorizer) ownProjectRole(ctx context.Context, actor Actor, res Resour
 				return RoleNone, nil
 			}
 			return RoleNone, err
+		}
+		if p.RestoreClosedAt.Valid {
+			return RoleNone, nil
+		}
+		if p.QuarantinedAt.Valid {
+			return RoleNone, nil
 		}
 		vis, org, held = p.Visibility, p.OrgID, p.JigdDoubtMs != nil
 	}
@@ -886,8 +912,19 @@ func (a *Authorizer) CanGrant(ctx context.Context, actor Actor, project store.Pr
 	return err == nil && mine.AtLeast(RoleContributor) && mine.AtLeast(role)
 }
 
-// VisibleProjects lista los proyectos que el actor puede leer; coincide con Can(ProjectRead) proyecto por proyecto.
+// VisibleProjects lista los proyectos que al actor le salen en sus pantallas y en la API: los que lee por un rol suyo o porque
+// su visibilidad lo permite. Administrar la instalación no mete lo ajeno en las listas (ReadableProjects).
 func (a *Authorizer) VisibleProjects(ctx context.Context, actor Actor) ([]store.Project, error) {
+	return a.projects(ctx, actor, false)
+}
+
+// ReadableProjects es todo lo que el actor puede leer, también lo que alcanza por administrar la instalación; coincide con
+// Can(ProjectRead) proyecto por proyecto. Para decidir alcances y para lo que alguien abrió a propósito, no para listar.
+func (a *Authorizer) ReadableProjects(ctx context.Context, actor Actor) ([]store.Project, error) {
+	return a.projects(ctx, actor, true)
+}
+
+func (a *Authorizer) projects(ctx context.Context, actor Actor, all bool) ([]store.Project, error) {
 	if actor.Disabled {
 		return nil, nil
 	}
@@ -899,7 +936,7 @@ func (a *Authorizer) VisibleProjects(ctx context.Context, actor Actor) ([]store.
 	switch {
 	case actor.IsAnonymous():
 		rows, err = a.q.ListPublicProjects(ctx)
-	case actor.Admin:
+	case actor.Admin && all:
 		rows, err = a.q.ListAllProjects(ctx)
 	default:
 		rows, err = a.q.ListProjectsVisibleTo(ctx, actor.ID)
@@ -913,6 +950,15 @@ func (a *Authorizer) VisibleProjects(ctx context.Context, actor Actor) ([]store.
 // VisibleAmong es VisibleProjects limitado a esos proyectos: las mismas reglas sin cargar la lista entera ni preguntar uno por
 // uno. En modo cloud, ctx tiene que ver las organizaciones de todos (rls).
 func (a *Authorizer) VisibleAmong(ctx context.Context, actor Actor, ids []uuid.UUID) ([]store.Project, error) {
+	return a.among(ctx, actor, ids, false)
+}
+
+// ReadableAmong es ReadableProjects limitado a esos proyectos.
+func (a *Authorizer) ReadableAmong(ctx context.Context, actor Actor, ids []uuid.UUID) ([]store.Project, error) {
+	return a.among(ctx, actor, ids, true)
+}
+
+func (a *Authorizer) among(ctx context.Context, actor Actor, ids []uuid.UUID, all bool) ([]store.Project, error) {
 	if actor.Disabled || len(ids) == 0 {
 		return nil, nil
 	}
@@ -920,7 +966,7 @@ func (a *Authorizer) VisibleAmong(ctx context.Context, actor Actor, ids []uuid.U
 	if err != nil || !s.ok {
 		return nil, err
 	}
-	rows, err := a.q.ListProjectsVisibleAmong(ctx, store.ListProjectsVisibleAmongParams{Ids: ids, Everyone: actor.Admin && !actor.IsAnonymous(), UserID: actor.ID})
+	rows, err := a.q.ListProjectsVisibleAmong(ctx, store.ListProjectsVisibleAmongParams{Ids: ids, Everyone: all && actor.Admin && !actor.IsAnonymous(), UserID: actor.ID})
 	if err != nil {
 		return nil, err
 	}
@@ -947,8 +993,6 @@ func (a *Authorizer) VisibleProjectsPage(ctx context.Context, actor Actor, after
 		switch {
 		case actor.IsAnonymous():
 			rows, err = a.q.PagePublicProjects(ctx, store.PagePublicProjectsParams{AfterOrg: afterOrg, AfterSlug: afterSlug, MaxRows: pageBatch})
-		case actor.Admin:
-			rows, err = a.q.PageAllProjects(ctx, store.PageAllProjectsParams{AfterOrg: afterOrg, AfterSlug: afterSlug, MaxRows: pageBatch})
 		default:
 			rows, err = a.q.PageProjectsVisibleTo(ctx, store.PageProjectsVisibleToParams{AfterOrg: afterOrg, AfterSlug: afterSlug, UserID: actor.ID, MaxRows: pageBatch})
 		}
@@ -987,8 +1031,9 @@ func (a *Authorizer) narrowVisible(ctx context.Context, actor Actor, s standing,
 	var err error
 	// En duda no sale en ninguna lista: ni en búsquedas ni en tokens ni en lo que jighub guardó leído de jig. Sus dueños entran
 	// por su dirección, a decidir.
-	if slices.ContainsFunc(rows, func(p store.Project) bool { return p.JigdDoubtMs != nil }) {
-		rows = slices.DeleteFunc(slices.Clone(rows), func(p store.Project) bool { return p.JigdDoubtMs != nil })
+	hidden := func(p store.Project) bool { return p.JigdDoubtMs != nil || p.QuarantinedAt.Valid } // ni los de cuarentena
+	if slices.ContainsFunc(rows, hidden) {
+		rows = slices.DeleteFunc(slices.Clone(rows), hidden)
 	}
 	if Narrowed(ctx, actor.ID) && actor.Token == nil { // sesión de una organización: de las demás, solo lo que ve cualquiera
 		rows = slices.DeleteFunc(slices.Clone(rows), func(p store.Project) bool {
@@ -1057,7 +1102,7 @@ func (a *Authorizer) narrowVisible(ctx context.Context, actor Actor, s standing,
 	}
 	if s.sponsor != nil { // un agente no ve lo que no ve la persona que responde por él
 		if v.sponsor == nil {
-			theirs, err := a.VisibleProjects(ctx, *s.sponsor)
+			theirs, err := a.ReadableProjects(ctx, *s.sponsor)
 			if err != nil {
 				return nil, err
 			}

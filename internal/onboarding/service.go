@@ -25,6 +25,7 @@ import (
 	"jighub/internal/espacio"
 	"jighub/internal/filtro"
 	"jighub/internal/jigd"
+	"jighub/internal/purgados"
 	"jighub/internal/quota"
 	"jighub/internal/reservas"
 	"jighub/internal/rls"
@@ -56,13 +57,15 @@ type Jigd interface {
 	GitImport(ctx context.Context, project, repo, branch string, history bool) (jigd.GitImported, error)
 	ImportStatus(ctx context.Context, project string) (jigd.ImportStatus, error)
 	ProjectInfo(ctx context.Context, project string) (jigd.Info, error)
+	// ProjectIDs: los proyectos de jig y sus identificadores (restaurado.go).
+	ProjectIDs(ctx context.Context) ([]string, map[string]string, error)
 	Log(ctx context.Context, project string, from, to uint64, limit int) (jigd.LogResult, error)
 	// Espejo entrante (docs/ESPEJO-ENTRANTE.md).
 	GitMirror(ctx context.Context, project string, sync bool) (jigd.GitMirrorInfo, error)
 	GitPush(ctx context.Context, project, gitdir, sha, base string) (jigd.GitPushed, error)
-	AcceptsGitPush(ctx context.Context) (bool, error)
-	// Espejo saliente (docs/diseno/ESPEJO-SALIENTE.md): ver si jig.toml marca rutas privadas antes de enviar.
-	ReadFile(ctx context.Context, project string, tx uint64, path string, maxBytes int64) ([]byte, jigd.CatInfo, error)
+	// Espejo saliente (docs/diseno/ESPEJO-SALIENTE.md): la historia git del tronco, también por la red.
+	AcceptsGitBundle(ctx context.Context) (bool, error)
+	GitBundle(ctx context.Context, project string, base uint64, path string, max int64) (jigd.GitBundle, error)
 }
 
 // Service reúne crear, importar, archivar y borrar proyectos.
@@ -74,7 +77,9 @@ type Service struct {
 	Policy Policy
 	// WorkDir es donde se clonan los repositorios. jigd tiene que poder leerlo con la misma ruta (mismo equipo, o un volumen
 	// compartido): `git_import` recibe una ruta absoluta del disco de jigd.
-	WorkDir      string
+	WorkDir string
+	// OpenOwnSpace deja publicar en el espacio propio (accounts.OpenOwnSpace); nil: no se abre nada.
+	OpenOwnSpace func(context.Context, accounts.Caller, store.Organization, string) (store.Organization, error)
 	MasterKey    []byte // 32 bytes: con ella se cifra el token de un repositorio privado mientras la importación lo necesita
 	Cloud        bool   // en la nube el nombre en jigd lleva la organización delante
 	MaxRepoBytes int64  // tope de un repositorio clonado; 0 sin tope
@@ -96,9 +101,14 @@ type Service struct {
 	PushAllowPrivate bool
 	// Daily es el cupo diario de proyectos por persona (nil: sin cupo).
 	Daily *accounts.DailyLimit
+	// Remote es la dirección de jigd para quien está fuera (config.JigdRemoteURL); vacía: no se suben repositorios por red.
+	Remote string
 	// RemoveFiles borra del disco los archivos de un proyecto borrado y SweepFiles los que ya no son de nadie (internal/releases).
 	RemoveFiles func(project uuid.UUID)
 	SweepFiles  func(ctx context.Context)
+	// Purged es la lista, fuera de la base, de lo eliminado para siempre: un proyecto borrado no vuelve al restaurar
+	// (restaurado.go). Nil: no se anota.
+	Purged *purgados.List
 	// ConfirmClosed confirma en jig, ya registrado, que un proyecto que no es público no lo es allí (accounts.ConfirmClosed).
 	ConfirmClosed func(ctx context.Context, jigdProject string)
 	// AfterRegister se llama cuando un proyecto quedó registrado (por ejemplo, para poner al día su índice). Opcional.
@@ -254,10 +264,33 @@ type NewProject struct {
 	Initial     Initial
 }
 
-// Create crea el proyecto en jigd con los archivos iniciales (un `@1`) y lo registra en jighub con quien lo crea como dueño.
+// allowsVisibility es accounts.CheckOrgAllows, abriendo antes el espacio propio si es ahí donde se publica.
+func (s *Service) allowsVisibility(ctx context.Context, c accounts.Caller, org *store.Organization, visibility string) error {
+	if s.OpenOwnSpace != nil {
+		out, err := s.OpenOwnSpace(ctx, c, *org, visibility)
+		if err != nil {
+			return err
+		}
+		*org = out
+	}
+	return accounts.CheckOrgAllows(*org, visibility)
+}
+
+// Create crea el proyecto en jigd con los archivos iniciales (un `@1`) y lo registra en jighub con quien lo crea como dueño (si
+// es un agente, la persona que responde por él). Es la única vía: la web, la API y con ella el MCP y `jh`. Con un token pide
+// `project.create`, nace privado si no se dice otra cosa y no se publica.
 func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) (store.Project, error) {
-	if err := s.mayCreate(ctx, c, in.Org); err != nil {
+	may := s.mayCreate
+	if c.Actor.Token != nil {
+		may = s.mayCreateWithToken
+	}
+	if err := may(ctx, c, in.Org); err != nil {
 		return store.Project{}, err
+	}
+	if c.Actor.Token != nil {
+		if err := privateForTokens(&in.Visibility); err != nil {
+			return store.Project{}, err
+		}
 	}
 	if in.Visibility == "" { // no se dijo: la de la organización, si tiene una
 		def, err := accounts.DefaultVisibility(rls.WithOrg(ctx, in.Org.ID), s.Q, in.Org)
@@ -269,7 +302,7 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 	if err := checkVisibility(in.Visibility); err != nil {
 		return store.Project{}, err
 	}
-	if err := accounts.CheckOrgAllows(in.Org, in.Visibility); err != nil { // antes de que jig escriba nada
+	if err := s.allowsVisibility(ctx, c, &in.Org, in.Visibility); err != nil { // antes de que jig escriba nada
 		return store.Project{}, err
 	}
 	if err := accounts.CheckVisibilityRule(ctx, s.Q, in.Org.ID, in.Visibility); err != nil {
@@ -335,8 +368,10 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 			return accounts.AsQuotaError(err)
 		}
 		by := c.Actor.ID
-		p, err = s.register(ctx, q, c, in.Org, slug, title, desc, jigdName, in.Visibility, &by, ActProjectCreatedDetail(in))
-		return err
+		if p, err = s.register(ctx, q, c, in.Org, slug, title, desc, jigdName, in.Visibility, &by, ActProjectCreatedDetail(in)); err != nil {
+			return err
+		}
+		return grantAgentProject(ctx, q, c.Actor, p)
 	})
 	if err != nil {
 		reservas.Abandon(ctx, s.Pool, res)
@@ -432,7 +467,8 @@ func (s *Service) register(ctx context.Context, q *store.Queries, c accounts.Cal
 		if err != nil {
 			return store.Project{}, err
 		}
-		if !active || !authz.New(q).Can(ctx, c.Actor, authz.OrgProjectCreate, authz.OrgRes(org.ID)) {
+		az, res := authz.New(q), authz.OrgRes(org.ID)
+		if !active || !az.Can(ctx, c.Actor, authz.OrgProjectCreate, res) && !az.Can(ctx, c.Actor, authz.ProjectCreate, res) {
 			vis, by = authz.VisPrivate, nil
 		}
 	}
@@ -598,7 +634,7 @@ func (s *Service) StartImport(ctx context.Context, c accounts.Caller, in ImportR
 	if err := checkVisibility(in.Visibility); err != nil {
 		return store.ProjectImport{}, err
 	}
-	if err := accounts.CheckOrgAllows(in.Org, in.Visibility); err != nil {
+	if err := s.allowsVisibility(ctx, c, &in.Org, in.Visibility); err != nil {
 		return store.ProjectImport{}, err
 	}
 	if err := accounts.CheckVisibilityRule(ctx, s.Q, in.Org.ID, in.Visibility); err != nil {

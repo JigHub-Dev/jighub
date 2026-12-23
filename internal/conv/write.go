@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/antes"
 	"jighub/internal/db"
 	"jighub/internal/md"
 	"jighub/internal/store"
@@ -848,30 +850,35 @@ func (s *Service) afterWrite(ctx context.Context, q *store.Queries, sub Subject,
 	if err := attachImages(ctx, q, sub, c, actor, body); err != nil {
 		return err
 	}
-	orgSlug, err := teamOrg(ctx, q, sub, toks)
+	orgSlugs, err := teamOrg(ctx, q, sub, toks)
 	if err != nil {
 		return err
 	}
 	var handles []string
 	for _, t := range toks {
 		// `@org/equipo` de esta organización nombra al equipo, no a una cuenta o a un agente que se llame como ella.
-		if t.Kind == md.TokMention && !t.Quoted && (t.Team == "" || t.Name != orgSlug) && !prev[t.Key()] {
+		if t.Kind == md.TokMention && !t.Quoted && (t.Team == "" || !slices.Contains(orgSlugs, t.Name)) && !prev[t.Key()] {
 			handles = append(handles, t.Name)
 		}
 	}
 	if len(handles) == 0 {
 		return s.mentionTeams(ctx, q, sub, c, actor, body, toks, prev)
 	}
-	users, err := q.UsersByHandles(ctx, handles)
+	users, err := antes.Users(ctx, q, handles) // un nombre de antes sigue avisando a su cuenta
 	if err != nil {
 		return err
 	}
-	isUser := map[string]bool{}
-	for _, u := range users {
-		isUser[u.Handle] = true
-		if actor.UserID != nil && *actor.UserID == u.ID {
+	isUser, told := map[string]bool{}, map[uuid.UUID]bool{}
+	for _, h := range handles {
+		u, ok := users[h]
+		if !ok {
 			continue
 		}
+		isUser[h] = true
+		if actor.UserID != nil && *actor.UserID == u.ID || told[u.ID] {
+			continue
+		}
+		told[u.ID] = true // nombrada dos veces, con el nombre de antes y el de ahora, se le avisa una
 		if !s.reads(ctx, u.ID, sub.Project.ID) {
 			continue // ni aviso ni suscripción para quien no lee el proyecto
 		}
@@ -964,14 +971,20 @@ func (s *Service) storeRefs(ctx context.Context, q *store.Queries, sub Subject, 
 				}
 			}
 			if t.Org != orgSlug {
-				continue // `otra-org/proyecto#7`: no hay referencias entre organizaciones
+				mine, err := antes.OrgSlugs(ctx, q, sub.Project.OrgID, orgSlug)
+				if err != nil {
+					return err
+				}
+				if !slices.Contains(mine, t.Org) {
+					continue // `otra-org/proyecto#7`: no hay referencias entre organizaciones
+				}
 			}
 		}
 		if t.Project != "" {
 			if sub.Project.OrgID == uuidNil {
 				continue
 			}
-			p, err := q.ProjectBySlug(ctx, store.ProjectBySlugParams{OrgID: sub.Project.OrgID, Slug: t.Project})
+			p, err := antes.Project(ctx, q, sub.Project.OrgID, t.Project)
 			if errors.Is(err, pgx.ErrNoRows) {
 				continue
 			} else if err != nil {

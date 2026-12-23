@@ -17,7 +17,7 @@ type AcrossFilter struct {
 	State    string    // open | merged | closed
 	Me       uuid.UUID // la persona que mira
 	Mine     bool      // solo las suyas y las de sus agentes
-	ToReview bool      // solo las abiertas y listas que no son suyas
+	ToReview bool      // solo las abiertas y listas que no son suyas y la revisión exigida le deja unir
 	Page     int       // desde 1
 	Asked    bool      // solo las abiertas en las que le pidieron revisar y no ha comentado
 	// Limit y Skip cambian el tamaño y el comienzo de la página (la API pagina por cursor); con Limit en 0 manda Page.
@@ -39,8 +39,15 @@ func (s *Service) Across(ctx context.Context, f AcrossFilter) ([]AcrossItem, int
 	if limit == 0 {
 		limit, skip = PerPage, (max(f.Page, 1)-1)*PerPage
 	}
+	except := []uuid.UUID{}
+	if f.ToReview {
+		var err error
+		if except, err = s.vetoedToReview(ctx, f.Projects, f.Me); err != nil {
+			return nil, 0, err
+		}
+	}
 	rows, err := s.q.ListProposalsAcross(ctx, store.ListProposalsAcrossParams{ProjectIds: f.Projects, State: f.State, OnlyMine: f.Mine,
-		ToReview: f.ToReview, Asked: f.Asked, Me: f.Me, MaxRows: int32(limit), SkipRows: int32(skip)})
+		ToReview: f.ToReview, Asked: f.Asked, Me: f.Me, ExceptIds: except, MaxRows: int32(limit), SkipRows: int32(skip)})
 	if err != nil {
 		return nil, 0, err
 	}

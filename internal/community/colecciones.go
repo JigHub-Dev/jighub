@@ -173,7 +173,7 @@ func (s *Service) resolveRefs(ctx context.Context, refs []string) ([]uuid.UUID, 
 		var id uuid.UUID
 		err := s.pool.QueryRow(ctx, `
 			SELECT p.id FROM projects p JOIN organizations o ON o.id = p.org_id
-			WHERE o.slug = $1 AND p.slug = $2 AND p.visibility = 'public' AND p.listed`, org, proj).Scan(&id)
+			WHERE o.slug = $1 AND jighub_clave(p.slug) = jighub_clave($2) AND p.visibility = 'public' AND p.listed`, org, proj).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, userError("«" + ref + "» no existe o no es un proyecto público que aparezca en el inicio")
 		}

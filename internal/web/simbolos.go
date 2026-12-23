@@ -90,6 +90,7 @@ type SymRow struct {
 	Sig       string
 	Href      string
 	Why       *SymWhy // último cambio que escribió la definición (solo en el panel)
+	UsesURL   string  // sus usos en otros proyectos ("" sin sesión o si el lenguaje no se analiza)
 }
 
 // symEnv reúne lo que comparten las rutas de símbolos: el proyecto y el @N que se mira.
@@ -220,7 +221,7 @@ func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref Project
 	dctx, cancel := symDeadline(ctx)
 	defer cancel()
 	why := s.symService().Why(dctx, ref.Project, defs)
-	vm.Rows = e.rows(defs, here)
+	vm.Rows = withUses(e.rows(defs, here), ref, u)
 	var motives []*string
 	for i := range vm.Rows {
 		if why[i] != nil {
@@ -615,7 +616,7 @@ func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref Project
 		if len(defs) > symSearchLimit {
 			vm.More, defs = true, defs[:symSearchLimit]
 		}
-		vm.Rows = e.rows(defs, "")
+		vm.Rows = withUses(e.rows(defs, ""), ref, u)
 		for _, d := range defs {
 			if strings.EqualFold(d.Name, text) && (vm.Exact == "" || d.Name == text) {
 				vm.Exact = d.Name

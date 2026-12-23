@@ -60,8 +60,17 @@ func SetSitemapMax(n int) (restore func()) {
 // ClearCacheForTest vacía la caché en memoria para ver datos que la prueba acaba de cambiar en la base.
 func (s *Server) ClearCacheForTest() { s.cache = newCache(512) }
 
+// AdvanceCacheForTest hace que la memoria corta vea pasar d sin esperarlo.
+func (s *Server) AdvanceCacheForTest(d time.Duration) { s.cache.ahead.Add(int64(d)) }
+
+// SetPlanWaitForTest acorta lo que «Plan y facturación» espera a jig.
+func (s *Server) SetPlanWaitForTest(d time.Duration) { s.space.PlanWait = d }
+
 // SetInboxBeatForTest acorta el latido del flujo de «Para mirar».
 func (s *Server) SetInboxBeatForTest(d time.Duration) { s.vivo.inboxBeat = d }
+
+// LiveRecheckForTest es cada cuánto vuelve a mirar el permiso un flujo abierto.
+func LiveRecheckForTest(s *Server) time.Duration { return s.streams.ttl() }
 
 // SetLiveRecheck deja a las pruebas no esperar a que caduque el permiso guardado de los flujos en vivo.
 func SetLiveRecheck(s *Server, d time.Duration) { s.streams.recheck = d }

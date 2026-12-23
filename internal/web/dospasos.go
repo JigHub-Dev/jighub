@@ -16,6 +16,7 @@ import (
 	"jighub/internal/obs"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/tokens"
 	"jighub/internal/twofactor"
 )
 
@@ -95,6 +96,8 @@ type StrongAuthWallVM struct {
 type OrgSecurityVM struct {
 	OrgVM
 	Report accounts.StrongAuthReport
+	// AgentTokens son los tokens de agente que no cumplen; solo se miran con alguna política encendida.
+	AgentTokens []tokens.OrgAgentToken
 }
 
 func claveAgrupada(secret string) string {
@@ -462,9 +465,16 @@ func (s *Server) orgSecurity(w http.ResponseWriter, r *http.Request, u store.Use
 		s.finish(w, r, "/orgs", err, "")
 		return
 	}
+	var agents []tokens.OrgAgentToken
+	if rep.Required || org.RequireSso {
+		if agents, err = s.tokens.OrgNonCompliant(r.Context(), c, org); err != nil {
+			s.failClosed(w, r, err)
+			return
+		}
+	}
 	role, _ := s.authz.OrgRole(r.Context(), c.Actor, org.ID)
 	base := s.orgBase(w, r, u, c, org, role, "seguridad", "Seguridad")
-	s.render(w, r, http.StatusOK, orgSecurityPage(OrgSecurityVM{OrgVM: base, Report: rep}))
+	s.render(w, r, http.StatusOK, orgSecurityPage(OrgSecurityVM{OrgVM: base, Report: rep, AgentTokens: agents}))
 }
 
 func (s *Server) orgSecuritySave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -477,5 +487,10 @@ func (s *Server) orgSecuritySave(w http.ResponseWriter, r *http.Request, u store
 	if on {
 		msg = "Desde ahora quien no tenga una passkey o la verificación en dos pasos no abre los proyectos de la organización."
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/seguridad", s.accounts.SetStrongAuth(r.Context(), c, org, on), msg)
+	back := "/orgs/" + org.Slug + "/seguridad"
+	err := s.accounts.SetStrongAuth(r.Context(), c, org, on)
+	if err == nil && on {
+		back, msg = s.trasEncender(r, c, org, back, msg)
+	}
+	s.finish(w, r, back, err, msg)
 }

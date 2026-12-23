@@ -26,13 +26,16 @@ const (
 	CatInvite = "invitacion"
 	// CatExpiry es que una credencial que administra la persona caduque: llega salvo que lo apague.
 	CatExpiry = "caducidad"
+	// CatFollow son las novedades de algo que la persona sigue (`follow_*` de la conversación): con interruptor propio, para que
+	// darse de baja de ellas no apague lo que le dicen a ella.
+	CatFollow = "seguimiento"
 	// CatToday es el correo diario de «Hoy»: apagado hasta que se enciende en esa página.
 	CatToday = "hoy"
 	CatAll   = "todos" // solo existe en los enlaces de baja
 )
 
 // PersonalCategories es lo dirigido a la persona: llega por correo salvo que lo apague. En el orden de sus ajustes.
-var PersonalCategories = []string{CatMention, CatReply, CatReview, CatMerge, CatInvite, CatExpiry}
+var PersonalCategories = []string{CatMention, CatReply, CatReview, CatMerge, CatInvite, CatExpiry, CatFollow}
 
 var categoryLabels = map[string]string{
 	CatMention: "menciones",
@@ -41,6 +44,7 @@ var categoryLabels = map[string]string{
 	CatMerge:   "uniones de lo tuyo",
 	CatInvite:  "invitaciones",
 	CatExpiry:  "credenciales que caducan",
+	CatFollow:  "novedades de lo que sigues",
 	CatProject: "avisos de operación de tus proyectos",
 	CatDigest:  "resúmenes",
 	CatToday:   "resumen diario de Hoy",

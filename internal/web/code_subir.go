@@ -215,6 +215,9 @@ func (s *Server) uploadLimits(ctx context.Context, direct bool) (UploadLimits, e
 		return UploadLimits{}, err
 	}
 	out := UploadLimits{Files: l.MaxFiles, Bytes: l.MaxBytes, FileBytes: l.MaxFileBytes}
+	if mb := s.cfg.LandMaxMB; mb > 0 { // jigd no lo anuncia: si la instalación admite menos, manda ella
+		out.Bytes = min(out.Bytes, mb<<20)
+	}
 	if !direct {
 		out = UploadLimits{Files: min(out.Files, proposals.MaxFiles), Bytes: min(out.Bytes, proposals.MaxTotal), FileBytes: min(out.FileBytes, proposals.MaxFileBytes)}
 	}

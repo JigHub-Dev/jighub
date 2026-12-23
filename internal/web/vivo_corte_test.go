@@ -7,12 +7,17 @@ import (
 
 	"jighub/internal/live"
 	"jighub/internal/store"
+	"jighub/internal/web"
 )
 
 // Lo que llega de jig (por el flujo que sea) acaba en el Bus. Quien deja de poder ver el proyecto, por un cambio de visibilidad o
 // de miembros, no recibe nada más por un flujo que ya tenía abierto: el permiso se vuelve a mirar cada 5 s (liveRecheck).
 func TestOpenStreamsStopWhenAccessIsLost(t *testing.T) {
 	e := newSSEEnv(t)
+	if d := web.LiveRecheckForTest(e.srv); d > 5*time.Second {
+		t.Fatalf("el permiso de un flujo abierto se vuelve a mirar cada %v", d)
+	}
+	web.SetLiveRecheck(e.srv, 100*time.Millisecond)
 	ctx := context.Background()
 	ana := mustUser(t, e.env, "ana")
 	visible := e.ajeno(t, "visibilidad") // ana lo ve solo por ser público y lo sigue
@@ -48,7 +53,7 @@ func TestOpenStreamsStopWhenAccessIsLost(t *testing.T) {
 	if _, err := e.q.DeleteProjectRole(ctx, store.DeleteProjectRoleParams{ID: rows[0].ID, ProjectID: miembro.ID}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(5200 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond) // el doble de lo que vale una respuesta guardada
 	e.bus.Send(live.Signal{Project: visible.ID, Kind: "estado", Tx: 3})
 	e.bus.Send(live.Signal{Project: miembro.ID, Kind: "estado", Tx: 4})
 	for nombre, f := range map[string]*flujo{"bandeja": bandeja, "proyecto": proyecto} {

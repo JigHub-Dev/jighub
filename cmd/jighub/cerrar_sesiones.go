@@ -45,7 +45,7 @@ func adminCerrarSesiones(ctx context.Context, cfg config.Config, pool *pgxpool.P
 		return nil
 	}
 	fmt.Fprintf(out, "Tokens de la API revocados: %d\nAutorizaciones de aplicaciones y terminales revocadas: %d\n", c.Tokens, c.Apps)
-	fmt.Fprintln(out, "No se tocan los ejecutores, las claves de despliegue, los tokens SCIM ni los secretos de webhooks: se cambian en sus pantallas.")
+	fmt.Fprintln(out, "Los ejecutores pierden su autorización (hay que volver a entrar en ellos). No se tocan las claves de despliegue, los tokens SCIM ni los secretos de webhooks: se cambian en sus pantallas.")
 	return nil
 }
 

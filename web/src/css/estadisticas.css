@@ -25,6 +25,10 @@
 .tabla .num { font-variant-numeric: tabular-nums; white-space: nowrap }
 .prueba-nombre { display: block; max-width: 38ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
+/* Tráfico: las cifras a la derecha, y una ruta larga se parte en vez de desbordar el teléfono. */
+.tabla-trafico :is(td, thead th:not(:first-child)) { text-align: right }
+.tabla-trafico .trafico-nombre { overflow-wrap: anywhere }
+
 @media (max-width: 640px) {
   .rango { order: 2 }
   .prueba-nombre { max-width: 22ch }

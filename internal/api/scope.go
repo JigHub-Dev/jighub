@@ -32,6 +32,7 @@ func PinnedOrg(path string) (slug string, ok bool) {
 var crossOrg = map[string]string{
 	"GET /api/v1/user":                             "la persona autenticada y sus organizaciones",
 	"GET /api/v1/agents/{handle}/hours":            "el horario es de la cuenta del agente, no de una organización",
+	"GET /api/v1/agents/{handle}/trunks":           "los troncos permitidos son de la cuenta del agente, no de una organización",
 	"GET /api/v1/user/notifications":               "avisos de la persona, de todos sus proyectos",
 	"GET /api/v1/user/subscriptions":               "lo que la persona sigue o silencia, de todos sus proyectos",
 	"GET /api/v1/user/subscriptions/projects":      "proyectos que la persona observa, de varias organizaciones",
@@ -61,6 +62,7 @@ var crossOrg = map[string]string{
 	"GET /api/v1/projects":                         "proyectos visibles para el token, de varias organizaciones",
 	"GET /api/v1/issues":                           "issues asignados o creados por la persona, de varias organizaciones",
 	"GET /api/v1/proposals":                        "propuestas de la persona y por revisar, de varias organizaciones",
+	"GET /api/v1/search/uses":                      "quién usa un símbolo desde los proyectos que el token puede leer, de varias organizaciones",
 	"GET /api/v1/search/code":                      "código de los proyectos que el token puede leer, de varias organizaciones",
 	"GET /api/v1/search/changes":                   "cambios de los proyectos que el token puede leer, de varias organizaciones",
 	"GET /api/v1/search/issues":                    "issues y propuestas de los proyectos que el token puede leer, de varias organizaciones",

@@ -16,6 +16,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/nombres"
 	"jighub/internal/rls"
 	"jighub/internal/scope"
 	"jighub/internal/store"
@@ -97,6 +98,12 @@ type Exchanger struct {
 	Allow func(ip string) (over string, retry time.Duration, ok bool)
 	// Frenos pueden cerrar la entrada de cambios (PuedeEntrar): quien los tiene no recibe `land`.
 	Frenos []Freno
+	// Troncos son las reglas que no cierran el proyecto sino unos troncos (troncos.go): quien las tiene recibe `land:<tronco>`.
+	Troncos []ReglaDeTroncos
+	// TrunkScope dice si jigd entiende `land:<tronco>`. nil o false: se emite como antes (`land`) y solo jighub mira el tronco.
+	TrunkScope func(ctx context.Context) (bool, error)
+	// JigTrunks son los troncos abiertos de un proyecto de jig; hace falta para congelar uno sin cerrar los demás.
+	JigTrunks func(ctx context.Context, jigdProject string) ([]string, error)
 	// Outside dice si un agente está fuera de donde puede actuar (el de una organización privada, en otra): allí solo recibe
 	// alcance de lectura. nil: nadie.
 	Outside func(ctx context.Context, actor authz.Actor, org uuid.UUID) bool
@@ -152,12 +159,11 @@ func ProjectsIn(scopes []string) int {
 	return len(seen)
 }
 
+// scopeProject es el proyecto de un alcance, también de uno limitado a un tronco: así el recorte los trata como los demás del
+// proyecto (fuera o dentro, todos) y el token lleva su identificador de jig.
 func scopeProject(s string) (string, bool) {
-	parts := strings.Split(s, ":")
-	if len(parts) != 3 || parts[0] != "project" {
-		return "", false
-	}
-	return parts[1], true
+	name, _, _, ok := scope.Parse(s)
+	return name, ok
 }
 
 // mint firma c. Si no le cabe a jigd, deja fuera proyectos enteros hasta que quepa. Delante de todo, lo que la cuenta creó en el
@@ -244,24 +250,27 @@ func (e *Exchanger) mint(ctx context.Context, c Claims, backer uuid.UUID, now ti
 // allowedScopes calcula lo que el actor puede hacer en cada proyecto: la intersección de sus derechos, el alcance de su
 // token largo y la visibilidad. Nunca más de lo que authz.Can concede. `requested` es el `scope` del intercambio: un proyecto
 // ajeno solo entra si ahí se pide por su nombre (o con `all:`).
-func (e *Exchanger) allowedScopes(ctx context.Context, actor authz.Actor, requested string) ([]string, error) {
+func (e *Exchanger) allowedScopes(ctx context.Context, actor authz.Actor, requested string, notes *[]Frenado) ([]string, error) {
 	named, every := map[string]bool{}, false
 	for _, f := range strings.Fields(requested) {
 		if name, ok := scopeProject(f); ok {
-			named[name] = true
+			named[nombres.Key(name)] = true
 		}
 		every = every || strings.HasPrefix(f, "all:")
 	}
-	return e.scopesFor(ctx, actor, true, func(jigdName string) bool { return every || named[jigdName] })
+	return e.scopesFor(ctx, actor, true, func(jigdName string) bool { return every || named[nombres.Key(jigdName)] }, notes)
 }
 
 // scopesFor es allowedScopes; withAll=false deja fuera los alcances `all:<op>` y no consulta a jigd (la identidad de CI nunca los lleva).
 //
+// Con un tronco congelado o un agente limitado a unos, en vez de `land` salen los `land:<tronco>` que le quedan (troncos.go);
+// notes, si no es nil, recibe por qué.
+//
 // Un proyecto donde el actor no tiene un rol propio (lo ve por ser público, o porque administra la instalación) no entra, salvo
 // que su token nombre proyectos o que `foreign` lo admita: cualquiera puede hacer proyectos, y con unas decenas ajenos el token de
 // otra persona dejaría de caber. Un proyecto archivado es de solo lectura.
-func (e *Exchanger) scopesFor(ctx context.Context, actor authz.Actor, withAll bool, foreign func(jigdName string) bool) ([]string, error) {
-	projects, err := e.az.VisibleProjects(ctx, actor)
+func (e *Exchanger) scopesFor(ctx context.Context, actor authz.Actor, withAll bool, foreign func(jigdName string) bool, notes *[]Frenado) ([]string, error) {
+	projects, err := e.az.ReadableProjects(ctx, actor)
 	if err != nil {
 		return nil, err
 	}
@@ -309,14 +318,29 @@ func (e *Exchanger) scopesFor(ctx context.Context, actor authz.Actor, withAll bo
 		outside := actor.Kind == "agent" && e.Outside != nil && e.Outside(ctx, actor, p.OrgID)
 		for _, op := range scopeOps {
 			if !e.az.Can(ctx, actor, op.act, authz.ProjectRes(p)) || (outside || p.ArchivedAt.Valid) && op.op != scope.Read ||
-				op.op == scope.Land && (slices.Contains(reviewed, p.JigdProject) || e.PuedeEntrar(ctx, actor, p) != nil) {
+				op.op == scope.Land && slices.Contains(reviewed, p.JigdProject) {
 				continue
+			}
+			granted := []string{scope.Project(p.JigdProject, op.op)}
+			if op.op == scope.Land {
+				closed, proposals := e.puertaDelToken(ctx, actor, p)
+				if closed {
+					continue
+				}
+				land, why := e.landScopes(ctx, actor, p, proposals)
+				if why != nil && len(land) > 0 && notes != nil { // sin ninguno, lo cuenta frenados()
+					*notes = append(*notes, frenado(p, *why))
+				}
+				if !slices.Equal(land, granted) { // limitado a unos troncos o nada: no cuenta para `all:land`
+					out = append(out, land...)
+					continue
+				}
 			}
 			if can[op.op] == nil {
 				can[op.op] = map[string]bool{}
 			}
 			can[op.op][p.JigdProject] = true
-			out = append(out, scope.Project(p.JigdProject, op.op))
+			out = append(out, granted...)
 		}
 	}
 	// `all:<op>` vale para todos los proyectos, también los que se creen después de firmar o de leer la lista, y para las operaciones
@@ -345,6 +369,36 @@ func bounded(t *authz.TokenScope) bool {
 	return t != nil && (len(t.ProjectIDs) > 0 || len(t.OrgIDs) > 0 || t.Only != nil || t.PerProject != nil || len(t.Ceilings) > 0 || len(t.DenyOrgs) > 0)
 }
 
+// asAllowed reescribe lo pedido con cada nombre de proyecto como está en allowed, cuando solo cambia en mayúsculas («JigHub» por
+// «jighub»). Se hace una vez, a la entrada, y todo lo demás (frenos, recorte) compara exacto. Casa solo contra lo que quien pide ya
+// alcanza: no amplía nada ni dice si existe otro proyecto. Si hay dos que solo cambian en mayúsculas (jig las distingue), no adivina.
+func asAllowed(requested string, allowed []string) string {
+	fields := strings.Fields(requested)
+	for i, r := range fields {
+		name, op, trunk, ok := scope.Parse(r)
+		if !ok || !scope.ValidProject(name) {
+			continue
+		}
+		found, sure := "", true
+		for _, a := range allowed {
+			n, _, _, ok := scope.Parse(a)
+			if !ok || !nombres.SameProject(n, name) {
+				continue
+			}
+			sure = sure && n != name && (found == "" || found == n)
+			found = n
+		}
+		switch {
+		case found == "" || !sure:
+		case trunk != "":
+			fields[i] = scope.LandTrunk(found, trunk)
+		default:
+			fields[i] = scope.Project(found, op)
+		}
+	}
+	return strings.Join(fields, " ")
+}
+
 func narrow(allowed []string, requested string) ([]string, error) {
 	if strings.TrimSpace(requested) == "" {
 		return allowed, nil
@@ -359,6 +413,18 @@ func narrow(allowed []string, requested string) ([]string, error) {
 		var matches []string
 		if have[r] {
 			matches = []string{r}
+		} else if name, op, trunk, ok := scope.Parse(r); ok && op == scope.Land {
+			// Pedir `land` a quien solo tiene unos troncos le da esos; pedir un tronco teniendo `land` entero es pedir menos.
+			switch {
+			case trunk == "":
+				for _, a := range allowed {
+					if n, o, t, ok := scope.Parse(a); ok && n == name && o == scope.Land && t != "" {
+						matches = append(matches, a)
+					}
+				}
+			case have[scope.Project(name, scope.Land)]:
+				matches = []string{r}
+			}
 		}
 		if len(matches) == 0 && strings.HasSuffix(r, ":"+scope.Create) {
 			return nil, errors.New("no se emiten tokens para crear proyectos en jigd: créalo primero en jighub (web en /nuevo, API o jh)")
@@ -367,7 +433,7 @@ func narrow(allowed []string, requested string) ([]string, error) {
 			return nil, errors.New("no se emiten tokens para aprobar en jigd: aprueba el cambio retenido en jighub (web o API …/approvals/{id}/approve)")
 		}
 		if len(matches) == 0 {
-			if strings.HasSuffix(r, ":"+scope.Land) {
+			if _, op, _, ok := scope.Parse(r); ok && op == scope.Land {
 				return nil, errors.New("el alcance «" + r + "» no está permitido para ese token. Si el proyecto exige revisión no se entra directo: sube el cambio como propuesta")
 			}
 			return nil, errors.New("el alcance «" + r + "» no está permitido para ese token")
@@ -492,10 +558,12 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	case e.RequireDPoP:
 		return reject(oerr(400, "invalid_dpop_proof", "este servidor exige DPoP: envía la cabecera DPoP"), "dpop requerido")
 	}
-	allowed, err := e.allowedScopes(ctx, pr.Actor, r.Scope)
+	var limited []Frenado // entra, pero no en cualquier tronco
+	allowed, err := e.allowedScopes(ctx, pr.Actor, r.Scope, &limited)
 	if err != nil {
 		return zero, oerr(500, "server_error", "no se pudo calcular el alcance")
 	}
+	r.Scope = asAllowed(r.Scope, allowed)
 	stopped, err := e.frenados(ctx, pr.Actor, landCandidates(r.Scope, allowed))
 	if err != nil {
 		return zero, oerr(500, "server_error", "no se pudo calcular el alcance")
@@ -503,8 +571,8 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	scopes, err := narrow(allowed, sinFrenados(expandAll(r.Scope, allowed), stopped))
 	if err != nil {
 		why := err.Error()
-		if len(stopped) > 0 {
-			why += ". " + motivos(stopped)
+		if all := append(slices.Clone(stopped), limited...); len(all) > 0 {
+			why += ". " + motivos(all)
 		}
 		// Si algo se quedó fuera porque el token no está autorizado con SSO, decir dónde se arregla (solo le pasa a un miembro).
 		if shut := authz.SSORejections(ctx); len(shut) > 0 {
@@ -539,7 +607,7 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	if r.RequestedTokenType == TypeJWT {
 		issued = TypeJWT
 	}
-	return ExchangeResponse{AccessToken: tok, IssuedTokenType: issued, TokenType: typ, ExpiresIn: int(claims.Exp - claims.Iat), Scope: claims.Scope, Frenos: stopped}, nil
+	return ExchangeResponse{AccessToken: tok, IssuedTokenType: issued, TokenType: typ, ExpiresIn: int(claims.Exp - claims.Iat), Scope: claims.Scope, Frenos: append(stopped, limited...)}, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any, cache string) {

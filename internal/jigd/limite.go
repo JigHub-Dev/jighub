@@ -15,9 +15,10 @@ import (
 // plazo. jighub lee casi todo con una sola identidad, así que espera lo que jig pida y repite con el mismo `id`. Una escritura
 // solo si jig asegura que no hizo nada o la reconoce por su `id` (repetiblePorID).
 const (
-	limitedTries = 4               // intentos en total
-	limitedWait  = 8 * time.Second // lo más que se espera entre todos: la persona está delante de la página
-	maxRetryWait = 5 * time.Minute // lo más que se le cree a jig: un plazo enorme o equivocado dejaría un proyecto sin avisos
+	limitedTries = 4                      // intentos en total
+	limitedWait  = 8 * time.Second        // lo más que se espera entre todos: la persona está delante de la página
+	limitedPause = 500 * time.Millisecond // la primera pausa si jig no dice cuánto; las siguientes la doblan
+	maxRetryWait = 5 * time.Minute        // lo más que se le cree a jig: un plazo enorme o equivocado dejaría un proyecto sin avisos
 )
 
 // retryAfter lee la cabecera en segundos o como fecha HTTP; 0 si no viene o no se entiende.
@@ -64,10 +65,16 @@ func Jitter(d time.Duration) time.Duration {
 	return d + rand.N(d/4+1)
 }
 
+// RetryPause cambia limitedPause en este cliente. Se llama antes de usarlo.
+func (c *Client) RetryPause(d time.Duration) { c.pause = d }
+
 // sendLimited es send esperando lo que jig pida cuando rechaza por el tope.
 func (c *Client) sendLimited(ctx context.Context, op string, args map[string]any, out any) error {
 	left := limitedWait
-	pause := 500 * time.Millisecond // si jig no dice cuánto
+	pause := c.pause
+	if pause <= 0 {
+		pause = limitedPause
+	}
 	for try := 1; ; try++ {
 		err := c.send(ctx, op, args, out)
 		after, limited := Limited(err)

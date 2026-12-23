@@ -181,7 +181,7 @@ templ Gallery(g GalleryProps) {
 			<section class="seccion" aria-labelledby="g-fo">
 				<h2 id="g-fo">Formulario con error</h2>
 				@Form(FormProps{Action: "#", CSRF: "demo", Errors: galeriaErrores()}) {
-					@TextInput(FieldProps{ID: "f-nombre", Label: "Nombre del proyecto", Value: "jig", Hint: "Minúsculas, números y guiones.", Error: "Ya existe un proyecto con este nombre. Elige otro.", Required: true})
+					@TextInput(FieldProps{ID: "f-nombre", Label: "Nombre del proyecto", Value: "jig", Hint: "Letras, números y guiones.", Error: "Ya existe un proyecto con este nombre. Elige otro.", Required: true})
 					@TextInput(FieldProps{ID: "f-url", Label: "Enlace al espejo", Type: "url", Placeholder: "https://github.com/…", Optional: true})
 					@TextArea(FieldProps{ID: "f-desc", Label: "Descripción", Rows: 3, Optional: true})
 					<div class="form-acciones">

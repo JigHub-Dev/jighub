@@ -36,10 +36,11 @@ func abrir(e *env, path string, cookie *http.Cookie, header ...string) *httptest
 	return w
 }
 
-func pideAceptar(t *testing.T, w *httptest.ResponseRecorder, back string) {
+// noPideAceptar: con sesión se abre lo pedido, sin una pantalla de condiciones por medio.
+func noPideAceptar(t *testing.T, w *httptest.ResponseRecorder) {
 	t.Helper()
-	if want := "/legal/aceptar?volver=" + url.QueryEscape(back); w.Code != http.StatusSeeOther || w.Header().Get("Location") != want {
-		t.Fatalf("se esperaba pedir las condiciones (%s): %d %q", want, w.Code, w.Header().Get("Location"))
+	if to := w.Header().Get("Location") + w.Header().Get("HX-Redirect"); w.Code != http.StatusOK || to != "" {
+		t.Fatalf("se esperaba abrir la página sin pedir las condiciones: %d %q", w.Code, to)
 	}
 }
 
@@ -178,7 +179,7 @@ func TestAntesDeAbrirAceptacionConProveedor(t *testing.T) {
 	}
 }
 
-// Las cuentas anteriores y el primer dueño aceptan en su siguiente entrada, sin quedarse sin nada de lo demás.
+// Las cuentas que ya existían siguen como estaban: poner condiciones no las detiene.
 func TestAntesDeAbrirCuentasAnterioresYPrimerDueno(t *testing.T) {
 	e := newCloudEnv(t, conLegal)
 	ctx := context.Background()
@@ -189,39 +190,15 @@ func TestAntesDeAbrirCuentasAnterioresYPrimerDueno(t *testing.T) {
 	if err := e.q.SetInstanceAdmin(ctx, store.SetInstanceAdminParams{ID: owner.ID, IsInstanceAdmin: true}); err != nil {
 		t.Fatal(err)
 	}
-	// Una aceptación de una versión anterior no vale.
-	if _, err := e.pl.Exec(ctx, `INSERT INTO terms_acceptances (user_id, version, via) VALUES ($1, '2000-01-01', 'correo')`, owner.ID); err != nil {
-		t.Fatal(err)
-	}
 	e.sessionFor(t, owner.ID)
-	pideAceptar(t, abrir(e, "/proyectos", e.cookie), "/proyectos")
-	if w := abrir(e, "/proyectos", e.cookie, "HX-Request", "true"); w.Header().Get("HX-Redirect") != "/legal/aceptar?volver=%2Fproyectos" {
-		t.Fatalf("con htmx: %d %v", w.Code, w.Header())
-	}
-	for _, path := range []string{"/ajustes/seguridad", "/ajustes/tokens", "/dispositivo"} {
-		if w := abrir(e, path, e.cookie); w.Code != 200 {
-			t.Errorf("%s no espera a las condiciones: %d %s", path, w.Code, w.Header().Get("Location"))
-		}
-	}
-	for _, path := range []string{"/api/v1/user", "/oauth/authorize"} {
-		if w := abrir(e, path, e.cookie); strings.HasPrefix(w.Header().Get("Location"), "/legal/") {
-			t.Errorf("%s no espera a las condiciones", path)
-		}
-	}
-	expect(t, abrir(e, "/legal/aceptar?volver=%2Fproyectos", e.cookie), 200, "Al continuar aceptas", `value="/proyectos"`, `action="/salir"`)
-	w := e.cpost(t, "/legal/aceptar", url.Values{"volver": {"//otro.example/x"}})
-	if w.Code != 303 || w.Header().Get("Location") != "/para-mirar" {
-		t.Fatalf("solo se vuelve a rutas propias: %d %q", w.Code, w.Header().Get("Location"))
-	}
-	if n := e.cuenta(t, `SELECT count(*) FROM terms_acceptances WHERE user_id = $1 AND via = 'al-entrar' AND version = '2026-12-22'`, owner.ID); n != 1 {
-		t.Fatalf("aceptación registrada: %d", n)
-	}
-	if w := abrir(e, "/proyectos", e.cookie); w.Code != 200 {
-		t.Fatalf("después de aceptar: %d", w.Code)
+	noPideAceptar(t, abrir(e, "/proyectos", e.cookie))
+	noPideAceptar(t, abrir(e, "/proyectos", e.cookie, "HX-Request", "true"))
+	if w := abrir(e, "/legal/aceptar", e.cookie); w.Code != 404 {
+		t.Fatalf("no hay pantalla para aceptar: %d", w.Code)
 	}
 }
 
-// Las altas que hace una empresa (SSO al primer acceso y SCIM) aceptan en su siguiente entrada.
+// Las altas que hace una empresa (SSO al primer acceso y SCIM) entran directas, sin pantalla de condiciones.
 func TestAntesDeAbrirAltasDeEmpresa(t *testing.T) {
 	t.Run("sso", func(t *testing.T) {
 		e := newSSOEnv(t, conLegal)
@@ -233,7 +210,7 @@ func TestAntesDeAbrirAltasDeEmpresa(t *testing.T) {
 		if ses == nil {
 			t.Fatalf("entrada SSO: %d %s", cb.Code, cb.Header().Get("Location"))
 		}
-		pideAceptar(t, abrir(e.env, "/orgs/equipo/proyectos", ses), "/orgs/equipo/proyectos")
+		noPideAceptar(t, abrir(e.env, "/orgs/equipo/proyectos", ses))
 	})
 	t.Run("scim", func(t *testing.T) {
 		e := newEnv(t, conLegal, registroPorInvitacion)
@@ -246,7 +223,7 @@ func TestAntesDeAbrirAltasDeEmpresa(t *testing.T) {
 		expect(t, scimDo(t, e, "POST", "/scim/v2/equipo/Users", tok, alta), 201)
 		bea := mustUser(t, e, "bea")
 		e.sessionFor(t, bea.ID)
-		pideAceptar(t, abrir(e, "/proyectos", e.cookie), "/proyectos")
+		noPideAceptar(t, abrir(e, "/proyectos", e.cookie))
 	})
 }
 

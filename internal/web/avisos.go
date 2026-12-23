@@ -41,6 +41,7 @@ var personalLabels = map[string]string{
 	notify.CatMerge:   "Se une algo mío",
 	notify.CatInvite:  "Me invitan a una organización o a un proyecto",
 	notify.CatExpiry:  "Va a caducar un token o una credencial que administro",
+	notify.CatFollow:  "Hay novedades en algo que sigo",
 }
 
 // AvisosRow es un proyecto con el nivel de suscripción de la persona.

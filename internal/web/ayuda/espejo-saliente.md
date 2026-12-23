@@ -29,7 +29,9 @@ jighub **nunca fuerza** el envío. Se para, lo dice en la página y avisa a quie
 
 - el destino tiene confirmaciones que jighub no envió (alguien confirmó allí, o no estaba vacío). Usa otro repositorio u otra rama, o deja la rama como estaba, y reintenta;
 - la credencial no deja escribir, o el destino rechaza el envío (rama protegida, su freno de claves);
-- el `jig.toml` marca rutas en `[export] private`, o la instalación tiene reglas sobre lo que puede salir del proyecto: entonces no sale nada;
+- la historia lleva archivos que `[export] private` del `jig.toml` marca (ahora o cuando entraron), o incumple las reglas de la instalación sobre lo que puede salir del proyecto: entonces no sale nada. Como se envía la historia, quitar el archivo o la lista después puede no bastar;
+- la historia del proyecto se rehízo y ya no continúa lo que está en el destino. Borra allí la rama y reintenta, o configura el envío hacia otro repositorio u otra rama;
+- la historia pesa más de lo que admite la instalación;
 - las reglas de la organización lo prohíben;
 - quien lo configuró deja de poder ajustar el proyecto, o el proyecto se desenlaza de jig.
 

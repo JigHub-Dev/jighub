@@ -148,6 +148,8 @@ type InboxVM struct {
 	StrongAuth []string
 	Invited    int            // invitaciones que la persona tiene por contestar (la nube)
 	Waiting    []InboxWaiting // «Se unirán solas» (paramirar_esperando.go); solo sin filtro de tipo
+	PrevPage   string         // páginas de «Guardados» (paramirar_guardados.go); vacíos si no hay
+	NextPage   string
 }
 
 // InboxTab es una pestaña de la lista: un tipo de aviso con su contador.
@@ -209,6 +211,9 @@ func inboxGroup(kind string) string {
 		return "revision"
 	case "assigned", "closed", "reopened", "unblocked", "stale", "repeticion":
 		return "issue"
+	case conv.NoticeFollowComment, conv.NoticeFollowVersion, conv.NoticeFollowMerged, conv.NoticeFollowClosed,
+		conv.NoticeFollowApproved, conv.NoticeFollowChanges:
+		return "propuesta"
 	case conv.NoticeDiscussionFollow:
 		return "discusion"
 	case "reparacion":
@@ -328,6 +333,18 @@ func kindLabel(k string) (string, string) {
 		return "Revisión", "eye"
 	case "review_request":
 		return "Te pidieron revisar", "eye"
+	case conv.NoticeFollowComment:
+		return "Comentario en algo que sigues", "message-square"
+	case conv.NoticeFollowVersion:
+		return "Versión nueva de algo que sigues", "git-compare"
+	case conv.NoticeFollowMerged:
+		return "Unida una propuesta que sigues", "git-merge"
+	case conv.NoticeFollowClosed:
+		return "Cerrada una propuesta que sigues", "circle-check"
+	case conv.NoticeFollowApproved:
+		return "Visto bueno en algo que sigues", "circle-check"
+	case conv.NoticeFollowChanges:
+		return "Piden cambios en algo que sigues", "eye"
 	case "assigned":
 		return "Te asignaron un issue", "circle-dot"
 	case "stale":
@@ -428,38 +445,14 @@ func (s *Server) loadInbox(ctx context.Context, u store.User, withDone bool) (it
 		if !readers.Shows(ctx, me, n.Kind, n.ProjectID, n.Detail) {
 			continue // perdió el acceso después: ni título ni extracto
 		}
-		label, icon := kindLabel(n.Kind)
-		it := InboxItem{Key: "a" + strconv.FormatInt(n.ID, 10), Kind: n.Kind, Label: label, Icon: icon, Title: n.Title, Body: n.Body, Href: noticeLink(n.Kind, n.Href, n.OrgSlug, n.ProjectSlug),
-			At: n.UpdatedAt.Time, New: n.State == "nueva", Done: n.State == "hecha", Count: int(n.Count), Digest: n.Kind == "resumen-tarea" || n.Kind == "digest-seguidos" || n.Kind == "resumen-dia",
-			Group: inboxGroup(n.Kind), Saved: n.SavedAt.Valid}
-		it.Snoozed, it.Until = snoozeOf(n.SnoozedUntil, n.State == "hecha")
-		if n.Tx != nil {
-			it.Tx = uint64(*n.Tx)
-		}
-		if n.ProjectID != nil {
-			it.project = *n.ProjectID
-		}
-		if n.ProjectSlug != nil && n.OrgSlug != nil {
-			it.Project = ui.FullName(*n.OrgSlug, *n.ProjectSlug)
-			it.ProjHref = "/" + it.Project
-		}
-		_ = json.Unmarshal(n.Detail, &it.Detail)
+		it := inboxNotification(n)
 		if it.Digest {
 			digests = append(digests, it)
 		} else {
 			items = append(items, it)
 		}
 	}
-	var motives []motiveIn // los avisos guardan el motivo del cambio, sin el título
-	for _, list := range [][]InboxItem{items, digests} {
-		for i := range list {
-			// Los avisos de cuenta llegan sin comprobar que se lea el proyecto: se quedan sin título.
-			if list[i].project != uuid.Nil && !notify.AboutAccount(notify.Kind(list[i].Kind)) {
-				motives = append(motives, motiveIn{list[i].project, &list[i].Title}, motiveIn{list[i].project, &list[i].Body})
-			}
-		}
-	}
-	s.titleMotivesIn(ctx, motives)
+	s.inboxTitles(ctx, items, digests)
 	notices, err := s.q.ListNoticesForUser(ctx, store.ListNoticesForUserParams{RecipientUserID: &u.ID, Limit: 100})
 	if err != nil {
 		return nil, nil, err
@@ -470,24 +463,70 @@ func (s *Server) loadInbox(ctx context.Context, u store.User, withDone bool) (it
 		if !unread && !withDone || !readers.Shows(ctx, me, n.Kind, &n.ProjectID, nil) {
 			continue
 		}
-		label, icon := kindLabel(n.Kind)
-		base := "/" + n.OrgSlug + "/" + n.ProjectSlug
-		it := InboxItem{Key: "m" + n.ID.String(), Kind: n.Kind, Label: label, Icon: icon, Title: n.FromName + " " + noticeVerb(n.Kind) + " " + ref(n.ProjectID, n.SubjectKind, n.SubjectKey),
-			Body: n.Excerpt, Href: s.noticeHref(base, n.SubjectKind, n.SubjectKey, n.CommentID), Project: ui.FullName(n.OrgSlug, n.ProjectSlug), ProjHref: base, At: n.CreatedAt.Time, New: unread, Done: !unread,
-			Group: inboxGroup(n.Kind), Saved: n.SavedAt.Valid}
-		it.Snoozed, it.Until = snoozeOf(n.SnoozedUntil, !unread)
-		if purgeNotice(n.Kind) {
-			it.Href = base + "/eliminaciones"
-		}
-		items = append(items, it)
+		items = append(items, s.inboxNotice(n, ref))
 	}
+	sortInbox(items)
+	return items, digests, nil
+}
+
+// inboxNotification es la fila de un aviso de jighub, sin los títulos de sus motivos (inboxTitles).
+func inboxNotification(n store.ListInboxRow) InboxItem {
+	label, icon := kindLabel(n.Kind)
+	it := InboxItem{Key: "a" + strconv.FormatInt(n.ID, 10), Kind: n.Kind, Label: label, Icon: icon, Title: n.Title, Body: n.Body, Href: noticeLink(n.Kind, n.Href, n.OrgSlug, n.ProjectSlug),
+		At: n.UpdatedAt.Time, New: n.State == "nueva", Done: n.State == "hecha", Count: int(n.Count), Digest: n.Kind == "resumen-tarea" || n.Kind == "digest-seguidos" || n.Kind == "resumen-dia",
+		Group: inboxGroup(n.Kind), Saved: n.SavedAt.Valid}
+	it.Snoozed, it.Until = snoozeOf(n.SnoozedUntil, n.State == "hecha")
+	if n.Tx != nil {
+		it.Tx = uint64(*n.Tx)
+	}
+	if n.ProjectID != nil {
+		it.project = *n.ProjectID
+	}
+	if n.ProjectSlug != nil && n.OrgSlug != nil {
+		it.Project = ui.FullName(*n.OrgSlug, *n.ProjectSlug)
+		it.ProjHref = "/" + it.Project
+	}
+	_ = json.Unmarshal(n.Detail, &it.Detail)
+	return it
+}
+
+// inboxNotice es la fila de una mención de la conversación; ref nombra su asunto (noticeRefs).
+func (s *Server) inboxNotice(n store.ListNoticesForUserRow, ref func(uuid.UUID, string, string) string) InboxItem {
+	unread := !n.ReadAt.Valid
+	label, icon := kindLabel(n.Kind)
+	base := "/" + n.OrgSlug + "/" + n.ProjectSlug
+	it := InboxItem{Key: "m" + n.ID.String(), Kind: n.Kind, Label: label, Icon: icon, Title: n.FromName + " " + noticeVerb(n.Kind) + " " + ref(n.ProjectID, n.SubjectKind, n.SubjectKey),
+		Body: n.Excerpt, Href: s.noticeHref(base, n.SubjectKind, n.SubjectKey, n.CommentID), Project: ui.FullName(n.OrgSlug, n.ProjectSlug), ProjHref: base, At: n.CreatedAt.Time, New: unread, Done: !unread,
+		Group: inboxGroup(n.Kind), Saved: n.SavedAt.Valid}
+	it.Snoozed, it.Until = snoozeOf(n.SnoozedUntil, !unread)
+	if purgeNotice(n.Kind) {
+		it.Href = base + "/eliminaciones"
+	}
+	return it
+}
+
+// inboxTitles pone los títulos de los motivos: los avisos guardan el motivo del cambio, sin el título.
+func (s *Server) inboxTitles(ctx context.Context, lists ...[]InboxItem) {
+	var motives []motiveIn
+	for _, list := range lists {
+		for i := range list {
+			// Los avisos de cuenta llegan sin comprobar que se lea el proyecto: se quedan sin título.
+			if list[i].project != uuid.Nil && !notify.AboutAccount(notify.Kind(list[i].Kind)) {
+				motives = append(motives, motiveIn{list[i].project, &list[i].Title}, motiveIn{list[i].project, &list[i].Body})
+			}
+		}
+	}
+	s.titleMotivesIn(ctx, motives)
+}
+
+// sortInbox ordena de lo más nuevo a lo más viejo, con lo hecho al final.
+func sortInbox(items []InboxItem) {
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].Done != items[j].Done {
 			return !items[i].Done
 		}
 		return items[i].At.After(items[j].At)
 	})
-	return items, digests, nil
 }
 
 // noticeRefs da cómo nombrar el asunto de un aviso, con su tipo: «el cambio @3», «el issue #7», «la propuesta #2» y «la
@@ -555,6 +594,18 @@ func noticeVerb(kind string) string {
 		return "revisó sin reparos"
 	case "review_request":
 		return "te pidió revisar"
+	case conv.NoticeFollowComment:
+		return "comentó en"
+	case conv.NoticeFollowVersion:
+		return "subió una versión de"
+	case conv.NoticeFollowMerged:
+		return "unió"
+	case conv.NoticeFollowClosed:
+		return "cerró"
+	case conv.NoticeFollowApproved:
+		return "dio el visto bueno a"
+	case conv.NoticeFollowChanges:
+		return "pidió cambios en"
 	case "assigned":
 		return "te asignó"
 	case "stale":
@@ -603,12 +654,17 @@ func (s *Server) inboxVM(w http.ResponseWriter, r *http.Request, u store.User) (
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus avisos", err.Error())
 		return InboxVM{}, false
 	}
+	saved, err := s.loadSaved(ctx, u)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus guardados", err.Error())
+		return InboxVM{}, false
+	}
 	tipo, proyecto := q.Get("tipo"), q.Get("proyecto")
 	if !validInboxTipo(tipo) {
 		tipo = ""
 	}
 	names := map[string]bool{}
-	for _, it := range all {
+	for _, it := range slices.Concat(all, saved) {
 		if it.Project != "" {
 			names[it.Project] = true
 		}
@@ -618,13 +674,24 @@ func (s *Server) inboxVM(w http.ResponseWriter, r *http.Request, u store.User) (
 	}
 	vm := InboxVM{Page: Page{Title: "Para mirar", User: &u, Active: "para-mirar", Crumbs: []Crumb{{Label: "Para mirar"}}}, Digests: digests,
 		Tipo: tipo, Proyecto: proyecto, Presets: snoozePresets(ui.Ahora())}
-	s.inboxFilters(&vm, all, names)
+	s.inboxFilters(&vm, all, saved, names)
 	if tipo == "" {
 		if vm.Waiting, err = s.inboxWaiting(ctx, u, proyecto); err != nil {
 			s.logErr(r, err) // la bandeja sale igual, sin ese apartado
 		}
 	}
-	for _, it := range all {
+	listed := all
+	if tipo == inboxSaved {
+		var of []InboxItem
+		for _, it := range saved {
+			if inboxMatch(it, tipo, proyecto) {
+				of = append(of, it)
+			}
+		}
+		listed, vm.PrevPage, vm.NextPage = savedPage(of, proyecto, q.Get("pag"), q.Get("n"))
+		s.inboxTitles(ctx, listed)
+	}
+	for _, it := range listed {
 		if !inboxMatch(it, tipo, proyecto) {
 			continue
 		}
@@ -640,7 +707,7 @@ func (s *Server) inboxVM(w http.ResponseWriter, r *http.Request, u store.User) (
 			vm.NewCount++
 		}
 	}
-	vm.Empty = len(vm.Items) == 0 && len(vm.Snoozed) == 0 && tipo == "" && proyecto == ""
+	vm.Empty = len(vm.Items) == 0 && len(vm.Snoozed) == 0 && len(saved) == 0 && tipo == "" && proyecto == ""
 	sel := q.Get("n")
 	if sel == "-" { // «no leído» deja la lista sin selección para que el aviso no se vea al instante
 		vm.NParam = "-"
@@ -680,11 +747,12 @@ func inboxMatch(it InboxItem, tipo, proyecto string) bool {
 }
 
 // inboxFilters arma las pestañas por tipo y el menú de proyectos con sus contadores. Cuenta lo que espera (ni hecho ni pospuesto);
-// los contadores de tipo respetan el proyecto elegido y los de proyecto respetan el tipo elegido.
-func (s *Server) inboxFilters(vm *InboxVM, all []InboxItem, names map[string]bool) {
+// los contadores de tipo respetan el proyecto elegido y los de proyecto respetan el tipo elegido. «Guardados» cuenta todo lo
+// guardado, que viene aparte en saved.
+func (s *Server) inboxFilters(vm *InboxVM, all, saved []InboxItem, names map[string]bool) {
 	byType := map[string]int{}
 	byProject := map[string]int{}
-	total, saved, totalProj := 0, 0, 0
+	total, kept, totalProj := 0, 0, 0
 	for _, it := range all {
 		if it.Done || it.Snoozed {
 			continue
@@ -692,11 +760,17 @@ func (s *Server) inboxFilters(vm *InboxVM, all []InboxItem, names map[string]boo
 		if vm.Proyecto == "" || it.Project == vm.Proyecto {
 			total++
 			byType[it.Group]++
-			if it.Saved {
-				saved++
-			}
 		}
-		if inboxMatch(it, vm.Tipo, "") {
+		if vm.Tipo != inboxSaved && inboxMatch(it, vm.Tipo, "") {
+			byProject[it.Project]++
+			totalProj++
+		}
+	}
+	for _, it := range saved {
+		if inboxMatch(it, "", vm.Proyecto) {
+			kept++
+		}
+		if vm.Tipo == inboxSaved {
 			byProject[it.Project]++
 			totalProj++
 		}
@@ -714,7 +788,7 @@ func (s *Server) inboxFilters(vm *InboxVM, all []InboxItem, names map[string]boo
 	for _, t := range inboxTypes {
 		tab(t.Key, t.Label, byType[t.Key])
 	}
-	tab(inboxSaved, "Guardados", saved)
+	tab(inboxSaved, "Guardados", kept)
 	if len(names) < 2 {
 		return
 	}

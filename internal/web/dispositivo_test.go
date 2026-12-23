@@ -73,12 +73,15 @@ func newDeviceEnv(t *testing.T) *devEnv {
 }
 
 // newDeviceEnvAt es la misma instalación con jigd expuesto en esa dirección pública (vacía: sin exponer).
-func newDeviceEnvAt(t *testing.T, jigdPublic string) *devEnv {
+func newDeviceEnvAt(t *testing.T, jigdPublic string, set ...func(*config.Config)) *devEnv {
 	t.Helper()
 	ctx := context.Background()
 	admin := dbtest.Pool(t)
 	app := dbtest.CloudPool(t, admin)
 	cfg := config.Config{Mode: config.ModeCloud, BaseURL: origin, OrgSlug: "equipo", OrgName: "Equipo", OrgPublic: true, DataDir: t.TempDir(), JigdAudiences: []string{"jigd"}, JigdPublicURL: jigdPublic}
+	for _, f := range set {
+		f(&cfg)
+	}
 	srv, err := web.New(rls.Maintenance(ctx, "prueba: arranque"), cfg, app, fakeJigd(t, t.TempDir()))
 	if err != nil {
 		t.Fatal(err)

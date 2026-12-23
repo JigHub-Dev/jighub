@@ -13,6 +13,8 @@
 #   JIGD_TRUSTED_PROXIES direcciones o redes, separadas por comas, de las que se cree X-Forwarded-For (por omisión las
 #                      privadas). Si tienes un proxy delante de jigd, la suya tiene que estar.
 #   JIGHUB_IMPORT_DIR    la carpeta compartida con jighub, la única del disco de la que jigd importa (/importaciones).
+#   JIGHUB_LAND_MAX_MB   lo más que trae un cambio o una subida de git, en MB ([intake] land_max_mb; sin ella, el de jig).
+#                        jighub recibe la misma variable para decirlo en sus páginas.
 set -eu
 
 HOME_DIR="${JIG_HOME:-/data/home}"
@@ -74,6 +76,12 @@ if conoce per_identity_requests; then
   INTAKE="
 [intake]
 import_roots = [\"${JIGHUB_IMPORT_DIR:-/importaciones}\"]"
+  LAND_MAX="${JIGHUB_LAND_MAX_MB:-}"
+  case "$LAND_MAX" in *[!0-9]* | 0*) echo "jigd: JIGHUB_LAND_MAX_MB es un número de MB mayor que 0, no «$LAND_MAX»" >&2; exit 1 ;; esac
+  if [ -n "$LAND_MAX" ] && conoce land_max_mb; then
+    INTAKE="$INTAKE
+land_max_mb = $LAND_MAX"
+  fi
 fi
 
 # El grupo de cada quien (sus runners) va en el claim «group» del token. Un jigd anterior no arranca con la clave: al volver

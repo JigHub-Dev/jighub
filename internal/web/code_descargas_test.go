@@ -74,6 +74,8 @@ func dlTree(tx int) map[string]dlNode {
 type dlJigd struct {
 	client   *jigd.Client
 	maxChunk atomic.Int64 // el trozo más grande que se pidió de src/big.bin con `cat` en línea
+	// bundle contesta `git_bundle`; nil: un jigd que no la conoce. Se pone antes de la primera petición.
+	bundle func(args map[string]any) (any, *jigd.Error)
 }
 
 // dlTimeMs es la hora de entrada de cada @N.
@@ -99,6 +101,10 @@ func newDlJigd(t *testing.T) *dlJigd {
 			tx = 2
 		}
 		switch op {
+		case "git_bundle":
+			if d.bundle != nil {
+				return d.bundle(args)
+			}
 		case "ping":
 			return map[string]any{"ok": true}, nil
 		case "projects":
@@ -211,7 +217,7 @@ func newDlJigd(t *testing.T) *dlJigd {
 				res, e := handler(req.Op, req.Args)
 				resp := map[string]any{"id": req.ID}
 				if e != nil {
-					resp["ok"], resp["error"] = false, map[string]any{"code": e.Code, "message": e.Message}
+					resp["ok"], resp["error"] = false, map[string]any{"code": e.Code, "message": e.Message, "details": e.Details}
 				} else {
 					resp["ok"], resp["result"] = true, res
 				}

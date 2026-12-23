@@ -112,6 +112,7 @@ func (s *Server) registerPropuestas(p *http.ServeMux) {
 	p.HandleFunc("POST "+pp+"/{n}/visto", s.project(s.propSeen))
 	p.HandleFunc("POST "+pp+"/{n}/revisores", s.project(s.writer(authz.ProjectComment, s.propAskReview)))
 	p.HandleFunc("POST "+pp+"/{n}/revisores/quitar", s.project(s.writer(authz.ProjectComment, s.propDropReview)))
+	p.HandleFunc("POST "+pp+"/{n}/suscripcion", s.project(s.writer(authz.ProjectRead, s.propSubscription)))
 	p.HandleFunc("GET "+pp+"/{n}/cambio/{tx}/comentarios.json", s.project(s.propCommentsJSON))
 	p.HandleFunc("POST "+pp+"/{n}/cambio/{tx}/comentarios", s.project(s.writer(authz.ProjectComment, s.propComment)))
 	p.HandleFunc("POST "+pp+"/{n}/comentarios", s.project(s.writer(authz.ProjectComment, s.propComment)))
@@ -640,7 +641,8 @@ func (s *Server) propCreate(w http.ResponseWriter, r *http.Request, ref ProjectR
 
 // PropVM es la página de una propuesta. CV lleva lo que comparten los paneles de conversación con la página de un cambio.
 type PropVM struct {
-	Cierres  []issues.Cierre // los `fixes` del texto, para quien puede unir
+	Follow   proposals.Following // lo que quien mira tiene con la propuesta (panel «Avisos»)
+	Cierres  []issues.Cierre     // los `fixes` del texto, para quien puede unir
 	CV       ChangeVM
 	P        proposals.Proposal
 	Tab      string
@@ -808,8 +810,18 @@ func (s *Server) propPage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		if err := s.loadReviewers(ctx, ref, &vm, member); err != nil {
 			s.logErr(r, err)
 		}
+		if vm.Follow, err = s.props.FollowState(ctx, ref.Project, pr.Number, u.ID); err != nil {
+			s.logErr(r, err)
+		}
 	}
 	vm.CanMerge = open && x.CanWrite && !waiting && pg.Status != nil
+	if vm.CanMerge && u != nil { // no se ofrece lo que la revisión exigida negaría
+		veto, err := s.props.ReviewVeto(ctx, ref.Project, *u, pr)
+		if err != nil {
+			s.logErr(r, err)
+		}
+		vm.CanMerge = err == nil && veto == ""
+	}
 	if vm.CanMerge && u != nil {
 		text, err := s.props.MergeText(ctx, ref.Project, pr)
 		if err == nil {

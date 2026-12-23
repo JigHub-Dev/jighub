@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,10 +13,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/antes"
 	"jighub/internal/autoria"
 	"jighub/internal/conv"
 	"jighub/internal/jigd"
 	"jighub/internal/md"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
@@ -47,16 +50,38 @@ type Mention struct {
 	Project string // slug de otro proyecto de la organización (`otro#12`, `org/otro#12`); vacío: el mismo proyecto
 }
 
+// Antes son los nombres de antes de la organización y del proyecto del texto: siguen nombrándolos.
+type Antes struct{ Orgs, Slugs []string }
+
+// formerNames son los Antes de p. Sin un `#` en los textos no hace falta preguntar.
+func (s *Service) formerNames(ctx context.Context, p conv.Project, texts ...string) (Antes, error) {
+	var old Antes
+	if !slices.ContainsFunc(texts, func(t string) bool { return strings.Contains(t, "#") }) {
+		return old, nil
+	}
+	var err error
+	if old.Orgs, err = antes.OrgSlugs(ctx, s.q, p.OrgID, p.OrgSlug); err != nil {
+		return old, err
+	}
+	old.Slugs, err = s.q.ListFormerProjectSlugs(rls.WithOrg(ctx, p.OrgID), store.ListFormerProjectSlugsParams{OrgID: p.OrgID, ProjectID: p.ID})
+	return old, err
+}
+
 // Mentions saca de un texto los `#N`, marcando los que aparecen tras una palabra de cierre. `slug` y `org` son el proyecto y la
 // organización del texto: `proyecto#N` y `org/proyecto#N` nombran otro proyecto (Mention.Project), salvo que sean el propio. Una
-// organización que no es la propia no se enlaza nunca. Que el proyecto exista y se pueda tocar lo decide quien llama.
-func Mentions(text, slug, org string) []Mention {
+// organización que no es la propia no se enlaza nunca. Que el proyecto exista y se pueda tocar lo decide quien llama. viejos
+// son los nombres de antes (Antes), que cuentan como los de ahora.
+func Mentions(text, slug, org string, viejos ...Antes) []Mention {
+	var old Antes
+	for _, v := range viejos {
+		old.Orgs, old.Slugs = append(old.Orgs, v.Orgs...), append(old.Slugs, v.Slugs...)
+	}
 	type key struct {
 		project string
 		n       int
 	}
 	norm := func(o, p, num string) (key, bool) {
-		if o != "" && o != org {
+		if o != "" && o != org && !slices.Contains(old.Orgs, o) {
 			return key{}, false
 		}
 		if o != "" && p == "" {
@@ -66,7 +91,7 @@ func Mentions(text, slug, org string) []Mention {
 		if err != nil || n <= 0 {
 			return key{}, false
 		}
-		if p == slug {
+		if p == slug || slices.Contains(old.Slugs, p) {
 			p = ""
 		}
 		return key{p, n}, true
@@ -205,9 +230,13 @@ func (s *Service) scanLand(ctx context.Context, proj store.Project, p conv.Proje
 		n       int
 	}
 	found := map[target]string{} // destino -> rel
-	mentions := Mentions(text, p.Slug, p.OrgSlug)
+	old, err := s.formerNames(ctx, p, text, r.Task)
+	if err != nil {
+		return err
+	}
+	mentions := Mentions(text, p.Slug, p.OrgSlug, old)
 	// `jig start "arregla #12"`: el land salió de ese issue, pero no lo cierra por sí solo.
-	task := Mentions(r.Task, p.Slug, p.OrgSlug)
+	task := Mentions(r.Task, p.Slug, p.OrgSlug, old)
 	if len(mentions)+len(task)+len(confirmed) == 0 {
 		return nil
 	}
@@ -222,8 +251,9 @@ func (s *Service) scanLand(ctx context.Context, proj store.Project, p conv.Proje
 		k := target{tp.ID, m.Number}
 		if _, had := found[k]; had && i >= len(mentions) {
 			continue
+		} else if !had { // `otro#3` y su nombre de antes son el mismo: el segundo no quita el `fixes` del primero
+			found[k] = "refs"
 		}
-		found[k] = "refs"
 		if m.Fixes && i < len(mentions) && !fromJighub { // en lo que escribe jighub el texto no cierra
 			found[k] = "fixes"
 		}
@@ -442,7 +472,7 @@ func (s *Service) targetProject(ctx context.Context, own conv.Project, slug stri
 	if slug == "" {
 		return own, true, nil
 	}
-	row, err := s.q.ProjectBySlug(ctx, store.ProjectBySlugParams{OrgID: own.OrgID, Slug: slug})
+	row, err := antes.Project(ctx, s.q, own.OrgID, slug)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return conv.Project{}, false, nil
 	} else if err != nil {

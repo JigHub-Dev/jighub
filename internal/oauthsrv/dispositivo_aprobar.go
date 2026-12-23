@@ -52,7 +52,7 @@ var MachinePermissions = []authz.Action{authz.ProjectRead, authz.ProjectLand}
 
 // TerminalPermissions son los permisos de proyecto que se pueden dar al programa de terminal, en el orden en que se ofrecen.
 // Leer el proyecto y la cuenta propia (avisos) van siempre.
-var TerminalPermissions = []authz.Action{authz.ProjectRead, authz.ProjectComment, authz.ProjectPropose, authz.ProjectLand, authz.ProjectApprove}
+var TerminalPermissions = []authz.Action{authz.ProjectRead, authz.ProjectComment, authz.ProjectPropose, authz.ProjectLand, authz.ProjectApprove, authz.ProjectCreate}
 
 func marshalJWK(k tokens.JWK) ([]byte, error) { return json.Marshal(k) }
 
@@ -246,10 +246,11 @@ func (s *Service) ApproveDevice(ctx context.Context, c accounts.Caller, in Devic
 			if in.AgentID != uuid.Nil {
 				return zero, badInput("@" + out.As + " no tiene acceso a ninguno de esos proyectos. Dale un rol en el proyecto (Ajustes → Acceso) y vuelve a aprobar.")
 			}
-			if in.All {
-				return zero, badInput("Todavía no tienes proyectos propios. Para uno público de otra persona, elige «Solo los que marque» y márcalo.")
+			if !in.All {
+				return zero, badInput("Con esa selección la máquina no podría hacer nada en ningún proyecto.")
 			}
-			return zero, badInput("Con esa selección la máquina no podría hacer nada en ningún proyecto.")
+			// «Todos» sin proyectos todavía: se guarda. El token sale sin alcance, que en jig no concede nada, y cada proyecto entra
+			// al renovarlo (jig lo renueva solo cuando le falta un alcance).
 		}
 		_, claims, err := s.Devices.AccountToken(ctx, account, c.Actor.ID, ClientJig, req.audience, req.jkt, effective)
 		if err != nil {

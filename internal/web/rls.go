@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/accounts"
 	"jighub/internal/api"
 	"jighub/internal/config"
 	"jighub/internal/rls"
@@ -177,7 +178,12 @@ func (s *Server) pinSlug(ctx context.Context, slug string) context.Context {
 	}
 	org, err := s.q.GetOrgBySlug(ctx, slug)
 	if err != nil {
-		return ctx
+		// El nombre de antes de una organización renombrada: el SCIM de su proveedor y la CI lo siguen usando (renombrar.go).
+		former, ok := accounts.FormerOrg(ctx, s.q, slug)
+		if !ok {
+			return ctx
+		}
+		org = former
 	}
 	return rls.WithOrg(ctx, org.ID)
 }

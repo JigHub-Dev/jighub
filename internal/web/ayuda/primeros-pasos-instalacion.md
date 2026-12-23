@@ -27,7 +27,7 @@ En la nube no salen la dirección con TLS, el primer proyecto ni las invitacione
 
 ## Lo borrado de verdad
 
-De fábrica (`JIGHUB_PURGA=contar`) no se elimina nada de forma definitiva: se cuenta lo que se eliminaría. Si al arrancar tras restaurar un respaldo vuelve algo que se había eliminado, sigue a la vista y se avisa a la administración. Con `JIGHUB_PURGA=borrar` se eliminan los comentarios que borró quien los escribió, pasados 30 días.
+De fábrica (`JIGHUB_PURGA=contar`) no se elimina nada de forma definitiva: se cuenta lo que se eliminaría. Si al arrancar tras restaurar un respaldo vuelve algo que se había eliminado, no se borra: queda apartado (la cuenta no entra, la imagen no se sirve, un proyecto con textos eliminados queda cerrado) y se avisa a la administración, que decide en «Borrados restaurados». Con `JIGHUB_PURGA=borrar` se eliminan los comentarios que borró quien los escribió, pasados 30 días.
 
 ## Ocultar el aviso
 

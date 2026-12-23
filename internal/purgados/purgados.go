@@ -5,9 +5,9 @@
 //
 // Solo identificadores y fechas, nunca el texto ni su huella. Solo se añade, nunca se reescribe; los guiones de respaldo unen
 // sus versiones con «sort -u». La tabla purged_log dice qué líneas ya están hechas en esta base: una base restaurada no tiene
-// las posteriores y el arranque las vuelve a aplicar (web.ReapplyPurged; solo con JIGHUB_PURGA=borrar, si no avisa); una línea que la base tiene y el archivo no es una
+// las posteriores y el arranque las vuelve a aplicar (web.ReapplyPurged; solo con JIGHUB_PURGA=borrar, si no las pone en cuarentena); una línea que la base tiene y el archivo no es una
 // lista perdida o cortada, y jighub no abre. El «;» cierra cada línea: una escritura a medias, cuya transacción no se confirmó,
-// no se toma por otra cosa.
+// no se toma por otra cosa. Los proyectos, además, se miran en cada arranque (proyectos.go).
 package purgados
 
 import (
@@ -52,6 +52,12 @@ const (
 	Image          Kind = "imagen"               // imagen de un issue (la quitó quien modera o se fue con la baja) o de la wiki
 	Run            Kind = "ejecucion"            // ejecución de una tarea, con su registro y sus archivos
 	Report         Kind = "reporte-seguridad"    // reporte de seguridad, con su conversación
+	// Proyectos borrados del todo: Project es el de jighub. Nunca el nombre ni quién lo borró.
+	ProjectGone Kind = "proyecto"         // [identificador del de jig, si se sabía]
+	ProjectKept Kind = "proyecto-salvado" // hasta qué borrado se deshace (aaaammddhhmmss), usuario de quien restauraba
+	// Account: la baja de una cuenta (la persona y cada agente), sin proyecto. No se vuelve a borrar sola: la que un respaldo
+	// trae de vuelta queda en cuarentena (web/cuarentena.go).
+	Account Kind = "cuenta"
 )
 
 // Entry es una línea de la lista. Cada Kind usa los campos que dice su comentario.
@@ -66,6 +72,10 @@ type Entry struct {
 	// Copy, en Version: cuántos bytes del principio del texto eran la copia de una discusión; lo de detrás se queda. 0: se
 	// eliminó el texto entero.
 	Copy int64
+	// JigID, en ProjectGone: el identificador del proyecto de jig; «» si no se sabía.
+	JigID string
+	// By, en ProjectKept: quién pidió al restaurar que el proyecto no se volviera a borrar. From es el borrado que deja sin efecto.
+	By string
 }
 
 func now() time.Time { return time.Now().UTC().Truncate(time.Second) }
@@ -101,11 +111,26 @@ func StillCurrent() time.Time { return time.Now().Add(time.Minute) }
 
 func micro(t time.Time) string { return strconv.FormatInt(t.UnixMicro(), 10) }
 
+// digits es la fecha en cifras: deploy/backup/restore.sh la saca de la de una línea quitándole lo que no es cifra.
+const digits = "20060102150405"
+
+// jigID es lo que cabe en una línea como identificador de un proyecto de jig.
+var jigID = regexp.MustCompile(`^[0-9a-z-]+$`)
+
+// NewProjectGone es borrar del todo el proyecto project de jighub, que registraba el de jig id («» si no se sabe). Un id que no
+// cabe en la línea no se anota: sin él no se borrará nada en jig.
+func NewProjectGone(project uuid.UUID, id string) Entry {
+	if !jigID.MatchString(id) {
+		id = ""
+	}
+	return Entry{At: now(), Kind: ProjectGone, Project: project, JigID: id}
+}
+
 // Line es la línea de la lista, sin el salto.
 func (e Entry) Line() string {
 	id := e.Project.String()
 	switch e.Kind {
-	case Comment, Content, Entered, Snippet, SnippetComment, Image, Run, Report:
+	case Comment, Content, Entered, Snippet, SnippetComment, Image, Run, Report, Account:
 		id += ":" + e.ID.String()
 	case SnippetVersion:
 		id += ":" + e.ID.String() + ":" + strconv.FormatInt(e.Number, 10)
@@ -120,6 +145,12 @@ func (e Entry) Line() string {
 		id += ":" + e.ID.String() + ":" + e.Field
 	case Summary:
 		id += ":" + strconv.FormatInt(e.Number, 10) + ":" + micro(e.From)
+	case ProjectGone:
+		if e.JigID != "" {
+			id += ":" + e.JigID
+		}
+	case ProjectKept:
+		id += ":" + e.From.UTC().Format(digits) + ":" + e.By
 	}
 	return e.At.UTC().Format(time.RFC3339) + " " + string(e.Kind) + " " + id + ";"
 }
@@ -154,6 +185,12 @@ func (f *fields) num() int64 {
 
 func (f *fields) time() time.Time { return time.UnixMicro(f.num()) }
 
+func (f *fields) stamp() time.Time {
+	t, err := time.Parse(digits, f.next())
+	f.err = errors.Join(f.err, err)
+	return t
+}
+
 func entryOf(at, kind, id string) (Entry, error) {
 	t, err := time.Parse(time.RFC3339, at)
 	if err != nil {
@@ -162,7 +199,7 @@ func entryOf(at, kind, id string) (Entry, error) {
 	f := fields{parts: strings.Split(id, ":")}
 	e := Entry{At: t, Kind: Kind(kind), Project: f.uuid()}
 	switch e.Kind {
-	case Comment, Content, Entered, Snippet, SnippetComment, Image, Run, Report:
+	case Comment, Content, Entered, Snippet, SnippetComment, Image, Run, Report, Account:
 		e.ID = f.uuid()
 	case SnippetVersion:
 		e.ID, e.Number = f.uuid(), f.num()
@@ -182,6 +219,12 @@ func entryOf(at, kind, id string) (Entry, error) {
 		}
 	case Summary:
 		e.Number, e.From = f.num(), f.time()
+	case ProjectGone:
+		if len(f.parts) > 0 {
+			e.JigID = f.next()
+		}
+	case ProjectKept:
+		e.From, e.By = f.stamp(), f.next()
 	default:
 		return e, fmt.Errorf("tipo «%s» desconocido (¿la escribió una versión más nueva de jighub?)", kind)
 	}

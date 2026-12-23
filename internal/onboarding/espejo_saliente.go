@@ -3,11 +3,8 @@ package onboarding
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"log/slog"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -26,8 +23,9 @@ import (
 )
 
 // Espejo saliente (docs/diseno/ESPEJO-SALIENTE.md): cada @N del tronco principal se envía a un repositorio git de fuera. La
-// exportación la hace jig (`git_mirror`: una confirmación por @N, determinista); jighub solo empuja esa copia, sin forzar nunca, con
-// la credencial del proyecto y las mismas defensas de red que al importar. El trabajo de la cola está en internal/jobs.
+// historia la entrega jig (`git_bundle`: una confirmación por @N, determinista, y se niega si algo no puede salir); jighub la empuja
+// (espejo_saliente_git.go), sin forzar nunca, con la credencial del proyecto y las mismas defensas de red que al importar. El trabajo
+// de la cola está en internal/jobs.
 
 // Acciones de auditoría del envío.
 const (
@@ -50,21 +48,20 @@ const (
 // PushMirrorSoon y PushMirrorNotHere son lo que se dice donde el envío no está.
 const (
 	PushMirrorSoon    = "El envío a un repositorio externo no está abierto en esta instalación."
-	PushMirrorNotHere = "El envío a un repositorio externo no funciona en esta instalación: jighub no alcanza la copia git del proyecto."
+	PushMirrorNotHere = "El envío a un repositorio externo no está disponible en esta instalación: no puede preparar la historia git del proyecto. Avisa a quien la administra."
 	PushForbidden     = "Las reglas de la organización no permiten enviar el código a repositorios externos."
 )
 
 const (
 	pushLinkMsg      = "Este proyecto no está enlazado con su proyecto de jig: no se envía nada. Mira el enlace con jig del proyecto."
-	noMirrorCopy     = "jighub no alcanza la copia git del proyecto: hace falta que jighub y jig compartan disco. Avisa a quien administra esta instalación."
-	pushPrivateMsg   = "El jig.toml del proyecto marca rutas privadas (`[export] private`) y este envío manda el tronco entero: no se envió nada. Quita esa lista para enviar, o apaga el envío."
+	pushPrivateMsg   = "En la historia del proyecto hay archivos que `[export] private` del jig.toml marca como privados, ahora o cuando entraron. El envío manda la historia entera, así que no se envió nada."
 	pushMovedMsg     = "El proyecto cambió de dueña: el envío se borra con el traspaso. Vuelve a cargar la página."
-	pushContentMsg   = "Esta instalación tiene reglas sobre lo que puede salir de este proyecto y este envío no las puede aplicar: no se envió nada."
+	pushContentMsg   = "La historia del proyecto incumple las reglas de esta instalación sobre lo que puede salir: no se envió nada. Habla con quien la administra."
+	pushRewrittenMsg = "La historia del proyecto ya no continúa la de lo último enviado (se rehízo) y el destino conserva la anterior. No se fuerza: borra allí la rama y reintenta, o apaga el envío y configúralo hacia un repositorio vacío u otra rama."
 	pushOwnerMsg     = "Quien configuró este envío ya no administra el proyecto. Revisa el destino y reinténtalo para que siga."
 	pushDivergedMsg  = "El destino tiene historia que jighub no envió (alguien confirmó allí, o no estaba vacío). No se fuerza: usa un repositorio vacío u otra rama, o deja la rama como estaba, y reintenta."
 	pushTimeout      = 30 * time.Minute
-	pushConfigMax    = 1 << 20 // tope de jig.toml que se lee para saber si marca rutas privadas
-	pushNotifyStreak = 3       // fallos pasajeros seguidos antes de avisar a quien lo configuró
+	pushNotifyStreak = 3 // fallos pasajeros seguidos antes de avisar a quien lo configuró
 )
 
 // PushMirrorRequest es lo que pide el formulario.
@@ -73,16 +70,16 @@ type PushMirrorRequest struct {
 	URL, Branch, Token string
 }
 
-// PushMirrorsHere dice si en esta instalación se puede enviar: el interruptor (JIGHUB_GIT_PUSH_MIRROR), un git que alcance la copia y un
-// jigd que no sea de los que solo alojan por la red (`host_only`), cuyo disco jighub no lee. Si no se puede preguntar, no.
+// PushMirrorsHere dice si en esta instalación se puede enviar: el interruptor (JIGHUB_GIT_PUSH_MIRROR), un git utilizable y un jigd
+// que entregue la historia (`git_bundle`). Si no se puede preguntar, no.
 func (s *Service) PushMirrorsHere(ctx context.Context) error {
 	if s.PushMirrorOff {
 		return forbidden(PushMirrorSoon)
 	}
-	if gitsandbox.Isolated() || !gitsandbox.Ready() {
+	if !gitsandbox.Ready() {
 		return forbidden(PushMirrorNotHere)
 	}
-	ok, err := s.JD.AcceptsGitPush(ctx)
+	ok, err := s.JD.AcceptsGitBundle(ctx)
 	if err != nil {
 		slog.Warn("envío: no se pudo preguntar a jigd", "error", err)
 	}
@@ -608,115 +605,6 @@ func pushJigd(err error) error {
 
 var commitRe = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
-// sendPush pide a jig su copia git al día y la empuja. Un *Failure permanente pausa; cualquier otro error se reintenta.
-func (s *Service) sendPush(ctx context.Context, m store.ProjectPushMirror, p store.Project, manual bool) (pushResult, error) {
-	var out pushResult
-	peek, err := s.JD.GitMirror(ctx, p.JigdProject, false)
-	if err != nil {
-		return out, pushJigd(err)
-	}
-	if peek.Tip == 0 || (!manual && m.Error == "" && int64(peek.Tip) == m.LastTx) {
-		return out, nil
-	}
-	mir, err := s.JD.GitMirror(ctx, p.JigdProject, true)
-	if err != nil {
-		return out, pushJigd(err)
-	}
-	var repo, head string
-	if mir.Path != nil {
-		repo = *mir.Path
-	}
-	if mir.HeadCommit != nil {
-		head = *mir.HeadCommit
-	}
-	if !filepath.IsAbs(repo) || filepath.Clean(repo) != repo || !strings.HasSuffix(repo, ".git") || !commitRe.MatchString(head) {
-		return out, &Failure{Code: PauseNoObjects, Permanent: true, Msg: oculto(noMirrorCopy, "git_mirror sin ruta o sin cabeza")}
-	}
-	if st, err := os.Stat(repo); err != nil || !st.IsDir() {
-		return out, &Failure{Code: PauseNoObjects, Permanent: true, Msg: oculto(noMirrorCopy, err)}
-	}
-	// git_mirror no aplica `[export] private`: se mira el jig.toml del @N que se va a enviar. Si no se puede leer, no se envía.
-	toml, _, err := s.JD.ReadFile(ctx, p.JigdProject, mir.ExportedUpTo, "jig.toml", pushConfigMax)
-	if err != nil && !jigd.IsNotFound(err) {
-		return out, &Failure{Code: CodeJigd, Msg: oculto("No se pudo comprobar el jig.toml del proyecto: no se envió nada.", err)}
-	}
-	if err == nil && declaresPrivatePaths(toml) {
-		return out, &Failure{Code: PushPrivate, Permanent: true, Msg: pushPrivateMsg}
-	}
-	if ruled, err := hasExportRules(repo, p.JigdProject); err != nil || ruled {
-		return out, &Failure{Code: PushContent, Permanent: true, Msg: oculto(pushContentMsg, err)}
-	}
-	u, err := s.pushPolicy().CheckGit(ctx, m.Url)
-	if err != nil {
-		return out, &Failure{Code: CodeNotFound, Permanent: true, Msg: "La dirección del destino ya no es válida: " + motivo.De(err, "revísala.")}
-	}
-	token := ""
-	if len(m.TokenSealed) > 0 {
-		if token, err = s.open(m.ID, m.TokenSealed); err != nil {
-			return out, &Failure{Code: PauseToken, Permanent: true, Msg: "No se pudo abrir el token guardado: pega uno nuevo y reintenta."}
-		}
-	}
-	var sshEnv []string
-	if u.Scheme == "ssh" {
-		k, err := s.Q.GetDeployKey(ctx, p.ID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return out, &Failure{Code: PauseToken, Permanent: true, Msg: "Este proyecto no tiene llave: apaga el envío y configúralo de nuevo."}
-		}
-		if err != nil {
-			return out, err
-		}
-		key, err := s.openSSHWith(ctx, s.pushPolicy(), u, p.ID, k.KeySealed)
-		if err != nil {
-			return out, err
-		}
-		defer key.Close()
-		sshEnv = key.env
-	}
-	// Apagado mientras se preparaba: no sale nada.
-	if _, err := s.Q.GetPushMirror(ctx, m.ID); errors.Is(err, pgx.ErrNoRows) {
-		return out, nil
-	} else if err != nil {
-		return out, err
-	}
-	if err := s.pushGit(ctx, u, repo, token, sshEnv, head, m.Branch); err != nil {
-		return out, err
-	}
-	return pushResult{Sent: true, Tx: int64(mir.ExportedUpTo), Head: head}, nil
-}
-
-// pushGit empuja la confirmación head de repo a la rama del destino. Sin forzar: si el destino tiene otra cosa, lo rechaza él.
-func (s *Service) pushGit(ctx context.Context, u *url.URL, repo, token string, sshEnv []string, head, branch string) error {
-	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
-	defer cancel()
-	pol := s.pushPolicy()
-	tr, err := newTransport(u, token, sshEnv, pol.AllowHTTP, pol.AllowPrivate)
-	if err != nil {
-		return &Failure{Code: CodeGit, Msg: oculto("No se pudo preparar la conexión con el destino.", err)}
-	}
-	defer tr.close()
-	// La copia es de jig y puede ser de otro usuario del sistema; ningún hook suyo corre aquí.
-	args := append(tr.args, "-c", "safe.directory="+repo, "-c", "core.hooksPath=/dev/null",
-		"push", "--porcelain", "--no-verify", "--no-follow-tags", "--", Remote(u), head+":refs/heads/"+branch)
-	cmd := gitsandbox.Command(ctx, repo, args...)
-	cmd.Env = tr.env
-	out := gitsandbox.NewTail(16 << 10)
-	cmd.Stdout, cmd.Stderr = out, out
-	err = cmd.Run()
-	if err == nil {
-		return nil
-	}
-	if tr.blocked() {
-		return blockedFailure()
-	}
-	if ctx.Err() != nil {
-		return &Failure{Code: CodeNetwork, Msg: "El envío tardó demasiado y se detuvo. Se vuelve a probar solo."}
-	}
-	if f := tr.moved(ctx, out.String(), "git-receive-pack"); f != nil {
-		return f
-	}
-	return classifyPush(redact(out.String(), token), u)
-}
-
 // classifyPush traduce lo que dijeron git y el destino. Nada de su texto se guarda ni se enseña: va al registro.
 func classifyPush(out string, u *url.URL) *Failure {
 	low := strings.ToLower(out)
@@ -754,36 +642,6 @@ func classifyPush(out string, u *url.URL) *Failure {
 		return &Failure{Code: CodeNetwork, Msg: oculto(redCaida(low), lastLine(out))}
 	}
 	return &Failure{Code: CodeGit, Msg: oculto("git no pudo enviar al destino. Revisa la dirección y la rama.", lastLine(out))}
-}
-
-var (
-	tomlExport       = regexp.MustCompile(`(?m)^\s*(?:\[\s*)?["']?export["']?\s*[.=\]]`)
-	tomlPrivate      = regexp.MustCompile(`(?m)(?:^|[\[{,.])\s*["']?private["']?\s*=`)
-	tomlEmptyPrivate = regexp.MustCompile(`["']?private["']?\s*=\s*\[\s*\]`)
-)
-
-// declaresPrivatePaths dice si un jig.toml marca rutas privadas en `[export]`. Peca de prudente: ante la duda, no se envía.
-func declaresPrivatePaths(toml []byte) bool {
-	t := tomlEmptyPrivate.ReplaceAll(toml, nil)
-	return tomlExport.Match(t) && tomlPrivate.Match(t)
-}
-
-// hasExportRules dice si la instalación puso reglas de contenido a la exportación de ese proyecto (`export-scan/<proyecto>.txt`, en
-// la carpeta de jigd donde está también su espejo git). Sin archivo, no hay.
-func hasExportRules(mirror, project string) (bool, error) {
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(mirror)), "export-scan", filepath.Base(project)+".txt"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		if l := strings.TrimSpace(line); l != "" && !strings.HasPrefix(l, "#") {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // tellPush deja un aviso en la bandeja de quien configuró el envío.

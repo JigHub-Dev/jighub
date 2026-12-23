@@ -125,6 +125,25 @@ const muestraNombre = async (nombre, cerca) => {
   }
 }
 
+// ---------- usos en otros proyectos ----------
+// Solo se piden al pulsar: gastan lo que una búsqueda. Sin la isla el enlace abre la misma lista como página.
+const muestraUsos = async (url) => {
+  const p = panel()
+  if (!p) return
+  abre(p)
+  modo = 'nombre'
+  const n = ++pedido
+  espera(p, 'Buscando en otros proyectos…')
+  try {
+    const html = await carga(`${url}&parcial=1`)
+    if (n !== pedido) return
+    ponCuerpo(p, html)
+    $('#panel-sim-t', p).focus({ preventScroll: true })
+  } catch {
+    if (n === pedido) fallo(p, () => muestraUsos(url))
+  }
+}
+
 // ---------- nombres de una línea (atajo «.») ----------
 const filaElegida = () => {
   const a = document.activeElement
@@ -196,6 +215,12 @@ const alClic = (e) => {
   if (t.closest('[data-sim-reintentar]')) {
     $('#panel-sim-t', panel()).focus({ preventScroll: true }) // el botón desaparece: el foco no se cae al <body>
     return reintenta()
+  }
+  const otros = t.closest('a[data-sim-otros]')
+  if (otros && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button)) {
+    e.preventDefault()
+    e.stopPropagation()
+    return muestraUsos(otros.getAttribute('href'))
   }
   const nom = t.closest('[data-sim-nombre]')
   if (nom && nom.tagName === 'BUTTON') return muestraNombre(nom.dataset.simNombre, nom.dataset.simRuta)

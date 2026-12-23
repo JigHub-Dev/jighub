@@ -3,11 +3,13 @@ package proposals
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
 
+	"jighub/internal/conv"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
@@ -45,7 +47,8 @@ func (s *Service) notifyOpened(ctx context.Context, p store.Project, row store.P
 		Project: p, Kind: notify.KindProposal, Actor: row.AuthorName, Subject: subjectOf(row.Number),
 		Title: fmt.Sprintf("@%s propone: %s", row.AuthorName, row.Title), Body: summary(len(changes), added, removed),
 		Href: s.Href(ctx, p, int(row.Number)), Key: fmt.Sprintf("propuesta:%s:%d:abierta", p.ID, row.Number),
-		Data: map[string]any{"number": row.Number, "te_espera": true}, // va al teléfono (internal/push)
+		Data:   map[string]any{"number": row.Number, "te_espera": true}, // va al teléfono (internal/push)
+		Except: s.muters(ctx, p, int(row.Number)),
 	})
 }
 
@@ -69,13 +72,13 @@ func recipientOf(row store.Proposal) (uuid.UUID, bool) {
 	return uuid.UUID{}, false
 }
 
-func (s *Service) notifyAuthor(ctx context.Context, p store.Project, row store.Proposal, by *uuid.UUID, who, what, kind string) {
+func (s *Service) notifyAuthor(ctx context.Context, p store.Project, row store.Proposal, by *uuid.UUID, who, what, kind string) []uuid.UUID {
 	if s.hub == nil {
-		return
+		return nil
 	}
 	t, ok := recipientOf(row)
-	if !ok {
-		return
+	if !ok || s.muted(ctx, p, int(row.Number), t) {
+		return nil
 	}
 	s.publish(ctx, by, notify.Event{
 		Project: p, Kind: notify.KindProposal, Targets: []uuid.UUID{t}, Actor: who, Subject: subjectOf(row.Number),
@@ -83,6 +86,7 @@ func (s *Service) notifyAuthor(ctx context.Context, p store.Project, row store.P
 		Key:  fmt.Sprintf("propuesta:%s:%d:%s", p.ID, row.Number, kind),
 		Data: map[string]any{"number": row.Number}, Mail: mailCategory(kind),
 	})
+	return []uuid.UUID{t}
 }
 
 // mailCategory es la categoría de correo de lo que se le cuenta a la autora: unida es una unión; cerrada, una revisión.
@@ -93,16 +97,31 @@ func mailCategory(kind string) string {
 	return notify.CatReview
 }
 
-// NotifyComment avisa de un comentario nuevo en una propuesta (COMUNIDAD §8, por excepción): si lo escribe alguien que no es la
-// autora, le llega a la autora (o a su responsable, si es un agente); si lo escribe la autora, a quienes aprueban. Nunca a
-// quien comenta, y solo mientras la propuesta siga abierta. Varios comentarios seguidos suman a un mismo aviso abierto.
+// NotifyComment avisa de un comentario nuevo en una propuesta: a la autora o a quienes aprueban (noticeComment) y, a quienes la
+// siguen y no recibieron ya ese aviso, una mención o una respuesta, en «Para mirar».
 func (s *Service) NotifyComment(ctx context.Context, p store.Project, pr Proposal, by store.User, c store.ConvComment) {
+	if c.PendingBy != nil {
+		return // lo pendiente de una revisión por lotes no avisa hasta publicarse
+	}
+	told := s.noticeComment(ctx, p, pr, by, c)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), followTimeout)
+	defer cancel()
+	if err := s.conv.NotifyFollowers(ctx, Subject(s.cp(ctx, p), pr.Number), convActor(by), conv.FollowNotice{Kind: conv.NoticeFollowComment, CommentID: &c.ID, Excerpt: c.Body, Except: told}); err != nil {
+		slog.Warn("propuestas: no se pudo avisar a quienes la siguen", "propuesta", pr.Number, "error", err)
+	}
+}
+
+// noticeComment (COMUNIDAD §8, por excepción): si lo escribe alguien que no es la
+// autora, le llega a la autora (o a su responsable, si es un agente); si lo escribe la autora, a quienes aprueban. Nunca a
+// quien comenta ni a quien la silenció, y solo mientras la propuesta siga abierta. Varios comentarios seguidos suman a un mismo
+// aviso abierto. Devuelve a quiénes se lo mandó.
+func (s *Service) noticeComment(ctx context.Context, p store.Project, pr Proposal, by store.User, c store.ConvComment) []uuid.UUID {
 	if s.hub == nil || pr.State != StateOpen {
-		return
+		return nil
 	}
 	row, err := s.q.GetProposal(ctx, store.GetProposalParams{ProjectID: p.ID, Number: int32(pr.Number)})
 	if err != nil {
-		return
+		return nil
 	}
 	t, hasTarget := recipientOf(row)
 	byAuthor := row.AuthorID != nil && *row.AuthorID == by.ID || row.ResponsibleID != nil && *row.ResponsibleID == by.ID
@@ -111,21 +130,27 @@ func (s *Service) NotifyComment(ctx context.Context, p store.Project, pr Proposa
 		Href: s.Href(ctx, p, int(row.Number)) + "#c-" + c.ID.String(), Key: fmt.Sprintf("propuesta:%s:%d:comentario:%s", p.ID, row.Number, c.ID),
 		Data: map[string]any{"number": row.Number}, Except: []uuid.UUID{by.ID}, Coalesce: true,
 	}
+	var told []uuid.UUID
 	if byAuthor {
 		if pr.Draft {
-			return // un borrador no avisa a quienes aprueban hasta que se marque lista
+			return nil // un borrador no avisa a quienes aprueban hasta que se marque lista
 		}
 		ev.Title = fmt.Sprintf("@%s respondió en #%d %s", by.Handle, row.Number, row.Title) // sin Targets: quienes aprueban
 		ev.Data["te_espera"] = true
+		ev.Except = append(ev.Except, s.muters(ctx, p, pr.Number)...)
+		if told, err = s.hub.Approvers(ctx, p); err != nil {
+			slog.Warn("propuestas: no se pudo saber quién aprueba", "propuesta", pr.Number, "error", err)
+		}
 	} else {
-		if !hasTarget {
-			return
+		if !hasTarget || s.muted(ctx, p, pr.Number, t) {
+			return nil
 		}
 		ev.Targets, ev.Mail = []uuid.UUID{t}, notify.CatReply
+		told = ev.Targets
 		ev.Title = fmt.Sprintf("@%s comentó en tu propuesta #%d %s", by.Handle, row.Number, row.Title)
 		mail, text, err := s.conv.Allowance(ctx, by.ID, t, p.ID)
 		if err != nil {
-			return
+			return nil
 		}
 		if !mail {
 			ev.Mail = "" // queda en la web; por correo, solo a quien pidió los avisos inmediatos de sus proyectos
@@ -135,6 +160,7 @@ func (s *Service) NotifyComment(ctx context.Context, p store.Project, pr Proposa
 		}
 	}
 	s.publish(ctx, &by.ID, ev)
+	return told
 }
 
 func excerpt(s string, max int) string {

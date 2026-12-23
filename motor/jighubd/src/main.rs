@@ -1,0 +1,176 @@
+#![forbid(unsafe_code)]
+//! `jighubd --home <carpeta> [--net-config <archivo>]`: el servidor de jighub en primer plano.
+//!
+//! Acepta los argumentos de `jigd` para poder ocupar su sitio (`--work`, `--read-timeout-ms`, `--max-connections`,
+//! `--replan-limit`, `--activity-max-bytes`, `--idle-exit`), salvo `--dash`: el tablero es de la persona.
+//! `--version` imprime `jig @N`. `JIG_DIE_WITH_PID=<pid>` (pruebas): sale cuando ese proceso deja de existir.
+//! La red está apagada mientras `jigd.toml` no tenga `[net]`.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+use jighubd::{Ajustes, JIG_N, MARCA, abrir, servir_red};
+
+enum Orden {
+    Version,
+    Servir(Box<Ajustes>, Option<Duration>),
+}
+
+fn number(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<u64, String> {
+    args.next()
+        .ok_or(format!("{flag} necesita un valor"))?
+        .parse()
+        .map_err(|_| format!("{flag} necesita un número"))
+}
+
+fn parse_args() -> Result<Orden, String> {
+    let mut home: Option<PathBuf> = None;
+    let mut work: Option<PathBuf> = None;
+    let mut ajustes = Ajustes::new(PathBuf::new(), PathBuf::new());
+    let mut idle_exit = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--version" => return Ok(Orden::Version),
+            "--home" => home = Some(args.next().ok_or("--home necesita un valor")?.into()),
+            "--work" => work = Some(args.next().ok_or("--work necesita un valor")?.into()),
+            "--read-timeout-ms" => {
+                ajustes.read_timeout =
+                    Duration::from_millis(number(&mut args, "--read-timeout-ms")?);
+            }
+            "--max-connections" => {
+                ajustes.max_connections = number(&mut args, "--max-connections")? as usize;
+            }
+            "--replan-limit" => {
+                ajustes.replan_limit = Some(number(&mut args, "--replan-limit")? as usize);
+            }
+            "--activity-max-bytes" => {
+                ajustes.activity_max_bytes = Some(number(&mut args, "--activity-max-bytes")?);
+            }
+            "--idle-exit" => {
+                let seconds = number(&mut args, "--idle-exit")?.max(1);
+                idle_exit = Some(Duration::from_secs(seconds));
+            }
+            "--net-config" => {
+                ajustes.net_config =
+                    Some(args.next().ok_or("--net-config necesita un valor")?.into());
+            }
+            "--dash" => {
+                return Err("--dash no existe en jighubd: el tablero es de jigd".to_string());
+            }
+            other => return Err(format!("argumento desconocido: {other}")),
+        }
+    }
+    let user_home = std::env::var_os("HOME").map(PathBuf::from);
+    let env = |name: &str| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    ajustes.home = home
+        .or_else(|| env("JIG_HOME"))
+        .or_else(|| user_home.clone().map(|h| h.join(".jig")))
+        .ok_or("no se pudo determinar JIG_HOME")?;
+    ajustes.work = work
+        .or_else(|| env("JIG_WORK"))
+        .or_else(|| user_home.map(|h| h.join("jig-work")))
+        .ok_or("no se pudo determinar la carpeta de trabajo")?;
+    Ok(Orden::Servir(Box::new(ajustes), idle_exit))
+}
+
+/// Termina el proceso cuando `pid` ya no está. Se mira sin lanzar nada (`jigd` usa `kill -0`).
+fn die_with(pid: u32) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            if jig_fs::process_identity(pid).is_none() {
+                std::process::exit(0);
+            }
+        }
+    });
+}
+
+fn main() -> ExitCode {
+    let (ajustes, idle_exit) = match parse_args() {
+        Ok(Orden::Servir(a, idle)) => (*a, idle),
+        Ok(Orden::Version) => {
+            // El guion de empaquetado exige «jig @N»; sin número compilado dice «?» y no se empaqueta.
+            println!("jig @{}", JIG_N.unwrap_or("?"));
+            return ExitCode::SUCCESS;
+        }
+        Err(e) => {
+            eprintln!("jighubd: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(pid) = std::env::var("JIG_DIE_WITH_PID")
+        .ok()
+        .and_then(|p| p.parse().ok())
+    {
+        die_with(pid);
+    }
+    if let Some(limit) = jig_fs::raise_nofile_limit() {
+        eprintln!(
+            "jighubd: descriptores de archivo: límite {} (antes {})",
+            limit.soft, limit.before
+        );
+    }
+    eprintln!("jighubd: solo aloja ({MARCA})");
+    let server = match abrir(&ajustes) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("jighubd: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let listener = match server.bind() {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("jighubd: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    // Un socket fuera del hogar no se queda en `/tmp` al parar el servicio.
+    let socket = server.socket_path();
+    if jig_fs::is_short_socket(&socket)
+        && let Err(e) = jig_fs::remove_on_termination(&socket)
+    {
+        eprintln!(
+            "jighubd: el socket {} no se borrará al parar: {e}",
+            socket.display()
+        );
+    }
+    eprintln!("jighubd: escuchando en {}", socket.display());
+    match servir_red(&server, &ajustes.home, ajustes.net_config.as_deref()) {
+        Ok(None) => {}
+        Ok(Some((https, http))) => {
+            for (what, addr) in [("HTTPS", https), ("HTTP (proxy)", http)] {
+                if let Some(addr) = addr {
+                    eprintln!("jighubd: red {what} en {addr}");
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("jighubd: {e}");
+            return ExitCode::from(1);
+        }
+    }
+    if let Some(limit) = idle_exit {
+        let watched = Arc::clone(&server);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(
+                    (limit / 4).clamp(Duration::from_millis(250), Duration::from_secs(5)),
+                );
+                if watched.idle_for() >= limit {
+                    let _ = std::fs::remove_file(watched.socket_path());
+                    std::process::exit(0);
+                }
+            }
+        });
+    }
+    server.serve(listener);
+    ExitCode::SUCCESS
+}

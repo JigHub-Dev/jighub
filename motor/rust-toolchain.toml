@@ -1,0 +1,4 @@
+# La misma versión de Rust que la biblioteca de jig.
+[toolchain]
+channel = "1.100"
+components = ["clippy", "rustfmt"]

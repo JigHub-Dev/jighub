@@ -3,10 +3,12 @@ package proposals
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/antes"
 	"jighub/internal/store"
 )
 
@@ -25,7 +27,11 @@ func (s *Service) AskTeamReview(ctx context.Context, p store.Project, pr Proposa
 	if err != nil {
 		return 0, false, err
 	}
-	if org.Slug != orgSlug {
+	mine, err := antes.OrgSlugs(ctx, s.q, org.ID, org.Slug) // «nombreviejo/equipo» sigue llegando al equipo
+	if err != nil {
+		return 0, false, err
+	}
+	if !slices.Contains(mine, orgSlug) {
 		return 0, false, nil
 	}
 	if in, err := s.ofOrg(ctx, org.ID, asker); err != nil || !in {

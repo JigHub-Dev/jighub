@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/antes"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
@@ -117,11 +118,13 @@ func (s *Service) notice(ctx context.Context, q *store.Queries, actor Actor, n o
 		}
 		to = []store.User{u}
 	} else if n.RecipientAgent != nil {
-		us, err := q.UsersByHandles(ctx, []string{*n.RecipientAgent})
+		us, err := antes.Users(ctx, q, []string{*n.RecipientAgent}) // el nombre de jig puede ser el de antes de la cuenta
 		if err != nil {
 			return false, err
 		}
-		to = us
+		for _, u := range us {
+			to = append(to, u)
+		}
 	}
 	if actor.UserID != nil {
 		silenced, err := notify.Silenced(ctx, q, *actor.UserID, to)
@@ -131,6 +134,9 @@ func (s *Service) notice(ctx context.Context, q *store.Queries, actor Actor, n o
 		if len(to) > 0 && silenced[to[0].ID] {
 			return false, nil
 		}
+	}
+	if all, err := s.silencedAll(ctx, q, n.InsertNoticeParams); err != nil || all {
+		return false, err
 	}
 	soFar := 0
 	if n.CommentID != nil {

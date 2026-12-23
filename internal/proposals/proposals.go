@@ -133,8 +133,11 @@ func (s *Service) Kind() conv.Kind {
 		Guard: s.guard, // moderacion.go
 		Name:  "proposal",
 		Label: "propuesta",
-		Ref:   func(key string) string { return "#" + key },
-		Path:  func(key string) string { return "/propuestas/" + key },
+		// Se puede seguir y silenciar (seguidores.go).
+		Subscribable: true,
+		MuteAll:      true,
+		Ref:          func(key string) string { return "#" + key },
+		Path:         func(key string) string { return "/propuestas/" + key },
 		Exists: func(ctx context.Context, q store.Querier, projectID uuid.UUID, key string) (bool, error) {
 			n, ok := number(key)
 			if !ok {
@@ -760,6 +763,7 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 	}
 	s.noteOrigin(ctx, row.ID, u)
 	sub := Subject(s.cp(ctx, p), int(row.Number))
+	s.follow(ctx, p, int(row.Number), u.ID, conv.ReasonAuthor)
 	if strings.TrimSpace(in.Body) != "" {
 		// Con los topes de las propuestas ya pasados (topes.go): no cuenta otra vez, ni deja la propuesta sin descripción.
 		if err := s.conv.SetDescription(conv.Charged(ctx), sub, convActor(u), in.Body); err != nil {
@@ -1008,6 +1012,7 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 		retitled(ctx)
 	}
 	_ = s.conv.RecordEvent(ctx, sub, convActor(u), "proposal_updated", map[string]any{"base_tx": base, "files": len(changes), "note": in.Note})
+	s.tellFollowers(ctx, p, number, convActor(u), FollowVersion)
 	s.autoOff(ctx, p, cur.ID, "hay una versión nueva", &u.ID)
 	s.kickTrunk(ctx, p, u, number, true)
 	return s.Get(ctx, p, number)
@@ -1410,9 +1415,11 @@ func (s *Service) Close(ctx context.Context, p store.Project, u store.User, numb
 	_ = s.conv.RecordEvent(ctx, sub, convActor(u), "proposal_closed", map[string]any{"reason": reason, "note": note})
 	s.autoOff(ctx, p, r.ID, "se cerró", &u.ID)
 	s.closeTrunkOf(ctx, p, r.ID, "", "propuesta cerrada: "+reason)
+	var told []uuid.UUID
 	if to, ok := recipientOf(r); ok && reason == ReasonManual && to != u.ID {
-		s.notifyAuthor(ctx, p, r, &u.ID, "@"+u.Handle, "cerró tu propuesta", "closed")
+		told = s.notifyAuthor(ctx, p, r, &u.ID, "@"+u.Handle, "cerró tu propuesta", "closed")
 	}
+	s.tellFollowers(ctx, p, number, convActor(u), FollowClosed, told...)
 	return nil
 }
 

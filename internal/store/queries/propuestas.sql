@@ -260,6 +260,7 @@ FROM (
     AND (NOT sqlc.arg(only_mine)::boolean OR q.author_id = sqlc.arg(me)::uuid OR q.responsible_id = sqlc.arg(me)::uuid)
     AND (NOT sqlc.arg(to_review)::boolean OR (q.state = 'open' AND NOT q.draft AND q.author_id IS DISTINCT FROM sqlc.arg(me)::uuid
          AND q.responsible_id IS DISTINCT FROM sqlc.arg(me)::uuid))
+    AND NOT coalesce(q.id = ANY(sqlc.arg(except_ids)::uuid[]), false)
     AND (NOT sqlc.arg(asked)::boolean OR EXISTS (SELECT 1 FROM proposal_review_requests a
           WHERE a.project_id = q.project_id AND a.number = q.number AND a.user_id = sqlc.arg(me)::uuid AND q.state = 'open'
           AND NOT EXISTS (SELECT 1 FROM conv_comments c WHERE c.project_id = a.project_id AND c.subject_kind = 'proposal' AND c.subject_key = a.number::text

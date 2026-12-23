@@ -223,7 +223,7 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 	if err := checkVisibility(in.Visibility); err != nil {
 		return out, err
 	}
-	if err := accounts.CheckOrgAllows(in.Org, in.Visibility); err != nil {
+	if err := s.allowsVisibility(ctx, c, &in.Org, in.Visibility); err != nil {
 		return out, err
 	}
 	ctx = rls.WithOrg(ctx, in.Org.ID)

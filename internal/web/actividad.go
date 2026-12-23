@@ -65,7 +65,7 @@ func (s *Server) activityScopeOf(ctx context.Context, u store.User) (activitySco
 				return sc, err
 			}
 		}
-		sc.accounts = append(sc.accounts, community.FeedAccount{UserID: who.ID, Handle: who.Handle, Name: who.DisplayName, Kind: who.Kind, Handles: community.Handles(fam)})
+		sc.accounts = append(sc.accounts, community.FeedAccount{UserID: who.ID, Handle: who.Handle, Name: who.DisplayName, Kind: who.Kind, Handles: s.com.JigNames(ctx, fam)})
 	}
 	sc.in.Accounts = sc.accounts
 	orgs, err := s.q.ListFollowedOrgs(ctx, store.ListFollowedOrgsParams{FollowerID: u.ID, Limit: 200})

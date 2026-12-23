@@ -61,6 +61,7 @@ var jobScopes = map[string]jobScope{
 	SweepSpaceArgs{}.Kind():          {cross: "el total de un dueño suma proyectos de varias organizaciones"},
 	RefreshAllArgs{}.Kind():          {cross: "pide el refresco de los proyectos de todas las organizaciones"},
 	ProjectOrgsArgs{}.Kind():         {cross: "le dice a jig de quién son los proyectos de todas las organizaciones"},
+	FreezeSyncArgs{}.Kind():          {cross: "pasa a jig las ventanas de congelación de todas las organizaciones"},
 	FlushMailArgs{}.Kind():           {cross: "el correo va por persona, con lo suyo de todas sus organizaciones"},
 	SecurityNoticesArgs{}.Kind():     {cross: "los avisos de seguridad son de la cuenta y salen de la auditoría de cualquier organización"},
 	PurgeWebhooksArgs{}.Kind():       {cross: "borra entregas viejas de todas las organizaciones"},

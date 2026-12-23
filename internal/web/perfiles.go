@@ -14,6 +14,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
 )
@@ -231,7 +232,7 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer ese perfil", err.Error())
 		return
 	}
-	handles := community.Handles(fam)
+	handles := s.com.JigNames(ctx, fam)
 	if !vm.IsAgent && !who.DisabledAt.Valid {
 		vm.Fragments, _ = s.frags().CountPublic(ctx, who.ID)
 	}
@@ -562,6 +563,13 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.notFound(w, r)
 		return
+	}
+	// El espacio personal es de una persona: su página es el perfil.
+	if owner, err := s.q.GetPersonalSpaceOwner(rls.Maintenance(ctx, "página de un espacio personal: de quién es"), org.ID); err == nil {
+		if who, err := s.q.GetUser(ctx, owner); err == nil && s.canSeeProfile(ctx, up, who) {
+			http.Redirect(w, r, "/u/"+who.Handle, http.StatusFound)
+			return
+		}
 	}
 	vm := OrgProfileVM{Org: org, LoggedIn: logged, AgentFilter: agentFilterOf(r)}
 	if up != nil {

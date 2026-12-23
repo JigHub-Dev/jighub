@@ -189,6 +189,8 @@ func (s *Service) check(ctx context.Context, project uuid.UUID) error {
 		err := s.pool.QueryRow(ctx, `SELECT count(*), coalesce(max(i.tx), 0) FROM trunk_index i, users u
 			WHERE u.id = $4 AND i.project_id = $1 AND i.tx > $2 AND i.tx <= $3 AND i.kind <> 'import' -- la historia traída no es novedad
 			  AND lower(coalesce(i.human, '')) <> lower(u.handle) AND lower(i.agent) <> lower(u.handle)
+			  AND NOT EXISTS (SELECT 1 FROM renamed_names r WHERE r.kind = 'user' AND r.subject = u.id -- ni con un nombre de antes
+			      AND r.slug IN (lower(coalesce(i.human, '')), lower(i.agent)))
 			  AND EXISTS (SELECT 1 FROM path_touch t WHERE t.project_id = i.project_id AND t.tx = i.tx
 			      AND (t.path = $5 OR (t.path ~>=~ ($5 || '/') AND t.path ~<~ ($5 || '0'))))`,
 			project, w.Tx, upTo, w.User, w.Path).Scan(&n, &last)

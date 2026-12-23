@@ -51,9 +51,18 @@ func TestSearchWaitsWithoutMemory(t *testing.T) {
 	}
 	var taken []context.Context
 	for range tope.Half() {
-		c := codesearch.Enter(as())
+		// Puede haber menos huecos que Half: al primero que no queda se deja de pedir, sin aguardar los 10 s de la cola.
+		ctx, cancel := context.WithTimeout(as(), 50*time.Millisecond)
+		defer cancel()
+		c := codesearch.Enter(ctx)
+		if codesearch.Refused(c) != nil {
+			break
+		}
 		defer codesearch.Leave(c)
 		taken = append(taken, c)
+	}
+	if len(taken) == 0 {
+		t.Fatal("no se pudo tomar ningún hueco de búsqueda")
 	}
 	used := func() string {
 		var b strings.Builder
@@ -70,7 +79,11 @@ func TestSearchWaitsWithoutMemory(t *testing.T) {
 		defer close(served)
 		h(httptest.NewRecorder(), httptest.NewRequestWithContext(as(), http.MethodGet, "/x?modo=texto&q=hola", nil))
 	}()
-	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-served:
+		t.Fatal("se atendió sin esperar: quedaban huecos")
+	case <-time.After(100 * time.Millisecond):
+	}
 	if got := used(); got != before {
 		t.Fatalf("esperando hueco ya tenía memoria: %s -> %s", before, got)
 	}

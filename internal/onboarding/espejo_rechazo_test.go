@@ -33,3 +33,16 @@ func TestPushFailureBusyNoPausa(t *testing.T) {
 		}
 	}
 }
+
+// El token de `git_push` caduca a mitad o el emisor se niega: ni una cosa ni la otra pausa el espejo.
+func TestPushFailureTokenNoPausa(t *testing.T) {
+	for _, e := range []*jigd.Error{
+		{Op: "git_push", Code: "Unauthenticated", Message: "la confirmación abc123 no entró: el token dejó de valer antes de aplicar el cambio"},
+		{Op: "token", Code: "Forbidden", Message: "jighub solo trae lo de un espejo activo"},
+	} {
+		var f *Failure
+		if err := pushFailure(e); !errors.As(err, &f) || f.Permanent || f.Code != CodeJigd {
+			t.Errorf("%q: %+v", e.Message, f)
+		}
+	}
+}

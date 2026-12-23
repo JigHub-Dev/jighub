@@ -3,10 +3,12 @@ package conv
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/antes"
 	"jighub/internal/md"
 	"jighub/internal/store"
 )
@@ -53,11 +55,17 @@ func (s *Service) AddLink(ctx context.Context, sub Subject, actor Actor, rel, ta
 		kind = "issue"
 	}
 	if tok.Org != "" && tok.Org != sub.Project.OrgSlug {
-		return ErrBadLink // no hay enlaces entre organizaciones
+		mine, err := antes.OrgSlugs(ctx, s.q, sub.Project.OrgID, sub.Project.OrgSlug)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(mine, tok.Org) {
+			return ErrBadLink // no hay enlaces entre organizaciones
+		}
 	}
 	tp := sub.Project.ID
 	if tok.Project != "" {
-		p, err := s.q.ProjectBySlug(ctx, store.ProjectBySlugParams{OrgID: sub.Project.OrgID, Slug: tok.Project})
+		p, err := antes.Project(ctx, s.q, sub.Project.OrgID, tok.Project)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrBadLink
 		} else if err != nil {

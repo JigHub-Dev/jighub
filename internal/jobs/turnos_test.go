@@ -152,7 +152,8 @@ VALUES ('{}', 'deliver_webhook', 6, 'webhooks', $1::river_job_state, now() - int
 // Una organización con cinco webhooks a un servidor que tarda 9,9 s y muchas entregas encoladas no retrasa ni el correo de
 // seguridad ni el webhook de otra, no pasa de sus turnos, no retiene conexiones a la base y no pierde ni gasta intentos.
 func TestUnWebhookLentoNoAtascaElCorreoNiALosDemas(t *testing.T) {
-	const slowTakes = 9900 * time.Millisecond
+	// La primera tanda tarda casi todo el plazo de una entrega; las siguientes, lo justo para que se vea cuántas van a la vez.
+	const slowTakes, laterTakes = 9900 * time.Millisecond, 2 * time.Second
 	ctx := context.Background()
 	admin := dbtest.Pool(t)
 	cfg := admin.Config()
@@ -166,7 +167,7 @@ func TestUnWebhookLentoNoAtascaElCorreoNiALosDemas(t *testing.T) {
 
 	var mu sync.Mutex
 	running, peak := map[string]int{}, map[string]int{}
-	slowDone, fastHits, mails := 0, 0, 0
+	slowStarted, slowDone, fastHits, mails := 0, 0, 0, 0
 	read := func(p *int) int { mu.Lock(); defer mu.Unlock(); return *p }
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		keys := []string{"", r.URL.Path}
@@ -175,10 +176,14 @@ func TestUnWebhookLentoNoAtascaElCorreoNiALosDemas(t *testing.T) {
 			running[k]++
 			peak[k] = max(peak[k], running[k])
 		}
+		takes := laterTakes
+		if slowStarted++; slowStarted <= webhookPerOrg {
+			takes = slowTakes
+		}
 		mu.Unlock()
 		finished := false
 		select {
-		case <-time.After(slowTakes):
+		case <-time.After(takes):
 			finished = true
 		case <-r.Context().Done():
 		}

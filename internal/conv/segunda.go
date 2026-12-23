@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/antes"
 	"jighub/internal/store"
 )
 
@@ -368,7 +369,7 @@ func (s *Service) authorPerson(ctx context.Context, c store.ConvComment) *uuid.U
 	case id != nil:
 		u, err = s.q.GetUser(ctx, *id)
 	case c.AuthorKind == "agent": // un agente comenta por su nombre de jig: se busca su cuenta
-		u, err = s.q.GetUserByHandle(ctx, c.AuthorName)
+		u, err = antes.User(ctx, s.q, c.AuthorName)
 	default:
 		return nil
 	}

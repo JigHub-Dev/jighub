@@ -23,6 +23,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
+	"jighub/internal/deployments"
 	"jighub/internal/filtro"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
@@ -201,9 +202,15 @@ func (s Service) Targets(ctx context.Context, p store.Project, tx uint64, drafts
 		return Overview{}, err
 	}
 	out := Overview{Change: Change{Tx: tx, Motive: sh.Motive}}
-	if sh.RevertedBy != nil {
-		out.Change.RevertedBy = *sh.RevertedBy
+	reverts, err := s.Q.RevertsFrom(ctx, store.RevertsFromParams{ProjectID: p.ID, Since: int64(tx)})
+	if err != nil {
+		return Overview{}, err
 	}
+	var said uint64
+	if sh.RevertedBy != nil {
+		said = *sh.RevertedBy
+	}
+	out.Change.RevertedBy = deployments.Current(reverts, tx, said)
 	matched := map[string]bool{}
 	for _, t := range list.Trunks {
 		if t.Name == trunks.Principal || trunks.ProposalOf(t.Name) > 0 || t.IsClosed() {

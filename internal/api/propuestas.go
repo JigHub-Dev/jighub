@@ -67,6 +67,8 @@ func (a *API) SetProposals(t ProposalTools) {
 	a.handle("GET "+b+"/{number}/reviewers", a.any(a.propReviewers))
 	a.handle("POST "+b+"/{number}/reviewers", a.need(a.propAskReview))
 	a.handle("DELETE "+b+"/{number}/reviewers/{user}", a.need(a.propDropReview))
+	a.handle("PUT "+b+"/{number}/subscription", a.need(a.propSubscribe))
+	a.handle("DELETE "+b+"/{number}/subscription", a.need(a.propUnsubscribe))
 }
 
 type propFileIn struct {
@@ -182,6 +184,8 @@ type propJSON struct {
 	AutoMergePending bool `json:"auto_merge_pending,omitempty"`
 	// MyReviewedVersion, en el detalle con sesión: la última versión en la que quien pregunta comentó una línea.
 	MyReviewedVersion int `json:"my_reviewed_version,omitempty"`
+	// Subscription, en el detalle con sesión: subscribed, muted o muted_all; no va si quien pregunta no tiene nada.
+	Subscription string `json:"subscription,omitempty"`
 }
 
 type propChg struct {
@@ -364,6 +368,9 @@ func (a *API) propGet(w http.ResponseWriter, r *http.Request, c caller) {
 	if !c.actor.IsAnonymous() { // si no se puede leer, el campo no va
 		if seen, err := a.prop.Props.LastReviewed(r.Context(), p, store.User{ID: c.actor.ID}, pr.Number); err == nil {
 			j.MyReviewedVersion = seen[pr.Number].Line
+		}
+		if f, err := a.prop.Props.FollowState(r.Context(), p, pr.Number, c.actor.ID); err == nil {
+			j.Subscription = f.State
 		}
 	}
 	if a.t.Conv != nil {

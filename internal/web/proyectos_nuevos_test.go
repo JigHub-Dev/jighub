@@ -31,6 +31,11 @@ func (m *memJigd) Projects(context.Context) ([]string, error) {
 	return append([]string{"jig"}, m.names...), nil
 }
 
+func (m *memJigd) ProjectIDs(ctx context.Context) ([]string, map[string]string, error) {
+	names, err := m.Projects(ctx)
+	return names, nil, err
+}
+
 func (m *memJigd) ProjectCreate(_ context.Context, project string, _ map[string]string, _, _ string) (jigd.Created, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -46,7 +51,10 @@ func (m *memJigd) ProjectDelete(_ context.Context, project, _, _ string) (jigd.D
 	return jigd.Deleted{Backup: jigd.Backup{Bytes: &size, ExpiresMs: 1798891200000}}, nil
 }
 
-func (m *memJigd) AcceptsGitPush(context.Context) (bool, error) { return true, nil }
+func (m *memJigd) AcceptsGitBundle(context.Context) (bool, error) { return true, nil }
+func (m *memJigd) GitBundle(context.Context, string, uint64, string, int64) (jigd.GitBundle, error) {
+	return jigd.GitBundle{}, nil
+}
 
 func (m *memJigd) ReadFile(context.Context, string, uint64, string, int64) ([]byte, jigd.CatInfo, error) {
 	return nil, jigd.CatInfo{}, &jigd.Error{Code: "NotFound"}

@@ -24,7 +24,7 @@ var securityActions = []string{
 	audit.TOTPDisabled, audit.TOTPLocked, audit.IdentityLinked, audit.IdentityUnlinked, audit.SSOLinked, audit.LoginRecovery, audit.TokenCreated,
 	audit.TokenRotated, audit.OAuthGrantCreated, audit.AccountEmailChangeRequested, audit.AccountEmailChanged, audit.LoginEmailRecovery,
 	audit.DeviceApproved, audit.DeviceReuse, audit.AccessCut, audit.InstanceAdminGranted, audit.UserDisabled, audit.ProjectTransferNotice,
-	audit.SSOTokenRequired, audit.OrgWebhookNotice, audit.OrgWebhookReview,
+	audit.SSOTokenRequired, audit.AccountRenamed, audit.OrgWebhookNotice, audit.OrgWebhookReview, audit.ScimMarkNotice,
 }
 
 // Quién cambió la dirección, cuando no fue la propia persona desde sus ajustes (detalle «origen» de la auditoría).
@@ -57,6 +57,9 @@ func SecurityText(action, resourceID, ip string, detail map[string]any) (title, 
 		if resourceID != "" {
 			what = append(what, "Nombre: "+resourceID+".")
 		}
+	case audit.AccountRenamed:
+		title, href = "Cambió tu nombre de usuario", "/ajustes/nombre"
+		what = append(what, "Antes era @"+text("de")+" y ahora es @"+text("a")+".")
 	case audit.PasskeyRemoved:
 		title, href = "Se quitó una passkey de tu cuenta", "/ajustes/seguridad"
 	case audit.TOTPEnabled:
@@ -179,6 +182,9 @@ func SecurityText(action, resourceID, ip string, detail map[string]any) (title, 
 			"@" + text("de") + " dejó de ser dueña o salió de la organización " + text("organización") + ". Los webhooks de organización que creó siguen activos: " +
 				strings.Join(hooks, ", ") + ". Si alguno no debe seguir recibiendo los eventos de tus proyectos, apágalo o bórralo.",
 			"/orgs/" + text("organización") + "/webhooks"
+	case audit.ScimMarkNotice: // a los demás dueños
+		return "Se levantó una baja SCIM en tu organización", "@" + text("por") + " levantó la marca de baja de " + text("correo") + " en " + text("organización") +
+			". Si no lo esperabas, revisa la auditoría de la organización.", "/orgs/" + text("organización") + "/auditoria"
 	// Los dos los hace otra persona: sin su IP ni el consejo de «si no fuiste tú».
 	case audit.InstanceAdminGranted:
 		return "Ahora administras esta instalación", "Si no lo esperabas, revísalo con quien administra la instalación.", "/ajustes/seguridad"

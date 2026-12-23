@@ -6,6 +6,8 @@
 !.env.example
 node_modules
 prototipos
+# La imagen de jighub es la web en Go: el motor en Rust se compila aparte (deploy/linux/construir.sh).
+motor
 docs/*
 !docs/docs.go
 !docs/GUIA-DE-GITHUB-A-JIGHUB.md

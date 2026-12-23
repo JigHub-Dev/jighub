@@ -24,7 +24,7 @@ var paginasA11y = []string{
 	"/equipo/jig/versiones", "/equipo/jig/versiones/nueva",
 	"/equipo/jig/discusiones", "/equipo/jig/discusiones/nueva", "/equipo/jig/discusiones/1",
 	"/equipo/jig/comunidad", "/equipo/jig/derivados", "/equipo/jig/derivar",
-	"/equipo/jig/enjambre", "/equipo/jig/verificacion", "/equipo/jig/estadisticas",
+	"/equipo/jig/enjambre", "/equipo/jig/verificacion", "/equipo/jig/estadisticas", "/equipo/jig/trafico",
 	"/equipo/jig/ajustes", "/equipo/jig/ajustes/acceso", "/equipo/jig/ajustes/presentacion", "/equipo/jig/ajustes/secciones", "/equipo/jig/ajustes/discusiones", "/equipo/jig/moderacion", "/equipo/jig/reportar",
 	"/equipo/jig/ajustes/ci", "/orgs/equipo/identidad-ci", "/equipo/jig/ajustes/reglas", "/equipo/jig/ajustes/referencias", "/equipo/jig/congelacion", "/equipo/jig/ajustes/notas-de-version", "/equipo/jig/ajustes/analisis",
 	"/equipo/jig/entornos", "/equipo/jig/entornos/pruebas", "/equipo/jig/entornos/pruebas/subida", "/equipo/jig/ajustes/entornos",

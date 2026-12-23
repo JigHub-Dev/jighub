@@ -75,7 +75,8 @@ INSERT INTO account_emails (email, user_id) SELECT sqlc.arg(email)::text, v.user
 -- name: HandleLookalikeExists :one
 SELECT (EXISTS (SELECT 1 FROM users WHERE jighub_esqueleto(handle) = sqlc.arg(skeleton)::text)
     OR EXISTS (SELECT 1 FROM organizations WHERE jighub_esqueleto(slug) = sqlc.arg(skeleton)::text)
-    OR EXISTS (SELECT 1 FROM user_handles WHERE jighub_esqueleto(handle) = sqlc.arg(skeleton)::text))::boolean;
+    OR EXISTS (SELECT 1 FROM user_handles WHERE jighub_esqueleto(handle) = sqlc.arg(skeleton)::text)
+    OR EXISTS (SELECT 1 FROM renamed_names WHERE kind <> 'project' AND jighub_esqueleto(slug) = sqlc.arg(skeleton)::text))::boolean;
 
 -- name: GetCeremony :one
 SELECT * FROM auth_ceremonies WHERE id = $1 AND kind = $2 AND expires_at > now();

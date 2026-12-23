@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"jighub/internal/community"
+	"jighub/internal/nombres"
 	"jighub/internal/store"
 )
 
@@ -41,7 +42,7 @@ type communitySet struct {
 
 // profileSource es el proyecto `perfil` de la organización de ref, si ref no es él y quien mira lo puede ver.
 func (s *Server) profileSource(ctx context.Context, ref ProjectRef, u *store.User) (ProjectRef, bool) {
-	if ref.Project.Slug == perfilProject {
+	if nombres.SameProject(ref.Project.Slug, perfilProject) {
 		return ProjectRef{}, false
 	}
 	p, err := s.q.GetProject(ctx, store.GetProjectParams{OrgID: ref.Org.ID, Slug: perfilProject})

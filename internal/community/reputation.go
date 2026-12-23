@@ -101,7 +101,7 @@ func (s *Service) RecomputeReputation(ctx context.Context, root uuid.UUID) (Rep,
 		    SELECT EXISTS (SELECT 1 FROM trunk_index r WHERE r.project_id = t.project_id AND r.kind = 'revert' AND r.of_tx = t.tx) AS rv
 		    FROM trunk_index t
 		    WHERE t.kind = 'land' AND `+authored+`$1))
-		) x`, Handles(fam)).Scan(&kept, &reverted)
+		) x`, s.JigNames(ctx, fam)).Scan(&kept, &reverted)
 	if err != nil {
 		return Rep{}, err
 	}

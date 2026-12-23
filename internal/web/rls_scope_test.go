@@ -39,6 +39,14 @@ func (f orgsFake) GetOrgBySSORef(_ context.Context, ref string) (store.Organizat
 	return store.Organization{}, pgx.ErrNoRows
 }
 
+// «acme-antes» es el nombre que tenía acme.
+func (f orgsFake) GetOrgByFormerSlug(_ context.Context, slug string) (store.Organization, error) {
+	if slug != "acme-antes" {
+		return store.Organization{}, pgx.ErrNoRows
+	}
+	return store.Organization{ID: f.ids["acme"], Slug: "acme"}, nil
+}
+
 func rlsServer() (*Server, uuid.UUID, uuid.UUID) {
 	acme, otra := uuid.New(), uuid.New()
 	return &Server{
@@ -63,6 +71,7 @@ func TestRlsContextoPorRuta(t *testing.T) {
 		{"GET", "/orgs", uuid.Nil, true, false},
 		{"GET", "/scim/v2/acme/Users", acme, false, false},
 		{"POST", "/scim/v2/otra/Groups", otra, false, false},
+		{"GET", "/scim/v2/acme-antes/Users", acme, false, false},
 		{"GET", "/scim/v2/inexistente/Users", uuid.Nil, false, true},
 		{"GET", "/", uuid.Nil, true, false},
 		{"GET", "/colecciones", uuid.Nil, true, false},

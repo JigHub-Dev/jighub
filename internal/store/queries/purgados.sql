@@ -42,3 +42,27 @@ UPDATE issues SET title = sqlc.arg(title) WHERE project_id = sqlc.arg(project_id
 
 -- name: ReapplyProposalTitle :exec
 UPDATE proposals SET title = sqlc.arg(title) WHERE project_id = sqlc.arg(project_id) AND number = sqlc.arg(number);
+
+-- Un proyecto borrado del todo que un respaldo trajo de vuelta queda cerrado, sin borrar nada: es la duda de identidad (privado,
+-- fuera de las listas, sin tokens de jig, espejos en pausa) más restore_closed_at, que además cierra a sus dueños. taken: otra
+-- fila usa ese nombre de jig, así que el nombre no se bloquea.
+-- name: CloseRestoredProject :execrows
+UPDATE projects SET restore_closed_at = now(), jigd_doubt_visibility = COALESCE(jigd_doubt_visibility, visibility),
+    visibility = 'private', jigd_doubt_ms = COALESCE(jigd_doubt_ms, 0), jigd_doubt_taken = sqlc.arg(taken)
+WHERE id = sqlc.arg(id) AND restore_closed_at IS NULL;
+
+-- Salvado: se abre la puerta a sus dueños. La duda la levanta después la comprobación de identidad, si jig tiene el mismo.
+-- name: ReopenRestoredProject :execrows
+UPDATE projects SET restore_closed_at = NULL WHERE id = sqlc.arg(id) AND restore_closed_at IS NOT NULL;
+
+-- name: ListRestoreClosedProjects :many
+SELECT p.id, p.org_id, p.slug, p.jigd_project, o.slug AS org_slug FROM projects p JOIN organizations o ON o.id = p.org_id
+WHERE p.restore_closed_at IS NOT NULL ORDER BY o.slug, p.slug;
+
+-- El proyecto que un respaldo anterior trajo de vuelta, por su identificador: otro con el mismo nombre tiene otro.
+-- name: ReapplyDeleteProject :execrows
+DELETE FROM projects WHERE id = sqlc.arg(id);
+
+-- Antes de volver a borrar en jig: ¿alguna fila sigue siendo de ese proyecto de jig?
+-- name: ProjectHasJigID :one
+SELECT EXISTS (SELECT 1 FROM projects WHERE jigd_project_id = sqlc.arg(jigd_project_id)::text);

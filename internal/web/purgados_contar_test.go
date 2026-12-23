@@ -42,7 +42,9 @@ func snapshot(t *testing.T, w *wikiEnv, dir string) map[string]string {
 		if name == "instance_settings" {
 			where = ` WHERE key <> 'purga.sin_aplicar'`
 		}
-		out["tabla "+name] = w.text(t, `SELECT count(*)::text || ' ' || coalesce(md5(string_agg(fila::text, E'\n' ORDER BY fila::text)), '') FROM `+
+		// La marca de cuarentena es lo único que puede cambiar en una fila.
+		row := `(to_jsonb(fila) - 'quarantined_at')::text`
+		out["tabla "+name] = w.text(t, `SELECT count(*)::text || ' ' || coalesce(md5(string_agg(`+row+`, E'\n' ORDER BY `+row+`)), '') FROM `+
 			pgx.Identifier{name}.Sanitize()+` fila`+where)
 	}
 	if len(out) < 50 {
@@ -131,6 +133,12 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 		t.Errorf("correos a la administración tras dos arranques: %d, se esperaba 1", n)
 	}
 
+	for table, want := range map[string]int{"projects": 1, "issue_images": 1, "snippets": 1, "users": 0} {
+		if n := w.count(t, `SELECT count(*) FROM `+table+` WHERE quarantined_at IS NOT NULL`); n != want {
+			t.Errorf("en cuarentena en %s: %d, se esperaba %d", table, n, want)
+		}
+	}
+
 	// Con la purga encendida: lo anotado, y solo eso.
 	w.srv.Conversation().PurgeEnabled = true
 	if err := w.srv.ReapplyPurged(ctx); err != nil {
@@ -152,6 +160,11 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 	} {
 		if n := w.count(t, c.query); n != c.want {
 			t.Errorf("%s: %d, se esperaba %d", what, n, c.want)
+		}
+	}
+	for _, table := range []string{"projects", "issue_images", "snippets"} {
+		if n := w.count(t, `SELECT count(*) FROM `+table+` WHERE quarantined_at IS NOT NULL`); n != 0 {
+			t.Errorf("%s sigue en cuarentena después de eliminar", table)
 		}
 	}
 	if w.count(t, `SELECT count(*) FROM issue_images WHERE id::text = $1`, otraImg) != 1 {

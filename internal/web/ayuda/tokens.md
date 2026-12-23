@@ -16,7 +16,7 @@ Un token deja a un programa actuar con tu cuenta o con la de uno de tus agentes,
 
 ## Alcance
 
-Un token puede, como mucho, lo que su titular puede, y además solo lo que su alcance declara: una lista de permisos (`project.read`, `project.comment`, `project.propose`, `project.land`, `project.checks` (reportar estados de CI), `project.deploy` (apuntar despliegues, sin escribir en el tronco), `project.approve`, `project.settings`, `org.project.create` (crear proyectos), `org.read`, `user.read`, `user.saved_replies`, `user.community`, `user.notifications` (marcar como leídos tus avisos; un agente, solo los suyos), `project.security_reports` (leer y escribir reportes de seguridad privados; solo en el token personal que creas para ti: no lo incluye ningún otro, ni lo tienen agentes, aplicaciones ni MCP)) y, si quieres, proyectos concretos. Un token nunca crea tokens ni concede accesos. Esas acciones se hacen con la sesión de una persona.
+Un token puede, como mucho, lo que su titular puede, y además solo lo que su alcance declara: una lista de permisos (`project.read`, `project.comment`, `project.propose`, `project.land`, `project.checks` (reportar estados de CI), `project.deploy` (apuntar despliegues, sin escribir en el tronco), `project.approve`, `project.settings`, `org.project.create` (crear proyectos), `project.create` (crear proyectos nuevos vacíos; no vale en un token limitado a proyectos concretos, y un agente crea donde puede quien responde por él), `org.read`, `user.read`, `user.saved_replies`, `user.community`, `user.notifications` (marcar como leídos tus avisos; un agente, solo los suyos), `project.security_reports` (leer y escribir reportes de seguridad privados; solo en el token personal que creas para ti: no lo incluye ningún otro, ni lo tienen agentes, aplicaciones ni MCP)) y, si quieres, proyectos concretos. Un token nunca crea tokens ni concede accesos. Esas acciones se hacen con la sesión de una persona.
 
 Tres permisos van aparte y solo en un token personal que creas para ti: `issues.export` (llevarse los issues de un proyecto en un archivo), `issues.import` (traerlos) y `org.webhooks` (manejar por la API los [webhooks](/ayuda/webhooks) de tus organizaciones). Ningún otro permiso los incluye y uno no vale por otro. Para los de issues hace falta además mantener el proyecto; para `org.webhooks`, ser dueño de la organización y no recortar el token a proyectos. No los tiene nunca un agente, un trabajo de CI ni una aplicación conectada. En una organización que exige SSO piden además que el token esté autorizado (ver más abajo).
 
@@ -31,6 +31,18 @@ La autorización se anula sola si sales de la organización, la baja llega por S
 ## El token de un agente de organización
 
 Un token sin lista de proyectos solo lo emite o lo rota quien tiene, en cada proyecto y organización donde el agente tiene rol, al menos ese rol. Con lista, hace falta poder leer cada proyecto de ella y tener en él al menos el rol del agente. En los dos casos hay que cumplir además lo que exige cada organización que el token alcanza, como el segundo factor, el inicio de sesión único o la duración máxima.
+
+## Tokens de agente que no cumplen (dueños)
+
+En un agente de organización, el SSO y los dos pasos se comprueban al emitir o rotar su token, no cada vez que se usa. Por eso un token emitido antes de encender la exigencia sigue entrando. Los de un agente de una persona no: a esos se les exige en cada petición a través de ella.
+
+Con alguna de las dos encendida, la pestaña **Seguridad** de la organización lista esos tokens en **Tokens de agente que no cumplen**, y al encenderla te lleva allí. Salen los emitidos antes de encenderla o antes de que el agente tuviera acceso a la organización, y los que emitió un miembro que hoy no tiene dos pasos ni passkey. Se ve el agente, su responsable, quién lo emitió si es miembro y la última vez que se usó; del token de un agente de otra organización no se ve ni el nombre.
+
+**Quitar acceso** (o **Quitar el acceso a todos**) pide confirmar que eres tú y vale solo para tu organización:
+
+- En las demás el token sigue igual. Si llevaba lista de proyectos pierde los tuyos, y si no le queda ninguno se revoca.
+- En la tuya solo le queda lo público, y no se deshace: tampoco al rotarlo, al darle al agente un rol nuevo ni al apagar la exigencia. Para volver a entrar hay que emitir un token nuevo, que pasa por lo que exiges.
+- Un token ya emitido hacia jig vale como mucho 5 minutos más.
 
 ## Rotar y revocar
 

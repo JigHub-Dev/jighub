@@ -10,7 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/gitsandbox"
+	"jighub/internal/jigd"
 )
 
 // Lo que el espejo entrante hace con git (docs/ESPEJO-ENTRANTE.md): un clon desnudo persistente por espejo, `git fetch` incremental,
@@ -34,9 +37,7 @@ const (
 
 const upstreamRef = "refs/jighub/upstream"
 
-func (s *Service) mirrorDir(id fmt.Stringer) string {
-	return filepath.Join(s.WorkDir, "espejos", id.String()+".git")
-}
+func (s *Service) mirrorDir(id uuid.UUID) string { return jigd.MirrorRepoDir(s.WorkDir, id) }
 
 // gitRun corre git en el clon, con el entorno limpio de siempre. `extraEnv` y `stdin` son opcionales.
 func gitRun(ctx context.Context, repo string, extraEnv []string, stdin string, args ...string) (string, error) {
@@ -105,6 +106,7 @@ func (s *Service) fetchUpstream(ctx context.Context, dir string, u *url.URL, bra
 		return stalledFailure(idleGit)
 	}
 	if f := limitFailure(text); f != nil {
+		f.Permanent = true // un espejo se pausa: reintentarlo en cada turno repetiría el mismo gasto
 		return f
 	}
 	if f := tr.moved(ctx, text, "git-upload-pack"); f != nil {

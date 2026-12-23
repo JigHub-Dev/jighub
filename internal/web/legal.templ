@@ -1,7 +1,5 @@
 package web
 
-import "jighub/internal/web/ui"
-
 // Textos legales. Solo se enseñan con responsable, dirección y ley aplicable configurados (legal.go). Describen lo que hace el
 // código; quien cambie qué se guarda, cuánto tiempo o a quién va, cambia esto y legalVersion.
 
@@ -44,26 +42,6 @@ templ legalContact(vm LegalVM) {
 			También a <b>{ vm.Contact }</b>.
 		}
 	</p>
-}
-
-templ acceptPage(vm LegalVM) {
-	@authLayout("Antes de seguir") {
-		<h1>Antes de seguir</h1>
-		<p class="mut">{ vm.Host } te pide que aceptes sus condiciones: todavía no lo habías hecho con esta versión.</p>
-		<p>
-			Al continuar aceptas las <a href="/legal/condiciones">condiciones de uso</a> y la <a href="/legal/privacidad">política de privacidad</a> (versión { vm.Version }).
-		</p>
-		<form method="post" action="/legal/aceptar" hx-boost="false">
-			<input type="hidden" name="volver" value={ vm.Back }/>
-			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Continuar", Type: "submit"})
-			</div>
-		</form>
-		<p class="mut acceso-pie">Si todavía no quieres, tus tokens y jig siguen funcionando y puedes ir a <a href="/ajustes/seguridad">tus ajustes</a>.</p>
-		<form method="post" action="/salir" hx-boost="false">
-			@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Salir", Small: true, Type: "submit"})
-		</form>
-	}
 }
 
 templ termsPage(vm LegalVM) {
@@ -114,11 +92,14 @@ templ privacyPage(vm LegalVM) {
 				<li><b>Seguridad:</b> la dirección IP y el navegador de cada sesión mientras dura (30 días); los dispositivos conocidos, hasta un año sin usarse; los avisos de acceso nuevo, 90 días. Para frenar abusos contamos intentos por IP y por una huella de la dirección de correo, alrededor de un día.</li>
 				<li><b>Auditoría:</b> qué se hizo, cuándo, desde qué cuenta y desde qué IP. No se borra ni se edita, tampoco al borrar una cuenta: sus entradas anteriores pueden seguir nombrándola.</li>
 				<li><b>Lo que haces:</b> código y su historia, issues, discusiones, comentarios, revisiones, reportes y ajustes. En jig la historia conserva versiones anteriores aunque edites un archivo. Editar un comentario no elimina su texto anterior, y borrarlo tampoco lo elimina en ese momento: queda en su historial (salvo un comentario pendiente que borras antes de enviarlo, que se elimina). Que lo borrado se elimine más adelante depende de cómo esté configurada esta instalación. Las versiones anteriores de un texto y los títulos anteriores de un issue se pueden eliminar a mano: lo hace quien modera y, salvo en lo oculto, lo reportado o lo que otra persona borró o cambió, quien lo escribió. Las versiones anteriores de un texto editado (comentario, descripción o título) las pueden leer quien lo escribió y quienes tienen un rol en el proyecto; los demás solo ven que se editó y cuándo. Las de uno borrado, solo quien lo escribió y quienes moderan; las de uno oculto por moderación, solo quien modera. Los correos, avisos o webhooks que ya salieron no se pueden retirar.</li>
+				if vm.Traffic {
+					<li><b>Visitas a los proyectos:</b> contamos cuántas veces se abren las páginas de cada proyecto, cuáles y desde qué dominio se llega, y lo ve quien lo administra. Guardamos solo cifras por día, durante 14 días: ni IP, ni navegador, ni cookie, ni cuenta de quien visita. Para no contar dos veces a la misma persona se usa durante el día una huella de su IP y su navegador que vive solo en la memoria del servidor y no se guarda.</li>
+				}
 				<li><b>Claves que nos das</b> para importar o conectar otro servicio: cifradas, y las de una importación se borran al terminar.</li>
 				<li><b>Copias de seguridad:</b> contienen todo lo anterior, así que algo borrado puede seguir en ellas. En el servidor se guarda un número de copias y las más viejas se quitan al hacer nuevas. Las que se copian fuera del servidor no se borran solas.</li>
 			</ul>
 			<h2>Cookies y lo que queda en tu navegador</h2>
-			<p>Solo las necesarias para funcionar: tu sesión, los pasos del alta y de la recuperación, a dónde volver y los avisos en pantalla. El tema y los textos a medio escribir se guardan en tu navegador. No hay publicidad ni programas de analítica.</p>
+			<p>Solo las necesarias para funcionar: tu sesión, los pasos del alta y de la recuperación, a dónde volver y los avisos en pantalla. El tema y los textos a medio escribir se guardan en tu navegador. No hay publicidad ni programas de analítica de terceros.</p>
 			<h2>A quién le llega</h2>
 			<ul>
 				<li>Lo público (tu perfil si no lo ocultas, proyectos públicos y lo que escribas en ellos) lo ve cualquiera, también los buscadores.</li>

@@ -3,6 +3,9 @@ node_modules/
 /jighub
 /tmp/
 /data/
+# motor/ (Rust): lo compilado, y la configuración local de cargo, que puede llevar rutas de esta máquina.
+/motor/target/
+/motor/.cargo/
 *.test
 *.out
 .env

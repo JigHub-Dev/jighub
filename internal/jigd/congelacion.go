@@ -8,8 +8,8 @@ import (
 
 // Ventanas de congelación (internal/congelacion, docs/diseno/VENTANAS-DE-CONGELACION.md): fechas en que un tronco no admite
 // cambios. jighub las hace cumplir aquí, en la única puerta por la que habla con jig, así que un camino nuevo nace cerrado.
-// Quien entra con `jig` no pasa por aquí: en una ventana de todo el proyecto su token no lleva `land`, y la de un solo tronco
-// no se le puede negar mientras el alcance de jigd sea por proyecto.
+// Quien entra con `jig` no pasa por aquí: con un jigd que anuncie `freeze_windows` lo frena jig (congelacion_jigd.go); con uno
+// anterior, en una ventana de todo el proyecto su token no lleva `land`, y la de un solo tronco no se le puede negar.
 
 // Frozen pregunta si la cuenta de ctx puede escribir ahora en ese tronco del proyecto de jig; devuelve la frase del rechazo o
 // vacío. op vacío es solo preguntar (no queda en la auditoría).

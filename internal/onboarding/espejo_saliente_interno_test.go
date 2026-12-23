@@ -1,28 +1,12 @@
 package onboarding
 
 import (
+	"errors"
 	"net/url"
-	"os"
-	"path/filepath"
 	"testing"
-)
 
-func TestDeclaresPrivatePaths(t *testing.T) {
-	for toml, want := range map[string]bool{
-		"":                                        false,
-		"[commands]\ntest = \"true\"\n":           false,
-		"[export]\nprivate = []\n":                false,
-		"[export]\nprivate = [\"secreto/\"]\n":    true,
-		"[export]\nprivate = [\n  \"a\",\n]\n":    true,
-		"export.private = [\"secreto/\"]\n":       true,
-		"export = { private = [\"secreto/\"] }\n": true,
-		"[ \"export\" ]\n\"private\" = [\"x\"]\n": true,
-	} {
-		if got := declaresPrivatePaths([]byte(toml)); got != want {
-			t.Errorf("%q: %v", toml, got)
-		}
-	}
-}
+	"jighub/internal/jigd"
+)
 
 func TestClassifyPushStopsWhenTheDestinationDiverged(t *testing.T) {
 	u := &url.URL{Scheme: "https", Host: "github.com"}
@@ -43,22 +27,16 @@ func TestClassifyPushStopsWhenTheDestinationDiverged(t *testing.T) {
 	}
 }
 
-func TestExportRulesBlockThePush(t *testing.T) {
-	home := t.TempDir()
-	mirror := filepath.Join(home, "git-mirror", "demo.git")
-	if ruled, err := hasExportRules(mirror, "demo"); ruled || err != nil {
-		t.Fatal(ruled, err)
-	}
-	dir := filepath.Join(home, "export-scan")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for text, want := range map[string]bool{"# solo un comentario\n\n": false, "# regla\nsecreto\n": true} {
-		if err := os.WriteFile(filepath.Join(dir, "demo.txt"), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
+func TestBundleRefusalsPauseTheMirror(t *testing.T) {
+	for reason, want := range map[string]string{"private_paths": PushPrivate, "private_content": PushContent, "": PausePermission} {
+		err := bundleFailure(&jigd.Error{Op: "git_bundle", Code: "Forbidden", Details: []byte(`{"reason":"` + reason + `"}`)}, 1<<20)
+		var f *Failure
+		if !errors.As(err, &f) || f.Code != want || !f.Permanent {
+			t.Errorf("%q: %v", reason, err)
 		}
-		if ruled, err := hasExportRules(mirror, "demo"); ruled != want || err != nil {
-			t.Errorf("%q: %v %v", text, ruled, err)
-		}
+	}
+	var f *Failure
+	if !errors.As(bundleFailure(jigd.ErrBundleTooLarge, 1<<20), &f) || f.Code != CodeTooBig {
+		t.Error("pasado el tope se para")
 	}
 }

@@ -76,6 +76,9 @@ templ closingEffects(p accounts.ClosingPlan) {
 				{ " " + plural(int(p.Counts.Aplicaciones), "aplicación", "aplicaciones") } y
 				{ " " + plural(int(p.Counts.Runners), "runner", "runners") }. Un permiso ya entregado a jig caduca en 5 minutos como mucho.
 			</li>
+			<li>
+				Las máquinas conectadas con <code>jig login</code>, las sesiones de la terminal, los tokens (tuyos y de tus agentes) y las aplicaciones que autorizaste se revocan siempre. La CI, los scripts y las máquinas que los usen dejarán de funcionar.
+			</li>
 			if len(p.Agents) > 0 {
 				<li>
 					{ "Tus agentes: " + mentions(p.Agents) + "." }

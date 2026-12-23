@@ -123,6 +123,9 @@ templ symDefsFragment(vm SymDefsVM) {
 							if r.Why != nil {
 								@symWhy(r.Why, "Última vez cambiada", "Último cambio del archivo")
 							}
+							if r.UsesURL != "" {
+								<a class="sim-otros" href={ templ.SafeURL(r.UsesURL) } data-sim-otros>Usos en otros proyectos</a>
+							}
 						</li>
 					}
 				</ul>
@@ -317,6 +320,9 @@ templ symbolsPageView(vm SymbolsVM) {
 								<span class={ "sim-tipo", "sim-tipo-" + r.Kind }>{ r.KindLabel }</span>
 								<span class="sim-lang mut">{ r.LangLabel }</span>
 								<span class="sim-res-donde mono mut">{ r.Path }:{ strconv.Itoa(r.Line) }</span>
+								if r.UsesURL != "" {
+									<a class="sim-otros" href={ templ.SafeURL(r.UsesURL) }>Usos en otros proyectos</a>
+								}
 								if r.Sig != "" {
 									<code class="sim-sig">{ r.Sig }</code>
 								}

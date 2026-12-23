@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/dbtest"
 	"jighub/internal/store"
@@ -48,11 +49,12 @@ func newRecv(code int) *recv {
 func (r *recv) count() int { r.mu.Lock(); defer r.mu.Unlock(); return len(r.hits) }
 
 type env struct {
-	s   *webhooks.Service
-	q   *store.Queries
-	org store.Organization
-	p   store.Project
-	ctx context.Context
+	pool *pgxpool.Pool
+	s    *webhooks.Service
+	q    *store.Queries
+	org  store.Organization
+	p    store.Project
+	ctx  context.Context
 }
 
 func setup(t *testing.T) env {
@@ -70,7 +72,7 @@ func setup(t *testing.T) env {
 	}
 	s := webhooks.New(q, webhooks.Config{MasterKey: []byte("0123456789abcdef0123456789abcdef"), BaseURL: "https://hub.example.com", AllowPrivate: true})
 	s.Inline = true
-	return env{s: s, q: q, org: org, p: p, ctx: ctx}
+	return env{pool: pool, s: s, q: q, org: org, p: p, ctx: ctx}
 }
 
 func TestSignAndVerify(t *testing.T) {

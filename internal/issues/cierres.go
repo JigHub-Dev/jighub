@@ -32,7 +32,12 @@ const maxCierres = 50
 func (s *Service) Cierres(ctx context.Context, p conv.Project, merger store.User, text string) ([]Cierre, error) {
 	var out []Cierre
 	asked := 0
-	for _, m := range Mentions(text, p.Slug, p.OrgSlug) {
+	old, err := s.formerNames(ctx, p, text)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[Cierre]bool{} // por proyecto y número: un nombre de antes y el de ahora son el mismo issue
+	for _, m := range Mentions(text, p.Slug, p.OrgSlug, old) {
 		if !m.Fixes {
 			continue
 		}
@@ -45,6 +50,11 @@ func (s *Service) Cierres(ctx context.Context, p conv.Project, merger store.User
 		}
 		if !ok || tp.ID != p.ID && !s.userReads(ctx, merger.ID, p.ID, tp.ID) {
 			continue
+		}
+		if k := (Cierre{ProjectID: tp.ID, Number: m.Number}); seen[k] {
+			continue
+		} else {
+			seen[k] = true
 		}
 		if off, err := s.issuesOff(ctx, tp.ID); err != nil {
 			return nil, err

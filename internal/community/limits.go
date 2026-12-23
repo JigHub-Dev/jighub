@@ -261,7 +261,7 @@ func (s *Service) limitApplies(ctx context.Context, p store.Project, u store.Use
 		if err != nil {
 			return false, err
 		}
-		n, err := s.q.CountLandsOfHandles(ctx, store.CountLandsOfHandlesParams{ProjectID: p.ID, Column2: Handles(fam)})
+		n, err := s.q.CountLandsOfHandles(ctx, store.CountLandsOfHandlesParams{ProjectID: p.ID, Column2: s.JigNames(ctx, fam)})
 		return n == 0, err
 	case LimitNewcomers:
 		root, err := s.q.GetUser(ctx, Root(u))

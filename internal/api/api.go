@@ -121,6 +121,12 @@ func (a *API) handle(pattern string, h http.HandlerFunc) {
 	if strings.HasPrefix(pattern, "GET /api/v1/projects/{org}/{project}") {
 		h = a.followMoved(h)
 	}
+	switch { // nombres que cambiaron (renombrar.go): antes de mirar si el proyecto se movió
+	case strings.HasPrefix(pattern, "GET /api/v1/projects/{org}/"), strings.HasPrefix(pattern, "GET /api/v1/orgs/{org}"):
+		h = a.followRenamedOrg(h)
+	case strings.HasPrefix(pattern, "GET /api/v1/users/{user}"):
+		h = a.followRenamedUser(h)
+	}
 	a.mux.HandleFunc(pattern, h)
 }
 
@@ -153,7 +159,9 @@ func New(d Deps) *API {
 	a.registerAutolinks()
 	a.registerAuthorship()
 	a.registerStats()
+	a.registerTraffic()
 	a.registerCodeSearch()
+	a.registerSymbolUses()
 	a.registerChangeSearch()
 	a.registerTicketSearch()
 	a.registerSavedReplies()

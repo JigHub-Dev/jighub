@@ -136,12 +136,12 @@ func TestDiscusionesEncuestas(t *testing.T) {
 	// Opciones que no valen: no se abre nada.
 	for name, opts := range map[string]string{"una sola": "Solo esta", "siete": "a\nb\nc\nd\ne\nf\ng", "repetidas": "Sí\nsí"} {
 		w := e.cpost(t, "/equipo/jig/discusiones", url.Values{"categoria": {"ideas"}, "titulo": {"Mala " + name}, "texto": {"x"}, "opciones": {opts}})
-		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/equipo/jig/discusiones/nueva" {
+		if w.Code != http.StatusUnprocessableEntity {
 			t.Errorf("%s: %d %s", name, w.Code, w.Header().Get("Location"))
 		}
 	}
-	if w := e.cpost(t, "/equipo/jig/discusiones", url.Values{"categoria": {"encuestas"}, "titulo": {"Sin opciones"}, "texto": {"x"}}); w.Header().Get("Location") != "/equipo/jig/discusiones/nueva" {
-		t.Errorf("la categoría Encuestas exige opciones: %s", w.Header().Get("Location"))
+	if w := e.cpost(t, "/equipo/jig/discusiones", url.Values{"categoria": {"encuestas"}, "titulo": {"Sin opciones"}, "texto": {"x"}}); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("la categoría Encuestas exige opciones: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	if b := body(e.get(t, "/equipo/jig/discusiones")); strings.Contains(b, "Mala ") || strings.Contains(b, "Sin opciones") {
 		t.Error("las encuestas malas no se abren")
@@ -261,8 +261,8 @@ func TestDiscusionesCategoriasEditables(t *testing.T) {
 		t.Error("una archivada no admite discusiones nuevas")
 	}
 	w := e.cpost(t, "/equipo/jig/discusiones", url.Values{"categoria": {"diseno"}, "titulo": {"En archivada"}, "texto": {"x"}})
-	if w.Header().Get("Location") != "/equipo/jig/discusiones/nueva" {
-		t.Errorf("abrir en una archivada: %s", w.Header().Get("Location"))
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("abrir en una archivada: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	expect(t, e.get(t, "/equipo/jig/discusiones?categoria=diseno"), 200, "Paleta")
 	expect(t, e.get(t, "/equipo/jig/discusiones"), 200, "Paleta")

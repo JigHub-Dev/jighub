@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"jighub/internal/authz"
+	"jighub/internal/scope"
 )
 
 // Los alcances de OAuth son los permisos de token de authz (authz.TokenGrantable), con los mismos nombres: `project.read`,
@@ -27,6 +28,7 @@ var scopeText = map[authz.Action]ScopeInfo{
 	authz.ProjectApprove:    {Label: "Aprobar cambios en zonas protegidas en tu nombre", Risk: true},
 	authz.ProjectSettings:   {Label: "Cambiar los ajustes de tus proyectos", Risk: true},
 	authz.OrgProjectCreate:  {Label: "Crear proyectos en tus organizaciones", Risk: true},
+	authz.ProjectCreate:     {Label: "Crear proyectos nuevos vacíos en tus organizaciones", Risk: true},
 	authz.OrgRead:           {Label: "Ver tus organizaciones y quiénes son sus miembros"},
 	authz.UserRead:          {Label: "Ver tu perfil"},
 	authz.UserNotifications: {Label: "Marcar tus avisos como leídos"},
@@ -106,13 +108,6 @@ func subset(a, b []string) bool {
 	return true
 }
 
-// intersect devuelve los de a que también están en b, en el orden de a.
-func intersect(a, b []string) []string {
-	var out []string
-	for _, x := range a {
-		if contains(b, x) {
-			out = append(out, x)
-		}
-	}
-	return out
-}
+// intersect devuelve lo que conceden a la vez los alcances de a y de b (scope.Intersect: `land` entero en uno y un tronco en el
+// otro es ese tronco).
+func intersect(a, b []string) []string { return scope.Intersect(a, b) }

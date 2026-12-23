@@ -85,6 +85,10 @@ func (a *API) propComment(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failConv(w, err)
 		return
 	}
+	// Como en la web: a la autora o a quienes aprueban, y a quienes la siguen.
+	if by, err := a.d.Q.GetUser(r.Context(), c.actor.ID); err == nil {
+		a.prop.Props.NotifyComment(r.Context(), p, pr, by, cm)
+	}
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(commentJSON{ID: cm.ID.String(), Author: assigneeJSON{Handle: cm.AuthorName, Kind: kindOf(cm.AuthorKind)}, Body: cm.Body, CreatedAt: cm.CreatedAt.Time})
 }

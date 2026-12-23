@@ -284,11 +284,14 @@ func (s *Service) Create(ctx context.Context, sc Scope, by *uuid.UUID, in Input)
 	}
 	var w store.Webhook
 	err = s.atomic(ctx, func(ctx context.Context) error {
-		var err error
-		w, err = s.q.InsertWebhook(ctx, store.InsertWebhookParams{
-			OrgID: sc.OrgID, ProjectID: sc.ProjectID, Name: in.Name, Url: in.URL, Format: in.Format, Events: in.Events,
+		row, err := s.q.InsertWebhook(ctx, store.InsertWebhookParams{ // sin dirección: cifrada va atada a la fila
+			OrgID: sc.OrgID, ProjectID: sc.ProjectID, Name: in.Name, Format: in.Format, Events: in.Events,
 			SecretSealed: sealed, SecretHint: sec[len(sec)-4:], CreatedBy: by, Labels: in.Labels, BodyTemplate: in.Template,
 		})
+		if err != nil {
+			return err
+		}
+		w, err = s.sealURL(ctx, row.ID, in.URL)
 		if err == nil && in.Format == FormatTelegram { // el token se ata a la fila: va después de crearla
 			w, err = s.setTelegram(ctx, w.ID, in, nil)
 		}
@@ -298,7 +301,7 @@ func (s *Service) Create(ctx context.Context, sc Scope, by *uuid.UUID, in Input)
 		return Hook{}, "", err
 	}
 	s.noticeOrg(ctx, w, "creó")
-	return hookOf(w), sec, nil
+	return hookOf(s.opened(w)), sec, nil
 }
 
 func (s *Service) countScope(ctx context.Context, sc Scope) (int, error) {
@@ -326,7 +329,7 @@ func (s *Service) List(ctx context.Context, sc Scope) ([]Hook, error) {
 	}
 	out := make([]Hook, 0, len(list))
 	for _, w := range list {
-		out = append(out, hookOf(w))
+		out = append(out, hookOf(s.opened(w)))
 	}
 	return out, nil
 }
@@ -339,7 +342,7 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (Hook, error) {
 	} else if err != nil {
 		return Hook{}, err
 	}
-	return hookOf(w), nil
+	return hookOf(s.opened(w)), nil
 }
 
 // Update cambia nombre, dirección, formato, eventos, filtro de etiquetas y plantilla (vacía: se quita). Con la dirección vacía, o la tapada que se enseña,
@@ -351,6 +354,7 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, in Input) (Hook, err
 	} else if err != nil {
 		return Hook{}, err
 	}
+	old = s.opened(old)
 	wasTelegram, toTelegram := old.Format == FormatTelegram, in.Format == FormatTelegram
 	sameURL := in.URL == "" || in.URL == old.Url || in.URL == MaskURL(old.Url)
 	var keep []byte
@@ -384,8 +388,11 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, in Input) (Hook, err
 				return err
 			}
 		}
+		if _, err := s.q.UpdateWebhook(ctx, store.UpdateWebhookParams{ID: id, Name: in.Name, Format: in.Format, Events: in.Events, Labels: in.Labels, BodyTemplate: in.Template}); err != nil {
+			return err
+		}
 		var err error
-		w, err = s.q.UpdateWebhook(ctx, store.UpdateWebhookParams{ID: id, Name: in.Name, Url: in.URL, Format: in.Format, Events: in.Events, Labels: in.Labels, BodyTemplate: in.Template})
+		w, err = s.sealURL(ctx, id, in.URL)
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -393,6 +400,7 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, in Input) (Hook, err
 	} else if err != nil {
 		return Hook{}, err
 	}
+	w = s.opened(w) // edited compara direcciones: lo cifrado cambia en cada escritura
 	if edited(old, w) || toTelegram && in.Token != "" {
 		s.noticeOrg(ctx, w, "cambió")
 	}
@@ -455,7 +463,7 @@ func (s *Service) SetActive(ctx context.Context, id uuid.UUID, on bool) (Hook, e
 		}
 		s.noticeOrg(ctx, w, change)
 	}
-	return hookOf(w), nil
+	return hookOf(s.opened(w)), nil
 }
 
 // Delivery es una entrega tal como la ven las capas de arriba.

@@ -16,6 +16,8 @@ org: { slug: equipo, name: Equipo, visibility: private } # visibility: public | 
 signup: invite
 dbMaxConns: 24          # JIGHUB_DB_MAX_CONNS: conexiones máximas a PostgreSQL
 
+landMaxMB: 256           # lo más que trae un cambio o una subida de git, en MB: jigd lo aplica y jighub lo dice
+
 # Importar proyectos desde git (JIGHUB_IMPORT_*). jighub clona en /importaciones y le pasa a jigd la ruta; el volumen es un emptyDir
 # compartido por los dos contenedores del pod (se vacía al reprogramar el pod: solo es zona de trabajo, el proyecto ya importado vive en jigd).
 import:

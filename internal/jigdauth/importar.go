@@ -20,10 +20,10 @@ import (
 // Vale para todo en jigd, así que no sale de jighub y solo se firma aquí, para una petición concreta que se comprueba contra la
 // base: ni el proyecto ni la carpeta ni la persona se toman de quien llama.
 
-// ImportTTL es lo que vive ese token. jigd mira la caducidad al recibir la petición y otra vez al terminar de leer su cuerpo (unos
+// FolderTTL es lo que vive ese token, y el de `git_push` (espejar.go). jigd mira la caducidad al recibir la petición y otra vez al terminar de leer su cuerpo (unos
 // cientos de bytes), no mientras importa: una importación de 45 minutos termina con el token ya caducado. Además admite su
 // `leeway_s` (5 s). Lo que cubre es el envío y el desfase de relojes entre jighub y jigd.
-const ImportTTL = 30 * time.Second
+const FolderTTL = 30 * time.Second
 
 // gitImport dice si se firma `all:admin` para r: el alcance es el de `git_import` sobre el proyecto de una importación en marcha
 // (o acabada mal, que se está comprobando), que jighub ya apuntó que va a pedir; la carpeta es el clon de esa importación; y quien

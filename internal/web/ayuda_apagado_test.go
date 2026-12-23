@@ -32,8 +32,8 @@ func TestAyudaPorInstalacion(t *testing.T) {
 			if strings.Contains(p.HTML, "docs/INSTALACION") || strings.Contains(p.HTML, "docs/PETICIONES") || strings.Contains(p.HTML, "JIGHUB_FOTO") || strings.Contains(p.HTML, "La fuente de esta guía") {
 				t.Errorf("%+v: %s enseña una nota interna", st, p.Slug)
 			}
-			// con jig abierto por red /importar sirve sin importar: crea vacío y da las órdenes
-			if !st.importOpen && (!st.remote && strings.Contains(p.HTML, `href="/importar"`) || strings.Contains(p.HTML, "nuevo-proyecto.jpg")) {
+			// sin importar nada manda a /importar: con jig abierto por red el código se trae desde /nuevo
+			if !st.importOpen && (strings.Contains(p.HTML, `href="/importar"`) || strings.Contains(p.HTML, "nuevo-proyecto.jpg")) {
 				t.Errorf("%+v: %s sigue ofreciendo importar", st, p.Slug)
 			}
 			if !st.migrateOpen && strings.Contains(p.HTML, `href="/migrar/`) {
@@ -57,10 +57,10 @@ func TestAyudaPorInstalacion(t *testing.T) {
 			t.Errorf("%+v: la guía no dice que importar llegará", st)
 		}
 		if !st.importOpen && st.remote {
-			if strings.Contains(g.HTML, "llegará más adelante") || !strings.Contains(g.HTML, `href="/importar"`) {
+			if strings.Contains(g.HTML, "llegará más adelante") || !strings.Contains(g.HTML, `href="/nuevo"`) || !strings.Contains(g.HTML, "Voy a subir un repositorio que ya tengo") {
 				t.Errorf("%+v: la guía no dice cómo subir el código", st)
 			}
-			if c := h.bySlug["crear-proyecto"]; !strings.Contains(c.HTML, `href="/importar"`) || strings.Contains(c.HTML, "llegará más adelante") {
+			if c := h.bySlug["crear-proyecto"]; !strings.Contains(c.HTML, "el código lo subes tú") || strings.Contains(c.HTML, "llegará más adelante") {
 				t.Errorf("%+v: crear-proyecto no dice cómo subir el código", st)
 			}
 		}

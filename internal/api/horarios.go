@@ -20,6 +20,7 @@ import (
 type entryGate interface {
 	PuedeEntrar(ctx context.Context, actor authz.Actor, p store.Project) *tokens.Veto
 	Vetos(ctx context.Context, actor authz.Actor, p store.Project) []tokens.Veto
+	ReglasDeTroncos(ctx context.Context, actor authz.Actor, p store.Project) ([]tokens.Troncos, error)
 }
 
 // SetEntryGate engancha la puerta de entrada.
@@ -28,6 +29,7 @@ func (a *API) SetEntryGate(g entryGate) { a.gate = g }
 func (a *API) registerHours() {
 	a.handle("GET /api/v1/projects/{org}/{project}/land-status", a.need(a.landStatus))
 	a.handle("GET /api/v1/agents/{handle}/hours", a.need(a.agentHours))
+	a.handle("GET /api/v1/agents/{handle}/trunks", a.need(a.agentTrunks))
 }
 
 // canEnter corta a quien un freno no deja entrar cambios ahora. Toda ruta que entre cambios en jig la llama.
@@ -57,6 +59,21 @@ type landStatusJSON struct {
 	Reasons []landReasonJSON `json:"reasons"`
 	// Until es como pronto cuándo dejan de oponerse todos los motivos; falta si de alguno no se sabe.
 	Until *time.Time `json:"until,omitempty"`
+	// TrunkRules son los límites por tronco: con ellos `can_land` puede ser verdad y aun así haber troncos donde no.
+	TrunkRules []trunkRuleJSON `json:"trunk_rules,omitempty"`
+}
+
+type trunkRuleJSON struct {
+	Reason string     `json:"reason"`
+	Only   []string   `json:"only,omitempty"`   // solo en estos
+	Except []string   `json:"except,omitempty"` // en estos no
+	Until  *time.Time `json:"until,omitempty"`
+}
+
+type agentTrunksJSON struct {
+	Agent  string   `json:"agent"`
+	All    bool     `json:"all"`              // sin límite
+	Trunks []string `json:"trunks,omitempty"` // si no, solo en estos
 }
 
 func (a *API) landStatus(w http.ResponseWriter, r *http.Request, c caller) {
@@ -82,6 +99,17 @@ func (a *API) landStatus(w http.ResponseWriter, r *http.Request, c caller) {
 				reason.Until = &v.Hasta
 			}
 			out.Reasons = append(out.Reasons, reason)
+		}
+		rules, err := a.gate.ReglasDeTroncos(ctx, c.actor, p)
+		if err != nil {
+			no("No se pudo comprobar en qué troncos se puede entrar ahora.")
+		}
+		for _, t := range rules {
+			rule := trunkRuleJSON{Reason: t.Motivo, Only: t.Solo, Except: t.Menos}
+			if !t.Hasta.IsZero() {
+				rule.Until = &t.Hasta
+			}
+			out.TrunkRules = append(out.TrunkRules, rule)
 		}
 	}
 	out.CanLand = len(out.Reasons) == 0
@@ -146,6 +174,25 @@ func (a *API) agentHours(w http.ResponseWriter, r *http.Request, c caller) {
 	ok(w, out)
 }
 
+func (a *API) agentTrunks(w http.ResponseWriter, r *http.Request, c caller) {
+	ctx := r.Context()
+	if !a.d.Authz.Can(ctx, c.actor, authz.UserRead, authz.UserRes(c.actor.ID)) {
+		a.deny(w, r, c, authz.UserRead, "user", c.actor.Handle)
+		return
+	}
+	agent, err := a.d.Q.GetUserByHandle(ctx, r.PathValue("handle"))
+	if err != nil || agent.Kind != "agent" || !a.seesHours(ctx, c.actor, agent) {
+		fail(w, http.StatusNotFound, "not_found", "No existe ese agente o no respondes por él.")
+		return
+	}
+	names, err := tokens.AgentTrunks(ctx, a.d.Q, agent.ID)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los troncos del agente.")
+		return
+	}
+	ok(w, agentTrunksJSON{Agent: agent.Handle, All: names == nil, Trunks: names})
+}
+
 // seesHours: el propio agente, quien responde por él o quien administra la organización responsable.
 func (a *API) seesHours(ctx context.Context, actor authz.Actor, agent store.User) bool {
 	switch {
@@ -170,4 +217,6 @@ func init() {
 		Desc: "De quien llama. `reasons` junta todo lo que se opone (permiso, revisión exigida, archivado, horario del agente y los demás frenos) y `until` dice como pronto cuándo vuelve a poder. No mira el socket local de una persona, que no pasa por jighub."}
 	docs["GET /api/v1/agents/{handle}/hours"] = opDoc{Tag: tCuenta, Summary: "Horario de un agente", Perm: authz.UserRead, Resp: agentHoursJSON{},
 		Desc: "Para el propio agente, su responsable o quien administra la organización responsable. Solo se lee: lo cambia una persona en la web."}
+	docs["GET /api/v1/agents/{handle}/trunks"] = opDoc{Tag: tCuenta, Summary: "Troncos donde puede entrar un agente", Perm: authz.UserRead, Resp: agentTrunksJSON{},
+		Desc: "Para el propio agente, su responsable o quien administra la organización responsable. `all` es sin límite. Solo se lee: lo cambia una persona en la web."}
 }

@@ -1,0 +1,51 @@
+package web_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"jighub/internal/auth"
+	"jighub/internal/config"
+	"jighub/internal/dbtest"
+	"jighub/internal/jigd"
+	"jighub/internal/jigdtest"
+	"jighub/internal/store"
+	"jighub/internal/web"
+)
+
+// Los primeros pasos y la ayuda dicen el tope por subida de esta instalación; si no se sabe, no prometen ninguno.
+func TestTopesDeSubidaSalenDeLaInstalacion(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		mb   int64
+		want string
+	}{
+		{"con tope", 128, "Admite hasta 128 MB por subida, 10 MB por archivo y 10 000 confirmaciones."},
+		{"sin dato", 0, "Admite hasta 10 MB por archivo y 10 000 confirmaciones."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			jd := jigdtest.Start(t)
+			jd.Create("vacio", map[string]string{})
+			pool := dbtest.Pool(t)
+			ctx := context.Background()
+			cfg := config.Config{Mode: config.ModeCloud, BaseURL: "http://localhost:8080", JigdPublicURL: "https://jigd.ejemplo.dev", LandMaxMB: c.mb,
+				OrgSlug: "equipo", OrgName: "Equipo", OrgPublic: true, SyncAll: true, DataDir: t.TempDir()}
+			srv, err := web.New(ctx, cfg, pool, jigd.New(jd.Socket))
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv.Bootstrap(ctx)
+			q := store.New(pool)
+			svc, _ := auth.New(pool, q, cfg.BaseURL, false)
+			e := &env{srv: srv, h: srv.Handler(), service: svc, q: q, pl: pool}
+			e.login(t)
+			for _, path := range []string{"/equipo/vacio/", "/ayuda/traer-repositorio"} {
+				b := expect(t, e.get(t, path), 200, c.want)
+				if strings.Contains(b, "256 MB") || strings.Contains(b, "{{topes}}") {
+					t.Errorf("%s: queda un tope escrito a mano o sin rellenar", path)
+				}
+			}
+		})
+	}
+}

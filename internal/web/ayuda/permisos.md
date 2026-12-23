@@ -104,6 +104,12 @@ Debajo están las invitaciones a proyectos que todavía no dieron acceso (enlace
 
 En la instalación de una empresa, la organización puede conectar su proveedor de acceso desde sus ajustes. Si llegas por un enlace o desde el panel del proveedor, jighub te enseña qué cuenta es y espera a que confirmes. En la nube este acceso todavía no está abierto. Cómo se conecta y qué cambia al entrar así, en [Inicio de sesión único](/ayuda/inicio-de-sesion-unico).
 
+### Baja por SCIM
+
+Cuando el proveedor de identidad desactiva a alguien por SCIM, esa persona no vuelve a la organización por invitación ni por SSO, tampoco con una cuenta nueva con el mismo correo. Si la reactiva en el proveedor, la marca se levanta sola.
+
+Un dueño de la organización también puede levantarla: **Seguridad**, **Levantar una baja**, escribe el correo y confirma que eres tú. Sirve, por ejemplo, si la dirección es ahora de otra persona, si la organización dejó SCIM o si alguien salió por su cuenta y después fue dado de baja. Escribe el correo de la cuenta con la que va a entrar. Mientras haya un token SCIM vigente, no se levanta lo que el proveedor tenga desactivado: reactívalo allí o, si ya no usas SCIM, revoca antes sus tokens. Queda en la auditoría y los demás dueños reciben un aviso. Levantarla no suma a nadie: hay que invitarle.
+
 ## Dónde se gestiona
 
 - Organizaciones: [Organizaciones](/orgs) (miembros, invitaciones, equipos, agentes y auditoría).

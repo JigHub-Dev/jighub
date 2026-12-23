@@ -71,7 +71,7 @@ func (r *reading) set(text string) (map[string]bool, error) {
 }
 
 // shortRef es una referencia como se guarda en un evento «linked»: «@12», «#7», «proyecto#7», «org/proyecto@3».
-var shortRef = regexp.MustCompile(`^(?:(?:([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)/)?([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?))?[#@][0-9]{1,12}$`)
+var shortRef = regexp.MustCompile(`^(?:(?:([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)/)?([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?))?[#@][0-9]{1,12}$`)
 
 const maxShortRef = 200
 

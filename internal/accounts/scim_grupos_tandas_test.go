@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
@@ -20,17 +21,21 @@ import (
 func (e *env) miembros(t *testing.T, n int) []uuid.UUID {
 	t.Helper()
 	ctx := context.Background()
-	ids := make([]uuid.UUID, n)
-	for i := range ids {
-		handle := fmt.Sprintf("persona-%04d", i)
-		u, err := e.q.CreateUser(ctx, store.CreateUserParams{Handle: handle, DisplayName: handle})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := e.q.AddOrgMember(ctx, store.AddOrgMemberParams{OrgID: e.org.ID, UserID: u.ID, Role: string(authz.RoleReader)}); err != nil {
-			t.Fatal(err)
-		}
-		ids[i] = u.ID
+	// De una vez: una a una son dos viajes por persona.
+	rows, err := e.pool.Query(ctx, `WITH u AS (INSERT INTO users (handle, display_name)
+		SELECT h, h FROM (SELECT 'persona-' || lpad(g::text, 4, '0') h FROM generate_series(0, $1::int - 1) g) x RETURNING id),
+		m AS (INSERT INTO org_members (org_id, user_id, role, added_by_admin) SELECT $2, id, $3, true FROM u)
+		SELECT id FROM u`, n, e.org.ID, string(authz.RoleReader))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil || len(ids) != n {
+		t.Fatalf("miembros: %d %v", len(ids), err)
+	}
+	// Sin estadísticas, lo recién insertado se consulta con planes que ninguna base en uso haría.
+	if _, err := e.pool.Exec(ctx, "ANALYZE users, org_members"); err != nil {
+		t.Fatal(err)
 	}
 	return ids
 }

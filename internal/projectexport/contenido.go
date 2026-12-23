@@ -59,12 +59,14 @@ func (e *Skipped) Error() string { return e.Why }
 // Never es lo que ninguna exportación lleva. El índice lo repite entero.
 var Never = []string{
 	"Secretos, variables, tokens, llaves de cualquier clase y webhooks.",
-	"Correos de personas, miembros, equipos, accesos y roles.",
+	"Correos de las cuentas, miembros, equipos, accesos y roles.",
 	"Reportes y avisos de seguridad, resultados de análisis y secretos detectados.",
 	"El texto de lo oculto por moderación, aunque tú puedas verlo en la web.",
 	"Lo borrado, las versiones anteriores de los textos, los borradores de revisión sin enviar y los borradores de versión de otras personas.",
-	"La historia del código y los otros troncos (la de principal se lleva con jig: ver la historia del código en este índice).",
-	"Discusiones, tableros, filtros, paquetes, fragmentos, sitio web, despliegues, entornos, tareas, automatizaciones (tampoco los issues que se repiten) y resultados de CI.",
+	"Los otros troncos del código y las etiquetas de jig.",
+	"Filtros, paquetes, fragmentos, sitio web, despliegues, entornos, tareas, automatizaciones (tampoco los issues que se repiten) y resultados de CI.",
+	"De las discusiones: las ocultas, quién votó, las reacciones, las imágenes y la línea de tiempo.",
+	"De los tableros: los que no puedes ver, las tarjetas de otros proyectos, los borradores, las tarjetas archivadas, la descripción, las vistas y las reglas.",
 	"De las propuestas: las versiones anteriores, las reacciones, las imágenes y la línea de tiempo, menos las revisiones enviadas.",
 	"De las versiones: los archivos que genera jighub a partir del código y los contadores de descargas.",
 }
@@ -81,21 +83,23 @@ type indexEntry struct {
 }
 
 type index struct {
-	Format    string            `json:"formato"`
-	Version   int               `json:"version"`
-	CreatedAt time.Time         `json:"creado"`
-	Project   string            `json:"proyecto"`
-	By        string            `json:"exportado_por"`
-	CodeTx    uint64            `json:"codigo_en,omitempty"`
-	CodeFiles int               `json:"archivos_de_codigo"`
-	History   CodeHistory       `json:"historia_del_codigo"`
-	Links     []string          `json:"enlaces_simbolicos,omitempty"`
-	Issues    *issuefile.Counts `json:"issues,omitempty"`
-	Proposals []indexEntry      `json:"propuestas"`
-	Releases  []indexEntry      `json:"versiones"`
-	Wiki      []indexEntry      `json:"wiki"`
-	Notes     []string          `json:"recortado"`
-	Never     []string          `json:"nunca_va"`
+	Format      string            `json:"formato"`
+	Version     int               `json:"version"`
+	CreatedAt   time.Time         `json:"creado"`
+	Project     string            `json:"proyecto"`
+	By          string            `json:"exportado_por"`
+	CodeTx      uint64            `json:"codigo_en,omitempty"`
+	CodeFiles   int               `json:"archivos_de_codigo"`
+	History     CodeHistory       `json:"historia_del_codigo"`
+	Links       []string          `json:"enlaces_simbolicos,omitempty"`
+	Issues      *issuefile.Counts `json:"issues,omitempty"`
+	Proposals   []indexEntry      `json:"propuestas"`
+	Discussions []indexEntry      `json:"discusiones"`
+	Boards      []indexEntry      `json:"tableros"`
+	Releases    []indexEntry      `json:"versiones"`
+	Wiki        []indexEntry      `json:"wiki"`
+	Notes       []string          `json:"recortado"`
+	Never       []string          `json:"nunca_va"`
 }
 
 type writing struct {
@@ -107,21 +111,23 @@ type writing struct {
 	u     store.User
 	idx   index
 	notes []string
+
+	wantHistory bool // se marcó la casilla de la historia
 }
 
 func (w *writing) note(format string, a ...any) { w.notes = append(w.notes, fmt.Sprintf(format, a...)) }
 
 // build escribe en out el archivo de p tal como lo ve u.
-func (s *Service) build(ctx context.Context, out io.Writer, id uuid.UUID, p store.Project, u store.User) (built, error) {
+func (s *Service) build(ctx context.Context, out io.Writer, id uuid.UUID, p store.Project, u store.User, history bool) (built, error) {
 	org, err := s.Q.OrgByID(ctx, p.OrgID)
 	if err != nil {
 		return built{}, err
 	}
 	lim := s.max()
 	at := s.now().UTC()
-	w := &writing{s: s, b: newBundle(out, lim.ArchiveBytes, at), max: lim, id: id, p: p, u: u,
-		idx: index{Format: "jighub-proyecto", Version: 1, CreatedAt: at, Project: org.Slug + "/" + p.Slug, By: u.Handle, History: History(p),
-			Proposals: []indexEntry{}, Releases: []indexEntry{}, Wiki: []indexEntry{}}}
+	w := &writing{s: s, b: newBundle(out, lim.ArchiveBytes, at), max: lim, id: id, p: p, u: u, wantHistory: history,
+		idx: index{Format: "jighub-proyecto", Version: 1, CreatedAt: at, Project: org.Slug + "/" + p.Slug, By: u.Handle,
+			Proposals: []indexEntry{}, Releases: []indexEntry{}, Wiki: []indexEntry{}, Discussions: []indexEntry{}, Boards: []indexEntry{}}}
 	refs, err := w.all(ctx)
 	if w.b.cw.over {
 		return built{}, errTooBig
@@ -148,6 +154,16 @@ func (w *writing) all(ctx context.Context) ([]uuid.UUID, error) {
 	}
 	if err := w.wiki(ctx); err != nil {
 		return nil, fmt.Errorf("wiki: %w", err)
+	}
+	if err := w.discussions(ctx); err != nil {
+		return nil, fmt.Errorf("discusiones: %w", err)
+	}
+	if err := w.boards(ctx); err != nil {
+		return nil, fmt.Errorf("tableros: %w", err)
+	}
+	// La última: lo que ocupe no quita sitio a lo demás.
+	if err := w.history(ctx); err != nil {
+		return nil, fmt.Errorf("historia: %w", err)
 	}
 	w.idx.Notes, w.idx.Never = append([]string{}, w.notes...), Never
 	if err := w.b.json(IndexName, w.idx); err != nil {
@@ -523,9 +539,8 @@ func (w *writing) diff(name string, changes []store.ListProposalChangesRow) erro
 	return nil
 }
 
-// conversation escribe los comentarios y las revisiones de una propuesta; devuelve cuántos van ocultos.
-func (w *writing) conversation(ctx context.Context, q *store.Queries, dir string, number int32) (hidden int32, err error) {
-	key := strconv.Itoa(int(number))
+// comments escribe en comentarios.jsonl la conversación de un sujeto; devuelve cuántos van ocultos.
+func (w *writing) comments(ctx context.Context, q *store.Queries, dir, kind, key string) (hidden int32, err error) {
 	enc, err := w.b.lines(dir + "/comentarios.jsonl")
 	if err != nil {
 		return 0, err
@@ -533,7 +548,7 @@ func (w *writing) conversation(ctx context.Context, q *store.Queries, dir string
 	at := pgtype.Timestamptz{InfinityModifier: pgtype.NegativeInfinity, Valid: true}
 	var last uuid.UUID
 	for {
-		rows, err := q.ExportProjectComments(ctx, store.ExportProjectCommentsParams{ProjectID: w.p.ID, SubjectKind: "proposal", SubjectKey: key,
+		rows, err := q.ExportProjectComments(ctx, store.ExportProjectCommentsParams{ProjectID: w.p.ID, SubjectKind: kind, SubjectKey: key,
 			AfterAt: at, AfterID: last, MaxRows: commentsPage})
 		if err != nil {
 			return 0, err
@@ -565,10 +580,19 @@ func (w *writing) conversation(ctx context.Context, q *store.Queries, dir string
 			}
 		}
 		if len(rows) < commentsPage {
-			break
+			return hidden, nil
 		}
 	}
-	enc, err = w.b.lines(dir + "/revisiones.jsonl")
+}
+
+// conversation escribe los comentarios y las revisiones de una propuesta; devuelve cuántos van ocultos.
+func (w *writing) conversation(ctx context.Context, q *store.Queries, dir string, number int32) (int32, error) {
+	key := strconv.Itoa(int(number))
+	hidden, err := w.comments(ctx, q, dir, "proposal", key)
+	if err != nil {
+		return 0, err
+	}
+	enc, err := w.b.lines(dir + "/revisiones.jsonl")
 	if err != nil {
 		return 0, err
 	}
@@ -829,10 +853,19 @@ func readme(x index) string {
 	fmt.Fprintf(&b, "- `propuestas/`: %d propuestas; cada carpeta lleva `propuesta.json`, `comentarios.jsonl`, `revisiones.jsonl` y, si hay, `cambios.diff`.\n", len(x.Proposals))
 	fmt.Fprintf(&b, "- `versiones/`: %d versiones (`.json` y notas en `.md`), con sus adjuntos en `versiones/adjuntos/`.\n", len(x.Releases))
 	fmt.Fprintf(&b, "- `wiki/`: %d páginas en Markdown.\n", len(x.Wiki))
+	fmt.Fprintf(&b, "- `discusiones/`: %d discusiones; cada carpeta lleva `discusion.json` y `comentarios.jsonl`, donde el texto de la discusión es el de papel `description`.\n", len(x.Discussions))
+	fmt.Fprintf(&b, "- `tableros/`: las tarjetas de este proyecto en %d tableros de la organización, con sus campos.\n", len(x.Boards))
+	if x.History.Included {
+		fmt.Fprintf(&b, "- `%s`: la historia del código hasta @%d, para Git.\n", x.History.File, x.History.Tip)
+	}
 	b.WriteString("- `indice.json`: esto mismo para leerlo con un programa.\n\n")
 	b.WriteString("El código y los textos van tal como están, incluidas las rutas que `jig.toml` marca `[export] private` y cualquier clave que alguien haya escrito dentro. Revísalo antes de pasárselo a nadie.\n\n")
-	fmt.Fprintf(&b, "## La historia del código no va\n\n`codigo/` es solo la punta, sin historia. Para llevártela:\n\n```sh\n%s\n```\n\n%s\n\n%s\n\n%s\n\n",
-		x.History.Command, x.History.Where, x.History.Result, x.History.Private)
+	if h := x.History; h.Included {
+		fmt.Fprintf(&b, "## La historia del código\n\n`%s` es un `git bundle` con la rama principal, una confirmación por cada @N. Para abrirlo:\n\n```sh\n%s\n```\n\n%s\n\n", h.File, h.Open, h.Contents)
+	} else {
+		fmt.Fprintf(&b, "## La historia del código no va\n\n%s\n\n`codigo/` es solo la punta, sin historia. Para llevártela:\n\n```sh\n%s\n```\n\n%s\n\n%s\n\n%s\n\n",
+			h.Why, h.Command, h.Where, h.Result, h.Private)
+	}
 	b.WriteString("## Lo que se recortó en este archivo\n\n")
 	if len(x.Notes) == 0 {
 		b.WriteString("Nada: cupo todo lo que esta exportación incluye.\n")

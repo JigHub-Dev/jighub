@@ -66,7 +66,7 @@ func TestPortadaSegunHayaREADME(t *testing.T) {
 	}
 
 	jd.Land("demo", "", "entra el README", map[string]string{"README.md": "# Demo\n\nPresentación.\n"})
-	time.Sleep(3200 * time.Millisecond) // el estado del tronco se reutiliza 3 s
+	e.srv.AdvanceCacheForTest(3200 * time.Millisecond) // el estado del tronco se reutiliza 3 s
 	b := expect(t, e.get(t, "/equipo/demo/"), 200, "Presentación.", `class="inicio-readme"`, `href="/equipo/demo/arbol/"`)
 	if !tabInicio(b) || strings.Contains(b, "cod-barra") || strings.Contains(b, add) {
 		t.Error("con README vuelve Inicio")
@@ -74,7 +74,7 @@ func TestPortadaSegunHayaREADME(t *testing.T) {
 	expect(t, e.get(t, "/equipo/demo/arbol/"), 200, `class="caja cod-lista"`)
 
 	jd.Delete("demo", "quita el README", "README.md")
-	time.Sleep(3200 * time.Millisecond)
+	e.srv.AdvanceCacheForTest(3200 * time.Millisecond)
 	sinREADME("al borrarlo")
 
 	empty := expect(t, e.get(t, "/equipo/vacio/"), 200, "Primeros pasos en vacio")

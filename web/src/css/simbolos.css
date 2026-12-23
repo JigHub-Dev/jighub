@@ -58,6 +58,7 @@
 .sim-def { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e1) var(--e2); padding: var(--e2) 0; border-top: 1px solid var(--borde) }
 .sim-def:first-child { border-top: 0 }
 .sim-def-ruta { min-width: 0; overflow-wrap: anywhere; font-size: var(--t-pequeno); font-weight: 500 }
+.sim-otros { flex-basis: 100%; font-size: var(--t-pequeno) }
 .sim-sig { flex-basis: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; background: none; color: var(--texto-2); font-size: var(--t-micro) }
 .sim-porque { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--e2); flex-basis: 100%; min-width: 0; margin: 0; font-size: var(--t-micro); line-height: 1.5 }
 .sim-motivo { flex-basis: 100%; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; color: var(--texto); font-size: var(--t-pequeno) }
@@ -88,5 +89,5 @@
 .sim-refs-pagina .sim-ref-lineas code { font-size: var(--t-pequeno) }
 /* en el móvil cada filtro en su fila: sueltos, la etiqueta quedaba en una línea y su control en la siguiente */
 @media (max-width: 700px) { .sim-filtros { display: grid; grid-template-columns: auto minmax(0, 1fr) } .sim-filtros .entrada { width: 100%; min-height: 44px } }
-@media (max-width: 700px), (pointer: coarse) { .btn[data-sim-abrir] { min-height: 44px } .sim-fila { min-height: 44px } .sim-ref-lineas a { min-height: 40px } }
+@media (max-width: 700px), (pointer: coarse) { .btn[data-sim-abrir] { min-height: 44px } .sim-fila { min-height: 44px } .sim-ref-lineas a { min-height: 40px } .sim-otros { display: flex; align-items: center; min-height: 44px } }
 @media (prefers-reduced-motion: reduce) { .panel-sim[open] { animation: none } }

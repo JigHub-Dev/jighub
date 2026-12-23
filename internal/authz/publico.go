@@ -32,9 +32,15 @@ func (a *Authorizer) SeesPublic(ctx context.Context, actor Actor, org uuid.UUID)
 	return err == nil && why == ""
 }
 
-// Shuts es lo que la organización impone hoy a quien actúa y lo deja fuera de ella: autorizar su token con SSO y lo de shut.
+// Shuts es lo que la organización impone hoy a quien actúa y lo deja fuera de ella: su token recortado, autorizarlo con SSO
+// y lo de shut.
 // Vacío: la deja pasar. Es para quien reparte algo de una organización que no es la del recurso que decide.
 func (a *Authorizer) Shuts(ctx context.Context, actor Actor, org uuid.UUID) (string, error) {
+	if cut, err := a.tokenCut(ctx, actor, org); err != nil {
+		return "", err
+	} else if cut {
+		return TokenCutReason, nil
+	}
 	out, err := a.SSOShutsToken(ctx, actor, org)
 	if err != nil {
 		return "", err

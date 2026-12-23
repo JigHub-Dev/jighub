@@ -175,6 +175,7 @@ func (s *Server) registerCuentas(g, p *http.ServeMux) {
 	g.HandleFunc("POST /ajustes/seguridad/passkey/inicio", s.acct(s.fresh(s.passkeyBegin)))
 	g.HandleFunc("POST /ajustes/seguridad/passkey/fin", s.acct(s.fresh(s.passkeyFinish)))
 	g.HandleFunc("POST /ajustes/seguridad/passkey/{id}/quitar", s.acct(s.fresh(s.passkeyRemove)))
+	g.HandleFunc("POST /ajustes/seguridad/asegurar", s.acct(s.fresh(s.secureAccount)))
 	g.HandleFunc("POST /ajustes/seguridad/vincular/{provider}", s.acct(s.socialLink))
 	g.HandleFunc("POST /ajustes/seguridad/identidad/{id}/quitar", s.acct(s.fresh(s.identityRemove)))
 	g.HandleFunc("GET /ajustes/tokens", s.acct(s.tokensView))

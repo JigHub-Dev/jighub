@@ -604,7 +604,7 @@ func (a *boardAPI) boardItems(w http.ResponseWriter, r *http.Request, c caller) 
 		a.failBoard(w, err)
 		return
 	}
-	items := d.Apply(boards.ParseFilter(r.URL.Query().Get("q"), d.Fields), a.Boards.Today())
+	items := d.Apply(a.Boards.CurrentNames(r.Context(), boards.ParseFilter(r.URL.Query().Get("q"), d.Fields)), a.Boards.Today())
 	if s := r.URL.Query().Get("sort"); s != "" {
 		key := s
 		if f, found := fieldFrom(d, s); found {

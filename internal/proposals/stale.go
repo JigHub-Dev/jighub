@@ -132,8 +132,10 @@ func (s *Service) closeStale(ctx context.Context, p store.Project, row store.Pro
 	if name, ok := s.retireTrunkOf(ctx, r.ID, "stale"); ok {
 		s.closeByJighub(ctx, p, jigd.TrunkCloseInput{Name: name, Reason: "stale"})
 	}
+	var told []uuid.UUID
 	if s.hub != nil {
-		if t, ok := recipientOf(r); ok {
+		if t, ok := recipientOf(r); ok && !s.muted(ctx, p, int(r.Number), t) {
+			told = []uuid.UUID{t}
 			_, _ = s.hub.Publish(ctx, notify.Event{
 				Project: p, Kind: notify.KindProposal, Targets: []uuid.UUID{t}, Actor: "jighub", Subject: subjectOf(r.Number),
 				Title: fmt.Sprintf("Se cerró por falta de movimiento: #%d %s", r.Number, r.Title),
@@ -143,6 +145,7 @@ func (s *Service) closeStale(ctx context.Context, p store.Project, row store.Pro
 			})
 		}
 	}
+	s.tellFollowers(ctx, p, int(r.Number), systemActor, FollowClosed, told...)
 	return true
 }
 

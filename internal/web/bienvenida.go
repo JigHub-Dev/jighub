@@ -96,6 +96,7 @@ func (s *Server) welcomeSteps(ctx context.Context, u store.User, w community.Wel
 	if s.jigFolders() {
 		return gs
 	}
+	s.ensureSpace(ctx, u)
 	orgs, err := s.q.ListOrgsForUser(ctx, u.ID)
 	hasProject := false
 	for _, o := range orgs {

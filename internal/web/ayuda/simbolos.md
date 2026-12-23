@@ -22,6 +22,19 @@ Con el teclado: elige una línea (foco en su número, o las flechas dentro de un
 - El botón **Símbolos** de un archivo lista sus funciones y tipos; escribe para filtrar.
 - `/{organización}/{proyecto}/simbolos` busca por nombre en todo el proyecto, en cualquier `@N`. En la paleta (`Ctrl+K` o `⌘K`), `#nombre`.
 
+## Quién lo usa desde otros proyectos
+
+Con sesión, cada definición del panel y de la página de símbolos tiene **Usos en otros proyectos** (Go, TypeScript, JavaScript, Python y Rust). Antes de cambiar o quitar algo público, mira ahí quién depende de ello. Solo se miran los proyectos que puedes ver: los demás no aparecen ni cuentan.
+
+jighub no compila nada: lee los `go.mod`, `package.json`, `Cargo.toml`, `pyproject.toml` y `requirements.txt`, y las importaciones. Cada archivo sale como:
+
+- **Seguro**: el proyecto declara la dependencia y el archivo importa el módulo que publica ese nombre.
+- **Posible**: falta algo, y se dice qué. Por ejemplo, es un método (sin tipos no se sabe sobre qué valor se llama), no hay dependencia declarada, se importa otra subruta o con `*`.
+
+El mismo nombre sin ninguna importación del paquete no sale. Si algo no se puede importar desde fuera (no exportado, `package main`, sin `pub`), la página lo dice. Para lo que no se analiza, o para dar con el texto sin más, está la [búsqueda de código en todos los proyectos](/ayuda/buscar-codigo).
+
+Puede faltar algún uso: el valor por omisión de un módulo JavaScript importado con otro nombre, un método sobre un valor recibido sin importar su paquete, las reexportaciones de más de un salto y los archivos aún sin indexar. Se miran como mucho 40 archivos con ese nombre por proyecto y 50 proyectos por tanda, y gasta lo mismo que una búsqueda de texto.
+
 ## Citar líneas
 
 En la vista de un archivo, pulsa un número de línea (`Mayús` para un rango). Aparecen **Enlace permanente**, **Copiar líneas** y **Abrir issue**, que lleva el enlace ya escrito.
@@ -30,13 +43,13 @@ Un enlace permanente a líneas pegado solo en un issue, un comentario, una propu
 
 ## Para agentes y programas
 
-En la API: `…/symbols?q=`, `…/symbols/definition?name=` y `…/symbols/outline?path=`. En el [servidor MCP](/ayuda/api), las herramientas `find_symbol` y `file_outline`: dicen dónde está cada cosa y por qué cambió sin leer archivos enteros.
+En la API: `…/symbols?q=`, `…/symbols/definition?name=` y `…/symbols/outline?path=`. En el [servidor MCP](/ayuda/api), las herramientas `find_symbol` y `file_outline`: dicen dónde está cada cosa y por qué cambió sin leer archivos enteros. Los usos desde otros proyectos son `GET /api/v1/search/uses?project=&name=&path=` y la herramienta `symbol_uses`, que solo alcanzan lo que alcanza el token.
 
 ## Qué no está
 
 - El índice se pone al día en segundo plano, y solo con lo que cambia en cada `@N`. Si todavía le faltan archivos, la página lo dice.
 - No se indexan archivos de más de 1 MiB, minificados, binarios, dependencias ni compilados. Un archivo con muchísimos símbolos se indexa en parte, y un proyecto muy grande tiene un tope: en los dos casos se dice cuántos quedan fuera.
-- No sigue importaciones ni librerías externas, y no renombra.
+- Dentro del proyecto no sigue importaciones; no sigue librerías externas y no renombra.
 - Solo el tronco principal; las propuestas todavía no.
 - Sin cuenta, en un proyecto público, estas consultas hacen la misma cola que la búsqueda de texto.
 

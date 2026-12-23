@@ -31,14 +31,16 @@ const (
 	inbox       = "/avisos"
 )
 
-// Las tres clases que se pueden elegir. No hay más.
+// Las tres clases que se pueden elegir. No hay más: lo de algo que se sigue (classFollow) va con el interruptor de revisión y
+// solo cambia lo que dice.
 const (
 	classBroken = iota
 	classReview
 	classMention
+	classFollow
 )
 
-var classTitle = [...]string{"Algo se rompió", "Te piden revisión o aprobación", "Te mencionaron"}
+var classTitle = [...]string{"Algo se rompió", "Te piden revisión o aprobación", "Te mencionaron", "Novedades en lo que sigues"}
 
 func classOf(kind string) (int, bool) {
 	switch kind {
@@ -49,11 +51,14 @@ func classOf(kind string) (int, bool) {
 	case "mencion", "mention":
 		return classMention, true
 	}
+	if _, ok := notify.FollowVerb(kind); ok {
+		return classFollow, true
+	}
 	return 0, false
 }
 
 func wants(d store.PushDevice, class int) bool {
-	return [...]bool{d.Broken, d.Review, d.Mentions}[class]
+	return [...]bool{d.Broken, d.Review, d.Mentions, d.Review}[class]
 }
 
 type item struct {
@@ -251,6 +256,9 @@ func (s *Service) pending(ctx context.Context, d store.PushDevice, cutoff pgtype
 		verb := "te pidió revisar"
 		if n.Kind == "mention" {
 			verb = "te mencionó en"
+		}
+		if v, ok := notify.FollowVerb(n.Kind); ok {
+			verb = v
 		}
 		title := notify.WithProject(n.OrgSlug+"/"+n.ProjectSlug, n.FromName+" "+verb+" "+ref)
 		add(item{class: class, title: title, body: n.Excerpt, path: safePath(path), tag: "c" + n.ID.String()})

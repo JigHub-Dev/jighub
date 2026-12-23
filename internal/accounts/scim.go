@@ -199,9 +199,15 @@ func (s *Service) ScimEvents(ctx context.Context, c Caller, org store.Organizati
 // ScimAuthenticate valida el token de una petición a /scim/v2/{org}/. El token solo vale en su organización: con otra, o con
 // cualquier fallo, la respuesta es la misma (ErrScimUnauthorized) y queda un registro de rechazo.
 func (s *Service) ScimAuthenticate(ctx context.Context, orgSlug, raw, ip string) (ScimPrincipal, error) {
-	org, err := s.q.GetOrgBySlug(ctx, strings.ToLower(strings.TrimSpace(orgSlug)))
+	slug := strings.ToLower(strings.TrimSpace(orgSlug))
+	org, err := s.q.GetOrgBySlug(ctx, slug)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ScimPrincipal{}, ErrScimUnauthorized
+		// La dirección está escrita en el proveedor de identidad: tras cambiar el nombre sigue valiendo, con el mismo token.
+		former, ok := FormerOrg(ctx, s.q, slug)
+		if !ok {
+			return ScimPrincipal{}, ErrScimUnauthorized
+		}
+		org, err = former, nil
 	}
 	if err != nil {
 		return ScimPrincipal{}, err

@@ -116,14 +116,17 @@ func TestElNombreDeUnaCuentaBorradaNoPasaAOtra(t *testing.T) {
 	}
 }
 
-// Hoy un nombre solo cambia al borrar la cuenta, y la fila nunca se borra. La base retira únicamente los nombres de cuentas
-// borradas: si esta prueba falla, hay una vía nueva que puede dejar libre un nombre, y antes de admitirla aquí la base tiene
-// que retirar el antiguo (jighub_nombre_retirado).
-func TestSoloLaBajaCambiaElNombreDeUnaCuenta(t *testing.T) {
+// El nombre de alguien en lo ya escrito no cambia salvo que se dé de baja o se renombre él, y la fila de la cuenta nunca se
+// borra. La base retira el nombre de las bajas (jighub_nombre_retirado) y reserva el de antes de un cambio (renamed_names,
+// que solo escribe RenameAccount): si esta prueba falla, hay una vía nueva que puede dejar libre un nombre o cambiárselo a
+// otro, y antes de admitirla aquí la base tiene que retirar el antiguo.
+func TestElNombreDeUnaCuentaSoloCambiaPorSuBajaOSuRenombrado(t *testing.T) {
 	statement := regexp.MustCompile("(?i)\\b(update\\s+(only\\s+)?(public\\.)?users\\b|insert\\s+into\\s+(public\\.)?users\\b[^;`]*?\\bdo\\s+update\\b)[^;`]*")
 	where := regexp.MustCompile(`(?i)\bwhere\b`)
 	handle := regexp.MustCompile(`(?i)\bhandle\b`)
 	removal := regexp.MustCompile(`(?i)\bdelete\s+from\s+(only\s+)?(public\.)?users\b`)
+	// La consulta del cambio de nombre solo la llama RenameAccount, que renombra la cuenta de quien lo pide.
+	rename := regexp.MustCompile(`\.(RenameUserHandle|RenameSignatures)\b`)
 	// Vaciar un perfil copia el nombre de cuenta al nombre visible: lo lee, no lo cambia.
 	read := regexp.MustCompile(`(?i)\bdisplay_name\s*=\s*handle\b`)
 	var found []string
@@ -148,13 +151,22 @@ func TestSoloLaBajaCambiaElNombreDeUnaCuenta(t *testing.T) {
 			for range removal.FindAll(src, -1) {
 				found = append(found, "borra la cuenta: "+path)
 			}
+			for _, m := range rename.FindAllSubmatch(src, -1) {
+				found = append(found, "llama a "+string(m[1])+": "+path)
+			}
 			return nil
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !slices.Equal(found, []string{"cambia el nombre: ../../internal/store/queries/baja.sql"}) {
+	want := []string{
+		"llama a RenameUserHandle: ../../internal/accounts/renombrar.go",
+		"llama a RenameSignatures: ../../internal/accounts/renombrar.go",
+		"cambia el nombre: ../../internal/store/queries/baja.sql",
+		"cambia el nombre: ../../internal/store/queries/renombrar.sql",
+	}
+	if !slices.Equal(found, want) {
 		t.Errorf("vías que cambian o liberan un nombre de cuenta: %q", found)
 	}
 }

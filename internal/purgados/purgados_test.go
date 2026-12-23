@@ -2,6 +2,7 @@ package purgados
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -23,6 +24,8 @@ func TestLineas(t *testing.T) {
 		NewRow(Snippet, uuid.Nil, id), NewRow(SnippetComment, uuid.Nil, id), NewSnippetVersion(id, 2),
 		{At: now(), Kind: ProposalTitle, Project: p, Number: 4, From: from, To: to},
 		NewRow(Image, p, id),
+		NewProjectGone(p, "0b9d2c1e-5a1f-4c3b-9a2e-7f1d2c3b4a5e"), NewProjectGone(p, ""),
+		{At: now(), Kind: ProjectKept, Project: p, From: now(), By: "ana-2"},
 	}
 	text := ""
 	for _, e := range all {
@@ -94,5 +97,31 @@ func TestLineasAMediasYCorruptas(t *testing.T) {
 		if _, _, err := Parse(bad + "\n" + line + "\n"); err == nil {
 			t.Errorf("se aceptó %q", bad)
 		}
+	}
+}
+
+// Salvar deja sin efecto el borrado que dice y los anteriores; uno posterior vuelve a mandar. restore.sh escribe la línea así.
+func TestProyectosSalvados(t *testing.T) {
+	p, otro := uuid.New(), uuid.New()
+	line := func(format string, a ...any) string { return fmt.Sprintf(format, a...) + "\n" }
+	text := line("2026-12-01T10:00:00Z proyecto %s:abc;", p) + line("2026-12-01T11:00:00Z proyecto %s;", otro) +
+		line("2026-12-02T09:00:00Z proyecto-salvado %s:20261201100000:ana;", p)
+	read := func(text string) []GoneProject {
+		entries, _, err := Parse(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Projects(entries)
+	}
+	got := read(text)
+	if len(got) != 2 || got[0].Project != p || got[0].JigID != "abc" || got[0].KeptBy != "ana" || got[1].Project != otro || got[1].JigID != "" || got[1].KeptBy != "" {
+		t.Fatalf("%+v", got)
+	}
+	// El orden de las líneas no importa («sort -u»), y borrarlo otra vez después manda.
+	if got = read(line("2026-12-03T10:00:00Z proyecto %s:abc;", p) + text); got[0].Project != p || got[0].KeptBy != "" {
+		t.Fatalf("borrado otra vez: %+v", got)
+	}
+	if bad := NewProjectGone(p, "no:vale;"); bad.JigID != "" {
+		t.Errorf("identificador que rompe la línea: %q", bad.Line())
 	}
 }

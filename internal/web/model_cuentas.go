@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
@@ -54,6 +55,7 @@ type SecurityVM struct {
 	CanRemove  bool           // hay más de una forma de entrar
 	Activity   []AuditRow     // lo último que pasó en tu cuenta
 	LogHidden  bool           // esta sesión no puede ver el registro (nació de un SSO)
+	Owned      auth.Owned     // lo que «Asegurar la cuenta» revocaría
 }
 
 // PermOpt es un permiso que se puede poner en un token.
@@ -128,7 +130,8 @@ type AgentRoleRow struct {
 
 // AgentVM es la pantalla de un agente.
 type AgentVM struct {
-	Hours string // cómo está su horario ahora (agent_hours.go)
+	Hours  string // cómo está su horario ahora (agent_hours.go)
+	Trunks string // en qué troncos puede entrar (agent_trunks.go)
 	Page
 	Agent     store.User
 	Base      string // ruta base de la gestión del agente
@@ -157,6 +160,7 @@ type OrgRow struct {
 	Org      store.Organization
 	Role     authz.Role
 	Projects int
+	Personal bool // es el espacio personal de quien mira
 	// Lo de quien mira: si la organización sale en su perfil y quién le propuso ser dueña (pendiente de su respuesta).
 	OnProfile    bool
 	OwnerOffered bool

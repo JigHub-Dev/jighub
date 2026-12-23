@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
 
 	"jighub/internal/authz"
@@ -49,8 +50,12 @@ func OpenTrunks(ctx context.Context, jd *jigd.Client, project string) ([]string,
 	return out, nil
 }
 
-// Others son las aprobaciones de los troncos abiertos que no son principal.
+// Others son las aprobaciones de los troncos abiertos que no son principal. Con un jigd que no las lista juntas se pregunta tronco a
+// tronco.
 func Others(ctx context.Context, jd *jigd.Client, project string) ([]Held, error) {
+	if jd.ApprovalsAcrossTrunks(ctx) {
+		return acrossTrunks(ctx, jd, project)
+	}
 	names, err := OpenTrunks(ctx, jd, project)
 	if err != nil {
 		return nil, err
@@ -64,6 +69,37 @@ func Others(ctx context.Context, jd *jigd.Client, project string) ([]Held, error
 		for _, a := range list {
 			out = append(out, Held{Approval: a, Trunk: name})
 		}
+	}
+	return out, nil
+}
+
+// errWaitingCut acompaña a una lista a la que le falta algo de lo que espera: quien avisa no debe cerrar nada con ella.
+var errWaitingCut = errors.New("hay más cambios esperando de los que caben en una lectura")
+
+// acrossTrunks lo pide en dos llamadas: lo que espera (`state: "open"`, para que las decididas no empujen fuera una pendiente vieja)
+// y lo último decidido, que la web lista y los avisos necesitan para contar cómo acabó.
+func acrossTrunks(ctx context.Context, jd *jigd.Client, project string) ([]Held, error) {
+	waiting, err := jd.ApprovalsEveryTrunk(ctx, project, "open")
+	if err != nil {
+		return nil, err
+	}
+	recent, err := jd.ApprovalsEveryTrunk(ctx, project, "")
+	if err != nil {
+		return nil, err
+	}
+	var out []Held
+	seen := map[string]bool{}
+	// recent va primero: si algo se decidió entre las dos lecturas, vale lo último.
+	for _, a := range slices.Concat(recent.Approvals, waiting.Approvals) {
+		subject := Subject(a.Trunk, a.ID)
+		if a.Trunk == "" || a.Trunk == jigd.Principal || seen[subject] {
+			continue
+		}
+		seen[subject] = true
+		out = append(out, Held{Approval: a.Approval, Trunk: a.Trunk})
+	}
+	if waiting.Truncated {
+		return out, errWaitingCut
 	}
 	return out, nil
 }

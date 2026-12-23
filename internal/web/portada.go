@@ -31,6 +31,14 @@ const (
 )
 
 func (s *Server) landing(w http.ResponseWriter, r *http.Request) {
+	// La portada no usa el CSS ni el JS de la app, y htmx solo cambia el <body>: desde otra página se abre con una carga normal.
+	w.Header().Add("Vary", "HX-Request")
+	if r.Header.Get("HX-Request") != "" {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("HX-Redirect", "/")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	const desc = portadaQueEs + " " + portadaOrden
 	vm := PortadaVM{
 		Meta: ui.Meta{Title: "jighub: muchos programan a la vez, el código sigue siendo uno", Description: desc, URL: s.abs("/"), Type: "website",

@@ -145,7 +145,7 @@ func (s *Server) teamAccess(ctx context.Context, c accounts.Caller, team uuid.UU
 	for _, a := range access {
 		ids = append(ids, a.ProjectID)
 	}
-	projects, err := s.authz.VisibleAmong(ctx, c.Actor, ids)
+	projects, err := s.authz.ReadableAmong(ctx, c.Actor, ids)
 	if err != nil {
 		return nil, err
 	}

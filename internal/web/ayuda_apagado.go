@@ -12,17 +12,17 @@ import (
 // que seguir en su archivo; TestAyudaPorInstalacion falla si alguien lo reescribe y aquí no.
 
 // helpState es lo que cambia la ayuda de una instalación a otra. upload son las órdenes para subir un repositorio
-// (ayuda/traer-repositorio.md).
+// (ayuda/traer-repositorio.md) y caps sus topes.
 type helpState struct {
 	cloud, remote, importOpen, migrateOpen, photo bool
-	upload                                        string
+	upload, caps                                  string
 }
 
 const importLater = "Importar desde git con su historia llegará más adelante."
 
 // uploadFromHere va en vez de importLater con jig abierto por red: el código lo sube la persona.
 const uploadFromHere = "El servidor no descarga repositorios de otro sitio: el código lo subes tú desde tu computadora, con su historia. " +
-	"Abre [Traer tu repositorio](/importar): crea el proyecto vacío y te da las órdenes."
+	"Abre [Nuevo proyecto](/nuevo), deja marcada **Voy a subir un repositorio que ya tengo** y al crearlo salen las órdenes."
 
 // testsElsewhere vale con runner y sin él: cómo quedan los cambios lo cuenta la página de pruebas.
 const testsElsewhere = "En esta instalación el servidor no ejecuta las pruebas de tu proyecto. Cómo quedan los cambios, en [Pruebas de tu proyecto](/ayuda/pruebas-propias)."
@@ -47,9 +47,9 @@ var helpImportUpload = map[string][]helpSwap{
 		{"[![Formulario de proyecto nuevo](/ayuda/img/nuevo-proyecto.jpg)](/ayuda/img/nuevo-proyecto.jpg)\n", ""},
 		{"## Traerlo de GitHub\n", "## Si ya tienes el código\n\n" + uploadFromHere + "\n"},
 	},
-	"conectar-jig": {{"- [Crea un proyecto](/nuevo) o [impórtalo desde git](/importar) con su historia.", "- [Crea un proyecto](/nuevo) o [trae el repositorio que ya tienes](/importar) con su historia."}},
+	"conectar-jig": {{"- [Crea un proyecto](/nuevo) o [impórtalo desde git](/importar) con su historia.", "- [Crea un proyecto](/nuevo) o [trae el repositorio que ya tienes](/nuevo) con su historia."}},
 	// solo existe en la nube (cabecera «solo: remoto»)
-	"traer-repositorio": {{"## Las órdenes\n", "## Si tienes su dirección\n\nEn vez de los pasos de arriba puedes abrir [Traer tu repositorio](/importar) y pegarla: crea el proyecto vacío y pone delante el `git clone`. " +
+	"traer-repositorio": {{"## Las órdenes\n", "## Si tienes su dirección\n\nPuedes pegarla en **Dirección del repositorio**, en [Nuevo proyecto](/nuevo): las órdenes salen con el `git clone` delante. " +
 		"Tiene que ser https, sin usuario ni clave. El servidor no se conecta a ella ni la guarda.\n\n## Las órdenes\n"}},
 }
 
@@ -131,7 +131,7 @@ func installHelp(base *Help, st helpState, maquina string) (*Help, error) {
 			if err != nil {
 				return nil, err
 			}
-			page, err := parseHelp(slug, strings.NewReplacer("{{maquina}}", maquina, "{{subir}}", st.upload).Replace(text))
+			page, err := parseHelp(slug, strings.NewReplacer("{{maquina}}", maquina, "{{subir}}", st.upload, "{{topes}}", st.caps).Replace(text))
 			if err != nil {
 				return nil, err
 			}
@@ -267,7 +267,7 @@ func guideFor(guide string, st helpState) (string, error) {
 	} else if !st.importOpen {
 		step := "2. **Crea el proyecto** en [Nuevo proyecto](/nuevo), sube tu carpeta con «Subir archivos» y abre su «Primeros pasos». La historia de git no viene."
 		if st.remote {
-			step = "2. **Sube el proyecto** desde [Traer tu repositorio](/importar): crea el proyecto vacío y da las órdenes para subirlo con su historia."
+			step = "2. **Sube el proyecto**: en [Nuevo proyecto](/nuevo), deja marcada **Voy a subir un repositorio que ya tengo**; al crearlo salen las órdenes para subirlo con su historia."
 		}
 		line("2. **Importa el proyecto**", step)
 	}

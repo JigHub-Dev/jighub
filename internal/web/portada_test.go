@@ -2,6 +2,8 @@ package web_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"jighub/internal/config"
@@ -51,4 +53,17 @@ func TestPortadaNoSaleEnUnaInstalacionPropia(t *testing.T) {
 	seedGaleria(t, e)
 	anon := &env{h: e.h, q: e.q}
 	nada(t, "/ en modo single", expect(t, anon.get(t, "/"), 200), "data-portada")
+}
+
+// Desde una página de la app, htmx solo cambiaría el <body> y la portada saldría sin su CSS.
+func TestPortadaDesdeOtraPaginaSeAbreEntera(t *testing.T) {
+	anon := nube(t)
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("HX-Request", "true")
+	r.Header.Set("HX-Boosted", "true")
+	w := httptest.NewRecorder()
+	anon.h.ServeHTTP(w, r)
+	if w.Code != 200 || w.Header().Get("HX-Redirect") != "/" || w.Body.Len() != 0 {
+		t.Fatalf("código %d, HX-Redirect %q, %d bytes", w.Code, w.Header().Get("HX-Redirect"), w.Body.Len())
+	}
 }

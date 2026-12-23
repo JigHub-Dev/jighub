@@ -234,32 +234,32 @@ SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
                        WHERE b.project_id = c.project_id AND b.issue_number::text = c.subject_key AND b.added_at < i.created_at
                        AND b.added_by NOT IN (SELECT m.handle FROM users m WHERE m.id = ANY(sqlc.arg(ids)::uuid[])))))
            ) AS solo_tuyo
-    FROM conv_comments c WHERE c.author_id = ANY(sqlc.arg(ids)::uuid[]) ORDER BY c.created_at
+    FROM conv_comments c WHERE c.author_id = ANY(sqlc.arg(ids)::uuid[]) AND NOT EXISTS (SELECT 1 FROM projects q WHERE q.id = c.project_id AND q.quarantined_at IS NOT NULL) ORDER BY c.created_at
 ) t;
 
 -- name: MisDatosIssues :one
 SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     SELECT i.project_id AS proyecto_id, i.number AS numero, i.author_name AS autor, i.title AS titulo, i.state AS estado, i.created_at AS creado
-    FROM issues i WHERE i.author_id = ANY(sqlc.arg(ids)::uuid[]) ORDER BY i.created_at
+    FROM issues i WHERE i.author_id = ANY(sqlc.arg(ids)::uuid[]) AND NOT EXISTS (SELECT 1 FROM projects q WHERE q.id = i.project_id AND q.quarantined_at IS NOT NULL) ORDER BY i.created_at
 ) t;
 
 -- name: MisDatosPropuestas :one
 SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     SELECT p.project_id AS proyecto_id, p.number AS numero, p.author_name AS autor, p.title AS titulo, p.state AS estado, p.created_at AS creada
-    FROM proposals p WHERE p.author_id = ANY(sqlc.arg(ids)::uuid[]) ORDER BY p.created_at
+    FROM proposals p WHERE p.author_id = ANY(sqlc.arg(ids)::uuid[]) AND NOT EXISTS (SELECT 1 FROM projects q WHERE q.id = p.project_id AND q.quarantined_at IS NOT NULL) ORDER BY p.created_at
 ) t;
 
 -- name: MisDatosDiscusiones :one
 SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     SELECT d.project_id AS proyecto_id, d.number AS numero, d.author_name AS autor, d.title AS titulo, d.state AS estado, d.created_at AS creada,
            true AS solo_tuyo -- el título de una discusión no se puede editar
-    FROM discussions d WHERE d.author_id = ANY(sqlc.arg(ids)::uuid[]) ORDER BY d.created_at
+    FROM discussions d WHERE d.author_id = ANY(sqlc.arg(ids)::uuid[]) AND NOT EXISTS (SELECT 1 FROM projects q WHERE q.id = d.project_id AND q.quarantined_at IS NOT NULL) ORDER BY d.created_at
 ) t;
 
 -- name: MisDatosRevisiones :one
 SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     SELECT r.project_id AS proyecto_id, r.tx AS cambio, r.reviewer_name AS autor, r.state AS veredicto, r.body AS texto, r.created_at AS cuando, true AS solo_tuyo
-    FROM land_reviews r WHERE r.reviewer_id = ANY(sqlc.arg(ids)::uuid[]) ORDER BY r.created_at
+    FROM land_reviews r WHERE r.reviewer_id = ANY(sqlc.arg(ids)::uuid[]) AND NOT EXISTS (SELECT 1 FROM projects q WHERE q.id = r.project_id AND q.quarantined_at IS NOT NULL) ORDER BY r.created_at
 ) t;
 
 -- name: MisDatosNotasDeIncidente :one

@@ -121,6 +121,7 @@
 .disc-formulario textarea { min-height: 7rem }
 .disc-acciones { display: flex; gap: var(--e2); flex-wrap: wrap; margin-top: var(--e3) }
 .disc-acciones form { display: contents }
+.disc-cierre:not(:has(.iss-motivo option[value='duplicada']:checked)) .iss-dup { display: none }
 
 /* Inicio del proyecto: fijadas y anuncios, una línea cada una sobre la portada. */
 .inicio-avisos { margin: 0 0 var(--e4); border-bottom: 1px solid var(--borde); padding-bottom: var(--e2); font-size: var(--t-pequeno) }

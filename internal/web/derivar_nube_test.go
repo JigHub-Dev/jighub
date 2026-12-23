@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -30,7 +31,9 @@ func newDeriveEnv(t *testing.T) *deriveEnv {
 	admin := dbtest.Pool(t)
 	app := dbtest.CloudPool(t, admin)
 	cfg := config.Config{Mode: config.ModeCloud, BaseURL: "http://localhost:8080", OrgSlug: "equipo", OrgName: "Equipo", OrgPublic: true, DataDir: t.TempDir()}
-	srv, err := web.New(rls.Maintenance(ctx, "prueba: arranque"), cfg, app, fakeJigd(t, t.TempDir()))
+	jd := fakeJigd(t, t.TempDir())
+	jd.RetryPause(time.Millisecond) // los `Busy` que se le piden al jig de mentira se repiten igual, sin los segundos de espera
+	srv, err := web.New(rls.Maintenance(ctx, "prueba: arranque"), cfg, app, jd)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -367,6 +367,8 @@ func TestEditarYListas(t *testing.T) {
 			[]string{"DELETE " + p + "/proposals/1/labels/a%2Fb", "PUT " + p + "/proposals/1/labels/mal%20fallo", "GET " + p + "/proposals/1"}},
 		{[]string{"propuesta", "borrador", "o/p", "1"}, []string{"POST " + p + "/proposals/1/draft"}},
 		{[]string{"propuesta", "listo", "o/p", "1"}, []string{"POST " + p + "/proposals/1/ready"}},
+		{[]string{"propuesta", "seguir", "o/p", "1"}, []string{"PUT " + p + `/proposals/1/subscription {"state":"subscribed"}`}},
+		{[]string{"propuesta", "silenciar", "o/p", "1", "--todo"}, []string{"PUT " + p + `/proposals/1/subscription {"state":"muted_all"}`}},
 	} {
 		pedidas = nil
 		if code, _, errs := correr(dir, caso.args...); code != salidaBien {

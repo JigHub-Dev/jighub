@@ -25,6 +25,16 @@ func (s *Server) changeTests(w http.ResponseWriter, r *http.Request, ref Project
 // coveredByGreen: jig responde `after_green` hasta para cambios que el verde ya incluye cuando no conserva las corridas
 // (PETICIONES-A-JIG J5). El verde del tronco manda, como en la cabecera del cambio y en el resumen.
 func coveredByGreen(c jigd.Coverage, st *Status) jigd.Coverage {
+	// Lo que jig da por revertido y volvió (se revirtió su reversión) no lo está.
+	if st != nil && st.Restored[c.Tx] {
+		c.RevertedBy = nil
+		if c.Position == "reverted" {
+			c.Position = "after_green"
+		}
+	} else if st != nil && st.Reverts[c.Tx] != 0 && c.RevertedBy != nil {
+		by := st.Reverts[c.Tx]
+		c.RevertedBy = &by
+	}
 	if st != nil && c.Position == "after_green" && c.FailedIn == nil && c.Tx <= st.Green {
 		c.Position = "before_green"
 	}

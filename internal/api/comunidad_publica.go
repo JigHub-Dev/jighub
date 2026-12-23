@@ -463,7 +463,7 @@ func (a *API) userProfile(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 	}
-	st, err := com.Stats(ctx, community.Handles(fam), ids)
+	st, err := com.Stats(ctx, com.JigNames(ctx, fam), ids)
 	if err != nil {
 		a.failCommunity(w, err)
 		return

@@ -152,7 +152,7 @@ type boardSelection struct {
 }
 
 // boardSelect pide que d tenga al menos una vista.
-func boardSelect(r *http.Request, c *boardCtx, d *boards.Data, now time.Time) boardSelection {
+func boardSelect(svc *boards.Service, r *http.Request, c *boardCtx, d *boards.Data, now time.Time) boardSelection {
 	sel := boardSelection{View: d.Views[0]}
 	if v, ok := d.View(d.Default); ok {
 		sel.View = v
@@ -169,7 +169,7 @@ func boardSelect(r *http.Request, c *boardCtx, d *boards.Data, now time.Time) bo
 		sel.Me = c.conv().Name
 		sel.Mine = r.URL.Query().Get("mios") == "1"
 	}
-	filter = filter.ResolveMe(sel.Me)
+	filter = svc.CurrentNames(r.Context(), filter).ResolveMe(sel.Me)
 	if sel.Mine {
 		filter = filter.Mine(sel.Me)
 	}
@@ -221,7 +221,7 @@ func (s *Server) boardPage(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 		return
 	}
 	now := today(s)
-	sel := boardSelect(r, c, d, now)
+	sel := boardSelect(s.boards.svc, r, c, d, now)
 	view, cfg := sel.View, sel.Cfg
 	vm := BoardVM{Org: c.Org, Base: c.base(), Data: d, View: view, Cfg: cfg, Dirty: sel.Dirty, Edit: c.Edit, AllCols: allCols(d), Now: now,
 		Q: sel.Q, Me: sel.Me, Mine: sel.Mine, Items: sel.Items, CanKeep: keep}

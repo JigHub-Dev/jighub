@@ -74,6 +74,7 @@ clúster no se ha probado. La base se describe con `backup.database.*` y no con 
 **Restaurar** es igual que en compose pero a mano: monta el PVC de respaldos en un pod con la imagen `jighub-backup` y ejecuta `restore.sh /backups/jighub-<UTC>` con los PVC
 de jigd y jighub en escritura (jighub y jigd parados: `kubectl scale statefulset jighub --replicas=0`). Córrelo con terminal (`kubectl exec -it`):
 antes de tocar nada dice qué se pierde y desde qué hora, y pide escribir `perder desde AAAA-MM-DD HH:MM`; sin respuesta, no cambia nada.
+También enseña los proyectos borrados que quedarían cerrados; `--salvar <identificador> --por <tu usuario>` recupera uno.
 Ver `docs/DESPLIEGUE.md`, sección 4.
 
 ## NetworkPolicy

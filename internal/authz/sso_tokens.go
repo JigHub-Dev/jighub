@@ -79,15 +79,28 @@ func SSORejections(ctx context.Context) []Rejection {
 	return slices.Clone(o.ssoRejected)
 }
 
-// fromCredential es quien actúa visto desde la política de SSO de la organización del recurso: nadie, si su token no está
-// autorizado. Sin poder comprobarlo, también.
+// fromCredential es quien actúa visto desde la organización del recurso: nadie, si su token no vale en ella (recortado o sin
+// autorizar con SSO). Sin poder comprobarlo, también.
 func (a *Authorizer) fromCredential(ctx context.Context, actor Actor, org uuid.UUID) (Actor, bool, error) {
+	seen, why, err := a.credential(ctx, actor, org)
+	return seen, why != "" || err != nil, err
+}
+
+// credential es fromCredential diciendo además por qué no vale el token allí; vacío: vale.
+func (a *Authorizer) credential(ctx context.Context, actor Actor, org uuid.UUID) (Actor, string, error) {
+	cut, err := a.tokenCut(ctx, actor, org)
+	if err != nil {
+		return Anonymous(), "", err
+	}
+	if cut {
+		return Anonymous(), TokenCutReason, nil
+	}
 	shut, err := a.SSOShutsToken(ctx, actor, org)
 	if err != nil {
-		return Anonymous(), true, err
+		return Anonymous(), "", err
 	}
 	if shut {
-		return Anonymous(), true, nil
+		return Anonymous(), SSOTokenUnauthorized, nil
 	}
-	return actor, false, nil
+	return actor, "", nil
 }

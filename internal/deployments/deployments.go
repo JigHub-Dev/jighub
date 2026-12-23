@@ -984,6 +984,32 @@ func undone(reverts []store.RevertsFromRow, upTo uint64) map[uint64]uint64 {
 	return out
 }
 
+// Effective dice, de las reversiones del tronco (RevertsFrom, la más nueva primero), cuáles están en pie: by es @N → la
+// reversión que hoy lo tiene deshecho, y restored, los @N que tuvieron reversiones y quedaron todas deshechas (se revirtió la
+// reversión). Lo que jig cuenta en `reverted_by` es la primera reversión, esté o no revertida.
+func Effective(reverts []store.RevertsFromRow) (by map[uint64]uint64, restored map[uint64]bool) {
+	by, restored = undone(reverts, math.MaxInt64), map[uint64]bool{}
+	for _, r := range reverts {
+		if r.OfTx != nil && by[uint64(*r.OfTx)] == 0 {
+			restored[uint64(*r.OfTx)] = true
+		}
+	}
+	return by, restored
+}
+
+// Current es el @N que hoy tiene deshecho a tx; 0 si está en pie. said es lo que dice jig y vale mientras el índice no tenga
+// ninguna reversión de tx. reverts son las de tx en adelante.
+func Current(reverts []store.RevertsFromRow, tx, said uint64) uint64 {
+	by, restored := Effective(reverts)
+	if by[tx] != 0 {
+		return by[tx]
+	}
+	if restored[tx] {
+		return 0
+	}
+	return said
+}
+
 // Changes son los cambios de (from, to], el más nuevo primero y PageSize como mucho; total es cuántos hay.
 func (s *Service) Changes(ctx context.Context, p store.Project, from, to uint64) (out []Change, total int64, err error) {
 	if to <= from {

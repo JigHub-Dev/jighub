@@ -186,7 +186,7 @@ func (s *Server) RunCopy(ctx context.Context, a jobs.CopyArgs) (jobs.CopyResult,
 		return jobs.CopyResult{}, nil, err
 	}
 	in := community.DeriveInput{Origin: p, Target: org, Slug: a.Slug, Name: a.Name, OriginTx: a.OriginTx, JigdProjects: list.Projects, By: u.ID}
-	slug := strings.ToLower(strings.TrimSpace(in.Slug))
+	slug := strings.TrimSpace(in.Slug)
 	in.JigdName = s.jigdName(org, slug)
 	// Si jighub se reinició con esta copia a medias, su reserva sigue viva hasta que vence (reservas.TTL) y pedirla ya daría el
 	// nombre por ocupado. Se espera: vencida, se recupera lo que jig haya copiado.

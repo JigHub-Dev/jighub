@@ -23,7 +23,10 @@ import (
 // Ataque: expulsar a alguien a la vez que esa persona se da acceso, o que otra se lo da. Ninguna de las dos órdenes puede
 // dejarle nada.
 
-const carreras = 200
+const (
+	carreras = 200
+	tandas   = 2
+)
 
 // expulsable es v como dueña de la organización, con su agente personal y un equipo.
 type expulsable struct {
@@ -63,8 +66,7 @@ func (x *expulsable) entra(t *testing.T) {
 // restos es lo que v (o su agente) conserva en la organización.
 func (x *expulsable) restos(t *testing.T) string {
 	t.Helper()
-	out := ""
-	for _, c := range []struct{ name, sql string }{
+	cuentas := []struct{ name, sql string }{
 		{"miembro", "SELECT count(*) FROM org_members WHERE org_id = $1 AND user_id = ANY($2)"},
 		{"equipo", "SELECT count(*) FROM team_members WHERE org_id = $1 AND user_id = ANY($2)"},
 		{"rol", "SELECT count(*) FROM project_roles WHERE org_id = $1 AND user_id = ANY($2)"},
@@ -74,9 +76,20 @@ func (x *expulsable) restos(t *testing.T) string {
 			AND k.project_ids && (SELECT coalesce(array_agg(id), '{}'::uuid[]) FROM projects WHERE org_id = $1)`},
 		{"código de autorización", `SELECT count(*) FROM oauth_codes c WHERE c.used_at IS NULL AND c.user_id = ANY($2)
 			AND ($1 = ANY(c.org_ids) OR c.project_ids && (SELECT coalesce(array_agg(id), '{}'::uuid[]) FROM projects WHERE org_id = $1))`},
-	} {
-		if n := x.count(t, c.sql, x.org.ID, []uuid.UUID{x.v.ID, x.bot.ID}); n != 0 {
-			out += fmt.Sprintf(" %s=%d", c.name, n)
+	}
+	// En una sola consulta: se llama tras cada carrera.
+	n := make([]int, len(cuentas))
+	sql, dest := make([]string, len(cuentas)), make([]any, len(cuentas))
+	for i, c := range cuentas {
+		sql[i], dest[i] = "("+c.sql+")", &n[i]
+	}
+	if err := x.pool.QueryRow(context.Background(), "SELECT "+strings.Join(sql, ", "), x.org.ID, []uuid.UUID{x.v.ID, x.bot.ID}).Scan(dest...); err != nil {
+		t.Fatal(err)
+	}
+	out := ""
+	for i, c := range cuentas {
+		if n[i] != 0 {
+			out += fmt.Sprintf(" %s=%d", c.name, n[i])
 		}
 	}
 	return out
@@ -117,42 +130,50 @@ func (x *expulsable) paraSi() []struct {
 }
 
 func TestExpulsarMientrasSeDaAccesoNoDejaNada(t *testing.T) {
-	x := newExpulsable(t)
 	ctx := context.Background()
-	for _, c := range x.paraSi() {
+	// Cada caso reparte sus carreras en tandas a la vez, cada una con su base: las mismas carreras en menos rato.
+	for k, c := range (&expulsable{}).paraSi() {
 		t.Run(c.name, func(t *testing.T) {
-			won := 0
-			for i := range carreras {
-				x.entra(t)
-				var wg sync.WaitGroup
-				var out, in error
-				start := make(chan struct{})
-				wg.Add(2)
-				go func() {
-					defer wg.Done()
-					<-start
-					out = x.svc.RemoveMember(ctx, x.caller(x.owner), x.org, x.v.ID)
-				}()
-				go func() {
-					defer wg.Done()
-					<-start
-					in = c.do(ctx, i)
-				}()
-				close(start)
-				wg.Wait()
-				if out != nil {
-					t.Fatalf("carrera %d: la expulsión falló: %v", i, out)
-				}
-				if in == nil {
-					won++
-				} else if accounts.KindOf(in) == 0 {
-					t.Fatalf("carrera %d: error interno al dar: %v", i, in)
-				}
-				if left := x.restos(t); left != "" {
-					t.Fatalf("carrera %d (dar: %v): quedó%s", i, in, left)
-				}
+			t.Parallel()
+			for n := range tandas {
+				t.Run("tanda "+strconv.Itoa(n+1), func(t *testing.T) {
+					t.Parallel()
+					x := newExpulsable(t)
+					c := x.paraSi()[k]
+					won := 0
+					for i := range carreras / tandas {
+						x.entra(t)
+						var wg sync.WaitGroup
+						var out, in error
+						start := make(chan struct{})
+						wg.Add(2)
+						go func() {
+							defer wg.Done()
+							<-start
+							out = x.svc.RemoveMember(ctx, x.caller(x.owner), x.org, x.v.ID)
+						}()
+						go func() {
+							defer wg.Done()
+							<-start
+							in = c.do(ctx, i)
+						}()
+						close(start)
+						wg.Wait()
+						if out != nil {
+							t.Fatalf("carrera %d: la expulsión falló: %v", i, out)
+						}
+						if in == nil {
+							won++
+						} else if accounts.KindOf(in) == 0 {
+							t.Fatalf("carrera %d: error interno al dar: %v", i, in)
+						}
+						if left := x.restos(t); left != "" {
+							t.Fatalf("carrera %d (dar: %v): quedó%s", i, in, left)
+						}
+					}
+					t.Logf("dar llegó antes en %d de %d", won, carreras/tandas)
+				})
 			}
-			t.Logf("dar llegó antes en %d de %d", won, carreras)
 		})
 	}
 }
@@ -179,7 +200,7 @@ func (x *expulsable) juntas(t *testing.T, first, second func() error) (error, er
 			errs[i] = f()
 		}()
 		// Esperar a que esta quede detrás del cerrojo antes de lanzar la otra: así el orden de la cola es el de lanzamiento.
-		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(2 * time.Millisecond) {
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(200 * time.Microsecond) {
 			var waiting int
 			if _, err := hold.Exec(ctx, "SELECT pg_stat_clear_snapshot()"); err != nil {
 				t.Fatal(err)
@@ -212,45 +233,60 @@ func (x *expulsable) juntas(t *testing.T, first, second func() error) (error, er
 	return errs[0], errs[1]
 }
 
-// Otra dueña le da algo a v mientras la sacan: las dos comprobaron que v era miembro antes de que la expulsión estuviera.
-func TestExpulsarMientrasOtraLeDaAccesoNoDejaNada(t *testing.T) {
-	x := newExpulsable(t)
+// Lo que otra dueña le da a v.
+func (x *expulsable) paraOtra() []struct {
+	name string
+	do   func() error
+} {
 	ctx := context.Background()
-	other := x.caller(x.owner)
-	cases := []struct {
+	other := func() accounts.Caller { return x.caller(x.owner) }
+	return []struct {
 		name string
 		do   func() error
 	}{
-		{"rol de proyecto", func() error { return x.svc.SetProjectUserRole(ctx, other, x.proj, x.v.Handle, authz.RoleMaintainer) }},
+		{"rol de proyecto", func() error { return x.svc.SetProjectUserRole(ctx, other(), x.proj, x.v.Handle, authz.RoleMaintainer) }},
 		{"rol de proyecto a su agente", func() error {
-			return x.svc.SetProjectUserRole(ctx, other, x.proj, x.bot.Handle, authz.RoleContributor)
+			return x.svc.SetProjectUserRole(ctx, other(), x.proj, x.bot.Handle, authz.RoleContributor)
 		}},
-		{"equipo", func() error { return x.svc.AddTeamMember(ctx, other, x.org, x.team.ID, x.v.Handle) }},
-		{"rol en la organización", func() error { return x.svc.SetMemberRole(ctx, other, x.org, x.v.ID, authz.RoleMaintainer) }},
+		{"equipo", func() error { return x.svc.AddTeamMember(ctx, other(), x.org, x.team.ID, x.v.Handle) }},
+		{"rol en la organización", func() error { return x.svc.SetMemberRole(ctx, other(), x.org, x.v.ID, authz.RoleMaintainer) }},
 	}
-	for _, c := range cases {
+}
+
+// Otra dueña le da algo a v mientras la sacan: las dos comprobaron que v era miembro antes de que la expulsión estuviera.
+func TestExpulsarMientrasOtraLeDaAccesoNoDejaNada(t *testing.T) {
+	ctx := context.Background()
+	for k, c := range (&expulsable{}).paraOtra() {
 		t.Run(c.name, func(t *testing.T) {
-			for i := range carreras {
-				x.entra(t)
-				expel := func() error { return x.svc.RemoveMember(ctx, x.caller(x.owner), x.org, x.v.ID) }
-				var out, in error
-				if i%2 == 0 { // la expulsión toma antes el cerrojo
-					out, in = x.juntas(t, expel, c.do)
-					if in == nil {
-						t.Fatalf("carrera %d: se le dio acceso después de sacarla", i)
+			t.Parallel()
+			for n := range tandas {
+				t.Run("tanda "+strconv.Itoa(n+1), func(t *testing.T) {
+					t.Parallel()
+					x := newExpulsable(t)
+					c := x.paraOtra()[k]
+					for i := range carreras / tandas {
+						x.entra(t)
+						expel := func() error { return x.svc.RemoveMember(ctx, x.caller(x.owner), x.org, x.v.ID) }
+						var out, in error
+						if i%2 == 0 { // la expulsión toma antes el cerrojo
+							out, in = x.juntas(t, expel, c.do)
+							if in == nil {
+								t.Fatalf("carrera %d: se le dio acceso después de sacarla", i)
+							}
+						} else {
+							in, out = x.juntas(t, c.do, expel)
+							if in != nil {
+								t.Fatalf("carrera %d: dar llegó antes y falló: %v", i, in)
+							}
+						}
+						if out != nil {
+							t.Fatalf("carrera %d: la expulsión falló: %v", i, out)
+						}
+						if left := x.restos(t); left != "" {
+							t.Fatalf("carrera %d (dar: %v): quedó%s", i, in, left)
+						}
 					}
-				} else {
-					in, out = x.juntas(t, c.do, expel)
-					if in != nil {
-						t.Fatalf("carrera %d: dar llegó antes y falló: %v", i, in)
-					}
-				}
-				if out != nil {
-					t.Fatalf("carrera %d: la expulsión falló: %v", i, out)
-				}
-				if left := x.restos(t); left != "" {
-					t.Fatalf("carrera %d (dar: %v): quedó%s", i, in, left)
-				}
+				})
 			}
 		})
 	}

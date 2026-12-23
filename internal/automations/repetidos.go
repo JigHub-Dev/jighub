@@ -623,13 +623,13 @@ func (s *Service) compose(ctx context.Context, r Recurring, p store.Project, cp 
 			}
 		}
 	}
-	names := r.Assignees
+	names := s.issues.CurrentAssignees(ctx, issues.Template{Assignees: r.Assignees}).Assignees // quien cambió de nombre sigue asignado
 	if len(tpl.Assignees) > 0 {
 		people, err := s.issues.Candidates(ctx, cp)
 		if err != nil {
 			return in, "", err
 		}
-		names = clean(append(slices.Clone(names), tpl.AssigneesAmong(people)...), "@")
+		names = clean(append(names, s.issues.CurrentAssignees(ctx, tpl).AssigneesAmong(people)...), "@")
 	}
 	for _, name := range names {
 		err := s.issues.CheckAssignees(ctx, cp, []string{name})

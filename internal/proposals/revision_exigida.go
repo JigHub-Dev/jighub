@@ -2,6 +2,9 @@ package proposals
 
 import (
 	"context"
+	"errors"
+
+	"github.com/google/uuid"
 
 	"jighub/internal/approvals"
 	"jighub/internal/authz"
@@ -19,6 +22,62 @@ const ReviewOwn = "Este proyecto exige revisión: una propuesta la une una perso
 func (s *Service) reviewRequired(ctx context.Context, p store.Project) (bool, error) {
 	held, err := s.q.ListJigProjectsRequiringReview(rls.Maintenance(ctx, "revisión exigida: alguna fila de ese proyecto de jig la pide"), []string{p.JigdProject})
 	return len(held) > 0, err
+}
+
+// ReviewVeto dice por qué la revisión exigida no deja a merger unir pr; "" si no se lo impide. Es la regla que aplica Merge
+// (underReview), para no ofrecer lo que se va a negar. Los permisos los mira quien llama.
+func (s *Service) ReviewVeto(ctx context.Context, p store.Project, merger store.User, pr Proposal) (string, error) {
+	_, err := s.underReview(ctx, p, merger, pr)
+	var no *Error
+	if errors.As(err, &no) {
+		return no.Msg, nil
+	}
+	return "", err
+}
+
+// maxReviewScan acota cuántas abiertas se miran una a una al armar «por revisar»; las más antiguas salen sin mirar.
+const maxReviewScan = 500
+
+// vetoedToReview son las que «por revisar» enseñaría de esos proyectos y la revisión exigida no deja unir a me.
+func (s *Service) vetoedToReview(ctx context.Context, projects []uuid.UUID, me uuid.UUID) ([]uuid.UUID, error) {
+	held := map[uuid.UUID]store.Project{}
+	var ids []uuid.UUID
+	for _, id := range projects {
+		p, err := s.q.GetProjectByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		need, err := s.reviewRequired(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		if need {
+			held[id], ids = p, append(ids, id)
+		}
+	}
+	out := []uuid.UUID{} // nunca nil: la consulta compara contra la lista
+	if len(ids) == 0 {
+		return out, nil
+	}
+	merger, err := s.q.GetUser(ctx, me)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.ListProposalsAcross(ctx, store.ListProposalsAcrossParams{ProjectIds: ids, State: StateOpen, ToReview: true, Me: me,
+		ExceptIds: out, MaxRows: maxReviewScan})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		veto, err := s.ReviewVeto(ctx, held[r.Proposal.ProjectID], merger, fromRow(r.Proposal))
+		if err != nil {
+			return nil, err
+		}
+		if veto != "" {
+			out = append(out, r.Proposal.ID)
+		}
+	}
+	return out, nil
 }
 
 // underReview devuelve la petición marcada para jig si merger puede unir pr. Sin la regla la deja como está.

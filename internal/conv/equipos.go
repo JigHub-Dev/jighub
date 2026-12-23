@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/antes"
 	"jighub/internal/md"
 	"jighub/internal/store"
 )
@@ -69,10 +70,16 @@ func (s *Service) mentionTeams(ctx context.Context, q *store.Queries, sub Subjec
 		return err
 	}
 	room, asked := maxTeamNotices-len(reached), 0
+	mine, err := antes.OrgSlugs(ctx, q, org.ID, org.Slug) // `@nombre-de-antes/equipo` sigue avisando
+	if err != nil {
+		return err
+	}
+	done := map[string]bool{}
 	for _, t := range named {
-		if t.Name != org.Slug || asked == maxTeamsPerText || room <= 0 || used >= maxTeamMentionsPerHour {
+		if !slices.Contains(mine, t.Name) || done[t.Team] || asked == maxTeamsPerText || room <= 0 || used >= maxTeamMentionsPerHour {
 			continue
 		}
+		done[t.Team] = true
 		asked++
 		team, err := q.GetTeamBySlug(ctx, store.GetTeamBySlugParams{OrgID: org.ID, Slug: t.Team})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -125,14 +132,17 @@ func (s *Service) mentionTeams(ctx context.Context, q *store.Queries, sub Subjec
 	return nil
 }
 
-// teamOrg es el nombre de la organización del proyecto si el texto lleva algo con forma de `@org/equipo`; si no, vacío y
-// sin consultar nada. No sirve sub.Project.OrgSlug: al editar, el sujeto se rehace sin él.
-func teamOrg(ctx context.Context, q *store.Queries, sub Subject, toks []md.Token) (string, error) {
+// teamOrg son los nombres, de ahora y de antes, de la organización del proyecto si el texto lleva algo con forma de
+// `@org/equipo`; si no, ninguno y sin consultar nada. No sirve sub.Project.OrgSlug: al editar, el sujeto se rehace sin él.
+func teamOrg(ctx context.Context, q *store.Queries, sub Subject, toks []md.Token) ([]string, error) {
 	if sub.Project.OrgID == uuidNil || !slices.ContainsFunc(toks, func(t md.Token) bool { return t.Team != "" }) {
-		return "", nil
+		return nil, nil
 	}
 	org, err := q.OrgByID(ctx, sub.Project.OrgID)
-	return org.Slug, err
+	if err != nil {
+		return nil, err
+	}
+	return antes.OrgSlugs(ctx, q, org.ID, org.Slug)
 }
 
 // teamWriter dice si quien escribe es de la organización (él o, si es un agente, quien responde por él) y a qué cuenta se le

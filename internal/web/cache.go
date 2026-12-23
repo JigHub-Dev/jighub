@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -23,6 +24,8 @@ type cache struct {
 	// epoch sube con cada drop: una carga que empezó antes no se guarda (traería un dato anterior al cambio) y las peticiones
 	// posteriores no se unen a ella en el singleflight.
 	epoch uint64
+	// ahead adelanta el reloj de lo guardado: las pruebas lo usan para no esperar a que caduque. Cero en el servidor.
+	ahead atomic.Int64
 }
 
 type cached struct {
@@ -45,7 +48,7 @@ func (c *cache) store(key string, val any, size int, ttl time.Duration) {
 	}
 	full := func() bool { return len(c.m) >= c.max || c.bytes+size > c.limit }
 	if full() {
-		now := time.Now()
+		now := c.now()
 		for k, e := range c.m {
 			if now.After(e.exp) {
 				c.remove(k)
@@ -58,9 +61,12 @@ func (c *cache) store(key string, val any, size int, ttl time.Duration) {
 			c.remove(k)
 		}
 	}
-	c.m[key] = cached{val: val, exp: time.Now().Add(ttl), size: size}
+	c.m[key] = cached{val: val, exp: c.now().Add(ttl), size: size}
 	c.bytes += size
 }
+
+// now es la hora con la que se guarda y caduca.
+func (c *cache) now() time.Time { return time.Now().Add(time.Duration(c.ahead.Load())) }
 
 func sizeOf(key string, val any) int { return len(key) + weigh(reflect.ValueOf(val), 0) }
 
@@ -88,7 +94,7 @@ const forever = 24 * time.Hour
 func peek[T any](c *cache, key string) (T, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e, ok := c.m[key]; ok && time.Now().Before(e.exp) {
+	if e, ok := c.m[key]; ok && c.now().Before(e.exp) {
 		return e.val.(T), true
 	}
 	var zero T
@@ -107,7 +113,7 @@ func memoFixed[T any](c *cache, key string, load func() (T, error)) (T, error) {
 
 func remember[T any](c *cache, key string, ttl time.Duration, fixed bool, load func() (T, error)) (T, error) {
 	c.mu.Lock()
-	if e, ok := c.m[key]; ok && time.Now().Before(e.exp) {
+	if e, ok := c.m[key]; ok && c.now().Before(e.exp) {
 		c.mu.Unlock()
 		return e.val.(T), nil
 	}

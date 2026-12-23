@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/antes"
 	"jighub/internal/store"
 )
 
@@ -67,7 +68,7 @@ func (o Owners) Has(ctx context.Context, id *uuid.UUID, name string) (bool, erro
 	case slices.Contains(o.names, name):
 		return true, nil
 	default:
-		u, err = o.q.GetUserByHandle(ctx, name)
+		u, err = antes.User(ctx, o.q, name)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -163,7 +164,7 @@ func (s *Service) removedByWriter(ctx context.Context, q store.Querier, chain []
 	if x.SubjectKind != WikiKind || x.DeletedByAuthor == nil || x.DeletedBy == nil {
 		return false, nil
 	}
-	u, err := q.GetUserByHandle(ctx, *x.DeletedBy)
+	u, err := antes.User(ctx, q, *x.DeletedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

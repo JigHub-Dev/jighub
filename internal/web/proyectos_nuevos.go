@@ -15,31 +15,39 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/config"
 	"jighub/internal/jigd"
 	"jighub/internal/motivo"
 	"jighub/internal/onboarding"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
 // Crear, importar desde git, primeros pasos, archivar y borrar (docs/PROYECTOS.md). El trabajo está en internal/onboarding; aquí solo
 // están las pantallas y los formularios.
 
+// removeProjectFiles borra del disco lo de un proyecto ya borrado.
+func (s *Server) removeProjectFiles(id uuid.UUID) {
+	s.rels.RemoveProjectFiles(id)
+	s.pkgs.RemoveProjectFiles(id)
+	if runs := s.TaskRuns(); runs != nil {
+		runs.RemoveProjectFiles(id)
+	}
+}
+
 // SetOnboarding conecta el servicio que crea e importa proyectos.
 func (s *Server) SetOnboarding(o *onboarding.Service) {
 	o.Quota, o.Space, o.Daily = s.quota, s.space, s.accounts.Daily
+	o.OpenOwnSpace = s.accounts.OpenOwnSpace
 	o.Copier = s.copier()
-	o.RemoveFiles = func(id uuid.UUID) {
-		s.rels.RemoveProjectFiles(id)
-		s.pkgs.RemoveProjectFiles(id)
-		if runs := s.TaskRuns(); runs != nil {
-			runs.RemoveProjectFiles(id)
-		}
-	}
+	o.RemoveFiles = s.removeProjectFiles
+	o.Purged = s.conv.Purged // un proyecto borrado no vuelve al restaurar
 	o.SweepFiles = func(ctx context.Context) {
 		s.rels.SweepFiles(ctx)
 		s.pkgs.SweepFiles(ctx)
 	}
 	o.ConfirmClosed = s.accounts.ConfirmClosed
+	o.Remote = s.cfg.JigdRemoteURL()
 	s.onb = o
 	s.api.SetTemplates(o)
 }
@@ -69,7 +77,7 @@ func (s *Server) registerProyectosNuevos(g, p *http.ServeMux) {
 
 // ---------- formularios ----------
 
-// OrgChoice es una organización donde se puede crear.
+// OrgChoice es un dueño posible de un proyecto nuevo: el espacio propio o una organización.
 type OrgChoice struct {
 	Slug, Name string
 	Selected   bool
@@ -86,6 +94,8 @@ type NewProjectVM struct {
 	Lic       []onboarding.License
 	Error     string
 	CanUpload bool // jig está abierto por red: se ofrece «Voy a subir un repositorio que ya tengo»
+	// AskAddress: además el servidor no importa, así que se puede pegar la dirección para el «git clone» (subir_repo.go).
+	AskAddress bool
 }
 
 // ImportFormVM es el formulario «Importar desde git».
@@ -98,16 +108,13 @@ type ImportFormVM struct {
 	Error   string
 	GitOK   bool
 	Soon    bool // importar desde una dirección está apagado
-	Upload  bool // apagado y con jig abierto por red: se crea vacío y se sube desde la computadora (subir_repo.go)
 }
-
-const uploadTitle = "Traer tu repositorio"
 
 func visOptions(selected string) []VisOpt {
 	out := []VisOpt{
 		{Value: authz.VisPrivate, Label: "Privado", Hint: "Solo quien tenga acceso al proyecto. Es lo más seguro para empezar."},
 		{Value: authz.VisInternal, Label: "Interno", Hint: "Toda la organización lo lee."},
-		{Value: authz.VisPublic, Label: "Público", Hint: "Cualquiera lo lee, también sin cuenta. Solo en organizaciones públicas."},
+		{Value: authz.VisPublic, Label: "Público", Hint: "Cualquiera lo lee, también sin cuenta. En una organización, solo si es pública."},
 	}
 	for i := range out {
 		out[i].Checked = out[i].Value == selected
@@ -124,7 +131,7 @@ func (s *Server) newProjectVis(ctx context.Context, u store.User, orgs []OrgChoi
 			if err != nil {
 				continue
 			}
-			if org.Private {
+			if org.Private && !s.isOwnSpace(ctx, u, org.ID) { // el propio se abre solo al publicar
 				s.visSwitchLink(ctx, &out[len(out)-1], u, org, "/nuevo?org="+org.Slug)
 			}
 			if rules, err := accounts.RulesOfOrg(ctx, s.q, org.ID); err == nil {
@@ -142,23 +149,42 @@ func (s *Server) newProjectVis(ctx context.Context, u store.User, orgs []OrgChoi
 func (s *Server) orgChoices(ctx context.Context, u store.User, want string) []OrgChoice {
 	var out []OrgChoice
 	orgs := s.derivableOrgs(ctx, u)
-	pick := -1
-	for i, o := range orgs {
-		if o.Slug == want {
-			pick = i
-		}
+	// El espacio propio va primero y es el dueño por omisión.
+	own := slices.IndexFunc(orgs, func(o store.Organization) bool { return s.isOwnSpace(ctx, u, o.ID) })
+	if own > 0 {
+		mine := orgs[own]
+		orgs = slices.Insert(slices.Delete(orgs, own, own+1), 0, mine)
 	}
-	if pick < 0 {
-		for i, o := range orgs {
-			if o.ID == s.org.ID {
-				pick = i // la organización de esta instalación, si puede crear en ella
-			}
-		}
+	pick := slices.IndexFunc(orgs, func(o store.Organization) bool { return o.Slug == want })
+	if pick < 0 && own < 0 {
+		// Sin espacio propio: la organización de esta instalación, si puede crear en ella.
+		pick = slices.IndexFunc(orgs, func(o store.Organization) bool { return o.ID == s.org.ID })
 	}
+	pick = max(pick, 0)
 	for i, o := range orgs {
-		out = append(out, OrgChoice{Slug: o.Slug, Name: o.Name, Selected: i == pick || (pick < 0 && i == 0)})
+		name := o.Name
+		if i == 0 && own >= 0 {
+			name = o.Slug + " (tú)"
+		}
+		out = append(out, OrgChoice{Slug: o.Slug, Name: name, Selected: i == pick})
 	}
 	return out
+}
+
+// isOwnSpace dice si esa organización es el espacio personal de u.
+func (s *Server) isOwnSpace(ctx context.Context, u store.User, org uuid.UUID) bool {
+	mine, err := s.q.PersonalSpaceOf(rls.Maintenance(ctx, "saber cuál es el espacio propio"), u.ID)
+	return err == nil && mine == org
+}
+
+// ensureSpace da a u su espacio personal si le falta (accounts.EnsurePersonalSpace).
+func (s *Server) ensureSpace(ctx context.Context, u store.User) {
+	if s.cfg.Mode != config.ModeCloud {
+		return
+	}
+	if err := s.accounts.EnsurePersonalSpace(ctx, u, ""); err != nil && !errors.Is(err, accounts.ErrSpaceNameTaken) {
+		slog.ErrorContext(ctx, "no se pudo crear el espacio personal", "usuario", u.Handle, "error", err)
+	}
 }
 
 func (s *Server) onbReady(w http.ResponseWriter, r *http.Request) bool {
@@ -174,9 +200,10 @@ func (s *Server) newProjectForm(w http.ResponseWriter, r *http.Request, u store.
 		return
 	}
 	orgs := s.orgChoices(r.Context(), u, r.URL.Query().Get("org"))
+	remote := s.cfg.JigdRemoteURL() != ""
 	vm := NewProjectVM{Orgs: orgs, Val: map[string]string{"visibilidad": s.proposedFor(r.Context(), orgs), "plantilla": onboarding.TemplateEmpty},
-		Checked: map[string]bool{"readme": true, "gitignore": true, "jigtoml": s.jigFolders()}, Templates: onboarding.Templates, Lic: onboarding.Licenses,
-		CanUpload: s.cfg.JigdRemoteURL() != ""}
+		Checked: map[string]bool{"subir_repo": remote, "readme": true, "gitignore": true, "jigtoml": s.jigFolders()}, Templates: onboarding.Templates, Lic: onboarding.Licenses,
+		CanUpload: remote, AskAddress: s.uploadOnly()}
 	vm.Vis = s.newProjectVis(r.Context(), u, vm.Orgs, vm.Val["visibilidad"])
 	vm.Page = s.pageFor(w, r, u, "Nuevo proyecto", "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Nuevo"})
 	s.render(w, r, http.StatusOK, newProjectPage(vm))
@@ -226,19 +253,33 @@ func (s *Server) newProjectPost(w http.ResponseWriter, r *http.Request, u store.
 	if val["visibilidad"] == "" {
 		val["visibilidad"] = s.proposedFor(ctx, s.orgChoices(ctx, u, val["org"]))
 	}
-	if val["visibilidad"] == authz.VisPublic && !s.requireConfirmed(w, r, u) {
-		return
-	}
 	if val["plantilla"] == "" {
 		val["plantilla"] = onboarding.TemplateEmpty
 	}
 	checked := map[string]bool{"readme": r.PostFormValue("readme") != "", "gitignore": r.PostFormValue("gitignore") != "", "jigtoml": r.PostFormValue("jigtoml") != ""}
 	upload := r.PostFormValue("subir_repo") != "" && s.cfg.JigdRemoteURL() != ""
 	checked["subir_repo"] = upload
+	// La dirección es la del «git clone» de los primeros pasos. Se comprueba antes de pedir confirmación, que copia el formulario
+	// entero: lo que no se puede repetir sale antes.
+	noStore(w)
+	address := formVal(r, "url")
+	badAddress := upload && address != "" && !validCloneAddress(address)
+	if !upload || badAddress {
+		address = ""
+		r.PostForm.Del("url")
+	}
+	val["url"] = address
 	redo := func(msg string, status int) {
-		vm := NewProjectVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Checked: checked, Vis: s.newProjectVis(ctx, u, s.orgChoices(ctx, u, val["org"]), val["visibilidad"]), Templates: onboarding.Templates, Lic: onboarding.Licenses, Error: msg, CanUpload: s.cfg.JigdRemoteURL() != ""}
+		vm := NewProjectVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Checked: checked, Vis: s.newProjectVis(ctx, u, s.orgChoices(ctx, u, val["org"]), val["visibilidad"]), Templates: onboarding.Templates, Lic: onboarding.Licenses, Error: msg, CanUpload: s.cfg.JigdRemoteURL() != "", AskAddress: s.uploadOnly()}
 		vm.Page = s.pageFor(w, r, u, "Nuevo proyecto", "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Nuevo"})
 		s.render(w, r, status, newProjectPage(vm))
+	}
+	if badAddress {
+		redo(badCloneAddress, http.StatusUnprocessableEntity)
+		return
+	}
+	if val["visibilidad"] == authz.VisPublic && !s.requireConfirmed(w, r, u) {
+		return
 	}
 	if err != nil {
 		redo("Elige la organización donde se crea el proyecto.", http.StatusUnprocessableEntity)
@@ -256,7 +297,9 @@ func (s *Server) newProjectPost(w http.ResponseWriter, r *http.Request, u store.
 		redo(msg, limitStatus(w, r, err, status))
 		return
 	}
-	to := "/" + org.Slug + "/" + p.Slug + "/primeros-pasos?nuevo=1"
+	base := "/" + org.Slug + "/" + p.Slug
+	s.setCloneAddress(w, base, address)
+	to := base + "/primeros-pasos?nuevo=1"
 	if upload {
 		to += "&subir=1#traer-repo"
 	}
@@ -285,26 +328,35 @@ func (s *Server) nameCheck(w http.ResponseWriter, r *http.Request, u store.User,
 }
 
 func (s *Server) importForm(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	if !s.onbReady(w, r) || s.sentToCreateOrg(w, r, u) {
+	if !s.onbReady(w, r) {
 		return
 	}
-	upload := s.uploadOnly()
-	vm := ImportFormVM{Orgs: s.orgChoices(r.Context(), u, r.URL.Query().Get("org")), Val: map[string]string{"visibilidad": authz.VisPrivate}, History: true, GitOK: onboarding.GitAvailable(), Soon: s.onb.GitImportOff && !upload, Upload: upload}
-	vm.Vis = visOptions(authz.VisPrivate)
-	title := "Importar desde git"
-	if upload {
-		title = uploadTitle
+	if s.uploadOnly() { // sin importar, traer el código es «Nuevo proyecto» (subir_repo.go)
+		to := "/nuevo"
+		if org := r.URL.Query().Get("org"); org != "" {
+			to += "?org=" + url.QueryEscape(org)
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
+		return
 	}
-	vm.Page = s.pageFor(w, r, u, title, "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: title})
+	if s.sentToCreateOrg(w, r, u) {
+		return
+	}
+	vm := ImportFormVM{Orgs: s.orgChoices(r.Context(), u, r.URL.Query().Get("org")), Val: map[string]string{"visibilidad": authz.VisPrivate}, History: true, GitOK: onboarding.GitAvailable(), Soon: s.onb.GitImportOff}
+	vm.Vis = visOptions(authz.VisPrivate)
+	vm.Page = s.pageFor(w, r, u, "Importar desde git", "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Importar desde git"})
 	s.render(w, r, http.StatusOK, importFormPage(vm))
 }
 
 func (s *Server) importPost(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	if !s.onbReady(w, r) || !s.formOrFail(w, r) {
+	if !s.onbReady(w, r) {
 		return
 	}
-	if s.uploadOnly() {
-		s.importEmptyPost(w, r, u, c)
+	if s.uploadOnly() { // no se lee nada de lo enviado: ni se guarda ni se repite
+		http.Redirect(w, r, "/nuevo", http.StatusSeeOther)
+		return
+	}
+	if !s.formOrFail(w, r) {
 		return
 	}
 	ctx := r.Context()

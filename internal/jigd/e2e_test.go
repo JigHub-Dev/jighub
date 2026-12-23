@@ -277,6 +277,58 @@ import_roots = [%q]
 		t.Fatalf("git_import repetido: %+v %v", again, err)
 	}
 
+	// El espejo, igual: jigd lee el clon que jighub tiene en sus raíces, con un token para ese espejo activo y en una corrida.
+	traido, err := q.CreateProject(ctx, store.CreateProjectParams{OrgID: org.ID, Slug: "traido", Name: "traido", JigdProject: "traido", Visibility: "private"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: org.ID, ProjectID: traido.ID, UserID: &ana.ID, Role: "maintainer"}); err != nil {
+		t.Fatal(err)
+	}
+	mirror := uuid.New()
+	if _, err := q.CreateMirror(ctx, store.CreateMirrorParams{ID: mirror, OrgID: org.ID, ProjectID: traido.ID, Url: "https://git.example/x.git",
+		Branch: "main", IntervalSecs: 900, CreatedBy: &ana.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.ClaimMirror(ctx, mirror); err != nil {
+		t.Fatal(err)
+	}
+	var theirs jigd.GitMirrorInfo
+	if err := json.Unmarshal(jd.Call("git_mirror", map[string]any{"project": "traido", "sync": true}), &theirs); err != nil ||
+		theirs.Path == nil || theirs.HeadCommit == nil {
+		t.Fatalf("git_mirror: %+v %v", theirs, err)
+	}
+	work, pushed := filepath.Join(t.TempDir(), "w"), jigd.MirrorRepoDir(intake, mirror)
+	if err := os.MkdirAll(pushed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitIn := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	gitIn(intake, "clone", "-q", *theirs.Path, work)
+	if err := os.WriteFile(filepath.Join(work, "b.txt"), []byte("b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(work, "add", ".")
+	gitIn(work, "-c", "user.name=a", "-c", "user.email=a@e", "commit", "-qm", "dos")
+	gitIn(pushed, "init", "-q", "--bare") // como lo crea el espejo, con las plantillas de git
+	gitIn(pushed, "fetch", "-q", work, "HEAD:refs/heads/main")
+	head := gitIn(work, "rev-parse", "HEAD")
+	if _, err := c.GitPush(asAna, "traido", pushed, head, *theirs.HeadCommit); !errors.As(err, &je) || !strings.Contains(string(je.Details), jigd.ReasonNoRole) {
+		t.Fatalf("git_push sin espejo: %v", err)
+	}
+	in, err := c.GitPush(jigd.WithMirror(asAna, mirror), "traido", pushed, head, *theirs.HeadCommit)
+	if err != nil || in.Commits != 1 {
+		t.Fatalf("git_push por red con host_only (pide jig v300@10): %+v %v", in, err)
+	}
+
 	// SSE: un solo flujo para todos los proyectos. Se corta, pasan cosas, y al volver con el cursor no falta nada de ninguno.
 	e2eStream(t, c, jd)
 }

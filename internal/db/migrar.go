@@ -154,10 +154,20 @@ func versiones(ctx context.Context, pool *pgxpool.Pool, tabla, consulta string) 
 	return out, nil
 }
 
-// Migrate aplica las migraciones pendientes de jighub (goose) y después las de River. Solo un proceso a la vez: los demás
+// Paso es un cambio de datos que no cabe en una migración SQL porque necesita algo de la aplicación (su clave). Migrate lo corre
+// después de las migraciones, con el turno de migrar en la mano y en cada arranque: tiene que poder repetirse, y si falla no
+// dejar nada cambiado. Como una migración con corte, no se aplica con otro proceso atendiendo.
+type Paso struct {
+	Nombre string // qué hace, para el error
+	// Falta dice si queda algo; si no, no se toca nada ni se exige el corte.
+	Falta   func(context.Context, *pgxpool.Pool) (bool, error)
+	Aplicar func(context.Context, *pgxpool.Pool) error
+}
+
+// Migrate aplica las migraciones pendientes de jighub (goose), después las de River y después los pasos. Solo un proceso a la vez: los demás
 // esperan y encuentran el trabajo hecho. Si alguna pendiente no sirve para la versión anterior y queda otro proceso atendiendo,
 // no toca nada y devuelve ErrRequiereCorte.
-func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+func Migrate(ctx context.Context, pool *pgxpool.Pool, pasos ...Paso) error {
 	ctx = rls.Maintenance(ctx, "migraciones") // rellenan y reescriben datos de todas las organizaciones
 	ctx = candado.Fijo(ctx)                   // arranque: una a la vez, y la de «en marcha» se pide con la de migrar en la mano
 	return candado.EnTurno(ctx, pool, candadoMigrar, func(ctx context.Context) error {
@@ -175,8 +185,32 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 			}
 			solo.Soltar(ctx)
 		}
-		return aplicar(ctx, pool)
+		if err := aplicar(ctx, pool); err != nil {
+			return err
+		}
+		for _, paso := range pasos {
+			if err := dar(ctx, pool, paso); err != nil {
+				return fmt.Errorf("%s: %w", paso.Nombre, err)
+			}
+		}
+		return nil
 	})
+}
+
+func dar(ctx context.Context, pool *pgxpool.Pool, paso Paso) error {
+	falta, err := paso.Falta(ctx, pool)
+	if err != nil || !falta {
+		return err
+	}
+	solo, err := candado.Intentar(ctx, pool, candadoEnMarcha)
+	if err != nil {
+		return err
+	}
+	if solo == nil {
+		return ErrRequiereCorte
+	}
+	solo.Soltar(ctx)
+	return paso.Aplicar(ctx, pool)
 }
 
 // EnMarcha anuncia que este proceso atiende, para que ninguna versión posterior migre algo incompatible por debajo de él.

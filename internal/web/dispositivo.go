@@ -101,6 +101,7 @@ type DeviceDoneVM struct {
 	Terminal       bool // el programa de terminal
 	Name, As       string
 	Left           int                         // proyectos que no caben en la sesión
+	Empty          bool                        // se aprobó «Todos» y todavía no hay ningún proyecto
 	ReadOnly       bool                        // se aprobó sin «Entrar cambios al tronco»
 	SSOOrgs        []store.ListSSOGatedOrgsRow // organizaciones donde falta autorizarla con SSO
 }
@@ -184,6 +185,10 @@ func (s *Server) deviceAsk(w http.ResponseWriter, r *http.Request, u store.User,
 	}
 	if err == nil {
 		vm.Projects, err = s.projectOptions(r, projects, r.PostForm["proyecto"])
+	}
+	// Sin ningún proyecto que marcar, «Todos» es lo único que puede aprobarse.
+	if msg == "" && !req.Runner && !req.Terminal && len(vm.Projects) == 0 {
+		vm.All = true
 	}
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus proyectos", "Es un fallo nuestro; mira el registro del servidor.")
@@ -290,7 +295,7 @@ func (s *Server) deviceApprove(w http.ResponseWriter, r *http.Request, u store.U
 		pending = s.ssoPending(r.Context(), u.ID)
 	}
 	s.render(w, r, http.StatusOK, deviceDonePage(DeviceDoneVM{Page: s.devicePage(w, r, u, "Máquina aprobada"), Runner: done.Runner, Terminal: done.Terminal, Name: done.Name, As: done.As, Left: done.Left,
-		ReadOnly: !done.Runner && !slices.Contains(in.Scopes, string(authz.ProjectLand)), SSOOrgs: pending}))
+		ReadOnly: !done.Runner && !slices.Contains(in.Scopes, string(authz.ProjectLand)), Empty: !done.Runner && len(done.Scopes) == 0, SSOOrgs: pending}))
 }
 
 func (s *Server) deviceDeny(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

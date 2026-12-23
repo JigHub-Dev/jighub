@@ -203,6 +203,8 @@ type FileDiff struct {
 	Diff    string `json:"diff,omitempty"`
 	Binary  bool   `json:"binary,omitempty"`
 	Note    string `json:"note,omitempty"`
+	// Similarity es el % en común de un renombre; 0 si no lo es.
+	Similarity int `json:"similarity,omitempty"`
 }
 
 // UnmarshalJSON admite el nombre con que jig manda el origen de un renombre (`from`).

@@ -31,7 +31,7 @@ import (
 func ssoOwnPath(path, slug, ref string) bool {
 	seg := strings.Split(strings.TrimPrefix(path, "/"), "/")
 	switch {
-	case path == "/salir" || path == "/legal/aceptar" || path == "/ajustes/sesion" || path == confirmPath || strings.HasPrefix(path, confirmPath+"/"):
+	case path == "/salir" || path == "/ajustes/sesion" || path == confirmPath || strings.HasPrefix(path, confirmPath+"/"):
 		return true
 	case seg[0] == "sso":
 		return len(seg) >= 3 && ref != "" && seg[1] == ref

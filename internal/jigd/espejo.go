@@ -2,13 +2,33 @@ package jigd
 
 import (
 	"context"
-	"errors"
+	"path/filepath"
+
+	"github.com/google/uuid"
 )
 
 // Espejo entrante (docs/ESPEJO-ENTRANTE.md). `git_push` entra, como un `land` por confirmación, las confirmaciones `base..sha` de un
 // repositorio git que está en el disco de jigd. Es de la clase `admin` (por red, `project:<nombre>:admin`) y jighub solo la envía a
 // petición de una persona que activó el espejo del proyecto, o por el intervalo que esa persona fijó. `git_mirror` es de lectura.
 func init() { writeOps["git_push"] = true }
+
+// gitPushArgs es todo lo que va en un `git_push` de jighub.
+var gitPushArgs = []string{"project", "gitdir", "sha", "base"}
+
+// folderOps son las operaciones que leen una carpeta de jighub desde jigd, con los argumentos que cada una puede llevar.
+var folderOps = map[string][]string{"git_import": gitImportArgs, "git_push": gitPushArgs}
+
+// MirrorRepoDir es el clon de un espejo: la carpeta la elige jighub y no lleva nada de nadie.
+func MirrorRepoDir(workDir string, id uuid.UUID) string {
+	return filepath.Join(workDir, "espejos", id.String()+".git")
+}
+
+type mirrorKey struct{}
+
+// WithMirror dice de qué espejo es el `git_push` que se va a pedir: por red el emisor lo comprueba antes de firmar.
+func WithMirror(ctx context.Context, id uuid.UUID) context.Context {
+	return context.WithValue(ctx, mirrorKey{}, id)
+}
 
 // GitMirrorInfo es lo que contesta `git_mirror`: dónde está el espejo git desnudo que jigd guarda del tronco y hasta dónde llega.
 type GitMirrorInfo struct {
@@ -24,22 +44,6 @@ func (c *Client) GitMirror(ctx context.Context, project string, sync bool) (GitM
 	var out GitMirrorInfo
 	err := c.Call(ctx, "git_mirror", map[string]any{"project": project, "sync": sync}, &out)
 	return out, err
-}
-
-// AcceptsGitPush dice si ese jigd va a aceptar `git_push`. Por el socket, siempre. Por la red, uno que solo aloja (`host_only`)
-// rechaza lo que toca su disco fuera del almacén, y `ping` no lo anuncia: se pregunta con lo que documenta su protocolo, que toda
-// petición con `folder` contesta `no_server_folders`. Donde sí se admite, `ping` pasa por alto el argumento y no hace nada.
-func (c *Client) AcceptsGitPush(ctx context.Context) (bool, error) {
-	if !c.ByNetwork() {
-		return true, nil
-	}
-	// Con `call` y no `Call`: que conteste que no es lo esperado y no cuenta como fallo de jigd en las métricas.
-	err := c.call(WithTrunk(ctx, ""), "ping", map[string]any{"folder": "jighub-sonda"}, nil)
-	var e *Error
-	if errors.As(err, &e) && e.Code == "Unsupported" {
-		return false, nil
-	}
-	return err == nil, err
 }
 
 // GitPushed es lo que contesta `git_push`.

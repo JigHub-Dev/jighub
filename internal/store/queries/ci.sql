@@ -36,7 +36,7 @@ LIMIT 100;
 -- name: ListCIPoliciesForExchange :many
 SELECT p.* FROM trust_policies p JOIN organizations o ON o.id = p.org_id
 WHERE o.slug = sqlc.arg(org_slug) AND p.issuer = sqlc.arg(issuer) AND p.enabled AND p.expires_at > now() AND p.created_by IS NOT NULL
-  AND (p.project_id IS NULL OR p.project_id IN (SELECT pr.id FROM projects pr WHERE pr.org_id = o.id AND pr.slug = sqlc.arg(project_slug)))
+  AND (p.project_id IS NULL OR p.project_id IN (SELECT pr.id FROM projects pr WHERE pr.org_id = o.id AND jighub_clave(pr.slug) = jighub_clave(sqlc.arg(project_slug)::text)))
 ORDER BY p.created_at, p.id;
 
 -- Las audiencias de la organización nombrada para ese emisor, vigentes o no: con ellas se sabe si un rechazo es suyo (y lo ve en

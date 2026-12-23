@@ -4,8 +4,11 @@ package api
 // web: es una decisión de una persona, con su sesión, no de un token.
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,6 +28,13 @@ type freezeJSON struct {
 	Active   bool      `json:"active"`
 	// BlocksJig dice si además de la web y la API frena a `jig` desde otra máquina.
 	BlocksJig bool `json:"blocks_jig"`
+	// ProposalsOpen: es de todo el proyecto y se pueden seguir subiendo versiones de propuestas (no unirlas), porque el jig de la
+	// instalación las deja fuera. Si falta, no se promete.
+	ProposalsOpen bool `json:"proposals_open,omitempty"`
+	// JigPending: jig aplica las ventanas en esta instalación y aún no tiene esta tal cual; se reintenta solo.
+	JigPending bool `json:"jig_pending,omitempty"`
+	// Removing: ya se quitó, pero jig aún no lo confirmó y puede seguir frenando.
+	Removing bool `json:"removing,omitempty"`
 	// CreatedBy, Exempt y Passes solo van a quien puede meter cambios en el proyecto.
 	CreatedBy string           `json:"created_by,omitempty"`
 	Exempt    []string         `json:"exempt,omitempty"`
@@ -62,9 +72,10 @@ func (a *API) freezeReady(w http.ResponseWriter) bool {
 	return true
 }
 
-func (a *API) freezeOut(w congelacion.Window, member bool) freezeJSON {
+func (a *API) freezeOut(ctx context.Context, w congelacion.Window, member bool) freezeJSON {
 	j := freezeJSON{ID: w.ID.String(), Trunk: w.Trunk, StartsAt: w.Starts.UTC(), EndsAt: w.Ends.UTC(), Reason: w.Reason,
-		Active: w.Active(a.freeze.Now()), BlocksJig: w.Trunk == "" && a.freeze.ByNetwork}
+		Active: w.Active(a.freeze.Now()), BlocksJig: w.Jig || a.freeze.BlocksJig(ctx, w.Trunk), JigPending: w.Pending,
+		ProposalsOpen: w.Trunk == "" && a.freeze.ProposalsOpen(ctx)}
 	if !member {
 		return j
 	}
@@ -88,8 +99,24 @@ func (a *API) freezeList(w http.ResponseWriter, r *http.Request, c caller) {
 	member := a.can(r.Context(), c, authz.ProjectLand, p)
 	out := []freezeJSON{}
 	for _, x := range windows {
-		out = append(out, a.freezeOut(x, member))
+		out = append(out, a.freezeOut(r.Context(), x, member))
 	}
+	removing, err := a.freeze.Removing(r.Context(), p.ID)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer las ventanas.")
+		return
+	}
+	for _, x := range removing {
+		out = append(out, freezeJSON{ID: x.ID.String(), Trunk: x.Trunk, StartsAt: x.Starts.UTC(), EndsAt: x.Ends.UTC(), Reason: x.Reason,
+			BlocksJig: true, JigPending: true, Removing: true})
+	}
+	// Las dos listas vienen cada una en orden; juntas hay que rehacerlo para paginar.
+	slices.SortFunc(out, func(a, b freezeJSON) int {
+		if n := a.StartsAt.Compare(b.StartsAt); n != 0 {
+			return n
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
 	// La lista viene por principio e identificador; la clave escribe la fecha con ancho fijo para que ordene igual.
 	key := func(v freezeJSON) string { return v.StartsAt.Format("2006-01-02T15:04:05.000000000Z") + "|" + v.ID }
 	if pg, good := paginate(w, r, out, key, ascKey); good {
@@ -121,7 +148,7 @@ func (a *API) freezeCreate(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(a.freezeOut(win, true))
+	_ = json.NewEncoder(w).Encode(a.freezeOut(r.Context(), win, true))
 }
 
 func (a *API) freezeDelete(w http.ResponseWriter, r *http.Request, c caller) {

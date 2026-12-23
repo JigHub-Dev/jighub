@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/antes"
 	"jighub/internal/authz"
 	"jighub/internal/codeowners"
 	"jighub/internal/jigd"
@@ -165,6 +166,10 @@ func (s *Server) loadSolicitudes(ctx context.Context, ref ProjectRef, u *store.U
 	vm.NoOne = len(vm.People) == 0 && excluded
 	reviewed := map[string]bool{}
 	for _, name := range reviewers {
+		// Una revisión firmada en jig con el nombre de antes es de la misma cuenta.
+		if _, ok := known[strings.ToLower(name)]; !ok {
+			name = s.currentOwner(ctx, ref.Org, name)
+		}
 		reviewed[strings.ToLower(name)] = true
 	}
 
@@ -207,7 +212,8 @@ func (s *Server) loadSolicitudes(ctx context.Context, ref ProjectRef, u *store.U
 	}
 	groups, unowned, partial := co.Suggest(paths)
 	vm.Unowned, vm.Partial = len(unowned), partial
-	for _, g := range groups {
+	// CODEOWNERS puede nombrar a alguien, o a un equipo, como se llamaba antes.
+	for _, g := range s.currentOwners(ctx, ref.Org, groups) {
 		o := SuggestedOwner{Name: g.Owner}
 		for _, p := range g.Paths {
 			o.Paths = append(o.Paths, ownerPathOf(p))
@@ -239,6 +245,43 @@ func (s *Server) loadSolicitudes(ctx context.Context, ref ProjectRef, u *store.U
 		return strings.ToLower(vm.Suggested[i].Name) < strings.ToLower(vm.Suggested[j].Name)
 	})
 	return vm, nil
+}
+
+// currentOwner es cómo se llama hoy un responsable (`persona` u `org/equipo`) escrito con un nombre de antes. Lo que no se
+// reconoce se queda como está escrito: sale como «sin cuenta» y no pasa a ser de nadie más.
+func (s *Server) currentOwner(ctx context.Context, org store.Organization, name string) string {
+	if o, team, ok := strings.Cut(name, "/"); ok {
+		if mine, err := antes.OrgSlugs(ctx, s.q, org.ID, org.Slug); err == nil && slices.Contains(mine, strings.ToLower(o)) {
+			return org.Slug + "/" + team
+		}
+		return name
+	}
+	if u, err := antes.User(ctx, s.q, name); err == nil && !strings.EqualFold(u.Handle, name) {
+		return u.Handle
+	}
+	return name
+}
+
+// currentOwners pone a cada grupo de CODEOWNERS su nombre de hoy y junta los que resultan ser el mismo.
+func (s *Server) currentOwners(ctx context.Context, org store.Organization, groups []codeowners.Group) []codeowners.Group {
+	at := map[string]int{}
+	out := make([]codeowners.Group, 0, len(groups))
+	for _, g := range groups {
+		g.Owner = s.currentOwner(ctx, org, g.Owner)
+		i, ok := at[strings.ToLower(g.Owner)]
+		if !ok {
+			at[strings.ToLower(g.Owner)] = len(out)
+			g.Paths = slices.Clone(g.Paths)
+			out = append(out, g)
+			continue
+		}
+		for _, p := range g.Paths {
+			if !slices.Contains(out[i].Paths, p) {
+				out[i].Paths = append(out[i].Paths, p)
+			}
+		}
+	}
+	return out
 }
 
 // ---------- escrituras ----------

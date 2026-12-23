@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/web/ui"
 )
@@ -26,6 +27,9 @@ func discHref(vm DiscussionsVM, cat, state, sort string) string {
 	if vm.Label != "" {
 		q.Set("etiqueta", vm.Label)
 	}
+	if vm.Reason != "" && state == "cerrada" {
+		q.Set("motivo", vm.Reason)
+	}
 	if len(q) == 0 {
 		return vm.Ref.Base() + "/discusiones"
 	}
@@ -34,7 +38,16 @@ func discHref(vm DiscussionsVM, cat, state, sort string) string {
 
 func catHref(vm DiscussionsVM, slug string) string { return discHref(vm, slug, "", vm.Sort) }
 
-func stateHref(vm DiscussionsVM, st string) string { return discHref(vm, vm.Active, st, vm.Sort) }
+func stateHref(vm DiscussionsVM, st string) string {
+	vm.Reason = ""
+	return discHref(vm, vm.Active, st, vm.Sort)
+}
+
+// reasonHref es la lista de cerradas con ese motivo; "" las enseña todas.
+func reasonHref(vm DiscussionsVM, reason string) string {
+	vm.Reason = reason
+	return discHref(vm, vm.Active, "cerrada", vm.Sort)
+}
 
 func discSortHref(vm DiscussionsVM, sort string) string { return discHref(vm, vm.Active, vm.State, sort) }
 
@@ -48,7 +61,7 @@ templ discussionListView(vm DiscussionsVM) {
 				</div>
 				<div class="pagina-acciones">
 					if vm.LoggedIn {
-						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nueva discusión", Href: vm.Ref.Base() + "/discusiones/nueva", Icon: "plus"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nueva discusión", Href: newDiscHref(vm), Icon: "plus"})
 					} else {
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Entra para participar", Href: "/entrar", Icon: "log-in"})
 					}
@@ -90,6 +103,14 @@ templ discussionListView(vm DiscussionsVM) {
 					<li><a class="disc-cat" href={ templ.SafeURL(discSortHref(vm, "")) } aria-current={ boolStr(vm.Sort == "") }>Recientes</a></li>
 					<li><a class="disc-cat" href={ templ.SafeURL(discSortHref(vm, "votos")) } aria-current={ boolStr(vm.Sort == "votos") }>Más votadas</a></li>
 				</ul>
+				if vm.State == "cerrada" {
+					<ul class="disc-cats" role="list" aria-label="Motivo del cierre">
+						<li><a class="disc-cat" href={ templ.SafeURL(reasonHref(vm, "")) } aria-current={ boolStr(vm.Reason == "") }>Cualquier motivo</a></li>
+						for _, m := range closeReasons {
+							<li><a class="disc-cat" href={ templ.SafeURL(reasonHref(vm, m.Slug)) } aria-current={ boolStr(vm.Reason == m.Slug) }>{ community.CloseReasonLabel(m.Code) }</a></li>
+						}
+					</ul>
+				}
 				@discussionLabelFilter(vm)
 				@agentFilterChip(vm.AgentFilter)
 			</div>
@@ -139,7 +160,10 @@ templ discussionListView(vm DiscussionsVM) {
 								}
 								if d.Question && d.Answered {
 									@ui.PillIcon("ok", "circle-check", "Respondida")
-								} else if d.Closed && d.Issue == 0 {
+								}
+								if d.Reason != "" {
+									@ui.PillIcon("neutro", "check", "Cerrada · "+d.Reason)
+								} else if d.Closed && d.Issue == 0 && !(d.Question && d.Answered) {
 									@ui.PillIcon("neutro", "check", "Cerrada")
 								}
 								<span title="Respuestas">{ itoaC(d.Comments) } { pluralWord(d.Comments, "respuesta", "respuestas") }</span>
@@ -162,9 +186,17 @@ templ discussionListView(vm DiscussionsVM) {
 	}
 }
 
+// newDiscHref lleva la categoría que se está mirando, para que la discusión nueva salga con ella y con su plantilla.
+func newDiscHref(vm DiscussionsVM) string {
+	if vm.Active == "" {
+		return vm.Ref.Base() + "/discusiones/nueva"
+	}
+	return vm.Ref.Base() + "/discusiones/nueva?categoria=" + url.QueryEscape(vm.Active)
+}
+
 templ newDiscAction(vm DiscussionsVM) {
 	if vm.LoggedIn {
-		@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nueva discusión", Href: vm.Ref.Base() + "/discusiones/nueva", Icon: "plus"})
+		@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nueva discusión", Href: newDiscHref(vm), Icon: "plus"})
 	}
 }
 
@@ -177,7 +209,19 @@ templ discussionFormView(vm DiscussionFormVM) {
 					<p>Elige la categoría que mejor encaja. Escribes en markdown; <span class="mono">{ "@nombre" }</span> avisa a una persona o a un agente que trabaje aquí.</p>
 				</div>
 			</header>
+			if vm.Alert != "" {
+				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
+			}
+			for _, warning := range vm.Warnings {
+				for _, problem := range warning.Problems {
+					<p class="mut"><span class="mono">{ warning.Source }</span>: { problem }.</p>
+				}
+			}
 			<form class="form" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/discusiones") } novalidate>
+				if vm.HasTemplates() {
+					// Intro envía con el primer botón del formulario: que sea abrir la discusión y no el de cargar la plantilla.
+					<button class="sr" type="submit" tabindex="-1" aria-hidden="true">Abrir la discusión</button>
+				}
 				<label class="campo">
 					<span class="campo-etiqueta">Categoría</span>
 					<select class="entrada" name="categoria">
@@ -186,8 +230,26 @@ templ discussionFormView(vm DiscussionFormVM) {
 						}
 					</select>
 				</label>
+				if vm.HasTemplates() {
+					<div>
+						<button class="btn btn-secundario btn-pequeno" type="submit" name="usar_plantilla" value="1">Cargar la plantilla de esta categoría</button>
+						<p class="campo-ayuda">No borra lo que hayas escrito.</p>
+					</div>
+				}
 				@ui.TextInput(ui.FieldProps{ID: "d-titulo", Name: "titulo", Label: "Título", Value: vm.Title, Required: true, Hint: "Entre 3 y 200 caracteres. Que se entienda sin abrirla."})
 				@ui.TextArea(ui.FieldProps{ID: "d-texto", Name: "texto", Label: "Texto", Value: vm.Body, Required: true, Rows: 10})
+				if vm.TemplatePath != "" {
+					<p class="campo-ayuda">Viene de la plantilla de la categoría (<span class="mono">{ vm.TemplatePath }</span>). Llénala o bórrala.</p>
+				}
+				if vm.TemplateNotice != "" {
+					<p class="campo-ayuda" role="status">{ vm.TemplateNotice }</p>
+				}
+				if vm.TemplateOffered != "" {
+					<details class="prop-plantilla-texto">
+						<summary>Ver el texto de la plantilla para copiar lo que sirva</summary>
+						<pre tabindex="0">{ vm.TemplateOffered }</pre>
+					</details>
+				}
 				@ui.TextArea(ui.FieldProps{ID: "d-opciones", Name: "opciones", Label: "Opciones de encuesta", Value: vm.Options, Optional: true, Rows: 4, Hint: "De 2 a 6 opciones, una por línea: la discusión se abre como encuesta, con un voto por persona. En la categoría Encuestas son obligatorias."})
 				<p class="mut">Tienes un cupo diario de discusiones según tu reputación en esta instalación; si lo agotas te decimos cuándo vuelve.</p>
 				<div class="form-acciones">
@@ -210,7 +272,12 @@ templ discussionView_(vm DiscussionVM) {
 				<div class="disc-meta">
 					<span class="mono">{ "#" + itoaC(int(vm.D.Number)) }</span>
 					<a href={ templ.SafeURL(vm.Ref.Base() + "/discusiones?categoria=" + vm.Cat.Slug) }>{ vm.Cat.Name }</a>
-					if vm.Closed {
+					if vm.CloseReason != "" {
+						@ui.PillIcon("neutro", "check", "Cerrada · "+vm.CloseReason)
+						if vm.OriginalHref != "" {
+							<span>Duplicada de <a href={ templ.SafeURL(vm.OriginalHref) }>{ vm.OriginalName }</a></span>
+						}
+					} else if vm.Closed {
 						@ui.PillIcon("neutro", "check", "Cerrada")
 					} else {
 						@ui.PillIcon("ok", "circle-dot", "Abierta")
@@ -316,12 +383,19 @@ templ discussionView_(vm DiscussionVM) {
 								<p class="mut">La cerró otra persona o está bloqueada: solo quien modera puede reabrirla.</p>
 							}
 							if vm.CanManage && !(vm.Closed && (vm.Converted > 0 || !vm.CanReopen)) {
-								<form method="post" action={ templ.SafeURL(vm.Base + "/estado") }>
+								<form class="disc-cierre" method="post" action={ templ.SafeURL(vm.Base + "/estado") }>
 									if vm.Closed {
 										<input type="hidden" name="accion" value="reabrir"/>
 										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Reabrir", Icon: "refresh-cw", Small: true, Type: "submit"})
 									} else {
 										<input type="hidden" name="accion" value="cerrar"/>
+										<select class="entrada iss-motivo" name="motivo" aria-label="Motivo del cierre">
+											<option value="">Sin motivo</option>
+											<option value="resuelta">Resuelta</option>
+											<option value="desactualizada">Desactualizada</option>
+											<option value="duplicada">Duplicada de…</option>
+										</select>
+										<input class="entrada iss-dup" name="duplicada_de" type="text" placeholder="#7" aria-label="Número de la discusión original (si es duplicada)" size="5"/>
 										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cerrar", Icon: "check", Small: true, Type: "submit"})
 									}
 								</form>

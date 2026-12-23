@@ -42,6 +42,7 @@ templ connectPage(vm ConnectVM) {
 				<h2 id="con-her-t">Herramientas que recibe</h2>
 				<dl class="con-lista">
 					@connectTool("my_work", "Quién es, sus issues abiertos, avisos y proyectos.")
+					@connectTool("create_project", "Crea un proyecto vacío y da la orden para subirle un repositorio. Pide el permiso de crear proyectos nuevos.")
 					@connectTool("take_issue", "Toma el siguiente issue de la cola de un proyecto y devuelve su encargo.")
 					@connectTool("queue_update", "Renueva o suelta un issue tomado de la cola.")
 					@connectTool("ask_question", "Deja una pregunta para una persona y avisa a quien responde por el agente.")
@@ -65,6 +66,7 @@ templ connectPage(vm ConnectVM) {
 					@connectTool("search_changes", "Busca en los motivos, tareas y notas de los cambios, para saber si algo ya se hizo.")
 					@connectTool("search_issues", "Busca issues y propuestas, para no abrir un duplicado.")
 					@connectTool("search_code", "Busca texto en el código de todos los proyectos que alcanza el token.")
+					@connectTool("symbol_uses", "Dice qué otros proyectos usan una función o un tipo, separando lo seguro de lo posible.")
 					@connectTool("trunk_status", "Estado del tronco, corridas y la ficha de un cambio.")
 					@connectTool("get_review", "La revisión de un cambio o una propuesta, con el diff de un archivo.")
 					@connectTool("answer_review", "Marca un cambio como correcto, abre un reparo o lo resuelve.")

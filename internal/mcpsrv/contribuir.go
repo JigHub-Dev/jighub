@@ -21,7 +21,7 @@ type contribFile struct {
 }
 
 func registerContributing(srv *mcp.Server, s *session) {
-	add(srv, "contributing", "Cómo contribuir", "Antes de proponer un cambio en un proyecto: su guía, su política de agentes, las plantillas de propuesta y quién puede proponer.", true, s.contributing)
+	add(srv, "contributing", "Cómo contribuir", "Antes de proponer un cambio en un proyecto: su guía, su política de agentes, las plantillas de propuesta y de discusión, y quién puede proponer.", true, s.contributing)
 }
 
 func (s *session) contributing(ctx context.Context, in contribInput) (string, error) {
@@ -36,6 +36,9 @@ func (s *session) contributing(ctx context.Context, in contribInput) (string, er
 		Templates             []struct {
 			Template, Name, About, Path, Body string
 		} `json:"templates"`
+		DiscussionTemplates []struct {
+			Category, Path, Body string
+		} `json:"discussion_templates"`
 	}
 	if err := s.get(ctx, base+"/contributing", &c); err != nil {
 		return "", err
@@ -72,6 +75,18 @@ func (s *session) contributing(ctx context.Context, in contribInput) (string, er
 		t.line("\nPlantilla de propuesta, template=%s:", oneLine(t.path(tpl.Template), 100))
 		t.open()
 		t.line("%s. %s", t.inline(tpl.Name, 120), t.inline(tpl.About, 300))
+		t.line("archivo: %s", t.inline(tpl.Path, 200))
+		t.markdown(tpl.Body, limit)
+		t.close()
+	}
+	// Igual que arriba: con varias, cada una va más corta.
+	limit = 6000
+	if len(c.DiscussionTemplates) > 1 {
+		limit = 1000
+	}
+	for _, tpl := range c.DiscussionTemplates {
+		t.line("\nPlantilla de discusión, category=%s:", oneLine(t.path(tpl.Category), 100))
+		t.open()
 		t.line("archivo: %s", t.inline(tpl.Path, 200))
 		t.markdown(tpl.Body, limit)
 		t.close()

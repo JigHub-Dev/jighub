@@ -41,4 +41,25 @@ func TestAPIMarcarAvisos(t *testing.T) {
 	if code, obj, _ := f.send("PUT", path, mine, `{"state":"vista"}`); code != http.StatusOK || obj["state"] != "hecha" {
 		t.Fatalf("vista no reabre una hecha: %d %v", code, obj)
 	}
+	// Guardar y quitar: mismo permiso, va sin state, y una hecha no se guarda.
+	if code, obj, _ := f.send("PUT", path, mine, `{"saved":true}`); code != http.StatusOK || obj["saved"] != false {
+		t.Fatalf("una hecha no se guarda: %d %v", code, obj)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE notifications SET state = 'nueva', done_at = NULL WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if code, obj, _ := f.send("PUT", path, readOnly, `{"saved":true}`); code != http.StatusForbidden {
+		t.Fatalf("sin user.notifications no se guarda: %d %v", code, obj)
+	}
+	if code, obj, _ := f.send("PUT", path, other, `{"saved":true}`); code != http.StatusNotFound {
+		t.Fatalf("lo ajeno no se guarda: %d %v", code, obj)
+	}
+	if code, obj, _ := f.send("PUT", path, mine, `{"saved":true,"state":"hecha"}`); code != http.StatusUnprocessableEntity {
+		t.Fatalf("los dos a la vez: %d %v", code, obj)
+	}
+	for _, want := range []bool{true, false} {
+		if code, obj, _ := f.send("PUT", path, mine, `{"saved":`+strconv.FormatBool(want)+`}`); code != http.StatusOK || obj["saved"] != want || obj["state"] != "nueva" {
+			t.Fatalf("saved=%v: %d %v", want, code, obj)
+		}
+	}
 }

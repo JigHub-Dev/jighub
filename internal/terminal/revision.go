@@ -40,7 +40,7 @@ func (p *peticion) avisos() error {
 		q.Set("done", "true")
 	}
 	type aviso struct {
-		ID      int64  `json:"id"`
+		ID      string `json:"id"`
 		Urgency string `json:"urgency"`
 		State   string `json:"state"`
 		Title   string `json:"title"`
@@ -54,7 +54,7 @@ func (p *peticion) avisos() error {
 		if a.Count > 1 {
 			veces = "x" + strconv.Itoa(a.Count)
 		}
-		p.di("[%d] %s", a.ID, partes(linea(a.Urgency), linea(a.State), linea(a.Project), linea(a.Title), veces))
+		p.di("[%s] %s", linea(a.ID), partes(linea(a.Urgency), linea(a.State), linea(a.Project), linea(a.Title), veces))
 		if a.URL != "" {
 			p.di("  %s", linea(a.URL))
 		}
@@ -63,15 +63,15 @@ func (p *peticion) avisos() error {
 
 // avisoMarca cambia el estado de un aviso propio.
 func (p *peticion) avisoMarca(estado string) error {
-	n, err := p.numeroArg(0)
+	n, err := p.idArg(0)
 	if err != nil {
 		return err
 	}
 	return hecho(p, http.MethodPut, "/api/v1/user/notifications/"+n, nil, map[string]any{"state": estado},
-		func(struct {
+		func(r struct {
 			State string `json:"state"`
 		}) {
-			p.di("Aviso %s: %s.", n, estado)
+			p.di("Aviso %s: %s.", n, linea(r.State))
 		})
 }
 

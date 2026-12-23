@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -17,6 +16,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/db"
 	"jighub/internal/jigd"
+	"jighub/internal/nombres"
 	"jighub/internal/quota"
 	"jighub/internal/reservas"
 	"jighub/internal/rls"
@@ -29,8 +29,6 @@ const (
 	ForkReady = "listo"
 	ViaCopy   = "copia"
 )
-
-var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,60}$`)
 
 // ValidateDerive comprueba el nombre del derivado antes de tocar nada: el nombre del proyecto de jig es global.
 func ValidateDerive(in DeriveInput) error {
@@ -48,7 +46,7 @@ var errStaysInOrg = userError("un proyecto que no es público solo se deriva den
 var errJigTaken = userError("ya existe un proyecto de jig con ese nombre: elige otro para el derivado")
 
 func validateShape(in DeriveInput) error {
-	if !slugRe.MatchString(in.slug()) {
+	if !nombres.ValidProject(in.slug()) || nombres.ReservedProject(in.slug()) {
 		return userError("el nombre del proyecto usa letras minúsculas, números, punto, guion y guion bajo (hasta 61 caracteres)")
 	}
 	if in.Origin.OriginProjectID != nil && in.Origin.ID == *in.Origin.OriginProjectID {
@@ -76,7 +74,7 @@ type DeriveInput struct {
 	Reservation *reservas.Reservation
 }
 
-func (in DeriveInput) slug() string { return strings.ToLower(strings.TrimSpace(in.Slug)) }
+func (in DeriveInput) slug() string { return strings.TrimSpace(in.Slug) }
 
 func (in DeriveInput) jigName() string {
 	if in.JigdName != "" {

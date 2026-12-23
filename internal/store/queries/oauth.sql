@@ -131,7 +131,8 @@ JOIN oauth_grants g ON g.id = t.grant_id
 JOIN oauth_apps a ON a.id = g.app_id
 JOIN users u ON u.id = g.user_id
 WHERE t.token_hash = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()
-  AND g.revoked_at IS NULL AND u.disabled_at IS NULL
+  AND g.revoked_at IS NULL AND u.disabled_at IS NULL AND u.quarantined_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM users o WHERE o.id = a.owner_user_id AND o.quarantined_at IS NOT NULL)
   AND NOT EXISTS (SELECT 1 FROM account_suspensions s WHERE s.user_id = a.owner_user_id OR s.hidden->'closed' @> to_jsonb(a.owner_org_id))
   AND NOT EXISTS (SELECT 1 FROM app_withdrawals w WHERE w.app_id = a.id);
 
@@ -141,6 +142,7 @@ SELECT t.id AS token_id, t.scopes AS token_scopes, t.expires_at AS token_expires
        g.id AS grant_id, g.scopes AS grant_scopes, g.created_at AS grant_created_at, g.revoked_at AS grant_revoked_at, g.user_id, g.app_id
 FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id
 WHERE t.token_hash = $1 AND t.kind = 'refresh'
+  AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = g.user_id AND u.quarantined_at IS NOT NULL)
 FOR UPDATE OF t;
 
 -- Quien refresca toma las filas en el mismo orden que quien corta un acceso o revoca (runner, autorización, token) y antes de
@@ -165,7 +167,7 @@ SELECT t.id AS token_id, t.kind, t.scopes AS token_scopes, t.created_at AS token
        g.id AS grant_id, g.scopes AS grant_scopes, g.resource, g.revoked_at AS grant_revoked_at, g.user_id, g.app_id,
        u.handle, u.disabled_at AS user_disabled_at
 FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id JOIN users u ON u.id = g.user_id
-WHERE t.token_hash = $1;
+WHERE t.token_hash = $1 AND u.quarantined_at IS NULL;
 
 -- name: RevokeOAuthToken :exec
 UPDATE oauth_tokens SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL;

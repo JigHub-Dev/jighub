@@ -35,6 +35,8 @@ type HeldVM struct {
 type HeldFile struct {
 	Path, OldPath, Op string
 	Added, Removed    int
+	Similarity        int  // % en común de un renombre; 0 si no lo es
+	Uncounted         bool // jig no contó líneas: no se enseña «+N −N»
 	Lines             []DiffLine
 	Cut               int    // líneas que no se pintan
 	Note              string // por qué no hay texto
@@ -49,8 +51,11 @@ func heldHref(base, trunk, id string) string {
 	return href
 }
 
-// heldVisible dice si jigd da el contenido de esa retención.
+// heldVisible dice si jigd da el contenido de esa retención. Si lo anuncia en `ping` no se prueba una por una.
 func (s *Server) heldVisible(ctx context.Context, p store.Project, trunk, id string) bool {
+	if s.jd.AnnouncesHeldDiff(ctx) {
+		return true
+	}
 	ok, err := memo(s.cache, "approvals:"+jigKey(p)+":ve:"+trunk+":"+id, 30*time.Second, func() (bool, error) {
 		_, ok, err := s.jd.HeldDiff(jigd.WithTrunk(ctx, trunk), p.JigdProject, id, "", true)
 		return ok, err
@@ -93,15 +98,20 @@ func (s *Server) approvalChanges(w http.ResponseWriter, r *http.Request, ref Pro
 	vm := HeldVM{Page: pg, ID: id, Trunk: trunk, Motive: a.Motive, Agent: a.Agent, Task: a.Task, Why: row.Why(), State: a.State,
 		Supported: ok, Added: d.Added, Removed: d.Removed, Hidden: d.Hidden, One: one}
 	for _, f := range d.Files {
-		file := HeldFile{Path: f.Path, OldPath: f.OldPath, Op: f.Op, Added: f.Added, Removed: f.Removed, Note: f.Note}
+		file := HeldFile{Path: f.Path, OldPath: f.OldPath, Op: f.Op, Added: f.Added, Removed: f.Removed, Note: f.Note, Similarity: f.Similarity}
+		// Un archivo con `note` no tiene líneas contadas, y un renombre sin cambios no tiene ninguna: «+0 −0» diría otra cosa.
+		moved := f.Op == "rename" && f.Diff == "" && f.Note == "" && !f.Binary && f.Added+f.Removed == 0
+		file.Uncounted = moved || f.Diff == "" && (f.Note != "" || f.Binary)
 		if f.Diff != "" {
 			if text, safe := claves.RedactFile(f.Diff); safe {
 				file.Lines, file.Cut = diffLines(text)
 			} else {
 				file.Note = "Tiene demasiadas cadenas que parecen claves: no se enseña nada de este archivo."
 			}
-		} else if f.Binary {
+		} else if f.Binary && f.Note == "" {
 			file.Note = "Archivo binario: no hay líneas que enseñar."
+		} else if moved {
+			file.Note = "Solo cambió de ruta: el contenido es el mismo."
 		} else if one == "" && f.Added+f.Removed > 0 {
 			file.Alone = heldHref(ref.Base(), trunk, id)
 			sep := "?"

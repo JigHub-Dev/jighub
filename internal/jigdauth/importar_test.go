@@ -78,7 +78,7 @@ func TestAttackElTokenDeImportarSoloConSuImportacion(t *testing.T) {
 	raw, err := base64.RawURLEncoding.DecodeString(strings.Split(tok, ".")[1])
 	must(err)
 	must(json.Unmarshal(raw, &got))
-	if got.Sub != ServiceHandle || got.Human != "" || got.Scope != importScope || got.Exp-got.Iat != int64(ImportTTL.Seconds()) || exp.Unix() != got.Exp {
+	if got.Sub != ServiceHandle || got.Human != "" || got.Scope != importScope || got.Exp-got.Iat != int64(FolderTTL.Seconds()) || exp.Unix() != got.Exp {
 		t.Errorf("token de importar: %+v", got)
 	}
 

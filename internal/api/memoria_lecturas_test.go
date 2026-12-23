@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -21,6 +22,7 @@ func TestLecturasGrandesSinSitio(t *testing.T) {
 	total := tope.Heavy.Total()
 	tope.Heavy.SetTotal(tope.MinTotal) // 144 MiB para las peticiones, 64 por cuenta
 	t.Cleanup(func() { tope.Heavy.SetTotal(total) })
+	t.Cleanup(tope.Heavy.SetWaitForTest(20 * time.Millisecond)) // sin sitio se contesta igual, sin la cola de verdad
 	var held []func()
 	for _, n := range []int64{64 << 20, 64 << 20, 16 << 20} {
 		who := authz.Actor{ID: uuid.New()}

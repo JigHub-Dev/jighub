@@ -44,13 +44,13 @@ UPDATE projects SET jigd_project = sqlc.arg(jigd_project), jigd_created_ms = COA
     jigd_project_id = COALESCE(jigd_project_id, NULLIF(sqlc.arg(project_id)::text, '')),
     jigd_doubt_ms = NULL, jigd_doubt_visibility = NULL, jigd_doubt_taken = false, jigd_unlinked_name = NULL,
     jig_org = NULL -- el proyecto de jig de ahora no sabe de quién es (D102)
-WHERE id = sqlc.arg(id) AND (jigd_doubt_ms IS NOT NULL OR jigd_unlinked_name IS NOT NULL);
+WHERE id = sqlc.arg(id) AND (jigd_doubt_ms IS NOT NULL OR jigd_unlinked_name IS NOT NULL) AND restore_closed_at IS NULL;
 
 -- «Es otro proyecto»: la fila deja el nombre, y lo recuerda junto con la huella para volver solo a ese mismo.
 -- name: UnlinkProject :execrows
 UPDATE projects SET jigd_unlinked_name = jigd_project, jigd_project = sqlc.arg(new_name),
     jigd_doubt_ms = NULL, jigd_doubt_visibility = NULL, jigd_doubt_taken = false
-WHERE id = sqlc.arg(id) AND jigd_project = sqlc.arg(old_name) AND jigd_doubt_ms IS NOT NULL;
+WHERE id = sqlc.arg(id) AND jigd_project = sqlc.arg(old_name) AND jigd_doubt_ms IS NOT NULL AND restore_closed_at IS NULL;
 
 -- Los nombres de jig que jighub no toca hasta que se decida (con rls.Maintenance).
 -- name: ListHeldJigdNames :many

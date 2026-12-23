@@ -739,9 +739,11 @@ func (s *Service) afterMerge(ctx context.Context, p store.Project, merger store.
 		}
 		_ = s.community.AddMark(ctx, root, "propuesta-unida", 5, &p.ID, fmt.Sprintf("#%d", pr.Number), pr.Title, &merger.ID)
 	}
+	var told []uuid.UUID
 	if to, ok := recipientOf(row); ok && to != merger.ID {
-		s.notifyAuthor(ctx, p, row, &merger.ID, "@"+merger.Handle, fmt.Sprintf("unió tu propuesta como @%d", tx), "merged")
+		told = s.notifyAuthor(ctx, p, row, &merger.ID, "@"+merger.Handle, fmt.Sprintf("unió tu propuesta como @%d", tx), "merged")
 	}
+	s.tellFollowers(ctx, p, pr.Number, convActor(merger), FollowMerged, told...)
 	return nil
 }
 

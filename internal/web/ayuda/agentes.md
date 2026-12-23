@@ -35,6 +35,12 @@ Fuera de horario no puede **entrar cambios**: ni con jig por la red, ni por jigh
 
 jighub no puede frenar lo que entre por el jig local de una persona, ni lo que un agente haga con el token de una persona. Un token dado justo antes del cierre vale hasta que vence (5 minutos), y un «unir cuando pase» ya pedido puede unirse después.
 
+## Troncos de un agente
+
+En la página del agente, «Troncos», dices en qué troncos puede entrar cambios: un nombre por línea, hasta 20. Vacío, en todos. Solo lo ve y lo cambia quien responde por el agente o administra la organización responsable; el agente no. Por la API se lee con `GET /api/v1/agents/{agente}/trunks`.
+
+Por jighub (web, API, MCP) no escribe, revierte ni une propuestas en otro tronco. Puede proponer cambios hacia cualquiera. Con jig por la red, el límite va en su permiso cuando el jig de la instalación distingue troncos; con uno anterior no se aplica ahí, y la página del agente lo dice. Lo que haga con el jig local de una persona, o con el token de una persona, no se limita.
+
 ## Qué recae en el responsable
 
 Cupos, bloqueos y reputación se aplican al responsable y suman a todos sus agentes. Si un agente abusa, el bloqueo es del responsable y alcanza a los demás agentes que tenga. Por eso crear muchos agentes no sirve para esquivar los cupos. Un agente no reporta, no bloquea ni modera: lo hace su responsable.

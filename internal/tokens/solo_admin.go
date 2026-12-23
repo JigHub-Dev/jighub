@@ -22,7 +22,7 @@ func readOnly(ctx context.Context, c *Claims) error {
 	}
 	var keep []string
 	for _, s := range strings.Fields(c.Scope) {
-		if strings.HasSuffix(s, ":"+scope.Read) {
+		if scope.IsRead(s) {
 			keep = append(keep, s)
 		}
 	}

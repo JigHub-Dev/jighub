@@ -128,7 +128,7 @@ func (a *boardAPI) boardSchedule(w http.ResponseWriter, r *http.Request, c calle
 		limit = min(n, scheduleMax)
 	}
 	now := a.Boards.Today()
-	shown := d.Apply(boards.ParseFilter(q.Get("q"), d.Fields), now)
+	shown := d.Apply(a.Boards.CurrentNames(r.Context(), boards.ParseFilter(q.Get("q"), d.Fields)), now)
 	sch := boards.BuildSchedule(d.Items, shown, iter, start, date, now)
 
 	out := scheduleJSON{Items: []scheduleItemJSON{}, Milestones: []scheduleMilestoneJSON{},

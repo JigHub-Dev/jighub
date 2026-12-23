@@ -125,6 +125,9 @@ func noticeVerb(kind string) string {
 	case "stale":
 		return "avisa: sin actividad en"
 	}
+	if verb, ok := FollowVerb(kind); ok {
+		return verb
+	}
 	return "te pidió revisar"
 }
 
@@ -401,8 +404,14 @@ func (m *Mailer) compose(r *recipient, list []entry) (subject, body, unsubscribe
 		b.WriteString("Te llega porque alguien te invitó y espera tu respuesta.\n")
 	case len(cats) == 1 && cats[0] == CatExpiry:
 		b.WriteString("Te llega porque una credencial que administras está por caducar o acaba de hacerlo.\n")
+	case len(cats) == 1 && cats[0] == CatFollow:
+		b.WriteString("Te llega porque hubo novedades en algo que sigues.\n")
 	case slices.ContainsFunc(cats, func(c string) bool { return slices.Contains(PersonalCategories, c) }):
-		b.WriteString("Te llega porque te mencionaron, te respondieron, revisaron o unieron algo tuyo.\n")
+		b.WriteString("Te llega porque te mencionaron, te respondieron, revisaron o unieron algo tuyo")
+		if slices.Contains(cats, CatFollow) {
+			b.WriteString(", o hubo novedades en algo que sigues")
+		}
+		b.WriteString(".\n")
 	case slices.Contains(cats, CatDigest) && len(cats) == 1:
 		b.WriteString("Es un resumen que pediste. El resumen semanal de las cuentas que sigues solo llega si hubo algo.\n")
 	default:

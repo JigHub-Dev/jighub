@@ -137,7 +137,7 @@ func serve() error {
 			return err
 		}
 	}
-	if err := db.Migrate(ctx, pool); err != nil {
+	if err := db.Migrate(ctx, pool, pasosDeMigracion(cfg)...); err != nil {
 		return err
 	}
 	// El anuncio de «hay un proceso atendiendo» dura hasta que termina el drenado, no hasta la señal.
@@ -271,7 +271,7 @@ func serve() error {
 		jobs.WithMigrations(migrations), jobs.WithSecurityNotices(hub), jobs.WithQueueSweep(srv), jobs.WithAccessExpiry(srv.Accounts()), jobs.WithSpace(srv.Space()), jobs.WithPurge(srv.Conversation()), jobs.WithCopies(srv), jobs.WithAutoMerge(srv), jobs.WithSecrets(srv.Secrets()),
 		jobs.WithAutomations(srv.Automations()),
 		jobs.WithIssueExports(srv.IssueExports()), jobs.WithIssueLoads(srv.IssueLoads()), jobs.WithProjectExports(srv.ProjectExports()),
-		jobs.WithMaxImports(cfg.MaxImports), jobs.WithMaxIndexing(cfg.MaxIndexing),
+		jobs.WithMaxImports(cfg.MaxImports), jobs.WithMaxIndexing(cfg.MaxIndexing), jobs.WithFreezeSync(srv.Freeze()),
 		jobs.WithProjectOrgs(strings.TrimRight(cfg.BaseURL, "/")), jobs.WithPush(srv.Push()), jobs.WithAuditStreams(srv.AuditStreams()), jobs.WithOSV(osvSync), taskClock(srv),
 		jobs.WithUpdateCheck(cfg.UpdateCheckURL), adminAlerts(cfg, pool, q, mailer, srv))
 	if err != nil {
@@ -281,6 +281,7 @@ func serve() error {
 	// de webhook con el suyo.
 	srv.Webhooks().SetEnqueuer(jobs.WebhookQueue{Client: rc, Pool: pool})
 	go srv.Maintain(ctx)
+	go srv.RunTraffic(ctx) // en todos los procesos: cada uno vuelca las visitas que contó
 	vivoDone := make(chan struct{})
 	go func() { watcher.Run(ctx); close(vivoDone) }()
 	migrations.Enqueue = jobs.EnqueueMigration(rc)
@@ -381,7 +382,7 @@ func admin(args []string) error {
 				return err
 			}
 		}
-		return db.Migrate(ctx, pool)
+		return db.Migrate(ctx, pool, pasosDeMigracion(cfg)...)
 	}
 	if args[0] == "purgados-rehacer" { // la lista de lo eliminado se perdió o quedó cortada: se completa desde la base
 		n, aside, err := purgados.In(cfg.DataDir).Rebuild(ctx, store.New(pool))

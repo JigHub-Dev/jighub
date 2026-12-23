@@ -14,7 +14,7 @@ help:
 	@echo "make build   compila el binario en bin/jighub"
 	@echo "make gen     genera lo que no está en el tronco (templ, sqlc, CSS y JS)"
 	@echo "make check   compila y pasa go vet (lo que corre jig como check)"
-	@echo "make test    go test con la base jighub_test (pocas pruebas a la vez)"
+	@echo "make test    la batería completa (scripts/jig/bateria.sh; en la copia pública, go test con la base jighub_test)"
 	@echo "make db      crea el rol y las bases jighub_dev y jighub_test en el PostgreSQL local"
 	@echo "make enlace  emite un enlace de recuperación de un solo uso para el dueño"
 	@echo "make up      deploy/instalar.sh: todo en contenedores (ver docs/DESPLIEGUE.md)"
@@ -31,8 +31,9 @@ gen:
 check: gen
 	go build -p 3 ./... && go vet -p 3 ./...
 
-test: gen
-	JIGHUB_TEST_DATABASE_URL='$(TEST_DB)' go test -p 4 -count=1 ./...
+# La copia pública no lleva scripts/jig: allí solo hay go test.
+test:
+	@if [ -f scripts/jig/bateria.sh ]; then bash scripts/jig/bateria.sh; else $(MAKE) gen && JIGHUB_TEST_DATABASE_URL='$(TEST_DB)' go test -p 3 -count=1 ./...; fi
 
 # Recorrido completo (docs/PRUEBAS-E2E.md): usa ~/.jig/bin/jigd o JIGHUB_E2E_JIGD (con `jig` junto a él, o JIGHUB_E2E_JIG).
 e2e: gen

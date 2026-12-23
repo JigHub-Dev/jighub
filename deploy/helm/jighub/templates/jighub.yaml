@@ -49,6 +49,9 @@ spec:
             - { name: JIGHUB_DB_MAX_CONNS, value: {{ .Values.dbMaxConns | default 24 | int64 | quote }} }
             - { name: JIGHUB_IMPORT_DIR, value: /importaciones }
             - { name: JIGHUB_IMPORT_MAX_MB, value: {{ .Values.import.maxMB | int64 | quote }} }
+            {{- with .Values.landMaxMB }}
+            - { name: JIGHUB_LAND_MAX_MB, value: {{ . | int64 | quote }} }
+            {{- end }}
             - { name: JIGHUB_IMPORT_ALLOW_PRIVATE, value: {{ .Values.import.allowPrivate | toString | quote }} }
             - { name: JIGHUB_IMPORT_ALLOW_HTTP, value: {{ .Values.import.allowHttp | toString | quote }} }
             {{- with .Values.jighubTrustedProxies | default (ternary "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7" "" .Values.ingress.enabled) }}
@@ -84,6 +87,9 @@ spec:
             - { name: JIGD_JWKS_FETCH, value: "http://127.0.0.1:8080/.well-known/jwks.json" }
             - { name: JIGD_TRUSTED_PROXIES, value: {{ .Values.jigdTrustedProxies | default "" | quote }} }
             - { name: JIGHUB_IMPORT_DIR, value: /importaciones }
+            {{- with .Values.landMaxMB }}
+            - { name: JIGHUB_LAND_MAX_MB, value: {{ . | int64 | quote }} }
+            {{- end }}
           resources: {{ toYaml .Values.resources.jigd | nindent 12 }}
           securityContext: { allowPrivilegeEscalation: false, runAsNonRoot: true, runAsUser: 10001, capabilities: { drop: [ALL] } }
           volumeMounts:

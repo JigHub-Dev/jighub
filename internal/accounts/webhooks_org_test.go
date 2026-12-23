@@ -16,9 +16,9 @@ import (
 func TestWebhooksDeQuienDejaDeSerDuena(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	const insert = `INSERT INTO webhooks (org_id, name, url, secret_sealed, created_by) VALUES ($1, $2, $3, '\x01', $4)`
+	const insert = `INSERT INTO webhooks (org_id, name, url, url_host, secret_sealed, created_by) VALUES ($1, $2, $3, $5, '\x01', $4)`
 	for _, h := range [][2]string{{"nombre libre", "https://ejemplo.com/ruta-secreta?clave=consulta-secreta"}, {"otro", "https://usuario@otro.ejemplo.com/ruta-secreta"}} {
-		if _, err := e.pool.Exec(ctx, insert, e.org.ID, h[0], h[1], e.owner.ID); err != nil {
+		if _, err := e.pool.Exec(ctx, insert, e.org.ID, h[0], h[1], e.owner.ID, audit.Destination(h[1])); err != nil {
 			t.Fatal(err)
 		}
 	}

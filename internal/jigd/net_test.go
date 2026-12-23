@@ -427,6 +427,51 @@ func TestNetGitImportAsksAllAdmin(t *testing.T) {
 	}
 }
 
+// `git_push` pide `all:admin` como servicio, con el espejo y su carpeta, sin más argumentos que los suyos, y no se repite solo si
+// jigd contesta 401: con parte ya dentro, el mismo `base` parecería que el tronco avanzó por otro lado.
+func TestNetGitPushAsksAllAdminAndDoesNotRepeat(t *testing.T) {
+	var sent int
+	c, auth, srv := newNet(t, func(s *netServer, m *http.ServeMux) {
+		m.HandleFunc("POST /v1/git_push", func(w http.ResponseWriter, r *http.Request) {
+			sent++
+			if _, ok := s.check(w, r); !ok {
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"1","ok":true,"result":{"commits":1,"tx":2,"head":"b","entered":[]}}`))
+		})
+	})
+	id := uuid.New()
+	ctx := jigd.WithIdentity(jigd.WithMirror(context.Background(), id), jigd.Identity{Handle: "ana"})
+	dir := jigd.MirrorRepoDir("/importaciones", id)
+	srv.deny401 = 1
+	var e *jigd.Error
+	if _, err := c.GitPush(ctx, "pagos", dir, "b", "a"); !errors.As(err, &e) || e.Code != "Unauthenticated" {
+		t.Fatalf("un 401 llega como tal: %v", err)
+	}
+	if sent != 1 || len(auth.calls) != 1 {
+		t.Fatalf("no se repite: %d envíos, %d tokens", sent, len(auth.calls))
+	}
+	if _, err := c.GitPush(ctx, "pagos", dir, "b", "a"); err != nil {
+		t.Fatal(err)
+	}
+	if len(auth.calls) != 2 {
+		t.Fatalf("un token por petición: %+v", auth.calls)
+	}
+	got := auth.calls[1]
+	if got.Handle != "" || got.Scope != "project:pagos:admin all:admin" || got.GitImport != nil || got.GitPush == nil ||
+		got.GitPush.Mirror != id || got.GitPush.Gitdir != dir {
+		t.Fatalf("lo pedido al emisor: %+v %+v", got, got.GitPush)
+	}
+	for _, extra := range []string{"pull", "dry_run", "trunk"} {
+		if err := c.Call(ctx, "git_push", map[string]any{"project": "pagos", "gitdir": dir, extra: true}, nil); err == nil {
+			t.Errorf("git_push con «%s» no se envía", extra)
+		}
+	}
+	if len(auth.calls) != 2 {
+		t.Fatalf("se pidió un token para una petición que no se envía: %+v", auth.calls[2:])
+	}
+}
+
 // Lo que contesten jigd o un proxy puede repetir la cabecera con el token: no llega a ningún error.
 func TestAttackNetTokenNeverInErrors(t *testing.T) {
 	bodies := map[string]func(auth string) string{

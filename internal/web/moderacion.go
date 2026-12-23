@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/accounts"
+	"jighub/internal/antes"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
@@ -201,7 +202,7 @@ func (s *Server) reportCommentPost(w http.ResponseWriter, r *http.Request, ref P
 // commentAuthor es la cuenta de quien escribió un comentario; nil si no consta.
 func (s *Server) commentAuthor(ctx context.Context, c store.ConvComment) *uuid.UUID {
 	if c.AuthorID == nil && c.AuthorKind == "agent" { // un agente comenta por su nombre de jig: se busca su cuenta
-		if a, err := s.q.GetUserByHandleLower(ctx, c.AuthorName); err == nil {
+		if a, err := antes.User(ctx, s.q, c.AuthorName); err == nil {
 			return &a.ID
 		}
 	}

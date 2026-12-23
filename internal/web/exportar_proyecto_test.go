@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,8 +16,11 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"lukechampine.com/blake3"
 
+	"jighub/internal/jigd"
 	"jighub/internal/jobs"
+	"jighub/internal/projectexport"
 )
 
 const expBase = "/equipo/jig/ajustes/exportar"
@@ -24,19 +29,33 @@ const expBase = "/equipo/jig/ajustes/exportar"
 // y su dueña con la identidad recién confirmada.
 func exportEnv(t *testing.T) *env {
 	t.Helper()
-	e, _ := newDlEnv(t)
+	e, _ := exportEnvJig(t)
+	return e
+}
+
+func exportEnvJig(t *testing.T) (*env, *dlJigd) {
+	t.Helper()
+	e, d := newDlEnv(t)
 	rc, err := jobs.New(e.pl, e.q, nil, jobs.WithProjectExports(e.srv.ProjectExports()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.srv.SetJobs(rc)
 	e.sessionFor(t, mustUser(t, e, "ana").ID)
-	return e
+	return e, d
 }
+
+// conHistoria marca la casilla de la historia.
+var conHistoria = url.Values{"historia": {"1"}}
 
 func (e *env) pedirExportacion(t *testing.T) string {
 	t.Helper()
-	if w := e.post(t, expBase, url.Values{}, nil); w.Code != http.StatusSeeOther {
+	return e.pedirExportacionCon(t, url.Values{})
+}
+
+func (e *env) pedirExportacionCon(t *testing.T, form url.Values) string {
+	t.Helper()
+	if w := e.post(t, expBase, form, nil); w.Code != http.StatusSeeOther {
 		t.Fatalf("pedir: %d %s", w.Code, body(w))
 	}
 	id := e.lastID(t, "project_exports")
@@ -131,7 +150,7 @@ func TestExportarProyectoLoQueVaYLoQueNo(t *testing.T) {
 	e.sql(t, `INSERT INTO security_reports (project_id, reporter_name, title, body)
 		SELECT id, 'eva', 'fallo-sin-publicar', 'detalle-del-fallo' FROM projects WHERE slug = 'jig'`)
 
-	// La historia del código no va, y se dice con su orden antes de pedir el archivo.
+	// Este jigd no sabe entregar la historia: se dice, con su orden, antes de pedir el archivo.
 	var jigName string
 	if err := e.pl.QueryRow(context.Background(), `SELECT jigd_project FROM projects WHERE slug = 'jig'`).Scan(&jigName); err != nil {
 		t.Fatal(err)
@@ -187,7 +206,7 @@ func TestExportarProyectoLoQueVaYLoQueNo(t *testing.T) {
 	if err := json.Unmarshal([]byte(files["indice.json"]), &index); err != nil {
 		t.Fatal(err)
 	}
-	if index.History.Included || index.History.Command != command {
+	if index.History.Included || index.History.Command != command || !strings.Contains(files["LEEME.md"], "No se pidió") {
 		t.Errorf("indice.json: %+v", index.History)
 	}
 	for _, action := range []string{"project.export.requested", "project.export.ready", "project.export.downloaded"} {
@@ -214,7 +233,7 @@ func TestExportarProyectoSoloSuDueno(t *testing.T) {
 				t.Errorf("%s (%s) entra en %s", handle, role, path)
 			}
 		}
-		if w := e.post(t, expBase, url.Values{}, nil); w.Code == http.StatusSeeOther && w.Header().Get("Location") == expBase {
+		if w := e.post(t, expBase, conHistoria, nil); w.Code == http.StatusSeeOther && w.Header().Get("Location") == expBase {
 			t.Errorf("%s (%s) pide una exportación", handle, role)
 		}
 	}
@@ -239,6 +258,7 @@ func TestExportarProyectoSoloSuDueno(t *testing.T) {
 	var before, after int
 	_ = e.pl.QueryRow(context.Background(), `SELECT count(*) FROM project_exports`).Scan(&before)
 	e.post(t, expBase, url.Values{}, nil)
+	e.post(t, expBase, conHistoria, nil)
 	_ = e.pl.QueryRow(context.Background(), `SELECT count(*) FROM project_exports`).Scan(&after)
 	if before != after {
 		t.Error("sin confirmar se anotó un pedido")
@@ -338,5 +358,185 @@ func TestExportarProyectoCuentaEnElEspacio(t *testing.T) {
 	}
 	if held() != 0 {
 		t.Error("borrado el archivo, sigue apartado su sitio")
+	}
+}
+
+// bundleDeJuguete contesta `git_bundle` de una vez, como jig cuando todo cabe en un trozo.
+func bundleDeJuguete(data []byte) func(map[string]any) (any, *jigd.Error) {
+	sum := blake3.Sum256(data)
+	return func(args map[string]any) (any, *jigd.Error) {
+		if args["project"] == nil {
+			return nil, &jigd.Error{Code: "InvalidArgument", Message: "falta el argumento 'project'"}
+		}
+		return map[string]any{"project": "jig", "tip": 2, "base": 0, "ref": "refs/heads/main", "head_commit": strings.Repeat("a", 40),
+			"base_commit": nil, "size": len(data), "hash": hex.EncodeToString(sum[:]), "offset": 0, "length": len(data), "eof": true,
+			"content_base64": base64.StdEncoding.EncodeToString(data)}, nil
+	}
+}
+
+func TestExportarProyectoConLaHistoria(t *testing.T) {
+	e, d := exportEnvJig(t)
+	d.bundle = bundleDeJuguete([]byte("# v2 git bundle de prueba"))
+	page := expect(t, e.get(t, expBase), 200, "Incluir la historia del código", "Lleva los correos de las firmas", `name="historia" value="1"`)
+	if strings.Contains(page, "La historia del código no va") {
+		t.Error("la página avisa de que la historia no va")
+	}
+	if strings.Contains(page, `name="historia" value="1" checked`) {
+		t.Error("la casilla de la historia viene marcada")
+	}
+	files := e.bajarExportacion(t, e.pedirExportacionCon(t, conHistoria))
+	if files["historia.bundle"] != "# v2 git bundle de prueba" {
+		t.Errorf("historia.bundle: %q", files["historia.bundle"])
+	}
+	for _, said := range []string{"git clone -b main historia.bundle jig-git", "hasta @2", "Lleva los correos de las firmas"} {
+		if !strings.Contains(files["LEEME.md"], said) {
+			t.Errorf("el índice no dice %q:\n%s", said, files["LEEME.md"])
+		}
+	}
+	if strings.Contains(files["LEEME.md"], "no va:") || strings.Contains(files["LEEME.md"], "jig git export") {
+		t.Errorf("con historia sobra el aviso:\n%s", files["LEEME.md"])
+	}
+}
+
+// Si jig se niega o la historia no cabe, el resto del zip sale igual y se dice por qué.
+func TestExportarProyectoSinLaHistoria(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name, reason, said string
+		max                int64
+	}{
+		{"rutas privadas", "private_paths", "[export] private, y jig no deja salir", 0},
+		{"contenido privado", "private_content", "reglas de exportación del servidor", 0},
+		{"no cabe", "", "lo más que cabe", 4},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, d := exportEnvJig(t)
+			ok := bundleDeJuguete([]byte("# v2 git bundle de prueba"))
+			d.bundle = func(args map[string]any) (any, *jigd.Error) {
+				if args["project"] != nil && c.reason != "" {
+					return nil, &jigd.Error{Code: "Forbidden", Message: "no sale", Details: json.RawMessage(`{"reason":"` + c.reason + `"}`)}
+				}
+				return ok(args)
+			}
+			svc := e.srv.ProjectExports()
+			if c.max > 0 {
+				svc.Max = projectexport.DefaultLimits
+				svc.Max.HistoryBytes = c.max
+			}
+			if w := e.post(t, expBase, conHistoria, nil); w.Code != http.StatusSeeOther {
+				t.Fatalf("pedir: %d %s", w.Code, body(w))
+			}
+			id := e.lastID(t, "project_exports")
+			if err := svc.Run(ctx, uuid.MustParse(id)); err != nil {
+				t.Fatal(err)
+			}
+			files := e.bajarExportacion(t, id)
+			if _, ok := files["historia.bundle"]; ok {
+				t.Error("va historia.bundle")
+			}
+			if _, ok := files["codigo/README.md"]; !ok {
+				t.Error("falta el resto del zip")
+			}
+			for _, said := range []string{"La historia del código no va", c.said, "jig git export --project "} {
+				if !strings.Contains(files["LEEME.md"], said) {
+					t.Errorf("el índice no dice %q:\n%s", said, files["LEEME.md"])
+				}
+			}
+			expect(t, e.get(t, expBase), 200, "La historia del código no va: ")
+		})
+	}
+}
+
+// Las discusiones y las tarjetas de tablero van; lo oculto y lo de otros proyectos, no.
+func TestExportarProyectoDiscusionesYTableros(t *testing.T) {
+	e := exportEnv(t)
+	if w := e.post(t, "/equipo/jig/issues", url.Values{"titulo": {"issue-en-tablero"}, "body": {"cuerpo"}, "plantilla": {"-"}, "tipo": {"issue"}}, nil); w.Code != http.StatusSeeOther {
+		t.Fatalf("abrir el issue: %d %s", w.Code, body(w))
+	}
+	e.sql(t, `INSERT INTO discussion_categories (project_id, slug, name, kind) SELECT id, 'ideas', 'Ideas', 'general' FROM projects WHERE slug = 'jig'
+		ON CONFLICT DO NOTHING`)
+	for _, d := range []struct {
+		n      int
+		title  string
+		hidden bool
+	}{{1, "discusion-visible", false}, {2, "discusion-oculta", true}} {
+		e.sql(t, `INSERT INTO discussions (project_id, number, category_id, title, author_name, hidden)
+			SELECT c.project_id, $1, c.id, $2, 'ana', $3 FROM discussion_categories c JOIN projects p ON p.id = c.project_id
+			WHERE p.slug = 'jig' AND c.slug = 'ideas'`, d.n, d.title, d.hidden)
+	}
+	for _, c := range []struct{ key, role, text string }{
+		{"1", "description", "texto-de-la-discusion"}, {"1", "comment", "respuesta-visible"},
+		{"1", "comment", "respuesta-moderada"}, {"2", "description", "texto-de-la-oculta"},
+	} {
+		e.sql(t, `INSERT INTO conv_comments (project_id, subject_kind, subject_key, role, author_kind, author_name, body)
+			SELECT id, 'discussion', $1, $2, 'user', 'ana', $3 FROM projects WHERE slug = 'jig'`, c.key, c.role, c.text)
+	}
+	e.sql(t, `INSERT INTO conv_moderation (project_id, subject_kind, subject_key, kind, comment_id, reason, by_name)
+		SELECT project_id, subject_kind, subject_key, 'hidden', id, 'spam', 'ana' FROM conv_comments WHERE body = 'respuesta-moderada'`)
+
+	// Un tablero con la tarjeta de este proyecto, la de otro y un borrador.
+	e.sql(t, `INSERT INTO projects (org_id, slug, name, jigd_project, visibility)
+		SELECT id, 'otro', 'otro', 'otro', 'private' FROM organizations WHERE slug = 'equipo'`)
+	e.sql(t, `INSERT INTO issues (project_id, number, title, author_kind, author_name)
+		SELECT id, 1, 'tarjeta-de-otro-proyecto', 'user', 'ana' FROM projects WHERE slug = 'otro'`)
+	e.sql(t, `INSERT INTO boards (org_id, number, title, description, created_by_name)
+		SELECT id, 7, 'Plan', 'descripcion-del-tablero', 'ana' FROM organizations WHERE slug = 'equipo'`)
+	e.sql(t, `INSERT INTO board_items (board_id, project_id, issue_number, position, added_by)
+		SELECT b.id, p.id, 1, 1024, 'ana' FROM boards b, projects p WHERE b.number = 7 AND p.slug IN ('jig', 'otro')`)
+	e.sql(t, `INSERT INTO board_items (board_id, title, position, added_by) SELECT id, 'borrador-de-tarjeta', 2048, 'ana' FROM boards WHERE number = 7`)
+
+	id := e.pedirExportacion(t)
+	files := e.bajarExportacion(t, id)
+	for _, name := range []string{"discusiones/categorias.json", "discusiones/1/discusion.json", "discusiones/1/comentarios.jsonl", "tableros/7.json"} {
+		if _, ok := files[name]; !ok {
+			t.Errorf("falta %s", name)
+		}
+	}
+	all := strings.Builder{}
+	for name, content := range files {
+		all.WriteString(name + "\n" + content + "\n")
+	}
+	for _, want := range []string{"discusion-visible", "texto-de-la-discusion", "respuesta-visible"} {
+		if !strings.Contains(all.String(), want) {
+			t.Errorf("debería ir %q", want)
+		}
+	}
+	for _, no := range []string{"discusion-oculta", "texto-de-la-oculta", "respuesta-moderada", "tarjeta-de-otro-proyecto", "borrador-de-tarjeta", "descripcion-del-tablero"} {
+		if strings.Contains(all.String(), no) {
+			t.Errorf("no puede ir %q", no)
+		}
+	}
+	if !strings.Contains(files["tableros/7.json"], "issue-en-tablero") {
+		t.Errorf("falta la tarjeta: %s", files["tableros/7.json"])
+	}
+	for _, said := range []string{"Discusiones ocultas, que no van: 1.", "Comentarios de discusiones ocultos por moderación, que van sin texto: 1.", "las tarjetas de otros proyectos"} {
+		if !strings.Contains(files["LEEME.md"], said) {
+			t.Errorf("el índice no dice %q:\n%s", said, files["LEEME.md"])
+		}
+	}
+	// Ocultar una discusión después caduca el archivo ya preparado.
+	e.sql(t, `UPDATE discussions SET hidden = true WHERE title = 'discusion-visible'`)
+	if got := e.estadoDeExportacion(t, id); got != "expired" {
+		t.Errorf("tras ocultar la discusión: %s", got)
+	}
+}
+
+// Sin marcar la casilla no se pide la historia a jig ni va en el zip.
+func TestExportarProyectoLaHistoriaSePideAparte(t *testing.T) {
+	e, d := exportEnvJig(t)
+	ok := bundleDeJuguete([]byte("# v2 git bundle de prueba"))
+	asked := 0
+	d.bundle = func(args map[string]any) (any, *jigd.Error) {
+		if args["project"] != nil {
+			asked++
+		}
+		return ok(args)
+	}
+	files := e.bajarExportacion(t, e.pedirExportacion(t))
+	if _, ok := files["historia.bundle"]; ok || asked != 0 {
+		t.Errorf("sin pedirla va la historia (%d peticiones a jig)", asked)
+	}
+	if !strings.Contains(files["LEEME.md"], "No se pidió") {
+		t.Errorf("el índice no dice que no se pidió:\n%s", files["LEEME.md"])
 	}
 }

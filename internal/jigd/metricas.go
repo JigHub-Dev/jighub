@@ -25,6 +25,9 @@ func (c *Client) Call(ctx context.Context, op string, args map[string]any, out a
 	if err := admit(ctx, op, args); err != nil {
 		return err
 	}
+	if err := c.trunkGate(ctx, op, args); err != nil {
+		return err
+	}
 	if err := c.reviewGate(ctx, op, args); err != nil {
 		return err
 	}
@@ -40,7 +43,7 @@ func (c *Client) Call(ctx context.Context, op string, args map[string]any, out a
 		return c.call(ctx, op, args, out) // la rechaza sin tocar la red; no se mide
 	}
 	start := time.Now()
-	err := c.call(ctx, op, args, out)
+	err := frozenRefusal(c.call(ctx, op, args, out))
 	if op == "project_delete" && err == nil {
 		c.Forget()
 	}

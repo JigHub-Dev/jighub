@@ -271,6 +271,10 @@ func (s *Service) moveProject(ctx context.Context, c Caller, p store.Project, de
 		if err := q.MoveIssueTypesToOrg(in, store.MoveIssueTypesToOrgParams{OrgID: to.ID, ProjectID: cur.ID}); err != nil {
 			return err
 		}
+		// De dónde llegaban las visitas era cosa de la dueña de antes: las cifras pasan con el proyecto, los dominios no.
+		if err := q.DeleteTrafficReferrers(in, cur.ID); err != nil {
+			return err
+		}
 		if out, err = q.GetProjectByID(in, cur.ID); err != nil {
 			return err
 		}

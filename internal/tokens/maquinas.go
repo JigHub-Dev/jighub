@@ -40,13 +40,13 @@ func (e *Exchanger) Audience(requested string) (string, bool) {
 // ProjectScopes es lo que el actor puede hacer ahora mismo en cada proyecto de jig, con el formato de jigd. Sin alcances
 // `all:`: una máquina nunca los lleva. Un proyecto ajeno solo entra si la sesión lo eligió por su nombre.
 func (e *Exchanger) ProjectScopes(ctx context.Context, actor authz.Actor) ([]string, error) {
-	return e.scopesFor(ctx, actor, false, nil)
+	return e.scopesFor(ctx, actor, false, nil, nil)
 }
 
 // ProjectCap es el tope de quien aprueba la sesión de un agente: todo lo que puede, también en lo ajeno. No se
 // emite tal cual, se cruza con lo del agente.
 func (e *Exchanger) ProjectCap(ctx context.Context, actor authz.Actor) ([]string, error) {
-	return e.scopesFor(ctx, actor, false, func(string) bool { return true })
+	return e.scopesFor(ctx, actor, false, func(string) bool { return true }, nil)
 }
 
 // AccountToken firma un token de acceso de 5 minutos a nombre de una cuenta (persona o agente), ligado a la clave `jkt`.

@@ -221,6 +221,13 @@ func (b *Received) Close() (err error) {
 	return err
 }
 
+type graceKey struct{}
+
+// WithBodyGraceForTest cambia, en lo que se reciba con ctx, la espera antes de exigir ritmo: las pruebas no aguardan la de verdad.
+func WithBodyGraceForTest(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, graceKey{}, d)
+}
+
 // Receive lee body entero sin apartar memoria de Heavy. ctx dice de quién es (ver Who) y length lo que declara medir
 // (Content-Length; -1 si no se sabe). El tope de tamaño lo pone quien llama (http.MaxBytesReader). Sin sitio para recibirlo
 // devuelve *MemoryError sin leer nada; quien envía demasiado despacio recibe ErrSlowBody o el error de plazo de la conexión.
@@ -230,6 +237,10 @@ func Receive(ctx context.Context, w http.ResponseWriter, length int64, body io.R
 		declared = unknownBody
 	}
 	rc := http.NewResponseController(w)
+	grace := bodyGrace
+	if d, ok := ctx.Value(graceKey{}).(time.Duration); ok {
+		grace = d
+	}
 	refuse := func(err error) error {
 		w.Header().Set("Connection", "close")                   // no se va a leer lo que manda
 		_ = rc.SetReadDeadline(time.Now().Add(5 * time.Second)) // ni se le espera al cerrar
@@ -248,7 +259,7 @@ func Receive(ctx context.Context, w http.ResponseWriter, length int64, body io.R
 		}
 		_ = rc.SetReadDeadline(time.Time{}) // lo que sigue no tiene plazo de lectura; lo que falló lo conserva
 	}()
-	r := &pacedBody{r: body, start: time.Now(), deadline: rc.SetReadDeadline}
+	r := &pacedBody{r: body, start: time.Now(), grace: grace, deadline: rc.SetReadDeadline}
 	received := func(src io.Reader, size int64, file *os.File) *Received {
 		ok = true
 		held.arrive(size, file == nil)
@@ -282,13 +293,14 @@ func Receive(ctx context.Context, w http.ResponseWriter, length int64, body io.R
 type pacedBody struct {
 	r        io.Reader
 	start    time.Time
+	grace    time.Duration
 	n        int64
 	deadline func(time.Time) error
 }
 
 func (p *pacedBody) Read(b []byte) (int, error) {
 	now := time.Now()
-	due := p.start.Add(min(bodyGrace+time.Duration(p.n/bodyMinRate)*time.Second, bodyTotalTime))
+	due := p.start.Add(min(p.grace+time.Duration(p.n/bodyMinRate)*time.Second, bodyTotalTime))
 	if !now.Before(due) {
 		return 0, ErrSlowBody
 	}

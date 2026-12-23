@@ -86,6 +86,7 @@ func (fichaFija) Token(context.Context, jigd.TokenRequest) (string, time.Time, e
 type respuesta struct {
 	status int
 	body   string
+	tras   <-chan struct{} // si no es nil, no se contesta hasta que se cierre
 }
 
 // flujoDeJuguete contesta cada conexión con la siguiente respuesta de la lista (un 200 se cierra al terminar de escribirla; sin
@@ -108,6 +109,13 @@ func flujoDeJuguete(t *testing.T, respuestas []respuesta) (*jigd.Client, chan st
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
 			return
+		}
+		if next.tras != nil {
+			select {
+			case <-next.tras:
+			case <-r.Context().Done():
+				return
+			}
 		}
 		w.WriteHeader(next.status)
 		_, _ = io.WriteString(w, next.body)
@@ -143,13 +151,15 @@ func aguarda(t *testing.T, caso string, cond func() bool) {
 // Al conectar sin cursor cada proyecto relee su estado; tras un corte se retoma con el cursor, sin releer los callados; con un
 // cursor que jig ya no admite se vuelve a empezar y todos releen.
 func TestFollowAllResumesAndReloads(t *testing.T) {
+	// El 503 y el 400 no se contestan hasta haber mirado lo que dejó la respuesta anterior: así nada depende de cuánto espere.
+	mirado1, mirado2 := make(chan struct{}), make(chan struct{})
 	c, cursors := flujoDeJuguete(t, []respuesta{
-		{200, "id: v3.1\n\nid: v3.2\nevent: land_entered\ndata: {\"project\":\"a\",\"type\":\"land_entered\"}\n\n"},
-		{503, "no"},
-		{200, "id: v3.2\n\nid: v3.3\nevent: folder_snapshot\ndata: {\"project\":\"a\",\"type\":\"folder_snapshot\"}\n\n"},
-		{400, `{"ok":false,"error":{"code":"InvalidArgument","message":"el cursor no sirve","details":{"reason":"cursor_unusable"}}}`},
+		{200, "id: v3.1\n\nid: v3.2\nevent: land_entered\ndata: {\"project\":\"a\",\"type\":\"land_entered\"}\n\n", nil},
+		{503, "no", mirado1},
+		{200, "id: v3.2\n\nid: v3.3\nevent: folder_snapshot\ndata: {\"project\":\"a\",\"type\":\"folder_snapshot\"}\n\n", nil},
+		{400, `{"ok":false,"error":{"code":"InvalidArgument","message":"el cursor no sirve","details":{"reason":"cursor_unusable"}}}`, mirado2},
 	})
-	w := &Watcher{JD: c}
+	w := &Watcher{JD: c, StreamBackoff: time.Millisecond}
 	a, quiet := apunta(w, "a"), apunta(w, "callado")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -168,6 +178,7 @@ func TestFollowAllResumesAndReloads(t *testing.T) {
 	if k, full := a.despertado(w); !k || !full {
 		t.Fatalf("a: %v %v", k, full)
 	}
+	close(mirado1)
 	if got := siguiente(t, cursors); got != "v3.2" { // tras el 503 el cursor es el mismo
 		t.Fatalf("retoma en %q", got)
 	}
@@ -180,6 +191,7 @@ func TestFollowAllResumesAndReloads(t *testing.T) {
 	if k, full := quiet.despertado(w); k || full {
 		t.Fatalf("retomar no relee a los callados: %v %v", k, full)
 	}
+	close(mirado2)
 	if got := siguiente(t, cursors); got != "" {
 		t.Fatalf("con un cursor que no sirve se empieza de cero: %q", got)
 	}
@@ -213,13 +225,13 @@ func (r *registro) String() string {
 
 // Con un jigd anterior a `all=1` se dice al conectar, como error y con lo que hay que hacer, y los bucles siguen sondeando.
 func TestFollowAllSaysSoWhenJigdIsTooOld(t *testing.T) {
-	old := respuesta{400, `{"ok":false,"error":{"code":"InvalidArgument","message":"falta el parámetro project"}}`}
+	old := respuesta{400, `{"ok":false,"error":{"code":"InvalidArgument","message":"falta el parámetro project"}}`, nil}
 	c, cursors := flujoDeJuguete(t, []respuesta{old, old})
 	out := &registro{}
 	before := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(out, nil)))
 	defer slog.SetDefault(before)
-	w := &Watcher{JD: c}
+	w := &Watcher{JD: c, StreamBackoff: time.Millisecond}
 	a := apunta(w, "a")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

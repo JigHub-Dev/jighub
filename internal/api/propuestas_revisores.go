@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/antes"
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/proposals"
@@ -90,7 +91,7 @@ func (a *API) reviewerUser(ctx context.Context, name string) (store.User, bool, 
 	if handle == "" {
 		return store.User{}, false, nil
 	}
-	u, err := a.d.Q.GetUserByHandle(ctx, handle)
+	u, err := antes.User(ctx, a.d.Q, handle) // también con su nombre de antes
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.User{}, false, nil
 	}

@@ -14,7 +14,7 @@ import (
 var Scoped = []string{
 	"agent_questions", "api_usage",
 	"analysis_alerted", "analysis_coverage", "analysis_dismissal", "analysis_finding", "analysis_report", "analysis_settings",
-	"account_import_repos", "account_imports", "app_installations", "appeals", "audit_events", "audit_stream_queue", "audit_streams", "automation_rules", "automation_runs", "blame_cache", "change_authorship", "change_marks", "board_fields", "board_items", "board_iterations", "board_numbers",
+	"account_import_repos", "account_imports", "api_token_org_cuts", "app_installations", "appeals", "audit_events", "audit_stream_queue", "audit_streams", "automation_rules", "automation_runs", "blame_cache", "change_authorship", "change_marks", "board_fields", "board_items", "board_iterations", "board_numbers",
 	"board_options", "board_rules", "board_user_views", "board_values", "board_view_defaults", "board_views", "boards", "change_check_history", "change_checks",
 	"code_file", "code_index_state", "collection_items", "collections", "deleted_backups", "deps_alert", "deps_file", "deps_package", "deps_state", "conv_comments", "conv_events", "conv_links",
 	"conv_moderation", "conv_notices", "conv_reactions", "conv_refs", "conv_revisions", "conv_subscriptions",
@@ -23,7 +23,7 @@ var Scoped = []string{
 	"issue_exports", "project_exports", "issue_file_imports", "issue_filter_alerts", "issue_images", "issue_filters",
 	"discussion_import_comments", "discussion_imports", "issue_import_comments", "issue_import_people", "issue_imports", "issue_land_links", "issue_parents", "issue_scan_state", "issue_transfers", "issue_types", "issue_types_seeded", "issues", "jig_name_links",
 	"label_applications", "label_merges", "leaked_secrets", "secret_scan_state", "secret_settings", "labels", "labels_seeded", "land_check_skips", "land_clashes", "land_reviews", "migration_notes", "migration_steps",
-	"migrations", "milestones", "notifications", "org_autolinks", "org_blocks", "org_design_images", "org_designs", "org_discussions", "org_domains", "org_invitations", "org_member_invites", "org_members", "org_networks", "org_quota_overrides", "org_rules",
+	"migrations", "milestones", "notifications", "org_autolinks", "org_blocks", "org_design_images", "org_designs", "org_discussions", "org_domains", "org_token_policy_since", "org_invitations", "org_member_invites", "org_members", "org_networks", "org_quota_overrides", "org_rules",
 	"oauth_org_apps", "org_new_project_settings", "org_properties", "project_property_values", "project_autolinks", "project_own_labels", "oauth_org_requests", "oauth_org_settings", "org_subscriptions", "package_files", "package_numbers", "package_tags", "package_versions", "packages", "path_current", "path_touch", "path_watches", "profile_pins", "project_blocks", "project_conduct", "project_covers", "project_deploy_keys", "project_facets", "project_figures", "project_gallery", "project_import_authors", "project_import_writes",
 	"project_imports", "project_interaction", "project_lists", "project_mirror_runs", "project_mirrors", "project_numbers", "project_push_mirrors", "project_redirects", "project_reservations", "project_roles", "project_rules", "project_sites", "project_templates",
 	"project_storage", "storage_holds", "project_subscriptions", "project_transfer_requests", "projects", "proposal_auto_merges", "proposal_changes", "proposal_checks", "proposal_review_requests", "proposal_revisions",
@@ -31,7 +31,7 @@ var Scoped = []string{
 	"release_attachments", "release_downloads", "release_watches", "releases", "reports", "review_requests", "runner_projects", "runners", "sanctions", "security_report_messages", "security_reports", "scim_bajas", "scim_resources", "scim_team_pending",
 	"snippet_comments", "snippet_versions", "snippets",
 	"scim_tokens", "source_commits", "sponsor_profiles", "sponsor_tiers", "sponsorships", "sso_connections", "sso_saml_assertions", "sso_token_authorizations", "stars", "symbol_def",
-	"symbol_file", "task_accepts", "task_marks", "task_run_files", "task_run_log", "task_runs", "task_secret_runners", "task_secrets", "team_join_requests", "team_members", "teams", "trunk_counts", "trunk_index", "trunk_index_state", "trunk_notes", "trunk_owners", "trunk_settings",
+	"symbol_file", "task_accepts", "task_marks", "task_run_files", "task_run_log", "task_runs", "task_secret_runners", "task_secrets", "team_join_requests", "team_members", "teams", "traffic_days", "traffic_items", "trunk_counts", "trunk_index", "trunk_index_state", "trunk_notes", "trunk_owners", "trunk_settings",
 	"freeze_passes", "freeze_windows", "trust_policies", "trust_token_uses", "upstream_pulls", "verify_runs", "webhook_deliveries", "webhooks",
 	"deployment_events", "deployments", "environment_deployers", "environments",
 	"wiki_aliases", "wiki_images", "wiki_pages", "wiki_revisions", "wiki_settings",
@@ -40,12 +40,12 @@ var Scoped = []string{
 // Global son las tablas de la instalación, de una persona o de varias organizaciones a la vez: no tienen `org_id` y no
 // llevan política. docs/diseno/RLS-INVENTARIO.md dice por qué cada una es global.
 var Global = []string{
-	"event_marks", "jig_pending_closes", "jig_visibility_turns", "storage_alerts", "storage_grants", "agent_backings", "agent_grants", "agent_limits", "agent_hours", "project_creations", "proposal_attempts", "project_text", "purged_log", "text_writes", "account_emails", "account_suspensions", "terms_acceptances", "api_tokens", "auth_ceremonies", "auth_throttle", "device_code_attempts", "device_codes", "dpop_proofs", "email_authorship_optouts", "email_codes", "email_confirmations", "follows", "topic_follows", "former_security_addresses", "identities", "instance_settings", "known_devices", "login_alerts", "mail_days", "moderation_actions", "muted_agents", "notice_sends",
+	"event_marks", "jig_pending_closes", "jig_visibility_turns", "storage_alerts", "storage_grants", "agent_backings", "agent_grants", "agent_limits", "agent_hours", "agent_trunks", "project_creations", "proposal_attempts", "project_text", "purged_log", "text_writes", "account_emails", "account_suspensions", "terms_acceptances", "api_tokens", "auth_ceremonies", "auth_throttle", "device_code_attempts", "device_codes", "dpop_proofs", "email_authorship_optouts", "email_codes", "email_confirmations", "follows", "topic_follows", "former_security_addresses", "identities", "instance_settings", "known_devices", "login_alerts", "mail_days", "moderation_actions", "muted_agents", "notice_sends",
 	"app_listings", "app_screenshots", "app_withdrawals", "avatars", "oauth_apps", "oauth_codes", "org_origins", "osv_affected", "osv_sync", "oauth_grants", "oauth_tokens", "notification_prefs", "organizations", "plans", "profile_design_images", "profile_designs", "profile_links", "profile_status", "project_list_items",
 	"member_invites_sent", "team_mention_sends", "recovery_codes", "reputation", "reputation_marks", "saved_replies", "second_factor_challenges", "security_mails", "sessions", "signing_keys",
 	"mail_retries", "mail_suppressed",
 	"push_devices",
-	"topic_info", "user_blocks", "user_handles", "user_totp", "users", "webauthn_credentials",
+	"renamed_names", "topic_info", "user_blocks", "user_handles", "user_totp", "users", "webauthn_credentials",
 	"service_incidents", "service_incident_updates",
 	"instance_announcement",
 	"status_subscribers", "status_subscription_requests", "status_mail_queue",

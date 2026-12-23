@@ -14,6 +14,9 @@ templ statsPage(vm StatsVM) {
 				<div>
 					<h1>Estadísticas</h1>
 					<p>El tronco visto en el tiempo: cuánto estuvo en verde, qué se revirtió, cuánto tardó en recuperarse y qué pruebas fallan. Son hechos del tronco, no una puntuación.</p>
+					if vm.CanSettings {
+						<p><a href={ templ.SafeURL(vm.Proj.Base() + "/trafico") }>Tráfico: visitas a las páginas del proyecto</a></p>
+					}
 				</div>
 				<nav class="rango" aria-label="Rango de días">
 					for _, r := range vm.Rangos {

@@ -75,7 +75,7 @@ func (a *boardAPI) boardCharts(w http.ResponseWriter, r *http.Request, c caller)
 		return
 	}
 	now := a.Boards.Today()
-	items := d.Apply(boards.ParseFilter(text, d.Fields), now)
+	items := d.Apply(a.Boards.CurrentNames(r.Context(), boards.ParseFilter(text, d.Fields)), now)
 
 	by := strings.TrimSpace(q.Get("by"))
 	if by == "" {

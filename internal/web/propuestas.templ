@@ -771,6 +771,7 @@ templ propSummaryView(vm PropVM) {
 		<div class="cambio-col">
 			@labelsPanel(vm.CV)
 			@propReviewersPanel(vm)
+			@propFollowPanel(vm)
 			@linksPanel(vm.CV)
 			@ui.Panel(ui.PanelProps{Title: "Archivos que toca", Actions: propFilesAction(vm)}) {
 				<ul class="tocados" role="list">

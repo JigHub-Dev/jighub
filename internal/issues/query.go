@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/antes"
 	"jighub/internal/conv"
 	"jighub/internal/labels"
 	"jighub/internal/store"
@@ -461,6 +462,27 @@ func Scope(ps []conv.Project, q Query) []conv.Project {
 	return out
 }
 
+// CurrentNames pone en los filtros que nombran a alguien (autor, asignado, menciona, comenta, participa) el nombre que su
+// cuenta tiene hoy: una búsqueda o una vista guardada con el de antes no se queda vacía. q es una copia, y sus listas también.
+func CurrentNames(ctx context.Context, qr store.Querier, q Query) Query {
+	if q.TooBig {
+		return q
+	}
+	now := func(v string) string { return antes.Now(ctx, qr, v) }
+	q.Author, q.Assignee, q.Mentions = now(q.Author), now(q.Assignee), now(q.Mentions)
+	q.Commenter, q.Involves = now(q.Commenter), now(q.Involves)
+	all := func(vs []string) []string {
+		var out []string
+		for _, v := range vs {
+			out = append(out, now(v))
+		}
+		return out
+	}
+	q.Authors, q.Assignees = all(q.Authors), all(q.Assignees)
+	q.NotAuthors, q.NotAssignees = all(q.NotAuthors), all(q.NotAssignees)
+	return q
+}
+
 // Resolve cambia `yo`/`me` por el nombre de quien mira donde se nombra a alguien (la búsqueda «lo mío» de `/issues`).
 func (q Query) Resolve(me string) Query {
 	self := func(v string) string {
@@ -614,6 +636,9 @@ func (s *Service) decorate(ctx context.Context, ps []conv.Project, rows []store.
 // que `menciona:` no existe o la búsqueda pasa de MaxValues). Las etiquetas y el hito se comparan por nombre en la propia consulta, así que valen igual en un
 // proyecto que en varios.
 func (s *Service) params(ctx context.Context, ps []conv.Project, q Query) (store.ListIssuesParams, bool, error) {
+	// Si los fijados van arriba se decide con lo que se escribió, no con los nombres ya cambiados.
+	plain := q.Sort == "" && (q.String() == "is:open" || q.String() == "")
+	q = CurrentNames(ctx, s.q, q)
 	pr := store.ListIssuesParams{
 		State: q.State, Reason: q.Reason, Kind: q.Kind, TypeName: q.TypeName, Status: q.Status, Author: q.Author, AuthorKind: q.AuthorKind,
 		Milestone: q.Milestone, Assignee: q.Assignee, AssigneeKind: q.AssigneeKind, NoLabel: q.NoLabel, Text: q.Text, Sort: q.Sort,
@@ -621,7 +646,7 @@ func (s *Service) params(ctx context.Context, ps []conv.Project, q Query) (store
 		LabelNames: append([]string{}, q.Labels...), ProjectIds: make([]uuid.UUID, 0, len(ps)), MaxRows: PerPage,
 		Parent: int32(q.Parent), NoParent: q.NoParent, Children: q.Children, Blocked: q.Blocked, PinnedOnly: q.Pinned,
 		// Los fijados van arriba solo en la lista sin filtros: con una búsqueda, el orden es el de la búsqueda.
-		PinnedFirst: len(ps) == 1 && q.Sort == "" && (q.String() == "is:open" || q.String() == ""),
+		PinnedFirst: len(ps) == 1 && plain,
 		AnyLabels:   append([]string{}, q.AnyLabels...), AnyAuthors: lowered(q.Authors), NotAuthors: lowered(q.NotAuthors),
 		AnyAssignees: lowered(q.Assignees), NotAssignees: lowered(q.NotAssignees), NotMilestones: lowered(q.NotMilestones),
 		CreatedFrom: stamp(q.Created.From), CreatedTo: stamp(q.Created.To), UpdatedFrom: stamp(q.Updated.From),

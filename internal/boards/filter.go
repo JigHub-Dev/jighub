@@ -1,6 +1,7 @@
 package boards
 
 import (
+	"context"
 	"slices"
 	"sort"
 	"strconv"
@@ -140,6 +141,13 @@ func (f Filter) ResolveMe(me string) Filter {
 	}
 	f.Query.Authors, f.Query.Assignees = all(f.Query.Authors), all(f.Query.Assignees)
 	f.Query.NotAuthors, f.Query.NotAssignees = all(f.Query.NotAuthors), all(f.Query.NotAssignees)
+	return f
+}
+
+// CurrentNames cambia en el filtro los nombres de antes por los de hoy (issues.CurrentNames): una vista guardada no se queda
+// vacía porque alguien cambió de nombre.
+func (s *Service) CurrentNames(ctx context.Context, f Filter) Filter {
+	f.Query = issues.CurrentNames(ctx, s.q, f.Query)
 	return f
 }
 

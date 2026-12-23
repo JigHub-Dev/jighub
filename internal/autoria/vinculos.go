@@ -92,12 +92,9 @@ func vinculable(name string) bool {
 	return nameRE.MatchString(name) && !slices.Contains(reserved, name)
 }
 
-// owned son las organizaciones que u administra (el administrador de la instalación, todas).
+// owned son las organizaciones que u administra por ser su dueña; administrar la instalación no suma las ajenas.
 func (s *Service) owned(ctx context.Context, u store.User) ([]store.Organization, error) {
 	actor := authz.ActorOf(u)
-	if actor.Admin {
-		return s.Q.ListAllOrgs(ctx)
-	}
 	rows, err := s.Q.ListOrgsForUser(ctx, u.ID)
 	if err != nil {
 		return nil, err

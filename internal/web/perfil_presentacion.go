@@ -181,7 +181,7 @@ func (s *Server) personTarget(ctx context.Context, u store.User, handle string) 
 	if who.Kind == "agent" {
 		t.handles = []string{strings.ToLower(who.Handle)}
 	} else if fam, err := s.com.Family(ctx, who.ID); err == nil {
-		t.handles = community.Handles(fam)
+		t.handles = s.com.JigNames(ctx, fam)
 	}
 	member := who.ID
 	if who.Kind == "agent" {

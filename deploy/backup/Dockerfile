@@ -4,7 +4,7 @@ ARG JIGD_IMAGE=localhost/jighub/jigd:dev
 FROM ${JIGD_IMAGE} AS jig
 
 FROM postgres:17@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl rclone tini \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl python3 rclone tini \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /backups
 COPY --from=jig /usr/local/bin/jig /usr/local/bin/jig

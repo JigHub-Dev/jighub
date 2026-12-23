@@ -482,7 +482,7 @@ templ codeView(vm FileVM) {
 							<div id={ lineID(i) } class={ lineClass(vm, i) } data-tx={ lineTx(vm, i) }>
 								if vm.BState == BlameReady {
 									{{ bl, _ := blameAt(vm, i) }}
-									<span class={ "bl", templ.KV("bl-cont", !bl.Head) } { blameAttrs(bl)... }>
+									<span class="bl" { blameAttrs(bl)... }>
 										if bl.Head || i%chunkLines == 0 {
 											<a class="bl-n" href={ templ.SafeURL(bl.Href) }>{ at(bl.Tx) }</a>
 											if bl.Skipped > 0 {
@@ -724,6 +724,8 @@ func opText(op string) string {
 		return "creado"
 	case "delete":
 		return "borrado"
+	case "rename":
+		return "renombrado"
 	}
 	return "editado"
 }

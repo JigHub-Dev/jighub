@@ -70,7 +70,7 @@ templ profilePage(vm ProfileVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>Ajustes de la cuenta</h1>
-					<p>{ "@" + vm.Account.Handle }. Tu nombre de usuario no cambia: aparece en las direcciones, las menciones y la autoría.</p>
+					<p>{ "@" + vm.Account.Handle }. Aparece en las direcciones, las menciones y la autoría. <a href="/ajustes/nombre">Cambiar el nombre de usuario</a></p>
 				</div>
 				<div class="pagina-acciones">
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver tu perfil", Href: "/u/" + vm.Account.Handle, Icon: "eye"})
@@ -204,6 +204,27 @@ templ securityPage(vm SecurityVM) {
 						}
 					</div>
 				}
+			</section>
+			<section class="seccion" id="asegurar" aria-labelledby="asegurar-t">
+				<h2 id="asegurar-t">Si alguien pudo entrar en tu cuenta</h2>
+				<p class="mut">Cierra las demás sesiones, quita la passkey que pudo caer en otras manos y revoca lo que se creó o conectó desde tu cuenta. Para cambiar tu única passkey, añade antes la nueva.</p>
+				<form class="form cerrar-otras" method="post" action="/ajustes/seguridad/asegurar">
+					if vm.CanRemove && len(vm.Passkeys) > 0 {
+						<div class="campo">
+							<label for="asegurar-passkey">Passkey que quieres quitar</label>
+							<select class="entrada" id="asegurar-passkey" name="passkey">
+								<option value="">Ninguna</option>
+								for _, k := range vm.Passkeys {
+									<option value={ k.ID }>{ k.Name }, creada { fecha(k.Created) }</option>
+								}
+							</select>
+						</div>
+					}
+					@revokeOwnedField("asegurar-nota", vm.Owned)
+					<div>
+						@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Asegurar la cuenta", Type: "submit"})
+					</div>
+				</form>
 			</section>
 			if !vm.LogHidden {
 				<section class="seccion auditoria" aria-labelledby="act-t">
@@ -537,6 +558,7 @@ templ agentPage(vm AgentVM) {
 				}
 			</section>
 			@agentHoursSection(vm.Base, vm.Hours)
+			@agentTrunksSection(vm.Base, vm.Trunks)
 			@tokenList(vm.Tokens)
 			@tokenForm(vm.Tokens, "Crear un token para el agente")
 		</div>
@@ -551,7 +573,7 @@ templ orgsPage(vm OrgsVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>Organizaciones</h1>
-					<p>Los equipos con los que trabajas: miembros, equipos, roles y agentes.</p>
+					<p>Los equipos con los que trabajas: miembros, equipos, roles y agentes. Para tus propios proyectos no hace falta ninguna.</p>
 				</div>
 				<div class="pagina-acciones">
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Colecciones", Href: "/colecciones"})
@@ -577,6 +599,9 @@ templ orgsPage(vm OrgsVM) {
 								</div>
 							</div>
 							<div class="fila-datos">
+								if o.Personal {
+									<span>Tu espacio personal</span>
+								}
 								<span>{ plural(o.Projects, "proyecto", "proyectos") }</span>
 								@rolePill(o.Role)
 							</div>
@@ -611,6 +636,7 @@ templ orgsPage(vm OrgsVM) {
 			if vm.CanCreate {
 				<section class="seccion" aria-labelledby="org-nueva-t">
 					<h2 id="org-nueva-t">Crear una organización</h2>
+					<p class="mut">Para trabajar en equipo.</p>
 					<form class="form form-ancho" method="post" action="/orgs" novalidate>
 						@ui.TextInput(ui.FieldProps{ID: "org-slug", Name: "slug", Label: "Nombre corto", Required: true, Placeholder: "acme", Hint: "Va en las direcciones: jighub/acme/proyecto."})
 						@ui.TextInput(ui.FieldProps{ID: "org-nombre", Name: "nombre", Label: "Nombre", Optional: true, Placeholder: "Acme S. A."})
@@ -665,6 +691,7 @@ func orgTabs(vm OrgVM) []ui.TabItem {
 		t = append(t, ui.TabItem{Key: "proyectos-nuevos", Label: "Proyectos nuevos", Href: base + "/proyectos-nuevos"})
 		t = append(t, ui.TabItem{Key: "redes", Label: "Redes", Href: base + "/redes"})
 		t = append(t, ui.TabItem{Key: "seguridad", Label: "Seguridad", Href: base + "/seguridad"})
+		t = append(t, ui.TabItem{Key: "nombre", Label: "Nombre", Href: base + "/nombre"})
 	}
 	return t
 }

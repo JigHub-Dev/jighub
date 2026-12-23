@@ -933,9 +933,14 @@ func (s *Server) ssoRequire(w http.ResponseWriter, r *http.Request, u store.User
 	on := formVal(r, "exigir") == "si"
 	msg := "Ya no se exige el inicio de sesión único."
 	if on {
-		msg = "Desde ahora los miembros solo abren la organización con una sesión de inicio de sesión único reciente. Los tokens que ya existen siguen valiendo."
+		msg = "Desde ahora los miembros solo abren la organización con una sesión de inicio de sesión único reciente. Sus tokens dejan de valer aquí hasta que los autoricen."
 	}
-	s.finish(w, r, ssoBase(org), s.accounts.SetRequireSSO(r.Context(), c, org, on), msg)
+	back := ssoBase(org)
+	err := s.accounts.SetRequireSSO(r.Context(), c, org, on)
+	if err == nil && on {
+		back, msg = s.trasEncender(r, c, org, back, msg)
+	}
+	s.finish(w, r, back, err, msg)
 }
 
 func (s *Server) ssoRotateEntry(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

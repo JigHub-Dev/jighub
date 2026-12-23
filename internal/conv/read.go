@@ -13,8 +13,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/antes"
 	"jighub/internal/authz"
 	"jighub/internal/md"
+	"jighub/internal/nombres"
 	"jighub/internal/store"
 )
 
@@ -368,7 +370,7 @@ func (s *Service) redactLink(ctx context.Context, own Project, data map[string]a
 	org, project, ok := parseShortRef(target)
 	// Con otra organización delante no se busca el proyecto en la propia (no hay referencias entre organizaciones): se oculta.
 	if ok && (org == "" || org == s.orgSlug(ctx, own)) {
-		if project == "" || project == own.Slug {
+		if project == "" || nombres.SameProject(project, own.Slug) {
 			return
 		}
 		p, err := s.q.ProjectBySlug(ctx, store.ProjectBySlugParams{OrgID: own.OrgID, Slug: project})
@@ -653,9 +655,10 @@ type Resolver struct {
 	proj   Project
 	lands  map[string][2]string
 	items  map[string][2]string
-	known  map[string]bool // personas y agentes que existen
-	people map[string]bool // los que tienen cuenta (y por tanto perfil)
-	auto   []md.Autolink   // referencias automáticas del proyecto
+	known  map[string]bool   // personas y agentes que existen
+	people map[string]bool   // los que tienen cuenta (y por tanto perfil)
+	now    map[string]string // nombre escrito de antes → el de ahora (internal/antes)
+	auto   []md.Autolink     // referencias automáticas del proyecto
 }
 
 // Autolinks cumple md.Autolinker.
@@ -670,7 +673,8 @@ const maxResolved = 500
 
 // NewResolver mira los textos una sola vez y deja listo a dónde apunta cada referencia.
 func (s *Service) NewResolver(ctx context.Context, proj Project, texts ...string) *Resolver {
-	r := &Resolver{proj: proj, lands: map[string][2]string{}, items: map[string][2]string{}, known: map[string]bool{}, people: map[string]bool{}}
+	r := &Resolver{proj: proj, lands: map[string][2]string{}, items: map[string][2]string{}, known: map[string]bool{}, people: map[string]bool{}, now: map[string]string{}}
+	var mine []string // los nombres de la organización; se miran solo si algún texto la escribe con otro
 	// Una referencia automática lleva un número: sin ninguna cifra no hace falta preguntar.
 	if slices.ContainsFunc(texts, func(t string) bool { return strings.ContainsAny(t, "0123456789") }) {
 		r.auto = s.Autolinks(ctx, proj.ID)
@@ -691,7 +695,12 @@ func (s *Service) NewResolver(ctx context.Context, proj Project, texts ...string
 				continue
 			}
 			if tok.Org != "" && tok.Org != proj.OrgSlug {
-				continue // `otra-org/proyecto#7`: no hay referencias entre organizaciones
+				if mine == nil {
+					mine, _ = antes.OrgSlugs(ctx, s.q, proj.OrgID, proj.OrgSlug)
+				}
+				if !slices.Contains(mine, tok.Org) {
+					continue // `otra-org/proyecto#7`: no hay referencias entre organizaciones
+				}
 			}
 			if looked == maxResolved {
 				continue
@@ -701,7 +710,7 @@ func (s *Service) NewResolver(ctx context.Context, proj Project, texts ...string
 			if tok.Project != "" && tok.Project != proj.Slug {
 				p, ok := projects[tok.Project]
 				if !ok {
-					row, err := s.q.ProjectBySlug(ctx, store.ProjectBySlugParams{OrgID: proj.OrgID, Slug: tok.Project})
+					row, err := antes.Project(ctx, s.q, proj.OrgID, tok.Project)
 					if err != nil || !CanRead(ctx, proj.ID, row.ID) { // quien no puede leer el otro proyecto ve texto plano
 						projects[tok.Project] = store.Project{}
 						continue
@@ -731,10 +740,11 @@ func (s *Service) NewResolver(ctx context.Context, proj Project, texts ...string
 		}
 	}
 	if len(handles) > 0 {
-		if users, err := s.q.UsersByHandles(ctx, handles); err == nil {
-			for _, u := range users {
-				r.known[u.Handle] = true
-				r.people[u.Handle] = true
+		if users, err := antes.Users(ctx, s.q, handles); err == nil {
+			for written, u := range users {
+				r.known[written] = true
+				r.people[written] = true
+				r.now[written] = u.Handle
 			}
 		}
 		if agents, err := s.q.KnownAgents(ctx, store.KnownAgentsParams{ProjectID: proj.ID, Column2: handles}); err == nil {
@@ -768,7 +778,7 @@ func (r *Resolver) Item(project string, n uint64) (string, string, bool) {
 // un agente que solo existe en jig (sin cuenta) queda como mención sin enlace.
 func (r *Resolver) Mention(name string) (string, bool) {
 	if r.people[name] {
-		return "/u/" + name, true
+		return "/u/" + r.now[name], true
 	}
 	return "", r.known[name]
 }

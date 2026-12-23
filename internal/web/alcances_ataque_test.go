@@ -86,12 +86,10 @@ func TestAdministrarNoLlenaElToken(t *testing.T) {
 	if c := jwtClaims(t, map[string]any{"access_token": access}); c["scope"] != "project:jig:land project:jig:read" {
 		t.Fatalf("solo donde tiene un rol: %v", c["scope"])
 	}
-	// Uno ajeno se pide por su nombre.
+	// Ni marcándolo a mano: en lo ajeno, quien administra es una cuenta más.
 	other := nuevaMaquina(t, "203.0.113.65")
-	access = e.conectar(t, other, url.Values{"alcance": {"algunos"}, "proyecto": {foreign[3].ID.String()}})
-	if c := jwtClaims(t, map[string]any{"access_token": access}); c["scope"] != "project:"+foreign[3].JigdProject+":read" {
-		t.Fatalf("el elegido: %v", c["scope"])
-	}
+	_, user := e.begin(t, other, "jig")
+	expect(t, e.cpost(t, "/dispositivo/aprobar", url.Values{"user_code": {user}, "alcance": {"algunos"}, "proyecto": {foreign[3].ID.String()}}), 400, "Solo puedes dar acceso a proyectos")
 }
 
 func TestArchivadoSoloLectura(t *testing.T) {

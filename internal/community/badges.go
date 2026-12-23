@@ -196,7 +196,7 @@ func (s *Service) Badges(ctx context.Context, sc BadgeScope) ([]Badge, error) {
 // BadgeFacts reúne los hechos de los que salen las insignias.
 func (s *Service) BadgeFacts(ctx context.Context, sc BadgeScope) (BadgeFacts, error) {
 	f := BadgeFacts{Person: sc.AsPerson, CreatedAt: sc.Who.CreatedAt.Time}
-	handles := Handles(sc.Family)
+	handles := s.JigNames(ctx, sc.Family)
 	var err error
 	if f.Stats, err = s.Stats(ctx, handles, sc.Visible); err != nil {
 		return f, err

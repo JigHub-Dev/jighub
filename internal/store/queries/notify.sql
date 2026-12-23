@@ -243,7 +243,7 @@ WHERE n.emailed_at IS NULL AND n.state <> 'hecha' AND n.kind <> 'seguridad'
   -- El resumen semanal cuyos siete días empiezan antes de `correo_desde` queda solo en la web.
   AND NOT (n.kind = 'digest-seguidos' AND EXISTS (SELECT 1 FROM instance_settings s
            WHERE s.key = 'correo_desde' AND n.created_at < s.value::timestamptz + interval '7 days'))
-  AND u.disabled_at IS NULL AND COALESCE(NULLIF(pr.email, ''), u.email, '') <> ''
+  AND u.disabled_at IS NULL AND u.quarantined_at IS NULL AND COALESCE(NULLIF(pr.email, ''), u.email, '') <> ''
   AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
   AND NOT (cat.category = ANY(COALESCE(pr.email_off_kinds, '{}')))
   AND (n.urgency <> 'inmediata' OR NOT (n.kind = ANY(COALESCE(pr.email_off_kinds, '{}'))))
@@ -337,12 +337,18 @@ LEFT JOIN conv_comments c ON c.id = n.comment_id
 LEFT JOIN conv_moderation h ON h.comment_id = n.comment_id AND h.kind = 'hidden'
 CROSS JOIN LATERAL (
     SELECT (CASE n.kind WHEN 'mention' THEN 'mencion' WHEN 'reply' THEN 'respuesta'
+        -- Lo de algo que sigue tiene interruptor y enlace de baja propios.
+        WHEN 'follow_comment' THEN 'seguimiento' WHEN 'follow_version' THEN 'seguimiento' WHEN 'follow_merged' THEN 'seguimiento'
+        WHEN 'follow_closed' THEN 'seguimiento' WHEN 'follow_approved' THEN 'seguimiento' WHEN 'follow_changes' THEN 'seguimiento'
         WHEN 'purge_request' THEN 'mencion' WHEN 'purge_confirm' THEN 'mencion' ELSE 'revision' END)::text AS category
 ) cat
 WHERE n.mail_pending AND n.read_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
   AND jighub_asunto_abierto(n.project_id, n.subject_kind)
   AND n.kind <> 'stale' -- «sin actividad» es solo de la bandeja: no es una petición de revisión ni sale por correo
-  AND n.created_at > now() - interval '3 days' AND u.disabled_at IS NULL
+  -- Lo de algo que sigue no sale si entre el aviso y el envío lo silenció o dejó de seguirlo.
+  AND (left(n.kind, 7) <> 'follow_' OR EXISTS (SELECT 1 FROM conv_subscriptions f WHERE f.project_id = n.project_id
+        AND f.subject_kind = n.subject_kind AND f.subject_key = n.subject_key AND f.user_id = u.id AND f.state = 'subscribed'))
+  AND n.created_at > now() - interval '3 days' AND u.disabled_at IS NULL AND u.quarantined_at IS NULL
   AND COALESCE(NULLIF(pr.email, ''), u.email, '') <> ''
   -- El aviso de que alguien pidió eliminar un texto tuyo es de seguridad (D111): sale aunque se hayan apagado las menciones o
   -- el proyecto esté en «silencio».

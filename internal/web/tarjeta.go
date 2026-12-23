@@ -11,7 +11,6 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/card"
-	"jighub/internal/community"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
 )
@@ -32,6 +31,9 @@ func (s *Server) publicProject(w http.ResponseWriter, r *http.Request) (ProjectR
 		return ProjectRef{}, false
 	}
 	p, err := s.q.GetProject(r.Context(), store.GetProjectParams{OrgID: org.ID, Slug: r.PathValue("proj")})
+	if err != nil && s.movedProject(w, r, org, actorOf(nil)) { // la dirección de antes de uno público sigue dando su tarjeta
+		return ProjectRef{}, false
+	}
 	if err != nil || p.Visibility != authz.VisPublic {
 		s.notFound(w, r)
 		return ProjectRef{}, false
@@ -169,7 +171,7 @@ func (s *Server) profileCardData(ctx context.Context, who store.User) (card.Data
 			return card.Data{}, err
 		}
 	}
-	st, err := s.com.Stats(ctx, community.Handles(fam), ids)
+	st, err := s.com.Stats(ctx, s.com.JigNames(ctx, fam), ids)
 	if err != nil {
 		return card.Data{}, err
 	}

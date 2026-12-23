@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -111,13 +112,34 @@ func TestCierreQueFallaTrasAbrirQuedaPendiente(t *testing.T) {
 	}
 }
 
+// plazoDePrueba es un contexto cuyo plazo vence cuando la prueba cierra vence, no a una hora.
+type plazoDePrueba struct {
+	context.Context
+	vence chan struct{}
+}
+
+func (p plazoDePrueba) Done() <-chan struct{} { return p.vence }
+
+func (p plazoDePrueba) Err() error {
+	select {
+	case <-p.vence:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
 // Un jig que no contesta a tiempo al abrir es un error y se le vuelve a cerrar; si tampoco se deja, queda apuntado.
 func TestJigQueTardaAlAbrir(t *testing.T) {
 	for _, closes := range []bool{true, false} {
 		e := newEnv(t)
 		opened(t, e)
+		// El plazo vence cuando la apertura ya está en jig: antes no hay nada que esperar.
+		limit := plazoDePrueba{context.Background(), make(chan struct{})}
+		expire := sync.OnceFunc(func() { close(limit.vence) })
 		sink := &hookSink{on: func(ctx context.Context, _ int, public bool) error {
 			if public {
+				expire()
 				<-ctx.Done()
 				return ctx.Err()
 			}
@@ -127,9 +149,7 @@ func TestJigQueTardaAlAbrir(t *testing.T) {
 			return nil
 		}}
 		e.svc.Sink = sink
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_, err := e.svc.ApplyVisibility(ctx, "", "web")
-		cancel()
+		_, err := e.svc.ApplyVisibility(limit, "", "web")
 		if err == nil || !slices.Equal(sink.calls, []bool{true, false}) {
 			t.Fatalf("cierra=%v: %v %v", closes, err, sink.calls)
 		}

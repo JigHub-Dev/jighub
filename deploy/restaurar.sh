@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Restaura un respaldo: para jighub y jigd, repone la base, el almacén de jigd, los datos de jighub y S3, y arranca de nuevo.
-#   deploy/restaurar.sh [latest|jighub-20261221T031700Z] [--solo db|jigd|datos|s3 ...]
+#   deploy/restaurar.sh [latest|jighub-20261221T031700Z] [--solo db|jigd|datos|s3 ...] [--salvar <id> ... --por <usuario>]
+# Enseña antes los proyectos borrados del todo que el respaldo trae de vuelta y que jighub dejará cerrados; --salvar: ese no.
 # Antes de parar nada dice qué se pierde y desde qué hora, y pide escribirlo (lo pregunta restore.sh, igual que en Coolify y Helm).
 # OJO, LO DE AHORA SE PIERDE (base, datos de jighub y archivos S3); solo el hogar de jigd queda aparte, como home.previo-<fecha>
 # dentro del volumen jigd-data. Si importa, antes deploy/respaldar.sh. «latest» salta los respaldos de una instalación sin usuarios.

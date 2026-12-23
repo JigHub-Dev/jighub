@@ -146,6 +146,10 @@ func (s *Server) securityView(w http.ResponseWriter, r *http.Request, u store.Us
 		}
 	}
 	vm.CanRemove = len(creds)+len(ids) > 1
+	if vm.Owned, err = s.auth.Revocable(ctx, u.ID); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus tokens y máquinas", err.Error())
+		return
+	}
 	rows, err := s.accounts.SecurityLog(ctx, c, accounts.SecurityLogFilter{}, 0, 12)
 	switch {
 	case accounts.KindOf(err) == accounts.KindForbidden:
@@ -482,7 +486,7 @@ func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User
 		}
 	}
 	crumbs := []Crumb{{Label: "Ajustes", Href: "/ajustes/perfil"}, {Label: "Agentes", Href: "/ajustes/agentes"}, {Label: a.Handle}}
-	vm := AgentVM{Agent: a, Base: base, Hours: s.agentHoursSummary(ctx, a.ID)}
+	vm := AgentVM{Agent: a, Base: base, Hours: s.agentHoursSummary(ctx, a.ID), Trunks: s.agentTrunksSummary(ctx, a.ID)}
 	switch {
 	case a.ResponsibleOrgID != nil:
 		o, err := s.q.GetOrg(ctx, *a.ResponsibleOrgID)

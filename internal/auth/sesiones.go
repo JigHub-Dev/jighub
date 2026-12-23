@@ -248,24 +248,6 @@ func (s *Service) RevokeSession(ctx context.Context, user, session uuid.UUID, cu
 	return wasCurrent, err
 }
 
-// RevokeOtherSessions cierra todas las sesiones de la cuenta menos la del token dado. Devuelve cuántas cerró.
-func (s *Service) RevokeOtherSessions(ctx context.Context, user uuid.UUID, currentToken, ip string) (n int64, err error) {
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := store.New(tx)
-		if n, err = q.RevokeOtherSessions(ctx, store.RevokeOtherSessionsParams{UserID: user, TokenHash: hash(currentToken)}); err != nil {
-			return err
-		}
-		if n == 0 {
-			return nil
-		}
-		return audit.Write(ctx, q, audit.Event{
-			ActorID: user, ActorKind: "person", Action: audit.OthersRevoked, ResourceKind: "user", ResourceID: user.String(), IP: ip,
-			Detail: map[string]any{"sesiones": n},
-		})
-	})
-	return n, err
-}
-
 // LoginAlert es el aviso de un acceso desde un dispositivo nuevo.
 type LoginAlert struct {
 	Device  string

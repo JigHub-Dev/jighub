@@ -431,7 +431,7 @@ const fragmentColumns = `SELECT s.id, s.key, s.owner_id, o.handle, s.created_by,
 	s.forked_from, coalesce(fo.handle, ''), s.hidden_at IS NOT NULL, s.hidden_reason, s.deleted_at IS NOT NULL,
 	o.disabled_at IS NOT NULL OR o.deleted_at IS NOT NULL, s.created_at, s.updated_at, ` + reportedSQL
 
-const fragmentFrom = ` FROM snippets s JOIN users o ON o.id = s.owner_id LEFT JOIN users fo ON fo.id = s.forked_owner
+const fragmentFrom = ` FROM snippets s JOIN users o ON o.id = s.owner_id AND s.quarantined_at IS NULL LEFT JOIN users fo ON fo.id = s.forked_owner
 JOIN snippet_versions v ON v.snippet_id = s.id AND v.rev = s.content_rev`
 
 const fragmentSelect = fragmentColumns + `, v.files` + fragmentFrom
@@ -1053,7 +1053,7 @@ func Export(ctx context.Context, pool *pgxpool.Pool, person uuid.UUID) (raw []by
 			(SELECT json_agg(CASE WHEN fit.fits THEN json_build_object('version', v.rev, 'fecha', v.created_at, 'por', v.by_name, 'archivos', v.files)
 					ELSE json_build_object('version', v.rev, 'fecha', v.created_at, 'por', v.by_name, 'contenido_omitido', `+exportElsewhere+` || '/historia') END ORDER BY v.rev)
 			 FROM snippet_versions v JOIN fit ON fit.id = v.id WHERE v.snippet_id = s.id) AS versiones
-		FROM snippets s WHERE s.owner_id = $1) x`, person, ExportTextBytes).Scan(&raw)
+		FROM snippets s WHERE s.owner_id = $1 AND s.quarantined_at IS NULL) x`, person, ExportTextBytes).Scan(&raw)
 	return raw, err
 }
 

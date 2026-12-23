@@ -69,7 +69,7 @@ func (s *Server) forksPage(w http.ResponseWriter, r *http.Request, ref ProjectRe
 type ForkFormVM struct {
 	Page
 	Ref     ProjectRef
-	Orgs    []store.Organization
+	Orgs    []OrgChoice
 	Slug    string
 	Name    string
 	Tx      string
@@ -98,6 +98,7 @@ func (s *Server) visibleOrigin(ctx context.Context, p store.Project, u *store.Us
 
 // derivableOrgs son las organizaciones donde u puede dejar un derivado. Lo que no es público no sale de la suya.
 func (s *Server) derivableOrgs(ctx context.Context, u store.User) []store.Organization {
+	s.ensureSpace(ctx, u)
 	var out []store.Organization
 	all, err := s.q.ListAllOrgs(ctx)
 	if err != nil {
@@ -106,6 +107,12 @@ func (s *Server) derivableOrgs(ctx context.Context, u store.User) []store.Organi
 	actor := authz.ActorOf(u)
 	for _, o := range all {
 		// Cada organización se mira con su propio contexto: con el del origen la RLS oculta las demás membresías.
+		// Administrar la instalación permite crear en cualquiera; aquí solo se ofrece donde la cuenta es miembro.
+		if actor.Admin {
+			if _, err := s.q.GetOrgMemberRole(rls.WithOrg(ctx, o.ID), store.GetOrgMemberRoleParams{OrgID: o.ID, UserID: u.ID}); err != nil {
+				continue
+			}
+		}
 		if s.authz.Can(rls.WithOrg(ctx, o.ID), actor, authz.OrgProjectCreate, authz.OrgRes(o.ID)) {
 			out = append(out, o)
 		}
@@ -131,9 +138,9 @@ func (s *Server) forkForm(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		s.fail(w, r, http.StatusForbidden, "Derivar un proyecto no público pide permiso de escritura", "Pídeselo a quien lo mantiene.")
 		return
 	}
-	orgs := s.derivableOrgs(ctx, *u)
+	orgs := s.orgChoices(ctx, *u, "")
 	if ref.Project.Visibility != authz.VisPublic {
-		orgs = slices.DeleteFunc(orgs, func(o store.Organization) bool { return o.ID != ref.Org.ID })
+		orgs = slices.DeleteFunc(orgs, func(o OrgChoice) bool { return o.Slug != ref.Org.Slug })
 	}
 	vm := ForkFormVM{Ref: ref, Orgs: orgs, Slug: ref.Project.Slug, Name: ref.Project.Name}
 	vm.Page = s.lite(w, r, ref, u, "comunidad", "Derivar", Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, Crumb{Label: "Derivar"})

@@ -142,6 +142,8 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 	if org == "" {
 		return zero, oerr(400, "invalid_request", "falta jighub_org: el nombre de tu organización en jighub")
 	}
+	r.Org, r.Project = e.currentNames(ctx, org, strings.ToLower(strings.TrimSpace(r.Project)))
+	org = r.Org
 	known, err := e.q.CIIssuerAudiences(ctx, store.CIIssuerAudiencesParams{OrgSlug: org, Issuer: iss})
 	if err != nil {
 		return zero, oerr(500, "server_error", "no se pudo leer las políticas")
@@ -239,11 +241,11 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 	}
 	var allowed []string
 	if len(ts.ProjectIDs) > 0 { // sin proyectos, TokenScope vacío significaría «todos»: no se llama
-		if allowed, err = e.scopesFor(ctx, authz.ActorOf(agent).WithToken(ts), false, nil); err != nil {
+		if allowed, err = e.scopesFor(ctx, authz.ActorOf(agent).WithToken(ts), false, nil, nil); err != nil {
 			return zero, oerr(500, "server_error", "no se pudo calcular el alcance")
 		}
 	}
-	scopes, err := narrow(allowed, r.Scope)
+	scopes, err := narrow(allowed, asAllowed(r.Scope, allowed))
 	if err != nil { // lo pedido no cabe en la política ni en lo que el agente puede: sin decir cuál es la política ni qué tiene
 		deny("alcance pedido fuera de lo que la política concede", &pol, nil)
 		return zero, oerr(400, "invalid_scope", "el alcance pedido no está permitido para esta identidad")
@@ -384,4 +386,29 @@ func short(s string) string {
 		return s[:200] + "…"
 	}
 	return s
+}
+
+// currentNames cambia el nombre de antes de una organización o de un proyecto por el de ahora: están escritos en el flujo de
+// CI, fuera de jighub, y cambiar de nombre no debe romperlo (docs/diseno/renombrar.md). Lo que no reconozca lo deja igual.
+func (e *Exchanger) currentNames(ctx context.Context, org, project string) (string, string) {
+	o, err := e.q.GetOrgBySlug(ctx, org)
+	if errors.Is(err, pgx.ErrNoRows) {
+		o, err = e.q.GetOrgByFormerSlug(ctx, org)
+	}
+	if err != nil {
+		return org, project
+	}
+	if project == "" {
+		return o.Slug, project
+	}
+	if _, err := e.q.GetProject(ctx, store.GetProjectParams{OrgID: o.ID, Slug: project}); errors.Is(err, pgx.ErrNoRows) {
+		to, err := e.q.GetProjectRedirect(ctx, store.GetProjectRedirectParams{OrgID: o.ID, Slug: project})
+		if err == nil && to != nil {
+			// Solo si sigue en la organización: uno traspasado ya no es de sus políticas.
+			if p, err := e.q.GetProjectByID(ctx, *to); err == nil && p.OrgID == o.ID {
+				project = p.Slug
+			}
+		}
+	}
+	return o.Slug, project
 }

@@ -116,12 +116,21 @@ func TestServidorMudoYAGotas(t *testing.T) {
 	}
 }
 
-// Lo que mata el sistema no se reintenta y no borra el clon (CodeTooBig lo borraría).
-func TestLimiteDelSistemaNoSeReintenta(t *testing.T) {
-	for _, out := range []string{"error: index-pack died of signal 9", "git log: signal: killed", "fatal: Out of memory, malloc failed",
-		"fatal: git aislado: git se detuvo por pasar un límite del servidor (memoria, tamaño de archivo o tiempo)",
-		"fatal: el proceso aislado de git se detuvo antes de terminar", "fatal: fsck error in pack objects"} {
-		if f := limitFailure(out); f == nil || !f.Permanent || f.Code != CodeGit {
+// Lo que mata el sistema se reintenta; lo que daría lo mismo otra vez, no. Ninguno borra el clon (CodeTooBig lo borraría).
+func TestLimiteDelSistema(t *testing.T) {
+	for out, permanent := range map[string]bool{
+		"error: index-pack died of signal 9": false,
+		"git log: signal: killed":            false,
+		"fatal: git aislado: git se detuvo por pasar un límite del servidor (memoria, tamaño de archivo o tiempo)": false,
+		"fatal: el proceso aislado de git se detuvo antes de terminar":                                             false,
+		"fatal: fork: Cannot allocate memory":                                                                      false,
+		"fatal: Out of memory, malloc failed":                                                                      true,
+		"fatal: mmap failed: Cannot allocate memory":                                                               true,
+		"error: index-pack died of signal 25":                                                                      true,
+		"error: index-pack died of signal 11":                                                                      true,
+		"fatal: fsck error in pack objects":                                                                        true,
+	} {
+		if f := limitFailure(out); f == nil || f.Permanent != permanent || f.Code != CodeGit {
 			t.Errorf("%q: %+v", out, f)
 		}
 	}

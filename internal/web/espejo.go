@@ -200,7 +200,6 @@ type MirrorRunRow struct {
 type MirrorVM struct {
 	ProjectSettingsVM
 	Soon       bool // los espejos están apagados (JIGHUB_GIT_MIRROR=off)
-	NotHere    bool // jigd no admite `git_push`: aquí un espejo no puede funcionar
 	ReviewHeld bool // el proyecto exige revisión: el espejo no puede traer nada
 	Enabled    bool
 	M          store.ProjectMirror
@@ -323,14 +322,10 @@ func runPill(result string) (kind, label string) {
 	return "peligro", "Falló"
 }
 
-// Off dice que aquí los espejos no traen nada: la página no ofrece lo que sirve para traer.
-func (vm MirrorVM) Off() bool { return vm.Soon || vm.NotHere }
-
 func (s *Server) mirrorVM(r *http.Request, base ProjectSettingsVM, ref ProjectRef, u *store.User) (MirrorVM, error) {
 	ctx := r.Context()
 	vm := MirrorVM{ProjectSettingsVM: base, Val: map[string]string{"rama": "main", "url": ""}, Intervals: intervalOptions(15)}
 	vm.Soon = s.onb.GitMirrorOff
-	vm.NotHere = !vm.Soon && !s.onb.MirrorsHere(ctx)
 	vm.ReviewHeld = s.reviewHeld(ctx, ref)
 	if st, err := s.loadStatus(ctx, ref.Project); err == nil { // sin estado no se dice nada de las pruebas
 		vm.Prueba = st.Prueba

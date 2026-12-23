@@ -41,15 +41,23 @@ type Client struct {
 	dial    func(ctx context.Context) (net.Conn, error)
 	net     *netTransport // transporte de red (NewNet); nil usa el socket
 
-	actAs actAsProbe // si jigd deja declarar autores (actas.go)
+	actAs   actAsProbe  // si jigd deja declarar autores (actas.go)
+	bundles atomic.Bool // jigd ya contestó que conoce `git_bundle` (bundle.go)
+
+	trunkAllowed atomic.Pointer[TrunkAllowed]   // en qué troncos puede entrar quien pide (troncos_permiso.go)
+	trunkScope   atomic.Pointer[trunkScopeSeen] // si jigd entiende `land:<tronco>`
+
+	approvalSeen atomic.Pointer[approvalCapsSeen] // qué da jigd de lo retenido (aprobaciones_troncos.go)
 
 	wait      time.Duration // cuánto se espera a un jigd que se reinicia (WaitFor, reintentos.go)
 	downSince atomic.Int64  // desde cuándo no contesta (UnixNano; 0, contesta)
+	pause     time.Duration // primera pausa ante un `Busy` sin plazo (RetryPause, limite.go); 0: limitedPause
 
 	held atomic.Pointer[map[string]bool] // nombres que no se tocan (en_duda.go)
 
-	review atomic.Pointer[ReviewRequired] // qué proyectos exigen revisión (revision.go)
-	frozen atomic.Pointer[Frozen]         // ventanas de congelación (congelacion.go)
+	review    atomic.Pointer[ReviewRequired] // qué proyectos exigen revisión (revision.go)
+	frozen    atomic.Pointer[Frozen]         // ventanas de congelación (congelacion.go)
+	freezeCap freezeCap                      // si jigd aplica él las ventanas (congelacion_jigd.go)
 	// Guard, si se pone antes de usar el cliente, puede impedir un `land` o un `graft` (guardia.go).
 	Guard Guard
 }
@@ -190,7 +198,7 @@ func (c *Client) sendOnce(ctx context.Context, op string, args map[string]any, o
 	if _, err := conn.Write(append(line, '\n')); err != nil {
 		return sinRespuesta(err)
 	}
-	raw, err := readLine(bufio.NewReader(conn))
+	raw, err := readLine(bufio.NewReader(conn), maxResponse(op))
 	if err != nil {
 		return sinRespuesta(err)
 	}
@@ -213,12 +221,12 @@ func (c *Client) sendOnce(ctx context.Context, op string, args map[string]any, o
 	return nil
 }
 
-func readLine(r *bufio.Reader) ([]byte, error) {
+func readLine(r *bufio.Reader, max int) ([]byte, error) {
 	var buf []byte
 	for {
 		chunk, err := r.ReadSlice('\n')
 		buf = append(buf, chunk...)
-		if len(buf) > maxLine {
+		if len(buf) > max {
 			return nil, errors.New("respuesta demasiado grande")
 		}
 		if err == nil {

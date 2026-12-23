@@ -65,7 +65,7 @@ SELECT sqlc.embed(d), (now() - sqlc.arg(margin_seconds)::int * interval '1 secon
 FROM push_devices d
 JOIN sessions s ON s.token_hash = d.session_token_hash AND s.user_id = d.user_id
 JOIN users u ON u.id = d.user_id
-WHERE d.next_at <= now() AND u.disabled_at IS NULL
+WHERE d.next_at <= now() AND u.disabled_at IS NULL AND u.quarantined_at IS NULL
   AND s.expires_at > now() AND s.last_seen_at > now() - interval '14 days'
   AND (EXISTS (SELECT 1 FROM notifications n WHERE n.user_id = d.user_id AND n.state = 'nueva' AND n.updated_at > d.seen_until AND jighub_enlace_abierto(n.project_id, n.href)
                  AND n.updated_at <= now() - sqlc.arg(margin_seconds)::int * interval '1 second')
@@ -104,7 +104,7 @@ ORDER BY n.updated_at DESC, n.id DESC
 LIMIT sqlc.arg(max_rows)::int;
 
 -- name: ListPushConvNotices :many
--- Menciones y pedidos de revisión de la conversación, con los mismos bloqueos, silencio, cupo y extracto retirado que su correo
+-- Menciones, pedidos de revisión y avisos a quien sigue de la conversación, con los mismos bloqueos, silencio, cupo y extracto retirado que su correo
 -- (ListPendingNoticeMail).
 SELECT n.id, n.kind, n.subject_kind, n.subject_key, n.comment_id, n.from_name, p.id AS project_id, p.org_id,
        p.slug AS project_slug, o.slug AS org_slug,
@@ -116,7 +116,11 @@ JOIN projects p ON p.id = n.project_id
 JOIN organizations o ON o.id = p.org_id
 LEFT JOIN conv_comments c ON c.id = n.comment_id
 LEFT JOIN conv_moderation h ON h.comment_id = n.comment_id AND h.kind = 'hidden'
-WHERE n.recipient_user_id = sqlc.arg(user_id)::uuid AND n.kind IN ('mention', 'review_request')
+WHERE n.recipient_user_id = sqlc.arg(user_id)::uuid
+  AND n.kind IN ('mention', 'review_request', 'follow_comment', 'follow_version', 'follow_merged', 'follow_closed', 'follow_approved', 'follow_changes')
+  -- Como en el correo: lo de algo que sigue no sale si ya lo silenció o dejó de seguirlo.
+  AND (left(n.kind, 7) <> 'follow_' OR EXISTS (SELECT 1 FROM conv_subscriptions f WHERE f.project_id = n.project_id
+        AND f.subject_kind = n.subject_kind AND f.subject_key = n.subject_key AND f.user_id = n.recipient_user_id AND f.state = 'subscribed'))
   AND n.read_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
   AND NOT n.mail_capped
   AND jighub_asunto_abierto(n.project_id, n.subject_kind)

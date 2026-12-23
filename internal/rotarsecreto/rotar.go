@@ -52,6 +52,7 @@ var columnas = []columna{
 	{tabla: "signing_keys", nombre: "private_wrapped", ids: "kid", aad: con("")},
 	{tabla: "user_totp", nombre: "secret_sealed", ids: "user_id", aad: con("totp:")},
 	{tabla: "webhooks", nombre: "secret_sealed", ids: "id", aad: func([]string) (string, error) { return "webhook-secret", nil }},
+	{tabla: "webhooks", nombre: "url_sealed", ids: "id", aad: con("webhook-url:")},
 	{tabla: "webhooks", nombre: "token_sealed", ids: "id", aad: con("webhook-token:")},
 	{tabla: "sso_connections", nombre: "client_secret_sealed", ids: "id", aad: con("sso:")},
 	{tabla: "sso_connections", nombre: "saml_sp_key_sealed", ids: "id", aad: con("sso-saml:")},

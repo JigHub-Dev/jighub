@@ -45,6 +45,7 @@ func register(srv *mcp.Server, s *session) {
 	registerContributing(srv, s)
 	registerDiscovery(srv, s)
 	registerNotificationMark(srv, s)
+	registerProjectCreate(srv, s)
 	registerIssueImages(srv, s)
 	add(srv, "my_work", "Mi trabajo", "Quién eres, los issues abiertos que tienes asignados, las propuestas en las que te pidieron revisar, tus avisos y los proyectos que ves.", true, s.myWork)
 	add(srv, "take_issue", "Tomar el siguiente issue", "Toma de la cola de un proyecto el siguiente issue que puedas trabajar, te lo asigna por 2 horas y devuelve el encargo. Dos agentes nunca reciben el mismo. Úsala cuando te pidan trabajar la cola.", false, s.takeIssue)
@@ -58,6 +59,7 @@ func register(srv *mcp.Server, s *session) {
 	add(srv, "open_issue", "Abrir un issue", "Crea un issue en un proyecto. Busca antes en my_work para no duplicar. Con `template` y `fields` (ver issue_templates) se abre con una plantilla.", false, s.openIssue)
 	add(srv, "issue_templates", "Plantillas de issue", "Las plantillas de un proyecto con sus campos (obligatorios y opciones). Úsala antes de open_issue si el proyecto exige plantilla.", true, s.issueTemplates)
 	add(srv, "find_symbol", "Buscar un símbolo", "Dónde está definido un nombre del código, quién lo cambió por última vez y por qué (el motivo de su @N) y dónde se usa. Ahorra leer archivos. Si hay varias definiciones salen todas como candidatas.", true, s.findSymbol)
+	add(srv, "symbol_uses", "Quién usa un símbolo desde otros proyectos", "Qué otros proyectos a tu alcance usan una función o un tipo, por sus importaciones (Go, TypeScript, JavaScript, Python, Rust). Separa lo seguro (declara la dependencia e importa ese módulo) de lo posible. Úsala antes de cambiar o quitar algo público.", true, s.symbolUses)
 	add(srv, "file_outline", "Esquema de un archivo", "Las funciones y tipos de un archivo con su línea y firma, para leer después solo el trozo que haga falta.", true, s.fileOutline)
 	add(srv, "line_history", "Historia de unas líneas", "Por qué cambios pasó un tramo de un archivo: de cada uno el @N, el agente, el motivo y lo que cambió en esas líneas, hasta el que las escribió. Úsala antes de tocar código cuyo porqué no entiendes.", true, s.lineHistory)
 	add(srv, "path_authors", "Quién ha trabajado aquí", "Qué agentes y personas cambiaron más un archivo o una carpeta, y cuándo por última vez: para saber a quién preguntar antes de tocarlo.", true, s.pathAuthors)
@@ -241,7 +243,7 @@ func (s *session) myWork(ctx context.Context, in textInput) (string, error) {
 	}
 
 	var ns page[struct {
-		ID      int64  `json:"id"`
+		ID      string `json:"id"`
 		Title   string `json:"title"`
 		Project string `json:"project"`
 		Tx      *int64 `json:"tx"`
@@ -254,7 +256,7 @@ func (s *session) myWork(ctx context.Context, in textInput) (string, error) {
 		t.line("\nAvisos:")
 		t.open()
 		for _, n := range ns.Data {
-			t.line("- [%d] %s %s", n.ID, t.inline(n.Title, 120), n.URL)
+			t.line("- [%s] %s %s", t.inline(n.ID, 36), t.inline(n.Title, 120), n.URL)
 		}
 		t.close()
 		ns.more(t)

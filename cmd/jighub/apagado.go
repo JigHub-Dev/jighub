@@ -49,6 +49,10 @@ func drenar(stop func(), srv *web.Server, httpSrv *http.Server, queueDone <-chan
 	if err := srv.FlushUsage(flush); err != nil {
 		slog.Warn("jighub: las últimas cifras de uso de la API no se pudieron guardar", "error", err)
 	}
+	// Las visitas contadas desde el último volcado (internal/trafico).
+	visits, visitsDone := context.WithTimeout(context.Background(), 5*time.Second)
+	defer visitsDone()
+	srv.FlushTraffic(visits)
 	slog.Info("jighub: apagado", "tardó", time.Since(inicio).Round(time.Millisecond).String())
 }
 

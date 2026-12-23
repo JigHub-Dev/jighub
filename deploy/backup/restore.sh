@@ -1,6 +1,7 @@
 #!/bin/bash
 # Restaura un respaldo hecho por backup.sh. Pensado para correr con jighub y jigd PARADOS (lo hace deploy/restaurar.sh del anfitrión).
-#   restore.sh [--preguntar | --confirmado] <carpeta-del-respaldo | latest> [--solo db|jigd|datos|s3|descargas ...]
+#   restore.sh [--preguntar | --confirmado | --lista] <carpeta-del-respaldo | latest> [--solo db|jigd|datos|s3|descargas ...]
+#              [--salvar <identificador> ... --por <tu usuario de jighub>]
 #   restore.sh --probar <carpeta-del-respaldo | latest>   comprueba que se puede restaurar, sin tocar lo que hay
 # Antes de tocar nada dice qué se pierde y desde qué hora (la del nombre del respaldo) y pide escribir «perder desde
 # AAAA-MM-DD HH:MM» por la entrada estándar; sin respuesta, se cancela.
@@ -10,6 +11,8 @@
 # Qué hace: verifica MANIFEST.sha256; recrea la base y la restaura (pg_restore); mueve el hogar de jigd a un lado y lo restaura con
 # `jig restore` (que verifica cada blob); repone los datos de jighub; devuelve los archivos S3 y, si esta máquina aún no publicó
 # ninguno, el instalador de jig. «latest» es el respaldo más nuevo que tenga usuarios (salta los de una instalación vacía).
+# Los proyectos borrados del todo que el respaldo trae de vuelta se enseñan antes; jighub los deja cerrados al arrancar y los
+# borra cuando quien administra lo confirma. --salvar: ese queda abierto; queda apuntado quién (--por). --lista: solo enseña.
 # OJO, LO DE AHORA SE PIERDE: la base se elimina y se crea de nuevo, y los datos de jighub y los archivos de S3 se pisan. Solo el
 # hogar de jigd queda aparte, como <hogar>.previo-<fecha>. Si lo de ahora importa, respalda antes (`jighub-servidor.sh restaurar`
 # lo hace solo; con contenedores, deploy/respaldar.sh).
@@ -23,8 +26,8 @@ JIGHUB_OWNER="${JIGHUB_OWNER:-10001:10001}"
 log() { printf '%s restaurar: %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
 
 modo=restaurar
-case "${1:-}" in --preguntar | --confirmado | --probar) modo="${1#--}"; shift ;; esac
-src="${1:?uso: restore.sh [--preguntar|--confirmado] <carpeta|latest> [--solo db|jigd|datos|s3|descargas ...]}"; shift
+case "${1:-}" in --preguntar | --confirmado | --probar | --lista) modo="${1#--}"; shift ;; esac
+src="${1:?uso: restore.sh [--preguntar|--confirmado|--lista] <carpeta|latest> [--solo ...] [--salvar <identificador> --por <usuario>]}"; shift
 if [ "$src" = latest ]; then
   src=""
   for d in "$BACKUP_DIR"/jighub-*; do # el glob sale en orden: queda el más nuevo
@@ -37,12 +40,23 @@ if [ "$src" = latest ]; then
 fi
 [ -d "$src" ] || { echo "no existe el respaldo: $src" >&2; exit 1; }
 only=" db jigd datos s3 descargas "
-if [ "${1:-}" = "--solo" ]; then only=" ${*:2} "; fi
+salvar=""; por=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --solo) only=" "; shift
+      while [ $# -gt 0 ] && [[ "$1" != --* ]]; do only+="$1 "; shift; done ;;
+    --salvar) salvar+=" ${2:?--salvar <identificador>}"; shift 2 ;;
+    --por) por="${2:?--por <tu usuario de jighub>}"; shift 2 ;;
+    *) echo "opción desconocida: $1. No toco nada" >&2; exit 1 ;;
+  esac
+done
 want() { case "$only" in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 
-log "verificando $(basename "$src")"
-(cd "$src" && sha256sum --quiet -c MANIFEST.sha256) || { echo "el respaldo no pasa su verificación: no toco nada" >&2; exit 1; }
+if [ "$modo" != lista ]; then
+  log "verificando $(basename "$src")"
+  (cd "$src" && sha256sum --quiet -c MANIFEST.sha256) || { echo "el respaldo no pasa su verificación: no toco nada" >&2; exit 1; }
+fi
 
 # Se restaura todo aparte y se tira: la base en una temporal del mismo PostgreSQL y el hogar de jigd en una carpeta temporal.
 # Hace falta sitio para otra copia de ambos. No mira S3.
@@ -70,11 +84,87 @@ if [ "$modo" = probar ]; then
     if tar -tzf "$src/jighub-data.tar.gz" >/dev/null; then log "SI  datos de jighub: se leen"; else log "NO  datos de jighub: el archivo no se lee"; mal=1; fi
   fi
   if [ -d "$src/jigd" ] && [ -n "$(ls -A "$src/jigd")" ]; then
-    if jig restore "$src/jigd" "$tmp/home" --no-folders >&2; then log "SI  jigd: se restaura"; else log "NO  jigd: no se restaura"; mal=1; fi
+    if jig restore "$src/jigd" "$tmp/home" >&2; then log "SI  jigd: se restaura"; else log "NO  jigd: no se restaura"; mal=1; fi
   fi
   [ "$mal" != 0 ] || log "el respaldo $(basename "$src") se puede restaurar"
   exit "$mal"
 fi
+
+# Lo purgado no vuelve al restaurar un respaldo anterior: «purgados» (una línea por cosa purgada, solo identificadores) es la
+# unión de la lista de ahora, la que guarda el respaldo diario y la del respaldo que se restaura. jighub la aplica al arrancar.
+# Sin seguir enlaces: esto corre como root sobre carpetas de jighub. «awk 1» evita que una última línea sin salto se pegue a la
+# siguiente.
+lista() { [ ! -f "$1" ] || [ -L "$1" ] || awk 1 "$1"; }
+purgado=$({
+  lista "$JIGHUB_DATA/purgados"
+  lista "$BACKUP_DIR/purgados"
+  [ ! -f "$src/jighub-data.tar.gz" ] || tar -xzOf "$src/jighub-data.tar.gz" ./purgados 2>/dev/null | awk 1 || true
+} | sed '/^$/d' | LC_ALL=C sort -u)
+
+# Por proyecto borrado del todo: «identificador fecha-del-último-borrado salvado(0|1)». Las fechas, en cifras.
+borrados=$(printf '%s\n' "$purgado" |
+  { grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z proyecto(-salvado)? [0-9a-z:-]+;' || true; } |
+  awk '{ split($3, c, /[:;]/); at = $1; gsub(/[^0-9]/, "", at)
+      if ($2 == "proyecto") { if (at > del[c[1]]) del[c[1]] = at } else if (c[2] "" > kept[c[1]]) kept[c[1]] = c[2] "" }
+    END { for (p in del) print p, del[p], (del[p] > kept[p] ? 0 : 1) }' | LC_ALL=C sort)
+
+# «identificador organización/proyecto» de lo que trae el volcado, sin base: pg_restore escribe las filas como texto. Los
+# nombres solo se enseñan aquí; la lista no los lleva.
+nombres_del_respaldo() { # volcado
+  pg_restore --data-only --table=organizations --table=projects --file=- "$1" | awk -F'\t' '
+    /^COPY / { t = $0; sub(/^COPY /, "", t); sub(/ .*/, "", t); sub(/^.*\./, "", t)
+      cols = $0; sub(/^[^(]*\(/, "", cols); sub(/\).*$/, "", cols); n = split(cols, c, ", "); split("", col)
+      for (i = 1; i <= n; i++) col[c[i]] = i; next }
+    /^\\\.$/ { t = ""; next }
+    t == "organizations" { org[$(col["id"])] = $(col["slug"]) }
+    t == "projects" { m++; id[m] = $(col["id"]); of[m] = $(col["org_id"]); slug[m] = $(col["slug"]) }
+    END { for (i = 1; i <= m; i++) print id[i], org[of[i]] "/" slug[i] }'
+}
+
+avisar_borrados() {
+  [ -n "$borrados" ] || return 0
+  local volcado="" nombres="" leidos=0 id at salvado nombre dia vuelven="" f
+  for f in "$src/jighub.pgdump" "$src/base.dump"; do [ ! -f "$f" ] || volcado="$f"; done
+  if [ -n "$volcado" ] && nombres=$(nombres_del_respaldo "$volcado") && [ -n "$nombres" ]; then leidos=1; fi
+  while read -r id at salvado; do
+    nombre="(sin nombre)"
+    if [ "$leidos" = 1 ]; then
+      nombre=$(printf '%s\n' "$nombres" | awk -v id="$id" '$1 == id { print $2 }')
+      [ -n "$nombre" ] || continue # el respaldo no lo trae: no vuelve
+    fi
+    dia="${at:0:4}-${at:4:2}-${at:6:2}"
+    if [ "$salvado" = 1 ]; then
+      nombre+="  YA SALVADO: queda abierto"
+    elif [[ " $salvar " == *" $id "* ]]; then
+      nombre+="  SALVADO ahora por $por: queda abierto"
+    fi
+    vuelven+=$'\n'"  $id  $nombre  (borrado el $dia)"
+  done <<<"$borrados"
+  if [ -z "$vuelven" ]; then
+    printf 'Este respaldo no trae de vuelta ningún proyecto borrado del todo.\n' >&2
+    return 0
+  fi
+  [ "$leidos" = 1 ] || printf 'No pude leer los nombres del respaldo: estos son TODOS los proyectos borrados de la lista.\n' >&2
+  printf 'Proyectos borrados del todo después: quedarán CERRADOS hasta que la administración confirme borrarlos.%s\n' "$vuelven" >&2
+  printf 'Se decide en Administración → Borrados restaurados. Para salvar uno ya, cancela y repite añadiendo:\n' >&2
+  printf '  --salvar <identificador> --por <tu usuario de jighub>\n' >&2
+}
+
+# Salvar: una línea más en la lista, con quién lo pidió. Se comprueba antes de tocar nada.
+salvados=""
+if [ -n "$salvar" ]; then
+  [[ "$por" =~ ^[a-z0-9][a-z0-9-]{1,38}$ ]] ||
+    { echo "--salvar necesita --por <tu usuario de jighub>: queda apuntado quién lo pidió. No toco nada" >&2; exit 1; }
+  [ -d "$JIGHUB_DATA" ] || { echo "no está $JIGHUB_DATA: no podría apuntar lo salvado. No toco nada" >&2; exit 1; }
+  for id in $salvar; do
+    linea=$(printf '%s\n' "$borrados" | awk -v id="$id" '$1 == id')
+    [ -n "$linea" ] || { echo "no hay ningún proyecto borrado con el identificador $id: no toco nada" >&2; exit 1; }
+    read -r _ at salvado <<<"$linea"
+    [ "$salvado" = 1 ] || salvados+=$'\n'"$(date -u +%FT%TZ) proyecto-salvado $id:$at:$por;"
+  done
+fi
+if [ "$modo" != probar ]; then avisar_borrados; fi
+[ "$modo" != lista ] || exit 0
 
 if [ "$modo" != confirmado ]; then
   [[ $(basename "$src") =~ ^jighub-([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2}) ]] ||
@@ -121,29 +211,23 @@ if want jigd && [ -d "$src/jigd" ] && [ -n "$(ls -A "$src/jigd")" ]; then
     revocados=(--revoked-from "$previo")
   fi
   log "jigd: jig restore (verifica antes de escribir)"
-  # --no-folders: las fichas de carpetas apuntan a rutas absolutas del hogar original.
-  jig restore "$src/jigd" "$JIG_HOME" --no-folders ${revocados[@]+"${revocados[@]}"} >&2
+  # Sin --no-folders: con él, jig (hasta la 302) no restaura un proyecto con un segundo tronco. Las fichas de carpetas apuntan
+  # a rutas absolutas del hogar, que en cada despliegue es el mismo al respaldar y al restaurar.
+  jig restore "$src/jigd" "$JIG_HOME" ${revocados[@]+"${revocados[@]}"} >&2
   chown "$JIG_OWNER" "$(dirname "$JIG_HOME")"   # raíz del volumen (nuevo en un servidor nuevo: nace como root)
   chown -R "$JIG_OWNER" "$JIG_HOME"   # el usuario de jigd
 fi
 
-# Lo purgado no vuelve al restaurar un respaldo anterior: «purgados» (una línea por cosa purgada, solo identificadores) es la
-# unión de la lista de ahora, la que guarda el respaldo diario y la del respaldo que se restaura. jighub la aplica al arrancar.
-# Se repone con cualquier --solo: una base restaurada sin los datos, o en otra máquina, también la necesita. «awk 1» evita
-# que una última línea sin salto se pegue a la siguiente. Sin seguir enlaces: esto corre como root sobre carpetas de jighub.
-lista() { [ ! -f "$1" ] || [ -L "$1" ] || awk 1 "$1"; }
-purgado=$({
-  lista "$JIGHUB_DATA/purgados"
-  lista "$BACKUP_DIR/purgados"
-  [ ! -f "$src/jighub-data.tar.gz" ] || tar -xzOf "$src/jighub-data.tar.gz" ./purgados 2>/dev/null | awk 1 || true
-} | sed '/^$/d' | LC_ALL=C sort -u)
-
 if want datos && [ -f "$src/jighub-data.tar.gz" ]; then
   log "datos de jighub: se reponen (sin pisar la caché de árboles)"
   tar -C "$JIGHUB_DATA" -xzf "$src/jighub-data.tar.gz"
+  # Versiones publicadas y paquetes van fuera del tar (backup.sh); se copian, sin enlazar lo de ahora al respaldo.
+  [ ! -d "$src/jighub-archivos" ] || cp -Rp "$src/jighub-archivos/." "$JIGHUB_DATA/"
   chown -R "$JIGHUB_OWNER" "$JIGHUB_DATA"   # el usuario de jighub
 fi
 
+# La lista se repone con cualquier --solo: una base restaurada sin los datos, o en otra máquina, también la necesita.
+purgado+="$salvados"
 if [ -n "$purgado" ]; then
   if [ -d "$JIGHUB_DATA" ]; then
     tmp=$(mktemp "$JIGHUB_DATA/.purgados.XXXXXX")
