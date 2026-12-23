@@ -35,7 +35,12 @@ type avancePlan struct {
 	Pending    int  `json:"pending"`
 	Discarded  int  `json:"discarded"`
 	Truncated  bool `json:"truncated"`
-	Tasks      []struct {
+	Paused     *struct {
+		Number int    `json:"number"`
+		By     string `json:"by"`
+		Reason string `json:"reason"`
+	} `json:"paused"`
+	Tasks []struct {
 		Number    int    `json:"number"`
 		Title     string `json:"title"`
 		State     string `json:"state"`
@@ -186,6 +191,9 @@ func (p *peticion) issueAvance() error {
 		}
 		p.di("Tareas: %d. Hechas %d, en curso %d, bloqueadas %d, falladas %d, sin empezar %d, descartadas %d.",
 			a.Total, a.Done, a.InProgress, a.Blocked, a.Failed, a.Pending, a.Discarded)
+		if w := a.Paused; w != nil {
+			p.di("En pausa (plan #%d, por %s): %s", w.Number, linea(w.By), linea(w.Reason))
+		}
 		for _, t := range a.Tasks {
 			mas := ""
 			if t.Agent != "" {

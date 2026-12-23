@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"jighub/internal/symbols"
 )
 
 // De un tsconfig solo cuentan los alias que llevan a un paquete, también heredados con extends, y las líneas no se mueven.
@@ -37,7 +39,7 @@ func TestAliasDeTsconfig(t *testing.T) {
 	if got != want {
 		t.Errorf("reescrito:\n%s", got)
 	}
-	if !json.Valid(jsonc(`{"a":"// no es comentario", "b":[1,2,],}`)) || !strings.Contains(string(jsonc(`{"a":"/*x*/"}`)), "/*x*/") {
+	if !json.Valid(symbols.JSONC(`{"a":"// no es comentario", "b":[1,2,],}`)) || !strings.Contains(string(symbols.JSONC(`{"a":"/*x*/"}`)), "/*x*/") {
 		t.Error("jsonc toca las cadenas")
 	}
 	// Un extends circular se corta solo.

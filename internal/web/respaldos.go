@@ -20,10 +20,12 @@ import (
 	"jighub/internal/claves"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	auditLabels[audit.BackupRequested] = "Pidió un respaldo"
+	vbase.AuditLabels[audit.BackupRequested] = "Pidió un respaldo"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		s.api.SetBackups(backupTools()) // /api/v1/instance/backups
 		g.HandleFunc("GET /admin/respaldos", s.adminOnly(s.adminBackups))
@@ -34,39 +36,18 @@ func init() {
 // respaldoEnMarcha es cuánto se da por vivo un intento que no dijo cómo acabó; después se puede volver a pedir.
 const respaldoEnMarcha = 6 * time.Hour
 
-// AdminBackupsVM es la página.
-type AdminBackupsVM struct {
-	Page
-	Known     bool      // hay carpeta de estado
-	Last      time.Time // cero: no consta ningún respaldo completo
-	Size      string    // vacío: sin dato
-	Checked   bool
-	RestoreOK time.Time // última restauración de prueba buena (solo el servidor con systemd)
-	// La última pasada de verificar.sh; VerifiedAt cero: no consta ninguna.
-	VerifiedAt   time.Time
-	VerifiedOK   bool
-	VerifyReason string // por qué no salió bien, ya limpio
-	// Lo que además mira el correo a la administración (internal/salud).
-	Late, Failed, RestoreFailed bool
-	OffsiteFailed               bool     // la última copia fuera de la máquina falló
-	Room                        string   // lo que dice el respaldo del sitio que le queda; vacío: hay sitio
-	Notes                       []string // lo que va mal o está a medias
-	CanAsk                      bool
-	NoAsk                       bool // este despliegue no recoge pedidos
-}
-
 func backupDirs() (status, request string) {
 	return strings.TrimSpace(os.Getenv("JIGHUB_BACKUP_STATUS_DIR")), strings.TrimSpace(os.Getenv("JIGHUB_BACKUP_REQUEST_FILE"))
 }
 
 // ReadBackups es la lectura de /admin/respaldos para quien no sirve la página.
-func ReadBackups(now time.Time) AdminBackupsVM {
+func ReadBackups(now time.Time) vadmin.AdminBackupsVM {
 	status, request := backupDirs()
 	return readBackups(status, request, now)
 }
 
 // readBackups junta lo que dicen la carpeta de estado y el pedido. Lo que falta se queda sin decir.
-func readBackups(dir, request string, now time.Time) (vm AdminBackupsVM) {
+func readBackups(dir, request string, now time.Time) (vm vadmin.AdminBackupsVM) {
 	if dir == "" {
 		return vm
 	}
@@ -111,14 +92,14 @@ func readBackups(dir, request string, now time.Time) (vm AdminBackupsVM) {
 	case attempt.IsZero() || !attempt.After(vm.Last):
 	case !failure.Before(attempt):
 		vm.Failed = true
-		vm.Notes = append(vm.Notes, "El último intento, el "+fechaHora(attempt)+", no terminó bien. El motivo está en el registro del respaldo.")
+		vm.Notes = append(vm.Notes, "El último intento, el "+vbase.FechaHora(attempt)+", no terminó bien. El motivo está en el registro del respaldo.")
 	default:
 		running = now.Sub(attempt) < respaldoEnMarcha
-		vm.Notes = append(vm.Notes, "Hay un respaldo empezado el "+fechaHora(attempt)+" que no ha terminado.")
+		vm.Notes = append(vm.Notes, "Hay un respaldo empezado el "+vbase.FechaHora(attempt)+" que no ha terminado.")
 	}
 	if request != "" {
 		if asked := modTime(request); !asked.IsZero() && asked.Truncate(time.Second).After(attempt) && asked.Truncate(time.Second).After(vm.Last) {
-			vm.Notes = append(vm.Notes, "Pedido el "+fechaHora(asked)+"; todavía no ha empezado.")
+			vm.Notes = append(vm.Notes, "Pedido el "+vbase.FechaHora(asked)+"; todavía no ha empezado.")
 		}
 	}
 	if !modTime(filepath.Join(dir, "copia_externa_fallo")).IsZero() {
@@ -127,7 +108,7 @@ func readBackups(dir, request string, now time.Time) (vm AdminBackupsVM) {
 	}
 	if a := text("aviso_sitio"); a != "" {
 		vm.Room = a
-		vm.Notes = append(vm.Notes, capitalize(a)+".")
+		vm.Notes = append(vm.Notes, vbase.Capitalize(a)+".")
 	}
 	if !modTime(filepath.Join(dir, "restauracion_fallo")).IsZero() {
 		vm.RestoreFailed = true
@@ -227,7 +208,7 @@ func (s *Server) adminBackups(w http.ResponseWriter, r *http.Request, u store.Us
 	status, request := backupDirs()
 	vm := readBackups(status, request, time.Now())
 	vm.Page = s.adminPage(w, r, u, "Respaldos", "Respaldos")
-	s.render(w, r, http.StatusOK, adminBackupsPage(vm))
+	s.render(w, r, http.StatusOK, vadmin.AdminBackupsPage(vm))
 }
 
 func (s *Server) adminAskBackup(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

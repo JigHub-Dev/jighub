@@ -14,20 +14,12 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Como en las releases de GitHub: la ficha de una versión publicada admite reacciones (las de la conversación, con sus
 // permisos, topes, bloqueos y moderación) y quien mantiene abre su discusión de anuncio. Un borrador no tiene ninguna de las dos.
-
-// RelSocial son las reacciones y la discusión en la ficha de una versión.
-type RelSocial struct {
-	Talk      ChangeVM // lo que pide reactionsBar
-	Reactions conv.Comment
-	Number    int // la discusión de la versión que quien mira puede ver; 0 si no
-	Hidden    bool
-	// CanAnnounce: quien mira puede abrir discusiones de versiones en este proyecto. CanOpen: además, esta todavía no tiene.
-	CanAnnounce, CanOpen bool
-}
 
 func (s *Server) registerVersionDiscusion(p *http.ServeMux) {
 	const v = "/{org}/{proj}/versiones/{tag}"
@@ -35,18 +27,18 @@ func (s *Server) registerVersionDiscusion(p *http.ServeMux) {
 	p.HandleFunc("POST "+v+"/discusion", s.project(s.writer(authz.ProjectSettings, s.relDiscuss)))
 }
 
-func releaseSubject(ref ProjectRef, tag string) conv.Subject {
+func releaseSubject(ref vbase.ProjectRef, tag string) conv.Subject {
 	return conv.Subject{Project: convProject(ref), Kind: conv.ReleaseKind, Key: tag}
 }
 
-func (s *Server) canAnnounce(ctx context.Context, u *store.User, ref ProjectRef) bool {
+func (s *Server) canAnnounce(ctx context.Context, u *store.User, ref vbase.ProjectRef) bool {
 	return ref.Project.DiscussionsOn && s.canModerate(ctx, u, ref)
 }
 
 // relSocial lee las reacciones y la discusión de la ficha. Un fallo al leer deja la ficha sin ellas.
-func (s *Server) relSocial(r *http.Request, ref ProjectRef, u *store.User, pg Page, rel releases.Release) RelSocial {
+func (s *Server) relSocial(r *http.Request, ref vbase.ProjectRef, u *store.User, pg vbase.Page, rel releases.Release) vcodigo.RelSocial {
 	ctx := r.Context()
-	out := RelSocial{CanAnnounce: s.canAnnounce(ctx, u, ref)}
+	out := vcodigo.RelSocial{CanAnnounce: s.canAnnounce(ctx, u, ref)}
 	if rel.Draft {
 		return out
 	}
@@ -56,7 +48,7 @@ func (s *Server) relSocial(r *http.Request, ref ProjectRef, u *store.User, pg Pa
 		s.logErr(r, err)
 	} else if cv.Description.Hidden == nil {
 		can := u != nil && (cv.Lock == nil || cv.Moderator) && s.can(ctx, u, authz.ProjectComment, ref)
-		out.Talk = ChangeVM{Page: pg, Base: ref.Base() + "/versiones/" + rel.Tag, X: ChangeConv{Conv: cv, CanComment: can, Emojis: conv.Emojis}}
+		out.Talk = vbase.ChangeVM{Page: pg, Base: ref.Base() + "/versiones/" + rel.Tag, X: vbase.ChangeConv{Conv: cv, CanComment: can, Emojis: conv.Emojis}}
 		out.Reactions = cv.Description
 	}
 	if !ref.Project.DiscussionsOn {
@@ -74,7 +66,7 @@ func (s *Server) relSocial(r *http.Request, ref ProjectRef, u *store.User, pg Pa
 	return out
 }
 
-func (s *Server) relReact(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) relReact(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	rel, err := s.rels.Get(ctx, ref.Project.ID, r.PathValue("tag"))
 	if err != nil || rel.Draft {
@@ -94,7 +86,7 @@ func (s *Server) relReact(w http.ResponseWriter, r *http.Request, ref ProjectRef
 
 // openReleaseDiscussion abre la discusión de anuncio de una versión publicada, a nombre de u. Quien llama ya miró que u
 // mantiene el proyecto (canAnnounce). Devuelve su número.
-func (s *Server) openReleaseDiscussion(ctx context.Context, ref ProjectRef, u store.User, rel releases.Release) (int, error) {
+func (s *Server) openReleaseDiscussion(ctx context.Context, ref vbase.ProjectRef, u store.User, rel releases.Release) (int, error) {
 	if rel.Draft {
 		return 0, errString("Un borrador no tiene discusión: publica la versión primero.")
 	}
@@ -116,7 +108,7 @@ func (s *Server) openReleaseDiscussion(ctx context.Context, ref ProjectRef, u st
 
 // announceOnPublish es la casilla «Abrir discusión de esta versión» al publicar. La versión ya está publicada: si la discusión
 // no se puede abrir, se dice y se puede intentar después desde la ficha.
-func (s *Server) announceOnPublish(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, rel releases.Release) {
+func (s *Server) announceOnPublish(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, rel releases.Release) {
 	if r.FormValue("discusion") != "1" || !s.canAnnounce(r.Context(), &u, ref) {
 		return
 	}
@@ -131,7 +123,7 @@ func (s *Server) announceOnPublish(w http.ResponseWriter, r *http.Request, ref P
 	}
 }
 
-func (s *Server) relDiscuss(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) relDiscuss(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	rel, err := s.rels.Get(ctx, ref.Project.ID, r.PathValue("tag"))
 	if err != nil || (rel.Draft && !s.can(ctx, &u, authz.ProjectLand, ref)) || !ref.Project.DiscussionsOn {
@@ -153,7 +145,7 @@ func (s *Server) relDiscuss(w http.ResponseWriter, r *http.Request, ref ProjectR
 
 // loadDiscussionRelease pone en una discusión el enlace a la versión que anuncia. A quien no puede ver la versión no se le
 // nombra.
-func (s *Server) loadDiscussionRelease(r *http.Request, vm *DiscussionVM, u *store.User) {
+func (s *Server) loadDiscussionRelease(r *http.Request, vm *vbase.DiscussionVM, u *store.User) {
 	rel, err := s.q.GetDiscussionRelease(r.Context(), vm.D.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return

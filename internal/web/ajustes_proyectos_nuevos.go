@@ -8,7 +8,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"slices"
 
 	"github.com/google/uuid"
 
@@ -19,6 +18,7 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -26,24 +26,13 @@ func init() {
 		g.HandleFunc("GET /orgs/{org}/proyectos-nuevos", s.acct(s.orgNewProjects))
 		g.HandleFunc("POST /orgs/{org}/proyectos-nuevos", s.acct(s.orgNewProjectsSave))
 	})
-	auditLabels[audit.OrgNewProjectsChanged] = "Cambió los ajustes de los proyectos nuevos"
+	vbase.AuditLabels[audit.OrgNewProjectsChanged] = "Cambió los ajustes de los proyectos nuevos"
 }
 
-// OrgNewProjectsVM es la pestaña «Proyectos nuevos» de la organización. Labels es lo escrito, una etiqueta por línea.
-type OrgNewProjectsVM struct {
-	OrgVM
-	Visibility string
-	Labels     string
-	Off        []secciones.Section // las que nacen apagadas
-	Error      string
-}
-
-func (vm OrgNewProjectsVM) off(s secciones.Section) bool { return slices.Contains(vm.Off, s) }
-
-func (s *Server) renderOrgNewProjects(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, vm OrgNewProjectsVM, status int) {
+func (s *Server) renderOrgNewProjects(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, vm vbase.OrgNewProjectsVM, status int) {
 	role, _ := s.authz.OrgRole(r.Context(), c.Actor, org.ID)
 	vm.OrgVM = s.orgBase(w, r, u, c, org, role, "proyectos-nuevos", "Proyectos nuevos")
-	s.render(w, r, status, orgNewProjectsPage(vm))
+	s.render(w, r, status, vbase.OrgNewProjectsPage(vm))
 }
 
 func (s *Server) orgNewProjects(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -57,7 +46,7 @@ func (s *Server) orgNewProjects(w http.ResponseWriter, r *http.Request, u store.
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los ajustes", "No se cambió nada. Vuelve a cargar la página.")
 		return
 	}
-	vm := OrgNewProjectsVM{Visibility: d.Visibility, Labels: labels.FormatSet(d.Labels), Off: d.SectionsOff}
+	vm := vbase.OrgNewProjectsVM{Visibility: d.Visibility, Labels: labels.FormatSet(d.Labels), Off: d.SectionsOff}
 	if r.URL.Query().Get("de") == "fabrica" { // solo rellena el formulario: no guarda nada
 		vm.Labels = labels.FormatSet(labels.FactorySet())
 	}
@@ -69,7 +58,7 @@ func (s *Server) orgNewProjectsSave(w http.ResponseWriter, r *http.Request, u st
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	vm := OrgNewProjectsVM{Visibility: formVal(r, "visibilidad"), Labels: r.PostFormValue("etiquetas")}
+	vm := vbase.OrgNewProjectsVM{Visibility: formVal(r, "visibilidad"), Labels: r.PostFormValue("etiquetas")}
 	for _, x := range r.PostForm["apagada"] { // las que no existen las rechaza SetNewProjectDefaults
 		vm.Off = append(vm.Off, secciones.Section(x))
 	}
@@ -103,7 +92,7 @@ func (s *Server) proposedVisibility(ctx context.Context, org store.Organization)
 }
 
 // proposedFor es proposedVisibility de la organización elegida en el formulario (una de las que ofrece orgChoices).
-func (s *Server) proposedFor(ctx context.Context, orgs []OrgChoice) string {
+func (s *Server) proposedFor(ctx context.Context, orgs []vbase.OrgChoice) string {
 	for _, o := range orgs {
 		if !o.Selected {
 			continue
@@ -150,5 +139,5 @@ func (s *Server) visibilityField(w http.ResponseWriter, r *http.Request, u store
 	q := r.URL.Query()
 	orgs := s.orgChoices(ctx, u, q.Get("org"))
 	vis := s.underTemplate(ctx, u, c.Actor, q.Get("desde"), s.proposedFor(ctx, orgs))
-	s.render(w, r, http.StatusOK, visFieldset(s.newProjectVis(ctx, u, orgs, vis)))
+	s.render(w, r, http.StatusOK, vbase.VisFieldset(s.newProjectVis(ctx, u, orgs, vis)))
 }

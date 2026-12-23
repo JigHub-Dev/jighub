@@ -11,6 +11,7 @@ import (
 
 type boardUpdatesInput struct {
 	boardRef
+	cursorInput
 	textInput
 	restInput // corte.go
 }
@@ -43,13 +44,18 @@ func (s *session) listBoardUpdates(ctx context.Context, in boardUpdatesInput) (s
 			Author    string  `json:"author"`
 			CreatedAt string  `json:"created_at"`
 		} `json:"data"`
-		Truncated bool `json:"truncated"`
+		Truncated bool   `json:"truncated"`
+		Next      string `json:"next_cursor"`
 	}
-	if err := s.get(ctx, path+"/status-updates", &v); err != nil {
+	if err := s.get(ctx, withCursor(path+"/status-updates", in.Cursor), &v); err != nil {
 		return "", err
 	}
 	t := newText(ctx, in.textInput)
-	if len(v.Data) == 0 {
+	switch {
+	case len(v.Data) > 0:
+	case in.Cursor != "":
+		t.line("No hay informes anteriores.")
+	default:
 		t.line("Todavía no hay informes.")
 	}
 	for _, u := range v.Data {
@@ -65,7 +71,10 @@ func (s *session) listBoardUpdates(ctx context.Context, in boardUpdatesInput) (s
 		t.code(u.Body, 4000)
 		t.close()
 	}
-	if v.Truncated {
+	switch {
+	case v.Next != "":
+		t.moreAfter(v.Next)
+	case v.Truncated:
 		t.line("Hay más informes, anteriores: solo se pueden leer los %d más recientes.", len(v.Data))
 	}
 	return t.finish(), nil

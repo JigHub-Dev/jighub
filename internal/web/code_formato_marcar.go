@@ -15,10 +15,12 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 func init() {
-	auditLabels["code.format_only"] = "Cambió la lista de solo formato"
+	vbase.AuditLabels["code.format_only"] = "Cambió la lista de solo formato"
 }
 
 func (s *Server) registerFormatoMarcar(p *http.ServeMux) {
@@ -28,26 +30,15 @@ func (s *Server) registerFormatoMarcar(p *http.ServeMux) {
 }
 
 // formatHref es el botón «Solo formato» de la página de @tx; vacío para quien no entra cambios.
-func (s *Server) formatHref(r *http.Request, ref ProjectRef, u *store.User, tx uint64) string {
+func (s *Server) formatHref(r *http.Request, ref vbase.ProjectRef, u *store.User, tx uint64) string {
 	if u == nil || tx == 0 || ref.Project.ArchivedAt.Valid || !s.can(r.Context(), u, authz.ProjectLand, ref) || s.otroTronco(r, ref.Project) != "" {
 		return ""
 	}
-	return txHref(ref.Base(), tx) + "/formato"
-}
-
-// FormatMarkVM es la página que apunta @Tx en la lista o lo quita.
-type FormatMarkVM struct {
-	Page
-	Tx                 uint64
-	Motive             string // el de @Tx
-	Action, CancelHref string
-	Listed             bool
-	Direct             bool
-	Alert              string
+	return vbase.TxHref(ref.Base(), tx) + "/formato"
 }
 
 // formatView comprueba que @tx existe y lee la punta, la lista y el motivo de @tx. Si ya respondió, ok es false.
-func (s *Server) formatView(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) (vm FormatMarkVM, tip uint64, ok bool) {
+func (s *Server) formatView(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) (vm vcodigo.FormatMarkVM, tip uint64, ok bool) {
 	ctx := r.Context()
 	tx, good := parseTx(r)
 	if !good {
@@ -73,14 +64,14 @@ func (s *Server) formatView(w http.ResponseWriter, r *http.Request, ref ProjectR
 		s.jigdFail(w, r, err)
 		return
 	}
-	base := txHref(ref.Base(), tx)
-	pg, err := s.projectPage(ctx, ref, &u, "tronco", "Solo formato "+at(tx),
-		Crumb{Label: "Tronco", Href: ref.Base() + "/tronco"}, Crumb{Label: at(tx), Href: base}, Crumb{Label: "Solo formato"})
+	base := vbase.TxHref(ref.Base(), tx)
+	pg, err := s.projectPage(ctx, ref, &u, "tronco", "Solo formato "+vbase.At(tx),
+		vbase.Crumb{Label: "Tronco", Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: vbase.At(tx), Href: base}, vbase.Crumb{Label: "Solo formato"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
-	vm = FormatMarkVM{Page: pg, Tx: tx, Action: base + "/formato", CancelHref: base, Listed: ignored[tx], Direct: s.canDirect(ctx, &u, ref)}
+	vm = vcodigo.FormatMarkVM{Page: pg, Tx: tx, Action: base + "/formato", CancelHref: base, Listed: ignored[tx], Direct: s.canDirect(ctx, &u, ref)}
 	if len(page.Records) == 1 && page.Records[0].Tx == tx {
 		vm.Motive = page.Records[0].Motive
 		s.titleMotives(ctx, ref.Project.ID, &vm.Motive)
@@ -88,16 +79,16 @@ func (s *Server) formatView(w http.ResponseWriter, r *http.Request, ref ProjectR
 	return vm, tip, true
 }
 
-func (s *Server) formatOpen(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) formatOpen(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.editGate(w, r, ref, u) {
 		return
 	}
 	if vm, _, ok := s.formatView(w, r, ref, *u); ok {
-		s.render(w, r, http.StatusOK, formatMarkPage(vm))
+		s.render(w, r, http.StatusOK, vcodigo.FormatMarkPage(vm))
 	}
 }
 
-func (s *Server) formatPost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) formatPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.editGate(w, r, ref, &u) {
 		return
 	}
@@ -108,7 +99,7 @@ func (s *Server) formatPost(w http.ResponseWriter, r *http.Request, ref ProjectR
 	ctx := r.Context()
 	again := func(status int, msg string) {
 		vm.Alert = msg
-		s.render(w, r, status, formatMarkPage(vm))
+		s.render(w, r, status, vcodigo.FormatMarkPage(vm))
 	}
 	// Lo que se pidió, no lo contrario de lo que hay ahora: repetido, dice que ya estaba.
 	on := r.PostFormValue("accion") != "quitar"
@@ -153,7 +144,7 @@ func (s *Server) formatPost(w http.ResponseWriter, r *http.Request, ref ProjectR
 }
 
 // saveRequest entra un envío al tronco o lo deja como propuesta.
-func (s *Server) saveRequest(ctx context.Context, ref ProjectRef, u store.User, req escritura.Request, lim escritura.Limits, direct bool) (escritura.Result, error) {
+func (s *Server) saveRequest(ctx context.Context, ref vbase.ProjectRef, u store.User, req escritura.Request, lim escritura.Limits, direct bool) (escritura.Result, error) {
 	if err := req.Check(lim); err != nil {
 		return escritura.Result{}, err
 	}

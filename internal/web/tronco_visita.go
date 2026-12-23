@@ -12,17 +12,12 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/visitas"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
 )
-
-// TrunkNewsVM es la línea de novedades sobre la lista.
-type TrunkNewsVM struct {
-	Text        string // «12 cambios de ana y bot, 2 reversiones»
-	CompareHref string // el diff de todo lo nuevo junto
-}
 
 // trunkNews apunta la visita y dice qué hay de nuevo; nil sin cuenta, con la lista filtrada o si no hay nada. Un fallo no
 // tumba la página.
-func (s *Server) trunkNews(r *http.Request, ref ProjectRef, u *store.User) *TrunkNewsVM {
+func (s *Server) trunkNews(r *http.Request, ref vbase.ProjectRef, u *store.User) *vbase.TrunkNewsVM {
 	if u == nil || r.URL.RawQuery != "" { // filtrando o mirando atrás no se da nada por visto
 		return nil
 	}
@@ -35,8 +30,8 @@ func (s *Server) trunkNews(r *http.Request, ref ProjectRef, u *store.User) *Trun
 		return nil
 	}
 	newest, oldest := got.Rows[0], got.Rows[len(got.Rows)-1]
-	return &TrunkNewsVM{Text: trunkNewsText(got.Rows, got.More),
-		CompareHref: ref.Base() + "/comparar/" + rangeSeg("", uint64(oldest.Parent), uint64(newest.Tx))}
+	return &vbase.TrunkNewsVM{Text: trunkNewsText(got.Rows, got.More),
+		CompareHref: ref.Base() + "/comparar/" + vbase.RangeSeg("", uint64(oldest.Parent), uint64(newest.Tx))}
 }
 
 // trunkNewsText resume los cambios nuevos: cuántos, de quién (los tres que más) y cuántas reversiones.
@@ -62,7 +57,7 @@ func trunkNewsText(rows []store.TrunkIndex, more bool) string {
 	for i, n := range who {
 		who[i] = ui.NombreVisible(n)
 	}
-	text := plural(len(rows), "cambio", "cambios")
+	text := vbase.Plural(len(rows), "cambio", "cambios")
 	if more {
 		text = "más de " + text
 	}
@@ -74,7 +69,7 @@ func trunkNewsText(rows []store.TrunkIndex, more bool) string {
 		text += " de " + names
 	}
 	if reverts > 0 {
-		text += ", " + plural(reverts, "reversión", "reversiones")
+		text += ", " + vbase.Plural(reverts, "reversión", "reversiones")
 	}
 	return text
 }

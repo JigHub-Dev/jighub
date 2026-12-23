@@ -197,7 +197,7 @@ func (t *netTransport) readScope() string { return scope.All(scope.Read) }
 // token pide al emisor el de esta petición. Solo se guardan los del servicio que no son de administración ni cierran un tronco:
 // el de una persona se emite cada vez, para que sus permisos (y los de su token de API) se comprueben en cada operación.
 func (t *netTransport) token(ctx context.Context, r TokenRequest, force bool) (string, error) {
-	keep := r.Handle == "" && r.Retired == "" && !strings.Contains(r.Scope, ":"+scope.Admin)
+	keep := r.Handle == "" && r.Retired == "" && !strings.Contains(r.Scope, ":"+scope.Admin) && r.Scope != scope.All(scope.Tokens)
 	t.mu.Lock()
 	e, ok := t.tokens[r.Scope]
 	t.mu.Unlock()

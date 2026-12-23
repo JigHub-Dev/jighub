@@ -1,0 +1,58 @@
+package vcuentas
+
+import (
+	"jighub/internal/community"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// claimPanel: quién dijo «me encargo» de una tarea para empezar.
+templ ClaimPanel(vm vbase.IssueVM) {
+	if b := vm.Claim; b != nil {
+		<section class="caja" id="apartada">
+			<header class="caja-cab"><h2>Quién la lleva</h2></header>
+			<div class="caja-cuerpo">
+				if c := b.Claim; c != nil {
+					<p>
+						if c.Handle == "" {
+							La apartó alguien.
+						} else {
+							@ui.Cuenta(c.Handle, c.Kind == "agent")
+							if c.Kind == "agent" && c.Responsible != "" {
+								<span class="mut">responde { "@" + c.Responsible }</span>
+							}
+						}
+					</p>
+					if c.InProposal {
+						<p class="mut">Ya tiene una propuesta abierta.</p>
+					} else {
+						<p class="mut">Se libera sola { community.UntilText(c.Until) } si no cuenta cómo va.</p>
+					}
+					if b.Mine {
+						<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base + "/apartar/soltar") } hx-boost="false">
+							<input type="hidden" name="volver" value={ vm.Base }/>
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Soltarla", Type: "submit"})
+						</form>
+					} else if b.Remove {
+						<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base + "/apartar/quitar") } hx-boost="false">
+							<input type="hidden" name="volver" value={ vm.Base }/>
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitársela", Type: "submit"})
+						</form>
+					}
+				} else {
+					<p class="mut">Nadie. Si vas a hacerla, apártala para que no la haga otra persona a la vez.</p>
+					if b.CanClaim {
+						<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base + "/apartar") } hx-boost="false">
+							<input type="hidden" name="volver" value={ vm.Base }/>
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Me encargo", Type: "submit"})
+						</form>
+					} else if b.Login {
+						<p><a href="/entrar">Entra para apartarla</a></p>
+					} else if b.Why != "" {
+						<p class="mut">{ b.Why }</p>
+					}
+				}
+			</div>
+		</section>
+	}
+}

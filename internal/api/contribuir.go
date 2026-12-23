@@ -66,6 +66,7 @@ type participationYouJSON struct {
 type discTemplateJSON struct {
 	Category string `json:"category"` // lo que se manda en `category` al abrir la discusión
 	Path     string `json:"path"`
+	From     string `json:"from,omitempty"` // org/perfil si se hereda; `path` es de ese proyecto
 	Body     string `json:"body"`
 }
 
@@ -113,7 +114,7 @@ func (a *API) registerContributing() {
 
 func init() {
 	docs["GET "+projectGroup+"/contributing"] = opDoc{Tag: tCodigo, Summary: "Cómo contribuir a un proyecto", Public: true, Perm: authz.ProjectRead, Resp: contributingJSON{},
-		Desc: "La guía, la política de agentes, el código de conducta, la política de seguridad y el soporte que el proyecto tiene en la punta del tronco (o hereda del proyecto `perfil` de su organización), las plantillas de propuesta (las suyas o, si no trae ninguna, las de `perfil`) y las de discusión por categoría, y quién puede proponer. `welcome` es el saludo del proyecto a quien llega (`.jighub/bienvenida.md`) y `first_time` dice si quien llama todavía no ha contribuido aquí. En `participation`, los límites de interacción vigentes (del proyecto y de su organización), los topes de abiertos a la vez (`open_caps`), lo que puedes hacer tú ahora y cuántas cosas abiertas cuentan contra esos topes (`you.open`). `route` dice cómo entra un cambio de quien llama: `direct`, `propose` (con `POST …/commits` queda como propuesta; también se propone desde un derivado) o `none`. Léelo antes de proponer un cambio."}
+		Desc: "La guía, la política de agentes, el código de conducta, la política de seguridad y el soporte que el proyecto tiene en la punta del tronco (o hereda del proyecto `perfil` de su organización), las plantillas de propuesta y las de discusión por categoría (las suyas o, si no trae ninguna, las de `perfil`), y quién puede proponer. `welcome` es el saludo del proyecto a quien llega (`.jighub/bienvenida.md`) y `first_time` dice si quien llama todavía no ha contribuido aquí. En `participation`, los límites de interacción vigentes (del proyecto y de su organización), los topes de abiertos a la vez (`open_caps`), lo que puedes hacer tú ahora y cuántas cosas abiertas cuentan contra esos topes (`you.open`). `route` dice cómo entra un cambio de quien llama: `direct`, `propose` (con `POST …/commits` queda como propuesta; también se propone desde un derivado) o `none`. Léelo antes de proponer un cambio."}
 }
 
 // contribText lee un archivo de la punta del tronco; lo que no se puede leer o no es texto queda vacío.
@@ -208,12 +209,18 @@ func (a *API) contributing(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 	}
 	if p.DiscussionsOn {
-		list, _ := community.DiscussionTemplates(root, func(path string) (string, bool) {
-			text := a.textUpTo(ctx, p, path, issues.MaxTemplateFile)
+		source, sourceRoot, from := p, root, ""
+		if !community.HasDiscussionTemplates(root) && profile != nil {
+			if files, err := a.com.Com.RootFiles(ctx, profile.ID); err == nil {
+				source, sourceRoot, from = *profile, files, org.Slug+"/"+profile.Slug
+			}
+		}
+		list, _ := community.DiscussionTemplates(sourceRoot, func(path string) (string, bool) {
+			text := a.textUpTo(ctx, source, path, issues.MaxTemplateFile)
 			return text, text != ""
 		})
 		for _, t := range list {
-			out.DiscussionTemplates = append(out.DiscussionTemplates, discTemplateJSON{Category: t.Category, Path: t.Path, Body: t.Body})
+			out.DiscussionTemplates = append(out.DiscussionTemplates, discTemplateJSON{Category: t.Category, Path: t.Path, From: from, Body: t.Body})
 		}
 	}
 	if y := part.You; y != nil {

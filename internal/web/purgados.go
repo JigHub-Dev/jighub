@@ -25,6 +25,7 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tasks"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // ReapplyPurged vuelve a eliminar lo que la lista tiene y esta base no, si la eliminación está encendida. Lo que no elimina
@@ -243,7 +244,7 @@ func (s *Server) closeRestored(ctx context.Context) error {
 		}
 	}
 	if closed > 0 {
-		slog.WarnContext(ctx, "restaurado: hay proyectos borrados del todo que volvieron y están cerrados; decídelo en "+restoredPath, "proyectos", closed)
+		slog.WarnContext(ctx, "restaurado: hay proyectos borrados del todo que volvieron y están cerrados; decídelo en "+vbase.RestoredPath, "proyectos", closed)
 	}
 	return nil
 }

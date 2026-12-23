@@ -610,7 +610,19 @@ func (a *API) analysisCoverage(w http.ResponseWriter, r *http.Request, c caller)
 	path := r.URL.Query().Get("path")
 	var ids []uuid.UUID
 	var paths []string
-	if r.URL.Query().Get("range") != "" {
+	var added func(string) ([]int32, error) // con changed=true (analisis_cambiado.go)
+	if r.URL.Query().Get("changed") == "true" {
+		if paths, added, good = a.analysisChangedLines(w, r, p, path); !good {
+			return
+		}
+		if ids, good = a.analysisSelect(w, r, p, analysis.KindCoverage); !good {
+			return
+		}
+		if len(paths) == 0 { // sin rutas, Files las daría todas
+			ok(w, Page[analysisCoverageJSON]{Data: []analysisCoverageJSON{}})
+			return
+		}
+	} else if r.URL.Query().Get("range") != "" {
 		if ids, paths, good = a.analysisRange(w, r, p, analysis.KindCoverage, path); !good {
 			return
 		}
@@ -633,8 +645,18 @@ func (a *API) analysisCoverage(w http.ResponseWriter, r *http.Request, c caller)
 	}
 	pg := Page[analysisCoverageJSON]{Data: []analysisCoverageJSON{}}
 	for _, x := range list[:min(len(list), limit)] {
+		if added != nil {
+			lines, err := added(x.Path)
+			if err != nil {
+				a.failJD(w, err)
+				return
+			}
+			if x = analysis.OnlyAdded(x, lines); x.Total == 0 {
+				continue // no mide ninguna línea nueva: la página sale más corta
+			}
+		}
 		out := analysisCoverageJSON{Tx: x.Tx, Format: x.Tool, Category: x.Category, Path: x.Path, LinesTotal: x.Total, LinesCovered: x.Covered}
-		if path != "" {
+		if path != "" || added != nil {
 			out.Covered, out.Uncovered = ranges(x.Hit), ranges(x.Miss)
 		}
 		pg.Data = append(pg.Data, out)

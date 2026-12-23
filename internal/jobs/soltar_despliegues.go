@@ -14,7 +14,7 @@ type DeploymentTickArgs struct{}
 func (DeploymentTickArgs) Kind() string { return "deployment_tick" }
 
 // InsertOpts implementa river.JobArgsWithInsertOpts.
-func (DeploymentTickArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCare) }
+func (DeploymentTickArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCommon) }
 
 // DeploymentTicker es lo que hace la pasada; lo cumple *web.Server.
 type DeploymentTicker interface {

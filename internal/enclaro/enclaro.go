@@ -74,6 +74,9 @@ func Rol(codigo string) string {
 
 var visibilidades = map[string]string{"public": "público", "private": "privado", "internal": "interno"}
 
+// AlHacerPublico es lo que se avisa al hacer público un proyecto, por todas las vías.
+const AlHacerPublico = "Al hacerlo público se verá y se podrá descargar todo, historia incluida, sin excepciones."
+
 // Visibilidad es como Rol: el valor que se escribe y su nombre.
 func Visibilidad(codigo string) string {
 	if t, ok := visibilidades[codigo]; ok {

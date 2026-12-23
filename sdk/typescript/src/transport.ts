@@ -26,7 +26,7 @@ export interface ResponseInfo {
   headers: Headers;
   etag: string;
   requestId: string;
-  /** Peticiones hechas: más de una si hubo reintentos por 429. */
+  /** Peticiones hechas: más de una si hubo reintentos. */
   attempts: number;
   /** `X-RateLimit-*`: el tope por minuto, lo que queda y cuándo se renueva. */
   rateLimit?: { limit: number; remaining: number; reset: Date };

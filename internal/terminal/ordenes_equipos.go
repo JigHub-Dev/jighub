@@ -1,6 +1,8 @@
 package terminal
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -25,6 +27,8 @@ func ordenesEquipos() []orden {
 			hacer: (*peticion).equipoReparto, ayuda: "Reparte lo que se le pide revisar al equipo: llega solo a N de sus personas (una si no lo dices), por turno o a quien menos tiene pendiente. Con «no», a todo el equipo como antes. No cambia quién puede aprobar."},
 		{ruta: "equipo quitar", args: "<organización> <equipo> <cuenta>", n: 3, hacer: (*peticion).equipoQuitar,
 			ayuda: "Quita a alguien del equipo. Un agente solo quita a quien entró porque él lo pidió, o retira lo que pidió."},
+		{ruta: "equipo salir", args: "<organización> <equipo>", n: 2, hacer: (*peticion).equipoSalir,
+			ayuda: "Te saca de un equipo en el que estás. Para volver hay que pedirlo. Pide el permiso de salir de organizaciones, que marcas al aprobar jh. Un equipo que llena el proveedor de identidad no se deja."},
 		{ruta: "equipo peticiones", args: "<organización> <equipo>", n: 2, hacer: (*peticion).equipoPeticiones,
 			ayuda: "Quién pide entrar al equipo. Con un agente pide el permiso de equipos."},
 		{ruta: "equipo aceptar", args: "<organización> <equipo> <cuenta>", n: 3, hacer: (*peticion).equipoAceptar,
@@ -134,6 +138,22 @@ func (p *peticion) equipoQuitar() error {
 		return err
 	}
 	return hecho(p, http.MethodDelete, ruta, nil, nil, func(struct{}) { p.di("Quitado.") })
+}
+
+func (p *peticion) equipoSalir() error {
+	ruta, err := p.rutaEquipo()
+	if err != nil {
+		return err
+	}
+	datos, err := p.api(http.MethodGet, "/api/v1/user", nil, nil)
+	if err != nil {
+		return err
+	}
+	var yo cuenta
+	if err := json.Unmarshal(datos, &yo); err != nil || yo.Handle == "" {
+		return errors.New("el servidor no dijo quién eres")
+	}
+	return hecho(p, http.MethodDelete, ruta+"/members/"+url.PathEscape(yo.Handle), nil, nil, func(struct{}) { p.di("Saliste del equipo.") })
 }
 
 func (p *peticion) equipoReparto() error {

@@ -1,6 +1,8 @@
 package web
 
 import (
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,7 +13,7 @@ func TestCuentaNuevaLlegaASusPrimerosPasos(t *testing.T) {
 	if got := newAccountDest(r); got != "/bienvenida" {
 		t.Errorf("destino de una cuenta nueva: %q", got)
 	}
-	r.AddCookie(&http.Cookie{Name: returnCookie, Value: "L29hdXRo"})
+	r.AddCookie(&http.Cookie{Name: vbase.ReturnCookie, Value: "L29hdXRo"})
 	if got := newAccountDest(r); got != "/proyectos" {
 		t.Errorf("con algo que se iba a abrir debe pasar por /proyectos, que lo retoma: %q", got)
 	}
@@ -48,7 +50,7 @@ func TestSesionesSoloDicenLasDireccionesQueHay(t *testing.T) {
 		{"10.0.0.1", "10.0.0.1", "IP 10.0.0.1"},
 		{"10.0.0.1", "10.0.0.2", "Entró desde la IP 10.0.0.1 · último uso desde 10.0.0.2"},
 	} {
-		if got := sessionIPs(c.first, c.last); got != c.want {
+		if got := vcuentas.SessionIPs(c.first, c.last); got != c.want {
 			t.Errorf("sessionIPs(%q, %q) = %q, se esperaba %q", c.first, c.last, got, c.want)
 		}
 	}

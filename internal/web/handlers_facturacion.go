@@ -10,6 +10,8 @@ import (
 	"jighub/internal/billing"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // Plan y facturación: /orgs/{org}/facturacion. Los mantenedores la ven. Con un proveedor que cobre, los dueños la gestionan; sin
@@ -29,7 +31,7 @@ func init() {
 		g.HandleFunc("POST /admin/organizaciones/{org}/plan", s.adminOnly(s.adminSetPlan))
 	})
 	for k, v := range billingAuditLabels {
-		auditLabels[k] = v
+		vbase.AuditLabels[k] = v
 	}
 }
 
@@ -58,10 +60,10 @@ func (s *Server) billingView(w http.ResponseWriter, r *http.Request, u store.Use
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el plan", err.Error())
 		return
 	}
-	vm := BillingVM{OrgVM: s.orgBase(w, r, u, c, org, role, "facturacion", "Plan y facturación"), Ov: ov, Admin: c.Actor.Admin && ov.Enabled, LimitOf: s.quota.LimitOf}
+	vm := vcuentas.BillingVM{OrgVM: s.orgBase(w, r, u, c, org, role, "facturacion", "Plan y facturación"), Ov: ov, Admin: c.Actor.Admin && ov.Enabled, LimitOf: s.quota.LimitOf}
 	vm.CanBilling = true
-	vm.fill()
-	s.render(w, r, http.StatusOK, billingPage(vm))
+	vm.Fill()
+	s.render(w, r, http.StatusOK, vcuentas.BillingPage(vm))
 }
 
 // billingDo corre una operación de facturación de un dueño y vuelve a la pantalla con el aviso.
@@ -107,10 +109,10 @@ func (s *Server) billingMethod(w http.ResponseWriter, r *http.Request, u store.U
 	})
 }
 
-func (s *Server) invoiceOf(w http.ResponseWriter, r *http.Request, c accounts.Caller) (InvoiceVM, bool) {
+func (s *Server) invoiceOf(w http.ResponseWriter, r *http.Request, c accounts.Caller) (vcuentas.InvoiceVM, bool) {
 	org, role, ok := s.loadOrg(w, r, c)
 	if !ok {
-		return InvoiceVM{}, false
+		return vcuentas.InvoiceVM{}, false
 	}
 	inv, err := s.billing.Invoice(r.Context(), c, org, r.PathValue("number"))
 	if err != nil {
@@ -119,7 +121,7 @@ func (s *Server) invoiceOf(w http.ResponseWriter, r *http.Request, c accounts.Ca
 		} else {
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la factura", err.Error())
 		}
-		return InvoiceVM{}, false
+		return vcuentas.InvoiceVM{}, false
 	}
 	return newInvoiceVM(org, role, inv, s.billing.Provider().Name()), true
 }
@@ -130,9 +132,9 @@ func (s *Server) billingInvoice(w http.ResponseWriter, r *http.Request, u store.
 		return
 	}
 	org := vm.Org
-	vm.Page = s.pageFor(w, r, u, "Factura "+vm.Number+" · "+org.Name, "orgs", Crumb{Label: "Organizaciones", Href: "/orgs"}, Crumb{Label: org.Name, Href: "/orgs/" + org.Slug},
-		Crumb{Label: "Plan y facturación", Href: s.billingBack(org)}, Crumb{Label: vm.Number})
-	s.render(w, r, http.StatusOK, invoicePage(vm))
+	vm.Page = s.pageFor(w, r, u, "Factura "+vm.Number+" · "+org.Name, "orgs", vbase.Crumb{Label: "Organizaciones", Href: "/orgs"}, vbase.Crumb{Label: org.Name, Href: "/orgs/" + org.Slug},
+		vbase.Crumb{Label: "Plan y facturación", Href: s.billingBack(org)}, vbase.Crumb{Label: vm.Number})
+	s.render(w, r, http.StatusOK, vcuentas.InvoicePage(vm))
 }
 
 func (s *Server) billingInvoiceDownload(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -141,7 +143,7 @@ func (s *Server) billingInvoiceDownload(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	w.Header().Set("Content-Disposition", `attachment; filename="factura-`+vm.Number+`.html"`)
-	s.render(w, r, http.StatusOK, invoiceDocument(vm))
+	s.render(w, r, http.StatusOK, vcuentas.InvoiceDocument(vm))
 }
 
 // ---- plan puesto por la administración ----
@@ -180,16 +182,16 @@ func (s *Server) limitsView(w http.ResponseWriter, r *http.Request, u store.User
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los límites", err.Error())
 		return
 	}
-	vm := LimitsVM{OrgVM: s.orgBase(w, r, u, c, org, role, "facturacion", "Límites a mano"), Plan: ov.Summary.Plan.Name}
+	vm := vcuentas.LimitsVM{OrgVM: s.orgBase(w, r, u, c, org, role, "facturacion", "Límites a mano"), Plan: ov.Summary.Plan.Name}
 	vm.CanBilling = true
 	manual := map[quota.Resource]store.OrgQuotaOverride{}
 	for _, o := range ovs {
 		manual[quota.Resource(o.Resource)] = o
 	}
 	for _, ln := range ov.Summary.Lines {
-		row := QuotaLimitRow{Key: string(ln.Resource), Label: capital(ln.Resource.Label()), Unit: ln.Resource.Unit(), Effective: limitText(ln.Limit, ln.Resource)}
+		row := vcuentas.QuotaLimitRow{Key: string(ln.Resource), Label: vcuentas.Capital(ln.Resource.Label()), Unit: ln.Resource.Unit(), Effective: vcuentas.LimitText(ln.Limit, ln.Resource)}
 		if pl := s.quota.LimitOf(ov.Summary.Plan, ln.Resource); true {
-			row.PlanText = limitText(pl, ln.Resource)
+			row.PlanText = vcuentas.LimitText(pl, ln.Resource)
 		}
 		if o, set := manual[ln.Resource]; set {
 			row.Manual, row.Note = true, o.Note
@@ -200,7 +202,7 @@ func (s *Server) limitsView(w http.ResponseWriter, r *http.Request, u store.User
 		}
 		vm.Rows = append(vm.Rows, row)
 	}
-	s.render(w, r, http.StatusOK, limitsPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.LimitsPage(vm))
 }
 
 func (s *Server) limitsSet(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

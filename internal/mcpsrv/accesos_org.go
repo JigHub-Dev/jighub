@@ -27,7 +27,7 @@ type removeOrgTokenAccessInput struct {
 
 func registerOrgTokenAccess(srv *mcp.Server, s *session) {
 	add(srv, "org_token_access", "Accesos que alcanzan la organización", "Tokens, sesiones de aplicación y políticas de CI vivos, de personas y agentes, que alcanzan una organización. Solo sus dueños; el token necesita org.access.review marcado.", true, s.orgTokenAccess)
-	add(srv, "remove_org_token_access", "Quitar un acceso a la organización", "Quita a un acceso de org_token_access el acceso a la organización. No se deshace y lo hace una persona: enséñale a tu responsable cuál antes de pedirlo.", false, s.removeOrgTokenAccess)
+	add(srv, "remove_org_token_access", "Quitar un acceso a la organización", "Quita a un acceso de org_token_access el acceso a la organización. No se deshace y lo hace una persona: enséñale a tu responsable cuál antes de pedirlo. Lo que jig ya tenía no se corta por organización: a un agente se le cortan en segundos todas sus credenciales de jig (con lo que le quede saca otras) y a una persona le caducan solas en 5 minutos como mucho.", false, s.removeOrgTokenAccess)
 }
 
 func orgTokenAccessPath(org string) (string, error) {

@@ -108,6 +108,7 @@ class AccessRequest(_AccessRequestRequired, total=False):
     """Esquema `AccessRequest` de la API."""
 
     note: str
+    renews_until: Optional[str]
 
 
 class _AccessRequestInputRequired(TypedDict):
@@ -1107,6 +1108,21 @@ class AreaOwner(TypedDict):
     has_profile: bool
 
 
+class _AskingRequired(TypedDict):
+    org: str
+    project: str
+    languages: List[str]
+    tasks: int
+    offered: bool
+    url: str
+
+
+class Asking(_AskingRequired, total=False):
+    """Esquema `Asking` de la API."""
+
+    description: str
+
+
 class _AssetRequired(TypedDict):
     name: str
     format: str
@@ -1307,6 +1323,7 @@ class Automation(_AutomationRequired, total=False):
     waiting_reason: str
     add_label: str
     url: str
+    priority: str
 
 
 class _AutomationInputRequired(TypedDict):
@@ -1324,6 +1341,7 @@ class AutomationInput(_AutomationInputRequired, total=False):
     field: str
     option: str
     add_label: str
+    priority: str
 
 
 class _AutomationMatchRequired(TypedDict):
@@ -1401,6 +1419,7 @@ class AwaitingItem(_AwaitingItemRequired, total=False):
 
     number: int
     author: str
+    project: str
 
 
 class _BackupStateRequired(TypedDict):
@@ -1920,12 +1939,24 @@ class BoardStatusList(_BoardStatusListRequired, total=False):
     """Esquema `BoardStatusList` de la API."""
 
     truncated: bool
+    next_cursor: Optional[str]
 
 
 class BoardValueInput(TypedDict):
     """Esquema `BoardValueInput` de la API."""
 
     value: Any
+
+
+class _BreakingRequired(TypedDict):
+    tx: int
+    motive: str
+
+
+class Breaking(_BreakingRequired, total=False):
+    """Esquema `Breaking` de la API."""
+
+    trunk: str
 
 
 class _BudgetForecastRequired(TypedDict):
@@ -2068,6 +2099,7 @@ class Change(_ChangeRequired, total=False):
     created_at: Optional[str]
     paths: List[TouchedPath]
     paths_total: int
+    area: str
 
 
 class _ChangeAppliedRequired(TypedDict):
@@ -2127,6 +2159,7 @@ class ChangeDetail(_ChangeDetailRequired, total=False):
     created_at: Optional[str]
     paths: List[TouchedPath]
     paths_total: int
+    area: str
     trunk: str
     description: Optional[str]
     jig_notes: List[JigNote]
@@ -2742,6 +2775,9 @@ class CommitInput(_CommitInputRequired, total=False):
     notes: str
     allow_secrets: List[str]
     allow_mass_delete: bool
+    replace: List[str]
+    patch: str
+    dry_run: bool
 
 
 class _CommitOutRequired(TypedDict):
@@ -2765,6 +2801,34 @@ class CommitOut(_CommitOutRequired, total=False):
     more_notes: int
     intents: List[PathIntent]
     trunk_red: Optional[TrunkRed]
+    dry_run: bool
+    via: str
+    preview: List[CommitPreview]
+    conflicts: List[PropClash]
+
+
+class _CommitPreviewRequired(TypedDict):
+    path: str
+    op: str
+    added: int
+    removed: int
+
+
+class CommitPreview(_CommitPreviewRequired, total=False):
+    """Esquema `CommitPreview` de la API."""
+
+    old_path: str
+    binary: bool
+    diff: str
+
+
+class CommonMissing(TypedDict):
+    """Esquema `CommonMissing` de la API."""
+
+    key: str
+    label: str
+    projects: int
+    shared: bool
 
 
 class _CommunityHealthRequired(TypedDict):
@@ -2939,6 +3003,19 @@ class Contributing(_ContributingRequired, total=False):
     route: str
 
 
+class _ContributionAccountRequired(TypedDict):
+    account: str
+    kind: str
+    totals: ContributionCounts
+    projects: List[ContributionProject]
+
+
+class ContributionAccount(_ContributionAccountRequired, total=False):
+    """Esquema `ContributionAccount` de la API."""
+
+    responsible: str
+
+
 class ContributionCounts(TypedDict):
     """Esquema `ContributionCounts` de la API."""
 
@@ -2969,6 +3046,10 @@ class ContributionProject(TypedDict):
     reviewed: int
     last_at: str
     url: str
+
+
+# Esquema `ContributionReport` de la API.
+ContributionReport = TypedDict("ContributionReport", {"org": "str", "from": "str", "to": "str", "totals": "ContributionCounts", "accounts": "List[ContributionAccount]", "projects": "List[ContributionProject]", "visible": "int", "project": "str"}, total=False)
 
 
 class ContributionWeek(TypedDict):
@@ -3088,6 +3169,27 @@ class Coverage(TypedDict):
     over: int
     skipped: int
     truncated: int
+
+
+class _CredentialUseRequired(TypedDict):
+    id: str
+    kind: str
+    name: str
+    created_at: str
+
+
+class CredentialUse(_CredentialUseRequired, total=False):
+    """Esquema `CredentialUse` de la API."""
+
+    organization: str
+    last_used_at: Optional[str]
+    last_ip: str
+
+
+class CredentialUseList(TypedDict):
+    """Esquema `CredentialUseList` de la API."""
+
+    credentials: List[CredentialUse]
 
 
 class _CsvPersonRequired(TypedDict):
@@ -3278,6 +3380,8 @@ class Delivery(_DeliveryRequired, total=False):
     payload: Any
     response_excerpt: str
     attempt_log: List[Attempt]
+    request_headers: Dict[str, str]
+    response_headers: Dict[str, str]
 
 
 class DepAlert(TypedDict):
@@ -3756,12 +3860,8 @@ class DisableInactiveInput(_DisableInactiveInputRequired, total=False):
     handles: List[str]
 
 
-class DiscTemplate(TypedDict):
-    """Esquema `DiscTemplate` de la API."""
-
-    category: str
-    path: str
-    body: str
+# Esquema `DiscTemplate` de la API.
+DiscTemplate = TypedDict("DiscTemplate", {"category": "str", "path": "str", "body": "str", "from": "str"}, total=False)
 
 
 class DiscardedJob(TypedDict):
@@ -3856,6 +3956,27 @@ class DiscussionFound(_DiscussionFoundRequired, total=False):
 
     answered: Optional[bool]
     snippet: str
+
+
+class _DiscussionImportRequired(TypedDict):
+    created: int
+    existing: int
+    comments: int
+    hidden: int
+    skipped: List[DiscussionImportSkipped]
+
+
+class DiscussionImport(_DiscussionImportRequired, total=False):
+    """Esquema `DiscussionImport` de la API."""
+
+    more: int
+
+
+class DiscussionImportSkipped(TypedDict):
+    """Esquema `DiscussionImportSkipped` de la API."""
+
+    title: str
+    why: str
 
 
 class _DiscussionInputRequired(TypedDict):
@@ -4231,6 +4352,27 @@ class ExploreProject(_ExploreProjectRequired, total=False):
     last_green_at: Optional[str]
     week: Optional[Week]
     help_wanted: int
+    reasons: List[str]
+
+
+class _ExposedRequired(TypedDict):
+    id: str
+    kind: str
+    name: str
+    where: str
+    found_at: str
+
+
+class Exposed(_ExposedRequired, total=False):
+    """Esquema `Exposed` de la API."""
+
+    account: str
+
+
+class ExposedList(TypedDict):
+    """Esquema `ExposedList` de la API."""
+
+    exposed: List[Exposed]
 
 
 class _ExternalDefinitionRequired(TypedDict):
@@ -4479,6 +4621,8 @@ class FollowedItem(_FollowedItemRequired, total=False):
     topic: str
     title: str
     number: int
+    tag: str
+    prerelease: bool
     actor: str
     responsible: str
     stars: int
@@ -4531,6 +4675,7 @@ class ForkList(_ForkListRequired, total=False):
 
     origin: str
     truncated: bool
+    next_cursor: Optional[str]
 
 
 class _ForkRowRequired(TypedDict):
@@ -4832,6 +4977,40 @@ class GlobalProp(_GlobalPropRequired, total=False):
     subscription: str
 
 
+class _GlobalSymbolRequired(TypedDict):
+    org: str
+    project: str
+    tx: int
+    name: str
+    kind: str
+    lang: str
+    path: str
+    line: int
+    col: int
+
+
+class GlobalSymbol(_GlobalSymbolRequired, total=False):
+    """Esquema `GlobalSymbol` de la API."""
+
+    scope: str
+    sig: str
+
+
+class _GlobalSymbolsRequired(TypedDict):
+    query: str
+    symbols: List[GlobalSymbol]
+    more: bool
+    searched: int
+    unsearched: List[CodeSearchSkip]
+
+
+class GlobalSymbols(_GlobalSymbolsRequired, total=False):
+    """Esquema `GlobalSymbols` de la API."""
+
+    stopped: str
+    next: str
+
+
 class _GraftRequired(TypedDict):
     from_trunk: str
     from_tx: int
@@ -4953,6 +5132,19 @@ class HeldApproved(TypedDict):
     url: str
 
 
+class _HeldChangeRequired(TypedDict):
+    path: str
+    op: str
+
+
+class HeldChange(_HeldChangeRequired, total=False):
+    """Esquema `HeldChange` de la API."""
+
+    old_path: str
+    diff: str
+    binary: bool
+
+
 class _HeldDiffRequired(TypedDict):
     id: str
     state: str
@@ -5009,6 +5201,7 @@ class HeldItem(_HeldItemRequired, total=False):
     note: str
     url: str
     decided_by: str
+    changes: List[HeldChange]
 
 
 class HeldList(TypedDict):
@@ -5314,6 +5507,17 @@ class IdentityFailure(_IdentityFailureRequired, total=False):
     hint: str
 
 
+class _IdentityRuleRequired(TypedDict):
+    group: str
+
+
+class IdentityRule(_IdentityRuleRequired, total=False):
+    """Esquema `IdentityRule` de la API."""
+
+    role: str
+    team: str
+
+
 class _IdentitySCIMRequired(TypedDict):
     state: str
     active_users: int
@@ -5340,6 +5544,7 @@ class IdentitySSO(TypedDict):
     default_role: str
     verified_domains: List[str]
     group_rules: int
+    rules: List[IdentityRule]
     expiries: List[IdentityExpiry]
     rejected_logins: List[IdentityFailure]
 
@@ -6245,13 +6450,14 @@ class IssueBulkFailure(TypedDict):
 
 
 class _IssueBulkInputRequired(TypedDict):
-    numbers: List[int]
     action: str
 
 
 class IssueBulkInput(_IssueBulkInputRequired, total=False):
     """Esquema `IssueBulkInput` de la API."""
 
+    numbers: List[int]
+    plan: int
     value: str
     dry_run: bool
 
@@ -6338,12 +6544,16 @@ class IssueCSVPreview(_IssueCSVPreviewRequired, total=False):
     date_note: str
 
 
-class IssueCatalog(TypedDict):
-    """Esquema `IssueCatalog` de la API."""
-
+class _IssueCatalogRequired(TypedDict):
     blank_enabled: bool
     templates: List[IssueTemplate]
     contact_links: List[IssueContactLink]
+
+
+class IssueCatalog(_IssueCatalogRequired, total=False):
+    """Esquema `IssueCatalog` de la API."""
+
+    inherited_from: str
 
 
 class IssueContactLink(TypedDict):
@@ -6450,6 +6660,69 @@ class IssueFilterPatch(TypedDict, total=False):
     name: Optional[str]
     query: Optional[str]
     pinned: Optional[bool]
+
+
+class IssueFlow(TypedDict):
+    """Esquema `IssueFlow` de la API."""
+
+    days: int
+    opened: int
+    closed: IssueFlowClosed
+    reopened: int
+    unanswered: int
+    open: IssueFlowOpen
+    time_to_close: IssueFlowTime
+    time_to_first_response: IssueFlowTime
+    closers: List[IssueFlowCloser]
+    weeks: List[IssueFlowWeek]
+
+
+class IssueFlowClosed(TypedDict):
+    """Esquema `IssueFlowClosed` de la API."""
+
+    total: int
+    resolved: int
+    not_planned: int
+    duplicate: int
+    by_change: int
+    by_people: int
+    by_agents: int
+
+
+class IssueFlowCloser(TypedDict):
+    """Esquema `IssueFlowCloser` de la API."""
+
+    name: str
+    agent: bool
+    closed: int
+    resolved: int
+
+
+class IssueFlowOpen(TypedDict):
+    """Esquema `IssueFlowOpen` de la API."""
+
+    total: int
+    unassigned: int
+    under_7_days: int
+    from_7_to_30_days: int
+    from_30_to_90_days: int
+    over_90_days: int
+
+
+class IssueFlowTime(TypedDict):
+    """Esquema `IssueFlowTime` de la API."""
+
+    count: int
+    median_seconds: Optional[int]
+    p90_seconds: Optional[int]
+
+
+class IssueFlowWeek(TypedDict):
+    """Esquema `IssueFlowWeek` de la API."""
+
+    week: str
+    opened: int
+    closed: int
 
 
 class IssueImage(TypedDict):
@@ -6599,6 +6872,7 @@ class IssuePlanProgress(_IssuePlanProgressRequired, total=False):
     """Esquema `IssuePlanProgress` de la API."""
 
     truncated: bool
+    paused: Optional[PlanPause]
 
 
 class _IssueSourceRequired(TypedDict):
@@ -7076,6 +7350,20 @@ class LargeFile(TypedDict):
     path: str
     bytes: int
     last_tx: int
+
+
+class _LastDeliveryRequired(TypedDict):
+    id: str
+    event: str
+    state: str
+    created_at: str
+
+
+class LastDelivery(_LastDeliveryRequired, total=False):
+    """Esquema `LastDelivery` de la API."""
+
+    status_code: int
+    error: str
 
 
 class LimitImpact(TypedDict):
@@ -7650,6 +7938,13 @@ class MissingEnv(TypedDict):
     has: bool
 
 
+class MissingStandard(TypedDict):
+    """Esquema `MissingStandard` de la API."""
+
+    key: str
+    label: str
+
+
 class MovableMarker(TypedDict):
     """Esquema `MovableMarker` de la API."""
 
@@ -7673,6 +7968,7 @@ class MoveInput(_MoveInputRequired, total=False):
     motive: str
     notes: str
     allow_mass_delete: bool
+    replace: List[str]
     dry_run: bool
 
 
@@ -7698,6 +7994,9 @@ class MoveOut(_MoveOutRequired, total=False):
     intents: List[PathIntent]
     trunk_red: Optional[TrunkRed]
     dry_run: bool
+    via: str
+    preview: List[CommitPreview]
+    conflicts: List[PropClash]
     changes: List[MoveStep]
 
 
@@ -7854,6 +8153,20 @@ class NoteSection(TypedDict):
     labels: List[str]
 
 
+class _NotesRequired(TypedDict):
+    migrations: List[Migration]
+    settings: List[Setting]
+    run_files: List[str]
+    breaking: List[Breaking]
+
+
+class Notes(_NotesRequired, total=False):
+    """Esquema `Notes` de la API."""
+
+    partial: bool
+    text: str
+
+
 class _NotificationRequired(TypedDict):
     id: str
     kind: str
@@ -7994,6 +8307,25 @@ class OrgAccess(_OrgAccessRequired, total=False):
     agent_max_role: str
 
 
+class _OrgAccessRequestRequired(TypedDict):
+    id: str
+    account: str
+    display_name: str
+    created_at: str
+
+
+class OrgAccessRequest(_OrgAccessRequestRequired, total=False):
+    """Esquema `OrgAccessRequest` de la API."""
+
+    note: str
+
+
+class OrgAccessRequestInput(TypedDict, total=False):
+    """Esquema `OrgAccessRequestInput` de la API."""
+
+    note: str
+
+
 class _OrgAccessTokenRequired(TypedDict):
     id: str
     kind: str
@@ -8016,6 +8348,18 @@ class OrgAccessToken(_OrgAccessTokenRequired, total=False):
     projects: List[str]
 
 
+class _OrgAgentRequired(TypedDict):
+    agent: str
+    doing: List[OrgWork]
+
+
+class OrgAgent(_OrgAgentRequired, total=False):
+    """Esquema `OrgAgent` de la API."""
+
+    stuck: bool
+    says: List[OrgSays]
+
+
 class _OrgAnnouncementRequired(TypedDict):
     text: str
 
@@ -8035,6 +8379,14 @@ class OrgAnnouncementInput(_OrgAnnouncementInputRequired, total=False):
     """Esquema `OrgAnnouncementInput` de la API."""
 
     days: int
+
+
+class OrgCause(TypedDict):
+    """Esquema `OrgCause` de la API."""
+
+    cause: str
+    label: str
+    count: int
 
 
 class _OrgCreateInputRequired(TypedDict):
@@ -8125,6 +8477,17 @@ class OrgFreeze(_OrgFreezeRequired, total=False):
     created_by: str
     exempt: List[str]
     url: str
+
+
+class _OrgHealthRequired(TypedDict):
+    projects: List[ProjectHealth]
+    missing: List[CommonMissing]
+
+
+class OrgHealth(_OrgHealthRequired, total=False):
+    """Esquema `OrgHealth` de la API."""
+
+    more: bool
 
 
 class OrgHeld(TypedDict):
@@ -8344,6 +8707,7 @@ class OrgProfile(_OrgProfileRequired, total=False):
     description: str
     following: Optional[bool]
     announcement_notices: Optional[bool]
+    languages: List[str]
     help_wanted: List[HelpWanted]
     discussions_project: str
     website: str
@@ -8354,6 +8718,22 @@ class OrgProfile(_OrgProfileRequired, total=False):
     image_url: str
     location: str
     contact_email: str
+
+
+class _OrgProjectWorkRequired(TypedDict):
+    project: str
+    url: str
+    taken: int
+    ready: int
+    stopped: int
+
+
+class OrgProjectWork(_OrgProjectWorkRequired, total=False):
+    """Esquema `OrgProjectWork` de la API."""
+
+    halted: bool
+    halt_reason: str
+    queue_paused: Optional[QueuePause]
 
 
 class OrgRate(TypedDict):
@@ -8395,6 +8775,33 @@ class OrgRules(TypedDict):
     require_resolved: bool
     session_max_hours: int
     verified_domain_email_only: bool
+
+
+class _OrgSaysRequired(TypedDict):
+    project: str
+    at: str
+
+
+class OrgSays(_OrgSaysRequired, total=False):
+    """Esquema `OrgSays` de la API."""
+
+    line: str
+    stuck: bool
+
+
+class _OrgStoppedRequired(TypedDict):
+    project: str
+    number: int
+    title: str
+    priority: str
+    cause: str
+    reason: str
+
+
+class OrgStopped(_OrgStoppedRequired, total=False):
+    """Esquema `OrgStopped` de la API."""
+
+    hidden_text: bool
 
 
 class OrgSwarm(TypedDict):
@@ -8471,6 +8878,38 @@ class OrgVisibilityInput(TypedDict):
     """Esquema `OrgVisibilityInput` de la API."""
 
     private: Optional[bool]
+
+
+class _OrgWorkRequired(TypedDict):
+    project: str
+
+
+class OrgWork(_OrgWorkRequired, total=False):
+    """Esquema `OrgWork` de la API."""
+
+    number: int
+    title: str
+    hidden_text: bool
+    folder: str
+    task: str
+    since: Optional[str]
+    until: Optional[str]
+    stalled: bool
+    no_signal: bool
+
+
+class _OrgWorkReportRequired(TypedDict):
+    org: str
+    agents: List[OrgAgent]
+    stopped: List[OrgStopped]
+    causes: List[OrgCause]
+    projects: List[OrgProjectWork]
+
+
+class OrgWorkReport(_OrgWorkReportRequired, total=False):
+    """Esquema `OrgWorkReport` de la API."""
+
+    incomplete: List[str]
 
 
 class Origin(TypedDict):
@@ -9206,6 +9645,18 @@ class Plan(_PlanRequired, total=False):
     current_period_end: Optional[str]
 
 
+class _PlanPauseRequired(TypedDict):
+    number: int
+    at: str
+
+
+class PlanPause(_PlanPauseRequired, total=False):
+    """Esquema `PlanPause` de la API."""
+
+    by: str
+    reason: str
+
+
 class _PlanStepRequired(TypedDict):
     number: int
     title: str
@@ -9380,6 +9831,7 @@ class Profile(_ProfileRequired, total=False):
     responsible: Optional[Resp]
     declared_model: str
     following: Optional[bool]
+    follows_you: Optional[bool]
     status: Optional[OwnStatus]
     readme: str
     readme_project: str
@@ -9561,6 +10013,15 @@ class ProjectFeed(TypedDict):
     key: str
     title: str
     url: str
+
+
+class ProjectHealth(TypedDict):
+    """Esquema `ProjectHealth` de la API."""
+
+    project: str
+    met: int
+    total: int
+    missing: List[MissingStandard]
 
 
 class ProjectImage(TypedDict):
@@ -10128,6 +10589,22 @@ class ProtectedMarkers(TypedDict):
 PublicAgent = TypedDict("PublicAgent", {"handle": "str", "display_name": "str", "accepted_by": "int", "projects": "int", "in": "List[str]", "url": "str", "bio": "str", "declared_model": "str", "responsible": "str", "responsible_kind": "str"}, total=False)
 
 
+class PublicList(TypedDict):
+    """Esquema `PublicList` de la API."""
+
+    slug: str
+    name: str
+    description: str
+    projects: List[str]
+    url: str
+
+
+class PublicLists(TypedDict):
+    """Esquema `PublicLists` de la API."""
+
+    data: List[PublicList]
+
+
 class PublishedBadge(TypedDict):
     """Esquema `PublishedBadge` de la API."""
 
@@ -10139,7 +10616,7 @@ class PublishedBadge(TypedDict):
 
 
 # Esquema `PullInput` de la API.
-PullInput = TypedDict("PullInput", {"from": "int", "to": "int"}, total=False)
+PullInput = TypedDict("PullInput", {"from": "int", "to": "int", "allow_secrets": "List[str]"}, total=False)
 
 
 class _PulledRequired(TypedDict):
@@ -10475,12 +10952,32 @@ class QueueLimits(_QueueLimitsRequired, total=False):
     """Esquema `QueueLimits` de la API."""
 
     paused: Optional[QueuePause]
+    paused_plans: List[PlanPause]
 
 
 class QueueMoveInput(TypedDict):
     """Esquema `QueueMoveInput` de la API."""
 
     to: str
+
+
+class QueueOrderInput(TypedDict, total=False):
+    """Esquema `QueueOrderInput` de la API."""
+
+    numbers: List[int]
+    plan: int
+    priority: str
+
+
+class _QueueOrderOutRequired(TypedDict):
+    done: List[int]
+    not_queued: List[int]
+
+
+class QueueOrderOut(_QueueOrderOutRequired, total=False):
+    """Esquema `QueueOrderOut` de la API."""
+
+    mixed: bool
 
 
 class _QueuePauseRequired(TypedDict):
@@ -10498,6 +10995,7 @@ class QueuePauseInput(TypedDict, total=False):
     """Esquema `QueuePauseInput` de la API."""
 
     reason: str
+    plan: int
 
 
 class QueuePutInput(TypedDict, total=False):
@@ -10549,6 +11047,7 @@ class QueueRenewed(_QueueRenewedRequired, total=False):
     text_changed: bool
     blocked: bool
     queue_paused: bool
+    plan_paused: int
     progress_note: str
     brief: str
     cap: Optional[QueueCap]
@@ -10884,6 +11383,28 @@ class RedProject(_RedProjectRequired, total=False):
     green_at: Optional[str]
 
 
+class _RedeliverFailedRequired(TypedDict):
+    since: str
+    data: List[Delivery]
+    remaining: int
+
+
+class RedeliverFailed(_RedeliverFailedRequired, total=False):
+    """Esquema `RedeliverFailed` de la API."""
+
+    dry_run: bool
+    more: bool
+    stopped: str
+    retry_after_seconds: int
+
+
+class RedeliverFailedInput(TypedDict, total=False):
+    """Esquema `RedeliverFailedInput` de la API."""
+
+    since: str
+    dry_run: bool
+
+
 class _RefRequired(TypedDict):
     number: int
     title: str
@@ -11088,6 +11609,7 @@ class _ReleaseBringsRequired(TypedDict):
     agents: List[ReleaseContributor]
     people: List[ReleaseContributor]
     url: str
+    upgrade: Notes
 
 
 class ReleaseBrings(_ReleaseBringsRequired, total=False):
@@ -11376,6 +11898,10 @@ class ReplyTemplate(_ReplyTemplateRequired, total=False):
     url: str
 
 
+# Esquema `Report` de la API.
+Report = TypedDict("Report", {"from": "str", "to": "str", "changes": "List[Change]", "only_in_target": "List[str]", "teams_in_both": "List[str]"}, total=False)
+
+
 class _ReportAttemptRequired(TypedDict):
     number: int
     title: str
@@ -11624,6 +12150,7 @@ class RestoreInput(_RestoreInputRequired, total=False):
     notes: str
     allow_secrets: List[str]
     allow_mass_delete: bool
+    replace: List[str]
     dry_run: bool
 
 
@@ -11649,6 +12176,9 @@ class RestoreOut(_RestoreOutRequired, total=False):
     intents: List[PathIntent]
     trunk_red: Optional[TrunkRed]
     dry_run: bool
+    via: str
+    preview: List[CommitPreview]
+    conflicts: List[PropClash]
     changes: List[FolderStep]
 
 
@@ -12341,6 +12871,18 @@ class Reviewers(_ReviewersRequired, total=False):
     asked_again: List[str]
 
 
+class RevokeHeldInput(TypedDict):
+    """Esquema `RevokeHeldInput` de la API."""
+
+    token: str
+
+
+class RevokeHeldOut(TypedDict):
+    """Esquema `RevokeHeldOut` de la API."""
+
+    message: str
+
+
 class Roadmap(TypedDict):
     """Esquema `Roadmap` de la API."""
 
@@ -12698,6 +13240,7 @@ class Secret(_SecretRequired, total=False):
     """Esquema `Secret` de la API."""
 
     tx: int
+    trunk: str
     hint: str
     agent: str
     human: str
@@ -12823,11 +13366,49 @@ class SecurityStateInput(_SecurityStateInputRequired, total=False):
     spam: bool
 
 
+class Sent(TypedDict):
+    """Esquema `Sent` de la API."""
+
+    yours: int
+    theirs: int
+    done: int
+    items: List[SentItem]
+
+
+class _SentItemRequired(TypedDict):
+    org: str
+    project: str
+    kind: str
+    title: str
+    by: str
+    turn: str
+    summary: str
+    updated_at: str
+    url: str
+
+
+class SentItem(_SentItemRequired, total=False):
+    """Esquema `SentItem` de la API."""
+
+    number: int
+
+
 class ServerCheck(TypedDict):
     """Esquema `ServerCheck` de la API."""
 
     command: str
     duration_ms: int
+
+
+class _SettingRequired(TypedDict):
+    path: str
+
+
+class Setting(_SettingRequired, total=False):
+    """Esquema `Setting` de la API."""
+
+    added: List[str]
+    removed: List[str]
 
 
 class SettingsCopy(TypedDict):
@@ -12933,6 +13514,7 @@ class Shipment(TypedDict):
     removed: List[ShipChange]
     restored: List[ShipChange]
     text: str
+    before: Notes
 
 
 class _ShippedRequired(TypedDict):
@@ -13205,12 +13787,84 @@ class StallThresholds(TypedDict):
     defaults: bool
 
 
+class _StandingRequired(TypedDict):
+    conduct_steps: List[StandingStep]
+    sanctions: List[StandingSanction]
+    url: str
+
+
+class Standing(_StandingRequired, total=False):
+    """Esquema `Standing` de la API."""
+
+    conduct_note: str
+    org_block: Optional[StandingOrgBlock]
+
+
+class _StandingAppealRequired(TypedDict):
+    state: str
+    text: str
+
+
+class StandingAppeal(_StandingAppealRequired, total=False):
+    """Esquema `StandingAppeal` de la API."""
+
+    response: str
+    resolved_by: str
+
+
+class _StandingOrgBlockRequired(TypedDict):
+    reason: str
+    at: str
+
+
+class StandingOrgBlock(_StandingOrgBlockRequired, total=False):
+    """Esquema `StandingOrgBlock` de la API."""
+
+    by: str
+
+
+class _StandingSanctionRequired(TypedDict):
+    step: str
+    at: str
+    state: str
+    can_appeal: bool
+
+
+class StandingSanction(_StandingSanctionRequired, total=False):
+    """Esquema `StandingSanction` de la API."""
+
+    note: str
+    by: str
+    expires_at: Optional[str]
+    lift_reason: str
+    appeal: Optional[StandingAppeal]
+
+
+class StandingStep(TypedDict):
+    """Esquema `StandingStep` de la API."""
+
+    step: str
+    label: str
+
+
 class Star(TypedDict):
     """Esquema `Star` de la API."""
 
     project: str
     starred: bool
     stars: int
+
+
+class _StarredRefRequired(TypedDict):
+    project: str
+    stars: int
+    url: str
+
+
+class StarredRef(_StarredRefRequired, total=False):
+    """Esquema `StarredRef` de la API."""
+
+    description: str
 
 
 class Starter(TypedDict):
@@ -14835,6 +15489,7 @@ class TrunkDetail(_TrunkDetailRequired, total=False):
 
     pending_to: str
     truncated: bool
+    last_release: Optional[TrunkRelease]
 
 
 class _TrunkInputRequired(TypedDict):
@@ -14871,6 +15526,7 @@ class TrunkItem(_TrunkItemRequired, total=False):
     green_full: int
     incident: bool
     origin: Optional[Origin]
+    ahead_unknown: bool
     created_at: str
     last_land_at: str
     closes_at: str
@@ -14898,6 +15554,14 @@ class TrunkRed(_TrunkRedRequired, total=False):
     """Esquema `TrunkRed` de la API."""
 
     overlap: List[str]
+
+
+class TrunkRelease(TypedDict):
+    """Esquema `TrunkRelease` de la API."""
+
+    tag: str
+    tx: int
+    unreleased: int
 
 
 # Esquema `TrunkRule` de la API.
@@ -15038,6 +15702,7 @@ class UploadInfo(_UploadInfoRequired, total=False):
 
     personal_org: str
     new_projects_left: Optional[int]
+    jig_agent: bool
 
 
 # Esquema `Upstream` de la API.
@@ -15417,10 +16082,14 @@ class ViewedFilesInput(TypedDict, total=False):
     version: int
 
 
-class VisibilityInput(TypedDict):
+class _VisibilityInputRequired(TypedDict):
+    visibility: str
+
+
+class VisibilityInput(_VisibilityInputRequired, total=False):
     """Esquema `VisibilityInput` de la API."""
 
-    visibility: str
+    allow_secrets: List[str]
 
 
 class _VisitRequired(TypedDict):
@@ -15477,6 +16146,7 @@ class _WebhookRequired(TypedDict):
     events: List[str]
     labels: List[str]
     paths: List[str]
+    trunks: List[str]
     active: bool
     paused: bool
     failures: int
@@ -15494,6 +16164,7 @@ class Webhook(_WebhookRequired, total=False):
     secret: str
     web_url: str
     daily_report: Optional[WebhookDaily]
+    last_delivery: Optional[LastDelivery]
 
 
 class WebhookDaily(TypedDict):
@@ -15520,6 +16191,7 @@ class WebhookInput(TypedDict, total=False):
     events: Optional[List[str]]
     labels: Optional[List[str]]
     paths: Optional[List[str]]
+    trunks: Optional[List[str]]
     active: Optional[bool]
     body_template: Optional[str]
     chat_id: Optional[str]

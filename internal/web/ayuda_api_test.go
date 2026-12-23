@@ -1,6 +1,7 @@
 package web
 
 import (
+	"jighub/internal/web/vistas/vcomunidad"
 	"strings"
 	"testing"
 )
@@ -8,7 +9,7 @@ import (
 // Lo que sale por la API es la misma ayuda de la web: con su texto, sin huecos sin rellenar.
 func TestAyudaParaLaAPI(t *testing.T) {
 	h := helpDocs()
-	src := helpSource(func() *Help { return h })
+	src := helpSource(func() *vcomunidad.Help { return h })
 	if got := src.Search(""); len(got) != len(h.Pages) || got[0].Body != "" {
 		t.Fatalf("índice: %d de %d", len(got), len(h.Pages))
 	}
@@ -31,7 +32,7 @@ func TestAyudaParaLaAPI(t *testing.T) {
 
 // Las páginas que se adaptan a la instalación también llegan con el nombre del programa puesto.
 func TestAyudaAdaptadaSinHuecosDeTerminal(t *testing.T) {
-	for _, st := range []helpState{{cloud: true}, {}, {remote: true, photo: true, migrateOpen: true}} {
+	for _, st := range []helpState{{Cloud: true}, {}, {Remote: true, photo: true, migrateOpen: true}} {
 		h, err := installHelp(helpDocs(), st, "")
 		if err != nil {
 			t.Fatal(err)

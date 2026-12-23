@@ -1,0 +1,57 @@
+package vcodigo
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// El aviso de claves antes de que más gente vea un proyecto (claves.Stop): dónde están y de qué tipo, nunca el valor.
+
+templ ClaveStopView(vm ClaveStopVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina claves">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ vm.Title }</h1>
+					<p role="status">{ vm.Stop.Headline() }</p>
+				</div>
+			</header>
+			if vm.Stop.Running && vm.Stop.Total > 0 {
+				<p class="claves-revision">
+					<progress max={ strconv.FormatInt(vm.Stop.Total, 10) } value={ strconv.FormatInt(vm.Stop.Done, 10) } aria-label="Historia mirada"></progress>
+				</p>
+			}
+			if lines := vm.Stop.Lines(); len(lines) > 0 {
+				<ul class="filas" role="list" aria-label="Claves sin resolver">
+					for _, line := range lines {
+						<li class="fila"><span class="mono">{ line }</span></li>
+					}
+				</ul>
+				if !vm.Stop.Incoming {
+					<p class="claves-revision"><a href={ templ.SafeURL(vm.Secrets) }>Ver y marcar en Seguridad, Claves</a></p>
+				}
+			}
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Action) }>
+				for _, f := range vm.Hidden {
+					<input type="hidden" name={ f.Name } value={ f.Value }/>
+				}
+				if vm.Token {
+					<label for="clave-token">Token del destino (no se guardó: escríbelo otra vez)</label>
+					<input id="clave-token" type="password" name="token" autocomplete="off"/>
+				}
+				if vm.Stop.Confirmable() {
+					for _, path := range vm.Stop.Paths() {
+						<input type="hidden" name="secreto" value={ path }/>
+					}
+					<label class="marca-fila"><input type="checkbox" name="confirmo" value="1" required/> <span>Confirmo que se vean con esas claves dentro</span></label>
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Confirmar y seguir", Type: "submit"})
+				} else {
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Volver a comprobar", Type: "submit"})
+				}
+				<a href={ templ.SafeURL(vm.Back) }>Cancelar</a>
+			</form>
+		</div>
+	}
+}

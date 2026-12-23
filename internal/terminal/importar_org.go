@@ -2,7 +2,7 @@ package terminal
 
 // `jh org importar`: monta en esta instalación lo que otra exportó («org exportar» y «org exportar-proyectos»), para mudarse
 // entre la nube y una instalación propia en los dos sentidos. Todo pasa por /api/v1 con los permisos de quien lo corre; sin
-// --si solo dice qué haría. Lo que ninguna API puede rehacer (miembros, accesos, webhooks, conversaciones) se lista al final.
+// --si solo dice qué haría. Lo que ninguna API puede rehacer (miembros, accesos, webhooks, propuestas) se lista al final.
 
 import (
 	"archive/zip"
@@ -40,6 +40,7 @@ var ordenOrgImportar = orden{ruta: "org importar", args: "<carpeta> <organizaci�
 		"Sin --si solo dice qué haría. Los proyectos nacen privados; los que ya existen no se tocan sin --completar (que además sigue lo que quedó\n" +
 		"a medias). El código pide jig y git (--sin-codigo lo salta); trae la historia si el zip la lleva (casilla de la web) y, si no, la última versión.\n" +
 		"De los ajustes de cada proyecto monta la revisión, los troncos y las referencias, sin aflojar nada; el resto lo lista.\n" +
+		"Las versiones de principal se montan si el zip lleva la historia: sin webhooks ni avisos, sin pisar ninguna y sin programar nada.\n" +
 		"El reparto de revisiones de cada equipo se pone donde no haya ninguno.\n" +
 		"--cuentas es un archivo de líneas origen=destino para meter a la gente en sus equipos. Usa org.profile, org.properties, org.defaults,\n" +
 		"org.teams, org.announce, crear y ajustar proyectos, entrar cambios e importar issues."}
@@ -157,8 +158,13 @@ func (m *mudanza) aMano(formato string, a ...any) {
 
 // pedir es p.api que espera cuando el servidor pide ir más despacio.
 func (m *mudanza) pedir(metodo, ruta string, cuerpo any) ([]byte, error) {
+	return m.pedirCon(metodo, ruta, nil, cuerpo)
+}
+
+// pedirCon es pedir con parámetros en la dirección.
+func (m *mudanza) pedirCon(metodo, ruta string, q url.Values, cuerpo any) ([]byte, error) {
 	for intento := 0; ; intento++ {
-		datos, err := m.p.api(metodo, ruta, nil, cuerpo)
+		datos, err := m.p.api(metodo, ruta, q, cuerpo)
 		var f *falla
 		if errors.As(err, &f) && f.estado == http.StatusTooManyRequests && intento < 5 && f.espera <= mudanzaEsperaMax {
 			if err := m.p.e.Dormir(m.p.ctx, time.Duration(max(f.espera, 5))*time.Second); err != nil {
@@ -680,7 +686,7 @@ func (m *mudanza) proyecto(x mudanzaProyecto, zipRuta string) {
 		return
 	}
 	// Encendidas mientras se llenan; al final quedan como estaban.
-	_, _ = m.pedir(http.MethodPatch, ruta, map[string]any{"sections": map[string]bool{"issues": true, "wiki": true}})
+	_, _ = m.pedir(http.MethodPatch, ruta, map[string]any{"sections": map[string]bool{"issues": true, "wiki": true, "discussions": true}})
 	if zipRuta == "" {
 		m.aMano("%s: no hay zip en la carpeta, va sin código, issues ni wiki (jh org exportar-proyectos).", ref)
 	} else if z, err := zip.OpenReader(zipRuta); err != nil {
@@ -692,7 +698,9 @@ func (m *mudanza) proyecto(x mudanzaProyecto, zipRuta string) {
 		}
 		m.issues(x.Slug, ruta, &z.Reader)
 		m.wiki(x.Slug, ruta, &z.Reader)
+		m.discusiones(x.Slug, ruta, &z.Reader)
 		m.ajustes(x.Slug, ruta, &z.Reader)
+		m.versiones(x.Slug, ruta, &z.Reader)
 	}
 	if len(x.Temas) > 0 || x.Web != "" {
 		m.paso(ref+": temas y web", http.MethodPatch, ruta+"/presentation", map[string]any{"topics": append([]string{}, x.Temas...), "homepage": x.Web})
@@ -897,8 +905,18 @@ func (m *mudanza) mirar(zips map[string]string) (conCodigo bool) {
 		if len(sinMontar) > 0 {
 			m.aMano("%s: en su ajustes.json y sin montar: %s.", ref, strings.Join(sinMontar, ", "))
 		}
-		if c.propuestas+c.conversacion+c.versiones > 0 {
-			m.aMano("%s: %d propuestas, %d discusiones y %d versiones no se montan; quedan en el zip.", ref, c.propuestas, c.conversacion, c.versiones)
+		if c.conversacion > 0 {
+			m.planear("%s: %d discusiones, con el autor como texto y sin avisos.", ref, c.conversacion)
+		}
+		if c.propuestas > 0 {
+			m.aMano("%s: %d propuestas no se montan; quedan en el zip.", ref, c.propuestas)
+		}
+		switch {
+		case c.versiones == 0:
+		case c.historia:
+			m.planear("%s: %d versiones: las de principal que falten se montan sin avisar a nadie; las programadas quedan en borrador.", ref, c.versiones)
+		default:
+			m.aMano("%s: %d versiones no se montan porque el zip no lleva la historia del código; quedan en el zip.", ref, c.versiones)
 		}
 		if x.Visibilidad != "private" {
 			m.aMano("%s era %s: cambia su visibilidad cuando lo hayas revisado.", ref, enClaroVisibilidad(x.Visibilidad))

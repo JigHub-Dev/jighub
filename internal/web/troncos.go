@@ -17,6 +17,8 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/trunks"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 func init() {
@@ -48,7 +50,7 @@ func (s *Server) registerTroncos(p *http.ServeMux) {
 }
 
 // principalState arma el estado de `principal` con lo que la web ya leyó de jigd.
-func (s *Server) principalState(ctx context.Context, ref ProjectRef, st Status) trunks.PrincipalState {
+func (s *Server) principalState(ctx context.Context, ref vbase.ProjectRef, st vbase.Status) trunks.PrincipalState {
 	ps := trunks.PrincipalState{Tip: st.Tip, Green: st.Green, GreenFull: st.GreenFull, Incident: st.Incident, Reverts: st.Reverts, Folders: st.Busy}
 	if st.Tip > 0 {
 		if rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: ref.Project.ID, Tx: int64(st.Tip)}); err == nil {
@@ -59,7 +61,7 @@ func (s *Server) principalState(ctx context.Context, ref ProjectRef, st Status) 
 }
 
 // markerChips son los marcadores de `principal` por @N, listos para pintar junto a cada cambio del tronco (sin @verde, que ya tiene su marca).
-func (s *Server) markerChips(ctx context.Context, ref ProjectRef, st Status) map[uint64][]ui.MarkerChip {
+func (s *Server) markerChips(ctx context.Context, ref vbase.ProjectRef, st vbase.Status) map[uint64][]ui.MarkerChip {
 	ms, err := memo(s.cache, "markers:"+ref.Project.ID.String()+":"+strconv.FormatUint(st.Tip, 10), 5*time.Second, func() ([]trunks.Marker, error) {
 		return s.trunks.Markers(ctx, ref.Project, s.principalState(ctx, ref, st))
 	})
@@ -78,25 +80,14 @@ func (s *Server) markerChips(ctx context.Context, ref ProjectRef, st Status) map
 
 // ---------- página de troncos y marcadores ----------
 
-// MarkerRow es un marcador en la tabla. Si es móvil y ya se movió, By, At y Reason son los del último movimiento.
-type MarkerRow struct {
-	trunks.Marker
-	Guard     string // patrón que lo protege en jighub ("" ninguno)
-	Href      string
-	MovedFrom uint64 // @N donde estaba antes del último movimiento (0 = no se ha movido)
-	// History son los últimos movimientos de un móvil que ya se movió, del más nuevo al más viejo; la entera, por `jh marcador
-	// historia`, la API y MCP.
-	History []jigd.MarkEvent
-}
-
 // markerHistoryShown son los movimientos que caben en la fila.
 const markerHistoryShown = 20
 
 // markerRow arma la fila: a dónde lleva el @N (la ficha en principal, el código en otro tronco) y, de un móvil, su último movimiento.
-func (s *Server) markerRow(ctx context.Context, ref ProjectRef, sel string, m trunks.Marker) MarkerRow {
-	row := MarkerRow{Marker: m, Href: txHref(ref.Base(), m.Tx)}
+func (s *Server) markerRow(ctx context.Context, ref vbase.ProjectRef, sel string, m trunks.Marker) vcodigo.MarkerRow {
+	row := vcodigo.MarkerRow{Marker: m, Href: vbase.TxHref(ref.Base(), m.Tx)}
 	if sel != trunks.Principal {
-		row.Href = ref.Base() + "/arbol/" + refSeg(sel, m.Tx)
+		row.Href = ref.Base() + "/arbol/" + vbase.RefSeg(sel, m.Tx)
 	}
 	if m.Kind != "moving" {
 		return row
@@ -113,56 +104,19 @@ func (s *Server) markerRow(ctx context.Context, ref ProjectRef, sel string, m tr
 	return row
 }
 
-// TrunksVM es la página de Troncos y marcadores.
-type TrunksVM struct {
-	Page
-	Base     string
-	Trunks   []trunks.Trunk
-	Ov       trunks.Overview // troncos abiertos y máximo del proyecto (`[trunks] max` de jig)
-	Settings trunks.Settings
-	Sel      string // el tronco cuyos marcadores se enseñan ("principal" si no se pidió otro)
-	SelOpen  bool   // el tronco de los marcadores admite cambios (no está cerrado)
-	Markers  []MarkerRow
-	// CanFollow: una persona mirando los de `principal` puede seguirlos (avisos_version.go); Following, los que sigue.
-	CanFollow bool
-	Following map[string]bool
-	// Protected son los patrones de nombres protegidos, uno por línea.
-	Protected string
-	Grafts    []trunks.Graft // injertos que entraron a `principal`, los más recientes primero
-	CanLand   bool
-	CanSet    bool
-	Tip       uint64
-	Alert     string
-	// Lo que se escribió en un formulario que falló.
-	FName, FPurpose, FOrigin, FMarker, FKind, FTx, FReason string
-	FKeep                                                  bool
-}
-
-// trunksListHref es la página de troncos, con los marcadores de `sel` si no es `principal`, y un ancla opcional.
-func trunksListHref(base, sel, frag string) string {
-	h := base + "/troncos"
-	if sel != "" && sel != trunks.Principal {
-		h += "?tronco=" + qs(sel)
-	}
-	if frag != "" {
-		h += "#" + frag
-	}
-	return h
-}
-
-func (s *Server) trunksPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) trunksPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	s.trunksRender(w, r, ref, u, trunkParam(r.URL.Query().Get("tronco")), "", http.StatusOK, nil)
 }
 
 // trunksRender pinta la página de troncos; sel es el tronco cuyos marcadores se enseñan ("" es `principal`).
-func (s *Server) trunksRender(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, sel, alert string, status int, fill func(*TrunksVM)) {
+func (s *Server) trunksRender(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, sel, alert string, status int, fill func(*vcodigo.TrunksVM)) {
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "troncos", "Troncos y marcadores", Crumb{Label: "Troncos"})
+	pg, err := s.projectPage(ctx, ref, u, "troncos", "Troncos y marcadores", vbase.Crumb{Label: "Troncos"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
-	vm := TrunksVM{Page: pg, Base: ref.Base(), Alert: capitalize(alert), Tip: pg.Status.Tip, Sel: trunks.Principal, SelOpen: true}
+	vm := vcodigo.TrunksVM{Page: pg, Base: ref.Base(), Alert: vbase.Capitalize(alert), Tip: pg.Status.Tip, Sel: trunks.Principal, SelOpen: true}
 	vm.CanLand = s.can(ctx, u, authz.ProjectLand, ref)
 	vm.CanSet = s.can(ctx, u, authz.ProjectSettings, ref)
 	ps := s.principalState(ctx, ref, *pg.Status)
@@ -216,7 +170,7 @@ func (s *Server) trunksRender(w http.ResponseWriter, r *http.Request, ref Projec
 	if kind, text := s.takeFlash(w, r); text != "" {
 		vm.Flash, vm.FlashKind = text, kind
 	}
-	s.render(w, r, status, trunksPageView(vm))
+	s.render(w, r, status, vcodigo.TrunksPageView(vm))
 }
 
 // txRangeText dice qué @N admite un formulario de marcador.
@@ -244,7 +198,7 @@ func trunkActor(u store.User) trunks.Actor {
 
 // trunkFail muestra el fallo de una operación sobre troncos: los de jig con texto para la persona (cupo, nombre repetido, tronco
 // cerrado) tal cual, y el resto como fallo de jig.
-func (s *Server) trunkFail(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, sel string, err error, fill func(*TrunksVM)) {
+func (s *Server) trunkFail(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, sel string, err error, fill func(*vcodigo.TrunksVM)) {
 	if !trunks.IsUserError(err) {
 		s.logErr(r, err)
 		s.trunksRender(w, r, ref, u, sel, "jig no pudo hacerlo. "+jigd.Plain(err), http.StatusBadGateway, fill)
@@ -253,9 +207,9 @@ func (s *Server) trunkFail(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	s.trunksRender(w, r, ref, u, sel, err.Error(), http.StatusUnprocessableEntity, fill)
 }
 
-func (s *Server) trunkCreate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) trunkCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	name, purpose, from, keep := strings.TrimSpace(r.FormValue("nombre")), strings.TrimSpace(r.FormValue("proposito")), strings.TrimSpace(r.FormValue("desde")), r.FormValue("conservar") == "1"
-	fill := func(v *TrunksVM) { v.FName, v.FPurpose, v.FOrigin, v.FKeep = name, purpose, from, keep }
+	fill := func(v *vcodigo.TrunksVM) { v.FName, v.FPurpose, v.FOrigin, v.FKeep = name, purpose, from, keep }
 	origin, err := trunks.ParseOrigin(from)
 	if err != nil {
 		s.trunksRender(w, r, ref, &u, "", err.Error(), http.StatusUnprocessableEntity, fill)
@@ -266,11 +220,11 @@ func (s *Server) trunkCreate(w http.ResponseWriter, r *http.Request, ref Project
 		return
 	}
 	s.setFlash(w, "tronco-creado")
-	http.Redirect(w, r, trunkHref(ref.Base(), name), http.StatusSeeOther)
+	http.Redirect(w, r, vcodigo.TrunkHref(ref.Base(), name), http.StatusSeeOther)
 }
 
 // trunkClose cierra un tronco (`tronco`) con un motivo opcional (`motivo`). volver=ver devuelve a la página del tronco.
-func (s *Server) trunkClose(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) trunkClose(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	name := strings.TrimSpace(r.FormValue("tronco"))
 	if err := s.trunks.Close(r.Context(), ref.Project, trunkActor(u), name, r.FormValue("motivo"), ""); err != nil {
 		s.trunkFail(w, r, ref, &u, "", err, nil)
@@ -278,13 +232,13 @@ func (s *Server) trunkClose(w http.ResponseWriter, r *http.Request, ref ProjectR
 	}
 	s.setFlash(w, "tronco-cerrado")
 	if r.FormValue("volver") == "ver" && trunkParam(name) != "" {
-		http.Redirect(w, r, trunkHref(ref.Base(), name), http.StatusSeeOther)
+		http.Redirect(w, r, vcodigo.TrunkHref(ref.Base(), name), http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, ref.Base()+"/troncos", http.StatusSeeOther)
 }
 
-func (s *Server) trunkSettings(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) trunkSettings(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	per, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("por_responsable")))
 	st := trunks.Settings{PerOwner: per, PrincipalPurpose: strings.TrimSpace(r.FormValue("proposito"))}
 	if err := s.trunks.SaveSettings(r.Context(), ref.Project.ID, st); err != nil {
@@ -301,7 +255,7 @@ func (s *Server) trunkSettings(w http.ResponseWriter, r *http.Request, ref Proje
 }
 
 // protectedSave guarda los patrones protegidos (uno por línea o separados por comas).
-func (s *Server) protectedSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) protectedSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	written := r.FormValue("patrones")
 	list := strings.FieldsFunc(written, func(c rune) bool { return c == ',' || unicode.IsSpace(c) })
 	if _, err := s.trunks.SaveProtected(r.Context(), ref.Project, trunkActor(u), list); err != nil {
@@ -309,7 +263,7 @@ func (s *Server) protectedSave(w http.ResponseWriter, r *http.Request, ref Proje
 			s.fail(w, r, http.StatusInternalServerError, "No se guardaron los ajustes", err.Error())
 			return
 		}
-		s.trunksRender(w, r, ref, &u, "", err.Error(), http.StatusUnprocessableEntity, func(v *TrunksVM) { v.Protected = written })
+		s.trunksRender(w, r, ref, &u, "", err.Error(), http.StatusUnprocessableEntity, func(v *vcodigo.TrunksVM) { v.Protected = written })
 		return
 	}
 	s.setFlash(w, "marcadores-protegidos")
@@ -317,7 +271,7 @@ func (s *Server) protectedSave(w http.ResponseWriter, r *http.Request, ref Proje
 }
 
 // markerTrunk lee el tronco del formulario de un marcador (campo `tronco`; vacío es `principal`) y dice hasta qué @N llega.
-func (s *Server) markerTrunk(ctx context.Context, ref ProjectRef, r *http.Request) (sel string, tip uint64, err error) {
+func (s *Server) markerTrunk(ctx context.Context, ref vbase.ProjectRef, r *http.Request) (sel string, tip uint64, err error) {
 	sel = trunkParam(r.FormValue("tronco"))
 	if sel == "" {
 		st, err := s.loadStatus(ctx, ref.Project)
@@ -334,7 +288,7 @@ func (s *Server) markerTrunk(ctx context.Context, ref ProjectRef, r *http.Reques
 	return sel, t.Tip, nil
 }
 
-func (s *Server) markerCreate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) markerCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	sel, tip, err := s.markerTrunk(ctx, ref, r)
 	if err != nil {
@@ -342,7 +296,9 @@ func (s *Server) markerCreate(w http.ResponseWriter, r *http.Request, ref Projec
 		return
 	}
 	name, kind, reason := strings.TrimSpace(strings.TrimPrefix(r.FormValue("nombre"), "@")), r.FormValue("tipo"), strings.TrimSpace(r.FormValue("motivo"))
-	fill := func(v *TrunksVM) { v.FMarker, v.FKind, v.FTx, v.FReason = name, kind, r.FormValue("cambio"), reason }
+	fill := func(v *vcodigo.TrunksVM) {
+		v.FMarker, v.FKind, v.FTx, v.FReason = name, kind, r.FormValue("cambio"), reason
+	}
 	tx, ok := s.txFromForm(r.FormValue("cambio"), tip)
 	if !ok {
 		s.trunksRender(w, r, ref, &u, sel, txRangeText(tip), http.StatusUnprocessableEntity, fill)
@@ -353,26 +309,26 @@ func (s *Server) markerCreate(w http.ResponseWriter, r *http.Request, ref Projec
 		return
 	}
 	s.setFlash(w, "marcador-creado")
-	http.Redirect(w, r, trunksListHref(ref.Base(), sel, "marcadores"), http.StatusSeeOther)
+	http.Redirect(w, r, vcodigo.TrunksListHref(ref.Base(), sel, "marcadores"), http.StatusSeeOther)
 }
 
-func (s *Server) markerFail(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, sel string, err error, fill func(*TrunksVM)) {
+func (s *Server) markerFail(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, sel string, err error, fill func(*vcodigo.TrunksVM)) {
 	s.trunkFail(w, r, ref, u, sel, err, fill)
 }
 
 // markerDelete borra un marcador.
-func (s *Server) markerDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) markerDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	sel := trunkParam(r.FormValue("tronco"))
 	if err := s.trunks.DeleteMarker(jigd.WithTrunk(r.Context(), sel), ref.Project, trunkActor(u), strings.TrimSpace(r.FormValue("nombre")), "borrado desde jighub"); err != nil {
 		s.markerFail(w, r, ref, &u, sel, err, nil)
 		return
 	}
 	s.setFlash(w, "marcador-borrado")
-	http.Redirect(w, r, trunksListHref(ref.Base(), sel, "marcadores"), http.StatusSeeOther)
+	http.Redirect(w, r, vcodigo.TrunksListHref(ref.Base(), sel, "marcadores"), http.StatusSeeOther)
 }
 
 // markerMove mueve un marcador móvil a otro @N.
-func (s *Server) markerMove(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) markerMove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	sel, tip, err := s.markerTrunk(ctx, ref, r)
 	if err != nil {
@@ -389,25 +345,14 @@ func (s *Server) markerMove(w http.ResponseWriter, r *http.Request, ref ProjectR
 		return
 	}
 	s.setFlash(w, "marcador-movido")
-	http.Redirect(w, r, trunksListHref(ref.Base(), sel, "marcadores"), http.StatusSeeOther)
+	http.Redirect(w, r, vcodigo.TrunksListHref(ref.Base(), sel, "marcadores"), http.StatusSeeOther)
 }
 
 // ---------- selector de tronco ----------
 
-// SelectorVM es lo que pinta el selector de tronco: el tronco que se mira, los demás, y los marcadores a los que saltar.
-type SelectorVM struct {
-	Base    string
-	Rel     string // ruta que se conserva al saltar a otro tronco o a un marcador
-	Trunks  []trunks.Trunk
-	Markers []MarkerRow
-	Ov      trunks.Overview
-	Current string
-	Vista   string // a dónde lleva cada opción: «codigo» o «tronco» (selHref)
-}
-
 // trunkSelectorFragment es el fragmento htmx del selector: se pide al cargar la página (así las vistas de código no cargan nada más).
 // `?tronco=` dice cuál se está mirando; sin él es `principal`.
-func (s *Server) trunkSelectorFragment(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) trunkSelectorFragment(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	name := trunkParam(r.URL.Query().Get("tronco")) // "" es principal
 	cur := name
@@ -434,28 +379,28 @@ func (s *Server) trunkSelectorFragment(w http.ResponseWriter, r *http.Request, r
 		mctx, mps = jigd.WithTrunk(ctx, cur), trunks.PrincipalState{}
 	}
 	ms, _ := s.trunks.Markers(mctx, ref.Project, mps)
-	vm := SelectorVM{Base: ref.Base(), Rel: strings.TrimSpace(r.URL.Query().Get("ruta")), Trunks: ts, Ov: ov, Current: cur, Vista: vista}
+	vm := vcodigo.SelectorVM{Base: ref.Base(), Rel: strings.TrimSpace(r.URL.Query().Get("ruta")), Trunks: ts, Ov: ov, Current: cur, Vista: vista}
 	for _, m := range ms {
 		pref := "@" // `@N` es de principal; en otro tronco, `tronco@N` (el nombre con `~` por `/`)
 		if cur != trunks.Principal {
-			pref = trunkSlug(cur) + "@"
+			pref = vbase.TrunkSlug(cur) + "@"
 		}
-		href := ref.Base() + "/ir?ref=" + pref + strconv.FormatUint(m.Tx, 10) + "&ruta=" + qs(vm.Rel)
-		vm.Markers = append(vm.Markers, MarkerRow{Marker: m, Href: href})
+		href := ref.Base() + "/ir?ref=" + pref + strconv.FormatUint(m.Tx, 10) + "&ruta=" + vbase.Qs(vm.Rel)
+		vm.Markers = append(vm.Markers, vcodigo.MarkerRow{Marker: m, Href: href})
 	}
 	w.Header().Set("Cache-Control", "private, max-age=5")
 	if r.URL.Query().Get("solo") == "listas" {
-		s.render(w, r, http.StatusOK, trunkLists(vm))
+		s.render(w, r, http.StatusOK, vcodigo.TrunkLists(vm))
 		return
 	}
-	s.render(w, r, http.StatusOK, trunkSelectorView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.TrunkSelectorView(vm))
 }
 
 // selectorDown es lo que queda del selector cuando jigd no da los troncos: el enlace a Troncos. Si quien pide son solo las listas
 // (el selector de Código), basta el pie, sin otro botón dentro del panel.
 func (s *Server) selectorDown(r *http.Request, base, name string) templ.Component {
 	if r.URL.Query().Get("solo") == "listas" {
-		return trunkListsDown(base)
+		return vcodigo.TrunkListsDown(base)
 	}
-	return selectorFallback(base, name)
+	return vcodigo.SelectorFallback(base, name)
 }

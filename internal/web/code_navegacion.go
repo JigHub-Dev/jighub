@@ -12,36 +12,37 @@ import (
 	"sync"
 	"time"
 
-	"jighub/internal/blame"
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Navegación del explorador: carpetas compactadas (`a/b/c/`), árbol lateral que se carga por demanda, enlace a la autoría anterior
 // de cada bloque y la insignia de zona protegida. Todo cuelga de un @N inmutable salvo las zonas, que son las de la política vigente.
 
 // treeMemo lista una carpeta de @tx ENTERA y la guarda sin vencer. Para solo enseñarla está folderHead.
-func (s *Server) treeMemo(ctx context.Context, p store.Project, tx uint64, rel string) ([]Entry, error) {
-	if l, ok := peek[Listing](s.cache, tramoKey(ctx, p, tx, 0, rel)); ok && l.Whole() {
+func (s *Server) treeMemo(ctx context.Context, p store.Project, tx uint64, rel string) ([]vcodigo.Entry, error) {
+	if l, ok := peek[Listing](s.cache, s.tramoKey(ctx, p, tx, 0, rel)); ok && l.Whole() {
 		return l.Entries, nil
 	}
-	return memo(s.cache, treeKey(ctx, p, tx, rel), forever, func() ([]Entry, error) {
+	return memo(s.cache, s.treeKey(ctx, p, tx, rel), forever, func() ([]vcodigo.Entry, error) {
 		return listTree(ctx, s.jd, p.JigdProject, tx, rel)
 	})
 }
 
-func treeKey(ctx context.Context, p store.Project, tx uint64, rel string) string {
-	return fmt.Sprintf("tree:%s:%d:%s", scopeKey(ctx, p), tx, rel)
+func (s *Server) treeKey(ctx context.Context, p store.Project, tx uint64, rel string) string {
+	return fmt.Sprintf("tree:%s:%d:%s", s.ambito(ctx, p), tx, rel)
 }
 
 // treeSeen es la lectura de un recorrido del árbol entero: aprovecha lo que treeMemo ya tiene, pero no guarda lo que lee, porque
 // miles de carpetas echarían de la memoria todo lo demás.
-func (s *Server) treeSeen(ctx context.Context, p store.Project, tx uint64, rel string) ([]Entry, error) {
-	if es, ok := peek[[]Entry](s.cache, treeKey(ctx, p, tx, rel)); ok {
+func (s *Server) treeSeen(ctx context.Context, p store.Project, tx uint64, rel string) ([]vcodigo.Entry, error) {
+	if es, ok := peek[[]vcodigo.Entry](s.cache, s.treeKey(ctx, p, tx, rel)); ok {
 		return es, nil
 	}
-	if l, ok := peek[Listing](s.cache, tramoKey(ctx, p, tx, 0, rel)); ok && l.Whole() {
+	if l, ok := peek[Listing](s.cache, s.tramoKey(ctx, p, tx, 0, rel)); ok && l.Whole() {
 		return l.Entries, nil
 	}
 	return listTree(ctx, s.jd, p.JigdProject, tx, rel)
@@ -53,8 +54,8 @@ func (s *Server) treeSeen(ctx context.Context, p store.Project, tx uint64, rel s
 const maxTreeLimit = 10000
 
 // tramoKey es la clave del tramo de rel que empieza en la posición from (desde 0).
-func tramoKey(ctx context.Context, p store.Project, tx uint64, from int, rel string) string {
-	return fmt.Sprintf("treep:%s:%d:%d:%s", scopeKey(ctx, p), tx, from, rel)
+func (s *Server) tramoKey(ctx context.Context, p store.Project, tx uint64, from int, rel string) string {
+	return fmt.Sprintf("treep:%s:%d:%d:%s", s.ambito(ctx, p), tx, from, rel)
 }
 
 // maxTreeLoad es lo más que dura una lectura de carpeta compartida.
@@ -162,10 +163,10 @@ func treeShared[T any](ctx context.Context, c *cache, key string, load func(cont
 // folderPageSize entradas por nombre con el total. El explorador, la compactación y el árbol lateral comparten la lectura.
 func (s *Server) folderHead(ctx context.Context, p store.Project, tx uint64, rel string) (Listing, error) {
 	// Una lista entera mayor que un tramo no vale aquí: el orden de ?pagina= cambiaría según lo que hubiera en memoria.
-	if es, ok := peek[[]Entry](s.cache, treeKey(ctx, p, tx, rel)); ok && len(es) <= folderPageSize {
+	if es, ok := peek[[]vcodigo.Entry](s.cache, s.treeKey(ctx, p, tx, rel)); ok && len(es) <= folderPageSize {
 		return Listing{Entries: es, Total: len(es)}, nil
 	}
-	return treeShared(ctx, s.cache, tramoKey(ctx, p, tx, 0, rel), func(ctx context.Context) (Listing, error) {
+	return treeShared(ctx, s.cache, s.tramoKey(ctx, p, tx, 0, rel), func(ctx context.Context) (Listing, error) {
 		return listTramo(ctx, s.jd, p.JigdProject, tx, rel, folderPageSize, "")
 	})
 }
@@ -173,14 +174,14 @@ func (s *Server) folderHead(ctx context.Context, p store.Project, tx uint64, rel
 // folderSlice da las entradas [from, to) de la carpeta que empieza en head (folderBounds: from es múltiplo de folderPageSize).
 // En una carpeta por tramos, jig solo sabe seguir desde un nombre: lo que queda antes de from se salta de maxTreeLimit en
 // maxTreeLimit.
-func (s *Server) folderSlice(ctx context.Context, p store.Project, tx uint64, rel string, head Listing, from, to int) ([]Entry, error) {
+func (s *Server) folderSlice(ctx context.Context, p store.Project, tx uint64, rel string, head Listing, from, to int) ([]vcodigo.Entry, error) {
 	if head.Whole() {
 		return head.Entries[from:to], nil
 	}
 	if from == 0 {
 		return head.Entries, nil
 	}
-	l, err := treeShared(ctx, s.cache, tramoKey(ctx, p, tx, from, rel), func(ctx context.Context) (Listing, error) {
+	l, err := treeShared(ctx, s.cache, s.tramoKey(ctx, p, tx, from, rel), func(ctx context.Context) (Listing, error) {
 		after := head.Next
 		for skip := from - len(head.Entries); skip > 0; {
 			l, err := listTramo(ctx, s.jd, p.JigdProject, tx, rel, min(skip, maxTreeLimit), after)
@@ -207,8 +208,8 @@ func (s *Server) folderReadme(ctx context.Context, p store.Project, tx uint64, r
 	if head.Whole() {
 		return readmeName(head.Entries), nil
 	}
-	return treeShared(ctx, s.cache, fmt.Sprintf("tree-readme:%s:%d:%s", scopeKey(ctx, p), tx, rel), func(ctx context.Context) (string, error) {
-		var found []Entry
+	return treeShared(ctx, s.cache, fmt.Sprintf("tree-readme:%s:%d:%s", s.ambito(ctx, p), tx, rel), func(ctx context.Context) (string, error) {
+		var found []vcodigo.Entry
 		for _, after := range readmeAfter {
 			l, err := listTramo(ctx, s.jd, p.JigdProject, tx, rel, 32, after)
 			if err != nil {
@@ -229,8 +230,8 @@ const (
 
 // compactChain sigue a first mientras cada carpeta contenga solo otra carpeta, hasta tope tramos. Devuelve la cadena con first
 // delante; una carpeta que no compacta da una cadena de un tramo. list lee una carpeta; si falla, la cadena termina ahí.
-func compactChain(first Entry, list func(dir Entry) ([]Entry, error), tope int) []Entry {
-	chain := []Entry{first}
+func compactChain(first vcodigo.Entry, list func(dir vcodigo.Entry) ([]vcodigo.Entry, error), tope int) []vcodigo.Entry {
+	chain := []vcodigo.Entry{first}
 	cur := first
 	for len(chain) < tope {
 		kids, err := list(cur)
@@ -246,7 +247,7 @@ func compactChain(first Entry, list func(dir Entry) ([]Entry, error), tope int) 
 // unchangedSince es el @N más viejo en el que la carpeta dir de @tx ya era como en @tx: el de su último cambio. Leerla ahí
 // aprovecha lo ya leído: con un land por minuto, cada vista de la raíz volvía a pedir a jig decenas de carpetas que nadie tocó.
 // Solo en principal; los @N de un tronco de versión no cuentan igual.
-func unchangedSince(ctx context.Context, tx uint64, dir Entry) uint64 {
+func unchangedSince(ctx context.Context, tx uint64, dir vcodigo.Entry) uint64 {
 	if jigd.TrunkOf(ctx) == "" && dir.LastTx > 0 && dir.LastTx < tx {
 		return dir.LastTx
 	}
@@ -255,8 +256,8 @@ func unchangedSince(ctx context.Context, tx uint64, dir Entry) uint64 {
 
 // compactRows da, por la ruta de cada carpeta de entries que compacta, su cadena. Una carpeta sin archivos debajo no se mira
 // (`files` es 0). Las lecturas van en paralelo, comparten caché con el explorador y, si tardan, la fila queda sin compactar.
-func (s *Server) compactRows(ctx context.Context, p store.Project, tx uint64, entries []Entry) map[string][]Entry {
-	var dirs []Entry
+func (s *Server) compactRows(ctx context.Context, p store.Project, tx uint64, entries []vcodigo.Entry) map[string][]vcodigo.Entry {
+	var dirs []vcodigo.Entry
 	for _, e := range entries {
 		if e.Dir && e.Files > 0 && len(dirs) < maxCompactar {
 			dirs = append(dirs, e)
@@ -267,11 +268,11 @@ func (s *Server) compactRows(ctx context.Context, p store.Project, tx uint64, en
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	list := func(dir Entry) ([]Entry, error) {
+	list := func(dir vcodigo.Entry) ([]vcodigo.Entry, error) {
 		l, err := s.folderHead(cctx, p, unchangedSince(cctx, tx, dir), dir.Path) // una por tramos trae más de una entrada: no compacta
 		return l.Entries, err
 	}
-	out := map[string][]Entry{}
+	out := map[string][]vcodigo.Entry{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8)
@@ -293,10 +294,10 @@ func (s *Server) compactRows(ctx context.Context, p store.Project, tx uint64, en
 }
 
 // chainCrumbs son los tramos de una cadena, cada uno con el enlace a su carpeta.
-func chainCrumbs(l codeLinks, chain []Entry) []Crumb {
-	out := make([]Crumb, len(chain))
+func chainCrumbs(l vbase.CodeLinks, chain []vcodigo.Entry) []vbase.Crumb {
+	out := make([]vbase.Crumb, len(chain))
 	for i, e := range chain {
-		out[i] = Crumb{Label: e.Name, Href: l.Tree(e.Path)}
+		out[i] = vbase.Crumb{Label: e.Name, Href: l.Tree(e.Path)}
 	}
 	return out
 }
@@ -306,51 +307,22 @@ func chainCrumbs(l codeLinks, chain []Entry) []Crumb {
 // maxNivelArbol es lo más que se pinta de una carpeta en el árbol lateral; el resto se resume con «y N más».
 const maxNivelArbol = 300
 
-// ArbolNodo es una entrada del árbol lateral.
-type ArbolNodo struct {
-	Name    string
-	Path    string
-	Href    string
-	URL     string // fragmento con sus hijos (solo carpetas)
-	Dir     bool
-	Symlink bool
-	Current bool
-	Open    bool
-	Nivel   *ArbolNivel // sus hijos, si la carpeta viene abierta de servidor
-}
-
-// ArbolNivel son las entradas de una carpeta.
-type ArbolNivel struct {
-	Nodes    []ArbolNodo
-	More     int    // entradas que no se pintan
-	MoreHref string // la carpeta, para ver todas
-	Missing  string // la carpeta ya no existe en este @N
-}
-
-// ArbolVM es el árbol lateral de una página de carpeta o de archivo.
-type ArbolVM struct {
-	Base    string
-	Src     string // identidad del panel: si no cambia entre páginas, la navegación no lo toca (morph.js)
-	Current string // ruta que se mira
-	Root    ArbolNivel
-}
-
 // arbolNivel arma las entradas de rel. open son las carpetas que vienen abiertas (el camino de la ruta actual).
-func (s *Server) arbolNivel(ctx context.Context, p store.Project, l codeLinks, rel, current string, open map[string]bool) (ArbolNivel, error) {
+func (s *Server) arbolNivel(ctx context.Context, p store.Project, l vbase.CodeLinks, rel, current string, open map[string]bool) (vbase.ArbolNivel, error) {
 	head, err := s.folderHead(ctx, p, l.Tx, rel)
 	if err != nil {
-		return ArbolNivel{}, err
+		return vbase.ArbolNivel{}, err
 	}
-	var nv ArbolNivel
+	var nv vbase.ArbolNivel
 	shown := head.Entries[:min(len(head.Entries), maxNivelArbol)]
 	if rest := head.Total - len(shown); rest > 0 {
 		nv.More, nv.MoreHref = rest, l.Tree(rel)
 	}
 	for _, e := range shown {
-		n := ArbolNodo{Name: e.Name, Path: e.Path, Dir: e.Dir, Symlink: e.Symlink, Current: e.Path == current}
+		n := vbase.ArbolNodo{Name: e.Name, Path: e.Path, Dir: e.Dir, Symlink: e.Symlink, Current: e.Path == current}
 		if e.Dir {
 			n.Href = l.Tree(e.Path)
-			n.URL = l.arbolURL(e.Path)
+			n.URL = l.ArbolURL(e.Path)
 			if open[e.Path] {
 				if sub, err := s.arbolNivel(ctx, p, l, e.Path, current, open); err == nil {
 					n.Open, n.Nivel = true, &sub
@@ -364,14 +336,9 @@ func (s *Server) arbolNivel(ctx context.Context, p store.Project, l codeLinks, r
 	return nv, nil
 }
 
-// arbolURL es la dirección del fragmento con las entradas de una carpeta.
-func (l codeLinks) arbolURL(rel string) string {
-	return l.Base + "/arbol-lateral/" + l.at() + escPath(rel)
-}
-
 // arbolFor arma el árbol lateral de la página de rel. En una carpeta, la carpeta misma viene abierta; en un archivo, sus carpetas.
 // Si no se puede leer la raíz devuelve nil: la página sigue sin panel.
-func (s *Server) arbolFor(ctx context.Context, p store.Project, l codeLinks, rel string, isFile bool) *ArbolVM {
+func (s *Server) arbolFor(ctx context.Context, p store.Project, l vbase.CodeLinks, rel string, isFile bool) *vbase.ArbolVM {
 	open := map[string]bool{}
 	if rel != "" {
 		parts := strings.Split(rel, "/")
@@ -392,12 +359,12 @@ func (s *Server) arbolFor(ctx context.Context, p store.Project, l codeLinks, rel
 	if !l.AtTip {
 		src = l.Base + "|" + l.Trunk + "|@" + strconv.FormatUint(l.Tx, 10)
 	}
-	return &ArbolVM{Base: l.Base, Src: src, Current: rel, Root: root}
+	return &vbase.ArbolVM{Base: l.Base, Src: src, Current: rel, Root: root}
 }
 
 // arbolLateral responde con las entradas de una carpeta como fragmento HTML (`<li>` listos para el `<ul role="group">` del panel).
 // `/arbol-lateral/[@N/]ruta`; sin @N, la punta.
-func (s *Server) arbolLateral(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) arbolLateral(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, ref, cr, ok := s.codeRefOf(w, r, ref, r.PathValue("path"))
 	if !ok {
 		return
@@ -417,14 +384,14 @@ func (s *Server) arbolLateral(w http.ResponseWriter, r *http.Request, ref Projec
 	if !ok {
 		return
 	}
-	l := codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: rf.Tx, AtTip: rf.AtTip}
+	l := vbase.CodeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: rf.Tx, AtTip: rf.AtTip}
 	nv, err := s.arbolNivel(ctx, ref.Project, l, rel, "", nil)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			s.jigdFail(w, r, err)
 			return
 		}
-		nv = ArbolNivel{Missing: "Esta carpeta no existe en @" + strconv.FormatUint(rf.Tx, 10) + "."}
+		nv = vbase.ArbolNivel{Missing: "Esta carpeta no existe en @" + strconv.FormatUint(rf.Tx, 10) + "."}
 	}
 	if hasRef { // la punta se queda con lo de cualquier página de sesión
 		w.Header().Set("Cache-Control", cacheSoloPublico(ref.Project, cacheInmutable))
@@ -433,79 +400,9 @@ func (s *Server) arbolLateral(w http.ResponseWriter, r *http.Request, ref Projec
 	if rel != "" {
 		nivel = strings.Count(rel, "/") + 2
 	}
-	s.render(w, r, http.StatusOK, arbolNivelView(nv, nivel))
+	s.render(w, r, http.StatusOK, vcodigo.ArbolNivelView(nv, nivel))
 }
 
 // ---------- autoría anterior ----------
 
-// priorTouch es un toque de la ruta del archivo en el índice (de los más nuevos a los más viejos).
-type priorTouch struct {
-	Tx uint64
-	Op string
-}
-
-// existedBefore dice si el archivo existía con esta ruta justo antes de que el @N tx lo cambiara: su último toque anterior no es
-// un borrado. Si no hay toques anteriores solo se asume que existía cuando la historia leída llegó al tope (pudo recortarse).
-func existedBefore(hist []priorTouch, tx uint64, truncated bool) bool {
-	for _, h := range hist {
-		if h.Tx < tx {
-			return h.Op != "delete"
-		}
-	}
-	return truncated
-}
-
-// maxHistArchivo es lo que fillAuthor lee de la historia de un archivo.
-const maxHistArchivo = 1000
-
-// fillPrior pone en cada línea de la autoría el enlace a ver el archivo en el @N anterior al cambio de su bloque, o el motivo por el
-// que no lo hay. La línea del ancla es la primera del bloque tal como está hoy: puede haberse movido en @N-1.
-func (vm *FileVM) fillPrior(res blame.Result) {
-	truncated := len(vm.Hist) >= maxHistArchivo
-	renamed := len(res.RenamedFrom) > 0
-	for i := 0; i < len(vm.Blame); {
-		j := i
-		for j < len(vm.Blame) && sameBlock(vm.Blame[j], vm.Blame[i]) {
-			j++
-		}
-		tx := vm.Blame[i].Tx
-		href, why := "", ""
-		if by := vm.Blame[i].MovedBy; by > 1 { // lo anterior a mover: el sitio de donde salió
-			href = vm.L.codeAt(by-1).File(vm.Blame[i].MovedFrom) + "#L" + strconv.Itoa(vm.Blame[i].MovedLine)
-		} else if tx > 1 && existedBefore(vm.Hist, tx, truncated) {
-			href = vm.L.codeAt(tx-1).File(vm.Path) + "#L" + strconv.Itoa(i+1)
-		} else if renamed {
-			why = "Con esta ruta el archivo no existía antes de este cambio: antes se llamaba distinto."
-		} else {
-			why = "Este cambio creó el archivo: antes no hay autoría que ver."
-		}
-		for k := i; k < j; k++ {
-			vm.Blame[k].Prior, vm.Blame[k].NoPrior = href, why
-		}
-		i = j
-	}
-}
-
 // ---------- zonas protegidas ----------
-
-// Title es el texto largo de la insignia: qué zona, qué patrones y quién decide.
-func (n ZoneNote) Title(dir bool) string {
-	t := "Zona protegida «" + n.Name() + "»"
-	if len(n.Zones) > 1 {
-		t = "Zonas protegidas «" + n.Name() + "»"
-	}
-	if len(n.Rules) > 0 {
-		t += " (patrones: " + strings.Join(n.Rules, ", ") + ")"
-	}
-	cosa := "esta ruta"
-	if dir {
-		cosa = "algo dentro de esta carpeta"
-	}
-	return t + ". Un cambio que toque " + cosa + " espera a una persona con permiso para aprobar en el proyecto. Según la política de zonas vigente."
-}
-
-// ZoneGroup es una zona que toca una comparación, con cuántos de sus archivos caen en ella.
-type ZoneGroup struct {
-	Note  ZoneNote
-	Files int
-}

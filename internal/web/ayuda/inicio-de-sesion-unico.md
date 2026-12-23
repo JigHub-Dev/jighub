@@ -48,7 +48,7 @@ Abajo en la pantalla de la conexión salen las **entradas rechazadas** de los ú
 
 ## Ver el estado sin entrar en la web
 
-`jh seguridad identidad acme` enseña la conexión (activa, probada, qué caduca, entradas rechazadas) y la sincronización SCIM (última llamada del proveedor, personas, equipos y tokens). Por la API, `GET /api/v1/orgs/{org}/identity`; por MCP, `identity_status`. Solo dueñas; un token o un agente necesita **`org.security.read`** marcado. Cambiar algo se hace en la web.
+`jh seguridad identidad acme` enseña la conexión (activa, probada, qué caduca, qué da cada grupo del proveedor, entradas rechazadas) y la sincronización SCIM (última llamada del proveedor, personas, equipos y tokens). Por la API, `GET /api/v1/orgs/{org}/identity`; por MCP, `identity_status`. Solo dueñas; un token o un agente necesita **`org.security.read`** marcado. Cambiar algo se hace en la web.
 
 ## Antes de que algo caduque
 
@@ -58,6 +58,6 @@ La fecha de los certificados sale de ellos. La del secreto no la da el proveedor
 
 ## Altas y bajas desde tu directorio (SCIM)
 
-En **Seguridad**, **Aprovisionamiento SCIM**, un dueño crea un token para que el proveedor de identidad dé de alta y de baja a las personas y maneje los equipos de la organización. El token se muestra una sola vez y siempre vence. SCIM no nombra dueños ni los quita. Una baja saca a la persona de la organización, pero no borra su cuenta ni lo que escribió.
+En **Seguridad**, **Aprovisionamiento SCIM**, un dueño crea un token para que el proveedor de identidad dé de alta y de baja a las personas y maneje los equipos de la organización. El token se muestra una sola vez y siempre vence. SCIM no nombra dueños ni los quita. Una baja saca a la persona de la organización, pero no borra su cuenta ni lo que escribió. Si el alta de un grupo grande se corta a medias, jighub termina de llenarlo solo a los pocos minutos, sin volver a meter a quien el proveedor haya quitado entretanto.
 
 Relacionado: [Permisos, roles y visibilidad](/ayuda/permisos), [Reglas de la organización](/ayuda/reglas).

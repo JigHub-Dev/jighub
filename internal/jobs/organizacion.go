@@ -25,7 +25,7 @@ type ProjectOrgsArgs struct{}
 func (ProjectOrgsArgs) Kind() string { return "project_orgs" }
 
 // InsertOpts implementa river.JobArgsWithInsertOpts.
-func (ProjectOrgsArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCare) }
+func (ProjectOrgsArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCommon) }
 
 // WithProjectOrgs activa el repaso. issuer es el `iss` de los tokens de jighub, el mismo que traen sus runners.
 func WithProjectOrgs(issuer string) Option { return func(o *options) { o.issuer = issuer } }

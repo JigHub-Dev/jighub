@@ -1,0 +1,43 @@
+package vbase
+
+import "jighub/internal/web/ui"
+
+templ ExposedPage(vm ExposedVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Secretos a la vista</h1>
+					<p>Credenciales que todavía valen y cuyo secreto está escrito en jighub. Anúlalas, crea otras y quita el secreto de donde se publicó.</p>
+				</div>
+			</header>
+			@SettingsTabs("tokens")
+			<section class="seccion" aria-label="Secretos a la vista">
+				if len(vm.Items) == 0 {
+					<p class="mut sesiones-nota">No hay ningún secreto tuyo a la vista.</p>
+				} else {
+					<ul class="filas sesiones" role="list">
+						for _, x := range vm.Items {
+							<li class="fila">
+								<div class="fila-id">
+									@ui.Icon("key-round")
+									<div>
+										<b>{ exposedTitle(x) }</b>
+										<small>Visto en { x.Where }</small>
+										<small>Desde @ui.TimeEl(x.Found)</small>
+									</div>
+								</div>
+								<div class="fila-datos"></div>
+								<div class="fila-acciones">
+									<form method="post" action={ templ.SafeURL(ExposedPath + "/" + x.ID.String() + "/anular") }>
+										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Anular", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Anular " + exposedTitle(x)}})
+									</form>
+								</div>
+							</li>
+						}
+					</ul>
+				}
+			</section>
+		</div>
+	}
+}

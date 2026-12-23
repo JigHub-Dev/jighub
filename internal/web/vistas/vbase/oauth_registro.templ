@@ -1,0 +1,35 @@
+package vbase
+
+import "jighub/internal/web/ui"
+
+templ AdminOAuthRegistration(vm OAuthRegVM) {
+	<section class="seccion" aria-labelledby="ad-oauth-t">
+		<h2 id="ad-oauth-t">Registro de aplicaciones OAuth</h2>
+		<p>
+			if vm.Open {
+				@ui.PillIcon("aviso", "lock-open", "abierto")
+			} else {
+				@ui.PillIcon("neutro", "lock", "cerrado")
+			}
+		</p>
+		<div class="prosa" hx-disable>
+			<p>Si se abre, cualquiera que alcance este servidor, sin cuenta, puede registrar una aplicación con el nombre que quiera y enviar a tu gente a una pantalla de consentimiento que le pide acceso a su cuenta. La pantalla la marca «Sin verificar», solo puede pedir leer, comentar y proponer, y hay un tope por dirección IP. Si está cerrado, cada aplicación la da de alta una persona con cuenta.</p>
+			<p>Registradas así ahora: { ItoaN(vm.Clients) }. Cerrar no retira las que alguien ya autorizó; las que nadie autoriza en 30 días se borran.</p>
+		</div>
+		if vm.Forced {
+			<p class="mut">Lo fija la variable <span class="mono">JIGHUB_OAUTH_DYNAMIC_REGISTRATION</span> del servidor. Quítala para decidirlo aquí.</p>
+		} else {
+			<form method="post" action="/admin/oauth/registro">
+				<div class="form-acciones">
+					if vm.Open {
+						<input type="hidden" name="abrir" value="0"/>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cerrar el registro", Type: "submit"})
+					} else {
+						<input type="hidden" name="abrir" value="1"/>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Abrir el registro", Type: "submit"})
+					}
+				</div>
+			</form>
+		}
+	</section>
+}

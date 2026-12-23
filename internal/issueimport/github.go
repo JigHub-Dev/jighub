@@ -187,7 +187,8 @@ func (g *GitHub) neutral(i ghIssue) Issue {
 	}
 	if !out.Open {
 		out.Reason = issues.Resolved
-		// Un duplicado de GitHub no dice de cuál es, así que se guarda como «no se hará».
+		// Un duplicado entra como «no se hará»; de cuál es se pregunta aparte (github_duplicados.go).
+		out.rel.duplicate = i.StateReason == "duplicate"
 		if i.StateReason == "not_planned" || i.StateReason == "duplicate" {
 			out.Reason = issues.NotPlanned
 		}

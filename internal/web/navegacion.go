@@ -13,22 +13,13 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
-
-type ctxNav struct{}
 
 // withNav deja en el contexto de dónde salen los datos vivos de la cabecera de un proyecto; solo se leen si la página la pinta.
 func (s *Server) withNav(r *http.Request, p store.Project) *http.Request {
 	read := func(ctx context.Context) map[string]string { return s.navData(ctx, p) }
-	return r.WithContext(context.WithValue(r.Context(), ctxNav{}, read))
-}
-
-func navDataOf(ctx context.Context) map[string]string {
-	read, ok := ctx.Value(ctxNav{}).(func(context.Context) map[string]string)
-	if !ok {
-		return map[string]string{}
-	}
-	return read(ctx)
+	return r.WithContext(context.WithValue(r.Context(), vbase.CtxNav{}, read))
 }
 
 // navData son las cifras de las pestañas. Lo que no se puede leer no sale.
@@ -84,20 +75,13 @@ func (s *Server) codeIsFront(ctx context.Context, p store.Project) bool {
 }
 
 // projectCounters refresca en vivo las cifras de la cabecera de un proyecto, cuando el flujo de la página avisa de un cambio.
-func (s *Server) projectCounters(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
-	s.render(w, r, http.StatusOK, countersSwap(s.navData(r.Context(), ref.Project), u != nil))
+func (s *Server) projectCounters(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
+	s.render(w, r, http.StatusOK, vbase.CountersSwap(s.navData(r.Context(), ref.Project), u != nil))
 }
 
 // inboxCounter es lo mismo fuera de un proyecto: solo lo que espera en «Para mirar».
 func (s *Server) inboxCounter(w http.ResponseWriter, r *http.Request, _ store.User) {
-	s.render(w, r, http.StatusOK, countersSwap(nil, true))
-}
-
-// SwitchItem es un proyecto del selector de la cabecera.
-type SwitchItem struct {
-	Href, Owner, Name string
-	Tip, Green        uint64
-	Current           bool
+	s.render(w, r, http.StatusOK, vbase.CountersSwap(nil, true))
 }
 
 // switcherCap es lo más que enseña el selector de una vez; el resto se busca escribiendo, y se dice cuántos quedan fuera.
@@ -149,26 +133,26 @@ func (s *Server) projectSwitcher(w http.ResponseWriter, r *http.Request) {
 		here = u.Path
 	}
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-	var refs []ProjectRef
+	var refs []vbase.ProjectRef
 	for _, p := range projects {
 		org, ok := orgs[p.OrgID]
 		if ok && strings.Contains(strings.ToLower(org.Slug+"/"+p.Slug), q) {
-			refs = append(refs, ProjectRef{Org: org, Project: p})
+			refs = append(refs, vbase.ProjectRef{Org: org, Project: p})
 		}
 	}
 	sort.Slice(refs, func(i, j int) bool {
 		return refs[i].Org.Slug+"/"+refs[i].Project.Slug < refs[j].Org.Slug+"/"+refs[j].Project.Slug
 	})
 	rest := max(len(refs)-switcherCap, 0)
-	var items []SwitchItem
+	var items []vbase.SwitchItem
 	for _, ref := range refs[:len(refs)-rest] {
-		it := SwitchItem{Href: ref.Base(), Owner: ref.Org.Slug, Name: ref.Project.Slug, Current: here == ref.Base() || strings.HasPrefix(here, ref.Base()+"/")}
+		it := vbase.SwitchItem{Href: ref.Base(), Owner: ref.Org.Slug, Name: ref.Project.Slug, Current: here == ref.Base() || strings.HasPrefix(here, ref.Base()+"/")}
 		if st, err := s.loadStatus(ctx, ref.Project); err == nil {
 			it.Tip, it.Green = st.Tip, st.Green
 		}
 		items = append(items, it)
 	}
-	s.render(w, r, http.StatusOK, switcherList(items, q, rest))
+	s.render(w, r, http.StatusOK, vbase.SwitcherList(items, q, rest))
 }
 
 // redNow dice si la última corrida que falló sigue valiendo: si el @verde de jig ya cubre su @N (se revirtió al culpable, o
@@ -178,15 +162,15 @@ func redNow(g community.Green, green uint64) bool {
 }
 
 // codeHealth es el estado de las pruebas que la página de Código dice junto al selector.
-func (s *Server) codeHealth(ctx context.Context, ref ProjectRef, st Status) CodeHealth {
-	h := CodeHealth{Base: ref.Base(), Kind: "neutro", Head: "Sin pruebas todavía", Green: st.Green, Unverified: st.Unverified, Verifying: st.Verifying}
+func (s *Server) codeHealth(ctx context.Context, ref vbase.ProjectRef, st vbase.Status) vbase.CodeHealth {
+	h := vbase.CodeHealth{Base: ref.Base(), Kind: "neutro", Head: "Sin pruebas todavía", Green: st.Green, Unverified: st.Unverified, Verifying: st.Verifying}
 	g, err := s.com.GreenOf(ctx, ref.Project.ID)
 	switch {
 	case st.Incident:
 		h.Kind, h.Head = "peligro", "Incidente abierto"
 	case err == nil && redNow(g, st.Green):
 		h.Kind, h.Head = "peligro", "En rojo"
-	case st.pendienteSinRunner():
+	case st.PendienteSinRunner():
 		h.Head = "No hay ningún runner conectado"
 		if st.SinConexion {
 			h.Head = "Aquí todavía no se pueden conectar máquinas de pruebas"

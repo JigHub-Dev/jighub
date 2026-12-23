@@ -502,7 +502,7 @@ func (w *waiting) unmatched() error {
 		if !ok || secciones.Off(p, secciones.Issues) || !w.may(id, authz.ProjectLand) {
 			continue
 		}
-		items, err := issues.QueueUnmatched(w.ctx, w.Q, id, time.Now())
+		items, err := issues.QueueUnmatched(w.ctx, w.Q, issues.QueueAccessFrom(w.Q, w.Authz), id, time.Now())
 		if err != nil {
 			return err
 		}

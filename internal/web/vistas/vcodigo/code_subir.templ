@@ -1,0 +1,118 @@
+package vcodigo
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// Subir archivos y carpetas (code_subir.go). Sin JavaScript es un formulario de archivos sueltos; la isla «subir» añade carpetas,
+// arrastrar, la lista de lo que se va a subir y el progreso.
+
+templ UploadPageView(vm UploadVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-edicion pagina-angosta pagina-subir" hx-boost="false">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ vm.Heading() }</h1>
+					<p>
+						if vm.Direct {
+							Todo entra al tronco como un solo cambio, con el motivo que escribas.
+						} else {
+							Aquí no entras directo al tronco: con esto se crea una propuesta, que un miembro del proyecto tiene que unir.
+						}
+					</p>
+				</div>
+			</header>
+			<form class="ed-form" method="post" action={ templ.SafeURL(vm.Action) } enctype="multipart/form-data" data-subir data-revisar={ vm.ReviewURL } data-carpeta={ vm.Dir } data-vacio?={ vm.Empty } data-directo?={ vm.Direct } data-max-archivos={ strconv.Itoa(vm.Limits.Files) } data-max-total={ strconv.FormatInt(vm.Limits.Bytes, 10) } data-max-archivo={ strconv.FormatInt(vm.Limits.FileBytes, 10) }>
+				<input type="hidden" name="carpeta" value={ vm.Dir }/>
+				<input type="hidden" name="base" value={ strconv.FormatUint(vm.Base, 10) }/>
+				if vm.Alert != "" {
+					<div class="prop-alerta" role="alert">
+						@ui.Icon("triangle-alert")
+						<span>{ vm.Alert }</span>
+					</div>
+				}
+				if len(vm.Problems) > 0 {
+					<ul class="sub-problemas" aria-label="Archivos que no se pudieron subir">
+						for _, p := range vm.Problems {
+							<li><span class="mono">{ p.Path }</span> <span>{ p.Why }</span></li>
+						}
+					</ul>
+				}
+				@uploadConfirm("secreto", "Parecen guardar secretos (claves, contraseñas o tokens). Marca los que de verdad quieres subir.", vm.NeedSecret)
+				@uploadConfirm("reemplaza", "Ya existen en el proyecto. Marca los que quieres reemplazar.", vm.NeedReplace)
+				<div class="sub-zona" data-zona>
+					<div class="sub-nativo" data-nativo>
+						<label class="campo-etiqueta" for="sub-archivos">Archivos</label>
+						<input class="entrada" id="sub-archivos" type="file" name="archivo" multiple aria-describedby="sub-topes"/>
+					</div>
+					<div class="sub-elegir" data-elegir hidden>
+						<p class="sub-soltar">
+							@ui.Icon("upload")
+							<span>Arrastra aquí archivos o carpetas</span>
+						</p>
+						<div class="sub-botones">
+							<button type="button" class="btn" data-elegir-archivos aria-describedby="sub-topes">Elegir archivos</button>
+							<button type="button" class="btn" data-elegir-carpeta aria-describedby="sub-topes">Elegir carpeta</button>
+						</div>
+						<input type="file" multiple data-entrada-carpeta webkitdirectory hidden/>
+					</div>
+					<p id="sub-topes" class="campo-ayuda">
+						{ vm.Limits.Phrase() } No se suben <span class="mono">node_modules</span>, <span class="mono">target</span>, <span class="mono">dist</span> ni <span class="mono">.venv</span> (se vuelven a generar), <span class="mono">.git</span> ni <span class="mono">.jig</span> (datos internos), ni <span class="mono">jig.toml</span> (decide qué órdenes ejecuta el servidor).
+					</p>
+					<noscript><p class="campo-ayuda">Sin JavaScript se suben archivos sueltos a esta carpeta. Para subir carpetas, activa JavaScript.</p></noscript>
+				</div>
+				<p class="sub-resumen" data-resumen role="status" aria-live="polite"></p>
+				<div class="sub-lista" data-lista hidden></div>
+				<fieldset class="ed-guardar">
+					<legend>{ vm.SaveLabel() }</legend>
+					<div class="campo">
+						<label class="campo-etiqueta" for="sub-motivo">{ vm.MotiveLabel() }</label>
+						<input class="entrada" id="sub-motivo" type="text" name="motivo" value={ vm.Motive } required maxlength="200" autocomplete="off" aria-describedby="sub-motivo-ayuda"/>
+						<p id="sub-motivo-ayuda" class="campo-ayuda">
+							Una frase que diga por qué entra esto.
+							if vm.Direct {
+								Queda en la historia del proyecto para siempre, igual que las notas: no se puede editar ni borrar.
+							}
+						</p>
+					</div>
+					<div class="campo">
+						<label class="campo-etiqueta" for="sub-notas">Notas (opcional)</label>
+						<textarea class="entrada" id="sub-notas" name="notas" rows="3" maxlength="20000">{ vm.Notes }</textarea>
+					</div>
+					<div class="sub-progreso" data-progreso hidden>
+						<progress max="100" value="0" aria-labelledby="sub-progreso-texto"></progress>
+						<p id="sub-progreso-texto" role="status" aria-live="polite" data-progreso-texto></p>
+					</div>
+					<div class="form-acciones">
+						<button class="btn btn-primario" type="submit" data-subir-boton>{ vm.SaveLabel() }</button>
+						if vm.Direct {
+							<button class="btn" type="submit" formaction={ templ.SafeURL(vm.Action + "?accion=proponer") } data-subir-proponer>Proponer para revisión</button>
+						}
+						<button class="btn" type="button" data-cancelar hidden>Cancelar el envío</button>
+						<a class="btn btn-fantasma" href={ templ.SafeURL(vm.BackHref) }>Volver al código</a>
+					</div>
+				</fieldset>
+				<span data-island="subir" hidden></span>
+			</form>
+		</div>
+	}
+}
+
+// uploadConfirm son las confirmaciones por ruta que pide el servidor.
+templ uploadConfirm(name, text string, paths []string) {
+	if len(paths) > 0 {
+		<fieldset class="sub-confirmar" data-confirmar-servidor>
+			<legend>{ text }</legend>
+			for _, p := range paths {
+				<label class="sub-marca">
+					<input type="checkbox" name={ name } value={ p }/>
+					<span class="mono">{ p }</span>
+				</label>
+			}
+			<p class="campo-ayuda">Después vuelve a elegir los archivos y envía otra vez.</p>
+		</fieldset>
+	}
+}

@@ -23,6 +23,8 @@ import (
 	"jighub/internal/issueload"
 	"jighub/internal/jobs"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 const (
@@ -62,13 +64,13 @@ func init() {
 		p.HandleFunc("POST "+b+"/nombres/confirmar", s.project(s.writer(authz.ProjectRead, s.issueLoadAccept)))
 		p.HandleFunc("POST "+b+"/nombres/quitar", s.project(s.writer(authz.ProjectRead, s.issueLoadUnlink)))
 	})
-	auditLabels[audit.IssueLoadUploaded] = "Subió un archivo de issues"
-	auditLabels[audit.IssueLoadConfirmed] = "Confirmó importar un archivo de issues"
-	auditLabels[audit.IssueLoadDone] = "Se importó un archivo de issues"
-	auditLabels[audit.IssueLoadFailed] = "No se importó un archivo de issues"
-	auditLabels[audit.IssueLoadDiscarded] = "Descartó un archivo de issues"
-	auditLabels[audit.IssueLoadLinked] = "Confirmó que un autor importado es su cuenta"
-	auditLabels[audit.IssueLoadUnlinked] = "Desenlazó un autor importado"
+	vbase.AuditLabels[audit.IssueLoadUploaded] = "Subió un archivo de issues"
+	vbase.AuditLabels[audit.IssueLoadConfirmed] = "Confirmó importar un archivo de issues"
+	vbase.AuditLabels[audit.IssueLoadDone] = "Se importó un archivo de issues"
+	vbase.AuditLabels[audit.IssueLoadFailed] = "No se importó un archivo de issues"
+	vbase.AuditLabels[audit.IssueLoadDiscarded] = "Descartó un archivo de issues"
+	vbase.AuditLabels[audit.IssueLoadLinked] = "Confirmó que un autor importado es su cuenta"
+	vbase.AuditLabels[audit.IssueLoadUnlinked] = "Desenlazó un autor importado"
 }
 
 // IssueLoads es el servicio de importación de archivos de este servidor (lo usan las páginas y la cola).
@@ -85,77 +87,14 @@ func (s *Server) IssueLoads() *issueload.Service {
 	}
 }
 
-// IssueLoadVM es la página de importar un archivo.
-type IssueLoadVM struct {
-	Page  Page
-	Base  string // /org/proyecto/issues
-	Admin bool
-	Empty bool
-	Runs  []IssueLoadRow
-	Names []IssueLoadName // solo para quien mantiene
-	Mine  []issueload.Link
-}
-
-// IssueLoadRow es un archivo subido.
-type IssueLoadRow struct {
-	ID          string
-	State       string
-	Error       string
-	Source      string
-	ExportedBy  string
-	ExportedAt  time.Time
-	Asked       time.Time
-	Issues      int
-	Comments    int
-	Neutralised int
-	// Untyped entran sin tipo porque aquí no hay uno con ese nombre; UnknownTypes son esos nombres, tal como los dice el archivo.
-	Untyped      int
-	UnknownTypes []string
-	// Images son las imágenes que entran; ImagesLost, las referencias que se quedan sin ella.
-	Images     int
-	ImagesLost int
-	Own        bool // lo subió quien mira: es quien puede confirmarlo
-}
-
-// IssueLoadName es un nombre del origen con lo que se sabe de él.
-type IssueLoadName struct {
-	Name  string
-	Total int
-	Links []issueload.Link
-}
-
-func waitingState(state string) bool {
-	return state == "uploaded" || state == "checked" || state == "confirmed"
-}
-
-// Pending dice si hay algo en marcha: la página se vuelve a pedir mientras tanto.
-func (vm IssueLoadVM) Pending() bool {
-	for _, x := range vm.Runs {
-		if x.State == "uploaded" || x.State == "confirmed" {
-			return true
-		}
-	}
-	return false
-}
-
-// CanUpload dice si se enseña el formulario de subida.
-func (vm IssueLoadVM) CanUpload() bool {
-	for _, x := range vm.Runs {
-		if waitingState(x.State) {
-			return false
-		}
-	}
-	return vm.Admin && vm.Empty
-}
-
-func (s *Server) loadRows(ctx context.Context, p store.Project, u store.User) ([]IssueLoadRow, error) {
+func (s *Server) loadRows(ctx context.Context, p store.Project, u store.User) ([]vtrabajo.IssueLoadRow, error) {
 	rows, err := s.q.ListFileImports(ctx, p.ID)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]IssueLoadRow, len(rows))
+	out := make([]vtrabajo.IssueLoadRow, len(rows))
 	for i, x := range rows {
-		out[i] = IssueLoadRow{ID: x.ID.String(), State: issueload.ShownState(x, time.Now()), Error: x.Error, Source: x.Source, ExportedBy: x.ExportedBy,
+		out[i] = vtrabajo.IssueLoadRow{ID: x.ID.String(), State: issueload.ShownState(x, time.Now()), Error: x.Error, Source: x.Source, ExportedBy: x.ExportedBy,
 			ExportedAt: x.ExportedAt.Time, Asked: x.CreatedAt.Time, Issues: int(x.Issues), Comments: int(x.Comments),
 			Neutralised: int(x.Neutralised), Untyped: int(x.Untyped), UnknownTypes: x.UnknownTypes,
 			Images: int(x.Images), ImagesLost: int(x.ImagesLost), Own: x.RequestedBy == u.ID}
@@ -164,11 +103,11 @@ func (s *Server) loadRows(ctx context.Context, p store.Project, u store.User) ([
 }
 
 // loadAdmin dice si u es una persona que mantiene el proyecto.
-func (s *Server) loadAdmin(r *http.Request, ref ProjectRef, u store.User) bool {
+func (s *Server) loadAdmin(r *http.Request, ref vbase.ProjectRef, u store.User) bool {
 	return u.Kind != "agent" && s.authz.Can(r.Context(), authz.ActorOf(u), authz.ProjectSettings, authz.ProjectRes(ref.Project))
 }
 
-func (s *Server) issueLoadPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) issueLoadPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -180,7 +119,7 @@ func (s *Server) issueLoadPage(w http.ResponseWriter, r *http.Request, ref Proje
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la importación", "Es un fallo nuestro; mira el registro del servidor.")
 		return
 	}
-	vm := IssueLoadVM{Base: ref.Base() + "/issues", Admin: s.loadAdmin(r, ref, *u)}
+	vm := vtrabajo.IssueLoadVM{Base: ref.Base() + "/issues", Admin: s.loadAdmin(r, ref, *u)}
 	for _, l := range links {
 		if l.UserID == u.ID && u.Kind != "agent" {
 			vm.Mine = append(vm.Mine, l)
@@ -192,7 +131,7 @@ func (s *Server) issueLoadPage(w http.ResponseWriter, r *http.Request, ref Proje
 		return
 	}
 	noStore(w)
-	pg, err := s.issuePage0(ctx, ref, u, "Importar de otra instalación", Crumb{Label: "Importar de otra instalación"})
+	pg, err := s.issuePage0(ctx, ref, u, "Importar de otra instalación", vbase.Crumb{Label: "Importar de otra instalación"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -212,7 +151,7 @@ func (s *Server) issueLoadPage(w http.ResponseWriter, r *http.Request, ref Proje
 			return
 		}
 		for _, n := range names {
-			x := IssueLoadName{Name: n.Name, Total: int(n.Total)}
+			x := vtrabajo.IssueLoadName{Name: n.Name, Total: int(n.Total)}
 			for _, l := range links {
 				if l.Name == n.Name {
 					x.Links = append(x.Links, l)
@@ -221,10 +160,10 @@ func (s *Server) issueLoadPage(w http.ResponseWriter, r *http.Request, ref Proje
 			vm.Names = append(vm.Names, x)
 		}
 	}
-	s.render(w, r, http.StatusOK, issueLoadView(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.IssueLoadView(vm))
 }
 
-func (s *Server) issueLoadStatus(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) issueLoadStatus(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil || !s.loadAdmin(r, ref, *u) {
 		s.notFound(w, r)
 		return
@@ -235,11 +174,11 @@ func (s *Server) issueLoadStatus(w http.ResponseWriter, r *http.Request, ref Pro
 		http.Error(w, "No pudimos leer la importación.", http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, http.StatusOK, issueLoadList(IssueLoadVM{Base: ref.Base() + "/issues", Admin: true, Runs: runs}))
+	s.render(w, r, http.StatusOK, vtrabajo.IssueLoadList(vtrabajo.IssueLoadVM{Base: ref.Base() + "/issues", Admin: true, Runs: runs}))
 }
 
 // loadSaid deja el aviso de lo que pasó y vuelve a la página.
-func (s *Server) loadSaid(w http.ResponseWriter, r *http.Request, ref ProjectRef, err error, ok string) {
+func (s *Server) loadSaid(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, err error, ok string) {
 	var tooBig *http.MaxBytesError
 	switch {
 	case err == nil:
@@ -258,7 +197,7 @@ func (s *Server) loadSaid(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	http.Redirect(w, r, ref.Base()+issueLoadPath, http.StatusSeeOther)
 }
 
-func (s *Server) issueLoadUpload(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) issueLoadUpload(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	if u.Kind == "agent" {
 		s.deny(w, r, ref)
@@ -312,7 +251,7 @@ func (s *Server) issueLoadUpload(w http.ResponseWriter, r *http.Request, ref Pro
 	s.loadSaid(w, r.WithContext(context.WithoutCancel(ctx)), ref, err, "Archivo recibido. Se está comprobando.")
 }
 
-func (s *Server) issueLoadConfirm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) issueLoadConfirm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if s.refuseFull(w, r, &u) {
 		return
 	}
@@ -325,7 +264,7 @@ func (s *Server) issueLoadConfirm(w http.ResponseWriter, r *http.Request, ref Pr
 	s.loadSaid(w, r, ref, err, "Importando. Puedes cerrar esta página y volver luego.")
 }
 
-func (s *Server) issueLoadDiscard(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) issueLoadDiscard(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		s.notFound(w, r)
@@ -335,7 +274,7 @@ func (s *Server) issueLoadDiscard(w http.ResponseWriter, r *http.Request, ref Pr
 	s.loadSaid(w, r, ref, err, "Archivo descartado.")
 }
 
-func (s *Server) issueLoadPropose(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) issueLoadPropose(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}
@@ -343,7 +282,7 @@ func (s *Server) issueLoadPropose(w http.ResponseWriter, r *http.Request, ref Pr
 	s.loadSaid(w, r, ref, err, "Propuesto. Falta que esa persona lo confirme en esta página; no se le manda aviso.")
 }
 
-func (s *Server) issueLoadAccept(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) issueLoadAccept(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}
@@ -351,7 +290,7 @@ func (s *Server) issueLoadAccept(w http.ResponseWriter, r *http.Request, ref Pro
 	s.loadSaid(w, r, ref, err, "Enlazado. Junto a ese nombre se ve ahora tu usuario.")
 }
 
-func (s *Server) issueLoadUnlink(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) issueLoadUnlink(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}

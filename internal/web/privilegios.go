@@ -8,10 +8,11 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	auditLabels[audit.OrgMemberPrivilegesChanged] = "Cambió los privilegios de los miembros"
+	vbase.AuditLabels[audit.OrgMemberPrivilegesChanged] = "Cambió los privilegios de los miembros"
 }
 
 func (s *Server) memberPrivilegesSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

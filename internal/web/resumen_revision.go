@@ -12,12 +12,13 @@ import (
 	"jighub/internal/resumenrev/cargar"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // reviewSummaryMemory es lo que se lee de antes y después (8 MB) y lo que cuesta analizarlo.
 const reviewSummaryMemory = 64 << 20
 
-func (s *Server) changeReviewSummaryJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) changeReviewSummaryJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	tx, ok := parseTx(r)
 	if !ok {
 		s.notFound(w, r)
@@ -41,7 +42,7 @@ func (s *Server) changeReviewSummaryJSON(w http.ResponseWriter, r *http.Request,
 }
 
 // rangeReviewSummaryJSON resume la diferencia neta de una comparación, dentro de un tronco o entre dos.
-func (s *Server) rangeReviewSummaryJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) rangeReviewSummaryJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if from, to, ok := parseCrossRange(r.PathValue("range")); ok { // comparar_troncos.go
 		s.crossReviewSummaryJSON(w, r, ref, from, to)
 		return
@@ -72,7 +73,7 @@ func (s *Server) rangeReviewSummaryJSON(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
-func (s *Server) crossReviewSummaryJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, a, b crossPoint) {
+func (s *Server) crossReviewSummaryJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, a, b crossPoint) {
 	why, err := s.crossCheck(r.Context(), ref.Project, a, b)
 	if err != nil {
 		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(r.Context(), "jig no pudo dar el diff.", err)})
@@ -100,7 +101,7 @@ func (s *Server) crossReviewSummaryJSON(w http.ResponseWriter, r *http.Request, 
 }
 
 // compareProjectsSummaryJSON resume comparar-con: pide sesión y decide los permisos de los dos lados como su diff.
-func (s *Server) compareProjectsSummaryJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) compareProjectsSummaryJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Entra para comparar proyectos."})
 		return
@@ -130,7 +131,7 @@ func (s *Server) compareProjectsSummaryJSON(w http.ResponseWriter, r *http.Reque
 }
 
 // propReviewSummaryJSON pide sesión, como comparar por celdas: lee la base de jig.
-func (s *Server) propReviewSummaryJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) propReviewSummaryJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return
@@ -158,7 +159,7 @@ func (s *Server) propReviewSummaryJSON(w http.ResponseWriter, r *http.Request, r
 }
 
 // propReviewSummarySinceJSON es resumen.json?desde=K: de la versión K a la actual. Quien llama ya comprobó la sesión.
-func (s *Server) propReviewSummarySinceJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, pr proposals.Proposal) {
+func (s *Server) propReviewSummarySinceJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, pr proposals.Proposal) {
 	from, err := strconv.Atoi(r.URL.Query().Get("desde"))
 	if err != nil || from < 1 || from >= pr.Rev {
 		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Esa versión no es anterior a la actual."})

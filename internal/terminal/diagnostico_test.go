@@ -68,9 +68,27 @@ func (m *maquina) correr(cfg string, args ...string) (int, string, string) {
 		Var: func(k string) string {
 			return map[string]string{variableConfig: cfg, "HOME": m.casa, "PATH": path, "SHELL": "/bin/zsh"}[k]
 		},
-		Jig:     func(context.Context, string, ...string) ([]byte, error) { return []byte(m.jigDice), nil },
+		Jig:     m.jig,
 		Sistema: "linux amd64"})
 	return code, out.String(), errb.String()
+}
+
+// jig contesta a «log» de un proyecto como jig detrás del proxy: llega a los de la lista de jigDice; de los demás dice que no
+// están. Si jigDice es un fallo, ese.
+func (m *maquina) jig(_ context.Context, _ string, args ...string) ([]byte, error) {
+	var dice struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Projects []string `json:"projects"`
+		} `json:"result"`
+	}
+	if json.Unmarshal([]byte(m.jigDice), &dice) != nil || !dice.OK {
+		return []byte(m.jigDice), nil
+	}
+	if i := slices.Index(args, "--project"); i >= 0 && i+1 < len(args) && !slices.Contains(dice.Result.Projects, args[i+1]) {
+		return []byte(`{"ok":false,"error":{"message":"no existe el proyecto ` + args[i+1] + ` en jig.example.com o tu cuenta no tiene acceso"}}`), nil
+	}
+	return []byte(`{"ok":true,"result":{"records":[]}}`), nil
 }
 
 // jighubSano contesta lo que mira el diagnóstico; instalador es la versión de jig que reparte.

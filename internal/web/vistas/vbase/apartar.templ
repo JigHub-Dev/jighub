@@ -1,0 +1,46 @@
+package vbase
+
+import (
+	"strconv"
+	"jighub/internal/community"
+	"jighub/internal/web/ui"
+)
+
+// claimSettingsPanel: si se pueden apartar las tareas para empezar, y cuáles hay apartadas.
+templ ClaimSettingsPanel(a *AdvVM) {
+	<section class="seccion" aria-labelledby="apartar-t">
+		<h2 id="apartar-t">Apartar tareas para empezar</h2>
+		<p class="mut">Con esto encendido, en un proyecto público quien llega puede decir «me encargo» en las tareas «buen primer cambio» o «apto para agentes». No asigna ni da permisos, y caduca sola si no hay comentarios ni propuesta.</p>
+		<form class="mod-form" method="post" action={ templ.SafeURL(a.Action + "/apartar") }>
+			<label class="opcion">
+				<input type="checkbox" name="activo" value="1" checked?={ a.Claims.Enabled }/>
+				<span>Dejar que se aparten tareas</span>
+			</label>
+			<label class="campo campo-corto">
+				<span class="campo-etiqueta">Días sin avance para caducar</span>
+				<input class="entrada" type="number" name="dias" min="1" max={ strconv.Itoa(community.ClaimDaysMax) } inputmode="numeric" value={ strconv.Itoa(a.Claims.Days) }/>
+			</label>
+			<label class="campo campo-corto">
+				<span class="campo-etiqueta">A la vez por persona, con sus agentes</span>
+				<input class="entrada" type="number" name="tope" min="1" max={ strconv.Itoa(community.ClaimPerPersonMax) } inputmode="numeric" value={ strconv.Itoa(a.Claims.PerPerson) }/>
+			</label>
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar", Type: "submit"})
+			</div>
+		</form>
+		if len(a.ClaimList) > 0 {
+			<ul class="filas" role="list">
+				for _, c := range a.ClaimList {
+					<li class="fila">
+						<a href={ templ.SafeURL(a.ProjectBase + "/issues/" + strconv.Itoa(c.Number)) }>{ "#" + strconv.Itoa(c.Number) + " " + c.Title }</a>
+						if c.Handle == "" {
+							<span class="mut">apartada</span>
+						} else {
+							<span class="mut">{ "la lleva @" + c.Handle }</span>
+						}
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}

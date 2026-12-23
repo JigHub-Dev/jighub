@@ -1,0 +1,40 @@
+package vcodigo
+
+import (
+	"jighub/internal/web/vistas/vbase"
+)
+
+// Dónde salió un cambio, en la cabecera de su página (versiones_incluido.go).
+
+templ ChangeReleaseInfo(c *vbase.ChangeReleases) {
+	if c.First == nil {
+		<span>
+			if c.Reverted {
+				En ninguna versión
+			} else {
+				Todavía en ninguna versión
+			}
+		</span>
+	} else {
+		<span>Desde <a class="mono" href={ templ.SafeURL(c.First.Href) }>{ c.First.Tag }</a></span>
+		if c.First.Prerelease {
+			if c.Stable != nil {
+				<span>estable desde <a class="mono" href={ templ.SafeURL(c.Stable.Href) }>{ c.Stable.Tag }</a></span>
+			} else {
+				<span>preliminar</span>
+			}
+		}
+	}
+}
+
+// salidaDonde es lo mismo, junto al issue que cerró el cambio o la propuesta que entró con él.
+templ SalidaDonde(base string, s *vbase.Salida) {
+	if s != nil {
+		<span class="salida">
+			@ChangeEnvs(base, s.Envs)
+			if s.Releases != nil {
+				@ChangeReleaseInfo(s.Releases)
+			}
+		</span>
+	}
+}

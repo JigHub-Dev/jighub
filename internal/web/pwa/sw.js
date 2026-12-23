@@ -30,10 +30,17 @@ function muestra(datos) {
   return self.registration.showNotification(c.t || 'jighub', opciones)
 }
 
+// sinMarca quita «de_aviso», lo que llevan los enlaces de avisos: la misma página con ella o sin ella es la misma ventana.
+function sinMarca(u) {
+  const url = new URL(u)
+  url.searchParams.delete('de_aviso')
+  return url.href
+}
+
 async function abre(u) {
   const url = destino(u)
   const ventanas = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((v) => v.frameType !== 'nested')
-  const misma = ventanas.find((v) => v.url === url)
+  const misma = ventanas.find((v) => sinMarca(v.url) === sinMarca(url))
   if (misma) return misma.focus()
   const ventana = ventanas.find((v) => v.focused) || ventanas[0]
   if (ventana) {

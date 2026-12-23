@@ -54,5 +54,12 @@ func (a *API) withOwnRole(r *http.Request, c caller, act authz.Action, id, msg s
 			msg = "No alcanza para «" + authz.ActionLabel(perm) + "» (" + string(perm) + ") aquí, aunque tu rol basta. " + why.How
 		}
 	}
+	if need := authz.Role(d.Role); d.Reason == "role" && d.Role != "" && !role.AtLeast(need) {
+		if why := a.baseCap(ctx, c, p.OrgID, p.Visibility, need); why != "" { // permiso_base.go
+			perm := authz.TokenPermission(act)
+			d.Reason, d.How = "org_policy", why
+			msg = "No alcanza para «" + authz.ActionLabel(perm) + "» (" + string(perm) + ") aquí. " + why
+		}
+	}
 	return msg + " Tu rol en este proyecto: " + label + ".", d
 }

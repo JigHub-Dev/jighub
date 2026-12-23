@@ -21,6 +21,7 @@ import (
 	"jighub/internal/imaging"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Las imágenes de un diseño se traen al guardarlo, pasan por internal/imaging (solo JPEG y PNG, recodificadas: no queda ningún
@@ -81,8 +82,8 @@ func recodeDesignImage(ctx context.Context, data []byte) ([]byte, string, error)
 
 // freshImage es una imagen recién traída y recodificada, todavía sin guardar.
 type freshImage struct {
-	hash, src, ctype string
-	data             []byte
+	hash, Src, ctype string
+	Data             []byte `json:"-"`
 }
 
 // downloadDesignImages trae las imágenes que faltan. by es la cuenta que guarda (el tope de descargas es suyo); owner, de
@@ -123,7 +124,7 @@ func (s *Server) downloadDesignImages(ctx context.Context, by, owner uuid.UUID, 
 			fail("no cabe: las imágenes de un diseño suman como mucho 8 MB")
 		default:
 			sum := sha256.Sum256(append(owner[:], out...))
-			fresh = append(fresh, freshImage{hash: hex.EncodeToString(sum[:16]), src: src, ctype: ctype, data: out})
+			fresh = append(fresh, freshImage{hash: hex.EncodeToString(sum[:16]), Src: src, ctype: ctype, Data: out})
 			add += int64(len(out))
 		}
 	}
@@ -134,8 +135,8 @@ func (s *Server) downloadDesignImages(ctx context.Context, by, owner uuid.UUID, 
 }
 
 // fetchDesignImages trae y guarda las imágenes que un diseño pide y todavía no están. Devuelve lo que se quitó o no se pudo.
-func (s *Server) fetchDesignImages(ctx context.Context, who store.User, d savedDesign) (removed, failed []string, err error) {
-	body, css := d.source()
+func (s *Server) fetchDesignImages(ctx context.Context, who store.User, d vbase.SavedDesign) (removed, failed []string, err error) {
+	body, css := d.Source()
 	page, err := diseno.Clean(ctx, body, css, s.designRules())
 	if err != nil {
 		return nil, nil, err
@@ -151,7 +152,7 @@ func (s *Server) fetchDesignImages(ctx context.Context, who store.User, d savedD
 	got, add, failed := s.downloadDesignImages(ctx, who.ID, who.ID, page.Images, have, total)
 	var fresh []store.PutProfileDesignImageParams
 	for _, g := range got {
-		fresh = append(fresh, store.PutProfileDesignImageParams{UserID: who.ID, Hash: g.hash, Src: g.src, ContentType: g.ctype, Data: g.data})
+		fresh = append(fresh, store.PutProfileDesignImageParams{UserID: who.ID, Hash: g.hash, Src: g.Src, ContentType: g.ctype, Data: g.Data})
 	}
 	if len(fresh) == 0 {
 		return page.Removed, failed, nil

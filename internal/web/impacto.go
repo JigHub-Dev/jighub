@@ -19,49 +19,11 @@ import (
 	"jighub/internal/tope"
 	"jighub/internal/usos"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
-// SymImpactVM es el dato de la página.
-type SymImpactVM struct {
-	Page
-	Project    string
-	Base       string
-	What       string // «@12» o «la propuesta #3»
-	BackHref   string
-	Note       string // por qué no se buscó
-	Err        string
-	Headline   string
-	Symbols    []SymImpactRow
-	Left       string // lo del cambio que no se llegó a mirar
-	Unsearched []GlobalCodeSkipVM
-	Stopped    string
-	NextURL    string
-	FirstURL   string
-	// URL y Version son del panel de la página de la propuesta (parte=panel): la página entera de esta búsqueda y la versión mirada.
-	URL     string
-	Version int
-}
-
-// SymImpactRow es una definición tocada.
-type SymImpactRow struct {
-	Name      string
-	Kind      string
-	KindLabel string
-	What      string
-	Where     string // ruta:línea antes del cambio
-	Href      string
-	Sig       string
-	NewSig    string
-	MovedTo   string
-	Projects  []SymUsesProjectVM
-}
-
 var impactLabels = map[string]string{usos.TouchRemoved: "quitada", usos.TouchMoved: "movida", usos.TouchSignature: "cambia de firma", usos.TouchBody: "cambiada por dentro"}
-
-// impactURL es la página de afectados fuera de un @N (clave «cambio») o de una propuesta («propuesta»).
-func impactURL(projectBase, key string, n uint64) string {
-	return "/buscar/afectados?" + url.Values{"proyecto": {strings.TrimPrefix(projectBase, "/")}, key: {strconv.FormatUint(n, 10)}}.Encode()
-}
 
 // impactGate es usesGate para /buscar/afectados.
 func (s *Server) impactGate(next http.Handler) http.HandlerFunc {
@@ -93,9 +55,9 @@ func (s *Server) symbolImpact(w http.ResponseWriter, r *http.Request, u store.Us
 		s.notFound(w, r) // lo privado responde como lo que no existe
 		return
 	}
-	ref := ProjectRef{Org: org, Project: p}
+	ref := vbase.ProjectRef{Org: org, Project: p}
 	in := usos.ImpactQuery{Project: p, Range: codesearch.Range{After: q.Get("desde")}}
-	vm := SymImpactVM{Project: ui.FullName(org.Slug, p.Slug), Base: ref.Base()}
+	vm := vcodigo.SymImpactVM{Project: ui.FullName(org.Slug, p.Slug), Base: ref.Base()}
 	key, n := "", uint64(0)
 	switch {
 	case q.Get("cambio") != "" && q.Get("propuesta") == "":
@@ -105,7 +67,7 @@ func (s *Server) symbolImpact(w http.ResponseWriter, r *http.Request, u store.Us
 			return
 		}
 		in.Change, key, n = tx, "cambio", tx
-		vm.What, vm.BackHref = txs(tx), txHref(ref.Base(), tx)
+		vm.What, vm.BackHref = vbase.Txs(tx), vbase.TxHref(ref.Base(), tx)
 	case q.Get("propuesta") != "" && q.Get("cambio") == "" && s.props != nil:
 		number, err := strconv.Atoi(q.Get("propuesta"))
 		if err != nil || number < 1 {
@@ -121,7 +83,7 @@ func (s *Server) symbolImpact(w http.ResponseWriter, r *http.Request, u store.Us
 	// El panel de la propuesta pide solo el trozo: sin armar la página, que se llevaría el aviso pendiente.
 	panel := key == "propuesta" && q.Get("parte") == "panel" && r.Header.Get("HX-Request") == "true"
 	if !panel {
-		vm.Page = s.liteUser(w, r, &u, "inicio", "Quién usa fuera lo que toca "+vm.What, Crumb{Label: vm.Project, Href: ref.Base()}, Crumb{Label: vm.What, Href: vm.BackHref}, Crumb{Label: "Usos fuera"})
+		vm.Page = s.liteUser(w, r, &u, "inicio", "Quién usa fuera lo que toca "+vm.What, vbase.Crumb{Label: vm.Project, Href: ref.Base()}, vbase.Crumb{Label: vm.What, Href: vm.BackHref}, vbase.Crumb{Label: "Usos fuera"})
 	}
 	if key == "propuesta" {
 		if in, vm.Version, err = s.impactProposal(ctx, in, int(n)); errors.Is(err, proposals.ErrNotFound) {
@@ -162,12 +124,12 @@ func (s *Server) symbolImpact(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	if panel {
 		if vm.URL == "" {
-			vm.URL = impactURL(ref.Base(), key, n)
+			vm.URL = vcodigo.ImpactURL(ref.Base(), key, n)
 		}
-		s.render(w, r, http.StatusOK, symImpactPanel(vm))
+		s.render(w, r, http.StatusOK, vcodigo.SymImpactPanel(vm))
 		return
 	}
-	s.render(w, r, http.StatusOK, symImpactPage(vm))
+	s.render(w, r, http.StatusOK, vcodigo.SymImpactPage(vm))
 }
 
 // impactProposal pone en la consulta los archivos de una propuesta, antes y después, y dice de qué versión son.
@@ -188,68 +150,48 @@ func (s *Server) impactProposal(ctx context.Context, in usos.ImpactQuery, number
 	return in, pr.Rev, nil
 }
 
-// impactPanelFiles dice de un proyecto cuántos archivos lo usan y si alguno es seguro.
-func impactPanelFiles(p SymUsesProjectVM) string {
-	certainty := "posible"
-	for _, f := range p.Files {
-		if f.Sure {
-			certainty = "seguro"
-		}
-	}
-	return plural(len(p.Files), "archivo", "archivos") + ", " + certainty
-}
-
-// impactPanelSkipped nombra los proyectos (todos legibles) que no se miraron enteros.
-func impactPanelSkipped(list []GlobalCodeSkipVM) string {
-	names := make([]string, len(list))
-	for i, x := range list {
-		names[i] = x.Name
-	}
-	return strings.Join(names, ", ")
-}
-
 // symImpactResult pasa lo hallado a lo que se pinta.
-func symImpactResult(vm SymImpactVM, res usos.Impact) SymImpactVM {
+func symImpactResult(vm vcodigo.SymImpactVM, res usos.Impact) vcodigo.SymImpactVM {
 	vm.Note = res.Note
 	if vm.Note != "" {
 		return vm
 	}
-	before := codeLinks{Base: vm.Base, Tx: res.Base}
+	before := vbase.CodeLinks{Base: vm.Base, Tx: res.Base}
 	used := 0
 	for _, x := range res.Symbols {
 		name := x.Name
 		if x.Scope != "" {
 			name = x.Scope + "." + name
 		}
-		row := SymImpactRow{Name: name, Kind: x.Kind, KindLabel: symKindLabel(x.Kind), What: impactLabels[x.What],
+		row := vcodigo.SymImpactRow{Name: name, Kind: x.Kind, KindLabel: symKindLabel(x.Kind), What: impactLabels[x.What],
 			Where: x.Path + ":" + strconv.Itoa(x.Line), Href: before.PermaFile(x.Path) + "#L" + strconv.Itoa(x.Line),
 			Sig: x.Sig, NewSig: x.NewSig, MovedTo: x.MovedTo}
 		if len(x.Projects) > 0 {
 			used++
-			row.Projects = symUsesResult(SymUsesVM{Name: x.Name, Base: vm.Base}, usos.Result{Projects: x.Projects}, "").Projects
+			row.Projects = symUsesResult(vbase.SymUsesVM{Name: x.Name, Base: vm.Base}, usos.Result{Projects: x.Projects}, "").Projects
 		}
 		vm.Symbols = append(vm.Symbols, row)
 	}
 	var left []string
 	if res.Over > 0 {
-		left = append(left, plural(res.Over, "definición tocada más que no se buscó", "definiciones tocadas más que no se buscaron"))
+		left = append(left, vbase.Plural(res.Over, "definición tocada más que no se buscó", "definiciones tocadas más que no se buscaron"))
 	}
 	if res.Omitted > 0 {
-		left = append(left, plural(res.Omitted, "archivo del cambio sin comparar", "archivos del cambio sin comparar"))
+		left = append(left, vbase.Plural(res.Omitted, "archivo del cambio sin comparar", "archivos del cambio sin comparar"))
 	}
 	vm.Left = strings.Join(left, " · ")
 	for _, x := range res.Unsearched {
-		vm.Unsearched = append(vm.Unsearched, GlobalCodeSkipVM{Name: ui.FullName(x.Org, x.Slug),
+		vm.Unsearched = append(vm.Unsearched, vbase.GlobalCodeSkipVM{Name: ui.FullName(x.Org, x.Slug),
 			SearchURL: "/" + url.PathEscape(x.Org) + "/" + url.PathEscape(x.Slug), Why: x.Why})
 	}
 	// «Nadie» solo se afirma si se miró todo.
 	switch {
 	case used > 0:
-		vm.Headline = "Se usan fuera " + strconv.Itoa(used) + " de " + plural(len(res.Symbols), "definición tocada", "definiciones tocadas") + " (" + plural(res.Searched, "proyecto mirado", "proyectos mirados") + ")"
+		vm.Headline = "Se usan fuera " + strconv.Itoa(used) + " de " + vbase.Plural(len(res.Symbols), "definición tocada", "definiciones tocadas") + " (" + vbase.Plural(res.Searched, "proyecto mirado", "proyectos mirados") + ")"
 	case res.Next == "" && res.Stopped == "" && len(res.Unsearched) == 0 && vm.Left == "":
-		vm.Headline = "Ningún otro proyecto a tu alcance importa lo que toca (" + plural(res.Searched, "proyecto mirado", "proyectos mirados") + ")"
+		vm.Headline = "Ningún otro proyecto a tu alcance importa lo que toca (" + vbase.Plural(res.Searched, "proyecto mirado", "proyectos mirados") + ")"
 	default:
-		vm.Headline = "Sin usos fuera en lo que se miró (" + plural(res.Searched, "proyecto", "proyectos") + ")"
+		vm.Headline = "Sin usos fuera en lo que se miró (" + vbase.Plural(res.Searched, "proyecto", "proyectos") + ")"
 	}
 	switch res.Stopped {
 	case usos.StopTime:

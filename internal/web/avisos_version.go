@@ -15,6 +15,8 @@ import (
 	"jighub/internal/releases"
 	"jighub/internal/relwatch"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
@@ -30,21 +32,10 @@ func (s *Server) relWatches() *relwatch.Service { return relwatch.New(s.pool, s.
 // releasePublished es lo que pasa al publicar una versión: el webhook y los avisos de quien la esperaba.
 func (s *Server) releasePublished(ctx context.Context, p store.Project, rel releases.Release) {
 	s.bridge.ReleasePublished(ctx, p, rel)
+	s.fixReleasedNotice(context.WithoutCancel(ctx), p, rel)
 	if err := s.relWatches().ReleasePublished(context.WithoutCancel(ctx), p, rel.Tag, rel.CreatedBy); err != nil {
 		slog.WarnContext(ctx, "avisos de versión: no se pudo avisar", "proyecto", p.ID, "versión", rel.Tag, "error", err)
 	}
-}
-
-type relWatchMarker struct {
-	Name, Tx    string
-	On, Pattern bool
-}
-
-type relWatchVM struct {
-	Page
-	Base     string
-	Releases bool
-	Markers  []relWatchMarker
 }
 
 // relWatchGate: hace falta una persona; leer el proyecto ya lo comprobó s.project.
@@ -60,7 +51,7 @@ func (s *Server) relWatchGate(w http.ResponseWriter, r *http.Request, u *store.U
 	return true
 }
 
-func (s *Server) relWatchPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) relWatchPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.relWatchGate(w, r, u) {
 		return
 	}
@@ -77,8 +68,8 @@ func (s *Server) relWatchPage(w http.ResponseWriter, r *http.Request, ref Projec
 		s.jigdFail(w, r, err)
 		return
 	}
-	vm := relWatchVM{Base: ref.Base() + "/avisos-de-version", Releases: releasesOn,
-		Page: s.lite(w, r, ref, u, "versiones", "Avisarme", Crumb{Label: "Versiones", Href: ref.Base() + "/versiones"}, Crumb{Label: "Avisarme"})}
+	vm := vcuentas.RelWatchVM{Base: ref.Base() + "/avisos-de-version", Releases: releasesOn,
+		Page: s.lite(w, r, ref, u, "versiones", "Avisarme", vbase.Crumb{Label: "Versiones", Href: ref.Base() + "/versiones"}, vbase.Crumb{Label: "Avisarme"})}
 	names := make([]string, 0, len(now))
 	for name := range now {
 		names = append(names, name)
@@ -90,13 +81,13 @@ func (s *Server) relWatchPage(w http.ResponseWriter, r *http.Request, ref Projec
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		vm.Markers = append(vm.Markers, relWatchMarker{Name: name, Tx: "@" + strconv.FormatUint(now[name], 10), On: watched[name],
+		vm.Markers = append(vm.Markers, vcuentas.RelWatchMarker{Name: name, Tx: "@" + strconv.FormatUint(now[name], 10), On: watched[name],
 			Pattern: relwatch.IsPattern(name)})
 	}
-	s.render(w, r, http.StatusOK, relWatchView(vm))
+	s.render(w, r, http.StatusOK, vcuentas.RelWatchView(vm))
 }
 
-func (s *Server) relWatchSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) relWatchSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.relWatchGate(w, r, u) {
 		return
 	}
@@ -121,7 +112,7 @@ func (s *Server) relWatchSave(w http.ResponseWriter, r *http.Request, ref Projec
 }
 
 // relWatchStore deja vigilado lo pedido; los nombres que no son un marcador móvil ni un patrón se ignoran. false: ya respondió.
-func (s *Server) relWatchStore(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, versions bool, names []string) bool {
+func (s *Server) relWatchStore(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, versions bool, names []string) bool {
 	ctx := r.Context()
 	svc := s.relWatches()
 	var all, movable map[string]uint64
@@ -158,7 +149,7 @@ func (s *Server) relWatchStore(w http.ResponseWriter, r *http.Request, ref Proje
 }
 
 // relWatchOne sigue o deja de seguir un marcador desde la lista de marcadores, sin tocar lo demás que se vigila.
-func (s *Server) relWatchOne(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) relWatchOne(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.relWatchGate(w, r, u) {
 		return
 	}

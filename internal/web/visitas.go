@@ -10,17 +10,12 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/store"
 	"jighub/internal/visitas"
+	"jighub/internal/web/vistas/vbase"
 )
-
-// UnseenVM es el aviso sobre la línea de tiempo.
-type UnseenVM struct {
-	Count int
-	First string // id del primer comentario nuevo
-}
 
 // visit apunta la visita, marca en c los comentarios nuevos y devuelve el aviso; nil si no hay nada nuevo. Un fallo no tumba
 // la página.
-func (s *Server) visit(ctx context.Context, u *store.User, sub conv.Subject, c *conv.Conversation) *UnseenVM {
+func (s *Server) visit(ctx context.Context, u *store.User, sub conv.Subject, c *conv.Conversation) *vbase.UnseenVM {
 	if u == nil {
 		return nil
 	}
@@ -47,11 +42,11 @@ func (s *Server) visit(ctx context.Context, u *store.User, sub conv.Subject, c *
 	for i := range c.Lines {
 		thread(&c.Lines[i])
 	}
-	return &UnseenVM{Count: got.Total, First: got.Comments[0].ID.String()}
+	return &vbase.UnseenVM{Count: got.Total, First: got.Comments[0].ID.String()}
 }
 
 // unseenIn son los comentarios nuevos por número en las conversaciones de un tipo. Sin cuenta o si falla, ninguno.
-func (s *Server) unseenIn(ctx context.Context, ref ProjectRef, u *store.User, kind string) map[int]int {
+func (s *Server) unseenIn(ctx context.Context, ref vbase.ProjectRef, u *store.User, kind string) map[int]int {
 	if u == nil {
 		return nil
 	}
@@ -64,7 +59,7 @@ func (s *Server) unseenIn(ctx context.Context, ref ProjectRef, u *store.User, ki
 }
 
 // discussionsMarkRead da por vistas todas las discusiones del proyecto de quien lo pide.
-func (s *Server) discussionsMarkRead(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) discussionsMarkRead(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	err := visitas.New(s.q).MarkAll(r.Context(), ref.Project.ID, u.ID, "discussion")
 	s.finish(w, r, ref.Base()+"/discusiones", err, "Discusiones marcadas como leídas.")
 }

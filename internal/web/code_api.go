@@ -7,16 +7,12 @@ import (
 	"jighub/internal/ocultos"
 	"jighub/internal/openapi"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
-
-// KindAPI es una descripción OpenAPI o Swagger.
-const KindAPI FileKind = "api"
-
-type openapiField = openapi.Field
 
 // visorAPI enseña las operaciones y los esquemas de un OpenAPI (docs/diseno/TIPOS-DE-ARCHIVO.md). El archivo es de
 // cualquiera: internal/openapi lo acota y todo sale como texto; nada se llama ni se prueba desde aquí.
-func (s *Server) visorAPI(ctx context.Context, vm *FileVM, p store.Project, rel string) bool {
+func (s *Server) visorAPI(ctx context.Context, vm *vbase.FileVM, p store.Project, rel string) bool {
 	if vm.Info.Size > openapi.MaxBytes {
 		return false
 	}
@@ -25,13 +21,13 @@ func (s *Server) visorAPI(ctx context.Context, vm *FileVM, p store.Project, rel 
 		slog.Warn("visor: no se pudo leer la descripción de la API", "error", err)
 		return false
 	}
-	doc, err := memo(s.cache, "openapi:"+jigKey(p)+":"+vm.Info.Hash, forever, func() (*openapi.Doc, error) { return openapi.Parse(data) })
+	doc, err := memo(s.cache, "openapi:"+s.llave(ctx, p)+":"+vm.Info.Hash, forever, func() (*openapi.Doc, error) { return openapi.Parse(data) })
 	if err != nil {
 		return false // no es un OpenAPI: se ve como cualquier JSON o YAML
 	}
-	vm.Kind, vm.BState = KindAPI, BlameNone
+	vm.Kind, vm.BState = vbase.KindAPI, vbase.BlameNone
 	vm.V.Alt, vm.V.API = true, doc
-	vm.V.Meta = pluralMiles(doc.Ops, "operación", "operaciones") + " · " + humanSize(vm.Size)
+	vm.V.Meta = vbase.PluralMiles(doc.Ops, "operación", "operaciones") + " · " + vbase.HumanSize(vm.Size)
 	vm.Ocultos = ocultos.Find(data)
 	s.fillAuthor(ctx, vm, p)
 	return true

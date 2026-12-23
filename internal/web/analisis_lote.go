@@ -9,6 +9,7 @@ import (
 	"jighub/internal/store"
 
 	"github.com/google/uuid"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -16,7 +17,7 @@ func init() {
 	flashTexts["analisis-marca"] = [2]string{"aviso", "Marca entre 1 y 100 resultados."}
 }
 
-func (s *Server) analysisDismissMany(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) analysisDismissMany(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}

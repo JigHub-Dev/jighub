@@ -34,8 +34,8 @@ func TestPlanDesdeLaWeb(t *testing.T) {
 	expect(t, e.post(t, path, form, nil), http.StatusOK, "Vista previa", "Generar el PDF", "Poner el botón", "talla mediana", "en la cola de agentes")
 
 	bad := url.Values{"titulo": {"Exportar"}, "accion": {"crear"},
-		"tareas": {"[a] Uno | tras: b\n[b] Dos | tras: a\nTres | etiquetas: no-existe\nCuatro | talla: mediana"}}
-	expect(t, e.post(t, path, bad, nil), http.StatusUnprocessableEntity, "ciclo", "Línea 3: no hay ninguna etiqueta", "Línea 4: talla solo vale")
+		"tareas": {"[a] Uno | tras: b\n[b] Dos | tras: a\nTres | etiquetas: no-existe\nCuatro | prioridad: alta"}}
+	expect(t, e.post(t, path, bad, nil), http.StatusUnprocessableEntity, "ciclo", "Línea 3: no hay ninguna etiqueta", "Línea 4: prioridad solo vale")
 	if n := count("issues"); n != before {
 		t.Fatalf("la vista previa o un plan malo crearon issues: %d", n-before)
 	}

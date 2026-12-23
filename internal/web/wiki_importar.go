@@ -9,6 +9,8 @@ import (
 
 	"jighub/internal/migrate"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 func init() {
@@ -27,15 +29,8 @@ func isWikiImport(path string) bool {
 	return len(p) == 6 && p[3] == "wiki" && p[4] == "-" && p[5] == "importar"
 }
 
-type wikiImportVM struct {
-	Page    Page
-	Base    string
-	Problem string
-	Result  *migrate.WikiZipResult
-}
-
 // wikiImportMay niega, antes de recibir nada, a quien no puede editar.
-func (s *Server) wikiImportMay(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) bool {
+func (s *Server) wikiImportMay(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) bool {
 	access, err := s.wiki.Access(r.Context(), ref.Project, wikiWho(u))
 	if err == nil && !access.Edit {
 		err = access.Why
@@ -47,20 +42,20 @@ func (s *Server) wikiImportMay(w http.ResponseWriter, r *http.Request, ref Proje
 	return true
 }
 
-func (s *Server) wikiImportPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, status int, vm wikiImportVM) {
+func (s *Server) wikiImportPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, status int, vm vtrabajo.WikiImportVM) {
 	vm.Base = wikiBase(ref)
-	vm.Page = s.wikiPage(w, r, ref, u, "Importar a la wiki", Crumb{Label: "Importar"})
-	s.render(w, r, status, wikiImportView(vm))
+	vm.Page = s.wikiPage(w, r, ref, u, "Importar a la wiki", vbase.Crumb{Label: "Importar"})
+	s.render(w, r, status, vtrabajo.WikiImportView(vm))
 }
 
-func (s *Server) wikiImportForm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiImportForm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.wikiImportMay(w, r, ref, u) {
 		return
 	}
-	s.wikiImportPage(w, r, ref, u, http.StatusOK, wikiImportVM{})
+	s.wikiImportPage(w, r, ref, u, http.StatusOK, vtrabajo.WikiImportVM{})
 }
 
-func (s *Server) wikiImportUpload(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiImportUpload(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -80,13 +75,13 @@ func (s *Server) wikiImportUpload(w http.ResponseWriter, r *http.Request, ref Pr
 		if errors.As(err, &big) {
 			msg = "El zip pasa de 16 MiB. Pártelo en varios: lo que ya esté no se duplica."
 		}
-		s.wikiImportPage(w, r, ref, u, http.StatusBadRequest, wikiImportVM{Problem: msg})
+		s.wikiImportPage(w, r, ref, u, http.StatusBadRequest, vtrabajo.WikiImportVM{Problem: msg})
 		return
 	}
 	defer func() { _ = r.MultipartForm.RemoveAll() }()
 	f, head, err := r.FormFile("zip")
 	if err != nil {
-		s.wikiImportPage(w, r, ref, u, http.StatusUnprocessableEntity, wikiImportVM{Problem: "Elige el archivo zip."})
+		s.wikiImportPage(w, r, ref, u, http.StatusUnprocessableEntity, vtrabajo.WikiImportVM{Problem: "Elige el archivo zip."})
 		return
 	}
 	defer f.Close()
@@ -101,8 +96,8 @@ func (s *Server) wikiImportUpload(w http.ResponseWriter, r *http.Request, ref Pr
 		if !ok {
 			s.logErr(r, err)
 		}
-		s.wikiImportPage(w, r, ref, u, status, wikiImportVM{Problem: msg})
+		s.wikiImportPage(w, r, ref, u, status, vtrabajo.WikiImportVM{Problem: msg})
 		return
 	}
-	s.wikiImportPage(w, r, ref, u, http.StatusOK, wikiImportVM{Result: &res})
+	s.wikiImportPage(w, r, ref, u, http.StatusOK, vtrabajo.WikiImportVM{Result: &res})
 }

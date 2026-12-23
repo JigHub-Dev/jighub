@@ -88,6 +88,7 @@ func (a *API) SetProposals(t ProposalTools) {
 	a.handle("POST "+b+"/{number}/verdicts/{id}/dismiss", a.need(a.propVerdictDismiss))
 	a.handle("GET "+b+"/{number}/comments", a.any(a.propComments))
 	a.handle("POST "+b+"/{number}/comments", a.need(a.propComment))
+	a.handle("GET "+b+"/{number}/comments/{id}", a.any(a.propCommentGet))              // comentarios_leer.go
 	a.handle("PATCH "+b+"/{number}/comments/{id}", a.need(a.propCommentEdit))          // comentarios_editar.go
 	a.handle("DELETE "+b+"/{number}/comments/{id}", a.need(a.propCommentDelete))       // comentarios_borrar.go
 	a.handle("PUT "+b+"/{number}/comments/{id}/resolved", a.need(a.propResolve(true))) // propuestas_hilos.go

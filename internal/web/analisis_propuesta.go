@@ -20,6 +20,8 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 	"jighub/internal/udiff"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // analysisProposalTxs son los @N distintos que se leen de jig como mucho para buscar el contenido de un archivo.
@@ -27,7 +29,7 @@ const analysisProposalTxs = 20
 
 // contentHashAt es la huella (proposals.ContentHash) de rel en tx.
 func (s *Server) contentHashAt(ctx context.Context, p store.Project, tx uint64, rel string) (string, error) {
-	return memo(s.cache, fmt.Sprintf("thash:%s:%d:%s", scopeKey(ctx, p), tx, rel), forever, func() (string, error) {
+	return memo(s.cache, fmt.Sprintf("thash:%s:%d:%s", s.ambito(ctx, p), tx, rel), forever, func() (string, error) {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 		defer cancel()
 		b, _, err := s.jd.ReadFile(cctx, p.JigdProject, tx, rel, proposals.MaxFileBytes)
@@ -55,7 +57,7 @@ func analysisReportsSame(all []analysis.Report, same func(tx uint64) bool) []ana
 
 // analysisProposalHref es la dirección de las marcas de la versión actual de la propuesta; vacía si no se pueden ver o no hay
 // informes.
-func (s *Server) analysisProposalHref(ctx context.Context, ref ProjectRef, u *store.User, pr proposals.Proposal) string {
+func (s *Server) analysisProposalHref(ctx context.Context, ref vbase.ProjectRef, u *store.User, pr proposals.Proposal) string {
 	base := ref.Base() + "/propuestas/" + strconv.Itoa(pr.Number)
 	href := base + "/analisis/" + strconv.Itoa(pr.Rev)
 	if s.analysisDiffHref(ctx, ref, u, base) != "" {
@@ -81,7 +83,7 @@ func (s *Server) analysisProposalHref(ctx context.Context, ref ProjectRef, u *st
 }
 
 // analysisDigest es el resumen de los informes de la versión actual, para quien ve el análisis.
-func (s *Server) analysisDigest(ctx context.Context, ref ProjectRef, u *store.User, pr proposals.Proposal) *analysis.ProposalDigest {
+func (s *Server) analysisDigest(ctx context.Context, ref vbase.ProjectRef, u *store.User, pr proposals.Proposal) *analysis.ProposalDigest {
 	if ref.Trunk != "" || !s.analysisMay(ctx, u, ref) {
 		return nil
 	}
@@ -93,7 +95,7 @@ func (s *Server) analysisDigest(ctx context.Context, ref ProjectRef, u *store.Us
 }
 
 // markProposalAnalysis añade a a lo que los informes de la versión dicen de rel.
-func markProposalAnalysis(a *FileAnalysis, reports []analysis.ProposalReport, rel string, lines int) {
+func markProposalAnalysis(a *vbase.FileAnalysis, reports []analysis.ProposalReport, rel string, lines int) {
 	for _, r := range reports {
 		for _, f := range r.Findings {
 			if f.Path != rel {
@@ -103,10 +105,10 @@ func markProposalAnalysis(a *FileAnalysis, reports []analysis.ProposalReport, re
 				HelpURL: f.HelpURL, Level: f.Level, Severity: f.Severity, Security: f.Security, Path: f.Path, Line: int(f.Line),
 				EndLine: int(f.EndLine), Message: f.Message}
 			a.Findings = append(a.Findings, found)
-			for n := found.Line; n > 0 && n <= found.EndLine && n <= lines && n < found.Line+analysisMarkSpan; n++ {
-				m := a.mark(n)
-				if m.count++; len(m.findings) < 3 {
-					m.findings = append(m.findings, found.Message)
+			for n := found.Line; n > 0 && n <= found.EndLine && n <= lines && n < found.Line+vcodigo.AnalysisMarkSpan; n++ {
+				m := a.Mark(n)
+				if m.Count++; len(m.Findings) < 3 {
+					m.Findings = append(m.Findings, found.Message)
 				}
 			}
 		}
@@ -116,12 +118,12 @@ func markProposalAnalysis(a *FileAnalysis, reports []analysis.ProposalReport, re
 			}
 			for i := 0; i+1 < len(c.Hit); i += 2 {
 				for n := int(c.Hit[i]); n <= int(c.Hit[i+1]) && n <= lines; n++ {
-					a.mark(n).covered = true
+					a.Mark(n).Covered = true
 				}
 			}
 			for i := 0; i+1 < len(c.Miss); i += 2 {
 				for n := int(c.Miss[i]); n <= int(c.Miss[i+1]) && n <= lines; n++ {
-					a.mark(n).miss = true
+					a.Mark(n).Miss = true
 				}
 			}
 		}
@@ -169,7 +171,7 @@ func (s *Server) earlierFindings(ctx context.Context, p store.Project, pr propos
 
 // propAnalysisJSON son las líneas marcadas de un archivo tal como lo deja la versión {v}. Si la actual ya es otra, ninguna:
 // lo pintado no es eso.
-func (s *Server) propAnalysisJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) propAnalysisJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return
@@ -212,7 +214,7 @@ func (s *Server) propAnalysisJSON(w http.ResponseWriter, r *http.Request, ref Pr
 			})
 		})
 	}
-	var a *FileAnalysis
+	var a *vbase.FileAnalysis
 	if err == nil && len(all) > 0 {
 		seen := map[uint64]bool{}
 		picked := analysisReportsSame(all, func(tx uint64) bool {
@@ -248,14 +250,14 @@ func (s *Server) propAnalysisJSON(w http.ResponseWriter, r *http.Request, ref Pr
 				}
 				kept[f.Tx] = at
 			}
-			return followFinding(f, at, txRef(f.Tx))
+			return followFinding(f, at, vbase.TxRef(f.Tx))
 		}
-		a, err = s.markFileAnalysis(ctx, ref.Project, picked, rel, analysisDiffLines, &FileAnalysis{marks: map[int]*lineMark{}},
+		a, err = s.markFileAnalysis(ctx, ref.Project, picked, rel, analysisDiffLines, &vbase.FileAnalysis{Marks: map[int]*vbase.LineMark{}},
 			move, func(tx uint64) bool { return seen[tx] })
 	}
 	if err == nil && len(mine) > 0 {
 		if a == nil {
-			a = &FileAnalysis{marks: map[int]*lineMark{}}
+			a = &vbase.FileAnalysis{Marks: map[int]*vbase.LineMark{}}
 		}
 		markProposalAnalysis(a, mine, rel, analysisDiffLines)
 	}

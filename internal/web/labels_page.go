@@ -13,35 +13,16 @@ import (
 	"jighub/internal/labels"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 // Swatches son los colores que se ofrecen al crear una etiqueta (se puede escribir cualquier otro hexadecimal).
 var Swatches = []string{"dc2626", "ea580c", "ca8a04", "16a34a", "0891b2", "2563eb", "7c3aed", "c026d3", "db2777", "6b7280"}
 
-// nombresSwatch es cómo se dice cada uno: un código hexadecimal leído en voz alta no dice qué color es.
-var nombresSwatch = map[string]string{
-	"dc2626": "Rojo", "ea580c": "Naranja", "ca8a04": "Ámbar", "16a34a": "Verde", "0891b2": "Cian",
-	"2563eb": "Azul", "7c3aed": "Violeta", "c026d3": "Fucsia", "db2777": "Rosa", "6b7280": "Gris",
-}
-
-// LabelsVM es el dato de la página de etiquetas del proyecto.
-type LabelsVM struct {
-	Page
-	Labels      []labels.Label
-	CanEdit     bool // mantenedor: renombrar, tapar heredadas, fusionar y añadir el juego
-	CanAdd      bool // quien colabora: crear, color y descripción, y borrar a la papelera
-	CanEditOrg  bool // dueño de la organización: el juego heredado
-	Prefill     labels.Input
-	PrefillOrg  bool // vuelve de un intento de crearla para toda la organización
-	Swatches    []string
-	OrgName     string
-	ProjectOnly int
-	Missing     []labels.Input // del juego de la organización que el proyecto no tiene (solo para quien gestiona etiquetas)
-}
-
-func (s *Server) labelsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) labelsPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.dbPage(ctx, ref, u, "etiquetas", "Etiquetas", Crumb{Label: "Etiquetas"})
+	pg, err := s.dbPage(ctx, ref, u, "etiquetas", "Etiquetas", vbase.Crumb{Label: "Etiquetas"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -54,11 +35,11 @@ func (s *Server) labelsPage(w http.ResponseWriter, r *http.Request, ref ProjectR
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las etiquetas", err.Error())
 		return
 	}
-	vm := LabelsVM{Page: pg, Labels: list, Swatches: Swatches, OrgName: ref.Org.Name,
+	vm := vbase.LabelsVM{Page: pg, Labels: list, Swatches: Swatches, OrgName: ref.Org.Name,
 		CanEdit:    s.can(ctx, u, authz.ProjectSettings, ref),
 		CanAdd:     s.can(ctx, u, authz.ProjectSettings, ref) || s.can(ctx, u, authz.ProjectLand, ref),
 		CanEditOrg: s.authz.Can(ctx, actorOf(u), authz.OrgSettings, authz.OrgRes(ref.Org.ID)),
-		Prefill:    labels.Input{Name: strings.TrimSpace(r.URL.Query().Get("nombre")), Color: firstNonEmpty(r.URL.Query().Get("color"), Swatches[5]), Description: strings.TrimSpace(r.URL.Query().Get("descripcion"))},
+		Prefill:    labels.Input{Name: strings.TrimSpace(r.URL.Query().Get("nombre")), Color: vbase.FirstNonEmpty(r.URL.Query().Get("color"), Swatches[5]), Description: strings.TrimSpace(r.URL.Query().Get("descripcion"))},
 		PrefillOrg: r.URL.Query().Get("organizacion") == "1",
 	}
 	s.avisoDobles(r, ref, &vm)
@@ -74,7 +55,7 @@ func (s *Server) labelsPage(w http.ResponseWriter, r *http.Request, ref ProjectR
 		}
 		vm.Missing = labels.Missing(list, set)
 	}
-	s.render(w, r, http.StatusOK, labelsPageView(vm))
+	s.render(w, r, http.StatusOK, vrevision.LabelsPageView(vm))
 }
 
 func labelInput(r *http.Request) labels.Input {
@@ -86,8 +67,8 @@ func labelInput(r *http.Request) labels.Input {
 }
 
 // labelWriter deja escribir etiquetas a quien colabora o mantiene; lo que es solo de mantenedor lo mira cada acción.
-func (s *Server) labelWriter(h writeFn) func(http.ResponseWriter, *http.Request, ProjectRef, *store.User) {
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) labelWriter(h writeFn) func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 		act := authz.ProjectLand
 		if u != nil && s.can(r.Context(), u, authz.ProjectSettings, ref) {
 			act = authz.ProjectSettings
@@ -96,7 +77,7 @@ func (s *Server) labelWriter(h writeFn) func(http.ResponseWriter, *http.Request,
 	}
 }
 
-func (s *Server) labelCreate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) labelCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	org := r.FormValue("organizacion") == "1"
 	if org && !s.authz.Can(ctx, actorOf(&u), authz.OrgSettings, authz.OrgRes(ref.Org.ID)) {
@@ -125,7 +106,7 @@ func (s *Server) labelCreate(w http.ResponseWriter, r *http.Request, ref Project
 }
 
 // ownedLabel comprueba quién puede cambiar una etiqueta: las del proyecto, el mantenedor; las heredadas, el dueño de la organización.
-func (s *Server) ownedLabel(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) (uuid.UUID, bool) {
+func (s *Server) ownedLabel(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) (uuid.UUID, bool) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		s.notFound(w, r)
@@ -150,7 +131,7 @@ func (s *Server) ownedLabel(w http.ResponseWriter, r *http.Request, ref ProjectR
 	return uuid.Nil, false
 }
 
-func (s *Server) labelEdit(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) labelEdit(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	id, ok := s.ownedLabel(w, r, ref, u)
 	if !ok {
 		return
@@ -176,7 +157,7 @@ func (s *Server) labelEdit(w http.ResponseWriter, r *http.Request, ref ProjectRe
 
 // avisoDobles añade al aviso, tras renombrar o fusionar una etiqueta (`?dobles=`), cuántos issues quedaron con dos de su grupo y
 // el enlace a la búsqueda que los lista. Va en la dirección y no en la cookie del aviso: con nombres largos no cabría.
-func (s *Server) avisoDobles(r *http.Request, ref ProjectRef, vm *LabelsVM) {
+func (s *Server) avisoDobles(r *http.Request, ref vbase.ProjectRef, vm *vbase.LabelsVM) {
 	id, err := uuid.Parse(r.URL.Query().Get("dobles"))
 	if err != nil || !vm.CanEdit && !vm.CanEditOrg {
 		return
@@ -194,7 +175,7 @@ func (s *Server) avisoDobles(r *http.Request, ref ProjectRef, vm *LabelsVM) {
 	if vm.Flash != "" {
 		parts = append(parts, strings.TrimSuffix(vm.Flash, ".")+".")
 	}
-	parts = append(parts, countLabel(d.Issues, "issue queda", "issues quedan")+" con dos etiquetas del mismo grupo; no se les quitó ninguna.")
+	parts = append(parts, vbase.CountLabel(d.Issues, "issue queda", "issues quedan")+" con dos etiquetas del mismo grupo; no se les quitó ninguna.")
 	if d.Elsewhere > 0 {
 		parts = append(parts, "En otros proyectos de la organización hay "+strconv.Itoa(d.Elsewhere)+" más.")
 	}
@@ -203,11 +184,11 @@ func (s *Server) avisoDobles(r *http.Request, ref ProjectRef, vm *LabelsVM) {
 	}
 	vm.Flash, vm.FlashKind = strings.Join(parts, " "), "aviso"
 	if d.Query != "" {
-		vm.Flash += ui.FlashLinkSep + issuesHref(ref.Base()+"/issues", d.Query)
+		vm.Flash += ui.FlashLinkSep + vbase.IssuesHref(ref.Base()+"/issues", d.Query)
 	}
 }
 
-func (s *Server) labelDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) labelDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	id, ok := s.ownedLabel(w, r, ref, u)
 	if !ok {
 		return

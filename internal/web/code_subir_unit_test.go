@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"jighub/internal/proposals"
+	"jighub/internal/web/vistas/vcodigo"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -50,8 +51,12 @@ func TestSubirSecretos(t *testing.T) {
 			t.Errorf("%q se marcó", p)
 		}
 	}
-	if !secretContent([]byte("x\n-----BEGIN OPENSSH "+"PRIVATE KEY-----\n")) || secretContent([]byte("package a\n")) {
-		t.Error("secretContent")
+	key := []byte("x\n-----BEGIN OPENSSH " + "PRIVATE KEY-----\n" + strings.Repeat("Ab1+", 16) + "\n")
+	if line, _ := secretLine("id", key); line != 2 {
+		t.Error("secretLine no ve la clave")
+	}
+	if line, _ := secretLine("a.go", []byte("package a\n")); line != 0 {
+		t.Error("secretLine ve una clave donde no la hay")
 	}
 }
 
@@ -74,10 +79,10 @@ func TestSubirRutasQueChocan(t *testing.T) {
 }
 
 func TestSubirTopesDichos(t *testing.T) {
-	if got := (UploadLimits{Files: 1000, Bytes: 3 << 20, FileBytes: 3 << 20}).Phrase(); got != "Hasta 1000 archivos y 3.0 MB en total." {
+	if got := (vcodigo.UploadLimits{Files: 1000, Bytes: 3 << 20, FileBytes: 3 << 20}).Phrase(); got != "Hasta 1000 archivos y 3,0 MB en total." {
 		t.Errorf("%q", got)
 	}
-	if got := (UploadLimits{Files: 5000, Bytes: 90 << 20, FileBytes: 10 << 20}).Phrase(); !strings.Contains(got, "cada archivo, hasta 10.0 MB") {
+	if got := (vcodigo.UploadLimits{Files: 5000, Bytes: 90 << 20, FileBytes: 10 << 20}).Phrase(); !strings.Contains(got, "cada archivo, hasta 10,0 MB") {
 		t.Errorf("%q", got)
 	}
 }
@@ -136,7 +141,7 @@ func TestSubirCortaAQuienVaDespacio(t *testing.T) {
 	if _, err := p.Read(b); !errors.Is(err, errUploadSlow) {
 		t.Errorf("iba despacio y siguió: %v", err)
 	}
-	p.n, now = uploadMinRate*3600, t0.Add(uploadReadTime)
+	p.N, now = uploadMinRate*3600, t0.Add(uploadReadTime)
 	if _, err := p.Read(b); !errors.Is(err, errUploadSlow) {
 		t.Errorf("pasó del máximo: %v", err)
 	}

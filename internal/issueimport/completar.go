@@ -30,7 +30,7 @@ func (m *Manager) finishIssue(ctx context.Context, x *run, prov Provider, p conv
 	x.keepLinks(links)
 	m.bringPictures(ctx, x, prov, p, here, i.Number)
 	x.withRefs = append(x.withRefs, here)
-	if !links.lost {
+	if !links.lost && !links.retry {
 		x.pending = append(x.pending, pendingIssue{source: prov.Origin().Source, number: i.Number, others: true})
 	}
 	return nil

@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/a-h/templ"
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
@@ -22,6 +21,8 @@ import (
 	"jighub/internal/onboarding"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Derivar con turno: se copia al momento si se puede; si la persona ya tiene una copia en marcha o jig no admite más, la petición
@@ -39,7 +40,7 @@ func queuedIfBusy(err error) (copyQueued, bool) {
 }
 
 // copyNow hace la copia si hay turno; copyQueued si hay que esperar. dest es el contexto de la organización destino.
-func (s *Server) copyNow(dest context.Context, _ ProjectRef, u store.User, _ store.Organization, in community.DeriveInput, noNotes bool, ip string) (store.Project, error) {
+func (s *Server) copyNow(dest context.Context, _ vbase.ProjectRef, u store.User, _ store.Organization, in community.DeriveInput, noNotes bool, ip string) (store.Project, error) {
 	p, err := s.com.ForkNow(dest, s.jd, u, authz.ActorOf(u), in, noNotes, ip, s.forkHooks()) // derivados_api.go
 	if errors.Is(err, community.ErrCopyTurn) {
 		return p, copyQueued{}
@@ -51,7 +52,7 @@ func (s *Server) copyNow(dest context.Context, _ ProjectRef, u store.User, _ sto
 }
 
 // queueCopy pone la copia en la cola y devuelve la ruta donde se sigue.
-func (s *Server) queueCopy(ctx context.Context, ref ProjectRef, in community.DeriveInput, noNotes bool, ip string, session []byte) (string, error) {
+func (s *Server) queueCopy(ctx context.Context, ref vbase.ProjectRef, in community.DeriveInput, noNotes bool, ip string, session []byte) (string, error) {
 	if s.jobs == nil {
 		return "", errString("No se puede copiar ahora mismo. Prueba otra vez en unos minutos.")
 	}
@@ -107,7 +108,7 @@ func (s *Server) RunCopy(ctx context.Context, a jobs.CopyArgs) (jobs.CopyResult,
 	}
 	actor := authz.ActorOf(u)
 	ctx = authz.WithActor(ctx, func() authz.Actor { return actor })
-	if codeClosed(ctx) {
+	if vbase.CodeClosed(ctx) {
 		return refuse(onboarding.CreationClosedMessage)
 	}
 	// Lo mismo que frena a quien pide desde el navegador: la sesión sigue abierta y «exigir SSO» la admite. El hash es el que
@@ -139,7 +140,7 @@ func (s *Server) RunCopy(ctx context.Context, a jobs.CopyArgs) (jobs.CopyResult,
 	if p.ArchivedAt.Valid || p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil {
 		return refuse(gone)
 	}
-	ref := ProjectRef{Org: from, Project: p}
+	ref := vbase.ProjectRef{Org: from, Project: p}
 	src, dest := rls.WithOrg(ctx, from.ID), rls.WithOrg(ctx, org.ID)
 	for _, o := range []store.Organization{from, org} {
 		if !o.RequireStrongAuth {
@@ -194,24 +195,7 @@ func (s *Server) RunCopy(ctx context.Context, a jobs.CopyArgs) (jobs.CopyResult,
 	return jobs.CopyResult{URL: "/" + org.Slug + "/" + made.Slug}, nil, nil
 }
 
-// copyPoll vuelve a pedir el estado mientras la copia espera.
-func copyPoll(vm CopyStateVM) templ.Attributes {
-	if !vm.Waiting {
-		return nil
-	}
-	return templ.Attributes{"hx-get": vm.Self, "hx-trigger": "every 3s", "hx-select": "#copia", "hx-swap": "morph:outerHTML", "hx-target": "this", "data-pausa-oculta": true}
-}
-
-// CopyStateVM es la página de una copia en cola.
-type CopyStateVM struct {
-	Page    Page
-	Ref     ProjectRef
-	Self    string
-	Waiting bool
-	Result  jobs.CopyResult
-}
-
-func (s *Server) copyState(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) copyState(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if u == nil || err != nil || s.jobs == nil {
 		s.notFound(w, r)
@@ -229,7 +213,7 @@ func (s *Server) copyState(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		s.notFound(w, r)
 		return
 	}
-	vm := CopyStateVM{Ref: ref, Self: ref.Base() + "/derivar/" + r.PathValue("id")}
+	vm := vbase.CopyStateVM{Ref: ref, Self: ref.Base() + "/derivar/" + r.PathValue("id")}
 	switch job.State {
 	case rivertype.JobStateCompleted:
 		if json.Unmarshal(job.Output(), &vm.Result) != nil || vm.Result.URL == "" && vm.Result.Error == "" {
@@ -240,6 +224,6 @@ func (s *Server) copyState(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	default:
 		vm.Waiting = true
 	}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Derivar", Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, Crumb{Label: "Derivar"})
-	s.render(w, r, http.StatusOK, copyStateView(vm))
+	vm.Page = s.lite(w, r, ref, u, "comunidad", "Derivar", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "Derivar"})
+	s.render(w, r, http.StatusOK, vcodigo.CopyStateView(vm))
 }

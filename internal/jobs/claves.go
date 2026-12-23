@@ -20,6 +20,8 @@ import (
 // ScanSecretsArgs pide revisar un proyecto. No lleva contenido: solo cuál.
 type ScanSecretsArgs struct {
 	ProjectID uuid.UUID `json:"project_id"`
+	// All: toda la historia y todos los troncos, aunque la búsqueda esté apagada (antes de que más gente vea el proyecto).
+	All bool `json:"all,omitempty"`
 }
 
 // Kind identifica el trabajo en la cola.
@@ -51,7 +53,11 @@ func (w *scanSecretsWorker) Work(ctx context.Context, job *river.Job[ScanSecrets
 	} else if err != nil {
 		return err
 	}
-	more, err := w.svc.Step(ctx, p)
+	step := w.svc.Step
+	if job.Args.All {
+		step = w.svc.StepAll
+	}
+	more, err := step(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -63,6 +69,14 @@ func (w *scanSecretsWorker) Work(ctx context.Context, job *river.Job[ScanSecrets
 
 // WithSecrets activa la revisión de claves filtradas.
 func WithSecrets(s *claves.Service) Option { return func(o *options) { o.secrets = s } }
+
+// ReviewSecrets pide revisar en segundo plano toda la historia y los troncos de un proyecto (claves.Service.Later).
+func ReviewSecrets(rc *river.Client[pgx.Tx]) func(context.Context, uuid.UUID) error {
+	return func(ctx context.Context, project uuid.UUID) error {
+		_, err := rc.Insert(ctx, ScanSecretsArgs{ProjectID: project, All: true}, nil)
+		return err
+	}
+}
 
 // enqueueSecrets pide revisar lo nuevo de un proyecto. Sin el trabajo dado de alta no hace nada.
 func enqueueSecrets(ctx context.Context, project uuid.UUID) {

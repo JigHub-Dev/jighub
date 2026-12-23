@@ -4,9 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strconv"
-	"time"
 
 	"jighub/internal/codesearch"
 	"jighub/internal/community"
@@ -15,32 +13,15 @@ import (
 	"jighub/internal/wiki"
 
 	"github.com/google/uuid"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 // Búsqueda global ampliada (docs/COMUNIDAD-WEB.md, «Búsqueda global»): además de proyectos, personas y organizaciones, busca
 // discusiones (título y texto) y temas, con una pestaña y un recuento por tipo.
 
-const (
-	searchPeopleLimit = 20
-	searchOrgsLimit   = 10
-	searchTopicsLimit = 30
-	searchDiscsAll    = 25 // en su pestaña
-	searchDiscsTodo   = 6  // en «Todo»; el resto, tras el enlace «Ver las N discusiones»
-	searchTopicsTodo  = 12
-	searchWikiAll     = 25 // en su pestaña
-	searchWikiTodo    = 6
-)
-
-// DiscussionHitVM es una discusión en los resultados.
-type DiscussionHitVM struct {
-	Href, Title, Where, Category, Author, Snippet string
-	AuthorAgent                                   bool
-	At                                            time.Time
-}
-
 // searchDiscussionsAndTopics busca las discusiones y los temas de vm.Text. Las discusiones salen solo de proyectos públicos que
 // quien mira puede leer, sin las ocultas ni las de cuentas que bloqueó: lo que no puede ver no aparece ni cuenta.
-func (s *Server) searchDiscussionsAndTopics(r *http.Request, viewer *store.User, vm *GlobalSearchVM) {
+func (s *Server) searchDiscussionsAndTopics(r *http.Request, viewer *store.User, vm *vcomunidad.GlobalSearchVM) {
 	ctx := r.Context()
 	ps, _ := s.visibleProjects(ctx, viewer)
 	ids := make([]uuid.UUID, 0, len(ps))
@@ -54,9 +35,9 @@ func (s *Server) searchDiscussionsAndTopics(r *http.Request, viewer *store.User,
 		id := community.Root(*viewer)
 		root = &id
 	}
-	limit := searchDiscsAll
+	limit := vcomunidad.SearchDiscsAll
 	if vm.Kind == "todo" {
-		limit = searchDiscsTodo
+		limit = vcomunidad.SearchDiscsTodo
 	}
 	if filter, err := codesearch.ParseDiscussionQuery(vm.Text); err != nil {
 		vm.DiscProblem = err.Error()
@@ -69,16 +50,16 @@ func (s *Server) searchDiscussionsAndTopics(r *http.Request, viewer *store.User,
 	vm.DiscTotal = total
 	for _, h := range hits {
 		base := "/" + h.OrgSlug + "/" + h.ProjectSlug
-		vm.Discussions = append(vm.Discussions, DiscussionHitVM{
+		vm.Discussions = append(vm.Discussions, vcomunidad.DiscussionHitVM{
 			Href: base + "/discusiones/" + strconv.Itoa(h.Number), Title: h.Title, Where: ui.FullName(h.OrgSlug, h.ProjectSlug),
 			Category: h.Category, Author: h.Author, AuthorAgent: s.esAgente(ctx, h.Author), Snippet: h.Snippet, At: h.At,
 		})
 	}
-	vm.Topics, _ = s.com.SearchTopics(ctx, vm.Text, searchTopicsLimit)
+	vm.Topics, _ = s.com.SearchTopics(ctx, vm.Text, vcomunidad.SearchTopicsLimit)
 }
 
 // searchFilteredDiscussions es la búsqueda con filtros (codesearch.ParseDiscussionQuery) sobre los proyectos públicos ids.
-func (s *Server) searchFilteredDiscussions(r *http.Request, viewer *store.User, vm *GlobalSearchVM, ids []uuid.UUID, filter codesearch.DiscussionFilter, limit int) {
+func (s *Server) searchFilteredDiscussions(r *http.Request, viewer *store.User, vm *vcomunidad.GlobalSearchVM, ids []uuid.UUID, filter codesearch.DiscussionFilter, limit int) {
 	ctx := r.Context()
 	me := ""
 	if viewer != nil {
@@ -118,27 +99,24 @@ func (s *Server) searchFilteredDiscussions(r *http.Request, viewer *store.User, 
 			}
 			orgs[p.OrgID] = org
 		}
-		vm.Discussions = append(vm.Discussions, DiscussionHitVM{
+		vm.Discussions = append(vm.Discussions, vcomunidad.DiscussionHitVM{
 			Href: "/" + org.Slug + "/" + p.Slug + "/discusiones/" + strconv.Itoa(h.Number), Title: h.Title, Where: ui.FullName(org.Slug, p.Slug),
 			Category: h.Category, Author: h.Author, AuthorAgent: h.Kind == "agent", Snippet: h.Snippet, At: h.LastActivityAt,
 		})
 	}
 }
 
-// WikiHitVM es una página de wiki en los resultados.
-type WikiHitVM struct{ Href, Title, Where, Snippet string }
-
 // searchWiki busca vm.Text en las wikis de los proyectos que quien mira puede leer, en una sola consulta: de lo que no puede ver
 // no sale ni cuenta nada. Como en la propia wiki, hacen falta dos caracteres.
-func (s *Server) searchWiki(r *http.Request, viewer *store.User, vm *GlobalSearchVM) {
+func (s *Server) searchWiki(r *http.Request, viewer *store.User, vm *vcomunidad.GlobalSearchVM) {
 	if len([]rune(vm.Text)) < 2 {
 		return
 	}
 	ctx := r.Context()
 	_, ids := s.visibleProjects(ctx, viewer)
-	limit := searchWikiAll
+	limit := vcomunidad.SearchWikiAll
 	if vm.Kind == "todo" {
-		limit = searchWikiTodo
+		limit = vcomunidad.SearchWikiTodo
 	}
 	patterns, first := wiki.Terms(vm.Text)
 	if len(patterns) == 0 {
@@ -156,7 +134,7 @@ func (s *Server) searchWiki(r *http.Request, viewer *store.User, vm *GlobalSearc
 	}
 	for _, h := range rows {
 		vm.WikiTotal = int(h.Total)
-		vm.WikiHits = append(vm.WikiHits, WikiHitVM{Href: "/" + h.OrgSlug + "/" + h.ProjectSlug + "/wiki/" + h.Slug, Title: h.Title,
+		vm.WikiHits = append(vm.WikiHits, vcomunidad.WikiHitVM{Href: "/" + h.OrgSlug + "/" + h.ProjectSlug + "/wiki/" + h.Slug, Title: h.Title,
 			Where: ui.FullName(h.OrgSlug, h.ProjectSlug), Snippet: h.Snippet})
 	}
 }
@@ -167,43 +145,4 @@ func capCount(n, limit int) string {
 		return strconv.Itoa(limit) + "+"
 	}
 	return strconv.Itoa(n)
-}
-
-// searchHref arma la dirección de una pestaña de la búsqueda; el texto va escapado.
-func searchHref(kind, text string) string {
-	v := url.Values{}
-	if kind != "" && kind != "todo" {
-		v.Set("tipo", kind)
-	}
-	v.Set("q", text)
-	return "/buscar?" + v.Encode()
-}
-
-// globalSearchTabs son las pestañas por tipo, con su recuento cuando ya hay texto.
-func globalSearchTabs(vm GlobalSearchVM) []ui.TabItem {
-	tabs := []ui.TabItem{
-		{Key: "todo", Label: "Todo"},
-		{Key: "proyectos", Label: "Proyectos"},
-		{Key: "discusiones", Label: "Discusiones"},
-		{Key: "wiki", Label: "Wiki"},
-		{Key: "temas", Label: "Temas"},
-		{Key: "personas", Label: "Personas y agentes"},
-		{Key: "orgs", Label: "Organizaciones"},
-		{Key: "codigo", Label: "Código"},
-		{Key: "cambios", Label: "Cambios"},
-	}
-	for i := range tabs {
-		tabs[i].Href = searchHref(tabs[i].Key, vm.Text)
-		if k := tabs[i].Key; k == "todo" || k == "personas" { // el filtro «Ocultar agentes» solo afecta a las personas
-			tabs[i].Href = withAgentsParam(tabs[i].Href, vm.AgentFilter.On)
-		}
-		tabs[i].Count = vm.Counts[tabs[i].Key]
-		if tabs[i].Key == "codigo" { // tiene su propia página, y no se cuenta: buscar en el código cuesta
-			tabs[i].Href = globalCodeHref(vm.Text)
-		}
-		if tabs[i].Key == "cambios" { // igual que Código (cambios_global.go)
-			tabs[i].Href = globalChangesHref(vm.Text)
-		}
-	}
-	return tabs
 }

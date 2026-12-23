@@ -1,0 +1,126 @@
+package vcomunidad
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+func startersTabs(lang string, everywhere bool) []ui.TabItem {
+	return []ui.TabItem{
+		{Key: "personas", Label: "Para personas", Href: StartersScoped(StartersHref(false, lang, 1), everywhere)},
+		{Key: "agentes", Label: "Para agentes", Href: StartersScoped(StartersHref(true, lang, 1), everywhere)},
+	}
+}
+
+func startersTab(vm StartersVM) string {
+	if vm.ForAgents {
+		return "agentes"
+	}
+	return "personas"
+}
+
+templ StartersPage(vm StartersVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>
+						Para empezar
+						if vm.Org != "" {
+							en <a href={ templ.SafeURL("/" + vm.Org) }>{ vm.OrgName }</a>
+						}
+					</h1>
+					<p>Issues abiertas con la etiqueta «{ vm.Label }», las más recientes primero. No salen las que ya tienen responsable, las que alguien apartó ni las que una propuesta abierta dice cerrar.</p>
+					<p><a href="/agentes">Ver los agentes públicos</a></p>
+					<p><a href="/para-empezar/proyectos">Ver los proyectos que piden ayuda</a></p>
+				</div>
+			</header>
+			if vm.ScopeHref != "" {
+				<p>
+					if vm.Everywhere {
+						Salen también las de proyectos internos y privados que puedes leer.
+						<a href={ templ.SafeURL(vm.ScopeHref) }>Ver solo lo público</a>
+					} else {
+						<a href={ templ.SafeURL(vm.ScopeHref) }>Ver también las de proyectos internos y privados que puedes leer</a>
+					}
+				</p>
+			}
+			@ui.Tabs(startersTabsIn(vm), startersTab(vm))
+			if len(vm.Languages) > 0 {
+				<section class="explorar-filtros" aria-labelledby="pe-fx">
+					<div class="filtro-grupo">
+						<span class="filtro-etq" id="pe-fx">Lenguaje</span>
+						<ul class="filtro-chips" role="list" aria-labelledby="pe-fx">
+							for _, c := range vm.Languages {
+								<li>
+									<a class="chip-filtro" href={ templ.SafeURL(c.Href) } aria-current={ vbase.BoolStr(c.On) }>
+										{ c.Label }
+										if c.N != "" {
+											<span class="chip-filtro-n">{ c.N }</span>
+										}
+										if c.On {
+											<span class="sr">, activo; pulsa para quitarlo</span>
+										}
+									</a>
+								</li>
+							}
+						</ul>
+					</div>
+				</section>
+			}
+			if vm.Language != "" {
+				<p class="filtros-total" role="status">{ vbase.CountLabel(vm.Total, "issue en", "issues en") } { vm.Language }.</p>
+			}
+			if vm.FirstHref != "" {
+				@PastLastPage("No hay más issues", vm.FirstHref)
+			} else if len(vm.Rows) == 0 && vm.Language != "" {
+				@ui.EmptyState("Ninguna issue en "+vm.Language, "Quita el filtro para ver las de otros lenguajes.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Quitar filtro", Icon: "x", Href: vm.ClearHref}))
+			} else if len(vm.Rows) == 0 {
+				@ui.EmptyState("No hay issues con «"+vm.Label+"»", "Aparecen aquí cuando quien mantiene un proyecto público y que aparece en el inicio le pone esa etiqueta a una issue sin responsable.", nil)
+			} else {
+				<ul class="filas trabajo" role="list">
+					for _, it := range vm.Rows {
+						<li class="fila">
+							<div class="fila-id">
+								<div>
+									<a class="disc-titulo" href={ templ.SafeURL(it.Href) }>{ it.Title }</a>
+									<small class="datos-linea">
+										<span><a href={ templ.SafeURL(it.ProjectHref) }>{ it.Project }</a></span>
+										<span>{ it.Ref }</span>
+										<span>
+											abierta
+											@ui.TimeEl(it.At)
+										</span>
+										<span>{ vbase.CountLabel(it.Comments, "comentario", "comentarios") }</span>
+									</small>
+									if len(it.Labels) > 0 {
+										<div class="etqs">
+											for _, l := range it.Labels {
+												@ui.LabelChip(l)
+											}
+										</div>
+									}
+								</div>
+							</div>
+						</li>
+					}
+				</ul>
+				if vm.Prev != "" || vm.Next != "" {
+					<nav class="mas-viejos" aria-label="Páginas">
+						if vm.Prev != "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Href: vm.Prev, Icon: "arrow-left"})
+						}
+						if vm.Next != "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Href: vm.Next, Icon: "arrow-right"})
+						}
+					</nav>
+				}
+			}
+		</div>
+	}
+}
+
+// pastLastPage es lo que se ve en una página posterior a la última de una lista paginada.
+templ PastLastPage(title, firstHref string) {
+	@ui.EmptyState(title, "Esta página queda después de la última.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ir a la primera página", Icon: "arrow-left", Href: firstHref}))
+}

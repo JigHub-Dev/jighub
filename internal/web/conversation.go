@@ -20,26 +20,26 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
-	"jighub/internal/issues"
 	"jighub/internal/labels"
 	"jighub/internal/live"
-	"jighub/internal/md"
 	"jighub/internal/notify"
 	"jighub/internal/proposals"
 	"jighub/internal/review"
 	"jighub/internal/store"
 	"jighub/internal/trunks"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 // Lo que sigue es la parte de la web que habla con los módulos conv, labels y review: la conversación de un cambio @N,
 // las etiquetas, la revisión posterior y los avisos. Los permisos pasan todos por s.authz.Can.
 
-func convProject(ref ProjectRef) conv.Project {
+func convProject(ref vbase.ProjectRef) conv.Project {
 	return conv.Project{ID: ref.Project.ID, OrgID: ref.Org.ID, OrgSlug: ref.Org.Slug, Slug: ref.Project.Slug}
 }
 
-func landSubject(ref ProjectRef, tx uint64) conv.Subject {
+func landSubject(ref vbase.ProjectRef, tx uint64) conv.Subject {
 	return conv.Subject{Project: convProject(ref), Kind: "land", Key: strconv.FormatUint(tx, 10)}
 }
 
@@ -52,7 +52,7 @@ func convActor(u store.User) conv.Actor {
 	return a
 }
 
-func (s *Server) can(ctx context.Context, u *store.User, act authz.Action, ref ProjectRef) bool {
+func (s *Server) can(ctx context.Context, u *store.User, act authz.Action, ref vbase.ProjectRef) bool {
 	if a, ok := ctxActor(ctx); ok { // petición con token: vale su alcance, no el de la cuenta entera
 		return s.authz.Can(ctx, a, act, authz.ProjectRes(ref.Project))
 	}
@@ -201,11 +201,11 @@ func flashFor(err error) string {
 
 // ---------- escritura: envoltorio común ----------
 
-type writeFn func(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User)
+type writeFn func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User)
 
 // writer exige sesión y el permiso act sobre el proyecto antes de dejar pasar una escritura.
-func (s *Server) writer(act authz.Action, h writeFn) func(http.ResponseWriter, *http.Request, ProjectRef, *store.User) {
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, up *store.User) {
+func (s *Server) writer(act authz.Action, h writeFn) func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User) {
 		r, ok := s.mayWrite(w, r, ref, up, act)
 		if !ok {
 			return
@@ -218,7 +218,7 @@ func (s *Server) writer(act authz.Action, h writeFn) func(http.ResponseWriter, *
 
 // mayWrite dice si esta persona puede escribir en el proyecto: sesión, permiso, bloqueos y límites de interacción. Si no, ya
 // respondió. No lee el cuerpo de la petición salvo, al rechazar, el «volver» del formulario.
-func (s *Server) mayWrite(w http.ResponseWriter, r *http.Request, ref ProjectRef, up *store.User, act authz.Action) (*http.Request, bool) {
+func (s *Server) mayWrite(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User, act authz.Action) (*http.Request, bool) {
 	if up == nil {
 		if wantsJSON(r) {
 			s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Entra para participar."})
@@ -272,7 +272,7 @@ func (s *Server) mayWrite(w http.ResponseWriter, r *http.Request, ref ProjectRef
 
 // triageCtx deja reaccionar en un issue bloqueado a quien hace triaje (project.land), igual que comentar. Quien modera ya trae la
 // marca (gated).
-func (s *Server) triageCtx(ctx context.Context, ref ProjectRef, u store.User, kind string) context.Context {
+func (s *Server) triageCtx(ctx context.Context, ref vbase.ProjectRef, u store.User, kind string) context.Context {
 	if kind == "issue" && s.can(ctx, &u, authz.ProjectLand, ref) {
 		return conv.WithModerator(ctx)
 	}
@@ -284,14 +284,14 @@ func wantsJSON(r *http.Request) bool {
 }
 
 // backTo es a dónde vuelve el navegador tras un formulario: la página de origen si es del mismo proyecto.
-func backTo(r *http.Request, ref ProjectRef) string {
+func backTo(r *http.Request, ref vbase.ProjectRef) string {
 	if v := r.FormValue("volver"); strings.HasPrefix(v, ref.Base()+"/") && !strings.ContainsAny(v, "\r\n") {
 		return v
 	}
 	return ref.Base()
 }
 
-func (s *Server) done(w http.ResponseWriter, r *http.Request, ref ProjectRef, code, anchor string) {
+func (s *Server) done(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, code, anchor string) {
 	if code != "" {
 		s.setFlash(w, code)
 	}
@@ -345,7 +345,7 @@ func (s *Server) parseComment(r *http.Request) commentIn {
 }
 
 // landExists comprueba que el @N exista en el índice del tronco.
-func (s *Server) landExists(ctx context.Context, ref ProjectRef, tx uint64) bool {
+func (s *Server) landExists(ctx context.Context, ref vbase.ProjectRef, tx uint64) bool {
 	get := func() bool {
 		_, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: ref.Project.ID, Tx: int64(tx)})
 		return err == nil
@@ -358,7 +358,7 @@ func (s *Server) landExists(ctx context.Context, ref ProjectRef, tx uint64) bool
 }
 
 // postComment abre un hilo, responde a uno o comenta una línea del diff.
-func (s *Server) postComment(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) postComment(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	tx, ok := parseTx(r)
 	if !ok || !s.landExists(ctx, ref, tx) {
@@ -416,7 +416,7 @@ func (s *Server) postComment(w http.ResponseWriter, r *http.Request, ref Project
 }
 
 // fileInChange dice si path es uno de los archivos que cambia @tx, tenga o no texto que comparar.
-func (s *Server) fileInChange(ctx context.Context, ref ProjectRef, tx uint64, path string) bool {
+func (s *Server) fileInChange(ctx context.Context, ref vbase.ProjectRef, tx uint64, path string) bool {
 	d, err := s.fileDiff(ctx, ref, tx, path)
 	if err != nil {
 		return false
@@ -429,7 +429,7 @@ func (s *Server) fileInChange(ctx context.Context, ref ProjectRef, tx uint64, pa
 	return false
 }
 
-func (s *Server) commentFail(w http.ResponseWriter, r *http.Request, ref ProjectRef, err error) {
+func (s *Server) commentFail(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, err error) {
 	if isTextRefusal(err) { // la regla cambió entre mirarla y escribir
 		s.refuseIssueText(w, r, ref, err)
 		return
@@ -471,7 +471,7 @@ func (s *Server) commentFail(w http.ResponseWriter, r *http.Request, ref Project
 }
 
 // diffContext busca en el diff del archivo en @N (cacheado para siempre) el contexto de una línea, o de un rango si start > 0.
-func (s *Server) diffContext(ctx context.Context, ref ProjectRef, tx uint64, path, side string, start, line int) ([]conv.CtxLine, error) {
+func (s *Server) diffContext(ctx context.Context, ref vbase.ProjectRef, tx uint64, path, side string, start, line int) ([]conv.CtxLine, error) {
 	d, err := s.fileDiff(ctx, ref, tx, path)
 	if err != nil {
 		return nil, conv.ErrBadAnchor
@@ -486,11 +486,15 @@ func (s *Server) diffContext(ctx context.Context, ref ProjectRef, tx uint64, pat
 
 func (s *Server) logErr(r *http.Request, err error) {
 	// El registro del servidor es el lugar de los detalles; a la persona se le dice solo lo que puede hacer.
+	if clientGone(r.Context()) && errors.Is(err, context.Canceled) {
+		slog.InfoContext(r.Context(), "conversación: petición cancelada", "ruta", r.URL.Path)
+		return
+	}
 	slog.ErrorContext(r.Context(), "conversación", "ruta", r.URL.Path, "error", err)
 }
 
 // commentOf carga un comentario y comprueba que sea de este proyecto.
-func (s *Server) commentOf(r *http.Request, ref ProjectRef) (store.ConvComment, bool) {
+func (s *Server) commentOf(r *http.Request, ref vbase.ProjectRef) (store.ConvComment, bool) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		return store.ConvComment{}, false
@@ -504,7 +508,7 @@ func (s *Server) commentOf(r *http.Request, ref ProjectRef) (store.ConvComment, 
 
 // ownWithheld carga, solo para borrar o eliminar lo propio, un comentario de una discusión oculta que quien pide no modera. A
 // quien no lo escribió se le responde como si no existiera. Quien llama no pinta el hilo ni vuelve a la discusión.
-func (s *Server) ownWithheld(r *http.Request, ref ProjectRef, u store.User) (store.ConvComment, bool) {
+func (s *Server) ownWithheld(r *http.Request, ref vbase.ProjectRef, u store.User) (store.ConvComment, bool) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		return store.ConvComment{}, false
@@ -524,7 +528,7 @@ func (s *Server) ownWithheld(r *http.Request, ref ProjectRef, u store.User) (sto
 }
 
 // awayFromWithheld es a dónde vuelve quien actuó sobre lo suyo en una discusión oculta: la discusión y el historial le dan 404.
-func awayFromWithheld(ref ProjectRef) string {
+func awayFromWithheld(ref vbase.ProjectRef) string {
 	if !ref.Project.DiscussionsOn {
 		return ref.Base()
 	}
@@ -533,7 +537,7 @@ func awayFromWithheld(ref ProjectRef) string {
 
 // discussionWithheld dice si c está en una discusión oculta que quien pide no modera: para quien no modera no hay historial,
 // ni respuesta con el hilo, ni nada que tocar. Ante un fallo de lectura, sí.
-func (s *Server) discussionWithheld(r *http.Request, ref ProjectRef, c store.ConvComment) bool {
+func (s *Server) discussionWithheld(r *http.Request, ref vbase.ProjectRef, c store.ConvComment) bool {
 	if c.SubjectKind != "discussion" {
 		return false
 	}
@@ -549,7 +553,7 @@ func (s *Server) discussionWithheld(r *http.Request, ref ProjectRef, c store.Con
 	return !ok || !s.canModerate(r.Context(), &u, ref)
 }
 
-func (s *Server) canEditComment(ctx context.Context, c store.ConvComment, u store.User, ref ProjectRef) bool {
+func (s *Server) canEditComment(ctx context.Context, c store.ConvComment, u store.User, ref vbase.ProjectRef) bool {
 	if c.SubjectKind == conv.WikiKind { // el texto de una página se edita desde la wiki (wiki.go)
 		return false
 	}
@@ -573,7 +577,7 @@ func landOfComment(c store.ConvComment) uint64 {
 	return n
 }
 
-func (s *Server) editComment(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) editComment(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	c, ok := s.commentOf(r, ref)
 	if !ok {
 		s.notFound(w, r)
@@ -611,7 +615,7 @@ func (s *Server) editComment(w http.ResponseWriter, r *http.Request, ref Project
 
 // toggleTask alterna una casilla `- [ ]` del texto de un comentario o de la descripción. Lo puede hacer quien puede editar
 // ese texto; se guarda como una edición normal, con historial. Vuelve a la página desde la que se envió.
-func (s *Server) toggleTask(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) toggleTask(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	c, ok := s.commentOf(r, ref)
 	if !ok || c.DeletedAt.Valid {
@@ -644,7 +648,7 @@ func (s *Server) toggleTask(w http.ResponseWriter, r *http.Request, ref ProjectR
 
 // taskReturn es a dónde vuelve quien marcó una casilla: la página que estaba mirando (si es de este proyecto) o, si el
 // navegador no la dijo, la del objeto del que cuelga el texto; siempre en el texto marcado.
-func (s *Server) taskReturn(r *http.Request, ref ProjectRef, c store.ConvComment) string {
+func (s *Server) taskReturn(r *http.Request, ref vbase.ProjectRef, c store.ConvComment) string {
 	anchor := "#c-" + c.ID.String()
 	if c.Role == "description" {
 		anchor = "#descripcion"
@@ -669,7 +673,7 @@ func rootOf(c store.ConvComment) uuid.UUID {
 	return c.ID
 }
 
-func (s *Server) deny(w http.ResponseWriter, r *http.Request, ref ProjectRef) {
+func (s *Server) deny(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef) {
 	if wantsJSON(r) {
 		s.writeJSON(w, http.StatusForbidden, map[string]string{"error": "No tienes permiso para hacer eso."})
 		return
@@ -678,7 +682,7 @@ func (s *Server) deny(w http.ResponseWriter, r *http.Request, ref ProjectRef) {
 	http.Redirect(w, r, backTo(r, ref), http.StatusSeeOther)
 }
 
-func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	c, ok := s.commentOf(r, ref)
 	withheld := false
 	if !ok {
@@ -723,7 +727,7 @@ func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request, ref Proje
 	s.done(w, r, ref, "", "conversacion")
 }
 
-func (s *Server) reactComment(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) reactComment(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	c, ok := s.commentOf(r, ref)
 	if !ok {
 		s.notFound(w, r)
@@ -748,7 +752,7 @@ func (s *Server) reactComment(w http.ResponseWriter, r *http.Request, ref Projec
 	s.done(w, r, ref, "", "c-"+c.ID.String())
 }
 
-func (s *Server) resolveThread(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) resolveThread(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	c, ok := s.commentOf(r, ref)
 	if !ok || c.ThreadID != nil {
 		s.notFound(w, r)
@@ -773,7 +777,7 @@ func (s *Server) resolveThread(w http.ResponseWriter, r *http.Request, ref Proje
 	s.done(w, r, ref, "", "c-"+c.ID.String())
 }
 
-func (s *Server) postDescription(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) postDescription(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	tx, ok := parseTx(r)
 	if !ok || !s.landExists(r.Context(), ref, tx) {
 		s.notFound(w, r)
@@ -808,7 +812,7 @@ func (s *Server) staleDescription(w http.ResponseWriter, r *http.Request, err er
 }
 
 // reactLand pone una reacción al cambio mismo (cuelga de su descripción).
-func (s *Server) reactLand(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) reactLand(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	tx, ok := parseTx(r)
 	if !ok || !s.landExists(r.Context(), ref, tx) {
 		s.notFound(w, r)
@@ -826,7 +830,7 @@ func (s *Server) reactLand(w http.ResponseWriter, r *http.Request, ref ProjectRe
 }
 
 // commentHistory es el historial de ediciones de un comentario (fragmento HTML).
-func (s *Server) commentHistory(w http.ResponseWriter, r *http.Request, ref ProjectRef, up *store.User) {
+func (s *Server) commentHistory(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User) {
 	c, ok := s.commentOf(r, ref)
 	if !ok || (c.PendingBy != nil && (up == nil || *c.PendingBy != up.ID)) {
 		s.notFound(w, r)
@@ -842,7 +846,7 @@ func (s *Server) commentHistory(w http.ResponseWriter, r *http.Request, ref Proj
 	// transferred: llegó de otro proyecto, donde quedan sus versiones de antes.
 	var right conv.PurgeRight
 	transferred := false
-	var pending map[string]PendingPurge
+	var pending map[string]vbase.PendingPurge
 	report := ""
 	if who, ok := s.purgerOf(r.Context(), r, ref, up); ok {
 		var from []store.ConvComment
@@ -900,7 +904,7 @@ func (s *Server) commentHistory(w http.ResponseWriter, r *http.Request, ref Proj
 		active, section, label, back = "versiones", "Versiones", c.SubjectKey, ref.Base()+"/versiones/"+c.SubjectKey
 		where, volver = "la versión", "Volver a la versión"
 	}
-	vm := HistoryVM{Page: Page{Title: "Historial de ediciones", User: up, Proj: &ref, Active: active, Crumbs: []Crumb{{Label: ref.Project.Name, Href: ref.Base()}, {Label: section, Href: ref.Base() + "/" + active}, {Label: label, Href: back}, {Label: "Historial"}}},
+	vm := vrevision.HistoryVM{Page: vbase.Page{Title: "Historial de ediciones", User: up, Proj: &ref, Active: active, Crumbs: []vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}, {Label: section, Href: ref.Base() + "/" + active}, {Label: label, Href: back}, {Label: "Historial"}}},
 		Revisions: hist, Author: c.AuthorName, Description: c.Role == "description", Deleted: c.DeletedAt.Valid, Hidden: hidden, Withheld: withheld, Back: back + "#c-" + c.ID.String(), Where: where, BackLabel: volver,
 		Purged: c.PurgedAt.Valid, CanPurge: right.Can && !withheld, Kept: right.Kept, Right: right, Ask: s.askAbout(), Transferred: transferred && !withheld, Action: ref.Base() + "/comentarios/" + c.ID.String() + "/versiones/",
 		Pending: pending, Comment: c.ID, ReportHref: report}
@@ -914,7 +918,7 @@ func (s *Server) commentHistory(w http.ResponseWriter, r *http.Request, ref Proj
 		}
 	}
 	vm.Page.FlashKind, vm.Page.Flash = s.avisoTake(w, r) // lo que dejó una eliminación (borrado.go)
-	s.render(w, r, http.StatusOK, historyView(vm))
+	s.render(w, r, http.StatusOK, vrevision.HistoryView(vm))
 }
 
 // ---------- JSON para la isla del diff ----------
@@ -1028,7 +1032,7 @@ func (s *Server) conResponsablesJSON(ctx context.Context, de func(string, *uuid.
 }
 
 // viewerOf es quien mira una conversación del proyecto. Con token vale su actor, como en can().
-func (s *Server) viewerOf(ctx context.Context, ref ProjectRef, u *store.User, admin bool) conv.Viewer {
+func (s *Server) viewerOf(ctx context.Context, ref vbase.ProjectRef, u *store.User, admin bool) conv.Viewer {
 	if u == nil {
 		return conv.Viewer{}
 	}
@@ -1040,7 +1044,7 @@ func (s *Server) viewerOf(ctx context.Context, ref ProjectRef, u *store.User, ad
 	return conv.Viewer{UserID: &u.ID, Admin: admin, Moderator: admin && u.Kind != "agent", HasRole: err == nil && role, Member: s.isMember(ctx, ref.Project, u)}
 }
 
-func (s *Server) threadJSONFor(ctx context.Context, ref ProjectRef, tx uint64, u *store.User, root uuid.UUID) any {
+func (s *Server) threadJSONFor(ctx context.Context, ref vbase.ProjectRef, tx uint64, u *store.User, root uuid.UUID) any {
 	v := s.viewerOf(ctx, ref, u, s.can(ctx, u, authz.ProjectSettings, ref))
 	v.ApplySuggestions, v.ApplyBlocked = s.can(ctx, u, authz.ProjectLand, ref), s.suggestionBlocked(ctx, ref, u)
 	out := s.threadIn(ctx, landSubject(ref, tx), v, u, root)
@@ -1051,7 +1055,7 @@ func (s *Server) threadJSONFor(ctx context.Context, ref ProjectRef, tx uint64, u
 }
 
 // threadJSONOf repinta el hilo de un comentario que ya existe, cuelgue de un cambio del tronco o de una propuesta.
-func (s *Server) threadJSONOf(ctx context.Context, ref ProjectRef, c store.ConvComment, u *store.User, root uuid.UUID) any {
+func (s *Server) threadJSONOf(ctx context.Context, ref vbase.ProjectRef, c store.ConvComment, u *store.User, root uuid.UUID) any {
 	n, _ := strconv.Atoi(c.SubjectKey)
 	if c.SubjectKind != "proposal" {
 		return s.threadJSONFor(ctx, ref, landOfComment(c), u, root)
@@ -1083,7 +1087,7 @@ func lineCursor(r *http.Request) *uuid.UUID {
 }
 
 // changeComments entrega los hilos por línea de un cambio y lo que la isla necesita para comentar.
-func (s *Server) changeComments(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) changeComments(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	tx, ok := parseTx(r)
 	if !ok {
 		s.notFound(w, r)
@@ -1135,7 +1139,7 @@ func (s *Server) changeComments(w http.ResponseWriter, r *http.Request, ref Proj
 
 // ---------- etiquetas puestas a un cambio ----------
 
-func (s *Server) postLabel(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) postLabel(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	tx, ok := parseTx(r)
 	if !ok || !s.landExists(r.Context(), ref, tx) {
 		s.notFound(w, r)
@@ -1164,7 +1168,7 @@ func (s *Server) postLabel(w http.ResponseWriter, r *http.Request, ref ProjectRe
 
 // ---------- enlaces propios ----------
 
-func (s *Server) postLink(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) postLink(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	tx, ok := parseTx(r)
 	if !ok || !s.landExists(r.Context(), ref, tx) {
 		s.notFound(w, r)
@@ -1191,7 +1195,7 @@ func (s *Server) postLink(w http.ResponseWriter, r *http.Request, ref ProjectRef
 
 // ownChange dice si la página no debe ofrecer el visto bueno a u; quien decide de verdad es review.Add. Si no se puede saber, no
 // se ofrece.
-func (s *Server) ownChange(ctx context.Context, ref ProjectRef, u *store.User, tx uint64) bool {
+func (s *Server) ownChange(ctx context.Context, ref vbase.ProjectRef, u *store.User, tx uint64) bool {
 	if u == nil {
 		return false
 	}
@@ -1207,7 +1211,7 @@ func (s *Server) ownChange(ctx context.Context, ref ProjectRef, u *store.User, t
 	return own
 }
 
-func (s *Server) postReview(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) postReview(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	tx, ok := parseTx(r)
 	if !ok || !s.landExists(r.Context(), ref, tx) { // un @N recién entrado se indexa aquí, como al comentarlo
 		s.notFound(w, r)
@@ -1233,7 +1237,7 @@ func (s *Server) postReview(w http.ResponseWriter, r *http.Request, ref ProjectR
 	s.done(w, r, ref, code, "revision")
 }
 
-func (s *Server) resolveReview(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) resolveReview(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		s.notFound(w, r)
@@ -1253,20 +1257,10 @@ func (s *Server) resolveReview(w http.ResponseWriter, r *http.Request, ref Proje
 	s.done(w, r, ref, "resuelto", "revision")
 }
 
-// JigNote es una nota de revisión que ya está en jig (`jig note @N`), leída tal cual de la ficha.
-type JigNote struct {
-	ID       string
-	Kind     string
-	Text     string
-	By       string
-	At       time.Time
-	Resolved bool
-}
-
 // parseJigNotes lee `post_notes` (`id`, `kind`, `agent`, `time_unix_ms`, `text`, `closed_by`) con tolerancia: el protocolo no
 // documenta su forma.
-func parseJigNotes(raw []json.RawMessage) []JigNote {
-	var out []JigNote
+func parseJigNotes(raw []json.RawMessage) []vbase.JigNote {
+	var out []vbase.JigNote
 	for _, r := range raw {
 		var m map[string]any
 		if json.Unmarshal(r, &m) != nil {
@@ -1280,7 +1274,7 @@ func parseJigNotes(raw []json.RawMessage) []JigNote {
 			}
 			return ""
 		}
-		n := JigNote{ID: str("id", "note_id"), Kind: str("kind", "type"), Text: str("text", "note", "body"), By: str("agent", "by", "author")}
+		n := vbase.JigNote{ID: str("id", "note_id"), Kind: str("kind", "type"), Text: str("text", "note", "body"), By: str("agent", "by", "author")}
 		if v, ok := m["time_unix_ms"].(float64); ok {
 			n.At = time.UnixMilli(int64(v))
 		}
@@ -1291,7 +1285,7 @@ func parseJigNotes(raw []json.RawMessage) []JigNote {
 }
 
 // jigNoteRefs son los ids de las notas y las revisiones que enlazan: con eso se buscan sus copias sin traerlas todas.
-func jigNoteRefs(notes []JigNote) (ids []string, linked []uuid.UUID) {
+func jigNoteRefs(notes []vbase.JigNote) (ids []string, linked []uuid.UUID) {
 	ids, linked = []string{}, []uuid.UUID{}
 	for _, n := range notes {
 		ids = append(ids, n.ID)
@@ -1306,14 +1300,14 @@ func jigNoteRefs(notes []JigNote) (ids []string, linked []uuid.UUID) {
 
 // otherJigNotes quita las notas que son la copia de una revisión que ya se ve al lado. La de un reparo que alguien cerró en jig y
 // aquí sigue abierto se enseña. Al revés no se mira: la ficha guardada puede ser anterior al cierre.
-func otherJigNotes(notes []JigNote, reviews []review.Item) []JigNote {
+func otherJigNotes(notes []vbase.JigNote, reviews []review.Item) []vbase.JigNote {
 	copies := map[string]review.Item{}
 	for _, it := range reviews {
 		if it.JigNoteID != "" {
 			copies[it.JigNoteID] = it
 		}
 	}
-	return slices.DeleteFunc(notes, func(n JigNote) bool {
+	return slices.DeleteFunc(notes, func(n vbase.JigNote) bool {
 		it, copied := copies[n.ID]
 		if !copied { // al reenlazar con jig se olvidan los ids: su nota se reconoce por el enlace y por quién la firma
 			i := slices.IndexFunc(reviews, func(r review.Item) bool {
@@ -1330,24 +1324,6 @@ func otherJigNotes(notes []JigNote, reviews []review.Item) []JigNote {
 
 // ---------- avisos personales ----------
 
-// NoticesVM es el dato de la página de avisos.
-type NoticesVM struct {
-	Page
-	Items []NoticeItem
-}
-
-// NoticeItem es un aviso listo para pintar.
-type NoticeItem struct {
-	Kind    string
-	From    string
-	Project string
-	Subject string
-	Href    string
-	Excerpt string
-	At      time.Time
-	Unread  bool
-}
-
 func (s *Server) noticesPage(w http.ResponseWriter, r *http.Request, u store.User) {
 	ctx := r.Context()
 	rows, err := s.q.ListNoticesForUser(ctx, store.ListNoticesForUserParams{RecipientUserID: &u.ID, Limit: 100})
@@ -1355,7 +1331,7 @@ func (s *Server) noticesPage(w http.ResponseWriter, r *http.Request, u store.Use
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus avisos", err.Error())
 		return
 	}
-	vm := NoticesVM{Page: Page{Title: "Avisos", User: &u, Active: "avisos", Crumbs: []Crumb{{Label: "Avisos"}}}}
+	vm := vrevision.NoticesVM{Page: vbase.Page{Title: "Avisos", User: &u, Active: "avisos", Crumbs: []vbase.Crumb{{Label: "Avisos"}}}}
 	if kind, text := s.takeFlash(w, r); text != "" {
 		vm.Flash, vm.FlashKind = text, kind
 	}
@@ -1368,7 +1344,7 @@ func (s *Server) noticesPage(w http.ResponseWriter, r *http.Request, u store.Use
 		if !n.ReadAt.Valid && n.SnoozedUntil.Valid && n.SnoozedUntil.Time.After(ui.Ahora()) {
 			continue // pospuesta: vuelve a su hora y mientras tanto solo se ve en «Para mirar», sección «Pospuestos»
 		}
-		it := NoticeItem{Kind: n.Kind, From: n.FromName, Project: ui.FullName(n.OrgSlug, n.ProjectSlug), Excerpt: n.Excerpt, At: n.CreatedAt.Time, Unread: !n.ReadAt.Valid}
+		it := vrevision.NoticeItem{Kind: n.Kind, From: n.FromName, Project: ui.FullName(n.OrgSlug, n.ProjectSlug), Excerpt: n.Excerpt, At: n.CreatedAt.Time, Unread: !n.ReadAt.Valid}
 		if k, ok := s.conv.KindOf(n.SubjectKind); ok {
 			it.Subject = ref(n.ProjectID, n.SubjectKind, n.SubjectKey)
 			it.Href = "/" + n.OrgSlug + "/" + n.ProjectSlug + k.Path(n.SubjectKey)
@@ -1381,7 +1357,7 @@ func (s *Server) noticesPage(w http.ResponseWriter, r *http.Request, u store.Use
 		}
 		vm.Items = append(vm.Items, it)
 	}
-	s.render(w, r, http.StatusOK, noticesPageView(vm))
+	s.render(w, r, http.StatusOK, vrevision.NoticesPageView(vm))
 }
 
 func (s *Server) noticesRead(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -1391,38 +1367,9 @@ func (s *Server) noticesRead(w http.ResponseWriter, r *http.Request, u store.Use
 
 // ---------- la conversación de un cambio, para la página ----------
 
-// ChangeConv reúne lo de jighub que se pinta en la página de un cambio.
-type ChangeConv struct {
-	Conv        conv.Conversation
-	Labels      []labels.Label // puestas a este cambio
-	Available   []labels.Label // las que se pueden poner todavía
-	Review      []review.Item
-	ReviewGaps  []review.Gap // revisiones sin cargar (review.LoadPage)
-	RevSummary  review.Summary
-	JigNotes    []JigNote
-	Links       []conv.Link
-	Grafts      []trunks.Graft     // injertos que entraron como este @N (por ejemplo una propuesta unida)
-	GraftsOut   []trunks.Graft     // injertos que salieron de este @N hacia otro tronco
-	Also        []trunks.Graft     // troncos injertados que hoy lo tienen, con el @K que lo trajo (llevar.go)
-	Gone        map[string]bool    // troncos a los que se injertó y ya no lo tienen
-	Issues      []issues.LandIssue // issues que este cambio nombra (issues.go)
-	Solic       SolicitudesVM      // solicitudes de revisión y revisores sugeridos (solicitudes.go)
-	CanComment  bool
-	CanWrite    bool // contribuidor: descripción, etiquetas y revisión
-	OwnChange   bool // es en parte de quien mira: puede dejar un reparo, no el visto bueno
-	CanDescribe bool // propuesta: quien la propuso o puede unir cambia su título y descripción
-	CanSettings bool
-	Emojis      []conv.Emoji
-	Viewed      int // archivos que quien mira marcó como vistos (vistos.go)
-	// Relaciones dice qué es del proyecto cada quien firma (relacion.go).
-	Relaciones *community.Relations
-	// Purge son los textos de revisión que quien mira puede eliminar, por objetivo (borrado_revisiones.go).
-	Purge map[string]PurgeButton
-}
-
 // loadConv arma la conversación, etiquetas y revisión de un cambio para quien mira.
-func (s *Server) loadConv(ctx context.Context, ref ProjectRef, u *store.User, c Change, req conv.PageRequest, rreq review.PageRequest) (ChangeConv, error) {
-	var out ChangeConv
+func (s *Server) loadConv(ctx context.Context, ref vbase.ProjectRef, u *store.User, c vbase.Change, req conv.PageRequest, rreq review.PageRequest) (vbase.ChangeConv, error) {
+	var out vbase.ChangeConv
 	tx := c.Show.Tx
 	sub := landSubject(ref, tx)
 	out.CanComment = s.can(ctx, u, authz.ProjectComment, ref)
@@ -1432,7 +1379,7 @@ func (s *Server) loadConv(ctx context.Context, ref ProjectRef, u *store.User, c 
 	// Las referencias del motivo y de las notas del agente se registran una sola vez por cambio.
 	// Las de la historia subida desde git no: un `#3` de un mensaje viejo no comenta nada en el issue de hoy.
 	if !c.Show.Uploaded() {
-		_, _ = memo(s.cache, "refs:"+jigKey(ref.Project)+":"+strconv.FormatUint(tx, 10), forever, func() (struct{}, error) {
+		_, _ = memo(s.cache, "refs:"+s.llave(ctx, ref.Project)+":"+strconv.FormatUint(tx, 10), forever, func() (struct{}, error) {
 			return struct{}{}, s.conv.SyncSourceRefs(ctx, sub, c.Show.AgentSays.Motive+"\n\n"+c.NotesRaw)
 		})
 	}
@@ -1508,14 +1455,14 @@ func (s *Server) loadConv(ctx context.Context, ref ProjectRef, u *store.User, c 
 }
 
 // changeGrafts saca de la ficha del cambio (`show` de jig) los injertos que entraron como este @N y los que salieron de él.
-func changeGrafts(c Change) (into, out []trunks.Graft) {
+func changeGrafts(c vbase.Change) (into, out []trunks.Graft) {
 	return trunks.GraftsOfShow(trunks.Principal, c.Show.Tx, c.Show)
 }
 
 // mdPreview devuelve el HTML de un texto para la vista previa del editor.
-func (s *Server) mdPreview(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) mdPreview(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	// «texto» es como llama al suyo el formulario de una discusión nueva.
-	html := s.conv.RenderMarkdown(r.Context(), convProject(ref), firstNonEmpty(r.FormValue("body"), r.FormValue("texto")))
+	html := s.conv.RenderMarkdown(r.Context(), convProject(ref), vbase.FirstNonEmpty(r.FormValue("body"), r.FormValue("texto")))
 	if html == "" {
 		html = "<p class=\"mut\">Nada que mostrar todavía.</p>"
 	}
@@ -1526,23 +1473,8 @@ func (s *Server) mdPreview(w http.ResponseWriter, r *http.Request, ref ProjectRe
 
 // ---------- tronco con etiquetas ----------
 
-// TrunkExtra es lo que jighub añade a cada fila del tronco y al filtro de la página.
-type TrunkExtra struct {
-	Labels   map[uint64][]labels.Label
-	Comments map[uint64]int
-	Review   map[uint64]review.Summary
-	Query    string   // lo que escribió la persona
-	Wanted   []string // etiquetas del filtro
-	Unknown  []string // etiquetas del filtro que no existen
-	Problem  string   // por qué no se pudo leer la búsqueda
-	Cut      uint64   // no nulo: esta página solo miró los cambios posteriores a este @N
-	All      []labels.Label
-	Markers  map[uint64][]ui.MarkerChip // marcadores que apuntan a cada @N (troncos.go)
-	Refs     []md.Autolink              // referencias automáticas de los motivos
-}
-
 // loadTrunkFiltered lista el tronco aplicando `etiqueta:x` y `agente:y` de la búsqueda, y le añade etiquetas, comentarios y revisión.
-func (s *Server) loadTrunkFiltered(ctx context.Context, ref ProjectRef, u *store.User, st Status, to uint64, agent, rawQ string, extra []int64) (TrunkPage, error) {
+func (s *Server) loadTrunkFiltered(ctx context.Context, ref vbase.ProjectRef, u *store.User, st vbase.Status, to uint64, agent, rawQ string, extra []int64) (vbase.TrunkPage, error) {
 	q := labels.ParseQuery(rawQ)
 	if q.Agent != "" {
 		agent = q.Agent
@@ -1552,7 +1484,7 @@ func (s *Server) loadTrunkFiltered(ctx context.Context, ref ProjectRef, u *store
 	if len(q.Labels) > 0 {
 		keys, unk, err := s.labels.Filter(ctx, convProject(ref), "land", q.Labels)
 		if err != nil {
-			return TrunkPage{}, err
+			return vbase.TrunkPage{}, err
 		}
 		unknown = unk
 		only = []int64{}
@@ -1565,11 +1497,11 @@ func (s *Server) loadTrunkFiltered(ctx context.Context, ref ProjectRef, u *store
 	only = intersectTxs(only, extra)                                                         // filtros de tarea y ruta (tronco_vivo.go)
 	text, only, badReview, reviewCut, err := s.trunkByReview(ctx, ref, st, to, q.Text, only) // revisión:x (tronco_revision.go)
 	if err != nil {
-		return TrunkPage{}, err
+		return vbase.TrunkPage{}, err
 	}
 	only, problem, cut, err := s.trunkByMotive(ctx, ref, st, to, agent, text, only) // palabras, fechas… (cambios_global.go)
 	if err != nil {
-		return TrunkPage{}, err
+		return vbase.TrunkPage{}, err
 	}
 	if badReview != "" {
 		problem = badReview
@@ -1585,7 +1517,7 @@ func (s *Server) loadTrunkFiltered(ctx context.Context, ref ProjectRef, u *store
 		cut = 0
 	}
 	tp.Agent = agent
-	tp.X = TrunkExtra{Query: strings.TrimSpace(rawQ), Wanted: q.Labels, Unknown: unknown, Problem: problem, Cut: cut}
+	tp.X = vbase.TrunkExtra{Query: strings.TrimSpace(rawQ), Wanted: q.Labels, Unknown: unknown, Problem: problem, Cut: cut}
 	if tp.X.All, err = s.labels.Effective(ctx, convProject(ref)); err != nil {
 		return tp, err
 	}
@@ -1621,38 +1553,11 @@ func (s *Server) loadTrunkFiltered(ctx context.Context, ref ProjectRef, u *store
 	return tp, nil
 }
 
-// HistoryVM es el dato de la página del historial de un comentario.
-type HistoryVM struct {
-	Page
-	Revisions   []conv.Revision
-	Author      string
-	Description bool
-	Deleted     bool // no hay versión vigente
-	Hidden      bool // oculto por moderación: aquí solo llega quien modera
-	Withheld    bool // quien mira no puede leer el texto anterior (conv.ReadsVersions): sin contenido
-	EditedAt    time.Time
-	DeletedBy   string
-	DeletedAt   time.Time
-	Back        string
-	Where       string // dónde está la versión vigente: «el issue»
-	BackLabel   string
-	Purged      bool                    // lo borrado ya se eliminó: no queda texto
-	CanPurge    bool                    // quien mira puede eliminar versiones
-	Kept        bool                    // es de quien mira y algo no lo puede eliminar por ahora (conv.PurgeRight)
-	Right       conv.PurgeRight         // qué versiones puede eliminar (Allows)
-	Pending     map[string]PendingPurge // eliminaciones pedidas, por objetivo (conv.VersionTarget)
-	Comment     uuid.UUID
-	ReportHref  string // es de quien mira y otra persona lo tocó: reportarlo
-	Ask         string // a dónde preguntar por ello (askAbout)
-	Transferred bool   // llegó de otro proyecto: allí quedan las versiones de antes del traslado
-	Action      string // prefijo del formulario de cada versión
-}
-
 // ---------- en vivo ----------
 
 // pulse avisa a quien mire un cambio de que su conversación, etiquetas o revisión cambiaron. Es una señal del Bus (la misma
 // capa que usan Enjambre y Para mirar); sin Bus no hace nada y las páginas siguen funcionando al recargar.
-func (s *Server) pulse(ref ProjectRef, kind string, tx uint64) {
+func (s *Server) pulse(ref vbase.ProjectRef, kind string, tx uint64) {
 	if s.vivo.bus != nil && tx > 0 {
 		s.vivo.bus.Send(live.Signal{Project: ref.Project.ID, Kind: kind, Tx: tx})
 	}
@@ -1661,7 +1566,7 @@ func (s *Server) pulse(ref ProjectRef, kind string, tx uint64) {
 // pulseWrite señala el cambio tocado por una escritura: la ruta trae el @N (`cambio/{tx}/...`) o el id de un comentario o de
 // una revisión, de los que sale su sujeto. Solo los lands tienen página viva; las señales de otros sujetos llevan su tipo
 // (`conversacion:issue`) para que Issues y Propuestas escuchen las suyas.
-func (s *Server) pulseWrite(r *http.Request, ref ProjectRef) {
+func (s *Server) pulseWrite(r *http.Request, ref vbase.ProjectRef) {
 	if s.vivo.bus == nil || r.Method != http.MethodPost || strings.HasSuffix(r.URL.Path, "/visto") || r.Header.Get(quietHeader) != "" { // lo visto y los borradores de una revisión son personales: no avisan a nadie
 		return
 	}
@@ -1706,7 +1611,7 @@ var liveKinds = map[string]bool{"incidente": true, "incidente-cerrado": true, "r
 // changeLive es el flujo SSE de la página de un cambio: avisa cuando cambia su conversación (de jighub), su estado respecto
 // al verde, su reversión o sus notas de revisión (de jig). No lleva textos: la página se vuelve a pedir y decide jighub qué
 // puede ver cada quien. Las señales llegan del Bus que alimenta el Watcher con los `events` de jig.
-func (s *Server) changeLive(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) changeLive(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	tx, ok := parseTx(r)
 	if !ok || !s.landExists(r.Context(), ref, tx) {
 		s.notFound(w, r)
@@ -1725,8 +1630,8 @@ func (s *Server) changeLive(w http.ResponseWriter, r *http.Request, ref ProjectR
 
 // liveObject es el flujo de un objeto que solo cambia con su conversación (una discusión). La ficha de un issue y la de una
 // propuesta tienen el suyo (issueLive, propLive).
-func (s *Server) liveObject(kind string) func(http.ResponseWriter, *http.Request, ProjectRef, *store.User) {
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) liveObject(kind string) func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 		n, err := strconv.ParseUint(r.PathValue("n"), 10, 64)
 		if err != nil || n == 0 {
 			s.notFound(w, r)
@@ -1738,7 +1643,7 @@ func (s *Server) liveObject(kind string) func(http.ResponseWriter, *http.Request
 
 // streamLive escribe el flujo SSE de un objeto: un mensaje `{tipo, tx}` (sin nombre, como pide vivo-sse) cuando llega una señal de `kind` con su número,
 // cuando cambia lo que mide state (si no es nil) o cuando accept (si no es nil) acepta una señal de otro tipo.
-func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, ref ProjectRef, kind string, n uint64, state func(context.Context) string, accept func(live.Signal) bool) {
+func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, kind string, n uint64, state func(context.Context) string, accept func(live.Signal) bool) {
 	if s.vivo.bus == nil {
 		http.Error(w, "la capa en vivo no está conectada", http.StatusServiceUnavailable)
 		return
@@ -1780,24 +1685,24 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, ref ProjectR
 	check := time.NewTicker(s.streams.ttl() + 100*time.Millisecond) // sin señales también se nota que perdió el permiso
 	defer check.Stop()
 	view := s.liveView(r, ref.Project)
-	view.allowed() // lo que era al conectar: si deja de ser del proyecto, se corta
+	view.Allowed() // lo que era al conectar: si deja de ser del proyecto, se corta
 	for {
 		select {
 		case <-ctx.Done():
 			s.bye(w, fl.Flush)
 			return
 		case <-check.C:
-			if !view.allowed() {
+			if !view.Allowed() {
 				return
 			}
 		case <-beat.C:
-			if !view.allowed() {
+			if !view.Allowed() {
 				return
 			}
 			fmt.Fprint(w, ": latido\n\n")
 			fl.Flush()
 		case sg := <-ch:
-			if !view.allowed() {
+			if !view.Allowed() {
 				return
 			}
 			switch {

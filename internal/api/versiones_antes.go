@@ -29,9 +29,9 @@ func (a *API) relMilestones() releases.MilestoneSource {
 	return a.iss.Issues
 }
 
-// relReadyLine pregunta por el tronco del que sale un borrador; de una publicada no hace falta.
+// relReadyLine pregunta por el tronco del que sale la versión; de una publicada de principal no hace falta.
 func (a *API) relReadyLine(ctx context.Context, p store.Project, rel releases.Release) releases.ReadyLine {
-	if !rel.Draft {
+	if !rel.Draft && rel.OnPrincipal() {
 		return releases.ReadyLine{}
 	}
 	if rel.OnPrincipal() {
@@ -42,7 +42,14 @@ func (a *API) relReadyLine(ctx context.Context, p store.Project, rel releases.Re
 	}
 	all, err := a.rel.Trunks.Infos(ctx, p)
 	if t, ok := all[releases.TrunkName(rel.Trunk)]; err == nil && ok {
-		return releases.LineOfTrunk(t)
+		line := releases.LineOfTrunk(t)
+		if !rel.Draft {
+			if line.Newer, err = a.rel.Rels.HasNewerOnTrunk(ctx, p, rel); err != nil {
+				slog.WarnContext(ctx, "api: sin saber si salió otra versión del mismo tronco", "proyecto", p.Slug, "error", err)
+				return releases.ReadyLine{}
+			}
+		}
+		return line
 	}
 	return releases.ReadyLine{}
 }

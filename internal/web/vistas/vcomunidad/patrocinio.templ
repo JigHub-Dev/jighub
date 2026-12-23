@@ -1,0 +1,287 @@
+package vcomunidad
+
+import (
+	"jighub/internal/web/ui"
+	"strconv"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// simulatedNotice es el aviso fijo de todo lo de patrocinio: no se paga nada.
+templ simulatedNotice() {
+	<div class="simulado" role="note">
+		@ui.Icon("info")
+		<p>
+			<b>Patrocinio simulado.</b>
+			Aquí no se paga nada: el proveedor de pruebas solo registra el compromiso y no mueve dinero. No te pedimos tarjeta ni datos de pago. El pago real todavía no existe.
+		</p>
+	</div>
+}
+
+templ simulatedPill() {
+	@ui.PillIcon("aviso", "info", "simulado")
+}
+
+// sponsorList es la lista pública de patrocinadores: nombra a quien eligió ser público y solo cuenta a los anónimos.
+templ sponsorList(l vbase.SponsorListVM) {
+	if l.Total == 0 {
+		<p class="mut">Todavía no hay compromisos.</p>
+	} else {
+		<ul class="lista-simple" role="list">
+			for _, n := range l.Named {
+				<li>
+					<a href={ templ.SafeURL("/u/" + n.Handle) }>{ n.Name }</a>
+					<small class="datos-linea">
+						if n.Tier != "" {
+							<span>{ n.Tier }</span>
+						}
+						@ui.TimeEl(n.Since)
+					</small>
+				</li>
+			}
+			if l.Anonymous > 0 {
+				<li class="mut">
+					if len(l.Named) > 0 {
+						y { vbase.CountLabel(l.Anonymous, "patrocinador anónimo", "patrocinadores anónimos") }
+					} else {
+						{ vbase.CountLabel(l.Anonymous, "patrocinador anónimo", "patrocinadores anónimos") }
+					}
+				</li>
+			}
+		</ul>
+	}
+}
+
+// sponsorBox es la sección «Patrocinadores» de un perfil.
+templ sponsorBox(b *vbase.SponsorBoxVM) {
+	<section class="seccion" aria-labelledby="pat-t">
+		<h2 id="pat-t">Patrocinadores @simulatedPill()</h2>
+		<p class="mut">Compromisos simulados: no se movió dinero.</p>
+		@sponsorList(b.List)
+	</section>
+}
+
+templ SponsorPageT(vm SponsorPageVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Patrocinar a { vm.Name }</h1>
+					<p><a href={ templ.SafeURL(vm.ProfileHref) }>{ vm.Handle }</a></p>
+				</div>
+				if vm.ManageHref != "" {
+					<div class="pagina-acciones">
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Gestionar esta página", Href: vm.ManageHref, Icon: "ajustes", Small: true})
+					</div>
+				}
+			</header>
+			@simulatedNotice()
+			if vm.Headline != "" {
+				<p class="patrocinio-titular">{ vm.Headline }</p>
+			}
+			if vm.Body != "" {
+				<p class="patrocinio-texto">{ vm.Body }</p>
+			}
+			if vm.Mine != nil {
+				<section class="seccion patrocinio-mio" aria-labelledby="mio-t">
+					<h2 id="mio-t">Tu compromiso @simulatedPill()</h2>
+					<p>
+						{ vm.Mine.Amount } { vm.Mine.Period }
+						if vm.Mine.Tier != "" {
+							· nivel { vm.Mine.Tier }
+						}
+						· { vm.Mine.Privacy } · desde @ui.TimeEl(vm.Mine.Since)
+						<span>. Si registras otro, reemplaza a este.</span>
+					</p>
+					<form method="post" action={ templ.SafeURL("/ajustes/patrocinio/" + vm.Mine.ID + "/cancelar") }>
+						<input type="hidden" name="volver" value={ vm.Action }/>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cancelar mi compromiso", Type: "submit", Small: true})
+					</form>
+				</section>
+			}
+			if vm.CanSponsor {
+				<form class="form patrocinio-form" method="post" action={ templ.SafeURL(vm.Action) }>
+					<fieldset>
+						<legend>Nivel</legend>
+						for i, t := range vm.Tiers {
+							<label class="marca-fila">
+								<input type="radio" name="nivel" value={ t.ID } checked?={ i == 0 }/>
+								<span><b>{ t.Name }</b> · { t.Amount } <small class="mut">{ t.Description }</small></span>
+							</label>
+						}
+						<label class="marca-fila">
+							<input type="radio" name="nivel" value="otro" checked?={ len(vm.Tiers) == 0 }/>
+							<span>Otro monto</span>
+						</label>
+						@ui.TextInput(ui.FieldProps{ID: "monto", Name: "monto", Label: "Monto en " + vm.Currency, Optional: true, Hint: "Solo si eliges «Otro monto». Un número, por ejemplo 12,50."})
+					</fieldset>
+					<fieldset>
+						<legend>Periodicidad</legend>
+						<label class="marca-fila"><input type="radio" name="periodicidad" value="mensual" checked/> <span>Cada mes</span></label>
+						<label class="marca-fila"><input type="radio" name="periodicidad" value="anual"/> <span>Cada año</span></label>
+						<label class="marca-fila"><input type="radio" name="periodicidad" value="unica"/> <span>Una sola vez</span></label>
+					</fieldset>
+					<fieldset>
+						<legend>Privacidad</legend>
+						<label class="marca-fila"><input type="radio" name="privacidad" value="publico" checked/> <span>Público: aparezco en la lista de patrocinadores</span></label>
+						<label class="marca-fila"><input type="radio" name="privacidad" value="anonimo"/> <span>Anónimo: solo cuenta en el total; quien recibe sí me ve</span></label>
+					</fieldset>
+					@ui.TextArea(ui.FieldProps{ID: "mensaje", Name: "mensaje", Label: "Mensaje", Optional: true, Rows: 2, Hint: "Hasta 280 caracteres. Lo ve quien recibe."})
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Registrar compromiso simulado", Type: "submit"})
+						<span class="mut">No se cobra nada.</span>
+					</div>
+				</form>
+			} else if vm.Why != "" {
+				if len(vm.Tiers) > 0 {
+					<section class="seccion" aria-labelledby="niv-t">
+						<h2 id="niv-t">Niveles</h2>
+						<ul class="lista-simple" role="list">
+							for _, t := range vm.Tiers {
+								<li>
+									<span><b>{ t.Name }</b> · { t.Amount }</span>
+									if t.Description != "" {
+										<small>{ t.Description }</small>
+									}
+								</li>
+							}
+						</ul>
+					</section>
+				}
+				if !vm.LoggedIn {
+					@ui.EmptyState("Entra para registrar un compromiso", vm.Why, loginAction())
+				} else {
+					@ui.Flash("info", vm.Why)
+				}
+			}
+			<section class="seccion" aria-labelledby="pats-t">
+				<h2 id="pats-t">Patrocinadores</h2>
+				@sponsorList(vm.List)
+			</section>
+		</div>
+	}
+}
+
+templ loginAction() {
+	@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Entrar", Href: "/entrar", Icon: "log-in"})
+}
+
+templ sponsorRows(rows []SponsorRowVM, mine bool) {
+	<ul class="filas" role="list">
+		for _, r := range rows {
+			<li class="fila">
+				<div class="fila-id">
+					<div>
+						if r.WhoHref != "" {
+							<b><a href={ templ.SafeURL(r.WhoHref) }>{ r.Who }</a></b>
+						} else {
+							<b>{ r.Who }</b>
+						}
+						<small>
+							if r.Tier != "" {
+								{ r.Tier } ·
+							}
+							{ r.Amount } { r.Period } · { r.Privacy }
+							if r.Message != "" {
+								· «{ r.Message }»
+							}
+						</small>
+					</div>
+				</div>
+				<div class="fila-datos">
+					if r.Cancelled {
+						<span class="mut">cancelado</span>
+					} else if r.Simulated {
+						@simulatedPill()
+					}
+					@ui.TimeEl(r.At)
+				</div>
+				if mine && r.Simulated && !r.Cancelled {
+					<div class="fila-acciones">
+						<form method="post" action={ templ.SafeURL("/ajustes/patrocinio/" + r.ID + "/cancelar") }>
+							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Type: "submit", Small: true})
+						</form>
+					</div>
+				}
+			</li>
+		}
+	</ul>
+}
+
+templ SponsorSettingsPage(vm SponsorSettingsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			if vm.Org != nil {
+				@vbase.OrgHeader(*vm.Org, "Patrocinio", "Activa la página para que otras personas registren un compromiso con la organización.")
+				if vm.Active {
+					<p>
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver la página pública", Href: vm.PublicHref, Icon: "globe", Small: true})
+					</p>
+				}
+			} else {
+				<header class="pagina-cab">
+					<div>
+						<h1>Patrocinio</h1>
+						<p>Activa { vm.Owner } para que otras personas registren un compromiso, o gestiona los que tú hiciste.</p>
+						@vbase.ScreenHelp("patrocinio")
+					</div>
+					if vm.Active {
+						<div class="pagina-acciones">
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver la página pública", Href: vm.PublicHref, Icon: "globe", Small: true})
+						</div>
+					}
+				</header>
+				@vbase.SettingsTabs("patrocinio")
+			}
+			@simulatedNotice()
+			<form class="form patrocinio-form" method="post" action={ templ.SafeURL(vm.Action) }>
+				if vm.OrgPrivate {
+					<p class="mut">Esta organización es privada: puedes preparar la página, pero no activarla.</p>
+				} else {
+					<label class="marca-fila"><input type="checkbox" name="activa" checked?={ vm.Active }/> <span>Página activa: aparece el botón «Patrocinar» y se aceptan compromisos simulados</span></label>
+				}
+				@ui.TextInput(ui.FieldProps{ID: "titular", Name: "titular", Label: "Titular", Value: vm.Headline, Optional: true, Hint: "Una frase, hasta 120 caracteres."})
+				@ui.TextArea(ui.FieldProps{ID: "texto", Name: "texto", Label: "Texto", Value: vm.Body, Optional: true, Rows: 5, Hint: "Qué haces y en qué ayudaría. Hasta 2000 caracteres."})
+				<label class="campo-fila">
+					<span>Moneda</span>
+					<select name="moneda">
+						for _, c := range vm.Currencies {
+							<option value={ c } selected?={ c == vm.Currency }>{ c }</option>
+						}
+					</select>
+				</label>
+				<fieldset>
+					<legend>Niveles</legend>
+					<p class="mut">Cada nivel lleva un nombre y un monto sugerido; quien patrocina puede elegir otro monto. Hasta 6 niveles. Para quitar uno, vacía su nombre y su monto.</p>
+					for _, r := range vm.Rows {
+						<div class="nivel-fila" role="group" aria-label={ "Nivel " + strconv.Itoa(r.N+1) }>
+							@ui.TextInput(ui.FieldProps{ID: "nn" + strconv.Itoa(r.N), Name: "nivel_nombre_" + strconv.Itoa(r.N), Label: "Nombre", Value: r.Name, Optional: true})
+							@ui.TextInput(ui.FieldProps{ID: "nm" + strconv.Itoa(r.N), Name: "nivel_monto_" + strconv.Itoa(r.N), Label: "Monto", Value: r.Amount, Optional: true, Placeholder: "5,00"})
+							@ui.TextInput(ui.FieldProps{ID: "nd" + strconv.Itoa(r.N), Name: "nivel_desc_" + strconv.Itoa(r.N), Label: "Descripción", Value: r.Description, Optional: true})
+						</div>
+					}
+				</fieldset>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit"})
+				</div>
+			</form>
+			<section class="seccion" aria-labelledby="rec-t">
+				<h2 id="rec-t">Quienes patrocinan { vm.Owner }</h2>
+				if len(vm.Received) == 0 {
+					<p class="mut">Todavía no hay compromisos. Los anónimos solo se ven aquí, con su nombre, para ti.</p>
+				} else {
+					@sponsorRows(vm.Received, false)
+				}
+			</section>
+			if !vm.IsOrg {
+				<section class="seccion" aria-labelledby="hec-t">
+					<h2 id="hec-t">Compromisos que hice</h2>
+					if len(vm.Made) == 0 {
+						<p class="mut">Todavía no te comprometiste con nadie. El botón «Patrocinar» está en los perfiles y en las portadas de proyectos con página activa.</p>
+					} else {
+						@sponsorRows(vm.Made, true)
+					}
+				</section>
+			}
+		</div>
+	}
+}

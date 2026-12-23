@@ -1,0 +1,58 @@
+package vbase
+
+import (
+	"strings"
+
+	"jighub/internal/vistazo"
+	"jighub/internal/web/ui"
+)
+
+// swarmVistazo va antes que todo lo demás del Enjambre: lo atascado y lo que espera a una persona. Si no se pudo leer algo,
+// lo dice: una lista vacía a medias no es «todo en orden».
+templ SwarmVistazo(v vistazo.View) {
+	if len(v.Stuck) > 0 {
+		@vistaPanel(vistaTitle("Atascado", len(v.Stuck)), v.Stuck)
+	}
+	if len(v.Waiting) > 0 {
+		@vistaPanel(vistaTitle("Espera a una persona", len(v.Waiting)), v.Waiting)
+	}
+	if len(v.Missing) > 0 {
+		<p class="mut">No pudimos leer { strings.Join(v.Missing, ", ") }: aquí puede faltar algo.</p>
+	} else if len(v.Stuck)+len(v.Waiting) == 0 {
+		<p class="mut">Nada atascado ni esperando a una persona.</p>
+	}
+}
+
+templ vistaPanel(title string, items []vistazo.Item) {
+	@ui.Panel(ui.PanelProps{Title: title}) {
+		<ul class="lista-agentes" role="list">
+			for _, i := range items {
+				<li>
+					<div class="agente-fila">
+						@vistaMarca(i.Kind)
+						if strings.Contains(i.Agent, ", ") {
+							<span class="mono">{ ui.NombreVisible(i.Agent) }</span>
+						} else if i.Agent != "" {
+							@ui.Agent(i.Agent)
+						}
+						if !i.Since.IsZero() {
+							@ui.TimeEl(i.Since)
+						}
+					</div>
+					<p class="sub-hecho">
+						if i.Path != "" {
+							<a href={ templ.SafeURL(i.Path) }>{ i.Title }</a>
+						} else {
+							<span>{ i.Title }</span>
+						}
+					</p>
+				</li>
+			}
+		</ul>
+	}
+}
+
+templ vistaMarca(k vistazo.Kind) {
+	{{ kind, icon := vistaPill(k) }}
+	@ui.PillIcon(kind, icon, k.Label())
+}

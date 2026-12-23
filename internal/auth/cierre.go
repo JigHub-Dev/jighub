@@ -58,7 +58,11 @@ func cutCredentials(ctx context.Context, tx pgx.Tx, who, by *uuid.UUID, reason s
 	if _, err = tx.Exec(ctx, `DELETE FROM oauth_codes WHERE user_id IN `+cuentas, who); err != nil {
 		return n, err
 	}
-	_, err = tx.Exec(ctx, `UPDATE device_codes SET state = 'denied' WHERE state = 'approved' AND decided_by IN `+cuentas, who)
+	if _, err = tx.Exec(ctx, `UPDATE device_codes SET state = 'denied' WHERE state = 'approved' AND decided_by IN `+cuentas, who); err != nil {
+		return n, err
+	}
+	// Son todos sus accesos a la vez: también se corta en jigd lo ya firmado (internal/cortejigd).
+	_, err = tx.Exec(ctx, `INSERT INTO jigd_cortes (sub) SELECT handle FROM users WHERE id IN `+cuentas, who)
 	return n, err
 }
 

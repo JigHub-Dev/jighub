@@ -19,6 +19,8 @@ import (
 	"jighub/internal/secreports"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 func init() {
@@ -34,16 +36,8 @@ func init() {
 		p.HandleFunc("POST "+base+"/{id}/retirar", s.project(s.writer(authz.ProjectSettings, s.secReportWithdraw)))
 		p.HandleFunc("POST "+base+"/{id}/borrar", s.project(s.writer(authz.ProjectSettings, s.secReportDelete)))
 	})
-	auditLabels[audit.SecurityReportState] = "Cambió el estado de un reporte de seguridad"
-	auditLabels[audit.SecurityReportDeleted] = "Borró un reporte de seguridad"
-}
-
-// secTxValue es el valor del campo del cambio que arregla el fallo.
-func secTxValue(tx int64) string {
-	if tx <= 0 {
-		return ""
-	}
-	return "@" + strconv.FormatInt(tx, 10)
+	vbase.AuditLabels[audit.SecurityReportState] = "Cambió el estado de un reporte de seguridad"
+	vbase.AuditLabels[audit.SecurityReportDeleted] = "Borró un reporte de seguridad"
 }
 
 func (s *Server) secReports() *secreports.Service {
@@ -52,62 +46,18 @@ func (s *Server) secReports() *secreports.Service {
 	return r
 }
 
-func secReportsBase(ref ProjectRef) string { return ref.Base() + "/reportes-de-seguridad" }
+func secReportsBase(ref vbase.ProjectRef) string { return ref.Base() + "/reportes-de-seguridad" }
 
-func (s *Server) secWho(ctx context.Context, ref ProjectRef, u *store.User) secreports.Who {
+func (s *Server) secWho(ctx context.Context, ref vbase.ProjectRef, u *store.User) secreports.Who {
 	if u == nil {
 		return secreports.Who{}
 	}
 	return secreports.Who{ID: u.ID, Name: u.Handle, Maintainer: s.can(ctx, u, authz.ProjectSettings, ref)}
 }
 
-// secState es cómo se enseña cada estado.
-func secState(state string) (kind, icon, text string) {
-	switch state {
-	case secreports.Accepted:
-		return "aviso", "triangle-alert", "Aceptado"
-	case secreports.Dismissed:
-		return "neutro", "x", "Descartado"
-	case secreports.Published:
-		return "ok", "check", "Publicado"
-	}
-	return "peligro", "triangle-alert", "Sin revisar"
-}
-
-type secListVM struct {
-	Page
-	Base       string
-	Rows       []secreports.Report
-	Maintainer bool
-	CanReport  bool
-}
-
-type secNewVM struct {
-	Page
-	Base  string
-	Error string
-	In    secreports.Input
-}
-
-type secShowVM struct {
-	Page
-	Base       string
-	Report     secreports.Report
-	Messages   []secreports.Message
-	Maintainer bool
-}
-
-// TxHref es el cambio que arregla el fallo, o vacío.
-func (vm secShowVM) TxHref() string {
-	if vm.Report.Advisory.FixedTx == 0 {
-		return ""
-	}
-	return vm.Proj.Base() + "/cambio/" + strconv.FormatInt(vm.Report.Advisory.FixedTx, 10)
-}
-
-func (s *Server) secReportPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, title string, crumbs ...Crumb) Page {
+func (s *Server) secReportPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, title string, crumbs ...vbase.Crumb) vbase.Page {
 	w.Header().Set("Cache-Control", "no-store") // lleva fallos sin arreglar: que no quede guardado
-	all := append([]Crumb{{Label: "Reportes de seguridad", Href: secReportsBase(ref)}}, crumbs...)
+	all := append([]vbase.Crumb{{Label: "Reportes de seguridad", Href: secReportsBase(ref)}}, crumbs...)
 	return s.lite(w, r, ref, u, "reportes-de-seguridad", title, all...)
 }
 
@@ -129,26 +79,26 @@ func (s *Server) secReportFail(w http.ResponseWriter, r *http.Request, err error
 	}
 }
 
-func (s *Server) secReportList(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) secReportList(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	who := s.secWho(r.Context(), ref, u)
 	rows, err := s.secReports().List(r.Context(), ref.Project.ID, who)
 	if err != nil {
 		s.secReportFail(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, secListView(secListVM{
+	s.render(w, r, http.StatusOK, vcodigo.SecListView(vcodigo.SecListVM{
 		Page: s.secReportPage(w, r, ref, u, "Reportes de seguridad"), Base: secReportsBase(ref),
-		Rows: rows, Maintainer: who.Maintainer, CanReport: u == nil || u.Kind != "agent",
+		Rows: rows, Maintainer: who.Maintainer, CanReport: u != nil && u.Kind != "agent",
 	}))
 }
 
-func (s *Server) secReportForm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, status int, in secreports.Input, problem string) {
-	s.render(w, r, status, secNewView(secNewVM{
-		Page: s.secReportPage(w, r, ref, u, "Reportar un fallo", Crumb{Label: "Reportar un fallo"}), Base: secReportsBase(ref), In: in, Error: problem,
+func (s *Server) secReportForm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, status int, in secreports.Input, problem string) {
+	s.render(w, r, status, vcodigo.SecNewView(vcodigo.SecNewVM{
+		Page: s.secReportPage(w, r, ref, u, "Reportar un fallo", vbase.Crumb{Label: "Reportar un fallo"}), Base: secReportsBase(ref), In: in, Error: problem,
 	}))
 }
 
-func (s *Server) secReportNew(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) secReportNew(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -160,7 +110,7 @@ func (s *Server) secReportNew(w http.ResponseWriter, r *http.Request, ref Projec
 	s.secReportForm(w, r, ref, u, http.StatusOK, secreports.Input{}, "")
 }
 
-func (s *Server) secReportCreate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) secReportCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if u.Kind == "agent" {
 		s.fail(w, r, http.StatusForbidden, "Los agentes no reportan fallos", "Pide a la persona que responde por ti que envíe el reporte.")
 		return
@@ -195,7 +145,7 @@ func (s *Server) secID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool)
 	return id, true
 }
 
-func (s *Server) secReportShow(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) secReportShow(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	id, ok := s.secID(w, r)
 	if !ok {
 		return
@@ -214,18 +164,18 @@ func (s *Server) secReportShow(w http.ResponseWriter, r *http.Request, ref Proje
 	if report.Private {
 		title = report.Title
 	}
-	s.render(w, r, http.StatusOK, secShowView(secShowVM{
-		Page: s.secReportPage(w, r, ref, u, title, Crumb{Label: title}), Base: secReportsBase(ref),
+	s.render(w, r, http.StatusOK, vcodigo.SecShowView(vcodigo.SecShowVM{
+		Page: s.secReportPage(w, r, ref, u, title, vbase.Crumb{Label: title}), Base: secReportsBase(ref),
 		Report: report, Messages: msgs, Maintainer: who.Maintainer,
 	}))
 }
 
-func (s *Server) secBack(w http.ResponseWriter, r *http.Request, ref ProjectRef, id uuid.UUID, msg string) {
+func (s *Server) secBack(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, id uuid.UUID, msg string) {
 	s.avisoSet(w, "ok", msg)
 	http.Redirect(w, r, secReportsBase(ref)+"/"+id.String(), http.StatusSeeOther)
 }
 
-func (s *Server) secReportReply(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) secReportReply(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	id, ok := s.secID(w, r)
 	if !ok {
 		return
@@ -244,7 +194,7 @@ func (s *Server) secReportReply(w http.ResponseWriter, r *http.Request, ref Proj
 	s.secBack(w, r, ref, id, "Mensaje enviado.")
 }
 
-func (s *Server) secReportState(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) secReportState(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	id, ok := s.secID(w, r)
 	if !ok {
 		return
@@ -265,7 +215,7 @@ func (s *Server) secReportState(w http.ResponseWriter, r *http.Request, ref Proj
 	s.secBack(w, r, ref, id, "Estado cambiado.")
 }
 
-func (s *Server) secReportPublish(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) secReportPublish(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	id, ok := s.secID(w, r)
 	if !ok {
 		return
@@ -288,7 +238,7 @@ func (s *Server) secReportPublish(w http.ResponseWriter, r *http.Request, ref Pr
 	s.secBack(w, r, ref, id, "Aviso publicado.")
 }
 
-func (s *Server) secReportWithdraw(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) secReportWithdraw(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	id, ok := s.secID(w, r)
 	if !ok {
 		return
@@ -302,7 +252,7 @@ func (s *Server) secReportWithdraw(w http.ResponseWriter, r *http.Request, ref P
 	s.secBack(w, r, ref, id, "Aviso retirado.")
 }
 
-func (s *Server) secReportDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) secReportDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	id, ok := s.secID(w, r)
 	if !ok {
 		return
@@ -321,7 +271,7 @@ func (s *Server) secReportDelete(w http.ResponseWriter, r *http.Request, ref Pro
 }
 
 // secAudit anota quién hizo qué, sin nada de lo escrito: la auditoría la lee más gente que el reporte.
-func (s *Server) secAudit(r *http.Request, ref ProjectRef, u store.User, action string, id uuid.UUID, state string) {
+func (s *Server) secAudit(r *http.Request, ref vbase.ProjectRef, u store.User, action string, id uuid.UUID, state string) {
 	detail := map[string]any{"proyecto": ref.Project.Slug}
 	if state != "" {
 		detail["estado"] = state
@@ -330,7 +280,7 @@ func (s *Server) secAudit(r *http.Request, ref ProjectRef, u store.User, action 
 		IP: clientIP(r), Detail: detail}.By(authz.ActorOf(u)))
 }
 
-func (s *Server) secMaintainers(r *http.Request, ref ProjectRef) []uuid.UUID {
+func (s *Server) secMaintainers(r *http.Request, ref vbase.ProjectRef) []uuid.UUID {
 	ids, err := secreports.Maintainers(r.Context(), s.q, s.authz, ref.Project)
 	if err != nil {
 		s.logErr(r, err)
@@ -339,7 +289,7 @@ func (s *Server) secMaintainers(r *http.Request, ref ProjectRef) []uuid.UUID {
 }
 
 // secNotify deja el aviso en la bandeja de cada destinatario salvo quien lo causó. Un fallo no deshace lo ya guardado.
-func (s *Server) secNotify(r *http.Request, ref ProjectRef, id, except uuid.UUID, targets []uuid.UUID, what string) {
+func (s *Server) secNotify(r *http.Request, ref vbase.ProjectRef, id, except uuid.UUID, targets []uuid.UUID, what string) {
 	full := ui.FullName(ref.Org.Slug, ref.Project.Slug)
 	if err := secreports.Notify(r.Context(), s.q, ref.Project, full, id, except, targets, what); err != nil {
 		s.logErr(r, err)

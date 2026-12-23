@@ -12,6 +12,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Filtros guardados de un proyecto (docs/diseno/FILTROS-GUARDADOS.md): la barra de la lista de issues y su pantalla. s.project y
@@ -53,25 +54,16 @@ func (s *Server) routesFilters(p *http.ServeMux) {
 	p.HandleFunc("POST "+b+"/{id}/aviso", s.project(s.writer(authz.ProjectRead, s.filterAlertSet)))
 }
 
-// FiltersVM es el dato de la pantalla de filtros guardados.
-type FiltersVM struct {
-	Page
-	Base       string // /org/proyecto/filtros
-	IssuesBase string
-	Who        issues.FilterUser
-	Filters    []issues.SavedFilter
-}
-
-func (s *Server) filterUser(ctx context.Context, u *store.User, ref ProjectRef) issues.FilterUser {
+func (s *Server) filterUser(ctx context.Context, u *store.User, ref vbase.ProjectRef) issues.FilterUser {
 	if u == nil {
 		return issues.FilterUser{}
 	}
 	return issues.FilterUser{ID: u.ID, Name: u.Handle, Triage: s.can(ctx, u, authz.ProjectLand, ref)}
 }
 
-func (s *Server) filtersPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) filtersPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.issuePage0(ctx, ref, u, "Filtros guardados", Crumb{Label: "Filtros guardados"})
+	pg, err := s.issuePage0(ctx, ref, u, "Filtros guardados", vbase.Crumb{Label: "Filtros guardados"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -80,12 +72,12 @@ func (s *Server) filtersPage(w http.ResponseWriter, r *http.Request, ref Project
 	if kind, text := s.takeFlash(w, r); text != "" {
 		pg.Flash, pg.FlashKind = text, kind
 	}
-	vm := FiltersVM{Page: pg, Base: ref.Base() + "/filtros", IssuesBase: ref.Base() + "/issues", Who: s.filterUser(ctx, u, ref)}
+	vm := vbase.FiltersVM{Page: pg, Base: ref.Base() + "/filtros", IssuesBase: ref.Base() + "/issues", Who: s.filterUser(ctx, u, ref)}
 	if vm.Filters, err = s.issues.Filters(ctx, convProject(ref), vm.Who); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los filtros", err.Error())
 		return
 	}
-	s.render(w, r, http.StatusOK, filtersView(vm))
+	s.render(w, r, http.StatusOK, vbase.FiltersView(vm))
 }
 
 func filterFlash(ctx context.Context, err error) string {
@@ -114,7 +106,7 @@ func filterFlash(ctx context.Context, err error) string {
 }
 
 // filterBack vuelve a donde estaba el formulario (la lista o la pantalla de filtros), siempre dentro del proyecto.
-func (s *Server) filterBack(w http.ResponseWriter, r *http.Request, ref ProjectRef, code string) {
+func (s *Server) filterBack(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, code string) {
 	to := ref.Base() + "/filtros"
 	if v := r.FormValue("volver"); strings.HasPrefix(v, ref.Base()+"/") && !strings.ContainsAny(v, "\r\n") {
 		to = v
@@ -123,7 +115,7 @@ func (s *Server) filterBack(w http.ResponseWriter, r *http.Request, ref ProjectR
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
-func (s *Server) filterCreate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) filterCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx, p := r.Context(), convProject(ref)
 	who := s.filterUser(ctx, &u, ref)
 	f, err := s.issues.CreateFilter(ctx, p, who, issues.NewFilter{
@@ -149,7 +141,7 @@ func (s *Server) filterCreate(w http.ResponseWriter, r *http.Request, ref Projec
 }
 
 // filterChange aplica un cambio al filtro de la ruta.
-func (s *Server) filterChange(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, code string,
+func (s *Server) filterChange(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, code string,
 	do func(issues.FilterUser, uuid.UUID) error) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
@@ -163,7 +155,7 @@ func (s *Server) filterChange(w http.ResponseWriter, r *http.Request, ref Projec
 	s.filterBack(w, r, ref, code)
 }
 
-func (s *Server) filterEdit(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) filterEdit(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	name, search := r.FormValue("nombre"), r.FormValue("q")
 	s.filterChange(w, r, ref, u, "filtro-guardado", func(who issues.FilterUser, id uuid.UUID) error {
 		_, err := s.issues.UpdateFilter(r.Context(), convProject(ref), who, id, issues.FilterChange{Name: &name, Search: &search})
@@ -172,7 +164,7 @@ func (s *Server) filterEdit(w http.ResponseWriter, r *http.Request, ref ProjectR
 }
 
 // filterPin: campo accion = fijar | quitar.
-func (s *Server) filterPin(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) filterPin(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	pinned, code := true, "filtro-fijado"
 	if r.FormValue("accion") == "quitar" {
 		pinned, code = false, "filtro-suelto"
@@ -183,14 +175,14 @@ func (s *Server) filterPin(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	})
 }
 
-func (s *Server) filterDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) filterDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	s.filterChange(w, r, ref, u, "filtro-borrado", func(who issues.FilterUser, id uuid.UUID) error {
 		return s.issues.DeleteFilter(r.Context(), convProject(ref), who, authz.ActorOf(u), id)
 	})
 }
 
 // filterAlertSet: campo accion = activar | quitar.
-func (s *Server) filterAlertSet(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) filterAlertSet(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	on, code := r.FormValue("accion") != "quitar", "filtro-aviso-si"
 	if !on {
 		code = "filtro-aviso-no"
@@ -198,42 +190,4 @@ func (s *Server) filterAlertSet(w http.ResponseWriter, r *http.Request, ref Proj
 	s.filterChange(w, r, ref, u, code, func(who issues.FilterUser, id uuid.UUID) error {
 		return s.issues.SetFilterAlert(r.Context(), convProject(ref), who, id, on)
 	})
-}
-
-// shownFilters son los de la barra de la lista: los fijados y, si se está mirando uno sin fijar, ese.
-func shownFilters(all []issues.SavedFilter, q string) []issues.SavedFilter {
-	var out []issues.SavedFilter
-	for _, f := range all {
-		if f.Pinned || f.Search == q {
-			out = append(out, f)
-		}
-	}
-	return out
-}
-
-// savedAs dice si la búsqueda que se mira ya está guardada: entonces no se ofrece guardarla otra vez.
-func savedAs(all []issues.SavedFilter, q string) bool {
-	for _, f := range all {
-		if f.Search == q {
-			return true
-		}
-	}
-	return false
-}
-
-func filtersOf(all []issues.SavedFilter, shared bool) []issues.SavedFilter {
-	var out []issues.SavedFilter
-	for _, f := range all {
-		if f.Shared == shared {
-			out = append(out, f)
-		}
-	}
-	return out
-}
-
-func filterConfirm(f issues.SavedFilter) string {
-	if f.Shared {
-		return "¿Borrar «" + f.Name + "» para todo el proyecto? También se apagan sus avisos."
-	}
-	return "¿Borrar «" + f.Name + "»? También se apaga su aviso."
 }

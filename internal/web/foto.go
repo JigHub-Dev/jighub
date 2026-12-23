@@ -17,6 +17,7 @@ import (
 	"jighub/internal/quota"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // La foto de perfil: se sube, internal/avatar la recodifica y se sirve desde jighub por su huella (nunca de otro servidor).
@@ -74,8 +75,6 @@ func (s *Server) agentPhoto(w http.ResponseWriter, r *http.Request, _ store.User
 	s.savePhoto(w, r, c, a, base)
 }
 
-const photoUploadOff = "Subir foto está desactivado en esta instalación."
-
 // photoBodyLimit es lo que cabe en el envío de una foto: la imagen y los campos del recorte.
 const photoBodyLimit = avatar.MaxBytes + 64<<10
 
@@ -87,14 +86,6 @@ func isPhotoUpload(path string) bool {
 		return true
 	}
 	return (strings.HasPrefix(path, "/ajustes/agentes/") || strings.HasPrefix(path, "/orgs/")) && strings.Contains(path, "/agentes/") && strings.HasSuffix(path, "/foto")
-}
-
-type photoUploadKey struct{}
-
-// photoUploadOn dice a las plantillas si se puede subir foto (JIGHUB_FOTO_SUBIDA).
-func photoUploadOn(ctx context.Context) bool {
-	on, _ := ctx.Value(photoUploadKey{}).(bool)
-	return on
 }
 
 // savePhoto recibe la imagen (o la orden de quitarla) de la cuenta who y vuelve a back.
@@ -116,7 +107,7 @@ func (s *Server) savePhoto(w http.ResponseWriter, r *http.Request, c accounts.Ca
 		if errors.As(err, &big) {
 			msg = avatar.ErrSize.Error()
 			if !s.cfg.PhotoUpload {
-				msg = photoUploadOff
+				msg = vbase.PhotoUploadOff
 			}
 		}
 		s.finish(w, r, back, errString(msg), "")
@@ -132,7 +123,7 @@ func (s *Server) savePhoto(w http.ResponseWriter, r *http.Request, c accounts.Ca
 		return
 	}
 	if !s.cfg.PhotoUpload {
-		s.finish(w, r, back, errString(photoUploadOff), "")
+		s.finish(w, r, back, errString(vbase.PhotoUploadOff), "")
 		return
 	}
 	f, _, err := r.FormFile("foto")
@@ -191,7 +182,7 @@ func (s *Server) photoDone(w http.ResponseWriter, r *http.Request, back string, 
 // guarda unos segundos (quien cambia la suya la ve al momento; en otra réplica, al vencer).
 type photoIndex struct {
 	mu   sync.Mutex
-	at   time.Time
+	At   time.Time `json:"-"`
 	byID map[string]ui.Foto
 }
 
@@ -199,7 +190,7 @@ const photoTTL = 30 * time.Second
 
 func (p *photoIndex) drop() {
 	p.mu.Lock()
-	p.at = time.Time{}
+	p.At = time.Time{}
 	p.mu.Unlock()
 }
 
@@ -207,7 +198,7 @@ func (s *Server) photosNow(ctx context.Context) map[string]ui.Foto {
 	p := &s.photos
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.byID != nil && time.Since(p.at) < photoTTL {
+	if p.byID != nil && time.Since(p.At) < photoTTL {
 		return p.byID
 	}
 	rows, err := s.q.ListAvatarRefs(ctx)
@@ -219,15 +210,15 @@ func (s *Server) photosNow(ctx context.Context) map[string]ui.Foto {
 	for _, r := range rows {
 		m[strings.ToLower(r.Handle)] = ui.Foto{Hash: r.Hash, Agente: r.Kind == "agent"}
 	}
-	p.byID, p.at = m, time.Now()
+	p.byID, p.At = m, time.Now()
 	return m
 }
 
 // withPhotos deja a las plantillas y a las respuestas en JSON saber quién tiene foto. No consulta nada si nadie pregunta.
 func (s *Server) withPhotos(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := context.WithValue(r.Context(), photoUploadKey{}, s.cfg.PhotoUpload)
-		ctx = context.WithValue(ctx, issueImagesKey{}, s.cfg.IssueImages)
+		ctx := context.WithValue(r.Context(), vbase.PhotoUploadKey{}, s.cfg.PhotoUpload)
+		ctx = context.WithValue(ctx, vbase.IssueImagesKey{}, s.cfg.IssueImages)
 		var m map[string]ui.Foto
 		var once sync.Once
 		next.ServeHTTP(w, r.WithContext(ui.ConFotos(ctx, func(handle string) ui.Foto {

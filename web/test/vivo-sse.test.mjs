@@ -109,6 +109,21 @@ test('una ráfaga de señales se junta en una sola petición tras 300 ms', () =>
   assert.deepEqual(pedidos, ['vivo', 'vivo'])
 })
 
+test('las señales seguidas no aplazan la petición sin fin', () => {
+  const { v, reloj, fuentes, pedidos } = entorno()
+  v.conecta()
+  fuentes[0].abre()
+  for (let i = 0; i < 100; i++) {
+    fuentes[0].emite()
+    reloj.avanza(50)
+  }
+  assert.equal(pedidos.length, 2, 'una cada 2 s mientras no paran')
+  reloj.avanza(300)
+  assert.equal(pedidos.length, 3, 'y la última al parar')
+  reloj.avanza(5000)
+  assert.equal(pedidos.length, 3)
+})
+
 test('con la pestaña oculta no se pide; al volver a verse se refresca una vez', () => {
   const { v, doc, fuentes, pedidos, reloj } = entorno()
   v.conecta()

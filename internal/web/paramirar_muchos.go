@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 // «Para mirar» con muchos agentes (docs/NOTIFICACIONES.md, «Con muchos agentes»): lo que pide algo va delante y no se queda
@@ -38,8 +39,8 @@ func (s *Server) inboxRows(ctx context.Context, user uuid.UUID, withDone bool) (
 }
 
 // asksFirst pone delante de lo pendiente lo que pide algo; dentro de cada parte se conserva el orden.
-func asksFirst(items []InboxItem) {
-	rank := func(it InboxItem) int {
+func asksFirst(items []vrevision.InboxItem) {
+	rank := func(it vrevision.InboxItem) int {
 		switch {
 		case it.Done:
 			return 2
@@ -48,22 +49,22 @@ func asksFirst(items []InboxItem) {
 		}
 		return 0
 	}
-	slices.SortStableFunc(items, func(a, b InboxItem) int { return rank(a) - rank(b) })
+	slices.SortStableFunc(items, func(a, b vrevision.InboxItem) int { return rank(a) - rank(b) })
 }
 
 type foldKey struct {
-	kind, project string
-	informa       bool
+	kind, ProjectV string
+	informa        bool
 }
 
 // foldRepeated deja una fila por cada tanda de avisos pendientes del mismo tipo y proyecto (desde notify.GroupFrom): la primera,
 // que dice cuántos hay y lleva a verlos todos. keep es el aviso pedido en la dirección: no se pliega.
-func foldRepeated(items []InboxItem, keep string) []InboxItem {
-	agentOf := func(it InboxItem) string {
+func foldRepeated(items []vrevision.InboxItem, keep string) []vrevision.InboxItem {
+	agentOf := func(it vrevision.InboxItem) string {
 		by, _ := it.Detail["por"].(string)
 		return by
 	}
-	key := func(it InboxItem) (foldKey, bool) {
+	key := func(it vrevision.InboxItem) (foldKey, bool) {
 		return foldKey{it.Kind, it.Project, it.Informa}, !it.Done && notify.Groupable(it.Kind, agentOf(it))
 	}
 	agents := map[foldKey][]string{}
@@ -72,14 +73,14 @@ func foldRepeated(items []InboxItem, keep string) []InboxItem {
 			agents[k] = append(agents[k], agentOf(it))
 		}
 	}
-	out := make([]InboxItem, 0, len(items))
+	out := make([]vrevision.InboxItem, 0, len(items))
 	shown := map[foldKey]bool{}
 	for _, it := range items {
 		k, ok := key(it)
 		if n := len(agents[k]); ok && n >= notify.GroupFrom {
 			if !shown[k] {
 				shown[k] = true
-				it.More, it.MoreHref = n-1, inboxQuery(it.Group, it.Project, "")
+				it.More, it.MoreHref = n-1, vrevision.InboxQuery(it.Group, it.Project, "")
 				it.Title = notify.GroupTitle(it.Kind, n, agents[k]) + " · " + it.Title
 			} else if it.Key != keep {
 				continue

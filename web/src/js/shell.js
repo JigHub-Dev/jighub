@@ -2,6 +2,7 @@
 // Todo se engancha al documento (delegación), así sobrevive a los intercambios de htmx.
 import { muestraSecreto } from './secreto.js'
 import { anclaDeHash } from './ancla.js'
+import { enfocaError, errorTrasEnvio } from './navegacion.js'
 
 const $ = (s, r = document) => r.querySelector(s)
 const $$ = (s, r = document) => [...r.querySelectorAll(s)]
@@ -219,7 +220,7 @@ document.addEventListener('click', (e) => {
 
 // ---------- atajos ----------
 document.addEventListener('keydown', (e) => {
-  if (e.defaultPrevented) return
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
   if (e.key === 'Escape') {
     const d = (e.target.closest && e.target.closest(MENUS)) || $(MENUS)
     if (d) {
@@ -274,6 +275,8 @@ document.addEventListener('htmx:afterSettle', (e) => {
   montaIslas()
   limpiaIslas()
 })
+// Después del anterior, que al cambiar de ruta lleva el foco a #contenido.
+document.addEventListener('htmx:afterSettle', (e) => errorTrasEnvio(e, document))
 // Los sondeos marcados con data-pausa-oculta se detienen mientras la pestaña está en segundo plano, hay un menú de «Posponer»
 // abierto o una respuesta a medias (data-responder, como en islands/vivo-sse.js).
 document.addEventListener('htmx:beforeRequest', (e) => {
@@ -520,6 +523,7 @@ const arranque = () => {
   montaIslas()
   anotaVisita()
   cargaPorPagina()
+  enfocaError(document) // un envío sin boost recarga la página con sus errores
   new MutationObserver(() => (miraDiagramas(), miraCitas())).observe(H, { childList: true, subtree: true })
   miraDiagramas()
 }

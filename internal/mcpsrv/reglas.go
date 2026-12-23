@@ -17,7 +17,7 @@ import (
 func registerRules(srv *mcp.Server, s *session) {
 	add(srv, "list_automations", "Ver las reglas automáticas", "Las reglas automáticas de un proyecto: qué hacen, si están encendidas y por qué se apagaron. Pide project.settings.", true, s.listAutomations)
 	add(srv, "automation_log", "Registro de las reglas", "Qué regla hizo qué y en qué issue, de lo más nuevo a lo más viejo. Pide project.settings.", true, s.automationLog)
-	addCreate(srv, "create_automation", "Crear una regla automática", "Regla que, al pasar algo en los issues, asigna, mueve, etiqueta, archiva o avisa, con los permisos de este token como tope. Pide project.settings y lo que pediría hacerlo a mano.", s.createAutomation)
+	addCreate(srv, "create_automation", "Crear una regla automática", "Regla que, al pasar algo en los issues, asigna, mueve, etiqueta, archiva, avisa, pone plazo, suelta lo parado o encola (esto, solo personas), con los permisos de este token como tope. Pide project.settings y lo que pediría hacerlo a mano.", s.createAutomation)
 	add(srv, "preview_automation", "Probar una regla", "A qué issues afectaría hoy una regla, sin crearla: úsala antes de create_automation, con los mismos campos. Las de opened, fixed y closed enseñan lo de los últimos 30 días; al crearlas solo cuenta lo que pase después. Pide project.settings.", true, s.previewAutomation)
 	add(srv, "set_automation", "Pausar o encender una regla", "Pausa o enciende una regla; encenderla la deja a tu nombre y con el alcance de este token. Una regla no se edita: borra y crea otra.", false, s.setAutomation)
 	add(srv, "delete_automation", "Borrar una regla", "Borra una regla; lo que hizo se queda en el registro.", false, s.deleteAutomation)
@@ -37,14 +37,15 @@ type automationLogIn struct {
 type automationRuleIn struct {
 	Project  string `json:"project" jsonschema:"org/proyecto"`
 	Trigger  string `json:"trigger" jsonschema:"opened, labeled, fixed, closed o stale"`
-	Action   string `json:"action" jsonschema:"con opened, labeled o fixed: assign, move o label; con closed, además archive; con stale, solo notify"`
+	Action   string `json:"action" jsonschema:"con opened, labeled o fixed: assign, move o label; con labeled, además queue (cola de agentes; solo una persona la crea); con opened o labeled, además due (fecha límite a days días); con closed, assign, move, label o archive; con stale, notify o unassign (quita a los agentes asignados)"`
 	Label    string `json:"label,omitempty" jsonschema:"labeled: la etiqueta que dispara"`
 	AddLabel string `json:"add_label,omitempty" jsonschema:"label: la etiqueta que pone"`
 	Assignee string `json:"assignee,omitempty" jsonschema:"assign: persona o agente"`
 	Board    int    `json:"board,omitempty" jsonschema:"move y archive: número del tablero"`
 	Field    string `json:"field,omitempty" jsonschema:"move: campo de selección"`
 	Option   string `json:"option,omitempty" jsonschema:"move: opción del campo"`
-	Days     int    `json:"days,omitempty" jsonschema:"stale: días sin actividad"`
+	Days     int    `json:"days,omitempty" jsonschema:"stale: días sin actividad; due: días de plazo"`
+	Priority string `json:"priority,omitempty" jsonschema:"queue: alta, normal o baja"`
 }
 
 type automationCreateIn struct {
@@ -55,7 +56,7 @@ type automationCreateIn struct {
 // fields son los campos dichos de la regla, con el nombre que tienen en la API.
 func (in automationRuleIn) fields() map[string]any {
 	out := map[string]any{"trigger": in.Trigger, "action": in.Action}
-	for k, v := range map[string]string{"label": in.Label, "add_label": in.AddLabel, "assignee": in.Assignee, "field": in.Field, "option": in.Option} {
+	for k, v := range map[string]string{"label": in.Label, "add_label": in.AddLabel, "assignee": in.Assignee, "field": in.Field, "option": in.Option, "priority": in.Priority} {
 		if v != "" {
 			out[k] = v
 		}

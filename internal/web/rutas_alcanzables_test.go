@@ -51,8 +51,8 @@ func TestTodaRutaLlegaASuMux(t *testing.T) {
 func TestLosEnlacesDeOrganizacionExisten(t *testing.T) {
 	e := newEnv(t)
 	sources := map[string]*regexp.Regexp{
-		"*.templ":    regexp.MustCompile(`(?:Href:\s*|templ\.SafeURL\()"/orgs/"\s*\+\s*[\w.]+\s*\+\s*"(/[a-z][a-z/-]*[a-z])(?:\?[^"]*"|"\s*[,)}])`),
-		"ayuda/*.md": regexp.MustCompile("(?:`|\\]\\()/orgs/\\{[^}/]+\\}((?:/[a-z][a-z-]*)+)[`?#)]"),
+		"vistas/*/*.templ": regexp.MustCompile(`(?:Href:\s*|templ\.SafeURL\()"/orgs/"\s*\+\s*[\w.]+\s*\+\s*"(/[a-z][a-z/-]*[a-z])(?:\?[^"]*"|"\s*[,)}])`),
+		"ayuda/*.md":       regexp.MustCompile("(?:`|\\]\\()/orgs/\\{[^}/]+\\}((?:/[a-z][a-z-]*)+)[`?#)]"),
 	}
 	for glob, link := range sources {
 		files, err := filepath.Glob(glob)

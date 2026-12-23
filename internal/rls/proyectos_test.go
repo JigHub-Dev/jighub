@@ -19,6 +19,7 @@ import (
 
 // otroProyecto son las columnas de proyecto, en tablas con org_id, que a propósito no comprueban que sea de esa organización.
 var otroProyecto = map[string]string{
+	"audit_events.project_id":                "historia: el proyecto pudo traspasarse o borrarse",
 	"projects.origin_project_id":             "un derivado puede salir de otra organización",
 	"project_reservations.origin_project_id": "como projects.origin_project_id",
 	"project_redirects.project_id":           "la dirección vieja apunta adonde se traspasó",

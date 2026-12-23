@@ -17,26 +17,19 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/labels"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
-func init() { auditLabels[audit.LabelMerged] = "Fusionó una etiqueta en otra" }
-
-// LabelMergeVM es la página de fusión: sin Plan, se elige el destino; con Plan, se confirma.
-type LabelMergeVM struct {
-	Page
-	From    labels.Label
-	Targets []labels.Label
-	Plan    *labels.Merge
-	Error   string
-}
+func init() { vbase.AuditLabels[audit.LabelMerged] = "Fusionó una etiqueta en otra" }
 
 // orgLabelSet es el juego por omisión de la organización del proyecto (vacío si no tiene uno propio).
-func (s *Server) orgLabelSet(ctx context.Context, ref ProjectRef) ([]labels.Input, error) {
+func (s *Server) orgLabelSet(ctx context.Context, ref vbase.ProjectRef) ([]labels.Input, error) {
 	d, err := accounts.NewProjectDefaultsOfOrg(ctx, s.q, ref.Org.ID)
 	return d.Labels, err
 }
 
-func (s *Server) labelAddDefaults(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) labelAddDefaults(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	set, err := s.orgLabelSet(ctx, ref)
 	var added []string
@@ -56,9 +49,9 @@ func (s *Server) labelAddDefaults(w http.ResponseWriter, r *http.Request, ref Pr
 }
 
 // mergeVM carga la página de fusión de la etiqueta {id}. Si no puede, ya respondió.
-func (s *Server) mergeVM(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (LabelMergeVM, bool) {
+func (s *Server) mergeVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vtrabajo.LabelMergeVM, bool) {
 	ctx := r.Context()
-	var vm LabelMergeVM
+	var vm vtrabajo.LabelMergeVM
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		s.notFound(w, r)
@@ -80,7 +73,7 @@ func (s *Server) mergeVM(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 		s.notFound(w, r)
 		return vm, false
 	}
-	vm.Page, err = s.dbPage(ctx, ref, u, "etiquetas", "Fusionar etiqueta", Crumb{Label: "Etiquetas", Href: ref.Base() + "/etiquetas"}, Crumb{Label: "Fusionar"})
+	vm.Page, err = s.dbPage(ctx, ref, u, "etiquetas", "Fusionar etiqueta", vbase.Crumb{Label: "Etiquetas", Href: ref.Base() + "/etiquetas"}, vbase.Crumb{Label: "Fusionar"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return vm, false
@@ -88,7 +81,7 @@ func (s *Server) mergeVM(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 	return vm, true
 }
 
-func (s *Server) labelMergePage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) labelMergePage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -114,10 +107,10 @@ func (s *Server) labelMergePage(w http.ResponseWriter, r *http.Request, ref Proj
 		}
 		vm.Plan = &plan
 	}
-	s.render(w, r, http.StatusOK, labelMergeView(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.LabelMergeView(vm))
 }
 
-func (s *Server) labelMerge(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) labelMerge(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	into, err := uuid.Parse(r.FormValue("en"))
 	if err != nil {
 		s.notFound(w, r)
@@ -137,20 +130,20 @@ func (s *Server) labelMerge(w http.ResponseWriter, r *http.Request, ref ProjectR
 			return
 		}
 		vm.Plan, vm.Error = &plan, "No se cambió nada: marca la casilla para confirmar la fusión."
-		s.render(w, r, http.StatusUnprocessableEntity, labelMergeView(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vtrabajo.LabelMergeView(vm))
 		return
 	}
 	m, err := s.labels.Merge(ctx, p, vm.From.ID, into, seen, actorOf(&u), clientIP(r))
 	if errors.Is(err, labels.ErrMergeConfirm) {
 		vm.Plan, vm.Error = &m, "No se cambió nada: los usos cambiaron mientras confirmabas. Revisa el recuento de ahora."
-		s.render(w, r, http.StatusConflict, labelMergeView(vm))
+		s.render(w, r, http.StatusConflict, vtrabajo.LabelMergeView(vm))
 		return
 	}
 	if err != nil {
 		s.mergeFail(w, r, ref, err)
 		return
 	}
-	s.avisoSet(w, "ok", "«"+m.From.Name+"» se fusionó en «"+m.Into.Name+"» y ya no existe. "+countLabel(m.Issues, "issue", "issues")+" cambiaron de etiqueta.")
+	s.avisoSet(w, "ok", "«"+m.From.Name+"» se fusionó en «"+m.Into.Name+"» y ya no existe. "+vbase.CountLabel(m.Issues, "issue", "issues")+" cambiaron de etiqueta.")
 	to := ref.Base() + "/etiquetas"
 	if m.Doubles.Issues > 0 {
 		to += "?fusion=1&dobles=" + m.Into.ID.String()
@@ -158,7 +151,7 @@ func (s *Server) labelMerge(w http.ResponseWriter, r *http.Request, ref ProjectR
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
-func (s *Server) mergeFail(w http.ResponseWriter, r *http.Request, ref ProjectRef, err error) {
+func (s *Server) mergeFail(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, err error) {
 	switch {
 	case errors.Is(err, labels.ErrNotFound):
 		s.notFound(w, r)

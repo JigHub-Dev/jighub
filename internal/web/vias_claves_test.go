@@ -10,7 +10,7 @@ import (
 )
 
 // claveDeMentira tiene la forma de una clave y no lo es; se arma aquí para que no esté escrita en ningún archivo.
-func claveDeMentira() string { return "AKIA" + strings.Repeat("Z", 16) }
+func claveDeMentira() string { return "AKIA" + "Q7RXM2PL9KD4WZTN" }
 
 func conClaveDeMentira() string { return "package a\n\nconst k = \"" + claveDeMentira() + "\"\n" }
 

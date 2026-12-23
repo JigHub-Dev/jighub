@@ -18,6 +18,8 @@ import (
 	"jighub/internal/social"
 	"jighub/internal/sso"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // SSO SAML 2.0: rutas de entrada (/sso/{ref}/saml/...) y las acciones de la pantalla Organización → Seguridad → Inicio de sesión
@@ -47,7 +49,7 @@ func init() {
 		audit.SSOSAMLKeyActivated: "Activó el certificado nuevo del SP de SAML",
 		audit.SSOSAMLKeyDiscarded: "Descartó el certificado nuevo del SP de SAML",
 	} {
-		auditLabels[k] = v
+		vbase.AuditLabels[k] = v
 	}
 }
 
@@ -81,53 +83,11 @@ func isSAMLForm(path string) bool {
 
 // ---- modelo de la pantalla ----
 
-// SAMLForm son los valores del formulario de la conexión SAML.
-type SAMLForm struct {
-	Name         string
-	EntityID     string
-	SSOURL       string
-	Certs        string // PEM
-	AttrEmail    string
-	AttrName     string
-	AMR          string
-	Domains      map[string]bool
-	Role         authz.Role
-	JIT          bool
-	SignRequests bool
-	IdPInitiated bool
-	Hours        int
-	MetadataURL  string // de dónde se leyeron los datos del proveedor, si fue de una dirección
-	Exists       bool
-	EntityLocked bool // el proveedor (entityID) no cambia en una conexión que ya existe
-}
-
-// CertView es un certificado del SP para mostrarlo.
-type CertView struct {
-	Fingerprint string
-	Expires     time.Time
-	Expired     bool
-	Soon        bool // vence en menos de 60 días
-}
-
-// SAMLVM es lo propio de la pantalla de una conexión SAML.
-type SAMLVM struct {
-	Form       SAMLForm
-	SPEntityID string
-	ACS        string
-	Metadata   string // dirección de los metadatos del SP
-	SPCert     *CertView
-	NextCert   *CertView
-	IDPCerts   []samlCertRow
-	Probe      *samlProbeView
-	MetaInput  string // XML pegado (se conserva si el formulario vuelve con un error)
-	MetaURL    string // dirección escrita
-}
-
-func certView(b64 string, at time.Time) *CertView {
+func certView(b64 string, at time.Time) *vcuentas.CertView {
 	if b64 == "" {
 		return nil
 	}
-	cv := &CertView{Fingerprint: sso.Fingerprint(b64), Expires: at}
+	cv := &vcuentas.CertView{Fingerprint: sso.Fingerprint(b64), Expires: at}
 	now := time.Now()
 	cv.Expired = !at.IsZero() && at.Before(now)
 	cv.Soon = !at.IsZero() && !cv.Expired && at.Before(now.Add(60*24*time.Hour))
@@ -144,15 +104,15 @@ func certsPEM(b64s []string) string {
 	return strings.Join(parts, "\n")
 }
 
-func (s *Server) samlVM(org store.Organization, st accounts.SSOState) SAMLVM {
-	vm := SAMLVM{SPEntityID: sso.SPEntityID(s.cfg.BaseURL, org.SsoRef), ACS: sso.SPACS(s.cfg.BaseURL, org.SsoRef)}
+func (s *Server) samlVM(org store.Organization, st accounts.SSOState) vcuentas.SAMLVM {
+	vm := vcuentas.SAMLVM{SPEntityID: sso.SPEntityID(s.cfg.BaseURL, org.SsoRef), ACS: sso.SPACS(s.cfg.BaseURL, org.SsoRef)}
 	vm.Metadata = vm.SPEntityID
-	vm.Form = SAMLForm{Role: authz.RoleReader, JIT: true, Hours: 168, Domains: map[string]bool{}}
+	vm.Form = vcuentas.SAMLForm{Role: authz.RoleReader, JIT: true, Hours: 168, Domains: map[string]bool{}}
 	cn := st.Connection
 	if cn == nil || cn.Protocol != "saml" {
 		return vm
 	}
-	vm.Form = SAMLForm{Name: cn.Name, EntityID: cn.Issuer, SSOURL: cn.SamlSsoUrl, Certs: certsPEM(cn.SamlIdpCerts), AttrEmail: cn.SamlAttrEmail, AttrName: cn.SamlAttrName,
+	vm.Form = vcuentas.SAMLForm{Name: cn.Name, EntityID: cn.Issuer, SSOURL: cn.SamlSsoUrl, Certs: certsPEM(cn.SamlIdpCerts), AttrEmail: cn.SamlAttrEmail, AttrName: cn.SamlAttrName,
 		AMR: strings.Join(cn.AcceptedAmr, ", "), Domains: map[string]bool{}, Role: authz.Role(cn.DefaultRole), JIT: cn.JitEnabled, SignRequests: cn.SamlSignRequests,
 		IdPInitiated: cn.SamlIdpInitiated, Hours: int(cn.SessionHours), MetadataURL: cn.SamlMetadataUrl, Exists: true, EntityLocked: true}
 	for _, d := range cn.AllowedDomains {
@@ -222,7 +182,7 @@ func (s *Server) samlStart(w http.ResponseWriter, r *http.Request) {
 
 // samlBegin manda a la persona al proveedor con una AuthnRequest. Igual que en OIDC (ssoBegin): vincular la cuenta que ya entró
 // exige consent; con ?prueba=1 y siendo dueño es la entrada de prueba de una conexión en borrador.
-func (s *Server) samlBegin(w http.ResponseWriter, r *http.Request, org store.Organization, conn store.SsoConnection, consent bool, screen SSOLinkVM) {
+func (s *Server) samlBegin(w http.ResponseWriter, r *http.Request, org store.Organization, conn store.SsoConnection, consent bool, screen vcuentas.SSOLinkVM) {
 	ctx := r.Context()
 	if s.ssoClosed(w, r, conn) {
 		return
@@ -266,14 +226,6 @@ func (s *Server) samlBegin(w http.ResponseWriter, r *http.Request, org store.Org
 	s.sendOut(w, r, ar.URL, "Te llevamos a tu proveedor de identidad")
 }
 
-// SAMLBounceVM es la página que reenvía la respuesta del proveedor desde jighub.
-type SAMLBounceVM struct {
-	AuthPage
-	Action     string
-	Response   string
-	RelayState string
-}
-
 // crossSite dice si la petición viene de otro sitio (Sec-Fetch-Site) o, sin ese encabezado, de otro origen.
 func (s *Server) crossSite(r *http.Request) bool {
 	switch r.Header.Get("Sec-Fetch-Site") {
@@ -308,7 +260,7 @@ func (s *Server) samlACS(w http.ResponseWriter, r *http.Request) {
 		action := "/sso/" + ref + "/saml/acs"
 		// La página se envía sola: su formulario solo puede ir a esta dirección, no a cualquiera de jighub.
 		w.Header().Set("Content-Security-Policy", contentPolicy(templ.GetNonce(r.Context()), s.origin+action))
-		s.render(w, r, http.StatusOK, samlBouncePage(SAMLBounceVM{AuthPage: AuthPage{Title: "Terminando de entrar", Origin: s.origin}, Action: action, Response: response, RelayState: relay}))
+		s.render(w, r, http.StatusOK, vcuentas.SamlBouncePage(vcuentas.SAMLBounceVM{AuthPage: vbase.AuthPage{Title: "Terminando de entrar", Origin: s.origin}, Action: action, Response: response, RelayState: relay}))
 		return
 	}
 
@@ -428,7 +380,7 @@ func samlInput(r *http.Request) accounts.SAMLInput {
 }
 
 // samlKeep deja en el formulario lo que la persona escribió (los metadatos pegados incluidos).
-func samlKeep(vm *SSOSettingsVM, in accounts.SAMLInput) {
+func samlKeep(vm *vcuentas.SSOSettingsVM, in accounts.SAMLInput) {
 	f := &vm.SAML.Form
 	f.Name, f.AttrEmail, f.AttrName, f.AMR, f.JIT, f.SignRequests, f.IdPInitiated = in.Name, in.AttrEmail, in.AttrName, in.AcceptedAMR, in.JIT, in.SignRequests, in.IdPInitiated
 	if !f.EntityLocked {
@@ -448,10 +400,10 @@ func samlKeep(vm *SSOSettingsVM, in accounts.SAMLInput) {
 	vm.SAML.MetaInput, vm.SAML.MetaURL = in.MetadataXML, in.MetadataURL
 }
 
-func (s *Server) samlRender(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, in accounts.SAMLInput, fn func(vm *SSOSettingsVM)) {
+func (s *Server) samlRender(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, in accounts.SAMLInput, fn func(vm *vcuentas.SSOSettingsVM)) {
 	st, err := s.accounts.SSOState(r.Context(), c, org)
 	if err != nil {
-		s.finish(w, r, ssoBase(org), err, "")
+		s.finish(w, r, vcuentas.SsoBase(org), err, "")
 		return
 	}
 	vm := s.ssoVM(w, r, u, c, org, st)
@@ -460,7 +412,7 @@ func (s *Server) samlRender(w http.ResponseWriter, r *http.Request, u store.User
 	samlKeep(&vm, in)
 	fn(&vm)
 	noStore(w)
-	s.render(w, r, http.StatusOK, ssoSettingsPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.SsoSettingsPage(vm))
 }
 
 func (s *Server) samlSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -471,10 +423,10 @@ func (s *Server) samlSave(w http.ResponseWriter, r *http.Request, u store.User, 
 	in := samlInput(r)
 	conn, err := s.accounts.SaveSAMLConnection(r.Context(), c, org, in)
 	if accounts.KindOf(err) == accounts.KindInvalid { // un dato mal escrito: el formulario vuelve con lo escrito y el motivo
-		s.samlRender(w, r, u, c, org, in, func(vm *SSOSettingsVM) { vm.FormErr = err.Error() })
+		s.samlRender(w, r, u, c, org, in, func(vm *vcuentas.SSOSettingsVM) { vm.FormErr = err.Error() })
 		return
 	}
-	s.finish(w, r, ssoBase(org), err, ssoSavedMessage(conn))
+	s.finish(w, r, vcuentas.SsoBase(org), err, ssoSavedMessage(conn))
 }
 
 // samlProbe lee los datos del proveedor (metadatos o campos) y enseña lo que entendió, sin guardar nada.
@@ -485,7 +437,7 @@ func (s *Server) samlProbe(w http.ResponseWriter, r *http.Request, u store.User,
 	}
 	in := samlInput(r)
 	probe, err := s.accounts.ProbeSAML(r.Context(), c, org, in)
-	s.samlRender(w, r, u, c, org, in, func(vm *SSOSettingsVM) {
+	s.samlRender(w, r, u, c, org, in, func(vm *vcuentas.SSOSettingsVM) {
 		if err != nil {
 			vm.ProbeErr = err.Error()
 			if !isUserFacing(err) {
@@ -493,7 +445,7 @@ func (s *Server) samlProbe(w http.ResponseWriter, r *http.Request, u store.User,
 			}
 			return
 		}
-		pv := samlProbeView{EntityID: probe.EntityID, SSOURL: probe.SSOURL, WantsSigned: probe.WantsSigned}
+		pv := vcuentas.SamlProbeView{EntityID: probe.EntityID, SSOURL: probe.SSOURL, WantsSigned: probe.WantsSigned}
 		for _, ce := range probe.Certs {
 			pv.Certs = append(pv.Certs, certRow(ce))
 		}
@@ -516,7 +468,7 @@ func (s *Server) samlKeyPrepare(w http.ResponseWriter, r *http.Request, u store.
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, ssoBase(org), s.accounts.PrepareSAMLKey(r.Context(), c, org),
+	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.PrepareSAMLKey(r.Context(), c, org),
 		"Certificado nuevo preparado. Ya está en los metadatos del SP: cárgalo en tu proveedor y, cuando lo tenga, actívalo aquí.")
 }
 
@@ -525,7 +477,7 @@ func (s *Server) samlKeyActivate(w http.ResponseWriter, r *http.Request, u store
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, ssoBase(org), s.accounts.ActivateSAMLKey(r.Context(), c, org), "El certificado nuevo ya es el actual. Haz una entrada de prueba para comprobarlo.")
+	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.ActivateSAMLKey(r.Context(), c, org), "El certificado nuevo ya es el actual. Haz una entrada de prueba para comprobarlo.")
 }
 
 func (s *Server) samlKeyDiscard(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -533,107 +485,14 @@ func (s *Server) samlKeyDiscard(w http.ResponseWriter, r *http.Request, u store.
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, ssoBase(org), s.accounts.DiscardSAMLKey(r.Context(), c, org), "Certificado nuevo descartado.")
+	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.DiscardSAMLKey(r.Context(), c, org), "Certificado nuevo descartado.")
 }
 
 // ---- ayudas de las plantillas ----
 
-func samlBaseOf(vm SSOSettingsVM) string { return ssoBase(vm.Org) + "/saml" }
-
-func certWhen(cv *CertView) string {
-	if cv == nil {
-		return ""
-	}
-	switch {
-	case cv.Expired:
-		return "Venció el " + fecha(cv.Expires)
-	case cv.Soon:
-		return "Vence el " + fecha(cv.Expires) + " (pronto)"
-	}
-	return "Vence el " + fecha(cv.Expires)
-}
-
-func certPillKind(cv *CertView) string {
-	switch {
-	case cv.Expired:
-		return "peligro"
-	case cv.Soon:
-		return "aviso"
-	}
-	return "ok"
-}
-
 // ---- política compartida y textos que dependen del protocolo ----
 
-// ssoPolicy son los campos de política que comparten OIDC y SAML (dominios, rol, alta automática, segundo factor, horas).
-type ssoPolicy struct {
-	Domains    map[string]bool
-	Role       authz.Role
-	JIT        bool
-	AMR        string
-	Hours      int
-	AMRExample string
-	AMRHint    string
-}
-
-func ssoPolicyOIDC(f SSOForm) ssoPolicy {
-	return ssoPolicy{Domains: f.Domains, Role: f.Role, JIT: f.JIT, AMR: f.AMR, Hours: f.Hours, AMRExample: "mfa, hwk",
-		AMRHint: "Valores de amr del id_token con los que tu proveedor da fe de un segundo factor. Vacío: quien tenga verificación en dos pasos en jighub la sigue usando también aquí."}
-}
-
-func ssoPolicySAML(f SAMLForm) ssoPolicy {
-	return ssoPolicy{Domains: f.Domains, Role: f.Role, JIT: f.JIT, AMR: f.AMR, Hours: f.Hours, AMRExample: "mfa, otp",
-		AMRHint: "Valores con los que tu proveedor da fe de un segundo factor: mfa, otp, sc… (jighub los lee del contexto de autenticación de la aserción y de un atributo amr). Vacío: quien tenga verificación en dos pasos en jighub la sigue usando también aquí."}
-}
-
-func ssoTabAttrs(current bool) templ.Attributes {
-	if current {
-		return templ.Attributes{"aria-current": "page"}
-	}
-	return nil
-}
-
-// samlProbeView es lo que se leyó de los datos del proveedor, listo para mostrar.
-type samlProbeView struct {
-	EntityID, SSOURL string
-	Certs            []samlCertRow
-	WantsSigned      bool
-}
-
-// samlCertRow es un certificado del proveedor listo para mostrar.
-type samlCertRow struct {
-	Subject, Fingerprint, When, Kind string
-}
-
-func samlMetaURLHint(f SAMLForm) string {
-	if f.MetadataURL != "" {
-		return "Se leyeron de " + f.MetadataURL + ". Escribe una dirección para volver a leerlos (por ejemplo cuando el proveedor rota su certificado)."
-	}
-	return "jighub la descarga desde el servidor (solo https, nunca direcciones internas)."
-}
-
-func ssoProtoLabel(p string) string {
-	if p == "saml" {
-		return "SAML"
-	}
-	return "OIDC"
-}
-
-func ssoTestIntro(p string) string {
-	if p == "saml" {
-		return "Antes de activarla, entra una vez de prueba: pasas por tu proveedor y jighub comprueba la firma, la audiencia, el destino y las reglas de dominio, sin crear cuentas ni sesiones. Se vuelve a pedir si cambias la dirección de inicio de sesión, los certificados, los atributos o las opciones de firma."
-	}
-	return "Antes de activarla, entra una vez de prueba: pasas por tu proveedor y jighub comprueba el id_token y las reglas de dominio, sin crear cuentas ni sesiones. Se vuelve a pedir si cambias el cliente o su secreto."
-}
-
-func ssoTestHref(vm SSOSettingsVM) string {
-	if vm.Protocol == "saml" {
-		return ssoPath(vm.Org) + "/saml/entrar?prueba=1"
-	}
-	return ssoPath(vm.Org) + "/entrar?prueba=1"
-}
-
-func certRow(c sso.IDPCert) samlCertRow {
+func certRow(c sso.IDPCert) vcuentas.SamlCertRow {
 	cv := certView(c.B64, c.NotAfter)
-	return samlCertRow{Subject: c.Subject, Fingerprint: c.Fingerprint, When: certWhen(cv), Kind: certPillKind(cv)}
+	return vcuentas.SamlCertRow{Subject: c.Subject, Fingerprint: c.Fingerprint, When: vcuentas.CertWhen(cv), Kind: vcuentas.CertPillKind(cv)}
 }

@@ -53,7 +53,7 @@ func fromImports(from string, src []byte) []fromImport {
 		for _, re := range []*regexp.Regexp{JSImportRE, JSExportRE, JSRequireRE} {
 			for _, m := range re.FindAllStringSubmatch(text, maxFromImports) {
 				if strings.HasPrefix(m[2], ".") {
-					add(fromImport{target: stem(path.Join(dir, m[2])), names: importedNames(m[1])})
+					add(fromImport{target: jsStem(path.Join(dir, m[2])), names: importedNames(m[1])})
 				}
 			}
 		}
@@ -100,6 +100,15 @@ func fromImports(from string, src []byte) []fromImport {
 
 // stem es la ruta sin extensión.
 func stem(p string) string { return strings.TrimSuffix(p, path.Ext(p)) }
+
+// jsStem quita solo la extensión de JavaScript o TypeScript: en `./usuario.service` el punto es del nombre.
+func jsStem(p string) string {
+	switch path.Ext(p) {
+	case ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts":
+		return stem(p)
+	}
+	return p
+}
 
 // maxImportedNames son las palabras que se miran de lo que nombra una importación.
 const maxImportedNames = 1000
@@ -199,7 +208,13 @@ func (s *Service) RankFrom(ctx context.Context, p store.Project, tx uint64, defs
 		return Receiver{}, false
 	}
 	if len(defs) > 1 {
-		if imports := fromImports(from, data); len(imports) > 0 {
+		imports := fromImports(from, data)
+		if s.JD != nil {
+			var failed error // sin el tsconfig queda el orden de las relativas
+			t := s.tree(ctx, p, tx, &failed)
+			imports = append(imports, aliasImports(from, data, t.Stat, t.Read)...)
+		}
+		if len(imports) > 0 {
 			rankImports(defs, from, imports)
 		}
 	}

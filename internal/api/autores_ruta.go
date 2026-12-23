@@ -12,6 +12,7 @@ import (
 	"jighub/internal/autoria"
 	"jighub/internal/claves"
 	"jighub/internal/issues"
+	"jighub/internal/mensaje"
 )
 
 // maxPathProposals son las propuestas que se nombran en una ruta.
@@ -116,7 +117,7 @@ func (a *API) pathAuthors(w http.ResponseWriter, r *http.Request, c caller) {
 		failed("recent", err)
 	}
 	for _, x := range recent {
-		out.Recent = append(out.Recent, pathChangeJSON{Tx: uint64(x.Tx), Kind: x.Kind, Agent: x.Agent, Motive: firstRunes(claves.Redact(x.Motive), maxEntryMotive), LandedAt: x.LandedAt.UTC()})
+		out.Recent = append(out.Recent, pathChangeJSON{Tx: uint64(x.Tx), Kind: x.Kind, Agent: x.Agent, Motive: firstRunes(claves.Redact(mensaje.Titulo(x.Motive)), maxEntryMotive), LandedAt: x.LandedAt.UTC()})
 	}
 	if a.prop.Props != nil {
 		list, total, err := a.prop.Props.OpenOnPath(r.Context(), p, rel, maxPathProposals)

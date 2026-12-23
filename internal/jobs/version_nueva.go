@@ -19,7 +19,7 @@ type UpdateCheckArgs struct{}
 func (UpdateCheckArgs) Kind() string { return "check_update" }
 
 // InsertOpts implementa river.JobArgsWithInsertOpts.
-func (UpdateCheckArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCare) }
+func (UpdateCheckArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCommon) }
 
 // WithUpdateCheck activa el aviso de versión nueva. Con address vacía no hay trabajo y no se pide nada.
 func WithUpdateCheck(address string) Option { return func(o *options) { o.updateURL = address } }

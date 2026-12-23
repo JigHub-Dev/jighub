@@ -261,6 +261,7 @@ func (p *peticion) entrar() error {
 			p.di("La sesión anterior no se pudo cerrar en %s: ciérrala en Ajustes, Máquinas.", antes.Servidor)
 		}
 	}
+	p.limpiarVieja(s)
 	return nil
 }
 
@@ -276,7 +277,7 @@ func (p *peticion) avisarJig(s sesion, agente bool) {
 	if err != nil {
 		return
 	}
-	_, err = p.jigNeutro("--server", t.Remoto, "projects")
+	_, err = p.jigAlcanza(t.Remoto, proyectoSonda)
 	falta := errors.Is(err, errSinJig)
 	// Sin sesión (o caducada) jig contesta con la orden para entrar; otro fallo no es de sesión.
 	if !falta && (err == nil || !strings.Contains(err.Error(), "jig login")) {

@@ -30,6 +30,8 @@ type CommunityTools struct {
 	// Pool y Jig son de los reportes de seguridad y de «Avisarme» (avisos.go). Sin Pool esas rutas contestan 503.
 	Pool *pgxpool.Pool
 	Jig  relwatch.Jig
+	// Cloud: en la nube «Para ti» sale de los proyectos públicos; en una instalación de empresa, de lo que se puede leer.
+	Cloud bool
 }
 
 // SetCommunity conecta la puerta de moderación de las escrituras y registra las rutas que solo existen con la capa de comunidad
@@ -38,14 +40,16 @@ func (a *API) SetCommunity(t CommunityTools) {
 	a.registerAvisos()
 	a.com = t
 	a.registerDiscussions()
-	a.registerContributing()     // contribuir.go
-	a.registerCommunityHealth()  // comunidad_salud.go
-	a.registerStarters()         // para_empezar.go
-	a.registerSimilar()          // parecidos.go
-	a.registerPublicAgents()     // agentes_publicos.go
-	a.registerTopicFollows()     // temas.go
-	a.registerFollowedActivity() // actividad_propia.go
-	a.registerCollections()      // colecciones.go
+	a.registerContributing()       // contribuir.go
+	a.registerCommunityHealth()    // comunidad_salud.go
+	a.registerOrgCommunityHealth() // comunidad_salud_org.go
+	a.registerOrgAwaiting()        // esperan_org.go
+	a.registerStarters()           // para_empezar.go
+	a.registerSimilar()            // parecidos.go
+	a.registerPublicAgents()       // agentes_publicos.go
+	a.registerTopicFollows()       // temas.go
+	a.registerFollowedActivity()   // actividad_propia.go
+	a.registerCollections()        // colecciones.go
 	a.registerCollectionWrites()
 	a.registerOwnProfile()           // perfil_propio.go
 	a.registerReactions()            // reacciones.go
@@ -68,6 +72,7 @@ func (a *API) SetCommunity(t CommunityTools) {
 	a.registerAwaiting()             // esperan.go
 	a.registerDiscussionInactivity() // inactivas.go
 	a.registerHelpOffers()           // ofrecimientos.go
+	a.registerStanding()             // situacion.go
 }
 
 const blockedMessage = "Quien mantiene este proyecto limitó tu participación: puedes leerlo, no participar. Mira la nota y cómo apelar en la pestaña Comunidad."

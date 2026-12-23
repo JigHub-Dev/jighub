@@ -15,7 +15,7 @@ En la portada de un proyecto, el botón **Derivar** (`/{org}/{proyecto}/derivar`
 - queda anotado con su origen y con el `@N` hasta el que copió;
 - puede crearlo quien puede leer el proyecto original; si el original no es público, hace falta permiso de escritura.
 
-Un derivado **nunca es más visible que su origen**: no puedes hacer público el derivado de un proyecto interno. La lista de derivados de un proyecto está en `/{org}/{proyecto}/derivados`. Ahí cada uno dice si está **al día** o cuántos cambios del original le faltan (de los 50 más nuevos), y arriba sale cuántos están al día. Lo mismo dan `jh proyecto derivados <org/proyecto>`, la herramienta MCP `list_forks` y `GET /api/v1/projects/{org}/{proyecto}/forks`; cada quien ve solo los derivados que puede leer.
+Un derivado **nunca es más visible que su origen**: no puedes hacer público el derivado de un proyecto interno. La lista de derivados de un proyecto está en `/{org}/{proyecto}/derivados`. Ahí cada uno dice si está **al día** o cuántos cambios del original le faltan (de los 50 más nuevos), y arriba sale cuántos están al día. Lo mismo dan `jh proyecto derivados <org/proyecto>`, la herramienta MCP `list_forks` y `GET /api/v1/projects/{org}/{proyecto}/forks`; cada quien ve solo los derivados que puede leer. Esas tres dan 200 por página; si hay más, la respuesta trae el cursor para seguir (`--cursor`, `cursor`).
 
 ## Comparar con el original o con otro proyecto
 

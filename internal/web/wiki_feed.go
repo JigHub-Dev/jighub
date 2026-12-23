@@ -11,17 +11,18 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // wikiFeedHref es la dirección del feed; vacía si el proyecto no lo tiene.
-func wikiFeedHref(ref ProjectRef) string {
+func wikiFeedHref(ref vbase.ProjectRef) string {
 	if ref.Project.Visibility != authz.VisPublic || secciones.Off(ref.Project, secciones.Wiki) {
 		return ""
 	}
 	return ref.Base() + "/wiki.atom"
 }
 
-func (s *Server) wikiAtom(w http.ResponseWriter, r *http.Request, ref ProjectRef, _ *store.User) {
+func (s *Server) wikiAtom(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, _ *store.User) {
 	if wikiFeedHref(ref) == "" {
 		s.notFound(w, r)
 		return

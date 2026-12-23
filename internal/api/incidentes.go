@@ -27,6 +27,7 @@ import (
 	"jighub/internal/hechos"
 	"jighub/internal/incidentes"
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 	"jighub/internal/store"
 )
 
@@ -45,6 +46,7 @@ func (a *API) registerIncidents() {
 	a.handle("POST "+b+"/{id}/claim", a.need(a.incidentClaim))
 	a.handle("DELETE "+b+"/{id}/claim", a.need(a.incidentRelease))
 	a.handle("POST "+b+"/{id}/notes", a.need(a.incidentNoteAdd))
+	a.handle("DELETE "+b+"/{id}/notes/{note}", a.need(a.incidentNoteDelete))
 	a.handle("POST "+b+"/{id}/queue", a.need(a.incidentEnqueue))  // incidentes_cola.go
 	a.handle("PUT "+b+"/auto-queue", a.need(a.incidentAutoQueue)) // incidentes_cola.go
 }
@@ -146,7 +148,7 @@ func incidentsOf(v jigd.VerifyFull) []incidentFound {
 		x := incidentFound{summary: in.Summary, incidentItemJSON: incidentItemJSON{ID: in.ID, Reason: in.Reason, OpenedAt: time.UnixMilli(in.OpenedMs).UTC(),
 			LastGreen: in.Green, Suspects: append([]uint64{}, in.Suspects...), Tests: append([]string{}, in.Tests...)}}
 		if rs := in.Responsible; rs != nil {
-			x.Agent, x.CulpritTx, x.CulpritMotive = rs.Agent, rs.Tx, rs.Motive
+			x.Agent, x.CulpritTx, x.CulpritMotive = rs.Agent, rs.Tx, mensaje.Titulo(rs.Motive)
 		}
 		for _, rv := range v.Reverts {
 			if rv.IncidentID != nil && *rv.IncidentID == in.ID {
@@ -520,4 +522,48 @@ func (a *API) incidentNoteAdd(w http.ResponseWriter, r *http.Request, c caller) 
 	inNotes := !x.Open && a.keepClosingNote(context.WithoutCancel(ctx), c, p, id, r.URL.Query().Get("agent"), body)
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(incidentNoteJSON{ID: n.ID, Author: c.actor.Handle, At: n.CreatedAt.Time.UTC(), Body: body, InProjectNotes: inNotes})
+}
+
+// incidentNoteDelete borra una nota propia y devuelve su espacio, como en la web: es la única forma de quitar la de un tronco
+// de versión, que no tiene página. Solo una persona (no tiene vuelta). Queda en la auditoría, sin el texto, en la misma
+// transacción.
+func (a *API) incidentNoteDelete(w http.ResponseWriter, r *http.Request, c caller) {
+	_, p, _, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	if !c.actor.IsHuman() {
+		fail(w, http.StatusForbidden, "forbidden", "Borrar una nota no tiene vuelta: lo hace la persona que la escribió. Un agente corrige con otra nota.")
+		return
+	}
+	id, good := incidentParam(w, r)
+	if !good || !a.needLand(w, r, c, p, "incident", p.Slug+"/"+strconv.FormatInt(id, 10)) || !a.gateBlocked(w, r, c, p) {
+		return
+	}
+	note, err := strconv.ParseInt(r.PathValue("note"), 10, 64)
+	if err != nil || note <= 0 {
+		fail(w, http.StatusNotFound, "not_found", "No tienes una nota con ese número en este incidente.")
+		return
+	}
+	ctx := r.Context()
+	trunk := jigd.TrunkOf(readTrunk(r).Context())
+	err = a.t.Conv.DeleteWritten(ctx, p.ID, c.actor.ID, func(ctx context.Context, q *store.Queries) (int, error) {
+		n, err := q.DeleteIncidentNote(ctx, store.DeleteIncidentNoteParams{ID: note, ProjectID: p.ID, IncidentID: id, AuthorID: c.actor.ID, Trunk: trunk})
+		if err != nil {
+			return 0, err
+		}
+		return int(n), audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: "incident.note.delete", ResourceKind: "incident",
+			ResourceID: p.Slug + "/" + strconv.FormatInt(id, 10), IP: c.ip,
+			Detail: incidentOnTrunk(map[string]any{"proyecto": p.Slug, "incidente": id, "nota": note, "origen": "api"}, trunk)}.By(c.actor))
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(w, http.StatusNotFound, "not_found", "No tienes una nota con ese número en este incidente.")
+		return
+	}
+	if err != nil {
+		a.failConv(w, err)
+		return
+	}
+	hechos.NotaDeIncidenteDeTronco(ctx, a.d.Q, p, hechos.IncidentNoteDeleted, c.actor, trunk, id, note)
+	w.WriteHeader(http.StatusNoContent)
 }

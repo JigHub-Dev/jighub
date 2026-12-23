@@ -8,6 +8,6 @@ func TestPunteroDeLFSSeDice(t *testing.T) {
 		"nota.txt":   []byte("el tamaño de un puntero: size 12\n"),
 	})
 
-	mustContain(t, "puntero", body(e.get(t, "/equipo/jig/archivo/modelo.bin")), "puntero de Git LFS", "3.0 MB", `href="/ayuda/traer-repositorio"`)
+	mustContain(t, "puntero", body(e.get(t, "/equipo/jig/archivo/modelo.bin")), "puntero de Git LFS", "3,0 MB", `href="/ayuda/traer-repositorio"`)
 	mustNotContain(t, "texto normal", body(e.get(t, "/equipo/jig/archivo/nota.txt")), "puntero de Git LFS")
 }

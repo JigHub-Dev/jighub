@@ -16,17 +16,8 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/labels"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
-
-// ClaimBoxVM es la caja de un issue que se puede apartar o que alguien lleva.
-type ClaimBoxVM struct {
-	Claim    *community.TaskClaim // nil: nadie
-	Mine     bool                 // quien mira puede soltarla
-	CanClaim bool
-	Why      string // por qué quien mira no puede
-	Login    bool   // no ha entrado
-	Remove   bool   // quien mantiene puede quitarla
-}
 
 func (s *Server) registerApartar(p *http.ServeMux) {
 	p.HandleFunc("POST /{org}/{proj}/issues/{n}/apartar", s.project(s.writer(authz.ProjectComment, s.claimTake)))
@@ -44,7 +35,7 @@ func claimable(i issues.Issue) bool {
 
 // claimBox es nil cuando no hay nada que enseñar: el proyecto no lo encendió, el issue está cerrado o no es de los que se apartan.
 // Un fallo se apunta y deja la página sin la caja.
-func (s *Server) claimBox(ctx context.Context, ref ProjectRef, u *store.User, i issues.Issue) *ClaimBoxVM {
+func (s *Server) claimBox(ctx context.Context, ref vbase.ProjectRef, u *store.User, i issues.Issue) *vbase.ClaimBoxVM {
 	if !i.Open() || ref.Project.Visibility != "public" {
 		return nil
 	}
@@ -56,7 +47,7 @@ func (s *Server) claimBox(ctx context.Context, ref ProjectRef, u *store.User, i 
 	if err != nil || cur == nil && !claimable(i) {
 		return nil
 	}
-	vm := &ClaimBoxVM{Login: u == nil}
+	vm := &vbase.ClaimBoxVM{Login: u == nil}
 	if cur != nil {
 		vm.Mine = u != nil && (cur.UserID == u.ID || cur.OwnerID == u.ID)
 		vm.Remove = u != nil && s.canModerate(ctx, u, ref)
@@ -86,12 +77,12 @@ func (s *Server) claimBox(ctx context.Context, ref ProjectRef, u *store.User, i 
 	return vm
 }
 
-func (s *Server) claimAudit(r *http.Request, ref ProjectRef, u store.User, action string, n int) {
+func (s *Server) claimAudit(r *http.Request, ref vbase.ProjectRef, u store.User, action string, n int) {
 	s.audit.Log(r.Context(), audit.Event{OrgID: &ref.Org.ID, Action: action, ResourceKind: "project", ResourceID: ref.Project.ID.String(),
 		Detail: map[string]any{"issue": n}, IP: clientIP(r)}.By(authz.ActorOf(u)))
 }
 
-func (s *Server) claimTake(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) claimTake(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	n, ok := issueNum(r)
 	if !ok {
 		s.notFound(w, r)
@@ -102,10 +93,10 @@ func (s *Server) claimTake(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	if err == nil && created {
 		s.claimAudit(r, ref, u, "issue.claim.take", n)
 	}
-	s.finish(w, r, issueBase(ref, n), comErr(err), "Apartada. Cuenta en un comentario cómo vas para que no caduque.")
+	s.finish(w, r, vbase.IssueBase(ref, n), comErr(err), "Apartada. Cuenta en un comentario cómo vas para que no caduque.")
 }
 
-func (s *Server) claimRelease(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) claimRelease(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	n, ok := issueNum(r)
 	if !ok {
 		s.notFound(w, r)
@@ -115,10 +106,10 @@ func (s *Server) claimRelease(w http.ResponseWriter, r *http.Request, ref Projec
 	if err == nil {
 		s.claimAudit(r, ref, u, "issue.claim.release", n)
 	}
-	s.finish(w, r, issueBase(ref, n), comErr(err), "Soltada: ya la puede tomar otra persona.")
+	s.finish(w, r, vbase.IssueBase(ref, n), comErr(err), "Soltada: ya la puede tomar otra persona.")
 }
 
-func (s *Server) claimRemove(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) claimRemove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	n, ok := issueNum(r)
 	if !ok {
 		s.notFound(w, r)
@@ -131,10 +122,10 @@ func (s *Server) claimRemove(w http.ResponseWriter, r *http.Request, ref Project
 	if err == nil {
 		s.claimAudit(r, ref, *u, "issue.claim.remove", n)
 	}
-	s.finish(w, r, issueBase(ref, n), comErr(err), "Quitada: ya la puede tomar otra persona.")
+	s.finish(w, r, vbase.IssueBase(ref, n), comErr(err), "Quitada: ya la puede tomar otra persona.")
 }
 
-func (s *Server) claimSettingsSet(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) claimSettingsSet(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	to := ref.Base() + "/moderacion"
 	if !s.modOnly(w, r, ref, u) || !s.formOrFail(w, r) {

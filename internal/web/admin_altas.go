@@ -18,18 +18,18 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/auth"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
-
-const signupAdminPath = "/admin/altas"
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
-		g.HandleFunc("GET "+signupAdminPath, s.adminOnly(s.adminSignupRules))
-		g.HandleFunc("POST "+signupAdminPath, s.adminOnly(s.fresh(s.adminSetSignupRules)))
+		g.HandleFunc("GET "+vbase.SignupAdminPath, s.adminOnly(s.adminSignupRules))
+		g.HandleFunc("POST "+vbase.SignupAdminPath, s.adminOnly(s.fresh(s.adminSetSignupRules)))
 		s.api.SetRegistrationStatus(s.registrationStatus)
 	})
-	auditLabels[audit.SignupRulesChanged] = "Cambió quién puede crear una cuenta"
-	auditLabels[audit.InstanceCaps] = "Cambió los topes de la instalación"
+	vbase.AuditLabels[audit.SignupRulesChanged] = "Cambió quién puede crear una cuenta"
+	vbase.AuditLabels[audit.InstanceCaps] = "Cambió los topes de la instalación"
 }
 
 // signupPolicy es el modo de registro que rige ahora: JIGHUB_SIGNUP o el más cerrado que haya puesto la administración. Si no
@@ -64,51 +64,35 @@ func (s *Server) registrationStatus(ctx context.Context) (api.RegistrationStatus
 		Accounts: int(people), MaxAccounts: s.cfg.MaxAccounts, SignupsLastDay: int(day), SignupsPerDay: s.cfg.SignupsPerDay}, nil
 }
 
-// AdminSignupVM es la página de altas.
-type AdminSignupVM struct {
-	Page
-	Effective  string // lo que rige, explicado
-	Configured string // JIGHUB_SIGNUP
-	Policy     string // lo puesto aquí
-	Policies   []AuditOption
-	Domains    string // lo puesto aquí, uno por línea
-	Blocked    string
-	ConfDoms   []string // JIGHUB_SIGNUP_DOMAINS
-	ConfBlock  []string // JIGHUB_SIGNUP_BLOCKED_DOMAINS
-	Places     string
-	Today      string
-	Error      string
-}
-
 // signupPolicies son las opciones que cierran más que la configuración, además de dejarla como está.
-func signupPolicies(configured string) []AuditOption {
-	out := []AuditOption{{"", "Como diga la configuración (" + configured + ")"}}
+func signupPolicies(configured string) []vbase.AuditOption {
+	out := []vbase.AuditOption{{Value: "", Label: "Como diga la configuración (" + configured + ")"}}
 	if configured == auth.SignupOpen {
-		out = append(out, AuditOption{auth.SignupInvite, "Solo con invitación"})
+		out = append(out, vbase.AuditOption{Value: auth.SignupInvite, Label: "Solo con invitación"})
 	}
 	if configured != auth.SignupClosed {
-		out = append(out, AuditOption{auth.SignupClosed, "Cerrado"})
+		out = append(out, vbase.AuditOption{Value: auth.SignupClosed, Label: "Cerrado"})
 	}
 	return out
 }
 
-func (s *Server) signupAdminVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) (AdminSignupVM, bool) {
+func (s *Server) signupAdminVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) (vadmin.AdminSignupVM, bool) {
 	ov, err := s.accounts.AdminOverview(r.Context(), c) // rechaza a quien no administra
 	if err != nil {
 		s.adminFail(w, r, err)
-		return AdminSignupVM{}, false
+		return vadmin.AdminSignupVM{}, false
 	}
 	rules, err := accounts.ReadSignupRules(r.Context(), s.q)
 	if err != nil {
 		s.adminFail(w, r, err)
-		return AdminSignupVM{}, false
+		return vadmin.AdminSignupVM{}, false
 	}
-	return AdminSignupVM{Page: s.adminPage(w, r, u, "Altas", "Altas"),
+	return vadmin.AdminSignupVM{Page: s.adminPage(w, r, u, "Altas", "Altas"),
 		Effective: adminSignup(accounts.StricterPolicy(s.cfg.Signup, rules.Policy)), Configured: s.cfg.Signup,
 		Policy: rules.Policy, Policies: signupPolicies(s.cfg.Signup),
 		Domains: strings.Join(rules.Domains, "\n"), Blocked: strings.Join(rules.Blocked, "\n"),
 		ConfDoms: s.cfg.SignupDomains, ConfBlock: s.cfg.SignupBlockedDomains,
-		Places: adminRoom(ov.Places, ov.PlacesMax), Today: itoaN(ov.Signups24h) + " · " + adminRoom(ov.Signups24h, ov.SignupsMax)}, true
+		Places: vadmin.AdminRoom(ov.Places, ov.PlacesMax), Today: vbase.ItoaN(ov.Signups24h) + " · " + vadmin.AdminRoom(ov.Signups24h, ov.SignupsMax)}, true
 }
 
 func (s *Server) adminSignupRules(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -116,7 +100,7 @@ func (s *Server) adminSignupRules(w http.ResponseWriter, r *http.Request, u stor
 	if !ok {
 		return
 	}
-	s.render(w, r, http.StatusOK, adminSignupPage(vm))
+	s.render(w, r, http.StatusOK, vadmin.AdminSignupPage(vm))
 }
 
 func (s *Server) adminSetSignupRules(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -129,7 +113,7 @@ func (s *Server) adminSetSignupRules(w http.ResponseWriter, r *http.Request, u s
 		in.Domains = domains
 		in.Blocked, err = accounts.ParseDomains(r.PostFormValue("bloqueados"))
 	}
-	if err == nil && (in.Policy == auth.SignupInvite || in.Policy == auth.SignupClosed) && !slices.ContainsFunc(signupPolicies(s.cfg.Signup), func(o AuditOption) bool { return o.Value == in.Policy }) {
+	if err == nil && (in.Policy == auth.SignupInvite || in.Policy == auth.SignupClosed) && !slices.ContainsFunc(signupPolicies(s.cfg.Signup), func(o vbase.AuditOption) bool { return o.Value == in.Policy }) {
 		in.Policy = "" // la configuración ya cierra tanto o más
 	}
 	if err == nil {
@@ -141,8 +125,8 @@ func (s *Server) adminSetSignupRules(w http.ResponseWriter, r *http.Request, u s
 			return
 		}
 		vm.Policy, vm.Domains, vm.Blocked, vm.Error = formVal(r, "registro"), r.PostFormValue("dominios"), r.PostFormValue("bloqueados"), err.Error()
-		s.render(w, r, http.StatusUnprocessableEntity, adminSignupPage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vadmin.AdminSignupPage(vm))
 		return
 	}
-	s.finish(w, r, signupAdminPath, err, "Guardado. Rige desde ahora.")
+	s.finish(w, r, vbase.SignupAdminPath, err, "Guardado. Rige desde ahora.")
 }

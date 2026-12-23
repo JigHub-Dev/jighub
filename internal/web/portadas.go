@@ -23,6 +23,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // La imagen del proyecto, o portada (internal/gallery): la ruta que la sirve y Ajustes → Presentación, donde quien mantiene
@@ -42,7 +43,7 @@ func (s *Server) registerPortadas(p *http.ServeMux) {
 
 // projectCover sirve la portada subida y, sin ella, la imagen del README que está en el repositorio (solo la que anotó
 // gallery.Refresh, en su @N). El permiso es el de leer el proyecto: lo comprueba s.project.
-func (s *Server) projectCover(w http.ResponseWriter, r *http.Request, ref ProjectRef, _ *store.User) {
+func (s *Server) projectCover(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, _ *store.User) {
 	ctx := r.Context()
 	cover, err := s.q.GetProjectCover(ctx, ref.Project.ID)
 	switch {
@@ -108,7 +109,7 @@ func (s *Server) coverFail(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // coverState dice qué imagen se ve ahora en el inicio, para la vista previa de los ajustes.
-func (s *Server) coverState(ctx context.Context, ref ProjectRef) (src, from string, uploaded bool, err error) {
+func (s *Server) coverState(ctx context.Context, ref vbase.ProjectRef) (src, from string, uploaded bool, err error) {
 	version, err := s.q.GetProjectCoverVersion(ctx, ref.Project.ID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", "", false, err
@@ -130,7 +131,7 @@ func (s *Server) coverState(ctx context.Context, ref ProjectRef) (src, from stri
 }
 
 // coverEditor exige lo mismo que cambiar la descripción y los temas: una persona que mantiene el proyecto.
-func (s *Server) coverEditor(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (authz.Actor, bool) {
+func (s *Server) coverEditor(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (authz.Actor, bool) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok {
 		return authz.Actor{}, false
@@ -142,7 +143,7 @@ func (s *Server) coverEditor(w http.ResponseWriter, r *http.Request, ref Project
 	return c.Actor, true
 }
 
-func (s *Server) coverUpload(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) coverUpload(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	actor, ok := s.coverEditor(w, r, ref, u)
 	if !ok {
 		return
@@ -208,7 +209,7 @@ func (s *Server) coverUpload(w http.ResponseWriter, r *http.Request, ref Project
 }
 
 // coverNoRoom cambia un rechazo por espacio por el texto que lo explica; lo demás vuelve igual.
-func (s *Server) coverNoRoom(r *http.Request, ref ProjectRef, u *store.User, err error) error {
+func (s *Server) coverNoRoom(r *http.Request, ref vbase.ProjectRef, u *store.User, err error) error {
 	var full *quota.Exceeded
 	switch {
 	case errors.As(err, &full):
@@ -222,7 +223,7 @@ func (s *Server) coverNoRoom(r *http.Request, ref ProjectRef, u *store.User, err
 	return err
 }
 
-func (s *Server) coverRemove(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) coverRemove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	actor, ok := s.coverEditor(w, r, ref, u)
 	if !ok || !s.formOrFail(w, r) {
 		return
@@ -234,6 +235,6 @@ func (s *Server) coverRemove(w http.ResponseWriter, r *http.Request, ref Project
 	s.finish(w, r, ref.Base()+"/ajustes/presentacion", err, "Imagen quitada.")
 }
 
-func (s *Server) auditCover(r *http.Request, ref ProjectRef, actor authz.Actor, action string) {
+func (s *Server) auditCover(r *http.Request, ref vbase.ProjectRef, actor authz.Actor, action string) {
 	s.audit.Log(r.Context(), audit.Event{OrgID: &ref.Org.ID, Action: action, ResourceKind: "project", ResourceID: ref.Project.ID.String(), IP: clientIP(r)}.By(actor))
 }

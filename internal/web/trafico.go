@@ -4,17 +4,14 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"net/url"
-	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/trafico"
-	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // «Tráfico» del proyecto: cuántas visitas tuvieron sus páginas en los últimos 14 días, sin guardar quién las hizo
@@ -30,16 +27,6 @@ func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, _, p *http.ServeMux) {
 		p.HandleFunc("GET /{org}/{proj}/trafico", s.project(s.projectTraffic))
 	})
-}
-
-// navTraffic añade «Tráfico» junto a «Estadísticas».
-func navTraffic(sections []ui.NavSection, base string) []ui.NavSection {
-	for i := range sections {
-		if sections[i].Key == "enjambre" {
-			sections[i].Sub = append(slices.Clone(sections[i].Sub), ui.NavItem{Key: "trafico", Label: "Tráfico", Icon: "activity", Href: base + "/trafico"})
-		}
-	}
-	return sections
 }
 
 // visitWriter anota con qué código se respondió.
@@ -72,7 +59,7 @@ func (w *visitWriter) Flush() {
 
 // countVisit devuelve el escritor con el que servir la página y lo que hay que llamar después: anota la visita si fue una
 // persona y se le respondió 200 con una página. Ver la propia página de tráfico no cuenta.
-func (s *Server) countVisit(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (http.ResponseWriter, func()) {
+func (s *Server) countVisit(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (http.ResponseWriter, func()) {
 	base := "/" + r.PathValue("org") + "/" + r.PathValue("proj")
 	if s.traffic == nil || u != nil && u.Kind == "agent" || !trafico.FromPerson(r) || r.URL.Path == base+"/trafico" {
 		return w, func() {}
@@ -136,41 +123,13 @@ func (s *Server) RunTraffic(ctx context.Context) {
 	}
 }
 
-// TrafficVM es el dato de la pantalla «Tráfico».
-type TrafficVM struct {
-	Page
-	trafico.Report
-	Off bool
-}
-
-// Newest son los días del más reciente al más antiguo.
-func (vm TrafficVM) Newest() []trafico.Day {
-	out := slices.Clone(vm.Days)
-	slices.Reverse(out)
-	return out
-}
-
-// pageHref es el enlace a una página anotada (una ruta dentro del proyecto).
-func (vm TrafficVM) pageHref(name string) string {
-	return (&url.URL{Path: vm.Proj.Base() + strings.TrimSuffix(name, "/")}).EscapedPath()
-}
-
-func pageLabel(name string) string {
-	if name == "/" {
-		return "/ (portada)"
-	}
-	return name
-}
-
-func trafficNumber(n int64) string { return strconv.FormatInt(n, 10) }
-
-func (s *Server) projectTraffic(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projectTraffic(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	if u == nil || !s.can(ctx, u, authz.ProjectSettings, ref) {
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "trafico", "Tráfico", Crumb{Label: "Tráfico"})
+	pg, err := s.dbPage(ctx, ref, u, "trafico", "Tráfico", vbase.Crumb{Label: "Tráfico"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -181,5 +140,5 @@ func (s *Server) projectTraffic(w http.ResponseWriter, r *http.Request, ref Proj
 		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos abrir el tráfico", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
 		return
 	}
-	s.render(w, r, http.StatusOK, trafficPage(TrafficVM{Page: pg, Report: rep, Off: s.traffic == nil}))
+	s.render(w, r, http.StatusOK, vadmin.TrafficPage(vadmin.TrafficVM{Page: pg, Report: rep, Off: s.traffic == nil}))
 }

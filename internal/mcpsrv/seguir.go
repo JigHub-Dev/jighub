@@ -45,6 +45,7 @@ func registerFollowing(srv *mcp.Server, s *session) {
 	registerAccountWork(srv, s)      // trabajo_de_cuenta.go
 	add(srv, "account_profile", "Perfil público", "Perfil público de una persona o agente: responsable, trabajo en el tronco, enlaces, organizaciones; con activity, su último año. De una organización, org_page.", true, s.accountProfile)
 	add(srv, "follow_account", "Seguir una cuenta", "Sigue (con unfollow, deja de seguir) a una persona, un agente o, con org, una organización. Pide user.community.", false, s.followAccount)
+	add(srv, "public_lists", "Listas y destacados de otros", "Las listas públicas y lo destacado de una persona o un agente, o con org las listas de una organización.", true, s.publicLists) // listas_ajenas.go
 	add(srv, "list_starred", "Proyectos destacados", "Los proyectos que destacaste y puedes leer.", true, s.listStarred)
 	add(srv, "star_project", "Destacar un proyecto", "Destaca un proyecto o, con unstar, quita el destacado. Pide user.community.", false, s.starProject)
 	add(srv, "watch_project", "Observar un proyecto", "Elige qué avisos llegan de un proyecto. Es solo de personas. Pide user.community.", false, s.watchProject)
@@ -75,9 +76,10 @@ func (s *session) accountProfile(ctx context.Context, in accountInput) (string, 
 		Responsible struct {
 			Handle string `json:"handle"`
 		} `json:"responsible"`
-		Followers int   `json:"followers"`
-		Following *bool `json:"following"`
-		Stats     struct {
+		Followers  int   `json:"followers"`
+		Following  *bool `json:"following"`
+		FollowsYou bool  `json:"follows_you"`
+		Stats      struct {
 			Lands    int  `json:"lands"`
 			Kept     int  `json:"kept"`
 			Reverted int  `json:"reverted"`
@@ -137,6 +139,9 @@ func (s *session) accountProfile(ctx context.Context, in accountInput) (string, 
 	t.line("Cambios en proyectos que puedes leer: %d, siguen %d, revertidos %d, en %d proyectos. Seguidores: %d.",
 		u.Stats.Lands, u.Stats.Kept, u.Stats.Reverted, u.Stats.Projects, u.Followers)
 	t.line("Propuestas unidas: %d.", u.Stats.Merged)
+	if u.FollowsYou {
+		t.line("Te sigue.")
+	}
 	if st := strings.TrimSpace(u.Status.Availability + " " + u.Status.Message); st != "" {
 		if u.Status.ExpiresAt != "" {
 			st += " (vence " + u.Status.ExpiresAt + ")"
@@ -211,18 +216,32 @@ func (s *session) followAccount(ctx context.Context, in followAccountInput) (str
 	return done, nil
 }
 
-func (s *session) listStarred(ctx context.Context, in listInput) (string, error) {
+type starredInput struct {
+	Query string `json:"query,omitempty" jsonschema:"texto en organización/proyecto, nombre o descripción, o un tema"`
+	cursorInput
+	textInput
+}
+
+func (s *session) listStarred(ctx context.Context, in starredInput) (string, error) {
 	var list page[struct {
 		Org         string `json:"org"`
 		Slug        string `json:"slug"`
 		Description string `json:"description"`
 	}]
-	if err := s.get(ctx, withCursor("/api/v1/user/stars?limit=50", in.Cursor), &list); err != nil {
+	from := "/api/v1/user/stars?limit=50"
+	if in.Query != "" {
+		from += "&q=" + url.QueryEscape(in.Query)
+	}
+	if err := s.get(ctx, withCursor(from, in.Cursor), &list); err != nil {
 		return "", err
 	}
 	t := newText(ctx, in.textInput)
 	if len(list.Data) == 0 {
-		t.line("No has destacado ningún proyecto.")
+		if in.Query != "" {
+			t.line("Ningún destacado casa con eso.")
+		} else {
+			t.line("No has destacado ningún proyecto.")
+		}
 		return t.finish(), nil
 	}
 	t.open()

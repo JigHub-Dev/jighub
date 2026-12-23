@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/conv"
 	"jighub/internal/dbtest"
 	"jighub/internal/jigd"
@@ -484,5 +485,44 @@ func TestAlDiaDeUnaRepartidaEsperaATodasLasPartes(t *testing.T) {
 	}
 	if st := e.synced(t); st.Synced != 2 {
 		t.Fatalf("con todas sí: %+v", st)
+	}
+}
+
+// Traer a un derivado que lee alguien sin acceso al original pide confirmar las claves nuevas; si nadie ve más, nada.
+func TestTraerPideConfirmarClavesSiLoVeMasGente(t *testing.T) {
+	e := newPullEnv(t)
+	q := store.New(e.pool)
+	key := "AKIA" + "Q7RXM2PL9KD4WZTN"
+	e.jig.seed("app", map[string]string{"a": "1\n2\ntres\n", "b": "x\n", "nuevo": "k = \"" + key + "\"\n"})
+	e.jig.diffs["app"] = jigd.Diff{Files: []jigd.FileDiff{{Path: "a", Op: "modify"}, {Path: "nuevo", Op: "add"}}}
+	if _, err := e.pool.Exec(e.ctx, `UPDATE projects SET visibility = 'private'`); err != nil {
+		t.Fatal(err)
+	}
+	e.orig.Visibility, e.fork.Visibility = authz.VisPrivate, authz.VisPrivate
+	luis, err := q.CreateUser(e.ctx, store.CreateUserParams{Handle: "luis", DisplayName: "Luis"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetProjectUserRole(e.ctx, store.SetProjectUserRoleParams{OrgID: e.fork.OrgID, ProjectID: e.fork.ID, UserID: &luis.ID, Role: "reader"}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := e.svc.PreviewPull(e.ctx, e.fork, e.orig, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := request(nil)
+	in.To = plan.To
+	_, err = e.svc.ApplyPull(e.ctx, e.fork, e.orig, in)
+	var stop *claves.Stop
+	if !errors.As(err, &stop) || len(e.jig.lands) != 0 {
+		t.Fatalf("sin confirmar: %v", err)
+	}
+	if !strings.Contains(err.Error(), "nuevo, línea 1") || strings.Contains(err.Error(), key) {
+		t.Errorf("aviso: %v", err)
+	}
+	in.AllowSecrets = stop.Paths()
+	out, err := e.svc.ApplyPull(e.ctx, e.fork, e.orig, in)
+	if err != nil || out.Confirmed == nil || len(e.jig.lands) != 1 {
+		t.Fatalf("confirmado: %+v %v", out, err)
 	}
 }

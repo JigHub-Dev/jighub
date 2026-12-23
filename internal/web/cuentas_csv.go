@@ -15,13 +15,14 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/cuentas"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET /admin/cuentas.csv", s.adminOnly(s.adminAccountsCSV))
 	})
-	auditLabels[audit.InstanceAccountsRead] = "Sacó la lista de accesos"
+	vbase.AuditLabels[audit.InstanceAccountsRead] = "Sacó la lista de accesos"
 }
 
 // SetInstanceAccounts conecta la lista: la usan /admin y la API.

@@ -17,6 +17,8 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
@@ -26,46 +28,20 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/autorizaciones", s.acct(s.ssoTokenAuthorize))
 		g.HandleFunc("POST /orgs/{org}/autorizaciones/retirar", s.acct(s.ssoTokenWithdraw))
 	})
-	auditLabels[audit.SSOTokenAuthorized] = "Autorizó un token con SSO"
-	auditLabels[audit.SSOTokenWithdrawn] = "Retiró la autorización SSO de un token"
-	auditLabels[audit.SSOTokenAnnulled] = "Se anuló la autorización SSO de un token"
-	auditLabels[audit.SSOTokenRequired] = "Sus tokens necesitan autorización SSO"
-	auditLabels[audit.SSOTokenRejected] = "Token sin autorizar con SSO"
-}
-
-// SSOTokensVM es la lista de credenciales por organización.
-type SSOTokensVM struct {
-	Page
-	One  bool // la pantalla de una sola organización
-	Orgs []SSOTokenOrg
-}
-
-// SSOTokenOrg es una organización que exige SSO, con las credenciales de la persona.
-type SSOTokenOrg struct {
-	Org    store.Organization
-	Active bool // la sesión del navegador es, ahora, una sesión SSO de la organización
-	// Narrowed: la sesión nació de su SSO. Solo ve lo ya autorizado aquí y no autoriza nada más.
-	Narrowed bool
-	Rows     []SSOTokenRow
-}
-
-// SSOTokenRow es una credencial: un token, una aplicación o una sesión de terminal o de jig.
-type SSOTokenRow struct {
-	ID         uuid.UUID
-	IsGrant    bool
-	Name       string
-	Detail     string
-	Agent      string // del agente personal que la lleva; vacío si es de la persona
-	Authorized time.Time
+	vbase.AuditLabels[audit.SSOTokenAuthorized] = "Autorizó un token con SSO"
+	vbase.AuditLabels[audit.SSOTokenWithdrawn] = "Retiró la autorización SSO de un token"
+	vbase.AuditLabels[audit.SSOTokenAnnulled] = "Se anuló la autorización SSO de un token"
+	vbase.AuditLabels[audit.SSOTokenRequired] = "Sus tokens necesitan autorización SSO"
+	vbase.AuditLabels[audit.SSOTokenRejected] = "Token sin autorizar con SSO"
 }
 
 // ssoCredentials son las credenciales vivas que actúan por la persona: las suyas y las de sus agentes.
-func (s *Server) ssoCredentials(ctx context.Context, u store.User) ([]SSOTokenRow, error) {
+func (s *Server) ssoCredentials(ctx context.Context, u store.User) ([]vcuentas.SSOTokenRow, error) {
 	agents, err := s.q.ListAgentsOfUser(ctx, &u.ID)
 	if err != nil {
 		return nil, err
 	}
-	var out []SSOTokenRow
+	var out []vcuentas.SSOTokenRow
 	for _, who := range append([]store.User{u}, agents...) {
 		tokens, err := s.q.ListTokensOfUser(ctx, who.ID)
 		if err != nil {
@@ -75,7 +51,7 @@ func (s *Server) ssoCredentials(ctx context.Context, u store.User) ([]SSOTokenRo
 			if t.ExpiresAt.Time.Before(time.Now()) {
 				continue
 			}
-			row := SSOTokenRow{ID: t.ID, Name: t.Name, Detail: "Token " + t.Prefix + "…"}
+			row := vcuentas.SSOTokenRow{ID: t.ID, Name: t.Name, Detail: "Token " + t.Prefix + "…"}
 			if who.ID != u.ID {
 				row.Agent = who.Handle
 			}
@@ -87,7 +63,7 @@ func (s *Server) ssoCredentials(ctx context.Context, u store.User) ([]SSOTokenRo
 		return nil, err
 	}
 	for _, g := range grants {
-		row := SSOTokenRow{ID: g.ID, IsGrant: true, Name: g.App, Detail: "Aplicación"}
+		row := vcuentas.SSOTokenRow{ID: g.ID, IsGrant: true, Name: g.App, Detail: "Aplicación"}
 		if g.Machine != "" {
 			row.Detail = "Sesión en " + g.Machine
 		}
@@ -117,8 +93,8 @@ func (s *Server) ssoPending(ctx context.Context, user uuid.UUID) []store.ListSSO
 
 // ssoTokenOrg es lo que se puede ver y tocar de la organización. Quien manda en su proveedor puede entrar como la persona,
 // y no por eso lee cómo se llaman sus demás credenciales: a una sesión nacida del SSO solo le queda lo ya autorizado aquí.
-func (s *Server) ssoTokenOrg(ctx context.Context, c accounts.Caller, org store.Organization, creds []SSOTokenRow, given []store.ListSSOTokenAuthorizationsRow) (SSOTokenOrg, error) {
-	out := SSOTokenOrg{Org: org, Narrowed: authz.Narrowed(ctx, c.Actor.ID)}
+func (s *Server) ssoTokenOrg(ctx context.Context, c accounts.Caller, org store.Organization, creds []vcuentas.SSOTokenRow, given []store.ListSSOTokenAuthorizationsRow) (vcuentas.SSOTokenOrg, error) {
+	out := vcuentas.SSOTokenOrg{Org: org, Narrowed: authz.Narrowed(ctx, c.Actor.ID)}
 	var err error
 	if out.Active, err = s.authz.HasSSOSession(ctx, c.Actor, org.ID); err != nil {
 		return out, err
@@ -142,7 +118,7 @@ func (s *Server) ssoTokenOrg(ctx context.Context, c accounts.Caller, org store.O
 // ssoTokensRender pinta las dos pantallas; only es la organización de la segunda.
 func (s *Server) ssoTokensRender(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, only *store.Organization) {
 	ctx := r.Context()
-	vm := SSOTokensVM{One: only != nil}
+	vm := vcuentas.SSOTokensVM{One: only != nil}
 	err := func() error {
 		var orgs []store.Organization
 		if only != nil {
@@ -182,16 +158,16 @@ func (s *Server) ssoTokensRender(w http.ResponseWriter, r *http.Request, u store
 		return
 	}
 	if only != nil {
-		vm.Page = s.pageFor(w, r, u, "Tus tokens en "+only.Name, "orgs", Crumb{Label: "Organizaciones", Href: "/orgs"},
-			Crumb{Label: only.Name, Href: "/orgs/" + only.Slug}, Crumb{Label: "Tus tokens"})
+		vm.Page = s.pageFor(w, r, u, "Tus tokens en "+only.Name, "orgs", vbase.Crumb{Label: "Organizaciones", Href: "/orgs"},
+			vbase.Crumb{Label: only.Name, Href: "/orgs/" + only.Slug}, vbase.Crumb{Label: "Tus tokens"})
 		// Al entrar con SSO desde aquí se vuelve aquí.
 		if len(vm.Orgs) == 1 && !vm.Orgs[0].Active {
 			s.rememberReturn(w, r.URL.RequestURI())
 		}
 	} else {
-		vm.Page = s.pageFor(w, r, u, "SSO y tokens", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "SSO y tokens"})
+		vm.Page = s.pageFor(w, r, u, "SSO y tokens", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "SSO y tokens"})
 	}
-	s.render(w, r, http.StatusOK, ssoTokensPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.SsoTokensPage(vm))
 }
 
 func (s *Server) ssoTokensAll(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -228,8 +204,8 @@ func (s *Server) ssoTokensOrg(w http.ResponseWriter, r *http.Request, u store.Us
 }
 
 // ssoTokenForm lee la organización, la credencial (de la persona, y que esta sesión pueda ver) y a dónde volver.
-func (s *Server) ssoTokenForm(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) (store.Organization, SSOTokenRow, string, bool) {
-	var none SSOTokenRow
+func (s *Server) ssoTokenForm(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) (store.Organization, vcuentas.SSOTokenRow, string, bool) {
+	var none vcuentas.SSOTokenRow
 	if !s.formOrFail(w, r) {
 		return store.Organization{}, none, "", false
 	}
@@ -242,7 +218,7 @@ func (s *Server) ssoTokenForm(w http.ResponseWriter, r *http.Request, u store.Us
 		back = "/ajustes/sso"
 	}
 	ctx := r.Context()
-	var seen SSOTokenOrg
+	var seen vcuentas.SSOTokenOrg
 	creds, err := s.ssoCredentials(ctx, u)
 	if err == nil {
 		var given []store.ListSSOTokenAuthorizationsRow
@@ -264,7 +240,7 @@ func (s *Server) ssoTokenForm(w http.ResponseWriter, r *http.Request, u store.Us
 	return org, none, "", false
 }
 
-func (s *Server) ssoTokenAudit(ctx context.Context, c accounts.Caller, org store.Organization, action string, row SSOTokenRow) {
+func (s *Server) ssoTokenAudit(ctx context.Context, c accounts.Caller, org store.Organization, action string, row vcuentas.SSOTokenRow) {
 	kind := "token"
 	if row.IsGrant {
 		kind = "grant"
@@ -276,7 +252,7 @@ func (s *Server) ssoTokenAudit(ctx context.Context, c accounts.Caller, org store
 func (s *Server) ssoTokenAuthorize(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	// Lo que sale del proveedor de una empresa no le abre más credenciales: hace falta además la sesión propia.
 	if authz.Narrowed(r.Context(), u.ID) {
-		s.finish(w, r, "/orgs/"+escape(r.PathValue("org"))+"/autorizaciones",
+		s.finish(w, r, "/orgs/"+vbase.Escape(r.PathValue("org"))+"/autorizaciones",
 			errString("Para autorizar otro, entra a tu cuenta con tu passkey o tu acceso normal y, desde ahí, con el inicio de sesión único de la organización."), "")
 		return
 	}

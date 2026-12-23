@@ -1,0 +1,146 @@
+package vadmin
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// issueCostPanel es «Cuánto costó» en la ficha de un issue; en el padre de un plan, el total y cada tarea.
+templ IssueCostPanel(vm vbase.IssueVM) {
+	if vm.Cost != nil && !vm.Cost.Total.Empty() {
+		<section class="caja" id="coste">
+			<header class="caja-cab"><h2>Cuánto costó</h2></header>
+			<div class="caja-cuerpo">
+				if len(vm.Cost.Tasks) > 0 {
+					<p class="mut">Este issue y sus { vbase.Plural(len(vm.Cost.Tasks), "sub-issue", "sub-issues") }. Cada cambio cuenta una vez.</p>
+				}
+				<dl class="vivo-datos">
+					<div>
+						<dt>Tokens declarados</dt>
+						<dd>{ vbase.TokenCount(vm.Cost.Total.Tokens) }</dd>
+					</div>
+					<div>
+						<dt>Cambios entrados</dt>
+						<dd>
+							{ strconv.Itoa(vm.Cost.Total.Changes) }
+							if vm.Cost.Total.Reverted > 0 {
+								<small>{ vbase.Plural(vm.Cost.Total.Reverted, "revertido", "revertidos") }</small>
+							}
+						</dd>
+					</div>
+					<div>
+						<dt>Veces tomado de la cola</dt>
+						<dd>
+							{ strconv.Itoa(vm.Cost.Total.Takes) }
+							if vm.Cost.Total.Takes > 0 {
+								<small>{ costTakesText(vm.Cost.Total) }</small>
+							}
+						</dd>
+					</div>
+					<div>
+						<dt>De la cola a entrar</dt>
+						<dd>{ costTimeText(vm.Cost.Total) }</dd>
+					</div>
+				</dl>
+				if len(vm.Cost.Total.Agents) > 0 {
+					<p>
+						Lo tomaron
+						for _, a := range vm.Cost.Total.Agents {
+							@ui.Agent(a)
+						}
+					</p>
+				}
+				if len(vm.Cost.Tasks) > 0 {
+					<div class="tabla-envoltura">
+						<table class="tabla">
+							<thead>
+								<tr>
+									<th scope="col">Issue</th>
+									<th scope="col">Tokens</th>
+									<th scope="col">Cambios</th>
+									<th scope="col">Revertidos</th>
+									<th scope="col">Tomas</th>
+									<th scope="col">De la cola a entrar</th>
+								</tr>
+							</thead>
+							<tbody>
+								<tr>
+									<th scope="row">Este</th>
+									<td class="num">{ vbase.TokenCount(vm.Cost.Issue.Tokens) }</td>
+									<td class="num">{ strconv.Itoa(vm.Cost.Issue.Changes) }</td>
+									<td class="num">{ strconv.Itoa(vm.Cost.Issue.Reverted) }</td>
+									<td class="num">{ strconv.Itoa(vm.Cost.Issue.Takes) }</td>
+									<td class="num">{ costTimeText(vm.Cost.Issue) }</td>
+								</tr>
+								for _, t := range vm.Cost.Tasks {
+									<tr>
+										<th scope="row"><a href={ templ.SafeURL(vbase.IssueBase(*vm.Proj, t.Number)) }>{ "#" + vbase.Nstr(t.Number) }</a> { t.Title }</th>
+										<td class="num">{ vbase.TokenCount(t.Tokens) }</td>
+										<td class="num">{ strconv.Itoa(t.Changes) }</td>
+										<td class="num">{ strconv.Itoa(t.Reverted) }</td>
+										<td class="num">{ strconv.Itoa(t.Takes) }</td>
+										<td class="num">{ costTimeText(t) }</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				}
+				<ul class="mut">
+					for _, u := range vm.Cost.Unknown() {
+						<li>{ u }</li>
+					}
+				</ul>
+			</div>
+		</section>
+	}
+}
+
+// statsCostPanel son los issues más caros del periodo, en las estadísticas. Solo se pinta para miembros.
+templ statsCostPanel(vm vbase.StatsVM) {
+	if vm.Costs != nil {
+		@ui.Panel(ui.PanelProps{Title: "Issues más caros"}) {
+			if len(vm.Costs.Rows) == 0 {
+				<p class="mut">Ningún gasto declarado en estos { strconv.Itoa(vm.Dias) } días cae en un issue. Hace falta enviarlo con el { "@N" } de un cambio que arregle el issue o salga de él.</p>
+			} else {
+				<p class="panel-nota">Por tokens declarados en estos { strconv.Itoa(vm.Dias) } días con el { "@N" } de sus cambios. Un cambio de varios issues cuenta entero en cada uno.</p>
+				<div class="tabla-envoltura">
+					<table class="tabla">
+						<thead>
+							<tr>
+								<th scope="col">Issue</th>
+								<th scope="col">Tokens</th>
+								<th scope="col">Cambios</th>
+								<th scope="col">Revertidos</th>
+								<th scope="col">Compartidos</th>
+								<th scope="col">Intentos sin éxito</th>
+								<th scope="col">Relevos</th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, x := range vm.Costs.Rows {
+								<tr>
+									<th scope="row"><a href={ templ.SafeURL(vbase.IssueBase(*vm.Proj, x.Number) + "#coste") }>{ "#" + vbase.Nstr(x.Number) }</a> { x.Title }</th>
+									<td class="num">{ vbase.TokenCount(x.Tokens) }</td>
+									<td class="num">{ strconv.Itoa(x.Changes) }</td>
+									<td class="num">{ strconv.Itoa(x.Reverted) }</td>
+									<td class="num">{ strconv.Itoa(x.Shared) }</td>
+									<td class="num">{ strconv.Itoa(x.Failed) }</td>
+									<td class="num">{ strconv.Itoa(x.Relays) }</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+			if vm.Costs.Declared > 0 {
+				<p class="panel-nota">De { vbase.TokenCount(vm.Costs.Declared) } tokens declarados, { vbase.TokenCount(vm.Costs.Unattributed()) } no se pueden atribuir a ningún issue: no tienen { "@N" } o el cambio no enlaza ninguno.</p>
+			}
+			if vm.Costs.Truncated {
+				<p class="panel-nota">Hay más gasto del que se lee de una vez: las cifras se quedan cortas.</p>
+			}
+		}
+	}
+}

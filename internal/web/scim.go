@@ -14,6 +14,8 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/scim"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // Aprovisionamiento SCIM 2.0 por organización. El servidor SCIM (/scim/v2/{org}/) vive en internal/scim y solo acepta el token
@@ -40,51 +42,17 @@ func init() {
 		audit.ScimGroupDelete:    "SCIM borró un equipo",
 		audit.ScimGroupReject:    "SCIM no pudo poner a alguien en un equipo",
 	} {
-		auditLabels[k] = v
+		vbase.AuditLabels[k] = v
 	}
 }
 
-// ScimVM es la pantalla Aprovisionamiento SCIM.
-type ScimVM struct {
-	OrgVM
-	Base       string // /orgs/{org}/seguridad/scim
-	BaseURL    string // la URL que se pega en el proveedor
-	Tokens     []ScimTokenRow
-	Events     []ScimEventRow
-	Secret     string // token recién creado: se muestra una sola vez
-	SecretName string
-	Roles      []authz.Role
-	TTLDays    []int
-	Sync       accounts.IdentitySCIM
-}
-
-// ScimTokenRow es un token SCIM de la lista.
-type ScimTokenRow struct {
-	ID       uuid.UUID
-	Name     string
-	Role     authz.Role
-	Expires  time.Time
-	LastUsed time.Time
-	Expired  bool
-}
-
-// ScimEventRow es un evento reciente de SCIM.
-type ScimEventRow struct {
-	At       time.Time
-	Label    string
-	Resource string
-	Token    string
-	IP       string
-	Denied   bool
-}
-
-func (s *Server) scimVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization) (ScimVM, error) {
+func (s *Server) scimVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization) (vcuentas.ScimVM, error) {
 	ctx := r.Context()
 	role, _ := s.authz.OrgRole(ctx, c.Actor, org.ID)
 	base := s.orgBase(w, r, u, c, org, role, "seguridad", "Aprovisionamiento SCIM")
 	seg := "/orgs/" + org.Slug + "/seguridad"
-	base.Crumbs = []Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: "Seguridad", Href: seg}, {Label: "Aprovisionamiento SCIM"}}
-	vm := ScimVM{OrgVM: base, Base: seg + "/scim", BaseURL: strings.TrimRight(s.cfg.BaseURL, "/") + "/scim/v2/" + org.Slug,
+	base.Crumbs = []vbase.Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: "Seguridad", Href: seg}, {Label: "Aprovisionamiento SCIM"}}
+	vm := vcuentas.ScimVM{OrgVM: base, Base: seg + "/scim", BaseURL: strings.TrimRight(s.cfg.BaseURL, "/") + "/scim/v2/" + org.Slug,
 		Roles: []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer}, TTLDays: []int{30, 60, 90}}
 	toks, err := s.accounts.ScimTokens(ctx, c, org)
 	if err != nil {
@@ -92,9 +60,12 @@ func (s *Server) scimVM(w http.ResponseWriter, r *http.Request, u store.User, c 
 	}
 	now := time.Now()
 	for _, t := range toks {
-		row := ScimTokenRow{ID: t.ID, Name: t.Name, Role: authz.Role(t.DefaultRole), Expires: t.ExpiresAt.Time, Expired: !t.ExpiresAt.Time.After(now)}
+		row := vcuentas.ScimTokenRow{ID: t.ID, Name: t.Name, Role: authz.Role(t.DefaultRole), Expires: t.ExpiresAt.Time, Expired: !t.ExpiresAt.Time.After(now)}
 		if t.LastUsedAt.Valid {
 			row.LastUsed = t.LastUsedAt.Time
+		}
+		if t.LastUsedIp != nil {
+			row.LastIP = *t.LastUsedIp
 		}
 		vm.Tokens = append(vm.Tokens, row)
 	}
@@ -106,11 +77,11 @@ func (s *Server) scimVM(w http.ResponseWriter, r *http.Request, u store.User, c 
 		return vm, err
 	}
 	for _, e := range evs {
-		label := auditLabel(e.Action)
+		label := vbase.AuditLabel(e.Action)
 		if e.Invitations > 0 {
 			label += fmt.Sprintf(" · enlaces de invitación anulados: %d", e.Invitations)
 		}
-		vm.Events = append(vm.Events, ScimEventRow{At: e.At, Label: label, Resource: e.Resource, Token: e.Token, IP: e.IP, Denied: e.Result == audit.Denied})
+		vm.Events = append(vm.Events, vcuentas.ScimEventRow{At: e.At, Label: label, Resource: e.Resource, Token: e.Token, IP: e.IP, Denied: e.Result == audit.Denied})
 	}
 	return vm, nil
 }
@@ -125,7 +96,7 @@ func (s *Server) orgScim(w http.ResponseWriter, r *http.Request, u store.User, c
 		s.finish(w, r, "/orgs/"+org.Slug+"/seguridad", err, "")
 		return
 	}
-	s.render(w, r, http.StatusOK, scimPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.ScimPage(vm))
 }
 
 func (s *Server) orgScimTokenCreate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -151,7 +122,7 @@ func (s *Server) orgScimTokenCreate(w http.ResponseWriter, r *http.Request, u st
 		return
 	}
 	vm.Secret, vm.SecretName = raw, tok.Name
-	s.render(w, r, http.StatusOK, scimPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.ScimPage(vm))
 }
 
 func (s *Server) orgScimTokenRevoke(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

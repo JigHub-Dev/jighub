@@ -2,9 +2,9 @@ package api
 
 // `Idempotency-Key` en los POST autenticados: un agente que reintenta tras un corte no duplica issues, comentarios, propuestas ni
 // versiones. Está aquí una sola vez y lo aplica la puerta común (need), ya pasados el token, el ritmo, el SSO, el alcance del
-// agente, el archivado y las secciones. La respuesta 2xx se recuerda idemTTL en el proceso, atada al token, al método, a la ruta y
-// al proyecto u organización que hay en ella; solo se repite a quien todavía puede leerlos. La petición no se junta en memoria:
-// se guarda la huella de su cuerpo, calculada mientras la ruta lo lee.
+// agente, el archivado y las secciones. La respuesta 2xx se recuerda en la base (internal/idempotencia), atada al token, al
+// método, a la ruta y al proyecto u organización que hay en ella; solo se repite a quien todavía puede leerlos. La petición no se
+// junta en memoria: se guarda la huella de su cuerpo, calculada mientras la ruta lo lee.
 
 import (
 	"bytes"
@@ -14,29 +14,24 @@ import (
 	"errors"
 	"hash"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/idempotencia"
 	"jighub/internal/store"
 )
 
 const (
-	idemTTL = 10 * time.Minute
-	// Lo que se guarda en total y por cuenta (una persona y sus agentes): así una cuenta no expulsa lo de las demás.
-	idemMaxEntries = 4096
-	idemMaxBytes   = 16 << 20
-	idemOwnEntries = 256
-	idemOwnBytes   = 1 << 20
-	// Una respuesta más grande no se guarda: repetida, se dice que ya se hizo.
-	idemMaxResponse = 128 << 10
-	idemEntryCost   = 512 // lo que pesa una entrada aparte de su respuesta
-	idemReadTime    = time.Minute
+	idemReadTime  = time.Minute
+	idemStoreTime = 5 * time.Second
+	// idemLooseLease es cuánto se reserva un envío sin plazo propio.
+	idemLooseLease = 20 * time.Minute
 )
 
 // idemSkip son las rutas que no pasan por aquí: las que ya tratan la clave (commits.go; revertir y llevar se la dan a jig) y las
@@ -53,6 +48,7 @@ var idemSkip = map[string]bool{
 	"POST /api/v1/projects/{org}/{project}/issue-imports":                        true,
 	"POST /api/v1/projects/{org}/{project}/issue-images":                         true,
 	"POST /api/v1/projects/{org}/{project}/wiki/images":                          true,
+	"POST /api/v1/projects/{org}/{project}/discussions/import":                   true,
 	"POST /api/v1/projects/{org}/{project}/wiki/import":                          true,
 	"POST /api/v1/projects/{org}/{project}/changes/{tx}/analysis/sarif":          true,
 	"POST /api/v1/projects/{org}/{project}/changes/{tx}/analysis/coverage":       true,
@@ -62,117 +58,53 @@ var idemSkip = map[string]bool{
 	"POST /api/v1/projects/{org}/{project}/proposals/{number}/analysis/junit":    true,
 }
 
-// ---- memoria ----
+// ---- reserva ----
 
-type idemEntry struct {
-	account     uuid.UUID
-	query, body [sha256.Size]byte
-	done        bool
-	dropped     bool // la respuesta era demasiado grande para guardarla
-	status      int
-	header      http.Header // solo lo que puso la ruta
-	resp        []byte
-	born        time.Time // al terminar, desde cuándo cuenta idemTTL
+// idemLease es cuánto se guarda el sitio de una petición en curso: lo que le queda de plazo y un minuto. Si el proceso muere a
+// medias, pasado ese tiempo la clave queda libre.
+func idemLease(ctx context.Context) time.Duration {
+	if d, ok := ctx.Deadline(); ok {
+		return max(time.Until(d), 0) + time.Minute
+	}
+	return idemLooseLease
 }
 
-func (e *idemEntry) size() int { return idemEntryCost + len(e.resp) }
-
-type idemStore struct {
-	mu sync.Mutex
-	m  map[string]*idemEntry
+// idemKeep anota lo contestado. Se llama con el envío ya hecho: si la base no lo guarda, la clave sigue reservada hasta que pase
+// su plazo, para que un reintento inmediato no lo haga otra vez.
+func (a *API) idemKeep(ctx context.Context, k idempotencia.Kind, id string, claim uuid.UUID, status int, header http.Header, resp, body []byte) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), idemStoreTime)
+	defer cancel()
+	if err := a.idem.Finish(ctx, k, id, claim, status, header, resp, body); err != nil {
+		slog.ErrorContext(ctx, "no se pudo guardar la respuesta de una Idempotency-Key", "error", err)
+	}
 }
 
-// begin devuelve la entrada vigente de id; si no la hay, la abre. room falso: la cuenta ya tiene demasiadas en curso.
-func (s *idemStore) begin(id string, account uuid.UUID, query [sha256.Size]byte, now time.Time) (prior idemEntry, found, room bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if e := s.m[id]; e != nil {
-		if !e.done || now.Sub(e.born) < idemTTL {
-			return *e, true, true
-		}
-		delete(s.m, id)
+// idemRelease suelta un envío que no acabó bien: se puede repetir con la misma clave.
+func (a *API) idemRelease(ctx context.Context, id string, claim uuid.UUID) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), idemStoreTime)
+	defer cancel()
+	if err := a.idem.Release(ctx, id, claim); err != nil {
+		slog.ErrorContext(ctx, "no se pudo soltar una Idempotency-Key", "error", err)
 	}
-	if s.m == nil {
-		s.m = map[string]*idemEntry{}
-	}
-	if !s.trim(account, 1, idemEntryCost, "", now) {
-		return idemEntry{}, false, false
-	}
-	s.m[id] = &idemEntry{account: account, query: query, born: now}
-	return idemEntry{}, false, true
 }
 
-// finish guarda lo que se contestó.
-func (s *idemStore) finish(id string, status int, header http.Header, resp []byte, body [sha256.Size]byte, now time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	e := s.m[id]
-	if e == nil {
+// idemFailed contesta cuando no se pudo reservar la clave: sin reserva no se atiende.
+func idemFailed(w http.ResponseWriter, r *http.Request, err error, limit int) {
+	if errors.Is(err, idempotencia.ErrFull) {
+		failCap(w, http.StatusTooManyRequests, "rate_limited", "Tienes demasiados envíos con Idempotency-Key a la vez (caben "+strconv.Itoa(limit)+" por cuenta). Espera 5 s.",
+			capDetails{Resource: "idempotent_in_flight", Limit: int64(limit), RetryAfter: 5})
 		return
 	}
-	e.done, e.status, e.header, e.body, e.born = true, status, header, body, now
-	if len(resp) > idemMaxResponse {
-		e.dropped = true
-		return
-	}
-	e.resp = bytes.Clone(resp)
-	s.trim(e.account, 0, 0, id, now)
+	slog.ErrorContext(r.Context(), "no se pudo reservar una Idempotency-Key", "error", err)
+	w.Header().Set("Retry-After", "5")
+	fail(w, http.StatusServiceUnavailable, "server_busy", "No se pudo comprobar la Idempotency-Key: no se hizo nada. Repítelo en unos segundos.")
 }
 
-// abort olvida una petición que no acabó bien: se puede repetir con la misma clave.
-func (s *idemStore) abort(id string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if e := s.m[id]; e != nil && !e.done {
-		delete(s.m, id)
-	}
-}
-
-// trim tira lo caducado y deja sitio para n entradas y size bytes más, primero en el cupo de la cuenta (tirando lo suyo más viejo)
-// y después en el total. keep no se tira. Falso: lo que ocupa el sitio está en curso.
-func (s *idemStore) trim(account uuid.UUID, n, size int, keep string, now time.Time) bool {
-	var ownN, ownSize, allN, allSize int
-	for id, e := range s.m {
-		if e.done && now.Sub(e.born) >= idemTTL {
-			delete(s.m, id)
-			continue
-		}
-		allN, allSize = allN+1, allSize+e.size()
-		if e.account == account {
-			ownN, ownSize = ownN+1, ownSize+e.size()
-		}
-	}
-	// oldest tira la terminada más vieja (de owner, o de cualquiera si es nil) y la devuelve.
-	oldest := func(owner *uuid.UUID) *idemEntry {
-		var pick string
-		var found *idemEntry
-		for id, e := range s.m {
-			if e.done && id != keep && (owner == nil || e.account == *owner) && (found == nil || e.born.Before(found.born)) {
-				pick, found = id, e
-			}
-		}
-		if found != nil {
-			delete(s.m, pick)
-		}
-		return found
-	}
-	for ownN+n > idemOwnEntries || ownSize+size > idemOwnBytes {
-		e := oldest(&account)
-		if e == nil {
-			return false
-		}
-		ownN, ownSize = ownN-1, ownSize-e.size()
-		allN, allSize = allN-1, allSize-e.size()
-	}
-	for allN+n > idemMaxEntries || allSize+size > idemMaxBytes {
-		e := oldest(nil)
-		if e == nil {
-			return false
-		}
-		allN, allSize = allN-1, allSize-e.size()
-	}
-	return true
-}
+const (
+	idemReusedText  = "Esa Idempotency-Key ya se usó con otro cuerpo u otra consulta. No se hizo nada."
+	idemRunningText = "Ese envío todavía se está atendiendo. Espera unos segundos y repítelo. Si el servidor se reinició a medias, la clave queda libre en unos minutos: comprueba entonces si se hizo."
+	idemLostText    = "Ese envío ya se hizo, pero su respuesta no se guardó (era demasiado grande o cambió la clave de la instalación): léela con un GET. No se repitió nada."
+)
 
 // ---- cuerpo ----
 
@@ -237,15 +169,14 @@ func (a *API) idempotent(h handler) handler {
 		sum := sha256.Sum256([]byte(c.actor.ID.String() + "\x00" + c.token.Token.ID.String() + "\x00" + r.Method + "\x00" + r.URL.EscapedPath() + "\x00" + scope + "\x00" + key))
 		id := hex.EncodeToString(sum[:])
 		query := sha256.Sum256([]byte(r.URL.RawQuery))
-		prior, found, room := a.idem.begin(id, c.payer, query, time.Now())
+		claim, prior, err := a.idem.Begin(r.Context(), idempotencia.Posts, id, c.payer, query[:], nil, idemLease(r.Context()))
 		switch {
-		case found:
-			idemRepeat(w, r, prior, query)
-		case !room:
-			failCap(w, http.StatusTooManyRequests, "rate_limited", "Tienes demasiados envíos con Idempotency-Key a la vez (caben "+strconv.Itoa(idemOwnEntries)+" por cuenta). Espera 5 s.",
-				capDetails{Resource: "idempotent_in_flight", Limit: idemOwnEntries, RetryAfter: 5})
+		case err != nil:
+			idemFailed(w, r, err, idempotencia.Posts.Entries)
+		case prior != nil:
+			idemRepeat(w, r, *prior, query)
 		default:
-			a.idemFirst(bw, r, c, h, id)
+			a.idemFirst(bw, r, c, h, id, claim)
 		}
 	}
 }
@@ -276,17 +207,15 @@ func (a *API) idemScope(r *http.Request, c caller) (string, bool) {
 }
 
 // idemRepeat contesta a una clave ya vista.
-func idemRepeat(w http.ResponseWriter, r *http.Request, prior idemEntry, query [sha256.Size]byte) {
-	reused := func() {
-		fail(w, http.StatusUnprocessableEntity, "idempotency_key_reused", "Esa Idempotency-Key ya se usó con otro cuerpo u otra consulta. No se hizo nada.")
-	}
+func idemRepeat(w http.ResponseWriter, r *http.Request, prior idempotencia.Prior, query [sha256.Size]byte) {
+	reused := func() { fail(w, http.StatusUnprocessableEntity, "idempotency_key_reused", idemReusedText) }
 	switch {
-	case prior.query != query:
+	case !bytes.Equal(prior.Query, query[:]):
 		reused()
 		return
-	case !prior.done:
+	case !prior.Done:
 		w.Header().Set("Retry-After", "5")
-		fail(w, http.StatusConflict, "request_in_progress", "Ese envío todavía se está atendiendo. Espera unos segundos y repítelo.")
+		fail(w, http.StatusConflict, "request_in_progress", idemRunningText)
 		return
 	}
 	rc := http.NewResponseController(w)
@@ -304,25 +233,30 @@ func idemRepeat(w http.ResponseWriter, r *http.Request, prior idemEntry, query [
 		return
 	}
 	_ = rc.SetReadDeadline(time.Time{})
-	if !bytes.Equal(h.Sum(nil), prior.body[:]) {
+	if !bytes.Equal(h.Sum(nil), prior.Body) {
 		reused()
 		return
 	}
-	if prior.dropped {
-		fail(w, http.StatusConflict, "idempotency_response_not_saved", "Ese envío ya se hizo, pero su respuesta era demasiado grande para guardarla: léela con un GET. No se repitió nada.")
+	if prior.Lost {
+		fail(w, http.StatusConflict, "idempotency_response_not_saved", idemLostText)
 		return
 	}
-	for k, v := range prior.header {
+	for k, v := range prior.Header {
 		w.Header()[k] = slices.Clone(v)
 	}
 	w.Header().Set("Idempotency-Replayed", "true")
-	w.WriteHeader(prior.status)
-	_, _ = w.Write(prior.resp)
+	w.WriteHeader(prior.Status)
+	_, _ = w.Write(prior.Response)
 }
 
 // idemFirst atiende la petición y, si salió bien, la recuerda.
-func (a *API) idemFirst(w *bufWriter, r *http.Request, c caller, h handler, id string) {
-	defer a.idem.abort(id) // no toca lo que terminó
+func (a *API) idemFirst(w *bufWriter, r *http.Request, c caller, h handler, id string, claim uuid.UUID) {
+	done := false
+	defer func() { // también si la ruta entra en pánico
+		if !done {
+			a.idemRelease(r.Context(), id, claim)
+		}
+	}()
 	// Con clave, un corte de quien llama no deja el trabajo a medias: termina, y el reintento recibe la respuesta. El plazo sigue.
 	ctx := context.WithoutCancel(r.Context())
 	if d, ok := r.Context().Deadline(); ok {
@@ -352,5 +286,6 @@ func (a *API) idemFirst(w *bufWriter, r *http.Request, c caller, h handler, id s
 			set[k] = slices.Clone(v)
 		}
 	}
-	a.idem.finish(id, status, set, w.body.Bytes(), sum, time.Now())
+	done = true
+	a.idemKeep(r.Context(), idempotencia.Posts, id, claim, status, set, w.body.Bytes(), sum[:])
 }

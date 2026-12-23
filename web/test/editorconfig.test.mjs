@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { carpetas, coincide, lee, sangriaDe } from '../src/islands/editorconfig.js'
+import { carpetas, coincide, lee, montaEditorconfig, sangriaDe } from '../src/islands/editorconfig.js'
 import { unidadDeCuadro } from '../src/islands/teclas.js'
 
 test('lee raíz, secciones y claves sin mirar mayúsculas', () => {
@@ -69,4 +69,27 @@ test('la sangría elegida gana al .editorconfig y este al archivo', () => {
   assert.equal(unidadDeCuadro(ta({ sangria: 'tab' }), 'a.js'), '\t')
   assert.equal(unidadDeCuadro(ta({ ecAncho: '4' }, 'a\n\tb\n'), 'a.js'), '\t') // solo dice el ancho: el tabulador se respeta
   assert.equal(unidadDeCuadro(ta({ ecEstilo: 'space' }, 'a\n\tb\n'), 'a.js'), '    ')
+})
+
+test('con la lista del servidor no se pide ningún .editorconfig que no exista', async (t) => {
+  const pedidos = []
+  const antes = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    pedidos.push(url)
+    return new Response('[*.go]\nindent_style = tab\nindent_size = 4\n')
+  }
+  t.after(() => {
+    globalThis.fetch = antes
+  })
+  const monta = async (hay) => {
+    const ta = { dataset: {}, style: {} }
+    await new Promise((listo) => {
+      montaEditorconfig(ta, { value: 'a/b/c.go', addEventListener() {} }, '/org/p', listo, new AbortController().signal, hay)
+    })
+    return ta.style.tabSize
+  }
+  assert.equal(await monta({}), '')
+  assert.deepEqual(pedidos, [])
+  assert.equal(await monta({ '': '/org/p/crudo/@3/.editorconfig' }), 4)
+  assert.deepEqual(pedidos, ['/org/p/crudo/@3/.editorconfig'])
 })

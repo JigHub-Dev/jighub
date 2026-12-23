@@ -1,0 +1,149 @@
+package vcomunidad
+
+import (
+	"net/url"
+
+	"jighub/internal/community"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ GlobalSearchPage(vm GlobalSearchVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Buscar</h1>
+					<p>Proyectos que puedes ver, discusiones de proyectos públicos, temas, personas, agentes con perfil público y organizaciones.</p>
+				</div>
+			</header>
+			<form class="explorar-barra" method="get" action="/buscar" role="search">
+				<div class="explorar-busca">
+					<input class="entrada" type="search" name="q" value={ vm.Text } placeholder="Nombre, tema o descripción" aria-label="Buscar" autofocus?={ vm.Text == "" }/>
+					if vm.Kind != "todo" {
+						<input type="hidden" name="tipo" value={ vm.Kind }/>
+					}
+					if vm.AgentFilter.On {
+						<input type="hidden" name="agentes" value="ocultar"/>
+					}
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Buscar", Icon: "search", Type: "submit"})
+				</div>
+				if vm.Kind == "discusiones" {
+					@vbase.DiscussionFilterHelp()
+				}
+			</form>
+			@ui.Tabs(globalSearchTabs(vm), vm.Kind)
+			@vbase.SavedSearchBar(vm.Saved)
+			if vm.Text == "" {
+				<p class="mut">Escribe algo para buscar.</p>
+			} else if vm.Empty && !vm.AgentFilter.On {
+				@ui.EmptyState("Nada con «"+vm.Text+"»", "Prueba con otra palabra o mira el inicio. Los perfiles de agentes solo aparecen si su responsable los hizo públicos.", nil)
+			} else if vm.Empty {
+				@ui.EmptyState("Nada con «"+vm.Text+"» sin contar agentes", "Vuelve a mostrar los agentes para buscar también entre ellos.", vbase.AgentFilterChip(vm.AgentFilter))
+			} else {
+				<div class="resultados">
+					if (vm.Kind == "todo" || vm.Kind == "discusiones") && vm.DiscProblem != "" {
+						<p role="alert">{ vm.DiscProblem }</p>
+					}
+					if (vm.Kind == "todo" || vm.Kind == "proyectos") && len(vm.Projects) > 0 {
+						<h2>Proyectos</h2>
+						@vbase.ProjectCards(vm.Projects, "")
+					}
+					if (vm.Kind == "todo" || vm.Kind == "discusiones") && len(vm.Discussions) > 0 {
+						<h2>Discusiones</h2>
+						@discussionHits(vm.Discussions)
+						if vm.Kind == "todo" && vm.DiscTotal > len(vm.Discussions) {
+							<p class="resultados-mas"><a href={ templ.SafeURL(searchHref("discusiones", vm.Text)) }>{ "Ver " + vbase.CountLabel(vm.DiscTotal, "discusión", "discusiones") }</a></p>
+						}
+					}
+					if (vm.Kind == "todo" || vm.Kind == "wiki") && len(vm.WikiHits) > 0 {
+						<h2>Wiki</h2>
+						@wikiHits(vm.WikiHits)
+						if vm.Kind == "todo" && vm.WikiTotal > len(vm.WikiHits) {
+							<p class="resultados-mas"><a href={ templ.SafeURL(searchHref("wiki", vm.Text)) }>{ "Ver " + vbase.CountLabel(vm.WikiTotal, "página", "páginas") }</a></p>
+						}
+					}
+					if (vm.Kind == "todo" || vm.Kind == "temas") && len(vm.Topics) > 0 {
+						<h2>Temas</h2>
+						@topicHits(vm.Topics, vm.Kind == "todo")
+					}
+					if (vm.Kind == "todo" || vm.Kind == "personas") && (len(vm.People) > 0 || vm.AgentFilter.On) {
+						<div class="seccion-cab">
+							<h2>Personas y agentes</h2>
+							if vm.AgentFilter.On || vbase.HasAgent(vm.People) {
+								@vbase.AgentFilterChip(vm.AgentFilter)
+							}
+						</div>
+						@peopleList(vm.People, "Con los agentes ocultos no hay personas que coincidan.")
+					}
+					if (vm.Kind == "todo" || vm.Kind == "orgs") && len(vm.Orgs) > 0 {
+						<h2>Organizaciones</h2>
+						@peopleList(vm.Orgs, "")
+					}
+					if vm.Kind != "todo" && vm.Counts[vm.Kind] == "0" && !(vm.Kind == "personas" && vm.AgentFilter.On) && !(vm.Kind == "discusiones" && vm.DiscProblem != "") {
+						@ui.EmptyState("Nada de este tipo con «"+vm.Text+"»", "Mira la pestaña Todo para ver si coincide en otro tipo de resultado.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver todo", Href: searchHref("todo", vm.Text)}))
+					}
+				</div>
+			}
+		</div>
+	}
+}
+
+// discussionHits son las discusiones de los resultados: título, dónde está y, si solo coincide el texto, un tramo de él.
+templ wikiHits(hits []WikiHitVM) {
+	<ul class="filas disc-lista" role="list">
+		for _, h := range hits {
+			<li class="fila disc-fila">
+				<div class="fila-id">
+					<div>
+						<a class="disc-titulo" href={ templ.SafeURL(h.Href) }>{ h.Title }</a>
+						if h.Snippet != "" {
+							<small class="busca-extracto">{ h.Snippet }</small>
+						}
+						<small class="datos-linea">
+							<span>{ h.Where }</span>
+						</small>
+					</div>
+				</div>
+			</li>
+		}
+	</ul>
+}
+
+templ discussionHits(hits []DiscussionHitVM) {
+	<ul class="filas disc-lista" role="list">
+		for _, d := range hits {
+			<li class="fila disc-fila">
+				<div class="fila-id">
+					<div>
+						<a class="disc-titulo" href={ templ.SafeURL(d.Href) }>{ d.Title }</a>
+						if d.Snippet != "" {
+							<small class="busca-extracto">{ d.Snippet }</small>
+						}
+						<small class="datos-linea">
+							<span>{ d.Where }</span>
+							<span>{ d.Category }</span>
+							if d.AuthorAgent {
+								@ui.Cuenta(d.Author, true)
+							} else {
+								<span>{ "@" + d.Author }</span>
+							}
+							@ui.TimeEl(d.At)
+						</small>
+					</div>
+				</div>
+			</li>
+		}
+	</ul>
+}
+
+// topicHits son los temas de los resultados, con cuántos proyectos los usan. Cada uno lleva al inicio filtrado por ese tema.
+templ topicHits(topics []community.TopicCount, compact bool) {
+	<ul class="temas temas-lista" role="list" aria-label="Temas">
+		for i, t := range topics {
+			if !compact || i < searchTopicsTodo {
+				<li><a class="tema" href={ templ.SafeURL("/?tema=" + url.QueryEscape(t.Topic)) }>{ t.Topic } · { vbase.CountLabel(t.N, "proyecto", "proyectos") }</a></li>
+			}
+		}
+	</ul>
+}

@@ -1,6 +1,7 @@
 package terminal
 
-// Las respuestas guardadas propias y las plantillas de respuesta de un proyecto (con --proyecto).
+// Las respuestas guardadas propias y las plantillas de respuesta de un proyecto (--proyecto) o de una organización
+// (--organizacion).
 
 import (
 	"net/http"
@@ -12,14 +13,14 @@ const rutaRespuestas = "/api/v1/user/saved-replies"
 
 func ordenesPlantillasRespuesta() []orden {
 	return []orden{
-		{ruta: "respuestas", opts: "[--proyecto org/proyecto] [--numero N] [--autor A] " + optPagina, valores: append([]string{"proyecto", "numero", "autor"}, paginadas...), hacer: (*peticion).respuestas,
-			ayuda: "Tus respuestas guardadas (solo personas). Con --proyecto, las plantillas de ese proyecto y de su organización, con\n{autor} y {numero} puestos si los das."},
-		{ruta: "respuesta crear", opts: "--titulo T " + optTexto + " [--proyecto org/proyecto]", valores: append([]string{"titulo", "proyecto"}, conTexto...), hacer: (*peticion).respuestaCrear,
-			ayuda: "Guarda una respuesta tuya o, con --proyecto, una plantilla del proyecto (pide project.settings). Admite {autor}, {yo},\n{proyecto} y {numero}."},
-		{ruta: "respuesta editar", args: "<id>", opts: "[--titulo T] [" + optTexto + "] [--proyecto org/proyecto]", n: 1, valores: append([]string{"titulo", "proyecto"}, conTexto...), hacer: (*peticion).respuestaEditar,
-			ayuda: "Cambia una respuesta tuya o una plantilla del proyecto; lo que no digas se queda."},
-		{ruta: "respuesta borrar", args: "<id>", opts: "[--proyecto org/proyecto]", n: 1, valores: []string{"proyecto"}, hacer: (*peticion).respuestaBorrar,
-			ayuda: "Borra una respuesta tuya o una plantilla del proyecto."},
+		{ruta: "respuestas", opts: "[--proyecto org/proyecto | --organizacion O] [--numero N] [--autor A] " + optPagina, valores: append([]string{"proyecto", "organizacion", "numero", "autor"}, paginadas...), hacer: (*peticion).respuestas,
+			ayuda: "Tus respuestas guardadas (solo personas). Con --proyecto, las plantillas de ese proyecto y de su organización, con\n{autor} y {numero} puestos si los das. Con --organizacion, solo las de la organización."},
+		{ruta: "respuesta crear", opts: "--titulo T " + optTexto + " [--proyecto org/proyecto | --organizacion O]", valores: append([]string{"titulo", "proyecto", "organizacion"}, conTexto...), hacer: (*peticion).respuestaCrear,
+			ayuda: "Guarda una respuesta tuya o, con --proyecto, una plantilla del proyecto (pide project.settings). Admite {autor}, {yo},\n{proyecto} y {numero}. Con --organizacion, de todos sus proyectos (dueño y «ajustes de organización» marcado)."},
+		{ruta: "respuesta editar", args: "<id>", opts: "[--titulo T] [" + optTexto + "] [--proyecto org/proyecto | --organizacion O]", n: 1, valores: append([]string{"titulo", "proyecto", "organizacion"}, conTexto...), hacer: (*peticion).respuestaEditar,
+			ayuda: "Cambia una respuesta tuya o una plantilla del proyecto o de la organización; lo que no digas se queda."},
+		{ruta: "respuesta borrar", args: "<id>", opts: "[--proyecto org/proyecto | --organizacion O]", n: 1, valores: []string{"proyecto", "organizacion"}, hacer: (*peticion).respuestaBorrar,
+			ayuda: "Borra una respuesta tuya o una plantilla del proyecto o de la organización."},
 	}
 }
 
@@ -32,9 +33,18 @@ type respuestaJSON struct {
 	URL   string `json:"url"` // solo al crear una plantilla de proyecto
 }
 
-// rutaDeRespuestas es la lista sobre la que se trabaja: las propias o las plantillas de --proyecto.
+// rutaDeRespuestas es la lista sobre la que se trabaja: las propias o las plantillas de --proyecto o de --organizacion.
 func (p *peticion) rutaDeRespuestas() (string, error) {
 	v, ok := p.valores["proyecto"]
+	if o, deOrg := p.valores["organizacion"]; deOrg {
+		if ok {
+			return "", uso("O --proyecto o --organizacion, no los dos.")
+		}
+		if o == "" || o == "." || o == ".." || strings.ContainsAny(o, "/?#%") {
+			return "", uso("La organización se escribe con su nombre corto.")
+		}
+		return "/api/v1/orgs/" + url.PathEscape(o) + "/reply-templates", nil
+	}
 	if !ok {
 		return rutaRespuestas, nil
 	}
@@ -121,6 +131,8 @@ func (p *peticion) respuestaCrear() error {
 		p.pintarRespuestaGuardada(x)
 		if proyecto, ok := p.valores["proyecto"]; ok {
 			p.paraDeshacer("respuesta borrar", x.ID, "--proyecto", proyecto)
+		} else if org, ok := p.valores["organizacion"]; ok {
+			p.paraDeshacer("respuesta borrar", x.ID, "--organizacion", org)
 		} else {
 			p.paraDeshacer("respuesta borrar", x.ID)
 		}

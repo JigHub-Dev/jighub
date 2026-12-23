@@ -13,6 +13,7 @@ import (
 	"jighub/internal/blame"
 	"jighub/internal/histlineas"
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 )
 
 // GET …/line-history: por qué cambios pasó un tramo de un archivo (internal/histlineas; docs/diseno/HISTORIA-DE-LINEAS.md). Es lo
@@ -143,7 +144,7 @@ func (a *API) lineHistory(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	for _, s := range res.Steps {
 		rec := s.Record
-		j := lineChangeJSON{Tx: rec.Tx, Agent: rec.Agent, Model: rec.Model, Human: rec.Human, Task: rec.Task, Motive: rec.Motive,
+		j := lineChangeJSON{Tx: rec.Tx, Agent: rec.Agent, Model: rec.Model, Human: mensaje.SinCorreosP(rec.Human), Task: rec.Task, Motive: mensaje.Titulo(rec.Motive),
 			Path: s.Path, OldPath: s.OldPath, From: s.From, To: s.To, Added: s.Added, Removed: s.Removed, Born: s.Born, FormatOnly: ignored[rec.Tx],
 			Rows: make([]lineRowJSON, 0, len(s.Rows)), MoreRows: s.More}
 		if rec.TimeUnixMs > 0 {

@@ -19,6 +19,7 @@ import (
 	"jighub/internal/escritura"
 	"jighub/internal/espacio"
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 	"jighub/internal/onboarding"
 	"jighub/internal/proposals"
 	"jighub/internal/rls"
@@ -261,6 +262,8 @@ type upstreamJSON struct {
 type pullIn struct {
 	From uint64 `json:"from"`
 	To   uint64 `json:"to"`
+	// AllowSecrets confirma las rutas de un 422 `possible_secret`: traer claves a un proyecto que lee gente que no ve el original.
+	AllowSecrets []string `json:"allow_secrets,omitempty"`
 }
 
 type pulledJSON struct {
@@ -326,7 +329,7 @@ func (a *API) upstreamGet(w http.ResponseWriter, r *http.Request, c caller) {
 		out.Resolve = proposals.PullResolve(pull.To)
 	}
 	for _, rec := range pull.Changes {
-		out.Changes = append(out.Changes, upstreamChange{Tx: rec.Tx, Agent: rec.Agent, Motive: rec.Motive})
+		out.Changes = append(out.Changes, upstreamChange{Tx: rec.Tx, Agent: rec.Agent, Motive: mensaje.Titulo(rec.Motive)})
 	}
 	for _, f := range pull.Files {
 		out.Files = append(out.Files, upstreamFile{Path: f.Path, Op: f.Op, OldPath: f.OldPath})
@@ -359,7 +362,7 @@ func (a *API) upstreamPull(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	agent, human := escritura.Identity(ctx, a.d.Q, by)
 	out, err := a.forks.Props.BringUpstream(ctx, p, origin, name, proposals.PullOrder{
-		By: by, Actor: c.actor, Agent: agent, Human: human, From: in.From, To: in.To, IP: c.ip,
+		By: by, Actor: c.actor, Agent: agent, Human: human, From: in.From, To: in.To, IP: c.ip, AllowSecrets: in.AllowSecrets,
 		Allowed: func(ctx context.Context) error {
 			now, err := a.reauth(r, c)
 			if err != nil {
@@ -372,6 +375,9 @@ func (a *API) upstreamPull(w http.ResponseWriter, r *http.Request, c caller) {
 		},
 	})
 	if err != nil {
+		if a.failReveal(w, err) {
+			return
+		}
 		a.failProp(w, err)
 		return
 	}

@@ -432,7 +432,7 @@ func (s *Service) Publish(ctx context.Context, in Publication) (Package, Version
 		_ = os.Remove(final)
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && pe.Code == "23505" {
-			return zero, Version{}, conflict("La versión %s de «%s» ya se usó: no se sobrescribe, ni siquiera si se retiró. Sube el número.", in.Version, in.Name)
+			return zero, Version{}, conflict("La versión %s de «%s» ya se usó: no se sobrescribe, ni siquiera si se retiró o está en la papelera. Sube el número.", in.Version, in.Name)
 		}
 		return zero, Version{}, err
 	}
@@ -504,9 +504,9 @@ func (s *Service) insert(ctx context.Context, tx pgx.Tx, in Publication, fileID 
 	case versions >= MaxVersions:
 		return pkg, invalid("Un paquete admite hasta %d versiones, contando las retiradas: publica con otro nombre.", MaxVersions)
 	case bytes+in.File.Size > MaxPackageBytes:
-		return pkg, tooBig("Este paquete llegaría a más de %s. Pide a quien mantiene el proyecto que retire versiones viejas o ponga cuántas conservar, o publica con otro nombre.", human(MaxPackageBytes))
+		return pkg, tooBig("Este paquete llegaría a más de %s. Lo que está en la papelera también ocupa: pide a una persona que mantenga el proyecto que retire o elimine para siempre versiones viejas, o publica con otro nombre.", human(MaxPackageBytes))
 	case meta+stored > MaxManifestTotal:
-		return pkg, tooBig("Los metadatos de todas las versiones pasarían de %s. Acorta el package.json, pide a quien mantiene que retire versiones viejas o publica con otro nombre.", human(MaxManifestTotal))
+		return pkg, tooBig("Los metadatos de todas las versiones pasarían de %s. Acorta el package.json, pide a una persona que mantenga el proyecto que retire o elimine para siempre versiones viejas (las de la papelera también cuentan) o publica con otro nombre.", human(MaxManifestTotal))
 	}
 	// La fila del número es la que impide reutilizarlo: su clave duplicada sale como conflicto.
 	if _, err := tx.Exec(ctx, `INSERT INTO package_numbers (org_id, format, name, version) VALUES ($1, $2, $3, $4)`,
@@ -554,10 +554,11 @@ func setTag(ctx context.Context, q execer, pkg uuid.UUID, tag string, version uu
 	return err
 }
 
-// Borrar un archivo no tiene vuelta, y eso solo lo hace una persona: lo que quita un agente va a la papelera (papelera.go) y
-// lo que sí borraría para siempre se le niega. Lo decide este servicio para todas las rutas (web, API y los registros).
+// Borrar un archivo no tiene vuelta, y eso solo lo hace una persona: lo que quita un agente y lo que sobra al publicar van a la
+// papelera (papelera.go), y a un agente se le niega dejar una versión donde una persona la borraría sin querer al guardar el
+// número a conservar. Lo decide este servicio para todas las rutas (web, API y los registros).
 func errAgentTag(version string) error {
-	return fail(http.StatusForbidden, "forbidden", "Con esa etiqueta quitada de la versión %s, «conservar las últimas» la borraría para siempre: un agente no puede dejarla sin ella. Pídeselo a una persona que mantenga el proyecto. No se cambió nada.", clip(version))
+	return fail(http.StatusForbidden, "forbidden", "Sin esa etiqueta, la versión %s queda fuera de «conservar las últimas» y puede acabar borrada para siempre: un agente no se la quita. Pídeselo a una persona que mantenga el proyecto. No se cambió nada.", clip(version))
 }
 
 // retag es vs con las etiquetas `tags` quitadas de donde estén y puestas en la versión `to` (vacía: en ninguna).
@@ -821,8 +822,8 @@ func newest(f string, list []idVersion) (uuid.UUID, bool) {
 	return list[0].ID, true
 }
 
-// SetKeep fija cuántas versiones vigentes conservar (0: todas) y aplica la regla. Si quien baja el número es un agente, lo que
-// sobre va a la papelera, ahora y en las publicaciones siguientes, hasta que una persona lo vuelva a fijar.
+// SetKeep fija cuántas versiones vigentes conservar (0: todas) y aplica la regla. Lo que sobra en ese momento una persona lo
+// borra para siempre; si es un agente, va a la papelera. Lo que sobre al publicar va siempre a la papelera (prune).
 func (s *Service) SetKeep(ctx context.Context, p store.Project, pkg Package, keep int, actor authz.Actor) error {
 	if keep < 0 || keep > MaxVersions {
 		return invalid("Cuántas conservar va de 1 a %d; 0 las conserva todas.", MaxVersions)
@@ -867,11 +868,11 @@ func Excess(vs []Version, keep int) []string {
 	return out
 }
 
-// prune aplica la regla tras publicar; quien mantiene la eligió, así que se firma como jighub. Con un número que bajó un
-// agente, lo que sobra va a la papelera.
+// prune aplica la regla tras publicar; quien mantiene la eligió, así que se firma como jighub. Publicar nunca borra: lo que
+// sobra va a la papelera, publique quien publique, o un agente borraría para siempre a base de publicar.
 func (s *Service) prune(ctx context.Context, p store.Project, pkg Package, vs []Version) {
 	for _, v := range Excess(vs, pkg.Keep) {
-		if err := s.drop(ctx, p, pkg, v, "jighub (conservar las últimas)", !pkg.KeepByAgent); err != nil {
+		if err := s.trash(ctx, p, pkg, v, "jighub (conservar las últimas)"); err != nil {
 			logWarn(ctx, "no se pudo retirar una versión vieja", err)
 			return
 		}

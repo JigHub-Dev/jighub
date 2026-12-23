@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Feed Atom de la actividad pública de una cuenta: /u/{handle}.atom (docs/COMUNIDAD-WEB.md, «Perfil completo»).
@@ -35,10 +36,10 @@ func (s *Server) profileOrFeed(w http.ResponseWriter, r *http.Request) {
 }
 
 type feedItem struct {
-	at      time.Time
-	id      string
-	title   string
-	href    string
+	At      time.Time `json:"-"`
+	Id      string    `json:"-"`
+	Title   string    `json:"-"`
+	Href    string    `json:"-"`
 	summary string
 	kind    string // land | estrella | proyecto | discusion | version
 }
@@ -99,23 +100,23 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 		if what == "" {
 			what = strings.TrimSpace(wk.Motive)
 		}
-		sum := countLabel(wk.Kept, "land sigue", "lands siguen") + " en el tronco de " + title
+		sum := vbase.CountLabel(wk.Kept, "land sigue", "lands siguen") + " en el tronco de " + title
 		if wk.Motive != "" {
 			sum += ". " + wk.Motive
 		}
-		items = append(items, feedItem{at: wk.Last, id: s.abs(path + "/cambio/" + strconv.FormatInt(wk.LastTx, 10)), kind: "land",
-			title: what + " en " + title, href: s.abs(path + "/cambio/" + strconv.FormatInt(wk.LastTx, 10)), summary: sum})
+		items = append(items, feedItem{At: wk.Last, Id: s.abs(path + "/cambio/" + strconv.FormatInt(wk.LastTx, 10)), kind: "land",
+			Title: what + " en " + title, Href: s.abs(path + "/cambio/" + strconv.FormatInt(wk.LastTx, 10)), summary: sum})
 	}
 	stars, _ := s.com.StarsOf(ctx, who.ID, ids, profileFeedEntries)
 	for _, st := range stars {
 		title, path := ref(st.ProjectID)
-		items = append(items, feedItem{at: st.At, id: site + "#estrella-" + title, kind: "estrella", title: "Destacó " + title, href: s.abs(path),
+		items = append(items, feedItem{At: st.At, Id: site + "#estrella-" + title, kind: "estrella", Title: "Destacó " + title, Href: s.abs(path),
 			summary: who.DisplayName + " destacó el proyecto público " + title + "."})
 	}
 	made, _ := s.com.CreatedBy(ctx, who.ID, ids, profileFeedEntries)
 	for _, mk := range made {
 		title, path := ref(mk.ProjectID)
-		items = append(items, feedItem{at: mk.At, id: site + "#proyecto-" + title, kind: "proyecto", title: "Creó " + title, href: s.abs(path),
+		items = append(items, feedItem{At: mk.At, Id: site + "#proyecto-" + title, kind: "proyecto", Title: "Creó " + title, Href: s.abs(path),
 			summary: who.DisplayName + " creó el proyecto público " + title + "."})
 	}
 	talks, err := s.com.DiscussionsBy(ctx, famIDs, ids, profileFeedEntries)
@@ -126,7 +127,7 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 	for _, d := range talks {
 		title, path := ref(d.ProjectID)
 		href := s.abs(path + "/discusiones/" + strconv.Itoa(d.Number))
-		items = append(items, feedItem{at: d.At, id: href, kind: "discusion", title: "Abrió una discusión en " + title + ": " + d.Title, href: href,
+		items = append(items, feedItem{At: d.At, Id: href, kind: "discusion", Title: "Abrió una discusión en " + title + ": " + d.Title, Href: href,
 			summary: who.DisplayName + " abrió la discusión «" + d.Title + "» en " + title + "."})
 	}
 	releases, err := s.com.ReleasesOfAuthor(ctx, handles, famIDs, ids, profileFeedEntries)
@@ -137,17 +138,17 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 	for _, v := range releases {
 		title, path := ref(v.ProjectID)
 		href := s.abs(path + "/versiones/" + v.Tag)
-		items = append(items, feedItem{at: v.At, id: href, kind: "version", title: "Versión " + v.Tag + " de " + title, href: href,
+		items = append(items, feedItem{At: v.At, Id: href, kind: "version", Title: "Versión " + v.Tag + " de " + title, Href: href,
 			summary: "Se publicó la versión " + v.Tag + " de " + title + ": " + v.Title + "."})
 	}
-	sort.SliceStable(items, func(i, j int) bool { return items[i].at.After(items[j].at) })
+	sort.SliceStable(items, func(i, j int) bool { return items[i].At.After(items[j].At) })
 	if len(items) > profileFeedEntries {
 		items = items[:profileFeedEntries]
 	}
 
 	newest := who.CreatedAt.Time
 	if len(items) > 0 {
-		newest = items[0].at
+		newest = items[0].At
 	}
 	feed := atomFeed{
 		Lang: "es", ID: site, Title: "Actividad pública de " + who.DisplayName + " (@" + who.Handle + ") en jighub",
@@ -156,8 +157,8 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 	}
 	for _, it := range items {
 		feed.Entries = append(feed.Entries, atomEntry{
-			ID: it.id, Title: it.title, Updated: atomTime(it.at), Published: atomTime(it.at),
-			Author: atomName{Name: who.DisplayName}, Link: atomLink{Rel: "alternate", Type: "text/html", Href: it.href},
+			ID: it.Id, Title: it.Title, Updated: atomTime(it.At), Published: atomTime(it.At),
+			Author: atomName{Name: who.DisplayName}, Link: atomLink{Rel: "alternate", Type: "text/html", Href: it.Href},
 			Category: &atomCat{Term: it.kind}, Summary: it.summary, Content: atomText{Type: "text", Body: it.summary},
 		})
 	}

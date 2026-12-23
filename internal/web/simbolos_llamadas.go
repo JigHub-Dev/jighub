@@ -10,6 +10,8 @@ import (
 
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // symCallsURL es la página de las llamadas de una definición; "" si no es algo que se llame.
@@ -19,47 +21,11 @@ func symCallsURL(base, trunk string, tx uint64, name, kind, path string, line in
 	default:
 		return ""
 	}
-	q := url.Values{"nombre": {name}, "ruta": {path}, "linea": {strconv.Itoa(line)}, "en": {refSeg(trunk, tx)}}
+	q := url.Values{"nombre": {name}, "ruta": {path}, "linea": {strconv.Itoa(line)}, "en": {vbase.RefSeg(trunk, tx)}}
 	return base + "/simbolos/llamadas?" + q.Encode()
 }
 
-// SymCallsVM es un nivel de la jerarquía.
-type SymCallsVM struct {
-	Page
-	Name       string
-	Callees    bool // a qué llama; sin él, quién la llama
-	At         string
-	Target     *SymRow
-	Candidates []SymCallChoice // hay varias definiciones y no se ha dicho cuál
-	Entries    []SymCallEntry
-	Outside    []string
-	More       bool
-	Partial    bool
-	Left       int
-	Paths      bool // el índice de rutas todavía no llega a este @N
-	CallersURL string
-	CalleesURL string
-}
-
-// SymCallChoice es una definición entre varias del mismo nombre.
-type SymCallChoice struct {
-	Row SymRow
-	URL string
-}
-
-// SymCallEntry es quien llama o a quien se llama.
-type SymCallEntry struct {
-	Row      SymRow // Name vacío: código fuera de una función
-	Others   []SymRow
-	Possible bool
-	Why      string
-	Count    int
-	Sites    []SymOccVM
-	URL      string // la página de su nivel; "" si no se puede seguir
-	PartURL  string // lo que se pide al desplegarla
-}
-
-func (s *Server) symbolsCalls(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) symbolsCalls(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	q := r.URL.Query()
 	name := q.Get("nombre")
 	if !symbols.ValidName(name) {
@@ -72,7 +38,7 @@ func (s *Server) symbolsCalls(w http.ResponseWriter, r *http.Request, ref Projec
 		return
 	}
 	line, _ := strconv.Atoi(q.Get("linea"))
-	vm := SymCallsVM{Name: name, Callees: q.Get("sentido") == "a-que"}
+	vm := vcodigo.SymCallsVM{Name: name, Callees: q.Get("sentido") == "a-que"}
 	var e symEnv
 	var source symbols.CallSource
 	if otro := s.otroTronco(r, ref.Project, q.Get("en")); otro != "" {
@@ -106,7 +72,7 @@ func (s *Server) symbolsCalls(w http.ResponseWriter, r *http.Request, ref Projec
 		return
 	}
 	trunk := e.links.Trunk
-	vm.At = refSeg(trunk, e.tx)
+	vm.At = vbase.RefSeg(trunk, e.tx)
 	vm.More, vm.Partial, vm.Outside = graph.More, graph.Partial, graph.Outside
 	page := func(d symbols.Def, callees bool) string {
 		out := symCallsURL(e.ref.Base(), trunk, e.tx, d.Name, d.Kind, d.Path, d.Line)
@@ -118,9 +84,9 @@ func (s *Server) symbolsCalls(w http.ResponseWriter, r *http.Request, ref Projec
 		}
 		return out
 	}
-	row := func(d symbols.Def) SymRow {
+	row := func(d symbols.Def) vcodigo.SymRow {
 		if d.Name == "" {
-			return SymRow{Path: d.Path, Href: e.links.PermaFile(d.Path)}
+			return vcodigo.SymRow{Path: d.Path, Href: e.links.PermaFile(d.Path)}
 		}
 		return e.rows([]symbols.Def{d}, "")[0]
 	}
@@ -130,11 +96,11 @@ func (s *Server) symbolsCalls(w http.ResponseWriter, r *http.Request, ref Projec
 		vm.CallersURL, vm.CalleesURL = page(*graph.Target, false), page(*graph.Target, true)
 	} else {
 		for _, d := range graph.Candidates {
-			vm.Candidates = append(vm.Candidates, SymCallChoice{Row: row(d), URL: page(d, vm.Callees)})
+			vm.Candidates = append(vm.Candidates, vcodigo.SymCallChoice{Row: row(d), URL: page(d, vm.Callees)})
 		}
 	}
 	for _, x := range graph.Entries {
-		entry := SymCallEntry{Row: row(x.Def), Possible: x.Certainty != symbols.MatchSure, Why: x.Why, Count: x.Count}
+		entry := vcodigo.SymCallEntry{Row: row(x.Def), Possible: x.Certainty != symbols.MatchSure, Why: x.Why, Count: x.Count}
 		for _, d := range x.Others {
 			entry.Others = append(entry.Others, row(d))
 		}
@@ -144,7 +110,7 @@ func (s *Server) symbolsCalls(w http.ResponseWriter, r *http.Request, ref Projec
 			caller = graph.Target.Path
 		}
 		for _, o := range x.Sites {
-			entry.Sites = append(entry.Sites, SymOccVM{Line: o.Line, Text: o.Text, Href: e.links.PermaFile(caller) + "#L" + strconv.Itoa(o.Line)})
+			entry.Sites = append(entry.Sites, vbase.SymOccVM{Line: o.Line, Text: o.Text, Href: e.links.PermaFile(caller) + "#L" + strconv.Itoa(o.Line)})
 		}
 		if entry.URL = page(x.Def, vm.Callees); entry.URL != "" {
 			entry.PartURL = entry.URL + "&parte=1"
@@ -152,15 +118,15 @@ func (s *Server) symbolsCalls(w http.ResponseWriter, r *http.Request, ref Projec
 		vm.Entries = append(vm.Entries, entry)
 	}
 	if q.Get("parte") == "1" {
-		s.render(w, r, http.StatusOK, symCallsList(vm))
+		s.render(w, r, http.StatusOK, vcodigo.SymCallsList(vm))
 		return
 	}
 	pg, err := s.projectPage(ctx, e.ref, u, "codigo", name+" · Llamadas",
-		Crumb{Label: "Símbolos", Href: e.ref.Base() + "/simbolos"}, Crumb{Label: name})
+		vbase.Crumb{Label: "Símbolos", Href: e.ref.Base() + "/simbolos"}, vbase.Crumb{Label: name})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	vm.Page = pg
-	s.render(w, r, http.StatusOK, symCallsPage(vm))
+	s.render(w, r, http.StatusOK, vcodigo.SymCallsPage(vm))
 }

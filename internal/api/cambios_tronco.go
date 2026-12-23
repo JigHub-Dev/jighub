@@ -15,7 +15,7 @@ import (
 )
 
 // principalOnly son los filtros que hablan de lo que jighub guarda sobre los @N de principal.
-var principalOnly = []string{"label", "review", "missing_in", "paths"}
+var principalOnly = []string{"label", "review", "missing_in", "area", "paths"}
 
 func (a *API) trunkChanges(w http.ResponseWriter, r *http.Request, org store.Organization, p store.Project, limit int, before uint64) {
 	q := r.URL.Query()

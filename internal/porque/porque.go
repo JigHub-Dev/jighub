@@ -50,8 +50,9 @@ type asker struct {
 	gates []reason
 }
 
-// Explain devuelve los motivos de cada tarea libre de items (la cola, como la da issues.Queue), por número. Quien llama ya
-// comprobó que viewer es miembro del proyecto. De un agente por el que viewer no responde no se dice el nombre ni el detalle.
+// Explain devuelve los motivos de cada tarea libre de items (la cola, o parte de ella, como la da issues.Queue), por número. El
+// primero de los que la frenan para todos no se repite: es issues.QueueItem.Waiting. Quien llama ya comprobó que viewer es
+// miembro del proyecto. De un agente por el que viewer no responde no se dice el nombre ni el detalle.
 func (s Sources) Explain(ctx context.Context, viewer authz.Actor, p store.Project, cp conv.Project, items []issues.QueueItem) (map[int][]string, error) {
 	if !slices.ContainsFunc(items, func(i issues.QueueItem) bool { return i.Holder == "" }) {
 		return nil, nil
@@ -75,6 +76,11 @@ func (s Sources) Explain(ctx context.Context, viewer authz.Actor, p store.Projec
 			continue
 		}
 		var lines []string
+		if stops := i.Stops(); len(stops) > 1 {
+			for _, stop := range stops[1:] {
+				lines = append(lines, "Además: "+strings.TrimSuffix(stop, ".")+".")
+			}
+		}
 		if halted != "" {
 			lines = append(lines, halted)
 		}
@@ -164,6 +170,13 @@ func (s Sources) askers(ctx context.Context, viewer authz.Actor, p store.Project
 		if err != nil {
 			return nil, err
 		}
+		if s.shut(ctx, p, a.User, agent) {
+			// No hay nada más que mirar; a quien no puede saber de ese agente no se le cuenta.
+			if mine {
+				out = append(out, asker{taker: t, mine: true, gates: []reason{{full: "perdió el acceso a este proyecto: no se le reparte"}}})
+			}
+			continue
+		}
 		gates, err := s.gates(ctx, p, t, agent, limits, stops, halted)
 		if err != nil {
 			return nil, err
@@ -171,6 +184,15 @@ func (s Sources) askers(ctx context.Context, viewer authz.Actor, p store.Project
 		out = append(out, asker{taker: t, mine: mine, gates: gates})
 	}
 	return out, nil
+}
+
+// shut dice si la cuenta con la que se pidió ya no puede trabajar en el proyecto (issues.Service.QueueAccess). La de un agente
+// desactivado tiene su propio motivo en gates.
+func (s Sources) shut(ctx context.Context, p store.Project, user uuid.UUID, agent *store.User) bool {
+	if agent != nil && issues.AccountOff(*agent) {
+		return false
+	}
+	return !s.Issues.QueueAccess.Works(ctx, user, p.ID)
 }
 
 // owner es a quién se le cuentan las tareas tomadas: quien responde por la cuenta que pidió o, si es una persona, ella.
@@ -208,7 +230,7 @@ func (s Sources) mine(ctx context.Context, viewer authz.Actor, user uuid.UUID, a
 func (s Sources) gates(ctx context.Context, p store.Project, t issues.Taker, agent *store.User, limits issues.QueueLimits, stops []issues.BreakerStop, halted bool) ([]reason, error) {
 	var out []reason
 	if agent != nil {
-		if agent.DisabledAt.Valid || agent.DeletedAt.Valid {
+		if issues.AccountOff(*agent) {
 			return []reason{{"su cuenta está desactivada", "con la cuenta desactivada"}}, nil
 		}
 		if agent.PausedAt.Valid {

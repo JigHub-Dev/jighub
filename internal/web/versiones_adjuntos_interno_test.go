@@ -23,8 +23,8 @@ func TestDosSubidasDeAdjuntosPorCuenta(t *testing.T) {
 	if _, ok := take(ana, "203.0.113.5"); !ok {
 		t.Fatal("al terminar una queda sitio")
 	}
-	if s.all != 3 {
-		t.Fatalf("en marcha: %d", s.all)
+	if s.All != 3 {
+		t.Fatalf("en marcha: %d", s.All)
 	}
 }
 
@@ -40,7 +40,7 @@ func TestAttachSlotsPerAddressAndOrg(t *testing.T) {
 			t.Fatal("caben")
 		}
 	}
-	s.all = 0 // que no sea el total lo que niegue
+	s.All = 0 // que no sea el total lo que niegue
 	if _, ok := s.take(uuid.New(), uuid.New(), "2001:db8:1:1:ffff::9"); ok {
 		t.Fatal("la misma red no pasa de su parte")
 	}
@@ -63,7 +63,7 @@ func TestAttachSlotsKeepRoomForNewcomers(t *testing.T) {
 		who := uuid.New()
 		take(who)
 		take(who)
-		if s.all >= maxAttachAll*3/4 {
+		if s.All >= maxAttachAll*3/4 {
 			break
 		}
 	}

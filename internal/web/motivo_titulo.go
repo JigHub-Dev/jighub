@@ -11,8 +11,11 @@ import (
 
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/mensaje"
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // jighub no copia en jig texto que una persona pueda borrar, porque allí no se puede reescribir: el motivo de una unión solo dice
@@ -34,8 +37,8 @@ var proposalPurposeRE = regexp.MustCompile(`^Propuesta #([0-9]{1,9})$`)
 
 // motiveIn es un motivo (o propósito) por pintar y el proyecto de su cambio.
 type motiveIn struct {
-	project uuid.UUID
-	text    *string
+	ProjectV uuid.UUID `json:"-"`
+	text     *string
 }
 
 // motiveFields son los motivos de una lista, para pedir sus títulos de una vez.
@@ -47,9 +50,9 @@ func motiveFields[T any](rows []T, motive func(*T) *string) []*string {
 	return out
 }
 
-func trunkMotive(r *TrunkRow) *string  { return &r.Motive }
-func histMotive(r *HistRow) *string    { return &r.Motive }
-func blameMotive(l *BlameLine) *string { return &l.Motive }
+func trunkMotive(r *vbase.TrunkRow) *string  { return &r.Motive }
+func histMotive(r *vcodigo.HistRow) *string  { return &r.Motive }
+func blameMotive(l *vbase.BlameLine) *string { return &l.Motive }
 
 // titleWork pone los títulos en el trabajo de una persona, que cruza proyectos.
 func (s *Server) titleWork(ctx context.Context, work []community.Work) {
@@ -90,12 +93,18 @@ func (s *Server) titleMotives(ctx context.Context, project uuid.UUID, motives ..
 	s.titleMotivesIn(ctx, in)
 }
 
-// titleMotivesIn hace una sola consulta para todos. Si falla, los motivos se quedan como están.
+// titleMotivesIn hace una sola consulta para todos; si falla, se quedan sin título de propuesta. Siempre deja de cada motivo lo
+// que se lista, su primera línea útil (internal/mensaje): el mensaje entero solo se lee al abrir el cambio.
 func (s *Server) titleMotivesIn(ctx context.Context, motives []motiveIn) {
+	defer func() {
+		for _, m := range motives {
+			*m.text = mensaje.Titulo(*m.text)
+		}
+	}()
 	type key struct {
-		project uuid.UUID
-		number  int32
-		token   string // "" en un propósito, que no lleva marca
+		ProjectV uuid.UUID `json:"-"`
+		number   int32
+		token    string // "" en un propósito, que no lleva marca
 	}
 	wanted := map[key][]*string{}
 	var projects []uuid.UUID
@@ -115,9 +124,9 @@ func (s *Server) titleMotivesIn(ctx context.Context, motives []motiveIn) {
 		if err != nil {
 			continue
 		}
-		k := key{m.project, int32(n), token}
+		k := key{m.ProjectV, int32(n), token}
 		if wanted[k] == nil {
-			projects = append(projects, k.project)
+			projects = append(projects, k.ProjectV)
 			numbers = append(numbers, k.number)
 			if token != "" {
 				tokens = append(tokens, token)

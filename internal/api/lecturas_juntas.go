@@ -38,6 +38,7 @@ var batchRoutes = map[string]bool{
 	"GET /api/v1/search/definition":              true,
 	"GET /api/v1/search/files":                   true,
 	"GET /api/v1/search/issues":                  true,
+	"GET /api/v1/search/symbols":                 true,
 	"GET /api/v1/search/uses":                    true,
 	"GET /api/v1/user":                           true,
 	batchProject:                                 true,

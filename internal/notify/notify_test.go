@@ -163,7 +163,7 @@ func TestMailerSendsImmediateAndHoldsDigests(t *testing.T) {
 	if err != nil || n != 1 || len(sent) != 1 {
 		t.Fatalf("n=%d err=%v sent=%v", n, err, sent)
 	}
-	if !strings.Contains(sent[0], "https://hub.test/equipo/jig/aprobaciones") || strings.Contains(sent[0], "lands") {
+	if !strings.Contains(sent[0], "https://hub.test/equipo/jig/aprobaciones?de_aviso=1") || strings.Contains(sent[0], "lands") {
 		t.Fatalf("el correo inmediato lleva el enlace y no el resumen de lands:\n%s", sent[0])
 	}
 	if n, _ := m.Flush(ctx); n != 0 {

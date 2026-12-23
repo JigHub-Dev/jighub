@@ -8,7 +8,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -22,6 +21,7 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/trunks"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -100,19 +100,19 @@ func (s *Server) backportSession(r *http.Request) (*uuid.UUID, error) {
 	return &id, nil
 }
 
-func (s *Server) propBackport(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propBackport(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	s.propBackportDo(w, r, ref, u, "prop-llevar-pedido", func(ctx context.Context, number int, actor authz.Actor, session *uuid.UUID) error {
 		return s.backporter().Request(ctx, ref.Project, number, actor, session, r.PostForm["destino"])
 	})
 }
 
-func (s *Server) propBackportCancel(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propBackportCancel(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	s.propBackportDo(w, r, ref, u, "prop-llevar-quitado", func(ctx context.Context, number int, actor authz.Actor, session *uuid.UUID) error {
 		return s.backporter().Cancel(ctx, ref.Project, number, actor, session, r.PostFormValue("destino"))
 	})
 }
 
-func (s *Server) propBackportDo(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, flash string,
+func (s *Server) propBackportDo(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, flash string,
 	do func(ctx context.Context, number int, actor authz.Actor, session *uuid.UUID) error) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
@@ -140,7 +140,7 @@ func (s *Server) propBackportDo(w http.ResponseWriter, r *http.Request, ref Proj
 }
 
 // backportVM llena lo que la página enseña de los troncos de versión. Si jig no contesta, la página sale sin ello.
-func (s *Server) backportVM(ctx context.Context, ref ProjectRef, u *store.User, vm *PropVM, member bool) {
+func (s *Server) backportVM(ctx context.Context, ref vbase.ProjectRef, u *store.User, vm *vbase.PropVM, member bool) {
 	if vm.P.Trunk != trunks.Principal {
 		return
 	}
@@ -162,29 +162,4 @@ func (s *Server) backportVM(ctx context.Context, ref ProjectRef, u *store.User, 
 		return
 	}
 	vm.Backports, vm.CanBackport = &view, can
-}
-
-// backportState es cómo está una petición, dicho.
-func backportState(b llevar.Backport, merged bool) string {
-	switch b.State {
-	case llevar.BackportDone:
-		if b.As > 0 {
-			return "entró como @" + strconv.FormatUint(b.As, 10)
-		}
-		return "ya tenía ese contenido"
-	case llevar.BackportHeld:
-		return "espera la aprobación de una zona protegida"
-	case llevar.BackportFailed:
-		if reason := strings.TrimSpace(b.Reason); reason != "" {
-			return "no entró: " + reason
-		}
-		return "no entró"
-	}
-	if b.Reason != "" {
-		return "en espera y se vuelve a probar solo: " + strings.TrimSpace(b.Reason)
-	}
-	if merged {
-		return "llevándose"
-	}
-	return "se llevará al unirse"
 }

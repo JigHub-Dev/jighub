@@ -35,5 +35,5 @@ WHERE o.project_id = $1 AND o.trunk = $2;
 -- name: DeleteIncidentNote :one
 -- Solo la propia: eliminar para siempre texto ajeno no lo decide una sola persona. Devuelve lo que ocupaba.
 DELETE FROM incident_notes WHERE id = sqlc.arg(id) AND project_id = sqlc.arg(project_id) AND incident_id = sqlc.arg(incident_id)
-    AND author_id = sqlc.arg(author_id)::uuid
+    AND author_id = sqlc.arg(author_id)::uuid AND trunk = sqlc.arg(trunk)
 RETURNING octet_length(body)::int;

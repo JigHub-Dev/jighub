@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -24,18 +23,18 @@ import (
 	"jighub/internal/purgados"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
-
-const quarantinePath = restoredPath + "/cuarentena"
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
-		g.HandleFunc("POST "+quarantinePath, s.adminOnly(s.adminQuarantinePurge))
+		g.HandleFunc("POST "+vadmin.QuarantinePath, s.adminOnly(s.adminQuarantinePurge))
 	})
 }
 
 // quarantineTables son las tablas con quarantined_at (menos conv_comments, que se aparta por copias), y cómo se le nombra a quien administra una fila de cada una.
-var quarantineTables = []struct{ name, label string }{
+var quarantineTables = []struct{ name, Label string }{
 	{"users", `SELECT '@' || handle FROM users WHERE id = $1`},
 	{stashedTitle, `SELECT o.slug || '/' || p.slug FROM projects p JOIN organizations o ON o.id = p.org_id WHERE p.id = $1`},
 	{stashedReview, `SELECT o.slug || '/' || p.slug FROM land_reviews r JOIN projects p ON p.id = r.project_id JOIN organizations o ON o.id = p.org_id WHERE r.id = $1`},
@@ -174,7 +173,7 @@ func (s *Server) quarantine(ctx context.Context, pending []purgados.Entry) error
 		var texts []textSet
 		type snippet struct { // o una cuenta
 			line string
-			id   uuid.UUID
+			Id   uuid.UUID `json:"-"`
 		}
 		var snippets, people []snippet
 		var titles []purgados.Entry
@@ -228,7 +227,7 @@ func (s *Server) quarantine(ctx context.Context, pending []purgados.Entry) error
 		}
 		// Los fragmentos de una cuenta apartada van con ella.
 		for _, a := range people {
-			rows, err := tx.Query(ctx, `SELECT id FROM snippets WHERE owner_id = $1 OR created_by = $1`, a.id)
+			rows, err := tx.Query(ctx, `SELECT id FROM snippets WHERE owner_id = $1 OR created_by = $1`, a.Id)
 			if err != nil {
 				return err
 			}
@@ -271,12 +270,12 @@ func (s *Server) quarantine(ctx context.Context, pending []purgados.Entry) error
 			}
 		}
 		for _, f := range snippets {
-			if err := stashPiece(ctx, tx, snippetCells, f.line, f.id.String(), nil, nil); err != nil {
+			if err := stashPiece(ctx, tx, snippetCells, f.line, f.Id.String(), nil, nil); err != nil {
 				return err
 			}
 		}
 		for _, a := range people {
-			if err := stashPiece(ctx, tx, accountCells, a.line, a.id.String(), nil, nil); err != nil {
+			if err := stashPiece(ctx, tx, accountCells, a.line, a.Id.String(), nil, nil); err != nil {
 				return err
 			}
 		}
@@ -294,13 +293,6 @@ func (s *Server) quarantine(ctx context.Context, pending []purgados.Entry) error
 		}
 		return nil
 	})
-}
-
-// QuarantineRow es una línea de la lista que tiene algo apartado.
-type QuarantineRow struct {
-	Line, Where, What string
-	At                time.Time
-	Account           bool // no se vuelve a eliminar desde aquí
 }
 
 var quarantineWhat = map[purgados.Kind]string{
@@ -323,12 +315,12 @@ var quarantineWhat = map[purgados.Kind]string{
 }
 
 // quarantined es lo que está apartado, para «Borrados restaurados».
-func (s *Server) quarantined(ctx context.Context) ([]QuarantineRow, error) {
+func (s *Server) quarantined(ctx context.Context) ([]vadmin.QuarantineRow, error) {
 	pending, _, err := s.conv.Purged.Pending(ctx, s.q)
 	if err != nil {
 		return nil, err
 	}
-	var out []QuarantineRow
+	var out []vadmin.QuarantineRow
 	for _, e := range pending {
 		table, id, err := quarantineRow(ctx, s.pool, e)
 		if err != nil {
@@ -344,11 +336,11 @@ func (s *Server) quarantined(ctx context.Context) ([]QuarantineRow, error) {
 				table, id = stashed, e.ID
 			}
 		}
-		i := slices.IndexFunc(quarantineTables, func(t struct{ name, label string }) bool { return t.name == table })
+		i := slices.IndexFunc(quarantineTables, func(t struct{ name, Label string }) bool { return t.name == table })
 		if i < 0 {
 			continue
 		}
-		row := QuarantineRow{Line: e.Line(), What: quarantineWhat[e.Kind], At: e.At, Account: e.Kind == purgados.Account}
+		row := vadmin.QuarantineRow{Line: e.Line(), What: quarantineWhat[e.Kind], At: e.At, Account: e.Kind == purgados.Account}
 		if table == stashed {
 			row.What = "un comentario: apartado solo él, con sus copias"
 		}
@@ -367,7 +359,7 @@ func (s *Server) quarantined(ctx context.Context) ([]QuarantineRow, error) {
 				row.What = "el resumen de una revisión: apartado solo él, con sus copias"
 			}
 		}
-		if err := s.pool.QueryRow(ctx, quarantineTables[i].label, id).Scan(&row.Where); err != nil {
+		if err := s.pool.QueryRow(ctx, quarantineTables[i].Label, id).Scan(&row.Where); err != nil {
 			return nil, err
 		}
 		out = append(out, row)
@@ -386,13 +378,13 @@ func (s *Server) adminQuarantinePurge(w http.ResponseWriter, r *http.Request, u 
 		s.adminFail(w, r, err)
 		return
 	}
-	rows = slices.DeleteFunc(rows, func(q QuarantineRow) bool { return q.Account || !slices.Contains(r.PostForm["linea"], q.Line) })
+	rows = slices.DeleteFunc(rows, func(q vadmin.QuarantineRow) bool { return q.Account || !slices.Contains(r.PostForm["linea"], q.Line) })
 	if len(rows) == 0 {
-		s.finish(w, r, restoredPath, errString("Marca qué volver a eliminar."), "")
+		s.finish(w, r, vbase.RestoredPath, errString("Marca qué volver a eliminar."), "")
 		return
 	}
 	if formVal(r, "confirmar") != "si" {
-		s.render(w, r, http.StatusOK, quarantineConfirmPage(s.adminPage(w, r, u, "Borrados restaurados", "Borrados restaurados"), rows))
+		s.render(w, r, http.StatusOK, vadmin.QuarantineConfirmPage(s.adminPage(w, r, u, "Borrados restaurados", "Borrados restaurados"), rows))
 		return
 	}
 	if !s.requireConfirmed(w, r, u) {
@@ -407,7 +399,7 @@ func (s *Server) adminQuarantinePurge(w http.ResponseWriter, r *http.Request, u 
 	var chosen, rest []purgados.Entry
 	for _, e := range pending {
 		line := e.Line()
-		if slices.ContainsFunc(rows, func(q QuarantineRow) bool { return q.Line == line }) {
+		if slices.ContainsFunc(rows, func(q vadmin.QuarantineRow) bool { return q.Line == line }) {
 			chosen = append(chosen, e)
 		} else {
 			rest = append(rest, e)
@@ -431,5 +423,5 @@ func (s *Server) adminQuarantinePurge(w http.ResponseWriter, r *http.Request, u 
 		s.adminFail(w, r, err)
 		return
 	}
-	s.finish(w, r, restoredPath, nil, "Eliminado otra vez.")
+	s.finish(w, r, vbase.RestoredPath, nil, "Eliminado otra vez.")
 }

@@ -57,6 +57,8 @@ func TestListasPaginadasAceptanElCursorQueEnsenan(t *testing.T) {
 		pide string
 	}{
 		{[]string{"proyecto", "exportaciones", "o/p", "--cursor", "c1"}, "/api/v1/projects/o/p/exports?cursor=c1"},
+		{[]string{"proyecto", "derivados", "o/p", "--cursor", "c1"}, "/api/v1/projects/o/p/forks?cursor=c1"},
+		{[]string{"tablero", "informes", "o", "1", "--cursor", "c1"}, "/api/v1/orgs/o/boards/1/status-updates?cursor=c1"},
 		{[]string{"propiedad", "buscar", "o", "k=v", "--cursor", "c1"}, "/api/v1/orgs/o/projects?cursor=c1&property=k%3Av"},
 		{[]string{"discusion", "categorias", "o/p", "--cursor", "c1", "--limite", "5"}, "/api/v1/projects/o/p/discussion-categories?cursor=c1&limit=5"},
 	} {

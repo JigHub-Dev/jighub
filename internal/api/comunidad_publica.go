@@ -21,7 +21,7 @@ import (
 // son las de la web (`internal/community`). Lo que escribe pide `user.community`; destacar pasa además por la puerta de
 // moderación del proyecto (comunidad.go). Observar es solo de personas; un agente consume eventos.
 //
-//	GET         /api/v1/user/stars                              lo que destacaste
+//	GET         /api/v1/user/stars                              lo que destacaste (`q` busca entre ellos)
 //	PUT|DELETE  /api/v1/projects/{org}/{project}/star           destacar y quitar
 //	GET|PUT|DELETE /api/v1/projects/{org}/{project}/watch       observar (nivel)
 //	GET         /api/v1/users/{user}                            perfil público
@@ -52,6 +52,7 @@ func (a *API) registerCommunity() {
 	a.handle("PUT /api/v1/users/{user}/follow", a.need(a.followUser(true)))
 	a.handle("DELETE /api/v1/users/{user}/follow", a.need(a.followUser(false)))
 	a.registerFollowLists()                                                        // seguidores.go
+	a.registerPublicLists()                                                        // listas_ajenas.go
 	a.handle("GET /api/v1/users/{user}/work", a.any(a.userWork))                   // trabajo_de_cuenta.go
 	a.handle("GET /api/v1/users/{user}/contributions", a.any(a.userContributions)) // perfil_actividad.go
 	a.handle("GET /api/v1/orgs/{org}/profile", a.any(a.orgPublicProfile))
@@ -61,6 +62,7 @@ func (a *API) registerCommunity() {
 	a.handle("PUT /api/v1/orgs/{org}/follow", a.need(a.followOrg(true)))
 	a.handle("DELETE /api/v1/orgs/{org}/follow", a.need(a.followOrg(false)))
 	a.handle("GET /api/v1/explore", a.any(a.exploreProjects))
+	a.handle("GET /api/v1/explore/for-you", a.need(a.forYou)) // para_ti.go
 	a.handle("GET /api/v1/topics", a.any(a.topicList))
 }
 
@@ -111,7 +113,8 @@ type profileJSON struct {
 	DeclaredModel  string           `json:"declared_model,omitempty"` // agentes: el modelo que declara su responsable
 	Followers      int              `json:"followers"`
 	FollowingCount int              `json:"following_count"`
-	Following      *bool            `json:"following,omitempty"` // solo con token: si tú la sigues
+	Following      *bool            `json:"following,omitempty"`   // solo con token: si tú la sigues
+	FollowsYou     *bool            `json:"follows_you,omitempty"` // solo con token, y no en tu propio perfil
 	Stats          profileStatsJSON `json:"stats"`
 	URL            string           `json:"url"`
 	// Lo demás que enseña la página (perfil_publico.go).
@@ -136,6 +139,8 @@ type orgProfileJSON struct {
 	// AnnouncementNotices: si pediste el aviso de sus anuncios. Solo con token.
 	AnnouncementNotices *bool `json:"announcement_notices,omitempty"`
 	Projects            int   `json:"projects"` // los que puedes leer
+	// Languages: los que más se repiten en los proyectos que puedes leer.
+	Languages []string `json:"languages,omitempty"`
 	// HelpWanted son sus proyectos públicos con tareas para empezar libres.
 	HelpWanted []helpWantedJSON `json:"help_wanted,omitempty"`
 	URL        string           `json:"url"`
@@ -174,6 +179,8 @@ type exploreProjectJSON struct {
 	Week *community.Week `json:"week,omitempty"`
 	// HelpWanted: tareas para empezar libres. Si viene, el proyecto busca ayuda (busca_ayuda.go).
 	HelpWanted int `json:"help_wanted,omitempty"`
+	// Reasons solo viene en «Para ti»: por qué se le sugiere a quien pregunta (para_ti.go).
+	Reasons []string `json:"reasons,omitempty"`
 }
 
 type topicJSON struct {
@@ -258,6 +265,16 @@ func (a *API) starList(w http.ResponseWriter, r *http.Request, c caller) {
 	byID := map[uuid.UUID]store.Project{}
 	for _, p := range visible {
 		byID[p.ID] = p
+	}
+	if q := r.URL.Query().Get("q"); q != "" {
+		com, good := a.community(w)
+		if !good {
+			return
+		}
+		if ids, err = com.SearchAmong(ctx, ids, q); err != nil {
+			a.failCommunity(w, err)
+			return
+		}
 	}
 	orgs := map[uuid.UUID]store.Organization{}
 	out := []projectJSON{}
@@ -542,6 +559,11 @@ func (a *API) userProfile(w http.ResponseWriter, r *http.Request, c caller) {
 		if f, err := a.d.Q.IsFollowingUser(ctx, store.IsFollowingUserParams{FollowerID: viewer.ID, FolloweeUserID: &who.ID}); err == nil {
 			out.Following = &f
 		}
+		if viewer.ID != who.ID {
+			if f, err := a.d.Q.IsFollowingUser(ctx, store.IsFollowingUserParams{FollowerID: who.ID, FolloweeUserID: &viewer.ID}); err == nil {
+				out.FollowsYou = &f
+			}
+		}
 	}
 	if err := a.publicExtras(ctx, com, c, actor, viewer, who, fam, ids, &out); err != nil {
 		a.failCommunity(w, err)
@@ -609,13 +631,17 @@ func (a *API) orgPublicProfile(w http.ResponseWriter, r *http.Request, c caller)
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los proyectos.")
 		return
 	}
-	n := 0
+	var mine []uuid.UUID
 	for _, p := range visible {
 		if p.OrgID == org.ID {
-			n++
+			mine = append(mine, p.ID)
 		}
 	}
-	out := orgProfileJSON{Slug: org.Slug, Name: org.Name, Description: org.Description, Projects: n, URL: a.webURL("/" + org.Slug)}
+	out := orgProfileJSON{Slug: org.Slug, Name: org.Name, Description: org.Description, Projects: len(mine), URL: a.webURL("/" + org.Slug)}
+	if out.Languages, err = com.LanguagesAmong(ctx, mine); err != nil {
+		a.failCommunity(w, err)
+		return
+	}
 	if out.HelpWanted, err = a.orgHelpWanted(ctx, c, com, org, visible); err != nil {
 		a.failCommunity(w, err)
 		return

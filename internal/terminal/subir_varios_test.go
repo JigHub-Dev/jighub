@@ -131,7 +131,7 @@ func TestSubirVariosEnseñaElPlanSinCrearNada(t *testing.T) {
 
 	out := l.corre(0, "subir-varios", uno, dos)
 	contiene(t, out, "no se ha creado ni subido nada", "ana/web", "ana/con-claves", ".env", "choca", "apuntes",
-		"jh migrar ana/web github acme/web", "Por crear: 1.", "No caben: 3.", "--si")
+		"jh migrar ana/web github acme/web", "Por crear: 2.", "No caben: 2.", "--si")
 	if strings.Contains(out, "clave-secreta") {
 		t.Errorf("enseñó lo que había en la dirección: %s", out)
 	}
@@ -147,7 +147,7 @@ func TestSubirVariosEnseñaElPlanSinCrearNada(t *testing.T) {
 	for _, r := range plan.Repos {
 		estados[r.Nombre] = r.Estado
 	}
-	if plan.Aplicado || estados["web"] != loteCrear || estados["tienda"] != loteCrear || estados["con-claves"] != loteNoCabe || len(plan.Ignorados) != 1 {
+	if plan.Aplicado || estados["web"] != loteCrear || estados["tienda"] != loteCrear || estados["con-claves"] != loteCrear || len(plan.Ignorados) != 1 {
 		t.Errorf("plan: %v %v", estados, plan.Ignorados)
 	}
 }

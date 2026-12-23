@@ -18,6 +18,7 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // «Unir cuando pase» (docs/diseno/UNIR-CUANDO-PASE.md): lo que la web pone a proposals (cola, sesiones, aplicaciones, issues) y sus formularios.
@@ -55,7 +56,7 @@ func (s *Server) RunAutoMerge(ctx context.Context, a jobs.AutoMergeArgs, last bo
 	if s.auth.EnterpriseAdminOnly {
 		ctx = authz.OnlyAdminEnterprise(ctx)
 	}
-	ref := ProjectRef{Org: org, Project: p}
+	ref := vbase.ProjectRef{Org: org, Project: p}
 	return s.props.RunAutoMerge(ctx, p, ref.Base(), a.ProposalID, last)
 }
 
@@ -115,7 +116,7 @@ func (s *Server) autoMergeCloses(ctx context.Context, p store.Project, merger st
 }
 
 // propAutoMerge deja pedida la unión de la versión que se está viendo. Va con lo mismo que manda «Unir».
-func (s *Server) propAutoMerge(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propAutoMerge(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return
@@ -174,7 +175,7 @@ func (s *Server) propAutoMerge(w http.ResponseWriter, r *http.Request, ref Proje
 }
 
 // propAutoMergeCancel quita lo pedido. Quién puede lo decide CancelAutoMerge.
-func (s *Server) propAutoMergeCancel(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propAutoMergeCancel(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return
@@ -188,7 +189,7 @@ func (s *Server) propAutoMergeCancel(w http.ResponseWriter, r *http.Request, ref
 }
 
 // autoMergeVM llena lo que la página enseña de «Unir cuando pase».
-func (s *Server) autoMergeVM(ctx context.Context, p store.Project, u *store.User, vm *PropVM, member bool) {
+func (s *Server) autoMergeVM(ctx context.Context, p store.Project, u *store.User, vm *vbase.PropVM, member bool) {
 	if vm.P.State != proposals.StateOpen {
 		return
 	}

@@ -9,11 +9,9 @@ import (
 	"github.com/riverqueue/river"
 )
 
-// Las cadenas de propuestas al día solas (proposals/puesta_al_dia.go). Cola propia: la versión anterior no la atiende. El trabajo
+// Las cadenas de propuestas al día solas (proposals/puesta_al_dia.go). Van en la cola de largos. El trabajo
 // se encola en la transacción que guarda que la de abajo entró o cambió; el barrido recupera lo que se quede sin trabajo.
 const (
-	QueueRestack   = "cadenas"
-	restackWorkers = 1 // no caben más en el pool (TestLasColasCabenEnElPool)
 	// Lo pasajero se reintenta con la espera creciente de River; en el último intento se deja dicho que no se pudo.
 	restackTries      = 6
 	restackTimeout    = 15 * time.Minute
@@ -31,7 +29,7 @@ func (RestackArgs) Kind() string { return "restack_chain" }
 
 // InsertOpts no los hace únicos: el que está corriendo pudo mirar antes del cambio que pide este.
 func (RestackArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: QueueRestack, MaxAttempts: restackTries}
+	return river.InsertOpts{Queue: QueueLong, MaxAttempts: restackTries}
 }
 
 // Restacker pone al día las cadenas (lo cumple la capa web). El error de RunRestack es pasajero; last: es el último intento.
@@ -59,7 +57,7 @@ type RestackSweepArgs struct{}
 func (RestackSweepArgs) Kind() string { return "restack_chain_sweep" }
 
 // InsertOpts implementa river.JobArgsWithInsertOpts.
-func (RestackSweepArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueRestack) }
+func (RestackSweepArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCommon) }
 
 type restackSweepWorker struct {
 	periodicDefaults[RestackSweepArgs]
@@ -72,7 +70,7 @@ func (w *restackSweepWorker) Work(ctx context.Context, _ *river.Job[RestackSweep
 		return err
 	}
 	// Estos sí son únicos: con la cola parada no se amontonan de barrido en barrido.
-	once := periodicOpts(QueueRestack)
+	once := periodicOpts(QueueLong)
 	once.UniqueOpts.ByArgs = true
 	params := make([]river.InsertManyParams, len(behind))
 	for i, a := range behind {
@@ -90,12 +88,7 @@ func registerRestacks(workers *river.Workers, r Restacker) *river.PeriodicJob {
 		&river.PeriodicJobOpts{RunOnStart: true})
 }
 
-// RestackQueueLimit es la cola para la sonda de atasco: solo existe con WithRestacks, por eso no va en QueueLimits.
-func RestackQueueLimit() QueueLimit {
-	return QueueLimit{Name: QueueRestack, MaxWorkers: restackWorkers, RunningWindow: restackTimeout + 15*time.Minute}
-}
-
-// WithRestacks activa la cola que pone al día las cadenas.
+// WithRestacks activa que las cadenas se pongan al día.
 func WithRestacks(r Restacker) Option { return func(o *options) { o.restacker = r } }
 
 // EnqueueRestack encola la puesta al día dentro de tx.

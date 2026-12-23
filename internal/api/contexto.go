@@ -25,6 +25,7 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/juntos"
+	"jighub/internal/mensaje"
 	"jighub/internal/resumenrev"
 	"jighub/internal/rls"
 	"jighub/internal/secciones"
@@ -327,8 +328,7 @@ func (x *contextRun) companions() []contexto.Companion {
 }
 
 func contextChange(tx uint64, agent, human, motive string, at time.Time) contexto.Change {
-	first, _, _ := strings.Cut(strings.TrimSpace(motive), "\n")
-	return contexto.Change{Tx: tx, Agent: agent, Human: human, Motive: firstRunes(claves.Redact(first), maxEntryMotive), At: at.UTC()}
+	return contexto.Change{Tx: tx, Agent: agent, Human: mensaje.SinCorreos(human), Motive: firstRunes(claves.Redact(mensaje.Titulo(motive)), maxEntryMotive), At: at.UTC()}
 }
 
 // describe pone de cada archivo sus definiciones, el código de las que casan, el último cambio y, de los primeros, la historia.

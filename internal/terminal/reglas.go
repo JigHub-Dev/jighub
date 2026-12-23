@@ -14,9 +14,9 @@ func ordenesReglas() []orden {
 	return []orden{
 		{ruta: "reglas", args: "<org/proyecto>", opts: optPagina, n: 1, valores: paginadas, hacer: (*peticion).reglas,
 			ayuda: "Las reglas automáticas del proyecto: qué hacen, si están encendidas y por qué se apagaron. Pide ajustar el proyecto."},
-		{ruta: "regla crear", args: "<org/proyecto>", opts: "--cuando abierto|etiquetado|arreglado|cerrado|parado --hacer asignar|mover|etiquetar|archivar|avisar [--etiqueta E] [--poner-etiqueta E] [--a QUIEN] [--tablero N] [--campo C] [--columna O] [--dias N]",
-			n: 1, valores: []string{"cuando", "hacer", "etiqueta", "poner-etiqueta", "a", "tablero", "campo", "columna", "dias"}, hacer: (*peticion).reglaCrear,
-			ayuda: "Crea una regla. Actúa con tus permisos y, si entras con un token, no más que ese token; si los pierdes se apaga y avisa.\nCon «abierto», «etiquetado» y «arreglado» se puede asignar, mover o etiquetar; con «cerrado», además archivar; con «parado», solo avisar.\n--etiqueta es la de «etiquetado»; --poner-etiqueta, la de «etiquetar»; «archivar» pide --tablero y «mover», --tablero, --campo y --columna. Una regla no dispara otra.\nPruébala antes con «regla probar». No se edita: se borra y se crea otra."},
+		{ruta: "regla crear", args: "<org/proyecto>", opts: "--cuando abierto|etiquetado|arreglado|cerrado|parado --hacer asignar|mover|etiquetar|archivar|avisar|encolar|vencer|soltar [--prioridad alta|normal|baja] [--etiqueta E] [--poner-etiqueta E] [--a QUIEN] [--tablero N] [--campo C] [--columna O] [--dias N]",
+			n: 1, valores: []string{"cuando", "hacer", "etiqueta", "poner-etiqueta", "a", "tablero", "campo", "columna", "dias", "prioridad"}, hacer: (*peticion).reglaCrear,
+			ayuda: "Crea una regla. Actúa con tus permisos y, si entras con un token, no más que ese token; si los pierdes se apaga y avisa.\nCon «abierto», «etiquetado» y «arreglado» se puede asignar, mover o etiquetar; con «cerrado», además archivar; con «parado», avisar o «soltar» (quitar a los agentes asignados, para que la cola lo reparta).\n--etiqueta es la de «etiquetado»; --poner-etiqueta, la de «etiquetar»; «archivar» pide --tablero y «mover», --tablero, --campo y --columna. Una regla no dispara otra.\nCon «etiquetado» se puede además «encolar» (cola de agentes, con --prioridad): la crea una persona, y solo entra lo que\netiquetó alguien que puede ordenar la cola.\nCon «abierto» y «etiquetado», «vencer» pone fecha límite a --dias días (el plazo de atención) a lo que no la tenga.\nPruébala antes con «regla probar». No se edita: se borra y se crea otra."},
 		{ruta: "regla pausar", args: "<org/proyecto> <id>", n: 2, hacer: (*peticion).reglaPausar, ayuda: "Pausa una regla."},
 		{ruta: "regla encender", args: "<org/proyecto> <id>", n: 2, hacer: (*peticion).reglaEncender, ayuda: "Enciende una regla: queda a tu nombre y con el alcance con el que la enciendes."},
 		{ruta: "regla borrar", args: "<org/proyecto> <id>", n: 2, hacer: (*peticion).reglaBorrar, ayuda: "Borra una regla. Lo que hizo se queda en el registro."},
@@ -27,7 +27,7 @@ func ordenesReglas() []orden {
 
 var (
 	reglaCuando = map[string]string{"abierto": "opened", "etiquetado": "labeled", "arreglado": "fixed", "cerrado": "closed", "parado": "stale"}
-	reglaHacer  = map[string]string{"asignar": "assign", "mover": "move", "etiquetar": "label", "archivar": "archive", "avisar": "notify"}
+	reglaHacer  = map[string]string{"asignar": "assign", "mover": "move", "etiquetar": "label", "archivar": "archive", "avisar": "notify", "encolar": "queue", "vencer": "due", "soltar": "unassign"}
 )
 
 type reglaJSON struct {
@@ -110,13 +110,13 @@ func (p *peticion) reglaCrear() error {
 func (p *peticion) reglaCuerpo() (map[string]any, error) {
 	cuando, hacer := reglaCuando[p.valores["cuando"]], reglaHacer[p.valores["hacer"]]
 	if cuando == "" || hacer == "" {
-		return nil, uso("Faltan --cuando (abierto, etiquetado, arreglado, cerrado o parado) y --hacer (asignar, mover, etiquetar, archivar o avisar).")
+		return nil, uso("Faltan --cuando (abierto, etiquetado, arreglado, cerrado o parado) y --hacer (asignar, mover, etiquetar, archivar, avisar, encolar, vencer o soltar).")
 	}
 	if _, ok := p.valores["tablero"]; !ok && (hacer == "move" || hacer == "archive") {
 		return nil, uso("«" + p.valores["hacer"] + "» actúa en un tablero: di cuál con --tablero N (su número, «jh tableros <organización>»).")
 	}
 	cuerpo := map[string]any{"trigger": cuando, "action": hacer}
-	for opcion, campo := range map[string]string{"etiqueta": "label", "poner-etiqueta": "add_label", "a": "assignee", "campo": "field", "columna": "option"} {
+	for opcion, campo := range map[string]string{"etiqueta": "label", "poner-etiqueta": "add_label", "a": "assignee", "campo": "field", "columna": "option", "prioridad": "priority"} {
 		if v := strings.TrimSpace(p.valores[opcion]); v != "" {
 			cuerpo[campo] = v
 		}

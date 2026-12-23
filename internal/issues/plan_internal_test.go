@@ -21,8 +21,6 @@ func TestPlanShape(t *testing.T) {
 		"desconocida":        {task("a", "z")},
 		"ciclo":              {task("a", "c"), task("b", "a"), task("c", "b")},
 		"prioridad sin cola": {{ID: "a", Title: "a", Priority: "alta"}},
-		"talla sin cola":     {{ID: "a", Title: "a", Size: "grande"}},
-		"carpetas sin cola":  {{ID: "a", Title: "a", Folders: []string{"docs"}}},
 	} {
 		if _, err := planShape(PlanInput{Title: "p", Tasks: tasks}); !errors.Is(err, ErrPlan) {
 			t.Errorf("%s: %v", name, err)
@@ -31,6 +29,14 @@ func TestPlanShape(t *testing.T) {
 	// Una tarea puede depender de otra que va después, y repetirla no la cuenta dos veces.
 	items, err := planShape(PlanInput{Title: "p", Tasks: []PlanTask{task("a", "b", "b"), task("b")}})
 	if err != nil || len(items) != 3 || len(items[1].blockedBy) != 1 || items[1].blockedBy[0] != 2 {
+		t.Fatalf("%+v %v", items, err)
+	}
+}
+
+// Sin cola, la talla y las carpetas se aceptan y quedan apuntadas para cuando una persona encole la tarea.
+func TestPlanShapeSinColaApunta(t *testing.T) {
+	items, err := planShape(PlanInput{Title: "p", Tasks: []PlanTask{{ID: "a", Title: "a", Folders: []string{"docs/"}, Size: "grande"}}})
+	if err != nil || items[1].queue || len(items[1].folders) != 1 || items[1].folders[0] != "docs" || SizeLabel(items[1].size) != "grande" {
 		t.Fatalf("%+v %v", items, err)
 	}
 }

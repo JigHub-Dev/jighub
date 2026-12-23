@@ -54,7 +54,7 @@ func TestExplicitTrunkArgumentWins(t *testing.T) {
 
 // La forma de cada fila que no es `principal`, como la da jig @150.
 func TestTrunksDecodesRows(t *testing.T) {
-	old := false
+	old, broken := false, false
 	c := fakeJigd(t, func(op string, args map[string]any) (any, *Error) {
 		if op != "trunks" || args["project"] != "jig" || args["name"] != Principal || len(args) != 2 {
 			return nil, &Error{Code: "InvalidArgument", Message: "inesperado"}
@@ -65,6 +65,9 @@ func TestTrunksDecodesRows(t *testing.T) {
 		if !old {
 			row["pending_graft"] = map[string]any{"to": "principal", "ranges": []any{map[string]any{"from": 3, "to": 4}}, "count": 2}
 			row["grafted_changes"] = []any{map[string]any{"trunk": "principal", "tx": 71, "from": 2, "to": 2, "exact": true, "squash": false}}
+		}
+		if broken {
+			row["pending_graft"] = nil // jig: el tronco de origen falta o está roto
 		}
 		// Lo injertado desde `principal` no va en su fila: jig lo da arriba, con el detalle del tronco pedido.
 		grafts := []any{map[string]any{"trunk": "propuesta/3", "tx": 2, "from": 66, "to": 66, "exact": true, "squash": false}}
@@ -97,6 +100,14 @@ func TestTrunksDecodesRows(t *testing.T) {
 	if len(tr.GraftedChanges) != 1 || tr.GraftedChanges[0].Tx != 71 || !tr.GraftedChanges[0].Exact {
 		t.Fatalf("injertos: %+v", tr.GraftedChanges)
 	}
+
+	// En `null` (el tronco de origen falta o está roto) la lista vale y esa fila dice que no se sabe.
+	broken = true
+	res, err = c.Trunks(ctx, "jig")
+	if err != nil || len(res.Trunks) != 2 || !res.Trunks[1].PendingUnknown || res.Trunks[1].PendingGraft != nil || res.Trunks[0].PendingUnknown {
+		t.Fatalf("origen roto: %v %+v", err, res.Trunks)
+	}
+	broken = false
 
 	// Un jigd sin estos campos es viejo: el mensaje de versión, no ceros inventados.
 	old = true

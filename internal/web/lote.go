@@ -11,6 +11,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/review"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // quietHeader marca una petición cuya escritura es personal (un borrador): `pulseWrite` no manda señal a la página en vivo de
@@ -23,7 +24,7 @@ func quiet(r *http.Request) { r.Header.Set(quietHeader, "1") }
 // submitBatch envía la revisión: publica de golpe los comentarios pendientes de quien mira y, según `estado`, deja la revisión
 // posterior. `estado` es comment (solo comentarios), ok (revisado, sin reparos) o concern (con reparos: `body` obligatorio).
 // Cualquiera que pueda comentar envía «comment»; «ok» y «concern» piden poder entrar cambios, como el formulario de revisión.
-func (s *Server) submitBatch(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) submitBatch(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	tx, ok := parseTx(r)
 	if !ok || !s.landExists(ctx, ref, tx) {
@@ -59,7 +60,7 @@ func (s *Server) submitBatch(w http.ResponseWriter, r *http.Request, ref Project
 }
 
 // discardBatch borra todos los comentarios pendientes de quien mira en este cambio. No avisa a nadie: nadie los había visto.
-func (s *Server) discardBatch(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) discardBatch(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	tx, ok := parseTx(r)
 	if !ok || !s.landExists(ctx, ref, tx) {
@@ -81,7 +82,7 @@ func (s *Server) discardBatch(w http.ResponseWriter, r *http.Request, ref Projec
 
 // propSubmitBatch publica de golpe los pendientes de una propuesta. Solo hay «Comentar»: el visto bueno de una propuesta es
 // unirla. Sale un solo aviso por la revisión entera, no uno por comentario.
-func (s *Server) propSubmitBatch(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propSubmitBatch(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
@@ -118,7 +119,7 @@ func (s *Server) propSubmitBatch(w http.ResponseWriter, r *http.Request, ref Pro
 }
 
 // propDiscardBatch borra los pendientes de quien mira en una propuesta.
-func (s *Server) propDiscardBatch(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propDiscardBatch(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {

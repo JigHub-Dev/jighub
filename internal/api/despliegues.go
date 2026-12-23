@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/antesdesubir"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
@@ -334,6 +335,8 @@ type shipmentJSON struct {
 	Removed     []shipChangeJSON `json:"removed"`
 	Restored    []shipChangeJSON `json:"restored"`
 	Text        string           `json:"text"`
+	// Before es lo que conviene mirar antes de subir; también va al final de `text`.
+	Before antesdesubir.Notes `json:"before"`
 }
 
 func shipChanges(list []deployments.Change) []shipChangeJSON {
@@ -452,6 +455,8 @@ func (a *API) envPending(w http.ResponseWriter, r *http.Request, c caller) {
 	out := shipmentJSON{Environment: name, FromTx: sh.From, ToTx: sh.To, Changes: sh.Summary, Issues: []shipIssueJSON{},
 		Dropped: shipChanges(sh.Dropped), Removed: shipChanges(sh.Removed), Restored: shipChanges(sh.Restored),
 		Text: sh.Text(shipHeading(done, back) + " " + name + " (" + org.Slug + "/" + p.Slug + ")")}
+	out.Before = a.beforeUpgrade(ctx, p, "", sh.From, sh.To, sh.Summary.Tasks)
+	out.Text += out.Before.Markdown(back)
 	for _, is := range sh.Issues {
 		out.Issues = append(out.Issues, shipIssueJSON{Number: is.Number, Title: is.Title, Tx: is.Tx, Closed: is.Closed})
 	}

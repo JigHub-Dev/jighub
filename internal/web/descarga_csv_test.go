@@ -10,6 +10,8 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/boards"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 func TestCSVTextoNoEsFormula(t *testing.T) {
@@ -33,8 +35,8 @@ func TestCSVTextoNoEsFormula(t *testing.T) {
 
 func TestCSVCortaYLoDice(t *testing.T) {
 	w := httptest.NewRecorder()
-	d := startCSV(w, "x", []string{"numero", "titulo"}, csvRowCap+7)
-	for range csvRowCap + 7 {
+	d := startCSV(w, "x", []string{"numero", "titulo"}, vbase.CsvRowCap+7)
+	for range vbase.CsvRowCap + 7 {
 		d.write([]string{"1", "a"})
 	}
 	d.finish(httptest.NewRequest("GET", "/x", nil))
@@ -42,7 +44,7 @@ func TestCSVCortaYLoDice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != csvRowCap+2 || !strings.HasPrefix(rows[len(rows)-1][1], "Cortado:") {
+	if len(rows) != vbase.CsvRowCap+2 || !strings.HasPrefix(rows[len(rows)-1][1], "Cortado:") {
 		t.Fatalf("filas %d, última %q", len(rows), rows[len(rows)-1])
 	}
 	if w.Header().Get("X-Jighub-Truncado") != "true" {
@@ -60,13 +62,13 @@ func TestCSVDeTableroNumerosYTextos(t *testing.T) {
 		date.ID:   {Date: time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC)},
 	}}
 	for _, c := range []struct {
-		col  ColDef
+		col  vtrabajo.ColDef
 		want string
 	}{
-		{ColDef{Key: boards.ColTitle}, "'=HYPERLINK(\"x\")"},
-		{ColDef{Key: number.ID.String(), Field: &number}, "-3"},
-		{ColDef{Key: text.ID.String(), Field: &text}, "'@todos"},
-		{ColDef{Key: date.ID.String(), Field: &date}, "2027-01-31"},
+		{vtrabajo.ColDef{Key: boards.ColTitle}, "'=HYPERLINK(\"x\")"},
+		{vtrabajo.ColDef{Key: number.ID.String(), Field: &number}, "-3"},
+		{vtrabajo.ColDef{Key: text.ID.String(), Field: &text}, "'@todos"},
+		{vtrabajo.ColDef{Key: date.ID.String(), Field: &date}, "2027-01-31"},
 	} {
 		if got := boardCSVCell(it, c.col); got != c.want {
 			t.Errorf("%s = %q, quería %q", c.col.Key, got, c.want)

@@ -11,6 +11,7 @@ import (
 	"jighub/internal/autoria"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // esAgente dice si el usuario es la cuenta de un agente.
@@ -75,7 +76,7 @@ func (s *Server) esDelCarril(ctx context.Context, a store.User, name string) boo
 	if id, ok := ctx.Value(claveAutorDePropuesta{}).(uuid.UUID); ok && id == a.ID {
 		return true
 	}
-	ref, ok := ctx.Value(claveProyecto{}).(ProjectRef)
+	ref, ok := ctx.Value(claveProyecto{}).(vbase.ProjectRef)
 	if !ok {
 		return true
 	}

@@ -35,17 +35,17 @@ const (
 type liveState struct {
 	recheck time.Duration // cuánto vale una respuesta guardada; 0: liveRecheck
 	once    sync.Once
-	seen    *cache
+	Seen    *cache `json:"-"`
 	mu      sync.Mutex
 	open    map[string]int
 }
 
 func (l *liveState) cache() *cache {
 	l.once.Do(func() {
-		l.seen = newCache(4096)
-		l.seen.limit = maxLiveBytes
+		l.Seen = newCache(4096)
+		l.Seen.limit = maxLiveBytes
 	})
-	return l.seen
+	return l.Seen
 }
 
 func (l *liveState) ttl() time.Duration {
@@ -107,29 +107,29 @@ func (s *Server) sessionUser(r *http.Request) (store.User, bool) {
 // liveAccess es una respuesta guardada; at es cuándo se preguntó, para que quien la toma prestada no le alargue la vida.
 type liveAccess struct {
 	view, member bool
-	at           time.Time
+	At           time.Time `json:"-"`
 }
 
 // liveView vuelve a mirar si quien abrió el flujo de un proyecto puede seguir viéndolo y si sigue siendo de él.
 type liveView struct {
-	s       *Server
-	r       *http.Request
-	project store.Project
-	at      time.Time
-	ok      bool
-	member  bool
-	lost    bool // dejó de ser del proyecto con el flujo abierto: se corta, y al reconectar entra con lo que hoy le toca
+	s        *Server
+	r        *http.Request
+	ProjectV store.Project `json:"-"`
+	At       time.Time     `json:"-"`
+	ok       bool
+	member   bool
+	lost     bool // dejó de ser del proyecto con el flujo abierto: se corta, y al reconectar entra con lo que hoy le toca
 }
 
 func (s *Server) liveView(r *http.Request, p store.Project) *liveView {
-	return &liveView{s: s, r: r, project: p}
+	return &liveView{s: s, r: r, ProjectV: p}
 }
 
 // read pregunta a la base. Un error no es «sin acceso»: se devuelve para que quien llama decida.
 func (v *liveView) read(token string) (liveAccess, error) {
-	none := liveAccess{at: time.Now()}
+	none := liveAccess{At: time.Now()}
 	// La respuesta se comparte entre flujos: que uno se cierre no debe fallarles la consulta a los demás.
-	ctx := rls.WithOrg(context.WithoutCancel(v.r.Context()), v.project.OrgID)
+	ctx := rls.WithOrg(context.WithoutCancel(v.r.Context()), v.ProjectV.OrgID)
 	var up *store.User
 	if token != "" {
 		u, err := v.s.auth.UserFor(ctx, token)
@@ -141,7 +141,7 @@ func (v *liveView) read(token string) (liveAccess, error) {
 		}
 		up = &u
 	}
-	p, err := v.s.q.GetProjectByID(ctx, v.project.ID)
+	p, err := v.s.q.GetProjectByID(ctx, v.ProjectV.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return none, nil
 	}
@@ -152,13 +152,13 @@ func (v *liveView) read(token string) (liveAccess, error) {
 	if err != nil || !d.Allowed {
 		return none, err
 	}
-	return liveAccess{view: true, member: v.s.isMember(ctx, p, up), at: none.at}, nil
+	return liveAccess{view: true, member: v.s.isMember(ctx, p, up), At: none.At}, nil
 }
 
 // allowed dice si el flujo puede seguir; pregunta la primera vez y cuando la última respuesta ya es vieja.
-func (v *liveView) allowed() bool {
+func (v *liveView) Allowed() bool {
 	ttl := v.s.streams.ttl()
-	if !v.at.IsZero() && time.Since(v.at) < ttl {
+	if !v.At.IsZero() && time.Since(v.At) < ttl {
 		return v.ok
 	}
 	token := ""
@@ -167,12 +167,12 @@ func (v *liveView) allowed() bool {
 	}
 	sum := sha256.Sum256([]byte(token))
 	// La dirección va en la clave: la respuesta de dentro de las redes de la organización no vale para quien está fuera.
-	a, err := memo(v.s.streams.cache(), hex.EncodeToString(sum[:])+":"+v.project.ID.String()+":"+clientIP(v.r), ttl,
+	a, err := memo(v.s.streams.cache(), hex.EncodeToString(sum[:])+":"+v.ProjectV.ID.String()+":"+clientIP(v.r), ttl,
 		func() (liveAccess, error) { return v.read(token) })
 	if err != nil {
-		return v.ok && time.Since(v.at) < liveGrace
+		return v.ok && time.Since(v.At) < liveGrace
 	}
 	v.lost = v.lost || v.member && !a.member
-	v.at, v.ok, v.member = a.at, a.view && !v.lost, a.member
+	v.At, v.ok, v.member = a.At, a.view && !v.lost, a.member
 	return v.ok
 }

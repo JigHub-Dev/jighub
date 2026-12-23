@@ -25,19 +25,26 @@ const maxCarpeta = 32 << 20
 // ejecutarJig corre el `jig` de la persona en la carpeta y devuelve lo que escribe, también cuando sale mal: con --json el
 // motivo va dentro.
 func ejecutarJig(ctx context.Context, variable func(string) string, dir string, args ...string) ([]byte, error) {
-	bin, err := exec.LookPath("jig")
+	bin, err := rutaDeJig(variable)
 	if err != nil {
-		casa := variable("HOME")
-		if casa == "" {
-			return nil, err
-		}
-		if bin, err = exec.LookPath(filepath.Join(casa, ".jig", "bin", "jig")); err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	return cmd.Output()
+}
+
+// rutaDeJig es el `jig` de la máquina: el del PATH o el de ~/.jig/bin.
+func rutaDeJig(variable func(string) string) (string, error) {
+	bin, err := exec.LookPath("jig")
+	if err == nil {
+		return bin, nil
+	}
+	casa := variable("HOME")
+	if casa == "" {
+		return "", err
+	}
+	return exec.LookPath(filepath.Join(casa, ".jig", "bin", "jig"))
 }
 
 // preguntarJig corre una orden de jig con --json y deja en `en` su resultado.

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // zipEntryName es el nombre dentro del zip de un archivo que dejó una ejecución: relativo, sin «..» y sin repetir. El nombre lo
@@ -35,7 +36,7 @@ func zipEntryName(used map[string]bool, name string) string {
 }
 
 // taskRunZip baja juntos los archivos de una ejecución. Van sin comprimir: son hasta 100 MB y no se gasta procesador en ellos.
-func (s *Server) taskRunZip(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) taskRunZip(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if _, ok := s.taskMember(w, r, ref, u); !ok {
 		return
 	}

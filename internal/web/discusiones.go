@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -21,9 +20,10 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
-	"jighub/internal/labels"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // Discusiones: un foro ligero por proyecto con categorías. Cada discusión es un sujeto del módulo de conversación
@@ -47,6 +47,8 @@ func (s *Server) registerDiscusiones(p *http.ServeMux) {
 	p.HandleFunc("POST /{org}/{proj}/discusiones-seguir", s.project(s.writer(authz.ProjectRead, s.discussionFollowTopic)))  // discusiones_temas.go
 	p.HandleFunc("POST /{org}/{proj}/para-despues", s.project(s.writer(authz.ProjectRead, s.savedLaterDo)))                 // para_despues.go
 	p.HandleFunc("POST /{org}/{proj}/discusiones-leidas", s.project(s.writer(authz.ProjectRead, s.discussionsMarkRead)))    // visitas.go
+	p.HandleFunc("GET /{org}/{proj}/discusiones/-/importar", s.project(s.discussionImportForm))                             // discusiones_importar.go
+	p.HandleFunc("POST /{org}/{proj}/discusiones/-/importar", s.project(s.discussionImportUpload))
 	s.registerDiscusionesAvanzadas(p)
 }
 
@@ -89,7 +91,7 @@ func discussionKind() conv.Kind {
 	}
 }
 
-func discussionSubject(ref ProjectRef, n int32) conv.Subject {
+func discussionSubject(ref vbase.ProjectRef, n int32) conv.Subject {
 	return conv.Subject{Project: convProject(ref), Kind: "discussion", Key: strconv.Itoa(int(n))}
 }
 
@@ -100,47 +102,9 @@ func parseNumber(r *http.Request) (int32, bool) {
 
 // ---------- lista ----------
 
-// CatVM es una categoría de discusiones.
-type CatVM struct {
-	Slug, Name, Help, Kind string
-}
-
-// DiscRow es una discusión en la lista.
-type DiscRow struct {
-	Number      int32
-	Title       string
-	Href        string
-	Category    string
-	Author      string
-	AuthorAgent bool
-	AuthorID    *uuid.UUID // la cuenta que la abrió, si se sabe
-	Comments    int
-	Answered    bool
-	Closed      bool
-	Locked      bool
-	Pinned      bool
-	Hidden      bool
-	Question    bool
-	Votes       int
-	Poll        bool
-	Issue       int // número del issue en que se convirtió; 0 si no
-	At          time.Time
-	Labels      []labels.Label
-	Reason      string // motivo de cierre como se lee; "" abierta o sin motivo
-	Snippet     string // al buscar: el trozo del texto o de una respuesta que coincide
-	Unseen      int    // comentarios nuevos desde tu última visita
-}
-
-// closeReasons son los motivos de cierre como van en los formularios y en la dirección, en el orden en que se ofrecen.
-var closeReasons = []struct{ Slug, Code string }{
-	{"resuelta", community.CloseResolved},
-	{"desactualizada", community.CloseOutdated},
-	{"duplicada", community.CloseDuplicate},
-}
-
 // closeReasonCode traduce el `motivo` escrito; uno que no conoce pasa tal cual y lo rechaza la comprobación.
 func closeReasonCode(slug string) string {
-	for _, m := range closeReasons {
+	for _, m := range vtrabajo.CloseReasons {
 		if m.Slug == slug {
 			return m.Code
 		}
@@ -156,52 +120,15 @@ func closeReasonOf(state string, reason *string) string {
 	return community.CloseReasonLabel(*reason)
 }
 
-// DiscussionsVM es la lista de discusiones de un proyecto.
-type DiscussionsVM struct {
-	Page
-	Ref         ProjectRef
-	Cats        []CatVM
-	Active      string
-	State       string
-	Text        string
-	Rows        []DiscRow
-	Total       int
-	Prev, Next  string
-	LoggedIn    bool
-	CanModerate bool
-	CanSettings bool
-	HasUnseen   bool          // alguna discusión ya visitada tiene comentarios nuevos
-	Sort        string        // "" (recientes) o "votos"
-	FeedHref    string        // feed Atom; solo proyectos públicos
-	AgentFilter AgentFilterVM // chip «Ocultar agentes»: oculta las discusiones de autores agentes (agentes_filtro.go)
-	Label       string        // etiqueta por la que se filtra; "" todas
-	AllLabels   []labels.Label
-	Reason      string // motivo de cierre por el que se filtra, como va en la dirección; "" todos
-	Answer      string // «sin» o «con» respuesta aceptada (solo preguntas); "" todas
-	Questions   bool   // el proyecto tiene alguna categoría de preguntas
-	Author      string // solo las que abrió esa cuenta; "" todas
-	Me          string // quien mira, para «Mías»; "" sin sesión
-	FollowsCat  bool   // quien mira sigue la categoría activa (discusiones_temas.go)
-	FollowsTag  bool   // y la etiqueta por la que filtra
-	Problem     string // por qué no se pudo buscar con lo escrito (discusiones_filtros.go)
-	Saved       SavedSearchesVM
-}
-
-// withLabel es la misma lista filtrando por la etiqueta name ("" la quita), para armar sus enlaces.
-func (vm DiscussionsVM) withLabel(name string) DiscussionsVM {
-	vm.Label = name
-	return vm
-}
-
 const discPageSize = 25
 
-func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	vm := DiscussionsVM{Ref: ref, LoggedIn: u != nil, Active: r.URL.Query().Get("categoria"), State: r.URL.Query().Get("estado"), Text: strings.TrimSpace(r.URL.Query().Get("q")), Sort: r.URL.Query().Get("orden"), AgentFilter: agentFilterOf(r)}
+	vm := vtrabajo.DiscussionsVM{Ref: ref, LoggedIn: u != nil, Active: r.URL.Query().Get("categoria"), State: r.URL.Query().Get("estado"), Text: strings.TrimSpace(r.URL.Query().Get("q")), Sort: r.URL.Query().Get("orden"), AgentFilter: agentFilterOf(r)}
 	if utf8.RuneCountInString(vm.Text) > orgAllDiscText { // el mismo largo que en la lista de la organización
 		vm.Text = string([]rune(vm.Text)[:orgAllDiscText])
 	}
-	vm.Page = s.lite(w, r, ref, u, "discusiones", "Discusiones", Crumb{Label: "Discusiones"})
+	vm.Page = s.lite(w, r, ref, u, "discusiones", "Discusiones", vbase.Crumb{Label: "Discusiones"})
 	vm.CanModerate = s.canModerate(ctx, u, ref)
 	vm.CanSettings = vm.Page.CanSettings
 	if vm.State != "abierta" && vm.State != "cerrada" {
@@ -243,7 +170,7 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref Proj
 		if c.Archived && c.Slug != vm.Active { // una archivada solo sale en la barra mientras se mira
 			continue
 		}
-		vm.Cats = append(vm.Cats, CatVM{Slug: c.Slug, Name: c.Name, Help: c.Description, Kind: c.Kind})
+		vm.Cats = append(vm.Cats, vbase.CatVM{Slug: c.Slug, Name: c.Name, Help: c.Description, Kind: c.Kind})
 	}
 	if !known[vm.Active] {
 		vm.Active = ""
@@ -309,7 +236,7 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref Proj
 		return
 	}
 	for i, d := range rows {
-		vm.Rows = append(vm.Rows, DiscRow{Number: d.Number, Title: d.Title, Href: ref.Base() + "/discusiones/" + keys[i], Category: d.CategoryName, Author: d.AuthorName, AuthorAgent: s.esAgente(ctx, d.AuthorName), AuthorID: d.AuthorID,
+		vm.Rows = append(vm.Rows, vtrabajo.DiscRow{Number: d.Number, Title: d.Title, Href: ref.Base() + "/discusiones/" + keys[i], Category: d.CategoryName, Author: d.AuthorName, AuthorAgent: s.esAgente(ctx, d.AuthorName), AuthorID: d.AuthorID,
 			Comments: counts[keys[i]], Answered: d.Answered, Closed: d.State == "cerrada", Locked: d.Locked, Pinned: d.Pinned, Hidden: d.Hidden,
 			Question: d.CategoryKind == community.CatQuestion, Votes: int(d.Votes), Poll: d.Poll, At: d.LastActivityAt.Time, Labels: applied[keys[i]],
 			Reason: closeReasonOf(d.State, d.CloseReason), Snippet: d.Snippet})
@@ -346,7 +273,7 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref Proj
 			q = append(q, "orden="+vm.Sort)
 		}
 		if vm.AgentFilter.On {
-			q = append(q, agentsParam+"="+agentsHide)
+			q = append(q, vbase.AgentsParam+"="+vbase.AgentsHide)
 		}
 		if vm.Label != "" {
 			q = append(q, "etiqueta="+url.QueryEscape(vm.Label))
@@ -370,7 +297,7 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref Proj
 		full := ui.FullName(ref.Org.Slug, ref.Project.Slug)
 		vm.Meta = s.metaProject(ref, u, "website", "Discusiones de "+full, "Preguntas, ideas y anuncios de "+full+", en jighub.", pathq)
 	}
-	s.render(w, r, http.StatusOK, discussionListView(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.DiscussionListView(vm))
 }
 
 // likeEscapeWeb evita que % y _ del texto escrito funcionen como comodines en ILIKE.
@@ -380,28 +307,7 @@ func likeEscapeWeb(s string) string {
 
 // ---------- nueva ----------
 
-// DiscussionFormVM es el formulario de una discusión nueva.
-type DiscussionFormVM struct {
-	Page
-	Ref      ProjectRef
-	Cats     []CatVM
-	Selected string
-	Title    string
-	Body     string
-	Options  string // opciones de la encuesta, una por línea
-	Closes   string // fecha de cierre de la encuesta, como la manda el campo
-	Multiple bool   // la encuesta admite varias respuestas
-	Alert    string // por qué no se abrió
-	// Plantillas por categoría (discusiones_plantillas.go).
-	Templates       []community.DiscussionTemplate
-	TemplatePath    string           // de dónde viene el texto, si es una plantilla sin tocar
-	TemplateNotice  string           // por qué no se cambió el texto
-	TemplateOffered string           // la plantilla de la categoría, cuando el texto ya tenía otra cosa
-	Warnings        []issues.Warning // plantillas que no valen; solo para quien modera
-	Welcome         *Welcome         // saludo del proyecto a quien todavía no escribió aquí (saludo.go)
-}
-
-func (s *Server) discussionNew(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) discussionNew(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	if u == nil {
 		s.toLogin(w, r)
@@ -415,25 +321,25 @@ func (s *Server) discussionNew(w http.ResponseWriter, r *http.Request, ref Proje
 	// Lo que llega escrito en la dirección («Abrir discusión» desde unas líneas); abrirla sigue pidiendo enviar el formulario.
 	q := r.URL.Query()
 	vm.Title, vm.Body = q.Get("titulo"), q.Get("cuerpo")
-	vm.preloadTemplate()
-	s.render(w, r, http.StatusOK, discussionFormView(vm))
+	vm.PreloadTemplate()
+	s.render(w, r, http.StatusOK, vtrabajo.DiscussionFormView(vm))
 }
 
 // discussionFormVM arma el formulario vacío con la categoría pedida o, si no se ofrece, «general» (o la primera, que es la que
 // enseña el navegador).
-func (s *Server) discussionFormVM(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, asked string) DiscussionFormVM {
+func (s *Server) discussionFormVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, asked string) vtrabajo.DiscussionFormVM {
 	ctx := r.Context()
 	cats, _ := s.com.Categories(ctx, ref.Project.ID)
 	mod := s.canModerate(ctx, u, ref)
-	vm := DiscussionFormVM{Ref: ref}
+	vm := vtrabajo.DiscussionFormVM{Ref: ref}
 	for _, c := range cats {
 		if (c.Kind == community.CatAnnouncement && !mod) || c.Archived {
 			continue
 		}
-		vm.Cats = append(vm.Cats, CatVM{Slug: c.Slug, Name: c.Name, Help: c.Description, Kind: c.Kind})
+		vm.Cats = append(vm.Cats, vbase.CatVM{Slug: c.Slug, Name: c.Name, Help: c.Description, Kind: c.Kind})
 	}
 	offered := func(slug string) bool {
-		return slices.ContainsFunc(vm.Cats, func(c CatVM) bool { return c.Slug == slug })
+		return slices.ContainsFunc(vm.Cats, func(c vbase.CatVM) bool { return c.Slug == slug })
 	}
 	switch {
 	case offered(asked):
@@ -443,22 +349,23 @@ func (s *Server) discussionFormVM(w http.ResponseWriter, r *http.Request, ref Pr
 	case len(vm.Cats) > 0:
 		vm.Selected = vm.Cats[0].Slug
 	}
-	templates := s.discussionTemplates(ctx, ref)
+	templates := s.discussionTemplates(ctx, ref, u)
 	vm.Templates = templates.list
 	if mod {
 		vm.Warnings = slices.Clone(templates.warnings)
 		for _, t := range templates.list {
-			if !slices.ContainsFunc(cats, func(c store.DiscussionCategory) bool { return c.Slug == t.Category }) {
+			// Una heredada para una categoría que aquí no hay no es un error de este proyecto.
+			if t.From == "" && !slices.ContainsFunc(cats, func(c store.DiscussionCategory) bool { return c.Slug == t.Category }) {
 				vm.Warnings = append(vm.Warnings, issues.Warning{Source: t.Path, Problems: []string{"no hay ninguna categoría «" + t.Category + "»: el archivo se llama como la dirección de la categoría"}})
 			}
 		}
 	}
 	vm.Welcome = s.welcomeFor(ctx, ref, u, "", "", false)
-	vm.Page = s.lite(w, r, ref, u, "discusiones", "Nueva discusión", Crumb{Label: "Discusiones", Href: ref.Base() + "/discusiones"}, Crumb{Label: "Nueva"})
+	vm.Page = s.lite(w, r, ref, u, "discusiones", "Nueva discusión", vbase.Crumb{Label: "Discusiones", Href: ref.Base() + "/discusiones"}, vbase.Crumb{Label: "Nueva"})
 	return vm
 }
 
-func (s *Server) discussionCreate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) discussionCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	if !s.formOrFail(w, r) {
 		return
@@ -470,9 +377,9 @@ func (s *Server) discussionCreate(w http.ResponseWriter, r *http.Request, ref Pr
 			return
 		}
 		vm := s.discussionFormVM(w, r, ref, &u, formVal(r, "categoria"))
-		vm.typed(r)
-		vm.useTemplate()
-		s.render(w, r, http.StatusOK, discussionFormView(vm))
+		vm.Typed(r)
+		vm.UseTemplate()
+		s.render(w, r, http.StatusOK, vtrabajo.DiscussionFormView(vm))
 		return
 	}
 	body := strings.TrimSpace(r.PostFormValue("texto"))
@@ -513,63 +420,7 @@ func (s *Server) discussionCreate(w http.ResponseWriter, r *http.Request, ref Pr
 
 // ---------- ver ----------
 
-// DiscussionVM es una discusión con su conversación.
-type DiscussionVM struct {
-	Page
-	Ref         ProjectRef
-	D           store.Discussion
-	Cat         store.DiscussionCategory
-	CV          ChangeVM // lo que reutilizan las piezas de conversación (hilos, comentarios, reacciones)
-	DescHTML    string
-	DescRaw     string
-	AuthorHref  string
-	AuthorAgent bool
-	Base        string
-	AnswerID    string
-	IsQuestion  bool
-	LoggedIn    bool
-	CanReply    bool
-	CanManage   bool // autor o quien modera: cerrar y marcar respuesta
-	CanModerate bool
-	Locked      bool
-	Closed      bool
-	Back        string
-	// Discusiones avanzadas (discusiones_avanzadas.go).
-	Votes         int
-	Voted         bool
-	CanVote       bool
-	VoteCounts    map[string]int
-	VoteMine      map[string]bool
-	Poll          *PollVM
-	Converted     int // número del issue en que se convirtió; 0 si no
-	ConvertedHref string
-	CanConvert    bool
-	CanReopen     bool   // false: bloqueada, o la cerró otra persona (D36)
-	Sub           string // conv.SubSubscribed, conv.SubMuted o "" (discusiones_seguir.go)
-	SubWhy        []string
-	FollowsCat    bool // sigue las discusiones nuevas de su categoría (discusiones_temas.go)
-	FollowsLabels map[uuid.UUID]bool
-	Saved         bool // quien mira la tiene guardada para después (para_despues.go)
-	// Etiquetas (discusiones_etiquetas.go).
-	Labels    []labels.Label // puestas a esta discusión
-	Available []labels.Label // las que se pueden poner todavía
-	CanLabel  bool
-	// Cambiar de categoría y el issue del que salió (convertir_discusion.go).
-	FromIssue     int
-	FromIssueHref string // vacío si los issues están apagados
-	MoveTo        []CatVM
-	// La versión que anuncia (versiones_discusion.go); vacíos si no anuncia ninguna que quien mira pueda ver.
-	ReleaseTag, ReleaseHref string
-	CloseReason             string // motivo de cierre como se lee; "" abierta o sin motivo
-	// La original de una duplicada; vacíos si quien mira no la puede ver.
-	OriginalName, OriginalHref string
-	// Traslado a otro proyecto (discusiones_trasladar.go).
-	Transfer issues.TransferInfo
-	Targets  []TransferTarget
-	Welcome  *Welcome // solo para quien abrió esta, si es lo primero suyo (saludo.go)
-}
-
-func (s *Server) discussionView(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) discussionView(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	n, ok := parseNumber(r)
 	if !ok || !ref.Project.DiscussionsOn {
@@ -586,8 +437,8 @@ func (s *Server) discussionView(w http.ResponseWriter, r *http.Request, ref Proj
 		return
 	}
 	base := ref.Base() + "/discusiones/" + strconv.Itoa(int(n))
-	vm := DiscussionVM{Ref: ref, D: d, Cat: cat, Base: base, LoggedIn: u != nil, CanModerate: mod, IsQuestion: cat.Kind == community.CatQuestion, Locked: d.Locked, Closed: d.State == "cerrada", Back: base}
-	vm.Page = s.lite(w, r, ref, u, "discusiones", "Discusión "+strconv.Itoa(int(n)), Crumb{Label: "Discusiones", Href: ref.Base() + "/discusiones"}, Crumb{Label: "#" + strconv.Itoa(int(n))})
+	vm := vbase.DiscussionVM{Ref: ref, D: d, Cat: cat, Base: base, LoggedIn: u != nil, CanModerate: mod, IsQuestion: cat.Kind == community.CatQuestion, Locked: d.Locked, Closed: d.State == "cerrada", Back: base}
+	vm.Page = s.lite(w, r, ref, u, "discusiones", "Discusión "+strconv.Itoa(int(n)), vbase.Crumb{Label: "Discusiones", Href: ref.Base() + "/discusiones"}, vbase.Crumb{Label: "#" + strconv.Itoa(int(n))})
 	vm.CanReply = u != nil && !d.Locked && !discussionsLocked(ref.Project) && s.can(ctx, u, authz.ProjectComment, ref)
 	vm.CanManage = u != nil && !discussionsLocked(ref.Project) && (mod || (d.AuthorID != nil && *d.AuthorID == u.ID))
 	if d.AuthorID != nil {
@@ -657,7 +508,7 @@ func (s *Server) discussionView(w http.ResponseWriter, r *http.Request, ref Proj
 	if !d.Hidden {
 		vm.Meta = s.metaProject(ref, u, "article", d.Title+" · "+ui.FullName(ref.Org.Slug, ref.Project.Slug), desc, base)
 	}
-	vm.CV = ChangeVM{Page: vm.Page, Base: base, X: ChangeConv{Conv: cv, CanComment: vm.CanReply, Emojis: conv.Emojis}}
+	vm.CV = vbase.ChangeVM{Page: vm.Page, Base: base, X: vbase.ChangeConv{Conv: cv, CanComment: vm.CanReply, Emojis: conv.Emojis}}
 	vm.CV.X.Relaciones = s.relaciones(ctx, ref, u, discussionSubject(ref, n), cv, d.AuthorID)
 	if u != nil && d.AuthorID != nil && *d.AuthorID == u.ID {
 		vm.Welcome = s.welcomeFor(ctx, ref, u, "discussion", strconv.Itoa(int(n)), true)
@@ -684,12 +535,12 @@ func (s *Server) discussionView(w http.ResponseWriter, r *http.Request, ref Proj
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el traslado", err.Error())
 		return
 	}
-	s.render(w, r, http.StatusOK, discussionView_(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.DiscussionView_(vm))
 }
 
 // ---------- escribir ----------
 
-func (s *Server) discussionOf(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) (store.Discussion, store.DiscussionCategory, bool) {
+func (s *Server) discussionOf(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) (store.Discussion, store.DiscussionCategory, bool) {
 	n, ok := parseNumber(r)
 	if !ok || !ref.Project.DiscussionsOn {
 		s.notFound(w, r)
@@ -703,7 +554,7 @@ func (s *Server) discussionOf(w http.ResponseWriter, r *http.Request, ref Projec
 	return d, cat, true
 }
 
-func (s *Server) discussionComment(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) discussionComment(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	d, _, ok := s.discussionOf(w, r, ref, u)
 	if !ok {
@@ -740,7 +591,7 @@ func (s *Server) discussionComment(w http.ResponseWriter, r *http.Request, ref P
 	http.Redirect(w, r, base+"#c-"+c.ID.String(), http.StatusSeeOther)
 }
 
-func (s *Server) discussionState(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) discussionState(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	d, _, ok := s.discussionOf(w, r, ref, u)
 	if !ok || !s.formOrFail(w, r) {
@@ -868,7 +719,7 @@ func (s *Server) discussionState(w http.ResponseWriter, r *http.Request, ref Pro
 	s.finish(w, r, base, err, msg)
 }
 
-func (s *Server) discussionAnswer(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) discussionAnswer(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	d, cat, ok := s.discussionOf(w, r, ref, u)
 	if !ok || !s.formOrFail(w, r) {
@@ -927,11 +778,11 @@ func (s *Server) discussionAnswer(w http.ResponseWriter, r *http.Request, ref Pr
 
 // ---------- reportar ----------
 
-func discussionReportID(ref ProjectRef, n int32) string {
+func discussionReportID(ref vbase.ProjectRef, n int32) string {
 	return ref.Project.ID.String() + ":" + strconv.Itoa(int(n))
 }
 
-func (s *Server) reportDiscussionForm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) reportDiscussionForm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -940,12 +791,12 @@ func (s *Server) reportDiscussionForm(w http.ResponseWriter, r *http.Request, re
 	if !ok {
 		return
 	}
-	pg := s.lite(w, r, ref, u, "discusiones", "Reportar", Crumb{Label: "Discusiones", Href: ref.Base() + "/discusiones"}, Crumb{Label: "Reportar"})
+	pg := s.lite(w, r, ref, u, "discusiones", "Reportar", vbase.Crumb{Label: "Discusiones", Href: ref.Base() + "/discusiones"}, vbase.Crumb{Label: "Reportar"})
 	base := ref.Base() + "/discusiones/" + strconv.Itoa(int(d.Number))
 	s.reportForm(w, r, pg, "la discusión «"+d.Title+"»", base+"/reportar", base, s.reportGoesTo(r.Context(), ref, d.AuthorID))
 }
 
-func (s *Server) reportDiscussionPost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) reportDiscussionPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -966,7 +817,7 @@ func (s *Server) reportDiscussionPost(w http.ResponseWriter, r *http.Request, re
 }
 
 // canShowDiscussion dice si by puede restaurar d: quien escribió en ella no restaura lo que ocultó otra persona (conv.ErrOwnRestore).
-func (s *Server) canShowDiscussion(ctx context.Context, ref ProjectRef, d store.Discussion, by uuid.UUID) (bool, error) {
+func (s *Server) canShowDiscussion(ctx context.Context, ref vbase.ProjectRef, d store.Discussion, by uuid.UUID) (bool, error) {
 	wrote := func(id uuid.UUID) (bool, error) {
 		if d.AuthorID != nil && *d.AuthorID == id {
 			return true, nil

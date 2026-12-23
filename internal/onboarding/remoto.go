@@ -9,7 +9,7 @@ import "strings"
 func RemoteSteps(site, server, page, jigdProject string) []Step {
 	steps := []Step{
 		{Title: "Instala jig", Command: "curl -fsSL " + strings.TrimRight(site, "/") + "/install.sh | sh",
-			Note: "Deja jig en ~/.jig/bin, sin sudo y sin tocar los archivos de tu shell. Es para macOS y Linux; en Windows, haz todo dentro de WSL2 (wsl --install)."},
+			Note: "Deja jig en ~/.jig/bin, sin sudo y sin tocar los archivos de tu shell. Es para Mac con Apple Silicon (no con Intel) y Linux x86_64 con Ubuntu 24.04 o igual de nuevo; en Windows, haz todo dentro de WSL2 (wsl --install)."},
 		{Title: "Ponlo en tu PATH", Command: `export PATH="$HOME/.jig/bin:$PATH"`,
 			Note: "Añade la línea a ~/.zshrc o ~/.bashrc para no repetirla."},
 		{Title: "Entra desde tu equipo", Command: "jig login " + server,
@@ -33,6 +33,11 @@ func RemoteSteps(site, server, page, jigdProject string) []Step {
 				"Lo que entró sale en el Tronco del proyecto con su @N, y lo que te revisen llega a Para mirar. " +
 				"Con el rol de Lector no entra: propón el cambio desde la web o pide el de Contribuidor."},
 		Step{Title: "Libera la carpeta al terminar", Command: "jig release"})
+}
+
+// CloneCommand es la orden que copia un proyecto a la máquina de quien la pega.
+func CloneCommand(site, server, page, jigdProject string) string {
+	return "jig clone " + cloneTarget(site, server, page, jigdProject)
 }
 
 // cloneTarget es lo que se le da a `jig clone` (jig @191): la dirección de la página del proyecto, a la que jig le pregunta

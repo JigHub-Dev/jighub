@@ -1,0 +1,70 @@
+package vtrabajo
+
+import (
+	"strconv"
+
+	"jighub/internal/issues"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ OrgTypesPage(vm OrgTypesVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@vbase.OrgHeader(vm.OrgVM, "Tipos de issue", "Qué clase de trabajo es cada issue en los proyectos de "+vm.Org.Name+". Cada issue tiene uno o ninguno; se busca con tipo:nombre. Hasta "+strconv.Itoa(issues.MaxTypes)+".")
+			if len(vm.IssueTypes) == 0 {
+				@ui.EmptyState("Sin tipos", "Crea el primero abajo.", nil)
+			} else {
+				<ul class="etq-tabla" role="list">
+					for _, t := range vm.IssueTypes {
+						<li class="etq-fila">
+							<div class="etq-fila-vista">
+								@ui.TypeChip(t.Name, t.Color)
+								<span class="mut etq-uso">{ vbase.Plural(t.Uses, "issue", "issues") }</span>
+							</div>
+							<details class="editor etq-edit">
+								<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("pencil")<span>Editar</span></summary>
+								@orgTypeForm(vm.Org.Slug, "/"+t.ID.String()+"/editar", t.ID.String(), t.Name, t.Color, "Guardar")
+								<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/tipos-de-issue/" + t.ID.String() + "/borrar") }>
+									<button class="btn btn-peligro btn-pequeno" type="submit" hx-confirm={ "¿Borrar el tipo «" + t.Name + "»? Sus issues quedan sin tipo." }>@ui.Icon("trash-2")<span>Borrar</span></button>
+								</form>
+							</details>
+						</li>
+					}
+				</ul>
+			}
+			if len(vm.IssueTypes) < issues.MaxTypes {
+				<section class="caja etq-nueva">
+					<header class="caja-cab"><h2>Nuevo tipo</h2></header>
+					<div class="caja-cuerpo">
+						@orgTypeForm(vm.Org.Slug, "", "nuevo", "", issues.TypeColors[len(issues.TypeColors)-1].Color, "Crear tipo")
+					</div>
+				</section>
+			}
+		</div>
+	}
+}
+
+templ orgTypeForm(org, path, key, name, color, submit string) {
+	<form class="form-etq" method="post" action={ templ.SafeURL("/orgs/" + org + "/tipos-de-issue" + path) }>
+		<div class="campo">
+			<label for={ "tipo-nombre-" + key }>Nombre</label>
+			<input class="entrada" id={ "tipo-nombre-" + key } type="text" name="nombre" value={ name } required maxlength={ strconv.Itoa(issues.MaxTypeName) } autocomplete="off"/>
+		</div>
+		<fieldset class="campo etq-colores">
+			<legend>Color</legend>
+			<div class="etq-muestras">
+				for _, c := range issues.TypeColors {
+					<label class="etq-muestra" title={ c.Name }>
+						<input type="radio" name="color" value={ c.Color } checked?={ c.Color == color }/>
+						<span class="etq-muestra-i">@ui.ColorDot(c.Color)</span>
+						<span class="sr">{ c.Name }</span>
+					</label>
+				}
+			</div>
+		</fieldset>
+		<div class="form-acciones">
+			<button class="btn btn-primario" type="submit">{ submit }</button>
+		</div>
+	</form>
+}

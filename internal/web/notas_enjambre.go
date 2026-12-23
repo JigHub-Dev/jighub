@@ -11,30 +11,16 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 // Notas del enjambre en la web (docs/diseno/NOTAS-DEL-ENJAMBRE.md): las ven los miembros; quien puede entrar cambios escribe,
 // retira y borra cualquiera, y es el único sitio donde se fijan. Los formularios piden una persona con sesión: con un token en
 // la petición no se toca nada desde aquí (para eso está la API, que distingue las de cada agente).
 
-// SwarmNotesVM es el dato de la página «Notas para agentes».
-type SwarmNotesVM struct {
-	Page
-	Base         string // /org/proyecto
-	Notes        []SwarmNoteRow
-	Search, Path string
-	All          bool
-	CanWrite     bool
-}
-
-// SwarmNoteRow es una nota y cómo está.
-type SwarmNoteRow struct {
-	issues.SwarmNote
-	State string
-}
-
 // swarmNotePerson dice si quien mira puede escribir, fijar y quitar notas desde la web.
-func (s *Server) swarmNotePerson(ctx context.Context, ref ProjectRef, u *store.User) bool {
+func (s *Server) swarmNotePerson(ctx context.Context, ref vbase.ProjectRef, u *store.User) bool {
 	if u == nil || u.Kind == "agent" {
 		return false
 	}
@@ -44,13 +30,13 @@ func (s *Server) swarmNotePerson(ctx context.Context, ref ProjectRef, u *store.U
 	return s.isMember(ctx, ref.Project, u) && s.can(ctx, u, authz.ProjectLand, ref)
 }
 
-func (s *Server) swarmNotesPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) swarmNotesPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	if !s.isMember(ctx, ref.Project, u) {
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "issues", "Notas para agentes", Crumb{Label: "Notas para agentes"})
+	pg, err := s.dbPage(ctx, ref, u, "issues", "Notas para agentes", vbase.Crumb{Label: "Notas para agentes"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -69,16 +55,16 @@ func (s *Server) swarmNotesPage(w http.ResponseWriter, r *http.Request, ref Proj
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las notas", err.Error())
 		return
 	}
-	vm := SwarmNotesVM{Page: pg, Base: ref.Base(), Search: f.Search, Path: f.Path, All: f.All, CanWrite: s.swarmNotePerson(ctx, ref, u)}
+	vm := vrevision.SwarmNotesVM{Page: pg, Base: ref.Base(), Search: f.Search, Path: f.Path, All: f.All, CanWrite: s.swarmNotePerson(ctx, ref, u)}
 	now := s.issues.Now()
 	for _, n := range list {
-		vm.Notes = append(vm.Notes, SwarmNoteRow{SwarmNote: n, State: n.State(now)})
+		vm.Notes = append(vm.Notes, vrevision.SwarmNoteRow{SwarmNote: n, State: n.State(now)})
 	}
-	s.render(w, r, http.StatusOK, swarmNotesView(vm))
+	s.render(w, r, http.StatusOK, vrevision.SwarmNotesView(vm))
 }
 
 // swarmNoteDone vuelve a la página con lo que pasó.
-func (s *Server) swarmNoteDone(w http.ResponseWriter, r *http.Request, ref ProjectRef, code string, err error) {
+func (s *Server) swarmNoteDone(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, code string, err error) {
 	switch {
 	case errors.Is(err, issues.ErrSwarmNoteText), errors.Is(err, issues.ErrSwarmNoteWhy):
 		code = "nota-texto"
@@ -97,7 +83,7 @@ func (s *Server) swarmNoteDone(w http.ResponseWriter, r *http.Request, ref Proje
 	s.done(w, r, ref, code, "")
 }
 
-func (s *Server) swarmNoteCreate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) swarmNoteCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	if !s.swarmNotePerson(ctx, ref, &u) {
 		s.done(w, r, ref, "nopuedes", "")
@@ -116,8 +102,8 @@ func (s *Server) swarmNoteCreate(w http.ResponseWriter, r *http.Request, ref Pro
 }
 
 // swarmNoteAct hace algo con la nota de la ruta.
-func (s *Server) swarmNoteAct(code string, do func(context.Context, *http.Request, ProjectRef, uuid.UUID, uuid.UUID) error) writeFn {
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) swarmNoteAct(code string, do func(context.Context, *http.Request, vbase.ProjectRef, uuid.UUID, uuid.UUID) error) writeFn {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 		ctx := r.Context()
 		id, err := uuid.Parse(r.PathValue("id"))
 		if err != nil {
@@ -132,19 +118,19 @@ func (s *Server) swarmNoteAct(code string, do func(context.Context, *http.Reques
 	}
 }
 
-func (s *Server) swarmNotePin(ctx context.Context, _ *http.Request, ref ProjectRef, id, person uuid.UUID) error {
+func (s *Server) swarmNotePin(ctx context.Context, _ *http.Request, ref vbase.ProjectRef, id, person uuid.UUID) error {
 	return s.issues.PinSwarmNote(ctx, convProject(ref), id, person, true)
 }
 
-func (s *Server) swarmNoteUnpin(ctx context.Context, _ *http.Request, ref ProjectRef, id, person uuid.UUID) error {
+func (s *Server) swarmNoteUnpin(ctx context.Context, _ *http.Request, ref vbase.ProjectRef, id, person uuid.UUID) error {
 	return s.issues.PinSwarmNote(ctx, convProject(ref), id, person, false)
 }
 
-func (s *Server) swarmNoteRetire(ctx context.Context, r *http.Request, ref ProjectRef, id, person uuid.UUID) error {
+func (s *Server) swarmNoteRetire(ctx context.Context, r *http.Request, ref vbase.ProjectRef, id, person uuid.UUID) error {
 	return s.issues.RetireSwarmNote(ctx, convProject(ref), id, issues.SwarmHand{User: person}, r.PostFormValue("motivo"))
 }
 
-func (s *Server) swarmNoteDelete(ctx context.Context, _ *http.Request, ref ProjectRef, id, person uuid.UUID) error {
+func (s *Server) swarmNoteDelete(ctx context.Context, _ *http.Request, ref vbase.ProjectRef, id, person uuid.UUID) error {
 	return s.issues.DeleteSwarmNote(ctx, convProject(ref), id, issues.SwarmHand{User: person})
 }
 

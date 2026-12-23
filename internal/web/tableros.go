@@ -22,6 +22,8 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // Tableros de planificación (docs/TABLEROS.md): /{org}/tableros. Permisos, todos por Can():
@@ -125,7 +127,7 @@ func (s *Server) routesBoards() {
 	handle("GET "+b+"/{n}/informes", rd(s.boardStatusPage)) // tableros_informes.go
 	handle("POST "+b+"/{n}/informes", wr(s.boardStatusPost))
 	handle("POST "+b+"/{n}/informes/{id}/borrar", wr(s.boardStatusDelete))
-	handle("GET "+b+"/{n}/csv", rd(s.boardCSV(newWindowLimiter(csvPerMinute, time.Minute)))) // tableros_csv.go
+	handle("GET "+b+"/{n}/csv", rd(s.boardCSV(newWindowLimiter(vbase.CsvPerMinute, time.Minute)))) // tableros_csv.go
 	handle("GET "+b+"/{n}/buscar", wr(s.boardSearch))
 	handle("GET "+b+"/{n}/ajustes", wr(s.boardSettings))
 	handle("POST "+b+"/{n}/ajustes", wr(s.boardUpdate))
@@ -339,17 +341,6 @@ func uuidParam(r *http.Request, name string) (uuid.UUID, bool) {
 
 // ---------- lista de tableros ----------
 
-// BoardsVM es el dato de la lista de tableros de una organización.
-type BoardsVM struct {
-	Page
-	Org       store.Organization
-	Base      string
-	Items     []boards.Board
-	CanCreate bool
-	// CanPublish: quien mira puede hacer público un tablero (mayPublishBoard).
-	CanPublish bool
-}
-
 func (s *Server) boardsList(w http.ResponseWriter, r *http.Request, org store.Organization, u *store.User) {
 	ctx := r.Context()
 	actor := actorOf(u)
@@ -359,7 +350,7 @@ func (s *Server) boardsList(w http.ResponseWriter, r *http.Request, org store.Or
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los tableros", err.Error())
 		return
 	}
-	vm := BoardsVM{Org: org, Base: "/" + org.Slug + "/tableros", CanCreate: u != nil && acc.CanEdit(ctx, actor, org.ID), CanPublish: u != nil && s.mayPublishBoard(ctx, u, org.ID)}
+	vm := vtrabajo.BoardsVM{Org: org, Base: "/" + org.Slug + "/tableros", CanCreate: u != nil && acc.CanEdit(ctx, actor, org.ID), CanPublish: u != nil && s.mayPublishBoard(ctx, u, org.ID)}
 	for _, b := range all {
 		if acc.CanRead(ctx, actor, b) && !s.hiddenPublicBoard(ctx, org, b, u) {
 			vm.Items = append(vm.Items, b)
@@ -374,8 +365,8 @@ func (s *Server) boardsList(w http.ResponseWriter, r *http.Request, org store.Or
 		s.toLogin(w, r)
 		return
 	}
-	vm.Page = s.liteUser(w, r, u, "tableros", "Tableros de planificación", Crumb{Label: org.Name, Href: "/" + org.Slug}, Crumb{Label: "Tableros"})
-	s.render(w, r, http.StatusOK, boardsListView(vm))
+	vm.Page = s.liteUser(w, r, u, "tableros", "Tableros de planificación", vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: "Tableros"})
+	s.render(w, r, http.StatusOK, vtrabajo.BoardsListView(vm))
 }
 
 const onlyOwnerPublishes = "Hacer público un tablero pide ser dueño de la organización."
@@ -562,12 +553,12 @@ func (s *Server) itemAdd(w http.ResponseWriter, r *http.Request, c *boardCtx) {
 	case len(found) == 0 && len(problems) == 0:
 		s.boardFail(w, r, c, errString("Escribe qué añadir: #12, proyecto#12, la dirección de un issue o un título para el borrador."), http.StatusUnprocessableEntity)
 	case len(problems) > 0:
-		s.avisoSet(w, "aviso", "Añadí "+plural(added, "issue", "issues")+". "+strings.Join(problems, "; ")+".")
+		s.avisoSet(w, "aviso", "Añadí "+vbase.Plural(added, "issue", "issues")+". "+strings.Join(problems, "; ")+".")
 		http.Redirect(w, r, s.boardBack(r, c), http.StatusSeeOther)
 	case added == 0 && already > 0:
 		s.boardFail(w, r, c, boards.ErrAlready, http.StatusUnprocessableEntity)
 	default:
-		s.boardDone(w, r, c, nil, "Añadí "+plural(added, "issue", "issues")+".")
+		s.boardDone(w, r, c, nil, "Añadí "+vbase.Plural(added, "issue", "issues")+".")
 	}
 }
 

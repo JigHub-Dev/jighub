@@ -1,8 +1,9 @@
 package wiki
 
 // La wiki entera en un zip, para quien la lee: cada página como `<dirección>.md`, con su título en el comentario de la
-// entrada, y las imágenes en la misma ruta relativa que usan las páginas. Las ocultas por moderación no van, tampoco para
-// quien modera. El zip se puede volver a traer (internal/migrate/wiki_zip.go).
+// entrada, y las imágenes y los archivos en la misma ruta relativa que usan las páginas; la entrada de un archivo lleva en su
+// comentario el nombre de descarga, que es como se sabe al traerlo que no es una imagen. Lo oculto por moderación no va,
+// tampoco para quien modera. El zip se puede volver a traer (internal/migrate/wiki_zip.go).
 
 import (
 	"archive/zip"
@@ -88,12 +89,18 @@ func (a *Archive) Write(ctx context.Context, w io.Writer) error {
 			return err
 		}
 		used += int64(len(data))
-		if err := add(ImagePath(img.ID), "", zip.Store, img.At, data); err != nil {
+		name := ""
+		if img.IsFile() {
+			if name = a.s.fileName(ctx, a.p, img.ID); name == "" {
+				name = "archivo"
+			}
+		}
+		if err := add(ImagePath(img.ID), name, zip.Store, img.At, data); err != nil {
 			return err
 		}
 	}
 	if left > 0 {
-		if err := add("FALTAN-IMAGENES.txt", "", zip.Deflate, time.Now(), []byte("Entre todas pasan de 100 MiB. Imágenes que no van: "+strconv.Itoa(left)+".\n")); err != nil {
+		if err := add("FALTAN-IMAGENES.txt", "", zip.Deflate, time.Now(), []byte("Entre todo pasan de 100 MiB. Imágenes y archivos que no van: "+strconv.Itoa(left)+".\n")); err != nil {
 			return err
 		}
 	}

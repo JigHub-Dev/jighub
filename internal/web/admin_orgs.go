@@ -10,22 +10,15 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/quota"
+	"jighub/internal/web/vistas/vadmin"
 )
 
-// AdminOrgSpace es el espacio de una organización. Person no vacío: en un plan base sin tope a mano lo de la organización
-// cuenta en el espacio de quien la creó.
-type AdminOrgSpace struct {
-	Used, Limit string
-	Person      string
-	Error       bool
-}
-
-func (s *Server) adminOrgSpace(ctx context.Context, org uuid.UUID) (out AdminOrgSpace) {
+func (s *Server) adminOrgSpace(ctx context.Context, org uuid.UUID) (out vadmin.AdminOrgSpace) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	fail := func(err error) AdminOrgSpace {
+	fail := func(err error) vadmin.AdminOrgSpace {
 		slog.WarnContext(ctx, "administración: no se pudo medir el espacio de la organización", "error", err)
-		return AdminOrgSpace{Error: true}
+		return vadmin.AdminOrgSpace{Error: true}
 	}
 	owner, err := s.space.OwnerOf(ctx, org)
 	if err != nil {

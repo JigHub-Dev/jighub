@@ -17,7 +17,7 @@ type SweepImportsArgs struct{}
 func (SweepImportsArgs) Kind() string { return "sweep_imports" }
 
 // InsertOpts implementa river.JobArgsWithInsertOpts.
-func (SweepImportsArgs) InsertOpts() river.InsertOpts { return periodicOpts("") }
+func (SweepImportsArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueLong) }
 
 type sweepImportsWorker struct {
 	periodicDefaults[SweepImportsArgs]

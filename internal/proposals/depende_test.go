@@ -47,6 +47,20 @@ func TestDependeDeOtraSinSerCadena(t *testing.T) {
 		_, err := svc.Merge(ctx, p, "/equipo/app", carmen, number, revOf(ctx, svc, p, number))
 		return err
 	}
+	blocked := func() []int {
+		res, err := svc.Search(ctx, p, proposals.ParseQuery("is:bloqueada"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []int
+		for _, x := range res.Items {
+			out = append(out, x.Number)
+		}
+		return out
+	}
+	if got := blocked(); len(got) != 1 || got[0] != second.Number {
+		t.Fatalf("is:bloqueada: %v", got)
+	}
 	before := len(fj.lands)
 	if err := merge(second.Number); !proposals.IsUserError(err) || !strings.Contains(err.Error(), fmt.Sprintf("primero tiene que entrar #%d", first.Number)) {
 		t.Fatalf("antes de tiempo: %v", err)
@@ -59,6 +73,9 @@ func TestDependeDeOtraSinSerCadena(t *testing.T) {
 	}
 	if err := merge(first.Number); err != nil {
 		t.Fatal(err)
+	}
+	if got := blocked(); len(got) != 0 {
+		t.Fatalf("is:bloqueada con la otra dentro: %v", got)
 	}
 	if err := merge(second.Number); err != nil {
 		t.Fatalf("con la otra dentro: %v", err)

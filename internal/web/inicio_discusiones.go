@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // El inicio del proyecto enseña, arriba de la portada, las discusiones fijadas y los anuncios recientes, y también los primeros
@@ -20,15 +21,8 @@ const (
 	homeAnnouncementDays = 30 // desde que se abrió el anuncio
 )
 
-// HomeTalk es una discusión fijada o un anuncio reciente en el inicio.
-type HomeTalk struct {
-	Title, Href string
-	Pinned      bool // false: anuncio reciente
-	At          time.Time
-}
-
 // homeTalk da primero las fijadas y luego los anuncios. Si no se pueden leer, la portada sale sin ellas.
-func (s *Server) homeTalk(r *http.Request, ref ProjectRef) []HomeTalk {
+func (s *Server) homeTalk(r *http.Request, ref vbase.ProjectRef) []vbase.HomeTalk {
 	if !ref.Project.DiscussionsOn {
 		return nil
 	}
@@ -39,11 +33,11 @@ func (s *Server) homeTalk(r *http.Request, ref ProjectRef) []HomeTalk {
 		return nil
 	}
 	href := func(n int32) string { return ref.Base() + "/discusiones/" + strconv.Itoa(int(n)) }
-	var out []HomeTalk
+	var out []vbase.HomeTalk
 	shown := map[int32]bool{}
 	for _, d := range pinned {
 		shown[d.Number] = true
-		out = append(out, HomeTalk{Title: d.Title, Href: href(d.Number), Pinned: true, At: d.CreatedAt.Time})
+		out = append(out, vbase.HomeTalk{Title: d.Title, Href: href(d.Number), Pinned: true, At: d.CreatedAt.Time})
 	}
 	since := pgtype.Timestamptz{Time: time.Now().AddDate(0, 0, -homeAnnouncementDays), Valid: true}
 	// Se piden de más por los anuncios que ya salieron como fijados.
@@ -58,7 +52,7 @@ func (s *Server) homeTalk(r *http.Request, ref ProjectRef) []HomeTalk {
 			continue
 		}
 		added++
-		out = append(out, HomeTalk{Title: d.Title, Href: href(d.Number), At: d.CreatedAt.Time})
+		out = append(out, vbase.HomeTalk{Title: d.Title, Href: href(d.Number), At: d.CreatedAt.Time})
 	}
 	return out
 }

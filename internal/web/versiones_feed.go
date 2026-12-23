@@ -17,7 +17,8 @@ import (
 	"jighub/internal/md"
 	"jighub/internal/releases"
 	"jighub/internal/store"
-	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Descarga con token, feed Atom y «última versión»: las tres cosas que un programa (o un lector de feeds) pide a Versiones sin
@@ -51,12 +52,12 @@ func (s *Server) bearerActor(r *http.Request) (actor authz.Actor, found, ok bool
 // projectBearer es s.project para las rutas que también sirven a programas: quien manda `Authorization: Bearer` entra con el alcance
 // de su token (un token de solo lectura no ve borradores aunque su titular sea mantenedor); sin cabecera, igual que s.project. Un
 // token malo es 401 y un proyecto que el token no ve es 404, nunca una redirección al formulario de entrada.
-func (s *Server) projectBearer(h func(http.ResponseWriter, *http.Request, ProjectRef, *store.User)) http.HandlerFunc {
+func (s *Server) projectBearer(h func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User)) http.HandlerFunc {
 	return s.projectBearerFor(authz.ProjectRead, h)
 }
 
 // projectBearerFor es projectBearer para una ruta que con token pide otro permiso (bajar un paquete con uno de instalar).
-func (s *Server) projectBearerFor(need authz.Action, h func(http.ResponseWriter, *http.Request, ProjectRef, *store.User)) http.HandlerFunc {
+func (s *Server) projectBearerFor(need authz.Action, h func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User)) http.HandlerFunc {
 	inner := s.project(h)
 	return func(w http.ResponseWriter, r *http.Request) {
 		actor, found, good := s.bearerActor(r)
@@ -95,7 +96,8 @@ func (s *Server) projectBearerFor(need authz.Action, h func(http.ResponseWriter,
 			s.notFound(w, r)
 			return
 		}
-		h(w, r.WithContext(context.WithValue(r.Context(), ctxActorKey{}, actor)), ProjectRef{Org: org, Project: p}, &u)
+		ctx := authz.WithActor(context.WithValue(r.Context(), ctxActorKey{}, actor), func() authz.Actor { return actor })
+		h(w, r.WithContext(ctx), vbase.ProjectRef{Org: org, Project: p}, &u)
 	}
 }
 
@@ -113,7 +115,7 @@ var relSourceAlias = map[string]string{"codigo.tar.gz": "tar.gz", "codigo.zip": 
 // relLastDownload lleva al archivo `name` (o a su `.sha256`) de la última versión publicada que no es preliminar. Solo redirige:
 // los permisos, la caché, la cuenta de descargas y los bytes son los de la descarga de la versión. A `Location` llega el nombre
 // guardado en la versión, nunca lo escrito en la dirección.
-func (s *Server) relLastDownload(w http.ResponseWriter, r *http.Request, ref ProjectRef, _ *store.User) {
+func (s *Server) relLastDownload(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, _ *store.User) {
 	ctx := r.Context()
 	rel, err := s.rels.Latest(ctx, ref.Project.ID)
 	if err != nil {
@@ -164,14 +166,14 @@ func (s *Server) relFileName(ctx context.Context, relID uuid.UUID, name string) 
 			return a.Name, nil
 		}
 	}
-	if name == relSumsName {
-		return relSumsName, nil
+	if name == vcodigo.RelSumsName {
+		return vcodigo.RelSumsName, nil
 	}
 	return "", nil
 }
 
 // relLast lleva a la última versión publicada que no es preliminar.
-func (s *Server) relLast(w http.ResponseWriter, r *http.Request, ref ProjectRef, _ *store.User) {
+func (s *Server) relLast(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, _ *store.User) {
 	rel, err := s.rels.Latest(r.Context(), ref.Project.ID)
 	if err != nil {
 		s.logErr(r, err)
@@ -183,12 +185,6 @@ func (s *Server) relLast(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 		return
 	}
 	http.Redirect(w, r, ref.Base()+"/versiones/"+rel.Tag, http.StatusFound)
-}
-
-// withFeed añade a la cabecera de la página el enlace al feed Atom, para que los lectores de feeds lo encuentren.
-func withFeed(sp ui.ShellProps, href, title string) ui.ShellProps {
-	sp.FeedHref, sp.FeedTitle = href, title
-	return sp
 }
 
 // ---------- Atom ----------
@@ -239,7 +235,7 @@ type atomFeed struct {
 
 func atomTime(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
-func (s *Server) relAtom(w http.ResponseWriter, r *http.Request, ref ProjectRef, _ *store.User) {
+func (s *Server) relAtom(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, _ *store.User) {
 	ctx := r.Context()
 	rels, err := s.rels.Newest(ctx, ref.Project.ID, atomEntries)
 	if err != nil {
@@ -278,7 +274,7 @@ func (s *Server) atomEntryOf(ctx context.Context, base string, rel releases.Rele
 	if (err != nil && !errors.Is(err, md.ErrBusy)) || md.Waiting(html) { // un lector no puede volver a pedirlo: solo el resumen
 		html = ""
 	}
-	sum := "Cambio " + rel.Ref() + ": " + countLabel(rel.Summary.Total, "cambio", "cambios")
+	sum := "Cambio " + rel.Ref() + ": " + vbase.CountLabel(rel.Summary.Total, "cambio", "cambios")
 	if rel.PrevTag != "" {
 		sum += " desde " + rel.PrevTag
 	}

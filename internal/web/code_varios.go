@@ -18,6 +18,8 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 	"jighub/internal/udiff"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Cambiar varios archivos en un solo cambio desde el navegador (docs/CODIGO.md, «Varios archivos en un cambio»).
@@ -45,7 +47,7 @@ type variosCambio struct {
 }
 
 func (c variosCambio) form() editForm {
-	f := editForm{Base: c.Base, Hash: c.Hash, Orig: strings.TrimSpace(c.Orig), Path: strings.TrimSpace(c.Path), EOL: c.EOL, Exec: c.Exec, Content: toLF(c.Content)}
+	f := editForm{Base: c.Base, Hash: c.Hash, Orig: strings.TrimSpace(c.Orig), Path: strings.TrimSpace(c.Path), EOL: c.EOL, Exec: c.Exec, Content: vbase.ToLF(c.Content)}
 	if f.EOL != "crlf" {
 		f.EOL = "lf"
 	}
@@ -97,18 +99,9 @@ type variosRespuesta struct {
 	Clashes  []variosChoque `json:"choques,omitempty"`
 	Zones    []string       `json:"zonas,omitempty"`
 	Unsure   string         `json:"zonas_dudosas,omitempty"`
-	SoleZone bool           `json:"zona_sola,omitempty"` // falta confirmar la protección de una zona con una sola persona que aprueba
-	Secrets  []string       `json:"claves,omitempty"`    // rutas que parecen traer una clave: falta confirmar que no lo son
-}
-
-// VariosVM es la página; la lista y el editor los pinta la isla.
-type VariosVM struct {
-	Page
-	RefBase string
-	Handle  string
-	Open    string // ?archivo= : ruta que se añade al llegar
-	Tip     uint64
-	Direct  bool
+	SoleZone bool           `json:"zona_sola,omitempty"`  // falta confirmar la protección de una zona con una sola persona que aprueba
+	Replace  []string       `json:"reemplazar,omitempty"` // falta confirmar que se reemplaza casi todo lo que había en estas rutas
+	Secrets  []string       `json:"claves,omitempty"`     // rutas que parecen traer una clave: falta confirmar que no lo son
 }
 
 func (s *Server) registerVarios(p *http.ServeMux) {
@@ -125,7 +118,7 @@ func variosHref(base, rel string) string {
 	return base + "/varios?archivo=" + url.QueryEscape(rel)
 }
 
-func (s *Server) variosOpen(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) variosOpen(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.editGate(w, r, ref, u) {
 		return
 	}
@@ -134,11 +127,11 @@ func (s *Server) variosOpen(w http.ResponseWriter, r *http.Request, ref ProjectR
 		s.jigdFail(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, variosPage(VariosVM{Page: vm.Page, RefBase: ref.Base(), Handle: u.Handle, Open: r.URL.Query().Get("archivo"), Tip: vm.Tip, Direct: vm.Direct}))
+	s.render(w, r, http.StatusOK, vcodigo.VariosPage(vcodigo.VariosVM{Page: vm.Page, RefBase: ref.Base(), Handle: u.Handle, Open: r.URL.Query().Get("archivo"), Tip: vm.Tip, Direct: vm.Direct}))
 }
 
 // variosArchivo entrega un archivo de la punta para añadirlo a la lista.
-func (s *Server) variosArchivo(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) variosArchivo(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	fail := func(status int, msg string) { s.writeJSON(w, status, map[string]string{"error": msg}) }
 	switch {
@@ -152,13 +145,13 @@ func (s *Server) variosArchivo(w http.ResponseWriter, r *http.Request, ref Proje
 		fail(http.StatusForbidden, "Un proyecto archivado es de solo lectura.")
 		return
 	}
-	rel, err := checkEditPath(r.PathValue("path"))
+	rel, err := vcodigo.CheckEditPath(r.PathValue("path"))
 	if err != nil {
 		fail(http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	tip, err := s.editTip(ctx, ref.Project)
-	var snap editSnap
+	var snap vcodigo.EditSnap
 	if err == nil {
 		snap, err = s.editSnapshot(ctx, ref.Project.JigdProject, tip, rel)
 	}
@@ -176,12 +169,12 @@ func (s *Server) variosArchivo(w http.ResponseWriter, r *http.Request, ref Proje
 		out := map[string]any{"ruta": rel, "base": tip, "hash": snap.Stamp, "exec": snap.Exec}
 		switch {
 		case snap.TooBig:
-			out["motivo"] = msgEditTooBig
+			out["motivo"] = vcodigo.MsgEditTooBig
 		case !snap.Text():
-			out["motivo"] = editableText(snap.Content)
+			out["motivo"] = vcodigo.EditableText(snap.Content)
 		default:
 			out["eol"], _ = eolOf(snap.Content)
-			out["texto"] = toLF(string(snap.Content))
+			out["texto"] = vbase.ToLF(string(snap.Content))
 		}
 		s.writeJSON(w, http.StatusOK, out)
 	}
@@ -200,7 +193,7 @@ func variosCheck(list []variosCambio, tip uint64) ([]variosItem, string) {
 		total += len(c.Content)
 	}
 	if total > variosBytes {
-		return nil, fmt.Sprintf("Los archivos pasan de %s en total. Repártelos en varios cambios.", humanSize(variosBytes))
+		return nil, fmt.Sprintf("Los archivos pasan de %s en total. Repártelos en varios cambios.", vbase.HumanSize(variosBytes))
 	}
 	items := make([]variosItem, 0, len(list))
 	seen := map[string]bool{}
@@ -209,7 +202,7 @@ func variosCheck(list []variosCambio, tip uint64) ([]variosItem, string) {
 		f := c.form()
 		it := variosItem{f: f, del: c.Delete}
 		if c.Delete {
-			rel, err := checkEditPath(f.Orig)
+			rel, err := vcodigo.CheckEditPath(f.Orig)
 			if err != nil || rel != f.Orig || f.Hash == "" || !validHash(f.Hash) || f.Base == 0 {
 				return nil, "«" + f.Orig + "»: no se sabe qué versión se borra. Quítalo de la lista y añádelo otra vez."
 			}
@@ -253,7 +246,7 @@ func (s *Server) variosRevisar(ctx context.Context, project string, tip uint64, 
 		comparable := true
 		switch {
 		case it.del:
-			var snap editSnap
+			var snap vcodigo.EditSnap
 			if snap, err = s.editSnapshot(ctx, project, f.Base, f.Orig); err != nil {
 				return
 			}
@@ -270,7 +263,7 @@ func (s *Server) variosRevisar(ctx context.Context, project string, tip uint64, 
 			}
 		}
 		origRoom = max(origRoom-len(orig), 0)
-		origLF := toLF(string(orig))
+		origLF := vbase.ToLF(string(orig))
 		v := variosVista{Path: it.rel, Op: editOp(f, it.rel)}
 		switch {
 		case it.del:
@@ -296,7 +289,7 @@ func (s *Server) variosRevisar(ctx context.Context, project string, tip uint64, 
 
 		clash := false
 		if f.Orig != "" {
-			var cur editSnap
+			var cur vcodigo.EditSnap
 			if cur, err = s.editSnapshot(ctx, project, tip, f.Orig); err != nil {
 				return
 			}
@@ -305,7 +298,7 @@ func (s *Server) variosRevisar(ctx context.Context, project string, tip uint64, 
 				if !c.Gone {
 					c.Hash, c.Exec = cur.Stamp, cur.Exec
 					if cur.Text() && len(cur.Content) <= curRoom {
-						curLF := toLF(string(cur.Content))
+						curLF := vbase.ToLF(string(cur.Content))
 						curRoom -= len(curLF)
 						c.EOL, _ = eolOf(cur.Content)
 						c.Current = &curLF
@@ -357,7 +350,7 @@ func variosLandFiles(items []variosItem) []jigd.LandFile {
 
 // variosSave entra los archivos en un solo cambio, o en una sola propuesta para quien no escribe en el tronco. tip es la punta
 // contra la que se acaba de comprobar que nada cambió.
-func (s *Server) variosSave(ctx context.Context, p store.Project, u store.User, items []variosItem, tip uint64, direct bool, motive, notes string) (editOutcome, error) {
+func (s *Server) variosSave(ctx context.Context, p store.Project, u store.User, items []variosItem, tip uint64, direct bool, motive, notes string, replace []string) (editOutcome, error) {
 	files := variosLandFiles(items)
 	if !direct {
 		in := make([]proposals.FileInput, len(files))
@@ -375,7 +368,7 @@ func (s *Server) variosSave(ctx context.Context, p store.Project, u store.User, 
 	ctx, cancel := jigd.Uncut(ctx)
 	defer cancel()
 	landed, err := s.jd.Land(ctx, jigd.LandInput{Project: p.JigdProject, Base: tip, IfUnchangedSince: tip, Files: files,
-		Task: "Cambiar " + plural(len(items), "archivo", "archivos") + " desde la web", Agent: agent, Human: human, Motive: motive, Notes: editNotes(editForm{Notes: notes})})
+		Task: "Cambiar " + vbase.Plural(len(items), "archivo", "archivos") + " desde la web", Agent: agent, Human: human, Motive: motive, Notes: editNotes(editForm{Notes: notes}), Replace: replace, ClobberGuard: true})
 	switch {
 	case err != nil:
 		return editOutcome{}, err
@@ -390,7 +383,7 @@ func (s *Server) variosSave(ctx context.Context, p store.Project, u store.User, 
 
 // variosPost revisa la lista (accion=revisar), la guarda (accion=guardar) o la propone aunque se pueda entrar al tronco
 // (accion=proponer). Siempre contesta JSON.
-func (s *Server) variosPost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) variosPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	fail := func(status int, msg string) { s.writeJSON(w, status, variosRespuesta{Error: msg}) }
 	handle := func(err error) {
@@ -404,9 +397,9 @@ func (s *Server) variosPost(w http.ResponseWriter, r *http.Request, ref ProjectR
 	accion := r.PostFormValue("accion")
 	saving := accion == "guardar" || accion == "proponer"
 	save, view := s.edicion.limiters()
-	lim, what := view, editViews
+	lim, what := view, vcodigo.EditViews
 	if saving {
-		lim, what = save, editSaves
+		lim, what = save, vcodigo.EditSaves
 	}
 	if !lim.allow(u.ID.String()) {
 		fail(http.StatusTooManyRequests, overRate(w, r, lim, u.ID.String(), what)+" Lo que escribiste sigue aquí.")
@@ -429,7 +422,7 @@ func (s *Server) variosPost(w http.ResponseWriter, r *http.Request, ref ProjectR
 	}
 	can := s.canDirect(ctx, &u, ref)
 	direct := can && accion != "proponer"
-	motive, notes := strings.TrimSpace(r.PostFormValue("motivo")), strings.TrimSpace(toLF(r.PostFormValue("notas")))
+	motive, notes := strings.TrimSpace(r.PostFormValue("motivo")), strings.TrimSpace(vbase.ToLF(r.PostFormValue("notas")))
 	if saving {
 		if msg := checkEditMotive(editForm{Motive: motive, Notes: notes}, !can); msg != "" {
 			fail(http.StatusUnprocessableEntity, msg)
@@ -486,7 +479,7 @@ func (s *Server) variosPost(w http.ResponseWriter, r *http.Request, ref ProjectR
 				handle(err)
 				return
 			}
-			before = toLF(string(b))
+			before = vbase.ToLF(string(b))
 		}
 		if it.rel == "jig.toml" && !it.del && r.PostFormValue("zona_sola") != "1" && addsProtection(before, it.f.Content) && s.soleApprover(ctx, ref.Project) {
 			s.writeJSON(w, http.StatusConflict, variosRespuesta{SoleZone: true,
@@ -494,7 +487,18 @@ func (s *Server) variosPost(w http.ResponseWriter, r *http.Request, ref ProjectR
 			return
 		}
 	}
-	out, err := s.variosSave(ctx, ref.Project, u, send, tip, direct, motive, notes)
+	replace := r.PostForm["reemplazar"]
+	out, err := s.variosSave(ctx, ref.Project, u, send, tip, direct, motive, notes, replace)
+	if files, ok := jigd.ClobberOf(err); ok {
+		named := make([]string, len(files))
+		for i, f := range files {
+			named[i] = f.Path
+			replace = append(replace, f.Path)
+		}
+		s.writeJSON(w, http.StatusConflict, variosRespuesta{Replace: replace, SoleZone: r.PostFormValue("zona_sola") == "1",
+			Error: "Todavía no se guardó: se quita casi todo lo que había en " + strings.Join(named, ", ") + ". Para reemplazarlo, vuelve a pulsar guardar."})
+		return
+	}
 	if err != nil {
 		var je *jigd.Error
 		if errors.As(err, &je) && je.Code == "Conflict" {
@@ -526,7 +530,7 @@ func (s *Server) variosClaves(ctx context.Context, project string, items []vario
 			if err != nil {
 				return nil, nil, err
 			}
-			old = []byte(toLF(string(b)))
+			old = []byte(vbase.ToLF(string(b)))
 		}
 		if where := escritura.AddedSecret(it.rel, old, now, it.f.Orig != it.rel); where != "" {
 			paths, seen = append(paths, it.rel), append(seen, where)
@@ -536,7 +540,7 @@ func (s *Server) variosClaves(ctx context.Context, project string, items []vario
 }
 
 // variosDone deja constancia y dice a dónde ir: al cambio, a la propuesta o a la aprobación que espera.
-func (s *Server) variosDone(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, items []variosItem, out editOutcome) {
+func (s *Server) variosDone(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, items []variosItem, out editOutcome) {
 	named := make([]string, 0, 20)
 	for _, it := range items[:min(len(items), 20)] {
 		named = append(named, it.rel)
@@ -554,7 +558,7 @@ func (s *Server) variosDone(w http.ResponseWriter, r *http.Request, ref ProjectR
 		s.avisoSet(w, "aviso", "Una zona protegida retuvo el cambio: espera una aprobación ("+out.Approval+"). El tronco sigue como estaba.")
 	default:
 		detail["tx"] = out.Tx
-		href = txHref(ref.Base(), out.Tx)
+		href = vbase.TxHref(ref.Base(), out.Tx)
 		s.setFlash(w, flashAlEntrar("edit-entro", out.SinCheck))
 	}
 	s.audit.Log(r.Context(), audit.Event{OrgID: &ref.Org.ID, Action: "code.multi", ResourceKind: "project", ResourceID: ref.Project.ID.String(), Detail: detail, IP: clientIP(r)}.By(authz.ActorOf(u)))

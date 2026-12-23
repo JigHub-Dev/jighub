@@ -9,12 +9,13 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Topes de abiertos a la vez para quien no es del proyecto (community/topes_abiertos.go): un panel de la moderación del
 // proyecto. Es de personas que mantienen, como el resto.
 
-func (s *Server) openCapsSet(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) openCapsSet(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	to := ref.Base() + "/moderacion"
 	if !s.modOnly(w, r, ref, u) || !s.formOrFail(w, r) {
@@ -46,12 +47,4 @@ func (s *Server) openCapsSet(w http.ResponseWriter, r *http.Request, ref Project
 		done = "Guardado. Los topes valen para lo que se abra desde ahora; lo ya abierto se queda."
 	}
 	s.finish(w, r, to, comErr(err), done)
-}
-
-// capText es un tope en el formulario: vacío si no hay.
-func capText(n int) string {
-	if n == 0 {
-		return ""
-	}
-	return strconv.Itoa(n)
 }

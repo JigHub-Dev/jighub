@@ -130,8 +130,11 @@ func addToTeam(ctx context.Context, q *store.Queries, c Caller, org store.Organi
 		return err
 	}
 	// La línea de quien entra, para su registro de seguridad. Sin organización, para no repetir la de arriba en la suya.
-	return audit.Write(ctx, q, audit.Event{Action: audit.TeamJoined, ResourceKind: "user", ResourceID: u.Handle, IP: c.IP,
-		Detail: map[string]any{"organización": org.Slug, "equipo": t.Slug, "aprobado_por": c.Actor.Handle}}.By(c.Actor))
+	joined := map[string]any{"organización": org.Slug, "equipo": t.Slug, "aprobado_por": c.Actor.Handle}
+	if asked > 0 { // la respuesta a su petición ya le avisa
+		joined["por_peticion"] = true
+	}
+	return audit.Write(ctx, q, audit.Event{Action: audit.TeamJoined, ResourceKind: "user", ResourceID: u.Handle, IP: c.IP, Detail: joined}.By(c.Actor))
 }
 
 func teamOf(ctx context.Context, q *store.Queries, org, team uuid.UUID) (store.Team, error) {

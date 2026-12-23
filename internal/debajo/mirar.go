@@ -15,6 +15,7 @@ import (
 
 	"jighub/internal/claves"
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 	"jighub/internal/store"
 )
 
@@ -317,7 +318,7 @@ func (l Looker) Look(ctx context.Context, tip uint64, u *Watch) (Under, error) {
 		}
 		// Lo que choca, primero: es lo que no se puede quedar fuera del recorte.
 		slices.SortStableFunc(files, func(x, y UnderFile) int { return lineRank(y.Lines) - lineRank(x.Lines) })
-		c := UnderChange{Tx: uint64(tx), Kind: rec.Kind, Agent: rec.Agent, Human: rec.Human, Motive: clip(claves.Redact(rec.Motive), maxText),
+		c := UnderChange{Tx: uint64(tx), Kind: rec.Kind, Agent: rec.Agent, Human: rec.Human, Motive: clip(claves.Redact(mensaje.Titulo(rec.Motive)), maxText),
 			Task: clip(claves.Redact(rec.Task), maxText), Files: files}
 		if rec.OfTx != nil {
 			v := uint64(*rec.OfTx)

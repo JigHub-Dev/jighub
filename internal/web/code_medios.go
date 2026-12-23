@@ -8,14 +8,12 @@ import (
 	"unicode/utf8"
 
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Audio y vídeo se reproducen con el reproductor del navegador, leyendo de /crudo por tramos (Range). No hace falta JavaScript ni
 // relajar la CSP (mismo origen, `default-src 'self'`), y el crudo sale con su tipo, `nosniff` y `sandbox`, así que un archivo
 // que solo se llama como un vídeo no se ejecuta: el reproductor no lo abre y queda el enlace para descargarlo.
-
-// KindMedia es un audio o un vídeo.
-const KindMedia FileKind = "medio"
 
 // videoExt son los vídeos que se sirven en línea (lo demás binario se descarga); los README reproducen los que admite md.
 var videoExt = map[string]string{
@@ -38,13 +36,6 @@ func mediaType(name string) (ct string, video, ok bool) {
 	return ct, false, ok
 }
 
-// MediaVM es el reproductor de un archivo.
-type MediaVM struct {
-	Src   string
-	Label string
-	Video bool
-}
-
 // mediaHeadBytes es lo que se mira para saber si lo que se llama como un audio o un vídeo es en realidad texto.
 const mediaHeadBytes = 4 << 10
 
@@ -57,7 +48,7 @@ func textHead(head []byte) bool {
 	return utf8.Valid(head) && bytes.IndexByte(head, 0) < 0
 }
 
-func (s *Server) visorMedia(ctx context.Context, vm *FileVM, p store.Project, rel string) bool {
+func (s *Server) visorMedia(ctx context.Context, vm *vbase.FileVM, p store.Project, rel string) bool {
 	_, video, ok := mediaType(rel)
 	if !ok {
 		return false
@@ -66,13 +57,13 @@ func (s *Server) visorMedia(ctx context.Context, vm *FileVM, p store.Project, re
 	if err != nil || textHead(head) {
 		return false
 	}
-	vm.Kind, vm.BState = KindMedia, BlameNone
+	vm.Kind, vm.BState = vbase.KindMedia, vbase.BlameNone
 	label, meta := "Audio ", "Audio"
 	if video {
 		label, meta = "Vídeo ", "Vídeo"
 	}
-	vm.V.Media = &MediaVM{Src: vm.L.Raw(rel), Label: label + vm.Name, Video: video}
-	vm.V.Meta = meta + " · " + strings.ToUpper(strings.TrimPrefix(path.Ext(rel), ".")) + " · " + humanSize(vm.Size)
+	vm.V.Media = &vbase.MediaVM{Src: vm.L.Raw(rel), Label: label + vm.Name, Video: video}
+	vm.V.Meta = meta + " · " + strings.ToUpper(strings.TrimPrefix(path.Ext(rel), ".")) + " · " + vbase.HumanSize(vm.Size)
 	s.fillAuthor(ctx, vm, p)
 	return true
 }

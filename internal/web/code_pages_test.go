@@ -175,7 +175,7 @@ func codeJigd(t *testing.T) *jigd.Client {
 		case "search":
 			return map[string]any{"query": args["query"], "mode": "", "code": []any{map[string]any{"path": "a.go", "start": 3, "end": 4, "score": 0.9, "snippet": []string{"func A() { x() }", "func B() {}"}}},
 				"changes": []any{map[string]any{"tx": 3, "agent": "luis", "motive": "A llama a x", "task": "tarea 3", "score": 0.5, "time_unix_ms": 1797865802778}},
-				"engine":  map[string]any{"id": "hash-v1", "semantic": false, "note": ""}, "index": map[string]any{"state": "fresh", "rows": 3, "tip": 3}}, nil
+				"engine":  map[string]any{"id": "e5-small", "semantic": true, "note": ""}, "index": map[string]any{"state": "fresh", "rows": 3, "tip": 3}}, nil
 		case "diff":
 			return map[string]any{"label": map[string]any{"kind": "range", "tx": 3, "motive": "m"}, "matching": 1, "shown": 1, "next": nil, "added": 1, "removed": 1, "files": []any{
 				map[string]any{"path": "a.go", "op": "modify", "added": 1, "removed": 1, "diff": "--- a/a.go\n+++ b/a.go\n@@ -3 +3 @@\n-func A() {}\n+func A() { x() }\n"}}}, nil
@@ -373,7 +373,7 @@ func TestCodeHistoryCompareAndGoTo(t *testing.T) {
 func TestCodeSearchAndPalette(t *testing.T) {
 	eachJigd(t, func(t *testing.T, e *env) {
 		b := body(e.get(t, "/equipo/jig/buscar?q=func"))
-		mustContain(t, "búsqueda", b, "Código", "a.go", "#L3-L4", "luis", "palabras")
+		mustContain(t, "búsqueda", b, "Código", "a.go", "#L3-L4", "luis", "Por significado")
 
 		// filtros: una ruta que no coincide deja el código vacío
 		b = body(e.get(t, "/equipo/jig/buscar?q=func+ruta:*.rs"))

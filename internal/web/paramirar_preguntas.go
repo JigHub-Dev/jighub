@@ -11,21 +11,16 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 // Contestar la pregunta de un agente sin salir de «Para mirar»: la vista previa del aviso trae el mismo formulario que la
 // página «Preguntas», y se envía a la ruta del proyecto (questionAnswer), con sus permisos: solo una persona con sesión.
 
-// InboxQuestion es la pregunta que espera tras el aviso elegido.
-type InboxQuestion struct {
-	QuestionRow
-	Base string // /org/proyecto
-	Back string // la lista de «Para mirar» a la que se vuelve, con sus filtros
-}
-
 // inboxQuestion es la pregunta del aviso it, o nil si no es una, ya no admite respuesta ni corrección o quien mira no es
 // miembro.
-func (s *Server) inboxQuestion(ctx context.Context, u store.User, it *InboxItem, back string) *InboxQuestion {
+func (s *Server) inboxQuestion(ctx context.Context, u store.User, it *vrevision.InboxItem, back string) *vrevision.InboxQuestion {
 	if it.Kind != string(notify.KindQuestion) || it.ProjHref == "" {
 		return nil
 	}
@@ -42,13 +37,13 @@ func (s *Server) inboxQuestion(ctx context.Context, u store.User, it *InboxItem,
 	if err != nil {
 		return nil
 	}
-	ref := ProjectRef{Org: org, Project: p}
+	ref := vbase.ProjectRef{Org: org, Project: p}
 	q, err := s.issues.Question(ctx, convProject(ref), id)
 	if err != nil || q.State != issues.QuestionWaiting && !q.Correctable() {
 		return nil
 	}
 	a := s.answerer(ctx, ref, &u, q.Owner, s.can(ctx, &u, authz.ProjectLand, ref))
-	return &InboxQuestion{Base: ref.Base(), Back: back, QuestionRow: QuestionRow{Question: q, CanAnswer: a.CanAnswer(q)}}
+	return &vrevision.InboxQuestion{Base: ref.Base(), Back: back, QuestionRow: vbase.QuestionRow{Question: q, CanAnswer: a.CanAnswer(q)}}
 }
 
 // inboxReturn rearma la dirección de «Para mirar» desde el «volver» de un formulario: solo sus filtros, nunca otro sitio.
@@ -58,8 +53,8 @@ func inboxReturn(volver string) (string, bool) {
 		return "", false
 	}
 	tipo := u.Query().Get("tipo")
-	if !validInboxTipo(tipo) {
+	if !vrevision.ValidInboxTipo(tipo) {
 		tipo = ""
 	}
-	return inboxQuery(tipo, u.Query().Get("proyecto"), ""), true
+	return vrevision.InboxQuery(tipo, u.Query().Get("proyecto"), ""), true
 }

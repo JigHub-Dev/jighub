@@ -1,10 +1,13 @@
 package web
 
-import "testing"
+import (
+	"jighub/internal/web/vistas/vbase"
+	"testing"
+)
 
 // Lo que se copia desde una vista de código lleva el @N, y una ruta rara no rompe la orden ni el enlace.
 func TestCopiasDeUnaVistaDeCodigo(t *testing.T) {
-	l := codeLinks{Base: "/acme/api", Tx: 7}
+	l := vbase.CodeLinks{Base: "/acme/api", Tx: 7}
 	got := copiasDe("https://hub.example.com/", "acme/api", l, "src/main.go", false)
 	if got.Markdown != "[src/main.go @7](https://hub.example.com/acme/api/archivo/@7/src/main.go)" {
 		t.Errorf("markdown: %q", got.Markdown)

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -48,6 +49,7 @@ import (
 	"jighub/internal/config"
 	"jighub/internal/congelacion"
 	"jighub/internal/conv"
+	"jighub/internal/cortejigd"
 	"jighub/internal/cuentas"
 	"jighub/internal/db"
 	"jighub/internal/deployments"
@@ -91,6 +93,8 @@ import (
 	"jighub/internal/social"
 	"jighub/internal/sponsors"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
+	"jighub/internal/tapado/desdefuera"
 	"jighub/internal/tasks"
 	"jighub/internal/tokens"
 	"jighub/internal/tope"
@@ -99,6 +103,7 @@ import (
 	"jighub/internal/trunks"
 	"jighub/internal/twofactor"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/webhooks"
 	"jighub/internal/wiki"
 )
@@ -119,6 +124,7 @@ type Server struct {
 	limits        *ritmo.Live         // límites de peticiones que cambia quien administra (ritmo); nil en pruebas
 	announcements *aviso.Board        // aviso de la instalación (aviso_instalacion.go)
 	q             store.Querier
+	fuera         func(context.Context, uuid.UUID) bool // no es miembro (internal/tapado)
 	auth          *auth.Service
 	authz         *authz.Authorizer
 
@@ -144,6 +150,7 @@ type Server struct {
 	social      *social.Registry
 	boards      boardsState // Tableros de planificación (tableros.go)
 	jd          *jigd.Client
+	cortes      *cortejigd.Cortes // cortes.go
 	cache       *cache
 	cifras      estadisticas.Guardadas // estadísticas calculadas, un minuto (estadisticas.go)
 	org         store.Organization
@@ -260,6 +267,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 		authz.RestrictCode(nil)
 	}
 	az := authz.New(q)
+	jd.SetTapado(desdefuera.DeJig(az, q))
 	acc := accounts.New(pool, az)
 	acc.OpenOrgCreation = cfg.OpenOrgs
 	acc.InstallOrg = cfg.OrgSlug
@@ -339,7 +347,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	u, _ := url.Parse(cfg.BaseURL)
 	s := &Server{
 		gate: mantenimiento.NewGate(pool), announcements: aviso.NewBoard(pool, cfg.Mode == config.ModeCloud),
-		cfg: cfg, pool: pool, q: q, auth: a, authz: az, accounts: acc, space: space, tokens: tk, keys: keys, exch: exch, oauth: oa, runners: rn, audit: audit.New(q), api: api.New(api.Deps{Q: q, Authz: az, Tokens: tk, BaseURL: cfg.BaseURL, Version: Version, Accounts: acc, Apps: oa, Sessions: aparatos.New(pool, az), Activity: bitacora.New(pool, az)}), jd: jd, cache: newCache(512), org: org,
+		cfg: cfg, pool: pool, q: tapado.Lecturas(q), fuera: desdefuera.De(az, q), auth: a, authz: az, accounts: acc, space: space, tokens: tk, keys: keys, exch: exch, oauth: oa, runners: rn, audit: audit.New(q), api: api.New(api.Deps{Q: tapado.Lecturas(q), Authz: az, Tokens: tk, BaseURL: cfg.BaseURL, Version: Version, Accounts: acc, Apps: oa, Sessions: aparatos.New(pool, az), Activity: bitacora.New(pool, az), DB: pool, SecretKey: master}), jd: jd, cortes: &cortejigd.Cortes{DB: pool}, cache: newCache(512), org: org,
 		mentionLimit: newLimiter(mentionPerMinute, time.Minute),
 		limit:        newLimiter(30, time.Minute).named(obs.LimiterCeremonias), origin: u.Scheme + "://" + u.Host,
 		img: img, designKey: designKey, designKeyOld: designKeyOld, sites: newSiteHost(cfg.SitesDomain, master), twofactor: twofactor.New(pool, master), codeLimit: newLimiter(10, 5*time.Minute).named(obs.LimiterCodigos),
@@ -381,6 +389,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	s.api.SetStopping(s.apagado.contexto()) // las esperas de «?wait=» contestan al apagar
 	s.api.SetInstanceCaps(instanceCapsBridge{s})
 	exch.JigdProjects = s.jigProjects // lo que dijo la última comparación: canjear no llama a jig
+	exch.Emitidos = s.cortes          // para cortar solo a quien llevaba un proyecto que se cierre
 	s.descargas.maxTotal, s.descargas.maxBytes = cfg.MaxDownloads, cfg.DownloadMaxMB<<20
 	// Planes, cuotas y facturación (modo cloud): se enganchan aquí para no tocar la línea de arriba.
 	s.quota, s.billing = qs, billing.New(pool, az, prov, qs)
@@ -474,7 +483,10 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	s.analysis = &analysis.Service{Q: q, Pool: pool, Room: s.space.Fits, Checks: s.checks, OnAlert: s.bridge.AnalysisAlert, OnRegression: s.bridge.AnalysisRegression} // tras wireChecks y wireWebhooks
 	s.taskSecrets = tasks.NewSecrets(pool, q, az, master)
 	s.wireTaskRuns()
-	s.api.SetTools(api.Tools{JD: jd, UploadMaxMB: cfg.LandMaxMB, UploadMaxFiles: cfg.MaxFiles, Conv: s.conv, Labels: s.labels, Reviews: s.reviews, Webhooks: s.hooks, Deps: s.deps, Analysis: s.analysis, AnalysisPerHour: cfg.AnalysisUploadsPerHour, AuditStreams: s.envio, OnApproval: s.approvalDecided, OnRevert: s.forgetReverted, OnIncidentClaim: s.incidentClaimed, OnVerifyCancel: s.forgetVerify, MentionText: s.MentionText, Space: s.space, OnCommit: s.forgetReverted, OnGraft: s.forgetCarried, IndexSymbols: s.enqueueSymbols, IndexText: s.enqueueMissingText, IndexTextAt: s.enqueueTextAt, SearchDB: pool, TaskRuns: s.TaskRuns(), Sizes: s.space})
+	if jd != nil { // un *jigd.Client nil dentro de la interfaz no es nil
+		s.cortes.JigD = jd
+	}
+	s.api.SetTools(api.Tools{JigAgent: s.cortes.Puede, JD: jd, UploadMaxMB: cfg.LandMaxMB, UploadMaxFiles: cfg.MaxFiles, Conv: s.conv, Labels: s.labels, Reviews: s.reviews, Webhooks: s.hooks, Deps: s.deps, Analysis: s.analysis, AnalysisPerHour: cfg.AnalysisUploadsPerHour, AuditStreams: s.envio, OnApproval: s.approvalDecided, OnRevert: s.forgetReverted, OnIncidentClaim: s.incidentClaimed, OnVerifyCancel: s.forgetVerify, MentionText: s.MentionText, Space: s.space, OnCommit: s.forgetReverted, OnGraft: s.forgetCarried, IndexSymbols: s.enqueueSymbols, IndexText: s.enqueueMissingText, IndexTextAt: s.enqueueTextAt, SearchDB: pool, TaskRuns: s.TaskRuns(), Sizes: s.space})
 	s.api.SetFragments(s.frags(), s.fragmentCommented)
 	s.api.SetPackages(s.apiPaquetes())
 	s.api.SetIssueFiles(s.issueFileTools())
@@ -503,7 +515,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 
 // Handler devuelve el manejador raíz con sus capas de seguridad y registro.
 func (s *Server) Handler() http.Handler {
-	return obs.WithRequestIDMiddleware(s.clientAddr(s.logging(s.sitesFirst(compress(htmxOnlyPages(keepTyped(s.security(averia.Wrap(s.recoverer(serveJH(jhDir(), s.cfg.BaseURL, s.dbGuard(s.gate.Wrap(s.withSession(s.guard(s.privateDoor(s.ssoScoped(s.scope(s.withActor(s.sameOrigin(s.diskGate(s.uploadGate(s.withPhotos(s.withClosing(http.HandlerFunc(s.dispatch)))))))))))))))))))))))))
+	return obs.WithRequestIDMiddleware(s.clientAddr(s.logging(s.sitesFirst(compress(htmxOnlyPages(keepTyped(s.security(averia.Wrap(s.recoverer(serveJH(jhDir(), s.cfg.BaseURL, s.dbGuard(s.gate.Wrap(s.withSession(s.guard(s.plainNotice(s.privateDoor(s.ssoScoped(s.scope(s.withActor(s.sameOrigin(s.diskGate(s.uploadGate(s.withPhotos(s.withClosing(http.HandlerFunc(s.dispatch))))))))))))))))))))))))))
 }
 
 // reserved son los primeros segmentos de ruta que no son una organización.
@@ -516,7 +528,7 @@ var reserved = map[string]bool{
 	"":          true, "static": true, "assets": true, "entrar": true, "registro": true, "recuperar": true, "salir": true,
 	"salud": true, "listo": true, "metrics": true, "proyectos": true, "para-mirar": true, "avisos": true, "ajustes": true, "api": true, "favicon.ico": true, "robots.txt": true, "sitemap.xml": true, "temas.atom": true, "sitemap": true, "tarjeta.png": true,
 	"orgs": true, "oauth": true, "dispositivo": true, ".well-known": true, "invitacion": true, "mcp": true,
-	"avatar": true, "temas": true, "scim": true, "nuevo": true, "importar": true, "importaciones": true, "colecciones": true, "para-empezar": true, "agentes": true, "buscar": true, "u": true, "moderacion": true, "admin": true, "issues": true, "propuestas": true, "por-revisar": true,
+	"avatar": true, "temas": true, "scim": true, "nuevo": true, "importar": true, "importaciones": true, "colecciones": true, "para-empezar": true, "enviado": true, "agentes": true, "buscar": true, "u": true, "moderacion": true, "admin": true, "issues": true, "propuestas": true, "por-revisar": true,
 	"migrar": true, "migraciones": true, "traer": true, "img": true, "enlace": true, "sso": true, "hooks": true, "paleta": true,
 	"jh": true, "descargas": true, // jh.go
 	"v1":       true,                                                           // con jigd abierto, el proxy manda /v1/ a jigd
@@ -731,14 +743,6 @@ func (s *Server) routes() {
 
 // --- capas ---
 
-type ctxKey int
-
-const (
-	keyUser ctxKey = iota
-	keyNonce
-	keyTema
-)
-
 // contentPolicy es la política de contenido de una página; formAction dice adónde pueden enviarse sus formularios.
 func contentPolicy(nonce, formAction string) string {
 	return "default-src 'self'; script-src 'self' 'nonce-" + nonce + "'; style-src 'self'; img-src 'self' data:; " +
@@ -760,15 +764,16 @@ func (s *Server) security(next http.Handler) http.Handler {
 		setIsolationHeaders(h, r.URL.Path)
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(writeBudget)) // lo quita quien transmite (guardWriter)
 		w = &guardWriter{ResponseWriter: w, path: r.URL.Path}
-		ctx := templ.WithNonce(context.WithValue(r.Context(), keyNonce, nonce), nonce)
+		ctx := templ.WithNonce(context.WithValue(r.Context(), vbase.KeyNonce, nonce), nonce)
 		ctx = withJigAccess(ctx, s.jigAccess())
 		ctx = withSites(ctx, s.sites != nil)
 		if s.cfg.DiffColor {
 			ctx = ui.ConColorDeDiff(ctx)
 		}
 		ctx = withSelfService(ctx, s.selfServiceHelp())
+		ctx = context.WithValue(ctx, vbase.KeyCerrado, s.pideCuenta)
 		if c, err := r.Cookie("jighub_tema"); err == nil && (c.Value == "claro" || c.Value == "oscuro") {
-			ctx = context.WithValue(ctx, keyTema, c.Value)
+			ctx = context.WithValue(ctx, vbase.KeyTema, c.Value)
 			ctx = ui.ConTema(ctx, c.Value)
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
@@ -782,7 +787,7 @@ func (s *Server) withActor(next http.Handler) http.Handler {
 		p := r.URL.Path
 		cookie := !strings.HasPrefix(p, "/api/") && p != "/mcp" && !strings.HasPrefix(p, "/scim/") && !oauthMachinePath(p) && !strings.HasPrefix(p, registryPrefix)
 		seen := r.WithContext(context.WithoutCancel(r.Context()))
-		next.ServeHTTP(w, r.WithContext(authz.WithActor(tope.WithOrigin(r.Context(), clientIP(r)), func() authz.Actor {
+		next.ServeHTTP(w, r.WithContext(authz.WithActor(tapado.ConFuera(tope.WithOrigin(r.Context(), clientIP(r)), s.fuera), func() authz.Actor {
 			if cookie {
 				if u, ok := s.currentUser(seen); ok {
 					return actorOf(&u)
@@ -817,7 +822,7 @@ func (s *Server) sameOrigin(next http.Handler) http.Handler {
 				break
 			}
 			// La baja del correo se aplica sin sesión ni cookie (un clic desde el cliente de correo): la autoriza el token firmado.
-			if r.URL.Path == notify.UnsubscribePath || r.URL.Path == statusUnsubPath {
+			if r.URL.Path == notify.UnsubscribePath || r.URL.Path == vbase.StatusUnsubPath {
 				break
 			}
 			// El ACS de SAML recibe el POST del proveedor de identidad, de otro origen por definición: samlACS no procesa una petición de
@@ -989,6 +994,9 @@ func (s *Server) currentUser(r *http.Request) (store.User, bool) {
 	return u, true
 }
 
+// needUser no se expande en línea: así todas las rutas que envuelve comparten código y pideCuenta las reconoce.
+//
+//go:noinline
 func (s *Server) needUser(h func(http.ResponseWriter, *http.Request, store.User)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, ok := s.currentUser(r)
@@ -1008,6 +1016,18 @@ func (s *Server) needUser(h func(http.ResponseWriter, *http.Request, store.User)
 	}
 }
 
+// pideCuenta dice si abrir href sin sesión manda a entrar. Sale de la misma decisión que protege la ruta: es de needUser (acct y
+// adminOnly pasan por él). Lo que la pide dentro de su manejador lo decide cada plantilla con quién mira.
+func (s *Server) pideCuenta(href string) bool {
+	r, err := http.NewRequest(http.MethodGet, href, nil)
+	if err != nil {
+		return false
+	}
+	h, _ := s.muxFor(r).Handler(r)
+	f, ok := h.(http.HandlerFunc)
+	return ok && reflect.ValueOf(f).Pointer() == reflect.ValueOf(s.needUser(nil)).Pointer()
+}
+
 func (s *Server) toLogin(w http.ResponseWriter, r *http.Request) {
 	if htmxWrite(r) { // redirigir cambiaría la página por «Entrar» y se llevaría lo escrito (envio.go)
 		setNotice(w, r, sessionNotice)
@@ -1024,7 +1044,7 @@ func (s *Server) toLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 // project resuelve {org}/{proj}, comprueba que se pueda ver y entrega el proyecto con el usuario (si lo hay).
-func (s *Server) project(h func(http.ResponseWriter, *http.Request, ProjectRef, *store.User)) http.HandlerFunc {
+func (s *Server) project(h func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		org, err := s.q.GetOrgBySlug(r.Context(), r.PathValue("org"))
 		if err != nil {
@@ -1055,7 +1075,7 @@ func (s *Server) project(h func(http.ResponseWriter, *http.Request, ProjectRef, 
 			return
 		}
 		// Escrito con otras mayúsculas: a la forma guardada. Solo al leer y solo a quien ya puede ver el proyecto.
-		if to, ok := writtenPath(r, ProjectRef{Org: org, Project: p}); ok {
+		if to, ok := writtenPath(r, vbase.ProjectRef{Org: org, Project: p}); ok {
 			http.Redirect(w, r, to, http.StatusFound)
 			return
 		}
@@ -1071,26 +1091,26 @@ func (s *Server) project(h func(http.ResponseWriter, *http.Request, ProjectRef, 
 		}
 		if p.JigdDoubtMs != nil && r.URL.Path != "/"+r.PathValue("org")+"/"+r.PathValue("proj")+"/enlace" { // en duda (solo llegan sus dueños): primero se decide
 			if r.Method == http.MethodGet || r.Method == http.MethodHead {
-				http.Redirect(w, r, ProjectRef{Org: org, Project: p}.Base()+"/enlace", http.StatusSeeOther)
+				http.Redirect(w, r, vbase.ProjectRef{Org: org, Project: p}.Base()+"/enlace", http.StatusSeeOther)
 				return
 			}
 			s.fail(w, r, http.StatusConflict, "Falta decidir qué proyecto es", "En jig se volvió a crear con el mismo nombre. Di primero si es el mismo o es otro.")
 			return
 		}
 		if p.JigdDoubtMs != nil {
-			h(w, r, ProjectRef{Org: org, Project: p}, up)
+			h(w, r, vbase.ProjectRef{Org: org, Project: p}, up)
 			return
 		}
 		if p.ArchivedAt.Valid && archivedRefuses(r) {
 			s.fail(w, r, http.StatusForbidden, "Este proyecto está archivado", "Un proyecto archivado es de solo lectura. Quien es dueño puede reabrirlo en Ajustes → Avanzado.")
 			return
 		}
-		r = s.withProjectModBadge(r, p, up)                   // contador de reportes y apelaciones en el menú de quien modera (moderacion_sanciones.go)
-		r = s.withNav(r, p)                                   // cifras de las pestañas (navegacion.go)
-		r = s.withFreeze(r, ProjectRef{Org: org, Project: p}) // aviso de congelación (congelacion.go)
-		r = s.withScheduledDeletion(r, p)                     // «se borrará el…» en la cabecera (borrado_programado.go)
-		r = s.withReadable(r, up)                             // qué otros proyectos lee quien mira, para enlazar `otro#12` solo si puede (issues_entre_proyectos.go)
-		ref := ProjectRef{Org: org, Project: p}
+		r = s.withProjectModBadge(r, p, up)                         // contador de reportes y apelaciones en el menú de quien modera (moderacion_sanciones.go)
+		r = s.withNav(r, p)                                         // cifras de las pestañas (navegacion.go)
+		r = s.withFreeze(r, vbase.ProjectRef{Org: org, Project: p}) // aviso de congelación (congelacion.go)
+		r = s.withScheduledDeletion(r, p)                           // «se borrará el…» en la cabecera (borrado_programado.go)
+		r = s.withReadable(r, up)                                   // qué otros proyectos lee quien mira, para enlazar `otro#12` solo si puede (issues_entre_proyectos.go)
+		ref := vbase.ProjectRef{Org: org, Project: p}
 		r = s.withProjectNotice(r, ref) // anuncio_proyecto.go
 		if p.Visibility != authz.VisPublic {
 			w = &sinGuardar{ResponseWriter: w}
@@ -1106,7 +1126,7 @@ func (s *Server) project(h func(http.ResponseWriter, *http.Request, ProjectRef, 
 
 // writtenPath es la dirección de la petición con el nombre del proyecto como está guardado, si es un GET que lo escribe de otra
 // manera. No es permanente: el dueño puede cambiar las mayúsculas y un 301 guardado haría un bucle.
-func writtenPath(r *http.Request, ref ProjectRef) (string, bool) {
+func writtenPath(r *http.Request, ref vbase.ProjectRef) (string, bool) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead || r.PathValue("proj") == ref.Project.Slug {
 		return "", false
 	}
@@ -1227,7 +1247,7 @@ func (s *Server) Bootstrap(ctx context.Context) {
 const refreshBudget = 6 * time.Second
 
 func (s *Server) refresh(ctx context.Context, p store.Project) error {
-	_, err := memo(s.cache, "refresh:"+jigKey(p), 2*time.Second, func() (struct{}, error) {
+	_, err := memo(s.cache, "refresh:"+s.llave(ctx, p), 2*time.Second, func() (struct{}, error) {
 		// Una historia de cien mil cambios sin indexar no cabe en una página: aquí se avanza un rato y el resto lo sigue la cola.
 		cctx, cancel := context.WithTimeout(ctx, refreshBudget)
 		defer cancel()
@@ -1247,7 +1267,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, c te
 	}
 	r = s.withBadge(r)
 	r = s.withLoginAlerts(r)
-	r = r.WithContext(context.WithValue(r.Context(), ctxNotice{}, s.gate.State(r.Context()).Banner()))
+	r = r.WithContext(context.WithValue(r.Context(), vbase.CtxNotice{}, s.gate.State(r.Context()).Banner()))
 	r = r.WithContext(ui.WithSignInNotice(r.Context(), s.signInNotice)) // aviso_entrada.go
 	r = s.withAnnouncement(r)
 	r = s.withOrgNotice(r)
@@ -1269,17 +1289,14 @@ func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// notFoundHead es el título de esa página, que además lleva su dibujo (errorPage).
-const notFoundHead = "No encontramos esa página"
-
 // notFound es la misma página para lo que no existe y para lo que no se puede ver. Sin sesión ofrece entrar y volver a la
-// misma dirección (volver.go).
+// misma dirección (volver.go). A quien llega de un aviso lo lleva directo (aviso_sin_sesion.go).
 func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
-	if s.networkWall(w, r) {
+	if s.networkWall(w, r) || s.noticeToLogin(w, r) {
 		return
 	}
 	const detail = "La dirección no existe o no tienes acceso. "
-	vm := s.errorVM(r, http.StatusNotFound, notFoundHead, detail+"Revisa que esté bien escrita.", "")
+	vm := s.errorVM(r, http.StatusNotFound, vbase.NotFoundHead, detail+"Revisa que esté bien escrita.", "")
 	if vm.User == nil && htmxWrite(r) { // en un proyecto privado, sin sesión el envío acaba aquí
 		s.toLogin(w, r)
 		return
@@ -1305,13 +1322,16 @@ func refusedStatus(err error) int {
 		return 0
 	}
 	return map[string]int{"Forbidden": http.StatusForbidden, "Busy": http.StatusServiceUnavailable, "Conflict": http.StatusConflict,
-		"Closed": http.StatusConflict, "QuotaExceeded": http.StatusRequestEntityTooLarge}[je.Code]
+		"Closed": http.StatusConflict, jigd.CodeClobber: http.StatusConflict, "QuotaExceeded": http.StatusRequestEntityTooLarge}[je.Code]
 }
 
 // jigdFail traduce un error de jigd a una página que dice el problema y la salida.
 func (s *Server) jigdFail(w http.ResponseWriter, r *http.Request, err error) {
 	var mem *tope.MemoryError
 	switch {
+	case clientGone(r.Context()) && !jigd.MaybeDone(err): // una escritura sin respuesta se sigue registrando abajo
+		slog.InfoContext(r.Context(), "quien pidió se fue antes de la respuesta", "ruta", r.URL.Path, "error", err)
+		w.WriteHeader(statusClientGone)
 	case sobrecarga.TimedOut(r.Context()): // s.fail dice que fue el plazo
 		s.fail(w, r, http.StatusServiceUnavailable, "Tardó demasiado", sobrecarga.Code.TimeoutMessage())
 	case errors.As(err, &mem): // no es de jig: no hubo sitio en la memoria para este trabajo (tope.Heavy)
@@ -1382,6 +1402,3 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	}
 	s.writeJSON(w, code, out)
 }
-
-// ctxNotice lleva hasta la plantilla el aviso del mantenimiento.
-type ctxNotice struct{}

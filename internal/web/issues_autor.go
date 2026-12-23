@@ -13,6 +13,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // D36 en la web: qué puede hacer con un issue o una discusión quien lo abrió, y con lo bloqueado quien no hace triaje. La regla
@@ -37,20 +38,20 @@ func init() {
 	}
 }
 
-func (s *Server) issueRights(ctx context.Context, ref ProjectRef, u store.User, i issues.Issue) (issues.Rights, error) {
+func (s *Server) issueRights(ctx context.Context, ref vbase.ProjectRef, u store.User, i issues.Issue) (issues.Rights, error) {
 	return s.issues.RightsOf(ctx, convProject(ref), i, convActor(u), s.can(ctx, &u, authz.ProjectLand, ref))
 }
 
 // reopenIssue reabre si la regla deja (en un issue ya abierto, issues.ErrState). `explained` es si con la petición llegó un
 // comentario: quien reabre lo que cerró un cambio tiene que decir qué sigue fallando.
-func (s *Server) reopenIssue(ctx context.Context, ref ProjectRef, u store.User, i issues.Issue, explained bool) error {
+func (s *Server) reopenIssue(ctx context.Context, ref vbase.ProjectRef, u store.User, i issues.Issue, explained bool) error {
 	return s.issues.ReopenAs(ctx, convProject(ref), i.Number, convActor(u), s.can(ctx, &u, authz.ProjectLand, ref), explained)
 }
 
 // textWrite es por qué u no puede cambiar ese texto de un issue o una discusión por las rutas genéricas de comentarios (editar y
 // marcar casillas), que sirven tanto a la descripción como a los comentarios. Si puede, devuelve el contexto con el que escribir:
 // en un issue la regla se vuelve a mirar en la transacción que escribe.
-func (s *Server) textWrite(ctx context.Context, ref ProjectRef, u store.User, c store.ConvComment) (context.Context, error) {
+func (s *Server) textWrite(ctx context.Context, ref vbase.ProjectRef, u store.User, c store.ConvComment) (context.Context, error) {
 	if c.SubjectKind != "issue" && c.SubjectKind != "discussion" {
 		return ctx, nil
 	}
@@ -94,7 +95,7 @@ func (s *Server) textWrite(ctx context.Context, ref ProjectRef, u store.User, c 
 // discussionRefusal es la regla de los issues para una discusión. Sin triaje ni moderación, en una bloqueada no se edita ni se
 // reabre; y quien la abrió no reabre ni reescribe lo que cerró otra persona. `text` es reescribir la descripción o reabrir; si no,
 // es editar un comentario.
-func (s *Server) discussionRefusal(ctx context.Context, ref ProjectRef, u store.User, d store.Discussion, text bool) error {
+func (s *Server) discussionRefusal(ctx context.Context, ref vbase.ProjectRef, u store.User, d store.Discussion, text bool) error {
 	return discussionRule(d, u.ID, s.canModerate(ctx, &u, ref) || s.can(ctx, &u, authz.ProjectLand, ref), text)
 }
 
@@ -122,7 +123,7 @@ func isTextRefusal(err error) bool {
 		func(e error) bool { return errors.Is(err, e) })
 }
 
-func (s *Server) refuseIssueText(w http.ResponseWriter, r *http.Request, ref ProjectRef, err error) {
+func (s *Server) refuseIssueText(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, err error) {
 	code := issueFlash(err)
 	switch {
 	case errors.Is(err, errDiscussionLocked):

@@ -165,12 +165,18 @@ func (a *API) userQueueList(w http.ResponseWriter, r *http.Request, c caller) {
 		priority int
 	}
 	var rows []row
+	type queued struct {
+		queuePlace
+		items []issues.QueueItem
+	}
+	queues := map[string]queued{}
 	for _, x := range places {
 		items, err := a.iss.Issues.Queue(ctx, x.conv())
 		if err != nil {
 			a.failQueue(w, err)
 			return
 		}
+		queues[x.org.Slug+"/"+x.p.Slug] = queued{x, items}
 		for _, i := range items {
 			// Lo que tienen los agentes de otros no es «mi» cola; con `agent`, tampoco lo de mis otros agentes.
 			if i.Holder != "" && (i.HolderOwner == nil || *i.HolderOwner != c.payer || agent != "" && !strings.EqualFold(i.Holder, agent)) {
@@ -197,9 +203,25 @@ func (a *API) userQueueList(w http.ResponseWriter, r *http.Request, c caller) {
 		out[k] = x.view
 	}
 	key := func(i userQueueItemJSON) string { return i.Org + "/" + i.Project + "#" + strconv.Itoa(i.Number) }
-	if page, good := paginate(w, r, out, key, seqKey); good {
-		ok(w, page)
+	page, good := paginate(w, r, out, key, seqKey)
+	if !good {
+		return
 	}
+	// Los motivos, solo de los proyectos que salen en esta página y una vez por cada uno.
+	why := map[string]map[int][]string{}
+	for k := range page.Data {
+		row := &page.Data[k]
+		if row.Agent != "" {
+			continue
+		}
+		name := row.Org + "/" + row.Project
+		if _, asked := why[name]; !asked {
+			x := queues[name]
+			why[name] = a.queueWhy(ctx, c, x.p, x.conv(), x.items)
+		}
+		row.Reasons = why[name][row.Number]
+	}
+	ok(w, page)
 }
 
 func (a *API) userQueueTake(w http.ResponseWriter, r *http.Request, c caller) {

@@ -5,68 +5,20 @@ package web
 
 import (
 	"net/http"
-	"net/url"
 	"strconv"
-	"time"
+
+	"github.com/google/uuid"
 
 	"jighub/internal/community"
 	"jighub/internal/labels"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
-
-const startersPath = "/para-empezar"
 
 // startersPageSize es cuántas issues entran en una página.
 const startersPageSize = 30
-
-// FilterChip es una opción de filtro: un enlace que lo pone o lo quita.
-type FilterChip struct {
-	Label, Href, N string
-	On             bool
-}
-
-// StartersVM es la pantalla «Para empezar».
-type StartersVM struct {
-	Page
-	ForAgents bool
-	Label     string // la etiqueta de la pestaña abierta
-	Rows      []StarterRowVM
-	Total     int
-	Language  string
-	Languages []FilterChip
-	ClearHref string // la misma pestaña sin filtro de lenguaje
-	Prev      string
-	Next      string
-	FirstHref string // puesto solo si la página pedida queda más allá de la última: la primera de la misma vista
-}
-
-// StarterRowVM es una issue de la lista.
-type StarterRowVM struct {
-	Project, ProjectHref string
-	Title, Href, Ref     string
-	Labels               []ui.LabelProps
-	At                   time.Time
-	Comments             int
-}
-
-// startersHref arma la dirección de una vista de «Para empezar» sin los valores por defecto.
-func startersHref(forAgents bool, lang string, page int) string {
-	v := url.Values{}
-	if forAgents {
-		v.Set("para", "agentes")
-	}
-	if lang != "" {
-		v.Set("lenguaje", lang)
-	}
-	if page > 1 {
-		v.Set("pagina", strconv.Itoa(page))
-	}
-	if len(v) == 0 {
-		return startersPath
-	}
-	return startersPath + "?" + v.Encode()
-}
 
 func (s *Server) exploreStarters(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -76,17 +28,46 @@ func (s *Server) exploreStarters(w http.ResponseWriter, r *http.Request) {
 		up = &u
 	}
 	q := r.URL.Query()
-	vm := StartersVM{ForAgents: q.Get("para") == "agentes", Label: labels.FirstChange, Language: community.CleanFilter(q.Get("lenguaje"))}
+	vm := vcomunidad.StartersVM{ForAgents: q.Get("para") == "agentes", Label: labels.FirstChange, Language: community.CleanFilter(q.Get("lenguaje"))}
 	if vm.ForAgents {
 		vm.Label = labels.AgentReady
 	}
-	vm.Page = s.liteUser(w, r, up, "inicio", "Para empezar", Crumb{Label: "Para empezar"})
+	vm.Page = s.liteUser(w, r, up, "inicio", "Para empezar", vbase.Crumb{Label: "Para empezar"})
 	pageN, _ := strconv.Atoi(q.Get("pagina"))
 	pageN = min(max(pageN, 1), 1000)
 	sq := community.StarterQuery{Label: vm.Label, Language: vm.Language, Limit: startersPageSize, Offset: (pageN - 1) * startersPageSize}
 	if up != nil {
 		root := community.Root(*up)
 		sq.Viewer = &root
+		vm.Everywhere = q.Get("donde") == "todo"
+		if vm.Everywhere {
+			visible, err := s.authz.VisibleProjects(ctx, actorOf(up))
+			if err != nil {
+				s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus proyectos", err.Error())
+				return
+			}
+			for _, p := range visible {
+				sq.Readable = append(sq.Readable, p.ID)
+			}
+		}
+	}
+	if name := q.Get("organizacion"); name != "" {
+		org, err := s.q.GetOrgBySlug(ctx, name)
+		if err != nil || !s.orgShown(ctx, org, up) {
+			s.notFound(w, r)
+			return
+		}
+		vm.Org, vm.OrgName = org.Slug, org.Name
+		sq.Among = []uuid.UUID{} // vacía y no nil: nil no filtraría
+		visible, _ := s.visibleProjects(ctx, up)
+		for _, p := range visible {
+			if p.OrgID == org.ID {
+				sq.Among = append(sq.Among, p.ID)
+			}
+		}
+	}
+	href := func(agents bool, lang string, page int) string {
+		return vcomunidad.StartersScoped(vcomunidad.InOrg(vcomunidad.StartersHref(agents, lang, page), vm.Org), vm.Everywhere)
 	}
 	res, err := s.com.Starters(ctx, sq)
 	if err != nil {
@@ -96,7 +77,7 @@ func (s *Server) exploreStarters(w http.ResponseWriter, r *http.Request) {
 	vm.Total = res.Total
 	for _, it := range res.Items {
 		base := "/" + it.OrgSlug + "/" + it.ProjectSlug
-		row := StarterRowVM{Project: ui.FullName(it.OrgSlug, it.ProjectSlug), ProjectHref: base, Title: it.Title,
+		row := vcomunidad.StarterRowVM{Project: ui.FullName(it.OrgSlug, it.ProjectSlug), ProjectHref: base, Title: it.Title,
 			Href: base + "/issues/" + strconv.Itoa(int(it.Number)), Ref: "#" + strconv.Itoa(int(it.Number)), At: it.CreatedAt, Comments: it.Comments}
 		for _, l := range it.Labels {
 			row.Labels = append(row.Labels, ui.LabelProps{Name: l.Name, Color: l.Color})
@@ -111,20 +92,23 @@ func (s *Server) exploreStarters(w http.ResponseWriter, r *http.Request) {
 		if on {
 			next = ""
 		}
-		vm.Languages = append(vm.Languages, FilterChip{Label: o.Value, N: itoaC(o.N), On: on, Href: startersHref(vm.ForAgents, next, 1)})
+		vm.Languages = append(vm.Languages, vcomunidad.FilterChip{Label: o.Value, N: vbase.ItoaC(o.N), On: on, Href: href(vm.ForAgents, next, 1)})
 	}
 	if vm.Language != "" && !seen { // un lenguaje de la URL que no está en la lista: sigue visible y se puede quitar
-		vm.Languages = append([]FilterChip{{Label: vm.Language, On: true, Href: startersHref(vm.ForAgents, "", 1)}}, vm.Languages...)
+		vm.Languages = append([]vcomunidad.FilterChip{{Label: vm.Language, On: true, Href: href(vm.ForAgents, "", 1)}}, vm.Languages...)
 	}
-	vm.ClearHref = startersHref(vm.ForAgents, "", 1)
+	vm.ClearHref = href(vm.ForAgents, "", 1)
+	if up != nil {
+		vm.ScopeHref = vcomunidad.StartersScoped(vcomunidad.InOrg(vcomunidad.StartersHref(vm.ForAgents, vm.Language, 1), vm.Org), !vm.Everywhere)
+	}
 	if len(vm.Rows) == 0 && res.Total > 0 {
-		vm.FirstHref = startersHref(vm.ForAgents, vm.Language, 1)
+		vm.FirstHref = href(vm.ForAgents, vm.Language, 1)
 	}
 	if pageN > 1 {
-		vm.Prev = startersHref(vm.ForAgents, vm.Language, pageN-1)
+		vm.Prev = href(vm.ForAgents, vm.Language, pageN-1)
 	}
 	if pageN*startersPageSize < res.Total {
-		vm.Next = startersHref(vm.ForAgents, vm.Language, pageN+1)
+		vm.Next = href(vm.ForAgents, vm.Language, pageN+1)
 	}
 	canonPage := pageN
 	if vm.Language != "" { // la canónica quita el lenguaje: la página N de lo filtrado no es la N de la lista entera
@@ -132,6 +116,6 @@ func (s *Server) exploreStarters(w http.ResponseWriter, r *http.Request) {
 	}
 	vm.Meta = s.metaSite(up, "Issues para empezar en jighub",
 		"Issues abiertas de proyectos públicos de jig marcadas para quien llega: personas y agentes.",
-		startersHref(vm.ForAgents, "", canonPage), vm.Language != "" || vm.FirstHref != "")
-	s.render(w, r, http.StatusOK, startersPage(vm))
+		vcomunidad.InOrg(vcomunidad.StartersHref(vm.ForAgents, "", canonPage), vm.Org), vm.Language != "" || vm.FirstHref != "" || vm.Everywhere)
+	s.render(w, r, http.StatusOK, vcomunidad.StartersPage(vm))
 }

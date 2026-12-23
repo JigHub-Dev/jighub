@@ -11,11 +11,13 @@ import (
 
 	"jighub/internal/codesearch"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // filteredDiscussions busca cuando lo escrito lleva filtros. Devuelve las filas de la página, cuántas cumplen y, si no se
 // pudo buscar, por qué: con un filtro que no se entiende no se busca, porque saldría de más.
-func (s *Server) filteredDiscussions(ctx context.Context, ref ProjectRef, u *store.User, filter codesearch.DiscussionFilter, parseErr error, chips codesearch.DiscussionParams, page int) ([]store.ListDiscussionsRow, int, string) {
+func (s *Server) filteredDiscussions(ctx context.Context, ref vbase.ProjectRef, u *store.User, filter codesearch.DiscussionFilter, parseErr error, chips codesearch.DiscussionParams, page int) ([]store.ListDiscussionsRow, int, string) {
 	if parseErr != nil {
 		return nil, 0, parseErr.Error()
 	}
@@ -47,7 +49,7 @@ func (s *Server) filteredDiscussions(ctx context.Context, ref ProjectRef, u *sto
 
 // discSavedSearch es la búsqueda que se guardaría desde la lista de un proyecto: lo escrito, lo elegido en los chips como
 // filtros y el proyecto, para que dé lo mismo desde donde se abra. Vacía: se está mirando la lista entera.
-func discSavedSearch(vm DiscussionsVM, written codesearch.DiscussionFilter) string {
+func discSavedSearch(vm vtrabajo.DiscussionsVM, written codesearch.DiscussionFilter) string {
 	terms := []string{}
 	add := func(t string) { terms = append(terms, t) }
 	if vm.Text != "" {
@@ -87,16 +89,4 @@ func discSavedSearch(vm DiscussionsVM, written codesearch.DiscussionFilter) stri
 		add("proyecto:" + vm.Ref.Org.Slug + "/" + vm.Ref.Project.Slug)
 	}
 	return strings.Join(terms, " ")
-}
-
-// discProjectOf es la organización y el proyecto de una búsqueda guardada de uno solo («proyecto:org/nombre»).
-func discProjectOf(f codesearch.DiscussionFilter) (org, project string, ok bool) {
-	if len(f.Projects) != 1 {
-		return "", "", false
-	}
-	org, project, ok = strings.Cut(f.Projects[0], "/")
-	if !ok || org == "" || project == "" || (f.Org != "" && !strings.EqualFold(f.Org, org)) {
-		return "", "", false
-	}
-	return org, project, true
 }

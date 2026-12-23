@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const seenCookie = "jh_vista"
@@ -20,7 +21,7 @@ const seenCookie = "jh_vista"
 const notSeenMessage = "En este navegador todavía no se ha mostrado el diff de la propuesta. Mira sus cambios en «Archivos» y vuelve a pulsar."
 
 // propSeen anota la versión que la isla acaba de pintar. El POST pasa por el control de mismo origen, como cualquier otro.
-func (s *Server) propSeen(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) propSeen(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return

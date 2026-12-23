@@ -15,13 +15,8 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/recordatorios"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
-
-// ReminderVM es el recordatorio de quien mira.
-type ReminderVM struct {
-	Base string
-	At   time.Time // cero: no hay ninguno
-}
 
 func init() {
 	for k, v := range map[string][2]string{
@@ -46,12 +41,12 @@ func reminderFor(u store.User) uuid.UUID {
 	return u.ID
 }
 
-func reminderTarget(ref ProjectRef, sub conv.Subject) recordatorios.Target {
+func reminderTarget(ref vbase.ProjectRef, sub conv.Subject) recordatorios.Target {
 	return recordatorios.Target{Org: ref.Org.Slug, Project: ref.Project.Slug, Sub: sub}
 }
 
 // reminderVM es nil para quien no ha entrado.
-func (s *Server) reminderVM(ctx context.Context, ref ProjectRef, u *store.User, sub conv.Subject, base string) *ReminderVM {
+func (s *Server) reminderVM(ctx context.Context, ref vbase.ProjectRef, u *store.User, sub conv.Subject, base string) *vbase.ReminderVM {
 	if u == nil {
 		return nil
 	}
@@ -60,11 +55,11 @@ func (s *Server) reminderVM(ctx context.Context, ref ProjectRef, u *store.User, 
 		slog.WarnContext(ctx, "no se pudo leer el recordatorio", "error", err)
 		return nil
 	}
-	return &ReminderVM{Base: base, At: at}
+	return &vbase.ReminderVM{Base: base, At: at}
 }
 
 func (s *Server) reminderAction(kind string) writeFn {
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 		ctx := r.Context()
 		sub, base, ok := s.summaryPage(w, r, ref, u, kind)
 		if !ok {

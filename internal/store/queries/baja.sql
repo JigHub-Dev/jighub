@@ -115,6 +115,14 @@ WITH pk AS (DELETE FROM webauthn_credentials WHERE user_id = ANY(sqlc.arg(ids)::
      ce AS (DELETE FROM auth_ceremonies WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      idn AS (DELETE FROM identities WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      tk AS (DELETE FROM api_tokens WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     -- lo anotado de sus secretos vistos escritos (token_sightings): la huella apuntaría a la cuenta
+     ts AS (DELETE FROM token_sightings WHERE token_hash IN (
+                SELECT token_hash FROM api_tokens WHERE user_id = ANY(sqlc.arg(ids)::uuid[])
+                UNION ALL SELECT t.token_hash FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id WHERE g.user_id = ANY(sqlc.arg(ids)::uuid[])
+                UNION ALL SELECT a.secret_hash FROM oauth_apps a WHERE a.owner_user_id = sqlc.arg(user_id)::uuid OR a.owner_org_id = ANY(sqlc.arg(orgs)::uuid[])
+                UNION ALL SELECT a.previous_secret_hash FROM oauth_apps a WHERE a.owner_user_id = sqlc.arg(user_id)::uuid OR a.owner_org_id = ANY(sqlc.arg(orgs)::uuid[])
+                UNION ALL SELECT token_hash FROM scim_tokens WHERE org_id = ANY(sqlc.arg(orgs)::uuid[])
+                UNION ALL SELECT token_hash FROM org_invitations WHERE org_id = ANY(sqlc.arg(orgs)::uuid[]))),
      au AS (DELETE FROM api_usage WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      cv AS (DELETE FROM client_versions WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      gt AS (DELETE FROM agent_token_usage WHERE account_id = ANY(sqlc.arg(ids)::uuid[])),
@@ -172,6 +180,7 @@ WITH np AS (DELETE FROM notification_prefs WHERE user_id = ANY(sqlc.arg(ids)::uu
      pdv AS (DELETE FROM push_devices WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      ps AS (DELETE FROM project_subscriptions WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      par AS (DELETE FROM project_access_requests WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     oar AS (DELETE FROM org_access_requests WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      hof AS (DELETE FROM help_offers WHERE user_id = ANY(sqlc.arg(ids)::uuid[]) OR root_id = ANY(sqlc.arg(ids)::uuid[])),
      hcr AS (DELETE FROM help_credits WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      rw AS (DELETE FROM release_watches WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
@@ -238,6 +247,7 @@ SELECT 1;
 -- De las organizaciones ajenas sale; las propias se quedan vacías, sin miembros ni nada que actúe por ellas.
 WITH tm AS (DELETE FROM team_members WHERE user_id = ANY(sqlc.arg(ids)::uuid[]) OR org_id = ANY(sqlc.arg(orgs)::uuid[])),
      pr AS (DELETE FROM project_roles WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     fm AS (DELETE FROM org_former_members WHERE user_id = ANY(sqlc.arg(ids)::uuid[]) OR org_id = ANY(sqlc.arg(orgs)::uuid[])),
      om AS (DELETE FROM org_members WHERE user_id = ANY(sqlc.arg(ids)::uuid[]) OR org_id = ANY(sqlc.arg(orgs)::uuid[])),
      inv AS (UPDATE org_invitations SET revoked_at = now() WHERE org_id = ANY(sqlc.arg(orgs)::uuid[]) AND used_at IS NULL AND revoked_at IS NULL),
      -- las invitaciones por nombre del directorio o de quien administra la instalación no se anulan solas: aceptada después,

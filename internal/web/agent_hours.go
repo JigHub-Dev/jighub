@@ -17,10 +17,12 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/horario"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 func init() {
-	auditLabels[audit.AgentHoursSet] = "Cambió el horario de un agente"
+	vbase.AuditLabels[audit.AgentHoursSet] = "Cambió el horario de un agente"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		for _, base := range []string{"/ajustes/agentes/{handle}", "/orgs/{org}/agentes/{handle}"} {
 			g.HandleFunc("GET "+base+"/horario", s.acct(s.agentHoursView))
@@ -29,27 +31,11 @@ func init() {
 	})
 }
 
-// AgentHoursVM es la página.
-type AgentHoursVM struct {
-	Page
-	Handle, Base   string // Base: la página del agente
-	Zone, From, To string
-	Days           []AgentHoursDay
-	Set, Closed    bool
-	Status, Error  string
-}
-
-// AgentHoursDay es una casilla; Value es el número de time.Weekday.
-type AgentHoursDay struct {
-	Value, Label string
-	Checked      bool
-}
-
-func hoursDays(checked func(time.Weekday) bool) []AgentHoursDay {
-	var out []AgentHoursDay
+func hoursDays(checked func(time.Weekday) bool) []vrevision.AgentHoursDay {
+	var out []vrevision.AgentHoursDay
 	for i := range 7 {
 		d := time.Weekday((i + 1) % 7) // de lunes a domingo
-		out = append(out, AgentHoursDay{Value: strconv.Itoa(int(d)), Label: capitalize(horario.DayName(d)), Checked: checked(d)})
+		out = append(out, vrevision.AgentHoursDay{Value: strconv.Itoa(int(d)), Label: vbase.Capitalize(horario.DayName(d)), Checked: checked(d)})
 	}
 	return out
 }
@@ -80,9 +66,9 @@ func (s *Server) agentHoursSummary(ctx context.Context, agent uuid.UUID) string 
 	return msg
 }
 
-func (s *Server) agentHoursVM(w http.ResponseWriter, r *http.Request, u store.User, a store.User, base string) (AgentHoursVM, bool) {
-	vm := AgentHoursVM{Handle: a.Handle, Base: base, Page: s.pageFor(w, r, u, "Horario de "+a.Handle, "ajustes",
-		Crumb{Label: "Agentes", Href: "/ajustes/agentes"}, Crumb{Label: a.Handle, Href: base}, Crumb{Label: "Horario"})}
+func (s *Server) agentHoursVM(w http.ResponseWriter, r *http.Request, u store.User, a store.User, base string) (vrevision.AgentHoursVM, bool) {
+	vm := vrevision.AgentHoursVM{Handle: a.Handle, Base: base, Page: s.pageFor(w, r, u, "Horario de "+a.Handle, "ajustes",
+		vbase.Crumb{Label: "Agentes", Href: "/ajustes/agentes"}, vbase.Crumb{Label: a.Handle, Href: base}, vbase.Crumb{Label: "Horario"})}
 	sc, err := horario.Load(r.Context(), s.q, a.ID)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el horario", err.Error())
@@ -107,7 +93,7 @@ func (s *Server) agentHoursView(w http.ResponseWriter, r *http.Request, u store.
 	if !ok {
 		return
 	}
-	s.render(w, r, http.StatusOK, agentHoursPage(vm))
+	s.render(w, r, http.StatusOK, vrevision.AgentHoursPage(vm))
 }
 
 func (s *Server) agentHoursSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -139,11 +125,11 @@ func (s *Server) agentHoursSave(w http.ResponseWriter, r *http.Request, u store.
 		if !ok {
 			return
 		}
-		vm.Error, vm.Zone, vm.From, vm.To = capitalize(err.Error())+".", zone, from, to
+		vm.Error, vm.Zone, vm.From, vm.To = vbase.Capitalize(err.Error())+".", zone, from, to
 		vm.Days = hoursDays(func(d time.Weekday) bool {
 			return strings.Contains(strings.Join(r.PostForm["dia"], ""), strconv.Itoa(int(d)))
 		})
-		s.render(w, r, http.StatusUnprocessableEntity, agentHoursPage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vrevision.AgentHoursPage(vm))
 		return
 	}
 	s.finish(w, r, base+"/horario", s.putAgentHours(ctx, c, a, &sc), "Horario guardado.")

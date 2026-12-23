@@ -87,7 +87,7 @@ func (s *Service) withdraw(ctx context.Context, d *store.WebhookDelivery) error 
 	switch d.EventType {
 	case WikiCreated, WikiEdited, WikiRestored:
 		return s.withdrawPage(ctx, d)
-	case DiscussionCreated, DiscussionAnswered, DiscussionClosed, DiscussionReopened:
+	case DiscussionCreated, DiscussionAnswered, DiscussionUnanswered, DiscussionClosed, DiscussionReopened:
 		return s.withdrawDiscussion(ctx, d)
 	}
 	if d.EventType != CommentCreated {

@@ -1,0 +1,155 @@
+package vcodigo
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// ---------- Ajustes → Análisis ----------
+
+templ AnalysisSettingsView(vm AnalysisSettingsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.PS.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de { vm.PS.Ref.Project.Name }</h1>
+					<p>Tu rol aquí: { vm.PS.MyRole.Label() }.</p>
+				</div>
+			</header>
+			@vbase.ProjSettingsTabs(vm.PS)
+			<section class="seccion" aria-labelledby="an-t">
+				<h2 id="an-t">Análisis</h2>
+				<p class="mut">
+					Los informes SARIF y de cobertura que envía tu CI pueden contar como check de cada cambio.
+					<a href="/ayuda/analisis">Cómo funcionan</a>.
+				</p>
+				if vm.Alert != "" {
+					<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
+				}
+				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/analisis") } hx-boost="false" novalidate>
+					<div class="campo">
+						<label for="an-gravedad">Fallar con un resultado abierto de esta gravedad o peor</label>
+						<select class="entrada" id="an-gravedad" name="gravedad" aria-describedby="an-gravedad-ayuda">
+							<option value="" selected?={ vm.Severity == "" }>No contar como check</option>
+							<option value="critical" selected?={ vm.Severity == "critical" }>Crítica</option>
+							<option value="high" selected?={ vm.Severity == "high" }>Alta (o error)</option>
+							<option value="medium" selected?={ vm.Severity == "medium" }>Media (o aviso)</option>
+							<option value="low" selected?={ vm.Severity == "low" }>Baja (o nota)</option>
+						</select>
+						<p class="campo-ayuda" id="an-gravedad-ayuda">
+							Escribe el check <code>jighub/analisis</code>, que solo ve quien puede ver los resultados. Cuenta lo nuevo frente
+							al último cambio en verde.
+						</p>
+					</div>
+					<label class="opcion">
+						<input type="checkbox" name="todos" value="1" checked?={ vm.All }/>
+						<span>
+							Contar todos los resultados abiertos
+							<small>También los que ya estaban en el último cambio en verde.</small>
+						</span>
+					</label>
+					<div class="campo">
+						<label for="an-cobertura">Cobertura mínima de líneas, en porcentaje</label>
+						<input class="entrada" id="an-cobertura" type="number" name="cobertura" min="0" max="100" step="1" value={ vm.Coverage } aria-describedby="an-cobertura-ayuda"/>
+						<p class="campo-ayuda" id="an-cobertura-ayuda">Escribe el check <code>jighub/cobertura</code>. Con 0 no cuenta.</p>
+					</div>
+					<label class="opcion">
+						<input type="checkbox" name="aviso" value="1" checked?={ vm.Notify }/>
+						<span>
+							Avisar a quien mantiene de un resultado de seguridad grave nuevo
+							<small>Crítico o alto, una sola vez por hallazgo.</small>
+						</span>
+					</label>
+					<p class="mut">
+						El check de cobertura se ve como cualquier otro (en un proyecto público, por cualquiera).
+						Para recibir el aviso en otro sistema, márcalo en <a href={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/webhooks") }>Webhooks</a>.
+					</p>
+					<div class="form-acciones">
+						<button class="btn btn-primario" type="submit">Guardar</button>
+					</div>
+				</form>
+			</section>
+			@analysisThresholds(vm)
+		</div>
+	}
+}
+
+templ analysisThresholds(vm AnalysisSettingsVM) {
+	<section class="seccion" aria-labelledby="um-t">
+		<h2 id="um-t">Umbrales en las propuestas</h2>
+		<p class="mut">
+			Se miran con los informes enviados sobre la versión de cada propuesta. De fábrica solo se enseñan; los que marques
+			como bloqueo impiden unir mientras no se cumplan o falte su informe. No frenan lo que entra directo al tronco; los
+			marcados para el principal ponen en rojo el check de ese cambio.
+		</p>
+		if len(vm.Thresholds) > 0 {
+			<ul class="lista">
+				for _, t := range vm.Thresholds {
+					<li class="fila">
+						<span>
+							{ t.Name() }
+							<small class="mut">
+								if t.Blocks {
+									Bloquea la unión
+								} else {
+									Solo avisa
+								}
+								if t.Trunk {
+									· también en cada { "@N" } del principal
+								}
+							</small>
+						</span>
+						<form method="post" action={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/analisis/umbrales/quitar") } hx-boost="false">
+							<input type="hidden" name="clase" value={ t.Kind }/>
+							<input type="hidden" name="herramienta" value={ t.Tool }/>
+							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar", Type: "submit", Small: true})
+						</form>
+					</li>
+				}
+			</ul>
+		}
+		<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/analisis/umbrales") } hx-boost="false">
+			<div class="campo">
+				<label for="um-clase">Qué se pide</label>
+				<select class="entrada" id="um-clase" name="clase">
+					<option value="findings">Sin resultados nuevos</option>
+					<option value="coverage">Cobertura de las líneas cambiadas</option>
+				</select>
+			</div>
+			<div class="campo">
+				<label for="um-herramienta">Herramienta o formato de cobertura</label>
+				<input class="entrada" id="um-herramienta" name="herramienta" maxlength="80" aria-describedby="um-herramienta-ayuda"/>
+				<p class="campo-ayuda" id="um-herramienta-ayuda">Vacío: cualquiera.</p>
+			</div>
+			<div class="campo">
+				<label for="um-nivel">Nivel que no puede aparecer (resultados)</label>
+				<select class="entrada" id="um-nivel" name="nivel">
+					<option value="error">Error</option>
+					<option value="warning">Aviso o peor</option>
+					<option value="note">Nota o peor</option>
+				</select>
+			</div>
+			<div class="campo">
+				<label for="um-minimo">Porcentaje mínimo (cobertura)</label>
+				<input class="entrada" id="um-minimo" type="number" name="minimo" min="1" max="100" step="1" value="80"/>
+			</div>
+			<label class="opcion">
+				<input type="checkbox" name="bloquea" value="1"/>
+				<span>
+					Bloquear la unión si no se cumple
+					<small>Sin marcar, solo se enseña en la propuesta y en la cola de revisión.</small>
+				</span>
+			</label>
+			<label class="opcion">
+				<input type="checkbox" name="principal" value="1"/>
+				<span>
+					Mirarlo también en cada cambio del principal
+					<small>Entra en los checks de análisis y cobertura. La cobertura ahí es la total del cambio, no la de las líneas cambiadas.</small>
+				</span>
+			</label>
+			<div class="form-acciones">
+				<button class="btn btn-secundario" type="submit">Guardar umbral</button>
+			</div>
+		</form>
+	</section>
+}

@@ -3,6 +3,7 @@ package wiki
 import (
 	"context"
 	"errors"
+	"mime"
 	"net/http"
 	"strings"
 	"time"
@@ -19,7 +20,11 @@ import (
 	"jighub/internal/udiff"
 )
 
-// Image es una imagen subida a la wiki, sin sus bytes.
+// FileMIME es el tipo con que se guarda lo que no es imagen (lo que una importación copia del origen): nunca se enseña,
+// siempre se descarga. Las imágenes se recodifican al entrar, así que ninguna lleva este.
+const FileMIME = "application/octet-stream"
+
+// Image es una imagen o un archivo de la wiki, sin sus bytes. Van juntos: mismo cupo, moderación y borrado.
 type Image struct {
 	ID         uuid.UUID
 	Name, MIME string
@@ -32,6 +37,41 @@ type Image struct {
 // ImagePath es cómo se escribe una imagen dentro de una página: relativo, así sigue valiendo si cambian de nombre el
 // proyecto o su organización.
 func ImagePath(id uuid.UUID) string { return "-/imagen/" + id.String() }
+
+// IsFile dice si no es una imagen.
+func (i Image) IsFile() bool { return i.MIME == FileMIME }
+
+// Markdown es la línea que la pone en una página: la imagen se enseña; el archivo es un enlace de descarga.
+func (i Image) Markdown() string {
+	link := "[" + i.Name + "](" + ImagePath(i.ID) + ")"
+	if i.IsFile() {
+		return link
+	}
+	return "!" + link
+}
+
+// Attachment es la cabecera Content-Disposition de lo guardado con id cuando no es una imagen, con su nombre de descarga;
+// vacía si es una imagen. El permiso lo miran Image y HiddenImage, que van antes.
+func (s *Service) Attachment(ctx context.Context, p store.Project, id uuid.UUID, kind string) string {
+	if kind != FileMIME {
+		return ""
+	}
+	if name := s.fileName(ctx, p, id); name != "" {
+		if d := mime.FormatMediaType("attachment", map[string]string{"filename": name}); d != "" {
+			return d
+		}
+	}
+	return "attachment"
+}
+
+// fileName es el nombre de descarga de un archivo; vacío si no lo tiene. No mira permisos: van antes.
+func (s *Service) fileName(ctx context.Context, p store.Project, id uuid.UUID) string {
+	row, err := s.q.GetWikiImageUploader(ctx, store.GetWikiImageUploaderParams{ProjectID: p.ID, ID: id})
+	if err != nil || row.FileName == nil {
+		return ""
+	}
+	return *row.FileName
+}
 
 // imageName deja un nombre que cabe en `![…]` sin romperlo.
 func imageName(v string) string {
@@ -52,6 +92,11 @@ func imageName(v string) string {
 
 // AddImage guarda una imagen ya recodificada (gallery.PreparePicture) si caben en los topes del proyecto y del dueño.
 func (s *Service) AddImage(ctx context.Context, p store.Project, who Who, name string, pic gallery.Picture) (uuid.UUID, error) {
+	return s.add(ctx, p, who, name, pic.MIME, pic.Data, nil)
+}
+
+// add es el alta de una imagen o, con file (su nombre de descarga), de un archivo.
+func (s *Service) add(ctx context.Context, p store.Project, who Who, name, kind string, data []byte, file *string) (uuid.UUID, error) {
 	var id uuid.UUID
 	if err := s.canEdit(ctx, p, who); err != nil { // recibir y preparar pudo tardar
 		return id, err
@@ -61,7 +106,7 @@ func (s *Service) AddImage(ctx context.Context, p store.Project, who Who, name s
 		return id, err
 	}
 	insert := func(ctx context.Context, q store.Querier) (err error) {
-		id, err = q.InsertWikiImage(ctx, store.InsertWikiImageParams{ProjectID: p.ID, Name: imageName(name), Mime: pic.MIME, Data: pic.Data,
+		id, err = q.InsertWikiImage(ctx, store.InsertWikiImageParams{ProjectID: p.ID, Name: imageName(name), Mime: kind, Data: data, FileName: file,
 			UploadedBy: &who.User.ID, UploadedByName: who.User.Handle, MaxCount: MaxImages, MaxTotal: MaxImageBytes})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrImagesFull
@@ -71,7 +116,7 @@ func (s *Service) AddImage(ctx context.Context, p store.Project, who Who, name s
 	if s.Room == nil {
 		return id, insert(ctx, s.q)
 	}
-	err := s.Room.ReserveStorage(ctx, s.q, p.OrgID, int64(len(pic.Data)), insert)
+	err := s.Room.ReserveStorage(ctx, s.q, p.OrgID, int64(len(data)), insert)
 	return id, err
 }
 

@@ -17,6 +17,8 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Moderación en bloque (docs/COMUNIDAD-WEB.md «Cuando una cuenta inunda el proyecto»): ocultar de una vez lo que una cuenta y sus
@@ -28,22 +30,6 @@ const (
 	bulkDiscussions = 50
 	bulkIssues      = 100
 )
-
-// bulkSpan es un plazo hacia atrás; D en cero es todo.
-type bulkSpan struct {
-	Key, Label string
-	D          time.Duration
-}
-
-var bulkSpans = []bulkSpan{
-	{"24h", "Las últimas 24 horas", 24 * time.Hour},
-	{"7d", "Los últimos 7 días", 7 * 24 * time.Hour},
-	{"30d", "Los últimos 30 días", 30 * 24 * time.Hour},
-	{"todo", "Todo", 0},
-}
-
-// moderationBulkReasons son los motivos que sirven para una tanda («resuelto» no es de una oleada).
-var moderationBulkReasons = []conv.Reason{{Key: "spam", Label: "Spam"}, {Key: "abuso", Label: "Abuso"}, {Key: "fuera-de-tema", Label: "Fuera de tema"}}
 
 type bulkTarget struct {
 	handle string
@@ -58,7 +44,7 @@ type bulkCount struct {
 
 // bulkAccounts son la cuenta nombrada, la persona que responde por ella y todos sus agentes. No vale para uno mismo ni para quien
 // tiene un rol en el proyecto: lo suyo se mira comentario a comentario.
-func (s *Server) bulkAccounts(ctx context.Context, ref ProjectRef, by store.User, handle string) (bulkTarget, error) {
+func (s *Server) bulkAccounts(ctx context.Context, ref vbase.ProjectRef, by store.User, handle string) (bulkTarget, error) {
 	var t bulkTarget
 	target, err := s.userByHandle(ctx, strings.TrimPrefix(handle, "@"))
 	if err != nil {
@@ -85,21 +71,21 @@ func (s *Server) bulkAccounts(ctx context.Context, ref ProjectRef, by store.User
 	return t, nil
 }
 
-func (s *Server) moderateBulk(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) moderateBulk(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	to := ref.Base() + "/moderacion"
 	if !s.modOnly(w, r, ref, u) || !s.formOrFail(w, r) {
 		return
 	}
 	reason := formVal(r, "motivo")
-	var span *bulkSpan
-	for i := range bulkSpans {
-		if bulkSpans[i].Key == formVal(r, "desde") {
-			span = &bulkSpans[i]
+	var span *vadmin.BulkSpan
+	for i := range vadmin.BulkSpans {
+		if vadmin.BulkSpans[i].Key == formVal(r, "desde") {
+			span = &vadmin.BulkSpans[i]
 		}
 	}
 	knownReason := false
-	for _, x := range moderationBulkReasons {
+	for _, x := range vadmin.ModerationBulkReasons {
 		knownReason = knownReason || x.Key == reason
 	}
 	action := formVal(r, "accion")
@@ -145,7 +131,7 @@ func (s *Server) moderateBulk(w http.ResponseWriter, r *http.Request, ref Projec
 	s.finish(w, r, to, comErr(err), msg)
 }
 
-func (s *Server) bulkHide(r *http.Request, ref ProjectRef, by store.User, t bulkTarget, since time.Time, reason string, closeIssues bool) (n bulkCount, err error) {
+func (s *Server) bulkHide(r *http.Request, ref vbase.ProjectRef, by store.User, t bulkTarget, since time.Time, reason string, closeIssues bool) (n bulkCount, err error) {
 	ctx := r.Context()
 	from := pgtype.Timestamptz{Time: since, Valid: true}
 	record := s.hideRecorder(r, &ref.Org.ID, by, nil)
@@ -233,7 +219,7 @@ func (s *Server) bulkHide(r *http.Request, ref ProjectRef, by store.User, t bulk
 }
 
 // bulkShow restaura lo oculto con ese motivo y las discusiones que ocultó quien restaura.
-func (s *Server) bulkShow(r *http.Request, ref ProjectRef, by store.User, t bulkTarget, since time.Time, reason string) (n bulkCount, err error) {
+func (s *Server) bulkShow(r *http.Request, ref vbase.ProjectRef, by store.User, t bulkTarget, since time.Time, reason string) (n bulkCount, err error) {
 	ctx := r.Context()
 	from := pgtype.Timestamptz{Time: since, Valid: true}
 	ids, err := s.q.ListHiddenCommentsOfAccounts(ctx, store.ListHiddenCommentsOfAccountsParams{ProjectID: ref.Project.ID, Reason: reason, Since: from, Ids: t.ids, Agents: t.agents, MaxRows: bulkComments + 1})

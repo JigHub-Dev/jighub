@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/db"
+	"jighub/internal/mensaje"
 	"jighub/internal/purgados"
 	"jighub/internal/store"
 )
@@ -438,7 +439,7 @@ func landKind() Kind {
 			if err != nil {
 				return ""
 			}
-			return r.Motive
+			return mensaje.Titulo(r.Motive)
 		},
 	}
 }

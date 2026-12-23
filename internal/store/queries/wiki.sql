@@ -131,9 +131,10 @@ ORDER BY in_title DESC, lower(x.title), x.number
 LIMIT 50;
 
 -- name: InsertWikiImage :one
--- Los topes del proyecto van en la propia alta: sin fila, no cabe.
-INSERT INTO wiki_images (project_id, name, mime, data, uploaded_by, uploaded_by_name)
-SELECT sqlc.arg(project_id)::uuid, sqlc.arg(name)::text, sqlc.arg(mime)::text, sqlc.arg(data)::bytea, sqlc.narg(uploaded_by)::uuid, sqlc.arg(uploaded_by_name)::text
+-- Los topes del proyecto van en la propia alta: sin fila, no cabe. file_name: solo lo que no es imagen.
+INSERT INTO wiki_images (project_id, name, mime, data, uploaded_by, uploaded_by_name, file_name)
+SELECT sqlc.arg(project_id)::uuid, sqlc.arg(name)::text, sqlc.arg(mime)::text, sqlc.arg(data)::bytea, sqlc.narg(uploaded_by)::uuid, sqlc.arg(uploaded_by_name)::text,
+    sqlc.narg(file_name)::text
 WHERE (SELECT count(*) FROM wiki_images i WHERE i.project_id = sqlc.arg(project_id)::uuid) < sqlc.arg(max_count)::bigint
   AND (SELECT COALESCE(sum(octet_length(j.data)), 0) FROM wiki_images j WHERE j.project_id = sqlc.arg(project_id)::uuid)
       + octet_length(sqlc.arg(data)::bytea) <= sqlc.arg(max_total)::bigint
@@ -163,7 +164,7 @@ ORDER BY hidden_at DESC, id
 LIMIT 100;
 
 -- name: GetWikiImageUploader :one
-SELECT name, uploaded_by, (hidden_at IS NOT NULL)::boolean AS hidden FROM wiki_images WHERE project_id = sqlc.arg(project_id) AND id = sqlc.arg(id);
+SELECT name, uploaded_by, (hidden_at IS NOT NULL)::boolean AS hidden, file_name FROM wiki_images WHERE project_id = sqlc.arg(project_id) AND id = sqlc.arg(id);
 
 -- name: ListWikiImages :many
 SELECT id, name, mime, octet_length(data)::bigint AS bytes, uploaded_by, uploaded_by_name, uploaded_at

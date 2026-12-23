@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"jighub/internal/notify"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 // Cada tipo con interruptor tiene su frase en los ajustes y su nombre en «Para mirar».
@@ -14,7 +15,7 @@ func TestCadaTipoDeAvisoTieneNombre(t *testing.T) {
 		if mailKindLabels[k] == "" {
 			t.Errorf("%s: sin frase en los ajustes", k)
 		}
-		if label, _ := kindLabel(string(k)); label == string(k) {
+		if label, _ := vrevision.KindLabel(string(k)); label == string(k) {
 			t.Errorf("%s: sin nombre en «Para mirar»", k)
 		}
 	}
@@ -22,14 +23,14 @@ func TestCadaTipoDeAvisoTieneNombre(t *testing.T) {
 
 // Lo repetido queda en una fila que dice cuántos son; lo elegido y lo de otro proyecto siguen sueltos.
 func TestLoRepetidoSePliega(t *testing.T) {
-	var items []InboxItem
+	var items []vrevision.InboxItem
 	for i := range 6 {
 		n := strconv.Itoa(i)
-		items = append(items, InboxItem{Key: "a" + n, Kind: "pregunta", Group: "pregunta", Project: "equipo/jig", Title: "bot" + n + " pregunta: " + n,
+		items = append(items, vrevision.InboxItem{Key: "a" + n, Kind: "pregunta", Group: "pregunta", Project: "equipo/jig", Title: "bot" + n + " pregunta: " + n,
 			Detail: map[string]any{"por": "bot" + n}})
 	}
-	items = append(items, InboxItem{Key: "a9", Kind: "pregunta", Project: "equipo/otro", Title: "suelta", Detail: map[string]any{"por": "z"}},
-		InboxItem{Key: "a10", Kind: "incidente", Project: "equipo/jig", Title: "Incidente"})
+	items = append(items, vrevision.InboxItem{Key: "a9", Kind: "pregunta", Project: "equipo/otro", Title: "suelta", Detail: map[string]any{"por": "z"}},
+		vrevision.InboxItem{Key: "a10", Kind: "incidente", Project: "equipo/jig", Title: "Incidente"})
 	got := foldRepeated(items, "a3")
 	var keys []string
 	for _, it := range got {

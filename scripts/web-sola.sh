@@ -4,7 +4,11 @@
 set -eu
 n=${1:-3}
 shift
-deps=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./internal/web | grep -v '/internal/web$')
+deps=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./internal/web | grep -v -E '/internal/web($|/vistas/)')
 # shellcheck disable=SC2086
 go build -p "$n" "$@" $deps
+# Las vistas, en orden de capas y de una en una: cada una es un paquete grande de Go generado.
+for v in base codigo comunidad revision admin cuentas trabajo; do
+	go build -p 1 "$@" "./internal/web/vistas/v$v"
+done
 go build -p 1 "$@" ./internal/web

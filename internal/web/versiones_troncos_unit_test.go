@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/releases"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 func TestVersionesDeTroncos(t *testing.T) {
@@ -21,13 +22,13 @@ func TestVersionesDeTroncos(t *testing.T) {
 	}
 	// Una versión guardada antes de que hubiera troncos no dice ninguno: es de principal.
 	old := rel("", 1, 0)
-	if !relOlder(old, v100) || relTxHref("/e/p", old.Trunk, old.Tx) != "/e/p/cambio/1" {
+	if !relOlder(old, v100) || vcodigo.RelTxHref("/e/p", old.Trunk, old.Tx) != "/e/p/cambio/1" {
 		t.Error("una versión sin tronco")
 	}
-	if got := relTxHref("/e/p", "v1", 3); got != "/e/p/comparar/v1@2..3" {
+	if got := vcodigo.RelTxHref("/e/p", "v1", 3); got != "/e/p/comparar/v1@2..3" {
 		t.Errorf("enlace de un cambio del tronco: %s", got)
 	}
-	if relAutoKey("", 4) != "4" || relAutoKey("v1", 4) != "v1@4" {
+	if vcodigo.RelAutoKey("", 4) != "4" || vcodigo.RelAutoKey("v1", 4) != "v1@4" {
 		t.Error("la marca del borrador de notas lleva su tronco")
 	}
 }

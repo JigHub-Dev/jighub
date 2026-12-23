@@ -35,6 +35,7 @@ func (a *API) webhookRoutes() {
 		a.handle("GET "+b+"/{id}/deliveries", a.need(a.deliveryList))
 		a.handle("GET "+b+"/{id}/deliveries/{delivery}", a.need(a.deliveryGet))
 		a.handle("POST "+b+"/{id}/deliveries/{delivery}/redeliver", a.need(a.deliveryRedeliver))
+		a.handle("POST "+b+"/{id}/redeliver-failed", a.need(a.deliveryRedeliverFailed)) // webhooks_fallidas.go
 	}
 }
 
@@ -47,6 +48,7 @@ type webhookJSON struct {
 	Events       []string   `json:"events"`
 	Labels       []string   `json:"labels"` // filtro por etiqueta; vacío: sin filtro
 	Paths        []string   `json:"paths"`  // filtro por ruta de los avisos de cambios del tronco; vacío: sin filtro
+	Trunks       []string   `json:"trunks"` // filtro por tronco de los eventos que son de uno; vacío: sin filtro
 	Active       bool       `json:"active"`
 	Paused       bool       `json:"paused"`
 	PausedAt     *time.Time `json:"paused_at,omitempty"`
@@ -62,6 +64,8 @@ type webhookJSON struct {
 	WebURL string `json:"web_url,omitempty"`
 	// DailyReport es el parte diario al chat; falta si está apagado.
 	DailyReport *webhookDailyJSON `json:"daily_report,omitempty"`
+	// LastDelivery es cómo fue la última entrega; solo en la lista (webhooks_salud.go).
+	LastDelivery *lastDeliveryJSON `json:"last_delivery,omitempty"`
 }
 
 type webhookDailyJSON struct {
@@ -82,7 +86,7 @@ func webhookView(h webhooks.Hook) webhookJSON {
 	if h.Daily != nil {
 		daily = &webhookDailyJSON{Hour: h.Daily.Hour, Timezone: h.Daily.Zone}
 	}
-	return webhookJSON{DailyReport: daily, ID: h.ID.String(), Name: h.Name, URL: h.URL, ChatID: h.Chat, Format: h.Format, Events: h.Events, Labels: h.Labels, Paths: h.Paths, Active: h.Active, Paused: h.Paused(), PausedAt: h.PausedAt,
+	return webhookJSON{DailyReport: daily, ID: h.ID.String(), Name: h.Name, URL: h.URL, ChatID: h.Chat, Format: h.Format, Events: h.Events, Labels: h.Labels, Paths: h.Paths, Trunks: h.Trunks, Active: h.Active, Paused: h.Paused(), PausedAt: h.PausedAt,
 		PausedReason: h.PausedReason, Failures: h.Failures, SecretHint: h.SecretHint, CreatedAt: h.CreatedAt, BodyTemplate: h.Template}
 }
 
@@ -221,7 +225,7 @@ func (a *API) failHook(w http.ResponseWriter, err error) {
 	case errors.Is(err, webhooks.ErrQueueFull):
 		failCap(w, http.StatusTooManyRequests, "rate_limited", err.Error(),
 			capDetails{Resource: "webhook_pending_deliveries", Limit: webhooks.MaxPendingPerHook, RetryAfter: 60})
-	case errors.Is(err, webhooks.ErrName), errors.Is(err, webhooks.ErrURL), errors.Is(err, webhooks.ErrFormat), errors.Is(err, webhooks.ErrEvents), errors.Is(err, webhooks.ErrLabels), errors.Is(err, webhooks.ErrPaths),
+	case errors.Is(err, webhooks.ErrName), errors.Is(err, webhooks.ErrURL), errors.Is(err, webhooks.ErrFormat), errors.Is(err, webhooks.ErrEvents), errors.Is(err, webhooks.ErrLabels), errors.Is(err, webhooks.ErrPaths), errors.Is(err, webhooks.ErrTrunks),
 		errors.Is(err, webhooks.ErrTelegramToken), errors.Is(err, webhooks.ErrTelegramChat), errors.Is(err, webhooks.ErrTelegramURL), errors.Is(err, webhooks.ErrURLIsTelegram),
 		errors.Is(err, webhooks.ErrDailyScope), errors.Is(err, webhooks.ErrDailyHour), errors.Is(err, webhooks.ErrDailyZone):
 		failField(w, http.StatusUnprocessableEntity, "invalid", err.Error(), err)
@@ -265,7 +269,12 @@ func (a *API) webhookList(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	out := make([]webhookJSON, 0, len(list))
 	for _, h := range list {
-		out = append(out, webhookView(h))
+		j := webhookView(h)
+		if j.LastDelivery, err = a.lastDelivery(r.Context(), c, at, h); err != nil {
+			a.failHook(w, err)
+			return
+		}
+		out = append(out, j)
 	}
 	if pg, good := paginate(w, r, out, func(h webhookJSON) string { return h.ID }, seqKey); good {
 		ok(w, pg)
@@ -279,7 +288,9 @@ type webhookIn struct {
 	Events *[]string `json:"events,omitempty"`
 	Labels *[]string `json:"labels,omitempty"`
 	// Paths: archivos, carpetas/ o patrones; [] quita el filtro.
-	Paths  *[]string `json:"paths,omitempty"`
+	Paths *[]string `json:"paths,omitempty"`
+	// Trunks: nombres de tronco (principal, v1) o patrones (v*); [] quita el filtro.
+	Trunks *[]string `json:"trunks,omitempty"`
 	Active *bool     `json:"active,omitempty"`
 	// BodyTemplate: plantilla del cuerpo, solo con format json; "" la quita.
 	BodyTemplate *string `json:"body_template,omitempty"`
@@ -317,6 +328,9 @@ func (a *API) webhookCreate(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	if in.Paths != nil {
 		input.Paths = *in.Paths
+	}
+	if in.Trunks != nil {
+		input.Trunks = *in.Trunks
 	}
 	if !a.hookEvents(w, r, c, at, input.Events) {
 		return
@@ -397,7 +411,7 @@ func (a *API) webhookPatch(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusForbidden, "people_only", "El parte diario lleva cifras de los miembros a un chat: lo enciende una persona. Tú puedes apagarlo (`off: true`).")
 		return
 	}
-	next := webhooks.Input{Name: h.Name, URL: h.URL, Format: h.Format, Events: h.Events, Labels: h.Labels, Paths: h.Paths, Chat: h.Chat, Token: deref(in.Token), Template: h.Template}
+	next := webhooks.Input{Name: h.Name, URL: h.URL, Format: h.Format, Events: h.Events, Labels: h.Labels, Paths: h.Paths, Trunks: h.Trunks, Chat: h.Chat, Token: deref(in.Token), Template: h.Template}
 	if in.ChatID != nil {
 		next.Chat = *in.ChatID
 	}
@@ -424,6 +438,9 @@ func (a *API) webhookPatch(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	if in.Paths != nil {
 		next.Paths = *in.Paths
+	}
+	if in.Trunks != nil {
+		next.Trunks = *in.Trunks
 	}
 	// El parte se valida antes de cambiar nada: con el formato con el que va a quedar.
 	var daily *webhooks.Daily
@@ -520,6 +537,9 @@ type deliveryJSON struct {
 	Payload         json.RawMessage    `json:"payload,omitempty"`
 	ResponseExcerpt string             `json:"response_excerpt,omitempty"`
 	AttemptLog      []webhooks.Attempt `json:"attempt_log,omitempty"`
+	// Las del último intento; de la respuesta, las que pueden llevar credenciales van tapadas.
+	RequestHeaders  map[string]string `json:"request_headers,omitempty"`
+	ResponseHeaders map[string]string `json:"response_headers,omitempty"`
 }
 
 func deliveryView(d webhooks.Delivery, full bool) deliveryJSON {
@@ -530,6 +550,7 @@ func deliveryView(d webhooks.Delivery, full bool) deliveryJSON {
 	}
 	if full {
 		j.Payload, j.ResponseExcerpt, j.AttemptLog = d.Payload, d.ResponseExcerpt, d.Log
+		j.RequestHeaders, j.ResponseHeaders = d.Headers.Request, d.Headers.Response
 	}
 	return j
 }
@@ -553,7 +574,16 @@ func (a *API) deliveryList(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		cur = webhooks.Cursor{At: at, ID: id}
 	}
-	list, next, err := a.t.Webhooks.Deliveries(r.Context(), h.ID, cur, limit)
+	state := r.URL.Query().Get("state")
+	if !knownChoice(w, http.StatusUnprocessableEntity, "invalid", "state", state, webhooks.DeliveryStates) {
+		return
+	}
+	event := r.URL.Query().Get("event")
+	if event != "" && event != webhooks.Ping && (event == webhooks.Wildcard || !webhooks.KnownType(event)) {
+		knownChoice(w, http.StatusUnprocessableEntity, "invalid", "event", event, webhookEvents()[1:])
+		return
+	}
+	list, next, err := a.t.Webhooks.DeliveriesWhere(r.Context(), h.ID, webhooks.DeliveryFilter{State: state, Event: event}, cur, limit)
 	if err != nil {
 		a.failHook(w, err)
 		return

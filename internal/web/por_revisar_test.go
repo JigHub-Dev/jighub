@@ -4,9 +4,20 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+// filasConEstado: `.prop-fila` es una rejilla cuya primera columna es la del icono; sin él, el texto cae en ella y no se lee.
+func filasConEstado(t *testing.T, html string) {
+	t.Helper()
+	filas := strings.Count(html, `class="prop-fila"`)
+	conEstado := len(regexp.MustCompile(`class="prop-fila">\s*<div class="prop-estado">`).FindAllString(html, -1))
+	if filas == 0 || conEstado != filas {
+		t.Errorf("%d filas, %d con la columna del icono", filas, conEstado)
+	}
+}
 
 func TestPorRevisarEnLaWeb(t *testing.T) {
 	e := newVivoEnv(t)
@@ -31,6 +42,7 @@ func TestPorRevisarEnLaWeb(t *testing.T) {
 	if b := body(e.get(t, "/por-revisar?ver=pedida")); strings.Contains(b, "Cambio @1") {
 		t.Error("el filtro no filtra")
 	}
+	filasConEstado(t, b)
 	var proj string
 	if err := e.pool(t).QueryRow(context.Background(), `SELECT '/' || o.slug || '/' || p.slug FROM review_requests r JOIN projects p ON p.id = r.project_id JOIN organizations o ON o.id = p.org_id LIMIT 1`).Scan(&proj); err != nil {
 		t.Fatal(err)

@@ -38,6 +38,8 @@ func (a *API) auditLogRoutes() {
 	a.handle("GET /api/v1/instance/audit-log/export", a.need(a.instanceAuditLogExport))
 	a.handle("GET /api/v1/orgs/{org}/security-summary", a.need(a.securitySummary)) // estado_seguridad.go
 	a.handle("GET /api/v1/orgs/{org}/identity", a.need(a.identityStatus))          // identidad.go
+	a.handle("GET /api/v1/orgs/{org}/config-compare", a.need(a.configCompare))     // copiar_org.go
+	a.handle("GET /api/v1/orgs/{org}/contributions", a.need(a.orgContributions))   // contribuciones.go
 }
 
 func auditOut(r store.SearchAuditRow) auditEventJSON {

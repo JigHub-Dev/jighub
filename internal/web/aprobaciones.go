@@ -15,80 +15,49 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
-// ApprovalRow es una aprobación de zona con lo que hace falta para decidir.
-type ApprovalRow struct {
-	jigd.Approval
-	Trunk       string // donde espera; vacío es principal
-	At          time.Time
-	Mine        bool // el visitante es el autor o responde en persona por el agente: no puede decidirla
-	Withdraw    bool // es en parte suyo y puede escribir: puede retirarlo
-	Decided     bool
-	StateTxt    string
-	ZoneNames   []string
-	Matched     []string // rutas que dispararon la zona (hasta 12 por zona)
-	MoreMatched int
-	DecidedBy   string // quien decidió: la persona autenticada si la hay, si no quien lo declaró
-	DecidedAt   time.Time
-	Reason      string
-	Proposal    int  // la propuesta cuya unión retuvo jig: en ella se ve el contenido; 0 si no viene de ninguna
-	Visible     bool // jigd da el contenido de lo retenido (sin propuesta): se enlaza a sus cambios
-}
-
-// ApprovalsVM es el dato de la pantalla Aprobaciones.
-type ApprovalsVM struct {
-	Page
-	Pending    []ApprovalRow
-	Decided    []ApprovalRow
-	Counts     jigd.ApprovalCounts
-	Policy     *jigd.ApprovalPolicy
-	CanApprove bool
-	// Incomplete: no se pudieron leer las de los troncos que no son principal.
-	Incomplete bool
-	Outsider   bool
-	Result     string // aprobada | rechazada | retirada | ya | tarde | retirada-antes | motivo (tras decidir)
-}
-
-func (s *Server) approvals(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) approvals(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	vm, ok := s.approvalsVM(w, r, ref, u)
 	if ok {
-		s.render(w, r, http.StatusOK, approvalsPage(vm))
+		s.render(w, r, http.StatusOK, vrevision.ApprovalsPage(vm))
 	}
 }
 
-func (s *Server) approvalsFragment(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) approvalsFragment(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	vm, ok := s.approvalsVM(w, r, ref, u)
 	if ok {
-		s.render(w, r, http.StatusOK, approvalsLive(vm))
+		s.render(w, r, http.StatusOK, vrevision.ApprovalsLive(vm))
 	}
 }
 
-func (s *Server) approvalsVM(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (ApprovalsVM, bool) {
+func (s *Server) approvalsVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vrevision.ApprovalsVM, bool) {
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "aprobaciones", "Aprobaciones", Crumb{Label: "Aprobaciones"})
+	pg, err := s.projectPage(ctx, ref, u, "aprobaciones", "Aprobaciones", vbase.Crumb{Label: "Aprobaciones"})
 	if err != nil {
 		s.jigdFail(w, r, err)
-		return ApprovalsVM{}, false
+		return vrevision.ApprovalsVM{}, false
 	}
 	s.touch(ref)
 	p := ref.Project
-	vm := ApprovalsVM{Page: pg, Outsider: !s.isMember(ctx, ref.Project, u), Result: r.URL.Query().Get("r")}
+	vm := vrevision.ApprovalsVM{Page: pg, Outsider: !s.isMember(ctx, ref.Project, u), Result: r.URL.Query().Get("r")}
 	// Las aprobaciones de zona solo las ven los miembros (COMUNIDAD §7): un anónimo no ve ni cuántas hay.
 	if u == nil {
 		return vm, true
 	}
-	list, err := memo(s.cache, "approvals:"+jigKey(p), 3*time.Second, func() ([]jigd.Approval, error) { return s.jd.Approvals(ctx, p.JigdProject) })
+	list, err := memo(s.cache, "approvals:"+s.llave(ctx, p), 3*time.Second, func() ([]jigd.Approval, error) { return s.jd.Approvals(ctx, p.JigdProject) })
 	if err != nil {
 		s.jigdFail(w, r, err)
-		return ApprovalsVM{}, false
+		return vrevision.ApprovalsVM{}, false
 	}
-	if pol, err := memo(s.cache, "policy:"+scopeKey(ctx, p), 30*time.Second, func() (jigd.ApprovalPolicy, error) { return s.jd.ApprovalPolicy(ctx, p.JigdProject) }); err == nil {
+	if pol, err := memo(s.cache, "policy:"+s.ambito(ctx, p), 30*time.Second, func() (jigd.ApprovalPolicy, error) { return s.jd.ApprovalPolicy(ctx, p.JigdProject) }); err == nil {
 		vm.Policy = &pol
 	}
 	actor := actorOf(u)
 	vm.CanApprove = actor.IsHuman() && s.authz.Can(ctx, actor, authz.ProjectApprove, authz.ProjectRes(p))
-	others, err := memo(s.cache, "approvals:"+jigKey(p)+":otros", 3*time.Second, func() ([]approvals.Held, error) { return approvals.Others(ctx, s.jd, p.JigdProject) })
+	others, err := memo(s.cache, "approvals:"+s.llave(ctx, p)+":otros", 3*time.Second, func() ([]approvals.Held, error) { return approvals.Others(ctx, s.jd, p.JigdProject) })
 	if err != nil {
 		s.logErr(r, err)
 		vm.Incomplete = true
@@ -114,7 +83,7 @@ func (s *Server) approvalsVM(w http.ResponseWriter, r *http.Request, ref Project
 			vm.Counts.Pending++
 			vm.Pending = append(vm.Pending, row)
 		default:
-			row.fillDecision()
+			row.FillDecision()
 			if a.State == "approved" || a.State == "landed" {
 				vm.Counts.Approved++
 			} else {
@@ -145,15 +114,12 @@ func (s *Server) approvalsVM(w http.ResponseWriter, r *http.Request, ref Project
 			}
 		}
 	}
-	rowMotive := func(r *ApprovalRow) *string { return &r.Motive }
+	rowMotive := func(r *vrevision.ApprovalRow) *string { return &r.Motive }
 	s.titleMotives(ctx, p.ID, append(motiveFields(vm.Pending, rowMotive), motiveFields(vm.Decided, rowMotive)...)...)
 	sort.SliceStable(vm.Pending, func(i, j int) bool { return vm.Pending[i].At.Before(vm.Pending[j].At) })
 	sort.SliceStable(vm.Decided, func(i, j int) bool { return vm.Decided[i].At.After(vm.Decided[j].At) })
 	return vm, true
 }
-
-// Key distingue la fila entre troncos: cada uno tiene su A1.
-func (row ApprovalRow) Key() string { return approvals.Subject(row.Trunk, row.ID) }
 
 // taskRef es el identificador que jig pone al final de la tarea de un land retenido; a quien mira no le dice nada.
 var taskRef = regexp.MustCompile(` \[\d{10,}-\d+\]$`)
@@ -161,9 +127,9 @@ var taskRef = regexp.MustCompile(` \[\d{10,}-\d+\]$`)
 func taskShown(task string) string { return taskRef.ReplaceAllString(task, "") }
 
 // approvalRowOf arma lo de una aprobación que no depende de quien mira: fecha, zonas y rutas que la dispararon.
-func approvalRowOf(a jigd.Approval) ApprovalRow {
+func approvalRowOf(a jigd.Approval) vrevision.ApprovalRow {
 	a.Task = taskShown(a.Task)
-	row := ApprovalRow{Approval: a}
+	row := vrevision.ApprovalRow{Approval: a}
 	if a.CreatedMs > 0 {
 		row.At = time.UnixMilli(a.CreatedMs)
 	}
@@ -175,42 +141,10 @@ func approvalRowOf(a jigd.Approval) ApprovalRow {
 	return row
 }
 
-// fillDecision completa lo de una aprobación ya decidida: el estado en palabras, quién decidió, cuándo y con qué motivo.
-func (row *ApprovalRow) fillDecision() {
-	row.Decided = true
-	row.StateTxt = stateTxt(row.State, row.Tx)
-	if d := row.Decision; d != nil {
-		row.DecidedBy, row.Reason = firstNonEmpty(d.Human, d.By), d.Reason
-		if approvals.Withdrawn(row.Approval) {
-			row.StateTxt, row.Reason = "retirada", ""
-		}
-		if d.Time > 0 {
-			row.DecidedAt = time.UnixMilli(d.Time)
-		}
-	}
-}
-
-func stateTxt(s string, tx *uint64) string {
-	switch strings.ToLower(s) {
-	case "approved":
-		return "aprobada, entrando"
-	case "landed":
-		if tx != nil {
-			return "aprobada, entró como @" + strconv.FormatUint(*tx, 10)
-		}
-		return "aprobada, entró"
-	case "rejected":
-		return "rechazada"
-	case "blocked":
-		return "bloqueada"
-	}
-	return s
-}
-
 // decideApproval aprueba o rechaza una aprobación de zona. La regla (persona con permiso de aprobar, ni autora ni responsable,
 // estado fresco de jigd, auditoría) está en internal/approvals, la misma que usa la API.
-func (s *Server) decideApproval(approve bool) func(http.ResponseWriter, *http.Request, ProjectRef, *store.User) {
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) decideApproval(approve bool) func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 		if u == nil {
 			s.toLogin(w, r)
 			return
@@ -230,13 +164,13 @@ func (s *Server) decideApproval(approve bool) func(http.ResponseWriter, *http.Re
 		case errors.Is(err, approvals.ErrForbidden):
 			s.fail(w, r, http.StatusForbidden, "No puedes decidir esta aprobación", "Las aprobaciones de zona las decide una persona con permiso de aprobar en el proyecto.")
 		case errors.Is(err, approvals.ErrOwnChange):
-			s.fail(w, r, http.StatusForbidden, "No puedes decidir tu propio cambio", capitalize(err.Error())+".")
+			s.fail(w, r, http.StatusForbidden, "No puedes decidir tu propio cambio", vbase.Capitalize(err.Error())+".")
 		case stale != nil:
-			s.fail(w, r, http.StatusConflict, "No entró al tronco", capitalize(err.Error())+".")
+			s.fail(w, r, http.StatusConflict, "No entró al tronco", vbase.Capitalize(err.Error())+".")
 		case errors.Is(err, approvals.ErrBusy):
-			s.fail(w, r, http.StatusConflict, "Prueba otra vez", capitalize(err.Error())+".")
+			s.fail(w, r, http.StatusConflict, "Prueba otra vez", vbase.Capitalize(err.Error())+".")
 		case errors.Is(err, approvals.ErrTrunkClosed):
-			s.fail(w, r, http.StatusConflict, "Ese tronco ya está cerrado", capitalize(err.Error())+".")
+			s.fail(w, r, http.StatusConflict, "Ese tronco ya está cerrado", vbase.Capitalize(err.Error())+".")
 		case errors.Is(err, approvals.ErrReason):
 			http.Redirect(w, r, back+"?r=motivo", http.StatusSeeOther)
 		case errors.Is(err, approvals.ErrWithdrawn):
@@ -255,7 +189,7 @@ func (s *Server) decideApproval(approve bool) func(http.ResponseWriter, *http.Re
 
 // withdrawApproval retira lo retenido, para desatascarlo. Quién puede está en
 // internal/approvals. El campo `propuesta` devuelve a la página de esa propuesta.
-func (s *Server) withdrawApproval(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) withdrawApproval(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -265,7 +199,7 @@ func (s *Server) withdrawApproval(w http.ResponseWriter, r *http.Request, ref Pr
 
 // withdrawProposal es «Retirar esta versión» desde la propuesta: la ruta no lleva el número de la aprobación, que quien no es
 // miembro no ve (authz.MembersOnly).
-func (s *Server) withdrawProposal(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) withdrawProposal(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -278,7 +212,7 @@ func (s *Server) withdrawProposal(w http.ResponseWriter, r *http.Request, ref Pr
 }
 
 // withdraw retira la aprobación id y vuelve a la propuesta n o, con 0, a «Aprobaciones».
-func (s *Server) withdraw(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, id string, n int) {
+func (s *Server) withdraw(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, id string, n int) {
 	back := ref.Base() + "/aprobaciones"
 	if n > 0 {
 		back = ref.Base() + "/propuestas/" + strconv.Itoa(n)
@@ -291,10 +225,10 @@ func (s *Server) withdraw(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	res, err := svc.Withdraw(ctx, actorOf(u), ref.Project, id, clientIP(r))
 	switch {
 	case errors.Is(err, approvals.ErrNotYours):
-		s.fail(w, r, http.StatusForbidden, "No puedes retirar este cambio", capitalize(err.Error())+".")
+		s.fail(w, r, http.StatusForbidden, "No puedes retirar este cambio", vbase.Capitalize(err.Error())+".")
 		return
 	case errors.Is(err, approvals.ErrTrunkClosed):
-		s.fail(w, r, http.StatusConflict, "Ese tronco ya está cerrado", capitalize(err.Error())+".")
+		s.fail(w, r, http.StatusConflict, "Ese tronco ya está cerrado", vbase.Capitalize(err.Error())+".")
 		return
 	case errors.Is(err, approvals.ErrDecided):
 		if n > 0 {

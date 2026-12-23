@@ -9,6 +9,7 @@ import (
 	"jighub/internal/obs"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -16,12 +17,12 @@ func init() {
 		if s.wiki == nil {
 			return
 		}
-		p.HandleFunc("GET /{org}/{proj}/wiki/-/descargar", sinCopia(s.projectBearer(s.wikiDownload(newWindowLimiter(csvPerMinute, time.Minute)))))
+		p.HandleFunc("GET /{org}/{proj}/wiki/-/descargar", sinCopia(s.projectBearer(s.wikiDownload(newWindowLimiter(vbase.CsvPerMinute, time.Minute)))))
 	})
 }
 
-func (s *Server) wikiDownload(lim *windowLimiter) func(http.ResponseWriter, *http.Request, ProjectRef, *store.User) {
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiDownload(lim *windowLimiter) func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 		ctx, who := r.Context(), wikiWho(u)
 		key := clientIP(r)
 		if u != nil {

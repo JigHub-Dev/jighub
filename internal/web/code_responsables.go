@@ -13,16 +13,11 @@ import (
 	"jighub/internal/codeowners"
 	"jighub/internal/duenos"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
-// FileOwners es lo que la cabecera de un archivo dice de sus responsables.
-type FileOwners struct {
-	Names string // «@ana, @acme/web»
-	Rule  string // qué regla lo decidió
-}
-
 // fileOwners es nil si CODEOWNERS no existe, no se leyó entero o no da responsable a la ruta.
-func (s *Server) fileOwners(ctx context.Context, org store.Organization, p store.Project, tx uint64, rel string) *FileOwners {
+func (s *Server) fileOwners(ctx context.Context, org store.Organization, p store.Project, tx uint64, rel string) *vbase.FileOwners {
 	f := s.codeownersOf(ctx, p, tx)
 	if f == nil || f.Cut {
 		return nil
@@ -39,7 +34,7 @@ func (s *Server) fileOwners(ctx context.Context, org store.Organization, p store
 	for _, g := range s.currentOwners(ctx, org, groups) {
 		names = append(names, "@"+g.Owner)
 	}
-	return &FileOwners{Names: strings.Join(names, ", "), Rule: "CODEOWNERS, línea " + strconv.Itoa(rule.Line) + ": " + rule.Pattern}
+	return &vbase.FileOwners{Names: strings.Join(names, ", "), Rule: "CODEOWNERS, línea " + strconv.Itoa(rule.Line) + ": " + rule.Pattern}
 }
 
 // maxIdleRules son las reglas que no deciden nada que se listan en el aviso.

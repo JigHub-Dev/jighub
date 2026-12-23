@@ -13,6 +13,8 @@ import (
 	"jighub/internal/boards"
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // Edición en bloque desde un tablero (docs/TABLEROS.md, «Cambiar varios a la vez»). El cambio lo hace boards.Service.BulkEdit,
@@ -21,22 +23,12 @@ import (
 // bulkOptionProjects son los proyectos de los que se leen sugerencias para los valores; con más, se escribe a mano.
 const bulkOptionProjects = 20
 
-// tbBulkVM es lo que la barra de «cambiar los marcados» necesita.
-type tbBulkVM struct {
-	Back string
-	// Issues: entre los ítems a la vista hay issues de un proyecto donde quien mira puede cambiarlos.
-	Issues     bool
-	Labels     []string
-	Milestones []string
-	People     []string
-}
-
 // boardBulk arma la barra, o nil si no se puede marcar: sin permiso, tablero cerrado, sin ítems o en el cronograma.
-func (s *Server) boardBulk(ctx context.Context, c *boardCtx, layout string, items []boards.Item, back string) *tbBulkVM {
+func (s *Server) boardBulk(ctx context.Context, c *boardCtx, layout string, items []boards.Item, back string) *vtrabajo.TbBulkVM {
 	if !c.Edit || c.Board.Closed() || len(items) == 0 || layout == boards.LayoutRoadmap {
 		return nil
 	}
-	vm := &tbBulkVM{Back: back}
+	vm := &vtrabajo.TbBulkVM{Back: back}
 	present := map[uuid.UUID]bool{}
 	for _, it := range items {
 		if !it.Draft {
@@ -116,7 +108,7 @@ func (s *Server) itemsBulk(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 		return
 	}
 	for _, i := range out.Issues { // las páginas abiertas de esos issues se enteran
-		s.pulse(ProjectRef{Org: c.Org, Project: store.Project{ID: i.ProjectID}}, "conversacion:issue", uint64(i.Number))
+		s.pulse(vbase.ProjectRef{Org: c.Org, Project: store.Project{ID: i.ProjectID}}, "conversacion:issue", uint64(i.Number))
 	}
 	kind := "ok"
 	if len(out.Failed) > 0 || out.Done == 0 {

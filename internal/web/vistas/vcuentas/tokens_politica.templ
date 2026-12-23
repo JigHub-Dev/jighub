@@ -1,0 +1,61 @@
+package vcuentas
+
+import "jighub/internal/web/ui"
+
+// orgAgentTokens es la sección de Seguridad con los accesos de agente (tokens, aplicaciones y sesiones de jig) que no pasaron por lo que se exige. Solo
+// se pinta con alguna política encendida.
+templ orgAgentTokens(vm OrgSecurityVM) {
+	<section class="seccion" id="tokens-agente" aria-labelledby="tokens-agente-t">
+		<h2 id="tokens-agente-t">Accesos de agente que no cumplen</h2>
+		if len(vm.AgentTokens) == 0 {
+			<p class="mut">No hay accesos de agente que incumplan lo que exige la organización.</p>
+		} else {
+			<p class="mut">El SSO y los dos pasos rigen cada vez que se usa un token o una sesión de un agente de organización: estos ya no entran (lo que jig ya tenía vale 5 minutos como mucho). Volverían a entrar si apagas la exigencia; quitarles el acceso lo impide, solo en { vm.Org.Name }, y no se deshace.</p>
+			<ul class="filas" role="list">
+				for _, t := range vm.AgentTokens {
+					<li class="fila">
+						<div class="fila-id">
+							@ui.AvatarCuenta(t.Agent, true)
+							<div>
+								<b>{ t.AgentName }</b>
+								<small><span class="mono">{ "@" + t.Agent }</span> · { agentTokenResponsible(t, vm.Org.Name) }</small>
+								<small>
+									if t.Name != "" && t.Session {
+										Sesión «{ t.Name }».
+									} else if t.Name != "" && t.CI {
+										Política de CI «{ t.Name }».
+									} else if t.Name != "" {
+										Token «{ t.Name }».
+									}
+									{ agentTokenWhy(t) }
+								</small>
+							</div>
+						</div>
+						<div class="fila-datos">
+							<span>
+								if t.LastUsed.IsZero() {
+									Sin usar
+								} else {
+									Último uso
+									@ui.TimeEl(t.LastUsed)
+								}
+							</span>
+						</div>
+						<div class="fila-acciones">
+							@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/seguridad/tokens-agente/" + t.ID.String() + "/quitar"}) {
+								@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Quitar acceso", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": agentTokenButton(t), "hx-confirm": "@" + t.Agent + " no volverá a entrar en " + vm.Org.Name + " con este acceso. No se deshace. ¿Quitar el acceso?"}})
+							}
+						</div>
+					</li>
+				}
+			</ul>
+			if len(vm.AgentTokens) > 1 {
+				@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/seguridad/tokens-agente/quitar-todos"}) {
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Quitar el acceso a todos", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Ninguno de estos accesos volverá a entrar en " + vm.Org.Name + ". No se deshace. ¿Quitar el acceso a todos?"}})
+					</div>
+				}
+			}
+		}
+	</section>
+}

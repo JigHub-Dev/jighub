@@ -14,25 +14,19 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		g.HandleFunc("GET /orgs/{org}/redes", s.acct(s.orgNetworks))
-		g.HandleFunc("POST /orgs/{org}/redes", s.acct(s.orgNetworksSave))
-		g.HandleFunc("POST /admin/organizaciones/{org}/redes/quitar", s.adminOnly(s.adminNetworksRemove))
+		g.HandleFunc("POST /orgs/{org}/redes", s.acct(s.fresh(s.orgNetworksSave)))
+		g.HandleFunc("POST /admin/organizaciones/{org}/redes/quitar", s.adminOnly(s.fresh(s.adminNetworksRemove)))
 	})
-	auditLabels[audit.OrgNetworksChanged] = "Cambió las redes permitidas de la organización"
-	auditLabels[audit.OrgNetworksRemovedByAdmin] = "Quitó el límite de redes desde la administración"
-	auditLabels[audit.OrgNetworksRejected] = "Intento desde fuera de las redes permitidas"
-}
-
-// OrgNetworksVM es la pestaña «Redes».
-type OrgNetworksVM struct {
-	OrgVM
-	Text  string // los rangos guardados, uno por línea
-	Count int
-	Addr  string // la dirección de quien mira
+	vbase.AuditLabels[audit.OrgNetworksChanged] = "Cambió las redes permitidas de la organización"
+	vbase.AuditLabels[audit.OrgNetworksRemovedByAdmin] = "Quitó el límite de redes desde la administración"
+	vbase.AuditLabels[audit.OrgNetworksRejected] = "Intento desde fuera de las redes permitidas"
 }
 
 func (s *Server) loadOrgNetworks(w http.ResponseWriter, r *http.Request, c accounts.Caller) (store.Organization, bool) {
@@ -58,7 +52,7 @@ func (s *Server) orgNetworks(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	role, _ := s.authz.OrgRole(ctx, c.Actor, org.ID)
 	base := s.orgBase(w, r, u, c, org, role, "redes", "Redes")
-	s.render(w, r, http.StatusOK, orgNetworksPage(OrgNetworksVM{OrgVM: base, Text: strings.Join(list, "\n"), Count: len(list), Addr: authz.ParseClientAddr(clientIP(r)).String()}))
+	s.render(w, r, http.StatusOK, vcomunidad.OrgNetworksPage(vcomunidad.OrgNetworksVM{OrgVM: base, Text: strings.Join(list, "\n"), Count: len(list), Addr: authz.ParseClientAddr(clientIP(r)).String()}))
 }
 
 func (s *Server) orgNetworksSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

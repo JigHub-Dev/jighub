@@ -11,6 +11,7 @@ import (
 
 	"jighub/internal/claves"
 	"jighub/internal/index"
+	"jighub/internal/mensaje"
 	"jighub/internal/store"
 )
 
@@ -59,7 +60,7 @@ func (a *API) addLastChanges(ctx context.Context, p store.Project, entries []ent
 	}
 	byTx := make(map[uint64]*entryChangeJSON, len(recs))
 	for _, r := range recs {
-		c := &entryChangeJSON{Tx: uint64(r.Tx), Kind: r.Kind, Agent: r.Agent, Motive: firstRunes(claves.Redact(r.Motive), maxEntryMotive)}
+		c := &entryChangeJSON{Tx: uint64(r.Tx), Kind: r.Kind, Agent: r.Agent, Motive: firstRunes(claves.Redact(mensaje.Titulo(r.Motive)), maxEntryMotive)}
 		if r.Human != nil {
 			c.Human = *r.Human
 		}

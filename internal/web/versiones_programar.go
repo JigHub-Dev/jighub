@@ -23,17 +23,18 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
 	flashTexts["version-programada"] = [2]string{"ok", "Quedó programada: se publica sola a esa hora si para entonces todavía puedes publicarla."}
 	flashTexts["version-desprogramada"] = [2]string{"ok", "Se canceló la publicación programada."}
-	auditLabels["release.schedule"] = "Programó la publicación de una versión"
-	auditLabels["release.unschedule"] = "Canceló la publicación programada de una versión"
+	vbase.AuditLabels["release.schedule"] = "Programó la publicación de una versión"
+	vbase.AuditLabels["release.unschedule"] = "Canceló la publicación programada de una versión"
 }
 
 // relSchedule pone o quita la hora de un borrador (`POST /{org}/{proj}/versiones/{tag}/programar`).
-func (s *Server) relSchedule(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) relSchedule(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	tag := r.PathValue("tag")
 	cancel := r.FormValue("cancelar") == "1"
@@ -41,7 +42,7 @@ func (s *Server) relSchedule(w http.ResponseWriter, r *http.Request, ref Project
 	if cancel {
 		_, err = s.rels.Unschedule(ctx, ref.Project, trunkActor(u), tag)
 	} else {
-		at, bad := time.Parse(announceInput, r.FormValue("hora"))
+		at, bad := time.Parse(vbase.AnnounceInput, r.FormValue("hora"))
 		if bad != nil {
 			s.relRender(w, r, ref, &u, "Pon la fecha y la hora en que se publica (UTC).", http.StatusUnprocessableEntity)
 			return
@@ -127,7 +128,7 @@ func (s *Server) publishDue(ctx context.Context, d releases.Due) error {
 	if s.auth.EnterpriseAdminOnly {
 		ctx = authz.OnlyAdminEnterprise(ctx)
 	}
-	ref := ProjectRef{Org: org, Project: p}
+	ref := vbase.ProjectRef{Org: org, Project: p}
 	ctx, u, why, err := s.scheduledAs(ctx, ref, d.With)
 	if err != nil {
 		return err
@@ -164,7 +165,7 @@ func (s *Server) publishDue(ctx context.Context, d releases.Due) error {
 
 // scheduledAs es quien programó tal como puede actuar ahora: con su token o su sesión si lo pidió con uno. why dice por qué ya
 // no puede publicar.
-func (s *Server) scheduledAs(ctx context.Context, ref ProjectRef, with releases.ScheduledWith) (context.Context, store.User, string, error) {
+func (s *Server) scheduledAs(ctx context.Context, ref vbase.ProjectRef, with releases.ScheduledWith) (context.Context, store.User, string, error) {
 	u, err := s.q.GetUser(ctx, with.By)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -236,16 +237,16 @@ func (s *Server) scheduledAs(ctx context.Context, ref ProjectRef, with releases.
 }
 
 // dropScheduled quita la hora, guarda el motivo en el borrador y avisa a quien lo programó (o a quien responde por el agente).
-func (s *Server) dropScheduled(ctx context.Context, ref ProjectRef, d releases.Due, u store.User, why string) error {
+func (s *Server) dropScheduled(ctx context.Context, ref vbase.ProjectRef, d releases.Due, u store.User, why string) error {
 	if err := s.rels.GiveUp(ctx, d, why); err != nil {
 		return err
 	}
-	s.tellScheduler(ctx, ref, u, d.Tag, "No se publicó la versión "+d.Tag, capitalize(why)+".", fmt.Sprintf("version-programada:%s:%d", d.ID, d.At.Unix()))
+	s.tellScheduler(ctx, ref, u, d.Tag, "No se publicó la versión "+d.Tag, vbase.Capitalize(why)+".", fmt.Sprintf("version-programada:%s:%d", d.ID, d.At.Unix()))
 	return nil
 }
 
 // tellScheduler avisa de lo que pasó a la hora a quien lo programó (o a quien responde por el agente).
-func (s *Server) tellScheduler(ctx context.Context, ref ProjectRef, u store.User, tag, title, body, key string) {
+func (s *Server) tellScheduler(ctx context.Context, ref vbase.ProjectRef, u store.User, tag, title, body, key string) {
 	if u.ID == uuid.Nil || s.vivo.hub == nil {
 		return
 	}

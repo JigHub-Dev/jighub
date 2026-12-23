@@ -12,29 +12,15 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Recados en la web (docs/diseno/RECADOS.md): desde el enjambre o el informe de un agente, una persona le dice algo a uno que
 // está trabajando y ve si le llegó y si acusó. Los formularios piden una persona con sesión, como las notas: con un token se
 // manda por la API, que pide el permiso marcado.
 
-// ErrandsVM es el dato de la página «Recados a agentes».
-type ErrandsVM struct {
-	Page
-	Base    string // /org/proyecto
-	Rows    []ErrandRow
-	Agent   string // a quién viene puesto el formulario
-	CanSend bool
-}
-
-// ErrandRow es un recado y en qué está.
-type ErrandRow struct {
-	issues.Errand
-	State string
-}
-
 // errandWebPerson dice si quien mira puede mandar y retirar desde la web. A quién, lo dice su relación con cada agente.
-func (s *Server) errandWebPerson(ctx context.Context, ref ProjectRef, u *store.User) bool {
+func (s *Server) errandWebPerson(ctx context.Context, ref vbase.ProjectRef, u *store.User) bool {
 	if u == nil || u.Kind == "agent" {
 		return false
 	}
@@ -44,13 +30,13 @@ func (s *Server) errandWebPerson(ctx context.Context, ref ProjectRef, u *store.U
 	return s.isMember(ctx, ref.Project, u)
 }
 
-func (s *Server) errandsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) errandsPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	if u == nil || u.Kind == "agent" || !s.isMember(ctx, ref.Project, u) {
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "enjambre", "Recados a agentes", Crumb{Label: "Enjambre", Href: ref.Base() + "/enjambre"}, Crumb{Label: "Recados"})
+	pg, err := s.dbPage(ctx, ref, u, "enjambre", "Recados a agentes", vbase.Crumb{Label: "Enjambre", Href: ref.Base() + "/enjambre"}, vbase.Crumb{Label: "Recados"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -63,16 +49,16 @@ func (s *Server) errandsPage(w http.ResponseWriter, r *http.Request, ref Project
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los recados", err.Error())
 		return
 	}
-	vm := ErrandsVM{Page: pg, Base: ref.Base(), Agent: r.URL.Query().Get("agente"), CanSend: s.errandWebPerson(ctx, ref, u)}
+	vm := vbase.ErrandsVM{Page: pg, Base: ref.Base(), Agent: r.URL.Query().Get("agente"), CanSend: s.errandWebPerson(ctx, ref, u)}
 	now := s.issues.Now()
 	for _, e := range list {
-		vm.Rows = append(vm.Rows, ErrandRow{Errand: e, State: e.State(now)})
+		vm.Rows = append(vm.Rows, vbase.ErrandRow{Errand: e, State: e.State(now)})
 	}
-	s.render(w, r, http.StatusOK, errandsView(vm))
+	s.render(w, r, http.StatusOK, vbase.ErrandsView(vm))
 }
 
 // errandDone vuelve a la página con lo que pasó.
-func (s *Server) errandDone(w http.ResponseWriter, r *http.Request, ref ProjectRef, code string, err error) {
+func (s *Server) errandDone(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, code string, err error) {
 	switch {
 	case errors.Is(err, issues.ErrErrandText):
 		code = "recado-texto"
@@ -98,7 +84,7 @@ func (s *Server) errandDone(w http.ResponseWriter, r *http.Request, ref ProjectR
 }
 
 // errandReturn vuelve a donde estaba el formulario. «Me toca revisar» no cuelga del proyecto y lleva su propio aviso.
-func (s *Server) errandReturn(w http.ResponseWriter, r *http.Request, ref ProjectRef, code string) {
+func (s *Server) errandReturn(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, code string) {
 	to := r.FormValue("volver")
 	if to != "/por-revisar" && !strings.HasPrefix(to, "/por-revisar?") || strings.ContainsAny(to, "\r\n") {
 		s.done(w, r, ref, code, "")
@@ -112,7 +98,7 @@ func (s *Server) errandReturn(w http.ResponseWriter, r *http.Request, ref Projec
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
-func (s *Server) errandCreate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) errandCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	if !s.errandWebPerson(ctx, ref, &u) {
 		s.errandReturn(w, r, ref, "nopuedes")
@@ -141,7 +127,7 @@ func (s *Server) errandCreate(w http.ResponseWriter, r *http.Request, ref Projec
 	s.errandDone(w, r, ref, "recado-mandado", err)
 }
 
-func (s *Server) errandRetract(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) errandRetract(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {

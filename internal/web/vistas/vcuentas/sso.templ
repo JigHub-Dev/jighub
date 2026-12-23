@@ -1,0 +1,453 @@
+package vcuentas
+
+import (
+	"jighub/internal/accounts"
+	"jighub/internal/store"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ SsoFindPage(vm SSOFindVM) {
+	@vbase.AuthLayout(vm.Title) {
+		<h1>Entrar con inicio de sesión único</h1>
+		<p class="mut">Escribe tu correo de trabajo. Buscamos la organización que verificó tu dominio y te llevamos al proveedor de identidad de tu empresa.</p>
+		@ui.SignInNotice()
+		if vm.Notice != "" {
+			@ui.Flash(vm.NoticeKind, vm.Notice)
+		}
+		@ui.Form(ui.FormProps{Action: "/sso/entrar", Attrs: templ.Attributes{"hx-boost": "false"}}) {
+			@ui.TextInput(ui.FieldProps{ID: "correo", Name: "correo", Label: "Correo de trabajo", Type: "email", Value: vm.Email, Placeholder: "ana@empresa.com", Autocomplete: "username", Required: true, AutoFocus: true})
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Continuar", Icon: "log-in", Type: "submit"})
+			</div>
+		}
+		<p class="mut acceso-pie"><a href="/entrar">Usar otra forma de entrar</a></p>
+	}
+}
+
+templ SsoLinkPage(vm SSOLinkVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>¿Vincular tu cuenta con { vm.Who() }?</h1>
+					<p>Estás en jighub como <b>{ vm.Account.DisplayName }</b> ({ "@" + vm.Account.Handle }).</p>
+				</div>
+			</header>
+			@ui.Flash("aviso", "Si vinculas, quien administra el acceso de "+vm.Who()+" podrá entrar en tu cuenta.")
+			<p>
+				Su proveedor de identidad podrá abrir sesión como tú en esa organización. En una instalación de una sola empresa, esa sesión abre tu cuenta entera.
+				if vm.AsksFirst {
+					Si todavía no eres miembro, vincular no te suma: después te preguntamos si quieres entrar y con qué rol.
+				} else {
+					Si todavía no eres miembro, te sumamos a ella.
+				}
+			</p>
+			<p class="mut">Vincula solo si querías entrar con esa organización. Si llegaste por un enlace que no esperabas, cancela: todavía no se ha vinculado nada.</p>
+			@ui.Form(ui.FormProps{Action: vm.Action, Attrs: templ.Attributes{"hx-boost": "false"}}) {
+				<input type="hidden" name="cuenta" value={ vm.Account.ID.String() }/>
+				if vm.Email != "" {
+					<input type="hidden" name="correo" value={ vm.Email }/>
+					<input type="hidden" name="vincular" value="si"/>
+				}
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Vincular y continuar", Icon: "link", Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Cancelar", Href: "/ajustes/seguridad"})
+				</div>
+			}
+		</div>
+	}
+}
+
+templ SsoWallPage(vm SSOWallVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<div class="vacio vacio-error dp-muro" role="alert">
+				@ui.Icon("shield-check")
+				<h2>Esta organización exige inicio de sesión único</h2>
+				<p>Para abrir lo de { vm.Org.Name } tu sesión tiene que venir del inicio de sesión único de la organización. Entra con el proveedor de tu empresa; vuelves aquí y no pierdes nada de lo que tenías abierto.</p>
+				<div class="acciones">
+					@ssoEnterButton(vm.Org, "primario")
+				</div>
+				<p class="mut">Tus tokens no dependen de esta sesión: se autorizan una vez en <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/autorizaciones") }>tus tokens en la organización</a>.</p>
+				if vm.CanTurnOff {
+					<p class="mut">Eres dueño de la organización: también puedes <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad/sso") }>cambiar la política</a>.</p>
+				}
+			</div>
+		</div>
+	}
+}
+
+templ SsoSettingsPage(vm SSOSettingsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@vbase.OrgHeader(vm.OrgVM, "Inicio de sesión único", "Que las personas entren con el proveedor de identidad de tu empresa.")
+			<p class="sso-vuelta"><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad") }>Seguridad</a> · Inicio de sesión único ({ ssoProtoLabel(vm.Protocol) })</p>
+			@ssoExpiryNotices(vm.State.Expiries)
+			@ssoDomains(vm)
+			if vm.State.Connection == nil {
+				@ssoProtocolChoice(vm)
+			}
+			if vm.Protocol == "saml" {
+				@samlConnection(vm)
+			} else {
+				@ssoConnection(vm)
+			}
+			if vm.State.Connection != nil {
+				if vm.Protocol == "saml" {
+					@samlSPCert(vm)
+				}
+				@ssoEntryLink(vm)
+				@ssoActivation(vm)
+				@ssoRequired(vm)
+				@ssoGroupRules(vm)
+				@ssoPeople(vm)
+			}
+			if len(vm.State.Failures) > 0 {
+				@ssoFailureList(vm.State.Failures)
+			}
+		</div>
+	}
+}
+
+templ ssoDomains(vm SSOSettingsVM) {
+	<section class="seccion" aria-labelledby="sso-dom-t">
+		<h2 id="sso-dom-t">Dominios</h2>
+		<p class="mut">Solo los correos de un dominio verificado pueden entrar por esta conexión. Para demostrar que el dominio es tuyo, publica un registro TXT en su DNS.</p>
+		if len(vm.State.Domains) > 0 {
+			<ul class="filas" role="list">
+				for _, d := range vm.State.Domains {
+					<li class="fila">
+						<div class="fila-id">
+							<div>
+								<b class="mono">{ d.Domain }</b>
+							</div>
+						</div>
+						<div class="fila-datos">
+							if d.VerifiedAt.Valid {
+								@ui.Pill("ok", "Verificado")
+							} else {
+								@ui.Pill("aviso", "Pendiente")
+							}
+						</div>
+						<div class="fila-acciones">
+							if !d.VerifiedAt.Valid {
+								@ui.Form(ui.FormProps{Action: ssoBaseOf(vm) + "/dominios/" + d.ID.String() + "/verificar"}) {
+									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Verificar", Icon: "refresh-cw", Type: "submit", Small: true})
+								}
+							}
+							@ui.Form(ui.FormProps{Action: ssoBaseOf(vm) + "/dominios/" + d.ID.String() + "/quitar"}) {
+								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar", Type: "submit", Small: true, Attrs: templ.Attributes{"hx-confirm": "¿Quitar " + d.Domain + "? Si la conexión lo admitía, deja de admitirlo."}})
+							}
+						</div>
+						if !d.VerifiedAt.Valid {
+							@ssoChallenge(accounts.ChallengeOf(d), d.LastCheckError)
+						}
+					</li>
+				}
+			</ul>
+		} else {
+			@ui.EmptyState("Todavía no hay dominios", "Añade el dominio de tus correos de trabajo, por ejemplo empresa.com.", nil)
+		}
+		@ui.Form(ui.FormProps{Action: ssoBaseOf(vm) + "/dominios"}) {
+			<div class="en-linea">
+				@ui.TextInput(ui.FieldProps{ID: "sso-dominio", Name: "dominio", Label: "Añadir un dominio", Placeholder: "empresa.com", Value: vm.Domain, Required: true})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Añadir dominio", Icon: "plus", Type: "submit"})
+			</div>
+		}
+	</section>
+}
+
+templ ssoChallenge(ch accounts.DomainChallenge, lastError string) {
+	<div class="sso-reto">
+		<p>Crea este registro TXT en el DNS del dominio y pulsa «Verificar». El DNS puede tardar unos minutos.</p>
+		<dl class="sso-reto-datos">
+			<div>
+				<dt>Nombre</dt>
+				<dd><code>{ ch.Host }</code></dd>
+			</div>
+			<div>
+				<dt>Tipo</dt>
+				<dd><code>TXT</code></dd>
+			</div>
+			<div>
+				<dt>Valor</dt>
+				<dd><code>{ ch.Value }</code></dd>
+			</div>
+		</dl>
+		if lastError != "" {
+			<p class="mut">{ lastError }</p>
+		}
+	</div>
+}
+
+templ ssoEntryLink(vm SSOSettingsVM) {
+	<section class="seccion" aria-labelledby="sso-ent-t">
+		<h2 id="sso-ent-t">Dirección de entrada</h2>
+		<p class="mut">Compártela con tu equipo o ponla como acceso en tu proveedor. Abre la entrada aunque la organización sea privada, así que no la publiques. La dirección no lleva el nombre de la organización.</p>
+		@vbase.SsoAddress(vm.EntryURL, "la dirección de entrada", "Dirección de entrada copiada")
+		<p class="mut">Si la dirección se ha visto donde no debía (un chat, los registros de un proxy), cambia su clave. Lo que configuraste en el proveedor sigue igual.</p>
+		@ui.Form(ui.FormProps{Action: ssoBaseOf(vm) + "/clave/rotar"}) {
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cambiar la clave", Icon: "refresh-cw", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "La dirección de entrada actual dejará de funcionar y tendrás que repartir la nueva. ¿Cambiar la clave?"}})
+			</div>
+		}
+	</section>
+}
+
+templ ssoConnection(vm SSOSettingsVM) {
+	<section class="seccion" aria-labelledby="sso-con-t">
+		<h2 id="sso-con-t">
+			Conexión OIDC
+			if vm.State.Connection == nil {
+				@ui.Pill("neutro", "Sin configurar")
+			} else if vm.State.Connection.State == "active" {
+				@ui.Pill("ok", "Activa")
+			} else {
+				@ui.Pill("aviso", "Borrador")
+			}
+		</h2>
+		<p class="mut">En tu proveedor (Okta, Entra ID, Keycloak, Google Workspace…) crea una aplicación web de tipo OpenID Connect con el flujo de código, pide los permisos <code>openid</code>, <code>email</code> y <code>profile</code>, y registra esta dirección de retorno.</p>
+		@vbase.SsoAddress(vm.RedirectURL, "la dirección de retorno", "Dirección de retorno copiada")
+		if vm.FormErr != "" {
+			@ui.Flash("peligro", vm.FormErr)
+		}
+		<form class="form form-ancho" method="post" action={ templ.SafeURL(ssoBaseOf(vm)) } novalidate>
+			@ui.TextInput(ui.FieldProps{ID: "sso-nombre", Name: "nombre", Label: "Nombre", Value: vm.Form.Name, Placeholder: "Okta de Acme", Optional: true, Hint: "Es el que ven las personas al entrar."})
+			if vm.Form.IssuerLocked {
+				<input type="hidden" name="emisor" value={ vm.Form.Issuer }/>
+				@ui.Field(ui.FieldProps{ID: "sso-emisor-fijo", Label: "Proveedor (issuer)", Hint: "No se cambia en una conexión que ya existe: para otro proveedor, borra esta y crea otra."}) {
+					<input class="entrada mono" type="text" id="sso-emisor-fijo" value={ vm.Form.Issuer } readonly aria-describedby="sso-emisor-fijo-ayuda"/>
+				}
+			} else {
+				@ui.TextInput(ui.FieldProps{ID: "sso-emisor", Name: "emisor", Label: "Proveedor (issuer)", Type: "url", Value: vm.Form.Issuer, Placeholder: "https://acme.okta.com", Required: true, Hint: "La dirección base: jighub busca en ella /.well-known/openid-configuration."})
+			}
+			@ui.TextInput(ui.FieldProps{ID: "sso-client-id", Name: "client_id", Label: "Client ID", Value: vm.Form.ClientID, Required: true, Autocomplete: "off"})
+			@ui.Field(ui.FieldProps{ID: "sso-secret", Label: "Client secret", Optional: vm.Form.HasSecret, Hint: ssoSecretHint(vm.Form)}) {
+				<input class="entrada" type="password" id="sso-secret" name="client_secret" autocomplete="new-password" aria-describedby="sso-secret-ayuda" required?={ !vm.Form.HasSecret }/>
+			}
+			@ui.TextInput(ui.FieldProps{ID: "sso-secret-caduca", Name: "secreto_caduca", Type: "date", Label: "El secreto caduca el", Value: vm.Form.SecretExpires, Optional: true, Hint: "Si tu proveedor le puso fecha, escríbela: te avisamos 30 días antes."})
+			@ssoPolicyFields(vm, ssoPolicyOIDC(vm.Form))
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar conexión", Type: "submit"})
+				// Probar cambia solo el resultado: recargar la página vaciaría el secreto recién escrito (nunca vuelve desde el servidor).
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Probar el proveedor", Type: "submit", Attrs: templ.Attributes{"formaction": ssoBaseOf(vm) + "/probar", "hx-post": ssoBaseOf(vm) + "/probar",
+					"hx-target": "#sso-probe", "hx-select": "#sso-probe > *", "hx-swap": "innerHTML"}})
+			</div>
+		</form>
+		<div id="sso-probe" aria-live="polite">
+			if vm.ProbeErr != "" {
+				@ui.Flash("peligro", vm.ProbeErr)
+			}
+			if vm.Probe != nil {
+				@ssoProbeResult(*vm.Probe)
+			}
+		</div>
+	</section>
+}
+
+templ ssoProbeResult(d ssoDisc) {
+	@ui.Flash("ok", "El proveedor responde como un OIDC válido. Todavía no se comprobó el secreto: eso lo hace la entrada de prueba.")
+	<dl class="sso-hechos">
+		<div>
+			<dt>Emisor</dt>
+			<dd class="mono">{ d.Issuer }</dd>
+		</div>
+		<div>
+			<dt>Autorización</dt>
+			<dd class="mono">{ d.AuthorizationEndpoint }</dd>
+		</div>
+		<div>
+			<dt>Token</dt>
+			<dd class="mono">{ d.TokenEndpoint }</dd>
+		</div>
+		<div>
+			<dt>Claves de firma</dt>
+			<dd class="mono">{ d.JWKSURL }</dd>
+		</div>
+		<div>
+			<dt>PKCE (S256)</dt>
+			<dd>
+				if d.PKCE {
+					@ui.Pill("ok", "Admitido")
+				} else {
+					@ui.Pill("peligro", "No lo anuncia")
+				}
+			</dd>
+		</div>
+		<div>
+			<dt>Permisos openid, email, profile</dt>
+			<dd>
+				if d.ScopesOK {
+					@ui.Pill("ok", "Disponibles")
+				} else {
+					@ui.Pill("aviso", "Faltan en lo que anuncia")
+				}
+			</dd>
+		</div>
+	</dl>
+}
+
+templ ssoActivation(vm SSOSettingsVM) {
+	<section class="seccion" aria-labelledby="sso-act-t">
+		<h2 id="sso-act-t">Probar y activar</h2>
+		<p class="mut">{ ssoTestIntro(vm.Protocol) }</p>
+		<div class="fila-datos sso-estado">
+			if vm.State.Connection.TestedAt.Valid {
+				@ui.PillIcon("ok", "circle-check", "Probada")
+				<span>{ ui.Rel(vm.State.Connection.TestedAt.Time) }</span>
+			} else {
+				@ui.PillIcon("aviso", "triangle-alert", "Sin probar")
+			}
+		</div>
+		<div class="form-acciones sso-acciones">
+			@ui.LinkButton(ui.ButtonProps{Variant: ssoVariant(!vm.State.Connection.TestedAt.Valid), Label: "Hacer una entrada de prueba", Icon: "log-in", Href: ssoTestHref(vm), Attrs: templ.Attributes{"hx-boost": "false"}})
+			if vm.State.Connection.State != "active" {
+				@ui.Form(ui.FormProps{Action: ssoBaseOf(vm) + "/activar" }) {
+					@ui.Button(ui.ButtonProps{Variant: ssoVariant(vm.State.Connection.TestedAt.Valid), Label: "Activar la conexión", Type: "submit", Disabled: !vm.State.Connection.TestedAt.Valid})
+				}
+			} else {
+				@ui.Form(ui.FormProps{Action: ssoBaseOf(vm) + "/desactivar" }) {
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Desactivar", Type: "submit", Disabled: vm.State.Required})
+				}
+			}
+			@ui.Form(ui.FormProps{Action: ssoBaseOf(vm) + "/borrar" }) {
+				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar la conexión", Icon: "trash-2", Type: "submit", Disabled: vm.State.Required, Attrs: templ.Attributes{"hx-confirm": "Se borra la conexión y las identidades que entraban por ella. Quien solo tenía inicio de sesión único se queda sin forma de entrar hasta que registre otra. ¿Borrar?"}})
+			}
+		</div>
+		if vm.State.Required {
+			<p class="mut">Con «Exigir» encendido no se puede desactivar ni borrar la conexión: apágalo primero.</p>
+		}
+	</section>
+}
+
+templ ssoRequired(vm SSOSettingsVM) {
+	<section class="seccion" aria-labelledby="sso-exig-t">
+		<h2 id="sso-exig-t">
+			Exigir inicio de sesión único
+			if vm.State.Required {
+				@ui.Pill("ok", "Encendido")
+			} else {
+				@ui.Pill("neutro", "Apagado")
+			}
+		</h2>
+		<p class="mut">Con esto encendido, los miembros solo abren los proyectos y las páginas de la organización con una sesión que entró por tu proveedor hace menos de { vbase.ItoaN(int(vm.State.Connection.SessionHours)) } horas. Entrar con passkey, GitHub o Google deja de bastar para esta organización (sí vale para el resto de jighub). Los tokens personales, las aplicaciones y las sesiones de terminal de los miembros dejan de valer aquí hasta que cada dueño los autorice con su inicio de sesión único; reciben un aviso. Los agentes de la organización y CI no cambian.</p>
+		if !vm.State.Required && vm.State.CallerIsMember && !vm.State.CallerHasSession {
+			@ui.Flash("aviso", "Para encenderlo tienes que haber entrado tú con inicio de sesión único: si no, te quedarías fuera. Entra ahora y vuelve aquí.")
+			<div class="form-acciones">
+				@ssoEnterButton(vm.Org, "secundario")
+			</div>
+		}
+		@ui.Form(ui.FormProps{Action: ssoBaseOf(vm) + "/exigir"}) {
+			if vm.State.Required {
+				<input type="hidden" name="exigir" value="no"/>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Dejar de exigirlo", Type: "submit"})
+				</div>
+			} else {
+				<input type="hidden" name="exigir" value="si"/>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Exigirlo a todos los miembros", Icon: "shield-check", Type: "submit", Disabled: vm.State.Connection.State != "active" || (vm.State.CallerIsMember && !vm.State.CallerHasSession), Attrs: templ.Attributes{"hx-confirm": "Quien no haya entrado por el proveedor en las últimas horas que fijaste queda fuera de la organización hasta que lo haga. ¿Exigirlo a todos los miembros?"}})
+				</div>
+			}
+		}
+	</section>
+}
+
+templ ssoPeople(vm SSOSettingsVM) {
+	<section class="seccion" aria-labelledby="sso-gente-t">
+		<h2 id="sso-gente-t">Quién ha entrado por esta conexión</h2>
+		if len(vm.State.People) == 0 {
+			<p class="mut">Nadie todavía.</p>
+		} else {
+			<ul class="filas" role="list">
+				for _, p := range vm.State.People {
+					<li class="fila">
+						<div class="fila-id">
+							@ui.Avatar(p.Handle)
+							<div>
+								<b>{ p.DisplayName }</b>
+								<small><span class="mono">{ "@" + p.Handle }</span> · { ssoRoleLabel(p.Role) }</small>
+							</div>
+						</div>
+						<div class="fila-datos">
+							if p.LastLoginAt.Valid {
+								<span>Entró { ui.Rel(p.LastLoginAt.Time) }</span>
+							}
+						</div>
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}
+
+templ SsoSwitchPage(vm SSOSwitchVM) {
+	@vbase.AuthLayout(vm.Title) {
+		<h1>{ vm.Title }</h1>
+		if vm.From != "" {
+			<p>Tienes abierta la sesión de <strong>{ "@" + vm.From }</strong>. El proveedor de { vm.Org.Name } te trae como <strong>{ "@" + vm.To }</strong>.</p>
+		} else {
+			<p>El proveedor de { vm.Org.Name } te trae como <strong>{ "@" + vm.To }</strong>.</p>
+			<p class="mut">Entra solo si es tu cuenta y querías entrar ahora. Si no esperabas esto, cancela: todavía no hay ninguna sesión abierta.</p>
+		}
+		@ui.Form(ui.FormProps{Action: "/sso/cambiar", Attrs: templ.Attributes{"hx-boost": "false"}}) {
+			<input type="hidden" name="org" value={ vm.Org.Slug }/>
+			<div class="form-acciones">
+				<button type="submit" class="btn btn-primario" name="accion" value="entrar">Entrar como { "@" + vm.To }</button>
+				<button type="submit" class="btn" name="accion" value="seguir">
+					if vm.From != "" {
+						Seguir como { "@" + vm.From }
+					} else {
+						Cancelar
+					}
+				</button>
+			</div>
+		}
+	}
+}
+
+// ssoEnterButton empieza la entrada con un POST: un enlace (GET) también entra, pero pide confirmar la cuenta al volver.
+templ ssoEnterButton(org store.Organization, variant string) {
+	<form method="post" action={ templ.SafeURL(SsoPath(org) + "/entrar") } hx-boost="false" class="en-linea">
+		@ui.Button(ui.ButtonProps{Variant: variant, Label: "Entrar con inicio de sesión único", Icon: "log-in", Type: "submit"})
+	</form>
+}
+
+templ ssoExpiryNotices(list []accounts.SSOExpiry) {
+	for _, e := range list {
+		if e.Expired {
+			@ui.Flash("peligro", e.Text())
+		} else if e.Soon {
+			@ui.Flash("aviso", e.Text())
+		}
+	}
+}
+
+templ ssoFailureList(list []accounts.SSOFailure) {
+	<section class="seccion" aria-labelledby="sso-fallos-t">
+		<h2 id="sso-fallos-t">Entradas rechazadas</h2>
+		<p class="mut">Las últimas de los 30 días, con el motivo completo. La persona ve uno más corto.</p>
+		<ul class="filas" role="list">
+			for _, f := range list {
+				<li class="fila">
+					<div class="fila-id">
+						<div>
+							<b>{ f.Where() }</b>
+							<small>{ f.Reason }</small>
+							if f.Hint() != "" {
+								<small>{ f.Hint() }</small>
+							}
+						</div>
+					</div>
+					<div class="fila-datos">
+						<span>{ vbase.FechaHora(f.At) }</span>
+						if f.IP != "" {
+							<span class="mono">{ f.IP }</span>
+						}
+					</div>
+				</li>
+			}
+		</ul>
+	</section>
+}

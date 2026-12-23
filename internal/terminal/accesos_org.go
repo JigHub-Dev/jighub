@@ -15,7 +15,7 @@ func ordenesAccesosOrg() []orden {
 		{ruta: "accesos aprobar-token", args: "<org> <id>", n: 2, hacer: (*peticion).accesosAprobarToken,
 			ayuda: "Deja entrar en la organización a un token, sesión o política de CI que espera aprobación («accesos tokens --pendientes»). Lo hace una persona."},
 		{ruta: "accesos quitar-token", args: "<org> <id>", n: 2, hacer: (*peticion).accesosQuitarToken,
-			ayuda: "Quita a un acceso de «accesos tokens» el acceso a la organización. En las demás sigue igual y no se deshace. Lo hace una persona."},
+			ayuda: "Quita a un acceso de «accesos tokens» el acceso a la organización. En las demás sigue igual y no se deshace. Lo hace una persona.\nLo ya entregado a jig no se corta por organización: a un agente se le corta entero; a una persona le caduca solo en 5 minutos como mucho."},
 	}
 }
 

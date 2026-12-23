@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -19,6 +18,7 @@ import (
 	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const savedLaterPath = "/avisos/para-despues"
@@ -28,18 +28,8 @@ func init() {
 	archivedWrites = append(archivedWrites, "POST /{org}/{proj}/para-despues")
 }
 
-type savedLaterVM struct {
-	Page Page
-	Rows []savedLaterRow
-}
-
-type savedLaterRow struct {
-	What, Title, Href, Project, Action, Field, Value string
-	At                                               time.Time
-}
-
 // savedLaterDo: campos discusion (su número) o pagina (su dirección), accion = guardar | quitar y volver = lista.
-func (s *Server) savedLaterDo(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) savedLaterDo(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}
@@ -62,7 +52,7 @@ func (s *Server) savedLaterDo(w http.ResponseWriter, r *http.Request, ref Projec
 		return
 	}
 	if errors.Is(err, conv.ErrSavedLaterFull) {
-		s.avisoSet(w, "aviso", capitalize(err.Error())+".")
+		s.avisoSet(w, "aviso", vbase.Capitalize(err.Error())+".")
 		http.Redirect(w, r, to, http.StatusSeeOther)
 		return
 	}
@@ -74,7 +64,7 @@ func (s *Server) savedLaterDo(w http.ResponseWriter, r *http.Request, ref Projec
 }
 
 // savedLater dice si quien mira la tiene guardada; si no se puede leer, el botón ofrece guardar (que es idempotente).
-func (s *Server) savedLater(ctx context.Context, ref ProjectRef, u *store.User, kind, key string) bool {
+func (s *Server) savedLater(ctx context.Context, ref vbase.ProjectRef, u *store.User, kind, key string) bool {
 	if u == nil {
 		return false
 	}
@@ -92,13 +82,13 @@ func (s *Server) savedLaterPage(w http.ResponseWriter, r *http.Request, u store.
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo que guardaste", err.Error())
 		return
 	}
-	vm := savedLaterVM{Rows: rows}
-	vm.Page = s.liteUser(w, r, &u, "avisos", "Para después", Crumb{Label: "Avisos", Href: "/avisos"}, Crumb{Label: "Para después"})
-	s.render(w, r, http.StatusOK, savedLaterView(vm))
+	vm := vbase.SavedLaterVM{Rows: rows}
+	vm.Page = s.liteUser(w, r, &u, "avisos", "Para después", vbase.Crumb{Label: "Avisos", Href: "/avisos"}, vbase.Crumb{Label: "Para después"})
+	s.render(w, r, http.StatusOK, vbase.SavedLaterView(vm))
 }
 
 // savedLaterRows deja fuera lo de proyectos que ya no puede leer, lo apartado y lo de secciones apagadas.
-func (s *Server) savedLaterRows(ctx context.Context, u store.User) ([]savedLaterRow, error) {
+func (s *Server) savedLaterRows(ctx context.Context, u store.User) ([]vbase.SavedLaterRow, error) {
 	items, err := s.conv.MySavedLater(ctx, u.ID)
 	if err != nil || len(items) == 0 {
 		return nil, err
@@ -115,19 +105,19 @@ func (s *Server) savedLaterRows(ctx context.Context, u store.User) ([]savedLater
 	if err != nil {
 		return nil, err
 	}
-	refs := map[uuid.UUID]ProjectRef{}
+	refs := map[uuid.UUID]vbase.ProjectRef{}
 	for _, p := range visible {
-		if org, ok := orgs[p.OrgID]; ok && s.can(ctx, &u, authz.ProjectRead, ProjectRef{Org: org, Project: p}) {
-			refs[p.ID] = ProjectRef{Org: org, Project: p}
+		if org, ok := orgs[p.OrgID]; ok && s.can(ctx, &u, authz.ProjectRead, vbase.ProjectRef{Org: org, Project: p}) {
+			refs[p.ID] = vbase.ProjectRef{Org: org, Project: p}
 		}
 	}
-	var out []savedLaterRow
+	var out []vbase.SavedLaterRow
 	for _, x := range items {
 		ref, ok := refs[x.Project]
 		if !ok || !conv.SavedLaterShown(ref.Project, x.Kind) {
 			continue
 		}
-		row := savedLaterRow{Title: x.Title, Project: ui.FullName(ref.Org.Slug, ref.Project.Slug), Action: ref.Base() + "/para-despues", At: x.At}
+		row := vbase.SavedLaterRow{Title: x.Title, Project: ui.FullName(ref.Org.Slug, ref.Project.Slug), Action: ref.Base() + "/para-despues", At: x.At}
 		if x.Kind == conv.SavedWikiPage {
 			row.What, row.Href, row.Field, row.Value = "Wiki", ref.Base()+"/wiki/"+x.Slug, "pagina", x.Slug
 		} else {

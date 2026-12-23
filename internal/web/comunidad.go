@@ -13,6 +13,8 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 // Capa de comunidad (docs/diseno/COMUNIDAD.md): este archivo reúne lo común de sus pantallas: rutas, portadas resumidas de
@@ -27,6 +29,7 @@ func (s *Server) registerComunidad(g, p *http.ServeMux) {
 	g.HandleFunc("GET /buscar", s.textGate(s.globalSearch))
 	g.HandleFunc("GET /buscar/codigo", s.globalCodeGate(s.needUser(s.globalCode)))        // codigo_global.go
 	g.HandleFunc("GET /buscar/cambios", s.needUser(s.globalChanges))                      // cambios_global.go
+	g.HandleFunc("GET /buscar/simbolos", s.globalCodeGate(s.needUser(s.globalSymbols)))   // simbolos_global.go
 	g.HandleFunc("GET /buscar/usos", s.usesGate(s.needUser(s.symbolUses)))                // usos.go
 	g.HandleFunc("GET /buscar/definicion", s.usesGate(s.needUser(s.symbolDefinitionOut))) // definicion.go
 	g.HandleFunc("GET /buscar/afectados", s.impactGate(s.needUser(s.symbolImpact)))       // impacto.go
@@ -43,6 +46,7 @@ func (s *Server) registerComunidad(g, p *http.ServeMux) {
 
 	// Actividad de lo que sigues y observas
 	g.HandleFunc("GET /actividad", s.needUser(s.activity))
+	g.HandleFunc("GET /actividad/para-ti", s.needUser(s.forYouPage)) // para_ti.go
 	s.registerPatrocinio(g)
 	g.HandleFunc("GET /insignias", s.logrosAyuda)
 
@@ -74,6 +78,8 @@ func (s *Server) registerComunidad(g, p *http.ServeMux) {
 	g.HandleFunc("POST /orgs/{org}/presentacion", s.needUser(s.presentationOrg(true)))
 	g.HandleFunc("POST /orgs/{org}/visibilidad", s.needUser(s.orgVisibilityPost))
 	g.HandleFunc("GET /orgs/{org}/resumen", s.visitorTurn(http.HandlerFunc(s.orgPeriodPage))) // resumen_org.go
+	g.HandleFunc("GET /orgs/{org}/comunidad", s.needUser(s.orgHealthPage))                    // salud_org.go
+	g.HandleFunc("GET /orgs/{org}/esperan", s.needUser(s.orgAwaitingPage))                    // esperan_org.go
 	p.HandleFunc("GET /{org}/{$}", s.cappedPage(s.orgProfile))
 	p.HandleFunc("GET /{org}", s.cappedPage(s.orgProfile))
 
@@ -110,26 +116,26 @@ func (s *Server) visibleProjects(ctx context.Context, u *store.User) ([]store.Pr
 }
 
 // lite arma el Page de una pantalla de proyecto que no necesita el estado vivo de jigd.
-func (s *Server) lite(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, active, title string, crumbs ...Crumb) Page {
-	pg := Page{Title: title + " · " + ref.Project.Name, User: u, Proj: &ref, Active: active}
+func (s *Server) lite(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, active, title string, crumbs ...vbase.Crumb) vbase.Page {
+	pg := vbase.Page{Title: title + " · " + ref.Project.Name, User: u, Proj: &ref, Active: active}
 	if u != nil {
 		pg.CanSettings = s.can(r.Context(), u, authz.ProjectSettings, ref)
 	}
-	pg.Crumbs = append([]Crumb{{Label: ref.Project.Name, Href: ref.Base()}}, crumbs...)
+	pg.Crumbs = append([]vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}}, crumbs...)
 	pg.FlashKind, pg.Flash = s.avisoTake(w, r)
 	return pg
 }
 
 // liteUser arma el Page de una pantalla de persona u organización.
-func (s *Server) liteUser(w http.ResponseWriter, r *http.Request, u *store.User, active, title string, crumbs ...Crumb) Page {
-	pg := Page{Title: title, User: u, Active: active, Crumbs: crumbs}
+func (s *Server) liteUser(w http.ResponseWriter, r *http.Request, u *store.User, active, title string, crumbs ...vbase.Crumb) vbase.Page {
+	pg := vbase.Page{Title: title, User: u, Active: active, Crumbs: crumbs}
 	pg.FlashKind, pg.Flash = s.avisoTake(w, r)
 	return pg
 }
 
 // local acepta solo rutas locales como destino de «volver».
 func local(v, fallback string) string {
-	if safeReturn(v) {
+	if vbase.SafeReturn(v) {
 		return v
 	}
 	return fallback
@@ -149,28 +155,8 @@ func (s *Server) userByHandle(ctx context.Context, h string) (store.User, error)
 
 // ---------- portadas resumidas ----------
 
-// CardVM es un proyecto en una lista: Explorar, una organización, las estrellas de una persona, los derivados.
-type CardVM struct {
-	Href        string
-	Title       string // organización/proyecto (ui.FullName)
-	Description string
-	Topics      []string
-	Stars       int
-	Forks       int
-	Watchers    int
-	Agents      int // agentes con lands en las últimas 24 h
-	Lands       int // lands que siguen, en la ventana
-	Green       string
-	GreenKind   string // ok | peligro | neutro
-	Fork        bool
-	Private     string // etiqueta de visibilidad si no es público
-	Jig         string // nombre en jigd, solo si no es público
-	Upstream    string // en la lista de derivados: cómo está respecto del original
-	HelpWanted  int    // tareas para empezar libres; solo donde se pinta «Busca ayuda» (busca_ayuda.go)
-}
-
-func cardVM(c community.Card) CardVM {
-	v := CardVM{
+func cardVM(c community.Card) vbase.CardVM {
+	v := vbase.CardVM{
 		Href: c.Base(), Title: ui.FullName(c.OrgSlug, c.Project.Slug), Description: c.Project.Description, Topics: c.Project.Topics,
 		Stars: c.Stars, Forks: c.Forks, Watchers: c.Watchers, Agents: c.Agents24h, Lands: max(c.Lands-c.Reverts, 0), Fork: c.Project.OriginProjectID != nil,
 	}
@@ -193,8 +179,8 @@ func cardVM(c community.Card) CardVM {
 	return v
 }
 
-func cardVMs(cs []community.Card) []CardVM {
-	out := make([]CardVM, len(cs))
+func cardVMs(cs []community.Card) []vbase.CardVM {
+	out := make([]vbase.CardVM, len(cs))
 	for i, c := range cs {
 		out[i] = cardVM(c)
 	}
@@ -203,66 +189,10 @@ func cardVMs(cs []community.Card) []CardVM {
 
 // ---------- portada social de un proyecto ----------
 
-// CFileVM es un archivo de comunidad para mostrar: presente (con enlace) o faltante (con su ayuda).
-type CFileVM struct {
-	Key     string
-	Label   string
-	Help    string
-	Present bool
-	Href    string // la página de comunidad que lo muestra
-	Raw     string // el archivo en el código
-	Path    string // su ruta en el tronco que lo tiene (el propio o el de `perfil`)
-
-	// Archivo heredado del proyecto `perfil` de la organización (comunidad_estandares.go): de dónde viene; nunca se copia.
-	Inherited bool
-	From      string      // org/perfil
-	FromHref  string      // la raíz de ese proyecto
-	Src       *ProjectRef // ese proyecto
-}
-
-// OriginVM dice de dónde viene un derivado.
-type OriginVM struct {
-	Title string // organización/proyecto (ui.FullName)
-	Href  string
-	Tx    int64
-	// CompareHref es «comparar con el original», para quien entró y lo ve.
-	CompareHref string
-	// Ahead es cuántos cambios va el original por delante (0: ninguno, o no se dice); PullHref, «Traer lo nuevo» para quien escribe.
-	Ahead    int
-	PullHref string
-}
-
-// SocialVM es la portada social de un proyecto público: lo que se ve sobre el código.
-type SocialVM struct {
-	SponsorHref string // «Patrocinar», si la organización del proyecto tiene página activa (patrocinio.go)
-	Ref         ProjectRef
-	LoggedIn    bool
-	Stars       int
-	Starred     bool
-	Watchers    int
-	Watch       string // "" | todo | excepciones | silencio
-	Forks       int
-	Topics      []string
-	GreenText   string
-	GreenKind   string
-	Files       []CFileVM
-	Origin      *OriginVM
-	DiscOn      bool
-	Homepage    string
-	Back        string
-	CanLeave    bool // tiene un acceso a su nombre, que puede dejar
-	CanAsk      bool // puede pedir más acceso (accesos_peticiones.go)
-
-	Similar  []community.SimilarProject // proyectos públicos con temas en común
-	Citation bool                       // tiene CITATION.cff en la raíz
-
-	set communitySet // la fuente de cada archivo de comunidad para quien mira
-}
-
 // socialFor arma la portada social de un proyecto con lo que hay en la base (no llama a jigd salvo para leer la licencia).
-func (s *Server) socialFor(ctx context.Context, ref ProjectRef, u *store.User, tip uint64) *SocialVM {
+func (s *Server) socialFor(ctx context.Context, ref vbase.ProjectRef, u *store.User, tip uint64) *vbase.SocialVM {
 	p := ref.Project
-	v := &SocialVM{SponsorHref: s.sponsorHrefForProject(ctx, ref.Org), Ref: ref, LoggedIn: u != nil, Topics: p.Topics, DiscOn: p.DiscussionsOn, Homepage: p.Homepage, Back: ref.Base()}
+	v := &vbase.SocialVM{SponsorHref: s.sponsorHrefForProject(ctx, ref.Org), Ref: ref, LoggedIn: u != nil, Topics: p.Topics, DiscOn: p.DiscussionsOn, Homepage: p.Homepage, Back: ref.Base()}
 	if len(p.Topics) > 0 {
 		v.Similar, _ = s.com.Similar(ctx, p.ID)
 	}
@@ -288,9 +218,9 @@ func (s *Server) socialFor(ctx context.Context, ref ProjectRef, u *store.User, t
 				(p.Visibility != authz.VisPublic || role != authz.RoleNone || n > 0)
 		}
 	}
-	v.set = s.communitySetOf(ctx, ref, u)
-	v.Files = cfileVMs(ref, v.set)
-	_, v.Citation = v.set.Root[community.CitationFile]
+	v.Set = s.communitySetOf(ctx, ref, u)
+	v.Files = cfileVMs(ref, v.Set)
+	_, v.Citation = v.Set.Root[community.CitationFile]
 	if g, err := s.com.GreenOf(ctx, p.ID); err == nil {
 		// Sin jig no se sabe qué cubre el @verde: vale lo último que se observó.
 		st, _ := s.loadStatus(ctx, p)
@@ -308,7 +238,7 @@ func (s *Server) socialFor(ctx context.Context, ref ProjectRef, u *store.User, t
 				v.GreenText += " · último verde " + ui.Rel(g.LastOKAt)
 			}
 		}
-		if v.GreenKind == "ok" && st.pendienteSinRunner() {
+		if v.GreenKind == "ok" && st.PendienteSinRunner() {
 			v.GreenText, v.GreenKind = "Sin probar, no hay ningún runner conectado", "neutro"
 			if st.SinConexion {
 				v.GreenText = "Sin probar: aquí todavía no se pueden conectar máquinas de pruebas"
@@ -316,7 +246,7 @@ func (s *Server) socialFor(ctx context.Context, ref ProjectRef, u *store.User, t
 		}
 	}
 	if p.OriginProjectID != nil {
-		ov := &OriginVM{}
+		ov := &vbase.OriginVM{}
 		if o, org := s.visibleOrigin(ctx, p, u); o != nil {
 			ov.Title, ov.Href = ui.FullName(org.Slug, o.Slug), "/"+org.Slug+"/"+o.Slug
 			s.originAhead(ctx, ref, *o, u, ov)
@@ -357,7 +287,7 @@ func (s *Server) socialProject(tie community.Tie, retiring func(*http.Request) b
 		if retiring(r) {
 			org, p, seen, err := s.com.ProjectTarget(r.Context(), authz.ActorOf(u), r.PathValue("org"), r.PathValue("proj"), tie)
 			if err == nil && !seen {
-				h(w, r, ProjectRef{Org: org, Project: p}, u)
+				h(w, r, vbase.ProjectRef{Org: org, Project: p}, u)
 				return
 			}
 		}
@@ -365,7 +295,7 @@ func (s *Server) socialProject(tie community.Tie, retiring func(*http.Request) b
 	}
 }
 
-func (s *Server) starPost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) starPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}
@@ -378,7 +308,7 @@ func (s *Server) starPost(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	s.finish(w, r, local(r.PostFormValue("volver"), ref.Base()), comErr(err), "")
 }
 
-func (s *Server) watchPost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) watchPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}
@@ -403,33 +333,22 @@ func (s *Server) watchPost(w http.ResponseWriter, r *http.Request, ref ProjectRe
 
 // ---------- presentación del proyecto (descripción, temas, Explorar) ----------
 
-// PresentationVM es el dato de Ajustes → Presentación.
-type PresentationVM struct {
-	ProjectSettingsVM
-	Topics string
-	Public bool
-	// La portada que se ve en el inicio: CoverSrc vacío es la generada.
-	CoverSrc, CoverFrom string
-	CoverUploaded       bool
-	Notice              ProjectNoticeVM // anuncio_proyecto.go
-}
-
-func (s *Server) presentationForm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) presentationForm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	base, _, ok := s.settingsBase(w, r, ref, u, "presentacion", "Presentación")
 	if !ok {
 		return
 	}
-	vm := PresentationVM{ProjectSettingsVM: base, Topics: strings.Join(ref.Project.Topics, ", "), Public: ref.Project.Visibility == authz.VisPublic}
+	vm := vbase.PresentationVM{ProjectSettingsVM: base, Topics: strings.Join(ref.Project.Topics, ", "), Public: ref.Project.Visibility == authz.VisPublic}
 	vm.Notice = s.projectNoticeForm(r.Context(), ref)
 	var err error
 	if vm.CoverSrc, vm.CoverFrom, vm.CoverUploaded, err = s.coverState(r.Context(), ref); err != nil {
 		s.coverFail(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, presentationPage(vm))
+	s.render(w, r, http.StatusOK, vcomunidad.PresentationPage(vm))
 }
 
-func (s *Server) presentationSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) presentationSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return

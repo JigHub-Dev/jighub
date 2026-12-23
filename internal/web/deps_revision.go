@@ -8,57 +8,19 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
 	"jighub/internal/authz"
 	"jighub/internal/deps"
 	"jighub/internal/deps/lockfile"
-	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
-// DepsRevVM es el dato de la página y del panel.
-type DepsRevVM struct {
-	Page
-	Panel          bool
-	What, BackHref string
-	URL            string // la página entera
-	Version        int    // de la propuesta
-	Faults         bool
-	Err            string
-	Review         deps.Review
-}
-
-// depsTouched dice si un cambio toca algún archivo de bloqueo.
-func depsTouched(paths ...string) bool { return slices.ContainsFunc(paths, lockfile.Recognizes) }
-
-func depsChangeTouches(files []jigd.Change) bool {
-	return slices.ContainsFunc(files, func(f jigd.Change) bool { return lockfile.Recognizes(f.Path) })
-}
-
-func depsProposalTouches(changes []proposals.Change) bool {
-	return slices.ContainsFunc(changes, func(c proposals.Change) bool { return depsTouched(c.Path, c.OldPath) })
-}
-
-func depsReviewURL(base, key string, n uint64) string {
-	return base + "/dependencias/revision?" + key + "=" + strconv.FormatUint(n, 10)
-}
-
-// depsBumpLabel es lo que le pasa a un paquete, con su etiqueta.
-func depsBumpLabel(b deps.Bump) (kind, label, versions string) {
-	switch {
-	case len(b.From) == 0:
-		return "info", "nuevo", strings.Join(b.To, ", ")
-	case len(b.To) == 0:
-		return "neutro", "quitado", strings.Join(b.From, ", ")
-	}
-	return "neutro", "cambia", strings.Join(b.From, ", ") + " → " + strings.Join(b.To, ", ")
-}
-
-func (s *Server) depsReviewPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) depsReviewPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		http.Redirect(w, r, "/entrar", http.StatusSeeOther)
 		return
@@ -75,7 +37,7 @@ func (s *Server) depsReviewPage(w http.ResponseWriter, r *http.Request, ref Proj
 		s.notFound(w, r)
 		return
 	}
-	vm := DepsRevVM{Panel: q.Get("parte") == "panel" && r.Header.Get("HX-Request") == "true", Faults: s.can(ctx, u, authz.ProjectLand, ref)}
+	vm := vcodigo.DepsRevVM{Panel: q.Get("parte") == "panel" && r.Header.Get("HX-Request") == "true", Faults: s.can(ctx, u, authz.ProjectLand, ref)}
 	var sides []deps.ReviewSide
 	var omitted int
 	if q.Get("propuesta") != "" {
@@ -84,7 +46,7 @@ func (s *Server) depsReviewPage(w http.ResponseWriter, r *http.Request, ref Proj
 			return
 		}
 		vm.What, vm.BackHref = "la propuesta #"+strconv.FormatUint(n, 10), ref.Base()+"/propuestas/"+strconv.FormatUint(n, 10)
-		vm.URL = depsReviewURL(ref.Base(), "propuesta", n)
+		vm.URL = vcodigo.DepsReviewURL(ref.Base(), "propuesta", n)
 		pr, err := s.props.Get(ctx, ref.Project, int(n))
 		if errors.Is(err, proposals.ErrNotFound) {
 			s.notFound(w, r)
@@ -104,15 +66,15 @@ func (s *Server) depsReviewPage(w http.ResponseWriter, r *http.Request, ref Proj
 			sides = append(sides, deps.ReviewSide{Path: x.Path, Before: x.Before, After: x.After})
 		}
 	} else {
-		vm.What, vm.BackHref = txs(n), txHref(ref.Base(), n)
-		vm.URL = depsReviewURL(ref.Base(), "cambio", n)
+		vm.What, vm.BackHref = vbase.Txs(n), vbase.TxHref(ref.Base(), n)
+		vm.URL = vcodigo.DepsReviewURL(ref.Base(), "cambio", n)
 		var since uint64
 		if raw := strings.TrimPrefix(q.Get("desde"), "@"); raw != "" {
 			if since, err = strconv.ParseUint(raw, 10, 63); err != nil || since == 0 || since >= n {
 				s.notFound(w, r)
 				return
 			}
-			vm.What = "el tramo " + txs(since) + ".." + txs(n)
+			vm.What = "el tramo " + vbase.Txs(since) + ".." + vbase.Txs(n)
 			vm.URL += "&desde=" + strconv.FormatUint(since, 10)
 		}
 		if s.jd == nil {
@@ -135,14 +97,14 @@ func (s *Server) depsReviewPage(w http.ResponseWriter, r *http.Request, ref Proj
 	vm.Review.Omitted += omitted
 	// El panel pide solo el trozo: sin armar la página, que se llevaría el aviso pendiente.
 	if vm.Panel {
-		s.render(w, r, http.StatusOK, depsReviewBody(vm))
+		s.render(w, r, http.StatusOK, vcodigo.DepsReviewBody(vm))
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "dependencias", "Dependencias de "+vm.What, Crumb{Label: "Dependencias", Href: ref.Base() + "/dependencias"}, Crumb{Label: vm.What, Href: vm.BackHref})
+	pg, err := s.dbPage(ctx, ref, u, "dependencias", "Dependencias de "+vm.What, vbase.Crumb{Label: "Dependencias", Href: ref.Base() + "/dependencias"}, vbase.Crumb{Label: vm.What, Href: vm.BackHref})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	vm.Page = pg
-	s.render(w, r, http.StatusOK, depsReviewView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.DepsReviewView(vm))
 }

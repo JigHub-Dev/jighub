@@ -21,6 +21,7 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/topesagente"
+	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/webhooks"
 )
 
@@ -34,14 +35,8 @@ func init() {
 			g.HandleFunc("POST "+base+"/topes/reanudar", s.acct(s.agentLimitsResume))
 		}
 	})
-	auditLabels[audit.AgentLimitsSet] = "Cambió los topes de un agente"
-	auditLabels[audit.AgentResumed] = "Reanudó a un agente parado"
-}
-
-// AgentLimitsVM es la sección «Topes» de la página de un agente.
-type AgentLimitsVM struct {
-	topesagente.State
-	Failed bool
+	vbase.AuditLabels[audit.AgentLimitsSet] = "Cambió los topes de un agente"
+	vbase.AuditLabels[audit.AgentResumed] = "Reanudó a un agente parado"
 }
 
 // wireAgentLimits arma el servicio, lo pone en la puerta de entrada y en lo que jighub hace entrar, y conecta la API. Va
@@ -139,18 +134,10 @@ func (s *Server) entryAllowed(ctx context.Context, jigdProject, trunk string, fi
 	return &jigd.ClosedGate{Motivo: why}
 }
 
-func (s *Server) agentLimitsVM(ctx context.Context, a store.User) AgentLimitsVM {
+func (s *Server) agentLimitsVM(ctx context.Context, a store.User) vbase.AgentLimitsVM {
 	s.agentLimits.Forget(a.ID) // la página enseña lo de ahora
 	st, err := s.agentLimits.State(ctx, a.ID, a.Handle, s.agentLimits.Clock())
-	return AgentLimitsVM{State: st, Failed: err != nil}
-}
-
-// limitValue es lo que enseña el campo de un tope: vacío si no lo hay.
-func limitValue(n int) string {
-	if n == 0 {
-		return ""
-	}
-	return strconv.Itoa(n)
+	return vbase.AgentLimitsVM{State: st, Failed: err != nil}
 }
 
 // limitField lee un número de los topes; vacío es «sin tope».
@@ -178,7 +165,7 @@ func (s *Server) agentLimitsSave(w http.ResponseWriter, r *http.Request, u store
 		err = s.agentLimits.Save(r.Context(), a.ID, u.ID, topesagente.Limits{PerHour: perHour, MaxFiles: maxFiles})
 	}
 	if errors.Is(err, topesagente.ErrRange) {
-		s.finish(w, r, base, errString(capitalize(topesagente.ErrRange.Error())+"."), "")
+		s.finish(w, r, base, errString(vbase.Capitalize(topesagente.ErrRange.Error())+"."), "")
 		return
 	}
 	msg := "Topes guardados."

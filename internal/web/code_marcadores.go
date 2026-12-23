@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/store"
 	"jighub/internal/trunks"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Código en un marcador: `/descargar/<marcador>.zip|.tar.gz` baja el @N al que apunta, y `@marcador` vale donde va un `@N` en las
@@ -71,7 +72,7 @@ func markerSegment(raw string) (string, bool) {
 
 // redirectMarker manda `/{org}/{proj}/<vista>/@marcador/ruta` a la misma dirección con el @N al que apunta ahora (sin segmento para
 // `@punta`). Un marcador móvil cambia de @N: esa redirección no se guarda.
-func (s *Server) redirectMarker(w http.ResponseWriter, r *http.Request, ref ProjectRef, name string) {
+func (s *Server) redirectMarker(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, name string) {
 	segs := strings.Split(r.URL.EscapedPath(), "/") // "", org, proj, vista, @marcador, ruta…
 	if len(segs) < 5 {
 		s.notFound(w, r)
@@ -96,7 +97,7 @@ func (s *Server) redirectMarker(w http.ResponseWriter, r *http.Request, ref Proj
 		if m.Kind != "fixed" {
 			w.Header().Set("Cache-Control", "no-store")
 		}
-		segs[4] = refSeg("", m.Tx)
+		segs[4] = vbase.RefSeg("", m.Tx)
 	}
 	to := strings.Join(segs, "/")
 	if r.URL.RawQuery != "" {

@@ -230,10 +230,7 @@ func (p *peticion) jigConToken(remoto, proyecto, largo string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	sirve := func(t tokenOAuth, r *respuesta) bool {
-		return r.estado == http.StatusOK && strings.EqualFold(t.Type, "DPoP") && t.Access != ""
-	}
-	if !sirve(t, r) {
+	if !tokenSirve(t, r) {
 		return nil, errorDeCanje(r, t)
 	}
 	p.ocultos.anota(t.Access)
@@ -241,29 +238,42 @@ func (p *peticion) jigConToken(remoto, proyecto, largo string) (func(), error) {
 	if err := reemplazar(archivo, strings.NewReader(t.Access), 0o600); err != nil {
 		return nil, fallo(salidaOtro, "No se pudo escribir en la carpeta temporal.")
 	}
+	parar := p.renovarCanje(c, archivo, t)
+	volver := ponerEnEntorno(map[string]string{"JIG_HOME": carpeta, "JIG_TOKEN_FILE": archivo})
+	recoger = nil
+	return func() {
+		parar()
+		volver()
+		limpia()
+	}, nil
+}
+
+// tokenSirve: lo que contestó el canje es un token que jig puede presentar.
+func tokenSirve(t tokenOAuth, r *respuesta) bool {
+	return r.estado == http.StatusOK && strings.EqualFold(t.Type, "DPoP") && t.Access != ""
+}
+
+// renovarCanje pide otro token antes de que venza el que hay y lo deja en archivo, hasta que se llame a lo que devuelve.
+func (p *peticion) renovarCanje(c canje, archivo string, primero tokenOAuth) func() {
 	dura := func(t tokenOAuth) time.Duration {
 		return time.Duration(min(max(t.ExpiresIn, 60), 3600)) * time.Second * 2 / 3
 	}
 	ctx, cancelar := context.WithCancel(context.Background())
 	hecho := make(chan struct{})
-	dormirCon, espera := p.e.Dormir, dura(t)
+	dormirCon, espera := p.e.Dormir, dura(primero)
 	go func() {
 		defer close(hecho)
 		for dormirCon(ctx, espera) == nil && ctx.Err() == nil {
 			t, r, err := c.pide(ctx)
-			if err != nil || !sirve(t, r) || reemplazar(archivo, strings.NewReader(t.Access), 0o600) != nil {
+			if err != nil || !tokenSirve(t, r) || reemplazar(archivo, strings.NewReader(t.Access), 0o600) != nil {
 				espera = reintentoCanje
 				continue
 			}
 			espera = dura(t)
 		}
 	}()
-	volver := ponerEnEntorno(map[string]string{"JIG_HOME": carpeta, "JIG_TOKEN_FILE": archivo})
-	recoger = nil
 	return func() {
 		cancelar()
 		<-hecho
-		volver()
-		limpia()
-	}, nil
+	}
 }

@@ -137,7 +137,11 @@ func (s *Service) CreateMarker(ctx context.Context, p store.Project, who Actor, 
 	if err := s.GuardName(ctx, p, who, name); err != nil {
 		return err
 	}
-	return taken(markerError(s.jig.MarkCreate(ctx, p.JigdProject, name, kind, tx, reason, who.Name), name), badMarkerTaken)
+	if err := s.jig.MarkCreate(ctx, p.JigdProject, name, kind, tx, reason, who.Name); err != nil {
+		return taken(markerError(err, name), badMarkerTaken)
+	}
+	s.changed(ctx, p, who, Change{Type: MarkerCreated, Name: name, Trunk: jigd.TrunkOf(ctx), Kind: kind, Tx: tx, Reason: reason})
+	return nil
 }
 
 // markerError es jigError para un marcador. Sus `Conflict` se dicen aquí: el texto de jig habla de su CLI y el general de
@@ -171,7 +175,11 @@ func (s *Service) MoveMarker(ctx context.Context, p store.Project, who Actor, na
 	if err := s.GuardName(ctx, p, who, name); err != nil {
 		return err
 	}
-	return markerError(s.jig.MarkMove(ctx, p.JigdProject, name, tx, reason, who.Name), name)
+	if err := s.jig.MarkMove(ctx, p.JigdProject, name, tx, reason, who.Name); err != nil {
+		return markerError(err, name)
+	}
+	s.changed(ctx, p, who, Change{Type: MarkerMoved, Name: name, Trunk: jigd.TrunkOf(ctx), Tx: tx, Reason: reason})
+	return nil
 }
 
 // DeleteMarker borra un marcador. La historia queda en jig y el nombre no se reutiliza: no vuelve ni con una papelera, así que
@@ -194,7 +202,11 @@ func (s *Service) DeleteMarker(ctx context.Context, p store.Project, who Actor, 
 	if err := s.GuardName(ctx, p, who, name); err != nil {
 		return err
 	}
-	return markerError(s.jig.MarkDelete(ctx, p.JigdProject, name, reason, who.Name), name)
+	if err := s.jig.MarkDelete(ctx, p.JigdProject, name, reason, who.Name); err != nil {
+		return markerError(err, name)
+	}
+	s.changed(ctx, p, who, Change{Type: MarkerDeleted, Name: name, Trunk: jigd.TrunkOf(ctx), Reason: reason})
+	return nil
 }
 
 // EnsureFixedTag crea el marcador fijo de una versión en jig. Si ya existe, fijo y en el mismo @N, no hace nada; en otro @N es un error:
@@ -220,5 +232,9 @@ func (s *Service) EnsureFixedTag(ctx context.Context, p store.Project, who Actor
 			return &Error{Msg: fmt.Sprintf("«%s» ya existe y apunta a @%d: un marcador fijo no se mueve ni se reutiliza", name, m.Tx)}
 		}
 	}
-	return markerError(s.jig.MarkCreate(ctx, p.JigdProject, name, "fixed", tx, reason, who.Name), name)
+	if err := s.jig.MarkCreate(ctx, p.JigdProject, name, "fixed", tx, reason, who.Name); err != nil {
+		return markerError(err, name)
+	}
+	s.changed(ctx, p, who, Change{Type: MarkerCreated, Name: name, Trunk: jigd.TrunkOf(ctx), Kind: "fixed", Tx: tx, Reason: reason})
+	return nil
 }

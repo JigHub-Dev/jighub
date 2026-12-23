@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+
+	"jighub/internal/secretos"
 )
 
 // Los secretos que jighub lleva en sus direcciones no llegan al registro. Se tapan en el escritor (ctxHandler), así que vale
@@ -20,11 +22,12 @@ var (
 	secretQuery = regexp.MustCompile(`(?i)((?:[?&]|%(?:25)*(?:3f|26))(?:t|token|access_token|clave|invitacion|code|state|codigo|user_code|secret|pase)(?:=|%(?:25)*3d))[^&#\s"'<>\\]+`)
 )
 
-// Redact devuelve s sin los secretos de sus direcciones.
+// Redact devuelve s sin los secretos de sus direcciones ni los de jighub que lleve sueltos (un error que repite lo que
+// escribió alguien).
 func Redact(s string) string {
 	s = secretPath.ReplaceAllString(s, "${1}***")
 	s = secretFragment.ReplaceAllString(s, "${1}***")
-	return secretQuery.ReplaceAllString(s, "${1}***")
+	return secretos.TaparPropios(secretQuery.ReplaceAllString(s, "${1}***"))
 }
 
 // redactAttr tapa un campo del registro. Lo que no es texto (un error, una *url.URL) solo se convierte en texto si hay algo que

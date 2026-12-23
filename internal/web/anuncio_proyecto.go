@@ -15,37 +15,32 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	auditLabels[audit.ProjectAnnouncementSet] = "Publicó el anuncio del proyecto"
-	auditLabels[audit.ProjectAnnouncementRemoved] = "Quitó el anuncio del proyecto"
+	vbase.AuditLabels[audit.ProjectAnnouncementSet] = "Publicó el anuncio del proyecto"
+	vbase.AuditLabels[audit.ProjectAnnouncementRemoved] = "Quitó el anuncio del proyecto"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, _, p *http.ServeMux) {
 		p.HandleFunc("POST /{org}/{proj}/ajustes/presentacion/aviso", s.project(s.projectNoticeSave))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/presentacion/aviso/quitar", s.project(s.projectNoticeRemove))
 	})
 }
 
-// ProjectNoticeVM es el anuncio en la presentación del proyecto.
-type ProjectNoticeVM struct {
-	Text  string // el que está a la vista; vacío si no hay
-	Until time.Time
-}
-
-func (s *Server) projectNoticeForm(ctx context.Context, ref ProjectRef) ProjectNoticeVM {
+func (s *Server) projectNoticeForm(ctx context.Context, ref vbase.ProjectRef) vbase.ProjectNoticeVM {
 	n, ok, err := s.com.ProjectNotice(ctx, ref.Project.ID)
 	if err != nil {
 		slog.WarnContext(ctx, "no se pudo leer el anuncio del proyecto", "error", err)
 	}
 	if !ok {
-		return ProjectNoticeVM{}
+		return vbase.ProjectNoticeVM{}
 	}
-	return ProjectNoticeVM{Text: n.Text, Until: n.Ends}
+	return vbase.ProjectNoticeVM{Text: n.Text, Until: n.Ends}
 }
 
 // withProjectNotice deja en el contexto el anuncio del proyecto. Solo lo llama project(), después de comprobar que quien
 // mira puede verlo.
-func (s *Server) withProjectNotice(r *http.Request, ref ProjectRef) *http.Request {
+func (s *Server) withProjectNotice(r *http.Request, ref vbase.ProjectRef) *http.Request {
 	if r.Method != http.MethodGet {
 		return r
 	}
@@ -60,11 +55,11 @@ func (s *Server) withProjectNotice(r *http.Request, ref ProjectRef) *http.Reques
 	if c, err := r.Cookie(orgNoticeCookie + n.ID.String()); err == nil && c.Value != "" {
 		return r
 	}
-	return r.WithContext(ui.WithProjectAnnouncement(ctx, ui.Announcement{ID: n.ID.String(), Text: ref.Project.Name + ": " + n.Text, Action: orgNoticeDismissPath, Report: reportHref(ref.Base())}))
+	return r.WithContext(ui.WithProjectAnnouncement(ctx, ui.Announcement{ID: n.ID.String(), Text: ref.Project.Name + ": " + n.Text, Action: orgNoticeDismissPath, Report: vbase.ReportHref(ref.Base())}))
 }
 
 // projectNoticeGate es quien puede cambiar el anuncio; si no puede, ya respondió.
-func (s *Server) projectNoticeGate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (authz.Actor, bool) {
+func (s *Server) projectNoticeGate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (authz.Actor, bool) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return c.Actor, false
@@ -76,7 +71,7 @@ func (s *Server) projectNoticeGate(w http.ResponseWriter, r *http.Request, ref P
 	return c.Actor, true
 }
 
-func (s *Server) projectNoticeSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projectNoticeSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	actor, ok := s.projectNoticeGate(w, r, ref, u)
 	if !ok {
 		return
@@ -100,7 +95,7 @@ func (s *Server) projectNoticeSave(w http.ResponseWriter, r *http.Request, ref P
 	s.finish(w, r, to, nil, "Anuncio publicado.")
 }
 
-func (s *Server) projectNoticeRemove(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projectNoticeRemove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	actor, ok := s.projectNoticeGate(w, r, ref, u)
 	if !ok {
 		return

@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/community"
 	"jighub/internal/labels"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const (
@@ -58,7 +59,7 @@ func (s *Server) startersBadge(w http.ResponseWriter, r *http.Request) {
 		s.logErr(r, err)
 		b.Kind, b.Value, status = badgeSinDatos, "sin datos", http.StatusServiceUnavailable
 	case n > 0:
-		b.Value = numPlural(n, "tarea", "tareas")
+		b.Value = vbase.NumPlural(n, "tarea", "tareas")
 	}
 	writeBadge(w, r, RenderBadge(b, estilo), status)
 }

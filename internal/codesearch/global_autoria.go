@@ -11,6 +11,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"jighub/internal/tapado"
 )
 
 // authorChunk es de cuántos @N en cuántos se pregunta por su agente.
@@ -76,7 +78,7 @@ func lastChanges(ctx context.Context, db DB, project uuid.UUID, files []FileResu
 		txs = append(txs, int64(f.LastTx))
 	}
 	rows, err := db.Query(ctx, `SELECT tx, agent, left(motive, $3), landed_at FROM trunk_index WHERE project_id = $1 AND tx = ANY($2::bigint[])`,
-		project, txs, maxFileMotive)
+		project, txs, maxFileMotive+maxCutSecret)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +92,8 @@ func lastChanges(ctx context.Context, db DB, project uuid.UUID, files []FileResu
 			return nil, err
 		}
 		c.Tx, c.At = uint64(tx), at.Time
-		c.Motive, _, _ = strings.Cut(c.Motive, "\n")
+		c.Motive, _, _ = strings.Cut(tapado.Para(ctx, project, c.Motive), "\n")
+		c.Motive = cutRunes(c.Motive, maxFileMotive)
 		out[c.Tx] = c
 	}
 	return out, rows.Err()

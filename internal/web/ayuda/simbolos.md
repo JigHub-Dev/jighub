@@ -22,12 +22,13 @@ Con el teclado: elige una línea (foco en su número, o las flechas dentro de un
 
 - El botón **Símbolos** de un archivo lista sus funciones y tipos; escribe para filtrar.
 - `/{organización}/{proyecto}/simbolos` busca por nombre en todo el proyecto, en cualquier `@N`. En un tronco de versión, `?tronco=v1`: la primera vez lee su código y puede tardar unos segundos; si falta algo por leer, la página lo dice. En la paleta (`Ctrl+K` o `⌘K`), `#nombre`.
+- ¿No sabes en qué proyecto está? [`/buscar/simbolos`](/buscar/simbolos) busca el nombre en **todos los proyectos que puedes leer**, también los públicos en los que no estás (también `símbolo:Nombre` en Buscar código). Los públicos que solo lees porque lo son no entran: se cuentan y se buscan dentro de cada uno. En la terminal, `{{terminal}} buscar-simbolos Nombre`; un agente, `search_symbols` sin `project`; en la API, `GET /api/v1/search/symbols?q=`.
 
 ## Quién la llama y a qué llama
 
 Para una función o un método, jighub da **un nivel** de su jerarquía de llamadas dentro del proyecto: las definiciones que la llaman, o las que ella llama, con las líneas. Para seguir subiendo o bajando se pregunta otra vez por una de ellas. En la web, **Quién la llama y a qué llama** en el panel del nombre, o **Llamadas** en el esquema y en `/simbolos`; cada entrada se despliega para seguir. En la terminal, `{{terminal}} llamadas equipo/proyecto Abrir` (quién la llama) y `--a-que`; un agente, con `symbol_calls`. Si hay varias definiciones con ese nombre, se elige con `--ruta` y `--linea`; `--cambio @N` y `--tronco v1` miran otro punto del código.
 
-Cada entrada es **segura** o **posible**, y la posible dice por qué. No hay compilador: se miran las importaciones, el paquete en Go y el tipo del valor cuando está a la vista en el archivo. Un método llamado sobre un valor de tipo desconocido, una interfaz, algo heredado, dos definiciones con el mismo nombre o un índice a medias dejan «posible». Lo que seguro es otra cosa no sale.
+Cada entrada es **segura** o **posible**, y la posible dice por qué. No hay compilador: se miran las importaciones, el paquete en Go y el tipo del valor cuando está a la vista en el archivo. Un método llamado sobre un valor de tipo desconocido, una interfaz, algo heredado, dos definiciones con el mismo nombre o un índice a medias dejan «posible». Lo que seguro es otra cosa no sale. En JavaScript y TypeScript, lo importado por un alias de tu `tsconfig.json` o `jsconfig.json` cuenta como una ruta relativa: en las llamadas y, con varias definiciones de un nombre, para poner primero la que importa el archivo.
 
 No sale quien pasa la función como valor sin llamarla (ahí sirven los usos), lo que se llama por reflexión o por su nombre en un texto ni, en Python, JavaScript y demás, los decoradores sin paréntesis. Los usos desde otros proyectos van aparte.
 
@@ -41,7 +42,7 @@ A diferencia de leer el archivo, las claves que jighub reconoce salen tapadas (`
 
 ## Ir al paquete o módulo
 
-En la vista de un archivo, la ruta escrita en una importación que trae algo **del mismo proyecto** se puede pulsar y lleva a su carpeta o a su archivo. El panel **Símbolos** las junta en «Importa de este proyecto». Se entienden Go y templ (por el `go.mod` más cercano), las rutas relativas de JavaScript y TypeScript, los módulos de Python, `import` de Java y Kotlin, `#include` de C y C++, `mod` y `use crate::` de Rust, `require` de Ruby y de PHP y los módulos de `Sources/` en Swift. Lo que no está en el proyecto (bibliotecas, otros proyectos, alias) se queda como texto; en la pestaña Archivos de un cambio y en las propuestas tampoco se enlaza. En la terminal, `{{terminal}} esquema`; un agente, con `file_outline`.
+En la vista de un archivo, la ruta escrita en una importación que trae algo **del mismo proyecto** se puede pulsar y lleva a su carpeta o a su archivo. El panel **Símbolos** las junta en «Importa de este proyecto». Se entienden Go y templ (por el `go.mod` más cercano), en JavaScript y TypeScript las rutas relativas y los alias de tu `tsconfig.json` o `jsconfig.json` (`paths` y `baseUrl`, como `@/componentes/Boton`), los módulos de Python, `import` de Java y Kotlin, `#include` de C y C++, `mod` y `use crate::` de Rust, `require` de Ruby y de PHP y los módulos de `Sources/` en Swift. Lo que no está en el proyecto (bibliotecas, otros proyectos) se queda como texto; en la pestaña Archivos de un cambio y en las propuestas tampoco se enlaza. En la terminal, `{{terminal}} esquema`; un agente, con `file_outline`.
 
 ## Ir a la definición en otro proyecto
 

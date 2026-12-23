@@ -1,4 +1,4 @@
-"""Cliente de jighub sobre ``urllib``: token, reintento de los 429, errores, ETag."""
+"""Cliente de jighub sobre ``urllib``: token, reintentos, Idempotency-Key, errores, ETag."""
 
 from __future__ import annotations
 
@@ -7,11 +7,13 @@ import time
 import urllib.error
 import urllib.request
 from email.utils import parsedate_to_datetime
+from http.client import HTTPException
 from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Tuple
 from urllib.parse import urlencode, urlsplit
 
 from . import types_gen as T
 from .errors import JighubError, NotModifiedError
+from .idempotency import is_creation, new_key
 from .page import expand_path, follow
 from .services_gen import ChangesService, CodeService, GeneratedClient, IssuesService
 from .transport import RequestOptions, ResponseInfo
@@ -20,6 +22,7 @@ VERSION = "0.1.0"
 
 _MAX_RESPONSE_BYTES = 64 << 20
 _MAX_CACHE_ENTRIES = 256
+_NETWORK_RETRY_WAIT = 1.0  # antes de la única repetición de una creación tras un corte
 
 
 def _origin(url: str) -> Tuple[str, str, int]:
@@ -94,7 +97,9 @@ class Client(GeneratedClient):
     ``base_url`` es la raíz de la instalación (``https://hub.example.com``); ``token`` es ``jh_pat_…`` de una persona o
     ``jh_agt_…`` de un agente (sin token el cliente es anónimo y solo lee proyectos públicos). Un 429 se reintenta
     ``max_retries`` veces respetando Retry-After, si no pide esperar más de ``max_retry_wait`` segundos. ``etag_cache``
-    guarda en memoria las lecturas con su ETag y las revalida.
+    guarda en memoria las lecturas con su ETag y las revalida. Las creaciones llevan una Idempotency-Key nueva por llamada
+    (o la que pongas en ``RequestOptions.headers``) y se repiten además una vez tras un corte de red y ante un 409
+    ``request_in_progress``.
     """
 
     code: CodeServiceWithRaw
@@ -149,14 +154,30 @@ class Client(GeneratedClient):
         hit = self._cache.get(url) if use_cache and self._cache is not None else None
         if_none_match = options.if_none_match or (hit[0] if hit else None)
 
+        # Una clave por llamada, la misma en sus reintentos; la de quien llama manda.
+        creation = is_creation(method, path)
+        extra = options.headers
+        if creation and not any(key.lower() == "idempotency-key" for key in extra or {}):
+            extra = {**(extra or {}), "Idempotency-Key": new_key()}
+
         attempt = 0
+        cut = False
         while True:
             attempt += 1
-            status, headers, content = self._send(method, url, data, if_none_match, options.headers)
+            try:
+                status, headers, content = self._send(method, url, data, if_none_match, extra)
+            except (OSError, HTTPException):
+                if not creation or cut or attempt > self._max_retries:
+                    raise
+                cut = True
+                self._sleep(_NETWORK_RETRY_WAIT)
+                continue
             if options.on_response:
                 options.on_response(_response_info(status, headers, attempt))
 
-            if status == 429:
+            if status == 429 or (
+                creation and status == 409 and _error_from(status, headers, content).code == "request_in_progress"
+            ):
                 wait = _retry_after(headers, attempt)
                 if attempt <= self._max_retries and wait is not None and wait <= self._max_retry_wait:
                     self._sleep(wait)

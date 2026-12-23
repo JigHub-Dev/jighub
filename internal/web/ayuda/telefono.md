@@ -29,7 +29,7 @@ Se elige por dispositivo:
 - **Un tope o un presupuesto**: un agente parado o en pausa, y un presupuesto de tokens cerca del tope o agotado.
 - **La cola de agentes de un proyecto se queda sin tareas**: [cuántas terminaron y cuántas quedaron agotadas](/ayuda/cola-de-agentes). Es el único que viene apagado.
 
-Al tocar el aviso se abre la página donde se resuelve.
+Al tocar el aviso se abre la página donde se resuelve. Si en ese navegador no tienes sesión, sale la pantalla de entrar y, al entrar, vuelves a esa página. Con los enlaces de los correos de avisos pasa lo mismo.
 
 Los resúmenes de lo que hacen los agentes no van al teléfono. Los bloqueos, el silencio de un proyecto y los agentes que silenciaste valen igual que en [Para mirar](/ayuda/para-mirar), y antes de enviar se comprueba otra vez que puedes leer aquello. Las menciones que no salen por correo porque quien escribe pasó su cupo tampoco van al teléfono.
 

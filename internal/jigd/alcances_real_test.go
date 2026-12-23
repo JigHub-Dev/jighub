@@ -124,7 +124,7 @@ func TestRealAlcances(t *testing.T) {
 
 	// Lo que jighub envía y el jigd de scripts/jig/JIG_VERSION todavía no tiene: `project_group` llegó en jig @275; las tareas en runners (`task_list`, `job_*`) tampoco las trae: con este jig quedan apagadas; `git_bundle` es posterior. Al subir la
 	// versión se quita de aquí lo que ya traiga, para exigirlo.
-	pending := []string{"project_group", "task_list", "job_submit", "job_status", "job_cancel", "git_bundle", "freeze_set", "freeze_remove", "freezes"}
+	pending := []string{"project_group", "task_list", "job_submit", "job_status", "job_cancel", "git_bundle", "token_revoke", "freeze_set", "freeze_remove", "freezes"}
 	needed := func(err error) string {
 		var je *jigd.Error
 		var d struct{ Needed string }

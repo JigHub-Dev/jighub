@@ -1,0 +1,114 @@
+package vadmin
+
+import (
+	"strings"
+
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// Lo que ve una persona sancionada: la nota que le dejaron, el estado de cada sanción y la apelación.
+
+templ SanctionPageView(vm SanctionVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Tu situación en { vm.Ref.Project.Name }</h1>
+					<p>
+						if vm.IsAgent {
+							Las sanciones son de la persona que responde por este agente ({ vm.Root }). Ella puede apelarlas con su cuenta.
+						} else {
+							Las notas de quien mantiene el proyecto y lo que puedes hacer con ellas.
+						}
+					</p>
+				</div>
+			</header>
+			if vm.OrgBlock != nil {
+				<section class="seccion" aria-labelledby="ob-t">
+					<h2 id="ob-t">{ "Bloqueo en la organización " + vm.OrgBlock.Org }</h2>
+					<p class="sancion-nota">{ vm.OrgBlock.Reason }</p>
+					<small class="datos-linea">
+						if vm.OrgBlock.By != "" {
+							<span>{ "por @" + vm.OrgBlock.By }</span>
+						}
+						@ui.TimeEl(vm.OrgBlock.At)
+					</small>
+					<p class="mut">No puedes comentar, proponer cambios, abrir discusiones ni destacar en ningún proyecto de la organización. Si crees que es un error, escribe a quien la dirige.</p>
+				</section>
+			}
+			if len(vm.Rows) == 0 {
+				if vm.OrgBlock == nil {
+					@ui.EmptyState("No tienes sanciones aquí", "Si alguien que mantiene el proyecto te sanciona, la nota llega aquí y a tu bandeja «Para mirar».", nil)
+				}
+			} else {
+				<ul class="filas sanciones" role="list">
+					for _, r := range vm.Rows {
+						<li class="fila sancion" id={ "s-" + r.ID }>
+							<div class="sancion-cab">
+								@ui.Pill(stepPill(r.Level), r.Label)
+								<b>{ sanctionStatus(r) }</b>
+								<small class="datos-linea">
+									if r.By != "" {
+										<span>{ "por @" + r.By }</span>
+									}
+									if r.Until != nil {
+										<span>{ "hasta " + untilLabel(r.Until) }</span>
+									}
+									@ui.TimeEl(r.At)
+								</small>
+							</div>
+							<p class="sancion-nota">{ r.Note }</p>
+							if r.Why != "" {
+								<p class="mut">{ "Se levantó: " + r.Why }</p>
+							}
+							if r.Appeal != nil {
+								<div class="sancion-apelacion">
+									<p><b>Tu apelación</b> <span class="mut">{ "(" + r.Appeal.State + ")" }</span></p>
+									<p class="sancion-nota">{ r.Appeal.Body }</p>
+									if r.Appeal.State != "abierta" {
+										<p><b>{ "Respuesta de @" + r.Appeal.ResolvedBy }</b></p>
+										<p class="sancion-nota">{ r.Appeal.Note }</p>
+									} else {
+										<p class="mut">Otra persona que modera el proyecto la va a resolver. Te avisamos en «Para mirar».</p>
+									}
+								</div>
+							} else if r.CanAppeal {
+								<details class="editor">
+									<summary class="btn btn-secundario btn-pequeno">@ui.Icon("gavel")<span>Apelar</span></summary>
+									<form class="mod-form" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/sancion/" + r.ID + "/apelar") }>
+										@ui.TextArea(ui.FieldProps{ID: "ap-" + r.ID, Name: "texto", Label: "Tu versión", Rows: 5, Required: true, Hint: "Cuenta qué pasó y por qué no debería seguir. Se puede apelar una vez por sanción y la lee otra persona, no quien la puso."})
+										<div class="form-acciones">
+											@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Enviar la apelación", Type: "submit"})
+										</div>
+									</form>
+								</details>
+							}
+						</li>
+					}
+				</ul>
+			}
+			<section class="seccion" aria-labelledby="es-t">
+				<h2 id="es-t">Cómo sanciona este proyecto</h2>
+				<ol class="escala" aria-label="Escala de sanciones">
+					for _, st := range vm.Steps {
+						<li class={ "escala-paso", templ.KV("escala-apagado", !vm.Conduct.Has(st.Key)) }>
+							<b>{ st.Label }</b>
+							<span>{ st.Help }</span>
+							if !vm.Conduct.Has(st.Key) {
+								<small>No lo usa este proyecto.</small>
+							}
+						</li>
+					}
+				</ol>
+				if vm.Conduct.Note != "" {
+					<p class="sancion-nota">{ vm.Conduct.Note }</p>
+				}
+				<p class="mut">
+					{ strings.TrimSpace("El código de conducta del proyecto, si lo tiene, está en ") }
+					<a href={ templ.SafeURL(vm.Ref.Base() + "/comunidad/conducta") }>su archivo de conducta</a>.
+				</p>
+			</section>
+		</div>
+	}
+}

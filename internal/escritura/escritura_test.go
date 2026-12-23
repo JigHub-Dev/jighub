@@ -76,18 +76,18 @@ func TestCheck(t *testing.T) {
 }
 
 func TestSecretoPorLinea(t *testing.T) {
-	head := []byte("a\r\nb\n-----BEGIN RSA " + "PRIVATE KEY-----\n")
-	if line, kind := SecretLine(head); line != 3 || kind != "una clave privada" {
+	head := []byte("a\r\nb\n-----BEGIN RSA " + "PRIVATE KEY-----\n" + strings.Repeat("Ab1+", 16) + "\n")
+	if line, kind := SecretLine("a.txt", head); line != 3 || kind != "una clave privada" {
 		t.Errorf("%d %q", line, kind)
 	}
-	if line, _ := SecretLine([]byte("package a\n")); line != 0 {
+	if line, _ := SecretLine("a.go", []byte("package a\n")); line != 0 {
 		t.Errorf("línea %d sin secreto", line)
 	}
 }
 
 // El «no» por un secreto dice archivo y línea y qué hacer con uno ya filtrado, y nunca el valor.
 func TestSecretoDiceDondeSinValor(t *testing.T) {
-	value := "AKIA" + strings.Repeat("Q", 16)
+	value := "AKIA" + "Q7RXM2PL9KD4WZTN"
 	req := &Request{Base: 1, Motive: "x", Changes: []Change{{Path: "a.go", Content: []byte("package a\n\nconst k = \"" + value + "\"\n")}}}
 	var no *Refusal
 	if err := req.Check(Limits{Files: 3, Bytes: 1 << 20, FileBytes: 1 << 20}); !errors.As(err, &no) || no.Code != "possible_secret" {

@@ -1,0 +1,27 @@
+package vtrabajo
+
+import (
+	"net/url"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// milestoneProposals es la lista de propuestas de un hito, en su página.
+templ milestoneProposals(vm MilestoneDetailVM) {
+	if vm.Proposals.Total() > 0 {
+		<section aria-labelledby="hito-prop-tit">
+			<h2 id="hito-prop-tit">Propuestas</h2>
+			<p class="mut num">{ milestoneProposalCounts(vm.Proposals) }</p>
+			<ul role="list">
+				for _, p := range vm.Proposals.Items {
+					<li>
+						<a href={ templ.SafeURL(vm.Base + "/propuestas/" + vbase.Nstr(p.Number)) }><span class="mono">#{ vbase.Nstr(p.Number) }</span> { p.Title }</a>
+						<span class="mut">{ " " }· { milestoneProposalState(p) } · de { p.Author }</span>
+					</li>
+				}
+			</ul>
+			if vm.Proposals.Total() > len(vm.Proposals.Items) {
+				<p><a href={ templ.SafeURL(vm.Base + "/propuestas?q=" + url.QueryEscape("hito:"+quoteTitle(vm.D.Milestone.Title))) }>Ver todas</a></p>
+			}
+		</section>
+	}
+}

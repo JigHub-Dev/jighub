@@ -1,4 +1,4 @@
-// Copiado de jig 303, crates/jig-server/src/net/tip.rs (Apache-2.0).
+// Copiado de jig 305, crates/jig-server/src/net/tip.rs (Apache-2.0).
 // Cambios: ninguno.
 
 //! What the server says about new changes without keeping a connection open (`docs/PROTOCOLO.md`, «Avisos

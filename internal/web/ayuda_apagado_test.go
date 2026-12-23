@@ -11,11 +11,11 @@ func TestAyudaPorInstalacion(t *testing.T) {
 		{migrateOpen: true, photo: true},
 		{},
 		{migrateOpen: true},
-		{cloud: true, remote: true, migrateOpen: true},
-		{cloud: true},
-		{cloud: true, remote: true},
-		{remote: true},
-		{remote: true, migrateOpen: true},
+		{Cloud: true, Remote: true, migrateOpen: true},
+		{Cloud: true},
+		{Cloud: true, Remote: true},
+		{Remote: true},
+		{Remote: true, migrateOpen: true},
 	} {
 		h, err := installHelp(helpDocs(), st, maquina)
 		if err != nil {
@@ -37,7 +37,7 @@ func TestAyudaPorInstalacion(t *testing.T) {
 				t.Errorf("%+v: %s sigue ofreciendo migrar", st, p.Slug)
 			}
 		}
-		g := h.bySlug["de-github-a-jighub"]
+		g := h.BySlug["de-github-a-jighub"]
 		if g == nil {
 			t.Fatalf("%+v: falta la guía", st)
 		}
@@ -47,17 +47,17 @@ func TestAyudaPorInstalacion(t *testing.T) {
 		if strings.Contains(g.HTML, "<br") {
 			t.Errorf("%+v: la guía corta líneas a media frase", st)
 		}
-		if st.cloud && (strings.Contains(g.HTML, "git-remote-jig") || strings.Contains(g.HTML, "agent-kit")) {
+		if st.Cloud && (strings.Contains(g.HTML, "git-remote-jig") || strings.Contains(g.HTML, "agent-kit")) {
 			t.Errorf("%+v: la guía cuenta en la nube lo que no hay", st)
 		}
-		if !st.remote && !strings.Contains(g.HTML, "abra jig por red") {
+		if !st.Remote && !strings.Contains(g.HTML, "abra jig por red") {
 			t.Errorf("%+v: la guía no dice que subir el código pide abrir jig por red", st)
 		}
-		if st.remote {
+		if st.Remote {
 			if strings.Contains(g.HTML, "abra jig por red") || !strings.Contains(g.HTML, `href="/nuevo"`) || !strings.Contains(g.HTML, "Voy a subir un repositorio que ya tengo") {
 				t.Errorf("%+v: la guía no dice cómo subir el código", st)
 			}
-			if c := h.bySlug["crear-proyecto"]; !strings.Contains(c.HTML, "el código lo subes tú") || strings.Contains(c.HTML, "abra jig por red") {
+			if c := h.BySlug["crear-proyecto"]; !strings.Contains(c.HTML, "el código lo subes tú") || strings.Contains(c.HTML, "abra jig por red") {
 				t.Errorf("%+v: crear-proyecto no dice cómo subir el código", st)
 			}
 		}

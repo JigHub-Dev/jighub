@@ -24,6 +24,7 @@ type analysisInput struct {
 	Level    string `json:"level,omitempty" jsonschema:"solo ese nivel: error, warning, note o none"`
 	Security bool   `json:"security,omitempty" jsonschema:"true: solo los de seguridad"`
 	Tool     string `json:"tool,omitempty" jsonschema:"solo esa herramienta"`
+	Changed  bool   `json:"changed,omitempty" jsonschema:"con coverage y tx: solo las líneas que ese @N añadió, con las que quedaron sin cubrir"`
 	New      bool   `json:"new,omitempty" jsonschema:"true: solo lo nuevo (lo que no traía el informe anterior; con proposal, lo que no está en el tronco)"`
 	Finding  string `json:"finding,omitempty" jsonschema:"id de un resultado: si sigue, está descartado o ya no sale, y su issue (el que hay o el borrador para open_issue)"`
 	Cursor   string `json:"cursor,omitempty" jsonschema:"cursor de la respuesta anterior"`
@@ -117,6 +118,9 @@ func (s *session) analysisResults(ctx context.Context, in analysisInput) (string
 	}
 
 	if in.Coverage {
+		if in.Changed {
+			q.Set("changed", "true")
+		}
 		var files page[analysisFile]
 		if err := s.get(ctx, base+"/coverage?"+q.Encode(), &files); err != nil {
 			return "", err

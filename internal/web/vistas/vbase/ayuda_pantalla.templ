@@ -1,0 +1,6 @@
+package vbase
+
+// screenHelp es el enlace discreto de una pantalla a su apartado de la ayuda (ayuda_pantalla.go).
+templ ScreenHelp(screen string) {
+	<p class="mut"><a href={ templ.SafeURL(ScreenHelpHref[screen]) }>Ayuda de esta pantalla</a></p>
+}

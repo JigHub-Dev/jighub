@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"jighub/internal/codesearch"
+	"jighub/internal/mensaje"
 	"jighub/internal/tope"
 )
 
@@ -194,7 +195,7 @@ func codeSearchView(res codesearch.Across) codeSearchJSON {
 		for _, f := range h.Files {
 			file := codeSearchFileJSON{Path: f.Path, Matches: f.Found.Matches, Lines: []codeSearchLineJSON{}}
 			if c, ok := h.Last[f.LastTx]; ok {
-				file.Last = &codeSearchLastJSON{Tx: c.Tx, Agent: c.Agent, Motive: c.Motive, At: c.At}
+				file.Last = &codeSearchLastJSON{Tx: c.Tx, Agent: c.Agent, Motive: mensaje.Titulo(c.Motive), At: c.At}
 			}
 			for _, block := range f.Found.Blocks {
 				for _, l := range block {

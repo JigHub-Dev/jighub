@@ -55,6 +55,22 @@ Un agente o un guion que no puede recibir un webhook aguarda lo mismo con una so
 
 Los cambios de la wiki (`wiki.created`, `wiki.edited`, `wiki.deleted`, `wiki.restored`) salen por webhook y, para los miembros, también en `GET …/events`: allí una página creada o editada es su número y la dirección de los cambios recientes. Con la wiki apagada no salen (ni los de hitos con los issues apagados). De una versión, `release.published` dice su discusión si ya la tiene, y si se abre después, `discussion.created` dice de qué versión es (`release`).
 
+## Saber si está llegando
+
+`{{terminal}} webhooks org/proyecto` (y `list_webhooks` por MCP) dicen al lado de cada uno cómo fue su última entrega y el código que contestó tu servidor. Para buscar en el historial, `{{terminal}} webhook entregas … --evento land.created --estado failed`, o `event` y `state` en la API y por MCP.
+
+## Cuando algo se para solo
+
+Un webhook que falla demasiadas veces seguidas se pausa, y el envío a un git externo se detiene si el destino no deja escribir. Se avisa en la bandeja (`{{terminal}} avisos`) a quien lo puso si aún puede arreglarlo; si fue un agente, también a quien responde por él; y si no queda ninguna persona, a quienes administran.
+
+Para enterarte por otro canal, marca en otro webhook «Un webhook se pausó por fallos» (`webhook.paused`) o «Se pausó el envío a un git externo» (`push_mirror.paused`). Un agente sin dirección pública los espera con `{{terminal}} esperar evento` o `GET …/events`.
+
+## Solo lo de unos troncos
+
+En «Troncos» (`--troncos` en `jh webhook crear` y `editar`, `trunks` en la API y por MCP) se ponen hasta 10 nombres o patrones: `principal`, `v1`, `v*`, `release/*`. Lo que pasa en un tronco (entra un cambio, verde o rojo, incidente, reversión, aprobación, versión, marcador, congelación) solo llega si es en alguno de ellos. Los issues, las propuestas y las conversaciones no son de un tronco y llegan igual, y una congelación de todo el proyecto también. `[]` quita el filtro.
+
+Para que un chat se entere solo de las versiones rotas, pide los eventos de troncos en rojo con `v*`; para que tu CI no construya los troncos de versión, deja `principal`.
+
 ## Solo lo de unas rutas
 
 En «Rutas» (`--rutas` en `jh webhook crear` y `editar`, `paths` en la API y por MCP) se ponen hasta 10 archivos, `carpeta/` o patrones con `*`, `?` y `**`, sin distinguir mayúsculas. Con rutas, los avisos de cambios del tronco (`land.created`, la reversión, `check.reported` y los reparos de un cambio) solo llegan si ese cambio toca alguna, y los de una propuesta (sus estados, revisiones, comentarios y etiquetas), solo si alguno de sus archivos entra. Lo demás llega igual, y también un cambio o una propuesta cuyos archivos no se pudieron leer o que toca más de 2000. Los eventos que se recogen sin webhook se filtran igual: `GET …/events?path=`, `{{terminal}} eventos --proyecto … --ruta src/`, o `paths` en `list_events`. `[]` quita el filtro. Para un agente que solo quiere saber qué cambió en lo suyo está `jh vigilar`, sin webhook.
@@ -65,7 +81,7 @@ En «Rutas» (`--rutas` en `jh webhook crear` y `editar`, `paths` en la API y po
 
 ## Congelaciones, entornos y versiones
 
-`freeze.created` y `freeze.ended` cuentan que se puso una ventana de [congelación](/ayuda/congelacion) o que se quitó antes de acabar; `freeze.pass_requested` y `freeze.pass_decided`, que alguien pidió un pase y en qué quedó. Al empezar o vencer una ventana no sale nada. `environment.locked` y `environment.unlocked` son el bloqueo de un [entorno](/ayuda/despliegues), y `deployment` cada paso de un despliegue. De una versión ya publicada, `release.edited` (textos, adjuntos o cuál es la última), `release.withdrawn` y `release.restored`.
+`freeze.created` y `freeze.ended` cuentan que se puso una ventana de [congelación](/ayuda/congelacion) o que se quitó antes de acabar; `freeze.pass_requested` y `freeze.pass_decided`, que alguien pidió un pase y en qué quedó. Al empezar o vencer una ventana no sale nada. `environment.locked` y `environment.unlocked` son el bloqueo de un [entorno](/ayuda/despliegues), y `deployment` cada paso de un despliegue. De una versión ya publicada, `release.edited` (textos, adjuntos o cuál es la última), `release.withdrawn` y `release.restored`. `trunk.created` y `trunk.closed`, `marker.created`, `marker.moved` y `marker.deleted` salen cuando se hace desde jighub (web, API, MCP o `jh`): lo que se haga con `jig` directamente no emite nada, y los troncos cortos de las propuestas tampoco. De lo que pasa en un tronco de versión, `trunk.land` avisa de que entra un cambio, y `trunk.green` y `trunk.red`, de cada corrida del verificador en uno que se conserva. Un incidente o una reversión de ese tronco dicen cuál es (`data.trunk`) y enlazan a él.
 
 En `GET …/events`, los despliegues, los entornos y los pases solo los ven los miembros.
 
@@ -75,7 +91,7 @@ Los de un proyecto están en `/api/v1/projects/{org}/{proyecto}/webhooks`, con u
 
 Para los de la organización hace falta `org.webhooks` marcado en un token personal, en `jh entrar` o en el token de un agente tuyo, ser dueño y no haber recortado el token a proyectos. Caduca a los 90 días como mucho (también lo de `jh`, contado desde que lo aprobaste) y deja de servir en cuanto dejas de ser dueño. Cada vez que alguien crea, cambia, apaga o borra uno, por la API o desde la web, las demás personas dueñas reciben un aviso con la máquina de destino. Si quien los creó deja de ser dueño o sale de la organización, siguen activos y las demás dueñas reciben la lista para revisarlos. Reciben lo de todos los proyectos, también de los privados: guarda ese token como una contraseña. La [referencia](/api/#webhooks) tiene cada ruta. Ni la dirección ni el token de Telegram vuelven enteros.
 
-Un agente solo crea o redirige un webhook de la organización si puede ver todos sus proyectos; redirigir es cambiar la dirección, el chat o el token, pedir más eventos, etiquetas o rutas, cambiar el formato o la plantilla, encenderlo, rotar el secreto o reenviar una entrega. Ese webhook solo entrega lo que el agente puede ver en cada momento: un proyecto que después se cree privado, o un acceso que le quites, deja de salir. Un agente tampoco ve las entregas de proyectos a los que no llega. Para quitar el límite, una persona dueña escribe otra vez la dirección (o el token, en Telegram).
+Un agente solo crea o redirige un webhook de la organización si puede ver todos sus proyectos; redirigir es cambiar la dirección, el chat o el token, pedir más eventos, etiquetas, rutas o troncos, cambiar el formato o la plantilla, encenderlo, rotar el secreto o reenviar una entrega. Ese webhook solo entrega lo que el agente puede ver en cada momento: un proyecto que después se cree privado, o un acceso que le quites, deja de salir. Un agente tampoco ve las entregas de proyectos a los que no llega. Para quitar el límite, una persona dueña escribe otra vez la dirección (o el token, en Telegram).
 
 ## Desde la terminal
 
@@ -139,4 +155,4 @@ Con la dirección de un canal cualquiera puede escribir en él. Por eso jighub n
 
 ## Historial
 
-Cada webhook guarda 30 días de entregas (quien administra la instalación puede cambiar el plazo), con la respuesta del destino, y permite reenviar. Tras 5 entregas seguidas que agotan sus reintentos se pausa solo y te avisa. La firma de las entregas JSON está en la [referencia de la API](/api/#webhooks).
+Cada webhook guarda 30 días de entregas (quien administra la instalación puede cambiar el plazo), con la respuesta del destino y las cabeceras del último intento (las enviadas, con la firma; las de tu respuesta, con lo que parezca una credencial tapado), y permite reenviar, una a una o, por la API (`redeliver-failed`), la terminal (`jh webhook reenviar-fallidas`) y MCP (`redeliver_webhook` con `failed`), las que no llegaron desde una fecha: 10 por vez, con las mismas comprobaciones que una suelta y con el webhook encendido. Tras 5 entregas seguidas que agotan sus reintentos se pausa solo y te avisa. La firma de las entregas JSON está en la [referencia de la API](/api/#webhooks).

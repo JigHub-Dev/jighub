@@ -10,6 +10,7 @@ import (
 	"jighub/internal/backoff"
 	"jighub/internal/obs"
 	"jighub/internal/retencion"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // SetLeader dice cómo saber si a este proceso le toca el trabajo de fondo que no se puede repetir (durante una actualización hay
@@ -98,6 +99,12 @@ func (s *Server) Maintain(ctx context.Context) {
 		} else if len(months) > 0 {
 			slog.Info("auditoría vencida borrada", "meses", months)
 		}
+		if n, err := retencion.PurgarAntiguosMiembros(ctx, s.pool, time.Now()); err != nil {
+			ok = false
+			fallo("no se pudieron borrar los antiguos miembros vencidos", err)
+		} else if n > 0 {
+			slog.Info("antiguos miembros vencidos borrados", "filas", n)
+		}
 		return ok
 	}
 	closing := make(chan struct{})
@@ -147,4 +154,4 @@ const (
 	maintainRetryMax = 10 * time.Minute
 )
 
-func init() { auditLabels[audit.RetentionChanged] = "Cambió cuánto se guardan los registros" }
+func init() { vbase.AuditLabels[audit.RetentionChanged] = "Cambió cuánto se guardan los registros" }

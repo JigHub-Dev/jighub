@@ -13,6 +13,8 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 // Colecciones de proyectos (docs/COMUNIDAD-WEB.md). Se llega desde Organizaciones y desde el perfil de quien las cura.
@@ -29,25 +31,14 @@ func (s *Server) registerColecciones(g *http.ServeMux) {
 
 // ---------- colecciones ----------
 
-// CollectionVM es una colección en una lista.
-type CollectionVM struct {
-	Href, Title, Description string
-	Owner, OwnerHref         string
-	N                        int
-	Empty                    bool // sin proyectos que mostrar (solo la ven quienes la curan)
-}
-
-// OwnerOpt es un lugar donde alguien puede crear colecciones.
-type OwnerOpt struct{ Value, Label string }
-
 // collectionOwners son los lugares donde puede curar colecciones: la instalación (administración) y las organizaciones que posee.
-func (s *Server) collectionOwners(ctx context.Context, u *store.User) []OwnerOpt {
+func (s *Server) collectionOwners(ctx context.Context, u *store.User) []vcomunidad.OwnerOpt {
 	if u == nil {
 		return nil
 	}
-	var out []OwnerOpt
+	var out []vcomunidad.OwnerOpt
 	if u.IsInstanceAdmin {
-		out = append(out, OwnerOpt{Value: "", Label: "La instalación (administración)"})
+		out = append(out, vcomunidad.OwnerOpt{Value: "", Label: "La instalación (administración)"})
 	}
 	if ms, err := s.q.ListOrgsForUser(ctx, u.ID); err == nil {
 		for _, m := range ms {
@@ -56,7 +47,7 @@ func (s *Server) collectionOwners(ctx context.Context, u *store.User) []OwnerOpt
 			}
 			// Una privada no puede tener colecciones (SaveCollection): no se ofrece para fallar al enviar.
 			if org, err := s.q.GetOrg(ctx, m.ID); err == nil && !org.Private {
-				out = append(out, OwnerOpt{Value: m.Slug, Label: m.Name})
+				out = append(out, vcomunidad.OwnerOpt{Value: m.Slug, Label: m.Name})
 			}
 		}
 	}
@@ -73,8 +64,8 @@ func (s *Server) canManageCollection(ctx context.Context, u *store.User, c commu
 	return c.OrgID != nil && s.authz.Can(ctx, authz.ActorOf(*u), authz.OrgSettings, authz.OrgRes(*c.OrgID))
 }
 
-func collectionVM(c community.Collection) CollectionVM {
-	v := CollectionVM{Href: "/colecciones/" + c.Slug, Title: c.Title, Description: c.Description, N: c.N, Empty: c.N == 0}
+func collectionVM(c community.Collection) vbase.CollectionVM {
+	v := vbase.CollectionVM{Href: "/colecciones/" + c.Slug, Title: c.Title, Description: c.Description, N: c.N, Empty: c.N == 0}
 	if c.OrgID != nil {
 		v.Owner, v.OwnerHref = c.OrgSlug, "/"+c.OrgSlug
 	}
@@ -91,12 +82,12 @@ func (s *Server) collectionShown(ctx context.Context, u *store.User, c community
 }
 
 // visibleCollections son las colecciones que ve quien mira (collectionShown).
-func (s *Server) visibleCollections(ctx context.Context, u *store.User) []CollectionVM {
+func (s *Server) visibleCollections(ctx context.Context, u *store.User) []vbase.CollectionVM {
 	cs, err := s.com.Collections(ctx)
 	if err != nil {
 		return nil
 	}
-	var out []CollectionVM
+	var out []vbase.CollectionVM
 	for _, c := range cs {
 		if !s.collectionShown(ctx, u, c) {
 			continue
@@ -106,13 +97,6 @@ func (s *Server) visibleCollections(ctx context.Context, u *store.User) []Collec
 	return out
 }
 
-// CollectionsVM es la lista de colecciones.
-type CollectionsVM struct {
-	Page
-	Rows      []CollectionVM
-	CanCreate bool
-}
-
 func (s *Server) collectionsPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	u, logged := s.currentUser(r)
@@ -120,20 +104,10 @@ func (s *Server) collectionsPage(w http.ResponseWriter, r *http.Request) {
 	if logged {
 		up = &u
 	}
-	vm := CollectionsVM{Rows: s.visibleCollections(ctx, up), CanCreate: len(s.collectionOwners(ctx, up)) > 0}
-	vm.Page = s.liteUser(w, r, up, "inicio", "Colecciones", Crumb{Label: "Colecciones"})
+	vm := vcomunidad.CollectionsVM{Rows: s.visibleCollections(ctx, up), CanCreate: len(s.collectionOwners(ctx, up)) > 0}
+	vm.Page = s.liteUser(w, r, up, "inicio", "Colecciones", vbase.Crumb{Label: "Colecciones"})
 	vm.Meta = s.metaSite(up, "Colecciones en jighub", "Listas de proyectos públicos de jig elegidas a mano por la administración de la instalación o por una organización.", "/colecciones", len(vm.Rows) == 0)
-	s.render(w, r, http.StatusOK, collectionsPageView(vm))
-}
-
-// CollectionPageVM es una colección con sus proyectos.
-type CollectionPageVM struct {
-	Page
-	C        CollectionVM
-	Cards    []CardVM
-	Hidden   int // proyectos guardados que hoy no se muestran
-	CanEdit  bool
-	EditHref string
+	s.render(w, r, http.StatusOK, vcomunidad.CollectionsPageView(vm))
 }
 
 func (s *Server) collectionPage(w http.ResponseWriter, r *http.Request) {
@@ -149,14 +123,14 @@ func (s *Server) collectionPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	can := s.canManageCollection(ctx, up, c)
-	vm := CollectionPageVM{C: collectionVM(c), CanEdit: can, Hidden: c.Total - c.N}
+	vm := vcomunidad.CollectionPageVM{C: collectionVM(c), CanEdit: can, Hidden: c.Total - c.N}
 	if can {
 		vm.EditHref = "/colecciones/" + c.Slug + "/editar"
 	}
-	vm.Page = s.liteUser(w, r, up, "inicio", c.Title, Crumb{Label: "Colecciones", Href: "/colecciones"}, Crumb{Label: c.Title})
+	vm.Page = s.liteUser(w, r, up, "inicio", c.Title, vbase.Crumb{Label: "Colecciones", Href: "/colecciones"}, vbase.Crumb{Label: c.Title})
 	mdesc := c.Description
 	if mdesc == "" {
-		mdesc = "Colección de " + countLabel(c.N, "proyecto público", "proyectos públicos") + " de jig, elegida a mano."
+		mdesc = "Colección de " + vbase.CountLabel(c.N, "proyecto público", "proyectos públicos") + " de jig, elegida a mano."
 	}
 	vm.Meta = s.metaSite(up, c.Title+" en jighub", mdesc, "/colecciones/"+c.Slug, c.N == 0)
 	ids, _ := s.com.CollectionProjects(ctx, c.ID)
@@ -167,31 +141,16 @@ func (s *Server) collectionPage(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.SliceStable(cards, func(i, j int) bool { return pos[cards[i].Project.ID] < pos[cards[j].Project.ID] })
 	vm.Cards = cardVMs(cards)
-	s.render(w, r, http.StatusOK, collectionPageView(vm))
+	s.render(w, r, http.StatusOK, vcomunidad.CollectionPageView(vm))
 }
 
-// CollectionFormVM es el formulario de crear o editar una colección.
-type CollectionFormVM struct {
-	Page
-	Edit        bool
-	Slug        string
-	Title       string
-	Description string
-	Where       string
-	Owners      []OwnerOpt
-	Projects    string
-	Errors      []ui.FormError
-	Action      string
-	Back        string
-}
-
-func (s *Server) collectionForm(w http.ResponseWriter, r *http.Request, u store.User, vm CollectionFormVM, status int) {
+func (s *Server) collectionForm(w http.ResponseWriter, r *http.Request, u store.User, vm vcomunidad.CollectionFormVM, status int) {
 	title := "Nueva colección"
 	if vm.Edit {
 		title = "Editar " + vm.Title
 	}
-	vm.Page = s.pageFor(w, r, u, title, "inicio", Crumb{Label: "Colecciones", Href: "/colecciones"}, Crumb{Label: title})
-	s.render(w, r, status, collectionFormPage(vm))
+	vm.Page = s.pageFor(w, r, u, title, "inicio", vbase.Crumb{Label: "Colecciones", Href: "/colecciones"}, vbase.Crumb{Label: title})
+	s.render(w, r, status, vcomunidad.CollectionFormPage(vm))
 }
 
 func (s *Server) collectionNew(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -200,7 +159,7 @@ func (s *Server) collectionNew(w http.ResponseWriter, r *http.Request, u store.U
 		s.fail(w, r, http.StatusForbidden, "No curas ninguna colección", "Las colecciones las crean la administración de la instalación y los dueños de una organización pública.")
 		return
 	}
-	s.collectionForm(w, r, u, CollectionFormVM{Owners: owners, Where: owners[0].Value, Action: "/colecciones", Back: "/colecciones"}, http.StatusOK)
+	s.collectionForm(w, r, u, vcomunidad.CollectionFormVM{Owners: owners, Where: owners[0].Value, Action: "/colecciones", Back: "/colecciones"}, http.StatusOK)
 }
 
 // parseRefs separa las líneas `org/proyecto` del campo de proyectos (también admite comas).
@@ -220,7 +179,7 @@ func (s *Server) collectionCreate(w http.ResponseWriter, r *http.Request, u stor
 	}
 	ctx := r.Context()
 	owners := s.collectionOwners(ctx, &u)
-	vm := CollectionFormVM{Owners: owners, Title: formVal(r, "titulo"), Description: formVal(r, "descripcion"), Where: formVal(r, "donde"),
+	vm := vcomunidad.CollectionFormVM{Owners: owners, Title: formVal(r, "titulo"), Description: formVal(r, "descripcion"), Where: formVal(r, "donde"),
 		Slug: formVal(r, "direccion"), Projects: r.PostFormValue("proyectos"), Action: "/colecciones", Back: "/colecciones"}
 	var orgID *uuid.UUID
 	allowed := false
@@ -250,7 +209,7 @@ func (s *Server) collectionCreate(w http.ResponseWriter, r *http.Request, u stor
 }
 
 // collectionFail vuelve a pintar el formulario con lo escrito y el error junto al campo.
-func (s *Server) collectionFail(w http.ResponseWriter, r *http.Request, u store.User, vm CollectionFormVM, err error) {
+func (s *Server) collectionFail(w http.ResponseWriter, r *http.Request, u store.User, vm vcomunidad.CollectionFormVM, err error) {
 	if !community.IsUser(err) {
 		s.finish(w, r, vm.Back, err, "")
 		return
@@ -287,7 +246,7 @@ func (s *Server) collectionEdit(w http.ResponseWriter, r *http.Request, u store.
 		return
 	}
 	refs, _ := s.com.CollectionRefs(r.Context(), c.ID)
-	s.collectionForm(w, r, u, CollectionFormVM{Edit: true, Slug: c.Slug, Title: c.Title, Description: c.Description, Projects: strings.Join(refs, "\n"),
+	s.collectionForm(w, r, u, vcomunidad.CollectionFormVM{Edit: true, Slug: c.Slug, Title: c.Title, Description: c.Description, Projects: strings.Join(refs, "\n"),
 		Action: "/colecciones/" + c.Slug + "/editar", Back: "/colecciones/" + c.Slug}, http.StatusOK)
 }
 
@@ -296,7 +255,7 @@ func (s *Server) collectionUpdate(w http.ResponseWriter, r *http.Request, u stor
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	vm := CollectionFormVM{Edit: true, Slug: c.Slug, Title: formVal(r, "titulo"), Description: formVal(r, "descripcion"), Projects: r.PostFormValue("proyectos"),
+	vm := vcomunidad.CollectionFormVM{Edit: true, Slug: c.Slug, Title: formVal(r, "titulo"), Description: formVal(r, "descripcion"), Projects: r.PostFormValue("proyectos"),
 		Action: "/colecciones/" + c.Slug + "/editar", Back: "/colecciones/" + c.Slug}
 	c.Title, c.Description = vm.Title, vm.Description
 	if _, err := s.com.SaveCollection(r.Context(), c, parseRefs(vm.Projects), u.ID); err != nil {

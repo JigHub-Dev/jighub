@@ -47,7 +47,7 @@ func bringsContent(args map[string]any) bool {
 // tope de disco y leer o quitar el acceso anónimo de un proyecto (`project_access` sin `public`, o con `public: false`).
 func onlyTakesAway(op string, args map[string]any) bool {
 	switch op {
-	case "runner_revoke", "job_cancel":
+	case "runner_revoke", "job_cancel", "token_revoke":
 		return true
 	case "project_quota": // el tope de disco lo decide jighub, aunque lo provoque la petición de cualquiera
 		return true

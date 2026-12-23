@@ -3,8 +3,12 @@
 -- ---- bloqueo por organización ----
 
 -- name: BlockInOrg :exec
-INSERT INTO org_blocks (org_id, user_id, reason, created_by) VALUES ($1, $2, $3, $4)
-ON CONFLICT (org_id, user_id) DO UPDATE SET reason = EXCLUDED.reason, created_by = EXCLUDED.created_by, created_at = now();
+INSERT INTO org_blocks (org_id, user_id, reason, created_by, expires_at) VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (org_id, user_id) DO UPDATE SET reason = EXCLUDED.reason, created_by = EXCLUDED.created_by,
+    expires_at = EXCLUDED.expires_at, created_at = now();
+
+-- name: DeleteExpiredOrgBlocks :many
+DELETE FROM org_blocks WHERE expires_at <= now() RETURNING org_id, user_id;
 
 -- name: UnblockInOrg :execrows
 DELETE FROM org_blocks WHERE org_id = $1 AND user_id = $2;
@@ -12,15 +16,15 @@ DELETE FROM org_blocks WHERE org_id = $1 AND user_id = $2;
 -- name: GetOrgBlockOf :one
 SELECT b.*, coalesce(c.handle, '') AS created_by_handle
 FROM org_blocks b LEFT JOIN users c ON c.id = b.created_by
-WHERE b.org_id = $1 AND b.user_id = ANY(@roots::uuid[])
+WHERE b.org_id = $1 AND b.user_id = ANY(@roots::uuid[]) AND (b.expires_at IS NULL OR b.expires_at > now())
 ORDER BY b.created_at DESC LIMIT 1;
 
 -- name: ListOrgBlocks :many
-SELECT b.org_id, b.user_id, b.reason, b.created_at, u.handle, u.display_name, u.kind, coalesce(c.handle, '') AS created_by_handle
+SELECT b.org_id, b.user_id, b.reason, b.created_at, b.expires_at, u.handle, u.display_name, u.kind, coalesce(c.handle, '') AS created_by_handle
 FROM org_blocks b
 JOIN users u ON u.id = b.user_id
 LEFT JOIN users c ON c.id = b.created_by
-WHERE b.org_id = $1
+WHERE b.org_id = $1 AND (b.expires_at IS NULL OR b.expires_at > now())
 ORDER BY b.created_at DESC;
 
 -- ---- apelaciones de la instalación ----

@@ -2,7 +2,7 @@ package api
 
 // La actividad de lo que sigue y observa la cuenta del token: lo mismo que la página Actividad.
 //
-//	GET /api/v1/user/activity?source=followed|watched&who=&kind=person|agent
+//	GET /api/v1/user/activity?source=followed|watched&who=&kind=person|agent&type=release
 
 import (
 	"net/http"
@@ -21,7 +21,7 @@ import (
 const followedDays = 60
 
 type followedItemJSON struct {
-	Type        string    `json:"type"` // work | new_project | star | stars | fact | announcement
+	Type        string    `json:"type"` // work | new_project | star | stars | fact | announcement | release
 	At          time.Time `json:"at"`
 	Project     string    `json:"project"`
 	Via         string    `json:"via"` // followed | watched | both
@@ -34,6 +34,8 @@ type followedItemJSON struct {
 	Topic       string    `json:"topic,omitempty"`
 	Title       string    `json:"title,omitempty"`
 	Number      int       `json:"number,omitempty"` // la discusión del anuncio
+	Tag         string    `json:"tag,omitempty"`    // la versión publicada
+	Prerelease  bool      `json:"prerelease,omitempty"`
 	Actor       string    `json:"actor,omitempty"`
 	Responsible string    `json:"responsible,omitempty"`
 	Stars       int       `json:"stars,omitempty"`
@@ -44,7 +46,9 @@ var (
 	followedSources = map[string]string{"": community.FeedAll, "followed": community.FeedFollowed, "watched": community.FeedWatched}
 	followedKinds   = map[string]string{"": "", "person": community.AuthorPerson, "agent": community.AuthorAgent}
 	followedTypes   = map[string]string{community.ItemWork: "work", community.ItemProject: "new_project", community.ItemStarred: "star",
-		community.ItemStars: "stars", community.ItemFact: "fact", community.ItemAnnounce: "announcement"}
+		community.ItemStars: "stars", community.ItemFact: "fact", community.ItemAnnounce: "announcement", community.ItemRelease: "release"}
+	followedOnly = map[string]string{"": "", "work": community.ItemWork, "new_project": community.ItemProject, "star": community.ItemStarred,
+		"fact": community.ItemFact, "announcement": community.ItemAnnounce, "release": community.ItemRelease}
 	followedVia = map[string]string{community.FeedFollowed: "followed", community.FeedWatched: "watched", "ambos": "both"}
 )
 
@@ -77,6 +81,11 @@ func (a *API) followedActivity(w http.ResponseWriter, r *http.Request, c caller)
 		failChoice(w, http.StatusBadRequest, "invalid_request", "kind", namedKeys(followedKinds))
 		return
 	}
+	only, knownType := followedOnly[q.Get("type")]
+	if !knownType {
+		failChoice(w, http.StatusBadRequest, "invalid_request", "type", namedKeys(followedOnly))
+		return
+	}
 	var before time.Time
 	if cursor != "" {
 		us, err := strconv.ParseInt(cursor, 10, 64)
@@ -98,7 +107,7 @@ func (a *API) followedActivity(w http.ResponseWriter, r *http.Request, c caller)
 		return
 	}
 	in := sc.In
-	in.Source, in.Kind, in.Before, in.Limit = source, kind, before, limit
+	in.Source, in.Kind, in.Only, in.Before, in.Limit = source, kind, only, before, limit
 	in.Who = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(q.Get("who")), "@"))
 	items, next, err := com.Feed(ctx, in)
 	if err != nil {
@@ -147,9 +156,12 @@ func (a *API) followedActivity(w http.ResponseWriter, r *http.Request, c caller)
 		case community.ItemAnnounce:
 			out.Title, out.Number = it.Title, it.Number
 			out.URL = a.webURL("/" + name + "/discusiones/" + strconv.Itoa(it.Number))
+		case community.ItemRelease:
+			out.Title, out.Tag, out.Prerelease, out.Actor = it.Title, it.Tag, it.Prerelease, handle(it.ActorID)
+			out.URL = a.webURL("/" + name + "/versiones/" + it.Tag)
 		case community.ItemFact:
 			out.Title, out.Actor, out.Responsible = it.Title, handle(it.ActorID), handle(it.ResponsibleID)
-		case community.ItemStarred:
+		case community.ItemStarred, community.ItemProject: // en un proyecto nuevo, quién lo creó si llega por seguir a esa cuenta
 			out.Actor = it.Who
 		case community.ItemStars:
 			out.Stars = it.Stars

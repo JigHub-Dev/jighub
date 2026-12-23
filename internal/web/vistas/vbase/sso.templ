@@ -1,0 +1,16 @@
+package vbase
+
+import (
+	"jighub/internal/web/ui"
+)
+
+// ssoAddress es una dirección que se copia al proveedor o se reparte. El botón lo atiende web/src/js/codigo.js (data-copiar).
+templ SsoAddress(value, label, copied string) {
+	<div class="secreto">
+		<code>{ value }</code>
+		<button type="button" class="btn btn-pequeno" data-copiar={ value } data-copiado={ copied } aria-label={ "Copiar " + label }>
+			@ui.Icon("copy")
+			<span>Copiar</span>
+		</button>
+	</div>
+}

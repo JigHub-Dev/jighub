@@ -16,13 +16,13 @@ import (
 
 	"github.com/google/uuid"
 
-	"jighub/internal/ansi"
 	"jighub/internal/authz"
-	"jighub/internal/ocultos"
 	"jighub/internal/purgados"
 	"jighub/internal/store"
 	"jighub/internal/tasks"
 	"jighub/internal/tokens"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Ejecuciones de las tareas en runners (docs/diseno/TAREAS-EN-RUNNERS.md): pedirlas, verlas, cancelarlas y repetirlas, y el
@@ -81,103 +81,8 @@ func (s *Server) routesTaskRuns(g, p *http.ServeMux) {
 
 // ---------- pantallas ----------
 
-// TaskRunRow es una ejecución en la lista.
-type TaskRunRow struct {
-	Run     store.TaskRun
-	State   string
-	Trigger string
-	URL     string
-}
-
-// TaskRunsVM es la lista de ejecuciones.
-type TaskRunsVM struct {
-	Page
-	Ref    ProjectRef
-	Filter tasks.Filter
-	Change string // lo escrito en el filtro de @N
-	States []string
-	Error  string // un filtro que no vale
-	Days   int    // cuánto se guardan
-	Rows   []TaskRunRow
-}
-
-// Filtered dice si la lista está acotada.
-func (v TaskRunsVM) Filtered() bool { return v.Filter != (tasks.Filter{}) || v.Change != "" }
-
-// TaskParam es un parámetro con el que se lanzó.
-type TaskParam struct{ Name, Value string }
-
-// TaskRunVM es la página de una ejecución.
-type TaskRunVM struct {
-	Page
-	Ref       ProjectRef
-	Run       store.TaskRun
-	State     string
-	Trigger   string
-	Who       string
-	Params    []TaskParam
-	Log       string
-	LogCut    bool
-	Files     []store.TaskRunFile
-	Live      bool // todavía puede cambiar: la página se refresca sola
-	Waiting   string
-	Ahead     string // la ejecución que va delante en su grupo de concurrencia; vacío: ninguna
-	CanCancel bool
-	CanRepeat bool
-	Retires   uint64 // repetirla pondría algo anterior a este @N, el puesto en su entorno; 0: no
-	CanDelete bool
-	FileDays  int // cuánto se guardan sus archivos
-	// Diagnosis es por qué pudo fallar, en frases; LastOK, la ejecución buena anterior; Compare, lo que cambió desde ella.
-	Diagnosis []string
-	LastOK    string
-	Compare   string
-}
-
-func (v TaskRunVM) URL() string {
-	return v.Ref.Base() + "/tareas/ejecuciones/" + v.Run.ID.String()
-}
-
-// Duration es lo que tardó, o vacío.
-func (v TaskRunVM) Duration() string {
-	if v.Run.DurationMs == nil {
-		return ""
-	}
-	return (time.Duration(*v.Run.DurationMs) * time.Millisecond).Round(time.Second).String()
-}
-
-func (v TaskRunVM) StateText() string {
-	s := v.State
-	if v.Run.CancelAt.Valid && tasks.Active(v.Run.State) {
-		s += ", cancelando"
-	}
-	if v.Run.ExitCode != nil && *v.Run.ExitCode != 0 {
-		s += " (salió con " + strconv.Itoa(int(*v.Run.ExitCode)) + ")"
-	}
-	return s
-}
-
-func taskTriggerLabel(t string) string {
-	switch t {
-	case tasks.TriggerManual:
-		return "a mano"
-	case tasks.TriggerRepeat:
-		return "repetida a mano"
-	case tasks.TriggerLand:
-		return "al entrar un cambio"
-	case tasks.TriggerGreen:
-		return "al avanzar el verde"
-	case tasks.TriggerRelease:
-		return "al publicar una versión"
-	case tasks.TriggerSchedule:
-		return "por horario"
-	case tasks.TriggerAuto:
-		return "sola, por lo que sea"
-	}
-	return t
-}
-
 // taskMember deja pasar a los miembros del proyecto; para los demás, también en un proyecto público, la página no existe.
-func (s *Server) taskMember(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (authz.Actor, bool) {
+func (s *Server) taskMember(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (authz.Actor, bool) {
 	if u == nil || !s.authz.Member(r.Context(), actorOf(u), authz.ProjectRes(ref.Project)) {
 		s.notFound(w, r)
 		return authz.Actor{}, false
@@ -187,7 +92,7 @@ func (s *Server) taskMember(w http.ResponseWriter, r *http.Request, ref ProjectR
 }
 
 // taskRunOf lee la ejecución de la dirección. Si no está, ya respondió.
-func (s *Server) taskRunOf(w http.ResponseWriter, r *http.Request, ref ProjectRef) (store.TaskRun, bool) {
+func (s *Server) taskRunOf(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef) (store.TaskRun, bool) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		s.notFound(w, r)
@@ -206,7 +111,7 @@ func (s *Server) taskRunOf(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	return run, true
 }
 
-func (s *Server) taskRunCreate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) taskRunCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -235,13 +140,13 @@ func (s *Server) taskRunCreate(w http.ResponseWriter, r *http.Request, ref Proje
 	s.finish(w, r, ref.Base()+"/tareas/ejecuciones/"+run.ID.String(), nil, "")
 }
 
-func (s *Server) taskRunList(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) taskRunList(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if _, ok := s.taskMember(w, r, ref, u); !ok {
 		return
 	}
 	ctx := r.Context()
 	q := r.URL.Query()
-	vm := TaskRunsVM{Ref: ref, States: tasks.States, Change: strings.TrimSpace(q.Get("cambio")), Filter: tasks.Filter{
+	vm := vcodigo.TaskRunsVM{Ref: ref, States: tasks.States, Change: strings.TrimSpace(q.Get("cambio")), Filter: tasks.Filter{
 		Task: strings.TrimSpace(q.Get("tarea")), State: q.Get("estado"), By: strings.TrimSpace(q.Get("quien")), Trigger: q.Get("salio")}}
 	var runs []store.TaskRun
 	var err error
@@ -251,14 +156,14 @@ func (s *Server) taskRunList(w http.ResponseWriter, r *http.Request, ref Project
 	if err != nil && isUserFacing(err) {
 		vm.Error, err = err.Error(), nil
 	}
-	var pg Page
+	var pg vbase.Page
 	if err == nil {
 		var keep tasks.Retention
 		keep, err = s.taskSecrets.Retention(ctx, ref.Project.ID)
 		vm.Days = keep.RunDays
 	}
 	if err == nil {
-		pg, err = s.dbPage(ctx, ref, u, "tareas", "Ejecuciones", Crumb{Label: "Tareas", Href: ref.Base() + "/tareas"}, Crumb{Label: "Ejecuciones"})
+		pg, err = s.dbPage(ctx, ref, u, "tareas", "Ejecuciones", vbase.Crumb{Label: "Tareas", Href: ref.Base() + "/tareas"}, vbase.Crumb{Label: "Ejecuciones"})
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "tareas: no se pudo listar", "proyecto", ref.Project.Slug, "error", err)
@@ -267,14 +172,14 @@ func (s *Server) taskRunList(w http.ResponseWriter, r *http.Request, ref Project
 	}
 	vm.Page = pg
 	for _, run := range runs {
-		vm.Rows = append(vm.Rows, TaskRunRow{Run: run, State: tasks.StateLabel(run.State), Trigger: taskTriggerLabel(run.TriggerKind),
+		vm.Rows = append(vm.Rows, vcodigo.TaskRunRow{Run: run, State: tasks.StateLabel(run.State), Trigger: vcodigo.TaskTriggerLabel(run.TriggerKind),
 			URL: ref.Base() + "/tareas/ejecuciones/" + run.ID.String()})
 	}
-	s.render(w, r, http.StatusOK, taskRunsList(vm))
+	s.render(w, r, http.StatusOK, vcodigo.TaskRunsList(vm))
 }
 
 // taskRunView arma lo que se enseña de una ejecución, preguntando antes a jig cómo va.
-func (s *Server) taskRunView(ctx context.Context, ref ProjectRef, actor authz.Actor, run store.TaskRun) (TaskRunVM, error) {
+func (s *Server) taskRunView(ctx context.Context, ref vbase.ProjectRef, actor authz.Actor, run store.TaskRun) (vcodigo.TaskRunVM, error) {
 	runs := s.TaskRuns()
 	// Que jig no conteste no tapa lo anotado.
 	if fresh, err := runs.Refresh(ctx, ref.Project, run, 3*time.Second); err != nil {
@@ -282,12 +187,12 @@ func (s *Server) taskRunView(ctx context.Context, ref ProjectRef, actor authz.Ac
 	} else {
 		run = fresh
 	}
-	vm := TaskRunVM{Ref: ref, Run: run, State: tasks.StateLabel(run.State), Trigger: taskTriggerLabel(run.TriggerKind),
+	vm := vcodigo.TaskRunVM{Ref: ref, Run: run, State: tasks.StateLabel(run.State), Trigger: vcodigo.TaskTriggerLabel(run.TriggerKind),
 		Who: run.ActorName, Live: tasks.Active(run.State)}
 	for name, value := range tasks.Values(run) {
-		vm.Params = append(vm.Params, TaskParam{name, value})
+		vm.Params = append(vm.Params, vcodigo.TaskParam{Name: name, Value: value})
 	}
-	slices.SortFunc(vm.Params, func(a, b TaskParam) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(vm.Params, func(a, b vcodigo.TaskParam) int { return strings.Compare(a.Name, b.Name) })
 	// Por qué no arranca: lo mismo que contestan la API, MCP y `jh` (tasks/espera.go).
 	wait, err := runs.Why(ctx, ref.Project, run)
 	if err != nil {
@@ -343,7 +248,7 @@ func (s *Server) taskRunView(ctx context.Context, ref ProjectRef, actor authz.Ac
 	return vm, nil
 }
 
-func (s *Server) taskRunPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) taskRunPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	actor, ok := s.taskMember(w, r, ref, u)
 	if !ok {
 		return
@@ -356,7 +261,7 @@ func (s *Server) taskRunPage(w http.ResponseWriter, r *http.Request, ref Project
 	vm, err := s.taskRunView(ctx, ref, actor, run)
 	if err == nil {
 		vm.Page, err = s.dbPage(ctx, ref, u, "tareas", "Ejecución de "+run.Task,
-			Crumb{Label: "Tareas", Href: ref.Base() + "/tareas"}, Crumb{Label: run.Task})
+			vbase.Crumb{Label: "Tareas", Href: ref.Base() + "/tareas"}, vbase.Crumb{Label: run.Task})
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "tareas: no se pudo abrir la ejecución", "ejecución", run.ID, "error", err)
@@ -366,11 +271,11 @@ func (s *Server) taskRunPage(w http.ResponseWriter, r *http.Request, ref Project
 	if kind, msg := s.avisoTake(w, r); msg != "" {
 		vm.FlashKind, vm.Flash = kind, msg
 	}
-	s.render(w, r, http.StatusOK, taskRunShow(vm))
+	s.render(w, r, http.StatusOK, vcodigo.TaskRunShow(vm))
 }
 
 // taskRunLive es el trozo que la página vuelve a pedir mientras la ejecución puede cambiar.
-func (s *Server) taskRunLive(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) taskRunLive(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	actor, ok := s.taskMember(w, r, ref, u)
 	if !ok {
 		return
@@ -389,14 +294,10 @@ func (s *Server) taskRunLive(w http.ResponseWriter, r *http.Request, ref Project
 	if !vm.Live {
 		status = 286 // htmx pinta la respuesta y deja de preguntar
 	}
-	s.render(w, r, status, taskRunBody(vm))
+	s.render(w, r, status, vcodigo.TaskRunBody(vm))
 }
 
-// logHTML es el registro como se enseña: con sus colores de terminal y los caracteres que no se ven marcados. La descarga lleva
-// los bytes tal cual.
-func logHTML(log string) string { return ocultos.MarkHTML(ansi.HTML(log)) }
-
-func (s *Server) taskRunLog(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) taskRunLog(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if _, ok := s.taskMember(w, r, ref, u); !ok {
 		return
 	}
@@ -416,7 +317,7 @@ func (s *Server) taskRunLog(w http.ResponseWriter, r *http.Request, ref ProjectR
 	}
 }
 
-func (s *Server) taskRunFile(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) taskRunFile(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if _, ok := s.taskMember(w, r, ref, u); !ok {
 		return
 	}
@@ -444,7 +345,7 @@ func (s *Server) taskRunFile(w http.ResponseWriter, r *http.Request, ref Project
 	http.ServeContent(w, r, "", row.CreatedAt.Time, f)
 }
 
-func (s *Server) taskRunCancel(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) taskRunCancel(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -461,7 +362,7 @@ func (s *Server) taskRunCancel(w http.ResponseWriter, r *http.Request, ref Proje
 	s.finish(w, r, ref.Base()+"/tareas/ejecuciones/"+run.ID.String(), err, "Cancelación pedida.")
 }
 
-func (s *Server) taskRunRepeat(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) taskRunRepeat(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -484,7 +385,7 @@ func (s *Server) taskRunRepeat(w http.ResponseWriter, r *http.Request, ref Proje
 }
 
 // taskRunDelete borra una ejecución terminada, con su registro y sus archivos.
-func (s *Server) taskRunDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) taskRunDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -565,7 +466,7 @@ func (s *Server) taskOutboxSecrets(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, tasks.ErrTaken):
 		s.taskOutboxError(w, http.StatusConflict, "Los secretos de esta ejecución ya se entregaron.")
 	case errors.Is(err, tasks.ErrRevoked), errors.Is(err, tasks.ErrNotAccepted), errors.Is(err, tasks.ErrRunnerNotAllowed), errors.Is(err, tasks.ErrDefinitionChanged), errors.As(err, &missing):
-		s.taskOutboxError(w, http.StatusForbidden, capitalize(err.Error())+".")
+		s.taskOutboxError(w, http.StatusForbidden, vbase.Capitalize(err.Error())+".")
 	default:
 		slog.ErrorContext(ctx, "tareas: no se entregaron los secretos", "ejecución", box.Run.ID, "error", err)
 		s.taskOutboxError(w, http.StatusServiceUnavailable, "No se pudieron entregar los secretos.")
@@ -616,12 +517,12 @@ func (s *Server) taskOutboxFile(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, tasks.ErrFile):
-		s.taskOutboxError(w, http.StatusUnprocessableEntity, capitalize(err.Error())+".")
+		s.taskOutboxError(w, http.StatusUnprocessableEntity, vbase.Capitalize(err.Error())+".")
 	case errors.As(err, &tooBig):
 		s.taskOutboxError(w, http.StatusRequestEntityTooLarge, "El archivo pasa de 25 MiB.")
 	case errors.Is(err, tasks.ErrBusy):
 		w.Header().Set("Retry-After", "10")
-		s.taskOutboxError(w, http.StatusTooManyRequests, capitalize(err.Error())+".")
+		s.taskOutboxError(w, http.StatusTooManyRequests, vbase.Capitalize(err.Error())+".")
 	default:
 		slog.ErrorContext(ctx, "tareas: no se guardó un archivo", "ejecución", box.Run.ID, "error", err)
 		s.taskOutboxError(w, http.StatusServiceUnavailable, "No se pudo guardar el archivo.")

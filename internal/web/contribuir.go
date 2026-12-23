@@ -18,39 +18,21 @@ import (
 	"jighub/internal/onboarding"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 // firstChangeLabel es la etiqueta del juego por defecto que marca lo bueno para empezar.
 const firstChangeLabel = labels.FirstChange
 
-// GuideVM es la guía de contribución del proyecto lista para mostrarse.
-type GuideVM struct {
-	Path     string // ruta en el tronco, con sus mayúsculas
-	Href     string // la página de comunidad que la muestra entera
-	HTML     string // markdown ya convertido a HTML seguro
-	FileHref string // el archivo en el código
-	From     string // org/perfil si la guía se hereda del proyecto `perfil` de la organización; vacío si es propia
-	FromHref string
-
-	src *ProjectRef // el proyecto que tiene el archivo, si no es este
-}
-
-// ContribInfo es lo que el proyecto publicó sobre cómo contribuir, leído de la punta del tronco.
-type ContribInfo struct {
-	Guide    *GuideVM
-	Conduct  string // enlace al código de conducta, si hay
-	Security string // enlace a la política de seguridad, si hay
-	Support  string // enlace a «dónde pedir ayuda» (SUPPORT.md), si hay
-}
-
 // contribInfo lee del tronco la guía y los archivos de comunidad que acompañan. Lo que no existe o no se puede
 // leer simplemente no sale: ninguna pantalla depende de que el proyecto los tenga.
-func (s *Server) contribInfo(ctx context.Context, ref ProjectRef, tip uint64, u *store.User) ContribInfo {
+func (s *Server) contribInfo(ctx context.Context, ref vbase.ProjectRef, tip uint64, u *store.User) vcomunidad.ContribInfo {
 	p := ref.Project
 	ix, _ := s.q.GetIndexState(ctx, p.ID)
-	key := "contrib:" + jigKey(p) + ":" + strconv.FormatUint(tip, 10) + ":" + strconv.FormatInt(ix.TouchTip, 10)
-	info, _ := memo(s.cache, key, time.Minute, func() (ContribInfo, error) {
-		var out ContribInfo
+	key := "contrib:" + s.llave(ctx, p) + ":" + strconv.FormatUint(tip, 10) + ":" + strconv.FormatInt(ix.TouchTip, 10)
+	info, _ := memo(s.cache, key, time.Minute, func() (vcomunidad.ContribInfo, error) {
+		var out vcomunidad.ContribInfo
 		root, err := s.com.RootFiles(ctx, p.ID)
 		if err != nil {
 			return out, nil
@@ -61,7 +43,7 @@ func (s *Server) contribInfo(ctx context.Context, ref ProjectRef, tip uint64, u 
 			}
 			switch f.Key {
 			case "guia":
-				out.Guide = &GuideVM{Path: f.Path, Href: ref.Base() + "/comunidad/guia", FileHref: ref.Base() + "/archivo/" + f.Path}
+				out.Guide = &vbase.GuideVM{Path: f.Path, Href: ref.Base() + "/comunidad/guia", FileHref: ref.Base() + "/archivo/" + f.Path}
 			case "conducta":
 				out.Conduct = ref.Base() + "/comunidad/conducta"
 			case "seguridad":
@@ -81,7 +63,7 @@ func (s *Server) contribInfo(ctx context.Context, ref ProjectRef, tip uint64, u 
 			switch f.Key {
 			case "guia":
 				if info.Guide == nil {
-					info.Guide = &GuideVM{Path: f.Path, Href: f.Href, FileHref: f.Raw, From: f.From, FromHref: f.FromHref, src: f.Src}
+					info.Guide = &vbase.GuideVM{Path: f.Path, Href: f.Href, FileHref: f.Raw, From: f.From, FromHref: f.FromHref, Src: f.Src}
 				}
 			case "conducta":
 				info.Conduct = f.Href
@@ -95,8 +77,8 @@ func (s *Server) contribInfo(ctx context.Context, ref ProjectRef, tip uint64, u 
 	if info.Guide != nil {
 		g := *info.Guide // la copia cacheada se comparte: no se toca
 		src, gtip := ref, tip
-		if g.src != nil {
-			src = *g.src
+		if g.Src != nil {
+			src = *g.Src
 			st, err := s.loadStatus(ctx, src.Project)
 			gtip = st.Tip
 			if err != nil {
@@ -105,7 +87,7 @@ func (s *Server) contribInfo(ctx context.Context, ref ProjectRef, tip uint64, u 
 		}
 		g.HTML = ""
 		if gtip > 0 {
-			g.HTML = s.readme(ctx, src.Project, gtip, g.Path, dirOf(g.Path), codeLinks{Base: src.Base(), Tx: gtip, AtTip: true})
+			g.HTML = s.readme(ctx, src.Project, gtip, g.Path, dirOf(g.Path), vbase.CodeLinks{Base: src.Base(), Tx: gtip, AtTip: true})
 		}
 		info.Guide = &g
 		if g.HTML == "" {
@@ -124,59 +106,14 @@ func dirOf(path string) string {
 
 // ---------- página «Cómo contribuir» ----------
 
-// ContribItem es una línea de las listas de «Primeras contribuciones».
-type ContribItem struct {
-	Title    string
-	Href     string
-	Ref      string // #7
-	Who      string
-	WhoAgent bool
-	At       time.Time
-	Comments int
-}
-
-// ContribVM es la página «Cómo contribuir» de un proyecto.
-type ContribVM struct {
-	Page
-	Base       string
-	Role       string // anonimo | cuenta | miembro | agente | sinpermiso
-	CanPropose bool
-	Info       ContribInfo
-	Templates  []community.ProposalTemplate // las plantillas de propuesta del proyecto
-	// PathsPending: el índice de rutas no llega a la punta, así que no encontrar una guía no dice que no la haya.
-	PathsPending bool
-	API          string // dirección de la API de propuestas de este proyecto
-	Curl         string
-	TokenHref    string // crea un token de propuesta con los permisos ya marcados
-	Quotas       community.Quotas
-	MyQuota      bool // Quotas es el cupo de quien mira
-	Level        string
-	Rep          community.Rep
-	Starters     []ContribItem
-	StartersAll  string
-	StartersN    int
-	StartersTag  string // la etiqueta de la lista: la de agentes si quien mira es un agente
-	AgentReadyN  int    // abiertas «apto para agentes», cuando la lista es la de personas
-	AgentReady   string // dónde verlas
-	Open         []ContribItem
-	OpenN        int
-	OriginName   string
-	OriginHref   string
-	// OtherMachine son `jig login` y `jig clone` en la instalación propia con jigd expuesto; en la nube los da «Primeros pasos».
-	OtherMachine []onboarding.Step
-	// AsksHelp: el proyecto marcó que busca ayuda (ofrecimientos.go). ManagesHelp: quien mira puede marcarlo.
-	AsksHelp    bool
-	ManagesHelp bool
-}
-
-func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "propuestas", "Cómo contribuir", Crumb{Label: "Propuestas", Href: ref.Base() + "/propuestas"}, Crumb{Label: "Cómo contribuir"})
+	pg, err := s.projectPage(ctx, ref, u, "propuestas", "Cómo contribuir", vbase.Crumb{Label: "Propuestas", Href: ref.Base() + "/propuestas"}, vbase.Crumb{Label: "Cómo contribuir"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
-	vm := ContribVM{Page: pg, Base: ref.Base(), Quotas: community.QuotasFor(community.LevelNew)}
+	vm := vcomunidad.ContribVM{Page: pg, Base: ref.Base(), Quotas: community.QuotasFor(community.LevelNew)}
 	vm.CanPropose = s.can(ctx, u, authz.ProjectPropose, ref)
 	switch {
 	case u == nil:
@@ -213,7 +150,7 @@ func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref ProjectR
 	vm.TokenHref = "/ajustes/tokens?" + url.Values{"nombre": {"Propuestas a " + slug}, "permiso": {string(authz.ProjectRead), string(authz.ProjectPropose)}, "proyecto": {slug}}.Encode()
 	if op, org := s.visibleOrigin(ctx, ref.Project, u); op != nil {
 		vm.OriginName = org.Slug + "/" + op.Slug
-		vm.OriginHref = ProjectRef{Org: *org, Project: *op}.Base() + "/propuestas/nueva?derivado=" + slug
+		vm.OriginHref = vbase.ProjectRef{Org: *org, Project: *op}.Base() + "/propuestas/nueva?derivado=" + slug
 	}
 
 	cp := convProject(ref)
@@ -234,7 +171,7 @@ func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref ProjectR
 			if i >= 6 {
 				break
 			}
-			vm.Starters = append(vm.Starters, ContribItem{Title: it.Title, Href: issueBase(ref, it.Number), Ref: "#" + strconv.Itoa(it.Number), Who: it.Author.Name, WhoAgent: it.Author.Kind == "agent", At: it.UpdatedAt, Comments: it.Comments})
+			vm.Starters = append(vm.Starters, vcomunidad.ContribItem{Title: it.Title, Href: vbase.IssueBase(ref, it.Number), Ref: "#" + strconv.Itoa(it.Number), Who: it.Author.Name, WhoAgent: it.Author.Kind == "agent", At: it.UpdatedAt, Comments: it.Comments})
 		}
 	}
 	if items, err := s.props.List(ctx, ref.Project, proposals.ListFilter{State: proposals.StateOpen, Limit: 30}); err == nil {
@@ -244,12 +181,12 @@ func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref ProjectR
 			}
 			vm.OpenN++
 			if len(vm.Open) < 5 {
-				vm.Open = append(vm.Open, ContribItem{Title: it.Title, Href: ref.Base() + "/propuestas/" + strconv.Itoa(it.Number), Ref: "#" + strconv.Itoa(it.Number), Who: it.Author.Handle, WhoAgent: it.Author.Kind == "agent", At: it.UpdatedAt})
+				vm.Open = append(vm.Open, vcomunidad.ContribItem{Title: it.Title, Href: ref.Base() + "/propuestas/" + strconv.Itoa(it.Number), Ref: "#" + strconv.Itoa(it.Number), Who: it.Author.Handle, WhoAgent: it.Author.Kind == "agent", At: it.UpdatedAt})
 			}
 		}
 	}
 	s.touch(ref)
-	s.render(w, r, http.StatusOK, contribPage(vm))
+	s.render(w, r, http.StatusOK, vcomunidad.ContribPage(vm))
 }
 
 // contribCurl es un ejemplo real de crear una propuesta con la API. El token va en una variable de entorno, nunca escrito.
@@ -266,7 +203,7 @@ func contribCurl(api string, tip uint64) string {
 }
 
 // propFormGuide añade al formulario de una propuesta nueva la guía del proyecto y sus plantillas.
-func (s *Server) propFormGuide(ctx context.Context, ref ProjectRef, u *store.User, vm *PropFormVM) {
+func (s *Server) propFormGuide(ctx context.Context, ref vbase.ProjectRef, u *store.User, vm *vbase.PropFormVM) {
 	info := s.contribInfo(ctx, ref, vm.Tip, u)
 	vm.Guide, vm.Conduct = info.Guide, info.Conduct
 	vm.Welcome = s.welcomeFor(ctx, ref, u, "", "", false)

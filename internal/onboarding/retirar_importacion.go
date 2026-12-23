@@ -169,8 +169,10 @@ func (s *Service) RetireImports(ctx context.Context, remote string) error {
 // inboundSecrets borra lo cifrado que quedó de importar y de espejar hacia dentro, esté como esté la fila. Los envíos a fuera
 // (project_push_mirrors) no se tocan. La llave ssh de un proyecto (project_deploy_keys) la comparten: la importación la dejaba
 // ahí y el envío por ssh la usa. Solo se vacía la que consta que es de entrada y de la que no consta ningún envío por ssh,
-// encendido, pausado o apagado: apagar borra la fila del envío, y lo que queda es su alta en la auditoría (con el nombre de
-// entonces; los de antes están en project_redirects). Ante la duda se queda. Vacía vale como que no hay (GetDeployKey).
+// encendido, pausado o apagado: apagar borra la fila del envío, y lo que queda es su alta en la auditoría. Para conservarla
+// basta con que esa alta pueda ser suya (su identificador o cualquier nombre que haya tenido); para vaciarla por un alta
+// de entrada tiene que constar que es suya (jighub_audit_proyecto_de: un nombre pudo ser antes de otro proyecto). Ante la duda
+// se queda. Vacía vale como que no hay (GetDeployKey).
 var inboundSecrets = []string{
 	`UPDATE project_imports SET token_sealed = NULL, token_expires_at = NULL, ssh_key_sealed = NULL
 		WHERE token_sealed IS NOT NULL OR ssh_key_sealed IS NOT NULL`,
@@ -180,20 +182,26 @@ var inboundSecrets = []string{
 		WHERE token_sealed IS NOT NULL AND state IN ('done', 'failed', 'canceled')`,
 	`UPDATE project_mirrors SET token_sealed = NULL, hook_sealed = NULL WHERE token_sealed IS NOT NULL OR hook_sealed IS NOT NULL`,
 	`WITH sshkey AS (
-			SELECT a.org_id, a.action, a.resource_id FROM audit_events a
+			SELECT a.org_id, a.at, a.action, a.project_id, a.resource_kind, a.resource_id, a.detail FROM audit_events a
 			WHERE a.action IN ('project.mirror.enabled', 'project.push_mirror.enabled') AND a.detail->>'con_llave' = 'true'),
 		names AS (
 			SELECT id AS project_id, slug FROM projects
-			UNION SELECT project_id, slug FROM project_redirects WHERE project_id IS NOT NULL),
-		used AS (
-			SELECT n.project_id, s.action FROM sshkey s JOIN names n ON n.slug = s.resource_id
-			JOIN projects p ON p.id = n.project_id AND p.org_id = s.org_id)
+			UNION SELECT project_id, slug FROM project_redirects WHERE project_id IS NOT NULL
+			UNION SELECT subject, slug FROM renamed_names WHERE kind = 'project'),
+		pushed AS (
+			SELECT n.project_id FROM sshkey s JOIN names n ON jighub_clave(n.slug) = jighub_clave(s.resource_id)
+			JOIN projects p ON p.id = n.project_id AND p.org_id = s.org_id
+			WHERE s.action = 'project.push_mirror.enabled'
+			UNION SELECT s.project_id FROM sshkey s WHERE s.action = 'project.push_mirror.enabled' AND s.project_id IS NOT NULL),
+		inbound AS (
+			SELECT jighub_audit_proyecto_de(s.org_id, s.at, s.project_id, s.resource_kind, s.resource_id, s.detail) AS project_id
+			FROM sshkey s WHERE s.action = 'project.mirror.enabled')
 		UPDATE project_deploy_keys k SET key_sealed = ''::bytea WHERE octet_length(k.key_sealed) > 0
 		AND (EXISTS (SELECT 1 FROM project_imports i WHERE i.project_id = k.project_id AND i.ssh_public_key = k.public_key)
 			OR EXISTS (SELECT 1 FROM project_mirrors m WHERE m.project_id = k.project_id AND m.url NOT LIKE 'http%')
-			OR EXISTS (SELECT 1 FROM used u WHERE u.project_id = k.project_id AND u.action = 'project.mirror.enabled'))
+			OR EXISTS (SELECT 1 FROM inbound i WHERE i.project_id = k.project_id))
 		AND NOT EXISTS (SELECT 1 FROM project_push_mirrors e WHERE e.project_id = k.project_id AND e.url NOT LIKE 'http%')
-		AND NOT EXISTS (SELECT 1 FROM used u WHERE u.project_id = k.project_id AND u.action = 'project.push_mirror.enabled')`,
+		AND NOT EXISTS (SELECT 1 FROM pushed u WHERE u.project_id = k.project_id)`,
 }
 
 // purgeInboundSecrets devuelve cuántas filas limpió.

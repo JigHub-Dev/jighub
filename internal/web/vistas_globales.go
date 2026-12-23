@@ -3,59 +3,29 @@ package web
 import (
 	"errors"
 	"net/http"
-	"net/url"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/codesearch"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Las búsquedas guardadas (internal/issues/vistas.go) de /issues, de discusiones y de proyectos: se guarda la que se está
 // mirando, queda a un clic junto a su caja y se borra desde la misma página. Son de la cuenta. El campo `de` del formulario
 // dice de qué clase es.
 
-// SavedSearchesVM son las guardadas de una clase junto a su caja.
-type SavedSearchesVM struct {
-	Kind    string // vacío: nada que pintar (sin sesión)
-	Current string // lo que se guardaría ahora; vacío: no hay búsqueda
-	Views   []issues.View
-}
-
 // savedViewsBar lee las de u para esa clase. Sin sesión no hay; si no se pueden leer, la pantalla sirve sin ellas.
-func (s *Server) savedViewsBar(r *http.Request, u *store.User, kind, current string) SavedSearchesVM {
+func (s *Server) savedViewsBar(r *http.Request, u *store.User, kind, current string) vbase.SavedSearchesVM {
 	if u == nil || s.issues == nil {
-		return SavedSearchesVM{}
+		return vbase.SavedSearchesVM{}
 	}
 	views, err := s.issues.ViewsOf(r.Context(), u.ID, kind)
 	if err != nil {
 		s.logErr(r, err)
 	}
-	return SavedSearchesVM{Kind: kind, Current: current, Views: views}
-}
-
-// savedSearchHref es la dirección donde se corre una búsqueda guardada. Las de discusiones de un proyecto (proyecto:org/nombre)
-// y las de una organización (org:) van a su lista, que mira también lo privado.
-func savedSearchHref(kind, search string) string {
-	switch kind {
-	case issues.ViewProjects:
-		return issuesHref("/", search)
-	case issues.ViewDiscussions:
-		if f, err := codesearch.ParseDiscussionQuery(search); err == nil {
-			if org, project, one := discProjectOf(f); one { // la de un proyecto vuelve a su lista
-				return issuesHref("/"+url.PathEscape(org)+"/"+url.PathEscape(project)+"/discusiones", search)
-			}
-			if f.Org != "" {
-				return issuesHref("/orgs/"+url.PathEscape(f.Org)+"/todas-las-discusiones", search)
-			}
-		}
-		return "/buscar?" + url.Values{"tipo": {"discusiones"}, "q": {search}}.Encode()
-	}
-	if search == "" {
-		return "/issues"
-	}
-	return issuesHref("/issues", search)
+	return vbase.SavedSearchesVM{Kind: kind, Current: current, Views: views}
 }
 
 // savedKind es la clase que manda el formulario.
@@ -81,16 +51,6 @@ func savedViewFlash(err error) string {
 	return ""
 }
 
-// savedViewActive es la guardada que coincide con la búsqueda que se mira (ya en forma canónica).
-func savedViewActive(views []issues.View, qtext string) (issues.View, bool) {
-	for _, v := range views {
-		if v.Search == qtext {
-			return v, true
-		}
-	}
-	return issues.View{}, false
-}
-
 func (s *Server) issueViewSave(w http.ResponseWriter, r *http.Request, u store.User) {
 	search, kind := r.FormValue("q"), savedKind(r)
 	code := "vista-ok"
@@ -110,7 +70,7 @@ func (s *Server) issueViewSave(w http.ResponseWriter, r *http.Request, u store.U
 		}
 	}
 	s.setFlash(w, code)
-	http.Redirect(w, r, savedSearchHref(kind, search), http.StatusSeeOther)
+	http.Redirect(w, r, vbase.SavedSearchHref(kind, search), http.StatusSeeOther)
 }
 
 func (s *Server) issueViewRemove(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -130,7 +90,7 @@ func (s *Server) issueViewRemove(w http.ResponseWriter, r *http.Request, u store
 	s.setFlash(w, "vista-borrada")
 	to := "/issues"
 	if search := r.FormValue("q"); search != "" {
-		to = savedSearchHref(savedKind(r), search)
+		to = vbase.SavedSearchHref(savedKind(r), search)
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }

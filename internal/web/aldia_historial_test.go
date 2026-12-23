@@ -8,6 +8,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // El historial del derivado no se reescribe y lo lee quien no ve el original: de uno que no es público no dice ni nombre ni rango.
@@ -26,12 +27,12 @@ func TestTraerSoloNombraEnElHistorialUnOriginalPublico(t *testing.T) {
 
 // La pantalla enseña las órdenes que cambian y la casilla sale sin marcar, solo para un original de otra organización.
 func TestTraerEnsenaJigTomlYLaCasillaSaleSinMarcar(t *testing.T) {
-	vm := PullVM{Pull: proposals.Pull{From: 1, To: 2, Foreign: true, Excluded: []string{"jig.toml"},
+	vm := vbase.PullVM{Pull: proposals.Pull{From: 1, To: 2, Foreign: true, Excluded: []string{"jig.toml"},
 		Files: []proposals.PullFile{{Path: "a", Op: "modify"}}, Config: []proposals.ConfigChange{{Path: "jig.toml"}}},
-		Config: []PullConfigVM{{Path: "jig.toml", Lines: []DiffLine{{Kind: '+', Text: `command = "sh x.sh"`}}}}}
+		Config: []vbase.PullConfigVM{{Path: "jig.toml", Lines: []vbase.DiffLine{{Kind: '+', Text: `command = "sh x.sh"`}}}}}
 	render := func() string {
 		var b strings.Builder
-		if err := pullPlanView(vm).Render(context.Background(), &b); err != nil {
+		if err := vbase.PullPlanView(vm).Render(context.Background(), &b); err != nil {
 			t.Fatal(err)
 		}
 		return b.String()
@@ -53,7 +54,7 @@ func TestTraerEnsenaJigTomlYLaCasillaSaleSinMarcar(t *testing.T) {
 	if page := render(); strings.Contains(page, `name="con_jig"`) || !strings.Contains(page, "no se puede mezclar solo") || strings.Contains(page, "lo marques") {
 		t.Error("con choque en jig.toml no se habla de casilla")
 	}
-	vm.Config = []PullConfigVM{{Path: "jig.toml"}}
+	vm.Config = []vbase.PullConfigVM{{Path: "jig.toml"}}
 	vm.Pull.Foreign, vm.Pull.Excluded = false, nil
 	if page := render(); strings.Contains(page, `name="con_jig"`) || strings.Contains(page, "protege con [approval]") {
 		t.Error("de la misma organización no hay casilla ni aviso")

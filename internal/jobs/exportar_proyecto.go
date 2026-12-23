@@ -25,10 +25,10 @@ type ExportProjectArgs struct {
 // Kind identifica el trabajo en la cola.
 func (ExportProjectArgs) Kind() string { return "export_project" }
 
-// InsertOpts: cola de exportar, 3 intentos y uno solo vivo por pedido.
+// InsertOpts: cola común, 3 intentos y uno solo vivo por pedido.
 func (ExportProjectArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
-		Queue: QueueExport, MaxAttempts: 3,
+		Queue: QueueCommon, MaxAttempts: 3,
 		UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
 			rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateRetryable, rivertype.JobStateScheduled}},
 	}
@@ -41,7 +41,7 @@ type SweepProjectExportsArgs struct{}
 func (SweepProjectExportsArgs) Kind() string { return "sweep_project_exports" }
 
 // InsertOpts implementa river.JobArgsWithInsertOpts.
-func (SweepProjectExportsArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueExport) }
+func (SweepProjectExportsArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCommon) }
 
 // ProjectExporter prepara y barre las exportaciones de proyecto (lo cumple projectexport.Service).
 type ProjectExporter interface {
@@ -53,7 +53,7 @@ type ProjectExporter interface {
 type exportProjectWorker struct {
 	river.WorkerDefaults[ExportProjectArgs]
 	e     ProjectExporter
-	turns *orgTurns
+	largo *turnoLargo
 }
 
 // Timeout da margen a un proyecto grande.
@@ -62,9 +62,9 @@ func (*exportProjectWorker) Timeout(*river.Job[ExportProjectArgs]) time.Duration
 }
 
 func (w *exportProjectWorker) Work(ctx context.Context, job *river.Job[ExportProjectArgs]) error {
-	release, ok := w.turns.take(ctx)
+	release, ok := w.largo.take()
 	if !ok {
-		return river.JobSnooze(orgWait)
+		return river.JobSnooze(turnoEspera)
 	}
 	defer release()
 	held, free, err := reserveIndexing(ctx, projectExportMemory)
@@ -89,8 +89,8 @@ func (w *sweepProjectExportsWorker) Work(ctx context.Context, _ *river.Job[Sweep
 	return w.e.Sweep(ctx)
 }
 
-func registerProjectExports(workers *river.Workers, e ProjectExporter, turns *orgTurns) *river.PeriodicJob {
-	river.AddWorker(workers, &exportProjectWorker{e: e, turns: turns})
+func registerProjectExports(workers *river.Workers, e ProjectExporter, largo *turnoLargo) *river.PeriodicJob {
+	river.AddWorker(workers, &exportProjectWorker{e: e, largo: largo})
 	river.AddWorker(workers, &sweepProjectExportsWorker{e: e})
 	return river.NewPeriodicJob(river.PeriodicInterval(exportSweep),
 		func() (river.JobArgs, *river.InsertOpts) { return SweepProjectExportsArgs{}, nil },

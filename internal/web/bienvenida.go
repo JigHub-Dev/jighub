@@ -4,8 +4,6 @@ import (
 	"context"
 	"net/http"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,63 +12,29 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 // welcomeCookie recuerda en este navegador que la persona dijo «ahora no» al aviso de primeros pasos.
 const welcomeCookie = "jighub_bienvenida"
 
-// WelcomeStep es un primer paso de una cuenta: se marca hecho con un dato real de la cuenta, y dice cómo se comprobó.
-type WelcomeStep struct {
-	Title  string
-	Body   string
-	Check  string // qué dato lo marca como hecho
-	Done   bool
-	Action string // texto del enlace mientras no está hecho
-	Href   string
-	Other  string // segunda salida, opcional
-	OtherH string
-}
-
-// WelcomeGroup es un grupo de pasos con su título.
-type WelcomeGroup struct {
-	Title string
-	Steps []WelcomeStep
-}
-
-// WelcomeVM es el dato de la página de bienvenida.
-type WelcomeVM struct {
-	Page
-	Groups []WelcomeGroup
-	Done   int
-	Total  int
-	// NoAccess: organizaciones de las que no ve ningún proyecto (quien llega por un enlace de invitación).
-	NoAccess []string
-	// Nueva: la cuenta se acaba de crear (el último día): la recibe la ardilla.
-	Nueva bool
-}
-
-// WelcomeNotice es el aviso de primeros pasos de Para mirar, para una cuenta nueva y sin actividad.
-type WelcomeNotice struct {
-	Total int
-	Done  int
-}
-
 // welcomeGroups arma los pasos con los hechos de la cuenta. Cada paso se marca solo con un dato que jighub sabe.
-func welcomeGroups(w community.Welcome) []WelcomeGroup {
-	return []WelcomeGroup{
-		{Title: "Tu cuenta", Steps: []WelcomeStep{
+func welcomeGroups(w community.Welcome) []vcomunidad.WelcomeGroup {
+	return []vcomunidad.WelcomeGroup{
+		{Title: "Tu cuenta", Steps: []vcomunidad.WelcomeStep{
 			{Title: "Registra una passkey", Body: "Es tu llave de entrada: Touch ID, una llave de seguridad o el administrador de contraseñas del navegador. Sin ella hay que entrar por otra vía, como un enlace de recuperación.",
 				Check: "Se marca cuando tu cuenta tiene al menos una passkey.", Done: w.Passkeys > 0, Action: "Añadir una passkey", Href: "/ajustes/seguridad"},
 			{Title: "Cuenta quién eres", Body: "Una línea sobre ti o sobre lo que haces. La ven quienes miran tu perfil público, que puedes ocultar.",
 				Check: "Se marca cuando tu perfil tiene una descripción.", Done: w.HasBio, Action: "Editar el perfil", Href: "/ajustes/perfil"},
 		}},
-		{Title: "Mirar proyectos", Steps: []WelcomeStep{
+		{Title: "Mirar proyectos", Steps: []vcomunidad.WelcomeStep{
 			{Title: "Destaca un proyecto", Body: "Una estrella lo guarda en tu perfil y lo sube un poco cuando los proyectos se ordenan por estrellas. No avisa a nadie.",
 				Check: "Se marca cuando destacaste al menos un proyecto.", Done: w.Stars > 0, Action: "Buscar un proyecto", Href: "/"},
 			{Title: "Observa un proyecto", Body: "Observar te suscribe a sus avisos: solo lo importante, todo o nada. Lo que te avise aparece en Para mirar, tu inicio.",
 				Check: "Se marca cuando observas al menos un proyecto con avisos.", Done: w.Watches > 0, Action: "Buscar un proyecto", Href: "/"},
 		}},
-		{Title: cliGroup, Steps: []WelcomeStep{
+		{Title: cliGroup, Steps: []vcomunidad.WelcomeStep{
 			{Title: "Crea un agente", Body: "Un agente es una cuenta propia que siempre cuelga de ti: tú respondes por él. Con ella entra cambios con su nombre.",
 				Check: "Se marca cuando tienes un agente activo.", Done: w.Agents > 0, Action: "Crear un agente", Href: "/ajustes/agentes"},
 			{Title: "Crea un token", Body: "Un token deja a un programa actuar con tu cuenta o con la de un agente, con el alcance que elijas y un vencimiento. Se muestra una sola vez.",
@@ -85,9 +49,9 @@ func welcomeGroups(w community.Welcome) []WelcomeGroup {
 
 // welcomeSteps son welcomeGroups con lo propio de esta instalación. En la nube las carpetas de jig no existen para quien lee: en vez
 // de los pasos con la CLI van los que se hacen desde la web.
-func (s *Server) welcomeSteps(ctx context.Context, u store.User, w community.Welcome) []WelcomeGroup {
+func (s *Server) welcomeSteps(ctx context.Context, u store.User, w community.Welcome) []vcomunidad.WelcomeGroup {
 	gs := welcomeGroups(w)
-	closed := codeClosed(ctx)
+	closed := vbase.CodeClosed(ctx)
 	// Con las carpetas de jig no hay grupo «Tu primer proyecto»: el de quien es dueño lleva también ese paso.
 	team, owns := s.teamGroup(ctx, u, !closed && s.jigFolders())
 	if closed { // sin proyecto propio no hay cambio que entrar: en vez de esos pasos va la frase (bienvenida.templ)
@@ -116,16 +80,16 @@ func (s *Server) welcomeSteps(ctx context.Context, u store.User, w community.Wel
 			hasProject = true
 		}
 	}
-	first := WelcomeGroup{Title: "Tu primer proyecto"}
+	first := vcomunidad.WelcomeGroup{Title: "Tu primer proyecto"}
 	if err == nil && len(orgs) == 0 { // una cuenta nueva ya trae su espacio personal
-		first.Steps = append(first.Steps, WelcomeStep{Title: "Crea tu organización", Body: "Los proyectos viven dentro de una organización. La tuya empieza en el plan Gratis y ahí ves sus límites.",
+		first.Steps = append(first.Steps, vcomunidad.WelcomeStep{Title: "Crea tu organización", Body: "Los proyectos viven dentro de una organización. La tuya empieza en el plan Gratis y ahí ves sus límites.",
 			Check: "Se marca cuando perteneces a una organización.", Action: "Crear una organización", Href: "/orgs"})
 	}
 	first.Steps = append(first.Steps,
 		projectStep(hasProject, s.cfg.JigdRemoteURL() != ""),
-		WelcomeStep{Title: "Haz tu primer cambio desde la web", Body: "Abre un archivo de tu proyecto y pulsa Editar, o usa Crear archivo. Al guardar, el cambio entra con el motivo que escribas. En cada proyecto también hay issues y discusiones.",
+		vcomunidad.WelcomeStep{Title: "Haz tu primer cambio desde la web", Body: "Abre un archivo de tu proyecto y pulsa Editar, o usa Crear archivo. Al guardar, el cambio entra con el motivo que escribas. En cada proyecto también hay issues y discusiones.",
 			Check: "Se marca cuando hay un cambio en algún proyecto con tu nombre.", Done: w.Lands > 0, Action: "Ver tus proyectos", Href: "/proyectos"})
-	kept := []WelcomeGroup{first}
+	kept := []vcomunidad.WelcomeGroup{first}
 	if owns {
 		kept = append(kept, team)
 	}
@@ -135,7 +99,7 @@ func (s *Server) welcomeSteps(ctx context.Context, u store.User, w community.Wel
 		}
 	}
 	// Sin jig en su máquina, a sus agentes se llega por MCP: es el paso que aquí sustituye a los de la CLI.
-	return append(kept, WelcomeGroup{Title: "Tus agentes", Steps: []WelcomeStep{
+	return append(kept, vcomunidad.WelcomeGroup{Title: "Tus agentes", Steps: []vcomunidad.WelcomeStep{
 		{Title: "Conecta un agente", Body: "Por MCP tu agente lee tus proyectos, coge issues y cambia el código con tu permiso y en tu nombre o en el suyo.",
 			Check: "Se marca cuando algún token tuyo o de un agente tuyo ya se usó.", Done: w.TokensUsed > 0, Action: "Conectar un agente", Href: "/ajustes/conectar"}}})
 }
@@ -143,10 +107,10 @@ func (s *Server) welcomeSteps(ctx context.Context, u store.User, w community.Wel
 // teamGroup son los pasos de quien es dueño de una organización que no es su espacio personal (quien instala jighub lo es de la
 // de la instalación): sin nadie más, y sin un proyecto, todavía no sirve, y ningún otro paso lo dice. withProject añade el del
 // proyecto. Falso si no es dueño de ninguna o no se pudo saber.
-func (s *Server) teamGroup(ctx context.Context, u store.User, withProject bool) (WelcomeGroup, bool) {
+func (s *Server) teamGroup(ctx context.Context, u store.User, withProject bool) (vcomunidad.WelcomeGroup, bool) {
 	orgs, err := s.q.ListOrgsForUser(ctx, u.ID)
 	if err != nil {
-		return WelcomeGroup{}, false
+		return vcomunidad.WelcomeGroup{}, false
 	}
 	own, err := s.q.PersonalSpaceOf(rls.Maintenance(ctx, "primeros pasos: cuál es el espacio propio"), u.ID)
 	if err != nil {
@@ -156,7 +120,7 @@ func (s *Server) teamGroup(ctx context.Context, u store.User, withProject bool) 
 		if o.Role != string(authz.RoleOwner) || o.ID == own {
 			continue
 		}
-		g := WelcomeGroup{Title: "Tu equipo"}
+		g := vcomunidad.WelcomeGroup{Title: "Tu equipo"}
 		if withProject {
 			ps, err := s.q.ListProjects(ctx, o.ID)
 			g.Steps = append(g.Steps, projectStep(err == nil && len(ps) > 0, s.cfg.JigdRemoteURL() != ""))
@@ -175,18 +139,18 @@ func (s *Server) teamGroup(ctx context.Context, u store.User, withProject bool) 
 			pending, err := s.q.ListInvitations(ctx, store.ListInvitationsParams{OrgID: o.ID})
 			invited = err == nil && len(pending) > 0
 		}
-		g.Steps = append(g.Steps, WelcomeStep{Title: "Invita a tu equipo",
+		g.Steps = append(g.Steps, vcomunidad.WelcomeStep{Title: "Invita a tu equipo",
 			Body:  "En Miembros creas un enlace de invitación y se lo mandas a quien quieras sumar. Quien lo abre crea su cuenta y pulsa Aceptar.",
 			Check: "Se marca cuando hay otra persona en la organización o una invitación sin usar.", Done: invited,
 			Action: "Invitar", Href: "/orgs/" + o.Slug + "/miembros"})
 		return g, true
 	}
-	return WelcomeGroup{}, false
+	return vcomunidad.WelcomeGroup{}, false
 }
 
 // projectStep es el paso del primer proyecto. Traer de git solo se ofrece con jig abierto por red.
-func projectStep(done, canBring bool) WelcomeStep {
-	st := WelcomeStep{Title: "Crea un proyecto", Body: "Empieza vacío o desde una plantilla.",
+func projectStep(done, canBring bool) vcomunidad.WelcomeStep {
+	st := vcomunidad.WelcomeStep{Title: "Crea un proyecto", Body: "Empieza vacío o desde una plantilla.",
 		Check: "Se marca cuando tu espacio o tu organización tiene un proyecto.", Done: done, Action: "Crear un proyecto", Href: "/nuevo"}
 	if canBring {
 		st.Title, st.Body = "Crea un proyecto o trae uno de git", st.Body+" Si ya tienes código en git, súbelo con su historia."
@@ -197,7 +161,7 @@ func projectStep(done, canBring bool) WelcomeStep {
 
 const cliGroup = "Trabajar con jig"
 
-func welcomeCounts(gs []WelcomeGroup) (done, total int) {
+func welcomeCounts(gs []vcomunidad.WelcomeGroup) (done, total int) {
 	for _, g := range gs {
 		for _, st := range g.Steps {
 			total++
@@ -216,18 +180,18 @@ func (s *Server) welcome(w http.ResponseWriter, r *http.Request, u store.User) {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los datos de tu cuenta", err.Error())
 		return
 	}
-	vm := WelcomeVM{Page: s.liteUser(w, r, &u, "bienvenida", "Primeros pasos", Crumb{Label: "Primeros pasos"}), Groups: s.welcomeSteps(r.Context(), u, facts)}
+	vm := vcomunidad.WelcomeVM{Page: s.liteUser(w, r, &u, "bienvenida", "Primeros pasos", vbase.Crumb{Label: "Primeros pasos"}), Groups: s.welcomeSteps(r.Context(), u, facts)}
 	vm.Done, vm.Total = welcomeCounts(vm.Groups)
 	vm.Nueva = u.CreatedAt.Valid && time.Since(u.CreatedAt.Time) < 24*time.Hour
 	if visible, err := s.authz.VisibleProjects(r.Context(), actorOf(&u)); err == nil {
 		vm.NoAccess = s.orgsWithoutProjects(r.Context(), u.ID, visible)
 	}
-	s.render(w, r, http.StatusOK, welcomePage(vm))
+	s.render(w, r, http.StatusOK, vcomunidad.WelcomePage(vm))
 }
 
 // welcomeNotice devuelve el aviso de primeros pasos de Para mirar, o nil. Solo para cuentas de menos de 30 días sin nada de actividad
 // y que no dijeron «ahora no» en este navegador.
-func (s *Server) welcomeNotice(r *http.Request, u store.User) *WelcomeNotice {
+func (s *Server) welcomeNotice(r *http.Request, u store.User) *vcomunidad.WelcomeNotice {
 	if c, err := r.Cookie(welcomeCookie); err == nil && c.Value != "" {
 		return nil
 	}
@@ -238,7 +202,7 @@ func (s *Server) welcomeNotice(r *http.Request, u store.User) *WelcomeNotice {
 	if err != nil || !facts.Fresh() {
 		return nil
 	}
-	n := &WelcomeNotice{}
+	n := &vcomunidad.WelcomeNotice{}
 	n.Done, n.Total = welcomeCounts(s.welcomeSteps(r.Context(), u, facts))
 	return n
 }
@@ -258,10 +222,3 @@ func (s *Server) registerBienvenida(g *http.ServeMux) {
 	g.HandleFunc("GET /bienvenida", s.needUser(s.welcome))
 	g.HandleFunc("POST /bienvenida/ocultar", s.needUser(s.welcomeHide))
 }
-
-func progressText(done, total int) string {
-	return strconv.Itoa(done) + " de " + strconv.Itoa(total)
-}
-
-// slugOf da un id de ancla a partir de un título corto sin tildes.
-func slugOf(title string) string { return strings.ReplaceAll(strings.ToLower(title), " ", "-") }

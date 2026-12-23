@@ -51,7 +51,7 @@ func (p *peticion) proyectoCrear() error {
 			}
 			p.di("%s", linea(r.UploadNote))
 			if r.UploadCommand != "" {
-				p.di("O con «jh subir . --dueno %s --nombre %s», que antes mira nombres, tamaños y archivos de claves y dice qué arreglar.", linea(r.Project.Org), linea(r.Project.Slug))
+				p.di("O con «jh subir . --dueno %s --nombre %s», que antes mira nombres y tamaños, dice qué arreglar y qué archivos de claves se quedan fuera.", linea(r.Project.Org), linea(r.Project.Slug))
 			}
 			p.rolPropio(r.Project.Org, r.Project.Slug, r.Project.Role)
 			p.siguienteDeArranque(r.Project.Org, r.Project.Slug, r.Project.Can)

@@ -13,12 +13,13 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // La cola de lo que llega de fuera (community/outside.go) en la moderación del proyecto: se marca y se cierra de una vez, con
 // motivo. Solo se cierra lo que está en la cola, con la regla de cada cosa.
 
-func (s *Server) outsideClose(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) outsideClose(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	to := ref.Base() + "/moderacion"
 	if !s.modOnly(w, r, ref, u) || !s.formOrFail(w, r) {
@@ -90,12 +91,4 @@ func (s *Server) outsideClose(w http.ResponseWriter, r *http.Request, ref Projec
 		return
 	}
 	s.finish(w, r, to, nil, fmt.Sprintf("Cerradas %d.", done))
-}
-
-// outsideAuthor nombra a quien abrió algo de la cola.
-func outsideAuthor(x community.OutsideItem) string {
-	if x.Agent {
-		return "@" + x.Author + " (agente)"
-	}
-	return "@" + x.Author
 }

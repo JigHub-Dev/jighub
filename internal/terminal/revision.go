@@ -215,6 +215,8 @@ type cambio struct {
 	CreatedAt time.Time `json:"created_at"`
 	Review    string    `json:"review"`
 	Comments  int       `json:"comments"`
+	// Area va solo con «cambios --sin-llevar».
+	Area string `json:"area"`
 	// Paths va solo con «cambios --archivos».
 	Paths []struct {
 		Path string `json:"path"`
@@ -238,7 +240,7 @@ func (p *peticion) cambios() error {
 	if err != nil {
 		return err
 	}
-	for marca, param := range map[string]string{"agente": "agent", "persona": "human", "ruta": "path", "desde": "since", "hasta": "until", "etiqueta": "label", "sin-llevar": "missing_in", "tarea": "task", "tronco": "trunk", "tipo": "kind", "revision": "review"} {
+	for marca, param := range map[string]string{"agente": "agent", "persona": "human", "ruta": "path", "desde": "since", "hasta": "until", "etiqueta": "label", "sin-llevar": "missing_in", "area": "area", "tarea": "task", "tronco": "trunk", "tipo": "kind", "revision": "review"} {
 		if v := p.valores[marca]; v != "" {
 			q.Set(param, v)
 		}
@@ -251,7 +253,7 @@ func (p *peticion) cambios() error {
 		vacio += "\n" + pistaRuta(p.args[0], ruta)
 	}
 	return lista(p, base+"/changes", q, vacio, func(c cambio) {
-		p.di("%s", partes("@"+n10(c.Tx), fecha(c.CreatedAt), linea(c.Agent), linea(c.Motive), enClaraF(c.Review)))
+		p.di("%s", partes("@"+n10(c.Tx), fecha(c.CreatedAt), linea(c.Agent), linea(c.Motive), enClaraF(c.Review), deQueEs(c.Area)))
 		for _, f := range c.Paths {
 			p.di("  %s", partes(linea(f.Op), linea(f.Path)))
 		}
@@ -259,6 +261,19 @@ func (p *peticion) cambios() error {
 			p.di("  y %d archivo(s) más", more)
 		}
 	})
+}
+
+// deQueEs dice en palabras el `area` de un cambio que le falta a un tronco.
+func deQueEs(area string) string {
+	switch area {
+	case "program":
+		return "toca el programa"
+	case "tests":
+		return "solo pruebas"
+	case "docs":
+		return "solo documentación"
+	}
+	return ""
 }
 
 type diffAPI struct {

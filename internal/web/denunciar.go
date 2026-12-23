@@ -17,6 +17,8 @@ import (
 	"jighub/internal/fragmentos"
 	"jighub/internal/obs"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // /reportar: un solo formulario para lo que no tiene el suyo (issues, propuestas, organizaciones, aplicaciones, adjuntos, listas
@@ -31,22 +33,6 @@ func init() {
 	})
 }
 
-// PublicReportVM es el formulario de /reportar.
-type PublicReportVM struct {
-	Page
-	Address string
-	Reasons []community.Reason
-	Reason  string
-	Detail  string
-	Contact string
-	Sent    bool
-	Anon    bool
-	Error   string
-}
-
-// reportHref es el enlace para reportar la página path.
-func reportHref(path string) string { return "/reportar?direccion=" + url.QueryEscape(path) }
-
 // localAddress deja la dirección reportada como la escribió y, si es de esta instalación, su ruta: la única que la cola enlaza.
 func (s *Server) localAddress(raw string) (address, path string) {
 	address = strings.TrimSpace(raw)
@@ -57,8 +43,8 @@ func (s *Server) localAddress(raw string) (address, path string) {
 	return rest, rest
 }
 
-func (s *Server) publicReportVM(r *http.Request) PublicReportVM {
-	vm := PublicReportVM{Page: Page{Title: "Reportar un abuso", Visitante: true}, Reasons: community.ReportReasons, Reason: "spam"}
+func (s *Server) publicReportVM(r *http.Request) vadmin.PublicReportVM {
+	vm := vadmin.PublicReportVM{Page: vbase.Page{Title: "Reportar un abuso", Visitante: true}, Reasons: community.ReportReasons, Reason: "spam"}
 	vm.Anon = true
 	if u, ok := s.currentUser(r); ok {
 		vm.Page.User, vm.Page.Visitante, vm.Anon = &u, false, false
@@ -68,9 +54,9 @@ func (s *Server) publicReportVM(r *http.Request) PublicReportVM {
 
 func (s *Server) publicReportForm(w http.ResponseWriter, r *http.Request) {
 	vm := s.publicReportVM(r)
-	vm.Address = clipStr(r.URL.Query().Get("direccion"), 500)
+	vm.Address = vadmin.ClipStr(r.URL.Query().Get("direccion"), 500)
 	vm.Sent = r.URL.Query().Get("enviado") == "1"
-	s.render(w, r, http.StatusOK, publicReportPage(vm))
+	s.render(w, r, http.StatusOK, vadmin.PublicReportPage(vm))
 }
 
 func (s *Server) publicReportPost(w http.ResponseWriter, r *http.Request) {
@@ -79,10 +65,10 @@ func (s *Server) publicReportPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vm := s.publicReportVM(r)
-	vm.Address, vm.Reason, vm.Detail, vm.Contact = formVal(r, "direccion"), formVal(r, "motivo"), formVal(r, "detalle"), clipStr(formVal(r, "contacto"), 200)
+	vm.Address, vm.Reason, vm.Detail, vm.Contact = formVal(r, "direccion"), formVal(r, "motivo"), formVal(r, "detalle"), vadmin.ClipStr(formVal(r, "contacto"), 200)
 	again := func(msg string) {
 		vm.Error = msg
-		s.render(w, r, http.StatusUnprocessableEntity, publicReportPage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vadmin.PublicReportPage(vm))
 	}
 	address, path := s.localAddress(vm.Address)
 	if address == "" || len(address) > 500 || !community.ValidReason(vm.Reason) {
@@ -102,7 +88,7 @@ func (s *Server) publicReportPost(w http.ResponseWriter, r *http.Request) {
 		}
 		// Un fragmento se reconoce también sin cuenta, para que la cola pueda ocultarlo.
 		var target []community.ReportInput
-		if strings.Contains(address, fragmentsPath+"/") {
+		if strings.Contains(address, vbase.FragmentsPath+"/") {
 			target = []community.ReportInput{s.reportTarget(ctx, nil, address, path)}
 		}
 		err = s.com.ReportAnonymous(ctx, address, path, vm.Reason, detail, target...)
@@ -126,7 +112,7 @@ func (s *Server) publicReportPost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		vm.Error = err.Error() // el cupo del día es un 429 con Retry-After; lo demás, 422
-		s.render(w, r, limitStatus(w, r, err, http.StatusUnprocessableEntity), publicReportPage(vm))
+		s.render(w, r, limitStatus(w, r, err, http.StatusUnprocessableEntity), vadmin.PublicReportPage(vm))
 		return
 	}
 	http.Redirect(w, r, "/reportar?enviado=1", http.StatusSeeOther)
@@ -138,7 +124,7 @@ func (s *Server) reportTarget(ctx context.Context, u *store.User, address, path 
 	out := community.ReportInput{Kind: "url", TargetID: address, Label: address, Href: path}
 	parsed, err := url.Parse(path)
 	// La dirección de un fragmento no se guarda: se tapa la llave, se reconozca o no lo reportado.
-	if strings.Contains(address, fragmentsPath+"/") {
+	if strings.Contains(address, vbase.FragmentsPath+"/") {
 		out.TargetID, out.Label, out.Href = obs.Redact(address), obs.Redact(address), ""
 	}
 	if path == "" || err != nil {
@@ -213,7 +199,7 @@ func (s *Server) reportTarget(ctx context.Context, u *store.User, address, path 
 		return out
 	}
 	p, err := s.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: part[1]})
-	if err != nil || !s.can(ctx, u, authz.ProjectRead, ProjectRef{Org: org, Project: p}) {
+	if err != nil || !s.can(ctx, u, authz.ProjectRead, vbase.ProjectRef{Org: org, Project: p}) {
 		return out
 	}
 	name := org.Slug + "/" + p.Slug
@@ -249,7 +235,7 @@ func (s *Server) reportTarget(ctx context.Context, u *store.User, address, path 
 			// Solo lo reconoce quien lo puede leer: quien lo hizo o quien mantiene.
 			if id, err := uuid.Parse(part[3]); err == nil && u != nil {
 				if o, err := s.com.HelpOfferByID(ctx, p, id); err == nil &&
-					(o.UserID == u.ID || o.RootID == u.ID || s.can(ctx, u, authz.ProjectSettings, ProjectRef{Org: org, Project: p})) {
+					(o.UserID == u.ID || o.RootID == u.ID || s.can(ctx, u, authz.ProjectSettings, vbase.ProjectRef{Org: org, Project: p})) {
 					out.Kind, out.TargetID, out.Label, out.TargetUser = "help-offer", id.String(), "el ofrecimiento de @"+o.Handle+" en "+name, &o.UserID
 				}
 			}

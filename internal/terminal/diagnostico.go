@@ -4,7 +4,7 @@ package terminal
 // media hora (la dirección y su certificado, el reloj, la sesión de jh y la de jig, el jig y el jigd que hay, dónde se
 // puede crear, el cupo; con un proyecto, si se puede leer y escribir en él; con una carpeta, cómo está su repositorio
 // frente al proyecto) y da con cada problema la orden que lo arregla, una línea por comprobación. No lee ni enseña tokens
-// ni claves: de jig solo mira qué servidores tienen sesión y le pregunta por sus proyectos. Las comprobaciones de la
+// ni claves: de jig solo mira qué servidores tienen sesión y le pregunta si llega a ellos. Las comprobaciones de la
 // carpeta son las de «jh subir», corrido solo para mirar.
 
 import (
@@ -113,7 +113,6 @@ type servidorMirado struct {
 	jhNuevo    string
 	instalador []uint64 // la versión de jig que reparte; nil: no la publica
 	topes      topesSubida
-	proyectos  []string // los de jig
 }
 
 type jigDeAqui struct {
@@ -769,12 +768,12 @@ func (d *diagnostico) jigDelServidor(s *servidorMirado, j jigDeAqui) {
 		return
 	}
 	entra := "jig login " + citar(t.Remoto)
-	resultado, err := p.jigNeutro("--server", t.Remoto, "projects")
+	_, err = p.jigAlcanza(t.Remoto, proyectoSonda)
 	if errors.Is(err, errSinJig) {
 		d.salta("jig-sesion", s.base, "La sesión de jig no se comprobó: no se pudo arrancar jig.")
 		return
 	}
-	if err != nil && !sinAlcanceTodavia(err) {
+	if err != nil {
 		msg := err.Error()
 		bajo := strings.ToLower(msg)
 		arreglo := []string{entra}
@@ -784,16 +783,14 @@ func (d *diagnostico) jigDelServidor(s *servidorMirado, j jigDeAqui) {
 		d.falla(salidaSesion, "jig-sesion", s.base, "jig no pudo hablar con "+t.Remoto+": "+linea(msg), arreglo...)
 		return
 	}
-	var lista struct {
-		Projects []string `json:"projects"`
-	}
-	_ = json.Unmarshal(resultado, &lista)
-	s.jig, s.proyectos = true, lista.Projects
-	if len(lista.Projects) == 0 {
-		d.bien("jig-sesion", s.base, "jig tiene sesión en "+t.Remoto+" y todavía no alcanza ningún proyecto. Si al crear el primero dice que el token no tiene el alcance, repite «"+entra+"».")
-		return
-	}
-	d.bien("jig-sesion", s.base, fmt.Sprintf("jig tiene sesión en %s (%d proyectos a la vista).", t.Remoto, len(lista.Projects)))
+	s.jig = true
+	d.bien("jig-sesion", s.base, "jig tiene sesión en "+t.Remoto+". Si al crear un proyecto dice que el token no tiene el alcance, repite «"+entra+"».")
+}
+
+// fueraDeJig dice si la sesión de jig no llega a ese proyecto; si jig falla por otra cosa, no se afirma.
+func (d *diagnostico) fueraDeJig(s *servidorMirado, proyecto string) bool {
+	alcanza, err := d.p.jigAlcanza(s.topes.Remoto, proyecto)
+	return !alcanza && err == nil
 }
 
 // organizaciones dice dónde se puede crear un proyecto y cuánto cupo queda.
@@ -961,7 +958,7 @@ func (d *diagnostico) proyecto(nombre string, servidores []*servidorMirado) {
 		papel = "papel " + enClaroRol(x.Role)
 	}
 	d.bien("leer", s.base, "Puedes leer "+nombre+" ("+papel+").", clonar...)
-	if enJig && s.jig && !slices.Contains(s.proyectos, ver.JigProject) {
+	if enJig && s.jig && d.fueraDeJig(s, ver.JigProject) {
 		d.aviso("alcance", s.base, "Tu sesión de jig no alcanza "+ver.JigProject+" (¿te dieron acceso después de entrar, o no lo marcaste al aprobar?).",
 			"jig login "+citar(s.topes.Remoto))
 	}
@@ -1160,7 +1157,7 @@ func (d *diagnostico) carpeta(carpeta string, servidores []*servidorMirado) {
 		d.bien("carpeta", s.base, donde+": al día, no hay nada que subir ni que bajar.")
 	}
 	if y := v.Proyecto; y != nil && reProyectoJig.MatchString(y.JigProject) {
-		if !slices.Contains(s.proyectos, y.JigProject) {
+		if s.jig && d.fueraDeJig(s, y.JigProject) {
 			d.aviso("alcance", s.base, "Tu sesión de jig no alcanza "+y.JigProject+" (¿se creó después de entrar, o no lo marcaste al aprobar?).",
 				"jig login "+citar(s.topes.Remoto))
 		}

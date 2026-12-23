@@ -10,6 +10,8 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // Levantar a mano la marca de baja SCIM (Organización → Seguridad → Levantar una baja). La regla está en
@@ -20,15 +22,9 @@ func init() {
 		g.HandleFunc("GET /orgs/{org}/seguridad/scim/bajas", s.acct(s.scimMarks))
 		g.HandleFunc("POST /orgs/{org}/seguridad/scim/bajas", s.acct(s.scimMarkLift))
 	})
-	auditLabels[audit.ScimMarkLifted] = "Levantó una marca de baja SCIM"
-	auditLabels[audit.ScimMarkNotice] = "Un dueño levantó una marca de baja SCIM"
+	vbase.AuditLabels[audit.ScimMarkLifted] = "Levantó una marca de baja SCIM"
+	vbase.AuditLabels[audit.ScimMarkNotice] = "Un dueño levantó una marca de baja SCIM"
 	auditKinds["scim_baja"] = "baja SCIM de"
-}
-
-// ScimMarksVM es la pantalla Levantar una baja SCIM.
-type ScimMarksVM struct {
-	OrgVM
-	Action string
 }
 
 // scimMarksOrg carga la organización para quien es dueño de ella; la administración de la instalación, sin serlo, no pasa.
@@ -56,8 +52,8 @@ func (s *Server) scimMarks(w http.ResponseWriter, r *http.Request, u store.User,
 	}
 	base := s.orgBase(w, r, u, c, org, authz.RoleOwner, "seguridad", "Levantar una baja SCIM")
 	seg := "/orgs/" + org.Slug + "/seguridad"
-	base.Crumbs = []Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: "Seguridad", Href: seg}, {Label: "Levantar una baja SCIM"}}
-	s.render(w, r, http.StatusOK, scimMarksPage(ScimMarksVM{OrgVM: base, Action: seg + "/scim/bajas"}))
+	base.Crumbs = []vbase.Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: "Seguridad", Href: seg}, {Label: "Levantar una baja SCIM"}}
+	s.render(w, r, http.StatusOK, vcuentas.ScimMarksPage(vcuentas.ScimMarksVM{OrgVM: base, Action: seg + "/scim/bajas"}))
 }
 
 func (s *Server) scimMarkLift(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {

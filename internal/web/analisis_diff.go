@@ -14,6 +14,8 @@ import (
 
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 const (
@@ -49,7 +51,7 @@ type diffAnalysisJSON struct {
 
 // analysisDiffHref es la dirección de las marcas del cambio de base; vacía si no se pueden ver o no hay informes, y entonces
 // la isla no pide nada.
-func (s *Server) analysisDiffHref(ctx context.Context, ref ProjectRef, u *store.User, base string) string {
+func (s *Server) analysisDiffHref(ctx context.Context, ref vbase.ProjectRef, u *store.User, base string) string {
 	if ref.Trunk != "" || !s.analysisMay(ctx, u, ref) {
 		return ""
 	}
@@ -65,7 +67,7 @@ func (s *Server) analysisDiffHref(ctx context.Context, ref ProjectRef, u *store.
 }
 
 // analysisDiffJSON son las líneas marcadas de un archivo tal como queda en ese @N.
-func (s *Server) analysisDiffJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) analysisDiffJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	tx, ok := parseTx(r)
 	if !ok {
 		tx = 0
@@ -74,7 +76,7 @@ func (s *Server) analysisDiffJSON(w http.ResponseWriter, r *http.Request, ref Pr
 }
 
 // analysisRangeJSON son las del diff de un rango de principal: su lado nuevo es el archivo tal como queda en el @N de arriba.
-func (s *Server) analysisRangeJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) analysisRangeJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	trunk, a, b, ok := parseRangeT(r.PathValue("range"))
 	if ok && trunk == "" && a < b {
 		// Sin mirar el tronco, un @N que aún no existe dejaría en memoria el contenido de la punta con ese número.
@@ -87,7 +89,7 @@ func (s *Server) analysisRangeJSON(w http.ResponseWriter, r *http.Request, ref P
 }
 
 // analysisDiffAt contesta las marcas del archivo pedido tal como está en tx; con tx 0 no hay nada que marcar.
-func (s *Server) analysisDiffAt(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, tx uint64) {
+func (s *Server) analysisDiffAt(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, tx uint64) {
 	ctx := r.Context()
 	w.Header().Set("Cache-Control", "private, no-store")
 	if tx == 0 || ref.Trunk != "" || !s.analysisMay(ctx, u, ref) {
@@ -118,16 +120,16 @@ func (s *Server) analysisDiffAt(w http.ResponseWriter, r *http.Request, ref Proj
 }
 
 // analysisDiffMarks es lo que la isla pinta de a; con nil, ninguna marca.
-func analysisDiffMarks(a *FileAnalysis) diffAnalysisJSON {
+func analysisDiffMarks(a *vbase.FileAnalysis) diffAnalysisJSON {
 	out := diffAnalysisJSON{Lines: map[string]diffMark{}}
 	if a != nil {
-		for n := range a.marks {
+		for n := range a.Marks {
 			out.Lines[strconv.Itoa(n)] = diffMark{Class: a.Class(n), Label: shortLabel(a.Label(n))}
 		}
 		// a.Findings son los de este contenido y los seguidos desde otro, ya en sus líneas de aquí (loadFileAnalysis).
 		for _, f := range a.Findings {
 			used := false
-			for n := f.Line; n > 0 && n <= f.EndLine && n <= analysisDiffLines && n < f.Line+analysisMarkSpan; n++ {
+			for n := f.Line; n > 0 && n <= f.EndLine && n <= analysisDiffLines && n < f.Line+vcodigo.AnalysisMarkSpan; n++ {
 				key := strconv.Itoa(n)
 				m, ok := out.Lines[key]
 				if !ok || len(m.Results) >= analysisDiffPerLine {
@@ -137,7 +139,7 @@ func analysisDiffMarks(a *FileAnalysis) diffAnalysisJSON {
 				out.Lines[key], used = m, true
 			}
 			if used {
-				tone, severity := analysisBadge(f)
+				tone, severity := vcodigo.AnalysisBadge(f)
 				out.Results = append(out.Results, diffResult{Tool: f.Tool, Rule: f.RuleID, Severity: severity, Tone: tone, Message: shortLabel(f.Message)})
 			}
 		}
@@ -154,7 +156,7 @@ func shortLabel(s string) string {
 }
 
 // analysisReportDelete borra un informe enviado por error. Sus descartes se quedan.
-func (s *Server) analysisReportDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) analysisReportDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	s.analysisTriage(w, r, ref, "analisis-borrado", func(ctx context.Context, id uuid.UUID) error {
 		return s.analysis.DeleteReport(ctx, ref.Project, id, actorOf(&u), clientIP(r))
 	})

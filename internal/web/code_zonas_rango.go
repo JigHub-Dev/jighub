@@ -9,23 +9,17 @@ import (
 
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Zonas protegidas de un rango (/comparar): se miran TODOS sus archivos, y si alguno queda sin mirar la página lo dice. Una
 // página sin zonas y sin aviso tiene que significar que ninguna ruta del rango cae en una.
 
-// RangeZones es lo que se sabe de las zonas protegidas que toca un rango.
-type RangeZones struct {
-	Groups    []ZoneGroup
-	Unchecked int    // archivos del rango sin mirar
-	Note      string // qué quedó sin mirar y por qué; "" si se miraron todos o el proyecto no protege ninguna zona
-	Pending   bool   // todavía se están mirando
-}
-
 // rangeStat es lo que se guarda de un rango: el recuento (rangeHead) y sus zonas.
 type rangeStat struct {
 	jigd.Diff
-	Zones RangeZones
+	Zones vcodigo.RangeZones
 }
 
 // Lasts: un resultado con archivos sin mirar se guarda poco, para volver a intentarlo.
@@ -42,7 +36,7 @@ const (
 )
 
 // rangeFile es lo que hace falta de un archivo del rango: su ruta y, si es un renombre, la de antes.
-type rangeFile struct{ path, old string }
+type rangeFile struct{ path, Old string }
 
 // rangeZonePlan dice si hay que mirar las zonas de un rango. key distingue en la caché las zonas vigentes ("" si no se miran) y
 // note, por qué no se miran cuando hay que decirlo.
@@ -95,28 +89,28 @@ func (s *Server) rangeList(ctx context.Context, p store.Project, a, b uint64, re
 	}
 	files := make([]rangeFile, len(d.Files))
 	for i, f := range d.Files {
-		files[i] = rangeFile{path: f.Path, old: f.OldPath}
+		files[i] = rangeFile{path: f.Path, Old: f.OldPath}
 	}
 	return head, files, nil
 }
 
 // scanZones pregunta por las zonas de cada archivo (las dos rutas de un renombre). total son los archivos del rango, estén o no
 // en files.
-func (s *Server) scanZones(ctx context.Context, p store.Project, files []rangeFile, total int) RangeZones {
+func (s *Server) scanZones(ctx context.Context, p store.Project, files []rangeFile, total int) vcodigo.RangeZones {
 	paths := make([]string, 0, len(files))
 	for _, f := range files {
-		paths = append(paths, f.path, f.old)
+		paths = append(paths, f.path, f.Old)
 	}
 	ans := s.askZones(ctx, p, paths, zoneScanTime)
-	hits := make([]*ZoneNote, len(files))
+	hits := make([]*vbase.ZoneNote, len(files))
 	checked := 0
 	for i, f := range files {
 		complete := true
-		for _, pth := range []string{f.path, f.old} {
+		for _, pth := range []string{f.path, f.Old} {
 			complete = complete && !ans.Unknown(pth)
 			if n := ans.Note(pth); n != nil {
 				if hits[i] == nil {
-					hits[i] = &ZoneNote{}
+					hits[i] = &vbase.ZoneNote{}
 				}
 				hits[i].Zones = appendNew(hits[i].Zones, n.Zones...)
 				hits[i].Rules = appendNew(hits[i].Rules, n.Rules...)
@@ -129,7 +123,7 @@ func (s *Server) scanZones(ctx context.Context, p store.Project, files []rangeFi
 			checked++
 		}
 	}
-	out := RangeZones{Groups: groupZones(hits), Unchecked: max(total-checked, 0)}
+	out := vcodigo.RangeZones{Groups: groupZones(hits), Unchecked: max(total-checked, 0)}
 	if out.Unchecked > 0 {
 		why := ans.Why
 		if why == "" {
@@ -141,7 +135,7 @@ func (s *Server) scanZones(ctx context.Context, p store.Project, files []rangeFi
 }
 
 // groupZones agrupa por zona los archivos que caen en alguna (nil es un archivo sin zona).
-func groupZones(hits []*ZoneNote) (groups []ZoneGroup) {
+func groupZones(hits []*vbase.ZoneNote) (groups []vcodigo.ZoneGroup) {
 	idx := map[string]int{}
 	for _, n := range hits {
 		if n == nil {
@@ -152,7 +146,7 @@ func groupZones(hits []*ZoneNote) (groups []ZoneGroup) {
 		if !seen {
 			i = len(groups)
 			idx[key] = i
-			groups = append(groups, ZoneGroup{Note: ZoneNote{Zones: n.Zones}})
+			groups = append(groups, vcodigo.ZoneGroup{Note: vbase.ZoneNote{Zones: n.Zones}})
 		}
 		groups[i].Files++
 		groups[i].Note.Rules = appendNew(groups[i].Note.Rules, n.Rules...)
@@ -165,6 +159,6 @@ func uncheckedNote(n, total int, why string) string {
 	if n == 1 {
 		verbo = " quedó"
 	}
-	return strconv.Itoa(n) + " de " + plural(total, "archivo", "archivos") + verbo + " sin mirar (" + why +
+	return strconv.Itoa(n) + " de " + vbase.Plural(total, "archivo", "archivos") + verbo + " sin mirar (" + why +
 		"): puede haber zonas protegidas que aquí no se ven."
 }

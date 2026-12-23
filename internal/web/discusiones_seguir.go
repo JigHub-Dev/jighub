@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -16,7 +17,7 @@ func init() {
 }
 
 // discussionSubscription: el panel «Avisos». Campo: accion = suscribir | silenciar | quitar.
-func (s *Server) discussionSubscription(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) discussionSubscription(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	d, _, ok := s.discussionOf(w, r, ref, u)
 	if !ok || !s.formOrFail(w, r) {
 		return

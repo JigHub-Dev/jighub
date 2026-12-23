@@ -13,33 +13,15 @@ import (
 	"jighub/internal/codesearch"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
-var searchCSVLimiter = newWindowLimiter(csvPerMinute, time.Minute)
+var searchCSVLimiter = newWindowLimiter(vbase.CsvPerMinute, time.Minute)
 
 var searchCSVHeader = []string{"archivo", "linea", "texto", "direccion"}
 
-// permaURL es la misma búsqueda fijada en el @N que se miró.
-func (vm TextVM) permaURL() string {
-	c := vm
-	c.En = at(vm.Tx)
-	return c.textURL(vm.Q, 1)
-}
-
-// csvURL descarga las coincidencias de esta búsqueda.
-func (vm TextVM) csvURL() string { return vm.permaURL() + "&formato=csv" }
-
-// savedQuery es la consulta tal como se guarda para avisar: ceñida a este proyecto.
-func (vm TextVM) savedQuery() string {
-	q := "proyecto:" + strings.TrimPrefix(vm.Base, "/") + " " + vm.Q
-	if vm.Trunk != "" {
-		q += " tronco:" + vm.Trunk
-	}
-	return q
-}
-
 // searchCSVRows son las filas de res y cuántas líneas coincidentes hay en total (las que no caben no se arman).
-func searchCSVRows(res []codesearch.FileResult, l codeLinks, baseURL string) (rows [][]string, total int, capped bool) {
+func searchCSVRows(res []codesearch.FileResult, l vbase.CodeLinks, baseURL string) (rows [][]string, total int, capped bool) {
 	baseURL = strings.TrimRight(baseURL, "/")
 	for _, fr := range res {
 		capped = capped || fr.Found.Capped
@@ -49,7 +31,7 @@ func searchCSVRows(res []codesearch.FileResult, l codeLinks, baseURL string) (ro
 				if !line.Hit {
 					continue
 				}
-				if total++; len(rows) >= csvRowCap {
+				if total++; len(rows) >= vbase.CsvRowCap {
 					continue
 				}
 				n := strconv.Itoa(line.N)
@@ -61,7 +43,7 @@ func searchCSVRows(res []codesearch.FileResult, l codeLinks, baseURL string) (ro
 }
 
 // searchCSV es `/buscar?modo=texto&…&formato=csv`. Pide sesión, como las demás descargas.
-func (s *Server) searchCSV(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) searchCSV(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -70,7 +52,7 @@ func (s *Server) searchCSV(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		return
 	}
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "buscar", "Buscar", Crumb{Label: "Buscar"})
+	pg, err := s.projectPage(ctx, ref, u, "buscar", "Buscar", vbase.Crumb{Label: "Buscar"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -92,8 +74,8 @@ func (s *Server) searchCSV(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		s.fail(w, r, http.StatusBadRequest, "No hay nada que descargar", "Haz primero una búsqueda con resultados.")
 		return
 	}
-	rows, total, capped := searchCSVRows(vm.all, codeLinks{Base: vm.Base, Trunk: vm.Trunk, Tx: vm.Tx}, s.cfg.BaseURL)
-	partial, cut := vm.partial(), vm.Cut
+	rows, total, capped := searchCSVRows(vm.All, vbase.CodeLinks{Base: vm.Base, Trunk: vm.Trunk, Tx: vm.Tx}, s.cfg.BaseURL)
+	partial, cut := vm.Partial(), vm.Cut
 	tope.Heavy.Yield(ctx, searchPageMemory)
 	d := startCSV(w, "busqueda-"+ref.Project.Slug, searchCSVHeader, total)
 	for _, row := range rows {

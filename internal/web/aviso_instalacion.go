@@ -11,27 +11,21 @@ import (
 	"jighub/internal/aviso"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // El aviso de la instalación: se escribe en /admin/aviso, se enseña arriba de las páginas entre su inicio y su fin, y cada
 // navegador puede cerrarlo. Cerrarlo deja una cookie con el identificador del aviso y nada de quién lo cerró.
 
-const (
-	announceAdminPath   = "/admin/aviso"
-	announceDismissPath = "/aviso-instalacion/cerrar"
-	announceCookie      = "jighub_aviso_cerrado"
-	// announceInput es lo que manda un campo datetime-local; las horas del formulario son UTC.
-	announceInput = "2006-01-02T15:04"
-)
-
 func init() {
 	reserved["aviso-instalacion"] = true
 	rlsNone["aviso-instalacion"] = true // cerrar el aviso no lee ni escribe en la base
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
-		g.HandleFunc("POST "+announceDismissPath, s.dismissAnnouncement)
-		g.HandleFunc("GET "+announceAdminPath, s.adminOnly(s.adminAnnouncement))
-		g.HandleFunc("POST "+announceAdminPath, s.adminOnly(s.publishAnnouncement))
-		g.HandleFunc("POST "+announceAdminPath+"/quitar", s.adminOnly(s.withdrawAnnouncement))
+		g.HandleFunc("POST "+vbase.AnnounceDismissPath, s.dismissAnnouncement)
+		g.HandleFunc("GET "+vbase.AnnounceAdminPath, s.adminOnly(s.adminAnnouncement))
+		g.HandleFunc("POST "+vbase.AnnounceAdminPath, s.adminOnly(s.publishAnnouncement))
+		g.HandleFunc("POST "+vbase.AnnounceAdminPath+"/quitar", s.adminOnly(s.withdrawAnnouncement))
 	})
 }
 
@@ -41,12 +35,12 @@ func (s *Server) withAnnouncement(r *http.Request) *http.Request {
 	if !ok {
 		return r
 	}
-	if c, err := r.Cookie(announceCookie); err == nil && c.Value == a.ID.String() {
+	if c, err := r.Cookie(vbase.AnnounceCookie); err == nil && c.Value == a.ID.String() {
 		return r
 	}
-	v := ui.Announcement{ID: a.ID.String(), Text: a.Text, Action: announceDismissPath}
+	v := ui.Announcement{ID: a.ID.String(), Text: a.Text, Action: vbase.AnnounceDismissPath}
 	if a.StatusLink {
-		v.Href = statusPath
+		v.Href = vbase.StatusPath
 	}
 	return r.WithContext(ui.WithAnnouncement(r.Context(), v))
 }
@@ -63,7 +57,7 @@ func (s *Server) dismissAnnouncement(w http.ResponseWriter, r *http.Request) {
 		if a, ok := s.announcements.Current(); ok && a.ID == id {
 			keep = time.Until(a.Ends) + time.Minute
 		}
-		http.SetCookie(w, &http.Cookie{Name: announceCookie, Value: id.String(), Path: "/", MaxAge: int(keep / time.Second),
+		http.SetCookie(w, &http.Cookie{Name: vbase.AnnounceCookie, Value: id.String(), Path: "/", MaxAge: int(keep / time.Second),
 			HttpOnly: true, Secure: s.cfg.Secure(), SameSite: http.SameSiteLaxMode})
 	}
 	if r.Header.Get("HX-Request") != "" {
@@ -74,19 +68,7 @@ func (s *Server) dismissAnnouncement(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, s.refererPath(r, "/"), http.StatusSeeOther)
 }
 
-// AnnouncementAdminVM es la pantalla de administración.
-type AnnouncementAdminVM struct {
-	Page
-	Current        *aviso.Announcement // nil: no hay ninguno
-	State          string              // «Programado», «A la vista» o «Terminado»
-	IncidentTitle  string
-	Incidents      []aviso.Incident
-	Text           string
-	Starts, Ends   string
-	IncidentChosen string
-}
-
-func announceTime(t time.Time) string { return t.UTC().Format(announceInput) }
+func announceTime(t time.Time) string { return t.UTC().Format(vbase.AnnounceInput) }
 
 func (s *Server) adminAnnouncement(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
 	// Lo que se administra se lee al momento, no de la memoria.
@@ -100,7 +82,7 @@ func (s *Server) adminAnnouncement(w http.ResponseWriter, r *http.Request, u sto
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el aviso", "Es un fallo nuestro; mira el registro del servidor.")
 		return
 	}
-	vm := AnnouncementAdminVM{Page: s.adminPage(w, r, u, "Aviso", "Aviso"), Incidents: incidents}
+	vm := vadmin.AnnouncementAdminVM{Page: s.adminPage(w, r, u, "Aviso", "Aviso"), Incidents: incidents}
 	if found {
 		now := time.Now()
 		vm.Current, vm.State = &a, "A la vista"
@@ -123,7 +105,7 @@ func (s *Server) adminAnnouncement(w http.ResponseWriter, r *http.Request, u sto
 			}
 		}
 	}
-	s.render(w, r, http.StatusOK, adminAnnouncementPage(vm))
+	s.render(w, r, http.StatusOK, vadmin.AdminAnnouncementPage(vm))
 }
 
 // parseAnnounceTime lee un campo de fecha y hora en UTC; vacío es el cero.
@@ -131,7 +113,7 @@ func parseAnnounceTime(v string) (time.Time, bool) {
 	if v == "" {
 		return time.Time{}, true
 	}
-	for _, layout := range []string{announceInput, announceInput + ":05"} {
+	for _, layout := range []string{vbase.AnnounceInput, vbase.AnnounceInput + ":05"} {
 		if t, err := time.ParseInLocation(layout, v, time.UTC); err == nil {
 			return t, true
 		}
@@ -141,7 +123,7 @@ func parseAnnounceTime(v string) (time.Time, bool) {
 
 func (s *Server) announcementDone(w http.ResponseWriter, r *http.Request, err error, msg string) {
 	s.announcements.Invalidate()
-	s.finish(w, r, announceAdminPath, err, msg)
+	s.finish(w, r, vbase.AnnounceAdminPath, err, msg)
 }
 
 func (s *Server) publishAnnouncement(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {

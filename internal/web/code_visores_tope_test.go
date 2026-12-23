@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/md"
 	"jighub/internal/notebook"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Ataque: un JSON de unas decenas de KiB muy anidado pedía gigabytes al sangrarlo.
@@ -30,7 +31,7 @@ func TestNotebookAttackRepeatedAttachment(t *testing.T) {
 	}, {
 		Type: "markdown", Source: "![a](attachment:a.png)", Attachments: map[string]string{"a.png": uri},
 	}}}
-	out := buildNotebook(context.Background(), nb, md.Options{})
+	out := vcodigo.BuildNotebook(context.Background(), nb, md.Options{})
 	if len(out.Cells[0].HTML) > 1<<20 || out.Notice == "" {
 		t.Fatalf("la celda repetida no debía expandirse: %d bytes, aviso %q", len(out.Cells[0].HTML), out.Notice)
 	}
@@ -46,7 +47,7 @@ func TestNotebookAttackTotalOutput(t *testing.T) {
 	for range 400 {
 		nb.Cells = append(nb.Cells, notebook.Cell{Type: "raw", Source: big, Outputs: []notebook.Output{{Kind: notebook.OutText, Text: big}}})
 	}
-	out := buildNotebook(context.Background(), nb, md.Options{})
+	out := vcodigo.BuildNotebook(context.Background(), nb, md.Options{})
 	total := 0
 	for _, c := range out.Cells {
 		total += len(c.Raw) + len(c.HTML) + len(c.Lines)
@@ -54,13 +55,13 @@ func TestNotebookAttackTotalOutput(t *testing.T) {
 			total += len(o.Text) + len(o.Src)
 		}
 	}
-	if total > maxNotebookHTML || len(out.Cells) == 0 || len(out.Cells) >= 400 || !strings.Contains(out.Notice, "demasiado grande") {
+	if total > vcodigo.MaxNotebookHTML || len(out.Cells) == 0 || len(out.Cells) >= 400 || !strings.Contains(out.Notice, "demasiado grande") {
 		t.Fatalf("sin tope total: %d bytes en %d celdas, aviso %q", total, len(out.Cells), out.Notice)
 	}
 
 	// Una sola celda hecha de saltos de línea: se corta antes de partirla.
 	lines := &notebook.Notebook{Total: 1, Cells: []notebook.Cell{{Type: "code", Source: strings.Repeat("\n", 4<<20)}}}
-	if out := buildNotebook(context.Background(), lines, md.Options{}); len(out.Cells) != 0 || !strings.Contains(out.Notice, "demasiado grande") {
+	if out := vcodigo.BuildNotebook(context.Background(), lines, md.Options{}); len(out.Cells) != 0 || !strings.Contains(out.Notice, "demasiado grande") {
 		t.Fatalf("la celda de líneas no debía pintarse: %d celdas, aviso %q", len(out.Cells), out.Notice)
 	}
 }

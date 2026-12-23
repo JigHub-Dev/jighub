@@ -21,6 +21,7 @@ import (
 	"jighub/internal/backoff"
 	"jighub/internal/index"
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 	"jighub/internal/notify"
 	"jighub/internal/obs"
 	"jighub/internal/store"
@@ -43,10 +44,18 @@ type Watcher struct {
 	// cada cambio que entra en ellos entretanto (congelado_troncos.go). Sin las dos, esos troncos no se leen.
 	OtherTrunksFrozen func(ctx context.Context, projectID uuid.UUID) (time.Time, bool, error)
 	OnOtherTrunkLand  func(ctx context.Context, p store.Project, trunk string, tx uint64, agent string, at time.Time)
+	// OnVersionLand se llama con cada cambio nuevo de un tronco de versión abierto, y OnVersionRun con cada corrida nueva del
+	// verificador en uno que se conserva (webhooks `trunk.land`, `trunk.green` y `trunk.red`). trunk nunca es el principal ni
+	// el de una propuesta.
+	OnVersionLand func(ctx context.Context, p store.Project, trunk string, r jigd.Record)
+	OnVersionRun  func(ctx context.Context, p store.Project, trunk string, ok bool, scope string, tip uint64, durationMs int64)
 	// OnVerify se llama con cada lectura de verify_status que salió bien (issues cierra los `fixes` y reabre al revertir).
 	OnVerify func(ctx context.Context, p store.Project, v jigd.VerifyFull)
 	// OnTrunkVerify, lo mismo de cada tronco de versión que se conserva (issues cierra los de sus incidentes).
 	OnTrunkVerify func(ctx context.Context, p store.Project, trunk string, v jigd.VerifyFull)
+	// OnTrunkClosed se llama con cada tronco de versión ya cerrado, una vez desde que se arranca (issues cierra los de sus
+	// incidentes: ya no van a volver a verde). Si falla, se repite en la próxima lectura.
+	OnTrunkClosed func(ctx context.Context, p store.Project, trunk string) error
 	// OnState se llama cuando algo del proyecto cambió (o cada 15 s) con tipMoved = el tronco avanzó desde la última vez (o es la
 	// primera pasada). Propuestas lo usa para resolver las aprobaciones de zona pendientes y recalcular sus comprobaciones.
 	OnState func(ctx context.Context, p store.Project, tipMoved bool)
@@ -140,6 +149,11 @@ type projState struct {
 	// Incidentes de los demás troncos (congelado.go): el avisado de cada uno y si ya se leyeron.
 	trunkIncident map[string]int64
 	trunksRead    bool
+	trunkClosed   map[string]bool // troncos cerrados de los que ya se avisó a OnTrunkClosed
+	// trunkRuns es la última corrida vista de cada tronco de versión y runsSince desde cuándo se cuentan: lo anterior a este
+	// proceso no se repite.
+	trunkRuns map[string]int64
+	runsSince int64
 	// Lo congelado fuera de principal (congelado_troncos.go): desde cuándo mira este proceso y el último @N visto de cada tronco.
 	otherBorn   time.Time
 	otherSeen   map[string]uint64
@@ -731,7 +745,7 @@ func (w *Watcher) landEvents(ctx context.Context, p store.Project, st *projState
 		tx := uint64(r.Tx)
 		if _, err := w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindLand, Tx: tx, Actor: r.Agent, Task: r.Task,
-			Title: "@" + strconv.FormatUint(tx, 10) + " " + r.Motive, Body: r.Motive,
+			Title: "@" + strconv.FormatUint(tx, 10) + " " + mensaje.Titulo(r.Motive), Body: mensaje.Titulo(r.Motive),
 			Href: w.base(p) + "/cambio/" + strconv.FormatUint(tx, 10), Key: fmt.Sprintf("land:%s:%d", p.ID, tx),
 		}); err != nil {
 			return fmt.Errorf("evento de land @%d: %w", tx, err) // st.lastTip no avanza: se reintenta, y la Key no repite los ya avisados
@@ -892,7 +906,7 @@ func (w *Watcher) boardEvents(ctx context.Context, p store.Project, st *projStat
 		}
 		_, _ = w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindApproval, Actor: a.Agent, Task: a.Task, Subject: subject,
-			Title: title, Body: short(a.Motive, 300), Href: w.base(p) + "/aprobaciones", Data: data, Key: pendingKey(p, a),
+			Title: title, Body: short(mensaje.Titulo(a.Motive), 300), Href: w.base(p) + "/aprobaciones", Data: data, Key: pendingKey(p, a),
 		})
 	}
 	if oerr != nil { // sin saber cómo están, los avisos de otros troncos no se cierran

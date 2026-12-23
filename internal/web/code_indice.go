@@ -2,6 +2,7 @@ package web
 
 import (
 	"html"
+	"jighub/internal/web/vistas/vbase"
 	"regexp"
 	"strings"
 )
@@ -16,13 +17,13 @@ const (
 )
 
 // fileOutline saca el índice del HTML ya pintado. Con menos de dos encabezados no hace falta.
-func fileOutline(doc string) []HomeHeading {
+func fileOutline(doc string) []vbase.HomeHeading {
 	found := reAnyHeading.FindAllStringSubmatch(doc, maxOutline)
 	if len(found) < 2 {
 		return nil
 	}
 	top := 6
-	out := make([]HomeHeading, 0, len(found))
+	out := make([]vbase.HomeHeading, 0, len(found))
 	for _, m := range found {
 		level := int(m[1][0] - '0')
 		text := strings.TrimSpace(html.UnescapeString(reTag.ReplaceAllString(m[3], "")))
@@ -30,7 +31,7 @@ func fileOutline(doc string) []HomeHeading {
 			continue
 		}
 		top = min(top, level)
-		out = append(out, HomeHeading{ID: m[2], Text: text, Level: level})
+		out = append(out, vbase.HomeHeading{ID: m[2], Text: text, Level: level})
 	}
 	for i := range out {
 		out[i].Level = min(out[i].Level-top, maxOutlineDepth-1)

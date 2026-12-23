@@ -30,6 +30,8 @@ except JighubError as error:
   siguen `next` en las búsquedas entre proyectos.
 - **Límites**: un 429 se reintenta hasta 3 veces respetando `Retry-After` (`max_retries`, `max_retry_wait`).
   `RequestOptions(on_response=...)` da `rate_limit` y `rate_remaining`.
+- **Sin duplicados**: los POST que crean algo llevan solos una `Idempotency-Key` (la tuya, con
+  `RequestOptions(headers=...)`) y también se repiten una vez tras un corte de red.
 - **Errores**: `JighubError` con `status`, `code`, `message`, `request_id`, `details` y `retry_after`.
 - **ETag**: `RequestOptions(if_none_match=...)` lanza `NotModifiedError` si no cambió; `etag_cache=True` lo hace solo.
 - **Archivos**: `client.code.file_raw(...)` da los bytes. Las rutas que suben o bajan archivos adjuntos no están en el SDK.

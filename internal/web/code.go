@@ -11,13 +11,13 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"jighub/internal/authz"
-	"jighub/internal/autoria"
 	"jighub/internal/blame"
 	"jighub/internal/highlight"
 	"jighub/internal/histlineas"
@@ -29,18 +29,13 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/symbols"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Código: explorador de carpetas y vista de archivo en cualquier @N. Las rutas aceptan un primer segmento `@N`
 // (`/arbol/@35/src`, `/archivo/@35/src/a.go`) que fija el estado del tronco que se mira; sin él se mira la punta.
 // Un @N es inmutable, así que todo lo que cuelga de él (árbol, README, texto resaltado, autoría) se guarda sin vencer.
-
-// RefInfo dice qué @N se está mirando.
-type RefInfo struct {
-	Tx    uint64
-	Tip   uint64
-	AtTip bool // se pidió sin @N: la página sigue a la punta
-}
 
 // splitRef separa un `@N/` inicial de una ruta. ok es false si el @N está mal escrito.
 func splitRef(p string) (tx uint64, hasRef bool, rest string, ok bool) {
@@ -56,100 +51,16 @@ func splitRef(p string) (tx uint64, hasRef bool, rest string, ok bool) {
 	return 0, false, p, true
 }
 
-// escPath escapa cada segmento de una ruta para ponerla en una dirección.
-func escPath(p string) string {
-	if p == "" {
-		return ""
-	}
-	segs := strings.Split(p, "/")
-	for i, s := range segs {
-		segs[i] = url.PathEscape(s)
-	}
-	return strings.Join(segs, "/")
-}
-
-// codeLinks arma las direcciones de la experiencia de Código para un proyecto, un tronco y un @N. En la punta de principal las
-// direcciones no llevan @N (siguen a la punta); en otro tronco siempre llevan `tronco@N` o `tronco@tip` (code_troncos.go). `Perma`
-// siempre lleva el @N.
-type codeLinks struct {
-	Base  string
-	Trunk string // "" es principal
-	Tx    uint64
-	AtTip bool
-}
-
-// seg es el primer segmento de la dirección: `@N`, `tronco@N`, `tronco@tip`, o vacío en la punta de principal.
-func (l codeLinks) seg() string {
-	switch {
-	case l.Trunk != "" && l.AtTip:
-		return tipSeg(l.Trunk)
-	case l.Trunk == "" && l.AtTip:
-		return ""
-	}
-	return refSeg(l.Trunk, l.Tx)
-}
-
-func (l codeLinks) at() string {
-	if s := l.seg(); s != "" {
-		return s + "/"
-	}
-	return ""
-}
-
-// Tree es la página de una carpeta.
-func (l codeLinks) Tree(p string) string {
-	if p == "" {
-		return l.Base + "/arbol/" + l.seg()
-	}
-	return l.Base + "/arbol/" + l.at() + escPath(p)
-}
-
-// File es la página de un archivo.
-func (l codeLinks) File(p string) string { return l.Base + "/archivo/" + l.at() + escPath(p) }
-
-// History es la historia de un archivo hasta este @N.
-func (l codeLinks) History(p string) string {
-	h := l.Base + "/historia/" + escPath(p)
-	if s := l.seg(); s != "" {
-		h += "?hasta=" + s
-	}
-	return h
-}
-
-// PermaFile y PermaTree llevan siempre @N: son los enlaces que se copian.
-func (l codeLinks) PermaFile(p string) string {
-	return l.Base + "/archivo/" + refSeg(l.Trunk, l.Tx) + "/" + escPath(p)
-}
-
-func (l codeLinks) PermaTree(p string) string {
-	return l.Base + "/arbol/" + refSeg(l.Trunk, l.Tx) + "/" + escPath(p)
-}
-
-// Raw es el contenido crudo de un archivo en el @N exacto.
-func (l codeLinks) Raw(p string) string {
-	return l.Base + "/crudo/" + refSeg(l.Trunk, l.Tx) + "/" + escPath(p)
-}
-
-func txHref(base string, tx uint64) string { return base + "/cambio/" + strconv.FormatUint(tx, 10) }
-
 // resolveRef valida el @N pedido contra la punta. Devuelve false si ya respondió con un error.
-func (s *Server) resolveRef(w http.ResponseWriter, r *http.Request, st Status, tx uint64, hasRef bool) (RefInfo, bool) {
+func (s *Server) resolveRef(w http.ResponseWriter, r *http.Request, st vbase.Status, tx uint64, hasRef bool) (vbase.RefInfo, bool) {
 	if !hasRef {
-		return RefInfo{Tx: st.Tip, Tip: st.Tip, AtTip: true}, true
+		return vbase.RefInfo{Tx: st.Tip, Tip: st.Tip, AtTip: true}, true
 	}
 	if tx > st.Tip {
 		s.fail(w, r, http.StatusNotFound, "Ese @"+strconv.FormatUint(tx, 10)+" todavía no existe", "El tronco va en @"+strconv.FormatUint(st.Tip, 10)+". Mira la punta o elige un @N entre 1 y @"+strconv.FormatUint(st.Tip, 10)+".")
-		return RefInfo{}, false
+		return vbase.RefInfo{}, false
 	}
-	return RefInfo{Tx: tx, Tip: st.Tip}, true
-}
-
-// LastChange es el último cambio que tocó una entrada del árbol.
-type LastChange struct {
-	Tx     uint64
-	Agent  string
-	Motive string
-	At     time.Time
+	return vbase.RefInfo{Tx: tx, Tip: st.Tip}, true
 }
 
 // ensurePaths pone al día, con tope, el índice de rutas hasta tx. Devuelve si quedó al día.
@@ -165,7 +76,7 @@ func (s *Server) ensurePaths(ctx context.Context, p store.Project, tx uint64) bo
 		return true
 	}
 	_ = s.refresh(ctx, p)
-	if _, err := memo(s.cache, "paths:"+jigKey(p), time.Second, func() (struct{}, error) {
+	if _, err := memo(s.cache, "paths:"+s.llave(ctx, p), time.Second, func() (struct{}, error) {
 		cctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 		defer cancel()
 		_, _, err := index.RefreshPaths(cctx, s.q, s.jd, p, 80)
@@ -194,42 +105,12 @@ func (s *Server) records(ctx context.Context, p store.Project, txs []int64) (map
 
 // ---------- carpeta ----------
 
-// EntryRow es una fila del explorador.
-type EntryRow struct {
-	Entry
-	Href  string
-	Chain []Crumb   // carpeta compactada `a/b/c/`: un tramo por carpeta, cada uno con su enlace (code_navegacion.go)
-	Zone  *ZoneNote // la ruta cae en una zona protegida; nil si no hay dato
-}
-
-// CodeVM es el dato de la raíz del árbol y de cualquier carpeta.
-type CodeVM struct {
-	Page
-	Ref        RefInfo
-	L          codeLinks
-	Path       string
-	Rows       []EntryRow
-	Readme     string // HTML seguro
-	ReadmeName string
-	ReadmeHref string
-	Parent     string
-	Segments   []Crumb
-	Perma      string
-	Copias     CopiasVM   // lo que el menú «Más» deja copiar (code_copiar.go)
-	Health     CodeHealth // estado de las pruebas junto al selector (code_portada.templ)
-	Create     EditAccess // «Crear archivo» (code_edicion.go)
-	Zone       *ZoneNote  // la carpeta que se mira cae en una zona protegida
-	Front      *HomeVM    // la raíz sin README es la portada del proyecto: fila del proyecto y «Acerca de» (inicio.go)
-	About      *AcercaVM  // «Acerca de» de la raíz de otro tronco
-	Pag        FolderPage // qué tramo de las entradas se pinta (code_paginas.go)
-}
-
-func (s *Server) codeDir(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) codeDir(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	s.codeList(w, r, ref, u, r.PathValue("path"), false)
 }
 
 // codeList pinta una carpeta. Con home es `/{org}/{proj}/` de un proyecto sin README, que muestra la raíz como portada.
-func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, raw string, home bool) {
+func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, raw string, home bool) {
 	ctx, ref, cr, ok := s.codeRefOf(w, r, ref, raw)
 	if !ok {
 		return
@@ -253,7 +134,7 @@ func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	head, err := s.folderHead(ctx, p, rf.Tx, rel)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			here := codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: rf.Tx, AtTip: rf.AtTip}
+			here := vbase.CodeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: rf.Tx, AtTip: rf.AtTip}
 			if info, cerr := s.catMemo(ctx, p, rf.Tx, rel); rel != "" && cerr == nil && info.Kind != "dir" { // es un archivo
 				http.Redirect(w, r, here.File(rel), http.StatusSeeOther)
 				return
@@ -274,7 +155,7 @@ func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		http.Redirect(w, r, ref.Base()+"/", http.StatusFound)
 		return
 	}
-	l := codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: rf.Tx, AtTip: rf.AtTip}
+	l := vbase.CodeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: rf.Tx, AtTip: rf.AtTip}
 	if kind, text := s.takeFlash(w, r); text != "" {
 		pg.Flash, pg.FlashKind = text, kind
 	}
@@ -283,8 +164,9 @@ func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref ProjectRef
 			pg.Flash, pg.FlashKind = text, kind
 		}
 	}
-	vm := CodeVM{Page: pg, Ref: rf, L: l, Path: rel, Perma: l.PermaTree(rel)}
+	vm := vcodigo.CodeVM{Page: pg, Ref: rf, L: l, Path: rel, Perma: l.PermaTree(rel)}
 	vm.Copias = copiasDe(s.cfg.BaseURL, strings.TrimPrefix(ref.Base(), "/"), l, rel, true)
+	vm.Clone = s.cloneWithoutAccount(ctx, ref)
 	vm.Create = s.editAccess(ctx, ref, u, rf, rel, "", true)
 	vm.Title = "Código · " + p.Name
 	if rel != "" {
@@ -320,7 +202,7 @@ func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	zones := s.badgeZones(ctx, p, zonePaths) // lo que no se sepa va sin insignia
 	vm.Zone = zones.Note(rel)
 	for _, e := range shown {
-		row := EntryRow{Entry: e, Zone: zones.Note(e.Path)}
+		row := vcodigo.EntryRow{Entry: e, Zone: zones.Note(e.Path)}
 		if e.Dir {
 			row.Href = l.Tree(e.Path)
 			if ch := chains[e.Path]; len(ch) > 1 {
@@ -345,7 +227,7 @@ func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		}
 		vm.About = s.acercaFor(ctx, ref, rf, root)
 	}
-	var social *SocialVM
+	var social *vbase.SocialVM
 	if front {
 		root, err := s.treeMemo(ctx, p, rf.Tx, "") // «Acerca de» mira toda la raíz: licencia y lenguajes
 		if err != nil {
@@ -354,16 +236,16 @@ func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		}
 		social = s.socialFor(ctx, ref, u, rf.Tx)
 		vm.Title = p.Name
-		vm.Front = &HomeVM{Page: vm.Page, Social: social, Home: s.homeExtra(ctx, ref, u, *pg.Status), Acerca: s.acercaFor(ctx, ref, rf, root),
+		vm.Front = &vbase.HomeVM{Page: vm.Page, Social: social, Home: s.homeExtra(ctx, ref, u, *pg.Status), Acerca: s.acercaFor(ctx, ref, rf, root),
 			Write: s.editAccess(ctx, ref, u, rf, "", "", true).CreateHref, Image: s.ownImageSrc(ctx, ref), Talk: s.homeTalk(r, ref)}
 	}
 	if ref.Trunk == "" { // otro tronco no se indexa en buscadores: sin metadatos es noindex
 		vm.Meta = s.metaCode(ref, u, rel, rf.Tx, social, r)
 	}
-	s.render(w, r, http.StatusOK, codePage(vm))
+	s.render(w, r, http.StatusOK, vcodigo.CodePage(vm))
 }
 
-func readmeName(entries []Entry) string {
+func readmeName(entries []vcodigo.Entry) string {
 	for _, want := range append([]string{"readme.md", "readme.markdown", "readme"}, plainReadmeNames...) {
 		for _, e := range entries {
 			if !e.Dir && !e.Symlink && strings.ToLower(e.Name) == want {
@@ -374,19 +256,16 @@ func readmeName(entries []Entry) string {
 	return ""
 }
 
-// isMarkdown dice si la ruta se enseña pintada como markdown.
-func isMarkdown(p string) bool { return md.IsFile(p) }
-
 // readme renderiza un markdown del proyecto con sus enlaces relativos resueltos en el mismo @N; un README de otro formato de
 // texto sale tal cual (code_readme_texto.go).
-func (s *Server) readme(ctx context.Context, p store.Project, tx uint64, file, dir string, l codeLinks) string {
-	key := fmt.Sprintf("md:%s:%s:%d:%s", highlight.ClassPrefix, scopeKey(ctx, p), tx, file) + visitorKey(ctx)
-	v, err := memo(s.cache, key, forever, func() (readmeOut, error) {
+func (s *Server) readme(ctx context.Context, p store.Project, tx uint64, file, dir string, l vbase.CodeLinks) string {
+	key := fmt.Sprintf("md:%s:%s:%d:%s", highlight.ClassPrefix, s.ambito(ctx, p), tx, file) + visitorKey(ctx)
+	v, err := memoPainted(ctx, s.cache, key, func() (readmeOut, error) {
 		b, _, err := s.jd.ReadFile(ctx, p.JigdProject, tx, file, 512<<10)
 		if err != nil {
 			return readmeOut{}, err
 		}
-		asMarkup := isMarkup(file) && utf8.Valid(b) && len(b) < 512<<10
+		asMarkup := vbase.IsMarkup(file) && utf8.Valid(b) && len(b) < 512<<10
 		if plainReadme(file) && !asMarkup {
 			out, ok := readmeText(b, len(b) >= 512<<10)
 			if !ok {
@@ -408,9 +287,9 @@ func (s *Server) readme(ctx context.Context, p store.Project, tx uint64, file, d
 		out, err := md.RenderReadme(b, md.HTMLOptions{
 			Ctx:      ctx,
 			Dir:      dir,
-			FileBase: l.fileBase(tx),
-			RawBase:  l.rawBase(tx),
-			Full:     l.rawBase(tx) + "/" + escPath(file),
+			FileBase: l.FileBase(tx),
+			RawBase:  l.RawBase(tx),
+			Full:     l.RawBase(tx) + "/" + vbase.EscPath(file),
 
 			FrontMatter: !asMarkup,
 		})
@@ -448,13 +327,13 @@ func readmeResult(out string, err error) (readmeOut, error) {
 }
 
 // pathCrumbs son las migas de una ruta. Con includeLast el último tramo también es enlace (carpetas).
-func (s *Server) pathCrumbs(l codeLinks, rel string, includeLast bool) []Crumb {
-	var out []Crumb
+func (s *Server) pathCrumbs(l vbase.CodeLinks, rel string, includeLast bool) []vbase.Crumb {
+	var out []vbase.Crumb
 	acc := ""
 	parts := strings.Split(rel, "/")
 	for i, p := range parts {
 		acc = path.Join(acc, p)
-		c := Crumb{Label: p}
+		c := vbase.Crumb{Label: p}
 		if i < len(parts)-1 || includeLast {
 			c.Href = l.Tree(acc)
 		}
@@ -465,126 +344,12 @@ func (s *Server) pathCrumbs(l codeLinks, rel string, includeLast bool) []Crumb {
 
 // ---------- archivo ----------
 
-// FileKind es cómo se muestra un archivo.
-type FileKind string
-
-const (
-	KindText     FileKind = "texto"
-	KindMarkdown FileKind = "markdown"
-	KindImage    FileKind = "imagen"
-	KindBinary   FileKind = "binario"
-	KindHuge     FileKind = "grande"
-	KindLink     FileKind = "enlace"
-)
-
-// BlameLine es lo que se pinta en la columna de autoría de una línea.
-type BlameLine struct {
-	Tx     uint64
-	Head   bool // primera línea de un bloque del mismo cambio
-	Count  int  // líneas del bloque (solo en Head)
-	Agent  string
-	Motive string
-	At     time.Time
-	Href   string
-	// Prior es la dirección del archivo en el @N anterior al cambio del bloque (con la línea del bloque); si no hay, NoPrior dice por qué.
-	Prior   string
-	NoPrior string
-	// Skipped es el cambio de solo formato que se saltó para llegar a Tx; 0 si ninguno (code_autoria_formato.go).
-	Skipped uint64
-	// MovedBy es el cambio que trajo la línea tal cual de MovedFrom (línea MovedLine); 0 si no se movió (code_autoria_movidas.go).
-	MovedBy   uint64
-	MovedFrom string
-	MovedLine int
-}
-
-// BlameState dice en qué punto está la autoría de la página.
-type BlameState string
-
-const (
-	BlameReady   BlameState = "lista"
-	BlameWaiting BlameState = "calculando"
-	BlameNone    BlameState = "ninguna" // no aplica (binario, enorme, sin índice)
-	BlameFailed  BlameState = "error"
-)
-
-// FileVM es el dato de la vista de un archivo.
-type FileVM struct {
-	Page
-	Ref        RefInfo
-	L          codeLinks
-	Path       string
-	Name       string
-	Parent     string
-	Kind       FileKind
-	Info       jigd.CatInfo
-	Size       int64
-	Lang       string
-	Lines      []string      // HTML seguro, uno por línea
-	Ocultos    ocultos.Found // caracteres que no se ven o reordenan el texto (internal/ocultos); van marcados en Lines
-	NLines     int
-	Cols       int // columnas de la línea más larga (para el ancho)
-	Chunks     int
-	Shown      int           // líneas mostradas si el archivo es enorme
-	First      int           // líneas que hay antes de la primera mostrada (un archivo por partes)
-	Part       int           // ?parte= pedida
-	Parts      *PartsVM      // por dónde va quien lee un archivo grande; nil si no va por partes
-	Rendered   string        // markdown renderizado
-	Encoding   string        // cómo estaba escrito un texto que no es UTF-8 y se muestra convertido (code_codificacion.go)
-	LFS        bool          // es un puntero de Git LFS: el contenido no está aquí (code_lfs.go)
-	LFSSize    int64         // lo que el puntero dice que pesa
-	Index      []HomeHeading // sus encabezados (code_indice.go)
-	Waiting    bool          // un .md que sale como código porque el pintor no tuvo sitio: la página lo vuelve a pedir
-	Source     bool          // se pidió el código de un markdown
-	Target     string        // destino de un enlace simbólico
-	TargetHref string        // su dirección, si está dentro del proyecto
-	Perma      string
-	Copias     CopiasVM    // lo que la barra del archivo deja copiar (code_copiar.go)
-	Talks      string      // de dónde se cargan las conversaciones abiertas que enlazan sus líneas (code_hablan.go)
-	Author     *LastChange // quién escribió esta versión
-	// AuthorPending: el índice de rutas todavía no llega a este @N, así que aún no se sabe quién la escribió.
-	AuthorPending bool
-	Version       uint64
-	Touches       int
-	Blame         []BlameLine
-	Shares        []autoria.LineShare // cuántas líneas tiene cada agente (con la autoría lista)
-	BState        BlameState
-	BNote         string
-	BPoll         string // dirección que sondea la autoría mientras se calcula
-	Tries         int
-	Syms          bool        // el lenguaje del archivo se indexa: hay panel de símbolos y nombres clicables
-	SymsPending   bool        // al índice de este @N le faltan archivos: algunos nombres aún no son enlaces
-	Ambitos       string      // líneas donde empieza cada función o tipo del archivo, para el encabezado fijo (cabecera-fija.js)
-	V             VisorVM     // lo que añaden los visores de archivo (code_visores.go)
-	Zone          *ZoneNote   // nota de zona protegida (zonas.go); nil si la ruta no está en una
-	Owners        *FileOwners // quién lo revisa según CODEOWNERS; nil si nadie
-	OwnersIssues  []string    // viendo CODEOWNERS y pudiendo arreglarlo: lo que no hará lo esperado
-	Licencia      *LicenciaResumenVM
-	PlantillaMal  []string // viendo una plantilla de issue y pudiendo arreglarla: por qué no se usará
-	ConfigMal     []string // lo mismo de .editorconfig y de .jighub/ (code_config.go)
-
-	Edit EditAccess // «Editar» y «Eliminar» (code_edicion.go)
-
-	Arbol *ArbolVM     // árbol lateral (code_navegacion.go); nil si no se pudo leer la raíz
-	Hist  []priorTouch // toques de esta ruta hasta el @N visto, del más nuevo al más viejo (para la autoría anterior)
-	// Analysis son las marcas de los informes de análisis (analisis_page.go); nil si no hay o no se pueden ver.
-	Analysis *FileAnalysis
-	Formato  formatoVM // los cambios de solo formato que salta la autoría (code_autoria_formato.go)
-	Movidas  movidasVM // el código movido que sigue la autoría (code_autoria_movidas.go)
-}
-
-const (
-	maxViewBytes  = 1 << 20
-	hugeHeadBytes = 256 << 10
-	maxImageBytes = 10 << 20
-	chunkLines    = 100
-)
-
 var imageExt = map[string]string{
 	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
 	".avif": "image/avif", ".ico": "image/x-icon", ".svg": "image/svg+xml", ".bmp": "image/bmp",
 }
 
-func (s *Server) codeFile(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) codeFile(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, ref, cr, ok := s.codeRefOf(w, r, ref, r.PathValue("path"))
 	if !ok {
 		return
@@ -604,7 +369,7 @@ func (s *Server) codeFile(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	if !ok {
 		return
 	}
-	l := codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: rf.Tx, AtTip: rf.AtTip}
+	l := vbase.CodeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: rf.Tx, AtTip: rf.AtTip}
 	p := ref.Project
 	info, err := s.catMemo(ctx, p, rf.Tx, rel)
 	if err != nil {
@@ -619,7 +384,7 @@ func (s *Server) codeFile(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		http.Redirect(w, r, l.Tree(rel), http.StatusSeeOther)
 		return
 	}
-	vm := FileVM{Page: pg, Ref: rf, L: l, Path: rel, Name: path.Base(rel), Info: info, Size: info.Size, Perma: l.PermaFile(rel)}
+	vm := vbase.FileVM{Page: pg, Ref: rf, L: l, Path: rel, Name: path.Base(rel), Info: info, Size: info.Size, Perma: l.PermaFile(rel)}
 	vm.Copias = copiasDe(s.cfg.BaseURL, strings.TrimPrefix(ref.Base(), "/"), l, rel, false)
 	vm.Parent = path.Dir(rel)
 	if vm.Parent == "." {
@@ -649,8 +414,8 @@ func (s *Server) codeFile(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		ctx = held
 	}
 	s.fillFile(ctx, &vm, p, rel)
-	if vm.Kind == KindText && s.pool != nil {
-		vm.Talks = ref.Base() + "/hablan/" + refSeg(ref.Trunk, rf.Tx) + "/" + escPath(rel)
+	if vm.Kind == vbase.KindText && s.pool != nil {
+		vm.Talks = ref.Base() + "/hablan/" + vbase.RefSeg(ref.Trunk, rf.Tx) + "/" + vbase.EscPath(rel)
 	}
 	vm.Licencia = s.resumenDeLicencia(ctx, p, rf.Tx, rel, info.Hash)
 	vm.Zone = s.badgeZones(ctx, p, []string{rel}).Note(rel)
@@ -670,22 +435,25 @@ func (s *Server) codeFile(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	}
 	vm.Edit = s.editAccess(ctx, ref, u, rf, rel, vm.Kind, false)
 	vm.Arbol = s.arbolFor(ctx, p, l, rel, true)
+	if slices.ContainsFunc(vm.Lines, func(line string) bool { return strings.ContainsRune(line, '\t') }) {
+		vm.EditorConfig = s.editorConfigs(ctx, p, l, rel)
+	}
 	vm.Analysis = s.fileAnalysis(ctx, ref, u, rf.Tx, rel, info.Hash, vm.First+len(vm.Lines))
 	if r.Header.Get("HX-Request") == "true" && r.URL.Query().Get("parcial") == "1" {
-		s.render(w, r, http.StatusOK, fileBody(vm))
+		s.render(w, r, http.StatusOK, vcodigo.FileBody(vm))
 		return
 	}
 	if ref.Trunk == "" {
 		vm.Meta = s.metaFile(ref, u, rel, rf.Tx, r)
 	}
-	s.render(w, r, http.StatusOK, filePage(vm))
+	s.render(w, r, http.StatusOK, vcodigo.FilePage(vm))
 }
 
 // fillFile lee el contenido del archivo y arma lo que la vista necesita según su tipo.
-func (s *Server) fillFile(ctx context.Context, vm *FileVM, p store.Project, rel string) {
+func (s *Server) fillFile(ctx context.Context, vm *vbase.FileVM, p store.Project, rel string) {
 	info := vm.Info
 	if info.Kind == "symlink" || info.Kind == "link" || info.Target != "" {
-		vm.Kind, vm.Target, vm.BState = KindLink, info.Target, BlameNone
+		vm.Kind, vm.Target, vm.BState = vbase.KindLink, info.Target, vbase.BlameNone
 		if to := path.Join(path.Dir(rel), info.Target); to != "." && !path.IsAbs(info.Target) && to != ".." && !strings.HasPrefix(to, "../") {
 			vm.TargetHref = vm.L.File(to) // solo si el destino cae dentro del proyecto
 		}
@@ -698,42 +466,42 @@ func (s *Server) fillFile(ctx context.Context, vm *FileVM, p store.Project, rel 
 	if paged(info.Size) && s.fillPart(ctx, vm, p, rel) {
 		return
 	}
-	if info.Size > maxViewBytes {
-		b, _, err := s.jd.ReadHead(ctx, p.JigdProject, vm.Ref.Tx, rel, hugeHeadBytes)
+	if info.Size > vbase.MaxViewBytes {
+		b, _, err := s.jd.ReadHead(ctx, p.JigdProject, vm.Ref.Tx, rel, vbase.HugeHeadBytes)
 		if err != nil {
-			vm.Kind, vm.BState = KindBinary, BlameNone
+			vm.Kind, vm.BState = vbase.KindBinary, vbase.BlameNone
 			return
 		}
 		data = b
-		vm.Kind = KindHuge
+		vm.Kind = vbase.KindHuge
 	} else {
-		b, _, err := s.readMemo(ctx, p, vm.Ref.Tx, rel, maxViewBytes, info.Hash, info.Size)
+		b, _, err := s.readMemo(ctx, p, vm.Ref.Tx, rel, vbase.MaxViewBytes, info.Hash, info.Size)
 		if err != nil {
-			vm.Kind, vm.BState = KindBinary, BlameNone
+			vm.Kind, vm.BState = vbase.KindBinary, vbase.BlameNone
 			return
 		}
 		data = b
 	}
 	hash := info.Hash
-	if conv, enc := decodeText(data, vm.Kind == KindHuge); enc != "" {
+	if conv, enc := decodeText(data, vm.Kind == vbase.KindHuge); enc != "" {
 		data, vm.Encoding, hash = conv, enc, info.Hash+":utf8"
-	} else if vm.Kind == KindHuge {
+	} else if vm.Kind == vbase.KindHuge {
 		data = wholeRunes(data) // el corte puede partir un carácter: se descarta lo que quede a medias
 	}
 	if !utf8.Valid(data) || strings.IndexByte(string(data[:min(len(data), 8192)]), 0) >= 0 {
-		vm.Kind, vm.BState = KindBinary, BlameNone
+		vm.Kind, vm.BState = vbase.KindBinary, vbase.BlameNone
 		s.fillAuthor(ctx, vm, p)
 		return
 	}
 	s.fillAuthor(ctx, vm, p)
-	if vm.Kind != KindHuge {
-		vm.Kind = KindText
+	if vm.Kind != vbase.KindHuge {
+		vm.Kind = vbase.KindText
 	}
 	vm.LFSSize, vm.LFS = lfsSize(data)
 	vm.Ocultos = ocultos.Find(data)
 	// Un MiB de saltos de línea son un millón de filas de HTML: se pintan las primeras, como las de un archivo enorme.
 	if cut := lineCut(data, maxViewLines+1); cut < len(data) {
-		data, vm.Kind = data[:cut], KindHuge
+		data, vm.Kind = data[:cut], vbase.KindHuge
 	}
 	hl := s.highlighted(ctx, hash, rel, data)
 	vm.Lines, vm.Lang = hl.Lines, hl.Lang
@@ -743,7 +511,7 @@ func (s *Server) fillFile(ctx context.Context, vm *FileVM, p store.Project, rel 
 		vm.Lines = s.linkModules(ctx, p, vm, data, s.linkSymbols(ctx, p, vm, data, hl.Lines))
 	}
 	vm.NLines = len(hl.Lines)
-	if vm.Kind == KindHuge {
+	if vm.Kind == vbase.KindHuge {
 		// del texto cortado se muestran las líneas completas; la última, la que quedó a medias, se omite
 		if n := len(vm.Lines); n > 1 {
 			vm.Lines = vm.Lines[:n-1]
@@ -753,11 +521,11 @@ func (s *Server) fillFile(ctx context.Context, vm *FileVM, p store.Project, rel 
 	}
 	vm.Lines = ocultos.MarkLines(vm.Lines)
 	vm.Cols = maxCols(data)
-	vm.Chunks = (len(vm.Lines) + chunkLines - 1) / chunkLines
-	if vm.Kind == KindText && (isMarkdown(rel) || isMarkup(rel)) && !vm.Source {
+	vm.Chunks = (len(vm.Lines) + vbase.ChunkLines - 1) / vbase.ChunkLines
+	if vm.Kind == vbase.KindText && (vbase.IsMarkdown(rel) || vbase.IsMarkup(rel)) && !vm.Source {
 		l := vm.L
-		key := fmt.Sprintf("mdfile:%s:%s:%s", highlight.ClassPrefix, scopeKey(ctx, p), info.Hash+":"+strconv.FormatUint(vm.Ref.Tx, 10)+":"+rel) + visitorKey(ctx)
-		v, err := memo(s.cache, key, forever, func() (readmeOut, error) {
+		key := fmt.Sprintf("mdfile:%s:%s:%s", highlight.ClassPrefix, s.ambito(ctx, p), info.Hash+":"+strconv.FormatUint(vm.Ref.Tx, 10)+":"+rel) + visitorKey(ctx)
+		v, err := memoPainted(ctx, s.cache, key, func() (readmeOut, error) {
 			dir := path.Dir(rel)
 			if dir == "." {
 				dir = ""
@@ -774,29 +542,29 @@ func (s *Server) fillFile(ctx context.Context, vm *FileVM, p store.Project, rel 
 			out, err := md.RenderReadme(doc, md.HTMLOptions{
 				Ctx:      ctx,
 				Dir:      dir,
-				FileBase: l.fileBase(vm.Ref.Tx),
-				RawBase:  l.rawBase(vm.Ref.Tx),
-				Full:     l.rawBase(vm.Ref.Tx) + "/" + escPath(rel),
+				FileBase: l.FileBase(vm.Ref.Tx),
+				RawBase:  l.RawBase(vm.Ref.Tx),
+				Full:     l.RawBase(vm.Ref.Tx) + "/" + vbase.EscPath(rel),
 
-				FrontMatter: !isMarkup(rel),
+				FrontMatter: !vbase.IsMarkup(rel),
 			})
 			return readmeResult(out, err)
 		})
 		vm.Waiting = err == nil && md.Waiting(v.HTML)
 		if err == nil && v.HTML != "" && !v.Text { // con solo el texto, mejor la vista del código
-			vm.Kind, vm.Rendered = KindMarkdown, md.CopyButtons(v.HTML)
+			vm.Kind, vm.Rendered = vbase.KindMarkdown, md.CopyButtons(v.HTML)
 			vm.Index = fileOutline(vm.Rendered)
-			vm.BState = BlameNone
+			vm.BState = vbase.BlameNone
 			return
 		}
 	}
-	if vm.Kind == KindHuge {
-		vm.BState = BlameNone
+	if vm.Kind == vbase.KindHuge {
+		vm.BState = vbase.BlameNone
 		vm.BNote = "El archivo es muy grande para calcular la autoría por línea."
 		return
 	}
 	if vm.Encoding != "" { // las líneas de la autoría se cuentan sobre los bytes originales
-		vm.BState = BlameNone
+		vm.BState = vbase.BlameNone
 		return
 	}
 	s.fillBlame(ctx, vm, p, rel, data)
@@ -852,7 +620,7 @@ func (s *Server) highlighted(ctx context.Context, hash, rel string, data []byte)
 }
 
 // fillAuthor busca quién escribió esta versión del archivo (el último @N ≤ el que se mira que lo tocó).
-func (s *Server) fillAuthor(ctx context.Context, vm *FileVM, p store.Project) {
+func (s *Server) fillAuthor(ctx context.Context, vm *vbase.FileVM, p store.Project) {
 	if vm.L.Trunk != "" {
 		s.fillAuthorTrunk(ctx, vm, p)
 		return
@@ -869,16 +637,16 @@ func (s *Server) fillAuthor(ctx context.Context, vm *FileVM, p store.Project) {
 	recs, err := s.records(ctx, p, []int64{lt.Tx})
 	if err == nil {
 		if rec, ok := recs[lt.Tx]; ok {
-			vm.Author = &LastChange{Tx: uint64(lt.Tx), Agent: rec.Agent, Motive: rec.Motive, At: rec.LandedAt.Time}
+			vm.Author = &vbase.LastChange{Tx: uint64(lt.Tx), Agent: rec.Agent, Motive: rec.Motive, At: rec.LandedAt.Time}
 			s.titleMotives(ctx, p.ID, &vm.Author.Motive)
 		}
 	}
-	h, err := s.q.FileHistory(ctx, store.FileHistoryParams{ProjectID: p.ID, Path: vm.Path, Tx: int64(vm.Ref.Tx), Limit: maxHistArchivo})
+	h, err := s.q.FileHistory(ctx, store.FileHistoryParams{ProjectID: p.ID, Path: vm.Path, Tx: int64(vm.Ref.Tx), Limit: vbase.MaxHistArchivo})
 	if err == nil {
 		vm.Touches = len(h)
-		vm.Hist = make([]priorTouch, len(h))
+		vm.Hist = make([]vbase.PriorTouch, len(h))
 		for i, t := range h {
-			vm.Hist[i] = priorTouch{Tx: uint64(t.Tx), Op: t.Op}
+			vm.Hist[i] = vbase.PriorTouch{Tx: uint64(t.Tx), Op: t.Op}
 		}
 	}
 }
@@ -892,34 +660,34 @@ const (
 
 // fillBlame obtiene la autoría por línea de la versión: de la caché de PostgreSQL, o la calcula en segundo plano con River
 // (y, sin cola, en la misma petición). Mientras no esté, la página sale sin la columna y se sondea sola.
-func (s *Server) fillBlame(ctx context.Context, vm *FileVM, p store.Project, rel string, data []byte) {
+func (s *Server) fillBlame(ctx context.Context, vm *vbase.FileVM, p store.Project, rel string, data []byte) {
 	if vm.L.Trunk != "" {
 		s.fillBlameTrunk(ctx, vm, p, rel, data)
 		return
 	}
 	if vm.Version == 0 {
 		vm.BNote = "El índice de rutas todavía no llega a este @N; la autoría aparece en unos segundos."
-		vm.waiting()
+		vm.WaitingV()
 		return
 	}
 	if vm.NLines == 1 && vm.Lines[0] == "" {
-		vm.BState = BlameNone // archivo vacío: no hay líneas que atribuir
+		vm.BState = vbase.BlameNone // archivo vacío: no hay líneas que atribuir
 		return
 	}
 	if vm.NLines > blame.MaxLines {
-		vm.BState, vm.BNote = BlameNone, "El archivo tiene más de "+strconv.Itoa(blame.MaxLines)+" líneas: no se calcula la autoría por línea."
+		vm.BState, vm.BNote = vbase.BlameNone, "El archivo tiene más de "+strconv.Itoa(blame.MaxLines)+" líneas: no se calcula la autoría por línea."
 		return
 	}
 	svc := &blame.Service{Q: s.q, JD: s.jd}
 	res, ok, err := svc.Cached(ctx, p, rel, vm.Version)
 	if err != nil {
-		vm.BState, vm.BNote = BlameFailed, "No pudimos leer la autoría guardada."
+		vm.BState, vm.BNote = vbase.BlameFailed, "No pudimos leer la autoría guardada."
 		return
 	}
 	if !ok {
 		if s.jobs != nil {
 			if err := s.enqueueBlame(ctx, p, rel, vm.Version); err != nil {
-				vm.BState, vm.BNote = BlameFailed, "No pudimos encolar el cálculo de la autoría."
+				vm.BState, vm.BNote = vbase.BlameFailed, "No pudimos encolar el cálculo de la autoría."
 				return
 			}
 			wait := blameWait
@@ -945,12 +713,12 @@ func (s *Server) fillBlame(ctx context.Context, vm *FileVM, p store.Project, rel
 		}
 	}
 	if !ok {
-		vm.waiting()
+		vm.WaitingV()
 		return
 	}
 	if len(res.LineTx) != len(vm.Lines) {
 		// el archivo cambió de forma que la caché ya no describe: se descarta y se vuelve a calcular
-		vm.BState, vm.BNote = BlameFailed, "La autoría guardada no coincide con el archivo; se recalcula."
+		vm.BState, vm.BNote = vbase.BlameFailed, "La autoría guardada no coincide con el archivo; se recalcula."
 		return
 	}
 	var skipped []uint64
@@ -961,44 +729,20 @@ func (s *Server) fillBlame(ctx context.Context, vm *FileVM, p store.Project, rel
 	if mv, ok := s.followLines(ctx, vm, p, rel, data, vm.Version, res.LineTx, res.RenamedFrom); ok {
 		res.LineTx, moved = mv.LineTx, mv.From
 	}
-	vm.attachBlame(s, ctx, p, res, skipped, moved)
+	attachBlame(vm, s, ctx, p, res, skipped, moved)
 }
 
-func blameFailure(err error) (BlameState, string) {
+func blameFailure(err error) (vbase.BlameState, string) {
 	if errors.Is(err, blame.ErrNotComputable) {
-		return BlameNone, "Este archivo no admite autoría por línea."
+		return vbase.BlameNone, "Este archivo no admite autoría por línea."
 	}
-	return BlameFailed, "No pudimos calcular quién escribió cada línea. " + jigd.Plain(err)
-}
-
-// waiting deja la página sondeando la autoría; tras unos 30 intentos deja de insistir y lo dice.
-func (vm *FileVM) waiting() {
-	if vm.Tries >= 30 {
-		vm.BState, vm.BPoll = BlameFailed, ""
-		vm.BNote = "La autoría tarda más de lo normal. Recarga la página para volver a intentarlo."
-		return
-	}
-	vm.BState, vm.BPoll = BlameWaiting, vm.pollURL()
-}
-
-func (vm *FileVM) pollURL() string {
-	q := url.Values{"parcial": {"1"}, "intento": {strconv.Itoa(vm.Tries + 1)}}
-	if vm.Source {
-		q.Set("fuente", "1")
-	}
-	if vm.Formato.Off {
-		q.Set("formato", "ver")
-	}
-	if vm.Movidas.Off {
-		q.Set("movidas", "ver")
-	}
-	return vm.L.File(vm.Path) + "?" + q.Encode()
+	return vbase.BlameFailed, "No pudimos calcular quién escribió cada línea. " + jigd.Plain(err)
 }
 
 // computeBlame calcula la autoría en la misma petición cuando no hay cola (pruebas, instalaciones sin River); una sola vez
 // por versión aunque lleguen varias peticiones a la vez.
 func (s *Server) computeBlame(ctx context.Context, svc *blame.Service, p store.Project, rel string, vtx uint64) (blame.Result, error) {
-	key := fmt.Sprintf("blame-inline:%s:%d:%s", jigKey(p), vtx, rel)
+	key := fmt.Sprintf("blame-inline:%s:%d:%s", s.llave(ctx, p), vtx, rel)
 	v, err, _ := s.cache.sf.Do(key, func() (any, error) {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 		defer cancel()
@@ -1011,7 +755,7 @@ func (s *Server) computeBlame(ctx context.Context, svc *blame.Service, p store.P
 }
 
 // attachBlame convierte la autoría por línea en filas de columna: agrupa líneas consecutivas del mismo cambio.
-func (vm *FileVM) attachBlame(s *Server, ctx context.Context, p store.Project, res blame.Result, skipped []uint64, moved []histlineas.Origin) {
+func attachBlame(vm *vbase.FileVM, s *Server, ctx context.Context, p store.Project, res blame.Result, skipped []uint64, moved []histlineas.Origin) {
 	seen := map[int64]bool{}
 	var txs []int64
 	for _, tx := range res.LineTx {
@@ -1022,14 +766,14 @@ func (vm *FileVM) attachBlame(s *Server, ctx context.Context, p store.Project, r
 	}
 	recs, err := s.records(ctx, p, txs)
 	if err != nil {
-		vm.BState, vm.BNote = BlameFailed, "No pudimos leer los cambios que escribieron el archivo."
+		vm.BState, vm.BNote = vbase.BlameFailed, "No pudimos leer los cambios que escribieron el archivo."
 		return
 	}
-	lines := make([]BlameLine, len(res.LineTx))
+	lines := make([]vbase.BlameLine, len(res.LineTx))
 	for i, tx := range res.LineTx {
 		rec := recs[int64(tx)]
 		// toda línea lleva los datos de su cambio: la columna los repite al empezar cada trozo de 100 líneas
-		lines[i] = BlameLine{Tx: tx, Agent: rec.Agent, Motive: rec.Motive, At: rec.LandedAt.Time, Href: txHref(vm.L.Base, tx)}
+		lines[i] = vbase.BlameLine{Tx: tx, Agent: rec.Agent, Motive: rec.Motive, At: rec.LandedAt.Time, Href: vbase.TxHref(vm.L.Base, tx)}
 		if i < len(skipped) {
 			lines[i].Skipped = skipped[i]
 		}
@@ -1038,48 +782,14 @@ func (vm *FileVM) attachBlame(s *Server, ctx context.Context, p store.Project, r
 		}
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(lines, blameMotive)...)
-	vm.setBlame(lines, res)
-}
-
-// sameBlock dice si dos líneas van en el mismo bloque de la columna: mismo cambio y, si se saltó uno, el mismo.
-func sameBlock(a, b BlameLine) bool {
-	return a.Tx == b.Tx && a.Skipped == b.Skipped && a.MovedBy == b.MovedBy && a.MovedFrom == b.MovedFrom
-}
-
-// setBlame agrupa líneas consecutivas del mismo cambio (Head y Count), deja la autoría lista en la página y avisa de lo que jig
-// recortó o de los renombres por los que pasó el archivo.
-func (vm *FileVM) setBlame(lines []BlameLine, res blame.Result) {
-	for i := range lines {
-		lines[i].Head = i == 0 || !sameBlock(lines[i-1], lines[i])
-	}
-	for i := 0; i < len(lines); {
-		j := i
-		for j < len(lines) && sameBlock(lines[j], lines[i]) {
-			j++
-		}
-		lines[i].Count = j - i
-		i = j
-	}
-	vm.Blame, vm.BState = lines, BlameReady
-	byAgent := map[string]int{}
-	for _, l := range lines {
-		byAgent[l.Agent]++
-	}
-	vm.Shares = autoria.LineShares(byAgent)
-	if res.Truncated {
-		vm.BNote = "La historia del archivo es muy larga: las líneas más viejas se atribuyen al cambio más antiguo que se recorrió."
-	}
-	if len(res.RenamedFrom) > 0 {
-		vm.BNote = strings.TrimSpace(vm.BNote + " La autoría sigue al archivo por sus renombres: antes se llamó «" + strings.Join(res.RenamedFrom, "», «") + "».")
-	}
-	vm.fillPrior(res)
+	vm.SetBlame(lines, res)
 }
 
 // ---------- crudo ----------
 
 // codeRaw entrega el contenido de un archivo tal cual (ETag = hash del contenido). En un proyecto público se guarda un año si
 // lleva @N y se revalida si es la punta; en los demás no se guarda.
-func (s *Server) codeRaw(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) codeRaw(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, ref, cr, ok := s.codeRefOf(w, r, ref, r.PathValue("path"))
 	if !ok {
 		return

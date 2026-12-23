@@ -1,0 +1,49 @@
+package vadmin
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// La sección «Topes» de la página de un agente (topes_agente.go).
+
+templ AgentLimitsSection(base string, vm vbase.AgentLimitsVM) {
+	<section class="seccion" id="topes" aria-labelledby="topes-t">
+		<h2 id="topes-t">Topes</h2>
+		<p class="mut">Cuánto puede hacer este agente antes de que jighub lo pare y avise a quien responde por él. Deja vacío el que no quieras.</p>
+		if vm.Failed {
+			<p class="aviso-bloque">No se pudieron leer los topes. Recarga la página.</p>
+		} else {
+			if vm.Stopped() {
+				<p>
+					@ui.Pill("peligro", "parado")
+					{ " " + vm.Motivo() }
+				</p>
+				<form method="post" action={ templ.SafeURL(base + "/topes/reanudar") }>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Reanudar", Type: "submit"})
+				</form>
+			} else if vm.PerHour > 0 {
+				<p>{ "En la última hora: " + vbase.Nstr(vm.LastHour) + " de " + vbase.Nstr(vm.PerHour) + " cambios." }</p>
+			}
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(base + "/topes") } novalidate>
+				@ui.TextInput(ui.FieldProps{ID: "tope-hora", Name: "por_hora", Label: "Cambios por hora", Type: "number", Value: limitValue(vm.PerHour), Optional: true, Hint: "De 1 a 1000, sumando todos los proyectos."})
+				@ui.TextInput(ui.FieldProps{ID: "tope-archivos", Name: "archivos", Label: "Archivos por cambio", Type: "number", Value: limitValue(vm.MaxFiles), Optional: true, Hint: "De 1 a 20000. Cuentan los cambios que entren desde que lo guardas."})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar topes", Type: "submit"})
+				</div>
+			</form>
+			<h3>Qué se frena</h3>
+			<ul>
+				<li>Al pararlo, sus siguientes permisos para <code>jig</code> no dejan entrar cambios. Leer sigue igual.</li>
+				<li>Por la web, la API y MCP de jighub, mientras está parado no entra nada, y un cambio con más archivos que su tope se rechaza antes de entrar.</li>
+			</ul>
+			<h3>Qué solo se avisa</h3>
+			<ul>
+				<li>Con <code>jig</code> directo, jighub ve el cambio cuando ya entró: el que pasa el tope de archivos no se deshace.</li>
+				<li>El permiso que el agente ya tenía dura hasta 5 minutos: en ese rato puede entrar algún cambio más.</li>
+				<li>Lo que entra desde la máquina donde corre <code>jig</code> no pasa por jighub: no se frena, solo llega el aviso.</li>
+				<li>Si el agente usa tu token en lugar del suyo, estos topes no le alcanzan.</li>
+			</ul>
+		}
+	</section>
+}

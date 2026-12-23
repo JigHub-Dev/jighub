@@ -1,0 +1,54 @@
+package vadmin
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ suspensionSection(vm vbase.ModerationVM) {
+	<section class="seccion" id="suspender" aria-labelledby="su-t">
+		<h2 id="su-t">Cuentas suspendidas <span class="mut">{ vbase.ItoaC(len(vm.Suspensions)) }</span></h2>
+		<p class="mut">Suspender cierra la cuenta y sus agentes, y pone en privado las organizaciones que se quedan sin ninguna dueña activa, con sus proyectos y agentes. También corta sus aplicaciones OAuth. No borra nada y se puede levantar.</p>
+		if len(vm.Suspensions) > 0 {
+			<ul class="filas" role="list">
+				for _, x := range vm.Suspensions {
+					<li class="fila">
+						<div class="fila-id">
+							@ui.Avatar(x.Handle)
+							<div>
+								<b>{ "@" + x.Handle }</b>
+								<small class="datos-linea">
+									<span>{ ClipStr(x.Reason, 160) }</span>
+									@ui.TimeEl(x.At)
+								</small>
+							</div>
+						</div>
+						<div class="fila-acciones">
+							<form method="post" action={ templ.SafeURL("/moderacion/suspensiones/" + x.Handle + "/levantar") }>
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Levantar", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "La cuenta volverá a poder entrar. ¿Levantar la suspensión?"}})
+							</form>
+						</div>
+					</li>
+				}
+			</ul>
+		}
+		<details class="editor" open?={ vm.Suspend != "" }>
+			<summary class="btn btn-fantasma btn-pequeno">
+				@ui.Icon("gavel")
+				<span>Suspender una cuenta</span>
+			</summary>
+			<form class="mod-form" method="post" action="/moderacion/suspender">
+				@ui.TextInput(ui.FieldProps{ID: "su-cuenta", Name: "cuenta", Label: "Cuenta", Value: vm.Suspend, Placeholder: "nombre de usuario", Required: true})
+				@ui.TextArea(ui.FieldProps{ID: "su-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "Queda en la auditoría. No se le envía a la persona."})
+				<p class="mut">Sus webhooks y envíos a git se pausan, y vuelven al levantar la suspensión.</p>
+				<label class="opcion">
+					<input type="checkbox" name="ocultar_textos" value="1"/>
+					<span>Ocultar lo que escribió en proyectos ajenos<small>Comentarios, descripciones y discusiones, suyos y de sus agentes. No se eliminan, y vuelven al levantar la suspensión. Los títulos de issues se quedan.</small></span>
+				</label>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Suspender la cuenta", Type: "submit"})
+				</div>
+			</form>
+		</details>
+	</section>
+}

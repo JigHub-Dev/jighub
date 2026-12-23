@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"jighub/internal/onboarding"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 // La guía para empezar tiene páginas que solo valen en algunas instalaciones (cabecera «solo:»): las de «nube» salen en la nube y las
@@ -12,26 +13,26 @@ import (
 
 // withGuide añade a la documentación de la nube las páginas con «solo:», con sus huecos rellenos.
 // start son los huecos de «Empieza aquí» (helpStart).
-func withGuide(cloud *Help, only []helpFile, site, remote, caps string, start []string) (*Help, error) {
+func withGuide(cloud *vcomunidad.Help, only []vcomunidad.HelpFile, site, remote, caps string, start []string) (*vcomunidad.Help, error) {
 	fill := strings.NewReplacer(append([]string{"{{ordenes}}", helpCycle(site, remote), "{{runner}}", helpRunner(remote), "{{subir}}", helpUpload(site, remote), "{{topes}}", caps}, start...)...)
-	out := &Help{bySlug: map[string]*HelpPage{}}
-	add := func(p *HelpPage) {
+	out := &vcomunidad.Help{BySlug: map[string]*vcomunidad.HelpPage{}}
+	add := func(p *vcomunidad.HelpPage) {
 		out.Pages = append(out.Pages, p)
-		out.bySlug[p.Slug] = p
+		out.BySlug[p.Slug] = p
 	}
 	for _, p := range cloud.Pages {
 		add(p)
 	}
 	for _, f := range only {
-		p, err := parseHelp(f.slug, fill.Replace(f.raw))
+		p, err := parseHelp(f.Slug, fill.Replace(f.Raw))
 		if err != nil {
-			return nil, fmt.Errorf("ayuda/%s: %w", f.slug, err)
+			return nil, fmt.Errorf("ayuda/%s: %w", f.Slug, err)
 		}
 		if p.Only == "nube" || p.Only == "remoto" && remote != "" {
 			add(p)
 		}
 	}
-	out.arrange()
+	out.Arrange()
 	return out, nil
 }
 
@@ -64,24 +65,24 @@ func helpCycle(site, remote string) string {
 }
 
 // withSitesHelp añade la página del sitio web del proyecto, que solo existe con JIGHUB_SITES_DOMAIN.
-func withSitesHelp(base *Help, only []helpFile) (*Help, error) {
-	out := &Help{bySlug: map[string]*HelpPage{}}
-	add := func(p *HelpPage) {
+func withSitesHelp(base *vcomunidad.Help, only []vcomunidad.HelpFile) (*vcomunidad.Help, error) {
+	out := &vcomunidad.Help{BySlug: map[string]*vcomunidad.HelpPage{}}
+	add := func(p *vcomunidad.HelpPage) {
 		out.Pages = append(out.Pages, p)
-		out.bySlug[p.Slug] = p
+		out.BySlug[p.Slug] = p
 	}
 	for _, p := range base.Pages {
 		add(p)
 	}
 	for _, f := range only {
-		p, err := parseHelp(f.slug, f.raw)
+		p, err := parseHelp(f.Slug, f.Raw)
 		if err != nil {
-			return nil, fmt.Errorf("ayuda/%s: %w", f.slug, err)
+			return nil, fmt.Errorf("ayuda/%s: %w", f.Slug, err)
 		}
 		if p.Only == "sitios" {
 			add(p)
 		}
 	}
-	out.arrange()
+	out.Arrange()
 	return out, nil
 }

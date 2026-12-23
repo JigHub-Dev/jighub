@@ -12,7 +12,9 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/antesdesubir"
 	"jighub/internal/authz"
+	"jighub/internal/mensaje"
 	"jighub/internal/releases"
 	"jighub/internal/store"
 )
@@ -58,6 +60,8 @@ type releaseBringsJSON struct {
 	URL       string                    `json:"url"` // la comparación en la web
 	// Undone son los cambios del rango deshechos dentro de él: no están en la versión ni cuentan en `total`.
 	Undone []releaseBringsChangeJSON `json:"undone,omitempty"`
+	// Upgrade es lo que conviene mirar antes de actualizar de `since` a esta.
+	Upgrade antesdesubir.Notes `json:"upgrade"`
 }
 
 // relNamed es la versión que se llama así (`latest`: la última), si quien pregunta puede verla.
@@ -117,7 +121,7 @@ func (a *API) relBrings(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	var undoneTxs []int64
 	for _, it := range sum.Undone {
-		out.Undone = append(out.Undone, releaseBringsChangeJSON{Tx: it.Tx, Trunk: it.Trunk, Motive: it.Motive, Agent: it.Agent, Human: it.Human, UndoneBy: it.UndoneBy, UndoneByTrunk: it.UndoneByTrunk})
+		out.Undone = append(out.Undone, releaseBringsChangeJSON{Tx: it.Tx, Trunk: it.Trunk, Motive: mensaje.Titulo(it.Motive), Agent: it.Agent, Human: mensaje.SinCorreos(it.Human), UndoneBy: it.UndoneBy, UndoneByTrunk: it.UndoneByTrunk})
 		if it.Trunk == "" {
 			undoneTxs = append(undoneTxs, int64(it.Tx))
 		}
@@ -139,7 +143,7 @@ func (a *API) relBrings(w http.ResponseWriter, r *http.Request, c caller) {
 	var txs []int64 // los @N de principal que siguen dentro: de ellos cuelgan las propuestas y los issues
 	for _, g := range sum.Tasks {
 		for _, it := range g.Items {
-			out.Changes = append(out.Changes, releaseBringsChangeJSON{Tx: it.Tx, Trunk: it.Trunk, Motive: it.Motive, Task: g.Task, Agent: it.Agent, Human: it.Human, Labels: it.Labels, Reverted: it.Reverted})
+			out.Changes = append(out.Changes, releaseBringsChangeJSON{Tx: it.Tx, Trunk: it.Trunk, Motive: mensaje.Titulo(it.Motive), Task: g.Task, Agent: it.Agent, Human: mensaje.SinCorreos(it.Human), Labels: it.Labels, Reverted: it.Reverted})
 			if it.Trunk == "" && !it.Reverted {
 				txs = append(txs, int64(it.Tx))
 			}
@@ -182,5 +186,6 @@ func (a *API) relBrings(w http.ResponseWriter, r *http.Request, c caller) {
 			out.Issues = append(out.Issues, releaseBringsRefJSON{Number: x.Number, Title: x.Title, URL: base + "/issues/" + strconv.Itoa(int(x.Number))})
 		}
 	}
+	out.Upgrade = a.releaseUpgrade(r.Context(), p, to, from, sum.Tasks, out.Changes)
 	ok(w, out)
 }

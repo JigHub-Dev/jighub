@@ -4,7 +4,6 @@ package terminal
 // congelación y los marcadores protegidos. Quién puede cada cosa lo decide el servidor.
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"slices"
@@ -51,8 +50,8 @@ func ordenesProyectoAjustes() []orden {
 			ayuda: "Retira una petición de pase tuya."},
 		{ruta: "congelacion quitar", args: argsProyecto + " <id>", n: 2, hacer: (*peticion).congelacionQuitar,
 			ayuda: "Termina o quita una ventana de congelación; el identificador lo enseña «congelaciones». Pide los ajustes del proyecto y una persona: un agente no puede."},
-		{ruta: "proyecto marcadores-protegidos", args: argsProyecto, opts: optLista, n: 1, valores: enLista, hacer: (*peticion).marcadoresProtegidos,
-			ayuda: "Los patrones de marcadores protegidos (como v*). Con --poner o --quitar cambia la lista; cambiarla pide los ajustes del proyecto."},
+		{ruta: "proyecto marcadores-protegidos", args: argsProyecto, opts: optLista + " [--visto M]", n: 1, valores: append([]string{"visto"}, enLista...), hacer: (*peticion).marcadoresProtegidos,
+			ayuda: "Los patrones de marcadores protegidos (como v*). Con --poner o --quitar cambia la lista; cambiarla pide los ajustes del proyecto.\nCon --visto (la marca que enseña al leerlos) no pisa lo que otro cambió desde entonces."},
 	}
 }
 
@@ -354,16 +353,16 @@ func (p *peticion) marcadoresProtegidos() error {
 	}
 	poner, quitar := separados(p.valores["poner"]), separados(p.valores["quitar"])
 	if len(poner) == 0 && len(quitar) == 0 {
-		return leer(p, ruta, nil, pintar)
+		if _, hay := p.valores["visto"]; hay {
+			return uso("--visto va con lo que cambias: --poner o --quitar.")
+		}
+		return leerConMarca(p, ruta, pintar)
 	}
 	// La API guarda la lista entera: se lee la que hay y se le aplica lo nombrado.
-	datos, err := p.api(http.MethodGet, ruta, nil, nil)
+	var ahora marcadoresJSON
+	leida, err := p.leerParaCambiar(ruta, &ahora)
 	if err != nil {
 		return err
-	}
-	var ahora marcadoresJSON
-	if json.Unmarshal(datos, &ahora) != nil {
-		return fallo(salidaServidor, "El servidor contestó algo que no se entiende.")
 	}
 	lista := []string{}
 	for _, v := range append(ahora.Patterns, poner...) {
@@ -371,5 +370,5 @@ func (p *peticion) marcadoresProtegidos() error {
 			lista = append(lista, v)
 		}
 	}
-	return hecho(p, http.MethodPut, ruta, nil, marcadoresJSON{Patterns: lista}, pintar)
+	return escribirSiSigue(p, http.MethodPut, ruta, marcadoresJSON{Patterns: lista}, leida, "proyecto marcadores-protegidos", pintar)
 }

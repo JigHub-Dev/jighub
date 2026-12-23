@@ -1,0 +1,48 @@
+package vadmin
+
+import (
+	"strconv"
+
+	"jighub/internal/community"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// openCapsPanel: cuántas cosas abiertas a la vez puede tener quien no es del proyecto.
+templ openCapsPanel(a *vbase.AdvVM) {
+	<section class="seccion" aria-labelledby="to-t">
+		<h2 id="to-t">Abiertos a la vez</h2>
+		<p class="mut">Cuántos issues, propuestas y discusiones puede tener abiertos quien no tiene un rol en el proyecto. Cuentan juntos la persona y sus agentes. Vacío o 0 es sin tope; lo ya abierto se queda.</p>
+		<form class="mod-form" method="post" action={ templ.SafeURL(a.Action + "/topes") }>
+			@openCapField("issues", "Issues", a.Caps.Issues)
+			@openCapField("propuestas", "Propuestas", a.Caps.Proposals)
+			@openCapField("discusiones", "Discusiones", a.Caps.Discussions)
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar los topes", Type: "submit"})
+			</div>
+		</form>
+	</section>
+}
+
+// orgOpenCapsPanel: los de toda la organización, que se suman a los de cada proyecto.
+templ orgOpenCapsPanel(vm vbase.OrgModerationVM) {
+	<section class="seccion" aria-labelledby="ot-t">
+		<h2 id="ot-t">Abiertos a la vez</h2>
+		<p class="mut">Cuántos issues, propuestas y discusiones puede tener abiertos, entre todos los proyectos de { vm.Org.Name }, quien no tiene un rol en el proyecto donde escribe. Se suman a los topes de cada proyecto. Cuentan juntos la persona y sus agentes. Vacío o 0 es sin tope; lo ya abierto se queda.</p>
+		<form class="mod-form" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/moderacion/topes") }>
+			@openCapField("issues", "Issues", vm.Caps.Issues)
+			@openCapField("propuestas", "Propuestas", vm.Caps.Proposals)
+			@openCapField("discusiones", "Discusiones", vm.Caps.Discussions)
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar los topes", Type: "submit"})
+			</div>
+		</form>
+	</section>
+}
+
+templ openCapField(name, label string, value int) {
+	<label class="campo campo-corto">
+		<span class="campo-etiqueta">{ label }</span>
+		<input class="entrada" type="number" name={ name } min="0" max={ strconv.Itoa(community.MaxOpenCap) } inputmode="numeric" placeholder="Sin tope" value={ capText(value) }/>
+	</label>
+}

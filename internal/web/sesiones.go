@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -14,7 +13,8 @@ import (
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/store"
-	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // Ajustes → Sesiones y aviso de acceso nuevo (docs/CUENTAS-Y-PERMISOS.md, «Sesiones y accesos nuevos»).
@@ -40,38 +40,16 @@ func sessionToken(r *http.Request) string {
 	return ""
 }
 
-// SessionRow es una sesión activa en la pantalla.
-type SessionRow struct {
-	ID       string
-	Device   string
-	IP       string
-	LastIP   string
-	Created  time.Time
-	LastSeen time.Time
-	Current  bool
-	New      bool
-}
-
-// SessionsVM es la pantalla Ajustes → Sesiones.
-type SessionsVM struct {
-	Page
-	Sessions []SessionRow
-	Others   int // sesiones que no son la de esta petición
-	NewCount int // accesos desde dispositivos nuevos que todavía no habías visto
-	Owned    auth.Owned
-	Devices  []DeviceGroup // máquinas, aplicaciones y tokens (aparatos.go)
-}
-
 func (s *Server) sessionsView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
-	vm := SessionsVM{Page: s.pageFor(w, r, u, "Sesiones", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Sesiones"})}
+	vm := vcuentas.SessionsVM{Page: s.pageFor(w, r, u, "Sesiones", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Sesiones"})}
 	list, err := s.auth.ListSessions(ctx, u.ID, sessionToken(r))
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus sesiones", err.Error())
 		return
 	}
 	for _, x := range list {
-		vm.Sessions = append(vm.Sessions, SessionRow{
+		vm.Sessions = append(vm.Sessions, vcuentas.SessionRow{
 			ID: x.ID.String(), Device: x.Device, IP: x.IP, LastIP: x.LastIP, Created: x.Created, LastSeen: x.LastSeen,
 			Current: x.Current, New: x.NewDevice,
 		})
@@ -99,7 +77,7 @@ func (s *Server) sessionsView(w http.ResponseWriter, r *http.Request, u store.Us
 		}
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, sessionsPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.SessionsPage(vm))
 }
 
 func (s *Server) sessionRevoke(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -173,29 +151,12 @@ func securedText(res auth.Secured, revoke, passkey bool) string {
 	case res.Total() == 0:
 		parts = append(parts, "No había tokens, máquinas ni aplicaciones que revocar.")
 	default:
-		parts = append(parts, "Revocado: "+ownedText(res.Owned)+".")
+		parts = append(parts, "Revocado: "+vcuentas.OwnedText(res.Owned)+".")
 	}
 	return strings.Join(parts, " ")
 }
 
-// ownedText enumera tokens, máquinas, ejecutores y aplicaciones.
-func ownedText(o auth.Owned) string {
-	return plural(int(o.Tokens), "token", "tokens") + ", " +
-		plural(int(o.Machines), "máquina conectada", "máquinas conectadas") + ", " +
-		plural(int(o.Runners), "ejecutor", "ejecutores") + " y " +
-		plural(int(o.Apps), "aplicación autorizada", "aplicaciones autorizadas")
-}
-
-func newDevicesText(n int) string {
-	if n == 1 {
-		return "Se entró a tu cuenta desde un dispositivo que no conocíamos. Si no fuiste tú, ciérralo y cambia tus formas de entrar en Seguridad."
-	}
-	return strconv.Itoa(n) + " accesos desde dispositivos que no conocíamos. Si alguno no fue tuyo, ciérralo y cambia tus formas de entrar en Seguridad."
-}
-
 // ---- aviso de acceso nuevo en el shell ----
-
-type ctxLoginAlerts struct{}
 
 // withLoginAlerts pone en el contexto los avisos de acceso nuevo que la persona no ha visto, para el banner del shell. No sale
 // en la sesión que originó el aviso: quien acaba de entrar desde el dispositivo nuevo no necesita que se lo digan.
@@ -208,32 +169,5 @@ func (s *Server) withLoginAlerts(r *http.Request) *http.Request {
 	if err != nil || len(alerts) == 0 {
 		return r
 	}
-	return r.WithContext(context.WithValue(r.Context(), ctxLoginAlerts{}, alerts))
-}
-
-// loginBanner arma el banner del shell a partir de los avisos del contexto; nil si no hay.
-func loginBanner(ctx context.Context) *ui.Banner {
-	alerts, _ := ctx.Value(ctxLoginAlerts{}).([]auth.LoginAlert)
-	if len(alerts) == 0 {
-		return nil
-	}
-	a := alerts[0]
-	text := "Se entró a tu cuenta desde un dispositivo nuevo: " + a.Device + ", " + ui.Rel(a.Created) + "."
-	if len(alerts) > 1 {
-		text = strconv.Itoa(len(alerts)) + " accesos nuevos a tu cuenta; el último desde " + a.Device + ", " + ui.Rel(a.Created) + "."
-	}
-	return &ui.Banner{Kind: "aviso", Text: text + " ¿Fuiste tú?", Href: "/ajustes/sesiones", Link: "Revisar sesiones"}
-}
-
-// sessionIPs dice desde qué direcciones se usó una sesión, con lo que haya: la de entrada, la última o ninguna.
-func sessionIPs(first, last string) string {
-	switch {
-	case first == "" && last == "":
-		return ""
-	case first == "":
-		return "Último uso desde la IP " + last
-	case last == "" || last == first:
-		return "IP " + first
-	}
-	return "Entró desde la IP " + first + " · último uso desde " + last
+	return r.WithContext(context.WithValue(r.Context(), vbase.CtxLoginAlerts{}, alerts))
 }

@@ -4,17 +4,18 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"jighub/internal/authz"
 	"jighub/internal/blame"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
-	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Leer troncos distintos de `principal` en Código, Tronco e Historia (docs/CODIGO.md, sección «Troncos»).
@@ -29,30 +30,8 @@ import (
 
 var trunkRefRE = regexp.MustCompile(`^([a-z0-9][a-z0-9._~-]{0,63})@(tip|[0-9]+)$`)
 
-// trunkSlug escribe el nombre de un tronco como un solo segmento de ruta.
-func trunkSlug(name string) string { return ui.TrunkSlug(name) }
-
 // trunkFromSlug deshace trunkSlug.
 func trunkFromSlug(s string) string { return strings.ReplaceAll(s, "~", "/") }
-
-// refSeg es `@N` en principal y `tronco@N` en otro tronco.
-func refSeg(trunk string, tx uint64) string {
-	if trunk == "" {
-		return "@" + strconv.FormatUint(tx, 10)
-	}
-	return trunkSlug(trunk) + "@" + strconv.FormatUint(tx, 10)
-}
-
-// tipSeg es la punta de otro tronco: `tronco@tip`.
-func tipSeg(trunk string) string { return trunkSlug(trunk) + "@tip" }
-
-// rangeSeg escribe un rango del tronco: `@A..@B` en principal y `tronco@A..B` en otro.
-func rangeSeg(trunk string, a, b uint64) string {
-	if trunk == "" {
-		return "@" + strconv.FormatUint(a, 10) + "..@" + strconv.FormatUint(b, 10)
-	}
-	return trunkSlug(trunk) + "@" + strconv.FormatUint(a, 10) + ".." + strconv.FormatUint(b, 10)
-}
 
 // codeRef es el primer segmento de una dirección de Código ya leído.
 type codeRef struct {
@@ -158,36 +137,22 @@ func (s *Server) otroTronco(r *http.Request, p store.Project, refs ...string) st
 
 // ---------- enlaces ----------
 
-// TxHref es el enlace a un cambio. En principal es su página (`/cambio/N`, con conversación y revisión, que viven en el índice de
-// principal); en otro tronco no hay página de cambio (ui.TrunkChangeHref).
-func (r ProjectRef) TxHref(tx uint64) string {
-	if r.Trunk == "" {
-		return txHref(r.Base(), tx)
-	}
-	return ui.TrunkChangeHref(r.Base(), r.Trunk, tx)
-}
-
-// TroncoHref es la página Tronco del tronco que se mira, desde el cambio hasta (0 es la punta).
-func (r ProjectRef) TroncoHref(hasta uint64) string {
-	h := r.Base() + "/tronco"
-	sep := "?"
-	if r.Trunk != "" {
-		h += sep + "tronco=" + url.QueryEscape(r.Trunk)
-		sep = "&"
-	}
-	if hasta > 0 {
-		h += sep + "hasta=" + strconv.FormatUint(hasta, 10)
-	}
-	return h
-}
-
-// fileBase y rawBase son las direcciones con las que un markdown resuelve sus enlaces relativos en el @tx de este tronco.
-func (l codeLinks) fileBase(tx uint64) string { return l.Base + "/archivo/" + refSeg(l.Trunk, tx) }
-func (l codeLinks) rawBase(tx uint64) string  { return l.Base + "/crudo/" + refSeg(l.Trunk, tx) }
-
 // scopeKey nombra el proyecto en las claves de memoria de lo que cuelga de un @N: en otro tronco añade el tronco, porque el mismo
 // @N en dos troncos son dos cambios distintos.
 func scopeKey(ctx context.Context, p store.Project) string { return scopeOf(ctx, jigKey(p)) }
+
+// ambito y llave son scopeKey y jigKey para una caché de lo leído de jig: quien no es miembro lee las claves tapadas y no
+// comparte entradas con quien las ve.
+func (s *Server) ambito(ctx context.Context, p store.Project) string {
+	return scopeOf(ctx, s.llave(ctx, p))
+}
+
+func (s *Server) llave(ctx context.Context, p store.Project) string {
+	if p.Visibility == authz.VisPrivate || s.jd == nil {
+		return jigKey(p)
+	}
+	return jigKey(p) + s.jd.Vista(ctx, p.JigdProject) // al final: borrar por el prefijo jigKey(p) se lleva todas las vistas
+}
 
 // jigKey es lo que distingue en una caché el proyecto de jig de una fila: el nombre solo se puede volver a usar, con otro proyecto.
 func jigKey(p store.Project) string { return jigd.ProjectKey(p.ID, p.JigdProject, p.JigdCreatedMs) }
@@ -203,7 +168,7 @@ func scopeOf(ctx context.Context, project string) string {
 
 // trunkList trae los troncos del proyecto; lo usan la validación del nombre, la punta y el verde, y el aviso de la página.
 func (s *Server) trunkList(ctx context.Context, p store.Project) (jigd.TrunksResult, error) {
-	return memo(s.cache, "trunks-list:"+jigKey(p), 5*time.Second, func() (jigd.TrunksResult, error) {
+	return memo(s.cache, "trunks-list:"+s.llave(ctx, p), 5*time.Second, func() (jigd.TrunksResult, error) {
 		return s.jd.Trunks(jigd.WithTrunk(ctx, ""), p.JigdProject)
 	})
 }
@@ -222,7 +187,7 @@ func (s *Server) noTrunk(w http.ResponseWriter, r *http.Request, name string) {
 }
 
 // inTrunk pone el tronco en el contexto (las lecturas de jig llevan `trunk`) y en la referencia del proyecto (los enlaces lo conservan).
-func inTrunk(ctx context.Context, ref ProjectRef, name string) (context.Context, ProjectRef) {
+func inTrunk(ctx context.Context, ref vbase.ProjectRef, name string) (context.Context, vbase.ProjectRef) {
 	if name == "" {
 		return ctx, ref
 	}
@@ -232,7 +197,7 @@ func inTrunk(ctx context.Context, ref ProjectRef, name string) (context.Context,
 
 // scopeTrunk valida el tronco que pide la dirección y lo deja puesto en el contexto. "" es principal y no cambia nada. Si no existe
 // responde 404 y devuelve false.
-func (s *Server) scopeTrunk(w http.ResponseWriter, r *http.Request, ref ProjectRef, name string) (context.Context, ProjectRef, bool) {
+func (s *Server) scopeTrunk(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, name string) (context.Context, vbase.ProjectRef, bool) {
 	ctx := r.Context()
 	if name == "" {
 		return ctx, ref, true
@@ -253,7 +218,7 @@ func (s *Server) scopeTrunk(w http.ResponseWriter, r *http.Request, ref ProjectR
 // codeRefOf lee el primer segmento de una dirección de Código (`@N/`, `tronco@N/`, `tronco@tip/`) y deja el tronco puesto. Una carpeta
 // que se llame `algo@12` en principal no es un tronco: si `algo` no existe, el segmento vuelve a ser parte de la ruta. `@marcador/`
 // redirige a la dirección con su @N. Si ya respondió (error o redirección), devuelve false.
-func (s *Server) codeRefOf(w http.ResponseWriter, r *http.Request, ref ProjectRef, raw string) (context.Context, ProjectRef, codeRef, bool) {
+func (s *Server) codeRefOf(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, raw string) (context.Context, vbase.ProjectRef, codeRef, bool) {
 	ctx := r.Context()
 	if name, ok := markerSegment(raw); ok {
 		s.redirectMarker(w, r, ref, name)
@@ -282,7 +247,7 @@ func (s *Server) codeRefOf(w http.ResponseWriter, r *http.Request, ref ProjectRe
 }
 
 // overlayTrunk pone en st la punta y el verde del tronco del contexto: `folders` los da, pero `trunks` es la fuente documentada.
-func (s *Server) overlayTrunk(ctx context.Context, p store.Project, st *Status) {
+func (s *Server) overlayTrunk(ctx context.Context, p store.Project, st *vbase.Status) {
 	name := jigd.TrunkOf(ctx)
 	if name == "" {
 		return
@@ -302,20 +267,8 @@ func (s *Server) overlayTrunk(ctx context.Context, p store.Project, st *Status) 
 	st.Incident = t.HasIncident()
 }
 
-// TroncoVM es el aviso de «estás mirando otro tronco» que llevan las páginas de Código, Tronco e Historia.
-type TroncoVM struct {
-	Name       string
-	Purpose    string
-	Origin     string // `principal@70`; vacío si no se sabe
-	Closed     bool
-	Tip        uint64
-	Green      uint64
-	SummaryRef string // dirección de su resumen, marcadores e injertos
-	Principal  string // dirección de principal
-}
-
 // trunkBanner arma el aviso del tronco de la referencia; nil si se mira principal o si jig no lo conoce.
-func (s *Server) trunkBanner(ctx context.Context, ref ProjectRef) *TroncoVM {
+func (s *Server) trunkBanner(ctx context.Context, ref vbase.ProjectRef) *vbase.TroncoVM {
 	if ref.Trunk == "" {
 		return nil
 	}
@@ -323,7 +276,7 @@ func (s *Server) trunkBanner(ctx context.Context, ref ProjectRef) *TroncoVM {
 	if err != nil || !ok {
 		return nil
 	}
-	b := &TroncoVM{Name: t.Name, Purpose: t.Purpose, Closed: t.IsClosed(), Tip: t.Tip, SummaryRef: trunkHref(ref.Base(), t.Name), Principal: ref.Base()}
+	b := &vbase.TroncoVM{Name: t.Name, Purpose: t.Purpose, Closed: t.IsClosed(), Tip: t.Tip, SummaryRef: vcodigo.TrunkHref(ref.Base(), t.Name), Principal: ref.Base()}
 	s.titleMotives(ctx, ref.Project.ID, &b.Purpose)
 	if t.Origin != nil {
 		from := t.Origin.Trunk
@@ -343,35 +296,35 @@ func (s *Server) trunkBanner(ctx context.Context, ref ProjectRef) *TroncoVM {
 // trunkFileLog son los cambios que tocaron un archivo hasta @tx en el tronco del contexto, del más nuevo al más viejo (hasta
 // maxHistArchivo). Lo que cuelga de un @N no cambia: se guarda sin vencer.
 func (s *Server) trunkFileLog(ctx context.Context, p store.Project, rel string, tx uint64) (jigd.LogPage, error) {
-	key := fmt.Sprintf("tlog:%s:%d:%s", scopeKey(ctx, p), tx, rel)
+	key := fmt.Sprintf("tlog:%s:%d:%s", s.ambito(ctx, p), tx, rel)
 	return memo(s.cache, key, forever, func() (jigd.LogPage, error) {
-		return s.jd.LogQuery(ctx, p.JigdProject, jigd.LogQuery{Path: rel, To: tx, Limit: maxHistArchivo})
+		return s.jd.LogQuery(ctx, p.JigdProject, jigd.LogQuery{Path: rel, To: tx, Limit: vbase.MaxHistArchivo})
 	})
 }
 
 // ---------- archivo: quién escribió esta versión y autoría por línea ----------
 
 // fillAuthorTrunk es fillAuthor leyendo `log` de jig con la ruta: la versión, quién la escribió y los toques previos.
-func (s *Server) fillAuthorTrunk(ctx context.Context, vm *FileVM, p store.Project) {
+func (s *Server) fillAuthorTrunk(ctx context.Context, vm *vbase.FileVM, p store.Project) {
 	pg, err := s.trunkFileLog(ctx, p, vm.Path, vm.Ref.Tx)
 	if err != nil || len(pg.Records) == 0 {
 		return
 	}
 	recs := pg.Records
 	vm.Version = recs[0].Tx
-	vm.Author = &LastChange{Tx: recs[0].Tx, Agent: recs[0].Agent, Motive: recs[0].Motive, At: recs[0].Time()}
+	vm.Author = &vbase.LastChange{Tx: recs[0].Tx, Agent: recs[0].Agent, Motive: recs[0].Motive, At: recs[0].Time()}
 	s.titleMotives(ctx, p.ID, &vm.Author.Motive)
 	vm.Touches = len(recs)
-	vm.Hist = make([]priorTouch, len(recs))
+	vm.Hist = make([]vbase.PriorTouch, len(recs))
 	for i, r := range recs {
-		vm.Hist[i] = priorTouch{Tx: r.Tx}
+		vm.Hist[i] = vbase.PriorTouch{Tx: r.Tx}
 	}
 }
 
 // blameMemo es `blame` de rel en @tx (tx > 0) del tronco del contexto, guardado en memoria: la autoría de un @N no cambia. No se
 // corta con la petición: otra puede estar esperando la misma respuesta.
 func (s *Server) blameMemo(ctx context.Context, p store.Project, rel string, tx uint64) (jigd.BlameResult, error) {
-	return memo(s.cache, fmt.Sprintf("tblame:%s:%d:%s", scopeKey(ctx, p), tx, rel), forever, func() (jigd.BlameResult, error) {
+	return memo(s.cache, fmt.Sprintf("tblame:%s:%d:%s", s.ambito(ctx, p), tx, rel), forever, func() (jigd.BlameResult, error) {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 		defer cancel()
 		return s.jd.Blame(cctx, p.JigdProject, rel, tx)
@@ -380,13 +333,13 @@ func (s *Server) blameMemo(ctx context.Context, p store.Project, rel string, tx 
 
 // fillBlameTrunk pide la autoría a jig en la misma petición y la guarda en memoria: `blame_cache` es de principal y no distingue
 // troncos. Cada rango de jig ya trae agente, motivo y hora, así que no hace falta el índice de cambios.
-func (s *Server) fillBlameTrunk(ctx context.Context, vm *FileVM, p store.Project, rel string, data []byte) {
+func (s *Server) fillBlameTrunk(ctx context.Context, vm *vbase.FileVM, p store.Project, rel string, data []byte) {
 	if vm.NLines == 1 && len(vm.Lines) == 1 && vm.Lines[0] == "" {
-		vm.BState = BlameNone // archivo vacío: no hay líneas que atribuir
+		vm.BState = vbase.BlameNone // archivo vacío: no hay líneas que atribuir
 		return
 	}
 	if vm.NLines > blame.MaxLines {
-		vm.BState, vm.BNote = BlameNone, "El archivo tiene más de "+strconv.Itoa(blame.MaxLines)+" líneas: no se calcula la autoría por línea."
+		vm.BState, vm.BNote = vbase.BlameNone, "El archivo tiene más de "+strconv.Itoa(blame.MaxLines)+" líneas: no se calcula la autoría por línea."
 		return
 	}
 	tx := vm.Ref.Tx
@@ -400,27 +353,27 @@ func (s *Server) fillBlameTrunk(ctx context.Context, vm *FileVM, p store.Project
 	}
 	const mismatch = "La autoría de jig no coincide con el archivo que se muestra."
 	if br.Lines > len(vm.Lines) { // jig nunca cuenta más líneas que la vista
-		vm.BState, vm.BNote = BlameFailed, mismatch
+		vm.BState, vm.BNote = vbase.BlameFailed, mismatch
 		return
 	}
-	lines := make([]BlameLine, br.Lines)
+	lines := make([]vbase.BlameLine, br.Lines)
 	for _, rg := range br.Ranges {
 		btx := tx // origen desconocido: se atribuye a la versión que se mira
 		if rg.Tx != nil {
 			btx = *rg.Tx
 		}
 		for l := max(rg.From, 1); l <= rg.To && l <= br.Lines; l++ {
-			lines[l-1] = BlameLine{Tx: btx, Agent: rg.Agent, Motive: rg.Motive, At: time.UnixMilli(rg.TimeUnixMs), Href: vm.Proj.TxHref(btx)}
+			lines[l-1] = vbase.BlameLine{Tx: btx, Agent: rg.Agent, Motive: rg.Motive, At: time.UnixMilli(rg.TimeUnixMs), Href: vm.Proj.TxHref(btx)}
 		}
 	}
 	for i := range lines {
 		if lines[i].Tx == 0 {
-			lines[i] = BlameLine{Tx: tx, Href: vm.Proj.TxHref(tx)}
+			lines[i] = vbase.BlameLine{Tx: tx, Href: vm.Proj.TxHref(tx)}
 		}
 	}
 	lines = realignBlame(lines, data)
 	if len(lines) != len(vm.Lines) {
-		vm.BState, vm.BNote = BlameFailed, mismatch
+		vm.BState, vm.BNote = vbase.BlameFailed, mismatch
 		return
 	}
 	lineTx := make([]uint64, len(lines))
@@ -434,7 +387,7 @@ func (s *Server) fillBlameTrunk(ctx context.Context, vm *FileVM, p store.Project
 			}
 			older := sk.LineTx[i]
 			rg := sk.Info[older]
-			lines[i] = BlameLine{Tx: older, Agent: rg.Agent, Motive: rg.Motive, At: time.UnixMilli(rg.TimeUnixMs), Href: vm.Proj.TxHref(older), Skipped: skipped}
+			lines[i] = vbase.BlameLine{Tx: older, Agent: rg.Agent, Motive: rg.Motive, At: time.UnixMilli(rg.TimeUnixMs), Href: vm.Proj.TxHref(older), Skipped: skipped}
 			lineTx[i] = older
 		}
 	}
@@ -445,22 +398,22 @@ func (s *Server) fillBlameTrunk(ctx context.Context, vm *FileVM, p store.Project
 			}
 			older := mv.LineTx[i]
 			rg := mv.Info[older]
-			lines[i] = BlameLine{Tx: older, Agent: rg.Agent, Motive: rg.Motive, At: time.UnixMilli(rg.TimeUnixMs), Href: vm.Proj.TxHref(older),
+			lines[i] = vbase.BlameLine{Tx: older, Agent: rg.Agent, Motive: rg.Motive, At: time.UnixMilli(rg.TimeUnixMs), Href: vm.Proj.TxHref(older),
 				Skipped: lines[i].Skipped, MovedBy: from.By, MovedFrom: from.Path, MovedLine: from.Line}
 		}
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(lines, blameMotive)...)
-	vm.setBlame(lines, blame.Result{Tx: tx, RenamedFrom: br.RenamedFrom, Truncated: br.Truncated})
+	vm.SetBlame(lines, blame.Result{Tx: tx, RenamedFrom: br.RenamedFrom, Truncated: br.Truncated})
 }
 
 // realignBlame reparte la autoría por línea de jig en las líneas que pinta la vista, que también parte en un "\r" suelto.
-func realignBlame(lines []BlameLine, data []byte) []BlameLine {
+func realignBlame(lines []vbase.BlameLine, data []byte) []vbase.BlameLine {
 	at := make([]uint64, len(lines))
 	for i := range at {
 		at[i] = uint64(i)
 	}
 	at = blame.Realign(at, data) // con los índices en vez de los @N: cada línea de la vista dice de cuál de jig sale
-	out := make([]BlameLine, len(at))
+	out := make([]vbase.BlameLine, len(at))
 	for i, j := range at {
 		out[i] = lines[j]
 	}
@@ -471,13 +424,13 @@ func realignBlame(lines []BlameLine, data []byte) []BlameLine {
 
 // historyTrunk llena y pinta la historia de un archivo, o del tronco entero, leyendo `log` de jig con el tronco del contexto. La de
 // una carpeta no se puede leer: jig solo filtra `log` por archivo (C8).
-func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *http.Request, vm *CodeHistoryVM, st Status, rel string, upTo uint64) {
+func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *http.Request, vm *vcodigo.CodeHistoryVM, st vbase.Status, rel string, upTo uint64) {
 	p := vm.Proj.Project
 	filter := vm.Filter
 	var recs []jigd.Record
 	var older uint64 // con filtros: jig paró de mirar aquí y queda historia por debajo
 	query := func(q jigd.LogQuery, failed string) {
-		pg, err := s.jd.LogQuery(ctx, p.JigdProject, filter.logQuery(q))
+		pg, err := s.jd.LogQuery(ctx, p.JigdProject, filter.LogQuery(q))
 		if err != nil {
 			vm.Note = failed + " " + jigd.Plain(err)
 		}
@@ -500,7 +453,7 @@ func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *htt
 		if _, err := s.folderHead(ctx, p, upTo, rel); err == nil {
 			vm.IsDir = true
 			vm.Note = "La historia de una carpeta solo se lee en principal: jig todavía no filtra el registro de un tronco por carpeta. Abre un archivo para ver la suya."
-			vm.NoteHref = vm.Proj.Base() + "/historia/" + escPath(rel)
+			vm.NoteHref = vm.Proj.Base() + "/historia/" + vbase.EscPath(rel)
 			break
 		}
 		query(jigd.LogQuery{Path: rel, To: upTo, Limit: historyPage + 1}, "No pudimos leer la historia del archivo.")
@@ -514,7 +467,7 @@ func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *htt
 		if i >= historyPage {
 			break
 		}
-		row := HistRow{Tx: rec.Tx, Agent: rec.Agent, Motive: rec.Motive, Task: rec.Task, At: rec.Time(), Files: rec.Files, State: st.stateOf(rec)}
+		row := vcodigo.HistRow{Tx: rec.Tx, Agent: rec.Agent, Motive: rec.Motive, Task: rec.Task, At: rec.Time(), Files: rec.Files, State: st.StateOf(rec)}
 		if rec.Kind.Of != nil {
 			row.RevertOf = *rec.Kind.Of
 		}
@@ -537,7 +490,7 @@ func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *htt
 			crumbs[len(crumbs)-1].Href = vm.L.File(rel)
 		}
 		vm.Crumbs = append(vm.Crumbs, crumbs...)
-		vm.Crumbs = append(vm.Crumbs, Crumb{Label: "historia"})
+		vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: "historia"})
 	}
 	// El nombre viejo de un archivo movido dice adónde fue, como en principal.
 	if rel != "" && !vm.IsDir && !filter.Active() && len(vm.Rows) > 0 {
@@ -549,11 +502,11 @@ func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *htt
 			}
 		}
 	}
-	s.render(w, r, http.StatusOK, historyPageView(*vm))
+	s.render(w, r, http.StatusOK, vcodigo.HistoryPageView(*vm))
 }
 
 // rangeChangesTrunk lista los cambios entre @A (excluido) y @B (incluido) de un tronco; con ruta, solo los que tocaron ese archivo.
-func (s *Server) rangeChangesTrunk(ctx context.Context, p store.Project, st Status, a, b uint64, rel string) ([]TrunkRow, int64, error) {
+func (s *Server) rangeChangesTrunk(ctx context.Context, p store.Project, st vbase.Status, a, b uint64, rel string) ([]vbase.TrunkRow, int64, error) {
 	var recs []jigd.Record
 	var total int64
 	if rel != "" {
@@ -586,11 +539,11 @@ func (s *Server) rangeChangesTrunk(ctx context.Context, p store.Project, st Stat
 }
 
 // rowsOfRecords convierte registros de jig en filas del Tronco, con su estado respecto al verde del tronco.
-func rowsOfRecords(st Status, recs []jigd.Record) []TrunkRow {
-	out := make([]TrunkRow, 0, len(recs))
+func rowsOfRecords(st vbase.Status, recs []jigd.Record) []vbase.TrunkRow {
+	out := make([]vbase.TrunkRow, 0, len(recs))
 	for _, rec := range recs {
-		row := TrunkRow{Tx: rec.Tx, Agent: rec.Agent, Motive: rec.Motive, Task: rec.Task, Files: rec.Files, At: rec.Time(),
-			State: st.stateOf(rec), IsTip: rec.Tx == st.Tip, IsGreen: st.Green != 0 && rec.Tx == st.Green}
+		row := vbase.TrunkRow{Tx: rec.Tx, Agent: rec.Agent, Motive: rec.Motive, Task: rec.Task, Files: rec.Files, At: rec.Time(),
+			State: st.StateOf(rec), IsTip: rec.Tx == st.Tip, IsGreen: st.Green != 0 && rec.Tx == st.Green}
 		if rec.Model != nil {
 			row.Model = *rec.Model
 		}
@@ -604,41 +557,17 @@ func rowsOfRecords(st Status, recs []jigd.Record) []TrunkRow {
 
 // ---------- la página Tronco de otro tronco ----------
 
-// TrunkLogVM es la página Tronco de un tronco distinto de principal: sus cambios, leídos de jig.
-type TrunkLogVM struct {
-	Page
-	Rows   []TrunkRow
-	NextTo uint64
-	Note   string
-	// Agent, Task y Path son los filtros puestos; Path es un archivo (jig no filtra la historia por carpeta).
-	Agent, Task, Path string
-}
-
 // trunkTaskScan es cuántos cambios se miran por página al filtrar por tarea, que jig no sabe filtrar.
 const trunkTaskScan = 500
 
-// Filtered dice si hay algún filtro puesto.
-func (vm TrunkLogVM) Filtered() bool { return vm.Agent != "" || vm.Task != "" || vm.Path != "" }
-
-// moreHref sigue por los cambios anteriores sin perder los filtros.
-func (vm TrunkLogVM) moreHref() string {
-	h := vm.Proj.TroncoHref(vm.NextTo)
-	for _, f := range []struct{ k, v string }{{"agente", vm.Agent}, {"tarea", vm.Task}, {"ruta", vm.Path}} {
-		if f.v != "" {
-			h += "&" + f.k + "=" + url.QueryEscape(f.v)
-		}
-	}
-	return h
-}
-
 // trunkLog es la lista de cambios de un tronco que no es principal. Agente, tarea y archivo se filtran con lo que da jig; el
 // texto, las etiquetas y la revisión viven en el índice de jighub, que es el de principal, y no valen aquí.
-func (s *Server) trunkLog(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, name string) {
+func (s *Server) trunkLog(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, name string) {
 	ctx, ref, ok := s.scopeTrunk(w, r, ref, name)
 	if !ok {
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "tronco", "Tronco "+name, Crumb{Label: "Tronco", Href: ref.Base() + "/tronco"}, Crumb{Label: name})
+	pg, err := s.projectPage(ctx, ref, u, "tronco", "Tronco "+name, vbase.Crumb{Label: "Tronco", Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: name})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -649,7 +578,7 @@ func (s *Server) trunkLog(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	if to == 0 || to > st.Tip {
 		to = st.Tip
 	}
-	vm := TrunkLogVM{Page: pg, Agent: strings.TrimSpace(q.Get("agente"))}
+	vm := vcodigo.TrunkLogVM{Page: pg, Agent: strings.TrimSpace(q.Get("agente"))}
 	vm.Task, vm.Path = trunkQuery(r)
 	if q.Get("q") != "" {
 		vm.Note = "La búsqueda por texto, las etiquetas y la revisión leen el índice de jighub, que es el de principal: aquí no se aplican."
@@ -676,11 +605,11 @@ func (s *Server) trunkLog(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	vm.Rows = rowsOfRecords(st, recs)
 	s.titleMotives(ctx, ref.Project.ID, motiveFields(vm.Rows, trunkMotive)...)
 	vm.MotiveRefs = s.conv.Autolinks(ctx, ref.Project.ID)
-	s.render(w, r, http.StatusOK, trunkLogPageView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.TrunkLogPageView(vm))
 }
 
 // trunkRecords es una página de cambios hasta @to con los filtros de vm, y desde qué @N sigue la siguiente (0: no hay más).
-func (s *Server) trunkRecords(ctx context.Context, p store.Project, vm TrunkLogVM, to uint64) ([]jigd.Record, uint64, error) {
+func (s *Server) trunkRecords(ctx context.Context, p store.Project, vm vcodigo.TrunkLogVM, to uint64) ([]jigd.Record, uint64, error) {
 	var recs []jigd.Record
 	limit, more := trunkPageSize+1, false
 	if !vm.Filtered() {
@@ -713,31 +642,11 @@ func (s *Server) trunkRecords(ctx context.Context, p store.Project, vm TrunkLogV
 	return recs, next, nil
 }
 
-// logRows son las filas de la lista con el enlace de cada cambio apuntando a lo que cambió (`tronco@N-1..N`).
-func (vm TrunkLogVM) logRows() []ui.TrunkRowProps {
-	rows := trunkRows(vm.Proj.Base(), vm.Rows, TrunkExtra{Refs: vm.MotiveRefs})
-	for i := range rows {
-		rows[i].Href = vm.Proj.TxHref(uint64(rows[i].Tx))
-	}
-	return rows
-}
-
-// compareRows son las filas de «Cambios incluidos» de una comparación, con el enlace de cada cambio propio del tronco.
-func compareRows(vm CompareVM) []ui.TrunkRowProps {
-	rows := trunkRows(vm.Base, vm.Changes, TrunkExtra{Refs: vm.MotiveRefs})
-	if vm.Proj.Trunk != "" {
-		for i := range rows {
-			rows[i].Href = vm.Proj.TxHref(uint64(rows[i].Tx))
-		}
-	}
-	return rows
-}
-
 // ---------- ir a un @N ----------
 
 // goRef lleva a lo escrito en el formulario «Ir a otro cambio» (acepta «@35», «35», «v1@35», «punta», «v1@tip» y un marcador como
 // «@produccion» o «v1.4»), conservando la ruta si existe ahí. `?tronco=` dice en qué tronco se escribe un «@35» o un marcador.
-func (s *Server) goRef(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) goRef(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	q := r.URL.Query()
 	rel, _ := cleanPath(q.Get("ruta"))
 	trunk, n, tip, ok := parseTxRef(q.Get("ref"), trunkParam(q.Get("tronco")))
@@ -774,7 +683,7 @@ func (s *Server) goRef(w http.ResponseWriter, r *http.Request, ref ProjectRef, u
 		s.fail(w, r, http.StatusNotFound, "Ese @"+strconv.FormatUint(n, 10)+" todavía no existe", "El tronco va en @"+strconv.FormatUint(st.Tip, 10)+".")
 		return
 	}
-	l := codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: n, AtTip: tip}
+	l := vbase.CodeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: n, AtTip: tip}
 	for rel != "" {
 		info, err := s.jd.Cat(ctx, ref.Project.JigdProject, n, rel)
 		if err == nil {
@@ -785,15 +694,7 @@ func (s *Server) goRef(w http.ResponseWriter, r *http.Request, ref ProjectRef, u
 			}
 			return
 		}
-		rel = parentDir(rel) // si la ruta no existía en ese @N se sube hasta una carpeta que sí
+		rel = vcodigo.ParentDir(rel) // si la ruta no existía en ese @N se sube hasta una carpeta que sí
 	}
 	http.Redirect(w, r, l.Tree(""), http.StatusSeeOther)
-}
-
-func parentDir(rel string) string {
-	i := strings.LastIndex(rel, "/")
-	if i < 0 {
-		return ""
-	}
-	return rel[:i]
 }

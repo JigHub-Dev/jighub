@@ -40,7 +40,7 @@ Un token sin lista de proyectos solo lo emite o lo rota quien tiene, en cada pro
 
 El SSO y los dos pasos rigen **cada vez que se usa** un acceso de un agente de organización: un token, una aplicación autorizada, una sesión de `jig` o una política de identidad de CI (esta vuelve a valer si alguien que cumple la renueva). Al encender una exigencia, lo abierto antes deja de entrar en tu organización, sin que tengas que hacer nada; lo mismo con lo que se emitió antes de que el agente tuviera acceso a ella, y con lo que emitió o aprobó un miembro que hoy no tiene dos pasos ni passkey. Para volver a entrar se emite un token nuevo o se aprueba otra vez la sesión, que pasan por lo que exiges. En las demás organizaciones todo sigue igual. Los agentes de una persona van aparte: a esos se les exige en cada petición a través de ella.
 
-`jig` recibe credenciales de 5 minutos: una ya entregada sigue sirviendo hasta que caduca, y la siguiente ya sale recortada.
+`jig` recibe credenciales de 5 minutos: la ya entregada se corta en segundos ([qué se corta al momento](#rotar-y-revocar)) y la siguiente ya sale recortada.
 
 La pestaña **Seguridad** de la organización los lista en **Accesos de agente que no cumplen**, y al encender la exigencia te lleva allí. Se ve el agente, su responsable, quién lo emitió o aprobó si es miembro y la última vez que se usó; del acceso de un agente de otra organización no se ve ni el nombre.
 
@@ -51,7 +51,7 @@ Si apagas la exigencia vuelven a entrar. **Quitar acceso** (o **Quitar el acceso
 
 ## Todo lo que alcanza tu organización (dueños)
 
-En Seguridad, **Tokens y sesiones que alcanzan la organización** lista los tokens, las sesiones de aplicación y las políticas de CI vivos que llegan a ella, de personas y de agentes, con sus permisos, los proyectos tuyos de su lista, cuándo se dieron y cuándo se usaron. El nombre solo se ve en los de agentes de la organización y en los tuyos; de otras organizaciones no sale nada. **Quitar acceso** corta solo en la tuya y no se deshace: en las demás sigue igual y se avisa por correo a quien lo dio. La cuenta puede crear otro. Por programa: `jh accesos tokens <org>` y `jh accesos quitar-token <org> <id>`, `GET /api/v1/orgs/{org}/token-access` y `DELETE …/token-access/{id}`, y por MCP `org_token_access` y `remove_org_token_access`; piden `org.access.review` marcado, y quitar lo hace una persona.
+En Seguridad, **Tokens y sesiones que alcanzan la organización** lista los tokens, las sesiones de aplicación y las políticas de CI vivos que llegan a ella, de personas y de agentes, con sus permisos, los proyectos tuyos de su lista, cuándo se dieron y cuándo se usaron. El nombre solo se ve en los de agentes de la organización y en los tuyos; de otras organizaciones no sale nada. **Quitar acceso** corta solo en la tuya y no se deshace: en las demás sigue igual y se avisa por correo a quien lo dio. Lo que `jig` ya tenía no se corta por organización: a un agente se le cortan en segundos todas sus credenciales de `jig` (con lo que le quede saca otras) y a una persona le caducan solas en 5 minutos como mucho. La cuenta puede crear otro. Por programa: `jh accesos tokens <org>` y `jh accesos quitar-token <org> <id>`, `GET /api/v1/orgs/{org}/token-access` y `DELETE …/token-access/{id}`, y por MCP `org_token_access` y `remove_org_token_access`; piden `org.access.review` marcado, y quitar lo hace una persona.
 
 ### Aprobación antes de entrar
 
@@ -66,6 +66,34 @@ En la misma página un dueño puede poner hasta qué rol llegan los agentes en l
 Rotar crea otro con los mismos permisos y proyectos. Dura lo mismo que el anterior, nunca más: si era de 7 días, el nuevo vale 7. El anterior sigue valiendo como mucho 24 horas, para que lo cambies sin cortar nada. Si se filtró, no lo rotes: revócalo, que deja de valer al instante. Desactivar un agente revoca sus tokens.
 
 Un token también puede cambiar **su propio** secreto, sin pedir permiso: `jh token rotar` o `POST /api/v1/user/token/rotate`. Es el mismo token con otra cadena: mismos permisos, proyectos y emisor, y vence cuando vencía, así que no sirve para alargarlo. El anterior deja de valer en ese momento, sin plazo: guarda el nuevo antes de seguir. Conserva lo que tenía atado (reglas automáticas, autorización de SSO) y lo que lo frena. Por MCP no está, a propósito: el secreto acabaría en la conversación. Las sesiones con código y las aplicaciones ya se renuevan solas.
+
+**Lo que `jig` ya tenía.** `jig` trabaja con credenciales de 5 minutos. Al pausar o dar de baja una cuenta, sacar a alguien de una organización, cerrar todos los accesos de una cuenta, quitar o cambiar lo que puede un agente, o pasar un proyecto a privado, retirarlo o mandarlo a la papelera, las ya entregadas se cortan en segundos. Hasta 5 minutos pueden tardar revocar un solo token o cambiar un rol o un permiso de una persona (se cortará al momento cuando `jigd` sepa cortar solo eso), las redes permitidas, exigir la verificación en dos pasos, los topes de gasto, el horario de un agente y lo que vence por fecha. Si el `jigd` de la instalación es anterior a esta función, todo puede tardar esos 5 minutos. Un proyecto retirado en cuarentena queda además congelado en `jig` hasta que sale de ella, sin tocar las ventanas que pusiera otra persona.
+
+## Un token filtrado
+
+Si tienes delante un secreto de jighub que no debería verse (en un código, un issue, un registro, un chat), anúlalo presentándolo. No hace falta que sea tuyo ni haber entrado:
+
+- Con `jh`, por una tubería y nunca como argumento: `jh token revocar-filtrado --servidor <dirección> < archivo`.
+- Por API: `POST /api/v1/credentials/revoke` con `{"token": "…"}`, sin cabecera de autorización.
+- Por MCP: la herramienta `revoke_leaked_token`.
+
+Vale para tokens personales y de agente (`jh_pat_`, `jh_agt_`), autorizaciones de aplicaciones y máquinas (`jh_oat_`, `jh_ort_`), tokens de SCIM (`jh_scim_`), secretos de aplicación (`jh_ocs_`) y enlaces de invitación (`jh_inv_`). Los códigos de un solo uso (`jh_oac_`, `jh_dvc_`) caducan solos en minutos.
+
+Deja de valer en ese momento y no se deshace. La respuesta es la misma valiera o no: no dice de quién es ni si existía. Quien responde por él (su titular, la persona responsable del agente o, si es de una organización, sus dueñas) recibe un aviso de seguridad. Hay 10 intentos por minuto y dirección. Si se anula el secreto vigente de una aplicación, genera otro en sus ajustes.
+
+## Si jighub ve uno escrito
+
+Cuando el secreto de una credencial que todavía vale aparece en el código de un proyecto (con la [revisión de claves](/ayuda/claves-filtradas) encendida) o en un issue, una propuesta, una discusión o un comentario, quien responde por ella recibe un aviso de seguridad. La credencial **no se anula sola**.
+
+- En [Secretos a la vista](/ajustes/hallados) se listan las que siguen valiendo, con un botón para anular cada una: las tuyas, las de tus agentes y las de las organizaciones que posees.
+- Con `jh`: `jh token hallados` y `jh token anular-hallado <id>`. Por API: `GET /api/v1/user/leaked-tokens` y `POST /api/v1/user/leaked-tokens/{id}/revoke`. Por MCP: `my_exposed_tokens` y `revoke_exposed_token`. Con un token piden `account.sessions`; las de una organización (SCIM, aplicaciones, enlaces) piden además `org.security.read` para verse y se anulan desde la web.
+- El sitio solo se nombra si puedes leer ese proyecto.
+- jighub guarda la huella del secreto y dónde se vio, nunca el secreto. Sale como mucho un aviso al día por credencial.
+
+## Desde dónde y cuándo se usó
+
+- Sesiones, tokens y aplicaciones autorizadas, tuyos y de tus agentes: [Ajustes, Sesiones](/ajustes/sesiones), `jh sesiones` o `GET /api/v1/user/sessions`.
+- Tokens de SCIM de tus organizaciones y secretos de cliente de tus aplicaciones: en la página de cada uno, `jh token usos`, `GET /api/v1/user/credential-uses` o la herramienta `my_credential_uses` (las de una organización piden `org.security.read`). El uso de un secreto de aplicación se anota desde que existe este dato: «sin uso anotado» no quiere decir que no se usara antes.
 
 ## Aviso de caducidad
 

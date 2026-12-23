@@ -19,6 +19,10 @@ func TestCompletarConElTabulador(t *testing.T) {
 	if code, _, _ := correr(t.TempDir(), "completar", "tcsh"); code != salidaUso {
 		t.Errorf("otro intérprete: %d", code)
 	}
+	// La ayuda dice la forma que sí carga en el bash 3.2 de macOS.
+	if _, ayuda, _ := correr(t.TempDir(), "ayuda", "completar"); !strings.Contains(ayuda, `eval "$(`+terminalid.Nombre+` completar bash)"`) {
+		t.Errorf("ayuda: %s", ayuda)
+	}
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("sin bash")

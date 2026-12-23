@@ -1,0 +1,44 @@
+package vcuentas
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ OrgDeletionPage(vm OrgDeletionVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@vbase.OrgHeader(vm.OrgVM, "Borrar", "Solo se borra una organización sin proyectos.")
+			if len(vm.Left) > 0 {
+				<section class="seccion" aria-labelledby="falta-t">
+					<h2 id="falta-t">Todavía no se puede borrar</h2>
+					<ul>
+						for _, line := range vm.Left {
+							<li>{ line }</li>
+						}
+					</ul>
+				</section>
+			} else {
+				<section class="seccion" aria-labelledby="bo-t">
+					<h2 id="bo-t">Borrar { vm.Org.Slug }</h2>
+					<div class="zona-peligro">
+						<p>
+							<strong>Se pierde:</strong> sus miembros, equipos, invitaciones, webhooks, dominios, inicio de sesión único, tableros, colecciones y ajustes.
+							<strong>No se puede deshacer.</strong>
+						</p>
+						<p>
+							<strong>Queda:</strong> la auditoría, y el nombre <span class="mono">{ vm.Org.Slug }</span> reservado. Antes puedes
+							<a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/exportar.json") } hx-boost="false">descargar sus datos</a>.
+						</p>
+						@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/borrar", Attrs: templ.Attributes{"hx-boost": "false"}}) {
+							@ui.Field(ui.FieldProps{ID: "bo-conf", Label: "Escribe " + vm.Org.Slug + " para confirmar"}) {
+								<input class="entrada mono" id="bo-conf" name="confirmar" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required/>
+							}
+							<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar la organización", Icon: "trash-2", Type: "submit"})</div>
+						}
+					</div>
+				</section>
+			}
+		</div>
+	}
+}

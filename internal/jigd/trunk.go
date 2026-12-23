@@ -2,6 +2,7 @@ package jigd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -35,8 +36,10 @@ type TrunkInfo struct {
 	// son nil si nunca se cierra solo, y ClosesAtMs también mientras una carpeta trabaja en él.
 	IdleCloseMs *int64 `json:"idle_close_ms"`
 	ClosesAtMs  *int64 `json:"closes_at_ms"`
-	// PendingGraft es lo que aún no ha injertado en su tronco de origen (nil solo en `principal`).
+	// PendingGraft es lo que aún no ha injertado en su tronco de origen (nil en `principal` y con PendingUnknown).
 	PendingGraft *PendingGraft `json:"pending_graft"`
+	// PendingUnknown: jig no puede decirlo porque el tronco de origen falta o está roto (`pending_graft: null`).
+	PendingUnknown bool `json:"-"`
 	// GraftedChanges dice dónde se injertó cada cambio suyo.
 	GraftedChanges []GraftedChange `json:"grafted_changes"`
 }
@@ -57,7 +60,7 @@ func (r TrunksResult) Find(name string) (TrunkInfo, bool) {
 	return TrunkInfo{}, false
 }
 
-// PendingCount es cuántos cambios faltan por injertar en su origen (0 en `principal`).
+// PendingCount es cuántos cambios faltan por injertar en su origen (0 en `principal` y si no se sabe).
 func (t TrunkInfo) PendingCount() uint64 {
 	if t.PendingGraft == nil {
 		return 0
@@ -103,7 +106,8 @@ type TrunksResult struct {
 }
 
 // Trunks lista los troncos del proyecto, cada uno con su cierre por inactividad, lo que le falta por injertar y adónde se injertó
-// cada cambio suyo. Una fila sin `pending_graft` es de un jigd viejo: da el mensaje de versión.
+// cada cambio suyo. Una fila sin `pending_graft` es de un jigd viejo: da el mensaje de versión. Con la clave en `null`, jig no
+// sabe qué le falta a ese tronco (PendingUnknown) y la lista vale.
 //
 // La fila de `principal` no trae `grafted_changes`: jig solo los dice en el detalle del tronco que se pide con `name`, como
 // `grafted_to` al nivel de la respuesta. Se pide siempre y se deja en su fila; sin ellos, lo llevado de `principal` a una versión
@@ -113,14 +117,25 @@ func (c *Client) Trunks(ctx context.Context, project string) (TrunksResult, erro
 		TrunksResult
 		PrincipalGrafts []GraftedChange `json:"grafted_to"`
 	}
-	if err := c.Call(ctx, "trunks", map[string]any{"project": project, "name": Principal}, &out); err != nil {
+	// Las filas también sin tipo: una clave ausente y una en `null` se leen igual en la estructura.
+	var rows struct {
+		Trunks []map[string]json.RawMessage `json:"trunks"`
+	}
+	var raw json.RawMessage
+	if err := c.Call(ctx, "trunks", map[string]any{"project": project, "name": Principal}, &raw); err != nil {
 		return TrunksResult{}, err
+	}
+	if err := errors.Join(json.Unmarshal(raw, &out), json.Unmarshal(raw, &rows)); err != nil {
+		return TrunksResult{}, fmt.Errorf("jigd trunks: respuesta ilegible: %w", err)
 	}
 	for i, t := range out.Trunks {
 		if t.Name == Principal {
 			out.Trunks[i].GraftedChanges = out.PrincipalGrafts
 		} else if t.PendingGraft == nil {
-			return TrunksResult{}, outdatedErr("trunks", "`trunks` no dice lo que le falta por injertar a cada tronco")
+			if _, said := rows.Trunks[i]["pending_graft"]; !said {
+				return TrunksResult{}, outdatedErr("trunks", "`trunks` no dice lo que le falta por injertar a cada tronco")
+			}
+			out.Trunks[i].PendingUnknown = true
 		}
 	}
 	return out.TrunksResult, nil

@@ -1,0 +1,96 @@
+package vrevision
+
+import (
+	"strconv"
+
+	"jighub/internal/presupuesto"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ TokenBudgetSection(vm vbase.TokenUsageVM) {
+	<section class="seccion" id="presupuesto" aria-labelledby="presupuesto-t">
+		<h2 id="presupuesto-t">Presupuesto</h2>
+		<p>Cerca del tope se avisa. Al llegar, los agentes quedan frenados: no toman tareas, no proponen, no entran cambios ni lanzan tareas; leer y preguntar siguen igual. El freno solo lo levanta una persona, aquí.</p>
+		<p class="mut">El gasto lo declara la propia máquina que gasta, así que es un freno cooperativo: no alcanza a quien no lo envía. Borrar o rebajar lo ya enviado no levanta un freno puesto. Los periodos se cuentan en UTC.</p>
+		if vm.BudgetsFailed {
+			<p class="aviso-bloque">No se pudo leer el presupuesto. Recarga la página.</p>
+		} else if len(vm.Budgets) == 0 {
+			<p>Este proyecto no tiene presupuesto.</p>
+		} else {
+			<div class="tabla-envoltura">
+				<table class="tabla">
+					<thead>
+						<tr>
+							<th scope="col">Para quién</th>
+							<th scope="col">Gastado en este periodo</th>
+							<th scope="col">Quedan</th>
+							<th scope="col">Estado</th>
+							if vm.CanBudget {
+								<th scope="col">Acciones</th>
+							}
+						</tr>
+					</thead>
+					<tbody>
+						for _, b := range vm.Budgets {
+							<tr>
+								<td>
+									if b.Agent == nil {
+										Todo el proyecto
+									} else {
+										@ui.Agent(b.Handle)
+									}
+								</td>
+								<td>
+									{ presupuesto.Count(b.Used) } de { presupuesto.Count(b.Tokens) } { presupuesto.PeriodName(b.Period) }
+									<progress class="progreso" max="100" value={ strconv.Itoa(b.Percent()) } aria-hidden="true"></progress>
+								</td>
+								<td>{ presupuesto.Count(b.Remaining()) }</td>
+								<td>
+									if b.Stopped() {
+										@ui.Pill("peligro", "frenado")
+										<p>{ b.Reason }</p>
+									} else if b.Warning() {
+										@ui.Pill("aviso", "cerca del tope")
+									} else {
+										Aviso al { strconv.Itoa(b.WarnPercent) } %
+									}
+								</td>
+								if vm.CanBudget {
+									<td>
+										if b.Stopped() {
+											<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/gasto/presupuesto/" + b.ID.String() + "/levantar") }>
+												@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Levantar el freno", Type: "submit"})
+											</form>
+										}
+										<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/gasto/presupuesto/" + b.ID.String() + "/quitar") }>
+											@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar", Type: "submit"})
+										</form>
+									</td>
+								}
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+		if vm.CanBudget {
+			<h3>Poner o cambiar un presupuesto</h3>
+			<p class="mut">Uno para todo el proyecto y, si quieres, uno por agente. Guardar otro para el mismo lo cambia; subirlo no levanta un freno puesto. Al levantarlo sin haber subido el presupuesto, lo gastado hasta ese momento deja de contar en ese periodo.</p>
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Proj.Base() + "/gasto/presupuesto") } novalidate>
+				@ui.TextInput(ui.FieldProps{ID: "presu-agente", Name: "agente", Label: "Agente", Optional: true, Hint: "Vacío: todo el proyecto."})
+				<label for="presu-periodo">Periodo</label>
+				<select class="entrada" id="presu-periodo" name="periodo">
+					<option value="day">Por día</option>
+					<option value="week">Por semana</option>
+					<option value="month" selected>Por mes</option>
+				</select>
+				@ui.TextInput(ui.FieldProps{ID: "presu-tokens", Name: "tokens", Label: "Tokens", Required: true, Hint: "Cuentan entrada, salida y caché leída y escrita."})
+				@ui.TextInput(ui.FieldProps{ID: "presu-aviso", Name: "aviso", Label: "Avisar al llegar a este porcentaje", Type: "number", Value: strconv.Itoa(presupuesto.DefaultWarn), Optional: true})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar presupuesto", Type: "submit"})
+				</div>
+			</form>
+		}
+	</section>
+}

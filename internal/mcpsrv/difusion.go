@@ -16,7 +16,7 @@ type outreachInput struct {
 func registerOutreach(srv *mcp.Server, s *session) {
 	add(srv, "project_badges", "Insignias y feeds", "Las insignias para el README de un proyecto público (verde, última versión, tareas para empezar) con el markdown para pegar, y las direcciones de sus feeds Atom.", true, s.projectBadges)
 	add(srv, "published_badges", "Insignias publicadas", "Si las insignias de cobertura, propuestas abiertas y verde están publicadas, con su markdown. Pide project.land.", true, s.publishedBadges)
-	add(srv, "retire_badge", "Retirar una insignia", "Deja de servir una insignia publicada (cobertura, propuestas o verde). Publicarla es de una persona. Pide project.settings. Retírala solo si te lo pidieron.", false, s.retireBadge)
+	add(srv, "retire_badge", "Retirar una insignia", "Deja de servir una insignia publicada (cobertura, propuestas o verde), o anula la clave de insignias (badge clave). Publicar y crear la clave es de una persona. Pide project.settings. Retírala solo si te lo pidieron.", false, s.retireBadge)
 }
 
 func (s *session) projectBadges(ctx context.Context, in outreachInput) (string, error) {

@@ -17,17 +17,14 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // «Preguntas» (/preguntas): lo que esperan los agentes en todos los proyectos de quien mira, para contestarlo de corrido
 // (docs/diseno/PREGUNTAS-DE-AGENTES.md). Solo sale lo que esa persona puede contestar, y cada respuesta entra por la ruta de
 // su proyecto (questionAnswer), con los mismos permisos. Con «Contestar varias» (?varias=1) se envían juntas a POST /preguntas,
 // que comprueba una por una lo mismo que la ruta del proyecto.
-
-const (
-	allQuestionsPath = "/preguntas"
-	allQuestionsMax  = 50
-)
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
@@ -36,49 +33,22 @@ func init() {
 	})
 }
 
-// AllQuestionsVM es el dato de la página: primero las de tus agentes; después, las de otros donde gestionas issues.
-type AllQuestionsVM struct {
-	Page
-	Mine, Others []AllQuestionRow
-	Proceeded    []AllQuestionRow // siguieron sin respuesta y nadie lo ha mirado
-	More         bool             // hay más de las que se enseñan
-	Batch        bool             // contestar varias con un solo envío
-}
-
-// Answerable son las que quien mira puede contestar, las suyas primero.
-func (vm AllQuestionsVM) Answerable() []AllQuestionRow {
-	var out []AllQuestionRow
-	for _, q := range slices.Concat(vm.Mine, vm.Others) {
-		if q.CanAnswer {
-			out = append(out, q)
-		}
-	}
-	return out
-}
-
-// AllQuestionRow es una pregunta con el proyecto del que viene.
-type AllQuestionRow struct {
-	QuestionRow
-	Project   string // organización/proyecto
-	ProjectID uuid.UUID
-}
-
 func (s *Server) allQuestionsPage(w http.ResponseWriter, r *http.Request, u store.User) {
-	pg := s.pageFor(w, r, u, "Preguntas", "preguntas", Crumb{Label: "Preguntas"})
+	pg := s.pageFor(w, r, u, "Preguntas", "preguntas", vbase.Crumb{Label: "Preguntas"})
 	if kind, text := s.takeFlash(w, r); text != "" {
 		pg.Flash, pg.FlashKind = text, kind
 	}
-	vm := AllQuestionsVM{Page: pg, Batch: r.URL.Query().Get("varias") == "1"}
+	vm := vtrabajo.AllQuestionsVM{Page: pg, Batch: r.URL.Query().Get("varias") == "1"}
 	if err := s.loadAllQuestions(r.Context(), &u, &vm); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las preguntas", err.Error())
 		return
 	}
-	s.render(w, r, http.StatusOK, allQuestionsView(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.AllQuestionsView(vm))
 }
 
 // loadAllQuestions llena vm. Los permisos se miran solo en los proyectos que tienen algo, antes de cortar la lista: lo de un
 // proyecto ajeno no ocupa sitio.
-func (s *Server) loadAllQuestions(ctx context.Context, u *store.User, vm *AllQuestionsVM) error {
+func (s *Server) loadAllQuestions(ctx context.Context, u *store.User, vm *vtrabajo.AllQuestionsVM) error {
 	projects, ids := s.visibleProjects(ctx, u)
 	if len(ids) == 0 {
 		return nil
@@ -100,7 +70,7 @@ func (s *Server) loadAllQuestions(ctx context.Context, u *store.User, vm *AllQue
 	if len(busy) == 0 {
 		return nil
 	}
-	refs := map[uuid.UUID]ProjectRef{}
+	refs := map[uuid.UUID]vbase.ProjectRef{}
 	var member, manages []uuid.UUID
 	managed := map[uuid.UUID]bool{}
 	for _, p := range projects {
@@ -111,7 +81,7 @@ func (s *Server) loadAllQuestions(ctx context.Context, u *store.User, vm *AllQue
 		if err != nil {
 			return err
 		}
-		ref := ProjectRef{Org: org, Project: p}
+		ref := vbase.ProjectRef{Org: org, Project: p}
 		refs[p.ID] = ref
 		member = append(member, p.ID)
 		if s.can(ctx, u, authz.ProjectLand, ref) {
@@ -122,18 +92,18 @@ func (s *Server) loadAllQuestions(ctx context.Context, u *store.User, vm *AllQue
 	if len(member) == 0 {
 		return nil
 	}
-	row := func(project uuid.UUID, q issues.Question) AllQuestionRow {
+	row := func(project uuid.UUID, q issues.Question) vtrabajo.AllQuestionRow {
 		ref := refs[project]
-		return AllQuestionRow{Project: ref.Org.Slug + "/" + ref.Project.Slug, ProjectID: project, QuestionRow: QuestionRow{Question: q,
+		return vtrabajo.AllQuestionRow{Project: ref.Org.Slug + "/" + ref.Project.Slug, ProjectID: project, QuestionRow: vbase.QuestionRow{Question: q,
 			CanAnswer: s.answerer(ctx, ref, u, q.Owner, managed[project]).CanAnswer(q)}}
 	}
 	rows, err := s.q.QuestionsWaitingAcross(ctx, store.QuestionsWaitingAcrossParams{UserID: u.ID, Projects: member, Manages: manages,
-		Now: now, MaxRows: allQuestionsMax + 1})
+		Now: now, MaxRows: vtrabajo.AllQuestionsMax + 1})
 	if err != nil {
 		return err
 	}
-	vm.More = len(rows) > allQuestionsMax
-	for _, x := range rows[:min(len(rows), allQuestionsMax)] {
+	vm.More = len(rows) > vtrabajo.AllQuestionsMax
+	for _, x := range rows[:min(len(rows), vtrabajo.AllQuestionsMax)] {
 		q := issues.Question{ID: x.ID, Agent: x.Agent, Text: x.Question, Options: x.Options, Issue: int(x.Number), Path: x.Path,
 			Blocked: x.Blocked, Hidden: x.Hidden, State: issues.QuestionWaiting, Owner: x.Owner, CreatedAt: x.CreatedAt.Time,
 			ExpiresAt: x.ExpiresAt.Time, IfNoAnswer: x.Fallback}
@@ -144,7 +114,7 @@ func (s *Server) loadAllQuestions(ctx context.Context, u *store.User, vm *AllQue
 		}
 	}
 	gone, err := s.q.QuestionsProceededAcross(ctx, store.QuestionsProceededAcrossParams{UserID: u.ID, Projects: member, Manages: manages,
-		Since: since, MaxRows: allQuestionsMax})
+		Since: since, MaxRows: vtrabajo.AllQuestionsMax})
 	if err != nil {
 		return err
 	}
@@ -158,8 +128,8 @@ func (s *Server) loadAllQuestions(ctx context.Context, u *store.User, vm *AllQue
 
 // batchItem es una respuesta del envío conjunto, ya con su proyecto.
 type batchItem struct {
-	ref    ProjectRef
-	id     uuid.UUID
+	ref    vbase.ProjectRef
+	Id     uuid.UUID `json:"-"`
 	option int
 	text   string
 }
@@ -183,7 +153,7 @@ func (s *Server) allQuestionsAnswer(w http.ResponseWriter, r *http.Request, u st
 	orgs := map[uuid.UUID]store.Organization{}
 	left := 0 // las que no se pudieron
 	asked := r.PostForm["q"]
-	for _, raw := range asked[:min(len(asked), allQuestionsMax)] {
+	for _, raw := range asked[:min(len(asked), vtrabajo.AllQuestionsMax)] {
 		option, _ := strconv.Atoi(r.PostForm.Get("opcion-" + raw))
 		text := r.PostForm.Get("respuesta-" + raw)
 		if option == 0 && strings.TrimSpace(text) == "" {
@@ -207,7 +177,7 @@ func (s *Server) allQuestionsAnswer(w http.ResponseWriter, r *http.Request, u st
 			}
 			orgs[p.OrgID] = org
 		}
-		items = append(items, batchItem{ref: ProjectRef{Org: org, Project: p}, id: id, option: option, text: text})
+		items = append(items, batchItem{ref: vbase.ProjectRef{Org: org, Project: p}, Id: id, option: option, text: text})
 	}
 	done := 0
 	for _, it := range items {
@@ -216,10 +186,10 @@ func (s *Server) allQuestionsAnswer(w http.ResponseWriter, r *http.Request, u st
 			continue
 		}
 		p := convProject(it.ref)
-		q, err := s.issues.Question(ctx, p, it.id)
+		q, err := s.issues.Question(ctx, p, it.Id)
 		if err == nil {
 			a := s.answerer(ctx, it.ref, &u, q.Owner, s.can(ctx, &u, authz.ProjectLand, it.ref))
-			err = s.issues.AnswerQuestion(ctx, p, it.id, a, it.option, it.text)
+			err = s.issues.AnswerQuestion(ctx, p, it.Id, a, it.option, it.text)
 		}
 		switch {
 		case err == nil:
@@ -242,12 +212,12 @@ func (s *Server) allQuestionsAnswer(w http.ResponseWriter, r *http.Request, u st
 		s.avisoSet(w, "aviso", "Respuestas enviadas: "+strconv.Itoa(done)+". Sin enviar: "+strconv.Itoa(left)+
 			" (ya no esperaban, no puedes contestarlas o el texto era demasiado largo).")
 	}
-	http.Redirect(w, r, allQuestionsPath, http.StatusSeeOther)
+	http.Redirect(w, r, vtrabajo.AllQuestionsPath, http.StatusSeeOther)
 }
 
 // mayAnswerIn repite para el envío conjunto lo que la ruta de un proyecto comprueba antes de escribir (project, mayWrite con
 // project.comment): sección, archivado, miembro, permiso, bloqueos y límites de interacción.
-func (s *Server) mayAnswerIn(ctx context.Context, ref ProjectRef, u store.User) bool {
+func (s *Server) mayAnswerIn(ctx context.Context, ref vbase.ProjectRef, u store.User) bool {
 	p := ref.Project
 	if secciones.Off(p, secciones.Issues) || p.ArchivedAt.Valid || p.JigdDoubtMs != nil || !s.isMember(ctx, p, &u) ||
 		!s.can(ctx, &u, authz.ProjectComment, ref) {

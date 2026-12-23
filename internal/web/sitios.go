@@ -29,15 +29,16 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/sites"
 	"jighub/internal/store"
-	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
-	auditLabels["site.enable"] = "Encendió el sitio web del proyecto"
-	auditLabels["site.update"] = "Cambió el sitio web del proyecto"
-	auditLabels["site.disable"] = "Apagó el sitio web del proyecto"
-	auditLabels["site.block"] = "Apagó un sitio por administración"
-	auditLabels["site.unblock"] = "Volvió a permitir un sitio"
+	vbase.AuditLabels["site.enable"] = "Encendió el sitio web del proyecto"
+	vbase.AuditLabels["site.update"] = "Cambió el sitio web del proyecto"
+	vbase.AuditLabels["site.disable"] = "Apagó el sitio web del proyecto"
+	vbase.AuditLabels["site.block"] = "Apagó un sitio por administración"
+	vbase.AuditLabels["site.unblock"] = "Volvió a permitir un sitio"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		if s.sites == nil {
 			return
@@ -52,38 +53,8 @@ func init() {
 	})
 }
 
-type sitesOnKey struct{}
-
 func withSites(ctx context.Context, on bool) context.Context {
-	return context.WithValue(ctx, sitesOnKey{}, on)
-}
-
-func sitesOn(ctx context.Context) bool {
-	on, _ := ctx.Value(sitesOnKey{}).(bool)
-	return on
-}
-
-// withSiteTab añade «Sitio» tras «Presentación» en los ajustes, si la instalación sirve sitios.
-func withSiteTab(ctx context.Context, base string, items []ui.TabItem) []ui.TabItem {
-	if !sitesOn(ctx) {
-		return items
-	}
-	at := len(items)
-	for i, it := range items {
-		if it.Key == "presentacion" {
-			at = i + 1
-		}
-	}
-	out := append([]ui.TabItem{}, items[:at]...)
-	out = append(out, ui.TabItem{Key: "sitio", Label: "Sitio", Href: base + "/ajustes/sitio"})
-	return append(out, items[at:]...)
-}
-
-func withSitesAdminTab(ctx context.Context, items []ui.TabItem) []ui.TabItem {
-	if !sitesOn(ctx) {
-		return items
-	}
-	return append(items, ui.TabItem{Key: "sitios", Label: "Sitios", Href: "/admin/sitios"})
+	return context.WithValue(ctx, vbase.SitesOnKey{}, on)
 }
 
 // ---------- la puerta ----------
@@ -204,7 +175,7 @@ func (s *Server) siteOpen(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	s.render(w, r, http.StatusOK, sitePassPage(to))
+	s.render(w, r, http.StatusOK, vcuentas.SitePassPage(to))
 }
 
 func (s *Server) siteFail(w http.ResponseWriter, r *http.Request, err error) {
@@ -214,29 +185,16 @@ func (s *Server) siteFail(w http.ResponseWriter, r *http.Request, err error) {
 
 // ---------- ajustes del proyecto ----------
 
-// SiteSettingsVM es la pestaña «Sitio».
-type SiteSettingsVM struct {
-	ProjectSettingsVM
-	On, Blocked, Withdrawn, Public, Person bool
-	BlockedReason, Folder, Mode, URL       string
-	VerifyOn, NoStatus, NoIndex            bool
-	Tip                                    uint64
-	Published                              uint64 // el @N que se sirve; 0, ninguno
-	FolderError                            string
-	Preview, PreviewURL, PreviewError      string
-	label                                  string
-}
-
-func (s *Server) siteVM(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (SiteSettingsVM, accounts.Caller, bool) {
+func (s *Server) siteVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vcuentas.SiteSettingsVM, accounts.Caller, bool) {
 	base, c, ok := s.settingsBase(w, r, ref, u, "sitio", "Sitio")
 	if !ok {
-		return SiteSettingsVM{}, c, false
+		return vcuentas.SiteSettingsVM{}, c, false
 	}
 	ctx := r.Context()
 	p := ref.Project
-	vm := SiteSettingsVM{ProjectSettingsVM: base, Mode: sites.ModeGreen, Person: c.Actor.IsHuman(), Public: p.Visibility == authz.VisPublic,
-		label: sites.Label(ref.Org.Slug, p.Slug, p.ID)}
-	vm.URL = s.siteURL(vm.label)
+	vm := vcuentas.SiteSettingsVM{ProjectSettingsVM: base, Mode: sites.ModeGreen, Person: c.Actor.IsHuman(), Public: p.Visibility == authz.VisPublic,
+		Label: sites.Label(ref.Org.Slug, p.Slug, p.ID)}
+	vm.URL = s.siteURL(vm.Label)
 	row, err := s.q.GetProjectSite(ctx, p.ID)
 	switch {
 	case err == nil:
@@ -267,7 +225,7 @@ func (s *Server) siteVM(w http.ResponseWriter, r *http.Request, ref ProjectRef, 
 	return vm, c, true
 }
 
-func (s *Server) siteSettings(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) siteSettings(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	vm, _, ok := s.siteVM(w, r, ref, u)
 	if !ok {
 		return
@@ -275,7 +233,7 @@ func (s *Server) siteSettings(w http.ResponseWriter, r *http.Request, ref Projec
 	if raw := strings.TrimPrefix(strings.TrimSpace(r.URL.Query().Get("ver")), "@"); raw != "" && vm.On {
 		vm.Preview = raw
 		n, err := strconv.ParseUint(raw, 10, 64)
-		host, fits := sites.PreviewLabel(vm.label, n)
+		host, fits := sites.PreviewLabel(vm.Label, n)
 		switch {
 		case err != nil || n == 0:
 			vm.PreviewError = "Escribe el número de un cambio, por ejemplo 12."
@@ -287,11 +245,11 @@ func (s *Server) siteSettings(w http.ResponseWriter, r *http.Request, ref Projec
 			vm.PreviewURL = s.siteURL(host)
 		}
 	}
-	s.render(w, r, http.StatusOK, siteSettingsPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.SiteSettingsPage(vm))
 }
 
 // siteSave enciende o cambia el sitio desde la web, con la sesión de una persona. Un agente lo hace por /api/v1 (api/sitios.go).
-func (s *Server) siteSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) siteSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}
@@ -313,7 +271,7 @@ func (s *Server) siteSave(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	raw := formVal(r, "carpeta")
 	refuse := func(why string) {
 		vm.Folder, vm.Mode, vm.FolderError = raw, mode, why
-		s.render(w, r, http.StatusUnprocessableEntity, siteSettingsPage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vcuentas.SiteSettingsPage(vm))
 	}
 	folder, err := sites.CleanFolder(raw)
 	if err != nil {
@@ -334,7 +292,7 @@ func (s *Server) siteSave(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		refuse(fmt.Sprintf("En @%d no hay ninguna carpeta «%s».", vm.Tip, folder))
 		return
 	}
-	_, err = s.q.SaveProjectSite(ctx, store.SaveProjectSiteParams{ProjectID: ref.Project.ID, Label: vm.label, Folder: folder, Mode: mode, EnabledBy: &u.ID})
+	_, err = s.q.SaveProjectSite(ctx, store.SaveProjectSiteParams{ProjectID: ref.Project.ID, Label: vm.Label, Folder: folder, Mode: mode, EnabledBy: &u.ID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		s.finish(w, r, to, errString("La administración de la instalación apagó este sitio: no se puede encender hasta que lo permita."), "")
 		return
@@ -356,7 +314,7 @@ func (s *Server) siteSave(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	s.finish(w, r, to, nil, done)
 }
 
-func (s *Server) siteOff(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) siteOff(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	_, c, ok := s.settingsBase(w, r, ref, u, "sitio", "Sitio")
 	if !ok {
 		return
@@ -429,20 +387,6 @@ func (s *Server) siteServing(ctx context.Context, p store.Project, folder, mode 
 
 const adminSitesPageSize = 50
 
-// AdminSiteRow es un sitio con su dirección.
-type AdminSiteRow struct {
-	store.ListProjectSitesRow
-	URL string
-}
-
-// AdminSitesVM es /admin/sitios.
-type AdminSitesVM struct {
-	Page
-	Rows []AdminSiteRow
-	N    int
-	More bool
-}
-
 func (s *Server) adminSites(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
 	n, _ := strconv.Atoi(r.URL.Query().Get("pagina"))
 	n = min(max(n, 1), 10000)
@@ -452,14 +396,14 @@ func (s *Server) adminSites(w http.ResponseWriter, r *http.Request, u store.User
 		s.adminFail(w, r, err)
 		return
 	}
-	vm := AdminSitesVM{Page: s.adminPage(w, r, u, "Sitios web", "Sitios web"), N: n}
+	vm := vcuentas.AdminSitesVM{Page: s.adminPage(w, r, u, "Sitios web", "Sitios web"), N: n}
 	if len(rows) > adminSitesPageSize {
 		vm.More, rows = true, rows[:adminSitesPageSize]
 	}
 	for _, row := range rows {
-		vm.Rows = append(vm.Rows, AdminSiteRow{ListProjectSitesRow: row, URL: s.siteURL(row.Label)})
+		vm.Rows = append(vm.Rows, vcuentas.AdminSiteRow{ListProjectSitesRow: row, URL: s.siteURL(row.Label)})
 	}
-	s.render(w, r, http.StatusOK, adminSitesPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.AdminSitesPage(vm))
 }
 
 // adminSiteProject lee el proyecto de {id} para que una persona de la administración (adminOnly ya lo comprobó) actúe sobre

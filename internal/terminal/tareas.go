@@ -35,8 +35,8 @@ func ordenesTareas() []orden {
 			ayuda: "Repite una ejecución: mismo @N y parámetros. Si la definición cambió desde entonces, no. Pide project.land."},
 		{ruta: "tarea cancelar", args: "<org/proyecto> <id>", n: 2, hacer: (*peticion).tareaCancelar,
 			ayuda: "Pide parar una ejecución que lanzaste tú. Pide project.land."},
-		{ruta: "tarea borrar", args: "<org/proyecto> <id>", n: 2, hacer: (*peticion).tareaBorrar,
-			ayuda: "Borra una ejecución terminada, con su registro y sus archivos. No vuelve: solo una persona que administra el proyecto."},
+		{ruta: "tarea borrar", args: "<org/proyecto> <id>", opts: "[--confirmar]", n: 2, marcas: []string{"confirmar"}, hacer: (*peticion).tareaBorrar,
+			ayuda: "Borra una ejecución terminada, con su registro y sus archivos. No vuelve: solo una persona que administra el proyecto.\nSin --confirmar no borra nada."},
 		{ruta: "tarea ejecuciones", args: "<org/proyecto>", opts: "[--tarea T] [--estado E] [--quien CUENTA] [--cambio @N] [--salio C] " + optPagina, n: 1,
 			valores: append([]string{"tarea", "estado", "quien", "cambio", "salio"}, paginadas...), hacer: (*peticion).tareaEjecuciones,
 			ayuda: "Las últimas ejecuciones de las tareas en runners. Se pueden acotar por tarea, estado (queued, running, ok, failed, canceled,\nexpired, lost), quién la lanzó, @N y cómo salió (--salio auto, manual, repeat, land, green, release o schedule). Solo miembros\ndel proyecto."},
@@ -103,7 +103,11 @@ func (p *peticion) tareaBorrar() error {
 	if err != nil {
 		return err
 	}
-	return hecho(p, http.MethodDelete, ruta, nil, nil, func(struct{}) { p.di("Borrada.") })
+	q := url.Values{}
+	if p.marcas["confirmar"] {
+		q.Set("confirm", "true")
+	}
+	return hecho(p, http.MethodDelete, ruta, q, nil, func(struct{}) { p.di("Borrada.") })
 }
 
 func (p *peticion) tareaEjecuciones() error {

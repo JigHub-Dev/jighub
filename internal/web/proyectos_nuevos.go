@@ -20,6 +20,8 @@ import (
 	"jighub/internal/onboarding"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Crear, primeros pasos, archivar y borrar (docs/PROYECTOS.md). El trabajo está en internal/onboarding; aquí solo
@@ -39,6 +41,9 @@ func (s *Server) SetOnboarding(o *onboarding.Service) {
 	o.Quota, o.Space, o.Daily = s.quota, s.space, s.accounts.Daily
 	o.OpenOwnSpace = s.accounts.OpenOwnSpace
 	o.Copier = s.copier()
+	if s.jd != nil {
+		o.Secrets = s.claves
+	}
 	o.RemoveFiles = s.removeProjectFiles
 	o.Purged = s.conv.Purged // un proyecto borrado no vuelve al restaurar
 	o.SweepFiles = func(ctx context.Context) {
@@ -48,6 +53,7 @@ func (s *Server) SetOnboarding(o *onboarding.Service) {
 	o.ConfirmClosed = s.accounts.ConfirmClosed
 	o.Remote = s.cfg.JigdRemoteURL()
 	s.onb = o
+	o.OnPushPaused = s.bridge.PushMirrorPaused
 	s.api.SetTemplates(o)
 }
 
@@ -72,27 +78,8 @@ func (s *Server) registerProyectosNuevos(g, p *http.ServeMux) {
 
 // ---------- formularios ----------
 
-// OrgChoice es un dueño posible de un proyecto nuevo: el espacio propio o una organización.
-type OrgChoice struct {
-	Slug, Name string
-	Selected   bool
-}
-
-// NewProjectVM es el formulario «Nuevo proyecto». Val trae los valores que el formulario ya tenía (si falló).
-type NewProjectVM struct {
-	Page
-	Orgs      []OrgChoice
-	Val       map[string]string
-	Checked   map[string]bool
-	Vis       []VisOpt
-	Templates []onboarding.Template
-	Lic       []onboarding.License
-	Error     string
-	CanUpload bool // jig está abierto por red: se ofrece «Voy a subir un repositorio que ya tengo»
-}
-
-func visOptions(selected string) []VisOpt {
-	out := []VisOpt{
+func visOptions(selected string) []vbase.VisOpt {
+	out := []vbase.VisOpt{
 		{Value: authz.VisPrivate, Label: "Privado", Hint: "Solo quien tenga acceso al proyecto. Es lo más seguro para empezar."},
 		{Value: authz.VisInternal, Label: "Interno", Hint: "Toda la organización lo lee."},
 		{Value: authz.VisPublic, Label: "Público", Hint: "Cualquiera lo lee, también sin cuenta. En una organización, solo si es pública."},
@@ -104,7 +91,7 @@ func visOptions(selected string) []VisOpt {
 }
 
 // newProjectVis añade a «Público» el enlace para hacer pública la organización elegida, si es privada.
-func (s *Server) newProjectVis(ctx context.Context, u store.User, orgs []OrgChoice, selected string) []VisOpt {
+func (s *Server) newProjectVis(ctx context.Context, u store.User, orgs []vbase.OrgChoice, selected string) []vbase.VisOpt {
 	out := visOptions(selected)
 	for _, o := range orgs {
 		if o.Selected {
@@ -127,8 +114,8 @@ func (s *Server) newProjectVis(ctx context.Context, u store.User, orgs []OrgChoi
 	return out
 }
 
-func (s *Server) orgChoices(ctx context.Context, u store.User, want string) []OrgChoice {
-	var out []OrgChoice
+func (s *Server) orgChoices(ctx context.Context, u store.User, want string) []vbase.OrgChoice {
+	var out []vbase.OrgChoice
 	orgs := s.derivableOrgs(ctx, u)
 	// El espacio propio va primero y es el dueño por omisión.
 	own := slices.IndexFunc(orgs, func(o store.Organization) bool { return s.isOwnSpace(ctx, u, o.ID) })
@@ -147,7 +134,7 @@ func (s *Server) orgChoices(ctx context.Context, u store.User, want string) []Or
 		if i == 0 && own >= 0 {
 			name = o.Slug + " (tú)"
 		}
-		out = append(out, OrgChoice{Slug: o.Slug, Name: name, Selected: i == pick})
+		out = append(out, vbase.OrgChoice{Slug: o.Slug, Name: name, Selected: i == pick})
 	}
 	return out
 }
@@ -215,12 +202,12 @@ func (s *Server) newProjectForm(w http.ResponseWriter, r *http.Request, u store.
 	}
 	orgs := s.orgChoices(r.Context(), u, r.URL.Query().Get("org"))
 	remote := s.cfg.JigdRemoteURL() != ""
-	vm := NewProjectVM{Orgs: orgs, Val: map[string]string{"visibilidad": s.proposedFor(r.Context(), orgs), "plantilla": onboarding.TemplateEmpty},
+	vm := vcodigo.NewProjectVM{Orgs: orgs, Val: map[string]string{"visibilidad": s.proposedFor(r.Context(), orgs), "plantilla": onboarding.TemplateEmpty},
 		Checked: map[string]bool{"subir_repo": remote, "readme": true, "gitignore": true, "jigtoml": s.jigFolders()}, Templates: onboarding.Templates, Lic: onboarding.Licenses,
 		CanUpload: remote}
 	vm.Vis = s.newProjectVis(r.Context(), u, vm.Orgs, vm.Val["visibilidad"])
-	vm.Page = s.pageFor(w, r, u, "Nuevo proyecto", "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Nuevo"})
-	s.render(w, r, http.StatusOK, newProjectPage(vm))
+	vm.Page = s.pageFor(w, r, u, "Nuevo proyecto", "proyectos", vbase.Crumb{Label: "Proyectos", Href: "/proyectos"}, vbase.Crumb{Label: "Nuevo"})
+	s.render(w, r, http.StatusOK, vcodigo.NewProjectPage(vm))
 }
 
 // sentToCreateOrg manda a crear la organización a quien, en la nube, todavía no tiene ninguna.
@@ -284,9 +271,9 @@ func (s *Server) newProjectPost(w http.ResponseWriter, r *http.Request, u store.
 	}
 	val["url"] = address
 	redo := func(msg string, status int) {
-		vm := NewProjectVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Checked: checked, Vis: s.newProjectVis(ctx, u, s.orgChoices(ctx, u, val["org"]), val["visibilidad"]), Templates: onboarding.Templates, Lic: onboarding.Licenses, Error: msg, CanUpload: s.cfg.JigdRemoteURL() != ""}
-		vm.Page = s.pageFor(w, r, u, "Nuevo proyecto", "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Nuevo"})
-		s.render(w, r, status, newProjectPage(vm))
+		vm := vcodigo.NewProjectVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Checked: checked, Vis: s.newProjectVis(ctx, u, s.orgChoices(ctx, u, val["org"]), val["visibilidad"]), Templates: onboarding.Templates, Lic: onboarding.Licenses, Error: msg, CanUpload: s.cfg.JigdRemoteURL() != ""}
+		vm.Page = s.pageFor(w, r, u, "Nuevo proyecto", "proyectos", vbase.Crumb{Label: "Proyectos", Href: "/proyectos"}, vbase.Crumb{Label: "Nuevo"})
+		s.render(w, r, status, vcodigo.NewProjectPage(vm))
 	}
 	if badAddress {
 		redo(badCloneAddress, http.StatusUnprocessableEntity)
@@ -322,20 +309,20 @@ func (s *Server) nameCheck(w http.ResponseWriter, r *http.Request, u store.User,
 	w.Header().Set("Cache-Control", "no-store")
 	name := strings.TrimSpace(r.URL.Query().Get("nombre"))
 	if name == "" || s.onb == nil {
-		s.render(w, r, http.StatusOK, nameStatus("", ""))
+		s.render(w, r, http.StatusOK, vbase.NameStatus("", ""))
 		return
 	}
 	org, err := s.q.GetOrgBySlug(r.Context(), r.URL.Query().Get("org"))
 	if err != nil {
-		s.render(w, r, http.StatusOK, nameStatus("", ""))
+		s.render(w, r, http.StatusOK, vbase.NameStatus("", ""))
 		return
 	}
 	if _, _, err := s.onb.CheckName(r.Context(), org, name); err != nil {
 		msg, _ := s.userMessage(err)
-		s.render(w, r, http.StatusOK, nameStatus("peligro", msg))
+		s.render(w, r, http.StatusOK, vbase.NameStatus("peligro", msg))
 		return
 	}
-	s.render(w, r, http.StatusOK, nameStatus("ok", "Ese nombre está libre."))
+	s.render(w, r, http.StatusOK, vbase.NameStatus("ok", "Ese nombre está libre."))
 }
 
 // /importar era traer un repositorio por su dirección: ahora es «Nuevo proyecto», que enseña cómo subirlo (subir_repo.go). No
@@ -350,25 +337,10 @@ func (s *Server) importRedirect(w http.ResponseWriter, r *http.Request, _ store.
 
 // ---------- primeros pasos ----------
 
-// FirstStepsVM es la página «Primeros pasos» de un proyecto.
-type FirstStepsVM struct {
-	Page
-	Ref     ProjectRef
-	Fresh   bool
-	Guide   onboarding.Guide
-	Empty   bool
-	Talk    []HomeTalk // como en el inicio, solo si el proyecto no tiene archivos (inicio_discusiones.go)
-	WebOnly bool       // nube: no hay carpetas de jig para quien lee, así que van los pasos desde la web
-	Prueba  jigd.Pruebas
-	// Lo que quien mira puede hacer: los pasos solo ofrecen eso.
-	CanLand, CanAccess bool
-	Repo               repoUpload // «Traer un repositorio que tienes en tu computadora» (subir_repo.go)
-}
-
-func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	lang, hasToml := onboarding.LangOther, true
-	vm := FirstStepsVM{Ref: ref}
+	vm := vcodigo.FirstStepsVM{Ref: ref}
 	if u != nil {
 		vm.CanLand, vm.CanAccess = s.can(ctx, u, authz.ProjectLand, ref), s.can(ctx, u, authz.ProjectAccess, ref)
 	}
@@ -383,7 +355,7 @@ func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref ProjectR
 	}
 	// Sin archivos esta pantalla hace de inicio: enseña las mismas fijadas y anuncios.
 	if err == nil {
-		var entries []Entry
+		var entries []vcodigo.Entry
 		var terr error
 		if st.Tip > 0 {
 			entries, terr = s.treeMemo(ctx, ref.Project, st.Tip, "")
@@ -403,33 +375,21 @@ func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref ProjectR
 	if r.URL.Query().Get("subir") != "1" {
 		vm.Repo.Blocked = "" // solo se le explica a quien venía a subir
 	}
-	vm.Page = s.lite(w, r, ref, u, "", "Primeros pasos", Crumb{Label: "Primeros pasos"})
+	vm.Page = s.lite(w, r, ref, u, "", "Primeros pasos", vbase.Crumb{Label: "Primeros pasos"})
 	if kind, text := s.takeFlash(w, r); text != "" {
 		vm.Page.Flash, vm.Page.FlashKind = text, kind
 	}
-	s.render(w, r, http.StatusOK, firstStepsPage(vm))
+	s.render(w, r, http.StatusOK, vcodigo.FirstStepsPage(vm))
 }
 
 // ---------- archivar y borrar ----------
 
-// AdvancedVM es la pestaña «Avanzado» de los ajustes: archivar y borrar.
-type AdvancedVM struct {
-	ProjectSettingsVM
-	Archived  bool
-	CanDanger bool   // archivar y reabrir: dueño del proyecto
-	CanDelete bool   // borrar: dueño de la organización
-	JigID     string // id de jig del proyecto que se enseña: viaja con la confirmación del borrado
-	Lands     int
-	// IsTemplate: está marcado como plantilla (se puede crear proyectos a partir de él).
-	IsTemplate bool
-}
-
-func (s *Server) advancedSettings(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) advancedSettings(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	base, _, ok := s.settingsBase(w, r, ref, u, "avanzado", "Avanzado")
 	if !ok {
 		return
 	}
-	vm := AdvancedVM{ProjectSettingsVM: base, Archived: ref.Project.ArchivedAt.Valid,
+	vm := vcodigo.AdvancedVM{ProjectSettingsVM: base, Archived: ref.Project.ArchivedAt.Valid,
 		CanDanger: s.authz.Can(r.Context(), authz.ActorOf(*u), authz.ProjectVisibility, authz.ProjectRes(ref.Project)),
 		CanDelete: s.authz.Can(r.Context(), authz.ActorOf(*u), authz.ProjectDelete, authz.ProjectRes(ref.Project))}
 	if n, err := s.q.CountProjectStuff(r.Context(), ref.Project.ID); err == nil {
@@ -443,10 +403,10 @@ func (s *Server) advancedSettings(w http.ResponseWriter, r *http.Request, ref Pr
 	if vm.CanDelete {
 		vm.JigID = s.seenJigID(r.Context(), ref.Project)
 	}
-	s.render(w, r, http.StatusOK, advancedPage(vm))
+	s.render(w, r, http.StatusOK, vcodigo.AdvancedPage(vm))
 }
 
-func (s *Server) archivePost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) archivePost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.onbReady(w, r) || !s.formOrFail(w, r) {
 		return
@@ -460,7 +420,7 @@ func (s *Server) archivePost(w http.ResponseWriter, r *http.Request, ref Project
 	s.finish(w, r, ref.Base()+"/ajustes/avanzado", err, msg)
 }
 
-func (s *Server) deletePost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) deletePost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.onbReady(w, r) || !s.formOrFail(w, r) {
 		return

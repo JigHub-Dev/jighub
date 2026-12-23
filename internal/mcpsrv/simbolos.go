@@ -34,7 +34,9 @@ type fileOutlineInput struct {
 }
 
 type searchSymbolsInput struct {
-	Project string `json:"project" jsonschema:"org/proyecto"`
+	Project string `json:"project,omitempty" jsonschema:"org/proyecto; sin él, todos los proyectos que puedes leer (para saber en cuál está algo)"`
+	Org     string `json:"org,omitempty" jsonschema:"sin project: solo los de esta organización"`
+	After   string `json:"after,omitempty" jsonschema:"sin project: cursor de la respuesta anterior"`
 	Query   string `json:"query" jsonschema:"el nombre o parte de él, de 1 a 100 caracteres"`
 	Kind    string `json:"kind,omitempty" jsonschema:"solo de un tipo: func, method, type, struct, interface, class, enum, trait, const, var, module, macro o templ"`
 	Lang    string `json:"lang,omitempty" jsonschema:"solo de un lenguaje: go, typescript, javascript, python, rust, c, cpp, csharp, java, kotlin, swift, ruby, php, shell o templ"`
@@ -46,17 +48,23 @@ type searchSymbolsInput struct {
 }
 
 func registerSymbolSearch(srv *mcp.Server, s *session) {
-	add(srv, "search_symbols", "Buscar símbolos en un proyecto", "Definiciones cuyo nombre contiene un texto. Un nombre exacto, con usos e historia: find_symbol.", true, s.searchSymbols)
+	add(srv, "search_symbols", "Buscar símbolos", "Definiciones cuyo nombre contiene un texto, en un proyecto o, sin project, en todos los que puedes leer. Un nombre exacto, con usos e historia: find_symbol.", true, s.searchSymbols)
 }
 
 func (s *session) searchSymbols(ctx context.Context, in searchSymbolsInput) (string, error) {
-	base, err := projectPath(in.Project)
-	if err != nil {
-		return "", err
-	}
 	query := strings.TrimSpace(in.Query)
 	if query == "" {
 		return "", errors.New("falta «query», el nombre o parte de él")
+	}
+	if strings.TrimSpace(in.Project) == "" {
+		return s.searchSymbolsEverywhere(ctx, query, in) // simbolos_global.go
+	}
+	if in.Org != "" || in.After != "" {
+		return "", errors.New("org y after van sin project")
+	}
+	base, err := projectPath(in.Project)
+	if err != nil {
+		return "", err
 	}
 	q := url.Values{"q": {query}}
 	if in.Kind != "" {

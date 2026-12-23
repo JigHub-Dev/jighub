@@ -1,0 +1,29 @@
+package vbase
+
+import "strconv"
+
+// Vista de un .stl (ver code_piezas.go): el dibujo sale entero del servidor y cambiar de lado es un enlace.
+templ stlView(vm FileVM) {
+	<div id={ vm.viewID() } class="pieza">
+		<nav class="pieza-lados" aria-label="Desde dónde se mira">
+			for _, v := range vm.V.STL.Views {
+				if v == vm.V.STL.View {
+					<a href={ templ.SafeURL(vm.L.File(vm.Path) + "?angulo=" + v) } aria-current="true">{ stlViewName(v) }</a>
+				} else {
+					<a href={ templ.SafeURL(vm.L.File(vm.Path) + "?angulo=" + v) }>{ stlViewName(v) }</a>
+				}
+			}
+		</nav>
+		<svg viewBox={ vm.V.STL.Drawing.ViewBox } role="img" aria-label={ stlLabel(vm) }>
+			for _, p := range vm.V.STL.Drawing.Paths {
+				<path class={ "pieza-t" + strconv.Itoa(p.Shade) } d={ p.D }></path>
+			}
+		</svg>
+		<p class="mut">
+			Mide { vm.V.STL.Size } (ancho × fondo × alto, en las unidades del archivo).
+			if vm.V.STL.Discarded > 0 {
+				Se descartaron { Thousands(vm.V.STL.Discarded) } triángulos con coordenadas que no son números.
+			}
+		</p>
+	</div>
+}

@@ -3,14 +3,13 @@ package web
 import (
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
-	"jighub/internal/tokens"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Tokens de agente que no cumplen SSO o dos pasos: la sección de la pestaña Seguridad de la organización y sus botones
@@ -21,7 +20,7 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/seguridad/tokens-agente/{id}/quitar", s.acct(s.orgAgentTokenCut))
 		g.HandleFunc("POST /orgs/{org}/seguridad/tokens-agente/quitar-todos", s.acct(s.orgAgentTokensCutAll))
 	})
-	auditLabels[audit.TokenOrgCut] = "Quitó a un token o una sesión el acceso a la organización"
+	vbase.AuditLabels[audit.TokenOrgCut] = "Quitó a un token o una sesión el acceso a la organización"
 }
 
 func agentTokensAnchor(org store.Organization) string {
@@ -50,7 +49,7 @@ func (s *Server) orgAgentTokensCutAll(w http.ResponseWriter, r *http.Request, u 
 	n, err := s.tokens.CutFromOrg(r.Context(), c, org, uuid.Nil)
 	msg := "No quedaba ningún token por cortar."
 	if n > 0 {
-		msg = plural(n, "token de agente ya no entra", "tokens de agente ya no entran") + " en " + org.Name + "."
+		msg = vbase.Plural(n, "token de agente ya no entra", "tokens de agente ya no entran") + " en " + org.Name + "."
 	}
 	s.finish(w, r, agentTokensAnchor(org), err, msg)
 }
@@ -66,50 +65,5 @@ func (s *Server) trasEncender(r *http.Request, c accounts.Caller, org store.Orga
 	if len(list) == 0 {
 		return back, msg
 	}
-	return agentTokensAnchor(org), msg + " " + plural(len(list), "acceso de agente anterior ya no entra", "accesos de agente anteriores ya no entran") + ": míralos en Seguridad."
-}
-
-// agentTokenResponsible dice de quién es el agente sin nombrar otra organización.
-func agentTokenResponsible(t tokens.OrgAgentToken, org string) string {
-	out := "responsable: otra organización"
-	if t.Own {
-		out = "responsable: " + org
-	}
-	if t.Issuer != "" {
-		out += " · emitido por @" + t.Issuer
-	}
-	return out
-}
-
-// agentTokenWhy dice qué no se comprobó.
-func agentTokenWhy(t tokens.OrgAgentToken) string {
-	var why []string
-	switch {
-	case t.BeforeSSO && t.BeforeStrongAuth:
-		why = append(why, "Emitido sin comprobar el SSO ni los dos pasos.")
-	case t.BeforeSSO:
-		why = append(why, "Emitido sin comprobar el SSO.")
-	case t.BeforeStrongAuth:
-		why = append(why, "Emitido sin comprobar los dos pasos.")
-	}
-	if t.IssuerWithoutFactor {
-		why = append(why, "Quien lo emitió no tiene dos pasos ni passkey.")
-	}
-	return strings.Join(why, " ")
-}
-
-// agentTokenButton es el nombre del botón de una fila: un agente puede tener varios tokens.
-func agentTokenButton(t tokens.OrgAgentToken) string {
-	what := "el token"
-	if t.Session {
-		what = "la sesión"
-	}
-	if t.CI {
-		what = "la política de CI"
-	}
-	which := what + " del " + fecha(t.Created)
-	if t.Name != "" {
-		which = what + " «" + t.Name + "»"
-	}
-	return "Quitar el acceso a " + which + " de @" + t.Agent
+	return agentTokensAnchor(org), msg + " " + vbase.Plural(len(list), "acceso de agente anterior ya no entra", "accesos de agente anteriores ya no entran") + ": míralos en Seguridad."
 }

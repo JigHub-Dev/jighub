@@ -87,6 +87,13 @@ func Install(p *Pool) { active.Store(p) }
 // Active dice si hay un pintor aparte.
 func Active() bool { return active.Load() != nil }
 
+// Spent dice si quien pide es una visita sin sesión que ya gastó su rato de pintor: lo que aún no esté pintado le sale sin
+// pintar (ErrBusy).
+func Spent(ctx context.Context) bool {
+	p := active.Load()
+	return p != nil && p.anons.Spent(ctx)
+}
+
 // Do ejecuta la operación en el pintor; sin pintor, llama a local. ctx dice de quién es (ver tope.Who) para repartir los huecos.
 func Do[O, R any](ctx context.Context, op string, src []byte, opts O, local func() (R, error)) (R, error) {
 	p := active.Load()

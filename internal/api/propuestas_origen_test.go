@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"cmp"
 	"context"
 	"strconv"
 	"strings"
@@ -20,7 +21,8 @@ import (
 // forkJig es apiJig con un derivado («derivado», en @2) que desde su corte añadió `added` archivos.
 type forkJig struct {
 	apiJig
-	added int
+	added   int
+	content string // lo que traen los archivos nuevos; vacío es un texto cualquiera
 }
 
 func (j *forkJig) DiffRange(context.Context, string, uint64, uint64, string, bool) (jigd.Diff, error) {
@@ -33,7 +35,7 @@ func (j *forkJig) DiffRange(context.Context, string, uint64, uint64, string, boo
 
 func (j *forkJig) ReadFile(ctx context.Context, project string, tx uint64, path string, max int64) ([]byte, jigd.CatInfo, error) {
 	if project == "derivado" && tx == 2 && strings.HasPrefix(path, "nuevo") {
-		return []byte("del derivado\n"), jigd.CatInfo{}, nil
+		return []byte(cmp.Or(j.content, "del derivado\n")), jigd.CatInfo{}, nil
 	}
 	return j.apiJig.ReadFile(ctx, project, tx, path, max)
 }

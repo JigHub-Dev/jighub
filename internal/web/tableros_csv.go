@@ -10,13 +10,14 @@ import (
 	"time"
 
 	"jighub/internal/boards"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // boardCSVColumns son las columnas del archivo: en una tabla las que se ven; en tarjetas y cronograma las de la tarjeta y los
 // campos propios. La referencia (en pantalla va junto al título) siempre es una columna aparte.
-func boardCSVColumns(d *boards.Data, view boards.View, cfg boards.ViewConfig) []ColDef {
+func boardCSVColumns(d *boards.Data, view boards.View, cfg boards.ViewConfig) []vtrabajo.ColDef {
 	all := allCols(d)
-	var cols []ColDef
+	var cols []vtrabajo.ColDef
 	if view.Layout == boards.LayoutTable {
 		cols = tableCols(d, cfg)
 	} else {
@@ -27,12 +28,12 @@ func boardCSVColumns(d *boards.Data, view boards.View, cfg boards.ViewConfig) []
 			}
 		}
 	}
-	cols = slices.DeleteFunc(slices.Clone(cols), func(c ColDef) bool { return c.Key == boards.ColRef })
-	return slices.Insert(cols, min(1, len(cols)), ColDef{Key: boards.ColRef, Label: "Referencia"})
+	cols = slices.DeleteFunc(slices.Clone(cols), func(c vtrabajo.ColDef) bool { return c.Key == boards.ColRef })
+	return slices.Insert(cols, min(1, len(cols)), vtrabajo.ColDef{Key: boards.ColRef, Label: "Referencia"})
 }
 
 // boardCSVCell es el valor de una columna, ya listo para la hoja de cálculo.
-func boardCSVCell(it boards.Item, c ColDef) string {
+func boardCSVCell(it boards.Item, c vtrabajo.ColDef) string {
 	switch c.Key {
 	case boards.ColTitle:
 		return csvText(it.Title)
@@ -45,7 +46,7 @@ func boardCSVCell(it boards.Item, c ColDef) string {
 		case it.Open():
 			return "Abierto"
 		}
-		return strings.TrimSuffix("Cerrado · "+reasonText(it.CloseReason), " · ")
+		return strings.TrimSuffix("Cerrado · "+vtrabajo.ReasonText(it.CloseReason), " · ")
 	case boards.ColAssignees:
 		names := make([]string, 0, len(it.Assignees))
 		for _, a := range it.Assignees {
@@ -72,7 +73,7 @@ func boardCSVCell(it boards.Item, c ColDef) string {
 		if it.Draft {
 			return ""
 		}
-		return kindLabelEs(it.Kind)
+		return vtrabajo.KindLabelEs(it.Kind)
 	case boards.ColColumn:
 		if it.Draft || !it.Open() {
 			return ""
@@ -88,11 +89,11 @@ func boardCSVCell(it boards.Item, c ColDef) string {
 	}
 	switch c.Field.Kind {
 	case boards.KindNumber: // lo escribe jighub: un negativo sigue siendo un número
-		return showValue(*c.Field, v)
+		return vtrabajo.ShowValue(*c.Field, v)
 	case boards.KindDate:
 		return v.Date.Format(time.DateOnly)
 	}
-	return csvText(showValue(*c.Field, v))
+	return csvText(vtrabajo.ShowValue(*c.Field, v))
 }
 
 // boardCSV es la descarga. boardReader ya comprobó que se ve el tablero (y la puerta de la organización va delante del mux);

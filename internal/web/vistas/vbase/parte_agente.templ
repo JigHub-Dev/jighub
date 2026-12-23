@@ -1,0 +1,303 @@
+package vbase
+
+import (
+	"net/url"
+	"strconv"
+	"strings"
+
+	"jighub/internal/parte"
+	"jighub/internal/web/ui"
+)
+
+// El informe de un agente. Motivos, tareas, preguntas y títulos los escribieron agentes u otras personas: solo texto.
+
+templ AgentReportPage(vm AgentReportVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Informe de { "@" + vm.R.Agent }</h1>
+					<p>Qué entró, qué le revirtieron y por qué, y qué dejó a medias, en los proyectos en los que puedes verlo. { vm.R.Period.Sentence() }</p>
+				</div>
+				<div class="pagina-acciones">
+					if vm.Contain != "" {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Contener", Href: vm.Contain})
+					}
+					if vm.Revert != "" {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Revertir lo suyo", Href: vm.Revert, Icon: "undo-2"})
+					}
+					<a href={ templ.SafeURL(vm.Form.Download()) } download>Descargar en Markdown</a>
+				</div>
+			</header>
+			@SwarmReportPeriodForm(vm.Form)
+			for _, c := range vm.R.Cuts {
+				<div class="aviso-zonas" role="status">
+					@ui.Icon("triangle-alert")
+					<div>
+						<b>Cortacircuitos de la cola</b>
+						<p>{ c.Sentence() } <a href={ templ.SafeURL(c.Path) }>Ver la cola</a></p>
+					</div>
+				</div>
+			}
+			if len(vm.R.Brakes) > 0 {
+				@ui.Panel(ui.PanelProps{Title: "Frenos puestos"}) {
+					<ul class="lista-agentes" role="list">
+						for _, b := range vm.R.Brakes {
+							<li>{ b }</li>
+						}
+					</ul>
+				}
+			}
+			if len(vm.R.Timeline) > 0 {
+				@agentReportTimeline(vm.R)
+			}
+			for _, p := range vm.R.Projects {
+				@agentReportProject(vm.R.Agent, p)
+			}
+			if len(vm.R.Projects) == 0 {
+				@ui.EmptyState("Nada que contar", "No entró ni le revirtieron nada en este periodo, y no deja nada a medias que puedas ver.", nil)
+			}
+			if vm.R.Omitted > 0 {
+				<p class="mut">{ Plural(vm.R.Omitted, "proyecto quedó", "proyectos quedaron") } sin mirar.</p>
+			}
+		</div>
+	}
+}
+
+// La línea de tiempo: en orden, lo que le pasó y los ratos sin señales, para saber por qué hizo poco.
+templ agentReportTimeline(r parte.AgentReport) {
+	@ui.Panel(ui.PanelProps{Title: "Línea de tiempo"}) {
+		if r.TimelineOmitted > 0 {
+			<p class="caja-nota">{ Plural(r.TimelineOmitted, "renglón más viejo no se lista", "renglones más viejos no se listan") }.</p>
+		}
+		<ol class="lista-agentes" role="list">
+			for _, x := range r.Timeline {
+				<li>
+					<p class="sub-hecho">
+						<span class="mono">{ parte.Stamp(x.At) }</span>
+						if x.Project != "" {
+							<span class="mut">{ x.Project }</span>
+						}
+						if x.Kind == parte.MomentSilence {
+							<strong>{ x.Text }</strong>
+						} else if x.Path != "" {
+							<a href={ templ.SafeURL(x.Path) }>{ x.Text }</a>
+						} else {
+							<span>{ x.Text }</span>
+						}
+					</p>
+				</li>
+			}
+		</ol>
+		for _, n := range r.TimelineNotes {
+			<p class="caja-nota">{ n }</p>
+		}
+	}
+}
+
+templ agentReportProject(agent string, p parte.AgentProject) {
+	@ui.Panel(ui.PanelProps{Title: p.Name}) {
+		<p class="caja-nota">
+			<a href={ templ.SafeURL(p.Path) }>Proyecto</a> ·
+			<a href={ templ.SafeURL(p.Path + "/enjambre/recados?agente=" + url.QueryEscape(agent)) }>Mandarle un recado</a> ·
+			{ Plural(p.Lands, "cambio entró", "cambios entraron") }, { Plural(len(p.Reverted), "reversión", "reversiones") }, { Plural(p.Half(), "cosa a medias", "cosas a medias") }
+		</p>
+		if len(p.Missing) > 0 {
+			<p class="caja-nota" role="alert">No se pudo leer { strings.Join(p.Missing, ", ") }: lo de abajo puede estar incompleto.</p>
+		}
+		if len(p.Reverted) > 0 {
+			<h3>Le revirtieron</h3>
+			<ul class="lista-agentes" role="list">
+				for _, x := range p.Reverted {
+					<li>
+						@SwarmReportWho("", x.At)
+						<p class="sub-hecho">
+							<a href={ templ.SafeURL(p.Path + "/cambio/" + strconv.FormatUint(x.Tx, 10)) }>{ "@" + strconv.FormatUint(x.Tx, 10) }</a>
+							deshizo <a href={ templ.SafeURL(p.Path + "/cambio/" + strconv.FormatUint(x.OfTx, 10)) }>{ "@" + strconv.FormatUint(x.OfTx, 10) }</a>: { x.Motive }
+						</p>
+						<p class="sub-hecho">Por qué: { x.Why }</p>
+						if len(x.Tests) > 0 {
+							<p class="sub-hecho mut">Fallaban: { strings.Join(x.Tests, ", ") }</p>
+						}
+					</li>
+				}
+			</ul>
+		}
+		@swarmReportRed(p.Path, "Tronco en rojo por cambios suyos", p.Red)
+		if len(p.Held) > 0 {
+			<h3>Cambios suyos que esperan a una persona</h3>
+			<ul class="lista-agentes" role="list">
+				for _, x := range p.Held {
+					<li>
+						@SwarmReportWho("", x.Since)
+						<p class="sub-hecho">
+							<a href={ templ.SafeURL(p.Path + "/enjambre") }>{ x.Title }</a>
+							<span class="mut">{ x.State }</span>
+						</p>
+					</li>
+				}
+			</ul>
+		}
+		if len(p.Folders) > 0 {
+			<h3>Carpetas que sigue ocupando</h3>
+			<ul class="lista-agentes" role="list">
+				for _, x := range p.Folders {
+					<li>
+						@SwarmReportWho("", x.Since)
+						<p class="sub-hecho">
+							<span class="mono">{ x.Name }</span> { x.Task }
+							<span class="mut">{ Plural(x.Drafts, "archivo sin entrar", "archivos sin entrar") }</span>
+						</p>
+					</li>
+				}
+			</ul>
+		}
+		if len(p.Holding) > 0 {
+			<h3>Tareas de la cola que tiene tomadas</h3>
+			<ul class="lista-agentes" role="list">
+				for _, x := range p.Holding {
+					<li>
+						@SwarmReportWho("", x.TakenAt)
+						<p class="sub-hecho">
+							<a href={ templ.SafeURL(p.Path + "/issues/" + strconv.Itoa(x.Number)) }>{ "#" + strconv.Itoa(x.Number) + " " + x.Title }</a>
+							<span class="mut">Vence el { parte.Stamp(x.ExpiresAt) }.</span>
+						</p>
+					</li>
+				}
+			</ul>
+		}
+		if len(p.Questions) > 0 {
+			<h3>Preguntas sin respuesta</h3>
+			<ul class="lista-agentes" role="list">
+				for _, q := range p.Questions {
+					<li>
+						<p class="sub-hecho">
+							<a href={ templ.SafeURL(p.Path + "/preguntas#p-" + q.ID.String()) }>{ q.Text }</a>
+							<span class="mut">
+								if q.Waiting {
+									Espera respuesta; vence el { parte.Stamp(q.At) }.
+								} else {
+									Venció el { parte.Stamp(q.At) }.
+								}
+								if note := q.ProceededNote(); note != "" {
+									{ note }.
+								}
+								if q.Blocked {
+									El agente estaba parado por ella.
+								}
+							</span>
+						</p>
+					</li>
+				}
+			</ul>
+		}
+		if len(p.Proposals) > 0 {
+			<h3>Propuestas abiertas</h3>
+			<ul class="lista-agentes" role="list">
+				for _, x := range p.Proposals {
+					<li>
+						<p class="sub-hecho"><a href={ templ.SafeURL(p.Path + "/propuestas/" + strconv.Itoa(x.Number)) }>{ "#" + strconv.Itoa(x.Number) + " " + x.Title }</a></p>
+					</li>
+				}
+			</ul>
+		}
+		if len(p.Runs) > 0 {
+			<h3>Ejecuciones en cola o corriendo</h3>
+			<ul class="lista-agentes" role="list">
+				for _, x := range p.Runs {
+					<li>
+						@SwarmReportWho("", x.Since)
+						<p class="sub-hecho"><a href={ templ.SafeURL(p.Path + "/tareas/ejecuciones/" + x.ID.String()) }>{ x.Task }</a> <span class="mut">{ x.State }</span></p>
+					</li>
+				}
+			</ul>
+		}
+		if len(p.Notes) > 0 {
+			<h3>Notas suyas que se siguen entregando</h3>
+			<ul class="lista-agentes" role="list">
+				for _, x := range p.Notes {
+					<li>
+						<p class="sub-hecho">
+							<a href={ templ.SafeURL(p.Path + "/notas-agentes") }>{ x.Text }</a>
+							<span class="mono">{ x.Path }</span>
+						</p>
+					</li>
+				}
+			</ul>
+		}
+		if len(p.Intents) > 0 {
+			<h3>Avisos de intención vivos</h3>
+			<ul class="lista-agentes" role="list">
+				for _, x := range p.Intents {
+					<li>
+						<p class="sub-hecho"><span class="mono">{ x.Path }</span> { x.Note } <span class="mut">Vence el { parte.Stamp(x.ExpiresAt) }.</span></p>
+					</li>
+				}
+			</ul>
+		}
+		if len(p.Failed) > 0 {
+			<h3>Tareas de la cola que no salieron</h3>
+			<ul class="lista-agentes" role="list">
+				for _, x := range p.Failed {
+					<li>
+						@SwarmReportWho("", x.At)
+						<p class="sub-hecho">
+							<a href={ templ.SafeURL(p.Path + "/issues/" + strconv.Itoa(x.Number)) }>{ "#" + strconv.Itoa(x.Number) + " " + x.Title }</a>
+							<span class="mut">{ x.Outcome }</span>
+						</p>
+						if x.Tried != "" {
+							<p class="sub-hecho">Probó: { x.Tried }</p>
+						}
+						if x.Why != "" {
+							<p class="sub-hecho">Por qué: { x.Why }</p>
+						}
+					</li>
+				}
+			</ul>
+		}
+		if len(p.Clashes) > 0 {
+			<h3>Intentos de entrar que no salieron</h3>
+			<ul class="lista-agentes" role="list">
+				for _, x := range p.Clashes {
+					<li>
+						@SwarmReportWho("", x.At)
+						<p class="sub-hecho">{ parte.ClashLabel(x.Outcome) }: <a href={ templ.SafeURL(p.Path + "/cola") }>{ x.Task }</a></p>
+					</li>
+				}
+			</ul>
+		}
+		if len(p.Done) > 0 {
+			<h3>Tareas de la cola terminadas</h3>
+			<ul class="lista-agentes" role="list">
+				for _, x := range p.Done {
+					<li>
+						@SwarmReportWho("", x.At)
+						<p class="sub-hecho"><a href={ templ.SafeURL(p.Path + "/issues/" + strconv.Itoa(x.Number)) }>{ "#" + strconv.Itoa(x.Number) + " " + x.Title }</a></p>
+					</li>
+				}
+			</ul>
+		}
+		if len(p.Landed) > 0 {
+			<h3>Entró</h3>
+			<ul class="lista-agentes" role="list">
+				for _, x := range p.Landed {
+					<li>
+						@SwarmReportWho("", x.At)
+						<p class="sub-hecho">
+							<a href={ templ.SafeURL(p.Path + "/cambio/" + strconv.FormatUint(x.Tx, 10)) }>{ "@" + strconv.FormatUint(x.Tx, 10) }</a>
+							{ x.Motive }
+						</p>
+					</li>
+				}
+			</ul>
+			if more := p.Lands - len(p.Landed); more > 0 {
+				<p class="caja-nota">Y { Plural(more, "cambio más", "cambios más") } en <a href={ templ.SafeURL(p.Path + "/tronco") }>el tronco</a>.</p>
+			}
+		}
+		@swarmReportRuns("", p.Tasks.TaskSentence())
+		@swarmReportDeploys(p.Path, "Despliegues que pidió", p.Deploys)
+		if p.Tokens > 0 {
+			<p class="caja-nota">Gasto: { strconv.FormatInt(p.Tokens, 10) } tokens.</p>
+		}
+	}
+}

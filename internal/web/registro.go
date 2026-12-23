@@ -14,6 +14,9 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // Ajustes → Registro de seguridad (docs/diseno/registro-de-seguridad.md). Solo lo de quien mira.
@@ -23,27 +26,15 @@ func init() {
 		g.HandleFunc("GET /ajustes/registro", s.acct(s.securityLogView))
 		g.HandleFunc("GET /ajustes/registro.csv", s.acct(s.securityLogCSV))
 	})
-	auditLabels[audit.RecoveryLinkCreated] = "Emitió un enlace de recuperación de la cuenta"
-	auditLabels[audit.AccountLoginFailed] = "Intento de entrada fallido"
-	if auditLabels[audit.AccessClosed] == "" {
-		auditLabels[audit.AccessClosed] = "Cerró o revocó de golpe accesos de la cuenta"
+	vbase.AuditLabels[audit.RecoveryLinkCreated] = "Emitió un enlace de recuperación de la cuenta"
+	vbase.AuditLabels[audit.AccountLoginFailed] = "Intento de entrada fallido"
+	if vbase.AuditLabels[audit.AccessClosed] == "" {
+		vbase.AuditLabels[audit.AccessClosed] = "Cerró o revocó de golpe accesos de la cuenta"
 	}
 }
 
-// SecurityLogVM es la pantalla del registro. En las filas, Actor dice quién lo hizo.
-type SecurityLogVM struct {
-	Page
-	Rows   []AuditRow
-	Form   AuditForm // Action es el tipo elegido
-	Kinds  []AuditOption
-	Active bool
-	Next   string
-	CSV    string
-	Window string
-}
-
 // securityLogFilterOf lee los filtros de la URL. Una fecha mal escrita se ignora y se avisa.
-func securityLogFilterOf(r *http.Request, now time.Time) (f accounts.SecurityLogFilter, form AuditForm, warn string) {
+func securityLogFilterOf(r *http.Request, now time.Time) (f accounts.SecurityLogFilter, form vadmin.AuditForm, warn string) {
 	q := r.URL.Query()
 	if k := q.Get("tipo"); accounts.ValidSecurityLogKind(k) {
 		f.Kind, form.Action = k, k
@@ -71,12 +62,12 @@ func securityLogFilterOf(r *http.Request, now time.Time) (f accounts.SecurityLog
 
 // securityLogForeignKeys es lo que se enseña del detalle de una línea que no hizo la persona: el resto puede nombrar a otras.
 var securityLogForeignKeys = []string{"rol", "organización", "nueva", "origen", "de", "a", "tokens_revocados", "tokens_recortados",
-	"autorizaciones_revocadas", "autorizaciones_recortadas", "runners_revocados", "host_destino", "webhooks"}
+	"autorizaciones_revocadas", "autorizaciones_recortadas", "runners_revocados", "host_destino", "webhooks", "externo"}
 
 // securityLogRow prepara una línea para la persona user: de lo que hizo otro no salen su nombre, su dirección ni su detalle
 // libre. La excepción es la dirección de un intento de entrada fallido: nadie sabe quién fue y es lo que permite reconocerlo.
-func securityLogRow(user store.User, a store.ListAccountLogRow) (AuditRow, []byte) {
-	row := AuditRow{At: a.At.Time, Action: auditLabel(a.Action), Resource: auditResource(a.ResourceKind, a.ResourceID), Result: a.Result, OrgSlug: a.OrgSlug}
+func securityLogRow(user store.User, a store.ListAccountLogRow) (vbase.AuditRow, []byte) {
+	row := vbase.AuditRow{At: a.At.Time, Action: vbase.AuditLabel(a.Action), Resource: auditResource(a.ResourceKind, a.ResourceID), Result: a.Result, OrgSlug: a.OrgSlug}
 	detail := a.Detail
 	if a.ActorID != nil && *a.ActorID == user.ID {
 		row.Actor, row.IP = "tú", a.Ip
@@ -84,7 +75,7 @@ func securityLogRow(user store.User, a store.ListAccountLogRow) (AuditRow, []byt
 		switch {
 		case a.ActorKind == audit.ActorScim:
 			row.Actor = "directorio de @" + a.OrgSlug
-		case a.ActorKind == "system" || a.Action == audit.AccessCut || a.Action == audit.ProjectTransferNotice || a.Action == audit.OrgWebhookNotice || a.Action == audit.OrgWebhookReview || a.Action == audit.ScimMarkNotice:
+		case a.ActorKind == "system" || a.Action == audit.AccessCut || a.Action == audit.ProjectTransferNotice || a.Action == audit.OrgWebhookNotice || a.Action == audit.OrgWebhookReview || a.Action == audit.ScimMarkNotice || a.Action == audit.OrgRemoved:
 			row.Actor = "jighub"
 		case a.OrgSlug != "":
 			row.Actor = "administración de @" + a.OrgSlug
@@ -114,6 +105,12 @@ func securityLogRow(user store.User, a store.ListAccountLogRow) (AuditRow, []byt
 		if a.Action == audit.TeamJoined {
 			keep["equipo"], keep["aprobado_por"] = all["equipo"], all["aprobado_por"]
 			if by, ok := all["aprobado_por"].(string); ok {
+				row.Actor = "@" + by
+			}
+		}
+		if a.Action == audit.TeamLeft { // y quién la quitó, por lo mismo
+			keep["equipo"] = all["equipo"]
+			if by, ok := all["por"].(string); ok {
 				row.Actor = "@" + by
 			}
 		}
@@ -153,13 +150,13 @@ func (s *Server) securityLogView(w http.ResponseWriter, r *http.Request, u store
 		s.securityLogFail(w, r, err)
 		return
 	}
-	vm := SecurityLogVM{Page: s.pageFor(w, r, u, "Registro de seguridad", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Registro de seguridad"}), Form: form}
+	vm := vcuentas.SecurityLogVM{Page: s.pageFor(w, r, u, "Registro de seguridad", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Registro de seguridad"}), Form: form}
 	if warn != "" && vm.Flash == "" {
 		vm.FlashKind, vm.Flash = "aviso", warn
 	}
-	vm.Kinds = []AuditOption{{"", "Todo"}}
+	vm.Kinds = []vbase.AuditOption{{Value: "", Label: "Todo"}}
 	for _, k := range accounts.SecurityLogKinds() {
-		vm.Kinds = append(vm.Kinds, AuditOption{k.Key, k.Label})
+		vm.Kinds = append(vm.Kinds, vbase.AuditOption{Value: k.Key, Label: k.Label})
 	}
 	qs := url.Values{}
 	if form.Action != "" {
@@ -189,7 +186,7 @@ func (s *Server) securityLogView(w http.ResponseWriter, r *http.Request, u store
 		vm.Rows = append(vm.Rows, row)
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, securityLogPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.SecurityLogPage(vm))
 }
 
 func (s *Server) securityLogCSV(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

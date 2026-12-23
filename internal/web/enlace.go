@@ -14,6 +14,7 @@ import (
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // La página del enlace cuando el proyecto de jig se volvió a crear por fuera (accounts/identidad.go). Un proyecto de jighub es
@@ -57,20 +58,7 @@ func (s *Server) notifyDoubt(ctx context.Context, p store.Project, createdMs int
 	}
 }
 
-// JigLinkVM es la página del enlace de un proyecto con jig.
-type JigLinkVM struct {
-	Page         Page
-	Ref          ProjectRef
-	JigName      string // el nombre en jig por el que se pregunta
-	Held         bool   // en duda; si no, desligado
-	CanRelink    bool   // solo la administración de la instalación
-	Same         bool   // jig tiene ahora el mismo proyecto de la fila: se puede volver a enlazar
-	Seen         int64  // el proyecto de jig sobre el que se decide; 0 si no hay
-	CreatedInJig string
-	Registered   string
-}
-
-func (s *Server) jigLinkPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) jigLinkPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	p := ref.Project
 	unlinked := p.JigdUnlinkedName != nil
 	if p.JigdDoubtMs == nil && !unlinked {
@@ -82,8 +70,8 @@ func (s *Server) jigLinkPage(w http.ResponseWriter, r *http.Request, ref Project
 		s.notFound(w, r)
 		return
 	}
-	vm := JigLinkVM{Ref: ref, JigName: p.JigdProject, Held: p.JigdDoubtMs != nil, CanRelink: actor.Admin, Registered: fechaHora(p.CreatedAt.Time)}
-	vm.Page = Page{Title: "Enlace con jig · " + p.Name, User: u, Proj: &ref, Crumbs: []Crumb{{Label: p.Name, Href: ref.Base()}, {Label: "Enlace con jig"}}}
+	vm := vbase.JigLinkVM{Ref: ref, JigName: p.JigdProject, Held: p.JigdDoubtMs != nil, CanRelink: actor.Admin, Registered: vbase.FechaHora(p.CreatedAt.Time)}
+	vm.Page = vbase.Page{Title: "Enlace con jig · " + p.Name, User: u, Proj: &ref, Crumbs: []vbase.Crumb{{Label: p.Name, Href: ref.Base()}, {Label: "Enlace con jig"}}}
 	vm.Page.FlashKind, vm.Page.Flash = s.avisoTake(w, r)
 	switch {
 	case vm.Held:
@@ -95,12 +83,12 @@ func (s *Server) jigLinkPage(w http.ResponseWriter, r *http.Request, ref Project
 		vm.JigName = *p.JigdUnlinkedName
 	}
 	if vm.Seen != 0 {
-		vm.CreatedInJig = fechaHora(time.UnixMilli(vm.Seen))
+		vm.CreatedInJig = vbase.FechaHora(time.UnixMilli(vm.Seen))
 	}
-	s.render(w, r, http.StatusOK, jigLinkPage(vm))
+	s.render(w, r, http.StatusOK, vbase.JigLinkPage(vm))
 }
 
-func (s *Server) jigLinkDecide(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) jigLinkDecide(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return

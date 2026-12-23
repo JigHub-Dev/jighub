@@ -44,6 +44,7 @@ type catalogoDePlantillas struct {
 		URL   string `json:"url"`
 		About string `json:"about"`
 	} `json:"contact_links"`
+	InheritedFrom string `json:"inherited_from"`
 }
 
 func (p *peticion) issuePlantillas() error {
@@ -70,6 +71,9 @@ func (p *peticion) issuePlantillas() error {
 		}
 	}
 	return pintarRespuesta(p, datos, func(c catalogoDePlantillas) {
+		if c.InheritedFrom != "" {
+			p.di("El proyecto no trae plantillas propias: son las de %s.", linea(c.InheritedFrom))
+		}
 		if c.BlankEnabled != nil && !*c.BlankEnabled {
 			p.di("Este proyecto solo admite issues con plantilla.")
 		}

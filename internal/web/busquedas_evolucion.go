@@ -17,6 +17,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/searchwatch"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const (
@@ -25,30 +26,14 @@ const (
 	evolutionZeros  = 20 // proyectos sin coincidencias que se nombran; los demás se cuentan
 )
 
-type evolutionVM struct {
-	Page
-	ID, Title, Summary, Goal string
-	Sampleable               bool
-	Sampling                 int
-	Series                   []evolutionSeries
-	Zero                     []string // proyectos sin ninguna coincidencia en ningún punto
-	More                     int
-}
-
-type evolutionSeries struct {
-	Project, Href, Now, SVG string
-	Rows                    []searchwatch.Count // del más nuevo al más viejo
-	Older                   int
-}
-
 func (s *Server) savedSearchEvolution(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
 	e, ok := s.evolutionOf(w, r, u)
 	if !ok {
 		return
 	}
-	vm := evolutionVM{ID: e.Search.ID.String(), Title: e.Search.Title(), Summary: e.Summary(), Sampleable: e.Sampleable, Sampling: e.Sampling,
-		Page: s.liteUser(w, r, &u, "inicio", "Evolución de una búsqueda", Crumb{Label: "Buscar", Href: "/buscar"},
-			Crumb{Label: "Guardadas", Href: "/ajustes/busquedas"}, Crumb{Label: "Evolución"})}
+	vm := vbase.EvolutionVM{ID: e.Search.ID.String(), Title: e.Search.Title(), Summary: e.Summary(), Sampleable: e.Sampleable, Sampling: e.Sampling,
+		Page: s.liteUser(w, r, &u, "inicio", "Evolución de una búsqueda", vbase.Crumb{Label: "Buscar", Href: "/buscar"},
+			vbase.Crumb{Label: "Guardadas", Href: "/ajustes/busquedas"}, vbase.Crumb{Label: "Evolución"})}
 	if e.Goal != nil {
 		vm.Goal = strconv.Itoa(*e.Goal)
 	}
@@ -66,7 +51,7 @@ func (s *Server) savedSearchEvolution(w http.ResponseWriter, r *http.Request, u 
 		}
 	}
 	vm.Zero = shortNames(vm.Zero, evolutionZeros)
-	s.render(w, r, http.StatusOK, savedSearchEvolutionView(vm))
+	s.render(w, r, http.StatusOK, vbase.SavedSearchEvolutionView(vm))
 }
 
 // shortNames deja los n primeros y cuenta el resto en un último elemento.
@@ -77,16 +62,16 @@ func shortNames(list []string, n int) []string {
 	return append(slices.Clip(list[:n]), "y "+strconv.Itoa(len(list)-n)+" más")
 }
 
-func evolutionSeriesOf(x searchwatch.Series, goal *int) evolutionSeries {
+func evolutionSeriesOf(x searchwatch.Series, goal *int) vbase.EvolutionSeries {
 	last := x.Last()
-	now := strconv.Itoa(last.Lines) + " líneas en " + strconv.Itoa(last.Files) + " archivos"
+	now := vbase.Plural(last.Lines, "línea", "líneas") + " en " + vbase.Plural(last.Files, "archivo", "archivos")
 	if last.Partial {
 		now = "al menos " + now
 	}
 	if seen := max(x.SeenTx, last.Tx); seen > 0 {
 		now += ", mirado hasta @" + strconv.FormatUint(seen, 10)
 	}
-	out := evolutionSeries{Project: x.Project, Href: "/" + x.Project, Now: now, SVG: evolutionSVG(x, goal)}
+	out := vbase.EvolutionSeries{Project: x.Project, Href: "/" + x.Project, Now: now, SVG: evolutionSVG(x, goal)}
 	rows := slices.Clone(x.Points)
 	slices.Reverse(rows)
 	if len(rows) > evolutionRows {

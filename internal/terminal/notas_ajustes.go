@@ -3,16 +3,15 @@ package terminal
 // `jh version ajustes-notas`: cómo se agrupan las notas generadas de las versiones (GET y PUT …/release-note-settings).
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 )
 
 func ordenesNotasAjustes() []orden {
 	return []orden{
-		{ruta: "version ajustes-notas", args: "<org/proyecto>", opts: "[--secciones T | --secciones-de ARCHIVO] [--excluir A,B] [--por-omision]", n: 1,
-			valores: []string{"secciones", "secciones-de", "excluir"}, marcas: []string{"por-omision"}, hacer: (*peticion).ajustesNotas,
-			ayuda: "Cómo se agrupan las notas generadas: las secciones, en orden, y las etiquetas que dejan un cambio fuera. --secciones es una por línea,\n«Título = etiqueta, etiqueta»; --excluir, las etiquetas que excluyen (vacío, ninguna). Lo que no mandes se queda; --por-omision\nvuelve a las de fábrica. Cambiarlo pide project.settings. Sin opciones, los enseña."},
+		{ruta: "version ajustes-notas", args: "<org/proyecto>", opts: "[--secciones T | --secciones-de ARCHIVO] [--excluir A,B] [--por-omision] [--visto M]", n: 1,
+			valores: []string{"secciones", "secciones-de", "excluir", "visto"}, marcas: []string{"por-omision"}, hacer: (*peticion).ajustesNotas,
+			ayuda: "Cómo se agrupan las notas generadas: las secciones, en orden, y las etiquetas que dejan un cambio fuera. --secciones es una por línea,\n«Título = etiqueta, etiqueta»; --excluir, las etiquetas que excluyen (vacío, ninguna). Lo que no mandes se queda; --por-omision\nvuelve a las de fábrica. Cambiarlo pide project.settings. Sin opciones, los enseña.\nCon --visto (la marca que enseña al leerlos) no pisa lo que otro cambió desde entonces."},
 	}
 }
 
@@ -65,10 +64,13 @@ func (p *peticion) ajustesNotas() error {
 		if directas || deArchivo || hayExcluir {
 			return uso("--por-omision va solo.")
 		}
-		return hecho(p, http.MethodPut, ruta, nil, map[string]any{"sections": []seccionNotas{}, "exclude": []string{}}, p.pintarAjustesNotas)
+		return escribirSiSigue(p, http.MethodPut, ruta, map[string]any{"sections": []seccionNotas{}, "exclude": []string{}}, "", "version ajustes-notas", p.pintarAjustesNotas)
 	}
 	if !directas && !deArchivo && !hayExcluir {
-		return leer(p, ruta, nil, p.pintarAjustesNotas)
+		if _, hay := p.valores["visto"]; hay {
+			return uso("--visto va con lo que cambias: --secciones, --secciones-de, --excluir o --por-omision.")
+		}
+		return leerConMarca(p, ruta, p.pintarAjustesNotas)
 	}
 	secciones := []seccionNotas{}
 	if directas || deArchivo {
@@ -88,12 +90,9 @@ func (p *peticion) ajustesNotas() error {
 		}
 	}
 	// La API cambia las dos listas a la vez: lo que no se manda se lee y se deja como está.
-	actual, err := p.api(http.MethodGet, ruta, nil, nil)
-	if err != nil {
-		return err
-	}
 	var ahora ajustesNotasAPI
-	if err := json.Unmarshal(actual, &ahora); err != nil {
+	leida, err := p.leerParaCambiar(ruta, &ahora)
+	if err != nil {
 		return err
 	}
 	if !directas && !deArchivo && !ahora.Default { // las de fábrica se quedan de fábrica: se mandan vacías
@@ -106,5 +105,5 @@ func (p *peticion) ajustesNotas() error {
 	if fuera == nil {
 		fuera = []string{}
 	}
-	return hecho(p, http.MethodPut, ruta, nil, map[string]any{"sections": secciones, "exclude": fuera}, p.pintarAjustesNotas)
+	return escribirSiSigue(p, http.MethodPut, ruta, map[string]any{"sections": secciones, "exclude": fuera}, leida, "version ajustes-notas", p.pintarAjustesNotas)
 }

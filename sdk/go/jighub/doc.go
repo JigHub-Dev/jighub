@@ -8,5 +8,6 @@
 //
 // Listas: cada método List devuelve una página (*Page[T]) y ListAll devuelve un iterador (iter.Seq2) que pide las páginas que
 // hagan falta. Errores: cualquier respuesta que no sea 2xx es un *Error (errors.As). Un 429 se reintenta solo, esperando lo que
-// diga Retry-After. Las lecturas aceptan WithIfNoneMatch y el cliente puede guardar las respuestas con WithETagCache.
+// diga Retry-After. Los POST que crean algo llevan solos una Idempotency-Key (la tuya, con WithHeader) y también se
+// repiten una vez tras un corte de red. Las lecturas aceptan WithIfNoneMatch y el cliente puede guardar las respuestas con WithETagCache.
 package jighub

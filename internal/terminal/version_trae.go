@@ -36,6 +36,9 @@ func (p *peticion) versionTrae(ruta, desde string) error {
 		Proposals []ref  `json:"proposals"`
 		Issues    []ref  `json:"issues"`
 		URL       string `json:"url"`
+		Upgrade   struct {
+			Text string `json:"text"`
+		} `json:"upgrade"`
 	}) {
 		desde := "el principio"
 		if v.Since != "" {
@@ -69,6 +72,9 @@ func (p *peticion) versionTrae(ruta, desde string) error {
 		}
 		for _, c := range v.Undone {
 			p.di("%s %s (deshecho en %s)", ref(c.Trunk, c.Tx), linea(c.Motive), ref(c.UndoneByTrunk, c.UndoneBy))
+		}
+		if v.Upgrade.Text != "" {
+			p.cuerpo(v.Upgrade.Text)
 		}
 		if v.Truncated {
 			p.di("Hay más cambios de los que se cuentan.")

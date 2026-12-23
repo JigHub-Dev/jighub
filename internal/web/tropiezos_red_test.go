@@ -11,7 +11,7 @@ func TestCutBeyondTheProject(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		projects map[string]int
-		count    int
+		Count    int `json:"-"`
 		network  bool
 		want     bool
 	}{
@@ -20,7 +20,7 @@ func TestCutBeyondTheProject(t *testing.T) {
 		{"con veces sin proyecto", map[string]int{"a": 2}, 3, true, true},
 		{"por el socket no hay alcances", map[string]int{"a": 2, "b": 1}, 3, false, false},
 	} {
-		if got := cutBeyond(jigd.Cut{Projects: c.projects, Count: c.count}, "a", c.network); got != c.want {
+		if got := cutBeyond(jigd.Cut{Projects: c.projects, Count: c.Count}, "a", c.network); got != c.want {
 			t.Errorf("%s: %v", c.name, got)
 		}
 	}

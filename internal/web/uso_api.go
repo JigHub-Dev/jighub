@@ -7,12 +7,13 @@ import (
 	"context"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"jighub/internal/accounts"
 	"jighub/internal/apiusage"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -28,31 +29,12 @@ func init() {
 // FlushUsage escribe las cuentas de la API que queden en memoria; se llama al apagar, ya sin peticiones.
 func (s *Server) FlushUsage(ctx context.Context) error { return s.usage.Flush(ctx) }
 
-// usageHref es la pantalla de uso de la lista de tokens cuyos formularios van a base: /ajustes/tokens o …/agentes/<agente>/tokens.
-func usageHref(base string) string {
-	if base == "/ajustes/tokens" {
-		return base + "/uso"
-	}
-	return strings.TrimSuffix(base, "/tokens") + "/uso"
-}
-
-// UsageVM es una pantalla de uso: la de una cuenta (Subjects) o la de una aplicación (App).
-type UsageVM struct {
-	Page
-	Heading, Intro string
-	Back           string
-	Days           int
-	Since          time.Time
-	Subjects       []apiusage.Subject
-	App            *apiusage.App
-}
-
 func usageDays(r *http.Request) int {
 	n, _ := strconv.Atoi(r.URL.Query().Get("dias"))
 	return apiusage.Days(n)
 }
 
-func (s *Server) accountUsagePage(w http.ResponseWriter, r *http.Request, vm UsageVM, account store.User) {
+func (s *Server) accountUsagePage(w http.ResponseWriter, r *http.Request, vm vadmin.UsageVM, account store.User) {
 	now := time.Now()
 	vm.Days = usageDays(r)
 	vm.Since = apiusage.Since(now, vm.Days)
@@ -63,12 +45,12 @@ func (s *Server) accountUsagePage(w http.ResponseWriter, r *http.Request, vm Usa
 	}
 	vm.Subjects = subjects
 	noStore(w)
-	s.render(w, r, http.StatusOK, usagePage(vm))
+	s.render(w, r, http.StatusOK, vadmin.UsagePage(vm))
 }
 
 func (s *Server) tokenUsageView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	vm := UsageVM{
-		Page:    s.pageFor(w, r, u, "Uso de la API", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Tokens", Href: "/ajustes/tokens"}, Crumb{Label: "Uso"}),
+	vm := vadmin.UsageVM{
+		Page:    s.pageFor(w, r, u, "Uso de la API", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Tokens", Href: "/ajustes/tokens"}, vbase.Crumb{Label: "Uso"}),
 		Heading: "Uso de la API",
 		Intro:   "Las peticiones de tus tokens y de las aplicaciones que autorizaste. Solo tú ves esto.",
 		Back:    "/ajustes/tokens",
@@ -81,8 +63,8 @@ func (s *Server) agentUsageView(w http.ResponseWriter, r *http.Request, u store.
 	if !ok {
 		return
 	}
-	vm := UsageVM{
-		Page:    s.pageFor(w, r, u, "Uso de "+a.Handle, "ajustes", Crumb{Label: "Agente " + a.Handle, Href: base}, Crumb{Label: "Uso"}),
+	vm := vadmin.UsageVM{
+		Page:    s.pageFor(w, r, u, "Uso de "+a.Handle, "ajustes", vbase.Crumb{Label: "Agente " + a.Handle, Href: base}, vbase.Crumb{Label: "Uso"}),
 		Heading: "Uso de la API de @" + a.Handle,
 		Intro:   "Las peticiones de los tokens de este agente. Lo ve quien puede administrarlo.",
 		Back:    base,
@@ -102,8 +84,8 @@ func (s *Server) appUsageView(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	base := appBase(orgSlug) + "/" + id.String()
 	now := time.Now()
-	vm := UsageVM{
-		Page:    s.pageFor(w, r, u, "Uso de "+app.Name, "ajustes", Crumb{Label: app.Name, Href: base}, Crumb{Label: "Uso"}),
+	vm := vadmin.UsageVM{
+		Page:    s.pageFor(w, r, u, "Uso de "+app.Name, "ajustes", vbase.Crumb{Label: app.Name, Href: base}, vbase.Crumb{Label: "Uso"}),
 		Heading: "Uso de la API de " + app.Name,
 		Intro:   "La suma de todas las personas que autorizaron la aplicación. No se dice quiénes son.",
 		Back:    base,
@@ -117,5 +99,5 @@ func (s *Server) appUsageView(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	vm.App = &total
 	noStore(w)
-	s.render(w, r, http.StatusOK, usagePage(vm))
+	s.render(w, r, http.StatusOK, vadmin.UsagePage(vm))
 }

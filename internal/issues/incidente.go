@@ -218,19 +218,53 @@ WHERE project_id = $1 AND closed_at IS NULL AND incident_id <> $2 AND trunk = $3
 				land = landRef{Tx: *h.ClosedBy, Project: p}
 			}
 		}
-		target, number, err := s.linkTarget(ctx, p, p.ID, int(x.Number))
-		if err != nil {
-			return err
-		}
-		// Ya cerrado por otra vía (un `fixes`, una persona) o eliminado: no queda nada que cerrar.
-		if err := s.closeWith(ctx, target, number, conv.System, reason, 0, land); err != nil && !errors.Is(err, ErrState) && !errors.Is(err, ErrNotFound) {
-			return err
-		}
-		if _, err := s.pool.Exec(ctx, `UPDATE incident_issues SET closed_at = now() WHERE project_id = $1 AND incident_id = $2 AND trunk = $3`, p.ID, x.Incident, trunk); err != nil {
+		if err := s.closeIncidentIssue(ctx, p, trunk, x.Incident, int(x.Number), reason, land); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// CloseIncidentsOfClosedTrunk cierra como descartados los issues de los incidentes de un tronco de versión ya cerrado: no va a
+// volver a verde, y seguirían repartiéndose en la cola.
+func (s *Service) CloseIncidentsOfClosedTrunk(ctx context.Context, p conv.Project, trunk string) error {
+	if trunk == "" {
+		return nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT incident_id, issue_number FROM incident_issues
+WHERE project_id = $1 AND closed_at IS NULL AND trunk = $2 ORDER BY incident_id`, p.ID, trunk)
+	if err != nil {
+		return err
+	}
+	type sent struct {
+		Incident int64
+		Number   int32
+	}
+	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[sent])
+	if err != nil {
+		return err
+	}
+	ctx = jigd.WithTrunk(ctx, "")
+	for _, x := range list {
+		if err := s.closeIncidentIssue(ctx, p, trunk, x.Incident, int(x.Number), NotPlanned, landRef{}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// closeIncidentIssue cierra el issue de un incidente y lo apunta: la siguiente lectura no lo vuelve a cerrar.
+func (s *Service) closeIncidentIssue(ctx context.Context, p conv.Project, trunk string, incident int64, issue int, reason string, land landRef) error {
+	target, number, err := s.linkTarget(ctx, p, p.ID, issue)
+	if err != nil {
+		return err
+	}
+	// Ya cerrado por otra vía (un `fixes`, una persona) o eliminado: no queda nada que cerrar.
+	if err := s.closeWith(ctx, target, number, conv.System, reason, 0, land); err != nil && !errors.Is(err, ErrState) && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `UPDATE incident_issues SET closed_at = now() WHERE project_id = $1 AND incident_id = $2 AND trunk = $3`, p.ID, incident, trunk)
+	return err
 }
 
 // IncidentAuto es la cuenta en cuyo nombre los incidentes van solos a la cola al abrirse; uuid.Nil si está apagado.

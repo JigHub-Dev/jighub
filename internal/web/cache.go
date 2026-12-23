@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"reflect"
 	"strconv"
 	"strings"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
+
+	"jighub/internal/pintor"
 )
 
 // cache es una memoria pequeña con vencimiento y una sola carga simultánea por clave. Lo inmutable (todo lo que cuelga de
@@ -102,16 +105,26 @@ func peek[T any](c *cache, key string) (T, bool) {
 }
 
 func memo[T any](c *cache, key string, ttl time.Duration, load func() (T, error)) (T, error) {
-	return remember(c, key, ttl, false, load)
+	return remember(c, key, ttl, false, nil, load)
 }
+
+// memoPainted es memo para lo inmutable que pinta el pintor: si a quien cargaba le salió a medias porque gastó su rato de
+// pintor, es solo suyo, y quien esperaba la misma carga hace la suya.
+func memoPainted[T any](ctx context.Context, c *cache, key string, load func() (T, error)) (T, error) {
+	return remember(c, key, forever, false, func() bool { return pintor.Spent(ctx) }, load)
+}
+
+// ownOnly marca, para quienes esperaban la misma carga, algo que solo vale para quien la hizo.
+type ownOnly struct{ val any }
 
 // memoFixed es memo para lo que no cambia nunca (algo entre dos @N fijos): un drop de otra cosa mientras se calcula no lo
 // descarta, y las visitas que llegan entre tanto esperan a esa carga en vez de empezar otra.
 func memoFixed[T any](c *cache, key string, load func() (T, error)) (T, error) {
-	return remember(c, key, forever, true, load)
+	return remember(c, key, forever, true, nil, load)
 }
 
-func remember[T any](c *cache, key string, ttl time.Duration, fixed bool, load func() (T, error)) (T, error) {
+// own, si está, dice tras una carga a medias si lo que le faltó es cosa de quien cargaba.
+func remember[T any](c *cache, key string, ttl time.Duration, fixed bool, own func() bool, load func() (T, error)) (T, error) {
 	c.mu.Lock()
 	if e, ok := c.m[key]; ok && c.now().Before(e.exp) {
 		c.mu.Unlock()
@@ -123,13 +136,18 @@ func remember[T any](c *cache, key string, ttl time.Duration, fixed bool, load f
 	if !fixed {
 		flight += strconv.FormatUint(ep, 10)
 	}
+	led := false // la carga es la de esta llamada
 	v, err, _ := c.sf.Do(flight, func() (any, error) {
+		led = true
 		val, err := load()
 		if err != nil {
 			return nil, err
 		}
 		// Lo que salió a medias porque no había hueco no se guarda.
 		if d, ok := any(val).(interface{ Degraded() bool }); ok && d.Degraded() {
+			if own != nil && own() {
+				return ownOnly{val}, nil
+			}
 			return val, nil
 		}
 		// Lo que salió a medias por tiempo se guarda menos, para volver a intentarlo.
@@ -149,6 +167,12 @@ func remember[T any](c *cache, key string, ttl time.Duration, fixed bool, load f
 	if err != nil {
 		var zero T
 		return zero, err
+	}
+	if o, ok := v.(ownOnly); ok {
+		if !led {
+			return remember(c, key, ttl, fixed, own, load)
+		}
+		v = o.val
 	}
 	return v.(T), nil
 }

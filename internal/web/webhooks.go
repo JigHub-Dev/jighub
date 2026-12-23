@@ -18,6 +18,7 @@ func (s *Server) wireWebhooks(master []byte) {
 		s.bridge.Newcomers = s.com
 		s.bridge.Greet = s.greet
 	}
+	s.hooks.OnPaused = s.bridge.WebhookPaused
 	s.conv.SetHook(s.bridge.Hook)
 	hechos.AlSalir(s.bridge.Fact)
 	if s.freeze != nil { // wireFreeze va antes
@@ -30,8 +31,12 @@ func (s *Server) wireWebhooks(master []byte) {
 	}
 }
 
-// hookReleases engancha la publicación de versiones con los webhooks (la web crea el servicio de versiones después).
+// hookReleases engancha la publicación de versiones, los troncos y los marcadores con los webhooks (la web crea esos
+// servicios después).
 func (s *Server) hookReleases() {
+	if s.trunks != nil {
+		s.trunks.OnChange = s.bridge.TrunkChanged
+	}
 	if s.rels != nil {
 		s.rels.OnPublish = s.releasePublished
 		s.rels.OnWithdraw = s.bridge.ReleaseWithdrawn

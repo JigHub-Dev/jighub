@@ -1,0 +1,24 @@
+package vbase
+
+import (
+	"net/url"
+	"jighub/internal/web/ui"
+)
+
+// pathWatchButton es el «Avisarme» de la historia de una ruta.
+templ PathWatchButton(base, rel string, on bool) {
+	<form method="post" action={ templ.SafeURL(base + "/avisos-de-ruta") }>
+		<input type="hidden" name="ruta" value={ rel }/>
+		<input type="hidden" name="volver" value="historia"/>
+		if on {
+			<input type="hidden" name="accion" value="dejar"/>
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Dejar de avisarme", Type: "submit"})
+		} else {
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Avisarme si cambia", Icon: "bell", Type: "submit"})
+		}
+	</form>
+	<a href={ templ.SafeURL(base + "/avisos-de-ruta?ruta=" + url.QueryEscape(rel) + "#codigo") }>Solo una función o unas líneas</a>
+	if on {
+		<a href={ templ.SafeURL(base + "/avisos-de-ruta") }>Rutas que sigues</a>
+	}
+}

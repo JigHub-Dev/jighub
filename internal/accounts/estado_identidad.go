@@ -31,8 +31,16 @@ type IdentitySSO struct {
 	DefaultRole string            `json:"default_role"`
 	Domains     []string          `json:"verified_domains"`
 	GroupRules  int               `json:"group_rules"`
+	Rules       []IdentityRule    `json:"rules"`
 	Expiries    []IdentityExpiry  `json:"expiries"`
 	Failures    []IdentityFailure `json:"rejected_logins"`
+}
+
+// IdentityRule es lo que da un grupo del proveedor a quien entra. Se cambian solo en la web.
+type IdentityRule struct {
+	Group string `json:"group"`
+	Role  string `json:"role,omitempty"`
+	Team  string `json:"team,omitempty"` // nombre corto
 }
 
 // IdentityExpiry es una fecha que rompe la entrada cuando llega.
@@ -157,11 +165,14 @@ func (s *Service) OrgIdentity(ctx context.Context, c Caller, org store.Organizat
 			return err
 		}
 		sso.Domains = append(sso.Domains, domains...)
-		rules, err := q.CountSSOGroupRules(ctx, org.ID)
+		rules, err := ssoGroupsState(ctx, q, org.ID)
 		if err != nil {
 			return err
 		}
-		sso.GroupRules = int(rules)
+		sso.GroupRules, sso.Rules = len(rules), []IdentityRule{}
+		for _, r := range rules {
+			sso.Rules = append(sso.Rules, IdentityRule{Group: r.Group, Role: string(r.Role), Team: r.Team})
+		}
 		out.SSO = sso
 		return nil
 	})

@@ -1,0 +1,141 @@
+package vbase
+
+import (
+	"net/url"
+	"strconv"
+	"jighub/internal/web/ui"
+)
+
+func ItoaC(n int) string { return strconv.Itoa(n) }
+
+func CountLabel(n int, uno, varios string) string { return strconv.Itoa(n) + " " + PluralWord(n, uno, varios) }
+
+func PluralWord(n int, uno, varios string) string {
+	if n == 1 {
+		return uno
+	}
+	return varios
+}
+
+func TabHref(base, tab string) string {
+	if tab == "resumen" {
+		return base
+	}
+	return base + "?pestana=" + tab
+}
+
+templ topicChips(topics []string) {
+	if len(topics) > 0 {
+		<ul class="temas" role="list" aria-label="Temas">
+			for _, t := range topics {
+				<li><a class="tema" href={ templ.SafeURL("/?tema=" + url.QueryEscape(t)) }>{ t }</a></li>
+			}
+		</ul>
+	}
+}
+
+// projectCards pinta una lista de portadas resumidas.
+templ ProjectCards(cards []CardVM, empty string) {
+	if len(cards) == 0 {
+		<p class="mut">{ empty }</p>
+	} else {
+		<ul class="tarjetas" role="list">
+			for _, c := range cards {
+				<li class="tarjeta">
+					<h3 class="tarjeta-titulo"><a href={ templ.SafeURL(c.Href) }>{ c.Title }</a></h3>
+					<div class="tarjeta-marcas">
+						if c.Fork {
+							@ui.PillIcon("neutro", "git-fork", "Derivado")
+						}
+						if c.Private != "" {
+							@ui.PillIcon("neutro", "lock", ClosingOr(ctx, "", c.Jig, c.Private))
+						}
+						if c.HelpWanted > 0 {
+							<a href={ templ.SafeURL(c.Href + "/contribuir") } title={ helpWantedTitle(c.HelpWanted) }>
+								@ui.PillIcon("accion", "users", "Busca ayuda")
+							</a>
+						}
+					</div>
+					if c.Description != "" {
+						<p class="tarjeta-desc">{ c.Description }</p>
+					}
+					@topicChips(c.Topics)
+					<ul class="tarjeta-datos" role="list">
+						if c.Upstream != "" {
+							<li>@ui.Icon("git-fork")<span>{ c.Upstream }</span></li>
+						}
+						<li class={ "dato-verde", "verde-" + c.GreenKind }>
+							if c.GreenKind == "ok" {
+								@ui.Icon("circle-check")
+							} else if c.GreenKind == "peligro" {
+								@ui.Icon("circle-x")
+							} else {
+								@ui.Icon("circle-dashed")
+							}
+							<span>{ c.Green }</span>
+						</li>
+						<li title="Estrellas">@ui.Icon("star")<span>{ ItoaC(c.Stars) }</span></li>
+						if c.Forks > 0 {
+							<li title="Derivados">@ui.Icon("git-fork")<span>{ ItoaC(c.Forks) }</span></li>
+						}
+						if c.Lands > 0 {
+							<li title="Lands que siguen en el tronco, últimos 14 días">@ui.Icon("tronco")<span>{ CountLabel(c.Lands, "land", "lands") } en 14 d</span></li>
+						}
+						if c.Agents > 0 {
+							<li title="Agentes distintos con lands en las últimas 24 horas">@ui.Icon("enjambre")<span>{ CountLabel(c.Agents, "agente", "agentes") } hoy</span></li>
+						}
+					</ul>
+				</li>
+			}
+		</ul>
+	}
+}
+
+// orgActions son los botones de la cabecera de una organización; report: ofrecer «Reportar» a quien no es miembro (la página
+// con diseño propio ya lo lleva en su barra).
+templ OrgActions(vm OrgProfileVM, report bool) {
+	<div class="perfil-acciones">
+		if vm.LoggedIn {
+			<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguir") }>
+				if vm.Follows {
+					<input type="hidden" name="accion" value="quitar"/>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Siguiendo", Icon: "check", Type: "submit", Attrs: templ.Attributes{"aria-label": "Siguiendo, dejar de seguir"}})
+				} else {
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Seguir", Icon: "plus", Type: "submit"})
+				}
+			</form>
+		}
+		if vm.LoggedIn && !vm.IsMember && !vm.Preview {
+			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Pedir entrar", Href: "/orgs/" + vm.Org.Slug + "/pedir-entrar", Icon: "users"})
+		}
+		if vm.Intro.EditHref != "" {
+			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Editar presentación", Href: vm.Intro.EditHref, Icon: "pencil"})
+		}
+		if vm.DesignHref != "" {
+			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Diseñar la página", Href: vm.DesignHref, Icon: "pencil"})
+		}
+		if vm.DesignSee != "" {
+			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Ver el diseño propio", Href: vm.DesignSee})
+		}
+		if vm.Follows && vm.Discussions != nil {
+			@orgAnnouncementsToggle(vm)
+		}
+		@orgDiscussionsLink(vm.Discussions)
+		if vm.Discussions == nil && vm.AllDiscussions != "" {
+			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Discusiones de sus proyectos", Href: vm.AllDiscussions, Icon: "messages-square"})
+		}
+		@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Hoja de ruta", Href: "/orgs/" + vm.Org.Slug + "/hoja-de-ruta", Icon: "clock"})
+		if vm.Sponsor != nil {
+			@sponsorButton(vm.Sponsor.Href, vm.Sponsor.Label)
+		}
+		if vm.SponsorManage != "" {
+			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Patrocinio", Href: vm.SponsorManage, Icon: "heart"})
+		}
+		if vm.IsMember {
+			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Avisos de dependencias", Href: "/orgs/" + vm.Org.Slug + "/dependencias", Icon: "triangle-alert"})
+			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Administrar", Href: "/orgs/" + vm.Org.Slug, Icon: "ajustes"})
+		} else if report {
+			@ReportLink("/" + vm.Org.Slug)
+		}
+	</div>
+}

@@ -147,3 +147,28 @@ func TestIncidenteDeVersionALaCola(t *testing.T) {
 		t.Fatalf("la versión en verde cierra el suyo: %v %+v", err, i)
 	}
 }
+
+// Un tronco de versión que se cierra en rojo no deja su issue en la cola para siempre.
+func TestIncidenteDeTroncoCerrado(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	ana := conv.User(e.ana.ID, "ana")
+	in := jigd.Incident{ID: 7, Suspects: []uint64{5}}
+	main, _, err := e.svc.QueueIncident(ctx, e.cp, ana, issues.IncidentTaskOf(e.cp, in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, _, err := e.svc.QueueIncident(ctx, e.cp, ana, issues.IncidentTaskOf(e.cp, in).OnTrunk("v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.CloseIncidentsOfClosedTrunk(ctx, e.cp, "v1"); err != nil {
+		t.Fatal(err)
+	}
+	if i, err := e.svc.Get(ctx, e.cp, version); err != nil || i.Open() {
+		t.Fatalf("el del tronco cerrado se cierra: %v %+v", err, i)
+	}
+	if i, err := e.svc.Get(ctx, e.cp, main); err != nil || !i.Open() {
+		t.Fatalf("el de principal sigue: %v %+v", err, i)
+	}
+}

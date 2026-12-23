@@ -63,7 +63,7 @@ func TestTopesDeSubidaSalenDeLaInstalacion(t *testing.T) {
 					}
 				}
 				if path == "/equipo/vacio/" {
-					for _, want := range []string{"Si la subida falla", "git fetch --unshallow", "blocked by security rules", "no es un avance directo del tronco"} {
+					for _, want := range []string{"Si la subida falla", "git fetch --unshallow", "cambia esa clave", "no es un avance directo del tronco"} {
 						if !strings.Contains(b, want) {
 							t.Errorf("los primeros pasos no dicen %q", want)
 						}

@@ -17,6 +17,8 @@ type starterInput struct {
 	ForPeople bool   `json:"for_people,omitempty" jsonschema:"true: las marcadas para personas (buen primer cambio) en vez de las aptas para agentes"`
 	Language  string `json:"language,omitempty" jsonschema:"lenguaje, por ejemplo Go"`
 	Project   string `json:"project,omitempty" jsonschema:"org/proyecto: solo las de ese proyecto, también si es privado y puedes leerlo"`
+	Org       string `json:"org,omitempty" jsonschema:"organización (nombre corto): solo las de sus proyectos públicos"`
+	All       bool   `json:"all,omitempty" jsonschema:"true: además de lo público, las de los proyectos internos y privados que puedes leer"`
 	cursorInput
 	textInput
 }
@@ -32,12 +34,13 @@ type exploreInput struct {
 	Language   string `json:"language,omitempty"`
 	LikeOf     string `json:"similar_to,omitempty" jsonschema:"org/proyecto: los parecidos a ese (ignora los otros filtros)"`
 	Collection string `json:"collection,omitempty" jsonschema:"dirección de una colección (ver list_collections): sus proyectos (ignora los otros filtros)"`
+	ForYou     bool   `json:"for_you,omitempty" jsonschema:"sugeridos por lo que sigues y destacas, con la razón de cada uno (ignora los otros filtros; pide user.community)"`
 	cursorInput
 	textInput
 }
 
 func registerDiscovery(srv *mcp.Server, s *session) {
-	add(srv, "find_starter_issues", "Issues para empezar", "Issues abiertas y sin asignar marcadas para quien llega, de proyectos públicos o, con project, de uno. Antes de tomar una, lee contributing de su proyecto.", true, s.starterIssues)
+	add(srv, "find_starter_issues", "Issues para empezar", "Issues abiertas y sin asignar marcadas para quien llega, de proyectos públicos (con all, también los internos que lees) o, con project, de uno. Antes de tomar una, lee contributing de su proyecto.", true, s.starterIssues)
 	add(srv, "list_collections", "Colecciones", "Listas de proyectos públicos elegidas a mano. Sus proyectos, con explore_projects y collection.", true, s.listCollections)
 	registerAgentDirectory(srv, s)   // agentes_publicos.go
 	registerPulse(srv, s)            // pulso.go
@@ -51,6 +54,8 @@ func registerDiscovery(srv *mcp.Server, s *session) {
 	registerAuthorRelations(srv, s)  // relacion_autor.go
 	registerPresentationTool(srv, s) // presentacion.go
 	registerClaimTools(srv, s)       // apartar.go
+	registerSentTools(srv, s)        // enviado.go
+	registerAskingTools(srv, s)      // pide_ayuda.go
 	add(srv, "explore_projects", "Explorar proyectos", "Proyectos públicos de este jighub, los de tronco más sano primero. Con sort=semana, lo que se mueve esta semana: cambios en verde, por cuántas personas distintas hay detrás.", true, s.exploreProjects)
 }
 
@@ -62,11 +67,17 @@ func (s *session) starterIssues(ctx context.Context, in starterInput) (string, e
 	if in.Language != "" {
 		q.Set("lenguaje", in.Language)
 	}
+	if in.All {
+		q.Set("donde", "todo")
+	}
 	if in.Project != "" {
 		if _, err := projectPath(in.Project); err != nil {
 			return "", err
 		}
 		q.Set("proyecto", in.Project)
+	}
+	if in.Org != "" {
+		q.Set("organizacion", in.Org)
 	}
 	if in.Cursor != "" {
 		q.Set("cursor", in.Cursor)
@@ -113,7 +124,8 @@ func (s *session) exploreProjects(ctx context.Context, in exploreInput) (string,
 			People   int  `json:"people"`
 			Reviewed bool `json:"reviewed"`
 		} `json:"week"`
-		HelpWanted int `json:"help_wanted"`
+		HelpWanted int      `json:"help_wanted"`
+		Reasons    []string `json:"reasons"`
 	}]
 	if in.License != "" {
 		q.Set("licencia", in.License)
@@ -134,6 +146,9 @@ func (s *session) exploreProjects(ctx context.Context, in exploreInput) (string,
 			return "", err
 		}
 		from = withCursor(base+"/similar", in.Cursor)
+	}
+	if in.ForYou {
+		from, in.Collection = withCursor("/api/v1/explore/for-you?limit=20", in.Cursor), ""
 	}
 	if in.Collection != "" {
 		var col struct {
@@ -167,6 +182,9 @@ func (s *session) exploreProjects(ctx context.Context, in exploreInput) (string,
 		}
 		if p.HelpWanted > 0 {
 			why += fmt.Sprintf(" Busca ayuda (tareas libres: %d).", p.HelpWanted)
+		}
+		for _, reason := range p.Reasons {
+			why += " " + t.inline(reason, 200) + "."
 		}
 		t.line("- %s/%s (%d estrellas)%s %s [%s]", p.Org, p.Project, p.Stars, why, t.inline(p.Description, 100), t.inline(strings.Join(p.Topics, ", "), 120))
 	}

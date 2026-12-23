@@ -22,6 +22,8 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 func (s *Server) registerDerivados(p *http.ServeMux) {
@@ -33,21 +35,10 @@ func (s *Server) registerDerivados(p *http.ServeMux) {
 	p.HandleFunc("POST /{org}/{proj}/traer", s.project(s.openingProject(s.growing(s.writer(authz.ProjectLand, s.pullPost)))))
 }
 
-// ForksVM es la página de derivados de un proyecto: su origen (si es un derivado) y sus derivados.
-type ForksVM struct {
-	Page
-	Ref       ProjectRef
-	Origin    *OriginVM
-	Forks     []CardVM
-	CanDerive bool
-	Total     int
-	UpToDate  int // derivados que no le deben ningún cambio al original
-}
-
-func (s *Server) forksPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) forksPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	vm := ForksVM{Ref: ref}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Derivados", Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, Crumb{Label: "Derivados"})
+	vm := vcodigo.ForksVM{Ref: ref}
+	vm.Page = s.lite(w, r, ref, u, "comunidad", "Derivados", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "Derivados"})
 	vm.Origin = s.socialFor(ctx, ref, u, 0).Origin
 	var viewer uuid.UUID
 	if u != nil {
@@ -66,12 +57,12 @@ func (s *Server) forksPage(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	vm.Forks = cardVMs(cards)
 	s.forkNetwork(ctx, &vm, cards, rows, ref.Project)
 	vm.CanDerive = true
-	s.render(w, r, http.StatusOK, forksPageView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.ForksPageView(vm))
 }
 
 // forkNetwork dice en cada tarjeta cuántos cambios del original le faltan a ese derivado. cards ya pasaron authz y van en el
 // orden de vm.Forks. Si algo falla, la lista sale sin la frase.
-func (s *Server) forkNetwork(ctx context.Context, vm *ForksVM, cards []community.Card, rows []store.ListForksAcrossOrgsRow, origin store.Project) {
+func (s *Server) forkNetwork(ctx context.Context, vm *vcodigo.ForksVM, cards []community.Card, rows []store.ListForksAcrossOrgsRow, origin store.Project) {
 	if len(cards) == 0 || s.props == nil {
 		return
 	}
@@ -112,19 +103,10 @@ func upstreamText(behind int) string {
 	if behind == 0 {
 		return "Al día"
 	}
-	return "Le faltan " + plural(behind, "cambio", "cambios")
-}
-
-// ForkFormVM es el formulario «Derivar».
-type ForkFormVM struct {
-	Page
-	Ref     ProjectRef
-	Orgs    []OrgChoice
-	Slug    string
-	Name    string
-	Tx      string
-	Error   string
-	Private bool
+	if behind == 1 {
+		return "Le falta 1 cambio"
+	}
+	return "Le faltan " + vbase.Plural(behind, "cambio", "cambios")
 }
 
 // canViewThere y canWriteThere deciden con los permisos de la organización del proyecto, sea cual sea la de la petición: en
@@ -134,7 +116,7 @@ func (s *Server) canViewThere(ctx context.Context, p store.Project, u *store.Use
 }
 
 func (s *Server) canWriteThere(ctx context.Context, p store.Project, u *store.User) bool {
-	return u != nil && s.can(rls.WithOrg(ctx, p.OrgID), u, authz.ProjectLand, ProjectRef{Project: p})
+	return u != nil && s.can(rls.WithOrg(ctx, p.OrgID), u, authz.ProjectLand, vbase.ProjectRef{Project: p})
 }
 
 // visibleOrigin es el original de p si quien mira puede verlo; si no (o no existe), nil: las dos cosas se responden igual.
@@ -167,11 +149,11 @@ func (s *Server) derivableOrgs(ctx context.Context, u store.User) []store.Organi
 	return out
 }
 
-func (s *Server) canDerive(ctx context.Context, u store.User, ref ProjectRef) bool {
+func (s *Server) canDerive(ctx context.Context, u store.User, ref vbase.ProjectRef) bool {
 	return s.can(ctx, &u, community.DeriveAction(ref.Project), ref)
 }
 
-func (s *Server) forkForm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) forkForm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -183,10 +165,10 @@ func (s *Server) forkForm(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	}
 	orgs := s.orgChoices(ctx, *u, "")
 	if ref.Project.Visibility != authz.VisPublic {
-		orgs = slices.DeleteFunc(orgs, func(o OrgChoice) bool { return o.Slug != ref.Org.Slug })
+		orgs = slices.DeleteFunc(orgs, func(o vbase.OrgChoice) bool { return o.Slug != ref.Org.Slug })
 	}
-	vm := ForkFormVM{Ref: ref, Orgs: orgs, Slug: ref.Project.Slug, Name: ref.Project.Name}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Derivar", Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, Crumb{Label: "Derivar"})
+	vm := vcodigo.ForkFormVM{Ref: ref, Orgs: orgs, Slug: ref.Project.Slug, Name: ref.Project.Name}
+	vm.Page = s.lite(w, r, ref, u, "comunidad", "Derivar", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "Derivar"})
 	if names, err := s.jd.Projects(ctx); err == nil {
 		for _, n := range names {
 			if n == s.jigdName(ref.Org, vm.Slug) {
@@ -194,10 +176,10 @@ func (s *Server) forkForm(w http.ResponseWriter, r *http.Request, ref ProjectRef
 			}
 		}
 	}
-	s.render(w, r, http.StatusOK, forkFormView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.ForkFormView(vm))
 }
 
-func (s *Server) forkPost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) forkPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return

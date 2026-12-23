@@ -1,0 +1,336 @@
+package vtrabajo
+
+import (
+	"fmt"
+	"jighub/internal/automations"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// ---------- Ajustes → Automatizaciones ----------
+templ AutomationsSettingsPage(vm AutomationsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.PS.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de { vm.PS.Ref.Project.Name }</h1>
+					<p>Tu rol aquí: { vm.PS.MyRole.Label() }.</p>
+				</div>
+			</header>
+			@vbase.ProjSettingsTabs(vm.PS)
+			<section class="seccion" aria-labelledby="au-reglas-t">
+				<h2 id="au-reglas-t">Reglas</h2>
+				<p class="mut">
+					jighub las aplica cada minuto y lo parado, cada hora. Ninguna ejecuta código ni puede disparar otra.
+					<a href="/ayuda/automatizaciones">Cómo funcionan</a>.
+				</p>
+				<p>
+					<a href={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/issues-repetidos") }>Issues que se repiten</a>: uno nuevo cada semana o cada mes.
+				</p>
+				if len(vm.Rules) == 0 {
+					@ui.EmptyState("Todavía no hay reglas", "Elige abajo qué quieres que jighub haga por ti con los issues.", nil)
+				} else {
+					<ul class="filas" role="list">
+						for _, x := range vm.Rules {
+							@automationRow(vm, x)
+						}
+					</ul>
+				}
+			</section>
+			<section class="seccion" aria-labelledby="au-nueva-t" id="nueva">
+				<h2 id="au-nueva-t">
+					if AutoKindTitle(vm.Form.Kind) != "" {
+						{ AutoKindTitle(vm.Form.Kind) }
+					} else {
+						Nueva regla
+					}
+				</h2>
+				switch  {
+					case autoRuleFull(vm):
+						<p class="mut">Ya hay { fmt.Sprint(automations.MaxRules) } reglas, que es el máximo. Borra una para crear otra.</p>
+					case AutoKindTitle(vm.Form.Kind) == "":
+						<ul class="filas" role="list">
+							for _, k := range autoKinds {
+								<li class="fila">
+									<div class="fila-id">
+										<div>
+											<b>{ k.Title }</b>
+											<small>{ k.Text }</small>
+										</div>
+									</div>
+									<div class="fila-acciones">
+										<a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(vm.Base + "?nueva=" + k.Key + "#nueva") } aria-label={ "Elegir: " + k.Title }><span>Elegir</span></a>
+									</div>
+								</li>
+							}
+						</ul>
+					default:
+						@automationForm(vm)
+				}
+			</section>
+			<section class="seccion" aria-labelledby="au-registro-t">
+				<h2 id="au-registro-t">Lo que han hecho</h2>
+				if len(vm.Runs) == 0 {
+					<p class="mut">Todavía nada. Aquí aparece cada acción, con su issue y su resultado, durante 90 días.</p>
+				} else {
+					<div class="tabla-envoltura">
+						<table class="tabla">
+							<thead>
+								<tr>
+									<th scope="col">Cuándo</th>
+									<th scope="col">Regla</th>
+									<th scope="col">Issue</th>
+									<th scope="col">Resultado</th>
+								</tr>
+							</thead>
+							<tbody>
+								for _, row := range vm.Runs {
+									<tr>
+										<td>
+											@ui.TimeEl(row.Run.At)
+										</td>
+										<td>{ row.Rule }</td>
+										<td><a href={ templ.SafeURL(row.Href) }>#{ fmt.Sprint(row.Run.Issue) }</a></td>
+										<td>{ autoResult(row.Run) }</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				}
+			</section>
+		</div>
+	}
+}
+
+templ automationRow(vm AutomationsVM, x automations.Rule) {
+	<li class="fila">
+		<div class="fila-id">
+			<div>
+				<b>Cuando { x.When() }</b>
+				<small>{ autoSentence(x) }</small>
+				if !x.Enabled && x.Reason != "" {
+					<small>{ automations.ReasonText(x.Reason) }</small>
+				}
+				if x.Owner != "" {
+					if !x.Enabled {
+						<small>Era de { "@" + x.Owner }. Si la enciendes, actuará con tus permisos.</small>
+					} else if x.TokenLimited() {
+						<small>Actúa con los permisos de { "@" + x.Owner }, limitados a los del token con el que se guardó.</small>
+					} else {
+						<small>Actúa con los permisos de { "@" + x.Owner }.</small>
+					}
+				}
+			</div>
+		</div>
+		<div class="fila-datos">
+			switch  {
+				case x.Enabled:
+					@ui.PillIcon("ok", "check", "Activa")
+				case x.Reason != "":
+					@ui.Pill("aviso", "Apagada sola")
+				default:
+					@ui.Pill("neutro", "Pausada")
+			}
+			if x.Enabled && x.ThrottledAt != nil {
+				@ui.Pill("info", "En el tope por hora")
+			}
+		</div>
+		<div class="fila-acciones">
+			<form method="post" action={ templ.SafeURL(vm.Base + "/" + x.ID.String() + "/" + autoToggle(x)) }>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: vbase.Capitalize(autoToggle(x)), Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": autoButtonName(vbase.Capitalize(autoToggle(x)), x)}})
+			</form>
+			<form method="post" action={ templ.SafeURL(vm.Base + "/" + x.ID.String() + "/borrar") }>
+				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": autoButtonName("Borrar", x), "hx-confirm": "Se borra la regla. Lo que ya hizo se queda en el registro. ¿Continuar?"}})
+			</form>
+		</div>
+	</li>
+}
+
+templ automationForm(vm AutomationsVM) {
+	<div class="form form-ancho">
+		<p><a href={ templ.SafeURL(vm.Base + "#nueva") }>Elegir otra clase de regla</a></p>
+		if vm.Error != "" {
+			<p class="campo-error" role="alert">
+				@ui.Icon("circle-x")
+				<span>{ vm.Error }</span>
+			</p>
+		}
+		switch  {
+			case (vm.Form.Kind == "etiquetar" || vm.Form.Kind == "encolar") && len(vm.Labels) == 0:
+				<p class="mut">Este proyecto no tiene etiquetas. <a href={ templ.SafeURL(vm.PS.Ref.Base() + "/etiquetas") }>Crea la primera</a>.</p>
+			case (vm.Form.Kind == "mover" || vm.Form.Kind == "archivar") && !vm.CanBoards:
+				<p class="mut">Mover y archivar piden poder editar los tableros de la organización: lo tienen quienes la mantienen.</p>
+			case (vm.Form.Kind == "mover" || vm.Form.Kind == "archivar") && len(vm.Boards) == 0:
+				<p class="mut">La organización no tiene tableros abiertos. <a href={ templ.SafeURL("/" + vm.PS.Ref.Org.Slug + "/tableros") }>Crea uno</a>.</p>
+			default:
+				<form class="form form-ancho" method="get" action={ templ.SafeURL(vm.Base + "#nueva") }>
+					<input type="hidden" name="nueva" value={ vm.Form.Kind }/>
+					<input type="hidden" name="ver" value="1"/>
+					if vm.Form.picksWhen() {
+						<div class="campo">
+							<label for="au-cuando">Cuando un issue</label>
+							<select class="entrada" id="au-cuando" name="cuando">
+								for _, w := range autoWhens {
+									<option value={ w.Key } selected?={ vm.Form.trigger() == w.Key }>{ w.Text }</option>
+								}
+							</select>
+						</div>
+						if len(vm.Labels) > 0 {
+							<div class="campo">
+								<label for="au-etiqueta">Cuando le pongan la etiqueta</label>
+								<select class="entrada" id="au-etiqueta" name="etiqueta" aria-describedby="au-etiqueta-ayuda">
+									for _, l := range vm.Labels {
+										<option value={ l } selected?={ vm.Form.Label == l }>{ l }</option>
+									}
+								</select>
+								<p class="campo-ayuda" id="au-etiqueta-ayuda">Solo cuenta si arriba elegiste «Le ponen una etiqueta».</p>
+							</div>
+						}
+					}
+					switch vm.Form.Kind {
+						case "plazo":
+							<div class="campo">
+								<label for="au-plazo-cuando">Cuando un issue</label>
+								<select class="entrada" id="au-plazo-cuando" name="cuando">
+									<option value="labeled" selected?={ vm.Form.trigger() == automations.TriggerLabeled }>Le ponen una etiqueta</option>
+									<option value="opened" selected?={ vm.Form.trigger() == automations.TriggerOpened }>Se abre</option>
+								</select>
+							</div>
+							if len(vm.Labels) > 0 {
+								<div class="campo">
+									<label for="au-plazo-etiqueta">Cuando le pongan la etiqueta</label>
+									<select class="entrada" id="au-plazo-etiqueta" name="etiqueta" aria-describedby="au-plazo-ayuda">
+										for _, l := range vm.Labels {
+											<option value={ l } selected?={ vm.Form.Label == l }>{ l }</option>
+										}
+									</select>
+									<p class="campo-ayuda" id="au-plazo-ayuda">Solo cuenta si arriba elegiste «Le ponen una etiqueta».</p>
+								</div>
+							}
+							<div class="campo">
+								<label for="au-plazo-dias">Días de plazo</label>
+								<input class="entrada" id="au-plazo-dias" name="dias" type="number" required min="1" max={ fmt.Sprint(automations.MaxStaleDays) } value={ vm.Form.Days } aria-describedby="au-plazo-dias-ayuda"/>
+								<p class="campo-ayuda" id="au-plazo-dias-ayuda">Se pone como fecha límite a lo que no tenga una.</p>
+							</div>
+						case "encolar":
+							<div class="campo">
+								<label for="au-cola-etiqueta">Cuando le pongan la etiqueta</label>
+								<select class="entrada" id="au-cola-etiqueta" name="etiqueta" aria-describedby="au-cola-ayuda">
+									for _, l := range vm.Labels {
+										<option value={ l } selected?={ vm.Form.Label == l }>{ l }</option>
+									}
+								</select>
+								<p class="campo-ayuda" id="au-cola-ayuda">Solo entra si la etiqueta la puso una persona que puede ordenar la cola.</p>
+							</div>
+							<div class="campo">
+								<label for="au-prioridad">Prioridad en la cola</label>
+								<select class="entrada" id="au-prioridad" name="prioridad">
+									<option value="normal" selected?={ vm.Form.Priority == "normal" }>Normal</option>
+									<option value="alta" selected?={ vm.Form.Priority == "alta" }>Alta</option>
+									<option value="baja" selected?={ vm.Form.Priority == "baja" }>Baja</option>
+								</select>
+							</div>
+						case "etiquetar":
+							<div class="campo">
+								<label for="au-poner">Ponerle la etiqueta</label>
+								<select class="entrada" id="au-poner" name="poner" aria-describedby="au-poner-ayuda">
+									for _, l := range vm.Labels {
+										<option value={ l } selected?={ vm.Form.AddLabel == l }>{ l }</option>
+									}
+								</select>
+								<p class="campo-ayuda" id="au-poner-ayuda">La etiqueta que pone una regla no dispara otra regla.</p>
+							</div>
+						case "asignar":
+							<div class="campo">
+								<label for="au-asignar">Asignar a</label>
+								<input class="entrada" id="au-asignar" name="asignar" type="text" required maxlength="100" list="au-personas" autocomplete="off" value={ vm.Form.Assignee } aria-describedby="au-asignar-ayuda"/>
+								<datalist id="au-personas">
+									for _, p := range vm.People {
+										<option value={ p }></option>
+									}
+								</datalist>
+								<p class="campo-ayuda" id="au-asignar-ayuda">Una persona o un agente con acceso o que participe en el proyecto.</p>
+							</div>
+						case "mover":
+							<div class="campo">
+								<label for="au-columna">Ponerlo en</label>
+								<select class="entrada" id="au-columna" name="columna" aria-describedby="au-columna-ayuda">
+									for _, b := range vm.Boards {
+										<optgroup label={ fmt.Sprintf("#%d %s", b.Number, b.Title) }>
+											for _, c := range b.Columns {
+												<option value={ c.Value } selected?={ vm.Form.Column == c.Value }>{ c.Label }</option>
+											}
+										</optgroup>
+									}
+								</select>
+								<p class="campo-ayuda" id="au-columna-ayuda">Si el issue no está en el tablero, se añade. Los campos de selección son las columnas.</p>
+							</div>
+						case "archivar":
+							<div class="campo">
+								<label for="au-tablero">Al cerrarse, archivarlo en</label>
+								<select class="entrada" id="au-tablero" name="tablero" aria-describedby="au-tablero-ayuda">
+									for _, b := range vm.Boards {
+										<option value={ fmt.Sprint(b.Number) } selected?={ vm.Form.Board == fmt.Sprint(b.Number) }>{ fmt.Sprintf("#%d %s", b.Number, b.Title) }</option>
+									}
+								</select>
+								<p class="campo-ayuda" id="au-tablero-ayuda">Sale de las vistas sin perder sus valores. Vuelve si se reabre, o desde los ajustes del tablero.</p>
+							</div>
+						case "soltar":
+							<div class="campo">
+								<label for="au-soltar-dias">Días sin actividad</label>
+								<input class="entrada" id="au-soltar-dias" name="dias" type="number" required min="1" max={ fmt.Sprint(automations.MaxStaleDays) } value={ vm.Form.Days } aria-describedby="au-soltar-ayuda"/>
+								<p class="campo-ayuda" id="au-soltar-ayuda">Se quita a los agentes, no a las personas. Lo que alguien tiene tomado de la cola no se toca.</p>
+							</div>
+						case "avisar":
+							<div class="campo">
+								<label for="au-dias">Días sin actividad</label>
+								<input class="entrada" id="au-dias" name="dias" type="number" required min="1" max={ fmt.Sprint(automations.MaxStaleDays) } value={ vm.Form.Days } aria-describedby="au-dias-ayuda"/>
+								<p class="campo-ayuda" id="au-dias-ayuda">Avisa en la bandeja a los asignados; si no hay, a ti. Una vez por cada parada, sin correo.</p>
+							</div>
+					}
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: autoPreviewVariant(vm), Label: "Ver a qué afectaría", Type: "submit"})
+					</div>
+				</form>
+				if vm.Preview != nil {
+					@automationPreview(vm, *vm.Preview)
+				}
+		}
+	</div>
+}
+
+templ automationPreview(vm AutomationsVM, p automations.Preview) {
+	<div class="form" role="status">
+		<h3>Cuando { p.Rule.When() }, { p.Rule.Then() }</h3>
+		<p>{ autoPreviewText(p) }</p>
+		if len(p.Issues) > 0 {
+			<ul class="filas" role="list">
+				for _, m := range p.Issues {
+					<li class="fila">
+						<div class="fila-id">
+							<div><a href={ templ.SafeURL(fmt.Sprintf("%s/issues/%d", vm.PS.Ref.Base(), m.Number)) }>#{ fmt.Sprint(m.Number) } { m.Title }</a></div>
+						</div>
+					</li>
+				}
+			</ul>
+			if p.Total > len(p.Issues) {
+				<p class="mut">Se enseñan los primeros { fmt.Sprint(len(p.Issues)) }.</p>
+			}
+		}
+		<form method="post" action={ templ.SafeURL(vm.Base) }>
+			<input type="hidden" name="nueva" value={ vm.Form.Kind }/>
+			<input type="hidden" name="cuando" value={ vm.Form.When }/>
+			<input type="hidden" name="poner" value={ vm.Form.AddLabel }/>
+			<input type="hidden" name="etiqueta" value={ vm.Form.Label }/>
+			<input type="hidden" name="asignar" value={ vm.Form.Assignee }/>
+			<input type="hidden" name="dias" value={ vm.Form.Days }/>
+			<input type="hidden" name="tablero" value={ vm.Form.Board }/>
+			<input type="hidden" name="columna" value={ vm.Form.Column }/>
+			<input type="hidden" name="prioridad" value={ vm.Form.Priority }/>
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear regla", Type: "submit"})
+			</div>
+		</form>
+	</div>
+}

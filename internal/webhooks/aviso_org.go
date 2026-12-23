@@ -40,5 +40,5 @@ func (s *Service) noticeOrg(ctx context.Context, w store.Webhook, change string)
 func edited(old, cur store.Webhook) bool {
 	return old.Name != cur.Name || old.Url != cur.Url || old.Format != cur.Format || old.BodyTemplate != cur.BodyTemplate ||
 		old.TelegramChat != cur.TelegramChat || !slices.Equal(old.Events, cur.Events) || !slices.Equal(old.Labels, cur.Labels) ||
-		!slices.Equal(old.Paths, cur.Paths)
+		!slices.Equal(old.Paths, cur.Paths) || !slices.Equal(old.Trunks, cur.Trunks)
 }

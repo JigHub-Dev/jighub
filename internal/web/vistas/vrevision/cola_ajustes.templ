@@ -1,0 +1,88 @@
+package vrevision
+
+import (
+	"jighub/internal/issues"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// breakerValue deja vacía la casilla de lo que está apagado.
+func breakerValue(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return vbase.Nstr(n)
+}
+
+// ---------- Ajustes → Cola de agentes ----------
+
+templ QueueLimitsView(vm QueueLimitsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.PS.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de { vm.PS.Ref.Project.Name }</h1>
+					<p>Tu rol aquí: { vm.PS.MyRole.Label() }.</p>
+				</div>
+			</header>
+			@vbase.ProjSettingsTabs(vm.PS)
+			<section class="seccion" aria-labelledby="co-t">
+				<h2 id="co-t">Cola de agentes</h2>
+				<p class="mut">
+					Cuánto dura lo que un agente toma de la <a href={ templ.SafeURL(vm.PS.Ref.Base() + "/issues/cola") }>cola</a> y cuánto cabe.
+					Lo ya tomado conserva su plazo hasta que se renueve, y bajar un tope no le quita a nadie lo que tiene.
+				</p>
+				<p><a href={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/copiar-enjambre") }>Copiar los ajustes del enjambre de otro proyecto</a></p>
+				if vm.Alert != "" {
+					<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
+				}
+				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/cola") } hx-boost="false" novalidate>
+					for _, f := range vm.Fields {
+						<div class="campo">
+							<label for={ "co-" + f.Name }>{ f.Label }</label>
+							<input class="entrada" id={ "co-" + f.Name } type="number" name={ f.Name } min="1" max={ vbase.Nstr(f.Max) } step="1" value={ f.Value } aria-describedby={ "co-" + f.Name + "-ayuda" }/>
+							<p class="campo-ayuda" id={ "co-" + f.Name + "-ayuda" }>De 1 a { vbase.Nstr(f.Max) }. De fábrica, { vbase.Nstr(f.Default) }.</p>
+						</div>
+					}
+					<div class="campo">
+						<label for="co-choque">Cuando solo queda lo que comparte carpetas con alguien</label>
+						<select class="entrada" id="co-choque" name="choque" aria-describedby="co-choque-ayuda">
+							<option value="avisar" selected?={ !vm.WaitOnClash }>Repartirlo diciendo quién está</option>
+							<option value="esperar" selected?={ vm.WaitOnClash }>Esperar a que se libere</option>
+						</select>
+						<p class="campo-ayuda" id="co-choque-ayuda">Cuenta lo tomado de la cola, los cambios sin entrar que diga jig y los avisos de intención. Mientras haya otra cosa, esa sale antes. Por esto nada espera más que el plazo.</p>
+					</div>
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit"})
+					</div>
+				</form>
+			</section>
+			<section class="seccion" aria-labelledby="cc-t">
+				<h2 id="cc-t">Cortacircuitos</h2>
+				<p class="mut">
+					Si a un agente le revierten varios cambios en poco tiempo, por pruebas en rojo o a mano de una persona, la cola deja de
+					darle tareas nuevas y avisa a quien responde por él y a quien mantiene. No se le quita lo que tiene. Lo vuelve a habilitar
+					una persona desde la página de la cola.
+					if !vm.Breaker.On() {
+						<b>Está apagado.</b>
+					}
+				</p>
+				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/cola/cortacircuitos") } hx-boost="false" novalidate>
+					<div class="campo">
+						<label for="cc-revertidos">Cambios revertidos que lo hacen saltar</label>
+						<input class="entrada" id="cc-revertidos" type="number" name="revertidos" min="0" max="50" step="1" value={ breakerValue(vm.Breaker.Reverts) } aria-describedby="cc-revertidos-ayuda"/>
+						<p class="campo-ayuda" id="cc-revertidos-ayuda">De 1 a 50; vacío o 0 lo apaga y vuelve a habilitar a todos. Sugerido: { vbase.Nstr(issues.BreakerSuggestedReverts) }.</p>
+					</div>
+					<div class="campo">
+						<label for="cc-horas">En cuántas horas</label>
+						<input class="entrada" id="cc-horas" type="number" name="horas" min="1" max="168" step="1" value={ breakerValue(vm.Breaker.Hours) } aria-describedby="cc-horas-ayuda"/>
+						<p class="campo-ayuda" id="cc-horas-ayuda">De 1 a 168. Sugerido: { vbase.Nstr(issues.BreakerSuggestedHours) }, lo que dura una noche.</p>
+					</div>
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar el cortacircuitos", Type: "submit"})
+					</div>
+				</form>
+			</section>
+		</div>
+	}
+}

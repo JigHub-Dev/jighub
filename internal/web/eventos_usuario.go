@@ -90,7 +90,7 @@ func (s *Server) inboxSSE(w http.ResponseWriter, r *http.Request, u store.User) 
 				writeSSE(w, 0, "aviso", 0)
 			}
 		default:
-			if !mine[ids[i-2]] || !views[i-2].allowed() {
+			if !mine[ids[i-2]] || !views[i-2].Allowed() {
 				continue
 			}
 			sg := v.Interface().(live.Signal)

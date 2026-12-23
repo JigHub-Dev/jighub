@@ -21,26 +21,28 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	auditLabels["moderation.comment.hide"] = "Ocultó un comentario o una descripción"
-	auditLabels["moderation.comment.show"] = "Restauró un comentario o una descripción"
-	auditLabels["moderation.comment.images"] = "Quitó las imágenes de un comentario o una descripción"
-	auditLabels["moderation.comment.delete"] = "Borró un comentario de otra persona"
-	auditLabels["moderation.discussion.hide"] = "Ocultó una discusión"
-	auditLabels["moderation.discussion.show"] = "Restauró una discusión"
-	auditLabels["moderation.thread.lock"] = "Bloqueó una conversación"
-	auditLabels["moderation.thread.unlock"] = "Desbloqueó una conversación"
-	auditLabels["moderation.takedown.appeal"] = "Apeló algo oculto o retirado"
-	auditLabels["moderation.takedown.keep"] = "Mantuvo algo oculto o retirado tras una apelación"
-	auditLabels["moderation.takedown.restore"] = "Restauró algo oculto o retirado tras una apelación"
-	auditLabels["discussion.answer"] = "Marcó o quitó la respuesta de una discusión"
-	auditLabels["discussion.pin"] = "Fijó una discusión"
-	auditLabels["discussion.unpin"] = "Desfijó una discusión"
-	auditLabels["moderation.thread.close"] = "Cerró una discusión de otra persona"
-	auditLabels["moderation.thread.reopen"] = "Reabrió una discusión de otra persona"
-	auditLabels["moderation.unblock"] = "Desbloqueó una cuenta"
+	vbase.AuditLabels["moderation.comment.hide"] = "Ocultó un comentario o una descripción"
+	vbase.AuditLabels["moderation.comment.show"] = "Restauró un comentario o una descripción"
+	vbase.AuditLabels["moderation.comment.images"] = "Quitó las imágenes de un comentario o una descripción"
+	vbase.AuditLabels["moderation.comment.delete"] = "Borró un comentario de otra persona"
+	vbase.AuditLabels["moderation.discussion.hide"] = "Ocultó una discusión"
+	vbase.AuditLabels["moderation.discussion.show"] = "Restauró una discusión"
+	vbase.AuditLabels["moderation.thread.lock"] = "Bloqueó una conversación"
+	vbase.AuditLabels["moderation.thread.unlock"] = "Desbloqueó una conversación"
+	vbase.AuditLabels["moderation.takedown.appeal"] = "Apeló algo oculto o retirado"
+	vbase.AuditLabels["moderation.takedown.keep"] = "Mantuvo algo oculto o retirado tras una apelación"
+	vbase.AuditLabels["moderation.takedown.restore"] = "Restauró algo oculto o retirado tras una apelación"
+	vbase.AuditLabels["discussion.answer"] = "Marcó o quitó la respuesta de una discusión"
+	vbase.AuditLabels["discussion.pin"] = "Fijó una discusión"
+	vbase.AuditLabels["discussion.unpin"] = "Desfijó una discusión"
+	vbase.AuditLabels["moderation.thread.close"] = "Cerró una discusión de otra persona"
+	vbase.AuditLabels["moderation.thread.reopen"] = "Reabrió una discusión de otra persona"
+	vbase.AuditLabels["moderation.unblock"] = "Desbloqueó una cuenta"
 }
 
 func (s *Server) registerModeracion(g, p *http.ServeMux) {
@@ -62,21 +64,9 @@ func (s *Server) registerModeracion(g, p *http.ServeMux) {
 
 // ---------- reportar ----------
 
-// ReportFormVM es el formulario de un reporte: qué se reporta y por qué.
-type ReportFormVM struct {
-	Page
-	What    string // «la cuenta @x», «la discusión …»
-	Action  string
-	Reasons []community.Reason
-	Back    string
-	Reason  string
-	Detail  string
-	Notice  string // a dónde llega: «quien mantiene el proyecto» o «quien administra la instalación»
-}
-
-func (s *Server) reportForm(w http.ResponseWriter, r *http.Request, pg Page, what, action, back, notice string) {
-	vm := ReportFormVM{Page: pg, What: what, Action: action, Reasons: community.ReportReasons, Back: back, Reason: "spam", Notice: notice}
-	s.render(w, r, http.StatusOK, reportPage(vm))
+func (s *Server) reportForm(w http.ResponseWriter, r *http.Request, pg vbase.Page, what, action, back, notice string) {
+	vm := vadmin.ReportFormVM{Page: pg, What: what, Action: action, Reasons: community.ReportReasons, Back: back, Reason: "spam", Notice: notice}
+	s.render(w, r, http.StatusOK, vadmin.ReportPage(vm))
 }
 
 func (s *Server) reportDone(w http.ResponseWriter, r *http.Request, back string, err error) {
@@ -97,7 +87,7 @@ func (s *Server) reportUserForm(w http.ResponseWriter, r *http.Request, u store.
 		s.notFound(w, r)
 		return
 	}
-	pg := s.liteUser(w, r, &u, "", "Reportar", Crumb{Label: who.Handle, Href: "/u/" + who.Handle}, Crumb{Label: "Reportar"})
+	pg := s.liteUser(w, r, &u, "", "Reportar", vbase.Crumb{Label: who.Handle, Href: "/u/" + who.Handle}, vbase.Crumb{Label: "Reportar"})
 	s.reportForm(w, r, pg, "la cuenta @"+who.Handle, "/u/"+who.Handle+"/reportar", "/u/"+who.Handle, "Lo recibe quien administra la instalación.")
 }
 
@@ -117,16 +107,16 @@ func (s *Server) reportUserPost(w http.ResponseWriter, r *http.Request, u store.
 	s.reportDone(w, r, "/u/"+who.Handle, err)
 }
 
-func (s *Server) reportProjectForm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) reportProjectForm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
 	}
-	pg := s.lite(w, r, ref, u, "comunidad", "Reportar", Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, Crumb{Label: "Reportar"})
+	pg := s.lite(w, r, ref, u, "comunidad", "Reportar", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "Reportar"})
 	s.reportForm(w, r, pg, "el proyecto "+ref.Project.Name, ref.Base()+"/reportar", ref.Base()+"/comunidad", "Lo recibe quien administra la instalación.")
 }
 
-func (s *Server) reportProjectPost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) reportProjectPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -141,7 +131,7 @@ func (s *Server) reportProjectPost(w http.ResponseWriter, r *http.Request, ref P
 }
 
 // commentTarget lee un comentario del proyecto y dice dónde está y quién lo escribió.
-func (s *Server) commentTarget(r *http.Request, ref ProjectRef) (c store.ConvComment, href, label string, ok bool) {
+func (s *Server) commentTarget(r *http.Request, ref vbase.ProjectRef) (c store.ConvComment, href, label string, ok bool) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		return c, "", "", false
@@ -163,7 +153,7 @@ func (s *Server) commentTarget(r *http.Request, ref ProjectRef) (c store.ConvCom
 	return c, href, label, true
 }
 
-func (s *Server) reportCommentForm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) reportCommentForm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -173,11 +163,11 @@ func (s *Server) reportCommentForm(w http.ResponseWriter, r *http.Request, ref P
 		s.notFound(w, r)
 		return
 	}
-	pg := s.lite(w, r, ref, u, "comunidad", "Reportar", Crumb{Label: "Reportar"})
+	pg := s.lite(w, r, ref, u, "comunidad", "Reportar", vbase.Crumb{Label: "Reportar"})
 	s.reportForm(w, r, pg, label, ref.Base()+"/comentarios/"+r.PathValue("id")+"/reportar", href, s.reportGoesTo(r.Context(), ref, s.commentAuthor(r.Context(), c)))
 }
 
-func (s *Server) reportCommentPost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) reportCommentPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -217,7 +207,7 @@ func (s *Server) commentAuthor(ctx context.Context, c store.ConvComment) *uuid.U
 }
 
 // reportGoesTo dice a quién llega el reporte de algo de target en este proyecto.
-func (s *Server) reportGoesTo(ctx context.Context, ref ProjectRef, target *uuid.UUID) string {
+func (s *Server) reportGoesTo(ctx context.Context, ref vbase.ProjectRef, target *uuid.UUID) string {
 	if up, err := s.com.Escalates(ctx, ref.Project.ID, target); err == nil && up {
 		return "Lo recibe quien administra la instalación."
 	}
@@ -226,83 +216,22 @@ func (s *Server) reportGoesTo(ctx context.Context, ref ProjectRef, target *uuid.
 
 // ---------- colas ----------
 
-// ReportRow es un reporte en una cola.
-type ReportRow struct {
-	ID         string
-	Reason     string
-	ReasonKey  string
-	Kind       string
-	Label      string
-	Href       string
-	Detail     string
-	Reporter   string
-	Target     string
-	Project    string
-	State      string
-	Resolution string
-	Note       string
-	At         time.Time
-	Open       bool
-	Options    []ResolveOpt
-}
-
-// ResolveOpt es una resolución posible de un reporte.
-type ResolveOpt struct{ Key, Label string }
-
-// BlockRow es un bloqueo de proyecto.
-type BlockRow struct {
-	ID     string
-	Handle string
-	Name   string
-	Kind   string
-	Reason string
-	At     time.Time
-	Until  *time.Time // un límite vence; un bloqueo no
-}
-
-// ModerationVM es una cola de moderación (de proyecto o de la instalación).
-type ModerationVM struct {
-	Page
-	Scope       string // proyecto | instalacion
-	Ref         *ProjectRef
-	Action      string // base de las rutas de la cola
-	Open        []ReportRow
-	Closed      []ReportRow
-	Blocks      []BlockRow
-	CanBlock    bool
-	Adv         *AdvVM          // moderación avanzada del proyecto (moderacion_avanzada.go)
-	OpenAppeals int             // en la cola de la instalación: apelaciones abiertas de todos los proyectos (moderacion_instalacion.go)
-	Appeals     []TakedownRow   // apelaciones de lo oculto que quien mira puede decidir (retiradas.go)
-	Suspensions []SuspensionRow // cuentas suspendidas (suspensiones.go); Suspend es la que se viene a suspender
-	Suspend     string
-	// Acciones son los proyectos ocultos, perfiles vaciados y diseños retirados vigentes; OcultarProyecto, VaciarPerfil y
-	// VaciarDisenoOrg, VaciarPaginaOrg, RetirarTextos y RetirarLista, lo que se viene a hacer (moderacion_acciones.go).
-	Acciones        []accounts.ModerationAction
-	OcultarProyecto string
-	VaciarPerfil    string
-	VaciarDisenoOrg string
-	VaciarPaginaOrg string
-	RetirarTextos   string
-	RetirarLista    string
-	Recent          bool // solo los reportes de las últimas 24 h
-}
-
-func resolveOptions(kind string, instance bool) []ResolveOpt {
-	var o []ResolveOpt
+func resolveOptions(kind string, instance bool) []vbase.ResolveOpt {
+	var o []vbase.ResolveOpt
 	if kind == "discussion" || kind == "comment" || kind == "snippet" || kind == "snippet-comment" || kind == "wiki-image" || kind == "help-offer" {
-		o = append(o, ResolveOpt{community.ResHidden, "Ocultar el contenido"})
+		o = append(o, vbase.ResolveOpt{Key: community.ResHidden, Label: "Ocultar el contenido"})
 	}
 	if instance {
-		o = append(o, ResolveOpt{community.ResWarned, "Avisar a la cuenta"}, ResolveOpt{community.ResBlock, "Sancionar (reputación al mínimo)"})
+		o = append(o, vbase.ResolveOpt{Key: community.ResWarned, Label: "Avisar a la cuenta"}, vbase.ResolveOpt{Key: community.ResBlock, Label: "Sancionar (reputación al mínimo)"})
 	} else {
-		o = append(o, ResolveOpt{community.ResWarned, "Aviso: queda en su historial"}, ResolveOpt{community.ResLimit, "Límite: sin participar durante el plazo"}, ResolveOpt{community.ResBlock, "Bloqueo: sin participar hasta que se quite"})
+		o = append(o, vbase.ResolveOpt{Key: community.ResWarned, Label: "Aviso: queda en su historial"}, vbase.ResolveOpt{Key: community.ResLimit, Label: "Límite: sin participar durante el plazo"}, vbase.ResolveOpt{Key: community.ResBlock, Label: "Bloqueo: sin participar hasta que se quite"})
 	}
-	return append(o, ResolveOpt{community.ResNone, "Descartar: no hay nada que hacer"})
+	return append(o, vbase.ResolveOpt{Key: community.ResNone, Label: "Descartar: no hay nada que hacer"})
 }
 
-func (s *Server) reportRows(rows []moderationRow, instance bool) (open, closed []ReportRow) {
+func (s *Server) reportRows(rows []moderationRow, instance bool) (open, closed []vbase.ReportRow) {
 	for _, r := range rows {
-		rr := ReportRow{
+		rr := vbase.ReportRow{
 			ID: r.ID.String(), Reason: community.ReasonLabel(r.Reason), ReasonKey: r.Reason, Kind: r.TargetKind, Label: r.TargetLabel, Href: r.TargetHref,
 			Detail: r.Detail, Reporter: r.Reporter, Target: r.Target, Project: r.Project, State: r.State, Resolution: r.Resolution, Note: r.Note, At: r.At,
 			Open: r.State == "abierto", Options: resolveOptions(r.TargetKind, instance),
@@ -324,14 +253,14 @@ type moderationRow struct {
 	At                                                         time.Time
 }
 
-func (s *Server) projectModeration(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projectModeration(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	if !s.canModerate(ctx, u, ref) {
 		s.fail(w, r, http.StatusForbidden, "La moderación es de quien mantiene el proyecto", "Pídele el rol de mantenedor a quien es dueño del proyecto.")
 		return
 	}
-	vm := ModerationVM{Scope: "proyecto", Ref: &ref, Action: ref.Base() + "/moderacion", CanBlock: true}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Moderación", Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, Crumb{Label: "Moderación"})
+	vm := vbase.ModerationVM{Scope: "proyecto", Ref: &ref, Action: ref.Base() + "/moderacion", CanBlock: true}
+	vm.Page = s.lite(w, r, ref, u, "comunidad", "Moderación", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "Moderación"})
 	rows, err := s.q.ListReportsOfProject(ctx, store.ListReportsOfProjectParams{ProjectID: &ref.Project.ID, OnlyOpen: false, Limit: 100})
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la cola", err.Error())
@@ -353,17 +282,17 @@ func (s *Server) projectModeration(w http.ResponseWriter, r *http.Request, ref P
 	}
 	blocks, _ := s.q.ListProjectBlocks(ctx, ref.Project.ID)
 	for _, b := range blocks {
-		row := BlockRow{ID: b.ID.String(), Handle: b.Handle, Name: b.DisplayName, Kind: b.Kind, Reason: b.Reason, At: b.CreatedAt.Time}
+		row := vbase.BlockRow{ID: b.ID.String(), Handle: b.Handle, Name: b.DisplayName, Kind: b.Kind, Reason: b.Reason, At: b.CreatedAt.Time}
 		if b.ExpiresAt.Valid {
 			t := b.ExpiresAt.Time
 			row.Until = &t
 		}
 		vm.Blocks = append(vm.Blocks, row)
 	}
-	s.render(w, r, http.StatusOK, moderationPage(vm))
+	s.render(w, r, http.StatusOK, vadmin.ModerationPage(vm))
 }
 
-func (s *Server) canModerate(ctx context.Context, u *store.User, ref ProjectRef) bool {
+func (s *Server) canModerate(ctx context.Context, u *store.User, ref vbase.ProjectRef) bool {
 	return u != nil && u.Kind != "agent" && s.can(ctx, u, authz.ProjectSettings, ref)
 }
 
@@ -373,8 +302,8 @@ func (s *Server) instanceModeration(w http.ResponseWriter, r *http.Request, u st
 		return
 	}
 	ctx := r.Context()
-	vm := ModerationVM{Scope: "instalacion", Action: "/moderacion"}
-	vm.Page = s.liteUser(w, r, &u, "", "Moderación", Crumb{Label: "Moderación"})
+	vm := vbase.ModerationVM{Scope: "instalacion", Action: "/moderacion"}
+	vm.Page = s.liteUser(w, r, &u, "", "Moderación", vbase.Crumb{Label: "Moderación"})
 	var since pgtype.Timestamptz
 	if vm.Recent = r.URL.Query().Get("desde") == "24h"; vm.Recent {
 		since = pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true}
@@ -415,12 +344,12 @@ func (s *Server) instanceModeration(w http.ResponseWriter, r *http.Request, u st
 	if n, err := s.q.CountOpenAppealsOfInstance(ctx); err == nil {
 		vm.OpenAppeals = int(n)
 	}
-	s.render(w, r, http.StatusOK, moderationPage(vm))
+	s.render(w, r, http.StatusOK, vadmin.ModerationPage(vm))
 }
 
 // ---------- resolver ----------
 
-func (s *Server) projectResolve(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projectResolve(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	to := ref.Base() + "/moderacion"
 	if !s.canModerate(ctx, u, ref) {
@@ -453,7 +382,7 @@ func (s *Server) instanceResolve(w http.ResponseWriter, r *http.Request, u store
 }
 
 // resolve ejecuta la resolución elegida: oculta el contenido si hace falta y cierra el reporte con sus consecuencias.
-func (s *Server) resolve(w http.ResponseWriter, r *http.Request, rep store.Report, by store.User, ref *ProjectRef, to string) {
+func (s *Server) resolve(w http.ResponseWriter, r *http.Request, rep store.Report, by store.User, ref *vbase.ProjectRef, to string) {
 	ctx := r.Context()
 	if !s.formOrFail(w, r) {
 		return
@@ -663,7 +592,7 @@ func (s *Server) copiedTitleStays(ctx context.Context, d store.Discussion) (stay
 
 // auditDiscussionState anota lo que quien modera hizo con una discusión, si cambió algo. d es como estaba antes. Nunca su
 // título ni su texto.
-func (s *Server) auditDiscussionState(r *http.Request, ref ProjectRef, u store.User, d store.Discussion, act string) {
+func (s *Server) auditDiscussionState(r *http.Request, ref vbase.ProjectRef, u store.User, d store.Discussion, act string) {
 	own := d.AuthorID != nil && *d.AuthorID == u.ID
 	action := ""
 	switch {
@@ -699,7 +628,7 @@ func (s *Server) hideIssueCopy(ctx context.Context, d store.Discussion, by store
 
 // ---------- bloqueos de proyecto ----------
 
-func (s *Server) projectBlockPost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projectBlockPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	to := ref.Base() + "/moderacion"
 	if !s.modOnly(w, r, ref, u) || !s.formOrFail(w, r) {
@@ -714,7 +643,7 @@ func (s *Server) projectBlockPost(w http.ResponseWriter, r *http.Request, ref Pr
 	if level == "" {
 		level = community.StepBlock
 	}
-	sn, err := s.com.Sanction(ctx, community.SanctionInput{ProjectID: ref.Project.ID, By: *u, Target: target, Level: level, Duration: formVal(r, "plazo"), Note: firstNonEmpty(formVal(r, "nota"), formVal(r, "motivo"))})
+	sn, err := s.com.Sanction(ctx, community.SanctionInput{ProjectID: ref.Project.ID, By: *u, Target: target, Level: level, Duration: formVal(r, "plazo"), Note: vbase.FirstNonEmpty(formVal(r, "nota"), formVal(r, "motivo"))})
 	if err != nil {
 		s.finish(w, r, to, comErr(err), "")
 		return
@@ -723,7 +652,7 @@ func (s *Server) projectBlockPost(w http.ResponseWriter, r *http.Request, ref Pr
 	s.finish(w, r, to, nil, "Aplicaste «"+strings.ToLower(community.StepLabel(sn.Level))+"» a "+target.Handle+" y a todo lo que responde por ella en este proyecto. Ella lee tu nota y puede apelar.")
 }
 
-func (s *Server) projectUnblockPost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projectUnblockPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	if !s.modOnly(w, r, ref, u) || !s.formOrFail(w, r) {
 		return

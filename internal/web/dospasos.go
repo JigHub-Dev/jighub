@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/google/uuid"
 
@@ -18,6 +17,8 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/tokens"
 	"jighub/internal/twofactor"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // Verificación en dos pasos (TOTP y códigos de recuperación) y política «exigir 2FA o passkey» por organización.
@@ -56,83 +57,11 @@ func init() {
 		audit.OrgMadePrivate:           "Hizo privada la organización",
 		audit.OrgMadePublic:            "Hizo pública la organización",
 	} {
-		auditLabels[k] = v
+		vbase.AuditLabels[k] = v
 	}
 }
 
 // ---- modelos ----
-
-// DosPasosVM es la pantalla Ajustes → Dos pasos.
-type DosPasosVM struct {
-	Page
-	Status     twofactor.Status
-	Enrollment *twofactor.Enrollment // alta en curso
-	Account    string                // nombre de la cuenta en la app
-	Codes      []string              // códigos de recuperación recién generados: se muestran una sola vez
-	CodesTitle string
-	Passkeys   int
-	PolicyOrgs []string // organizaciones que exigen un factor (impiden desactivarlo sin passkey)
-	SoloAlta   bool     // sesión de SSO: activa el TOTP y no lo cambia (web/sso_alcance.go)
-}
-
-// SegundoFactorVM es la pantalla de entrada «Verificación en dos pasos».
-type SegundoFactorVM struct {
-	AuthPage
-	Handle  string
-	ViaText string
-	Error   string
-}
-
-// StrongAuthWallVM es la pantalla que se ve en una organización que exige un factor que aún no se tiene.
-type StrongAuthWallVM struct {
-	Page
-	Org        store.Organization
-	CanTurnOff bool // es dueño: puede cambiar la política desde Seguridad
-	SSO        bool // la sesión nació del SSO y no abre los ajustes de la cuenta
-	SSOEnrol   bool // salvo el TOTP: a esta cuenta solo la abre ese SSO
-}
-
-// OrgSecurityVM es la pestaña Seguridad de la organización.
-type OrgSecurityVM struct {
-	OrgVM
-	Report accounts.StrongAuthReport
-	// Domain es la regla «solo miembros de tus dominios» (dominio_miembros.go).
-	Domain accounts.MemberDomainStatus
-	// AgentTokens son los tokens de agente que no cumplen; solo se miran con alguna política encendida.
-	AgentTokens []tokens.OrgAgentToken
-}
-
-func claveAgrupada(secret string) string {
-	var b strings.Builder
-	for i, r := range secret {
-		if i > 0 && i%4 == 0 {
-			b.WriteByte(' ')
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-func agentesFuera(n int) string {
-	if n == 1 {
-		return "1 agente de esas personas también queda fuera."
-	}
-	return itoaN(n) + " agentes de esas personas también quedan fuera."
-}
-
-func pluralDP(n int) string {
-	if n == 1 {
-		return "código"
-	}
-	return "códigos"
-}
-
-func pluralPersonas(n int) string {
-	if n == 1 {
-		return "persona está"
-	}
-	return "personas están"
-}
 
 // userFacing deja pasar al mensaje los errores de segundo factor que la persona debe leer.
 func tfErr(err error) error {
@@ -153,9 +82,9 @@ func tfErr(err error) error {
 
 // ---- Ajustes → Dos pasos ----
 
-func (s *Server) dosPasosVM(w http.ResponseWriter, r *http.Request, u store.User) (DosPasosVM, error) {
+func (s *Server) dosPasosVM(w http.ResponseWriter, r *http.Request, u store.User) (vcuentas.DosPasosVM, error) {
 	ctx := r.Context()
-	vm := DosPasosVM{Page: s.pageFor(w, r, u, "Verificación en dos pasos", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Dos pasos"}), Account: u.Handle, SoloAlta: authz.Narrowed(ctx, u.ID)}
+	vm := vcuentas.DosPasosVM{Page: s.pageFor(w, r, u, "Verificación en dos pasos", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Dos pasos"}), Account: u.Handle, SoloAlta: authz.Narrowed(ctx, u.ID)}
 	st, err := s.twofactor.Status(ctx, u.ID)
 	if err != nil {
 		return vm, err
@@ -192,7 +121,7 @@ func (s *Server) dosPasosView(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	noStore(w) // muestra la clave de configuración mientras el alta está en curso
-	s.render(w, r, http.StatusOK, dosPasosPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.DosPasosPage(vm))
 }
 
 func (s *Server) dosPasosBegin(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -219,7 +148,7 @@ func (s *Server) withCodes(w http.ResponseWriter, r *http.Request, u store.User,
 	}
 	vm.Codes, vm.CodesTitle = codes, title
 	noStore(w)
-	s.render(w, r, http.StatusOK, dosPasosPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.DosPasosPage(vm))
 }
 
 func (s *Server) dosPasosConfirm(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -298,7 +227,7 @@ func viaText(via string) string {
 		return " con Google"
 	case "recuperacion":
 		return " con un enlace de recuperación"
-	case viaEmail:
+	case vbase.ViaEmail:
 		return " con un código de correo"
 	}
 	return ""
@@ -310,7 +239,7 @@ func (s *Server) secondFactorForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, segundoFactorPage(SegundoFactorVM{AuthPage: AuthPage{Title: "Verificación en dos pasos", Origin: s.origin}, Handle: ch.User.Handle, ViaText: viaText(ch.Via)}))
+	s.render(w, r, http.StatusOK, vcuentas.SegundoFactorPage(vcuentas.SegundoFactorVM{AuthPage: vbase.AuthPage{Title: "Verificación en dos pasos", Origin: s.origin}, Handle: ch.User.Handle, ViaText: viaText(ch.Via)}))
 }
 
 func (s *Server) secondFactorSubmit(w http.ResponseWriter, r *http.Request) {
@@ -323,7 +252,7 @@ func (s *Server) secondFactorSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	redo := func(code int, msg string) {
 		noStore(w)
-		s.render(w, r, code, segundoFactorPage(SegundoFactorVM{AuthPage: AuthPage{Title: "Verificación en dos pasos", Origin: s.origin}, Handle: ch.User.Handle, ViaText: viaText(ch.Via), Error: msg}))
+		s.render(w, r, code, vcuentas.SegundoFactorPage(vcuentas.SegundoFactorVM{AuthPage: vbase.AuthPage{Title: "Verificación en dos pasos", Origin: s.origin}, Handle: ch.User.Handle, ViaText: viaText(ch.Via), Error: msg}))
 	}
 	if ip := clientIP(r); !s.codeLimit.allow(ip) {
 		redo(http.StatusTooManyRequests, overRate(w, r, s.codeLimit, ip, codeTries))
@@ -341,10 +270,10 @@ func (s *Server) secondFactorSubmit(w http.ResponseWriter, r *http.Request) {
 		if tfErr(err) == err { // un fallo nuestro: no se muestra el detalle
 			msg = "No pudimos verificar el código. Inténtalo de nuevo."
 		}
-		redo(code, capitalize(msg))
+		redo(code, vbase.Capitalize(msg))
 		return
 	}
-	if ch.Via == viaEmail { // recuperar el acceso: el código no abre sesión, solo deja crear la passkey nueva
+	if ch.Via == vbase.ViaEmail { // recuperar el acceso: el código no abre sesión, solo deja crear la passkey nueva
 		if err := s.auth.TakeSecondFactor(r.Context(), ch.ID); err != nil {
 			s.avisoSet(w, "aviso", "La verificación venció. Empieza de nuevo.")
 			http.Redirect(w, r, "/recuperar", http.StatusSeeOther)
@@ -384,13 +313,6 @@ func (s *Server) secondFactorCancel(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auth.SetCookie(w, secondFactorCookie, "", -1)
 	http.Redirect(w, r, "/entrar", http.StatusSeeOther)
-}
-
-func capitalize(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // ---- política de la organización ----
@@ -435,14 +357,14 @@ func (s *Server) strongAuthWall(w http.ResponseWriter, r *http.Request, org stor
 		return false
 	}
 	u, _ := s.currentUser(r)
-	vm := StrongAuthWallVM{Page: Page{Title: "Verificación en dos pasos", User: &u, Crumbs: []Crumb{{Label: org.Name}}}, Org: org,
+	vm := vcuentas.StrongAuthWallVM{Page: vbase.Page{Title: "Verificación en dos pasos", User: &u, Crumbs: []vbase.Crumb{{Label: org.Name}}}, Org: org,
 		CanTurnOff: s.authz.Can(r.Context(), actor, authz.OrgSecurity, authz.OrgRes(org.ID))}
 	if authz.Narrowed(r.Context(), u.ID) {
 		vm.SSO, vm.SSOEnrol = true, s.ssoOnlyWayIn(r.Context(), u.ID, org.ID)
 	}
 	noStore(w)
 	setNotice(w, r, "Esta organización exige verificación en dos pasos. Actívala en otra pestaña y vuelve a enviar.")
-	s.render(w, r, http.StatusForbidden, strongAuthWallPage(vm))
+	s.render(w, r, http.StatusForbidden, vcuentas.StrongAuthWallPage(vm))
 	return true
 }
 
@@ -484,7 +406,7 @@ func (s *Server) orgSecurity(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	role, _ := s.authz.OrgRole(r.Context(), c.Actor, org.ID)
 	base := s.orgBase(w, r, u, c, org, role, "seguridad", "Seguridad")
-	s.render(w, r, http.StatusOK, orgSecurityPage(OrgSecurityVM{OrgVM: base, Report: rep, Domain: domain, AgentTokens: agents}))
+	s.render(w, r, http.StatusOK, vcuentas.OrgSecurityPage(vcuentas.OrgSecurityVM{OrgVM: base, Report: rep, Domain: domain, AgentTokens: agents}))
 }
 
 func (s *Server) orgSecuritySave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

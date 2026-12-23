@@ -1,6 +1,7 @@
 package mcpsrv
 
-// delete_comment: borrar un comentario propio. Es DELETE …/comments/{id}: que sea de quien llama lo decide la API.
+// delete_comment: borrar un comentario propio. Es DELETE …/comments/{id}: que sea de quien llama lo decide la API. Con etag va
+// como If-Match (sin_pisar.go) y no se borra un texto que ya es otro.
 
 import (
 	"context"
@@ -19,6 +20,7 @@ type deleteCommentInput struct {
 	Proposal   int    `json:"proposal,omitempty" jsonschema:"número de la propuesta"`
 	Change     uint64 `json:"change,omitempty" jsonschema:"N del cambio @N"`
 	Discussion int    `json:"discussion,omitempty" jsonschema:"número de la discusión"`
+	ETag       string `json:"etag,omitempty" jsonschema:"el que dio edit_comment al leerlo: si el texto ya es otro, no se borra"`
 }
 
 func registerCommentDelete(srv *mcp.Server, s *session) {
@@ -51,5 +53,9 @@ func (s *session) deleteComment(ctx context.Context, in deleteCommentInput) (str
 	if err != nil {
 		return "", errors.New("«comment_id» no es el identificador de un comentario")
 	}
-	return "Comentario borrado.", s.call(ctx, http.MethodDelete, base+paths[0]+"/comments/"+id.String(), nil, nil)
+	err = s.call(ifMatch(ctx, in.ETag), http.MethodDelete, base+paths[0]+"/comments/"+id.String(), nil, nil)
+	if err != nil {
+		return "", staleError(err, "edit_comment sin body")
+	}
+	return "Comentario borrado.", nil
 }

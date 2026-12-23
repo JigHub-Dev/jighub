@@ -176,13 +176,15 @@ func (s *session) protectMarker(ctx context.Context, project, pattern string) (s
 	var now struct {
 		Patterns []string `json:"patterns"`
 	}
-	if err := s.get(ctx, path, &now); err != nil {
+	mark, err := s.getTagged(ctx, path, &now)
+	if err != nil {
 		return "", err
 	}
 	if slices.Contains(now.Patterns, pattern) {
 		return "«" + pattern + "» ya estaba protegido en " + project + ".", nil
 	}
-	if err := s.call(ctx, http.MethodPut, path, map[string]any{"patterns": append(now.Patterns, pattern)}, nil); err != nil {
+	// Si la lista cambió entre leerla y guardarla, 412: al repetir se suma a la de entonces.
+	if err := s.call(ifMatch(ctx, mark), http.MethodPut, path, map[string]any{"patterns": append(now.Patterns, pattern)}, nil); err != nil {
 		return "", err
 	}
 	return "Protegido «" + pattern + "» en " + project + ": los marcadores que casen solo los crea, mueve o borra quien mantiene. Quitarlo no se hace desde aquí.", nil

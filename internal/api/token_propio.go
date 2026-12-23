@@ -23,7 +23,7 @@ type rotatedTokenJSON struct {
 }
 
 func init() {
-	idemSkip["POST "+rotateOwnRoute] = true // la memoria de Idempotency-Key guardaría el secreto
+	idemSkip["POST "+rotateOwnRoute] = true // repetir con el secreto viejo ya no identifica: no hay nada que recordar
 	crossOrg["POST "+rotateOwnRoute] = "el token de quien llama es de su cuenta, no de una organización"
 	docs["POST "+rotateOwnRoute] = opDoc{Tag: tCuenta, Summary: "Cambiar el secreto del token de esta petición", Perm: authz.Action(""),
 		Resp: rotatedTokenJSON{},

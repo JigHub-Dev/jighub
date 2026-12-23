@@ -17,6 +17,9 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 const (
@@ -33,10 +36,10 @@ func init() {
 		p.HandleFunc("POST "+b+"/clave", s.project(s.writer(authz.ProjectSettings, s.badgeKeyNew)))
 		p.HandleFunc("POST "+b+"/clave/quitar", s.project(s.writer(authz.ProjectSettings, s.badgeKeyRemove)))
 	})
-	auditLabels[audit.BadgePublished] = "Publicó una insignia"
-	auditLabels[audit.BadgeUnpublished] = "Retiró una insignia publicada"
-	auditLabels[audit.BadgeKeyCreated] = "Creó la clave de insignias"
-	auditLabels[audit.BadgeKeyRemoved] = "Anuló la clave de insignias"
+	vbase.AuditLabels[audit.BadgePublished] = "Publicó una insignia"
+	vbase.AuditLabels[audit.BadgeUnpublished] = "Retiró una insignia publicada"
+	vbase.AuditLabels[audit.BadgeKeyCreated] = "Creó la clave de insignias"
+	vbase.AuditLabels[audit.BadgeKeyRemoved] = "Anuló la clave de insignias"
 }
 
 // publishedBadge es badgeAccess para las publicadas a mano: sin publicar no hay insignia para nadie; publicada, la ve quien
@@ -99,7 +102,7 @@ func (s *Server) badgeGrant(r *http.Request, p store.Project, badge string, may 
 			return badgeCachePrivate
 		}
 	}
-	if u, in := s.currentUser(r); in && s.can(ctx, &u, may, ProjectRef{Project: p}) {
+	if u, in := s.currentUser(r); in && s.can(ctx, &u, may, vbase.ProjectRef{Project: p}) {
 		return badgeCachePrivate
 	}
 	return ""
@@ -117,7 +120,7 @@ func (s *Server) coverageBadge(w http.ResponseWriter, r *http.Request) {
 		s.logErr(r, err)
 		b.Kind, status = badgeSinDatos, http.StatusServiceUnavailable
 	case total > 0:
-		b.Value = analysisPercent(covered, total)
+		b.Value = vcodigo.AnalysisPercent(covered, total)
 	default:
 		b.Kind = badgeSinDatos
 	}
@@ -148,35 +151,14 @@ func (s *Server) proposalsBadge(w http.ResponseWriter, r *http.Request) {
 
 // ---- ajustes ----
 
-// ManualBadgesVM son las insignias que se publican a mano, en los ajustes del proyecto.
-type ManualBadgesVM struct {
-	Base   string // ruta del proyecto
-	Public bool
-	KeyAt  string // cuándo se creó la clave; vacío, no hay
-	Rows   []ManualBadgeRow
-}
-
-// ManualBadgeRow es una de ellas.
-type ManualBadgeRow struct {
-	Key, Title, Markdown string
-	Published            bool
-}
-
-// BadgeKeyVM es la página que enseña la clave recién creada.
-type BadgeKeyVM struct {
-	PS       ProjectSettingsVM
-	Key      string
-	Snippets []BadgeSnippet
-}
-
-var manualBadgeTitles = []struct{ key, title string }{
+var manualBadgeTitles = []struct{ Key, Title string }{
 	{analysis.BadgeCoverage, "Cobertura"},
 	{analysis.BadgeProposals, "Propuestas abiertas"},
 	{analysis.BadgeGreen, "Estado del tronco"},
 }
 
-func (s *Server) manualBadges(ctx context.Context, ref ProjectRef, public bool) ManualBadgesVM {
-	vm := ManualBadgesVM{Base: ref.Base(), Public: public}
+func (s *Server) manualBadges(ctx context.Context, ref vbase.ProjectRef, public bool) vbase.ManualBadgesVM {
+	vm := vbase.ManualBadgesVM{Base: ref.Base(), Public: public}
 	if s.analysis == nil {
 		return vm
 	}
@@ -189,17 +171,17 @@ func (s *Server) manualBadges(ctx context.Context, ref ProjectRef, public bool) 
 		vm.KeyAt = got.KeyAt.Local().Format("2006-01-02")
 	}
 	for _, x := range manualBadgeTitles {
-		if public && x.key == analysis.BadgeGreen { // en un proyecto público ya se sirve sola
+		if public && x.Key == analysis.BadgeGreen { // en un proyecto público ya se sirve sola
 			continue
 		}
-		sh, _ := community.PublishedShield(s.abs(ref.Base()), ref.Project.Name, x.key, "")
-		vm.Rows = append(vm.Rows, ManualBadgeRow{Key: x.key, Title: x.title, Markdown: sh.Markdown, Published: got.Has(x.key)})
+		sh, _ := community.PublishedShield(s.abs(ref.Base()), ref.Project.Name, x.Key, "")
+		vm.Rows = append(vm.Rows, vbase.ManualBadgeRow{Key: x.Key, Title: x.Title, Markdown: sh.Markdown, Published: got.Has(x.Key)})
 	}
 	return vm
 }
 
 // badgeSettingsDone vuelve a los ajustes diciendo qué pasó.
-func (s *Server) badgeSettingsDone(w http.ResponseWriter, r *http.Request, ref ProjectRef, err error, done string) {
+func (s *Server) badgeSettingsDone(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, err error, done string) {
 	var agent *analysis.AgentError
 	switch {
 	case err == nil:
@@ -216,7 +198,7 @@ func (s *Server) badgeSettingsDone(w http.ResponseWriter, r *http.Request, ref P
 	}
 }
 
-func (s *Server) badgePublish(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) badgePublish(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}
@@ -227,11 +209,11 @@ func (s *Server) badgePublish(w http.ResponseWriter, r *http.Request, ref Projec
 	s.badgeSettingsDone(w, r, ref, s.analysis.SetBadge(r.Context(), ref.Project, r.PostFormValue("insignia"), on, authz.ActorOf(u), clientIP(r)), done)
 }
 
-func (s *Server) badgeKeyRemove(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) badgeKeyRemove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	s.badgeSettingsDone(w, r, ref, s.analysis.RemoveBadgeKey(r.Context(), ref.Project, authz.ActorOf(u), clientIP(r)), "Clave anulada.")
 }
 
-func (s *Server) badgeKeyNew(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) badgeKeyNew(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	key, err := s.analysis.NewBadgeKey(r.Context(), ref.Project, authz.ActorOf(u), clientIP(r))
 	if err != nil {
 		s.badgeSettingsDone(w, r, ref, err, "")
@@ -241,16 +223,16 @@ func (s *Server) badgeKeyNew(w http.ResponseWriter, r *http.Request, ref Project
 	if !ok {
 		return
 	}
-	vm := BadgeKeyVM{PS: base, Key: key}
+	vm := vcomunidad.BadgeKeyVM{PS: base, Key: key}
 	got, err := s.analysis.Publication(r.Context(), ref.Project.ID)
 	if err != nil {
 		s.logErr(r, err)
 	}
 	for _, x := range got.Badges {
 		if sh, ok := community.PublishedShield(s.abs(ref.Base()), ref.Project.Name, x, key); ok {
-			vm.Snippets = append(vm.Snippets, BadgeSnippet{ID: "insc-" + sh.Key, Title: sh.Title, Markdown: sh.Markdown})
+			vm.Snippets = append(vm.Snippets, vbase.BadgeSnippet{ID: "insc-" + sh.Key, Title: sh.Title, Markdown: sh.Markdown})
 		}
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	s.render(w, r, http.StatusOK, badgeKeyView(vm))
+	s.render(w, r, http.StatusOK, vcomunidad.BadgeKeyView(vm))
 }

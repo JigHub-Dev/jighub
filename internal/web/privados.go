@@ -63,6 +63,8 @@ func (s *Server) projectAccess(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	allowed, why, err := s.accessOf(r)
 	switch {
+	case err != nil && clientGone(r.Context()):
+		w.WriteHeader(statusClientGone)
 	case err != nil:
 		slog.ErrorContext(r.Context(), "no se pudo comprobar el acceso", "ruta", r.URL.Path, "error", err)
 		w.WriteHeader(http.StatusServiceUnavailable)

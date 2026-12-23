@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"jighub/internal/db"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 const (
@@ -79,7 +80,7 @@ func (w *dbGuardWriter) WriteHeader(code int) {
 	} else {
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		vm := unreadSessionError(w.r, http.StatusServiceUnavailable, dbFaultHead, dbFaultDetail)
-		if err := errorPage(vm).Render(w.r.Context(), &body); err != nil {
+		if err := vtrabajo.ErrorPage(vm).Render(w.r.Context(), &body); err != nil {
 			body.Reset()
 			body.WriteString(dbFaultHead)
 		}

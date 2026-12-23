@@ -1,0 +1,40 @@
+package vbase
+
+import (
+	"jighub/internal/web/ui"
+)
+
+// propMilestonePanel es «Hito» de una propuesta.
+templ PropMilestonePanel(vm PropVM) {
+	if vm.Milestone != nil || len(vm.Milestones) > 0 {
+		<section class="caja" id="hito">
+			<header class="caja-cab"><h2>Hito</h2></header>
+			<div class="caja-cuerpo">
+				if vm.Milestone == nil {
+					<p class="mut">Sin hito.</p>
+				} else {
+					<p>
+						<a href={ templ.SafeURL(vm.Proyecto + "/hitos/" + vm.Milestone.ID.String()) }>{ vm.Milestone.Title }</a>
+						if vm.Milestone.State == "closed" {
+							{ " " }
+							@ui.PillIcon("", "circle-check", "cerrado")
+						}
+					</p>
+				}
+				if vm.CanAssign && len(vm.Milestones) > 0 {
+					<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base() + "/hito") }>
+						<input type="hidden" name="volver" value={ vm.Base() }/>
+						<label class="sr" for="hito-sel">Hito de la propuesta</label>
+						<select class="entrada" id="hito-sel" name="hito">
+							<option value="">Sin hito</option>
+							for _, m := range vm.Milestones {
+								<option value={ m.ID.String() } selected?={ vm.Milestone != nil && vm.Milestone.ID == m.ID }>{ m.Title }</option>
+							}
+						</select>
+						<button class="btn btn-secundario btn-pequeno" type="submit">Guardar</button>
+					</form>
+				}
+			</div>
+		</section>
+	}
+}

@@ -41,6 +41,7 @@ type topesSubida struct {
 	Archivos       int64  `json:"max_files"`
 	Confirmaciones int64  `json:"max_commits"`
 	DejaFuera      bool   `json:"leaves_out"`
+	JigAgente      bool   `json:"jig_agent"` // si «jh jig» está encendido
 }
 
 // salidaGit corre git en dir, sin shell, y devuelve lo que escribe sin los espacios de los lados.
@@ -290,30 +291,47 @@ func revisarTopes(ctx context.Context, r repoLocal, t topesSubida, base string) 
 	if len(h.generado.orden) > 0 {
 		queda("Carpetas que se regeneran (node_modules, target, .venv) en la historia: " + h.generado.texto() + ". Para quitarlas: git filter-repo --invert-paths --path CARPETA")
 	}
-	// Con un jig que deja fuera lo ignorado, lo que .gitignore cubre no impide subir.
-	var claves, ignoradas rutasVistas
-	for _, ruta := range h.secretos.orden {
-		if t.DejaFuera {
-			if _, err := salidaGit(ctx, r.raiz, "check-ignore", "-q", "--no-index", "--", ruta); err == nil {
-				ignoradas.anota(ruta)
-				continue
-			}
-		}
-		claves.anota(ruta)
-	}
-	if len(ignoradas.orden) > 0 {
-		avisos = append(avisos, "Se quedarán fuera. Los cubre .gitignore: "+ignoradas.texto())
-	}
-	if len(claves.orden) > 0 {
-		impide = append(impide, "jig no deja entrar archivos de claves, tampoco en la historia: "+claves.texto()+". Quítalos con «git filter-repo --invert-paths --path ARCHIVO» y cambia las claves que llevaran.")
+	if len(h.secretos.orden) > 0 { // jig los deja fuera y la subida sigue: no impiden nada
+		avisos = append(avisos, "Se quedarán fuera. Archivos de claves en la historia: "+h.secretos.texto()+". jig no los deja entrar; si alguna clave estuvo en git, cámbiala.")
 	}
 	return append(impide, h.nombres.problemas(ctx, r, t.DejaFuera)...), avisos, nil
 }
 
 var errSinJig = errors.New("falta jig")
 
+// ordenesPorRed son las órdenes de jig que jh corre contra el servidor, con las operaciones POST /v1/<op> que manda cada una.
+// El proxy publicado solo deja pasar las de JIGD_OPS (deploy/linux): una orden que no esté aquí no se corre, y la prueba
+// TestLoQueJhPideAJigPasaElProxy mira que cada operación esté en esa lista. «jig projects» no está: enseña los proyectos.
+var ordenesPorRed = map[string][]string{
+	"log":        {"log"},
+	"git export": {"git_bundle"},
+	"git upload": {"ping", "git_mirror", "history_base", "history_missing", "history_put", "history_apply", "git_bundle_put", "git_bundle_apply"},
+}
+
+// ordenPorRed es qué orden de jig son esos argumentos, sin --server ni --project.
+func ordenPorRed(args []string) string {
+	var v []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--server" || args[i] == "--project" {
+			i++
+			continue
+		}
+		v = append(v, args[i])
+	}
+	switch {
+	case len(v) == 0:
+		return ""
+	case v[0] == "git" && len(v) > 1:
+		return v[0] + " " + v[1]
+	}
+	return v[0]
+}
+
 // jigNeutro corre jig fuera de toda carpeta suya (dentro de una, --server no vale) y devuelve el resultado de --json.
 func (p *peticion) jigNeutro(args ...string) (json.RawMessage, error) {
+	if orden := ordenPorRed(args); ordenesPorRed[orden] == nil {
+		return nil, errors.New("jh no corre «jig " + orden + "» por la red: el proxy no la deja pasar")
+	}
 	correr := p.e.Jig
 	if correr == nil {
 		correr = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
@@ -346,6 +364,53 @@ func (p *peticion) jigNeutro(args ...string) (json.RawMessage, error) {
 		}
 	}
 	return nil, errors.New(linea(msg))
+}
+
+// archivoFuera es un archivo de la historia que jig no dejó entrar. Commit falta cuando la subida creó el proyecto. Exposed: es
+// una clave que git ya tuvo, así que quitarla del envío no basta. jig nunca manda el contenido.
+type archivoFuera struct {
+	Path    string `json:"path"`
+	Why     string `json:"why"`
+	Commit  string `json:"commit"`
+	Size    int64  `json:"size"`
+	Exposed bool   `json:"exposed_in_git"`
+}
+
+// lineasFuera es la lista tal como la da jig, entera (el servidor nombra hasta 1000), y el aviso de cada clave que cambiar.
+func lineasFuera(total int, fuera []archivoFuera) []string {
+	if total <= 0 {
+		return nil
+	}
+	corto := func(c string) string { return linea(c[:min(len(c), 12)]) }
+	out := []string{fmt.Sprintf("Quedaron fuera %d archivos:", total)}
+	for _, x := range fuera {
+		var datos []string
+		if x.Size > 0 {
+			datos = append(datos, fmt.Sprintf("%d bytes", x.Size))
+		}
+		if x.Commit != "" {
+			datos = append(datos, "confirmación "+corto(x.Commit))
+		}
+		l := "  " + linea(x.Path) + ": " + linea(x.Why)
+		if len(datos) > 0 {
+			l += " (" + strings.Join(datos, ", ") + ")"
+		}
+		out = append(out, l)
+	}
+	if resto := total - len(fuera); resto > 0 {
+		out = append(out, fmt.Sprintf("  y %d más que el servidor no nombra.", resto))
+	}
+	for _, x := range fuera {
+		if !x.Exposed {
+			continue
+		}
+		l := "AVISO: esa clave ya estuvo en git, cámbiala: " + linea(x.Path)
+		if x.Commit != "" {
+			l += " (primera confirmación " + corto(x.Commit) + ")"
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 type proyectoSubido struct {
@@ -398,23 +463,40 @@ func (p *peticion) destinoDe(r repoLocal, t topesSubida) (org, nombre string, re
 	return org, nombre, rec, nil
 }
 
-// sinAlcanceTodavia: con sesión de jig y ningún proyecto en el que tener rol (la cuenta recién hecha), jigd no dice «ninguno»
-// sino que al token le falta all:read. No es que falte entrar.
+// sinAlcanceTodavia: con sesión de jig y ningún proyecto en el que tener rol (la cuenta recién hecha), jigd puede decir que al
+// token le falta all:read. No es que falte entrar.
 func sinAlcanceTodavia(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "no tiene el alcance all:read")
+}
+
+// proyectoSonda es por el que se pregunta a jig si tiene sesión cuando aún no hay proyecto: la lista no se publica por el
+// proxy y leer la punta de uno sí. Que no exista, o que la sesión no llegue a él, ya dice que la sesión vale.
+const proyectoSonda = "jh-sesion"
+
+// reSinProyecto es lo que jig dice de un proyecto que no está (jigd) o al que la sesión no llega (el cliente de jig).
+var reSinProyecto = regexp.MustCompile(`no existe el proyecto |el proyecto \S+ no existe`)
+
+// jigAlcanza pregunta a jig por la punta de ese proyecto. false sin error: hay sesión y el proyecto no está a su alcance.
+func (p *peticion) jigAlcanza(remoto, proyecto string) (bool, error) {
+	_, err := p.jigNeutro("--server", remoto, "--project", proyecto, "log", "-n", "1")
+	switch {
+	case err == nil:
+		return true, nil
+	case sinAlcanceTodavia(err) || reSinProyecto.MatchString(err.Error()):
+		return false, nil
+	}
+	return false, err
 }
 
 // entraJig mira que jig esté y tenga sesión en ese servidor, antes de crear o traer nada.
 func (p *peticion) entraJig(t topesSubida) error {
 	entra := "jig login " + t.Remoto
-	if _, err := p.jigNeutro("--server", t.Remoto, "projects"); errors.Is(err, errSinJig) {
+	if _, err := p.jigAlcanza(t.Remoto, proyectoSonda); errors.Is(err, errSinJig) {
 		s, errS := p.sesionVigente("")
 		if errS != nil {
 			return errS
 		}
 		return fallo(salidaOtro, "Falta jig. Instálalo, ponlo en tu PATH y entra:\n  curl -fsSL "+s.Servidor+"/install.sh | sh\n  export PATH=\"$HOME/.jig/bin:$PATH\"\n  "+entra+"   (al aprobar, «Todos en los que tengas un rol»)\n(si tu jighub no sirve el instalador, jig está en https://github.com/commonriskpro/jig)")
-	} else if sinAlcanceTodavia(err) {
-		return nil
 	} else if err != nil && p.sinCrear {
 		return fallo(salidaSesion, "jig no pudo hablar con "+t.Remoto+": "+err.Error())
 	} else if err != nil {
@@ -648,7 +730,7 @@ func (p *peticion) subirRepo() error {
 	resultado, err := p.jigNeutro(args...)
 	if err != nil {
 		return fallo(salidaRechazo, "No se subió: "+err.Error()+"\nEl proyecto "+linea(destino.Org+"/"+destino.Slug)+
-			" existe; corrige y repite la misma orden (--estado dice cómo quedó). Si jig dice que el token no tiene el alcance, antes (al aprobar, «Todos en los que tengas un rol»):\n  "+entra)
+			" existe y nada entra a medias; lo ya enviado se guarda 24 h. Corrige y repite la misma orden (--estado dice cómo quedó). Si jig dice que el token no tiene el alcance, antes (al aprobar, «Todos en los que tengas un rol»):\n  "+entra)
 	}
 	recordar(repo, t.Remoto, recuerdo{Org: org, Nombre: nombre, Rama: repo.rama})
 	if p.json() {
@@ -659,13 +741,10 @@ func (p *peticion) subirRepo() error {
 		return escribeJSON(p.e.Salida, p.ocultos, crudo)
 	}
 	var subido struct {
-		Tx            uint64 `json:"tx"`
-		Commits       uint64 `json:"commits"`
-		ExcludedCount int    `json:"excluded_count"`
-		Excluded      []struct {
-			Path string `json:"path"`
-			Why  string `json:"why"`
-		} `json:"excluded"`
+		Tx            uint64         `json:"tx"`
+		Commits       uint64         `json:"commits"`
+		ExcludedCount int            `json:"excluded_count"`
+		Excluded      []archivoFuera `json:"excluded"`
 	}
 	if json.Unmarshal(resultado, &subido) != nil {
 		return fallo(salidaOtro, "jig contestó algo que no se entiende: mira el proyecto antes de repetir.")
@@ -683,11 +762,8 @@ func (p *peticion) subirRepo() error {
 	if juntas > 1 {
 		p.di("Tus %d confirmaciones van en un solo cambio: se juntaron con lo de jighub y no encajan una a una.", juntas)
 	}
-	if subido.ExcludedCount > 0 {
-		p.di("Quedaron fuera %d archivos:", subido.ExcludedCount)
-		for _, x := range subido.Excluded {
-			p.di("  %s: %s", linea(x.Path), linea(x.Why))
-		}
+	for _, l := range lineasFuera(subido.ExcludedCount, subido.Excluded) {
+		p.di("%s", l)
 	}
 	if _, err := exec.LookPath("jig"); err != nil { // jh lo encuentra en ~/.jig/bin; al escribir «jig», la consola no
 		p.di("Primero, para escribir «jig»: export PATH=\"$HOME/.jig/bin:$PATH\" (añádelo a ~/.zshrc o ~/.bashrc).")

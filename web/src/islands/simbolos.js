@@ -269,7 +269,7 @@ const alInput = (e) => {
 }
 
 const alTeclado = (e) => {
-  if (e.defaultPrevented) return
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
   const p = panel()
   if (e.key === 'Escape' && p && p.open && !(e.target.closest && e.target.closest('dialog.paleta'))) {
     e.preventDefault()

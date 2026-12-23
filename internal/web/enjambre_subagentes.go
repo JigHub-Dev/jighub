@@ -7,6 +7,8 @@ import (
 
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 const (
@@ -16,27 +18,16 @@ const (
 	doneShown  = 8
 )
 
-// SubDone es un subagente que ya terminó (`child_finished`): quién lo lanzó, cuánto duró y qué dejó.
-type SubDone struct {
-	Agent    string
-	By       string // el agente que lo lanzó o, si jig no lo sabe, la carpeta del padre
-	What     string // la subtarea o, sin ella, la tarea
-	Length   string
-	At       time.Time
-	Entered  []uint64
-	Unlanded int // archivos que se quedaron sin entrar
-}
-
 // subagentsDone son los últimos subagentes terminados, del más reciente al más antiguo. Sin jigd la lista va vacía: la pantalla
 // no depende de ella.
-func (s *Server) subagentsDone(ctx context.Context, p store.Project) []SubDone {
-	done, err := memo(s.cache, "children:"+jigKey(p), 10*time.Second, func() ([]SubDone, error) {
-		var out []SubDone
+func (s *Server) subagentsDone(ctx context.Context, p store.Project) []vrevision.SubDone {
+	done, err := memo(s.cache, "children:"+s.llave(ctx, p), 10*time.Second, func() ([]vrevision.SubDone, error) {
+		var out []vrevision.SubDone
 		err := s.jd.RecentEvents(ctx, p.JigdProject, doneWindow, func(e jigd.Event) {
 			if e.Type != "child_finished" {
 				return
 			}
-			d := SubDone{Agent: e.Agent, By: e.AgentParent, What: e.Subtask, Length: fmtDur(e.DurationMs), At: time.UnixMilli(e.TimeUnixMs), Entered: e.Entered, Unlanded: e.Unlanded}
+			d := vrevision.SubDone{Agent: e.Agent, By: e.AgentParent, What: e.Subtask, Length: vbase.FmtDur(e.DurationMs), At: time.UnixMilli(e.TimeUnixMs), Entered: e.Entered, Unlanded: e.Unlanded}
 			if d.By == "" {
 				d.By = e.ParentFolder
 			}

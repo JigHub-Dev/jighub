@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -19,23 +18,11 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/primeras"
+	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
-
-// FirstPostsVM es la página «En espera».
-type FirstPostsVM struct {
-	Page
-	Base      string
-	Moderator bool
-	Waiting   []HeldRow
-	Done      []HeldRow
-}
-
-// HeldRow es un texto de la cola.
-type HeldRow struct {
-	ID, Author, Where, Subject, Title, Body, State, Note, DecidedBy string
-	At                                                              time.Time
-}
 
 func (s *Server) registerPrimeras(p *http.ServeMux) {
 	p.HandleFunc("GET /{org}/{proj}/en-espera", s.project(s.heldList))
@@ -48,13 +35,13 @@ func (s *Server) heldQueue() primeras.Queue {
 	return primeras.Queue{Conv: s.conv, Issues: s.issues, Props: s.props, Com: s.com, Q: s.q}
 }
 
-func (s *Server) heldList(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) heldList(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	if u == nil {
 		s.fail(w, r, http.StatusForbidden, "Entra con tu cuenta", "La cola solo la ven quien escribió cada texto y quien mantiene el proyecto.")
 		return
 	}
-	vm := FirstPostsVM{Base: ref.Base(), Moderator: s.canModerate(ctx, u, ref)}
+	vm := vcomunidad.FirstPostsVM{Base: ref.Base(), Moderator: s.canModerate(ctx, u, ref)}
 	var authors []uuid.UUID // nil: todos
 	if !vm.Moderator {
 		_, family, _, err := s.conv.HeldFamily(ctx, u.ID)
@@ -73,8 +60,11 @@ func (s *Server) heldList(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	}
 	q := s.heldQueue()
 	for _, h := range items {
-		row := HeldRow{ID: h.ID.String(), Author: h.Author, Where: q.Where(h), Title: h.Title, Body: h.Body, State: h.State, Note: h.Note,
+		row := vcomunidad.HeldRow{ID: h.ID.String(), Author: h.Author, Where: q.Where(h), Title: h.Title, Body: h.Body, State: h.State, Note: h.Note,
 			DecidedBy: h.DecidedBy, At: h.CreatedAt}
+		if hp := h.Extra.Proposal; hp != nil {
+			row.Changes = hp.Changes
+		}
 		if path := q.Path(h); path != "" {
 			row.Subject = ref.Base() + path
 		}
@@ -84,13 +74,13 @@ func (s *Server) heldList(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		}
 		vm.Done = append(vm.Done, row)
 	}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "En espera", Crumb{Label: "En espera"})
+	vm.Page = s.lite(w, r, ref, u, "comunidad", "En espera", vbase.Crumb{Label: "En espera"})
 	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, r, http.StatusOK, firstPostsPage(vm))
+	s.render(w, r, http.StatusOK, vcomunidad.FirstPostsPage(vm))
 }
 
 // heldAction lee el proyecto y el id de una decisión: solo una persona que mantiene.
-func (s *Server) heldAction(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (uuid.UUID, bool) {
+func (s *Server) heldAction(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (uuid.UUID, bool) {
 	if !s.modOnly(w, r, ref, u) || !s.formOrFail(w, r) {
 		return uuid.Nil, false
 	}
@@ -102,7 +92,7 @@ func (s *Server) heldAction(w http.ResponseWriter, r *http.Request, ref ProjectR
 	return id, true
 }
 
-func (s *Server) heldAudit(ctx context.Context, r *http.Request, ref ProjectRef, u *store.User, action string, detail map[string]any) {
+func (s *Server) heldAudit(ctx context.Context, r *http.Request, ref vbase.ProjectRef, u *store.User, action string, detail map[string]any) {
 	s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: action, ResourceKind: "project", ResourceID: ref.Project.ID.String(),
 		Detail: detail, IP: clientIP(r)}.By(authz.ActorOf(*u)))
 }
@@ -119,10 +109,13 @@ func heldErr(err error) error {
 	case errors.Is(err, conv.ErrBadThread), errors.Is(err, conv.ErrBadAnchor):
 		return errString("El hilo al que respondía ya no está: solo puedes rechazarlo.")
 	}
+	if proposals.IsUserError(err) { // abrirla se comprueba otra vez: cupos, límites, rutas
+		return errString(err.Error())
+	}
 	return comErr(err)
 }
 
-func (s *Server) heldApprove(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) heldApprove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	id, ok := s.heldAction(w, r, ref, u)
 	if !ok {
 		return
@@ -138,7 +131,7 @@ func (s *Server) heldApprove(w http.ResponseWriter, r *http.Request, ref Project
 	s.finish(w, r, ref.Base()+"/en-espera", heldErr(err), "Publicado, firmado por quien lo escribió.")
 }
 
-func (s *Server) heldReject(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) heldReject(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	id, ok := s.heldAction(w, r, ref, u)
 	if !ok {
 		return
@@ -154,7 +147,7 @@ func (s *Server) heldReject(w http.ResponseWriter, r *http.Request, ref ProjectR
 	s.finish(w, r, ref.Base()+"/en-espera", err, "Rechazado. No se publica y no se borra.")
 }
 
-func (s *Server) heldSetting(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) heldSetting(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.modOnly(w, r, ref, u) || !s.formOrFail(w, r) {
 		return
 	}
@@ -172,21 +165,6 @@ func (s *Server) heldSetting(w http.ResponseWriter, r *http.Request, ref Project
 		s.heldAudit(ctx, r, ref, u, "moderation.held.setting", map[string]any{"puesto": on})
 	}
 	s.finish(w, r, ref.Base()+"/moderacion", err, done)
-}
-
-// heldOffLabel y heldOnLabel son los botones del proyecto: con la organización puesta, lo suyo solo cuenta si ella la quita.
-func heldOffLabel(org bool) string {
-	if org {
-		return "Quitar también la del proyecto"
-	}
-	return "Dejar de retener"
-}
-
-func heldOnLabel(org bool) string {
-	if org {
-		return "Retener aunque la organización la quite"
-	}
-	return "Retener primeras contribuciones"
 }
 
 // orgHeldSetting pone o quita la retención en todos los proyectos de la organización: solo una persona que la dirige.
@@ -209,11 +187,16 @@ func (s *Server) orgHeldSetting(w http.ResponseWriter, r *http.Request, u store.
 	s.finish(w, r, "/orgs/"+org.Slug+"/moderacion", err, done)
 }
 
-// answerHeld responde a una escritura que la cola dejó en espera o no admitió (conv.IsHeld).
-func (s *Server) answerHeld(w http.ResponseWriter, r *http.Request, err error) {
+// heldMessage es lo que se le dice a quien escribe cuando la cola dejó lo suyo en espera o no lo admitió.
+func heldMessage(err error) string {
 	msg := err.Error()
 	first, n := utf8.DecodeRuneInString(msg)
-	msg = string(unicode.ToUpper(first)) + msg[n:] + "."
+	return string(unicode.ToUpper(first)) + msg[n:] + "."
+}
+
+// answerHeld responde a una escritura que la cola dejó en espera o no admitió (conv.IsHeld).
+func (s *Server) answerHeld(w http.ResponseWriter, r *http.Request, err error) {
+	msg := heldMessage(err)
 	if wantsJSON(r) {
 		s.writeJSON(w, http.StatusConflict, map[string]string{"error": msg})
 		return

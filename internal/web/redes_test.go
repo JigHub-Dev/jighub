@@ -1,11 +1,14 @@
 package web_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+
+	"jighub/internal/store"
 )
 
 // Dentro y fuera: las pruebas van desde 192.0.2.1 (la de httptest); «fuera» es otra.
@@ -136,5 +139,40 @@ func TestRedesLasQuitaLaAdministracion(t *testing.T) {
 	}
 	if e.cuenta(t, `SELECT count(*) FROM audit_events WHERE action = 'org.networks.removed_by_admin'`) != 1 {
 		t.Error("la retirada queda en la auditoría")
+	}
+}
+
+func TestRedesCambiarlasPideConfirmar(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	e.sql(t, `UPDATE users SET is_instance_admin = true WHERE handle = 'ana'`)
+	e.cpost(t, "/orgs/equipo/redes", url.Values{"redes": {redPropia}})
+	// Una sesión robada o vieja no quita el límite ni lo cambia, tampoco desde la administración.
+	e.sql(t, `INSERT INTO user_totp (user_id, secret_sealed, confirmed_at) SELECT id, '\x00', now() FROM users WHERE handle = 'ana' ON CONFLICT DO NOTHING`)
+	e.sql(t, `UPDATE sessions SET confirmed_at = NULL, confirmed_method = ''`)
+	for _, lista := range []string{"", redPropia + "\n198.51.100.0/24"} {
+		expect(t, e.cpost(t, "/orgs/equipo/redes", url.Values{"redes": {lista}}), 200, "Confirma que eres tú")
+	}
+	expect(t, e.cpost(t, "/admin/organizaciones/equipo/redes/quitar", nil), 200, "Confirma que eres tú")
+	if e.cuenta(t, `SELECT count(*) FROM org_networks WHERE cidrs = ARRAY['192.0.2.0/24']`) != 1 {
+		t.Fatal("se cambió la lista sin confirmar")
+	}
+}
+
+// Añadir a la petición la sesión de otra cuenta, sin vínculo con la organización, no le quita el recorte a la credencial.
+func TestRedesLaSesionDeOtraCuentaNoQuitaElRecorte(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	tok := tokenRe.FindString(expect(t, e.cpost(t, "/ajustes/tokens", url.Values{"nombre": {"CLI"}, "dias": {"30"}, "permiso": {"project.read"}, "alcance": {"todos"}}), 200, "Token «CLI»"))
+	e.cpost(t, "/orgs/equipo/redes", url.Values{"redes": {redPropia}})
+	if _, err := e.q.CreateUser(context.Background(), store.CreateUserParams{Handle: "beto", DisplayName: "Beto"}); err != nil {
+		t.Fatal(err)
+	}
+	ambas := []string{"Authorization", "Bearer " + tok, "Cookie", e.loginAs(t, "beto").String()}
+	for _, ruta := range []string{"/api/v1/projects/equipo/jig", "/equipo/jig/versiones.atom"} {
+		expect(t, e.desde(t, "192.0.2.50:1", http.MethodGet, ruta, nil, ambas...), 200)
+		if w := e.desde(t, ipFuera, http.MethodGet, ruta, nil, ambas...); w.Code == 200 {
+			t.Errorf("%s desde fuera con la sesión de otra cuenta: %s", ruta, body(w))
+		}
 	}
 }

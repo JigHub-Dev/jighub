@@ -9,8 +9,8 @@
 .pagina-cab > div:first-child { min-width: 0 }
 .pagina-cab h1 { overflow-wrap: anywhere }
 .pagina-cab p { margin-top: var(--e1); color: var(--texto-2); max-width: var(--medida-lectura) }
-.pagina-acciones { display: flex; align-items: center; gap: var(--e2) }
-.seccion + .seccion { margin-top: var(--e10) }
+.pagina-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) }
+.seccion + .seccion, .pagina > .tabla-envoltura + .seccion { margin-top: var(--e10) }
 /* Un botón, o el formulario que lo trae, nunca va pegado al párrafo o recuadro que lo explica. */
 :where(.seccion, .pagina) > :where(p, .prosa, .flash) + :where(form, .form-acciones), :where(.pagina) > .seccion + :where(form) { margin-top: var(--e4) }
 :where(.seccion) > p + .prosa { margin-top: var(--e3) }

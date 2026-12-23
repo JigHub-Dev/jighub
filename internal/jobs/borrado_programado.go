@@ -14,7 +14,7 @@ type RunDeletionsArgs struct{}
 func (RunDeletionsArgs) Kind() string { return "scheduled_project_deletions" }
 
 // InsertOpts implementa river.JobArgsWithInsertOpts.
-func (RunDeletionsArgs) InsertOpts() river.InsertOpts { return periodicOpts("") }
+func (RunDeletionsArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueLong) }
 
 // DeletionRunner borra los proyectos cuyo plazo venció (web.Server).
 type DeletionRunner interface {

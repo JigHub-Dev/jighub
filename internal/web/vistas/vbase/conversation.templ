@@ -1,0 +1,76 @@
+package vbase
+
+import (
+	"net/url"
+	"strconv"
+	"strings"
+	"jighub/internal/conv"
+	"jighub/internal/labels"
+	"jighub/internal/web/ui"
+)
+
+func LabelProps(l labels.Label) ui.LabelProps {
+	return ui.LabelProps{Name: l.Name, Color: l.Color, Description: l.Description}
+}
+
+func labelPropsList(ls []labels.Label) []ui.LabelProps {
+	out := make([]ui.LabelProps, 0, len(ls))
+	for _, l := range ls {
+		out = append(out, LabelProps(l))
+	}
+	return out
+}
+
+func LandURL(vm ChangeVM, action string) string { return vm.Base + "/" + action }
+
+func ReturnTo(vm ChangeVM) string {
+	switch vm.Tab {
+	case "archivos":
+		return vm.Base + "/archivos"
+	case "revision":
+		return vm.Base + "/revision"
+	}
+	return vm.Base
+}
+
+// reactionsBar son las reacciones de un comentario y el selector para añadir otra.
+templ ReactionsBar(vm ChangeVM, c conv.Comment, action string) {
+	if len(c.Reactions) > 0 || vm.X.CanComment {
+		<form class="reacciones" method="post" action={ templ.SafeURL(action) }>
+			<input type="hidden" name="volver" value={ ReturnTo(vm) }/>
+			for _, r := range c.Reactions {
+				if vm.X.CanComment {
+					<button class="reac" type="submit" name="emoji" value={ r.Emoji.Key } aria-pressed={ strconv.FormatBool(r.Mine) } title={ r.Emoji.Label + ": " + strings.Join(r.Who, ", ") }>
+						<span aria-hidden="true">{ r.Emoji.Glyph }</span><span>{ strconv.Itoa(r.Count) }</span><span class="sr">{ r.Emoji.Label }</span>
+					</button>
+				} else {
+					<span class="reac" title={ r.Emoji.Label + ": " + strings.Join(r.Who, ", ") }><span aria-hidden="true">{ r.Emoji.Glyph }</span><span>{ strconv.Itoa(r.Count) }</span><span class="sr">{ r.Emoji.Label }</span></span>
+				}
+			}
+			if vm.X.CanComment {
+				<details class="reac-mas">
+					<summary class="reac" aria-label="Añadir una reacción">@ui.Icon("smile-plus")</summary>
+					<div class="reac-lista" role="group" aria-label="Reacciones">
+						for _, e := range vm.X.Emojis {
+							<button class="reac" type="submit" name="emoji" value={ e.Key } title={ e.Label }><span aria-hidden="true">{ e.Glyph }</span><span class="sr">{ e.Label }</span></button>
+						}
+					</div>
+				</details>
+			}
+		</form>
+	}
+}
+
+func Str(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func Qs(s string) string { return url.QueryEscape(s) }
+
+func QuoteIf(name string) string {
+	if strings.ContainsAny(name, " \t") {
+		return "\"" + name + "\""
+	}
+	return name
+}

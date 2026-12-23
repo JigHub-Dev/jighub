@@ -1,0 +1,22 @@
+package vcodigo
+
+import (
+	"jighub/internal/deployments"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// envStats son las métricas del entorno en la ventana de s; sin despliegues ni fallos no sale.
+templ envStats(s deployments.Stats) {
+	if s.Deploys+s.Failed > 0 {
+		<section class="seccion" aria-labelledby="metricas-t">
+			<h2 id="metricas-t">{ "Últimos " + vbase.Plural(s.Days, "día", "días") }</h2>
+			<ul>
+				<li>{ vbase.Plural(s.Deploys, "despliegue", "despliegues") + ", " + statsPerWeek(s) }</li>
+				<li>{ "Salió mal el " + statsRate(s) + ": " + vbase.Plural(s.Failed, "fallido", "fallidos") + " y " + vbase.Plural(s.Rollbacks, "vuelta atrás", "vueltas atrás") }</li>
+				if s.Changes > 0 {
+					<li>{ "Un cambio tarda " + leadText(s.LeadTime) + " en llegar aquí (mediana de " + vbase.Plural(s.Changes, "cambio", "cambios") + ")" }</li>
+				}
+			</ul>
+		</section>
+	}
+}

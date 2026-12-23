@@ -48,6 +48,8 @@ La facturación y el patrocinio son de prueba: no se cobra ni se mueve dinero.
 
 jighub lee el código de tus proyectos de `jigd`, el servidor de jig, que se publica aparte en [commonriskpro/jig](https://github.com/commonriskpro/jig).
 
+En Linux, `jigd` y `jig` piden Ubuntu 24.04 o igual de nuevo (glibc 2.39 o posterior). No hay `jig` para Mac con Intel.
+
 En `motor/` está además `jighubd`, el servidor propio de jighub que ocupará el sitio de `jigd`. No hace falta para lo que sigue y pide una versión de jig posterior a la 302: [motor/README.md](motor/README.md).
 
 Para compilar hacen falta Go 1.27, Node 24 o posterior y conexión a internet la primera vez:

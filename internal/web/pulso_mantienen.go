@@ -9,22 +9,15 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
-	"jighub/internal/community"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
-// AreasVM es la pantalla «A quién preguntar».
-type AreasVM struct {
-	Page Page
-	Ref  ProjectRef
-	Data community.ProjectAreas
-}
-
-func (s *Server) areasPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) areasPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	vm := AreasVM{Ref: ref}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "A quién preguntar", Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, Crumb{Label: "A quién preguntar"})
+	vm := vbase.AreasVM{Ref: ref}
+	vm.Page = s.lite(w, r, ref, u, "comunidad", "A quién preguntar", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "A quién preguntar"})
 	fail := func(err error) {
 		slog.ErrorContext(ctx, "a quién preguntar", "proyecto", ref.Project.ID, "error", err)
 		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer quién mantiene cada parte", "jig o la base de datos no responden. Vuelve a cargar en unos segundos.")
@@ -45,5 +38,5 @@ func (s *Server) areasPage(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		fail(err)
 		return
 	}
-	s.render(w, r, http.StatusOK, areasPageView(vm))
+	s.render(w, r, http.StatusOK, vbase.AreasPageView(vm))
 }

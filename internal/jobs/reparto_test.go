@@ -16,7 +16,7 @@ func TestSeguridadTieneSuCola(t *testing.T) {
 	if q := (RegisterWebhookArgs{}).InsertOpts().Queue; q != QueueNotices {
 		t.Fatalf("registrar webhooks en %q", q)
 	}
-	if q := (ProjectOrgsArgs{}).InsertOpts().Queue; q != QueueCare {
+	if q := (ProjectOrgsArgs{}).InsertOpts().Queue; q != QueueCommon {
 		t.Fatalf("organizaciones de jig en %q", q)
 	}
 }

@@ -414,7 +414,7 @@ func (s *Service) ApplySuggestion(ctx context.Context, p store.Project, u store.
 			return Proposal{}, fail("Son demasiados archivos grandes para una vez: aplica menos sugerencias juntas.")
 		}
 		files = append(files, FileInput{Path: path, Content: next, Executable: f.exec})
-		edits = append(edits, SecretEdit{path, f.cur, next})
+		edits = append(edits, SecretEdit{Path: path, Old: f.cur, New: next})
 	}
 	if err := brakeSecrets(ctx, edits); err != nil {
 		return Proposal{}, err
@@ -493,7 +493,7 @@ func (s *Service) ApplySuggestionToChange(ctx context.Context, p store.Project, 
 		}
 		mode, _ := strconv.ParseUint(info.Mode, 8, 32)
 		files = append(files, jigd.LandFile{Path: path, Content: next, Exec: info.Executable || mode&0o111 != 0})
-		edits = append(edits, SecretEdit{path, cur, next})
+		edits = append(edits, SecretEdit{Path: path, Old: cur, New: next})
 	}
 	if err := brakeSecrets(ctx, edits); err != nil {
 		return AppliedChange{}, err

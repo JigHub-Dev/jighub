@@ -12,6 +12,8 @@ import (
 
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 const issueCSVChunk = 500 // de cuántos en cuántos se leen: las descripciones vienen con las filas
@@ -35,7 +37,7 @@ var issueCSVHeader = []string{"numero", "titulo", "estado", "clase", "tipo", "co
 	"bloqueadores_abiertos", "sub_issue_de", "sub_issues_cerrados", "sub_issues", "autor", "autor_es_agente", "etiquetas",
 	"asignados", "hito", "comentarios", "creado_utc", "cerrado_utc", "direccion", "estimacion", "vence", "bloqueado_por"}
 
-func (s *Server) issueCSVRow(ref ProjectRef, i issues.Issue, blockers []int) []string {
+func (s *Server) issueCSVRow(ref vbase.ProjectRef, i issues.Issue, blockers []int) []string {
 	yes := func(b bool) string {
 		if b {
 			return "sí"
@@ -56,9 +58,9 @@ func (s *Server) issueCSVRow(ref ProjectRef, i issues.Issue, blockers []int) []s
 	}
 	column, parent, closed := "", "", ""
 	if i.Open() {
-		column = statusLabel(i.Status)
+		column = vtrabajo.StatusLabel(i.Status)
 	} else {
-		closed = closedAt(i).UTC().Format(time.RFC3339)
+		closed = vtrabajo.ClosedAt(i).UTC().Format(time.RFC3339)
 	}
 	if i.Parent > 0 {
 		parent = strconv.Itoa(i.Parent)
@@ -68,7 +70,7 @@ func (s *Server) issueCSVRow(ref ProjectRef, i issues.Issue, blockers []int) []s
 		by[k] = strconv.Itoa(b)
 	}
 	n := strconv.Itoa(i.Number)
-	return []string{n, csvText(i.Title), stateText(i), kindLabelEs(i.Kind), csvText(i.Type), column, yes(i.Pinned()), yes(i.Locked),
+	return []string{n, csvText(i.Title), vtrabajo.StateText(i), vtrabajo.KindLabelEs(i.Kind), csvText(i.Type), column, yes(i.Pinned()), yes(i.Locked),
 		strconv.Itoa(i.OpenBlockers), parent, strconv.Itoa(i.SubClosed), strconv.Itoa(i.SubTotal), csvText(i.Author.Name),
 		yes(i.Author.Kind == "agent"), csvText(strings.Join(labels, "; ")), csvText(strings.Join(people, "; ")),
 		csvText(i.MilestoneTitle), strconv.Itoa(i.Comments), i.CreatedAt.UTC().Format(time.RFC3339), closed,
@@ -77,8 +79,8 @@ func (s *Server) issueCSVRow(ref ProjectRef, i issues.Issue, blockers []int) []s
 
 // issueCSV es la descarga. El proyecto ya lo abrió s.project (lo privado, la sección apagada y las políticas de la
 // organización); además pide sesión.
-func (s *Server) issueCSV(lim *windowLimiter) func(http.ResponseWriter, *http.Request, ProjectRef, *store.User) {
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) issueCSV(lim *windowLimiter) func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 		if u == nil {
 			s.toLogin(w, r)
 			return
@@ -117,7 +119,7 @@ func (s *Server) issueCSV(lim *windowLimiter) func(http.ResponseWriter, *http.Re
 					out.write(s.issueCSVRow(ref, i, blockers[i.ID]))
 				}
 			}
-			if skip += issueCSVChunk; skip >= min(total, csvRowCap) {
+			if skip += issueCSVChunk; skip >= min(total, vbase.CsvRowCap) {
 				break
 			}
 			if items, _, err = s.issues.ProjectPage(ctx, p, q, skip, issueCSVChunk); err != nil {

@@ -351,6 +351,10 @@ func (s *Service) issueMachine(ctx context.Context, q *store.Queries, app store.
 	if app.ClientID == ClientTerminal {
 		return s.issueTerminal(ctx, q, grant, ip)
 	}
+	ctx, errAntes := s.Devices.Antes(ctx) // antes de calcular el alcance (tokens/registro.go)
+	if errAntes != nil {
+		return zero, serverErr()
+	}
 	var access string
 	var claims tokens.Claims
 	if grant.RunnerID != nil {

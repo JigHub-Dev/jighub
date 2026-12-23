@@ -2,19 +2,16 @@
 # de la exportación que diga la línea «# exportacion» mientras jighubd use costuras que esa etiqueta no tiene.
 # comprobar.sh falla si jig cambió, añadió o quitó un archivo y aquí no se ha dicho qué se hizo con él.
 # Columnas, separadas por tabulador: sha256 del archivo de jig (o «-» si no se trae), archivo, versión, qué se hizo.
-# Motivo de la exportación: las costuras para jighubd (with_token, el tapado, REF_KEYS, set_net_limits, health) entraron
-# en el tronco v303 de jig y la 303 aún no tiene etiqueta pública.
-# exportacion: v303@15
-4854a708e350848b36418282816ca36379f338bd0d9b89644e46382741744eff	all_events.rs	v303@15	traído; sin la pausa de las pruebas
-d49ebe05b4c4ab8a748c73ec5ee15ae63effb821bc9121a9a6f9932bdcf7ed55	anonymous.rs	v303@15	traído; sin el freno de las pruebas (hold)
-99ff73caded65e9aee3475630da2e1ea240fbd7f43336d69295f55156f0caea7	audit.rs	v303@15	traído sin cambios
-d1fb752d1035bf76242bec10b73dc6ab0699ae60e1fdcc33b755c1daf996b894	config.rs	v303@15	traído; sin host_only, agent_reads, [resolver], unconfined ni load_memory (el de jig); Limits y Exempt son los de jig (NetLimits, NetExempt)
--	hold.rs	v303@15	descartado: ganchos de las pruebas de jig
-92c7730a581f199dd270ca3ce606cbc764b1fa2be87da4e57c478522e9e1ba1c	http.rs	v303@15	traído; sin hold; project_server_exec se rechaza antes de llegar al motor
-86d71e5a3384b2f06dd048f6749ab3faea4ac19a9130ee92a02402ffd4015625	limit.rs	v303@15	traído sin cambios
-44f1d62d28889cdf03201d67ab0277563a036b84bb652c54176d7581aa364ac2	mod.rs	v303@15	traído; start_net es net::start y entrega topes, emisores y reloj con las costuras de jig; lo demás que reexporta mod.rs se toma de jig_server
-c99a870bc417efeb61fa1b3071302dc54de746c71ff2928cebfad74cbbe09d58	policy.rs	v303@15	traído sin cambios
-e179e7c828dd32f27e85eb3d6584276f5113af671098cdfe9889f277af1c1c7e	scope.rs	v303@15	traído sin cambios
--	tests.rs	v303@15	descartado: pruebas de jig
--	tests/	v303@15	descartado: pruebas de jig
-b2299c2f0dd511426f0896a8538feca385235c3db2dbbf0266a38546bff93b74	tip.rs	v303@15	traído; importa el rasgo Topes
+a57216a2dd7dd14a79013d16c02824d52749cd4e09ba3202638704e87efc4edd	all_events.rs	305	traído; sin la pausa de las pruebas
+c870a13aefff3a6895f231935b284986b4bce1d47d5d91564b694160d99aefe9	anonymous.rs	305	traído; sin el freno de las pruebas (hold)
+fd5f0ccb0de9fdb0c2310467079e953ca12f0aab42558636181cf62cb044325e	audit.rs	305	traído sin cambios
+96efcf4b82da50bbaf566c40c47cd3a413bf5d3d448e12bf1aaec2df81631382	config.rs	305	traído; sin host_only, agent_reads, [resolver], unconfined ni los cargadores que jig publica (load_memory, load_delegates, load_delete_backups, load_trust_own_org_runners, load_shutdown_grace); Limits y Exempt son los de jig (NetLimits, NetExempt) y jobs no se nombra (es de jig-runner); public_reads apagado por omisión; copy_reads_per_identity lo aplica net::start (Server::set_copy_reads_per_identity)
+-	hold.rs	305	descartado: ganchos de las pruebas de jig
+d729237856243aabd1fceacb466d6045193eded14bbb310c0db90c7609649609	http.rs	305	traído; sin hold; project_server_exec se rechaza antes de llegar al motor; la identidad se anota con note_net_identity
+ee5831d9931fc64c8bd7a2820f26ad270b4619e542b2b4c8086091e0a6060634	limit.rs	305	traído sin cambios
+841cf8262357bc4923387ebc7014d14de217c31327e5af8635bbcfe9fa61150c	mod.rs	305	traído; start_net es net::start y entrega topes, emisores, reloj y revocaciones (auth.follow(server.token_cutoffs())) con las costuras de jig; lo demás que reexporta mod.rs se toma de jig_server
+444a5281e2b3e02a5324bbd6f50cf544da5cf4bf197df744cd8fca5eb18c237e	policy.rs	305	traído sin cambios
+1dbbcc0f76e20444570fb5504ed6ef9890ca947b5fcf9037c6ee5664446480bc	scope.rs	305	traído; sin only_reads (lo usa solo el motor)
+-	tests.rs	305	descartado: pruebas de jig
+-	tests/	305	descartado: pruebas de jig (la de token_revoke por red está rehecha en jighubd/tests/revocacion.rs)
+b2299c2f0dd511426f0896a8538feca385235c3db2dbbf0266a38546bff93b74	tip.rs	305	traído; importa el rasgo Topes

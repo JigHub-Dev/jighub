@@ -17,6 +17,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -28,56 +29,8 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/externos/{uid}/miembro", s.acct(s.outsideToMember))
 		g.HandleFunc("POST /orgs/{org}/externos/invitaciones/{id}/retirar", s.acct(s.outsideInviteRevoke))
 	})
-	auditLabels[audit.OutsideRemoved] = "Quitó todo el acceso a un colaborador externo"
-	auditLabels[audit.OutsideExported] = "Descargó la lista de colaboradores externos"
-}
-
-// OutsideVM es la pestaña «Colaboradores externos».
-type OutsideVM struct {
-	OrgVM
-	Rows    []OutsideRow
-	Invites []OutsideInvite
-	PageNum int
-	More    bool
-}
-
-// OutsideRow es una cuenta externa. Note dice de quién responde un agente.
-type OutsideRow struct {
-	UserID   uuid.UUID
-	Handle   string
-	Name     string
-	Note     string
-	Agent    bool
-	Disabled bool
-	Access   []OutsideAccessRow
-}
-
-// OutsideAccessRow es un rol a su nombre en un proyecto.
-type OutsideAccessRow struct {
-	RoleID  uuid.UUID
-	Project string
-	Href    string
-	Role    authz.Role
-	Since   time.Time
-	By      string
-	Expires string // el día en que caduca, ya escrito; vacío si no caduca
-}
-
-// OutsideInvite es un enlace o una invitación por nombre a un proyecto que aún no dio acceso.
-type OutsideInvite struct {
-	ID        uuid.UUID
-	ProjectID uuid.UUID
-	Project   string
-	ByName    bool // invitación a una cuenta; si no, un enlace
-	Handle    string
-	Agent     bool
-	Note      string
-	CreatedBy string
-	Claimed   string
-	Role      authz.Role
-	Expires   time.Time
-	// AccessUntil es el día en que caducará el acceso que dará; vacío si no caduca.
-	AccessUntil string
+	vbase.AuditLabels[audit.OutsideRemoved] = "Quitó todo el acceso a un colaborador externo"
+	vbase.AuditLabels[audit.OutsideExported] = "Descargó la lista de colaboradores externos"
 }
 
 // outsideOrg carga la organización y deja pasar solo a sus dueños.
@@ -100,7 +53,7 @@ func (s *Server) outsideList(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	ctx := r.Context()
 	page, _ := strconv.Atoi(r.URL.Query().Get("pagina"))
-	vm := OutsideVM{OrgVM: s.orgBase(w, r, u, c, org, role, "externos", "Colaboradores externos"), PageNum: max(page, 1)}
+	vm := vbase.OutsideVM{OrgVM: s.orgBase(w, r, u, c, org, role, "externos", "Colaboradores externos"), PageNum: max(page, 1)}
 	vm.ByInvite = s.invitesAccepted()
 	rows, more, err := s.accounts.OutsideCollaborators(ctx, c, org, vm.PageNum)
 	if err != nil {
@@ -114,7 +67,7 @@ func (s *Server) outsideList(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	vm.More = more
 	for _, o := range rows {
-		row := OutsideRow{UserID: o.ID, Handle: o.Handle, Name: o.DisplayName, Agent: o.Kind == "agent", Disabled: o.DisabledAt.Valid}
+		row := vbase.OutsideRow{UserID: o.ID, Handle: o.Handle, Name: o.DisplayName, Agent: o.Kind == "agent", Disabled: o.DisabledAt.Valid}
 		switch {
 		case o.OrgAgent:
 			row.Note = "Agente de esta organización"
@@ -125,23 +78,23 @@ func (s *Server) outsideList(w http.ResponseWriter, r *http.Request, u store.Use
 		}
 		for _, a := range o.Access {
 			until, _ := accessDay(a.ExpiresAt)
-			row.Access = append(row.Access, OutsideAccessRow{RoleID: a.RoleID, Project: a.Name, Href: "/" + org.Slug + "/" + a.Slug,
+			row.Access = append(row.Access, vbase.OutsideAccessRow{RoleID: a.RoleID, Project: a.Name, Href: "/" + org.Slug + "/" + a.Slug,
 				Role: authz.Role(a.Role), Since: a.CreatedAt.Time, By: a.GrantedBy, Expires: until})
 		}
 		vm.Rows = append(vm.Rows, row)
 	}
 	for _, i := range named {
 		until, _ := accessDay(i.AccessExpiresAt)
-		vm.Invites = append(vm.Invites, OutsideInvite{ID: i.ID, ProjectID: i.ProjectID, Project: i.Slug, ByName: true, Handle: i.Handle,
+		vm.Invites = append(vm.Invites, vbase.OutsideInvite{ID: i.ID, ProjectID: i.ProjectID, Project: i.Slug, ByName: true, Handle: i.Handle,
 			Agent: i.Kind == "agent", Role: authz.Role(i.Role), Expires: i.ExpiresAt.Time, AccessUntil: until})
 	}
 	for _, i := range links {
 		until, _ := accessDay(i.AccessExpiresAt)
-		vm.Invites = append(vm.Invites, OutsideInvite{ID: i.ID, ProjectID: i.ProjectID, Project: i.Slug, Note: i.Note, CreatedBy: i.CreatedHandle,
+		vm.Invites = append(vm.Invites, vbase.OutsideInvite{ID: i.ID, ProjectID: i.ProjectID, Project: i.Slug, Note: i.Note, CreatedBy: i.CreatedHandle,
 			Claimed: i.ClaimedHandle, Role: authz.Role(i.Role), Expires: i.ExpiresAt.Time, AccessUntil: until})
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, outsidePageView(vm))
+	s.render(w, r, http.StatusOK, vbase.OutsidePageView(vm))
 }
 
 func (s *Server) outsideReadFail(w http.ResponseWriter, r *http.Request, err error) {

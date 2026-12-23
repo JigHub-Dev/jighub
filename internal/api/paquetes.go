@@ -251,7 +251,7 @@ func (a *API) pkgSettings(w http.ResponseWriter, r *http.Request, c caller) {
 		a.deny(w, r, c, authz.ProjectSettings, "package", pkg.ID.String())
 		return
 	}
-	// Conservar menos versiones borra para siempre: lo mismo que retirar (publicar, mantener, proyecto abierto).
+	// Bajar el número saca versiones (una persona, para siempre): pide lo mismo que retirar (publicar, mantener, proyecto abierto).
 	if err := a.pkg.MayRetract(r.Context(), c.actor, p); err != nil {
 		pkgFail(w, err)
 		return

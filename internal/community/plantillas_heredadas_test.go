@@ -34,3 +34,33 @@ func TestPlantillasHeredadas(t *testing.T) {
 		t.Fatalf("la propia manda: %+v", s)
 	}
 }
+
+// Las de issue y las de discusión también se heredan, y con cualquier archivo propio en la carpeta ya no.
+func TestPlantillasDeIssueYDiscusionHeredadas(t *testing.T) {
+	standard := func(in StandardInput) Standard {
+		for _, s := range StandardsOf(in) {
+			if s.Key == "plantillas-issue" {
+				return s
+			}
+		}
+		t.Fatal("sin el estándar")
+		return Standard{}
+	}
+	profile := rootOf(".jighub/ISSUE_TEMPLATE/error.md", ".jighub/DISCUSSION_TEMPLATE/ideas.md")
+	s := standard(StandardInput{Root: rootOf("README.md"), ProfileRoot: profile, ProfileName: "acme/perfil"})
+	if !s.Done || !s.Inherited || s.Detail != "heredado de acme/perfil" || s.InheritedPath != ".jighub/ISSUE_TEMPLATE" {
+		t.Fatalf("heredado: %+v", s)
+	}
+	if s := standard(StandardInput{Root: rootOf(".jighub/ISSUE_TEMPLATE/config.yml"), ProfileRoot: profile}); s.Done {
+		t.Fatalf("con carpeta propia no hereda: %+v", s)
+	}
+
+	if HasDiscussionTemplates(rootOf("README.md")) || !HasDiscussionTemplates(profile) {
+		t.Fatal("qué cuenta como traer plantillas de discusión")
+	}
+	own := []DiscussionTemplate{{Category: "ideas", Path: "x", Body: "texto"}}
+	got := InheritedDiscussionTemplates(own, "acme/perfil")
+	if len(got) != 1 || got[0].From != "acme/perfil" || own[0].From != "" {
+		t.Fatalf("%+v %+v", got, own)
+	}
+}

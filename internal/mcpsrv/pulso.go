@@ -22,6 +22,8 @@ func registerPulse(srv *mcp.Server, s *session) {
 	add(srv, "project_contributors", "Quién contribuye", "Quién ha ayudado en un proyecto y quién responde por cada agente.", true, s.projectContributors)
 	add(srv, "project_pulse", "Resumen de un periodo", "Qué pasó en un proyecto en un periodo: qué entró y quedó en verde, issues y discusiones abiertas y cerradas, versiones publicadas y quién ayuda por primera vez.", true, s.projectPulse)
 	add(srv, "org_pulse", "Resumen de una organización", "Qué se movió en un periodo entre los proyectos de una organización que puedes ver: cifras totales, por proyecto y versiones publicadas. El detalle de cada uno, con project_pulse.", true, s.orgPulse)
+	add(srv, "org_community_health", "Salud de comunidad de una organización", "Qué les falta a los proyectos de una organización que mantienes (código de conducta, guía, licencia, plantillas…) y qué se arregla una sola vez en el proyecto «perfil». El detalle de cada uno, con community_health.", true, s.orgCommunityHealth)
+	add(srv, "org_awaiting_reply", "Lo que espera respuesta en una organización", "Para quien mantiene: lo que espera respuesta en los proyectos de la organización que mantienes, junto, lo que más lleva primero. De un solo proyecto, awaiting_reply.", true, s.orgAwaitingReply)
 	add(srv, "project_maintainers", "A quién preguntar", "Quién mantiene cada parte de un proyecto: las reglas de CODEOWNERS con sus responsables y, si eres del proyecto, sus mantenedores. Para una sola ruta usa path_owners.", true, s.projectMaintainers)
 }
 

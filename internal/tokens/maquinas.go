@@ -111,6 +111,9 @@ func (e *Exchanger) RunnerToken(ctx context.Context, runner store.Runner, client
 
 func (e *Exchanger) machineToken(ctx context.Context, c Claims, backer uuid.UUID, clientID, audience, jkt string, scopes []string) (string, Claims, error) {
 	now := e.now()
+	if a, ok := ctx.Value(antesKey{}).(antes); ok {
+		now = a.hora // el `iat` de antes de mirar nada: un corte de cuenta hecho mientras tanto también lo alcanza
+	}
 	c.Aud, c.ClientID, c.Scope, c.Nbf, c.Cnf = audience, clientID, strings.Join(scopes, " "), now.Unix(), &Cnf{JKT: jkt}
 	c.Iat, c.Exp = now.Unix(), now.Add(AccessTTL).Unix()
 	return e.mint(ctx, c, backer, time.Unix(c.Iat, 0))

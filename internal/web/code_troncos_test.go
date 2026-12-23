@@ -497,7 +497,7 @@ func TestTroncoHistoriaYComparar(t *testing.T) {
 
 func TestTroncoLoQueSoloCubrePrincipalLoDice(t *testing.T) {
 	e := newTrunkEnv(t)
-	for _, url := range []string{"/equipo/jig/buscar?q=func&modo=significado&tronco=v1"} {
+	for _, url := range []string{"/equipo/jig/buscar?q=func&modo=cambios&tronco=v1"} {
 		w := e.get(t, url)
 		if w.Code != http.StatusOK {
 			t.Fatalf("%s: %d", url, w.Code)

@@ -127,6 +127,9 @@ func (p *peticion) proyectoTraer() error {
 		}
 		in[campo] = n
 	}
+	if v := comas(p.valores["permitir-secretos"]); len(v) > 0 {
+		in["allow_secrets"] = v
+	}
 	return hecho(p, http.MethodPost, base+"/upstream", nil, in, func(v struct {
 		Tx       uint64   `json:"tx"`
 		Approval string   `json:"approval"`

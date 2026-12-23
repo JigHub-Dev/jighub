@@ -15,6 +15,8 @@ import (
 	"jighub/internal/api"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -30,26 +32,19 @@ func init() {
 	})
 }
 
-// AdminImportsVM es la lista y, con Confirm, la confirmación de quitar un apunte.
-type AdminImportsVM struct {
-	Page
-	Rows    []onboarding.Leftover
-	Confirm *onboarding.Leftover
-}
-
 func (s *Server) adminImports(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
 	rows, err := onboarding.Leftovers(r.Context(), s.pool)
 	if err != nil {
 		s.adminFail(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, adminImportsPage(AdminImportsVM{Page: s.adminPage(w, r, u, "Importaciones", "Importaciones"), Rows: rows}))
+	s.render(w, r, http.StatusOK, vadmin.AdminImportsPage(vadmin.AdminImportsVM{Page: s.adminPage(w, r, u, "Importaciones", "Importaciones"), Rows: rows}))
 }
 
 // leftoverError deja los errores de onboarding como mensaje para quien administra.
 func leftoverError(err error) error {
 	if errors.Is(err, onboarding.ErrNoLeftover) || errors.Is(err, onboarding.ErrLeftoverBusy) {
-		return errString(capitalize(err.Error()) + ".")
+		return errString(vbase.Capitalize(err.Error()) + ".")
 	}
 	return err
 }
@@ -75,8 +70,8 @@ func (s *Server) adminForgetImport(w http.ResponseWriter, r *http.Request, u sto
 			s.finish(w, r, back, leftoverError(onboarding.ErrNoLeftover), "")
 			return
 		}
-		vm := AdminImportsVM{Page: s.adminPage(w, r, u, "Quitar el apunte", "Importaciones"), Confirm: &rows[i]}
-		s.render(w, r, http.StatusOK, adminImportsPage(vm))
+		vm := vadmin.AdminImportsVM{Page: s.adminPage(w, r, u, "Quitar el apunte", "Importaciones"), Confirm: &rows[i]}
+		s.render(w, r, http.StatusOK, vadmin.AdminImportsPage(vm))
 		return
 	}
 	name, err := s.accounts.AdminForgetLeftover(r.Context(), c, id.String(), func() (string, error) {

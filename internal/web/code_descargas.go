@@ -31,6 +31,7 @@ import (
 	"jighub/internal/obs"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Descargas: el código de un @N (o de una carpeta) como tar.gz o zip, armado en flujo mientras se envía. Nada se junta en memoria salvo
@@ -199,7 +200,7 @@ func (e *errDescargaGrande) Error() string { return "la descarga pasa el tope" }
 // salida sigue siendo el de los nombres.
 type descargaCaminante struct {
 	jd       *jigd.Client
-	project  string
+	ProjectV string `json:"-"`
 	tx       uint64
 	sem      chan struct{}
 	files    atomic.Int64
@@ -215,7 +216,7 @@ func (c *descargaCaminante) tree(ctx context.Context, abs string) ([]jigd.TreeEn
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	tr, err := c.jd.Tree(ctx, c.project, c.tx, abs)
+	tr, err := c.jd.Tree(ctx, c.ProjectV, c.tx, abs)
 	return tr.Entries, err
 }
 
@@ -404,7 +405,7 @@ func (e *escritorZip) Close() error { return e.zw.Close() }
 // adelanto es el contenido de un archivo pequeño (o el destino de un enlace) leído mientras se escribe lo anterior.
 type adelanto struct {
 	done chan struct{}
-	data []byte
+	Data []byte `json:"-"`
 	err  error
 }
 
@@ -437,13 +438,13 @@ func (s *Server) escribeDescarga(ctx context.Context, project string, tx uint64,
 				defer obs.Rescue("web.descarga", &f.err)
 				if it.Kind == "symlink" {
 					info, err := s.jd.Cat(ctx, project, tx, abs(it))
-					f.data, f.err = []byte(info.Target), err
+					f.Data, f.err = []byte(info.Target), err
 					if err == nil && info.Target == "" {
 						f.err = errors.New("jigd no dio el destino del enlace")
 					}
 					return
 				}
-				f.data, _, f.err = s.jd.ReadFile(ctx, project, tx, abs(it), it.Size)
+				f.Data, _, f.err = s.jd.ReadFile(ctx, project, tx, abs(it), it.Size)
 			}()
 		}
 	}()
@@ -484,12 +485,12 @@ func (s *Server) escribeDescarga(ctx context.Context, project string, tx uint64,
 			return fmt.Errorf("%s: %w", it.Rel, f.err)
 		}
 		if it.Kind == "symlink" {
-			if err := esc.Symlink(name, string(f.data)); err != nil {
+			if err := esc.Symlink(name, string(f.Data)); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := esc.File(name, it.Size, it.Exec, func(w io.Writer) (int64, error) { return io.Copy(w, bytes.NewReader(f.data)) }); err != nil {
+		if err := esc.File(name, it.Size, it.Exec, func(w io.Writer) (int64, error) { return io.Copy(w, bytes.NewReader(f.Data)) }); err != nil {
 			return fmt.Errorf("%s: %w", it.Rel, err)
 		}
 	}
@@ -520,7 +521,7 @@ func (s *Server) txTime(ctx context.Context, p store.Project, tx uint64) time.Ti
 			}
 		}
 	}
-	if sh, err := memo(s.cache, fmt.Sprintf("show:%s:%d", scopeKey(ctx, p), tx), forever, func() (jigd.Show, error) {
+	if sh, err := memo(s.cache, fmt.Sprintf("show:%s:%d", s.ambito(ctx, p), tx), forever, func() (jigd.Show, error) {
 		return s.jd.Show(ctx, p.JigdProject, tx)
 	}); err == nil && sh.TimeUnixMs > 0 {
 		return time.UnixMilli(sh.TimeUnixMs)
@@ -539,7 +540,7 @@ func (s *Server) yaEntro(ctx context.Context, p store.Project, tx uint64) bool {
 
 // codeDownload sirve /descargar/@N.{tar.gz,zip}, /descargar/punta.{tar.gz,zip} y /descargar/<marcador>.{tar.gz,zip}, con
 // ?ruta=carpeta.
-func (s *Server) codeDownload(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) codeDownload(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	file := r.PathValue("file")
 	if t := s.otroTronco(r, ref.Project, strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(file, ".sha256"), ".zip"), ".tar.gz")); t != "" {
 		// se pide como `v1@12.zip` o como `@12.zip?tronco=v1`; lo demás se lee con el tronco en el contexto
@@ -593,7 +594,7 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 		return
 	}
 	cache := cacheSoloPublico(p, cacheInmutable)
-	var rf RefInfo
+	var rf vbase.RefInfo
 	mark := "" // el marcador que va en el nombre del archivo
 	if marker != "" && !atTip {
 		m, names, found, err := s.findMarker(ctx, p, marker)
@@ -606,7 +607,7 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 			no.Refuse(http.StatusNotFound, head, detail)
 			return
 		}
-		rf, mark = RefInfo{Tx: m.Tx}, m.Name // jig garantiza que ese @N existe
+		rf, mark = vbase.RefInfo{Tx: m.Tx}, m.Name // jig garantiza que ese @N existe
 		if m.Kind != "fixed" {
 			cache = "private, no-cache"
 		}
@@ -622,12 +623,12 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 		}
 		switch {
 		case atTip:
-			rf, cache = RefInfo{Tx: tip}, "no-store"
+			rf, cache = vbase.RefInfo{Tx: tip}, "no-store"
 		case tx > tip && (trunk != "" || !s.yaEntro(ctx, p, tx)):
 			no.Refuse(http.StatusNotFound, "Ese @"+strconv.FormatUint(tx, 10)+" todavía no existe", "El tronco va en @"+strconv.FormatUint(tip, 10)+". Mira la punta o elige un @N entre 1 y @"+strconv.FormatUint(tip, 10)+".")
 			return
 		default:
-			rf = RefInfo{Tx: tx}
+			rf = vbase.RefInfo{Tx: tx}
 		}
 	}
 	maxBytes, maxFiles, _ := s.descargas.topes()
@@ -706,7 +707,7 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 		descargaGrande(no, rf.Tx, rel, &errDescargaGrande{Bytes: wantBytes, Files: wantFiles}, maxBytes, maxFiles)
 		return
 	}
-	wk := &descargaCaminante{jd: s.jd, project: p.JigdProject, tx: rf.Tx, sem: make(chan struct{}, descargaListaPar), maxFiles: int64(maxFiles), maxBytes: maxBytes}
+	wk := &descargaCaminante{jd: s.jd, ProjectV: p.JigdProject, tx: rf.Tx, sem: make(chan struct{}, descargaListaPar), maxFiles: int64(maxFiles), maxBytes: maxBytes}
 	items, err := wk.recorre(ctx, rel, "", rootEntries.Entries)
 	if err != nil {
 		var big *errDescargaGrande
@@ -795,11 +796,11 @@ func descargaGrande(no api.ArchiveReply, tx uint64, rel string, big *errDescarga
 	}
 	detail := what + " "
 	if big.Bytes > 0 || big.Files > 0 {
-		detail += "pesa " + humanSize(big.Bytes) + " en " + plural(big.Files, "archivo", "archivos") + ". "
+		detail += "pesa " + vbase.HumanSize(big.Bytes) + " en " + vbase.Plural(big.Files, "archivo", "archivos") + ". "
 	} else {
 		detail += "es más grande de lo que se puede armar aquí. "
 	}
-	detail += "La descarga tiene un tope de " + humanSize(maxBytes) + " y " + plural(maxFiles, "archivo", "archivos") + ". Descarga una carpeta más pequeña, o trae el proyecto con la CLI de jig."
+	detail += "La descarga tiene un tope de " + vbase.HumanSize(maxBytes) + " y " + vbase.Plural(maxFiles, "archivo", "archivos") + ". Descarga una carpeta más pequeña, o trae el proyecto con la CLI de jig."
 	no.Refuse(http.StatusRequestEntityTooLarge, "Es demasiado grande para descargarlo de una vez", detail)
 }
 

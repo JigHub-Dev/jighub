@@ -22,6 +22,9 @@ import (
 	"jighub/internal/social"
 	"jighub/internal/sso"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // Inicio de sesión único (SSO) por organización con OIDC (aquí) o SAML (sso_saml.go): las rutas de entrada (/sso/...) y la pantalla
@@ -70,7 +73,7 @@ func init() {
 		audit.SSOJIT:                   "Alta automática por inicio de sesión único",
 		audit.SSOLinked:                "Vinculó su cuenta al inicio de sesión único",
 	} {
-		auditLabels[k] = v
+		vbase.AuditLabels[k] = v
 	}
 }
 
@@ -104,77 +107,10 @@ func (s *Server) withSession(next http.Handler) http.Handler {
 
 // ---- pantallas ----
 
-// SSOFindVM es la pantalla «Entrar con SSO»: pide el correo para encontrar la organización por su dominio.
-type SSOFindVM struct {
-	AuthPage
-	Email string
-}
-
-// SSOLinkVM es la pantalla que pide el consentimiento antes de vincular el SSO de una organización a la cuenta que ya entró.
-type SSOLinkVM struct {
-	Page
-	Account store.User
-	OrgName string // vacío si a esta persona no se le puede nombrar la organización
-	Domain  string // con qué dominio la buscó, en «Entrar con SSO»
-	Email   string // lo que escribió allí: el formulario lo vuelve a mandar
-	Action  string
-	// AsksFirst: en la nube vincular no suma a nadie; entrar en la organización se acepta aparte.
-	AsksFirst bool
-}
-
-// Who nombra a la organización hasta donde esta persona puede saber de ella.
-func (v SSOLinkVM) Who() string {
-	if v.OrgName != "" {
-		return v.OrgName
-	}
-	return "la organización del dominio " + v.Domain
-}
-
-// SSOWallVM es lo que ve quien abre una organización que exige SSO sin una sesión SSO reciente.
-type SSOWallVM struct {
-	Page
-	Org        store.Organization
-	CanTurnOff bool
-	LoggedIn   bool
-}
-
-// SSOForm son los valores del formulario de la conexión.
-type SSOForm struct {
-	Name         string
-	Issuer       string
-	ClientID     string
-	Domains      map[string]bool
-	Role         authz.Role
-	JIT          bool
-	AMR          string
-	Hours        int
-	HasSecret    bool // ya hay un secreto guardado: dejar el campo vacío lo conserva
-	Exists       bool
-	IssuerLocked bool // el emisor no cambia en una conexión que ya existe
-	// SecretExpires: AAAA-MM-DD, o vacío si no se sabe cuándo caduca.
-	SecretExpires string
-}
-
-// SSOSettingsVM es Organización → Seguridad → Inicio de sesión único.
-type SSOSettingsVM struct {
-	OrgVM
-	State       accounts.SSOState
-	Form        SSOForm
-	RedirectURL string
-	EntryURL    string // dirección de entrada con su clave (sso_reserva.go)
-	Roles       []authz.Role
-	Probe       *sso.Discovery
-	ProbeErr    string
-	FormErr     string // por qué no se guardó la conexión (el formulario conserva lo escrito)
-	Domain      string // lo que se escribió en «Añadir dominio»
-	Protocol    string // oidc | saml: el de la conexión o, sin conexión, el que se eligió para crearla
-	SAML        SAMLVM
-}
-
 func (s *Server) ssoFindForm(w http.ResponseWriter, r *http.Request) {
-	vm := SSOFindVM{AuthPage: AuthPage{Title: "Entrar con inicio de sesión único", Origin: s.origin}}
+	vm := vcuentas.SSOFindVM{AuthPage: vbase.AuthPage{Title: "Entrar con inicio de sesión único", Origin: s.origin}}
 	vm.NoticeKind, vm.Notice = s.avisoTake(w, r)
-	s.render(w, r, http.StatusOK, ssoFindPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.SsoFindPage(vm))
 }
 
 // ssoFind resuelve el correo (o dominio) a una organización por su dominio verificado y manda a su entrada.
@@ -187,8 +123,8 @@ func (s *Server) ssoFind(w http.ResponseWriter, r *http.Request) {
 	}
 	raw := formVal(r, "correo")
 	fail := func(msg string) {
-		vm := SSOFindVM{AuthPage: AuthPage{Title: "Entrar con inicio de sesión único", Origin: s.origin, Notice: msg, NoticeKind: "peligro"}, Email: raw}
-		s.render(w, r, http.StatusOK, ssoFindPage(vm))
+		vm := vcuentas.SSOFindVM{AuthPage: vbase.AuthPage{Title: "Entrar con inicio de sesión único", Origin: s.origin, Notice: msg, NoticeKind: "peligro"}, Email: raw}
+		s.render(w, r, http.StatusOK, vcuentas.SsoFindPage(vm))
 	}
 	domain, err := sso.DomainOf(raw)
 	if err != nil {
@@ -216,7 +152,7 @@ func (s *Server) ssoFind(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos buscar tu organización", err.Error())
 		return
 	}
-	screen := SSOLinkVM{Action: "/sso/entrar", Email: raw, Domain: domain}
+	screen := vcuentas.SSOLinkVM{Action: "/sso/entrar", Email: raw, Domain: domain}
 	if s.ssoExposed(r, org) {
 		screen.OrgName = org.Name
 	}
@@ -231,25 +167,25 @@ func (s *Server) ssoFind(w http.ResponseWriter, r *http.Request) {
 }
 
 // ssoScreen es la pantalla «Vincular» de las rutas /sso/{ref}/…: quien llega a ellas ya puede saber de la organización.
-func ssoScreen(r *http.Request, org store.Organization) SSOLinkVM {
-	action := ssoPath(org) + "/vincular"
+func ssoScreen(r *http.Request, org store.Organization) vcuentas.SSOLinkVM {
+	action := vcuentas.SsoPath(org) + "/vincular"
 	if key := r.URL.Query().Get("clave"); key != "" {
 		action += "?clave=" + url.QueryEscape(key)
 	}
-	return SSOLinkVM{OrgName: org.Name, Action: action}
+	return vcuentas.SSOLinkVM{OrgName: org.Name, Action: action}
 }
 
-func (s *Server) ssoAskLink(w http.ResponseWriter, r *http.Request, u store.User, vm SSOLinkVM) {
+func (s *Server) ssoAskLink(w http.ResponseWriter, r *http.Request, u store.User, vm vcuentas.SSOLinkVM) {
 	noStore(w)
 	vm.Page = s.pageFor(w, r, u, "Vincular el inicio de sesión único", "ajustes")
 	vm.Account = u
 	vm.AsksFirst = s.invitesAccepted()
-	s.render(w, r, http.StatusOK, ssoLinkPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.SsoLinkPage(vm))
 }
 
 // ssoHeld corta antes de ir al proveedor si la vuelta vincularía o sumaría la cuenta que ya entró (le falta la identidad de
 // esta conexión o la pertenencia) y no hay consentimiento: enseña la pantalla. Devuelve true si ya respondió.
-func (s *Server) ssoHeld(w http.ResponseWriter, r *http.Request, org store.Organization, conn store.SsoConnection, u store.User, screen SSOLinkVM) bool {
+func (s *Server) ssoHeld(w http.ResponseWriter, r *http.Request, org store.Organization, conn store.SsoConnection, u store.User, screen vcuentas.SSOLinkVM) bool {
 	ctx := r.Context()
 	_, err := s.q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: u.ID})
 	if err == nil {
@@ -277,7 +213,7 @@ func (s *Server) ssoLinkForm(w http.ResponseWriter, r *http.Request) {
 	}
 	cu, logged := s.currentUser(r)
 	if !logged {
-		http.Redirect(w, r, ssoPath(org)+"/entrar", http.StatusSeeOther)
+		http.Redirect(w, r, vcuentas.SsoPath(org)+"/entrar", http.StatusSeeOther)
 		return
 	}
 	s.ssoAskLink(w, r, cu, ssoScreen(r, org))
@@ -294,7 +230,7 @@ func (s *Server) ssoLinkStart(w http.ResponseWriter, r *http.Request) {
 	}
 	cu, logged := s.currentUser(r)
 	if !logged {
-		http.Redirect(w, r, ssoPath(org)+"/entrar", http.StatusSeeOther)
+		http.Redirect(w, r, vcuentas.SsoPath(org)+"/entrar", http.StatusSeeOther)
 		return
 	}
 	// Si en otra pestaña cambió la cuenta, lo aceptado no vale para la de ahora: se vuelve a preguntar.
@@ -314,9 +250,6 @@ func (s *Server) ssoRedirect(org store.Organization) string {
 	return sso.RedirectURL(s.cfg.BaseURL, org.SsoRef)
 }
 
-// ssoPath es la base de las rutas de entrada de una organización.
-func ssoPath(org store.Organization) string { return "/sso/" + escape(org.SsoRef) }
-
 // ssoBack es a dónde vuelve quien empezó la entrada con sesión si algo falla: la organización solo se nombra a quien ya puede
 // saber de ella; los demás vuelven a sus formas de entrar.
 func (s *Server) ssoBack(ctx context.Context, org store.Organization, cu store.User, logged bool, d auth.OAuthData) string {
@@ -328,9 +261,9 @@ func (s *Server) ssoBack(ctx context.Context, org store.Organization, cu store.U
 	case !logged || !s.ssoKnows(ctx, org, cu):
 		return "/ajustes/seguridad"
 	case d.SSOTest:
-		return "/orgs/" + escape(org.Slug) + "/seguridad/sso"
+		return "/orgs/" + vbase.Escape(org.Slug) + "/seguridad/sso"
 	}
-	return "/orgs/" + escape(org.Slug) + "/proyectos"
+	return "/orgs/" + vbase.Escape(org.Slug) + "/proyectos"
 }
 
 // ssoClosed responde «todavía no está abierto» y devuelve true si la conexión no sirve aquí.
@@ -365,7 +298,7 @@ func (s *Server) ssoStart(w http.ResponseWriter, r *http.Request) {
 			s.samlBegin(w, r, org, conn, false, ssoScreen(r, org))
 			return
 		}
-		to := ssoPath(org) + "/saml/entrar"
+		to := vcuentas.SsoPath(org) + "/saml/entrar"
 		if r.URL.RawQuery != "" {
 			to += "?" + r.URL.RawQuery
 		}
@@ -378,7 +311,7 @@ func (s *Server) ssoStart(w http.ResponseWriter, r *http.Request) {
 // ssoBegin manda a la persona al proveedor de la organización. Si ya tenía sesión y la identidad ligada, renueva su sesión
 // SSO; vincularla exige consent (la pantalla screen). Con ?prueba=1 y siendo dueño es la entrada de prueba de una conexión en
 // borrador.
-func (s *Server) ssoBegin(w http.ResponseWriter, r *http.Request, org store.Organization, conn store.SsoConnection, consent bool, screen SSOLinkVM) {
+func (s *Server) ssoBegin(w http.ResponseWriter, r *http.Request, org store.Organization, conn store.SsoConnection, consent bool, screen vcuentas.SSOLinkVM) {
 	ctx := r.Context()
 	if s.ssoClosed(w, r, conn) {
 		return
@@ -436,7 +369,7 @@ func (s *Server) ssoFailed(w http.ResponseWriter, r *http.Request, org store.Org
 	s.ssoAuditFail(r, org, conn, why, stage)
 	msg := "No pudimos completar la entrada por inicio de sesión único. Inténtalo de nuevo; si sigue, avisa a quien administra la organización."
 	if ssoUserFacing(why) {
-		msg = capitalizeEnd(capitalize(why.Error())) // los motivos se redactan como errores de Go; aquí son una frase de la página
+		msg = vcodigo.CapitalizeEnd(vbase.Capitalize(why.Error())) // los motivos se redactan como errores de Go; aquí son una frase de la página
 	} else {
 		slog.WarnContext(r.Context(), "sso: entrada rechazada", "org", org.Slug, "etapa", stage, "error", why)
 	}
@@ -549,19 +482,19 @@ func (s *Server) ssoComplete(w http.ResponseWriter, r *http.Request, org store.O
 		return
 	}
 	if errors.Is(err, auth.ErrSSOLinkConsent) { // volvió una identidad nueva sin haber pasado por la pantalla
-		s.avisoSet(w, "aviso", capitalize(err.Error())+".")
+		s.avisoSet(w, "aviso", vbase.Capitalize(err.Error())+".")
 		to := "/sso/entrar"
 		if s.ssoKnows(ctx, org, cu) {
-			to = ssoPath(org) + "/vincular"
+			to = vcuentas.SsoPath(org) + "/vincular"
 		}
 		http.Redirect(w, r, to, http.StatusSeeOther)
 		return
 	}
 	if errors.Is(err, auth.ErrSSOLinkConfirm) {
-		s.avisoSet(w, "aviso", capitalize(err.Error())+".")
+		s.avisoSet(w, "aviso", vbase.Capitalize(err.Error())+".")
 		to := "/sso/entrar" // quien todavía no es miembro vuelve a escribir su correo: la ruta de la organización no se le abre
 		if s.ssoKnows(ctx, org, cu) {
-			to = ssoPath(org) + "/entrar"
+			to = vcuentas.SsoPath(org) + "/entrar"
 		}
 		s.askConfirmThen(w, r, to)
 		return
@@ -579,9 +512,9 @@ func (s *Server) ssoComplete(w http.ResponseWriter, r *http.Request, org store.O
 			msg = "Te sumamos a " + org.Name + " y tu sesión ya cuenta como sesión de inicio de sesión único."
 		}
 		s.avisoSet(w, "ok", msg)
-		to := "/orgs/" + escape(org.Slug) + "/proyectos"
+		to := "/orgs/" + vbase.Escape(org.Slug) + "/proyectos"
 		if s.authz.Can(ctx, authz.ActorOf(cu), authz.OrgSecurity, authz.OrgRes(org.ID)) {
-			to = "/orgs/" + escape(org.Slug) + "/seguridad/sso"
+			to = "/orgs/" + vbase.Escape(org.Slug) + "/seguridad/sso"
 		}
 		if asked := s.takeReturn(w, r); asked != "" {
 			to = asked
@@ -601,7 +534,7 @@ func (s *Server) ssoComplete(w http.ResponseWriter, r *http.Request, org store.O
 		if cu.ID == uuid.Nil {
 			title = "Confirma la entrada"
 		}
-		s.render(w, r, http.StatusOK, ssoSwitchPage(SSOSwitchVM{AuthPage: AuthPage{Title: title, Origin: s.origin}, Org: org, From: cu.Handle, To: out.User.Handle}))
+		s.render(w, r, http.StatusOK, vcuentas.SsoSwitchPage(vcuentas.SSOSwitchVM{AuthPage: vbase.AuthPage{Title: title, Origin: s.origin}, Org: org, From: cu.Handle, To: out.User.Handle}))
 	default:
 		s.startSession(w, out.Token)
 		if out.Created {
@@ -609,7 +542,7 @@ func (s *Server) ssoComplete(w http.ResponseWriter, r *http.Request, org store.O
 		}
 		to := s.takeReturn(w, r)
 		if to == "" {
-			to = "/orgs/" + escape(org.Slug) + "/proyectos"
+			to = "/orgs/" + vbase.Escape(org.Slug) + "/proyectos"
 		}
 		http.Redirect(w, r, to, http.StatusSeeOther)
 	}
@@ -645,13 +578,6 @@ func (s *Server) dropSSOSwitch(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// SSOSwitchVM pregunta antes de abrir la sesión que trae el proveedor o de cambiar a ella.
-type SSOSwitchVM struct {
-	AuthPage
-	Org      store.Organization
-	From, To string // identificadores de la cuenta abierta (vacío si no hay) y de la que trae el proveedor
-}
-
 // ssoSwitch es POST /sso/cambiar: entra con la cuenta que trajo el proveedor o la descarta y deja la que había.
 func (s *Server) ssoSwitch(w http.ResponseWriter, r *http.Request) {
 	if !s.formOrFail(w, r) {
@@ -683,7 +609,7 @@ func (s *Server) ssoSwitch(w http.ResponseWriter, r *http.Request) {
 	s.startSession(w, token)
 	to := s.takeReturn(w, r)
 	if to == "" {
-		to = "/orgs/" + escape(r.PostFormValue("org")) + "/proyectos"
+		to = "/orgs/" + vbase.Escape(r.PostFormValue("org")) + "/proyectos"
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
@@ -705,7 +631,7 @@ func cleanOAuthError(s string) string {
 // anota (activar la conexión lo exige). No abre sesión ni crea nada.
 func (s *Server) ssoTestResult(w http.ResponseWriter, r *http.Request, org store.Organization, conn store.SsoConnection, cu store.User, cl sso.Claims) {
 	ctx := r.Context()
-	to := "/orgs/" + escape(org.Slug) + "/seguridad/sso"
+	to := "/orgs/" + vbase.Escape(org.Slug) + "/seguridad/sso"
 	c := accounts.Caller{Actor: authz.ActorOf(cu), IP: clientIP(r)}
 	if !s.authz.Can(ctx, c.Actor, authz.OrgSecurity, authz.OrgRes(org.ID)) {
 		s.notFound(w, r)
@@ -752,7 +678,7 @@ func (s *Server) ssoWall(w http.ResponseWriter, r *http.Request, org store.Organ
 		return false
 	}
 	u, _ := s.currentUser(r)
-	vm := SSOWallVM{Page: Page{Title: "Inicio de sesión único", User: &u, Crumbs: []Crumb{{Label: org.Name}}}, Org: org, LoggedIn: true,
+	vm := vcuentas.SSOWallVM{Page: vbase.Page{Title: "Inicio de sesión único", User: &u, Crumbs: []vbase.Crumb{{Label: org.Name}}}, Org: org, LoggedIn: true,
 		CanTurnOff: s.authz.Can(r.Context(), actor, authz.OrgSecurity, authz.OrgRes(org.ID))}
 	// El muro promete volver a lo que se iba a abrir: se recuerda la página (no lo que pide por su cuenta una ya abierta).
 	if r.Method == http.MethodGet && (r.Header.Get("HX-Request") == "" || r.Header.Get("HX-Boosted") != "") {
@@ -760,7 +686,7 @@ func (s *Server) ssoWall(w http.ResponseWriter, r *http.Request, org store.Organ
 	}
 	noStore(w)
 	setNotice(w, r, "Esta organización exige entrar con inicio de sesión único. Hazlo en otra pestaña y vuelve a enviar.")
-	s.render(w, r, http.StatusForbidden, ssoWallPage(vm))
+	s.render(w, r, http.StatusForbidden, vcuentas.SsoWallPage(vm))
 	return true
 }
 
@@ -775,15 +701,13 @@ func (s *Server) ssoLoad(w http.ResponseWriter, r *http.Request, c accounts.Call
 	return org, ok
 }
 
-func ssoBase(org store.Organization) string { return "/orgs/" + escape(org.Slug) + "/seguridad/sso" }
-
-func (s *Server) ssoVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, st accounts.SSOState) SSOSettingsVM {
+func (s *Server) ssoVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, st accounts.SSOState) vcuentas.SSOSettingsVM {
 	role, _ := s.authz.OrgRole(r.Context(), c.Actor, org.ID)
 	base := s.orgBase(w, r, u, c, org, role, "seguridad", "Inicio de sesión único")
-	vm := SSOSettingsVM{OrgVM: base, State: st, RedirectURL: s.ssoRedirect(org), EntryURL: s.cfg.BaseURL + ssoPath(org) + "/entrar?clave=" + s.ssoEntryKey(org), Roles: []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer}}
-	f := SSOForm{Role: authz.RoleReader, JIT: true, Hours: 168, Domains: map[string]bool{}}
+	vm := vcuentas.SSOSettingsVM{OrgVM: base, State: st, RedirectURL: s.ssoRedirect(org), EntryURL: s.cfg.BaseURL + vcuentas.SsoPath(org) + "/entrar?clave=" + s.ssoEntryKey(org), Roles: []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer}}
+	f := vcuentas.SSOForm{Role: authz.RoleReader, JIT: true, Hours: 168, Domains: map[string]bool{}}
 	if cn := st.Connection; cn != nil {
-		f = SSOForm{Name: cn.Name, Issuer: cn.Issuer, ClientID: cn.ClientID, Role: authz.Role(cn.DefaultRole), JIT: cn.JitEnabled, AMR: strings.Join(cn.AcceptedAmr, ", "),
+		f = vcuentas.SSOForm{Name: cn.Name, Issuer: cn.Issuer, ClientID: cn.ClientID, Role: authz.Role(cn.DefaultRole), JIT: cn.JitEnabled, AMR: strings.Join(cn.AcceptedAmr, ", "),
 			Hours: int(cn.SessionHours), HasSecret: true, Exists: true, IssuerLocked: true, Domains: map[string]bool{}}
 		if cn.ClientSecretExpires.Valid {
 			f.SecretExpires = cn.ClientSecretExpires.Time.UTC().Format("2006-01-02")
@@ -812,11 +736,11 @@ func (s *Server) ssoSettings(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	st, err := s.accounts.SSOState(r.Context(), c, org)
 	if err != nil {
-		s.finish(w, r, "/orgs/"+escape(org.Slug)+"/seguridad", err, "")
+		s.finish(w, r, "/orgs/"+vbase.Escape(org.Slug)+"/seguridad", err, "")
 		return
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, ssoSettingsPage(s.ssoVM(w, r, u, c, org, st)))
+	s.render(w, r, http.StatusOK, vcuentas.SsoSettingsPage(s.ssoVM(w, r, u, c, org, st)))
 }
 
 func ssoInput(r *http.Request) accounts.SSOInput {
@@ -839,11 +763,11 @@ func (s *Server) ssoSave(w http.ResponseWriter, r *http.Request, u store.User, c
 			vm.FormErr = err.Error()
 			ssoKeepInput(&vm, in)
 			noStore(w)
-			s.render(w, r, http.StatusOK, ssoSettingsPage(vm))
+			s.render(w, r, http.StatusOK, vcuentas.SsoSettingsPage(vm))
 			return
 		}
 	}
-	s.finish(w, r, ssoBase(org), err, ssoSavedMessage(conn))
+	s.finish(w, r, vcuentas.SsoBase(org), err, ssoSavedMessage(conn))
 }
 
 // ssoSavedMessage dice qué pasa ahora con la conexión recién guardada: una activa sigue activa.
@@ -860,7 +784,7 @@ func ssoSavedMessage(conn store.SsoConnection) string {
 }
 
 // ssoKeepInput deja en el formulario lo que la persona escribió (menos el secreto, que nunca vuelve a la página).
-func ssoKeepInput(vm *SSOSettingsVM, in accounts.SSOInput) {
+func ssoKeepInput(vm *vcuentas.SSOSettingsVM, in accounts.SSOInput) {
 	vm.Form.Name, vm.Form.ClientID, vm.Form.AMR, vm.Form.JIT = in.Name, in.ClientID, in.AcceptedAMR, in.JIT
 	vm.Form.SecretExpires = in.SecretExpires
 	if !vm.Form.IssuerLocked {
@@ -878,14 +802,6 @@ func ssoKeepInput(vm *SSOSettingsVM, in accounts.SSOInput) {
 	}
 }
 
-// ssoVariant da el estilo de un botón: el paso que toca ahora es el primario.
-func ssoVariant(primary bool) string {
-	if primary {
-		return "primario"
-	}
-	return "secundario"
-}
-
 // ssoProbe comprueba el descubrimiento del proveedor con lo escrito en el formulario, sin guardar nada.
 func (s *Server) ssoProbe(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	org, ok := s.ssoLoad(w, r, c)
@@ -895,7 +811,7 @@ func (s *Server) ssoProbe(w http.ResponseWriter, r *http.Request, u store.User, 
 	in := ssoInput(r)
 	st, err := s.accounts.SSOState(r.Context(), c, org)
 	if err != nil {
-		s.finish(w, r, ssoBase(org), err, "")
+		s.finish(w, r, vcuentas.SsoBase(org), err, "")
 		return
 	}
 	vm := s.ssoVM(w, r, u, c, org, st)
@@ -910,7 +826,7 @@ func (s *Server) ssoProbe(w http.ResponseWriter, r *http.Request, u store.User, 
 	}
 	ssoKeepInput(&vm, in)
 	noStore(w)
-	s.render(w, r, http.StatusOK, ssoSettingsPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.SsoSettingsPage(vm))
 }
 
 func (s *Server) ssoActivate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -918,7 +834,7 @@ func (s *Server) ssoActivate(w http.ResponseWriter, r *http.Request, u store.Use
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, ssoBase(org), s.accounts.ActivateSSO(r.Context(), c, org), "Inicio de sesión único activo. Quien tenga un dominio admitido ya puede entrar con él.")
+	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.ActivateSSO(r.Context(), c, org), "Inicio de sesión único activo. Quien tenga un dominio admitido ya puede entrar con él.")
 }
 
 func (s *Server) ssoDeactivate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -926,7 +842,7 @@ func (s *Server) ssoDeactivate(w http.ResponseWriter, r *http.Request, u store.U
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, ssoBase(org), s.accounts.DeactivateSSO(r.Context(), c, org), "Conexión desactivada: quedó en borrador.")
+	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.DeactivateSSO(r.Context(), c, org), "Conexión desactivada: quedó en borrador.")
 }
 
 func (s *Server) ssoDelete(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -934,7 +850,7 @@ func (s *Server) ssoDelete(w http.ResponseWriter, r *http.Request, u store.User,
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, ssoBase(org), s.accounts.DeleteSSO(r.Context(), c, org), "Conexión borrada.")
+	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.DeleteSSO(r.Context(), c, org), "Conexión borrada.")
 }
 
 func (s *Server) ssoRequire(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -947,7 +863,7 @@ func (s *Server) ssoRequire(w http.ResponseWriter, r *http.Request, u store.User
 	if on {
 		msg = "Desde ahora los miembros solo abren la organización con una sesión de inicio de sesión único reciente. Sus tokens dejan de valer aquí hasta que los autoricen."
 	}
-	back := ssoBase(org)
+	back := vcuentas.SsoBase(org)
 	err := s.accounts.SetRequireSSO(r.Context(), c, org, on)
 	if err == nil && on {
 		back, msg = s.trasEncender(r, c, org, back, msg)
@@ -960,7 +876,7 @@ func (s *Server) ssoRotateEntry(w http.ResponseWriter, r *http.Request, u store.
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, ssoBase(org), s.accounts.RotateSSOEntryKey(r.Context(), c, org), "Dirección de entrada nueva. La anterior ya no abre la entrada: reparte esta.")
+	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.RotateSSOEntryKey(r.Context(), c, org), "Dirección de entrada nueva. La anterior ya no abre la entrada: reparte esta.")
 }
 
 func (s *Server) ssoDomainAdd(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -969,7 +885,7 @@ func (s *Server) ssoDomainAdd(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	_, err := s.accounts.AddOrgDomain(r.Context(), c, org, formVal(r, "dominio"))
-	s.finish(w, r, ssoBase(org), err, "Dominio añadido. Publica el registro TXT que ves abajo y pulsa «Verificar».")
+	s.finish(w, r, vcuentas.SsoBase(org), err, "Dominio añadido. Publica el registro TXT que ves abajo y pulsa «Verificar».")
 }
 
 func (s *Server) ssoDomainVerify(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -984,12 +900,12 @@ func (s *Server) ssoDomainVerify(w http.ResponseWriter, r *http.Request, u store
 	verified, err := s.accounts.VerifyOrgDomain(r.Context(), c, org, id)
 	switch {
 	case err != nil:
-		s.finish(w, r, ssoBase(org), err, "")
+		s.finish(w, r, vcuentas.SsoBase(org), err, "")
 	case verified:
-		s.finish(w, r, ssoBase(org), nil, "Dominio verificado.")
+		s.finish(w, r, vcuentas.SsoBase(org), nil, "Dominio verificado.")
 	default:
 		s.avisoSet(w, "aviso", "Todavía no vemos el registro TXT. El DNS puede tardar unos minutos en propagarse: vuelve a verificar en un rato.")
-		http.Redirect(w, r, ssoBase(org), http.StatusSeeOther)
+		http.Redirect(w, r, vcuentas.SsoBase(org), http.StatusSeeOther)
 	}
 }
 
@@ -1002,7 +918,7 @@ func (s *Server) ssoDomainRemove(w http.ResponseWriter, r *http.Request, u store
 		}
 		return
 	}
-	s.finish(w, r, ssoBase(org), s.accounts.RemoveOrgDomain(r.Context(), c, org, id), "Dominio quitado.")
+	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.RemoveOrgDomain(r.Context(), c, org, id), "Dominio quitado.")
 }
 
 // ssoAvailable dice si hay alguna conexión activa (para mostrar el botón «Entrar con SSO» en la pantalla de entrada).
@@ -1010,20 +926,6 @@ func (s *Server) ssoAvailable(ctx context.Context) bool {
 	ok, err := s.q.AnyActiveSSOConnection(ctx, s.auth.EnterpriseAdminOnly)
 	return err == nil && ok
 }
-
-// ssoDisc es el resumen del descubrimiento que muestra la prueba del proveedor.
-type ssoDisc = sso.Discovery
-
-func ssoBaseOf(vm SSOSettingsVM) string { return ssoBase(vm.Org) }
-
-func ssoSecretHint(f SSOForm) string {
-	if f.HasSecret {
-		return "Ya hay uno guardado (cifrado). Déjalo vacío para conservarlo; escribe uno para cambiarlo."
-	}
-	return "Lo da el proveedor al crear la aplicación. Se guarda cifrado y no vuelve a mostrarse."
-}
-
-func ssoRoleLabel(role string) string { return authz.Role(role).Label() }
 
 // ssoIdentityLabel da el nombre legible de una identidad `sso:<conexión>` (Ajustes → Seguridad).
 func (s *Server) ssoIdentityLabel(ctx context.Context, provider string) (string, bool) {

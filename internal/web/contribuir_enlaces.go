@@ -7,19 +7,13 @@ import (
 	"context"
 
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
-// ContribLinks son los enlaces que acompañan al formulario de un issue. Lo que el proyecto no tiene queda vacío.
-type ContribLinks struct {
-	Guide   string // la guía para contribuir
-	Conduct string // el código de conducta
-	Support string // dónde pedir ayuda (SUPPORT.md)
-	Report  string // el formulario privado de fallos de seguridad; vacío para quien no puede usarlo (un agente)
-}
-
 // contribLinks arma los enlaces para quien mira. Solo lee el índice de rutas: no pide nada a jigd ni convierte markdown.
-func (s *Server) contribLinks(ctx context.Context, ref ProjectRef, u *store.User) ContribLinks {
-	var out ContribLinks
+func (s *Server) contribLinks(ctx context.Context, ref vbase.ProjectRef, u *store.User) vcomunidad.ContribLinks {
+	var out vcomunidad.ContribLinks
 	for _, f := range cfileVMs(ref, s.communitySetOf(ctx, ref, u)) {
 		if !f.Present {
 			continue

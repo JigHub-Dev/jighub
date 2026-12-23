@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"path"
 	"slices"
 	"strconv"
@@ -16,13 +14,15 @@ import (
 	"unicode"
 
 	"jighub/internal/codesearch"
-	"jighub/internal/escritura"
 	"jighub/internal/jigd"
 	"jighub/internal/jobs"
+	"jighub/internal/mensaje"
 	"jighub/internal/obs"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Búsqueda de texto exacto y expresiones regulares sobre el árbol de un @N (internal/codesearch).
@@ -54,13 +54,14 @@ const (
 )
 
 // textMode dice si la petición es de la búsqueda de texto. Sin `modo` explícito: consulta vacía o con pinta de código (comillas,
-// símbolos, expresión regular, filtros de lenguaje o camelCase) es texto; palabras sueltas siguen yendo a «Por significado».
+// símbolos, expresión regular, filtros de lenguaje o camelCase) es texto; palabras sueltas van a la página combinada, que sin
+// modelo de significado las manda a texto (searchPage). `modo=cambios` pide la combinada a propósito.
 func textMode(r *http.Request) bool {
 	q := r.URL.Query()
 	switch q.Get("modo") {
 	case "texto":
 		return true
-	case "significado":
+	case "significado", "cambios":
 		return false
 	}
 	raw := strings.TrimSpace(q.Get("q"))
@@ -93,32 +94,9 @@ func looksLikeCode(raw string) bool {
 
 func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }
 
-// TextFileVM es un archivo con coincidencias, listo para pintar.
-type TextFileVM struct {
-	Path     string
-	Dir      string
-	Name     string
-	Href     string
-	Matches  int
-	Capped   bool
-	Trimmed  bool
-	Short    bool // de este archivo la página enseña solo las primeras líneas (textPageBytes)
-	Blocks   []codesearch.Block
-	Last     *LastChange
-	LastHref string // la ficha del cambio de Last
-	Perma    string // enlace permanente al archivo en este @N; con #L12 apunta a una línea
-	OnlyURL  string // la misma búsqueda solo en este archivo; se ofrece si no se ven todas sus líneas
-}
-
-// LineHref es el enlace permanente a una línea.
-func (f TextFileVM) LineHref(n int) string { return f.Perma + "#L" + strconv.Itoa(n) }
-
-// NamedHit es un archivo que se llama como lo buscado.
-type NamedHit struct{ Path, Href string }
-
 // namedFiles son los archivos de files cuya ruta lleva todas las palabras de pat, y el nombre alguna. Es un añadido: lo que
 // parece código, y lo que falle aquí, no enseña nada.
-func namedFiles(ctx context.Context, files []codesearch.File, pat string, l codeLinks) (out []NamedHit, total int) {
+func namedFiles(ctx context.Context, files []codesearch.File, pat string, l vbase.CodeLinks) (out []vcodigo.NamedHit, total int) {
 	words := strings.Fields(pat)
 	if len(pat) < 2 || len(words) > 3 || strings.ContainsAny(pat, "*?(){}[]=;\"'") {
 		return nil, 0
@@ -128,101 +106,9 @@ func namedFiles(ctx context.Context, files []codesearch.File, pat string, l code
 		return nil, 0
 	}
 	for _, f := range hits {
-		out = append(out, NamedHit{Path: f.Path, Href: l.PermaFile(f.Path)})
+		out = append(out, vcodigo.NamedHit{Path: f.Path, Href: l.PermaFile(f.Path)})
 	}
 	return out, total
-}
-
-// TextVM es el dato de la página de búsqueda de texto.
-type TextVM struct {
-	Page
-	Trunk     string // el tronco en el que se busca si no es principal ("" es principal)
-	Base      string
-	Q         string
-	Pattern   string
-	Regex     bool
-	Case      bool
-	Word      bool
-	En        string // lo escrito en «en» ("" es la punta)
-	Tx        uint64
-	Tip       uint64
-	State     string // vacio | error | indexando | sin | resultados
-	ErrReason string
-	ErrHint   string
-	Spent     error // la búsqueda se negó por tiempo gastado: la página sale con 429 y Retry-After
-
-	Prog       codesearch.Progress
-	PollURL    string
-	Files      []TextFileVM
-	Facets     []Facet                 // sugerencias para acotar (code_busqueda_facetas.go)
-	Defs       []DefHit                // dónde se define lo buscado, si es un identificador
-	all        []codesearch.FileResult // todo lo hallado, para la descarga
-	Named      []NamedHit              // archivos cuya ruta lleva lo buscado (solo en la primera página)
-	NamedTotal int
-	NFiles     int
-	NLines     int
-	Cut        bool
-	Slow       bool   // se cortó por plazo o por trabajo sin mirar todos los archivos
-	LoginURL   string // con Slow y sin sesión: entrar y repetir la búsqueda, que dura más
-	Broken     int    // archivos en los que buscar falló
-	Short      bool   // algún archivo de la página sale recortado
-	Unindexed  int    // archivos cuyo texto no está en el índice: no se buscó en ellos
-	Behind     int    // archivos en los que agente: no se pudo comprobar: su último cambio aún no está indexado
-	Pg, Pages  int
-	PrevURL    string
-	NextURL    string
-	Considered int
-	Noise      int
-	Elapsed    time.Duration
-	ParseHint  bool   // la consulta parece una expresión regular pero la opción está apagada
-	RegexURL   string // la misma búsqueda con la opción de expresión regular
-	MeaningURL string
-	Examples   []TextExample
-	Unknown    []string
-}
-
-// TextExample es una búsqueda de ejemplo que se puede probar con un clic.
-type TextExample struct {
-	Label string
-	Note  string
-	Href  string
-}
-
-// textParams arma la dirección de una búsqueda de texto con las mismas opciones.
-func (vm TextVM) textURL(q string, page int) string {
-	v := url.Values{"modo": {"texto"}}
-	if q != "" {
-		v.Set("q", q)
-	}
-	if vm.Regex {
-		v.Set("re", "1")
-	}
-	if vm.Case {
-		v.Set("may", "1")
-	}
-	if vm.Word {
-		v.Set("pal", "1")
-	}
-	if vm.En != "" {
-		v.Set("en", vm.En)
-	}
-	if page > 1 {
-		v.Set("pagina", strconv.Itoa(page))
-	}
-	if vm.Trunk != "" {
-		v.Set("tronco", vm.Trunk)
-	}
-	return vm.Base + "/buscar?" + v.Encode()
-}
-
-// point escribe un @N del tronco en el que se busca.
-func (vm TextVM) point(n uint64) string { return escritura.Point(vm.Trunk, n) }
-
-// principalURL es la misma búsqueda en la punta de principal.
-func (vm TextVM) principalURL() string {
-	c := vm
-	c.Trunk, c.En = "", ""
-	return c.textURL(vm.Q, 1)
 }
 
 // cache: helpers sobre la memoria de cache.go para guardar un valor ya calculado.
@@ -283,7 +169,7 @@ func (s *Server) WarmSearch(ctx context.Context) {
 // textIndex pone al día el índice de un @N hasta donde alcance el presupuesto de tiempo. Si queda trabajo, lo encola en River (si hay
 // cola) y la página se sondea; sin cola, cada sondeo sigue donde quedó el anterior. tip dice que la instantánea es la punta.
 func (s *Server) textIndex(ctx context.Context, p store.Project, snap *codesearch.Snapshot, tip bool) (codesearch.Progress, bool) {
-	key := textIndexKey(scopeKey(ctx, p), snap.Tx) + strconv.FormatBool(tip)
+	key := textIndexKey(s.ambito(ctx, p), snap.Tx) + strconv.FormatBool(tip)
 	if v, ok := s.cache.peek(key); ok {
 		return v.(codesearch.Progress), true
 	}
@@ -341,13 +227,13 @@ func textIndexKey(scope string, tx uint64) string {
 	return fmt.Sprintf("tindex:%s:%d:", scope, tx)
 }
 
-func (s *Server) searchTextPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) searchTextPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if r.URL.Query().Get("formato") == "csv" { // code_busqueda_exportar.go
 		s.searchCSV(w, r, ref, u)
 		return
 	}
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "buscar", "Buscar", Crumb{Label: "Buscar"})
+	pg, err := s.projectPage(ctx, ref, u, "buscar", "Buscar", vbase.Crumb{Label: "Buscar"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -360,17 +246,17 @@ func (s *Server) searchTextPage(w http.ResponseWriter, r *http.Request, ref Proj
 		return
 	}
 	if r.Header.Get("HX-Request") == "true" && r.URL.Query().Get("parcial") == "1" {
-		s.render(w, r, http.StatusOK, textBody(vm)) // 200 también sin cuota: htmx no pinta un 429 y el sondeo se quedaría girando
+		s.render(w, r, http.StatusOK, vcodigo.TextBody(vm)) // 200 también sin cuota: htmx no pinta un 429 y el sondeo se quedaría girando
 		return
 	}
-	s.render(w, r, limitStatus(w, r, vm.Spent, http.StatusOK), textSearchPage(vm))
+	s.render(w, r, limitStatus(w, r, vm.Spent, http.StatusOK), vcodigo.TextSearchPage(vm))
 }
 
-func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRef, pg Page) (TextVM, error) {
+func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.ProjectRef, pg vbase.Page) (vcodigo.TextVM, error) {
 	p := ref.Project
 	q := r.URL.Query()
 	raw := strings.TrimSpace(q.Get("q"))
-	vm := TextVM{Page: pg, Base: ref.Base(), Q: raw, Tip: pg.Status.Tip, Tx: pg.Status.Tip,
+	vm := vcodigo.TextVM{Page: pg, Base: ref.Base(), Q: raw, Tip: pg.Status.Tip, Tx: pg.Status.Tip,
 		Regex: q.Get("re") == "1", Case: q.Get("may") == "1", Word: q.Get("pal") == "1", En: strings.TrimSpace(q.Get("en"))}
 	// Otro tronco se lee de jig y su texto se indexa por contenido, como el de principal. Las fichas de los cambios, los
 	// símbolos y los marcadores son solo de principal.
@@ -388,12 +274,17 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRe
 	if raw != "" {
 		vm.Title = raw + " · Buscar · " + p.Name
 	}
-	vm.MeaningURL = vm.Base + "/buscar?modo=significado&q=" + escQuery(raw)
-	if vm.Trunk != "" {
-		vm.MeaningURL += "&tronco=" + escQuery(vm.Trunk)
+	// El contexto de la petición, sin el tronco: el modelo es del servidor.
+	if s.semanticReady(r.Context(), p) {
+		vm.MeaningURL = vm.Base + "/buscar?modo=significado&q=" + vcodigo.EscQuery(raw)
+		if vm.Trunk != "" {
+			vm.MeaningURL += "&tronco=" + vcodigo.EscQuery(vm.Trunk)
+		}
+	} else {
+		vm.AskedMeaning = q.Get("sin_significado") == "1"
 	}
 	vm.Examples = textExamples(vm)
-	fail := func(reason, hint string) (TextVM, error) {
+	fail := func(reason, hint string) (vcodigo.TextVM, error) {
 		vm.State, vm.ErrReason, vm.ErrHint = "error", reason, hint
 		return vm, nil
 	}
@@ -406,7 +297,7 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRe
 		vm.State = "vacio"
 		// Desde una carpeta: la caja viene con su filtro puesto y solo falta escribir qué buscar.
 		if dir, err := cleanPath(q.Get("carpeta")); err == nil && dir != "" && !strings.ContainsRune(dir, '"') {
-			vm.Q = "ruta:" + quoteFilter(dir+"/**") + " "
+			vm.Q = "ruta:" + vcodigo.QuoteFilter(dir+"/**") + " "
 		}
 		return vm, nil
 	}
@@ -421,13 +312,13 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRe
 		}
 		vm.En = ""
 		if !latest {
-			vm.En = at(n)
+			vm.En = vbase.At(n)
 		}
 	}
 	if vm.En != "" {
 		n, ok := parseJump(vm.En)
 		if !ok { // o un marcador: «verde» busca en lo último verificado
-			bad := func() (TextVM, error) {
+			bad := func() (vcodigo.TextVM, error) {
 				return fail("«"+vm.En+"» no es un @N ni un marcador.", "Escribe un número del tronco (@35), el nombre de un marcador (verde) o deja el campo vacío para buscar en la punta.")
 			}
 			name, isName := parseMarkerRef(vm.En)
@@ -458,7 +349,7 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRe
 	if strings.TrimSpace(pat) == "" {
 		return fail("Falta el texto que buscar.", "Los filtros solos no buscan nada: añade una palabra o una expresión, por ejemplo func ruta:*.go.")
 	}
-	refused := func(err error) (TextVM, error) {
+	refused := func(err error) (vcodigo.TextVM, error) {
 		switch {
 		case errors.Is(err, codesearch.ErrBusy):
 			return fail("Hay demasiadas búsquedas a la vez.", "Espera unos segundos y vuelve a intentarlo.")
@@ -486,7 +377,7 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRe
 	}
 	if !vm.Regex && codesearch.RegexOn() && codesearch.LooksLikeRegex(pat) {
 		vm.ParseHint = true
-		vm.RegexURL = vm.textURLWith(raw, true)
+		vm.RegexURL = vm.TextURLWith(raw, true)
 	}
 	// árbol y filtros
 	snap, done, err := s.textSnapshot(ctx, p, vm.Tx)
@@ -530,9 +421,9 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRe
 	}
 	vm.Considered = len(files)
 	if n, err := strconv.Atoi(q.Get("pagina")); !vm.Regex && filt.ByContent() == 0 && (err != nil || n <= 1) {
-		vm.Named, vm.NamedTotal = namedFiles(ctx, files, pat, codeLinks{Base: vm.Base, Trunk: vm.Trunk, Tx: vm.Tx})
+		vm.Named, vm.NamedTotal = namedFiles(ctx, files, pat, vbase.CodeLinks{Base: vm.Base, Trunk: vm.Trunk, Tx: vm.Tx})
 		if vm.Trunk == "" {
-			vm.Defs = s.searchDefs(ctx, p, vm.Tx, pat, files, codeLinks{Base: vm.Base, Tx: vm.Tx})
+			vm.Defs = s.searchDefs(ctx, p, vm.Tx, pat, files, vbase.CodeLinks{Base: vm.Base, Tx: vm.Tx})
 		}
 	}
 	// índice
@@ -540,11 +431,11 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRe
 	vm.Prog = prog
 	if !ready {
 		vm.State = "indexando"
-		vm.PollURL = vm.pollURL(r)
+		vm.PollURL = vm.PollURLV(r)
 		return vm, nil
 	}
 	// búsqueda. Sin singleflight: el «no hay hueco», la cuota o el corte de una petición no se le pasan a las demás.
-	key := fmt.Sprintf("tsearch:%s:%d:%t%t%t:%s", scopeKey(ctx, p), vm.Tx, vm.Regex, vm.Case, vm.Word, raw)
+	key := fmt.Sprintf("tsearch:%s:%d:%t%t%t:%s", s.ambito(ctx, p), vm.Tx, vm.Regex, vm.Case, vm.Word, raw)
 	res, cached := peek[codesearch.Result](s.cache, key)
 	if !cached {
 		res, err = codesearch.Search(ctx, s.pool, codesearch.Request{Project: p.ID, Files: files, Matcher: m, Context: textContext,
@@ -553,22 +444,22 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRe
 			return refused(err)
 		}
 		if res.Unindexed > 0 && prog.Left == 0 { // se borró después de indexar: la siguiente búsqueda lo rehace
-			s.cache.drop(textIndexKey(scopeKey(ctx, p), vm.Tx))
+			s.cache.drop(textIndexKey(s.ambito(ctx, p), vm.Tx))
 		}
 		if !res.Slow && res.Broken == 0 && vm.Behind == 0 && (res.Unindexed == 0 || prog.Left > 0) {
 			s.cache.put(key, res, 5*time.Minute)
 		}
 	}
 	vm.NFiles, vm.NLines, vm.Cut, vm.Elapsed = len(res.Files), res.Lines, res.Cut, res.Elapsed
-	vm.all = res.Files
-	vm.Facets = vm.searchFacets(res.Files)
+	vm.All = res.Files
+	vm.Facets = vm.SearchFacets(res.Files)
 	vm.Slow, vm.Broken, vm.Unindexed = res.Slow, res.Broken, res.Unindexed
 	if _, _, anon := tope.Who(ctx); anon && res.Slow {
-		vm.LoginURL = loginHref(r.URL.RequestURI())
+		vm.LoginURL = vbase.LoginHref(r.URL.RequestURI())
 	}
 	if len(res.Files) == 0 {
 		// Sin haber terminado de mirar nunca se dice «no hay coincidencias».
-		if vm.State = "sin"; vm.partial() {
+		if vm.State = "sin"; vm.Partial() {
 			vm.State = "parcial"
 		}
 		return vm, nil
@@ -580,12 +471,12 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRe
 		vm.Pg = min(n, vm.Pages)
 	}
 	if vm.Pg > 1 {
-		vm.PrevURL = vm.textURL(raw, vm.Pg-1)
+		vm.PrevURL = vm.TextURL(raw, vm.Pg-1)
 	}
 	if vm.Pg < vm.Pages {
-		vm.NextURL = vm.textURL(raw, vm.Pg+1)
+		vm.NextURL = vm.TextURL(raw, vm.Pg+1)
 	}
-	l := codeLinks{Base: vm.Base, Trunk: vm.Trunk, Tx: vm.Tx}
+	l := vbase.CodeLinks{Base: vm.Base, Trunk: vm.Trunk, Tx: vm.Tx}
 	lo, hi := (vm.Pg-1)*textPageFiles, min(vm.Pg*textPageFiles, len(res.Files))
 	var pageRecs map[int64]store.TrunkIndex
 	if vm.Trunk == "" { // el índice de cambios es el de principal: en otro tronco sus números son otros cambios
@@ -594,14 +485,13 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRe
 	}
 	for _, fr := range res.Files[lo:hi] {
 		dir, name := path.Split(fr.Path)
-		row := TextFileVM{Path: fr.Path, Dir: dir, Name: name, Href: l.PermaFile(fr.Path), Perma: l.PermaFile(fr.Path), Matches: fr.Found.Matches, Capped: fr.Found.Capped, Trimmed: fr.Found.Trimmed, Blocks: fr.Found.Blocks}
+		row := vcodigo.TextFileVM{Path: fr.Path, Dir: dir, Name: name, Href: l.PermaFile(fr.Path), Perma: l.PermaFile(fr.Path), Matches: fr.Found.Matches, Capped: fr.Found.Capped, Trimmed: fr.Found.Trimmed, Blocks: fr.Found.Blocks}
 		if rec, ok := pageRecs[int64(fr.LastTx)]; ok {
-			motive, _, _ := strings.Cut(rec.Motive, "\n")
-			row.Last = &LastChange{Tx: fr.LastTx, Agent: rec.Agent, Motive: motive, At: rec.LandedAt.Time}
-			row.LastHref = txHref(vm.Base, fr.LastTx)
+			row.Last = &vbase.LastChange{Tx: fr.LastTx, Agent: rec.Agent, Motive: mensaje.Titulo(rec.Motive), At: rec.LandedAt.Time}
+			row.LastHref = vbase.TxHref(vm.Base, fr.LastTx)
 		}
 		if len(res.Files) > 1 {
-			row.OnlyURL = vm.onlyFileURL(fr.Path)
+			row.OnlyURL = vm.OnlyFileURL(fr.Path)
 		}
 		vm.Files = append(vm.Files, row)
 	}
@@ -611,14 +501,14 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref ProjectRe
 
 // fitPage recorta las líneas de una página para que no pasen de budget, repartido entre sus archivos: lo que no gasta uno pasa a
 // los siguientes. No toca los datos del resultado, que puede estar guardado. Dice si recortó alguno.
-func fitPage(files []TextFileVM, budget int) (short bool) {
+func fitPage(files []vcodigo.TextFileVM, budget int) (short bool) {
 	for i := range files {
 		f := &files[i]
 		share, used := budget/(len(files)-i), 0
 	blocks:
 		for bi, b := range f.Blocks {
 			for li, l := range b {
-				cost := len(lineHTML(l)) + len(f.Perma) + textLineMarkup
+				cost := len(vcodigo.LineHTML(l)) + len(f.Perma) + textLineMarkup
 				if used+cost <= share {
 					used += cost
 					continue
@@ -657,27 +547,13 @@ func filesOf(rs []codesearch.FileResult) []codesearch.File {
 	return out
 }
 
-// textURLWith es la misma búsqueda con la expresión regular encendida o apagada.
-func (vm TextVM) textURLWith(q string, regex bool) string {
-	c := vm
-	c.Regex = regex
-	return c.textURL(q, 1)
-}
-
-// pollURL es la dirección que el sondeo de «indexando» vuelve a pedir (el mismo estado, como fragmento).
-func (vm TextVM) pollURL(r *http.Request) string {
-	v := r.URL.Query()
-	v.Set("parcial", "1")
-	return vm.Base + "/buscar?" + v.Encode()
-}
-
 // textExamples son búsquedas de ejemplo para la página vacía.
-func textExamples(vm TextVM) []TextExample {
-	mk := func(label, note, q string, regex, cs, word bool) TextExample {
-		c := TextVM{Base: vm.Base, Trunk: vm.Trunk, Regex: regex, Case: cs, Word: word}
-		return TextExample{Label: label, Note: note, Href: c.textURL(q, 1)}
+func textExamples(vm vcodigo.TextVM) []vcodigo.TextExample {
+	mk := func(label, note, q string, regex, cs, word bool) vcodigo.TextExample {
+		c := vcodigo.TextVM{Base: vm.Base, Trunk: vm.Trunk, Regex: regex, Case: cs, Word: word}
+		return vcodigo.TextExample{Label: label, Note: note, Href: c.TextURL(q, 1)}
 	}
-	return []TextExample{
+	return []vcodigo.TextExample{
 		mk("func main", "texto literal", "func main", false, false, false),
 		mk(`"TODO"`, "frase exacta, distinguiendo mayúsculas", `"TODO"`, false, true, true),
 		mk(`func \w+Handler\(`, "expresión regular", `func \w+Handler\(`, true, true, false),
@@ -686,99 +562,13 @@ func textExamples(vm TextVM) []TextExample {
 	}
 }
 
-// milesEs escribe un entero con espacio fino no separable entre miles (1 000).
-func milesEs(n int) string {
-	s := strconv.Itoa(n)
-	if len(s) <= 3 {
-		return s
-	}
-	var b strings.Builder
-	for i, r := range s {
-		if i > 0 && (len(s)-i)%3 == 0 {
-			b.WriteString("\u00a0")
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
 // textPaletteItem es la opción «Buscar texto exacto…» de la paleta.
 func textPaletteItem(base, raw string) PaletteItem {
 	h := base + "/buscar?modo=texto"
 	sub := "Texto literal o expresión regular en el código"
 	if raw != "" {
-		h += "&q=" + escQuery(raw)
+		h += "&q=" + vcodigo.EscQuery(raw)
 		sub = "«" + raw + "» en el contenido de los archivos"
 	}
 	return PaletteItem{T: "Buscar texto exacto…", S: sub, H: h, I: "search"}
-}
-
-// partial dice que no se terminó de buscar: lo que se enseña puede no ser todo.
-func (vm TextVM) partial() bool { return vm.Slow || vm.Broken > 0 || vm.Behind > 0 || vm.Unindexed > 0 }
-
-// textHeadline es el titular del resumen: cuántas coincidencias (líneas) y en cuántos archivos.
-func textHeadline(vm TextVM) string {
-	found := milesEs(vm.NLines) + " " + pluralWord(vm.NLines, "coincidencia", "coincidencias") + " en " + plural(vm.NFiles, "archivo", "archivos")
-	switch {
-	case vm.Unindexed > 0 && !vm.Slow && vm.NFiles == 0:
-		return "Resultado parcial: no se buscó en todos los archivos"
-	case vm.partial() && vm.NFiles == 0:
-		return "Resultado parcial: la búsqueda no terminó"
-	case vm.partial():
-		return "Resultado parcial: ≥ " + found
-	case vm.State == "sin":
-		return "Sin coincidencias"
-	case vm.Cut:
-		return "≥ " + found + " (la búsqueda se cortó)"
-	}
-	return found
-}
-
-// textUnindexed dice en cuántos archivos no se buscó y por qué.
-func textUnindexed(vm TextVM) string {
-	out := "No se buscó en "
-	if vm.Cut { // cortada antes de mirar todos: pueden ser más
-		out += "al menos "
-	}
-	out += plural(vm.Unindexed, "archivo", "archivos")
-	if vm.Prog.Full {
-		return out + " porque el índice de búsqueda de esta instalación está lleno y no admite proyectos nuevos. Para buscar en todo, descarga el proyecto."
-	}
-	if vm.Prog.Left > 0 {
-		return out + " porque el índice de búsqueda guarda como mucho " + strconv.FormatInt(codesearch.MaxProjectBytes()>>20, 10) +
-			" MiB de texto por proyecto. Para buscar en todo, descarga el proyecto."
-	}
-	return out + " porque su texto no estaba en el índice. Vuelve a buscar."
-}
-
-func textElapsed(d time.Duration) string {
-	if d < time.Millisecond {
-		return "menos de 1 ms"
-	}
-	return strconv.FormatInt(d.Milliseconds(), 10) + " ms"
-}
-
-// lineHTML arma el HTML de una línea de resultado, sin espacios de más (la línea va en `white-space: pre`): el texto escapado y las
-// coincidencias en <mark>.
-func lineHTML(l codesearch.Line) string {
-	var b strings.Builder
-	if l.CutL {
-		b.WriteString(`<span class="busq-elipsis" aria-hidden="true">…</span>`)
-	}
-	for _, seg := range l.Segments() {
-		if seg.Hit {
-			b.WriteString("<mark>")
-			b.WriteString(html.EscapeString(seg.Text))
-			b.WriteString("</mark>")
-		} else {
-			b.WriteString(html.EscapeString(seg.Text))
-		}
-	}
-	if l.CutR {
-		b.WriteString(`<span class="busq-elipsis" aria-hidden="true">…</span>`)
-	}
-	if l.Cut {
-		b.WriteString(`<span class="sr"> (línea recortada)</span>`)
-	}
-	return b.String()
 }

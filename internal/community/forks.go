@@ -6,10 +6,12 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
@@ -350,12 +352,21 @@ const MaxForksListed = 200
 // ForksAcross son los derivados de p en cualquier organización, entre los públicos y los que viewer (uuid.Nil: nadie) alcanza
 // por pertenencia o rol. No autoriza: quien llama filtra con authz en la organización de cada uno.
 func (s *Service) ForksAcross(ctx context.Context, p uuid.UUID, viewer uuid.UUID) ([]store.ListForksAcrossOrgsRow, error) {
-	var by *uuid.UUID
+	return s.ForksBefore(ctx, p, viewer, time.Time{}, uuid.Nil)
+}
+
+// ForksBefore es ForksAcross desde donde se quedó la página anterior: los que van detrás de (at, id), del más nuevo al más
+// viejo. Con at cero, desde el principio.
+func (s *Service) ForksBefore(ctx context.Context, p uuid.UUID, viewer uuid.UUID, at time.Time, id uuid.UUID) ([]store.ListForksAcrossOrgsRow, error) {
+	arg := store.ListForksAcrossOrgsParams{OriginID: p}
 	if viewer != uuid.Nil {
-		by = &viewer
+		arg.Viewer = &viewer
+	}
+	if !at.IsZero() {
+		arg.BeforeAt, arg.BeforeID = pgtype.Timestamptz{Time: at, Valid: true}, &id
 	}
 	ctx = rls.Maintenance(ctx, "derivados: los de otras organizaciones que son públicos o de la cuenta")
-	return s.q.ListForksAcrossOrgs(ctx, store.ListForksAcrossOrgsParams{OriginID: p, Viewer: by})
+	return s.q.ListForksAcrossOrgs(ctx, arg)
 }
 
 func (s *Service) inTx(ctx context.Context, f func(ctx context.Context, q *store.Queries) error) error {

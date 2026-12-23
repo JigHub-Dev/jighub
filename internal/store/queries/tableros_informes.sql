@@ -9,7 +9,11 @@ RETURNING id, created_at;
 SELECT s.id, s.status, s.body, s.starts_on, s.target_on, s.created_at, u.handle, u.kind
 FROM board_status_updates s JOIN users u ON u.id = s.author_id
 WHERE s.board_id = sqlc.arg(board_id)
-ORDER BY s.created_at DESC, s.id
+  -- Para seguir: los que van detrás del último de la página anterior.
+  AND (sqlc.narg(before_at)::timestamptz IS NULL
+       OR s.created_at < sqlc.narg(before_at)::timestamptz
+       OR (s.created_at = sqlc.narg(before_at)::timestamptz AND s.id < sqlc.narg(before_id)::uuid))
+ORDER BY s.created_at DESC, s.id DESC
 LIMIT sqlc.arg(max_rows)::int;
 
 -- name: DeleteBoardStatusUpdate :execrows

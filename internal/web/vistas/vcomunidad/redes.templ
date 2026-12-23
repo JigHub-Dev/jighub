@@ -1,0 +1,34 @@
+package vcomunidad
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ OrgNetworksPage(vm OrgNetworksVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@vbase.OrgHeader(vm.OrgVM, "Redes", "Desde qué direcciones se usa lo de la organización. Sin lista, desde cualquiera.")
+			<section class="seccion" aria-labelledby="redes-t">
+				<h2 id="redes-t">Redes permitidas
+					if vm.Count > 0 {
+						@ui.Pill("ok", "Encendido")
+					}
+				</h2>
+				<p class="campo-ayuda">Ahora entras desde <span class="mono">{ vm.Addr }</span>. La lista tiene que incluir esa dirección.</p>
+				<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/redes") }>
+					@ui.TextArea(ui.FieldProps{ID: "redes", Label: "Direcciones o rangos, uno por línea", Optional: true, Rows: 8, Value: vm.Text,
+						Hint: "IPv4 o IPv6, sueltas o por rango: 203.0.113.7, 198.51.100.0/24, 2001:db8::/32. Hasta 100. Vacía, sin límite."})
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar las redes", Type: "submit"})
+					</div>
+				</form>
+			</section>
+			<section class="seccion" aria-labelledby="alcance-t">
+				<h2 id="alcance-t">Qué alcanza</h2>
+				<p>Fuera de estas redes, quien es miembro, tiene un rol en un proyecto o administra la instalación solo ve lo público, en la web, la API, los tokens y las aplicaciones.</p>
+				<p>Los runners, CI y <code>jig</code> se comprueban al pedir el token: añade también sus direcciones. Los avisos por correo y push siguen llegando. <a href="/ayuda/redes">Todo lo que cubre y lo que no</a>.</p>
+			</section>
+		</div>
+	}
+}

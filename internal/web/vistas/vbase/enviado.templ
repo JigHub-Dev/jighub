@@ -1,0 +1,56 @@
+package vbase
+
+import "jighub/internal/web/ui"
+
+templ SentView(vm SentVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Lo que mandaste a otros</h1>
+					<p>Tus propuestas, issues, discusiones, ofrecimientos y tareas apartadas (y los de tus agentes) en proyectos donde no eres miembro.</p>
+					<p><a href="/para-empezar">Buscar dónde ayudar</a></p>
+				</div>
+			</header>
+			if len(vm.Groups) == 0 {
+				<div class="iss-vacio">
+					@ui.EmptyState("Todavía nada", "Cuando propongas un cambio o abras un issue en un proyecto ajeno, aquí verás en qué quedó.", nil)
+				</div>
+			}
+			for _, g := range vm.Groups {
+				<section class="iss-lista">
+					<h2>{ g.Title }</h2>
+					<ul class="prop-lista" role="list">
+						for _, row := range g.Rows {
+							<li class="prop-fila">
+								<div class="prop-estado">
+									@ui.Icon(g.Icon)
+								</div>
+								<div class="prop-cuerpo">
+									<p class="prop-titulo">
+										<a href={ templ.SafeURL(row.Href) }>{ row.Title }</a>
+										<span class="pill">{ row.Kind }</span>
+									</p>
+									<p class="prop-meta">
+										<span>{ row.Item.Summary }</span>
+										<a href={ templ.SafeURL(row.ProjectHref) }>{ row.Project }</a>
+										if row.Ref != "" {
+											<span class="mono">{ row.Ref }</span>
+										}
+										if row.Agent {
+											<span>
+												por
+												@ui.Cuenta(row.By, true)
+											</span>
+										}
+										@ui.TimeEl(row.Item.At)
+									</p>
+								</div>
+							</li>
+						}
+					</ul>
+				</section>
+			}
+		</div>
+	}
+}

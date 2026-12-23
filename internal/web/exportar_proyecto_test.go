@@ -463,6 +463,15 @@ func TestExportarProyectoDiscusionesYTableros(t *testing.T) {
 	e.sql(t, `INSERT INTO conv_moderation (project_id, subject_kind, subject_key, kind, comment_id, reason, by_name)
 		SELECT project_id, subject_kind, subject_key, 'hidden', id, 'spam', 'ana' FROM conv_comments WHERE body = 'respuesta-moderada'`)
 
+	// La imagen que publicó un texto visible va; la de un texto oculto, no, aunque otro la nombre.
+	const seen, unseen = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+	for id, text := range map[string]string{seen: "texto-de-la-discusion", unseen: "respuesta-moderada"} {
+		e.sql(t, `INSERT INTO issue_images (id, project_id, comment_id, uploader_id, mime, data)
+			SELECT $1::uuid, c.project_id, c.id, (SELECT id FROM users ORDER BY handle LIMIT 1), 'image/png', 'bytes'::bytea
+			FROM conv_comments c WHERE c.body = $2`, id, text)
+	}
+	e.sql(t, `UPDATE conv_comments SET body = body || ' ![a](-/imagen/' || $1 || ') ![b](-/imagen/' || $2 || ')' WHERE body = 'texto-de-la-discusion'`, seen, unseen)
+
 	// Un tablero con la tarjeta de este proyecto, la de otro y un borrador.
 	e.sql(t, `INSERT INTO projects (org_id, slug, name, jigd_project, visibility)
 		SELECT id, 'otro', 'otro', 'otro', 'private' FROM organizations WHERE slug = 'equipo'`)
@@ -494,6 +503,12 @@ func TestExportarProyectoDiscusionesYTableros(t *testing.T) {
 		if strings.Contains(all.String(), no) {
 			t.Errorf("no puede ir %q", no)
 		}
+	}
+	if _, ok := files["discusiones/-/imagen/"+seen]; !ok {
+		t.Error("falta la imagen de la discusión")
+	}
+	if _, ok := files["discusiones/-/imagen/"+unseen]; ok {
+		t.Error("salió la imagen de un texto oculto")
 	}
 	if !strings.Contains(files["tableros/7.json"], "issue-en-tablero") {
 		t.Errorf("falta la tarjeta: %s", files["tableros/7.json"])

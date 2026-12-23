@@ -8,9 +8,11 @@ import (
 	"sort"
 	"strings"
 
+	"jighub/internal/authz"
 	"jighub/internal/campoerr"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
+	"jighub/internal/nombres"
 	"jighub/internal/store"
 )
 
@@ -52,6 +54,8 @@ type issueCatalogJSON struct {
 	Templates    []issueTemplateJSON `json:"templates"`
 	// ContactLinks son los de `config.yml`: a dónde ir en lugar de abrir un issue. La web los pone junto al selector.
 	ContactLinks []issueContactLinkJSON `json:"contact_links"`
+	// InheritedFrom es «org/perfil» cuando las plantillas y `config.yml` son del proyecto `perfil` de la organización.
+	InheritedFrom string `json:"inherited_from,omitempty"`
 }
 
 type issueContactLinkJSON struct {
@@ -83,9 +87,26 @@ type issueNewIn struct {
 	CopyOf int `json:"copy_of,omitempty"`
 }
 
-// catalog es lo que el proyecto ofrece. Sin jigd, o si no contesta, las de fábrica (como la web). Lo que devuelve lo comparten
-// todas las peticiones (issues.LoadCatalog): no se modifica.
-func (a *API) catalog(ctx context.Context, p store.Project) issues.Catalog {
+// catalog es lo que el proyecto ofrece a quien llama: lo suyo o, si no trae nada, lo del proyecto `perfil` de su organización,
+// siempre que lo pueda leer. Lo que devuelve lo comparten todas las peticiones (issues.LoadCatalog): no se modifica.
+func (a *API) catalog(ctx context.Context, c caller, p store.Project) issues.Catalog {
+	own := a.ownCatalog(ctx, p)
+	if own.Own || nombres.SameProject(p.Slug, orgProfileProject) {
+		return own
+	}
+	pr, err := a.d.Q.GetProject(ctx, store.GetProjectParams{OrgID: p.OrgID, Slug: orgProfileProject})
+	if err != nil || pr.ID == p.ID || pr.JigdDoubtMs != nil || !a.can(ctx, c, authz.ProjectRead, pr) {
+		return own
+	}
+	org, err := a.d.Q.GetOrg(ctx, p.OrgID)
+	if err != nil {
+		return own
+	}
+	return issues.Inherited(own, a.ownCatalog(ctx, pr), org.Slug+"/"+pr.Slug)
+}
+
+// ownCatalog es lo que trae el proyecto. Sin jigd, o si no contesta, las de fábrica (como la web).
+func (a *API) ownCatalog(ctx context.Context, p store.Project) issues.Catalog {
 	if a.t.JD == nil {
 		return issues.DefaultCatalog()
 	}
@@ -101,8 +122,8 @@ func (a *API) issueTemplates(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
-	cat := a.catalog(r.Context(), p)
-	out := issueCatalogJSON{BlankEnabled: cat.BlankEnabled, Templates: []issueTemplateJSON{}, ContactLinks: []issueContactLinkJSON{}}
+	cat := a.catalog(r.Context(), c, p)
+	out := issueCatalogJSON{BlankEnabled: cat.BlankEnabled, InheritedFrom: cat.From, Templates: []issueTemplateJSON{}, ContactLinks: []issueContactLinkJSON{}}
 	for _, l := range cat.Links {
 		out.ContactLinks = append(out.ContactLinks, issueContactLinkJSON{Name: l.Name, URL: l.URL, About: l.About})
 	}
@@ -125,12 +146,12 @@ func (a *API) issueTemplates(w http.ResponseWriter, r *http.Request, c caller) {
 
 // useTemplate aplica la plantilla pedida al issue que se va a crear: descripción compuesta, tipo, etiquetas y responsables.
 // Responde el error y devuelve false si no se puede abrir así. `web` es la dirección del formulario en la web.
-func (a *API) useTemplate(w http.ResponseWriter, r *http.Request, p store.Project, cp conv.Project, in issueNewIn, ci *issues.CreateInput, web string) bool {
+func (a *API) useTemplate(w http.ResponseWriter, r *http.Request, c caller, p store.Project, cp conv.Project, in issueNewIn, ci *issues.CreateInput, web string) bool {
 	slug := ""
 	if in.Template != nil {
 		slug = strings.TrimSpace(*in.Template)
 	}
-	cat := a.catalog(r.Context(), p)
+	cat := a.catalog(r.Context(), c, p)
 	// how es cómo ver qué pide cada plantilla, por cualquiera de los tres caminos; va en los «no» de abajo.
 	how := func(chosen string) string {
 		flag := ""

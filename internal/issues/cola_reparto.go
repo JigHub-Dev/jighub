@@ -262,15 +262,48 @@ func askersOf(ctx context.Context, q store.Querier, project uuid.UUID, now time.
 
 const unmatchedNobody = "ningún agente ha pedido tarea en 24 horas"
 
-// markUnmatched pone Unmatched en lo libre que ninguno de los que han pedido hace poco puede tomar.
-func markUnmatched(ctx context.Context, q store.Querier, project uuid.UUID, items []QueueItem, now time.Time) error {
+// askerOff dice si a quien pidió ya no se le reparte, por lo mismo que mira internal/porque: su agente está desactivado o la
+// cuenta con la que pidió no puede trabajar en el proyecto.
+func askerOff(ctx context.Context, q store.Querier, access AccessCheck, project uuid.UUID, a Asker) (bool, error) {
+	if a.Assignee != nil {
+		u, err := q.GetUser(ctx, *a.Assignee)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return false, err
+		}
+		if err == nil && AccountOff(u) {
+			return true, nil
+		}
+	}
+	return !access.Works(ctx, a.User, project), nil
+}
+
+// markUnmatched pone Unmatched en lo libre que ninguno de los que han pedido hace poco puede tomar. Quien ya no puede trabajar
+// aquí (askerOff) no puede tomarlo, pero sí pidió: no es «nadie ha pedido».
+func markUnmatched(ctx context.Context, q store.Querier, access AccessCheck, project uuid.UUID, items []QueueItem, now time.Time) error {
 	asked, err := askersOf(ctx, q, project, now)
 	if err != nil {
 		return err
 	}
-	askers := make([]Taker, len(asked))
-	for k, a := range asked {
-		askers[k] = a.Taker
+	// Solo se comprueba a quien podría llevarse algo, y una vez.
+	off := map[int]bool{}
+	anyTakes := func(i QueueItem) (bool, error) {
+		for k, a := range asked {
+			if !i.TakeableBy(a.Taker) {
+				continue
+			}
+			gone, known := off[k]
+			if !known {
+				var err error
+				if gone, err = askerOff(ctx, q, access, project, a); err != nil {
+					return false, err
+				}
+				off[k] = gone
+			}
+			if !gone {
+				return true, nil
+			}
+		}
+		return false, nil
 	}
 	for k := range items {
 		i := &items[k]
@@ -279,12 +312,18 @@ func markUnmatched(ctx context.Context, q store.Querier, project uuid.UUID, item
 			continue
 		}
 		switch waited := now.Sub(i.AddedAt); {
-		case len(askers) == 0:
+		case len(asked) == 0:
 			if waited >= QueueAskWindow {
 				i.Unmatched = unmatchedNobody
 			}
-		case waited >= queueAskGrace && !slices.ContainsFunc(askers, func(t Taker) bool { return i.TakeableBy(t) }):
-			i.Unmatched = "ninguno de los agentes que han pedido en 24 horas puede tomarlo"
+		case waited >= queueAskGrace:
+			takes, err := anyTakes(*i)
+			if err != nil {
+				return err
+			}
+			if !takes {
+				i.Unmatched = "ninguno de los agentes que han pedido en 24 horas puede tomarlo"
+			}
 		}
 	}
 	return nil
@@ -292,7 +331,7 @@ func markUnmatched(ctx context.Context, q store.Querier, project uuid.UUID, item
 
 // QueueUnmatched son los issues de la cola de un proyecto que nadie puede tomar (para «me toca revisar»). Solo lee: lo caducado
 // lo devuelve quien mira o toca la cola, y aquí no cuentan los bloqueos puestos desde otro proyecto.
-func QueueUnmatched(ctx context.Context, q store.Querier, project uuid.UUID, now time.Time) ([]QueueItem, error) {
+func QueueUnmatched(ctx context.Context, q store.Querier, access AccessCheck, project uuid.UUID, now time.Time) ([]QueueItem, error) {
 	rows, err := q.QueueList(ctx, store.QueueListParams{ProjectID: project, CrossReadable: []uuid.UUID{}})
 	if err != nil || len(rows) == 0 {
 		return nil, err
@@ -302,10 +341,13 @@ func QueueUnmatched(ctx context.Context, q store.Querier, project uuid.UUID, now
 		return nil, err
 	}
 	items := queueItems(rows, limits)
+	if err := markPlanPauses(ctx, q, project, items); err != nil {
+		return nil, err
+	}
 	if err := markCaps(ctx, q, project, items, now); err != nil {
 		return nil, err
 	}
-	if err := markUnmatched(ctx, q, project, items, now); err != nil {
+	if err := markUnmatched(ctx, q, access, project, items, now); err != nil {
 		return nil, err
 	}
 	return slices.DeleteFunc(items, func(i QueueItem) bool { return i.Unmatched == "" }), nil

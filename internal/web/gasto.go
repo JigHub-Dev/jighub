@@ -8,38 +8,16 @@ package web
 import (
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
 	"jighub/internal/estadisticas"
-	"jighub/internal/presupuesto"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
-
-var tokenUsagePeriods = []int{7, 30, 90, 365}
-
-// TokenUsageVM es la página /{org}/{proj}/gasto.
-type TokenUsageVM struct {
-	Page
-	Days  int
-	Total int64
-	// Member: quien mira es miembro. Sin serlo no se leen Rows ni los presupuestos.
-	Member bool
-	Rows   []store.TokenUsageSummaryRow
-	Yield  estadisticas.Rinde // solo para miembros
-	// La imagen para el README (gasto_imagen.go): solo la ve y la cambia una persona dueña.
-	CanImage  bool
-	ImageDays int  // 0: apagada
-	Public    bool // solo un proyecto público la sirve
-	Markdown  string
-	// El presupuesto (presupuesto.go).
-	Budgets       []presupuesto.State
-	BudgetsFailed bool
-	CanBudget     bool
-}
 
 // tokenUsageRange es el periodo de days días hasta hoy, con margen por la hora local de quien envía.
 func tokenUsageRange(now time.Time, days int) (since, until pgtype.Date) {
@@ -47,26 +25,16 @@ func tokenUsageRange(now time.Time, days int) (since, until pgtype.Date) {
 	return pgtype.Date{Time: now.AddDate(0, 0, 1-days), Valid: true}, pgtype.Date{Time: now.AddDate(0, 0, 2), Valid: true}
 }
 
-// tokenCount escribe una cifra con los miles separados: 1.234.567.
-func tokenCount(n int64) string { return presupuesto.Count(n) }
-
-func tokenSum(in, out, read, write int64) string { return tokenCount(in + out + read + write) }
-
-// yieldShare escribe la parte sin @N con un decimal y coma: 35,0.
-func yieldShare(f estadisticas.FilaRinde) string {
-	return strings.Replace(strconv.FormatFloat(f.ParteSinCambio(), 'f', 1, 64), ".", ",", 1)
-}
-
-func (s *Server) tokenUsagePageShow(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) tokenUsagePageShow(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.dbPage(ctx, ref, u, "estadisticas", "Gasto de tokens", Crumb{Label: "Gasto de tokens"})
+	pg, err := s.dbPage(ctx, ref, u, "estadisticas", "Gasto de tokens", vbase.Crumb{Label: "Gasto de tokens"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
-	vm := TokenUsageVM{Page: pg, Days: 30, Member: s.isMember(ctx, ref.Project, u)}
+	vm := vbase.TokenUsageVM{Page: pg, Days: 30, Member: s.isMember(ctx, ref.Project, u)}
 	if n, err := strconv.Atoi(r.URL.Query().Get("dias")); err == nil {
-		for _, d := range tokenUsagePeriods {
+		for _, d := range vadmin.TokenUsagePeriods {
 			if d == n {
 				vm.Days = n
 			}
@@ -112,12 +80,12 @@ func (s *Server) tokenUsagePageShow(w http.ResponseWriter, r *http.Request, ref 
 			s.logErr(r, err)
 		}
 	}
-	s.render(w, r, http.StatusOK, tokenSpendPage(vm))
+	s.render(w, r, http.StatusOK, vadmin.TokenSpendPage(vm))
 }
 
 // changeTokenUsage es el gasto anotado para un @N; si no se puede leer, la página del cambio sale sin él. Nombra a quien gastó:
 // quien llama comprueba antes que mira un miembro.
-func (s *Server) changeTokenUsage(r *http.Request, ref ProjectRef, tx uint64) []store.TokenUsageOfChangeRow {
+func (s *Server) changeTokenUsage(r *http.Request, ref vbase.ProjectRef, tx uint64) []store.TokenUsageOfChangeRow {
 	rows, err := s.q.TokenUsageOfChange(r.Context(), store.TokenUsageOfChangeParams{ProjectID: ref.Project.ID, ChangeTx: int64(tx)})
 	if err != nil {
 		s.logErr(r, err)

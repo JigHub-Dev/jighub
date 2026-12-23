@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/a-h/templ"
 	"github.com/google/uuid"
 
 	"jighub/internal/community"
@@ -15,7 +14,8 @@ import (
 	"jighub/internal/gallery"
 	"jighub/internal/issues"
 	"jighub/internal/store"
-	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 const (
@@ -23,50 +23,6 @@ const (
 	galleryTopics   = 12
 	gallerySearch   = 5 // personas y organizaciones que acompañan a los proyectos al buscar
 )
-
-// GalleryVM es el dato del inicio.
-type GalleryVM struct {
-	Page
-	Text   string
-	Topic  string
-	Sort   string
-	Topics []string
-	// «Seguir este tema» (temas.go): solo con sesión y con un tema elegido
-	CanFollowTopic, FollowsTopic bool
-	All                          string // dirección de la galería sin filtros
-	Cards                        []community.GalleryCard
-	Covers                       []string // imagen de cada tarjeta, en el mismo orden; vacío: portada generada
-	People                       []PersonRef
-	Orgs                         []PersonRef
-	Total                        int
-	Visitor                      bool
-	Invited                      int // invitaciones que la persona tiene por contestar (la nube)
-	Prev                         string
-	Next                         string
-	First                        string // puesto solo si la página pedida queda después de la última: la primera de la misma vista
-	Saved                        SavedSearchesVM
-}
-
-// galleryHref es el inicio con esos filtros; los valores por defecto no se escriben.
-func galleryHref(topic, sort string, page int) string {
-	v := url.Values{}
-	if topic != "" {
-		v.Set("tema", topic)
-	}
-	if sort == community.SortNew || sort == community.SortWeek {
-		v.Set("orden", sort)
-	}
-	if page > 1 {
-		v.Set("pagina", strconv.Itoa(page))
-	}
-	if len(v) == 0 {
-		return "/"
-	}
-	return "/?" + v.Encode()
-}
-
-// galleryAll abre la galería entera donde «/» es la portada.
-const galleryAll = "/?orden=movimiento"
 
 // galleryScope dice qué proyectos entran en la galería de quien mira: nil, los públicos que piden aparecer (la nube, o
 // cualquiera sin cuenta); en una instalación de empresa, lo que la persona puede ver.
@@ -105,7 +61,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	only := s.galleryScope(r, up)
 	var err error
 	q := r.URL.Query()
-	vm := GalleryVM{Text: strings.TrimSpace(q.Get("q")), Topic: community.CleanFilter(q.Get("tema")), Sort: community.SortMoving, Visitor: !logged}
+	vm := vcomunidad.GalleryVM{Text: strings.TrimSpace(q.Get("q")), Topic: community.CleanFilter(q.Get("tema")), Sort: community.SortMoving, Visitor: !logged}
 	if o := q.Get("orden"); o == community.SortNew || o == community.SortWeek {
 		vm.Sort = o
 	}
@@ -177,16 +133,16 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		}
 		orgs, _ := s.com.SearchOrgs(ctx, vm.Text, gallerySearch)
 		for _, o := range orgs {
-			vm.Orgs = append(vm.Orgs, PersonRef{Handle: o.Slug, DisplayName: o.Name, Kind: "org", Href: "/" + o.Slug})
+			vm.Orgs = append(vm.Orgs, vbase.PersonRef{Handle: o.Slug, DisplayName: o.Name, Kind: "org", Href: "/" + o.Slug})
 		}
 	}
 	link := func(p int) string {
 		if vm.Text != "" {
 			return "/?" + url.Values{"q": {vm.Text}, "pagina": {strconv.Itoa(p)}}.Encode()
 		}
-		href := galleryHref(vm.Topic, vm.Sort, p)
+		href := vcomunidad.GalleryHref(vm.Topic, vm.Sort, p)
 		if href == "/" && !logged && s.cfg.Mode == config.ModeCloud {
-			return galleryAll // «/» es la portada: la primera página de la galería es otra dirección
+			return vbase.GalleryAll // «/» es la portada: la primera página de la galería es otra dirección
 		}
 		return href
 	}
@@ -207,9 +163,9 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		}
 		vm.Invited = len(invited)
 	}
-	vm.All = galleryHref("", vm.Sort, 1)
+	vm.All = vcomunidad.GalleryHref("", vm.Sort, 1)
 	if !logged && s.cfg.Mode == config.ModeCloud && vm.All == "/" {
-		vm.All = galleryAll // «/» es la portada
+		vm.All = vbase.GalleryAll // «/» es la portada
 	}
 	vm.Page = s.liteUser(w, r, up, "inicio", "Inicio")
 	vm.Page.Visitante = !logged
@@ -220,60 +176,16 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// La canónica de una búsqueda es la lista entera; en la nube «/» sin cuenta es la portada y no la galería.
-	canon := galleryHref(vm.Topic, vm.Sort, page)
+	canon := vcomunidad.GalleryHref(vm.Topic, vm.Sort, page)
 	switch {
 	case vm.Text != "":
 		canon = vm.All
 	case canon == "/" && r.URL.RawQuery != "" && !logged && s.cfg.Mode == config.ModeCloud:
-		canon = galleryAll
+		canon = vbase.GalleryAll
 	}
 	vm.Meta = s.metaSite(up, "Proyectos en jighub", "Descubre proyectos alojados en jighub, por nombre o por tema.", canon, vm.Text != "")
 	if vm.Topic != "" && vm.Text == "" {
 		vm.Meta = s.metaTopic(up, vm.Topic, vm.Total, canon)
 	}
-	s.render(w, r, http.StatusOK, galleryPage(vm))
-}
-
-// actualEn marca el filtro puesto.
-func actualEn(puesto bool) templ.Attributes {
-	if puesto {
-		return templ.Attributes{"aria-current": "page"}
-	}
-	return nil
-}
-
-// starsShort abrevia las estrellas de una tarjeta: 812, 1,8 mil.
-func starsShort(n int) string {
-	if n < 1000 {
-		return strconv.Itoa(n)
-	}
-	d := (n + 50) / 100
-	if d%10 == 0 || d >= 100 {
-		return strconv.Itoa((n+500)/1000) + " mil"
-	}
-	return strconv.Itoa(d/10) + "," + strconv.Itoa(d%10) + " mil"
-}
-
-func gallerySortItems(vm GalleryVM) []ui.TabItem {
-	moving := galleryHref(vm.Topic, community.SortMoving, 1)
-	if moving == "/" && vm.Visitor {
-		moving = galleryAll // vm.All lleva el orden puesto: aquí hace falta el otro
-	}
-	return []ui.TabItem{
-		{Key: community.SortMoving, Label: "En movimiento", Href: moving},
-		{Key: community.SortNew, Label: "Nuevos", Href: galleryHref(vm.Topic, community.SortNew, 1)},
-		{Key: community.SortWeek, Label: "Esta semana", Href: galleryHref(vm.Topic, community.SortWeek, 1)},
-	}
-}
-
-// weekWhy dice en una frase por qué un proyecto sale en «Esta semana».
-func weekWhy(w community.Week) string {
-	out := "Cambios en verde"
-	if w.People > 0 {
-		out = plural(w.People, "persona", "personas")
-	}
-	if w.Reviewed {
-		out += ", revisado por alguien más"
-	}
-	return out
+	s.render(w, r, http.StatusOK, vcomunidad.GalleryPage(vm))
 }

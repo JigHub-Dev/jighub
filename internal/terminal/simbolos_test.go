@@ -37,6 +37,7 @@ func TestSimbolosDesdeLaTerminal(t *testing.T) {
 		{[]string{"definicion", "o/p", "a.go", "Run", "--linea", "3", "--cambio", "@7"}, "GET /api/v1/search/definition?line=3&name=Run&path=a.go&project=o%2Fp&ref=7"},
 		{[]string{"afectados", "o/p", "--cambio", "@7", "--org", "o"}, "GET /api/v1/search/impact?change=7&org=o&project=o%2Fp"},
 		{[]string{"afectados", "o/p", "--propuesta", "2", "--en", "o/q"}, "GET /api/v1/search/impact?in=o%2Fq&project=o%2Fp&proposal=2"},
+		{[]string{"buscar-simbolos", "Run", "--org", "o", "--prefijo", "--tipo", "func"}, "GET /api/v1/search/symbols?kind=func&match=prefix&org=o&q=Run"},
 		{[]string{"usos", "o/p", "Run", "--org", "o", "--en", "o/q", "--linea", "3"}, "GET /api/v1/search/uses?in=o%2Fq&line=3&name=Run&org=o&project=o%2Fp"},
 	} {
 		code, out, errs := correr(dir, c.args...)

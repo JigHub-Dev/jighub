@@ -92,7 +92,7 @@ func TestCodeTextSearchPage(t *testing.T) {
 
 	t.Run("vacio y pestañas", func(t *testing.T) {
 		b := body(e.get(t, B))
-		mustContain(t, "vacío", b, "Busca texto exacto en el código", "Por significado", "Distinguir mayúsculas", "Palabra completa", "Expresión regular", "data-busqueda")
+		mustContain(t, "vacío", b, "Busca texto exacto en el código", "Distinguir mayúsculas", "Palabra completa", "Expresión regular", "data-busqueda")
 		// sin consulta y sin modo, la pestaña principal es Texto
 		mustContain(t, "por defecto", body(e.get(t, "/equipo/jig/buscar")), "Busca texto exacto en el código")
 	})
@@ -204,10 +204,10 @@ func TestCodeTextSearchPage(t *testing.T) {
 
 	t.Run("modo automatico y paleta", func(t *testing.T) {
 		mustContain(t, "código → texto", body(e.get(t, "/equipo/jig/buscar?q="+escURL("func main()"))), "Distinguir mayúsculas")
-		b := body(e.get(t, "/equipo/jig/buscar?q=func"))
-		mustContain(t, "palabras → significado", b, "Por significado", `name="modo" value="significado"`)
-		notContain(t, "palabras → significado", b, "Distinguir mayúsculas")
-		mustContain(t, "etiqueta sigue yendo a significado", body(e.get(t, "/equipo/jig/buscar?q=etiqueta:no-existe")), "No existe la etiqueta")
+		if w := e.get(t, "/equipo/jig/buscar?q=func"); w.Header().Get("Location") != "/equipo/jig/buscar?modo=texto&q=func" {
+			t.Errorf("palabras sin modelo → texto: %d %q", w.Code, w.Header().Get("Location"))
+		}
+		mustContain(t, "etiqueta sigue yendo a la combinada", body(e.get(t, "/equipo/jig/buscar?q=etiqueta:no-existe")), "No existe la etiqueta")
 		mustContain(t, "paleta vacía", body(e.get(t, "/paleta?en=equipo/jig&q=")), "Buscar texto exacto…", "modo=texto")
 		mustContain(t, "paleta con texto", body(e.get(t, "/paleta?en=equipo/jig&q=hola")), "Buscar texto exacto…", "q=hola")
 	})

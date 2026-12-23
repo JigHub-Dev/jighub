@@ -18,6 +18,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 )
 
 // Propuestas sin movimiento: a los StaleDays sin actividad (comentarios o versiones) se avisa a la autora; si pasan otros
@@ -161,6 +162,7 @@ var sweeps sync.Map // uuid del proyecto -> time.Time del último repaso
 // SweepStale es CloseStale para llamarlo al abrir la lista de propuestas: repasa un proyecto como mucho cada diez minutos
 // y no devuelve errores (un fallo aquí no debe romper la página).
 func (s *Service) SweepStale(ctx context.Context, p store.Project) {
+	ctx = tapado.ComoSistema(ctx) // lo que se guarda es de todos; se tapa al enseñarlo
 	now := s.now()
 	if last, ok := sweeps.Load(p.ID); ok && now.Sub(last.(time.Time)) < sweepEvery {
 		return

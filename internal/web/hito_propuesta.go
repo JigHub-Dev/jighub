@@ -7,14 +7,14 @@ import (
 
 	"github.com/google/uuid"
 
-	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // El hito de una propuesta (internal/issues/hito_propuesta.go). Los hitos son de la sección Issues: apagada, no salen.
 
 // loadPropMilestone pone en la vista el hito de la propuesta y, para quien puede cambiarlo (CanAssign), los abiertos.
-func (s *Server) loadPropMilestone(ctx context.Context, ref ProjectRef, vm *PropVM) (err error) {
+func (s *Server) loadPropMilestone(ctx context.Context, ref vbase.ProjectRef, vm *vbase.PropVM) (err error) {
 	if ref.Project.IssuesOff {
 		return nil
 	}
@@ -35,7 +35,7 @@ func (s *Server) loadPropMilestone(ctx context.Context, ref ProjectRef, vm *Prop
 }
 
 // propMilestone pone o quita el hito, con el mismo permiso que en un issue (project.land).
-func (s *Server) propMilestone(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propMilestone(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if ref.Project.IssuesOff {
 		s.notFound(w, r)
 		return
@@ -60,28 +60,4 @@ func (s *Server) propMilestone(w http.ResponseWriter, r *http.Request, ref Proje
 		}
 	}
 	s.done(w, r, ref, code, "hito")
-}
-
-func milestoneProposalCounts(m issues.MilestoneProposals) string {
-	return plural(m.Open, "abierta", "abiertas") + ", " + plural(m.Merged, "unida", "unidas") + ", " + plural(m.Closed, "cerrada sin unir", "cerradas sin unir")
-}
-
-func milestoneProposalState(p issues.MilestoneProposal) string {
-	switch {
-	case p.State == "merged":
-		return "unida"
-	case p.State == "closed":
-		return "cerrada sin unir"
-	case p.Draft:
-		return "borrador"
-	}
-	return "abierta"
-}
-
-// quoteTitle pone comillas a un título con espacios dentro de una búsqueda.
-func quoteTitle(t string) string {
-	if strings.ContainsAny(t, " \t") {
-		return `"` + t + `"`
-	}
-	return t
 }

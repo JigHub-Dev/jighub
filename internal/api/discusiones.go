@@ -23,11 +23,12 @@ import (
 const voteBase = "/api/v1/projects/{org}/{project}/discussions/{number}/vote"
 
 func (a *API) registerDiscussions() {
-	a.registerDiscussionReading()  // discusiones_lectura.go
-	a.registerDiscussionEditing()  // discusiones_editar.go
-	a.registerPolls()              // encuestas.go
-	a.registerDiscussionTransfer() // discusiones_trasladar.go
-	a.registerSavedLater()         // para_despues.go
+	a.handle("POST "+discussionImportPath, a.need(a.discussionImport)) // discusiones_importar.go
+	a.registerDiscussionReading()                                      // discusiones_lectura.go
+	a.registerDiscussionEditing()                                      // discusiones_editar.go
+	a.registerPolls()                                                  // encuestas.go
+	a.registerDiscussionTransfer()                                     // discusiones_trasladar.go
+	a.registerSavedLater()                                             // para_despues.go
 	a.handle("POST "+voteBase, a.need(a.discussionVote))
 	a.handle("DELETE "+voteBase, a.need(a.discussionUnvote))
 	a.handle("PUT "+discussionSubscriptionPath, a.need(a.discussionSubscribe)) // discusiones_seguir.go

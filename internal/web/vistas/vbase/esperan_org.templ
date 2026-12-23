@@ -1,0 +1,46 @@
+package vbase
+
+import "jighub/internal/web/ui"
+
+// Lo que espera respuesta en los proyectos de una organización (esperan_org.go).
+templ OrgAwaitingView(vm OrgAwaitingVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ "Esperan respuesta en " + vm.Org.Name }</h1>
+					<p>
+						Lo que nadie de quienes mantienen contestó desde hace más de { ItoaC(vm.Days) } días, en los proyectos que mantienes.
+					</p>
+				</div>
+			</header>
+			<form class="form" method="get" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/esperan") }>
+				<label class="campo">
+					<span class="campo-etiqueta">Desde hace más de (días)</span>
+					<input class="entrada" type="number" name="dias" min="1" max="365" value={ ItoaC(vm.Days) }/>
+				</label>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Ver", Small: true, Type: "submit"})
+				</div>
+			</form>
+			if len(vm.Rows) == 0 {
+				@ui.EmptyState("Nada espera respuesta", "No hay nada abierto sin contestar desde hace tantos días.", nil)
+			} else {
+				<ul>
+					for i, row := range vm.Rows {
+						<li>
+							<a href={ templ.SafeURL(row.Href) }>{ row.Title }</a>
+							<p class="mut">
+								{ vm.Of[i] + " · " + row.Meta + " · " }
+								@ui.TimeEl(row.Since)
+							</p>
+						</li>
+					}
+				</ul>
+				if vm.More {
+					<p class="mut">Hay más: sube los días para ver solo lo más antiguo.</p>
+				}
+			}
+		</div>
+	}
+}

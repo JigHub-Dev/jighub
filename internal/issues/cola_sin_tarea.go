@@ -53,6 +53,7 @@ const (
 	blockNone blockKind = iota
 	blockTaken
 	blockPaused
+	blockPlanPaused
 	blockChanged
 	blockExhausted
 	blockCapped
@@ -72,23 +73,24 @@ const (
 
 // blockMany es cada motivo dicho a quien pide, sobre varios issues.
 var blockMany = map[blockKind]string{
-	blockTaken:     "ya los tiene un agente",
-	blockPaused:    "el reparto de la cola está pausado",
-	blockChanged:   "cambió su texto: hay que volver a ponerlos",
-	blockExhausted: "agotaron sus intentos: esperan a una persona",
-	blockCapped:    "pasaron su tope de tokens o de tiempo",
-	blockAwaiting:  "entregados, esperando las pruebas",
-	blockBlocked:   "bloqueados por otro issue abierto",
-	blockAsking:    "esperan que una persona conteste una pregunta",
-	blockReleased:  "los soltaste tú",
-	blockOthers:    "asignados a otro",
-	blockParts:     "repartidos: esperan sus sub-issues abiertos",
-	blockNeeds:     "piden saber algo que no declaraste (can)",
-	blockFolders:   "tocan carpetas que no declaraste (folders)",
-	blockSize:      "son de una talla mayor que la tuya (max_size)",
-	blockLevel:     "piden un nivel mayor que el tuyo (level)",
-	blockRules:     "quedan fuera de las reglas que una persona puso a tu agente",
-	blockClash:     "otro agente está en sus carpetas",
+	blockTaken:      "ya los tiene un agente",
+	blockPaused:     "el reparto de la cola está pausado",
+	blockPlanPaused: "son de un plan en pausa",
+	blockChanged:    "cambió su texto: hay que volver a ponerlos",
+	blockExhausted:  "agotaron sus intentos: esperan a una persona",
+	blockCapped:     "pasaron su tope de tokens o de tiempo",
+	blockAwaiting:   "entregados, esperando las pruebas",
+	blockBlocked:    "bloqueados por otro issue abierto",
+	blockAsking:     "esperan que una persona conteste una pregunta",
+	blockReleased:   "los soltaste tú",
+	blockOthers:     "asignados a otro",
+	blockParts:      "repartidos: esperan sus sub-issues abiertos",
+	blockNeeds:      "piden saber algo que no declaraste (can)",
+	blockFolders:    "tocan carpetas que no declaraste (folders)",
+	blockSize:       "son de una talla mayor que la tuya (max_size)",
+	blockLevel:      "piden un nivel mayor que el tuyo (level)",
+	blockRules:      "quedan fuera de las reglas que una persona puso a tu agente",
+	blockClash:      "otro agente está en sus carpetas",
 }
 
 // misfitOne es lo que depende de quién pide, dicho de un issue y de uno o varios agentes. Lo demás frena a todos y ya lo dice
@@ -116,6 +118,8 @@ func (i QueueItem) block(t Taker) blockKind {
 		return blockTaken
 	case i.Paused:
 		return blockPaused
+	case i.PlanPaused != 0:
+		return blockPlanPaused
 	case i.Changed:
 		return blockChanged
 	case i.Exhausted():

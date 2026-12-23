@@ -31,13 +31,19 @@ Cuando principal ya va por delante de una versión publicada, su página dice cu
 
 La ficha de un borrador dice, a quien puede publicarlo, si su `@N` está en verde, si hay un incidente abierto en su tronco, si lleva algún cambio que se revirtió después, qué queda abierto en su hito y si no tiene notas. **El hito de una versión es el que se llama como su etiqueta**, con o sin la «v» (`v1.4` o `1.4`). Son avisos: ninguno impide publicar.
 
-Al publicar puedes marcar **Cerrar el hito** (viene marcada si no le queda nada abierto); sus issues abiertas se quedan en él, y para pasarlas a otro está la página del hito. Si publicas sin cerrarlo, o la versión sale a su hora, la ficha recuerda que sigue abierto.
+Si la versión sale del tronco de una versión (no de `principal`), la ficha dice además, también ya publicada, lo que hace falta para **mantenerla**: si lleva cambios que no están en el tronco del que salió (un arreglo hecho solo allí se pierde en la siguiente; llévalo con `jh cambio llevar`), si en ese tronco hay cambios posteriores que no han salido en ninguna versión, y si jig lo cerrará por inactividad (o ya está cerrado). Un tronco cerrado no se reabre: para seguir arreglando la versión, crea antes un tronco que se conserve nacido de su `@N` (por ejemplo `v1@7`). Cuando del mismo tronco sale otra versión, la anterior deja de decirlo.
+
+Al publicar puedes marcar **Cerrar el hito** (viene marcada si no le queda nada abierto); sus issues abiertas se quedan en él, y para pasarlas a otro está la página del hito. Si la versión se publica sin cerrarlo, la ficha recuerda que sigue abierto.
 
 Con `jh`: `jh version publicar organización/proyecto v1.4 --ensayo` enseña la lista sin publicar, y `--cerrar-hito` publica y lo cierra. Por MCP, `get_release` con `readiness` y `publish_release` con `close_milestone`; por la API, `GET …/releases/{etiqueta}/readiness` y `POST …/publish?close_milestone=true`.
 
 ### Retirar una versión
 
 Si una versión publicada tiene un fallo grave, en su ficha abre **Retirar esta versión** y di por qué. No se borra: quien la pida por su etiqueta la baja igual, con el aviso y el motivo en la ficha, la lista, el canal Atom, la API, MCP y `jh`; deja de ser [la última](#orden-entre-versiones) y no cuenta como la versión en la que salió un cambio. Un entorno con despliegue automático por versión no retrocede solo. **Volver a ofrecerla** lo deshace. Con `jh`: `jh version retirar organización/proyecto v1.4 --motivo "…"` y `jh version restaurar`; por MCP, `update_release` con `withdraw` o `restore`; por la API, `PUT` y `DELETE …/releases/{etiqueta}/withdrawn`. Pide lo mismo que publicar, y con un nombre protegido solo puede quien mantiene. Un agente puede retirar, pero volver a ofrecerla lo hace una persona: tampoco puede publicar otra versión en el mismo `@N`, ni pedir ese `@N` en un entorno que solo admite versiones publicadas.
+
+### A quien reportó lo que arregla
+
+Al publicar, quien abrió un issue que corrigen los cambios que estrena la versión (desde la anterior) recibe un aviso con el número y la etiqueta; si lo abrió un agente, lo recibe quien responde por él. Basta con poder leer el proyecto, así que también le llega a quien reportó sin ser del equipo. No se avisa de la primera versión, ni de las que salen del tronco de una versión, ni de lo que se revirtió antes del corte.
 
 ### Publicar a una hora
 
@@ -49,7 +55,7 @@ A esa hora se comprueba otra vez que quien lo programó, con el mismo token si l
 
 ### Qué trae actualizar
 
-Para saber qué ganas al pasar de una versión a otra: **Comparar dos versiones** en la web; `jh version ver organización/proyecto v1.2 --desde v1.0` (con `--cambios`, desde la anterior); `get_release` con `since` o `changes` por MCP; o `…/releases/v1.2/changes?since=v1.0` por la API. Salen los cambios, las propuestas unidas y los issues que se cerraron.
+Para saber qué ganas al pasar de una versión a otra: **Comparar dos versiones** en la web; `jh version ver organización/proyecto v1.2 --desde v1.0` (con `--cambios`, desde la anterior); `get_release` con `since` o `changes` por MCP; o `…/releases/v1.2/changes?since=v1.0` por la API. Salen los cambios, las propuestas unidas y los issues que se cerraron, y lo que hay que mirar antes de actualizar: migraciones, variables nuevas de los `.env.example`, cómo se levanta y lo marcado como incompatible ([qué se mira](/ayuda/despliegues)). En la API es `upgrade`; en la web sale al mirar [qué sale en una subida](/ayuda/despliegues).
 
 ### Un arreglo de una versión anterior
 
@@ -65,7 +71,9 @@ En **Nueva versión** las notas ya vienen escritas con lo que entró desde la ve
 
 Para empezar desde otra versión, o en «Editar las notas», elige cuál y pulsa **Generar notas**: el borrador se añade debajo de lo que ya tenías escrito.
 
-Desde la API, un borrador creado sin `notes` las trae escritas. Al publicar de una vez, sin borrador, no se escribe nada solo. También con `jh version notas` (con `--a notas.md` quedan en un archivo, para corregirlas y crear la versión con `--notas-de notas.md`) y en la API (`…/releases/generate-notes`).
+Desde la API, un borrador creado sin `notes` las trae escritas. Al publicar de una vez, sin borrador, no se escribe nada solo. También con `jh version notas` (con `--a notas.md` quedan en un archivo, para corregirlas y crear la versión con `--notas-de notas.md`) y en la API (`…/releases/generate-notes`). `jh version crear … --generar-notas` las escribe al crear la versión, detrás de las que des (`--desde ETIQUETA` elige desde cuál).
+
+Para que dos no se pisen las notas de un borrador, `jh version editar` admite `--visto` con la marca que enseña `jh version ver`; en la API y MCP es `text_version` en `update_release`. Si el título o las notas ya son otros, no se escribe nada.
 
 ## El número de la siguiente versión
 
@@ -86,7 +94,7 @@ Lo nuevo = mejora, idea
 Arreglado = bug
 ```
 
-Ahí también se nombran las etiquetas que dejan un cambio fuera de las notas. Admite 20 secciones, 20 etiquetas por sección y 20 de exclusión. Sin la web, `jh version ajustes-notas organización/proyecto`, la herramienta `release_note_settings` o `…/release-note-settings`; cambiarlo pide `project.settings`.
+Ahí también se nombran las etiquetas que dejan un cambio fuera de las notas. Admite 20 secciones, 20 etiquetas por sección y 20 de exclusión. Sin la web, `jh version ajustes-notas organización/proyecto`, la herramienta `release_note_settings` o `…/release-note-settings`; cambiarlo pide `project.settings`. Para no pisar lo que otro cambió desde que los leíste, repite su marca al cambiarlos (`--visto` en `jh`, `etag` en MCP, `If-Match` en la API): si ya son otros, no se guarda nada. Lo mismo vale en `jh proyecto marcadores-protegidos` y `jh analisis ajustes`.
 
 Como las notas las lee cualquiera que vea el proyecto, no nombran nada de otros proyectos ni lo que la moderación ocultó, y de eso tampoco se leen las etiquetas. Los cambios revertidos no salen entre los cambios: lo que entró y se revirtió o deshizo antes del corte se nombra aparte, en «Deshecho antes de esta versión». Entran como mucho los 300 cambios más nuevos y 60.000 caracteres; si no cabe todo, se avisa.
 
@@ -125,7 +133,7 @@ El aviso nombra el archivo y dice qué hacer. Los que iban antes en el mismo env
 
 ## Subir adjuntos desde un guion
 
-Para publicar los binarios que compilas sin pasar por el navegador: `jh version subir organización/proyecto v1.4 dist/app-linux`. El archivo se llama como en tu disco, o como diga `--nombre`, y `--reemplazar` cambia el que ya tenga ese nombre (el viejo se sigue bajando hasta que el nuevo está entero). `jh version quitar-archivo` lo borra. Un borrador se cambia con `jh version editar` y se borra con `jh version borrar`; si los archivos generados fallaron o se perdieron, `jh version rehacer` los vuelve a preparar. Por MCP, `create_release`, `publish_release`, `rebuild_release` y `upload_release_file`, que adjunta un archivo de hasta unos 9 MB. Por la API es `POST …/releases/{etiqueta}/assets/{nombre}` con el archivo como cuerpo. Los topes y los permisos son los de la web. Por MCP, `upload_release_file` con `replace` sustituye el que ya tenga ese nombre.
+Para publicar los binarios que compilas sin pasar por el navegador: `jh version subir organización/proyecto v1.4 dist/app-linux`. Se pueden dar varios a la vez. El archivo se llama como en tu disco, o como diga `--nombre`, y `--reemplazar` cambia el que ya tenga ese nombre (el viejo se sigue bajando hasta que el nuevo está entero). Para bajar solo algunos, `jh version bajar organización/proyecto v1.4 --archivo '*.deb'`. `jh version quitar-archivo` lo borra. Un borrador se cambia con `jh version editar` y se borra con `jh version borrar`; si los archivos generados fallaron o se perdieron, `jh version rehacer` los vuelve a preparar. Por MCP, `create_release`, `publish_release`, `rebuild_release` y `upload_release_file`, que adjunta un archivo de hasta unos 9 MB. Por la API es `POST …/releases/{etiqueta}/assets/{nombre}` con el archivo como cuerpo. Los topes y los permisos son los de la web. Por MCP, `upload_release_file` con `replace` sustituye el que ya tenga ese nombre.
 
 **Lo que quita un agente va a la papelera del proyecto:** un adjunto que borra o sustituye, y un borrador que borra, con sus adjuntos. Se lista y se restaura con `jh quitado` (`project_trash` en MCP), con permiso de land y, si el nombre está protegido, siendo quien mantiene. Sigue contando en el espacio mientras esté allí; un borrador restaurado vuelve sin hora programada. Eliminarlo para siempre lo hace una persona. Lo que borra una persona no pasa por la papelera.
 
@@ -145,13 +153,21 @@ Para bajar su código, el menú **Descargar** mientras lo miras, o `jh proyecto 
 
 Desde la terminal: `jh troncos organización/proyecto`, `jh tronco ver|crear|cerrar organización/proyecto v1` (crear pide `--proposito`) y `jh cambio llevar organización/proyecto @120 --a v1 --motivo "…"` (sin `--a` dice a qué troncos puede ir; con `--ensayo` no escribe nada; con `@120,@123` los lleva uno a uno, en orden, y se para en el primero que no entre; con `--otra-vez` repite uno que entró en ese tronco y allí se deshizo). Para revertir en un tronco de versión, `jh revertir organización/proyecto @7 --tronco v1` (sin `--confirmar` no escribe nada). Por MCP, `list_trunks`, `manage_trunk` y `graft_change`; por la API, `…/trunks`, `…/trunks/{nombre}` y `…/changes/{N}/graft`. Los permisos son los de la web; con un token, crear o cerrar un tronco pide además **Crear, cerrar y ajustar troncos** (`project.trunks`), que se marca aparte y los tokens de antes no tienen.
 
+### Avisar a tu CI de lo que pasa en un tronco de versión
+
+Los webhooks `trunk.land` (entra un cambio), `trunk.green` y `trunk.red` (corrida del verificador, en un tronco que se conserva) sirven para armar y probar el parche de una versión sin mirar. Van aparte de `land.created` y `verify.*`, que son solo de `principal`.
+
 ### Comparar versiones de troncos distintos
 
 «Comparar versiones» da el resumen y «Ver el diff completo» también cuando cada versión se cortó en su tronco: son los archivos tal como quedan en cada punto. Debajo salen los cambios que solo tiene cada lado desde donde se separan, y el diff se descarga como `.patch` o `.diff` (`jh cambio parche organización/proyecto v2@3 --desde v1@12`). Sin abrir la web: `jh comparar organización/proyecto v1@12 v2@3 --diff`, `compare_changes` con `from_trunk` y `to_trunk` por MCP, o `…/compare?from=12&from_trunk=v1&to=3&to_trunk=v2` en la API. El [resumen de revisión](/ayuda/revision) de la diferencia: la casilla del diff, `jh cambio resumen organización/proyecto v2@3 --desde v1@12`, `summary` en `compare_changes` o `…/compare/review-summary` con los mismos parámetros.
 
 ### Qué le falta a una versión
 
-La página del tronco (Troncos, y su nombre) lista los cambios de `principal` que no tiene, con un enlace a cada uno para llevarlo. `jh cambios organización/proyecto --sin-llevar v1` lista los `@N` de `principal` que el tronco `v1` no tiene: los que entraron después de que naciera y no se le han llevado (ni directamente ni pasando por otro tronco, como de `v0.9` a `v1`) ni llegaron desde él. Lo que un tronco revirtió después cuenta como que no lo tiene. Con `--etiqueta bug`, solo los arreglos. Por la API es `…/changes?missing_in=v1` y por MCP, `list_changes` con `missing_in`. Mira como mucho los 5.000 cambios más recientes.
+La página del tronco (y `jh tronco ver`, `list_trunks` con `trunk` y `GET …/trunks/{nombre}`, en `last_release`) dice cuál es la **última versión publicada** cortada en él y cuántos cambios han entrado después sin publicar.
+
+La página del tronco (Troncos, y su nombre) lista los cambios de `principal` que no tiene, con un enlace a cada uno para llevarlo. `jh tronco ver` y `list_trunks` con `trunk` dan además lo que ya se le ha llevado y, en `jh`, la orden para ver lo de `principal` que le falta. `jh cambios organización/proyecto --sin-llevar v1` lista los `@N` de `principal` que el tronco `v1` no tiene: los que entraron después de que naciera y no se le han llevado (ni directamente ni pasando por otro tronco, como de `v0.9` a `v1`) ni llegaron desde él. Lo que un tronco revirtió después cuenta como que no lo tiene. Con `--etiqueta bug`, solo los arreglos. Por la API es `…/changes?missing_in=v1` y por MCP, `list_changes` con `missing_in`. Mira como mucho los 5.000 cambios más recientes.
+
+Cada uno dice además **qué toca**: el programa, solo pruebas o solo documentación, para saber cuáles hay que mirar antes de publicar un arreglo. La página cuenta cuántos tocan el programa y tiene un botón para ver solo esos; con `jh`, `--area program` (o `tests`, `docs`), y en la API y MCP, `area` en `list_changes`. Se decide por los nombres de los archivos (carpetas y sufijos de prueba, Markdown, `LICENSE`, lo que no es código dentro de `docs/`) y ante la duda es programa. El que todavía no está en el índice de rutas cuenta como programa.
 
 Relacionado: [Tronco, @N, verde y reversión](/ayuda/tronco), [Revisión, aprobaciones y propuestas](/ayuda/revision), [API](/ayuda/api).
 

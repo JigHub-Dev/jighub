@@ -1,0 +1,14 @@
+package vbase
+
+import (
+	"jighub/internal/web/ui"
+)
+
+// sponsorButton es el botón «Patrocinar» de un perfil o de la portada de un proyecto.
+templ sponsorButton(href, label string) {
+	<a class="btn btn-patrocinar" href={ templ.SafeURL(href) }>
+		@ui.Icon("heart")
+		<span>{ label }</span>
+		<span class="btn-simulado">simulado</span>
+	</a>
+}

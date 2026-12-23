@@ -12,20 +12,15 @@ import (
 	"jighub/internal/codesearch"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 const textDefs = 5
 
-// DefHit es una definición de lo buscado.
-type DefHit struct {
-	Kind string // «función», «tipo»…
-	At   string // ruta:línea
-	Href string
-}
-
 // searchDefs son las definiciones de pat en los archivos de files (ya filtrados, en orden de ruta). Es un añadido: con lo que
 // falte o falle no enseña nada, y lo que aún no esté indexado sale en una búsqueda posterior.
-func (s *Server) searchDefs(ctx context.Context, p store.Project, tx uint64, pat string, files []codesearch.File, l codeLinks) []DefHit {
+func (s *Server) searchDefs(ctx context.Context, p store.Project, tx uint64, pat string, files []codesearch.File, l vbase.CodeLinks) []vcodigo.DefHit {
 	if len(pat) < 2 || !symbols.ValidName(pat) || !s.ensurePaths(ctx, p, tx) {
 		return nil
 	}
@@ -39,13 +34,13 @@ func (s *Server) searchDefs(ctx context.Context, p store.Project, tx uint64, pat
 		s.kickSymbols(ctx, p, tx)
 		return nil
 	}
-	var out []DefHit
+	var out []vcodigo.DefHit
 	for _, d := range defs {
 		if _, in := slices.BinarySearchFunc(files, d.Path, func(f codesearch.File, path string) int { return strings.Compare(f.Path, path) }); !in {
 			continue
 		}
 		line := strconv.Itoa(d.Line)
-		if out = append(out, DefHit{Kind: symKindLabel(d.Kind), At: d.Path + ":" + line, Href: l.PermaFile(d.Path) + "#L" + line}); len(out) == textDefs {
+		if out = append(out, vcodigo.DefHit{Kind: symKindLabel(d.Kind), At: d.Path + ":" + line, Href: l.PermaFile(d.Path) + "#L" + line}); len(out) == textDefs {
 			break
 		}
 	}

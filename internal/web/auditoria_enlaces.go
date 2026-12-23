@@ -1,8 +1,11 @@
 package web
 
-import "jighub/internal/audit"
+import (
+	"jighub/internal/audit"
+	"jighub/internal/web/vistas/vbase"
+)
 
 func init() {
-	auditLabels[audit.LinkAdded] = "Enlazó un cambio o un issue"
-	auditLabels[audit.LinkRemoved] = "Quitó un enlace de un cambio o un issue"
+	vbase.AuditLabels[audit.LinkAdded] = "Enlazó un cambio o un issue"
+	vbase.AuditLabels[audit.LinkRemoved] = "Quitó un enlace de un cambio o un issue"
 }

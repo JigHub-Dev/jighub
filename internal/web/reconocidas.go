@@ -12,16 +12,10 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
-// CreditLine es una línea de «Ayuda reconocida» de un perfil.
-type CreditLine struct {
-	Project string // org/proyecto
-	Href    string // la página donde sale y donde se quita
-	Kinds   string
-}
-
-func (s *Server) peopleCredits(ctx context.Context, vm *PeopleVM, u *store.User) {
+func (s *Server) peopleCredits(ctx context.Context, vm *vbase.PeopleVM, u *store.User) {
 	if u == nil {
 		return
 	}
@@ -38,7 +32,7 @@ func (s *Server) peopleCredits(ctx context.Context, vm *PeopleVM, u *store.User)
 	}
 }
 
-func (s *Server) helpCreditSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) helpCreditSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}
@@ -46,7 +40,7 @@ func (s *Server) helpCreditSave(w http.ResponseWriter, r *http.Request, ref Proj
 	s.finish(w, r, ref.Base()+"/comunidad/gente", comErr(err), "Ayuda anotada.")
 }
 
-func (s *Server) helpCreditDrop(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) helpCreditDrop(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -64,7 +58,7 @@ func (s *Server) helpCreditDrop(w http.ResponseWriter, r *http.Request, ref Proj
 	s.finish(w, r, ref.Base()+"/comunidad/gente", comErr(err), done)
 }
 
-func (s *Server) helpCreditBack(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) helpCreditBack(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -77,7 +71,7 @@ func (s *Server) helpCreditBack(w http.ResponseWriter, r *http.Request, ref Proj
 }
 
 // profileCredits es la ayuda reconocida de who en los proyectos que quien mira puede leer.
-func (s *Server) profileCredits(ctx context.Context, viewer *store.User, who store.User) []CreditLine {
+func (s *Server) profileCredits(ctx context.Context, viewer *store.User, who store.User) []vbase.CreditLine {
 	projects, ids := s.visibleProjects(ctx, viewer)
 	byID := map[uuid.UUID]store.Project{}
 	for _, p := range projects {
@@ -88,7 +82,7 @@ func (s *Server) profileCredits(ctx context.Context, viewer *store.User, who sto
 		slog.ErrorContext(ctx, "ayudas reconocidas", "cuenta", who.ID, "error", err)
 		return nil
 	}
-	var out []CreditLine
+	var out []vbase.CreditLine
 	for _, f := range found {
 		p := byID[f.Project]
 		org, err := s.q.GetOrg(ctx, p.OrgID)
@@ -96,7 +90,7 @@ func (s *Server) profileCredits(ctx context.Context, viewer *store.User, who sto
 			continue
 		}
 		name := org.Slug + "/" + p.Slug
-		out = append(out, CreditLine{Project: name, Href: "/" + name + "/comunidad/gente", Kinds: community.CreditNames(f.Kinds)})
+		out = append(out, vbase.CreditLine{Project: name, Href: "/" + name + "/comunidad/gente", Kinds: community.CreditNames(f.Kinds)})
 	}
 	return out
 }

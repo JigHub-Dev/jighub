@@ -211,6 +211,9 @@ func (s *session) send(ctx context.Context, method, path string, in any, max int
 	if call != nil && method == http.MethodPost {
 		req.Header.Set("Idempotency-Key", call.key)
 	}
+	if v, _ := ctx.Value(ifMatchKey{}).(string); v != "" && method != http.MethodGet && method != http.MethodPost { // sin_pisar.go
+		req.Header.Set("If-Match", v)
+	}
 	rec := &recorder{h: http.Header{}, status: http.StatusOK, max: max}
 	if s.req != nil {
 		rec.kept, _ = s.req.Value(keptKey{}).(*kept)

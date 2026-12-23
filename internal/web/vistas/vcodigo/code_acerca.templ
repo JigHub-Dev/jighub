@@ -1,0 +1,86 @@
+package vcodigo
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// fileTools son los botones de utilidad de la barra de un archivo: copiar la ruta, ajustar las líneas largas, el modo ancho y descargarlo.
+// El aviso (aria-live) lo llena la isla web/src/islands/archivo.js.
+templ fileTools(vm vbase.FileVM) {
+	<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-copiar-ruta={ vm.Path } title="Copia la ruta del archivo dentro del proyecto">
+		@ui.Icon("file")
+		<span>Copiar ruta</span>
+	</button>
+	<details class="menu-mas">
+		<summary class="btn btn-pequeno btn-fantasma">
+			<span>Copiar como</span>
+			@ui.Icon("chevron-down")
+		</summary>
+		<div class="menu-mas-cuerpo">
+			<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Markdown } data-copiar-ancla="md" data-copiado="Enlace en Markdown copiado">Enlace en Markdown</button>
+			if vm.Copias.Ver != "" {
+				<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Ver } data-copiar-ancla="jh" data-copiado="Orden copiada">Orden jh para leerlo</button>
+			}
+			if vm.Copias.Bajar != "" {
+				<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Bajar } data-copiado="Orden copiada">Orden jh para bajarlo</button>
+			}
+		</div>
+	</details>
+	if vm.Copiable() {
+		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-copiar-archivo={ vm.L.Raw(vm.Path) } data-copiado="Contenido copiado" title="Copia el archivo entero">
+			@ui.Icon("copy")
+			<span>Copiar contenido</span>
+		</button>
+	}
+	if vm.Kind == vbase.KindText || vm.Kind == vbase.KindHuge {
+		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-ir-linea-abrir aria-haspopup="dialog" aria-keyshortcuts="l" title="Ir a una línea ( l )">
+			@ui.Icon("list")
+			<span>Ir a línea</span>
+		</button>
+		@irLineaDialogo()
+		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-ajuste-conmutar aria-pressed="false" title="Parte las líneas largas en vez de desplazar en horizontal">
+			@ui.Icon("corner-down-right")
+			<span>Ajustar líneas</span>
+		</button>
+	}
+	if vm.Kind != vbase.KindLink {
+		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-plegar-todo title="Pliega o despliega los bloques según su sangrado" hidden>
+			@ui.Icon("chevrons-up-down")
+			<span>Plegar todo</span>
+		</button>
+		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-ancho-conmutar aria-pressed="false" title="Quita el ancho máximo de la página">
+			@ui.Icon("move-horizontal")
+			<span>Modo ancho</span>
+		</button>
+	}
+	if vm.Kind != vbase.KindLink {
+		<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(vm.L.Raw(vm.Path) + "?descargar=1") } download={ vm.Name } data-sin-impulso hx-boost="false">
+			@ui.Icon("arrow-down")
+			<span>Descargar</span>
+		</a>
+		<a class="btn btn-pequeno btn-fantasma btn-compacta" href={ templ.SafeURL(vm.L.Raw(vm.Path) + "?suma=sha256") } title="La suma SHA-256 del archivo, para comprobar lo descargado" data-sin-impulso hx-boost="false">
+			<span>SHA-256</span>
+		</a>
+	}
+	<span class="sr" role="status" aria-live="polite" data-archivo-aviso></span>
+	<span data-island="archivo" hidden></span>
+}
+
+// irLineaDialogo es el cuadro de «Ir a línea» (tecla l; js/codigo.js).
+templ irLineaDialogo() {
+	<dialog class="dialogo" data-ir-linea aria-labelledby="ir-linea-t">
+		<div class="dialogo-cab">
+			<h2 id="ir-linea-t">Ir a línea</h2>
+			<button type="button" class="boton-icono" data-cerrar-dialogo aria-label="Cerrar">
+				@ui.Icon("x")
+			</button>
+		</div>
+		<form method="dialog" class="ir-linea" data-ir-linea-form novalidate>
+			<label for="ir-linea-n">Línea o tramo, como <span class="mono">120</span> o <span class="mono">10-20</span></label>
+			<input id="ir-linea-n" class="mono" type="text" name="linea" autocomplete="off" spellcheck="false" aria-describedby="ir-linea-error"/>
+			<p id="ir-linea-error" class="ir-linea-error" role="alert" data-ir-linea-error></p>
+			<button type="submit" class="btn btn-primario">Ir</button>
+		</form>
+	</dialog>
+}

@@ -50,3 +50,42 @@ func TestTraspasoLlevaLasEtiquetasPorRuta(t *testing.T) {
 		t.Fatalf("puestas %q, del proyecto %q (la de la regla era %s)", auto, propias, regla)
 	}
 }
+
+// Quien seguía en las discusiones una etiqueta de la organización de origen sigue la copia del proyecto; la que no viaja se
+// deja de seguir.
+func TestTraspasoLlevaLasEtiquetasSeguidasEnDiscusiones(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := e.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"Docs", "Ajena"} {
+		l, err := e.q.CreateLabel(ctx, store.CreateLabelParams{OrgID: e.org.ID, Name: name, Color: "112233"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(`INSERT INTO discussion_follows (project_id, user_id, label_id) VALUES ($1, $2, $3)`, e.proj.ID, e.outsider.ID, l.ID)
+		if name == "Docs" {
+			exec(`INSERT INTO label_applications (label_id, project_id, subject_kind, subject_key, applied_by) VALUES ($1, $2, 'discussion', '1', 'ana')`, l.ID, e.proj.ID)
+		}
+	}
+	otra := e.otraOrgConRol(t, authz.RoleMaintainer)
+	p, err := e.svc.TransferProject(ctx, e.caller(e.owner), e.proj, otra, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mine, all string
+	const names = `SELECT COALESCE(string_agg(l.name, ',' ORDER BY l.name), '') FROM discussion_follows f JOIN labels l ON l.id = f.label_id`
+	if err := e.pool.QueryRow(ctx, names+` AND l.project_id = f.project_id WHERE f.project_id = $1`, p.ID).Scan(&mine); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.pool.QueryRow(ctx, names+` WHERE f.project_id = $1`, p.ID).Scan(&all); err != nil {
+		t.Fatal(err)
+	}
+	if mine != "Docs" || all != "Docs" {
+		t.Fatalf("sigue la del proyecto %q, en total %q", mine, all)
+	}
+}

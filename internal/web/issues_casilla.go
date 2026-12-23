@@ -7,6 +7,7 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Convertir una casilla de la descripción de un issue en sub-issue (docs/diseno/CASILLA-A-SUB-ISSUE.md). El botón lo pinta
@@ -23,7 +24,7 @@ func init() {
 
 // issueTaskConvert: POST issues/{n}/casilla. Campos: n (el número de la casilla) y rev (la revisión de la descripción que se
 // estaba viendo). Pide poder reescribir la descripción y poder abrir un issue.
-func (s *Server) issueTaskConvert(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) issueTaskConvert(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	i, ok := s.issueOf(w, r, ref)
 	if !ok {
@@ -43,7 +44,7 @@ func (s *Server) issueTaskConvert(w http.ResponseWriter, r *http.Request, ref Pr
 		return
 	}
 	// Como al abrir a mano: si el proyecto pide plantilla, sin triaje no se abre uno en blanco.
-	if !perms.Triage && !s.catalogFor(ctx, ref).BlankEnabled {
+	if !perms.Triage && !s.catalogFor(ctx, ref, &u).BlankEnabled {
 		s.issueBack(w, r, ref, i, nil, "issue-sin-plantilla", "descripcion")
 		return
 	}

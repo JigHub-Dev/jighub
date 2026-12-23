@@ -7,9 +7,10 @@ import (
 
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
-func (s *Server) wikiPin(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiPin(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.wikiForm(w, r) {
 		return
 	}

@@ -8,19 +8,20 @@ import (
 
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // «Depende de #N» (internal/proposals/depende.go): el panel de la columna lateral y sus dos formularios.
 
 // loadPropDependencies pone en la vista de qué depende y cuáles la esperan.
-func (s *Server) loadPropDependencies(ctx context.Context, pr proposals.Proposal, vm *PropVM) (err error) {
+func (s *Server) loadPropDependencies(ctx context.Context, pr proposals.Proposal, vm *vbase.PropVM) (err error) {
 	vm.Deps, err = s.props.Dependencies(ctx, pr)
 	return err
 }
 
 // propDepend es POST …/propuestas/{n}/depende (add) y …/depende/quitar. Quién puede lo decide el servicio.
-func (s *Server) propDepend(add bool) func(http.ResponseWriter, *http.Request, ProjectRef, store.User) {
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propDepend(add bool) func(http.ResponseWriter, *http.Request, vbase.ProjectRef, store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 		pr, ok := s.propLoad(w, r, ref)
 		if !ok {
 			return
@@ -59,18 +60,4 @@ func dependencyWhy(unmet []proposals.Dependency) string {
 		names[i] = "#" + strconv.Itoa(d.Number)
 	}
 	return "Depende de " + strings.Join(names, ", ") + ": primero tiene que entrar."
-}
-
-func dependencyState(state string) string {
-	switch state {
-	case proposals.StateMerged:
-		return "ya entró"
-	case proposals.StateClosed:
-		return "cerrada sin unir"
-	case proposals.StateDraft:
-		return "borrador"
-	case proposals.StateReverted:
-		return "entró y se revirtió"
-	}
-	return "abierta"
 }

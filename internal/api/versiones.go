@@ -413,6 +413,11 @@ func (a *API) relPublish(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good || !a.needLand(w, r, c, p, "release", r.PathValue("tag")) || !a.gateBlocked(w, r, c, p) {
 		return
 	}
+	// Con `imported=true` publicar no avisa a nadie: lo pide quien además configura los webhooks.
+	origin, good := a.relOrigin(w, r, c, p)
+	if !good {
+		return
+	}
 	ctx := r.Context()
 	who, err := a.trunkActor(ctx, c)
 	if err != nil {
@@ -422,7 +427,12 @@ func (a *API) relPublish(w http.ResponseWriter, r *http.Request, c caller) {
 	if ps, err := a.rel.Principal(ctx, p); err == nil {
 		a.rel.Refresh(ctx, p, ps.Tip)
 	}
-	rel, err := a.rel.Rels.Publish(ctx, p, cp, who, r.PathValue("tag"))
+	var rel releases.Release
+	if origin != nil {
+		rel, err = a.rel.Rels.PublishImported(ctx, p, cp, who, r.PathValue("tag"), *origin)
+	} else {
+		rel, err = a.rel.Rels.Publish(ctx, p, cp, who, r.PathValue("tag"))
+	}
 	if err != nil {
 		a.failRel(w, err)
 		return
@@ -432,6 +442,33 @@ func (a *API) relPublish(w http.ResponseWriter, r *http.Request, c caller) {
 	j := a.relDetail(ctx, a.base(org, p), p, rel)
 	a.closeMilestoneOnPublish(r, c, p, cp, rel, &j)
 	ok(w, j)
+}
+
+// relOrigin lee de la dirección lo que una versión traía de otra instalación; nil si no es una importada.
+func (a *API) relOrigin(w http.ResponseWriter, r *http.Request, c caller, p store.Project) (*releases.Origin, bool) {
+	q := r.URL.Query()
+	if q.Get("imported") != "true" {
+		return nil, true
+	}
+	if !a.can(r.Context(), c, authz.ProjectSettings, p) {
+		a.deny(w, r, c, authz.ProjectSettings, "release", r.PathValue("tag"))
+		return nil, false
+	}
+	o := &releases.Origin{Latest: q.Get("latest") == "true", Withdrawn: q.Get("withdrawn_reason")}
+	for name, to := range map[string]*time.Time{"created_at": &o.CreatedAt, "published_at": &o.PublishedAt} {
+		v := q.Get(name)
+		if v == "" {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			failDetails(w, http.StatusUnprocessableEntity, "invalid", "`"+name+"` es una fecha en RFC 3339.",
+				campoerr.Dato{Field: name, Expected: "una fecha en RFC 3339"})
+			return nil, false
+		}
+		*to = t
+	}
+	return o, true
 }
 
 type relNotesIn struct {
@@ -903,29 +940,31 @@ type originJSON struct {
 }
 
 type trunkItemJSON struct {
-	Name        string      `json:"name"`
-	Principal   bool        `json:"principal"`
-	Purpose     string      `json:"purpose"`
-	State       string      `json:"state"` // open | closed
-	Tip         uint64      `json:"tip,omitempty"`
-	Green       uint64      `json:"green,omitempty"`
-	GreenFull   uint64      `json:"green_full,omitempty"`
-	Incident    bool        `json:"incident,omitempty"`
-	Origin      *originJSON `json:"origin,omitempty"`
-	Ahead       uint64      `json:"ahead"`  // cambios que faltan por injertar en su origen
-	Behind      uint64      `json:"behind"` // cambios que `principal` ganó desde que nació de él
-	Owner       string      `json:"owner"`
-	OwnerKind   string      `json:"owner_kind"`
-	Keep        bool        `json:"keep"`
-	BusyFolders int         `json:"busy_folders"`
-	CreatedAt   time.Time   `json:"created_at,omitzero"`
-	LastLandAt  time.Time   `json:"last_land_at,omitzero"`
-	ClosesAt    time.Time   `json:"closes_at,omitzero"` // cuándo lo cerrará jig si no entra nada (falta si no se cierra solo o una carpeta trabaja en él)
-	Proposal    int         `json:"proposal,omitempty"`
-	ClosedAt    time.Time   `json:"closed_at,omitzero"`
-	CloseWhy    string      `json:"close_reason,omitempty"`
-	GraftedTo   string      `json:"grafted_to,omitempty"`
-	Grafts      []graftJSON `json:"grafts"` // los que salieron de este tronco y los que entraron a él
+	Name      string      `json:"name"`
+	Principal bool        `json:"principal"`
+	Purpose   string      `json:"purpose"`
+	State     string      `json:"state"` // open | closed
+	Tip       uint64      `json:"tip,omitempty"`
+	Green     uint64      `json:"green,omitempty"`
+	GreenFull uint64      `json:"green_full,omitempty"`
+	Incident  bool        `json:"incident,omitempty"`
+	Origin    *originJSON `json:"origin,omitempty"`
+	Ahead     uint64      `json:"ahead"`  // cambios que faltan por injertar en su origen
+	Behind    uint64      `json:"behind"` // cambios que `principal` ganó desde que nació de él
+	// AheadUnknown: jig no sabe qué falta por injertar (su origen falta o está roto) y `ahead` no dice nada.
+	AheadUnknown bool        `json:"ahead_unknown,omitempty"`
+	Owner        string      `json:"owner"`
+	OwnerKind    string      `json:"owner_kind"`
+	Keep         bool        `json:"keep"`
+	BusyFolders  int         `json:"busy_folders"`
+	CreatedAt    time.Time   `json:"created_at,omitzero"`
+	LastLandAt   time.Time   `json:"last_land_at,omitzero"`
+	ClosesAt     time.Time   `json:"closes_at,omitzero"` // cuándo lo cerrará jig si no entra nada (falta si no se cierra solo o una carpeta trabaja en él)
+	Proposal     int         `json:"proposal,omitempty"`
+	ClosedAt     time.Time   `json:"closed_at,omitzero"`
+	CloseWhy     string      `json:"close_reason,omitempty"`
+	GraftedTo    string      `json:"grafted_to,omitempty"`
+	Grafts       []graftJSON `json:"grafts"` // los que salieron de este tronco y los que entraron a él
 }
 
 func graftView(g trunks.Graft) graftJSON {
@@ -935,7 +974,7 @@ func graftView(g trunks.Graft) graftJSON {
 func trunkView(t trunks.Trunk) trunkItemJSON {
 	j := trunkItemJSON{
 		Name: t.Name, Principal: t.Principal, Purpose: t.Purpose, State: t.State, Tip: t.Tip, Green: t.Green, GreenFull: t.GreenFull, Incident: t.Incident,
-		Ahead: t.Ahead, Behind: t.Behind, Owner: t.OwnerName, OwnerKind: t.OwnerKind, Keep: t.Keep, BusyFolders: t.BusyFolders, CreatedAt: t.CreatedAt,
+		Ahead: t.Ahead, AheadUnknown: t.AheadUnknown, Behind: t.Behind, Owner: t.OwnerName, OwnerKind: t.OwnerKind, Keep: t.Keep, BusyFolders: t.BusyFolders, CreatedAt: t.CreatedAt,
 		LastLandAt: t.LastLandAt, ClosesAt: t.ClosesAt, Proposal: t.Proposal, ClosedAt: t.ClosedAt, CloseWhy: t.CloseWhy, GraftedTo: t.GraftedTo, Grafts: []graftJSON{},
 	}
 	if t.OriginTrunk != "" {

@@ -15,14 +15,16 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
+	"jighub/internal/conv"
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 	"jighub/internal/udiff"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Renombrar, mover, duplicar y eliminar archivos y carpetas, el permiso de ejecución de un archivo, y «Nueva carpeta» (docs/CODIGO.md, «Gestión de archivos y carpetas»). No hay otro
@@ -32,33 +34,15 @@ import (
 // El formulario guarda el @N con que se abrió y la huella de la lista de archivos que se enseñó (ruta, hash, ejecutable y tamaño). Antes
 // de escribir se vuelve a listar en la punta: si algo apareció, cambió o desapareció, no se toca nada y se dice qué rutas.
 
-// Los topes de cada caso son los de la subida (uploadLimits, que sale de lo que anuncia jigd). Aquí solo hasta dónde se recorre una
-// carpeta y cuánto se mueve como mucho, porque lo que se mueve pasa por memoria. Eliminar un archivo es una entrada; moverlo, dos.
-const (
-	webLandMaxEntries = jigd.UploadFiles
-	gestionMoveMax    = 32 << 20
-	gestionListMax    = 50 // rutas que se enseñan en una lista
-	gestionReads      = 8  // lecturas a jig a la vez
-	gestionReadTime   = 20 * time.Second
-)
-
-// gestionFile es un archivo de lo que se mueve, se duplica o se elimina.
-type gestionFile struct {
-	Path string
-	Hash string
-	Size int64
-	Exec bool
-}
-
 // gestionSnap es un archivo o una carpeta tal como está en un @N.
 type gestionSnap struct {
 	Exists  bool
 	Dir     bool
 	Count   int // archivos (en una carpeta, todos los de dentro)
 	Size    int64
-	Files   []gestionFile // ordenados por ruta; vacío si TooMany
-	Link    string        // el primer enlace simbólico que hay
-	TooMany bool          // pasa de webLandMaxEntries: no se recorrió
+	Files   []vcodigo.GestionFile // ordenados por ruta; vacío si TooMany
+	Link    string                // el primer enlace simbólico que hay
+	TooMany bool                  // pasa de webLandMaxEntries: no se recorrió
 }
 
 // Stamp es la huella de la lista de archivos.
@@ -76,8 +60,8 @@ func jigAbsent(err error) bool {
 	return jigd.IsNotFound(err) || errors.As(err, &je) && je.Code == "InvalidArgument"
 }
 
-func (g *gestionSnap) add(e jigd.TreeEntry) {
-	f := gestionFile{Path: e.Path, Size: e.Size, Exec: modeExec(e.Mode)}
+func (g *gestionSnap) Add(e jigd.TreeEntry) {
+	f := vcodigo.GestionFile{Path: e.Path, Size: e.Size, Exec: vcodigo.ModeExec(e.Mode)}
 	if e.Hash != nil {
 		f.Hash = *e.Hash
 	}
@@ -90,9 +74,9 @@ func (g *gestionSnap) add(e jigd.TreeEntry) {
 
 // gestionSnapshot lee en @tx el archivo o la carpeta de rel con `tree`, que da hash, modo y tamaño sin leer el contenido.
 func (s *Server) gestionSnapshot(ctx context.Context, project string, tx uint64, rel string) (gestionSnap, error) {
-	ctx, cancel := context.WithTimeout(ctx, gestionReadTime)
+	ctx, cancel := context.WithTimeout(ctx, vcodigo.GestionReadTime)
 	defer cancel()
-	parent, err := s.jd.Tree(ctx, project, tx, parentDir(rel))
+	parent, err := s.jd.Tree(ctx, project, tx, vcodigo.ParentDir(rel))
 	if err != nil {
 		if jigAbsent(err) {
 			return gestionSnap{}, nil
@@ -107,11 +91,11 @@ func (s *Server) gestionSnapshot(ctx context.Context, project string, tx uint64,
 	e.Path = rel
 	g := gestionSnap{Exists: true, Dir: e.Kind == "dir"}
 	if !g.Dir {
-		g.add(e)
+		g.Add(e)
 		g.Count = 1
 		return g, nil
 	}
-	if e.Files > webLandMaxEntries {
+	if e.Files > vcodigo.WebLandMaxEntries {
 		g.TooMany, g.Count, g.Size = true, e.Files, e.Size
 		return g, nil
 	}
@@ -130,16 +114,16 @@ func (s *Server) gestionSnapshot(ctx context.Context, project string, tx uint64,
 					next = append(next, c.Path)
 					continue
 				}
-				g.add(c)
+				g.Add(c)
 			}
 		}
-		if len(g.Files) > webLandMaxEntries {
+		if len(g.Files) > vcodigo.WebLandMaxEntries {
 			g.TooMany, g.Count, g.Size, g.Files = true, max(e.Files, len(g.Files)), max(e.Size, g.Size), nil
 			return g, nil
 		}
 		level = next
 	}
-	slices.SortFunc(g.Files, func(a, b gestionFile) int { return strings.Compare(a.Path, b.Path) })
+	slices.SortFunc(g.Files, func(a, b vcodigo.GestionFile) int { return strings.Compare(a.Path, b.Path) })
 	g.Count = len(g.Files)
 	return g, nil
 }
@@ -151,7 +135,7 @@ func parallel(n int, f func(i int) error) error {
 		once  sync.Once
 		first error
 	)
-	sem := make(chan struct{}, gestionReads)
+	sem := make(chan struct{}, vcodigo.GestionReads)
 	for i := range n {
 		wg.Add(1)
 		sem <- struct{}{}
@@ -230,16 +214,13 @@ func gestionDest(raw, orig string) (string, error) {
 	if len(raw) > 1 && strings.HasSuffix(raw, "/") {
 		raw += path.Base(orig)
 	}
-	return checkEditPath(raw)
+	return vcodigo.CheckEditPath(raw)
 }
 
-// movedTo es la ruta nueva de un archivo cuando orig pasa a ser dest.
-func movedTo(file, orig, dest string) string { return dest + strings.TrimPrefix(file, orig) }
-
 // gestionTope dice por qué la web no puede hacer esto de una vez; vacío si puede. Se enseña antes del formulario.
-func gestionTope(g gestionSnap, rel string, move, copyIt, direct bool, l UploadLimits) string {
+func gestionTope(g gestionSnap, rel string, move, copyIt, direct bool, l vcodigo.UploadLimits) string {
 	maxEntries, per, verb := l.Files, 1, "eliminan"
-	maxBytes := min(l.Bytes, gestionMoveMax)
+	maxBytes := min(l.Bytes, vcodigo.GestionMoveMax)
 	switch {
 	case copyIt:
 		verb = "duplican"
@@ -256,7 +237,7 @@ func gestionTope(g gestionSnap, rel string, move, copyIt, direct bool, l UploadL
 		if g.Dir {
 			how = "Hazlo por partes o con jig."
 		}
-		return fmt.Sprintf("«%s» pesa %s y por la web se %s hasta %d MiB de una vez. %s", rel, humanSize(g.Size), verb, maxBytes>>20, how)
+		return fmt.Sprintf("«%s» pesa %s y por la web se %s hasta %d MiB de una vez. %s", rel, vbase.HumanSize(g.Size), verb, maxBytes>>20, how)
 	}
 	if !direct {
 		for _, f := range g.Files {
@@ -269,7 +250,7 @@ func gestionTope(g gestionSnap, rel string, move, copyIt, direct bool, l UploadL
 }
 
 // chmodTope dice por qué la web no puede cambiar el permiso de rel; vacío si puede. jig pide el contenido entero para cambiarlo.
-func chmodTope(g gestionSnap, rel string, direct bool, l UploadLimits) string {
+func chmodTope(g gestionSnap, rel string, direct bool, l vcodigo.UploadLimits) string {
 	if g.Dir {
 		return fmt.Sprintf("«%s» es una carpeta: el permiso de ejecución es de un archivo.", rel)
 	}
@@ -278,214 +259,50 @@ func chmodTope(g gestionSnap, rel string, direct bool, l UploadLimits) string {
 
 // ---------- el formulario y la página ----------
 
-type gestionForm struct {
-	Base                             uint64
-	Stamp, Orig, Dest, Motive, Notes string
-	Mass                             bool // confirma el borrado masivo que jig frenó
-	Copy                             bool // duplicar: lo dice la ruta de la página, no el formulario
-	Chmod, Exec                      bool // cambiar el permiso de ejecución, y cómo quedaría (sale de lo que hay)
-}
-
-// fits dice si el formulario se puede volver a pintar: toda página de error repite lo escrito, y el cuerpo admite
-// megas. Una huella que no mide lo que una huella se descarta.
-func (f *gestionForm) fits() bool {
-	if len(f.Stamp) != sha256.Size*2 {
-		f.Stamp = ""
-	}
-	return len(f.Orig)+len(f.Dest)+len(f.Motive)+len(f.Notes) <= editFieldsMax
-}
-
-func readGestionForm(r *http.Request) gestionForm {
+func readGestionForm(r *http.Request) vcodigo.GestionForm {
 	v := r.PostFormValue
 	base, _ := strconv.ParseUint(strings.TrimSpace(v("base")), 10, 64)
-	return gestionForm{
+	return vcodigo.GestionForm{
 		Base: base, Stamp: strings.TrimSpace(v("huella")), Orig: strings.TrimSpace(v("ruta_orig")), Dest: strings.TrimSpace(v("ruta")),
-		Motive: strings.TrimSpace(v("motivo")), Notes: strings.TrimSpace(toLF(v("notas"))), Mass: v("masivo") == "1",
+		Motive: strings.TrimSpace(v("motivo")), Notes: strings.TrimSpace(vbase.ToLF(v("notas"))), Mass: v("masivo") == "1",
 	}
 }
 
-// GestionConflict es lo que cambió entre lo que se enseñó (@Base) y la punta (@Tip).
-type GestionConflict struct {
-	Base, Tip               uint64
-	Added, Changed, Removed []string
-}
-
-// GestionMass es el freno de borrado masivo de jig.
-type GestionMass struct {
-	Lost, Total int
-}
-
-func (m *GestionMass) Error() string { return "jig frenó un borrado masivo" }
-
-// GestionVM es la página de renombrar, mover o eliminar.
-type GestionVM struct {
-	Page
-	RefBase string
-	Move    bool // hay ruta nueva: mover o duplicar
-	Copy    bool // duplicar: el original se queda
-	Chmod   bool // cambiar el permiso de ejecución de un archivo
-	Exec    bool // el archivo es ejecutable ahora
-	Direct  bool
-	Limits  UploadLimits // los mismos que los de una subida
-	Dir     bool
-	Tip     uint64
-	Form    gestionForm
-	Count   int
-	Size    int64
-	Paths   []string // los primeros archivos de una carpeta
-	More    int
-	// «Ver qué cambia»: cómo quedaría cada ruta, con todo comprobado y sin escribir nada.
-	Preview     []GestionPaso
-	PreviewMore int
-	Blocked     string // por qué la web no puede hacerlo
-	Alert       string
-	Zone        *ZoneNote
-	ZoneUnsure  string // no se pudo saber de alguna ruta: se trata como si hubiera zona
-	Config      bool   // toca jig.toml
-	// Lo que gestionRender pregunta por zonas (gestionFill): solo cuando hay página que pintar, no al guardar.
-	zoneProject store.Project
-	zonePaths   []string
-	zoneUnread  bool // la carpeta es tan grande que no se recorrió
-	Conflict    *GestionConflict
-	Mass        *GestionMass
-	Gone        bool // ya no está en el tronco
-	CancelHref  string
-}
-
-// GestionPaso es un archivo antes y después.
-type GestionPaso struct{ From, To string }
-
 // gestionPasos son los primeros gestionListMax archivos de g con la ruta en que quedarían, y cuántos más hay.
-func gestionPasos(g gestionSnap, rel, dest string) (out []GestionPaso, more int) {
-	for _, f := range g.Files[:min(len(g.Files), gestionListMax)] {
-		out = append(out, GestionPaso{From: f.Path, To: movedTo(f.Path, rel, dest)})
+func gestionPasos(g gestionSnap, rel, dest string) (out []vcodigo.GestionPaso, more int) {
+	for _, f := range g.Files[:min(len(g.Files), vcodigo.GestionListMax)] {
+		out = append(out, vcodigo.GestionPaso{From: f.Path, To: vcodigo.MovedTo(f.Path, rel, dest)})
 	}
 	return out, g.Count - len(out)
 }
 
-// ArrowWord es lo que se lee en la vista previa entre la ruta de antes y la nueva.
-func (vm GestionVM) ArrowWord() string {
-	if vm.Copy {
-		return "se copia en"
-	}
-	return "pasa a"
-}
-
-// Mode es el permiso como se dice en pantalla.
-func (GestionVM) Mode(exec bool) string {
-	if exec {
-		return "ejecutable (100755)"
-	}
-	return "no ejecutable (100644)"
-}
-
-func (vm GestionVM) Action() string {
-	if vm.Chmod {
-		return vm.RefBase + "/permiso"
-	}
-	if vm.Copy {
-		return vm.RefBase + "/duplicar"
-	}
-	if vm.Move {
-		return vm.RefBase + "/mover"
-	}
-	return vm.RefBase + "/eliminar"
-}
-
-func (vm GestionVM) Heading() string {
-	name := path.Base(vm.Form.Orig)
-	if vm.Dir {
-		name = "la carpeta " + name
-	}
-	if vm.Chmod {
-		return "Permiso de ejecución de " + name
-	}
-	if vm.Copy {
-		return "Duplicar " + name
-	}
-	if vm.Move {
-		return "Renombrar o mover " + name
-	}
-	return "Eliminar " + name
-}
-
-func (vm GestionVM) Intro() string {
-	switch {
-	case vm.Direct && vm.Chmod:
-		return "Entra al tronco como un cambio nuevo a nombre de tu cuenta. El contenido no cambia, solo el permiso."
-	case vm.Direct && vm.Copy:
-		return "La copia entra al tronco como un cambio nuevo a nombre de tu cuenta. El original no se toca."
-	case vm.Direct && vm.Move:
-		return "Entra al tronco como un cambio nuevo a nombre de tu cuenta. El contenido no cambia, solo la ruta."
-	case vm.Direct:
-		return "Entra al tronco como un cambio nuevo. Lo eliminado sigue en la historia: puedes verlo en un @N anterior."
-	}
-	return "Aquí no entras directo al tronco: se crea una propuesta que un miembro del proyecto tiene que unir."
-}
-
-func (vm GestionVM) Button() string {
-	switch {
-	case vm.Chmod && !vm.Direct:
-		return "Proponer el cambio"
-	case vm.Chmod && vm.Exec:
-		return "Quitar el permiso"
-	case vm.Chmod:
-		return "Hacer ejecutable"
-	case !vm.Direct && vm.Copy:
-		return "Proponer la copia"
-	case vm.Copy:
-		return "Duplicar"
-	case !vm.Direct && vm.Move:
-		return "Proponer el cambio"
-	case !vm.Direct:
-		return "Proponer eliminarlo"
-	case vm.Move:
-		return "Renombrar o mover"
-	case vm.Dir:
-		return "Eliminar la carpeta"
-	}
-	return "Eliminar el archivo"
-}
-
-func (vm GestionVM) MotiveLabel() string {
-	if vm.Direct {
-		return "Motivo del cambio"
-	}
-	return "Título de la propuesta"
-}
-
-// Affected es el titular de la lista: cuántos archivos toca.
-func (vm GestionVM) Affected() string {
-	return "Toca " + plural(vm.Count, "archivo", "archivos") + " (" + humanSize(vm.Size) + ")"
-}
-
 // gestionKind es lo que hace cada página: su tramo de la ruta y cómo se llama en las migas.
 var gestionKind = map[string]struct {
-	label               string
+	Label               string `json:"-"`
 	move, copyIt, chmod bool
 }{
-	"duplicar": {label: "Duplicar", move: true, copyIt: true},
-	"eliminar": {label: "Eliminar"},
-	"mover":    {label: "Renombrar o mover", move: true},
-	"permiso":  {label: "Permiso de ejecución", chmod: true},
+	"duplicar": {Label: "Duplicar", move: true, copyIt: true},
+	"eliminar": {Label: "Eliminar"},
+	"mover":    {Label: "Renombrar o mover", move: true},
+	"permiso":  {Label: "Permiso de ejecución", chmod: true},
 }
 
-func (s *Server) gestionVM(ctx context.Context, ref ProjectRef, u *store.User, kind, rel string) (GestionVM, error) {
+func (s *Server) gestionVM(ctx context.Context, ref vbase.ProjectRef, u *store.User, kind, rel string) (vcodigo.GestionVM, error) {
 	k := gestionKind[kind]
-	label := k.label
+	label := k.Label
 	ev, err := s.editPage(ctx, ref, u, rel, label)
 	if err != nil {
-		return GestionVM{}, err
+		return vcodigo.GestionVM{}, err
 	}
 	limits, err := s.uploadLimits(ctx, ev.Direct)
 	if err != nil {
-		return GestionVM{}, err
+		return vcodigo.GestionVM{}, err
 	}
-	return GestionVM{Page: ev.Page, RefBase: ref.Base(), Move: k.move, Copy: k.copyIt, Chmod: k.chmod, Direct: ev.Direct, Limits: limits, Tip: ev.Tip, CancelHref: ev.CancelHref}, nil
+	return vcodigo.GestionVM{Page: ev.Page, RefBase: ref.Base(), Move: k.move, Copy: k.copyIt, Chmod: k.chmod, Direct: ev.Direct, Limits: limits, Tip: ev.Tip, CancelHref: ev.CancelHref}, nil
 }
 
 // gestionFill llena la página con lo que hay en g.
-func (s *Server) gestionFill(ctx context.Context, ref ProjectRef, vm *GestionVM, g gestionSnap) {
+func (s *Server) gestionFill(ctx context.Context, ref vbase.ProjectRef, vm *vcodigo.GestionVM, g gestionSnap) {
 	rel := vm.Form.Orig
 	vm.Dir, vm.Count, vm.Size = g.Dir, g.Count, g.Size
 	var touched []string
@@ -498,7 +315,7 @@ func (s *Server) gestionFill(ctx context.Context, ref ProjectRef, vm *GestionVM,
 		touched = append(touched, dest)
 	}
 	if g.Dir {
-		for _, f := range g.Files[:min(len(g.Files), gestionListMax)] {
+		for _, f := range g.Files[:min(len(g.Files), vcodigo.GestionListMax)] {
 			vm.Paths = append(vm.Paths, f.Path)
 		}
 		vm.More = g.Count - len(vm.Paths)
@@ -507,11 +324,11 @@ func (s *Server) gestionFill(ctx context.Context, ref ProjectRef, vm *GestionVM,
 				touched = append(touched, f.Path)
 			}
 			if vm.Move && moved {
-				touched = append(touched, movedTo(f.Path, rel, dest))
+				touched = append(touched, vcodigo.MovedTo(f.Path, rel, dest))
 			}
 		}
 	}
-	l := codeLinks{Base: ref.Base(), Tx: vm.Tip, AtTip: true}
+	l := vbase.CodeLinks{Base: ref.Base(), Tx: vm.Tip, AtTip: true}
 	if g.Dir {
 		vm.CancelHref = l.Tree(rel)
 	}
@@ -520,25 +337,25 @@ func (s *Server) gestionFill(ctx context.Context, ref ProjectRef, vm *GestionVM,
 		vm.Exec = len(g.Files) == 1 && g.Files[0].Exec
 		vm.Blocked = chmodTope(g, rel, vm.Direct, vm.Limits)
 	}
-	vm.zoneProject, vm.zonePaths, vm.zoneUnread = ref.Project, touched, g.TooMany
-	vm.Config = vm.Form.Dest == "jig.toml" || !vm.Copy && slices.ContainsFunc(g.Files, func(f gestionFile) bool { return f.Path == "jig.toml" })
+	vm.ZoneProject, vm.ZonePaths, vm.ZoneUnread = ref.Project, touched, g.TooMany
+	vm.Config = vm.Form.Dest == "jig.toml" || !vm.Copy && slices.ContainsFunc(g.Files, func(f vcodigo.GestionFile) bool { return f.Path == "jig.toml" })
 }
 
-func (s *Server) gestionRender(w http.ResponseWriter, r *http.Request, vm GestionVM, status int, msg string) {
+func (s *Server) gestionRender(w http.ResponseWriter, r *http.Request, vm vcodigo.GestionVM, status int, msg string) {
 	vm.Alert = msg
 	s.gestionZones(r.Context(), &vm)
-	s.render(w, r, status, gestionPage(vm))
+	s.render(w, r, status, vcodigo.GestionPage(vm))
 }
 
 // gestionZones pone en la página las zonas de todo lo que toca, o el aviso de que no se pudo saber.
-func (s *Server) gestionZones(ctx context.Context, vm *GestionVM) {
-	if vm.zonePaths == nil {
+func (s *Server) gestionZones(ctx context.Context, vm *vcodigo.GestionVM) {
+	if vm.ZonePaths == nil {
 		return
 	}
-	zones := s.askZones(ctx, vm.zoneProject, vm.zonePaths, zoneAskTime)
+	zones := s.askZones(ctx, vm.ZoneProject, vm.ZonePaths, zoneAskTime)
 	vm.Zone, vm.ZoneUnsure = zones.Union(), zones.Unsure("lo que toca")
-	if vm.zoneUnread {
-		if pol, err := s.zonePolicy(ctx, vm.zoneProject); err != nil || pol.Enabled && len(pol.Zones) > 0 {
+	if vm.ZoneUnread {
+		if pol, err := s.zonePolicy(ctx, vm.ZoneProject); err != nil || pol.Enabled && len(pol.Zones) > 0 {
 			vm.ZoneUnsure = unsureZoneText("lo que toca", "la carpeta tiene demasiados archivos para mirarlos")
 		}
 	}
@@ -564,20 +381,20 @@ func copyName(rel string, dir bool) string {
 	return strings.TrimSuffix(rel, ext) + "-copia" + ext
 }
 
-func (s *Server) gestionShow(kind string) func(http.ResponseWriter, *http.Request, ProjectRef, *store.User) {
+func (s *Server) gestionShow(kind string) func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User) {
 	k := gestionKind[kind]
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 		if !s.editGate(w, r, ref, u) {
 			return
 		}
 		ctx := r.Context()
-		rel, err := checkEditPath(strings.TrimSuffix(r.PathValue("path"), "/"))
+		rel, err := vcodigo.CheckEditPath(strings.TrimSuffix(r.PathValue("path"), "/"))
 		if err != nil {
 			s.fail(w, r, http.StatusNotFound, "Esa ruta no es válida", "La raíz del proyecto no se mueve, duplica ni elimina; elige un archivo o una carpeta.") // tampoco tiene permiso
 			return
 		}
 		if _, view := s.edicion.limiters(); !view.allow(u.ID.String()) {
-			s.fail(w, r, http.StatusTooManyRequests, "Demasiadas páginas seguidas", overRate(w, r, view, u.ID.String(), editViews))
+			s.fail(w, r, http.StatusTooManyRequests, "Demasiadas páginas seguidas", overRate(w, r, view, u.ID.String(), vcodigo.EditViews))
 			return
 		}
 		tip, err := s.editTip(ctx, ref.Project)
@@ -599,7 +416,7 @@ func (s *Server) gestionShow(kind string) func(http.ResponseWriter, *http.Reques
 			s.jigdFail(w, r, err)
 			return
 		}
-		vm.Form = gestionForm{Base: tip, Stamp: g.Stamp(), Orig: rel, Dest: rel, Copy: k.copyIt, Chmod: k.chmod}
+		vm.Form = vcodigo.GestionForm{Base: tip, Stamp: g.Stamp(), Orig: rel, Dest: rel, Copy: k.copyIt, Chmod: k.chmod}
 		switch {
 		case k.copyIt:
 			vm.Form.Dest = copyName(rel, g.Dir)
@@ -616,15 +433,15 @@ func (s *Server) gestionShow(kind string) func(http.ResponseWriter, *http.Reques
 func (s *Server) gestionPost(kind string) writeFn {
 	k := gestionKind[kind]
 	move, copyIt := k.move, k.copyIt
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 		ctx := r.Context()
 		f := readGestionForm(r)
 		f.Copy, f.Chmod = copyIt, k.chmod
-		if !f.fits() {
+		if !f.Fits() {
 			s.fail(w, r, http.StatusRequestEntityTooLarge, "El cambio es demasiado grande", "La ruta, el motivo y las notas son demasiado largos. Vuelve atrás: tu texto sigue en el formulario.")
 			return
 		}
-		rel, err := checkEditPath(f.Orig)
+		rel, err := vcodigo.CheckEditPath(f.Orig)
 		if err != nil || rel != f.Orig {
 			s.fail(w, r, http.StatusBadRequest, "Falta el archivo", "El formulario no dice sobre qué archivo o carpeta es: ábrelo desde su página.")
 			return
@@ -640,9 +457,9 @@ func (s *Server) gestionPost(kind string) writeFn {
 		vm.Form = f
 		look := move && r.PostFormValue("accion") == "ver" // solo mirar qué cambiaría: cuenta como una página
 		lim, view := s.edicion.limiters()
-		what := editSaves
+		what := vcodigo.EditSaves
 		if look {
-			lim, what = view, editViews
+			lim, what = view, vcodigo.EditViews
 		}
 		if !lim.allow(u.ID.String()) {
 			obs.CountRateLimited(obs.LimiterEdicion)
@@ -724,8 +541,8 @@ func (s *Server) gestionPost(kind string) writeFn {
 				return
 			}
 			for _, file := range cur.Files {
-				to := movedTo(file.Path, rel, dest)
-				_, err := checkEditPath(to)
+				to := vcodigo.MovedTo(file.Path, rel, dest)
+				_, err := vcodigo.CheckEditPath(to)
 				if err == nil && udiff.BlockedName(to) { // claves y contraseñas: jig no las deja entrar
 					err = errors.New(udiff.BlockedWhy(to))
 				}
@@ -760,12 +577,14 @@ func (s *Server) gestionPost(kind string) writeFn {
 		}
 		if err != nil {
 			var (
-				mass *GestionMass
-				ee   *editErr
+				mass *vcodigo.GestionMass
+				ee   *vcodigo.EditErr
 				ue   *proposals.Error
 				mem  *tope.MemoryError
 			)
 			switch {
+			case conv.IsHeld(err): // primera contribución (primeras.go)
+				s.gestionRender(w, r, vm, http.StatusConflict, heldMessage(err))
 			case errors.As(err, &mem): // sin sitio en la memoria: el formulario vuelve con lo escrito
 				mem.SetHeader(w.Header())
 				s.gestionRender(w, r, vm, mem.Status(), mem.UserMessage()+" Lo que escribiste sigue aquí.")
@@ -781,7 +600,7 @@ func (s *Server) gestionPost(kind string) writeFn {
 				if errors.As(err, &je) && je.Code == "Conflict" { // alguien entró algo entre la comprobación y el `land`
 					if tip, terr := s.editTip(ctx, ref.Project); terr == nil {
 						if now, serr := s.gestionSnapshot(ctx, project, tip, rel); serr == nil && (!now.Exists || now.Stamp() != f.Stamp) {
-							vm.Tip, vm.Zone, vm.Paths, vm.zonePaths = tip, nil, nil, nil
+							vm.Tip, vm.Zone, vm.Paths, vm.ZonePaths = tip, nil, nil, nil
 							s.gestionConflict(w, r, ref, vm, base, now, tip)
 							return
 						}
@@ -802,10 +621,10 @@ func (s *Server) gestionPost(kind string) writeFn {
 
 // gestionConflict no escribe nada: dice qué rutas aparecieron, cambiaron o desaparecieron y deja el formulario con el destino y el
 // motivo escritos, ya sobre la punta, para confirmar otra vez.
-func (s *Server) gestionConflict(w http.ResponseWriter, r *http.Request, ref ProjectRef, vm GestionVM, base, cur gestionSnap, tip uint64) {
-	c := &GestionConflict{Base: vm.Form.Base, Tip: tip}
+func (s *Server) gestionConflict(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, vm vcodigo.GestionVM, base, cur gestionSnap, tip uint64) {
+	c := &vcodigo.GestionConflict{Base: vm.Form.Base, Tip: tip}
 	if !cur.TooMany {
-		before := map[string]gestionFile{}
+		before := map[string]vcodigo.GestionFile{}
 		for _, f := range base.Files {
 			before[f.Path] = f
 		}
@@ -828,7 +647,7 @@ func (s *Server) gestionConflict(w http.ResponseWriter, r *http.Request, ref Pro
 	vm.Form.Base, vm.Form.Stamp = tip, cur.Stamp()
 	if !cur.Exists || cur.Dir != base.Dir {
 		vm.Gone, vm.Dir = true, base.Dir
-		vm.CancelHref = codeLinks{Base: ref.Base(), Tx: tip, AtTip: true}.Tree("")
+		vm.CancelHref = vbase.CodeLinks{Base: ref.Base(), Tx: tip, AtTip: true}.Tree("")
 	} else {
 		s.gestionFill(r.Context(), ref, &vm, cur)
 	}
@@ -836,57 +655,20 @@ func (s *Server) gestionConflict(w http.ResponseWriter, r *http.Request, ref Pro
 }
 
 // gestionContents lee en @tx el contenido de cada archivo que se mueve.
-func (s *Server) gestionContents(ctx context.Context, project string, tx uint64, files []gestionFile) ([][]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, gestionReadTime)
+func (s *Server) gestionContents(ctx context.Context, project string, tx uint64, files []vcodigo.GestionFile) ([][]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, vcodigo.GestionReadTime)
 	defer cancel()
 	out := make([][]byte, len(files))
 	err := parallel(len(files), func(i int) (err error) {
-		out[i], _, err = s.jd.ReadFile(ctx, project, tx, files[i].Path, gestionMoveMax)
+		out[i], _, err = s.jd.ReadFile(ctx, project, tx, files[i].Path, vcodigo.GestionMoveMax)
 		return err
 	})
 	return out, err
 }
 
-func gestionVerb(rel, dest string) string {
-	if parentDir(rel) == parentDir(dest) {
-		return "Renombrar"
-	}
-	return "Mover"
-}
-
-// gestionWhat es la frase de la operación: la tarea que queda en jig.
-func gestionWhat(rel, dest string, dir bool) string {
-	name := rel
-	if dir {
-		name = "la carpeta " + rel
-	}
-	if dest == "" {
-		return "Eliminar " + name
-	}
-	return gestionVerb(rel, dest) + " " + name + " a " + dest
-}
-
-// what es la frase de la operación del formulario: la tarea que queda en jig.
-func (f gestionForm) what(dest string, dir bool) string {
-	switch {
-	case f.Chmod && f.Exec:
-		return "Hacer ejecutable " + f.Orig
-	case f.Chmod:
-		return "Quitar el permiso de ejecución a " + f.Orig
-	}
-	if !f.Copy {
-		return gestionWhat(f.Orig, dest, dir)
-	}
-	name := f.Orig
-	if dir {
-		name = "la carpeta " + name
-	}
-	return "Duplicar " + name + " en " + dest
-}
-
 // gestionLand hace el cambio en el tronco: un solo `land` con las rutas viejas borradas (salvo al duplicar) y, si hay ruta
 // nueva, las nuevas escritas con el contenido y el bit de ejecución que tenían en @at.
-func (s *Server) gestionLand(ctx context.Context, p store.Project, u store.User, f gestionForm, at uint64, dest string, g gestionSnap) (editOutcome, error) {
+func (s *Server) gestionLand(ctx context.Context, p store.Project, u store.User, f vcodigo.GestionForm, at uint64, dest string, g gestionSnap) (editOutcome, error) {
 	writes := dest != "" || f.Chmod
 	if writes { // al mover se carga todo el contenido; al borrar, nada
 		held, release, err := tope.Heavy.Reserve(ctx, moveMemory(g))
@@ -909,7 +691,7 @@ func (s *Server) gestionLand(ctx context.Context, p store.Project, u store.User,
 			return editOutcome{}, err
 		}
 		for i, file := range g.Files {
-			to, exec := f.written(file, dest)
+			to, exec := f.Written(file, dest)
 			files = append(files, jigd.LandFile{Path: to, Content: content[i], Exec: exec})
 		}
 	}
@@ -917,7 +699,7 @@ func (s *Server) gestionLand(ctx context.Context, p store.Project, u store.User,
 	ctx, cancel := jigd.Uncut(ctx) // desde aquí jig puede entrar el cambio aunque se cierre la pestaña
 	defer cancel()
 	landed, err := s.jd.Land(ctx, jigd.LandInput{Project: p.JigdProject, Base: at, IfUnchangedSince: at, Files: files, AllowMassDelete: f.Mass,
-		Task: f.what(dest, g.Dir) + " desde la web", Agent: agent, Human: human, Motive: f.Motive, Notes: editNotes(editForm{Notes: f.Notes})})
+		Task: f.What(dest, g.Dir) + " desde la web", Agent: agent, Human: human, Motive: f.Motive, Notes: editNotes(editForm{Notes: f.Notes})})
 	if err != nil {
 		var je *jigd.Error
 		var d struct {
@@ -928,7 +710,7 @@ func (s *Server) gestionLand(ctx context.Context, p store.Project, u store.User,
 		if errors.As(err, &je) && json.Unmarshal(je.Details, &d) == nil {
 			switch d.Reason {
 			case "mass_delete":
-				return editOutcome{}, &GestionMass{Lost: d.Lost, Total: d.BaseFiles}
+				return editOutcome{}, &vcodigo.GestionMass{Lost: d.Lost, Total: d.BaseFiles}
 			case "too_large": // un jig sin `blob_put` no recibe un binario que en base64 pasa de la petición
 				return editOutcome{}, editFail(http.StatusUnprocessableEntity, "Pesa demasiado para moverlo de una vez por la web. No se guardó nada: hazlo por partes o con jig.")
 			}
@@ -945,16 +727,8 @@ func (s *Server) gestionLand(ctx context.Context, p store.Project, u store.User,
 	return editOutcome{Tx: landed.Tx, SinCheck: landed.CheckSkipped}, nil
 }
 
-// written es la ruta y el permiso con que queda un archivo que se escribe: en la ruta nueva o, al cambiar el permiso, en la suya.
-func (f gestionForm) written(file gestionFile, dest string) (string, bool) {
-	if f.Chmod {
-		return file.Path, f.Exec
-	}
-	return movedTo(file.Path, f.Orig, dest), file.Exec
-}
-
 // gestionPropose crea la propuesta con las mismas rutas, sobre el @N que se enseñó.
-func (s *Server) gestionPropose(ctx context.Context, p store.Project, u store.User, f gestionForm, dest string, g gestionSnap) (editOutcome, error) {
+func (s *Server) gestionPropose(ctx context.Context, p store.Project, u store.User, f vcodigo.GestionForm, dest string, g gestionSnap) (editOutcome, error) {
 	writes := dest != "" || f.Chmod
 	if writes { // al mover se carga todo el contenido; al borrar, nada
 		held, release, err := tope.Heavy.Reserve(ctx, moveMemory(g))
@@ -977,7 +751,7 @@ func (s *Server) gestionPropose(ctx context.Context, p store.Project, u store.Us
 			files = append(files, proposals.FileInput{Path: file.Path, Delete: true})
 		}
 		if writes {
-			to, exec := f.written(file, dest)
+			to, exec := f.Written(file, dest)
 			files = append(files, proposals.FileInput{Path: to, Content: content[i], Executable: exec, SetMode: f.Chmod})
 		}
 	}
@@ -988,19 +762,19 @@ func (s *Server) gestionPropose(ctx context.Context, p store.Project, u store.Us
 	return editOutcome{Proposal: pr.Number}, nil
 }
 
-func (s *Server) gestionDone(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, f gestionForm, dest string, g gestionSnap, out editOutcome) {
+func (s *Server) gestionDone(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, f vcodigo.GestionForm, dest string, g gestionSnap, out editOutcome) {
 	rel := f.Orig
-	c := webChange{Action: "code.delete", What: f.what(dest, g.Dir), Flash: "edit-borrado", Back: parentDir(rel),
+	c := webChange{Action: "code.delete", What: f.What(dest, g.Dir), Flash: "edit-borrado", Back: vcodigo.ParentDir(rel),
 		Detail: map[string]any{"path": rel, "files": g.Count}}
 	if dest != "" {
-		c.Action, c.Flash, c.Back = "code.rename", "edit-entro", parentDir(dest)
+		c.Action, c.Flash, c.Back = "code.rename", "edit-entro", vcodigo.ParentDir(dest)
 		c.Detail = map[string]any{"path": dest, "from": rel, "files": g.Count}
 	}
 	switch {
 	case f.Copy:
 		c.Action = "code.copy"
 	case f.Chmod:
-		c.Action, c.Flash, c.Back = "code.mode", "edit-entro", parentDir(rel)
+		c.Action, c.Flash, c.Back = "code.mode", "edit-entro", vcodigo.ParentDir(rel)
 		c.Detail = map[string]any{"path": rel, "executable": f.Exec}
 	}
 	if g.Dir {
@@ -1011,26 +785,14 @@ func (s *Server) gestionDone(w http.ResponseWriter, r *http.Request, ref Project
 
 // ---------- nueva carpeta ----------
 
-// NewFolderVM es la página de «Nueva carpeta». No escribe nada: jig no guarda carpetas vacías, así que pide la carpeta y su primer
-// archivo y abre el editor.
-type NewFolderVM struct {
-	Page
-	Dir        string // la carpeta donde se crea ("" es la raíz)
-	Folder     string
-	File       string
-	Alert      string
-	Action     string
-	CancelHref string
-}
-
-func (s *Server) newFolder(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) newFolder(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.editGate(w, r, ref, u) {
 		return
 	}
 	ctx := r.Context()
 	dir := strings.Trim(r.PathValue("path"), "/")
 	if dir != "" {
-		clean, err := checkEditPath(dir)
+		clean, err := vcodigo.CheckEditPath(dir)
 		if err != nil {
 			s.fail(w, r, http.StatusNotFound, "Esa carpeta no es válida", "La ruta no puede salirse del proyecto.")
 			return
@@ -1042,21 +804,21 @@ func (s *Server) newFolder(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		s.jigdFail(w, r, err)
 		return
 	}
-	l := codeLinks{Base: ref.Base(), Tx: ev.Tip, AtTip: true}
+	l := vbase.CodeLinks{Base: ref.Base(), Tx: ev.Tip, AtTip: true}
 	q := r.URL.Query()
-	vm := NewFolderVM{Page: ev.Page, Dir: dir, Folder: strings.Trim(strings.TrimSpace(q.Get("carpeta")), "/"), File: strings.TrimSpace(q.Get("archivo")),
-		Action: ref.Base() + "/nueva-carpeta/" + escPath(dir), CancelHref: l.Tree(dir)}
+	vm := vcodigo.NewFolderVM{Page: ev.Page, Dir: dir, Folder: strings.Trim(strings.TrimSpace(q.Get("carpeta")), "/"), File: strings.TrimSpace(q.Get("archivo")),
+		Action: ref.Base() + "/nueva-carpeta/" + vbase.EscPath(dir), CancelHref: l.Tree(dir)}
 	if dir != "" {
-		vm.Crumbs = append([]Crumb{{Label: ref.Project.Name, Href: ref.Base()}}, append(s.pathCrumbs(l, dir, true), Crumb{Label: "Nueva carpeta"})...)
+		vm.Crumbs = append([]vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}}, append(s.pathCrumbs(l, dir, true), vbase.Crumb{Label: "Nueva carpeta"})...)
 	}
 	if !q.Has("carpeta") {
 		vm.File = "README.md"
-		s.render(w, r, http.StatusOK, newFolderPage(vm))
+		s.render(w, r, http.StatusOK, vcodigo.NewFolderPage(vm))
 		return
 	}
 	fail := func(status int, msg string) {
 		vm.Alert = msg
-		s.render(w, r, status, newFolderPage(vm))
+		s.render(w, r, status, vcodigo.NewFolderPage(vm))
 	}
 	switch {
 	case vm.Folder == "":
@@ -1066,16 +828,16 @@ func (s *Server) newFolder(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		fail(http.StatusUnprocessableEntity, "Escribe el nombre del primer archivo, sin «/»: por ejemplo README.md.")
 		return
 	}
-	full, err := checkEditPath(path.Join(dir, vm.Folder) + "/" + vm.File)
+	full, err := vcodigo.CheckEditPath(path.Join(dir, vm.Folder) + "/" + vm.File)
 	// path.Join resolvería «..»: se mira también lo escrito, tal cual.
-	if _, raw := checkEditPath(vm.Folder + "/" + vm.File); raw != nil {
+	if _, raw := vcodigo.CheckEditPath(vm.Folder + "/" + vm.File); raw != nil {
 		err = raw
 	}
 	if err != nil {
 		fail(http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	why, err := s.destinoLibre(ctx, ref.Project.JigdProject, ev.Tip, "", parentDir(full))
+	why, err := s.destinoLibre(ctx, ref.Project.JigdProject, ev.Tip, "", vcodigo.ParentDir(full))
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -1085,5 +847,5 @@ func (s *Server) newFolder(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		return
 	}
 	// El editor se abre desde la carpeta que ya existe, así «Cancelar» tiene a dónde volver.
-	http.Redirect(w, r, ref.Base()+"/crear/"+escPath(dir)+"?archivo="+url.QueryEscape(vm.Folder+"/"+vm.File), http.StatusSeeOther)
+	http.Redirect(w, r, ref.Base()+"/crear/"+vbase.EscPath(dir)+"?archivo="+url.QueryEscape(vm.Folder+"/"+vm.File), http.StatusSeeOther)
 }

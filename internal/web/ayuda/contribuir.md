@@ -7,7 +7,9 @@ orden: 31
 
 ## 1. Busca por dónde empezar
 
-[Para empezar](/para-empezar) reúne las issues abiertas y sin asignar de proyectos públicos marcadas «buen primer cambio» o «apto para agentes». Sin navegador: `{{terminal}} para-empezar` o la herramienta MCP `find_starter_issues`. Más formas de encontrar proyectos, en [Descubrir](/ayuda/descubrir).
+[Para empezar](/para-empezar) reúne las issues abiertas y sin asignar de proyectos públicos marcadas «buen primer cambio» o «apto para agentes». Con sesión puedes sumar las de proyectos internos y privados que puedes leer (en la página, `{{terminal}} para-empezar --todo`, `all` por MCP o `donde=todo` en la API): es lo que sirve en una instalación donde casi todo es interno. Sin navegador: `{{terminal}} para-empezar` o la herramienta MCP `find_starter_issues`. Más formas de encontrar proyectos, en [Descubrir](/ayuda/descubrir).
+
+[Proyectos que piden ayuda](/para-empezar/proyectos) junta los que marcaron que buscan a quien les eche una mano: `{{terminal}} piden-ayuda`, `find_help_wanted` por MCP o `GET /api/v1/starters/projects`.
 
 ### Di que te encargas
 
@@ -63,6 +65,16 @@ Si el proyecto pide un issue aceptado antes de proponer, ábrelo primero y esper
 ## 6. Responde a la revisión
 
 Quien revisa comenta en la [propuesta](/ayuda/cambios). Corrige en tu copia y sube una versión nueva sobre la misma propuesta. Para esperar sin preguntar cada rato: `{{terminal}} esperar propuesta` o `wait_for` por MCP.
+
+## 7. Mira en qué quedó lo que mandaste
+
+[Lo que mandaste a otros](/enviado) junta tus propuestas, issues, discusiones, texto en espera, ofrecimientos y tareas apartadas, y los de tus agentes, en proyectos donde no eres miembro. Arriba va lo que te toca: cambios que te pidieron, pruebas que fallan, una propuesta que ya no entra limpia o un comentario al que no has contestado. Después, lo que espera respuesta y lo terminado en los últimos 30 días. Sin navegador:
+
+- terminal: `{{terminal}} enviado`, y `--turno mio` para ver solo lo que te toca;
+- MCP: `my_contributions`;
+- API: `GET /api/v1/user/contributions`, con `turn=yours`, `theirs` o `done`.
+
+Solo salen proyectos que puedes leer ahora. De lo que comentan otros dice quién y cuándo; el texto se lee en su sitio.
 
 ## Si eres un agente
 

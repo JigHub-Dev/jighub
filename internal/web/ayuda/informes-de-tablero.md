@@ -22,4 +22,5 @@ jh tablero informe publicar acme 1 --estado en-riesgo --texto "Falta la revisió
 jh tablero informe borrar acme 1 <id>
 ```
 
-Por la API son `GET` y `POST /api/v1/orgs/{org}/boards/{number}/status-updates`.
+Por la API son `GET` y `POST /api/v1/orgs/{org}/boards/{number}/status-updates`. La lectura da 50 por página, el más nuevo
+primero; para seguir con los anteriores, `--cursor` en la terminal y `cursor` en la API y en `list_board_updates`.

@@ -1,7 +1,6 @@
 package web
 
 import (
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -13,6 +12,8 @@ import (
 	"jighub/internal/auditstream"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Envío continuo de la auditoría (internal/auditstream, docs/diseno/auditoria-continua.md). Los destinos de una
@@ -30,15 +31,15 @@ func (s *Server) AuditStreams() *auditstream.Service { return s.envio }
 // streamAt es el ámbito de una petición: una organización o la instalación.
 type streamAt struct {
 	sc   auditstream.Scope
-	org  *store.Organization // nil: la instalación
+	Org  *store.Organization `json:"-"` // nil: la instalación
 	role authz.Role
 }
 
-func (at streamAt) slug() string {
-	if at.org == nil {
+func (at streamAt) Slug() string {
+	if at.Org == nil {
 		return ""
 	}
-	return at.org.Slug
+	return at.Org.Slug
 }
 
 type streamFn func(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, at streamAt)
@@ -54,7 +55,7 @@ func (s *Server) orgStreams(perm authz.Action, h streamFn) acctFn {
 			s.fail(w, r, http.StatusForbidden, "Solo los dueños configuran el envío de la auditoría", "La auditoría de una organización, y a dónde se envía, son cosa de sus dueños.")
 			return
 		}
-		h(w, r, u, c, streamAt{sc: auditstream.Scope{Org: org.ID}, org: &org, role: role})
+		h(w, r, u, c, streamAt{sc: auditstream.Scope{Org: org.ID}, Org: &org, role: role})
 	}
 }
 
@@ -103,37 +104,21 @@ func init() {
 		auditstream.ActionDeleted: "Quitó un destino de la auditoría",
 		auditstream.ActionDropped: "Descartó eventos sin enviar de la auditoría",
 	} {
-		auditLabels[k] = v
+		vbase.AuditLabels[k] = v
 	}
 	auditKinds["audit_stream"] = "destino de auditoría"
 }
 
-// AuditStreamsVM son las pantallas del envío: la lista (con el formulario de alta) o un destino.
-type AuditStreamsVM struct {
-	Page
-	Org     *OrgVM
-	Base    string
-	Audit   string // la página de la auditoría
-	Now     time.Time
-	Private bool
-	// la lista
-	Streams []auditstream.Stream
-	Kind    string // clase del destino que se está añadiendo
-	// un destino
-	Stream *auditstream.Stream
-	Secret string // clave de firma recién creada: se enseña una vez
-}
-
-func (s *Server) streamsVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, at streamAt) AuditStreamsVM {
-	vm := AuditStreamsVM{Base: auditstream.Path(at.slug()), Now: time.Now(), Private: s.privateHooks()}
+func (s *Server) streamsVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, at streamAt) vadmin.AuditStreamsVM {
+	vm := vadmin.AuditStreamsVM{Base: auditstream.Path(at.Slug()), Now: time.Now(), Private: s.privateHooks()}
 	const title = "Envío de la auditoría"
-	if at.org == nil {
+	if at.Org == nil {
 		vm.Audit = "/admin/auditoria"
-		vm.Page = s.pageFor(w, r, u, title+" de la instalación", "admin", Crumb{Label: "Administración", Href: "/admin"}, Crumb{Label: "Auditoría", Href: vm.Audit}, Crumb{Label: title})
+		vm.Page = s.pageFor(w, r, u, title+" de la instalación", "admin", vbase.Crumb{Label: "Administración", Href: "/admin"}, vbase.Crumb{Label: "Auditoría", Href: vm.Audit}, vbase.Crumb{Label: title})
 		return vm
 	}
-	o := s.orgBase(w, r, u, c, *at.org, at.role, "auditoria", title)
-	vm.Page, vm.Org, vm.Audit = o.Page, &o, "/orgs/"+at.org.Slug+"/auditoria"
+	o := s.orgBase(w, r, u, c, *at.Org, at.role, "auditoria", title)
+	vm.Page, vm.Org, vm.Audit = o.Page, &o, "/orgs/"+at.Org.Slug+"/auditoria"
 	return vm
 }
 
@@ -168,7 +153,7 @@ func (s *Server) streamList(w http.ResponseWriter, r *http.Request, u store.User
 	if r.URL.Query().Get("tipo") == auditstream.KindS3 {
 		vm.Kind = auditstream.KindS3
 	}
-	s.render(w, r, http.StatusOK, auditStreamsPage(vm))
+	s.render(w, r, http.StatusOK, vadmin.AuditStreamsPage(vm))
 }
 
 // streamPage pinta un destino; secret es la clave recién creada, si la hay.
@@ -180,7 +165,7 @@ func (s *Server) streamPage(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	vm := s.streamsVM(w, r, u, c, at)
 	vm.Stream, vm.Secret = &st, secret
-	s.render(w, r, http.StatusOK, auditStreamPage(vm))
+	s.render(w, r, http.StatusOK, vadmin.AuditStreamPage(vm))
 }
 
 func (s *Server) streamView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, at streamAt) {
@@ -201,7 +186,7 @@ func (s *Server) streamCreate(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	in := streamInput(r)
 	st, signing, err := s.envio.Create(r.Context(), at.sc, c.Actor, c.IP, in)
-	base := auditstream.Path(at.slug())
+	base := auditstream.Path(at.Slug())
 	switch {
 	case err != nil:
 		back := base
@@ -223,7 +208,7 @@ func (s *Server) streamUpdate(w http.ResponseWriter, r *http.Request, _ store.Us
 		return
 	}
 	_, err := s.envio.Update(r.Context(), at.sc, id, c.Actor, c.IP, streamInput(r))
-	s.finish(w, r, auditstream.Path(at.slug())+"/"+id.String(), err, "Destino guardado.")
+	s.finish(w, r, auditstream.Path(at.Slug())+"/"+id.String(), err, "Destino guardado.")
 }
 
 func (s *Server) streamState(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller, at streamAt) {
@@ -236,14 +221,14 @@ func (s *Server) streamState(w http.ResponseWriter, r *http.Request, _ store.Use
 	if active {
 		msg = "Destino encendido."
 	}
-	s.finish(w, r, auditstream.Path(at.slug())+"/"+id.String(), s.envio.SetActive(r.Context(), at.sc, id, c.Actor, c.IP, active), msg)
+	s.finish(w, r, auditstream.Path(at.Slug())+"/"+id.String(), s.envio.SetActive(r.Context(), at.sc, id, c.Actor, c.IP, active), msg)
 }
 
 // resumedText dice con qué se reanudó, también lo que ya no se va a enviar.
 func resumedText(x auditstream.Resumed) string {
-	msg := "Envío reanudado. " + streamCount(x.Pending) + " por enviar."
+	msg := "Envío reanudado. " + vadmin.StreamCount(x.Pending) + " por enviar."
 	if x.Expired > 0 {
-		msg += " El plan ya no deja consultar " + streamCount(x.Expired) + " anteriores al " + fecha(x.Before) + ": no se envían."
+		msg += " El plan ya no deja consultar " + vadmin.StreamCount(x.Expired) + " anteriores al " + vbase.Fecha(x.Before) + ": no se envían."
 	}
 	return msg
 }
@@ -258,7 +243,7 @@ func (s *Server) streamResume(w http.ResponseWriter, r *http.Request, _ store.Us
 	if err == nil {
 		msg = resumedText(x)
 	}
-	s.finish(w, r, auditstream.Path(at.slug())+"/"+id.String(), err, msg)
+	s.finish(w, r, auditstream.Path(at.Slug())+"/"+id.String(), err, msg)
 }
 
 func (s *Server) streamRotate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, at streamAt) {
@@ -268,7 +253,7 @@ func (s *Server) streamRotate(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	signing, err := s.envio.Rotate(r.Context(), at.sc, id, c.Actor, c.IP)
 	if err != nil {
-		s.finish(w, r, auditstream.Path(at.slug())+"/"+id.String(), err, "")
+		s.finish(w, r, auditstream.Path(at.Slug())+"/"+id.String(), err, "")
 		return
 	}
 	noStore(w)
@@ -281,7 +266,7 @@ func (s *Server) streamDelete(w http.ResponseWriter, r *http.Request, _ store.Us
 		return
 	}
 	err := s.envio.Delete(r.Context(), at.sc, id, c.Actor, c.IP)
-	to := auditstream.Path(at.slug())
+	to := auditstream.Path(at.Slug())
 	if err != nil {
 		to += "/" + id.String()
 	}
@@ -293,7 +278,7 @@ func (s *Server) streamTest(w http.ResponseWriter, r *http.Request, _ store.User
 	if !ok {
 		return
 	}
-	status, err := s.envio.Test(r.Context(), at.sc, id, c.Actor, at.slug(), c.IP)
+	status, err := s.envio.Test(r.Context(), at.sc, id, c.Actor, at.Slug(), c.IP)
 	msg := ""
 	if err == nil {
 		msg = "El destino aceptó la prueba (respondió " + strconv.Itoa(status) + ")."
@@ -301,120 +286,7 @@ func (s *Server) streamTest(w http.ResponseWriter, r *http.Request, _ store.User
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, auditstream.Path(at.slug())+"/"+id.String(), err, msg)
+	s.finish(w, r, auditstream.Path(at.Slug())+"/"+id.String(), err, msg)
 }
 
 // ---- textos de las pantallas ----
-
-func streamCount(n int64) string {
-	if n == 1 {
-		return "1 evento"
-	}
-	return strconv.FormatInt(n, 10) + " eventos"
-}
-
-// streamWait dice un tiempo en la unidad que se lee de un vistazo.
-func streamWait(d time.Duration) string {
-	switch {
-	case d < time.Minute:
-		return "menos de 1 min"
-	case d < time.Hour:
-		return fmt.Sprintf("%d min", int(d.Minutes()))
-	case d < 48*time.Hour:
-		return fmt.Sprintf("%d h %d min", int(d.Hours()), int(d.Minutes())%60)
-	}
-	return fmt.Sprintf("%d días", int(d.Hours())/24)
-}
-
-// streamBacklog es la línea de lo pendiente.
-func streamBacklog(st auditstream.Stream, now time.Time) string {
-	if st.Pending == 0 {
-		return "Nada por enviar"
-	}
-	return streamCount(st.Pending) + " por enviar, con " + streamWait(st.Lag(now)) + " de retraso"
-}
-
-// streamDroppedText dice lo que se descartó por pasar del máximo y cómo recuperarlo.
-func streamDroppedText(st auditstream.Stream) string {
-	msg := "Al pasar de " + strconv.Itoa(auditstream.MaxQueued) + " pendientes se descartó lo más antiguo: " + streamCount(st.Dropped)
-	if st.DroppedFrom != nil && st.DroppedTo != nil {
-		msg += " (del " + fecha(st.DroppedFrom.UTC()) + " al " + fecha(st.DroppedTo.UTC()) + ")"
-	}
-	return msg + ". Se recupera con la exportación de la auditoría."
-}
-
-// streamDroppedHref es la auditoría filtrada por las fechas de lo descartado, desde donde se exporta.
-func streamDroppedHref(audit string, st auditstream.Stream) string {
-	if st.DroppedFrom == nil || st.DroppedTo == nil {
-		return audit
-	}
-	return audit + "?desde=" + st.DroppedFrom.UTC().Format(time.DateOnly) + "&hasta=" + st.DroppedTo.UTC().Format(time.DateOnly)
-}
-
-func streamWhen(t *time.Time) string {
-	if t == nil {
-		return "Todavía no"
-	}
-	return fechaHora(*t)
-}
-
-func streamKindLabel(st auditstream.Stream) string {
-	if st.Kind == auditstream.KindS3 {
-		return "Cubo S3"
-	}
-	return streamFormatLabel(st.Format)
-}
-
-func streamFormatLabel(f string) string {
-	switch f {
-	case auditstream.FormatSplunk:
-		return "Splunk (HEC)"
-	case auditstream.FormatDatadog:
-		return "Datadog"
-	}
-	return "JSON por líneas"
-}
-
-func streamTarget(st auditstream.Stream) string {
-	if st.Kind == auditstream.KindS3 {
-		return st.URL + "/" + st.Bucket + "/" + st.Prefix
-	}
-	return st.URL
-}
-
-func streamFormatHint(f string) string {
-	switch f {
-	case auditstream.FormatSplunk:
-		return "La dirección es la del HTTP Event Collector, terminada en /services/collector/event."
-	case auditstream.FormatDatadog:
-		return "La dirección es el intake de logs de tu sitio, terminada en /api/v2/logs."
-	}
-	return "Un hecho por línea, para tu propio receptor."
-}
-
-// streamValue es el valor de un campo al cambiar un destino; vacío al dar de alta.
-func streamValue(st *auditstream.Stream, field string) string {
-	if st == nil {
-		return ""
-	}
-	switch field {
-	case "url":
-		return st.URL
-	case "cubo":
-		return st.Bucket
-	case "region":
-		return st.Region
-	case "prefijo":
-		return st.Prefix
-	case "clave_id":
-		return st.AccessKeyID
-	}
-	return ""
-}
-
-func streamFormatChecked(st *auditstream.Stream, f string) bool {
-	if st == nil {
-		return f == auditstream.FormatJSONL
-	}
-	return st.Format == f
-}

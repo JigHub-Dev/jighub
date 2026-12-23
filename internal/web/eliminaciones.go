@@ -10,7 +10,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -18,6 +17,8 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // purgeApprovers son las personas con project.settings de un proyecto: las que pueden confirmar una eliminación
@@ -53,63 +54,8 @@ func (s *Server) purgeLocals(ctx context.Context, project uuid.UUID) ([]uuid.UUI
 	return s.q.ListProjectOwnModerators(ctx, store.ListProjectOwnModeratorsParams{OrgID: p.OrgID, Visibility: p.Visibility, ProjectID: p.ID})
 }
 
-// PendingPurge es una petición abierta, para quien mira.
-type PendingPurge struct {
-	By   string
-	At   time.Time
-	Mine bool // la pidió quien mira: no la confirma él
-	// Alone: nadie más del proyecto puede confirmarla. AloneFrom es desde cuándo la cumple entonces quien la pidió; cero con
-	// Alone: la espera no ha empezado (tiene que volver a pedirlo).
-	Alone     bool
-	AloneFrom time.Time
-}
-
-// restart: quien mira la pidió con más gente y ahora está sola; repetirlo empieza la espera.
-func (p PendingPurge) restart() bool { return p.Mine && p.Alone && p.AloneFrom.IsZero() }
-
-// Ready dice si quien mira, moderando y sin haber escrito el texto, ya puede cumplirla.
-func (p PendingPurge) Ready() bool {
-	return !p.Mine || p.restart() || p.Alone && !time.Now().Before(p.AloneFrom)
-}
-
-// Note es lo que se dice de una petición abierta.
-func (p PendingPurge) Note() string {
-	switch {
-	case !p.Mine && !p.Alone:
-		return "Falta que la confirme otra persona con permiso. Si eliminas, la confirmas."
-	case !p.Mine:
-		return "No hay nadie más en el proyecto con permiso aparte de quien la pidió."
-	case !p.Alone:
-		return "La pediste tú: la tiene que confirmar otra persona con permiso."
-	case p.restart():
-		return "Ahora eres la única persona del proyecto con permiso: vuelve a pedirlo y los 7 días cuentan desde ese momento."
-	case p.Ready():
-		return "Eres la única persona con permiso y el plazo de 7 días ya pasó."
-	}
-	return "Eres la única persona con permiso: podrás eliminarlo a partir del " + p.AloneFrom.UTC().Format("2006-01-02 15:04") + " UTC, si quien lo escribió no lo reporta."
-}
-
-// purgeSummary es el rótulo de eliminar: de lo ajeno, pedirlo.
-func purgeSummary(second bool, own string) string {
-	if second {
-		return "Pedir la eliminación"
-	}
-	return own
-}
-
-// confirmLabel es el texto del botón que cumple o repite una petición.
-func (p PendingPurge) confirmLabel() string {
-	if !p.Mine {
-		return "Confirmar y eliminar"
-	}
-	if p.restart() {
-		return "Volver a pedir"
-	}
-	return "Eliminar"
-}
-
-func (s *Server) pendingOf(ctx context.Context, row store.PurgeRequest, ask conv.PurgeAsk, viewer uuid.UUID) (PendingPurge, error) {
-	out := PendingPurge{By: row.RequestedByName, At: row.RequestedAt.Time}
+func (s *Server) pendingOf(ctx context.Context, row store.PurgeRequest, ask conv.PurgeAsk, viewer uuid.UUID) (vbase.PendingPurge, error) {
+	out := vbase.PendingPurge{By: row.RequestedByName, At: row.RequestedAt.Time}
 	if row.RequestedBy == nil {
 		return out, nil
 	}
@@ -128,12 +74,12 @@ func (s *Server) pendingOf(ctx context.Context, row store.PurgeRequest, ask conv
 }
 
 // pendingPurges son las peticiones abiertas que cumplen keep, por objetivo. Las usan las páginas desde las que se elimina.
-func (s *Server) pendingPurges(ctx context.Context, ref ProjectRef, viewer uuid.UUID, keep func(conv.Target) bool) (map[string]PendingPurge, error) {
+func (s *Server) pendingPurges(ctx context.Context, ref vbase.ProjectRef, viewer uuid.UUID, keep func(conv.Target) bool) (map[string]vbase.PendingPurge, error) {
 	rows, err := s.conv.PurgeRequests(ctx, ref.Project.ID)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]PendingPurge{}
+	out := map[string]vbase.PendingPurge{}
 	for _, row := range rows {
 		t, ok := conv.ParseTarget(row.Target)
 		if !ok || row.DoneAt.Valid || row.CancelledAt.Valid || !keep(t) {
@@ -151,7 +97,7 @@ func (s *Server) pendingPurges(ctx context.Context, ref ProjectRef, viewer uuid.
 }
 
 // auditPurgeRequest anota una petición recién hecha (err es lo que devolvió la eliminación). Nunca el texto.
-func (s *Server) auditPurgeRequest(r *http.Request, ref ProjectRef, u *store.User, subject string, err error) {
+func (s *Server) auditPurgeRequest(r *http.Request, ref vbase.ProjectRef, u *store.User, subject string, err error) {
 	var p *conv.PurgePending
 	if !errors.As(err, &p) || !p.New {
 		return
@@ -162,7 +108,7 @@ func (s *Server) auditPurgeRequest(r *http.Request, ref ProjectRef, u *store.Use
 
 // reportOwnHref es a dónde reporta quien escribió c, si otra persona lo editó, ocultó, borró o pidió eliminar algo suyo; vacío
 // si no.
-func (s *Server) reportOwnHref(ctx context.Context, ref ProjectRef, c store.ConvComment, viewer uuid.UUID) (string, error) {
+func (s *Server) reportOwnHref(ctx context.Context, ref vbase.ProjectRef, c store.ConvComment, viewer uuid.UUID) (string, error) {
 	href := ref.Base() + "/comentarios/" + c.ID.String() + "/reportar"
 	wrote, err := s.conv.IsWriter(ctx, c, viewer)
 	if err != nil {
@@ -182,39 +128,7 @@ func (s *Server) reportOwnHref(ctx context.Context, ref ProjectRef, c store.Conv
 	return href, nil
 }
 
-// PurgeReqRow es una petición en la página. Sin el texto.
-type PurgeReqRow struct {
-	ID          string
-	What        string
-	Where, Href string
-	By          string
-	At          time.Time
-	Open        bool
-	// De una cerrada: eliminada (con quién confirmó, vacío si no hizo falta) o descartada.
-	Cancelled bool
-	ClosedBy  string
-	ClosedAt  time.Time
-
-	Pending    PendingPurge
-	Reported   bool
-	Action     string      // a dónde va el formulario de confirmar; vacío: quien mira no confirma
-	Fields     [][2]string // sus campos ocultos
-	ReadHref   string      // dónde leer lo que se va a eliminar, para quien modera
-	ReportHref string      // quien escribió el texto: reportarlo
-	CanCancel  bool
-}
-
-// PurgeReqVM es la página de eliminaciones de un proyecto.
-type PurgeReqVM struct {
-	Page
-	Ref       ProjectRef
-	Moderator bool
-	Enabled   bool // la instalación elimina lo borrado
-	Open      []PurgeReqRow
-	Closed    []PurgeReqRow
-}
-
-func (s *Server) purgeRequestsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) purgeRequestsPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	who, ok := s.purgerOrFail(w, r, ref, u)
 	if !ok {
@@ -225,7 +139,7 @@ func (s *Server) purgeRequestsPage(w http.ResponseWriter, r *http.Request, ref P
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las eliminaciones", err.Error())
 		return
 	}
-	vm := PurgeReqVM{Ref: ref, Moderator: who.Moderator, Enabled: s.conv.PurgeEnabled}
+	vm := vcuentas.PurgeReqVM{Ref: ref, Moderator: who.Moderator, Enabled: s.conv.PurgeEnabled}
 	for _, row := range rows {
 		item, show, err := s.purgeReqRow(ctx, ref, row, who)
 		if err != nil {
@@ -240,13 +154,13 @@ func (s *Server) purgeRequestsPage(w http.ResponseWriter, r *http.Request, ref P
 			vm.Closed = append(vm.Closed, item)
 		}
 	}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Eliminaciones", Crumb{Label: "Eliminaciones"})
-	s.render(w, r, http.StatusOK, purgeRequestsView(vm))
+	vm.Page = s.lite(w, r, ref, u, "comunidad", "Eliminaciones", vbase.Crumb{Label: "Eliminaciones"})
+	s.render(w, r, http.StatusOK, vcuentas.PurgeRequestsView(vm))
 }
 
 // purgeReqRow arma una fila para who; show false: no es suya ni modera.
-func (s *Server) purgeReqRow(ctx context.Context, ref ProjectRef, row store.PurgeRequest, who conv.Purger) (PurgeReqRow, bool, error) {
-	var out PurgeReqRow
+func (s *Server) purgeReqRow(ctx context.Context, ref vbase.ProjectRef, row store.PurgeRequest, who conv.Purger) (vcuentas.PurgeReqRow, bool, error) {
+	var out vcuentas.PurgeReqRow
 	t, ok := conv.ParseTarget(row.Target)
 	if !ok {
 		return out, false, nil
@@ -260,7 +174,7 @@ func (s *Server) purgeReqRow(ctx context.Context, ref ProjectRef, row store.Purg
 	if err != nil || !wrote && !who.Moderator {
 		return out, false, err
 	}
-	out = PurgeReqRow{ID: row.ID.String(), Where: c.SubjectKind + " " + c.SubjectKey, By: row.RequestedByName, At: row.RequestedAt.Time,
+	out = vcuentas.PurgeReqRow{ID: row.ID.String(), Where: c.SubjectKind + " " + c.SubjectKey, By: row.RequestedByName, At: row.RequestedAt.Time,
 		Open: !row.DoneAt.Valid && !row.CancelledAt.Valid}
 	if k, found := s.conv.KindOf(c.SubjectKind); found {
 		out.Where, out.Href = k.Label+" "+k.Ref(c.SubjectKey), ref.Base()+k.Path(c.SubjectKey)
@@ -331,7 +245,7 @@ func (s *Server) purgeReqRow(ctx context.Context, ref ProjectRef, row store.Purg
 	return out, true, nil
 }
 
-func (s *Server) purgeRequestCancel(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) purgeRequestCancel(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	who, ok := s.purgerOrFail(w, r, ref, u)
 	if !ok {

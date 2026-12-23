@@ -73,6 +73,11 @@ func Pool(t *testing.T) *pgxpool.Pool {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Las pruebas parten con «clonar sin cuenta» encendido, para que un proyecto público lo sea también en jig; de fábrica está
+	// apagado, y lo prueba quien borra la fila (web/clonar_test.go).
+	if _, err := pool.Exec(ctx, "INSERT INTO instance_settings (key, value) VALUES ('lecturas_publicas', 'true')"); err != nil {
+		t.Fatal(err)
+	}
 	// En una batería en disco la copia no se borra al terminar: PostgreSQL vacía todo lo pendiente a disco en cada borrado, y eso
 	// frena a las pruebas que corren a la vez. La quita después la limpieza de otro proceso.
 	t.Cleanup(func() {

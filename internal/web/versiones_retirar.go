@@ -10,17 +10,18 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
 	flashTexts["version-retirada"] = [2]string{"ok", "Versión retirada: se sigue pudiendo bajar, con su aviso, y ya no es la última."}
 	flashTexts["version-restaurada"] = [2]string{"ok", "La versión vuelve a ofrecerse."}
-	auditLabels["release.withdraw"] = "Retiró una versión publicada"
-	auditLabels["release.restore"] = "Volvió a ofrecer una versión retirada"
+	vbase.AuditLabels["release.withdraw"] = "Retiró una versión publicada"
+	vbase.AuditLabels["release.restore"] = "Volvió a ofrecer una versión retirada"
 }
 
 // relWithdraw retira o restaura (`POST /{org}/{proj}/versiones/{tag}/retirar`).
-func (s *Server) relWithdraw(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) relWithdraw(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	tag := r.PathValue("tag")
 	restore := r.FormValue("restaurar") == "1"

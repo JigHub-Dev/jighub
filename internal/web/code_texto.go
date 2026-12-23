@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -13,6 +12,8 @@ import (
 	"jighub/internal/histtexto"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // `/{org}/{proj}/quien-puso/[@N]?q=texto&ruta=carpeta`: en qué cambios se añadió o se quitó un texto
@@ -21,89 +22,9 @@ import (
 // textHistoryMemory: las páginas de diff que se van mirando, de una en una, y lo que se guarda de ellas.
 const textHistoryMemory = 32 << 20
 
-// TextHistoryVM es el dato de la búsqueda de un texto en la historia.
-type TextHistoryVM struct {
-	Page
-	L        codeLinks
-	Q, Path  string
-	Regex    bool // Q es una expresión regular
-	Agent    string
-	Since    string // AAAA-MM-DD, como se escribió
-	Until    string
-	Hits     []TextHitRow
-	Ran      bool // hubo recorrido
-	Looked   int
-	Note     string // por qué se dejó de mirar
-	Next     string // dirección para seguir con lo anterior
-	Unread   []uint64
-	MoreSkip int
-	Ask      string // por qué no hay recorrido
-}
+func textHitMotive(r *vcodigo.TextHitRow) *string { return &r.Motive }
 
-// TextHitRow es un cambio que añadió, quitó o movió el texto.
-type TextHitRow struct {
-	histtexto.Hit
-	Motive string
-	State  TxState
-}
-
-func textHitMotive(r *TextHitRow) *string { return &r.Motive }
-
-func textHitPill(k histtexto.Kind) (string, string) {
-	switch k {
-	case histtexto.Added:
-		return "ok", "Lo añadió"
-	case histtexto.Removed:
-		return "alerta", "Lo quitó"
-	}
-	return "info", "Lo movió"
-}
-
-// TextHistory es la dirección de la búsqueda de un texto en la historia desde este @N.
-func (l codeLinks) TextHistory(q, ruta string) string {
-	h := l.Base + "/quien-puso"
-	if s := l.seg(); s != "" {
-		h += "/" + s
-	}
-	v := url.Values{}
-	if q != "" {
-		v.Set("q", q)
-	}
-	if ruta != "" {
-		v.Set("ruta", ruta)
-	}
-	if len(v) > 0 {
-		h += "?" + v.Encode()
-	}
-	return h
-}
-
-// lineValue y blockValue son lo que se escribe en cada cuadro: uno de una línea no puede llevar saltos.
-func (vm TextHistoryVM) lineValue() string {
-	if histtexto.MultiLine(vm.Q) {
-		return ""
-	}
-	return vm.Q
-}
-
-func (vm TextHistoryVM) blockValue() string {
-	if histtexto.MultiLine(vm.Q) {
-		return vm.Q
-	}
-	return ""
-}
-
-// action es adonde va el formulario: la misma dirección sin consulta (un formulario GET la reemplaza).
-func (vm TextHistoryVM) action() string { return vm.L.TextHistory("", "") }
-
-func textHitLineNumber(kind byte, old, new int) string {
-	if kind == '-' {
-		return lineNumber(old)
-	}
-	return lineNumber(new)
-}
-
-func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, ref, cr, ok := s.codeRefOf(w, r, ref, r.PathValue("path"))
 	if !ok {
 		return
@@ -128,16 +49,16 @@ func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref Pro
 		return
 	}
 	p := ref.Project
-	vm := TextHistoryVM{Page: pg, L: codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: rf.Tx, AtTip: rf.AtTip}, Q: query.Get("q"), Path: rel, Regex: query.Get("re") == "1",
+	vm := vcodigo.TextHistoryVM{Page: pg, L: vbase.CodeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: rf.Tx, AtTip: rf.AtTip}, Q: query.Get("q"), Path: rel, Regex: query.Get("re") == "1",
 		Agent: strings.TrimSpace(query.Get("agente")), Since: query.Get("desde"), Until: query.Get("hasta")}
 	if block := query.Get("bloque"); strings.TrimSpace(block) != "" { // el cuadro de varias líneas manda sobre el de una
 		vm.Q = strings.ReplaceAll(block, "\r\n", "\n")
 	}
 	vm.Title = "Quién puso o quitó un texto · " + p.Name
-	vm.Crumbs = append(vm.Crumbs, Crumb{Label: "historia", Href: vm.L.History(rel)}, Crumb{Label: "buscar un texto"})
+	vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: "historia", Href: vm.L.History(rel)}, vbase.Crumb{Label: "buscar un texto"})
 	ask := func(status int, why string) {
 		vm.Ask = why
-		s.render(w, r, status, textHistoryPage(vm))
+		s.render(w, r, status, vcodigo.TextHistoryPage(vm))
 	}
 	if vm.Q == "" {
 		ask(http.StatusOK, "Escribe un texto para ver en qué cambios apareció y en cuáles desapareció.")
@@ -204,11 +125,11 @@ func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref Pro
 	}
 	vm.Ran, vm.Looked, vm.Note, vm.Unread, vm.MoreSkip = true, res.Looked, res.Why(), res.Unread, res.UnreadMore
 	for _, h := range res.Hits {
-		vm.Hits = append(vm.Hits, TextHitRow{Hit: h, Motive: h.Record.Motive, State: pg.Status.stateOf(h.Record)})
+		vm.Hits = append(vm.Hits, vcodigo.TextHitRow{Hit: h, Motive: h.Record.Motive, State: pg.Status.StateOf(h.Record)})
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(vm.Hits, textHitMotive)...)
 	if res.Stop == histtexto.StopMore {
-		vm.Next = codeLinks{Base: vm.L.Base, Trunk: vm.L.Trunk, Tx: res.NextTx}.TextHistory(vm.Q, res.NextPath)
+		vm.Next = vbase.CodeLinks{Base: vm.L.Base, Trunk: vm.L.Trunk, Tx: res.NextTx}.TextHistory(vm.Q, res.NextPath)
 		if vm.Regex {
 			vm.Next += "&re=1"
 		}
@@ -220,18 +141,5 @@ func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref Pro
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	vm.MotiveRefs = s.conv.Autolinks(ctx, p.ID)
-	s.render(w, r, http.StatusOK, textHistoryPage(vm))
-}
-
-// unreadText nombra los cambios con algo sin leer.
-func unreadText(tx []uint64, more int) string {
-	names := make([]string, len(tx))
-	for i, t := range tx {
-		names[i] = "@" + strconv.FormatUint(t, 10)
-	}
-	out := strings.Join(names, ", ")
-	if more > 0 {
-		out += " y " + plural(more, "cambio más", "cambios más")
-	}
-	return out
+	s.render(w, r, http.StatusOK, vcodigo.TextHistoryPage(vm))
 }

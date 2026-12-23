@@ -30,10 +30,10 @@ type planTaskIn struct {
 	BlockedBy []string `json:"blocked_by,omitempty"` // id de otras tareas del plan
 	Queue     bool     `json:"queue,omitempty"`      // entra en la cola de agentes; solo si lo manda una persona
 	Priority  string   `json:"priority,omitempty"`   // alta | normal (por defecto) | baja; solo con queue
-	Needs     []string `json:"needs,omitempty"`      // lo que pide saber; solo con queue
-	Folders   []string `json:"folders,omitempty"`    // carpetas que toca; solo con queue
-	Size      string   `json:"size,omitempty"`       // talla: pequeña | mediana | grande; solo con queue
-	Level     string   `json:"level,omitempty"`      // nivel mínimo: bajo | medio | alto; solo con queue
+	Needs     []string `json:"needs,omitempty"`      // lo que pide saber; sin queue queda apuntado para cuando se encole
+	Folders   []string `json:"folders,omitempty"`    // carpetas que toca; igual
+	Size      string   `json:"size,omitempty"`       // talla: pequeña | mediana | grande; igual
+	Level     string   `json:"level,omitempty"`      // nivel mínimo: bajo | medio | alto; igual
 }
 
 type issuePlanIn struct {
@@ -89,6 +89,8 @@ type issuePlanProgressJSON struct {
 	Discarded  int            `json:"discarded"`
 	Tasks      []planStepJSON `json:"tasks"`
 	Truncated  bool           `json:"truncated,omitempty"`
+	// Paused: la pausa que alcanza a este plan, suya o de un issue de arriba (solo miembros).
+	Paused *planPauseJSON `json:"paused,omitempty"`
 }
 
 // issuePlanCreate: POST /issues/plan.
@@ -130,7 +132,7 @@ func (a *API) planCreate(w http.ResponseWriter, r *http.Request, c caller, split
 		return
 	}
 	ctx := r.Context()
-	if !a.catalog(ctx, p).BlankEnabled {
+	if !a.catalog(ctx, c, p).BlankEnabled {
 		fail(w, http.StatusUnprocessableEntity, "template_required", "Este proyecto exige una plantilla para abrir issues: un plan no la lleva, así que abre cada issue con la suya.")
 		return
 	}
@@ -140,8 +142,8 @@ func (a *API) planCreate(w http.ResponseWriter, r *http.Request, c caller, split
 			Folders: t.Folders, Size: t.Size, Level: t.Level})
 	}
 	if in.Queued() && !c.actor.IsHuman() {
-		fail(w, http.StatusForbidden, "forbidden", "Solo una persona pone, ordena o saca issues de la cola. Manda las tareas sin `queue`, `priority`, `needs`, `folders`, `size` ni `level`; "+
-			"una persona las pondrá en la cola con esos datos. No se creó nada.")
+		fail(w, http.StatusForbidden, "forbidden", "Solo una persona pone, ordena o saca issues de la cola. Manda las tareas sin `queue` ni `priority` "+
+			"(`needs`, `folders`, `size` y `level` quedan apuntados) y una persona las pondrá en la cola. No se creó nada.")
 		return
 	}
 	if body.Milestone != "" {
@@ -187,7 +189,8 @@ func (a *API) issuePlanProgress(w http.ResponseWriter, r *http.Request, c caller
 		return
 	}
 	ctx := r.Context()
-	g, err := a.iss.Issues.Progress(ctx, cp, n, a.d.Authz.Member(ctx, c.actor, authz.ProjectRes(p)))
+	member := a.d.Authz.Member(ctx, c.actor, authz.ProjectRes(p))
+	g, err := a.iss.Issues.Progress(ctx, cp, n, member)
 	if err != nil {
 		a.failIssue(w, err)
 		return
@@ -202,6 +205,17 @@ func (a *API) issuePlanProgress(w http.ResponseWriter, r *http.Request, c caller
 			step.Saved = &queueSavedJSON{Done: w.Done, Remaining: w.Remaining, Where: w.Where, At: &at}
 		}
 		out.Tasks = append(out.Tasks, step)
+	}
+	if member {
+		x, err := a.iss.Issues.PlanPauseOf(ctx, cp, n)
+		if err != nil {
+			a.failIssue(w, err)
+			return
+		}
+		if x != nil {
+			view := planPauseView(*x)
+			out.Paused = &view
+		}
 	}
 	ok(w, out)
 }

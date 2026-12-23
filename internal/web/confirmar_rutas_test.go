@@ -27,7 +27,11 @@ var confirmarEn = func() map[string]string {
 			"samlSave samlKeyPrepare samlKeyActivate samlKeyDiscard ssoGroupAdd ssoGroupsAttr ssoGroupRemove",
 		"hace administrador o cambia su correo": "adminSetAdmin adminSetEmail",
 		// Aprobar, dejar de exigir la aprobación o subir el tope abren lo que una credencial alcanza; un cargo abre pantallas.
-		"da acceso o amplía lo que alguien puede en una organización": "orgTokenAccessApprove orgTokenApprovalSet orgAgentCeilingSet orgDutiesSave",
+		"da acceso o amplía lo que alguien puede en una organización": "orgTokenAccessApprove orgTokenApprovalSet orgAgentCeilingSet orgDutiesSave " +
+			// Las redes: quitar o ampliar la lista deja usar lo de la organización desde donde antes no, y cambiarla puede dejar fuera al resto.
+			"orgNetworksSave adminNetworksRemove " +
+			// Devolver a quien se quitó, copiar roles y equipos de otra organización y abrir la lectura pública dan acceso.
+			"orgMemberRestore orgConfigApply adminPublicReads",
 		// Más de lo que pide la regla de docs/DECISIONES.md (2026-12-23): se conservan hasta que lo decida el dueño.
 		"cambia la seguridad de una organización o de la instalación": "sessionLimitSave mailDomainSave adminSetSignupRules",
 		"saca de golpe los datos de una organización":                 "orgExportDownload",

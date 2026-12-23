@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -19,51 +18,10 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 var errNoOrigin = errString(proposals.ErrNoOrigin.Msg)
-
-// PullVM es la pantalla «Traer lo nuevo».
-type PullVM struct {
-	Page
-	Ref        ProjectRef
-	OriginName string // vacío: no hay un original del que traer, y no se dice por qué
-	OriginHref string
-	Pull       proposals.Pull
-	Problem    string   // por qué no se puede calcular ese rango
-	Zones      []string // zonas protegidas que tocan los archivos que entran: al pulsar queda esperando aprobación
-	ZonePaths  []string // cuáles de los que entran están en ellas
-	ZoneUnsure string   // aviso de que de alguno no se pudo saber: se trata como si tocara una zona
-	Config     []PullConfigVM
-	ReviewHeld bool // el proyecto exige revisión: se enseña lo que hay, sin botón de traer
-}
-
-// PullConfigVM es lo que cambia en un jig.toml, en texto: es donde están las órdenes que ejecuta el servidor.
-type PullConfigVM struct {
-	Path   string
-	Lines  []DiffLine
-	Hidden int
-	Cut    bool // el diff no se ve entero (sin comparar o recortado): no se puede decidir sobre él desde aquí
-}
-
-// configChoice dice si la casilla de jig.toml se puede ofrecer: otra organización, algo que traer y todo lo que cambia a la vista.
-func (vm PullVM) configChoice() bool {
-	return vm.Pull.Foreign && len(vm.Config) > 0 && !slices.ContainsFunc(vm.Config, func(c PullConfigVM) bool { return c.Cut })
-}
-
-// configApart es lo excluido que se podría traer marcando la casilla; configClashing, lo que choca y no.
-func (vm PullVM) configApart() []string    { return vm.excludedIf(true) }
-func (vm PullVM) configClashing() []string { return vm.excludedIf(false) }
-
-func (vm PullVM) excludedIf(mergeable bool) []string {
-	var out []string
-	for _, p := range vm.Pull.Excluded {
-		if slices.ContainsFunc(vm.Pull.Config, func(c proposals.ConfigChange) bool { return c.Path == p }) == mergeable {
-			out = append(out, p)
-		}
-	}
-	return out
-}
 
 // pullOrigin es el original del que u puede traer a p; si no, nil, sin distinguir por qué.
 func (s *Server) pullOrigin(ctx context.Context, p store.Project, u *store.User) (*store.Project, *store.Organization) {
@@ -72,7 +30,7 @@ func (s *Server) pullOrigin(ctx context.Context, p store.Project, u *store.User)
 
 // originAhead completa la portada del derivado: cuántos cambios va por delante el original. Quien llama ya comprobó que u lo ve.
 // Si algo falla, la portada se queda sin la frase.
-func (s *Server) originAhead(ctx context.Context, ref ProjectRef, o store.Project, u *store.User, ov *OriginVM) {
+func (s *Server) originAhead(ctx context.Context, ref vbase.ProjectRef, o store.Project, u *store.User, ov *vbase.OriginVM) {
 	if !proposals.Pullable(ref.Project, o) {
 		return
 	}
@@ -102,21 +60,7 @@ func (s *Server) originAhead(ctx context.Context, ref ProjectRef, o store.Projec
 	}
 }
 
-func aheadText(n int) string {
-	return "El original va " + plural(n, "cambio", "cambios") + " por delante."
-}
-
-func pullOpLabel(op string) string {
-	switch op {
-	case "add":
-		return "Nuevo"
-	case "delete":
-		return "Se borra"
-	}
-	return "Cambia"
-}
-
-func (s *Server) pullForm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) pullForm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -126,8 +70,8 @@ func (s *Server) pullForm(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		s.fail(w, r, http.StatusForbidden, "No puedes traer cambios a este proyecto", "Hace falta permiso de escritura y que el proyecto no esté archivado.")
 		return
 	}
-	vm := PullVM{Ref: ref, ReviewHeld: s.reviewHeld(ctx, ref)}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Traer lo nuevo", Crumb{Label: "Derivados", Href: ref.Base() + "/derivados"}, Crumb{Label: "Traer lo nuevo"})
+	vm := vbase.PullVM{Ref: ref, ReviewHeld: s.reviewHeld(ctx, ref)}
+	vm.Page = s.lite(w, r, ref, u, "comunidad", "Traer lo nuevo", vbase.Crumb{Label: "Derivados", Href: ref.Base() + "/derivados"}, vbase.Crumb{Label: "Traer lo nuevo"})
 	status := http.StatusOK
 	if o, org := s.pullOrigin(ctx, ref.Project, u); o != nil {
 		vm.OriginName, vm.OriginHref = org.Slug+"/"+o.Slug, "/"+org.Slug+"/"+o.Slug
@@ -145,7 +89,7 @@ func (s *Server) pullForm(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		}
 		for _, c := range pull.Config {
 			lines, added, removed, hidden := diffOf(ctx, strings.ReplaceAll(c.Before, "\r\n", "\n"), strings.ReplaceAll(c.After, "\r\n", "\n"))
-			vm.Config = append(vm.Config, PullConfigVM{Path: c.Path, Lines: lines, Hidden: hidden,
+			vm.Config = append(vm.Config, vbase.PullConfigVM{Path: c.Path, Lines: lines, Hidden: hidden,
 				Cut: hidden > 0 || added+removed == 0 && len(lines) > 0}) // sin comparar llega como un aviso de una línea
 		}
 		// Aviso antes de pulsar. Quien decide es jig al entrar, con su política de ese momento.
@@ -162,25 +106,11 @@ func (s *Server) pullForm(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		}
 		vm.ZoneUnsure = zones.Unsure("lo que entra")
 	}
-	s.render(w, r, status, pullView(vm))
-}
-
-// zoneHoldText dice, antes de pulsar, que el cambio no va a entrar directo.
-func zoneHoldText(zones, paths []string) string {
-	const most = 5
-	list := strings.Join(paths[:min(len(paths), most)], ", ")
-	if len(paths) > most {
-		list += " y " + strconv.Itoa(len(paths)-most) + " más"
-	}
-	name := "la zona protegida "
-	if len(zones) > 1 {
-		name = "las zonas protegidas "
-	}
-	return "No entra directo. Toca " + name + strings.Join(zones, ", ") + " (" + list + "): al pulsar queda esperando en «Aprobaciones» y entra cuando lo apruebe alguien que no haya puesto nada en él."
+	s.render(w, r, status, vbase.PullView(vm))
 }
 
 // pullAllowed es la comprobación que se repite justo antes de entrar: la sesión, y lo demás como en la API (PullStill).
-func (s *Server) pullAllowed(r *http.Request, ref ProjectRef, u store.User, origin store.Project) func(context.Context) error {
+func (s *Server) pullAllowed(r *http.Request, ref vbase.ProjectRef, u store.User, origin store.Project) func(context.Context) error {
 	return func(ctx context.Context) error {
 		now, ok := s.currentUser(r)
 		if !ok || now.ID != u.ID {
@@ -188,12 +118,12 @@ func (s *Server) pullAllowed(r *http.Request, ref ProjectRef, u store.User, orig
 		}
 		return s.props.PullStill(ctx, ref.Project.ID, origin.ID, u.ID, func(ctx context.Context, act authz.Action, p store.Project) bool {
 			there := rls.WithOrg(ctx, p.OrgID)
-			return s.authz.Recheck(there, &u.ID, act, authz.ProjectRes(p)) == nil && s.can(there, &now, act, ProjectRef{Org: ref.Org, Project: p})
+			return s.authz.Recheck(there, &u.ID, act, authz.ProjectRes(p)) == nil && s.can(there, &now, act, vbase.ProjectRef{Org: ref.Org, Project: p})
 		})
 	}
 }
 
-func (s *Server) pullPost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) pullPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	to := ref.Base() + "/traer"
 	if !s.formOrFail(w, r) {
@@ -213,8 +143,9 @@ func (s *Server) pullPost(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	agent, human := s.webIdentity(ctx, u)
 	out, err := s.props.BringUpstream(ctx, ref.Project, *o, org.Slug+"/"+o.Slug, proposals.PullOrder{
 		By: u, Actor: authz.ActorOf(u), Agent: agent, Human: human, From: from, To: until, IP: clientIP(r),
-		Allowed:    s.pullAllowed(r, ref, u, *o),
-		WithConfig: formVal(r, "con_jig") == "1",
+		Allowed:      s.pullAllowed(r, ref, u, *o),
+		AllowSecrets: allowedSecrets(r),
+		WithConfig:   formVal(r, "con_jig") == "1",
 		Hold: func(ctx context.Context, bytes int64) (func(bool), error) {
 			done, err := s.space.HoldLand(ctx, ref.Org.ID, ref.Project.ID, bytes)
 			if err != nil {
@@ -224,6 +155,9 @@ func (s *Server) pullPost(w http.ResponseWriter, r *http.Request, ref ProjectRef
 			return done, nil
 		},
 	})
+	if s.claveStop(w, r, ref, &u, err, "Traer lo nuevo", to) {
+		return
+	}
 	var said errString
 	switch {
 	case errors.As(err, &said):

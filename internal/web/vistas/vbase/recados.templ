@@ -1,0 +1,100 @@
+package vbase
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+// La página «Recados a agentes». El texto se pinta solo como texto, ni markdown ni enlaces.
+
+templ ErrandsView(vm ErrandsVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Recados a agentes</h1>
+					<p>Para cambiarle el rumbo a un agente sin pararlo. Le llega mientras trabaja. No le da permisos ni aprueba nada. Cada recado lo ven quien lo mandó, quien responde por el agente y quienes gestionan el proyecto.</p>
+				</div>
+			</header>
+			if vm.CanSend {
+				<section class="caja">
+					<header class="caja-cab">
+						<h2>Mandar un recado</h2>
+					</header>
+					<div class="caja-cuerpo">
+						<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/enjambre/recados") }>
+							<input type="hidden" name="volver" value={ vm.Base + "/enjambre/recados" }/>
+							<label for="recado-agente">Agente (el nombre con que trabaja)</label>
+							<input class="entrada" id="recado-agente" type="text" name="agente" maxlength="100" value={ vm.Agent }/>
+							<label for="recado-issue">O el número del issue que tiene tomado</label>
+							<input class="entrada" id="recado-issue" type="number" name="issue" min="1"/>
+							<label for="recado-texto">Recado (sin secretos)</label>
+							<textarea class="entrada" id="recado-texto" name="texto" rows="2" maxlength="500" required></textarea>
+							<label for="recado-horas">Horas que vale</label>
+							<input class="entrada" id="recado-horas" type="number" name="horas" min="1" max="168" value="24"/>
+							<p><button class="btn btn-primario btn-pequeno" type="submit">Mandar</button></p>
+						</form>
+					</div>
+				</section>
+			}
+			if len(vm.Rows) == 0 {
+				@ui.EmptyState("No hay recados", "Los que mandes, y los que reciban tus agentes, aparecen aquí con su acuse.", nil)
+			}
+			for _, e := range vm.Rows {
+				@errandCard(vm, e)
+			}
+		</div>
+	}
+}
+
+templ errandCard(vm ErrandsVM, e ErrandRow) {
+	<section class="caja" id={ "r-" + e.ID.String() }>
+		<header class="caja-cab">
+			<h2>
+				Para
+				@ui.Agent(e.Agent)
+				if e.AccountName != e.Agent {
+					{ " (cuenta " + ui.NombreVisible(e.AccountName) + ")" }
+				}
+				if e.Issue > 0 {
+					{ ", por el issue #" + strconv.Itoa(e.Issue) }
+				}
+			</h2>
+		</header>
+		<div class="caja-cuerpo">
+			<p>{ e.Text }</p>
+			<p>
+				switch e.State {
+					case "leido":
+						Leído
+						@ui.TimeEl(e.ReadAt)
+					case "entregado":
+						Le llegó
+						@ui.TimeEl(e.DeliveredAt)
+						, aún sin acuse.
+					case "caducado":
+						Caducó sin leerse.
+					default:
+						Aún no le llegó.
+				}
+			</p>
+			<p class="mut">
+				{ "De " + ui.NombreVisible(e.By) + " (" + e.Relation + ") " }
+				@ui.TimeEl(e.CreatedAt)
+				if e.State == "pendiente" || e.State == "entregado" {
+					{ " · vale hasta " + ui.FechaHora(e.ExpiresAt.Local()) }
+				}
+			</p>
+			if e.Hidden {
+				<p class="mut">Se quitó texto oculto de este recado.</p>
+			}
+			if vm.CanSend {
+				<form method="post" action={ templ.SafeURL(vm.Base + "/enjambre/recados/" + e.ID.String() + "/retirar") }>
+					<input type="hidden" name="volver" value={ vm.Base + "/enjambre/recados" }/>
+					<button class="btn btn-pequeno" type="submit">Retirar</button>
+				</form>
+			}
+		</div>
+	</section>
+}

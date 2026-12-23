@@ -15,7 +15,7 @@ type FreezeSyncArgs struct{}
 func (FreezeSyncArgs) Kind() string { return "freeze_sync" }
 
 // InsertOpts implementa river.JobArgsWithInsertOpts.
-func (FreezeSyncArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCare) }
+func (FreezeSyncArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCommon) }
 
 // FreezeSyncer es lo que hace la pasada; lo cumple *congelacion.Service.
 type FreezeSyncer interface {

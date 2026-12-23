@@ -14,59 +14,20 @@ import (
 
 	"jighub/internal/codesearch"
 	"jighub/internal/jobs"
+	"jighub/internal/mensaje"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // `/buscar/codigo`: la búsqueda de texto en el código de todos los proyectos que quien mira puede leer (internal/codesearch,
 // global.go; docs/diseno/BUSQUEDA-ENTRE-PROYECTOS.md). Pide sesión. El hueco, la memoria y la cuota son los de la búsqueda de
 // texto de un proyecto (globalCodeGate, memoria.go).
 
-// GlobalCodeVM es el dato de la página.
-type GlobalCodeVM struct {
-	Page
-	Q                 string
-	Regex, Case, Word bool
-	Names             bool // solo nombres de archivo
-
-	Done               bool // se buscó
-	ErrReason, ErrHint string
-
-	Headline   string
-	Summary    string
-	Stopped    string // por qué no se llegó a todos los de esta tanda
-	Projects   []GlobalCodeProjectVM
-	Unsearched []GlobalCodeSkipVM
-	NextURL    string
-	FirstURL   string // volver a los primeros, cuando se está siguiendo
-	Short      bool
-}
-
-// GlobalCodeProjectVM es un proyecto con coincidencias.
-type GlobalCodeProjectVM struct {
-	Name      string
-	Href      string
-	SearchURL string // la misma búsqueda en el proyecto, con todas sus coincidencias
-	Tx        uint64
-	Note      string
-	Files     []TextFileVM
-	Named     []NamedHit // buscando solo nombres, en vez de Files
-}
-
-// GlobalCodeSkipVM es un proyecto que no se miró, y por qué.
-type GlobalCodeSkipVM struct{ Name, SearchURL, Why string }
-
-// globalCodeHref es la búsqueda de código en todos los proyectos de un texto.
-func globalCodeHref(q string) string {
-	if q == "" {
-		return "/buscar/codigo"
-	}
-	return "/buscar/codigo?" + url.Values{"q": {q}}.Encode()
-}
-
 // trunkSearchHref es la búsqueda de una consulta con tronco: y proyecto: en la página de ese proyecto; "" si no es de esas.
-func trunkSearchHref(vm GlobalCodeVM, q string) string {
+func trunkSearchHref(vm vcodigo.GlobalCodeVM, q string) string {
 	noTrunk, trunk := codesearch.SplitTrunk(q)
 	if trunk == "" {
 		return ""
@@ -79,40 +40,27 @@ func trunkSearchHref(vm GlobalCodeVM, q string) string {
 	if org == "" || slug == "" {
 		return ""
 	}
-	v := vm.params(rest)
+	v := vm.Params(rest)
 	v.Del("nombres")
 	v.Set("modo", "texto")
 	v.Set("tronco", trunk)
 	return "/" + url.PathEscape(org) + "/" + url.PathEscape(slug) + "/buscar?" + v.Encode()
 }
 
-// params son la consulta y sus opciones, sin desde dónde.
-func (vm GlobalCodeVM) params(q string) url.Values {
-	v := url.Values{"q": {q}}
-	if vm.Regex {
-		v.Set("re", "1")
-	}
-	if vm.Case {
-		v.Set("may", "1")
-	}
-	if vm.Word {
-		v.Set("pal", "1")
-	}
-	if vm.Names {
-		v.Set("nombres", "1")
-	}
-	return v
-}
-
 func (s *Server) globalCode(w http.ResponseWriter, r *http.Request, u store.User) {
 	ctx := r.Context()
 	q := r.URL.Query()
 	after := q.Get("desde")
-	vm := GlobalCodeVM{Q: strings.TrimSpace(q.Get("q")), Regex: q.Get("re") == "1", Case: q.Get("may") == "1", Word: q.Get("pal") == "1",
+	vm := vcodigo.GlobalCodeVM{Q: strings.TrimSpace(q.Get("q")), Regex: q.Get("re") == "1", Case: q.Get("may") == "1", Word: q.Get("pal") == "1",
 		Names: q.Get("nombres") == "1"}
-	vm.Page = s.liteUser(w, r, &u, "inicio", "Buscar código", Crumb{Label: "Buscar", Href: "/buscar"}, Crumb{Label: "Código"})
+	vm.Page = s.liteUser(w, r, &u, "inicio", "Buscar código", vbase.Crumb{Label: "Buscar", Href: "/buscar"}, vbase.Crumb{Label: "Código"})
 	if vm.Q == "" {
-		s.render(w, r, http.StatusOK, globalCodePage(vm))
+		s.render(w, r, http.StatusOK, vcodigo.GlobalCodePage(vm))
+		return
+	}
+	// «símbolo:Nombre» sin proyecto: no es texto que buscar, sino definiciones en todos los proyectos.
+	if to := symbolFilterHref("/buscar", q); to != "" {
+		http.Redirect(w, r, to, http.StatusSeeOther)
 		return
 	}
 	// Otro tronco se busca en la página de su proyecto, que ya sabe leerlo; sin proyecto:, Everywhere dice qué falta.
@@ -151,15 +99,15 @@ func (s *Server) globalCode(w http.ResponseWriter, r *http.Request, u store.User
 			s.jigdFail(w, r, err)
 			return
 		}
-		s.render(w, r, limitStatus(w, r, err, http.StatusOK), globalCodePage(vm))
+		s.render(w, r, limitStatus(w, r, err, http.StatusOK), vcodigo.GlobalCodePage(vm))
 		return
 	}
 	if vm.Names {
-		s.render(w, r, http.StatusOK, globalCodePage(globalNamesResult(vm, named, after)))
+		s.render(w, r, http.StatusOK, vcodigo.GlobalCodePage(globalNamesResult(vm, named, after)))
 		return
 	}
 	s.indexMissingText(ctx, res)
-	s.render(w, r, http.StatusOK, globalCodePage(globalCodeResult(vm, res, after)))
+	s.render(w, r, http.StatusOK, vcodigo.GlobalCodePage(globalCodeResult(vm, res, after)))
 }
 
 // indexMissingText pide el índice de los proyectos que no se pudieron mirar por no tenerlo, o lo tienen a medias: una búsqueda
@@ -196,18 +144,18 @@ func (s *Server) enqueueMissingText(ctx context.Context, p store.Project) {
 
 // globalCodeResult pasa lo hallado a lo que pinta la página. Todas las líneas de la página caben en textPageBytes, repartidas
 // entre los archivos como en la búsqueda de un proyecto.
-func globalCodeResult(vm GlobalCodeVM, res codesearch.Across, after string) GlobalCodeVM {
+func globalCodeResult(vm vcodigo.GlobalCodeVM, res codesearch.Across, after string) vcodigo.GlobalCodeVM {
 	vm.Done = true
-	var files []TextFileVM
+	var files []vcodigo.TextFileVM
 	for _, h := range res.Hits {
-		l := codeLinks{Base: "/" + url.PathEscape(h.Org) + "/" + url.PathEscape(h.Project.Slug), Tx: h.Tx}
+		l := vbase.CodeLinks{Base: "/" + url.PathEscape(h.Org) + "/" + url.PathEscape(h.Project.Slug), Tx: h.Tx}
 		for _, fr := range h.Files {
 			dir, name := path.Split(fr.Path)
-			row := TextFileVM{Path: fr.Path, Dir: dir, Name: name, Href: l.PermaFile(fr.Path), Perma: l.PermaFile(fr.Path),
+			row := vcodigo.TextFileVM{Path: fr.Path, Dir: dir, Name: name, Href: l.PermaFile(fr.Path), Perma: l.PermaFile(fr.Path),
 				Matches: fr.Found.Matches, Capped: fr.Found.Capped, Trimmed: fr.Found.Trimmed, Blocks: fr.Found.Blocks}
 			if c, ok := h.Last[fr.LastTx]; ok {
-				row.Last = &LastChange{Tx: c.Tx, Agent: c.Agent, Motive: c.Motive, At: c.At}
-				row.LastHref = txHref(l.Base, c.Tx)
+				row.Last = &vbase.LastChange{Tx: c.Tx, Agent: c.Agent, Motive: mensaje.Titulo(c.Motive), At: c.At}
+				row.LastHref = vbase.TxHref(l.Base, c.Tx)
 			}
 			files = append(files, row)
 		}
@@ -215,32 +163,32 @@ func globalCodeResult(vm GlobalCodeVM, res codesearch.Across, after string) Glob
 	vm.Short = fitPage(files, textPageBytes)
 	inProject := func(t codesearch.Target, tx uint64) string {
 		rest, _ := codesearch.SplitRange(vm.Q)
-		v := vm.params(rest)
+		v := vm.Params(rest)
 		v.Set("modo", "texto")
 		if tx > 0 {
-			v.Set("en", at(tx))
+			v.Set("en", vbase.At(tx))
 		}
 		return "/" + url.PathEscape(t.Org) + "/" + url.PathEscape(t.Project.Slug) + "/buscar?" + v.Encode()
 	}
 	for _, h := range res.Hits {
-		p := GlobalCodeProjectVM{Name: ui.FullName(h.Org, h.Project.Slug), Href: "/" + url.PathEscape(h.Org) + "/" + url.PathEscape(h.Project.Slug),
+		p := vcodigo.GlobalCodeProjectVM{Name: ui.FullName(h.Org, h.Project.Slug), Href: "/" + url.PathEscape(h.Org) + "/" + url.PathEscape(h.Project.Slug),
 			SearchURL: inProject(h.Target, h.Tx), Tx: h.Tx, Note: globalCodeNote(h)}
 		p.Files, files = files[:len(h.Files)], files[len(h.Files):]
 		vm.Projects = append(vm.Projects, p)
 	}
 	for _, x := range res.Unsearched {
-		vm.Unsearched = append(vm.Unsearched, GlobalCodeSkipVM{Name: ui.FullName(x.Org, x.Project.Slug), SearchURL: inProject(x.Target, 0), Why: x.Why})
+		vm.Unsearched = append(vm.Unsearched, vbase.GlobalCodeSkipVM{Name: ui.FullName(x.Org, x.Project.Slug), SearchURL: inProject(x.Target, 0), Why: x.Why})
 	}
 	vm.Headline = globalCodeHeadline(res)
-	vm.Summary = "Se buscó en " + plural(res.Searched, "proyecto", "proyectos") + " · " + textElapsed(res.Elapsed)
+	vm.Summary = "Se buscó en " + vbase.Plural(res.Searched, "proyecto", "proyectos") + " · " + vcodigo.TextElapsed(res.Elapsed)
 	vm.Stopped = globalCodeStopped(res.Stopped)
 	if res.Next != "" {
-		v := vm.params(vm.Q)
+		v := vm.Params(vm.Q)
 		v.Set("desde", res.Next)
 		vm.NextURL = "/buscar/codigo?" + v.Encode()
 	}
 	if after != "" {
-		vm.FirstURL = "/buscar/codigo?" + vm.params(vm.Q).Encode()
+		vm.FirstURL = "/buscar/codigo?" + vm.Params(vm.Q).Encode()
 	}
 	return vm
 }
@@ -252,7 +200,7 @@ func globalCodeHeadline(res codesearch.Across) string {
 	for _, h := range res.Hits {
 		cut = cut || h.Cut || h.Partial
 	}
-	found := milesEs(res.Lines) + " " + pluralWord(res.Lines, "coincidencia", "coincidencias") + " en " + plural(len(res.Hits), "proyecto", "proyectos")
+	found := vcodigo.MilesEs(res.Lines) + " " + vbase.PluralWord(res.Lines, "coincidencia", "coincidencias") + " en " + vbase.Plural(len(res.Hits), "proyecto", "proyectos")
 	switch {
 	case res.Projects == 0:
 		return "No hay proyectos donde buscar con esa consulta"
@@ -283,7 +231,7 @@ func globalCodeStopped(why string) string {
 func globalCodeNote(h codesearch.ProjectHits) string {
 	var parts []string
 	if h.MoreFiles > 0 {
-		parts = append(parts, plural(h.MoreFiles, "archivo más", "archivos más")+" con coincidencias")
+		parts = append(parts, vbase.Plural(h.MoreFiles, "archivo más", "archivos más")+" con coincidencias")
 	}
 	if h.Cut {
 		parts = append(parts, "se dejó de buscar al llegar a su parte de las líneas")
@@ -295,46 +243,46 @@ func globalCodeNote(h codesearch.ProjectHits) string {
 }
 
 // globalNamesResult pasa los archivos hallados por nombre a lo que pinta la página.
-func globalNamesResult(vm GlobalCodeVM, res codesearch.FilesAcross, after string) GlobalCodeVM {
+func globalNamesResult(vm vcodigo.GlobalCodeVM, res codesearch.FilesAcross, after string) vcodigo.GlobalCodeVM {
 	vm.Done = true
 	inProject := func(t codesearch.Target) string {
 		rest, _ := codesearch.SplitRange(vm.Q)
-		return "/buscar/codigo?" + vm.params("proyecto:"+t.Name()+" "+rest).Encode()
+		return "/buscar/codigo?" + vm.Params("proyecto:"+t.Name()+" "+rest).Encode()
 	}
 	total := 0
 	for _, h := range res.Hits {
 		base := "/" + url.PathEscape(h.Org) + "/" + url.PathEscape(h.Project.Slug)
-		l := codeLinks{Base: base, Tx: h.Tx}
-		p := GlobalCodeProjectVM{Name: ui.FullName(h.Org, h.Project.Slug), Href: base, SearchURL: inProject(h.Target), Tx: h.Tx}
+		l := vbase.CodeLinks{Base: base, Tx: h.Tx}
+		p := vcodigo.GlobalCodeProjectVM{Name: ui.FullName(h.Org, h.Project.Slug), Href: base, SearchURL: inProject(h.Target), Tx: h.Tx}
 		for _, f := range h.Files {
-			p.Named = append(p.Named, NamedHit{Path: f.Path, Href: l.PermaFile(f.Path)})
+			p.Named = append(p.Named, vcodigo.NamedHit{Path: f.Path, Href: l.PermaFile(f.Path)})
 		}
 		if h.Total > len(h.Files) {
-			p.Note = strconv.Itoa(len(h.Files)) + " de " + milesEs(h.Total)
+			p.Note = strconv.Itoa(len(h.Files)) + " de " + vcodigo.MilesEs(h.Total)
 		}
 		total += h.Total
 		vm.Projects = append(vm.Projects, p)
 	}
 	for _, x := range res.Unsearched {
-		vm.Unsearched = append(vm.Unsearched, GlobalCodeSkipVM{Name: ui.FullName(x.Org, x.Project.Slug), SearchURL: inProject(x.Target), Why: x.Why})
+		vm.Unsearched = append(vm.Unsearched, vbase.GlobalCodeSkipVM{Name: ui.FullName(x.Org, x.Project.Slug), SearchURL: inProject(x.Target), Why: x.Why})
 	}
 	switch {
 	case total > 0:
-		vm.Headline = milesEs(total) + " " + pluralWord(total, "archivo", "archivos") + " en " + plural(len(res.Hits), "proyecto", "proyectos")
+		vm.Headline = vcodigo.MilesEs(total) + " " + vbase.PluralWord(total, "archivo", "archivos") + " en " + vbase.Plural(len(res.Hits), "proyecto", "proyectos")
 	case res.Next == "" && res.Stopped == "" && len(res.Unsearched) == 0:
 		vm.Headline = "Ningún archivo se llama así"
 	default:
 		vm.Headline = "Ningún archivo en lo que se miró"
 	}
-	vm.Summary = "Se miró en " + plural(res.Searched, "proyecto", "proyectos")
+	vm.Summary = "Se miró en " + vbase.Plural(res.Searched, "proyecto", "proyectos")
 	vm.Stopped = globalCodeStopped(res.Stopped)
 	if res.Next != "" {
-		v := vm.params(vm.Q)
+		v := vm.Params(vm.Q)
 		v.Set("desde", res.Next)
 		vm.NextURL = "/buscar/codigo?" + v.Encode()
 	}
 	if after != "" {
-		vm.FirstURL = "/buscar/codigo?" + vm.params(vm.Q).Encode()
+		vm.FirstURL = "/buscar/codigo?" + vm.Params(vm.Q).Encode()
 	}
 	return vm
 }

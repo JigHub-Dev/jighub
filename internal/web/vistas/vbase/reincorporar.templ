@@ -1,0 +1,45 @@
+package vbase
+
+import (
+	"jighub/internal/authz"
+	"jighub/internal/web/ui"
+)
+
+templ FormerMembersPage(vm FormerMembersVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@OrgHeader(vm.OrgVM, "Quitados hace poco", "Personas que alguien sacó de la organización y pueden volver con el acceso que tenían.")
+			<p class="mut">
+				Se guarda { Plural(vm.Days, "día", "días") }. Vuelven el rol, los equipos y los accesos a proyectos sin caducidad; no sus tokens, sus agentes ni los roles propios.
+				<a href="/ayuda/permisos">Cómo funcionan los permisos</a>.
+			</p>
+			if len(vm.Rows) == 0 {
+				@ui.EmptyState("No hay nadie a quien devolver", "Aquí salen quienes se quiten de la organización.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver los miembros", Href: "/orgs/" + vm.Org.Slug + "/miembros"}))
+			} else {
+				<ul class="filas" role="list">
+					for _, m := range vm.Rows {
+						<li class="fila">
+							<div class="fila-id">
+								<a href={ templ.SafeURL("/" + m.Handle) }>{ "@" + m.Handle }</a>
+								<small class="mut">
+									{ authz.Role(m.Role).Label() } · quitado el { Fecha(m.RemovedAt.Time) }
+									if m.RemovedByHandle != "" {
+										por { "@" + m.RemovedByHandle }
+									}
+								</small>
+							</div>
+							<div class="fila-acciones">
+								if m.RestoreBy != nil {
+									@ui.Pill("aviso", "Invitación enviada")
+								}
+								<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/miembros/quitados/" + m.UserID.String() + "/devolver") }>
+									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Devolver", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "@" + m.Handle + " vuelve con el rol, los equipos y los proyectos que tenía. ¿Devolverle el acceso?"}})
+								</form>
+							</div>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}

@@ -1,0 +1,812 @@
+package vcodigo
+
+import (
+	"strconv"
+	"strings"
+	"time"
+	"jighub/internal/deployments"
+	"jighub/internal/horario"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ EnvOverviewView(vm EnvOverviewVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina entornos">
+			<header class="pagina-cab">
+				<div>
+					<h1>Entornos</h1>
+					<p>Qué cambio del tronco está en cada sitio y qué falta por subir.</p>
+				</div>
+				if vm.Configure && (len(vm.Envs) > 0 || len(vm.History.Rows) > 0) {
+					<div class="pagina-acciones">
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Configurar entornos", Href: vm.Base + "/ajustes/entornos", Icon: "ajustes"})
+					</div>
+				}
+			</header>
+			if !vm.Member {
+				@ui.EmptyState("Los despliegues son de quienes forman el proyecto", "Aquí se ve qué @N está en cada sitio. Para verlo hay que pertenecer al proyecto o a su organización.", nil)
+			} else if len(vm.Envs) == 0 && len(vm.History.Rows) == 0 {
+				if vm.Configure {
+					@ui.EmptyState("Todavía no hay entornos", envWhat, envStart(vm.Base, true))
+				} else {
+					@ui.EmptyState("Todavía no hay entornos", envWhat+" Los crea quien puede ajustar el proyecto.", envStart(vm.Base, false))
+				}
+			} else {
+				<p class="mut entornos-aviso">
+					jighub no ejecuta nada: apunta, autoriza y avisa.
+					if vm.Guarded {
+						Un entorno protegido solo frena si el guion de despliegue pregunta antes de aplicar.
+					}
+					<a href={ templ.SafeURL(envHelp) }>Cómo conectar un guion</a>
+					if vm.OrgHref != "" {
+						· <a href={ templ.SafeURL(vm.OrgHref) }>Entornos de toda la organización</a>
+					}
+				</p>
+				for _, c := range vm.Envs {
+					<section class="seccion entorno" aria-labelledby={ "entorno-" + c.S.Name }>
+						<header class="entorno-cab">
+							<h2 id={ "entorno-" + c.S.Name }><a href={ templ.SafeURL(vm.Base + "/entornos/" + c.S.Name) }>{ c.S.Name }</a></h2>
+							@envTags(c.S.Environment)
+						</header>
+						@envState(vm.Base, vm.Tip, c, vm.Base+"/entornos", true)
+					</section>
+				}
+				@envHistory(vm.Base, vm.History, true)
+				if len(vm.History.Rows) > 0 {
+					<p><a href={ templ.SafeURL(vm.Base + "/entornos/aprobaciones.csv") }>Descargar las decisiones (CSV)</a></p>
+				}
+			}
+		</div>
+	}
+}
+
+templ EnvPageView(vm EnvPageVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina entornos">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ vm.E.S.Name }</h1>
+					<div class="entorno-cab">
+						@envTags(vm.E.S.Environment)
+					</div>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Todos los entornos", Href: vm.Base + "/entornos", Icon: "arrow-left"})
+				</div>
+			</header>
+			<section class="seccion entorno" aria-labelledby="ahora-t">
+				<h2 id="ahora-t">Lo que hay ahora</h2>
+				@envState(vm.Base, vm.Tip, vm.E, vm.Base+"/entornos/"+vm.E.S.Name, false)
+				if vm.E.Can && vm.E.S.Failed != nil {
+					<form method="post" action={ templ.SafeURL(vm.Base + "/entornos/" + vm.E.S.Name + "/desplegar") }>
+						<input type="hidden" name="cambio" value={ vbase.Txs(vm.E.S.Failed.Tx) }/>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Volver a intentar " + vbase.Txs(vm.E.S.Failed.Tx), Type: "submit"})
+					</form>
+				}
+			</section>
+			if len(vm.E.S.Variables) > 0 {
+				<section class="seccion" aria-labelledby="variables-t">
+					<h2 id="variables-t">Variables</h2>
+					<pre class="mono">{ deployments.FormatVariables(vm.E.S.Variables) }</pre>
+				</section>
+			}
+			if vm.Badge != "" {
+				<section class="seccion" aria-labelledby="insignia-t">
+					<h2 id="insignia-t">Insignia</h2>
+					<p class="mut">Para el README. Solo se ve mientras el proyecto sea público.</p>
+					<pre class="mono">{ vm.Badge }</pre>
+				</section>
+			}
+			@envStats(vm.Stats)
+			<section class="seccion" aria-labelledby="faltan">
+				<h2 id="faltan">Cambios que faltan</h2>
+				if vm.MissingTotal == 0 {
+					<p class="mut">No falta ninguno: tiene la punta.</p>
+				} else {
+					@envChanges(vm.Base, vm.Missing, vm.MissingTotal, "", 0)
+					if vm.E.S.Current != nil {
+						<p><a href={ templ.SafeURL(vm.Base + "/comparar/@" + strconv.FormatUint(vm.E.S.Current.Tx, 10) + "..@" + strconv.FormatUint(vm.Tip, 10)) }>Ver el código que cambia</a></p>
+					}
+					<p><a href={ templ.SafeURL(vm.Base + "/entornos/" + vm.E.S.Name + "/subida") }>Qué sale si se sube la punta, con sus issues y el texto para pegar</a></p>
+				}
+			</section>
+			if len(vm.FromPrev) > 0 {
+				<section class="seccion" aria-labelledby="previo-t">
+					<h2 id="previo-t">En { vm.E.S.Previous } y todavía no aquí</h2>
+					@envChanges(vm.Base, vm.FromPrev, vm.FromPrevTotal, vm.E.S.Previous, vm.E.S.PreviousTx)
+					<p><a href={ templ.SafeURL(vm.Base + "/entornos/" + vm.E.S.Name + "/subida?hasta=" + vbase.Txs(vm.E.S.PreviousTx)) }>Qué sale si se sube lo de { vm.E.S.Previous }</a></p>
+					if vm.E.Can {
+						<form method="post" action={ templ.SafeURL(vm.Base + "/entornos/" + vm.E.S.Name + "/desplegar") }>
+							<input type="hidden" name="cambio" value={ vbase.Txs(vm.E.S.PreviousTx) }/>
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Subir lo de " + vm.E.S.Previous + " (" + vbase.Txs(vm.E.S.PreviousTx) + ")", Type: "submit"})
+						</form>
+					}
+				</section>
+			}
+			if vm.E.Can {
+				<section class="seccion" aria-labelledby="apuntar">
+					<h2 id="apuntar">Apuntar un despliegue</h2>
+					<p class="mut">
+						if vm.E.S.NeedsApproval {
+							Queda pedido hasta que otra persona dé el visto bueno. Aplícalo después.
+						} else {
+							Queda autorizado. Aplícalo tú o tu guion y marca cómo terminó.
+						}
+					</p>
+					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/entornos/" + vm.E.S.Name + "/desplegar") }>
+						@ui.TextInput(ui.FieldProps{ID: "d-cambio", Name: "cambio", Label: "Cambio (@N) o versión", Value: vm.FormTx, Hint: envTxHint(vm), Required: true})
+						@ui.TextInput(ui.FieldProps{ID: "d-registro", Name: "registro", Label: "Enlace al registro", Type: "url", Optional: true})
+						@ui.TextArea(ui.FieldProps{ID: "d-nota", Name: "nota", Label: "Nota", Optional: true, Rows: 3, Hint: "Hasta 500 caracteres."})
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Apuntar despliegue", Type: "submit"})
+						</div>
+					</form>
+				</section>
+			}
+			@envHistory(vm.Base, vm.History, false)
+		</div>
+	}
+}
+
+// Qué es un entorno, para quien llega sin ninguno.
+const (
+	envWhat = "Un entorno es un sitio donde corre el proyecto, como produccion o pruebas. jighub no despliega: tu guion o tú apuntáis, por la web o por la API, qué @N se puso en cada uno, y aquí se ve cuál tiene y qué le falta."
+	envHelp = "/ayuda/despliegues#desde-un-guion"
+)
+
+templ envStart(base string, create bool) {
+	if create {
+		@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Crear el primer entorno", Href: base + "/ajustes/entornos"})
+	}
+	@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver el ejemplo de guion", Href: envHelp})
+}
+
+// envTags son las condiciones y la dirección de un entorno.
+templ envTags(e deployments.Environment) {
+	if e.Protected() {
+		@ui.PillIcon("neutro", "lock", "Protegido")
+	}
+	if e.NeedsApproval && e.Required() > 1 {
+		<span class="mut">Pide { strconv.Itoa(e.Required()) } vistos buenos.</span>
+	} else if e.NeedsApproval {
+		<span class="mut">Pide visto bueno.</span>
+	}
+	if e.AuthorsExcluded {
+		<span class="mut">Quien escribió lo que entra no da el visto bueno.</span>
+	}
+	if e.RequiresPrevious {
+		<span class="mut">Solo admite lo que ya está en el entorno anterior.</span>
+	}
+	if e.ReleasedOnly {
+		<span class="mut">Solo admite versiones publicadas.</span>
+	}
+	if e.AutoRequest != "" {
+		<span class="mut">Pide solo { envAuto(e.AutoRequest) }.</span>
+	}
+	if len(e.Approvers) > 0 {
+		<span class="mut">Dan el visto bueno: { strings.Join(e.Approvers, ", ") }.</span>
+	}
+	if e.OneAtATime {
+		<span class="mut">Uno a la vez.</span>
+	}
+	if e.RunTimeoutMinutes > 0 {
+		<span class="mut">En curso más de { envWait(e.RunTimeoutMinutes) } se da por fallido.</span>
+	}
+	if e.VerifiedOnly {
+		<span class="mut">Solo admite { "@N" } verificados.</span>
+	}
+	if e.PeopleOnly {
+		<span class="mut">Solo despliegan { envPeople(e.DeployerNames()) }.</span>
+	}
+	if e.AutoRollback {
+		<span class="mut">Vuelve atrás solo si el despliegue o sus checks fallan.</span>
+	}
+	if e.PreviousMinutes > 0 {
+		<span class="mut">Antes tiene que llevar { envWait(e.PreviousMinutes) } en el entorno anterior.</span>
+	}
+	if e.WaitMinutes > 0 {
+		<span class="mut">Espera { envWait(e.WaitMinutes) } antes de empezar.</span>
+	}
+	if e.Window != nil {
+		<span class="mut">Empieza solo { e.Window.String() }.</span>
+	}
+	if e.RespectsFreeze {
+		<span class="mut">No empieza durante una congelación.</span>
+	}
+	if e.URL != "" {
+		<a class="entorno-url mono" href={ templ.SafeURL(e.URL) } rel="noopener noreferrer nofollow">{ e.URL }</a>
+	}
+}
+
+// envState es lo que hay en un entorno, lo que le falta, lo que está abierto y lo que se puede hacer. link: enlaza a su página.
+templ envState(base string, tip uint64, c EnvCard, back string, link bool) {
+	if c.S.Locked() {
+		@envLocked(base, c, back)
+	}
+	if c.S.Current != nil {
+		<p class="entorno-ahora">
+			<a class="mono entorno-tx" href={ templ.SafeURL(vbase.TxHref(base, c.S.Current.Tx)) }>{ vbase.Txs(c.S.Current.Tx) }</a>
+			<span>
+				puesto por { c.S.Current.RequestedBy }
+				{ " " }
+				@ui.TimeEl(c.S.Current.FinishedAt)
+			</span>
+			if c.S.Current.LogURL != "" {
+				<a href={ templ.SafeURL(c.S.Current.LogURL) } rel="noopener noreferrer nofollow">Registro</a>
+			}
+		</p>
+		<ul class="entorno-falta">
+			if c.S.Behind > 0 {
+				<li><a href={ templ.SafeURL(base + "/entornos/" + c.S.Name + "#faltan") }>{ vbase.EnvCount(c.S.Behind, "Falta 1 cambio", "Faltan %d cambios") } para llegar a la punta { vbase.Txs(tip) }</a></li>
+			} else {
+				<li>Al día con la punta.</li>
+			}
+			if c.S.Previous != "" && c.S.BehindPrev > 0 {
+				<li>{ vbase.EnvCount(c.S.BehindPrev, "1 cambio", "%d cambios") } de { c.S.Previous } sin llegar aquí.</li>
+			}
+			if c.S.Previous != "" && c.S.AheadPrev > 0 {
+				<li>{ vbase.EnvCount(c.S.AheadPrev, "1 cambio", "%d cambios") } de aquí sin estar en { c.S.Previous }.</li>
+			}
+		</ul>
+	} else {
+		<p class="mut">Todavía no hay ningún despliegue correcto.</p>
+	}
+	if c.S.Failed != nil {
+		@envFailed(base, c)
+	}
+	if len(c.Open) > 0 {
+		<ul class="filas entorno-abiertos" aria-label={ "Despliegues abiertos en " + c.S.Name }>
+			for _, row := range c.Open {
+				@envOpenRow(base, row, back)
+			}
+		</ul>
+	}
+	if c.Can && (link || c.S.RevertTx > 0) {
+		<div class="form-acciones entorno-acciones">
+			if link {
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Apuntar despliegue en " + c.S.Name, Href: base + "/entornos/" + c.S.Name + "#apuntar", Icon: "plus"})
+			}
+			if c.S.RevertTx > 0 {
+				<form method="post" action={ templ.SafeURL(base + "/entornos/" + c.S.Name + "/volver") }>
+					<input type="hidden" name="volver" value={ back }/>
+					@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Volver a " + vbase.Txs(c.S.RevertTx), Icon: "undo-2", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Pedir que " + c.S.Name + " vuelva a " + vbase.Txs(c.S.RevertTx) + "? La aplica el guion de despliegue."}})
+				</form>
+			}
+		</div>
+	}
+	if c.Can && !link && !c.S.Locked() {
+		<details>
+			<summary>Bloquear el entorno</summary>
+			<form method="post" action={ templ.SafeURL(base + "/entornos/" + c.S.Name + "/bloquear") }>
+				<input type="hidden" name="volver" value={ back }/>
+				<label class="entorno-nota">
+					<span>Por qué</span>
+					<input class="entrada" type="text" name="motivo" maxlength="500" required/>
+				</label>
+				<p class="mut">Mientras esté bloqueado no empieza ningún despliegue, salvo la vuelta atrás.</p>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Bloquear", Icon: "lock", Type: "submit"})
+			</form>
+		</details>
+	}
+}
+
+// envLocked dice quién bloqueó el entorno y por qué.
+templ envLocked(base string, c EnvCard, back string) {
+	<div class="entorno-fallo">
+		@ui.Icon("lock")
+		<div>
+			<p>
+				<b>Bloqueado</b>
+				if c.S.LockedBy != "" {
+					por { c.S.LockedBy }
+				}
+				{ " " }
+				@ui.TimeEl(c.S.LockedAt)
+			</p>
+			@envNote("Motivo", c.S.LockReason)
+			<small>No empieza ningún despliegue, salvo la vuelta atrás.</small>
+			if c.Unlock {
+				<form method="post" action={ templ.SafeURL(base + "/entornos/" + c.S.Name + "/desbloquear") }>
+					<input type="hidden" name="volver" value={ back }/>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Desbloquear", Type: "submit"})
+				</form>
+			}
+		</div>
+	</div>
+}
+
+// envFailed avisa de que el último intento falló, sin tocar lo que el entorno tiene puesto.
+templ envFailed(base string, c EnvCard) {
+	<div class="entorno-fallo">
+		@ui.Icon("triangle-alert")
+		<div>
+			<p>
+				<b>El último intento falló:</b>
+				<a class="mono" href={ templ.SafeURL(vbase.TxHref(base, c.S.Failed.Tx)) }>{ vbase.Txs(c.S.Failed.Tx) }</a>
+				pedido por { envWho(*c.S.Failed) }
+				{ " " }
+				@ui.TimeEl(c.S.Failed.FinishedAt)
+			</p>
+			if c.S.Failed.OutcomeNote != "" {
+				@envNote("Nota del fallo", c.S.Failed.OutcomeNote)
+			}
+			if c.S.Current != nil {
+				<small>Sigue puesto <span class="mono">{ vbase.Txs(c.S.Current.Tx) }</span>: un intento fallido no lo cambia.</small>
+			}
+			if c.S.Failed.LogURL != "" {
+				<a href={ templ.SafeURL(c.S.Failed.LogURL) } rel="noopener noreferrer nofollow">Registro del fallo</a>
+			}
+		</div>
+	</div>
+}
+
+// envNote es una nota suelta con su rótulo, para que no se confunda con otra.
+templ envNote(label, text string) {
+	<small class="entorno-motivo"><span class="entorno-rotulo">{ label }:</span> { text }</small>
+}
+
+templ envOpenRow(base string, row DeployRow, back string) {
+	<li class="fila entorno-abierto">
+		<div class="fila-id">
+			<div>
+				<b><a class="mono" href={ templ.SafeURL(vbase.TxHref(base, row.D.Tx)) }>{ vbase.Txs(row.D.Tx) }</a></b>
+				@envStatePill(row.D.State)
+				<small>
+					if row.D.Rollback {
+						Vuelta atrás.
+					}
+					Pedido por { envWho(row.D) }
+					{ " " }
+					@ui.TimeEl(row.D.CreatedAt)
+				</small>
+				if row.D.Note != "" {
+					@envNote("Nota del pedido", row.D.Note)
+				}
+				if row.D.State == deployments.StateRequested && row.D.Required > 1 {
+					<small>Vistos buenos: { strconv.Itoa(row.D.Approvals) } de { strconv.Itoa(row.D.Required) }.</small>
+				}
+				<small><a href={ templ.SafeURL(base + "/despliegues/" + row.D.ID.String()) }>Detalle<span class="sr"> del despliegue de { vbase.Txs(row.D.Tx) }</span></a></small>
+				if !row.D.Rollback && row.Retreat == nil {
+					<small><a href={ templ.SafeURL(base + "/entornos/" + row.D.Environment + "/subida?hasta=" + vbase.Txs(row.D.Tx)) }>Ver lo que entra<span class="sr"> con { vbase.Txs(row.D.Tx) }</span></a></small>
+				}
+				if row.Hold != nil {
+					<small class="entorno-espera">{ row.Hold.Reason }</small>
+				}
+				if row.D.SkippedBy != "" {
+					<small>{ row.D.SkippedBy } saltó la espera.</small>
+				}
+				if row.D.State == deployments.StateRequested && !row.Approve {
+					if row.NoApprover != "" {
+						<small class="entorno-espera">{ row.NoApprover }</small>
+					} else if row.D.Automatic() {
+						<small>Lo pidió jighub solo: espera el visto bueno de una persona que no haya escrito lo que entra ni responda del agente que lo escribió.</small>
+					} else if row.D.Agent {
+						<small>Espera el visto bueno de una persona que no responda de ese agente.</small>
+					} else {
+						<small>Espera el visto bueno de una persona que no lo haya pedido.</small>
+					}
+				}
+			</div>
+		</div>
+		<div class="fila-acciones">
+			if row.Approve {
+				<form method="post" action={ templ.SafeURL(base + "/despliegues/" + row.D.ID.String() + "/decidir") }>
+					<input type="hidden" name="volver" value={ back }/>
+					if r := row.Retreat; r != nil {
+						<input type="hidden" name="retira" value={ strconv.FormatUint(r.CurrentTx, 10) }/>
+						<p>{ "Aprobar pone @" + strconv.FormatUint(row.D.Tx, 10) + " y retira lo que hay puesto hasta @" + strconv.FormatUint(r.CurrentTx, 10) + ":" }</p>
+						@envChanges(base, r.Changes, r.Total, "", 0)
+					}
+					<label class="entorno-nota">
+						<span>Nota <span class="opcional">(opcional)</span></span>
+						<input class="entrada" type="text" name="nota" maxlength="500"/>
+					</label>
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Dar visto bueno", Type: "submit", Attrs: templ.Attributes{"name": "que", "value": "aprobar"}})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rechazar", Type: "submit", Attrs: templ.Attributes{"name": "que", "value": "rechazar"}})
+				</form>
+			}
+			if row.Run {
+				if row.D.State == deployments.StateAuthorized {
+					@envMove(base, row, back, deployments.StateRunning, "Marcar en curso")
+				}
+				@envMove(base, row, back, deployments.StateOK, "Marcar correcto")
+				@envMove(base, row, back, deployments.StateFailed, "Marcar fallido")
+			}
+			if row.Skip {
+				<form method="post" action={ templ.SafeURL(base + "/despliegues/" + row.D.ID.String() + "/saltar") }>
+					<input type="hidden" name="volver" value={ back }/>
+					<label class="entorno-nota">
+						<span>Por qué no puede esperar</span>
+						<input class="entrada" type="text" name="motivo" maxlength="500" required/>
+					</label>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Saltar la espera", Type: "submit"})
+				</form>
+			}
+			if row.Cancel {
+				<form method="post" action={ templ.SafeURL(base + "/despliegues/" + row.D.ID.String() + "/cancelar") }>
+					<input type="hidden" name="volver" value={ back }/>
+					@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar despliegue", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Cancelar el despliegue de " + vbase.Txs(row.D.Tx) + " en " + row.D.Environment + "?"}})
+				</form>
+			}
+		</div>
+	</li>
+}
+
+templ envMove(base string, row DeployRow, back, state, label string) {
+	<form method="post" action={ templ.SafeURL(base + "/despliegues/" + row.D.ID.String() + "/estado") }>
+		<input type="hidden" name="volver" value={ back }/>
+		<input type="hidden" name="estado" value={ state }/>
+		@ui.Button(ui.ButtonProps{Variant: "secundario", Label: label, Type: "submit"})
+	</form>
+}
+
+templ envStatePill(state string) {
+	switch state {
+		case deployments.StateRequested:
+			@ui.PillIcon("aviso", "clock", "Espera visto bueno")
+		case deployments.StateAuthorized:
+			@ui.PillIcon("accion", "check", "Autorizado")
+		case deployments.StateRunning:
+			@ui.PillIcon("info", "circle-dashed", "En curso")
+		case deployments.StateOK:
+			@ui.PillIcon("ok", "check", "Correcto")
+		case deployments.StateFailed:
+			@ui.PillIcon("peligro", "x", "Fallido")
+		case deployments.StateRejected:
+			@ui.PillIcon("peligro", "ban", "Rechazado")
+		default:
+			@ui.PillIcon("neutro", "ban", "Cancelado")
+	}
+}
+
+// envChanges es una lista de cambios. en y enTx son el entorno que los tiene (y su @N), si la lista es de lo que hay en uno.
+templ envChanges(base string, list []deployments.Change, total int64, en string, enTx uint64) {
+	<ul class="filas">
+		for _, c := range list {
+			<li class="fila">
+				<div class="fila-id">
+					<div>
+						<b><a class="mono" href={ templ.SafeURL(vbase.TxHref(base, c.Tx)) }>{ vbase.Txs(c.Tx) }</a> { c.Motive }</b>
+						<small>
+							{ c.Agent }
+							if c.Revert {
+								. Es una reversión.
+							}
+							if c.RevertedBy != 0 {
+								. { envReverted(c.RevertedBy, en, enTx) }
+							}
+						</small>
+					</div>
+				</div>
+			</li>
+		}
+	</ul>
+	if total > int64(len(list)) {
+		<p class="mut">Se ven los { strconv.Itoa(len(list)) } más nuevos de { strconv.FormatInt(total, 10) }.</p>
+	}
+}
+
+templ envHistory(base string, h DeployHistory, named bool) {
+	<section class="seccion" aria-labelledby="historial-t">
+		<h2 id="historial-t">Historial</h2>
+		if len(h.Rows) == 0 {
+			<p class="mut">Todavía no se ha apuntado ningún despliegue.</p>
+		} else {
+			<ul class="filas">
+				for _, d := range h.Rows {
+					<li class="fila">
+						<div class="fila-id">
+							<div>
+								<b>
+									<a class="mono" href={ templ.SafeURL(vbase.TxHref(base, d.Tx)) }>{ vbase.Txs(d.Tx) }</a>
+									if named && d.EnvRemoved {
+										en { d.Environment } (quitado)
+									} else if named {
+										en <a href={ templ.SafeURL(base + "/entornos/" + d.Environment) }>{ d.Environment }</a>
+									}
+								</b>
+								<small>
+									if d.Rollback {
+										Vuelta atrás.
+									}
+									Pedido por { envWho(d) }
+									{ " " }
+									@ui.TimeEl(d.CreatedAt)
+									if d.DecidedBy != "" && d.State == deployments.StateRejected {
+										. Rechazado por { d.DecidedBy }.
+									} else if d.DecidedBy != "" {
+										. Visto bueno de { d.DecidedBy }.
+									}
+								</small>
+								if d.Note != "" {
+									@envNote("Nota del pedido", d.Note)
+								}
+								if d.OutcomeNote != "" {
+									@envNote(envOutcomeLabel(d.State), d.OutcomeNote)
+								}
+							</div>
+						</div>
+						<div class="fila-datos">
+							@envStatePill(d.State)
+							if d.State == deployments.StateOK && !d.EnvRemoved {
+								<a href={ templ.SafeURL(base + "/entornos/" + d.Environment + "/subida?despliegue=" + d.ID.String()) }>Qué subió<span class="sr"> con { vbase.Txs(d.Tx) }</span></a>
+							}
+							if d.LogURL != "" {
+								<a href={ templ.SafeURL(d.LogURL) } rel="noopener noreferrer nofollow">Registro</a>
+							}
+							<a href={ templ.SafeURL(base + "/despliegues/" + d.ID.String()) }>Detalle<span class="sr"> del despliegue de { vbase.Txs(d.Tx) }</span></a>
+						</div>
+					</li>
+				}
+			</ul>
+		}
+		if h.Later || h.Next != "" {
+			<nav class="form-acciones entorno-paginas" aria-label="Páginas del historial">
+				if h.Later {
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver los más recientes", Href: h.Path})
+				}
+				if h.Next != "" {
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver anteriores", Href: h.Path + "?antes=" + h.Next})
+				}
+			</nav>
+		}
+	</section>
+}
+
+// changeEnvs son los entornos que tienen un cambio, en la cabecera de su página.
+templ ChangeEnvs(base string, envs []deployments.Presence) {
+	for _, e := range envs {
+		<a href={ templ.SafeURL(base + "/entornos/" + e.Environment) }>
+			if e.Reverted {
+				Revertido en { e.Environment }
+			} else if e.StillOn {
+				Sigue en { e.Environment }
+			} else {
+				En { e.Environment }
+			}
+		</a>
+	}
+}
+
+templ EnvSettingsView(vm EnvSettingsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina entornos">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de { vm.Ref.Project.Name }</h1>
+					<p>Tu rol aquí: { vm.MyRole.Label() }.</p>
+				</div>
+			</header>
+			@vbase.ProjSettingsTabs(vm.ProjectSettingsVM)
+			<p class="mut">Los sitios donde corre el proyecto, como mucho { strconv.Itoa(deployments.MaxEnvironments) }. jighub no entra en ellos ni ejecuta nada. <a href={ templ.SafeURL(vm.Ref.Base() + "/entornos") }>Ver qué hay en cada uno</a></p>
+			for _, e := range vm.Envs {
+				<section class="seccion" aria-labelledby={ "ajuste-" + e.Name }>
+					<h2 id={ "ajuste-" + e.Name }>{ e.Name }</h2>
+					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/entornos") }>
+						<input type="hidden" name="nombre" value={ e.Name }/>
+						@envFields("e-"+e.Name, e)
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar " + e.Name, Type: "submit"})
+						</div>
+					</form>
+					<form class="entorno-quitar" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/entornos/" + e.Name + "/quitar") }>
+						@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Quitar " + e.Name, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Quitar " + e.Name + "? Sus despliegues abiertos se cancelan y el historial se conserva."}})
+					</form>
+				</section>
+			}
+			<section class="seccion" aria-labelledby="nuevo-entorno-t">
+				<h2 id="nuevo-entorno-t">Nuevo entorno</h2>
+				if len(vm.Envs) >= deployments.MaxEnvironments {
+					<p class="mut">Ya están los { strconv.Itoa(deployments.MaxEnvironments) }. Quita uno para crear otro.</p>
+				} else {
+					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/entornos") }>
+						<input type="hidden" name="nuevo" value="1"/>
+						@ui.TextInput(ui.FieldProps{ID: "n-nombre", Name: "nombre", Label: "Nombre", Hint: "Minúsculas sin acentos, números y guiones: produccion, pruebas.", Required: true})
+						@envFields("n", deployments.Environment{Position: len(vm.Envs) + 1, RespectsFreeze: true, ExpireHours: 30 * 24})
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear entorno", Type: "submit"})
+						</div>
+					</form>
+				}
+			</section>
+		</div>
+	}
+}
+
+templ envFields(id string, e deployments.Environment) {
+	@ui.TextInput(ui.FieldProps{ID: id + "-direccion", Name: "direccion", Label: "Dirección", Type: "url", Value: e.URL, Optional: true})
+	@ui.TextInput(ui.FieldProps{ID: id + "-orden", Name: "orden", Label: "Orden", Type: "number", Value: strconv.Itoa(e.Position), Hint: "De menor a mayor, como avanza un cambio: pruebas antes que produccion. Cada uno se compara con el anterior."})
+	<fieldset class="opciones">
+		<legend>Quién despliega</legend>
+		<label class="opcion">
+			<input type="radio" name="quien" value="entran" checked?={ !e.PeopleOnly }/>
+			<span>Quien puede entrar cambios<small>También sus agentes y tokens con el permiso de apuntar despliegues.</small></span>
+		</label>
+		<label class="opcion">
+			<input type="radio" name="quien" value="elegidas" checked?={ e.PeopleOnly }/>
+			<span>Solo las personas y equipos elegidos<small>Los agentes no despliegan aquí.</small></span>
+		</label>
+	</fieldset>
+	@ui.TextInput(ui.FieldProps{ID: id + "-personas", Name: "personas", Label: "Personas y equipos elegidos", Value: strings.Join(e.DeployerNames(), " "), Optional: true, Hint: "Nombres de usuario y equipos (organización/equipo) separados por espacios. Solo cuentan con la segunda opción."})
+	<label class="opcion">
+		<input type="checkbox" name="aprobacion" value="1" checked?={ e.NeedsApproval }/>
+		<span>Pedir visto bueno<small>Lo da una persona que no lo pidió ni responde del agente que lo pidió.</small></span>
+	</label>
+	<label class="opcion">
+		<input type="checkbox" name="autores" value="1" checked?={ e.AuthorsExcluded }/>
+		<span>Quien escribió lo que entra no da el visto bueno<small>Tampoco quien responde del agente que lo escribió, aunque el pedido lo haga otra persona. En lo que jighub pide solo ya es así.</small></span>
+	</label>
+	<fieldset class="opciones">
+		<legend>Pedir solo</legend>
+		for _, v := range envAutoChoices {
+			<label class="opcion">
+				<input type="radio" name="solo" value={ v } checked?={ e.AutoRequest == v }/>
+				<span>{ envAutoLabel(v) }</span>
+			</label>
+		}
+		<p class="mut">jighub apunta el pedido; lo sigue aplicando tu guion, con las condiciones de este entorno.</p>
+	</fieldset>
+	@ui.TextInput(ui.FieldProps{ID: id + "-limite", Name: "limite", Label: "Límite en curso (minutos)", Type: "number", Value: strconv.Itoa(e.RunTimeoutMinutes), Hint: "0: sin límite. Pasado el límite sin que nadie diga cómo acabó, se da por fallido."})
+	@ui.TextArea(ui.FieldProps{ID: id + "-variables", Name: "variables", Label: "Variables", Value: deployments.FormatVariables(e.Variables), Optional: true, Rows: 3, Hint: "Una por línea, NOMBRE=valor. Las ve quien ve el proyecto: aquí no van claves ni contraseñas."})
+	<label class="opcion">
+		<input type="checkbox" name="insignia" value="1" checked?={ e.PublicBadge }/>
+		<span>Insignia pública<small>Si el proyecto es público, cualquiera puede ver qué { "@N" } hay aquí. Nada más del entorno.</small></span>
+	</label>
+	@ui.TextInput(ui.FieldProps{ID: id + "-aprueban", Name: "aprueban", Label: "Quién da el visto bueno", Value: strings.Join(e.Approvers, " "), Optional: true, Hint: "Nombres de usuario y equipos (organización/equipo) separados por espacios. Vacío: cualquiera con permiso de aprobar."})
+	@ui.TextInput(ui.FieldProps{ID: id + "-vistos", Name: "vistos", Label: "Vistos buenos que hacen falta", Type: "number", Value: strconv.Itoa(max(e.ApprovalsRequired, 1)), Hint: "De 1 a 6, cada uno de una persona distinta. Solo cuentan al pedir visto bueno."})
+	@ui.TextInput(ui.FieldProps{ID: id + "-caduca", Name: "caduca", Label: "Caduca sin decidir (horas)", Type: "number", Value: strconv.Itoa(e.ExpireHours), Hint: "0: nunca. Mientras espera, se recuerda cada día a quien puede decidir."})
+	<label class="opcion">
+		<input type="checkbox" name="anterior" value="1" checked?={ e.RequiresPrevious }/>
+		<span>Solo lo que ya está en el entorno anterior<small>El anterior en el orden. El primero no exige nada y volver atrás sigue permitido.</small></span>
+	</label>
+	<label class="opcion">
+		<input type="checkbox" name="versiones" value="1" checked?={ e.ReleasedOnly }/>
+		<span>Solo versiones publicadas<small>El { "@N" } tiene que ser el de una versión publicada del proyecto.</small></span>
+	</label>
+	<label class="opcion">
+		<input type="checkbox" name="uno" value="1" checked?={ e.OneAtATime }/>
+		<span>Uno a la vez<small>No empieza otro mientras hay uno en curso, y un pedido nuevo sustituye al que todavía esperaba.</small></span>
+	</label>
+	<label class="opcion">
+		<input type="checkbox" name="verificados" value="1" checked?={ e.VerifiedOnly }/>
+		<span>Solo { "@N" } ya verificados<small>No admite lo que la verificación no ha pasado, ni un { "@N" } que aún lleve un cambio que el verificador revirtió después. Volver atrás sigue permitido.</small></span>
+	</label>
+	<label class="opcion">
+		<input type="checkbox" name="atras-sola" value="1" checked?={ e.AutoRollback }/>
+		<span>Volver atrás solo<small>Si un despliegue falla, o el verificador revierte un cambio que está puesto, jighub pide volver a lo último que acabó bien y avisa. Si el entorno pide visto bueno, ese pedido también. Bloqueado, no hace nada.</small></span>
+	</label>
+	@ui.TextInput(ui.FieldProps{ID: id + "-en-anterior", Name: "en-anterior", Label: "Tiempo mínimo en el entorno anterior (minutos)", Type: "number", Value: envWaitValue(e.PreviousMinutes), Optional: true, Hint: "Un cambio no empieza aquí hasta que lleva ese tiempo en el anterior. Activa «solo lo que ya está en el anterior»."})
+	@ui.TextInput(ui.FieldProps{ID: id + "-espera", Name: "espera", Label: "Espera antes de empezar (minutos)", Type: "number", Value: envWaitValue(e.WaitMinutes), Optional: true, Hint: "Cuenta desde que se pide. La vuelta atrás no espera."})
+	<fieldset class="opciones">
+		<legend>Ventana de despliegue</legend>
+		<p class="mut">Sin ningún día marcado se puede desplegar siempre.</p>
+		for _, d := range envWeek {
+			<label class="opcion">
+				<input type="checkbox" name="dia" value={ strconv.Itoa(int(d)) } checked?={ e.Window != nil && e.Window.Has(d) }/>
+				<span>{ horario.DayName(d) }</span>
+			</label>
+		}
+	</fieldset>
+	@ui.TextInput(ui.FieldProps{ID: id + "-desde", Name: "desde", Label: "Desde", Type: "time", Value: envWindowFrom(e.Window)})
+	@ui.TextInput(ui.FieldProps{ID: id + "-hasta", Name: "hasta", Label: "Hasta", Type: "time", Value: envWindowTo(e.Window), Hint: "Iguales: el día entero. Anterior a «Desde»: cruza la medianoche."})
+	@ui.TextInput(ui.FieldProps{ID: id + "-zona", Name: "zona", Label: "Zona horaria", Value: envWindowZone(e.Window), Hint: "Como America/Bogota o Europe/Madrid."})
+	<label class="opcion">
+		<input type="checkbox" name="congelacion" value="1" checked?={ e.RespectsFreeze }/>
+		<span>No desplegar durante una congelación<small>Las de todo el proyecto o del tronco principal. La vuelta atrás sigue permitida.</small></span>
+	</label>
+}
+
+// envWeek es la semana como se lee: de lunes a domingo.
+var envWeek = []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday, time.Sunday}
+
+var envAutoChoices = []string{deployments.AutoNone, deployments.AutoVerified, deployments.AutoRelease, deployments.AutoPrevious}
+
+// envAuto completa «Pide solo …».
+func envAuto(v string) string {
+	switch v {
+	case deployments.AutoVerified:
+		return "cada @N verificado"
+	case deployments.AutoRelease:
+		return "cada versión publicada"
+	case deployments.AutoPrevious:
+		return "lo que acaba bien en el anterior"
+	}
+	return ""
+}
+
+func envAutoLabel(v string) string {
+	if v == deployments.AutoNone {
+		return "Nada: lo pide una persona o un guion"
+	}
+	return strings.ToUpper(envAuto(v)[:1]) + envAuto(v)[1:]
+}
+
+// envWait escribe una espera en la unidad más grande que la diga entera.
+func envWait(minutes int) string {
+	switch {
+	case minutes%(24*60) == 0:
+		return vbase.EnvCount(int64(minutes/(24*60)), "1 día", "%d días")
+	case minutes%60 == 0:
+		return vbase.EnvCount(int64(minutes/60), "1 hora", "%d horas")
+	}
+	return vbase.EnvCount(int64(minutes), "1 minuto", "%d minutos")
+}
+
+func envWaitValue(minutes int) string {
+	if minutes == 0 {
+		return ""
+	}
+	return strconv.Itoa(minutes)
+}
+
+func envWindowFrom(w *horario.Schedule) string {
+	if w == nil {
+		return "09:00"
+	}
+	return horario.Clock(w.From)
+}
+
+func envWindowTo(w *horario.Schedule) string {
+	if w == nil {
+		return "17:00"
+	}
+	return horario.Clock(w.To)
+}
+
+func envWindowZone(w *horario.Schedule) string {
+	if w == nil {
+		return "UTC"
+	}
+	return w.Zone
+}
+
+// envTxHint acompaña al campo del @N.
+func envTxHint(vm EnvPageVM) string {
+	switch {
+	case vm.Green == 0 && vm.E.S.VerifiedOnly:
+		return "Este entorno solo admite @N verificados y todavía no hay ninguno."
+	case vm.Green == 0:
+		return "El número del tronco principal que vas a desplegar, la etiqueta de una versión publicada o latest."
+	}
+	return "El número del tronco principal que vas a desplegar, la etiqueta de una versión publicada o latest. El último verificado es " + vbase.Txs(vm.Green) + "."
+}
+
+// envReverted dice con qué @N se revirtió un cambio y, en la lista de lo que hay en un entorno, si allí ya no está o sigue.
+func envReverted(by uint64, en string, enTx uint64) string {
+	switch {
+	case en == "":
+		return "Revertido en " + vbase.Txs(by) + "."
+	case by <= enTx:
+		return "Revertido en " + vbase.Txs(by) + ", que " + en + " ya incluye."
+	}
+	return "Revertido en " + vbase.Txs(by) + ", pero en " + en + " sigue puesto."
+}
+
+// envOutcomeLabel rotula la nota que se apuntó al cerrar un despliegue.
+func envOutcomeLabel(state string) string {
+	switch state {
+	case deployments.StateRejected:
+		return "Motivo del rechazo"
+	case deployments.StateFailed:
+		return "Nota del fallo"
+	case deployments.StateCancelled:
+		return "Motivo de la cancelación"
+	}
+	return "Nota al terminar"
+}
+
+func envPeople(names []string) string {
+	if len(names) == 0 {
+		return "las personas elegidas (ahora, ninguna)"
+	}
+	return strings.Join(names, ", ")
+}
+
+// envWho es quién lo pidió, con el token si vino con uno.
+func envWho(d deployments.Deployment) string {
+	if d.Token != "" {
+		return d.RequestedBy + " (token " + d.Token + ")"
+	}
+	return d.RequestedBy
+}

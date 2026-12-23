@@ -12,6 +12,8 @@ import (
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
@@ -19,10 +21,10 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/seguridad/sesion", s.acct(s.fresh(s.sessionLimitSave)))
 		g.HandleFunc("POST /orgs/{org}/seguridad/correo-dominio", s.acct(s.fresh(s.mailDomainSave)))
 	})
-	auditLabels[audit.OrgSessionLimitSet] = "Limitó la duración de la sesión"
-	auditLabels[audit.OrgSessionLimitOff] = "Quitó el límite de duración de la sesión"
-	auditLabels[audit.OrgMailDomainOn] = "Limitó los avisos por correo a sus dominios verificados"
-	auditLabels[audit.OrgMailDomainOff] = "Dejó de limitar los avisos por correo por dominio"
+	vbase.AuditLabels[audit.OrgSessionLimitSet] = "Limitó la duración de la sesión"
+	vbase.AuditLabels[audit.OrgSessionLimitOff] = "Quitó el límite de duración de la sesión"
+	vbase.AuditLabels[audit.OrgMailDomainOn] = "Limitó los avisos por correo a sus dominios verificados"
+	vbase.AuditLabels[audit.OrgMailDomainOff] = "Dejó de limitar los avisos por correo por dominio"
 }
 
 func (s *Server) sessionLimitSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -58,22 +60,6 @@ func (s *Server) mailDomainSave(w http.ResponseWriter, r *http.Request, u store.
 	s.finish(w, r, "/orgs/"+org.Slug+"/seguridad", s.accounts.SetMailVerifiedDomainsOnly(r.Context(), c, org, on), msg)
 }
 
-func sessionHoursValue(h int32) string {
-	if h <= 0 {
-		return ""
-	}
-	return strconv.Itoa(int(h))
-}
-
-// SessionAgeWallVM es lo que ve quien abre una organización con una sesión más vieja de lo que admite.
-type SessionAgeWallVM struct {
-	Page
-	Org store.Organization
-	// Confirm lleva a «Confirma que eres tú» y vuelve; vacío si la cuenta no tiene con qué confirmar.
-	Confirm    string
-	CanTurnOff bool
-}
-
 // sessionAgeWall corta la petición si la sesión supera lo que la organización admite. La decisión vive en authz
 // (SessionTooOld) y también frena las rutas que pasan por Decide.
 func (s *Server) sessionAgeWall(w http.ResponseWriter, r *http.Request, org store.Organization, actor authz.Actor) bool {
@@ -92,17 +78,17 @@ func (s *Server) sessionAgeWall(w http.ResponseWriter, r *http.Request, org stor
 	if err != nil {
 		return s.failClosed(w, r, err)
 	}
-	vm := SessionAgeWallVM{Page: Page{Title: "Confirma que eres tú", User: &u, Crumbs: []Crumb{{Label: org.Name}}}, Org: org,
+	vm := vcuentas.SessionAgeWallVM{Page: vbase.Page{Title: "Confirma que eres tú", User: &u, Crumbs: []vbase.Crumb{{Label: org.Name}}}, Org: org,
 		CanTurnOff: s.authz.Can(r.Context(), actor, authz.OrgSecurity, authz.OrgRes(org.ID))}
 	if required != auth.ProofNone {
 		back := r.URL.RequestURI()
 		if r.Method != http.MethodGet {
-			back = s.refererPath(r, "/orgs/"+escape(org.Slug))
+			back = s.refererPath(r, "/orgs/"+vbase.Escape(org.Slug))
 		}
 		vm.Confirm = confirmURL(back)
 	}
 	noStore(w)
 	setNotice(w, r, "Esta organización pide que confirmes quién eres. Hazlo en otra pestaña y vuelve a enviar.")
-	s.render(w, r, http.StatusForbidden, sessionAgeWallPage(vm))
+	s.render(w, r, http.StatusForbidden, vcuentas.SessionAgeWallPage(vm))
 	return true
 }

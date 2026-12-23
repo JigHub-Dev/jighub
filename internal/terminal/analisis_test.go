@@ -212,6 +212,13 @@ func TestVerYDescartarResultados(t *testing.T) {
 	if _, out, _ := correr(dir, "analisis", "cubierto", "o/p", "--ruta", "a.go"); !strings.Contains(out, "99.9 %") || !strings.Contains(out, "Sin cubrir: 3-5, 9") {
 		t.Errorf("cobertura: %q", out)
 	}
+	pedidos = nil
+	if code, _, errs := correr(dir, "analisis", "cubierto", "o/p", "--cambio", "@4", "--cambiadas"); code != 0 || !strings.Contains(pedidos[0], "changed=true") || !strings.Contains(pedidos[0], "tx=4") {
+		t.Errorf("lo cambiado: %d %s %v", code, errs, pedidos)
+	}
+	if code, _, _ := correr(dir, "analisis", "cubierto", "o/p", "--cambiadas"); code == 0 {
+		t.Error("--cambiadas sin --cambio")
+	}
 
 	pedidos = nil
 	code, out, errs := correr(dir, "analisis", "descartar", "o/p", "abc-1", "--motivo", "falso positivo")

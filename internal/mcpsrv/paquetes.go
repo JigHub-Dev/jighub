@@ -30,6 +30,7 @@ type pkgSummary struct {
 	Format        string `json:"format"`
 	Project       string `json:"project"`
 	LatestVersion string `json:"latest_version"`
+	KeepVersions  int    `json:"keep_versions"` // 0: todas
 }
 
 func (s *session) listPackages(ctx context.Context, in packagesRef) (string, error) {
@@ -146,6 +147,9 @@ func (s *session) getPackage(ctx context.Context, in packageRef) (string, error)
 	t := newText(ctx, in.textInput)
 	t.open() // nombres, versiones y etiquetas los escribió quien publicó
 	t.line("%s [%s]", t.inline(p.Name, 160), p.Format)
+	if p.KeepVersions > 0 {
+		t.line("Conserva %d versiones sin etiqueta: las que sobren al publicar no se borran, van a la papelera (project_trash las restaura; con etiqueta se quedan).", p.KeepVersions)
+	}
 	from := min(max(in.Offset, 0), len(p.Versions))
 	to := min(from+30, len(p.Versions))
 	for _, v := range p.Versions[from:to] {

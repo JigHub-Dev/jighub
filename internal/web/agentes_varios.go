@@ -23,19 +23,12 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/tokens"
 	"jighub/internal/topesagente"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 // maxBulkAgents son los agentes de un envío: cada uno son varias lecturas y escrituras.
 const maxBulkAgents = 100
-
-// Las acciones del formulario.
-const (
-	bulkPreview = "copiar-ver"
-	bulkCopy    = "copiar"
-	bulkAccess  = "acceso"
-	bulkRotate  = "rotar"
-	bulkCut     = "cortar"
-)
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
@@ -46,43 +39,12 @@ func init() {
 	})
 }
 
-// AgentsBulkVM es la pantalla.
-type AgentsBulkVM struct {
-	Page
-	Base, List   string
-	Agents       []AgentPick
-	Projects     []ProjectOpt
-	Roles        []authz.Role
-	Form         AgentsBulkForm
-	Error        string
-	Preview      bool // Done es lo que cambiaría, todavía sin aplicar
-	Done         []AgentBatchRow
-	Secrets      string // «agente<tabulador>token<tabulador>secreto»; solo en esta respuesta
-	SecretsCount int
-}
-
-// AgentPick es un agente que se puede marcar. Stopped dice por qué está frenado; vacío: no lo está.
-type AgentPick struct {
-	Handle, Name, State string
-	Checked             bool
-}
-
-// AgentsBulkForm es lo elegido.
-type AgentsBulkForm struct {
-	All                          bool
-	Model, Project               string
-	Role                         authz.Role
-	Limits, Hours, Trunks, Queue bool
-	ExpiresDays                  int // rotar los que vencen en estos días; 0: todos
-	ConfirmCut                   bool
-}
-
 // bulkList son los agentes de la lista de la ruta que quien pide gestiona, sin los desactivados.
-func (s *Server) bulkList(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) (AgentsBulkVM, []store.User, bool) {
+func (s *Server) bulkList(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) (vrevision.AgentsBulkVM, []store.User, bool) {
 	ctx := r.Context()
-	vm := AgentsBulkVM{Base: "/ajustes/agentes-varios", List: "/ajustes/agentes",
+	vm := vrevision.AgentsBulkVM{Base: "/ajustes/agentes-varios", List: "/ajustes/agentes",
 		Roles: []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer},
-		Form:  AgentsBulkForm{Role: authz.RoleContributor, Limits: true, Hours: true, Trunks: true, Queue: true, ExpiresDays: 14}}
+		Form:  vrevision.AgentsBulkForm{Role: authz.RoleContributor, Limits: true, Hours: true, Trunks: true, Queue: true, ExpiresDays: 14}}
 	var rows []store.User
 	var err error
 	if r.PathValue("org") != "" {
@@ -105,7 +67,7 @@ func (s *Server) bulkList(w http.ResponseWriter, r *http.Request, u store.User, 
 			continue
 		}
 		mine = append(mine, a)
-		pick := AgentPick{Handle: a.Handle, Name: a.DisplayName}
+		pick := vrevision.AgentPick{Handle: a.Handle, Name: a.DisplayName}
 		switch {
 		case a.PausedAt.Valid:
 			pick.State = "en pausa"
@@ -115,13 +77,13 @@ func (s *Server) bulkList(w http.ResponseWriter, r *http.Request, u store.User, 
 		vm.Agents = append(vm.Agents, pick)
 	}
 	vm.Projects, _ = s.projectOpts(r, u)
-	vm.Page = s.pageFor(w, r, u, "Configurar varios agentes", "ajustes", Crumb{Label: "Agentes", Href: vm.List}, Crumb{Label: "Configurar varios"})
+	vm.Page = s.pageFor(w, r, u, "Configurar varios agentes", "ajustes", vbase.Crumb{Label: "Agentes", Href: vm.List}, vbase.Crumb{Label: "Configurar varios"})
 	return vm, mine, true
 }
 
 func (s *Server) agentsBulkView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	if vm, _, ok := s.bulkList(w, r, u, c); ok {
-		s.render(w, r, http.StatusOK, agentsBulkPage(vm))
+		s.render(w, r, http.StatusOK, vrevision.AgentsBulkPage(vm))
 	}
 }
 
@@ -188,12 +150,12 @@ func queueText(r issues.QueueRules) string {
 
 // configChange es una cosa que cambiaría en un agente.
 type configChange struct {
-	what, from, to string
-	apply          func() error
+	What, from, to string
+	Apply          func() error `json:"-"`
 }
 
 // configChanges son las diferencias entre lo que tiene a y el modelo, solo en lo elegido.
-func (s *Server) configChanges(ctx context.Context, c accounts.Caller, a store.User, now, model agentConfig, f AgentsBulkForm) []configChange {
+func (s *Server) configChanges(ctx context.Context, c accounts.Caller, a store.User, now, model agentConfig, f vrevision.AgentsBulkForm) []configChange {
 	var out []configChange
 	add := func(on bool, what, from, to string, apply func() error) {
 		if on && from != to {
@@ -209,7 +171,7 @@ func (s *Server) configChanges(ctx context.Context, c accounts.Caller, a store.U
 
 // rotateDue renueva los tokens vigentes de un agente que vencen antes de until (cero: todos). Los que ya tienen sucesor no
 // se tocan. Devuelve una línea por token nuevo.
-func (s *Server) rotateDue(ctx context.Context, c accounts.Caller, a store.User, until time.Time, row *AgentBatchRow) []string {
+func (s *Server) rotateDue(ctx context.Context, c accounts.Caller, a store.User, until time.Time, row *vrevision.AgentBatchRow) []string {
 	list, err := s.tokens.List(ctx, c, a)
 	if err != nil {
 		row.Problems = append(row.Problems, batchProblem(err))
@@ -231,7 +193,7 @@ func (s *Server) rotateDue(ctx context.Context, c accounts.Caller, a store.User,
 			row.Problems = append(row.Problems, "«"+t.Name+"»: "+batchProblem(err))
 			continue
 		}
-		row.Problems = append(row.Problems, "«"+tok.Name+"» renovado, vence el "+fecha(tok.ExpiresAt.Time)+".")
+		row.Problems = append(row.Problems, "«"+tok.Name+"» renovado, vence el "+vbase.Fecha(tok.ExpiresAt.Time)+".")
 		lines = append(lines, a.Handle+"\t"+tok.Name+"\t"+raw)
 	}
 	if len(row.Problems) == 0 {
@@ -258,7 +220,7 @@ func (s *Server) agentsBulkRun(w http.ResponseWriter, r *http.Request, u store.U
 	f.ConfirmCut = formVal(r, "confirmo") != ""
 	refuse := func(why string) {
 		vm.Error = why
-		s.render(w, r, http.StatusUnprocessableEntity, agentsBulkPage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vrevision.AgentsBulkPage(vm))
 	}
 
 	// Solo los de la lista que quien pide gestiona: un nombre ajeno en el envío no está en ella y no cuenta.
@@ -280,15 +242,15 @@ func (s *Server) agentsBulkRun(w http.ResponseWriter, r *http.Request, u store.U
 	}
 
 	var lines []string
-	row := func(a store.User) AgentBatchRow {
+	row := func(a store.User) vrevision.AgentBatchRow {
 		href := "/ajustes/agentes/" + a.Handle
 		if slug := r.PathValue("org"); slug != "" {
 			href = "/orgs/" + slug + "/agentes/" + a.Handle
 		}
-		return AgentBatchRow{Handle: a.Handle, Href: href}
+		return vrevision.AgentBatchRow{Handle: a.Handle, Href: href}
 	}
 	switch action {
-	case bulkPreview, bulkCopy:
+	case vrevision.BulkPreview, vrevision.BulkCopy:
 		if !f.Limits && !f.Hours && !f.Trunks && !f.Queue {
 			refuse("Elige qué copiar.")
 			return
@@ -303,7 +265,7 @@ func (s *Server) agentsBulkRun(w http.ResponseWriter, r *http.Request, u store.U
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el agente modelo", err.Error())
 			return
 		}
-		vm.Preview = action == bulkPreview
+		vm.Preview = action == vrevision.BulkPreview
 		for _, a := range targets {
 			if a.ID == mine[i].ID {
 				continue
@@ -317,10 +279,10 @@ func (s *Server) agentsBulkRun(w http.ResponseWriter, r *http.Request, u store.U
 				continue
 			}
 			for _, ch := range s.configChanges(ctx, c, a, now, model, *f) {
-				line := ch.what + ": " + ch.from + " → " + ch.to
+				line := ch.What + ": " + ch.from + " → " + ch.to
 				if !vm.Preview {
-					if err := ch.apply(); err != nil {
-						line = ch.what + " sin cambiar: " + batchProblem(err)
+					if err := ch.Apply(); err != nil {
+						line = ch.What + " sin cambiar: " + batchProblem(err)
 					}
 				}
 				x.Problems = append(x.Problems, line)
@@ -334,7 +296,7 @@ func (s *Server) agentsBulkRun(w http.ResponseWriter, r *http.Request, u store.U
 			refuse("Marca algún agente distinto del modelo.")
 			return
 		}
-	case bulkAccess:
+	case vrevision.BulkAccess:
 		if !f.Role.Valid() || f.Role == authz.RoleOwner || f.Project == "" {
 			refuse("Elige el proyecto y el rol.")
 			return
@@ -360,7 +322,7 @@ func (s *Server) agentsBulkRun(w http.ResponseWriter, r *http.Request, u store.U
 			}
 			vm.Done = append(vm.Done, x)
 		}
-	case bulkRotate:
+	case vrevision.BulkRotate:
 		var until time.Time
 		if f.ExpiresDays > 0 {
 			until = time.Now().Add(time.Duration(f.ExpiresDays) * 24 * time.Hour)
@@ -370,7 +332,7 @@ func (s *Server) agentsBulkRun(w http.ResponseWriter, r *http.Request, u store.U
 			lines = append(lines, s.rotateDue(ctx, c, a, until, &x)...)
 			vm.Done = append(vm.Done, x)
 		}
-	case bulkCut:
+	case vrevision.BulkCut:
 		if !f.ConfirmCut {
 			refuse("Cortar no se puede deshacer: marca la casilla para confirmarlo.")
 			return
@@ -390,5 +352,5 @@ func (s *Server) agentsBulkRun(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	vm.Secrets, vm.SecretsCount = strings.Join(lines, "\n"), len(lines)
 	noStore(w)
-	s.render(w, r, http.StatusOK, agentsBulkPage(vm))
+	s.render(w, r, http.StatusOK, vrevision.AgentsBulkPage(vm))
 }

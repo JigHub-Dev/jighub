@@ -3,6 +3,7 @@ package terminal
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -48,5 +49,31 @@ func TestBorrarUnComentarioPropio(t *testing.T) {
 	vistas, negar = nil, false
 	if code, _, _ := correr(dir, "issue", "comentario", "borrar", "o/p", "3", "../../x"); code != salidaUso || len(vistas) != 0 {
 		t.Errorf("un id que cambia la ruta: %d %q", code, vistas)
+	}
+}
+
+// Con --visto, el borrado va con If-Match y el 412 dice con qué orden volver a leer.
+func TestBorrarUnComentarioSoloSiSigueIgual(t *testing.T) {
+	var condicion string
+	cambiado := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		condicion = r.Header.Get("If-Match")
+		if cambiado {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusPreconditionFailed)
+			_, _ = w.Write([]byte(`{"error":{"code":"precondition_failed","message":"Cambió desde que lo leíste."}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	dir := conSesion(t, srv.URL)
+	orden := []string{"issue", "comentario", "borrar", "o/p", "3", "abc-1", "--visto", "m1"}
+	if code, out, errs := correr(dir, orden...); code != salidaBien || condicion != `"m1"` || !strings.Contains(out, "Comentario borrado.") {
+		t.Fatalf("%d %q %q %s", code, condicion, out, errs)
+	}
+	cambiado = true
+	if code, _, errs := correr(dir, orden...); code == salidaBien || !strings.Contains(errs, "issue comentario ver") {
+		t.Errorf("ya es otro: %d %s", code, errs)
 	}
 }

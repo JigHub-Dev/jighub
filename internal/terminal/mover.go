@@ -47,6 +47,9 @@ func (p *peticion) moverOEliminar(destino string, eliminar bool) error {
 	if p.marcas["borrado-masivo"] {
 		in["allow_mass_delete"] = true
 	}
+	if v := comas(p.valores["reemplazar"]); len(v) > 0 {
+		in["replace"] = v
+	}
 	if p.marcas["ver"] {
 		in["dry_run"] = true
 	}

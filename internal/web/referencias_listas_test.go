@@ -6,15 +6,16 @@ import (
 	"testing"
 
 	"jighub/internal/md"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Los motivos de las listas enlazan las referencias automáticas y lo demás sigue escapado; sin reglas, el texto de siempre.
 func TestMotivosDeListaConReferencias(t *testing.T) {
-	rows := []TrunkRow{{Tx: 1, Motive: "Arregla JIRA-7 <b>"}}
-	if plain := trunkRows("/o/p", rows, TrunkExtra{}); plain[0].MotiveRich != nil {
+	rows := []vbase.TrunkRow{{Tx: 1, Motive: "Arregla JIRA-7 <b>"}}
+	if plain := vbase.TrunkRows("/o/p", rows, vbase.TrunkExtra{}); plain[0].MotiveRich != nil {
 		t.Error("sin reglas no hace falta HTML")
 	}
-	got := trunkRows("/o/p", rows, TrunkExtra{Refs: []md.Autolink{{Prefix: "JIRA-", URL: "https://t.example/<num>"}}})
+	got := vbase.TrunkRows("/o/p", rows, vbase.TrunkExtra{Refs: []md.Autolink{{Prefix: "JIRA-", URL: "https://t.example/<num>"}}})
 	var b strings.Builder
 	if err := got[0].MotiveRich.Render(context.Background(), &b); err != nil {
 		t.Fatal(err)

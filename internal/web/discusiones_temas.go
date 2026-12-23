@@ -11,6 +11,7 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -20,7 +21,7 @@ func init() {
 
 // discussionFollowTopic: campos categoria (su dirección) o etiqueta (su nombre), accion = seguir | dejar y discusion (para
 // volver a ella).
-func (s *Server) discussionFollowTopic(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) discussionFollowTopic(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !ref.Project.DiscussionsOn {
 		s.notFound(w, r)
 		return
@@ -45,7 +46,7 @@ func (s *Server) discussionFollowTopic(w http.ResponseWriter, r *http.Request, r
 	s.finish(w, r, followBack(r, ref, "categoria", slug), err, msg)
 }
 
-func (s *Server) discussionFollowLabel(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, name string, on bool) {
+func (s *Server) discussionFollowLabel(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, name string, on bool) {
 	ctx := r.Context()
 	to := followBack(r, ref, "etiqueta", name)
 	if !on {
@@ -67,7 +68,7 @@ func (s *Server) discussionFollowLabel(w http.ResponseWriter, r *http.Request, r
 }
 
 // followBack es a dónde se vuelve: a la discusión desde la que se pidió o a la lista filtrada por eso.
-func followBack(r *http.Request, ref ProjectRef, param, value string) string {
+func followBack(r *http.Request, ref vbase.ProjectRef, param, value string) string {
 	if n, err := strconv.Atoi(r.PostFormValue("discusion")); err == nil && n > 0 {
 		return ref.Base() + "/discusiones/" + strconv.Itoa(n) + "#avisos"
 	}

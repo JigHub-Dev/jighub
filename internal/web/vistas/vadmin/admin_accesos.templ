@@ -1,0 +1,70 @@
+package vadmin
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ AdminAccessPage(vm AdminAccessVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-ancha admin">
+			@vbase.AdminHeader("accesos", "Accesos", "Con qué entra cada cuenta y cuándo se la vio por última vez. Sin correos ni nombres completos.")
+			<form class="filtros" method="get" action={ templ.SafeURL(vbase.AccessAdminPath) } aria-label="Filtrar accesos">
+				<div class="filtros-fila">
+					<label><input type="checkbox" name="administran" value="1" checked?={ vm.Admins }/> Solo quienes administran</label>
+					<label><input type="checkbox" name="sin-segundo-paso" value="1" checked?={ vm.No2FA }/> Sin segundo paso</label>
+					@ui.TextInput(ui.FieldProps{ID: "ac-dias", Name: "sin-actividad", Type: "number", Label: "Días sin actividad", Value: vm.Days, Optional: true, Hint: "Por ejemplo, 90."})
+				</div>
+				<div class="filtros-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Filtrar", Type: "submit"})
+					if vm.Filtered {
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Quitar filtros", Href: vbase.AccessAdminPath})
+					}
+					<a href={ templ.SafeURL(vm.CSV) } download>Bajar en CSV</a>
+				</div>
+			</form>
+			if len(vm.Rows) == 0 {
+				@ui.EmptyState("Ninguna cuenta cumple eso", "Quita algún filtro.", nil)
+			} else {
+				<p class="mut">{ vbase.Plural(vm.Total, "cuenta", "cuentas") }</p>
+				<ul class="filas" role="list">
+					for _, a := range vm.Rows {
+						<li class="fila">
+							<div class="fila-id">
+								@ui.AvatarCuenta(a.Handle, a.Agent)
+								<div>
+									<b class="mono"><a href={ templ.SafeURL("/admin/cuentas?q=" + vbase.Escape(a.Handle)) }>{ "@" + a.Handle }</a></b>
+									<small>{ a.Way } · { vbase.Plural(a.Sessions, "sesión", "sesiones") } · { vbase.Plural(a.Tokens, "token", "tokens") } · { a.Seen }</small>
+								</div>
+							</div>
+							<div class="fila-datos">
+								if a.Agent {
+									@ui.Pill("neutro", "agente")
+								}
+								if a.Admin {
+									@ui.Pill("accion", "rol de administración")
+								}
+								if a.NoSecondStep {
+									@ui.Pill("aviso", "sin segundo paso")
+								}
+								if a.Disabled {
+									@ui.Pill("peligro", "desactivada")
+								}
+							</div>
+						</li>
+					}
+				</ul>
+				if vm.Prev != "" || vm.Next != "" {
+					<nav class="paginas" aria-label="Páginas de accesos">
+						if vm.Prev != "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Href: vm.Prev})
+						}
+						if vm.Next != "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Href: vm.Next})
+						}
+					</nav>
+				}
+			}
+		</div>
+	}
+}

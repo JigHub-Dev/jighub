@@ -6,16 +6,14 @@ Ocupa el sitio de `jigd`: mismo hogar, socket, `jigd.toml` y argumentos (salvo `
 
 ## Compilar y probar
 
-`jighubd` usa partes de la biblioteca que la etiqueta de jig fijada en `Cargo.toml` (`302`) no tiene, así que **contra esa etiqueta no compila**. Hace falta el código de jig 303. Si la 303 todavía no está publicada en el repositorio de jig, esta carpeta queda solo para leer.
-
-Con una copia del código de jig 303 fuera de este repositorio:
+`Cargo.toml` fija la etiqueta `305` de jig y `Cargo.lock` la confirmación. Desde esta carpeta, con la versión de Rust de `rust-toolchain.toml`:
 
 ```sh
-motor/con-jig.sh <carpeta con jig> build -j 3 --release
-motor/con-jig.sh <carpeta con jig> test -j 3 -- --test-threads=3
+JIGHUBD_JIG_N=305 cargo build -j 3 --release --locked
+cargo test -j 3 --locked -- --test-threads=3
 ```
 
-`con-jig.sh` apunta las dependencias a esa carpeta solo mientras dura la orden.
+`JIGHUBD_JIG_N` es el número que imprime `jighubd --version`.
 
 ## La capa de red
 

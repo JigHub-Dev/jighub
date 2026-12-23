@@ -20,7 +20,8 @@ func ordenesSeguir() []orden {
 		{ruta: "organizacion seguir", args: "<organización>", opts: "[--anuncios|--sin-anuncios]", n: 1, marcas: []string{"anuncios", "sin-anuncios"}, hacer: (*peticion).orgSeguir,
 			ayuda: "Sigue a una organización. Seguir no avisa; --anuncios pide el aviso de sus anuncios y --sin-anuncios lo quita." + nota},
 		{ruta: "organizacion dejar", args: "<organización>", n: 1, hacer: (*peticion).orgDejar, ayuda: "Deja de seguirla." + nota},
-		{ruta: "destacados", opts: optPagina, valores: paginadas, hacer: (*peticion).destacados, ayuda: "Los proyectos que destacaste."},
+		{ruta: "destacados", opts: "[--buscar T] " + optPagina, valores: append([]string{"buscar"}, paginadas...), hacer: (*peticion).destacados,
+			ayuda: "Los proyectos que destacaste. Con --buscar, los que casan en «organización/proyecto», nombre, descripción o tema."},
 		{ruta: "destacar quitar", args: "<org/proyecto>", n: 1, hacer: (*peticion).destacarQuitar, ayuda: "Quita el destacado." + nota}, // antes que «destacar»
 		{ruta: "destacar", args: "<org/proyecto>", n: 1, hacer: (*peticion).destacar, ayuda: "Destaca un proyecto." + nota},
 		{ruta: "observar quitar", args: "<org/proyecto>", n: 1, hacer: (*peticion).observarQuitar, ayuda: "Deja de observar un proyecto." + nota}, // antes que «observar»
@@ -49,8 +50,9 @@ func (p *peticion) cuentaVer() error {
 		Responsible struct {
 			Handle string `json:"handle"`
 		} `json:"responsible"`
-		Followers int `json:"followers"`
-		Stats     struct {
+		Followers  int  `json:"followers"`
+		FollowsYou bool `json:"follows_you"`
+		Stats      struct {
 			Lands    int `json:"lands"`
 			Kept     int `json:"kept"`
 			Reverted int `json:"reverted"`
@@ -97,6 +99,9 @@ func (p *peticion) cuentaVer() error {
 		}
 		p.di("Cambios: %d, siguen %d, revertidos %d, en %d proyectos. Seguidores: %d.", u.Stats.Lands, u.Stats.Kept, u.Stats.Reverted, u.Stats.Projects, u.Followers)
 		p.di("Propuestas unidas: %d.", u.Stats.Merged)
+		if u.FollowsYou {
+			p.di("Te sigue.")
+		}
 		if st := strings.TrimSpace(u.Status.Availability + " " + u.Status.Message); st != "" {
 			if u.Status.ExpiresAt != "" {
 				st += " (vence " + u.Status.ExpiresAt + ")"
@@ -188,6 +193,9 @@ func (p *peticion) destacados() error {
 	if err != nil {
 		return err
 	}
+	if v := p.valores["buscar"]; v != "" {
+		q.Set("q", v)
+	}
 	return hecho(p, http.MethodGet, "/api/v1/user/stars", q, nil, func(l struct {
 		Data []struct {
 			Org  string `json:"org"`
@@ -196,7 +204,11 @@ func (p *peticion) destacados() error {
 		Next string `json:"next_cursor"`
 	}) {
 		if len(l.Data) == 0 {
-			p.di("No has destacado ningún proyecto.")
+			if p.valores["buscar"] != "" {
+				p.di("Ningún destacado casa con eso.")
+			} else {
+				p.di("No has destacado ningún proyecto.")
+			}
 		}
 		for _, x := range l.Data {
 			p.di("%s/%s", linea(x.Org), linea(x.Slug))

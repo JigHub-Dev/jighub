@@ -75,3 +75,16 @@ func TestRestaurarCarpetaSeOfreceEnElArbolYLaHistoria(t *testing.T) {
 	expect(t, e.get(t, "/equipo/jig/arbol/@3/docs"), 200, restaurarDocs+"?de=3", "Restaurar esta carpeta")
 	expect(t, e.get(t, "/equipo/jig/historia/docs"), 200, restaurarDocs+"?de=", "Restaurar la carpeta como en @")
 }
+
+// Lo mismo en una carpeta: se marcan las rutas que jig nombra.
+func TestRestaurarCarpetaPisadaPideConfirmar(t *testing.T) {
+	e, toy := carpetaEnv(t)
+	toy.clobber = true
+	form := url.Values{"de": {"3"}, "visto": {"6"}, "motivo": {"vuelve docs"}}
+	expect(t, e.postForm(t, restaurarDocs, form), http.StatusConflict, `name="reemplazar" value="docs/uno.md"`)
+	if _, ok := toy.file(7, "docs/uno.md"); ok {
+		t.Fatal("sin confirmar no entra nada")
+	}
+	form.Add("reemplazar", "docs/uno.md")
+	edRedirect(t, e.postForm(t, restaurarDocs, form), "/equipo/jig/cambio/7")
+}

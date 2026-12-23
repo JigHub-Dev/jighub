@@ -12,13 +12,14 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/comprobar"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("POST /admin/correo/probar", s.adminOnly(s.adminMailTest))
 	})
-	auditLabels[audit.MailTested] = "Probó el correo"
+	vbase.AuditLabels[audit.MailTested] = "Probó el correo"
 }
 
 // SetMailTest conecta la prueba: la usan /admin y la API. Recibe la dirección de quien la pide.

@@ -153,6 +153,12 @@ func (a *API) whyNot(ctx context.Context, c caller, act authz.Action, res authz.
 		return d, ""
 	}
 	short = a.shortOfRole(ctx, c, act, res)
+	if short != "" && d.Reason == "role" && res.Kind == authz.KindProject { // permiso_base.go
+		if why := a.baseCap(ctx, c, res.OrgID, res.Visibility, authz.Role(short)); why != "" {
+			d.Reason, d.How = "org_policy", why
+			return d, short
+		}
+	}
 	if short != "" && d.Reason == "token_permission" {
 		who := "quien es dueño del proyecto"
 		if res.Kind == authz.KindOrg || authz.NeedsOf(act).OrgOwner {

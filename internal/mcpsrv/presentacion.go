@@ -16,6 +16,7 @@ type presentationInput struct {
 	Topics      *[]string `json:"topics,omitempty" jsonschema:"sustituyen a los que había; hasta 12"`
 	Homepage    *string   `json:"homepage,omitempty"`
 	Listed      *bool     `json:"listed,omitempty" jsonschema:"si sale en la galería del inicio; solo un proyecto público"`
+	ETag        string    `json:"etag,omitempty" jsonschema:"al cambiar: el etag que dio al leer; si la presentación ya es otra, no se escribe"`
 	textInput
 }
 
@@ -48,15 +49,19 @@ func (s *session) projectPresentation(ctx context.Context, in presentationInput)
 		Listed      bool     `json:"listed"`
 	}
 	path := base + "/presentation"
+	read := ""
 	if len(change) == 0 {
-		err = s.get(ctx, path, &v)
+		read, err = s.getTagged(ctx, path, &v)
 	} else {
-		err = s.call(ctx, http.MethodPatch, path, change, &v)
+		err = staleError(s.call(ifMatch(ctx, in.ETag), http.MethodPatch, path, change, &v), "project_presentation sin campos")
 	}
 	if err != nil {
 		return "", err
 	}
 	t := newText(ctx, in.textInput)
+	if read != "" {
+		t.line("etag: %s", read)
+	}
 	t.open()
 	t.line("Descripción: %s", t.inline(v.Description, 400))
 	t.line("Temas: %s", t.inline(strings.Join(v.Topics, ", "), 500))

@@ -1,0 +1,39 @@
+package vbase
+
+import (
+	"strings"
+
+	"jighub/internal/web/ui"
+)
+
+templ ForYouPageT(vm ForYouVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina gal">
+			<header class="pagina-cab">
+				<div>
+					<h1>Para ti</h1>
+					<p>Proyectos que todavía no destacas ni observas y que tocan lo que sigues. Cada uno dice por qué sale.</p>
+					@ScreenHelp("para-ti")
+				</div>
+			</header>
+			if len(vm.Items) == 0 {
+				@ui.EmptyState("Todavía no hay nada que sugerirte", "Sigue temas, personas u organizaciones, o destaca algún proyecto, y aquí saldrán otros relacionados.", ExploreAction())
+			} else {
+				<div class="gal-resultados">
+					<ul class="gal-lista" role="list">
+						for _, it := range vm.Items {
+							<li>
+								<a class="gal-nombre" href={ templ.SafeURL("/" + it.Card.Org + "/" + it.Card.Slug + "/") }><span>{ it.Card.Org }/</span><b>{ it.Card.Slug }</b></a>
+								if it.Card.Sentence() != "" {
+									<p class="gal-frase">{ it.Card.Sentence() }</p>
+								}
+								<p class="mut">{ strings.Join(it.Reasons, ". ") }.</p>
+								@GalleryData(it.Card, true)
+							</li>
+						}
+					</ul>
+				</div>
+			}
+		</div>
+	}
+}

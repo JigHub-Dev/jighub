@@ -14,11 +14,7 @@ import (
 	"jighub/internal/obs"
 	"jighub/internal/store"
 	"jighub/internal/tope"
-)
-
-const (
-	csvRowCap    = 5000 // filas de un archivo
-	csvPerMinute = 10   // descargas por persona y minuto, en cada pantalla
+	"jighub/internal/web/vistas/vbase"
 )
 
 // csvText es un texto escrito por una persona en una celda: solo lo que se ve y sin que la hoja de cálculo lo tome por fórmula.
@@ -37,7 +33,7 @@ func (s *Server) csvThrottled(w http.ResponseWriter, r *http.Request, lim *windo
 	obs.CountRateLimited(obs.LimiterCSV)
 	tope.SetRetryAfter(w.Header(), retry)
 	s.fail(w, r, http.StatusTooManyRequests, "Demasiadas descargas seguidas",
-		fmt.Sprintf("Se permiten %d por minuto. Espera un momento y vuelve a intentarlo.", csvPerMinute))
+		fmt.Sprintf("Se permiten %d por minuto. Espera un momento y vuelve a intentarlo.", vbase.CsvPerMinute))
 	return true
 }
 
@@ -55,8 +51,8 @@ func startCSV(w http.ResponseWriter, name string, header []string, total int) *c
 	h.Set("Content-Type", "text/csv; charset=utf-8")
 	h.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-%s.csv"`, name, time.Now().UTC().Format("20060102")))
 	h.Set("Cache-Control", "no-store")
-	h.Set("X-Jighub-Filas", strconv.Itoa(min(total, csvRowCap)))
-	h.Set("X-Jighub-Truncado", strconv.FormatBool(total > csvRowCap))
+	h.Set("X-Jighub-Filas", strconv.Itoa(min(total, vbase.CsvRowCap)))
+	h.Set("X-Jighub-Truncado", strconv.FormatBool(total > vbase.CsvRowCap))
 	_, _ = w.Write([]byte("\xEF\xBB\xBF")) // para que Excel lea bien las tildes
 	d := &csvDownload{cw: csv.NewWriter(w), columns: len(header), total: total}
 	_ = d.cw.Write(header)
@@ -65,7 +61,7 @@ func startCSV(w http.ResponseWriter, name string, header []string, total int) *c
 
 // write añade una fila; pasado el tope no hace nada.
 func (d *csvDownload) write(row []string) {
-	if d.rows >= csvRowCap {
+	if d.rows >= vbase.CsvRowCap {
 		return
 	}
 	d.rows++
@@ -87,16 +83,11 @@ func (d *csvDownload) broken(r *http.Request, err error) {
 }
 
 func (d *csvDownload) finish(r *http.Request) {
-	if d.total > csvRowCap {
-		d.note(fmt.Sprintf("Cortado: el archivo trae las primeras %d filas de %d. Estrecha el filtro para bajar el resto.", csvRowCap, d.total))
+	if d.total > vbase.CsvRowCap {
+		d.note(fmt.Sprintf("Cortado: el archivo trae las primeras %d filas de %d. Estrecha el filtro para bajar el resto.", vbase.CsvRowCap, d.total))
 	}
 	d.cw.Flush()
 	if err := d.cw.Error(); err != nil {
 		slog.ErrorContext(r.Context(), "descarga CSV interrumpida", "ruta", r.URL.Path, "filas", d.rows, "error", err)
 	}
-}
-
-// csvCutNotice es lo que dice la pantalla cuando el archivo no cabe entero.
-func csvCutNotice(total int) string {
-	return fmt.Sprintf("El CSV trae las primeras %d filas de %d; estrecha el filtro para bajar el resto.", csvRowCap, total)
 }

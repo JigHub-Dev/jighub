@@ -21,8 +21,9 @@ import (
 )
 
 // snapshot es cada tabla de la base y cada archivo de dir, resumidos por su contenido. Deja fuera lo único que puede escribir
-// el aviso de lo que está sin aplicar: su ajuste y los correos de seguridad.
-func snapshot(t *testing.T, w *wikiEnv, dir string) map[string]string {
+// el aviso de lo que está sin aplicar: su ajuste y los correos de seguridad. De las tablas de last solo resume las filas hasta
+// ese id: las que aparezcan después las mira quien llama.
+func snapshot(t *testing.T, w *wikiEnv, dir string, last map[string]int) map[string]string {
 	t.Helper()
 	ctx := context.Background()
 	rows, err := w.pl.Query(ctx, `SELECT table_name::text FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = current_schema()`)
@@ -41,6 +42,9 @@ func snapshot(t *testing.T, w *wikiEnv, dir string) map[string]string {
 		where := ""
 		if name == "instance_settings" {
 			where = ` WHERE key <> 'purga.sin_aplicar'`
+		}
+		if id, ok := last[name]; ok {
+			where = fmt.Sprintf(` WHERE id <= %d`, id)
 		}
 		// La marca de cuarentena es lo único que puede cambiar en una fila. En la cola de lo que jig tiene que cerrar, además,
 		// si el apunte es un cierre de verdad y su versión: la prueba lo exige aparte.
@@ -71,8 +75,8 @@ func snapshot(t *testing.T, w *wikiEnv, dir string) map[string]string {
 	return out
 }
 
-// Con JIGHUB_PURGA=contar, arrancar con cosas anotadas y sin aplicar no cambia ni una fila ni un archivo: avisa, una vez. Con
-// la purga encendida se elimina lo anotado y nada más.
+// Con JIGHUB_PURGA=contar, arrancar con cosas anotadas y sin aplicar no borra ni una fila ni un archivo: las aparta (y manda
+// a jig lo que pide apartar un proyecto) y avisa, una vez. Con la purga encendida se elimina lo anotado y nada más.
 func TestConContarArrancarNoBorraNada(t *testing.T) {
 	var dir string
 	w := newWikiEnv(t, conImagenes, func(c *config.Config) { dir = c.DataDir })
@@ -107,7 +111,26 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	before := snapshot(t, w, dir)
+	// Apartar o soltar un proyecto público manda además a jig cortar lo firmado y congelarlo: filas nuevas en las dos colas de
+	// órdenes. Las que ya estaban entran en la comparación; las nuevas se exigen una a una.
+	last := map[string]int{
+		"jigd_cortes": w.count(t, `SELECT coalesce(max(id), 0) FROM jigd_cortes`),
+		"river_job":   w.count(t, `SELECT coalesce(max(id), 0) FROM river_job`),
+	}
+	orders := func() string {
+		return w.text(t, `SELECT coalesce(string_agg(o, E'\n' ORDER BY o COLLATE "C"), '') FROM (
+			SELECT concat_ws(' ', 'corte', 'jigd=' || jigd, 'sub=' || sub, 'equipo=' || equipo, 'organizacion=' || organizacion,
+				'todos=' || todos, 'solo_agentes=' || solo_agentes) AS o FROM jigd_cortes WHERE id > $1
+			UNION ALL SELECT concat_ws(' ', 'trabajo', kind, queue, args::text) FROM river_job WHERE id > $2) x`,
+			last["jigd_cortes"], last["river_job"])
+	}
+	cut := func(todos bool) string {
+		return fmt.Sprintf("corte jigd=%s todos=%t solo_agentes=false", w.project.JigdProject, todos)
+	}
+	freeze := fmt.Sprintf(`trabajo jigd_quarantine cortes {"project_id": "%s"}`, w.project.ID)
+	send := `trabajo jigd_revoke cortes {}`
+
+	before := snapshot(t, w, dir, last)
 	for range 2 { // dos arranques
 		if err := w.srv.ReapplyPurged(ctx); err != nil {
 			t.Fatal(err)
@@ -120,7 +143,7 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 		moved["tabla "+name] = true
 	}
 	rowsOf := func(v string) string { n, _, _ := strings.Cut(v, " "); return n }
-	after := snapshot(t, w, dir)
+	after := snapshot(t, w, dir, last)
 	for what, was := range before {
 		switch {
 		case what == "tabla quarantine_stash":
@@ -139,6 +162,10 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 	// volvió se seguiría leyendo por jig sin cuenta. No borra nada y al soltar jig vuelve a lo que diga el proyecto.
 	if n := w.count(t, `SELECT count(*) FROM jig_pending_closes WHERE jigd_project = $1 AND NOT confirm_only`, w.project.JigdProject); n != 1 {
 		t.Errorf("cierres apuntados para jig con el proyecto apartado: %d, se esperaba 1", n)
+	}
+	// Una vez, aunque haya habido dos arranques.
+	if got, want := orders(), strings.Join([]string{cut(false), cut(true), freeze, send}, "\n"); got != want {
+		t.Errorf("órdenes para jig con el proyecto apartado:\n%s\nse esperaba:\n%s", got, want)
 	}
 	notice := w.text(t, `SELECT value FROM instance_settings WHERE key = 'purga.sin_aplicar'`)
 	for _, want := range []string{"comentario: 1", "imagen: 1", "titulo-issue: 1", "fragmento: 1"} {
@@ -171,11 +198,15 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 		}
 	}
 	writeList("")
-	released := snapshot(t, w, dir)
+	released := snapshot(t, w, dir, last)
 	for what, was := range before {
 		if !strings.HasPrefix(what, "archivo ") && released[what] != was {
 			t.Errorf("al soltar no volvió igual %s: %s → %s", what, was, released[what])
 		}
+	}
+	// Soltar añade descongelarlo y, como el cierre apuntado sigue sin atender, otro corte.
+	if got, want := orders(), strings.Join([]string{cut(false), cut(false), cut(true), freeze, freeze, send, send}, "\n"); got != want {
+		t.Errorf("órdenes para jig al soltar:\n%s\nse esperaba:\n%s", got, want)
 	}
 	writeList(list)
 	// Con la purga encendida: lo anotado, y solo eso.

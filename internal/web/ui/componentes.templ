@@ -529,10 +529,10 @@ templ TrunkRow(r TrunkRowProps) {
 			if r.Added > 0 || r.Removed > 0 {
 				<span class="delta">
 					if r.Added > 0 {
-						<span class="mas">+{ itoa(r.Added) }</span>
+						<span class="mas">+{ cifra(r.Added) }</span>
 					}
 					if r.Removed > 0 {
-						<span class="menos">−{ itoa(r.Removed) }</span>
+						<span class="menos">−{ cifra(r.Removed) }</span>
 					}
 				</span>
 			}
@@ -929,6 +929,9 @@ type DiffIslandProps struct {
 	View string
 	// ViewBefore es la de un archivo como era antes, con {path}: con ella un borrado enlaza su última versión.
 	ViewBefore string
+	// Undo y Bring son la página que arma el parche de un archivo o de un tramo, sin «&archivo=»: con Undo la isla ofrece
+	// deshacerlo en principal; con Bring (un cambio de otro tronco), traerlo.
+	Undo, Bring string
 }
 
 type colorDeDiffKey struct{}
@@ -975,6 +978,12 @@ func islaAttrs(ctx context.Context, p DiffIslandProps) templ.Attributes {
 	}
 	if p.ViewBefore != "" {
 		a["data-ver-antes"] = p.ViewBefore
+	}
+	if p.Undo != "" {
+		a["data-deshacer"] = p.Undo
+	}
+	if p.Bring != "" {
+		a["data-traer"] = p.Bring
 	}
 	return a
 }

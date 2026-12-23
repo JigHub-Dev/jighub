@@ -20,6 +20,7 @@ import (
 	"jighub/internal/sso"
 	"jighub/internal/store"
 	"jighub/internal/twofactor"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // «Confirma que eres tú» (docs/CUENTAS-Y-PERMISOS.md). Por defecto no se pide: solo en lo que cambia cómo entra la persona,
@@ -27,21 +28,19 @@ import (
 // confirmar_rutas_test.go; pedirlo en algo nuevo hay que justificarlo allí. La ruta se envuelve con s.fresh, o el manejador
 // llama a s.requireConfirmed cuando solo algunos de sus casos lo son. Cuánto dura lo decide internal/auth/confirmar.go.
 
-const confirmPath = "/ajustes/confirmar"
-
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
-		g.HandleFunc("GET "+confirmPath, s.acct(s.confirmView))
-		g.HandleFunc("POST "+confirmPath, s.acct(s.confirmCode))
-		g.HandleFunc("POST "+confirmPath+"/passkey/inicio", s.acct(s.confirmPasskeyBegin))
-		g.HandleFunc("POST "+confirmPath+"/passkey/fin", s.acct(s.confirmPasskeyFinish))
-		g.HandleFunc("GET "+confirmPath+"/proveedor/{identity}", s.acct(s.confirmProvider))
+		g.HandleFunc("GET "+vbase.ConfirmPath, s.acct(s.confirmView))
+		g.HandleFunc("POST "+vbase.ConfirmPath, s.acct(s.confirmCode))
+		g.HandleFunc("POST "+vbase.ConfirmPath+"/passkey/inicio", s.acct(s.confirmPasskeyBegin))
+		g.HandleFunc("POST "+vbase.ConfirmPath+"/passkey/fin", s.acct(s.confirmPasskeyFinish))
+		g.HandleFunc("GET "+vbase.ConfirmPath+"/proveedor/{identity}", s.acct(s.confirmProvider))
 	})
 	for k, v := range map[string]string{
 		audit.Confirmed:     "Confirmó que es quien dice ser antes de un cambio sensible",
 		audit.ConfirmFailed: "No se pudo confirmar su identidad",
 	} {
-		auditLabels[k] = v
+		vbase.AuditLabels[k] = v
 	}
 }
 
@@ -85,7 +84,7 @@ func (s *Server) askConfirm(w http.ResponseWriter, r *http.Request, u store.User
 	if !s.formOrFail(w, r) {
 		return
 	}
-	vm := ConfirmVM{Return: back, Action: r.URL.RequestURI(), Fields: confirmFields(r.PostForm, "")}
+	vm := vbase.ConfirmVM{Return: back, Action: r.URL.RequestURI(), Fields: confirmFields(r.PostForm, "")}
 	s.renderConfirm(w, r, u, http.StatusOK, vm)
 }
 
@@ -108,12 +107,7 @@ func (s *Server) confirmedFor(w http.ResponseWriter, r *http.Request, u store.Us
 	return ok
 }
 
-func confirmURL(back string) string { return confirmPath + "?volver=" + url.QueryEscape(back) }
-
-// confirmPasskeyFinURL es la ruta que termina la confirmación con passkey, con la página a la que volver.
-func confirmPasskeyFinURL(back string) string {
-	return confirmPath + "/passkey/fin?volver=" + url.QueryEscape(back)
-}
+func confirmURL(back string) string { return vbase.ConfirmPath + "?volver=" + url.QueryEscape(back) }
 
 // refererPath es la página de jighub desde la que se envió la petición.
 func (s *Server) refererPath(r *http.Request, fallback string) string {
@@ -124,18 +118,12 @@ func (s *Server) refererPath(r *http.Request, fallback string) string {
 	return local(ref.RequestURI(), fallback)
 }
 
-// ConfirmField es un campo que la persona había enviado.
-type ConfirmField struct {
-	Name, Value string
-	Secret      string // etiqueta de un secreto: no se copia a la página y se vuelve a escribir al enviar
-}
-
 // confirmSecrets son los campos de los formularios protegidos que llevan un secreto escrito a mano.
 var confirmSecrets = map[string]string{"client_secret": "Secreto del cliente", "token": "Token de acceso",
 	"token_destino": "Token del receptor", "s3_secreto": "Clave secreta del cubo"}
 
 // confirmFields copia los campos de un formulario. Con prefix, solo los que lo llevan (y se les quita).
-func confirmFields(form url.Values, prefix string) []ConfirmField {
+func confirmFields(form url.Values, prefix string) []vbase.ConfirmField {
 	keys := make([]string, 0, len(form))
 	for k := range form {
 		if strings.HasPrefix(k, prefix) {
@@ -143,10 +131,10 @@ func confirmFields(form url.Values, prefix string) []ConfirmField {
 		}
 	}
 	slices.Sort(keys)
-	var out []ConfirmField
+	var out []vbase.ConfirmField
 	for _, k := range keys {
 		for _, v := range form[k] {
-			f := ConfirmField{Name: strings.TrimPrefix(k, prefix), Value: v}
+			f := vbase.ConfirmField{Name: strings.TrimPrefix(k, prefix), Value: v}
 			if label := confirmSecrets[f.Name]; label != "" && v != "" {
 				f.Value, f.Secret = "", label
 			}
@@ -172,31 +160,9 @@ func (s *Server) rotated(w http.ResponseWriter, r *http.Request, token string) {
 
 // ---- la pantalla ----
 
-// pendingPrefix separa, en el formulario del código, lo que se va a enviar después de los campos propios; de un secreto solo
-// pasa el nombre, con secretPrefix.
-const (
-	pendingPrefix = "c."
-	secretPrefix  = "s."
-)
-
-// ConfirmVM es la pantalla «Confirma que eres tú».
-type ConfirmVM struct {
-	Page
-	Method    auth.Proof
-	Return    string
-	Action    string // POST pendiente; vacío si solo hay que volver
-	Fields    []ConfirmField
-	Providers []ConfirmProvider
-	Error     string
-	Done      bool // ya se confirmó: queda seguir
-}
-
-// ConfirmProvider es una identidad de la cuenta con la que volver a entrar.
-type ConfirmProvider struct{ Label, Href string }
-
-func (s *Server) renderConfirm(w http.ResponseWriter, r *http.Request, u store.User, status int, vm ConfirmVM) {
+func (s *Server) renderConfirm(w http.ResponseWriter, r *http.Request, u store.User, status int, vm vbase.ConfirmVM) {
 	noStore(w)
-	vm.Page = s.pageFor(w, r, u, "Confirma que eres tú", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Confirmar"})
+	vm.Page = s.pageFor(w, r, u, "Confirma que eres tú", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Confirmar"})
 	if !vm.Done {
 		var err error
 		if vm.Method, err = s.auth.RequiredProof(r.Context(), u.ID); err != nil {
@@ -207,7 +173,7 @@ func (s *Server) renderConfirm(w http.ResponseWriter, r *http.Request, u store.U
 			vm.Providers = s.confirmProviders(r.Context(), u.ID, vm.Return)
 		}
 	}
-	s.render(w, r, status, confirmPage(vm))
+	s.render(w, r, status, vbase.ConfirmPage(vm))
 }
 
 func (s *Server) confirmView(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
@@ -221,7 +187,7 @@ func (s *Server) confirmView(w http.ResponseWriter, r *http.Request, u store.Use
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
 	}
-	s.renderConfirm(w, r, u, http.StatusOK, ConfirmVM{Return: back})
+	s.renderConfirm(w, r, u, http.StatusOK, vbase.ConfirmVM{Return: back})
 }
 
 // ---- con el código de dos pasos ----
@@ -230,7 +196,7 @@ func (s *Server) confirmCode(w http.ResponseWriter, r *http.Request, u store.Use
 	if !s.formOrFail(w, r) {
 		return
 	}
-	vm := ConfirmVM{Return: local(r.PostFormValue("volver"), "/ajustes/seguridad"), Action: local(r.PostFormValue("accion"), ""), Fields: append(confirmFields(r.PostForm, pendingPrefix), confirmFields(r.PostForm, secretPrefix)...)}
+	vm := vbase.ConfirmVM{Return: local(r.PostFormValue("volver"), "/ajustes/seguridad"), Action: local(r.PostFormValue("accion"), ""), Fields: append(confirmFields(r.PostForm, vbase.PendingPrefix), confirmFields(r.PostForm, vbase.SecretPrefix)...)}
 	refuse := func(status int, msg string) {
 		vm.Error = msg
 		s.renderConfirm(w, r, u, status, vm)
@@ -244,7 +210,7 @@ func (s *Server) confirmCode(w http.ResponseWriter, r *http.Request, u store.Use
 	// Antes de mirar el código: con passkey no se admite, y probarlo gastaría un código de recuperación para nada.
 	if !auth.ProofTOTP.Satisfies(required) {
 		s.auth.ConfirmFailed(ctx, u, auth.ProofTOTP, "método más débil que el de la cuenta", c.IP)
-		refuse(http.StatusForbidden, capitalize(auth.ErrWeakerProof.Error())+".")
+		refuse(http.StatusForbidden, vbase.Capitalize(auth.ErrWeakerProof.Error())+".")
 		return
 	}
 	if ip := clientIP(r); !s.codeLimit.allow(ip) {
@@ -263,7 +229,7 @@ func (s *Server) confirmCode(w http.ResponseWriter, r *http.Request, u store.Use
 			return
 		}
 		s.auth.ConfirmFailed(ctx, u, auth.ProofTOTP, "código no válido", c.IP)
-		refuse(status, capitalize(err.Error()))
+		refuse(status, vbase.Capitalize(err.Error()))
 		return
 	}
 	token, err := s.auth.Confirm(ctx, u, sessionToken(r), auth.ProofTOTP, c.IP)
@@ -351,12 +317,12 @@ func (s *Server) confirmIdentities(ctx context.Context, user uuid.UUID) ([]store
 }
 
 // confirmProviders son las identidades de la cuenta con las que se puede volver a entrar ahora mismo.
-func (s *Server) confirmProviders(ctx context.Context, user uuid.UUID, back string) []ConfirmProvider {
+func (s *Server) confirmProviders(ctx context.Context, user uuid.UUID, back string) []vbase.ConfirmProvider {
 	ids, err := s.confirmIdentities(ctx, user)
 	if err != nil {
 		return nil
 	}
-	var out []ConfirmProvider
+	var out []vbase.ConfirmProvider
 	for _, id := range ids {
 		label := ""
 		if org, _, ok := s.ssoConnectionOf(ctx, id.Provider); ok {
@@ -369,7 +335,7 @@ func (s *Server) confirmProviders(ctx context.Context, user uuid.UUID, back stri
 		} else {
 			continue
 		}
-		out = append(out, ConfirmProvider{Label: label, Href: confirmPath + "/proveedor/" + id.ID.String() + "?volver=" + url.QueryEscape(back)})
+		out = append(out, vbase.ConfirmProvider{Label: label, Href: vbase.ConfirmPath + "/proveedor/" + id.ID.String() + "?volver=" + url.QueryEscape(back)})
 	}
 	return out
 }
@@ -449,11 +415,11 @@ func (s *Server) providerConfirmed(w http.ResponseWriter, r *http.Request, u sto
 	}
 	switch {
 	case errors.Is(err, auth.ErrProviderConfirm), errors.Is(err, auth.ErrWeakerProof):
-		s.finish(w, r, confirmURL(back), errString(capitalize(err.Error())+"."), "")
+		s.finish(w, r, confirmURL(back), errString(vbase.Capitalize(err.Error())+"."), "")
 	case err != nil:
 		s.finish(w, r, confirmURL(back), err, "")
 	case strings.HasPrefix(back, "/sso/"):
-		s.renderConfirm(w, r, u, http.StatusOK, ConfirmVM{Return: back, Done: true})
+		s.renderConfirm(w, r, u, http.StatusOK, vbase.ConfirmVM{Return: back, Done: true})
 	default:
 		s.avisoSet(w, "ok", "Confirmado. Sigue con lo que ibas a hacer: si habías rellenado un formulario, rellénalo de nuevo.")
 		http.Redirect(w, r, back, http.StatusSeeOther)

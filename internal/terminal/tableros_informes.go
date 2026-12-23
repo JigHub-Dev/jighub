@@ -15,7 +15,7 @@ var estadosDeInforme = map[string]string{
 func ordenesInformesDeTablero() []orden {
 	const t = "<organización> <número>"
 	return []orden{
-		{ruta: "tablero informes", args: t, n: 2, hacer: (*peticion).tableroInformes, ayuda: "Los informes de estado de un tablero, el más nuevo primero."},
+		{ruta: "tablero informes", args: t, opts: "[--cursor C]", n: 2, valores: []string{"cursor"}, hacer: (*peticion).tableroInformes, ayuda: "Los informes de estado de un tablero, el más nuevo primero."},
 		{ruta: "tablero informe publicar", args: t, opts: "--estado en-plazo|en-riesgo|atrasado|terminado|parado [" + optTexto + "] [--inicio AAAA-MM-DD] [--fin AAAA-MM-DD]", n: 2,
 			valores: append([]string{"estado", "inicio", "fin"}, conTexto...), hacer: (*peticion).tableroInformePublicar, ayuda: "Publica cómo va un tablero. No se edita: se publica otro. --estado dice aquí la marcha del trabajo, no la columna de un\nissue (esa es «issue clasificar --estado»)."},
 		{ruta: "tablero informe borrar", args: t + " <id>", n: 3, hacer: (*peticion).tableroInformeBorrar, ayuda: "Borra un informe. Lo hace una persona: con un agente responde que no."},
@@ -47,11 +47,20 @@ func (p *peticion) tableroInformes() error {
 	if err != nil {
 		return err
 	}
-	return leer(p, ruta, nil, func(d struct {
+	q, err := p.pagina()
+	if err != nil {
+		return err
+	}
+	return leer(p, ruta, q, func(d struct {
 		Data      []informeDeTablero `json:"data"`
 		Truncated bool               `json:"truncated"`
+		Next      string             `json:"next_cursor"`
 	}) {
-		if len(d.Data) == 0 {
+		switch {
+		case len(d.Data) > 0:
+		case p.valores["cursor"] != "":
+			p.di("No hay informes anteriores.")
+		default:
 			p.di("Todavía no hay informes.")
 		}
 		for _, u := range d.Data {
@@ -69,7 +78,10 @@ func (p *peticion) tableroInformes() error {
 				}
 			}
 		}
-		if d.Truncated {
+		switch {
+		case d.Next != "":
+			p.di("Hay más: --cursor %s", linea(d.Next))
+		case d.Truncated:
 			p.di("Hay más informes, anteriores: solo se pueden leer los %d más recientes.", len(d.Data))
 		}
 	})

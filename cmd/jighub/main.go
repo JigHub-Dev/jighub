@@ -229,6 +229,7 @@ func serve() error {
 	go lider.Correr(ctx)
 	srv.SetLeader(lider.Es)
 	go srv.WarmSearch(ctx)
+	go srv.RebuildPendingReleases(ctx) // los archivos de versión que quedaron pendientes, de uno en uno
 
 	// Notificaciones por excepción y capa en vivo: el Watcher sondea jigd, el Hub reparte avisos y el Bus avisa a la web.
 	hub := notify.New(q, notify.AuthzDirectory{Q: q, A: authz.New(q)}, nil)
@@ -292,7 +293,9 @@ func serve() error {
 		jobs.WithMaxImports(cfg.MaxImports), jobs.WithMaxIndexing(cfg.MaxIndexing), jobs.WithFreezeSync(srv.Freeze()), jobs.WithDeploymentTick(srv),
 		jobs.WithProjectOrgs(strings.TrimRight(cfg.BaseURL, "/")), jobs.WithPush(srv.Push()), jobs.WithAuditStreams(srv.AuditStreams()), jobs.WithOSV(osvSync), taskClock(srv),
 		jobs.WithInactiveAccounts(srv.Accounts()), // cuentas inactivas, si la administración lo encendió
+		jobs.WithScimGroups(srv.Accounts()),       // altas de grupo SCIM que quedaron a medias
 		jobs.WithUpdateCheck(cfg.UpdateCheckURL),
+		jobs.WithCuts(srv.Cuts()),
 		jobs.WithStopping(ctx))
 	if err != nil {
 		return err
@@ -302,12 +305,14 @@ func serve() error {
 	srv.Webhooks().SetEnqueuer(jobs.WebhookQueue{Client: rc, Pool: pool})
 	go srv.Maintain(ctx)
 	go srv.RunTraffic(ctx) // en todos los procesos: cada uno vuelca las visitas que contó
+	go srv.RunCuts(ctx)    // cortar en jigd lo ya firmado de quien pierde acceso
 	vivoDone := make(chan struct{})
 	go func() { watcher.Run(ctx); close(vivoDone) }()
 	migrations.Enqueue = jobs.EnqueueMigration(rc)
 	srv.SetMigrations(migrations)
 	go imports.SweepKeys(ctx)
 	imports.EnqueuePushMirror = jobs.EnqueuePushMirror(rc)
+	srv.Secrets().Later = jobs.ReviewSecrets(rc)
 	imports.AfterRegister = func(ctx context.Context, p store.Project) {
 		if _, err := rc.Insert(ctx, jobs.RefreshTrunkArgs{ProjectID: p.ID}, nil); err != nil {
 			slog.Warn("alta: no se pudo pedir el índice del tronco", "proyecto", p.Slug, "error", err)
@@ -316,10 +321,7 @@ func serve() error {
 	srv.SetJobs(rc)
 	// El supervisor arranca la cola cuando la base responde y la reinicia si se detiene, se atasca o cae PostgreSQL
 	// (internal/jobs/supervisor.go). Al terminar espera a que pare el cliente antes de cerrar el pool.
-	limits := append(jobs.QueueLimits(true, cfg.MaxIndexing), jobs.CopyQueueLimit(), jobs.ExportQueueLimit(), jobs.AutoMergeQueueLimit(), jobs.RestackQueueLimit()) // arriba van WithCopies, WithIssueExports, WithAutoMerge y WithRestacks
-	if srv.TaskRuns() != nil {
-		limits = append(limits, jobs.TaskQueueLimit())
-	}
+	limits := append(jobs.QueueLimits(cfg.MaxIndexing), jobs.CopyQueueLimit(), jobs.AutoMergeQueueLimit()) // arriba van WithCopies y WithAutoMerge
 	queue := jobs.NewSupervisor(rc, jobs.SupervisorConfig{
 		Ping:         pool.Ping,
 		Stalled:      jobs.StallProbe(pool, limits, 3*time.Minute),

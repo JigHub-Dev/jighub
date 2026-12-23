@@ -15,6 +15,7 @@ import (
 	"jighub/internal/autoria"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 )
 
 const batch = 200
@@ -22,6 +23,7 @@ const batch = 200
 // Refresh trae del tronco de jigd los @N que el índice no tiene y devuelve cuántos añadió y la punta. Va de los más viejos a los
 // nuevos y guarda el avance por tanda: con una historia larga, un corte (el plazo de la página o del trabajo) no pierde lo hecho.
 func Refresh(ctx context.Context, q store.Querier, jd *jigd.Client, project store.Project) (added int, tip uint64, err error) {
+	ctx = tapado.ComoSistema(ctx) // lo que se guarda es de todos; se tapa al enseñarlo
 	head, err := jd.Log(ctx, project.JigdProject, 0, 0, 1)
 	if err != nil {
 		return 0, 0, fmt.Errorf("índice de %s: %w", project.Slug, err)

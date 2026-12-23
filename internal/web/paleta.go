@@ -13,8 +13,12 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/mensaje"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 // La paleta ⌘K (web/src/islands/paleta.jsx) pide `/paleta?q=&en=org/proj&rec=…` desde cualquier pantalla y recibe grupos de
@@ -71,16 +75,16 @@ type palette struct {
 	actor  authz.Actor
 	viewer *store.User // nil: sin sesión
 	q      paletteQuery
-	raw    string
-	refs   []ProjectRef // lo visible: primero lo reciente y después lo de actividad más nueva
-	cur    *ProjectRef  // el proyecto en el que se está, si se puede leer
-	st     Status
+	Raw    string             `json:"-"`
+	refs   []vbase.ProjectRef // lo visible: primero lo reciente y después lo de actividad más nueva
+	Cur    *vbase.ProjectRef  `json:"-"` // el proyecto en el que se está, si se puede leer
+	st     vbase.Status
 	state  map[uuid.UUID]store.PaletteIndexStateRow
-	seen   []string // las entradas de `rec` que se pueden ver
+	Seen   []string `json:"-"` // las entradas de `rec` que se pueden ver
 	groups []PaletteGroup
 	note   string
 	cut    bool   // quedaron cambios sin mirar (paletteCutNote)
-	only   bool   // «Ir a un archivo»: solo archivos del proyecto en el que se está
+	Only   bool   `json:"-"` // «Ir a un archivo»: solo archivos del proyecto en el que se está
 	trunk  string // con only, el tronco que se está mirando, si no es principal
 }
 
@@ -94,8 +98,8 @@ func (s *Server) paletteJSON(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	raw := []rune(strings.TrimSpace(v.Get("q")))
 	raw = raw[:min(len(raw), 100)]
-	p := &palette{s: s, ctx: ctx, actor: actorOf(u), viewer: u, raw: string(raw), q: parsePaletteQuery(string(raw)), groups: []PaletteGroup{},
-		only: v.Get("solo") == "archivos", trunk: v.Get("tronco")}
+	p := &palette{s: s, ctx: ctx, actor: actorOf(u), viewer: u, Raw: string(raw), q: parsePaletteQuery(string(raw)), groups: []PaletteGroup{},
+		Only: v.Get("solo") == "archivos", trunk: v.Get("tronco")}
 	recent := strings.Split(v.Get("rec"), ",")
 	if err := p.load(v.Get("en"), recent[:min(len(recent), paletteMaxRecent)]); err != nil {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "no se pudieron leer los proyectos"})
@@ -103,7 +107,7 @@ func (s *Server) paletteJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	p.find()
 	sort.SliceStable(p.groups, func(i, j int) bool { return p.groups[i].P > p.groups[j].P })
-	s.writeJSON(w, http.StatusOK, map[string]any{"q": p.raw, "g": p.groups, "vis": p.seen, "nota": p.note})
+	s.writeJSON(w, http.StatusOK, map[string]any{"q": p.Raw, "g": p.groups, "vis": p.Seen, "nota": p.note})
 }
 
 // load lee lo que quien mira puede leer y lo ordena por reciente y por actividad.
@@ -123,7 +127,7 @@ func (p *palette) load(en string, recent []string) error {
 			}
 			orgs[pr.OrgID] = org
 		}
-		p.refs = append(p.refs, ProjectRef{Org: org, Project: pr})
+		p.refs = append(p.refs, vbase.ProjectRef{Org: org, Project: pr})
 		ids = append(ids, pr.ID)
 	}
 	p.state = map[uuid.UUID]store.PaletteIndexStateRow{}
@@ -138,13 +142,13 @@ func (p *palette) load(en string, recent []string) error {
 	for i, base := range recent {
 		if handle, ok := strings.CutPrefix(base, "/u/"); ok {
 			if who, err := s.userByHandle(p.ctx, handle); err == nil && s.com.CanSeeProfile(p.ctx, p.actor, who) {
-				p.seen = append(p.seen, base)
+				p.Seen = append(p.Seen, base)
 			}
 			continue
 		}
 		order[base] = i + 1
 	}
-	rank := func(ref ProjectRef) int {
+	rank := func(ref vbase.ProjectRef) int {
 		if i, ok := order[ref.Base()]; ok {
 			return i
 		}
@@ -159,17 +163,17 @@ func (p *palette) load(en string, recent []string) error {
 	})
 	for i, ref := range p.refs {
 		if _, ok := order[ref.Base()]; ok {
-			p.seen = append(p.seen, ref.Base())
+			p.Seen = append(p.Seen, ref.Base())
 		}
 		if "/"+en == ref.Base() {
-			p.cur = &p.refs[i]
+			p.Cur = &p.refs[i]
 		}
 	}
-	if p.cur != nil {
+	if p.Cur != nil {
 		// La punta sale del índice, que el sondeo mantiene al día: teclear no le pregunta a jig. Solo un proyecto sin indexar lo hace.
-		p.st = Status{Tip: uint64(p.state[p.cur.Project.ID].IndexedTip)}
+		p.st = vbase.Status{Tip: uint64(p.state[p.Cur.Project.ID].IndexedTip)}
 		if p.st.Tip == 0 {
-			if st, err := s.loadStatus(p.ctx, p.cur.Project); err == nil {
+			if st, err := s.loadStatus(p.ctx, p.Cur.Project); err == nil {
 				p.st = st
 			}
 		}
@@ -179,9 +183,9 @@ func (p *palette) load(en string, recent []string) error {
 
 func (p *palette) find() {
 	switch {
-	case p.only:
+	case p.Only:
 		p.goToFile()
-	case p.raw == "":
+	case p.Raw == "":
 		p.start()
 	case p.q.people:
 		p.people(paletteMaxPeople * 2)
@@ -189,7 +193,7 @@ func (p *palette) find() {
 			p.note = "No hay nadie con ese nombre."
 		}
 	case p.q.symbols:
-		if p.cur == nil {
+		if p.Cur == nil {
 			p.note = "Los símbolos se buscan dentro de un proyecto. Para un issue, escribe # y su número."
 			return
 		}
@@ -204,7 +208,7 @@ func (p *palette) find() {
 	}
 }
 
-func (p *palette) add(k, title string, items []PaletteItem) {
+func (p *palette) Add(k, title string, items []PaletteItem) {
 	if len(items) == 0 {
 		return
 	}
@@ -222,10 +226,10 @@ func best(items []PaletteItem, n int) []PaletteItem {
 }
 
 // others son los proyectos visibles menos el actual.
-func (p *palette) others() []ProjectRef {
-	out := make([]ProjectRef, 0, len(p.refs))
+func (p *palette) others() []vbase.ProjectRef {
+	out := make([]vbase.ProjectRef, 0, len(p.refs))
 	for _, r := range p.refs {
-		if p.cur == nil || r.Project.ID != p.cur.Project.ID {
+		if p.Cur == nil || r.Project.ID != p.Cur.Project.ID {
 			out = append(out, r)
 		}
 	}
@@ -233,8 +237,8 @@ func (p *palette) others() []ProjectRef {
 }
 
 // named son los proyectos que dice «proyecto» u «org/proyecto»: los que se llaman así o, si ninguno, los que empiezan así.
-func (p *palette) named(name string) []ProjectRef {
-	var exact, prefix []ProjectRef
+func (p *palette) named(name string) []vbase.ProjectRef {
+	var exact, prefix []vbase.ProjectRef
 	for _, r := range p.refs {
 		full := strings.TrimPrefix(r.Base(), "/")
 		switch {
@@ -251,11 +255,11 @@ func (p *palette) named(name string) []ProjectRef {
 }
 
 // fullName es el nombre de un proyecto en una opción: siempre con su organización.
-func fullName(r ProjectRef) string { return ui.FullName(r.Org.Slug, r.Project.Slug) }
+func fullName(r vbase.ProjectRef) string { return ui.FullName(r.Org.Slug, r.Project.Slug) }
 
-func refIDs(refs []ProjectRef) ([]uuid.UUID, map[uuid.UUID]ProjectRef) {
+func refIDs(refs []vbase.ProjectRef) ([]uuid.UUID, map[uuid.UUID]vbase.ProjectRef) {
 	ids := make([]uuid.UUID, len(refs))
-	by := map[uuid.UUID]ProjectRef{}
+	by := map[uuid.UUID]vbase.ProjectRef{}
 	for i, r := range refs {
 		ids[i] = r.Project.ID
 		by[r.Project.ID] = r
@@ -264,8 +268,8 @@ func refIDs(refs []ProjectRef) ([]uuid.UUID, map[uuid.UUID]ProjectRef) {
 }
 
 // tip es la punta de un proyecto visible: la del actual o la indexada.
-func (p *palette) tip(r ProjectRef) uint64 {
-	if p.cur != nil && r.Project.ID == p.cur.Project.ID {
+func (p *palette) tip(r vbase.ProjectRef) uint64 {
+	if p.Cur != nil && r.Project.ID == p.Cur.Project.ID {
 		return p.st.Tip
 	}
 	return uint64(p.state[r.Project.ID].IndexedTip)
@@ -274,40 +278,40 @@ func (p *palette) tip(r ProjectRef) uint64 {
 // ---------- sin texto ----------
 
 func (p *palette) start() {
-	if p.cur == nil {
-		p.add("proyectos", "Proyectos", p.projectItems(p.refs[:min(len(p.refs), 6)]))
+	if p.Cur == nil {
+		p.Add("proyectos", "Proyectos", p.projectItems(p.refs[:min(len(p.refs), 6)]))
 		return
 	}
-	s, ctx, ref := p.s, p.ctx, *p.cur
+	s, ctx, ref := p.s, p.ctx, *p.Cur
 	base := ref.Base()
 	if rows, err := s.q.ListTrunk(ctx, store.ListTrunkParams{ProjectID: ref.Project.ID, Tx: int64(p.st.Tip), Limit: 5}); err == nil {
 		s.titleMotives(ctx, ref.Project.ID, motiveFields(rows, func(r *store.TrunkIndex) *string { return &r.Motive })...)
 		var items []PaletteItem
 		for _, r := range rows {
-			items = append(items, PaletteItem{T: "@" + strconv.FormatInt(r.Tx, 10), S: r.Agent + ": " + r.Motive, H: txHref(base, uint64(r.Tx)), I: "tronco", M: true})
+			items = append(items, PaletteItem{T: "@" + strconv.FormatInt(r.Tx, 10), S: r.Agent + ": " + r.Motive, H: vbase.TxHref(base, uint64(r.Tx)), I: "tronco", M: true})
 		}
-		p.add("cambios", "Cambios recientes", items)
+		p.Add("cambios", "Cambios recientes", items)
 	}
 	others := p.others()
-	p.add("proyectos", "Otros proyectos", p.projectItems(others[:min(len(others), 4)]))
+	p.Add("proyectos", "Otros proyectos", p.projectItems(others[:min(len(others), 4)]))
 	if ags, err := s.q.ListAgentsByUse(ctx, store.ListAgentsByUseParams{ProjectID: ref.Project.ID, Limit: 4}); err == nil {
 		var items []PaletteItem
 		for _, a := range ags {
-			items = append(items, PaletteItem{T: a.Agent, S: plural(int(a.Changes), "cambio", "cambios"), H: base + "/tronco?agente=" + escQuery(a.Agent), I: "enjambre"})
+			items = append(items, PaletteItem{T: a.Agent, S: vbase.Plural(int(a.Changes), "cambio", "cambios"), H: base + "/tronco?agente=" + vcodigo.EscQuery(a.Agent), I: "enjambre"})
 		}
-		p.add("agentes", "Agentes", items)
+		p.Add("agentes", "Agentes", items)
 	}
 	if ts, err := s.q.ListTasksByUse(ctx, store.ListTasksByUseParams{ProjectID: ref.Project.ID, Limit: 4}); err == nil {
 		var items []PaletteItem
 		for _, t := range ts {
-			items = append(items, PaletteItem{T: t.Task, S: plural(int(t.Changes), "cambio", "cambios"), H: base + "/buscar?q=" + escQuery("tarea:\""+t.Task+"\""), I: "list"})
+			items = append(items, PaletteItem{T: t.Task, S: vbase.Plural(int(t.Changes), "cambio", "cambios"), H: base + "/buscar?q=" + vcodigo.EscQuery("tarea:\""+t.Task+"\""), I: "list"})
 		}
-		p.add("tareas", "Tareas", items)
+		p.Add("tareas", "Tareas", items)
 	}
-	p.add("texto", "Buscar", []PaletteItem{textPaletteItem(base, "")})
+	p.Add("texto", "Buscar", []PaletteItem{textPaletteItem(base, "")})
 }
 
-func (p *palette) projectItems(refs []ProjectRef) []PaletteItem {
+func (p *palette) projectItems(refs []vbase.ProjectRef) []PaletteItem {
 	items := make([]PaletteItem, 0, len(refs))
 	for _, r := range refs {
 		var sub []string
@@ -325,17 +329,17 @@ func (p *palette) projectItems(refs []ProjectRef) []PaletteItem {
 // ---------- atajos: @N, #N ----------
 
 func (p *palette) numbers() {
-	var targets []ProjectRef
+	var targets []vbase.ProjectRef
 	switch {
-	case p.q.project != "":
-		targets = p.named(p.q.project)
+	case p.q.ProjectV != "":
+		targets = p.named(p.q.ProjectV)
 		targets = targets[:min(len(targets), 4)]
 		if len(targets) == 0 {
-			p.note = "No hay ningún proyecto «" + p.q.project + "» que puedas ver."
+			p.note = "No hay ningún proyecto «" + p.q.ProjectV + "» que puedas ver."
 			return
 		}
-	case p.cur != nil:
-		targets = []ProjectRef{*p.cur}
+	case p.Cur != nil:
+		targets = []vbase.ProjectRef{*p.Cur}
 	}
 	var jump []PaletteItem
 	if len(targets) > 0 {
@@ -347,13 +351,13 @@ func (p *palette) numbers() {
 		for _, r := range targets {
 			tip := p.tip(r)
 			where := ""
-			if p.q.project != "" {
+			if p.q.ProjectV != "" {
 				where = fullName(r) + " · "
 			}
 			if tx := p.q.tx; tx > 0 && tx <= tip {
 				n := strconv.FormatUint(tx, 10)
-				jump = append(jump, PaletteItem{T: "@" + n, S: where + "Abrir el cambio", H: txHref(r.Base(), tx), I: "corner-down-right", M: true, P: paletteJump},
-					PaletteItem{T: "Código en @" + n, S: where + "Explorar el árbol en ese punto", H: codeLinks{Base: r.Base(), Tx: tx}.Tree(""), I: "folder", P: paletteJump - 2})
+				jump = append(jump, PaletteItem{T: "@" + n, S: where + "Abrir el cambio", H: vbase.TxHref(r.Base(), tx), I: "corner-down-right", M: true, P: paletteJump},
+					PaletteItem{T: "Código en @" + n, S: where + "Explorar el árbol en ese punto", H: vbase.CodeLinks{Base: r.Base(), Tx: tx}.Tree(""), I: "folder", P: paletteJump - 2})
 			}
 			for _, i := range issueRows {
 				if i.ProjectID == r.Project.ID {
@@ -362,14 +366,14 @@ func (p *palette) numbers() {
 			}
 		}
 	}
-	p.add("saltar", "Ir a", jump)
-	if p.q.project == "" {
+	p.Add("saltar", "Ir a", jump)
+	if p.q.ProjectV == "" {
 		others := p.others()
 		if p.q.issue > 0 {
 			p.issues(others, int32(p.q.issue), []string{}, "")
 		}
 		if p.q.tx > 0 {
-			p.changes(others, int64(p.q.tx), []string{})
+			p.Changes(others, int64(p.q.tx), []string{})
 		}
 	}
 	if len(p.groups) == 0 && p.q.text == "" {
@@ -377,7 +381,7 @@ func (p *palette) numbers() {
 	}
 }
 
-func (p *palette) missingNote(targets []ProjectRef) string {
+func (p *palette) missingNote(targets []vbase.ProjectRef) string {
 	n := strconv.FormatUint(max(p.q.tx, p.q.issue), 10)
 	if p.q.issue > 0 {
 		return "No hay ningún issue #" + n + " que puedas ver."
@@ -393,8 +397,8 @@ func (p *palette) missingNote(targets []ProjectRef) string {
 // ---------- por texto ----------
 
 func (p *palette) byText() {
-	filters := parseQuery(p.raw)
-	if p.cur != nil {
+	filters := parseQuery(p.Raw)
+	if p.Cur != nil {
 		p.local(filters)
 	}
 	if filters.Filtered() { // ruta:, agente:, etiqueta: y tarea: son del proyecto
@@ -407,7 +411,7 @@ func (p *palette) byText() {
 		others := p.others()
 		if p.q.tx == 0 { // con un número a secas, numbers ya listó issues y cambios
 			p.issues(others, 0, containsPatterns(text), text)
-			p.changes(others, 0, containsPatterns(text))
+			p.Changes(others, 0, containsPatterns(text))
 			p.wiki(others, text, true)
 		}
 		p.files(others, text)
@@ -417,10 +421,10 @@ func (p *palette) byText() {
 	}
 }
 
-func (p *palette) local(q Query) {
-	s, ctx, ref, st := p.s, p.ctx, *p.cur, p.st
+func (p *palette) local(q vcodigo.Query) {
+	s, ctx, ref, st := p.s, p.ctx, *p.Cur, p.st
 	base := ref.Base()
-	l := codeLinks{Base: base, Tx: st.Tip, AtTip: true}
+	l := vbase.CodeLinks{Base: base, Tx: st.Tip, AtTip: true}
 	if st.Tip > paletteRecentOwn && q.Tag == "" { // una etiqueta ya acota los cambios a los que la llevan
 		q.AfterTx = st.Tip - paletteRecentOwn
 	}
@@ -431,9 +435,9 @@ func (p *palette) local(q Query) {
 		files = append(files, PaletteItem{T: f.Path, H: l.File(f.Path), I: "file", M: true, P: fileScore(terms, f.Path)})
 	}
 	if res.Pending {
-		files = append(files, PaletteItem{T: "Los archivos todavía se están indexando", S: "Abrir la búsqueda", H: base + "/buscar?q=" + escQuery(p.raw), I: "loader"})
+		files = append(files, PaletteItem{T: "Los archivos todavía se están indexando", S: "Abrir la búsqueda", H: base + "/buscar?q=" + vcodigo.EscQuery(p.Raw), I: "loader"})
 	}
-	p.add("archivos", "Archivos", files)
+	p.Add("archivos", "Archivos", files)
 	if !q.Filtered() {
 		p.symbols(q.Text)
 		if text := p.q.text; p.q.tx == 0 && len([]rune(text)) >= 2 {
@@ -442,59 +446,59 @@ func (p *palette) local(q Query) {
 			for _, i := range rows {
 				items = append(items, issueItem(ref, "", i, max(phraseScore(text, i.Title), matchInside-10)))
 			}
-			p.add("issues", "Issues", best(items, paletteMaxIssues))
-			p.wiki([]ProjectRef{ref}, text, false)
+			p.Add("issues", "Issues", best(items, paletteMaxIssues))
+			p.wiki([]vbase.ProjectRef{ref}, text, false)
 		}
 	}
 	var changes []PaletteItem
 	for _, c := range res.Changes {
-		changes = append(changes, PaletteItem{T: "@" + strconv.FormatUint(c.Tx, 10), S: c.Agent + ": " + c.Motive, H: c.Href, I: "tronco", M: true,
+		changes = append(changes, PaletteItem{T: "@" + strconv.FormatUint(c.Tx, 10), S: c.Agent + ": " + mensaje.Titulo(c.Motive), H: c.Href, I: "tronco", M: true,
 			P: max(min(phraseScore(p.q.text, c.Motive), matchWord), matchInside-15)})
 	}
 	if q.AfterTx > 0 && (q.Text != "" || q.Filtered()) {
 		p.cut = true
 		changes = append(changes, PaletteItem{T: "Buscar en todos los cambios", S: "Aquí solo se miran los últimos " + strconv.Itoa(paletteRecentOwn),
-			H: base + "/buscar?q=" + escQuery(p.raw), I: "search", P: paletteLast})
+			H: base + "/buscar?modo=cambios&q=" + vcodigo.EscQuery(p.Raw), I: "search", P: paletteLast})
 	}
-	p.add("cambios", "Cambios", changes)
+	p.Add("cambios", "Cambios", changes)
 	var ags []PaletteItem
 	for _, a := range res.Agents {
-		ags = append(ags, PaletteItem{T: a, S: "Ver su trabajo en el tronco", H: base + "/tronco?agente=" + escQuery(a), I: "enjambre", P: max(nameScore(p.q.text, a)-5, matchSubsequent)}) // a igualdad, la cuenta va antes que el agente de jig
+		ags = append(ags, PaletteItem{T: a, S: "Ver su trabajo en el tronco", H: base + "/tronco?agente=" + vcodigo.EscQuery(a), I: "enjambre", P: max(nameScore(p.q.text, a)-5, matchSubsequent)}) // a igualdad, la cuenta va antes que el agente de jig
 	}
-	p.add("agentes", "Agentes", best(ags, 4))
+	p.Add("agentes", "Agentes", best(ags, 4))
 	var ts []PaletteItem
 	for _, t := range res.Tasks {
-		ts = append(ts, PaletteItem{T: t, S: "Cambios de esta tarea", H: base + "/buscar?q=" + escQuery("tarea:\""+t+"\""), I: "list", P: max(nameScore(p.q.text, t)-5, matchSubsequent)})
+		ts = append(ts, PaletteItem{T: t, S: "Cambios de esta tarea", H: base + "/buscar?q=" + vcodigo.EscQuery("tarea:\""+t+"\""), I: "list", P: max(nameScore(p.q.text, t)-5, matchSubsequent)})
 	}
-	p.add("tareas", "Tareas", best(ts, 4))
-	it := textPaletteItem(base, p.raw)
+	p.Add("tareas", "Tareas", best(ts, 4))
+	it := textPaletteItem(base, p.Raw)
 	it.P = paletteLast
-	p.add("texto", "Buscar", []PaletteItem{it})
+	p.Add("texto", "Buscar", []PaletteItem{it})
 }
 
 func (p *palette) symbols(text string) {
-	items := p.s.paletteSymbols(p.ctx, *p.cur, p.st, text)
-	needle := fold(text)
+	items := p.s.paletteSymbols(p.ctx, *p.Cur, p.st, text)
+	needle := vcomunidad.Fold(text)
 	for i := range items {
 		items[i].P = max(min(nameScore(needle, items[i].T), matchPrefix-2), matchInside-5)
 	}
-	p.add("simbolos", "Símbolos", items)
+	p.Add("simbolos", "Símbolos", items)
 }
 
 func (p *palette) projects(text string) {
 	var items []PaletteItem
 	for _, r := range p.refs {
 		score := max(nameScore(text, r.Project.Name), nameScore(text, r.Project.Slug), nameScore(text, r.Org.Slug+"/"+r.Project.Slug))
-		if score == 0 && len([]rune(text)) >= 3 && strings.Contains(fold(r.Project.Description), text) {
+		if score == 0 && len([]rune(text)) >= 3 && strings.Contains(vcomunidad.Fold(r.Project.Description), text) {
 			score = matchSubsequent
 		}
 		if score > 0 {
-			it := p.projectItems([]ProjectRef{r})[0]
+			it := p.projectItems([]vbase.ProjectRef{r})[0]
 			it.P = score
 			items = append(items, it)
 		}
 	}
-	p.add("proyectos", "Proyectos", best(items, paletteMaxProjects))
+	p.Add("proyectos", "Proyectos", best(items, paletteMaxProjects))
 }
 
 func (p *palette) people(limit int) {
@@ -522,10 +526,10 @@ func (p *palette) people(limit int) {
 		}
 		items = append(items, PaletteItem{T: who.Handle, S: sub, H: "/u/" + who.Handle, I: "users", P: score})
 	}
-	p.add("personas", "Personas", best(items, limit))
+	p.Add("personas", "Personas", best(items, limit))
 }
 
-func issueItem(r ProjectRef, where string, i store.PaletteIssuesRow, score int) PaletteItem {
+func issueItem(r vbase.ProjectRef, where string, i store.PaletteIssuesRow, score int) PaletteItem {
 	n := strconv.Itoa(int(i.Number))
 	sub := where
 	if i.State == "closed" {
@@ -538,13 +542,13 @@ func issueItem(r ProjectRef, where string, i store.PaletteIssuesRow, score int) 
 
 // elsewhere es el título y la rebaja de un grupo con lo de otros proyectos.
 func (p *palette) elsewhere(title string, score int) (string, int) {
-	if p.cur == nil {
+	if p.Cur == nil {
 		return title, score
 	}
 	return title + " en otros proyectos", max(score-paletteElsewhere, 1)
 }
 
-func (p *palette) issues(refs []ProjectRef, number int32, patterns []string, text string) {
+func (p *palette) issues(refs []vbase.ProjectRef, number int32, patterns []string, text string) {
 	if len(refs) == 0 {
 		return
 	}
@@ -565,11 +569,11 @@ func (p *palette) issues(refs []ProjectRef, number int32, patterns []string, tex
 		title, sc = p.elsewhere("Issues", score)
 		items = append(items, issueItem(r, fullName(r)+" · ", i, sc))
 	}
-	p.add("issues-otros", title, best(items, paletteMaxIssues))
+	p.Add("issues-otros", title, best(items, paletteMaxIssues))
 }
 
 // wiki añade las páginas cuyo título casa, de una sola consulta para todos los refs (que ya son de lo que se puede leer).
-func (p *palette) wiki(refs []ProjectRef, text string, elsewhere bool) {
+func (p *palette) wiki(refs []vbase.ProjectRef, text string, elsewhere bool) {
 	if len(refs) == 0 {
 		return
 	}
@@ -596,10 +600,10 @@ func (p *palette) wiki(refs []ProjectRef, text string, elsewhere bool) {
 		}
 		items = append(items, PaletteItem{T: row.Title, S: sub, H: r.Base() + "/wiki/" + row.Slug, I: "file", P: score})
 	}
-	p.add(key, title, best(items, paletteMaxWiki))
+	p.Add(key, title, best(items, paletteMaxWiki))
 }
 
-func (p *palette) changes(refs []ProjectRef, tx int64, patterns []string) {
+func (p *palette) Changes(refs []vbase.ProjectRef, tx int64, patterns []string) {
 	if len(refs) == 0 {
 		return
 	}
@@ -626,13 +630,13 @@ func (p *palette) changes(refs []ProjectRef, tx int64, patterns []string) {
 	var items []PaletteItem
 	for _, c := range rows {
 		r := by[c.ProjectID]
-		items = append(items, PaletteItem{T: "@" + strconv.FormatInt(c.Tx, 10), S: fullName(r) + " · " + c.Agent + ": " + c.Motive, H: txHref(r.Base(), uint64(c.Tx)), I: "tronco", M: true, P: score})
+		items = append(items, PaletteItem{T: "@" + strconv.FormatInt(c.Tx, 10), S: fullName(r) + " · " + c.Agent + ": " + c.Motive, H: vbase.TxHref(r.Base(), uint64(c.Tx)), I: "tronco", M: true, P: score})
 	}
-	p.add("cambios-otros", title, items)
+	p.Add("cambios-otros", title, items)
 }
 
 // recentChanges busca en los últimos cambios de los proyectos de refs (van por reciente y actividad) y deja los más nuevos.
-func (p *palette) recentChanges(refs []ProjectRef, patterns []string) []store.PaletteChangesAtRow {
+func (p *palette) recentChanges(refs []vbase.ProjectRef, patterns []string) []store.PaletteChangesAtRow {
 	var rows []store.PaletteChangesAtRow
 	searched := 0
 	for _, r := range refs {
@@ -660,11 +664,11 @@ func (p *palette) recentChanges(refs []ProjectRef, patterns []string) []store.Pa
 // goToFile es «Ir a un archivo»: busca por nombre o ruta (`ruta:` también vale) en la punta del proyecto en el que se está, con
 // letras sueltas. p.cur solo está puesto si quien mira puede leer el proyecto.
 func (p *palette) goToFile() {
-	if p.cur == nil {
+	if p.Cur == nil {
 		p.note = "Abre un proyecto para ir a uno de sus archivos."
 		return
 	}
-	q := parseQuery(p.raw)
+	q := parseQuery(p.Raw)
 	terms := q.Terms()
 	if len(terms) == 0 && len(q.Paths) == 0 {
 		p.note = "Escribe parte del nombre o de la ruta del archivo."
@@ -678,9 +682,9 @@ func (p *palette) goToFile() {
 		p.note = "Este proyecto todavía no tiene archivos."
 		return
 	}
-	found, ready, err := p.s.findFiles(p.ctx, p.cur.Project, p.st.Tip, terms, q.Paths, paletteGoToFiles, true)
+	found, ready, err := p.s.findFiles(p.ctx, p.Cur.Project, p.st.Tip, terms, q.Paths, paletteGoToFiles, true)
 	if err != nil {
-		slog.WarnContext(p.ctx, "paleta: no se pudieron buscar archivos", "proyecto", p.cur.Project.Slug, "error", err)
+		slog.WarnContext(p.ctx, "paleta: no se pudieron buscar archivos", "proyecto", p.Cur.Project.Slug, "error", err)
 		p.note = "No se pudieron buscar los archivos."
 		return
 	}
@@ -688,12 +692,12 @@ func (p *palette) goToFile() {
 		p.note = "Los archivos todavía se están indexando. Vuelve a probar en unos segundos."
 		return
 	}
-	l := codeLinks{Base: p.cur.Base(), Tx: p.st.Tip, AtTip: true}
+	l := vbase.CodeLinks{Base: p.Cur.Base(), Tx: p.st.Tip, AtTip: true}
 	var items []PaletteItem
 	for _, path := range found.Paths {
 		items = append(items, PaletteItem{T: path, H: l.File(path), I: "file", M: true, P: fileScore(terms, path)})
 	}
-	p.add("archivos", "Archivos", items)
+	p.Add("archivos", "Archivos", items)
 	if found.More > 0 || found.Cut {
 		p.note = "Hay más archivos que coinciden: escribe un poco más."
 	}
@@ -710,7 +714,7 @@ func fileScore(terms []string, path string) int {
 }
 
 // files busca por nombre en los proyectos más recientes, con lo que ya está indexado. «proyecto/ruta» busca solo en él.
-func (p *palette) files(others []ProjectRef, text string) {
+func (p *palette) files(others []vbase.ProjectRef, text string) {
 	refs, terms := others, strings.Fields(text)
 	if head, rest, ok := strings.Cut(text, "/"); ok && rest != "" {
 		for i, r := range others {
@@ -750,10 +754,10 @@ func (p *palette) files(others []ProjectRef, text string) {
 		for _, path := range found.Paths {
 			var sc int
 			title, sc = p.elsewhere("Archivos", fileScore(terms, path))
-			l := codeLinks{Base: r.Base(), Tx: tip, AtTip: true}
+			l := vbase.CodeLinks{Base: r.Base(), Tx: tip, AtTip: true}
 			mine = append(mine, PaletteItem{T: path, S: fullName(r), H: l.File(path), I: "file", M: true, P: sc})
 		}
 		items = append(items, best(mine, paletteMaxFiles)...)
 	}
-	p.add("archivos-otros", title, best(items, paletteMaxFiles))
+	p.Add("archivos-otros", title, best(items, paletteMaxFiles))
 }

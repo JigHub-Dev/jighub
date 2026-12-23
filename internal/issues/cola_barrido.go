@@ -87,7 +87,7 @@ func (s *Service) sweepUnmatched(ctx context.Context) error {
 }
 
 func (s *Service) tellUnmatched(ctx context.Context, p conv.Project, now time.Time) error {
-	items, err := QueueUnmatched(ctx, s.q, p.ID, now)
+	items, err := QueueUnmatched(ctx, s.q, s.QueueAccess, p.ID, now)
 	if err != nil {
 		return err
 	}

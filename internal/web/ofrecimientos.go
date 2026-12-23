@@ -17,6 +17,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -29,37 +30,24 @@ func init() {
 		p.HandleFunc("POST /{org}/{proj}/ofrecimientos/{id}/responder", s.project(s.helpOfferAnswer))
 		p.HandleFunc("POST /{org}/{proj}/ofrecimientos/{id}/mostrar", s.project(s.writer(authz.ProjectSettings, s.helpOfferRestore)))
 	})
-	auditLabels["moderation.help_offer.hide"] = "Ocultó un ofrecimiento de ayuda"
-	auditLabels["moderation.help_offer.show"] = "Restauró un ofrecimiento de ayuda"
-	auditLabels["project.help.wanted"] = "Cambió si el proyecto busca ayuda"
-	auditLabels["project.help.offer"] = "Se ofreció a ayudar"
-	auditLabels["project.help.withdraw"] = "Retiró un ofrecimiento de ayuda"
-	auditLabels["project.help.reply"] = "Contestó un ofrecimiento de ayuda"
-	auditLabels["project.help.accept"] = "Aceptó un ofrecimiento de ayuda"
-	auditLabels["project.help.reject"] = "Rechazó un ofrecimiento de ayuda"
+	vbase.AuditLabels["moderation.help_offer.hide"] = "Ocultó un ofrecimiento de ayuda"
+	vbase.AuditLabels["moderation.help_offer.show"] = "Restauró un ofrecimiento de ayuda"
+	vbase.AuditLabels["project.help.wanted"] = "Cambió si el proyecto busca ayuda"
+	vbase.AuditLabels["project.help.offer"] = "Se ofreció a ayudar"
+	vbase.AuditLabels["project.help.withdraw"] = "Retiró un ofrecimiento de ayuda"
+	vbase.AuditLabels["project.help.reply"] = "Contestó un ofrecimiento de ayuda"
+	vbase.AuditLabels["project.help.accept"] = "Aceptó un ofrecimiento de ayuda"
+	vbase.AuditLabels["project.help.reject"] = "Rechazó un ofrecimiento de ayuda"
 }
 
-// HelpOffersVM es la página: a quien mantiene, el interruptor y la lista; a los demás, el formulario o lo que ya ofreció.
-type HelpOffersVM struct {
-	Page      Page
-	Ref       ProjectRef
-	Wanted    bool
-	Archived  bool
-	CanList   bool
-	CanDecide bool // aceptar o rechazar: una persona que mantiene
-	CanOffer  bool
-	Offers    []community.HelpOffer
-	Mine      *community.HelpOffer
-}
-
-func (s *Server) helpOffersShow(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) helpOffersShow(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
 	}
 	ctx := r.Context()
-	vm := HelpOffersVM{Ref: ref, Archived: ref.Project.ArchivedAt.Valid, Page: Page{Title: "Ofrecerse a ayudar · " + ref.Project.Name, User: u, Proj: &ref,
-		Crumbs: []Crumb{{Label: ref.Project.Name, Href: ref.Base()}, {Label: "Ofrecerse a ayudar"}}}}
+	vm := vbase.HelpOffersVM{Ref: ref, Archived: ref.Project.ArchivedAt.Valid, Page: vbase.Page{Title: "Ofrecerse a ayudar · " + ref.Project.Name, User: u, Proj: &ref,
+		Crumbs: []vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}, {Label: "Ofrecerse a ayudar"}}}}
 	vm.Page.FlashKind, vm.Page.Flash = s.avisoTake(w, r)
 	vm.CanList = s.can(ctx, u, authz.ProjectSettings, ref)
 	vm.CanDecide = vm.CanList && u.Kind != "agent"
@@ -81,11 +69,11 @@ func (s *Server) helpOffersShow(w http.ResponseWriter, r *http.Request, ref Proj
 	}
 	vm.CanOffer = vm.Wanted && !vm.Archived && !vm.CanList && (vm.Mine == nil || !vm.Mine.Open()) && s.can(ctx, u, authz.ProjectComment, ref)
 	noStore(w)
-	s.render(w, r, http.StatusOK, helpOffersPage(vm))
+	s.render(w, r, http.StatusOK, vbase.HelpOffersPage(vm))
 }
 
 // helpOfferOpen es la dirección de un ofrecimiento (la que lleva un reporte): solo para quien lo hizo o quien mantiene.
-func (s *Server) helpOfferOpen(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) helpOfferOpen(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -105,7 +93,7 @@ func (s *Server) helpOfferOpen(w http.ResponseWriter, r *http.Request, ref Proje
 	http.Redirect(w, r, ref.Base()+"/ofrecimientos#of-"+id.String(), http.StatusSeeOther)
 }
 
-func (s *Server) helpOfferSend(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) helpOfferSend(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -139,7 +127,7 @@ func (s *Server) helpOfferSend(w http.ResponseWriter, r *http.Request, ref Proje
 	s.finish(w, r, back, comErr(err), "Enviado. Te avisaremos cuando contesten.")
 }
 
-func (s *Server) helpOfferWithdraw(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) helpOfferWithdraw(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -151,7 +139,7 @@ func (s *Server) helpOfferWithdraw(w http.ResponseWriter, r *http.Request, ref P
 	s.finish(w, r, ref.Base()+"/ofrecimientos", comErr(err), "Ofrecimiento retirado.")
 }
 
-func (s *Server) helpOfferSwitch(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) helpOfferSwitch(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -177,7 +165,7 @@ func (s *Server) helpOfferSwitch(w http.ResponseWriter, r *http.Request, ref Pro
 	s.finish(w, r, back, comErr(err), done)
 }
 
-func (s *Server) helpOfferAnswer(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) helpOfferAnswer(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -212,7 +200,7 @@ func (s *Server) helpOfferAnswer(w http.ResponseWriter, r *http.Request, ref Pro
 }
 
 // helpOfferRestore vuelve a enseñar un ofrecimiento oculto.
-func (s *Server) helpOfferRestore(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) helpOfferRestore(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
@@ -260,6 +248,6 @@ func (s *Server) hideReportedHelpOffer(ctx context.Context, rep store.Report, by
 	return " El ofrecimiento quedó oculto.", nil
 }
 
-func (s *Server) helpOfferAct(ctx context.Context, ref ProjectRef, u *store.User, action string) {
+func (s *Server) helpOfferAct(ctx context.Context, ref vbase.ProjectRef, u *store.User, action string) {
 	s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: action, ResourceKind: "project", ResourceID: ref.Project.ID.String()}.By(actorOf(u)))
 }

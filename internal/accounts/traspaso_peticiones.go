@@ -17,6 +17,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -110,7 +111,7 @@ func (s *Service) askable(ctx context.Context, c Caller, slug string) (to store.
 
 // RequestTransfer pide pasar p a una persona u organización donde c no puede crear proyectos; handle es su nombre corto y
 // typed el del proyecto. La web pide además confirmar quién es.
-func (s *Service) RequestTransfer(ctx context.Context, c Caller, p store.Project, handle, typed string) (store.ProjectTransferRequest, store.Organization, error) {
+func (s *Service) RequestTransfer(ctx context.Context, c Caller, p store.Project, handle, typed string, allow ...string) (store.ProjectTransferRequest, store.Organization, error) {
 	var out store.ProjectTransferRequest
 	var to store.Organization
 	if err := s.mayTransfer(ctx, c, p); err != nil {
@@ -140,6 +141,15 @@ func (s *Service) RequestTransfer(ctx context.Context, c Caller, p store.Project
 		} else if mine {
 			return out, to, conflict("Tienes bloqueada a esa cuenta: desbloquéala antes de pedírselo.")
 		}
+	}
+	// Las claves de la historia las confirma quien pide: quien acepta todavía no puede ver el proyecto.
+	var gains []uuid.UUID
+	if person != uuid.Nil {
+		gains = []uuid.UUID{person}
+	}
+	confirmed, err := s.reviewMove(ctx, p, to.ID, allow, gains...)
+	if err != nil {
+		return out, to, err
 	}
 	all := rls.Maintenance(ctx, "traspaso: pedirlo toca dos organizaciones; cada consulta filtra por sus ids")
 	err = s.txIn(all, nil, func(in context.Context, q *store.Queries) error {
@@ -193,8 +203,10 @@ func (s *Service) RequestTransfer(ctx context.Context, c Caller, p store.Project
 		if err != nil {
 			return err
 		}
+		detail := map[string]any{"de": from.Slug + "/" + cur.Slug, "a": to.Slug}
+		confirmed.Audit(detail)
 		return audit.Write(in, q, audit.Event{OrgID: &from.ID, Action: audit.ProjectTransferRequested, ResourceKind: "project", ResourceID: cur.Slug, IP: c.IP,
-			Detail: map[string]any{"de": from.Slug + "/" + cur.Slug, "a": to.Slug}}.By(c.Actor))
+			Detail: detail}.By(c.Actor))
 	})
 	switch {
 	case errors.Is(err, errStale):
@@ -376,6 +388,19 @@ func (s *Service) AcceptTransfer(ctx context.Context, c Caller, dest store.Organ
 	req, err := s.ReadIncomingTransfer(ctx, c, dest, id)
 	if err != nil {
 		return store.Project{}, req, err
+	}
+	// Lo que confirmó quien lo pidió vale; lo anotado después no, y a quien acepta no se le dice dónde está.
+	if _, err := s.reviewMove(ctx, req.project, dest.ID, nil, c.Actor.ID); err != nil {
+		var stop *claves.Stop
+		if !errors.As(err, &stop) {
+			return store.Project{}, req, err
+		}
+		if stop.Running || stop.Failed {
+			return store.Project{}, req, conflict("Todavía se está mirando si la historia del proyecto lleva claves. Vuelve a aceptar en unos minutos.")
+		}
+		if !stop.KnownAt(req.Expires.Add(-TransferRequestTTL)) {
+			return store.Project{}, req, conflict("El proyecto tiene claves sin resolver que no estaban cuando se pidió el traspaso: @%s tiene que resolverlas o volver a pedirlo.", req.RequestedBy)
+		}
 	}
 	out, err := s.moveProject(ctx, c, req.project, dest, move{
 		accounts: []uuid.UUID{req.requester.ID},

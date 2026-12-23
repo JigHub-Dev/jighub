@@ -1,0 +1,80 @@
+package vcodigo
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ DeletedPageView(vm DeletedVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1 class="mono-titulo">
+						if vm.Path == "" {
+							Archivos borrados
+						} else {
+							{ vm.Path }
+						}
+					</h1>
+					<p>Lo que ya no está en el tronco, del borrado más nuevo al más viejo: qué cambio lo quitó y por qué.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver la historia", Href: vm.L.History(vm.Path), Icon: "history"})
+				</div>
+			</header>
+			<form class="filtros" method="get" action={ templ.SafeURL(DeletedHref(vm.L.Base, vm.Path)) } role="search" aria-label="Buscar entre los borrados">
+				<label class="sr" for="borrados-q">Parte del nombre o de la ruta</label>
+				<input id="borrados-q" class="entrada" type="search" name="q" value={ vm.Find } maxlength="200" placeholder="Parte del nombre o de la ruta"/>
+				<button type="submit" class="btn btn-secundario">Buscar</button>
+			</form>
+			if vm.Pending {
+				<p class="mut">El índice de rutas todavía se está armando. Recarga en unos segundos.</p>
+			} else if len(vm.Rows) == 0 && vm.Find != "" {
+				@ui.EmptyState("Ningún borrado coincide", "Prueba con un trozo más corto del nombre.", nil)
+			} else if len(vm.Rows) == 0 {
+				@ui.EmptyState("No hay archivos borrados aquí", "Todo lo que ha estado en esta ruta sigue existiendo, o nunca hubo nada en ella.", nil)
+			} else {
+				<ol class="hist" aria-label="Archivos borrados">
+					for _, f := range vm.Rows {
+						<li class="hist-fila">
+							<a class="via-n" href={ templ.SafeURL(vm.Proj.TxHref(f.Tx)) }>{ vbase.At(f.Tx) }</a>
+							<div class="hist-cuerpo">
+								<p class="hist-motivo mono">{ f.Path }</p>
+								<p class="hist-meta">
+									@ui.Agent(f.Agent)
+									if f.Human != "" && f.Human != f.Agent {
+										<span>de { f.Human }</span>
+									}
+									@ui.TimeEl(f.At)
+									<span>{ f.Motive }</span>
+								</p>
+								if f.MovedTo != "" {
+									<p class="hist-meta">
+										<span>Se movió a <a class="mono" href={ templ.SafeURL(vm.L.File(f.MovedTo)) }>{ f.MovedTo }</a></span>
+									</p>
+								}
+							</div>
+							<div class="hist-der">
+								<span class="hist-enlaces">
+									if f.Tx > 1 {
+										<a href={ templ.SafeURL(vm.L.CodeAt(f.Tx - 1).File(f.Path)) } aria-label={ "Ver " + f.Path + " como estaba en " + vbase.At(f.Tx-1) }>Ver en { vbase.At(f.Tx - 1) }</a>
+									}
+									<a href={ templ.SafeURL(vm.L.Base + "/historia/" + vbase.EscPath(f.Path)) } aria-label={ "Historia de " + f.Path }>Historia</a>
+									if vm.CanRestore && f.Tx > 1 && f.MovedTo == "" {
+										<a href={ templ.SafeURL(RestoreHref(vm.L.Base, f.Path, f.Tx-1)) } aria-label={ "Restaurar " + f.Path }>Restaurar</a>
+									}
+								</span>
+							</div>
+						</li>
+					}
+				</ol>
+				if vm.Older != "" {
+					<div class="mas-viejos">
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Borrados más antiguos", Href: vm.Older, Icon: "arrow-down"})
+					</div>
+				}
+			}
+		</div>
+	}
+}

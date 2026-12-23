@@ -1,0 +1,134 @@
+package vbase
+
+import (
+	"slices"
+	"jighub/internal/authz"
+	"jighub/internal/web/ui"
+)
+
+templ RoleSelect(id, name string, selected authz.Role, roles []authz.Role) {
+	<select class="entrada entrada-corta" id={ id } name={ name }>
+		for _, r := range roles {
+			<option value={ string(r) } selected?={ r == selected }>{ r.Label() }</option>
+		}
+	</select>
+}
+
+templ RolePill(r authz.Role) {
+	@ui.Pill(pillaRol(r), r.Label())
+}
+
+templ SettingsTabs(active string) {
+	@ui.Tabs([]ui.TabItem{
+		{Key: "perfil", Label: "Perfil", Href: "/ajustes/perfil"},
+		{Key: "seguridad", Label: "Seguridad", Href: "/ajustes/seguridad"},
+		{Key: "dos-pasos", Label: "Dos pasos", Href: "/ajustes/dos-pasos"},
+		{Key: "sesiones", Label: "Sesiones", Href: "/ajustes/sesiones"},
+		{Key: "registro", Label: "Registro de seguridad", Href: "/ajustes/registro"},
+		{Key: "tokens", Label: "Tokens", Href: "/ajustes/tokens"},
+		{Key: "accesos", Label: "Mis accesos", Href: "/ajustes/accesos"},
+		{Key: "sso", Label: "SSO y tokens", Href: "/ajustes/sso"},
+		{Key: "espacio", Label: "Espacio", Href: "/ajustes/espacio"},
+		{Key: "agentes", Label: "Agentes", Href: "/ajustes/agentes"},
+		{Key: "maquinas", Label: "Máquinas", Href: "/ajustes/maquinas"},
+		{Key: "conectar", Label: "Conectar agente", Href: "/ajustes/conectar"},
+		{Key: "autoria", Label: "Autoría", Href: "/ajustes/autoria"},
+		{Key: "aplicaciones", Label: "Aplicaciones", Href: "/ajustes/aplicaciones"},
+		{Key: "desarrollador", Label: "Desarrollador", Href: "/ajustes/desarrollador/aplicaciones"},
+		{Key: "avisos", Label: "Avisos", Href: "/ajustes/avisos"},
+		{Key: "telefono", Label: "Teléfono", Href: "/ajustes/telefono"},
+		{Key: "respuestas", Label: "Respuestas", Href: "/ajustes/respuestas"},
+		{Key: "bloqueados", Label: "Bloqueados", Href: "/ajustes/bloqueados"},
+		{Key: "patrocinio", Label: "Patrocinio", Href: "/ajustes/patrocinio"},
+		{Key: "datos", Label: "Tus datos", Href: "/ajustes/datos"},
+	}, active)
+}
+
+templ SecretBox(secret, title, note string) {
+	<section class="seccion" aria-labelledby="secreto-t" data-secreto>
+		@ui.Flash("aviso", note)
+		<h2 id="secreto-t" class="aviso-bloque">{ title }</h2>
+		<div class="secreto">
+			<code>{ secret }</code>
+			<button type="button" class="btn btn-pequeno" data-copiar={ secret } data-copiado="Copiado">
+				@ui.Icon("copy")
+				Copiar
+			</button>
+		</div>
+	</section>
+}
+
+templ OrgHeader(vm OrgVM, title, desc string) {
+	<header class="pagina-cab">
+		<div>
+			<h1>{ vm.Org.Name }</h1>
+			@NameMark(vm.Org.Name)
+			<p>{ desc }</p>
+		</div>
+		<div class="pagina-acciones">@RolePill(vm.Role)</div>
+	</header>
+	@ui.Tabs(orgTabs(vm), vm.Tab)
+}
+
+func orgTabs(vm OrgVM) []ui.TabItem {
+	base := "/orgs/" + vm.Org.Slug
+	t := []ui.TabItem{
+		{Key: "proyectos", Label: "Proyectos", Href: base + "/proyectos"},
+		{Key: "miembros", Label: "Miembros", Href: base + "/miembros"},
+		{Key: "equipos", Label: "Equipos", Href: base + "/equipos"},
+		{Key: "agentes", Label: "Agentes", Href: base + "/agentes"},
+		{Key: "paquetes", Label: "Paquetes", Href: base + "/paquetes"},
+	}
+	if vm.CanManage || vm.HasDuty {
+		t = append(t, ui.TabItem{Key: "cargos", Label: "Cargos", Href: base + "/cargos"})
+	}
+	if vm.CanManage {
+		t = slices.Insert(t, 2, ui.TabItem{Key: "externos", Label: "Colaboradores externos", Href: base + "/externos"})
+		t = slices.Insert(t, 3, ui.TabItem{Key: "accesos", Label: "Quién puede qué", Href: base + "/accesos"})
+	}
+	if vm.CanBilling {
+		t = append(t, ui.TabItem{Key: "facturacion", Label: "Plan y facturación", Href: base + "/facturacion"})
+	}
+	if vm.CanManage {
+		t = append(t, ui.TabItem{Key: "tipos", Label: "Tipos de issue", Href: base + "/tipos-de-issue"})
+		t = append(t, ui.TabItem{Key: "propiedades", Label: "Propiedades", Href: base + "/propiedades"})
+		t = append(t, ui.TabItem{Key: "roles", Label: "Roles propios", Href: base + "/roles"})
+		t = append(t, ui.TabItem{Key: "referencias", Label: "Referencias", Href: base + "/referencias"})
+		t = append(t, ui.TabItem{Key: "webhooks", Label: "Webhooks", Href: base + "/webhooks"})
+		t = append(t, ui.TabItem{Key: "aplicaciones", Label: "Aplicaciones", Href: base + "/aplicaciones"})
+		t = append(t, ui.TabItem{Key: "patrocinio", Label: "Patrocinio", Href: base + "/patrocinio"})
+		t = append(t, ui.TabItem{Key: "moderacion", Label: "Moderación", Href: base + "/moderacion"})
+		t = append(t, ui.TabItem{Key: "auditoria", Label: "Auditoría", Href: base + "/auditoria"})
+		t = append(t, ui.TabItem{Key: "reglas", Label: "Reglas", Href: base + "/reglas"})
+		t = append(t, ui.TabItem{Key: "proyectos-nuevos", Label: "Proyectos nuevos", Href: base + "/proyectos-nuevos"})
+		t = append(t, ui.TabItem{Key: "redes", Label: "Redes", Href: base + "/redes"})
+		t = append(t, ui.TabItem{Key: "seguridad", Label: "Seguridad", Href: base + "/seguridad"})
+		t = append(t, ui.TabItem{Key: "nombre", Label: "Nombre", Href: base + "/nombre"})
+	}
+	return t
+}
+
+templ ProjSettingsTabs(vm ProjectSettingsVM) {
+	@ui.Tabs(withPropertiesTab(vm, withPushTab(vm, withSiteTab(ctx, vm.Ref.Base(), settingsTabsFor(vm.Ref.Project, []ui.TabItem{
+		{Key: "general", Label: "General", Href: vm.Ref.Base() + "/ajustes"},
+		{Key: "acceso", Label: "Acceso", Href: vm.Ref.Base() + "/ajustes/acceso"},
+		{Key: "reglas", Label: "Reglas", Href: vm.Ref.Base() + "/ajustes/reglas"},
+		{Key: "congelacion", Label: "Congelación", Href: vm.Ref.Base() + "/congelacion"},
+		{Key: "referencias", Label: "Referencias", Href: vm.Ref.Base() + "/ajustes/referencias"},
+		{Key: "presentacion", Label: "Presentación", Href: vm.Ref.Base() + "/ajustes/presentacion"},
+		{Key: "secciones", Label: "Secciones", Href: vm.Ref.Base() + "/ajustes/secciones"},
+		{Key: "discusiones", Label: "Discusiones", Href: vm.Ref.Base() + "/ajustes/discusiones"},
+		{Key: "preguntas", Label: "Preguntas", Href: vm.Ref.Base() + "/ajustes/preguntas"},
+		{Key: "cola", Label: "Cola de agentes", Href: vm.Ref.Base() + "/ajustes/cola"},
+		{Key: "alertas", Label: "Alertas de atasco", Href: vm.Ref.Base() + "/ajustes/alertas"},
+		{Key: "espacio", Label: "Espacio", Href: vm.Ref.Base() + "/ajustes/espacio"},
+		{Key: "avanzado", Label: "Avanzado", Href: vm.Ref.Base() + "/ajustes/avanzado"},
+		{Key: "borrado", Label: "Texto eliminado", Href: vm.Ref.Base() + "/ajustes/borrado"},
+		{Key: "webhooks", Label: "Webhooks", Href: vm.Ref.Base() + "/ajustes/webhooks"},
+		{Key: "entornos", Label: "Entornos", Href: vm.Ref.Base() + "/ajustes/entornos"},
+		{Key: "ci", Label: "Identidad de CI", Href: vm.Ref.Base() + "/ajustes/ci"},
+		{Key: "automatizaciones", Label: "Automatizaciones", Href: vm.Ref.Base() + "/ajustes/automatizaciones"},
+		{Key: "notas", Label: "Notas de versión", Href: vm.Ref.Base() + "/ajustes/notas-de-version"},
+		{Key: "analisis", Label: "Análisis", Href: vm.Ref.Base() + "/ajustes/analisis"},
+	})))), vm.Tab)
+}

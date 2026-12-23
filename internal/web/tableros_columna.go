@@ -11,21 +11,15 @@ import (
 	"jighub/internal/boards"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // Columnas del tablero de tarjetas (docs/TABLEROS.md, «Columnas»): «Añadir aquí» y el límite por columna.
 
-// BoardNew es lo que la isla necesita para «Añadir aquí»: a dónde enviar, a dónde volver y en qué proyectos puede abrir
-// issues quien mira.
-type BoardNew struct {
-	Action   string   `json:"accion"`
-	Back     string   `json:"volver"`
-	Projects []string `json:"proyectos,omitempty"`
-}
-
 // boardColumns pone en las columnas su límite y, si quien mira puede añadir, el formulario. Lo que se cuenta sale de d.Items,
 // que solo trae lo que puede leer: el aviso no dice nada de proyectos ajenos.
-func boardColumns(data *BoardData, c *boardCtx, d *boards.Data, f *boards.Field, items []boards.Item, projects []store.Project, back string) {
+func boardColumns(data *vtrabajo.BoardData, c *boardCtx, d *boards.Data, f *boards.Field, items []boards.Item, projects []store.Project, back string) {
 	if f == nil {
 		return
 	}
@@ -46,7 +40,7 @@ func boardColumns(data *BoardData, c *boardCtx, d *boards.Data, f *boards.Field,
 	if !c.Edit || c.Board.Closed() {
 		return
 	}
-	data.New = &BoardNew{Action: c.base() + "/columna", Back: back}
+	data.New = &vtrabajo.BoardNew{Action: c.base() + "/columna", Back: back}
 	for _, p := range projects {
 		if !p.ArchivedAt.Valid && p.JigdDoubtMs == nil && !secciones.Off(p, secciones.Issues) {
 			data.New.Projects = append(data.New.Projects, p.Slug)
@@ -106,12 +100,12 @@ func (s *Server) columnAdd(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 		s.boardFail(w, r, c, errString("En jig ese proyecto se volvió a crear con el mismo nombre: hay que decidir en la web cuál es."), http.StatusConflict)
 		return
 	}
-	ref := ProjectRef{Org: c.Org, Project: *target}
+	ref := vbase.ProjectRef{Org: c.Org, Project: *target}
 	r, ok := s.mayWrite(w, r, ref, c.User, authz.ProjectComment)
 	if !ok {
 		return
 	}
-	if !s.catalogFor(r.Context(), ref).BlankEnabled {
+	if !s.catalogFor(r.Context(), ref, c.User).BlankEnabled {
 		s.boardFail(w, r, c, errString(target.Slug+" pide usar una plantilla para abrir issues: ábrelo desde el proyecto."), http.StatusUnprocessableEntity)
 		return
 	}

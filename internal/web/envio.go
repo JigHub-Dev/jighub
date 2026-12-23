@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // Un envío que no pasa no puede llevarse lo escrito. htmx sigue las redirecciones y cambia la página: a una escritura de htmx
@@ -76,7 +78,7 @@ func setNotice(w http.ResponseWriter, r *http.Request, msg string) {
 }
 
 // renderError pinta una página de error y, para htmx, repite en la cabecera qué pasó y qué hacer.
-func (s *Server) renderError(w http.ResponseWriter, r *http.Request, vm ErrVM) {
+func (s *Server) renderError(w http.ResponseWriter, r *http.Request, vm vbase.ErrVM) {
 	msg := strings.TrimSuffix(vm.Head, ".") + ". " + vm.Detail
 	if htmxWrite(r) && (vm.Code == http.StatusInternalServerError || vm.Code == http.StatusBadGateway) {
 		msg = strings.TrimSuffix(vm.Head, ".") + ". " + unsureNotice
@@ -85,7 +87,7 @@ func (s *Server) renderError(w http.ResponseWriter, r *http.Request, vm ErrVM) {
 		}
 	}
 	setNotice(w, r, msg)
-	s.render(w, r, vm.Code, errorPage(vm))
+	s.render(w, r, vm.Code, vtrabajo.ErrorPage(vm))
 }
 
 // keepTyped convierte en 4xx las redirecciones con aviso de rechazo de una escritura de htmx.

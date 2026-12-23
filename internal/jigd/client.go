@@ -58,6 +58,9 @@ type Client struct {
 	review    atomic.Pointer[ReviewRequired] // qué proyectos exigen revisión (revision.go)
 	frozen    atomic.Pointer[Frozen]         // ventanas de congelación (congelacion.go)
 	freezeCap freezeCap                      // si jigd aplica él las ventanas (congelacion_jigd.go)
+	// fuera: quién lee sin ser miembro (tapado.go).
+	fuera atomic.Pointer[func(context.Context, string) bool]
+
 	// Guard, si se pone antes de usar el cliente, puede impedir un `land` o un `graft` (guardia.go).
 	Guard Guard
 }

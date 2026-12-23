@@ -21,6 +21,12 @@ func TestLosEventosDelHubTraenIdentificadorYEnlace(t *testing.T) {
 	if d := data(notify.KindRevert, "@7", &tx, map[string]any{"revierte": float64(7)}); d["tx"] != float64(7) || d["revert_tx"] != tx || d["url"] != base+"/cambio/9" {
 		t.Fatalf("reversión: %v", d)
 	}
+	if d := data(notify.KindIncidentClosed, "incidente 5 en v1", nil, map[string]any{"trunk": "v1"}); d["id"] != "incidente 5" || d["trunk"] != "v1" || d["url"] != base+"/troncos?tronco=v1#incidente-5" {
+		t.Fatalf("incidente de un tronco: %v", d)
+	}
+	if d := data(notify.KindRevert, "v1@7", nil, map[string]any{"revierte": float64(7), "trunk": "v1", "revert_tx": float64(9)}); d["tx"] != float64(7) || d["revert_tx"] != uint64(9) || d["url"] != base+"/comparar/v1@8..9" {
+		t.Fatalf("reversión en un tronco: %v", d)
+	}
 	if d := data(notify.KindApproval, "v2:A3", nil, map[string]any{"tronco": "v2", "aprobacion": "A3"}); d["id"] != "A3" || d["trunk"] != "v2" || d["url"] != base+"/aprobaciones" {
 		t.Fatalf("aprobación: %v", d)
 	}

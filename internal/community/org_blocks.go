@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/accounts"
 	"jighub/internal/db"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
@@ -31,11 +34,28 @@ type OrgBlock struct {
 	Reason string
 	By     string // @handle de quien lo puso
 	At     time.Time
+	Until  *time.Time // nil: hasta que alguien lo quite
 }
+
+// OrgBlockDays son las duraciones que se ofrecen al bloquear en una organización; 0 es hasta que alguien lo quite.
+var OrgBlockDays = []int{0, 1, 3, 7, 30}
 
 // BlockInOrg bloquea a la raíz de target en la organización. Quien llama ya comprobó que es una persona dueña de la organización. El
 // motivo es obligatorio: la persona lo lee. Bloquear de nuevo reemplaza el motivo y la fecha.
 func (s *Service) BlockInOrg(ctx context.Context, by store.User, org store.Organization, target store.User, reason string) error {
+	return s.BlockInOrgFor(ctx, by, org, target, reason, 0)
+}
+
+// BlockInOrgFor es BlockInOrg por days días (uno de OrgBlockDays). Los roles que el veto quitó no vuelven al vencer.
+func (s *Service) BlockInOrgFor(ctx context.Context, by store.User, org store.Organization, target store.User, reason string, days int) error {
+	if !slices.Contains(OrgBlockDays, days) {
+		return userError("el bloqueo dura 1, 3, 7 o 30 días, o hasta que lo quites")
+	}
+	var until *time.Time
+	if days > 0 {
+		t := time.Now().Add(time.Duration(days) * 24 * time.Hour)
+		until = &t
+	}
 	if by.Kind == "agent" {
 		return userError("los bloqueos los ponen personas")
 	}
@@ -74,7 +94,7 @@ func (s *Service) BlockInOrg(ctx context.Context, by store.User, org store.Organ
 	if err := accounts.LockAccess(in, q, []uuid.UUID{org.ID}, nil, root); err != nil {
 		return err
 	}
-	if err := q.BlockInOrg(in, store.BlockInOrgParams{OrgID: org.ID, UserID: root, Reason: reason, CreatedBy: &by.ID}); err != nil {
+	if err := q.BlockInOrg(in, store.BlockInOrgParams{OrgID: org.ID, UserID: root, Reason: reason, CreatedBy: &by.ID, ExpiresAt: pgNullTime(until)}); err != nil {
 		return err
 	}
 	runners, err := accounts.CutVetoed(in, q, org, root, by.ID)
@@ -113,7 +133,8 @@ func (s *Service) OrgBlocks(ctx context.Context, orgID uuid.UUID) ([]OrgBlock, e
 	}
 	out := make([]OrgBlock, len(rows))
 	for i, r := range rows {
-		out[i] = OrgBlock{OrgID: r.OrgID, UserID: r.UserID, Handle: r.Handle, Name: r.DisplayName, Kind: r.Kind, Reason: r.Reason, By: r.CreatedByHandle, At: r.CreatedAt.Time}
+		out[i] = OrgBlock{OrgID: r.OrgID, UserID: r.UserID, Handle: r.Handle, Name: r.DisplayName, Kind: r.Kind, Reason: r.Reason, By: r.CreatedByHandle, At: r.CreatedAt.Time,
+			Until: timeOrNil(r.ExpiresAt)}
 	}
 	return out, nil
 }
@@ -132,7 +153,30 @@ func (s *Service) OrgBlockOf(ctx context.Context, orgID uuid.UUID, u store.User)
 	if err != nil {
 		return OrgBlock{}, false, err
 	}
-	return OrgBlock{OrgID: r.OrgID, UserID: r.UserID, Reason: r.Reason, By: r.CreatedByHandle, At: r.CreatedAt.Time}, true, nil
+	return OrgBlock{OrgID: r.OrgID, UserID: r.UserID, Reason: r.Reason, By: r.CreatedByHandle, At: r.CreatedAt.Time, Until: timeOrNil(r.ExpiresAt)}, true, nil
+}
+
+func timeOrNil(t pgtype.Timestamptz) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	return &t.Time
+}
+
+// LiftedOrgBlock es un bloqueo temporal que acaba de vencer.
+type LiftedOrgBlock struct{ OrgID, UserID uuid.UUID }
+
+// LiftExpiredOrgBlocks borra los bloqueos de organización que vencieron y los devuelve. Lo llama la tarea de lo que caduca.
+func (s *Service) LiftExpiredOrgBlocks(ctx context.Context) ([]LiftedOrgBlock, error) {
+	rows, err := s.q.DeleteExpiredOrgBlocks(rls.Maintenance(ctx, "quitar los bloqueos temporales vencidos de todas las organizaciones"))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]LiftedOrgBlock, len(rows))
+	for i, r := range rows {
+		out[i] = LiftedOrgBlock{OrgID: r.OrgID, UserID: r.UserID}
+	}
+	return out, nil
 }
 
 // CheckOrgBlock frena lo que se hace sobre una propuesta propia (versión nueva, cerrarla, marcarla lista): no pasa por los límites ni
@@ -146,6 +190,14 @@ func (s *Service) CheckOrgBlock(ctx context.Context, p store.Project, u store.Us
 		return nil
 	}
 	return s.checkOrgBlock(ctx, p, u, ActPropose)
+}
+
+// orgBlockEnd dice hasta cuándo dura, si tiene fin.
+func orgBlockEnd(until *time.Time) string {
+	if until == nil {
+		return ""
+	}
+	return ". El bloqueo dura hasta el " + until.UTC().Format("2006-01-02 15:04") + " UTC."
 }
 
 // checkOrgBlock frena la acción de una cuenta bloqueada en la organización del proyecto. El mensaje dice quién la bloqueó, desde cuándo y por qué.
@@ -165,5 +217,5 @@ func (s *Service) checkOrgBlock(ctx context.Context, p store.Project, u store.Us
 	if orgAgent(u) {
 		who = "tu cuenta o a otro agente de tu organización"
 	}
-	return gateErr(CodeBlockedInOrg, fmt.Sprintf("No puedes %s en los proyectos de %s: quien la dirige bloqueó a %s %s. Motivo: %s", act.verb(), name, who, UntilText(b.At), b.Reason))
+	return gateErr(CodeBlockedInOrg, fmt.Sprintf("No puedes %s en los proyectos de %s: quien la dirige bloqueó a %s %s. Motivo: %s%s", act.verb(), name, who, UntilText(b.At), b.Reason, orgBlockEnd(b.Until)))
 }

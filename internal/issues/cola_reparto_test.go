@@ -137,7 +137,7 @@ func TestQueueSaysWhatNobodyCanTake(t *testing.T) {
 	if got := unmatched(); !slices.Equal(got, []int{1}) {
 		t.Fatalf("nadie de los que piden: %v", got)
 	}
-	only, err := issues.QueueUnmatched(ctx, e.q, e.cp.ID, now)
+	only, err := issues.QueueUnmatched(ctx, e.q, nil, e.cp.ID, now)
 	if err != nil || len(only) != 1 || only[0].Number != 1 {
 		t.Fatalf("para «me toca revisar»: %+v %v", only, err)
 	}

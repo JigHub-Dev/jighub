@@ -64,6 +64,7 @@
 .dv-ruta { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--e2); overflow: hidden; white-space: nowrap; font: 400 13px var(--f-codigo) }
 .dv-ruta b { flex: none; max-width: 100%; font-weight: 500; overflow: hidden; text-overflow: ellipsis }
 .dv-ruta span { min-width: 0; color: var(--texto-3); overflow: hidden; text-overflow: ellipsis }
+.dv-acciones { display: contents }
 .dv-busca { position: relative; display: flex; align-items: center; flex: none }
 .dv-busca input { width: 200px; height: 30px; padding: 0 var(--e2) 0 30px; border: 1px solid var(--borde-control); border-radius: var(--r-control); background: var(--sup-panel); font-size: var(--t-pequeno) }
 .dv-busca input::placeholder { color: var(--texto-3) }
@@ -206,7 +207,10 @@
   .dv-ruta { order: -1; flex: 1 0 100%; flex-direction: column; align-items: flex-start; gap: 0; padding-top: var(--e1) }
   .dv-ruta b, .dv-ruta span { max-width: 100% }
   .dv-ruta span { font-size: var(--t-micro) }
-  .dv-visto { margin-left: auto }
+  .dv-acciones { display: flex; flex: 1 1 0; align-items: center; gap: var(--e2); min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; padding: 3px var(--e6) 3px 0; scroll-padding-inline-end: var(--e6); mask-image: linear-gradient(to right, #000 calc(100% - var(--e6)), transparent) }
+  .dv-acciones > * { flex: none; white-space: nowrap }
+  .dv-acciones > .dv-visto { order: -2; margin-left: 0 } /* lo que más se toca, a la vista: visto y saltar */
+  .dv-acciones > [role='group'][aria-label='Saltar entre cambios'] { order: -1 }
   .dv-busca { flex: 1 0 100%; padding-bottom: var(--e1) }
   .dv-busca input { flex: 1; min-width: 0; width: auto }
   .dv-ventana > .f:not(.f-del) .g > .no:nth-of-type(1), .dv-ventana > .f-del .g > .no:nth-of-type(2) { display: none }

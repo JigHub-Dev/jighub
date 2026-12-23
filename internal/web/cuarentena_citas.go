@@ -57,11 +57,11 @@ type reviewRef struct {
 
 // textSet es todo lo que se aparta por un texto eliminado: comentarios, textos de revisión y, de un resumen por lotes, su entrada.
 type textSet struct {
-	line    string
-	pieces  []piece
-	reviews []reviewRef
-	summary int64 // la entrada del resumen; 0 si no es uno
-	project uuid.UUID
+	line     string
+	pieces   []piece
+	reviews  []reviewRef
+	summary  int64     // la entrada del resumen; 0 si no es uno
+	ProjectV uuid.UUID `json:"-"`
 }
 
 // Las copias de un resumen por lotes; $1 es su entrada en la línea de tiempo.
@@ -160,7 +160,7 @@ func summaryPieces(ctx context.Context, db rowQuerier, e purgados.Entry) (set te
 	if err != nil || text == "" || conv.SuggestionFence.MatchString(text) {
 		return set, false, err
 	}
-	set.summary, set.project = id, e.Project
+	set.summary, set.ProjectV = id, e.Project
 	wiki := false
 	ok, err := quotersOf(ctx, db, []pieceText{{piece: piece{uuid.Nil, e.Project}, Texts: []string{text}}}, uuid.Nil, &set, &wiki)
 	if err != nil || !ok {
@@ -201,7 +201,7 @@ func verified(ctx context.Context, db rowQuerier, texts []string, set textSet) (
 		cover(reviewStash(r.Field), r.ID.String(), r.Project)
 	}
 	if set.summary != 0 {
-		cover(summaryStash, strconv.FormatInt(set.summary, 10), set.project)
+		cover(summaryStash, strconv.FormatInt(set.summary, 10), set.ProjectV)
 	}
 	return noOtherCopy(ctx, db, covered, func(col string) string {
 		return `EXISTS (SELECT 1 FROM unnest($1::text[]) n WHERE strpos(` + col + `::text, n) > 0)`
@@ -227,7 +227,7 @@ func stashSet(ctx context.Context, tx pgx.Tx, set textSet) error {
 		}
 	}
 	if set.summary != 0 {
-		return aside(summaryStash, strconv.FormatInt(set.summary, 10), set.project, nil)
+		return aside(summaryStash, strconv.FormatInt(set.summary, 10), set.ProjectV, nil)
 	}
 	return nil
 }

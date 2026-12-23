@@ -1,9 +1,12 @@
 package web
 
-import "jighub/internal/audit"
+import (
+	"jighub/internal/audit"
+	"jighub/internal/web/vistas/vbase"
+)
 
 func init() {
-	auditLabels[audit.TokenUsageDeleted] = "Borró gasto de tokens que había enviado"
-	auditLabels[audit.TokenUsageBadgeOn] = "Encendió la imagen pública del gasto de tokens"
-	auditLabels[audit.TokenUsageBadgeOff] = "Apagó la imagen pública del gasto de tokens"
+	vbase.AuditLabels[audit.TokenUsageDeleted] = "Borró gasto de tokens que había enviado"
+	vbase.AuditLabels[audit.TokenUsageBadgeOn] = "Encendió la imagen pública del gasto de tokens"
+	vbase.AuditLabels[audit.TokenUsageBadgeOff] = "Apagó la imagen pública del gasto de tokens"
 }

@@ -1,9 +1,0 @@
-package web
-
-templ trunkNewsLine(n *TrunkNewsVM) {
-	if n != nil {
-		<p class="panel-nota" role="status">
-			Desde tu última visita: { n.Text }. <a href={ templ.SafeURL(n.CompareHref) }>Ver el diff de todo</a>
-		</p>
-	}
-}

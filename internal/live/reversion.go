@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
@@ -64,7 +65,7 @@ func (w *Watcher) revertNotices(ctx context.Context, p store.Project, st *projSt
 		}
 		ok, _ := w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindRevert, Tx: tx, Actor: r.Agent, Subject: ref,
-			Title: "El servidor revirtió " + ref + " en " + w.fullName(p), Body: short(r.Motive+"\n"+r.Summary, 400),
+			Title: "El servidor revirtió " + ref + " en " + w.fullName(p), Body: short(mensaje.Titulo(r.Motive)+"\n"+r.Summary, 400),
 			Href: href, Data: data, Key: key,
 		})
 		// Los resúmenes por tarea solo cuentan lands del principal.

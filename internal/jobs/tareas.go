@@ -7,12 +7,8 @@ import (
 	"github.com/riverqueue/river"
 )
 
-// El reloj de las tareas en runners: seguir las ejecuciones, lanzar lo automático (on y at) y borrar lo vencido. Va en su cola:
-// la versión anterior no la atiende y no descarta lo que no conoce. No entra en la cuenta del pool: como las entregas de
-// webhooks, pasa casi todo el tiempo esperando a jig sin conexión tomada.
-
-// QueueTasks es la cola de las tareas en runners.
-const QueueTasks = "tareas"
+// El reloj de las tareas en runners: seguir las ejecuciones, lanzar lo automático (on y at) y borrar lo vencido. Va en la cola
+// común.
 
 const (
 	taskTickEvery  = time.Minute
@@ -32,7 +28,7 @@ type TickTasksArgs struct{}
 func (TickTasksArgs) Kind() string { return "tick_tasks" }
 
 // InsertOpts implementa river.JobArgsWithInsertOpts.
-func (TickTasksArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueTasks) }
+func (TickTasksArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCommon) }
 
 // CleanTasksArgs borra ejecuciones y archivos vencidos.
 type CleanTasksArgs struct{}
@@ -41,7 +37,7 @@ type CleanTasksArgs struct{}
 func (CleanTasksArgs) Kind() string { return "clean_task_runs" }
 
 // InsertOpts implementa river.JobArgsWithInsertOpts.
-func (CleanTasksArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueTasks) }
+func (CleanTasksArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCommon) }
 
 type tickTasksWorker struct {
 	periodicDefaults[TickTasksArgs]
@@ -66,11 +62,6 @@ func (w *cleanTasksWorker) Work(ctx context.Context, _ *river.Job[CleanTasksArgs
 
 // Timeout: borrar en disco puede tardar.
 func (w *cleanTasksWorker) Timeout(*river.Job[CleanTasksArgs]) time.Duration { return 10 * time.Minute }
-
-// TaskQueueLimit es la cola de las tareas para la sonda de atasco: solo existe con WithTasks, por eso no va en QueueLimits.
-func TaskQueueLimit() QueueLimit {
-	return QueueLimit{Name: QueueTasks, MaxWorkers: 1, RunningWindow: 15 * time.Minute}
-}
 
 // WithTasks activa el reloj de las tareas en runners.
 func WithTasks(c TaskClock) Option { return func(o *options) { o.tasks = c } }

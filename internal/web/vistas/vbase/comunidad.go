@@ -1,0 +1,92 @@
+package vbase
+
+import (
+	"jighub/internal/community"
+)
+
+// CardVM es un proyecto en una lista: Explorar, una organización, las estrellas de una persona, los derivados.
+type CardVM struct {
+	Href        string
+	Title       string // organización/proyecto (ui.FullName)
+	Description string
+	Topics      []string
+	Stars       int
+	Forks       int
+	Watchers    int
+	Agents      int // agentes con lands en las últimas 24 h
+	Lands       int // lands que siguen, en la ventana
+	Green       string
+	GreenKind   string // ok | peligro | neutro
+	Fork        bool
+	Private     string // etiqueta de visibilidad si no es público
+	Jig         string // nombre en jigd, solo si no es público
+	Upstream    string // en la lista de derivados: cómo está respecto del original
+	HelpWanted  int    // tareas para empezar libres; solo donde se pinta «Busca ayuda» (busca_ayuda.go)
+}
+
+// CFileVM es un archivo de comunidad para mostrar: presente (con enlace) o faltante (con su ayuda).
+type CFileVM struct {
+	Key     string
+	Label   string
+	Help    string
+	Present bool
+	Href    string // la página de comunidad que lo muestra
+	Raw     string // el archivo en el código
+	Path    string // su ruta en el tronco que lo tiene (el propio o el de `perfil`)
+
+	// Archivo heredado del proyecto `perfil` de la organización (comunidad_estandares.go): de dónde viene; nunca se copia.
+	Inherited bool
+	From      string      // org/perfil
+	FromHref  string      // la raíz de ese proyecto
+	Src       *ProjectRef // ese proyecto
+}
+
+// OriginVM dice de dónde viene un derivado.
+type OriginVM struct {
+	Title string // organización/proyecto (ui.FullName)
+	Href  string
+	Tx    int64
+	// CompareHref es «comparar con el original», para quien entró y lo ve.
+	CompareHref string
+	// Ahead es cuántos cambios va el original por delante (0: ninguno, o no se dice); PullHref, «Traer lo nuevo» para quien escribe.
+	Ahead    int
+	PullHref string
+}
+
+// SocialVM es la portada social de un proyecto público: lo que se ve sobre el código.
+type SocialVM struct {
+	SponsorHref string // «Patrocinar», si la organización del proyecto tiene página activa (patrocinio.go)
+	Ref         ProjectRef
+	LoggedIn    bool
+	Stars       int
+	Starred     bool
+	Watchers    int
+	Watch       string // "" | todo | excepciones | silencio
+	Forks       int
+	Topics      []string
+	GreenText   string
+	GreenKind   string
+	Files       []CFileVM
+	Origin      *OriginVM
+	DiscOn      bool
+	Homepage    string
+	Back        string
+	CanLeave    bool // tiene un acceso a su nombre, que puede dejar
+	CanAsk      bool // puede pedir más acceso (accesos_peticiones.go)
+
+	Similar  []community.SimilarProject // proyectos públicos con temas en común
+	Citation bool                       // tiene CITATION.cff en la raíz
+
+	Set CommunitySet `json:"-"` // la fuente de cada archivo de comunidad para quien mira
+}
+
+// PresentationVM es el dato de Ajustes → Presentación.
+type PresentationVM struct {
+	ProjectSettingsVM
+	Topics string
+	Public bool
+	// La portada que se ve en el inicio: CoverSrc vacío es la generada.
+	CoverSrc, CoverFrom string
+	CoverUploaded       bool
+	Notice              ProjectNoticeVM // anuncio_proyecto.go
+}

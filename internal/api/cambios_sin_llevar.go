@@ -3,11 +3,16 @@ package api
 // `GET …/changes?missing_in=v1`: los @N de principal que el tronco de una versión no tiene. Cuentan los que entraron después de
 // que su línea se separara de principal, salvo los que ya se le llevaron (`graft`, también en cadena por otro tronco) y los que
 // llegaron a principal desde él (trunks.Chain). Con los demás filtros (por ejemplo `label=bug`) salen los arreglos que le faltan.
+// Cada uno dice además si toca el programa, solo pruebas o solo documentación (`area`), y se puede filtrar por eso.
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
+	"slices"
 
+	"jighub/internal/resumenrev"
+	"jighub/internal/resumenrev/cargar"
 	"jighub/internal/store"
 	"jighub/internal/trunks"
 )
@@ -64,4 +69,34 @@ func (a *API) missingTxs(w http.ResponseWriter, ctx context.Context, p store.Pro
 	}
 	fail(w, http.StatusNotFound, "not_found", "No hay un tronco llamado «"+name+"» en este proyecto.")
 	return nil, false
+}
+
+// missingAreas dice de qué es cada @N que falta y, con `area`, deja solo los de esa zona. Sin filtro es un dato de más: si no
+// se puede leer, la lista sale sin él.
+func (a *API) missingAreas(w http.ResponseWriter, ctx context.Context, p store.Project, missing []int64, area string) (map[uint64]string, []int64, bool) {
+	if area != "" {
+		if a.t.SearchDB == nil {
+			fail(w, http.StatusServiceUnavailable, "unavailable", "Esta instalación no sabe qué archivos tocó cada cambio.")
+			return nil, nil, false
+		}
+		if _, ready := a.pathIndexReady(w, ctx, p); !ready {
+			return nil, nil, false
+		}
+	}
+	if a.t.SearchDB == nil {
+		return nil, missing, true
+	}
+	areas, err := cargar.ChangeAreas(ctx, a.t.SearchDB, p.ID, missing)
+	if err != nil {
+		if area != "" {
+			fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los archivos de cada cambio.")
+			return nil, nil, false
+		}
+		slog.WarnContext(ctx, "api: qué falta, sin saber de qué es cada cambio", "proyecto", p.Slug, "error", err)
+		return nil, missing, true
+	}
+	if area != "" {
+		missing = slices.DeleteFunc(missing, func(tx int64) bool { return !resumenrev.InArea(areas[uint64(tx)], area) })
+	}
+	return areas, missing, true
 }

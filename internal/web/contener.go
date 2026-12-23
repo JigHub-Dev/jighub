@@ -33,6 +33,9 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 func init() {
@@ -40,7 +43,7 @@ func init() {
 		g.HandleFunc("GET /agentes/{handle}/contener", s.acct(s.containView))
 		g.HandleFunc("POST /agentes/{handle}/contener", s.acct(s.containRun))
 	})
-	auditLabels[audit.AgentContained] = "Contuvo a un agente"
+	vbase.AuditLabels[audit.AgentContained] = "Contuvo a un agente"
 }
 
 const (
@@ -52,93 +55,8 @@ const (
 	containAuditMax = 100
 )
 
-// ContainStep es una cosa que contener. Con run está pendiente; con Done, hecha; con Why, no se hace y por qué.
-type ContainStep struct {
-	What, Href string
-	Why, Note  string
-	Done       bool
-	run        func(context.Context) (note string, err error)
-}
-
-// Pending dice si confirmar la hará.
-func (x ContainStep) Pending() bool { return x.run != nil }
-
-// containState es cómo va un paso, antes y después de confirmar.
-func containState(x ContainStep, ran bool) string {
-	switch {
-	case x.Done:
-		return "Hecho:"
-	case x.Pending():
-		return "Se hará:"
-	case ran:
-		return "Sin hacer:"
-	}
-	return "No se hará:"
-}
-
-// ContainGroup son los pasos de la cuenta o de un proyecto.
-type ContainGroup struct {
-	project     uuid.UUID // cero: la cuenta
-	Title, Href string
-	Missing     []string // lo que no se pudo leer
-	Steps       []ContainStep
-}
-
-// ContainLanded es un cambio suyo que ya entró.
-type ContainLanded struct {
-	Project, Href, Motive string
-	Tx, RevertedBy        uint64
-	At                    time.Time
-	RevertedHref          string
-	RevertHref            string // vacío para quien no puede revertirlo desde aquí
-}
-
-// ContainTogether revierte de una vez varios cambios suyos de un proyecto.
-type ContainTogether struct {
-	Project, Href string
-	Count, Left   int // Left: los que no caben en este lote
-}
-
-// ContainMore es un proyecto en el que entraron más cambios de los que se listan.
-type ContainMore struct {
-	Project, Href string
-	Count         int
-}
-
-// ContainVM es la página.
-type ContainVM struct {
-	Page
-	Form            SwarmReportVM
-	Agent           string
-	Report, Action  string
-	AgentHref       string // su página: pausarlo y revocar sus credenciales
-	Revert          string // todo lo suyo que sigue en pie, por tandas (revertir_agente.go)
-	Period          parte.Period
-	Groups          []ContainGroup
-	Landed          []ContainLanded
-	Together        []ContainTogether
-	More            []ContainMore
-	Reason, Alert   string
-	Ran             bool
-	DoneN, NotDoneN int
-	Omitted         int
-}
-
-// PendingCount es cuántos pasos hará la confirmación.
-func (vm ContainVM) PendingCount() int {
-	n := 0
-	for _, g := range vm.Groups {
-		for _, x := range g.Steps {
-			if x.Pending() {
-				n++
-			}
-		}
-	}
-	return n
-}
-
 // containHref es el enlace del informe a «contener».
-func (s *Server) containHref(r *http.Request, u store.User, vm AgentReportVM) string {
+func (s *Server) containHref(r *http.Request, u store.User, vm vbase.AgentReportVM) string {
 	if _, token := ctxActor(r.Context()); token {
 		return ""
 	}
@@ -172,9 +90,9 @@ func containReason(agent, motive string) string {
 }
 
 // containLoad arma lo que hay que contener. Solo quien puede parar al agente; a los demás, como si no existiera.
-func (s *Server) containLoad(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, motive string) (ContainVM, store.User, bool) {
+func (s *Server) containLoad(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, motive string) (vadmin.ContainVM, store.User, bool) {
 	ctx := r.Context()
-	vm := ContainVM{Reason: motive}
+	vm := vadmin.ContainVM{Reason: motive}
 	// Se ejecuta en la web y con la sesión de una persona: con un token (API, `jh`, MCP) solo se lee el informe.
 	if _, token := ctxActor(ctx); token {
 		s.notFound(w, r)
@@ -199,7 +117,7 @@ func (s *Server) containLoad(w http.ResponseWriter, r *http.Request, u store.Use
 	base := "/agentes/" + url.PathEscape(agent.Handle)
 	q := r.URL.Query()
 	vm.Agent, vm.Report = agent.Handle, base+"/informe"
-	vm.Form = SwarmReportVM{Base: base + "/contener", NoMark: true, Since: q.Get("desde"), Hours: q.Get("horas")}
+	vm.Form = vbase.SwarmReportVM{Base: base + "/contener", NoMark: true, Since: q.Get("desde"), Hours: q.Get("horas")}
 	now := time.Now()
 	per, err := parte.Parse(vm.Form.Since, vm.Form.Hours, time.Time{}, now)
 	if err != nil {
@@ -229,14 +147,14 @@ func (s *Server) containLoad(w http.ResponseWriter, r *http.Request, u store.Use
 		s.containBroken(w, r, err)
 		return vm, agent, false
 	}
-	vm.Groups, vm.AgentHref = []ContainGroup{account}, account.Steps[0].Href
+	vm.Groups, vm.AgentHref = []vadmin.ContainGroup{account}, account.Steps[0].Href
 	for _, p := range rep.Projects {
 		org, err := s.q.GetOrg(ctx, p.Row.OrgID)
 		if err != nil {
 			s.containBroken(w, r, err)
 			return vm, agent, false
 		}
-		ref := ProjectRef{Org: org, Project: p.Row}
+		ref := vbase.ProjectRef{Org: org, Project: p.Row}
 		group, err := s.containProject(rls.WithOrg(ctx, p.Row.OrgID), u, c, agent, ref, p, motive)
 		if err != nil {
 			s.containBroken(w, r, err)
@@ -247,7 +165,7 @@ func (s *Server) containLoad(w http.ResponseWriter, r *http.Request, u store.Use
 		}
 		s.containLanded(r.WithContext(rls.WithOrg(ctx, p.Row.OrgID)), &vm, u, ref, p)
 	}
-	slices.SortStableFunc(vm.Landed, func(a, b ContainLanded) int {
+	slices.SortStableFunc(vm.Landed, func(a, b vadmin.ContainLanded) int {
 		return cmp.Or(b.At.Compare(a.At), strings.Compare(a.Project, b.Project), cmp.Compare(b.Tx, a.Tx))
 	})
 	return vm, agent, true
@@ -260,20 +178,20 @@ func (s *Server) containBroken(w http.ResponseWriter, r *http.Request, err error
 }
 
 // containAccount es lo de la cuenta: pararla. Va primero para que no tome nada mientras se suelta lo demás.
-func (s *Server) containAccount(ctx context.Context, c accounts.Caller, agent store.User, motive string) (ContainGroup, error) {
+func (s *Server) containAccount(ctx context.Context, c accounts.Caller, agent store.User, motive string) (vadmin.ContainGroup, error) {
 	href := "/ajustes/agentes/" + url.PathEscape(agent.Handle)
 	if agent.ResponsibleOrgID != nil {
 		org, err := s.q.GetOrg(ctx, *agent.ResponsibleOrgID)
 		if err != nil {
-			return ContainGroup{}, err
+			return vadmin.ContainGroup{}, err
 		}
 		href = "/orgs/" + url.PathEscape(org.Slug) + "/agentes/" + url.PathEscape(agent.Handle)
 	}
-	halt := ContainStep{Href: href, What: "Parar a @" + agent.Handle + ": podrá leer y preguntar, pero no tomar de la cola, entrar cambios, proponer ni lanzar tareas"}
+	halt := vadmin.ContainStep{Href: href, What: "Parar a @" + agent.Handle + ": podrá leer y preguntar, pero no tomar de la cola, entrar cambios, proponer ni lanzar tareas"}
 	if agent.HaltedAt.Valid {
-		halt.What, halt.Done = "@"+agent.Handle+" ya está parado desde el "+fechaHora(agent.HaltedAt.Time), true
+		halt.What, halt.Done = "@"+agent.Handle+" ya está parado desde el "+vbase.FechaHora(agent.HaltedAt.Time), true
 	} else {
-		halt.run = func(ctx context.Context) (string, error) {
+		halt.Run = func(ctx context.Context) (string, error) {
 			already, err := s.accounts.HaltAgent(ctx, c, agent, containReason(agent.Handle, motive))
 			if already {
 				return "Ya estaba parado.", err
@@ -281,12 +199,12 @@ func (s *Server) containAccount(ctx context.Context, c accounts.Caller, agent st
 			return "", err
 		}
 	}
-	return ContainGroup{Title: "La cuenta", Steps: []ContainStep{halt}}, nil
+	return vadmin.ContainGroup{Title: "La cuenta", Steps: []vadmin.ContainStep{halt}}, nil
 }
 
 // containProject son los pasos de un proyecto. ctx lleva su organización.
-func (s *Server) containProject(ctx context.Context, u store.User, c accounts.Caller, agent store.User, ref ProjectRef, p parte.AgentProject, motive string) (ContainGroup, error) {
-	g := ContainGroup{project: ref.Project.ID, Title: p.Name, Href: p.Path, Missing: p.Missing}
+func (s *Server) containProject(ctx context.Context, u store.User, c accounts.Caller, agent store.User, ref vbase.ProjectRef, p parte.AgentProject, motive string) (vadmin.ContainGroup, error) {
+	g := vadmin.ContainGroup{ProjectV: ref.Project.ID, Title: p.Name, Href: p.Path, Missing: p.Missing}
 	project, orgID := ref.Project, ref.Project.OrgID
 	actor := c.Actor
 	member := s.isMember(ctx, project, &u)
@@ -294,14 +212,14 @@ func (s *Server) containProject(ctx context.Context, u store.User, c accounts.Ca
 	why := containReason(agent.Handle, motive)
 
 	// add apunta un paso que pide permiso; sin él, con su porqué.
-	add := func(step ContainStep, may bool, no string, run func(context.Context) (string, error)) {
+	add := func(step vadmin.ContainStep, may bool, no string, run func(context.Context) (string, error)) {
 		switch {
 		case project.ArchivedAt.Valid:
 			step.Why = "El proyecto está archivado: es de solo lectura."
 		case !may:
 			step.Why = no
 		default:
-			step.run = func(ctx context.Context) (string, error) { return run(rls.WithOrg(ctx, orgID)) }
+			step.Run = func(ctx context.Context) (string, error) { return run(rls.WithOrg(ctx, orgID)) }
 		}
 		g.Steps = append(g.Steps, step)
 	}
@@ -315,7 +233,7 @@ func (s *Server) containProject(ctx context.Context, u store.User, c accounts.Ca
 		for _, h := range rows {
 			number := int(h.Number)
 			n := strconv.Itoa(number)
-			add(ContainStep{What: "Soltar la tarea #" + n + " " + parte.Line(h.Title) + ": vuelve a la cola sin gastar un intento", Href: ref.Base() + "/issues/" + n},
+			add(vadmin.ContainStep{What: "Soltar la tarea #" + n + " " + parte.Line(h.Title) + ": vuelve a la cola sin gastar un intento", Href: ref.Base() + "/issues/" + n},
 				land || answers, "La suelta quien puede entrar cambios en el proyecto o responde por el agente.",
 				func(ctx context.Context) (string, error) {
 					by := issues.Releaser{User: u.ID, Force: land, Person: true}
@@ -337,7 +255,7 @@ func (s *Server) containProject(ctx context.Context, u store.User, c accounts.Ca
 				}
 				return g, err
 			}
-			step := ContainStep{What: "Cancelar la ejecución de «" + x.Task + "»", Href: ref.Base() + "/tareas/ejecuciones/" + x.ID.String()}
+			step := vadmin.ContainStep{What: "Cancelar la ejecución de «" + x.Task + "»", Href: ref.Base() + "/tareas/ejecuciones/" + x.ID.String()}
 			if run.CancelAt.Valid {
 				step.Note, step.Done = "Ya se había pedido cancelarla.", true
 				g.Steps = append(g.Steps, step)
@@ -352,7 +270,7 @@ func (s *Server) containProject(ctx context.Context, u store.User, c accounts.Ca
 	}
 
 	for _, x := range p.Notes {
-		step := ContainStep{What: "Retirar su nota «" + x.Text + "»", Href: ref.Base() + "/notas-agentes"}
+		step := vadmin.ContainStep{What: "Retirar su nota «" + x.Text + "»", Href: ref.Base() + "/notas-agentes"}
 		if x.Pinned {
 			step.Why = "La fijó una persona: si tampoco vale, retírala en Notas para agentes."
 			g.Steps = append(g.Steps, step)
@@ -369,7 +287,7 @@ func (s *Server) containProject(ctx context.Context, u store.User, c accounts.Ca
 	}
 
 	for _, x := range p.Intents {
-		add(ContainStep{What: "Quitar su aviso de que va a tocar " + x.Path}, x.User == u.ID || member && land,
+		add(vadmin.ContainStep{What: "Quitar su aviso de que va a tocar " + x.Path}, x.User == u.ID || member && land,
 			"Quitar avisos de otra cuenta pide poder entrar cambios en el proyecto. Vence el "+parte.Stamp(x.ExpiresAt)+".",
 			func(ctx context.Context) (string, error) {
 				return "", autoria.WithdrawIntent(ctx, s.pool, project.ID, x.User, x.Agent, x.Path)
@@ -387,7 +305,7 @@ func (s *Server) containProject(ctx context.Context, u store.User, c accounts.Ca
 			return g, err
 		}
 		n := strconv.Itoa(number)
-		step := ContainStep{What: "Pasar a borrador la propuesta #" + n + " " + parte.Line(pr.Title) + " para revisarla", Href: ref.Base() + "/propuestas/" + n}
+		step := vadmin.ContainStep{What: "Pasar a borrador la propuesta #" + n + " " + parte.Line(pr.Title) + " para revisarla", Href: ref.Base() + "/propuestas/" + n}
 		if pr.Draft {
 			step.Note, step.Done = "Ya está en borrador.", true
 			g.Steps = append(g.Steps, step)
@@ -404,27 +322,27 @@ func (s *Server) containProject(ctx context.Context, u store.User, c accounts.Ca
 
 	// Lo que no se toca, dicho.
 	for _, x := range p.Held {
-		g.Steps = append(g.Steps, ContainStep{What: "Cambio retenido " + x.Ref + " " + x.Title + " (" + x.State + ")", Href: ref.Base() + "/enjambre",
+		g.Steps = append(g.Steps, vadmin.ContainStep{What: "Cambio retenido " + x.Ref + " " + x.Title + " (" + x.State + ")", Href: ref.Base() + "/enjambre",
 			Why: "No se toca: aprobarlo o rechazarlo lo decide una persona."})
 	}
 	for _, x := range p.Folders {
-		g.Steps = append(g.Steps, ContainStep{What: "Carpeta " + x.Name + " ocupada, con " + plural(x.Drafts, "archivo sin entrar", "archivos sin entrar"),
+		g.Steps = append(g.Steps, vadmin.ContainStep{What: "Carpeta " + x.Name + " ocupada, con " + vbase.Plural(x.Drafts, "archivo sin entrar", "archivos sin entrar"),
 			Why: "jighub no libera carpetas. En esa carpeta, en la máquina donde trabaja: jig release. Si se niega porque queda trabajo sin entrar: jig land para conservarlo o jig release --discard para descartarlo."})
 	}
 	return g, nil
 }
 
 // containLanded apunta lo que ya entró y, a quien puede, cómo revertirlo. r lleva la organización del proyecto.
-func (s *Server) containLanded(r *http.Request, vm *ContainVM, u store.User, ref ProjectRef, p parte.AgentProject) {
+func (s *Server) containLanded(r *http.Request, vm *vadmin.ContainVM, u store.User, ref vbase.ProjectRef, p parte.AgentProject) {
 	undone := map[uint64]uint64{}
 	for _, x := range p.Reverted {
 		undone[x.OfTx] = x.Tx
 	}
 	var txs []uint64
 	for _, x := range p.Landed {
-		l := ContainLanded{Project: p.Name, Tx: x.Tx, Motive: x.Motive, At: x.At, Href: txHref(ref.Base(), x.Tx)}
+		l := vadmin.ContainLanded{Project: p.Name, Tx: x.Tx, Motive: x.Motive, At: x.At, Href: vbase.TxHref(ref.Base(), x.Tx)}
 		if by := undone[x.Tx]; by != 0 {
-			l.RevertedBy, l.RevertedHref = by, txHref(ref.Base(), by)
+			l.RevertedBy, l.RevertedHref = by, vbase.TxHref(ref.Base(), by)
 		} else if l.RevertHref = s.revertHref(r, ref, &u, x.Tx); l.RevertHref != "" {
 			txs = append(txs, x.Tx)
 		}
@@ -432,17 +350,17 @@ func (s *Server) containLanded(r *http.Request, vm *ContainVM, u store.User, ref
 	}
 	if len(txs) > 1 {
 		n := min(len(txs), revert.MaxBatch)
-		vm.Together = append(vm.Together, ContainTogether{Project: p.Name, Href: revertManyLink(ref.Base(), txs[:n]), Count: n, Left: len(txs) - n})
+		vm.Together = append(vm.Together, vadmin.ContainTogether{Project: p.Name, Href: vrevision.RevertManyLink(ref.Base(), txs[:n]), Count: n, Left: len(txs) - n})
 	}
 	if more := p.Lands - len(p.Landed); more > 0 {
-		vm.More = append(vm.More, ContainMore{Project: p.Name, Href: ref.Base() + "/tronco", Count: more})
+		vm.More = append(vm.More, vadmin.ContainMore{Project: p.Name, Href: ref.Base() + "/tronco", Count: more})
 	}
 }
 
-func (s *Server) containRender(w http.ResponseWriter, r *http.Request, u store.User, vm ContainVM, status int) {
-	vm.Page = s.pageFor(w, r, u, "Contener a "+vm.Agent, "", Crumb{Label: "Agente " + vm.Agent}, Crumb{Label: "Informe", Href: vm.Report}, Crumb{Label: "Contener"})
+func (s *Server) containRender(w http.ResponseWriter, r *http.Request, u store.User, vm vadmin.ContainVM, status int) {
+	vm.Page = s.pageFor(w, r, u, "Contener a "+vm.Agent, "", vbase.Crumb{Label: "Agente " + vm.Agent}, vbase.Crumb{Label: "Informe", Href: vm.Report}, vbase.Crumb{Label: "Contener"})
 	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, r, status, containPage(vm))
+	s.render(w, r, status, vadmin.ContainPage(vm))
 }
 
 func (s *Server) containView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -479,14 +397,14 @@ func (s *Server) containRun(w http.ResponseWriter, r *http.Request, u store.User
 	for i := range vm.Groups {
 		for k := range vm.Groups[i].Steps {
 			step := &vm.Groups[i].Steps[k]
-			if step.run == nil {
+			if step.Run == nil {
 				if !step.Done {
 					vm.NotDoneN++
 				}
 				continue
 			}
-			run := step.run
-			step.run = nil
+			run := step.Run
+			step.Run = nil
 			if !stopped {
 				step.Why = "No se intentó: primero hay que poder pararlo."
 				vm.NotDoneN++
@@ -501,7 +419,7 @@ func (s *Server) containRun(w http.ResponseWriter, r *http.Request, u store.User
 			}
 			step.Done, step.Note = true, note
 			vm.DoneN++
-			if id := vm.Groups[i].project; id != uuid.Nil && !slices.Contains(touched, id) {
+			if id := vm.Groups[i].ProjectV; id != uuid.Nil && !slices.Contains(touched, id) {
 				touched = append(touched, id)
 			}
 			if len(did) < containAuditMax {

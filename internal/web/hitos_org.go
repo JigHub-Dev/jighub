@@ -10,6 +10,8 @@ import (
 	"jighub/internal/rls"
 	hoja "jighub/internal/roadmap"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // Hitos de una organización (docs/diseno/HITOS-DE-ORGANIZACION.md): los de sus proyectos juntos por título. Los ve quien puede
@@ -18,28 +20,6 @@ import (
 func (s *Server) registerOrgHitos(g *http.ServeMux) {
 	g.HandleFunc("GET /orgs/{org}/hitos", s.orgMilestonesPage)
 	g.HandleFunc("POST /orgs/{org}/hitos", s.needUser(s.orgMilestonesPost))
-}
-
-// OrgMilestonesVM es el dato de la página.
-type OrgMilestonesVM struct {
-	Page
-	Slug, Name string
-	List       hoja.OrgMilestoneList
-	Closed     bool // se ven los cerrados
-	// Writable son los proyectos en los que quien mira puede tocar hitos.
-	Writable []string
-}
-
-func orgDue(d *string) string {
-	if d == nil {
-		return ""
-	}
-	return *d
-}
-
-// canAny dice si de algún proyecto del hito puede cambiarlo quien mira.
-func (vm OrgMilestonesVM) canAny(m hoja.OrgMilestone) bool {
-	return slices.ContainsFunc(m.Projects, func(p hoja.OrgMilestoneProject) bool { return slices.Contains(vm.Writable, p.Project) })
 }
 
 // orgMilestoneScope lee la organización y lo que quien mira puede leer de ella. Si no hay nada que enseñarle, ya respondió.
@@ -59,7 +39,7 @@ func (s *Server) orgMilestoneScope(w http.ResponseWriter, r *http.Request, up *s
 		if p.OrgID != org.ID || p.ArchivedAt.Valid || p.JigdDoubtMs != nil {
 			continue
 		}
-		refs = append(refs, hoja.Ref{Org: org.Slug, Project: p, Base: ProjectRef{Org: org, Project: p}.Base()})
+		refs = append(refs, hoja.Ref{Org: org.Slug, Project: p, Base: vbase.ProjectRef{Org: org, Project: p}.Base()})
 	}
 	if len(refs) == 0 && !s.authz.Can(rls.WithOrg(r.Context(), org.ID), actor, authz.OrgRead, authz.OrgRes(org.ID)) {
 		s.notFound(w, r)
@@ -102,12 +82,12 @@ func (s *Server) orgMilestonesPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los hitos", err.Error())
 		return
 	}
-	vm := OrgMilestonesVM{Slug: org.Slug, Name: org.Name, List: list, Closed: closed}
+	vm := vtrabajo.OrgMilestonesVM{Slug: org.Slug, Name: org.Name, List: list, Closed: closed}
 	for _, ref := range s.writableRefs(r, up, refs) {
 		vm.Writable = append(vm.Writable, ref.Project.Slug)
 	}
-	vm.Page = s.liteUser(w, r, up, "", "Hitos de "+org.Name, Crumb{Label: org.Name, Href: "/" + org.Slug}, Crumb{Label: "Hitos"})
-	s.render(w, r, http.StatusOK, orgMilestonesView(vm))
+	vm.Page = s.liteUser(w, r, up, "", "Hitos de "+org.Name, vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: "Hitos"})
+	s.render(w, r, http.StatusOK, vtrabajo.OrgMilestonesView(vm))
 }
 
 func (s *Server) orgMilestonesPost(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -156,9 +136,9 @@ func (s *Server) orgMilestonesPost(w http.ResponseWriter, r *http.Request, u sto
 		for _, f := range out.Failed {
 			parts = append(parts, f.Project+": "+f.Message)
 		}
-		s.avisoSet(w, "peligro", "Hecho en "+plural(len(out.Done), "proyecto", "proyectos")+". No se pudo en "+strings.Join(parts, " "))
+		s.avisoSet(w, "peligro", "Hecho en "+vbase.Plural(len(out.Done), "proyecto", "proyectos")+". No se pudo en "+strings.Join(parts, " "))
 	default:
-		s.avisoSet(w, "ok", "Hecho en "+plural(len(out.Done), "proyecto", "proyectos")+".")
+		s.avisoSet(w, "ok", "Hecho en "+vbase.Plural(len(out.Done), "proyecto", "proyectos")+".")
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }

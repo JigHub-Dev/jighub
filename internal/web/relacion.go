@@ -11,6 +11,7 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // La relación con el proyecto de quien firma, junto a su nombre (internal/community/relacion.go).
@@ -19,7 +20,7 @@ import (
 const plazoRelaciones = 800 * time.Millisecond
 
 // relacionesDe calcula las de las cuentas ids en la página del sujeto. Es un añadido: si falla o tarda, la página sale sin ellas.
-func (s *Server) relacionesDe(ctx context.Context, ref ProjectRef, u *store.User, sub conv.Subject, ids []uuid.UUID) *community.Relations {
+func (s *Server) relacionesDe(ctx context.Context, ref vbase.ProjectRef, u *store.User, sub conv.Subject, ids []uuid.UUID) *community.Relations {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -41,7 +42,7 @@ func (s *Server) relacionesDe(ctx context.Context, ref ProjectRef, u *store.User
 }
 
 // relaciones son las de quienes firman en la conversación cv y, si la página los nombra, en su cabecera (openers).
-func (s *Server) relaciones(ctx context.Context, ref ProjectRef, u *store.User, sub conv.Subject, cv conv.Conversation, openers ...*uuid.UUID) *community.Relations {
+func (s *Server) relaciones(ctx context.Context, ref vbase.ProjectRef, u *store.User, sub conv.Subject, cv conv.Conversation, openers ...*uuid.UUID) *community.Relations {
 	var ids []uuid.UUID
 	add := func(id *uuid.UUID) {
 		if id != nil {
@@ -69,7 +70,7 @@ func (s *Server) relaciones(ctx context.Context, ref ProjectRef, u *store.User, 
 }
 
 // conRelacionesJSON pone a los comentarios de los hilos por línea la relación de su autor, con una sola vuelta para todos.
-func (s *Server) conRelacionesJSON(ctx context.Context, ref ProjectRef, u *store.User, sub conv.Subject, threads []jsonThread) {
+func (s *Server) conRelacionesJSON(ctx context.Context, ref vbase.ProjectRef, u *store.User, sub conv.Subject, threads []jsonThread) {
 	var ids []uuid.UUID
 	for _, t := range threads {
 		for _, c := range t.Comments {

@@ -28,6 +28,7 @@ import (
 	"jighub/internal/releases"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -42,9 +43,9 @@ type uploadBodyKey struct{}
 // uploadWriter es writer para subidas de archivos: mismo permiso y mismas reglas, pero el cuerpo admite hasta max bytes y se lee
 // por streaming (multipart), nunca entero en memoria. La petición que ve writer no lleva cuerpo, para que nada (ni el `volver` de
 // un permiso denegado) lo lea con ParseMultipartForm, que deja temporales en disco.
-func (s *Server) uploadWriter(act authz.Action, max int64, h writeFn) func(http.ResponseWriter, *http.Request, ProjectRef, *store.User) {
+func (s *Server) uploadWriter(act authz.Action, max int64, h writeFn) func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User) {
 	inner := s.writer(act, h)
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, up *store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User) {
 		body := http.MaxBytesReader(w, r.Body, max)
 		r = r.WithContext(context.WithValue(r.Context(), uploadBodyKey{}, io.Reader(body)))
 		r.Body = http.NoBody
@@ -93,7 +94,7 @@ func (s *Server) registerAdjuntos(p *http.ServeMux) {
 	p.HandleFunc("POST "+v+"/{id}/borrar", s.project(s.writer(authz.ProjectLand, s.relAttachDelete)))
 }
 
-func (s *Server) relAttach(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) relAttach(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	rel, err := s.rels.Get(ctx, ref.Project.ID, r.PathValue("tag"))
 	if err != nil {
@@ -206,7 +207,7 @@ func (s *Server) relAttach(w http.ResponseWriter, r *http.Request, ref ProjectRe
 			}
 		case errors.As(failure, &tooBig):
 			obs.CountBodyTooLarge()
-			status, msg = http.StatusRequestEntityTooLarge, "La subida pasa el tope de "+humanSize(tooBig.Limit)+". Sube menos archivos cada vez."
+			status, msg = http.StatusRequestEntityTooLarge, "La subida pasa el tope de "+vbase.HumanSize(tooBig.Limit)+". Sube menos archivos cada vez."
 		default:
 			s.logErr(r, failure)
 			status, msg = http.StatusInternalServerError, "La subida se cortó antes de terminar. Inténtalo de nuevo."
@@ -259,7 +260,7 @@ func (e *attachRefused) Error() string { return e.msg }
 
 // attachRecheck repite, con datos recién leídos, lo que se comprobó antes de recibir: una subida puede durar minutos (como
 // uploadRecheck en la subida de código).
-func (s *Server) attachRecheck(r *http.Request, ref ProjectRef) error {
+func (s *Server) attachRecheck(r *http.Request, ref vbase.ProjectRef) error {
 	ctx := r.Context()
 	u, ok := s.currentUser(r)
 	if !ok {
@@ -295,7 +296,7 @@ func (a atEOF) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (s *Server) relAttachDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) relAttachDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	rel, err := s.rels.Get(ctx, ref.Project.ID, r.PathValue("tag"))
 	id, perr := uuid.Parse(r.PathValue("id"))
@@ -374,8 +375,8 @@ var maxAttachShared = 4
 // últimos sitios son para las cuentas que no tienen ninguna.
 type attachSlots struct {
 	mu  sync.Mutex
-	n   map[string]int
-	all int
+	N   map[string]int `json:"-"`
+	All int            `json:"-"`
 }
 
 // take aparta un sitio; free lo devuelve y da igual llamarlo dos veces. org vacío: sin tope por organización.
@@ -387,24 +388,24 @@ func (s *attachSlots) take(user, org uuid.UUID, ip string) (free func(), ok bool
 	if org != uuid.Nil {
 		keys = append(keys, owner)
 	}
-	if s.n[account] >= maxAttachUploads || s.n[origin] >= maxAttachShared || s.n[owner] >= maxAttachShared ||
-		s.all >= maxAttachAll || (s.n[account] > 0 && s.all >= maxAttachAll*3/4) {
+	if s.N[account] >= maxAttachUploads || s.N[origin] >= maxAttachShared || s.N[owner] >= maxAttachShared ||
+		s.All >= maxAttachAll || (s.N[account] > 0 && s.All >= maxAttachAll*3/4) {
 		return nil, false
 	}
-	if s.n == nil {
-		s.n = map[string]int{}
+	if s.N == nil {
+		s.N = map[string]int{}
 	}
 	for _, k := range keys {
-		s.n[k]++
+		s.N[k]++
 	}
-	s.all++
+	s.All++
 	return sync.OnceFunc(func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.all--
+		s.All--
 		for _, k := range keys {
-			if s.n[k]--; s.n[k] <= 0 {
-				delete(s.n, k)
+			if s.N[k]--; s.N[k] <= 0 {
+				delete(s.N, k)
 			}
 		}
 	}), true

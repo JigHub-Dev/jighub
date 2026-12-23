@@ -83,6 +83,7 @@ func register(srv *mcp.Server, s *session) {
 	registerDeclineReview(srv, s)
 	registerDeployments(srv, s)
 	registerDiscovery(srv, s)
+	registerDiscussionImport(srv, s) // discusiones_importar.go
 	registerDiscussions(srv, s)
 	registerEstimates(srv, s)   // issues_estimaciones.go
 	registerEvents(srv, s)      // eventos.go
@@ -126,6 +127,7 @@ func register(srv *mcp.Server, s *session) {
 	registerReadLink(srv, s)     // leer_enlace.go
 	registerIssueArchive(srv, s) // issues_archivo.go
 	registerIssueCost(srv, s)    // coste.go
+	registerIssueFlow(srv, s)    // flujo_issues.go
 	registerIssueEdit(srv, s)
 	registerIssueImages(srv, s)
 	registerIssueImport(srv, s)      // issues_importar.go
@@ -177,6 +179,7 @@ func register(srv *mcp.Server, s *session) {
 	registerProposalList(srv, s)    // propuestas_lista.go
 	registerQueueLimits(srv, s)     // cola_limites.go
 	registerQueuePause(srv, s)      // cola_pausa.go
+	registerQueueOrder(srv, s)      // cola_orden.go
 	registerQueueRetry(srv, s)      // cola_agotadas.go
 	registerReactions(srv, s)       // reacciones.go
 	registerRecurringIssues(srv, s) // repetidos.go
@@ -194,6 +197,8 @@ func register(srv *mcp.Server, s *session) {
 	registerSavedLater(srv, s)       // para_despues.go
 	registerSavedSearches(srv, s)    // busquedas_guardadas.go
 	registerSecuritySummary(srv, s)  // estado_seguridad.go
+	registerOrgConfigCompare(srv, s) // copiar_org.go
+	registerOrgContributions(srv, s) // contribuciones.go
 	registerSecurityOverview(srv, s) // vista_seguridad.go
 	registerSecurityReports(srv, s)  // reportes_seguridad.go
 	registerIdentityStatus(srv, s)   // identidad.go
@@ -206,18 +211,21 @@ func register(srv *mcp.Server, s *session) {
 	registerPathOwners(srv, s)
 	registerZoneSimulation(srv, s) // simular_zona.go
 	registerCheckCodeowners(srv, s)
-	registerCheckConfig(srv, s)   // revisar_config.go
-	registerCheckDocLinks(srv, s) // revisar_enlaces.go
-	registerStaleDocs(srv, s)     // docs_atrasadas.go
+	registerAnalysisSettings(srv, s) // analisis_ajustes.go
+	registerCheckConfig(srv, s)      // revisar_config.go
+	registerCheckDocLinks(srv, s)    // revisar_enlaces.go
+	registerStaleDocs(srv, s)        // docs_atrasadas.go
 	registerProjectLanguages(srv, s)
 	registerProjectCard(srv, s) // ficha_proyecto.go
 	registerSummaries(srv, s)   // resumenes.go
 	registerSwarm(srv, s)       // enjambre.go
+	registerOrgWork(srv, s)     // org_trabajo.go
 	registerSwarmReady(srv, s)  // listo.go
 	registerSwarmReport(srv, s) // parte.go
 	registerStalls(srv, s)      // atascos.go
 	registerSymbolSearch(srv, s)
 	registerTakedowns(srv, s)  // retiradas.go
+	registerStanding(srv, s)   // situacion.go
 	registerTaskTools(srv, s)  // tareas.go
 	registerSpaceTools(srv, s) // espacio.go
 	registerMachines(srv, s)   // maquinas.go
@@ -240,18 +248,20 @@ func register(srv *mcp.Server, s *session) {
 	registerVerification(srv, s)
 	registerRedProjects(srv, s) // proyectos_en_rojo.go
 	registerLandQueue(srv, s)
-	registerResumeStatus(srv, s)  // retomar.go
-	registerSwarmNotes(srv, s)    // notas_enjambre.go
-	registerVisits(srv, s)        // visitas.go
-	registerWaitFor(srv, s)       // esperar.go
-	registerWebhooks(srv, s)      // webhooks.go
-	registerWebLink(srv, s)       // web_link.go
-	registerWikiBacklinks(srv, s) // wiki_enlazan.go
-	registerWikiRelink(srv, s)    // wiki_actualizar.go
-	registerWikiZip(srv, s)       // wiki_zip.go
-	registerWikiPin(srv, s)       // wiki_fijadas.go
-	registerWikiChanges(srv, s)   // wiki_cambios.go
-	registerWikiCompare(srv, s)   // wiki_comparar.go
+	registerLeakedTokenRevoke(srv, s) // revocar_filtrado.go
+	registerCredentialUses(srv, s)    // usos_credenciales.go
+	registerResumeStatus(srv, s)      // retomar.go
+	registerSwarmNotes(srv, s)        // notas_enjambre.go
+	registerVisits(srv, s)            // visitas.go
+	registerWaitFor(srv, s)           // esperar.go
+	registerWebhooks(srv, s)          // webhooks.go
+	registerWebLink(srv, s)           // web_link.go
+	registerWikiBacklinks(srv, s)     // wiki_enlazan.go
+	registerWikiRelink(srv, s)        // wiki_actualizar.go
+	registerWikiZip(srv, s)           // wiki_zip.go
+	registerWikiPin(srv, s)           // wiki_fijadas.go
+	registerWikiChanges(srv, s)       // wiki_cambios.go
+	registerWikiCompare(srv, s)       // wiki_comparar.go
 	registerWikiDelete(srv, s)
 	registerWikiImages(srv, s)      // wiki_imagenes.go
 	registerWikiLinks(srv, s)       // wiki_enlaces.go
@@ -1821,7 +1831,8 @@ func (s *session) issueTemplates(ctx context.Context, in templatesInput) (string
 				RequiredOptions                     []string `json:"required_options"`
 			}
 		}
-		ContactLinks []struct{ Name, URL, About string } `json:"contact_links"`
+		ContactLinks  []struct{ Name, URL, About string } `json:"contact_links"`
+		InheritedFrom string                              `json:"inherited_from"`
 	}
 	if err := s.get(ctx, base+"/issue-templates", &cat); err != nil {
 		return "", err
@@ -1834,6 +1845,9 @@ func (s *session) issueTemplates(ctx context.Context, in templatesInput) (string
 			texts["instructions"+strconv.Itoa(i)] = tpl.Instructions
 		}
 		return t.restOf(in.TextFrom, true, texts)
+	}
+	if cat.InheritedFrom != "" {
+		t.line("El proyecto no trae plantillas propias: son las del proyecto %s de su organización.", oneLine(t.path(cat.InheritedFrom), 100))
 	}
 	if !cat.BlankEnabled {
 		t.line("Este proyecto solo admite issues con plantilla.")

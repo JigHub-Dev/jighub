@@ -28,6 +28,8 @@ func init() {
 		"PUT " + projectGroup + "/discussions/{number}/labels/{label}": {Tag: tDiscs, Summary: "Poner una etiqueta a una discusión", Perm: authz.ProjectLand, NoContent: true,
 			Desc: "`{label}` es el nombre de una etiqueta del proyecto. El permiso es el de etiquetar issues. Es idempotente. Una oculta, para quien no modera, responde 404."},
 		"DELETE " + projectGroup + "/discussions/{number}/labels/{label}": {Tag: tDiscs, Summary: "Quitar una etiqueta de una discusión", Perm: authz.ProjectLand, NoContent: true},
+		"POST " + projectGroup + "/discussions/import": {Tag: tDiscs, Summary: "Traer discusiones de un zip", Perm: authz.ProjectSettings, Upload: "application/zip", Resp: discussionImportJSON{},
+			Desc: "El cuerpo es un zip de hasta 16 MiB con la carpeta `discusiones` de la exportación de un proyecto (`categorias.json` y, por discusión, `N/discusion.json` y `N/comentarios.jsonl`). El autor queda como texto, sin cuenta; no hay avisos ni menciones; las encuestas llegan como texto. Repetirlo no duplica y lo que ya está no se toca. Quien mantiene el proyecto, persona o agente. 409 si las discusiones están en solo lectura, 422 si el zip no vale."},
 		"GET " + projectGroup + "/discussion-categories": {Tag: tDiscs, Summary: "Categorías de las discusiones", Public: true, Perm: authz.ProjectRead, Resp: categoryJSON{}, List: true,
 			Query: []Param{{Name: "archived", In: "query", Type: "boolean", Desc: "Incluir las archivadas; solo para quien mantiene."}},
 			Desc:  "Las categorías sin archivar: su `slug` es el que pide abrir una discusión."},

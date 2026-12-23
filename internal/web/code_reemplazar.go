@@ -20,84 +20,13 @@ import (
 	"jighub/internal/reemplazo"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
-// ReplaceForm es lo que se escribió en el formulario.
-type ReplaceForm struct {
-	Find, With, Paths, Exclude string
-	Mode                       string // "", "wildcard" o "regex"
-	IgnoreCase, Word           bool
-}
-
-func readReplaceForm(get func(string) string) ReplaceForm {
-	return ReplaceForm{Find: get("buscar"), With: get("nuevo"), Mode: get("modo"), Paths: strings.TrimSpace(get("rutas")), Exclude: strings.TrimSpace(get("excluir")),
+func readReplaceForm(get func(string) string) vcodigo.ReplaceForm {
+	return vcodigo.ReplaceForm{Find: get("buscar"), With: get("nuevo"), Mode: get("modo"), Paths: strings.TrimSpace(get("rutas")), Exclude: strings.TrimSpace(get("excluir")),
 		IgnoreCase: get("sin_mayusculas") != "", Word: get("palabra") != ""}
-}
-
-func (f ReplaceForm) options() reemplazo.Options {
-	split := func(s string) []string {
-		return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' })
-	}
-	return reemplazo.Options{Find: f.Find, With: f.With, Mode: f.Mode, IgnoreCase: f.IgnoreCase, Word: f.Word, Paths: split(f.Paths), Exclude: split(f.Exclude)}
-}
-
-// RegexOn dice si la instalación admite expresiones regulares: sin ellas no se ofrecen.
-func (ReplaceForm) RegexOn() bool { return codesearch.RegexOn() }
-
-// ReplaceFile es un archivo de la vista previa.
-type ReplaceFile struct {
-	Path, Secret    string
-	Matches, Hidden int
-	Added, Removed  int
-	Diff            []DiffLine
-	Omitted         bool
-	Chosen          bool
-}
-
-// ReplaceVM es la página: el formulario y, si se buscó algo, la vista previa.
-type ReplaceVM struct {
-	Page
-	Action     string
-	Form       ReplaceForm
-	Previewed  bool
-	Tx         uint64
-	Direct     bool // confirmar entra al tronco; si no, crea una propuesta
-	Files      []ReplaceFile
-	Matches    int
-	Binary     int
-	Skipped    []reemplazo.Skip
-	More       int
-	Incomplete string
-	Motive     string
-	Notes      string
-	Alert      string
-	Problems   []escritura.Problem
-	Secrets    []string // parecen guardar secretos: cada uno se confirma
-	Allowed    []string // los ya confirmados
-	Zone       *ZoneNote
-	ZoneUnsure string
-}
-
-func (vm ReplaceVM) SaveLabel() string {
-	if vm.Direct {
-		return "Reemplazar en el tronco"
-	}
-	return "Proponer el reemplazo"
-}
-
-func (vm ReplaceVM) MotiveLabel() string {
-	if vm.Direct {
-		return "Motivo del cambio"
-	}
-	return "Título de la propuesta"
-}
-
-// Summary cuenta lo hallado.
-func (vm ReplaceVM) Summary() string {
-	if len(vm.Files) == 0 {
-		return "No hay nada que reemplazar en " + at(vm.Tx) + "."
-	}
-	return fmt.Sprintf("%s en %s, sobre %s.", plural(vm.Matches, "coincidencia", "coincidencias"), plural(len(vm.Files), "archivo", "archivos"), at(vm.Tx))
 }
 
 func (s *Server) registerReplace(p *http.ServeMux) {
@@ -106,24 +35,24 @@ func (s *Server) registerReplace(p *http.ServeMux) {
 	p.HandleFunc("POST "+b, s.project(s.openingProject(s.writer(authz.ProjectPropose, s.replacePost))))
 }
 
-func (s *Server) replacePage(ctx context.Context, ref ProjectRef, u *store.User, f ReplaceForm) (ReplaceVM, error) {
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Buscar y reemplazar", Crumb{Label: "Buscar y reemplazar"})
+func (s *Server) replacePage(ctx context.Context, ref vbase.ProjectRef, u *store.User, f vcodigo.ReplaceForm) (vcodigo.ReplaceVM, error) {
+	pg, err := s.projectPage(ctx, ref, u, "codigo", "Buscar y reemplazar", vbase.Crumb{Label: "Buscar y reemplazar"})
 	if err != nil {
-		return ReplaceVM{}, err
+		return vcodigo.ReplaceVM{}, err
 	}
-	return ReplaceVM{Page: pg, Action: ref.Base() + "/reemplazar", Form: f, Direct: s.canDirect(ctx, u, ref)}, nil
+	return vcodigo.ReplaceVM{Page: pg, Action: ref.Base() + "/reemplazar", Form: f, Direct: s.canDirect(ctx, u, ref)}, nil
 }
 
 // replaceFill calcula la vista previa sobre @tx (0: la punta) y la deja en vm. Con falso ya respondió; un rechazo de lo pedido
 // queda en vm.Alert con su estado.
-func (s *Server) replaceFill(w http.ResponseWriter, r *http.Request, ref ProjectRef, vm *ReplaceVM, tx uint64) (status int, ok bool) {
+func (s *Server) replaceFill(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, vm *vcodigo.ReplaceVM, tx uint64) (status int, ok bool) {
 	ctx := r.Context()
 	lim, err := s.restoreLimits(ctx, vm.Direct)
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return 0, false
 	}
-	o := vm.Form.options()
+	o := vm.Form.Options()
 	plan, err := reemplazo.Run(ctx, reemplazo.Env{JD: s.jd, DB: s.pool}, ref.Project, tx, o, lim)
 	var bad *reemplazo.Invalid
 	var mem *tope.MemoryError
@@ -152,7 +81,7 @@ func (s *Server) replaceFill(w http.ResponseWriter, r *http.Request, ref Project
 	}
 	paths := make([]string, 0, len(plan.Files))
 	for _, f := range plan.Files {
-		x := ReplaceFile{Path: f.Path, Secret: f.Secret, Matches: f.Matches, Added: f.Added, Removed: f.Removed, Omitted: f.DiffOmitted, Chosen: true}
+		x := vcodigo.ReplaceFile{Path: f.Path, Secret: f.Secret, Matches: f.Matches, Added: f.Added, Removed: f.Removed, Omitted: f.DiffOmitted, Chosen: true}
 		x.Diff, x.Hidden = diffLines(f.Diff)
 		vm.Files = append(vm.Files, x)
 		paths = append(paths, f.Path)
@@ -167,7 +96,7 @@ func (s *Server) replaceFill(w http.ResponseWriter, r *http.Request, ref Project
 	return http.StatusOK, true
 }
 
-func (s *Server) replaceOpen(w http.ResponseWriter, r *http.Request, ref ProjectRef, up *store.User) {
+func (s *Server) replaceOpen(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User) {
 	r, ok := s.mayWrite(w, r, ref, up, authz.ProjectPropose) // mirar lee mucho: solo quien puede proponerlo
 	if !ok {
 		return
@@ -187,10 +116,10 @@ func (s *Server) replaceOpen(w http.ResponseWriter, r *http.Request, ref Project
 			return
 		}
 	}
-	s.render(w, r, status, replaceView(vm))
+	s.render(w, r, status, vcodigo.ReplaceView(vm))
 }
 
-func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	vm, err := s.replacePage(ctx, ref, &u, readReplaceForm(r.PostFormValue))
 	if err != nil {
@@ -200,7 +129,7 @@ func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref Project
 	if r.PostFormValue("accion") == "proponer" {
 		vm.Direct = false
 	}
-	vm.Motive, vm.Notes = strings.TrimSpace(r.PostFormValue("motivo")), strings.TrimSpace(toLF(r.PostFormValue("notas")))
+	vm.Motive, vm.Notes = strings.TrimSpace(r.PostFormValue("motivo")), strings.TrimSpace(vbase.ToLF(r.PostFormValue("notas")))
 	motive := vm.Motive
 	seen, err := strconv.ParseUint(r.PostFormValue("visto"), 10, 63)
 	if err != nil || seen == 0 {
@@ -218,11 +147,11 @@ func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref Project
 	}
 	again := func(status int, msg string) {
 		vm.Alert = msg
-		s.render(w, r, status, replaceView(vm))
+		s.render(w, r, status, vcodigo.ReplaceView(vm))
 	}
 	switch {
 	case !vm.Previewed:
-		s.render(w, r, status, replaceView(vm))
+		s.render(w, r, status, vcodigo.ReplaceView(vm))
 		return
 	case vm.Incomplete != "":
 		again(http.StatusUnprocessableEntity, "No se escribió nada: la lista no está completa.")
@@ -240,7 +169,7 @@ func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref Project
 		s.jigdFail(w, r, err)
 		return
 	}
-	o := vm.Form.options()
+	o := vm.Form.Options()
 	o.Files = chosen
 	plan, err := reemplazo.Run(ctx, reemplazo.Env{JD: s.jd, DB: s.pool}, ref.Project, seen, o, lim)
 	if err != nil {
@@ -252,11 +181,11 @@ func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref Project
 		return
 	}
 	if save, _ := s.edicion.limiters(); !save.allow(u.ID.String()) { // el mismo tope que los demás guardados de la web
-		again(http.StatusTooManyRequests, overRate(w, r, save, u.ID.String(), editSaves))
+		again(http.StatusTooManyRequests, overRate(w, r, save, u.ID.String(), vcodigo.EditSaves))
 		return
 	}
 	req := escritura.Request{Base: plan.Tx, Motive: motive, Notes: vm.Notes, Changes: plan.Changes(),
-		Task: "Buscar y reemplazar desde la web", Origin: fmt.Sprintf("Buscar y reemplazar desde la web de jighub: %d coincidencias, calculado sobre @%d.", plan.Matches, plan.Tx)}
+		Task: "Buscar y reemplazar desde la web", Origin: fmt.Sprintf("Buscar y reemplazar desde la web de jighub: %s, calculado sobre @%d.", vbase.Plural(plan.Matches, "coincidencia", "coincidencias"), plan.Tx)}
 	req.AllowSecrets = vm.Allowed // una a una: una ruta que no se confirmó no entra
 	res, err := s.saveRequest(ctx, ref, u, req, lim, vm.Direct)
 	if err != nil {

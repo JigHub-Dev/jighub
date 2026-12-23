@@ -21,6 +21,8 @@ import (
 	"jighub/internal/escritura"
 	"jighub/internal/reemplazo"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 const (
@@ -37,64 +39,8 @@ func init() {
 	})
 }
 
-// ReplaceOrgProject es un proyecto de la lista y, si se miró, lo que cambiaría en él.
-type ReplaceOrgProject struct {
-	Slug, Name     string
-	Chosen, Looked bool
-	Tx             uint64
-	Files, Matches int
-	Detail, Href   string
-}
-
-// Ready dice que en este proyecto se puede abrir la propuesta.
-func (p ReplaceOrgProject) Ready() bool {
-	return p.Looked && p.Tx > 0 && p.Matches > 0 && p.Detail == ""
-}
-
-// ReplaceOrgVM es el formulario de varios proyectos.
-type ReplaceOrgVM struct {
-	Page
-	Action, ListHref string
-	Form             ReplaceForm
-	Projects         []ReplaceOrgProject
-	Previewed        bool
-	Key, Motive      string
-	Alert            string
-}
-
-// Ready cuenta los proyectos en los que hay algo que proponer.
-func (vm ReplaceOrgVM) Ready() int {
-	n := 0
-	for _, p := range vm.Projects {
-		if p.Ready() {
-			n++
-		}
-	}
-	return n
-}
-
-// ReplaceBatchRow es un lote en la lista.
-type ReplaceBatchRow struct {
-	Title, Href, Summary string
-	Created              time.Time
-}
-
-// ReplaceBatchesVM es la lista de lotes o, con Items, un lote.
-type ReplaceBatchesVM struct {
-	Page
-	NewHref, ListHref, Title string
-	Batches                  []ReplaceBatchRow
-	Items                    []ReplaceBatchItem
-}
-
-// ReplaceBatchItem es un proyecto de un lote.
-type ReplaceBatchItem struct {
-	Project, Href, State, Detail, ProposalHref string
-	Proposal                                   int
-}
-
 // mayReplaceIn son las puertas para proponer en lote en un proyecto: poder entrar cambios en él, sin estar archivado ni bloqueado.
-func (s *Server) mayReplaceIn(ctx context.Context, u store.User, ref ProjectRef) bool {
+func (s *Server) mayReplaceIn(ctx context.Context, u store.User, ref vbase.ProjectRef) bool {
 	p := ref.Project
 	if p.ArchivedAt.Valid || p.JigdDoubtMs != nil || !s.can(ctx, &u, authz.ProjectLand, ref) {
 		return false
@@ -113,7 +59,7 @@ func (s *Server) writableIn(ctx context.Context, u store.User, c accounts.Caller
 	}
 	var out []store.Project
 	for _, p := range visible {
-		if p.OrgID == org.ID && s.mayReplaceIn(ctx, u, ProjectRef{Org: org, Project: p}) {
+		if p.OrgID == org.ID && s.mayReplaceIn(ctx, u, vbase.ProjectRef{Org: org, Project: p}) {
 			out = append(out, p)
 		}
 	}
@@ -121,8 +67,8 @@ func (s *Server) writableIn(ctx context.Context, u store.User, c accounts.Caller
 	return out[:min(len(out), replaceOrgListed)], nil
 }
 
-func (s *Server) replaceOrgVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, f ReplaceForm, chosen []string) (ReplaceOrgVM, store.Organization, []store.Project, bool) {
-	var vm ReplaceOrgVM
+func (s *Server) replaceOrgVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, f vcodigo.ReplaceForm, chosen []string) (vcodigo.ReplaceOrgVM, store.Organization, []store.Project, bool) {
+	var vm vcodigo.ReplaceOrgVM
 	org, _, ok := s.loadOrg(w, r, c)
 	if !ok {
 		return vm, org, nil, false
@@ -133,12 +79,12 @@ func (s *Server) replaceOrgVM(w http.ResponseWriter, r *http.Request, u store.Us
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los proyectos", "Vuelve a cargar la página.")
 		return vm, org, nil, false
 	}
-	base := "/orgs/" + escape(org.Slug)
-	vm = ReplaceOrgVM{Page: s.pageFor(w, r, u, "Reemplazar en varios proyectos · "+org.Name, "orgs",
-		Crumb{Label: org.Name, Href: base}, Crumb{Label: "Reemplazar en varios proyectos"}),
+	base := "/orgs/" + vbase.Escape(org.Slug)
+	vm = vcodigo.ReplaceOrgVM{Page: s.pageFor(w, r, u, "Reemplazar en varios proyectos · "+org.Name, "orgs",
+		vbase.Crumb{Label: org.Name, Href: base}, vbase.Crumb{Label: "Reemplazar en varios proyectos"}),
 		Action: base + "/reemplazar", ListHref: base + "/reemplazos", Form: f}
 	for _, p := range projects {
-		vm.Projects = append(vm.Projects, ReplaceOrgProject{Slug: p.Slug, Name: p.Name, Chosen: slices.Contains(chosen, p.Slug)})
+		vm.Projects = append(vm.Projects, vcodigo.ReplaceOrgProject{Slug: p.Slug, Name: p.Name, Chosen: slices.Contains(chosen, p.Slug)})
 	}
 	return vm, org, projects, true
 }
@@ -158,11 +104,11 @@ func (s *Server) replaceOrgOpen(w http.ResponseWriter, r *http.Request, u store.
 	default:
 		status = s.replaceOrgPreview(w, r, org, projects, &vm)
 	}
-	s.render(w, r, status, replaceOrgView(vm))
+	s.render(w, r, status, vcodigo.ReplaceOrgView(vm))
 }
 
 // replaceOrgPreview mira cada proyecto marcado y lo anota en vm.
-func (s *Server) replaceOrgPreview(w http.ResponseWriter, r *http.Request, org store.Organization, projects []store.Project, vm *ReplaceOrgVM) int {
+func (s *Server) replaceOrgPreview(w http.ResponseWriter, r *http.Request, org store.Organization, projects []store.Project, vm *vcodigo.ReplaceOrgVM) int {
 	ctx := r.Context()
 	lim, err := s.restoreLimits(ctx, false)
 	if err != nil {
@@ -170,7 +116,7 @@ func (s *Server) replaceOrgPreview(w http.ResponseWriter, r *http.Request, org s
 		vm.Alert = "No se pudo mirar ahora. Vuelve a intentarlo."
 		return http.StatusServiceUnavailable
 	}
-	o := vm.Form.options()
+	o := vm.Form.Options()
 	start := time.Now()
 	for i := range vm.Projects {
 		row := &vm.Projects[i]
@@ -203,7 +149,7 @@ func (s *Server) replaceOrgPreview(w http.ResponseWriter, r *http.Request, org s
 		if vm.Form.Word {
 			query.Set("palabra", "1")
 		}
-		row.Href = ProjectRef{Org: org, Project: projects[i]}.Base() + "/reemplazar?" + query.Encode()
+		row.Href = vbase.ProjectRef{Org: org, Project: projects[i]}.Base() + "/reemplazar?" + query.Encode()
 	}
 	vm.Previewed, vm.Motive, vm.Key = true, o.Motive(), uuid.NewString()
 	return http.StatusOK
@@ -231,9 +177,9 @@ func (s *Server) replaceOrgPost(w http.ResponseWriter, r *http.Request, u store.
 	}
 	again := func(status int, msg string) {
 		vm.Alert = msg
-		s.render(w, r, status, replaceOrgView(vm))
+		s.render(w, r, status, vcodigo.ReplaceOrgView(vm))
 	}
-	o := f.options()
+	o := f.Options()
 	motive, key := strings.TrimSpace(r.PostFormValue("motivo")), r.PostFormValue("clave")
 	var targets []reemplazo.Target
 	byID := map[uuid.UUID]store.Project{}
@@ -261,7 +207,7 @@ func (s *Server) replaceOrgPost(w http.ResponseWriter, r *http.Request, u store.
 		return
 	}
 	if save, _ := s.edicion.limiters(); !save.allow(u.ID.String()) {
-		again(http.StatusTooManyRequests, overRate(w, r, save, u.ID.String(), editSaves))
+		again(http.StatusTooManyRequests, overRate(w, r, save, u.ID.String(), vcodigo.EditSaves))
 		return
 	}
 	batch := reemplazo.BatchID(org.ID, u.ID, key, o)
@@ -283,7 +229,7 @@ func (s *Server) replaceOrgPost(w http.ResponseWriter, r *http.Request, u store.
 	}
 	_, err = reemplazo.RunBatch(ctx, targets, before,
 		func(ctx context.Context, t reemplazo.Target, room int) (reemplazo.Item, bool) {
-			return s.replaceOrgOne(ctx, u, ProjectRef{Org: org, Project: byID[t.Project]}, t.BaseTx, o, motive, clientIP(r), lim, room), false
+			return s.replaceOrgOne(ctx, u, vbase.ProjectRef{Org: org, Project: byID[t.Project]}, t.BaseTx, o, motive, clientIP(r), lim, room), false
 		},
 		func(ctx context.Context, it reemplazo.Item) error {
 			return reemplazo.SaveItem(ctx, s.pool, batch, motive, it)
@@ -298,7 +244,7 @@ func (s *Server) replaceOrgPost(w http.ResponseWriter, r *http.Request, u store.
 
 // replaceOrgOne abre la propuesta de un proyecto, con room archivos como mucho. Las puertas del proyecto ya se miraron
 // (writableIn).
-func (s *Server) replaceOrgOne(ctx context.Context, u store.User, ref ProjectRef, tx uint64, o reemplazo.Options, motive, ip string, lim escritura.Limits, room int) reemplazo.Item {
+func (s *Server) replaceOrgOne(ctx context.Context, u store.User, ref vbase.ProjectRef, tx uint64, o reemplazo.Options, motive, ip string, lim escritura.Limits, room int) reemplazo.Item {
 	it := reemplazo.Item{BaseTx: tx, State: reemplazo.StateFailed}
 	plan, err := reemplazo.Run(ctx, reemplazo.Env{JD: s.jd, DB: s.pool}, ref.Project, tx, o, lim)
 	switch {
@@ -375,8 +321,8 @@ func (s *Server) replaceBatchesPage(w http.ResponseWriter, r *http.Request, u st
 	if !ok {
 		return
 	}
-	base := "/orgs/" + escape(org.Slug)
-	vm := ReplaceBatchesVM{Page: s.pageFor(w, r, u, "Lotes de reemplazo · "+org.Name, "orgs", Crumb{Label: org.Name, Href: base}, Crumb{Label: "Lotes de reemplazo"}),
+	base := "/orgs/" + vbase.Escape(org.Slug)
+	vm := vcodigo.ReplaceBatchesVM{Page: s.pageFor(w, r, u, "Lotes de reemplazo · "+org.Name, "orgs", vbase.Crumb{Label: org.Name, Href: base}, vbase.Crumb{Label: "Lotes de reemplazo"}),
 		NewHref: base + "/reemplazar", ListHref: base + "/reemplazos", Title: "Lotes de reemplazo"}
 	at := map[uuid.UUID]int{}
 	var counts []map[string]int
@@ -385,7 +331,7 @@ func (s *Server) replaceBatchesPage(w http.ResponseWriter, r *http.Request, u st
 		if !ok {
 			i = len(vm.Batches)
 			at[row.Batch] = i
-			vm.Batches = append(vm.Batches, ReplaceBatchRow{Title: row.Title, Href: vm.ListHref + "/" + row.Batch.String(), Created: row.Created})
+			vm.Batches = append(vm.Batches, vcodigo.ReplaceBatchRow{Title: row.Title, Href: vm.ListHref + "/" + row.Batch.String(), Created: row.Created})
 			counts = append(counts, map[string]int{})
 		}
 		counts[i][replaceRowState(row)]++
@@ -399,7 +345,7 @@ func (s *Server) replaceBatchesPage(w http.ResponseWriter, r *http.Request, u st
 		}
 		vm.Batches[i].Summary = strings.Join(parts, " · ")
 	}
-	s.render(w, r, http.StatusOK, replaceBatchesView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.ReplaceBatchesView(vm))
 }
 
 func (s *Server) replaceBatchPage(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -416,17 +362,17 @@ func (s *Server) replaceBatchPage(w http.ResponseWriter, r *http.Request, u stor
 		s.notFound(w, r)
 		return
 	}
-	base := "/orgs/" + escape(org.Slug)
-	vm := ReplaceBatchesVM{Page: s.pageFor(w, r, u, rows[0].Title+" · "+org.Name, "orgs", Crumb{Label: org.Name, Href: base},
-		Crumb{Label: "Lotes de reemplazo", Href: base + "/reemplazos"}, Crumb{Label: rows[0].Title}),
+	base := "/orgs/" + vbase.Escape(org.Slug)
+	vm := vcodigo.ReplaceBatchesVM{Page: s.pageFor(w, r, u, rows[0].Title+" · "+org.Name, "orgs", vbase.Crumb{Label: org.Name, Href: base},
+		vbase.Crumb{Label: "Lotes de reemplazo", Href: base + "/reemplazos"}, vbase.Crumb{Label: rows[0].Title}),
 		NewHref: base + "/reemplazar", ListHref: base + "/reemplazos", Title: rows[0].Title}
 	for _, row := range rows {
-		href := "/" + escape(org.Slug) + "/" + escape(row.Slug)
-		x := ReplaceBatchItem{Project: row.Slug, Href: href, State: replaceStateLabels[replaceRowState(row)], Detail: row.Detail, Proposal: row.Proposal}
+		href := "/" + vbase.Escape(org.Slug) + "/" + vbase.Escape(row.Slug)
+		x := vcodigo.ReplaceBatchItem{Project: row.Slug, Href: href, State: replaceStateLabels[replaceRowState(row)], Detail: row.Detail, Proposal: row.Proposal}
 		if row.Proposal > 0 {
 			x.ProposalHref = href + "/propuestas/" + strconv.Itoa(row.Proposal)
 		}
 		vm.Items = append(vm.Items, x)
 	}
-	s.render(w, r, http.StatusOK, replaceBatchesView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.ReplaceBatchesView(vm))
 }

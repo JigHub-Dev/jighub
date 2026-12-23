@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -27,9 +28,11 @@ import (
 const issueBulkMax = 100
 
 type issueBulkIn struct {
-	Numbers []int  `json:"numbers"`
-	Action  string `json:"action"`
-	Value   string `json:"value,omitempty"`
+	Numbers []int `json:"numbers,omitempty"`
+	// Plan: en vez de numbers, lo que cuelga de ese issue (issues.PlanTargets).
+	Plan   int    `json:"plan,omitempty"`
+	Action string `json:"action"`
+	Value  string `json:"value,omitempty"`
 	// DryRun dice qué cambiaría y qué fallaría, sin escribir nada.
 	DryRun bool `json:"dry_run,omitempty"`
 }
@@ -100,7 +103,7 @@ func (a *API) issueBulkValue(ctx context.Context, w http.ResponseWriter, cp conv
 		if value != "" && value != issues.Resolved && value != issues.NotPlanned {
 			return invalid("Al cerrar varios, value es resolved o not_planned.", issues.Resolved, issues.NotPlanned)
 		}
-	case "reopen":
+	case "reopen", "dequeue":
 		return "", true
 	case "label", "unlabel":
 		if value == "" {
@@ -165,8 +168,8 @@ func (a *API) issueBulkValue(ctx context.Context, w http.ResponseWriter, cp conv
 			return invalid("value es el número del otro issue.")
 		}
 	default:
-		failDetails(w, http.StatusUnprocessableEntity, "invalid", "action es close, reopen, label, unlabel, assign, unassign, milestone, status, type, estimate, due_on, parent, blocked_by, queue o transfer.",
-			campoerr.Dato{Field: "action", Allowed: strings.Split("close reopen label unlabel assign unassign milestone status type estimate due_on parent blocked_by queue transfer", " ")})
+		failDetails(w, http.StatusUnprocessableEntity, "invalid", "action es close, reopen, label, unlabel, assign, unassign, milestone, status, type, estimate, due_on, parent, blocked_by, queue, dequeue o transfer.",
+			campoerr.Dato{Field: "action", Allowed: strings.Split("close reopen label unlabel assign unassign milestone status type estimate due_on parent blocked_by queue dequeue transfer", " ")})
 		return "", false
 	}
 	return value, true
@@ -187,14 +190,19 @@ func (a *API) issueBulk(w http.ResponseWriter, r *http.Request, c caller) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if in.Action == "queue" && !c.actor.IsHuman() {
+	if (in.Action == "queue" || in.Action == "dequeue") && !c.actor.IsHuman() {
 		fail(w, http.StatusForbidden, "forbidden", "Solo una persona pone, ordena o saca issues de la cola.")
 		return
 	}
 	nums := slices.Clone(in.Numbers)
 	slices.Sort(nums)
 	nums = slices.Compact(nums)
-	if len(nums) == 0 || len(nums) > issueBulkMax || nums[0] <= 0 {
+	if in.Plan != 0 {
+		if in.Plan < 0 || len(nums) != 0 {
+			failDetails(w, http.StatusUnprocessableEntity, "invalid", "Di numbers o plan, no los dos.", campoerr.Dato{Field: "plan"})
+			return
+		}
+	} else if len(nums) == 0 || len(nums) > issueBulkMax || nums[0] <= 0 {
 		failDetails(w, http.StatusUnprocessableEntity, "invalid", "numbers lleva entre 1 y 100 números de issue.",
 			campoerr.Dato{Field: "numbers", Min: 1, Max: issueBulkMax})
 		return
@@ -228,13 +236,30 @@ func (a *API) issueBulk(w http.ResponseWriter, r *http.Request, c caller) {
 	} else if value, good = a.issueBulkValue(ctx, w, cp, in.Action, value); !good {
 		return
 	}
+	var unchanged []int // del plan, los que ya están en la cola
+	if in.Plan != 0 {
+		var err error
+		nums, unchanged, err = a.iss.Issues.PlanTargets(ctx, cp, in.Plan, in.Action, value)
+		switch {
+		case errors.Is(err, issues.ErrPlanBulk):
+			failDetails(w, http.StatusUnprocessableEntity, "invalid", err.Error(), campoerr.Dato{Field: "plan"})
+			return
+		case err != nil:
+			a.failIssue(w, err)
+			return
+		case len(nums) > issueBulkMax:
+			failDetails(w, http.StatusUnprocessableEntity, "invalid", "El plan tiene "+strconv.Itoa(len(nums))+" issues y en lote van 100 como mucho: di numbers por tandas.",
+				campoerr.Dato{Field: "plan", Max: issueBulkMax})
+			return
+		}
+	}
 	if in.DryRun && in.Action != "transfer" && !issues.Plannable(in.Action) {
-		failDetails(w, http.StatusUnprocessableEntity, "invalid", "dry_run no sabe simular parent, blocked_by ni queue: dependen de lo que pase con los anteriores. No se cambió nada.",
+		failDetails(w, http.StatusUnprocessableEntity, "invalid", "dry_run no sabe simular parent, blocked_by, queue ni dequeue: dependen de lo que pase con los anteriores. No se cambió nada.",
 			campoerr.Dato{Field: "dry_run", Expected: "false con esta acción"})
 		return
 	}
 	// Como en PATCH y en PUT …/queue: cambiar el estado y encolar pasan la puerta de participación; lo que es triaje, no.
-	if in.Action == "close" || in.Action == "reopen" || in.Action == "queue" {
+	if in.Action == "close" || in.Action == "reopen" || in.Action == "queue" || in.Action == "dequeue" {
 		if _, good = a.gateWrite(w, r, c, p, community.ActComment); !good {
 			return
 		}
@@ -279,7 +304,8 @@ func (a *API) issueBulk(w http.ResponseWriter, r *http.Request, c caller) {
 		res = a.iss.Issues.Bulk(ctx, cp, exist, c.convActor(), issues.BulkAction{Do: in.Action, Value: value})
 	}
 	out.Done = append(out.Done, res.Done...)
-	out.Skipped = append(out.Skipped, res.Skipped...)
+	out.Skipped = append(append(out.Skipped, unchanged...), res.Skipped...)
+	slices.Sort(out.Skipped)
 	for n := range res.Failed {
 		out.Failed = append(out.Failed, a.issueBulkFailure(n, res.Errs[n]))
 	}

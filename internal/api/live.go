@@ -21,6 +21,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/jigd"
 	"jighub/internal/labels"
+	"jighub/internal/mensaje"
 	"jighub/internal/notify"
 	"jighub/internal/review"
 	"jighub/internal/store"
@@ -472,7 +473,7 @@ type revertJSON struct {
 }
 
 func revertJSONOf(rv jigd.Revert) revertJSON {
-	return revertJSON{Tx: rv.Tx, RevertTx: rv.RevertTx, Agent: rv.Agent, Motive: rv.Motive, Summary: rv.Summary,
+	return revertJSON{Tx: rv.Tx, RevertTx: rv.RevertTx, Agent: rv.Agent, Motive: mensaje.Titulo(rv.Motive), Summary: rv.Summary,
 		Tests: append([]string{}, rv.Tests...), At: time.UnixMilli(rv.TimeMs).UTC(), Recover: rv.Recover}
 }
 

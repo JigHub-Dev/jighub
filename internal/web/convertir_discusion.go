@@ -15,32 +15,25 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Convertir un issue en discusión y cambiar la categoría de una discusión (docs/COMUNIDAD-WEB.md). Las dos son de quien
 // mantiene el proyecto (la ruta pide project.settings, persona o agente), la misma regla que convertir una discusión en issue.
 
 func init() {
-	auditLabels["moderation.issue.to_discussion"] = "Convirtió un issue en discusión"
-	auditLabels["moderation.issue.undo_discussion"] = "Deshizo la conversión de un issue en discusión"
-	auditLabels["discussion.release.open"] = "Abrió la discusión de una versión"
-	auditLabels["moderation.discussion.category"] = "Cambió la categoría de una discusión"
-	auditLabels["moderation.discussion.to_issue"] = "Convirtió una discusión en issue"
-	auditLabels["moderation.discussion.edit"] = "Editó una discusión de otra persona"
-	auditLabels["discussion.edit"] = "Editó una discusión"
+	vbase.AuditLabels["moderation.issue.to_discussion"] = "Convirtió un issue en discusión"
+	vbase.AuditLabels["moderation.issue.undo_discussion"] = "Deshizo la conversión de un issue en discusión"
+	vbase.AuditLabels["discussion.release.open"] = "Abrió la discusión de una versión"
+	vbase.AuditLabels["moderation.discussion.category"] = "Cambió la categoría de una discusión"
+	vbase.AuditLabels["moderation.discussion.to_issue"] = "Convirtió una discusión en issue"
+	vbase.AuditLabels["moderation.discussion.edit"] = "Editó una discusión de otra persona"
+	vbase.AuditLabels["discussion.edit"] = "Editó una discusión"
 	flashTexts["issue-convertido"] = [2]string{"aviso", "Este issue se convirtió en una discusión: el trabajo sigue allí."}
 }
 
-// IssueToDiscVM es lo de la ficha de un issue sobre su discusión.
-type IssueToDiscVM struct {
-	Number  int     // discusión en la que se convirtió; 0 si no
-	Href    string  // vacío si quien mira no puede abrirla
-	CanUndo bool    // ofrecer «Deshacer la conversión»
-	Cats    []CatVM // categorías a las que se puede convertir; vacío: no se ofrece
-}
-
-func (s *Server) issueToDiscVM(ctx context.Context, ref ProjectRef, u *store.User, i issues.Issue, transferred bool) (IssueToDiscVM, error) {
-	var vm IssueToDiscVM
+func (s *Server) issueToDiscVM(ctx context.Context, ref vbase.ProjectRef, u *store.User, i issues.Issue, transferred bool) (vbase.IssueToDiscVM, error) {
+	var vm vbase.IssueToDiscVM
 	became, born, err := conv.IssueDiscussions(ctx, s.q, ref.Project.ID, int32(i.Number))
 	if err != nil {
 		return vm, err
@@ -69,12 +62,12 @@ func (s *Server) issueToDiscVM(ctx context.Context, ref ProjectRef, u *store.Use
 		if c.Archived || c.Kind == community.CatAnnouncement || community.RequiresPoll(c) {
 			continue
 		}
-		vm.Cats = append(vm.Cats, CatVM{Slug: c.Slug, Name: c.Name, Help: c.Description, Kind: c.Kind})
+		vm.Cats = append(vm.Cats, vbase.CatVM{Slug: c.Slug, Name: c.Name, Help: c.Description, Kind: c.Kind})
 	}
 	return vm, nil
 }
 
-func (s *Server) issueToDiscussion(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) issueToDiscussion(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	if !ref.Project.DiscussionsOn {
 		s.notFound(w, r)
@@ -84,7 +77,7 @@ func (s *Server) issueToDiscussion(w http.ResponseWriter, r *http.Request, ref P
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	base := issueBase(ref, i.Number)
+	base := vbase.IssueBase(ref, i.Number)
 	if r.PostFormValue("confirmar") != "si" {
 		s.finish(w, r, base, errString("Marca la casilla para confirmar la conversión."), "")
 		return
@@ -129,7 +122,7 @@ func (s *Server) issueToDiscussion(w http.ResponseWriter, r *http.Request, ref P
 		return d.Number, s.conv.OpenCopyIn(ctx, q, discussionSubject(ref, d.Number), actor, opening)
 	})
 	if errors.Is(err, issues.ErrConverted) || errors.Is(err, issues.ErrFromDiscussion) || errors.Is(err, issues.ErrTransferred) {
-		err = errString(capitalize(err.Error()) + ".")
+		err = errString(vbase.Capitalize(err.Error()) + ".")
 	}
 	if err != nil {
 		s.finish(w, r, base, comErr(err), "")
@@ -143,7 +136,7 @@ func (s *Server) issueToDiscussion(w http.ResponseWriter, r *http.Request, ref P
 }
 
 // undoIssueToDiscussion deshace «Convertir en discusión», con confirmación.
-func (s *Server) undoIssueToDiscussion(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) undoIssueToDiscussion(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	if !ref.Project.DiscussionsOn {
 		s.notFound(w, r)
@@ -153,14 +146,14 @@ func (s *Server) undoIssueToDiscussion(w http.ResponseWriter, r *http.Request, r
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	base := issueBase(ref, i.Number)
+	base := vbase.IssueBase(ref, i.Number)
 	if r.PostFormValue("confirmar") != "si" {
 		s.finish(w, r, base, errString("Marca la casilla para confirmar."), "")
 		return
 	}
 	d, _, err := s.issues.UndoDiscussion(ctx, convProject(ref), i.Number, convActor(u))
 	if errors.Is(err, issues.ErrNotConverted) || errors.Is(err, issues.ErrTransferred) {
-		err = errString(capitalize(err.Error()) + ".")
+		err = errString(vbase.Capitalize(err.Error()) + ".")
 	}
 	if err != nil {
 		s.finish(w, r, base, err, "")
@@ -196,11 +189,11 @@ func (s *Server) hideDiscussionCopy(ctx context.Context, c store.ConvComment, by
 }
 
 // loadDiscussionMoves completa la vista de una discusión con el issue del que salió y las categorías a las que puede pasar.
-func (s *Server) loadDiscussionMoves(ctx context.Context, vm *DiscussionVM) error {
+func (s *Server) loadDiscussionMoves(ctx context.Context, vm *vbase.DiscussionVM) error {
 	if vm.D.FromIssue != nil {
 		vm.FromIssue = int(*vm.D.FromIssue)
 		if !vm.Ref.Project.IssuesOff {
-			vm.FromIssueHref = issueBase(vm.Ref, vm.FromIssue)
+			vm.FromIssueHref = vbase.IssueBase(vm.Ref, vm.FromIssue)
 		}
 	}
 	if !vm.CanModerate {
@@ -214,13 +207,13 @@ func (s *Server) loadDiscussionMoves(ctx context.Context, vm *DiscussionVM) erro
 		if c.Archived || c.ID == vm.D.CategoryID {
 			continue
 		}
-		vm.MoveTo = append(vm.MoveTo, CatVM{Slug: c.Slug, Name: c.Name, Help: c.Description, Kind: c.Kind})
+		vm.MoveTo = append(vm.MoveTo, vbase.CatVM{Slug: c.Slug, Name: c.Name, Help: c.Description, Kind: c.Kind})
 	}
 	return nil
 }
 
 // maintains dice si la cuenta id mantiene el proyecto.
-func (s *Server) maintains(ctx context.Context, ref ProjectRef, id *uuid.UUID) bool {
+func (s *Server) maintains(ctx context.Context, ref vbase.ProjectRef, id *uuid.UUID) bool {
 	if id == nil {
 		return false
 	}
@@ -228,7 +221,7 @@ func (s *Server) maintains(ctx context.Context, ref ProjectRef, id *uuid.UUID) b
 	return err == nil && s.canModerate(ctx, &a, ref)
 }
 
-func (s *Server) discussionRecategorize(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) discussionRecategorize(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	d, _, ok := s.discussionOf(w, r, ref, u)
 	if !ok || !s.formOrFail(w, r) {

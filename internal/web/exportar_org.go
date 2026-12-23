@@ -10,13 +10,14 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // «Descargar los datos de la organización» (internal/accounts/exportar_org.go). Pide confirmar quién eres: lleva miembros,
 // accesos y lo interno de los tableros.
 
 func init() {
-	auditLabels[audit.OrgExported] = "Descargó los datos de la organización"
+	vbase.AuditLabels[audit.OrgExported] = "Descargó los datos de la organización"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET /orgs/{org}/exportar.json", s.heavy(fixed(exportMemory), s.acct(s.fresh(s.orgExportDownload))))
 	})

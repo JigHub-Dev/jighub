@@ -14,6 +14,7 @@ import (
 	"jighub/internal/api"
 	"jighub/internal/diseno"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 type designAPI struct{ s *Server }
@@ -26,7 +27,7 @@ func (d designAPI) target(ctx context.Context, u store.User, org *store.Organiza
 }
 
 func (d designAPI) Design(ctx context.Context, u store.User, org *store.Organization) (api.DesignState, error) {
-	var draft, pub *savedDesign
+	var draft, pub *vbase.SavedDesign
 	var undo bool
 	var err error
 	if org == nil {

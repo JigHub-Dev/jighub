@@ -9,7 +9,7 @@ jighub no ejecuta analizadores ni nada de tu proyecto. Recibe los informes que p
 
 ## Qué se ve
 
-En **Seguridad, Análisis** (`/{org}/{proyecto}/analisis`) están los informes vigentes, los resultados abiertos y descartados y la cobertura por archivo. En un archivo, el número de cada línea marca si tiene resultados o si se cubrió, y en la pestaña **Archivos** de un cambio lo mismo sale sobre el diff, en el lado nuevo, con un resumen de las líneas añadidas sin cubrir o con resultados, y bajo cada línea con resultados la herramienta, la regla, la gravedad y el mensaje. En la página de un cambio salen los informes enviados sobre ese `@N`. La pestaña le sale a quien mantiene el proyecto; quien solo entra cambios llega desde un cambio o con esa dirección.
+En **Seguridad, Análisis** (`/{org}/{proyecto}/analisis`) están los informes vigentes, los resultados abiertos y descartados y la cobertura por archivo. En un archivo, el número de cada línea marca si tiene resultados o si se cubrió, y en la pestaña **Archivos** de un cambio lo mismo sale sobre el diff, en el lado nuevo, con un resumen de las líneas añadidas sin cubrir o con resultados, y bajo cada línea con resultados la herramienta, la regla, la gravedad y el mensaje. En la página de un cambio salen los informes enviados sobre ese `@N` y, si hay cobertura, cuántas de las líneas que añade quedaron cubiertas y cuáles no. Lo mismo con `{{terminal}} analisis cubierto ORG/PROYECTO --cambio @N --cambiadas`, `analysis_results` con `coverage`, `tx` y `changed`, o `GET …/analysis/coverage?tx=N&changed=true`. La pestaña le sale a quien mantiene el proyecto; quien solo entra cambios llega desde un cambio o con esa dirección.
 
 El informe **vigente** de una herramienta y categoría es el del `@N` más alto. Enviar otra vez el mismo `@N`, herramienta y categoría lo sustituye; uno sin resultados da por arreglados los anteriores. En otra versión de un archivo, un resultado se marca si sus líneas no cambiaron, aunque el archivo haya cambiado en otras: sale donde quedaron, diciendo de qué `@N` viene. La cobertura solo se marca si el contenido es idéntico.
 
@@ -105,11 +105,11 @@ Desde la terminal:
 {{terminal}} analisis sin-umbral ORG/PROYECTO cobertura
 ```
 
-En la API, `GET`, `PUT` y `DELETE …/analysis/thresholds`; en MCP, `analysis_results` con `thresholds` y `set_analysis_threshold`.
+En la API, `GET`, `PUT` y `DELETE …/analysis/thresholds`; en MCP, `analysis_results` con `thresholds` y `set_analysis_threshold`. Lo de **Ajustes** (gravedad que impide entrar, cobertura mínima, avisar y contar todo lo abierto) se lee y se cambia con `analysis_settings`, con su `etag`, y un informe se borra con `delete_analysis_report`; un agente puede apretar, no aflojar.
 
 ## Insignia de cobertura
 
-La cobertura solo la ve quien puede entrar cambios, así que su insignia está **apagada de fábrica**. Una persona que mantenga el proyecto la publica en **Ajustes**, en «Insignias que se publican a mano» (o `{{terminal}} proyecto insignia publicar ORG/PROYECTO cobertura`, `PUT …/badges/publication`). Ni un agente ni una herramienta MCP la pueden encender; retirarla sí (`retire_badge`). Publicar y retirar quedan en la auditoría.
+La cobertura solo la ve quien puede entrar cambios, así que su insignia está **apagada de fábrica**. Una persona que mantenga el proyecto la publica en **Ajustes**, en «Insignias que se publican a mano» (o `{{terminal}} proyecto insignia publicar ORG/PROYECTO cobertura`, `PUT …/badges/publication`). Ni un agente ni una herramienta MCP la pueden encender; retirarla sí (`retire_badge`, que con `clave` anula también la clave de insignias). Publicar y retirar quedan en la auditoría.
 
 La imagen (`/{org}/{proyecto}/insignia/cobertura.svg`) dice el porcentaje de líneas cubiertas, sumando los informes de cobertura vigentes del tronco, y nada más.
 

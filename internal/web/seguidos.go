@@ -65,7 +65,7 @@ func (s *Server) followDigests(ctx context.Context, now time.Time) (int, error) 
 		var named []uuid.UUID // todo proyecto que el texto nombra: quien lea el aviso tiene que alcanzarlos todos
 		lands := 0
 		for _, it := range items {
-			if it.Kind != community.ItemWork && it.Kind != community.ItemProject && it.Kind != community.ItemAnnounce {
+			if it.Kind != community.ItemWork && it.Kind != community.ItemProject && it.Kind != community.ItemAnnounce && it.Kind != community.ItemRelease {
 				continue
 			}
 			p := sc.projects[it.ProjectID]
@@ -75,7 +75,7 @@ func (s *Server) followDigests(ctx context.Context, now time.Time) (int, error) 
 				lines = append(lines, notify.FollowLine{Project: name, Task: it.Task, Lands: it.Lands, Reverted: it.Reverted, Agents: it.Agents})
 				lands += it.Lands
 			} else {
-				news = append(news, notify.FollowNews{Project: name, Announcement: it.Kind == community.ItemAnnounce, Topic: it.Topic})
+				news = append(news, notify.FollowNews{Project: name, Announcement: it.Kind == community.ItemAnnounce, Topic: it.Topic, Version: it.Tag})
 			}
 			named = append(named, p.ID)
 		}

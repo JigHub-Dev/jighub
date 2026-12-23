@@ -39,10 +39,10 @@ type PlanTask struct {
 	BlockedBy []string // ID de otras tareas del plan
 	Queue     bool     // entra en la cola de agentes
 	Priority  string   // alta, normal o baja; solo con Queue
-	Needs     []string // lo que pide saber; solo con Queue
-	Folders   []string // carpetas que toca; solo con Queue
-	Size      string   // talla: pequeña, mediana o grande; solo con Queue
-	Level     string   // nivel mínimo: bajo, medio o alto; solo con Queue
+	Needs     []string // lo que pide saber; sin Queue queda apuntado, como las tres siguientes
+	Folders   []string // carpetas que toca
+	Size      string   // talla: pequeña, mediana o grande
+	Level     string   // nivel mínimo: bajo, medio o alto
 }
 
 // PlanInput es el plan entero: el issue padre y sus tareas, en el orden en que quedan y en que se reparten.
@@ -126,26 +126,27 @@ func planShape(in PlanInput) ([]planItem, error) {
 		}
 		at[t.ID] = k + 1
 		it := planItem{id: t.ID, in: CreateInput{Title: t.Title, Body: t.Body}, queue: t.Queue}
+		// Sin queue, lo que pide la tarea queda apuntado (cola_apuntado.go); la prioridad la decide quien la encole.
+		var err error
 		if t.Queue {
-			var err error
 			if it.priority, err = ParsePriority(t.Priority); err != nil {
 				return nil, it.wrap(err)
 			}
-			if it.needs, err = ParseSkills(t.Needs, QueueNeedsMax); err != nil {
-				return nil, it.wrap(err)
-			}
-			if it.folders, err = ParseFolders(t.Folders, QueueFoldersMax); err != nil {
-				return nil, it.wrap(err)
-			}
-			if it.size, err = ParseSize(t.Size); err != nil {
-				return nil, it.wrap(err)
-			}
-			if it.level, err = ParseLevel(t.Level); err != nil {
-				return nil, it.wrap(err)
-			}
-		} else if t.Priority != "" || len(t.Needs) > 0 || len(t.Folders) > 0 || t.Size != "" || t.Level != "" {
-			return bad("la tarea «%s» dice prioridad, talla, nivel, carpetas o lo que pide saber sin entrar en la cola: quita priority, size, level, folders y needs, "+
-				"o pon queue: true (solo si el plan lo manda una persona: un agente no llena la cola)", t.ID)
+		} else if t.Priority != "" {
+			return bad("la tarea «%s» dice prioridad sin entrar en la cola: quita priority o pon queue: true (solo si el plan lo manda una persona: "+
+				"un agente no llena la cola)", t.ID)
+		}
+		if it.needs, err = ParseSkills(t.Needs, QueueNeedsMax); err != nil {
+			return nil, it.wrap(err)
+		}
+		if it.folders, err = ParseFolders(t.Folders, QueueFoldersMax); err != nil {
+			return nil, it.wrap(err)
+		}
+		if it.size, err = ParseSize(t.Size); err != nil {
+			return nil, it.wrap(err)
+		}
+		if it.level, err = ParseLevel(t.Level); err != nil {
+			return nil, it.wrap(err)
 		}
 		items[k+1] = it
 	}
@@ -374,6 +375,8 @@ func (s *Service) CreatePlan(ctx context.Context, p conv.Project, actor conv.Act
 					Folders: it.folders, Size: &size, Level: &level}); err != nil {
 					return err
 				}
+			} else if err := keepQueueHint(ctx, q, p.ID, it.row.ID, it.needs, it.folders, it.size, it.level); err != nil {
+				return err
 			}
 		}
 		if in.InTx != nil {

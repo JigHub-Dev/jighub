@@ -17,6 +17,8 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // Importar issues desde GitHub, GitLab, Gitea o Forgejo (docs/ISSUES.md, «Importar issues desde GitHub, GitLab y Gitea»). Solo quien tiene
@@ -90,25 +92,7 @@ func (s *Server) issueSourceTools() api.IssueSourceTools {
 		}}
 }
 
-// IssueImportVM es el dato del formulario de importación.
-type IssueImportVM struct {
-	Page
-	Base          string
-	Kind          string // github | gitlab | gitea
-	Repo          string
-	Server        string // servidor de GitLab (vacío es gitlab.com) o de Gitea/Forgejo
-	IncludeClosed bool
-	Last          *issueimport.Run
-}
-
-// IssueImportRunVM es el dato de la página de avance.
-type IssueImportRunVM struct {
-	Page
-	Base string
-	Run  issueimport.Run
-}
-
-func (s *Server) importGate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) bool {
+func (s *Server) importGate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) bool {
 	if u == nil {
 		s.toLogin(w, r)
 		return false
@@ -121,28 +105,28 @@ func (s *Server) importGate(w http.ResponseWriter, r *http.Request, ref ProjectR
 	return true
 }
 
-func (s *Server) issueImportForm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) issueImportForm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.importGate(w, r, ref, u) {
 		return
 	}
-	pg, err := s.issuePage0(r.Context(), ref, u, "Importar issues", Crumb{Label: "Importar"})
+	pg, err := s.issuePage0(r.Context(), ref, u, "Importar issues", vbase.Crumb{Label: "Importar"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	pg.FlashKind, pg.Flash = s.avisoTake(w, r)
 	q := r.URL.Query()
-	vm := IssueImportVM{
+	vm := vtrabajo.IssueImportVM{
 		Page: pg, Base: ref.Base() + "/issues", Kind: importKind(q.Get("origen")), Repo: strings.TrimSpace(q.Get("repo")),
 		Server: strings.TrimSpace(q.Get("servidor")), IncludeClosed: q.Get("cerrados") != "no",
 	}
 	if last, ok := s.importManager().Latest(ref.Project.ID); ok {
 		vm.Last = &last
 	}
-	s.render(w, r, http.StatusOK, issueImportView(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.IssueImportView(vm))
 }
 
-func (s *Server) issueImportStart(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) issueImportStart(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.importGate(w, r, ref, u) {
 		return
 	}
@@ -167,9 +151,9 @@ func (s *Server) issueImportStart(w http.ResponseWriter, r *http.Request, ref Pr
 		Check: s.importCheck(u.ID, ref.Project.ID),
 		Kind:  kind, Repo: repo, Server: server, Token: r.PostFormValue("token"), IncludeClosed: closed, By: u.Handle, ByID: u.ID, From: tope.OriginKey(clientIP(r)),
 	})
-	back := ref.Base() + "/issues/importar?origen=" + kind + "&repo=" + qs(importEcho(repo))
+	back := ref.Base() + "/issues/importar?origen=" + kind + "&repo=" + vbase.Qs(importEcho(repo))
 	if (kind == issueimport.KindGitLab || kind == issueimport.KindGitea) && server != "" {
-		back += "&servidor=" + qs(importEcho(server))
+		back += "&servidor=" + vbase.Qs(importEcho(server))
 	}
 	if !closed {
 		back += "&cerrados=no"
@@ -227,7 +211,7 @@ func importEcho(v string) string {
 }
 
 // runOf devuelve la importación del proyecto, o 404.
-func (s *Server) runOf(w http.ResponseWriter, r *http.Request, ref ProjectRef) (issueimport.Run, bool) {
+func (s *Server) runOf(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef) (issueimport.Run, bool) {
 	run, ok := s.importManager().Get(r.PathValue("id"))
 	if !ok || run.ProjectID != ref.Project.ID {
 		s.notFound(w, r)
@@ -236,7 +220,7 @@ func (s *Server) runOf(w http.ResponseWriter, r *http.Request, ref ProjectRef) (
 	return run, true
 }
 
-func (s *Server) issueImportRun(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) issueImportRun(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.importGate(w, r, ref, u) {
 		return
 	}
@@ -244,17 +228,17 @@ func (s *Server) issueImportRun(w http.ResponseWriter, r *http.Request, ref Proj
 	if !ok {
 		return
 	}
-	pg, err := s.issuePage0(r.Context(), ref, u, "Importación desde "+run.Name, Crumb{Label: "Importar", Href: ref.Base() + "/issues/importar"}, Crumb{Label: run.Repo})
+	pg, err := s.issuePage0(r.Context(), ref, u, "Importación desde "+run.Name, vbase.Crumb{Label: "Importar", Href: ref.Base() + "/issues/importar"}, vbase.Crumb{Label: run.Repo})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	pg.FlashKind, pg.Flash = s.avisoTake(w, r)
-	s.render(w, r, http.StatusOK, issueImportRunView(IssueImportRunVM{Page: pg, Base: ref.Base() + "/issues", Run: run}))
+	s.render(w, r, http.StatusOK, vtrabajo.IssueImportRunView(vtrabajo.IssueImportRunVM{Page: pg, Base: ref.Base() + "/issues", Run: run}))
 }
 
 // issueImportCancel para una importación en cola o en marcha.
-func (s *Server) issueImportCancel(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) issueImportCancel(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.importGate(w, r, ref, u) {
 		return
 	}
@@ -268,7 +252,7 @@ func (s *Server) issueImportCancel(w http.ResponseWriter, r *http.Request, ref P
 }
 
 // issueImportStatus es el fragmento que htmx pide cada dos segundos mientras la importación corre.
-func (s *Server) issueImportStatus(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) issueImportStatus(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.importGate(w, r, ref, u) {
 		return
 	}
@@ -276,7 +260,7 @@ func (s *Server) issueImportStatus(w http.ResponseWriter, r *http.Request, ref P
 	if !ok {
 		return
 	}
-	s.render(w, r, http.StatusOK, importProgress(IssueImportRunVM{Base: ref.Base() + "/issues", Run: run}))
+	s.render(w, r, http.StatusOK, vtrabajo.ImportProgress(vtrabajo.IssueImportRunVM{Base: ref.Base() + "/issues", Run: run}))
 }
 
 // importKind deja el origen del formulario en uno que se sabe importar (GitHub si no dice nada).
@@ -285,27 +269,4 @@ func importKind(s string) string {
 		return s
 	}
 	return issueimport.KindGitHub
-}
-
-// importAgainHref es el formulario ya relleno con el origen y el repositorio de una importación.
-func importAgainHref(base string, r issueimport.Run) string {
-	if r.Kind == issueimport.KindCSV {
-		return base + "/importar/csv"
-	}
-	h := base + "/importar?origen=" + r.Kind + "&repo=" + qs(r.Repo)
-	if r.Server != "" {
-		h += "&servidor=" + qs(r.Server)
-	}
-	return h
-}
-
-func importAgo(t time.Time) string {
-	d := time.Since(t)
-	switch {
-	case d < time.Minute:
-		return "hace un momento"
-	case d < time.Hour:
-		return "hace " + nstr(int(d/time.Minute)) + " min"
-	}
-	return "hace " + nstr(int(d/time.Hour)) + " h"
 }

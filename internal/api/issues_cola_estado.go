@@ -36,6 +36,7 @@ func (a *API) issueInQueue(ctx context.Context, c caller, p store.Project, cp co
 	for _, it := range items {
 		if it.Number == i.Number {
 			j := queueItemView(it)
+			j.Reasons = a.queueWhy(ctx, c, p, cp, []issues.QueueItem{it})[it.Number]
 			if len(it.NoAccess) > 0 && a.can(ctx, c, authz.ProjectLand, p) {
 				j.NoAccess = it.NoAccess
 			}

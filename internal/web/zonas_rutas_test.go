@@ -9,6 +9,8 @@ import (
 
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Tres respuestas, y ningún tope convierte «no se supo» en «no hay»: la zona en la ruta 500 sale (antes se miraban 50, 60 o 100) y
@@ -118,13 +120,13 @@ func TestEscribirSinSaberLaZonaSeDice(t *testing.T) {
 	if note, unsure := falla.editZone(context.Background(), p, "a.go", ""); note != nil || unsure == "" {
 		t.Errorf("editor: %+v %q", note, unsure)
 	}
-	vm := GestionVM{zoneProject: p, zonePaths: []string{"a"}}
+	vm := vcodigo.GestionVM{ZoneProject: p, ZonePaths: []string{"a"}}
 	falla.gestionZones(context.Background(), &vm)
 	if vm.Zone != nil || vm.ZoneUnsure == "" {
 		t.Errorf("mover: %+v %q", vm.Zone, vm.ZoneUnsure)
 	}
 	s := rangoServer(t, nil, nil)
-	vm = GestionVM{zoneProject: p, zonePaths: []string{"src"}, zoneUnread: true}
+	vm = vcodigo.GestionVM{ZoneProject: p, ZonePaths: []string{"src"}, ZoneUnread: true}
 	s.gestionZones(context.Background(), &vm)
 	if !strings.Contains(vm.ZoneUnsure, "demasiados archivos") {
 		t.Errorf("carpeta sin recorrer: %q", vm.ZoneUnsure)
@@ -135,10 +137,10 @@ func TestEscribirSinSaberLaZonaSeDice(t *testing.T) {
 func TestMoverPreguntaPorElDestinoQueSeEscribe(t *testing.T) {
 	s := rangoServer(t, nil, nil)
 	for dest, want := range map[string][]string{"pagos/": {"src/a.go", "pagos/a.go"}, "../x": {"src/a.go"}} {
-		vm := GestionVM{Move: true, Form: gestionForm{Orig: "src/a.go", Dest: dest}}
-		s.gestionFill(context.Background(), ProjectRef{}, &vm, gestionSnap{Exists: true, Count: 1})
-		if !slices.Equal(vm.zonePaths, want) {
-			t.Errorf("%q: %v", dest, vm.zonePaths)
+		vm := vcodigo.GestionVM{Move: true, Form: vcodigo.GestionForm{Orig: "src/a.go", Dest: dest}}
+		s.gestionFill(context.Background(), vbase.ProjectRef{}, &vm, gestionSnap{Exists: true, Count: 1})
+		if !slices.Equal(vm.ZonePaths, want) {
+			t.Errorf("%q: %v", dest, vm.ZonePaths)
 		}
 	}
 }

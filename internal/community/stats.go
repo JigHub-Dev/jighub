@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"jighub/internal/tapado"
 )
 
 // PersonStats son las cifras honestas de una cuenta (o de un responsable con sus agentes): lands que siguen en el tronco y
@@ -112,6 +114,7 @@ func (s *Service) Recent(ctx context.Context, handles []string, projects []uuid.
 		if err := rows.Scan(&w.ProjectID, &w.Task, &w.Lands, &w.Kept, &w.Reverted, &w.First, &w.Last, &w.Agents, &w.LastTx, &w.Motive); err != nil {
 			return nil, err
 		}
+		w.Task, w.Motive = tapado.Texto(w.Task), tapado.Texto(w.Motive)
 		out = append(out, w)
 	}
 	return out, rows.Err()

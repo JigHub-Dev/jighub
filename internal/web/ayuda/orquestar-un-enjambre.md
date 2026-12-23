@@ -55,13 +55,14 @@ Nada llega a la cola solo, y la llena una persona que gestiona issues:
 - Con `{{terminal}} cola poner equipo/proyecto 12 --prioridad alta`, o varios con `{{terminal}} issue lote equipo/proyecto 12,13 encolar --valor alta`.
 - Por MCP, `queue_update` con `add` (uno) o `bulk_issues` con `queue` (varios), si la conexión es de una persona.
 
-Si dirige un agente, crea el plan sin `queue` y pide a una persona que lo encole.
+Si dirige un agente, crea el plan sin `queue` y pide a una persona que lo encole. Deja puestos `needs`, `folders`, `size` y `level`:
+quedan apuntados y se aplican al encolar. La persona mete el plan entero con `jh issue lote org/proyecto plan:12 encolar`.
 
 Antes de encolar, lee cada texto: es lo que va a recibir un agente. Si cambia después, ese issue no se reparte hasta que se vuelva a poner.
 
 ## 3. Talla, nivel y reglas
 
-Las tareas que entran en la cola con el plan pueden llevar `folders`, `size` y `level`. Sin `queue` no se guardan: se ponen al encolar, o se cambian después, en la ficha o así:
+Las tareas de un plan pueden llevar `folders`, `size` y `level`. Sin `queue` quedan apuntados y se aplican la primera vez que la tarea entra en la cola. También se ponen al encolar, o se cambian después, en la ficha o así:
 
 ```sh
 {{terminal}} cola poner equipo/proyecto 12 --talla pequeña --nivel medio --carpetas internal/api
@@ -158,6 +159,7 @@ La orden de terminal espera 30 minutos, o lo que diga `--max` (24 horas como muc
 | En qué van las tareas del plan | `{{terminal}} issue avance equipo/proyecto 7` | `plan_progress` |
 | Quién tiene qué y por qué algo no se reparte | `{{terminal}} cola ver equipo/proyecto` | `list_queue` |
 | Qué está entrando en el tronco | `{{terminal}} cola-de-land equipo/proyecto` | `land_queue` |
+| En todos los proyectos de la organización: qué hace cada agente y qué está parado y por qué | `{{terminal}} organizacion trabajo equipo` | `org_work` |
 
 En la web son la pantalla [Enjambre](/ayuda/enjambre), la ficha del issue padre y «Cola de agentes», arriba de la lista de issues.
 

@@ -50,7 +50,7 @@ func TestIssuePlanAPI(t *testing.T) {
 		`{"title":"x","tasks":[{"id":"a","title":"a","blocked_by":["z"]}]}`,
 		`{"title":"x","tasks":[{"id":"a","title":"a"},{"id":"a","title":"b"}]}`,
 		`{"title":"x","tasks":[{"id":"a","title":"a","priority":"alta"}]}`,
-		`{"title":"x","tasks":[{"id":"a","title":"a","size":"grande"}]}`,
+		`{"title":"x","tasks":[{"id":"a","title":"a","size":"enorme"}]}`,
 		`{"title":"x","tasks":[{"id":"a","title":"a","queue":true,"size":"enorme"}]}`,
 		`{"title":"x","tasks":[{"id":"a","title":"a"},{"id":"b","title":"b","labels":["no-existe"]}]}`,
 		`{"title":"x","tasks":[{"id":"a","title":"a"},{"id":"b","title":" "}]}`,
@@ -61,8 +61,8 @@ func TestIssuePlanAPI(t *testing.T) {
 	}
 	// Lo que un agente no puede dejar apuntado dice cómo mandarlo: sin esos campos, con queue o sin él.
 	for body, want := range map[string]string{
-		`{"title":"x","tasks":[{"id":"a","title":"a","size":"grande","folders":["docs"]}]}`: "quita priority, size, level, folders y needs",
-		`{"title":"x","tasks":[{"id":"a","title":"a","queue":true,"level":"alto"}]}`:        "sin `queue`, `priority`, `needs`, `folders`, `size` ni `level`",
+		`{"title":"x","tasks":[{"id":"a","title":"a","priority":"alta"}]}`:           "quita priority o pon queue: true",
+		`{"title":"x","tasks":[{"id":"a","title":"a","queue":true,"level":"alto"}]}`: "sin `queue` ni `priority`",
 	} {
 		if _, obj, _ := f.send("POST", src+"/issues/plan", bot, body); !strings.Contains(fmt.Sprint(obj), want) {
 			t.Errorf("%s: el error no dice qué hacer: %v", body, obj)
@@ -191,5 +191,28 @@ func TestIssueSplitAPI(t *testing.T) {
 	}
 	if code, obj, _ := f.send("POST", src+"/issues/3/plan", maint, tasks); code != 422 {
 		t.Fatalf("un cerrado no se reparte: %d %v", code, obj)
+	}
+}
+
+// Un agente deja apuntado en su plan lo que pide cada tarea: al meterla una persona en la cola, entra con ello.
+func TestIssuePlanHintsAPI(t *testing.T) {
+	f := setup(t)
+	f.withIssues()
+	f.projectRole(t, f.priv, f.bot, "contributor")
+	ana := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectComment, authz.ProjectLand)
+	bot := f.token(t, f.bot, f.ana, authz.ProjectRead, authz.ProjectComment, authz.ProjectLand)
+	const src = "/api/v1/projects/acme/cerrado"
+	if code, obj, _ := f.send("POST", src+"/issues/plan", bot, `{"title":"Plan","tasks":[{"id":"a","title":"Uno","folders":["docs"],"size":"grande"}]}`); code != 201 {
+		t.Fatalf("plan: %d %v", code, obj)
+	}
+	if code, obj, _ := f.send("POST", src+"/issues/bulk", ana, `{"plan":1,"action":"queue"}`); code != 200 || len(obj["done"].([]any)) != 1 {
+		t.Fatalf("encolar: %d %v", code, obj)
+	}
+	code, _, list := f.send("GET", src+"/queue", ana, "")
+	if code != 200 || len(list) != 1 {
+		t.Fatalf("cola: %d %v", code, list)
+	}
+	if first, _ := list[0].(map[string]any); first["size"] != "grande" || fmt.Sprint(first["folders"]) != "[docs]" {
+		t.Fatalf("sin lo apuntado: %v", first)
 	}
 }

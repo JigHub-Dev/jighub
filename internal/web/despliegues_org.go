@@ -6,16 +6,9 @@ import (
 	"net/http"
 
 	"jighub/internal/accounts"
-	"jighub/internal/deployments"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vcodigo"
 )
-
-// OrgEnvsVM es la página de entornos de la organización.
-type OrgEnvsVM struct {
-	OrgVM
-	List      []deployments.OrgEnvironment
-	Truncated bool
-}
 
 func (s *Server) orgEnvironments(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	org, role, ok := s.loadOrg(w, r, c)
@@ -38,5 +31,5 @@ func (s *Server) orgEnvironments(w http.ResponseWriter, r *http.Request, u store
 		s.depBroken(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, orgEnvsView(OrgEnvsVM{OrgVM: s.orgBase(w, r, u, c, org, role, "proyectos", "Entornos"), List: list, Truncated: truncated}))
+	s.render(w, r, http.StatusOK, vcodigo.OrgEnvsView(vcodigo.OrgEnvsVM{OrgVM: s.orgBase(w, r, u, c, org, role, "proyectos", "Entornos"), List: list, Truncated: truncated}))
 }

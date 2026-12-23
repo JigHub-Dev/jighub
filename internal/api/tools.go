@@ -29,7 +29,9 @@ type Tools struct {
 	Webhooks *webhooks.Service
 	Deps     *deps.Service // dependencias.go
 	TaskRuns *tasks.Runs   // tareas.go; nil: esas rutas contestan 503
-	Sizes    ProjectSizes  // espacio.go; nil: esas rutas contestan 503
+	// JigAgent dice si jigd corta al momento lo ya firmado; sin eso «jh jig» está apagado (subida.go). nil: apagado.
+	JigAgent func(ctx context.Context) bool
+	Sizes    ProjectSizes // espacio.go; nil: esas rutas contestan 503
 	// SearchDB es la base del índice de texto (busqueda_codigo.go). nil: esa ruta contesta 503.
 	SearchDB codesearch.DB
 	// Analysis guarda los informes SARIF y de cobertura (analisis.go); AnalysisPerHour, cuántos envíos admite cada proyecto

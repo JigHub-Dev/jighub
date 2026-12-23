@@ -29,6 +29,8 @@ type moveIn struct {
 	Motive          string `json:"motive,omitempty"`
 	Notes           string `json:"notes,omitempty"`
 	AllowMassDelete bool   `json:"allow_mass_delete,omitempty"`
+	// Replace: como en /commits.
+	Replace []string `json:"replace,omitempty"`
 	// DryRun solo dice qué cambiaría: no escribe.
 	DryRun bool `json:"dry_run,omitempty"`
 }
@@ -36,7 +38,6 @@ type moveIn struct {
 // moveOut es lo de un envío y, con `dry_run`, lo que cambiaría.
 type moveOut struct {
 	commitOut
-	DryRun  bool                 `json:"dry_run,omitempty"`
 	Changes []escritura.MoveStep `json:"changes,omitempty"`
 }
 
@@ -98,7 +99,7 @@ func (a *API) movePaths(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	if in.DryRun {
-		_ = json.NewEncoder(w).Encode(moveOut{commitOut: commitOut{BaseTx: plan.Tip, Files: len(plan.Steps)}, DryRun: true, Changes: plan.Steps})
+		_ = json.NewEncoder(w).Encode(moveOut{commitOut: commitOut{BaseTx: plan.Tip, Files: len(plan.Steps), DryRun: true}, Changes: plan.Steps})
 		return
 	}
 	// Lo que se escribe pasa por memoria: se aparta antes de leerlo (lo que se elimina no se lee).
@@ -115,7 +116,7 @@ func (a *API) movePaths(w http.ResponseWriter, r *http.Request, c caller) {
 		motive = modeMotive(from, *in.Executable)
 	}
 	out := commitFor(plan.Tip, motive, changes...)
-	out.Notes, out.AllowSecrets, out.AllowMassDelete = in.Notes, moved, in.AllowMassDelete
+	out.Notes, out.AllowSecrets, out.AllowMassDelete, out.Replace = in.Notes, moved, in.AllowMassDelete, in.Replace
 	a.commitBuilt(w, r, c, out)
 }
 

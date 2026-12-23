@@ -1,0 +1,33 @@
+package vrevision
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+// inboxWaitingList son las propuestas que se unirán solas (paramirar_esperando.go).
+templ inboxWaitingList(rows []InboxWaiting) {
+	if len(rows) > 0 {
+		<section class="bandeja-pospuestos bandeja-esperando" aria-labelledby="esperando-t">
+			<h2 id="esperando-t">
+				@ui.Icon("clock")
+				<span>Se unirán solas</span>
+				<span class="filtro-cuenta">{ strconv.Itoa(len(rows)) }</span>
+			</h2>
+			<ul class="bandeja-lista" role="list">
+				for _, row := range rows {
+					<li>
+						<a class="bandeja-fila" href={ templ.SafeURL(row.Href) }>
+							@ui.Icon("git-compare")
+							<span class="bandeja-texto">
+								<span>{ row.Title }</span>
+								<span class="mut">{ inboxWaitingMeta(row) }</span>
+							</span>
+						</a>
+					</li>
+				}
+			</ul>
+		</section>
+	}
+}

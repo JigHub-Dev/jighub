@@ -17,6 +17,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 	"jighub/internal/store"
 )
 
@@ -197,7 +198,7 @@ func (a *API) whyRed(w http.ResponseWriter, r *http.Request, c caller) {
 			out.Suspects = append(out.Suspects, a.whyChange(ctx, p, tx))
 		}
 		if rs := in.Responsible; rs != nil {
-			out.Culprit = &whyChangeJSON{Tx: rs.Tx, Agent: rs.Agent, Motive: rs.Motive}
+			out.Culprit = &whyChangeJSON{Tx: rs.Tx, Agent: rs.Agent, Motive: mensaje.Titulo(rs.Motive)}
 		}
 		out.Tests, out.TestsTotal = a.whyTests(ctx, p, *in)
 		newest := slices.Clone(in.Suspects)
@@ -264,7 +265,7 @@ func (a *API) whyOneRun(w http.ResponseWriter, r *http.Request, p store.Project,
 func (a *API) whyChange(ctx context.Context, p store.Project, tx uint64) whyChangeJSON {
 	x := whyChangeJSON{Tx: tx}
 	if rec, err := a.d.Q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(tx)}); err == nil {
-		x.Agent, x.Motive = rec.Agent, rec.Motive
+		x.Agent, x.Motive = rec.Agent, mensaje.Titulo(rec.Motive)
 	}
 	return x
 }

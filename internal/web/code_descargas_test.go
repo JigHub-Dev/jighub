@@ -504,7 +504,7 @@ func TestDescargasLimitesYPuestos(t *testing.T) {
 	if w := e.get(t, "/equipo/jig/descargar/@2.tar.gz"); w.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("más de 1 MiB: %d", w.Code)
 	} else {
-		mustContain(t, "413 por bytes", body(w), "demasiado grande", "1.0 MB")
+		mustContain(t, "413 por bytes", body(w), "demasiado grande", "1,0 MB")
 	}
 	if w := e.get(t, "/equipo/jig/descargar/@2.tar.gz?ruta=docs"); w.Code != 200 {
 		t.Errorf("docs cabe: %d", w.Code)

@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -12,7 +13,7 @@ func init() {
 }
 
 // propUndo abre una propuesta que deshace una ya unida (proposals.ProposeRevert) y lleva a ella.
-func (s *Server) propUndo(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propUndo(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return

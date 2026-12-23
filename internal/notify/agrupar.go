@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"jighub/internal/avisoref"
 )
 
 // Para que decenas de agentes no inunden a una persona (docs/NOTIFICACIONES.md, «Con muchos agentes»): lo repetido se junta en una
@@ -136,7 +138,7 @@ func groupOf(base string, k groupKey, m []entry) entry {
 	for _, e := range first[:min(len(first), groupShown)] {
 		lines = append(lines, "- "+e.title)
 		if e.link != "" {
-			lines = append(lines, "  "+e.link)
+			lines = append(lines, "  "+avisoref.Marked(e.link))
 		}
 	}
 	if rest := len(m) - groupShown; rest > 0 {

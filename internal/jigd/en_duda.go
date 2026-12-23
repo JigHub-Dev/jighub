@@ -38,7 +38,7 @@ func (c *Client) Forget() {
 // holds rechaza lo que toque un proyecto en duda. Es ErrUnavailable y no Forbidden: hay trabajos que dan este por definitivo.
 func (c *Client) holds(op, project string, args map[string]any) error {
 	held := c.held.Load()
-	if held == nil || !(*held)[project] || op == "project_info" {
+	if held == nil || !(*held)[project] || op == "project_info" || op == "token_revoke" {
 		return nil
 	}
 	if public, _ := args["public"].(bool); op == "project_access" && !public {

@@ -13,33 +13,14 @@ import (
 	"jighub/internal/live"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
-
-// IssueLiveVM es el panel vivo de la ficha de un issue: qué carpeta lo trabaja, los últimos lands de sus agentes, lo que espera
-// @verde y los reparos abiertos. Es un fragmento que la ficha vuelve a pedir cada pocos segundos (livePoller, como Enjambre).
-type IssueLiveVM struct {
-	Base   string // /org/proyecto/issues/N
-	Proj   string // /org/proyecto
-	Number int
-	Open   bool
-	Poll   bool // la ficha lo sondea (issue abierto y quien mira es miembro conectado)
-	Live   issues.Live
-	Briefs []AgentBrief // el encargo de cada agente asignado, mientras nadie lo trabaja
-}
-
-// AgentBrief es el texto que se copia al encargo de un agente y lo que se avisa junto al botón.
-type AgentBrief struct {
-	Agent string
-	issues.Encargo
-	Outsider bool // quien abrió el issue no es miembro del proyecto
-	// Written es el texto tal como está escrito, ya escapado y con lo invisible marcado. Solo si el encargo quitó algo.
-	Written string
-}
 
 // liveOfIssue calcula el estado vivo. Un anónimo no ve carpetas, tareas ni reparos (decisión 7 de COMUNIDAD §3): sin cuenta el
 // panel queda vacío y no se sondea.
-func (s *Server) liveOfIssue(ctx context.Context, ref ProjectRef, u *store.User, i issues.Issue, lands []issues.LandLink) IssueLiveVM {
-	vm := IssueLiveVM{Base: issueBase(ref, i.Number), Proj: ref.Base(), Number: i.Number, Open: i.Open()}
+func (s *Server) liveOfIssue(ctx context.Context, ref vbase.ProjectRef, u *store.User, i issues.Issue, lands []issues.LandLink) vbase.IssueLiveVM {
+	vm := vbase.IssueLiveVM{Base: vbase.IssueBase(ref, i.Number), Proj: ref.Base(), Number: i.Number, Open: i.Open()}
 	if !i.Open() || !s.isMember(ctx, ref.Project, u) {
 		return vm
 	}
@@ -54,7 +35,7 @@ func (s *Server) liveOfIssue(ctx context.Context, ref ProjectRef, u *store.User,
 	return vm
 }
 
-func (s *Server) agentBriefs(ctx context.Context, ref ProjectRef, i issues.Issue, l issues.Live, pruebas jigd.Pruebas) []AgentBrief {
+func (s *Server) agentBriefs(ctx context.Context, ref vbase.ProjectRef, i issues.Issue, l issues.Live, pruebas jigd.Pruebas) []vbase.AgentBrief {
 	if !s.jigFolders() || !l.Idle() {
 		return nil
 	}
@@ -63,7 +44,7 @@ func (s *Server) agentBriefs(ctx context.Context, ref ProjectRef, i issues.Issue
 		slog.WarnContext(ctx, "no se pudo leer la descripción para el encargo", "error", err)
 		return nil
 	}
-	url := strings.TrimSuffix(s.cfg.BaseURL, "/") + issueBase(ref, i.Number)
+	url := strings.TrimSuffix(s.cfg.BaseURL, "/") + vbase.IssueBase(ref, i.Number)
 	// La descripción la escribe quien abrió el issue o un miembro: basta mirar al autor. Sin cuenta (importado) no es miembro.
 	outsider := true
 	if i.AuthorID != nil {
@@ -71,10 +52,10 @@ func (s *Server) agentBriefs(ctx context.Context, ref ProjectRef, i issues.Issue
 			outsider = !s.isMember(ctx, ref.Project, &author)
 		}
 	}
-	out := make([]AgentBrief, len(l.Agents))
+	out := make([]vbase.AgentBrief, len(l.Agents))
 	for k, a := range l.Agents {
 		e := issues.Brief(ctx, a, ref.Project.JigdProject, url, i, desc.Raw, pruebas)
-		out[k] = AgentBrief{Agent: a, Encargo: e, Outsider: outsider}
+		out[k] = vbase.AgentBrief{Agent: a, Encargo: e, Outsider: outsider}
 		if e.HiddenBody || e.HiddenOther {
 			out[k].Written = md.MarkHidden("Agente: " + a + "\nAutor: " + i.Author.Name + "\nTítulo: " + i.Title + "\n\n" + desc.Raw)
 		}
@@ -84,7 +65,7 @@ func (s *Server) agentBriefs(ctx context.Context, ref ProjectRef, i issues.Issue
 
 // issueLive es el flujo SSE de la ficha: su conversación y, para quien tiene cuenta y por tanto ve «Trabajo en curso», lo que ese
 // panel pinta (carpetas, lands, @verde y reparos). La pestaña abre un solo flujo, el de la ficha: el panel se refresca por él.
-func (s *Server) issueLive(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) issueLive(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	n, ok := issueNum(r)
 	if !ok {
 		s.notFound(w, r)
@@ -112,7 +93,7 @@ func (s *Server) issueLive(w http.ResponseWriter, r *http.Request, ref ProjectRe
 }
 
 // issueLiveFragment es lo que sondea la ficha: solo el panel.
-func (s *Server) issueLiveFragment(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) issueLiveFragment(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	n, ok := issueNum(r)
 	if !ok {
 		s.notFound(w, r)
@@ -130,5 +111,5 @@ func (s *Server) issueLiveFragment(w http.ResponseWriter, r *http.Request, ref P
 		return
 	}
 	s.touch(ref)
-	s.render(w, r, http.StatusOK, issueLivePanel(s.liveOfIssue(ctx, ref, u, i, lands)))
+	s.render(w, r, http.StatusOK, vtrabajo.IssueLivePanel(s.liveOfIssue(ctx, ref, u, i, lands)))
 }

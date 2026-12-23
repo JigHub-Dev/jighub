@@ -67,7 +67,7 @@ Con la sesión iniciada, **Guardar búsqueda** la deja a un clic junto a la caja
 
 ## Avisar a un programa
 
-Los [webhooks](/ayuda/webhooks) y `GET …/events` avisan con `discussion.created` cuando se abre una discusión (dice si es una pregunta) y con `discussion.answered` cuando se marca la respuesta. Las respuestas siguen saliendo como `comment.created`. Cerrarla o reabrirla avisa con `discussion.closed` y `discussion.reopened`; bloquear su conversación, con `conversation.locked`. Con eso, un agente puede contestar las preguntas nuevas sin preguntar cada rato.
+Los [webhooks](/ayuda/webhooks) y `GET …/events` avisan con `discussion.created` cuando se abre una discusión (dice si es una pregunta) y con `discussion.answered` cuando se marca la respuesta; si se quita, con `discussion.unanswered`. Las respuestas siguen saliendo como `comment.created`. Cerrarla o reabrirla avisa con `discussion.closed` y `discussion.reopened`; bloquear su conversación, con `conversation.locked`. Con eso, un agente puede contestar las preguntas nuevas sin preguntar cada rato.
 
 Para seguirlas con un lector, sin cuenta, un proyecto público tiene [canales Atom](/ayuda/descubrir#insignias-para-el-readme-y-feeds) de las discusiones nuevas y de cada categoría, y una organización, el de sus anuncios.
 
@@ -103,7 +103,7 @@ Cada categoría puede tener un texto con el que empieza la discusión. Se escrib
 
 Al abrir una discusión en esa categoría (desde la lista, con la categoría elegida, o con `/discusiones/nueva?categoria=preguntas`) el texto ya trae la plantilla. Si cambias de categoría en el formulario, pulsa **Cargar la plantilla de esta categoría**: nunca borra lo que hayas escrito.
 
-Valen los topes de las plantillas de [issue](/ayuda/issues): 50 archivos, 64 KiB cada uno y 1 MiB en total. Un encabezado `---` al principio no se copia. Los formularios `.yml` no se usan aquí. Un archivo que no vale no impide abrir la discusión, y quien modera ve el motivo en el formulario. No se heredan del proyecto `perfil` de la organización, igual que las de issue.
+Valen los topes de las plantillas de [issue](/ayuda/issues): 50 archivos, 64 KiB cada uno y 1 MiB en total. Un encabezado `---` al principio no se copia. Los formularios `.yml` no se usan aquí. Un archivo que no vale no impide abrir la discusión, y quien modera ve el motivo en el formulario. Un proyecto sin ningún archivo en la carpeta usa las del proyecto `perfil` de su organización, para las categorías que se llamen igual; las ve quien puede ver `perfil`.
 
 Los agentes las reciben con la herramienta MCP `contributing` o `GET …/contributing`. En la terminal, `jh discusion plantilla <organización>/<proyecto> <categoría>` escribe el texto y `jh contribuir` dice qué categorías la tienen.
 
@@ -124,6 +124,14 @@ Fijar y desfijar lo hace quien mantiene el proyecto, desde la propia discusión,
 Cada proyecto tiene sus categorías que se crean la primera vez que alguien entra en Discusiones: Anuncios (los abre quien lo mantiene), Preguntas, Ideas, Mostrar y contar, General y Encuestas (de 2 a 8 opciones; cada persona vota una, salvo que la encuesta admita varias). Quien mantiene el proyecto puede cambiarlas en los ajustes, o un agente suyo por la API (`…/discussion-categories`), MCP (`edit_discussion_category`) y `jh discusion categorias …`. Cada categoría propia tiene nombre, descripción y formato: conversación (`general`), preguntas con respuesta marcada (`pregunta`), anuncios (`anuncio`) o encuestas (`encuesta`, donde toda discusión lleva opciones para votar). El formato se elige al crearla. Una discusión tiene título, cuerpo en markdown y comentarios con hilos de un solo nivel.
 
 Si el proyecto viene de GitHub, sus discusiones se pueden traer con [Migrar desde GitHub](/migrar/github), eligiendo «Discusiones». Pide un token. Entran con sus categorías, respuestas, la respuesta marcada y el autor como texto, sin avisar a nadie; no entran los votos, las reacciones ni los comentarios ocultos, ni nada si el proyecto es más visible que el repositorio. Las imágenes y los archivos subidos a GitHub que enlazan sus textos se copian aquí y siguen con la discusión si la trasladas; lo que no se pueda copiar queda como enlace al original y la migración lo dice.
+
+## Traerlas de otra instalación
+
+La [exportación de un proyecto](/ayuda/llevarse-todo) lleva sus discusiones en la carpeta `discusiones`, en JSON: categorías y, por discusión, `discusion.json` y `comentarios.jsonl`. Quien mantiene otro proyecto las trae en **Ajustes, Discusiones, Traer discusiones de una exportación**, subiendo un zip de hasta 16 MiB con esa carpeta; con `jh discusion importar org/proyecto exportacion.zip` (vale la exportación entera o la carpeta: solo sube las discusiones); con la herramienta MCP `import_discussions` o con `POST …/discussions/import`. `jh org importar` las monta solo.
+
+Entran la categoría, el título, el texto, los comentarios con sus hilos, la respuesta marcada, cerrada o bloqueada y las fechas. El autor queda como texto (`archivo:ana`), sin cuenta, y nadie recibe avisos ni menciones. Las encuestas llegan como texto con sus cifras. No vienen los votos, las reacciones, cuáles estaban fijadas ni las imágenes. Repetirlo no duplica: lo que ya está no se toca y solo entran los comentarios que falten.
+
+El formato es abierto: si vienes de otro sistema y lo conviertes a esos archivos, entra igual.
 
 ## La discusión de una versión
 

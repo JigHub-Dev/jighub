@@ -1,0 +1,345 @@
+package vbase
+
+import (
+	"context"
+	"strconv"
+	"jighub/internal/releases"
+	"jighub/internal/web/ui"
+)
+
+// projectHead es la primera fila de Inicio: el proyecto y, sin peso, lo social (en móvil, plegado en un botón).
+templ ProjectHead(vm HomeVM) {
+	<header class="cod-cab">
+		<div class="cod-nombre">
+			if vm.Image != "" {
+				<img class="cod-imagen" src={ vm.Image } alt="" width="48" height="32"/>
+			}
+			<h1>{ vm.Proj.Project.Name }</h1>
+			@NameMark(vm.Proj.Project.Name)
+			<span class="cod-vis">{ VisLabel(ctx, vm.Proj.Project.Visibility, vm.Proj.Project.JigdProject) }</span>
+		</div>
+		<div class="cod-herr">
+			if vm.Clone != "" {
+				@CloneMenu(vm.Clone)
+			}
+			if len(vm.Index) > 0 {
+				<details class="menu-mas inicio-indice">
+					<summary class="btn btn-pequeno btn-fantasma">
+						@ui.Icon("list")
+						<span>Índice</span>
+					</summary>
+					<div class="menu-mas-cuerpo">
+						for _, h := range vm.Index {
+							<a href={ templ.SafeURL("#" + h.ID) } hx-boost="false">{ h.Text }</a>
+						}
+					</div>
+				</details>
+			}
+			if vm.EditHref != "" {
+				<a class="btn btn-pequeno btn-fantasma inicio-editar" href={ templ.SafeURL(vm.EditHref) } title="Editar el README">
+					@ui.Icon("pencil")
+					<span>Editar</span>
+				</a>
+			}
+			if vm.Social != nil && !vm.Social.LoggedIn {
+				<span class="cod-vis">{ PluralMiles(vm.Social.Stars, "estrella", "estrellas") }</span>
+			}
+			if vm.Social != nil && vm.Social.hasActions(ctx) {
+				<section class="cod-social" aria-label="Portada del proyecto">
+					@socialActions(*vm.Social)
+				</section>
+				<details class="menu-mas cod-social-plegado">
+					<summary class="btn btn-pequeno" aria-label={ vm.Social.actionsLabel() }>
+						@ui.Icon("star")
+						@ui.Icon("chevron-down")
+					</summary>
+					<div class="menu-mas-cuerpo">
+						<div class="cod-social-movil">
+							@socialActions(*vm.Social)
+						</div>
+					</div>
+				</details>
+			}
+		</div>
+		if vm.Proj.Project.Description != "" {
+			<p class="cod-desc">{ vm.Proj.Project.Description }</p>
+		}
+		if vm.Social != nil && vm.Social.Origin != nil {
+			@socialOrigin(vm.Social.Origin)
+			@OriginAheadLine(vm.Social.Origin)
+		}
+	</header>
+}
+
+templ socialOrigin(o *OriginVM) {
+	<p class="cod-origen">
+		@ui.Icon("git-fork")
+		<span>
+			Derivado de
+			if o.Href != "" {
+				<a href={ templ.SafeURL(o.Href) }>{ o.Title }</a>
+			} else {
+				<b>un proyecto que no está a la vista</b>
+			}
+			<span>{ OriginTail(o) }</span>
+			if o.CompareHref != "" {
+				<a href={ templ.SafeURL(o.CompareHref) }>Comparar con el original</a>
+			}
+		</span>
+	</p>
+}
+
+templ OriginAheadLine(o *OriginVM) {
+	if o.Ahead > 0 {
+		<p class="cod-aldia">
+			<span>{ aheadText(o.Ahead) }</span>
+			if o.PullHref != "" {
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Traer lo nuevo", Href: o.PullHref, Icon: "git-fork"})
+			}
+		</p>
+	}
+}
+
+// socialActions son Destacar, Observar y Derivar.
+// hasActions dice si queda algo que ofrecer: sin cuenta, solo patrocinar o el aviso de que el código está cerrado.
+func (v SocialVM) hasActions(ctx context.Context) bool {
+	return v.LoggedIn || v.SponsorHref != "" || CodeClosed(ctx)
+}
+
+func (v SocialVM) actionsLabel() string {
+	if v.LoggedIn {
+		return "Destacar, observar y derivar"
+	}
+	return "Acciones del proyecto"
+}
+
+templ socialActions(v SocialVM) {
+	if v.LoggedIn {
+		<form method="post" action={ templ.SafeURL(v.Ref.Base() + "/estrella") }>
+			<input type="hidden" name="volver" value={ v.Back }/>
+			if v.Starred {
+				<input type="hidden" name="accion" value="quitar"/>
+				<button type="submit" class="btn btn-pequeno btn-fantasma btn-estrella" aria-pressed="true" title="Quitar la estrella">
+					@ui.Icon("star")
+					<span>Destacado</span>
+					<span class="btn-cuenta">{ ItoaC(v.Stars) }</span>
+				</button>
+			} else {
+				<button type="submit" class="btn btn-pequeno btn-fantasma" aria-pressed="false">
+					@ui.Icon("star")
+					<span>Destacar</span>
+					<span class="btn-cuenta">{ ItoaC(v.Stars) }</span>
+				</button>
+			}
+		</form>
+		<details class="menu-mas">
+			<summary class="btn btn-pequeno btn-fantasma">
+				@ui.Icon("eye")
+				<span>{ watchLabel(v.Watch) }</span>
+				<span class="btn-cuenta">{ ItoaC(v.Watchers) }</span>
+			</summary>
+			<div class="menu-mas-cuerpo menu-observar">
+				@watchOption(v, "excepciones", "Solo lo importante", "Menciones, incidentes, reversiones y aprobaciones. Lo normal.")
+				@watchOption(v, "todo", "Todo", "Además, un resumen por tarea de lo que hacen los agentes.")
+				@watchOption(v, "silencio", "Nada", "Sin resúmenes ni incidentes ajenos. Siguen las menciones y lo que te toca decidir o responder.")
+				if v.Watch != "" {
+					@watchOption(v, "dejar", "Dejar de observar", "")
+				}
+			</div>
+		</details>
+		if v.CanAsk {
+			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Pedir acceso", Small: true, Href: v.Ref.Base() + "/pedir-acceso"})
+		}
+		if v.CanLeave {
+			<form method="post" action={ templ.SafeURL(v.Ref.Base() + "/dejar") }>
+				@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Dejar el proyecto", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Dejar este proyecto? Pierdes el acceso que te dieron a tu nombre. Lo que hiciste se queda; para volver te lo tienen que dar otra vez."}})
+			</form>
+		}
+	}
+	if CodeClosed(ctx) {
+		@ClosedNote()
+	} else if v.LoggedIn {
+		<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(v.Ref.Base() + "/derivar") }>
+			@ui.Icon("git-fork")
+			<span>Derivar</span>
+			<span class="btn-cuenta">{ ItoaC(v.Forks) }</span>
+		</a>
+	}
+	if v.SponsorHref != "" {
+		@sponsorButton(v.SponsorHref, "Patrocinar")
+	}
+}
+
+// CodeHealth es el estado de las pruebas junto al selector.
+type CodeHealth struct {
+	Base       string
+	Kind       string // ok | peligro | neutro
+	Head       string
+	Green      uint64
+	Unverified int
+	Verifying  bool
+	Personas   bool // la línea de «Acerca de» en Inicio: sin @N, dicho como lo diría una persona
+}
+
+// codeStatus es texto, no una caja. Se refresca en vivo; «Reconectando…» solo sale si el flujo se cae.
+templ CodeStatus(h CodeHealth) {
+	<div class="cod-estado" id="franja-estado" { ui.LiveAttrs(ui.StatusProps{PollURL: h.Base + "/estado?vista=" + h.vista(), Events: h.Base + "/eventos"})... }>
+		<a class={ "cod-salud", "salud-" + h.Kind } href={ templ.SafeURL(h.Base + "/verificacion") }>
+			switch h.Kind {
+				case "ok":
+					@ui.Icon("circle-check")
+				case "peligro":
+					@ui.Icon("circle-x")
+				default:
+					@ui.Icon("circle-dashed")
+			}
+			<span class="cod-salud-t">{ h.Title() }</span>
+			if h.Green > 0 && !h.Personas {
+				<span>{ greenWord(h.Kind) }<span class="mono">{ At(h.Green) }</span></span>
+			}
+			if h.Verifying {
+				if h.Personas {
+					<span class="cod-salud-sub">Probando ahora</span>
+				} else {
+					<span>· probando ahora</span>
+				}
+			} else if h.Unverified > 0 {
+				if h.Personas {
+					<span class="cod-salud-sub">{ Plural(h.Unverified, "cambio sin probar", "cambios sin probar") }</span>
+				} else {
+					<span>· { strconv.Itoa(h.Unverified) } sin probar</span>
+				}
+			}
+		</a>
+		@ui.LiveState()
+	</div>
+}
+
+func (h CodeHealth) vista() string {
+	if h.Personas {
+		return "inicio"
+	}
+	return "codigo"
+}
+
+// title es el titular del estado; en Inicio se escribe sin jerga.
+func (h CodeHealth) Title() string {
+	if h.Personas {
+		switch h.Head {
+		case "En rojo":
+			return "Pruebas en rojo"
+		case "Verde":
+			return "Pruebas en verde"
+		}
+	}
+	return h.Head
+}
+
+func greenWord(kind string) string {
+	if kind == "ok" {
+		return " "
+	}
+	return "· último verde "
+}
+
+// acercaExtra son las secciones de «Acerca de» que vienen de la comunidad y de las versiones.
+templ AcercaExtra(v *SocialVM, h *HomeExtra) {
+	if h != nil && len(h.Envs) > 0 {
+		<section class="acerca-b" aria-labelledby="acerca-ent">
+			<h3 id="acerca-ent"><a href={ templ.SafeURL(h.Base + "/entornos") }>Entornos</a></h3>
+			<ul class="acerca-entornos" role="list">
+				for _, e := range h.Envs {
+					<li>
+						<a href={ templ.SafeURL(h.Base + "/entornos/" + e.Name) }>{ e.Name }</a>
+						if e.Tx > 0 {
+							<a class="mono" href={ templ.SafeURL(TxHref(h.Base, e.Tx)) }>{ Txs(e.Tx) }</a>
+							@ui.TimeEl(e.At)
+							if e.Behind > 0 {
+								<a class="mut" href={ templ.SafeURL(h.Base + "/entornos/" + e.Name + "/subida") }>{ EnvCount(e.Behind, "falta 1", "faltan %d") }</a>
+							}
+						} else {
+							<span class="mut">sin despliegues</span>
+						}
+						if e.Failed {
+							@ui.PillIcon("peligro", "x", "Falló el último")
+						}
+					</li>
+				}
+			</ul>
+		</section>
+	}
+	if h != nil && h.Latest != nil {
+		<section class="acerca-b" aria-labelledby="acerca-ver">
+			<h3 id="acerca-ver">Última versión</h3>
+			<p>
+				<a class="acerca-chip" href={ templ.SafeURL(h.Base + "/versiones/" + h.Latest.Tag) }>
+					@ui.Icon("tag")
+					<span class="mono">{ h.Latest.Tag }</span>
+				</a>
+				@ui.TimeEl(h.Latest.Published)
+			</p>
+			if len(h.Files) > 0 {
+				<p class="acerca-descargas">
+					for _, a := range h.Files {
+						@releaseDownload(h.Base, h.Latest.Tag, a)
+					}
+				</p>
+			}
+		</section>
+	}
+	if v != nil {
+		<section class="acerca-b" aria-label="Más del proyecto">
+			@topicChips(v.Topics)
+			<ul class="acerca-enlaces" role="list">
+				if v.Homepage != "" {
+					<li>@ui.Icon("globe")<a href={ templ.SafeURL(v.Homepage) } rel="noopener noreferrer nofollow">{ v.Homepage }</a></li>
+				}
+				<li>@ui.Icon("book-open")<a href={ templ.SafeURL(v.Ref.Base() + "/contribuir") }>Cómo contribuir</a></li>
+				if v.Citation {
+					<li>@ui.Icon("book-open")<a href={ templ.SafeURL(v.Ref.Base() + "/citar") }>Cómo citar</a></li>
+				}
+				for _, f := range v.Files {
+					if communityLink(f) {
+						<li>@ui.Icon("book-open")<a href={ templ.SafeURL(f.Href) }>{ f.Label }</a></li>
+					}
+				}
+			</ul>
+		</section>
+		if len(v.Similar) > 0 {
+			<section class="acerca-b" aria-labelledby="parecidos-t">
+				<h3 id="parecidos-t">Proyectos parecidos</h3>
+				<ul class="acerca-enlaces" role="list">
+					for _, x := range v.Similar {
+						<li><a href={ templ.SafeURL("/" + x.OrgSlug + "/" + x.ProjectSlug) } title={ x.Description }>{ ui.FullName(x.OrgSlug, x.ProjectSlug) }</a></li>
+					}
+				</ul>
+			</section>
+		}
+	}
+}
+
+templ releaseDownload(base, tag string, a releases.Asset) {
+	<a href={ templ.SafeURL(RelAssetHref(base+"/versiones", tag, a.Name)) } hx-boost="false" aria-label={ "Descargar " + tag + " como " + a.Format }>
+		@ui.Icon("arrow-down")
+		<span>{ a.Format }</span>
+	</a>
+}
+
+func communityLink(f CFileVM) bool { return f.Present && f.Key != "readme" && f.Key != "licencia" }
+
+// CloneMenu es el botón «Clonar» de un proyecto que se puede copiar sin cuenta: en Inicio y en Código.
+templ CloneMenu(command string) {
+	<details class="menu-mas menu-descarga">
+		<summary class="btn">
+			@ui.Icon("copy")
+			<span>Clonar</span>
+			@ui.Icon("chevron-down")
+		</summary>
+		<div class="menu-mas-cuerpo">
+			<p class="menu-descarga-t">Cópialo a tu máquina con jig, sin cuenta.</p>
+			<p class="menu-descarga-t mono">{ command }</p>
+			<button type="button" class="opcion-menu" data-copiar={ command } data-copiado="Orden copiada">Copiar la orden</button>
+			<a href="/ayuda/clonar-sin-cuenta">Cómo instalar jig y clonar</a>
+		</div>
+	</details>
+}

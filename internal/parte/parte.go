@@ -19,6 +19,7 @@ import (
 	"jighub/internal/incidentes"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 	"jighub/internal/prevision"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
@@ -535,14 +536,14 @@ func (g *one) trunk() error {
 		return err
 	}
 	for _, c := range changes {
-		g.out.Landed = append(g.out.Landed, Change{Tx: uint64(c.Tx), Agent: c.Agent, Motive: Line(c.Motive), At: c.LandedAt.Time})
+		g.out.Landed = append(g.out.Landed, Change{Tx: uint64(c.Tx), Agent: c.Agent, Motive: Line(mensaje.Titulo(c.Motive)), At: c.LandedAt.Time})
 	}
 	reverts, err := g.Q.ReportReverts(g.ctx, store.ReportRevertsParams{ProjectID: g.p.ID, Since: since, Until: until, MaxRows: maxReverts})
 	if err != nil {
 		return err
 	}
 	for _, x := range reverts {
-		rv := Revert{Tx: uint64(x.Tx), OfTx: uint64(x.OfTx), Agent: x.Agent, Motive: Line(x.Motive), Why: Line(x.Why), At: x.LandedAt.Time}
+		rv := Revert{Tx: uint64(x.Tx), OfTx: uint64(x.OfTx), Agent: x.Agent, Motive: Line(mensaje.Titulo(x.Motive)), Why: Line(mensaje.Titulo(x.Why)), At: x.LandedAt.Time}
 		for _, t := range g.reverts[rv.Tx] {
 			rv.Tests = append(rv.Tests, Line(t))
 		}

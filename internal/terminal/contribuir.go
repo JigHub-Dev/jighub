@@ -139,6 +139,7 @@ func (p *peticion) contribuir() error {
 		} `json:"templates"`
 		DiscussionTemplates []struct {
 			Category string `json:"category"`
+			From     string `json:"from"`
 		} `json:"discussion_templates"`
 		FirstTime bool   `json:"first_time"`
 		Route     string `json:"route"`
@@ -238,7 +239,11 @@ func (p *peticion) contribuir() error {
 			p.di("  Su texto, para rellenarlo: %s propuesta plantilla %s --plantilla %s", terminalid.Nombre, linea(p.args[0]), linea(t.Template))
 		}
 		for _, t := range c.DiscussionTemplates {
-			p.di("Plantilla de discusión de «%s»: %s discusion plantilla %s %s", linea(t.Category), terminalid.Nombre, linea(p.args[0]), linea(t.Category))
+			heredada := ""
+			if t.From != "" {
+				heredada = " (de " + linea(t.From) + ")"
+			}
+			p.di("Plantilla de discusión de «%s»%s: %s discusion plantilla %s %s", linea(t.Category), heredada, terminalid.Nombre, linea(p.args[0]), linea(t.Category))
 		}
 	})
 }

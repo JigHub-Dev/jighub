@@ -11,6 +11,8 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 func init() {
@@ -19,25 +21,16 @@ func init() {
 		p.HandleFunc("GET "+b, s.project(s.noteSettingsPage))
 		p.HandleFunc("POST "+b, s.project(s.writer(authz.ProjectSettings, s.noteSettingsSave)))
 	})
-	auditLabels[audit.ReleaseNotesSettings] = "Cambió cómo se escriben las notas de versión"
-}
-
-// NoteSettingsVM es la pantalla.
-type NoteSettingsVM struct {
-	PS                ProjectSettingsVM
-	Sections, Exclude string   // lo escrito en los dos campos
-	Custom            bool     // las secciones son de este proyecto, no las de omisión
-	Labels            []string // las etiquetas del proyecto, para escribirlas bien
-	Alert             string
+	vbase.AuditLabels[audit.ReleaseNotesSettings] = "Cambió cómo se escriben las notas de versión"
 }
 
 // noteSettingsVM arma la pantalla con lo guardado. ok=false: ya respondió.
-func (s *Server) noteSettingsVM(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (NoteSettingsVM, bool) {
+func (s *Server) noteSettingsVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vrevision.NoteSettingsVM, bool) {
 	base, _, ok := s.settingsBase(w, r, ref, u, "notas", "Notas de versión")
 	if !ok {
-		return NoteSettingsVM{}, false
+		return vrevision.NoteSettingsVM{}, false
 	}
-	vm := NoteSettingsVM{PS: base}
+	vm := vrevision.NoteSettingsVM{PS: base}
 	rules, custom, err := s.rels.NoteRules(r.Context(), ref.Project.ID)
 	if err != nil {
 		s.logErr(r, err)
@@ -59,13 +52,13 @@ func (s *Server) noteSettingsVM(w http.ResponseWriter, r *http.Request, ref Proj
 	return vm, true
 }
 
-func (s *Server) noteSettingsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) noteSettingsPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if vm, ok := s.noteSettingsVM(w, r, ref, u); ok {
-		s.render(w, r, http.StatusOK, noteSettingsView(vm))
+		s.render(w, r, http.StatusOK, vrevision.NoteSettingsView(vm))
 	}
 }
 
-func (s *Server) noteSettingsSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) noteSettingsSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}
@@ -87,5 +80,5 @@ func (s *Server) noteSettingsSave(w http.ResponseWriter, r *http.Request, ref Pr
 	} else {
 		status, vm.Alert = http.StatusInternalServerError, ownFault(r.Context(), "No se guardó. Prueba otra vez en un momento.", err)
 	}
-	s.render(w, r, status, noteSettingsView(vm))
+	s.render(w, r, status, vrevision.NoteSettingsView(vm))
 }

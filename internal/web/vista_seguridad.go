@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 
 	"jighub/internal/authz"
@@ -19,6 +18,7 @@ import (
 	"jighub/internal/estadoseg"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -28,60 +28,8 @@ func init() {
 	})
 }
 
-// SecurityOverviewVM es el dato de la página de un proyecto.
-type SecurityOverviewVM struct {
-	Page
-	State estadoseg.ProjectSecurity
-}
-
-// OrgSecurityOverviewVM es el dato de la página de una organización.
-type OrgSecurityOverviewVM struct {
-	Page
-	Slug, Name string
-	Rows       []estadoseg.ProjectSecurity
-	Omitted    bool // hay más proyectos de los que se pintan; la descarga los lleva todos
-}
-
 func (s *Server) securityReader() estadoseg.Reader {
 	return estadoseg.Reader{Q: s.q, Secrets: s.claves != nil, Deps: s.deps, Analysis: s.analysis, Community: s.com}
-}
-
-// securityPolicyHref es el archivo de la política: en el proyecto de donde sale.
-func securityPolicyHref(project string, p estadoseg.SecurityPolicyFile) string {
-	return "/" + cmp.Or(p.From, project) + "/archivo/" + p.Path
-}
-
-// securityCountText escribe los abiertos de una fila: «3 (1 críticos, 2 altos)».
-func securityCountText(c estadoseg.SecurityCounts) string {
-	if c.Total == 0 {
-		return "0"
-	}
-	var parts []string
-	for _, x := range []struct {
-		n     int
-		label string
-	}{{c.Critical, "críticos"}, {c.High, "altos"}, {c.Medium, "medios"}, {c.Low, "bajos"}, {c.Unknown, "sin clasificar"}} {
-		if x.n > 0 {
-			parts = append(parts, strconv.Itoa(x.n)+" "+x.label)
-		}
-	}
-	return strconv.Itoa(c.Total) + " (" + strings.Join(parts, ", ") + ")"
-}
-
-// securityDepsText no da por bueno un cero de dependencias que aún no se leyeron.
-func securityDepsText(p estadoseg.ProjectSecurity) string {
-	if p.Checked != nil && !*p.Checked && p.Dependencies.Total == 0 {
-		return "Sin leer todavía"
-	}
-	return securityCountText(*p.Dependencies)
-}
-
-func securitySecretsText(n estadoseg.SecuritySecrets) string {
-	out := strconv.Itoa(n.Open) + " abiertas, " + strconv.Itoa(n.Held) + " retenidas"
-	if !n.Detecting {
-		out += " (búsqueda apagada)"
-	}
-	return out
 }
 
 // securityDownload manda el estado como archivo (`?format=csv|json`); con otro formato dice cuáles hay.
@@ -105,7 +53,7 @@ func (s *Server) securityDownload(w http.ResponseWriter, r *http.Request, format
 	}
 }
 
-func (s *Server) securityOverviewPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) securityOverviewPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := rls.WithOrg(r.Context(), ref.Org.ID)
 	w.Header().Set("Cache-Control", "private, no-store") // dice qué está sin arreglar
 	target := estadoseg.Target{ID: ref.Project.ID, Name: ref.Org.Slug + "/" + ref.Project.Slug,
@@ -123,8 +71,8 @@ func (s *Server) securityOverviewPage(w http.ResponseWriter, r *http.Request, re
 		s.securityDownload(w, r, format, ref.Org.Slug+"-"+ref.Project.Slug, list, list[0])
 		return
 	}
-	vm := SecurityOverviewVM{Page: s.lite(w, r, ref, u, "seguridad", "Estado de seguridad", Crumb{Label: "Estado de seguridad"}), State: list[0]}
-	s.render(w, r, http.StatusOK, securityOverviewView(vm))
+	vm := vbase.SecurityOverviewVM{Page: s.lite(w, r, ref, u, "seguridad", "Estado de seguridad", vbase.Crumb{Label: "Estado de seguridad"}), State: list[0]}
+	s.render(w, r, http.StatusOK, vbase.SecurityOverviewView(vm))
 }
 
 func (s *Server) securityOverviewFail(w http.ResponseWriter, r *http.Request, ctx context.Context, err error) {
@@ -143,7 +91,7 @@ func (s *Server) orgSecurityOverview(w http.ResponseWriter, r *http.Request, u s
 	w.Header().Set("Cache-Control", "private, no-store")
 	var targets []estadoseg.Target
 	for _, ref := range refs {
-		if !s.can(ctx, &u, authz.ProjectLand, ProjectRef{Org: org, Project: ref.Project}) {
+		if !s.can(ctx, &u, authz.ProjectLand, vbase.ProjectRef{Org: org, Project: ref.Project}) {
 			continue
 		}
 		targets = append(targets, estadoseg.Target{ID: ref.Project.ID, Name: org.Slug + "/" + ref.Project.Slug, Detail: true})
@@ -173,10 +121,10 @@ func (s *Server) orgSecurityOverviewPage(w http.ResponseWriter, r *http.Request,
 		s.securityDownload(w, r, format, org.Slug, rows, rows) // la descarga lleva todos
 		return
 	}
-	vm := OrgSecurityOverviewVM{Slug: org.Slug, Name: org.Name, Rows: rows}
+	vm := vbase.OrgSecurityOverviewVM{Slug: org.Slug, Name: org.Name, Rows: rows}
 	if len(rows) > deps.MaxOrgProjects {
 		vm.Rows, vm.Omitted = rows[:deps.MaxOrgProjects], true
 	}
-	vm.Page = s.liteUser(w, r, &u, "inicio", "Estado de seguridad de "+org.Name, Crumb{Label: org.Name, Href: "/" + org.Slug}, Crumb{Label: "Estado de seguridad"})
-	s.render(w, r, http.StatusOK, orgSecurityOverviewView(vm))
+	vm.Page = s.liteUser(w, r, &u, "inicio", "Estado de seguridad de "+org.Name, vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: "Estado de seguridad"})
+	s.render(w, r, http.StatusOK, vbase.OrgSecurityOverviewView(vm))
 }

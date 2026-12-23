@@ -4,38 +4,32 @@ import (
 	"context"
 	"net/http"
 	"strconv"
-	"time"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Suspender cuentas desde /moderacion (internal/accounts/suspension.go).
 
-// SuspensionRow es una cuenta suspendida.
-type SuspensionRow struct {
-	Handle, Reason string
-	At             time.Time
-}
-
 func init() {
-	auditLabels[audit.UserSuspended] = "Suspendió una cuenta"
-	auditLabels[audit.UserUnsuspended] = "Levantó una suspensión"
+	vbase.AuditLabels[audit.UserSuspended] = "Suspendió una cuenta"
+	vbase.AuditLabels[audit.UserUnsuspended] = "Levantó una suspensión"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("POST /moderacion/suspender", s.adminOnly(s.suspendPost))
 		g.HandleFunc("POST /moderacion/suspensiones/{handle}/levantar", s.adminOnly(s.unsuspendPost))
 	})
 }
 
-func (s *Server) suspensionRows(ctx context.Context) ([]SuspensionRow, error) {
+func (s *Server) suspensionRows(ctx context.Context) ([]vbase.SuspensionRow, error) {
 	rows, err := s.q.ListSuspensions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]SuspensionRow, len(rows))
+	out := make([]vbase.SuspensionRow, len(rows))
 	for i, x := range rows {
-		out[i] = SuspensionRow{Handle: x.Handle, Reason: x.Reason, At: x.SuspendedAt.Time}
+		out[i] = vbase.SuspensionRow{Handle: x.Handle, Reason: x.Reason, At: x.SuspendedAt.Time}
 	}
 	return out, nil
 }

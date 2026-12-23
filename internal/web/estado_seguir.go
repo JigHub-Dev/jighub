@@ -17,6 +17,7 @@ import (
 	"jighub/internal/estado"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Seguir el estado del servicio: el canal Atom de incidentes y el aviso por correo (internal/estado/seguir.go). El correo lo pide
@@ -24,26 +25,15 @@ import (
 // apuntada la dirección. Los GET de los enlaces preguntan y los POST aplican: los filtros de correo abren los enlaces antes que
 // la persona.
 
-const (
-	statusFeedPath    = statusPath + "/incidentes.atom"
-	statusMailPath    = statusPath + "/correo"
-	statusConfirmPath = estado.ConfirmPath
-	statusUnsubPath   = estado.UnsubscribePath
-
-	statusAsksPerIP      = 5  // por hora
-	statusAsksPerAddress = 3  // por día
-	statusAsksPerHour    = 30 // entre todas
-)
-
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
-		h := statusFollowHandlers{s: s, board: estado.New(s.pool, estado.Probes{}, s.cfg.Mode == config.ModeCloud), byIP: newLimiter(statusAsksPerIP, time.Hour)}
-		g.HandleFunc("GET "+statusFeedPath, h.feed)
-		g.HandleFunc("POST "+statusMailPath, h.ask)
-		g.HandleFunc("GET "+statusConfirmPath, h.confirmForm)
-		g.HandleFunc("POST "+statusConfirmPath, h.confirm)
-		g.HandleFunc("GET "+statusUnsubPath, h.unsubscribeForm)
-		g.HandleFunc("POST "+statusUnsubPath, h.unsubscribe)
+		h := statusFollowHandlers{s: s, board: estado.New(s.pool, estado.Probes{}, s.cfg.Mode == config.ModeCloud), byIP: newLimiter(vbase.StatusAsksPerIP, time.Hour)}
+		g.HandleFunc("GET "+vbase.StatusFeedPath, h.feed)
+		g.HandleFunc("POST "+vbase.StatusMailPath, h.ask)
+		g.HandleFunc("GET "+vbase.StatusConfirmPath, h.confirmForm)
+		g.HandleFunc("POST "+vbase.StatusConfirmPath, h.confirm)
+		g.HandleFunc("GET "+vbase.StatusUnsubPath, h.unsubscribeForm)
+		g.HandleFunc("POST "+vbase.StatusUnsubPath, h.unsubscribe)
 	})
 }
 
@@ -55,7 +45,7 @@ type statusFollowHandlers struct {
 }
 
 // statusMail dice si se puede ofrecer el aviso por correo: hay con qué enviar y con qué firmar la baja.
-func (s *Server) statusMail() bool { return s.vivo.mail && len(s.unsubKey) > 0 }
+func (s *Server) statusMail() bool { return s.vivo.Mail && len(s.unsubKey) > 0 }
 
 // published dice si la página está publicada; si no, o con withMail y sin correo saliente, ya respondió.
 func (h statusFollowHandlers) published(w http.ResponseWriter, r *http.Request, withMail bool) bool {
@@ -76,7 +66,7 @@ func (h statusFollowHandlers) fail(w http.ResponseWriter, r *http.Request, err e
 }
 
 func (h statusFollowHandlers) note(w http.ResponseWriter, r *http.Request, code int, title, text string) {
-	h.s.render(w, r, code, statusMailNotePage(title, text))
+	h.s.render(w, r, code, vbase.StatusMailNotePage(title, text))
 }
 
 func (h statusFollowHandlers) busy(w http.ResponseWriter, r *http.Request) {
@@ -107,13 +97,13 @@ func (h statusFollowHandlers) ask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Una dirección en su tope se contesta como las demás y no gasta del tope de todas.
-	if mine.Hits <= statusAsksPerAddress {
+	if mine.Hits <= vbase.StatusAsksPerAddress {
 		all, err := h.s.q.HitThrottle(ctx, store.HitThrottleParams{Key: "estado:correo:todas", WindowSeconds: time.Hour.Seconds()})
 		if err != nil {
 			h.fail(w, r, err)
 			return
 		}
-		if all.Hits > statusAsksPerHour {
+		if all.Hits > vbase.StatusAsksPerHour {
 			if err := h.s.q.ReturnThrottle(ctx, address); err != nil {
 				h.s.logErr(r, err)
 			}
@@ -145,8 +135,8 @@ func (h statusFollowHandlers) confirmForm(w http.ResponseWriter, r *http.Request
 	case !ok:
 		h.badLink(w, r)
 	default:
-		h.s.render(w, r, http.StatusOK, statusMailAskPage("Confirmar los avisos", "Vas a recibir en tu correo lo que se publique sobre los incidentes del servicio.",
-			statusConfirmPath+"?t="+url.QueryEscape(token), "Confirmar"))
+		h.s.render(w, r, http.StatusOK, vbase.StatusMailAskPage("Confirmar los avisos", "Vas a recibir en tu correo lo que se publique sobre los incidentes del servicio.",
+			vbase.StatusConfirmPath+"?t="+url.QueryEscape(token), "Confirmar"))
 	}
 }
 
@@ -175,8 +165,8 @@ func (h statusFollowHandlers) unsubscribeForm(w http.ResponseWriter, r *http.Req
 		h.badLink(w, r)
 		return
 	}
-	h.s.render(w, r, http.StatusOK, statusMailAskPage("Dejar de recibir los avisos", "Se borrará tu dirección y no llegarán más correos sobre incidentes.",
-		statusUnsubPath+"?t="+url.QueryEscape(token), "Darme de baja"))
+	h.s.render(w, r, http.StatusOK, vbase.StatusMailAskPage("Dejar de recibir los avisos", "Se borrará tu dirección y no llegarán más correos sobre incidentes.",
+		vbase.StatusUnsubPath+"?t="+url.QueryEscape(token), "Darme de baja"))
 }
 
 func (h statusFollowHandlers) unsubscribe(w http.ResponseWriter, r *http.Request) {
@@ -204,9 +194,9 @@ func (h statusFollowHandlers) feed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	site := strings.TrimRight(h.s.cfg.BaseURL, "/")
-	page, self := site+statusPath, site+statusFeedPath
+	page, self := site+vbase.StatusPath, site+vbase.StatusFeedPath
 	type item struct {
-		at time.Time
+		At time.Time `json:"-"`
 		e  atomEntry
 	}
 	var items []item
@@ -225,13 +215,13 @@ func (h statusFollowHandlers) feed(w http.ResponseWriter, r *http.Request) {
 				Link: atomLink{Rel: "alternate", Type: "text/html", Href: page}, Summary: summary, Content: atomText{Type: "text", Body: u.Body}}})
 		}
 	}
-	slices.SortStableFunc(items, func(a, b item) int { return b.at.Compare(a.at) })
+	slices.SortStableFunc(items, func(a, b item) int { return b.At.Compare(a.At) })
 	feed := atomFeed{Lang: "es", ID: self, Title: "Incidentes del servicio", Subtitle: "Lo que se publica sobre cada incidente.",
 		Links: []atomLink{{Rel: "self", Type: "application/atom+xml", Href: self}, {Rel: "alternate", Type: "text/html", Href: page}}}
 	newest := time.Unix(0, 0)
 	for _, it := range items[:min(len(items), atomEntries)] {
-		if it.at.After(newest) {
-			newest = it.at
+		if it.At.After(newest) {
+			newest = it.At
 		}
 		feed.Entries = append(feed.Entries, it.e)
 	}
@@ -243,6 +233,7 @@ func (h statusFollowHandlers) feed(w http.ResponseWriter, r *http.Request) {
 	hd.Set("Cache-Control", "public, max-age=300")
 	hd.Set("Last-Modified", newest.UTC().Truncate(time.Second).Format(http.TimeFormat))
 	_, _ = w.Write([]byte(xml.Header))
+	taparFeed(&feed)
 	enc := xml.NewEncoder(w)
 	enc.Indent("", "  ")
 	_ = enc.Encode(feed)

@@ -8,6 +8,8 @@ import (
 	"context"
 	"slices"
 
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 	"jighub/internal/wiki"
 )
 
@@ -16,31 +18,26 @@ var (
 	wikiFooterSlugs = []string{"pie-de-pagina", "footer"}
 )
 
-// wikiExtra es una de esas páginas ya pintada; Slug vacío, no hay.
-type wikiExtra struct {
-	Slug, HTML string
-}
-
 // wikiExtraOf es la primera de slugs que quien mira puede leer. No se enseña sobre sí misma ni oculta, y si falla la lectura
 // falta el adorno, no la página.
-func (s *Server) wikiExtraOf(ctx context.Context, ref ProjectRef, who wiki.Who, current, prefix string, slugs []string) wikiExtra {
+func (s *Server) wikiExtraOf(ctx context.Context, ref vbase.ProjectRef, who wiki.Who, current, prefix string, slugs []string) vtrabajo.WikiExtra {
 	have, err := s.wiki.Slugs(ctx, ref.Project, who)
 	if err != nil {
-		return wikiExtra{}
+		return vtrabajo.WikiExtra{}
 	}
 	slug := wikiExtraSlug(have, slugs)
 	if slug == "" || slug == current {
-		return wikiExtra{}
+		return vtrabajo.WikiExtra{}
 	}
 	doc, moved, err := s.wiki.Get(ctx, ref.Project, who, slug)
 	if err != nil || moved != "" || doc.Hidden {
-		return wikiExtra{}
+		return vtrabajo.WikiExtra{}
 	}
 	html, err := s.wikiRender(ctx, ref, who, doc.Body, prefix, false)
 	if err != nil {
-		return wikiExtra{}
+		return vtrabajo.WikiExtra{}
 	}
-	return wikiExtra{Slug: slug, HTML: html}
+	return vtrabajo.WikiExtra{Slug: slug, HTML: html}
 }
 
 // wikiExtraSlug es el primero de wanted que está entre have, que va ordenado.

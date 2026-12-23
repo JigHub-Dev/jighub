@@ -1,0 +1,14 @@
+package vcodigo
+
+import (
+	"jighub/internal/onboarding"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// repoUpload es ese apartado de los primeros pasos. Sin Steps no se ofrece; Blocked dice por qué a quien venía a subir.
+type RepoUpload struct {
+	Steps    []onboarding.Step
+	Caps     string                // los topes (uploadCaps)
+	Troubles []vbase.UploadTrouble // lo que puede salir mal y cómo se arregla
+	Blocked  string
+}

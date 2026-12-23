@@ -9,6 +9,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/checks"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // wireChecks crea el servicio de estados de CI, lo conecta con los webhooks (`check.reported`) y registra su API.
@@ -33,7 +34,7 @@ func (s *Server) changeChecks(ctx context.Context, p store.Project, tx uint64, s
 // ciTokenHref es el enlace a la pantalla de tokens ya rellenada para una CI externa: «CI de <proyecto>», `project.read`
 // (la ruta resuelve el proyecto) y `project.checks`, limitado a este proyecto. Solo a quien tiene `project.checks`: la
 // pantalla de tokens ya impide llevar permisos que la persona no tiene. Vacío si no aplica.
-func (s *Server) ciTokenHref(ctx context.Context, ref ProjectRef, u *store.User) string {
+func (s *Server) ciTokenHref(ctx context.Context, ref vbase.ProjectRef, u *store.User) string {
 	if u == nil || !s.authz.Can(ctx, authz.ActorOf(*u), authz.ProjectChecks, authz.ProjectRes(ref.Project)) {
 		return ""
 	}

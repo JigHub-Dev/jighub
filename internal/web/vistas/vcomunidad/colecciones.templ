@@ -1,0 +1,155 @@
+package vcomunidad
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// collectionList es una lista de colecciones: título, descripción y de quién es.
+templ collectionList(rows []vbase.CollectionVM) {
+	<ul class="filas colecciones" role="list">
+		for _, c := range rows {
+			<li class="fila">
+				<div class="fila-id">
+					<div>
+						<b><a href={ templ.SafeURL(c.Href) }>{ c.Title }</a></b>
+						if c.Description != "" {
+							<p class="coleccion-desc">{ c.Description }</p>
+						}
+						<small>
+							if c.Empty {
+								sin proyectos que mostrar ·
+							} else {
+								{ vbase.CountLabel(c.N, "proyecto", "proyectos") } ·
+							}
+							if c.Owner != "" {
+								de <a href={ templ.SafeURL(c.OwnerHref) }>{ c.Owner }</a>
+							} else {
+								de la administración
+							}
+						</small>
+					</div>
+				</div>
+			</li>
+		}
+	</ul>
+}
+
+templ CollectionsPageView(vm CollectionsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Colecciones</h1>
+					<p>Listas de proyectos públicos elegidas a mano por la administración de la instalación o por una organización. Solo incluyen proyectos que aparecen en el inicio.</p>
+				</div>
+				if vm.CanCreate {
+					<div class="pagina-acciones">
+						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nueva colección", Href: "/colecciones/nueva", Icon: "plus"})
+					</div>
+				}
+			</header>
+			if len(vm.Rows) == 0 {
+				@ui.EmptyState("Todavía no hay colecciones", "La administración de la instalación y los dueños de una organización pueden armar listas de proyectos públicos con un título y una descripción.", nil)
+			} else {
+				@collectionList(vm.Rows)
+			}
+		</div>
+	}
+}
+
+templ CollectionPageView(vm CollectionPageVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ vm.C.Title }</h1>
+					if vm.C.Description != "" {
+						<p>{ vm.C.Description }</p>
+					}
+					<p class="mut">
+						{ vbase.CountLabel(vm.C.N, "proyecto", "proyectos") } ·
+						if vm.C.Owner != "" {
+							curada por <a href={ templ.SafeURL(vm.C.OwnerHref) }>{ vm.C.Owner }</a>
+						} else {
+							curada por la administración de la instalación
+						}
+					</p>
+				</div>
+				<div class="pagina-acciones">
+					if vm.CanEdit {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Editar colección", Href: vm.EditHref, Icon: "pencil"})
+					} else {
+						@vbase.ReportLink(vm.C.Href)
+					}
+				</div>
+			</header>
+			if vm.CanEdit && vm.Hidden > 0 {
+				@ui.Flash("aviso", vbase.CountLabel(vm.Hidden, "proyecto de la lista no se muestra porque ya no es público o no aparece en el inicio.", "proyectos de la lista no se muestran porque ya no son públicos o no aparecen en el inicio."))
+			}
+			if len(vm.Cards) == 0 {
+				@ui.EmptyState("Esta colección no tiene proyectos que mostrar", "Añade proyectos públicos que aparezcan en el inicio desde Editar colección.", nil)
+			} else {
+				@vbase.ProjectCards(vm.Cards, "")
+			}
+		</div>
+	}
+}
+
+// collectionFormPage: el formulario va con hx-boost apagado porque un error de validación responde 422 y htmx no cambia el contenido con un 4xx.
+templ CollectionFormPage(vm CollectionFormVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					if vm.Edit {
+						<h1>Editar colección</h1>
+						<p class="mono">{ "/colecciones/" + vm.Slug }</p>
+					} else {
+						<h1>Nueva colección</h1>
+						<p>Una lista de proyectos públicos con un título y una descripción. Aparece en /colecciones cuando tiene al menos un proyecto.</p>
+					}
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver", Href: vm.Back, Icon: "arrow-left"})
+				</div>
+			</header>
+						@ui.Form(ui.FormProps{Action: vm.Action, Errors: vm.Errors, Attrs: templ.Attributes{"hx-boost": "false", "data-conserva": ""}}) {
+				@ui.TextInput(ui.FieldProps{ID: "c-titulo", Name: "titulo", Label: "Título", Value: vm.Title, Required: true, AutoFocus: !vm.Edit, Hint: "Hasta 80 caracteres."})
+				@ui.TextArea(ui.FieldProps{ID: "c-desc", Name: "descripcion", Label: "Descripción", Value: vm.Description, Optional: true, Rows: 3, Hint: "Qué reúne la lista y para quién sirve, hasta 500 caracteres."})
+				if !vm.Edit {
+					<div class="campo">
+						<label for="c-donde">De quién es</label>
+						<select class="entrada" id="c-donde" name="donde">
+							for _, o := range vm.Owners {
+								<option value={ o.Value } selected?={ o.Value == vm.Where }>{ o.Label }</option>
+							}
+						</select>
+						<p class="campo-ayuda">La curan la administración de la instalación o los dueños de la organización elegida.</p>
+					</div>
+					@ui.TextInput(ui.FieldProps{ID: "c-dir", Name: "direccion", Label: "Dirección", Value: vm.Slug, Optional: true, Placeholder: "se deriva del título", Hint: "Letras minúsculas sin acentos, números y guiones. No cambia después."})
+				}
+				@ui.TextArea(ui.FieldProps{ID: "c-proy", Name: "proyectos", Label: "Proyectos", Value: vm.Projects, Optional: true, Rows: 8, Placeholder: "equipo/jig", Hint: "Uno por línea, como organización/proyecto, en el orden en que se muestran (hasta 60). Solo proyectos públicos que aparezcan en el inicio."})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: formSaveLabel(vm), Type: "submit"})
+				</div>
+			}
+			if vm.Edit {
+				<section class="seccion" aria-labelledby="del-t">
+					<h2 id="del-t">Borrar la colección</h2>
+					<p class="mut">Se borra la lista y su dirección; los proyectos no se tocan.</p>
+					<form method="post" action={ templ.SafeURL("/colecciones/" + vm.Slug + "/borrar") }>
+						@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar esta colección", Type: "submit", Icon: "trash-2", Attrs: templ.Attributes{"hx-confirm": "¿Borrar la colección «" + vm.Title + "»? Se pierden la lista y su dirección; los proyectos no se tocan."}})
+					</form>
+				</section>
+			}
+		</div>
+	}
+}
+
+func formSaveLabel(vm CollectionFormVM) string {
+	if vm.Edit {
+		return "Guardar cambios"
+	}
+	return "Crear colección"
+}

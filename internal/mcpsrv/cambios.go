@@ -25,6 +25,7 @@ type listChangesInput struct {
 	Label   string `json:"label,omitempty" jsonschema:"solo los que llevan estas etiquetas, separadas por comas"`
 	// MissingIn responde «qué le falta a v1»: con label, los arreglos.
 	MissingIn string `json:"missing_in,omitempty" jsonschema:"tronco de una versión: solo los @N de principal que no tiene (para llevarlos con graft_change)"`
+	Area      string `json:"area,omitempty" jsonschema:"con missing_in: program (tocan el programa), tests (solo pruebas) o docs (solo documentación)"`
 	Trunk     string `json:"trunk,omitempty" jsonschema:"la historia de ese tronco de versión; sin él, principal"`
 	Paths     bool   `json:"paths,omitempty" jsonschema:"true: de cada cambio, qué archivos tocó (dentro de path, si lo das); solo principal"`
 	textInput
@@ -36,7 +37,7 @@ func (s *session) listChanges(ctx context.Context, in listChangesInput) (string,
 		return "", err
 	}
 	q := url.Values{"limit": {"30"}}
-	for k, v := range map[string]string{"path": in.Path, "agent": in.Agent, "human": in.Person, "since": in.Since, "until": in.Until, "review": in.Review, "cursor": in.After, "label": in.Label, "missing_in": in.MissingIn, "task": in.Task, "trunk": in.Trunk, "kind": in.Kind} {
+	for k, v := range map[string]string{"path": in.Path, "agent": in.Agent, "human": in.Person, "since": in.Since, "until": in.Until, "review": in.Review, "cursor": in.After, "label": in.Label, "missing_in": in.MissingIn, "area": in.Area, "task": in.Task, "trunk": in.Trunk, "kind": in.Kind} {
 		if strings.TrimSpace(v) != "" {
 			q.Set(k, strings.TrimSpace(v))
 		}
@@ -50,6 +51,7 @@ func (s *session) listChanges(ctx context.Context, in listChangesInput) (string,
 			Op   string `json:"op"`
 		} `json:"paths"`
 		PathsTotal int        `json:"paths_total"`
+		Area       string     `json:"area"`
 		Tx         uint64     `json:"tx"`
 		Kind       string     `json:"kind"`
 		Agent      string     `json:"agent"`
@@ -87,6 +89,14 @@ func (s *session) listChanges(ctx context.Context, in listChangesInput) (string,
 			kind := ""
 			if c.Kind == "revert" {
 				kind = " [reversión]"
+			}
+			switch c.Area {
+			case "program":
+				kind += " [toca el programa]"
+			case "tests":
+				kind += " [solo pruebas]"
+			case "docs":
+				kind += " [solo documentación]"
 			}
 			t.line("@%s%s%s %s: %s", strconv.FormatUint(c.Tx, 10), date, kind, who, clip(t.path(c.Motive), changeLine))
 			for _, f := range c.Paths {

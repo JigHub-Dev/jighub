@@ -61,7 +61,8 @@ func init() {
 			"Un equipo da accesos: un agente no suma a nadie. A él, y con `ask=true` a cualquiera, se le contesta 202 " +
 			"(`status`: `pending`) y queda una petición que acepta una persona."}
 	docs["DELETE "+teamMemberPath] = opDoc{Tag: tOrgs, Summary: "Quitar de un equipo", Perm: authz.OrgTeams, NoContent: true,
-		Desc: who + " Un agente solo quita a quien entró porque él lo pidió, y retira lo que pidió y sigue esperando."}
+		Desc: who + " Un agente solo quita a quien entró porque él lo pidió, y retira lo que pidió y sigue esperando. " +
+			"Una persona puede quitarse a sí misma sin administrar equipos: con un token, con `org.leave` marcado."}
 }
 
 func (a *API) registerTeamWrites() {

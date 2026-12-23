@@ -117,3 +117,40 @@ func TestIssueBulkQueueAPI(t *testing.T) {
 		t.Fatalf("la cola: %v", queued)
 	}
 }
+
+// Con `plan`, el lote va a lo que cuelga de un issue: a la cola entra lo abierto y sale todo; encolar sigue siendo de personas.
+func TestIssueBulkPlanAPI(t *testing.T) {
+	f := setup(t)
+	f.withIssues()
+	f.projectRole(t, f.priv, f.bot, "contributor")
+	ana := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectComment, authz.ProjectLand)
+	bot := f.token(t, f.bot, f.ana, authz.ProjectRead, authz.ProjectComment, authz.ProjectLand)
+	const src = "/api/v1/projects/acme/cerrado"
+	if code, obj, _ := f.send("POST", src+"/issues/plan", ana, `{"title":"Plan","tasks":[{"id":"a","title":"Uno"},{"id":"b","title":"Dos","blocked_by":["a"]}]}`); code != 201 {
+		t.Fatalf("plan: %d %v", code, obj)
+	}
+	const encolar = `{"plan":1,"action":"queue"}`
+	if code, obj, _ := f.send("POST", src+"/issues/bulk", bot, encolar); code != 403 {
+		t.Fatalf("un agente no llena la cola: %d %v", code, obj)
+	}
+	for _, mal := range []string{`{"plan":1,"numbers":[2],"action":"close"}`, `{"plan":1,"action":"parent","value":"2"}`, `{"plan":2,"action":"close"}`} {
+		if code, obj, _ := f.send("POST", src+"/issues/bulk", ana, mal); code != 422 {
+			t.Fatalf("%s: %d %v", mal, code, obj)
+		}
+	}
+	if code, obj, _ := f.send("POST", src+"/issues/bulk", ana, encolar); code != 200 || len(obj["done"].([]any)) != 2 {
+		t.Fatalf("encolar: %d %v", code, obj)
+	}
+	if code, obj, _ := f.send("POST", src+"/issues/bulk", ana, encolar); code != 200 || len(obj["done"].([]any)) != 0 || len(obj["skipped"].([]any)) != 2 {
+		t.Fatalf("repetir: %d %v", code, obj)
+	}
+	if code, obj, _ := f.send("POST", src+"/issues/bulk", ana, `{"plan":1,"action":"dequeue"}`); code != 200 || len(obj["done"].([]any)) != 2 || len(obj["skipped"].([]any)) != 1 {
+		t.Fatalf("sacar: %d %v", code, obj)
+	}
+	if code, obj, _ := f.send("POST", src+"/issues/bulk", ana, `{"plan":1,"action":"close","value":"not_planned"}`); code != 200 || len(obj["done"].([]any)) != 2 {
+		t.Fatalf("descartar el plan: %d %v", code, obj)
+	}
+	if code, obj, _ := f.send("POST", src+"/issues/bulk", ana, encolar); code != 422 {
+		t.Fatalf("sin nada abierto: %d %v", code, obj)
+	}
+}

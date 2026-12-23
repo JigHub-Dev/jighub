@@ -79,7 +79,7 @@ func TestSoloLlegaLoDirigidoALaPersona(t *testing.T) {
 	enviar(t, ctx, buzon(q, &out), 1)
 	m := out[0]
 	for _, want := range []string{"Bea te mencionó en el issue #1", "Bea te respondió en el issue #2", "Bea dejó un reparo en el issue #3",
-		"bea unió: #1 arregla el login", "https://hub.test/equipo/jig/issues/1"} {
+		"bea unió: #1 arregla el login", "https://hub.test/equipo/jig/issues/1?de_aviso=1"} {
 		if !strings.Contains(m.body, want) {
 			t.Errorf("falta %q:\n%s", want, m.body)
 		}

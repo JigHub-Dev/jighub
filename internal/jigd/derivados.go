@@ -102,7 +102,6 @@ type Info struct {
 	ProjectID       string      `json:"project_id"` // identificador que no se reutiliza; vacío con un jig que no lo da
 	Public          bool        `json:"public"`
 	Origin          *CopyOrigin `json:"origin"`
-	DerivedFrom     string      `json:"derived_from"`
 	Derivatives     []string    `json:"derivatives"`
 	SharesStoreWith []string    `json:"shares_store_with"`
 }

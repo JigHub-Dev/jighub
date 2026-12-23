@@ -10,20 +10,21 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Ocultar un proyecto, vaciar un perfil y retirar el diseño, o la imagen y los textos, de una organización desde la cola de la instalación (internal/accounts/moderacion_acciones.go).
 
 func init() {
-	auditLabels["moderation.project.hide"] = "Ocultó un proyecto por moderación"
-	auditLabels["moderation.profile.blank"] = "Vació un perfil por moderación"
-	auditLabels["moderation.writings.hide"] = "Ocultó lo que escribió una cuenta suspendida"
-	auditLabels["moderation.org.design.blank"] = "Retiró el diseño de una organización por moderación"
-	auditLabels["moderation.org.page.blank"] = "Retiró la imagen y los textos de una organización por moderación"
-	auditLabels["moderation.project.text.blank"] = "Retiró la descripción y los temas de un proyecto por moderación"
-	auditLabels["moderation.list.blank"] = "Retiró el nombre y la descripción de una lista por moderación"
-	auditLabels["moderation.collection.blank"] = "Retiró el nombre y la descripción de una colección por moderación"
-	auditLabels["moderation.undo"] = "Deshizo una acción de moderación"
+	vbase.AuditLabels["moderation.project.hide"] = "Ocultó un proyecto por moderación"
+	vbase.AuditLabels["moderation.profile.blank"] = "Vació un perfil por moderación"
+	vbase.AuditLabels["moderation.writings.hide"] = "Ocultó lo que escribió una cuenta suspendida"
+	vbase.AuditLabels["moderation.org.design.blank"] = "Retiró el diseño de una organización por moderación"
+	vbase.AuditLabels["moderation.org.page.blank"] = "Retiró la imagen y los textos de una organización por moderación"
+	vbase.AuditLabels["moderation.project.text.blank"] = "Retiró la descripción y los temas de un proyecto por moderación"
+	vbase.AuditLabels["moderation.list.blank"] = "Retiró el nombre y la descripción de una lista por moderación"
+	vbase.AuditLabels["moderation.collection.blank"] = "Retiró el nombre y la descripción de una colección por moderación"
+	vbase.AuditLabels["moderation.undo"] = "Deshizo una acción de moderación"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("POST /moderacion/ocultar-proyecto", s.adminOnly(s.hideProjectPost))
 		g.HandleFunc("POST /moderacion/retirar-textos-proyecto", s.adminOnly(s.blankProjectTextPost))

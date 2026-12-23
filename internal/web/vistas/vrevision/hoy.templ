@@ -1,0 +1,310 @@
+package vrevision
+
+import (
+	"fmt"
+	"jighub/internal/conv"
+	"jighub/internal/hoy"
+	"jighub/internal/porrevisar"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// La página «Hoy». Lo que escribió un agente (preguntas, nombres) se pinta solo como texto.
+
+// todayCount escribe una cifra con su palabra.
+func todayCount(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return vbase.ItoaC(n) + " " + many
+}
+
+// todayPendingHref lleva a «Para mirar» filtrado por ese tipo, si tiene pestaña.
+func todayPendingHref(kind string) string {
+	if t := conv.NoticeType(kind); ValidInboxTipo(t) {
+		return InboxQuery(t, "", "")
+	}
+	return "/para-mirar"
+}
+
+templ TodayView(vm TodayVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Hoy</h1>
+					<p>Las últimas 24 horas de tu cuenta y de tus agentes, en los proyectos que puedes ver. <a href="/ayuda/hoy">Qué cuenta aquí</a>.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Mientras no mirabas", Icon: "clock", Href: "/hoy/enjambre"})
+				</div>
+			</header>
+			if vm.S.Empty() {
+				@ui.EmptyState("Nada que contar", "No entraron cambios tuyos ni de tus agentes en 24 horas y no hay nada esperándote.", nil)
+			} else {
+				@todayWaiting(vm)
+				@todayReverts(vm)
+				@todayWork(vm)
+				@todayAnnouncements(vm)
+			}
+			<section class="caja" id="correo">
+				<header class="caja-cab"><h2>Correo del resumen</h2></header>
+				<div class="caja-cuerpo">
+					if vm.Mail {
+						<p>Lo que hizo el enjambre, a tu <a href="/ajustes/avisos">correo de avisos</a>: primero lo que te espera y después lo que entró, lo revertido, lo que está en rojo o atascado y el gasto de los proyectos de los que eres miembro. Cada día o cada semana (desde el lunes), a partir de la hora que digas, solo si pasó algo, y cada correo trae un enlace para dejarlo.</p>
+						<form method="post" action="/hoy/correo">
+							<label class="campo-fila">
+								<span>Frecuencia</span>
+								<select name="frecuencia">
+									<option value="nunca" selected?={ vm.Every == "nunca" }>Nunca</option>
+									<option value="dia" selected?={ vm.Every == "dia" }>Cada día</option>
+									<option value="semana" selected?={ vm.Every == "semana" }>Cada semana</option>
+								</select>
+							</label>
+							<label class="campo-fila">
+								<span>A partir de las</span>
+								<select name="hora">
+									for h := range 24 {
+										<option value={ vbase.ItoaC(h) } selected?={ vm.Hour == h }>{ todayHour(h) }</option>
+									}
+								</select>
+							</label>
+							<label class="campo-fila">
+								<span>Zona horaria</span>
+								<input type="text" name="zona" value={ vm.Zone } maxlength="64" placeholder="America/Bogota"/>
+							</label>
+							if len(vm.Choices) > 0 {
+								<fieldset>
+									<legend>Proyectos (sin marcar ninguno, todos)</legend>
+									<input type="hidden" name="con_proyectos" value="1"/>
+									for _, c := range vm.Choices {
+										<label class="marca-fila"><input type="checkbox" name="proyecto" value={ c.ID } checked?={ c.On }/> <span>{ c.Name }</span></label>
+									}
+								</fieldset>
+							}
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar", Type: "submit", Small: true})
+						</form>
+					} else {
+						<p class="mut">Este servidor no envía correo: el resumen se ve solo aquí.</p>
+					}
+				</div>
+			</section>
+		</div>
+	}
+}
+
+// todayHour es una hora en punto como se ofrece en el formulario del correo.
+func todayHour(h int) string { return fmt.Sprintf("%02d:00", h) }
+
+// todayReviewHref lleva a lo que hay que revisar de una fila de la cola.
+func todayReviewHref(r hoy.Review) string {
+	switch {
+	case r.Kind == porrevisar.KindDeploy:
+		return "/" + r.Project + "/entornos"
+	case r.Approval != "":
+		return "/" + r.Project + "/aprobaciones"
+	case r.Tx != 0:
+		return "/" + r.Project + "/cambio/" + vbase.ItoaC(int(r.Tx))
+	}
+	return "/" + r.Project + "/propuestas/" + vbase.Nstr(r.Number)
+}
+
+// todayReviewText es la línea de una fila de la cola: por qué está y qué es.
+func todayReviewText(r hoy.Review) string {
+	what := r.Title
+	switch {
+	case r.Kind == porrevisar.KindDeploy:
+		what = "desplegar " + r.Title
+	case r.Approval != "":
+		what = r.Approval + " " + what
+	case r.Tx != 0:
+		what = "cambio @" + vbase.ItoaC(int(r.Tx))
+	}
+	return PorRevisarWhy[r.Kind] + ": " + what
+}
+
+templ todayWaiting(vm TodayVM) {
+	if len(vm.S.ToReview) > 0 {
+		<section class="caja">
+			<header class="caja-cab">
+				<h2>Te toca revisar</h2>
+				<a href="/por-revisar">Ver la cola entera</a>
+			</header>
+			<div class="caja-cuerpo">
+				<ul class="corridas" role="list">
+					for _, r := range vm.S.ToReview {
+						<li>
+							@ui.Icon("git-compare")
+							<a class="reciente-motivo" href={ templ.SafeURL(todayReviewHref(r)) }>{ todayReviewText(r) }</a>
+							<span>{ r.Project }</span>
+						</li>
+					}
+				</ul>
+				if vm.S.ToReviewTotal > len(vm.S.ToReview) {
+					<p class="mut">{ "Son " + vbase.ItoaC(vm.S.ToReviewTotal) + " en total." }</p>
+				}
+			</div>
+		</section>
+	}
+	if len(vm.S.Questions) > 0 {
+		<section class="caja">
+			<header class="caja-cab">
+				<h2>Preguntas sin responder</h2>
+				<a href="/preguntas">Responder todas</a>
+			</header>
+			<div class="caja-cuerpo">
+				<ul class="corridas" role="list">
+					for _, q := range vm.S.Questions {
+						<li>
+							@ui.Agent(q.Agent)
+							<a class="reciente-motivo" href={ templ.SafeURL("/" + q.Project + "/preguntas#p-" + q.ID.String()) }>{ q.Text }</a>
+							<span>{ q.Project }</span>
+							if q.Blocked {
+								<span>parado</span>
+							}
+							<span class="corrida-hora">@ui.TimeEl(q.At)</span>
+						</li>
+					}
+				</ul>
+				if vm.S.MoreQuestions {
+					<p class="mut">Hay más: se muestran las primeras.</p>
+				}
+			</div>
+		</section>
+	}
+	if len(vm.S.Proceeded) > 0 {
+		<section class="caja">
+			<header class="caja-cab">
+				<h2>Siguieron sin respuesta</h2>
+				<a href="/para-mirar">Ver en Para mirar</a>
+			</header>
+			<div class="caja-cuerpo">
+				<p class="mut">Nadie contestó a tiempo y el agente siguió con lo anunciado. No es una aprobación: míralo o corrígelo.</p>
+				<ul class="corridas" role="list">
+					for _, q := range vm.S.Proceeded {
+						<li>
+							@ui.Agent(q.Agent)
+							<a class="reciente-motivo" href={ templ.SafeURL("/" + q.Project + "/preguntas#p-" + q.ID.String()) }>{ q.Text }</a>
+							<span>{ "Siguió con: " + q.IfNoAnswer }</span>
+							<span>{ q.Project }</span>
+							<span class="corrida-hora">@ui.TimeEl(q.Closed)</span>
+						</li>
+					}
+				</ul>
+				if vm.S.MoreProceeded {
+					<p class="mut">Hay más: se muestran las primeras.</p>
+				}
+			</div>
+		</section>
+	}
+	if len(vm.S.Pending) > 0 {
+		<section class="caja">
+			<header class="caja-cab"><h2>Sin ver en Para mirar</h2></header>
+			<div class="caja-cuerpo">
+				<ul class="corridas" role="list">
+					for _, p := range vm.S.Pending {
+						{{ label, icon := KindLabel(p.Kind) }}
+						<li>
+							@ui.Icon(icon)
+							<a class="reciente-motivo" href={ templ.SafeURL(todayPendingHref(p.Kind)) }>{ label }</a>
+							<span>{ vbase.ItoaC(p.Count) }</span>
+						</li>
+					}
+				</ul>
+			</div>
+		</section>
+	}
+	if len(vm.S.Proposals) > 0 {
+		<section class="caja">
+			<header class="caja-cab"><h2>Propuestas abiertas tuyas y de tus agentes</h2></header>
+			<div class="caja-cuerpo">
+				<ul class="corridas" role="list">
+					for _, p := range vm.S.Proposals {
+						<li>
+							@ui.Icon("git-compare")
+							<a class="reciente-motivo" href={ templ.SafeURL("/" + p.Project + "/propuestas/" + vbase.Nstr(p.Number)) }>{ p.Title }</a>
+							<span>{ p.Project + " #" + vbase.Nstr(p.Number) }</span>
+							<span class="corrida-hora">@ui.TimeEl(p.At)</span>
+						</li>
+					}
+				</ul>
+				if vm.S.MoreProposals {
+					<p class="mut">Hay más en <a href="/propuestas">Propuestas</a>.</p>
+				}
+			</div>
+		</section>
+	}
+}
+
+templ todayAnnouncements(vm TodayVM) {
+	if len(vm.S.Announcements) > 0 {
+		<section class="caja">
+			<header class="caja-cab"><h2>Anuncios de organizaciones que sigues</h2></header>
+			<div class="caja-cuerpo">
+				<ul class="corridas" role="list">
+					for _, a := range vm.S.Announcements {
+						<li>
+							@ui.Icon("messages-square")
+							<a class="reciente-motivo" href={ templ.SafeURL("/" + a.Project + "/discusiones/" + vbase.Nstr(a.Number)) }>{ a.Title }</a>
+							<span>{ a.Project }</span>
+							<span class="corrida-hora">@ui.TimeEl(a.At)</span>
+						</li>
+					}
+				</ul>
+				if vm.S.MoreAnnouncements {
+					<p class="mut">Hay más: se muestran los últimos.</p>
+				}
+			</div>
+		</section>
+	}
+}
+
+templ todayReverts(vm TodayVM) {
+	if len(vm.S.Reverts) > 0 {
+		<section class="caja">
+			<header class="caja-cab"><h2>Revertido</h2></header>
+			<div class="caja-cuerpo">
+				<ul class="corridas" role="list">
+					for _, x := range vm.S.Reverts {
+						<li>
+							@ui.Icon("undo-2")
+							@ui.Agent(x.Agent)
+							<a class="reciente-motivo" href={ templ.SafeURL("/" + x.Project + "/cambio/" + vbase.ItoaC(int(x.Tx))) }>{ "@" + vbase.ItoaC(int(x.OfTx)) + " revertido en @" + vbase.ItoaC(int(x.Tx)) }</a>
+							<span>{ x.Project }</span>
+							<span class="corrida-hora">@ui.TimeEl(x.At)</span>
+						</li>
+					}
+				</ul>
+			</div>
+		</section>
+	}
+}
+
+templ todayWork(vm TodayVM) {
+	if len(vm.S.Agents) > 0 {
+		<section class="caja">
+			<header class="caja-cab"><h2>{ "Lo que entró: " + todayCount(vm.S.Changes, "cambio", "cambios") }</h2></header>
+			<div class="caja-cuerpo">
+				<ul class="corridas" role="list">
+					for _, a := range vm.S.Agents {
+						<li>
+							@ui.Agent(a.Name)
+							<span class="reciente-motivo">
+								{ todayCount(a.Changes, "cambio", "cambios") }
+								if a.Reverted > 0 {
+									{ ", " + todayCount(a.Reverted, "revertido", "revertidos") }
+								}
+							</span>
+							for _, p := range a.Projects {
+								<a href={ templ.SafeURL("/" + p + "/tronco") }>{ p }</a>
+							}
+						</li>
+					}
+				</ul>
+				if vm.S.Truncated {
+					<p class="mut">Hubo demasiada actividad para contarla entera: se miraron los cambios más recientes.</p>
+				}
+			</div>
+		</section>
+	}
+}

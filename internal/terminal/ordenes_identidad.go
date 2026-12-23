@@ -23,6 +23,11 @@ func (p *peticion) seguridadIdentidad() error {
 			Tested   bool   `json:"tested"`
 			Required bool   `json:"required"`
 			Rules    int    `json:"group_rules"`
+			Groups   []struct {
+				Group string `json:"group"`
+				Role  string `json:"role"`
+				Team  string `json:"team"`
+			} `json:"rules"`
 			Expiries []struct {
 				What    string `json:"what"`
 				At      string `json:"at"`
@@ -64,6 +69,16 @@ func (p *peticion) seguridadIdentidad() error {
 				estado = "activa"
 			}
 			p.di("SSO %s: %s. Probada: %s. Exigida: %s. Reglas de grupos: %d.", strings.ToUpper(linea(r.SSO.Protocol)), estado, siNo(r.SSO.Tested), siNo(r.SSO.Required), r.SSO.Rules)
+			for _, g := range r.SSO.Groups {
+				role, team := "", ""
+				if g.Role != "" {
+					role = "rol " + linea(g.Role)
+				}
+				if g.Team != "" {
+					team = "equipo " + linea(g.Team)
+				}
+				p.di("%s", partes("grupo", linea(g.Group), role, team))
+			}
 			for _, e := range r.SSO.Expiries {
 				verbo := "caduca"
 				if e.Expired {

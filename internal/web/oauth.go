@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -17,6 +16,8 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/oauthsrv"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // Pantallas del servidor OAuth 2.1 (internal/oauthsrv): el consentimiento de /oauth/authorize, Ajustes → Aplicaciones autorizadas,
@@ -77,50 +78,11 @@ func init() {
 		audit.OAuthOrgAppRequested:     "Pidió que aprueben una aplicación de terceros",
 		audit.OAuthOrgRequestDismissed: "Descartó una solicitud de aplicación",
 	} {
-		auditLabels[k] = v
+		vbase.AuditLabels[k] = v
 	}
-}
-
-// OAuthFailVM es una petición de autorización que no vale, de una aplicación cuya dirección de retorno sí es la registrada.
-type OAuthFailVM struct {
-	AuthPage
-	Detail string
-	Host   string // a dónde lleva el enlace
-	To     string
-}
-
-// appInitial es la letra de una aplicación sin logo.
-func appInitial(name string) string {
-	for _, r := range name {
-		return strings.ToUpper(string(r))
-	}
-	return "?"
 }
 
 // ---- consentimiento ----
-
-// ConsentVM es la pantalla «Autorizar una aplicación».
-type ConsentVM struct {
-	Page
-	App          store.OauthApp
-	Owner        string
-	Scopes       []oauthsrv.ScopeInfo
-	Extras       []oauthsrv.ScopeInfo // casillas sin marcar de un cliente MCP
-	Marked       map[string]bool
-	First        bool // sin rol en ningún proyecto: «Todo» no viene marcado
-	Orgs         []oauthsrv.OrgChoice
-	Blocked      []string                    // organizaciones donde no tendrá acceso hasta que un dueño la apruebe
-	SSOOrgs      []store.ListSSOGatedOrgsRow // organizaciones donde habrá que autorizarla con SSO
-	Requested    map[uuid.UUID]bool          // de esas, a las que ya pidió la aprobación
-	Projects     []ProjectOpt
-	Some         bool // «solo lo que elija» venía marcado
-	ReturnTo     string
-	Handle       string
-	Hidden       map[string]string
-	ResourceName string
-	Third        bool // no es de quien administra la instalación: la pantalla lo marca
-	Limit        int  // si la tiene instalada solo para algunos proyectos, cuántos
-}
 
 // oauthAuthRequest lee los parámetros de la petición de autorización, venga por la dirección o por el formulario.
 func oauthAuthRequest(v url.Values) oauthsrv.AuthRequest {
@@ -138,7 +100,7 @@ func (s *Server) oauthFail(w http.ResponseWriter, r *http.Request, f *oauthsrv.A
 			s.leavePage(w, r, s.oauth.FailureURL(f), "Volviendo a la aplicación")
 			return
 		}
-		s.render(w, r, http.StatusBadRequest, oauthFailPage(OAuthFailVM{AuthPage: AuthPage{Title: "No se puede autorizar esta aplicación", Origin: s.origin},
+		s.render(w, r, http.StatusBadRequest, vbase.OauthFailPage(vbase.OAuthFailVM{AuthPage: vbase.AuthPage{Title: "No se puede autorizar esta aplicación", Origin: s.origin},
 			Detail: f.Desc, Host: returnHost(f.RedirectURI), To: s.oauth.FailureURL(f)}))
 		return
 	}
@@ -183,13 +145,13 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request, u store.User, a
 		return
 	}
 	projects, _ := s.projectOpts(r, u)
-	pg := Page{Title: "Autorizar " + az.App.Name, User: &u, Active: "ajustes", Crumbs: []Crumb{{Label: "Autorizar una aplicación"}}}
+	pg := vbase.Page{Title: "Autorizar " + az.App.Name, User: &u, Active: "ajustes", Crumbs: []vbase.Crumb{{Label: "Autorizar una aplicación"}}}
 	if msg != "" {
 		pg.Flash, pg.FlashKind = msg, "peligro"
 	} else {
 		pg.FlashKind, pg.Flash = s.avisoTake(w, r)
 	}
-	vm := ConsentVM{Page: pg, App: az.App, Owner: s.appOwnerLine(r, az.App), Scopes: oauthsrv.Describe(az.Scopes), Extras: s.oauth.Extras(*az), Marked: map[string]bool{}, Orgs: orgs, Projects: projects, Handle: u.Handle,
+	vm := vcuentas.ConsentVM{Page: pg, App: az.App, Owner: s.appOwnerLine(r, az.App), Scopes: oauthsrv.Describe(az.Scopes), Extras: s.oauth.Extras(*az), Marked: map[string]bool{}, Orgs: orgs, Projects: projects, Handle: u.Handle,
 		ReturnTo: returnHost(az.RedirectURI), ResourceName: "la API de jighub", Third: !s.installationApp(ctx, az.App),
 		Hidden: map[string]string{"response_type": "code", "client_id": az.App.ClientID, "redirect_uri": az.RedirectURI, "scope": strings.Join(az.Scopes, " "), "state": az.State,
 			"code_challenge": az.Challenge, "code_challenge_method": "S256", "resource": az.Resource}}
@@ -233,7 +195,7 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request, u store.User, a
 			return
 		}
 	}
-	s.render(w, r, http.StatusOK, consentPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.ConsentPage(vm))
 }
 
 func (s *Server) oauthDecide(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -386,26 +348,11 @@ func (s *Server) oauthLogo(w http.ResponseWriter, r *http.Request) {
 
 // ---- Ajustes → Aplicaciones autorizadas ----
 
-// OAuthGrantsVM es «Aplicaciones instaladas»: lo instalado y lo autorizado por la persona.
-type OAuthGrantsVM struct {
-	Page
-	Installed []InstalledRow
-	Rows      []OAuthGrantRow
-}
-
-// InstalledRow es una aplicación instalada, o que usan los miembros de una organización.
-type InstalledRow struct {
-	oauthsrv.Installed
-	Scopes   []oauthsrv.ScopeInfo
-	Reach    string
-	LastUsed time.Time
-}
-
 // installedRows dice en palabras lo que puede cada aplicación; names son los proyectos que la persona ve.
-func installedRows(list []oauthsrv.Installed, names map[uuid.UUID]string) []InstalledRow {
-	out := make([]InstalledRow, 0, len(list))
+func installedRows(list []oauthsrv.Installed, names map[uuid.UUID]string) []vcuentas.InstalledRow {
+	out := make([]vcuentas.InstalledRow, 0, len(list))
 	for _, x := range list {
-		row := InstalledRow{Installed: x, Scopes: oauthsrv.Describe(x.Scopes), Reach: "En todos los proyectos"}
+		row := vcuentas.InstalledRow{Installed: x, Scopes: oauthsrv.Describe(x.Scopes), Reach: "En todos los proyectos"}
 		if x.LastUsed != nil {
 			row.LastUsed = *x.LastUsed
 		}
@@ -418,26 +365,11 @@ func installedRows(list []oauthsrv.Installed, names map[uuid.UUID]string) []Inst
 					reach = append(reach, "un proyecto que ya no ves")
 				}
 			}
-			row.Reach = "Solo " + joinList(reach)
+			row.Reach = "Solo " + vbase.JoinList(reach)
 		}
 		out = append(out, row)
 	}
 	return out
-}
-
-// OAuthGrantRow es una autorización.
-type OAuthGrantRow struct {
-	ID       uuid.UUID
-	Name     string
-	ClientID string
-	Owner    string
-	HasLogo  bool
-	Scopes   []oauthsrv.ScopeInfo
-	Reach    string
-	Created  time.Time
-	LastUsed time.Time
-	Dynamic  bool
-	Third    bool // de terceros: ni de quien administra la instalación ni registrada sola
 }
 
 func (s *Server) oauthGrantsView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -448,7 +380,7 @@ func (s *Server) oauthGrantsView(w http.ResponseWriter, r *http.Request, u store
 	}
 	_, names := s.projectOpts(r, u)
 	orgNames := map[uuid.UUID]string{}
-	vm := OAuthGrantsVM{Page: s.pageFor(w, r, u, "Aplicaciones instaladas", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Aplicaciones instaladas"})}
+	vm := vcuentas.OAuthGrantsVM{Page: s.pageFor(w, r, u, "Aplicaciones instaladas", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Aplicaciones instaladas"})}
 	installed, err := s.oauth.MyInstalls(r.Context(), c)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus aplicaciones", err.Error())
@@ -456,7 +388,7 @@ func (s *Server) oauthGrantsView(w http.ResponseWriter, r *http.Request, u store
 	}
 	vm.Installed = installedRows(installed, names)
 	for _, g := range rows {
-		row := OAuthGrantRow{ID: g.ID, Name: g.AppName, ClientID: g.AppClientID, HasLogo: g.AppHasLogo, Scopes: oauthsrv.Describe(g.Scopes), Created: g.CreatedAt.Time,
+		row := vcuentas.OAuthGrantRow{ID: g.ID, Name: g.AppName, ClientID: g.AppClientID, HasLogo: g.AppHasLogo, Scopes: oauthsrv.Describe(g.Scopes), Created: g.CreatedAt.Time,
 			LastUsed: g.LastUsedAt.Time, Dynamic: g.AppDynamic}
 		switch {
 		case g.AppDynamic:
@@ -495,11 +427,11 @@ func (s *Server) oauthGrantsView(w http.ResponseWriter, r *http.Request, u store
 		if len(reach) == 0 {
 			row.Reach = "Todo a lo que tienes acceso"
 		} else {
-			row.Reach = "Solo " + joinList(reach)
+			row.Reach = "Solo " + vbase.JoinList(reach)
 		}
 		vm.Rows = append(vm.Rows, row)
 	}
-	s.render(w, r, http.StatusOK, oauthGrantsPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.OauthGrantsPage(vm))
 }
 
 func (s *Server) oauthGrantRevoke(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -513,74 +445,20 @@ func (s *Server) oauthGrantRevoke(w http.ResponseWriter, r *http.Request, u stor
 
 // ---- aplicaciones de quien desarrolla (personales y de una organización) ----
 
-// OAuthScopeOpt es un permiso que la aplicación puede pedir.
-type OAuthScopeOpt struct {
-	Scope   string
-	Label   string
-	Risk    bool
-	Checked bool
-}
-
-// OAuthAppForm es lo que se escribe en el formulario de una aplicación.
-type OAuthAppForm struct {
-	Name, Description, Homepage, Redirects string
-	Confidential                           bool
-	Scopes                                 map[string]bool
-}
-
-// OAuthAppRow es una aplicación de la lista.
-type OAuthAppRow struct {
-	ID           uuid.UUID
-	Name         string
-	ClientID     string
-	Confidential bool
-	Users        int32
-	HasLogo      bool
-}
-
-// OAuthAppsVM es la lista de aplicaciones de un dueño y el formulario para crear otra.
-type OAuthAppsVM struct {
-	Page
-	Base       string // dirección de la lista
-	Rows       []OAuthAppRow
-	Form       OAuthAppForm
-	Scopes     []OAuthScopeOpt
-	Secret     string
-	SecretName string
-	Err        string
-}
-
-// OAuthAppVM es la pantalla de una aplicación.
-type OAuthAppVM struct {
-	Page
-	Base       string // dirección de la lista; la aplicación está en Base/{id}
-	Back       string
-	App        store.OauthApp
-	Users      int32
-	Form       OAuthAppForm
-	Scopes     []OAuthScopeOpt
-	Secret     string
-	SecretName string
-	AuthURL    string
-	TokenURL   string
-	Err        string
-	OrgName    string
-}
-
-func scopeOpts(checked map[string]bool) []OAuthScopeOpt {
-	var out []OAuthScopeOpt
+func scopeOpts(checked map[string]bool) []vcuentas.OAuthScopeOpt {
+	var out []vcuentas.OAuthScopeOpt
 	for _, i := range oauthsrv.AllScopes() {
-		out = append(out, OAuthScopeOpt{Scope: i.Scope, Label: i.Label, Risk: i.Risk, Checked: checked[i.Scope]})
+		out = append(out, vcuentas.OAuthScopeOpt{Scope: i.Scope, Label: i.Label, Risk: i.Risk, Checked: checked[i.Scope]})
 	}
 	return out
 }
 
-func newAppForm() OAuthAppForm {
-	return OAuthAppForm{Scopes: map[string]bool{string(authz.ProjectRead): true, string(authz.UserRead): true}}
+func newAppForm() vcuentas.OAuthAppForm {
+	return vcuentas.OAuthAppForm{Scopes: map[string]bool{string(authz.ProjectRead): true, string(authz.UserRead): true}}
 }
 
-func appFormOf(a store.OauthApp) OAuthAppForm {
-	f := OAuthAppForm{Name: a.Name, Description: a.Description, Homepage: a.HomepageUrl, Redirects: strings.Join(a.RedirectUris, "\n"), Confidential: a.Confidential, Scopes: map[string]bool{}}
+func appFormOf(a store.OauthApp) vcuentas.OAuthAppForm {
+	f := vcuentas.OAuthAppForm{Name: a.Name, Description: a.Description, Homepage: a.HomepageUrl, Redirects: strings.Join(a.RedirectUris, "\n"), Confidential: a.Confidential, Scopes: map[string]bool{}}
 	for _, sc := range a.Scopes {
 		f.Scopes[sc] = true
 	}
@@ -588,9 +466,9 @@ func appFormOf(a store.OauthApp) OAuthAppForm {
 }
 
 // parseAppForm lee el formulario de una aplicación.
-func parseAppForm(r *http.Request) (oauthsrv.AppInput, OAuthAppForm) {
+func parseAppForm(r *http.Request) (oauthsrv.AppInput, vcuentas.OAuthAppForm) {
 	in := oauthsrv.AppInput{Name: formVal(r, "nombre"), Description: formVal(r, "descripcion"), HomepageURL: formVal(r, "pagina"), Confidential: formVal(r, "tipo") == "confidencial"}
-	form := OAuthAppForm{Name: in.Name, Description: in.Description, Homepage: in.HomepageURL, Redirects: r.PostFormValue("retornos"), Confidential: in.Confidential, Scopes: map[string]bool{}}
+	form := vcuentas.OAuthAppForm{Name: in.Name, Description: in.Description, Homepage: in.HomepageURL, Redirects: r.PostFormValue("retornos"), Confidential: in.Confidential, Scopes: map[string]bool{}}
 	for _, l := range strings.Split(strings.ReplaceAll(form.Redirects, "\r", ""), "\n") {
 		if l = strings.TrimSpace(l); l != "" {
 			in.RedirectURIs = append(in.RedirectURIs, l)
@@ -613,28 +491,28 @@ func sameSet(a, b []string) bool {
 	return slices.Equal(norm(a), norm(b))
 }
 
-func (s *Server) appRows(rows []oauthsrv.AppRow) []OAuthAppRow {
-	out := make([]OAuthAppRow, 0, len(rows))
+func (s *Server) appRows(rows []oauthsrv.AppRow) []vcuentas.OAuthAppRow {
+	out := make([]vcuentas.OAuthAppRow, 0, len(rows))
 	for _, a := range rows {
-		out = append(out, OAuthAppRow{ID: a.App.ID, Name: a.App.Name, ClientID: a.App.ClientID, Confidential: a.App.Confidential, Users: a.Users, HasLogo: len(a.App.Logo) > 0})
+		out = append(out, vcuentas.OAuthAppRow{ID: a.App.ID, Name: a.App.Name, ClientID: a.App.ClientID, Confidential: a.App.Confidential, Users: a.Users, HasLogo: len(a.App.Logo) > 0})
 	}
 	return out
 }
 
 const devBase = "/ajustes/desarrollador/aplicaciones"
 
-func devPage(s *Server, w http.ResponseWriter, r *http.Request, u store.User, title string, last ...Crumb) Page {
-	cs := append([]Crumb{{Label: "Ajustes", Href: "/ajustes/perfil"}, {Label: "Desarrollador", Href: devBase}}, last...)
+func devPage(s *Server, w http.ResponseWriter, r *http.Request, u store.User, title string, last ...vbase.Crumb) vbase.Page {
+	cs := append([]vbase.Crumb{{Label: "Ajustes", Href: "/ajustes/perfil"}, {Label: "Desarrollador", Href: devBase}}, last...)
 	return s.pageFor(w, r, u, title, "ajustes", cs...)
 }
 
-func (s *Server) oauthAppsVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) (OAuthAppsVM, error) {
+func (s *Server) oauthAppsVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) (vcuentas.OAuthAppsVM, error) {
 	rows, err := s.oauth.AppsOf(r.Context(), c, oauthsrv.Owner{UserID: u.ID})
 	if err != nil {
-		return OAuthAppsVM{}, err
+		return vcuentas.OAuthAppsVM{}, err
 	}
 	f := newAppForm()
-	return OAuthAppsVM{Page: devPage(s, w, r, u, "Aplicaciones OAuth", Crumb{Label: "Aplicaciones OAuth"}), Base: devBase, Rows: s.appRows(rows), Form: f, Scopes: scopeOpts(f.Scopes)}, nil
+	return vcuentas.OAuthAppsVM{Page: devPage(s, w, r, u, "Aplicaciones OAuth", vbase.Crumb{Label: "Aplicaciones OAuth"}), Base: devBase, Rows: s.appRows(rows), Form: f, Scopes: scopeOpts(f.Scopes)}, nil
 }
 
 func (s *Server) oauthAppsView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -643,7 +521,7 @@ func (s *Server) oauthAppsView(w http.ResponseWriter, r *http.Request, u store.U
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus aplicaciones", err.Error())
 		return
 	}
-	s.render(w, r, http.StatusOK, oauthAppsPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.OauthAppsPage(vm))
 }
 
 func (s *Server) oauthAppCreate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -659,7 +537,7 @@ func (s *Server) oauthAppCreate(w http.ResponseWriter, r *http.Request, u store.
 			return
 		}
 		vm.Form, vm.Scopes, vm.Err = form, scopeOpts(form.Scopes), s.userMsg(r, err)
-		s.render(w, r, http.StatusUnprocessableEntity, oauthAppsPage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vcuentas.OauthAppsPage(vm))
 		return
 	}
 	s.afterAppSaved(w, r, u, c, "", app, raw, "Aplicación creada.")
@@ -682,23 +560,23 @@ func (s *Server) afterAppSaved(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	vm.Secret, vm.SecretName = raw, app.Name
 	vm.FlashKind, vm.Flash = "ok", okMsg
-	s.render(w, r, http.StatusOK, oauthAppPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.OauthAppPage(vm))
 }
 
 // oauthAppVM arma la pantalla de una aplicación (personal con orgSlug vacío; de una organización con su slug).
-func (s *Server) oauthAppVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, orgSlug string, id uuid.UUID) (OAuthAppVM, bool) {
+func (s *Server) oauthAppVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, orgSlug string, id uuid.UUID) (vcuentas.OAuthAppVM, bool) {
 	app, users, err := s.oauth.App(r.Context(), c, id)
 	if err != nil || !s.appBelongsTo(app, u, orgSlug, r) {
 		s.notFound(w, r)
-		return OAuthAppVM{}, false
+		return vcuentas.OAuthAppVM{}, false
 	}
 	base, back := devBase, "Aplicaciones OAuth"
-	pg := devPage(s, w, r, u, app.Name, Crumb{Label: "Aplicaciones OAuth", Href: devBase}, Crumb{Label: app.Name})
-	vm := OAuthAppVM{Page: pg, Base: base, App: app, Users: users, Form: appFormOf(app), Scopes: scopeOpts(appFormOf(app).Scopes), AuthURL: s.cfg.BaseURL + "/oauth/authorize",
+	pg := devPage(s, w, r, u, app.Name, vbase.Crumb{Label: "Aplicaciones OAuth", Href: devBase}, vbase.Crumb{Label: app.Name})
+	vm := vcuentas.OAuthAppVM{Page: pg, Base: base, App: app, Users: users, Form: appFormOf(app), Scopes: scopeOpts(appFormOf(app).Scopes), AuthURL: s.cfg.BaseURL + "/oauth/authorize",
 		TokenURL: s.cfg.BaseURL + "/oauth/token"}
 	if orgSlug != "" {
 		base, back = "/orgs/"+orgSlug+"/aplicaciones", "Aplicaciones"
-		vm.Page = s.pageFor(w, r, u, app.Name, "orgs", Crumb{Label: "Organizaciones", Href: "/orgs"}, Crumb{Label: orgSlug, Href: "/orgs/" + orgSlug}, Crumb{Label: back, Href: base}, Crumb{Label: app.Name})
+		vm.Page = s.pageFor(w, r, u, app.Name, "orgs", vbase.Crumb{Label: "Organizaciones", Href: "/orgs"}, vbase.Crumb{Label: orgSlug, Href: "/orgs/" + orgSlug}, vbase.Crumb{Label: back, Href: base}, vbase.Crumb{Label: app.Name})
 		vm.Base, vm.OrgName = base, orgSlug
 	}
 	vm.Back = back
@@ -722,7 +600,7 @@ func (s *Server) oauthAppView(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	if vm, ok := s.oauthAppVM(w, r, u, c, "", id); ok {
-		s.render(w, r, http.StatusOK, oauthAppPage(vm))
+		s.render(w, r, http.StatusOK, vcuentas.OauthAppPage(vm))
 	}
 }
 
@@ -762,7 +640,7 @@ func (s *Server) oauthAppSave(w http.ResponseWriter, r *http.Request, u store.Us
 			return
 		}
 		vm.Form, vm.Scopes, vm.Err = form, scopeOpts(form.Scopes), s.userMsg(r, err)
-		s.render(w, r, http.StatusUnprocessableEntity, oauthAppPage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vcuentas.OauthAppPage(vm))
 		return
 	}
 	s.finish(w, r, appBase(org)+"/"+id.String(), nil, "Aplicación guardada.")
@@ -824,21 +702,6 @@ func (s *Server) oauthAppDelete(w http.ResponseWriter, r *http.Request, u store.
 
 // ---- Organización → Aplicaciones ----
 
-// OrgAppsVM es la pantalla de aplicaciones de una organización.
-type OrgAppsVM struct {
-	OrgVM
-	Base       string
-	Policy     oauthsrv.OrgPolicy
-	Rows       []OAuthAppRow
-	Form       OAuthAppForm
-	Scopes     []OAuthScopeOpt
-	Secret     string
-	SecretName string
-	Err        string
-	ClientID   string // lo escrito al aprobar, para no perderlo ante un error
-	Installed  []InstalledRow
-}
-
 func (s *Server) loadOrgApps(w http.ResponseWriter, r *http.Request, c accounts.Caller) (store.Organization, bool) {
 	org, err := s.q.GetOrgBySlug(r.Context(), r.PathValue("org"))
 	if err != nil || !s.authz.Can(r.Context(), c.Actor, authz.OrgSettings, authz.OrgRes(org.ID)) {
@@ -848,11 +711,11 @@ func (s *Server) loadOrgApps(w http.ResponseWriter, r *http.Request, c accounts.
 	return org, true
 }
 
-func (s *Server) orgAppsVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization) (OrgAppsVM, error) {
+func (s *Server) orgAppsVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization) (vcuentas.OrgAppsVM, error) {
 	role, _ := s.authz.OrgRole(r.Context(), c.Actor, org.ID)
 	base := s.orgBase(w, r, u, c, org, role, "aplicaciones", "Aplicaciones")
 	f := newAppForm()
-	vm := OrgAppsVM{OrgVM: base, Base: "/orgs/" + org.Slug + "/aplicaciones", Form: f, Scopes: scopeOpts(f.Scopes)}
+	vm := vcuentas.OrgAppsVM{OrgVM: base, Base: "/orgs/" + org.Slug + "/aplicaciones", Form: f, Scopes: scopeOpts(f.Scopes)}
 	pol, err := s.oauth.OrgPolicyOf(r.Context(), c, org.ID)
 	if err != nil {
 		return vm, err
@@ -882,7 +745,7 @@ func (s *Server) orgAppsView(w http.ResponseWriter, r *http.Request, u store.Use
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las aplicaciones", err.Error())
 		return
 	}
-	s.render(w, r, http.StatusOK, orgAppsPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.OrgAppsPage(vm))
 }
 
 func (s *Server) orgAppCreate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -899,7 +762,7 @@ func (s *Server) orgAppCreate(w http.ResponseWriter, r *http.Request, u store.Us
 			return
 		}
 		vm.Form, vm.Scopes, vm.Err = form, scopeOpts(form.Scopes), s.userMsg(r, err)
-		s.render(w, r, http.StatusUnprocessableEntity, orgAppsPage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vcuentas.OrgAppsPage(vm))
 		return
 	}
 	s.afterAppSaved(w, r, u, c, org.Slug, app, raw, "Aplicación creada.")
@@ -912,7 +775,7 @@ func (s *Server) orgAppView(w http.ResponseWriter, r *http.Request, u store.User
 		return
 	}
 	if vm, ok := s.oauthAppVM(w, r, u, c, r.PathValue("org"), id); ok {
-		s.render(w, r, http.StatusOK, oauthAppPage(vm))
+		s.render(w, r, http.StatusOK, vcuentas.OauthAppPage(vm))
 	}
 }
 

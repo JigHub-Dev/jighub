@@ -37,6 +37,8 @@ type boardStatusList struct {
 	Data []boardStatusJSON `json:"data"`
 	// Truncated: hay informes anteriores a los que salen.
 	Truncated bool `json:"truncated,omitempty"`
+	// NextCursor va solo cuando truncated: con `cursor` se leen los anteriores.
+	NextCursor *string `json:"next_cursor,omitempty"`
 }
 
 func boardStatusView(u boards.StatusUpdate) boardStatusJSON {
@@ -56,7 +58,11 @@ func (a *boardAPI) boardStatusList(w http.ResponseWriter, r *http.Request, c cal
 	if !good {
 		return
 	}
-	list, err := a.Boards.StatusUpdates(r.Context(), b, boards.MaxStatusList+1)
+	at, after, good := dateCursorOf(w, r)
+	if !good {
+		return
+	}
+	list, err := a.Boards.StatusUpdatesBefore(r.Context(), b, boards.MaxStatusList+1, at, after)
 	if err != nil {
 		a.failBoard(w, err)
 		return
@@ -65,6 +71,12 @@ func (a *boardAPI) boardStatusList(w http.ResponseWriter, r *http.Request, c cal
 	list = list[:min(len(list), boards.MaxStatusList)]
 	for _, u := range list {
 		out.Data = append(out.Data, boardStatusView(u))
+	}
+	if out.Truncated {
+		last := list[len(list)-1]
+		next := dateCursor(last.CreatedAt, last.ID)
+		out.NextCursor = &next
+		setNextLink(w, r, next)
 	}
 	ok(w, out)
 }
@@ -107,8 +119,8 @@ func (a *boardAPI) boardStatusDelete(w http.ResponseWriter, r *http.Request, c c
 
 func init() {
 	const p = "/api/v1/orgs/{org}/boards/{number}/status-updates"
-	docs["GET "+p] = opDoc{Tag: tBoards, Summary: "Informes de estado de un tablero", Public: true, Perm: authz.OrgRead, Resp: boardStatusList{},
-		Desc: "Los últimos 50, el más nuevo primero. Los lee quien puede leer el tablero (sin token, los de un tablero público)."}
+	docs["GET "+p] = opDoc{Tag: tBoards, Summary: "Informes de estado de un tablero", Public: true, Perm: authz.OrgRead, Resp: boardStatusList{}, Query: []Param{pCursor},
+		Desc: "De 50 en 50, el más nuevo primero; si hay anteriores, `truncated` y `next_cursor`: con `cursor` se siguen. Los lee quien puede leer el tablero (sin token, los de un tablero público)."}
 	docs["POST "+p] = opDoc{Tag: tBoards, Summary: "Publicar un informe de estado", Perm: authz.OrgProjectCreate, Body: boardStatusIn{}, Resp: boardStatusJSON{}, Status: 201,
 		Desc: "`status`: `on_track`, `at_risk`, `off_track`, `complete` o `inactive`; `body` hasta 4000 caracteres; `starts_on` y `target_on` opcionales. No se editan: se publica otro. Un tablero cerrado no cambia."}
 	docs["DELETE "+p+"/{id}"] = opDoc{Tag: tBoards, Summary: "Borrar un informe de estado", Perm: authz.OrgProjectCreate, NoContent: true,

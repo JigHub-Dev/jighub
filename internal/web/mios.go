@@ -14,6 +14,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 type mineJSON struct {
@@ -40,7 +41,7 @@ func (s *Server) writeMine(ctx context.Context, w http.ResponseWriter, p store.P
 	s.writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) propMineJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) propMineJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return
@@ -58,7 +59,7 @@ func (s *Server) propMineJSON(w http.ResponseWriter, r *http.Request, ref Projec
 	s.writeMine(jigd.WithTrunk(r.Context(), pr.Trunk), w, ref.Project, pr.BaseTx, u.ID, files)
 }
 
-func (s *Server) changeMineJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) changeMineJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	tx, ok := parseTx(r)
 	if !ok {
 		s.notFound(w, r)

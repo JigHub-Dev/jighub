@@ -18,6 +18,9 @@ func TestAPIParaEmpezar(t *testing.T) {
 	if code, obj, _ := f.send("GET", "/api/v1/starters?para=nadie", "", ""); code != http.StatusBadRequest {
 		t.Fatalf("para que no existe: %d %v", code, obj)
 	}
+	if code, _, rows := f.send("GET", "/api/v1/starters?organizacion=no-existe", "", ""); code != http.StatusOK || len(rows) != 0 {
+		t.Fatalf("una organización que no existe: lista vacía: %d %v", code, rows)
+	}
 	// Por proyecto: el privado, solo para quien puede leerlo.
 	if code, _, _ := f.send("GET", "/api/v1/starters?proyecto=acme/cerrado", "", ""); code != http.StatusNotFound {
 		t.Fatalf("un privado sin cuenta no existe: %d", code)
@@ -34,6 +37,25 @@ func TestAPIParaEmpezar(t *testing.T) {
 		}
 	} else {
 		t.Logf("no se pudo crear la issue de apoyo: %d %v", code, obj)
+	}
+}
+
+// Con «donde=todo», lo privado que se lee sale en la lista; sin token o sin pedirlo, no.
+func TestAPIParaEmpezarTodo(t *testing.T) {
+	f := setup(t)
+	f.withIssues()
+	f.withCommunity()
+	maint := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectComment, authz.ProjectLand)
+	if code, obj, _ := f.send("POST", "/api/v1/projects/acme/cerrado/issues", maint, `{"title":"Interna","labels":["buen primer cambio"]}`); code != http.StatusCreated {
+		t.Skipf("no se pudo crear la issue de apoyo: %d %v", code, obj)
+	}
+	for path, token := range map[string]string{"/api/v1/starters": maint, "/api/v1/starters?donde=todo": ""} {
+		if _, _, rows := f.send("GET", path, token, ""); len(rows) != 0 {
+			t.Errorf("%s no enseña lo privado: %v", path, rows)
+		}
+	}
+	if _, _, rows := f.send("GET", "/api/v1/starters?donde=todo", maint, ""); len(rows) != 1 {
+		t.Errorf("con donde=todo sale lo que se lee: %v", rows)
 	}
 }
 

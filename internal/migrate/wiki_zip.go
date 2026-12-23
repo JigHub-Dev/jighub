@@ -2,7 +2,8 @@ package migrate
 
 // Traer una wiki de un archivo: el zip de una carpeta de Markdown (la wiki de GitHub clonada, o la que se baja de aquí). El zip
 // es de gente de fuera: se acota su índice antes de abrirlo, ninguna ruta puede salirse de su sitio, nada se escribe en disco
-// y solo se guardan las páginas en Markdown y las imágenes que alguna de ellas enseña, recodificadas. Lo demás se cuenta.
+// y solo se guardan las páginas en Markdown y las imágenes que alguna de ellas enseña, recodificadas. De un zip bajado de aquí
+// entran además los archivos que enlazan, que solo se entregan como descarga. Lo demás se cuenta.
 
 import (
 	"archive/zip"
@@ -21,6 +22,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/gallery"
 	"jighub/internal/md"
 	"jighub/internal/quota"
@@ -35,8 +38,9 @@ const (
 	wikiZipRecords    = 5000      // entradas del índice, con las que no se miran (.git y demás)
 	wikiZipIndex      = 2 << 20   // lo que ocupa el índice
 	wikiZipFiles      = 1500      // páginas, imágenes y otros archivos que se miran
-	wikiZipPictures   = 300       // imágenes que se guardan
-	wikiZipPictureSum = 100 << 20 // lo que suman descomprimidas
+	wikiZipPictures   = 300       // imágenes y archivos que se guardan
+	wikiZipPictureSum = 100 << 20 // lo que suman descomprimidos
+	wikiZipFileMax    = 25 << 20  // un archivo que no es imagen: el mismo tope que al migrar
 	wikiZipNamed      = 20        // nombres de lo que no entró que se devuelven
 )
 
@@ -63,7 +67,8 @@ type wikiArchive struct {
 	native bool // lo bajó jighub: sus enlaces ya son los de aquí
 	pages  []SourcePage
 	images map[string]*zip.File
-	out    WikiZipResult // lo que ya se sabe que no entra
+	asFile map[string]string // las de images que no son imagen: su nombre de descarga (solo en un zip de aquí)
+	out    WikiZipResult     // lo que ya se sabe que no entra
 }
 
 func zipRefused(msg string) error {
@@ -73,6 +78,11 @@ func zipRefused(msg string) error {
 // checkZipEnd mira el final del zip antes de dárselo a archive/zip, que carga el índice entero en memoria. Sin zip64, con el
 // índice justo delante del registro final y acotado.
 func checkZipEnd(r io.ReaderAt, size int64) error {
+	return checkZipEndMax(r, size, wikiZipRecords, wikiZipIndex)
+}
+
+// checkZipEndMax es checkZipEnd con otros topes de entradas y de índice.
+func checkZipEndMax(r io.ReaderAt, size int64, maxRecords, maxIndex uint32) error {
 	bad := zipRefused("Eso no es un zip, o está dañado.")
 	n := min(size, 22+0xFFFF)
 	if n < 22 {
@@ -92,8 +102,8 @@ func checkZipEnd(r io.ReaderAt, size int64) error {
 		int64(dirAt)+int64(dirSize) != size-int64(len(end)) {
 		return bad
 	}
-	if records > wikiZipRecords || dirSize > wikiZipIndex {
-		return zipRefused("El zip lleva demasiados archivos (como mucho " + strconv.Itoa(wikiZipRecords) + ").")
+	if uint32(records) > maxRecords || dirSize > maxIndex {
+		return zipRefused("El zip lleva demasiados archivos (como mucho " + strconv.Itoa(int(maxRecords)) + ").")
 	}
 	return nil
 }
@@ -180,7 +190,7 @@ func readWikiArchive(r io.ReaderAt, size int64) (*wikiArchive, error) {
 	if err != nil {
 		return nil, zipRefused("Eso no es un zip, o está dañado.")
 	}
-	a := &wikiArchive{native: zr.Comment == wiki.ZipMark, images: map[string]*zip.File{}}
+	a := &wikiArchive{native: zr.Comment == wiki.ZipMark, images: map[string]*zip.File{}, asFile: map[string]string{}}
 	var files []*zip.File
 	var names []string
 	seen := 0
@@ -211,6 +221,9 @@ func readWikiArchive(r io.ReaderAt, size int64) (*wikiArchive, error) {
 		name := strings.TrimPrefix(f.Name, root)
 		if !zipIsPage(name) {
 			a.images[name] = f
+			if a.native && f.Comment != "" && strings.HasPrefix(name, "-/imagen/") {
+				a.asFile[name] = f.Comment
+			}
 			continue
 		}
 		key := strings.TrimSuffix(name, path.Ext(name))
@@ -271,7 +284,7 @@ func (a *wikiArchive) image(from, dest string) string {
 	return ""
 }
 
-// showImages cambia en body las imágenes que están en el zip por la dirección que put les da aquí (vacía: se deja como estaba).
+// showImages cambia en body las imágenes y los archivos que están en el zip por la dirección que put les da aquí (vacía: se deja como estaba).
 func (a *wikiArchive) showImages(ctx context.Context, from, body string, put func(name string) (string, error)) (string, error) {
 	refs, err := md.WikiRefs(ctx, body)
 	if err != nil {
@@ -357,29 +370,48 @@ func ImportWikiZip(ctx context.Context, svc *wiki.Service, p store.Project, who 
 		}
 		stored[name] = "" // cada archivo se intenta una vez
 		if total >= wikiZipPictures {
-			out.leave(name, "son más de "+strconv.Itoa(wikiZipPictures)+" imágenes")
+			out.leave(name, "son más de "+strconv.Itoa(wikiZipPictures)+" imágenes y archivos")
 			return "", nil
 		}
-		data, err := readZipFile(a.images[name], gallery.MaxUploadBytes)
+		fileName, isFile := a.asFile[name]
+		limit := gallery.MaxUploadBytes
+		if isFile {
+			limit = wikiZipFileMax
+		}
+		data, err := readZipFile(a.images[name], limit)
 		if err != nil {
 			out.leave(name, "no se pudo leer")
 			return "", nil
 		}
 		if sum += len(data); sum > wikiZipPictureSum {
-			out.leave(name, "las imágenes pasan de 100 MiB")
+			out.leave(name, "las imágenes y los archivos pasan de 100 MiB")
 			return "", nil
 		}
-		pic, err := gallery.PreparePicture(ctx, data)
-		var bad gallery.UploadError
-		switch {
-		case errors.As(err, &bad), errors.Is(err, gallery.ErrBroken):
-			out.leave(name, err.Error())
-			return "", nil
-		case err != nil:
-			return "", err
+		var id uuid.UUID
+		var added bool
+		if isFile {
+			switch {
+			case len(data) > wikiZipFileMax:
+				out.leave(name, "el archivo pasa de "+strconv.Itoa(wikiZipFileMax>>20)+" MiB")
+				return "", nil
+			case len(data) == 0:
+				out.leave(name, "está vacío")
+				return "", nil
+			}
+			id, added, err = svc.ImportFile(ctx, p, who, fileName, data)
+		} else {
+			pic, perr := gallery.PreparePicture(ctx, data)
+			var bad gallery.UploadError
+			switch {
+			case errors.As(perr, &bad), errors.Is(perr, gallery.ErrBroken):
+				out.leave(name, perr.Error())
+				return "", nil
+			case perr != nil:
+				return "", perr
+			}
+			base := path.Base(name)
+			id, added, err = svc.ImportImage(ctx, p, who, strings.TrimSuffix(base, path.Ext(base)), pic)
 		}
-		base := path.Base(name)
-		id, added, err := svc.ImportImage(ctx, p, who, strings.TrimSuffix(base, path.Ext(base)), pic)
 		var over *quota.Exceeded
 		switch {
 		case errors.As(err, &over), errors.Is(err, wiki.ErrImagesFull):

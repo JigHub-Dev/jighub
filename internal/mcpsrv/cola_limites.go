@@ -4,6 +4,9 @@ package mcpsrv
 
 import (
 	"context"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -13,7 +16,7 @@ type queueLimitsInput struct {
 }
 
 func registerQueueLimits(srv *mcp.Server, s *session) {
-	add(srv, "queue_limits", "Topes de la cola", "Plazo de una toma y topes de la cola. Se cambian en la web.", true, s.queueLimits)
+	add(srv, "queue_limits", "Topes de la cola", "Plazo de una toma, topes de la cola y el cortacircuitos con los agentes frenados. Se cambian en la web; levantar un freno es de una persona.", true, s.queueLimits)
 }
 
 func (s *session) queueLimits(ctx context.Context, in queueLimitsInput) (string, error) {
@@ -47,5 +50,38 @@ func (s *session) queueLimits(ctx context.Context, in queueLimitsInput) (string,
 	} else {
 		t.line("Lo que comparte carpetas con alguien que está ahí sale después; si solo queda eso, se reparte diciendo quién está.")
 	}
+	if err := s.queueBreaker(ctx, base, t); err != nil {
+		return "", err
+	}
 	return t.finish(), nil
+}
+
+// queueBreaker dice si el cortacircuitos está puesto y a quién frenó (GET …/queue/breaker): es por lo que un agente deja de
+// recibir tareas sin que nada más lo diga.
+func (s *session) queueBreaker(ctx context.Context, base string, t *text) error {
+	var b struct {
+		Reverts int `json:"reverts"`
+		Hours   int `json:"hours"`
+		Stopped []struct {
+			Agent string    `json:"agent"`
+			Txs   []uint64  `json:"txs"`
+			Since time.Time `json:"since"`
+		} `json:"stopped"`
+	}
+	if err := s.get(ctx, base+"/queue/breaker", &b); err != nil {
+		return err
+	}
+	if b.Reverts == 0 {
+		t.line("Cortacircuitos: apagado.")
+	} else {
+		t.line("Cortacircuitos: deja de dar tareas a un agente tras %d reversiones en %d horas.", b.Reverts, b.Hours)
+	}
+	for _, x := range b.Stopped {
+		txs := make([]string, len(x.Txs))
+		for i, tx := range x.Txs {
+			txs[i] = "@" + strconv.FormatUint(tx, 10)
+		}
+		t.line("Frenado: %s desde %s, por %s. Lo levanta una persona.", t.inline(x.Agent, 80), x.Since.UTC().Format("2006-01-02 15:04"), strings.Join(txs, " "))
+	}
+	return nil
 }

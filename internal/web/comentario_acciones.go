@@ -9,6 +9,7 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Acciones de un comentario o una descripción (docs/CONVERSACION.md, «Citar y abrir un issue»): su texto como cita para la
@@ -16,7 +17,7 @@ import (
 
 // citable es el comentario idText si quien mira puede repetir su texto: de este proyecto y a la vista (ni borrado, ni
 // oculto, ni un pendiente sin enviar).
-func (s *Server) citable(r *http.Request, ref ProjectRef, idText string) (store.ConvComment, bool) {
+func (s *Server) citable(r *http.Request, ref vbase.ProjectRef, idText string) (store.ConvComment, bool) {
 	id, err := uuid.Parse(idText)
 	if err != nil {
 		return store.ConvComment{}, false
@@ -38,7 +39,7 @@ func (s *Server) citable(r *http.Request, ref ProjectRef, idText string) (store.
 }
 
 // commentCite da la cita de un comentario en texto, para «Citar en la respuesta» sin nada seleccionado.
-func (s *Server) commentCite(w http.ResponseWriter, r *http.Request, ref ProjectRef, _ *store.User) {
+func (s *Server) commentCite(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, _ *store.User) {
 	c, ok := s.citable(r, ref, r.PathValue("id"))
 	if !ok {
 		s.notFound(w, r)
@@ -50,15 +51,10 @@ func (s *Server) commentCite(w http.ResponseWriter, r *http.Request, ref Project
 }
 
 // issueFromComment es el cuerpo de un issue que parte de un comentario: la cita y de dónde salió.
-func (s *Server) issueFromComment(r *http.Request, ref ProjectRef, idText string) (string, bool) {
+func (s *Server) issueFromComment(r *http.Request, ref vbase.ProjectRef, idText string) (string, bool) {
 	c, ok := s.citable(r, ref, idText)
 	if !ok {
 		return "", false
 	}
 	return s.conv.IssueQuote(c, ref.Base())
-}
-
-// citableView dice si un texto ya pintado se puede citar.
-func citableView(c conv.Comment) bool {
-	return c.ID != uuid.Nil && c.Raw != "" && !c.Deleted && !c.Pending && c.Hidden == nil
 }

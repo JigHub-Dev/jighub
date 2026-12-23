@@ -35,6 +35,8 @@ type restoreIn struct {
 	AllowSecrets []string `json:"allow_secrets,omitempty"`
 	// AllowMassDelete confirma que se borre mucho al restaurar una carpeta (409 `mass_delete`).
 	AllowMassDelete bool `json:"allow_mass_delete,omitempty"`
+	// Replace confirma que un archivo vuelva a un contenido que quita casi todo lo de ahora (409 `likely_clobber`).
+	Replace []string `json:"replace,omitempty"`
 	// DryRun solo dice qué cambiaría: no escribe.
 	DryRun bool `json:"dry_run,omitempty"`
 }
@@ -42,7 +44,6 @@ type restoreIn struct {
 // restoreOut es lo de un envío y, con `dry_run`, lo que cambiaría.
 type restoreOut struct {
 	commitOut
-	DryRun  bool                   `json:"dry_run,omitempty"`
 	Changes []escritura.FolderStep `json:"changes,omitempty"`
 }
 
@@ -186,7 +187,7 @@ func (a *API) restoreFile(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	content := base64.StdEncoding.EncodeToString(data)
-	a.commitBuilt(w, r, c, commitIn{BaseTx: base, Motive: restoreAPIMotive(in.Motive, rel, "un archivo", at), Notes: in.Notes, AllowSecrets: in.AllowSecrets,
+	a.commitBuilt(w, r, c, commitIn{BaseTx: base, Motive: restoreAPIMotive(in.Motive, rel, "un archivo", at), Notes: in.Notes, AllowSecrets: in.AllowSecrets, Replace: in.Replace,
 		Files: commitFiles{{Path: rel, ContentBase64: &content, Executable: old.exec()}}})
 }
 
@@ -214,7 +215,7 @@ func (a *API) restoreFolder(w http.ResponseWriter, r *http.Request, c caller, p 
 		return
 	}
 	out := commitFor(plan.Tip, restoreAPIMotive(in.Motive, rel, "una carpeta", escritura.Point(in.Trunk, in.Tx)), changes...)
-	out.Notes, out.AllowSecrets, out.AllowMassDelete = in.Notes, in.AllowSecrets, in.AllowMassDelete
+	out.Notes, out.AllowSecrets, out.AllowMassDelete, out.Replace = in.Notes, in.AllowSecrets, in.AllowMassDelete, in.Replace
 	if slices.Contains(in.AllowSecrets, rel) { // confirmar la carpeta confirma lo que se restaura dentro
 		for _, ch := range changes {
 			out.AllowSecrets = append(out.AllowSecrets, ch.Path)
@@ -237,7 +238,7 @@ func commitFor(base uint64, motive string, changes ...escritura.Change) commitIn
 }
 
 func writeRestorePlan(w http.ResponseWriter, base uint64, steps []escritura.FolderStep) {
-	_ = json.NewEncoder(w).Encode(restoreOut{commitOut: commitOut{BaseTx: base, Files: len(steps)}, DryRun: true, Changes: steps})
+	_ = json.NewEncoder(w).Encode(restoreOut{commitOut: commitOut{BaseTx: base, Files: len(steps), DryRun: true}, Changes: steps})
 }
 
 // restoreAPIMotive es el motivo dado o, sin él, uno que cabe siempre.

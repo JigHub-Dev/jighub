@@ -13,15 +13,13 @@ import (
 	"jighub/internal/rutaperdida"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // lostBudget es lo que un «no está» gasta en averiguar qué fue de la ruta.
 const lostBudget = 3 * time.Second
 
-// ErrLink es un sitio al que seguir desde una página de error.
-type ErrLink struct{ Label, Href string }
-
-func (s *Server) lostPath(ctx context.Context, w http.ResponseWriter, r *http.Request, p store.Project, l codeLinks, tx uint64, rel string, dir bool) {
+func (s *Server) lostPath(ctx context.Context, w http.ResponseWriter, r *http.Request, p store.Project, l vbase.CodeLinks, tx uint64, rel string, dir bool) {
 	head := "Ese archivo no existe en @"
 	detail := "Pudo crearse después o borrarse antes. Mira su historia para saber en qué @N estuvo."
 	if dir {
@@ -60,42 +58,42 @@ func (s *Server) whatBecameOf(ctx context.Context, p store.Project, trunk, rel s
 }
 
 // lostLinks son las salidas de un «no está»: donde está ahora, como estaba, el cambio que lo quitó, los parecidos y la historia.
-func lostLinks(l codeLinks, rel string, dir bool, f rutaperdida.Found) []ErrLink {
-	open := func(in codeLinks, p string) string {
+func lostLinks(l vbase.CodeLinks, rel string, dir bool, f rutaperdida.Found) []vbase.ErrLink {
+	open := func(in vbase.CodeLinks, p string) string {
 		if dir {
 			return in.Tree(p)
 		}
 		return in.File(p)
 	}
-	var out []ErrLink
+	var out []vbase.ErrLink
 	if f.MovedTo != "" {
-		out = append(out, ErrLink{"Ir a " + f.MovedTo, open(l, f.MovedTo)})
+		out = append(out, vbase.ErrLink{Label: "Ir a " + f.MovedTo, Href: open(l, f.MovedTo)})
 	}
 	if f.RemovedIn > 1 {
-		before := codeLinks{Base: l.Base, Trunk: l.Trunk, Tx: f.RemovedIn - 1}
-		out = append(out, ErrLink{"Ver como estaba en " + at(before.Tx), open(before, rel)},
-			ErrLink{"Ver el cambio " + at(f.RemovedIn), changeHref(l, f.RemovedIn)})
+		before := vbase.CodeLinks{Base: l.Base, Trunk: l.Trunk, Tx: f.RemovedIn - 1}
+		out = append(out, vbase.ErrLink{Label: "Ver como estaba en " + vbase.At(before.Tx), Href: open(before, rel)},
+			vbase.ErrLink{Label: "Ver el cambio " + vbase.At(f.RemovedIn), Href: changeHref(l, f.RemovedIn)})
 	}
 	if f.AddedIn > 0 {
-		out = append(out, ErrLink{"Verlo en " + at(f.AddedIn), open(codeLinks{Base: l.Base, Trunk: l.Trunk, Tx: f.AddedIn}, rel)})
+		out = append(out, vbase.ErrLink{Label: "Verlo en " + vbase.At(f.AddedIn), Href: open(vbase.CodeLinks{Base: l.Base, Trunk: l.Trunk, Tx: f.AddedIn}, rel)})
 	}
 	for _, p := range f.Similar {
-		out = append(out, ErrLink{p, l.File(p)})
+		out = append(out, vbase.ErrLink{Label: p, Href: l.File(p)})
 	}
-	return append(out, ErrLink{"Historia de esta ruta", l.History(rel)})
+	return append(out, vbase.ErrLink{Label: "Historia de esta ruta", Href: l.History(rel)})
 }
 
 // changeHref es el enlace a un cambio del tronco que se mira (ProjectRef.TxHref).
-func changeHref(l codeLinks, tx uint64) string {
+func changeHref(l vbase.CodeLinks, tx uint64) string {
 	if l.Trunk == "" {
-		return txHref(l.Base, tx)
+		return vbase.TxHref(l.Base, tx)
 	}
 	return ui.TrunkChangeHref(l.Base, l.Trunk, tx)
 }
 
 // lostRaw es el «no está» de /crudo para quien abre el enlace en el navegador; una imagen o un programa reciben el 404 corto de
 // siempre. ctx es el de codeRefOf y quien llama ya comprobó que el proyecto se ve. false: no respondió.
-func (s *Server) lostRaw(ctx context.Context, w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, tx uint64, rel string) bool {
+func (s *Server) lostRaw(ctx context.Context, w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, tx uint64, rel string) bool {
 	if !strings.Contains(r.Header.Get("Accept"), "text/html") {
 		return false
 	}
@@ -106,7 +104,7 @@ func (s *Server) lostRaw(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if err != nil || tx == 0 || tx > pg.Status.Tip {
 		return false
 	}
-	l := codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: tx, AtTip: tx == pg.Status.Tip}
+	l := vbase.CodeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: tx, AtTip: tx == pg.Status.Tip}
 	s.visitorTurn(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.lostPath(ctx, w, r, ref.Project, l, tx, rel, false)
 	}))(w, r)

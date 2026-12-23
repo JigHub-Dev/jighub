@@ -28,7 +28,7 @@ var (
 
 type accessQuota struct {
 	l   *limiter
-	key string
+	Key string `json:"-"`
 }
 
 // evAccess avisa a una persona de que `by` le dio acceso a `dest` (un proyecto o una organización de `org`). Los agentes no leen
@@ -54,9 +54,9 @@ func (s *Server) evAccess(ctx context.Context, by store.User, handle string, org
 	}
 	limits = append(limits, extra...)
 	for i, q := range limits {
-		if !q.l.allow(q.key) {
+		if !q.l.allow(q.Key) {
 			for _, taken := range limits[:i] {
-				taken.l.refund(taken.key)
+				taken.l.refund(taken.Key)
 			}
 			return
 		}
@@ -71,7 +71,7 @@ func (s *Server) evAccess(ctx context.Context, by store.User, handle string, org
 	}
 	if !sent {
 		for _, q := range limits {
-			q.l.refund(q.key)
+			q.l.refund(q.Key)
 		}
 	}
 }

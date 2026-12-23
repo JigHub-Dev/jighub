@@ -1,0 +1,22 @@
+package vrevision
+
+import (
+	"strings"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// Las otras propuestas abiertas que tocan los mismos archivos (proposals/coincidencias.go), junto a la cadena.
+
+templ propOverlaps(vm vbase.PropVM) {
+	if len(vm.Overlaps) > 0 {
+		<p class="mut">
+			También tocan estos archivos:
+			for i, o := range vm.Overlaps {
+				if i > 0 {
+					{ ", " }
+				}
+				<a href={ templ.SafeURL(propChainHref(vm, o.Number)) } title={ o.Title + " (" + strings.Join(o.Files, ", ") + ")" }>{ vbase.PropN(o.Number) }</a>
+			}
+		</p>
+	}
+}

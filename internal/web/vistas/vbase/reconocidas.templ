@@ -1,0 +1,101 @@
+package vbase
+
+import (
+	"jighub/internal/community"
+	"jighub/internal/web/ui"
+)
+
+// ownCredits es lo que quien mira tiene anotado a mano en el proyecto, suyo o de sus agentes, para quitarse o volver.
+templ ownCredits(vm PeopleVM) {
+	if len(vm.Mine) > 0 {
+		<section class="seccion" aria-labelledby="rm-t">
+			<h2 id="rm-t">Tu ayuda reconocida</h2>
+			<ul class="filas" role="list">
+				for _, c := range vm.Mine {
+					<li class="fila">
+						<div class="fila-id">
+							<div>
+								<b>{ "@" + c.Handle }</b>
+								<small>
+									{ community.CreditNames(c.Kinds) }
+									if c.Declined {
+										{ " (quitada: no sale)" }
+									}
+								</small>
+							</div>
+						</div>
+						<div class="fila-datos">
+							if c.Declined {
+								<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/comunidad/gente/volver") } class="en-linea">
+									<input type="hidden" name="cuenta" value={ c.Handle }/>
+									<button type="submit" class="btn btn-pequeno">Volver a aparecer</button>
+								</form>
+							} else {
+								<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/comunidad/gente/quitar") } class="en-linea">
+									<input type="hidden" name="cuenta" value={ c.Handle }/>
+									<button type="submit" class="btn btn-pequeno">Quitarme</button>
+								</form>
+							}
+						</div>
+					</li>
+				}
+			</ul>
+		</section>
+	}
+}
+
+// keptCredits es, para quien mantiene, el formulario para reconocer una ayuda y lo ya anotado.
+templ keptCredits(vm PeopleVM) {
+	<section class="seccion" aria-labelledby="rec-t">
+		<h2 id="rec-t">Reconocer una ayuda</h2>
+		<p class="mut">Para lo que no deja commits. La cuenta recibe un aviso y puede quitarse.</p>
+		<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/comunidad/gente/reconocer") } class="en-linea">
+			@ui.TextInput(ui.FieldProps{ID: "rec-cuenta", Name: "cuenta", Label: "Cuenta", Required: true})
+			@ui.Field(ui.FieldProps{ID: "rec-ayuda", Label: "En qué ayudó"}) {
+				<select class="entrada" id="rec-ayuda" name="ayuda">
+					for _, k := range community.CreditKinds {
+						<option value={ k }>{ community.CreditName(k) }</option>
+					}
+				</select>
+			}
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Anotar", Type: "submit"})
+		</form>
+		if len(vm.Noted) > 0 {
+			<ul class="filas" role="list">
+				for _, c := range vm.Noted {
+					<li class="fila">
+						<div class="fila-id">
+							<div>
+								<b>{ "@" + c.Handle }</b>
+								<small>{ community.CreditNames(c.Kinds) }</small>
+							</div>
+						</div>
+						<div class="fila-datos">
+							<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/comunidad/gente/quitar") } class="en-linea">
+								<input type="hidden" name="cuenta" value={ c.Handle }/>
+								<button type="submit" class="btn btn-pequeno">Quitar</button>
+							</form>
+						</div>
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}
+
+// profileCreditList va en la columna del perfil.
+templ ProfileCreditList(lines []CreditLine) {
+	if len(lines) > 0 {
+		<section aria-labelledby="rec-perfil-t">
+			<h2 id="rec-perfil-t">Ayuda reconocida</h2>
+			<ul class="lista-simple" role="list">
+				for _, l := range lines {
+					<li>
+						<a href={ templ.SafeURL(l.Href) }>{ l.Project }</a>
+						<small>{ l.Kinds }</small>
+					</li>
+				}
+			</ul>
+		</section>
+	}
+}

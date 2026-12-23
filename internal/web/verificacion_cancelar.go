@@ -9,22 +9,16 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
-	auditLabels[audit.VerifyCancelled] = "Canceló la corrida del verificador"
-}
-
-// CancelNote es la corrida que alguien detuvo y todavía explica lo que se ve: mientras el proceso termina, o después, hasta que
-// otra corrida anote un resultado. Cancelada no es fallida: jig no guarda nada de ella.
-type CancelNote struct {
-	Who      string // vacío para quien no es miembro
-	At       time.Time
-	Stopping bool // jig todavía la da por en marcha
+	vbase.AuditLabels[audit.VerifyCancelled] = "Canceló la corrida del verificador"
 }
 
 // cancelNote busca si la última cancelación es posterior a lo que se está enseñando.
-func (s *Server) cancelNote(ctx context.Context, p store.Project, vm VerifyVM, member bool) *CancelNote {
+func (s *Server) cancelNote(ctx context.Context, p store.Project, vm vcuentas.VerifyVM, member bool) *vcuentas.CancelNote {
 	since := time.Now().Add(-7 * 24 * time.Hour)
 	switch {
 	case vm.Running:
@@ -39,7 +33,7 @@ func (s *Server) cancelNote(ctx context.Context, p store.Project, vm VerifyVM, m
 	if err != nil {
 		return nil
 	}
-	note := &CancelNote{At: row.At.Time, Stopping: vm.Running}
+	note := &vcuentas.CancelNote{At: row.At.Time, Stopping: vm.Running}
 	if member {
 		note.Who = row.Who
 	}
@@ -53,7 +47,7 @@ func (s *Server) forgetVerify(p store.Project) {
 }
 
 // cancelVerify detiene la corrida en marcha. Puede hacerlo quien mantiene el proyecto (la clase de jig para pedirla es `admin`).
-func (s *Server) cancelVerify(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) cancelVerify(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	if u == nil || !s.authz.Can(ctx, actorOf(u), authz.ProjectSettings, authz.ProjectRes(ref.Project)) {
 		s.fail(w, r, http.StatusForbidden, "No puedes cancelar la corrida", "Hace falta mantener el proyecto.")

@@ -161,3 +161,42 @@ func TestRutasVigiladasYEtiquetasDeDiscusionPorMCP(t *testing.T) {
 		t.Errorf("etiqueta rara: %v %v", err, seen)
 	}
 }
+
+// Sin body, edit_comment solo lee y da el etag; con ese etag, la escritura va con If-Match.
+func TestCorregirComentarioSinPisarPorMCP(t *testing.T) {
+	var pedido []string
+	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pedido = append(pedido, r.Method+" "+r.URL.Path+" "+r.Header.Get("If-Match"))
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet:
+			w.Header().Set("ETag", `"abc"`)
+			_, _ = io.WriteString(w, `{"id":"`+convComment+`","author":{"handle":"ana","kind":"person"},"body":"zztexto"}`)
+		case r.Header.Get("If-Match") == `"viejo"`:
+			w.WriteHeader(http.StatusPreconditionFailed)
+			_, _ = io.WriteString(w, `{"error":{"code":"precondition_failed","message":"Cambió."}}`)
+		default:
+			_, _ = io.WriteString(w, `{}`)
+		}
+	})
+	ctx := context.Background()
+	s := &session{d: Deps{API: api, Internal: func(ctx context.Context, _ tokens.Principal, _ string) context.Context { return ctx }}, req: ctx}
+	in := editCommentInput{Project: "a/b", CommentID: convComment, Issue: 1}
+	out, err := s.editComment(ctx, in)
+	if err != nil || !strings.Contains(out, "etag: abc") || !strings.Contains(out, "zztexto") {
+		t.Fatalf("leer: %v\n%s", err, out)
+	}
+	in.Body, in.ETag = "nuevo", "abc"
+	if _, err := s.editComment(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	in.ETag = "viejo"
+	if _, err := s.editComment(ctx, in); err == nil || !strings.Contains(err.Error(), "edit_comment sin body") {
+		t.Errorf("con el viejo: %v", err)
+	}
+	ruta := "/api/v1/projects/a/b/issues/1/comments/" + convComment
+	want := []string{"GET " + ruta + " ", "PATCH " + ruta + ` "abc"`, "PATCH " + ruta + ` "viejo"`}
+	if strings.Join(pedido, "\n") != strings.Join(want, "\n") {
+		t.Errorf("pidió:\n%s", strings.Join(pedido, "\n"))
+	}
+}

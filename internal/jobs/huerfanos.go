@@ -24,7 +24,7 @@ type SweepOrphansArgs struct{}
 func (SweepOrphansArgs) Kind() string { return "sweep_orphans" }
 
 // InsertOpts implementa river.JobArgsWithInsertOpts.
-func (SweepOrphansArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCare) }
+func (SweepOrphansArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCommon) }
 
 const (
 	orphanEvery = 5 * time.Minute

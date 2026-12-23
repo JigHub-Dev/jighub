@@ -15,6 +15,7 @@ import (
 
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // rangoServer es un Server con un jigd de juguete: el rango tiene n archivos (f0..), y handler contesta antes que él lo que
@@ -88,10 +89,10 @@ func rangoArchivos(n int) []map[string]any {
 	return files
 }
 
-func franja(t *testing.T, z RangeZones) string {
+func franja(t *testing.T, z vcodigo.RangeZones) string {
 	t.Helper()
 	var b bytes.Buffer
-	if err := zonaFranja(z).Render(context.Background(), &b); err != nil {
+	if err := vcodigo.ZonaFranja(z).Render(context.Background(), &b); err != nil {
 		t.Fatal(err)
 	}
 	return b.String()
@@ -235,7 +236,7 @@ func TestPlanDeZonasDelRango(t *testing.T) {
 	if key, note := s.rangeZonePlan(context.Background(), p); key != "" || note == "" {
 		t.Errorf("política ilegible: %q %q", key, note)
 	}
-	if html := franja(t, RangeZones{Pending: true}); !strings.Contains(html, "Todavía se están mirando") {
+	if html := franja(t, vcodigo.RangeZones{Pending: true}); !strings.Contains(html, "Todavía se están mirando") {
 		t.Error(html)
 	}
 }

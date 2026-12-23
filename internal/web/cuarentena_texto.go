@@ -63,7 +63,7 @@ var accountCells = []stashCell{
 }
 
 // key es la columna que identifica la fila.
-func (c stashCell) key() string {
+func (c stashCell) Key() string {
 	if c.table == "profile_status" {
 		return "user_id"
 	}
@@ -73,8 +73,8 @@ func (c stashCell) key() string {
 // stashPiece vacía las copias de una pieza y guarda lo que había. project y comment son nil en un fragmento.
 func stashPiece(ctx context.Context, tx pgx.Tx, cells []stashCell, line, piece string, project, comment any) error {
 	for _, c := range cells {
-		if _, err := tx.Exec(ctx, `WITH v AS (SELECT `+c.key()+` AS k, `+c.col+`::text AS original FROM `+c.table+` WHERE `+c.where+` FOR UPDATE),
-			ch AS (UPDATE `+c.table+` t SET `+c.col+` = `+c.blank+` FROM v WHERE t.`+c.key()+` = v.k RETURNING v.k::text AS row_id, v.original, t.`+c.col+`::text AS blank)
+		if _, err := tx.Exec(ctx, `WITH v AS (SELECT `+c.Key()+` AS k, `+c.col+`::text AS original FROM `+c.table+` WHERE `+c.where+` FOR UPDATE),
+			ch AS (UPDATE `+c.table+` t SET `+c.col+` = `+c.blank+` FROM v WHERE t.`+c.Key()+` = v.k RETURNING v.k::text AS row_id, v.original, t.`+c.col+`::text AS blank)
 			INSERT INTO quarantine_stash (project_id, comment_id, line, tbl, col, row_id, original, blank)
 			SELECT $2::uuid, $4::uuid, $3::text, '`+c.table+`', '`+c.col+`', row_id, original, blank FROM ch`,
 			piece, project, line, comment); err != nil {
@@ -116,14 +116,14 @@ func restoreStash(ctx context.Context, tx pgx.Tx, filter string, args ...any) er
 		}
 		if alive {
 			live := stillThere(c)
-			tag, err := tx.Exec(ctx, `UPDATE `+c.table+` SET `+c.col+` = $1::text::`+c.colType+` WHERE `+c.key()+` = $2::text::`+c.idType+
+			tag, err := tx.Exec(ctx, `UPDATE `+c.table+` SET `+c.col+` = $1::text::`+c.colType+` WHERE `+c.Key()+` = $2::text::`+c.idType+
 				` AND `+c.col+`::text IS NOT DISTINCT FROM $3::text`+live, v.Original, v.RowID, v.Blank)
 			if err != nil {
 				return err
 			}
 			if tag.RowsAffected() == 0 {
 				var there bool
-				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+c.table+` WHERE `+c.key()+` = $1::text::`+c.idType+live+`)`, v.RowID).Scan(&there); err != nil {
+				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+c.table+` WHERE `+c.Key()+` = $1::text::`+c.idType+live+`)`, v.RowID).Scan(&there); err != nil {
 					return err
 				}
 				if there {

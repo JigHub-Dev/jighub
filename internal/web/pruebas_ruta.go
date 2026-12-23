@@ -5,30 +5,15 @@ package web
 import (
 	"log/slog"
 	"net/http"
-	"net/url"
 
 	"jighub/internal/historiaprueba"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
-// PathFailuresVM es el dato de la pantalla de roturas por ruta.
-type PathFailuresVM struct {
-	Page
-	Ruta string
-	// Ready: el índice de rutas llega hasta los cambios que hay que mirar.
-	Ready      bool
-	Attributed int
-	Pruebas    []historiaprueba.PruebaRota
-	Cambios    []historiaprueba.Atribucion
-}
-
-// pathFailuresHref es la pantalla de un archivo o carpeta.
-func pathFailuresHref(base, ruta string) string {
-	return base + "/verificacion/ruta?ruta=" + url.QueryEscape(ruta)
-}
-
-func (s *Server) pathFailuresPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) pathFailuresPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	raw := r.URL.Query().Get("ruta")
 	ruta, err := cleanPath(raw)
 	if err != nil {
@@ -38,14 +23,14 @@ func (s *Server) pathFailuresPage(w http.ResponseWriter, r *http.Request, ref Pr
 	ctx := r.Context()
 	p := ref.Project
 	pg, err := s.projectPage(ctx, ref, u, "verificacion", "Pruebas rotas por archivo",
-		Crumb{Label: "Verificación", Href: ref.Base() + "/verificacion"}, Crumb{Label: "Por archivo"})
+		vbase.Crumb{Label: "Verificación", Href: ref.Base() + "/verificacion"}, vbase.Crumb{Label: "Por archivo"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
-	vm := PathFailuresVM{Page: pg, Ruta: ruta, Ready: true}
+	vm := vcodigo.PathFailuresVM{Page: pg, Ruta: ruta, Ready: true}
 	if ruta == "" {
-		s.render(w, r, http.StatusOK, pathFailuresView(vm))
+		s.render(w, r, http.StatusOK, vcodigo.PathFailuresView(vm))
 		return
 	}
 	v, err := s.verifyFor(ctx, p)
@@ -69,5 +54,5 @@ func (s *Server) pathFailuresPage(w http.ResponseWriter, r *http.Request, ref Pr
 	}
 	vm.Cambios, vm.Pruebas = historiaprueba.Rotas(all, touched)
 	s.titleMotives(ctx, p.ID, motiveFields(vm.Cambios, func(a *historiaprueba.Atribucion) *string { return &a.Motive })...)
-	s.render(w, r, http.StatusOK, pathFailuresView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.PathFailuresView(vm))
 }

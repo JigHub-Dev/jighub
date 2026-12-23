@@ -30,14 +30,14 @@ var opsSinContenido = []string{
 	"git_index", "git_mirror", "job_cancel", "job_status", "job_submit", "log", "mark_create", "mark_delete", "mark_move",
 	"markers", "note", "notices", "ping", "project_access", "project_delete", "project_group", "project_info", "project_quota",
 	"projects", "queue", "reject", "runner_list", "runner_revoke", "runs", "search", "show", "stats", "task_list", "tests",
-	"tree", "trunk_close", "trunk_create", "trunks", "usage", "verify_cancel", "verify_status", "why", "zone_for",
+	"token_revoke", "tree", "trunk_close", "trunk_create", "trunks", "usage", "verify_cancel", "verify_status", "why", "zone_for",
 }
 
 // embudos son las funciones de jighub por las que el contenido llega a las de arriba.
 var embudos = []string{"ApplyPull", "ApplySuggestion", "ApplySuggestionToChange", "Propose", "commitBuilt", "commitFor", "saveRequest"}
 
 // tiposConContenido son los que llevan archivos hacia jig: quien arma uno está metiendo contenido.
-var tiposConContenido = []string{"escritura.Change", "escritura.Request", "jigd.LandFile", "jigd.SourceFile", "proposals.FileInput"}
+var tiposConContenido = []string{"escritura.Change", "escritura.Request", "jigd.LandFile", "jigd.SourceFile", "proposals.FileInput", "proposals.SourceInput"}
 
 type via struct {
 	frena  []string // «archivo:función» que mira si hay claves
@@ -62,6 +62,7 @@ const (
 	frenoDeVarios    = "internal/web/code_varios.go:variosPost"
 	frenoSugerencia  = "internal/proposals/sugerencia.go:ApplySuggestion"
 	frenoSugerirEnN  = "internal/proposals/sugerencia.go:ApplySuggestionToChange"
+	frenoDelDerivado = "internal/proposals/proposals.go:Prepare" // lo de un derivado, que entró allí sin pasar por jighub
 )
 
 const (
@@ -85,7 +86,9 @@ var (
 	alRestaurar  = pruebas("TestViaClaveRestaurarArchivo")
 	laCarpeta    = pruebas("TestRestaurarCarpetaPideConfirmarSecretos")
 	dePlantilla  = pruebas("TestPlantillaConUnaClaveNoSeCopia")
+	deDerivado   = pruebas("TestViaClaveProponerDesdeUnDerivado")
 	alCrear      = pruebas("TestViaClaveCrearProyecto")
+	alParchear   = pruebas("TestViaClaveAplicarUnParche")
 	sugeridas    = pruebas("TestUnaSugerenciaConUnaClaveNoEntraAlTronco", "TestAplicarUnaSugerenciaConUnaClaveSeDetiene", "TestElBotonDeSugerenciaDetieneUnaClave")
 )
 
@@ -129,6 +132,12 @@ var vias = map[string]via{
 	"internal/web/issues_cargar.go:issueLoadPropose":           exenta(noEscribe),
 	"internal/web/issues_importar_csv.go:issueCSVPreview":      exenta(noEscribe),
 
+	// Aplicar un parche (POST …/commits con patch, la web, MCP y jh)
+	"internal/escritura/parche.go:FromPatch":      conFreno(alParchear, "internal/escritura/parche.go:FromPatch", frenoDelParche),
+	"internal/escritura/parche.go:Request":        exenta(soloArma),
+	"internal/api/parche_aplicar.go:patchRequest": conFreno(alParchear, "internal/escritura/parche.go:FromPatch", frenoDelParche),
+	"internal/web/code_parche.go:patchPost":       conFreno(alParchear, "internal/escritura/parche.go:FromPatch", frenoDelParche),
+
 	// Lo que comparten
 	"internal/escritura/escritura.go:Land":     conFreno(porLaAPI, frenoDeLaAPI, frenoDeEscribir),
 	"internal/escritura/escritura.go:Propose":  conFreno(porLaAPI, frenoDeLaAPI, frenoDeEscribir),
@@ -143,13 +152,16 @@ var vias = map[string]via{
 	"internal/onboarding/desde_plantilla.go:readTemplate":       conFreno(dePlantilla, "internal/onboarding/desde_plantilla.go:readTemplate"),
 	"internal/community/forks.go:Fork":                          exenta(yaEnElTron),
 
-	// Propuestas: unir, poner al día, sugerencias
+	// Propuestas: desde un derivado (web, API, MCP y jh), unir, poner al día, sugerencias
+	"internal/proposals/origen.go:ResolveSource":               conFreno(deDerivado, frenoDelDerivado),
+	"internal/proposals/aldia.go:planPull":                     exenta(yaEnElTron),
 	"internal/proposals/sugerencia.go:ApplySuggestion":         conFreno(sugeridas, frenoSugerencia),
 	"internal/proposals/sugerencia.go:ApplySuggestionToChange": conFreno(sugeridas, frenoSugerirEnN),
 	"internal/proposals/editor.go:keepUnshown":                 exenta("conserva lo que la versión anterior ya tenía, que pasó el freno; lo que envía el formulario lo mira inputFromForm"),
 	"internal/proposals/proposals.go:rebase":                   exenta(yaPropuesto),
 	"internal/proposals/merge.go:mergeByGraft":                 exenta(yaPropuesto),
 	"internal/proposals/merge.go:mergeDirect":                  exenta(yaPropuesto),
+	"internal/proposals/retenidas.go:ApproveHeld":              exenta(yaPropuesto), // se retiene ya comprobada y se abre por Create
 	"internal/proposals/troncos.go:landFiles":                  exenta(soloArma),
 	"internal/proposals/troncos.go:landRevision":               exenta(yaPropuesto),
 	"internal/proposals/revertir.go:ProposeRevert":             exenta(yaEnElTron),
@@ -363,13 +375,13 @@ func brakes(fn *ast.FuncDecl) (yes bool) {
 
 // La regla común mira todo lo que entra, no solo el principio; lo que no puede mirar entero pide confirmación.
 func TestViaClaveDespuesDe64K(t *testing.T) {
-	key := "AKIA" + strings.Repeat("Z", 16) // de mentira, armada aquí
+	key := "AKIA" + "Q7RXM2PL9KD4WZTN" // de mentira, armada aquí
 	before := strings.Repeat("una línea sin nada\n", 8000)
 	late := []byte(before + "k = " + key + "\n")
 	if len(before) <= 64<<10 {
 		t.Fatalf("la clave no queda lejos: %d", len(before))
 	}
-	if line, kind := escritura.SecretLine(late); line != 8001 || kind == "" {
+	if line, kind := escritura.SecretLine("a.txt", late); line != 8001 || kind == "" {
 		t.Errorf("SecretLine: %d %q", line, kind)
 	}
 	if got := escritura.AddedSecret("a.txt", []byte(before), late, false); !strings.HasPrefix(got, "a.txt, línea 8001") || strings.Contains(got, key) {

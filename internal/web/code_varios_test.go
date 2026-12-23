@@ -72,3 +72,14 @@ func TestVariosSinPermisoNoGuarda(t *testing.T) {
 		t.Errorf("sin sesión no debe llegar nada a jig: %d", n)
 	}
 }
+
+// Ante una pisada, «Varios archivos» devuelve las rutas y al guardar otra vez con ellas entra.
+func TestVariosPisadaPideGuardarOtraVez(t *testing.T) {
+	e, toy := newEdEnv(t)
+	toy.clobber = true
+	form := variosForm(t, "guardar", map[string]any{"orig": "a.go", "ruta": "a.go", "base": 2, "hash": edHash(edA2), "texto": "package a\n"})
+	expect(t, e.postForm(t, "/equipo/jig/varios", form), 409, `"reemplazar":["a.go"]`, "vuelve a pulsar guardar")
+	edNoCambio(t, toy, 2)
+	form.Set("reemplazar", "a.go")
+	expect(t, e.postForm(t, "/equipo/jig/varios", form), 200, `"href":"/equipo/jig/cambio/3"`)
+}

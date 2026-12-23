@@ -2,7 +2,7 @@
 //! cuotas, los avisos y el diario de acceso. Los oyentes, la validación de tokens y las rutas de los runners son de
 //! `jig-net`; aquí va lo que se monta a su lado.
 //!
-//! Salvo este archivo, es una copia de `crates/jig-server/src/net` de jig 303: cada archivo dice qué cambia. No
+//! Salvo este archivo, es una copia de `crates/jig-server/src/net` de jig 305: cada archivo dice qué cambia. No
 //! vinieron las pruebas de integración de jig (usan piezas privadas del motor).
 
 mod all_events;
@@ -26,7 +26,6 @@ use jig_types::JigError;
 use tokio::sync::Semaphore;
 
 pub(crate) use config::NetConfig;
-pub(crate) use config::{load_delegates, load_delete_backups, load_trust_own_org_runners};
 
 use crate::server::Server;
 use crate::util::Result;
@@ -46,8 +45,11 @@ pub(crate) fn start(
 ) -> Result<(Option<SocketAddr>, Option<SocketAddr>)> {
     let mut auth = auth::Authenticator::new(&cfg.issuers);
     auth.remember_at_most(cfg.max_dpop_proofs);
+    // Sin esto el motor acepta `token_revoke` y por red no se corta nada.
+    auth.follow(server.token_cutoffs());
     let copies = cfg.limits.copies;
     server.set_copy_caps(copies.total, copies.per_identity, copies.wait);
+    server.set_copy_reads_per_identity(cfg.limits.copy_reads_per_identity);
     // Lo que `health` dice de la red. Como en el motor, el primer valor se queda.
     server.set_dpop_clock(auth.clock_notice());
     auth.check_keys(http::wall_clock_ms())

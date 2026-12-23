@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/secretos"
 	"jighub/internal/udiff"
 )
 
@@ -17,7 +18,7 @@ func looksSecret(p string, content []byte) string {
 	if len(content) > SecretScanMax {
 		return p + " (" + Unscanned + ")"
 	}
-	if line, kind := SecretLine(content); line > 0 {
+	if line, kind := SecretLine(p, content); line > 0 {
 		return secretAt(p, line, kind)
 	}
 	if SecretName(p) {
@@ -75,27 +76,42 @@ func ProposalSecrets(files []Change, patch string, allow []string) *Refusal {
 	return possibleSecret(paths, seenAt)
 }
 
-// addedSecret busca una clave en las líneas que los tramos añaden, con el número de línea que tendrán.
+// addedSecret busca una clave en las líneas que los tramos añaden, con el número de línea que tendrán. Cada tramo se mira
+// entero como queda (contexto y añadido), porque una clave privada ocupa varias líneas, y cuenta lo que toca una añadida.
 func addedSecret(p, hunks string) string {
-	line := 0
+	var lines []string
+	var added []bool
+	first := 0 // la línea, en el archivo que queda, de la primera de lines
+	look := func() string {
+		if !slices.Contains(added, true) {
+			return ""
+		}
+		for _, h := range secretos.Detectar(p, []byte(strings.Join(lines, "\n"))) {
+			if slices.Contains(added[h.Linea-1:min(h.Hasta, len(added))], true) {
+				return secretAt(p, first+h.Linea-1, h.Parece())
+			}
+		}
+		return ""
+	}
 	for _, l := range strings.Split(hunks, "\n") {
 		switch {
 		case strings.HasPrefix(l, "@@"):
+			if where := look(); where != "" {
+				return where
+			}
+			lines, added = lines[:0], added[:0]
 			// «@@ -a,b +c,d @@»: c es la primera línea del lado nuevo.
 			_, after, _ := strings.Cut(l, " +")
 			end := strings.IndexAny(after, ", ")
 			if end > 0 {
-				line, _ = strconv.Atoi(after[:end])
+				first, _ = strconv.Atoi(after[:end])
 			}
-		case strings.HasPrefix(l, "+"):
-			if at, kind := SecretLine([]byte(l[1:])); at > 0 {
-				return secretAt(p, line, kind)
-			}
-			line++
 		case strings.HasPrefix(l, "-"), strings.HasPrefix(l, `\`):
+		case strings.HasPrefix(l, "+"):
+			lines, added = append(lines, l[1:]), append(added, true)
 		default:
-			line++
+			lines, added = append(lines, strings.TrimPrefix(l, " ")), append(added, false)
 		}
 	}
-	return ""
+	return look()
 }

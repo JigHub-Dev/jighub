@@ -172,6 +172,10 @@ func (s *Service) EnqueueAsking(ctx context.Context, p conv.Project, number int,
 				return &tope.Lleno{Name: "queue_issues", Limit: int64(limits.Max), Used: n, How: "Se libera cuando salen issues de la cola.",
 					Err: fmt.Errorf("%w (caben %d issues)", ErrQueueFull, limits.Max)}
 			}
+			if err := takeQueueHint(ctx, q, p.ID, i.ID, &needs, &folders, &size, &level); err != nil {
+				return err
+			}
+			asks = needs
 		} else if err != nil {
 			return err
 		} else if was.Holder == "" && int(was.Tries) >= int(was.MaxTries) {
@@ -483,8 +487,15 @@ func (s *Service) Take(ctx context.Context, p conv.Project, t Taker) (*Taken, er
 		if err != nil {
 			return err
 		}
-		// Lo que no es del plan pedido se salta como lo aplazado, también cuando solo queda lo que choca.
+		// Lo de un plan pausado y lo que no es del plan pedido se salta como lo aplazado, también cuando solo queda lo que choca.
+		paused, err := planPaused(ctx, q, p.ID)
+		if err != nil {
+			return err
+		}
 		outside := []int32{}
+		for n := range paused {
+			outside = append(outside, int32(n))
+		}
 		if t.Only != nil {
 			rows, err := q.QueueList(ctx, store.QueueListParams{ProjectID: p.ID, CrossReadable: peers})
 			if err != nil {
@@ -822,6 +833,8 @@ type QueueItem struct {
 	Asking bool
 	// Paused: el reparto de la cola está pausado (cola_pausa.go).
 	Paused bool
+	// PlanPaused: el issue del plan pausado que lo alcanza (cola_plan.go); 0 si ninguno.
+	PlanPaused int
 	// Cap es el tope de la tarea y lo que lleva (cola_tope.go).
 	Cap QueueCap
 	// Clashes es quién está en sus carpetas, con lo libre (cola_choques.go). Defer: por eso sale después de lo que no choca.
@@ -848,7 +861,7 @@ func (i QueueItem) takeable(t Taker) bool {
 	if t.Only != nil && !t.Only[i.Number] {
 		return false
 	}
-	if i.Paused || i.Holder != "" || i.Changed || i.Exhausted() || i.Cap.Over() || i.Awaiting || i.Blocked || i.Asking || strings.EqualFold(i.ReleasedBy, t.Agent) ||
+	if i.Paused || i.PlanPaused != 0 || i.Holder != "" || i.Changed || i.Exhausted() || i.Cap.Over() || i.Awaiting || i.Blocked || i.Asking || strings.EqualFold(i.ReleasedBy, t.Agent) ||
 		i.Others != "" && !strings.EqualFold(i.Others, t.Agent) || i.partsBusy(t.Agent) {
 		return false
 	}
@@ -860,31 +873,39 @@ func (s *Service) QueuedProjects(ctx context.Context) ([]uuid.UUID, error) {
 	return s.q.QueueProjects(ctx)
 }
 
-// Waiting dice por qué un issue libre no se reparte; "" si se puede tomar.
+// Stops son los motivos de la tarea por los que un issue libre no se reparte, todos y en el orden en que se dicen; nil si no
+// tiene ninguno.
+func (i QueueItem) Stops() []string {
+	if i.Holder != "" {
+		return nil
+	}
+	var out []string
+	add := func(stops bool, why string) {
+		if stops {
+			out = append(out, why)
+		}
+	}
+	add(i.Changed, "cambió su texto: hay que volver a ponerlo")
+	add(i.Exhausted(), fmt.Sprintf("%d intentos sin éxito: espera a una persona", i.Tries))
+	add(i.Awaiting, "entregado, esperando las pruebas")
+	add(i.Cap.Over(), queueCapWaiting)
+	add(i.Blocked, "bloqueado por otro issue abierto")
+	add(i.Asking, "espera que una persona conteste una pregunta")
+	add(i.Others != "", "asignado a "+i.Others)
+	add(i.partsBusy(""), "repartido: esperan sus sub-issues abiertos")
+	add(i.Paused, queuePausedWaiting)
+	add(i.PlanPaused != 0, planPausedWaiting(i.PlanPaused))
+	add(i.Hold, "espera por choque: "+ClashLine(i.Clashes))
+	return out
+}
+
+// Waiting dice por qué un issue libre no se reparte (el primero de Stops o, sin ninguno, Unmatched); "" si se puede tomar.
 func (i QueueItem) Waiting() string {
-	switch {
-	case i.Holder != "":
+	if i.Holder != "" {
 		return ""
-	case i.Changed:
-		return "cambió su texto: hay que volver a ponerlo"
-	case i.Exhausted():
-		return fmt.Sprintf("%d intentos sin éxito: espera a una persona", i.Tries)
-	case i.Awaiting:
-		return "entregado, esperando las pruebas"
-	case i.Cap.Over():
-		return queueCapWaiting
-	case i.Blocked:
-		return "bloqueado por otro issue abierto"
-	case i.Asking:
-		return "espera que una persona conteste una pregunta"
-	case i.Others != "":
-		return "asignado a " + i.Others
-	case i.partsBusy(""):
-		return "repartido: esperan sus sub-issues abiertos"
-	case i.Paused:
-		return queuePausedWaiting
-	case i.Hold:
-		return "espera por choque: " + ClashLine(i.Clashes)
+	}
+	if stops := i.Stops(); len(stops) > 0 {
+		return stops[0]
 	}
 	return i.Unmatched
 }
@@ -935,11 +956,14 @@ func (s *Service) Queue(ctx context.Context, p conv.Project) ([]QueueItem, error
 		return nil, err
 	}
 	out := queueItems(rows, limits)
+	if err := markPlanPauses(ctx, s.q, p.ID, out); err != nil {
+		return nil, err
+	}
 	if err := markCaps(ctx, s.q, p.ID, out, s.Now()); err != nil {
 		return nil, err
 	}
 	s.markClashes(ctx, p.ID, out, limits)
-	if err := markUnmatched(ctx, s.q, p.ID, out, s.Now()); err != nil {
+	if err := markUnmatched(ctx, s.q, s.QueueAccess, p.ID, out, s.Now()); err != nil {
 		return nil, err
 	}
 	return out, nil

@@ -16,6 +16,8 @@ import (
 	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
@@ -27,9 +29,9 @@ func init() {
 		g.HandleFunc("POST "+b+"/{id}/borrar", s.acct(s.orgCustomRoleDelete))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/acceso/rol-propio", s.project(s.projAccessCustomRole))
 	})
-	auditLabels[audit.OrgRoleCreated] = "Creó un rol propio"
-	auditLabels[audit.OrgRoleUpdated] = "Cambió un rol propio"
-	auditLabels[audit.OrgRoleDeleted] = "Borró un rol propio"
+	vbase.AuditLabels[audit.OrgRoleCreated] = "Creó un rol propio"
+	vbase.AuditLabels[audit.OrgRoleUpdated] = "Cambió un rol propio"
+	vbase.AuditLabels[audit.OrgRoleDeleted] = "Borró un rol propio"
 }
 
 // customPermLabel es lo que suma cada permiso, para una persona.
@@ -40,56 +42,23 @@ func customPermLabel(a authz.Action) string {
 	return authz.ActionLabel(a)
 }
 
-// CustomPermOpt es una casilla de permiso.
-type CustomPermOpt struct {
-	Action, Label string
-	Checked       bool
-}
-
-// CustomRoleRow es un rol propio en una pantalla.
-type CustomRoleRow struct {
-	ID, Name string
-	Base     authz.Role
-	Perms    []CustomPermOpt
-	Holders  int
-}
-
-// Summary dice en una línea qué es el rol.
-func (r CustomRoleRow) Summary() string {
-	var on []string
-	for _, p := range r.Perms {
-		if p.Checked {
-			on = append(on, p.Label)
-		}
-	}
-	return r.Base.Label() + ", y además: " + strings.Join(on, "; ")
-}
-
-// OrgRolesVM es la pestaña «Roles propios» de la organización.
-type OrgRolesVM struct {
-	OrgVM
-	Items   []CustomRoleRow
-	New     []CustomPermOpt
-	CanEdit bool
-}
-
 // customPerms son las casillas que se ofrecen con esa base (sin base, todas), marcadas las de on.
-func customPerms(base authz.Role, on []string) []CustomPermOpt {
-	var out []CustomPermOpt
+func customPerms(base authz.Role, on []string) []vbase.CustomPermOpt {
+	var out []vbase.CustomPermOpt
 	for _, a := range authz.CustomGrantable {
 		if base != authz.RoleNone && !authz.AddsTo(base, a) {
 			continue
 		}
-		out = append(out, CustomPermOpt{Action: string(a), Label: customPermLabel(a), Checked: slices.Contains(on, string(a))})
+		out = append(out, vbase.CustomPermOpt{Action: string(a), Label: customPermLabel(a), Checked: slices.Contains(on, string(a))})
 	}
 	return out
 }
 
-func customRoleRows(rows []store.ListCustomRolesRow) []CustomRoleRow {
-	var out []CustomRoleRow
+func customRoleRows(rows []store.ListCustomRolesRow) []vbase.CustomRoleRow {
+	var out []vbase.CustomRoleRow
 	for _, r := range rows {
 		base := authz.Role(r.BaseRole)
-		out = append(out, CustomRoleRow{ID: r.ID.String(), Name: r.Name, Base: base, Perms: customPerms(base, r.Permissions), Holders: int(r.Holders)})
+		out = append(out, vbase.CustomRoleRow{ID: r.ID.String(), Name: r.Name, Base: base, Perms: customPerms(base, r.Permissions), Holders: int(r.Holders)})
 	}
 	return out
 }
@@ -113,9 +82,9 @@ func (s *Server) orgCustomRoles(w http.ResponseWriter, r *http.Request, u store.
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los roles", "No se cambió nada. Vuelve a cargar la página.")
 		return
 	}
-	vm := OrgRolesVM{OrgVM: s.orgBase(w, r, u, c, org, role, "roles", "Roles propios"), Items: customRoleRows(rows), New: customPerms(authz.RoleNone, nil),
+	vm := vcuentas.OrgRolesVM{OrgVM: s.orgBase(w, r, u, c, org, role, "roles", "Roles propios"), Items: customRoleRows(rows), New: customPerms(authz.RoleNone, nil),
 		CanEdit: s.authz.Can(r.Context(), c.Actor, authz.OrgRoles, authz.OrgRes(org.ID))}
-	s.render(w, r, http.StatusOK, orgRolesPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.OrgRolesPage(vm))
 }
 
 // orgForRoles es la organización de la ruta para escribir: a quien no es de ella no se le dice que existe.
@@ -164,7 +133,7 @@ func (s *Server) orgCustomRoleDelete(w http.ResponseWriter, r *http.Request, _ s
 }
 
 // projCustomRoles añade a la pantalla de acceso los roles propios de la organización y cuál tiene cada acceso.
-func (s *Server) projCustomRoles(r *http.Request, ref ProjectRef, vm *ProjectSettingsVM) error {
+func (s *Server) projCustomRoles(r *http.Request, ref vbase.ProjectRef, vm *vbase.ProjectSettingsVM) error {
 	ctx := r.Context()
 	have, err := s.q.ListProjectCustomRoles(ctx, ref.Project.ID)
 	if err != nil {
@@ -185,7 +154,7 @@ func (s *Server) projCustomRoles(r *http.Request, ref ProjectRef, vm *ProjectSet
 	return err
 }
 
-func (s *Server) projAccessCustomRole(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projAccessCustomRole(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return

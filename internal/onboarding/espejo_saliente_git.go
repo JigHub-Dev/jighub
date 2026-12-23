@@ -24,7 +24,7 @@ import (
 
 // La parte git del espejo saliente: jig entrega la historia del tronco como un `git bundle` (`git_bundle`, también por la red), jighub
 // la abre en un repositorio temporal y la empuja. Del destino solo se trae, sin historia, la confirmación en la que está su rama, para
-// pedir a jig nada más que lo nuevo. El temporal se borra siempre.
+// pedir a jig nada más que lo nuevo (la historia del destino solo se trae si lleva mensajes tapados). El temporal se borra siempre.
 
 const (
 	// pushDirPrefix empieza el nombre del repositorio temporal de un envío, en WorkDir/importaciones (la carpeta donde también trabaja
@@ -135,7 +135,7 @@ func (s *Service) preparePush(ctx context.Context, dir string, tr *transport, u 
 		if err := newPushRepo(ctx, dir); err != nil {
 			return out, err
 		}
-		has, err := s.destinationHead(ctx, dir, tr, u, token, m.Branch, limit)
+		has, err := s.destinationHead(ctx, dir, tr, u, token, m.Branch, limit, false)
 		if err != nil {
 			return out, err
 		}
@@ -175,7 +175,12 @@ func (s *Service) preparePush(ctx context.Context, dir string, tr *transport, u 
 			}
 			return out, &Failure{Code: CodeGit, Msg: oculto("No se pudo preparar la historia que se iba a enviar. Se vuelve a probar solo.", err)}
 		}
-		out.head, out.tx = b.Head, int64(b.Tip)
+		// Las claves de los mensajes salen tapadas (espejo_saliente_tapado.go).
+		head, err := s.maskPush(ctx, dir, tr, u, token, m, limit, base > 0, b.Head)
+		if err != nil {
+			return out, err
+		}
+		out.head, out.tx = head, int64(b.Tip)
 		return out, nil
 	}
 }
@@ -197,11 +202,16 @@ func newPushRepo(ctx context.Context, dir string) error {
 	return nil
 }
 
-// destinationHead dice en qué confirmación está la rama del destino y la deja en dir, sin su historia. Vacío: no existe la rama.
-func (s *Service) destinationHead(ctx context.Context, dir string, tr *transport, u *url.URL, token, branch string, limit int64) (string, error) {
+// destinationHead dice en qué confirmación está la rama del destino y la deja en dir, con su historia solo si whole. Vacío: no
+// existe la rama.
+func (s *Service) destinationHead(ctx context.Context, dir string, tr *transport, u *url.URL, token, branch string, limit int64, whole bool) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
-	args := append(slices.Clone(tr.args), "fetch", "--depth=1", "--no-tags", "--quiet", "--", Remote(u), "+refs/heads/"+branch+":"+destRef)
+	args := append(slices.Clone(tr.args), "fetch", "--no-tags", "--quiet")
+	if !whole {
+		args = append(args, "--depth=1")
+	}
+	args = append(args, "--", Remote(u), "+refs/heads/"+branch+":"+destRef)
 	cmd := gitsandbox.Command(ctx, dir, args...)
 	cmd.Env = tr.env
 	out := gitsandbox.NewTail(16 << 10)

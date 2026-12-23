@@ -33,7 +33,7 @@ type dbMetrics struct {
 	backupDir string
 
 	mu   sync.Mutex
-	at   time.Time
+	At   time.Time `json:"-"`
 	text []byte
 }
 
@@ -44,9 +44,9 @@ func newDBMetrics(pool *pgxpool.Pool) *dbMetrics {
 // WriteMetrics escribe las métricas (del caché si es reciente).
 func (m *dbMetrics) WriteMetrics(w io.Writer) {
 	m.mu.Lock()
-	if time.Since(m.at) > statsTTL || m.text == nil {
+	if time.Since(m.At) > statsTTL || m.text == nil {
 		m.text = m.collect()
-		m.at = time.Now()
+		m.At = time.Now()
 	}
 	text := m.text
 	m.mu.Unlock()

@@ -17,6 +17,7 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/symbols"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Un archivo de texto de más de 1 MiB se lee por partes. La parte k son las líneas que EMPIEZAN en sus 256 KiB
@@ -24,21 +25,12 @@ import (
 // contar los saltos desde el principio: por eso hay un tope de tamaño). Solo la primera lleva color.
 
 const (
-	partBytes     = hugeHeadBytes
+	partBytes     = vbase.HugeHeadBytes
 	maxPagedBytes = 64 << 20
 )
 
-// PartsVM es por dónde va quien lee un archivo grande por partes.
-type PartsVM struct {
-	N, Count   int
-	From, To   int    // líneas que se ven; 0 si esta parte no tiene ninguna
-	Prev, Next string // direcciones; vacías en los extremos
-	Action     string // la vista del archivo, para «Ir a la línea»
-	Cut        bool   // una línea de más de dos partes, o demasiadas líneas: no se ve entera
-}
-
 // paged dice si un archivo se ofrece por partes.
-func paged(size int64) bool { return size > maxViewBytes && size <= maxPagedBytes }
+func paged(size int64) bool { return size > vbase.MaxViewBytes && size <= maxPagedBytes }
 
 func partCount(size int64) int { return int((size + partBytes - 1) / partBytes) }
 
@@ -120,7 +112,7 @@ func partOfLine(r io.Reader, line int, size int64) (int, error) {
 }
 
 // fillPart arma la parte pedida de un archivo grande. false: no es texto que se pueda repartir y sigue la vía de siempre.
-func (s *Server) fillPart(ctx context.Context, vm *FileVM, p store.Project, rel string) bool {
+func (s *Server) fillPart(ctx context.Context, vm *vbase.FileVM, p store.Project, rel string) bool {
 	count := partCount(vm.Info.Size)
 	n := min(max(vm.Part, 1), count)
 	_, release, err := tope.Heavy.Reserve(ctx, capped(16*partBytes))
@@ -166,7 +158,7 @@ func (s *Server) fillPart(ctx context.Context, vm *FileVM, p store.Project, rel 
 	if len(lines) > maxViewLines {
 		lines, cut = lines[:maxViewLines], true
 	}
-	vm.Kind, vm.BState = KindHuge, BlameNone
+	vm.Kind, vm.BState = vbase.KindHuge, vbase.BlameNone
 	vm.Lines = ocultos.MarkLines(lines)
 	vm.Ocultos = ocultos.Find(data)
 	for i := range vm.Ocultos.Lines {
@@ -174,10 +166,10 @@ func (s *Server) fillPart(ctx context.Context, vm *FileVM, p store.Project, rel 
 	}
 	vm.First, vm.Shown, vm.NLines = first, len(lines), len(lines)
 	vm.Cols = maxCols(data)
-	vm.Chunks = (len(lines) + chunkLines - 1) / chunkLines
+	vm.Chunks = (len(lines) + vbase.ChunkLines - 1) / vbase.ChunkLines
 	href := vm.L.File(vm.Path)
 	part := func(k int) string { return href + "?parte=" + strconv.Itoa(k) }
-	vm.Parts = &PartsVM{N: n, Count: count, Action: href, Cut: cut}
+	vm.Parts = &vbase.PartsVM{N: n, Count: count, Action: href, Cut: cut}
 	if len(lines) > 0 {
 		vm.Parts.From, vm.Parts.To = first+1, first+len(lines)
 	}
@@ -193,7 +185,7 @@ func (s *Server) fillPart(ctx context.Context, vm *FileVM, p store.Project, rel 
 }
 
 // jumpToLine atiende «Ir a la línea» (?linea=N) de un archivo por partes: lleva a la parte que la tiene.
-func (s *Server) jumpToLine(w http.ResponseWriter, r *http.Request, vm *FileVM, p store.Project, rel string) bool {
+func (s *Server) jumpToLine(w http.ResponseWriter, r *http.Request, vm *vbase.FileVM, p store.Project, rel string) bool {
 	line, err := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("linea")))
 	if err != nil || line < 1 || !paged(vm.Info.Size) || vm.Info.Target != "" || imageExt[strings.ToLower(path.Ext(rel))] != "" {
 		return false

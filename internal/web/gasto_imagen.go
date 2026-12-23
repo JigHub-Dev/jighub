@@ -20,12 +20,14 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const badgeGasto = "gasto"
 
 // usageBadgeMarkdown es lo que se pega en el README.
-func usageBadgeMarkdown(baseURL string, ref ProjectRef) string {
+func usageBadgeMarkdown(baseURL string, ref vbase.ProjectRef) string {
 	base := strings.TrimRight(baseURL, "/") + ref.Base()
 	return "[![Tokens gastados por los agentes en " + ref.Project.Name + "](" + base + "/gasto.svg)](" + base + "/gasto)"
 }
@@ -62,7 +64,7 @@ func (s *Server) usageBadge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := RenderBadge(Badge{Kind: badgeGasto, Label: "tokens (" + strconv.Itoa(int(days)) + " días)",
-		Value: tokenSum(t.InputTokens, t.OutputTokens, t.CacheReadTokens, t.CacheWriteTokens)}, "plano")
+		Value: vadmin.TokenSum(t.InputTokens, t.OutputTokens, t.CacheReadTokens, t.CacheWriteTokens)}, "plano")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	h.Set("Content-Type", "image/svg+xml; charset=utf-8")
 	sum := sha256.Sum256(body)
@@ -80,10 +82,10 @@ func (s *Server) usageBadge(w http.ResponseWriter, r *http.Request) {
 }
 
 // usageBadgeSave enciende la imagen con un periodo o, con dias=0, la apaga.
-func (s *Server) usageBadgeSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) usageBadgeSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	days, err := strconv.Atoi(r.PostFormValue("dias"))
-	if err != nil || days != 0 && !slices.Contains(tokenUsagePeriods, days) {
+	if err != nil || days != 0 && !slices.Contains(vadmin.TokenUsagePeriods, days) {
 		http.Error(w, "periodo desconocido", http.StatusBadRequest)
 		return
 	}

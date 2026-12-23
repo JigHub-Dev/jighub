@@ -25,6 +25,8 @@ var (
 		ayuda: "Deja el incidente libre para otro: el tuyo o, una persona que gestione el proyecto, el de cualquiera. Antes, di en una nota lo que\nprobaste."}
 	ordenIncidenteNota = orden{ruta: "incidente nota", args: "<org/proyecto> <id>", opts: "[--tronco T] " + optTexto, n: 2, valores: append([]string{"tronco"}, conTexto...), hacer: (*peticion).incidenteNota,
 		ayuda: "Escribe una nota de postmortem. No se edita: una corrección va en otra nota. Con el incidente cerrado, la primera queda también en\nlas notas para agentes del proyecto. Pide permiso de entrar cambios."}
+	ordenIncidenteBorrarNota = orden{ruta: "incidente borrar-nota", args: "<org/proyecto> <id> <nota>", opts: "[--tronco T]", n: 3, valores: []string{"tronco"}, hacer: (*peticion).incidenteBorrarNota,
+		ayuda: "Borra una nota tuya de un incidente; el número de nota sale en «incidente ver». No tiene vuelta: lo hace la persona que la escribió,\nun agente corrige con otra nota. Con --tronco v1, la de un incidente de ese tronco de versión."}
 	ordenIncidenteEncolar = orden{ruta: "incidente encolar", args: "<org/proyecto> <id>", opts: "[--tronco T]", n: 2, valores: []string{"tronco"}, hacer: (*peticion).incidenteEncolar,
 		ayuda: "Manda el incidente abierto a la cola de agentes, con prioridad alta: se abre un issue que se cierra solo cuando vuelve el verde. Se\nmanda una vez. Lo hace una persona que pueda ordenar la cola: a un agente se le rechaza. Con --tronco v1, el de ese tronco de versión."}
 	ordenIncidenteMetricas = orden{ruta: "incidente metricas", args: "<org/proyecto>", opts: "[--tronco T] [--dias N] [--por dia|semana|mes]", n: 1, valores: []string{"tronco", "dias", "por"}, hacer: (*peticion).incidenteMetricas,
@@ -147,6 +149,7 @@ func (p *peticion) incidenteVer() error {
 		Gone        bool   `json:"gone"`
 		NotesHidden bool   `json:"notes_hidden"`
 		NoteList    []struct {
+			ID     int64     `json:"id"`
 			Author string    `json:"author"`
 			At     time.Time `json:"at"`
 			Body   string    `json:"body"`
@@ -188,7 +191,7 @@ func (p *peticion) incidenteVer() error {
 			p.di("Las notas son de los miembros del proyecto.")
 		}
 		for _, n := range x.NoteList {
-			p.di("\nNota de %s, %s:", arroba(n.Author), fecha(n.At))
+			p.di("\nNota de %s, %s (nota %d):", arroba(n.Author), fecha(n.At), n.ID)
 			p.cuerpo(n.Body)
 		}
 		if x.NotePage < x.NotePages {
@@ -263,6 +266,22 @@ func (p *peticion) incidenteNota() error {
 		if x.InProjectNotes {
 			p.di("Como el incidente está cerrado, queda también en las notas para agentes del proyecto.")
 		}
+	})
+}
+
+func (p *peticion) incidenteBorrarNota() error {
+	ruta, err := p.incidentePedido()
+	if err != nil {
+		return err
+	}
+	nota, err := p.numeroArg(2)
+	if err != nil {
+		return err
+	}
+	q := url.Values{}
+	p.troncoLeido(q)
+	return hecho(p, http.MethodDelete, ruta+"/notes/"+nota, q, nil, func(struct{}) {
+		p.di("Nota %s del incidente #%s borrada.", nota, linea(p.args[1]))
 	})
 }
 

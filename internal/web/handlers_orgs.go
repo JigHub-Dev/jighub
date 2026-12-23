@@ -19,11 +19,13 @@ import (
 	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 func (s *Server) orgsView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
-	vm := OrgsVM{Page: s.pageFor(w, r, u, "Organizaciones", "orgs", Crumb{Label: "Organizaciones"}), CanCreate: u.IsInstanceAdmin || s.cfg.OpenOrgs}
+	vm := vcuentas.OrgsVM{Page: s.pageFor(w, r, u, "Organizaciones", "orgs", vbase.Crumb{Label: "Organizaciones"}), CanCreate: u.IsInstanceAdmin || s.cfg.OpenOrgs}
 	s.ensureSpace(ctx, u)
 	rows, err := s.q.ListOrgsForUser(ctx, u.ID)
 	if err != nil {
@@ -42,7 +44,7 @@ func (s *Server) orgsView(w http.ResponseWriter, r *http.Request, u store.User, 
 	for _, o := range rows {
 		n, _ := s.q.CountOrgProjects(ctx, o.ID)
 		f := mine[o.ID]
-		vm.Rows = append(vm.Rows, OrgRow{Org: store.Organization{ID: o.ID, Slug: o.Slug, Name: o.Name, CreatedAt: o.CreatedAt}, Role: authz.Role(o.Role), Projects: int(n),
+		vm.Rows = append(vm.Rows, vcuentas.OrgRow{Org: store.Organization{ID: o.ID, Slug: o.Slug, Name: o.Name, CreatedAt: o.CreatedAt}, Role: authz.Role(o.Role), Projects: int(n),
 			Personal:  s.isOwnSpace(ctx, u, o.ID),
 			OnProfile: f.OnProfile, OwnerOffered: f.OwnerOffered, OfferedBy: f.OfferedBy})
 	}
@@ -54,7 +56,7 @@ func (s *Server) orgsView(w http.ResponseWriter, r *http.Request, u store.User, 
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las peticiones de traspaso", err.Error())
 		return
 	}
-	s.render(w, r, http.StatusOK, orgsPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.OrgsPage(vm))
 }
 
 func (s *Server) orgCreate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -105,12 +107,12 @@ func (s *Server) loadOrg(w http.ResponseWriter, r *http.Request, c accounts.Call
 	return org, role, true
 }
 
-func (s *Server) orgBase(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, role authz.Role, tab, title string) OrgVM {
+func (s *Server) orgBase(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, role authz.Role, tab, title string) vbase.OrgVM {
 	ctx := r.Context()
 	duties, _ := s.q.ListMemberDuties(ctx, store.ListMemberDutiesParams{OrgID: org.ID, UserID: u.ID})
-	return OrgVM{
+	return vbase.OrgVM{
 		HasDuty: len(duties) > 0,
-		Page:    s.pageFor(w, r, u, title+" · "+org.Name, "orgs", Crumb{Label: "Organizaciones", Href: "/orgs"}, Crumb{Label: org.Name, Href: "/orgs/" + org.Slug}, Crumb{Label: title}),
+		Page:    s.pageFor(w, r, u, title+" · "+org.Name, "orgs", vbase.Crumb{Label: "Organizaciones", Href: "/orgs"}, vbase.Crumb{Label: org.Name, Href: "/orgs/" + org.Slug}, vbase.Crumb{Label: title}),
 		Org:     org, Role: role, Tab: tab,
 		CanManage:  s.authz.Can(ctx, c.Actor, authz.OrgMembersManage, authz.OrgRes(org.ID)),
 		CanTeams:   s.authz.Can(ctx, c.Actor, authz.OrgTeamsManage, authz.OrgRes(org.ID)),
@@ -125,7 +127,7 @@ func (s *Server) orgHome(w http.ResponseWriter, r *http.Request, u store.User, c
 		s.targetFail(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/orgs/"+escape(r.PathValue("org"))+"/proyectos", http.StatusSeeOther)
+	http.Redirect(w, r, "/orgs/"+vbase.Escape(r.PathValue("org"))+"/proyectos", http.StatusSeeOther)
 }
 
 // ---- proyectos de la organización ----
@@ -160,7 +162,7 @@ func (s *Server) orgProjects(w http.ResponseWriter, r *http.Request, u store.Use
 	for _, p := range own {
 		pr, _ := s.authz.ProjectRole(ctx, c.Actor, authz.ProjectRes(p))
 		vm.CanCopySettings = vm.CanCopySettings || several && pr.AtLeast(authz.RoleMaintainer)
-		vm.Projects = append(vm.Projects, OrgProjectRow{Jig: p.JigdProject, Name: p.Name, Href: "/" + org.Slug + "/" + p.Slug, Visibility: p.Visibility, Role: pr, Props: props[p.ID].Set, Missing: props[p.ID].Missing})
+		vm.Projects = append(vm.Projects, vbase.OrgProjectRow{Jig: p.JigdProject, Name: p.Name, Href: "/" + org.Slug + "/" + p.Slug, Visibility: p.Visibility, Role: pr, Props: props[p.ID].Set, Missing: props[p.ID].Missing})
 	}
 	all, _ := s.q.ListProjects(ctx, org.ID)
 	for _, p := range all {
@@ -177,7 +179,7 @@ func (s *Server) orgProjects(w http.ResponseWriter, r *http.Request, u store.Use
 		}
 	}
 	vm.CanNewProject = s.authz.Can(ctx, c.Actor, authz.OrgProjectCreate, authz.OrgRes(org.ID))
-	s.render(w, r, http.StatusOK, orgProjectsPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.OrgProjectsPage(vm))
 }
 
 // mayRegisterProjects: registrar un proyecto que jigd ya tiene es poder leerlo, así que solo lo hace (y solo ve la lista) la
@@ -247,7 +249,7 @@ func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, u store.U
 		if !f.Matches(m.Handle, m.DisplayName, m.Kind, m.Role) {
 			continue
 		}
-		vm.Members = append(vm.Members, MemberRow{UserID: m.UserID, Handle: m.Handle, Name: m.DisplayName, Kind: m.Kind, Role: authz.Role(m.Role), Joined: m.CreatedAt.Time, Self: m.UserID == u.ID, OwnerPending: m.OwnerPending, FromDirectory: m.FromDirectory})
+		vm.Members = append(vm.Members, vbase.MemberRow{UserID: m.UserID, Handle: m.Handle, Name: m.DisplayName, Kind: m.Kind, Role: authz.Role(m.Role), Joined: m.CreatedAt.Time, Self: m.UserID == u.ID, OwnerPending: m.OwnerPending, FromDirectory: m.FromDirectory})
 	}
 	vm.ByInvite = s.invitesAccepted()
 	vm.MarkAll = r.Method == http.MethodGet && r.URL.Query().Get("marcar") == "todos"
@@ -258,7 +260,7 @@ func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, u store.U
 			return
 		}
 		for _, t := range teams {
-			vm.BulkTeams = append(vm.BulkTeams, TeamLink{ID: t.ID, Slug: t.Slug, Name: t.Name})
+			vm.BulkTeams = append(vm.BulkTeams, vbase.TeamLink{ID: t.ID, Slug: t.Slug, Name: t.Name})
 		}
 	}
 	vm.CanVeto = c.Actor.IsHuman() && s.authz.Can(ctx, c.Actor, authz.OrgSettings, authz.OrgRes(org.ID)) &&
@@ -276,7 +278,7 @@ func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, u store.U
 	if newInvite != "" {
 		noStore(w)
 	}
-	s.render(w, r, http.StatusOK, orgMembersPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.OrgMembersPage(vm))
 }
 
 func (s *Server) orgMemberAdd(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -469,14 +471,14 @@ func (s *Server) linkSignupNote(ctx context.Context, creator store.User) string 
 }
 
 // linkRows son los enlaces pendientes de la organización (project nil) o de un proyecto.
-func (s *Server) linkRows(ctx context.Context, org uuid.UUID, project *uuid.UUID) []InviteRow {
+func (s *Server) linkRows(ctx context.Context, org uuid.UUID, project *uuid.UUID) []vbase.InviteRow {
 	rows, err := s.q.ListInvitations(ctx, store.ListInvitationsParams{OrgID: org, ProjectID: project})
 	if err != nil {
 		slog.ErrorContext(ctx, "no se pudieron leer los enlaces de invitación", "error", err)
 	}
-	out := make([]InviteRow, 0, len(rows))
+	out := make([]vbase.InviteRow, 0, len(rows))
 	for _, i := range rows {
-		row := InviteRow{ID: i.ID, Role: authz.Role(i.Role), Note: i.Note, Expires: i.ExpiresAt.Time, By: i.CreatedHandle, Claimed: i.ClaimedHandle}
+		row := vbase.InviteRow{ID: i.ID, Role: authz.Role(i.Role), Note: i.Note, Expires: i.ExpiresAt.Time, By: i.CreatedHandle, Claimed: i.ClaimedHandle}
 		row.AccessUntil, _ = accessDay(i.AccessExpiresAt)
 		row.Uses, row.Used = int(i.MaxUses), int(i.Uses)
 		if i.Uses > 0 {
@@ -503,7 +505,7 @@ func (s *Server) orgTeams(w http.ResponseWriter, r *http.Request, u store.User, 
 		return
 	}
 	vm.Teams = teamTree(rows)
-	s.render(w, r, http.StatusOK, orgTeamsPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.OrgTeamsPage(vm))
 }
 
 func (s *Server) orgTeamCreate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -538,13 +540,13 @@ func (s *Server) orgTeam(w http.ResponseWriter, r *http.Request, u store.User, c
 		return
 	}
 	vm := s.orgBase(w, r, u, c, org, role, "equipos", "Equipos")
-	vm.Crumbs = []Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: "Equipos", Href: "/orgs/" + org.Slug + "/equipos"}, {Label: t.Name}}
+	vm.Crumbs = []vbase.Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: "Equipos", Href: "/orgs/" + org.Slug + "/equipos"}, {Label: t.Name}}
 	members, err := s.q.ListTeamMembers(r.Context(), t.ID)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el equipo", err.Error())
 		return
 	}
-	vm.Team = &TeamVM{Team: t, Members: members}
+	vm.Team = &vbase.TeamVM{Team: t, Members: members}
 	if err := s.teamNesting(r.Context(), c, vm.Team); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el equipo", err.Error())
 		return
@@ -561,7 +563,7 @@ func (s *Server) orgTeam(w http.ResponseWriter, r *http.Request, u store.User, c
 	if vm.Team.Manageable, err = s.accounts.ManagedTeamProjects(r.Context(), c, org, t.ID); err != nil {
 		s.logErr(r, err)
 	}
-	s.render(w, r, http.StatusOK, orgTeamPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.OrgTeamPage(vm))
 }
 
 func (s *Server) orgTeamMemberAdd(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -593,6 +595,14 @@ func (s *Server) orgTeamMemberRemove(w http.ResponseWriter, r *http.Request, u s
 	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, s.accounts.RemoveTeamMember(r.Context(), c, org, t.ID, uid), "Quitado del equipo.")
 }
 
+func (s *Server) orgTeamLeave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, _, t, ok := s.loadTeam(w, r, c)
+	if !ok {
+		return
+	}
+	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, s.accounts.RemoveTeamMember(r.Context(), c, org, t.ID, u.ID), "Saliste del equipo.")
+}
+
 func (s *Server) orgTeamDelete(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	org, _, t, ok := s.loadTeam(w, r, c)
 	if !ok {
@@ -615,14 +625,14 @@ func (s *Server) orgAgents(w http.ResponseWriter, r *http.Request, u store.User,
 	}
 	ctx := r.Context()
 	vm := s.orgBase(w, r, u, c, org, role, "agentes", "Agentes")
-	vm.Agents = AgentsVM{Base: "/orgs/" + org.Slug + "/agentes", Org: &org, Roles: []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer}}
+	vm.Agents = vbase.AgentsVM{Base: "/orgs/" + org.Slug + "/agentes", Org: &org, Roles: []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer}}
 	agents, err := s.q.ListAgentsOfOrg(ctx, &org.ID)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los agentes", err.Error())
 		return
 	}
 	for _, a := range agents {
-		row := AgentRow{User: a, Responsible: org.Name}
+		row := vbase.AgentRow{User: a, Responsible: org.Name}
 		if s.authz.Can(ctx, c.Actor, authz.AgentManage, authz.AgentRes(a)) {
 			row.Href = "/orgs/" + org.Slug + "/agentes/" + a.Handle
 		}
@@ -632,7 +642,7 @@ func (s *Server) orgAgents(w http.ResponseWriter, r *http.Request, u store.User,
 	vm.Agents.Needs, vm.Agents.OnlyNeeds = s.agentsDay(r, u, vm.Agents.Agents), r.URL.Query().Get("ver") == "atencion"
 	vm.CanTeams = s.authz.Can(ctx, c.Actor, authz.OrgAgentCreate, authz.OrgRes(org.ID))
 	vm.Agents.CanCreate = vm.CanTeams
-	s.render(w, r, http.StatusOK, orgAgentsPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.OrgAgentsPage(vm))
 }
 
 func (s *Server) orgAgentCreate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

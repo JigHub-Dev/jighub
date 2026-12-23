@@ -48,3 +48,20 @@ func TestExplorarYParecidos(t *testing.T) {
 		t.Errorf("pidió:\n%s", strings.Join(pedido, "\n"))
 	}
 }
+
+func TestExplorarParaTi(t *testing.T) {
+	var pedido []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pedido = append(pedido, r.Method+" "+r.URL.RequestURI())
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":[{"org":"acme","project":"web","description":"Una web","topics":["go"],"reasons":["Del tema go, que sigues"]}]}`)
+	}))
+	defer srv.Close()
+	code, out, errs := correr(conSesion(t, srv.URL), "explorar", "para-ti")
+	if code != 0 || !strings.Contains(out, "acme/web") || !strings.Contains(out, "Del tema go, que sigues.") {
+		t.Fatalf("para-ti: %d %s %s", code, out, errs)
+	}
+	if len(pedido) != 1 || pedido[0] != "GET /api/v1/explore/for-you" {
+		t.Errorf("pidió: %v", pedido)
+	}
+}

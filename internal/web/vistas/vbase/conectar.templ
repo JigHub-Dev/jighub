@@ -1,0 +1,19 @@
+package vbase
+
+import (
+	"jighub/internal/web/ui"
+)
+
+// copyExample es un bloque de código con su botón de copiar.
+templ CopyExample(id, title, code string) {
+	<div class="ejemplo">
+		<div class="ejemplo-cab">
+			<h3 id={ id }>{ title }</h3>
+			<button type="button" class="btn btn-pequeno" data-copiar={ code } data-copiado="Copiado" aria-describedby={ id }>
+				@ui.Icon("copy")
+				<span>Copiar</span>
+			</button>
+		</div>
+		<pre tabindex="0" role="region" aria-labelledby={ id }><code>{ code }</code></pre>
+	</div>
+}

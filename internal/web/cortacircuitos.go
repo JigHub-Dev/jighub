@@ -9,6 +9,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Cortacircuitos de la cola (docs/diseno/CORTACIRCUITOS.md): el ajuste en Ajustes, «Cola de agentes», y «Volver a habilitar»
@@ -19,11 +20,11 @@ func init() {
 		p.HandleFunc("POST /{org}/{proj}/ajustes/cola/cortacircuitos", s.project(s.writer(authz.ProjectSettings, s.breakerSave)))
 		p.HandleFunc("POST /{org}/{proj}/issues/cola/habilitar", s.project(s.writer(authz.ProjectSettings, s.breakerLift)))
 	})
-	auditLabels[audit.QueueBreakerSet] = "Cambió el cortacircuitos de la cola de agentes"
-	auditLabels[audit.QueueBreakerLifted] = "Volvió a habilitar en la cola a un agente frenado por reversiones"
+	vbase.AuditLabels[audit.QueueBreakerSet] = "Cambió el cortacircuitos de la cola de agentes"
+	vbase.AuditLabels[audit.QueueBreakerLifted] = "Volvió a habilitar en la cola a un agente frenado por reversiones"
 }
 
-func (s *Server) breakerSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) breakerSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !personHere(r, u) {
 		s.fail(w, r, http.StatusForbidden, "El cortacircuitos lo pone una persona", "Ni los agentes ni los tokens lo editan.")
 		return
@@ -46,7 +47,7 @@ func (s *Server) breakerSave(w http.ResponseWriter, r *http.Request, ref Project
 	in := issues.Breaker{Reverts: read("revertidos", 0), Hours: read("horas", issues.BreakerSuggestedHours)}
 	err := s.issues.SetBreaker(r.Context(), convProject(ref), u.ID, in)
 	if errors.Is(err, issues.ErrBreakerValues) {
-		s.fail(w, r, http.StatusUnprocessableEntity, "No se guardó", capitalize(err.Error())+".")
+		s.fail(w, r, http.StatusUnprocessableEntity, "No se guardó", vbase.Capitalize(err.Error())+".")
 		return
 	}
 	if err != nil {
@@ -59,7 +60,7 @@ func (s *Server) breakerSave(w http.ResponseWriter, r *http.Request, ref Project
 	s.finish(w, r, ref.Base()+"/ajustes/cola", nil, "Guardado.")
 }
 
-func (s *Server) breakerLift(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) breakerLift(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !personHere(r, u) {
 		s.fail(w, r, http.StatusForbidden, "A un agente frenado lo habilita una persona", "Ni los agentes ni los tokens lo hacen.")
 		return

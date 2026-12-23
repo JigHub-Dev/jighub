@@ -1,0 +1,130 @@
+package vbase
+
+import (
+	"strconv"
+
+	"jighub/internal/community"
+	"jighub/internal/web/ui"
+)
+
+templ periodItems(id, title, base string, list *community.PeriodList) {
+	if list != nil && list.Total > 0 {
+		<section class="seccion" aria-labelledby={ id }>
+			<h2 id={ id }>{ title } <span class="mut">{ strconv.Itoa(list.Total) }</span></h2>
+			<ul class="filas" role="list">
+				for _, it := range list.Items {
+					<li class="fila">
+						<div class="fila-id">
+							<div>
+								<b><a href={ templ.SafeURL(base + strconv.Itoa(it.Number)) }>{ "#" + strconv.Itoa(it.Number) + " " + it.Title }</a></b>
+								if closeReasonLabel(it.Reason) != "" {
+									<small>{ closeReasonLabel(it.Reason) }</small>
+								}
+							</div>
+						</div>
+					</li>
+				}
+			</ul>
+			if list.Total > len(list.Items) {
+				<p class="mut">{ "Se enseñan los " + strconv.Itoa(len(list.Items)) + " más nuevos." }</p>
+			}
+		</section>
+	}
+}
+
+templ PeriodPageView(vm PeriodVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Resumen del periodo</h1>
+					if vm.Problem == "" {
+						<p>{ periodSpan(vm.Data) }</p>
+					}
+					@ScreenHelp("pulso")
+				</div>
+				<nav class="rango" aria-label="Periodo">
+					for _, d := range periodRanges {
+						<a href={ templ.SafeURL(vm.Ref.Base() + "/comunidad/periodo?dias=" + strconv.Itoa(d)) } { ActualRango(d == vm.Days)... }>{ strconv.Itoa(d) } días</a>
+					}
+				</nav>
+			</header>
+			<form class="filtros" method="get" action={ templ.SafeURL(vm.Ref.Base() + "/comunidad/periodo") } aria-label="Elegir fechas">
+				<label>Desde <input type="date" name="desde" value={ vm.Since } required/></label>
+				<label>Hasta <input type="date" name="hasta" value={ vm.Until }/></label>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Ver esas fechas", Type: "submit", Small: true})
+			</form>
+			if vm.Problem != "" {
+				@ui.Flash("aviso", vm.Problem)
+			} else {
+				@periodBody(vm)
+			}
+		</div>
+	}
+}
+
+templ periodBody(vm PeriodVM) {
+	@responseHealthSection(vm.Data.Responses, vm.Ref.Base()+"/comunidad/periodo", vm.Days, vm.Since, vm.Until)
+	<section class="seccion" aria-labelledby="pe-c">
+		<h2 id="pe-c">Qué entró verificado <span class="mut">{ strconv.Itoa(vm.Data.Verified) }</span></h2>
+		<p class="mut">
+			{ "Entraron " + strconv.Itoa(vm.Data.Landed) + ": " + strconv.Itoa(vm.Data.Verified) + " en verde, " + strconv.Itoa(vm.Data.Pending) + " sin probar todavía y " + strconv.Itoa(vm.Data.Reverted) + " revertidos." }
+		</p>
+		if len(vm.Data.Changes) > 0 {
+			<ul class="filas" role="list">
+				for _, c := range vm.Data.Changes {
+					<li class="fila">
+						<div class="fila-id">
+							<div>
+								<b><a href={ templ.SafeURL(vm.Ref.Base() + "/cambio/" + strconv.FormatInt(c.Tx, 10)) }>{ AtTx(c.Tx) }</a> { c.Motive }</b>
+								if c.Task != "" {
+									<small>{ c.Task }</small>
+								}
+							</div>
+						</div>
+					</li>
+				}
+			</ul>
+			if vm.Data.Verified > len(vm.Data.Changes) {
+				<p class="mut">{ "Se enseñan " + strconv.Itoa(len(vm.Data.Changes)) + "; los demás están en el tronco." }</p>
+			}
+		}
+	</section>
+	if len(vm.Data.Releases) > 0 {
+		<section class="seccion" aria-labelledby="pe-v">
+			<h2 id="pe-v">Versiones publicadas</h2>
+			<ul class="filas" role="list">
+				for _, v := range vm.Data.Releases {
+					<li class="fila">
+						<div class="fila-id">
+							@ui.Icon("tag")
+							<div>
+								<b><a href={ templ.SafeURL(vm.Ref.Base() + "/versiones/" + v.Tag) }>{ v.Tag }</a> { v.Title }</b>
+								<small>{ v.Trunk + AtTx(v.Tx) }</small>
+							</div>
+						</div>
+						if v.Prerelease {
+							<div class="fila-datos">
+								@ui.Pill("neutro", "Preliminar")
+							</div>
+						}
+					</li>
+				}
+			</ul>
+		</section>
+	}
+	@periodItems("pe-io", "Issues abiertos", vm.Ref.Base()+"/issues/", vm.Data.IssuesOpened)
+	@periodItems("pe-ic", "Issues cerrados", vm.Ref.Base()+"/issues/", vm.Data.IssuesClosed)
+	@periodItems("pe-do", "Discusiones abiertas", vm.Ref.Base()+"/discusiones/", vm.Data.DiscussionsOpened)
+	@periodItems("pe-dc", "Discusiones cerradas", vm.Ref.Base()+"/discusiones/", vm.Data.DiscussionsClosed)
+	if len(vm.Data.Newcomers) > 0 {
+		<section class="seccion" aria-labelledby="pe-n">
+			<h2 id="pe-n">Ayudan por primera vez</h2>
+			<ul class="filas" role="list">
+				for _, c := range vm.Data.Newcomers {
+					@contributorRow(c)
+				}
+			</ul>
+		</section>
+	}
+}

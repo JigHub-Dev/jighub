@@ -19,6 +19,8 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 	"jighub/internal/webhooks"
 )
 
@@ -26,46 +28,9 @@ import (
 // Las dos comparten lógica y vistas; solo cambia el alcance y las migas. El secreto de firma se muestra una sola vez.
 
 func init() {
-	auditLabels[audit.OrgWebhookNotice] = "Cambió un webhook de una organización tuya"
-	auditLabels[audit.OrgWebhookReview] = "Te tocó revisar webhooks de una organización tuya"
-	auditLabels[audit.WebhookRedelivered] = "Reenvió una entrega de un webhook"
-}
-
-// HookRow es un webhook para pintar.
-type HookRow struct {
-	webhooks.Hook
-	Href      string
-	EventText string
-	Last      string // estado de la última entrega: delivered | failed | ""
-}
-
-// DeliveryRow es una entrega para pintar.
-type DeliveryRow struct {
-	webhooks.Delivery
-	EventLabel string
-	Pretty     string // cuerpo enviado, con sangría
-}
-
-// WebhooksVM sirve las tres pantallas: lista, detalle y secreto recién creado.
-type WebhooksVM struct {
-	Page
-	Org     bool // alcance: la organización entera
-	Base    string
-	PS      ProjectSettingsVM // alcance de proyecto: pestañas de ajustes
-	OV      OrgVM             // alcance de organización: cabecera con pestañas
-	Hooks   []HookRow
-	Hook    *HookRow
-	Rows    []DeliveryRow
-	Next    string // cursor de «Más antiguas»
-	Secret  string // solo justo tras crear o rotar
-	Types   []webhooks.Type
-	Chat    []string // eventos por defecto de los formatos de chat
-	Max     int
-	NowText string
-	Private bool // esta instalación entrega también a http y a redes privadas
-	// DailyHour y DailyZone rellenan el formulario del parte diario.
-	DailyHour int
-	DailyZone string
+	vbase.AuditLabels[audit.OrgWebhookNotice] = "Cambió un webhook de una organización tuya"
+	vbase.AuditLabels[audit.OrgWebhookReview] = "Te tocó revisar webhooks de una organización tuya"
+	vbase.AuditLabels[audit.WebhookRedelivered] = "Reenvió una entrega de un webhook"
 }
 
 // hookCtx es lo que comparten los manejadores: quién pide, dónde y con qué alcance.
@@ -75,30 +40,30 @@ type hookCtx struct {
 	u     store.User
 	c     accounts.Caller
 	scope webhooks.Scope
-	base  string // /org/proy/ajustes/webhooks o /orgs/org/webhooks
-	org   store.Organization
+	base  string             // /org/proy/ajustes/webhooks o /orgs/org/webhooks
+	Org   store.Organization `json:"-"`
 	proj  *store.Project
-	ref   *ProjectRef
-	vm    WebhooksVM
+	ref   *vbase.ProjectRef
+	vm    vcuentas.WebhooksVM
 }
 
 func (h *hookCtx) mine(hk webhooks.Hook) bool {
 	if h.proj != nil {
 		return hk.ProjectID != nil && *hk.ProjectID == h.proj.ID
 	}
-	return hk.ProjectID == nil && hk.OrgID == h.org.ID
+	return hk.ProjectID == nil && hk.OrgID == h.Org.ID
 }
 
 func (s *Server) projHook(f func(*hookCtx)) http.HandlerFunc {
-	return s.project(func(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	return s.project(func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 		ps, c, ok := s.settingsBase(w, r, ref, u, "webhooks", "Webhooks")
 		if !ok {
 			return
 		}
 		p := ref.Project
-		hc := &hookCtx{w: w, r: r, u: *u, c: c, org: ref.Org, proj: &p, ref: &ref, base: ref.Base() + "/ajustes/webhooks",
+		hc := &hookCtx{w: w, r: r, u: *u, c: c, Org: ref.Org, proj: &p, ref: &ref, base: ref.Base() + "/ajustes/webhooks",
 			scope: webhooks.Scope{OrgID: ref.Org.ID, ProjectID: &p.ID}}
-		hc.vm = WebhooksVM{Page: ps.Page, PS: ps, Base: hc.base, Private: s.privateHooks(), Types: webhooks.Types, Chat: webhooks.ExceptionTypes(), Max: webhooks.MaxPerScope}
+		hc.vm = vcuentas.WebhooksVM{Page: ps.Page, PS: ps, Base: hc.base, Private: s.privateHooks(), Types: webhooks.Types, Chat: webhooks.ExceptionTypes(), Max: webhooks.MaxPerScope}
 		f(hc)
 	})
 }
@@ -114,8 +79,8 @@ func (s *Server) orgHook(f func(*hookCtx)) http.HandlerFunc {
 			return
 		}
 		ov := s.orgBase(w, r, u, c, org, role, "webhooks", "Webhooks")
-		hc := &hookCtx{w: w, r: r, u: u, c: c, org: org, base: "/orgs/" + org.Slug + "/webhooks", scope: webhooks.Scope{OrgID: org.ID}}
-		hc.vm = WebhooksVM{Page: ov.Page, Org: true, OV: ov, Base: hc.base, Private: s.privateHooks(), Types: webhooks.Types, Chat: webhooks.ExceptionTypes(), Max: webhooks.MaxPerScope}
+		hc := &hookCtx{w: w, r: r, u: u, c: c, Org: org, base: "/orgs/" + org.Slug + "/webhooks", scope: webhooks.Scope{OrgID: org.ID}}
+		hc.vm = vcuentas.WebhooksVM{Page: ov.Page, Org: true, OV: ov, Base: hc.base, Private: s.privateHooks(), Types: webhooks.Types, Chat: webhooks.ExceptionTypes(), Max: webhooks.MaxPerScope}
 		f(hc)
 	})
 }
@@ -124,7 +89,7 @@ func hookErr(err error) error {
 	var ue *webhooks.UnknownEventError
 	var te *webhooks.TemplateError
 	switch {
-	case errors.As(err, &te), errors.Is(err, webhooks.ErrTemplateFormat), errors.As(err, &ue), errors.Is(err, webhooks.ErrName), errors.Is(err, webhooks.ErrURL), errors.Is(err, webhooks.ErrFormat), errors.Is(err, webhooks.ErrEvents), errors.Is(err, webhooks.ErrLabels), errors.Is(err, webhooks.ErrPaths),
+	case errors.As(err, &te), errors.Is(err, webhooks.ErrTemplateFormat), errors.As(err, &ue), errors.Is(err, webhooks.ErrName), errors.Is(err, webhooks.ErrURL), errors.Is(err, webhooks.ErrFormat), errors.Is(err, webhooks.ErrEvents), errors.Is(err, webhooks.ErrLabels), errors.Is(err, webhooks.ErrPaths), errors.Is(err, webhooks.ErrTrunks),
 		errors.Is(err, webhooks.ErrTelegramToken), errors.Is(err, webhooks.ErrTelegramChat), errors.Is(err, webhooks.ErrTelegramURL), errors.Is(err, webhooks.ErrURLIsTelegram):
 		return &accounts.Error{Kind: accounts.KindInvalid, Msg: err.Error()}
 	case errors.Is(err, webhooks.ErrDailyScope), errors.Is(err, webhooks.ErrDailyHour), errors.Is(err, webhooks.ErrDailyZone):
@@ -141,8 +106,8 @@ func hookErr(err error) error {
 	return err
 }
 
-func (s *Server) hookRow(h webhooks.Hook, base string) HookRow {
-	row := HookRow{Hook: h, Href: base + "/" + h.ID.String()}
+func (s *Server) hookRow(h webhooks.Hook, base string) vcuentas.HookRow {
+	row := vcuentas.HookRow{Hook: h, Href: base + "/" + h.ID.String()}
 	if slices.Contains(h.Events, webhooks.Wildcard) {
 		row.EventText = "Todos los eventos"
 		for _, e := range h.Events {
@@ -163,6 +128,9 @@ func (s *Server) hookRow(h webhooks.Hook, base string) HookRow {
 	if len(h.Paths) > 0 {
 		row.EventText += " · cambios solo en: " + strings.Join(h.Paths, ", ")
 	}
+	if len(h.Trunks) > 0 {
+		row.EventText += " · solo en los troncos: " + strings.Join(h.Trunks, ", ")
+	}
 	return row
 }
 
@@ -180,7 +148,7 @@ func (s *Server) hookFromPath(h *hookCtx) (webhooks.Hook, bool) {
 }
 
 func (s *Server) auditHook(h *hookCtx, action, id string) {
-	oid := h.org.ID
+	oid := h.Org.ID
 	detail := map[string]any{}
 	if h.proj != nil {
 		detail["proyecto"] = h.proj.Slug
@@ -199,7 +167,7 @@ func (s *Server) hookList(h *hookCtx) {
 	for _, x := range list {
 		h.vm.Hooks = append(h.vm.Hooks, s.hookRow(x, h.base))
 	}
-	s.render(h.w, h.r, http.StatusOK, hookListPage(h.vm))
+	s.render(h.w, h.r, http.StatusOK, vcuentas.HookListPage(h.vm))
 }
 
 // formEvents lee qué recibe el webhook: «excepciones» (lo que pide atención humana), «todos» o los marcados a mano, más los
@@ -223,28 +191,8 @@ func formLabels(r *http.Request) []string { return strings.Split(formVal(r, "eti
 // formPaths lee el campo «Rutas», separadas por comas.
 func formPaths(r *http.Request) []string { return strings.Split(formVal(r, "rutas"), ",") }
 
-// hookScopeKey dice qué opción de «Qué recibe» corresponde a una lista de eventos.
-func hookScopeKey(events []string) string {
-	events = slices.DeleteFunc(slices.Clone(events), webhooks.Explicit)
-	if len(events) == 1 && events[0] == webhooks.Wildcard {
-		return "todos"
-	}
-	ex := webhooks.ExceptionTypes()
-	if len(events) == len(ex) {
-		same := true
-		for _, e := range events {
-			if !webhooks.Matches(ex, e) {
-				same = false
-			}
-		}
-		if same {
-			return "excepciones"
-		}
-	}
-	return "elegir"
-}
-
-func hasEvent(events []string, name string) bool { return webhooks.Matches(events, name) }
+// formTrunks lee el campo «Troncos», separados por comas.
+func formTrunks(r *http.Request) []string { return strings.Split(formVal(r, "troncos"), ",") }
 
 func prettyJSON(raw []byte) string {
 	var v any
@@ -265,7 +213,7 @@ func (s *Server) hookCreate(h *hookCtx) {
 	format := formVal(h.r, "formato")
 	events := formEvents(h.r)
 	uid := h.u.ID
-	hk, secret, err := s.hooks.Create(h.r.Context(), h.scope, &uid, webhooks.Input{Name: formVal(h.r, "nombre"), URL: formVal(h.r, "url"), Format: format, Events: events, Labels: formLabels(h.r), Paths: formPaths(h.r),
+	hk, secret, err := s.hooks.Create(h.r.Context(), h.scope, &uid, webhooks.Input{Name: formVal(h.r, "nombre"), URL: formVal(h.r, "url"), Format: format, Events: events, Labels: formLabels(h.r), Paths: formPaths(h.r), Trunks: formTrunks(h.r),
 		Chat: formVal(h.r, "chat"), Token: formVal(h.r, "token"), Template: formVal(h.r, "plantilla")})
 	if err != nil {
 		s.finish(h.w, h.r, h.base, hookErr(err), "")
@@ -291,7 +239,7 @@ func (s *Server) hookPreviewTemplate(h *hookCtx) {
 	if err != nil {
 		problem = err.Error() // errores de validación: texto fijo y nombres de la propia plantilla
 	}
-	s.render(h.w, h.r, http.StatusOK, hookPreview(string(body), problem))
+	s.render(h.w, h.r, http.StatusOK, vcuentas.HookPreview(string(body), problem))
 }
 
 // ---- detalle ----
@@ -331,13 +279,13 @@ func (s *Server) hookDetailRender(h *hookCtx) {
 		return
 	}
 	for _, d := range rows {
-		dr := DeliveryRow{Delivery: d, EventLabel: webhooks.TypeLabel(d.EventType), Pretty: prettyJSON(d.Payload)}
+		dr := vcuentas.DeliveryRow{Delivery: d, EventLabel: webhooks.TypeLabel(d.EventType), Pretty: prettyJSON(d.Payload)}
 		h.vm.Rows = append(h.vm.Rows, dr)
 	}
 	if next != nil {
 		h.vm.Next = h.vm.Base + "/" + h.vm.Hook.ID.String() + "?despues=" + url.QueryEscape(next.At.UTC().Format(time.RFC3339Nano)+"|"+next.ID.String())
 	}
-	s.render(h.w, h.r, http.StatusOK, hookDetailPage(h.vm))
+	s.render(h.w, h.r, http.StatusOK, vcuentas.HookDetailPage(h.vm))
 }
 
 func parseHookCursor(c string) (time.Time, uuid.UUID, bool) {
@@ -358,7 +306,7 @@ func (s *Server) hookUpdate(h *hookCtx) {
 		return
 	}
 	events := formEvents(h.r)
-	_, err := s.hooks.Update(h.r.Context(), hk.ID, webhooks.Input{Name: formVal(h.r, "nombre"), URL: formVal(h.r, "url"), Format: formVal(h.r, "formato"), Events: events, Labels: formLabels(h.r), Paths: formPaths(h.r),
+	_, err := s.hooks.Update(h.r.Context(), hk.ID, webhooks.Input{Name: formVal(h.r, "nombre"), URL: formVal(h.r, "url"), Format: formVal(h.r, "formato"), Events: events, Labels: formLabels(h.r), Paths: formPaths(h.r), Trunks: formTrunks(h.r),
 		Chat: formVal(h.r, "chat"), Token: formVal(h.r, "token"), Template: formVal(h.r, "plantilla")})
 	if err == nil {
 		s.auditHook(h, audit.WebhookUpdated, hk.ID.String())
@@ -429,7 +377,7 @@ func (s *Server) hookPing(h *hookCtx) {
 	if !ok {
 		return
 	}
-	d, err := s.hooks.SendPing(h.r.Context(), hk.ID, h.org, h.proj, h.u.Handle)
+	d, err := s.hooks.SendPing(h.r.Context(), hk.ID, h.Org, h.proj, h.u.Handle)
 	if err != nil {
 		s.finish(h.w, h.r, h.base+"/"+hk.ID.String(), hookErr(err), "")
 		return

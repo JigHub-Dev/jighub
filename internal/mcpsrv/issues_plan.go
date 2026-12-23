@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"jighub/internal/issues"
 )
 
 type planTaskInput struct {
@@ -23,10 +25,10 @@ type planTaskInput struct {
 	BlockedBy []string `json:"blocked_by,omitempty" jsonschema:"id de otras tareas del plan que deben cerrarse antes"`
 	Queue     bool     `json:"queue,omitempty" jsonschema:"entra en la cola de agentes; solo si tu token es de una persona"`
 	Priority  string   `json:"priority,omitempty" jsonschema:"alta, normal o baja; solo con queue"`
-	Needs     []string `json:"needs,omitempty" jsonschema:"lo que hay que saber para tomarla (go, css); solo con queue"`
-	Folders   []string `json:"folders,omitempty" jsonschema:"carpetas que toca (internal/web, docs); solo con queue"`
-	Size      string   `json:"size,omitempty" jsonschema:"talla: pequeña, mediana o grande; solo con queue"`
-	Level     string   `json:"level,omitempty" jsonschema:"nivel mínimo: bajo, medio o alto; solo con queue"`
+	Needs     []string `json:"needs,omitempty" jsonschema:"lo que hay que saber para tomarla (go, css); sin queue queda apuntado para cuando se encole"`
+	Folders   []string `json:"folders,omitempty" jsonschema:"carpetas que toca (internal/web, docs); sin queue queda apuntado"`
+	Size      string   `json:"size,omitempty" jsonschema:"talla: pequeña, mediana o grande; sin queue queda apuntado"`
+	Level     string   `json:"level,omitempty" jsonschema:"nivel mínimo: bajo, medio o alto; sin queue queda apuntado"`
 }
 
 type createPlanInput struct {
@@ -116,7 +118,12 @@ func (s *session) planProgress(ctx context.Context, in planProgressInput) (strin
 		Pending    int  `json:"pending"`
 		Discarded  int  `json:"discarded"`
 		Truncated  bool `json:"truncated"`
-		Tasks      []struct {
+		Paused     *struct {
+			Number int    `json:"number"`
+			By     string `json:"by"`
+			Reason string `json:"reason"`
+		} `json:"paused"`
+		Tasks []struct {
 			Number    int    `json:"number"`
 			Title     string `json:"title"`
 			State     string `json:"state"`
@@ -138,6 +145,14 @@ func (s *session) planProgress(ctx context.Context, in planProgressInput) (strin
 	n := strconv.Itoa
 	lines := []string{"Tareas: " + n(out.Total) + ". Hechas " + n(out.Done) + ", en curso " + n(out.InProgress) + ", bloqueadas " + n(out.Blocked) +
 		", falladas " + n(out.Failed) + ", sin empezar " + n(out.Pending) + ", descartadas " + n(out.Discarded) + "."}
+	if w := out.Paused; w != nil {
+		reason, _ := issues.VisibleLine(w.Reason)
+		l := "En pausa (plan #" + n(w.Number) + ", por " + w.By + "): no se reparte nada suyo hasta que una persona lo reanude."
+		if reason != "" {
+			l += " Motivo: " + reason
+		}
+		lines = append(lines, l)
+	}
 	for _, t := range out.Tasks {
 		l := "#" + n(t.Number) + " " + planStateNames[t.State]
 		if t.Agent != "" {

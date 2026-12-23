@@ -14,10 +14,12 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/jigd"
 	"jighub/internal/onboarding"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 )
 
 // Espejo saliente (docs/diseno/ESPEJO-SALIENTE.md): contra un jigd real (con `host_only`) y un destino servido por git http-backend con
@@ -443,4 +445,67 @@ func TestSweepRemovesOnlyTheLeftoversOfAPush(t *testing.T) {
 	if _, err := os.Stat(live); err != nil {
 		t.Error("un envío en marcha no se toca")
 	}
+}
+
+// Encender el envío saca la historia de aquí: con claves en ella para y dice dónde, y se sigue confirmando las rutas.
+func TestEnvioPideConfirmarClaves(t *testing.T) {
+	p := newPushEnv(t)
+	p.svc.Secrets = &claves.Service{Q: p.q, JD: p.jd.client, Key: claves.Key(p.svc.MasterKey)}
+	key := "AKIA" + "Q7RXM2PL9KD4WZTN"
+	p.jd.srv.Land(p.project.JigdProject, "", "clave", map[string]string{"conf.go": "package a\n\nconst k = \"" + key + "\"\n"})
+	_, err := p.svc.EnablePushMirror(p.ctx, p.caller(p.owner), p.request())
+	var stop *claves.Stop
+	if !errors.As(err, &stop) || !stop.Confirmable() || p.rows() != 0 {
+		t.Fatalf("sin confirmar: %v", err)
+	}
+	if !strings.Contains(err.Error(), "conf.go, línea 3 (@3)") || strings.Contains(err.Error(), key) {
+		t.Errorf("aviso: %v", err)
+	}
+	req := p.request()
+	req.AllowSecrets = stop.Paths()
+	if _, err := p.svc.EnablePushMirror(p.ctx, p.caller(p.owner), req); err != nil || p.rows() != 1 {
+		t.Fatalf("confirmado: %v", err)
+	}
+}
+
+// El motivo y la tarea de `jig land` salen con las claves tapadas, y lo ya enviado no se reescribe en las pasadas siguientes,
+// tampoco lo que salió antes de que el detector lo conociera.
+func TestEnvioTapaLasClavesDeLosMensajes(t *testing.T) {
+	p := newPushEnv(t)
+	m := p.enablePush()
+	old, key := "AKIA"+"J4HTN8VQ2MZC6RPD", "AKIA"+"Q7RXM2PL9KD4WZTN"
+	head := func(rev string) string { return git(t, p.bare, nil, "rev-parse", rev) }
+	land := func(motive, file string) store.ProjectPushMirror {
+		t.Helper()
+		p.jd.srv.Land(p.project.JigdProject, "", motive, map[string]string{file: motive[:1] + "\n"})
+		p.push(m.ID)
+		got := p.row()
+		if got.Status != onboarding.MirrorActive || got.Error != "" || head("main") != got.LastHead {
+			t.Fatalf("envío: %+v", got)
+		}
+		return got
+	}
+
+	tapado.Registrar(func(s string) string { return s })
+	t.Cleanup(func() { tapado.Registrar(claves.Marcar) })
+	before := land("antes "+old, "a.txt")
+	tapado.Registrar(claves.Marcar)
+
+	first := land("usa "+key, "b.txt")
+	log := git(t, p.bare, nil, "log", "--format=%B", "main")
+	if strings.Contains(log, key) || !strings.Contains(log, "[clave tapada: ") || !strings.Contains(log, old) || head("main~1") != before.LastHead {
+		t.Fatalf("primer envío tapado: %s", log)
+	}
+	second := land("otro cambio", "c.txt")
+	if head("main~1") != first.LastHead {
+		t.Fatalf("se rehízo lo enviado: %s", head("main~1"))
+	}
+	git(t, p.bare, nil, "update-ref", "-d", "refs/heads/main")
+	p.push(m.ID)
+	// Sin rama en el destino vuelve entera, y ahora tapa también lo viejo.
+	log = git(t, p.bare, nil, "log", "--format=%B", "main")
+	if strings.Contains(log, old) || strings.Contains(log, key) || head("main") == second.LastHead {
+		t.Fatalf("la rama borrada vuelve tapada: %s", log)
+	}
+	p.noTemporaries()
 }

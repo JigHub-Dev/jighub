@@ -1,0 +1,16 @@
+package vbase
+
+import (
+	"jighub/internal/web/ui"
+)
+
+// savedRepliesControl es el botón «Respuestas guardadas» del cuadro de comentario. La lista se pide al abrirlo (respuestas.js) a
+// src (replyPickerURL) y el texto que se elige se inserta donde está el cursor del cuadro de su formulario.
+templ SavedRepliesControl(src string) {
+	<details class="resp" data-resp data-resp-url={ src }>
+		<summary class="btn btn-fantasma" aria-keyshortcuts="Control+.">@ui.Icon("message-square")<span>Respuestas guardadas</span></summary>
+		<div class="resp-panel" role="group" aria-label="Respuestas guardadas" aria-live="polite">
+			<p class="resp-vacio">Cargando tus respuestas…</p>
+		</div>
+	</details>
+}

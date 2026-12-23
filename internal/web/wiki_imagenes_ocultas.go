@@ -10,6 +10,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/wiki"
 )
 
@@ -17,23 +18,23 @@ import (
 // el proyecto y quedan en la auditoría.
 
 func init() {
-	auditLabels["moderation.wiki_image.hide"] = "Ocultó una imagen de la wiki"
-	auditLabels["moderation.wiki_image.show"] = "Restauró una imagen de la wiki"
+	vbase.AuditLabels["moderation.wiki_image.hide"] = "Ocultó una imagen de la wiki"
+	vbase.AuditLabels["moderation.wiki_image.show"] = "Restauró una imagen de la wiki"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, _, p *http.ServeMux) {
 		p.HandleFunc("POST /{org}/{proj}/wiki/-/imagen/{id}/ocultar", s.project(s.writer(authz.ProjectSettings, s.wikiImageHide)))
 		p.HandleFunc("POST /{org}/{proj}/wiki/-/imagen/{id}/mostrar", s.project(s.writer(authz.ProjectSettings, s.wikiImageShow)))
 	})
 }
 
-func (s *Server) wikiImageHide(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) wikiImageHide(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	s.wikiImageModerate(w, r, ref, u, true)
 }
 
-func (s *Server) wikiImageShow(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) wikiImageShow(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	s.wikiImageModerate(w, r, ref, u, false)
 }
 
-func (s *Server) wikiImageModerate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, hide bool) {
+func (s *Server) wikiImageModerate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, hide bool) {
 	ctx := r.Context()
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {

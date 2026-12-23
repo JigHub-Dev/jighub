@@ -5,6 +5,7 @@ package mcpsrv
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -23,6 +24,7 @@ type deriveInput struct {
 type upstreamInput struct {
 	Project   string `json:"project" jsonschema:"el derivado, org/proyecto"`
 	Until     uint64 `json:"until,omitempty" jsonschema:"hasta qué @N del original; sin él, su punta"`
+	Propose   bool   `json:"propose,omitempty" jsonschema:"true: al revés, qué saldría hoy si propusieras al original desde este derivado (el source de propose_change); pide project.propose"`
 	restInput        // corte.go
 }
 
@@ -30,12 +32,14 @@ type pullUpstreamInput struct {
 	Project string `json:"project" jsonschema:"el derivado, org/proyecto"`
 	From    uint64 `json:"from" jsonschema:"el from que dio upstream_changes"`
 	To      uint64 `json:"to" jsonschema:"el to que dio upstream_changes"`
+	// AllowSecrets confirma el aviso de claves.
+	AllowSecrets []string `json:"allow_secrets,omitempty" jsonschema:"rutas que confirmas traer pese al aviso de claves (422 possible_secret)"`
 }
 
 func registerForks(srv *mcp.Server, s *session) {
 	registerForkList(srv, s) // derivados_lista.go
 	addCreate(srv, "derive_project", "Derivar un proyecto", "Copia un proyecto con su historia en otro privado para proponer de vuelta. Úsala solo si te lo pidieron. Pide project.create.", s.deriveProject)
-	add(srv, "upstream_changes", "Lo nuevo del original", "Lo que entraría en un derivado al traer lo nuevo de su original: cambios, archivos y choques. No cambia nada. Pide project.land en el derivado.", true, s.upstreamChanges)
+	add(srv, "upstream_changes", "Lo nuevo del original", "Lo que entraría en un derivado al traer lo nuevo de su original: cambios, archivos y choques; con propose, el rango que saldría al proponer desde él. No cambia nada. Pide project.land en el derivado.", true, s.upstreamChanges)
 	add(srv, "pull_upstream", "Traer lo nuevo del original", "Entra en el derivado lo nuevo del original como un solo cambio, con el from y el to de upstream_changes. Pide project.land.", false, s.pullUpstream)
 }
 
@@ -89,6 +93,9 @@ func (s *session) upstreamChanges(ctx context.Context, in upstreamInput) (string
 	base, err := projectPath(in.Project)
 	if err != nil {
 		return "", err
+	}
+	if in.Propose {
+		return s.proposalSources(ctx, strings.Trim(strings.TrimSpace(in.Project), "/"))
 	}
 	path := base + "/upstream"
 	if in.Until > 0 {
@@ -155,8 +162,12 @@ func (s *session) pullUpstream(ctx context.Context, in pullUpstreamInput) (strin
 		Nothing  bool     `json:"nothing"`
 		Excluded []string `json:"excluded"`
 	}
-	if err := s.post(ctx, base+"/upstream", map[string]any{"from": in.From, "to": in.To}, &v); err != nil {
-		return "", err
+	body := map[string]any{"from": in.From, "to": in.To}
+	if len(in.AllowSecrets) > 0 {
+		body["allow_secrets"] = in.AllowSecrets
+	}
+	if err := s.post(ctx, base+"/upstream", body, &v); err != nil {
+		return "", revealHint(err)
 	}
 	left := ""
 	if len(v.Excluded) > 0 {
@@ -169,4 +180,36 @@ func (s *session) pullUpstream(ctx context.Context, in pullUpstreamInput) (strin
 		return "Toca una zona protegida: espera aprobación (" + v.Approval + ") y todavía no entró." + left, nil
 	}
 	return "Lo nuevo del original entró como @" + strconv.FormatUint(v.Tx, 10) + " en " + in.Project + "." + left, nil
+}
+
+// proposalSources es GET /api/v1/proposal-sources para un derivado: a qué original propondría, desde qué tronco y qué rango.
+func (s *session) proposalSources(ctx context.Context, derived string) (string, error) {
+	var v struct {
+		Sources []struct {
+			Destination    string `json:"destination"`
+			Trunk          string `json:"trunk"`
+			From           uint64 `json:"from"`
+			To             uint64 `json:"to"`
+			ConfirmPrivate bool   `json:"confirm_private"`
+		} `json:"sources"`
+	}
+	if err := s.get(ctx, "/api/v1/proposal-sources?source="+url.QueryEscape(derived), &v); err != nil {
+		return "", err
+	}
+	t := newText(ctx, textInput{})
+	if len(v.Sources) == 0 {
+		t.line("Desde ese derivado no hay ahora nada que puedas proponer.")
+		return t.finish(), nil
+	}
+	for _, x := range v.Sources {
+		trunk := x.Trunk
+		if trunk == "" {
+			trunk = "principal"
+		}
+		t.line("A %s: de @%d a @%d del tronco %s del derivado. Con propose_change, source.project es el derivado.", t.inline(x.Destination, 200), x.From, x.To, t.inline(trunk, 100))
+		if x.ConfirmPrivate {
+			t.line("El derivado no es público y quien lea la propuesta verá esos cambios: exige source.confirm_private.")
+		}
+	}
+	return t.finish(), nil
 }

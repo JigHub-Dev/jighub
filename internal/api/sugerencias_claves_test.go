@@ -10,7 +10,7 @@ import (
 func TestAplicarUnaSugerenciaConUnaClaveSeDetiene(t *testing.T) {
 	a := newAutoAPI(t)
 	comentar := a.token(t, a.diego, a.diego, authz.ProjectRead, authz.ProjectComment)
-	key := "AKIA" + "IOSFODNN7EXAMPLE"
+	key := "AKIA" + "Q7RXM2PL9KD4WZTN"
 	if code, o, _ := a.send("POST", autoBase+"/1/comments", comentar, "{\"body\":\"```suggestion\\nclave = "+key+"\\n```\",\"path\":\"docs/guia.md\",\"side\":\"new\",\"line\":1}"); code != 201 {
 		t.Fatalf("sugerir: %d %v", code, o)
 	}

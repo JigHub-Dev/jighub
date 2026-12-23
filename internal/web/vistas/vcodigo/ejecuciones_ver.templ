@@ -1,0 +1,143 @@
+package vcodigo
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ TaskRunPeekPage(vm PeekVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1 class="mono-titulo">{ vm.Name }</h1>
+					<p>{ vm.Size + " · lo dejó la orden de una ejecución" }</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver la ejecución", Href: vm.Back})
+					<a class="btn btn-secundario" href={ templ.SafeURL(vm.Download) } download>Descargar</a>
+				</div>
+			</header>
+			if vm.Reason != "" {
+				<p class="mut">{ vm.Reason }</p>
+			} else if vm.Image != "" {
+				<p class="medio-marco"><img src={ vm.Image } alt={ vm.Name }/></p>
+			} else if vm.Report != nil {
+				<section class="seccion imp" aria-label="Informe de pruebas">
+					<p>
+						<strong>{ vbase.Plural(vm.Report.Tests, "prueba", "pruebas") }</strong>: { vbase.Plural(vm.Report.Passed(), "pasa", "pasan") }, { vbase.Plural(vm.Report.Failed, "falla", "fallan") }, { vbase.CifraEs(vm.Report.Errored) } con error, { vbase.Plural(vm.Report.Skipped, "saltada", "saltadas") }.
+					</p>
+					if vm.Report.Cut {
+						<p class="mut">No salen todos los fallos; el resto está en la descarga.</p>
+					}
+					for _, c := range vm.Report.Bad {
+						<details class="api-op" hx-disable>
+							<summary>
+								<span class="mut">
+									if c.Error {
+										Error
+									} else {
+										Fallo
+									}
+								</span>
+								<code>{ c.Name }</code>
+								<span class="mut">{ c.Class }</span>
+							</summary>
+							if c.Suite != "" {
+								<p class="mut">{ c.Suite }</p>
+							}
+							if c.Message != "" {
+								<p class="api-texto">{ c.Message }</p>
+							}
+							if c.Detail != "" {
+								<pre class="registro" tabindex="0"><code>{ c.Detail }</code></pre>
+							}
+						</details>
+					}
+				</section>
+			} else if vm.Archive != nil {
+				if vm.Archive.Cut {
+					<p class="mut">Solo se enseña una parte de lo que lleva.</p>
+				}
+				@vbase.ArchiveTable(vm.Name, vm.Archive)
+				<p class="mut">No se saca ni se abre nada de lo que lleva dentro.</p>
+			} else if vm.SARIF != nil {
+				@peekFindings(vm)
+			} else if vm.Markdown != "" || vm.JSON != nil {
+				<section class="seccion imp">
+					if vm.JSON != nil {
+						@vbase.VisorBody(*vm.JSON)
+					} else {
+						@ui.Prose(vm.Markdown)
+					}
+				</section>
+				<details>
+					<summary>Ver el texto</summary>
+					<pre class="registro" tabindex="0" role="region" aria-label={ "Texto de " + vm.Name } hx-disable><code>@templ.Raw(vm.Text)</code></pre>
+				</details>
+			} else {
+				if vm.Coverage != nil {
+					@peekCover(vm)
+				}
+				<pre class="registro" tabindex="0" role="region" aria-label={ "Contenido de " + vm.Name } hx-disable><code>@templ.Raw(vm.Text)</code></pre>
+			}
+		</div>
+	}
+}
+
+templ peekFindings(vm PeekVM) {
+	<section class="seccion imp" aria-label="Resultados del análisis" hx-disable>
+		<p>
+			<strong>{ strconv.Itoa(vm.SARIF.Total) } resultados</strong>
+			if vm.SARIF.Outside > 0 {
+				<span class="mut">y { strconv.Itoa(vm.SARIF.Outside) } que no son de una ruta del proyecto o pasan de los topes</span>
+			}
+		</p>
+		if len(vm.SARIF.Rows) < vm.SARIF.Total {
+			<p class="mut">Salen los primeros; el resto está en la descarga.</p>
+		}
+		if len(vm.SARIF.Rows) > 0 {
+			<div class="api-tabla">
+				<table>
+					<tr><th scope="col">Nivel</th><th scope="col">Dónde</th><th scope="col">Qué dice</th></tr>
+					for _, f := range vm.SARIF.Rows {
+						<tr>
+							<td>{ f.Level }</td>
+							<td>
+								if f.Path != "" {
+									<a class="mono" href={ templ.SafeURL(peekPlace(vm.Code, f.Path, f.Line)) }>{ peekPlaceLabel(f.Path, f.Line) }</a>
+								}
+							</td>
+							<td>
+								{ f.Message }
+								<span class="mut">{ f.Tool } { f.Rule }</span>
+							</td>
+						</tr>
+					}
+				</table>
+			</div>
+		}
+	</section>
+}
+
+templ peekCover(vm PeekVM) {
+	<section class="seccion imp" aria-label="Cobertura" hx-disable>
+		<p><strong>Cobertura: { CoveragePercent(vm.Coverage.Covered, vm.Coverage.Total) }</strong></p>
+		if vm.Coverage.Cut {
+			<p class="mut">Salen los primeros archivos; el total cuenta todos.</p>
+		}
+		<div class="api-tabla">
+			<table>
+				<tr><th scope="col">Archivo</th><th scope="col">Cubierto</th></tr>
+				for _, f := range vm.Coverage.Files {
+					<tr>
+						<td><a class="mono" href={ templ.SafeURL(vm.Code.File(f.Path)) }>{ f.Path }</a></td>
+						<td>{ CoveragePercent(int64(f.Covered), int64(f.Total)) }</td>
+					</tr>
+				}
+			</table>
+		</div>
+	</section>
+}

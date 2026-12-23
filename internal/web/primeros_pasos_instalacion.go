@@ -12,6 +12,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/config"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 // Primeros pasos de una instalación nueva (`/admin/primeros-pasos`): qué falta por configurar, calculado de la configuración y
@@ -20,29 +21,6 @@ import (
 
 // installCookie recuerda en este navegador que no se quiere el aviso del panel.
 const installCookie = "jighub_admin_pasos"
-
-// InstallStep es una cosa que configurar.
-type InstallStep struct {
-	Key    string
-	Title  string
-	Body   string // qué pasa si falta
-	Check  string // qué dato lo marca como hecho
-	Done   bool
-	Vars   []string // variables de entorno donde se arregla: solo el nombre
-	Action string   // texto del enlace, si se arregla en una página
-	Href   string
-}
-
-// InstallStepsVM es la página.
-type InstallStepsVM struct {
-	Page
-	Steps  []InstallStep
-	Done   int
-	Hidden bool // el aviso del panel está oculto en este navegador
-}
-
-// InstallNotice es el aviso del panel: los títulos de lo que falta.
-type InstallNotice struct{ Pending []string }
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
@@ -54,11 +32,11 @@ func init() {
 
 // installSteps arma la lista. En la nube no salen la dirección con TLS (sin ella no arranca), el primer proyecto ni las
 // invitaciones (los proyectos y los equipos son de cada cliente).
-func (s *Server) installSteps(ctx context.Context, u store.User, projects, persons int, engineOK bool) []InstallStep {
+func (s *Server) installSteps(ctx context.Context, u store.User, projects, persons int, engineOK bool) []vcomunidad.InstallStep {
 	cloud := s.cfg.Mode == config.ModeCloud
-	var steps []InstallStep
+	var steps []vcomunidad.InstallStep
 	if !cloud {
-		steps = append(steps, InstallStep{Key: "direccion", Title: "Dirección pública con TLS",
+		steps = append(steps, vcomunidad.InstallStep{Key: "direccion", Title: "Dirección pública con TLS",
 			Body:  "Sin una dirección https que otras máquinas alcancen, las cookies pueden viajar sin cifrar y los enlaces de los avisos no sirven fuera de este equipo. Las passkeys quedan atadas a la dirección: conviene fijarla antes de registrar ninguna.",
 			Check: "Se marca cuando la dirección es https, no apunta a esta máquina y el modo de desarrollo está apagado.",
 			Done:  s.cfg.PublicTLS(), Vars: []string{"JIGHUB_BASE_URL", "JIGHUB_DEV"}})
@@ -79,29 +57,29 @@ func (s *Server) installSteps(ctx context.Context, u store.User, projects, perso
 		backupBody = "No consta un respaldo terminado bien en las últimas 26 horas. Si se daña el disco, se pierde todo lo posterior al último que haya."
 	}
 	steps = append(steps,
-		InstallStep{Key: "acceso", Title: "Passkey o segundo factor en tu cuenta",
+		vcomunidad.InstallStep{Key: "acceso", Title: "Passkey o segundo factor en tu cuenta",
 			Body:  "Tu cuenta puede cambiar toda la instalación y todavía no tiene ninguno de los dos.",
 			Check: "Se marca cuando tu cuenta tiene una passkey o la verificación en dos pasos.",
 			Done:  secured, Action: "Ir a Seguridad", Href: "/ajustes/seguridad"},
-		InstallStep{Key: "correo", Title: "Correo saliente",
+		vcomunidad.InstallStep{Key: "correo", Title: "Correo saliente",
 			Body:  "No sale ningún correo: los avisos solo se ven en la web y nadie puede crear ni recuperar su cuenta con un código por correo.",
 			Check: "Se marca cuando jighub arrancó con un servidor de correo y un remitente.",
-			Done:  s.vivo.mail, Vars: []string{"JIGHUB_SMTP_ADDR", "JIGHUB_SMTP_FROM"}},
-		InstallStep{Key: "respaldos", Title: "Respaldos", Body: backupBody,
+			Done:  s.vivo.Mail, Vars: []string{"JIGHUB_SMTP_ADDR", "JIGHUB_SMTP_FROM"}},
+		vcomunidad.InstallStep{Key: "respaldos", Title: "Respaldos", Body: backupBody,
 			Check: "Se marca cuando hay un respaldo terminado bien en las últimas 26 horas.",
 			Done:  backup, Vars: []string{"JIGHUB_BACKUP_STATUS_DIR"}, Action: "Ver respaldos", Href: "/admin/respaldos"},
-		InstallStep{Key: "motor", Title: "Conexión con jigd",
+		vcomunidad.InstallStep{Key: "motor", Title: "Conexión con jigd",
 			Body:  "jigd guarda el código. Sin él no se puede ver, crear ni importar proyectos.",
 			Check: "Se marca cuando jigd responde al abrir esta página.",
 			Done:  engineOK, Vars: []string{engineVar}},
 	)
 	if !cloud {
 		steps = append(steps,
-			InstallStep{Key: "proyecto", Title: "Primer proyecto",
+			vcomunidad.InstallStep{Key: "proyecto", Title: "Primer proyecto",
 				Body:  "La instalación no tiene ningún proyecto: no hay código que ver ni tronco donde entrar cambios.",
 				Check: "Se marca cuando hay al menos un proyecto.",
 				Done:  projects > 0, Action: "Crear un proyecto", Href: "/nuevo"},
-			InstallStep{Key: "invitaciones", Title: "Invitar a alguien más",
+			vcomunidad.InstallStep{Key: "invitaciones", Title: "Invitar a alguien más",
 				Body:  "Solo hay una cuenta de persona: nadie más puede revisar, ni entrar si tú no puedes.",
 				Check: "Se marca cuando hay una segunda persona con cuenta; una invitación sin aceptar no basta.",
 				Done:  persons > 1, Action: "Invitar", Href: "/orgs/" + s.org.Slug + "/miembros"},
@@ -128,11 +106,11 @@ func (s *Server) setupStepsAPI(ctx context.Context, actor authz.Actor) ([]api.Se
 }
 
 // installNotice es el aviso del panel, o nil si no falta nada o se ocultó en este navegador.
-func installNotice(r *http.Request, steps []InstallStep) *InstallNotice {
+func installNotice(r *http.Request, steps []vcomunidad.InstallStep) *vcomunidad.InstallNotice {
 	if installHidden(r) {
 		return nil
 	}
-	n := &InstallNotice{}
+	n := &vcomunidad.InstallNotice{}
 	for _, st := range steps {
 		if !st.Done {
 			n.Pending = append(n.Pending, st.Title)
@@ -156,14 +134,14 @@ func (s *Server) adminInstallSteps(w http.ResponseWriter, r *http.Request, u sto
 		return
 	}
 	_, _, engineOK, _ := s.pingBackends(r.Context())
-	vm := InstallStepsVM{Page: s.adminPage(w, r, u, "Primeros pasos", "Primeros pasos"),
+	vm := vcomunidad.InstallStepsVM{Page: s.adminPage(w, r, u, "Primeros pasos", "Primeros pasos"),
 		Steps: s.installSteps(r.Context(), u, ov.Projects, ov.Persons, engineOK), Hidden: installHidden(r)}
 	for _, st := range vm.Steps {
 		if st.Done {
 			vm.Done++
 		}
 	}
-	s.render(w, r, http.StatusOK, installStepsPage(vm))
+	s.render(w, r, http.StatusOK, vcomunidad.InstallStepsPage(vm))
 }
 
 // adminInstallStepsNotice oculta o vuelve a mostrar el aviso del panel en este navegador.

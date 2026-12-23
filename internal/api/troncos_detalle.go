@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 )
 
 // trunkLogLimit es cuántos cambios recientes del tronco se dan.
@@ -37,6 +38,15 @@ type trunkDetailJSON struct {
 	Changes   []trunkChangeJSON `json:"changes"`
 	// Truncated: el tronco tiene cambios anteriores a los que salen (se recorren en `changes` con `trunk`).
 	Truncated bool `json:"truncated,omitempty"`
+	// LastRelease es la última versión publicada cortada en este tronco (no en principal), si hay alguna.
+	LastRelease *trunkReleaseJSON `json:"last_release,omitempty"`
+}
+
+type trunkReleaseJSON struct {
+	Tag string `json:"tag"`
+	// Tx es el @K de este tronco donde se cortó y Unreleased cuántos entraron en él después.
+	Tx         uint64 `json:"tx"`
+	Unreleased uint64 `json:"unreleased"`
 }
 
 func (a *API) trunkGet(w http.ResponseWriter, r *http.Request, c caller) {
@@ -73,11 +83,21 @@ func (a *API) trunkGet(w http.ResponseWriter, r *http.Request, c caller) {
 			}
 			out.Truncated = len(recs.Records) > trunkLogLimit
 			for _, rec := range recs.Records[:min(len(recs.Records), trunkLogLimit)] {
-				ch := trunkChangeJSON{Tx: rec.Tx, Kind: rec.IndexKind(), Agent: rec.Agent, Human: rec.Human, Motive: rec.Motive, Task: rec.Task, Files: rec.Files}
+				ch := trunkChangeJSON{Tx: rec.Tx, Kind: rec.IndexKind(), Agent: rec.Agent, Human: mensaje.SinCorreosP(rec.Human), Motive: mensaje.Titulo(rec.Motive), Task: rec.Task, Files: rec.Files}
 				if at := rec.Time(); rec.TimeUnixMs > 0 {
 					ch.CreatedAt = &at
 				}
 				out.Changes = append(out.Changes, ch)
+			}
+		}
+		if !t.Principal && a.rel.Rels != nil {
+			tag, tx, err := a.rel.Rels.LatestOnTrunk(ctx, p, name)
+			if err != nil {
+				fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer las versiones del tronco.")
+				return
+			}
+			if tag != "" {
+				out.LastRelease = &trunkReleaseJSON{Tag: tag, Tx: tx, Unreleased: t.Tip - min(t.Tip, tx)}
 			}
 		}
 		ok(w, out)

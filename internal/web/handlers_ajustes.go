@@ -20,12 +20,15 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/tokens"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // ---- perfil ----
 
 func (s *Server) profileView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	s.render(w, r, http.StatusOK, profilePage(s.profileVM(w, r, u)))
+	s.render(w, r, http.StatusOK, vcuentas.ProfilePage(s.profileVM(w, r, u)))
 }
 
 // profileAgain devuelve «Editar perfil» con lo que la persona escribió y por qué no se guardó.
@@ -41,11 +44,11 @@ func (s *Server) profileAgain(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	keepPresentation(&vm.Present, r)
 	vm.FlashKind, vm.Flash = "peligro", keptText(messageFor(r.Context(), err, formNotSaved))
-	s.render(w, r, http.StatusUnprocessableEntity, profilePage(vm))
+	s.render(w, r, http.StatusUnprocessableEntity, vcuentas.ProfilePage(vm))
 }
 
-func (s *Server) profileVM(w http.ResponseWriter, r *http.Request, u store.User) ProfileVM {
-	vm := ProfileVM{Page: s.pageFor(w, r, u, "Perfil", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Perfil"}), Account: u}
+func (s *Server) profileVM(w http.ResponseWriter, r *http.Request, u store.User) vcuentas.ProfileVM {
+	vm := vcuentas.ProfileVM{Page: s.pageFor(w, r, u, "Perfil", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Perfil"}), Account: u}
 	vm.PhotoHash = s.photosNow(r.Context())[strings.ToLower(u.Handle)].Hash
 	if t, ok := s.personTarget(r.Context(), u, u.Handle); ok {
 		vm.Present = s.presentationVM(r, t)
@@ -98,20 +101,9 @@ func (s *Server) profileSave(w http.ResponseWriter, r *http.Request, u store.Use
 
 // ---- seguridad: passkeys y formas de entrada ----
 
-// viasDeEntrada nombra, sin repetir, las cuentas externas vinculadas: «GitHub o Google».
-func viasDeEntrada(ids []IdentityRow) string {
-	var v []string
-	for _, i := range ids {
-		if !slices.Contains(v, i.Label) {
-			v = append(v, i.Label)
-		}
-	}
-	return strings.Join(v, " o ")
-}
-
 func (s *Server) securityView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
-	vm := SecurityVM{Page: s.pageFor(w, r, u, "Seguridad", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Seguridad"})}
+	vm := vcuentas.SecurityVM{Page: s.pageFor(w, r, u, "Seguridad", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Seguridad"})}
 	creds, err := s.q.ListCredentials(ctx, u.ID)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus passkeys", err.Error())
@@ -123,7 +115,7 @@ func (s *Server) securityView(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	for _, cr := range creds {
-		vm.Passkeys = append(vm.Passkeys, PasskeyRow{ID: base64.RawURLEncoding.EncodeToString(cr.CredentialID), Name: cr.Name, Created: cr.CreatedAt.Time, LastUsed: cr.LastUsedAt.Time})
+		vm.Passkeys = append(vm.Passkeys, vcuentas.PasskeyRow{ID: base64.RawURLEncoding.EncodeToString(cr.CredentialID), Name: cr.Name, Created: cr.CreatedAt.Time, LastUsed: cr.LastUsedAt.Time})
 	}
 	linked := map[string]bool{}
 	for _, id := range ids {
@@ -138,11 +130,11 @@ func (s *Server) securityView(w http.ResponseWriter, r *http.Request, u store.Us
 		if id.Email != nil {
 			email = *id.Email
 		}
-		vm.Identities = append(vm.Identities, IdentityRow{ID: id.ID, Provider: id.Provider, Label: label, Login: id.Login, Email: email, Last: id.LastLoginAt.Time})
+		vm.Identities = append(vm.Identities, vcuentas.IdentityRow{ID: id.ID, Provider: id.Provider, Label: label, Login: id.Login, Email: email, Last: id.LastLoginAt.Time})
 	}
 	for _, p := range s.social.All() {
 		if !linked[p.Name()] {
-			vm.Linkable = append(vm.Linkable, ProviderLink{Name: p.Name(), Label: p.Label(), Href: "/ajustes/seguridad/vincular/" + p.Name()})
+			vm.Linkable = append(vm.Linkable, vbase.ProviderLink{Name: p.Name(), Label: p.Label(), Href: "/ajustes/seguridad/vincular/" + p.Name()})
 		}
 	}
 	vm.CanRemove = len(creds)+len(ids) > 1
@@ -161,7 +153,7 @@ func (s *Server) securityView(w http.ResponseWriter, r *http.Request, u store.Us
 		row, _ := securityLogRow(u, a)
 		vm.Activity = append(vm.Activity, row)
 	}
-	s.render(w, r, http.StatusOK, securityPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.SecurityPage(vm))
 }
 
 func (s *Server) passkeyBegin(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -222,9 +214,9 @@ func (s *Server) identityRemove(w http.ResponseWriter, r *http.Request, u store.
 var ttlChoices = []int{7, 30, 60, 90}
 
 // projectOpts son los proyectos que la cuenta que pide puede leer (para limitar un token a algunos).
-func (s *Server) projectOpts(r *http.Request, u store.User) ([]ProjectOpt, map[uuid.UUID]string) {
+func (s *Server) projectOpts(r *http.Request, u store.User) ([]vbase.ProjectOpt, map[uuid.UUID]string) {
 	names := map[uuid.UUID]string{}
-	var opts []ProjectOpt
+	var opts []vbase.ProjectOpt
 	visible, _ := s.authz.VisibleProjects(r.Context(), authz.ActorOf(u))
 	orgs := map[uuid.UUID]string{}
 	for _, p := range visible {
@@ -237,33 +229,33 @@ func (s *Server) projectOpts(r *http.Request, u store.User) ([]ProjectOpt, map[u
 		}
 		label := ui.FullName(slug, p.Slug)
 		names[p.ID] = label
-		opts = append(opts, ProjectOpt{ID: p.ID, Label: label})
+		opts = append(opts, vbase.ProjectOpt{ID: p.ID, Label: label})
 	}
 	return opts, names
 }
 
 // permOpts son las casillas del formulario de un token. personal: es el token que la persona crea para sí, el único que admite
 // los permisos de authz.PersonalOnly.
-func permOpts(checked map[string]bool, personal bool) []PermOpt {
-	var out []PermOpt
+func permOpts(checked map[string]bool, personal bool) []vbase.PermOpt {
+	var out []vbase.PermOpt
 	offered := slices.Concat(authz.TokenGrantable, authz.TokenMarked)
 	if personal {
 		offered = slices.Concat(offered, authz.PersonalOnly)
 	}
 	for _, a := range offered {
-		out = append(out, PermOpt{Action: string(a), Label: authz.ActionLabel(a), Checked: checked[string(a)]})
+		out = append(out, vbase.PermOpt{Action: string(a), Label: authz.ActionLabel(a), Checked: checked[string(a)]})
 	}
 	return out
 }
 
 // tokensVM arma la lista de tokens de `owner`; base es donde cuelgan los formularios.
-func (s *Server) tokensVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, owner store.User, base string, pg Page) (TokensVM, error) {
+func (s *Server) tokensVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, owner store.User, base string, pg vbase.Page) (vbase.TokensVM, error) {
 	rows, err := s.tokens.List(r.Context(), c, owner)
 	if err != nil {
-		return TokensVM{}, err
+		return vbase.TokensVM{}, err
 	}
 	opts, names := s.projectOpts(r, u)
-	vm := TokensVM{Page: pg, Owner: owner, Base: base, Perms: permOpts(map[string]bool{string(authz.ProjectRead): true}, owner.ID == u.ID), Projects: opts, TTLDays: ttlChoices}
+	vm := vbase.TokensVM{Page: pg, Owner: owner, Base: base, Perms: permOpts(map[string]bool{string(authz.ProjectRead): true}, owner.ID == u.ID), Projects: opts, TTLDays: ttlChoices}
 	replaced := map[uuid.UUID]bool{} // los que ya tienen sucesor y solo esperan a apagarse
 	for _, t := range rows {
 		if t.RotatedFrom != nil {
@@ -271,7 +263,7 @@ func (s *Server) tokensVM(w http.ResponseWriter, r *http.Request, u store.User, 
 		}
 	}
 	for _, t := range rows {
-		row := TokenRow{ID: t.ID, Name: t.Name, Prefix: t.Prefix, Created: t.CreatedAt.Time, Expires: t.ExpiresAt.Time, LastUsed: t.LastUsedAt.Time, Replaced: replaced[t.ID], Environments: t.DeployEnvironments}
+		row := vbase.TokenRow{ID: t.ID, Name: t.Name, Prefix: t.Prefix, Created: t.CreatedAt.Time, Expires: t.ExpiresAt.Time, LastUsed: t.LastUsedAt.Time, Replaced: replaced[t.ID], Environments: t.DeployEnvironments}
 		have := map[string]bool{}
 		for _, p := range t.Permissions {
 			have[p] = true
@@ -294,7 +286,7 @@ func (s *Server) tokensVM(w http.ResponseWriter, r *http.Request, u store.User, 
 }
 
 func (s *Server) tokensView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	pg := s.pageFor(w, r, u, "Tokens", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Tokens"})
+	pg := s.pageFor(w, r, u, "Tokens", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Tokens"})
 	vm, err := s.tokensVM(w, r, u, c, u, "/ajustes/tokens", pg)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus tokens", err.Error())
@@ -302,12 +294,12 @@ func (s *Server) tokensView(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	vm.ShowAgents = true
 	preloadTokenForm(&vm, r)
-	s.render(w, r, http.StatusOK, tokensPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.TokensPage(vm))
 }
 
 // preloadTokenForm deja el formulario de un token nuevo marcado según la URL: ?nombre=…&permiso=project.read&permiso=project.propose&proyecto=org/proyecto.
 // Solo marca; crear el token sigue siendo un envío de la persona. Los permisos que un token no puede llevar se ignoran.
-func preloadTokenForm(vm *TokensVM, r *http.Request) {
+func preloadTokenForm(vm *vbase.TokensVM, r *http.Request) {
 	q := r.URL.Query()
 	if n := strings.TrimSpace(q.Get("nombre")); n != "" && len(n) <= 80 {
 		vm.Form.Name = n
@@ -396,14 +388,14 @@ func (s *Server) tokenRotate(w http.ResponseWriter, r *http.Request, u store.Use
 func (s *Server) showTokenSecret(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, owner store.User, raw, name, base string) {
 	noStore(w)
 	if owner.ID == u.ID {
-		pg := Page{Title: "Token nuevo", User: &u, Active: "ajustes", Crumbs: []Crumb{{Label: "Ajustes", Href: "/ajustes/perfil"}, {Label: "Tokens", Href: base}, {Label: "Token nuevo"}}}
+		pg := vbase.Page{Title: "Token nuevo", User: &u, Active: "ajustes", Crumbs: []vbase.Crumb{{Label: "Ajustes", Href: "/ajustes/perfil"}, {Label: "Tokens", Href: base}, {Label: "Token nuevo"}}}
 		vm, err := s.tokensVM(w, r, u, c, owner, base, pg)
 		if err != nil {
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus tokens", err.Error())
 			return
 		}
 		vm.Secret, vm.SecretName, vm.ShowAgents = raw, name, true
-		s.render(w, r, http.StatusOK, tokensPage(vm))
+		s.render(w, r, http.StatusOK, vcuentas.TokensPage(vm))
 		return
 	}
 	vm, ok := s.agentVMFor(w, r, u, c, owner, "")
@@ -411,14 +403,14 @@ func (s *Server) showTokenSecret(w http.ResponseWriter, r *http.Request, u store
 		return
 	}
 	vm.Tokens.Secret, vm.Tokens.SecretName = raw, name
-	s.render(w, r, http.StatusOK, agentPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.AgentPage(vm))
 }
 
 // ---- agentes ----
 
 func (s *Server) agentsView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
-	vm := AgentsVM{Page: s.pageFor(w, r, u, "Agentes", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Agentes"}), Base: "/ajustes/agentes",
+	vm := vbase.AgentsVM{Page: s.pageFor(w, r, u, "Agentes", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Agentes"}), Base: "/ajustes/agentes",
 		Roles: []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer}}
 	agents, err := s.q.ListAgentsOfUser(ctx, &u.ID)
 	if err != nil {
@@ -426,7 +418,7 @@ func (s *Server) agentsView(w http.ResponseWriter, r *http.Request, u store.User
 		return
 	}
 	for _, a := range agents {
-		vm.Agents = append(vm.Agents, AgentRow{User: a, Responsible: "tú", Href: "/ajustes/agentes/" + a.Handle})
+		vm.Agents = append(vm.Agents, vbase.AgentRow{User: a, Responsible: "tú", Href: "/ajustes/agentes/" + a.Handle})
 	}
 	s.summarizeAgents(r, c, vm.Agents)
 	vm.Needs, vm.OnlyNeeds = s.agentsDay(r, u, vm.Agents), r.URL.Query().Get("ver") == "atencion"
@@ -437,7 +429,7 @@ func (s *Server) agentsView(w http.ResponseWriter, r *http.Request, u store.User
 			vm.Orgs = append(vm.Orgs, store.Organization{ID: o.ID, Slug: o.Slug, Name: o.Name})
 		}
 	}
-	s.render(w, r, http.StatusOK, agentsPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.AgentsPage(vm))
 }
 
 func (s *Server) agentCreate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -479,7 +471,7 @@ func (s *Server) loadAgent(w http.ResponseWriter, r *http.Request, c accounts.Ca
 	return a, base, true
 }
 
-func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, a store.User, base string) (AgentVM, bool) {
+func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, a store.User, base string) (vbase.AgentVM, bool) {
 	ctx := r.Context()
 	if base == "" {
 		base = "/ajustes/agentes/" + a.Handle
@@ -489,8 +481,8 @@ func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User
 			}
 		}
 	}
-	crumbs := []Crumb{{Label: "Ajustes", Href: "/ajustes/perfil"}, {Label: "Agentes", Href: "/ajustes/agentes"}, {Label: a.Handle}}
-	vm := AgentVM{Agent: a, Base: base, Hours: s.agentHoursSummary(ctx, a.ID), Trunks: s.agentTrunksSummary(ctx, a.ID),
+	crumbs := []vbase.Crumb{{Label: "Ajustes", Href: "/ajustes/perfil"}, {Label: "Agentes", Href: "/ajustes/agentes"}, {Label: a.Handle}}
+	vm := vbase.AgentVM{Agent: a, Base: base, Hours: s.agentHoursSummary(ctx, a.ID), Trunks: s.agentTrunksSummary(ctx, a.ID),
 		Queue: s.agentQueueRulesSummary(ctx, a.ID)}
 	switch {
 	case a.ResponsibleOrgID != nil:
@@ -502,7 +494,7 @@ func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User
 		vm.Org, vm.Resp = &o, "La organización "+o.Name
 		vm.OrgBound = s.orgBound(ctx, a)
 		vm.PhotoHash = s.photosNow(ctx)[strings.ToLower(a.Handle)].Hash
-		crumbs = []Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: o.Name, Href: "/orgs/" + o.Slug}, {Label: "Agentes", Href: "/orgs/" + o.Slug + "/agentes"}, {Label: a.Handle}}
+		crumbs = []vbase.Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: o.Name, Href: "/orgs/" + o.Slug}, {Label: "Agentes", Href: "/orgs/" + o.Slug + "/agentes"}, {Label: a.Handle}}
 	case a.ResponsibleUserID != nil:
 		vm.Resp = "Tú"
 		if *a.ResponsibleUserID != u.ID {
@@ -524,7 +516,7 @@ func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User
 		return vm, false
 	}
 	for _, ac := range access {
-		vm.Access = append(vm.Access, AgentRoleRow{Project: ui.FullName(ac.OrgSlug, ac.ProjectSlug), Href: "/" + ac.OrgSlug + "/" + ac.ProjectSlug, Role: authz.Role(ac.Role), Via: ac.Via})
+		vm.Access = append(vm.Access, vbase.AgentRoleRow{Project: ui.FullName(ac.OrgSlug, ac.ProjectSlug), Href: "/" + ac.OrgSlug + "/" + ac.ProjectSlug, Role: authz.Role(ac.Role), Via: ac.Via})
 	}
 	tv, err := s.tokensVM(w, r, u, c, a, base+"/tokens", vm.Page)
 	if err != nil {
@@ -545,7 +537,7 @@ func (s *Server) agentView(w http.ResponseWriter, r *http.Request, u store.User,
 	if !ok {
 		return
 	}
-	s.render(w, r, http.StatusOK, agentPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.AgentPage(vm))
 }
 
 func (s *Server) agentSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -640,13 +632,6 @@ func (s *Server) beginSocial(w http.ResponseWriter, r *http.Request, p social.Pr
 	s.sendOut(w, r, to, "Te llevamos a "+p.Label())
 }
 
-// SocialAskVM es la pantalla que ve quien llega a /entrar/{provider} por un enlace.
-type SocialAskVM struct {
-	AuthPage
-	Provider ProviderLink
-	Creates  bool // al volver puede crearse una cuenta
-}
-
 // socialAsk no empieza nada: un enlace (de un correo o de otra web) no puede abrir sesión ni crear una cuenta. La ceremonia la
 // empieza el botón, que envía un formulario desde jighub.
 func (s *Server) socialAsk(w http.ResponseWriter, r *http.Request) {
@@ -654,7 +639,7 @@ func (s *Server) socialAsk(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	vm := SocialAskVM{AuthPage: AuthPage{Title: "Entrar con " + p.Label(), Origin: s.origin, Terms: s.terms()},
+	vm := vcuentas.SocialAskVM{AuthPage: vbase.AuthPage{Title: "Entrar con " + p.Label(), Origin: s.origin, Terms: s.terms()},
 		Creates: s.signupPolicy(r.Context()) == auth.SignupOpen}
 	for _, l := range s.providerLinks("") {
 		if l.Name == p.Name() {
@@ -662,7 +647,7 @@ func (s *Server) socialAsk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, socialAskPage(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.SocialAskPage(vm))
 }
 
 func (s *Server) socialStart(w http.ResponseWriter, r *http.Request) {
@@ -675,7 +660,7 @@ func (s *Server) socialStart(w http.ResponseWriter, r *http.Request) {
 	}
 	invitation := r.PathValue("token") // solo en /invitacion/{token}/con/{provider}
 	if invitation != "" {
-		s.rememberReturn(w, "/invitacion/"+escape(invitation)) // al volver del proveedor, a aceptar
+		s.rememberReturn(w, "/invitacion/"+vbase.Escape(invitation)) // al volver del proveedor, a aceptar
 	}
 	s.beginSocial(w, r, p, nil, invitation)
 }

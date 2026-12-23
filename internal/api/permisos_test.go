@@ -14,6 +14,8 @@ import (
 // recurso, bloqueos, lo heredado de la organización). `user.*` es sobre la persona, `org.*` sobre la organización y
 // `project.*` sobre el proyecto de la ruta. Las herramientas de /mcp llaman a estas rutas (mcpsrv/permisos_test.go).
 var escrituras = map[string]struct{ api, web string }{
+	"POST /api/v1/user/leaked-tokens/{id}/revoke":                                            {"account.sessions", "la persona, sobre lo suyo y lo que responde"},
+	"POST /api/v1/credentials/revoke":                                                        {"", "nada: basta con tener el secreto, y solo anula ese"},
 	"PUT /api/v1/projects/{org}/{project}/issues/{number}/reminder":                          {"project.read", "un aviso propio"},
 	"DELETE /api/v1/projects/{org}/{project}/issues/{number}/reminder":                       {"project.read", "un aviso propio"},
 	"DELETE /api/v1/projects/{org}/{project}/proposals/{number}/dependencies/{on}":           {"project.comment", "project.comment; solo quien la propuso o quien puede unir"},
@@ -101,6 +103,7 @@ var escrituras = map[string]struct{ api, web string }{
 	"DELETE /api/v1/orgs/{org}/webhooks/{id}":                                                {"org.webhooks", "org.settings"},
 	"POST /api/v1/orgs/{org}/webhooks/{id}/rotate-secret":                                    {"org.webhooks", "org.settings"},
 	"POST /api/v1/orgs/{org}/webhooks/{id}/ping":                                             {"org.webhooks", "org.settings"},
+	"POST /api/v1/orgs/{org}/webhooks/{id}/redeliver-failed":                                 {"org.webhooks", "org.settings"},
 	"POST /api/v1/orgs/{org}/webhooks/{id}/deliveries/{delivery}/redeliver":                  {"org.webhooks", "org.settings"},
 	"POST /api/v1/orgs/{org}/access-review":                                                  {"org.access.review", "dueña (accounts.RemoveUnused, la misma de la web); las credenciales, solo una persona"},
 	"POST /api/v1/orgs/{org}/milestones":                                                     {"project.land", "project.land en cada proyecto, como sus hitos"},
@@ -171,6 +174,7 @@ var escrituras = map[string]struct{ api, web string }{
 	"POST /api/v1/projects/{org}/{project}/issues/{number}/convert":                          {"project.settings", "project.settings (persona o agente)"},
 	"POST /api/v1/projects/{org}/{project}/discussions":                                      {"project.comment", "project.comment; pasa por moderación y cupo"},
 	"POST /api/v1/projects/{org}/{project}/discussion-categories":                            {"project.settings", "project.settings"},
+	"POST /api/v1/projects/{org}/{project}/discussions/import":                               {"project.settings", "project.settings"},
 	"PATCH /api/v1/projects/{org}/{project}/discussion-categories/{slug}":                    {"project.settings", "project.settings"},
 	"DELETE /api/v1/projects/{org}/{project}/discussion-categories/{slug}":                   {"project.settings", "project.settings"},
 	"DELETE /api/v1/projects/{org}/{project}/discussion-categories/{slug}/follow":            {"project.read", "project.read"},
@@ -246,6 +250,7 @@ var escrituras = map[string]struct{ api, web string }{
 	"DELETE /api/v1/projects/{org}/{project}/incidents/{id}/claim":                           {"project.land", "project.land (lo propio); lo ajeno, además project.settings y ser persona"},
 	"POST /api/v1/projects/{org}/{project}/incidents/{id}/claim":                             {"project.land", "project.land"},
 	"POST /api/v1/projects/{org}/{project}/incidents/{id}/notes":                             {"project.land", "project.land"},
+	"DELETE /api/v1/projects/{org}/{project}/incidents/{id}/notes/{note}":                    {"project.land", "project.land, ser persona y haberla escrito"},
 	"POST /api/v1/projects/{org}/{project}/incidents/{id}/queue":                             {"project.land", "project.land y ser persona; un agente nunca"},
 	"PUT /api/v1/projects/{org}/{project}/incidents/auto-queue":                              {"project.land", "project.land, project.settings y ser persona; un agente nunca"},
 	"POST /api/v1/projects/{org}/{project}/commits":                                          {"project.propose", "editar y subir: project.propose; sin propuesta solo con project.land y sin revisión exigida; bloqueos y archivado rechazan"},
@@ -366,6 +371,7 @@ var escrituras = map[string]struct{ api, web string }{
 	"POST /api/v1/projects/{org}/{project}/webhooks/template-preview":                        {"project.settings", "project.settings; no guarda ni envía; archivado rechaza"},
 	"POST /api/v1/projects/{org}/{project}/webhooks/{id}/deliveries/{delivery}/redeliver":    {"project.settings", "project.settings; archivado rechaza"},
 	"POST /api/v1/projects/{org}/{project}/webhooks/{id}/ping":                               {"project.settings", "project.settings; archivado rechaza"},
+	"POST /api/v1/projects/{org}/{project}/webhooks/{id}/redeliver-failed":                   {"project.settings", "project.settings; archivado rechaza"},
 	"POST /api/v1/projects/{org}/{project}/webhooks/{id}/rotate-secret":                      {"project.settings", "project.settings; archivado rechaza"},
 	"POST /api/v1/user/saved-replies":                                                        {"user.saved_replies", "user.saved_replies (una persona)"},
 	"POST /api/v1/user/saved-searches":                                                       {"user.community", "user.community (una persona)"},
@@ -380,6 +386,7 @@ var escrituras = map[string]struct{ api, web string }{
 	"POST /api/v1/projects/{org}/{project}/queue/pause":                                      {"project.land", "project.land"},
 	"DELETE /api/v1/projects/{org}/{project}/queue/pause":                                    {"project.land", "project.land"},
 	"POST /api/v1/projects/{org}/{project}/queue/retry":                                      {"project.land", "project.land"},
+	"POST /api/v1/projects/{org}/{project}/queue/order":                                      {"project.land", "no está en la web: ordena varios de una vez la API"},
 	"POST /api/v1/user/queue/next":                                                           {"project.comment", "no está en la web: la toma un agente"},
 	"POST /api/v1/projects/{org}/{project}/issues/{number}/queue/renew":                      {"project.comment", "no está en la web: renueva quien lo tomó"},
 	"POST /api/v1/projects/{org}/{project}/issues/{number}/queue/release":                    {"project.comment", "project.land, o responder por quien lo tiene"},
@@ -445,6 +452,9 @@ var escrituras = map[string]struct{ api, web string }{
 	"POST /api/v1/orgs/{org}/autolinks":                                                      {"org.defaults", "org.settings, el mismo accounts que la web; con un token, org.defaults marcado"},
 	"PATCH /api/v1/orgs/{org}/autolinks/{id}":                                                {"org.defaults", "org.settings, el mismo accounts que la web; con un token, org.defaults marcado"},
 	"DELETE /api/v1/orgs/{org}/autolinks/{id}":                                               {"org.defaults", "org.settings, el mismo accounts que la web; con un token, org.defaults marcado"},
+	"POST /api/v1/orgs/{org}/reply-templates":                                                {"org.defaults", "org.settings; con un token, org.defaults marcado"},
+	"PATCH /api/v1/orgs/{org}/reply-templates/{id}":                                          {"org.defaults", "org.settings; con un token, org.defaults marcado"},
+	"DELETE /api/v1/orgs/{org}/reply-templates/{id}":                                         {"org.defaults", "org.settings; con un token, org.defaults marcado"},
 	"PUT /api/v1/orgs/{org}/discussions-project":                                             {"org.defaults", "org.settings, el mismo accounts que la web; con un token, org.defaults marcado"},
 	"PATCH /api/v1/orgs/{org}/moderation/open-caps":                                          {"org.defaults", "org.settings, como la web; con un token, org.defaults marcado; solo personas"},
 	"PUT /api/v1/orgs/{org}/first-contributions":                                             {"org.defaults", "org.settings, como la web; con un token, org.defaults marcado; solo personas"},
@@ -582,7 +592,7 @@ func TestCadaEscrituraDeclaraSuPermiso(t *testing.T) {
 		switch {
 		case !known:
 			t.Errorf("%s escribe y no está en la tabla de permisos", route)
-		case perm != want.api || perm == "" && route != "POST "+"/api/v1/user/token/rotate": // el único que no pide permiso
+		case perm != want.api || perm == "" && route != "POST "+"/api/v1/user/token/rotate" && route != "POST "+"/api/v1/credentials/revoke": // los únicos que no piden permiso
 			t.Errorf("%s declara %q; la tabla dice %q", route, perm, want.api)
 		case want.web == "":
 			t.Errorf("%s no dice qué pide la web", route)

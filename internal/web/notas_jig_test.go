@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/review"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // La copia de una revisión no se repite al lado de ella, salvo la de un reparo cerrado en jig que aquí sigue abierto.
@@ -30,7 +31,7 @@ func TestNotasDeJigSinLasCopias(t *testing.T) {
 	// Tras reenlazar con jig no hay ids: la nota de una revisión se reconoce por su enlace y por quién la firma.
 	id := uuid.New()
 	text := "Visto bueno: https://hub.test/equipo/jig/cambio/3/revision#rev-" + id.String()
-	old := []JigNote{{ID: "N5", By: "ana", Text: text}, {ID: "N6", By: "bea", Text: text}}
+	old := []vbase.JigNote{{ID: "N5", By: "ana", Text: text}, {ID: "N6", By: "bea", Text: text}}
 	if got = otherJigNotes(old, []review.Item{{ID: id, Reviewer: "ana", State: "ok"}}); len(got) != 1 || got[0].ID != "N6" {
 		t.Errorf("nota vieja repetida: %+v", got)
 	}

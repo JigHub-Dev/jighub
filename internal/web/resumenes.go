@@ -14,20 +14,11 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/resumen"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // longConversation es desde cuántos comentarios la web ofrece pedir un resumen. Por la API y «jh» se puede pedir siempre.
 const longConversation = 8
-
-// SummaryVM es la tarjeta del resumen; nil: no hay nada que enseñar.
-type SummaryVM struct {
-	Base      string
-	Summary   *resumen.Summary
-	HTML      string
-	Requested bool
-	CanAsk    bool
-	CanDelete bool
-}
 
 func init() {
 	for k, v := range map[string][2]string{
@@ -56,13 +47,13 @@ func summaryActor(ctx context.Context, u store.User) authz.Actor {
 }
 
 // summaryVM arma la tarjeta. Un fallo al leerla no tumba la página de la conversación: se anota y no se enseña.
-func (s *Server) summaryVM(ctx context.Context, ref ProjectRef, u *store.User, sub conv.Subject, base string, cv conv.Conversation) *SummaryVM {
+func (s *Server) summaryVM(ctx context.Context, ref vbase.ProjectRef, u *store.User, sub conv.Subject, base string, cv conv.Conversation) *vbase.SummaryVM {
 	sum, err := s.summaries().Get(ctx, sub)
 	if err != nil {
 		slog.Warn("no se pudo leer el resumen", "conversación", sub.Kind+" "+sub.Key, "err", err)
 		return nil
 	}
-	vm := &SummaryVM{Base: base, Summary: sum}
+	vm := &vbase.SummaryVM{Base: base, Summary: sum}
 	if sum != nil && !sum.Withdrawn {
 		vm.HTML = s.conv.RenderMarkdown(ctx, sub.Project, sum.Body)
 	}
@@ -85,7 +76,7 @@ func (s *Server) summaryVM(ctx context.Context, ref ProjectRef, u *store.User, s
 }
 
 // summaryPage es la conversación de la ruta y la dirección de su página; ya contestó si no la hay.
-func (s *Server) summaryPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, kind string) (conv.Subject, string, bool) {
+func (s *Server) summaryPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, kind string) (conv.Subject, string, bool) {
 	ctx := r.Context()
 	switch kind {
 	case "issue":
@@ -93,7 +84,7 @@ func (s *Server) summaryPage(w http.ResponseWriter, r *http.Request, ref Project
 		if !ok {
 			return conv.Subject{}, "", false
 		}
-		return issueSubject(ref, i.Number), issueBase(ref, i.Number), true
+		return issueSubject(ref, i.Number), vbase.IssueBase(ref, i.Number), true
 	case "discussion":
 		if n, ok := parseNumber(r); ok && ref.Project.DiscussionsOn {
 			if d, _, err := s.com.DiscussionByNumber(ctx, ref.Project.ID, n); err == nil && (!d.Hidden || s.canModerate(ctx, &u, ref)) {
@@ -114,7 +105,7 @@ func (s *Server) summaryPage(w http.ResponseWriter, r *http.Request, ref Project
 }
 
 func (s *Server) summaryAction(kind string) writeFn {
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 		ctx := r.Context()
 		sub, base, ok := s.summaryPage(w, r, ref, u, kind)
 		if !ok {

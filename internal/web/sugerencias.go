@@ -17,6 +17,8 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 func init() {
@@ -27,12 +29,12 @@ func init() {
 	} {
 		flashTexts[k] = v
 	}
-	auditLabels["code.suggestion"] = "Aplicó una sugerencia en el tronco"
+	vbase.AuditLabels["code.suggestion"] = "Aplicó una sugerencia en el tronco"
 }
 
 // propViewer es quien mira la conversación de una propuesta: con el botón de aplicar si está abierta y es su autora o puede
 // hacer `land`.
-func (s *Server) propViewer(ctx context.Context, ref ProjectRef, u *store.User, pr proposals.Proposal) conv.Viewer {
+func (s *Server) propViewer(ctx context.Context, ref vbase.ProjectRef, u *store.User, pr proposals.Proposal) conv.Viewer {
 	v := s.viewerOf(ctx, ref, u, s.can(ctx, u, authz.ProjectSettings, ref))
 	v.Version = pr.Rev
 	v.ProposalAuthor = u != nil && s.props.ActsForAuthor(ctx, u.ID, pr)
@@ -42,7 +44,7 @@ func (s *Server) propViewer(ctx context.Context, ref ProjectRef, u *store.User, 
 
 // suggestionBlocked dice por qué en esta instalación no se puede aplicar una sugerencia sobre un cambio del tronco: con jigd por
 // red jighub no escribe, y sin `act_as` no puede entrar la de otra persona. Solo pregunta a jig si hay alguna que pintar.
-func (s *Server) suggestionBlocked(ctx context.Context, ref ProjectRef, u *store.User) func(own bool) string {
+func (s *Server) suggestionBlocked(ctx context.Context, ref vbase.ProjectRef, u *store.User) func(own bool) string {
 	why := sync.OnceValues(func() (string, string) {
 		if s.props.DelegatesAuthor(ctx, ref.Project) {
 			return "", ""
@@ -91,7 +93,7 @@ func (s *Server) suggestionFor(r *http.Request, sub conv.Subject, u store.User, 
 func pickedOne(r *http.Request) []string {
 	id, block := suggestionRef(r.PathValue("id"), r.FormValue("bloque"))
 	rev, _ := strconv.Atoi(r.FormValue("rev"))
-	return []string{SuggestionItem{ID: id.String(), Rev: rev, Block: block}.Value()}
+	return []string{vtrabajo.SuggestionItem{ID: id.String(), Rev: rev, Block: block}.Value()}
 }
 
 // suggestionRef lee lo que manda el formulario; lo que no se entiende queda como algo que no existe.
@@ -114,7 +116,7 @@ func (s *Server) suggestionDone(r *http.Request, sub conv.Subject, u store.User,
 	}
 }
 
-func (s *Server) propSuggestion(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propSuggestion(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return
@@ -160,7 +162,7 @@ func (s *Server) propSuggestion(w http.ResponseWriter, r *http.Request, ref Proj
 	http.Redirect(w, r, ref.Base()+"/propuestas/"+strconv.Itoa(pr.Number), http.StatusSeeOther)
 }
 
-func (s *Server) changeSuggestion(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) changeSuggestion(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	tx, ok := parseTx(r)
 	if !ok {
 		s.notFound(w, r)
@@ -183,7 +185,7 @@ func (s *Server) changeSuggestion(w http.ResponseWriter, r *http.Request, ref Pr
 		out, err = s.props.ApplySuggestionToChange(r.Context(), ref.Project, u, sg)
 	}
 	if isSecretRefusal(err) {
-		s.suggestionsFailed(w, r, ref, u, sub, SuggestionsVM{Back: change}, pickedOne(r), err)
+		s.suggestionsFailed(w, r, ref, u, sub, vtrabajo.SuggestionsVM{Back: change}, pickedOne(r), err)
 		return
 	}
 	if err != nil {
@@ -197,12 +199,12 @@ func (s *Server) changeSuggestion(w http.ResponseWriter, r *http.Request, ref Pr
 			return
 		}
 		status := limitStatus(w, r, err, statusRejected)
-		vm := ErrVM{Page: Page{Title: "La sugerencia no se aplicó", User: &u}, Code: status, Head: "La sugerencia no se aplicó", Detail: msg}
-		var notice *ActAsNotice
+		vm := vbase.ErrVM{Page: vbase.Page{Title: "La sugerencia no se aplicó", User: &u}, Code: status, Head: "La sugerencia no se aplicó", Detail: msg}
+		var notice *vbase.ActAsNotice
 		if msg == proposals.ActAsMessage {
 			notice = s.actAsNotice(r.Context(), &u)
 		}
-		s.render(w, r, status, sugerenciaRechazada(vm, change+"#c-"+r.PathValue("id"), notice))
+		s.render(w, r, status, vtrabajo.SugerenciaRechazada(vm, change+"#c-"+r.PathValue("id"), notice))
 		return
 	}
 	s.audit.Log(r.Context(), audit.Event{OrgID: &ref.Org.ID, Action: "code.suggestion", ResourceKind: "project", ResourceID: ref.Project.ID.String(),

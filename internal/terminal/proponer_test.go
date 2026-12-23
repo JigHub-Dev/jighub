@@ -78,6 +78,10 @@ func TestProponerUnDerivadoPrivadoSinConfirmarNoEnvia(t *testing.T) {
 			t.Errorf("%s: %d %s %s", name, code, dicho, subido)
 		}
 	}
+	code, dicho, subido := proponer(t, false, "", "--titulo", "T", "--publicar-privado", "--permitir-secretos", "a.txt,b.txt")
+	if code != salidaBien || !strings.Contains(string(subido), `"allow_secrets":["a.txt","b.txt"]`) {
+		t.Errorf("claves confirmadas: %d %s %s", code, dicho, subido)
+	}
 	if code, dicho, subido := proponer(t, false, "", "--titulo", "T", "--publicar-privado", "--hasta", "@15"); code != salidaBien || !strings.Contains(string(subido), `"to":15`) {
 		t.Errorf("con la bandera: %d %s %s", code, dicho, subido)
 	}

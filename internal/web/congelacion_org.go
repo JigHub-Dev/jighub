@@ -14,6 +14,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/congelacion"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 func init() {
@@ -24,22 +25,7 @@ func init() {
 	})
 }
 
-// OrgFreezeVM es la página «Congelación» de una organización.
-type OrgFreezeVM struct {
-	OrgVM
-	Rows  []OrgFreezeRow
-	Form  FreezeForm
-	Error string
-}
-
-// OrgFreezeRow es una congelación de la organización en la página.
-type OrgFreezeRow struct {
-	ID, Scope, From, Until, Reason, By, Projects string
-	Active, Weekly                               bool
-	Exempt                                       string
-}
-
-func (s *Server) orgFreezeShow(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, status int, form FreezeForm, problem string) {
+func (s *Server) orgFreezeShow(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, status int, form vcodigo.FreezeForm, problem string) {
 	ctx := r.Context()
 	windows, err := s.freeze.ListOrg(ctx, org.ID)
 	if err != nil {
@@ -48,7 +34,7 @@ func (s *Server) orgFreezeShow(w http.ResponseWriter, r *http.Request, u store.U
 		return
 	}
 	role, _ := s.authz.OrgRole(ctx, c.Actor, org.ID)
-	vm := OrgFreezeVM{OrgVM: s.orgBase(w, r, u, c, org, role, "reglas", "Congelación"), Form: form, Error: problem}
+	vm := vcodigo.OrgFreezeVM{OrgVM: s.orgBase(w, r, u, c, org, role, "reglas", "Congelación"), Form: form, Error: problem}
 	now := s.freeze.Now()
 	for _, x := range windows {
 		scope := "Cada proyecto entero"
@@ -59,14 +45,14 @@ func (s *Server) orgFreezeShow(w http.ResponseWriter, r *http.Request, u store.U
 		if x.Projects == 1 {
 			n = "1 proyecto"
 		}
-		row := OrgFreezeRow{ID: x.ID.String(), Scope: scope, From: congelacion.When(x.Starts), Until: congelacion.When(x.Ends),
+		row := vcodigo.OrgFreezeRow{ID: x.ID.String(), Scope: scope, From: congelacion.When(x.Starts), Until: congelacion.When(x.Ends),
 			Reason: x.Reason, By: x.CreatedBy, Projects: n, Active: x.Active(now), Weekly: x.Weekly}
 		if len(x.ExemptHandles) > 0 {
 			row.Exempt = "@" + strings.Join(x.ExemptHandles, ", @")
 		}
 		vm.Rows = append(vm.Rows, row)
 	}
-	s.render(w, r, status, orgFreezePageView(vm))
+	s.render(w, r, status, vcodigo.OrgFreezePageView(vm))
 }
 
 func (s *Server) orgFreezePage(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -74,7 +60,7 @@ func (s *Server) orgFreezePage(w http.ResponseWriter, r *http.Request, u store.U
 	if !ok {
 		return
 	}
-	s.orgFreezeShow(w, r, u, c, org, http.StatusOK, FreezeForm{}, "")
+	s.orgFreezeShow(w, r, u, c, org, http.StatusOK, vcodigo.FreezeForm{}, "")
 }
 
 func (s *Server) orgFreezeAdd(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -82,7 +68,7 @@ func (s *Server) orgFreezeAdd(w http.ResponseWriter, r *http.Request, u store.Us
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	f := FreezeForm{Trunk: formVal(r, "tronco"), From: formVal(r, "desde"), Until: formVal(r, "hasta"), Reason: formVal(r, "motivo"), Exempt: formVal(r, "excepciones"), Weekly: formVal(r, "semanal") != ""}
+	f := vcodigo.FreezeForm{Trunk: formVal(r, "tronco"), From: formVal(r, "desde"), Until: formVal(r, "hasta"), Reason: formVal(r, "motivo"), Exempt: formVal(r, "excepciones"), Weekly: formVal(r, "semanal") != ""}
 	from, good := freezeTime(f.From)
 	until, good2 := freezeTime(f.Until)
 	if !good || !good2 {

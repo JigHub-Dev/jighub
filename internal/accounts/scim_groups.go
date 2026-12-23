@@ -248,6 +248,14 @@ func addPending(ctx context.Context, q *store.Queries, org, team uuid.UUID, ids 
 
 // dropPending olvida los pendientes que la petición quita: los de `remove` o, si trae la lista entera, los que no están.
 func dropPending(ctx context.Context, q *store.Queries, org, team uuid.UUID, in ScimGroupInput) error {
+	// Lo que faltaba de un alta por tandas: una lista entera manda sobre ello; una baja lo saca de ahí.
+	if in.SetMembers != nil {
+		if err := q.ScimDeleteGroupRest(ctx, store.ScimDeleteGroupRestParams{OrgID: org, TeamID: team}); err != nil {
+			return err
+		}
+	} else if err := dropRest(ctx, q, org, team, in.Remove); err != nil {
+		return err
+	}
 	if in.SetMembers != nil {
 		// No nil aunque quede vacía: pgx la mandaría como NULL y no se borraría ninguno (slices.Concat la devuelve nil).
 		keep := append([]uuid.UUID{}, *in.SetMembers...)
@@ -434,6 +442,9 @@ func (s *Service) addRest(ctx context.Context, p ScimPrincipal, team uuid.UUID, 
 			if err != nil {
 				return err
 			}
+			if err := dropRest(ctx, q, p.Org.ID, team, batch); err != nil {
+				return err
+			}
 			gone = append(gone, left...)
 			if err := auditRejected(ctx, q, p, cur.Slug, left); err != nil {
 				return err
@@ -542,6 +553,10 @@ func (s *Service) createGroup(ctx context.Context, p ScimPrincipal, in ScimGroup
 			return err
 		}
 		if err := q.ScimUpsertTeamLink(ctx, store.ScimUpsertTeamLinkParams{OrgID: p.Org.ID, TeamID: &team, ExternalID: optText(external), ScimCreated: true}); err != nil {
+			return err
+		}
+		// Lo que queda para las tandas siguientes se anota aquí: si el alta se corta, la cola la completa (scim_resto.go).
+		if err := saveGroupRest(ctx, q, p, team, parts[1:]); err != nil {
 			return err
 		}
 		// Con más tandas, el grupo queda sin terminar hasta que entre la última (addRest).

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 )
 
 type islandFile struct {
@@ -35,16 +36,20 @@ type islandFile struct {
 }
 
 // diffJSON escribe el diff con el contrato de la isla del diff (docs/diseno/SISTEMA-DE-DISENO.md).
-func diffJSON(w io.Writer, d jigd.Diff) error {
+func diffJSON(w io.Writer, d jigd.Diff, text ...func(jigd.FileDiff) string) error {
 	out := struct {
 		Files   []islandFile   `json:"files"`
 		Added   int            `json:"added"`
 		Removed int            `json:"removed"`
 		Label   jigd.DiffLabel `json:"label"`
 	}{Added: d.Added, Removed: d.Removed, Label: d.Label, Files: make([]islandFile, 0, len(d.Files))}
+	out.Label.Motive = mensaje.Titulo(out.Label.Motive)
 	for _, f := range d.Files {
 		file := islandFile{Path: f.Path, OldPath: f.OldPath, Op: f.Op, Added: f.Added, Removed: f.Removed, Diff: f.Diff, Note: f.Note, Binary: f.Binary, Hash: fileHash(f),
 			Image: imageExt[strings.ToLower(path.Ext(f.Path))] != "", Cells: cellsKind(f.Path), Generated: isGenerated(f.Path)}
+		if len(text) > 0 { // después del hash: la función de cada tramo no cambia lo que ya se marcó como visto
+			file.Diff = text[0](f)
+		}
 		if f.Note == "archivo binario" {
 			file.Binary = true
 		}

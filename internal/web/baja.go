@@ -16,6 +16,8 @@ import (
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // Ajustes → Tus datos → Borrar la cuenta (internal/accounts/baja.go). Ver qué pasará no pide nada; enviarlo pide «confirma
@@ -23,45 +25,17 @@ import (
 
 const closeAccountPath = "/ajustes/borrar"
 
-// closingOpen enciende el borrado. Está apagado hasta que la revisión de seguridad relea sus arreglos: la pantalla y el envío
-// dicen que todavía no se puede y la privacidad no lo ofrece. Encenderlo es cambiar esto y nada más.
-var closingOpen = false
-
-// ClosingVM es la pantalla de borrado.
-type ClosingVM struct {
-	Page
-	Plan   accounts.ClosingPlan
-	JigIDs map[uuid.UUID]string // por proyecto del plan: el id de jig que se enseña, viaja con la confirmación
-}
-
 func init() {
-	auditLabels[audit.AccountDeleted] = "Borró su cuenta"
+	vbase.AuditLabels[audit.AccountDeleted] = "Borró su cuenta"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET "+closeAccountPath, s.acct(s.whenClosingOpen(s.closeAccountPage)))
 		g.HandleFunc("POST "+closeAccountPath, s.acct(s.whenClosingOpen(s.fresh(s.closeAccountPost))))
 	})
 }
 
-// mentions y slugs ponen los nombres de una lista en una frase.
-func mentions(handles []string) string {
-	out := make([]string, len(handles))
-	for i, h := range handles {
-		out[i] = "@" + h
-	}
-	return strings.Join(out, ", ")
-}
-
-func slugs(orgs []store.Organization) []string {
-	out := make([]string, len(orgs))
-	for i, o := range orgs {
-		out[i] = o.Slug
-	}
-	return out
-}
-
 func (s *Server) whenClosingOpen(next func(http.ResponseWriter, *http.Request, store.User, accounts.Caller)) func(http.ResponseWriter, *http.Request, store.User, accounts.Caller) {
 	return func(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-		if closingOpen {
+		if vbase.ClosingOpen {
 			next(w, r, u, c)
 			return
 		}
@@ -69,8 +43,8 @@ func (s *Server) whenClosingOpen(next func(http.ResponseWriter, *http.Request, s
 		if r.Method != http.MethodGet {
 			status = http.StatusServiceUnavailable
 		}
-		page := s.pageFor(w, r, u, "Borrar la cuenta", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Tus datos", Href: myDataPath}, Crumb{Label: "Borrar la cuenta"})
-		s.render(w, r, status, closingOffPage(page, s.cfg.AbuseContact))
+		page := s.pageFor(w, r, u, "Borrar la cuenta", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Tus datos", Href: myDataPath}, vbase.Crumb{Label: "Borrar la cuenta"})
+		s.render(w, r, status, vcuentas.ClosingOffPage(page, s.cfg.AbuseContact))
 	}
 }
 
@@ -82,11 +56,11 @@ func (s *Server) closeAccountPage(w http.ResponseWriter, r *http.Request, u stor
 		return
 	}
 	noStore(w)
-	vm := ClosingVM{Page: s.pageFor(w, r, u, "Borrar la cuenta", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Tus datos", Href: myDataPath}, Crumb{Label: "Borrar la cuenta"}), Plan: plan, JigIDs: map[uuid.UUID]string{}}
+	vm := vcuentas.ClosingVM{Page: s.pageFor(w, r, u, "Borrar la cuenta", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Tus datos", Href: myDataPath}, vbase.Crumb{Label: "Borrar la cuenta"}), Plan: plan, JigIDs: map[uuid.UUID]string{}}
 	for _, pr := range plan.Projects {
 		vm.JigIDs[pr.Project.ID] = s.seenJigID(rls.WithOrg(r.Context(), pr.Project.OrgID), pr.Project)
 	}
-	s.render(w, r, http.StatusOK, closeAccountPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.CloseAccountPage(vm))
 }
 
 func (s *Server) closeAccountPost(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -142,5 +116,5 @@ func (s *Server) closeAccountPost(w http.ResponseWriter, r *http.Request, u stor
 	s.accounts.NotifyRevokedRunners(r.Context(), done.Runners, "cuenta borrada en jighub")
 	s.auth.SetCookie(w, auth.CookieName, "", -1)
 	noStore(w)
-	s.render(w, r, http.StatusOK, accountClosedPage(done.Handle, deleted))
+	s.render(w, r, http.StatusOK, vcuentas.AccountClosedPage(done.Handle, deleted))
 }

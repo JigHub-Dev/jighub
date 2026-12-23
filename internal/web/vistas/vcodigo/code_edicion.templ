@@ -1,0 +1,331 @@
+package vcodigo
+
+import (
+	"strconv"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// Botones de edición de la vista de un archivo y de una carpeta (code_edicion.go: editAccess).
+templ fileEditActions(a vbase.EditAccess) {
+	if a.Closed {
+		@vbase.ClosedNote()
+	}
+	if a.Show {
+		if a.Editable {
+			if a.EditHref != "" {
+				<a class="btn" href={ templ.SafeURL(a.EditHref) } title={ editButtonTitle(a) + " ( e )" } aria-keyshortcuts="e" data-atajo="e" hx-boost="false">
+					@ui.Icon("pencil")
+					<span>Editar</span>
+				</a>
+			}
+			if a.MultiHref != "" && a.CreateHref == "" {
+				<a class="btn" href={ templ.SafeURL(a.MultiHref) } title="Cambiarlo junto con otros archivos en un solo cambio">
+					@ui.Icon("pencil")
+					<span>Editar con otros</span>
+				</a>
+			}
+			if a.MoveHref != "" {
+				<a class="btn" href={ templ.SafeURL(a.MoveHref) }>
+					@ui.Icon("corner-down-right")
+					<span>Renombrar o mover</span>
+				</a>
+			}
+			if a.CopyHref != "" {
+				<a class="btn" href={ templ.SafeURL(a.CopyHref) }>
+					@ui.Icon("copy")
+					<span>Duplicar</span>
+				</a>
+			}
+			if a.ModeHref != "" {
+				<a class="btn" href={ templ.SafeURL(a.ModeHref) }>
+					@ui.Icon("sliders-horizontal")
+					<span>Permiso de ejecución</span>
+				</a>
+			}
+			if a.DeleteHref != "" {
+				<a class="btn" href={ templ.SafeURL(a.DeleteHref) }>
+					@ui.Icon("trash-2")
+					<span>Eliminar</span>
+				</a>
+			}
+		} else {
+			<span class="ed-aviso-punta">Para editar, <a href={ templ.SafeURL(a.TipHref) }>abre la punta</a>.</span>
+			if a.RestoreHref != "" {
+				<a class="btn" href={ templ.SafeURL(a.RestoreHref) } title={ editButtonTitle(a) }>
+					@ui.Icon("undo-2")
+					<span>Restaurar esta versión</span>
+				</a>
+			}
+		}
+	}
+}
+
+func editButtonTitle(a vbase.EditAccess) string {
+	if a.Proposes {
+		return "Aquí no entras directo al tronco: guardar crea una propuesta"
+	}
+	return "Guardar entra al tronco como un cambio nuevo"
+}
+
+templ EditorPage(vm EditVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class={ "pagina pagina-edicion", templ.KV("pagina-doble", vm.PreviewActive()) } hx-boost="false">
+			<header class="pagina-cab">
+				<div>
+					<h1 class="mono-titulo">{ vm.Heading() }</h1>
+					<p>
+						if vm.Direct {
+							Al guardar, el cambio entra al tronco como un cambio nuevo a nombre de tu cuenta.
+						} else {
+							Aquí no entras directo al tronco: al guardar se crea una propuesta que un miembro del proyecto tiene que unir.
+						}
+					</p>
+				</div>
+			</header>
+			@ZoneNoteView(vm.Zone)
+			@ZoneUnsureView(vm.ZoneUnsure)
+			if vm.Mixed {
+				<p class="nota-zona" role="note">
+					@ui.Icon("info")
+					<span>Este archivo mezcla saltos de línea LF y CRLF. Al guardar quedan todos con { eolName(vm.EOL) }, el más usado en él.</span>
+				</p>
+			}
+			if vm.Alert != "" {
+				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
+			}
+			if vm.Conflict != nil {
+				@editConflictView(vm)
+			}
+			<form class="ed-form" method="post" action={ templ.SafeURL(vm.Action) } data-edicion-form data-conserva={ vm.Orig }
+				if none := vm.NoEditorConfig(); len(none) > 0 {
+					data-sin-editorconfig={ templ.JSONString(none) }
+				}
+			>
+				<button class="sr" type="submit" name="accion" value="guardar" tabindex="-1" aria-hidden="true">{ vm.SaveLabel() }</button>
+				@editHidden(vm)
+				<div class="campo ed-ruta">
+					<label for="ed-ruta">Ruta del archivo</label>
+					<input class="entrada mono" id="ed-ruta" type="text" name="ruta" value={ vm.Path } required maxlength="1024" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus?={ vm.Mode == "crear" } data-edicion-ruta aria-describedby="ed-ruta-ayuda"/>
+					<p id="ed-ruta-ayuda" class="campo-ayuda">
+						if vm.Mode == "crear" {
+							Escribe la ruta completa; las carpetas que falten se crean solas.
+						} else {
+							Cambiar la ruta renombra o mueve el archivo en el mismo cambio.
+						}
+					</p>
+				</div>
+				@editTabs(vm)
+				if vm.Tab == "cambios" {
+					<textarea name="contenido" hidden>{ "\n" + vm.Content }</textarea>
+					<section class="caja ed-cambios" aria-labelledby="ed-cambios-t">
+						<header class="caja-cab">
+							<h2 id="ed-cambios-t">
+								if vm.Orig == "" {
+									Archivo nuevo
+								} else {
+									Cambios contra { vbase.At(vm.Base) }
+								}
+							</h2>
+							<span class="ed-cuenta">
+								<span class="ed-mas">+{ vbase.CifraEs(vm.Added) }</span>
+								<span class="ed-menos">−{ vbase.CifraEs(vm.Removed) }</span>
+							</span>
+						</header>
+						if vm.CellDiff != "" {
+							<h3 class="ed-por-t">Por celdas</h3>
+							<pre class="ed-actual-texto ed-por-celdas" tabindex="0">{ vm.CellDiff }</pre>
+							<h3 class="ed-por-t">Por líneas</h3>
+						}
+						if vm.Renamed {
+							<p class="ed-renombre">@ui.Icon("arrow-right")<span>Se renombra de <span class="mono">{ vm.Orig }</span> a <span class="mono">{ vm.Path }</span>.</span></p>
+						}
+						if len(vm.Diff) == 0 {
+							<p class="ed-vacio">
+								if vm.Renamed {
+									El texto no cambia: solo cambia la ruta.
+								} else {
+									El archivo queda vacío.
+								}
+							</p>
+						} else {
+							@vbase.DiffView(vm.Diff, "Cambios del archivo")
+						}
+						if vm.Hidden > 0 {
+							<p class="ed-vacio">Y { vbase.Plural(vm.Hidden, "línea más", "líneas más") } que no caben aquí.</p>
+						}
+					</section>
+				} else if vm.PreviewPanel() {
+					@previewEditor(vm)
+				} else {
+					@editTextArea(vm)
+				}
+				<fieldset class="ed-guardar">
+					<legend>Guardar el cambio</legend>
+					<div class="campo">
+						<label for="ed-motivo">{ vm.MotiveLabel() }</label>
+						<input class="entrada" id="ed-motivo" type="text" name="motivo" value={ vm.Motive } required maxlength="200" autocomplete="off" placeholder="Qué cambia y por qué, en una frase" aria-describedby="ed-motivo-ayuda"/>
+						<p id="ed-motivo-ayuda" class="campo-ayuda">
+							if vm.Direct {
+								Es el «por qué» que jig guarda con el cambio: sale en la historia del archivo y en la autoría por línea. Queda en la historia del proyecto para siempre, igual que las notas: no se puede editar ni borrar. Con «Proponer para revisión» todavía no entra: será el título de la propuesta.
+							} else {
+								Será el título de la propuesta.
+							}
+						</p>
+					</div>
+					<div class="campo">
+						<label for="ed-notas">Notas <span class="opcional">(opcional, markdown)</span></label>
+						<textarea class="entrada" id="ed-notas" name="notas" rows="3" maxlength="20000" placeholder="Contexto, cómo probarlo, a quién avisar.">{ vm.Notes }</textarea>
+					</div>
+					if vm.SecretPath != "" {
+						<label class="opcion">
+							<input type="checkbox" name="secreto" value={ vm.SecretPath }/>
+							<span>No es una clave: guardarlo igual.</span>
+						</label>
+					}
+					if vm.SecretConfirmed != "" {
+						<input type="hidden" name="secreto" value={ vm.SecretConfirmed }/>
+					}
+					if vm.SoleApprover {
+						<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>Todavía no se ha guardado. En este proyecto solo puede aprobar una persona: si proteges esta zona, lo que esa persona o sus agentes escriban en ella no lo podrá aprobar nadie, solo retirarlo. Conviene invitar antes a alguien como mantenedor (Ajustes → Acceso del proyecto). Para protegerla igual, vuelve a pulsar «{ vm.SaveLabel() }».</span></p>
+						<input type="hidden" name="zona_sola" value="1"/>
+					}
+					if vm.ZoneConfirmed {
+						<input type="hidden" name="zona_sola" value="1"/>
+					}
+					for _, f := range vm.Clobber {
+						<label class="ges-masivo">
+							<input type="checkbox" name="reemplazar" value={ f.Path }/>
+							<span>Reemplazar <span class="mono">{ f.Path }</span>: quita { strconv.Itoa(f.Removed) } de { strconv.Itoa(f.Total) } líneas</span>
+						</label>
+					}
+					<div class="form-acciones">
+						<button class="btn btn-primario" type="submit" name="accion" value="guardar" data-edicion-guardar>{ vm.SaveLabel() }</button>
+						if vm.Direct {
+							<button class="btn" type="submit" name="accion" value="proponer">Proponer para revisión</button>
+						}
+						if vm.Tab == "editar" {
+							<button class="btn" type="submit" name="accion" value="cambios" formnovalidate>Ver cambios</button>
+						}
+						<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>Cancelar</a>
+					</div>
+				</fieldset>
+				<span data-island="edicion" hidden></span>
+			</form>
+		</div>
+	}
+}
+
+// editHidden son los campos con los que el formulario recuerda qué se abrió.
+templ editHidden(vm EditVM) {
+	<input type="hidden" name="base" value={ strconv.FormatUint(vm.Base, 10) }/>
+	<input type="hidden" name="hash" value={ vm.Hash }/>
+	<input type="hidden" name="ruta_orig" value={ vm.Orig }/>
+	<input type="hidden" name="eol" value={ vm.EOL }/>
+	if vm.Exec {
+		<input type="hidden" name="ejecutable" value="1"/>
+	}
+}
+
+// editTabs: «Editar | Cambios». Sin JavaScript cada pestaña es un envío del formulario, así que guardar no depende de la isla.
+templ editTabs(vm EditVM) {
+	<div class="ed-pestanas" role="group" aria-label="Qué ver del archivo">
+		if vm.Tab == "cambios" {
+			<button class="ed-pestana" type="submit" name="accion" value="editar" formnovalidate>Editar</button>
+			<span class="ed-pestana" aria-current="true">Cambios</span>
+		} else {
+			<span class="ed-pestana" aria-current="true">Editar</span>
+			<button class="ed-pestana" type="submit" name="accion" value="cambios" formnovalidate>Cambios</button>
+		}
+	</div>
+}
+
+func eolName(eol string) string {
+	if eol == "crlf" {
+		return "CRLF"
+	}
+	return "LF"
+}
+
+templ editConflictView(vm EditVM) {
+	<section class="caja ed-conflicto" aria-labelledby="ed-conf-t">
+		<header class="caja-cab">
+			<h2 id="ed-conf-t">
+				if vm.Conflict.Gone {
+					El archivo ya no está en el tronco
+				} else {
+					El tronco cambió este archivo mientras lo editabas
+				}
+			</h2>
+		</header>
+		<div class="caja-cuerpo ed-conf-cuerpo">
+			<p>
+				Abriste el archivo en <span class="mono">{ vbase.At(vm.Conflict.Base) }</span> y el tronco ya va en <span class="mono">{ vbase.At(vm.Conflict.Tip) }</span>.
+				No se guardó nada.
+				<a href={ templ.SafeURL(vm.Conflict.HistoryHref) }>Mira quién lo cambió</a>.
+			</p>
+			if vm.Conflict.Gone {
+				<p>
+					if vm.Conflict.CurrentTooBigNote {
+						Ahora es un archivo que el editor web no abre como texto. Tu texto sigue en el cuadro de abajo: si guardas, se crea de nuevo en la ruta que elijas.
+					} else {
+						Alguien lo eliminó o lo movió. Tu texto sigue en el cuadro de abajo: si guardas, se crea de nuevo en la ruta que elijas.
+					}
+				</p>
+			} else if vm.Conflict.Same {
+				<p>El tronco ya tiene exactamente el texto que escribiste: no hace falta guardar. <a href={ templ.SafeURL(vm.FileHref) }>Ver el archivo</a>.</p>
+			} else {
+				<div class="ed-conf-cols">
+					<section aria-labelledby="ed-conf-suyo">
+						<h3 id="ed-conf-suyo">Lo que cambió el tronco ({ vbase.At(vm.Conflict.Base) } a { vbase.At(vm.Conflict.Tip) })</h3>
+						<p class="ed-cuenta"><span class="ed-mas">+{ vbase.CifraEs(vm.Conflict.TheirsAdded) }</span> <span class="ed-menos">−{ vbase.CifraEs(vm.Conflict.TheirsRemoved) }</span></p>
+						@vbase.DiffView(vm.Conflict.Theirs, "Lo que cambió el tronco")
+					</section>
+					<section aria-labelledby="ed-conf-tuyo">
+						<h3 id="ed-conf-tuyo">Lo que cambiaste tú</h3>
+						<p class="ed-cuenta"><span class="ed-mas">+{ vbase.CifraEs(vm.Conflict.YoursAdded) }</span> <span class="ed-menos">−{ vbase.CifraEs(vm.Conflict.YoursRemoved) }</span></p>
+						@vbase.DiffView(vm.Conflict.Yours, "Lo que cambiaste tú")
+					</section>
+				</div>
+				if vm.Conflict.Merged {
+					<p class="ed-conf-sigue">Combiné tu cambio con el del tronco sin choques. El cuadro de abajo trae el resultado: revísalo y guarda.</p>
+				} else {
+					<p class="ed-conf-sigue">Los dos cambios tocan las mismas líneas y no pude combinarlos. El cuadro de abajo conserva tu texto; si guardas, sustituye la versión actual del tronco. Copia antes lo que quieras conservar de ella.</p>
+					<details class="ed-actual">
+						<summary>Ver la versión actual ({ vbase.At(vm.Conflict.Tip) })</summary>
+						<pre class="ed-actual-texto" tabindex="0">{ vm.Conflict.Current }</pre>
+					</details>
+				}
+			}
+		</div>
+	</section>
+}
+
+templ EditPendingPage(vm EditDoneVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-edicion pagina-angosta" hx-boost="false">
+			<header class="pagina-cab">
+				<div>
+					<h1>El cambio espera una aprobación</h1>
+					<p>
+						{ vm.What }: toca una zona protegida.
+						jig lo retuvo{ PendingId(vm.Approval) } y entra al tronco cuando una persona con permiso de aprobar lo apruebe. Mientras tanto el tronco sigue como estaba.
+					</p>
+					<p>Tú no puedes aprobar lo que escribiste. Si no quieres que espere, retíralo en Aprobaciones.</p>
+				</div>
+			</header>
+			<div class="form-acciones">
+				<a class="btn btn-primario" href={ templ.SafeURL(vm.ApprovalsHref) }>Ir a Aprobaciones</a>
+				<a class="btn" href={ templ.SafeURL(vm.TroncoHref) }>Ver el tronco</a>
+				<a class="btn btn-fantasma" href={ templ.SafeURL(vm.BackHref) }>Volver al código</a>
+			</div>
+		</div>
+	}
+}
+
+func PendingId(id string) string {
+	if id == "" {
+		return ""
+	}
+	return " (" + id + ")"
+}

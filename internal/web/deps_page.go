@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -22,14 +21,8 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tope"
-)
-
-const (
-	depsMemory  = 48 << 20 // los paquetes de un proyecto en el tope, más la página o el SBOM
-	depsPerPage = 100
-	// Cuántos avisos y cuántas referencias se pintan; el resto sale por la API.
-	depsShownAlerts = 200
-	depsShownRefs   = 30
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 func (s *Server) routesDeps(p *http.ServeMux) {
@@ -41,136 +34,7 @@ func (s *Server) routesDeps(p *http.ServeMux) {
 	p.HandleFunc("POST /{org}/{proj}/dependencias/{id}/reabrir", s.project(s.writer(authz.ProjectSettings, s.depsReopen)))
 }
 
-// DepsVM es el dato de la pantalla de dependencias.
-type DepsVM struct {
-	Page
-	State     deps.Status
-	CanAlerts bool // puede entrar cambios: ve los avisos
-	CanTriage bool // mantiene: los descarta y reabre
-	OSVOff    bool // las descargas de la base están apagadas en esta instalación
-
-	Open      []deps.Alert
-	Dismissed []deps.Alert
-	Resolved  int
-
-	Query     string // filtro por nombre
-	Ecosystem string // filtro
-	License   string // filtro: la licencia exacta, o «-» para los que no la dicen
-	File      string // filtro por archivo de bloqueo o manifiesto
-	Focus     string // «nombre@versión» del que se quiere saber quién depende
-	Rows      []deps.Listed
-	Found     int // paquetes que cumplen el filtro
-	// Lo que hay para elegir en los filtros, y si quedó algún manifiesto sin leer.
-	Ecosystems []string
-	Files      []string
-	Licenses   []string // las que escriben los archivos; vacía: ninguno dice licencias
-	Partial    bool
-	Number     int // página, desde 1
-	Pages      int
-	Detail     []DepsFocus
-}
-
-// DepsFocus es un paquete concreto en un archivo: por qué está y qué arrastra.
-type DepsFocus struct {
-	Package deps.Package
-	Chain   []string // desde una dependencia directa hasta él
-}
-
-// Link arma la dirección de la página con los filtros puestos y los que se cambian.
-func (vm DepsVM) Link(changes ...string) string {
-	v := url.Values{}
-	for k, val := range map[string]string{"q": vm.Query, "ecosistema": vm.Ecosystem, "licencia": vm.License, "archivo": vm.File, "paquete": vm.Focus} {
-		if val != "" {
-			v.Set(k, val)
-		}
-	}
-	for i := 0; i+1 < len(changes); i += 2 {
-		if changes[i+1] == "" {
-			v.Del(changes[i])
-		} else {
-			v.Set(changes[i], changes[i+1])
-		}
-	}
-	out := vm.Proj.Base() + "/dependencias"
-	if len(v) > 0 {
-		out += "?" + v.Encode()
-	}
-	return out
-}
-
-// FocusLink pide quién depende de un paquete y baja hasta la respuesta, que queda debajo de los avisos.
-func (vm DepsVM) FocusLink(ref string) string {
-	return vm.Link("paquete", ref, "pag", "") + "#deps-detalle"
-}
-
-// BaseDate es la descarga más vieja de la base entre los ecosistemas que tiene.
-func (vm DepsVM) BaseDate() time.Time {
-	var out time.Time
-	for _, at := range vm.State.Database {
-		if out.IsZero() || at.Before(out) {
-			out = at
-		}
-	}
-	return out
-}
-
-func depsSeverity(s string) (kind, label string) {
-	label = deps.SeverityName(s)
-	switch s {
-	case "critical", "high":
-		return "peligro", label
-	case "medium":
-		return "aviso", label
-	case "low":
-		return "info", label
-	}
-	return "neutro", label
-}
-
-// depsChain escribe una cadena de «nombre@versión» con flechas.
-func depsChain(chain []string) string { return strings.Join(chain, " → ") }
-
-func depsTx(tx uint64) string { return strconv.FormatUint(tx, 10) }
-
-func depsHead[T any](list []T, n int) []T { return list[:min(n, len(list))] }
-
-// depsTags dice solo lo que el formato aclara: nada de «indirecta» ni «de producción» por omisión.
-func depsTags(direct, dev *bool) string {
-	var tags []string
-	switch {
-	case deps.Yes(direct):
-		tags = append(tags, "directa")
-	case deps.No(direct):
-		tags = append(tags, "indirecta")
-	}
-	if deps.Yes(dev) {
-		tags = append(tags, "desarrollo")
-	}
-	return strings.Join(tags, ", ")
-}
-
-// depsNote es lo que hay que saber de un archivo: por qué no se leyó o qué no dice.
-func depsNote(f deps.LockFile) string {
-	if f.Error != "" {
-		if f.Packages > 0 {
-			return f.Error + " Se muestra la última lectura buena."
-		}
-		return f.Error
-	}
-	var notes []string
-	if f.Truncated {
-		notes = append(notes, "Recortado por los topes: faltan paquetes o relaciones.")
-	}
-	if !f.KnowsDirect {
-		notes = append(notes, "No dice cuáles son directas.")
-	}
-	if !f.KnowsDev {
-		notes = append(notes, "No marca las de desarrollo.")
-	}
-	return strings.Join(notes, " ")
-}
-
-func (s *Server) depsAllowed(ctx context.Context, u *store.User, ref ProjectRef) (alerts, triage bool) {
+func (s *Server) depsAllowed(ctx context.Context, u *store.User, ref vbase.ProjectRef) (alerts, triage bool) {
 	if u == nil || !s.can(ctx, u, authz.ProjectLand, ref) {
 		return false, false
 	}
@@ -179,7 +43,7 @@ func (s *Server) depsAllowed(ctx context.Context, u *store.User, ref ProjectRef)
 
 // depsRoom aparta la memoria de una pantalla o un SBOM. ok false: ya contestó.
 func (s *Server) depsRoom(w http.ResponseWriter, r *http.Request) (*http.Request, func(), bool) {
-	held, release, err := tope.Heavy.Reserve(r.Context(), capped(depsMemory))
+	held, release, err := tope.Heavy.Reserve(r.Context(), capped(vcodigo.DepsMemory))
 	if err != nil {
 		var mem *tope.MemoryError
 		if errors.As(err, &mem) {
@@ -191,14 +55,14 @@ func (s *Server) depsRoom(w http.ResponseWriter, r *http.Request) (*http.Request
 	return r.WithContext(held), release, true
 }
 
-func (s *Server) depsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) depsPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	r, release, ok := s.depsRoom(w, r)
 	if !ok {
 		return
 	}
 	defer release()
 	ctx := r.Context()
-	pg, err := s.dbPage(ctx, ref, u, "dependencias", "Dependencias", Crumb{Label: "Dependencias"})
+	pg, err := s.dbPage(ctx, ref, u, "dependencias", "Dependencias", vbase.Crumb{Label: "Dependencias"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -213,11 +77,11 @@ func (s *Server) depsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		return
 	}
 	vm.Page = pg
-	s.render(w, r, http.StatusOK, depsPageView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.DepsPageView(vm))
 }
 
-func (s *Server) depsVM(ctx context.Context, ref ProjectRef, u *store.User, q url.Values) (DepsVM, error) {
-	vm := DepsVM{OSVOff: !s.cfg.OSV, Query: strings.TrimSpace(q.Get("q")), Ecosystem: q.Get("ecosistema"), License: q.Get("licencia"), File: q.Get("archivo"), Focus: q.Get("paquete")}
+func (s *Server) depsVM(ctx context.Context, ref vbase.ProjectRef, u *store.User, q url.Values) (vcodigo.DepsVM, error) {
+	vm := vcodigo.DepsVM{OSVOff: !s.cfg.OSV, Query: strings.TrimSpace(q.Get("q")), Ecosystem: q.Get("ecosistema"), License: q.Get("licencia"), File: q.Get("archivo"), Focus: q.Get("paquete")}
 	vm.CanAlerts, vm.CanTriage = s.depsAllowed(ctx, u, ref)
 	var err error
 	if vm.State, err = s.deps.Status(ctx, ref.Project); err != nil {
@@ -250,7 +114,7 @@ func (s *Server) depsVM(ctx context.Context, ref ProjectRef, u *store.User, q ur
 			if chains == nil {
 				chains = deps.NewChains(all)
 			}
-			vm.Detail = append(vm.Detail, DepsFocus{Package: p, Chain: chains.To(p.Path, vm.Focus)})
+			vm.Detail = append(vm.Detail, vcodigo.DepsFocus{Package: p, Chain: chains.To(p.Path, vm.Focus)})
 		}
 	}
 	// Dónde se declara cada uno: los manifiestos se leen ahora. Si jig no contesta, la página sale sin ese dato.
@@ -291,27 +155,27 @@ func (s *Server) depsVM(ctx context.Context, ref ProjectRef, u *store.User, q ur
 		return 1
 	})
 	vm.Found = len(list)
-	vm.Pages = max((len(list)+depsPerPage-1)/depsPerPage, 1)
+	vm.Pages = max((len(list)+vcodigo.DepsPerPage-1)/vcodigo.DepsPerPage, 1)
 	n, _ := strconv.Atoi(q.Get("pag"))
 	vm.Number = min(max(n, 1), vm.Pages)
-	from := (vm.Number - 1) * depsPerPage
-	vm.Rows = list[from:min(from+depsPerPage, len(list))]
+	from := (vm.Number - 1) * vcodigo.DepsPerPage
+	vm.Rows = list[from:min(from+vcodigo.DepsPerPage, len(list))]
 	return vm, nil
 }
 
-func (s *Server) depsDismiss(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) depsDismiss(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	s.depsTriage(w, r, ref, "deps-descarte", func(ctx context.Context, id uuid.UUID) error {
 		return s.deps.Dismiss(ctx, ref.Project, id, actorOf(&u), r.FormValue("motivo"), clientIP(r))
 	})
 }
 
-func (s *Server) depsReopen(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) depsReopen(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	s.depsTriage(w, r, ref, "deps-reabierto", func(ctx context.Context, id uuid.UUID) error {
 		return s.deps.Reopen(ctx, ref.Project, id, actorOf(&u), clientIP(r))
 	})
 }
 
-func (s *Server) depsTriage(w http.ResponseWriter, r *http.Request, ref ProjectRef, done string, do func(context.Context, uuid.UUID) error) {
+func (s *Server) depsTriage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, done string, do func(context.Context, uuid.UUID) error) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		s.notFound(w, r)

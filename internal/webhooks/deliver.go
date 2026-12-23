@@ -24,6 +24,7 @@ import (
 
 	"jighub/internal/netguard"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 )
 
 // Cabeceras de cada entrega.
@@ -255,7 +256,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 	}
 	if err := s.client.checkURL(address); err != nil {
 		s.record(ctx, d.ID, "failed", 0, "la dirección ya no es válida: "+err.Error(), "", 0, attempt)
-		s.fail(ctx, w, "La dirección no es válida con la política de esta instalación.", true)
+		s.fail(ctx, w, pausedAddressMsg, true)
 		return Result{}, nil
 	}
 
@@ -284,9 +285,15 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 			err = ue.Err // sin la dirección, que puede llevar un secreto en la ruta
 		}
 		slog.Info("webhooks: la entrega no salió", "entrega", d.ID, "error", scrub(err.Error(), address, token))
+		s.keepHeaders(ctx, d.ID, Headers{Request: sentHeaders(req.Header)})
 		return s.afterFailure(ctx, w, d, attempt, max, 0, msg, "", ms), nil
 	}
 	defer resp.Body.Close()
+	var previous string
+	if len(w.PreviousSecretSealed) > 0 {
+		previous, _ = open(s.master, w.PreviousSecretSealed)
+	}
+	s.keepHeaders(ctx, d.ID, Headers{Request: sentHeaders(req.Header), Response: replyHeaders(resp.Header, address, token, sec, previous)})
 	// Se lee de más para que el corte no deje media dirección sin tapar.
 	excerpt, _ := io.ReadAll(io.LimitReader(resp.Body, int64(excerptMaxBytes+3*len(address))))
 	var after time.Duration
@@ -308,7 +315,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 	msg := "respondió " + strconv.Itoa(resp.StatusCode)
 	if resp.StatusCode == http.StatusGone {
 		s.record(ctx, d.ID, "failed", resp.StatusCode, msg, ex, ms, attempt)
-		s.fail(ctx, w, "El destino respondió 410 (ya no existe).", true)
+		s.fail(ctx, w, pausedGoneMsg, true)
 		return Result{Status: resp.StatusCode, Err: msg}, nil
 	}
 	res := s.afterFailure(ctx, w, d, attempt, max, resp.StatusCode, msg, ex, ms)
@@ -341,21 +348,11 @@ func (s *Service) fail(ctx context.Context, w store.Webhook, reason string, now 
 		if reason == "" {
 			reason = fmt.Sprintf("%d entregas seguidas fallaron.", n)
 		}
-		if err := s.q.PauseWebhook(ctx, store.PauseWebhookParams{ID: w.ID, PausedReason: reason}); err == nil {
+		// Varias entregas pueden agotarse a la vez: avisa solo quien de verdad lo pausó.
+		if paused, err := s.q.PauseWebhook(ctx, store.PauseWebhookParams{ID: w.ID, PausedReason: reason}); err == nil && paused > 0 {
 			slog.Warn("webhooks: pausado por fallos", "webhook", w.ID, "motivo", reason)
-			s.tellPaused(ctx, w, reason)
+			s.tellPaused(ctx, w, n, reason)
 		}
-	}
-}
-
-// tellPaused deja en la bandeja de quien creó el webhook que se pausó: si no, solo se entera si entra a mirarlo.
-func (s *Service) tellPaused(ctx context.Context, w store.Webhook, reason string) {
-	if w.CreatedBy == nil || w.PausedAt.Valid {
-		return
-	}
-	if _, err := s.q.InsertNotification(ctx, store.InsertNotificationParams{UserID: *w.CreatedBy, Kind: "webhook-pausado", Urgency: "inmediata",
-		Subject: "webhook:" + w.ID.String(), Title: "Se pausó tu webhook «" + w.Name + "»", Body: reason, Href: "/avisos", Detail: []byte("{}")}); err != nil {
-		slog.Warn("webhooks: no se pudo avisar de la pausa", "webhook", w.ID, "error", err)
 	}
 }
 
@@ -408,8 +405,10 @@ func cleanErr(err error) string {
 	return errOther
 }
 
-// body arma lo que se envía según el formato del webhook.
+// body arma lo que se envía según el formato del webhook. Es el único camino de salida de una entrega, también de las guardadas que
+// se reenvían: aquí se tapa lo que parezca una clave, antes de dar formato (y de recortar).
 func (s *Service) body(w store.Webhook, d store.WebhookDelivery) ([]byte, error) {
+	d.Payload = tapado.JSON(d.Payload)
 	if w.Format == "json" { // la plantilla es solo de este formato
 		if w.BodyTemplate == "" {
 			return d.Payload, nil

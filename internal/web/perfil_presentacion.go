@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -18,6 +17,8 @@ import (
 	"jighub/internal/md"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 // README de perfil y elementos fijados (docs/COMUNIDAD-WEB.md, «Presentación del perfil»).
@@ -27,16 +28,6 @@ import (
 // organización; el de una persona o un agente es el de la organización que se llama como ella y de la que es miembro.
 
 const perfilProject = "perfil"
-
-// ProfileIntroVM es lo que el perfil muestra sobre las cifras: el README y lo fijado.
-type ProfileIntroVM struct {
-	HTML        string // README ya renderizado y saneado
-	FromProject bool
-	Pins        []CardVM
-	EditHref    string // vacío si quien mira no puede editar
-}
-
-func (v ProfileIntroVM) Empty() bool { return v.HTML == "" && len(v.Pins) == 0 }
 
 // ownOrg es la organización que se llama como la cuenta y de la que es miembro: la casa de su proyecto `perfil`.
 func (s *Server) ownOrg(ctx context.Context, who store.User) (store.Organization, bool) {
@@ -64,7 +55,7 @@ func (s *Server) profileReadme(ctx context.Context, viewer *store.User, home *st
 				return "", proj
 			}
 			base := "/" + home.Slug + "/" + p.Slug
-			return s.readme(ctx, p, st.Tip, "README.md", "", codeLinks{Base: base, Tx: st.Tip, AtTip: true}), proj
+			return s.readme(ctx, p, st.Tip, "README.md", "", vbase.CodeLinks{Base: base, Tx: st.Tip, AtTip: true}), proj
 		}
 	}
 	if strings.TrimSpace(field) == "" {
@@ -79,7 +70,7 @@ func (s *Server) profileReadme(ctx context.Context, viewer *store.User, home *st
 
 // pinCards son los proyectos fijados que siguen siendo públicos y que quien mira puede ver, con el orden elegido: ser público
 // no basta si la organización es privada.
-func (s *Server) pinCards(ctx context.Context, viewer *store.User, o community.Owner) []CardVM {
+func (s *Server) pinCards(ctx context.Context, viewer *store.User, o community.Owner) []vbase.CardVM {
 	ids, err := s.com.Pins(ctx, o)
 	if err != nil {
 		return nil
@@ -89,18 +80,18 @@ func (s *Server) pinCards(ctx context.Context, viewer *store.User, o community.O
 }
 
 // accountIntro arma la presentación de una persona o un agente.
-func (s *Server) accountIntro(ctx context.Context, viewer *store.User, who store.User) ProfileIntroVM {
+func (s *Server) accountIntro(ctx context.Context, viewer *store.User, who store.User) vbase.ProfileIntroVM {
 	var home *store.Organization
 	if org, ok := s.ownOrg(ctx, who); ok {
 		home = &org
 	}
 	html, proj := s.profileReadme(ctx, viewer, home, who.ProfileReadme)
-	return ProfileIntroVM{HTML: html, FromProject: proj != nil, Pins: s.pinCards(ctx, viewer, community.UserOwner(who.ID))}
+	return vbase.ProfileIntroVM{HTML: html, FromProject: proj != nil, Pins: s.pinCards(ctx, viewer, community.UserOwner(who.ID))}
 }
 
-func (s *Server) orgIntro(ctx context.Context, viewer *store.User, org store.Organization, canEdit bool) ProfileIntroVM {
+func (s *Server) orgIntro(ctx context.Context, viewer *store.User, org store.Organization, canEdit bool) vbase.ProfileIntroVM {
 	html, proj := s.profileReadme(ctx, viewer, &org, org.ProfileReadme)
-	vm := ProfileIntroVM{HTML: html, FromProject: proj != nil, Pins: s.pinCards(ctx, viewer, community.OrgOwner(org.ID))}
+	vm := vbase.ProfileIntroVM{HTML: html, FromProject: proj != nil, Pins: s.pinCards(ctx, viewer, community.OrgOwner(org.ID))}
 	if canEdit {
 		vm.EditHref = "/orgs/" + org.Slug + "/presentacion"
 	}
@@ -109,51 +100,16 @@ func (s *Server) orgIntro(ctx context.Context, viewer *store.User, org store.Org
 
 // ---------- editor ----------
 
-// PinOption es un proyecto que se puede fijar.
-type PinOption struct {
-	ID    string
-	Title string
-}
-
-// ProfileEditVM es el editor de la presentación de una cuenta.
-type ProfileEditVM struct {
-	Page
-	Title      string // nombre de la cuenta
-	Handle     string
-	Kind       string // person | agent | org
-	Action     string
-	Back       string
-	Readme     string
-	Project    string // org/perfil si el README sale de ese proyecto
-	ProjectRef string
-	HomeSlug   string
-	Options    []PinOption
-	Slots      [community.MaxPins]string // id elegido por posición
-
-	// Estado y enlaces: solo en cuentas de persona o de agente (perfil_completo.go).
-	Account     bool
-	StatusMsg   string
-	StatusAvail string
-	StatusUntil time.Time // cero: no vence
-	Links       [community.MaxProfileLinks]LinkSlot
-
-	About       *OrgAboutVM      // solo en organizaciones: descripción y enlaces (org_pagina.go)
-	Visibility  *OrgVisibilityVM // solo en organizaciones (organizaciones_privadas.go)
-	Discussions *OrgDiscChoiceVM // solo en organizaciones, para sus dueños (org_discusiones.go)
-	Image       *OrgImageVM      // solo en organizaciones (org_imagen.go)
-	Notice      *OrgNoticeVM     // solo en organizaciones, para sus dueños (aviso_org.go)
-}
-
 type presTarget struct {
 	owner   community.Owner
-	title   string
+	Title   string `json:"-"`
 	handle  string
 	kind    string
 	back    string
-	action  string
+	Action  string `json:"-"`
 	field   string // README guardado
 	home    *store.Organization
-	set     func(ctx context.Context, text string) error
+	Set     func(ctx context.Context, text string) error `json:"-"`
 	handles []string
 	orgIDs  []uuid.UUID
 	blocked accounts.PublicThings // lo que impidió declarar privada la organización
@@ -173,12 +129,12 @@ func (s *Server) personTarget(ctx context.Context, u store.User, handle string) 
 	} else if who.ID != u.ID {
 		return nil, false
 	}
-	t := &presTarget{owner: community.UserOwner(who.ID), title: who.DisplayName, handle: who.Handle, kind: who.Kind, back: "/u/" + who.Handle,
-		action: "/u/" + who.Handle + "/presentacion", field: who.ProfileReadme}
+	t := &presTarget{owner: community.UserOwner(who.ID), Title: who.DisplayName, handle: who.Handle, kind: who.Kind, back: "/u/" + who.Handle,
+		Action: "/u/" + who.Handle + "/presentacion", field: who.ProfileReadme}
 	if org, ok := s.ownOrg(ctx, who); ok {
 		t.home = &org
 	}
-	t.set = func(ctx context.Context, text string) error {
+	t.Set = func(ctx context.Context, text string) error {
 		return s.q.SetUserProfileReadme(ctx, store.SetUserProfileReadmeParams{ID: who.ID, ProfileReadme: text})
 	}
 	if who.Kind == "agent" {
@@ -208,9 +164,9 @@ func (s *Server) orgTarget(ctx context.Context, u store.User, slug string) (*pre
 	if err != nil || !s.authz.Can(ctx, authz.ActorOf(u), authz.OrgSettings, authz.OrgRes(org.ID)) {
 		return nil, false
 	}
-	t := &presTarget{owner: community.OrgOwner(org.ID), title: org.Name, handle: org.Slug, kind: "org", back: "/" + org.Slug,
-		action: "/orgs/" + org.Slug + "/presentacion", field: org.ProfileReadme, home: &org, orgIDs: []uuid.UUID{org.ID}}
-	t.set = func(ctx context.Context, text string) error {
+	t := &presTarget{owner: community.OrgOwner(org.ID), Title: org.Name, handle: org.Slug, kind: "org", back: "/" + org.Slug,
+		Action: "/orgs/" + org.Slug + "/presentacion", field: org.ProfileReadme, home: &org, orgIDs: []uuid.UUID{org.ID}}
+	t.Set = func(ctx context.Context, text string) error {
 		return s.q.SetOrgProfileReadme(ctx, store.SetOrgProfileReadmeParams{ID: org.ID, ProfileReadme: text})
 	}
 	return t, true
@@ -218,7 +174,7 @@ func (s *Server) orgTarget(ctx context.Context, u store.User, slug string) (*pre
 
 // pinOptions son los proyectos públicos que la cuenta puede fijar: los de sus organizaciones y donde tiene lands, más lo que ya
 // tenía fijado (para que el editor no lo pierda en silencio).
-func (s *Server) pinOptions(ctx context.Context, t *presTarget, current []uuid.UUID) []PinOption {
+func (s *Server) pinOptions(ctx context.Context, t *presTarget, current []uuid.UUID) []vbase.PinOption {
 	pub, ids := s.visibleProjects(ctx, nil)
 	byID := map[uuid.UUID]store.Project{}
 	for _, p := range pub {
@@ -246,7 +202,7 @@ func (s *Server) pinOptions(ctx context.Context, t *presTarget, current []uuid.U
 		}
 	}
 	orgs := map[uuid.UUID]string{}
-	var out []PinOption
+	var out []vbase.PinOption
 	for id := range want {
 		p := byID[id]
 		slug, ok := orgs[p.OrgID]
@@ -256,16 +212,16 @@ func (s *Server) pinOptions(ctx context.Context, t *presTarget, current []uuid.U
 			}
 			orgs[p.OrgID] = slug
 		}
-		out = append(out, PinOption{ID: id.String(), Title: ui.FullName(slug, p.Slug)})
+		out = append(out, vbase.PinOption{ID: id.String(), Title: ui.FullName(slug, p.Slug)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Title < out[j].Title })
 	return out
 }
 
 // presentationVM arma los campos del estado, los enlaces, el README y lo fijado.
-func (s *Server) presentationVM(r *http.Request, t *presTarget) ProfileEditVM {
+func (s *Server) presentationVM(r *http.Request, t *presTarget) vcomunidad.ProfileEditVM {
 	ctx := r.Context()
-	vm := ProfileEditVM{Title: t.title, Handle: t.handle, Kind: t.kind, Action: t.action, Back: t.back, Readme: t.field}
+	vm := vcomunidad.ProfileEditVM{Title: t.Title, Handle: t.handle, Kind: t.kind, Action: t.Action, Back: t.back, Readme: t.field}
 	if t.home != nil {
 		vm.HomeSlug = t.home.Slug
 		if p, err := s.q.GetProject(ctx, store.GetProjectParams{OrgID: t.home.ID, Slug: perfilProject}); err == nil {
@@ -288,7 +244,7 @@ func (s *Server) presentationVM(r *http.Request, t *presTarget) ProfileEditVM {
 		vm.Discussions = s.orgDiscussionsChoice(r, *t.home)
 		vm.Notice = s.orgNoticeForm(r, *t.home)
 		vm.About = s.orgAboutForm(ctx, t.home.ID)
-		vm.Image = &OrgImageVM{Action: "/orgs/" + t.home.Slug + "/imagen", Name: t.home.Name, URL: s.orgImageURL(ctx, *t.home)}
+		vm.Image = &vbase.OrgImageVM{Action: "/orgs/" + t.home.Slug + "/imagen", Name: t.home.Name, URL: s.orgImageURL(ctx, *t.home)}
 	}
 	return vm
 }
@@ -300,8 +256,8 @@ func (s *Server) profileEditForm(w http.ResponseWriter, r *http.Request, u store
 		return
 	}
 	vm := s.presentationVM(r, t)
-	vm.Page = s.pageFor(w, r, u, "Presentación de "+t.title, "", Crumb{Label: t.title, Href: t.back}, Crumb{Label: "Presentación"})
-	s.render(w, r, http.StatusOK, presentationEditPage(vm))
+	vm.Page = s.pageFor(w, r, u, "Presentación de "+t.Title, "", vbase.Crumb{Label: t.Title, Href: t.back}, vbase.Crumb{Label: "Presentación"})
+	s.render(w, r, http.StatusOK, vcomunidad.PresentationEditPage(vm))
 }
 
 func (s *Server) profileEditSave(w http.ResponseWriter, r *http.Request, u store.User, t *presTarget) {
@@ -315,16 +271,16 @@ func (s *Server) profileEditSave(w http.ResponseWriter, r *http.Request, u store
 	if err != nil {
 		vm := s.presentationVM(r, t)
 		keepPresentation(&vm, r)
-		vm.Page = s.pageFor(w, r, u, "Presentación de "+t.title, "", Crumb{Label: t.title, Href: t.back}, Crumb{Label: "Presentación"})
+		vm.Page = s.pageFor(w, r, u, "Presentación de "+t.Title, "", vbase.Crumb{Label: t.Title, Href: t.back}, vbase.Crumb{Label: "Presentación"})
 		vm.FlashKind, vm.Flash = "peligro", keptText(messageFor(r.Context(), err, formNotSaved))
-		s.render(w, r, http.StatusUnprocessableEntity, presentationEditPage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vcomunidad.PresentationEditPage(vm))
 		return
 	}
-	s.finish(w, r, t.action, nil, "Presentación guardada.")
+	s.finish(w, r, t.Action, nil, "Presentación guardada.")
 }
 
 // keepPresentation pone sobre el formulario lo que la persona envió, para que un rechazo no se lo devuelva como estaba guardado.
-func keepPresentation(vm *ProfileEditVM, r *http.Request) {
+func keepPresentation(vm *vcomunidad.ProfileEditVM, r *http.Request) {
 	f := r.PostForm
 	if f.Has("readme") {
 		vm.Readme = f.Get("readme")
@@ -344,7 +300,7 @@ func keepPresentation(vm *ProfileEditVM, r *http.Request) {
 	if f.Has("enlace_url") || f.Has("enlace_etiqueta") {
 		labels, urls := f["enlace_etiqueta"], f["enlace_url"]
 		for i := range vm.Links {
-			vm.Links[i] = LinkSlot{}
+			vm.Links[i] = vbase.LinkSlot{}
 			if i < len(labels) {
 				vm.Links[i].Label = labels[i]
 			}
@@ -411,7 +367,7 @@ func (s *Server) presentationParse(r *http.Request, t *presTarget) (func(context
 			return err
 		}
 		if !fromProject {
-			if err := t.set(ctx, readme); err != nil {
+			if err := t.Set(ctx, readme); err != nil {
 				return err
 			}
 		}

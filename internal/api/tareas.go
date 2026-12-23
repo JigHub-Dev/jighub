@@ -499,6 +499,11 @@ func (a *API) taskRunDelete(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
+	// La web pregunta antes de borrar; aquí se confirma con confirm=true.
+	if r.URL.Query().Get("confirm") != "true" {
+		fail(w, http.StatusConflict, "confirmation_required", "No se ha borrado nada: se perderían su registro y sus archivos, y no se puede deshacer. Si es lo que quieres, repite con confirm=true (en jh, --confirmar).")
+		return
+	}
 	if err := a.t.TaskRuns.Delete(r.Context(), p, c.actor, c.ip, run.ID); err != nil {
 		a.failTask(w, r, err)
 		return

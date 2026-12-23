@@ -140,6 +140,32 @@ func TestRecursoArchivoImagenEsBlob(t *testing.T) {
 	}
 }
 
+// wiki_images con el id de un archivo lo entrega como adjunto con su nombre; si no cabe, dice de dónde bajarlo.
+func TestWikiImagesConIDEntregaElArchivo(t *testing.T) {
+	data := []byte("<script>no soy una imagen</script>")
+	const id = "00000000-0000-0000-0000-000000000001"
+	ctx, s := apiSession(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", `attachment; filename="guia final.pdf"`)
+		_, _ = w.Write(data)
+	})
+	got, err := s.wikiImagesContent(ctx, wikiImagesInput{Project: "a/b", ID: "-/imagen/" + id})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%v %+v", err, got)
+	}
+	if said, ok := got[0].(*mcp.TextContent); !ok || !strings.HasPrefix(said.Text, "Archivo "+id+" de la wiki de a/b") || !strings.Contains(said.Text, "contenido ajeno") {
+		t.Errorf("texto: %+v", got[0])
+	}
+	if res, ok := got[1].(*mcp.EmbeddedResource); !ok || res.Resource.URI != "jighub://wiki-file/"+id+"/guia%20final.pdf" ||
+		res.Resource.MIMEType != "application/octet-stream" || !bytes.Equal(res.Resource.Blob, data) {
+		t.Errorf("recurso: %+v", got[1])
+	}
+	data = make([]byte, maxImageOut+1)
+	if _, err := s.wikiImagesContent(ctx, wikiImagesInput{Project: "a/b", ID: id}); err == nil || !strings.Contains(err.Error(), "GET /api/v1/projects/a/b/wiki/images/"+id) {
+		t.Errorf("grande: %v", err)
+	}
+}
+
 // wiki_images con id entrega la imagen, también escrita como la nombra una página.
 func TestWikiImagesConIDEntregaLaImagen(t *testing.T) {
 	data := pngMCP(t, 2, 2)

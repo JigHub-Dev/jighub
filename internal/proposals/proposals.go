@@ -13,8 +13,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -333,8 +335,10 @@ type Input struct {
 	RequireBase bool
 	// FromEditor: en una versión nueva, Files sale del formulario que solo enseña parte de la anterior; el resto se conserva.
 	FromEditor bool
-	// AllowSecrets son las rutas de Patch que quien sube confirmó sin claves (freno de claves, sugerencia_claves.go).
+	// AllowSecrets son las rutas de Patch o de Source que quien sube confirmó sin claves (freno de claves, sugerencia_claves.go).
 	AllowSecrets []string
+	// Applying: el parche se va a aplicar (quizá al tronco, sin propuesta); solo cambia lo que se le dice a la persona.
+	Applying bool
 
 	under        []Proposal // las de debajo sin entrar, sobre las que se calcula
 	onLatest     bool       // en una revisión: sobre la versión actual de la de abajo, no sobre la de antes
@@ -485,7 +489,9 @@ func (s *Service) Prepare(ctx context.Context, p store.Project, in Input) ([]Cha
 	var ts []target
 	switch {
 	case in.Source != nil:
-		ts, err = s.fromSource(ctx, p, base, *in.Source)
+		if ts, err = s.fromSource(ctx, p, base, *in.Source); err == nil {
+			err = brakeSecrets(WithSecretsAllowed(ctx, in.AllowSecrets), sourceEdits(ts))
+		}
 	case strings.TrimSpace(in.Patch) != "":
 		ts, err = s.fromPatch(WithSecretsAllowed(ctx, in.AllowSecrets), p, base, in.Patch)
 	case len(in.Files) > 0:
@@ -544,6 +550,9 @@ func (s *Service) Prepare(ctx context.Context, p store.Project, in Input) ([]Cha
 		}
 		changes = append(changes, c)
 	}
+	if len(changes) == 0 && in.Applying {
+		return nil, 0, fail("El parche no cambia nada respecto a @%d.", base)
+	}
 	if len(changes) == 0 {
 		return nil, 0, fail("La propuesta no cambia nada respecto a @%d.", base)
 	}
@@ -557,7 +566,11 @@ func (s *Service) Prepare(ctx context.Context, p store.Project, in Input) ([]Cha
 	for _, t := range ts {
 		loaded += len(t.base)
 	}
-	if err := s.checkPaths(ctx, p.JigdProject, base, changes, loaded); err != nil {
+	lead := "No se puede proponer."
+	if in.Applying {
+		lead = "No se puede aplicar el parche."
+	}
+	if err := s.refusePaths(ctx, lead, p.JigdProject, base, changes, loaded); err != nil {
 		return nil, 0, err
 	}
 	return changes, base, nil
@@ -616,6 +629,15 @@ func (s *Service) fromPatch(ctx context.Context, p store.Project, base uint64, p
 	var out []target
 	var edits []SecretEdit
 	var read budget
+	leaves := map[string]bool{} // lo que el parche quita o mueve: su sitio queda libre
+	for _, fp := range fps {
+		switch fp.Op {
+		case "delete":
+			leaves[norm.NFC.String(fp.Path)] = true
+		case "rename":
+			leaves[norm.NFC.String(fp.OldPath)] = true
+		}
+	}
 	for _, fp := range fps {
 		fp.Path, fp.OldPath = norm.NFC.String(fp.Path), norm.NFC.String(fp.OldPath)
 		if fp.Binary {
@@ -644,6 +666,11 @@ func (s *Service) fromPatch(ctx context.Context, p store.Project, base uint64, p
 			if !exists {
 				return nil, badField(campoerr.Dato{Field: "patch", Expected: "un parche contra el tronco actual"}, "El parche borra %s, que no existe en @%d. Haz el parche contra el tronco actual.", fp.Path, base)
 			}
+			if fp.Hunks != "" { // como git: solo se borra lo que el parche dice que había
+				if left, err := udiff.Apply(string(cur), fp.Hunks); err != nil || left != "" {
+					return nil, badField(campoerr.Dato{Field: "patch", Expected: "un parche contra el tronco actual"}, "El parche borra %s, pero en @%d no tiene lo que el parche dice. Rehaz el parche contra el tronco actual.", fp.Path, base)
+				}
+			}
 			t.op = "delete"
 		default:
 			if !exists {
@@ -658,9 +685,18 @@ func (s *Service) fromPatch(ctx context.Context, p store.Project, base uint64, p
 			t.op, t.next = "modify", []byte(next)
 			// El freno sobre las líneas del parche no ve que cambia el cuerpo de una clave: hace falta el archivo de antes.
 			if !udiff.BlockedName(fp.Path) { // a esos los rechaza checkPaths, con su porqué
-				edits = append(edits, SecretEdit{fp.Path, cur, t.next})
+				edits = append(edits, SecretEdit{Path: fp.Path, Old: cur, New: t.next})
 			}
 			if fp.Op == "rename" {
+				if fp.OldPath != fp.Path && !leaves[fp.Path] {
+					_, _, taken, err := s.readHolding(ctx, len(patch)+read.held, p.JigdProject, base, fp.Path)
+					if err != nil {
+						return nil, err
+					}
+					if taken {
+						return nil, badField(campoerr.Dato{Field: "patch", Expected: "un parche contra el tronco actual"}, "El parche mueve %s a %s, que ya existe en @%d.", fp.OldPath, fp.Path, base)
+					}
+				}
 				t.op, t.oldPath = "rename", fp.OldPath
 			}
 		}
@@ -677,6 +713,9 @@ func (s *Service) fromPatch(ctx context.Context, p store.Project, base uint64, p
 	}
 	return out, nil
 }
+
+// Content es el archivo entero como quedaría (nil si se borra); solo en lo que devuelve Prepare.
+func (c Change) Content() []byte { return c.content }
 
 // ---------- crear, actualizar ----------
 
@@ -886,6 +925,10 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 		}
 		in.contributors = append(in.contributors, authors...)
 	}
+	// La primera contribución espera aquí, ya comprobada y con su diff calculado (retenidas.go).
+	if err := s.holdProposal(ctx, p, u, in, title, base, changes); err != nil {
+		return Proposal{}, err
+	}
 	open := s.openCap(ctx, p, u)
 	pay := payerOf(p, u)
 	limited, err := s.limitedRun(ctx, p)
@@ -934,7 +977,11 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 		if err := noteContributors(ctx, q, row.ID, u, in.contributors); err != nil {
 			return err
 		}
-		return s.insertRevision(ctx, q, row, 1, base, u.Handle, "Primera versión", changes, pay, !who.member, limited, revSource(p, in.Source))
+		if err := s.insertRevision(ctx, q, row, 1, base, u.Handle, "Primera versión", changes, pay, !who.member, limited, revSource(p, in.Source)); err != nil {
+			return err
+		}
+		// Si sale de la cola, su fila se cierra en esta misma transacción: no se abre dos veces.
+		return s.conv.MarkReleased(ctx, strconv.Itoa(n))
 	}))
 	if err != nil {
 		return Proposal{}, err
@@ -1794,8 +1841,59 @@ func (s *Service) announced(ctx context.Context, sub conv.Subject) bool {
 	return false
 }
 
-// MarkReady saca una propuesta del borrador: queda lista para revisión y avisa a quienes aprueban.
+// draftByPerson dice si el borrador de la #number lo puso una persona, o no consta quién, y quién fue (vacío si no consta): es lo
+// último que la dejó en borrador. Lo que una persona frenó así no lo suelta un agente (MarkReady); al repartir, las partes lo
+// conservan (`by_person`, `held_by`).
+func (s *Service) draftByPerson(ctx context.Context, p store.Project, number int) (string, bool, error) {
+	events, err := s.q.ListEvents(ctx, store.ListEventsParams{ProjectID: p.ID, SubjectKind: "proposal", SubjectKey: fmt.Sprint(number)})
+	if err != nil {
+		return "", false, err
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		switch events[i].Kind {
+		case "proposal_drafted":
+			var d struct {
+				ByPerson bool   `json:"by_person"`
+				HeldBy   string `json:"held_by"`
+			}
+			if err := json.Unmarshal(events[i].Data, &d); err != nil {
+				return "", false, err
+			}
+			if d.ByPerson {
+				return d.HeldBy, true, nil
+			}
+			if events[i].ActorKind != "agent" {
+				return events[i].ActorName, true, nil
+			}
+			return "", false, nil
+		case "proposal_ready":
+			return "", true, nil
+		}
+	}
+	return "", true, nil
+}
+
+// MarkReady saca una propuesta del borrador: queda lista para revisión y avisa a quienes aprueban. Un agente solo saca de
+// borrador lo que dejó así un agente: la regla vale para todas las rutas.
 func (s *Service) MarkReady(ctx context.Context, p store.Project, u store.User, number int) error {
+	if agentID(ctx, u) != uuid.Nil {
+		cur, err := s.Get(ctx, p, number)
+		if err != nil {
+			return err
+		}
+		if cur.Draft {
+			who, held, err := s.draftByPerson(ctx, p, number)
+			if err != nil {
+				return err // ante la duda, sigue en borrador
+			}
+			if held && who == "" {
+				return forbid("No consta quién dejó en borrador la #%d: que alguien con permiso la marque lista. No se cambió nada.", number)
+			}
+			if held {
+				return forbid("#%d la dejó en borrador @%s: que esa persona, o alguien con permiso, la marque lista. No se cambió nada.", number, who)
+			}
+		}
+	}
 	row, err := s.q.SetProposalDraft(ctx, store.SetProposalDraftParams{ProjectID: p.ID, Number: int32(number), Draft: false})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fail("La propuesta #%d no es un borrador.", number)

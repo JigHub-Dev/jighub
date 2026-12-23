@@ -1,6 +1,7 @@
 package web
 
 import (
+	"jighub/internal/web/vistas/vcodigo"
 	"strings"
 	"testing"
 )
@@ -22,7 +23,7 @@ func TestPeekDeUnArchivoDeEjecucion(t *testing.T) {
 	if vm, _ = peekFile([]byte(`<testsuite><testcase name="a"/></testsuite>`), 40); vm.Report == nil || vm.Report.Tests != 1 {
 		t.Errorf("junit: %+v", vm)
 	}
-	if !canPeek("captura.PNG", 5<<20) || !canPeek("todo.zip", 10) || canPeek("programa.exe", 10) || canPeek("enorme.log", 2<<20) {
+	if !vcodigo.CanPeek("captura.PNG", 5<<20) || !vcodigo.CanPeek("todo.zip", 10) || vcodigo.CanPeek("programa.exe", 10) || vcodigo.CanPeek("enorme.log", 2<<20) {
 		t.Error("canPeek")
 	}
 }
@@ -38,7 +39,7 @@ func TestPeekDeInformes(t *testing.T) {
 	if vm.Coverage == nil || vm.Coverage.Total != 2 || vm.Coverage.Covered != 1 || vm.Text == "" {
 		t.Errorf("cobertura: %+v", vm.Coverage)
 	}
-	if got := coveragePercent(1, 3); got != "33,3 %" {
+	if got := vcodigo.CoveragePercent(1, 3); got != "33,3 %" {
 		t.Error(got)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/hechos"
+	"jighub/internal/politica"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -42,7 +43,8 @@ func allPublic(rows []string) bool {
 	return len(rows) > 0 && !slices.ContainsFunc(rows, func(v string) bool { return v != authz.VisPublic })
 }
 
-// JigPublic dice si jig debe tener público ese proyecto según lo que dicen hoy todas las filas que lo registran.
+// JigPublic dice si, según las filas que hoy registran ese proyecto, todas lo quieren público en jig (el interruptor de la
+// instalación va aparte: politica.PublicReads).
 func (s *Service) JigPublic(ctx context.Context, jigdProject string) (bool, error) {
 	rows, err := s.q.ListJigdProjectVisibility(rls.Maintenance(ctx, "visibilidad: jig tiene un solo interruptor para todo el que registró el proyecto"), jigdProject)
 	return allPublic(rows), err
@@ -61,7 +63,8 @@ func (s *Service) verifyBeforeOpening(ctx context.Context, jigdProject string) (
 	return true, nil
 }
 
-// ApplyVisibility escribe en jig lo que jighub dice de un proyecto de jig; es lo único que lo abre allí. Si lo registran varias
+// ApplyVisibility escribe en jig lo que jighub dice de un proyecto de jig; es lo único que lo abre allí, y solo con el
+// interruptor de «clonar sin cuenta» encendido (lecturas.go). Si lo registran varias
 // organizaciones, solo es público cuando lo es en todas. Devuelve lo último que mandó. Si otra escritura del mismo proyecto está
 // en marcha, la espera. Un cierre que jig no confirma queda pendiente. No se llama con una transacción abierta.
 func (s *Service) ApplyVisibility(ctx context.Context, actor, jigdProject string) (public bool, err error) {
@@ -109,10 +112,15 @@ func (s *Service) writeVisibility(ctx context.Context, actor, jigdProject string
 		if rows, err = s.q.ListJigdProjectVisibility(ctx, jigdProject); err != nil {
 			return
 		}
-		if doubt && allPublic(rows) {
+		// Se lee con el turno tomado: un interruptor apagado entretanto no se pisa.
+		var reads bool
+		if reads, err = politica.PublicReads(ctx, s.q); err != nil {
+			return
+		}
+		if doubt && reads && allPublic(rows) {
 			return // no hay nada que cerrar, y abrir no se abre sin comprobar: jig se deja como está
 		}
-		public = verified && allPublic(rows)
+		public = reads && verified && allPublic(rows)
 		sent, open = true, open || public
 		if err = s.sinkPublic(ctx, actor, jigdProject, public); err != nil {
 			return
@@ -121,7 +129,10 @@ func (s *Service) writeVisibility(ctx context.Context, actor, jigdProject string
 		if rows, err = s.q.ListJigdProjectVisibility(ctx, jigdProject); err != nil {
 			return
 		}
-		if public == (verified && allPublic(rows)) {
+		if reads, err = politica.PublicReads(ctx, s.q); err != nil {
+			return
+		}
+		if public == (reads && verified && allPublic(rows)) {
 			err = s.q.DeletePendingClose(ctx, store.DeletePendingCloseParams{JigdProject: jigdProject, Version: seen})
 			return
 		}

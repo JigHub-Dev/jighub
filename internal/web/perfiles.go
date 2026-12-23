@@ -5,10 +5,10 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -17,115 +17,12 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
-// PersonRef es una persona o un agente en una lista (seguidores, miembros, agentes de una organización).
-type PersonRef struct {
-	Handle      string
-	DisplayName string
-	Kind        string // person | agent
-	Href        string
-	Note        string
-	Status      StatusVM // estado de la cuenta, si lo puso (personas y agentes)
-}
-
-func personRef(handle, name, kind string) PersonRef {
-	return PersonRef{Handle: handle, DisplayName: name, Kind: kind, Href: "/u/" + handle}
-}
-
-// ResponsibleVM es a nombre de quién actúa un agente.
-type ResponsibleVM struct {
-	Name   string
-	Href   string
-	Kind   string // person | org
-	Handle string
-}
-
-// WorkVM es un trabajo reciente: los lands de una tarea de un proyecto, agrupados.
-type WorkVM struct {
-	Project  string
-	Href     string
-	Task     string
-	Motive   string
-	Lands    int
-	Kept     int
-	Reverted int
-	At       time.Time
-	Agents   []string
-	TxHref   string
-}
-
-// UseVM es un proyecto donde trabaja la cuenta.
-type UseVM struct {
-	Title string
-	Href  string
-	Lands int
-	Kept  int
-	At    time.Time
-}
-
-// PublicProfileVM es el dato del perfil de una persona o de un agente.
-type PublicProfileVM struct {
-	Page
-	Who         store.User
-	IsAgent     bool
-	Self        bool
-	CanManage   bool // el responsable o quien administra: ajustes del perfil
-	OrgBound    bool // para quien lo administra: el agente responde por una organización privada y no puede tener perfil público
-	Responsible *ResponsibleVM
-	Tab         string
-
-	// Hechos públicos
-	Stats     community.PersonStats
-	GreenPct  int
-	HasGreen  bool
-	Merged    int // propuestas unidas, solo de proyectos que quien mira puede ver
-	Models    []community.ModelUse
-	Declared  string
-	Projects  []UseVM
-	Work      []WorkVM
-	Agents    []PersonRef
-	Orgs      []PersonRef
-	ProjectsN int
-
-	// Social
-	Followers   int
-	Following   int
-	Follows     bool // quien mira ya la sigue
-	CanFollow   bool
-	BlockedByMe bool
-	CanBlock    bool
-	Starred     []CardVM
-	People      []PersonRef   // pestaña de seguidores o seguidos
-	Topics      []string      // temas seguidos: solo se cargan para su dueño
-	AgentFilter AgentFilterVM // chip «Ocultar agentes» en esas pestañas (agentes_filtro.go)
-
-	PhotoHash      string
-	CanUploadPhoto bool   // JIGHUB_FOTO_SUBIDA
-	HasDesign      bool   // tiene un diseño propio publicado (diseno.go)
-	Joined         string // «diciembre de 2026»
-	EditHref       string // dónde se edita; vacío si quien mira no puede
-	Fragments      int    // fragmentos públicos
-	Cal            *CalendarVM
-	ProjectCards   []CardVM
-	StarsCount     int
-	Todo           []TodoVM // lo que le falta a la cuenta propia
-
-	Intro   ProfileIntroVM // README y fijados
-	Sponsor *SponsorBoxVM  // botón y lista de patrocinio simulado (patrocinio.go)
-	Logros  []LogroVM      // insignias de logros (logros.go)
-	Credits []CreditLine   // ayuda reconocida a mano (reconocidas.go)
-
-	// Perfil completo (perfil_completo.go)
-	Status   StatusVM
-	Links    []LinkVM
-	Lists    []ListRowVM
-	FeedHref string // feed Atom público; vacío si el perfil no es público
-
-	// Interno: solo para la propia cuenta y quien administra.
-	ShowRep bool
-	Rep     community.Rep
-	Quotas  community.Quotas
+func personRef(handle, name, kind string) vbase.PersonRef {
+	return vbase.PersonRef{Handle: handle, DisplayName: name, Kind: kind, Href: "/u/" + handle}
 }
 
 // canSeeProfile decide quién ve un perfil (community.CanSeeProfile, la misma regla que la API).
@@ -175,10 +72,10 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
-	vm := PublicProfileVM{Who: who, IsAgent: who.Kind == "agent", Tab: r.URL.Query().Get("pestana"), AgentFilter: agentFilterOf(r)}
-	vm.Page = s.liteUser(w, r, up, "", who.DisplayName, Crumb{Label: "Personas", Href: "/buscar?tipo=personas"}, Crumb{Label: who.Handle})
+	vm := vbase.PublicProfileVM{Who: who, IsAgent: who.Kind == "agent", Tab: r.URL.Query().Get("pestana"), AgentFilter: agentFilterOf(r)}
+	vm.Page = s.liteUser(w, r, up, "", who.DisplayName, vbase.Crumb{Label: "Personas", Href: "/buscar?tipo=personas"}, vbase.Crumb{Label: who.Handle})
 	if vm.IsAgent {
-		vm.Page.Crumbs[0] = Crumb{Label: "Agentes", Href: "/buscar?tipo=personas"}
+		vm.Page.Crumbs[0] = vbase.Crumb{Label: "Agentes", Href: "/buscar?tipo=personas"}
 	}
 	vm.Self = up != nil && up.ID == who.ID
 	projects, ids := s.visibleProjects(ctx, up)
@@ -202,6 +99,9 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 		vm.CanFollow = !vm.Self && community.Root(*up) != community.Root(who)
 		vm.CanBlock = vm.CanFollow
 		vm.Follows, _ = s.q.IsFollowingUser(ctx, store.IsFollowingUserParams{FollowerID: up.ID, FolloweeUserID: &who.ID})
+		if !vm.Self {
+			vm.FollowsMe, _ = s.q.IsFollowingUser(ctx, store.IsFollowingUserParams{FollowerID: who.ID, FolloweeUserID: &up.ID})
+		}
 		if vm.CanBlock {
 			bl, _ := s.q.ListUserBlocks(ctx, community.Root(*up))
 			for _, b := range bl {
@@ -251,7 +151,13 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 		vm.EditHref = s.agentHref(ctx, who)
 	}
 	s.profileIdentity(ctx, &vm, up, who, fam, ids)
-	s.profileStars(ctx, &vm, who, ids)
+	if vm.Tab == "destacados" {
+		if vm.StarText = strings.TrimSpace(r.URL.Query().Get("q")); len([]rune(vm.StarText)) > 80 {
+			vm.StarText = string([]rune(vm.StarText)[:80])
+		}
+	}
+	page, _ := strconv.Atoi(r.URL.Query().Get("pagina"))
+	s.profileStars(ctx, &vm, who, ids, page)
 	vm.ProjectCards = s.cardsInOrder(ctx, s.profileProjects(ctx, who, handles, projects, ids))
 	if vm.Self && s.com != nil { // los temas que sigue no se publican
 		vm.Topics, _ = s.com.FollowedTopics(ctx, who.ID)
@@ -274,7 +180,7 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 	}
 	vm.Logros = s.logrosOf(ctx, who, fam, projects, ids)
 	// «Cuenta desde» repite «Se unió en», que ya está arriba.
-	vm.Logros = slices.DeleteFunc(vm.Logros, func(l LogroVM) bool { return l.Key == "cuenta-desde" })
+	vm.Logros = slices.DeleteFunc(vm.Logros, func(l vbase.LogroVM) bool { return l.Key == "cuenta-desde" })
 	if vm.AgentFilter.On && (vm.Tab == "seguidores" || vm.Tab == "siguiendo") {
 		vm.People = dropAgents(vm.People)
 	}
@@ -282,7 +188,7 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 	if vm.Tab == "resumen" {
 		desc := strings.TrimSpace(who.Bio)
 		if desc == "" {
-			desc = who.DisplayName + " en jighub: " + countLabel(vm.Stats.Kept, "land sigue", "lands siguen") + " en el tronco, en " + countLabel(vm.ProjectsN, "proyecto público", "proyectos públicos") + "."
+			desc = who.DisplayName + " en jighub: " + vbase.CountLabel(vm.Stats.Kept, "land sigue", "lands siguen") + " en el tronco, en " + vbase.CountLabel(vm.ProjectsN, "proyecto público", "proyectos públicos") + "."
 			if vm.HasGreen {
 				desc += " " + strconv.Itoa(vm.GreenPct) + " % en verde."
 			}
@@ -290,14 +196,14 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 		vm.Meta = s.metaProfile(up, who, desc, vm.Stats.Kept)
 	}
 	if designed && vm.Tab == "resumen" {
-		s.render(w, r, http.StatusOK, designedProfilePage(vm))
+		s.render(w, r, http.StatusOK, vbase.DesignedProfilePage(vm))
 		return
 	}
-	s.render(w, r, http.StatusOK, publicProfilePage(vm))
+	s.render(w, r, http.StatusOK, vcomunidad.PublicProfilePage(vm))
 }
 
 // profileIdentity llena lo de la columna de identidad, que sale en todas las pestañas.
-func (s *Server) profileIdentity(ctx context.Context, vm *PublicProfileVM, up *store.User, who store.User, fam []store.User, ids []uuid.UUID) {
+func (s *Server) profileIdentity(ctx context.Context, vm *vbase.PublicProfileVM, up *store.User, who store.User, fam []store.User, ids []uuid.UUID) {
 	vm.Sponsor = s.sponsorBoxFor(ctx, who)
 	if vm.IsAgent {
 		vm.Models, _ = s.com.Models(ctx, who.Handle, ids)
@@ -317,13 +223,13 @@ func (s *Server) profileIdentity(ctx context.Context, vm *PublicProfileVM, up *s
 	if ms, err := s.q.ListOrgsOnProfile(ctx, who.ID); err == nil {
 		for _, m := range ms {
 			if vm.Self || s.orgShown(ctx, store.Organization{ID: m.ID}, up) {
-				vm.Orgs = append(vm.Orgs, PersonRef{Handle: m.Slug, DisplayName: m.Name, Kind: "org", Href: "/" + m.Slug})
+				vm.Orgs = append(vm.Orgs, vbase.PersonRef{Handle: m.Slug, DisplayName: m.Name, Kind: "org", Href: "/" + m.Slug})
 			}
 		}
 	}
 }
 
-func (s *Server) profileSummary(ctx context.Context, vm *PublicProfileVM, who store.User, fam []store.User, handles []string, ids []uuid.UUID, byID map[uuid.UUID]store.Project) {
+func (s *Server) profileSummary(ctx context.Context, vm *vbase.PublicProfileVM, who store.User, fam []store.User, handles []string, ids []uuid.UUID, byID map[uuid.UUID]store.Project) {
 	vm.Stats, _ = s.com.Stats(ctx, handles, ids)
 	vm.GreenPct, vm.HasGreen = vm.Stats.GreenPct()
 	vm.ProjectsN = vm.Stats.Projects
@@ -347,14 +253,22 @@ func (s *Server) profileSummary(ctx context.Context, vm *PublicProfileVM, who st
 		p := byID[wk.ProjectID]
 		o := orgOf(p.OrgID)
 		base := "/" + o.Slug + "/" + p.Slug
-		vm.Work = append(vm.Work, WorkVM{Project: ui.FullName(o.Slug, p.Slug), Href: base, Task: wk.Task, Motive: wk.Motive, Lands: wk.Lands, Kept: wk.Kept, Reverted: wk.Reverted,
+		vm.Work = append(vm.Work, vbase.WorkVM{Project: ui.FullName(o.Slug, p.Slug), Href: base, Task: wk.Task, Motive: wk.Motive, Lands: wk.Lands, Kept: wk.Kept, Reverted: wk.Reverted,
 			At: wk.Last, Agents: wk.Agents, TxHref: base + "/cambio/" + strconv.FormatInt(wk.LastTx, 10)})
 	}
 	vm.Cal = s.profileCalendar(ctx, fam, handles, ids)
 }
 
-func (s *Server) profileStars(ctx context.Context, vm *PublicProfileVM, who store.User, visible []uuid.UUID) {
-	starred, _ := s.q.ListStarredProjectIDs(ctx, store.ListStarredProjectIDsParams{UserID: who.ID, Limit: 60})
+// starPageSize son los destacados por página del perfil; starScanMax, los que se miran de una cuenta.
+const (
+	starPageSize = 30
+	starScanMax  = 1000
+)
+
+// profileStars pone en el perfil los destacados que quien mira puede ver: StarsCount los cuenta todos y Starred trae la
+// página pedida de los que casan con StarText.
+func (s *Server) profileStars(ctx context.Context, vm *vbase.PublicProfileVM, who store.User, visible []uuid.UUID, page int) {
+	starred, _ := s.q.ListStarredProjectIDs(ctx, store.ListStarredProjectIDsParams{UserID: who.ID, Limit: starScanMax})
 	ok := map[uuid.UUID]bool{}
 	for _, id := range visible {
 		ok[id] = true
@@ -365,11 +279,34 @@ func (s *Server) profileStars(ctx context.Context, vm *PublicProfileVM, who stor
 			ids = append(ids, id)
 		}
 	}
-	cards, _ := s.com.CardsOf(ctx, ids)
-	vm.Starred, vm.StarsCount = cardVMs(cards), len(cards)
+	vm.StarsCount = len(ids)
+	found, err := s.com.SearchAmong(ctx, ids, vm.StarText)
+	if err != nil {
+		slog.WarnContext(ctx, "no se pudo buscar entre los destacados", "cuenta", who.Handle, "error", err)
+		return
+	}
+	page = min(max(page, 1), 1+(max(len(found), 1)-1)/starPageSize)
+	from := (page - 1) * starPageSize
+	href := func(p int) string {
+		v := url.Values{"pestana": {"destacados"}}
+		if vm.StarText != "" {
+			v.Set("q", vm.StarText)
+		}
+		if p > 1 {
+			v.Set("pagina", strconv.Itoa(p))
+		}
+		return "/u/" + who.Handle + "?" + v.Encode()
+	}
+	if page > 1 {
+		vm.StarPrev = href(page - 1)
+	}
+	if from+starPageSize < len(found) {
+		vm.StarNext = href(page + 1)
+	}
+	vm.Starred = s.cardsInOrder(ctx, found[from:min(from+starPageSize, len(found))])
 }
 
-func (s *Server) profilePeople(ctx context.Context, vm *PublicProfileVM, who store.User) {
+func (s *Server) profilePeople(ctx context.Context, vm *vbase.PublicProfileVM, who store.User) {
 	list := s.com.Following
 	if vm.Tab == "seguidores" {
 		list = s.com.Followers
@@ -381,18 +318,18 @@ func (s *Server) profilePeople(ctx context.Context, vm *PublicProfileVM, who sto
 	}
 	for _, e := range entries {
 		if e.Kind == "org" {
-			vm.People = append(vm.People, PersonRef{Handle: e.Handle, DisplayName: e.DisplayName, Kind: "org", Href: "/" + e.Handle})
+			vm.People = append(vm.People, vbase.PersonRef{Handle: e.Handle, DisplayName: e.DisplayName, Kind: "org", Href: "/" + e.Handle})
 			continue
 		}
 		vm.People = append(vm.People, personRef(e.Handle, e.DisplayName, e.Kind))
 	}
 }
 
-func (s *Server) responsibleOf(ctx context.Context, a store.User) *ResponsibleVM {
+func (s *Server) responsibleOf(ctx context.Context, a store.User) *vbase.ResponsibleVM {
 	switch {
 	case a.ResponsibleUserID != nil:
 		if u, err := s.q.GetUser(ctx, *a.ResponsibleUserID); err == nil {
-			rv := &ResponsibleVM{Name: u.DisplayName, Kind: "person", Handle: u.Handle}
+			rv := &vbase.ResponsibleVM{Name: u.DisplayName, Kind: "person", Handle: u.Handle}
 			if !u.ProfileHidden {
 				rv.Href = "/u/" + u.Handle
 			}
@@ -400,10 +337,10 @@ func (s *Server) responsibleOf(ctx context.Context, a store.User) *ResponsibleVM
 		}
 	case a.ResponsibleOrgID != nil:
 		if o, err := s.q.GetOrg(ctx, *a.ResponsibleOrgID); err == nil {
-			return &ResponsibleVM{Name: o.Name, Kind: "org", Handle: o.Slug, Href: "/" + o.Slug}
+			return &vbase.ResponsibleVM{Name: o.Name, Kind: "org", Handle: o.Slug, Href: "/" + o.Slug}
 		}
 	}
-	return &ResponsibleVM{Name: "responsable desconocido", Kind: "person"}
+	return &vbase.ResponsibleVM{Name: "responsable desconocido", Kind: "person"}
 }
 
 // ---------- acciones sobre un perfil ----------
@@ -543,47 +480,6 @@ func (s *Server) profileFlagsPost(w http.ResponseWriter, r *http.Request, u stor
 
 // ---------- organización ----------
 
-// OrgProfileVM es el perfil público de una organización.
-type OrgProfileVM struct {
-	Page
-	FeedHref       string // canal de actividad pública (canales.go); vacío si no lo hay
-	Org            store.Organization
-	Projects       []CardVM
-	Members        []PersonRef // personas y agentes de la organización, en una sola lista
-	HasAgents      bool        // hay algún agente que el filtro pueda ocultar
-	Followers      int
-	Follows        bool
-	LoggedIn       bool
-	IsMember       bool
-	Intro          ProfileIntroVM
-	Links          []community.Link // enlaces de la organización, además de su sitio (org_pagina.go)
-	Contact        community.OrgContact
-	Verified       string         // dominio verificado que cubre el sitio
-	Image          string         // dirección de su imagen; vacía, las iniciales (org_imagen.go)
-	Search         OrgSearchVM    // buscar y ordenar entre sus proyectos
-	Releases       []OrgReleaseVM // últimas versiones de sus proyectos
-	ForMembers     string         // HTML del texto que solo ven los miembros
-	Listing        *OrgListingVM  // solo para miembros: si salen en la lista
-	Topics         []string       // temas más repetidos en sus proyectos
-	Preview        bool           // un miembro mirando la página como alguien de fuera
-	PreviewHref    string         // el enlace para hacerlo
-	Lists          []ListRowVM    // listas de la organización (perfil_completo.go)
-	ListsHref      string         // gestionar las listas, para quien dirige la organización
-	Collections    []CollectionVM // colecciones que cura la organización (colecciones.go)
-	Sponsor        *SponsorBoxVM  // botón y lista de patrocinio simulado (patrocinio.go)
-	SponsorManage  string         // enlace a gestionar la página, para quien administra
-	AgentFilter    AgentFilterVM  // chip «Ocultar agentes»: quita los agentes de la lista de miembros
-	NewProjectHref string         // crear un proyecto aquí, para quien puede
-	DesignHref     string         // diseñar la página, para los dueños (diseno_org.go)
-	DesignSee      string         // volver al diseño propio, para quien eligió la página normal
-	MoreProjects   bool           // quien mira ve proyectos que el diseño no puede enseñar
-
-	Discussions *OrgDiscussionsVM // nil si quien mira no ve discusiones aquí (org_discusiones.go)
-	// AllDiscussions: algún proyecto que quien mira puede leer tiene las discusiones encendidas (org_discusiones_todas.go).
-	AllDiscussions string
-	Announcements  bool // quien mira la sigue y pidió el aviso de sus anuncios
-}
-
 func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	viewer, logged := s.currentUser(r)
@@ -603,7 +499,7 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	vm := OrgProfileVM{Org: org, LoggedIn: logged, AgentFilter: agentFilterOf(r)}
+	vm := vbase.OrgProfileVM{Org: org, LoggedIn: logged, AgentFilter: agentFilterOf(r)}
 	if up != nil {
 		if _, err := s.q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: up.ID}); err == nil {
 			vm.IsMember = true
@@ -631,7 +527,7 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
-	vm.Page = s.liteUser(w, r, seen, "", org.Name, Crumb{Label: "Organizaciones"}, Crumb{Label: org.Name})
+	vm.Page = s.liteUser(w, r, seen, "", org.Name, vbase.Crumb{Label: "Organizaciones"}, vbase.Crumb{Label: org.Name})
 	if s.orgShown(ctx, org, nil) && s.announceFeeds(ctx) {
 		vm.FeedHref = "/orgs/" + org.Slug + "/actividad.atom"
 	}
@@ -639,6 +535,11 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 	vm.Projects = cardVMs(cards)
 	s.markHelpWanted(ctx, up, cards, vm.Projects)
 	vm.Releases = s.orgReleases(ctx, cards)
+	if langs, err := s.com.LanguagesAmong(ctx, ids); err != nil {
+		slog.WarnContext(ctx, "no se pudieron leer los lenguajes de la organización", "org", org.Slug, "error", err)
+	} else {
+		vm.Languages = langs
+	}
 	canEdit := up != nil && s.authz.Can(ctx, authz.ActorOf(*up), authz.OrgSettings, authz.OrgRes(org.ID))
 	vm.Intro = s.orgIntro(ctx, up, org, canEdit)
 	vm.ForMembers = s.orgMemberIntro(ctx, up, org)
@@ -675,7 +576,7 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	vm.Members = s.orgPeople(ctx, org)
-	vm.HasAgents = hasAgent(vm.Members)
+	vm.HasAgents = vbase.HasAgent(vm.Members)
 	listed := false
 	for _, p := range pub {
 		listed = listed || p.Listed
@@ -711,20 +612,20 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 	if !vm.Preview && s.orgHasDesign(ctx, org) && s.orgDesignSeen(ctx, org, up) {
 		if s.wantsDesignAt(w, r, orgDesignCookie, "/") {
 			vm.MoreProjects = org.Private || len(vm.Projects) > len(pub)
-			s.render(w, r, http.StatusOK, designedOrgPage(vm))
+			s.render(w, r, http.StatusOK, vbase.DesignedOrgPage(vm))
 			return
 		}
 		vm.DesignSee = "/" + org.Slug + "?normal=0"
 	}
 	vm.Topics = orgTopics(vm.Projects)
 	vm.Projects, vm.Search = searchOrgCards(vm.Projects, r.URL.Query())
-	s.render(w, r, http.StatusOK, orgProfilePage(vm))
+	s.render(w, r, http.StatusOK, vcomunidad.OrgProfilePage(vm))
 }
 
 // orgPeople son los miembros y los agentes que la página de una organización enseña (community.OrgPeople).
-func (s *Server) orgPeople(ctx context.Context, org store.Organization) []PersonRef {
+func (s *Server) orgPeople(ctx context.Context, org store.Organization) []vbase.PersonRef {
 	people, _ := s.com.OrgPeople(ctx, org.ID, 40)
-	var out []PersonRef
+	var out []vbase.PersonRef
 	for _, p := range people {
 		ref := personRef(p.Handle, p.Name, p.Kind)
 		if p.Role != authz.RoleNone {
@@ -737,33 +638,18 @@ func (s *Server) orgPeople(ctx context.Context, org store.Organization) []Person
 
 // ---------- bloqueos: Ajustes → Bloqueados ----------
 
-// BlockedVM es la lista de cuentas que una persona bloqueó.
-type BlockedVM struct {
-	Page
-	Rows []BlockedRow
-}
-
-// BlockedRow es una cuenta bloqueada.
-type BlockedRow struct {
-	ID     string
-	Handle string
-	Name   string
-	Kind   string
-	At     time.Time
-}
-
 func (s *Server) acctBlocked(w http.ResponseWriter, r *http.Request) {
 	s.needUser(func(w http.ResponseWriter, r *http.Request, u store.User) {
-		vm := BlockedVM{Page: s.pageFor(w, r, u, "Bloqueados", "ajustes", Crumb{Label: "Ajustes"}, Crumb{Label: "Bloqueados"})}
+		vm := vcomunidad.BlockedVM{Page: s.pageFor(w, r, u, "Bloqueados", "ajustes", vbase.Crumb{Label: "Ajustes"}, vbase.Crumb{Label: "Bloqueados"})}
 		rows, err := s.q.ListUserBlocks(r.Context(), community.Root(u))
 		if err != nil {
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus bloqueos", err.Error())
 			return
 		}
 		for _, b := range rows {
-			vm.Rows = append(vm.Rows, BlockedRow{ID: b.ID.String(), Handle: b.Handle, Name: b.DisplayName, Kind: b.Kind, At: b.CreatedAt.Time})
+			vm.Rows = append(vm.Rows, vcomunidad.BlockedRow{ID: b.ID.String(), Handle: b.Handle, Name: b.DisplayName, Kind: b.Kind, At: b.CreatedAt.Time})
 		}
-		s.render(w, r, http.StatusOK, blockedPage(vm))
+		s.render(w, r, http.StatusOK, vcomunidad.BlockedPage(vm))
 	})(w, r)
 }
 

@@ -11,42 +11,12 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 // Propuestas entre proyectos: `/propuestas` junta lo que espera a la persona (las abiertas de los proyectos donde puede unir) y
 // lo que ella propuso, con la misma regla de quién ve qué que /issues (authz.VisibleProjects).
-
-const (
-	propTabReview = "revisar"
-	propTabMine   = "mias"
-	propTabAll    = "todas"
-)
-
-// PropGlobalVM es el dato de `/propuestas`.
-type PropGlobalVM struct {
-	Page     Page
-	Tab      string
-	State    string // open | merged | closed (en «por revisar», siempre open)
-	Items    []proposals.AcrossItem
-	Projects map[uuid.UUID]ProjectRef
-	N, Pages int // la página que se ve y cuántas hay
-	Total    int
-	Asked    map[proposals.ProposalRef]bool   // las que te pidieron revisar y no has comentado
-	Auto     map[uuid.UUID]bool               // las que esperan para unirse solas («Unir cuando pase»)
-	Marks    map[uuid.UUID]proposals.ListMark // cómo van las comprobaciones de las abiertas
-	Refs     map[uuid.UUID]templ.Component    // referencias automáticas de cada título
-}
-
-func propGlobalHref(tab, state string, page int) string {
-	h := "/propuestas?ver=" + tab
-	if tab != propTabReview && state != proposals.StateOpen {
-		h += "&estado=" + state
-	}
-	if page > 1 {
-		h += "&pagina=" + strconv.Itoa(page)
-	}
-	return h
-}
 
 // maxPropGlobalPage acota el salto de una página escrita a mano en la dirección.
 const maxPropGlobalPage = 10_000
@@ -64,29 +34,29 @@ func (s *Server) propGlobal(w http.ResponseWriter, r *http.Request, u store.User
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus proyectos", err.Error())
 		return
 	}
-	refs := map[uuid.UUID]ProjectRef{}
+	refs := map[uuid.UUID]vbase.ProjectRef{}
 	ids := make([]uuid.UUID, 0, len(visible))
 	for _, p := range visible {
 		org, ok := orgs[p.OrgID]
 		if !ok {
 			continue
 		}
-		refs[p.ID] = ProjectRef{Org: org, Project: p}
+		refs[p.ID] = vbase.ProjectRef{Org: org, Project: p}
 		ids = append(ids, p.ID)
 	}
 
-	vm := PropGlobalVM{Tab: r.URL.Query().Get("ver"), State: r.URL.Query().Get("estado"), Projects: refs}
-	if vm.Tab != propTabMine && vm.Tab != propTabAll {
-		vm.Tab = propTabReview
+	vm := vrevision.PropGlobalVM{Tab: r.URL.Query().Get("ver"), State: r.URL.Query().Get("estado"), Projects: refs}
+	if vm.Tab != vrevision.PropTabMine && vm.Tab != vrevision.PropTabAll {
+		vm.Tab = vrevision.PropTabReview
 	}
-	if vm.Tab == propTabReview || (vm.State != proposals.StateMerged && vm.State != proposals.StateClosed) {
+	if vm.Tab == vrevision.PropTabReview || (vm.State != proposals.StateMerged && vm.State != proposals.StateClosed) {
 		vm.State = proposals.StateOpen
 	}
 	vm.N, _ = strconv.Atoi(r.URL.Query().Get("pagina"))
 	vm.N = min(max(vm.N, 1), maxPropGlobalPage)
 
-	f := proposals.AcrossFilter{Projects: ids, State: vm.State, Me: u.ID, Page: vm.N, Mine: vm.Tab == propTabMine}
-	if vm.Tab == propTabReview {
+	f := proposals.AcrossFilter{Projects: ids, State: vm.State, Me: u.ID, Page: vm.N, Mine: vm.Tab == vrevision.PropTabMine}
+	if vm.Tab == vrevision.PropTabReview {
 		f.ToReview = true
 		if f.Projects, err = s.reviewable(ctx, u, refs, ids); err != nil {
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las propuestas", err.Error())
@@ -113,12 +83,12 @@ func (s *Server) propGlobal(w http.ResponseWriter, r *http.Request, u store.User
 		vm.Refs[it.Proposal.ID] = lists.beside(refs[it.Project].Project, it.Proposal.Title)
 	}
 	vm.Pages = (vm.Total + proposals.PerPage - 1) / proposals.PerPage
-	vm.Page = s.liteUser(w, r, &u, "mis-propuestas", "Propuestas", Crumb{Label: "Propuestas"})
-	s.render(w, r, http.StatusOK, propGlobalView(vm))
+	vm.Page = s.liteUser(w, r, &u, "mis-propuestas", "Propuestas", vbase.Crumb{Label: "Propuestas"})
+	s.render(w, r, http.StatusOK, vrevision.PropGlobalView(vm))
 }
 
 // reviewable son los proyectos con algo pendiente donde la persona puede unir. Un proyecto archivado no une nada.
-func (s *Server) reviewable(ctx context.Context, u store.User, refs map[uuid.UUID]ProjectRef, ids []uuid.UUID) ([]uuid.UUID, error) {
+func (s *Server) reviewable(ctx context.Context, u store.User, refs map[uuid.UUID]vbase.ProjectRef, ids []uuid.UUID) ([]uuid.UUID, error) {
 	pending, err := s.props.AwaitingReview(ctx, ids, u.ID)
 	if err != nil {
 		return nil, err

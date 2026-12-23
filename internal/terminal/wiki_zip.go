@@ -122,7 +122,7 @@ func (p *peticion) paginaImportar() error {
 		More int      `json:"more"`
 	}
 	return pintarRespuesta(p, datos, func(r informe) {
-		p.di("Páginas nuevas: %d. Ya estaban (no se tocaron): %d. Imágenes nuevas: %d.", r.Created, r.Existing, r.Images)
+		p.di("Páginas nuevas: %d. Ya estaban (no se tocaron): %d. Imágenes y archivos nuevos: %d.", r.Created, r.Existing, r.Images)
 		for _, s := range r.Skipped {
 			p.di("No entró: %s", partes(linea(s.Title), linea(s.Why)))
 		}

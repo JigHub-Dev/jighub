@@ -1,0 +1,62 @@
+package vadmin
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// quarantineSection es la parte de «Borrados restaurados» de lo que está apartado (cuarentena.go).
+templ QuarantineSection(rows []QuarantineRow) {
+	if len(rows) > 0 {
+		<section class="seccion" aria-labelledby="bq-t">
+			<h2 id="bq-t">Eliminado que ha vuelto</h2>
+			<p>Está apartado, sin borrar. Las cuentas no entran. Marca lo demás que quieras eliminar otra vez.</p>
+			<form method="post" action={ templ.SafeURL(QuarantinePath) }>
+				<ul class="filas" role="list">
+					for _, q := range rows {
+						<li class="fila">
+							<label class="fila-id">
+								if !q.Account {
+									<input type="checkbox" name="linea" value={ q.Line }/>
+								}
+								@quarantineRowText(q)
+							</label>
+						</li>
+					}
+				</ul>
+				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Eliminar lo marcado", Type: "submit"})
+			</form>
+		</section>
+	}
+}
+
+templ quarantineRowText(q QuarantineRow) {
+	<span>
+		<b class="mono">{ q.Where }</b>
+		<small>{ q.What } · eliminado el { vbase.FechaHora(q.At) }</small>
+	</span>
+}
+
+templ QuarantineConfirmPage(pg vbase.Page, rows []QuarantineRow) {
+	@ui.Shell(vbase.ShellProps(ctx, pg, "")) {
+		<div class="pagina admin">
+			@vbase.AdminHeader("borrados", "Borrados restaurados", "Lo que se había eliminado y un respaldo restaurado trajo de vuelta.")
+			<p><b>¿Eliminar definitivamente esto? No se puede deshacer.</b></p>
+			<form method="post" action={ templ.SafeURL(QuarantinePath) }>
+				<input type="hidden" name="confirmar" value="si"/>
+				<ul class="filas" role="list">
+					for _, q := range rows {
+						<li class="fila">
+							<input type="hidden" name="linea" value={ q.Line }/>
+							<div class="fila-id">
+								@quarantineRowText(q)
+							</div>
+						</li>
+					}
+				</ul>
+				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Eliminar definitivamente", Type: "submit"})
+				@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: vbase.RestoredPath})
+			</form>
+		</div>
+	}
+}

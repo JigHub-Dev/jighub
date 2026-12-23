@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -13,10 +15,14 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/auth"
 	"jighub/internal/novedad"
+
+	"github.com/jackc/pgx/v5"
+	"jighub/internal/politica"
 	"jighub/internal/quota"
-	"jighub/internal/salud"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Administración de la instalación (`/admin`): solo para el administrador de la instalación (adminOnly). Las lecturas y los
@@ -25,6 +31,7 @@ import (
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		g.HandleFunc("GET /admin", s.adminOnly(s.adminHome))
+		g.HandleFunc("POST /admin/lecturas", s.adminOnly(s.fresh(s.adminPublicReads)))
 		g.HandleFunc("POST /admin/claves/rotar", s.adminOnly(s.adminRotateKeys))
 		g.HandleFunc("GET /admin/cuentas", s.adminOnly(s.adminAccounts))
 		g.HandleFunc("POST /admin/cuentas/{handle}/desactivar", s.adminOnly(s.adminDisable(true)))
@@ -36,45 +43,15 @@ func init() {
 	})
 }
 
-// AdminHomeVM es el panel de la instalación.
-type AdminHomeVM struct {
-	Page
-	Ov             accounts.InstanceOverview
-	Mode, Version  string
-	Signup         string // JIGHUB_SIGNUP, explicado (adminSignup)
-	DBOK, JigdOK   bool
-	DBMs, JigdMs   int64
-	KeyAge, KeyMax string
-	KeyOld, HasKey bool
-	OAuthReg       OAuthRegVM
-	Copies         AdminCopiesVM
-	Update         AdminUpdateVM
-	Install        *InstallNotice // lo que falta por configurar; nil: nada, o se ocultó
-	Unapplied      string         // recuento de lo anotado como eliminado y sin aplicar a esta base (purgados.go)
-	Health         []salud.Senal  // comprobaciones de la instalación (internal/salud)
-	Channels       []string       // por dónde llegan los avisos; vacío: nadie los recibe
-}
-
-// AdminCopiesVM son las copias de proyectos borrados que jig guarda y que no paga nadie (espacio/copias.go).
-type AdminCopiesVM struct {
-	Rows  []AdminCopy
-	More  int    // las que no caben en la lista
-	Total string // lo que ocupan todas
-	Error bool   // jig no contestó
-}
-
-// AdminCopy es una de esas copias.
-type AdminCopy struct{ Project, Size, Until string }
-
 const adminCopiesShown = 50
 
-func (s *Server) unclaimedCopies(ctx context.Context) (vm AdminCopiesVM) {
+func (s *Server) unclaimedCopies(ctx context.Context) (vm vadmin.AdminCopiesVM) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	copies, _, err := s.space.UnclaimedCopies(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "administración: no se pudo preguntar por las copias", "error", err)
-		return AdminCopiesVM{Error: true}
+		return vadmin.AdminCopiesVM{Error: true}
 	}
 	var total int64
 	for i, c := range copies {
@@ -83,7 +60,7 @@ func (s *Server) unclaimedCopies(ctx context.Context) (vm AdminCopiesVM) {
 			vm.More++
 			continue
 		}
-		row := AdminCopy{Project: c.Project, Size: quota.Size(c.Bytes), Until: "no caduca"}
+		row := vadmin.AdminCopy{Project: c.Project, Size: quota.Size(c.Bytes), Until: "no caduca"}
 		if c.ExpiresMs != nil {
 			row.Until = "hasta el " + fechaLarga(time.UnixMilli(*c.ExpiresMs))
 		}
@@ -93,8 +70,8 @@ func (s *Server) unclaimedCopies(ctx context.Context) (vm AdminCopiesVM) {
 	return vm
 }
 
-func (s *Server) adminPage(w http.ResponseWriter, r *http.Request, u store.User, title, crumb string) Page {
-	return s.pageFor(w, r, u, title+" · Administración", "admin", Crumb{Label: "Administración", Href: "/admin"}, Crumb{Label: crumb})
+func (s *Server) adminPage(w http.ResponseWriter, r *http.Request, u store.User, title, crumb string) vbase.Page {
+	return s.pageFor(w, r, u, title+" · Administración", "admin", vbase.Crumb{Label: "Administración", Href: "/admin"}, vbase.Crumb{Label: crumb})
 }
 
 func (s *Server) adminFail(w http.ResponseWriter, r *http.Request, err error) {
@@ -116,8 +93,9 @@ func (s *Server) adminHome(w http.ResponseWriter, r *http.Request, u store.User,
 		s.adminFail(w, r, err)
 		return
 	}
-	vm := AdminHomeVM{Page: s.adminPage(w, r, u, "Panel", "Panel"), Ov: ov, Mode: string(s.cfg.Mode), Signup: adminSignup(s.signupPolicy(r.Context())), Version: Version, KeyMax: durationEs(tokens.KeyMaxAge)}
+	vm := vadmin.AdminHomeVM{Page: s.adminPage(w, r, u, "Panel", "Panel"), Ov: ov, Mode: string(s.cfg.Mode), Signup: adminSignup(s.signupPolicy(r.Context())), Version: Version, KeyMax: durationEs(tokens.KeyMaxAge)}
 	vm.DBOK, vm.DBMs, vm.JigdOK, vm.JigdMs = s.pingBackends(r.Context())
+	vm.Reads = s.adminReads(r.Context())
 	vm.Install = installNotice(r, s.installSteps(r.Context(), u, ov.Projects, ov.Persons, vm.JigdOK))
 	vm.OAuthReg = s.oauthRegistrationVM(r.Context())
 	vm.Copies = s.unclaimedCopies(r.Context())
@@ -134,26 +112,19 @@ func (s *Server) adminHome(w http.ResponseWriter, r *http.Request, u store.User,
 	if v, err := s.q.GetInstanceSetting(r.Context(), unappliedKey); err == nil {
 		_, vm.Unapplied, _ = strings.Cut(v, " ")
 	}
-	s.render(w, r, http.StatusOK, adminHomePage(vm))
+	s.render(w, r, http.StatusOK, vadmin.AdminHomePage(vm))
 }
 
-// AdminUpdateVM es el aviso de versión nueva; On es false sin JIGHUB_UPDATE_CHECK_URL.
-type AdminUpdateVM struct {
-	On, Error, Newer bool
-	Version, Notes   string
-	Age              string // desde la última consulta que salió bien
-}
-
-func (s *Server) publishedVersion(ctx context.Context) AdminUpdateVM {
+func (s *Server) publishedVersion(ctx context.Context) vadmin.AdminUpdateVM {
 	if s.cfg.UpdateCheckURL == "" {
-		return AdminUpdateVM{}
+		return vadmin.AdminUpdateVM{}
 	}
 	st, err := novedad.Read(ctx, s.pool)
 	if err != nil {
 		slog.Warn("admin: no se pudo leer la versión publicada", "error", err)
-		return AdminUpdateVM{On: true, Error: true}
+		return vadmin.AdminUpdateVM{On: true, Error: true}
 	}
-	vm := AdminUpdateVM{On: true, Version: st.Version, Notes: st.Notes, Newer: novedad.Newer(Version, st.Version)}
+	vm := vadmin.AdminUpdateVM{On: true, Version: st.Version, Notes: st.Notes, Newer: novedad.Newer(Version, st.Version)}
 	if !st.Checked.IsZero() {
 		vm.Age = durationEs(time.Since(st.Checked))
 	}
@@ -169,13 +140,6 @@ func (s *Server) pingBackends(ctx context.Context) (dbOK bool, dbMs int64, jigdO
 	t = time.Now()
 	jigdOK, jigdMs = s.jd.Call(ctx, "ping", nil, nil) == nil, time.Since(t).Milliseconds()
 	return
-}
-
-func adminChannels(channels []string) string {
-	if len(channels) == 0 {
-		return "Nadie recibe estos avisos: configura el correo saliente o JIGHUB_ALERT_WEBHOOK_URL."
-	}
-	return "Cuando algo sigue mal, el aviso llega por: " + strings.Join(channels, ", ") + "."
 }
 
 func durationEs(d time.Duration) string {
@@ -197,27 +161,44 @@ func (s *Server) adminRotateKeys(w http.ResponseWriter, r *http.Request, u store
 	s.finish(w, r, "/admin", err, "Clave de firma nueva publicada: se firma con ella dentro de 10 minutos. La anterior sigue publicada 24 horas para que jigd valide lo que ya firmó.")
 }
 
+// adminReads lee cómo está el interruptor. Sin poder leerlo se muestra apagado y sin poder encenderlo.
+func (s *Server) adminReads(ctx context.Context) (vm vadmin.AdminReadsVM) {
+	v, err := s.q.GetInstanceSetting(ctx, politica.SettingPublicReads)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return vadmin.AdminReadsVM{Blocked: "No se pudo leer el ajuste. Recarga en unos segundos."}
+	}
+	vm.On = v == "true"
+	switch limits, err := politica.Read(ctx, s.q); {
+	case err != nil:
+		vm.Blocked = "No se pudieron leer las reglas de la instalación. Recarga en unos segundos."
+	case limits.PrivateMode:
+		vm.Blocked = "La instalación está en modo privado: sin cuenta no se ve nada."
+	case limits.MaxVisibility != politica.Public:
+		vm.Blocked = "La instalación no permite proyectos públicos."
+	}
+	return vm
+}
+
+func (s *Server) adminPublicReads(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	if !s.formOrFail(w, r) {
+		return
+	}
+	on := r.PostFormValue("lecturas") == "encender"
+	pending, err := s.accounts.SetPublicReads(r.Context(), c, on)
+	msg := "Apagado: jig ya no deja leer sin cuenta."
+	if on {
+		msg = "Encendido. Falta aplicarlo en el servidor: ejecuta «jighub-servidor.sh lecturas aplicar»."
+	}
+	if pending > 0 {
+		msg = fmt.Sprintf("Guardado. jig no confirmó %d proyecto(s); se reintenta solo en unos segundos.", pending)
+		if on {
+			msg += " Falta además «jighub-servidor.sh lecturas aplicar» en el servidor."
+		}
+	}
+	s.finish(w, r, "/admin", err, msg)
+}
+
 // ---- cuentas ----
-
-// AdminAccountRow es una cuenta en la lista de administración.
-type AdminAccountRow struct {
-	Handle, Name, Kind     string
-	Disabled, Admin, Self  bool
-	Orgs, Sessions, Tokens int
-	Created                time.Time
-}
-
-// AdminAccountsVM es la lista de cuentas.
-type AdminAccountsVM struct {
-	Page
-	Rows           []AdminAccountRow
-	Q, Kind, State string
-	Recent         bool   // solo las altas de las últimas 24 h
-	Return         string // dirección a la que vuelven los formularios (esta misma lista con sus filtros)
-	Prev, Next     string
-	Active         bool
-	MailOn         bool // hay correo saliente
-}
 
 func adminAccountQuery(q, kind, state string, recent bool, page int) string {
 	v := url.Values{}
@@ -240,7 +221,7 @@ func adminAccountQuery(q, kind, state string, recent bool, page int) string {
 
 func (s *Server) adminAccounts(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	q := r.URL.Query()
-	form := AdminAccountsVM{Q: strings.TrimSpace(q.Get("q")), Kind: q.Get("tipo"), State: q.Get("estado"), Recent: q.Get("alta") == "24h"}
+	form := vadmin.AdminAccountsVM{Q: strings.TrimSpace(q.Get("q")), Kind: q.Get("tipo"), State: q.Get("estado"), Recent: q.Get("alta") == "24h"}
 	page, _ := strconv.Atoi(q.Get("pagina"))
 	if page < 0 {
 		page = 0
@@ -269,12 +250,12 @@ func (s *Server) adminAccounts(w http.ResponseWriter, r *http.Request, u store.U
 	if more {
 		vm.Next = adminAccountQuery(form.Q, form.Kind, form.State, form.Recent, page+1)
 	}
-	vm.MailOn = s.vivo.mail
+	vm.MailOn = s.vivo.Mail
 	for _, a := range rows {
-		vm.Rows = append(vm.Rows, AdminAccountRow{Handle: a.Handle, Name: a.DisplayName, Kind: a.Kind, Disabled: a.DisabledAt.Valid, Admin: a.IsInstanceAdmin,
+		vm.Rows = append(vm.Rows, vadmin.AdminAccountRow{Handle: a.Handle, Name: a.DisplayName, Kind: a.Kind, Disabled: a.DisabledAt.Valid, Admin: a.IsInstanceAdmin,
 			Self: a.ID == u.ID, Orgs: int(a.Orgs), Sessions: int(a.Sessions), Tokens: int(a.Tokens), Created: a.CreatedAt.Time})
 	}
-	s.render(w, r, http.StatusOK, adminAccountsPage(vm))
+	s.render(w, r, http.StatusOK, vadmin.AdminAccountsPage(vm))
 }
 
 // adminBackTo valida a dónde vuelve un formulario: solo la lista de cuentas.
@@ -331,22 +312,13 @@ func (s *Server) adminSetEmail(w http.ResponseWriter, r *http.Request, u store.U
 	default:
 		msg = "Dirección de avisos de @" + t.Handle + " cambiada. La anterior, la nueva y la de su cuenta reciben un aviso."
 	}
-	if err == nil && changed && !s.vivo.mail {
+	if err == nil && changed && !s.vivo.Mail {
 		msg += " Sin correo saliente, los avisos quedan en «Para mirar» y en la cola."
 	}
 	s.finish(w, r, adminBackTo(r), err, msg)
 }
 
 // ---- organizaciones ----
-
-// AdminOrgsVM es la lista de organizaciones.
-type AdminOrgsVM struct {
-	Page
-	Rows []store.AdminListOrgsRow
-	Q    string
-	// Ownerless deja solo las que no tienen ningún dueño activo.
-	Ownerless bool
-}
 
 func (s *Server) adminOrgs(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -359,21 +331,7 @@ func (s *Server) adminOrgs(w http.ResponseWriter, r *http.Request, u store.User,
 	if ownerless {
 		rows = slices.DeleteFunc(rows, func(o store.AdminListOrgsRow) bool { return o.Owners != "" })
 	}
-	s.render(w, r, http.StatusOK, adminOrgsPage(AdminOrgsVM{Page: s.adminPage(w, r, u, "Organizaciones", "Organizaciones"), Rows: rows, Q: q, Ownerless: ownerless}))
-}
-
-// AdminOrgVM es una organización con todos sus miembros.
-type AdminOrgVM struct {
-	Page
-	Org     store.Organization
-	Members []store.ListOrgMembersRow
-	// Planes (solo en la nube): el actual y los que se pueden asignar.
-	Plans       []AuditOption
-	Plan, InUse string
-	// Networks son las redes desde las que se usa lo suyo (redes.go); ninguna, sin límite.
-	Networks []string
-	// Space es lo que ocupa contra su tope (admin_orgs.go).
-	Space AdminOrgSpace
+	s.render(w, r, http.StatusOK, vadmin.AdminOrgsPage(vadmin.AdminOrgsVM{Page: s.adminPage(w, r, u, "Organizaciones", "Organizaciones"), Rows: rows, Q: q, Ownerless: ownerless}))
 }
 
 func (s *Server) adminOrg(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -382,8 +340,8 @@ func (s *Server) adminOrg(w http.ResponseWriter, r *http.Request, u store.User, 
 		s.adminFail(w, r, err)
 		return
 	}
-	pg := s.pageFor(w, r, u, org.Name+" · Administración", "admin", Crumb{Label: "Administración", Href: "/admin"}, Crumb{Label: "Organizaciones", Href: "/admin/organizaciones"}, Crumb{Label: org.Name})
-	vm := AdminOrgVM{Page: pg, Org: org, Members: members}
+	pg := s.pageFor(w, r, u, org.Name+" · Administración", "admin", vbase.Crumb{Label: "Administración", Href: "/admin"}, vbase.Crumb{Label: "Organizaciones", Href: "/admin/organizaciones"}, vbase.Crumb{Label: org.Name})
+	vm := vadmin.AdminOrgVM{Page: pg, Org: org, Members: members}
 	if vm.Networks, err = accounts.NetworksOfOrg(r.Context(), s.q, org); err != nil {
 		s.adminFail(w, r, err)
 		return
@@ -397,10 +355,10 @@ func (s *Server) adminOrg(w http.ResponseWriter, r *http.Request, u store.User, 
 		}
 		vm.Plan, vm.InUse = sum.Plan.Key, sum.Plan.Name
 		for _, p := range plans {
-			vm.Plans = append(vm.Plans, AuditOption{p.Key, p.Name})
+			vm.Plans = append(vm.Plans, vbase.AuditOption{Value: p.Key, Label: p.Name})
 		}
 	}
-	s.render(w, r, http.StatusOK, adminOrgPage(vm))
+	s.render(w, r, http.StatusOK, vadmin.AdminOrgPage(vm))
 }
 
 // adminSignup explica JIGHUB_SIGNUP como .env.example y docs/CUENTAS-Y-PERMISOS.md. Un valor desconocido cuenta como cerrado.

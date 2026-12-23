@@ -10,7 +10,7 @@ import (
 // Dos filas de pestañas con el mismo view-transition-name cancelan la transición de la página. La principal es la de
 // `ui.Tabs`; cualquier otra escrita a mano es secundaria (`tabs-sub`), con su propio nombre.
 func TestLasFilasSecundariasDePestanasTienenNombrePropio(t *testing.T) {
-	files, err := filepath.Glob("*.templ")
+	files, err := filepath.Glob("vistas/*/*.templ")
 	if err != nil || len(files) == 0 {
 		t.Fatal(err)
 	}

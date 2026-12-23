@@ -19,7 +19,7 @@ type StallAlertArgs struct{}
 func (StallAlertArgs) Kind() string { return "stall_alerts" }
 
 // InsertOpts implementa river.JobArgsWithInsertOpts.
-func (StallAlertArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCare) }
+func (StallAlertArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCommon) }
 
 type stallAlertWorker struct {
 	periodicDefaults[StallAlertArgs]

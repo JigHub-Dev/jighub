@@ -15,13 +15,16 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/checks"
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/deployments"
 	"jighub/internal/index"
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 	"jighub/internal/proposals"
+	"jighub/internal/resumenrev"
 	"jighub/internal/review"
 	"jighub/internal/store"
 	"jighub/internal/trunks"
@@ -58,6 +61,7 @@ func (a *API) SetTools(t Tools) {
 	a.handle("DELETE "+b+"/changes/{tx}/format-only", a.need(a.changeFormatOnly(false)))
 	a.handle("GET "+b+"/changes/{tx}/comments", a.any(a.changeComments))
 	a.handle("POST "+b+"/changes/{tx}/comments", a.need(a.changeComment))
+	a.handle("GET "+b+"/changes/{tx}/comments/{id}", a.any(a.changeCommentGet))                    // comentarios_leer.go
 	a.handle("PATCH "+b+"/changes/{tx}/comments/{id}", a.need(a.changeCommentEdit))                // comentarios_editar.go
 	a.handle("DELETE "+b+"/changes/{tx}/comments/{id}", a.need(a.changeCommentDelete))             // comentarios_borrar.go
 	a.handle("PUT "+b+"/changes/{tx}/comments/{id}/resolved", a.need(a.changeThreadResolve(true))) // propuestas_hilos.go
@@ -250,10 +254,12 @@ type changeJSON struct {
 	// Paths y PathsTotal van solo con ?paths=true en la lista (cambios_archivos.go).
 	Paths      []touchedPathJSON `json:"paths,omitempty"`
 	PathsTotal int               `json:"paths_total,omitempty"`
+	// Area solo va con ?missing_in: program | tests | docs (cambios_sin_llevar.go). Sin ella, todavía no se sabe.
+	Area string `json:"area,omitempty"`
 }
 
 func (a *API) changeView(base string, r store.TrunkIndex) changeJSON {
-	j := changeJSON{Tx: uint64(r.Tx), Parent: uint64(r.Parent), Kind: r.Kind, Agent: r.Agent, Model: r.Model, Human: r.Human, Motive: r.Motive, Task: r.Task,
+	j := changeJSON{Tx: uint64(r.Tx), Parent: uint64(r.Parent), Kind: r.Kind, Agent: r.Agent, Model: r.Model, Human: mensaje.SinCorreosP(r.Human), Motive: mensaje.Titulo(r.Motive), Task: mensaje.SinCorreos(r.Task),
 		Files: int(r.Files), HasNotes: r.HasNotes, URL: base + "/cambio/" + strconv.FormatInt(r.Tx, 10), Labels: []labelJSON{}, Review: "sin-revisar"}
 	if r.OfTx != nil {
 		v := uint64(*r.OfTx)
@@ -469,6 +475,18 @@ func (a *API) changeList(w http.ResponseWriter, r *http.Request, c caller) {
 			labelled[tx] = true
 		}
 	}
+	area := q.Get("area") // cambios_sin_llevar.go
+	if area != "" {
+		if !slices.Contains(resumenrev.Areas, area) {
+			failChoice(w, http.StatusUnprocessableEntity, "invalid", "area", resumenrev.Areas)
+			return
+		}
+		if q.Get("missing_in") == "" {
+			failDetails(w, http.StatusUnprocessableEntity, "invalid", "`area` va con `missing_in`.", campoerr.Dato{Field: "area", Expected: "junto a missing_in"})
+			return
+		}
+	}
+	var areas map[uint64]string
 	if v := q.Get("missing_in"); v != "" { // cambios_sin_llevar.go
 		missing, good := a.missingTxs(w, ctx, p, v)
 		if !good {
@@ -476,6 +494,9 @@ func (a *API) changeList(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		if narrowed {
 			missing = slices.DeleteFunc(missing, func(tx int64) bool { return !labelled[tx] })
+		}
+		if areas, missing, good = a.missingAreas(w, ctx, p, missing, area); !good {
+			return
 		}
 		txs, labelled, narrowed = missing, make(map[int64]bool, len(missing)), true
 		for _, tx := range missing {
@@ -545,7 +566,9 @@ func (a *API) changeList(w http.ResponseWriter, r *http.Request, c caller) {
 	pg := Page[changeJSON]{Data: []changeJSON{}}
 	base := a.base(org, p)
 	for _, rec := range rows {
-		pg.Data = append(pg.Data, a.changeView(base, rec))
+		view := a.changeView(base, rec)
+		view.Area = areas[view.Tx]
+		pg.Data = append(pg.Data, view)
 	}
 	if resume > 0 {
 		enc := encodeCursor(strconv.FormatInt(resume, 10))
@@ -741,6 +764,11 @@ func (a *API) changeGet(w http.ResponseWriter, r *http.Request, c caller) {
 	out.ServerSaw.Zones = rawOrNil(s.Zones)
 	if a.member(r.Context(), c, p) { // quién aprobó es de los miembros
 		out.ServerSaw.ApprovedBy = rawOrNil(s.ApprovedBy)
+	} else { // y los correos que traiga el mensaje, también
+		out.Human = mensaje.SinCorreosP(out.Human)
+		out.Motive, out.Task = mensaje.SinCorreos(out.Motive), mensaje.SinCorreos(out.Task)
+		out.AgentSays.Motive, out.AgentSays.Task = mensaje.SinCorreos(out.AgentSays.Motive), mensaje.SinCorreos(out.AgentSays.Task)
+		out.AgentSays.Notes = mensaje.SinCorreos(out.AgentSays.Notes)
 	}
 	// `show` lista como mucho 1000 archivos: pasado eso hay que pedirlos todos.
 	files, total := show.Changes, max(show.Files, len(show.Changes))
@@ -899,6 +927,12 @@ func (a *API) changeDiff(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	if path == "" && !stat && !a.more(w, diffPeak(d), weight) {
 		return
+	}
+	if !stat && a.t.JD != nil {
+		text := a.symbolService().HunkContext(r.Context(), p, tx)
+		for i := range d.Files {
+			d.Files[i].Diff = text(d.Files[i])
+		}
 	}
 	out := diffView(d, stat)
 	trim.apply(&out)

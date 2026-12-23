@@ -204,7 +204,7 @@ function Campo({ valor, setValor, placeholder, etiqueta, enviar, cancelar, foco,
         onInput={(e) => setValor(e.currentTarget.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) (e.preventDefault(), enviar())
-          else if (e.key === 'Escape' && cancelar) (e.stopPropagation(), cancelar())
+          else if (e.key === 'Escape' && cancelar && !(e.isComposing || e.keyCode === 229)) (e.stopPropagation(), cancelar())
         }} />
     </>
   )
@@ -716,7 +716,7 @@ export function PanelRevision({ com, base, tx }) {
   const envio = () => (estado === 'concern' && !texto.trim() ? setErr('Explica el reparo: qué ves y qué esperabas.') : accion('enviar', { state: estado, body: texto }))
   const descarta = async () => (await pregunta(`¿Descartar ${n === 1 ? 'el comentario pendiente' : `los ${n} comentarios pendientes`}? No se puede deshacer.`, { aceptar: 'Descartar', peligro: true })) && accion('descartar', {})
   return (
-    <section class="lote" ref={seccion} aria-label="Tu revisión" onKeyDown={(e) => { if (e.key === 'Escape' && abre) (e.stopPropagation(), cierra()) }}>
+    <section class="lote" ref={seccion} aria-label="Tu revisión" onKeyDown={(e) => { if (e.key === 'Escape' && abre && !(e.isComposing || e.keyCode === 229)) (e.stopPropagation(), cierra()) }}>
       <p class="lote-cuenta" role="status"><I n="circle-dashed" iconos={com.iconos} /><b>Tu revisión:</b> {n === 1 ? '1 comentario pendiente' : `${n} comentarios pendientes`}</p>
       {abre && (
         <div class="lote-form">

@@ -21,11 +21,11 @@ func TestRealIP(t *testing.T) {
 	// El proxy declarado es 172.18.0.1 (y ::1 en la misma máquina); 10.0.0.0/8 es la red de la oficina, no un proxy.
 	declared := proxies("172.18.0.1/32", "::1/128", "192.0.2.10/32")
 	cases := []struct {
-		name   string
-		remote string
-		hdr    map[string][]string
-		header string
-		want   string
+		name    string
+		Remote  string `json:"-"`
+		hdr     map[string][]string
+		HeaderV string `json:"-"`
+		want    string
 	}{
 		{"directo, sin cabeceras", "203.0.113.9:5000", nil, "", "203.0.113.9"},
 		{"directo desde internet que falsifica X-Forwarded-For", "203.0.113.9:5000", map[string][]string{"X-Forwarded-For": {"1.1.1.1"}}, "", "203.0.113.9"},
@@ -54,13 +54,13 @@ func TestRealIP(t *testing.T) {
 		{"X-Forwarded-For como cabecera configurada salta los proxies", "172.18.0.1:4000", map[string][]string{"X-Forwarded-For": {"198.51.100.7, 192.0.2.10"}}, "X-Forwarded-For", "198.51.100.7"},
 	}
 	for _, c := range cases {
-		r := req("GET", "/", c.remote, nil)
+		r := req("GET", "/", c.Remote, nil)
 		for k, vals := range c.hdr {
 			for _, v := range vals {
 				r.Header.Add(k, v)
 			}
 		}
-		if got := realIP(r, declared, c.header); got != c.want {
+		if got := realIP(r, declared, c.HeaderV); got != c.want {
 			t.Errorf("%s: %q, esperaba %q", c.name, got, c.want)
 		}
 	}

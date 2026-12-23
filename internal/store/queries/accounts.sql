@@ -89,7 +89,8 @@ ORDER BY o.id FOR NO KEY UPDATE;
 SELECT (
       (SELECT count(*) FROM org_members m WHERE m.org_id = sqlc.arg(org_id)::uuid AND m.user_id = ANY(sqlc.arg(ids)::uuid[]))
     + (SELECT count(*) FROM team_members t WHERE t.org_id = sqlc.arg(org_id)::uuid AND t.user_id = ANY(sqlc.arg(ids)::uuid[]))
-    + (SELECT count(*) FROM project_roles r WHERE r.org_id = sqlc.arg(org_id)::uuid AND r.user_id = ANY(sqlc.arg(ids)::uuid[]))
+    + (SELECT count(*) FROM project_roles r WHERE r.org_id = sqlc.arg(org_id)::uuid AND r.user_id = ANY(sqlc.arg(ids)::uuid[])
+           AND NOT (sqlc.arg(keep_roles)::boolean AND r.user_id = sqlc.arg(user_id)::uuid))
     + (SELECT count(*) FROM runners w WHERE w.org_id = sqlc.arg(org_id)::uuid AND w.owner_user_id = sqlc.arg(user_id)::uuid AND w.revoked_at IS NULL)
     + (SELECT count(*) FROM org_invitations i WHERE i.org_id = sqlc.arg(org_id)::uuid AND i.created_by = sqlc.arg(user_id)::uuid AND i.used_at IS NULL AND i.revoked_at IS NULL)
     + (SELECT count(*) FROM scim_tokens s WHERE s.org_id = sqlc.arg(org_id)::uuid AND s.created_by = sqlc.arg(user_id)::uuid AND s.revoked_at IS NULL)

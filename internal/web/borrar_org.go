@@ -9,6 +9,8 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
@@ -16,13 +18,7 @@ func init() {
 		g.HandleFunc("GET /orgs/{org}/borrar", s.acct(s.orgDeletion))
 		g.HandleFunc("POST /orgs/{org}/borrar", s.acct(s.fresh(s.orgDeletePost)))
 	})
-	auditLabels[audit.OrgDeleted] = "Borró la organización"
-}
-
-// OrgDeletionVM es la página de borrar la organización. Left es lo que hoy lo impide.
-type OrgDeletionVM struct {
-	OrgVM
-	Left []string
+	vbase.AuditLabels[audit.OrgDeleted] = "Borró la organización"
 }
 
 func (s *Server) orgDeletion(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -39,7 +35,7 @@ func (s *Server) orgDeletion(w http.ResponseWriter, r *http.Request, u store.Use
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos cargar la página", "Es un fallo nuestro; mira el registro del servidor.")
 		return
 	}
-	s.render(w, r, http.StatusOK, orgDeletionPage(OrgDeletionVM{OrgVM: s.orgBase(w, r, u, c, org, role, "nombre", "Borrar"), Left: left}))
+	s.render(w, r, http.StatusOK, vcuentas.OrgDeletionPage(vcuentas.OrgDeletionVM{OrgVM: s.orgBase(w, r, u, c, org, role, "nombre", "Borrar"), Left: left}))
 }
 
 func (s *Server) orgDeletePost(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

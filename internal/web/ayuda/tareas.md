@@ -157,7 +157,7 @@ Sin `paths`, casi cualquier cambio vuelve a pedir la aprobación. Declara las ca
 
 La lista de ejecuciones (desde **Tareas**) se acota por tarea, estado, cómo salió, quién la lanzó y `@N`; también con `jh tarea ejecuciones org/proyecto --tarea T --estado failed --quien ana --cambio @12`. `--salio auto` deja las que salieron solas.
 
-Una persona que administra el proyecto borra una ejecución terminada, con su registro y sus archivos, desde su página, con `jh tarea borrar org/proyecto <id>` o con `DELETE …/task-runs/{id}`. No vuelve.
+Una persona que administra el proyecto borra una ejecución terminada, con su registro y sus archivos, desde su página, con `jh tarea borrar org/proyecto <id> --confirmar` o con `DELETE …/task-runs/{id}?confirm=true`. No vuelve.
 
 En un proyecto **público** cada tarea tiene una insignia para el README, en `/organización/proyecto/insignia/tarea/NOMBRE.svg`: el nombre de la tarea y cómo acabó la última ejecución que llegó a un resultado (bien, falló, caducó o se perdió), y nada más: ni el `@N`, ni quién la lanzó, ni nada del registro. Cancelar no cuenta. En un proyecto que no es público, o para una tarea que `jig.toml` no declara, no existe.
 

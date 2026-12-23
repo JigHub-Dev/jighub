@@ -392,7 +392,7 @@ func (s *Service) copyReviews(ctx context.Context, c accounts.Caller, want revie
 
 // sameRule dice si dos automatizaciones hacen lo mismo cuando lo mismo.
 func sameRule(a, b automations.Rule) bool {
-	return a.Trigger == b.Trigger && a.Action == b.Action && a.Days == b.Days && a.Board == b.Board && a.Field == b.Field && a.Option == b.Option &&
+	return a.Trigger == b.Trigger && a.Action == b.Action && a.Days == b.Days && a.Priority == b.Priority && a.Board == b.Board && a.Field == b.Field && a.Option == b.Option &&
 		strings.EqualFold(a.Label, b.Label) && strings.EqualFold(a.AddLabel, b.AddLabel)
 }
 
@@ -447,6 +447,9 @@ func (s *Service) copyAutomations(ctx context.Context, c accounts.Caller, org st
 			continue
 		}
 		in := automations.Input{Trigger: r.Trigger, Action: r.Action, Label: r.Label, Days: r.Days, Board: r.Board, Field: r.Field, Option: r.Option, AddLabel: r.AddLabel}
+		if r.Action == automations.ActionQueue {
+			in.Priority = issues.PriorityLabel(r.Priority)
+		}
 		// El ensayo pasa por las mismas comprobaciones que crearla, salvo que falte una etiqueta que todavía no se ha copiado.
 		if !apply && !pending {
 			if _, err := s.Automation.Preview(ctx, c.Actor, cp, in); err != nil {

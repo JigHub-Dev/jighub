@@ -18,18 +18,15 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/labels"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
-
-// publicProject dice si la página es de un proyecto público: lo único que ofrece insignias y feeds sin cuenta.
-func publicProject(p Page) bool {
-	return p.Proj != nil && p.Proj.Project.Visibility == authz.VisPublic
-}
 
 // writeAtom manda un feed. La etiqueta es la huella de lo que se manda, y quien guarda una copia (lector o caché de por medio)
 // tiene que preguntar siempre: lo que se ocultó, se borró o pasó a privado no sigue saliendo de ella. No se manda fecha: al
 // quitar algo que no es lo último la fecha no cambia y contestaría 304 con lo quitado.
 func writeAtom(w http.ResponseWriter, r *http.Request, feed atomFeed, newest time.Time, private bool) {
 	feed.Updated = atomTime(newest)
+	taparFeed(&feed)
 	var body bytes.Buffer
 	body.WriteString(xml.Header)
 	enc := xml.NewEncoder(&body)
@@ -53,7 +50,7 @@ func writeAtom(w http.ResponseWriter, r *http.Request, feed atomFeed, newest tim
 	_, _ = w.Write(body.Bytes())
 }
 
-func (s *Server) startersAtom(w http.ResponseWriter, r *http.Request, ref ProjectRef, _ *store.User) {
+func (s *Server) startersAtom(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, _ *store.User) {
 	p := ref.Project
 	if p.Visibility != authz.VisPublic || p.IssuesOff {
 		s.notFound(w, r)

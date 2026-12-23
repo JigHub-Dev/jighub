@@ -1,0 +1,31 @@
+package vcodigo
+
+import (
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ licenciaResumen(vm *vbase.LicenciaResumenVM) {
+	<section class="caja lic-resumen" aria-label="Resumen de la licencia">
+		<p><strong>{ vm.Nombre }</strong> <span class="mut">Resumen orientativo, no es asesoría legal: manda el texto.</span></p>
+		<div class="lic-columnas">
+			@licenciaLista("Permite", vm.Resumen.Permite)
+			@licenciaLista("Pide", vm.Resumen.Pide)
+			@licenciaLista("No da", vm.Resumen.NoDa)
+		</div>
+	</section>
+}
+
+templ licenciaLista(titulo string, puntos []string) {
+	<div>
+		<h2>{ titulo }</h2>
+		if len(puntos) == 0 {
+			<p class="mut">Nada</p>
+		} else {
+			<ul>
+				for _, p := range puntos {
+					<li>{ p }</li>
+				}
+			</ul>
+		}
+	</div>
+}

@@ -16,8 +16,10 @@ import (
 	"jighub/internal/antes"
 	"jighub/internal/approvals"
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 )
 
 // DecidedBy es quien decidió la aprobación: la persona que autentica el token si la hay, si no quien lo declaró.
@@ -86,7 +88,7 @@ func (w *Watcher) decisionEvent(ctx context.Context, p store.Project, h approval
 	}
 	ev := notify.Event{
 		Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindDecision, Tx: tx, Actor: a.Agent, Task: a.Task, Subject: subject,
-		Title: title, Body: clip(a.Motive, 300), Href: href,
+		Title: title, Body: clip(mensaje.Titulo(a.Motive), 300), Href: href,
 		Data:     map[string]any{"human": human, "estado": a.State, "decidio": DecidedBy(a), "retirada": approvals.Withdrawn(a)},
 		Key:      fmt.Sprintf("decision:%s:%s:%d", p.ID, subject, a.CreatedMs),
 		Resolves: notify.KindApproval,
@@ -146,7 +148,7 @@ func (w *Watcher) recentDecisions(ctx context.Context, p store.Project, list []a
 
 // clip recorta por caracteres, sin partir uno en dos.
 func clip(s string, n int) string {
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(tapado.Texto(s)) // recortada antes, media clave ya no se reconocería
 	r := []rune(s)
 	if len(r) <= n {
 		return s

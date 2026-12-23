@@ -2,10 +2,11 @@ package claves
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +25,8 @@ const (
 	stepFiles    = 300
 	stepVersions = 200
 	stepTime     = 25 * time.Second
+	// reviewTime es lo que se mira dentro de la petición que abre un proyecto; lo que no quepa sigue en segundo plano.
+	reviewTime = 10 * time.Second
 	// MaxOpen son los hallazgos sin marcar que se anotan por proyecto: los que entraron por un lado y los retenidos por otro.
 	// Al llegar, la revisión se detiene donde está y sigue cuando se marcan.
 	MaxOpen = 500
@@ -53,6 +56,10 @@ type Service struct {
 	// Hub nil: sin avisos.
 	Hub Publisher
 	Dir notify.Directory
+	// Own recibe los secretos del propio jighub que se encuentren, para avisar a quien responde por ellos; nil: no se anotan.
+	Own func(ctx context.Context, raw string, project uuid.UUID, path string) error
+	// Later pide en segundo plano la revisión entera de un proyecto (Review). nil: avanza solo al volver a pedirla.
+	Later func(ctx context.Context, project uuid.UUID) error
 }
 
 // Settings son los ajustes del proyecto: sin fila se detecta y no se retiene.
@@ -68,19 +75,21 @@ func (s *Service) Settings(ctx context.Context, project uuid.UUID) (detect, hold
 
 // step es el avance y el gasto de una tanda.
 type step struct {
-	s     *Service
-	p     store.Project
-	st    store.SecretScanState
-	start time.Time
-	files int
-	reads int // @N mirados
-	open  int64
-	full  bool
-	found []store.LeakedSecret
+	s      *Service
+	p      store.Project
+	st     store.SecretScanState
+	start  time.Time
+	files  int
+	reads  int // @N mirados
+	open   int64
+	full   bool
+	found  []store.LeakedSecret
+	trunk  string // el tronco que se está mirando ("" es `principal`)
+	budget time.Duration
 }
 
 func (r *step) left() bool {
-	return r.reads < stepVersions && r.files < stepFiles && (r.reads == 0 || time.Since(r.start) < stepTime)
+	return r.reads < stepVersions && r.files < stepFiles && (r.reads == 0 || time.Since(r.start) < r.budget)
 }
 
 // Step revisa una tanda del tronco principal: primero lo que entró desde la última vez y después la historia, de lo nuevo a lo
@@ -90,39 +99,130 @@ func (s *Service) Step(ctx context.Context, p store.Project) (more bool, err err
 	if err != nil || !detect {
 		return false, err
 	}
+	res, err := s.pass(ctx, p, false, stepTime)
+	return res.more, err
+}
+
+// StepAll es Step para toda la historia y todos los troncos, aunque la búsqueda esté apagada: es lo que se mira antes de que
+// más gente vea el proyecto (Review).
+func (s *Service) StepAll(ctx context.Context, p store.Project) (more bool, err error) {
+	res, err := s.pass(ctx, p, true, stepTime)
+	return res.more, err
+}
+
+// passResult es cómo quedó la revisión tras una tanda.
+type passResult struct {
+	more, full  bool
+	done, total int64 // cambios mirados y por mirar en total
+	unchecked   []string
+}
+
+// trunkScan es hasta dónde se miró un tronco: el último cambio entero y, del siguiente, la última ruta.
+type trunkScan struct {
+	Tx   int64  `json:"tx"`
+	Path string `json:"path,omitempty"`
+}
+
+// scanOf es por dónde va un tronco. El @1 de un tronco es su nacimiento: lo que trae está en el tronco del que salió.
+func scanOf(scans map[string]trunkScan, t jigd.TrunkInfo) trunkScan {
+	sc, ok := scans[t.Name]
+	if !ok && t.Origin != nil {
+		sc.Tx = 1
+	}
+	return sc
+}
+
+// pass es una tanda. Con all recorre además los demás troncos, también los cerrados, cuando `principal` ya está entero.
+func (s *Service) pass(ctx context.Context, p store.Project, all bool, budget time.Duration) (res passResult, err error) {
 	ctx = jigd.WithTrunk(ctx, "")
 	head, err := s.JD.Log(ctx, p.JigdProject, 0, 0, 1)
 	if err != nil {
-		return false, err
+		return res, err
 	}
-	r := &step{s: s, p: p, start: time.Now()}
+	var trunks []jigd.TrunkInfo
+	if all {
+		list, err := s.JD.Trunks(ctx, p.JigdProject)
+		if err != nil {
+			return res, err
+		}
+		trunks = slices.DeleteFunc(list.Trunks, func(t jigd.TrunkInfo) bool { return t.Name == jigd.Principal })
+	}
+	r := &step{s: s, p: p, start: time.Now(), budget: budget}
 	r.st, err = s.Q.GetSecretScanState(ctx, p.ID)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows) || err == nil && r.st.JigProject != p.JigdProject:
 		r.st = store.SecretScanState{ProjectID: p.ID, JigProject: p.JigdProject, ScannedTip: int64(head.Tip), HistoryNext: int64(head.Tip)}
 	case err != nil:
-		return false, err
+		return res, err
 	}
 	count, err := s.Q.CountLeakedSecrets(ctx, p.ID)
 	if err != nil {
-		return false, err
+		return res, err
 	}
 	r.open = count.OpenCount
+	scans := map[string]trunkScan{}
+	if len(r.st.TrunkScans) > 0 && json.Unmarshal(r.st.TrunkScans, &scans) != nil {
+		scans = map[string]trunkScan{} // ilegible: se miran otra vez
+	}
 
-	err = r.run(ctx, int64(head.Tip))
+	tip := int64(head.Tip)
+	err = r.run(ctx, tip)
+	if err == nil && r.st.ScannedTip >= tip && r.st.HistoryNext == 0 {
+		err = r.branches(ctx, trunks, scans)
+	}
 	// Aunque corten el trabajo, lo ya revisado queda anotado. Y lo encontrado se avisa aunque la tanda no acabe bien, porque no
 	// se vuelve a encontrar como nuevo.
 	end, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	if serr := r.save(end); err == nil {
+	serr := r.save(end)
+	if serr == nil && all {
+		var b []byte
+		if b, serr = json.Marshal(scans); serr == nil {
+			serr = s.Q.SetSecretTrunkScans(end, store.SetSecretTrunkScansParams{ProjectID: p.ID, TrunkScans: b})
+		}
+	}
+	if err == nil {
 		err = serr
 	}
 	s.announce(end, p, r.found)
 	if err != nil {
-		return false, err
+		return res, err
 	}
+	res.total = tip
+	left := max(tip-r.st.ScannedTip, 0) + r.st.HistoryNext
+	for _, t := range trunks {
+		own := int64(t.Tip)
+		if t.Origin != nil {
+			own--
+		}
+		res.total += max(own, 0)
+		left += max(int64(t.Tip)-scanOf(scans, t).Tx, 0)
+	}
+	res.done = max(res.total-left, 0)
+	res.full, res.unchecked = r.full, r.st.Unchecked
 	// Llena no hay más que hacer ahora: el repaso del tronco la vuelve a pedir y sigue cuando se marquen.
-	return !r.full && (r.st.ScannedTip < int64(head.Tip) || r.st.HistoryNext > 0), nil
+	res.more = !r.full && left > 0
+	return res, nil
+}
+
+// branches sigue con los troncos que no son `principal`, cada uno por donde iba.
+func (r *step) branches(ctx context.Context, trunks []jigd.TrunkInfo, scans map[string]trunkScan) error {
+	defer func() { r.trunk = "" }()
+	for _, t := range trunks {
+		sc := scanOf(scans, t)
+		r.trunk = t.Name
+		in := jigd.WithTrunk(ctx, t.Name)
+		for sc.Tx < int64(t.Tip) && !r.full && r.left() {
+			done, err := r.version(in, sc.Tx+1, &sc.Path)
+			if err != nil || !done {
+				scans[t.Name] = sc
+				return err
+			}
+			sc.Tx, sc.Path = sc.Tx+1, ""
+		}
+		scans[t.Name] = sc
+	}
+	return nil
 }
 
 func (r *step) run(ctx context.Context, tip int64) error {
@@ -183,7 +283,7 @@ func (r *step) unchecked(where string) {
 // version revisa los archivos que @tx añadió o cambió, por orden de ruta a partir de la que dice after, donde anota la última
 // revisada. done es falso si se acabó el presupuesto de la tanda o no caben más hallazgos.
 func (r *step) version(ctx context.Context, tx int64, after *string) (done bool, err error) {
-	at := "@" + strconv.FormatInt(tx, 10)
+	at := jigd.Ref(r.trunk, uint64(tx))
 	show, err := r.s.JD.Show(ctx, r.p.JigdProject, uint64(tx))
 	if jigd.IsMissing(err) {
 		return true, nil
@@ -254,7 +354,7 @@ func (r *step) file(ctx context.Context, tx int64, ch jigd.Change, data []byte, 
 	matches, full := scan(ch.Path, data)
 	if len(matches) == 0 {
 		if full {
-			r.unchecked("@" + strconv.FormatInt(tx, 10) + " " + ch.Path)
+			r.unchecked(jigd.Ref(r.trunk, uint64(tx)) + " " + ch.Path)
 		}
 		return nil
 	}
@@ -277,12 +377,18 @@ func (r *step) file(ctx context.Context, tx int64, ch jigd.Change, data []byte, 
 		}
 	}
 	if full {
-		r.unchecked("@" + strconv.FormatInt(tx, 10) + " " + ch.Path)
+		r.unchecked(jigd.Ref(r.trunk, uint64(tx)) + " " + ch.Path)
 	}
 	return nil
 }
 
 func (r *step) record(ctx context.Context, m Match, path string, tx int64, agent, human string) error {
+	// Un secreto del propio jighub: además se avisa a quien responde por él (internal/tokens/hallados.go).
+	if m.Rule == "jighub" && r.s.Own != nil {
+		if err := r.s.Own(ctx, m.value, r.p.ID, path); err != nil {
+			slog.WarnContext(ctx, "claves: no se pudo anotar un secreto de jighub", "project", r.p.ID, "error", err)
+		}
+	}
 	fp := m.Fingerprint(r.s.Key, r.p.ID)
 	old, err := r.s.Q.GetLeakedSecretByFingerprint(ctx, store.GetLeakedSecretByFingerprintParams{ProjectID: r.p.ID, Fingerprint: fp})
 	switch {
@@ -291,7 +397,7 @@ func (r *step) record(ctx context.Context, m Match, path string, tx int64, agent
 			return errFull
 		}
 		row, err := r.s.Q.InsertLeakedSecret(ctx, store.InsertLeakedSecretParams{ProjectID: r.p.ID, Fingerprint: fp, Rule: m.Rule,
-			Path: path, Line: int32(m.Line), Tx: tx, Agent: agent, Human: human, Hint: m.Hint()})
+			Path: path, Line: int32(m.Line), Tx: tx, Agent: agent, Human: human, Hint: m.Hint(), Trunk: r.trunk})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		} else if err != nil {
@@ -301,14 +407,14 @@ func (r *step) record(ctx context.Context, m Match, path string, tx int64, agent
 		r.found = append(r.found, row)
 	case err != nil:
 		return err
-	case old.Tx == 0 || old.Tx > tx:
+	case old.Tx == 0 || old.Trunk == r.trunk && old.Tx > tx || r.trunk == "" && old.Trunk != "":
 		if _, err := r.s.Q.MoveLeakedSecretEarlier(ctx, store.MoveLeakedSecretEarlierParams{Rule: m.Rule, Path: path, Line: int32(m.Line),
-			Tx: tx, Agent: agent, Human: human, Hint: m.Hint(), ProjectID: r.p.ID, Fingerprint: fp}); err != nil {
+			Tx: tx, Agent: agent, Human: human, Hint: m.Hint(), Trunk: r.trunk, ProjectID: r.p.ID, Fingerprint: fp}); err != nil {
 			return err
 		}
 		// Uno retenido que entró por otro lado (con jig): se avisa otra vez, ahora con su @N.
 		if old.Tx == 0 && old.State == StateOpen {
-			old.Path, old.Line, old.Tx, old.Agent, old.Human, old.Rule = path, int32(m.Line), tx, agent, human, m.Rule
+			old.Path, old.Line, old.Tx, old.Agent, old.Human, old.Rule, old.Trunk = path, int32(m.Line), tx, agent, human, m.Rule, r.trunk
 			r.found = append(r.found, old)
 		}
 	}
@@ -354,7 +460,8 @@ func (s *Service) link(ctx context.Context, p store.Project) (name, href string,
 // writers son quienes responden por lo que se escribió y además pueden ver los hallazgos.
 func (s *Service) writers(ctx context.Context, p store.Project, f store.LeakedSecret) ([]uuid.UUID, error) {
 	var ids []uuid.UUID
-	if f.Tx > 0 {
+	// La autoría y lo traído de git se apuntan por el @N de `principal`: el de otro tronco no dice nada de ellos.
+	if f.Tx > 0 && f.Trunk == "" {
 		c, err := autoria.DeCambio(ctx, s.Q, p.ID, uint64(f.Tx))
 		if err != nil {
 			return nil, err
@@ -374,7 +481,7 @@ func (s *Service) writers(ctx context.Context, p store.Project, f store.LeakedSe
 	}
 	if len(ids) == 0 {
 		// En un cambio traído de git el nombre lo escribió cualquiera: avisa solo a quien mantiene el proyecto.
-		if f.Tx > 0 {
+		if f.Tx > 0 && f.Trunk == "" {
 			imported, err := s.Q.IsImportedChange(ctx, store.IsImportedChangeParams{ProjectID: p.ID, Tx: f.Tx})
 			if err != nil || imported {
 				return nil, err
@@ -436,7 +543,7 @@ func (s *Service) announce(ctx context.Context, p store.Project, found []store.L
 		}
 		targets := slices.Clone(keepers)
 		key := "clave:" + f.ID.String()
-		title := fmt.Sprintf("Clave filtrada en %s, línea %d (@%d): %s", f.Path, f.Line, f.Tx, Label(f.Rule))
+		title := fmt.Sprintf("Clave filtrada en %s, línea %d (%s): %s", f.Path, f.Line, jigd.Ref(f.Trunk, uint64(f.Tx)), Label(f.Rule))
 		body := Advice(f.Rule) + " Borrarla del código no basta: queda en la historia. Cuando la cambies, márcala en Claves."
 		if f.Tx == 0 {
 			key += ":retenida"
@@ -453,7 +560,11 @@ func (s *Service) announce(ctx context.Context, p store.Project, found []store.L
 				}
 			}
 		}
-		s.publish(ctx, p, notify.Event{Project: p, Kind: notify.KindLeak, Tx: uint64(f.Tx), Targets: targets, Mail: notify.CatReview,
+		tx := uint64(f.Tx)
+		if f.Trunk != "" {
+			tx = 0 // el @N de un aviso es de `principal`
+		}
+		s.publish(ctx, p, notify.Event{Project: p, Kind: notify.KindLeak, Tx: tx, Targets: targets, Mail: notify.CatReview,
 			Subject: "clave:" + f.ID.String(), Key: key, Title: title, Body: body, Href: href + "#c-" + f.ID.String()})
 	}
 }

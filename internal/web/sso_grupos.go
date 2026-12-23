@@ -8,6 +8,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // Grupos del proveedor: qué rol y qué equipo recibe quien entra (internal/accounts/sso_grupos.go). Va en la pantalla del SSO.
@@ -20,27 +21,12 @@ func init() {
 	})
 }
 
-// ssoRuleText dice qué da una regla.
-func ssoRuleText(r accounts.SSOGroupRule) string {
-	out := ""
-	if r.Role != "" {
-		out = "Rol de " + r.Role.Label()
-	}
-	if r.Team != "" {
-		if out != "" {
-			out += " y "
-		}
-		out += "equipo " + r.TeamName
-	}
-	return out
-}
-
 func (s *Server) ssoGroupDo(w http.ResponseWriter, r *http.Request, c accounts.Caller, done string, fn func(org store.Organization) error) {
 	org, ok := s.ssoLoad(w, r, c)
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, ssoBase(org), fn(org), done)
+	s.finish(w, r, vcuentas.SsoBase(org), fn(org), done)
 }
 
 func (s *Server) ssoGroupAdd(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

@@ -17,6 +17,8 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 // Autocompletar `@` y `#` en las cajas de texto (docs/diseno/AUTOCOMPLETAR.md; web/src/js/autocompletar.js). Solo se sugiere
@@ -47,7 +49,7 @@ func mentionable(name string) bool {
 	return mentionName.MatchString(name) && name != "verde" && name != "verde-completo"
 }
 
-func (s *Server) autocomplete(w http.ResponseWriter, r *http.Request, ref ProjectRef, up *store.User) {
+func (s *Server) autocomplete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User) {
 	r.Header.Set("Accept", "application/json") // los rechazos, en JSON y sin redirigir
 	// Quien no puede escribir aquí (sin sesión, sin permiso, bloqueado o frenado por un límite de interacción) no recibe nada.
 	r, ok := s.mayWrite(w, r, ref, up, authz.ProjectComment)
@@ -60,7 +62,7 @@ func (s *Server) autocomplete(w http.ResponseWriter, r *http.Request, ref Projec
 	}
 	v := r.URL.Query()
 	raw := []rune(strings.TrimSpace(v.Get("q")))
-	text := fold(string(raw[:min(len(raw), mentionText)]))
+	text := vcomunidad.Fold(string(raw[:min(len(raw), mentionText)]))
 	var (
 		out []Suggestion
 		err error
@@ -87,7 +89,7 @@ func (s *Server) autocomplete(w http.ResponseWriter, r *http.Request, ref Projec
 
 // mentionSubject dice si de ese sujeto se pueden contar los participantes. Lo que se ve con el proyecto se ve entero, salvo una
 // discusión oculta, que solo ve quien modera.
-func (s *Server) mentionSubject(ctx context.Context, ref ProjectRef, u store.User, kind, key string) bool {
+func (s *Server) mentionSubject(ctx context.Context, ref vbase.ProjectRef, u store.User, kind, key string) bool {
 	n, err := strconv.ParseInt(key, 10, 32)
 	if err != nil || n < 1 {
 		return false
@@ -113,7 +115,7 @@ type mentionCandidate struct {
 
 // suggestTeams: los equipos de la organización, solo para quien es miembro de ella, que es quien los ve y quien avisa al
 // nombrarlos (conv.mentionTeams). Se buscan por `organización/equipo` o por el nombre del equipo.
-func (s *Server) suggestTeams(ctx context.Context, ref ProjectRef, me store.User, text string) ([]Suggestion, error) {
+func (s *Server) suggestTeams(ctx context.Context, ref vbase.ProjectRef, me store.User, text string) ([]Suggestion, error) {
 	org := ref.Org.Slug
 	if !mentionable(org) {
 		return nil, nil
@@ -155,7 +157,7 @@ func (s *Server) suggestTeams(ctx context.Context, ref ProjectRef, me store.User
 
 // suggestPeople: primero quien está en la conversación, después quien tiene rol en el proyecto o está en la organización (solo
 // para quien es miembro) y los agentes que han entrado cambios, y al final los equipos.
-func (s *Server) suggestPeople(ctx context.Context, ref ProjectRef, me store.User, kind, key, text string) ([]Suggestion, error) {
+func (s *Server) suggestPeople(ctx context.Context, ref vbase.ProjectRef, me store.User, kind, key, text string) ([]Suggestion, error) {
 	actor := authz.ActorOf(me)
 	esc := likeEscaper.Replace(text)
 	contains, prefix := "%"+esc+"%", esc+"%"
@@ -283,7 +285,7 @@ func (s *Server) suggestPeople(ctx context.Context, ref ProjectRef, me store.Use
 }
 
 // suggestItems: issues y propuestas de este proyecto o, con `otro#`, de otro de la misma organización que se pueda leer.
-func (s *Server) suggestItems(ctx context.Context, ref ProjectRef, up *store.User, other, text string) ([]Suggestion, error) {
+func (s *Server) suggestItems(ctx context.Context, ref vbase.ProjectRef, up *store.User, other, text string) ([]Suggestion, error) {
 	p, qualifier := ref.Project, ""
 	if other != "" && other != ref.Project.Slug {
 		row, err := s.q.GetProject(ctx, store.GetProjectParams{OrgID: ref.Org.ID, Slug: other})
@@ -312,7 +314,7 @@ func (s *Server) suggestItems(ctx context.Context, ref ProjectRef, up *store.Use
 	}
 	type item struct {
 		number       int32
-		title, label string
+		Title, Label string `json:"-"`
 		open         bool
 	}
 	var items []item
@@ -350,7 +352,7 @@ func (s *Server) suggestItems(ctx context.Context, ref ProjectRef, up *store.Use
 	})
 	var out []Suggestion
 	for _, i := range items[:min(len(items), mentionMax)] {
-		out = append(out, Suggestion{V: qualifier + "#" + strconv.Itoa(int(i.number)), D: i.title, K: i.label})
+		out = append(out, Suggestion{V: qualifier + "#" + strconv.Itoa(int(i.number)), D: i.Title, K: i.Label})
 	}
 	return out, nil
 }

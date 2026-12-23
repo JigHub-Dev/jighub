@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -136,6 +137,18 @@ func TestJhIncidentesDeUnTroncoDeVersion(t *testing.T) {
 	pide(jh, 0, []string{"incidente", "ver", "acme/cerrado", "3"}, []string{"lo tiene @claude-ana", "De principal."}, []string{"De la versión."})
 	pide(jh, 0, []string{"incidentes", "acme/cerrado"}, []string{"notas: 1"}, []string{"notas: 2", "del tronco"})
 	pide(jh, 0, []string{"incidente", "informe", "acme/cerrado", "3", "--tronco", "v1"}, []string{"Es del tronco v1", "De la versión.", "Lo tomó: @ana"}, []string{"De principal."})
+
+	// La nota de un tronco de versión, que no tiene página, la borra la persona que la escribió; un agente no.
+	pide(humano, 0, []string{"incidente", "nota", "acme/cerrado", "3", "--tronco", "v1", "--texto", "Sobra."}, []string{"Nota guardada"}, nil)
+	var note int64
+	if err := f.pool.QueryRow(context.Background(), "SELECT id FROM incident_notes WHERE body = 'Sobra.'").Scan(&note); err != nil {
+		t.Fatal(err)
+	}
+	id := strconv.FormatInt(note, 10)
+	pide(jh, 4, []string{"incidente", "borrar-nota", "acme/cerrado", "3", id, "--tronco", "v1"}, nil, nil)
+	pide(humano, 5, []string{"incidente", "borrar-nota", "acme/cerrado", "3", id}, nil, nil)
+	pide(humano, 0, []string{"incidente", "borrar-nota", "acme/cerrado", "3", id, "--tronco", "v1"}, []string{"borrada"}, nil)
+	pide(humano, 0, []string{"incidente", "ver", "acme/cerrado", "3", "--tronco", "v1"}, []string{"De la versión."}, []string{"Sobra."})
 
 	// Soltar el de la versión deja el de principal como estaba.
 	pide(jh, 4, []string{"incidente", "soltar", "acme/cerrado", "3", "--tronco", "v1"}, []string{"Lo tiene @ana"}, nil)

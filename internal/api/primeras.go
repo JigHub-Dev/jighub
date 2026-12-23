@@ -21,13 +21,14 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/primeras"
+	"jighub/internal/proposals"
 	"jighub/internal/store"
 )
 
 type heldItemJSON struct {
 	ID        string       `json:"id"`
 	Author    assigneeJSON `json:"author"`
-	Kind      string       `json:"kind"`  // issue | comment | discussion
+	Kind      string       `json:"kind"`  // issue | comment | discussion | proposal
 	Where     string       `json:"where"` // «issue nuevo», «comentario en #7»
 	Title     string       `json:"title,omitempty"`
 	Body      string       `json:"body,omitempty"` // vacío una vez publicado
@@ -36,6 +37,16 @@ type heldItemJSON struct {
 	URL       string       `json:"url,omitempty"` // lo que comenta
 	CreatedAt time.Time    `json:"created_at"`
 	DecidedBy string       `json:"decided_by,omitempty"`
+	// Changes son los archivos de una propuesta en espera, con su diff.
+	Changes []heldChangeJSON `json:"changes,omitempty"`
+}
+
+type heldChangeJSON struct {
+	Path    string `json:"path"`
+	OldPath string `json:"old_path,omitempty"`
+	Op      string `json:"op"`
+	Diff    string `json:"diff,omitempty"`
+	Binary  bool   `json:"binary,omitempty"`
 }
 
 type heldListJSON struct {
@@ -185,6 +196,11 @@ func (a *API) heldList(w http.ResponseWriter, r *http.Request, c caller) {
 		if path := q.Path(h); path != "" {
 			j.URL = base + path
 		}
+		if hp := h.Extra.Proposal; hp != nil {
+			for _, c := range hp.Changes {
+				j.Changes = append(j.Changes, heldChangeJSON(c))
+			}
+		}
 		out.Items = append(out.Items, j)
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -255,6 +271,9 @@ func (a *API) heldApprove(w http.ResponseWriter, r *http.Request, c caller) {
 	case errors.Is(err, community.ErrBlocked):
 		fail(w, http.StatusForbidden, community.CodeBlockedInProject, "Quien lo escribió está bloqueado en este proyecto: solo puedes rechazarlo.")
 		return
+	case proposals.IsUserError(err): // abrirla se comprueba otra vez: cupos, límites, rutas
+		a.failProp(w, err)
+		return
 	case community.IsUser(err) && accounts.KindOf(err) == 0: // la categoría ya no sirve o las discusiones se apagaron
 		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error()+".")
 		return
@@ -292,14 +311,14 @@ func init() {
 	g := projectGroup + "/held"
 	docs["GET "+g] = opDoc{Tag: tCommunity, Summary: "Primeras contribuciones en espera", Perm: authz.ProjectRead, Resp: heldListJSON{},
 		Query: []Param{{Name: "state", In: "query", Type: "string", Enum: []string{"pending", "approved", "rejected"}, Desc: "Por defecto, todos."}},
-		Desc:  "Con la opción puesta, el issue, la discusión o el comentario de quien nunca ha participado en el proyecto espera aquí y nadie más lo ve; la escritura contesta 409 `held_for_review` y no hay que repetirla. Quien puede cambiar los ajustes del proyecto ve la cola entera (`moderator`); los demás, lo suyo."}
+		Desc:  "Con la opción puesta, el issue, la discusión, la propuesta o el comentario de quien nunca ha participado en el proyecto espera aquí y nadie más lo ve; la escritura contesta 409 `held_for_review` y no hay que repetirla. Quien puede cambiar los ajustes del proyecto ve la cola entera (`moderator`); los demás, lo suyo."}
 	docs["PUT "+g+"/settings"] = opDoc{Tag: tCommunity, Summary: "Retener o no las primeras contribuciones", Perm: authz.ProjectSettings, Body: heldSettingIn{}, NoContent: true,
 		Desc: "Apagado por omisión. Solo personas. Apagarlo no toca lo que ya espera. Si la organización lo tiene puesto (`from_org`), se sigue reteniendo."}
 	docs["GET "+orgHeldPath] = opDoc{Tag: tCommunity, Summary: "Si la organización retiene las primeras contribuciones", Perm: authz.OrgRead, Resp: orgHeldJSON{}}
 	docs["PUT "+orgHeldPath] = opDoc{Tag: tCommunity, Summary: "Retener o no las primeras contribuciones en toda la organización", Perm: authz.OrgDefaults, Body: heldSettingIn{}, Resp: orgHeldJSON{},
 		Desc: "Apagado por omisión. Vale para todos sus proyectos; uno puede ponerlo por su cuenta, pero no quitar este. Solo personas, con `org.defaults` marcado en el token."}
 	docs["POST "+g+"/{id}/approve"] = opDoc{Tag: tCommunity, Summary: "Publicar lo que esperaba", Perm: authz.ProjectSettings, Resp: heldApprovedJSON{},
-		Desc: "Se crea el issue, la discusión o el comentario firmado por quien lo escribió, y entonces avisa y cuenta. Vale también para uno rechazado. Solo personas."}
+		Desc: "Se crea el issue, la discusión, la propuesta o el comentario firmado por quien lo escribió, y entonces avisa y cuenta. Vale también para uno rechazado. Solo personas."}
 	docs["POST "+g+"/{id}/reject"] = opDoc{Tag: tCommunity, Summary: "Rechazar lo que esperaba", Perm: authz.ProjectSettings, Body: heldRejectIn{}, NoContent: true,
 		Desc: "No se publica ni se borra: queda rechazado, con `note` para su autor. Solo personas."}
 }

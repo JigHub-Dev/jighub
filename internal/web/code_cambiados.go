@@ -10,38 +10,20 @@ import (
 
 	"jighub/internal/autoria"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // hotPageSize son los archivos de la página.
 const hotPageSize = 50
 
-// hotWindows son las ventanas que ofrece la página; la primera es la de entrada.
-var hotWindows = []int{30, 7, 90, 365}
-
-// HotVM es la página de lo que más cambia en una carpeta.
-type HotVM struct {
-	Page
-	L       codeLinks
-	Path    string
-	Days    int
-	Rows    []autoria.HotFile
-	Pending bool
-}
-
-func hotHref(base, rel string) string {
-	if rel == "" {
-		return base + "/mas-cambiados"
-	}
-	return base + "/mas-cambiados/" + escPath(rel)
-}
-
-func (s *Server) codeHot(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) codeHot(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	rel, err := cleanPath(r.PathValue("path"))
 	if err != nil {
 		s.notFound(w, r)
 		return
 	}
-	days := hotWindows[0]
+	days := vcodigo.HotWindows[0]
 	if v := r.URL.Query().Get("dias"); v != "" {
 		if days, err = strconv.Atoi(v); err != nil || days < 1 || days > autoria.MaxHotDays {
 			s.fail(w, r, http.StatusBadRequest, "Esa ventana no vale", "Elige entre 1 y 365 días.")
@@ -56,16 +38,16 @@ func (s *Server) codeHot(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 	}
 	upTo := pg.Status.Tip
 	p := ref.Project
-	vm := HotVM{Page: pg, L: codeLinks{Base: ref.Base(), Tx: upTo, AtTip: true}, Path: rel, Days: days}
+	vm := vcodigo.HotVM{Page: pg, L: vbase.CodeLinks{Base: ref.Base(), Tx: upTo, AtTip: true}, Path: rel, Days: days}
 	vm.Title = "Lo que más cambia · " + p.Name
 	if rel != "" {
 		vm.Title = "Lo que más cambia en " + rel + " · " + p.Name
 		vm.Crumbs = append(vm.Crumbs, s.pathCrumbs(vm.L, rel, true)...)
 	}
-	vm.Crumbs = append(vm.Crumbs, Crumb{Label: "más cambiados"})
+	vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: "más cambiados"})
 	if !s.ensurePaths(ctx, p, upTo) {
 		vm.Pending = true
-		s.render(w, r, http.StatusOK, hotPageView(vm))
+		s.render(w, r, http.StatusOK, vcodigo.HotPageView(vm))
 		return
 	}
 	since := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
@@ -74,5 +56,5 @@ func (s *Server) codeHot(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la historia", "Vuelve a intentarlo en unos segundos.")
 		return
 	}
-	s.render(w, r, http.StatusOK, hotPageView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.HotPageView(vm))
 }

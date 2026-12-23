@@ -1,0 +1,41 @@
+package vtrabajo
+
+import (
+	"strconv"
+
+	"jighub/internal/boards"
+)
+
+func tbLimitValue(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
+// tbLimits son los límites de las columnas que salen de un campo de selección o de iteración.
+templ tbLimits(vm BoardSettingsVM, f boards.Field) {
+	if f.Selectable() && len(f.Options)+len(f.Iterations) > 0 {
+		<details class="tb-limites">
+			<summary>Límite de elementos por columna</summary>
+			<form method="post" action={ templ.SafeURL(vm.Base + "/campos/" + f.ID.String() + "/limites") }>
+				<input type="hidden" name="volver" value={ vm.Base + "/ajustes#campo-" + f.ID.String() }/>
+				<p class="mut">Al pasarlo, el tablero avisa; no impide añadir ni mover. Vacío: sin límite.</p>
+				for _, o := range f.Options {
+					@tbLimit(o.ID.String(), o.Name, o.Limit)
+				}
+				for _, it := range f.Iterations {
+					@tbLimit(it.ID.String(), it.Title, it.Limit)
+				}
+				<button class="btn btn-secundario btn-pequeno" type="submit">Guardar límites</button>
+			</form>
+		</details>
+	}
+}
+
+templ tbLimit(id, name string, n int) {
+	<div class="tb-limite">
+		<label for={ "lim-" + id }>{ name }</label>
+		<input class="entrada tb-dias" id={ "lim-" + id } name={ "limite_" + id } type="number" min="0" max="999" value={ tbLimitValue(n) }/>
+	</div>
+}

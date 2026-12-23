@@ -16,25 +16,18 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 func init() {
-	auditLabels[audit.AgentQueueRulesSet] = "Cambió qué puede tomar un agente de las colas"
+	vbase.AuditLabels[audit.AgentQueueRulesSet] = "Cambió qué puede tomar un agente de las colas"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		for _, base := range []string{"/ajustes/agentes/{handle}", "/orgs/{org}/agentes/{handle}"} {
 			g.HandleFunc("GET "+base+"/cola", s.acct(s.agentQueueRulesView))
 			g.HandleFunc("POST "+base+"/cola", s.acct(s.agentQueueRulesSave))
 		}
 	})
-}
-
-// AgentQueueRulesVM es la página.
-type AgentQueueRulesVM struct {
-	Page
-	Handle, Base    string // Base: la página del agente
-	Labels, Folders string // una por línea
-	Status, Error   string
-	Set             bool
 }
 
 func queueRulesStatus(r issues.QueueRules) string {
@@ -54,9 +47,9 @@ func (s *Server) agentQueueRulesSummary(ctx context.Context, agent uuid.UUID) st
 	return queueRulesStatus(r)
 }
 
-func (s *Server) agentQueueRulesVM(w http.ResponseWriter, r *http.Request, u store.User, a store.User, base string) (AgentQueueRulesVM, bool) {
-	vm := AgentQueueRulesVM{Handle: a.Handle, Base: base, Page: s.pageFor(w, r, u, "Reglas de la cola de "+a.Handle, "ajustes",
-		Crumb{Label: "Agentes", Href: "/ajustes/agentes"}, Crumb{Label: a.Handle, Href: base}, Crumb{Label: "Cola"})}
+func (s *Server) agentQueueRulesVM(w http.ResponseWriter, r *http.Request, u store.User, a store.User, base string) (vrevision.AgentQueueRulesVM, bool) {
+	vm := vrevision.AgentQueueRulesVM{Handle: a.Handle, Base: base, Page: s.pageFor(w, r, u, "Reglas de la cola de "+a.Handle, "ajustes",
+		vbase.Crumb{Label: "Agentes", Href: "/ajustes/agentes"}, vbase.Crumb{Label: a.Handle, Href: base}, vbase.Crumb{Label: "Cola"})}
 	rules, err := s.issues.AgentQueueRules(r.Context(), a.ID)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las reglas del agente", err.Error())
@@ -76,7 +69,7 @@ func (s *Server) agentQueueRulesView(w http.ResponseWriter, r *http.Request, u s
 	if !ok {
 		return
 	}
-	s.render(w, r, http.StatusOK, agentQueueRulesPage(vm))
+	s.render(w, r, http.StatusOK, vrevision.AgentQueueRulesPage(vm))
 }
 
 func (s *Server) agentQueueRulesSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -95,8 +88,8 @@ func (s *Server) agentQueueRulesSave(w http.ResponseWriter, r *http.Request, u s
 		if !ok {
 			return
 		}
-		vm.Error, vm.Labels, vm.Folders = capitalize(err.Error())+".", labels, folders
-		s.render(w, r, http.StatusUnprocessableEntity, agentQueueRulesPage(vm))
+		vm.Error, vm.Labels, vm.Folders = vbase.Capitalize(err.Error())+".", labels, folders
+		s.render(w, r, http.StatusUnprocessableEntity, vrevision.AgentQueueRulesPage(vm))
 		return
 	}
 	if formVal(r, "quitar") != "" {

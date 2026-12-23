@@ -110,10 +110,7 @@ func TestSubirNoCreaNadaSiNoCabe(t *testing.T) {
 
 func TestSubirCreaPrivadoYSube(t *testing.T) {
 	repo := repoDeEjemplo(t)
-	// Con un jig que deja fuera lo grande, el archivo grande solo se avisa; el .env lo sigue impidiendo, salvo que se ignore.
-	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(".env\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// Con un jig que deja fuera lo que no entra, el archivo grande y el .env solo se avisan.
 	const topes = `{"jig_remote":"https://jig.example.com","personal_org":"ana","max_upload_bytes":1048576,"max_file_bytes":1024,"leaves_out":true}`
 	code, out, errs, pedidos, jig := subirCon(t, topes, "subir", repo)
 	if code != 0 {
@@ -125,7 +122,7 @@ func TestSubirCreaPrivadoYSube(t *testing.T) {
 	if len(jig) != 2 || !strings.HasPrefix(jig[1], "--server https://jig.example.com git upload ") || !strings.HasSuffix(jig[1], " --project tienda --json") {
 		t.Errorf("jig: %v", jig)
 	}
-	if !strings.Contains(out, "Aviso: Se quedarán fuera") || !strings.Contains(out, "@3") {
+	if !strings.Contains(out, "Aviso: Se quedarán fuera") || !strings.Contains(out, "Archivos de claves en la historia: .env") || !strings.Contains(out, "cámbiala") || !strings.Contains(out, "@3") {
 		t.Errorf("salida: %s", out)
 	}
 }
@@ -190,5 +187,27 @@ func TestSubirSinPermisoDeCrearDiceQueMarcar(t *testing.T) {
 		if !strings.Contains(errs, quiero) {
 			t.Errorf("falta %q en %s", quiero, errs)
 		}
+	}
+}
+
+func TestLineasDeLoQueQuedoFuera(t *testing.T) {
+	if l := lineasFuera(0, nil); l != nil {
+		t.Errorf("sin nada fuera: %v", l)
+	}
+	fuera := []archivoFuera{{Path: "a.bin", Why: "es un ejecutable", Size: 9, Commit: "0123456789abcdef"}, {Path: "b", Why: "pesa\x1b[2J demasiado"}}
+	for range 30 {
+		fuera = append(fuera, archivoFuera{Path: "c", Why: "x"})
+	}
+	fuera = append(fuera, archivoFuera{Path: ".env", Why: "secreto", Commit: "fedcba9876543210", Exposed: true})
+	l := lineasFuera(1200, fuera)
+	todo := strings.Join(l, "\n")
+	for _, quiero := range []string{"Quedaron fuera 1200 archivos:", "a.bin: es un ejecutable (9 bytes, confirmación 0123456789ab)", "y 1167 más",
+		"esa clave ya estuvo en git, cámbiala: .env (primera confirmación fedcba987654)"} {
+		if !strings.Contains(todo, quiero) {
+			t.Errorf("falta %q en %s", quiero, todo)
+		}
+	}
+	if len(l) != len(fuera)+3 || strings.ContainsRune(todo, '\x1b') || strings.Count(todo, "cámbiala") != 1 {
+		t.Errorf("%d líneas: %q", len(l), todo)
 	}
 }

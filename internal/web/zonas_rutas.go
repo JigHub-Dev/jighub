@@ -14,6 +14,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // La única pregunta a jig sobre las zonas protegidas de unas rutas (askZones). Por ruta hay tres respuestas: hay zona, no hay, o
@@ -39,13 +40,13 @@ var (
 
 // ZoneAnswer es lo que askZones sabe de unas rutas. Se comparte entre peticiones: no se cambia.
 type ZoneAnswer struct {
-	hits    map[string]*ZoneNote
+	hits    map[string]*vbase.ZoneNote
 	unknown map[string]bool
 	Why     string // por qué no se pudo saber de alguna; "" si se supo de todas
 }
 
 // Note es la zona de la ruta; nil si no está en ninguna o no se pudo saber (Unknown lo distingue).
-func (a ZoneAnswer) Note(path string) *ZoneNote { return a.hits[path] }
+func (a ZoneAnswer) Note(path string) *vbase.ZoneNote { return a.hits[path] }
 
 // Unknown dice que no se pudo saber si la ruta está en una zona.
 func (a ZoneAnswer) Unknown(path string) bool { return a.unknown[path] }
@@ -54,7 +55,7 @@ func (a ZoneAnswer) Unknown(path string) bool { return a.unknown[path] }
 func (a ZoneAnswer) Missing() int { return len(a.unknown) }
 
 // Union junta las zonas de las rutas que caen en alguna; nil si ninguna de las que se supo.
-func (a ZoneAnswer) Union() *ZoneNote {
+func (a ZoneAnswer) Union() *vbase.ZoneNote {
 	if len(a.hits) == 0 {
 		return nil
 	}
@@ -63,7 +64,7 @@ func (a ZoneAnswer) Union() *ZoneNote {
 		paths = append(paths, p)
 	}
 	slices.Sort(paths)
-	out := &ZoneNote{}
+	out := &vbase.ZoneNote{}
 	for _, p := range paths {
 		out.Zones = appendNew(out.Zones, a.hits[p].Zones...)
 		out.Rules = appendNew(out.Rules, a.hits[p].Rules...)
@@ -94,7 +95,7 @@ func unknownZones(paths []string, why string) ZoneAnswer {
 
 // zonePolicy es la política de aprobación del tronco que se esté mirando (principal sin ninguno), guardada 30 s.
 func (s *Server) zonePolicy(ctx context.Context, p store.Project) (jigd.ApprovalPolicy, error) {
-	return memo(s.cache, "policy:"+scopeKey(ctx, p), 30*time.Second, func() (jigd.ApprovalPolicy, error) {
+	return memo(s.cache, "policy:"+s.ambito(ctx, p), 30*time.Second, func() (jigd.ApprovalPolicy, error) {
 		return s.jd.ApprovalPolicy(ctx, p.JigdProject)
 	})
 }
@@ -132,7 +133,7 @@ func (s *Server) askZones(ctx context.Context, p store.Project, paths []string, 
 	case !pol.Enabled || len(pol.Zones) == 0:
 		return ZoneAnswer{}
 	}
-	prefix := scopeKey(ctx, p) + ":" + zonesHash(pol) + ":"
+	prefix := s.ambito(ctx, p) + ":" + zonesHash(pol) + ":"
 	// Pocas rutas se guardan una a una. Muchas echarían de la caché todo lo demás: se guarda la respuesta junta, si es completa.
 	many := len(paths) > zoneScanFree
 	setKey := ""
@@ -164,7 +165,7 @@ func (s *Server) askZones(ctx context.Context, p store.Project, paths []string, 
 		}
 		return memo(s.cache, "zonefor:"+prefix+pth, 30*time.Second, load)
 	}
-	notes := make([]*ZoneNote, len(paths))
+	notes := make([]*vbase.ZoneNote, len(paths))
 	known := make([]bool, len(paths))
 	var failed atomic.Int64
 	var wg sync.WaitGroup
@@ -189,7 +190,7 @@ func (s *Server) askZones(ctx context.Context, p store.Project, paths []string, 
 			if !zf.Held || len(zf.Zones) == 0 {
 				return
 			}
-			n := &ZoneNote{}
+			n := &vbase.ZoneNote{}
 			for _, z := range zf.Zones {
 				n.Zones = appendNew(n.Zones, z.Zone)
 				n.Rules = appendNew(n.Rules, z.Rule...)
@@ -198,7 +199,7 @@ func (s *Server) askZones(ctx context.Context, p store.Project, paths []string, 
 		}()
 	}
 	wg.Wait()
-	a := ZoneAnswer{hits: map[string]*ZoneNote{}, unknown: map[string]bool{}}
+	a := ZoneAnswer{hits: map[string]*vbase.ZoneNote{}, unknown: map[string]bool{}}
 	for i, pth := range paths {
 		switch {
 		case !known[i]:

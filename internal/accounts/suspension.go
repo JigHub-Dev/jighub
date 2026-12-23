@@ -376,7 +376,7 @@ func (s *Service) closeAll(ctx context.Context, c Caller, pending []store.Projec
 	for try := 0; ; try++ {
 		left = nil
 		for _, p := range pending {
-			if _, err := s.setVisibility(ctx, c, p, authz.VisPrivate, &jigHung); err != nil && KindOf(err) != KindNotFound {
+			if _, err := s.setVisibility(ctx, c, p, authz.VisPrivate, &jigHung, nil); err != nil && KindOf(err) != KindNotFound {
 				left, last = append(left, p), err
 			}
 		}
@@ -439,7 +439,7 @@ func (s *Service) Unsuspend(ctx context.Context, c Caller, handle string) (store
 				return u, err
 			}
 			if p.Visibility == authz.VisPrivate {
-				_, err = s.SetVisibility(ctx, c, p, was)
+				_, err = s.restore(ctx, c, p, was)
 				if errors.Is(err, errAboveOrigin) || errors.Is(err, errModerationHidden) || errors.Is(err, errAboveRule) || isInDoubt(err) { // se queda privado
 					continue
 				}

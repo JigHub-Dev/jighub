@@ -19,7 +19,7 @@ type MeterUsageArgs struct{}
 func (MeterUsageArgs) Kind() string { return "meter_usage" }
 
 // InsertOpts implementa river.JobArgsWithInsertOpts.
-func (MeterUsageArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCare) }
+func (MeterUsageArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCommon) }
 
 type meterUsageWorker struct {
 	periodicDefaults[MeterUsageArgs]

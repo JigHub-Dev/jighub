@@ -2,7 +2,7 @@
 //
 // Cualquier elemento con data-vivo-sse="<URL del flujo>" dice «refréscame cuando algo cambie» y a la vez nombra el flujo:
 // el sondeo oculto de Enjambre, Verificación, Aprobaciones y Para mirar, y la franja de estado. Cuando llega una señal se
-// espera 300 ms (para juntar ráfagas) y a cada uno de esos elementos se le manda el evento `vivo`, que su hx-trigger
+// espera 300 ms (para juntar ráfagas; si no paran de llegar, como mucho 2 s desde la primera) y a cada uno de esos elementos se le manda el evento `vivo`, que su hx-trigger
 // convierte en la misma petición htmx de siempre (mismo fragmento, mismo destino). Con la pestaña oculta se cierra el flujo y no se pide nada;
 // al volver a verse se refresca una vez. Con el menú «Posponer» abierto tampoco (el morph lo cerraría): la señal queda
 // pendiente y se aplica al cerrarse. Igual con una respuesta a medias en un formulario `data-responder` (el morph la borraría).
@@ -16,6 +16,7 @@
 // visibilidad se ponen una vez, al cargar el módulo.
 
 export const ESPERA_MS = 300
+export const TOPE_ESPERA_MS = 2000
 export const TOPE_RETROCESO_MS = 30000
 const MENU_ABIERTO = '[data-posponer][open]'
 // Un formulario con el foco, con texto escrito o con una opción marcada. El campo lleva placeholder=" " para saber si está vacío.
@@ -41,6 +42,7 @@ export function creaVivo({
   let intentos = 0
   let tReintento = 0
   let tAntirrebote = 0
+  let tTope = 0 // plazo desde la primera señal sin atender: las seguidas no lo aplazan
   let hubo = false // ya hubo una conexión abierta en este flujo: la siguiente es una reconexión
   let pendiente = false // llegó algo con el menú abierto y todavía no se pidió
 
@@ -52,8 +54,14 @@ export function creaVivo({
     }
   }
 
+  const olvidaPlazos = () => {
+    clearTimeout(tAntirrebote)
+    clearTimeout(tTope)
+    tAntirrebote = tTope = 0
+  }
+
   const refresca = () => {
-    tAntirrebote = 0
+    olvidaPlazos()
     if (doc.hidden) return // al volver a verse se refresca una vez (visibilitychange)
     pendiente = !!(doc.querySelector(MENU_ABIERTO) || doc.querySelector(RESPONDIENDO))
     if (pendiente) return
@@ -64,6 +72,7 @@ export function creaVivo({
   const senal = () => {
     clearTimeout(tAntirrebote)
     tAntirrebote = setTimeout(refresca, espera)
+    if (!tTope) tTope = setTimeout(refresca, TOPE_ESPERA_MS)
   }
 
   const abre = () => {
@@ -95,8 +104,8 @@ export function creaVivo({
     if (es) es.close()
     es = null
     clearTimeout(tReintento)
-    clearTimeout(tAntirrebote)
-    tReintento = tAntirrebote = 0
+    olvidaPlazos()
+    tReintento = 0
     url = ''
     estado = ''
     hubo = false
@@ -129,8 +138,8 @@ export function creaVivo({
     if (es) es.close()
     es = null
     clearTimeout(tReintento)
-    clearTimeout(tAntirrebote)
-    tReintento = tAntirrebote = 0
+    olvidaPlazos()
+    tReintento = 0
     estado = ''
   }
 
@@ -141,7 +150,6 @@ export function creaVivo({
       clearTimeout(tReintento)
       abre()
     }
-    clearTimeout(tAntirrebote)
     refresca()
   }
 

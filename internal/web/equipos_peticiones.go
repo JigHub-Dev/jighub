@@ -15,6 +15,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -27,7 +28,7 @@ func init() {
 // internal/accounts; aquí, lo que se pinta en la ficha, los formularios y los avisos.
 
 // teamJoining completa la ficha con lo que quien mira puede hacer: cambiar miembros y contestar, o pedir entrar.
-func (s *Server) teamJoining(ctx context.Context, u store.User, c accounts.Caller, vm *TeamVM, canTeams bool) error {
+func (s *Server) teamJoining(ctx context.Context, u store.User, c accounts.Caller, vm *vbase.TeamVM, canTeams bool) error {
 	org, team := vm.Team.OrgID, vm.Team.ID
 	member, maintains := false, false
 	for _, m := range vm.Members {
@@ -47,6 +48,7 @@ func (s *Server) teamJoining(ctx context.Context, u store.User, c accounts.Calle
 			return err
 		}
 	}
+	vm.CanLeave = member && c.Actor.IsHuman() && !vm.SelfFed
 	if member || !c.Actor.IsHuman() {
 		return nil
 	}

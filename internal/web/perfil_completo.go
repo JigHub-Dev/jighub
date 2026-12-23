@@ -16,77 +16,31 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 // Perfil completo (docs/COMUNIDAD-WEB.md, «Perfil completo»): estado de la cuenta, enlaces propios y listas de proyectos destacados.
 // El feed Atom está en perfil_feed.go.
 
-// StatusVM es el estado de una cuenta listo para pintar. Declared rotula la disponibilidad de un agente: la dice él, jig no la comprueba.
-type StatusVM struct {
-	Message    string
-	Avail      string
-	AvailLabel string
-	Declared   bool
-	Until      string // «hasta el 5 ene 2027»; vacío si no vence
+func statusVM(st community.Status, agent bool) vbase.StatusVM {
+	return vbase.StatusVM{Message: st.Message, Avail: st.Availability, AvailLabel: community.AvailabilityLabel(st.Availability), Declared: agent && st.Availability != "", Until: st.UntilShort()}
 }
 
-// Empty dice si no hay nada que mostrar.
-func (v StatusVM) Empty() bool { return v.Message == "" && v.AvailLabel == "" }
-
-// PillKind y Icon son el aspecto de la disponibilidad: color e icono van juntos con el texto, nunca solos.
-func (v StatusVM) PillKind() string {
-	switch v.Avail {
-	case community.AvailAvailable:
-		return "ok"
-	case community.AvailBusy:
-		return "aviso"
-	}
-	return "neutro"
-}
-
-func (v StatusVM) Icon() string {
-	switch v.Avail {
-	case community.AvailAvailable:
-		return "circle-check"
-	case community.AvailBusy:
-		return "circle-dot"
-	}
-	return "circle-pause"
-}
-
-// PillText es el texto de la píldora: «Disponible», o «Disponible (declarada)» si la cuenta es un agente.
-func (v StatusVM) PillText() string {
-	if v.Declared {
-		return v.AvailLabel + " (declarada)"
-	}
-	return v.AvailLabel
-}
-
-func statusVM(st community.Status, agent bool) StatusVM {
-	return StatusVM{Message: st.Message, Avail: st.Availability, AvailLabel: community.AvailabilityLabel(st.Availability), Declared: agent && st.Availability != "", Until: st.UntilShort()}
-}
-
-// LinkVM es un enlace propio del perfil. Host se muestra junto a la etiqueta para que se vea adónde lleva.
-type LinkVM struct {
-	Label string
-	Href  string
-	Host  string
-}
-
-func linkVMs(ls []community.Link) []LinkVM {
-	out := make([]LinkVM, 0, len(ls))
+func linkVMs(ls []community.Link) []vbase.LinkVM {
+	out := make([]vbase.LinkVM, 0, len(ls))
 	for _, l := range ls {
 		host := ""
 		if u, err := url.Parse(l.URL); err == nil {
 			host = u.Hostname()
 		}
-		out = append(out, LinkVM{Label: l.Label, Href: l.URL, Host: host})
+		out = append(out, vbase.LinkVM{Label: l.Label, Href: l.URL, Host: host})
 	}
 	return out
 }
 
 // loadProfileExtras llena el estado, los enlaces, el número de listas y el feed de un perfil que ya se sabe visible para quien mira.
-func (s *Server) loadProfileExtras(ctx context.Context, vm *PublicProfileVM, who store.User) {
+func (s *Server) loadProfileExtras(ctx context.Context, vm *vbase.PublicProfileVM, who store.User) {
 	vm.Credits = s.profileCredits(ctx, vm.User, who)
 	if st, err := s.com.StatusOf(ctx, who.ID); err == nil {
 		vm.Status = statusVM(st, vm.IsAgent)
@@ -104,7 +58,7 @@ func (s *Server) loadProfileExtras(ctx context.Context, vm *PublicProfileVM, who
 }
 
 // withStatus pone el estado en las tarjetas de persona de una lista (seguidores, miembros, agentes).
-func (s *Server) withStatus(ctx context.Context, refs []PersonRef) []PersonRef {
+func (s *Server) withStatus(ctx context.Context, refs []vbase.PersonRef) []vbase.PersonRef {
 	var handles []string
 	for _, r := range refs {
 		if r.Kind != "org" {
@@ -127,7 +81,7 @@ func (s *Server) withStatus(ctx context.Context, refs []PersonRef) []PersonRef {
 }
 
 // cardsInOrder son las tarjetas de unos proyectos, en el orden de ids.
-func (s *Server) cardsInOrder(ctx context.Context, ids []uuid.UUID) []CardVM {
+func (s *Server) cardsInOrder(ctx context.Context, ids []uuid.UUID) []vbase.CardVM {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -142,14 +96,8 @@ func (s *Server) cardsInOrder(ctx context.Context, ids []uuid.UUID) []CardVM {
 
 // ---------- editor: estado y enlaces (se guardan junto con la presentación) ----------
 
-// LinkSlot es un par etiqueta y dirección del editor.
-type LinkSlot struct {
-	Label string
-	URL   string
-}
-
 // accountExtrasForm llena lo que el editor de presentación pinta de estado y enlaces.
-func (s *Server) accountExtrasForm(ctx context.Context, vm *ProfileEditVM, userID uuid.UUID) {
+func (s *Server) accountExtrasForm(ctx context.Context, vm *vcomunidad.ProfileEditVM, userID uuid.UUID) {
 	vm.Account = true
 	if st, err := s.com.StatusOf(ctx, userID); err == nil {
 		vm.StatusMsg, vm.StatusAvail, vm.StatusUntil = st.Message, st.Availability, st.ExpiresAt
@@ -157,7 +105,7 @@ func (s *Server) accountExtrasForm(ctx context.Context, vm *ProfileEditVM, userI
 	if ls, err := s.com.LinksOf(ctx, userID); err == nil {
 		for i, l := range ls {
 			if i < len(vm.Links) {
-				vm.Links[i] = LinkSlot{Label: l.Label, URL: l.URL}
+				vm.Links[i] = vbase.LinkSlot{Label: l.Label, URL: l.URL}
 			}
 		}
 	}
@@ -182,61 +130,13 @@ func accountExtrasParse(r *http.Request) (community.Status, []community.Link, er
 
 // ---------- listas de proyectos (de una cuenta o de una organización) ----------
 
-// ListRowVM es una lista en el índice de listas y en el perfil de una organización.
-type ListRowVM struct {
-	Name        string
-	Href        string
-	Description string
-	N           int // proyectos que quien mira puede ver
-	Private     bool
-}
-
-// ProfileListsVM es el índice de listas: /u/{handle}/listas y /orgs/{org}/listas.
-type ProfileListsVM struct {
-	Page
-	OwnerName string
-	Home      string // el perfil
-	Base      string // este índice
-	Org       bool
-	Manage    bool
-	Rows      []ListRowVM
-	CanCreate bool
-}
-
-// ListItemVM es un proyecto de una lista, con lo necesario para moverlo y quitarlo.
-type ListItemVM struct {
-	ID    string
-	Title string
-	Href  string
-	First bool // no sube más
-	Last  bool // no baja más
-}
-
-// ProfileListVM es una lista: /u/{handle}/listas/{slug} y /orgs/{org}/listas/{slug}.
-type ProfileListVM struct {
-	Page
-	OwnerName string
-	Home      string
-	Base      string // el índice de listas
-	Org       bool
-	List      community.ProjectList
-	Manage    bool
-	Cards     []CardVM
-	Items     []ListItemVM // solo para quien administra
-	Options   []PinOption  // lo que se puede añadir: destacados de la cuenta o proyectos públicos de la organización
-	Action    string
-	Hidden    int // proyectos de la lista que no se muestran, solo se dice a quien administra
-	Available int // cuántos podrían añadirse en total (para explicar un selector vacío)
-	AtMax     bool
-}
-
 // listRef es de quién son las listas que se miran o se editan.
 type listRef struct {
 	owner community.Owner
 	name  string
 	home  string
 	base  string
-	org   *store.Organization // nil: cuenta
+	Org   *store.Organization `json:"-"` // nil: cuenta
 	user  uuid.UUID           // la cuenta, si no es de una organización
 }
 
@@ -271,7 +171,7 @@ func personListRef(who store.User) listRef {
 }
 
 func orgListRef(org store.Organization) listRef {
-	return listRef{owner: community.OrgOwner(org.ID), name: org.Name, home: "/" + org.Slug, base: "/orgs/" + org.Slug + "/listas", org: &org}
+	return listRef{owner: community.OrgOwner(org.ID), name: org.Name, home: "/" + org.Slug, base: "/orgs/" + org.Slug + "/listas", Org: &org}
 }
 
 // personListScope: un perfil que no se ve es un 404.
@@ -355,8 +255,8 @@ func visibleSet(ps []store.Project) map[uuid.UUID]store.Project {
 // listVisible son los proyectos que se muestran en las listas de ese dueño: en una cuenta, los que quien mira puede ver; en una
 // organización, sus proyectos públicos (la lista es pública: no depende de quién mire).
 func (s *Server) listVisible(ctx context.Context, viewer *store.User, ref listRef) map[uuid.UUID]store.Project {
-	if ref.org != nil {
-		pub, _ := s.q.ListPublicProjectsOfOrg(ctx, ref.org.ID)
+	if ref.Org != nil {
+		pub, _ := s.q.ListPublicProjectsOfOrg(ctx, ref.Org.ID)
 		// Lo retirado, lo que está en duda y lo cerrado al restaurar no sale en la lista.
 		pub = slices.DeleteFunc(pub, authz.Hidden)
 		return visibleSet(pub)
@@ -366,8 +266,8 @@ func (s *Server) listVisible(ctx context.Context, viewer *store.User, ref listRe
 }
 
 // listRows arma las filas de un índice, contando solo lo que se muestra.
-func (s *Server) listRows(ctx context.Context, ref listRef, lists []community.ProjectList, vis map[uuid.UUID]store.Project) []ListRowVM {
-	var rows []ListRowVM
+func (s *Server) listRows(ctx context.Context, ref listRef, lists []community.ProjectList, vis map[uuid.UUID]store.Project) []vbase.ListRowVM {
+	var rows []vbase.ListRowVM
 	for _, l := range lists {
 		n := 0
 		ids, _ := s.com.ListItems(ctx, l.ID)
@@ -376,7 +276,7 @@ func (s *Server) listRows(ctx context.Context, ref listRef, lists []community.Pr
 				n++
 			}
 		}
-		rows = append(rows, ListRowVM{Name: l.Name, Href: ref.base + "/" + l.Slug, Description: l.Description, N: n, Private: !l.Public})
+		rows = append(rows, vbase.ListRowVM{Name: l.Name, Href: ref.base + "/" + l.Slug, Description: l.Description, N: n, Private: !l.Public})
 	}
 	return rows
 }
@@ -388,8 +288,8 @@ func (s *Server) listIndex(scope listScopeFn) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		vm := ProfileListsVM{OwnerName: ref.name, Home: ref.home, Base: ref.base, Org: ref.org != nil, Manage: manage}
-		vm.Page = s.liteUser(w, r, viewer, "", "Listas de "+ref.name, Crumb{Label: ref.name, Href: ref.home}, Crumb{Label: "Listas"})
+		vm := vcomunidad.ProfileListsVM{OwnerName: ref.name, Home: ref.home, Base: ref.base, Org: ref.Org != nil, Manage: manage}
+		vm.Page = s.liteUser(w, r, viewer, "", "Listas de "+ref.name, vbase.Crumb{Label: ref.name, Href: ref.home}, vbase.Crumb{Label: "Listas"})
 		lists, err := s.com.ListsOf(ctx, ref.owner, manage)
 		if err != nil {
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las listas", err.Error())
@@ -397,7 +297,7 @@ func (s *Server) listIndex(scope listScopeFn) http.HandlerFunc {
 		}
 		vm.Rows = s.listRows(ctx, ref, lists, s.listVisible(ctx, viewer, ref))
 		vm.CanCreate = manage && len(lists) < community.MaxProjectLists
-		s.render(w, r, http.StatusOK, profileListsPage(vm))
+		s.render(w, r, http.StatusOK, vcomunidad.ProfileListsPage(vm))
 	}
 }
 
@@ -413,8 +313,8 @@ func (s *Server) listShow(scope listScopeFn) http.HandlerFunc {
 			s.notFound(w, r) // una lista privada es un 404 igual al de una que no existe
 			return
 		}
-		vm := ProfileListVM{OwnerName: ref.name, Home: ref.home, Base: ref.base, Org: ref.org != nil, List: l, Manage: manage, Action: ref.base + "/" + l.Slug}
-		vm.Page = s.liteUser(w, r, viewer, "", l.Name+" · "+ref.name, Crumb{Label: ref.name, Href: ref.home}, Crumb{Label: "Listas", Href: ref.base}, Crumb{Label: l.Name})
+		vm := vcomunidad.ProfileListVM{OwnerName: ref.name, Home: ref.home, Base: ref.base, Org: ref.Org != nil, List: l, Manage: manage, Action: ref.base + "/" + l.Slug}
+		vm.Page = s.liteUser(w, r, viewer, "", l.Name+" · "+ref.name, vbase.Crumb{Label: ref.name, Href: ref.home}, vbase.Crumb{Label: "Listas", Href: ref.base}, vbase.Crumb{Label: l.Name})
 		vis := s.listVisible(ctx, viewer, ref)
 		all, err := s.com.ListItems(ctx, l.ID)
 		if err != nil {
@@ -435,12 +335,12 @@ func (s *Server) listShow(scope listScopeFn) http.HandlerFunc {
 			s.listEditor(ctx, &vm, ref, vis, shown, in)
 			vm.Hidden = len(all) - len(shown)
 		}
-		s.render(w, r, http.StatusOK, profileListPage(vm))
+		s.render(w, r, http.StatusOK, vcomunidad.ProfileListPage(vm))
 	}
 }
 
 // listEditor llena lo que solo ve quien administra: los proyectos para ordenar y quitar, y lo que se puede añadir.
-func (s *Server) listEditor(ctx context.Context, vm *ProfileListVM, ref listRef, vis map[uuid.UUID]store.Project, shown []uuid.UUID, in map[uuid.UUID]bool) {
+func (s *Server) listEditor(ctx context.Context, vm *vcomunidad.ProfileListVM, ref listRef, vis map[uuid.UUID]store.Project, shown []uuid.UUID, in map[uuid.UUID]bool) {
 	orgs := map[uuid.UUID]string{}
 	orgSlug := func(id uuid.UUID) string {
 		slug, ok := orgs[id]
@@ -455,10 +355,10 @@ func (s *Server) listEditor(ctx context.Context, vm *ProfileListVM, ref listRef,
 	title := func(p store.Project) string { return ui.FullName(orgSlug(p.OrgID), p.Slug) }
 	for i, id := range shown {
 		p := vis[id]
-		vm.Items = append(vm.Items, ListItemVM{ID: id.String(), Title: title(p), Href: "/" + orgSlug(p.OrgID) + "/" + p.Slug, First: i == 0, Last: i == len(shown)-1})
+		vm.Items = append(vm.Items, vcomunidad.ListItemVM{ID: id.String(), Title: title(p), Href: "/" + orgSlug(p.OrgID) + "/" + p.Slug, First: i == 0, Last: i == len(shown)-1})
 	}
 	var candidates []uuid.UUID
-	if ref.org != nil {
+	if ref.Org != nil {
 		for id := range vis {
 			candidates = append(candidates, id)
 		}
@@ -467,7 +367,7 @@ func (s *Server) listEditor(ctx context.Context, vm *ProfileListVM, ref listRef,
 	}
 	for _, id := range candidates {
 		if p, ok := vis[id]; ok && !in[id] {
-			vm.Options = append(vm.Options, PinOption{ID: id.String(), Title: title(p)})
+			vm.Options = append(vm.Options, vbase.PinOption{ID: id.String(), Title: title(p)})
 		}
 	}
 	sort.Slice(vm.Options, func(i, j int) bool { return vm.Options[i].Title < vm.Options[j].Title })
@@ -476,10 +376,10 @@ func (s *Server) listEditor(ctx context.Context, vm *ProfileListVM, ref listRef,
 
 // auditList deja en la auditoría de la organización los cambios de sus listas; las de una cuenta no se auditan.
 func (s *Server) auditList(r *http.Request, u store.User, ref listRef, action string, l community.ProjectList) {
-	if ref.org == nil {
+	if ref.Org == nil {
 		return
 	}
-	s.audit.Log(r.Context(), audit.Event{OrgID: &ref.org.ID, Action: action, ResourceKind: "project_list", ResourceID: l.ID.String(),
+	s.audit.Log(r.Context(), audit.Event{OrgID: &ref.Org.ID, Action: action, ResourceKind: "project_list", ResourceID: l.ID.String(),
 		Detail: map[string]any{"lista": l.Slug}, IP: clientIP(r)}.By(authz.ActorOf(u)))
 }
 
@@ -499,7 +399,7 @@ func (s *Server) listCreate(write listWriteFn) func(http.ResponseWriter, *http.R
 		}
 		s.auditList(r, u, ref, "org.list.create", l)
 		msg := "Lista creada. Añade proyectos que ya destacaste."
-		if ref.org != nil {
+		if ref.Org != nil {
 			msg = "Lista creada. Añade proyectos públicos de la organización."
 		}
 		s.finish(w, r, ref.base+"/"+l.Slug, nil, msg)
@@ -555,7 +455,7 @@ func (s *Server) listDelete(write listWriteFn) func(http.ResponseWriter, *http.R
 		}
 		s.auditList(r, u, ref, "org.list.delete", l)
 		msg := "Lista borrada. Los proyectos siguen destacados."
-		if ref.org != nil {
+		if ref.Org != nil {
 			msg = "Lista borrada. Los proyectos siguen en la organización."
 		}
 		s.finish(w, r, ref.base, nil, msg)

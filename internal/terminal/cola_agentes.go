@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -22,16 +23,16 @@ func ordenesCola() []orden {
 		{ruta: "cola renovar", args: "<org/proyecto> <número>", opts: "[--agente A] [--hecho T] [--falta T] [--donde T] [--avance T] [--atascado] [--encargo] [--tokens N]", n: 2, valores: []string{"agente", "hecho", "falta", "donde", "avance", "tokens"}, marcas: []string{"atascado", "encargo"}, hacer: (*peticion).colaRenovar,
 			ayuda: "Vuelve a contar el plazo de un issue que tienes tomado. Con --hecho, --falta (hasta 500 caracteres) o --donde (carpeta o lote de jig,\nhasta 200) guarda además tu estado de trabajo: si se corta la sesión, lo recibe quien lo tome; tú lo ves con «retomar».\nCon --encargo enseña otra vez lo que recibiste al tomarlo. --tokens dice cuántos llevas gastados en esta toma, en total: cuenta para el\ntope de la tarea, si tiene." + ayudaAvance},
 		{ruta: "cola todas", opts: "[--agente A] " + optPagina, valores: append([]string{"agente"}, paginadas...), hacer: (*peticion).colaTodas,
-			ayuda: "Tu cola en todos los proyectos de los que eres miembro: lo que tienen tomado tus agentes y lo libre, por prioridad."},
+			ayuda: "Tu cola en todos los proyectos de los que eres miembro: lo que tienen tomado tus agentes y lo libre, por prioridad.\nDebajo de cada tarea libre, por qué no se la lleva ningún agente; de los que no respondes tú, sin nombres."},
 		{ruta: "cola siguiente", opts: "[--agente A] [--sabe A,B] [--carpetas A,B] [--talla-max T] [--nivel N] [--max N]",
 			valores: []string{"agente", "sabe", "carpetas", "talla-max", "nivel", "max"}, hacer: (*peticion).colaSiguiente,
 			ayuda: "Como «cola tomar», eligiendo entre todos tus proyectos. En cada uno valen sus permisos, topes y presupuesto."},
 		{ruta: "cola limites", args: "<org/proyecto>", n: 1, hacer: (*peticion).colaLimites,
 			ayuda: "El plazo y los topes de la cola de un proyecto. Se cambian en la web."},
-		{ruta: "cola pausar", args: "<org/proyecto>", opts: "[--motivo T]", n: 1, valores: []string{"motivo"}, hacer: (*peticion).colaPausar,
-			ayuda: "Deja de repartir la cola: nadie toma más y lo tomado se termina y se entra (para cortar también eso, «enjambre parar»).\n--motivo lo lee quien pida trabajo. Solo personas que gestionan issues."},
-		{ruta: "cola reanudar", args: "<org/proyecto>", n: 1, hacer: (*peticion).colaReanudar,
-			ayuda: "Vuelve a repartir una cola pausada. Solo personas que gestionan issues."},
+		{ruta: "cola pausar", args: "<org/proyecto>", opts: "[--motivo T] [--plan N]", n: 1, valores: []string{"motivo", "plan"}, hacer: (*peticion).colaPausar,
+			ayuda: "Deja de repartir la cola: nadie toma más y lo tomado se termina y se entra (para cortar también eso, «enjambre parar»).\n--motivo lo lee quien pida trabajo. --plan N pausa solo el issue N y lo que cuelga de él, y el resto sigue. Solo personas que gestionan issues."},
+		{ruta: "cola reanudar", args: "<org/proyecto>", opts: "[--plan N]", n: 1, valores: []string{"plan"}, hacer: (*peticion).colaReanudar,
+			ayuda: "Vuelve a repartir una cola pausada; con --plan N, el plan del issue N («cola limites» dice cuáles están en pausa). Solo personas que gestionan issues."},
 		{ruta: "cola cortacircuitos", args: "<org/proyecto>", opts: "[--revertidos N] [--horas M]", n: 1, valores: []string{"revertidos", "horas"}, hacer: (*peticion).colaCortacircuitos,
 			ayuda: "Si la cola deja de dar tareas a un agente al que le revirtieron varios cambios en poco tiempo, y a quién tiene frenado. De fábrica está\napagado. Con --revertidos N (1 a 50) lo enciende: N cambios en --horas M (1 a 168; sin decirlo, 8). Sugerido: 3 en 8. --revertidos 0 lo\napaga y habilita a todos. Solo cuentan reversiones por pruebas en rojo o hechas por personas. Ponerlo es de personas con los ajustes."},
 		{ruta: "cola habilitar", args: "<org/proyecto> <agente>", n: 2, hacer: (*peticion).colaHabilitar,
@@ -273,9 +274,18 @@ func (p *peticion) colaLimites() error {
 			Reason string    `json:"reason"`
 			At     time.Time `json:"at"`
 		} `json:"paused"`
+		PausedPlans []struct {
+			Number int       `json:"number"`
+			By     string    `json:"by"`
+			Reason string    `json:"reason"`
+			At     time.Time `json:"at"`
+		} `json:"paused_plans"`
 	}) {
 		if w := x.Paused; w != nil {
 			p.di("Reparto pausado desde %s por %s: %s", w.At.UTC().Format("2006-01-02 15:04 UTC"), linea(w.By), linea(w.Reason))
+		}
+		for _, w := range x.PausedPlans {
+			p.di("Plan #%d en pausa desde %s por %s: %s", w.Number, w.At.UTC().Format("2006-01-02 15:04 UTC"), linea(w.By), linea(w.Reason))
 		}
 		p.di("Plazo: %d horas", x.LeaseHours)
 		p.di("Tomados a la vez: %d por agente, %d por responsable, %d en el proyecto", x.PerAgent, x.PerOwner, x.PerProject)
@@ -360,9 +370,34 @@ func (p *peticion) colaPausar() error {
 	if err != nil {
 		return err
 	}
-	return hecho(p, http.MethodPost, base+"/queue/pause", nil, map[string]any{"reason": p.valores["motivo"]}, func(struct{}) {
+	cuerpo := map[string]any{"reason": p.valores["motivo"]}
+	plan, err := p.planArg()
+	if err != nil {
+		return err
+	}
+	if plan > 0 {
+		cuerpo["plan"] = plan
+	}
+	return hecho(p, http.MethodPost, base+"/queue/pause", nil, cuerpo, func(struct{}) {
+		if plan > 0 {
+			p.di("Plan #%d en pausa: nadie toma más tareas suyas y el resto de la cola sigue. «cola reanudar --plan %d» lo reanuda.", plan, plan)
+			return
+		}
 		p.di("Reparto pausado: nadie toma más. Lo ya tomado sigue («cola ver» dice quién tiene qué); «cola reanudar» vuelve a repartir.")
 	})
+}
+
+// planArg es el número de --plan; 0 sin él.
+func (p *peticion) planArg() (int, error) {
+	v := strings.TrimPrefix(p.valores["plan"], "#")
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return 0, fallo(salidaUso, "--plan es el número de un issue.")
+	}
+	return n, nil
 }
 
 func (p *peticion) colaReanudar() error {
@@ -370,7 +405,19 @@ func (p *peticion) colaReanudar() error {
 	if err != nil {
 		return err
 	}
-	return hecho(p, http.MethodDelete, base+"/queue/pause", nil, nil, func(struct{}) {
+	plan, err := p.planArg()
+	if err != nil {
+		return err
+	}
+	var q url.Values
+	if plan > 0 {
+		q = url.Values{"plan": {strconv.Itoa(plan)}}
+	}
+	return hecho(p, http.MethodDelete, base+"/queue/pause", q, nil, func(struct{}) {
+		if plan > 0 {
+			p.di("El plan #%d vuelve a repartirse.", plan)
+			return
+		}
 		p.di("La cola vuelve a repartir.")
 	})
 }
@@ -641,6 +688,7 @@ func (p *peticion) colaRenovar() error {
 		TextChanged        bool           `json:"text_changed"`
 		Blocked            bool           `json:"blocked"`
 		QueuePaused        bool           `json:"queue_paused"`
+		PlanPaused         int            `json:"plan_paused"`
 		ProgressNote       string         `json:"progress_note"`
 		Brief              string         `json:"brief"`
 		Cap                *colaTopeVisto `json:"cap"`
@@ -668,6 +716,9 @@ func (p *peticion) colaRenovar() error {
 		}
 		if x.QueuePaused {
 			p.di("El reparto de la cola está pausado: termina o suelta lo que tienes y no pidas más.")
+		}
+		if x.PlanPaused > 0 {
+			p.di("El plan #%d está en pausa: termina o suelta esto; de ese plan no habrá más.", x.PlanPaused)
 		}
 		if x.Brief != "" {
 			p.cuerpo(x.Brief)

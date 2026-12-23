@@ -15,7 +15,8 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
-	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 func init() {
@@ -28,76 +29,15 @@ func init() {
 		p.HandleFunc("GET /{org}/{proj}/ajustes/propiedades", s.project(s.projProperties))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/propiedades", s.project(s.projPropertiesSave))
 	})
-	auditLabels[audit.OrgPropertyCreated] = "Creó una propiedad de proyectos"
-	auditLabels[audit.OrgPropertyChanged] = "Cambió una propiedad de proyectos"
-	auditLabels[audit.OrgPropertyDeleted] = "Borró una propiedad de proyectos"
-	auditLabels[audit.ProjectPropertiesChanged] = "Cambió las propiedades de un proyecto"
+	vbase.AuditLabels[audit.OrgPropertyCreated] = "Creó una propiedad de proyectos"
+	vbase.AuditLabels[audit.OrgPropertyChanged] = "Cambió una propiedad de proyectos"
+	vbase.AuditLabels[audit.OrgPropertyDeleted] = "Borró una propiedad de proyectos"
+	vbase.AuditLabels[audit.ProjectPropertiesChanged] = "Cambió las propiedades de un proyecto"
 }
 
-// propertyParam es el nombre del campo de una propiedad en los formularios y en la dirección del filtro.
-const propertyParam = "prop-"
-
-// unsetProperty es lo que manda el filtro para «Sin valor». Es un carácter invisible: ningún valor puede llevarlo
-// (accounts.propertyText los rechaza), así que no se confunde con uno.
-const unsetProperty = "\u2063"
-
-// PropertyField es una propiedad en un formulario.
-type PropertyField struct {
-	ID    string
-	Name  string
-	List  bool
-	Value string
-	// Options son los valores que se pueden elegir; OptionsText, los de la definición, uno por línea.
-	Options     []string
-	OptionsText string
-	Required    bool
-	Default     string
-}
-
-// OrgPropertiesVM es la pestaña Propiedades de la organización.
-type OrgPropertiesVM struct {
-	OrgVM
-	Props []PropertyField
-}
-
-// ProjectPropertiesVM es la pestaña Propiedades de los ajustes de un proyecto.
-type ProjectPropertiesVM struct {
-	ProjectSettingsVM
-	Props     []PropertyField
-	CanChange bool // sin archivar
-}
-
-// PropertyFilterVM es el filtro de la lista de proyectos.
-type PropertyFilterVM struct {
-	Fields []PropertyField
-	Active bool // hay algún filtro puesto
-}
-
-// requiredHint es la ayuda bajo el campo de una propiedad obligatoria en los ajustes de un proyecto.
-func requiredHint(required bool) string {
-	if required {
-		return "Obligatoria."
-	}
-	return ""
-}
-
-func propertyField(d store.OrgProperty) PropertyField {
-	return PropertyField{ID: d.ID.String(), Name: d.Name, List: d.Kind == accounts.PropertyList,
+func propertyField(d store.OrgProperty) vbase.PropertyField {
+	return vbase.PropertyField{ID: d.ID.String(), Name: d.Name, List: d.Kind == accounts.PropertyList,
 		Options: d.Options, OptionsText: strings.Join(d.Options, "\n"), Required: d.Required, Default: d.DefaultValue}
-}
-
-// withPropertiesTab pone la pestaña de ajustes solo a quien es de la organización: a los demás la página no les existe.
-func withPropertiesTab(vm ProjectSettingsVM, tabs []ui.TabItem) []ui.TabItem {
-	if vm.OrgRole == authz.RoleNone {
-		return tabs
-	}
-	at := len(tabs)
-	for i, t := range tabs {
-		if t.Key == "acceso" {
-			at = i + 1
-		}
-	}
-	return slices.Insert(tabs, at, ui.TabItem{Key: "propiedades", Label: "Propiedades", Href: vm.Ref.Base() + "/ajustes/propiedades"})
 }
 
 func (s *Server) loadOrgProperties(w http.ResponseWriter, r *http.Request, c accounts.Caller) (store.Organization, authz.Role, bool) {
@@ -120,11 +60,11 @@ func (s *Server) orgProperties(w http.ResponseWriter, r *http.Request, u store.U
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las propiedades", "No se cambió nada. Vuelve a cargar la página.")
 		return
 	}
-	vm := OrgPropertiesVM{OrgVM: s.orgBase(w, r, u, c, org, role, "propiedades", "Propiedades")}
+	vm := vtrabajo.OrgPropertiesVM{OrgVM: s.orgBase(w, r, u, c, org, role, "propiedades", "Propiedades")}
 	for _, d := range defs {
 		vm.Props = append(vm.Props, propertyField(d))
 	}
-	s.render(w, r, http.StatusOK, orgPropertiesPage(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.OrgPropertiesPage(vm))
 }
 
 // propertyInput lee el formulario de definir o cambiar una propiedad, ya analizado. Al cambiarla no viaja la clase.
@@ -170,7 +110,7 @@ func (s *Server) orgPropertyDelete(w http.ResponseWriter, r *http.Request, _ sto
 	s.finish(w, r, "/orgs/"+org.Slug+"/propiedades", s.accounts.DeleteProperty(r.Context(), c, org, id), "Propiedad borrada.")
 }
 
-func (s *Server) projProperties(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projProperties(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	base, _, ok := s.settingsBase(w, r, ref, u, "propiedades", "Propiedades")
 	if !ok {
 		return
@@ -190,23 +130,23 @@ func (s *Server) projProperties(w http.ResponseWriter, r *http.Request, ref Proj
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las propiedades", "No se cambió nada. Vuelve a cargar la página.")
 		return
 	}
-	vm := ProjectPropertiesVM{ProjectSettingsVM: base, CanChange: !ref.Project.ArchivedAt.Valid}
+	vm := vtrabajo.ProjectPropertiesVM{ProjectSettingsVM: base, CanChange: !ref.Project.ArchivedAt.Valid}
 	for _, d := range defs {
 		f := propertyField(d)
 		f.Value = values[ref.Project.ID][d.ID]
 		vm.Props = append(vm.Props, f)
 	}
-	s.render(w, r, http.StatusOK, projPropertiesPage(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.ProjPropertiesPage(vm))
 }
 
-func (s *Server) projPropertiesSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projPropertiesSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
 	values := map[uuid.UUID]string{}
 	for k := range r.PostForm {
-		raw, found := strings.CutPrefix(k, propertyParam)
+		raw, found := strings.CutPrefix(k, vbase.PropertyParam)
 		if !found {
 			continue
 		}
@@ -232,7 +172,7 @@ type shownProperties struct {
 // orgPropertyFilter recorta la lista a lo que piden los filtros de la dirección y dice con qué se puede filtrar y qué tiene
 // puesto cada proyecto. Quien llama ya comprobó que quien mira es de la organización (loadOrg), y visible son los proyectos de
 // ella que puede leer: de ningún otro se leen valores ni salen sugerencias.
-func (s *Server) orgPropertyFilter(r *http.Request, org uuid.UUID, visible []store.Project) ([]store.Project, *PropertyFilterVM, map[uuid.UUID]shownProperties, error) {
+func (s *Server) orgPropertyFilter(r *http.Request, org uuid.UUID, visible []store.Project) ([]store.Project, *vbase.PropertyFilterVM, map[uuid.UUID]shownProperties, error) {
 	ctx := r.Context()
 	defs, err := s.q.ListOrgProperties(ctx, org)
 	if err != nil || len(defs) == 0 {
@@ -246,14 +186,14 @@ func (s *Server) orgPropertyFilter(r *http.Request, org uuid.UUID, visible []sto
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	vm := &PropertyFilterVM{}
+	vm := &vbase.PropertyFilterVM{}
 	want := map[uuid.UUID]string{}
 	for _, d := range defs {
 		f := propertyField(d)
-		f.Value = r.URL.Query().Get(propertyParam + f.ID)
+		f.Value = r.URL.Query().Get(vbase.PropertyParam + f.ID)
 		switch f.Value {
 		case "":
-		case unsetProperty:
+		case vbase.UnsetProperty:
 			want[d.ID], vm.Active = "", true
 		default:
 			want[d.ID], vm.Active = f.Value, true
@@ -268,7 +208,7 @@ func (s *Server) orgPropertyFilter(r *http.Request, org uuid.UUID, visible []sto
 			}
 			slices.Sort(f.Options)
 		}
-		if f.Value != "" && f.Value != unsetProperty { // lo elegido sigue elegido aunque ya no lo tenga nadie
+		if f.Value != "" && f.Value != vbase.UnsetProperty { // lo elegido sigue elegido aunque ya no lo tenga nadie
 			if i := slices.IndexFunc(f.Options, func(o string) bool { return strings.EqualFold(o, f.Value) }); i >= 0 {
 				f.Value = f.Options[i]
 			} else {

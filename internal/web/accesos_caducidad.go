@@ -10,6 +10,7 @@ import (
 	"jighub/internal/accounts"
 	fechas "jighub/internal/fecha"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Accounts es el servicio de cuentas; la cola retira con él los accesos vencidos.
@@ -26,7 +27,7 @@ func accessDay(t pgtype.Timestamptz) (text, value string) {
 }
 
 // projAccessExpiry pone, cambia o (con el campo vacío) quita la fecha de un acceso directo.
-func (s *Server) projAccessExpiry(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projAccessExpiry(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return

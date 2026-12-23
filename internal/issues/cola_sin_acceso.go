@@ -2,7 +2,8 @@ package issues
 
 // La cola no cuenta como freno a quien ya no tiene acceso: el asignado que no puede leer el proyecto (salió del equipo, se
 // traspasó, o quien responde por el agente lo perdió) ni la pregunta «bloqueado» de una cuenta que ya no puede trabajar aquí.
-// La asignación no se quita: eso lo decide una persona, y quien gestiona los issues ve quién es (QueueItem.NoAccess).
+// La asignación no se quita: eso lo decide una persona, y quien gestiona los issues ve quién es (QueueItem.NoAccess). Tampoco
+// cuenta como quien puede tomar algo el que pidió y ya no puede trabajar aquí (markUnmatched, internal/porque).
 
 import (
 	"context"
@@ -11,8 +12,51 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/store"
 )
+
+// AccessCheck dice si una cuenta todavía puede leer el proyecto y si puede trabajar en él.
+type AccessCheck func(ctx context.Context, userID, projectID uuid.UUID) (reads, works bool)
+
+// Works dice si la cuenta puede todavía trabajar en el proyecto; sin comprobación, sí.
+func (a AccessCheck) Works(ctx context.Context, userID, projectID uuid.UUID) bool {
+	if a == nil {
+		return true
+	}
+	_, works := a(ctx, userID, projectID)
+	return works
+}
+
+// AccountOff dice si la cuenta de un agente está desactivada o borrada: no se le reparte.
+func AccountOff(u store.User) bool { return u.DisabledAt.Valid || u.DeletedAt.Valid }
+
+// QueueAccessFrom es el AccessCheck con los permisos de hoy. Trabajar pide un rol: el piso de lector de un proyecto público
+// no basta. Si no se puede saber, o la cuenta solo está en pausa, cuenta que sí.
+func QueueAccessFrom(q store.Querier, az *authz.Authorizer) AccessCheck {
+	return func(ctx context.Context, userID, projectID uuid.UUID) (reads, works bool) {
+		ctx = authz.WithoutOrigin(authz.WithoutSession(ctx)) // se pregunta por otra cuenta
+		u, err := q.GetUser(ctx, userID)
+		if err != nil || u.PausedAt.Valid {
+			return true, true
+		}
+		p, err := q.ProjectByID(ctx, projectID)
+		if err != nil {
+			return true, true
+		}
+		actor, res := authz.ActorOf(u), authz.ProjectRes(p)
+		d, err := az.Decide(ctx, actor, authz.ProjectRead, res)
+		if err != nil {
+			return true, true
+		}
+		if !d.Allowed {
+			return false, false
+		}
+		has, err := az.HasRole(ctx, actor, res)
+		return true, err != nil || has
+	}
+}
 
 // Las cuentas que hoy frenan algo de la cola: asignadas a un issue abierto de ella o a un sub-issue abierto suyo, y (asked)
 // las que dejaron en él una pregunta «bloqueado» sin contestar. Mismas filas que miran QueueNext y QueueList.

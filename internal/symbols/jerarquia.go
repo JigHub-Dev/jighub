@@ -36,12 +36,15 @@ type CallSource struct {
 	Read  func(ctx context.Context, file string, tx uint64) ([]byte, error)
 	// Complete: el índice cubre todo el árbol, así que «solo hay una definición» se puede afirmar.
 	Complete bool
+	// aliases es lo que un archivo trae por un alias de su tsconfig (alias.go); nil si no se mira.
+	aliases func(ctx context.Context, file string, src []byte) []fromImport
 }
 
 // CallSource es la de principal en @tx.
 func (s *Service) CallSource(p store.Project, tx uint64, complete bool) CallSource {
 	return CallSource{
 		Complete: complete,
+		aliases:  s.aliasSource(p, tx, ""),
 		Defs: func(ctx context.Context, name string, limit int) ([]Def, error) {
 			return s.Defs(ctx, p, tx, name, limit)
 		},
@@ -59,6 +62,7 @@ func (s *Service) CallSource(p store.Project, tx uint64, complete bool) CallSour
 func (s *Service) TrunkCallSource(p store.Project, ix *TrunkIndex) CallSource {
 	return CallSource{
 		Complete: !ix.Partial && ix.Cover.Missing == 0 && ix.Cover.Over == 0,
+		aliases:  s.aliasSource(p, ix.Tx, ix.Trunk),
 		Defs: func(_ context.Context, name string, limit int) ([]Def, error) {
 			return ix.Defs(name, limit), nil
 		},
@@ -180,6 +184,7 @@ type callFile struct {
 	calls   fileCalls
 	imports []fromImport
 	read    bool // imports ya leído
+	aliased func() []fromImport
 }
 
 type judger struct {
@@ -190,6 +195,9 @@ type judger struct {
 func (f *callFile) from() []fromImport {
 	if !f.read {
 		f.read, f.imports = true, fromImports(f.path, f.src)
+		if f.aliased != nil {
+			f.imports = append(f.imports, f.aliased()...)
+		}
 	}
 	return f.imports
 }
@@ -440,7 +448,11 @@ func (j *judger) load(ctx context.Context, src CallSource, file string, tx uint6
 	if !ok {
 		return nil, false
 	}
-	return &callFile{path: file, src: data, calls: calls}, true
+	f := &callFile{path: file, src: data, calls: calls}
+	if src.aliases != nil {
+		f.aliased = func() []fromImport { return src.aliases(ctx, file, data) }
+	}
+	return f, true
 }
 
 // addSite apunta una línea: las repetidas cuentan una vez en la lista.

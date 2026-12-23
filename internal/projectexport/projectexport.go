@@ -60,17 +60,19 @@ type Limits struct {
 	AttachmentBytes  int64 // cada adjunto
 	AttachmentsBytes int64 // todos juntos
 	WikiImagesBytes  int64
-	WikiVersions     int   // versiones de la historia de la wiki, entre todas las páginas
-	WikiHistoryBytes int64 // el texto de todas ellas
-	HistoryBytes     int64 // el bundle con la historia del código: entero o nada
-	Discussions      int
-	Boards           int // tableros de los que salen tarjetas
+	// DiscussionFilesBytes es lo que suman las imágenes y archivos que enlazan las discusiones.
+	DiscussionFilesBytes int64
+	WikiVersions         int   // versiones de la historia de la wiki, entre todas las páginas
+	WikiHistoryBytes     int64 // el texto de todas ellas
+	HistoryBytes         int64 // el bundle con la historia del código: entero o nada
+	Discussions          int
+	Boards               int // tableros de los que salen tarjetas
 }
 
 // DefaultLimits son los de producción.
 var DefaultLimits = Limits{
 	ArchiveBytes: 2 << 30, Proposals: 5000, DiffBytes: 64 << 20, Releases: 1000,
-	AttachmentBytes: 100 << 20, AttachmentsBytes: 512 << 20, WikiImagesBytes: 100 << 20,
+	AttachmentBytes: 100 << 20, AttachmentsBytes: 512 << 20, WikiImagesBytes: 100 << 20, DiscussionFilesBytes: 100 << 20,
 	WikiVersions: 5000, WikiHistoryBytes: 64 << 20,
 	HistoryBytes: 1 << 30, Discussions: 5000, Boards: 100,
 }

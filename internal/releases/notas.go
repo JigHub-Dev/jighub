@@ -15,7 +15,9 @@ import (
 	"unicode/utf8"
 
 	"jighub/internal/issues"
+	"jighub/internal/mensaje"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 )
 
 const (
@@ -409,7 +411,7 @@ func writeNotes(d NotesDraft, link string, rules NoteRules, tags noteTags, c cha
 		var list []*entry
 		byText := map[string]*entry{}
 		for _, r := range rows {
-			text := noteText(r.Motive)
+			text := noteText(mensaje.Titulo(r.Motive))
 			if text == "" {
 				text = "Sin motivo"
 			}
@@ -547,7 +549,7 @@ func writeNotes(d NotesDraft, link string, rules NoteRules, tags noteTags, c cha
 // noteText deja un título, un motivo o un nombre en una línea, sin caracteres ocultos, con tope y como texto literal: lo escribió
 // otra persona y aquí no debe convertirse en HTML, en un enlace ni en otra maquetación.
 func noteText(s string) string {
-	s, _ = issues.VisibleLine(s)
+	s, _ = issues.VisibleLine(tapado.Texto(s)) // las notas se guardan y se publican
 	if utf8.RuneCountInString(s) > maxNoteText {
 		s = string([]rune(s)[:maxNoteText]) + "…"
 	}

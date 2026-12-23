@@ -1,0 +1,65 @@
+package vcodigo
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ HotPageView(vm HotVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1 class="mono-titulo">
+						if vm.Path == "" {
+							Lo que más cambia
+						} else {
+							{ vm.Path }
+						}
+					</h1>
+					<p>Los archivos con más cambios en los últimos { vbase.Plural(vm.Days, "día", "días") }. Donde coinciden varios agentes es donde más fácil se pisan.</p>
+					<nav class="hist-enlaces" aria-label="Ventana">
+						for _, d := range HotWindows {
+							if d == vm.Days {
+								<span aria-current="true">{ strconv.Itoa(d) } días</span>
+							} else {
+								<a href={ templ.SafeURL(hotHref(vm.L.Base, vm.Path) + "?dias=" + strconv.Itoa(d)) }>{ strconv.Itoa(d) } días</a>
+							}
+						}
+					</nav>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver la carpeta", Href: vm.L.Tree(vm.Path), Icon: "folder"})
+				</div>
+			</header>
+			if vm.Pending {
+				<p class="mut">El índice de rutas todavía se está armando. Recarga en unos segundos.</p>
+			} else if len(vm.Rows) == 0 {
+				@ui.EmptyState("Nada cambió aquí en ese plazo", "Prueba con una ventana más larga.", nil)
+			} else {
+				<section class="caja cod-lista cod-cifras" aria-label="Archivos que más cambian">
+					<ul class="archivos" role="list">
+						for _, f := range vm.Rows {
+							<li>
+								<div class="archivo-fila">
+									@ui.Icon("file")
+									<a class="archivo-nombre" href={ templ.SafeURL(vm.L.File(f.Path)) }>{ f.Path }</a>
+									<span class="archivo-meta">
+										<a href={ templ.SafeURL(vm.L.History(f.Path)) }>{ vbase.Plural(f.Changes, "cambio", "cambios") }</a>
+										<span>{ vbase.Plural(f.Agents, "agente", "agentes") }</span>
+										if f.Reverts > 0 {
+											<span>{ vbase.Plural(f.Reverts, "reversión", "reversiones") }</span>
+										}
+										<a class="via-n" href={ templ.SafeURL(vm.Proj.TxHref(f.LastTx)) }>{ vbase.At(f.LastTx) }</a>
+									</span>
+								</div>
+							</li>
+						}
+					</ul>
+				</section>
+			}
+		</div>
+	}
+}

@@ -215,6 +215,18 @@ type Adapt func(ctx context.Context, i int, body string) (string, error)
 // ImportImage es AddImage para una importación: no cuenta para el ritmo, y si la wiki ya tiene esa misma imagen (mismo
 // nombre y mismos bytes, de un intento anterior) devuelve la que hay. added dice si es nueva.
 func (s *Service) ImportImage(ctx context.Context, p store.Project, who Who, name string, pic gallery.Picture) (id uuid.UUID, added bool, err error) {
+	return s.importBlob(ctx, p, who, name, pic.MIME, pic.Data, nil)
+}
+
+// ImportFile es ImportImage para un archivo que no es imagen: se guarda tal cual y solo se entrega como descarga.
+func (s *Service) ImportFile(ctx context.Context, p store.Project, who Who, name string, data []byte) (id uuid.UUID, added bool, err error) {
+	if name = conv.FileName(name); name == "" {
+		name = "archivo"
+	}
+	return s.importBlob(ctx, p, who, name, FileMIME, data, &name)
+}
+
+func (s *Service) importBlob(ctx context.Context, p store.Project, who Who, name, kind string, data []byte, file *string) (id uuid.UUID, added bool, err error) {
 	if err := s.canEdit(ctx, p, who); err != nil {
 		return id, false, err
 	}
@@ -223,17 +235,17 @@ func (s *Service) ImportImage(ctx context.Context, p store.Project, who Who, nam
 		return id, false, err
 	}
 	for _, r := range rows {
-		if r.Name != imageName(name) || r.Mime != pic.MIME || r.Bytes != int64(len(pic.Data)) {
+		if r.Name != imageName(name) || r.Mime != kind || r.Bytes != int64(len(data)) {
 			continue
 		}
 		have, err := s.q.GetWikiImage(ctx, store.GetWikiImageParams{ProjectID: p.ID, ID: r.ID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return id, false, err
 		}
-		if err == nil && bytes.Equal(have.Data, pic.Data) {
+		if err == nil && bytes.Equal(have.Data, data) {
 			return r.ID, false, nil
 		}
 	}
-	id, err = s.AddImage(conv.Charged(ctx), p, who, name, pic)
+	id, err = s.add(conv.Charged(ctx), p, who, name, kind, data, file)
 	return id, err == nil, err
 }

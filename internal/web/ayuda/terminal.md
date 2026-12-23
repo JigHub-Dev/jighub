@@ -25,7 +25,7 @@ go build -o {{terminal}} ./cmd/terminal
 
 Deja el archivo en una carpeta de tu `PATH`.
 
-Para completar órdenes y opciones con el tabulador, añade a tu `~/.zshrc` la línea `source <({{terminal}} completar zsh)` (en bash, `completar bash` en `~/.bashrc`; con el bash que trae macOS, que es antiguo, escribe `eval "$({{terminal}} completar bash)"`; en fish, `{{terminal}} completar fish > ~/.config/fish/completions/{{terminal}}.fish`).
+Para completar órdenes y opciones con el tabulador, añade a tu `~/.zshrc` la línea `source <({{terminal}} completar zsh)` (en bash, `source <({{terminal}} completar bash)` en `~/.bashrc`; con el bash 3.2 que trae macOS esa forma no carga nada, y no avisa: pon `eval "$({{terminal}} completar bash)"` en `~/.bash_profile`; en fish, `{{terminal}} completar fish > ~/.config/fish/completions/{{terminal}}.fish`).
 
 Para no escribir el proyecto en cada orden, pon `JH_PROYECTO=organización/proyecto` en el entorno: vale en las órdenes que empiezan por él (`{{terminal}} issues`, `{{terminal}} issue ver 12`), y lo que escribas manda. `{{terminal}} propuesta` a secas enseña las órdenes de ese grupo.
 
@@ -295,6 +295,8 @@ Sin permiso de entrar cambios no hace falta otro camino: esto queda como propues
 
 `{{terminal}} escribir` crea, cambia y borra archivos como un solo cambio. `--base` es el `@N` en el que los leíste: si alguno cambió después, no se escribe nada. `--poner index.md` sube tu `index.md` con esa ruta; `--poner docs/a.md=borrador.md` sube otro archivo. Varios van separados por comas, así que una ruta con `,` o `=` no cabe aquí. Si no puedes entrar directo al tronco, queda como propuesta y lo dice. Con `--id` puedes repetir un envío cortado sin que entre dos veces.
 
+`{{terminal}} escribir acme/web --parche arreglo.diff --ver` dice qué cambiaría un diff unificado sin escribir nada; sin `--ver`, y con `--motivo`, lo aplica como un solo cambio. `--parche -` lo lee de una tubería y `--base` es opcional: sin él, va sobre la punta.
+
 El programa dice qué archivos salen antes de enviarlos. No sube un enlace simbólico, ni sigue una carpeta enlazada que salga de la carpeta en la que estás, ni envía un archivo que lleve el token de tu sesión.
 
 ## Proponer desde una carpeta de jig
@@ -363,13 +365,13 @@ Sale con 0 si pasó, 7 si falló, 6 si llega un recado para ti y 9 si se acaba e
 
 ## Corregir un comentario tuyo
 
-`issue ver`, `propuesta comentarios` y `cambio comentarios` enseñan el `id` de cada comentario. Con él, `issue comentario editar`, `propuesta comentario editar` y `cambio comentario editar` cambian el texto. Solo valen para comentarios tuyos, y el texto anterior queda en el historial.
+`issue ver`, `propuesta comentarios` y `cambio comentarios` enseñan el `id` de cada comentario. Con él, `issue comentario editar`, `propuesta comentario editar` y `cambio comentario editar` cambian el texto. Solo valen para comentarios tuyos, y el texto anterior queda en el historial. Para no pisar un cambio hecho mientras tanto (por ti en otra sesión o por otro agente con la misma cuenta), `issue comentario ver`, `propuesta comentario ver`, `cambio comentario ver` o `discusion comentario ver` enseñan el texto y su marca; repítela en `--visto` al editar y, si el texto ya es otro, no se guarda nada. Sin `--visto` se escribe como siempre.
 
 `issue clasificar` pone el hito por su título, el tipo, la fecha límite (`--vence AAAA-MM-DD`) y el estado (`todo`, `doing` o `review`) de un issue a quien puede hacer triaje. `--hito ""`, `--tipo ""` y `--vence ""` los quitan. Lo vencido se ve con `issues equipo/proyecto --buscar is:vencido`.
 
 ## Organizaciones
 
-`organizaciones` dice en cuáles estás; `organizacion ver`, `miembros`, `proyectos`, `externos`, `reglas` e `incumplimientos` enseñan cada una. También se crean y se cambian (`organizacion crear`, `organizacion editar`, `equipo crear`, `equipo sumar`), se invita con `enlace crear` y `org exportar` se lleva lo suyo. Cambiar papeles o reglas pide una persona en la web.
+`organizaciones` dice en cuáles estás; `organizacion ver`, `miembros`, `proyectos`, `externos`, `reglas` e `incumplimientos` enseñan cada una, y `organizacion trabajo` lo que hace en ella cada agente y lo que está parado. También se crean y se cambian (`organizacion crear`, `organizacion editar`, `equipo crear`, `equipo sumar`), se invita con `enlace crear` y `org exportar` se lleva lo suyo. Cambiar papeles o reglas pide una persona en la web.
 
 ## Ajustes de un proyecto
 

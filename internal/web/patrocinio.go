@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -13,6 +12,8 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/sponsors"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 // Patrocinio, solo modelo e interfaz (internal/sponsors): una persona o una organización activa su página y otras personas
@@ -43,43 +44,12 @@ func spErr(err error) error {
 
 // ---------- vistas ----------
 
-// TierVM es un nivel de una página de patrocinio.
-type TierVM struct {
-	ID          string
-	Name        string
-	Description string
-	Amount      string // «5,00 EUR»
-	Input       string // «5,00»
-}
-
-// SupporterVM es quien aparece en la lista pública.
-type SupporterVM struct {
-	Handle string
-	Name   string
-	Tier   string
-	Since  time.Time
-}
-
-// SponsorListVM es la lista pública de patrocinadores de una página.
-type SponsorListVM struct {
-	Named     []SupporterVM
-	Anonymous int
-	Total     int
-}
-
-func sponsorListVM(l sponsors.PublicList) SponsorListVM {
-	v := SponsorListVM{Anonymous: l.Anonymous, Total: l.Total()}
+func sponsorListVM(l sponsors.PublicList) vbase.SponsorListVM {
+	v := vbase.SponsorListVM{Anonymous: l.Anonymous, Total: l.Total()}
 	for _, n := range l.Named {
-		v.Named = append(v.Named, SupporterVM{Handle: n.Handle, Name: n.Name, Tier: n.Tier, Since: n.Since})
+		v.Named = append(v.Named, vbase.SupporterVM{Handle: n.Handle, Name: n.Name, Tier: n.Tier, Since: n.Since})
 	}
 	return v
-}
-
-// SponsorBoxVM es lo que un perfil o una portada muestra del patrocinio: el botón y, en perfiles, la lista pública.
-type SponsorBoxVM struct {
-	Href  string
-	Label string
-	List  SponsorListVM
 }
 
 // sponsorTargetHref es la página pública de patrocinio de una persona u organización (sin comprobar si está activa).
@@ -94,7 +64,7 @@ func (s *Server) activeProfile(ctx context.Context, t sponsors.Target) (sponsors
 
 // sponsorBoxFor arma el botón «Patrocinar» y la lista pública de un perfil. Un agente no recibe: apunta a quien responde por él.
 // Devuelve nil si no hay página activa a la que llevar.
-func (s *Server) sponsorBoxFor(ctx context.Context, who store.User) *SponsorBoxVM {
+func (s *Server) sponsorBoxFor(ctx context.Context, who store.User) *vbase.SponsorBoxVM {
 	target, href, label := sponsors.Target{User: &who}, sponsorUserHref(who.Handle), "Patrocinar"
 	if who.Kind == "agent" {
 		label = "Patrocinar a quien responde por este agente"
@@ -119,7 +89,7 @@ func (s *Server) sponsorBoxFor(ctx context.Context, who store.User) *SponsorBoxV
 	if !ok {
 		return nil
 	}
-	box := &SponsorBoxVM{Href: href, Label: label}
+	box := &vbase.SponsorBoxVM{Href: href, Label: label}
 	if who.Kind != "agent" {
 		if l, err := s.sp.Public(ctx, p.ID); err == nil {
 			box.List = sponsorListVM(l)
@@ -129,12 +99,12 @@ func (s *Server) sponsorBoxFor(ctx context.Context, who store.User) *SponsorBoxV
 }
 
 // sponsorBoxForOrg es lo mismo para el perfil de una organización.
-func (s *Server) sponsorBoxForOrg(ctx context.Context, org store.Organization) *SponsorBoxVM {
+func (s *Server) sponsorBoxForOrg(ctx context.Context, org store.Organization) *vbase.SponsorBoxVM {
 	p, ok := s.activeProfile(ctx, sponsors.Target{Org: &org})
 	if !ok {
 		return nil
 	}
-	box := &SponsorBoxVM{Href: sponsorOrgHref(org.Slug), Label: "Patrocinar"}
+	box := &vbase.SponsorBoxVM{Href: sponsorOrgHref(org.Slug), Label: "Patrocinar"}
 	if l, err := s.sp.Public(ctx, p.ID); err == nil {
 		box.List = sponsorListVM(l)
 	}
@@ -150,36 +120,6 @@ func (s *Server) sponsorHrefForProject(ctx context.Context, org store.Organizati
 }
 
 // ---------- página pública: /u/{handle}/patrocinar y /orgs/{org}/patrocinar ----------
-
-// MineVM es el compromiso vigente de quien mira con esta página.
-type MineVM struct {
-	ID       string
-	Tier     string
-	Amount   string
-	Period   string
-	Privacy  string
-	Since    time.Time
-	Provider string
-}
-
-// SponsorPageVM es la página pública de patrocinio.
-type SponsorPageVM struct {
-	Page
-	Name        string
-	Handle      string // «@ana» o la organización
-	ProfileHref string
-	Action      string
-	Headline    string
-	Body        string
-	Currency    string
-	Tiers       []TierVM
-	List        SponsorListVM
-	LoggedIn    bool
-	CanSponsor  bool
-	Why         string // por qué no puede, si no puede
-	Mine        *MineVM
-	ManageHref  string // enlace a gestionar la propia página
-}
 
 func periodLabel(p string) string {
 	switch p {
@@ -198,10 +138,10 @@ func privacyLabel(p string) string {
 	return "público"
 }
 
-func tierVMs(p sponsors.Profile) []TierVM {
-	out := make([]TierVM, len(p.Tiers))
+func tierVMs(p sponsors.Profile) []vcomunidad.TierVM {
+	out := make([]vcomunidad.TierVM, len(p.Tiers))
 	for i, t := range p.Tiers {
-		out[i] = TierVM{ID: t.ID.String(), Name: t.Name, Description: t.Description, Amount: sponsors.FormatAmount(t.AmountMinor, p.Currency), Input: sponsors.InputAmount(t.AmountMinor, p.Currency)}
+		out[i] = vcomunidad.TierVM{ID: t.ID.String(), Name: t.Name, Description: t.Description, Amount: sponsors.FormatAmount(t.AmountMinor, p.Currency), Input: sponsors.InputAmount(t.AmountMinor, p.Currency)}
 	}
 	return out
 }
@@ -272,9 +212,9 @@ func (s *Server) sponsorPage(w http.ResponseWriter, r *http.Request, up *store.U
 			return
 		}
 	}
-	vm := SponsorPageVM{Name: t.Label(), Handle: handle, ProfileHref: profileHref, Action: action, Headline: p.Headline, Body: p.Body, Currency: p.Currency,
+	vm := vcomunidad.SponsorPageVM{Name: t.Label(), Handle: handle, ProfileHref: profileHref, Action: action, Headline: p.Headline, Body: p.Body, Currency: p.Currency,
 		Tiers: tierVMs(p), LoggedIn: up != nil}
-	vm.Page = s.liteUser(w, r, up, "", "Patrocinar a "+t.Label(), Crumb{Label: t.Label(), Href: profileHref}, Crumb{Label: "Patrocinar"})
+	vm.Page = s.liteUser(w, r, up, "", "Patrocinar a "+t.Label(), vbase.Crumb{Label: t.Label(), Href: profileHref}, vbase.Crumb{Label: "Patrocinar"})
 	if t.Org != nil {
 		vm.ManageHref = "/orgs/" + t.Org.Slug + "/patrocinio"
 	} else {
@@ -305,11 +245,11 @@ func (s *Server) sponsorPage(w http.ResponseWriter, r *http.Request, up *store.U
 			}
 		}
 		if live, err := s.q.GetLiveSponsorship(ctx, store.GetLiveSponsorshipParams{SponsorID: up.ID, ProfileID: p.ID}); err == nil {
-			vm.Mine = &MineVM{ID: live.ID.String(), Tier: live.TierName, Amount: sponsors.FormatAmount(live.AmountMinor, live.Currency), Period: periodLabel(live.Period),
+			vm.Mine = &vcomunidad.MineVM{ID: live.ID.String(), Tier: live.TierName, Amount: sponsors.FormatAmount(live.AmountMinor, live.Currency), Period: periodLabel(live.Period),
 				Privacy: privacyLabel(live.Privacy), Since: live.CreatedAt.Time, Provider: live.Provider}
 		}
 	}
-	s.render(w, r, http.StatusOK, sponsorPageT(vm))
+	s.render(w, r, http.StatusOK, vcomunidad.SponsorPageT(vm))
 }
 
 func (s *Server) sponsorUserPost(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -402,62 +342,19 @@ func (s *Server) sponsorCancel(w http.ResponseWriter, r *http.Request, u store.U
 
 // ---------- ajustes: gestionar la propia página ----------
 
-// TierRowVM es una fila del formulario de niveles (siempre hay sponsorFormRows filas, las vacías para añadir).
-type TierRowVM struct {
-	N           int
-	Name        string
-	Amount      string
-	Description string
-}
-
-// SponsorRowVM es un compromiso en una lista de ajustes.
-type SponsorRowVM struct {
-	ID        string
-	Who       string // a quién (compromisos hechos) o quién (recibidos)
-	WhoHref   string
-	Tier      string
-	Amount    string
-	Period    string
-	Privacy   string
-	Simulated bool
-	Cancelled bool
-	At        time.Time
-	Message   string
-}
-
-// SponsorSettingsVM es la pantalla de gestión de una página de patrocinio, de una persona o de una organización.
-type SponsorSettingsVM struct {
-	Page
-	Owner      string // «tu página» o «la página de Acme»
-	IsOrg      bool
-	OrgPrivate bool // una organización privada no puede activar la página
-	Action     string
-	PublicHref string
-	Exists     bool
-	Active     bool
-	Headline   string
-	Body       string
-	Currency   string
-	Currencies []string
-	Rows       []TierRowVM
-	Received   []SponsorRowVM
-	Made       []SponsorRowVM
-	Org        *OrgVM // la organización, en /orgs/{org}/patrocinio
-}
-
-func (s *Server) sponsorSettingsVM(ctx context.Context, pg Page, t sponsors.Target, owner, action, publicHref string) SponsorSettingsVM {
-	vm := SponsorSettingsVM{Page: pg, Owner: owner, Action: action, PublicHref: publicHref, Currencies: sponsors.Currencies, Currency: "USD", IsOrg: t.Org != nil, OrgPrivate: t.Org != nil && t.Org.Private}
+func (s *Server) sponsorSettingsVM(ctx context.Context, pg vbase.Page, t sponsors.Target, owner, action, publicHref string) vcomunidad.SponsorSettingsVM {
+	vm := vcomunidad.SponsorSettingsVM{Page: pg, Owner: owner, Action: action, PublicHref: publicHref, Currencies: sponsors.Currencies, Currency: "USD", IsOrg: t.Org != nil, OrgPrivate: t.Org != nil && t.Org.Private}
 	p, ok, _ := s.sp.ProfileOf(ctx, t)
 	vm.Exists = ok
 	if ok {
 		vm.Active, vm.Headline, vm.Body, vm.Currency = p.Active, p.Headline, p.Body, p.Currency
 		for i, tr := range p.Tiers {
-			vm.Rows = append(vm.Rows, TierRowVM{N: i, Name: tr.Name, Amount: sponsors.InputAmount(tr.AmountMinor, p.Currency), Description: tr.Description})
+			vm.Rows = append(vm.Rows, vcomunidad.TierRowVM{N: i, Name: tr.Name, Amount: sponsors.InputAmount(tr.AmountMinor, p.Currency), Description: tr.Description})
 		}
 		if rec, err := s.sp.Received(ctx, p.ID); err == nil {
 			for _, r := range rec {
 				who := r.SponsorName + " (@" + r.SponsorHandle + ")"
-				row := SponsorRowVM{ID: r.ID.String(), Who: who, WhoHref: "/u/" + r.SponsorHandle, Tier: r.TierName, Amount: sponsors.FormatAmount(r.AmountMinor, r.Currency),
+				row := vcomunidad.SponsorRowVM{ID: r.ID.String(), Who: who, WhoHref: "/u/" + r.SponsorHandle, Tier: r.TierName, Amount: sponsors.FormatAmount(r.AmountMinor, r.Currency),
 					Period: periodLabel(r.Period), Privacy: privacyLabel(r.Privacy), Simulated: r.State == sponsors.StateSimulated, At: r.CreatedAt.Time, Message: r.Message}
 				if r.SponsorHidden {
 					row.Privacy = "anónimo (perfil oculto)"
@@ -468,12 +365,12 @@ func (s *Server) sponsorSettingsVM(ctx context.Context, pg Page, t sponsors.Targ
 	}
 	// Siempre hay dos filas vacías para añadir un nivel (hasta el máximo); al guardar aparecen dos más.
 	for n := len(vm.Rows) + 2; len(vm.Rows) < min(n, sponsorFormRows); {
-		vm.Rows = append(vm.Rows, TierRowVM{N: len(vm.Rows)})
+		vm.Rows = append(vm.Rows, vcomunidad.TierRowVM{N: len(vm.Rows)})
 	}
 	return vm
 }
 
-func (s *Server) sponsorMade(ctx context.Context, vm *SponsorSettingsVM, u store.User) {
+func (s *Server) sponsorMade(ctx context.Context, vm *vcomunidad.SponsorSettingsVM, u store.User) {
 	rows, err := s.sp.Made(ctx, u.ID)
 	if err != nil {
 		return
@@ -483,21 +380,21 @@ func (s *Server) sponsorMade(ctx context.Context, vm *SponsorSettingsVM, u store
 		if r.TargetOrgSlug != "" {
 			who, href = r.TargetOrgName, "/"+r.TargetOrgSlug
 		}
-		vm.Made = append(vm.Made, SponsorRowVM{ID: r.ID.String(), Who: who, WhoHref: href, Tier: r.TierName, Amount: sponsors.FormatAmount(r.AmountMinor, r.Currency),
+		vm.Made = append(vm.Made, vcomunidad.SponsorRowVM{ID: r.ID.String(), Who: who, WhoHref: href, Tier: r.TierName, Amount: sponsors.FormatAmount(r.AmountMinor, r.Currency),
 			Period: periodLabel(r.Period), Privacy: privacyLabel(r.Privacy), Simulated: r.State == sponsors.StateSimulated, Cancelled: r.State == sponsors.StateCancelled, At: r.CreatedAt.Time, Message: r.Message})
 	}
 }
 
 func (s *Server) sponsorSettings(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
-	pg := s.pageFor(w, r, u, "Patrocinio", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Patrocinio"})
+	pg := s.pageFor(w, r, u, "Patrocinio", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Patrocinio"})
 	vm := s.sponsorSettingsVM(ctx, pg, sponsors.Target{User: &u}, "tu página", "/ajustes/patrocinio", sponsorUserHref(u.Handle))
 	if u.Kind == "agent" {
 		s.fail(w, r, http.StatusForbidden, "Un agente no tiene página de patrocinio", "La recibe quien responde por él.")
 		return
 	}
 	s.sponsorMade(ctx, &vm, u)
-	s.render(w, r, http.StatusOK, sponsorSettingsPage(vm))
+	s.render(w, r, http.StatusOK, vcomunidad.SponsorSettingsPage(vm))
 }
 
 // sponsorInputFrom lee el formulario de gestión.
@@ -552,7 +449,7 @@ func (s *Server) sponsorOrgSettings(w http.ResponseWriter, r *http.Request, u st
 	ov := s.orgBase(w, r, u, c, org, role, "patrocinio", "Patrocinio")
 	vm := s.sponsorSettingsVM(ctx, ov.Page, sponsors.Target{Org: &org}, "la página de "+org.Name, "/orgs/"+org.Slug+"/patrocinio", sponsorOrgHref(org.Slug))
 	vm.Org = &ov
-	s.render(w, r, http.StatusOK, sponsorSettingsPage(vm))
+	s.render(w, r, http.StatusOK, vcomunidad.SponsorSettingsPage(vm))
 }
 
 func (s *Server) sponsorOrgSettingsSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

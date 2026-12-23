@@ -1,0 +1,154 @@
+package vadmin
+
+import (
+	"strconv"
+
+	"jighub/internal/estadisticas"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
+)
+
+// tokenYieldSection es cuánto rindió el gasto declarado del periodo. Solo se pinta para miembros.
+templ tokenYieldSection(vm vbase.TokenUsageVM) {
+	if vm.Yield.Total.Declarado() > 0 {
+		<section aria-labelledby="gasto-rinde">
+			<h2 id="gasto-rinde">Cuánto rinde</h2>
+			<p>
+				De { vbase.TokenCount(vm.Yield.Total.Declarado()) } tokens declarados, { vbase.TokenCount(vm.Yield.Total.Tokens) } fueron a { strconv.Itoa(vm.Yield.Total.Cambios) } cambios entrados (mediana de { vbase.TokenCount(vm.Yield.Total.Mediana) } por cambio). De esos cambios se revirtieron { strconv.Itoa(vm.Yield.Total.Revertidos) }, que se llevaron { vbase.TokenCount(vm.Yield.Total.TokensRevertidos) } tokens.
+			</p>
+			<p><strong>{ yieldShare(vm.Yield.Total) } % del gasto no tiene { "@N" }</strong> ({ vbase.TokenCount(vm.Yield.Total.SinCambio) } tokens). Otros { vbase.TokenCount(vm.Yield.Total.Otros) } llevan un { "@N" } que no es un cambio entrado en principal.</p>
+			<p>Es lo declarado, no una medida: puede faltar gasto y el { "@N" } lo pone quien envía. <a href={ templ.SafeURL(vm.Proj.Base() + "/gasto?format=csv&dias=" + strconv.Itoa(vm.Days)) }>Descargar en CSV</a></p>
+			if vm.Yield.Recortado {
+				<p>Hay demasiado gasto en este periodo para sumarlo entero: las cifras con { "@N" } quedan cortas. Elige menos días.</p>
+			}
+			@tokenYieldTable("Por modelo", "Modelo", vm.Yield.Modelos)
+			@tokenYieldTable("Por quien lo envió", "Quién lo envió", vm.Yield.Envios)
+		</section>
+	}
+}
+
+templ tokenYieldTable(title, column string, rows []estadisticas.FilaRinde) {
+	<h3>{ title }</h3>
+	<div class="tabla-envoltura">
+		<table class="tabla">
+			<thead>
+				<tr>
+					<th scope="col">{ column }</th>
+					<th scope="col">Cambios entrados</th>
+					<th scope="col">Tokens en ellos</th>
+					<th scope="col">Mediana por cambio</th>
+					<th scope="col">Revertidos</th>
+					<th scope="col">Tokens en revertidos</th>
+					<th scope="col">Sin { "@N" }</th>
+				</tr>
+			</thead>
+			<tbody>
+				for _, x := range rows {
+					<tr>
+						<td>
+							if x.Agente {
+								@ui.Agent(x.Nombre)
+							} else {
+								{ x.Nombre }
+							}
+						</td>
+						<td>{ strconv.Itoa(x.Cambios) }</td>
+						<td>{ vbase.TokenCount(x.Tokens) }</td>
+						<td>{ vbase.TokenCount(x.Mediana) }</td>
+						<td>{ strconv.Itoa(x.Revertidos) }</td>
+						<td>{ vbase.TokenCount(x.TokensRevertidos) }</td>
+						<td>{ vbase.TokenCount(x.SinCambio) } ({ yieldShare(x) } %)</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	</div>
+}
+
+templ TokenSpendPage(vm vbase.TokenUsageVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Gasto de tokens</h1>
+					if vm.Member {
+						<p>Lo que cada persona o su agente ha enviado. Es voluntario: puede faltar gasto, y quien lo envió puede borrarlo (<code>jh gasto</code>).</p>
+					} else {
+						<p>El envío es voluntario, así que puede faltar gasto. Quién lo envió, con qué modelo y los presupuestos solo lo ven los miembros del proyecto. Lo que hayas enviado se borra con <code>jh gasto borrar</code>.</p>
+					}
+					<p>Total de los últimos { strconv.Itoa(vm.Days) } días: <strong>{ vbase.TokenCount(vm.Total) }</strong> tokens.</p>
+				</div>
+				<nav class="rango" aria-label="Rango de días">
+					for _, d := range TokenUsagePeriods {
+						<a href={ templ.SafeURL(vm.Proj.Base() + "/gasto?dias=" + strconv.Itoa(d)) } { vbase.ActualRango(d == vm.Days)... }>{ strconv.Itoa(d) } días</a>
+					}
+				</nav>
+			</header>
+			if vm.Member {
+				@vrevision.TokenBudgetSection(vm)
+				@tokenYieldSection(vm)
+				if len(vm.Rows) == 0 {
+					@ui.EmptyState("Nadie ha enviado gasto en este periodo", "Se envía con jh gasto importar o jh gasto anotar, o por la API y MCP.", nil)
+				} else {
+					<div class="tabla-envoltura">
+						<table class="tabla">
+							<thead>
+								<tr>
+									<th scope="col">Quién lo envió</th>
+									<th scope="col">Modelo</th>
+									<th scope="col">Entrada</th>
+									<th scope="col">Salida</th>
+									<th scope="col">Caché leída</th>
+									<th scope="col">Caché escrita</th>
+									<th scope="col">Total</th>
+								</tr>
+							</thead>
+							<tbody>
+								for _, x := range vm.Rows {
+									<tr>
+										<td>
+											if x.Kind == "agent" {
+												@ui.Agent(x.Handle)
+											} else {
+												{ x.Handle }
+											}
+										</td>
+										<td class="mono">{ x.Model }</td>
+										<td>{ vbase.TokenCount(x.InputTokens) }</td>
+										<td>{ vbase.TokenCount(x.OutputTokens) }</td>
+										<td>{ vbase.TokenCount(x.CacheReadTokens) }</td>
+										<td>{ vbase.TokenCount(x.CacheWriteTokens) }</td>
+										<td>{ TokenSum(x.InputTokens, x.OutputTokens, x.CacheReadTokens, x.CacheWriteTokens) }</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				}
+			}
+			if vm.CanImage {
+				<section aria-labelledby="gasto-imagen">
+					<h2 id="gasto-imagen">Imagen para el README</h2>
+					<p>Pública y con solo el total del periodo. Está apagada mientras no la enciendas.</p>
+					if !vm.Public {
+						<p>Este proyecto no es público: la imagen no se sirve aunque la enciendas.</p>
+					}
+					<form class="form-acciones" method="post" action={ templ.SafeURL(vm.Proj.Base() + "/gasto/imagen") }>
+						<label for="gasto-dias">Imagen</label>
+						<select class="entrada" id="gasto-dias" name="dias">
+							<option value="0" selected?={ vm.ImageDays == 0 }>Apagada</option>
+							for _, d := range TokenUsagePeriods {
+								<option value={ strconv.Itoa(d) } selected?={ vm.ImageDays == d }>Total de { strconv.Itoa(d) } días</option>
+							}
+						</select>
+						@ui.Button(ui.ButtonProps{Label: "Guardar", Type: "submit"})
+					</form>
+					if vm.ImageDays > 0 {
+						<p><code>{ vm.Markdown }</code></p>
+					}
+				</section>
+			}
+		</div>
+	}
+}

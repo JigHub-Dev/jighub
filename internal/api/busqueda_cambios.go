@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"jighub/internal/codesearch"
+	"jighub/internal/mensaje"
 )
 
 // GET /api/v1/search/changes: buscar en los motivos de los cambios de todos los proyectos que el token puede leer
@@ -93,7 +94,7 @@ func (a *API) changeSearch(w http.ResponseWriter, r *http.Request, c caller) {
 		p := changeSearchProjectJSON{Org: h.Org, Project: h.Project.Slug, Changes: []changeSearchItem{}, Older: uint64(h.Older)}
 		base := a.webURL("/" + h.Org + "/" + h.Project.Slug)
 		for _, ch := range h.Changes {
-			item := changeSearchItem{Tx: uint64(ch.Tx), Kind: ch.Kind, Agent: ch.Agent, Motive: ch.Motive, Task: ch.Task,
+			item := changeSearchItem{Tx: uint64(ch.Tx), Kind: ch.Kind, Agent: ch.Agent, Motive: mensaje.Titulo(ch.Motive), Task: ch.Task,
 				URL: base + "/cambio/" + strconv.FormatInt(ch.Tx, 10), InNotes: ch.InNotes}
 			if ch.RevertOf != nil {
 				v := uint64(*ch.RevertOf)

@@ -15,6 +15,9 @@ import (
 	"jighub/internal/gallery"
 	"jighub/internal/oauthsrv"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // Directorio de aplicaciones: el directorio y las fichas (públicos), instalar y quitar, la ficha de quien la hizo y la revisión
@@ -66,44 +69,16 @@ func init() {
 		audit.AppInstalled:        "Instaló una aplicación",
 		audit.AppUninstalled:      "Quitó una aplicación",
 	} {
-		auditLabels[k] = v
+		vbase.AuditLabels[k] = v
 	}
 }
 
 // ---- piezas comunes ----
 
-// AppLine es una aplicación en una lista del directorio.
-type AppLine struct {
-	ClientID string
-	Name     string
-	Summary  string
-	Category string
-	Owner    string
-	HasLogo  bool
-	Third    bool
-}
-
-// ScopeWhy es un permiso con el motivo que da la aplicación.
-type ScopeWhy struct {
-	oauthsrv.ScopeInfo
-	Why string
-}
-
-func scopeWhys(scopes []string, reasons map[string]string) []ScopeWhy {
-	var out []ScopeWhy
+func scopeWhys(scopes []string, reasons map[string]string) []vcuentas.ScopeWhy {
+	var out []vcuentas.ScopeWhy
 	for _, i := range oauthsrv.Describe(scopes) {
-		out = append(out, ScopeWhy{ScopeInfo: i, Why: reasons[i.Scope]})
-	}
-	return out
-}
-
-// paragraphs parte la explicación en párrafos por las líneas en blanco.
-func paragraphs(text string) []string {
-	var out []string
-	for _, p := range strings.Split(text, "\n\n") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
+		out = append(out, vcuentas.ScopeWhy{ScopeInfo: i, Why: reasons[i.Scope]})
 	}
 	return out
 }
@@ -112,14 +87,14 @@ func appOf(c oauthsrv.Card) store.OauthApp {
 	return store.OauthApp{ID: c.AppID, ClientID: c.ClientID, Name: c.Name, OwnerUserID: c.OwnerUserID, OwnerOrgID: c.OwnerOrgID}
 }
 
-func (s *Server) appLine(r *http.Request, c oauthsrv.Card) AppLine {
+func (s *Server) appLine(r *http.Request, c oauthsrv.Card) vcuentas.AppLine {
 	a := appOf(c)
-	return AppLine{ClientID: c.ClientID, Name: c.Name, Summary: c.Summary, Category: oauthsrv.CategoryLabel(c.Category), Owner: s.appOwnerLine(r, a),
+	return vcuentas.AppLine{ClientID: c.ClientID, Name: c.Name, Summary: c.Summary, Category: oauthsrv.CategoryLabel(c.Category), Owner: s.appOwnerLine(r, a),
 		HasLogo: c.HasLogo, Third: !s.installationApp(r.Context(), a)}
 }
 
 // publicPage arma el Page de una pantalla que también ve quien no ha entrado.
-func (s *Server) publicPage(w http.ResponseWriter, r *http.Request, title string, crumbs ...Crumb) (Page, *store.User) {
+func (s *Server) publicPage(w http.ResponseWriter, r *http.Request, title string, crumbs ...vbase.Crumb) (vbase.Page, *store.User) {
 	u, ok := s.currentUser(r)
 	p := userPtr(u, ok)
 	pg := s.liteUser(w, r, p, "aplicaciones", title, crumbs...)
@@ -128,16 +103,6 @@ func (s *Server) publicPage(w http.ResponseWriter, r *http.Request, title string
 }
 
 // ---- directorio y ficha ----
-
-// DirectoryVM es /aplicaciones.
-type DirectoryVM struct {
-	Page
-	Query      string
-	Category   string
-	Categories []oauthsrv.Category
-	Rows       []AppLine
-	Prev, Next string // direcciones; vacías si no hay
-}
 
 func directoryURL(q, category string, page int) string {
 	v := url.Values{}
@@ -157,7 +122,7 @@ func directoryURL(q, category string, page int) string {
 }
 
 func (s *Server) appsDirectory(w http.ResponseWriter, r *http.Request) {
-	q, category := clipStr(strings.TrimSpace(r.URL.Query().Get("q")), 80), r.URL.Query().Get("categoria")
+	q, category := vadmin.ClipStr(strings.TrimSpace(r.URL.Query().Get("q")), 80), r.URL.Query().Get("categoria")
 	page, _ := strconv.Atoi(r.URL.Query().Get("pagina"))
 	page = max(1, min(page, 300))
 	cards, more, err := s.oauth.Search(r.Context(), q, category, (page-1)*oauthsrv.DirectoryPage)
@@ -165,8 +130,8 @@ func (s *Server) appsDirectory(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el directorio", err.Error())
 		return
 	}
-	pg, _ := s.publicPage(w, r, "Aplicaciones", Crumb{Label: "Aplicaciones"})
-	vm := DirectoryVM{Page: pg, Query: q, Category: category, Categories: oauthsrv.Categories}
+	pg, _ := s.publicPage(w, r, "Aplicaciones", vbase.Crumb{Label: "Aplicaciones"})
+	vm := vcuentas.DirectoryVM{Page: pg, Query: q, Category: category, Categories: oauthsrv.Categories}
 	for _, c := range cards {
 		vm.Rows = append(vm.Rows, s.appLine(r, c))
 	}
@@ -176,17 +141,7 @@ func (s *Server) appsDirectory(w http.ResponseWriter, r *http.Request) {
 	if more {
 		vm.Next = directoryURL(q, category, page+1)
 	}
-	s.render(w, r, http.StatusOK, appsDirectoryPage(vm))
-}
-
-// AppCardVM es la ficha pública.
-type AppCardVM struct {
-	Page
-	Card      oauthsrv.Card
-	Line      AppLine
-	Scopes    []ScopeWhy
-	Blocked   []oauthsrv.OrgChoice // organizaciones de la persona donde hay que pedirla
-	Requested map[uuid.UUID]bool
+	s.render(w, r, http.StatusOK, vcuentas.AppsDirectoryPage(vm))
 }
 
 func (s *Server) appCardView(w http.ResponseWriter, r *http.Request) {
@@ -199,8 +154,8 @@ func (s *Server) appCardView(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la aplicación", err.Error())
 		return
 	}
-	pg, u := s.publicPage(w, r, card.Name, Crumb{Label: "Aplicaciones", Href: directoryPath}, Crumb{Label: card.Name})
-	vm := AppCardVM{Page: pg, Card: card, Line: s.appLine(r, card), Scopes: scopeWhys(card.Scopes, card.Reasons)}
+	pg, u := s.publicPage(w, r, card.Name, vbase.Crumb{Label: "Aplicaciones", Href: directoryPath}, vbase.Crumb{Label: card.Name})
+	vm := vcuentas.AppCardVM{Page: pg, Card: card, Line: s.appLine(r, card), Scopes: scopeWhys(card.Scopes, card.Reasons)}
 	if u != nil && u.Kind != "agent" {
 		choices, err := s.oauth.OrgChoices(r.Context(), authz.ActorOf(*u), appOf(card))
 		if err != nil {
@@ -219,7 +174,7 @@ func (s *Server) appCardView(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.render(w, r, http.StatusOK, appCardPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.AppCardPage(vm))
 }
 
 func (s *Server) appAsk(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -273,54 +228,35 @@ func (s *Server) appShot(w http.ResponseWriter, r *http.Request) {
 
 // ---- instalar ----
 
-// InstallOrg es una organización en la que la persona puede instalar.
-type InstallOrg struct {
-	ID         uuid.UUID
-	Slug, Name string
-}
-
-// InstallVM es la pantalla de instalar.
-type InstallVM struct {
-	Page
-	Card     oauthsrv.Card
-	Line     AppLine
-	Scopes   []ScopeWhy
-	Orgs     []InstallOrg
-	Org      *InstallOrg // nil: en la cuenta
-	Projects []ProjectOpt
-	Some     bool
-	Err      string
-}
-
 // ownedOrgs son las organizaciones que la persona administra como dueña.
-func (s *Server) ownedOrgs(r *http.Request, actor authz.Actor) ([]InstallOrg, error) {
+func (s *Server) ownedOrgs(r *http.Request, actor authz.Actor) ([]vcuentas.InstallOrg, error) {
 	rows, err := s.q.ListOrgsForUser(r.Context(), actor.ID)
 	if err != nil {
 		return nil, err
 	}
-	var out []InstallOrg
+	var out []vcuentas.InstallOrg
 	for _, o := range rows {
 		if s.authz.Can(r.Context(), actor, authz.OrgSettings, authz.OrgRes(o.ID)) {
-			out = append(out, InstallOrg{ID: o.ID, Slug: o.Slug, Name: o.Name})
+			out = append(out, vcuentas.InstallOrg{ID: o.ID, Slug: o.Slug, Name: o.Name})
 		}
 	}
 	return out, nil
 }
 
-func (s *Server) installVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, orgSlug string) (InstallVM, bool) {
+func (s *Server) installVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, orgSlug string) (vcuentas.InstallVM, bool) {
 	card, err := s.oauth.Card(r.Context(), r.PathValue("client"))
 	if err != nil {
 		s.notFound(w, r)
-		return InstallVM{}, false
+		return vcuentas.InstallVM{}, false
 	}
 	orgs, err := s.ownedOrgs(r, c.Actor)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus organizaciones", err.Error())
-		return InstallVM{}, false
+		return vcuentas.InstallVM{}, false
 	}
-	vm := InstallVM{
-		Page: s.pageFor(w, r, u, "Instalar "+card.Name, "aplicaciones", Crumb{Label: "Aplicaciones", Href: directoryPath},
-			Crumb{Label: card.Name, Href: directoryPath + "/" + url.PathEscape(card.ClientID)}, Crumb{Label: "Instalar"}),
+	vm := vcuentas.InstallVM{
+		Page: s.pageFor(w, r, u, "Instalar "+card.Name, "aplicaciones", vbase.Crumb{Label: "Aplicaciones", Href: directoryPath},
+			vbase.Crumb{Label: card.Name, Href: directoryPath + "/" + url.PathEscape(card.ClientID)}, vbase.Crumb{Label: "Instalar"}),
 		Card: card, Line: s.appLine(r, card), Scopes: scopeWhys(card.Scopes, card.Reasons), Orgs: orgs,
 	}
 	for i := range orgs {
@@ -330,7 +266,7 @@ func (s *Server) installVM(w http.ResponseWriter, r *http.Request, u store.User,
 	}
 	if orgSlug != "" && vm.Org == nil {
 		s.notFound(w, r)
-		return InstallVM{}, false
+		return vcuentas.InstallVM{}, false
 	}
 	projects, _ := s.projectOpts(r, u)
 	for _, p := range projects {
@@ -347,7 +283,7 @@ func (s *Server) installVM(w http.ResponseWriter, r *http.Request, u store.User,
 
 func (s *Server) appInstallView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	if vm, ok := s.installVM(w, r, u, c, r.URL.Query().Get("org")); ok {
-		s.render(w, r, http.StatusOK, appInstallPage(vm))
+		s.render(w, r, http.StatusOK, vcuentas.AppInstallPage(vm))
 	}
 }
 
@@ -378,7 +314,7 @@ func (s *Server) appInstall(w http.ResponseWriter, r *http.Request, u store.User
 		for i := range vm.Projects {
 			vm.Projects[i].Checked = chosen[vm.Projects[i].ID]
 		}
-		s.render(w, r, http.StatusUnprocessableEntity, appInstallPage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vcuentas.AppInstallPage(vm))
 		return
 	}
 	if vm.Org != nil {
@@ -414,48 +350,32 @@ func (s *Server) orgAppUninstall(w http.ResponseWriter, r *http.Request, _ store
 
 // ---- la ficha de quien la hizo ----
 
-// ListingScope es un permiso de la aplicación y el motivo escrito.
-type ListingScope struct {
-	Scope, Label, Why string
-}
-
-// ListingVM es la pantalla de la ficha.
-type ListingVM struct {
-	Page
-	Base       string // {lista}/{id}
-	App        store.OauthApp
-	Card       oauthsrv.Card
-	Scopes     []ListingScope
-	Categories []oauthsrv.Category
-	Err        string
-}
-
-func (s *Server) listingVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) (ListingVM, bool) {
+func (s *Server) listingVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) (vcuentas.ListingVM, bool) {
 	id, org, ok := s.appCtx(w, r, u, c)
 	if !ok {
-		return ListingVM{}, false
+		return vcuentas.ListingVM{}, false
 	}
 	app, card, err := s.oauth.Listing(r.Context(), c, id)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la ficha", err.Error())
-		return ListingVM{}, false
+		return vcuentas.ListingVM{}, false
 	}
 	base := appBase(org) + "/" + id.String()
-	vm := ListingVM{Base: base, App: app, Card: card, Categories: oauthsrv.Categories}
+	vm := vcuentas.ListingVM{Base: base, App: app, Card: card, Categories: oauthsrv.Categories}
 	if org == "" {
-		vm.Page = devPage(s, w, r, u, "Ficha de "+app.Name, Crumb{Label: app.Name, Href: base}, Crumb{Label: "Ficha"})
+		vm.Page = devPage(s, w, r, u, "Ficha de "+app.Name, vbase.Crumb{Label: app.Name, Href: base}, vbase.Crumb{Label: "Ficha"})
 	} else {
-		vm.Page = s.pageFor(w, r, u, "Ficha de "+app.Name, "orgs", Crumb{Label: org, Href: "/orgs/" + org}, Crumb{Label: app.Name, Href: base}, Crumb{Label: "Ficha"})
+		vm.Page = s.pageFor(w, r, u, "Ficha de "+app.Name, "orgs", vbase.Crumb{Label: org, Href: "/orgs/" + org}, vbase.Crumb{Label: app.Name, Href: base}, vbase.Crumb{Label: "Ficha"})
 	}
 	for _, i := range oauthsrv.Describe(app.Scopes) {
-		vm.Scopes = append(vm.Scopes, ListingScope{Scope: i.Scope, Label: i.Label, Why: card.Reasons[i.Scope]})
+		vm.Scopes = append(vm.Scopes, vcuentas.ListingScope{Scope: i.Scope, Label: i.Label, Why: card.Reasons[i.Scope]})
 	}
 	return vm, true
 }
 
 func (s *Server) listingView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	if vm, ok := s.listingVM(w, r, u, c); ok {
-		s.render(w, r, http.StatusOK, listingPage(vm))
+		s.render(w, r, http.StatusOK, vcuentas.ListingPage(vm))
 	}
 }
 
@@ -475,7 +395,7 @@ func (s *Server) listingSave(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	if err := s.oauth.SaveListing(r.Context(), c, vm.App.ID, in); err != nil {
 		vm.Card.ListingInput, vm.Err = in, s.userMsg(r, err)
-		s.render(w, r, http.StatusUnprocessableEntity, listingPage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vcuentas.ListingPage(vm))
 		return
 	}
 	msg := "Ficha guardada."
@@ -545,20 +465,6 @@ func (s *Server) shotDelete(w http.ResponseWriter, r *http.Request, u store.User
 
 // ---- administración ----
 
-// ReviewItem es una ficha que espera visto bueno.
-type ReviewItem struct {
-	Card   oauthsrv.Card
-	Owner  string
-	Scopes []ScopeWhy
-}
-
-// AdminAppsVM es /admin/aplicaciones.
-type AdminAppsVM struct {
-	Page
-	Queue     []ReviewItem
-	Withdrawn []oauthsrv.Withdrawn
-}
-
 func (s *Server) adminAppsView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	queue, err := s.oauth.ReviewQueue(r.Context(), c)
 	if err != nil {
@@ -570,11 +476,11 @@ func (s *Server) adminAppsView(w http.ResponseWriter, r *http.Request, u store.U
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las retiradas", err.Error())
 		return
 	}
-	vm := AdminAppsVM{Page: s.pageFor(w, r, u, "Aplicaciones", "admin", Crumb{Label: "Administración", Href: "/admin"}, Crumb{Label: "Aplicaciones"}), Withdrawn: gone}
+	vm := vcuentas.AdminAppsVM{Page: s.pageFor(w, r, u, "Aplicaciones", "admin", vbase.Crumb{Label: "Administración", Href: "/admin"}, vbase.Crumb{Label: "Aplicaciones"}), Withdrawn: gone}
 	for _, card := range queue {
-		vm.Queue = append(vm.Queue, ReviewItem{Card: card, Owner: s.appOwnerLine(r, appOf(card)), Scopes: scopeWhys(card.Scopes, card.Reasons)})
+		vm.Queue = append(vm.Queue, vcuentas.ReviewItem{Card: card, Owner: s.appOwnerLine(r, appOf(card)), Scopes: scopeWhys(card.Scopes, card.Reasons)})
 	}
-	s.render(w, r, http.StatusOK, adminAppsPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.AdminAppsPage(vm))
 }
 
 func (s *Server) reviewTarget(w http.ResponseWriter, r *http.Request) (uuid.UUID, int, bool) {

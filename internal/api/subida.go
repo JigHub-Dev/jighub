@@ -26,6 +26,9 @@ type uploadInfoJSON struct {
 	LeavesOut bool `json:"leaves_out"`
 	// NewProjectsLeft es cuántos proyectos puede crear todavía quien llama en 24 horas; no sale si no tiene ese tope.
 	NewProjectsLeft *int `json:"new_projects_left,omitempty"`
+	// JigAgent: un agente puede usar `jig` desde otra máquina solo con su token (`jh jig`). Solo sale si jigd sabe cortar al
+	// momento lo ya firmado.
+	JigAgent bool `json:"jig_agent,omitempty"`
 }
 
 const uploadInfoRoute = "GET /api/v1/user/upload"
@@ -43,6 +46,7 @@ func (a *API) uploadInfo(w http.ResponseWriter, r *http.Request, c caller) {
 	if a.onb != nil {
 		out.JigRemote = a.onb.Remote
 	}
+	out.JigAgent = out.JigRemote != "" && a.t.JigAgent != nil && a.t.JigAgent(ctx)
 	if a.t.JD != nil {
 		// Sin respuesta de jigd quedan los de la configuración: la subida dirá lo suyo.
 		if l, err := a.t.JD.UploadLimits(ctx); err == nil && l != nil {

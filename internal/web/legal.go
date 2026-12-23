@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 // Condiciones de uso, privacidad y contacto de abuso (docs/CUENTAS-Y-PERMISOS.md, «Condiciones y privacidad»).
@@ -25,15 +26,6 @@ const (
 	viaSignupInvitation = "invitacion"
 	viaOwnSpace         = "espacio" // al crear el espacio personal de una cuenta que no pasó por el alta
 )
-
-// LegalVM es una de las páginas legales.
-type LegalVM struct {
-	Version             string // vacía si no hay condiciones configuradas
-	Host                string
-	Owner, Address, Law string
-	Contact             string // contacto de abuso y de privacidad; vacío si no se configuró
-	Traffic             bool   // se cuentan las visitas a los proyectos (JIGHUB_TRAFFIC)
-}
 
 func init() {
 	reserved["legal"] = true
@@ -53,8 +45,8 @@ func (s *Server) terms() string {
 	return ""
 }
 
-func (s *Server) legalVM() LegalVM {
-	return LegalVM{Version: s.terms(), Host: s.shortHost(""), Owner: s.cfg.LegalOwner, Address: s.cfg.LegalAddress, Law: s.cfg.LegalLaw, Contact: s.cfg.AbuseContact, Traffic: s.cfg.Traffic}
+func (s *Server) legalVM() vcomunidad.LegalVM {
+	return vcomunidad.LegalVM{Version: s.terms(), Host: s.shortHost(""), Owner: s.cfg.LegalOwner, Address: s.cfg.LegalAddress, Law: s.cfg.LegalLaw, Contact: s.cfg.AbuseContact, Traffic: s.cfg.Traffic}
 }
 
 func (s *Server) legalPage(w http.ResponseWriter, r *http.Request) {
@@ -62,11 +54,11 @@ func (s *Server) legalPage(w http.ResponseWriter, r *http.Request) {
 	var page templ.Component
 	switch name := r.PathValue("page"); {
 	case name == "condiciones" && s.termsOn():
-		page = termsPage(vm)
+		page = vcomunidad.TermsPage(vm)
 	case name == "privacidad" && s.termsOn():
-		page = privacyPage(vm)
+		page = vcomunidad.PrivacyPage(vm)
 	case name == "abuso" && vm.Contact != "":
-		page = abusePage(vm)
+		page = vcomunidad.AbusePage(vm)
 	default:
 		s.notFound(w, r)
 		return

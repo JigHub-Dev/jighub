@@ -54,7 +54,7 @@ ingress:
   jighubHost: jighub.dev
   tlsSecret: jighub-tls
   annotations:
-    # ingress-nginx corta los cuerpos en 1 MiB de fábrica; jig sube partes de 2 MiB en base64 (`blob_put`, `git_bundle_put`).
+    # ingress-nginx corta los cuerpos en 1 MiB de fábrica; jig sube partes de 2 MiB en base64 (`blob_put`, `git_bundle_put`, `history_put`).
     nginx.ingress.kubernetes.io/proxy-body-size: "3m"
 
 # Sitios web de los proyectos (docs/diseno/SITIOS.md). Apagados con domain vacío. Con un dominio OTRO que el de baseUrl (ni

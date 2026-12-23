@@ -41,6 +41,7 @@ var rlsMaint = map[string]string{
 	"tableros":     "entrada a los tableros de la persona, de varias organizaciones",
 	"colecciones":  "colecciones de proyectos públicos de cualquier organización",
 	"para-empezar": "issues propuestas de proyectos públicos de cualquier organización",
+	"enviado":      "lo que la persona mandó a proyectos ajenos, de varias organizaciones",
 	"agentes":      "directorio de agentes públicos y su trabajo en proyectos públicos",
 	"buscar":       "búsqueda en lo público y en lo de la persona",
 	"paleta":       "⌘K: proyectos, issues, cambios, archivos y personas visibles para la persona, de varias organizaciones",

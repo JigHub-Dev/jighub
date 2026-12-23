@@ -81,6 +81,8 @@ type Service struct {
 	KeyDir       string // dónde se escribe una llave mientras git la usa; vacío: la carpeta temporal del sistema
 	// Quota aplica el límite de proyectos del plan (modo cloud). nil: nada se limita.
 	Quota *quota.Service
+	// Secrets mira la historia antes de encender el envío a un repositorio de fuera. nil: no se mira.
+	Secrets *claves.Service
 	// Copier pone las referencias automáticas y las propiedades de una plantilla en el proyecto creado desde ella. nil: no se
 	// copian y se dice.
 	Copier *copiarajustes.Service
@@ -105,7 +107,9 @@ type Service struct {
 	AfterRegister func(ctx context.Context, p store.Project)
 	// EnqueuePushMirror pone en la cola un envío al repositorio externo, dentro de la transacción de quien lo pide.
 	EnqueuePushMirror func(ctx context.Context, tx pgx.Tx, pushID uuid.UUID) error
-	Now               func() time.Time
+	// OnPushPaused cuenta que un envío al repositorio externo se paró solo, con su motivo fijo. Opcional.
+	OnPushPaused func(ctx context.Context, p store.Project, reason string)
+	Now          func() time.Time
 }
 
 func (s *Service) now() time.Time {

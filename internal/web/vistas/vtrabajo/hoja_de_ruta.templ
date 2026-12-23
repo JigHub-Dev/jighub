@@ -1,0 +1,185 @@
+package vtrabajo
+
+import (
+	"strings"
+
+	hoja "jighub/internal/roadmap"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// Hoja de ruta (docs/diseno/HOJA-DE-RUTA.md): vencido, lo que viene por meses, sin fecha, en camino y entregado. Es texto en
+// listas, así se lee igual en el teléfono y con lector de pantalla.
+templ RoadmapView(vm RoadmapVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Hoja de ruta</h1>
+					<p>
+						Los hitos en el tiempo y lo que entró en cada versión.
+						if vm.Org {
+							Solo salen los proyectos que puedes leer.
+						}
+						if vm.IssuesOff {
+							Este proyecto tiene los issues apagados: aquí salen solo sus versiones.
+						}
+					</p>
+				</div>
+				if vm.Org {
+					<div class="pagina-acciones">
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Hitos", Href: "/orgs/" + vm.Slug + "/hitos", Icon: "tag"})
+					</div>
+				} else {
+					<div class="pagina-acciones">
+						if !vm.IssuesOff {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Hitos", Href: vm.Base + "/hitos", Icon: "tag"})
+						}
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Versiones", Href: vm.Base + "/versiones", Icon: "tag"})
+					</div>
+				}
+			</header>
+			if vm.Road.Empty() {
+				@ui.EmptyState("Todavía no hay nada en el tiempo", "Aquí aparecen los hitos, con su fecha y su avance, y las versiones publicadas.", nil)
+			}
+			if len(vm.Road.Overdue) > 0 {
+				<section class="seccion" aria-labelledby="hr-vencidos">
+					<h2 id="hr-vencidos">Vencidos</h2>
+					@roadmapMilestones(vm, vm.Road.Overdue)
+				</section>
+			}
+			if len(vm.Road.Pending) > 0 {
+				<section class="seccion" aria-labelledby="hr-camino">
+					<h2 id="hr-camino">En el tronco, sin versión</h2>
+					<ul class="hitos" role="list">
+						for _, p := range vm.Road.Pending {
+							<li class="hito">
+								<div class="hito-cab">
+									<h3><a href={ templ.SafeURL(p.URL) }>Desde { p.SinceTag }</a></h3>
+									<span class="mut num">{ vbase.Txs(p.SinceTx) } · { vbase.Plural(p.Changes, "cambio", "cambios") } · { vbase.Plural(p.Tasks, "tarea", "tareas") }</span>
+								</div>
+								@roadmapTasks(p.TaskNames, p.Tasks)
+							</li>
+						}
+					</ul>
+				</section>
+			}
+			for _, m := range vm.Road.Upcoming {
+				<section class="seccion" aria-labelledby={ "hr-viene-" + m.Month }>
+					<h2 id={ "hr-viene-" + m.Month }>Para { m.Label() }</h2>
+					@roadmapMilestones(vm, m.Milestones)
+				</section>
+			}
+			if len(vm.Road.Undated) > 0 {
+				<section class="seccion" aria-labelledby="hr-sin-fecha">
+					<h2 id="hr-sin-fecha">Sin fecha</h2>
+					@roadmapMilestones(vm, vm.Road.Undated)
+				</section>
+			}
+			for _, m := range vm.Road.Delivered {
+				<section class="seccion" aria-labelledby={ "hr-hecho-" + m.Month }>
+					<h2 id={ "hr-hecho-" + m.Month }>Entregado en { m.Label() }</h2>
+					if len(m.Versions) > 0 {
+						@roadmapVersions(vm, m.Versions)
+					}
+					if len(m.Milestones) > 0 {
+						@roadmapMilestones(vm, m.Milestones)
+					}
+				</section>
+			}
+			if vm.Road.Truncated {
+				<p class="mut">Hay más de lo que cabe: se muestra lo más reciente de cada proyecto. El resto está en sus páginas de hitos y de versiones.</p>
+			}
+		</div>
+	}
+}
+
+templ roadmapMilestones(vm RoadmapVM, list []hoja.RoadmapMilestone) {
+	<ul class="hitos" role="list">
+		for _, m := range list {
+			<li class={ "hito", templ.KV("hito-cerrado", m.State == "closed") }>
+				<div class="hito-cab">
+					<h3>
+						<a href={ templ.SafeURL(m.URL) }>
+							if vm.Org {
+								{ m.Project + " · " + m.Title }
+							} else {
+								{ m.Title }
+							}
+						</a>
+					</h3>
+					if m.State == "closed" {
+						@ui.PillIcon("", "circle-check", "cerrado")
+					} else if m.Overdue {
+						@ui.PillIcon("peligro", "clock", "vencido")
+					}
+					if m.Due != nil {
+						<span class="mut">vence el { ui.Fecha(*m.Due) }</span>
+					}
+					if m.Version != "" {
+						<a href={ templ.SafeURL(m.VersionURL) }>publicado como { m.Version }</a>
+					}
+				</div>
+				<div class="hito-barra" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={ vbase.Nstr(m.Percent) } aria-label={ "Avance de " + m.Title }>
+					<svg viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="hito-fondo" width="100" height="4"></rect><rect class="hito-avance" width={ vbase.Nstr(m.Percent) } height="4"></rect></svg>
+				</div>
+				<p class="hito-cifras num">
+					<b>{ vbase.Nstr(m.Percent) } %</b>
+					<span>{ vbase.Plural(m.Closed, "cerrado", "cerrados") }</span>
+					<span>{ vbase.Plural(m.Open, "abierto", "abiertos") }</span>
+					if m.Forecast != nil {
+						<span class="mut">al ritmo actual, { ui.Fecha(*m.Forecast) }</span>
+						if m.Late {
+							@ui.PillIcon("aviso", "triangle-alert", "no llega")
+						}
+					}
+				</p>
+			</li>
+		}
+	</ul>
+}
+
+templ roadmapVersions(vm RoadmapVM, list []hoja.RoadmapVersion) {
+	<ul class="hitos" role="list">
+		for _, v := range list {
+			<li class="hito">
+				<div class="hito-cab">
+					<h3>
+						<a href={ templ.SafeURL(v.URL) }>
+							if vm.Org {
+								{ v.Project + " · " + v.Title }
+							} else {
+								{ v.Title }
+							}
+						</a>
+					</h3>
+					@ui.PillIcon("neutro", "tag", v.Tag)
+					if v.Prerelease {
+						@ui.PillIcon("aviso", "triangle-alert", "preliminar")
+					}
+					<span class="mut">{ ui.Fecha(v.PublishedAt) }</span>
+				</div>
+				<p class="hito-cifras num">
+					<span class="mono">{ vbase.Txs(v.Tx) }</span>
+					<span>{ vbase.Plural(v.Changes, "cambio", "cambios") }</span>
+					<span>{ vbase.Plural(v.Tasks, "tarea", "tareas") }</span>
+					if v.PrevTag != "" {
+						<span>desde { v.PrevTag }</span>
+					}
+				</p>
+				@roadmapTasks(v.TaskNames, v.Tasks)
+			</li>
+		}
+	</ul>
+}
+
+templ roadmapTasks(names []string, total int) {
+	if len(names) > 0 {
+		<p class="mut">
+			{ strings.Join(names, " · ") }
+			if total > len(names) {
+				<span>y { vbase.Nstr(total - len(names)) } más</span>
+			}
+		</p>
+	}
+}

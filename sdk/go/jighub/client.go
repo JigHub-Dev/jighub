@@ -54,7 +54,8 @@ func WithUserAgent(ua string) Option {
 	return func(c *Client) { c.userAgent = strings.TrimSpace(ua) + " " + c.userAgent }
 }
 
-// WithMaxRetries fija cuántas veces se reintenta una petición que recibió 429 (3 por defecto; 0 no reintenta).
+// WithMaxRetries fija cuántas veces se reintenta una petición que recibió 429 (3 por defecto; 0 no reintenta). Las creaciones
+// se repiten además una vez tras un corte de red y ante un 409 `request_in_progress`, con la misma Idempotency-Key.
 func WithMaxRetries(n int) Option { return func(c *Client) { c.maxRetries = max(n, 0) } }
 
 // WithMaxRetryWait fija lo más que el cliente espera en un reintento (60 s por defecto). Si Retry-After pide más, no espera y
@@ -115,7 +116,7 @@ type Response struct {
 	Header     http.Header
 	ETag       string // para volver a pedir con WithIfNoneMatch
 	RequestID  string
-	Attempts   int // peticiones hechas (más de una si hubo reintentos por 429)
+	Attempts   int // peticiones hechas (más de una si hubo reintentos)
 }
 
 // RateLimit lee X-RateLimit-*: el tope por minuto, lo que queda y cuándo se renueva. ok es false si la respuesta no los trae.
@@ -140,7 +141,8 @@ func expandPath(tmpl string, kv ...string) (string, error) {
 	return tmpl, nil
 }
 
-// do hace una petición, reintenta los 429 y decodifica la respuesta en `out` (si no es nil).
+// do hace una petición, la reintenta si toca y decodifica la respuesta en `out` (si no es nil). Las creaciones llevan una
+// Idempotency-Key nueva por llamada, salvo que quien llama ponga la suya con WithHeader.
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, in, out any, ros []RequestOption) error {
 	var rc requestConfig
 	for _, o := range ros {
@@ -164,7 +166,17 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		hit = c.cache.get(u)
 		rc.ifNoneMatch = hit.etag
 	}
+	creation := isCreation(method, path)
+	var key string
+	if creation && rc.header.Get(idempotencyHeader) == "" {
+		k, err := newIdempotencyKey()
+		if err != nil {
+			return err
+		}
+		key = k
+	}
 
+	cut := false
 	for attempt := 1; ; attempt++ {
 		var rd io.Reader
 		if body != nil {
@@ -190,21 +202,27 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 				req.Header.Add(k, v)
 			}
 		}
-		res, err := c.hc.Do(req)
-		if err != nil {
-			return err
+		if key != "" {
+			req.Header.Set(idempotencyHeader, key)
 		}
-		data, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes))
-		res.Body.Close()
+		res, data, err := c.send(req)
 		if err != nil {
-			return fmt.Errorf("jighub: no se pudo leer la respuesta: %w", err)
+			if !creation || cut || attempt > c.maxRetries || ctx.Err() != nil {
+				return err
+			}
+			cut = true
+			if err := c.sleep(ctx, networkRetryWait); err != nil {
+				return err
+			}
+			continue
 		}
 		if rc.resp != nil {
 			*rc.resp = Response{StatusCode: res.StatusCode, Header: res.Header, ETag: res.Header.Get("ETag"), RequestID: res.Header.Get("X-Request-Id"), Attempts: attempt}
 		}
 
 		switch {
-		case res.StatusCode == http.StatusTooManyRequests:
+		case res.StatusCode == http.StatusTooManyRequests,
+			creation && res.StatusCode == http.StatusConflict && parseError(res, data).Code == "request_in_progress":
 			wait, ok := retryAfter(res.Header, attempt)
 			if attempt <= c.maxRetries && ok && wait <= c.maxWait {
 				if err := c.sleep(ctx, wait); err != nil {
@@ -228,6 +246,20 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		}
 		return decode(data, out)
 	}
+}
+
+// send es un solo envío, con la respuesta leída entera.
+func (c *Client) send(req *http.Request) (*http.Response, []byte, error) {
+	res, err := c.hc.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes))
+	if err != nil {
+		return nil, nil, fmt.Errorf("jighub: no se pudo leer la respuesta: %w", err)
+	}
+	return res, data, nil
 }
 
 func decode(data []byte, out any) error {

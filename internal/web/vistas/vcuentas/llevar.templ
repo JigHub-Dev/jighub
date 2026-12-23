@@ -1,0 +1,213 @@
+package vcuentas
+
+import (
+	"strconv"
+	"strings"
+
+	"jighub/internal/llevar"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
+	"jighub/internal/web/vistas/vrevision"
+)
+
+templ CarryPage(vm LlevarVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-edicion pagina-angosta llevar" hx-boost="false">
+			<header class="pagina-cab">
+				<div>
+					<h1>Llevar <span class="mono">{ vbase.Txs(vm.Tx) }</span> a una versión</h1>
+					if vm.Motive != "" {
+						<p>jig aplica solo «{ vm.Motive }» sobre el tronco que elijas, sin lo que entró antes ni después en principal.</p>
+					}
+				</div>
+			</header>
+			if vm.RevertedBy > 0 {
+				<p class="nota-zona" role="note">
+					@ui.Icon("triangle-alert")
+					<span>{ vbase.Txs(vm.Tx) } se deshizo en principal con <a class="mono" href={ templ.SafeURL(vbase.TxHref(vm.Base, vm.RevertedBy)) }>{ vbase.Txs(vm.RevertedBy) }</a>. Lo que se lleva es el cambio, no su reversión.</span>
+				</p>
+			}
+			if vm.Alert != "" {
+				<p class="prop-alerta" id="llevar-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
+			}
+			if len(vm.Targets) == 0 {
+				<p class="prop-aviso" role="status">
+					@ui.Icon("circle-check")
+					<span>No hay un tronco de versión abierto. Crea uno en Troncos a partir del <span class="mono">&#64;N</span> en que se cortó la versión y vuelve aquí.</span>
+				</p>
+				<div class="form-acciones">
+					<a class="btn btn-primario" href={ templ.SafeURL(vm.TrunksHref) }>Abrir Troncos</a>
+					<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>Volver a { vbase.Txs(vm.Tx) }</a>
+				</div>
+			} else {
+				@carryTargets(vm)
+			}
+			if vm.Selected.Trunk != "" && vm.Preview != nil {
+				@carryResult(vm)
+			}
+			if len(vm.Without) > 0 {
+				<p class="llevar-sin">
+					Sin tronco abierto y sin este cambio:
+					for i, v := range vm.Without {
+						if i > 0 {
+							{ ", " }
+						}
+						<span class="mono">{ versionLabel(v) }</span> (cortada en <span class="mono">{ vbase.Txs(v.Tx) }</span>)
+					}
+					. Para llevárselo, crea su tronco en <a href={ templ.SafeURL(vm.TrunksHref) }>Troncos</a> desde ese número.
+				</p>
+			}
+		</div>
+	}
+}
+
+templ carryTargets(vm LlevarVM) {
+	<section class="caja" aria-labelledby="llevar-troncos-t">
+		<header class="caja-cab">
+			<h2 id="llevar-troncos-t">Tronco de destino</h2>
+		</header>
+		<ul class="llevar-lista" role="list">
+			for _, t := range vm.Targets {
+				<li
+					if t.Trunk == vm.Selected.Trunk {
+						aria-current="true"
+					}
+				>
+					<span class="llevar-tronco">
+						<b class="mono">{ t.Trunk }</b>
+						for _, v := range t.Versions {
+							<span class="pill">{ versionLabel(v) }</span>
+						}
+						if t.Purpose != "" {
+							<span class="mut">{ t.Purpose }</span>
+						}
+					</span>
+					if t.Undone {
+						<span class="llevar-esta">
+							@ui.Icon("undo-2")
+							<span>Entró como <a class="mono" href={ templ.SafeURL(vm.On(t.Trunk, t.As)) }>{ vbase.Txs(t.As) }</a> y allí se deshizo</span>
+						</span>
+					} else if t.As > 0 {
+						<span class="llevar-esta">
+							@ui.Icon("circle-check")
+							<span>Ya está, como <a class="mono" href={ templ.SafeURL(vm.On(t.Trunk, t.As)) }>{ vbase.Txs(t.As) }</a></span>
+						</span>
+					} else if t.CameFrom {
+						<span class="llevar-esta">
+							@ui.Icon("circle-check")
+							<span>El cambio salió de aquí</span>
+						</span>
+					} else if t.BornFrom > 0 {
+						<span class="llevar-esta">
+							@ui.Icon("circle-check")
+							<span>Ya lo trae: nació de <span class="mono">{ t.BornOn() }{ vbase.Txs(t.BornFrom) }</span></span>
+						</span>
+					} else if t.Trunk == vm.Selected.Trunk {
+						<span class="mut">Elegido</span>
+					} else {
+						<a class="btn btn-pequeno" href={ templ.SafeURL(vm.choose(t.Trunk)) }>Comprobar<span class="sr"> en { t.Trunk }</span></a>
+					}
+				</li>
+			}
+		</ul>
+	</section>
+}
+
+// carryResult es lo que jig contesta sobre el tronco elegido y, si entraría, el formulario que lo lleva.
+templ carryResult(vm LlevarVM) {
+	<section class="llevar-resultado" aria-labelledby="llevar-resultado-t">
+		<h2 id="llevar-resultado-t">En <span class="mono">{ vm.Selected.Trunk }</span></h2>
+		if vm.Preview.Undone {
+			<p class="prop-aviso" role="status">
+				@ui.Icon("undo-2")
+				<span>Entró como <a class="mono" href={ templ.SafeURL(vm.On(vm.Selected.Trunk, vm.Preview.As)) }>{ vbase.Txs(vm.Preview.As) }</a> y allí se deshizo. Si lo quieres de nuevo, desde una máquina con jig: <code>jig graft principal{ vbase.Txs(vm.Tx) } "por qué" --again</code>.</span>
+			</p>
+		} else if vm.Preview.As > 0 {
+			<p class="prop-aviso" role="status">
+				@ui.Icon("circle-check")
+				<span>Ya está como <a class="mono" href={ templ.SafeURL(vm.On(vm.Selected.Trunk, vm.Preview.As)) }>{ vbase.Txs(vm.Preview.As) }</a>. No se aplica otra vez. Si allí se deshizo y lo quieres de nuevo, desde una máquina con jig: <code>jig graft principal{ vbase.Txs(vm.Tx) } "por qué" --again</code>.</span>
+			</p>
+		} else if vm.Preview.CameFrom {
+			<p class="prop-aviso" role="status">
+				@ui.Icon("circle-check")
+				<span>{ vbase.Txs(vm.Tx) } llegó a principal desde este tronco. No hay nada que llevar.</span>
+			</p>
+		} else if vm.Preview.BornFrom > 0 {
+			<p class="prop-aviso" role="status">
+				@ui.Icon("circle-check")
+				<span>Este tronco nació de <span class="mono">{ vm.Preview.BornOn() }{ vbase.Txs(vm.Preview.BornFrom) }</span>, que ya incluye { vbase.Txs(vm.Tx) }. No hay nada que llevar.</span>
+			</p>
+		} else if vm.Preview.Nothing {
+			<p class="prop-aviso" role="status">
+				@ui.Icon("circle-check")
+				<span>Este tronco ya tiene lo que hace { vbase.Txs(vm.Tx) }. No hay nada que llevar.</span>
+			</p>
+		} else if vm.Preview.Pending != "" {
+			<p class="prop-aviso" role="status">
+				@ui.Icon("shield-check")
+				<span>Ya espera una aprobación{ vcodigo.PendingId(vm.Preview.Pending) } por tocar una zona protegida. Hasta que se apruebe, el tronco sigue como estaba.</span>
+			</p>
+			<p class="llevar-nota">La decide en <a href={ templ.SafeURL(vm.Proj.Base() + "/aprobaciones") }>Aprobaciones</a> una persona con permiso que no haya puesto nada en el cambio.</p>
+		} else if len(vm.Preview.Clashes) > 0 {
+			@carryClashes(vm)
+		} else if vm.Blocked != "" {
+			<p class="prop-aviso" role="status">@ui.Icon("shield-check")<span>{ vm.Blocked }</span></p>
+		} else {
+			<p class="llevar-nota">
+				jig lo ensayó sobre la punta
+				if vm.Preview.Tip > 0 {
+					<span class="mono">{ vbase.Txs(vm.Preview.Tip) }</span>
+				}
+				sin escribir nada: entra sin chocar.
+			</p>
+			if len(vm.Preview.Zones) > 0 {
+				<p class="nota-zona" role="note">
+					@ui.Icon("shield-check")
+					<span>Toca una zona protegida (<b>{ strings.Join(vm.Preview.Zones, ", ") }</b>): quedará esperando en Aprobaciones a una persona con permiso que no haya puesto nada en él.</span>
+				</p>
+			}
+			<form class="ed-form" method="post" action={ templ.SafeURL(vm.Action) } data-conserva>
+				<input type="hidden" name="envio" value={ vm.Key }/>
+				<input type="hidden" name="destino" value={ vm.Selected.Trunk }/>
+				<div class="campo">
+					<label for="llevar-motivo">Por qué se lleva</label>
+					<input class="entrada" id="llevar-motivo" type="text" name="motivo" value={ vm.Reason } aria-describedby={ "llevar-motivo-ayuda " + vrevision.DescribedBy(vm.Alert, "llevar-alerta") } required maxlength={ strconv.Itoa(llevar.MaxMotive) } autocomplete="off"/>
+					<p id="llevar-motivo-ayuda" class="campo-ayuda">Una frase. Queda en la historia del tronco para siempre: no se puede editar ni borrar.</p>
+				</div>
+				<div class="form-acciones">
+					<button class="btn btn-primario" type="submit">
+						@ui.Icon("corner-down-right")
+						<span>Llevar a { vm.Selected.Trunk }</span>
+					</button>
+					<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>Cancelar</a>
+				</div>
+			</form>
+		}
+	</section>
+}
+
+templ carryClashes(vm LlevarVM) {
+	<p class="llevar-nota">Choca con lo que tiene <span class="mono">{ vm.Selected.Trunk }</span>. No entró nada. Los archivos:</p>
+	<ul class="prop-choques" aria-label="Archivos que chocan">
+		for _, c := range vm.Preview.Clashes {
+			<li>
+				<code class="mono">{ c.Path }</code>
+				<span>{ c.Why }</span>
+				if len(c.Txs) > 0 {
+					<span class="mut">
+						Allí lo cambió
+						for _, tx := range c.Txs {
+							<a class="mono" href={ templ.SafeURL(vm.On(vm.Selected.Trunk, tx)) }>{ vbase.Txs(tx) }</a>
+						}
+					</span>
+				}
+			</li>
+		}
+	</ul>
+	<p class="llevar-nota">Desde la web no se resuelven choques. En una máquina con jig:</p>
+	<pre class="llevar-ordenes" tabindex="0"><code>{ vm.Steps }</code></pre>
+	<div class="form-acciones">
+		<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>Volver a { vbase.Txs(vm.Tx) }</a>
+	</div>
+}

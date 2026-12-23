@@ -18,9 +18,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
+	"jighub/internal/avisoref"
 	"jighub/internal/fecha"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 )
 
 const (
@@ -160,7 +162,9 @@ func (s *Service) deliver(ctx context.Context, listed store.PushDevice, cutoff p
 	if ok, err := s.hourSlot(ctx, d, items); !ok {
 		return false, err
 	}
-	payload, err := encode(compose(items, d.ShowText, full))
+	m := compose(items, d.ShowText, full)
+	m.U = avisoref.Marked(m.U) // sin sesión, al tocarlo se va a entrar y de vuelta (internal/web/aviso_sin_sesion.go)
+	payload, err := encode(m)
 	if err != nil {
 		return false, err
 	}
@@ -253,6 +257,7 @@ func (s *Service) pending(ctx context.Context, d store.PushDevice, cutoff pgtype
 			return
 		}
 		seen[it.path] = true
+		it.title, it.body = tapado.Texto(it.title), tapado.Texto(it.body) // antes de recortar (compose)
 		items = append(items, it)
 	}
 	notices, err := s.q.ListPushNotices(ctx, store.ListPushNoticesParams{UserID: d.UserID, Since: d.SeenUntil, Upto: cutoff, MaxRows: perDevice})

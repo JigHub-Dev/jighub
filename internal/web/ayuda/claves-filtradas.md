@@ -10,7 +10,7 @@ jighub busca claves y contraseñas en lo que entra al tronco principal y en su h
 ## Qué se busca
 
 - Tokens con formato conocido: AWS, GitHub, GitLab, Stripe en vivo, Slack, Google, Anthropic, OpenAI, npm y los de jighub.
-- Claves privadas en formato PEM.
+- Claves privadas en formato PEM: la cabecera con su contenido debajo. La cabecera sola no cuenta.
 - Contraseñas dentro de una dirección de base de datos de un servidor que no sea de desarrollo.
 - Contraseñas y secretos largos escritos entre comillas, o sin ellas en un archivo `.env`.
 
@@ -18,7 +18,7 @@ Son pocas reglas a propósito, para no llenar la lista de falsas alarmas. No enc
 
 No se miran los binarios, los archivos de más de 1 MiB, `node_modules`, `vendor` ni los archivos de dependencias, tampoco al retener: una clave ahí entra sin aviso. La página dice cuántos se saltaron, y nombra lo que no se pudo revisar.
 
-Con 500 hallazgos abiertos la búsqueda se detiene; al marcar, sigue donde se quedó. Las contraseñas de las carpetas de pruebas, de ejemplos y de la documentación se dan por inventadas.
+Con 500 hallazgos abiertos la búsqueda se detiene; al marcar, sigue donde se quedó. Las contraseñas de las carpetas de pruebas, de ejemplos y de la documentación se dan por inventadas. Tampoco cuentan los valores de relleno (con «example», «dummy» o «xxxx», o muy repetidos) ni los tokens escritos a mano, con letras o cifras seguidas en orden.
 
 ## Qué hacer con un hallazgo
 
@@ -38,7 +38,7 @@ En las firmas de símbolos y en los «usos» de un nombre, lo que se reconoce co
 
 ## Al escribir o proponer a mano
 
-Con el freno encendido o apagado, jighub pide confirmar lo que parece una clave privada en formato PEM, un token de AWS, de GitHub o de Stripe en vivo, o un archivo cuyo nombre suele guardarlas (`.env.example` no cuenta por su nombre; su contenido sí se revisa). En el editor, al restaurar un archivo, con sugerencias y con parches solo se pide por lo nuevo, y cambiar cualquier línea dentro de un bloque de clave privada cuenta como nuevo. Vale en el editor y en la subida de la web, al restaurar un archivo o una carpeta, en el formulario de propuesta, al aplicar sugerencias, en la API (`allow_secrets`), en MCP y en `jh` (`--permitir-secretos`). No mira lo que entra con `jig`.
+Con el freno encendido o apagado, jighub pide confirmar lo mismo que se busca en la lista de arriba, con las mismas excepciones, y además un archivo cuyo nombre suele guardar claves (`.env.example` no cuenta por su nombre; su contenido sí se revisa). Al escribir se miran todos los archivos, también los de dependencias. En el editor, al restaurar un archivo, con sugerencias, con parches y al proponer desde un derivado solo se pide por lo nuevo, y cambiar cualquier línea dentro de un bloque de clave privada cuenta como nuevo. Vale en el editor y en la subida de la web, al restaurar un archivo o una carpeta, en el formulario de propuesta (también desde un derivado, aunque allí el cambio ya haya entrado), al aplicar sugerencias, en la API (`allow_secrets`), en MCP y en `jh` (`--permitir-secretos`). No mira lo que entra con `jig`.
 
 ## Retener antes de que entre
 
@@ -46,4 +46,4 @@ En los ajustes de la página se puede **retener** los cambios que traigan una cl
 
 Retiene lo que entra desde jighub: editar, subir y borrar en la web, aplicar sugerencias y unir propuestas.
 
-**No retiene** lo que entra directo con `jig land` (tus agentes o tu terminal) ni desde git (`jig git upload` o un `git push`), porque jig no pregunta a jighub antes de unir. Eso entra al tronco y **solo se avisa después**: la clave ya está en la historia y hay que cambiarla.
+**No retiene** lo que entra directo con `jig land` (tus agentes o tu terminal) ni desde git (`jig git upload` o un `git push`), porque jig no pregunta a jighub antes de unir. Eso entra al tronco y **solo se avisa después**: la clave ya está en la historia y hay que cambiarla. Lo que jig sí deja fuera son los archivos con nombre de clave (`.env`, `*.pem` y parecidos): una subida desde git sigue sin ellos y los nombra.

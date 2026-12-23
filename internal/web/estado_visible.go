@@ -5,13 +5,13 @@ package web
 import (
 	"context"
 	"log/slog"
-	"strings"
 
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // conEstados añade a m el estado que quien mira puede ver de esas cuentas. Si no se puede leer, los nombres salen solos.
-func (s *Server) conEstados(ctx context.Context, u *store.User, m map[string]StatusVM, names []string) map[string]StatusVM {
+func (s *Server) conEstados(ctx context.Context, u *store.User, m map[string]vbase.StatusVM, names []string) map[string]vbase.StatusVM {
 	if s.com == nil || len(names) == 0 {
 		return m
 	}
@@ -22,29 +22,9 @@ func (s *Server) conEstados(ctx context.Context, u *store.User, m map[string]Sta
 	}
 	for handle, st := range got {
 		if m == nil {
-			m = map[string]StatusVM{}
+			m = map[string]vbase.StatusVM{}
 		}
 		m[handle] = statusVM(st.Status, st.Agent)
 	}
 	return m
-}
-
-// estadoDe es el estado de esa cuenta en m (vacío si no tiene o no se puede ver).
-func estadoDe(m map[string]StatusVM, name string) StatusVM {
-	return m[strings.ToLower(strings.TrimPrefix(name, "@"))]
-}
-
-// nombreConEstado es el texto de una opción de una lista desplegable, donde no cabe más que texto.
-func nombreConEstado(m map[string]StatusVM, name string) string {
-	st := estadoDe(m, name)
-	var parts []string
-	for _, p := range []string{st.AvailLabel, st.Message, st.Until} {
-		if p != "" {
-			parts = append(parts, p)
-		}
-	}
-	if st.Empty() || len(parts) == 0 {
-		return name
-	}
-	return name + " (" + strings.Join(parts, ", ") + ")"
 }

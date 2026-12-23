@@ -19,6 +19,9 @@ import (
 	"jighub/internal/stl"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // Lo que aparta en tope.Heavy cada ruta pesada antes de atenderla: el pico que se le calcula, no el tamaño de la respuesta.
@@ -38,10 +41,10 @@ const searchPageMemory = 8 << 20
 // Las vistas de archivo que arman la página entera a partir del contenido. La tabla: las copias de la lectura, las celdas
 // leídas, la página de filas y su HTML. El cuaderno: lo mismo con las celdas decodificadas, las imágenes y hasta
 // maxNotebookHTML de marcado.
-func tableMemory(size int64) int64 { return capped(8<<20 + 48*min(max(size, 0), maxViewBytes)) }
+func tableMemory(size int64) int64 { return capped(8<<20 + 48*min(max(size, 0), vbase.MaxViewBytes)) }
 
 func notebookMemory(size int64) int64 {
-	return capped(8<<20 + 12*min(max(size, 0), maxNotebookBytes))
+	return capped(8<<20 + 12*min(max(size, 0), vcodigo.MaxNotebookBytes))
 }
 
 // El mapa: las copias por nivel del GeoJSON, los vértices, los trazos, las propiedades y el HTML.
@@ -59,7 +62,7 @@ func fileViewMemory(rel string, info jigd.CatInfo, source bool) int64 {
 	case ".csv", ".tsv":
 		return tableMemory(info.Size)
 	case ".ipynb":
-		if info.Size <= maxNotebookBytes {
+		if info.Size <= vcodigo.MaxNotebookBytes {
 			return notebookMemory(info.Size)
 		}
 	case ".stl":
@@ -71,7 +74,7 @@ func fileViewMemory(rel string, info jigd.CatInfo, source bool) int64 {
 			return geoMemory(info.Size)
 		}
 	}
-	if archiveFormat(rel) != "" && info.Size <= maxArchiveBytes {
+	if vcodigo.ArchiveFormat(rel) != "" && info.Size <= vbase.MaxArchiveBytes {
 		return capped(16<<20 + 8*max(info.Size, 0))
 	}
 	return 0
@@ -82,15 +85,15 @@ func capped(n int64) int64 { return min(n, tope.Heavy.Max()) }
 
 // editorMemory: el formulario grande del editor, decodificado y convertido en el cambio. n es su Content-Length (-1 si no se sabe).
 func editorMemory(n int64) int64 {
-	if n < 0 || n > maxEditBody {
-		n = maxEditBody
+	if n < 0 || n > vcodigo.MaxEditBody {
+		n = vcodigo.MaxEditBody
 	}
 	return capped(32<<20 + 10*n)
 }
 
 // memoryWeights son las rutas pesadas de la web con lo menos y lo más que aparta cada una (pesos_test.go).
 func memoryWeights() []tope.Weight {
-	big := gestionSnap{Files: []gestionFile{{Size: 1 << 30}}}
+	big := gestionSnap{Files: []vcodigo.GestionFile{{Size: 1 << 30}}}
 	return []tope.Weight{
 		{Name: "comparar", Min: capped(compareMemory), Max: capped(compareMemory)},
 		{Name: "comparar por celdas", Min: capped(cellsMemory), Max: capped(cellsMemory)},
@@ -103,14 +106,14 @@ func memoryWeights() []tope.Weight {
 		{Name: "descargar mis datos", Min: capped(exportMemory), Max: capped(exportMemory)},
 		{Name: "fragmento", Min: capped(fragmentMemory), Max: capped(fragmentMemory)},
 		{Name: "subir una carpeta", Min: uploadMemory(0), Max: uploadMemory(-1)},
-		{Name: "editor", Min: editorMemory(editBigBody), Max: editorMemory(-1)},
+		{Name: "editor", Min: editorMemory(vcodigo.EditBigBody), Max: editorMemory(-1)},
 		{Name: "mover o renombrar", Min: moveMemory(gestionSnap{}), Max: moveMemory(big)},
-		{Name: "dependencias y SBOM", Min: capped(depsMemory), Max: capped(depsMemory)},
+		{Name: "dependencias y SBOM", Min: capped(vcodigo.DepsMemory), Max: capped(vcodigo.DepsMemory)},
 		{Name: "pintar un README", Min: readmeMemory(nil), Max: readmeMemory(make([]byte, 1<<20))},
 		{Name: "archivo tal cual", Min: rawMemory(0), Max: rawMemory(1 << 30)},
 		{Name: "índice de npm", Min: packumentWeight(0), Max: packumentWeight(1 << 30)},
-		{Name: "ver una tabla", Min: tableMemory(0), Max: tableMemory(maxViewBytes)},
-		{Name: "ver un cuaderno", Min: notebookMemory(0), Max: notebookMemory(maxNotebookBytes)},
+		{Name: "ver una tabla", Min: tableMemory(0), Max: tableMemory(vbase.MaxViewBytes)},
+		{Name: "ver un cuaderno", Min: notebookMemory(0), Max: notebookMemory(vcodigo.MaxNotebookBytes)},
 	}
 }
 
@@ -352,7 +355,7 @@ func (s *Server) visitorSearch(w http.ResponseWriter, r *http.Request, next http
 		codesearch.Leave(ctx) // quien lea despacio el aviso no retiene turno ni hueco
 		hx := r.Header.Get("HX-Request") == "true"
 		if hx && r.URL.Query().Get("parcial") == "1" {
-			s.render(w, r, http.StatusOK, textPollAgain(r.URL.RequestURI()))
+			s.render(w, r, http.StatusOK, vcodigo.TextPollAgain(r.URL.RequestURI()))
 			return
 		}
 		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(codesearch.VisitorWait/time.Second))))
@@ -362,7 +365,7 @@ func (s *Server) visitorSearch(w http.ResponseWriter, r *http.Request, next http
 		}
 		vm := s.errorVM(r, http.StatusServiceUnavailable, "Hay demasiadas búsquedas a la vez", "Inicia sesión o inténtalo de nuevo en unos segundos.", "")
 		vm.Back = r.URL.RequestURI()
-		s.render(w, r, vm.Code, errorPage(vm))
+		s.render(w, r, vm.Code, vtrabajo.ErrorPage(vm))
 	default: // con hueco y memoria, o una negativa que la propia página explica (la cuota)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	}

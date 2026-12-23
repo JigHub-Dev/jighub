@@ -3,8 +3,6 @@ package web
 import (
 	"errors"
 	"net/http"
-	"net/url"
-	"path"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -17,6 +15,8 @@ import (
 	"jighub/internal/replies"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // Respuestas guardadas (docs/ISSUES.md, «Respuestas guardadas»): Ajustes → Respuestas administra los textos de la persona y el
@@ -32,45 +32,13 @@ func init() {
 	})
 }
 
-// ReplyRow es una respuesta guardada en la pantalla.
-type ReplyRow struct {
-	ID      string
-	Title   string
-	Body    string
-	Preview string // la primera línea, recortada
-	Chars   int
-}
-
-// RepliesVM es Ajustes → Respuestas. Title y Body devuelven lo escrito cuando el formulario nuevo falló, para no perderlo.
-type RepliesVM struct {
-	Page
-	Rows      []ReplyRow
-	Max       int
-	MaxTitle  int
-	MaxBody   int
-	Full      bool
-	NewTitle  string
-	NewBody   string
-	NewError  string
-	EditError map[string]string // id de la respuesta -> motivo del último intento fallido
-}
-
-// RepliesPickerVM es el fragmento del selector del cuadro de comentario: lo de la persona y, al comentar en un proyecto, sus
-// plantillas y las de su organización, con las variables puestas.
-type RepliesPickerVM struct {
-	Rows         []ReplyRow
-	Project, Org []ReplyRow
-	// ProjectHref y OrgHref son dónde se ven y administran; vacíos si no hay nada que enseñar ahí.
-	ProjectHref, OrgHref string
-}
-
-func replyRow(r replies.Reply) ReplyRow {
+func replyRow(r replies.Reply) vtrabajo.ReplyRow {
 	first, _, _ := strings.Cut(r.Body, "\n")
 	first = strings.TrimSpace(first)
 	if utf8.RuneCountInString(first) > 70 {
 		first = string([]rune(first)[:69]) + "…"
 	}
-	return ReplyRow{ID: r.ID.String(), Title: r.Title, Body: r.Body, Preview: first, Chars: utf8.RuneCountInString(r.Body)}
+	return vtrabajo.ReplyRow{ID: r.ID.String(), Title: r.Title, Body: r.Body, Preview: first, Chars: utf8.RuneCountInString(r.Body)}
 }
 
 // canReplies decide con Can(); una sesión de persona siempre puede con lo suyo.
@@ -86,9 +54,9 @@ func replyMessage(err error) string {
 	return ""
 }
 
-func (s *Server) repliesVM(w http.ResponseWriter, r *http.Request, u store.User) (RepliesVM, bool) {
-	vm := RepliesVM{
-		Page: s.pageFor(w, r, u, "Respuestas guardadas", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Respuestas"}),
+func (s *Server) repliesVM(w http.ResponseWriter, r *http.Request, u store.User) (vtrabajo.RepliesVM, bool) {
+	vm := vtrabajo.RepliesVM{
+		Page: s.pageFor(w, r, u, "Respuestas guardadas", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Respuestas"}),
 		Max:  replies.MaxPerUser, MaxTitle: replies.MaxTitle, MaxBody: replies.MaxBody,
 	}
 	list, err := replies.New(s.q).List(r.Context(), u.ID)
@@ -113,7 +81,7 @@ func (s *Server) repliesView(w http.ResponseWriter, r *http.Request, u store.Use
 		return
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, repliesPage(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.RepliesPage(vm))
 }
 
 // replyCreate: «Guardar respuesta». Si falla, vuelve a pintar la pantalla con lo escrito y el motivo junto al campo.
@@ -143,7 +111,7 @@ func (s *Server) replyCreate(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	vm.NewTitle, vm.NewBody, vm.NewError = title, body, msg
 	noStore(w)
-	s.render(w, r, http.StatusUnprocessableEntity, repliesPage(vm))
+	s.render(w, r, http.StatusUnprocessableEntity, vtrabajo.RepliesPage(vm))
 }
 
 // replyEdit: «Guardar cambios» de una respuesta.
@@ -181,7 +149,7 @@ func (s *Server) replyEdit(w http.ResponseWriter, r *http.Request, u store.User,
 			}
 		}
 		noStore(w)
-		s.render(w, r, http.StatusUnprocessableEntity, repliesPage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vtrabajo.RepliesPage(vm))
 	default:
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar la respuesta", err.Error())
 	}
@@ -227,7 +195,7 @@ func (s *Server) repliesPicker(w http.ResponseWriter, r *http.Request, u store.U
 	if n, err := strconv.ParseUint(q.Get("n"), 10, 32); err == nil && n > 0 {
 		vars.Number = strconv.FormatUint(n, 10)
 	}
-	vm := RepliesPickerVM{}
+	vm := vtrabajo.RepliesPickerVM{}
 	shared, err := s.pickerShared(r, u, q.Get("en"), &vars, &vm)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las plantillas del proyecto", err.Error())
@@ -250,12 +218,12 @@ func (s *Server) repliesPicker(w http.ResponseWriter, r *http.Request, u store.U
 		s.writeJSON(w, http.StatusOK, pickerJSON(vm))
 		return
 	}
-	s.render(w, r, http.StatusOK, repliesPickerList(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.RepliesPickerList(vm))
 }
 
 // pickerShared lee las plantillas que u ve al comentar en «org/proyecto». La dirección del selector no lleva la organización:
 // se fija aquí (rls.go). Un proyecto que no existe o que no ve no añade nada.
-func (s *Server) pickerShared(r *http.Request, u store.User, en string, vars *replies.Vars, vm *RepliesPickerVM) ([]replies.Shared, error) {
+func (s *Server) pickerShared(r *http.Request, u store.User, en string, vars *replies.Vars, vm *vtrabajo.RepliesPickerVM) ([]replies.Shared, error) {
 	orgSlug, projSlug, found := strings.Cut(en, "/")
 	if !found {
 		return nil, nil
@@ -278,7 +246,7 @@ func (s *Server) pickerShared(r *http.Request, u store.User, en string, vars *re
 	if err != nil {
 		return nil, err
 	}
-	ref := ProjectRef{Org: org, Project: p}
+	ref := vbase.ProjectRef{Org: org, Project: p}
 	if s.authz.Member(ctx, actor, authz.ProjectRes(p)) {
 		vm.ProjectHref = ref.Base() + "/ajustes/plantillas-de-respuesta"
 	}
@@ -301,11 +269,11 @@ type pickerReplyJSON struct {
 	Group string `json:"group"`
 }
 
-func pickerJSON(vm RepliesPickerVM) map[string][]pickerReplyJSON {
+func pickerJSON(vm vtrabajo.RepliesPickerVM) map[string][]pickerReplyJSON {
 	out := []pickerReplyJSON{}
 	for _, g := range []struct {
 		name string
-		rows []ReplyRow
+		rows []vtrabajo.ReplyRow
 	}{{"Tuyas", vm.Rows}, {"Del proyecto", vm.Project}, {"De la organización", vm.Org}} {
 		for _, x := range g.rows {
 			out = append(out, pickerReplyJSON{Title: x.Title, Text: x.Body, Group: g.name})
@@ -313,20 +281,3 @@ func pickerJSON(vm RepliesPickerVM) map[string][]pickerReplyJSON {
 	}
 	return map[string][]pickerReplyJSON{"replies": out}
 }
-
-// replyPickerURL es de dónde pide un cuadro de comentario sus respuestas, con las variables de su conversación: el proyecto, el
-// número con que acaba la dirección de la conversación y quién la abrió.
-func replyPickerURL(projectBase, convBase, author string) string {
-	q := url.Values{"en": {strings.TrimPrefix(projectBase, "/")}}
-	if n := path.Base(convBase); n != "" {
-		if _, err := strconv.ParseUint(n, 10, 32); err == nil {
-			q.Set("n", n)
-		}
-	}
-	if author != "" {
-		q.Set("autor", author)
-	}
-	return "/ajustes/respuestas/selector?" + q.Encode()
-}
-
-func charsText(n, max int) string { return strconv.Itoa(n) + " de " + strconv.Itoa(max) }

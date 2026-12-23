@@ -1,4 +1,4 @@
-// Copiado de jig 303, crates/jig-server/src/net/all_events.rs (Apache-2.0).
+// Copiado de jig 305, crates/jig-server/src/net/all_events.rs (Apache-2.0).
 // Cambios: sin la pausa de las pruebas de jig.
 
 //! `GET /v1/events?all=1`: one stream of server-sent events for every project the token may read
@@ -240,10 +240,10 @@ pub(super) fn closed(sh: &Shared, who: &Principal) -> Option<&'static str> {
 /// As [`closed`], for a request already let in: with the leeway its token got on arrival, so that
 /// none is refused only for that.
 pub(super) fn lapsed(sh: &Shared, who: &Principal) -> Option<&'static str> {
-    if sh.now_ms() / 1000 >= sh.auth.good_until(who) {
-        return Some("token_expired");
+    if sh.auth.is_revoked(who) {
+        return Some("token_revoked");
     }
-    sh.auth.is_revoked(who).then_some("token_revoked")
+    (sh.now_ms() / 1000 >= sh.auth.good_until(who)).then_some("token_expired")
 }
 
 pub(super) fn reauth(reason: &str) -> Bytes {
@@ -358,6 +358,10 @@ pub(super) async fn serve(
         let types = Arc::new(types);
         let mut sent_at = Instant::now();
         while !leave.left() {
+            if sh.server.draining() {
+                send!(Bytes::from_static(super::http::SHUTTING_DOWN_FRAME));
+                return;
+            }
             if let Some(why) = closed(&sh, &who) {
                 send!(reauth(why));
                 return;

@@ -114,6 +114,10 @@ type writing struct {
 	notes []string
 
 	wantHistory bool // se marcó la casilla de la historia
+
+	talk      []talkText // los textos con imágenes o archivos de la discusión que se está escribiendo
+	talkBytes int64      // lo que suman los copiados
+	talkLeft  int        // los que no caben
 }
 
 func (w *writing) note(format string, a ...any) { w.notes = append(w.notes, fmt.Sprintf(format, a...)) }
@@ -621,6 +625,9 @@ func (w *writing) comments(ctx context.Context, q *store.Queries, dir, kind, key
 					hidden++
 				} else {
 					out.Body = c.Body
+					if kind == "discussion" && strings.Contains(c.Body, "-/") {
+						w.talk = append(w.talk, talkText{comment: c.ID, body: c.Body})
+					}
 				}
 			}
 			if err := enc.Encode(out); err != nil {
@@ -922,7 +929,7 @@ func readme(x index) string {
 	fmt.Fprintf(&b, "- `propuestas/`: %d propuestas; cada carpeta lleva `propuesta.json`, `comentarios.jsonl`, `revisiones.jsonl` (revisiones y vistos buenos, como historia: en otro sitio no aprueban nada) y, si hay, `cambios.diff`.\n", len(x.Proposals))
 	fmt.Fprintf(&b, "- `versiones/`: %d versiones (`.json` y notas en `.md`), con sus adjuntos en `versiones/adjuntos/`.\n", len(x.Releases))
 	fmt.Fprintf(&b, "- `wiki/`: %d páginas en Markdown; `wiki/historial/` lleva las versiones de cada una (JSON por líneas, la más nueva primero).\n", len(x.Wiki))
-	fmt.Fprintf(&b, "- `discusiones/`: %d discusiones; cada carpeta lleva `discusion.json` y `comentarios.jsonl`, donde el texto de la discusión es el de papel `description`.\n", len(x.Discussions))
+	fmt.Fprintf(&b, "- `discusiones/`: %d discusiones; cada carpeta lleva `discusion.json` y `comentarios.jsonl`, donde el texto de la discusión es el de papel `description`; las imágenes y archivos que enlazan, en `discusiones/-/`.\n", len(x.Discussions))
 	fmt.Fprintf(&b, "- `tableros/`: las tarjetas de este proyecto en %d tableros de la organización, con sus campos.\n", len(x.Boards))
 	if x.History.Included {
 		fmt.Fprintf(&b, "- `%s`: la historia del código hasta @%d, para Git.\n", x.History.File, x.History.Tip)

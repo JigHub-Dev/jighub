@@ -19,6 +19,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/webhooks"
 )
 
@@ -34,45 +35,24 @@ func init() {
 			g.HandleFunc("POST "+base+"/parada", s.acct(s.agentResume))
 		}
 	})
-	auditLabels[audit.AgentHalted] = "Paró a un agente"
-	auditLabels[audit.AgentUnhalted] = "Reanudó a un agente parado"
-	auditLabels[audit.SwarmHalted] = "Paró el enjambre de un proyecto"
-	auditLabels[audit.SwarmResumed] = "Reanudó el enjambre de un proyecto"
+	vbase.AuditLabels[audit.AgentHalted] = "Paró a un agente"
+	vbase.AuditLabels[audit.AgentUnhalted] = "Reanudó a un agente parado"
+	vbase.AuditLabels[audit.SwarmHalted] = "Paró el enjambre de un proyecto"
+	vbase.AuditLabels[audit.SwarmResumed] = "Reanudó el enjambre de un proyecto"
 }
 
-// swarmHaltVM es el estado de parada que enseña la pantalla Enjambre.
-type swarmHaltVM struct {
-	Halted bool
-	Reason string
-	By     string
-	Since  string
-}
-
-// Note dice desde cuándo, quién y por qué.
-func (h swarmHaltVM) Note() string {
-	note := "Desde " + h.Since
-	if h.By != "" {
-		note += ", por @" + h.By
-	}
-	note += "."
-	if h.Reason != "" {
-		note += " Motivo: " + h.Reason
-	}
-	return note
-}
-
-func (s *Server) swarmHaltState(ctx context.Context, p store.Project) swarmHaltVM {
+func (s *Server) swarmHaltState(ctx context.Context, p store.Project) vbase.SwarmHaltVM {
 	h, err := s.q.GetProjectHalt(ctx, p.ID)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			slog.Warn("enjambre: no se pudo saber si está parado", "proyecto", p.Slug, "error", err)
 		}
-		return swarmHaltVM{}
+		return vbase.SwarmHaltVM{}
 	}
-	return swarmHaltVM{Halted: true, Reason: h.Reason, By: h.ByHandle, Since: fechaHora(h.HaltedAt.Time)}
+	return vbase.SwarmHaltVM{Halted: true, Reason: h.Reason, By: h.ByHandle, Since: vbase.FechaHora(h.HaltedAt.Time)}
 }
 
-func (s *Server) swarmHalt(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) swarmHalt(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}
@@ -81,7 +61,7 @@ func (s *Server) swarmHalt(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	s.finish(w, r, ref.Base()+"/enjambre", err, "Enjambre parado. Los agentes leen y preguntan, pero no entran cambios ni toman tareas.")
 }
 
-func (s *Server) swarmResume(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) swarmResume(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	err := s.accounts.ResumeProject(r.Context(), accounts.Caller{Actor: actorOf(&u), IP: clientIP(r)}, ref.Project)
 	s.finish(w, r, ref.Base()+"/enjambre", err, "Enjambre reanudado.")
 }
@@ -113,27 +93,6 @@ func (s *Server) agentResume(w http.ResponseWriter, r *http.Request, u store.Use
 		return
 	}
 	s.finish(w, r, base, s.accounts.ResumeAgent(r.Context(), c, a), "@"+a.Handle+" vuelve a poder actuar.")
-}
-
-// haltedCount cuenta los agentes parados que se pueden reanudar desde la lista.
-func haltedCount(rows []AgentRow) int {
-	n := 0
-	for _, a := range rows {
-		if a.Href != "" && a.User.HaltedAt.Valid {
-			n++
-		}
-	}
-	return n
-}
-
-// anyHaltable dice si queda alguno que parar.
-func anyHaltable(rows []AgentRow) bool {
-	for _, a := range rows {
-		if a.Href != "" && !a.User.DisabledAt.Valid && !a.User.HaltedAt.Valid {
-			return true
-		}
-	}
-	return false
 }
 
 // agentStateEvent cuenta por webhook y al recoger eventos lo que se paró o vuelve (webhooks/paradas.go).

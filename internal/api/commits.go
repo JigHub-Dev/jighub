@@ -17,8 +17,10 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"sync"
+	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
@@ -26,6 +28,7 @@ import (
 	"jighub/internal/averia"
 	"jighub/internal/community"
 	"jighub/internal/escritura"
+	"jighub/internal/idempotencia"
 	"jighub/internal/obs"
 	"jighub/internal/proposals"
 	"jighub/internal/quota"
@@ -40,8 +43,6 @@ const (
 	commitWindow = 10 * time.Minute
 
 	maxIdempotencyKey = 200
-	commitKeyTTL      = 24 * time.Hour
-	commitKeysMax     = 4096
 	commitListed      = 50 // rutas que se anotan en la auditoría
 )
 
@@ -103,6 +104,12 @@ type commitIn struct {
 	AllowSecrets []string    `json:"allow_secrets,omitempty"`
 	// AllowMassDelete confirma un borrado que jig frena por grande (409 `mass_delete`).
 	AllowMassDelete bool `json:"allow_mass_delete,omitempty"`
+	// Replace son las rutas donde se confirma reemplazar casi todo lo que había (409 `likely_clobber`).
+	Replace []string `json:"replace,omitempty"`
+	// Patch es un diff unificado, en vez de files (parche_aplicar.go).
+	Patch string `json:"patch,omitempty"`
+	// DryRun, con patch, solo dice qué cambiaría: no escribe.
+	DryRun bool `json:"dry_run,omitempty"`
 }
 
 type commitOut struct {
@@ -126,6 +133,11 @@ type commitOut struct {
 	Intents   []pathIntentJSON `json:"intents,omitempty"`
 	// TrunkRed: el tronco está en rojo, quién lo arregla y si lo escrito toca lo mismo (solo miembros).
 	TrunkRed *trunkRedJSON `json:"trunk_red,omitempty"`
+	// DryRun, Via, Preview y Clashes van con `dry_run`: por dónde entraría, qué cambiaría y qué chocaría.
+	DryRun  bool            `json:"dry_run,omitempty"`
+	Via     string          `json:"via,omitempty"`
+	Preview []commitPreview `json:"preview,omitempty"`
+	Clashes []propClash     `json:"conflicts,omitempty"`
 }
 
 // commitProblems es `error.details` de lo que no se escribió.
@@ -137,84 +149,6 @@ type commitProblems struct {
 	Paths     []string            `json:"paths,omitempty"`
 	// Set es el campo que confirma lo frenado (409 `mass_delete`).
 	Set map[string]any `json:"set,omitempty"`
-}
-
-// ---- envíos repetidos ----
-
-// commitKeys recuerda, mientras vive el proceso, lo que se contestó a cada `Idempotency-Key`. Lo que entra al tronco lo recuerda
-// además jig (el `id` del `land`), así que repetirlo después de un reinicio tampoco lo duplica; una propuesta sí podría repetirse.
-type commitKeys struct {
-	mu sync.Mutex
-	m  map[string]*commitKey
-}
-
-type commitKey struct {
-	body   [sha256.Size]byte
-	done   bool
-	status int
-	out    commitOut
-	until  time.Time
-}
-
-type keyState int
-
-const (
-	keyFresh keyState = iota
-	keyReplay
-	keyBusy
-	keyOtherBody
-)
-
-func (k *commitKeys) begin(id string, body [sha256.Size]byte) (commitKey, keyState) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	now := time.Now()
-	if e := k.m[id]; e != nil && now.Before(e.until) {
-		switch {
-		case e.body != body:
-			return commitKey{}, keyOtherBody
-		case !e.done:
-			return commitKey{}, keyBusy
-		}
-		return *e, keyReplay
-	}
-	if k.m == nil {
-		k.m = map[string]*commitKey{}
-	}
-	if len(k.m) >= commitKeysMax {
-		for i, e := range k.m {
-			if !now.Before(e.until) {
-				delete(k.m, i)
-			}
-		}
-		for i, e := range k.m {
-			if len(k.m) < commitKeysMax {
-				break
-			}
-			if e.done {
-				delete(k.m, i)
-			}
-		}
-	}
-	k.m[id] = &commitKey{body: body, until: now.Add(commitKeyTTL)}
-	return commitKey{}, keyFresh
-}
-
-func (k *commitKeys) finish(id string, status int, out commitOut) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if e := k.m[id]; e != nil {
-		e.done, e.status, e.out = true, status, out
-	}
-}
-
-// abort olvida un envío que no escribió nada (o del que no se sabe): se puede repetir.
-func (k *commitKeys) abort(id string) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if e := k.m[id]; e != nil && !e.done {
-		delete(k.m, id)
-	}
 }
 
 // ---- ruta ----
@@ -260,7 +194,7 @@ func readCommit(w http.ResponseWriter, r *http.Request) (commitIn, [sha256.Size]
 
 // request pasa el cuerpo a lo que entiende la escritura. Cada archivo dice exactamente una cosa: su texto, su base64 o su borrado.
 func (in commitIn) request(w http.ResponseWriter) (escritura.Request, bool) {
-	req := escritura.Request{Base: in.BaseTx, Motive: in.Motive, Notes: in.Notes, AllowSecrets: in.AllowSecrets, AllowMassDelete: in.AllowMassDelete, Changes: make([]escritura.Change, 0, len(in.Files))}
+	req := escritura.Request{Base: in.BaseTx, Motive: in.Motive, Notes: in.Notes, AllowSecrets: in.AllowSecrets, AllowMassDelete: in.AllowMassDelete, Replace: in.Replace, Changes: make([]escritura.Change, 0, len(in.Files))}
 	for _, f := range in.Files {
 		c := escritura.Change{Path: f.Path, Delete: f.Delete, Executable: f.Executable}
 		switch {
@@ -371,42 +305,71 @@ func (a *API) commit(w http.ResponseWriter, r *http.Request, c caller, exact boo
 		fail(w, http.StatusForbidden, "review_required", "Ya no puedes escribir directo en el tronco. No se escribió nada: repite el envío y quedará como propuesta.")
 		return
 	}
-	id := ""
-	if key != "" {
+	id, kept := "", false
+	var claim uuid.UUID
+	if key != "" && !in.DryRun {
 		h := sha256.Sum256([]byte(u.ID.String() + "\x00" + p.ID.String() + "\x00" + key))
 		id = hex.EncodeToString(h[:])
-		prior, state := a.commitKeys.begin(id, sum)
-		switch state {
-		case keyReplay:
-			w.Header().Set("Idempotency-Replayed", "true")
-			a.writeNotices(ctx, c, cp, p, in.Files, &prior.out) // no se recuerdan: se miran de nuevo
-			writeCommit(w, prior.status, prior.out)
-			return
-		case keyBusy:
-			w.Header().Set("Retry-After", "5")
-			fail(w, http.StatusConflict, "request_in_progress", "Ese envío todavía se está atendiendo. Espera unos segundos y repítelo.")
-			return
-		case keyOtherBody:
-			fail(w, http.StatusUnprocessableEntity, "idempotency_key_reused", "Esa Idempotency-Key ya se usó con otro cuerpo. No se escribió nada.")
+		var prior *idempotencia.Prior
+		var err error
+		claim, prior, err = a.idem.Begin(ctx, idempotencia.Commits, id, c.payer, []byte{}, sum[:], idemLease(ctx))
+		if err != nil {
+			idemFailed(w, r, err, idempotencia.Commits.Entries)
 			return
 		}
-		defer a.commitKeys.abort(id) // no toca lo que terminó
+		if prior != nil {
+			var out commitOut
+			switch {
+			case !bytes.Equal(prior.Body, sum[:]):
+				fail(w, http.StatusUnprocessableEntity, "idempotency_key_reused", "Esa Idempotency-Key ya se usó con otro cuerpo. No se escribió nada.")
+			case !prior.Done:
+				w.Header().Set("Retry-After", "5")
+				fail(w, http.StatusConflict, "request_in_progress", idemRunningText)
+			case prior.Lost || json.Unmarshal(prior.Response, &out) != nil:
+				fail(w, http.StatusConflict, "idempotency_response_not_saved", idemLostText)
+			default:
+				w.Header().Set("Idempotency-Replayed", "true")
+				a.writeNotices(ctx, c, cp, p, in.Files, &out) // no se recuerdan: se miran de nuevo
+				writeCommit(w, prior.Status, out)
+			}
+			return
+		}
+		defer func() {
+			if !kept {
+				a.idemRelease(ctx, id, claim)
+			}
+		}()
 		if direct {
 			averia.KeyProtects(w) // jig reconoce el envío repetido por su `id`, también tras un 5xx
 		}
 	}
-	if !a.expandEdits(w, ctx, p, &in, direct) {
+	svc := escritura.Service{JD: a.t.JD, Q: a.d.Q, Space: a.t.Space, Props: a.prop.Props}
+	var req escritura.Request
+	var preview []commitPreview
+	switch {
+	case in.Patch != "":
+		if req, preview, good = a.patchRequest(w, r, c, p, svc, &in, direct); !good {
+			return
+		}
+	case in.DryRun:
+		fail(w, http.StatusUnprocessableEntity, "invalid", "Por aquí, dry_run va solo con patch.")
 		return
+	default:
+		if !a.expandEdits(w, ctx, p, &in, direct) {
+			return
+		}
+		if req, good = in.request(w); !good {
+			return
+		}
 	}
-	req, good := in.request(w)
-	if !good {
-		return
+	if in.DryRun && strings.TrimSpace(req.Motive) == "" {
+		req.Motive = "ensayo" // un ensayo no queda en la historia
 	}
 	for i := range req.Changes {
 		req.Changes[i].ExactMode = exact
 	}
 	// Con el disco casi lleno entra solo lo que borra: liberar nunca se frena.
-	if authz.DiskFull() && slices.ContainsFunc(req.Changes, func(c escritura.Change) bool { return !c.Delete }) {
+	if !in.DryRun && authz.DiskFull() && slices.ContainsFunc(req.Changes, func(c escritura.Change) bool { return !c.Delete }) {
 		fail(w, http.StatusServiceUnavailable, "disk_full", authz.DiskFullMessage)
 		return
 	}
@@ -419,7 +382,10 @@ func (a *API) commit(w http.ResponseWriter, r *http.Request, c caller, exact boo
 		a.failCommit(w, r, c, p, in.BaseTx, direct, err)
 		return
 	}
-	svc := escritura.Service{JD: a.t.JD, Q: a.d.Q, Space: a.t.Space, Props: a.prop.Props}
+	if in.DryRun {
+		a.patchPreview(w, r, c, p, svc, req, preview, direct)
+		return
+	}
 	var res escritura.Result
 	if direct {
 		res, err = svc.Land(ctx, p, u, req, id)
@@ -458,7 +424,13 @@ func (a *API) commit(w http.ResponseWriter, r *http.Request, c caller, exact boo
 		out.URL = a.base(org, p) + "/cambio/" + strconv.FormatUint(res.Tx, 10)
 	}
 	if id != "" {
-		a.commitKeys.finish(id, status, out)
+		kept = true
+		raw, err := json.Marshal(out)
+		if err != nil {
+			slog.ErrorContext(ctx, "no se pudo guardar la respuesta de una Idempotency-Key", "error", err)
+		} else {
+			a.idemKeep(ctx, idempotencia.Commits, id, claim, status, nil, raw, sum[:])
+		}
 	}
 	a.au.Log(context.WithoutCancel(ctx), audit.Event{OrgID: &org.ID, Action: "code.commit", ResourceKind: "project", ResourceID: p.ID.String(), Detail: detail, IP: c.ip}.By(c.actor))
 	if res.Tx != 0 && a.t.OnCommit != nil {
@@ -483,6 +455,9 @@ func (a *API) failCommit(w http.ResponseWriter, r *http.Request, c caller, p sto
 		d := commitProblems{BaseTx: base, Tip: no.Tip, Problems: no.Problems, Conflicts: clashesJSON(no.Conflicts), Paths: no.Paths}
 		if no.Code == "mass_delete" {
 			d.Set = map[string]any{"allow_mass_delete": true}
+		}
+		if no.Code == "likely_clobber" {
+			d.Set = map[string]any{"replace": no.Paths}
 		}
 		failDetails(w, no.Status, no.Code, no.Msg, d)
 	case errors.As(err, &full):

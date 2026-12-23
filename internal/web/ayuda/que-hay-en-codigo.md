@@ -14,6 +14,7 @@ Cada fila dice dónde está en la web, la orden de la [terminal](/ayuda/terminal
 | Ir a un archivo por su nombre | Tecla `t` | `{{terminal}} buscar-archivos` | `find_files` |
 | [Buscar un texto en el código](/ayuda/buscar-codigo) | **Buscar**, y en todos los proyectos `/buscar/codigo` | `{{terminal}} buscar` | `search_code` |
 | [Definición, usos y esquema](/ayuda/simbolos) | Pulsa un nombre, o `/simbolos` | `{{terminal}} simbolo`, `simbolos`, `esquema` | `find_symbol`, `search_symbols`, `file_outline` |
+| [En qué proyecto está definido un nombre](/ayuda/simbolos) | `/buscar/simbolos` | `{{terminal}} buscar-simbolos` | `search_symbols` sin `project` |
 | [Quién llama a una función y a qué llama](/ayuda/simbolos) | **Quién la llama y a qué llama** en el panel del nombre, **Llamadas** en el esquema y en `/simbolos` | `{{terminal}} llamadas` | `symbol_calls` |
 | [Leer solo una función](/ayuda/simbolos) | | `{{terminal}} leer … --simbolo` | `read_symbol` |
 | [Ir al paquete o módulo desde una importación](/ayuda/simbolos) | Pulsa la ruta de la importación | `{{terminal}} esquema` | `file_outline` |

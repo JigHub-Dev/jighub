@@ -6,6 +6,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"jighub/internal/secretos"
 )
 
 type salidaCorreo struct {
@@ -52,7 +54,7 @@ func (m *Mailer) DeliverWithoutDatabase(to, subject, body string) error {
 	if !m.Cfg.Enabled() || m.Transport == nil {
 		return ErrMailOff
 	}
-	err := m.Transport(to, subject, body, "", "")
+	err := m.Transport(to, secretos.TaparPropios(subject), secretos.TaparPropios(body), "", "")
 	m.anotarSalida(err)
 	return err
 }

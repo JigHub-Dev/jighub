@@ -13,15 +13,11 @@ import (
 	"jighub/internal/config"
 	"jighub/internal/estado"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Estado del servicio: la página pública (/estado-del-servicio) y su administración (/admin/estado). En la nube nace
 // publicada; en una instalación propia nace apagada, porque es de una empresa, y la enciende quien administra.
-
-const (
-	statusPath      = "/estado-del-servicio"
-	statusAdminPath = "/admin/estado"
-)
 
 func init() {
 	reserved["estado-del-servicio"] = true
@@ -40,11 +36,11 @@ func init() {
 		s.api.SetServiceStatus(api.ServiceStatusTools{Board: h.board, Followers: func(ctx context.Context) (int, error) {
 			return estado.Followers(ctx, s.pool)
 		}}) // /api/v1/instance/status-page
-		g.HandleFunc("GET "+statusPath, h.public)
-		g.HandleFunc("GET "+statusAdminPath, s.adminOnly(h.admin))
-		g.HandleFunc("POST "+statusAdminPath+"/visibilidad", s.adminOnly(h.publish))
-		g.HandleFunc("POST "+statusAdminPath+"/incidentes", s.adminOnly(h.open))
-		g.HandleFunc("POST "+statusAdminPath+"/incidentes/{id}", s.adminOnly(h.note))
+		g.HandleFunc("GET "+vbase.StatusPath, h.public)
+		g.HandleFunc("GET "+vbase.StatusAdminPath, s.adminOnly(h.admin))
+		g.HandleFunc("POST "+vbase.StatusAdminPath+"/visibilidad", s.adminOnly(h.publish))
+		g.HandleFunc("POST "+vbase.StatusAdminPath+"/incidentes", s.adminOnly(h.open))
+		g.HandleFunc("POST "+vbase.StatusAdminPath+"/incidentes/{id}", s.adminOnly(h.note))
 	})
 	for k, v := range map[string]string{
 		audit.StatusPageChanged:     "Publicó o retiró la página de estado del servicio",
@@ -52,7 +48,7 @@ func init() {
 		audit.StatusIncidentUpdated: "Actualizó un incidente del servicio",
 		audit.StatusIncidentClosed:  "Cerró un incidente del servicio",
 	} {
-		auditLabels[k] = v
+		vbase.AuditLabels[k] = v
 	}
 }
 
@@ -61,62 +57,17 @@ type statusHandlers struct {
 	board *estado.Board
 }
 
-// ServiceStatusVM es la página pública.
-type ServiceStatusVM struct {
-	Page
-	Snap estado.Snapshot
-	Mail bool // se ofrece el aviso por correo (estado_seguir.go)
-}
-
-// ServiceStatusAdminVM es la pantalla de administración.
-type ServiceStatusAdminVM struct {
-	Page
-	Public     bool
-	Parts      []estado.Part
-	Open, Past []estado.Incident
-	Followers  int // direcciones apuntadas al aviso por correo; la lista no se enseña
-}
-
-// statusHeadline resume la foto: su color y la frase.
-func statusHeadline(st estado.Snapshot) (kind, text string) {
-	switch n := len(st.Open); {
-	case n == 1:
-		return "aviso", "Hay un incidente abierto"
-	case n > 1:
-		return "aviso", "Hay " + itoaN(n) + " incidentes abiertos"
-	}
-	for _, p := range st.Parts {
-		if !p.OK {
-			return "peligro", "Algo no está respondiendo"
-		}
-	}
-	return "ok", "Todo funciona"
-}
-
-// statusPart es cómo está una parte: no responde, responde con un incidente abierto o funciona.
-func statusPart(p estado.Part, open []estado.Incident) (kind, text string) {
-	if !p.OK {
-		return "peligro", "No responde"
-	}
-	for _, in := range open {
-		if in.Part == p.Key {
-			return "aviso", "Con un incidente abierto"
-		}
-	}
-	return "ok", "Funciona"
-}
-
 func (h statusHandlers) public(w http.ResponseWriter, r *http.Request) {
 	st := h.board.Snapshot(r.Context())
 	if !st.Public {
 		h.s.notFound(w, r)
 		return
 	}
-	vm := ServiceStatusVM{Page: Page{Title: "Estado del servicio", Visitante: true}, Snap: st, Mail: h.s.statusMail()}
+	vm := vbase.ServiceStatusVM{Page: vbase.Page{Title: "Estado del servicio", Visitante: true}, Snap: st, Mail: h.s.statusMail()}
 	if u, ok := h.s.currentUser(r); ok {
 		vm.Page.User, vm.Page.Visitante = &u, false
 	}
-	h.s.render(w, r, http.StatusOK, statusPage(vm))
+	h.s.render(w, r, http.StatusOK, vbase.StatusPage(vm))
 }
 
 func (h statusHandlers) admin(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
@@ -135,13 +86,13 @@ func (h statusHandlers) admin(w http.ResponseWriter, r *http.Request, u store.Us
 		h.s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el estado del servicio", "Es un fallo nuestro; mira el registro del servidor.")
 		return
 	}
-	vm := ServiceStatusAdminVM{Page: h.s.adminPage(w, r, u, "Estado del servicio", "Estado"), Public: public, Parts: h.board.Snapshot(r.Context()).Parts, Open: open, Past: past, Followers: followers}
-	h.s.render(w, r, http.StatusOK, adminStatusPage(vm))
+	vm := vbase.ServiceStatusAdminVM{Page: h.s.adminPage(w, r, u, "Estado del servicio", "Estado"), Public: public, Parts: h.board.Snapshot(r.Context()).Parts, Open: open, Past: past, Followers: followers}
+	h.s.render(w, r, http.StatusOK, vbase.AdminStatusPage(vm))
 }
 
 func (h statusHandlers) done(w http.ResponseWriter, r *http.Request, err error, msg string) {
 	h.board.Invalidate()
-	h.s.finish(w, r, statusAdminPath, err, msg)
+	h.s.finish(w, r, vbase.StatusAdminPath, err, msg)
 }
 
 func (h statusHandlers) publish(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {

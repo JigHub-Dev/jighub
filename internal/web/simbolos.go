@@ -21,6 +21,8 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/symbols"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Navegación de símbolos: esquema de un archivo, ir a la definición de un nombre, referencias y búsqueda de símbolos por nombre.
@@ -79,35 +81,17 @@ func symKindLabel(k string) string {
 	return k
 }
 
-// SymRow es una definición lista para mostrar.
-type SymRow struct {
-	Name      string
-	Kind      string
-	KindLabel string
-	Lang      string
-	LangLabel string
-	Path      string
-	Line      int
-	Scope     string
-	Sig       string
-	Href      string
-	Why       *SymWhy // último cambio que escribió la definición (solo en el panel)
-	UsesURL   string  // sus usos en otros proyectos ("" sin sesión o si el lenguaje no se analiza)
-	Match     string  // elegida por el tipo del valor: symbols.MatchSure, symbols.MatchPossible o ""
-	CallsURL  string  // quién la llama y a qué llama ("" si no es algo que se llame)
-}
-
 // symEnv reúne lo que comparten las rutas de símbolos: el proyecto y el @N que se mira.
 type symEnv struct {
-	ref   ProjectRef
+	ref   vbase.ProjectRef
 	tip   uint64
 	tx    uint64
 	atTip bool
-	links codeLinks
+	links vbase.CodeLinks
 }
 
 // symFor resuelve el @N de `en` (vacío es la punta). Si el @N no existe responde con el error y devuelve false.
-func (s *Server) symFor(w http.ResponseWriter, r *http.Request, ref ProjectRef) (symEnv, bool) {
+func (s *Server) symFor(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef) (symEnv, bool) {
 	st, err := s.loadStatus(r.Context(), ref.Project)
 	if err != nil {
 		s.jigdFail(w, r, err)
@@ -126,7 +110,7 @@ func (s *Server) symFor(w http.ResponseWriter, r *http.Request, ref ProjectRef) 
 		}
 		e.tx, e.atTip = n, n == st.Tip
 	}
-	e.links = codeLinks{Base: ref.Base(), Tx: e.tx}
+	e.links = vbase.CodeLinks{Base: ref.Base(), Tx: e.tx}
 	return e, true
 }
 
@@ -167,14 +151,14 @@ func (s *Server) symEnsure(ctx context.Context, p store.Project, tx uint64, maxF
 
 // symRows convierte definiciones en filas con su enlace permanente. Con `here` (ruta del archivo que se está mirando) las del mismo
 // archivo enlazan a la línea de la misma página.
-func (e symEnv) rows(defs []symbols.Def, here string) []SymRow {
-	out := make([]SymRow, 0, len(defs))
+func (e symEnv) rows(defs []symbols.Def, here string) []vcodigo.SymRow {
+	out := make([]vcodigo.SymRow, 0, len(defs))
 	for _, d := range defs {
 		href := e.links.PermaFile(d.Path) + "#L" + strconv.Itoa(d.Line)
 		if here != "" && d.Path == here {
 			href = "#L" + strconv.Itoa(d.Line)
 		}
-		out = append(out, SymRow{Name: d.Name, Kind: d.Kind, KindLabel: symKindLabel(d.Kind), Lang: d.Lang, LangLabel: symbols.LangLabel(d.Lang),
+		out = append(out, vcodigo.SymRow{Name: d.Name, Kind: d.Kind, KindLabel: symKindLabel(d.Kind), Lang: d.Lang, LangLabel: symbols.LangLabel(d.Lang),
 			Path: d.Path, Line: d.Line, Scope: d.Scope, Sig: d.Sig, Href: href, Match: d.Match,
 			CallsURL: symCallsURL(e.ref.Base(), e.links.Trunk, e.tx, d.Name, d.Kind, d.Path, d.Line)})
 	}
@@ -183,23 +167,7 @@ func (e symEnv) rows(defs []symbols.Def, here string) []SymRow {
 
 // ---------- definiciones ----------
 
-// SymDefsVM es el contenido del panel «Definiciones de X».
-type SymDefsVM struct {
-	Name    string
-	Rows    []SymRow
-	More    bool
-	Left    int  // archivos del @N que aún no están indexados
-	Paths   bool // el índice de rutas todavía no llega a este @N
-	RefsURL string
-	At      uint64
-	Base    string
-	AtTip   bool
-	SymURL  string
-	OutURL  string           // su definición en otros proyectos, si el archivo que se mira lo importa de fuera
-	Recv    symbols.Receiver // el valor sobre el que se llama, si se sabe su tipo y alguna candidata es de él
-}
-
-func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if otro := s.otroTronco(r, ref.Project, r.URL.Query().Get("en")); otro != "" {
 		s.symbolsTrunkDefs(w, r, ref, otro) // simbolos_troncos.go
 		return
@@ -224,7 +192,7 @@ func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref Project
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el índice de símbolos", err.Error())
 		return
 	}
-	vm := SymDefsVM{Name: name, Left: left, Paths: !pathsOK, At: e.tx, Base: ref.Base(), AtTip: e.atTip}
+	vm := vcodigo.SymDefsVM{Name: name, Left: left, Paths: !pathsOK, At: e.tx, Base: ref.Base(), AtTip: e.atTip}
 	if len(defs) > symMaxDefs {
 		vm.More, defs = true, defs[:symMaxDefs]
 	}
@@ -246,7 +214,7 @@ func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref Project
 		}
 	}
 	s.titleMotives(ctx, ref.Project.ID, motives...)
-	q := url.Values{"nombre": {name}, "en": {at(e.tx)}}
+	q := url.Values{"nombre": {name}, "en": {vbase.At(e.tx)}}
 	if here != "" {
 		q.Set("desde", here)
 	}
@@ -254,47 +222,16 @@ func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref Project
 		q.Set("cerca", near)
 	}
 	vm.RefsURL = ref.Base() + "/simbolos/referencias?" + q.Encode()
-	vm.SymURL = ref.Base() + "/simbolos?q=" + url.QueryEscape(name) + "&en=" + at(e.tx)
+	vm.SymURL = ref.Base() + "/simbolos?q=" + url.QueryEscape(name) + "&en=" + vbase.At(e.tx)
 	if u != nil && s.importedFromOutside(ctx, ref.Project, e.tx, near, name) {
 		vm.OutURL = symDefOutURL(ref, name, near, line, e.tx)
 	}
-	s.render(w, r, http.StatusOK, symDefsFragment(vm))
+	s.render(w, r, http.StatusOK, vcodigo.SymDefsFragment(vm))
 }
 
 // ---------- referencias ----------
 
-// SymOccVM es una aparición de una palabra.
-type SymOccVM struct {
-	Line  int
-	Text  string
-	Href  string
-	IsDef bool
-}
-
-// SymRefFileVM agrupa las apariciones de un archivo.
-type SymRefFileVM struct {
-	Path  string
-	Href  string
-	Occ   []SymOccVM
-	Count int
-	More  int
-	Why   *SymWhy // último cambio del archivo
-}
-
-// SymRefsVM es el contenido de «Referencias».
-type SymRefsVM struct {
-	Name      string
-	Files     []SymRefFileVM
-	Total     int
-	MoreFiles bool
-	Capped    bool
-	At        uint64
-	Paths     bool // el índice de rutas todavía no llega a este @N
-	Err       string
-	TextURL   string // la misma palabra en la búsqueda de texto exacto (cuenta también comentarios y cadenas)
-}
-
-func (s *Server) symbolsRefs(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) symbolsRefs(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if otro := s.otroTronco(r, ref.Project, r.URL.Query().Get("en")); otro != "" {
 		s.symbolsTrunkRefsPanel(w, r, ref, otro) // simbolos_troncos.go
 		return
@@ -310,7 +247,7 @@ func (s *Server) symbolsRefs(w http.ResponseWriter, r *http.Request, ref Project
 	}
 	here, _ := cleanPath(r.URL.Query().Get("desde"))
 	vm := s.symRefs(r.Context(), e, name, here, symNear(r, here))
-	s.render(w, r, http.StatusOK, symRefsFragment(vm))
+	s.render(w, r, http.StatusOK, vcodigo.SymRefsFragment(vm))
 }
 
 // symNear es el archivo desde el que se pregunta, para ordenar: el que se mira (`desde`) o, en un diff, el de la línea
@@ -333,9 +270,9 @@ func symDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // symRefs busca las apariciones de la palabra completa en el árbol de @N. Lo leído de cada versión se recuerda (es inmutable).
-func (s *Server) symRefs(ctx context.Context, e symEnv, name, here, near string) SymRefsVM {
+func (s *Server) symRefs(ctx context.Context, e symEnv, name, here, near string) vcodigo.SymRefsVM {
 	p := e.ref.Project
-	vm := SymRefsVM{Name: name, At: e.tx, TextURL: e.ref.Base() + "/buscar?modo=texto&pal=1&q=" + url.QueryEscape(name) + "&en=" + at(e.tx)}
+	vm := vcodigo.SymRefsVM{Name: name, At: e.tx, TextURL: e.ref.Base() + "/buscar?modo=texto&pal=1&q=" + url.QueryEscape(name) + "&en=" + vbase.At(e.tx)}
 	svc := s.symService()
 	_, pathsOK := s.symEnsure(ctx, p, e.tx, symEnsureFiles)
 	vm.Paths = !pathsOK
@@ -343,7 +280,7 @@ func (s *Server) symRefs(ctx context.Context, e symEnv, name, here, near string)
 	defer cancel()
 	refs, err := svc.References(dctx, p, e.tx, name, near, symbols.RefLimits{Files: symMaxRefFiles, PerFile: symMaxPerFile, Total: symMaxRefTotal},
 		func(f symbols.RefFile) (symbols.Uses, error) {
-			return memo(s.cache, fmt.Sprintf("symocc:%s:%d:%s:%s", jigKey(p), f.Tx, f.Path, name), forever, func() (symbols.Uses, error) {
+			return memo(s.cache, fmt.Sprintf("symocc:%s:%d:%s:%s", s.llave(ctx, p), f.Tx, f.Path, name), forever, func() (symbols.Uses, error) {
 				// la carga la esperan todos los que preguntan lo mismo: no lleva el plazo corto de quien llegó primero
 				lctx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 				defer stop()
@@ -364,7 +301,7 @@ func (s *Server) symRefs(ctx context.Context, e symEnv, name, here, near string)
 		slog.WarnContext(ctx, "símbolos: usos sin su último cambio", "error", err)
 	}
 	for _, f := range refs.Files {
-		fv := SymRefFileVM{Path: f.Path, Href: e.links.PermaFile(f.Path), Count: f.Count, More: f.More}
+		fv := vcodigo.SymRefFileVM{Path: f.Path, Href: e.links.PermaFile(f.Path), Count: f.Count, More: f.More}
 		if c, ok := changes[f.Tx]; ok {
 			fv.Why = e.why(c)
 		}
@@ -373,11 +310,11 @@ func (s *Server) symRefs(ctx context.Context, e symEnv, name, here, near string)
 			if here != "" && f.Path == here {
 				href = "#L" + strconv.Itoa(o.Line)
 			}
-			fv.Occ = append(fv.Occ, SymOccVM{Line: o.Line, Text: o.Text, Href: href, IsDef: o.IsDef})
+			fv.Occ = append(fv.Occ, vbase.SymOccVM{Line: o.Line, Text: o.Text, Href: href, IsDef: o.IsDef})
 		}
 		vm.Files = append(vm.Files, fv)
 	}
-	s.titleMotives(ctx, p.ID, motiveFields(vm.Files, func(f *SymRefFileVM) *string {
+	s.titleMotives(ctx, p.ID, motiveFields(vm.Files, func(f *vcodigo.SymRefFileVM) *string {
 		if f.Why == nil {
 			return new(string)
 		}
@@ -389,19 +326,8 @@ func (s *Server) symRefs(ctx context.Context, e symEnv, name, here, near string)
 	return vm
 }
 
-// SymWhy es el último cambio de una definición (o de un archivo), listo para pintar.
-type SymWhy struct {
-	Tx        uint64
-	Href      string
-	Agent     string
-	Human     string
-	Motive    string
-	At        time.Time
-	WholeFile bool
-}
-
-func (e symEnv) why(c symbols.Change) *SymWhy {
-	return &SymWhy{Tx: c.Tx, Href: e.ref.TxHref(c.Tx), Agent: c.Agent, Human: c.Human, Motive: c.Motive, At: c.At, WholeFile: c.WholeFile}
+func (e symEnv) why(c symbols.Change) *vcodigo.SymWhy {
+	return &vcodigo.SymWhy{Tx: c.Tx, Href: e.ref.TxHref(c.Tx), Agent: c.Agent, Human: c.Human, Motive: c.Motive, At: c.At, WholeFile: c.WholeFile}
 }
 
 // ---------- nombres pulsables del diff ----------
@@ -411,7 +337,7 @@ const symNamesMax = 3000
 
 // symbolsNames dice qué nombres de un archivo tienen definición en el proyecto: la isla del diff los hace pulsables. Sin el
 // archivo (borrado en este @N, binario, otro lenguaje) la respuesta va vacía: no es un error.
-func (s *Server) symbolsNames(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) symbolsNames(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	e, ok := s.symFor(w, r, ref)
 	if !ok {
 		return
@@ -468,30 +394,7 @@ func (s *Server) symbolsNames(w http.ResponseWriter, r *http.Request, ref Projec
 
 // ---------- esquema de un archivo ----------
 
-// SymOutlineRow es una fila del esquema del archivo.
-type SymOutlineRow struct {
-	Name      string
-	KindLabel string
-	Kind      string
-	Line      int
-	Scope     string
-	Sig       string
-	CallsURL  string
-}
-
-// SymOutlineVM es el contenido del panel «Símbolos» de un archivo.
-type SymOutlineVM struct {
-	Path  string
-	Rows  []SymOutlineRow
-	Lang  string
-	Skip  string // motivo por el que el archivo no se indexa
-	Known bool   // el lenguaje se entiende
-	Err   string
-	// Imports son las importaciones que llevan a algo del proyecto.
-	Imports []SymImportRow
-}
-
-func (s *Server) symbolsOutline(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) symbolsOutline(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	tx, hasRef, rel, ok := splitRef(r.PathValue("path"))
 	if !ok {
@@ -516,22 +419,22 @@ func (s *Server) symbolsOutline(w http.ResponseWriter, r *http.Request, ref Proj
 	if !ok {
 		return
 	}
-	vm := SymOutlineVM{Path: rel, Lang: symbols.LangOf(rel)}
+	vm := vcodigo.SymOutlineVM{Path: rel, Lang: symbols.LangOf(rel)}
 	vm.Known = vm.Lang != ""
 	if !vm.Known {
-		s.render(w, r, http.StatusOK, symOutlineFragment(vm))
+		s.render(w, r, http.StatusOK, vcodigo.SymOutlineFragment(vm))
 		return
 	}
 	p := ref.Project
 	if !s.ensurePaths(ctx, p, rf.Tx) { // con el índice atrasado saldría el esquema de una versión anterior
 		vm.Err = "El índice de rutas todavía no llega a este @N. Prueba de nuevo en unos segundos."
-		s.render(w, r, http.StatusOK, symOutlineFragment(vm))
+		s.render(w, r, http.StatusOK, vcodigo.SymOutlineFragment(vm))
 		return
 	}
 	lt, err := s.q.LatestTouch(ctx, store.LatestTouchParams{ProjectID: p.ID, Path: rel, Tx: int64(rf.Tx)})
 	if err != nil || lt.Op == "delete" {
 		vm.Err = "Ese archivo no existe en este @N."
-		s.render(w, r, http.StatusOK, symOutlineFragment(vm))
+		s.render(w, r, http.StatusOK, vcodigo.SymOutlineFragment(vm))
 		return
 	}
 	svc := s.symService()
@@ -543,52 +446,21 @@ func (s *Server) symbolsOutline(w http.ResponseWriter, r *http.Request, ref Proj
 	}
 	if err != nil {
 		vm.Err = "No pudimos leer los símbolos de este archivo."
-		s.render(w, r, http.StatusOK, symOutlineFragment(vm))
+		s.render(w, r, http.StatusOK, vcodigo.SymOutlineFragment(vm))
 		return
 	}
 	vm.Skip = fs.Skip
-	vm.Imports = s.outlineImports(ctx, p, codeLinks{Base: ref.Base(), Tx: rf.Tx}, rel)
+	vm.Imports = s.outlineImports(ctx, p, vbase.CodeLinks{Base: ref.Base(), Tx: rf.Tx}, rel)
 	for _, sy := range fs.Symbols {
-		vm.Rows = append(vm.Rows, SymOutlineRow{Name: sy.Name, Kind: sy.Kind, KindLabel: symKindLabel(sy.Kind), Line: sy.Line, Scope: sy.Scope, Sig: sy.Sig,
+		vm.Rows = append(vm.Rows, vcodigo.SymOutlineRow{Name: sy.Name, Kind: sy.Kind, KindLabel: symKindLabel(sy.Kind), Line: sy.Line, Scope: sy.Scope, Sig: sy.Sig,
 			CallsURL: symCallsURL(ref.Base(), "", rf.Tx, sy.Name, sy.Kind, rel, sy.Line)})
 	}
-	s.render(w, r, http.StatusOK, symOutlineFragment(vm))
+	s.render(w, r, http.StatusOK, vcodigo.SymOutlineFragment(vm))
 }
 
 // ---------- página de búsqueda de símbolos ----------
 
-// SymOpt es una opción de un filtro.
-type SymOpt struct {
-	Value string
-	Label string
-	On    bool
-}
-
-// SymbolsVM es el dato de la página /simbolos.
-type SymbolsVM struct {
-	Page
-	Base     string
-	Q        string
-	Contains bool
-	Tx       uint64
-	Tip      uint64
-	AtTip    bool
-	Rows     []SymRow
-	More     bool
-	Exact    string // nombre que coincide exactamente con la consulta y tiene definiciones
-	Refs     *SymRefsVM
-	Trunk    string // el tronco de versión que se mira; "" es principal
-	Partial  bool   // en otro tronco, árbol tan grande que quedaron carpetas sin listar
-	Totals   symbols.Totals
-	Left     int
-	Paths    bool
-	Kinds    []SymOpt
-	Langs    []SymOpt
-	Filtered bool
-	Cover    symbols.Coverage // lo que se saltó o quedó fuera: se dice
-}
-
-func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	if otro := s.otroTronco(r, ref.Project, r.URL.Query().Get("en")); otro != "" {
 		s.symbolsTrunkPage(w, r, ref, u, otro) // simbolos_troncos.go
@@ -598,7 +470,7 @@ func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref Project
 	if !ok {
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Símbolos", Crumb{Label: "Símbolos"})
+	pg, err := s.projectPage(ctx, ref, u, "codigo", "Símbolos", vbase.Crumb{Label: "Símbolos"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -608,17 +480,17 @@ func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref Project
 	if utf8.RuneCountInString(text) > 100 {
 		text = string([]rune(text)[:100])
 	}
-	vm := SymbolsVM{Page: pg, Base: ref.Base(), Q: text, Contains: q.Get("coincide") != "empieza", Tx: e.tx, Tip: e.tip, AtTip: e.atTip}
+	vm := vcodigo.SymbolsVM{Page: pg, Base: ref.Base(), Q: text, Contains: q.Get("coincide") != "empieza", Tx: e.tx, Tip: e.tip, AtTip: e.atTip}
 	kind, lang := q.Get("tipo"), q.Get("lenguaje")
 	var kinds, langs []string
 	for _, k := range symbols.Kinds {
-		vm.Kinds = append(vm.Kinds, SymOpt{Value: k, Label: symKindLabel(k), On: k == kind})
+		vm.Kinds = append(vm.Kinds, vcodigo.SymOpt{Value: k, Label: symKindLabel(k), On: k == kind})
 		if k == kind {
 			kinds = []string{k}
 		}
 	}
 	for _, l := range symbols.Langs {
-		vm.Langs = append(vm.Langs, SymOpt{Value: l, Label: symbols.LangLabel(l), On: l == lang})
+		vm.Langs = append(vm.Langs, vcodigo.SymOpt{Value: l, Label: symbols.LangLabel(l), On: l == lang})
 		if l == lang {
 			langs = []string{l}
 		}
@@ -630,14 +502,14 @@ func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref Project
 	svc := s.symService()
 	cover := func() (symbols.Coverage, error) { return svc.CoverageAt(ctx, ref.Project, e.tx) }
 	if left == 0 && pathsOK {
-		vm.Cover, _ = memo(s.cache, fmt.Sprintf("symcov:%s:%d", jigKey(ref.Project), e.tx), 5*time.Minute, cover)
+		vm.Cover, _ = memo(s.cache, fmt.Sprintf("symcov:%s:%d", s.llave(ctx, ref.Project), e.tx), 5*time.Minute, cover)
 	} else {
 		vm.Cover, _ = cover()
 	}
 	// Contar todas las definiciones cuesta ~100 ms en un proyecto grande: con el índice completo, un @N ya no cambia.
 	totals := func() (symbols.Totals, error) { return svc.TotalsAt(ctx, ref.Project, e.tx) }
 	if left == 0 && pathsOK {
-		vm.Totals, _ = memo(s.cache, fmt.Sprintf("symtot:%s:%d", jigKey(ref.Project), e.tx), forever, totals)
+		vm.Totals, _ = memo(s.cache, fmt.Sprintf("symtot:%s:%d", s.llave(ctx, ref.Project), e.tx), forever, totals)
 	} else {
 		vm.Totals, _ = totals()
 	}
@@ -667,13 +539,13 @@ func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref Project
 	if text != "" {
 		vm.Title = text + " · Símbolos · " + ref.Project.Name
 	}
-	s.render(w, r, http.StatusOK, symbolsPageView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.SymbolsPageView(vm))
 }
 
 // ---------- paleta ----------
 
 // paletteSymbols devuelve los símbolos de la punta cuyo nombre contiene el texto, para el grupo «Símbolos» de la paleta.
-func (s *Server) paletteSymbols(ctx context.Context, ref ProjectRef, st Status, text string) []PaletteItem {
+func (s *Server) paletteSymbols(ctx context.Context, ref vbase.ProjectRef, st vbase.Status, text string) []PaletteItem {
 	text = strings.TrimSpace(text)
 	if utf8.RuneCountInString(text) < 2 || strings.ContainsAny(text, " \t:\"") {
 		return nil
@@ -682,7 +554,7 @@ func (s *Server) paletteSymbols(ctx context.Context, ref ProjectRef, st Status, 
 	if err != nil {
 		return nil
 	}
-	l := codeLinks{Base: ref.Base(), Tx: st.Tip}
+	l := vbase.CodeLinks{Base: ref.Base(), Tx: st.Tip}
 	var items []PaletteItem
 	for _, d := range defs {
 		sub := symKindLabel(d.Kind) + " · " + path.Base(d.Path) + ":" + strconv.Itoa(d.Line)
@@ -724,7 +596,7 @@ func scopeLines(syms []symbols.Symbol) string {
 
 // linkSymbols marca en el código resaltado los nombres que tienen definición en el proyecto, para poder hacer clic en ellos.
 // Si la versión del archivo aún no está en el índice, la indexa con el texto que ya se tiene.
-func (s *Server) linkSymbols(ctx context.Context, p store.Project, vm *FileVM, data []byte, lines []string) []string {
+func (s *Server) linkSymbols(ctx context.Context, p store.Project, vm *vbase.FileVM, data []byte, lines []string) []string {
 	lang := symbols.LangOf(vm.Path)
 	if lang == "" {
 		return lines
@@ -733,7 +605,7 @@ func (s *Server) linkSymbols(ctx context.Context, p store.Project, vm *FileVM, d
 		return s.linkTrunkSymbols(ctx, p, vm, lines) // simbolos_troncos.go: el índice de principal no vale
 	}
 	svc := s.symService()
-	if vm.Version > 0 && vm.Kind == KindText {
+	if vm.Version > 0 && vm.Kind == vbase.KindText {
 		f, err := svc.InFile(ctx, p, vm.Path, vm.Version)
 		if err == nil && !f.Indexed && svc.IndexContent(ctx, p, vm.Path, vm.Version, data) == nil {
 			f, err = svc.InFile(ctx, p, vm.Path, vm.Version)
@@ -775,12 +647,12 @@ func (s *Server) linkSymbols(ctx context.Context, p store.Project, vm *FileVM, d
 	base := vm.L.Base
 	en := ""
 	if !vm.Ref.AtTip {
-		en = "&en=" + at(vm.Ref.Tx)
+		en = "&en=" + vbase.At(vm.Ref.Tx)
 	}
 	out, _ := highlight.LinkNames(lines, linked, func(name string) string {
 		if !known[name] { // sin definición aquí: fuera (externalNames solo da nombres a quien tiene sesión)
 			return "/buscar/definicion?" + url.Values{"proyecto": {strings.TrimPrefix(base, "/")}, "nombre": {name}, "ruta": {vm.Path},
-				"en": {at(vm.Ref.Tx)}}.Encode()
+				"en": {vbase.At(vm.Ref.Tx)}}.Encode()
 		}
 		return base + "/simbolos?q=" + url.QueryEscape(name) + en
 	})

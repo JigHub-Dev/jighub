@@ -219,7 +219,7 @@ func TestSubirClavesQueJigNoAdmite(t *testing.T) {
 // Un secreto visto en el contenido se nombra por archivo y línea, nunca por su valor, y se puede confirmar.
 func TestSubirSecretoEnElContenidoDiceArchivoYLinea(t *testing.T) {
 	e := newSubEnv(t)
-	valor := "AKIA" + strings.Repeat("Z", 16)
+	valor := "AKIA" + "Q7RXM2PL9KD4WZTN"
 	files := []subFile{{"conf.go", "package conf\n\nconst k = \"" + valor + "\"\n"}}
 	w := e.upload(t, subForm("x"), subJSON, files...)
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"secret":["conf.go"]`) ||

@@ -7,6 +7,8 @@ import (
 	"jighub/internal/blame"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 func TestParseCodeRef(t *testing.T) {
@@ -97,36 +99,36 @@ func TestParseRangeTronco(t *testing.T) {
 }
 
 func TestTrunkSlug(t *testing.T) {
-	if got := trunkSlug("propuesta/12"); got != "propuesta~12" {
+	if got := vbase.TrunkSlug("propuesta/12"); got != "propuesta~12" {
 		t.Errorf("trunkSlug = %q", got)
 	}
-	if got := trunkFromSlug(trunkSlug("a/b/c")); got != "a/b/c" {
+	if got := trunkFromSlug(vbase.TrunkSlug("a/b/c")); got != "a/b/c" {
 		t.Errorf("ida y vuelta = %q", got)
 	}
-	if got, want := refSeg("", 5), "@5"; got != want {
+	if got, want := vbase.RefSeg("", 5), "@5"; got != want {
 		t.Errorf("refSeg principal = %q", got)
 	}
-	if got, want := refSeg("propuesta/12", 5), "propuesta~12@5"; got != want {
+	if got, want := vbase.RefSeg("propuesta/12", 5), "propuesta~12@5"; got != want {
 		t.Errorf("refSeg = %q", got)
 	}
-	if got, want := rangeSeg("", 1, 3), "@1..@3"; got != want {
+	if got, want := vbase.RangeSeg("", 1, 3), "@1..@3"; got != want {
 		t.Errorf("rangeSeg principal = %q", got)
 	}
-	if got, want := rangeSeg("v1", 1, 3), "v1@1..3"; got != want {
+	if got, want := vbase.RangeSeg("v1", 1, 3), "v1@1..3"; got != want {
 		t.Errorf("rangeSeg = %q", got)
 	}
 	// lo que se escribe se vuelve a leer igual
-	if trunk, a, b, ok := parseRangeT(rangeSeg("propuesta/12", 4, 9)); !ok || trunk != "propuesta/12" || a != 4 || b != 9 {
+	if trunk, a, b, ok := parseRangeT(vbase.RangeSeg("propuesta/12", 4, 9)); !ok || trunk != "propuesta/12" || a != 4 || b != 9 {
 		t.Errorf("rango de ida y vuelta = %q %d %d %v", trunk, a, b, ok)
 	}
-	if cr, ok := parseCodeRef(refSeg("propuesta/12", 8) + "/x.go"); !ok || cr.Trunk != "propuesta/12" || cr.Tx != 8 || cr.Rest != "x.go" {
+	if cr, ok := parseCodeRef(vbase.RefSeg("propuesta/12", 8) + "/x.go"); !ok || cr.Trunk != "propuesta/12" || cr.Tx != 8 || cr.Rest != "x.go" {
 		t.Errorf("ref de ida y vuelta = %+v %v", cr, ok)
 	}
 }
 
 func TestCodeLinksTronco(t *testing.T) {
-	old := codeLinks{Base: "/e/p", Trunk: "v1", Tx: 12}
-	tip := codeLinks{Base: "/e/p", Trunk: "v1", Tx: 12, AtTip: true}
+	old := vbase.CodeLinks{Base: "/e/p", Trunk: "v1", Tx: 12}
+	tip := vbase.CodeLinks{Base: "/e/p", Trunk: "v1", Tx: 12, AtTip: true}
 	if got := old.Tree(""); got != "/e/p/arbol/v1@12" {
 		t.Errorf("raíz = %q", got)
 	}
@@ -157,34 +159,34 @@ func TestCodeLinksTronco(t *testing.T) {
 	if got := tip.History("a.go"); got != "/e/p/historia/a.go?hasta=v1@tip" {
 		t.Errorf("historia en la punta = %q", got)
 	}
-	if got := old.arbolURL("src"); got != "/e/p/arbol-lateral/v1@12/src" {
+	if got := old.ArbolURL("src"); got != "/e/p/arbol-lateral/v1@12/src" {
 		t.Errorf("árbol lateral = %q", got)
 	}
-	if got := old.fileBase(5); got != "/e/p/archivo/v1@5" {
+	if got := old.FileBase(5); got != "/e/p/archivo/v1@5" {
 		t.Errorf("base de archivos del markdown = %q", got)
 	}
-	if got := old.rawBase(5); got != "/e/p/crudo/v1@5" {
+	if got := old.RawBase(5); got != "/e/p/crudo/v1@5" {
 		t.Errorf("base de crudos del markdown = %q", got)
 	}
-	if got := old.codeAt(7).File("a.go"); got != "/e/p/archivo/v1@7/a.go" {
+	if got := old.CodeAt(7).File("a.go"); got != "/e/p/archivo/v1@7/a.go" {
 		t.Errorf("codeAt conserva el tronco: %q", got)
 	}
 	// un nombre con barra es un solo segmento
-	slash := codeLinks{Base: "/e/p", Trunk: "propuesta/12", Tx: 3}
+	slash := vbase.CodeLinks{Base: "/e/p", Trunk: "propuesta/12", Tx: 3}
 	if got := slash.File("a.go"); got != "/e/p/archivo/propuesta~12@3/a.go" {
 		t.Errorf("tronco con barra = %q", got)
 	}
 	// principal no cambia
-	if got := (codeLinks{Base: "/e/p", Tx: 9}).File("a.go"); got != "/e/p/archivo/@9/a.go" {
+	if got := (vbase.CodeLinks{Base: "/e/p", Tx: 9}).File("a.go"); got != "/e/p/archivo/@9/a.go" {
 		t.Errorf("principal = %q", got)
 	}
-	if got := (codeLinks{Base: "/e/p", AtTip: true}).Tree(""); got != "/e/p/arbol/" {
+	if got := (vbase.CodeLinks{Base: "/e/p", AtTip: true}).Tree(""); got != "/e/p/arbol/" {
 		t.Errorf("principal en la punta = %q", got)
 	}
 }
 
 func TestProjectRefTronco(t *testing.T) {
-	ref := ProjectRef{Org: store.Organization{Slug: "e"}, Project: store.Project{Slug: "p"}}
+	ref := vbase.ProjectRef{Org: store.Organization{Slug: "e"}, Project: store.Project{Slug: "p"}}
 	if got := ref.TxHref(12); got != "/e/p/cambio/12" {
 		t.Errorf("cambio de principal = %q", got)
 	}
@@ -233,14 +235,14 @@ func TestScopeKeyDistingueTroncos(t *testing.T) {
 }
 
 func TestSetBlameConservaElTroncoEnLaAutoriaAnterior(t *testing.T) {
-	vm := FileVM{
-		L:    codeLinks{Base: "/e/p", Trunk: "v1", Tx: 3},
+	vm := vbase.FileVM{
+		L:    vbase.CodeLinks{Base: "/e/p", Trunk: "v1", Tx: 3},
 		Path: "a.go",
-		Hist: []priorTouch{{Tx: 3}, {Tx: 1}},
+		Hist: []vbase.PriorTouch{{Tx: 3}, {Tx: 1}},
 	}
-	lines := []BlameLine{{Tx: 1}, {Tx: 1}, {Tx: 3}, {Tx: 2}}
-	vm.setBlame(lines, blame.Result{Tx: 3})
-	if vm.BState != BlameReady {
+	lines := []vbase.BlameLine{{Tx: 1}, {Tx: 1}, {Tx: 3}, {Tx: 2}}
+	vm.SetBlame(lines, blame.Result{Tx: 3})
+	if vm.BState != vbase.BlameReady {
 		t.Fatalf("estado = %q", vm.BState)
 	}
 	heads, counts := []bool{true, false, true, true}, []int{2, 0, 1, 1}
@@ -260,7 +262,7 @@ func TestSetBlameConservaElTroncoEnLaAutoriaAnterior(t *testing.T) {
 }
 
 func TestRowsOfRecordsUsaElVerdeDelTronco(t *testing.T) {
-	st := Status{Tip: 3, Green: 2}
+	st := vbase.Status{Tip: 3, Green: 2}
 	of := uint64(1)
 	rows := rowsOfRecords(st, []jigd.Record{
 		{Tx: 3, Agent: "maria", Motive: "c", Files: 2},
@@ -282,19 +284,19 @@ func TestRowsOfRecordsUsaElVerdeDelTronco(t *testing.T) {
 }
 
 func TestSelHrefLlevaALaMismaRutaEnOtroTronco(t *testing.T) {
-	if got := selHref("/e/p", "codigo", "", "src/a.go"); got != "/e/p/ir?ref=punta&ruta=src%2Fa.go" {
+	if got := vcodigo.SelHref("/e/p", "codigo", "", "src/a.go"); got != "/e/p/ir?ref=punta&ruta=src%2Fa.go" {
 		t.Errorf("a principal = %q", got)
 	}
-	if got := selHref("/e/p", "codigo", "v1", "src/a.go"); got != "/e/p/ir?ref=v1@tip&ruta=src%2Fa.go" {
+	if got := vcodigo.SelHref("/e/p", "codigo", "v1", "src/a.go"); got != "/e/p/ir?ref=v1@tip&ruta=src%2Fa.go" {
 		t.Errorf("a v1 = %q", got)
 	}
-	if got := selHref("/e/p", "codigo", "propuesta/12", ""); got != "/e/p/ir?ref=propuesta~12@tip&ruta=" {
+	if got := vcodigo.SelHref("/e/p", "codigo", "propuesta/12", ""); got != "/e/p/ir?ref=propuesta~12@tip&ruta=" {
 		t.Errorf("a un tronco con barra = %q", got)
 	}
-	if got := selHref("/e/p", "tronco", "", ""); got != "/e/p/tronco" {
+	if got := vcodigo.SelHref("/e/p", "tronco", "", ""); got != "/e/p/tronco" {
 		t.Errorf("Tronco de principal = %q", got)
 	}
-	if got := selHref("/e/p", "tronco", "v1", ""); got != "/e/p/tronco?tronco=v1" {
+	if got := vcodigo.SelHref("/e/p", "tronco", "v1", ""); got != "/e/p/tronco?tronco=v1" {
 		t.Errorf("Tronco de v1 = %q", got)
 	}
 }

@@ -86,6 +86,7 @@ export function montar(marca) {
   let actual = null
   let ocupado = false
   let zonaSola = false
+  let reemplazar = []
   // Rutas que se confirmó que no llevan claves; vale hasta que cambie algo.
   let claves = []
   let sinCopia = false
@@ -294,6 +295,7 @@ export function montar(marca) {
     try {
       const cuerpo = new URLSearchParams({ accion, motivo: motivo.value, notas: notas.value, cambios: JSON.stringify(estado.cambios) })
       if (zonaSola) cuerpo.set('zona_sola', '1')
+      for (const ruta of reemplazar) cuerpo.append('reemplazar', ruta)
       if (claves.length) cuerpo.set('claves', JSON.stringify(claves))
       const r = await fetch(`${proyecto}/varios`, { method: 'POST', headers: { Accept: 'application/json' }, body: cuerpo, redirect: 'error', signal })
       const j = await r.json()
@@ -304,7 +306,8 @@ export function montar(marca) {
         location.assign(j.href)
         return
       }
-      zonaSola = !!j.zona_sola || (!!j.claves && zonaSola)
+      zonaSola = !!j.zona_sola || ((!!j.claves || !!j.reemplazar) && zonaSola)
+      reemplazar = j.reemplazar || (j.claves ? reemplazar : [])
       if (j.error) avisa(j.error)
       pintaChoques(j.choques, enviado)
       if (j.claves) {

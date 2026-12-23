@@ -33,6 +33,7 @@ func (a *API) registerQueue(b string) {
 	a.handle("PUT "+b+"/queue/breaker", a.need(a.queueBreakerSet))            // cortacircuitos.go
 	a.handle("POST "+b+"/queue/breaker/resume", a.need(a.queueBreakerResume)) // cortacircuitos.go
 	a.handle("GET "+b+"/queue/limits", a.need(a.queueLimits))
+	a.handle("POST "+b+"/queue/order", a.need(a.queueOrder))        // cola_orden.go
 	a.handle("POST "+b+"/queue/pause", a.need(a.queuePause))        // cola_pausa.go
 	a.handle("DELETE "+b+"/queue/pause", a.need(a.queueResume))     // cola_pausa.go
 	a.handle("GET "+b+"/queue/exhausted", a.need(a.queueExhausted)) // cola_agotadas.go
@@ -150,7 +151,7 @@ type queueItemJSON struct {
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	Waiting    string     `json:"waiting,omitempty"` // por qué, libre, no se reparte
 	// Reasons: por qué no se la lleva ninguno de los que han pedido en 24 horas, en frases. De los agentes por los que no
-	// respondes, sin nombres. Solo en GET …/queue.
+	// respondes, sin nombres. Si la frenan varias cosas, además de `waiting` las otras. En las colas y en GET del issue.
 	Reasons []string `json:"reasons,omitempty"`
 	// NoAccess: asignados que ya no pueden leer el proyecto y por eso no frenan la cola. Solo con `project.land`.
 	NoAccess      []string `json:"no_access,omitempty"`
@@ -236,6 +237,8 @@ type queueLimitsJSON struct {
 	OnClash string `json:"on_clash"`
 	// Paused: el reparto está pausado (POST …/queue/pause): nadie toma más.
 	Paused *queuePauseJSON `json:"paused,omitempty"`
+	// PausedPlans: planes pausados (POST …/queue/pause con `plan`): ni ese issue ni lo que cuelga de él se reparte.
+	PausedPlans []planPauseJSON `json:"paused_plans,omitempty"`
 }
 
 type queueMoveIn struct {
@@ -382,6 +385,8 @@ type queueRenewedJSON struct {
 	Blocked     bool `json:"blocked,omitempty"`
 	// QueuePaused: el reparto está pausado; termina o suelta lo que tienes, no habrá más.
 	QueuePaused bool `json:"queue_paused,omitempty"`
+	// PlanPaused: este issue es de un plan en pausa (su número): termina o suelta, y del plan no habrá más.
+	PlanPaused int `json:"plan_paused,omitempty"`
 	// ProgressNote: por qué no se guardó la línea de `doing`; el plazo se renovó igual.
 	ProgressNote string `json:"progress_note,omitempty"`
 	// Brief: el encargo, si se pidió con `brief`. No va si reescribieron el texto (text_changed): ese nadie lo aprobó para agentes.
@@ -582,11 +587,7 @@ func (a *API) queueList(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	manages := a.can(r.Context(), c, authz.ProjectLand, p)
-	// Sin los motivos la cola sigue sirviendo.
-	why, err := porque.Sources{Issues: a.iss.Issues, Q: a.d.Q, Authz: a.d.Authz, Limits: a.agentLimits}.Explain(r.Context(), c.actor, p, cp, items)
-	if err != nil {
-		slog.WarnContext(r.Context(), "cola: no se pudo explicar por qué no se reparte", "proyecto", cp.Slug, "error", err)
-	}
+	why := a.queueWhy(r.Context(), c, p, cp, items)
 	out := make([]queueItemJSON, len(items))
 	for k, i := range items {
 		out[k] = queueItemView(i)
@@ -598,6 +599,16 @@ func (a *API) queueList(w http.ResponseWriter, r *http.Request, c caller) {
 	if page, good := paginate(w, r, out, func(i queueItemJSON) string { return strconv.Itoa(i.Number) }, seqKey); good {
 		ok(w, page)
 	}
+}
+
+// queueWhy es por qué nadie toma cada tarea libre de items, como lo puede saber c (internal/porque). Quien llama ya comprobó
+// que es miembro. Sin los motivos la cola sigue sirviendo: un fallo se apunta.
+func (a *API) queueWhy(ctx context.Context, c caller, p store.Project, cp conv.Project, items []issues.QueueItem) map[int][]string {
+	why, err := porque.Sources{Issues: a.iss.Issues, Q: a.d.Q, Authz: a.d.Authz, Limits: a.agentLimits}.Explain(ctx, c.actor, p, cp, items)
+	if err != nil {
+		slog.WarnContext(ctx, "cola: no se pudo explicar por qué no se reparte", "proyecto", cp.Slug, "error", err)
+	}
+	return why
 }
 
 func queueItemView(i issues.QueueItem) queueItemJSON {
@@ -626,7 +637,16 @@ func (a *API) queueLimits(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failQueue(w, err)
 		return
 	}
-	ok(w, queueLimitsOf(l))
+	plans, err := a.iss.Issues.PausedPlans(r.Context(), cp)
+	if err != nil {
+		a.failQueue(w, err)
+		return
+	}
+	out := queueLimitsOf(l)
+	for _, x := range plans {
+		out.PausedPlans = append(out.PausedPlans, planPauseView(x))
+	}
+	ok(w, out)
 }
 
 func queueLimitsOf(l issues.QueueLimits) queueLimitsJSON {
@@ -821,6 +841,9 @@ func (a *API) queueRenew(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	if l, err := a.iss.Issues.QueueLimits(ctx, cp); err == nil { // el plazo ya está renovado: sin saberlo, se calla
 		out.QueuePaused = l.Pause.On()
+	}
+	if x, err := a.iss.Issues.PlanPauseOf(ctx, cp, n); err == nil && x != nil {
+		out.PlanPaused = x.Number
 	}
 	news, err := a.iss.Issues.NewsSinceTaken(ctx, cp, n)
 	if err == nil { // el plazo ya está renovado: sin las novedades, se calla

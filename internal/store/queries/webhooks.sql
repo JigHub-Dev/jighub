@@ -1,6 +1,6 @@
 -- name: InsertWebhook :one
-INSERT INTO webhooks (org_id, project_id, name, url, format, events, secret_sealed, secret_hint, created_by, labels, body_template, paths)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+INSERT INTO webhooks (org_id, project_id, name, url, format, events, secret_sealed, secret_hint, created_by, labels, body_template, paths, trunks)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, coalesce(sqlc.arg(trunks)::text[], '{}'))
 RETURNING *;
 
 -- name: GetWebhook :one
@@ -19,7 +19,8 @@ WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2) AND active AND pau
 ORDER BY created_at, id;
 
 -- name: UpdateWebhook :one
-UPDATE webhooks SET name = $2, url = $3, format = $4, events = $5, labels = $6, body_template = $7, paths = $8, updated_at = now() WHERE id = $1 RETURNING *;
+UPDATE webhooks SET name = $2, url = $3, format = $4, events = $5, labels = $6, body_template = $7, paths = $8,
+    trunks = coalesce(sqlc.arg(trunks)::text[], '{}'), updated_at = now() WHERE id = $1 RETURNING *;
 
 -- name: SetWebhookSecret :exec
 -- El que se sustituye sigue firmando 24 horas, junto al nuevo, para que quien recibe cambie el suyo sin perder entregas.
@@ -41,7 +42,7 @@ SELECT * FROM projects WHERE org_id = $1 AND quarantined_at IS NULL AND restore_
 -- name: SetWebhookActive :one
 UPDATE webhooks SET active = $2, paused_at = NULL, paused_reason = '', failures = 0, updated_at = now() WHERE id = $1 RETURNING *;
 
--- name: PauseWebhook :exec
+-- name: PauseWebhook :execrows
 UPDATE webhooks SET paused_at = now(), paused_reason = $2, updated_at = now() WHERE id = $1 AND paused_at IS NULL;
 
 -- La dirección solo se guarda cifrada (docs/diseno/WEBHOOKS-DIRECCION-CIFRADA.md): `url` queda vacía.
@@ -69,7 +70,20 @@ SELECT * FROM webhook_deliveries WHERE id = $1;
 -- name: ListDeliveries :many
 SELECT * FROM webhook_deliveries
 WHERE webhook_id = @webhook_id AND (created_at, id) < (@before_at::timestamptz, @before_id::uuid)
+  AND (sqlc.narg(state)::text IS NULL OR state = sqlc.narg(state)::text)
+  AND (sqlc.narg(event)::text IS NULL OR event_type = sqlc.narg(event)::text)
 ORDER BY created_at DESC, id DESC
+LIMIT @max_rows;
+
+-- Las dadas por perdidas desde `since` cuyo evento no llegó ni está en camino a ese webhook: por evento, solo el último
+-- intento. De la más vieja a la más nueva. Las pruebas (ping) no cuentan.
+-- name: ListFailedDeliveries :many
+SELECT d.* FROM webhook_deliveries d
+WHERE d.webhook_id = @webhook_id AND d.state = 'failed' AND d.event_type <> 'ping' AND d.created_at >= @since::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM webhook_deliveries o
+                  WHERE o.event_id = d.event_id AND o.webhook_id = d.webhook_id AND o.id <> d.id
+                    AND (o.state <> 'failed' OR (o.created_at, o.id) > (d.created_at, d.id)))
+ORDER BY d.created_at, d.id
 LIMIT @max_rows;
 
 -- name: RecordDeliveryAttempt :exec
@@ -81,6 +95,12 @@ UPDATE webhook_deliveries SET
     duration_ms = sqlc.arg(duration_ms),
     attempt_log = CASE WHEN jsonb_array_length(attempt_log) >= 12 THEN attempt_log ELSE attempt_log || sqlc.arg(entry)::jsonb END,
     last_attempt_at = now(), delivered_at = CASE WHEN sqlc.arg(state) = 'delivered' THEN now() ELSE delivered_at END
+WHERE id = sqlc.arg(id);
+
+-- name: SetDeliveryHeaders :exec
+-- Las de la respuesta no se guardan si el comentario se vació (eliminar para siempre) con el intento en vuelo.
+UPDATE webhook_deliveries SET headers = CASE WHEN event_type = 'comment.created' AND payload->'data'->>'body' IS NULL
+    THEN sqlc.arg(headers)::jsonb - 'response'::text ELSE sqlc.arg(headers)::jsonb END
 WHERE id = sqlc.arg(id);
 
 -- name: PurgeDeliveries :execrows

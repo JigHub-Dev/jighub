@@ -16,11 +16,12 @@ import (
 	"jighub/internal/gallery"
 	"jighub/internal/imaging"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // ownImageSrc es la dirección de la imagen subida, para la cabecera; «» si no subieron ninguna. La ruta a la que apunta vuelve a
 // mirar el permiso.
-func (s *Server) ownImageSrc(ctx context.Context, ref ProjectRef) string {
+func (s *Server) ownImageSrc(ctx context.Context, ref vbase.ProjectRef) string {
 	version, err := s.q.GetProjectCoverVersion(ctx, ref.Project.ID)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) { // sin ella la cabecera sale como siempre
@@ -33,7 +34,7 @@ func (s *Server) ownImageSrc(ctx context.Context, ref ProjectRef) string {
 
 // ownCard sirve como tarjeta social la imagen subida. false: no hay ninguna y toca la generada. Quien llama ya comprobó que el
 // proyecto es público; además tiene que poder leerlo alguien sin sesión, porque la respuesta se guarda en cachés compartidas.
-func (s *Server) ownCard(w http.ResponseWriter, r *http.Request, ref ProjectRef) bool {
+func (s *Server) ownCard(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef) bool {
 	ctx := r.Context()
 	if !s.canView(ctx, ref.Project, nil) {
 		return false

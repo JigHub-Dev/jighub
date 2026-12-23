@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // El feed Atom del tronco: `/{org}/{proj}/tronco.atom`, los últimos cambios de principal, o solo los de un agente con
@@ -18,7 +19,7 @@ import (
 // verifiedFeedPages es cuántas páginas del tronco mira como mucho el feed de lo verificado.
 const verifiedFeedPages = 5
 
-func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	pg, err := s.projectPage(ctx, ref, u, "tronco", "Tronco")
 	if err != nil {
@@ -39,7 +40,7 @@ func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref ProjectRe
 			return
 		}
 	}
-	var tp TrunkPage
+	var tp vbase.TrunkPage
 	verified := r.URL.Query().Get("verificado") == "1"
 	start, pages := uint64(0), 0
 	if verified {
@@ -88,7 +89,7 @@ func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	}
 	if rel != "" {
 		q.Set("ruta", rel)
-		alt, title = base+"/historia/"+escPath(rel), title+" en "+rel
+		alt, title = base+"/historia/"+vbase.EscPath(rel), title+" en "+rel
 	}
 	if len(q) > 0 {
 		self += "?" + q.Encode()
@@ -104,7 +105,7 @@ func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		tx := "@" + strconv.FormatUint(row.Tx, 10)
 		href := base + "/cambio/" + strconv.FormatUint(row.Tx, 10)
 		head, _, _ := strings.Cut(row.Motive, "\n")
-		sum := countLabel(row.Files, "archivo", "archivos")
+		sum := vbase.CountLabel(row.Files, "archivo", "archivos")
 		if row.Task != "" {
 			sum += ". Tarea: " + row.Task
 		}

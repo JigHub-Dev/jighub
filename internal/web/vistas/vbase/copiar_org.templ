@@ -1,0 +1,102 @@
+package vbase
+
+import (
+	"jighub/internal/copiarorg"
+	"jighub/internal/web/ui"
+)
+
+templ OrgConfigPage(vm OrgConfigVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@OrgHeader(vm.OrgVM, "Copiar configuración", "Compara esta organización con otra tuya y trae lo que aquí falta.")
+			if vm.Problem != "" {
+				@ui.Flash("peligro", vm.Problem)
+			}
+			if vm.Result != nil {
+				@orgConfigResult(*vm.Result)
+			}
+			<section class="seccion" aria-labelledby="origen-t">
+				<h2 id="origen-t">Organización de origen</h2>
+				<p class="mut">Se comparan los privilegios de los miembros, lo que exige en seguridad, los roles propios y los equipos. Tienes que ser dueño de las dos. No se copian personas, accesos, secretos, el inicio de sesión único, los dominios, los tokens ni los webhooks. <a href="/ayuda/copiar-organizacion">Cómo funciona</a></p>
+				<form class="form form-ancho" method="get" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/copiar-configuracion") } hx-boost="false">
+					<div class="campo">
+						<label for="origen">Nombre corto de la organización de origen</label>
+						<input class="entrada" id="origen" name="desde" value={ vm.From } required autocomplete="off" spellcheck="false"/>
+					</div>
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Comparar", Type: "submit"})
+					</div>
+				</form>
+			</section>
+			if vm.Report != nil {
+				@orgConfigDiff(vm, *vm.Report)
+			}
+		</div>
+	}
+}
+
+templ orgConfigResult(res copiarorg.Result) {
+	<section class="seccion" aria-labelledby="copiado-t">
+		<h2 id="copiado-t">Resultado</h2>
+		if res.Stale > 0 {
+			@ui.Flash("aviso", Nstr(res.Stale)+" de los cambios marcados ya no eran como en la comparación y no se aplicaron. Míralos abajo otra vez.")
+		}
+		if len(res.Done) == 0 && len(res.Failed) == 0 {
+			<p>No se cambió nada.</p>
+		}
+		@copySettingsLines("Copiado", res.Done)
+		@copySettingsLines("No salió", res.Failed)
+	</section>
+}
+
+templ orgConfigDiff(vm OrgConfigVM, rep copiarorg.Report) {
+	<section class="seccion" aria-labelledby="dif-t">
+		<h2 id="dif-t">Diferencias con { rep.From }</h2>
+		if len(rep.Changes) == 0 {
+			<p>No hay nada de { rep.From } que aquí falte o sea distinto.</p>
+		} else {
+			<p class="mut">Todavía no se ha cambiado nada. La copia solo endurece y crea lo que falta: no le da más a nadie.</p>
+			<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/copiar-configuracion") } hx-boost="false">
+				<input type="hidden" name="desde" value={ rep.From }/>
+				for _, section := range copiarorg.Sections {
+					if len(rep.Of(section)) > 0 {
+						<fieldset class="opciones">
+							<legend>{ copiarorg.SectionName(section) }</legend>
+							for _, c := range rep.Of(section) {
+								@orgConfigChange(rep, c)
+							}
+						</fieldset>
+					}
+				}
+				if rep.CopyableCount() > 0 {
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Copiar lo marcado a " + rep.To, Type: "submit"})
+					</div>
+				}
+			</form>
+		}
+		@copySettingsLines("Solo están aquí (no se quitan)", rep.OnlyInTarget)
+		@copySettingsLines("Equipos que están en las dos (no se tocan)", rep.ExistingTeams)
+	</section>
+}
+
+templ orgConfigChange(rep copiarorg.Report, c copiarorg.Change) {
+	<label class="opcion">
+		<input type="checkbox" name="cambio" value={ c.ID } checked?={ c.Copyable() } disabled?={ !c.Copyable() }/>
+		<span>
+			<b>{ c.Label }</b>
+			<br/>
+			En { rep.From }: { c.From }
+			<br/>
+			En { rep.To }: { c.To }
+			if c.Why != "" {
+				<br/>
+				<span class="mut">No se copia. { c.Why }</span>
+			}
+			if c.Note != "" {
+				<br/>
+				<span class="mut">{ c.Note }</span>
+			}
+		</span>
+	</label>
+}

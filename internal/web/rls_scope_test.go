@@ -60,8 +60,8 @@ func TestRlsContextoPorRuta(t *testing.T) {
 	s, acme, otra := rlsServer()
 	cases := []struct {
 		method, path string
-		org          uuid.UUID
-		maint, none  bool
+		Org          uuid.UUID `json:"-"`
+		maint, None  bool
 	}{
 		{"GET", "/acme/jighub/arbol/src", acme, false, false},
 		{"POST", "/otra/jighub/cambio/3/comentarios", otra, false, false},
@@ -118,8 +118,8 @@ func TestRlsContextoPorRuta(t *testing.T) {
 	for _, c := range cases {
 		r := httptest.NewRequest(c.method, c.path, nil)
 		sc := rls.From(s.scopeOf(r))
-		if sc.Org != c.org || sc.Maintenance != c.maint || sc.None() != c.none {
-			t.Errorf("%s %s: %+v; quiero org=%v mantenimiento=%v nada=%v", c.method, c.path, sc, c.org, c.maint, c.none)
+		if sc.Org != c.Org || sc.Maintenance != c.maint || sc.None() != c.None {
+			t.Errorf("%s %s: %+v; quiero org=%v mantenimiento=%v nada=%v", c.method, c.path, sc, c.Org, c.maint, c.None)
 		}
 		if sc.Maintenance && sc.Why == "" {
 			t.Errorf("%s %s: mantenimiento sin razón", c.method, c.path)

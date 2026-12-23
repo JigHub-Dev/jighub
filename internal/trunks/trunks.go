@@ -47,6 +47,9 @@ var porResponsable [32]sync.Mutex
 type Service struct {
 	q   store.Querier
 	jig Jig
+	// OnChange se llama cuando desde jighub se crea o se cierra un tronco, o se crea, mueve o borra un marcador; by es
+	// quien lo hizo.
+	OnChange func(ctx context.Context, p store.Project, by string, c Change)
 }
 
 // New crea el servicio.
@@ -175,6 +178,8 @@ type Trunk struct {
 	Pending     []jigd.GraftRange // los tramos que faltan
 	PendingTo   string            // el tronco donde faltan
 	Behind      uint64            // cambios que `principal` ganó desde que nació de él
+	// AheadUnknown: jig no sabe qué falta por injertar (su tronco de origen falta o está roto); Ahead en 0 no quiere decir nada.
+	AheadUnknown bool
 
 	OwnerName string // quien lo creó, según jig
 	OwnerKind string // user | agent | system
@@ -248,6 +253,7 @@ func (s *Service) List(ctx context.Context, p store.Project, pr PrincipalState) 
 		if x.OriginTrunk == Principal && pr.Tip >= x.OriginTx {
 			x.Behind = pr.Tip - x.OriginTx
 		}
+		x.AheadUnknown = t.PendingUnknown
 		if g := t.PendingGraft; g != nil {
 			x.Ahead, x.Pending, x.PendingTo = g.Count, g.Ranges, g.To
 		}
@@ -476,6 +482,7 @@ func (s *Service) Create(ctx context.Context, p store.Project, who Actor, in Cre
 		}
 		return taken(trunkError(err, res.Open, res.Max), badNameTaken)
 	}
+	s.changed(ctx, p, who, Change{Type: TrunkCreated, Name: in.Name, Origin: in.Origin})
 	return s.q.UpsertTrunkOwner(ctx, store.UpsertTrunkOwnerParams{
 		ProjectID: p.ID, Name: in.Name, OwnerKind: orDefault(who.Kind, "user"), OwnerID: who.ID, OwnerName: who.Name, ResponsibleID: who.ResponsibleID,
 	})
@@ -495,7 +502,11 @@ func (s *Service) Close(ctx context.Context, p store.Project, who Actor, name, r
 	if len([]rune(reason)) > 200 {
 		return bad(badCloseReason, "el motivo admite hasta 200 caracteres")
 	}
-	return trunkError(s.jig.TrunkClose(ctx, p.JigdProject, jigd.TrunkCloseInput{Name: name, GraftedTo: graftedTo, Reason: reason, By: who.Name}), 0, 0)
+	if err := s.jig.TrunkClose(ctx, p.JigdProject, jigd.TrunkCloseInput{Name: name, GraftedTo: graftedTo, Reason: reason, By: who.Name}); err != nil {
+		return trunkError(err, 0, 0)
+	}
+	s.changed(ctx, p, who, Change{Type: TrunkClosed, Name: name, GraftedTo: graftedTo, Reason: reason})
+	return nil
 }
 
 func trunkLimitText(open, max int, jigMsg string) string {

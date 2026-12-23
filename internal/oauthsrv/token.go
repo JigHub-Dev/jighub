@@ -174,6 +174,7 @@ func (s *Service) authClient(r *http.Request, ip string) (store.OauthApp, *Error
 		if pass == "" || !clientSecretOK(app, pass, now) {
 			return reject("secreto de cliente", &app)
 		}
+		s.noteSecretUse(r.Context(), app.ID, ip) // uso_del_secreto.go
 	} else if pass != "" {
 		return reject("un cliente público no lleva secreto", &app)
 	}

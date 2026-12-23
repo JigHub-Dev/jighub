@@ -125,7 +125,7 @@ func (s *Service) PublishDue(ctx context.Context, p store.Project, cp conv.Proje
 	if rel.ID != d.ID || !rel.Draft || !rel.PublishAt.Equal(d.At) {
 		return Release{}, false, nil
 	}
-	out, err := s.publish(ctx, p, cp, who, rel)
+	out, err := s.publish(ctx, p, cp, who, rel, nil)
 	out.CloseMilestone = err == nil && rel.CloseMilestone // lo que se pidió al programarla: lo cierra quien llama
 	return out, err == nil, err
 }

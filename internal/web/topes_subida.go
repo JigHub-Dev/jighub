@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"jighub/internal/jigd"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Lo que se dice de «jig git upload» antes de que alguien lo corra: los topes y, en los primeros pasos, cada rechazo con su
@@ -67,35 +68,30 @@ func uploadCaps(t uploadTopes) string {
 	return strings.Join(out, " ")
 }
 
-// uploadTrouble es un tropiezo de «jig git upload»: qué pasa, lo que dice la terminal, cómo se arregla y la orden que ayuda.
-type uploadTrouble struct {
-	Que, Dice, Arreglo, Orden string
-}
-
 // uploadTroubles son los rechazos de jig (gitupload.rs, landfilter.rs y git_cmd.rs de jig) con los topes de esta instalación.
 // Las frases de Dice son trozos de los mensajes de jig, para reconocerlos.
-func uploadTroubles(t uploadTopes) []uploadTrouble {
+func uploadTroubles(t uploadTopes) []vbase.UploadTrouble {
 	big := fmt.Sprintf("%dM", t.ArchivoMB)
-	var out []uploadTrouble
+	var out []vbase.UploadTrouble
 	if t.DejaFuera {
-		out = append(out, uploadTrouble{Que: fmt.Sprintf("Un archivo de más de %d MB, un binario compilado o node_modules, target y .venv", t.ArchivoMB),
+		out = append(out, vbase.UploadTrouble{Que: fmt.Sprintf("Un archivo de más de %d MB, un binario compilado o node_modules, target y .venv", t.ArchivoMB),
 			Dice:    "quedaron fuera",
 			Arreglo: "No hace fallar la subida a un proyecto vacío: se queda fuera de cada confirmación y la orden lo nombra. Si la rechaza por el «tope por archivo», es uno enorme: quítalo de toda la historia con git filter-repo, que se instala aparte.",
 			Orden:   "git filter-repo --strip-blobs-bigger-than " + big})
 	} else {
-		out = append(out, uploadTrouble{Que: fmt.Sprintf("Un archivo de más de %d MB, un binario compilado o node_modules, target y .venv", t.ArchivoMB),
+		out = append(out, vbase.UploadTrouble{Que: fmt.Sprintf("Un archivo de más de %d MB, un binario compilado o node_modules, target y .venv", t.ArchivoMB),
 			Dice:    "el tope es",
 			Arreglo: "Se rechaza entera. Quítalo de toda la historia, no solo de la última confirmación, con git filter-repo, que se instala aparte.",
 			Orden:   "git filter-repo --strip-blobs-bigger-than " + big})
 	}
 	if t.Archivos > 0 {
-		out = append(out, uploadTrouble{Que: "Más de " + topeCifra(t.Archivos) + " archivos en alguna confirmación",
+		out = append(out, vbase.UploadTrouble{Que: "Más de " + topeCifra(t.Archivos) + " archivos en alguna confirmación",
 			Dice:    "un proyecto no admite más",
 			Arreglo: "Quita de la historia las carpetas que sobren o repártelo en varios proyectos. Los de ahora se cuentan con git ls-files | wc -l.",
 			Orden:   "git filter-repo --invert-paths --path CARPETA"})
 	}
 	if t.SubidaMB > 0 {
-		out = append(out, uploadTrouble{Que: fmt.Sprintf("La historia empaquetada pasa de %d MB", t.SubidaMB),
+		out = append(out, vbase.UploadTrouble{Que: fmt.Sprintf("La historia empaquetada pasa de %d MB", t.SubidaMB),
 			Dice:    "el máximo por subida es",
 			Arreglo: "Quita lo grande de la historia, o sube una rama sin historia y añade --branch limpia a la orden.",
 			Orden:   `git checkout --orphan limpia && git commit -m inicio`})
@@ -103,34 +99,31 @@ func uploadTroubles(t uploadTopes) []uploadTrouble {
 	n := topeCifra(t.Confirmaciones)
 	parts := fmt.Sprintf("git branch parte $(git rev-list --first-parent --reverse HEAD | sed -n %dp)", t.Confirmaciones)
 	if t.DejaFuera {
-		out = append(out, uploadTrouble{Que: "Más de " + n + " confirmaciones nuevas en un proyecto que ya tiene historia",
+		out = append(out, vbase.UploadTrouble{Que: "Más de " + n + " confirmaciones nuevas en un proyecto que ya tiene historia",
 			Dice:    "entran como mucho",
 			Arreglo: "La primera subida a un proyecto vacío no tiene este tope. Después, sube primero una parte con --branch parte y luego tu rama, que manda solo lo que falta.",
 			Orden:   parts})
 	} else {
-		out = append(out, uploadTrouble{Que: "Más de " + n + " confirmaciones",
+		out = append(out, vbase.UploadTrouble{Que: "Más de " + n + " confirmaciones",
 			Dice:    "entran como mucho",
 			Arreglo: "Sube primero una parte con --branch parte y luego tu rama, que manda solo lo que falta.",
 			Orden:   parts})
 	}
-	keys := "Bórralos de toda la historia y cambia las claves que llevaran: quitarlas no las vuelve secretas otra vez."
-	if t.DejaFuera {
-		keys = "Los que cubra tu .gitignore se quedan fuera sin fallar. Los demás: " + strings.ToLower(keys[:1]) + keys[1:]
-	}
 	return append(out,
-		uploadTrouble{Que: "Un clon superficial", Dice: "es un clon superficial",
+		vbase.UploadTrouble{Que: "Un clon superficial", Dice: "es un clon superficial",
 			Arreglo: "Trae su historia entera y repite.", Orden: "git fetch --unshallow"},
-		uploadTrouble{Que: "Archivos de claves: .env, *.pem, *.key, *.p12, *.pfx, *.keystore, id_rsa, id_ed25519, id_ecdsa, .npmrc, .netrc, .pgpass o .aws/credentials",
-			Dice: "blocked by security rules", Arreglo: keys, Orden: "git filter-repo --invert-paths --path ARCHIVO"},
-		uploadTrouble{Que: "El proyecto ya no está vacío", Dice: "no es un avance directo del tronco",
+		vbase.UploadTrouble{Que: "Archivos de claves: .env, *.pem, *.key, *.p12, *.pfx, *.keystore, id_rsa, id_ed25519, id_ecdsa, .npmrc, .netrc, .pgpass o .aws/credentials",
+			Dice:    "quedaron fuera",
+			Arreglo: "No hace fallar la subida: esos archivos no entran y la orden los nombra. Si alguno estuvo en git, cambia esa clave: quitarla no la vuelve secreta."},
+		vbase.UploadTrouble{Que: "El proyecto ya no está vacío", Dice: "no es un avance directo del tronco",
 			Arreglo: "Crea otro proyecto marcando «Voy a subir un repositorio que ya tengo», o trae lo que hay en este como dice el mensaje, combínalo y repite."},
-		uploadTrouble{Que: "Tu máquina no tiene permiso", Dice: "el token no tiene el alcance",
+		vbase.UploadTrouble{Que: "Tu máquina no tiene permiso", Dice: "el token no tiene el alcance",
 			Arreglo: "Entra otra vez con jig login y, al conectar la máquina, incluye este proyecto. Para subir hace falta ser contribuidor o más."},
-		uploadTrouble{Que: "Algo pide la aprobación de una persona", Dice: "pide la aprobación de una persona",
+		vbase.UploadTrouble{Que: "Algo pide la aprobación de una persona", Dice: "pide la aprobación de una persona",
 			Arreglo: "Sácalo de la historia y entra ese cambio después con jig land."},
-		uploadTrouble{Que: "No cabe en el espacio que queda", Dice: "el contenido descomprimido pasa de",
+		vbase.UploadTrouble{Que: "No cabe en el espacio que queda", Dice: "el contenido descomprimido pasa de",
 			Arreglo: "Haz sitio en Ajustes, Espacio, o quita lo grande de la historia."},
-		uploadTrouble{Que: "Repetiste la misma subida rechazada", Dice: "ya se rechazó hace poco",
+		vbase.UploadTrouble{Que: "Repetiste la misma subida rechazada", Dice: "ya se rechazó hace poco",
 			Arreglo: "Cambia lo que subes: tal cual, se rechaza de entrada durante un rato."},
 	)
 }

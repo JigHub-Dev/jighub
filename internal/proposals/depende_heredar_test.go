@@ -82,3 +82,32 @@ func TestRepartirNoSueltaALaQueEsperaba(t *testing.T) {
 		})
 	}
 }
+
+// Una cerrada que iba encima de la repartida, reabierta, espera también a las partes: lo suyo estaba hecho sobre todo ello.
+func TestRepartirNoSueltaALaCerradaDeEncima(t *testing.T) {
+	ctx, svc, p, _, ana, carmen, pool := newEnv(t)
+	setRole(t, store.New(pool), p, carmen, "maintainer")
+	orig, err := svc.Create(ctx, p, ana, threeFiles())
+	if err != nil {
+		t.Fatal(err)
+	}
+	high, err := svc.Create(ctx, p, ana, on(orig.Number, "Encima", text("docs/encima.md", "encima\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Close(ctx, p, ana, high.Number, proposals.ReasonAuthor, ""); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.Split(ctx, p, ana, orig.Number, proposals.SplitInput{Version: 1, Groups: groups("README.md", "lib/")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed, err := svc.Get(ctx, p, high.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps, err := svc.Dependencies(ctx, closed)
+	if err != nil || len(deps.Unmet()) != len(res.Into) {
+		t.Fatalf("espera a: %+v %v", deps, err)
+	}
+}

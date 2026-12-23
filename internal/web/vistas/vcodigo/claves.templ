@@ -1,0 +1,121 @@
+package vcodigo
+
+import (
+	"strconv"
+
+	"jighub/internal/claves"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// Claves filtradas: lo encontrado, hasta dónde se revisó y los ajustes. Nada de aquí enseña el valor de una clave.
+
+templ SecretsView(vm SecretsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina claves">
+			<header class="pagina-cab">
+				<div>
+					<h1>Claves filtradas</h1>
+					<p>Claves y contraseñas que aparecieron en lo que entró al tronco o en su historia. Cámbialas donde se usan: borrarlas del código no basta, porque siguen en la historia. También salen aquí los cambios retenidos, que no llegaron a entrar.</p>
+				</div>
+			</header>
+			<p class="claves-revision">{ vm.Progress() }</p>
+			if skipped := vm.Skipped(); skipped != "" {
+				<p class="claves-revision mut">{ skipped }</p>
+			}
+			if unread := vm.Unread(); unread != "" {
+				@ui.Flash("aviso", unread)
+			}
+			if vm.Full {
+				@ui.Flash("aviso", "Hay "+strconv.Itoa(int(vm.Open))+" hallazgos abiertos, el máximo que se anota: la búsqueda está detenida. Marca los revisados y seguirá donde se quedó.")
+			}
+			if len(vm.Rows) == 0 {
+				if vm.Detect {
+					@ui.EmptyState("No se encontró ninguna clave", "Se buscan tokens de proveedores conocidos, claves privadas, contraseñas en direcciones de base de datos y contraseñas largas entre comillas. No encontrar nada no garantiza que no haya.", nil)
+				} else {
+					@ui.EmptyState("La búsqueda de claves está apagada", "En este proyecto no se revisa lo que entra ni la historia.", nil)
+				}
+			} else {
+				<ul class="filas" role="list" aria-label="Hallazgos">
+					for _, row := range vm.Rows {
+						@secretRow(vm, row)
+					}
+				</ul>
+				if vm.Hidden > 0 {
+					<p class="mut claves-revision">Hay { vbase.Plural(int(vm.Hidden), "hallazgo", "hallazgos") } más que no se enseñan aquí. La API lista hasta { strconv.Itoa(claves.MaxList) }, con las abiertas primero.</p>
+				}
+			}
+			if vm.CanManage {
+				@secretSettings(vm)
+			}
+		</div>
+	}
+}
+
+templ secretRow(vm SecretsVM, row SecretRow) {
+	<li class="fila clave-fila" id={ "c-" + row.ID }>
+		<div class="fila-id">
+			@ui.Icon("key-round")
+			<div>
+				<b>{ row.Label }</b>
+				if row.Hint != "" {
+					<code class="clave-pista">{ row.Hint }</code>
+				}
+				<small>
+					if row.FileHref != "" {
+						<a class="mono" href={ templ.SafeURL(row.FileHref) }>{ row.Where }</a>
+					} else {
+						<span class="mono">{ row.Where }</span>
+					}
+					if row.TxHref != "" {
+						· <a class="mono" href={ templ.SafeURL(row.TxHref) }>{ row.TxLabel }</a>
+					}
+					if row.Author != "" {
+						· escrita por { row.Author }
+					}
+				</small>
+				if row.Note != "" {
+					<small>{ row.Note }</small>
+				}
+				if row.Blocked != "" {
+					<small>{ row.Blocked }</small>
+				}
+				if row.MarkedBy != "" {
+					<small>Marcada por { "@" + row.MarkedBy } @ui.TimeEl(row.MarkedAt)</small>
+				}
+			</div>
+		</div>
+		<div class="fila-datos">
+			@ui.PillIcon(row.PillKind, row.PillIcon, row.PillText)
+			<span>Encontrada @ui.TimeEl(row.Found)</span>
+		</div>
+		if vm.CanManage {
+			<div class="fila-acciones">
+				for _, a := range row.Actions {
+					<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/claves/" + row.ID) }>
+						<input type="hidden" name="estado" value={ a.State }/>
+						@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: a.Label, Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": a.Label + ": " + row.Label + " en " + row.Where}})
+					</form>
+				}
+			</div>
+		}
+	</li>
+}
+
+templ secretSettings(vm SecretsVM) {
+	<section class="seccion" aria-labelledby="claves-ajustes-t">
+		<h2 id="claves-ajustes-t">Ajustes</h2>
+		<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Proj.Base() + "/claves/ajustes") }>
+			<label class="marca-fila"><input type="checkbox" name="detectar" checked?={ vm.Detect }/> <span>Buscar claves en lo que entra y en la historia</span></label>
+			<label class="marca-fila"><input type="checkbox" name="retener" checked?={ vm.Hold } aria-describedby="claves-retener-ayuda"/> <span>Retener los cambios que traigan una clave</span></label>
+			<p id="claves-retener-ayuda" class="campo-ayuda">
+				Retiene lo que entra desde jighub: editar, subir y borrar en la web, sugerencias y propuestas.
+				<strong>No retiene</strong> lo que entra directo con jig (agentes o tu terminal) ni desde git (espejo, importación o push): eso entra y solo se avisa después.
+				Tampoco mira binarios, archivos de más de 1 MiB, <code>vendor</code>, <code>node_modules</code> ni archivos de dependencias: una clave ahí entra sin aviso.
+			</p>
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar ajustes", Type: "submit"})
+			</div>
+		</form>
+	</section>
+}

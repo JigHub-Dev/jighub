@@ -12,6 +12,9 @@ import (
 
 func ordenesSimbolos() []orden {
 	return []orden{
+		{ruta: "buscar-simbolos", args: "<nombre>", opts: "[--tipo T] [--lenguaje L] [--prefijo] [--org O] [--en org/proyecto] [--despues C]", n: 1,
+			valores: []string{"tipo", "lenguaje", "org", "en", "despues"}, marcas: []string{"prefijo"}, hacer: (*peticion).buscarSimbolos,
+			ayuda: "Dónde está definido un nombre (o parte de él) en todos los proyectos que puedes leer, para cuando no sabes en cuál.\nDespués: «simbolo» con ese proyecto.\nEjemplo: jh buscar-simbolos AbrirTronco --tipo func"},
 		{ruta: "simbolos", args: "<org/proyecto> <texto>", opts: "[--tipo T] [--lenguaje L] [--prefijo] [--cambio @N] [--tronco T] [--limite N]", n: 2,
 			valores: []string{"tipo", "lenguaje", "cambio", "tronco", "limite"}, marcas: []string{"prefijo"}, hacer: (*peticion).simbolos,
 			ayuda: "Las definiciones del proyecto cuyo nombre contiene el texto (con --prefijo, empieza por él). --tipo es func, method, type,\nstruct, interface, class, enum, trait, const, var, module, macro o templ; --lenguaje, go, typescript, python, rust...\nEjemplo: jh simbolos acme/api Abrir --tipo func --limite 20"},

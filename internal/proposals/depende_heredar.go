@@ -38,6 +38,14 @@ depends_agent_by = (CASE WHEN $4::boolean THEN depends_agent_by - $2::int::text 
 updated_at = now()
 WHERE project_id = $1 AND $2::int = ANY(depends_on) AND state <> 'merged'
 RETURNING id, number, state`
+	// Las cerradas que iban encima de la #$2 (sin depender de ella por otra vía): al repartirla no estorban, pero reabiertas
+	// entrarían sin lo que se fue a las partes $3. El tope es $4.
+	noRoomForStackedQuery = `SELECT number FROM proposals WHERE project_id = $1 AND below_number = $2::int AND state = 'closed'
+AND NOT ($2::int = ANY(depends_on)) AND cardinality(depends_on) + $3::int > $4::int ORDER BY number LIMIT 1`
+	inheritStackedQuery = `UPDATE proposals SET
+depends_on = depends_on || ARRAY(SELECT n FROM unnest($3::int[]) AS n WHERE NOT n = ANY(depends_on)), updated_at = now()
+WHERE project_id = $1 AND below_number = $2::int AND state = 'closed' AND NOT ($2::int = ANY(depends_on))
+RETURNING id, number, state`
 )
 
 // heir es una que esperaba a la repartida y ahora espera también a sus partes.
@@ -70,7 +78,28 @@ func inheritDependencies(ctx context.Context, tx pgx.Tx, project, original uuid.
 	case !errors.Is(err, pgx.ErrNoRows):
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, inheritFromOriginalQuery, project, number, numbers, closing)
+	err = tx.QueryRow(ctx, noRoomForStackedQuery, project, number, len(parts), MaxDependencies).Scan(&full)
+	switch {
+	case err == nil:
+		return nil, fail("#%d iba encima de #%d (está cerrada) y no le caben %d dependencias más (como mucho, %d): haz menos grupos o que le quiten alguna antes. No se repartió nada.",
+			full, number, len(parts), MaxDependencies)
+	case !errors.Is(err, pgx.ErrNoRows):
+		return nil, err
+	}
+	// Antes las cerradas de encima: las que dependen de la original son otras y van después.
+	out, err := collectHeirs(ctx, tx, inheritStackedQuery, project, number, numbers)
+	if err != nil {
+		return nil, err
+	}
+	waiting, err := collectHeirs(ctx, tx, inheritFromOriginalQuery, project, number, numbers, closing)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, waiting...), nil
+}
+
+func collectHeirs(ctx context.Context, tx pgx.Tx, query string, args ...any) ([]heir, error) {
+	rows, err := tx.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

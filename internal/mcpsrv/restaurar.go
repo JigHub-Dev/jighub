@@ -23,6 +23,8 @@ type restoreInput struct {
 	AllowSecrets []string `json:"allow_secrets,omitempty" jsonschema:"rutas tomadas por claves que no lo son (422 possible_secret)"`
 	// AllowMassDelete: ver move_files.
 	AllowMassDelete bool `json:"allow_mass_delete,omitempty" jsonschema:"confirma un borrado que jig frenó por grande (mass_delete)"`
+	// Replace: ver write_files.
+	Replace []string `json:"replace,omitempty" jsonschema:"rutas donde confirmas reemplazar casi todo lo que había (likely_clobber)"`
 	idemInput
 }
 
@@ -57,6 +59,9 @@ func (s *session) restoreFile(ctx context.Context, in restoreInput) (string, err
 	}
 	if in.AllowMassDelete {
 		body["allow_mass_delete"] = true
+	}
+	if len(in.Replace) > 0 {
+		body["replace"] = in.Replace
 	}
 	var out struct {
 		BaseTx   uint64 `json:"base_tx"`

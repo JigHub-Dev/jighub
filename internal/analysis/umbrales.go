@@ -299,11 +299,7 @@ func changedCoverage(reports []ProposalReport) (covered, total int64, measured b
 			miss[f.Path] = append(miss[f.Path], f.Miss...)
 		}
 	}
-	for path, ranges := range added {
-		changed := mergeRanges(ranges)
-		covered += overlap(changed, mergeRanges(hit[path]))
-		total += overlap(changed, mergeRanges(append(slices.Clone(hit[path]), miss[path]...)))
-	}
+	covered, total = addedTotals(added, hit, miss)
 	return covered, total, true
 }
 

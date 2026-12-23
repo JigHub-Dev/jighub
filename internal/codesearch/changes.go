@@ -21,6 +21,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 )
 
 // Topes de la búsqueda de cambios entre proyectos; son variables para las pruebas.
@@ -35,8 +36,9 @@ const (
 	changeRows     = 10 // cambios por proyecto
 	changeRowsOne  = 50 // si se pidió un solo proyecto
 	maxChangeTerms = 10
-	maxChangeQuery = 300 // bytes
-	maxMotive      = 500 // caracteres del motivo que se devuelven
+	maxChangeQuery = 300  // bytes
+	maxMotive      = 500  // caracteres del motivo que se devuelven
+	maxCutSecret   = 1024 // lo que se lee de más: una clave partida por el recorte no se reconocería
 )
 
 // ChangeFilter es lo que se pide a los cambios de un tronco.
@@ -222,7 +224,7 @@ func ProjectChanges(ctx context.Context, db DB, project uuid.UUID, f ChangeFilte
 		only = []int64{}
 	}
 	rows, err := db.Query(ctx, changesSQL, project, after, before, f.Kind, append([]string{}, f.Agents...), append([]string{}, f.NotAgents...),
-		since, until, likeContains(f.Words), likeContains(f.Not), likeContains(f.Tasks), restrict, only, limit, maxMotive,
+		since, until, likeContains(f.Words), likeContains(f.Not), likeContains(f.Tasks), restrict, only, limit, maxMotive+maxCutSecret,
 		append([]string{}, f.People...), append([]string{}, f.NotPeople...), f.Under)
 	if err != nil {
 		return nil, err
@@ -238,6 +240,7 @@ func ProjectChanges(ctx context.Context, db DB, project uuid.UUID, f ChangeFilte
 		if at != nil {
 			c.At = *at
 		}
+		c.Motive, c.Task = cutRunes(tapado.Para(ctx, project, c.Motive), maxMotive), tapado.Para(ctx, project, c.Task)
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -412,4 +415,12 @@ func splitPath(raw string) (rest, under string, err error) {
 		under = val
 	}
 	return strings.Join(keep, " "), under, nil
+}
+
+// cutRunes son los primeros n caracteres de s.
+func cutRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }

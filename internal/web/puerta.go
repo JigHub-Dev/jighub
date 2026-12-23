@@ -21,26 +21,15 @@ import (
 	"jighub/internal/obs"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // La puerta para gente nueva y para quien perdió el acceso: crear cuenta según JIGHUB_SIGNUP (GitHub, Google o correo),
 // usar una invitación y recuperar el acceso (docs/CUENTAS-Y-PERMISOS.md, «Alta y recuperación»). La lógica está en
 // internal/auth/puerta.go.
 
-const (
-	signupCodeCookie  = "jighub_codigo_alta"
-	recoverCodeCookie = "jighub_codigo_recuperar"
-	recoverCookie     = "jighub_recuperar"
-	// freshReturnCookie marca que la dirección a la que volver la acaba de dejar una ruta protegida: la página desde la que
-	// se pulsó no la pisa.
-	freshReturnCookie = "jighub_volver_reciente"
-
-	// viaEmail es la entrada por código de correo en la verificación en dos pasos.
-	viaEmail = "correo"
-)
-
 func init() {
-	auditLabels[audit.LoginEmailRecovery] = "Recuperó el acceso con un código por correo"
+	vbase.AuditLabels[audit.LoginEmailRecovery] = "Recuperó el acceso con un código por correo"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		s.auth.MaxAccounts, s.auth.Signup = s.cfg.MaxAccounts, s.cfg.Signup
 		s.auth.SignupDomains = s.cfg.SignupDomains
@@ -125,12 +114,12 @@ func (m *accessMail) enqueue(class notify.Class, msg auth.Mail) {
 
 // rememberFrom guarda adónde volver: la dirección pedida (`volver`) o, si no, la página de esta web desde la que se pulsó.
 func (s *Server) rememberFrom(w http.ResponseWriter, r *http.Request) {
-	if back := r.URL.Query().Get("volver"); safeReturn(back) {
+	if back := r.URL.Query().Get("volver"); vbase.SafeReturn(back) {
 		s.rememberReturn(w, back)
 		return
 	}
-	if _, err := r.Cookie(freshReturnCookie); err == nil {
-		http.SetCookie(w, &http.Cookie{Name: freshReturnCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.cfg.Secure(), SameSite: http.SameSiteLaxMode})
+	if _, err := r.Cookie(vbase.FreshReturnCookie); err == nil {
+		http.SetCookie(w, &http.Cookie{Name: vbase.FreshReturnCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.cfg.Secure(), SameSite: http.SameSiteLaxMode})
 		return
 	}
 	ref, err := url.Parse(r.Referer())
@@ -150,32 +139,23 @@ func (s *Server) rememberProtected(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet || r.URL.Path == "/proyectos" || r.URL.Path == "/bienvenida" || !strings.Contains(r.Header.Get("Accept"), "text/html") {
 		return
 	}
-	s.rememberReturn(w, r.URL.RequestURI())
-	http.SetCookie(w, &http.Cookie{Name: freshReturnCookie, Value: "1", Path: "/", MaxAge: 30, HttpOnly: true, Secure: s.cfg.Secure(), SameSite: http.SameSiteLaxMode})
+	to, _ := askedURI(r) // de un aviso, sin la marca y con su ancla
+	s.rememberReturn(w, to)
+	http.SetCookie(w, &http.Cookie{Name: vbase.FreshReturnCookie, Value: "1", Path: "/", MaxAge: 30, HttpOnly: true, Secure: s.cfg.Secure(), SameSite: http.SameSiteLaxMode})
 }
 
 // keepReturn alarga la memoria de la dirección mientras la persona espera el correo.
 func (s *Server) keepReturn(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(returnCookie); err == nil {
+	if c, err := r.Cookie(vbase.ReturnCookie); err == nil {
 		s.setReturnCookie(w, c.Value, 1800)
 	}
 }
 
 // ---- crear cuenta ----
 
-// SignupVM es la pantalla de crear cuenta.
-type SignupVM struct {
-	AuthPage
-	Mail        bool // se puede crear con un código al correo
-	Full        bool // el registro abierto llegó a su tope de cuentas
-	Email       string
-	EmailError  string
-	InviteError string
-}
-
-func (s *Server) signupVM(r *http.Request) SignupVM {
+func (s *Server) signupVM(r *http.Request) vbase.SignupVM {
 	policy := s.signupPolicy(r.Context())
-	vm := SignupVM{AuthPage: AuthPage{Title: "Crear una cuenta", Origin: s.origin, Signup: policy, Terms: s.terms(), Abuse: s.cfg.AbuseContact != ""}, Mail: s.accessMail != nil}
+	vm := vbase.SignupVM{AuthPage: vbase.AuthPage{Title: "Crear una cuenta", Origin: s.origin, Signup: policy, Terms: s.terms(), Abuse: s.cfg.AbuseContact != ""}, Mail: s.accessMail != nil}
 	if policy == auth.SignupOpen {
 		full, err := s.auth.Full(r.Context())
 		if err != nil {
@@ -197,7 +177,7 @@ func (s *Server) signupVM(r *http.Request) SignupVM {
 func (s *Server) signupView(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.currentUser(r); ok {
 		back := r.URL.Query().Get("volver")
-		if !safeReturn(back) {
+		if !vbase.SafeReturn(back) {
 			back = "/proyectos"
 		}
 		http.Redirect(w, r, back, http.StatusSeeOther)
@@ -206,7 +186,7 @@ func (s *Server) signupView(w http.ResponseWriter, r *http.Request) {
 	s.rememberFrom(w, r)
 	vm := s.signupVM(r)
 	vm.NoticeKind, vm.Notice = s.avisoTake(w, r)
-	s.render(w, r, http.StatusOK, signupPage(vm))
+	s.render(w, r, http.StatusOK, vbase.SignupPage(vm))
 }
 
 var inviteTokenRe = regexp.MustCompile(`jh_inv_[A-Za-z0-9_-]{8,100}`)
@@ -221,28 +201,13 @@ func (s *Server) signupInvitation(w http.ResponseWriter, r *http.Request) {
 	if token == "" || s.signupPolicy(r.Context()) == auth.SignupClosed {
 		vm := s.signupVM(r)
 		vm.InviteError = "Eso no es un enlace ni un código de invitación. Empieza por «jh_inv_» o es una dirección que acaba así."
-		s.render(w, r, http.StatusUnprocessableEntity, signupPage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vbase.SignupPage(vm))
 		return
 	}
 	http.Redirect(w, r, "/invitacion/"+token, http.StatusSeeOther)
 }
 
 // ---- el código por correo (alta y recuperación) ----
-
-// EmailCodeVM es la pantalla donde se escribe el código recibido.
-type EmailCodeVM struct {
-	AuthPage
-	Purpose string
-	Email   string
-	Error   string
-}
-
-func codePaths(purpose string) (cookie, start, code, next string) {
-	if purpose == auth.CodeSignup {
-		return signupCodeCookie, "/registro", "/registro/codigo", "/registro/cuenta"
-	}
-	return recoverCodeCookie, "/recuperar", "/recuperar/codigo", "/recuperar/cuenta"
-}
 
 // mailAllowed dice si el correo se ofrece para ese propósito.
 func (s *Server) mailAllowed(ctx context.Context, purpose string) bool {
@@ -262,7 +227,7 @@ func (s *Server) codeStart(purpose string) http.HandlerFunc {
 		if !s.formOrFail(w, r) {
 			return
 		}
-		cookie, _, next, _ := codePaths(purpose)
+		cookie, _, next, _ := vbase.CodePaths(purpose)
 		id, code, text, tight := s.requestCode(w, r, purpose)
 		switch code {
 		case 0:
@@ -272,12 +237,12 @@ func (s *Server) codeStart(purpose string) http.HandlerFunc {
 			if purpose == auth.CodeSignup {
 				vm := s.signupVM(r)
 				vm.Email, vm.EmailError = formVal(r, "email"), text
-				s.render(w, r, code, signupPage(vm))
+				s.render(w, r, code, vbase.SignupPage(vm))
 				return
 			}
 			vm := s.recoverVM(r)
 			vm.Email, vm.EmailError = formVal(r, "email"), text
-			s.render(w, r, code, recoverPage(vm))
+			s.render(w, r, code, vbase.RecoverPage(vm))
 			return
 		}
 		s.auth.SetCookie(w, cookie, id.String(), auth.CodeTTL+auth.VerifiedTTL)
@@ -325,7 +290,7 @@ func (s *Server) requestCode(w http.ResponseWriter, r *http.Request, purpose str
 			return id, http.StatusInternalServerError, "", false
 		}
 		s.rechazo(r, auth.DoorReason(err))
-		problem = capitalize(err.Error()) + "."
+		problem = vbase.Capitalize(err.Error()) + "."
 		if purpose == auth.CodeRecover && errors.Is(err, auth.ErrThrottled) {
 			problem += " Si hoy ya te llegó un correo de recuperación, el enlace que trae sigue sirviendo."
 		}
@@ -343,7 +308,7 @@ func (s *Server) requestCode(w http.ResponseWriter, r *http.Request, purpose str
 
 // pendingCode es el código que este navegador pidió; sin él, o vencido, manda a empezar de nuevo.
 func (s *Server) pendingCode(w http.ResponseWriter, r *http.Request, purpose string) (id uuid.UUID, email string, verified, ok bool) {
-	cookie, start, _, _ := codePaths(purpose)
+	cookie, start, _, _ := vbase.CodePaths(purpose)
 	if c, err := r.Cookie(cookie); err == nil {
 		if id, err = uuid.Parse(c.Value); err == nil {
 			if email, verified, err = s.auth.PendingEmail(r.Context(), id, purpose); err == nil {
@@ -357,16 +322,11 @@ func (s *Server) pendingCode(w http.ResponseWriter, r *http.Request, purpose str
 	return id, "", false, false
 }
 
-func codeAction(purpose string) string {
-	_, _, code, _ := codePaths(purpose)
-	return code
-}
-
 func (s *Server) renderCode(w http.ResponseWriter, r *http.Request, status int, purpose, email, problem string) {
 	noStore(w)
-	page := AuthPage{Title: "Revisa tu correo", Origin: s.origin}
+	page := vbase.AuthPage{Title: "Revisa tu correo", Origin: s.origin}
 	page.NoticeKind, page.Notice = s.avisoTake(w, r)
-	s.render(w, r, status, emailCodePage(EmailCodeVM{AuthPage: page, Purpose: purpose, Email: email, Error: problem}))
+	s.render(w, r, status, vbase.EmailCodePage(vbase.EmailCodeVM{AuthPage: page, Purpose: purpose, Email: email, Error: problem}))
 }
 
 func (s *Server) codeView(purpose string) http.HandlerFunc {
@@ -375,7 +335,7 @@ func (s *Server) codeView(purpose string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		if _, _, _, next := codePaths(purpose); verified {
+		if _, _, _, next := vbase.CodePaths(purpose); verified {
 			http.Redirect(w, r, next, http.StatusSeeOther)
 			return
 		}
@@ -389,7 +349,7 @@ func (s *Server) codeSubmit(purpose string) http.HandlerFunc {
 		if !ok || !s.formOrFail(w, r) {
 			return
 		}
-		cookie, start, _, next := codePaths(purpose)
+		cookie, start, _, next := vbase.CodePaths(purpose)
 		err := s.auth.CheckEmailCode(r.Context(), id, purpose, formVal(r, "codigo"), clientIP(r))
 		if reason := auth.DoorReason(err); reason != "" {
 			s.rechazo(r, reason)
@@ -400,7 +360,7 @@ func (s *Server) codeSubmit(purpose string) http.HandlerFunc {
 			s.renderCode(w, r, http.StatusUnprocessableEntity, purpose, email, "Ese código no es correcto. Revisa el último correo que te llegó.")
 			return
 		case errors.Is(err, auth.ErrThrottled):
-			s.renderCode(w, r, limitStatus(w, r, err, http.StatusTooManyRequests), purpose, email, capitalize(err.Error())+".")
+			s.renderCode(w, r, limitStatus(w, r, err, http.StatusTooManyRequests), purpose, email, vbase.Capitalize(err.Error())+".")
 			return
 		case errors.Is(err, auth.ErrCodeExpired):
 			s.auth.SetCookie(w, cookie, "", -1)
@@ -433,7 +393,7 @@ func (s *Server) recoverByMailLink(w http.ResponseWriter, r *http.Request, token
 	switch {
 	case err == nil:
 	case errors.Is(err, auth.ErrThrottled):
-		s.fail(w, r, limitStatus(w, r, err, http.StatusTooManyRequests), "Demasiados intentos", capitalize(err.Error())+".")
+		s.fail(w, r, limitStatus(w, r, err, http.StatusTooManyRequests), "Demasiados intentos", vbase.Capitalize(err.Error())+".")
 		return
 	case errors.Is(err, auth.ErrCodeExpired), errors.Is(err, auth.ErrBadCode):
 		s.rechazo(r, auth.DoorReason(err))
@@ -443,18 +403,12 @@ func (s *Server) recoverByMailLink(w http.ResponseWriter, r *http.Request, token
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos comprobar el enlace", err.Error())
 		return
 	}
-	cookie, _, _, next := codePaths(auth.CodeRecover)
+	cookie, _, _, next := vbase.CodePaths(auth.CodeRecover)
 	s.auth.SetCookie(w, cookie, id.String(), auth.VerifiedTTL)
 	s.codeProven(w, r, auth.CodeRecover, id, next)
 }
 
 // ---- alta con correo: nombre de usuario y passkey ----
-
-// SignupAccountVM es el último paso del alta con correo.
-type SignupAccountVM struct {
-	AuthPage
-	Email string
-}
 
 func (s *Server) signupAccountView(w http.ResponseWriter, r *http.Request) {
 	_, email, verified, ok := s.pendingCode(w, r, auth.CodeSignup)
@@ -466,7 +420,7 @@ func (s *Server) signupAccountView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, signupAccountPage(SignupAccountVM{AuthPage: AuthPage{Title: "Elige tu usuario", Origin: s.origin, Terms: s.terms()}, Email: email}))
+	s.render(w, r, http.StatusOK, vbase.SignupAccountPage(vbase.SignupAccountVM{AuthPage: vbase.AuthPage{Title: "Elige tu usuario", Origin: s.origin, Terms: s.terms()}, Email: email}))
 }
 
 // signupRequest lee lo que mandan los pasos del alta con correo y el código que este navegador confirmó.
@@ -476,7 +430,7 @@ func (s *Server) signupRequest(w http.ResponseWriter, r *http.Request) (req begi
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "La petición no se entiende."})
 		return req, code, false
 	}
-	c, err := r.Cookie(signupCodeCookie)
+	c, err := r.Cookie(vbase.SignupCodeCookie)
 	if err != nil || !s.mailAllowed(r.Context(), auth.CodeSignup) {
 		s.rechazo(r, "sin-cookie")
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "El alta venció: vuelve a escribir tu correo."})
@@ -600,25 +554,16 @@ func (s *Server) signupAccountFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.newAccount(r, user, viaSignupEmail)
-	s.auth.SetCookie(w, signupCodeCookie, "", -1)
+	s.auth.SetCookie(w, vbase.SignupCodeCookie, "", -1)
 	s.startSession(w, token)
 	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": newAccountDest(r)})
 }
 
 // ---- recuperar el acceso ----
 
-// RecoverVM es la página de recuperar el acceso.
-type RecoverVM struct {
-	AuthPage
-	Mail       bool
-	Email      string
-	EmailError string
-	SignedIn   bool
-}
-
-func (s *Server) recoverVM(r *http.Request) RecoverVM {
+func (s *Server) recoverVM(r *http.Request) vbase.RecoverVM {
 	_, signed := s.currentUser(r)
-	return RecoverVM{AuthPage: AuthPage{Title: "Recuperar el acceso", Origin: s.origin, Providers: s.providerLinks("")}, Mail: s.accessMail != nil, SignedIn: signed}
+	return vbase.RecoverVM{AuthPage: vbase.AuthPage{Title: "Recuperar el acceso", Origin: s.origin, Providers: s.providerLinks("")}, Mail: s.accessMail != nil, SignedIn: signed}
 }
 
 // recoverView es GET /recuperar sin enlace: las formas de volver a entrar.
@@ -629,13 +574,7 @@ func (s *Server) recoverView(w http.ResponseWriter, r *http.Request) {
 	}
 	vm := s.recoverVM(r)
 	vm.NoticeKind, vm.Notice = s.avisoTake(w, r)
-	s.render(w, r, http.StatusOK, recoverPage(vm))
-}
-
-// RecoverAccountsVM es la elección de cuenta cuando una dirección demuestra varias.
-type RecoverAccountsVM struct {
-	AuthPage
-	Accounts []store.User
+	s.render(w, r, http.StatusOK, vbase.RecoverPage(vm))
 }
 
 func (s *Server) recoverAccountsView(w http.ResponseWriter, r *http.Request) {
@@ -649,7 +588,7 @@ func (s *Server) recoverAccountsView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, recoverAccountsPage(RecoverAccountsVM{AuthPage: AuthPage{Title: "Elige la cuenta", Origin: s.origin}, Accounts: list}))
+	s.render(w, r, http.StatusOK, vbase.RecoverAccountsPage(vbase.RecoverAccountsVM{AuthPage: vbase.AuthPage{Title: "Elige la cuenta", Origin: s.origin}, Accounts: list}))
 }
 
 func (s *Server) recoverAccountPick(w http.ResponseWriter, r *http.Request) {
@@ -674,11 +613,11 @@ func (s *Server) proceedRecovery(w http.ResponseWriter, r *http.Request, code, u
 		http.Redirect(w, r, "/recuperar", http.StatusSeeOther)
 		return
 	}
-	s.auth.SetCookie(w, recoverCodeCookie, "", -1)
+	s.auth.SetCookie(w, vbase.RecoverCodeCookie, "", -1)
 	need, err := s.auth.SecondFactorRequired(ctx, u.ID)
 	if err == nil && need {
 		var pending uuid.UUID
-		if pending, err = s.auth.BeginSecondFactor(ctx, u, viaEmail, clientIP(r)); err == nil {
+		if pending, err = s.auth.BeginSecondFactor(ctx, u, vbase.ViaEmail, clientIP(r)); err == nil {
 			s.beginSecondFactorPage(w, r, pending)
 			return
 		}
@@ -696,23 +635,17 @@ func (s *Server) grantRecovery(w http.ResponseWriter, r *http.Request, u store.U
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos seguir con la recuperación", err.Error())
 		return
 	}
-	s.auth.SetCookie(w, recoverCookie, grant.String(), 10*time.Minute)
+	s.auth.SetCookie(w, vbase.RecoverCookie, grant.String(), 10*time.Minute)
 	http.Redirect(w, r, "/recuperar/passkey", http.StatusSeeOther)
 }
 
 func (s *Server) grantFrom(r *http.Request) (uuid.UUID, bool) {
-	c, err := r.Cookie(recoverCookie)
+	c, err := r.Cookie(vbase.RecoverCookie)
 	if err != nil {
 		return uuid.Nil, false
 	}
 	id, err := uuid.Parse(c.Value)
 	return id, err == nil
-}
-
-// RecoverPasskeyVM es el último paso de recuperar: la passkey nueva.
-type RecoverPasskeyVM struct {
-	AuthPage
-	Handle string
 }
 
 func (s *Server) recoverPasskeyView(w http.ResponseWriter, r *http.Request) {
@@ -728,7 +661,7 @@ func (s *Server) recoverPasskeyView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, recoverPasskeyPage(RecoverPasskeyVM{AuthPage: AuthPage{Title: "Crea una passkey nueva", Origin: s.origin}, Handle: u.Handle}))
+	s.render(w, r, http.StatusOK, vbase.RecoverPasskeyPage(vbase.RecoverPasskeyVM{AuthPage: vbase.AuthPage{Title: "Crea una passkey nueva", Origin: s.origin}, Handle: u.Handle}))
 }
 
 func (s *Server) recoverPasskeyBegin(w http.ResponseWriter, r *http.Request) {
@@ -764,7 +697,7 @@ func (s *Server) recoverPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 		s.doorError(w, r, err)
 		return
 	}
-	s.auth.SetCookie(w, recoverCookie, "", -1)
+	s.auth.SetCookie(w, vbase.RecoverCookie, "", -1)
 	s.startSession(w, token)
 	s.avisoSet(w, "ok", "Passkey añadida. Quita las que ya no tengas. Si alguien pudo entrar, usa «Asegurar la cuenta», más abajo.")
 	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": "/ajustes/seguridad"})

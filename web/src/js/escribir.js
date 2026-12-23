@@ -99,7 +99,7 @@ function arranca() {
   // Sin captura: con la lista de @ y # abierta, Intro elige de ella y no llega aquí.
   document.addEventListener('keydown', (e) => {
     const t = e.target
-    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.defaultPrevented) return
+    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
     if (!esCampo(t) || t.selectionStart !== t.selectionEnd) return
     const paso = intro(t.value, t.selectionStart)
     if (!paso) return

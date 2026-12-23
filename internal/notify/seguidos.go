@@ -58,12 +58,13 @@ func FollowDigestText(lands, tasks int, lines []FollowLine) (title, body string)
 	return title, strings.TrimRight(b.String(), "\n")
 }
 
-// FollowNews es algo de lo que se sigue que no es trabajo: un proyecto nuevo o un anuncio. De un anuncio no viaja el
-// título: el aviso queda guardado y la discusión se puede ocultar después.
+// FollowNews es algo de lo que se sigue que no es trabajo: un proyecto nuevo, un anuncio o una versión. De un anuncio o de
+// una versión no viaja el título: el aviso queda guardado y lo anunciado se puede ocultar o retirar después.
 type FollowNews struct {
 	Project      string // «Organización / proyecto»
 	Announcement bool   // false: proyecto nuevo
 	Topic        string // el tema seguido por el que sale un proyecto nuevo; vacío: de una organización seguida
+	Version      string // etiqueta de la versión publicada; vacía: no es una versión
 }
 
 // FollowDigestWithNews añade al resumen lo que no es trabajo. title y body son los de FollowDigestText, o vacíos si en la
@@ -72,13 +73,16 @@ func FollowDigestWithNews(title, body string, news []FollowNews) (string, string
 	if len(news) == 0 {
 		return title, body
 	}
-	projects, announcements := 0, 0
+	projects, announcements, releases := 0, 0, 0
 	var b strings.Builder
 	b.WriteString(body)
 	for i, n := range news {
-		if n.Announcement {
+		switch {
+		case n.Version != "":
+			releases++
+		case n.Announcement:
 			announcements++
-		} else {
+		default:
 			projects++
 		}
 		if i >= FollowDigestMaxLines {
@@ -88,6 +92,8 @@ func FollowDigestWithNews(title, body string, news []FollowNews) (string, string
 			b.WriteString("\n")
 		}
 		switch {
+		case n.Version != "":
+			b.WriteString("• Versión " + n.Version + " de " + n.Project)
 		case n.Announcement:
 			b.WriteString("• Anuncio nuevo en " + n.Project)
 		case n.Topic != "":
@@ -107,7 +113,15 @@ func FollowDigestWithNews(title, body string, news []FollowNews) (string, string
 		if announcements > 0 {
 			parts = append(parts, plural(announcements, "anuncio", "anuncios"))
 		}
-		title = "Esta semana, de lo que sigues: " + strings.Join(parts, " y ")
+		if releases > 0 {
+			parts = append(parts, plural(releases, "versión nueva", "versiones nuevas"))
+		}
+		last := len(parts) - 1
+		list := parts[last]
+		if last > 0 {
+			list = strings.Join(parts[:last], ", ") + " y " + list
+		}
+		title = "Esta semana, de lo que sigues: " + list
 	}
 	return title, b.String()
 }

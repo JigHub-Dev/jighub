@@ -11,7 +11,7 @@ import (
 // `jh-hero`, y su ancla sigue ahí.
 func TestTituloRepetidoDelReadme(t *testing.T) {
 	for _, c := range []struct {
-		src    string
+		Src    string `json:"-"`
 		oculto bool
 	}{
 		{"# Jig Hub\n\nTexto.\n", true},
@@ -20,16 +20,16 @@ func TestTituloRepetidoDelReadme(t *testing.T) {
 		{"Antes hay texto.\n\n# jighub\n", false},
 		{"## Instalar\n\n# jighub\n", false},
 	} {
-		doc, err := md.RenderReadme([]byte(c.src), md.HTMLOptions{FileBase: "/e/p/archivo/@1", RawBase: "/e/p/crudo/@1"})
+		doc, err := md.RenderReadme([]byte(c.Src), md.HTMLOptions{FileBase: "/e/p/archivo/@1", RawBase: "/e/p/crudo/@1"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		got := hideRepeatedTitle(doc, "jighub")
 		if strings.Contains(got, `<h2 class="sr"`) != c.oculto {
-			t.Errorf("%q: %s", c.src, got)
+			t.Errorf("%q: %s", c.Src, got)
 		}
 		if c.oculto && !strings.Contains(got, `id="u-jig`) {
-			t.Errorf("%q perdió su ancla: %s", c.src, got)
+			t.Errorf("%q perdió su ancla: %s", c.Src, got)
 		}
 	}
 }

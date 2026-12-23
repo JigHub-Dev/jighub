@@ -130,7 +130,7 @@ type Service struct {
 	CanUserRead func(ctx context.Context, userID, projectID uuid.UUID) bool
 	// QueueAccess dice si una cuenta todavía puede leer el proyecto y si puede trabajar en él; la cola no cuenta como freno a
 	// quien ya no (cola_sin_acceso.go). Nil: todas pueden.
-	QueueAccess func(ctx context.Context, userID, projectID uuid.UUID) (reads, works bool)
+	QueueAccess AccessCheck
 	// MayCloseFrom dice si la cuenta que entra un land puede cerrar issues de `target` (el suyo u otro) (`fixes
 	// otro#12`). Si no, la mención queda como referencia. Nil: cualquier cuenta puede. Un agente sin cuenta nunca cierra fuera
 	// de su proyecto: no llega a preguntarse (mayCloseFrom, link.go). Un error es que no se pudo saber: no se decide nada.

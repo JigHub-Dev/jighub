@@ -21,6 +21,7 @@ var codePages = map[string]bool{
 	"GET /buscar/usos":                                  true,
 	"GET /buscar/definicion":                            true,
 	"GET /buscar/afectados":                             true,
+	"GET /buscar/simbolos":                              true,
 	"GET /{org}/{proj}/buscar":                          true,
 	"GET /{org}/{proj}/por-hacer":                       true,
 	"GET /{org}/{proj}/hablan/{path...}":                true,

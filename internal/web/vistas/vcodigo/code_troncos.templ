@@ -1,0 +1,116 @@
+package vcodigo
+
+import (
+	"strconv"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// troncoAviso dice, arriba de una página de Código, Tronco o Historia, que se mira un tronco distinto de principal y qué cosas no
+// valen ahí. No pinta nada en principal.
+templ troncoAviso(t *vbase.TroncoVM) {
+	if t != nil {
+		<aside class="tronco-aviso" aria-label={ "Tronco que se está mirando: " + t.Name }>
+			@ui.Icon("tronco")
+			<div class="tronco-aviso-cuerpo">
+				<p class="tronco-aviso-datos">
+					<strong>Miras el tronco <span class="mono">{ t.Name }</span></strong>
+					<span>punta <span class="mono">{ "@" + strconv.FormatUint(t.Tip, 10) }</span></span>
+					if t.Green > 0 {
+						<span>verde <span class="mono">{ "@" + strconv.FormatUint(t.Green, 10) }</span></span>
+					}
+					if t.Origin != "" {
+						<span>nació de <span class="mono">{ t.Origin }</span></span>
+					}
+					if t.Closed {
+						<span>cerrado, solo lectura</span>
+					}
+				</p>
+				if t.Purpose != "" {
+					<p class="tronco-aviso-nota">{ t.Purpose }</p>
+				}
+				<p class="tronco-aviso-nota">
+					La edición solo cubre principal.
+					<a href={ templ.SafeURL(t.Principal + "/simbolos?tronco=" + EscQuery(t.Name)) }>Símbolos de este tronco</a>
+					·
+					<a href={ templ.SafeURL(t.SummaryRef) }>Resumen, marcadores e injertos</a>
+					·
+					<a href={ templ.SafeURL(t.Principal + "/buscar?modo=texto&tronco=" + EscQuery(t.Name)) }>Buscar texto en este tronco</a>
+				</p>
+			</div>
+		</aside>
+	}
+}
+
+// soloPrincipalAviso dice que se llegó desde otro tronco a algo que solo cubre principal. No pinta nada si name es "".
+templ soloPrincipalAviso(name, que, base string, tx uint64) {
+	if name != "" {
+		<aside class="tronco-aviso" aria-label={ que + " solo cubre principal" }>
+			@ui.Icon("tronco")
+			<div class="tronco-aviso-cuerpo">
+				<p><strong>{ que } solo cubre principal</strong></p>
+				<p>
+					Pediste el tronco <span class="mono">{ name }</span>: esto es <span class="mono">{ "principal@" + strconv.FormatUint(tx, 10) }</span>.
+					<a href={ templ.SafeURL(base + "/arbol/" + vbase.TipSeg(name)) }>Volver al código de { name }</a>
+				</p>
+			</div>
+		</aside>
+	}
+}
+
+// trunkLogPageView es la página Tronco de un tronco distinto de principal: sus cambios, leídos de jig.
+templ TrunkLogPageView(vm TrunkLogVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Tronco <span class="mono">{ vm.Proj.Trunk }</span></h1>
+					<p>
+						Los cambios de este tronco, del más nuevo al más viejo. La marca de cada fila dice dónde está respecto al verde del tronco.
+					</p>
+				</div>
+				<div class="pagina-acciones">
+					@TrunkSelector(vm.Proj.Base(), vm.Proj.Trunk, "tronco", "")
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Código", Href: vm.Proj.Base() + "/arbol/" + vbase.TipSeg(vm.Proj.Trunk), Icon: "code"})
+				</div>
+			</header>
+			@troncoAviso(vm.Tronco)
+			if vm.Note != "" {
+				<p class="prop-aviso">
+					@ui.Icon("info")
+					<span>{ vm.Note }</span>
+				</p>
+			}
+			<form class="filtros" method="get" action={ templ.SafeURL(vm.Proj.Base() + "/tronco") } role="search" aria-label="Filtrar los cambios del tronco">
+				<input type="hidden" name="tronco" value={ vm.Proj.Trunk }/>
+				<div class="filtros-fila">
+					@ui.TextInput(ui.FieldProps{ID: "t-agente", Name: "agente", Label: "Agente", Value: vm.Agent, Autocomplete: "off"})
+					@ui.TextInput(ui.FieldProps{ID: "t-tarea", Name: "tarea", Label: "Tarea", Value: vm.Task, Autocomplete: "off"})
+					@ui.TextInput(ui.FieldProps{ID: "t-ruta", Name: "ruta", Label: "Archivo", Value: vm.Path, Autocomplete: "off"})
+				</div>
+				<div class="filtros-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Filtrar", Type: "submit"})
+					if vm.Filtered() {
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Quitar filtros", Href: vm.Proj.TroncoHref(0)})
+					}
+				</div>
+			</form>
+			if len(vm.Rows) == 0 && vm.Filtered() {
+				@ui.EmptyState("Ningún cambio con esos filtros", "El agente se escribe entero; el archivo, con su ruta tal cual.", nil)
+			} else if len(vm.Rows) == 0 {
+				@ui.EmptyState("Este tronco todavía no tiene cambios", "Nació de su origen y nadie ha entrado nada.", nil)
+			} else {
+				<ol class="via" aria-label={ "Cambios de " + vm.Proj.Trunk }>
+					for _, r := range vm.logRows() {
+						@ui.TrunkRow(r)
+					}
+				</ol>
+			}
+			if vm.NextTo > 0 {
+				<div class="mas-viejos">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Cambios más antiguos", Href: vm.moreHref(), Icon: "arrow-down"})
+				</div>
+			}
+		</div>
+	}
+}

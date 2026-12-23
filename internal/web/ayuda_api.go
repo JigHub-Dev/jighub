@@ -1,11 +1,14 @@
 package web
 
-import "jighub/internal/api"
+import (
+	"jighub/internal/api"
+	"jighub/internal/web/vistas/vcomunidad"
+)
 
 // helpSource da la ayuda de la instalación a la API (y con ella a MCP y a la terminal): la misma que se ve en /ayuda, con lo
 // apagado ya quitado.
-func helpSource(current func() *Help) api.HelpSource {
-	doc := func(p *HelpPage) api.HelpDoc {
+func helpSource(current func() *vcomunidad.Help) api.HelpSource {
+	doc := func(p *vcomunidad.HelpPage) api.HelpDoc {
 		return api.HelpDoc{Page: p.Slug, Title: p.Title, Summary: p.Summary, Group: p.Group}
 	}
 	return api.HelpSource{
@@ -31,7 +34,7 @@ func helpSource(current func() *Help) api.HelpSource {
 				return api.HelpDoc{}, false
 			}
 			d := doc(p)
-			d.Body = p.src
+			d.Body = p.Src
 			return d, true
 		},
 		Section: func(name, anchor string) (api.HelpDoc, bool) {
@@ -39,7 +42,7 @@ func helpSource(current func() *Help) api.HelpSource {
 			if !ok {
 				return api.HelpDoc{}, false
 			}
-			title, body, ok := p.section(anchor)
+			title, body, ok := p.Section(anchor)
 			if !ok {
 				return api.HelpDoc{}, false
 			}

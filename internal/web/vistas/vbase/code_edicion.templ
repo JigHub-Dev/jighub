@@ -1,0 +1,9 @@
+package vbase
+
+templ DiffView(lines []DiffLine, label string) {
+	<div class="ed-diff" role="group" aria-label={ label } tabindex="0">
+		for _, l := range lines {
+			<span class={ l.Class() }>{ l.Sign() + l.Text }</span>
+		}
+	</div>
+}

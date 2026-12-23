@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // motivoLinea es el cambio que escribió una línea o, en una línea añadida por una propuesta (que aún no tiene @N), la propuesta.
@@ -46,7 +48,7 @@ func (s *Server) motiveQuery(w http.ResponseWriter, r *http.Request) (rel string
 }
 
 // changeLineMotive es motivo.json de un @N: con lado=nuevo la línea es suya y con lado=viejo se pregunta a `blame` en el padre.
-func (s *Server) changeLineMotive(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) changeLineMotive(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	tx, ok := parseTx(r)
 	if !ok {
 		s.notFound(w, r)
@@ -57,7 +59,7 @@ func (s *Server) changeLineMotive(w http.ResponseWriter, r *http.Request, ref Pr
 		return
 	}
 	ctx, p := r.Context(), ref.Project
-	show, err := memo(s.cache, fmt.Sprintf("show:%s:%d", jigKey(p), tx), forever, func() (jigd.Show, error) {
+	show, err := memo(s.cache, fmt.Sprintf("show:%s:%d", s.llave(ctx, p), tx), forever, func() (jigd.Show, error) {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second) // otra petición puede esperar esta respuesta
 		defer cancel()
 		return s.jd.Show(cctx, p.JigdProject, tx)
@@ -80,7 +82,7 @@ func (s *Server) changeLineMotive(w http.ResponseWriter, r *http.Request, ref Pr
 }
 
 // compareLineMotive es motivo.json de /diff-rango/{range}: las líneas añadidas se preguntan a `blame` en @B y las demás, en @A.
-func (s *Server) compareLineMotive(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) compareLineMotive(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	trunk, a, b, ok := parseRangeT(r.PathValue("range"))
 	if !ok || a > b {
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rango inválido"})
@@ -113,7 +115,7 @@ func (s *Server) compareLineMotive(w http.ResponseWriter, r *http.Request, ref P
 // propLineMotive es motivo.json de una propuesta, para la versión `v`, la que pintó la página: con otra no se dice nada, porque
 // las líneas pueden ser otras. Una línea añadida aún no tiene @N: es de la propuesta. Las demás son de `blame` en la base de la
 // versión, y solo si el archivo de allí es el que se comparó (su huella guardada).
-func (s *Server) propLineMotive(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) propLineMotive(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return
@@ -155,7 +157,7 @@ func (s *Server) propLineMotive(w http.ResponseWriter, r *http.Request, ref Proj
 
 // motiveAt responde quién escribió la línea de rel según `blame` en @tx, del tronco del contexto. Con tx=0 no hay respuesta (y
 // `blame` en @0 sería la punta). Los cambios de solo formato que lista el proyecto se saltan, como en la vista de archivo.
-func (s *Server) motiveAt(ctx context.Context, w http.ResponseWriter, ref ProjectRef, rel string, line int, tx uint64, cache string, each bool) {
+func (s *Server) motiveAt(ctx context.Context, w http.ResponseWriter, ref vbase.ProjectRef, rel string, line int, tx uint64, cache string, each bool) {
 	if tx == 0 {
 		s.noMotive(w)
 		return
@@ -184,7 +186,7 @@ func (s *Server) motiveAt(ctx context.Context, w http.ResponseWriter, ref Projec
 }
 
 func (s *Server) writeMotive(w http.ResponseWriter, out motivoLinea, cache string) {
-	out.Agent = ui.NombreVisible(out.Agent)
+	out.Agent, out.Motive = ui.NombreVisible(out.Agent), mensaje.Titulo(out.Motive)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", cache)
 	_ = json.NewEncoder(w).Encode(out)

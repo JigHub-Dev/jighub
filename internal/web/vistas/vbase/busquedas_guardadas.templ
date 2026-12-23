@@ -1,0 +1,43 @@
+package vbase
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+templ SavedSearchesView(vm SavedSearchesVMV) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Búsquedas guardadas</h1>
+					<p>Cuando una encuentra algo nuevo en un proyecto que puedes ver, te llega a «Para mirar», y a tu correo según tus ajustes. Hasta { strconv.Itoa(vm.Max) }.</p>
+				</div>
+			</header>
+			if len(vm.Rows) == 0 {
+				<p class="mut">No tienes ninguna. Busca en <a href="/buscar/codigo">Buscar código</a> y pulsa «Avisarme si aparece algo nuevo».</p>
+			} else {
+				<ul>
+					for _, x := range vm.Rows {
+						<li>
+							<form method="post" action={ templ.SafeURL("/ajustes/busquedas/" + x.ID + "/borrar") }>
+								if x.Href != "" {
+									<a class="mono" href={ templ.SafeURL(x.Href) }>{ x.Title }</a>
+								} else {
+									<span class="mono">{ x.Title }</span>
+								}
+								<span class="mut">{ x.Note }</span>
+								<a href={ templ.SafeURL("/ajustes/busquedas/" + x.ID) } aria-label={ "Evolución de la búsqueda " + x.Title }>Evolución</a>
+								<button class="btn btn-pequeno" type="submit" aria-label={ "Quitar la búsqueda " + x.Title }>Quitar</button>
+							</form>
+							if x.Warning != "" {
+								<p><strong>Atención.</strong> { x.Warning }</p>
+							}
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}

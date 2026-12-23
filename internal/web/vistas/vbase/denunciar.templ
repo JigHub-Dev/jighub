@@ -1,0 +1,10 @@
+package vbase
+
+import (
+	"jighub/internal/web/ui"
+)
+
+// reportLink es el acceso a /reportar desde la página que se está mirando.
+templ ReportLink(path string) {
+	<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(ReportHref(path)) }>@ui.Icon("flag")<span>Reportar</span></a>
+}

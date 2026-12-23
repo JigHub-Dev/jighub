@@ -16,13 +16,13 @@
 /* ---------- barra de @N ---------- */
 .ref-ir { display: inline-flex; align-items: center; gap: var(--e2) }
 .entrada.ref-campo { width: 8ch; min-width: 8ch; height: 32px; font: 500 var(--t-cuerpo)/1.4 var(--f-codigo); text-align: center; padding: 0 var(--e2) }
+.entrada.ref-campo[name$='tronco'] { width: 13ch } /* «principal» entero */
 .entrada.ref-ir-campo { width: 17ch; min-width: 17ch }
 
 /* ---------- explorador ---------- */
 .ultimo { display: inline-flex; align-items: center; gap: var(--e3); min-width: 0; flex: 1 1 24rem; color: var(--texto-2) }
 .ultimo-motivo { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto) }
 .ultimo time { color: var(--texto-3); white-space: nowrap }
-@media (max-width: 700px) { .pagina-acciones { flex-wrap: wrap } }
 
 /* ---------- portada y carpetas ----------
  * Dos filas sobre la lista: el proyecto (nombre, visibilidad y lo social) y la barra del código (selector, estado y acciones), que
@@ -35,6 +35,7 @@
 .cod-vis { flex: none; padding: 2px var(--e2); border: 1px solid var(--borde-fuerte); border-radius: var(--r-pildora); color: var(--texto-3); font-size: var(--t-micro); font-weight: 500 }
 .cod-desc, .cod-origen { grid-column: 1 / -1; color: var(--texto-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .cod-origen { display: flex; align-items: center; gap: var(--e2); font-size: var(--t-pequeno) }
+@media (max-width: 640px) { .cod-desc { white-space: normal; overflow-wrap: anywhere } }
 .cod-origen a { color: var(--accion-texto) }
 .cod-aldia { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3); font-size: var(--t-pequeno); color: var(--texto-2) }
 .traer-lista { list-style: none; margin: 0 0 var(--e3); padding: 0 }
@@ -106,6 +107,8 @@
   .cod-barra > .btn, .cod-barra .sel-boton, .cod-barra .cod-acciones .btn { height: 40px }
   .cod-barra .cod-acciones { order: 1 }
   .cod-barra .cod-estado, .cod-barra .cod-ruta { order: 2; flex-basis: 100% }
+  .cod-ruta { flex-wrap: nowrap } /* el botón de copiar no baja a una fila propia */
+  .cod-ruta > nav { flex: 1; min-width: 0 }
   .cod-salud { min-height: 24px }
   .cod-acciones .menu-descarga summary span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
   .cod-lista .archivo-fila { min-height: 44px }
@@ -128,6 +131,20 @@
 .caja-archivo { margin-top: var(--e3) }
 .barra-archivo { display: flex; align-items: center; justify-content: space-between; gap: var(--e2) var(--e4); flex-wrap: wrap; min-height: 44px; padding: var(--e1) var(--e3); border-bottom: 1px solid var(--borde); background: var(--sup-panel-2) }
 .barra-izq, .barra-der { display: flex; align-items: center; gap: var(--e1) var(--e3); flex-wrap: wrap }
+/* Teléfono: las acciones del archivo son una sola fila que se desliza, para que el código se vea al abrir. Los menús se anclan a
+   la barra entera (no a su botón) para que la fila no los recorte; el hueco del final deja ver el último sin desvanecer. */
+@media (max-width: 700px) {
+  .autor-franja { margin-top: 0; padding-block: var(--e2) }
+  .aviso-autoria { padding-block: var(--e1) }
+  .barra-archivo { position: relative }
+  .barra-der { flex: 1 0 100%; min-width: 0; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; padding: 3px var(--e6) 3px 0; scroll-padding-inline-end: var(--e6); mask-image: linear-gradient(to right, #000 calc(100% - var(--e6)), transparent) }
+  .barra-der:has(details[open]) { mask-image: none }
+  .barra-der > * { flex: none }
+  .barra-der > :is([data-copiar-lineas], [data-historia-lineas], [data-issue-lineas]) { order: -1 } /* salen al elegir líneas: a la vista */
+  .barra-der > [data-ancho-conmutar] { display: none } /* en un teléfono no hay ancho que quitar */
+  .barra-der .menu-mas { position: static }
+  .barra-der .menu-mas-cuerpo { left: var(--e3); right: var(--e3); min-width: 0; max-width: none }
+}
 /* Con poco ancho (árbol abierto, móvil), las utilidades secundarias quedan en icono; el nombre sigue para el lector y en el `title`. */
 .caja-archivo { container-type: inline-size }
 @container (max-width: 1100px) {
@@ -175,6 +192,7 @@
 @media (max-width: 700px) { .prosa-marco { padding: var(--e4) } }
 .comparar-ficha { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2) var(--e3); margin: var(--e4) 0 var(--e5); color: var(--texto-2); font-size: var(--t-cuerpo) }
 .comparar-ficha .i { color: var(--texto-3) }
+@media (max-width: 700px) { .comparar-ficha { margin-block: var(--e2) var(--e3) } }
 
 /* ---------- código: filas fijas de 24 px, en trozos de 100 líneas que el navegador omite mientras no se ven ---------- */
 .codigo { overflow: auto; max-height: 74vh; font: 400 var(--t-codigo)/24px var(--f-codigo); tab-size: 4; background: var(--sup-panel) }

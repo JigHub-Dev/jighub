@@ -1,0 +1,389 @@
+package migrate
+
+// Traer discusiones de un archivo: la carpeta `discusiones/` de la exportación de un proyecto (docs/diseno/exportar-proyecto.md),
+// que es JSON abierto y la puede escribir cualquiera. Entran como las de una migración: el autor queda como texto, sin cuenta,
+// y no hay avisos, menciones ni webhooks. Nada del zip se escribe en disco.
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"jighub/internal/community"
+	"jighub/internal/issueimport"
+	"jighub/internal/store"
+	"jighub/internal/tope"
+	"jighub/internal/wiki"
+)
+
+// DiscussionZipMax es lo más que pesa el zip que se sube.
+const DiscussionZipMax = 16 << 20
+
+const (
+	discZipRecords  = 12000    // entradas del índice
+	discZipIndex    = 4 << 20  // lo que ocupa el índice
+	discZipDoc      = 64 << 10 // un discusion.json
+	discZipThread   = 4 << 20  // un comentarios.jsonl
+	discZipTotal    = 96 << 20 // lo que suman descomprimidos
+	discZipComments = 1000     // comentarios de una discusión
+	discZipNamed    = 20       // discusiones que no entraron y se nombran
+
+	// ProviderFile marca lo que no viene de un origen con nombre sino de un archivo subido.
+	ProviderFile = "archivo"
+)
+
+// DiscussionZipResult es lo que pasó al traer el archivo.
+type DiscussionZipResult struct {
+	Created, Existing int
+	Comments          int // comentarios y respuestas nuevos
+	Hidden            int // ocultos o borrados en el origen: no vienen
+	Skipped           []wiki.ImportSkipped
+	More              int // las que no entraron y no se nombran
+}
+
+func (r *DiscussionZipResult) skip(title, why string) {
+	if len(r.Skipped) >= discZipNamed {
+		r.More++
+		return
+	}
+	r.Skipped = append(r.Skipped, wiki.ImportSkipped{Title: plainLine(title, maxDiscussionTitle), Why: why})
+}
+
+var discZipImports = tope.New(2, 1, 2*time.Second) // cada archivo se tiene entero en memoria
+
+type zipDiscussion struct {
+	Number    int       `json:"numero"`
+	Title     string    `json:"titulo"`
+	Category  string    `json:"categoria"`
+	State     string    `json:"estado"`
+	Author    string    `json:"autor"`
+	Locked    bool      `json:"bloqueada"`
+	Answer    string    `json:"respuesta"`
+	Labels    []string  `json:"etiquetas"`
+	CreatedAt time.Time `json:"creada"`
+	Poll      []struct {
+		Option string `json:"opcion"`
+		Votes  int    `json:"votos"`
+	} `json:"encuesta"`
+}
+
+type zipComment struct {
+	ID        string    `json:"id"`
+	Role      string    `json:"papel"`
+	Thread    string    `json:"hilo"`
+	Author    string    `json:"autor"`
+	Body      string    `json:"texto"`
+	CreatedAt time.Time `json:"creado"`
+	Deleted   bool      `json:"borrado"`
+	Hidden    bool      `json:"oculto"`
+}
+
+type zipCategory struct {
+	Slug        string `json:"ruta"`
+	Name        string `json:"nombre"`
+	Description string `json:"descripcion"`
+	Kind        string `json:"tipo"`
+}
+
+// zipThread es una discusión leída del archivo, lista para guardar.
+type zipThread struct {
+	d Discussion
+	t DiscussionThread
+}
+
+type discussionArchive struct {
+	files      map[string]*zip.File
+	prefix     string // lo que va delante de «discusiones/»
+	numbers    []int
+	categories map[string]zipCategory
+	read       int64 // lo descomprimido hasta ahora
+}
+
+func discussionZipRefused(msg string) error {
+	return &wiki.Error{Status: http.StatusUnprocessableEntity, Msg: msg + " No se trajo nada."}
+}
+
+// readDiscussionArchive abre y comprueba el zip y dice qué discusiones lleva.
+func readDiscussionArchive(r io.ReaderAt, size int64) (*discussionArchive, error) {
+	if size > DiscussionZipMax {
+		return nil, &wiki.Error{Status: http.StatusRequestEntityTooLarge,
+			Msg: "El zip pasa de " + strconv.Itoa(DiscussionZipMax>>20) + " MiB. Sube solo la carpeta «discusiones» de la exportación, o en varias partes: lo que ya esté no se duplica."}
+	}
+	if err := checkZipEndMax(r, size, discZipRecords, discZipIndex); err != nil {
+		return nil, err
+	}
+	zr, err := zip.NewReader(r, size)
+	if err != nil {
+		return nil, discussionZipRefused("Eso no es un zip, o está dañado.")
+	}
+	a := &discussionArchive{files: map[string]*zip.File{}, categories: map[string]zipCategory{}}
+	found := false
+	for _, f := range zr.File {
+		if !safeZipName(f.Name) {
+			return nil, discussionZipRefused("El zip lleva una ruta que se sale de su sitio.")
+		}
+		if strings.HasSuffix(f.Name, "/") || hiddenZipName(f.Name) {
+			continue
+		}
+		a.files[f.Name] = f
+		prefix, n, ok := discussionEntry(f.Name)
+		if !ok {
+			continue
+		}
+		if found && prefix != a.prefix {
+			return nil, discussionZipRefused("El zip lleva más de una carpeta «discusiones». Sube una cada vez.")
+		}
+		a.prefix, found = prefix, true
+		a.numbers = append(a.numbers, n)
+	}
+	if !found {
+		return nil, discussionZipRefused("El zip no lleva ninguna discusión: hace falta la carpeta «discusiones» de la exportación de un proyecto.")
+	}
+	if len(a.numbers) > maxDiscussions {
+		return nil, discussionZipRefused("El zip lleva más de " + strconv.Itoa(maxDiscussions) + " discusiones.")
+	}
+	slices.Sort(a.numbers)
+	a.numbers = slices.Compact(a.numbers)
+	data, err := a.file("discusiones/categorias.json", discZipDoc)
+	if errors.Is(err, errDiscussionEntryBig) {
+		return nil, discussionZipRefused("«discusiones/categorias.json» pasa del tope de tamaño.")
+	} else if err != nil {
+		return nil, err
+	}
+	if data != nil {
+		var list []zipCategory
+		if json.Unmarshal(data, &list) != nil {
+			return nil, discussionZipRefused("«discusiones/categorias.json» no se puede leer.")
+		}
+		for _, c := range list {
+			a.categories[c.Slug] = c
+		}
+	}
+	return a, nil
+}
+
+// discussionEntry reconoce «…/discusiones/N/discusion.json».
+func discussionEntry(name string) (prefix string, number int, ok bool) {
+	rest, ok := strings.CutSuffix(name, "/discusion.json")
+	if !ok {
+		return "", 0, false
+	}
+	at := strings.LastIndex(rest, "/")
+	if at < 0 {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(rest[at+1:])
+	if err != nil || n < 1 || n > 1<<30 {
+		return "", 0, false
+	}
+	prefix, ok = strings.CutSuffix(rest[:at], "discusiones")
+	if !ok || prefix != "" && !strings.HasSuffix(prefix, "/") {
+		return "", 0, false
+	}
+	return prefix, n, true
+}
+
+var errDiscussionEntryBig = errors.New("pasa del tope de tamaño")
+
+// file lee una entrada; nil sin error si no está.
+func (a *discussionArchive) file(name string, max int) ([]byte, error) {
+	f := a.files[a.prefix+name]
+	if f == nil {
+		return nil, nil
+	}
+	data, err := readZipFile(f, max)
+	if err != nil {
+		return nil, discussionZipRefused("Eso no es un zip, o está dañado.")
+	}
+	if a.read += int64(len(data)); a.read > discZipTotal {
+		return nil, discussionZipRefused("El zip ocupa demasiado descomprimido.")
+	}
+	if len(data) > max {
+		return nil, errDiscussionEntryBig
+	}
+	return data, nil
+}
+
+// thread lee la discusión n y su conversación.
+func (a *discussionArchive) thread(n int, now time.Time) (zipThread, error) {
+	var out zipThread
+	dir := "discusiones/" + strconv.Itoa(n) + "/"
+	data, err := a.file(dir+"discusion.json", discZipDoc)
+	if err != nil {
+		return out, err
+	}
+	var doc zipDiscussion
+	if json.Unmarshal(data, &doc) != nil || doc.Number != n {
+		return out, errors.New("discusion.json no se puede leer o su número no es el de su carpeta")
+	}
+	past := func(t time.Time) time.Time {
+		if t.IsZero() || t.After(now) || t.Year() < 1970 {
+			return now
+		}
+		return t.UTC().Truncate(time.Microsecond)
+	}
+	cat := a.categories[doc.Category]
+	if cat.Name == "" {
+		cat.Name = doc.Category
+	}
+	d := Discussion{Number: n, Title: doc.Title, Author: doc.Author, Closed: doc.State == "cerrada", Locked: doc.Locked,
+		Labels: doc.Labels, CreatedAt: past(doc.CreatedAt),
+		Category: DiscussionCategory{Slug: doc.Category, Name: cat.Name, Description: cat.Description, Answerable: cat.Kind == community.CatQuestion, Kind: cat.Kind}}
+	if len(d.Labels) > 20 {
+		d.Labels = d.Labels[:20]
+	}
+	if len(doc.Poll) > 0 {
+		p := &DiscussionPoll{Question: doc.Title}
+		for _, o := range doc.Poll[:min(len(doc.Poll), 20)] {
+			votes := min(max(o.Votes, 0), 1<<30)
+			p.Votes += votes
+			p.Options = append(p.Options, DiscussionPollOption{Text: o.Option, Votes: votes})
+		}
+		d.Poll = p
+	}
+
+	data, err = a.file(dir+"comentarios.jsonl", discZipThread)
+	if err != nil {
+		return out, err
+	}
+	var comments []zipComment
+	dec := json.NewDecoder(bytes.NewReader(data))
+	for {
+		var c zipComment
+		if err := dec.Decode(&c); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return out, errors.New("comentarios.jsonl no se puede leer")
+		}
+		if c.Role == "description" {
+			if !c.Hidden && !c.Deleted {
+				d.Body = c.Body
+			}
+			continue
+		}
+		if c.Role != "comment" {
+			continue
+		}
+		if len(comments) == discZipComments {
+			out.t.Cut = true
+			break
+		}
+		comments = append(comments, c)
+	}
+	slices.SortStableFunc(comments, func(x, y zipComment) int { return x.CreatedAt.Compare(y.CreatedAt) })
+	// Un solo nivel de hilos: la respuesta a una respuesta cuelga de la raíz.
+	roots := map[string]string{}
+	for _, c := range comments {
+		if c.ID == "" || len(c.ID) > 100 || strings.ContainsRune(c.ID, 0) {
+			continue
+		}
+		root := ""
+		if c.Thread != "" {
+			if r, ok := roots[c.Thread]; ok && r != "" {
+				root = r
+			} else {
+				root = c.Thread
+			}
+		}
+		roots[c.ID] = root
+		if c.Hidden || c.Deleted {
+			out.t.Hidden++
+			continue
+		}
+		out.t.Comments = append(out.t.Comments, DiscussionComment{ID: c.ID, ReplyTo: root, Author: c.Author, Body: c.Body,
+			Answer: c.ID == doc.Answer && root == "" && d.Category.Answerable, CreatedAt: past(c.CreatedAt)})
+	}
+	d.Comments = len(out.t.Comments)
+	out.d = d
+	return out, nil
+}
+
+// ImportDiscussionsZip trae a p las discusiones del zip de size bytes. by es quien lo pide. Quien llama ya comprobó que puede:
+// mantener el proyecto. Devuelve lo hecho también cuando falla a medias; repetirlo no duplica.
+func ImportDiscussionsZip(ctx context.Context, pool *pgxpool.Pool, p store.Project, by string, r io.ReaderAt, size int64) (DiscussionZipResult, error) {
+	var res DiscussionZipResult
+	if !p.DiscussionsOn || p.DiscussionsReadOnly {
+		return res, &wiki.Error{Status: http.StatusConflict, Msg: "Este proyecto tiene las discusiones apagadas o en solo lectura: enciéndelas en Ajustes, Secciones."}
+	}
+	release, ok := discZipImports.Acquire(ctx)
+	if !ok {
+		return res, wiki.ErrImportBusy
+	}
+	defer release()
+	a, err := readDiscussionArchive(r, size)
+	if err != nil {
+		return res, err
+	}
+	q := store.New(pool)
+	run := &runner{s: &Service{Pool: pool, Q: q}, proj: p, by: by, m: store.Migration{ID: uuid.New(), Provider: ProviderFile}}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	for _, n := range a.numbers {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		name := "#" + strconv.Itoa(n)
+		th, err := a.thread(n, now)
+		var refused *wiki.Error
+		switch {
+		case errors.As(err, &refused):
+			return res, err
+		case err != nil:
+			res.skip(name, err.Error())
+			continue
+		}
+		if t := strings.TrimSpace(th.d.Title); t != "" {
+			name = t
+		}
+		// Sacada de este mismo proyecto: ya está, con el mismo número, fecha y título.
+		have, err := q.GetDiscussion(ctx, store.GetDiscussionParams{ProjectID: p.ID, Number: int32(n)})
+		if err != nil && !isNoRows(err) {
+			return res, err
+		}
+		if err == nil && have.CreatedAt.Time.Equal(th.d.CreatedAt) && have.Title == discussionTitle(th.d) {
+			res.Existing++
+			continue
+		}
+		body, _, err := run.discussionBody(ctx, th.d)
+		if err != nil {
+			res.skip(name, "su texto no se puede leer")
+			continue
+		}
+		texts, _, err := run.discussionTexts(th.t.Comments)
+		if err != nil {
+			res.skip(name, "un comentario no se puede leer")
+			continue
+		}
+		// La fecha de creación la distingue de la del mismo número de otro proyecto.
+		run.m.Source = ProviderFile + ":" + strconv.FormatInt(th.d.CreatedAt.UnixMicro(), 10)
+		// «public»: el archivo lo sube quien mantiene el proyecto y decide dónde se ve, como el zip de una wiki.
+		got, err := run.writeDiscussion(ctx, th.d, th.t, "public", body, texts)
+		switch {
+		case errors.Is(err, errDiscussionsOff):
+			return res, &wiki.Error{Status: http.StatusConflict, Msg: "Las discusiones del proyecto se apagaron o pasaron a solo lectura a mitad."}
+		case errors.Is(err, issueimport.ErrLimit):
+			res.skip(name, "un proyecto admite hasta "+strconv.Itoa(maxDiscussions)+" discusiones")
+			continue
+		case err != nil:
+			return res, err
+		}
+		if got.created {
+			res.Created++
+		} else {
+			res.Existing++
+		}
+		res.Comments += got.added
+		res.Hidden += th.t.Hidden
+	}
+	return res, nil
+}

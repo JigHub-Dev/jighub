@@ -1,0 +1,256 @@
+package vcomunidad
+
+import (
+	"strings"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
+)
+
+func whoKindLabel(kind string) string {
+	switch kind {
+	case "agent":
+		return "Agente"
+	case "org":
+		return "Organización"
+	}
+	return "Persona"
+}
+
+templ peopleList(people []vbase.PersonRef, empty string) {
+	if len(people) == 0 {
+		<p class="mut">{ empty }</p>
+	} else {
+		<ul class="filas" role="list">
+			for _, p := range people {
+				<li class="fila">
+					<div class="fila-id">
+						@ui.AvatarCuenta(p.Handle, p.Kind == "agent")
+						<div>
+							<b><a href={ templ.SafeURL(p.Href) }>{ p.DisplayName }</a></b>
+							<small>
+								if p.Kind == "org" {
+									{ p.Handle } · organización
+								} else if p.Kind == "agent" {
+									{ "@" + p.Handle } ·
+									@ui.AgenteDe(p.Handle)
+								} else {
+									{ "@" + p.Handle } · { whoKindLabel(p.Kind) }
+								}
+								if p.Note != "" {
+									· { p.Note }
+								}
+							</small>
+							if !p.Status.Empty() {
+								<small class="persona-estado">@statusLine(p.Status)</small>
+							}
+						</div>
+					</div>
+				</li>
+			}
+		</ul>
+	}
+}
+
+// orgWithoutProjects es la portada de una organización pública que todavía no publicó nada.
+templ orgWithoutProjects(vm vbase.OrgProfileVM) {
+	if vbase.CodeClosed(ctx) {
+		@ui.EmptyState("Todavía no hay proyectos públicos", vbase.ClosedPhrase, nil)
+	} else if vm.NewProjectHref != "" {
+		@ui.EmptyState("Todavía no hay proyectos públicos", "La página ya la ve cualquiera. Los proyectos públicos de "+vm.Org.Name+" aparecerán aquí.", ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Crear un proyecto", Href: vm.NewProjectHref, Icon: "plus"}))
+	} else {
+		@ui.EmptyState("Todavía no hay proyectos públicos", vm.Org.Name+" es una organización pública que aún no ha publicado ningún proyecto.", nil)
+	}
+}
+
+templ OrgProfilePage(vm vbase.OrgProfileVM) {
+	@ui.Shell(vbase.WithFeed(vbase.ShellProps(ctx, vm.Page, ""), vm.FeedHref, "Actividad pública de "+vm.Org.Name)) {
+		<div class="pagina pagina-perfil">
+			<div class="perfil">
+				<header class="perfil-quien">
+					@vbase.OrgFace(vm.Org.Name, vm.Image)
+					<div class="perfil-nombre">
+						<h1>{ vm.Org.Name }</h1>
+						@vbase.NameMark(vm.Org.Name)
+						<p class="perfil-usuario">
+							<span class="mono">{ vm.Org.Slug }</span>
+							@ui.PillIcon("neutro", "users", "Organización")
+							if vm.Verified != "" {
+								@ui.PillIcon("ok", "shield-check", "Dominio verificado: "+vm.Verified)
+							}
+							if vm.Org.Private {
+								@ui.PillIcon("neutro", "lock", "Privada")
+							}
+						</p>
+					</div>
+					if vm.Org.Description != "" {
+						<p class="perfil-bio">{ vm.Org.Description }</p>
+					}
+					@vbase.OrgActions(vm, true)
+					<p class="perfil-red"><span><b>{ vbase.ItoaC(vm.Followers) }</b> { vbase.Palabra(vm.Followers, "seguidor", "seguidores") }</span></p>
+					@vbase.OrgPageLinks(vm.Org.Website, vm.Links)
+					@vbase.OrgContactLine(vm.Contact)
+					@vbase.OrgTopicChips(vm.Org.Slug, vm.Topics)
+					if len(vm.Languages) > 0 {
+						<p class="mut">Lenguajes: { strings.Join(vm.Languages, ", ") }</p>
+					}
+					@vbase.OrgPreviewLine(vm)
+					@vbase.ScreenHelp("organizacion")
+				</header>
+				<div class="perfil-principal">
+					@profileIntro(vm.Intro)
+					if vm.ForMembers != "" {
+						@vbase.OrgMemberSection(vm.ForMembers)
+					}
+					@vbase.OrgDiscussionsSection(vm.Discussions, vm.AllDiscussions)
+					<section class="seccion" aria-labelledby="op-t">
+						<h2 id="op-t">Proyectos</h2>
+						if vm.Search.On {
+							@vbase.OrgProjectSearch(vm)
+						}
+						if len(vm.Projects) == 0 && vm.Search.Query != "" {
+							<p class="mut">Ningún proyecto coincide con «{ vm.Search.Query }».</p>
+						} else if len(vm.Projects) == 0 && !vm.Org.Private {
+							@orgWithoutProjects(vm)
+						} else {
+							@vbase.ProjectCards(vm.Projects, "Esta organización no tiene proyectos que puedas ver.")
+						}
+						if len(vm.Projects) > 0 {
+							<p><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/resumen") }>Resumen del periodo</a></p>
+							<p><a href={ templ.SafeURL("/para-empezar?organizacion=" + vm.Org.Slug) }>Issues para quien llega</a></p>
+							if vm.IsMember && !vm.Preview {
+								<p><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/comunidad") }>Qué les falta en comunidad a sus proyectos</a></p>
+								<p><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/esperan") }>Lo que espera respuesta en sus proyectos</a></p>
+							}
+							if vm.LoggedIn {
+								<p><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/enjambre") }>Cómo va el enjambre de cada proyecto</a></p>
+							}
+						}
+					</section>
+					if len(vm.Releases) > 0 {
+						@vbase.OrgReleasesSection(vm.Releases, vm.Org)
+					}
+					if len(vm.Lists) > 0 || vm.ListsHref != "" {
+						<section class="seccion" aria-labelledby="ol-t">
+							<h2 id="ol-t">Listas</h2>
+							if len(vm.Lists) > 0 {
+								@listRowsList(vm.Lists)
+							} else {
+								<p class="mut">Agrupa proyectos públicos de la organización en listas que se ven aquí.</p>
+							}
+							if vm.ListsHref != "" {
+								<p><a href={ templ.SafeURL(vm.ListsHref) }>Gestionar las listas</a></p>
+							}
+						</section>
+					}
+					if len(vm.Collections) > 0 {
+						<section class="seccion" aria-labelledby="oc-t">
+							<h2 id="oc-t">Colecciones</h2>
+							@collectionList(vm.Collections)
+						</section>
+					}
+					if len(vm.Members) > 0 || vm.AgentFilter.On || vm.Listing != nil {
+						<section class="seccion" aria-labelledby="om-t">
+							<div class="seccion-cab">
+								<h2 id="om-t">Miembros</h2>
+								if vm.HasAgents || vm.AgentFilter.On {
+									@vbase.AgentFilterChip(vm.AgentFilter)
+								}
+							</div>
+							@peopleList(vm.Members, "Con los agentes ocultos no queda nadie que mostrar.")
+							if vm.Listing != nil {
+								@vbase.OrgListingForm(*vm.Listing)
+							}
+						</section>
+					}
+					if vm.Sponsor != nil {
+						@sponsorBox(vm.Sponsor)
+					}
+				</div>
+			</div>
+		</div>
+	}
+}
+
+templ BlockedPage(vm BlockedVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Bloqueados</h1>
+					<p>Una cuenta bloqueada no puede seguirte y deja de seguirte. Bloquear a una persona bloquea también a todos sus agentes; bloquear a un agente es bloquear a su responsable. Para que alguien no pueda participar en un proyecto, quien lo mantiene lo bloquea en su moderación.</p>
+					@vbase.ScreenHelp("bloqueados")
+				</div>
+			</header>
+			@vbase.SettingsTabs("bloqueados")
+			if len(vm.Rows) == 0 {
+				@ui.EmptyState("No bloqueaste a nadie", "Para bloquear a alguien, abre su perfil y usa el menú de más acciones.", nil)
+			} else {
+				<ul class="filas" role="list">
+					for _, b := range vm.Rows {
+						<li class="fila">
+							<div class="fila-id">
+								@ui.Avatar(b.Handle)
+								<div>
+									<b><a href={ templ.SafeURL("/u/" + b.Handle) }>{ b.Name }</a></b>
+									<small class="datos-linea">
+										<span>{ "@" + b.Handle } · { whoKindLabel(b.Kind) } · bloqueada</span>
+										@ui.TimeEl(b.At)
+									</small>
+								</div>
+							</div>
+							<div class="fila-acciones">
+								<form method="post" action={ templ.SafeURL("/ajustes/bloqueados/" + b.ID + "/quitar") }>
+									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Desbloquear", Small: true, Type: "submit"})
+								</form>
+							</div>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}
+
+templ PresentationPage(vm vbase.PresentationVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de { vm.Ref.Project.Name }</h1>
+					<p>Cómo se presenta el proyecto a quien lo encuentra.</p>
+				</div>
+			</header>
+			@vbase.ProjSettingsTabs(vm.ProjectSettingsVM)
+			<section class="seccion" aria-labelledby="pres-t">
+				<h2 id="pres-t">Presentación</h2>
+				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/presentacion") } novalidate>
+					@ui.TextArea(ui.FieldProps{ID: "p-desc", Name: "descripcion", Label: "Descripción corta", Value: vm.Ref.Project.Description, Optional: true, Rows: 2, Hint: "Una o dos frases, hasta 300 caracteres. Sale en la portada, en el inicio y en las búsquedas."})
+					@ui.TextInput(ui.FieldProps{ID: "p-temas", Name: "temas", Label: "Temas", Value: vm.Topics, Optional: true, Hint: "Separados por comas: letras minúsculas sin acentos, números y guiones; hasta 12. Ejemplo: agentes, control-de-versiones."})
+					@ui.TextInput(ui.FieldProps{ID: "p-web", Name: "web", Label: "Sitio web", Value: vm.Ref.Project.Homepage, Optional: true, Type: "url", Hint: "Empieza por https://."})
+					<fieldset class="opciones">
+						<legend>Quién lo encuentra</legend>
+						<label class="opcion">
+							<input type="checkbox" name="listar" checked?={ vm.Ref.Project.Listed && vm.Public } disabled?={ !vm.Public }/>
+							<span>
+								Aparecer en el inicio
+								<small>
+									if vm.Public {
+										Permite salir en el inicio, en Para empezar y en las colecciones. El inicio ordena por la salud del tronco, no por estrellas. Buscar encuentra los proyectos públicos aunque no lo marques.
+									} else {
+										Hace falta que el proyecto sea público (pestaña General de los ajustes).
+									}
+								</small>
+							</span>
+						</label>
+					</fieldset>
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit"})
+					</div>
+				</form>
+			</section>
+			@vcodigo.CoverSection(vm)
+			@vbase.ProjectNoticeSection(vm)
+		</div>
+	}
+}

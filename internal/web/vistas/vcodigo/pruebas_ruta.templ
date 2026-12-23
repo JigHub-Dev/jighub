@@ -1,0 +1,80 @@
+package vcodigo
+
+import (
+	"strconv"
+
+	"jighub/internal/historiaprueba"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ PathFailuresView(vm PathFailuresVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Pruebas rotas por archivo</h1>
+					<p>Las pruebas que se rompieron en cambios que tocaron un archivo o una carpeta.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Verificación", Icon: "verde", Href: vm.Proj.Base() + "/verificacion"})
+				</div>
+			</header>
+			<form method="get" action={ templ.SafeURL(vm.Proj.Base() + "/verificacion/ruta") } class="form-acciones">
+				<label for="ruta-rotura">Archivo o carpeta</label>
+				<input id="ruta-rotura" class="mono" type="text" name="ruta" value={ vm.Ruta } required/>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Mirar", Type: "submit", Small: true})
+			</form>
+			if vm.Ruta != "" {
+				if !vm.Ready {
+					@ui.Flash("aviso", "El índice de rutas todavía se está armando: vuelve a cargar en unos segundos.")
+				} else if len(vm.Pruebas) == 0 {
+					<p class="mut">
+						if vm.Attributed == 0 {
+							jig no tiene roturas atribuidas a ningún cambio: no hay de qué sacar nada.
+						} else {
+							Ninguna de las { strconv.Itoa(vm.Attributed) } roturas atribuidas que jig entrega es de un cambio que tocara esa ruta.
+						}
+					</p>
+				} else {
+					@ui.Panel(ui.PanelProps{Title: "Pruebas"}) {
+						<ul class="corridas" role="list">
+							for _, t := range vm.Pruebas {
+								<li>
+									<a class="mono reciente-motivo" title={ t.Test } href={ templ.SafeURL(TestHref(vm.Proj.Base(), t.Test)) }>{ t.Test }</a>
+									<span class="mut">{ vbase.Plural(len(t.Cambios), "cambio", "cambios") }</span>
+									<span class="corrida-hora">@ui.TimeEl(t.Ultima)</span>
+								</li>
+							}
+						</ul>
+					}
+					@ui.Panel(ui.PanelProps{Title: "Cambios que tocaron la ruta"}) {
+						<ul class="reversiones" role="list">
+							for _, a := range vm.Cambios {
+								<li class="reversion">
+									<p class="reversion-motivo">
+										<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(a.Tx, 10)) }>{ "@" + strconv.FormatUint(a.Tx, 10) }</a>
+										@ui.Agent(a.Agent)
+										<span>{ a.Motive }</span>
+										@ui.TimeEl(a.At)
+									</p>
+									<p class="reversion-acciones">
+										if a.Revertido {
+											@ui.PillIcon("peligro", "circle-x", "revertido")
+										} else {
+											@ui.PillIcon("aviso", "triangle-alert", "culpable probable")
+										}
+										<span class="mut">{ vbase.Plural(len(a.Tests), "prueba rota", "pruebas rotas") }</span>
+									</p>
+								</li>
+							}
+						</ul>
+					}
+				}
+			}
+			for _, l := range historiaprueba.LimitesDeRuta() {
+				<p class="mut panel-nota">{ l }</p>
+			}
+		</div>
+	}
+}

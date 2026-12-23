@@ -1,7 +1,11 @@
 package web
 
+import (
+	"jighub/internal/web/vistas/vbase"
+)
+
 func init() {
-	auditLabels["board.write"] = "Cambió un tablero"
-	auditLabels["board.published"] = "Hizo público un tablero"
-	auditLabels["board.trash.purge"] = "Eliminó para siempre algo de la papelera de un tablero"
+	vbase.AuditLabels["board.write"] = "Cambió un tablero"
+	vbase.AuditLabels["board.published"] = "Hizo público un tablero"
+	vbase.AuditLabels["board.trash.purge"] = "Eliminó para siempre algo de la papelera de un tablero"
 }

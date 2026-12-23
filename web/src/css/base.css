@@ -15,6 +15,8 @@ h1, h2, h3, h4 { text-wrap: balance }
 p { text-wrap: pretty }
 a { color: inherit }
 button, input, select, textarea { font: inherit; color: inherit }
+/* hidden manda sobre el display de .btn, .campo, .nb-ed y demás. until-found sigue pintándose (codigo.css). */
+[hidden]:not([hidden='until-found']) { display: none !important }
 button { cursor: pointer }
 button:disabled, [aria-disabled='true'] { cursor: not-allowed }
 a[href], summary, label[for], select { cursor: pointer }

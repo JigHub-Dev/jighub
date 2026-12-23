@@ -17,6 +17,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const (
@@ -25,8 +26,8 @@ const (
 )
 
 func init() {
-	auditLabels[audit.OrgAnnouncementSet] = "Publicó el aviso de la organización"
-	auditLabels[audit.OrgAnnouncementRemoved] = "Quitó el aviso de la organización"
+	vbase.AuditLabels[audit.OrgAnnouncementSet] = "Publicó el aviso de la organización"
+	vbase.AuditLabels[audit.OrgAnnouncementRemoved] = "Quitó el aviso de la organización"
 	reserved["aviso-organizacion"] = true
 	rlsNone["aviso-organizacion"] = true // cerrar el aviso no lee ni escribe en la base
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
@@ -76,7 +77,7 @@ func (s *Server) withOrgNotice(r *http.Request) *http.Request {
 	if !s.authz.Can(ctx, actor, authz.OrgRead, authz.OrgRes(org.ID)) || s.orgWalled(ctx, org, actor) {
 		return r
 	}
-	return r.WithContext(ui.WithOrgAnnouncement(ctx, ui.Announcement{ID: a.ID.String(), Text: a.Name + ": " + a.Body, Action: orgNoticeDismissPath, Report: reportHref("/" + slug)}))
+	return r.WithContext(ui.WithOrgAnnouncement(ctx, ui.Announcement{ID: a.ID.String(), Text: a.Name + ": " + a.Body, Action: orgNoticeDismissPath, Report: vbase.ReportHref("/" + slug)}))
 }
 
 // dismissOrgNotice cierra el aviso para este navegador.
@@ -97,15 +98,8 @@ func (s *Server) dismissOrgNotice(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, s.refererPath(r, "/"), http.StatusSeeOther)
 }
 
-// OrgNoticeVM es el aviso en la presentación de la organización.
-type OrgNoticeVM struct {
-	Action string
-	Text   string // el que está a la vista; vacío si no hay
-	Until  time.Time
-}
-
 // orgNoticeForm arma la sección; nil para quien no es dueño.
-func (s *Server) orgNoticeForm(r *http.Request, org store.Organization) *OrgNoticeVM {
+func (s *Server) orgNoticeForm(r *http.Request, org store.Organization) *vbase.OrgNoticeVM {
 	u, logged := s.currentUser(r)
 	if !logged {
 		return nil
@@ -115,7 +109,7 @@ func (s *Server) orgNoticeForm(r *http.Request, org store.Organization) *OrgNoti
 	if !s.authz.Can(ctx, actor, authz.OrgSettings, authz.OrgRes(org.ID)) || s.orgWalled(ctx, org, actor) {
 		return nil
 	}
-	vm := &OrgNoticeVM{Action: "/orgs/" + org.Slug + "/presentacion/aviso"}
+	vm := &vbase.OrgNoticeVM{Action: "/orgs/" + org.Slug + "/presentacion/aviso"}
 	if row, err := s.q.GetOrgAnnouncement(ctx, org.ID); err == nil {
 		vm.Text, vm.Until = row.Body, row.EndsAt.Time
 	}

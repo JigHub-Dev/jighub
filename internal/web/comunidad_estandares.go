@@ -9,6 +9,8 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/nombres"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 // Archivos de comunidad por defecto de la organización y estándares de comunidad de un proyecto (docs/COMUNIDAD-WEB.md).
@@ -28,37 +30,28 @@ func (s *Server) rootInfoOf(ctx context.Context, p store.Project) (rootInfo, err
 	// Lo calculado con el índice de rutas a medias no sobrevive a que avance.
 	ix, _ := s.q.GetIndexState(ctx, p.ID)
 	// Por jigKey, como lo demás que sale de lo leído de jig: cambia al desligar.
-	return memo(s.cache, "croot:"+jigKey(p)+":"+strconv.FormatInt(ix.TouchTip, 10), time.Minute, func() (rootInfo, error) {
+	return memo(s.cache, "croot:"+s.llave(ctx, p)+":"+strconv.FormatInt(ix.TouchTip, 10), time.Minute, func() (rootInfo, error) {
 		root, err := s.com.RootFiles(ctx, p.ID)
 		return rootInfo{Root: root, Files: community.FindCommunityFiles(root)}, err
 	})
 }
 
-// communitySet es el resultado de decidir la fuente de los archivos de comunidad de un proyecto para quien mira.
-type communitySet struct {
-	Files   []community.ResolvedFile
-	Root    map[string]string // la raíz del propio proyecto
-	Profile *ProjectRef       // el proyecto `perfil` de la organización, si existe y quien mira lo puede ver; nil si no
-	// ProfileRoot es la raíz de ese proyecto.
-	ProfileRoot map[string]string
-}
-
 // profileSource es el proyecto `perfil` de la organización de ref, si ref no es él y quien mira lo puede ver.
-func (s *Server) profileSource(ctx context.Context, ref ProjectRef, u *store.User) (ProjectRef, bool) {
+func (s *Server) profileSource(ctx context.Context, ref vbase.ProjectRef, u *store.User) (vbase.ProjectRef, bool) {
 	if nombres.SameProject(ref.Project.Slug, perfilProject) {
-		return ProjectRef{}, false
+		return vbase.ProjectRef{}, false
 	}
 	p, err := s.q.GetProject(ctx, store.GetProjectParams{OrgID: ref.Org.ID, Slug: perfilProject})
 	if err != nil || p.ID == ref.Project.ID || !s.canView(ctx, p, u) {
-		return ProjectRef{}, false
+		return vbase.ProjectRef{}, false
 	}
-	return ProjectRef{Org: ref.Org, Project: p}, true
+	return vbase.ProjectRef{Org: ref.Org, Project: p}, true
 }
 
 // communitySetOf decide de dónde sale cada archivo de comunidad de ref para quien mira (u nil: una visita sin cuenta).
-func (s *Server) communitySetOf(ctx context.Context, ref ProjectRef, u *store.User) communitySet {
+func (s *Server) communitySetOf(ctx context.Context, ref vbase.ProjectRef, u *store.User) vbase.CommunitySet {
 	own, _ := s.rootInfoOf(ctx, ref.Project)
-	set := communitySet{Root: own.Root}
+	set := vbase.CommunitySet{Root: own.Root}
 	var profile []community.FoundFile
 	if pr, ok := s.profileSource(ctx, ref, u); ok {
 		set.Profile = &pr
@@ -71,10 +64,10 @@ func (s *Server) communitySetOf(ctx context.Context, ref ProjectRef, u *store.Us
 }
 
 // cfileVMs arma los archivos de comunidad para mostrarlos: propios, o heredados con el proyecto de origen.
-func cfileVMs(ref ProjectRef, set communitySet) []CFileVM {
-	var out []CFileVM
+func cfileVMs(ref vbase.ProjectRef, set vbase.CommunitySet) []vbase.CFileVM {
+	var out []vbase.CFileVM
 	for _, f := range set.Files {
-		cf := CFileVM{Key: f.Key, Label: f.Label, Help: f.Help, Present: f.Present, Path: f.Path}
+		cf := vbase.CFileVM{Key: f.Key, Label: f.Label, Help: f.Help, Present: f.Present, Path: f.Path}
 		if f.Present {
 			src := ref
 			if f.Inherited && set.Profile != nil {
@@ -92,28 +85,12 @@ func cfileVMs(ref ProjectRef, set communitySet) []CFileVM {
 	return out
 }
 
-// StandardVM es un ítem de «Estándares de comunidad» ya listo para pintar.
-type StandardVM struct {
-	Label     string
-	Help      string
-	Done      bool
-	Detail    string // lo encontrado: una ruta, la licencia…
-	SeeHref   string // dónde verlo, si está hecho
-	Inherited bool
-	From      string // org/perfil, si es heredado
-	FromHref  string
-	FixLabel  string // cómo añadirlo, si falta
-	FixHref   string
-	// CreateHref abre el editor de la web con la ruta ya puesta; solo para quien mantiene y puede editar.
-	CreateHref string
-}
-
 // standardsHelp es la ayuda que explica cómo añadir cada ítem.
 const standardsHelp = "/ayuda/comunidad"
 
 // standardVMs evalúa los estándares del proyecto y los deja listos para la página. maintainer decide si el arreglo de un ajuste
 // apunta a Ajustes → Presentación (quien puede cambiarlo) o a la ayuda.
-func (s *Server) standardVMs(ctx context.Context, ref ProjectRef, set communitySet, files []CFileVM, maintainer bool) []StandardVM {
+func (s *Server) standardVMs(ctx context.Context, ref vbase.ProjectRef, set vbase.CommunitySet, files []vbase.CFileVM, maintainer bool) []vcomunidad.StandardVM {
 	p := ref.Project
 	in := community.StandardInput{Description: p.Description, Files: set.Files, Root: set.Root, Topics: p.Topics, DiscussionsOn: p.DiscussionsOn}
 	if set.Profile != nil {
@@ -123,13 +100,13 @@ func (s *Server) standardVMs(ctx context.Context, ref ProjectRef, set communityS
 	if f, err := s.q.GetProjectFacets(ctx, p.ID); err == nil {
 		in.License = f.License
 	}
-	byKey := map[string]CFileVM{}
+	byKey := map[string]vbase.CFileVM{}
 	for _, f := range files {
 		byKey[f.Key] = f
 	}
-	var out []StandardVM
+	var out []vcomunidad.StandardVM
 	for _, st := range community.StandardsOf(in) {
-		vm := StandardVM{Label: st.Label, Help: st.Help, Done: st.Done, Detail: st.Detail, Inherited: st.Inherited}
+		vm := vcomunidad.StandardVM{Label: st.Label, Help: st.Help, Done: st.Done, Detail: st.Detail, Inherited: st.Inherited}
 		if f, ok := byKey[st.File]; ok && st.Done {
 			vm.SeeHref = f.Href
 			if st.Inherited {
@@ -152,7 +129,7 @@ func (s *Server) standardVMs(ctx context.Context, ref ProjectRef, set communityS
 				}
 			default:
 				vm.FixLabel, vm.FixHref = "Cómo añadirlo", standardsHelp
-				if path := community.StandardPath(st.Key); path != "" && maintainer && !p.ArchivedAt.Valid && !codeClosed(ctx) {
+				if path := community.StandardPath(st.Key); path != "" && maintainer && !p.ArchivedAt.Valid && !vbase.CodeClosed(ctx) {
 					vm.CreateHref = createCommunityHref(ref, path, st.Key)
 				}
 			}
@@ -163,7 +140,7 @@ func (s *Server) standardVMs(ctx context.Context, ref ProjectRef, set communityS
 }
 
 // createCommunityHref abre el editor con la ruta puesta y, si la hay, con el texto de partida.
-func createCommunityHref(ref ProjectRef, path, key string) string {
+func createCommunityHref(ref vbase.ProjectRef, path, key string) string {
 	href := ref.Base() + "/crear/?archivo=" + url.QueryEscape(path)
 	// El Léame abre el editor vacío: ahí se eligen las plantillas de README.
 	if _, ok := community.StarterText(key, ""); ok && key != "readme" {
@@ -173,22 +150,11 @@ func createCommunityHref(ref ProjectRef, path, key string) string {
 }
 
 // standardsSummary es «N de M»: solo la ve quien mantiene el proyecto.
-func standardsSummary(list []StandardVM) (done, total int) {
+func standardsSummary(list []vcomunidad.StandardVM) (done, total int) {
 	for _, s := range list {
 		if s.Done {
 			done++
 		}
 	}
 	return done, len(list)
-}
-
-// missingProfileNote completa el aviso de un archivo que falta: si la organización tiene un proyecto `perfil`, tampoco tiene el archivo.
-func missingProfileNote(vm CommunityFileVM) string {
-	if !community.Inheritable(vm.File.Key) {
-		return ""
-	}
-	if vm.HasProfile {
-		return " Tampoco lo tiene " + vm.ProfileName + ", el proyecto perfil de la organización, que lo daría a todos sus proyectos."
-	}
-	return " Si lo añades al proyecto perfil de la organización, lo heredan todos sus proyectos que no tengan el suyo."
 }

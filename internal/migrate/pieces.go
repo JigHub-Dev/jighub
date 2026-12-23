@@ -55,6 +55,8 @@ func (r *runner) label() string {
 		return "Gitea/Forgejo"
 	case "bitbucket":
 		return "Bitbucket"
+	case ProviderFile:
+		return "otro sitio" // se lee «en otro sitio», «de otro sitio»
 	}
 	return r.m.Provider
 }

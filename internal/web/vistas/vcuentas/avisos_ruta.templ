@@ -1,0 +1,74 @@
+package vcuentas
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ PathWatchView(vm PathWatchVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Rutas que sigues</h1>
+					<p><a href="/avisos/vigilados">Lo que sigues en todos tus proyectos</a></p>
+					<p>Cuando entra en el tronco un cambio que toca una de ellas, te llega a «Para mirar», y a tu correo según tus ajustes. Los tuyos no avisan.</p>
+				</div>
+			</header>
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) }>
+				@ui.TextInput(ui.FieldProps{ID: "ruta-seguir", Name: "ruta", Label: "Archivo o carpeta", Autocomplete: "off"})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Seguir", Type: "submit"})
+				</div>
+			</form>
+			if len(vm.Paths) == 0 {
+				<p class="mut">No sigues ninguna ruta de este proyecto. También puedes hacerlo desde la historia de un archivo o una carpeta.</p>
+			} else {
+				<ul>
+					for _, p := range vm.Paths {
+						<li>
+							<form method="post" action={ templ.SafeURL(vm.Base) }>
+								<a class="mono" href={ templ.SafeURL(p.History) }>{ p.Path }</a>
+								<input type="hidden" name="ruta" value={ p.Path }/>
+								<input type="hidden" name="accion" value="dejar"/>
+								<button class="btn btn-pequeno" type="submit" aria-label={ "Dejar de seguir " + p.Path }>Dejar de seguir</button>
+							</form>
+						</li>
+					}
+				</ul>
+			}
+			<h2 id="codigo">Funciones y líneas</h2>
+			<p class="mut">Te avisa cuando cambian, aunque se muevan. Si dejan de poder seguirse, avisa cualquier cambio del archivo y lo dice.</p>
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.CodeAction) }>
+				@ui.TextInput(ui.FieldProps{ID: "codigo-ruta", Name: "ruta", Label: "Archivo", Value: vm.PrePath, Autocomplete: "off"})
+				@ui.TextInput(ui.FieldProps{ID: "codigo-funcion", Name: "funcion", Label: "Función o tipo", Value: vm.PreSymbol, Placeholder: "Tipo.nombre", Optional: true, Autocomplete: "off"})
+				@ui.TextInput(ui.FieldProps{ID: "codigo-lineas", Name: "lineas", Label: "Líneas", Value: vm.PreLines, Placeholder: "10-30", Optional: true, Autocomplete: "off"})
+				<label><input type="checkbox" name="usos" value="1"/> Que el aviso diga quién la usa (solo funciones y tipos)</label>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Seguir", Type: "submit"})
+				</div>
+			</form>
+			if len(vm.Code) > 0 {
+				<ul>
+					for _, c := range vm.Code {
+						<li>
+							<form method="post" action={ templ.SafeURL(vm.CodeAction) }>
+								<a class="mono" href={ templ.SafeURL(c.History) }>{ c.Path }</a>
+								<span>{ c.What }</span>
+								if c.Users {
+									<span class="mut">dice quién la usa</span>
+								}
+								if c.Lost {
+									<span class="mut">ya no se puede seguir: avisa todo el archivo</span>
+								}
+								<input type="hidden" name="id" value={ c.ID }/>
+								<input type="hidden" name="accion" value="dejar"/>
+								<button class="btn btn-pequeno" type="submit" aria-label={ "Dejar de seguir " + c.What + " de " + c.Path }>Dejar de seguir</button>
+							</form>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}

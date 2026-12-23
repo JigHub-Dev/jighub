@@ -14,14 +14,8 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/fijados"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
-
-// PinVM es la tarjeta del comentario fijado.
-type PinVM struct {
-	Pin  fijados.Pin
-	HTML string
-	Base string
-}
 
 func init() {
 	for k, v := range map[string][2]string{
@@ -40,7 +34,7 @@ func (s *Server) registerPins(p *http.ServeMux) {
 }
 
 // pinned pone en vm la tarjeta del fijado y si quien mira puede fijar.
-func (s *Server) pinned(ctx context.Context, ref ProjectRef, u *store.User, sub conv.Subject, vm *ChangeVM, base string) {
+func (s *Server) pinned(ctx context.Context, ref vbase.ProjectRef, u *store.User, sub conv.Subject, vm *vbase.ChangeVM, base string) {
 	vm.CanPin = u != nil && s.can(ctx, u, authz.ProjectLand, ref)
 	pin, err := fijados.New(s.q).Get(ctx, sub)
 	if err != nil {
@@ -48,12 +42,12 @@ func (s *Server) pinned(ctx context.Context, ref ProjectRef, u *store.User, sub 
 		return
 	}
 	if pin != nil {
-		vm.Pinned = &PinVM{Pin: *pin, HTML: s.conv.RenderMarkdown(ctx, sub.Project, pin.Body), Base: base}
+		vm.Pinned = &vbase.PinVM{Pin: *pin, HTML: s.conv.RenderMarkdown(ctx, sub.Project, pin.Body), Base: base}
 	}
 }
 
 func (s *Server) pinAction(kind string) writeFn {
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 		ctx := r.Context()
 		sub, base, ok := s.summaryPage(w, r, ref, u, kind)
 		if !ok {

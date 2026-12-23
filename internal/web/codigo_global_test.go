@@ -83,7 +83,7 @@ func TestBuscarCodigoEntreProyectos(t *testing.T) {
 	// Sin la historia leída, agente: no da el proyecto por vacío en silencio.
 	expect(t, e.get(t, "/buscar/codigo?q=hola+agente:ana+proyecto:equipo/otro"), 200, "no se miró entero")
 	// La búsqueda del proyecto lee su historia; desde entonces se filtra por el último cambio y se dice quién y por qué.
-	e.get(t, "/equipo/jig/buscar?q=func+agente:ana")
+	e.get(t, "/equipo/jig/buscar?modo=cambios&q=func+agente:ana")
 	b = expect(t, e.get(t, "/buscar/codigo?q=func+agente:luis+proyecto:equipo/jig"), 200, "cambia a", `href="/equipo/jig/cambio/2"`)
 	notContain(t, "agente:luis", b, "internal/web/b.go")
 	expect(t, e.get(t, "/buscar/codigo?q=%28abc&re=1"), 200, "Falta cerrar un paréntesis")

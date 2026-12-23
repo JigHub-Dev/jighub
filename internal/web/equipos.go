@@ -4,19 +4,19 @@ import (
 	"context"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Equipos anidados (docs/diseno/equipos-anidados.md): el árbol de la lista, la ficha y el cambio de padre.
 
 // teamTree arma el árbol de equipos; rows viene por nombre y así queda cada rama.
-func teamTree(rows []store.ListTeamsRow) []TeamRow {
+func teamTree(rows []store.ListTeamsRow) []vbase.TeamRow {
 	kids := map[uuid.UUID][]store.ListTeamsRow{}
 	for _, r := range rows {
 		parent := uuid.Nil
@@ -25,14 +25,14 @@ func teamTree(rows []store.ListTeamsRow) []TeamRow {
 		}
 		kids[parent] = append(kids[parent], r)
 	}
-	var build func(parent uuid.UUID, level int) []TeamRow
-	build = func(parent uuid.UUID, level int) []TeamRow {
+	var build func(parent uuid.UUID, level int) []vbase.TeamRow
+	build = func(parent uuid.UUID, level int) []vbase.TeamRow {
 		if level >= accounts.MaxTeamDepth {
 			return nil
 		}
-		var out []TeamRow
+		var out []vbase.TeamRow
 		for _, t := range kids[parent] {
-			out = append(out, TeamRow{ID: t.ID, Slug: t.Slug, Name: t.Name, Desc: t.Description, Members: int(t.Members), Children: build(t.ID, level+1)})
+			out = append(out, vbase.TeamRow{ID: t.ID, Slug: t.Slug, Name: t.Name, Desc: t.Description, Members: int(t.Members), Children: build(t.ID, level+1)})
 		}
 		return out
 	}
@@ -88,21 +88,21 @@ func parentOptions(rows []store.ListTeamsRow, team uuid.UUID) []store.ListTeamsR
 
 // teamNesting completa la ficha: padre, subequipos, de dónde viene cada acceso y quién llega por un subequipo. De los
 // proyectos solo salen los que quien mira puede leer.
-func (s *Server) teamNesting(ctx context.Context, c accounts.Caller, vm *TeamVM) error {
+func (s *Server) teamNesting(ctx context.Context, c accounts.Caller, vm *vbase.TeamVM) error {
 	rows, err := s.q.ListTeams(ctx, vm.Team.OrgID)
 	if err != nil {
 		return err
 	}
 	for _, r := range rows {
 		if r.ParentTeamID != nil && *r.ParentTeamID == vm.Team.ID {
-			vm.Children = append(vm.Children, TeamLink{ID: r.ID, Slug: r.Slug, Name: r.Name})
+			vm.Children = append(vm.Children, vbase.TeamLink{ID: r.ID, Slug: r.Slug, Name: r.Name})
 		}
 		if vm.Team.ParentTeamID != nil && r.ID == *vm.Team.ParentTeamID {
-			vm.Parent = &TeamLink{ID: r.ID, Slug: r.Slug, Name: r.Name}
+			vm.Parent = &vbase.TeamLink{ID: r.ID, Slug: r.Slug, Name: r.Name}
 		}
 	}
 	for _, r := range parentOptions(rows, vm.Team.ID) {
-		vm.Options = append(vm.Options, TeamLink{ID: r.ID, Slug: r.Slug, Name: r.Name})
+		vm.Options = append(vm.Options, vbase.TeamLink{ID: r.ID, Slug: r.Slug, Name: r.Name})
 	}
 	if vm.Access, err = s.teamAccess(ctx, c, vm.Team.ID); err != nil {
 		return err
@@ -122,7 +122,7 @@ func (s *Server) teamNesting(ctx context.Context, c accounts.Caller, vm *TeamVM)
 			if err != nil {
 				return err
 			}
-			vm.Choices = append(vm.Choices, TeamChoice{Name: o.Name, Access: access})
+			vm.Choices = append(vm.Choices, vbase.TeamChoice{Name: o.Name, Access: access})
 		}
 	}
 	if vm.Parent != nil && !selfFed {
@@ -137,7 +137,7 @@ func (s *Server) teamNesting(ctx context.Context, c accounts.Caller, vm *TeamVM)
 }
 
 // teamAccess son los proyectos a los que llega un equipo, propios y heredados, entre los que quien mira puede leer.
-func (s *Server) teamAccess(ctx context.Context, c accounts.Caller, team uuid.UUID) ([]TeamAccessRow, error) {
+func (s *Server) teamAccess(ctx context.Context, c accounts.Caller, team uuid.UUID) ([]vbase.TeamAccessRow, error) {
 	access, err := s.q.ListTeamAccess(ctx, team)
 	if err != nil {
 		return nil, err
@@ -154,30 +154,18 @@ func (s *Server) teamAccess(ctx context.Context, c accounts.Caller, team uuid.UU
 	for _, p := range projects {
 		visible[p.ID] = true
 	}
-	var out []TeamAccessRow
+	var out []vbase.TeamAccessRow
 	for _, a := range access {
 		if !visible[a.ProjectID] {
 			continue
 		}
-		row := TeamAccessRow{Slug: a.ProjectSlug, Name: a.ProjectName, Role: authz.Role(a.Role)}
+		row := vbase.TeamAccessRow{Slug: a.ProjectSlug, Name: a.ProjectName, Role: authz.Role(a.Role)}
 		if !a.Direct {
-			row.From = &TeamLink{Slug: a.FromSlug, Name: a.FromName}
+			row.From = &vbase.TeamLink{Slug: a.FromSlug, Name: a.FromName}
 		}
 		out = append(out, row)
 	}
 	return out, nil
-}
-
-// accessLine dice en una frase a qué se llega: «proyecto (rol), …».
-func accessLine(rows []TeamAccessRow) string {
-	if len(rows) == 0 {
-		return "Ningún proyecto hoy."
-	}
-	parts := make([]string, len(rows))
-	for i, r := range rows {
-		parts[i] = r.Name + " (" + r.Role.Label() + ")"
-	}
-	return strings.Join(parts, ", ") + "."
 }
 
 func (s *Server) orgTeamProvider(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -187,19 +175,6 @@ func (s *Server) orgTeamProvider(w http.ResponseWriter, r *http.Request, u store
 	}
 	err := s.accounts.AllowProviderFill(r.Context(), c, org, t.ID)
 	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, err, "El proveedor de identidad ya puede llenar este equipo.")
-}
-
-// teamDeleteWarning es lo que pregunta el botón de borrar.
-func teamDeleteWarning(vm *TeamVM) string {
-	msg := "Se borra el equipo y los accesos que daba a proyectos."
-	if len(vm.Children) > 0 {
-		var names []string
-		for _, c := range vm.Children {
-			names = append(names, c.Name)
-		}
-		msg += " Sus subequipos (" + strings.Join(names, ", ") + ") quedan sin padre y pierden lo que heredaban de él."
-	}
-	return msg + " ¿Borrarlo?"
 }
 
 func (s *Server) orgTeamEdit(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

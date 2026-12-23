@@ -13,43 +13,11 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Tropiezos: los errores que jig devolvió a los agentes, agrupados por jig (`cuts`). Enseñan rutas y mensajes, así que son de los
 // miembros; marcar uno como resuelto es de quien mantiene el proyecto.
-
-// TropiezoEjemplo es una de las veces que se dio en este proyecto.
-type TropiezoEjemplo struct {
-	Agent, Message string
-	At             time.Time
-}
-
-// Tropiezo es un grupo de errores, visto desde un proyecto.
-type Tropiezo struct {
-	ID, Op, Code, Message string
-	Here, Total           int // veces en este proyecto y en todos
-	Last                  time.Time
-	Reopened              bool
-	Resolved              *jigd.CutResolved
-	Agents                []string // los que aparecen en los ejemplos de este proyecto
-	Examples              []TropiezoEjemplo
-	CanResolve            bool
-	AdminOnly             bool // podría marcarlo, pero se da también fuera del proyecto y jig solo se lo deja a quien lo administra
-}
-
-// TropiezosVM es la pantalla Tropiezos.
-type TropiezosVM struct {
-	Page
-	Outsider  bool
-	Abiertos  []Tropiezo
-	Resueltos []Tropiezo
-	Total     int // cuántos grupos tiene jig para el proyecto (la lista trae 50)
-	Tip       uint64
-	Flash     string
-	Hidden    bool // jig no entrega los tropiezos con el permiso de la persona: la página abre y lo dice
-}
-
-const tropiezoFueraDelProyecto = "Se da también fuera de este proyecto: lo marca como resuelto quien administra el servidor de jig."
 
 var tropiezoFlash = map[string]string{
 	"resuelto": "Tropiezo marcado como resuelto. Si vuelve a pasar con un jig más nuevo, se reabre solo.",
@@ -64,13 +32,13 @@ func cutBeyond(c jigd.Cut, project string, byNetwork bool) bool {
 }
 
 // canResolveCut dice si la persona mantiene todos los proyectos en los que se da el tropiezo: resolverlo vale para todos.
-func (s *Server) canResolveCut(ctx context.Context, ref ProjectRef, u *store.User, c jigd.Cut) bool {
+func (s *Server) canResolveCut(ctx context.Context, ref vbase.ProjectRef, u *store.User, c jigd.Cut) bool {
 	return u != nil && s.can(ctx, u, authz.ProjectSettings, ref) && s.authz.MaintainsAll(ctx, actorOf(u), c.Projects)
 }
 
-func (s *Server) tropiezoView(ctx context.Context, ref ProjectRef, u *store.User, c jigd.Cut) Tropiezo {
+func (s *Server) tropiezoView(ctx context.Context, ref vbase.ProjectRef, u *store.User, c jigd.Cut) vbase.Tropiezo {
 	name := ref.Project.JigdProject
-	t := Tropiezo{ID: c.ID, Op: c.Op, Code: c.Code, Message: c.Message, Here: c.Projects[name], Total: c.Count, Last: time.UnixMilli(c.LastMs), Reopened: c.State == "reabierto"}
+	t := vbase.Tropiezo{ID: c.ID, Op: c.Op, Code: c.Code, Message: c.Message, Here: c.Projects[name], Total: c.Count, Last: time.UnixMilli(c.LastMs), Reopened: c.State == "reabierto"}
 	if c.State == "resuelto" {
 		t.Resolved = c.Resolved
 	} else {
@@ -93,7 +61,7 @@ func (s *Server) tropiezoView(ctx context.Context, ref ProjectRef, u *store.User
 		if e.Project == nil || *e.Project != name { // los ejemplos de otros proyectos no se enseñan aquí
 			continue
 		}
-		ex := TropiezoEjemplo{Message: e.Message, At: time.UnixMilli(e.Ms)}
+		ex := vbase.TropiezoEjemplo{Message: e.Message, At: time.UnixMilli(e.Ms)}
 		if e.Agent != nil {
 			ex.Agent = *e.Agent
 			add(ex.Agent)
@@ -103,14 +71,14 @@ func (s *Server) tropiezoView(ctx context.Context, ref ProjectRef, u *store.User
 	return t
 }
 
-func (s *Server) cutsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) cutsPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "enjambre", "Tropiezos", Crumb{Label: "Enjambre", Href: ref.Base() + "/enjambre"}, Crumb{Label: "Tropiezos"})
+	pg, err := s.projectPage(ctx, ref, u, "enjambre", "Tropiezos", vbase.Crumb{Label: "Enjambre", Href: ref.Base() + "/enjambre"}, vbase.Crumb{Label: "Tropiezos"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
-	vm := TropiezosVM{Page: pg, Outsider: !s.isMember(ctx, ref.Project, u), Tip: pg.Status.Tip, Flash: tropiezoFlash[r.URL.Query().Get("r")]}
+	vm := vbase.TropiezosVM{Page: pg, Outsider: !s.isMember(ctx, ref.Project, u), Tip: pg.Status.Tip, Flash: tropiezoFlash[r.URL.Query().Get("r")]}
 	if !vm.Outsider {
 		cuts, total, err := s.jd.Cuts(ctx, ref.Project.JigdProject, "all", "")
 		switch {
@@ -131,10 +99,10 @@ func (s *Server) cutsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 			}
 		}
 	}
-	s.render(w, r, http.StatusOK, cutsPageView(vm))
+	s.render(w, r, http.StatusOK, vbase.CutsPageView(vm))
 }
 
-func (s *Server) resolveCut(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) resolveCut(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	p := ref.Project
 	back := ref.Base() + "/enjambre/tropiezos"
@@ -165,7 +133,7 @@ func (s *Server) resolveCut(w http.ResponseWriter, r *http.Request, ref ProjectR
 		return
 	}
 	if cutBeyond(cuts[0], p.JigdProject, s.jd.ByNetwork()) {
-		s.fail(w, r, http.StatusForbidden, "Este tropiezo no se marca desde aquí", tropiezoFueraDelProyecto)
+		s.fail(w, r, http.StatusForbidden, "Este tropiezo no se marca desde aquí", vbase.TropiezoFueraDelProyecto)
 		return
 	}
 	tx, err := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(r.PostFormValue("tx")), "@"), 10, 64)

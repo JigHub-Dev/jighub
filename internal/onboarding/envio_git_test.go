@@ -83,7 +83,7 @@ func TestEnvioConTokenNoSigueRedirecciones(t *testing.T) {
 		if err := newPushRepo(context.Background(), dir); err != nil {
 			t.Fatal(err)
 		}
-		_, fetch := s.destinationHead(context.Background(), dir, tr, u, token, "main", 1<<20)
+		_, fetch := s.destinationHead(context.Background(), dir, tr, u, token, "main", 1<<20, false)
 		push := s.pushGit(context.Background(), tr, u, repo, token, head, "main")
 		for what, err := range map[string]error{"mirar la rama": fetch, "enviar": push} {
 			var f *Failure
@@ -127,7 +127,7 @@ func TestRamaDelDestinoQuePasaDelTope(t *testing.T) {
 	if err := newPushRepo(context.Background(), dir); err != nil {
 		t.Fatal(err)
 	}
-	_, err := (&Service{}).destinationHead(context.Background(), dir, tr, u, "", "main", 1)
+	_, err := (&Service{}).destinationHead(context.Background(), dir, tr, u, "", "main", 1, false)
 	var f *Failure
 	if !errors.As(err, &f) || f.Code != CodeTooBig {
 		t.Fatalf("quería «demasiado grande»: %v", err)

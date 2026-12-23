@@ -21,9 +21,6 @@ func init() {
 	})
 }
 
-// canMarkMembers: hay algo que hacer con los marcados.
-func canMarkMembers(vm OrgVM) bool { return vm.CanManage || vm.CanTeams && len(vm.BulkTeams) > 0 }
-
 // membersBulkReasons es cuántas cuentas sin cambiar se nombran en el aviso (viaja en una cookie).
 const membersBulkReasons = 5
 

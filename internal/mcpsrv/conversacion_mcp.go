@@ -20,17 +20,20 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"jighub/internal/avisoref"
+	"jighub/internal/conv"
 	"jighub/internal/enclaro"
 )
 
 type editCommentInput struct {
 	Project    string `json:"project" jsonschema:"org/proyecto"`
 	CommentID  string `json:"comment_id" jsonschema:"el comentario, como lo enseñan get_issue, get_review y get_discussion"`
-	Body       string `json:"body" jsonschema:"texto nuevo en Markdown, entero"`
+	Body       string `json:"body,omitempty" jsonschema:"texto nuevo en Markdown, entero; sin él solo lee el comentario y su etag"`
+	ETag       string `json:"etag,omitempty" jsonschema:"al cambiar: el etag que dio al leer; si el texto ya es otro, no se escribe"`
 	Issue      int    `json:"issue,omitempty" jsonschema:"número del issue"`
 	Proposal   int    `json:"proposal,omitempty" jsonschema:"número de la propuesta"`
 	Change     uint64 `json:"change,omitempty" jsonschema:"N del cambio @N"`
 	Discussion int    `json:"discussion,omitempty" jsonschema:"número de la discusión"`
+	textInput
 }
 
 type subscriptionSetInput struct {
@@ -84,7 +87,7 @@ type discussionLabelInput struct {
 }
 
 func registerConversation(srv *mcp.Server, s *session) {
-	add(srv, "edit_comment", "Corregir un comentario tuyo", "Cambia un comentario tuyo (di solo un sitio); el anterior queda en el historial. Pide project.comment.", false, s.editComment)
+	add(srv, "edit_comment", "Corregir un comentario tuyo", "Cambia un comentario tuyo (di solo un sitio); el anterior queda en el historial. Sin body solo lo lee; con su etag no pisa otro cambio. Pide project.comment.", false, s.editComment)
 	add(srv, "set_subscription", "Seguir o silenciar un hilo", "Sigue o silencia un issue, una propuesta o una discusión, o sigue las discusiones de una categoría o de una etiqueta (di solo uno), o quita lo que elegiste. Solo cambia tus avisos.", false, s.setSubscription)
 	add(srv, "list_notifications", "Mis avisos", "Tus avisos (done, snoozed y filtros); con summary, solo cuántos te esperan. El id sirve para mark_notification. Pide user.read.", true, s.listNotifications)
 	add(srv, "list_questions", "Preguntas de los agentes", "Preguntas de agentes a personas, con estado y respuesta. Mira (query o state: answered) antes de volver a preguntar. Se responden en la web.", true, s.listQuestions)
@@ -129,10 +132,34 @@ func (s *session) editComment(ctx context.Context, in editCommentInput) (string,
 	if err != nil {
 		return "", errors.New("«comment_id» no es el identificador de un comentario")
 	}
+	path := base + thread + "/comments/" + id.String()
+	if in.Body == "" && in.ETag == "" {
+		return s.readComment(ctx, path, in.textInput)
+	}
 	if strings.TrimSpace(in.Body) == "" {
 		return "", errors.New("falta «body»: el texto nuevo, entero")
 	}
-	return "Comentario guardado.", s.call(ctx, http.MethodPatch, base+thread+"/comments/"+id.String(), map[string]string{"body": in.Body}, nil)
+	err = s.call(ifMatch(ctx, in.ETag), http.MethodPatch, path, map[string]string{"body": in.Body}, nil)
+	return "Comentario guardado.", staleError(err, "edit_comment sin body")
+}
+
+// readComment es edit_comment sin body: el texto entero que hay y su etag.
+func (s *session) readComment(ctx context.Context, path string, in textInput) (string, error) {
+	var c struct {
+		Author person `json:"author"`
+		Body   string `json:"body"`
+	}
+	etag, err := s.getTagged(ctx, path, &c)
+	if err != nil {
+		return "", err
+	}
+	t := newText(ctx, in)
+	t.line("etag: %s", etag)
+	t.open()
+	t.line("Autor: %s", t.who(c.Author))
+	t.markdown(c.Body, conv.MaxBody)
+	t.close()
+	return t.finish(), nil
 }
 
 func (s *session) setSubscription(ctx context.Context, in subscriptionSetInput) (string, error) {

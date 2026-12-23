@@ -12,10 +12,10 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
-	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // La sección de proyectos de «Mis suscripciones» (docs/diseno/mis-suscripciones.md): los que la persona observa. Mismos topes
@@ -23,47 +23,8 @@ import (
 
 const myWatchesPath = mySubsPath + "/proyectos"
 
-// MyWatchesVM es el dato de la pantalla.
-type MyWatchesVM struct {
-	Page           Page
-	Rows           []MyWatchRow
-	Total, PageNum int
-	Prev, Next     string
-	Back           string
-	Hidden         int // observados que ahora no puede leer
-	CanClean       bool
-	Releases       []MyReleaseRow // versiones y marcadores que vigila, en lo que puede leer
-}
-
-// MyReleaseRow es un proyecto del que le avisan de versiones o marcadores.
-type MyReleaseRow struct{ Project, Href, What string }
-
-// MyWatchRow es una fila.
-type MyWatchRow struct{ Value, Project, Href, Level string }
-
-func (vm MyWatchesVM) totalLine() string {
-	if vm.Total == 1 {
-		return "1 proyecto"
-	}
-	return fmt.Sprintf("%d proyectos", vm.Total)
-}
-
-func (vm MyWatchesVM) hiddenLine() string {
-	if vm.Hidden == 1 {
-		return "Observas 1 proyecto que ahora no puedes leer."
-	}
-	return fmt.Sprintf("Observas %d proyectos que ahora no puedes leer.", vm.Hidden)
-}
-
-// myWatchLevels son los niveles, en el orden del desplegable.
-var myWatchLevels = []struct{ Key, Label string }{
-	{community.WatchExceptions, "Solo lo importante"},
-	{community.WatchAll, "Todo"},
-	{community.WatchNone, "Nada (silencio)"},
-}
-
 func myWatchLevel(key string) string {
-	for _, l := range myWatchLevels {
+	for _, l := range vbase.MyWatchLevels {
 		if l.Key == key {
 			return l.Label
 		}
@@ -79,7 +40,7 @@ func myWatchesHref(page int) string {
 }
 
 // myReleases son las versiones y marcadores que vigila en los proyectos que puede leer, por nombre de proyecto.
-func (s *Server) myReleases(ctx context.Context, u store.User) ([]MyReleaseRow, error) {
+func (s *Server) myReleases(ctx context.Context, u store.User) ([]vbase.MyReleaseRow, error) {
 	list, err := s.relWatches().Mine(ctx, u.ID)
 	if err != nil || len(list) == 0 {
 		return nil, err
@@ -96,13 +57,13 @@ func (s *Server) myReleases(ctx context.Context, u store.User) ([]MyReleaseRow, 
 	if err != nil {
 		return nil, err
 	}
-	refs := map[uuid.UUID]ProjectRef{}
+	refs := map[uuid.UUID]vbase.ProjectRef{}
 	for _, p := range visible {
 		if org, ok := orgs[p.OrgID]; ok {
-			refs[p.ID] = ProjectRef{Org: org, Project: p}
+			refs[p.ID] = vbase.ProjectRef{Org: org, Project: p}
 		}
 	}
-	var rows []MyReleaseRow
+	var rows []vbase.MyReleaseRow
 	for _, w := range list {
 		ref, ok := refs[w.Project]
 		if !ok {
@@ -115,14 +76,14 @@ func (s *Server) myReleases(ctx context.Context, u store.User) ([]MyReleaseRow, 
 		for _, m := range w.Markers {
 			what = append(what, "@"+m)
 		}
-		rows = append(rows, MyReleaseRow{Project: ui.FullName(ref.Org.Slug, ref.Project.Slug), Href: ref.Base() + "/avisos-de-version", What: strings.Join(what, ", ")})
+		rows = append(rows, vbase.MyReleaseRow{Project: ui.FullName(ref.Org.Slug, ref.Project.Slug), Href: ref.Base() + "/avisos-de-version", What: strings.Join(what, ", ")})
 	}
-	slices.SortFunc(rows, func(a, b MyReleaseRow) int { return cmp.Compare(a.Project, b.Project) })
+	slices.SortFunc(rows, func(a, b vbase.MyReleaseRow) int { return cmp.Compare(a.Project, b.Project) })
 	return rows, nil
 }
 
 // myWatches separa lo que observa en lo que puede leer (por nombre) y los ids de lo que no.
-func (s *Server) myWatches(ctx context.Context, u store.User) (rows []MyWatchRow, gone []uuid.UUID, err error) {
+func (s *Server) myWatches(ctx context.Context, u store.User) (rows []vbase.MyWatchRow, gone []uuid.UUID, err error) {
 	list, err := s.com.MyWatches(ctx, u.ID)
 	if err != nil {
 		return nil, nil, err
@@ -139,10 +100,10 @@ func (s *Server) myWatches(ctx context.Context, u store.User) (rows []MyWatchRow
 	if err != nil {
 		return nil, nil, err
 	}
-	refs := map[uuid.UUID]ProjectRef{}
+	refs := map[uuid.UUID]vbase.ProjectRef{}
 	for _, p := range visible {
 		if org, ok := orgs[p.OrgID]; ok {
-			refs[p.ID] = ProjectRef{Org: org, Project: p}
+			refs[p.ID] = vbase.ProjectRef{Org: org, Project: p}
 		}
 	}
 	for _, w := range list {
@@ -151,12 +112,12 @@ func (s *Server) myWatches(ctx context.Context, u store.User) (rows []MyWatchRow
 			gone = append(gone, w.Project)
 			continue
 		}
-		rows = append(rows, MyWatchRow{
+		rows = append(rows, vbase.MyWatchRow{
 			Value: w.Project.String(), Project: ui.FullName(ref.Org.Slug, ref.Project.Slug),
 			Href: ref.Base(), Level: myWatchLevel(w.Level),
 		})
 	}
-	slices.SortFunc(rows, func(a, b MyWatchRow) int {
+	slices.SortFunc(rows, func(a, b vbase.MyWatchRow) int {
 		return cmp.Or(cmp.Compare(a.Project, b.Project), cmp.Compare(a.Value, b.Value))
 	})
 	return rows, gone, nil
@@ -168,7 +129,7 @@ func (s *Server) myWatchesPage(w http.ResponseWriter, r *http.Request, u store.U
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus suscripciones", err.Error())
 		return
 	}
-	vm := MyWatchesVM{Total: len(rows), Hidden: len(gone)}
+	vm := vbase.MyWatchesVM{Total: len(rows), Hidden: len(gone)}
 	if vm.Releases, err = s.myReleases(r.Context(), u); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus suscripciones", err.Error())
 		return
@@ -190,9 +151,9 @@ func (s *Server) myWatchesPage(w http.ResponseWriter, r *http.Request, u store.U
 	if vm.PageNum < conv.MySubsMaxPage && to < len(rows) {
 		vm.Next = myWatchesHref(vm.PageNum + 1)
 	}
-	vm.Page = s.liteUser(w, r, &u, "avisos", "Proyectos que observas", Crumb{Label: "Avisos", Href: "/avisos"},
-		Crumb{Label: "Mis suscripciones", Href: mySubsPath}, Crumb{Label: "Proyectos"})
-	s.render(w, r, http.StatusOK, myWatchesView(vm))
+	vm.Page = s.liteUser(w, r, &u, "avisos", "Proyectos que observas", vbase.Crumb{Label: "Avisos", Href: "/avisos"},
+		vbase.Crumb{Label: "Mis suscripciones", Href: mySubsPath}, vbase.Crumb{Label: "Proyectos"})
+	s.render(w, r, http.StatusOK, vbase.MyWatchesView(vm))
 }
 
 // myWatchRefs lee las casillas marcadas; false: el envío no es de este formulario.
@@ -237,7 +198,7 @@ func (s *Server) myWatchesDo(w http.ResponseWriter, r *http.Request, u store.Use
 		done = "Dejaste de observar: %d."
 	case "nivel":
 		level := r.PostForm.Get("nivel")
-		if !slices.ContainsFunc(myWatchLevels, func(l struct{ Key, Label string }) bool { return l.Key == level }) {
+		if !slices.ContainsFunc(vbase.MyWatchLevels, func(l struct{ Key, Label string }) bool { return l.Key == level }) {
 			s.avisoSet(w, "error", "Elige a qué nivel cambiar.")
 			http.Redirect(w, r, back, http.StatusSeeOther)
 			return

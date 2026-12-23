@@ -8,13 +8,10 @@ import (
 
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // La señal «Busca ayuda» en la galería del inicio y en la página de una organización (internal/community/busca_ayuda.go).
-
-func helpWantedTitle(n int) string {
-	return numPlural(n, "tarea libre para empezar", "tareas libres para empezar")
-}
 
 // helpWanted lee las tareas libres de esos proyectos para quien mira. Si falla, la página sale sin la señal.
 func (s *Server) helpWanted(ctx context.Context, u *store.User, ids []uuid.UUID) map[uuid.UUID]int {
@@ -43,7 +40,7 @@ func (s *Server) markHelpWantedGallery(ctx context.Context, u *store.User, cards
 }
 
 // markHelpWanted pone la señal en las tarjetas de una lista de proyectos; cards y vms van en el mismo orden (cardVMs).
-func (s *Server) markHelpWanted(ctx context.Context, u *store.User, cards []community.Card, vms []CardVM) {
+func (s *Server) markHelpWanted(ctx context.Context, u *store.User, cards []community.Card, vms []vbase.CardVM) {
 	ids := make([]uuid.UUID, len(cards))
 	for i, c := range cards {
 		ids[i] = c.Project.ID

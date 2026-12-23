@@ -25,6 +25,7 @@ import (
 	"jighub/internal/imgproxy"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // El diseño propio de la página de una organización (/{org}). Es el mismo mecanismo que el del perfil (diseno.go): mismo
@@ -41,9 +42,9 @@ func (s *Server) registerOrgDesign(g *http.ServeMux) {
 	g.HandleFunc("GET /orgs/{org}/diseno-readme/{path...}", s.orgDesignReadme)
 }
 
-func defaultOrgDesign() savedDesign {
+func defaultOrgDesign() vbase.SavedDesign {
 	p := diseno.OrgPresets[0]
-	return savedDesign{Mode: "bloques", Theme: p.Theme, Blocks: slices.Clone(p.Blocks)}
+	return vbase.SavedDesign{Mode: "bloques", Theme: p.Theme, Blocks: slices.Clone(p.Blocks)}
 }
 
 func (s *Server) orgDesignRules() diseno.Rules {
@@ -53,7 +54,7 @@ func (s *Server) orgDesignRules() diseno.Rules {
 }
 
 // orgDesign lee borrador, publicado y anterior; sin fila devuelve pgx.ErrNoRows.
-func (s *Server) orgDesign(ctx context.Context, org store.Organization) (draft, published *savedDesign, canUndo bool, updated time.Time, err error) {
+func (s *Server) orgDesign(ctx context.Context, org store.Organization) (draft, published *vbase.SavedDesign, canUndo bool, updated time.Time, err error) {
 	row, err := s.q.GetOrgDesign(ctx, org.ID)
 	if err != nil {
 		return nil, nil, false, time.Time{}, err
@@ -90,18 +91,8 @@ const orgDesignCookie = "jighub_diseno_org"
 
 // ---------- el documento del marco ----------
 
-// OrgDesignDocVM es lo que los bloques enseñan de una organización: lo que ve alguien sin cuenta.
-type OrgDesignDocVM struct {
-	Org       store.Organization
-	Intro     ProfileIntroVM
-	Projects  []CardVM
-	Members   []PersonRef
-	Links     []community.Link
-	Followers int
-}
-
-func (s *Server) anonOrg(ctx context.Context, org store.Organization) OrgDesignDocVM {
-	vm := OrgDesignDocVM{Org: org, Intro: s.orgIntro(ctx, nil, org, false), Members: s.orgPeople(ctx, org)}
+func (s *Server) anonOrg(ctx context.Context, org store.Organization) vbase.OrgDesignDocVM {
+	vm := vbase.OrgDesignDocVM{Org: org, Intro: s.orgIntro(ctx, nil, org, false), Members: s.orgPeople(ctx, org)}
 	vm.Links, _ = s.com.OrgLinks(ctx, org.ID)
 	projects, _ := s.visibleProjects(ctx, nil)
 	var ids []uuid.UUID
@@ -120,15 +111,15 @@ func (s *Server) anonOrg(ctx context.Context, org store.Organization) OrgDesignD
 
 // orgDesignDocument arma el documento del marco. viewer es quien lo pide (uuid.Nil: nadie): las imágenes que no son de
 // cualquiera llevan su firma.
-func (s *Server) orgDesignDocument(ctx context.Context, org store.Organization, d savedDesign, viewer uuid.UUID, draft bool) ([]byte, error) {
+func (s *Server) orgDesignDocument(ctx context.Context, org store.Organization, d vbase.SavedDesign, viewer uuid.UUID, draft bool) ([]byte, error) {
 	// Como para alguien sin cuenta, también lo que mira el actor del contexto.
 	ctx = authz.WithActor(ctx, authz.Anonymous)
-	ctx, release, err := tope.Heavy.Reserve(ctx, designMemory)
+	ctx, release, err := tope.Heavy.Reserve(ctx, vbase.DesignMemory)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	body, css := d.sourceFor(diseno.OrgBlocks)
+	body, css := d.SourceFor(diseno.OrgBlocks)
 	rules := s.orgDesignRules()
 	page, err := diseno.Clean(ctx, body, css, rules)
 	if err != nil {
@@ -147,7 +138,7 @@ func (s *Server) orgDesignDocument(ctx context.Context, org store.Organization, 
 	out := page.Body
 	for _, name := range page.Blocks {
 		var b strings.Builder
-		if err := orgDesignBlock(name, vm).Render(ctx, &b); err != nil {
+		if err := vbase.OrgDesignBlock(name, vm).Render(ctx, &b); err != nil {
 			return nil, err
 		}
 		out = strings.Replace(out, diseno.Marker(name), diseno.Relink(b.String(), rules, moves...), 1)
@@ -188,7 +179,7 @@ func (s *Server) orgDesignDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	draft := r.URL.Query().Get("borrador") == "1"
-	var d *savedDesign
+	var d *vbase.SavedDesign
 	var updated time.Time
 	if draft {
 		if !s.canDesignOrg(ctx, viewer, org) {
@@ -366,57 +357,6 @@ func (s *Server) orgDesignReadme(w http.ResponseWriter, r *http.Request) {
 
 // ---------- editor ----------
 
-func (vm DesignVM) action() string {
-	if vm.Org == "" {
-		return "/ajustes/perfil/diseno"
-	}
-	return "/orgs/" + vm.Org + "/diseno"
-}
-
-func (vm DesignVM) preview() string {
-	if vm.Org == "" {
-		return "/u/" + vm.Handle + "/diseno-doc?borrador=1"
-	}
-	return "/orgs/" + vm.Org + "/diseno-doc?borrador=1"
-}
-
-func (vm DesignVM) allowed() []string {
-	if vm.Org == "" {
-		return diseno.Blocks
-	}
-	return diseno.OrgBlocks
-}
-
-func (vm DesignVM) presets() []diseno.Preset {
-	if vm.Org == "" {
-		return diseno.Presets
-	}
-	return diseno.OrgPresets
-}
-
-// examples: los ejemplos de HTML usan bloques de un perfil; una organización no tiene.
-func (vm DesignVM) examples() []diseno.Example {
-	if vm.Org == "" {
-		return diseno.Examples()
-	}
-	return nil
-}
-
-func (vm DesignVM) prompt() string {
-	if vm.Org == "" {
-		return designPrompt(vm.Handle)
-	}
-	s := "Diseña la página de mi organización en jighub (" + vm.Org + "). Devuélveme dos archivos: perfil.html (solo el contenido del body) y perfil.css.\n" +
-		"Reglas: sin JavaScript, sin formularios, sin @import ni @font-face. Las tipografías disponibles son Geist, Geist Mono y Bricolage Grotesque.\n" +
-		"Coloca los bloques de jighub con estas etiquetas, cada una una sola vez y con su cierre:"
-	for _, b := range diseno.OrgBlocks {
-		s += " <jh-" + b + "></jh-" + b + ">"
-	}
-	return s + ".\nLos bloques usan las clases jh-readme, jh-fijados, jh-proyectos-todos, jh-proyectos, jh-proyecto, jh-miembros, jh-datos, jh-seguidores, jh-lista-limpia y jh-tenue, " +
-		"y las variables --jh-fondo, --jh-texto, --jh-texto-2, --jh-linea, --jh-panel, --jh-acento, --jh-fuente, --jh-radio, --jh-borde y --jh-hueco. " +
-		"Tiene que verse bien en un móvil y leerse bien (contraste 4,5:1).\nAntes de escribir, pregúntame qué queremos transmitir."
-}
-
 // orgDesignFor es la organización de la dirección si u es dueño. Quien no la ve recibe el 404 de una inventada; quien la ve
 // pero no la dirige, el 403.
 func (s *Server) orgDesignFor(w http.ResponseWriter, r *http.Request, u store.User) (store.Organization, bool) {
@@ -440,9 +380,9 @@ func (s *Server) orgDesignEditor(w http.ResponseWriter, r *http.Request, u store
 	}
 }
 
-func (s *Server) orgDesignRender(w http.ResponseWriter, r *http.Request, u store.User, org store.Organization, typed *savedDesign, alert string) {
+func (s *Server) orgDesignRender(w http.ResponseWriter, r *http.Request, u store.User, org store.Organization, typed *vbase.SavedDesign, alert string) {
 	ctx := r.Context()
-	vm := DesignVM{Page: s.pageFor(w, r, u, "Diseño de "+org.Name, "", Crumb{Label: org.Name, Href: "/" + org.Slug}, Crumb{Label: "Diseño"}),
+	vm := vbase.DesignVM{Page: s.pageFor(w, r, u, "Diseño de "+org.Name, "", vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: "Diseño"}),
 		Handle: u.Handle, Org: org.Slug, OrgHidden: org.Private, Focus: r.URL.Query().Get("foco"), Design: defaultOrgDesign(), Public: true}
 	draft, pub, undo, _, err := s.orgDesign(ctx, org)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -462,15 +402,15 @@ func (s *Server) orgDesignPost(w http.ResponseWriter, r *http.Request, u store.U
 		return
 	}
 	t := s.orgDesignTarget(r.Context(), u, org)
-	t.render = func(typed *savedDesign, alert string) { s.orgDesignRender(w, r, u, org, typed, alert) }
+	t.render = func(typed *vbase.SavedDesign, alert string) { s.orgDesignRender(w, r, u, org, typed, alert) }
 	s.designSubmit(w, r, t)
 }
 
 // orgDesignTarget es lo que se le puede hacer al diseño de la página de org (el formulario y la API: diseno_api.go).
 func (s *Server) orgDesignTarget(ctx context.Context, u store.User, org store.Organization) designTarget {
 	return designTarget{
-		back: "/orgs/" + org.Slug + "/diseno", allowed: diseno.OrgBlocks, start: defaultOrgDesign(), presets: diseno.OrgPresets,
-		draft: func() (*savedDesign, error) {
+		back: "/orgs/" + org.Slug + "/diseno", Allowed: diseno.OrgBlocks, start: defaultOrgDesign(), Presets: diseno.OrgPresets,
+		draft: func() (*vbase.SavedDesign, error) {
 			d, _, _, _, err := s.orgDesign(ctx, org)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, nil
@@ -485,8 +425,8 @@ func (s *Server) orgDesignTarget(ctx context.Context, u store.User, org store.Or
 		save: func(raw []byte) error {
 			return s.q.SaveOrgDraft(ctx, store.SaveOrgDraftParams{OrgID: org.ID, Draft: raw})
 		},
-		fetch:   func(d savedDesign) ([]string, error) { return s.fetchOrgDesignImages(ctx, u, org, d) },
-		publish: func(d savedDesign) error { return s.publishOrgDesign(ctx, org, d) },
+		fetch:   func(d vbase.SavedDesign) ([]string, error) { return s.fetchOrgDesignImages(ctx, u, org, d) },
+		publish: func(d vbase.SavedDesign) error { return s.publishOrgDesign(ctx, org, d) },
 		prune:   func() error { return s.pruneOrgDesignImages(ctx, org) },
 		files: func() (string, string, error) {
 			return s.designFiles(ctx, u, org, errors.New("No encontramos perfil.html en el proyecto «perfil» de la organización. Súbelo con jig y vuelve a intentarlo."))
@@ -500,8 +440,8 @@ func (s *Server) orgDesignTarget(ctx context.Context, u store.User, org store.Or
 }
 
 // fetchOrgDesignImages trae las imágenes que faltan. El tope de descargas es de quien guarda; el espacio, de la organización.
-func (s *Server) fetchOrgDesignImages(ctx context.Context, by store.User, org store.Organization, d savedDesign) ([]string, error) {
-	body, css := d.sourceFor(diseno.OrgBlocks)
+func (s *Server) fetchOrgDesignImages(ctx context.Context, by store.User, org store.Organization, d vbase.SavedDesign) ([]string, error) {
+	body, css := d.SourceFor(diseno.OrgBlocks)
 	page, err := diseno.Clean(ctx, body, css, s.orgDesignRules())
 	if err != nil {
 		return nil, err
@@ -521,7 +461,7 @@ func (s *Server) fetchOrgDesignImages(ctx context.Context, by store.User, org st
 	owner := func(ctx context.Context) (espacio.Owner, error) { return s.space.OwnerOf(ctx, org.ID) }
 	return failed, s.storeDesignImages(ctx, owner, add, func(ctx context.Context, q store.Querier) error {
 		for _, g := range got {
-			if err := q.PutOrgDesignImage(ctx, store.PutOrgDesignImageParams{OrgID: org.ID, Hash: g.hash, Src: g.src, ContentType: g.ctype, Data: g.data}); err != nil {
+			if err := q.PutOrgDesignImage(ctx, store.PutOrgDesignImageParams{OrgID: org.ID, Hash: g.hash, Src: g.Src, ContentType: g.ctype, Data: g.Data}); err != nil {
 				return err
 			}
 		}
@@ -530,8 +470,8 @@ func (s *Server) fetchOrgDesignImages(ctx context.Context, by store.User, org st
 }
 
 // publishOrgDesign publica el borrador y deja a la vista solo sus imágenes. Si algo falla a medias, quedan privadas.
-func (s *Server) publishOrgDesign(ctx context.Context, org store.Organization, d savedDesign) error {
-	body, css := d.sourceFor(diseno.OrgBlocks)
+func (s *Server) publishOrgDesign(ctx context.Context, org store.Organization, d vbase.SavedDesign) error {
+	body, css := d.SourceFor(diseno.OrgBlocks)
 	page, err := diseno.Clean(ctx, body, css, s.orgDesignRules())
 	if err != nil {
 		return err

@@ -16,10 +16,10 @@ func ordenesWebhooksAjustes() []orden {
 		{ruta: "webhook ver", args: argsWebhook, n: 2, hacer: (*peticion).webhookVer,
 			ayuda: "Un webhook con sus eventos, si está pausado y por qué, y su plantilla del cuerpo si la tiene."},
 		{ruta: "webhook editar", args: argsWebhook,
-			opts: "[--nombre N] [--url URL | --url-de ARCHIVO] [--formato F] [--eventos A,B] [--etiquetas A,B] [--rutas R,R] [--chat ID] [--token-de ARCHIVO] [--plantilla-de ARCHIVO | --sin-plantilla] [--encender | --apagar] [--parte HORA [--zona Z] | --sin-parte]",
-			n:    2, valores: []string{"nombre", "url", "url-de", "formato", "eventos", "etiquetas", "rutas", "chat", "token-de", "plantilla-de", "parte", "zona"},
+			opts: "[--nombre N] [--url URL | --url-de ARCHIVO] [--formato F] [--eventos A,B] [--etiquetas A,B] [--rutas R,R] [--troncos T,T] [--chat ID] [--token-de ARCHIVO] [--plantilla-de ARCHIVO | --sin-plantilla] [--encender | --apagar] [--parte HORA [--zona Z] | --sin-parte]",
+			n:    2, valores: []string{"nombre", "url", "url-de", "formato", "eventos", "etiquetas", "rutas", "troncos", "chat", "token-de", "plantilla-de", "parte", "zona"},
 			marcas: []string{"sin-plantilla", "encender", "apagar", "sin-parte"}, hacer: (*peticion).webhookEditar,
-			ayuda: "Cambia lo que nombres y deja lo demás. --encender también quita una pausa por fallos. La plantilla del cuerpo es solo del\nformato json; pruébala antes con «webhook plantilla».\n--rutas, como en «webhook crear»; con \"\" quita el filtro.\n--parte 9 --zona America/Bogota manda al chat un parte diario con cifras y enlaces, si pasó algo (proyecto y formato de chat). Lo enciende una persona, no un agente."},
+			ayuda: "Cambia lo que nombres y deja lo demás. --encender también quita una pausa por fallos. La plantilla del cuerpo es solo del\nformato json; pruébala antes con «webhook plantilla».\n--rutas y --troncos, como en «webhook crear»; con \"\" quitan su filtro.\n--parte 9 --zona America/Bogota manda al chat un parte diario con cifras y enlaces, si pasó algo (proyecto y formato de chat). Lo enciende una persona, no un agente."},
 		{ruta: "webhook borrar", args: argsWebhook, n: 2, hacer: (*peticion).webhookBorrar,
 			ayuda: "Quita un webhook: deja de entregar y sus entregas dejan de verse. Para pararlo sin perderlo, «webhook editar --apagar»."},
 		{ruta: "webhook rotar-secreto", args: argsWebhook, n: 2, hacer: (*peticion).webhookRotar,
@@ -78,7 +78,7 @@ func (p *peticion) webhookEditar() error {
 			cuerpo[campo] = v
 		}
 	}
-	for opcion, campo := range map[string]string{"eventos": "events", "etiquetas": "labels", "rutas": "paths"} {
+	for opcion, campo := range map[string]string{"eventos": "events", "etiquetas": "labels", "rutas": "paths", "troncos": "trunks"} {
 		if v, ok := p.valores[opcion]; ok {
 			cuerpo[campo] = separados(v)
 		}

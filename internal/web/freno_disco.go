@@ -14,13 +14,14 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/notify"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // fullDiskOpen son las rutas (y lo que cuelga de ellas) para entrar, salir, la seguridad y la administración.
 var fullDiskOpen = []string{
-	"/entrar", "/salir", "/recuperar", "/sso", "/dispositivo", notify.UnsubscribePath, statusUnsubPath,
+	"/entrar", "/salir", "/recuperar", "/sso", "/dispositivo", notify.UnsubscribePath, vbase.StatusUnsubPath,
 	"/oauth/token", "/oauth/revoke", "/oauth/introspect", "/oauth/device_authorization",
-	confirmPath, "/ajustes/seguridad", "/ajustes/dos-pasos", "/ajustes/sesiones", "/orgs/{org}/seguridad",
+	vbase.ConfirmPath, "/ajustes/seguridad", "/ajustes/dos-pasos", "/ajustes/sesiones", "/orgs/{org}/seguridad",
 	"/admin", "/moderacion", "/orgs/{org}/moderacion", "/{org}/{proj}/moderacion",
 }
 
@@ -87,10 +88,10 @@ func (s *Server) refuseFullWrite(w http.ResponseWriter, r *http.Request) {
 	case wantsJSON(r):
 		s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": authz.DiskFullMessage})
 	default:
-		pg := Page{Title: "Disco casi lleno"}
+		pg := vbase.Page{Title: "Disco casi lleno"}
 		if u, ok := s.currentUser(r); ok {
 			pg = s.pageFor(w, r, u, pg.Title, "proyectos")
 		}
-		s.render(w, r, http.StatusServiceUnavailable, fullPage(pg))
+		s.render(w, r, http.StatusServiceUnavailable, vbase.FullPage(pg))
 	}
 }

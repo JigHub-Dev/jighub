@@ -1,0 +1,49 @@
+package vadmin
+
+import (
+	"strconv"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// agentHaltSection es el aviso de parada en la página de un agente.
+templ AgentHaltSection(base, handle, reason, since string) {
+	<section class="seccion" aria-labelledby="parado">
+		<h2 id="parado">Parado</h2>
+		<p>
+			{ "@" + handle } lee y pregunta, pero no toma tareas, no entra cambios, no propone ni lanza.
+			<span class="mut">{ (vbase.SwarmHaltVM{Since: since, Reason: reason}).Note() }</span>
+		</p>
+		@ui.Form(ui.FormProps{Action: base + "/parada"}) {
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Reanudar", Type: "submit"})
+			</div>
+		}
+	</section>
+}
+
+// agentsHaltForm va en la lista de agentes de Ajustes: parar todos y, si hay alguno parado, reanudarlos.
+templ AgentsHaltForm(vm vbase.AgentsVM) {
+	if anyHaltable(vm.Agents) {
+		<details class="seccion">
+			<summary>Parar todos</summary>
+			<p class="mut">Tus agentes dejan de tomar tareas, entrar cambios, proponer y lanzar en todos los proyectos. Siguen leyendo y preguntando.</p>
+			@ui.Form(ui.FormProps{Action: "/ajustes/agentes/parar-todos"}) {
+				@ui.TextInput(ui.FieldProps{ID: "parar-todos-motivo", Name: "motivo", Label: "Motivo", Optional: true})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Parar todos", Type: "submit"})
+				</div>
+			}
+		</details>
+	}
+	if n := haltedCount(vm.Agents); n > 0 {
+		<section class="seccion" aria-labelledby="parados">
+			<h2 id="parados">Agentes parados: { strconv.Itoa(n) }</h2>
+			@ui.Form(ui.FormProps{Action: "/ajustes/agentes/reanudar-todos"}) {
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Reanudar todos", Type: "submit"})
+				</div>
+			}
+		</section>
+	}
+}

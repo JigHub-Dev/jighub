@@ -23,6 +23,7 @@
 /* ---------- cambio @N ---------- */
 .cambio-cab > div:first-child { min-width: 0; flex: 1 1 28rem }
 .pagina-cab.cambio-cab h1 { font-size: var(--t-seccion); line-height: 1.3; max-width: 64ch; text-wrap: balance; margin-top: var(--e2) }
+.cambio-mensaje { margin-top: var(--e3); max-width: 72ch; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--t-pequeno); color: var(--texto-2) }
 .cambio-meta { margin-top: var(--e3) !important; color: var(--texto-2) }
 .cambio-id { display: flex; align-items: center; gap: var(--e3); color: var(--texto-2); font-size: var(--t-cuerpo) }
 .cambio-id .mono { font-size: var(--t-subtitulo); color: var(--texto); font-weight: 500 }
@@ -35,6 +36,12 @@
 .cambio-col .caja { min-width: 0 }
 .cambio-col .prosa { font-size: var(--t-cuerpo); line-height: var(--alto-linea-cuerpo) }
 @media (max-width: 900px) { .cambio-cols { grid-template-columns: minmax(0, 1fr) } }
+@media (max-width: 700px) {
+  .pagina-cab.cambio-cab { gap: var(--e2); margin-bottom: var(--e3) }
+  .pagina-cab.cambio-cab h1 { font-size: var(--t-subtitulo); margin-top: var(--e1) }
+  .cambio-cab .cambio-meta { margin-top: var(--e2) !important; row-gap: var(--e1) }
+  #cambio-vivo > .tabs { margin-bottom: var(--e2) }
+}
 .enlaces { list-style: none; margin-top: var(--e4); padding-top: var(--e3); border-top: 1px solid var(--borde); display: grid; gap: var(--e1); font-size: var(--t-pequeno) }
 .comprobado { display: grid; gap: var(--e3) }
 .comprobado dt { font-size: var(--t-micro); color: var(--texto-3) }

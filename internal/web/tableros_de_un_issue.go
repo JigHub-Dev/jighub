@@ -8,15 +8,11 @@ import (
 
 	"jighub/internal/boards"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
-// IssueBoardLink es un tablero en el panel del issue.
-type IssueBoardLink struct {
-	Href, Title, Values string
-}
-
 // issueBoardLinks son los tableros del issue que u puede leer. Ante un fallo, ninguno: el issue se lee igual.
-func (s *Server) issueBoardLinks(ctx context.Context, ref ProjectRef, u *store.User, number int) []IssueBoardLink {
+func (s *Server) issueBoardLinks(ctx context.Context, ref vbase.ProjectRef, u *store.User, number int) []vbase.IssueBoardLink {
 	if s.boards.svc == nil {
 		return nil
 	}
@@ -25,12 +21,12 @@ func (s *Server) issueBoardLinks(ctx context.Context, ref ProjectRef, u *store.U
 		return nil
 	}
 	actor, acc := actorOf(u), s.boardAccess()
-	var out []IssueBoardLink
+	var out []vbase.IssueBoardLink
 	for _, x := range list {
 		if x.Archived || !acc.CanRead(ctx, actor, x.Board) || s.hiddenPublicBoard(ctx, ref.Org, x.Board, u) {
 			continue
 		}
-		out = append(out, IssueBoardLink{Href: x.Board.Path(ref.Org.Slug), Title: x.Board.Title, Values: issueValues(x.Values)})
+		out = append(out, vbase.IssueBoardLink{Href: x.Board.Path(ref.Org.Slug), Title: x.Board.Title, Values: issueValues(x.Values)})
 	}
 	return out
 }

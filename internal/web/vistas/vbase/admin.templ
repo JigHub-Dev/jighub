@@ -1,0 +1,33 @@
+package vbase
+
+import (
+	"jighub/internal/web/ui"
+)
+
+func adminTabs(active string) []ui.TabItem {
+	return []ui.TabItem{
+		{Key: "panel", Label: "Panel", Href: "/admin"},
+		{Key: "primeros", Label: "Primeros pasos", Href: "/admin/primeros-pasos"},
+		{Key: "cuentas", Label: "Cuentas", Href: "/admin/cuentas"},
+		{Key: "accesos", Label: "Accesos", Href: AccessAdminPath},
+		{Key: "organizaciones", Label: "Organizaciones", Href: "/admin/organizaciones"},
+		{Key: "altas", Label: "Altas", Href: SignupAdminPath},
+		{Key: "aplicaciones", Label: "Aplicaciones", Href: "/admin/aplicaciones"},
+		{Key: "importaciones", Label: "Importaciones", Href: "/admin/importaciones"},
+		{Key: "auditoria", Label: "Auditoría", Href: "/admin/auditoria"},
+		{Key: "respaldos", Label: "Respaldos", Href: "/admin/respaldos"},
+		{Key: "borrados", Label: "Borrados restaurados", Href: RestoredPath},
+		{Key: "estado", Label: "Estado", Href: StatusAdminPath},
+		{Key: "aviso", Label: "Aviso", Href: AnnounceAdminPath},
+	}
+}
+
+templ AdminHeader(tab, title, desc string) {
+	<header class="pagina-cab">
+		<div>
+			<h1>{ title }</h1>
+			<p>{ desc }</p>
+		</div>
+	</header>
+	@ui.Tabs(withSitesAdminTab(ctx, adminTabs(tab)), tab)
+}

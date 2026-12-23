@@ -14,6 +14,7 @@ import (
 
 	"jighub/internal/claves"
 	"jighub/internal/jigd"
+	"jighub/internal/tapado"
 )
 
 const (
@@ -36,6 +37,7 @@ type pendingNotes struct {
 
 // RefreshNotes guarda las notas de los cambios que las tienen y aún no están, los más nuevos primero. Dice cuántos miró.
 func RefreshNotes(ctx context.Context, pool *pgxpool.Pool, jd Shower) (int, error) {
+	ctx = tapado.ComoSistema(ctx) // lo que se guarda es de todos; se tapa al enseñarlo
 	// Un proyecto en duda o desenlazado no se mira: su nombre de jig puede ser hoy otro.
 	rows, err := pool.Query(ctx, `SELECT i.project_id, p.jigd_project, i.tx FROM trunk_index i JOIN projects p ON p.id = i.project_id
 		WHERE i.has_notes AND p.jigd_doubt_ms IS NULL AND p.jigd_unlinked_name IS NULL

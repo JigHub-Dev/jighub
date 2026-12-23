@@ -1,0 +1,247 @@
+package vtrabajo
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// Gráficas de un tablero. Cada barra va dentro de su fila de la tabla: la cifra está escrita y la barra la acompaña. Cerrado es
+// relleno y abierto solo contorno, para que no dependa del color.
+
+templ BoardChartsView(vm BoardChartsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-ancha" data-tableros>
+			<header class="pagina-cab">
+				<div>
+					<h1>{ "Gráficas de " + vm.Board.Title }</h1>
+					<p>Lo repartido y lo hecho, con los ítems de los proyectos que puedes leer. Los borradores cuentan como abiertos.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver al tablero", Href: vm.Base})
+				</div>
+			</header>
+			<form class="filtro tb-barra" method="get" action={ templ.SafeURL(vm.Base + "/graficas") } role="search">
+				<label class="sr" for="gr-q">Filtrar los ítems</label>
+				<div class="filtro-campo">
+					@ui.Icon("search")
+					<input class="entrada" id="gr-q" name="q" type="search" value={ vm.Q } maxlength="500" placeholder="is:open asignado:yo" autocomplete="off" spellcheck="false"/>
+				</div>
+				<label class="sr" for="gr-por">Repartir por</label>
+				<select class="entrada" id="gr-por" name="por">
+					for _, dim := range vm.Dims {
+						<option value={ dim.Key } selected?={ dim.Key == vm.Split.By }>{ "Repartir por: " + dim.Label }</option>
+					}
+				</select>
+				if len(vm.IterFields) > 1 {
+					<label class="sr" for="gr-it">Iteraciones</label>
+					<select class="entrada" id="gr-it" name="it">
+						for _, f := range vm.IterFields {
+							<option value={ f.ID.String() } selected?={ vm.IterField != nil && vm.IterField.ID == f.ID }>{ "Iteraciones: " + f.Name }</option>
+						}
+					</select>
+				}
+				<button class="btn btn-secundario" type="submit">Aplicar</button>
+			</form>
+			@chartSplit(vm)
+			if vm.IterField == nil {
+				<h2 class="tb-sec">Avance por iteración</h2>
+				<p class="mut">El tablero no tiene un campo de iteración. Créalo en sus ajustes para ver hechos frente a total.</p>
+			} else {
+				@chartIterations(vm)
+				@chartBurnup(vm)
+			}
+		</div>
+	}
+}
+
+templ chartSplit(vm BoardChartsVM) {
+	<section aria-labelledby="gr-reparto">
+		<h2 class="tb-sec" id="gr-reparto">{ "Reparto por " + vm.Split.Label }</h2>
+		if vm.Split.Total == 0 {
+			<p class="mut">No hay ítems que repartir.</p>
+		} else {
+			<p class="mut">
+				{ vbase.Plural(vm.Split.Total, "ítem", "ítems") + ", " + vbase.Plural(vm.Split.Closed, "cerrado", "cerrados") + "." }
+				if vm.Split.By == "persona" {
+					{ " Un ítem con varias personas cuenta en cada una; van por nombre." }
+				}
+			</p>
+			@chartLegend("Cerrados", "Abiertos")
+			<div class="tabla-envoltura">
+				<table class="tabla gr-tabla">
+					<thead>
+						<tr>
+							<th scope="col">{ vm.Split.Label }</th>
+							<th scope="col" class="gr-col-barra"><span class="sr">Proporción</span></th>
+							<th scope="col" class="num">Abiertos</th>
+							<th scope="col" class="num">Cerrados</th>
+							<th scope="col" class="num">Total</th>
+							if vm.Split.Effort != "" {
+								<th scope="col" class="num">{ vm.Split.Effort + " hechos" }</th>
+							}
+						</tr>
+					</thead>
+					<tbody>
+						for _, b := range vm.Split.Rows {
+							<tr>
+								<th scope="row">{ b.Label }</th>
+								<td class="gr-col-barra">
+									@chartBar(b.Closed, b.Open, vm.Max)
+								</td>
+								<td class="num">{ strconv.Itoa(b.Open) }</td>
+								<td class="num">{ strconv.Itoa(b.Closed) }</td>
+								<td class="num">{ strconv.Itoa(b.Total()) }</td>
+								if vm.Split.Effort != "" {
+									<td class="num">{ boardPoints(b.PointsDone, b.Points) }</td>
+								}
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+			if vm.Split.Folded > 0 {
+				<p class="mut">{ "«Otros» junta " + vbase.Plural(vm.Split.Folded, "grupo más", "grupos más") + ". Filtra para verlos." }</p>
+			}
+		}
+	</section>
+}
+
+templ chartIterations(vm BoardChartsVM) {
+	<section aria-labelledby="gr-iter">
+		<h2 class="tb-sec" id="gr-iter">Avance por iteración</h2>
+		if vm.Archived {
+			<p class="mut">Hechos son los issues cerrados, también los que ya se archivaron.</p>
+		} else {
+			<p class="mut">Hechos son los issues cerrados. Con un filtro no se cuentan los archivados.</p>
+		}
+		if len(vm.Iters) == 0 {
+			<p class="mut">El campo no tiene iteraciones.</p>
+		} else {
+			@chartLegend("Hechos", "Pendientes")
+			<div class="tabla-envoltura">
+				<table class="tabla gr-tabla">
+					<thead>
+						<tr>
+							<th scope="col">Iteración</th>
+							<th scope="col" class="gr-col-barra"><span class="sr">Proporción</span></th>
+							<th scope="col" class="num">Hechos</th>
+							<th scope="col" class="num">Total</th>
+							if vm.IterPoints {
+								<th scope="col" class="num">Puntos hechos</th>
+							}
+							<th scope="col"><span class="sr">Día a día</span></th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, it := range vm.Iters {
+							<tr>
+								<th scope="row">
+									{ it.Title }
+									if it.Current {
+										{ " (en curso)" }
+									}
+									<span class="mut gr-fechas">{ DayRange(it.Start, it.End) }</span>
+								</th>
+								<td class="gr-col-barra">
+									@chartBar(it.Closed, it.Total-it.Closed, vm.IterMax)
+								</td>
+								<td class="num">{ strconv.Itoa(it.Closed) }</td>
+								<td class="num">{ strconv.Itoa(it.Total) }</td>
+								if vm.IterPoints {
+									<td class="num">{ boardPoints(it.PointsDone, it.Points) }</td>
+								}
+								<td>
+									if it.ID == vm.Burn.Iteration.ID {
+										<span class="mut" aria-current="true">abajo</span>
+									} else {
+										<a href={ templ.SafeURL(chartIterHref(vm, it.ID.String())) } aria-label={ "Día a día de " + it.Title }>Día a día</a>
+									}
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+			if vm.Omitted > 0 {
+				<p class="mut">{ "Se muestran " + strconv.Itoa(len(vm.Iters)) + " iteraciones; hay " + strconv.Itoa(vm.Omitted) + " más." }</p>
+			}
+		}
+	</section>
+}
+
+templ chartBurnup(vm BoardChartsVM) {
+	if vm.Burn.Iteration.Title != "" {
+		<section aria-labelledby="dia-a-dia">
+			<h2 class="tb-sec" id="dia-a-dia">{ "Día a día: " + vm.Burn.Iteration.Title }</h2>
+			<p>{ burnSummary(vm.Burn) }</p>
+			if len(vm.Burn.Days) > 0 && vm.Burn.Total > 0 {
+				<p class="mut">El total es el de hoy: no se guarda cuándo entró cada ítem en la iteración.</p>
+				<p class="gr-leyenda">
+					<span><svg class="gr-muestra" viewBox="0 0 24 8" aria-hidden="true"><line class="gr-hechos" x1="0" y1="4" x2="24" y2="4"></line></svg>Hechos (línea continua)</span>
+					<span><svg class="gr-muestra" viewBox="0 0 24 8" aria-hidden="true"><line class="gr-total" x1="0" y1="4" x2="24" y2="4"></line></svg>Total (discontinua)</span>
+				</p>
+				<figure class="gr-figura">
+					<span class="gr-eje num mut">{ strconv.Itoa(vm.Burn.Total) }</span>
+					<svg class="gr-lineas" viewBox="0 0 1000 200" preserveAspectRatio="none" role="img" aria-label={ burnSummary(vm.Burn) }>
+						<line class="gr-base" x1="0" y1="198" x2="1000" y2="198"></line>
+						<line class="gr-total" x1="0" y1="2" x2="1000" y2="2"></line>
+						<polyline class="gr-hechos" points={ burnLine(vm.Burn) }></polyline>
+						for i, p := range vm.Burn.Days {
+							<rect class="gr-dia" x={ strconv.Itoa(burnX(i, vm.Burn.Iteration.Days)) } y="0" width={ strconv.Itoa(burnX(i+1, vm.Burn.Iteration.Days) - burnX(i, vm.Burn.Iteration.Days)) } height="200">
+								<title>{ ui.Fecha(p.Day) + ": " + strconv.Itoa(p.Done) + " de " + strconv.Itoa(vm.Burn.Total) }</title>
+							</rect>
+						}
+					</svg>
+					<span class="gr-eje num mut">0</span>
+					<figcaption class="gr-fechas-eje mut">
+						<span>{ ui.Fecha(vm.Burn.Iteration.Start) }</span>
+						<span>{ ui.Fecha(vm.Burn.Iteration.End()) }</span>
+					</figcaption>
+				</figure>
+				<details>
+					<summary>Ver los días en una tabla</summary>
+					<div class="tabla-envoltura">
+						<table class="tabla gr-dias">
+							<thead>
+								<tr>
+									<th scope="col">Día</th>
+									<th scope="col" class="num">Hechos</th>
+									<th scope="col" class="num">Total</th>
+								</tr>
+							</thead>
+							<tbody>
+								for _, p := range vm.Burn.Days {
+									<tr>
+										<th scope="row"><time datetime={ p.Day.Format("2006-01-02") }>{ ui.Fecha(p.Day) }</time></th>
+										<td class="num">{ strconv.Itoa(p.Done) }</td>
+										<td class="num">{ strconv.Itoa(vm.Burn.Total) }</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				</details>
+			}
+		</section>
+	}
+}
+
+templ chartLegend(filled, outlined string) {
+	<p class="gr-leyenda">
+		<span><svg class="gr-muestra" viewBox="0 0 24 8" aria-hidden="true"><rect class="gr-cerrado" width="24" height="8"></rect></svg>{ filled } (relleno)</span>
+		<span><svg class="gr-muestra" viewBox="0 0 24 8" aria-hidden="true"><rect class="gr-abierto" x="1" y="1" width="22" height="6"></rect></svg>{ outlined } (contorno)</span>
+	</p>
+}
+
+templ chartBar(closed, open, most int) {
+	<svg class="gr-barra" viewBox="0 0 1004 12" preserveAspectRatio="none" aria-hidden="true">
+		if closed > 0 {
+			<rect class="gr-cerrado" x="0" y="0" width={ strconv.Itoa(chartWidth(closed, most)) } height="12"></rect>
+		}
+		if open > 0 {
+			<rect class="gr-abierto" x={ strconv.Itoa(chartOpenX(closed, most)) } y="1" width={ strconv.Itoa(chartWidth(open, most)) } height="10"></rect>
+		}
+	</svg>
+}

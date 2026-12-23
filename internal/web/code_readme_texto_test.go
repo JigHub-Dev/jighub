@@ -1,6 +1,7 @@
 package web
 
 import (
+	"jighub/internal/web/vistas/vcodigo"
 	"strings"
 	"testing"
 )
@@ -19,10 +20,10 @@ func TestReadmeText(t *testing.T) {
 	if _, ok := readmeText([]byte{0, 1, 2}, false); ok {
 		t.Error("un binario no es un README")
 	}
-	if got := readmeName([]Entry{{Name: "README.txt"}, {Name: "README.rst"}}); got != "README.rst" {
+	if got := readmeName([]vcodigo.Entry{{Name: "README.txt"}, {Name: "README.rst"}}); got != "README.rst" {
 		t.Errorf("preferencia: %q", got)
 	}
-	if got := readmeName([]Entry{{Name: "README.rst"}, {Name: "Readme.md"}}); got != "Readme.md" {
+	if got := readmeName([]vcodigo.Entry{{Name: "README.rst"}, {Name: "Readme.md"}}); got != "Readme.md" {
 		t.Errorf("Markdown primero: %q", got)
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -16,6 +15,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -27,78 +27,6 @@ func init() {
 		p.HandleFunc("GET /{org}/{proj}/ajustes/nombre", s.project(s.projectRename))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/nombre", s.project(s.projectRenamePost))
 	})
-}
-
-// OrgRenameVM, AccountRenameVM y ProjectRenameVM son las tres pantallas.
-type OrgRenameVM struct {
-	OrgVM
-	Preview accounts.OrgRenamePreview
-}
-
-type AccountRenameVM struct {
-	Page
-	Account store.User
-	Preview accounts.AccountRenamePreview
-}
-
-type ProjectRenameVM struct {
-	ProjectSettingsVM
-	Preview accounts.ProjectRenamePreview
-}
-
-// renameLines junta las líneas que aplican, con su número.
-type renameLines []string
-
-func (l *renameLines) count(k int32, one, many string) {
-	switch {
-	case k == 1:
-		*l = append(*l, one)
-	case k > 1:
-		*l = append(*l, strings.ReplaceAll(many, "N", strconv.Itoa(int(k))))
-	}
-}
-
-func (l *renameLines) org(e store.CountOrgRenameEffectsRow) {
-	l.count(e.Sites, "Un sitio web cambia de dirección. La de antes deja de funcionar: actualiza los enlaces que apunten a ella.",
-		"N sitios web cambian de dirección. Las de antes dejan de funcionar: actualiza los enlaces que apunten a ellas.")
-	l.count(e.Webhooks, "Un webhook pasa a enviar el nombre nuevo: revisa lo que lo recibe si compara el nombre.",
-		"N webhooks pasan a enviar el nombre nuevo: revisa lo que los recibe si compara el nombre.")
-	l.count(e.CiPolicies, "Los flujos de CI con el jighub_org de antes siguen funcionando. Actualízalos cuando puedas.",
-		"Los flujos de CI con el jighub_org de antes siguen funcionando. Actualízalos cuando puedas.")
-	l.count(e.ScimTokens, "El proveedor de identidad sigue sincronizando con la dirección SCIM de antes.",
-		"El proveedor de identidad sigue sincronizando con la dirección SCIM de antes.")
-}
-
-// Breaks son las cosas que quedan apuntando al nombre de antes.
-func (vm OrgRenameVM) Breaks() []string {
-	var l renameLines
-	l.org(vm.Preview.Effects)
-	l = append(l, "Lo escrito con @"+vm.Org.Slug+"/equipo o "+vm.Org.Slug+"/proyecto#12 no se reescribe: sigue avisando y enlazando aquí.")
-	return l
-}
-
-func (vm AccountRenameVM) Breaks() []string {
-	var l renameLines
-	if vm.Preview.Space != nil {
-		l.org(vm.Preview.Effects)
-	}
-	l = append(l, "Los @"+vm.Account.Handle+" ya escritos, también en CODEOWNERS, no se reescriben: siguen avisándote y sugiriéndote a ti.",
-		"Los cambios nuevos que entren desde tus máquinas con jig llevan el nombre nuevo; los ya entrados conservan el de antes en jig.")
-	return l
-}
-
-func (vm ProjectRenameVM) Breaks() []string {
-	var l renameLines
-	e := vm.Preview.Effects
-	l.count(e.Sites, "El sitio web cambia de dirección. La de antes deja de funcionar: actualiza los enlaces que apunten a ella.",
-		"Los sitios web cambian de dirección.")
-	l.count(e.Webhooks, "Un webhook del proyecto pasa a enviar el nombre nuevo: revisa lo que lo recibe.",
-		"N webhooks del proyecto pasan a enviar el nombre nuevo: revisa lo que los recibe.")
-	l.count(e.CiPolicies, "Los flujos de CI con el jighub_project de antes siguen funcionando. Actualízalos cuando puedas.",
-		"Los flujos de CI con el jighub_project de antes siguen funcionando. Actualízalos cuando puedas.")
-	l.count(e.NpmPackages, "El package.json del paquete npm tiene que decir el nombre nuevo en jighub.project antes de publicar otra versión.",
-		"Los package.json de sus N paquetes npm tienen que decir el nombre nuevo en jighub.project antes de publicar otra versión.")
-	return l
 }
 
 // ---- organización ----
@@ -117,7 +45,7 @@ func (s *Server) orgRename(w http.ResponseWriter, r *http.Request, u store.User,
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos cargar la página", "Es un fallo nuestro; mira el registro del servidor.")
 		return
 	}
-	s.render(w, r, http.StatusOK, orgRenamePage(OrgRenameVM{OrgVM: s.orgBase(w, r, u, c, org, role, "nombre", "Nombre"), Preview: preview}))
+	s.render(w, r, http.StatusOK, vbase.OrgRenamePage(vbase.OrgRenameVM{OrgVM: s.orgBase(w, r, u, c, org, role, "nombre", "Nombre"), Preview: preview}))
 }
 
 func (s *Server) orgRenamePost(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -146,9 +74,9 @@ func (s *Server) accountRename(w http.ResponseWriter, r *http.Request, u store.U
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos cargar la página", "Es un fallo nuestro; mira el registro del servidor.")
 		return
 	}
-	vm := AccountRenameVM{Page: s.pageFor(w, r, u, "Nombre de usuario", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Nombre de usuario"}),
+	vm := vbase.AccountRenameVM{Page: s.pageFor(w, r, u, "Nombre de usuario", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Nombre de usuario"}),
 		Account: u, Preview: preview}
-	s.render(w, r, http.StatusOK, accountRenamePage(vm))
+	s.render(w, r, http.StatusOK, vbase.AccountRenamePage(vm))
 }
 
 func (s *Server) accountRenamePost(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -166,7 +94,7 @@ func (s *Server) accountRenamePost(w http.ResponseWriter, r *http.Request, _ sto
 
 // ---- proyecto ----
 
-func (s *Server) projectRename(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projectRename(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	base, c, ok := s.settingsBase(w, r, ref, u, "avanzado", "Dirección")
 	if !ok {
 		return
@@ -180,10 +108,10 @@ func (s *Server) projectRename(w http.ResponseWriter, r *http.Request, ref Proje
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos cargar la página", "Es un fallo nuestro; mira el registro del servidor.")
 		return
 	}
-	s.render(w, r, http.StatusOK, projectRenamePage(ProjectRenameVM{ProjectSettingsVM: base, Preview: preview}))
+	s.render(w, r, http.StatusOK, vbase.ProjectRenamePage(vbase.ProjectRenameVM{ProjectSettingsVM: base, Preview: preview}))
 }
 
-func (s *Server) projectRenamePost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projectRenamePost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return
@@ -194,7 +122,7 @@ func (s *Server) projectRenamePost(w http.ResponseWriter, r *http.Request, ref P
 		return
 	}
 	s.cache.drop("")
-	next := ProjectRef{Org: ref.Org, Project: p}
+	next := vbase.ProjectRef{Org: ref.Org, Project: p}
 	s.finish(w, r, next.Base(), nil, "El proyecto ahora está en "+ref.Org.Slug+"/"+p.Slug+".")
 }
 

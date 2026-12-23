@@ -13,8 +13,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/mensaje"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 )
 
 const (
@@ -171,7 +173,7 @@ func (s *Service) PeriodSummary(ctx context.Context, actor authz.Actor, p store.
 	var ch PeriodChange
 	if _, err := pgx.ForEachRow(rows, []any{&ch.Tx, &ch.Motive, &ch.Task, &ch.At}, func() error {
 		c := ch
-		c.At = c.At.UTC()
+		c.At, c.Motive, c.Task = c.At.UTC(), tapado.Texto(mensaje.Titulo(c.Motive)), tapado.Texto(mensaje.SinCorreos(c.Task))
 		out.Changes = append(out.Changes, c)
 		return nil
 	}); err != nil {

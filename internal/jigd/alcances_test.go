@@ -16,7 +16,7 @@ import (
 // Toda operación que jighub envía tiene su fila en opScopes, con una clase que jig conoce. Una operación nueva sin fila, o una
 // escritura que pida solo leer, hace fallar esto; TestRealAlcances contrasta además cada fila con un jigd de verdad.
 func TestAlcanceDeCadaOperacion(t *testing.T) {
-	classes := []string{scope.Read, scope.Note, scope.Land, scope.Trunk, scope.Approve, scope.Create, scope.Admin, scope.Runners, scope.Jobs}
+	classes := []string{scope.Read, scope.Note, scope.Land, scope.Trunk, scope.Approve, scope.Create, scope.Admin, scope.Runners, scope.Jobs, scope.Tokens}
 	for _, set := range []map[string]bool{readOnlyOps, writeOps} {
 		for op := range set {
 			e, ok := opScopes[op]

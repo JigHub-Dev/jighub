@@ -1,0 +1,404 @@
+package vrevision
+
+import (
+	"strconv"
+	"strings"
+
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
+	"jighub/internal/web/vistas/vcomunidad"
+)
+
+templ InboxPage(vm InboxVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-ancha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Para mirar</h1>
+					<p>Lo que espera que decidas o hagas algo: propuestas por unir, aprobaciones, incidentes sin dueño, reversiones y paradas de tus agentes, reparos de revisión. También las menciones y respuestas, que además salen en <a href="/avisos">Avisos</a>, y los accesos que te dan.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Ajustes de avisos", Href: "/ajustes/avisos", Icon: "bell", Small: true})
+					if len(vm.Items) > 0 && vm.Tipo != "guardados" {
+						<form method="post" action="/para-mirar/todo-hecho">
+							@inboxHidden(vm)
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: inboxDoneAllLabel(vm), Icon: "check", Type: "submit", Small: true})
+						</form>
+					}
+				</div>
+			</header>
+			@vbase.InvitedNotice(vm.Invited)
+			@vbase.StrongAuthNotice(vm.StrongAuth)
+			@vcomunidad.WelcomeNoticeView(vm.Welcome)
+			<div hidden aria-hidden="true" data-island="vivo-sse" data-pausa-oculta data-vivo-sse="/para-mirar/eventos" hx-get={ inboxURL(vm) } hx-trigger="every 30s, vivo" hx-target="#bandeja-vivo" hx-swap="morph:outerHTML"></div>
+			@InboxLive(vm)
+		</div>
+	}
+}
+
+templ InboxLive(vm InboxVM) {
+	<div id="bandeja-vivo" data-bandeja>
+		@inboxWaitingList(vm.Waiting)
+		if vm.Empty {
+			@ui.EmptyState("No hay nada que mirar", "Cuando algo necesite a una persona (una aprobación, un incidente, una reversión de un agente tuyo, un agente parado, una mención) aparece aquí y te llega un aviso. Lo que hacen los agentes sin fallar no te interrumpe.", nil)
+		} else {
+			<div class="bandeja-filtros">
+				<nav aria-label="Filtrar por tipo">
+					<ul class="filtros-tipos" role="list">
+						for _, t := range vm.Tabs {
+							<li>
+								<a class="filtro" href={ templ.SafeURL(t.Href) } aria-current={ strconv.FormatBool(t.Current) }>
+									<span>{ t.Label }</span>
+									<span class="filtro-cuenta">{ strconv.Itoa(t.Count) }</span>
+								</a>
+							</li>
+						}
+					</ul>
+				</nav>
+				<details class="menu-mas menu-filtro menu-filtro-tipo">
+					<summary class="btn btn-pequeno">
+						@ui.Icon("funnel")
+						<span>{ vm.TabNow }</span>
+						@ui.Icon("chevron-down")
+					</summary>
+					<div class="menu-mas-cuerpo">
+						for _, t := range vm.Tabs {
+							<a href={ templ.SafeURL(t.Href) } aria-current={ strconv.FormatBool(t.Current) } class="opcion-fila">
+								<span>{ t.Label }</span>
+								<span class="filtro-cuenta">{ strconv.Itoa(t.Count) }</span>
+							</a>
+						}
+					</div>
+				</details>
+				if len(vm.Projects) > 0 {
+					<details class="menu-mas menu-filtro">
+						<summary class="btn btn-pequeno">
+							@ui.Icon("folders")
+							if vm.Proyecto != "" {
+								<span>{ vm.Proyecto }</span>
+							} else {
+								<span>Todos los proyectos</span>
+							}
+							@ui.Icon("chevron-down")
+						</summary>
+						<div class="menu-mas-cuerpo">
+							for _, pr := range vm.Projects {
+								<a href={ templ.SafeURL(pr.Href) } aria-current={ strconv.FormatBool(pr.Current) } class="opcion-fila">
+									<span>{ pr.Name }</span>
+									<span class="filtro-cuenta">{ strconv.Itoa(pr.Count) }</span>
+								</a>
+							}
+						</div>
+					</details>
+				}
+			</div>
+			<div class="bandeja">
+				<div class="bandeja-columna">
+					if len(vm.Items) == 0 {
+						<p class="bandeja-vacia">
+							@ui.Icon("circle-check")
+							<span>
+								if vm.Tipo != "" || vm.Proyecto != "" {
+									Nada con estos filtros. <a href="/para-mirar">Quitar los filtros</a>
+								} else {
+									Nada por mirar ahora.
+								}
+							</span>
+						</p>
+					} else {
+						<ul class="bandeja-lista" role="list" aria-label="Pendientes">
+							for _, it := range vm.Items {
+								<li>@inboxRow(vm, it)</li>
+							}
+						</ul>
+					}
+					if len(vm.Snoozed) > 0 {
+						<section class="bandeja-pospuestos" aria-labelledby="pospuestos-t">
+							<h2 id="pospuestos-t">
+								@ui.Icon("clock")
+								<span>Pospuestos</span>
+								<span class="filtro-cuenta">{ strconv.Itoa(len(vm.Snoozed)) }</span>
+							</h2>
+							<ul class="bandeja-lista" role="list">
+								for _, it := range vm.Snoozed {
+									<li>@inboxRow(vm, it)</li>
+								}
+							</ul>
+						</section>
+					}
+					if vm.PrevPage != "" || vm.NextPage != "" {
+						<nav class="paginas" aria-label="Páginas de guardados">
+							if vm.PrevPage != "" {
+								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Página anterior", Href: vm.PrevPage, Small: true})
+							}
+							if vm.NextPage != "" {
+								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Página siguiente", Href: vm.NextPage, Small: true})
+							}
+						</nav>
+					}
+				</div>
+				<section class="bandeja-vista" aria-label="Vista previa">
+					if vm.Selected != nil {
+						@InboxPreviewV(vm)
+					} else if vm.NParam == "-" {
+						<p class="mut">Marcado como no leído. Elige un aviso de la lista para verlo.</p>
+					}
+				</section>
+			</div>
+		}
+		if len(vm.Digests) > 0 {
+			@ui.Panel(ui.PanelProps{Title: "Resumen de lo que hacen los agentes"}) {
+				<ul class="corridas" role="list">
+					for _, d := range vm.Digests {
+						<li>
+							@ui.Icon(d.Icon)
+							<span class="reciente-motivo">{ d.Title }</span>
+							if d.Project != "" {
+								<a href={ templ.SafeURL(d.ProjHref + "/tronco") }>{ d.Project }</a>
+							} else if d.Kind == "digest-seguidos" {
+								<a href={ templ.SafeURL(d.Href) }>Ver en Actividad</a>
+							} else if d.Kind == "resumen-dia" {
+								<a href={ templ.SafeURL(d.Href) }>Ver Hoy</a>
+							}
+							<span class="corrida-hora">@ui.TimeEl(d.At)</span>
+						</li>
+					}
+				</ul>
+			}
+		}
+	</div>
+}
+
+// inboxRow es una fila de la lista (pendientes y pospuestos).
+templ inboxRow(vm InboxVM, it InboxItem) {
+	<a data-fila id={ "fila-" + it.Key } class={ "bandeja-fila", templ.KV("bandeja-nueva", it.New), templ.KV("bandeja-hecha", it.Done) } href={ templ.SafeURL(InboxQuery(vm.Tipo, vm.Proyecto, it.Key)) } aria-current={ strconv.FormatBool(vm.Selected != nil && vm.Selected.Key == it.Key) }>
+		<span class="bandeja-icono">@ui.Icon(it.Icon)</span>
+		<span class="bandeja-texto">
+			<span class="bandeja-titulo">{ it.Title }</span>
+			<span class="bandeja-sub">
+				<span>{ it.Label }</span>
+				if it.Project != "" {
+					<span>· { it.Project }</span>
+				}
+				<span>· @ui.TimeEl(it.At)</span>
+			</span>
+			if it.Snoozed || it.Saved || it.Done {
+				<span class="bandeja-estados">
+					if it.Done {
+						<span class="estado-fila">@ui.Icon("check") <span>Hecho</span></span>
+					}
+					if it.Snoozed {
+						<span class="estado-fila">@ui.Icon("clock") <span>Vuelve { SnoozeLabel(it.Until) }</span></span>
+					}
+					if it.Saved {
+						<span class="estado-fila">@ui.Icon("bookmark") <span>Guardado</span></span>
+					}
+				</span>
+			}
+		</span>
+		if it.New && !it.Snoozed {
+			<span class="punto" aria-hidden="true"></span><span class="sr">Nuevo</span>
+		}
+	</a>
+}
+
+// inboxHidden lleva los filtros de la lista en los formularios, para volver a la misma lista.
+templ inboxHidden(vm InboxVM) {
+	if vm.Tipo != "" {
+		<input type="hidden" name="tipo" value={ vm.Tipo }/>
+	}
+	if vm.Proyecto != "" {
+		<input type="hidden" name="proyecto" value={ vm.Proyecto }/>
+	}
+}
+
+func inboxDoneAllLabel(vm InboxVM) string {
+	if vm.Tipo != "" || vm.Proyecto != "" {
+		return "Marcar lo mostrado como hecho"
+	}
+	return "Marcar todo como hecho"
+}
+
+func inboxURL(vm InboxVM) string {
+	return "/para-mirar/vivo" + strings.TrimPrefix(InboxQuery(vm.Tipo, vm.Proyecto, vm.NParam), "/para-mirar")
+}
+
+templ InboxPreviewV(vm InboxVM) {
+	<article class="vista">
+		<a class="bandeja-volver" href="#bandeja-vivo">
+			@ui.Icon("arrow-left")
+			<span>Volver a la lista</span>
+		</a>
+		<header class="vista-cab">
+			<p class="vista-tipo">@ui.Icon(vm.Selected.Icon) <span>{ vm.Selected.Label }</span></p>
+			<h2 tabindex="-1">
+				if vm.TitleRich != nil {
+					@vm.TitleRich
+				} else {
+					{ vm.Selected.Title }
+				}
+			</h2>
+			<p class="mut">
+				if vm.Selected.Project != "" {
+					<a href={ templ.SafeURL(vm.Selected.ProjHref) }>{ vm.Selected.Project }</a>
+					<span>·</span>
+				}
+				@ui.TimeEl(vm.Selected.At)
+			</p>
+			if vm.Selected.More > 0 {
+				<p><a href={ templ.SafeURL(vm.Selected.MoreHref) }>Ver los { strconv.Itoa(vm.Selected.More + 1) } juntos</a></p>
+			}
+		</header>
+		if vm.Question != nil {
+			<div class="vista-cambio">
+				if vm.Question.Proceeded() {
+					@vbase.QuestionProceeded(vm.Question.Base, vm.Question.Back, vm.Question.QuestionRow)
+				} else {
+					@vbase.QuestionWaiting(vm.Question.Base, vm.Question.Back, vm.Question.QuestionRow)
+				}
+			</div>
+		} else if vm.Selected.Body != "" {
+			<p class="vista-cuerpo">{ vm.Selected.Body }</p>
+		}
+		if vm.Preview != nil {
+			<div class="vista-cambio">
+				<p>
+					if vm.Selected.Tx > 0 {
+						<b class="mono">{ "@" + strconv.FormatUint(vm.Selected.Tx, 10) }</b>
+					}
+					if vm.Preview.Agent != "" {
+						@ui.Agent(vm.Preview.Agent)
+					}
+				</p>
+				if vm.Preview.Motive != "" {
+					<p class="vista-motivo">
+						if vm.Preview.MotiveRich != nil {
+							@vm.Preview.MotiveRich
+						} else {
+							{ vm.Preview.Motive }
+						}
+					</p>
+				}
+				if vm.Preview.SinPruebas != "" {
+					<p class="mut">
+						{ vm.Preview.SinPruebas }
+						@vcodigo.ConectarMaquina(vm.Preview.PuedeConectar)
+					</p>
+				}
+				if len(vm.Preview.Files) > 0 {
+					<ul class="vista-archivos" role="list">
+						for _, f := range vm.Preview.Files {
+							<li>
+								<span class="mono reciente-motivo">{ f.Path }</span>
+								<span class="delta"><span class="mas">+{ vbase.CifraEs(f.Added) }</span> <span class="menos">−{ vbase.CifraEs(f.Removed) }</span></span>
+							</li>
+						}
+					</ul>
+					if vm.Preview.Hidden > 0 {
+						<p class="mut">… y { strconv.Itoa(vm.Preview.Hidden) } archivos más</p>
+					}
+				}
+			</div>
+		}
+		if rec, ok := vm.Selected.Detail["recuperar"].(string); ok && rec != "" && vbase.JigFolders(ctx) {
+			<p class="mut">Recuperarlo: <code>{ rec }</code></p>
+		}
+		if by, ok := vm.Selected.Detail["por"].(string); ok && by != "" && vm.Selected.Kind == "acceso" {
+			<div class="vista-acciones">
+				@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Denunciar a @" + by, Href: "/u/" + by + "/reportar", Icon: "flag", Small: true})
+				<form method="post" action={ templ.SafeURL("/u/" + by + "/bloquear") }>
+					<button type="submit" class="btn btn-pequeno btn-fantasma">
+						@ui.Icon("ban")
+						<span>Bloquear a { "@" + by }</span>
+					</button>
+				</form>
+			</div>
+		}
+		if vm.Selected.Snoozed {
+			<p class="vista-aviso">@ui.Icon("clock") <span>Pospuesto: vuelve { SnoozeLabel(vm.Selected.Until) }.</span></p>
+		}
+		<footer class="vista-pie">
+			<div class="vista-acciones">
+			if vm.Selected.Href != "" {
+				@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Abrir", Href: vm.Selected.Href, Icon: "arrow-right", Small: true})
+			}
+			if !vm.Selected.Done {
+				<form method="post" action={ templ.SafeURL("/para-mirar/" + vm.Selected.Key + "/hecho") }>
+					@inboxHidden(vm)
+					<button type="submit" class="btn btn-pequeno" data-tecla="e">
+						@ui.Icon("check")
+						<span>Hecho</span>
+						<kbd>e</kbd>
+					</button>
+				</form>
+			}
+			</div>
+			<div class="vista-acciones vista-acciones-2">
+			if !vm.Selected.Done {
+				if vm.Selected.Snoozed {
+					<form method="post" action={ templ.SafeURL("/para-mirar/" + vm.Selected.Key + "/despertar") }>
+						@inboxHidden(vm)
+						<button type="submit" class="btn btn-pequeno btn-fantasma">
+							@ui.Icon("arrow-left")
+							<span>Volver ahora</span>
+						</button>
+					</form>
+				} else {
+					<details class="menu-mas menu-posponer" data-posponer>
+						<summary class="btn btn-pequeno btn-fantasma" data-tecla="s" title="Posponer (s)" aria-keyshortcuts="s">
+							@ui.Icon("clock")
+							<span>Posponer</span>
+						</summary>
+						<form method="post" action={ templ.SafeURL("/para-mirar/" + vm.Selected.Key + "/posponer") } class="menu-mas-cuerpo">
+							@inboxHidden(vm)
+							for _, pr := range vm.Presets {
+								<button type="submit" name="hasta" value={ pr.Key } class="opcion-menu opcion-hora">
+									<span>{ pr.Label }</span>
+									<small>{ pr.Hint }</small>
+								</button>
+							}
+						</form>
+					</details>
+				}
+			}
+			if vm.Selected.Thread && !vm.Selected.Done {
+				<form method="post" action={ templ.SafeURL("/para-mirar/" + vm.Selected.Key + "/silenciar") }>
+					@inboxHidden(vm)
+					<button type="submit" class="btn btn-pequeno btn-fantasma" data-tecla="m" title="No avisarme más de esta conversación (m)" aria-keyshortcuts="m">
+						@ui.Icon("eye-off")
+						<span>Silenciar</span>
+					</button>
+				</form>
+			}
+			if !vm.Selected.Done || vm.Selected.Saved {
+				<form method="post" action={ templ.SafeURL("/para-mirar/" + vm.Selected.Key + "/guardar") }>
+					@inboxHidden(vm)
+					if vm.Selected.Saved {
+						<input type="hidden" name="guardar" value="0"/>
+						<button type="submit" class="btn btn-pequeno btn-fantasma" data-tecla="g" aria-pressed="true" title="Soltar de guardados (g)" aria-keyshortcuts="g">
+							@ui.Icon("bookmark")
+							<span>Guardado</span>
+						</button>
+					} else {
+						<input type="hidden" name="guardar" value="1"/>
+						<button type="submit" class="btn btn-pequeno btn-fantasma" data-tecla="g" aria-pressed="false" title="Guardar (g)" aria-keyshortcuts="g">
+							@ui.Icon("bookmark")
+							<span>Guardar</span>
+						</button>
+					}
+				</form>
+			}
+			if !vm.Selected.New && !vm.Selected.Snoozed {
+				<form method="post" action={ templ.SafeURL("/para-mirar/" + vm.Selected.Key + "/no-leido") }>
+					@inboxHidden(vm)
+					<button type="submit" class="btn btn-pequeno btn-fantasma" data-tecla="u" title="Marcar como no leído (u)" aria-keyshortcuts="u">
+						@ui.Icon("circle-dot")
+						<span>No leído</span>
+					</button>
+				</form>
+			}
+			</div>
+		</footer>
+	</article>
+}

@@ -12,6 +12,8 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 func init() {
@@ -20,29 +22,12 @@ func init() {
 		p.HandleFunc("GET "+b, s.project(s.queueLimitsPage))
 		p.HandleFunc("POST "+b, s.project(s.writer(authz.ProjectSettings, s.queueLimitsSave)))
 	})
-	auditLabels[audit.QueueSettings] = "Cambió el plazo y los topes de la cola de agentes"
+	vbase.AuditLabels[audit.QueueSettings] = "Cambió el plazo y los topes de la cola de agentes"
 }
 
-// QueueLimitsVM es la pantalla.
-type QueueLimitsVM struct {
-	PS     ProjectSettingsVM
-	Fields []QueueLimitField
-	Alert  string
-	// WaitOnClash: con solo tareas que comparten carpetas con alguien, esperar en vez de repartirlas avisando.
-	WaitOnClash bool
-	// Breaker es el cortacircuitos guardado; apagado, sus dos cifras van a cero.
-	Breaker issues.Breaker
-}
-
-// QueueLimitField es una de las cifras: lo guardado (o lo escrito), su margen y la de fábrica.
-type QueueLimitField struct {
-	Name, Label, Value string
-	Max, Default       int
-}
-
-func queueLimitFields(l issues.QueueLimits) []QueueLimitField {
+func queueLimitFields(l issues.QueueLimits) []vrevision.QueueLimitField {
 	d := issues.DefaultQueueLimits()
-	return []QueueLimitField{
+	return []vrevision.QueueLimitField{
 		{Name: "horas", Label: "Horas que dura lo que toma un agente, si no lo renueva", Value: strconv.Itoa(l.Hours), Max: issues.QueueLeaseMaxHours, Default: d.Hours},
 		{Name: "por_agente", Label: "Tomados a la vez, por un agente", Value: strconv.Itoa(l.PerAgent), Max: issues.QueueAgentMax, Default: d.PerAgent},
 		{Name: "por_responsable", Label: "Tomados a la vez, por los agentes de un mismo responsable", Value: strconv.Itoa(l.PerOwner), Max: issues.QueueOwnerMax, Default: d.PerOwner},
@@ -53,12 +38,12 @@ func queueLimitFields(l issues.QueueLimits) []QueueLimitField {
 }
 
 // queueLimitsVM arma la pantalla con lo guardado. ok=false: ya respondió.
-func (s *Server) queueLimitsVM(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (QueueLimitsVM, bool) {
+func (s *Server) queueLimitsVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vrevision.QueueLimitsVM, bool) {
 	base, _, ok := s.settingsBase(w, r, ref, u, "cola", "Cola de agentes")
 	if !ok {
-		return QueueLimitsVM{}, false
+		return vrevision.QueueLimitsVM{}, false
 	}
-	vm := QueueLimitsVM{PS: base}
+	vm := vrevision.QueueLimitsVM{PS: base}
 	limits, err := s.issues.QueueLimits(r.Context(), convProject(ref))
 	if err != nil {
 		s.logErr(r, err)
@@ -74,13 +59,13 @@ func (s *Server) queueLimitsVM(w http.ResponseWriter, r *http.Request, ref Proje
 	return vm, true
 }
 
-func (s *Server) queueLimitsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) queueLimitsPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if vm, ok := s.queueLimitsVM(w, r, ref, u); ok {
-		s.render(w, r, http.StatusOK, queueLimitsView(vm))
+		s.render(w, r, http.StatusOK, vrevision.QueueLimitsView(vm))
 	}
 }
 
-func (s *Server) queueLimitsSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) queueLimitsSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !personHere(r, u) {
 		s.fail(w, r, http.StatusForbidden, "El plazo y los topes los cambia una persona", "Ni los agentes ni los tokens los editan.")
 		return
@@ -123,9 +108,9 @@ func (s *Server) queueLimitsSave(w http.ResponseWriter, r *http.Request, ref Pro
 	vm.WaitOnClash = in.WaitOnClash
 	status := http.StatusUnprocessableEntity
 	if errors.Is(err, issues.ErrQueueSettings) {
-		vm.Alert = capitalize(err.Error()) + "."
+		vm.Alert = vbase.Capitalize(err.Error()) + "."
 	} else {
 		status, vm.Alert = http.StatusInternalServerError, ownFault(r.Context(), "No se guardó. Prueba otra vez en un momento.", err)
 	}
-	s.render(w, r, status, queueLimitsView(vm))
+	s.render(w, r, status, vrevision.QueueLimitsView(vm))
 }

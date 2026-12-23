@@ -52,6 +52,7 @@ func auditoria(que string) func([]string) (string, error) {
 var columnas = []columna{
 	{tabla: "signing_keys", nombre: "private_wrapped", ids: "kid", aad: con("")},
 	{tabla: "installation_keys", nombre: "sealed", ids: "name", aad: con("instalacion:")},
+	{tabla: "api_idempotency_keys", nombre: "response_sealed", ids: "id", aad: con("idempotencia:")},
 	{tabla: "user_totp", nombre: "secret_sealed", ids: "user_id", aad: con("totp:")},
 	{tabla: "webhooks", nombre: "secret_sealed", ids: "id", aad: func([]string) (string, error) { return "webhook-secret", nil }},
 	{tabla: "webhooks", nombre: "previous_secret_sealed", ids: "id", aad: func([]string) (string, error) { return "webhook-secret", nil }},

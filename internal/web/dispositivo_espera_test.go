@@ -17,15 +17,15 @@ func TestPorQueUnRunnerNoRecibeTrabajo(t *testing.T) {
 	group := tokens.JigGroup("https://hub.example.com", "org:"+org.String())
 	old := tokens.JigGroup("https://hub.example.com", "org:"+other.String())
 	for name, c := range map[string]struct {
-		project store.Project
-		want    string
+		ProjectV store.Project `json:"-"`
+		want     string
 	}{
 		"confirmado":        {store.Project{OrgID: org, JigOrg: &group}, ""},
 		"sin decir a jig":   {store.Project{OrgID: org}, "falta confirmar"},
 		"dicho el de antes": {store.Project{OrgID: org, JigOrg: &old}, "falta confirmar"},
 		"de otra":           {store.Project{OrgID: other, JigOrg: &old}, "otra organización"},
 	} {
-		got := runnerWaits(c.project, org, group)
+		got := runnerWaits(c.ProjectV, org, group)
 		if c.want == "" && got != "" || !strings.Contains(got, c.want) {
 			t.Errorf("%s: %q", name, got)
 		}

@@ -21,6 +21,9 @@ import (
 	"jighub/internal/releases"
 	"jighub/internal/ritmo"
 	"jighub/internal/tasks"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // Endurecimiento HTTP de la web (docs/SEGURIDAD.md): cabeceras que dependen de la ruta, caché de lo que depende de la
@@ -75,7 +78,7 @@ func (l *windowLimiter) top() int {
 
 type window struct {
 	start time.Time
-	n     int
+	N     int `json:"-"`
 }
 
 func newWindowLimiter(max int, w time.Duration) *windowLimiter {
@@ -101,13 +104,13 @@ func (l *windowLimiter) allow(key string) (ok bool, retry time.Duration) {
 				l.m = map[string]*window{}
 			}
 		}
-		l.m[key] = &window{start: now, n: 1}
+		l.m[key] = &window{start: now, N: 1}
 		return true, 0
 	}
-	if w.n >= top {
+	if w.N >= top {
 		return false, w.start.Add(l.window).Sub(now)
 	}
-	w.n++
+	w.N++
 	return true, 0
 }
 
@@ -130,6 +133,8 @@ func bodyLimit(path string) int64 {
 		return bodyLimitAPI
 	case isWikiImport(path): // el zip de una wiki (wiki_importar.go), con lo que añade el formulario
 		return migrate.WikiZipMax + 64<<10
+	case isDiscussionImport(path): // el zip de unas discusiones (discusiones_importar.go)
+		return migrate.DiscussionZipMax + 64<<10
 	case isWikiImages(path):
 		return coverBodyLimit
 	case isWikiPath(path) && !reserved[strings.SplitN(path, "/", 3)[1]]: // una página de 256 KiB codificada en un formulario
@@ -142,12 +147,14 @@ func bodyLimit(path string) int64 {
 		return uploadBodyMax
 	case isFilesReview(path):
 		return uploadReviewBody
+	case isPatchForm(path): // un parche de 4 MiB, en base64 desde la vista previa (code_parche.go)
+		return patchFormMax
 	case strings.Contains(path, "/propuestas"):
 		return bodyLimitProposals
-	case path == fragmentsPath || strings.HasPrefix(path, fragmentsPath+"/"):
+	case path == vbase.FragmentsPath || strings.HasPrefix(path, vbase.FragmentsPath+"/"):
 		return fragmentFormBody
 	case isFileEditor(path): // un archivo de hasta 1 MiB codificado en un formulario
-		return maxEditBody
+		return vcodigo.MaxEditBody
 	case isIssueLoadUpload(path):
 		return issueLoadBodyLimit
 	case isIssueCSVUpload(path):
@@ -169,6 +176,11 @@ func bodyLimit(path string) int64 {
 }
 
 // isFilesUpload: «/organización/proyecto/subir»; isFilesReview, su revisión previa.
+func isPatchForm(path string) bool {
+	p := strings.Split(path, "/")
+	return len(p) == 4 && p[3] == "parche"
+}
+
 func isFilesUpload(path string) bool {
 	p := strings.Split(path, "/")
 	return len(p) == 4 && p[3] == "subir"
@@ -282,7 +294,7 @@ func refuseEarly(w http.ResponseWriter, r *http.Request, status int, head, detai
 	}
 	var body bytes.Buffer
 	browser := r.Header.Get("HX-Request") != "" || strings.Contains(r.Header.Get("Accept"), "text/html")
-	if !browser || errorPage(unreadSessionError(r, status, head, detail)).Render(r.Context(), &body) != nil {
+	if !browser || vtrabajo.ErrorPage(unreadSessionError(r, status, head, detail)).Render(r.Context(), &body) != nil {
 		http.Error(w, plain, status)
 		return
 	}

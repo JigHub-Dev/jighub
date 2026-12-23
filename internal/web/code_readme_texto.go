@@ -5,7 +5,6 @@ import (
 	"path"
 	"strings"
 
-	"jighub/internal/marcado"
 	"jighub/internal/ocultos"
 )
 
@@ -14,9 +13,6 @@ import (
 
 // plainReadmeNames son los nombres que valen de README además de los de Markdown, en orden de preferencia.
 var plainReadmeNames = []string{"readme.rst", "readme.adoc", "readme.asciidoc", "readme.org", "readme.txt"}
-
-// isMarkup dice si la ruta es un reStructuredText, un AsciiDoc o un Org, que se pintan pasados a Markdown.
-func isMarkup(p string) bool { return marcado.Converter(p) != nil }
 
 func plainReadme(file string) bool {
 	switch strings.ToLower(path.Ext(file)) {

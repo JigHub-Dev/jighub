@@ -33,7 +33,8 @@ func TestAvisoDeAccesoQueCaduca(t *testing.T) {
 	for _, n := range e.notices() {
 		hrefs[n.Handle] = n.Href
 	}
-	if len(hrefs) != 2 || hrefs["ana"] != "/equipo/web" || hrefs["carmen"] != "/equipo/web/ajustes/acceso" {
+	// A ella se le manda donde se pide la renovación; a quien puso la fecha, donde se cambia.
+	if len(hrefs) != 2 || hrefs["ana"] != "/equipo/web/pedir-acceso" || hrefs["carmen"] != "/equipo/web/ajustes/acceso" {
 		t.Fatalf("avisos: %+v", e.notices())
 	}
 	e.run(31*day, 0)

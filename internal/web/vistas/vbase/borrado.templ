@@ -1,0 +1,47 @@
+package vbase
+
+import (
+	"jighub/internal/web/ui"
+)
+
+// keptNote es lo que se le dice a quien no puede eliminar algo suyo: lo mismo sea cual sea el motivo.
+templ KeptNote(ask string) {
+	<p class="mut">
+		Este texto no se puede eliminar del todo por ahora.
+		if ask != "" {
+			<a href={ templ.SafeURL(ask) }>Preguntar a quien administra</a>
+		} else {
+			Pregunta a quien modera el proyecto.
+		}
+	</p>
+}
+
+// pendingNote es lo que se dice de una eliminación pedida y sin confirmar.
+templ PendingNote(p PendingPurge) {
+	<p class="mut">
+		Eliminación pedida por { p.By }
+		{ " " }
+		@ui.TimeEl(p.At)
+		{ ". " + p.Note() }
+	</p>
+}
+
+// secondNote avisa, antes de pedirlo, de que lo ajeno no se elimina solo.
+templ SecondNote() {
+	<p class="mut">El texto es de otra persona: no se elimina hasta que lo confirme alguien más con permiso. Si nadie más lo tiene, hay que esperar 7 días. A quien lo escribió se le avisa y puede reportarlo.</p>
+}
+
+// purgeForm es el formulario de eliminar, detrás de un desplegable y con casilla obligatoria.
+templ PurgeForm(action, summary, button string) {
+	<details class="editor">
+		<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("trash-2")<span>{ summary }</span></summary>
+		<form class="form-com" method="post" action={ templ.SafeURL(action) }>
+			{ children... }
+			<p class="mod-nota">No se puede recuperar desde jighub. Quedan copias que jighub no puede recoger: los correos y webhooks ya enviados, los archivos de «Mis datos» ya descargados y los respaldos. No sabemos hasta cuándo conservan el texto los respaldos: depende de cómo se guarden en esta instalación, las copias en otro servidor pueden no borrarse nunca y restaurar uno lo devuelve. Si era una contraseña o una clave, cámbiala: borrarla aquí no la hace segura.</p>
+			<label class="marca-fila"><input type="checkbox" name="confirmar" value="si" required/> <span>Entiendo que no se puede deshacer</span></label>
+			<div class="form-acciones">
+				<button class="btn btn-peligro btn-pequeno" type="submit">{ button }</button>
+			</div>
+		</form>
+	</details>
+}

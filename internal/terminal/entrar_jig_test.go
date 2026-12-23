@@ -27,9 +27,10 @@ func TestEntrarDiceComoEntrarConJig(t *testing.T) {
 		jig   string
 		avisa bool
 	}{
-		"sin sesión": {`{"ok":false,"error":{"message":"esta máquina no ha entrado en ` + remoto + `: jig login ` + remoto + `"}}`, true},
-		"con sesión": {`{"ok":true,"result":[]}`, false},
-		"otro fallo": {`{"ok":false,"error":{"message":"no se pudo conectar"}}`, false},
+		"sin sesión":                  {`{"ok":false,"error":{"message":"esta máquina no ha entrado en ` + remoto + `: jig login ` + remoto + `"}}`, true},
+		"con sesión":                  {`{"ok":true,"result":{"records":[]}}`, false},
+		"otro fallo":                  {`{"ok":false,"error":{"message":"no se pudo conectar"}}`, false},
+		"sin el proyecto de la sonda": {`{"ok":false,"error":{"message":"no existe el proyecto jh-sesion en jig.ejemplo.test o tu cuenta no tiene acceso; si es nuevo, créalo antes en la web"}}`, false},
 	} {
 		var out, errb bytes.Buffer
 		cfg := filepath.Join(t.TempDir(), "cfg")
@@ -58,7 +59,7 @@ func TestEntrarDiceComoEntrarConJig(t *testing.T) {
 		if c.avisa && len(lineas) != 1 || !c.avisa && len(lineas) != 0 {
 			t.Errorf("%s: líneas con la orden: %q", nombre, lineas)
 		}
-		if strings.Join(pedido, " ") != "--server "+remoto+" projects --json" {
+		if strings.Join(pedido, " ") != "--server "+remoto+" --project jh-sesion log -n 1 --json" {
 			t.Errorf("%s: a jig se le preguntó %q", nombre, pedido)
 		}
 		if strings.Contains(out.String()+errb.String(), tokenAgente) {

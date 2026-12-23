@@ -66,7 +66,10 @@ Para llevarte los de un proyecto: `jh paquete bajar organizacion/proyecto --en c
 
 Una versión publicada **no se sobrescribe**. Quien mantiene el proyecto puede **retirarla**: se borra el archivo y queda la marca de que ese número ya se usó, para siempre. También puede pedir que se conserven solo las últimas; las que tienen etiqueta no se tocan.
 
-**Lo que quita un agente no se borra: va a la papelera del proyecto.** La versión deja de ofrecerse (`latest` pasa a otra y npm la marca como desaconsejada), pero quien la nombra por su número o su etiqueta la sigue bajando, y el número sigue gastado. Se restaura con `jh quitado` (o la API y MCP); eliminarla para siempre es de una persona. Si es un agente quien baja el número de versiones a conservar, lo que sobra también va allí. Con el número que fijó una persona, publicar borra lo que sobra, así que un agente no puede quitar ni mover una etiqueta si con eso una versión quedaría para borrar.
+**Lo que quita un agente no se borra: va a la papelera del proyecto.** La versión deja de ofrecerse (`latest` pasa a otra y npm la marca como desaconsejada), pero quien la nombra por su número o su etiqueta la sigue bajando, y el número sigue gastado. Se restaura con `jh quitado` (o la API y MCP); eliminarla para siempre es de una persona. 
+**Publicar tampoco borra.** Con un tope de versiones, las que sobran al publicar van a esa misma papelera, publique un agente o una persona. Se restauran igual, y con una etiqueta se quedan; sin ella, la siguiente publicación las vuelve a mandar allí. Mientras están en la papelera siguen ocupando espacio.
+
+Al guardar el número de versiones a conservar, las que sobren en ese momento se borran para siempre si lo hace una persona; si lo baja un agente, van a la papelera. Por eso, con el número que fijó una persona, un agente no puede quitar ni mover una etiqueta si con eso una versión quedaría fuera del tope.
 
 Con npm: `npm unpublish @organizacion/mi-paquete@1.0.0`. Para archivos: `DELETE` sobre la dirección sin el nombre del archivo.
 

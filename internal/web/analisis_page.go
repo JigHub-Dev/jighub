@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -21,16 +20,8 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/store"
 	"jighub/internal/udiff"
-	"jighub/internal/web/ui"
-)
-
-const (
-	analysisShown      = 200 // resultados que pinta la página; el resto sale por la API
-	analysisFileShown  = 100 // en un archivo
-	analysisPanelShown = 30  // en un cambio
-	analysisWorst      = 100 // archivos con menos cobertura
-	analysisMarkSpan   = 200 // líneas que marca como mucho un resultado
-	analysisTrendShown = 20  // informes por herramienta en la evolución
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 func init() {
@@ -45,10 +36,10 @@ func init() {
 		p.HandleFunc("GET /{org}/{proj}/diff-rango/{range}/analisis.json", s.project(s.analysisRangeJSON))
 		p.HandleFunc("GET /{org}/{proj}/propuestas/{n}/analisis/{v}", s.project(s.propAnalysisJSON))
 	})
-	auditLabels[audit.AnalysisDismissed] = "Descartó un resultado de análisis"
-	auditLabels[audit.AnalysisReopened] = "Reabrió un resultado de análisis"
-	auditLabels[audit.AnalysisReportDeleted] = "Borró un informe de análisis"
-	auditLabels[audit.AnalysisReportRestored] = "Sacó de la papelera un informe de análisis"
+	vbase.AuditLabels[audit.AnalysisDismissed] = "Descartó un resultado de análisis"
+	vbase.AuditLabels[audit.AnalysisReopened] = "Reabrió un resultado de análisis"
+	vbase.AuditLabels[audit.AnalysisReportDeleted] = "Borró un informe de análisis"
+	vbase.AuditLabels[audit.AnalysisReportRestored] = "Sacó de la papelera un informe de análisis"
 	flashTexts["analisis-descarte"] = [2]string{"ok", "Resultado descartado."}
 	flashTexts["analisis-reabierto"] = [2]string{"ok", "Resultado reabierto."}
 	flashTexts["analisis-motivo"] = [2]string{"aviso", "Escribe el motivo, de hasta 500 caracteres."}
@@ -57,135 +48,19 @@ func init() {
 	flashTexts["analisis-borrado"] = [2]string{"ok", "Informe borrado."}
 }
 
-// navAnalysis añade «Análisis» bajo Seguridad: a quien mantiene el proyecto y a quien ya está en la página.
-func navAnalysis(sections []ui.NavSection, base string) []ui.NavSection {
-	for i := range sections {
-		if sections[i].Key == "seguridad" {
-			sections[i].Sub = append(slices.Clone(sections[i].Sub), ui.NavItem{Key: "analisis", Label: "Análisis", Icon: "shield-check", Href: base + "/analisis"})
-		}
-	}
-	return sections
-}
-
-// AnalysisVM es el dato de la página.
-type AnalysisVM struct {
-	Page
-	CanTriage         bool
-	Following         bool // pidió los avisos de cambios (analysis/seguir.go)
-	Trends            []analysis.Trend
-	PublicURL         string // para escribir enlaces enteros
-	Pick              AnalysisPick
-	New               map[uuid.UUID]bool // abiertos que no estaban en el informe anterior de su herramienta
-	Tools             []string           // las que tienen un SARIF vigente
-	File              string             // solo ese archivo
-	Reports           []analysis.Report
-	Open, Dismissed   []analysis.Finding
-	NOpen, NDismissed int
-	Tests             *ProjectTestsVM // pruebas inestables y lentas (resultados_pruebas.go)
-	Coverage          []analysis.File // los que más líneas dejan sin cubrir
-}
-
-// FileHref lleva al archivo (y la línea) tal como estaba en el @N del informe.
-func analysisFileHref(base string, tx uint64, path string, line int) string {
-	href := base + "/archivo/" + refSeg("", tx) + "/" + escPath(path)
-	if line > 0 {
-		href += "#L" + strconv.Itoa(line)
-	}
-	return href
-}
-
-func analysisTx(base string, tx uint64) string { return base + "/cambio/" + strconv.FormatUint(tx, 10) }
-
-// analysisWhere dice dónde está un resultado.
-func analysisWhere(f analysis.Finding) string {
-	switch {
-	case f.Path == "":
-		return "sin archivo"
-	case f.Line == 0:
-		return f.Path
-	}
-	return f.Path + ":" + strconv.Itoa(f.Line)
-}
-
-func analysisBadge(f analysis.Finding) (kind, label string) {
-	switch f.Severity {
-	case "critical":
-		return "peligro", "Crítica"
-	case "high":
-		return "peligro", "Alta"
-	case "medium":
-		return "aviso", "Media"
-	case "low":
-		return "info", "Baja"
-	}
-	switch f.Level {
-	case "error":
-		return "peligro", "Error"
-	case "warning":
-		return "aviso", "Aviso"
-	case "note":
-		return "info", "Nota"
-	}
-	return "neutro", "Sin nivel"
-}
-
-func analysisPercent(covered, total int64) string {
-	if total <= 0 {
-		return "sin líneas"
-	}
-	return strconv.FormatInt(covered*100/total, 10) + " %"
-}
-
-// analysisIssueMessage es lo más que se copia de un mensaje al cuerpo de un issue: va en la dirección del formulario.
-const analysisIssueMessage = 1500
-
-// analysisIssueHref es el formulario de issue nuevo ya escrito con un resultado; vacía si no se ofrece. Los de seguridad no: un
-// issue lo lee cualquiera que lea el proyecto, y los resultados solo quien puede entrar cambios. El mensaje viene del informe y
-// va entre vallas, donde no menciona, no enlaza y no cita.
-func analysisIssueHref(public, base string, f analysis.Finding) string {
-	if f.Security || f.DismissedAt != nil {
-		return ""
-	}
-	rule := f.RuleID
-	if rule == "" {
-		rule = f.Tool
-	}
-	title := []rune(rule + " en " + analysisWhere(f))
-	if len(title) > 120 {
-		title = append(title[:119], '…')
-	}
-	message := []rune(f.Message)
-	if len(message) > analysisIssueMessage {
-		message = append(message[:analysisIssueMessage-1], '…')
-	}
-	fence := "```"
-	for strings.Contains(string(message), fence) {
-		fence += "`"
-	}
-	body := "Resultado de un análisis en " + txRef(f.Tx) + ".\n\n" + fence + "text\n" + string(message) + "\n" + fence + "\n"
-	if f.Path != "" {
-		link := public + analysisFileHref(base, f.Tx, f.Path, f.Line)
-		if u, err := url.Parse(public); err != nil || !dottedHost.MatchString(u.Host) {
-			link = "<" + link + ">"
-		}
-		body += "\n" + link + "\n"
-	}
-	return base + "/issues/nuevo?" + url.Values{"titulo": {string(title)}, "cuerpo": {body}}.Encode()
-}
-
 // analysisMay dice si esta persona ve los resultados.
-func (s *Server) analysisMay(ctx context.Context, u *store.User, ref ProjectRef) bool {
+func (s *Server) analysisMay(ctx context.Context, u *store.User, ref vbase.ProjectRef) bool {
 	return s.analysis != nil && u != nil && s.can(ctx, u, authz.ProjectLand, ref)
 }
 
-func (s *Server) analysisPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) analysisPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	w.Header().Set("Cache-Control", "private, no-store")
 	if !s.analysisMay(ctx, u, ref) {
 		s.fail(w, r, http.StatusForbidden, "No puedes ver los resultados de análisis", "Los ven quienes pueden entrar cambios en este proyecto.")
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "analisis", "Análisis", Crumb{Label: "Análisis"})
+	pg, err := s.dbPage(ctx, ref, u, "analisis", "Análisis", vbase.Crumb{Label: "Análisis"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -209,21 +84,12 @@ func (s *Server) analysisPage(w http.ResponseWriter, r *http.Request, ref Projec
 	if vm.Following, err = s.analysis.Following(ctx, ref.Project.ID, u.ID); err != nil {
 		slog.ErrorContext(ctx, "análisis: no se pudo leer si pidió avisos", "proyecto", ref.Project.Slug, "error", err)
 	}
-	s.render(w, r, http.StatusOK, analysisPageView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.AnalysisPageView(vm))
 }
-
-// AnalysisPick es con qué se acotan las listas de resultados de la página; vacío, todos.
-type AnalysisPick struct {
-	Tool, Severity, Level string
-	Security              bool
-}
-
-// Any dice si se está acotando.
-func (p AnalysisPick) Any() bool { return p != AnalysisPick{} }
 
 // analysisPick lee el filtro de la dirección; lo que no es un valor conocido no acota.
-func analysisPick(q url.Values) AnalysisPick {
-	p := AnalysisPick{Tool: q.Get("herramienta"), Security: q.Get("seguridad") == "1"}
+func analysisPick(q url.Values) vcodigo.AnalysisPick {
+	p := vcodigo.AnalysisPick{Tool: q.Get("herramienta"), Security: q.Get("seguridad") == "1"}
 	if v := q.Get("gravedad"); slices.Contains([]string{"critical", "high", "medium", "low"}, v) {
 		p.Severity = v
 	}
@@ -233,8 +99,8 @@ func analysisPick(q url.Values) AnalysisPick {
 	return p
 }
 
-func (s *Server) analysisVM(ctx context.Context, ref ProjectRef, file string, pick AnalysisPick) (AnalysisVM, error) {
-	vm := AnalysisVM{File: file, Pick: pick}
+func (s *Server) analysisVM(ctx context.Context, ref vbase.ProjectRef, file string, pick vcodigo.AnalysisPick) (vcodigo.AnalysisVM, error) {
+	vm := vcodigo.AnalysisVM{File: file, Pick: pick}
 	id := ref.Project.ID
 	all, err := s.analysis.Reports(ctx, id)
 	if err != nil {
@@ -249,7 +115,7 @@ func (s *Server) analysisVM(ctx context.Context, ref ProjectRef, file string, pi
 	if file != "" {
 		paths = []string{file}
 	} else {
-		vm.Trends = analysis.Trends(all, analysisTrendShown)
+		vm.Trends = analysis.Trends(all, vcodigo.AnalysisTrendShown)
 	}
 	for _, x := range vm.Reports {
 		if x.Kind == analysis.KindSARIF && !slices.Contains(vm.Tools, x.Tool) {
@@ -263,7 +129,7 @@ func (s *Server) analysisVM(ctx context.Context, ref ProjectRef, file string, pi
 	if vm.NOpen, vm.NDismissed, err = s.analysis.Count(ctx, id, sarif, paths); err != nil {
 		return vm, err
 	}
-	want := analysis.Filter{Reports: sarif, State: analysis.Open, Paths: paths, Limit: analysisShown, Severity: pick.Severity, Level: pick.Level, Security: pick.Security}
+	want := analysis.Filter{Reports: sarif, State: analysis.Open, Paths: paths, Limit: vcodigo.AnalysisShown, Severity: pick.Severity, Level: pick.Level, Security: pick.Security}
 	if vm.Open, err = s.analysis.Findings(ctx, id, want); err != nil {
 		return vm, err
 	}
@@ -277,12 +143,12 @@ func (s *Server) analysisVM(ctx context.Context, ref ProjectRef, file string, pi
 	if pick.Any() { // acotando se cuenta lo que se enseña
 		vm.NOpen, vm.NDismissed = len(vm.Open), len(vm.Dismissed)
 	}
-	vm.Coverage, err = s.analysis.Files(ctx, id, analysis.IDs(all, analysis.KindCoverage, analysis.IsCurrent), paths, true, analysisWorst, 0)
+	vm.Coverage, err = s.analysis.Files(ctx, id, analysis.IDs(all, analysis.KindCoverage, analysis.IsCurrent), paths, true, vcodigo.AnalysisWorst, 0)
 	return vm, err
 }
 
 // analysisFollow apunta o quita a quien mira de los avisos de cobertura que baja y errores nuevos.
-func (s *Server) analysisFollow(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) analysisFollow(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}
@@ -298,19 +164,19 @@ func (s *Server) analysisFollow(w http.ResponseWriter, r *http.Request, ref Proj
 	s.finish(w, r, ref.Base()+"/analisis", nil, done)
 }
 
-func (s *Server) analysisDismiss(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) analysisDismiss(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	s.analysisTriage(w, r, ref, "analisis-descarte", func(ctx context.Context, id uuid.UUID) error {
 		return s.analysis.Dismiss(ctx, ref.Project, id, actorOf(&u), r.FormValue("categoria"), r.FormValue("motivo"), clientIP(r))
 	})
 }
 
-func (s *Server) analysisReopen(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) analysisReopen(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	s.analysisTriage(w, r, ref, "analisis-reabierto", func(ctx context.Context, id uuid.UUID) error {
 		return s.analysis.Reopen(ctx, ref.Project, id, actorOf(&u), clientIP(r))
 	})
 }
 
-func (s *Server) analysisTriage(w http.ResponseWriter, r *http.Request, ref ProjectRef, done string, do func(context.Context, uuid.UUID) error) {
+func (s *Server) analysisTriage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, done string, do func(context.Context, uuid.UUID) error) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		s.notFound(w, r)
@@ -335,69 +201,6 @@ func (s *Server) analysisTriage(w http.ResponseWriter, r *http.Request, ref Proj
 
 // ---- marcas en un archivo ----
 
-type lineMark struct {
-	findings      []string // mensajes, los primeros
-	count         int
-	covered, miss bool
-}
-
-// FileAnalysis es lo que un archivo enseña de los informes que valen para la versión que se mira.
-type FileAnalysis struct {
-	Findings  []analysis.Finding
-	Total     int // abiertos en el archivo
-	Covered   int // líneas cubiertas
-	Coverable int
-	Stale     []uint64 // @N de informes hechos sobre otro contenido del archivo
-	marks     map[int]*lineMark
-}
-
-func (a *FileAnalysis) mark(n int) *lineMark {
-	m := a.marks[n]
-	if m == nil {
-		m = &lineMark{}
-		a.marks[n] = m
-	}
-	return m
-}
-
-// Class son las clases de la línea n (desde 1).
-func (a *FileAnalysis) Class(n int) string {
-	if a == nil || a.marks[n] == nil {
-		return ""
-	}
-	m := a.marks[n]
-	var classes []string
-	if m.count > 0 {
-		classes = append(classes, "an-res")
-	}
-	switch {
-	case m.covered:
-		classes = append(classes, "an-cubierta")
-	case m.miss:
-		classes = append(classes, "an-sin-cubrir")
-	}
-	return strings.Join(classes, " ")
-}
-
-// Label es lo que se dice de la línea n además de su número; vacío si nada. Las marcas no dependen solo del color.
-func (a *FileAnalysis) Label(n int) string {
-	if a == nil || a.marks[n] == nil {
-		return ""
-	}
-	m := a.marks[n]
-	var parts []string
-	switch {
-	case m.covered:
-		parts = append(parts, "cubierta")
-	case m.miss:
-		parts = append(parts, "sin cubrir")
-	}
-	if m.count > 0 {
-		parts = append(parts, plural(m.count, "resultado", "resultados")+": "+strings.Join(m.findings, " · "))
-	}
-	return strings.Join(parts, ", ")
-}
-
 // analysisReportsFor elige, por herramienta y categoría, el informe de ese @N si lo hay y si no el vigente.
 func analysisReportsFor(all []analysis.Report, tx uint64) []analysis.Report {
 	pick := map[[3]string]analysis.Report{}
@@ -418,7 +221,7 @@ func analysisReportsFor(all []analysis.Report, tx uint64) []analysis.Report {
 
 // fileAnalysis arma las marcas de rel en tx. Un informe de otro @N vale entero si el archivo es idéntico allí; si cambió, solo
 // sus resultados sobre líneas que siguen (analisis_seguir.go).
-func (s *Server) fileAnalysis(ctx context.Context, ref ProjectRef, u *store.User, tx uint64, rel, hash string, lines int) *FileAnalysis {
+func (s *Server) fileAnalysis(ctx context.Context, ref vbase.ProjectRef, u *store.User, tx uint64, rel, hash string, lines int) *vbase.FileAnalysis {
 	if ref.Trunk != "" || !s.analysisMay(ctx, u, ref) {
 		return nil
 	}
@@ -430,13 +233,13 @@ func (s *Server) fileAnalysis(ctx context.Context, ref ProjectRef, u *store.User
 	return out
 }
 
-func (s *Server) loadFileAnalysis(ctx context.Context, p store.Project, tx uint64, rel, hash string, lines int) (*FileAnalysis, error) {
+func (s *Server) loadFileAnalysis(ctx context.Context, p store.Project, tx uint64, rel, hash string, lines int) (*vbase.FileAnalysis, error) {
 	all, err := s.analysis.Reports(ctx, p.ID)
 	if err != nil || len(all) == 0 {
 		return nil, err
 	}
 	same := map[uint64]bool{tx: true}
-	out := &FileAnalysis{marks: map[int]*lineMark{}}
+	out := &vbase.FileAnalysis{Marks: map[int]*vbase.LineMark{}}
 	kept := map[uint64][]int32{}
 	move := func(f analysis.Finding) (analysis.Finding, bool) {
 		at, seen := kept[f.Tx]
@@ -448,7 +251,7 @@ func (s *Server) loadFileAnalysis(ctx context.Context, p store.Project, tx uint6
 			}
 			kept[f.Tx] = at
 		}
-		moved, ok := followFinding(f, at, txRef(f.Tx))
+		moved, ok := followFinding(f, at, vbase.TxRef(f.Tx))
 		moved.Tx = tx // el enlace de la línea movida es a lo que se está mirando
 		return moved, ok
 	}
@@ -468,15 +271,15 @@ func (s *Server) loadFileAnalysis(ctx context.Context, p store.Project, tx uint6
 
 // markFileAnalysis pone en out lo que los informes picked dicen de rel, de los que valid acepta; nil si no queda nada. De los
 // demás, move dice qué resultados se pueden seguir hasta lo que se mira.
-func (s *Server) markFileAnalysis(ctx context.Context, p store.Project, picked []analysis.Report, rel string, lines int, out *FileAnalysis,
-	move func(analysis.Finding) (analysis.Finding, bool), valid func(uint64) bool) (*FileAnalysis, error) {
+func (s *Server) markFileAnalysis(ctx context.Context, p store.Project, picked []analysis.Report, rel string, lines int, out *vbase.FileAnalysis,
+	move func(analysis.Finding) (analysis.Finding, bool), valid func(uint64) bool) (*vbase.FileAnalysis, error) {
 	every := func(analysis.Report) bool { return true }
 	paths := []string{rel}
-	findings, err := s.analysis.Findings(ctx, p.ID, analysis.Filter{Reports: analysis.IDs(picked, analysis.KindSARIF, every), Paths: paths, Limit: analysisFileShown})
+	findings, err := s.analysis.Findings(ctx, p.ID, analysis.Filter{Reports: analysis.IDs(picked, analysis.KindSARIF, every), Paths: paths, Limit: vcodigo.AnalysisFileShown})
 	if err != nil {
 		return nil, err
 	}
-	files, err := s.analysis.Files(ctx, p.ID, analysis.IDs(picked, analysis.KindCoverage, every), paths, false, analysisFileShown, 0)
+	files, err := s.analysis.Files(ctx, p.ID, analysis.IDs(picked, analysis.KindCoverage, every), paths, false, vcodigo.AnalysisFileShown, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -488,10 +291,10 @@ func (s *Server) markFileAnalysis(ctx context.Context, p store.Project, picked [
 			}
 		}
 		out.Findings = append(out.Findings, f)
-		for n := f.Line; n > 0 && n <= f.EndLine && n <= lines && n < f.Line+analysisMarkSpan; n++ {
-			m := out.mark(n)
-			if m.count++; len(m.findings) < 3 {
-				m.findings = append(m.findings, f.Message)
+		for n := f.Line; n > 0 && n <= f.EndLine && n <= lines && n < f.Line+vcodigo.AnalysisMarkSpan; n++ {
+			m := out.Mark(n)
+			if m.Count++; len(m.Findings) < 3 {
+				m.Findings = append(m.Findings, f.Message)
 			}
 		}
 	}
@@ -502,20 +305,20 @@ func (s *Server) markFileAnalysis(ctx context.Context, p store.Project, picked [
 		}
 		for i := 0; i+1 < len(c.Hit); i += 2 {
 			for n := int(c.Hit[i]); n <= int(c.Hit[i+1]) && n <= lines; n++ {
-				out.mark(n).covered = true
+				out.Mark(n).Covered = true
 			}
 		}
 		for i := 0; i+1 < len(c.Miss); i += 2 {
 			for n := int(c.Miss[i]); n <= int(c.Miss[i+1]) && n <= lines; n++ {
-				out.mark(n).miss = true
+				out.Mark(n).Miss = true
 			}
 		}
 	}
-	for _, m := range out.marks { // con varios informes, cubierta en uno es cubierta
-		if m.covered {
+	for _, m := range out.Marks { // con varios informes, cubierta en uno es cubierta
+		if m.Covered {
 			out.Covered++
 			out.Coverable++
-		} else if m.miss {
+		} else if m.Miss {
 			out.Coverable++
 		}
 	}
@@ -527,16 +330,8 @@ func (s *Server) markFileAnalysis(ctx context.Context, p store.Project, picked [
 
 // ---- panel de un cambio ----
 
-// ChangeAnalysis es lo que un cambio enseña de los informes enviados sobre su @N.
-type ChangeAnalysis struct {
-	Reports  []analysis.Report
-	Findings []analysis.Finding // primero los de archivos que el cambio tocó
-	Touched  map[string]bool
-	Open     int
-}
-
 // changeAnalysis lee los informes de tx; nil si no hay o quien mira no puede verlos.
-func (s *Server) changeAnalysis(ctx context.Context, ref ProjectRef, u *store.User, tx uint64, changed []string) *ChangeAnalysis {
+func (s *Server) changeAnalysis(ctx context.Context, ref vbase.ProjectRef, u *store.User, tx uint64, changed []string) *vbase.ChangeAnalysis {
 	if ref.Trunk != "" || !s.analysisMay(ctx, u, ref) {
 		return nil
 	}
@@ -545,16 +340,21 @@ func (s *Server) changeAnalysis(ctx context.Context, ref ProjectRef, u *store.Us
 		slog.ErrorContext(ctx, "análisis: no se pudo leer el del cambio", "proyecto", ref.Project.Slug, "error", err)
 		return nil
 	}
+	if out != nil {
+		if out.Changed, err = s.changedCoverage(ctx, ref.Project, out.Reports, tx, changed); err != nil {
+			logChanged(ctx, ref.Project.Slug, err)
+		}
+	}
 	return out
 }
 
-func (s *Server) loadChangeAnalysis(ctx context.Context, project uuid.UUID, tx uint64, changed []string) (*ChangeAnalysis, error) {
+func (s *Server) loadChangeAnalysis(ctx context.Context, project uuid.UUID, tx uint64, changed []string) (*vbase.ChangeAnalysis, error) {
 	all, err := s.analysis.Reports(ctx, project)
 	if err != nil {
 		return nil, err
 	}
 	at := func(x analysis.Report) bool { return x.Tx == tx }
-	out := &ChangeAnalysis{Touched: map[string]bool{}}
+	out := &vbase.ChangeAnalysis{Touched: map[string]bool{}}
 	for _, x := range all {
 		if at(x) {
 			out.Reports = append(out.Reports, x)
@@ -571,17 +371,17 @@ func (s *Server) loadChangeAnalysis(ctx context.Context, project uuid.UUID, tx u
 		out.Touched[path] = true
 	}
 	if len(changed) > 0 {
-		if out.Findings, err = s.analysis.Findings(ctx, project, analysis.Filter{Reports: ids, Paths: changed, Limit: analysisPanelShown}); err != nil {
+		if out.Findings, err = s.analysis.Findings(ctx, project, analysis.Filter{Reports: ids, Paths: changed, Limit: vcodigo.AnalysisPanelShown}); err != nil {
 			return nil, err
 		}
 	}
-	if len(out.Findings) < analysisPanelShown {
-		rest, err := s.analysis.Findings(ctx, project, analysis.Filter{Reports: ids, Limit: analysisPanelShown})
+	if len(out.Findings) < vcodigo.AnalysisPanelShown {
+		rest, err := s.analysis.Findings(ctx, project, analysis.Filter{Reports: ids, Limit: vcodigo.AnalysisPanelShown})
 		if err != nil {
 			return nil, err
 		}
 		for _, f := range rest {
-			if len(out.Findings) < analysisPanelShown && !out.Touched[f.Path] {
+			if len(out.Findings) < vcodigo.AnalysisPanelShown && !out.Touched[f.Path] {
 				out.Findings = append(out.Findings, f)
 			}
 		}

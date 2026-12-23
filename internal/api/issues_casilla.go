@@ -71,7 +71,7 @@ func (a *API) issueTaskConvert(w http.ResponseWriter, r *http.Request, c caller)
 		a.failIssue(w, err)
 		return
 	}
-	if !triage && !a.catalog(ctx, p).BlankEnabled {
+	if !triage && !a.catalog(ctx, c, p).BlankEnabled {
 		fail(w, http.StatusUnprocessableEntity, "template_required", "Este proyecto exige una plantilla para abrir issues: sin triaje no se abre desde una casilla.")
 		return
 	}

@@ -12,19 +12,11 @@ import (
 	"strings"
 
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
-// ActAsNotice es el aviso de permiso que falta.
-type ActAsNotice struct {
-	Admin  bool   // quien mira administra la instalación
-	File   string // jigd.toml de la instalación (solo con Admin)
-	Lines  string // lo que hay que poner (solo con Admin)
-	Allow  string // la línea `allow`, para decirlo en una frase (solo con Admin)
-	Admins string // a quién pedírselo («@ana, @luis»; sin Admin)
-}
-
-func (s *Server) actAsNotice(ctx context.Context, u *store.User) *ActAsNotice {
-	n := &ActAsNotice{Admin: u != nil && u.IsInstanceAdmin}
+func (s *Server) actAsNotice(ctx context.Context, u *store.User) *vbase.ActAsNotice {
+	n := &vbase.ActAsNotice{Admin: u != nil && u.IsInstanceAdmin}
 	if !n.Admin {
 		handles, err := s.q.ListInstanceAdminHandles(ctx)
 		if err != nil {

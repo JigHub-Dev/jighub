@@ -54,6 +54,7 @@ var purgeLeaves = map[string]string{
 	"takedowns":                "motivo de la retirada, apelación y respuesta: de quien modera y de quien apela, no conversación; no copia el texto oculto y se va con la cuenta, el proyecto o la organización",
 	"help_offers":              "lo que alguien le escribió a quien mantiene para ofrecerse, y su respuesta: no es conversación ni se copia a ningún sitio, y se va con la cuenta o el proyecto",
 	"held_contributions":       "cola de primera contribución: lo que no llegó a publicarse, así que no está en la conversación ni se copió a ningún sitio; aprobado se vacía, y se va con la cuenta o el proyecto",
+	"api_idempotency_keys":     "lo contestado a un envío con Idempotency-Key, cifrado; solo lo recibe quien lo envió, repitiéndolo, y caduca solo (10 minutos; un envío de archivos, un día)",
 	"quarantine_stash":         "lo que la cuarentena aparta tras un respaldo: vuelve solo si su comentario no se eliminó entretanto (restoreStash) y se borra al volver a eliminar (applyPurge)",
 	"analysis_finding":         "mensaje, regla y ruta de un informe de análisis que envió una herramienta; nada de conversación, y se borra con su informe",
 	"test_case":                "nombre, archivo, mensaje y traza de una prueba de un informe JUnit que envió una herramienta; nada de conversación, y se borra con su informe",
@@ -114,6 +115,8 @@ var purgeLeaves = map[string]string{
 	"freeze_passes":            "motivo que escribe quien se salta una ventana de congelación: no es conversación ni tiene vía de eliminar; se copia a la auditoría; cae con su ventana",
 	"swarm_notes":              "nota corta que un agente o una persona deja para los que vengan después: no es conversación ni copia de ella; tiene su propio borrado, caduca y se va con el proyecto",
 	"agent_errands":            "recado corto de una persona a un agente: no es conversación ni copia de ella; quien lo mandó o gestiona el proyecto lo borra, caduca y se va con el proyecto",
+	"issue_queue_hints":        "talla, nivel, carpetas y lo que pide saber una tarea de un plan, para cuando entre en la cola: no es conversación ni copia de ella; se borra al entrar y con el issue",
+	"issue_plan_pauses":        "motivo corto de quien pausa un plan: no es conversación ni copia de ella; se borra al reanudar y con el issue",
 	"agent_progress":           "línea corta de en qué va un agente: no es conversación ni copia de ella; la sustituye la siguiente, caduca sola y se va con el proyecto",
 	"incident_issues":          "qué issue de la cola es cada incidente y el nombre de su tronco: no es conversación ni copia de ella; cae con el proyecto",
 	"incident_owners":          "nombre en jig de quien tiene un incidente: no es conversación ni copia de ella; se va al soltarlo, con la cuenta o con el proyecto",
@@ -148,6 +151,8 @@ var purgeLeaves = map[string]string{
 // de páginas y dominios de procedencia contados (internal/trafico), se borran a los 14 días. issue_filter_alerts: números de
 // issue ya avisados y el alcance del token con que se encendió (clase, permisos e ids).
 // client_versions: con qué versión de jh y de jig entra cada cuenta.
+// org_former_members: rol, equipos y proyectos de quien se quitó, para devolvérselos. token_sightings: prefijo y clase de sitio
+// de un secreto visto, sin el texto. jigd_cortes y jigd_emitidos: a quién y a qué proyectos llega o deja de llegar un token.
 var noConversationText = strings.Fields(`
 	path_intents project_halts stall_alerts stall_watch
 	analysis_alerted analysis_coverage analysis_dismissal_cause analysis_report analysis_settings analysis_threshold project_badge project_badge_key test_report
@@ -172,9 +177,10 @@ var noConversationText = strings.Fields(`
 	conversation_pins conversation_summary_requests conversation_visits traffic_items trunk_owners trunk_settings trust_policies trust_token_uses upstream_pulls user_handles user_totp users verify_runs
 	webauthn_credentials webhooks
 	service_incidents service_incident_updates instance_announcement
-	account_import_repos account_imports api_usage org_custom_roles org_new_project_settings org_properties project_property_values
+	account_import_repos account_imports api_usage org_access_requests org_custom_roles org_new_project_settings org_properties project_property_values
 	status_subscribers status_subscription_requests topic_follows agent_token_usage code_searches user_issue_views
-	agent_transfers installation_keys org_agent_ceiling project_deletions proposal_settings client_versions issue_filter_alerts`)
+	agent_transfers installation_keys org_agent_ceiling project_deletions proposal_settings client_versions issue_filter_alerts
+	org_former_members token_sightings jigd_cortes jigd_emitidos`)
 
 func TestTodaTablaConTextoEstaClasificadaFrenteALaPurga(t *testing.T) {
 	tables := textTables(t)

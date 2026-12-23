@@ -13,7 +13,7 @@ func TestUnaPropuestaConUnaClaveSeDetiene(t *testing.T) {
 	const base = "/api/v1/projects/acme/abierto/proposals"
 	for name, body := range map[string]string{
 		"archivo": `{"title":"x","files":[{"path":"secrets.json","content":"{}"}]}`,
-		"parche":  `{"title":"x","base_tx":1,"patch":"--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+` + "AKIA" + "IOSFODNN7EXAMPLE" + `\n"}`,
+		"parche":  `{"title":"x","base_tx":1,"patch":"--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+` + "AKIA" + "Q7RXM2PL9KD4WZTN" + `\n"}`,
 	} {
 		if code, o, _ := f.send("POST", base, tok, body); code != 422 || errCode(o) != "possible_secret" {
 			t.Errorf("%s: %d %v", name, code, o)

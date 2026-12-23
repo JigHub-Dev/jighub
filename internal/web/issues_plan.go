@@ -24,15 +24,13 @@ import (
 	"jighub/internal/md"
 	"jighub/internal/plantexto"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 func init() {
 	flashTexts["plan-creado"] = [2]string{"ok", "Plan creado. Sus tareas son los sub-issues de este issue."}
 }
-
-const planExample = `[api] Endpoint de exportación | carpetas: internal/api | talla: mediana
-[boton] Botón en la ficha | tras: api | etiquetas: mejora
-Documentar cómo se usa | tras: api, boton`
 
 // planTurns pone en fila los envíos iguales del formulario: el segundo de un doble clic espera al primero y encuentra lo creado.
 var planTurns [16]sync.Mutex
@@ -42,65 +40,29 @@ const planSentFor = time.Hour
 
 // planSent es con lo que se recuerda un envío: quién, dónde, qué formulario (su campo «envio») y qué pedía, así que volver atrás
 // y cambiar algo crea otro plan.
-func planSent(u store.User, ref ProjectRef, vm IssuePlanVM) (string, *sync.Mutex) {
+func planSent(u store.User, ref vbase.ProjectRef, vm vtrabajo.IssuePlanVM) (string, *sync.Mutex) {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%d\x00%q\x00%q\x00%q\x00%q\x00%t", u.ID, ref.Project.ID, vm.Under, vm.Key, vm.PlanTitle, vm.PlanBody,
 		vm.PlanText, vm.Queue))
 	return "plan-enviado:" + hex.EncodeToString(sum[:]), &planTurns[int(sum[0])%len(planTurns)]
 }
 
 // planCreated lleva al issue padre del plan.
-func (s *Server) planCreated(w http.ResponseWriter, r *http.Request, ref ProjectRef, parent int) {
+func (s *Server) planCreated(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, parent int) {
 	s.setFlash(w, "plan-creado")
-	http.Redirect(w, r, issueBase(ref, parent), http.StatusSeeOther)
-}
-
-// IssuePlanVM es el dato del formulario de un plan.
-type IssuePlanVM struct {
-	Page
-	Base string // /org/proyecto/issues
-	// Under es el issue que se parte en tareas (0: «Nuevo plan», con padre nuevo); UnderTitle, su título.
-	Under      int
-	UnderTitle string
-	PlanTitle  string
-	PlanBody   string
-	PlanText   string
-	Queue      bool   // meter las tareas en la cola
-	CanQueue   bool   // quien mira es una persona
-	Key        string // identifica el formulario: repetir el mismo envío no crea otro plan
-	Problems   []string
-	Summary    string // lo que se creará; vacío antes de la vista previa
-	Rows       []planRow
-}
-
-// planRow es una tarea en la vista previa.
-type planRow struct {
-	N      int
-	Title  string
-	Body   string
-	After  string
-	Labels string
-	Queue  string
+	http.Redirect(w, r, vbase.IssueBase(ref, parent), http.StatusSeeOther)
 }
 
 // planBlank dice si el proyecto admite issues sin plantilla, que es como nacen los de un plan; si no, ya respondió.
-func (s *Server) planBlank(w http.ResponseWriter, r *http.Request, ref ProjectRef) bool {
-	if s.catalogFor(r.Context(), ref).BlankEnabled {
+func (s *Server) planBlank(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) bool {
+	if s.catalogFor(r.Context(), ref, u).BlankEnabled {
 		return true
 	}
 	s.fail(w, r, http.StatusUnprocessableEntity, "Este proyecto exige una plantilla", "Un plan no la lleva: abre cada issue con la suya.")
 	return false
 }
 
-// Action es adónde se manda el formulario.
-func (vm IssuePlanVM) Action() string {
-	if vm.Under > 0 {
-		return vm.Base + "/" + nstr(vm.Under) + "/plan"
-	}
-	return vm.Base + "/plan"
-}
-
 // planUnder es el issue que parte esta dirección (…/{n}/plan), o nil en «Nuevo plan». Si no vale, ya respondió.
-func (s *Server) planUnder(w http.ResponseWriter, r *http.Request, ref ProjectRef) (*issues.Issue, bool) {
+func (s *Server) planUnder(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef) (*issues.Issue, bool) {
 	if r.PathValue("n") == "" {
 		return nil, true
 	}
@@ -115,21 +77,21 @@ func (s *Server) planUnder(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	return &i, true
 }
 
-func (s *Server) planVM(ctx context.Context, ref ProjectRef, u *store.User, under *issues.Issue) (IssuePlanVM, error) {
-	title, crumbs := "Nuevo plan", []Crumb{{Label: "Nuevo plan"}}
+func (s *Server) planVM(ctx context.Context, ref vbase.ProjectRef, u *store.User, under *issues.Issue) (vtrabajo.IssuePlanVM, error) {
+	title, crumbs := "Nuevo plan", []vbase.Crumb{{Label: "Nuevo plan"}}
 	if under != nil {
 		title = "Partir en tareas"
-		crumbs = []Crumb{{Label: "#" + nstr(under.Number), Href: issueBase(ref, under.Number)}, {Label: title}}
+		crumbs = []vbase.Crumb{{Label: "#" + vbase.Nstr(under.Number), Href: vbase.IssueBase(ref, under.Number)}, {Label: title}}
 	}
 	pg, err := s.issuePage0(ctx, ref, u, title, crumbs...)
-	vm := IssuePlanVM{Page: pg, Base: ref.Base() + "/issues", CanQueue: u.Kind != "agent", Key: rand.Text()}
+	vm := vtrabajo.IssuePlanVM{Page: pg, Base: ref.Base() + "/issues", CanQueue: u.Kind != "agent", Key: rand.Text()}
 	if under != nil {
 		vm.Under, vm.UnderTitle = under.Number, under.Title
 	}
 	return vm, err
 }
 
-func (s *Server) issuePlanNew(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) issuePlanNew(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	if u == nil {
 		s.toLogin(w, r)
@@ -139,7 +101,7 @@ func (s *Server) issuePlanNew(w http.ResponseWriter, r *http.Request, ref Projec
 		s.deny(w, r, ref)
 		return
 	}
-	if !s.planBlank(w, r, ref) {
+	if !s.planBlank(w, r, ref, u) {
 		return
 	}
 	under, ok := s.planUnder(w, r, ref)
@@ -154,17 +116,17 @@ func (s *Server) issuePlanNew(w http.ResponseWriter, r *http.Request, ref Projec
 	if kind, text := s.takeFlash(w, r); text != "" {
 		vm.Flash, vm.FlashKind = text, kind
 	}
-	s.render(w, r, http.StatusOK, issuePlanView(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.IssuePlanView(vm))
 }
 
 // issuePlanSubmit enseña lo que se creará («ver») o lo crea («crear»). Comentar y sus frenos ya los miró s.writer.
-func (s *Server) issuePlanSubmit(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) issuePlanSubmit(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	if !s.can(ctx, &u, authz.ProjectLand, ref) {
 		s.deny(w, r, ref)
 		return
 	}
-	if !s.planBlank(w, r, ref) {
+	if !s.planBlank(w, r, ref, &u) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
@@ -216,11 +178,11 @@ func (s *Server) issuePlanSubmit(w http.ResponseWriter, r *http.Request, ref Pro
 	}
 	if len(vm.Problems) > 0 {
 		unlock()
-		s.render(w, r, http.StatusUnprocessableEntity, issuePlanView(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vtrabajo.IssuePlanView(vm))
 		return
 	}
 	if !create {
-		s.render(w, r, http.StatusOK, issuePlanView(vm))
+		s.render(w, r, http.StatusOK, vtrabajo.IssuePlanView(vm))
 		return
 	}
 	made, err := s.issues.CreatePlan(ctx, convProject(ref), convActor(u), in)
@@ -238,7 +200,7 @@ func (s *Server) issuePlanSubmit(w http.ResponseWriter, r *http.Request, ref Pro
 			msg = "No pudimos crear el plan. Es un fallo nuestro: mira la lista de issues antes de enviarlo otra vez."
 		}
 		vm.Problems = []string{msg}
-		s.render(w, r, http.StatusUnprocessableEntity, issuePlanView(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vtrabajo.IssuePlanView(vm))
 		return
 	}
 	s.planCreated(w, r, ref, made.Parent)
@@ -257,7 +219,7 @@ func planRefusal(err error) bool {
 
 // readPlan comprueba lo escrito sin crear nada: deja en vm lo que lo impide y la vista previa y devuelve el plan. El error es
 // no haber podido comprobar.
-func (s *Server) readPlan(ctx context.Context, ref ProjectRef, vm *IssuePlanVM) (issues.PlanInput, error) {
+func (s *Server) readPlan(ctx context.Context, ref vbase.ProjectRef, vm *vtrabajo.IssuePlanVM) (issues.PlanInput, error) {
 	p := convProject(ref)
 	plan, problems := plantexto.Parse(vm.PlanText)
 	unread := map[int]bool{} // líneas que no se entendieron: no se les busca nada más
@@ -302,10 +264,10 @@ func (s *Server) readPlan(ctx context.Context, ref ProjectRef, vm *IssuePlanVM) 
 	vm.Rows = nil
 	for k, t := range plan.Tasks {
 		add := func(msg string) { problems = append(problems, plantexto.Problem{Line: t.Line, Msg: msg}) }
-		row := planRow{N: k + 1, Title: t.Title, Body: t.Body, Labels: strings.Join(t.Labels, ", ")}
+		row := vtrabajo.PlanRowV{N: k + 1, Title: t.Title, Body: t.Body, Labels: strings.Join(t.Labels, ", ")}
 		var after []string
 		for _, id := range t.BlockedBy {
-			after = append(after, nstr(position[id]))
+			after = append(after, vbase.Nstr(position[id]))
 		}
 		row.After = strings.Join(after, ", ")
 		for _, l := range t.Labels {
@@ -313,9 +275,10 @@ func (s *Server) readPlan(ctx context.Context, ref ProjectRef, vm *IssuePlanVM) 
 				add("no hay ninguna etiqueta «" + l + "» en este proyecto")
 			}
 		}
-		task := issues.PlanTask{ID: t.ID, Title: t.Title, Body: t.Body, Labels: t.Labels, BlockedBy: t.BlockedBy, Queue: vm.Queue}
+		task := issues.PlanTask{ID: t.ID, Title: t.Title, Body: t.Body, Labels: t.Labels, BlockedBy: t.BlockedBy, Queue: vm.Queue,
+			Needs: t.Needs, Folders: t.Folders, Size: t.Size, Level: t.Level}
 		if vm.Queue {
-			task.Priority, task.Needs, task.Folders, task.Size, task.Level = t.Priority, t.Needs, t.Folders, t.Size, t.Level
+			task.Priority = t.Priority
 			row.Queue = planQueueText(t)
 		} else if keys := t.QueueKeys(); len(keys) > 0 {
 			add(strings.Join(keys, ", ") + " solo vale si el plan entra en la cola: marca «Meter las tareas en la cola» o quítalo")
@@ -369,9 +332,9 @@ func (s *Server) readPlan(ctx context.Context, ref ProjectRef, vm *IssuePlanVM) 
 		vm.Problems = append(vm.Problems, x.String())
 	}
 	if n > 0 {
-		vm.Summary = "El issue «" + in.Title + "» y " + plural(n, "tarea", "tareas") + " como sub-issues"
+		vm.Summary = "El issue «" + in.Title + "» y " + vbase.Plural(n, "tarea", "tareas") + " como sub-issues"
 		if vm.Under > 0 {
-			vm.Summary = plural(n, "tarea", "tareas") + " como sub-issues de #" + nstr(vm.Under)
+			vm.Summary = vbase.Plural(n, "tarea", "tareas") + " como sub-issues de #" + vbase.Nstr(vm.Under)
 		}
 		if vm.Queue {
 			vm.Summary += ", en la cola de agentes"

@@ -121,3 +121,10 @@ func TestFollowDigestWithNews(t *testing.T) {
 		t.Fatalf("sin novedades no cambia: %q %q", title, body)
 	}
 }
+
+func TestResumenDeSeguidosConVersiones(t *testing.T) {
+	title, body := notify.FollowDigestWithNews("", "", []notify.FollowNews{{Project: "a/b", Version: "v1"}, {Project: "a/c"}, {Project: "a/d", Announcement: true}})
+	if title != "Esta semana, de lo que sigues: 1 proyecto nuevo, 1 anuncio y 1 versión nueva" || !strings.Contains(body, "• Versión v1 de a/b") {
+		t.Fatalf("resumen: %q %q", title, body)
+	}
+}

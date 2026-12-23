@@ -14,27 +14,16 @@ import (
 	"jighub/internal/deps"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
-
-// OrgDepsMapVM es el dato de la página.
-type OrgDepsMapVM struct {
-	Page
-	Slug, Name string
-	From       string // el proyecto donde empieza el cambio; vacío: el orden de todo
-	Choices    []string
-	Hrefs      map[string]string // nombre del proyecto → su página de dependencias
-	Map        deps.Map
-	Order      []deps.MapStep
-	Drawing    string // SVG ya escapado (deps_mapa_svg.go); vacío sin relaciones
-	Off        bool   // sin conexión con jig no se puede leer
-}
 
 func (s *Server) orgDepsMapPage(w http.ResponseWriter, r *http.Request, u store.User) {
 	org, refs, ok := s.orgMilestoneScope(w, r, &u)
 	if !ok {
 		return
 	}
-	vm := OrgDepsMapVM{Slug: org.Slug, Name: org.Name, Hrefs: map[string]string{}, Off: s.jd == nil}
+	vm := vcodigo.OrgDepsMapVM{Slug: org.Slug, Name: org.Name, Hrefs: map[string]string{}, Off: s.jd == nil}
 	ctx := rls.WithOrg(r.Context(), org.ID)
 	var members []deps.MapMember
 	for _, ref := range refs {
@@ -68,28 +57,7 @@ func (s *Server) orgDepsMapPage(w http.ResponseWriter, r *http.Request, u store.
 		vm.Order = deps.Order(m.Edges, from)
 		vm.Drawing = depsMapSVG(m)
 	}
-	vm.Page = s.liteUser(w, r, &u, "inicio", "Mapa de dependencias de "+org.Name, Crumb{Label: org.Name, Href: "/" + org.Slug},
-		Crumb{Label: "Avisos de dependencias", Href: "/orgs/" + org.Slug + "/dependencias"}, Crumb{Label: "Mapa"})
-	s.render(w, r, http.StatusOK, orgDepsMapView(vm))
-}
-
-// depsMapImports dice lo que consta de las importaciones de una relación.
-func depsMapImports(e deps.MapEdge) string {
-	switch {
-	case e.ImportFiles > 0:
-		return plural(e.ImportFiles, "archivo lo importa", "archivos lo importan")
-	case e.ImportsComplete:
-		return "Se declara y no se ve importado"
-	}
-	return "Sin mirar"
-}
-
-func depsMapWants(u deps.MapUse) string {
-	switch {
-	case u.Spec != "" && u.Version != "" && u.Spec != u.Version:
-		return u.Spec + " (bloqueada " + u.Version + ")"
-	case u.Spec != "":
-		return u.Spec
-	}
-	return u.Version
+	vm.Page = s.liteUser(w, r, &u, "inicio", "Mapa de dependencias de "+org.Name, vbase.Crumb{Label: org.Name, Href: "/" + org.Slug},
+		vbase.Crumb{Label: "Avisos de dependencias", Href: "/orgs/" + org.Slug + "/dependencias"}, vbase.Crumb{Label: "Mapa"})
+	s.render(w, r, http.StatusOK, vcodigo.OrgDepsMapView(vm))
 }

@@ -8,6 +8,7 @@ import (
 	"jighub/internal/codesearch"
 	"jighub/internal/jigd"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // «Ir a un archivo» (tecla t) desde un tronco que no es principal. El índice de rutas es solo de principal, así que se mira la
@@ -18,7 +19,7 @@ func (p *palette) otherTrunk() (name string, tip uint64, ok bool) {
 	if p.trunk == "" || p.trunk == jigd.Principal || !trunkNameRE.MatchString(p.trunk) {
 		return "", 0, false
 	}
-	t, found, err := p.s.trunkInfo(p.ctx, p.cur.Project, p.trunk)
+	t, found, err := p.s.trunkInfo(p.ctx, p.Cur.Project, p.trunk)
 	if err != nil || !found {
 		return "", 0, false
 	}
@@ -27,7 +28,7 @@ func (p *palette) otherTrunk() (name string, tip uint64, ok bool) {
 
 func (p *palette) goToTrunkFile(name string, tip uint64) {
 	const busy = "El servidor está ocupado. Vuelve a probar en unos segundos."
-	query, err := codesearch.ParseNames(p.raw)
+	query, err := codesearch.ParseNames(p.Raw)
 	if err != nil {
 		p.note = "Escribe parte del nombre o de la ruta del archivo. Con ruta: se acota la carpeta."
 		return
@@ -42,7 +43,7 @@ func (p *palette) goToTrunkFile(name string, tip uint64) {
 		return
 	}
 	defer release()
-	snap, done, err := p.s.textSnapshot(ctx, p.cur.Project, tip)
+	snap, done, err := p.s.textSnapshot(ctx, p.Cur.Project, tip)
 	switch {
 	case errors.Is(err, codesearch.ErrListTooBig):
 		p.note = "Este proyecto tiene demasiados archivos para buscar por nombre en otro tronco."
@@ -51,7 +52,7 @@ func (p *palette) goToTrunkFile(name string, tip uint64) {
 		p.note = busy
 		return
 	case err != nil:
-		slog.WarnContext(p.ctx, "paleta: no se pudieron listar los archivos del tronco", "proyecto", p.cur.Project.Slug, "error", err)
+		slog.WarnContext(p.ctx, "paleta: no se pudieron listar los archivos del tronco", "proyecto", p.Cur.Project.Slug, "error", err)
 		p.note = "No se pudieron buscar los archivos."
 		return
 	}
@@ -65,12 +66,12 @@ func (p *palette) goToTrunkFile(name string, tip uint64) {
 	for i, w := range query.Words {
 		terms[i] = strings.ToLower(w)
 	}
-	l := codeLinks{Base: p.cur.Base(), Trunk: name, Tx: tip, AtTip: true}
+	l := vbase.CodeLinks{Base: p.Cur.Base(), Trunk: name, Tx: tip, AtTip: true}
 	var items []PaletteItem
 	for _, f := range hits {
 		items = append(items, PaletteItem{T: f.Path, S: "Tronco " + name, H: l.File(f.Path), I: "file", M: true, P: fileScore(terms, f.Path)})
 	}
-	p.add("archivos", "Archivos", items)
+	p.Add("archivos", "Archivos", items)
 	switch {
 	case total == 0:
 		p.note = "Ningún archivo del tronco " + name + " cumple."

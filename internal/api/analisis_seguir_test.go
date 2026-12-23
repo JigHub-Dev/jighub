@@ -69,3 +69,15 @@ func TestAnalisisMarcaLoNuevoDelUltimoInforme(t *testing.T) {
 		t.Fatalf("el mismo que antes no es nuevo: %v", found)
 	}
 }
+
+// «changed=true» es de un cambio concreto: sin `tx`, o con `range`, no se admite.
+func TestAnalisisDeLoCambiadoPideUnCambio(t *testing.T) {
+	f := setup(t)
+	f.withGate(t)
+	admin := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectLand)
+	for _, q := range []string{"?changed=true", "?changed=true&range=@1..@2", "?changed=true&tx=2&range=@1..@2"} {
+		if code, _, _ := f.send("GET", gateBase+"/analysis/coverage"+q, admin, ""); code != 400 {
+			t.Errorf("%s: %d", q, code)
+		}
+	}
+}

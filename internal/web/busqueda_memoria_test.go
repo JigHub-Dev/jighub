@@ -12,6 +12,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Con el reparto corto (150 MiB para las peticiones) caben tres búsquedas a la vez, una de ellas de un visitante; la segunda de
@@ -59,10 +60,10 @@ func TestSearchMemoryFitsSmallBudget(t *testing.T) {
 
 // La página dice cuándo en una línea no se marcan todas las coincidencias.
 func TestSearchSaysMarksAreCapped(t *testing.T) {
-	if got := textCapped(TextFileVM{}); got != "" {
+	if got := vcodigo.TextCapped(vcodigo.TextFileVM{}); got != "" {
 		t.Errorf("sin recortes dice %q", got)
 	}
-	if got := textCapped(TextFileVM{Trimmed: true}); !strings.Contains(got, "32 coincidencias por línea") {
+	if got := vcodigo.TextCapped(vcodigo.TextFileVM{Trimmed: true}); !strings.Contains(got, "32 coincidencias por línea") {
 		t.Errorf("con marcas recortadas dice %q", got)
 	}
 }

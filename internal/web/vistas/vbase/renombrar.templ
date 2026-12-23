@@ -1,0 +1,131 @@
+package vbase
+
+import "jighub/internal/web/ui"
+
+templ OrgRenamePage(vm OrgRenameVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@OrgHeader(vm.OrgVM, "Nombre", "El nombre corto es la dirección de la organización.")
+			if vm.Preview.Blocker != "" {
+				@ui.Flash("aviso", vm.Preview.Blocker)
+			} else {
+				<section class="seccion" aria-labelledby="pasa-t">
+					<h2 id="pasa-t">Qué pasa al cambiarlo</h2>
+					<p>
+						Todo lo de { vm.Org.Slug } pasa a la dirección nueva y las de antes llevan a ella a quien pueda verla. { vm.Org.Slug } queda
+						reservado: nadie más puede usarlo y puedes volver a él. Se puede cambiar 3 veces cada 30 días.
+					</p>
+					if len(vm.Breaks()) > 0 {
+						<h3>Lo que hay que revisar fuera de jighub</h3>
+						<ul>
+							for _, line := range vm.Breaks() {
+								<li>{ line }</li>
+							}
+						</ul>
+					}
+					<p><a href="/ayuda/cambiar-nombre">Qué se puede renombrar y qué no</a></p>
+				</section>
+				<section class="seccion" aria-labelledby="nuevo-t">
+					<h2 id="nuevo-t">Nombre nuevo</h2>
+					@renameForm("/orgs/"+vm.Org.Slug+"/nombre", vm.Org.Slug, "Nombre corto nuevo", "De 2 a 39 letras minúsculas, números o guiones.", "Cambiar el nombre")
+				</section>
+			}
+			<p><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/margen-de-borrado") }>Margen obligatorio al borrar proyectos</a></p>
+			<p><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/borrar") }>Borrar la organización</a></p>
+		</div>
+	}
+}
+
+templ AccountRenamePage(vm AccountRenameVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de la cuenta</h1>
+					<p>Tu nombre de usuario es { "@" + vm.Account.Handle }.</p>
+				</div>
+			</header>
+			@SettingsTabs("perfil")
+			if vm.Preview.Blocker != "" {
+				@ui.Flash("aviso", vm.Preview.Blocker)
+			} else {
+				<section class="seccion" aria-labelledby="pasa-t">
+					<h2 id="pasa-t">Qué pasa al cambiarlo</h2>
+					<p>
+						Tu perfil, tu firma y tus permisos siguen siendo tuyos, con el nombre nuevo.
+						if vm.Preview.Space != nil {
+							Tu espacio personal y sus proyectos pasan a la dirección nueva.
+						}
+						Las direcciones de antes llevan a las nuevas a quien pueda verlas. { "@" + vm.Account.Handle } queda reservado: nadie más puede
+						usarlo y puedes volver a él. Se puede cambiar 3 veces cada 30 días.
+					</p>
+					<h3>Lo que hay que revisar</h3>
+					<ul>
+						for _, line := range vm.Breaks() {
+							<li>{ line }</li>
+						}
+					</ul>
+					<p><a href="/ayuda/cambiar-nombre">Qué se puede renombrar y qué no</a></p>
+				</section>
+				<section class="seccion" aria-labelledby="nuevo-t">
+					<h2 id="nuevo-t">Nombre nuevo</h2>
+					@renameForm("/ajustes/nombre", vm.Account.Handle, "Nombre de usuario nuevo", "De 2 a 39 letras minúsculas, números o guiones.", "Cambiar mi nombre de usuario")
+				</section>
+			}
+		</div>
+	}
+}
+
+templ ProjectRenamePage(vm ProjectRenameVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Cambiar la dirección de { vm.Ref.Project.Name }</h1>
+					<p>Hoy es { vm.Ref.Org.Slug }/{ vm.Ref.Project.Slug }. Lo decide un dueño de la organización.</p>
+				</div>
+			</header>
+			@ProjSettingsTabs(vm.ProjectSettingsVM)
+			if vm.Preview.Blocker != "" {
+				@ui.Flash("aviso", vm.Preview.Blocker)
+			} else {
+				<section class="seccion" aria-labelledby="pasa-t">
+					<h2 id="pasa-t">Qué pasa al cambiarla</h2>
+					<p>
+						La dirección de antes lleva a la nueva a quien pueda ver el proyecto, y queda reservada: nadie más puede crear
+						{ vm.Ref.Org.Slug }/{ vm.Ref.Project.Slug }. En jig se sigue llamando <span class="mono">{ vm.Ref.Project.JigdProject }</span>:
+						las carpetas y las órdenes de jig no cambian. Se puede cambiar 3 veces cada 30 días.
+					</p>
+					if len(vm.Breaks()) > 0 {
+						<h3>Lo que se rompe o hay que revisar</h3>
+						<ul>
+							for _, line := range vm.Breaks() {
+								<li>{ line }</li>
+							}
+						</ul>
+					}
+					<p><a href="/ayuda/cambiar-nombre">Qué se puede renombrar y qué no</a></p>
+				</section>
+				<section class="seccion" aria-labelledby="nuevo-t">
+					<h2 id="nuevo-t">Dirección nueva</h2>
+					@renameForm(vm.Ref.Base()+"/ajustes/nombre", vm.Ref.Project.Slug, "Nombre corto nuevo", "Letras, números, punto, guion y guion bajo.", "Cambiar la dirección")
+				</section>
+			}
+		</div>
+	}
+}
+
+// renameForm pide el nombre nuevo y el de ahora, escrito para confirmar.
+templ renameForm(action, current, label, hint, button string) {
+	<form method="post" action={ templ.SafeURL(action) } class="form" autocomplete="off" hx-boost="false">
+		@ui.Field(ui.FieldProps{ID: "n-nuevo", Label: label, Hint: hint}) {
+			<input class="entrada mono" id="n-nuevo" name="nombre" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="n-nuevo-ayuda"/>
+		}
+		@ui.Field(ui.FieldProps{ID: "n-conf", Label: "Escribe " + current + " para confirmar"}) {
+			<input class="entrada mono" id="n-conf" name="confirmar" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required/>
+		}
+		<div class="form-acciones">
+			@ui.Button(ui.ButtonProps{Variant: "peligro", Label: button, Type: "submit"})
+		</div>
+	</form>
+}

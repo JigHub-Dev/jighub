@@ -16,6 +16,8 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
@@ -27,37 +29,32 @@ func init() {
 		p.HandleFunc("POST /{org}/{proj}/pedir-acceso/{id}/aceptar", s.project(s.accessRequestApprove))
 		p.HandleFunc("POST /{org}/{proj}/pedir-acceso/{id}/rechazar", s.project(s.accessRequestReject))
 	})
-	auditLabels[audit.ProjectAccessRequested] = "Pidió acceso a un proyecto"
-	auditLabels[audit.ProjectAccessWithdrawn] = "Retiró su petición de acceso"
-	auditLabels[audit.ProjectAccessRejected] = "Rechazó una petición de acceso"
+	vbase.AuditLabels[audit.ProjectAccessRequested] = "Pidió acceso a un proyecto"
+	vbase.AuditLabels[audit.ProjectAccessWithdrawn] = "Retiró su petición de acceso"
+	vbase.AuditLabels[audit.ProjectAccessRejected] = "Rechazó una petición de acceso"
 }
 
-// AccessRequestsVM es la página de pedir acceso: a quien mantiene, la lista; a los demás, el formulario o lo que ya pidió.
-type AccessRequestsVM struct {
-	Page      Page
-	Ref       ProjectRef
-	CanList   bool
-	CanDecide bool
-	Requests  []store.ListAccessRequestsRow
-	Mine      *store.GetPendingAccessRequestRow
-	Askable   []authz.Role // los roles por encima del que ya se tiene
-}
-
-func (s *Server) accessRequestsShow(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) accessRequestsShow(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok {
 		return
 	}
 	ctx := r.Context()
 	res := authz.ProjectRes(ref.Project)
-	vm := AccessRequestsVM{Ref: ref, Page: Page{Title: "Pedir acceso · " + ref.Project.Name, User: u, Proj: &ref,
-		Crumbs: []Crumb{{Label: ref.Project.Name, Href: ref.Base()}, {Label: "Acceso"}}}}
+	vm := vcuentas.AccessRequestsVM{Ref: ref, Page: vbase.Page{Title: "Pedir acceso · " + ref.Project.Name, User: u, Proj: &ref,
+		Crumbs: []vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}, {Label: "Acceso"}}}}
 	vm.Page.FlashKind, vm.Page.Flash = s.avisoTake(w, r)
 	vm.CanList = s.authz.Can(ctx, c.Actor, authz.ProjectSettings, res)
 	vm.CanDecide = s.authz.Can(ctx, c.Actor, authz.ProjectAccess, res)
 	var err error
 	if vm.CanList {
 		vm.Requests, err = s.accounts.AccessRequests(ctx, c, ref.Project)
+		if err == nil {
+			vm.Renews, err = s.accounts.AccessRenewals(ctx, c, ref.Project)
+		}
+	}
+	if err == nil && u.Kind == "person" && !ref.Project.ArchivedAt.Valid {
+		vm.Renew, vm.RenewUntil, _, err = s.accounts.RenewableAccess(ctx, ref.Project, u.ID)
 	}
 	if err == nil {
 		vm.Mine, err = s.accounts.MyAccessRequest(ctx, c, ref.Project)
@@ -75,10 +72,10 @@ func (s *Server) accessRequestsShow(w http.ResponseWriter, r *http.Request, ref 
 		}
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, accessRequestsPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.AccessRequestsPage(vm))
 }
 
-func (s *Server) accessRequestAsk(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) accessRequestAsk(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return
@@ -87,7 +84,7 @@ func (s *Server) accessRequestAsk(w http.ResponseWriter, r *http.Request, ref Pr
 	s.finish(w, r, ref.Base()+"/pedir-acceso", err, "Pediste acceso. Te avisaremos cuando contesten.")
 }
 
-func (s *Server) accessRequestWithdraw(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) accessRequestWithdraw(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok {
 		return
@@ -95,7 +92,7 @@ func (s *Server) accessRequestWithdraw(w http.ResponseWriter, r *http.Request, r
 	s.finish(w, r, ref.Base()+"/pedir-acceso", s.accounts.WithdrawAccessRequest(r.Context(), c, ref.Project), "Petición retirada.")
 }
 
-func (s *Server) accessRequestApprove(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) accessRequestApprove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return
@@ -116,7 +113,7 @@ func (s *Server) accessRequestApprove(w http.ResponseWriter, r *http.Request, re
 	s.finish(w, r, ref.Base()+"/pedir-acceso", err, "Acceso dado.")
 }
 
-func (s *Server) accessRequestReject(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) accessRequestReject(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok {
 		return
@@ -150,15 +147,19 @@ func (s *Server) noticeAccessAsk(ctx context.Context, p store.Project, by uuid.U
 		slog.Warn("cuentas: no se pudo saber a quién avisar de una petición de acceso", "proyecto", p.Slug, "error", err)
 		return
 	}
-	ref := ProjectRef{Org: org, Project: p}
+	ref := vbase.ProjectRef{Org: org, Project: p}
 	dest := "proyecto-pide:" + p.ID.String() + ":" + by.String() + ":" + time.Now().UTC().Format("2006-01-02")
+	asks := " pide acceso a "
+	if _, _, renewal, err := s.accounts.RenewableAccess(ctx, p, by); err == nil && renewal {
+		asks = " pide que le renueven el acceso a "
+	}
 	for _, h := range handles {
-		s.evAccess(ctx, who, h, p.OrgID, dest, notify.Event{Title: "@" + who.Handle + " pide acceso a " + strings.TrimPrefix(ref.Base(), "/"),
+		s.evAccess(ctx, who, h, p.OrgID, dest, notify.Event{Title: "@" + who.Handle + asks + strings.TrimPrefix(ref.Base(), "/"),
 			Href: ref.Base() + "/pedir-acceso", Body: "Se acepta o se rechaza ahí."})
 	}
 }
 
-func (s *Server) noticeAccessAnswer(ctx context.Context, by store.User, ref ProjectRef, to store.User, request uuid.UUID, accept bool) {
+func (s *Server) noticeAccessAnswer(ctx context.Context, by store.User, ref vbase.ProjectRef, to store.User, request uuid.UUID, accept bool) {
 	name := strings.TrimPrefix(ref.Base(), "/")
 	title := "No aceptaron tu petición de acceso a " + name
 	if accept {

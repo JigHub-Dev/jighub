@@ -20,7 +20,9 @@ import (
 	"jighub/internal/llevar"
 	"jighub/internal/store"
 	"jighub/internal/trunks"
-	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // «Llevar a una versión» desde la página de un cambio: lo que hace `jig graft` (docs/CODIGO.md, «Llevar un cambio a una versión»).
@@ -46,7 +48,7 @@ func (s *Server) carrier() llevar.Service {
 
 // carryHref es el botón «Llevar a una versión» de la página de @tx; vacío para quien no puede o si el proyecto no tiene versiones
 // ni otro tronco abierto. released dice que la página ya sabe de alguna versión.
-func (s *Server) carryHref(r *http.Request, ref ProjectRef, u *store.User, tx uint64, released bool) string {
+func (s *Server) carryHref(r *http.Request, ref vbase.ProjectRef, u *store.User, tx uint64, released bool) string {
 	ctx := r.Context()
 	if u == nil || tx <= 1 || ref.Project.ArchivedAt.Valid || !s.can(ctx, u, authz.ProjectLand, ref) || s.otroTronco(r, ref.Project) != "" {
 		return ""
@@ -54,7 +56,7 @@ func (s *Server) carryHref(r *http.Request, ref ProjectRef, u *store.User, tx ui
 	if !released && len(s.openBranches(ctx, ref.Project)) == 0 {
 		return ""
 	}
-	return txHref(ref.Base(), tx) + "/llevar"
+	return vbase.TxHref(ref.Base(), tx) + "/llevar"
 }
 
 // openBranches son los troncos abiertos que no son principal ni la copia de una propuesta. Si jig no los da, ninguno.
@@ -82,7 +84,7 @@ func (s *Server) graftedNow(ctx context.Context, p store.Project, tx uint64, kep
 	if tips.Len() == 0 {
 		return kept
 	}
-	now, err := memo(s.cache, fmt.Sprintf("grafted:%s:%d:%s", jigKey(p), tx, tips.String()), time.Hour, func() ([]jigd.GraftTo, error) {
+	now, err := memo(s.cache, fmt.Sprintf("grafted:%s:%d:%s", s.llave(ctx, p), tx, tips.String()), time.Hour, func() ([]jigd.GraftTo, error) {
 		sh, err := s.jd.Show(jigd.WithTrunk(ctx, ""), p.JigdProject, tx)
 		return sh.ServerSaw.GraftedTo, err
 	})
@@ -110,7 +112,7 @@ func (s *Server) carried(ctx context.Context, p store.Project, tx uint64, out []
 			}
 		}
 		// Empieza como la clave de graftedNow: llevarlo desde aquí la olvida.
-		where, err = memo(s.cache, fmt.Sprintf("grafted:%s:%d:where:%d:%s", jigKey(p), tx, len(out), tips.String()), time.Hour, func() (map[string]trunks.Presence, error) {
+		where, err = memo(s.cache, fmt.Sprintf("grafted:%s:%d:where:%d:%s", s.llave(ctx, p), tx, len(out), tips.String()), time.Hour, func() (map[string]trunks.Presence, error) {
 			graph := trunks.FromInfos(list.Trunks)
 			trunks.AddGrafts(graph, out)
 			return trunks.NewChain(graph, trunks.ProjectReverts(s.jd, s.q, p)).Where(ctx, tx)
@@ -151,39 +153,7 @@ func (s *Server) forgetCarried(p store.Project, tx uint64) {
 	s.cache.drop("trunks-list:"+jigKey(p), "grafted:"+jigKey(p)+":"+strconv.FormatUint(tx, 10)+":", "approvals:"+jigKey(p))
 }
 
-// LlevarVM es la página que dice adónde puede ir un cambio y lo lleva.
-type LlevarVM struct {
-	Page
-	Tx, RevertedBy                 uint64
-	Motive                         string // el de @N
-	Base                           string // «/organización/proyecto»
-	Action, CancelHref, TrunksHref string
-	Targets                        []llevar.Target
-	Without                        []llevar.Version
-	Selected                       llevar.Target   // Trunk vacío: todavía no se eligió
-	Preview                        *llevar.Preview // nil: sin elegir, o no se pudo ensayar
-	Reason, Alert                  string
-	Key                            string // identifica este envío: repetido, jig contesta lo de la primera vez
-	Blocked                        string // un freno no deja entrar cambios ahora
-	Steps                          string // las órdenes para resolver un choque desde una máquina
-}
-
-func (vm LlevarVM) choose(trunk string) string {
-	return vm.Action + "?destino=" + url.QueryEscape(trunk)
-}
-
-func (vm LlevarVM) on(trunk string, tx uint64) string {
-	return ui.TrunkChangeHref(vm.Base, trunk, tx)
-}
-
-func versionLabel(v llevar.Version) string {
-	if v.Draft {
-		return v.Tag + " (en preparación)"
-	}
-	return v.Tag
-}
-
-func (s *Server) carryGate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (uint64, bool) {
+func (s *Server) carryGate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (uint64, bool) {
 	switch {
 	case u == nil:
 		s.toLogin(w, r)
@@ -217,7 +187,7 @@ func (s *Server) carryFail(w http.ResponseWriter, r *http.Request, err error) {
 
 // carryShow pinta la página. trunk es el destino elegido ("" ninguno); clashes, el choque de un envío que no entró; alert y reason
 // son de un envío anterior.
-func (s *Server) carryShow(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, tx uint64, status int, trunk, reason, alert string, clashes *llevar.ClashError) {
+func (s *Server) carryShow(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, tx uint64, status int, trunk, reason, alert string, clashes *llevar.ClashError) {
 	ctx := r.Context()
 	svc := s.carrier()
 	ov, err := svc.Targets(ctx, ref.Project, tx, true) // quien llega hasta aquí puede ver los borradores de versión
@@ -226,14 +196,14 @@ func (s *Server) carryShow(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		return
 	}
 	n := "@" + strconv.FormatUint(tx, 10)
-	base := txHref(ref.Base(), tx)
+	base := vbase.TxHref(ref.Base(), tx)
 	pg, err := s.projectPage(ctx, ref, &u, "tronco", "Llevar "+n+" a una versión",
-		Crumb{Label: "Tronco", Href: ref.Base() + "/tronco"}, Crumb{Label: n, Href: base}, Crumb{Label: "Llevar a una versión"})
+		vbase.Crumb{Label: "Tronco", Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: n, Href: base}, vbase.Crumb{Label: "Llevar a una versión"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
-	vm := LlevarVM{Page: pg, Tx: tx, RevertedBy: ov.Change.RevertedBy, Motive: ov.Change.Motive, Base: ref.Base(), Action: base + "/llevar",
+	vm := vcuentas.LlevarVM{Page: pg, Tx: tx, RevertedBy: ov.Change.RevertedBy, Motive: ov.Change.Motive, Base: ref.Base(), Action: base + "/llevar",
 		CancelHref: base, TrunksHref: ref.Base() + "/troncos", Targets: ov.Targets, Without: ov.Without, Reason: reason, Alert: alert, Key: rand.Text()}
 	s.titleMotives(ctx, ref.Project.ID, &vm.Motive)
 	if v := s.exch.PuedeEntrar(ctx, actorOf(&u), ref.Project); v != nil {
@@ -272,22 +242,22 @@ func (s *Server) carryShow(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		}
 		vm.Blocked = msg
 	}
-	s.render(w, r, status, carryPage(vm))
+	s.render(w, r, status, vcuentas.CarryPage(vm))
 }
 
-func (s *Server) carryOpen(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) carryOpen(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	tx, ok := s.carryGate(w, r, ref, u)
 	if !ok {
 		return
 	}
 	if _, view := s.edicion.limiters(); !view.allow(u.ID.String()) {
-		s.fail(w, r, http.StatusTooManyRequests, "Demasiadas vistas previas seguidas", overRate(w, r, view, u.ID.String(), editViews))
+		s.fail(w, r, http.StatusTooManyRequests, "Demasiadas vistas previas seguidas", overRate(w, r, view, u.ID.String(), vcodigo.EditViews))
 		return
 	}
 	s.carryShow(w, r, ref, *u, tx, http.StatusOK, strings.TrimSpace(r.URL.Query().Get("destino")), "", "", nil)
 }
 
-func (s *Server) carryPost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) carryPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	tx, ok := s.carryGate(w, r, ref, &u)
 	if !ok {
@@ -295,7 +265,7 @@ func (s *Server) carryPost(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	}
 	trunk, reason := strings.TrimSpace(r.PostFormValue("destino")), strings.TrimSpace(r.PostFormValue("motivo"))
 	if save, _ := s.edicion.limiters(); !save.allow(u.ID.String()) {
-		s.fail(w, r, http.StatusTooManyRequests, "Has hecho muchos cambios seguidos", overRate(w, r, save, u.ID.String(), editSaves))
+		s.fail(w, r, http.StatusTooManyRequests, "Has hecho muchos cambios seguidos", overRate(w, r, save, u.ID.String(), vcodigo.EditSaves))
 		return
 	}
 	if msg := llevar.CheckMotive(reason); msg != "" {
@@ -331,12 +301,12 @@ func (s *Server) carryPost(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	switch {
 	case out.Pending:
 		s.setFlash(w, "llevado-retenido")
-		http.Redirect(w, r, txHref(ref.Base(), tx)+"/llevar?destino="+url.QueryEscape(trunk), http.StatusSeeOther)
+		http.Redirect(w, r, vbase.TxHref(ref.Base(), tx)+"/llevar?destino="+url.QueryEscape(trunk), http.StatusSeeOther)
 		return
 	case out.Already:
 		s.setFlash(w, "llevado-ya")
 	default:
 		s.setFlash(w, "llevado-ok")
 	}
-	http.Redirect(w, r, txHref(ref.Base(), tx), http.StatusSeeOther)
+	http.Redirect(w, r, vbase.TxHref(ref.Base(), tx), http.StatusSeeOther)
 }

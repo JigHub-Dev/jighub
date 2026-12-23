@@ -11,17 +11,11 @@ import (
 	"jighub/internal/histlineas"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // La autoría que sigue el código movido (internal/histlineas/movidas.go): las líneas que un cambio trajo tal cual de otro sitio
 // llevan a quien las escribió allí. Va después de saltar el solo formato; `movidas=ver` la enseña como la da jig.
-
-// movidasVM es lo que la página dice del código movido.
-type movidasVM struct {
-	Off  bool     // se pidió sin seguir
-	Txs  []uint64 // los cambios que lo movieron
-	Note string
-}
 
 var errMoveBusy = errors.New("demasiados cálculos de autoría a la vez")
 
@@ -32,7 +26,7 @@ func loneCR(data []byte) bool {
 
 // followLines sigue en lineTx (una entrada por línea de data, la versión vtx) las líneas movidas. ok es false si no hay ninguna o
 // no se pudo: entonces la autoría se queda como estaba.
-func (s *Server) followLines(ctx context.Context, vm *FileVM, p store.Project, rel string, data []byte, vtx uint64, lineTx []uint64, renamed []string) (histlineas.MoveResult, bool) {
+func (s *Server) followLines(ctx context.Context, vm *vbase.FileVM, p store.Project, rel string, data []byte, vtx uint64, lineTx []uint64, renamed []string) (histlineas.MoveResult, bool) {
 	if vm.Movidas.Off || len(data) > histlineas.MaxFile || loneCR(data) {
 		return histlineas.MoveResult{}, false
 	}
@@ -40,7 +34,7 @@ func (s *Server) followLines(ctx context.Context, vm *FileVM, p store.Project, r
 	for _, tx := range lineTx {
 		fmt.Fprint(sum, tx, ",")
 	}
-	key := fmt.Sprintf("autoria-movidas:%s:%d:%x:%s", scopeKey(ctx, p), vtx, sum.Sum64(), rel)
+	key := fmt.Sprintf("autoria-movidas:%s:%d:%x:%s", s.ambito(ctx, p), vtx, sum.Sum64(), rel)
 	res, err := memo(s.cache, key, forever, func() (histlineas.MoveResult, error) {
 		cctx := context.WithoutCancel(ctx) // otra petición puede estar esperando lo mismo; FollowMoves pone su propio plazo
 		release, ok := histlineas.MoveGate.Acquire(cctx)
@@ -71,14 +65,4 @@ func (s *Server) followLines(ctx context.Context, vm *FileVM, p store.Project, r
 		}
 	}
 	return res, true
-}
-
-// movedTitle es lo que dice el signo de una línea movida.
-func movedTitle(by uint64, from string) string {
-	return "Movida tal cual en " + at(by) + " desde " + from
-}
-
-// movidasHref es la dirección del archivo siguiendo el código movido (ver false) o sin seguirlo (ver true).
-func (vm FileVM) movidasHref(ver bool) string {
-	return vm.authorshipHref(vm.Formato.Off, ver)
 }

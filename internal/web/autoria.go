@@ -5,8 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
-	"strings"
 
 	"github.com/google/uuid"
 
@@ -14,15 +12,17 @@ import (
 	"jighub/internal/autoria"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Ajustes → Autoría y la firma de la ficha de un cambio (docs/CUENTAS-Y-PERMISOS.md, «Autoría de los cambios»).
 
 func init() {
-	auditLabels[autoria.AuditNameLinked] = "Vinculó un nombre de jig a una cuenta"
-	auditLabels[autoria.AuditNameUnlinked] = "Quitó el vínculo de un nombre de jig"
-	auditLabels[autoria.AuditDisowned] = "Dijo que los cambios de un correo no son suyos"
-	auditLabels[autoria.AuditRestored] = "Volvió a enlazar los cambios de un correo"
+	vbase.AuditLabels[autoria.AuditNameLinked] = "Vinculó un nombre de jig a una cuenta"
+	vbase.AuditLabels[autoria.AuditNameUnlinked] = "Quitó el vínculo de un nombre de jig"
+	vbase.AuditLabels[autoria.AuditDisowned] = "Dijo que los cambios de un correo no son suyos"
+	vbase.AuditLabels[autoria.AuditRestored] = "Volvió a enlazar los cambios de un correo"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		g.HandleFunc("GET /ajustes/autoria", s.acct(s.authorshipView))
 		g.HandleFunc("POST /ajustes/autoria/nombres", s.acct(s.authorshipLink))
@@ -32,34 +32,24 @@ func init() {
 	})
 }
 
-// CuentaFirma es una cuenta en la firma de un cambio. Handle vacío: no hay ninguna enlazada.
-type CuentaFirma struct {
-	Handle string
-	Href   string // vacío si quien mira no puede abrir el perfil
-	Agente bool
-}
-
-// AutoriaCambio es de qué cuentas es un @N.
-type AutoriaCambio struct{ Autor, Unio CuentaFirma }
-
-func (s *Server) autoriaDeCambio(ctx context.Context, ref ProjectRef, viewer *store.User, rec jigd.Record) AutoriaCambio {
+func (s *Server) autoriaDeCambio(ctx context.Context, ref vbase.ProjectRef, viewer *store.User, rec jigd.Record) vbase.AutoriaCambio {
 	c, err := autoria.DeCambio(ctx, s.q, ref.Project.ID, rec.Tx)
 	if err != nil {
 		slog.Warn("no se pudo leer la autoría", "tx", rec.Tx, "error", err) // sin ella se enseña lo que declara jig
-		return AutoriaCambio{}
+		return vbase.AutoriaCambio{}
 	}
-	return AutoriaCambio{Autor: s.cuentaFirma(ctx, viewer, c.Autor), Unio: s.cuentaFirma(ctx, viewer, c.Unio)}
+	return vbase.AutoriaCambio{Autor: s.cuentaFirma(ctx, viewer, c.Autor), Unio: s.cuentaFirma(ctx, viewer, c.Unio)}
 }
 
-func (s *Server) cuentaFirma(ctx context.Context, viewer *store.User, id *uuid.UUID) CuentaFirma {
+func (s *Server) cuentaFirma(ctx context.Context, viewer *store.User, id *uuid.UUID) vbase.CuentaFirma {
 	if id == nil {
-		return CuentaFirma{}
+		return vbase.CuentaFirma{}
 	}
 	u, err := s.q.GetUser(ctx, *id)
 	if err != nil {
-		return CuentaFirma{}
+		return vbase.CuentaFirma{}
 	}
-	f := CuentaFirma{Handle: u.Handle, Agente: u.Kind == "agent"}
+	f := vbase.CuentaFirma{Handle: u.Handle, Agente: u.Kind == "agent"}
 	if s.canSeeProfile(ctx, viewer, u) {
 		f.Href = "/u/" + u.Handle
 	}
@@ -74,45 +64,12 @@ func (s *Server) registrarAutoria(ctx context.Context, project uuid.UUID, tx uin
 	}
 }
 
-// mismoNombre dice si el nombre que declara jig ya es el de la cuenta, para no escribirlo dos veces.
-func mismoNombre(agent string, c CuentaFirma) bool { return strings.EqualFold(agent, c.Handle) }
-
-// AutoriaVM es la pantalla Ajustes → Autoría.
-type AutoriaVM struct {
-	Page
-	autoria.Panel
-	// Marcar es la lista que llega con todo marcado («sueltos» o «vinculados») y MarcarOrg su organización: «Marcar todos» es
-	// un enlace que vuelve a pedir la pantalla, sin JavaScript.
-	Marcar, MarcarOrg string
-}
-
-func (vm AutoriaVM) marcada(lista, org string) bool { return vm.Marcar == lista && vm.MarcarOrg == org }
-
-// marcarHref es la pantalla con la lista de esa organización marcada o, si ya lo está, sin marcas.
-func (vm AutoriaVM) marcarHref(lista, org string) string {
-	ancla := "#" + lista + "-" + org
-	if vm.marcada(lista, org) {
-		return autoriaPath + ancla
-	}
-	return autoriaPath + "?marcar=" + lista + "&org=" + org + ancla
-}
-
-// proyectosDe nombra hasta tres proyectos y dice cuántos más hay.
-func proyectosDe(slugs []string) string {
-	if len(slugs) <= 3 {
-		return strings.Join(slugs, ", ")
-	}
-	return strings.Join(slugs[:3], ", ") + " y " + strconv.Itoa(len(slugs)-3) + " más"
-}
-
 func (s *Server) autorias() *autoria.Service {
 	return &autoria.Service{Pool: s.pool, Q: s.q, Authz: s.authz}
 }
 
-const autoriaPath = "/ajustes/autoria"
-
 func (s *Server) authorshipView(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
-	vm := AutoriaVM{Page: s.pageFor(w, r, u, "Autoría", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Autoría"})}
+	vm := vcodigo.AutoriaVM{Page: s.pageFor(w, r, u, "Autoría", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Autoría"})}
 	var err error
 	if vm.Panel, err = s.autorias().Panel(r.Context(), u); err != nil {
 		s.logErr(r, err)
@@ -120,17 +77,17 @@ func (s *Server) authorshipView(w http.ResponseWriter, r *http.Request, u store.
 		return
 	}
 	vm.Marcar, vm.MarcarOrg = r.URL.Query().Get("marcar"), r.URL.Query().Get("org")
-	s.render(w, r, http.StatusOK, authorshipPage(vm))
+	s.render(w, r, http.StatusOK, vcodigo.AuthorshipPage(vm))
 }
 
 func (s *Server) authorshipDone(w http.ResponseWriter, r *http.Request, err error, ok string) {
 	var ae *autoria.Error
 	if errors.As(err, &ae) {
 		s.avisoSet(w, "peligro", ae.Msg)
-		http.Redirect(w, r, autoriaPath, http.StatusSeeOther)
+		http.Redirect(w, r, vcodigo.AutoriaPath, http.StatusSeeOther)
 		return
 	}
-	s.finish(w, r, autoriaPath, err, ok)
+	s.finish(w, r, vcodigo.AutoriaPath, err, ok)
 }
 
 func authorshipCaller(c accounts.Caller) autoria.Caller {
@@ -174,7 +131,7 @@ func (s *Server) authorshipLinkMany(w http.ResponseWriter, r *http.Request, _ st
 		return
 	}
 	n, err := s.autorias().LinkMany(r.Context(), authorshipCaller(c), org, names, target)
-	s.authorshipDone(w, r, err, plural(n, "nombre vinculado. Sus cambios ya cuentan", "nombres vinculados. Sus cambios ya cuentan")+" en ese perfil.")
+	s.authorshipDone(w, r, err, vbase.Plural(n, "nombre vinculado. Sus cambios ya cuentan", "nombres vinculados. Sus cambios ya cuentan")+" en ese perfil.")
 }
 
 func (s *Server) authorshipUnlink(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -183,7 +140,7 @@ func (s *Server) authorshipUnlink(w http.ResponseWriter, r *http.Request, _ stor
 		return
 	}
 	n, err := s.autorias().Unlink(r.Context(), authorshipCaller(c), org, names)
-	s.authorshipDone(w, r, err, plural(n, "vínculo quitado.", "vínculos quitados."))
+	s.authorshipDone(w, r, err, vbase.Plural(n, "vínculo quitado.", "vínculos quitados."))
 }
 
 func (s *Server) authorshipEmail(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {

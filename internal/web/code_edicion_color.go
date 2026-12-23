@@ -15,6 +15,8 @@ import (
 	"jighub/internal/highlight"
 	"jighub/internal/store"
 	"jighub/internal/subidas"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 const (
@@ -35,7 +37,7 @@ func colourText(ctx context.Context, path, content string) []string {
 	return hl[header:]
 }
 
-func (s *Server) editColour(w http.ResponseWriter, r *http.Request, ref ProjectRef, up *store.User) {
+func (s *Server) editColour(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User) {
 	r, ok := s.mayWrite(w, r, ref, up, authz.ProjectPropose)
 	if !ok {
 		return
@@ -53,9 +55,9 @@ func (s *Server) editColour(w http.ResponseWriter, r *http.Request, ref ProjectR
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxColourForm)
-	content := toLF(r.PostFormValue("contenido"))
+	content := vbase.ToLF(r.PostFormValue("contenido"))
 	var hl []string
-	if path, err := checkEditPath(r.PostFormValue("ruta")); err == nil && len(content) <= maxColourText && utf8.ValidString(content) {
+	if path, err := vcodigo.CheckEditPath(r.PostFormValue("ruta")); err == nil && len(content) <= maxColourText && utf8.ValidString(content) {
 		hl = colourText(r.Context(), path, content)
 	}
 	s.writeJSON(w, http.StatusOK, map[string][]string{"hl": hl})

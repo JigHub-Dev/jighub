@@ -17,6 +17,8 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Ajustes → Espacio: cuánto ocupa cada proyecto y cada versión, de mayor a menor, con dónde liberarlo (docs/CUENTAS-Y-PERMISOS.md,
@@ -28,65 +30,14 @@ func init() {
 	})
 }
 
-// EspacioVM es la pantalla: el espacio de la persona y, aparte, el de las organizaciones que posee y gastan de otro tope.
-type EspacioVM struct {
-	Page
-	Cuentas []EspacioCuenta
-}
-
-// EspacioCuenta es un tope con lo que lo gasta.
-type EspacioCuenta struct {
-	ID, Title, Note string
-	// Total es «1,2 GB de 5 GB», o solo lo que ocupa si no hay tope.
-	Total          string
-	HasLimit       bool
-	Percent        int
-	Kind, Aviso    string // aviso o peligro al acercarse al tope
-	Stale, NoRepos bool
-	Filas          []EspacioFila
-	// Otros es lo que gasta del mismo tope y quien mira no puede abrir.
-	Otros string
-	// Unidas dice cuánto de lo que entró con propuestas unidas no cuenta.
-	Unidas string
-}
-
-// Bar es el valor de la barra, de 0 a 100.
-func (c EspacioCuenta) Bar() int { return min(c.Percent, 100) }
-
-// State es la clase de la barra (facturacion.css).
-func (c EspacioCuenta) State() string {
-	switch {
-	case c.Percent >= 95:
-		return "sobre"
-	case c.Percent >= 80:
-		return "cerca"
-	}
-	return ""
-}
-
-// EspacioFila es un proyecto (código e historial), una versión (sus adjuntos) u otra clase de archivos (sin enlace).
-type EspacioFila struct {
-	Name, Detail, Href string
-	Bytes              int64
-	Action, ActionHref string
-	// PurgeID es la propuesta cuyo contenido puede borrar quien mira. Con Earlier está unida y solo se borra lo que no entró.
-	PurgeID string
-	Earlier bool
-	// EnteredID es la unida de la que quien mira puede borrar además la copia de lo que entró.
-	EnteredID string
-}
-
-// Size escribe lo que ocupa.
-func (f EspacioFila) Size() string { return quota.Size(f.Bytes) }
-
 // spaceAccount arma un tope para quien mira. only, si no es nil, son las organizaciones cuyas filas se pueden nombrar.
-func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner, only []uuid.UUID) (EspacioCuenta, []string, error) {
+func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner, only []uuid.UUID) (vadmin.EspacioCuenta, []string, error) {
 	ov, err := s.space.Overview(ctx, o)
 	if err != nil {
-		return EspacioCuenta{}, nil, err
+		return vadmin.EspacioCuenta{}, nil, err
 	}
 	used := ov.Used()
-	c := EspacioCuenta{Total: quota.Size(used), Stale: ov.Stale, NoRepos: ov.WithoutRepos, Percent: ov.Percent()}
+	c := vadmin.EspacioCuenta{Total: quota.Size(used), Stale: ov.Stale, NoRepos: ov.WithoutRepos, Percent: ov.Percent()}
 	if ov.Limit != nil {
 		c.HasLimit = true
 		c.Total += " de " + quota.Size(*ov.Limit)
@@ -107,7 +58,7 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		}
 		org, err := s.q.GetOrg(ctx, id)
 		if err != nil {
-			return EspacioCuenta{}, nil, err
+			return vadmin.EspacioCuenta{}, nil, err
 		}
 		slugs[id] = org.Slug
 		orgSlugs = append(orgSlugs, org.Slug)
@@ -119,7 +70,7 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		}
 		full, err := s.q.GetProjectByID(ctx, p.ID)
 		if err != nil {
-			return EspacioCuenta{}, nil, err
+			return vadmin.EspacioCuenta{}, nil, err
 		}
 		if !s.authz.Can(ctx, actor, authz.ProjectRead, authz.ProjectRes(full)) {
 			continue
@@ -128,7 +79,7 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		if ov.WithoutRepos {
 			continue
 		}
-		f := EspacioFila{Name: p.OrgSlug + "/" + p.Slug, Href: "/" + p.OrgSlug + "/" + p.Slug, Detail: "Código e historial", Bytes: p.Bytes}
+		f := vadmin.EspacioFila{Name: p.OrgSlug + "/" + p.Slug, Href: "/" + p.OrgSlug + "/" + p.Slug, Detail: "Código e historial", Bytes: p.Bytes}
 		if s.authz.Can(ctx, actor, authz.ProjectDelete, authz.ProjectRes(full)) {
 			f.Action, f.ActionHref = "Borrar proyecto", f.Href+"/ajustes/avanzado#bor-t"
 		}
@@ -136,7 +87,7 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		c.Filas = append(c.Filas, f)
 		if n := p.Uploads(); n > 0 {
 			shown += n
-			c.Filas = append(c.Filas, EspacioFila{Name: f.Name, Href: f.Href, Detail: "Subidas que todavía no entraron", Bytes: n})
+			c.Filas = append(c.Filas, vadmin.EspacioFila{Name: f.Name, Href: f.Href, Detail: "Subidas que todavía no entraron", Bytes: n})
 		}
 	}
 	for _, rel := range ov.Releases {
@@ -147,8 +98,8 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		base := "/" + slugs[p.OrgID] + "/" + p.Slug
 		href := base + "/versiones/" + rel.Tag
 		shown += rel.Bytes
-		c.Filas = append(c.Filas, EspacioFila{Name: slugs[p.OrgID] + "/" + p.Slug + " " + rel.Tag, Href: href,
-			Detail: plural(rel.Files, "archivo de la versión", "archivos de la versión"), Bytes: rel.Bytes, Action: "Ver versión", ActionHref: href})
+		c.Filas = append(c.Filas, vadmin.EspacioFila{Name: slugs[p.OrgID] + "/" + p.Slug + " " + rel.Tag, Href: href,
+			Detail: vbase.Plural(rel.Files, "archivo de la versión", "archivos de la versión"), Bytes: rel.Bytes, Action: "Ver versión", ActionHref: href})
 	}
 	for _, k := range ov.Packages {
 		p, ok := projects[k.ProjectID]
@@ -157,8 +108,8 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		}
 		href := "/" + slugs[p.OrgID] + "/" + p.Slug + "/paquetes/" + k.Format + "/" + url.PathEscape(k.Name)
 		shown += k.Bytes
-		c.Filas = append(c.Filas, EspacioFila{Name: "@" + slugs[p.OrgID] + "/" + k.Name, Href: href,
-			Detail: plural(k.Versions, "versión de paquete", "versiones de paquete"), Bytes: k.Bytes, Action: "Ver paquete", ActionHref: href})
+		c.Filas = append(c.Filas, vadmin.EspacioFila{Name: "@" + slugs[p.OrgID] + "/" + k.Name, Href: href,
+			Detail: vbase.Plural(k.Versions, "versión de paquete", "versiones de paquete"), Bytes: k.Bytes, Action: "Ver paquete", ActionHref: href})
 	}
 	for _, run := range ov.Runs {
 		p, ok := projects[run.ProjectID]
@@ -167,8 +118,8 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		}
 		href := "/" + slugs[p.OrgID] + "/" + p.Slug + "/tareas/ejecuciones"
 		shown += run.Bytes
-		c.Filas = append(c.Filas, EspacioFila{Name: slugs[p.OrgID] + "/" + p.Slug, Href: href,
-			Detail: plural(run.Runs, "ejecución de tareas", "ejecuciones de tareas") + ": archivos, registros y salidas",
+		c.Filas = append(c.Filas, vadmin.EspacioFila{Name: slugs[p.OrgID] + "/" + p.Slug, Href: href,
+			Detail: vbase.Plural(run.Runs, "ejecución de tareas", "ejecuciones de tareas") + ": archivos, registros y salidas",
 			Bytes:  run.Bytes, Action: "Ver ejecuciones", ActionHref: href})
 	}
 	if only == nil || !o.Person { // en el espacio de quien creó una organización ajena, lo suyo va en «El resto»
@@ -178,7 +129,7 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		}
 		filas, err := s.proposalRows(ctx, u, person, ov.Orgs, ov.Other.Exempt)
 		if err != nil {
-			return EspacioCuenta{}, nil, err
+			return vadmin.EspacioCuenta{}, nil, err
 		}
 		if ov.Other.Merged > 0 && ov.ExemptMax > 0 {
 			c.Unidas = "Propuestas unidas: " + quota.Size(ov.Other.Merged) + " de archivos que entraron, " + quota.Size(ov.Other.Exempt) +
@@ -188,7 +139,7 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 			shown += f.Bytes
 			c.Filas = append(c.Filas, f)
 		}
-		for _, f := range []EspacioFila{
+		for _, f := range []vadmin.EspacioFila{
 			{Name: "Conversación y notas", Detail: "Comentarios, issues, notas de incidente y de versión", Bytes: ov.Other.Texts},
 			{Name: "Fragmentos", Detail: "Tus fragmentos sueltos, sus versiones y sus comentarios", Bytes: ov.Other.Snippets},
 			{Name: "Imágenes y archivos en issues", Detail: "Los que tú o tus agentes pegasteis o importasteis, en cualquier proyecto; se van al eliminar para siempre el texto", Bytes: ov.Other.Images},
@@ -211,7 +162,7 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 	return c, orgSlugs, nil
 }
 
-func (s *Server) spaceAccounts(ctx context.Context, u store.User) ([]EspacioCuenta, error) {
+func (s *Server) spaceAccounts(ctx context.Context, u store.User) ([]vadmin.EspacioCuenta, error) {
 	mine := espacio.Person(u.ID)
 	own, names, err := s.spaceAccount(ctx, u, mine, nil)
 	if err != nil {
@@ -221,7 +172,7 @@ func (s *Server) spaceAccounts(ctx context.Context, u store.User) ([]EspacioCuen
 	if len(names) > 0 {
 		own.Note = "Lo gastan juntos: " + strings.Join(names, ", ") + "."
 	}
-	out := []EspacioCuenta{own}
+	out := []vadmin.EspacioCuenta{own}
 
 	orgs, err := s.q.ListOrgsForUser(ctx, u.ID)
 	if err != nil {
@@ -266,14 +217,14 @@ func (s *Server) spaceAccounts(ctx context.Context, u store.User) ([]EspacioCuen
 }
 
 func (s *Server) spaceView(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
-	vm := EspacioVM{Page: s.pageFor(w, r, u, "Espacio", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Espacio"})}
+	vm := vadmin.EspacioVM{Page: s.pageFor(w, r, u, "Espacio", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Espacio"})}
 	var err error
 	if vm.Cuentas, err = s.spaceAccounts(r.Context(), u); err != nil {
 		s.logErr(r, err)
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tu espacio", "Es un fallo nuestro; inténtalo de nuevo.")
 		return
 	}
-	s.render(w, r, http.StatusOK, spacePage(vm))
+	s.render(w, r, http.StatusOK, vadmin.SpacePage(vm))
 }
 
 // noRoom es el aviso completo cuando jig rechaza un cambio porque no cabe: cuánto ocupa el dueño, qué pesa y cómo salir. Vacío si

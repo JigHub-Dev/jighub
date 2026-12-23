@@ -1,0 +1,146 @@
+package vbase
+
+import "jighub/internal/web/ui"
+
+templ TakedownsPage(vm MyTakedownsVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Lo oculto o retirado</h1>
+					<p>Lo tuyo que quien modera ocultó o retiró, con el motivo. Los demás no lo ven. Puedes apelar una vez cada cosa.</p>
+					<p class="mut"><a href="/moderacion/mis-reportes">Ver en qué quedó lo que reportaste</a></p>
+					@ScreenHelp("moderacion")
+				</div>
+			</header>
+			if len(vm.Rows) == 0 {
+				<p class="mut">No hay nada tuyo oculto ni retirado.</p>
+			} else {
+				<ul class="filas" role="list">
+					for _, t := range vm.Rows {
+						<li class="fila" id={ "t-" + t.ID }>
+							<div class="fila-id">
+								<div>
+									@takedownSummary(t)
+									if t.Appeal != "" {
+										<p class="reporte-detalle">{ "Tu apelación: " + t.Appeal }</p>
+									}
+									if t.Note != "" {
+										<p class="reporte-detalle">{ "Respuesta: " + t.Note }</p>
+									}
+									if t.CanAppeal {
+										<details class="editor">
+											<summary class="btn btn-fantasma btn-pequeno">
+												@ui.Icon("gavel")
+												<span>Apelar</span>
+											</summary>
+											<form class="mod-form" method="post" action={ templ.SafeURL("/moderacion/retiradas/" + t.ID + "/apelar") }>
+												@ui.TextArea(ui.FieldProps{ID: "ap-" + t.ID, Name: "texto", Label: "Por qué no estás de acuerdo", Rows: 3, Required: true, Hint: "Solo se puede apelar una vez. Hasta 1000 caracteres."})
+												@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Enviar la apelación", Small: true, Type: "submit"})
+											</form>
+										</details>
+									}
+								</div>
+							</div>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}
+
+templ takedownSummary(t TakedownRow) {
+	<div class="reporte-cab">
+		<b>
+			if t.Href != "" {
+				<a href={ templ.SafeURL(t.Href) }>{ t.What }</a>
+			} else {
+				{ t.What }
+			}
+		</b>
+	</div>
+	<small class="datos-linea">
+		<span>{ t.State }</span>
+		<span>{ "Motivo: " + t.Reason }</span>
+		@ui.TimeEl(t.At)
+	</small>
+}
+
+// takedownAppeals es la cola de apelaciones de lo oculto, dentro de la página de moderación.
+templ TakedownAppeals(vm ModerationVM) {
+	if len(vm.Appeals) > 0 {
+		<section class="seccion" aria-labelledby="ret-t">
+			<h2 id="ret-t">Apelaciones de lo oculto <span class="mut">{ ItoaC(len(vm.Appeals)) }</span></h2>
+			<ul class="filas" role="list">
+				for _, t := range vm.Appeals {
+					<li class="fila" id={ "t-" + t.ID }>
+						<div class="fila-id">
+							<div>
+								@takedownSummary(t)
+								<p class="reporte-detalle">
+									if t.Appellant != "" {
+										{ "@" + t.Appellant + ": " + t.Appeal }
+									} else {
+										{ t.Appeal }
+									}
+								</p>
+								<form class="mod-form" method="post" action={ templ.SafeURL("/moderacion/retiradas/" + t.ID + "/resolver") }>
+									<input type="hidden" name="volver" value={ vm.Action }/>
+									@ui.TextArea(ui.FieldProps{ID: "dec-" + t.ID, Name: "motivo", Label: "Motivo de tu decisión", Rows: 2, Required: true, Hint: "Lo lee quien apeló. Queda en la auditoría junto a tu nombre."})
+									<div class="form-acciones">
+										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Mantener", Small: true, Type: "submit", Attrs: templ.Attributes{"name": "decision", "value": "mantener"}})
+										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Restaurar", Small: true, Type: "submit", Attrs: templ.Attributes{"name": "decision", "value": "restaurar"}})
+									</div>
+								</form>
+							</div>
+						</div>
+					</li>
+				}
+			</ul>
+		</section>
+	}
+}
+
+templ MyReportsPage(vm MyReportsVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Mis reportes</h1>
+					<p>En qué quedó lo que reportaste. No se cuenta nada de la otra parte.</p>
+					<p class="mut"><a href="/moderacion/retiradas">Ver lo tuyo oculto o retirado</a></p>
+					@ScreenHelp("moderacion")
+				</div>
+			</header>
+			if len(vm.Rows) == 0 {
+				<p class="mut">No has reportado nada.</p>
+			} else {
+				<ul class="filas" role="list">
+					for _, x := range vm.Rows {
+						<li class="fila">
+							<div class="fila-id">
+								<div>
+									<div class="reporte-cab">
+										<b>
+											if x.Href != "" {
+												<a href={ templ.SafeURL(x.Href) }>{ x.What }</a>
+											} else {
+												{ x.What }
+											}
+										</b>
+									</div>
+									<small class="datos-linea">
+										<span>{ x.State }</span>
+										<span>{ "Motivo: " + x.Reason }</span>
+										@ui.TimeEl(x.At)
+									</small>
+								</div>
+							</div>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}

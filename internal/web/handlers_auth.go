@@ -12,6 +12,8 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/auth"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 type beginRequest struct {
@@ -22,7 +24,7 @@ type beginRequest struct {
 func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 	back := r.URL.Query().Get("volver")
 	if _, ok := s.currentUser(r); ok {
-		if !safeReturn(back) {
+		if !vbase.SafeReturn(back) {
 			back = "/proyectos"
 		}
 		http.Redirect(w, r, back, http.StatusSeeOther)
@@ -33,10 +35,10 @@ func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/registro", http.StatusSeeOther)
 		return
 	}
-	pg := AuthPage{Title: "Entrar", Origin: s.origin, Providers: s.providerLinks(""), SSO: s.ssoAvailable(r.Context()), Terms: s.terms(), Abuse: s.cfg.AbuseContact != ""}
+	pg := vbase.AuthPage{Title: "Entrar", Origin: s.origin, Providers: s.providerLinks(""), SSO: s.ssoAvailable(r.Context()), Terms: s.terms(), Abuse: s.cfg.AbuseContact != ""}
 	pg.NoticeKind, pg.Notice = s.avisoTake(w, r)
 	pg.Signup = s.signupPolicy(r.Context())
-	s.render(w, r, http.StatusOK, loginPage(pg))
+	s.render(w, r, http.StatusOK, vtrabajo.LoginPage(pg))
 }
 
 func (s *Server) setupForm(w http.ResponseWriter, r *http.Request) {
@@ -49,9 +51,9 @@ func (s *Server) setupForm(w http.ResponseWriter, r *http.Request) {
 		s.signupView(w, r)
 		return
 	}
-	pg := AuthPage{Title: "Crear al dueño", Origin: s.origin}
+	pg := vbase.AuthPage{Title: "Crear al dueño", Origin: s.origin}
 	pg.NoticeKind, pg.Notice = s.avisoTake(w, r)
-	s.render(w, r, http.StatusOK, setupPage(pg))
+	s.render(w, r, http.StatusOK, vtrabajo.SetupPage(pg))
 }
 
 var errCeremonyMissing = errors.New("falta la ceremonia: empieza de nuevo")
@@ -187,7 +189,7 @@ func (s *Server) recover(w http.ResponseWriter, r *http.Request) {
 		}
 		account = strings.Join(handles, ", ")
 	}
-	s.render(w, r, http.StatusOK, recoverLinkPage(token, mail, account))
+	s.render(w, r, http.StatusOK, vbase.RecoverLinkPage(token, mail, account))
 }
 
 // privateLink marca una respuesta que lleva un enlace de un solo uso: no se guarda y como referente sale solo el origen.

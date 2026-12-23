@@ -25,6 +25,7 @@ var loteAccion = map[string]struct{ accion, valorFijo string }{
 	"padre":         {"parent", ""},
 	"bloqueado-por": {"blocked_by", ""},
 	"encolar":       {"queue", ""},
+	"desencolar":    {"dequeue", ""},
 	"mover":         {"transfer", ""},
 }
 
@@ -63,7 +64,15 @@ func (p *peticion) issueLote() error {
 		return err
 	}
 	var nums []uint64
-	for _, v := range strings.Split(p.args[1], ",") {
+	var plan uint64
+	lista := p.args[1]
+	if v, ok := strings.CutPrefix(lista, "plan:"); ok {
+		if plan, err = numero(strings.TrimPrefix(v, "#"), "El plan"); err != nil {
+			return err
+		}
+		lista = ""
+	}
+	for _, v := range strings.Split(lista, ",") {
 		if v = strings.TrimPrefix(strings.TrimSpace(v), "#"); v == "" {
 			continue
 		}
@@ -75,13 +84,16 @@ func (p *peticion) issueLote() error {
 	}
 	a, hay := loteAccion[p.args[2]]
 	if !hay {
-		return uso("La acción es cerrar, descartar, reabrir, etiquetar, desetiquetar, asignar, desasignar, hito, estado, tipo, estimacion, vence, padre, bloqueado-por, encolar o mover.")
+		return uso("La acción es cerrar, descartar, reabrir, etiquetar, desetiquetar, asignar, desasignar, hito, estado, tipo, estimacion, vence, padre, bloqueado-por, encolar, desencolar o mover.")
 	}
 	valor := p.valores["valor"]
 	if a.valorFijo != "" {
 		valor = a.valorFijo
 	}
 	cuerpo := map[string]any{"numbers": nums, "action": a.accion, "value": valor}
+	if plan != 0 {
+		cuerpo = map[string]any{"plan": plan, "action": a.accion, "value": valor}
+	}
 	if p.marcas["simular"] {
 		cuerpo["dry_run"] = true
 	}

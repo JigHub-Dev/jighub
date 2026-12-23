@@ -35,7 +35,7 @@ func TestLasPreguntasSeJuntan(t *testing.T) {
 		rows = append(rows, filaDeAviso("pregunta", notify.CatReply, title, "bot"+n))
 	}
 	subject, body := escribir(rows)
-	for _, want := range []string{"equipo/jig · 12 agentes preguntan", "- bot12 pregunta (está parado)", "y 9 más", "https://hub.test/equipo/jig/preguntas"} {
+	for _, want := range []string{"equipo/jig · 12 agentes preguntan", "- bot12 pregunta (está parado)", "y 9 más", "https://hub.test/equipo/jig/preguntas?de_aviso=1"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("falta %q:\n%s", want, body)
 		}

@@ -1,0 +1,23 @@
+package vtrabajo
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
+)
+
+// sugerenciaRechazada dice por qué no se aplicó una sugerencia sobre un cambio del tronco y vuelve a él.
+templ SugerenciaRechazada(vm vbase.ErrVM, back string, notice *vbase.ActAsNotice) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@ui.ErrorState(vm.Head, vm.Detail, sugerenciaVolver(back))
+			if notice != nil {
+				@vrevision.ActAsBox(notice)
+			}
+		</div>
+	}
+}
+
+templ sugerenciaVolver(href string) {
+	@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver al comentario", Href: href})
+}

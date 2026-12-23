@@ -13,34 +13,22 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
-// PurgeButton es lo que se le ofrece para eliminar un texto de revisión a quien puede.
-type PurgeButton struct {
-	Second  bool          // el texto es de otra persona
-	Pending *PendingPurge // ya pedida
-}
-
-func (b PurgeButton) label(own, asked string) string {
-	if b.Second {
-		return asked
-	}
-	return own
-}
-
 // reviewPurges son los textos de revisión del cambio @tx que who puede eliminar, por objetivo.
-func (s *Server) reviewPurges(ctx context.Context, ref ProjectRef, tx uint64, who conv.Purger, x ChangeConv) (map[string]PurgeButton, error) {
+func (s *Server) reviewPurges(ctx context.Context, ref vbase.ProjectRef, tx uint64, who conv.Purger, x vbase.ChangeConv) (map[string]vbase.PurgeButton, error) {
 	pending, err := s.pendingPurges(ctx, ref, who.UserID, func(t conv.Target) bool { return t.Kind == "review" || t.Kind == "summary" })
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]PurgeButton{}
+	out := map[string]vbase.PurgeButton{}
 	add := func(target string, w conv.Writer) error {
 		own, _, err := s.conv.WroteAs(ctx, ref.Project.ID, who.UserID, w)
 		if err != nil || !own && !who.Moderator {
 			return err
 		}
-		b := PurgeButton{Second: !own}
+		b := vbase.PurgeButton{Second: !own}
 		if p, ok := pending[target]; ok && !own {
 			b.Pending = &p
 		}
@@ -69,7 +57,7 @@ func (s *Server) reviewPurges(ctx context.Context, ref ProjectRef, tx uint64, wh
 		}
 	}
 	for _, e := range x.Conv.Entries {
-		if e.Event == nil || e.Event.Kind != "review_submitted" || str(e.Event.Data["body"]) == "" {
+		if e.Event == nil || e.Event.Kind != "review_submitted" || vbase.Str(e.Event.Data["body"]) == "" {
 			continue
 		}
 		w, err := s.conv.WriterNamed(ctx, e.Event.Actor.Name, e.Event.At)
@@ -84,7 +72,7 @@ func (s *Server) reviewPurges(ctx context.Context, ref ProjectRef, tx uint64, wh
 }
 
 // reviewTextDelete elimina el resumen de una revisión o cómo se resolvió su reparo.
-func (s *Server) reviewTextDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) reviewTextDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	who, ok := s.purgerOrFail(w, r, ref, u)
 	if !ok {
@@ -145,7 +133,7 @@ func (s *Server) reviewTextDelete(w http.ResponseWriter, r *http.Request, ref Pr
 }
 
 // batchSummaryDelete elimina el resumen de una revisión por lotes sin resultado.
-func (s *Server) batchSummaryDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) batchSummaryDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	who, ok := s.purgerOrFail(w, r, ref, u)
 	if !ok {

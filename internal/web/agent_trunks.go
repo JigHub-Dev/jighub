@@ -15,26 +15,18 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 func init() {
-	auditLabels[audit.AgentTrunksSet] = "Cambió en qué troncos entra un agente"
+	vbase.AuditLabels[audit.AgentTrunksSet] = "Cambió en qué troncos entra un agente"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		for _, base := range []string{"/ajustes/agentes/{handle}", "/orgs/{org}/agentes/{handle}"} {
 			g.HandleFunc("GET "+base+"/troncos", s.acct(s.agentTrunksView))
 			g.HandleFunc("POST "+base+"/troncos", s.acct(s.agentTrunksSave))
 		}
 	})
-}
-
-// AgentTrunksVM es la página.
-type AgentTrunksVM struct {
-	Page
-	Handle, Base  string // Base: la página del agente
-	Value, Status string
-	Error         string
-	Set           bool
-	ByJig         bool // jig entiende el permiso por tronco: el límite vale también para lo que entra con jig
 }
 
 func trunksStatus(names []string) string {
@@ -63,9 +55,9 @@ func (s *Server) trunkScopeByJig(ctx context.Context) bool {
 	return err == nil && ok
 }
 
-func (s *Server) agentTrunksVM(w http.ResponseWriter, r *http.Request, u store.User, a store.User, base string) (AgentTrunksVM, bool) {
-	vm := AgentTrunksVM{Handle: a.Handle, Base: base, Page: s.pageFor(w, r, u, "Troncos de "+a.Handle, "ajustes",
-		Crumb{Label: "Agentes", Href: "/ajustes/agentes"}, Crumb{Label: a.Handle, Href: base}, Crumb{Label: "Troncos"})}
+func (s *Server) agentTrunksVM(w http.ResponseWriter, r *http.Request, u store.User, a store.User, base string) (vrevision.AgentTrunksVM, bool) {
+	vm := vrevision.AgentTrunksVM{Handle: a.Handle, Base: base, Page: s.pageFor(w, r, u, "Troncos de "+a.Handle, "ajustes",
+		vbase.Crumb{Label: "Agentes", Href: "/ajustes/agentes"}, vbase.Crumb{Label: a.Handle, Href: base}, vbase.Crumb{Label: "Troncos"})}
 	names, err := tokens.AgentTrunks(r.Context(), s.q, a.ID)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los troncos del agente", err.Error())
@@ -85,7 +77,7 @@ func (s *Server) agentTrunksView(w http.ResponseWriter, r *http.Request, u store
 	if !ok {
 		return
 	}
-	s.render(w, r, http.StatusOK, agentTrunksPage(vm))
+	s.render(w, r, http.StatusOK, vrevision.AgentTrunksPage(vm))
 }
 
 func (s *Server) agentTrunksSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -104,8 +96,8 @@ func (s *Server) agentTrunksSave(w http.ResponseWriter, r *http.Request, u store
 		if !ok {
 			return
 		}
-		vm.Error, vm.Value = capitalize(err.Error())+".", text
-		s.render(w, r, http.StatusUnprocessableEntity, agentTrunksPage(vm))
+		vm.Error, vm.Value = vbase.Capitalize(err.Error())+".", text
+		s.render(w, r, http.StatusUnprocessableEntity, vrevision.AgentTrunksPage(vm))
 		return
 	}
 	if formVal(r, "quitar") != "" || names == nil {

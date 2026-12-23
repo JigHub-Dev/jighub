@@ -85,7 +85,7 @@ func (s *Runs) Trigger(ctx context.Context, p store.Project, now time.Time) erro
 	if err != nil {
 		return err
 	}
-	if info.Origin != nil || info.DerivedFrom != "" { // en un derivado, lo automático nace apagado
+	if info.Origin != nil { // en un derivado, lo automático nace apagado
 		return nil
 	}
 	trunks, err := s.Jig.Trunks(ctx, p.JigdProject)

@@ -37,6 +37,23 @@ WHERE r.project_id = sqlc.arg(project_id)::uuid AND r.user_id IS NOT NULL AND ji
 -- name: TransferProject :exec
 SELECT jighub_traspasar_proyecto(sqlc.arg(project_id)::uuid, sqlc.arg(origin)::uuid, sqlc.arg(destination)::uuid, sqlc.arg(actor)::uuid);
 
+-- name: CopyDiscussionLabelFollows :exec
+-- Tras traspasar: quien seguía en las discusiones del proyecto una etiqueta de la organización de origen sigue la del
+-- proyecto que ocupa su lugar (la de su mismo nombre).
+INSERT INTO discussion_follows (project_id, user_id, label_id, created_at)
+SELECT f.project_id, f.user_id, nueva.id, f.created_at
+FROM discussion_follows f
+JOIN labels vieja ON vieja.id = f.label_id AND vieja.project_id IS NULL AND vieja.org_id = sqlc.arg(origin)::uuid
+JOIN labels nueva ON nueva.project_id = f.project_id AND lower(nueva.name) = lower(vieja.name)
+WHERE f.project_id = sqlc.arg(project_id)::uuid
+ON CONFLICT DO NOTHING;
+
+-- name: DropOriginDiscussionLabelFollows :exec
+-- Lo que sigue apuntando a una etiqueta del origen ya no puede avisar de nada: la etiqueta no se quedó en el proyecto.
+DELETE FROM discussion_follows f USING labels vieja
+WHERE f.project_id = sqlc.arg(project_id)::uuid AND vieja.id = f.label_id AND vieja.project_id IS NULL
+  AND vieja.org_id = sqlc.arg(origin)::uuid;
+
 -- name: SettleTransfers :exec
 SELECT jighub_asentar_traspasos();
 

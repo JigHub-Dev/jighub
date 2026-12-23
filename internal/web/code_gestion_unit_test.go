@@ -5,16 +5,17 @@ import (
 	"testing"
 
 	"jighub/internal/proposals"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 func TestGestionRutas(t *testing.T) {
-	for _, c := range []struct{ raw, orig, want string }{
+	for _, c := range []struct{ Raw, orig, want string }{
 		{"docs/b.md", "a.md", "docs/b.md"},
 		{"viejo/", "docs/a.md", "viejo/a.md"},
 		{"viejo/", "docs", "viejo/docs"},
 	} {
-		if got, err := gestionDest(c.raw, c.orig); err != nil || got != c.want {
-			t.Errorf("gestionDest(%q, %q) = %q %v; quería %q", c.raw, c.orig, got, err, c.want)
+		if got, err := gestionDest(c.Raw, c.orig); err != nil || got != c.want {
+			t.Errorf("gestionDest(%q, %q) = %q %v; quería %q", c.Raw, c.orig, got, err, c.want)
 		}
 	}
 	for _, raw := range []string{"", "/", "../x", "a//b", ".git/", "a/./b"} {
@@ -33,13 +34,13 @@ func TestGestionRutas(t *testing.T) {
 	if got := copyName("v1.2", true); got != "v1.2-copia" {
 		t.Errorf("copyName de carpeta: %q", got)
 	}
-	if got := movedTo("docs/b/c.md", "docs", "guias"); got != "guias/b/c.md" {
+	if got := vcodigo.MovedTo("docs/b/c.md", "docs", "guias"); got != "guias/b/c.md" {
 		t.Errorf("movedTo: %q", got)
 	}
-	if got := gestionWhat("docs/a.md", "docs/b.md", false); got != "Renombrar docs/a.md a docs/b.md" {
+	if got := vcodigo.GestionWhat("docs/a.md", "docs/b.md", false); got != "Renombrar docs/a.md a docs/b.md" {
 		t.Errorf("gestionWhat: %q", got)
 	}
-	if got := gestionWhat("docs", "", true); got != "Eliminar la carpeta docs" {
+	if got := vcodigo.GestionWhat("docs", "", true); got != "Eliminar la carpeta docs" {
 		t.Errorf("gestionWhat: %q", got)
 	}
 }
@@ -47,7 +48,7 @@ func TestGestionRutas(t *testing.T) {
 func TestGestionTope(t *testing.T) {
 	snap := func(n int, size int64) gestionSnap { return gestionSnap{Exists: true, Count: n, Size: size} }
 	big := snap(1, proposals.MaxFileBytes+1)
-	big.Files = []gestionFile{{Path: "g.bin", Size: big.Size}}
+	big.Files = []vcodigo.GestionFile{{Path: "g.bin", Size: big.Size}}
 	for name, c := range map[string]struct {
 		g            gestionSnap
 		move, direct bool
@@ -67,9 +68,9 @@ func TestGestionTope(t *testing.T) {
 		"proponer pesado":        {big, false, false, "1 MiB", false},
 		"enlace":                 {gestionSnap{Exists: true, Count: 1, Link: "l"}, false, true, "enlace simbólico", false},
 	} {
-		l := UploadLimits{Files: 1000, Bytes: 3 << 20, FileBytes: 3 << 20} // un jig sin `blob_put`
+		l := vcodigo.UploadLimits{Files: 1000, Bytes: 3 << 20, FileBytes: 3 << 20} // un jig sin `blob_put`
 		if !c.direct {
-			l = UploadLimits{Files: proposals.MaxFiles, Bytes: 3 << 20, FileBytes: proposals.MaxFileBytes}
+			l = vcodigo.UploadLimits{Files: proposals.MaxFiles, Bytes: 3 << 20, FileBytes: proposals.MaxFileBytes}
 		}
 		got := gestionTope(c.g, "x", c.move, c.copyIt, c.direct, l)
 		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
@@ -80,12 +81,12 @@ func TestGestionTope(t *testing.T) {
 
 func TestGestionFormTope(t *testing.T) {
 	huge := strings.Repeat(`"`, 8<<20)
-	f := gestionForm{Stamp: huge, Orig: "a", Dest: "b", Motive: "m"}
-	if !f.fits() || f.Stamp != "" {
+	f := vcodigo.GestionForm{Stamp: huge, Orig: "a", Dest: "b", Motive: "m"}
+	if !f.Fits() || f.Stamp != "" {
 		t.Errorf("una huella enorme se descarta: quedan %d bytes", len(f.Stamp))
 	}
-	for name, f := range map[string]gestionForm{"ruta": {Dest: huge}, "motivo": {Motive: huge}, "notas": {Notes: huge}} {
-		if f.fits() {
+	for name, f := range map[string]vcodigo.GestionForm{"ruta": {Dest: huge}, "motivo": {Motive: huge}, "notas": {Notes: huge}} {
+		if f.Fits() {
 			t.Errorf("%s enorme no debe volver a pintarse", name)
 		}
 	}

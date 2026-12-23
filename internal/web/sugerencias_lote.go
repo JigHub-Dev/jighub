@@ -20,6 +20,8 @@ import (
 	"jighub/internal/md"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 func init() {
@@ -32,48 +34,8 @@ func init() {
 	}
 }
 
-// SuggestionItem es una sugerencia abierta de la lista.
-type SuggestionItem struct {
-	ID      string
-	Rev     int
-	Path    string
-	Where   string // «ruta:12» o «ruta:10–14»
-	By      string
-	Href    string // su comentario
-	Lines   []DiffLine
-	Checked bool
-	Block   int // cuál de los bloques del comentario
-	Blocks  int // cuántos tiene: con más de uno son alternativas para las mismas líneas y entra como mucho una
-}
-
-// Value es lo que manda su casilla: cuál es, qué revisión del comentario se vio y, si no es el primero, qué bloque.
-func (it SuggestionItem) Value() string {
-	v := it.ID + ":" + strconv.Itoa(it.Rev)
-	if it.Block > 0 {
-		v += ":" + strconv.Itoa(it.Block)
-	}
-	return v
-}
-
-// SuggestionsVM es la página de aplicar varias.
-type SuggestionsVM struct {
-	Page
-	Action  string
-	Back    string // la propuesta o el cambio
-	Version int    // la versión de la propuesta que se mira; 0 sobre un cambio
-	Items   []SuggestionItem
-	More    bool // hay hilos más antiguos que no se miraron
-	Alert   string
-	Blocked string // por qué aquí no se puede aplicar ahora («» si se puede)
-	Zone    *ZoneNote
-	Unsure  string
-	Why     string // el motivo escrito, para no perderlo si no entra
-	// SecretPaths parecen llevar una clave y piden casilla; Confirmed, las ya marcadas en un envío anterior.
-	SecretPaths, Confirmed []string
-}
-
 // openSuggestions son las sugerencias sin resolver de la conversación sub, un elemento por bloque.
-func (s *Server) openSuggestions(ctx context.Context, sub conv.Subject, u store.User, back string) (items []SuggestionItem, more bool, err error) {
+func (s *Server) openSuggestions(ctx context.Context, sub conv.Subject, u store.User, back string) (items []vtrabajo.SuggestionItem, more bool, err error) {
 	open, more, err := s.props.OpenSuggestions(ctx, sub, &u.ID)
 	if err != nil {
 		return nil, false, err
@@ -86,32 +48,32 @@ func (s *Server) openSuggestions(ctx context.Context, sub conv.Subject, u store.
 	return items, more, nil
 }
 
-func suggestionItem(root conv.Comment, original string, lines []string, back string) SuggestionItem {
+func suggestionItem(root conv.Comment, original string, lines []string, back string) vtrabajo.SuggestionItem {
 	a := root.Anchor
 	where := a.Path + ":" + strconv.Itoa(a.Line)
 	if first := a.First(); first < a.Line {
 		where = a.Path + ":" + strconv.Itoa(first) + "–" + strconv.Itoa(a.Line)
 	}
-	it := SuggestionItem{ID: root.ID.String(), Rev: root.Rev, Path: a.Path, Where: md.MarkHidden(where), By: root.Author.Name, Href: back + "#c-" + root.ID.String()}
+	it := vtrabajo.SuggestionItem{ID: root.ID.String(), Rev: root.Rev, Path: a.Path, Where: md.MarkHidden(where), By: root.Author.Name, Href: back + "#c-" + root.ID.String()}
 	// Quien aplica ve también lo que no se vería.
 	for _, l := range strings.Split(original, "\n") {
-		it.Lines = append(it.Lines, DiffLine{Kind: '-', Text: md.MarkHidden(l)})
+		it.Lines = append(it.Lines, vbase.DiffLine{Kind: '-', Text: md.MarkHidden(l)})
 	}
 	for _, l := range lines {
-		it.Lines = append(it.Lines, DiffLine{Kind: '+', Text: md.MarkHidden(l)})
+		it.Lines = append(it.Lines, vbase.DiffLine{Kind: '+', Text: md.MarkHidden(l)})
 	}
 	return it
 }
 
 // renderSuggestions pinta la lista. picked son las casillas que venían marcadas; nil marca todas las que quepan, menos las de
 // comentarios con varios bloques, que se eligen a mano.
-func (s *Server) renderSuggestions(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, sub conv.Subject, vm SuggestionsVM, picked []string, status int) {
+func (s *Server) renderSuggestions(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, sub conv.Subject, vm vtrabajo.SuggestionsVM, picked []string, status int) {
 	ctx := r.Context()
 	active, title := "tronco", "Aplicar sugerencias de "+sub.Key
-	crumbs := []Crumb{{Label: "@" + sub.Key, Href: vm.Back}, {Label: "Sugerencias"}}
+	crumbs := []vbase.Crumb{{Label: "@" + sub.Key, Href: vm.Back}, {Label: "Sugerencias"}}
 	if vm.Version > 0 {
 		active, title = "propuestas", "Aplicar sugerencias de #"+sub.Key
-		crumbs = []Crumb{{Label: "Propuestas", Href: ref.Base() + "/propuestas"}, {Label: "#" + sub.Key, Href: vm.Back}, {Label: "Sugerencias"}}
+		crumbs = []vbase.Crumb{{Label: "Propuestas", Href: ref.Base() + "/propuestas"}, {Label: "#" + sub.Key, Href: vm.Back}, {Label: "Sugerencias"}}
 	}
 	pg, err := s.projectPage(ctx, ref, &u, active, title, crumbs...)
 	if err != nil {
@@ -144,11 +106,11 @@ func (s *Server) renderSuggestions(w http.ResponseWriter, r *http.Request, ref P
 	if len(paths) > 0 {
 		vm.Zone, vm.Unsure = s.editZone(ctx, ref.Project, paths...)
 	}
-	s.render(w, r, status, suggestionsPage(vm))
+	s.render(w, r, status, vtrabajo.SuggestionsPage(vm))
 }
 
 // suggestionsOpen es la puerta de las dos listas: con sesión y en un proyecto que se pueda escribir.
-func (s *Server) suggestionsOpen(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) bool {
+func (s *Server) suggestionsOpen(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) bool {
 	if u == nil {
 		s.toLogin(w, r)
 		return false
@@ -160,8 +122,8 @@ func (s *Server) suggestionsOpen(w http.ResponseWriter, r *http.Request, ref Pro
 	return true
 }
 
-func (s *Server) propSuggestionsVM(ref ProjectRef, pr proposals.Proposal) SuggestionsVM {
-	vm := SuggestionsVM{Back: ref.Base() + "/propuestas/" + strconv.Itoa(pr.Number), Version: pr.Rev}
+func (s *Server) propSuggestionsVM(ref vbase.ProjectRef, pr proposals.Proposal) vtrabajo.SuggestionsVM {
+	vm := vtrabajo.SuggestionsVM{Back: ref.Base() + "/propuestas/" + strconv.Itoa(pr.Number), Version: pr.Rev}
 	switch {
 	case pr.State != proposals.StateOpen:
 		vm.Blocked = "La propuesta ya no está abierta: no admite versiones nuevas."
@@ -171,7 +133,7 @@ func (s *Server) propSuggestionsVM(ref ProjectRef, pr proposals.Proposal) Sugges
 	return vm
 }
 
-func (s *Server) propSuggestions(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) propSuggestions(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.suggestionsOpen(w, r, ref, u) {
 		return
 	}
@@ -186,7 +148,7 @@ func (s *Server) propSuggestions(w http.ResponseWriter, r *http.Request, ref Pro
 	s.renderSuggestions(w, r, ref, *u, propSubject(s, r.Context(), ref, pr.Number), s.propSuggestionsVM(ref, pr), r.URL.Query()["s"], http.StatusOK)
 }
 
-func (s *Server) changeSuggestions(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) changeSuggestions(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.suggestionsOpen(w, r, ref, u) {
 		return
 	}
@@ -200,7 +162,7 @@ func (s *Server) changeSuggestions(w http.ResponseWriter, r *http.Request, ref P
 		return
 	}
 	// Se marca lo que quien mira puede aplicar; lo que impide la instalación se dice antes de enviar.
-	vm := SuggestionsVM{Back: txHref(ref.Base(), tx), Blocked: s.suggestionBlocked(r.Context(), ref, u)(true)}
+	vm := vtrabajo.SuggestionsVM{Back: vbase.TxHref(ref.Base(), tx), Blocked: s.suggestionBlocked(r.Context(), ref, u)(true)}
 	s.renderSuggestions(w, r, ref, *u, landSubject(ref, tx), vm, r.URL.Query()["s"], http.StatusOK)
 }
 
@@ -230,7 +192,7 @@ func isSecretRefusal(err error) bool {
 }
 
 // suggestionsFailed vuelve a la lista con el porqué y lo que estaba marcado.
-func (s *Server) suggestionsFailed(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, sub conv.Subject, vm SuggestionsVM, picked []string, err error) {
+func (s *Server) suggestionsFailed(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, sub conv.Subject, vm vtrabajo.SuggestionsVM, picked []string, err error) {
 	if s.overLimit(w, r, err) {
 		return
 	}
@@ -252,7 +214,7 @@ func (s *Server) suggestionsFailed(w http.ResponseWriter, r *http.Request, ref P
 	s.renderSuggestions(w, r, ref, u, sub, vm, picked, limitStatus(w, r, err, statusRejected))
 }
 
-func (s *Server) propSuggestionsApply(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propSuggestionsApply(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return
@@ -297,7 +259,7 @@ func (s *Server) propSuggestionsApply(w http.ResponseWriter, r *http.Request, re
 	http.Redirect(w, r, ref.Base()+"/propuestas/"+strconv.Itoa(pr.Number), http.StatusSeeOther)
 }
 
-func (s *Server) changeSuggestionsApply(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) changeSuggestionsApply(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	tx, ok := parseTx(r)
 	if !ok {
 		s.notFound(w, r)
@@ -317,11 +279,11 @@ func (s *Server) changeSuggestionsApply(w http.ResponseWriter, r *http.Request, 
 	r = r.WithContext(ctx)
 	sub := landSubject(ref, tx)
 	defer s.props.LockSuggestions(sub.Project.ID, sub.Kind, sub.Key)()
-	change := txHref(ref.Base(), tx)
+	change := vbase.TxHref(ref.Base(), tx)
 	blocked := s.suggestionBlocked(ctx, ref, &u)
 	why := r.PostFormValue("motivo")
 	r = r.WithContext(proposals.WithSecretsAllowed(proposals.WithWhy(r.Context(), why), r.PostForm["secreto"]))
-	vm := SuggestionsVM{Back: change, Blocked: blocked(true), Why: why}
+	vm := vtrabajo.SuggestionsVM{Back: change, Blocked: blocked(true), Why: why}
 	sgs, err := s.pickedSuggestions(r, sub, u, picked)
 	var out proposals.AppliedChange
 	var by []string
@@ -353,7 +315,7 @@ func (s *Server) changeSuggestionsApply(w http.ResponseWriter, r *http.Request, 
 	s.audit.Log(r.Context(), audit.Event{OrgID: &ref.Org.ID, Action: "code.suggestion", ResourceKind: "project", ResourceID: ref.Project.ID.String(),
 		Detail: map[string]any{"paths": slices.Compact(paths), "from_tx": tx, "tx": out.Tx, "approval": out.Approval, "suggested_by": strings.Join(by, ", "), "count": len(sgs)},
 		IP:     clientIP(r)}.By(authz.ActorOf(u)))
-	where, flash, to := fmt.Sprintf("en @%d", out.Tx), "sugerencias-tronco", txHref(ref.Base(), out.Tx)
+	where, flash, to := fmt.Sprintf("en @%d", out.Tx), "sugerencias-tronco", vbase.TxHref(ref.Base(), out.Tx)
 	if out.Approval != "" {
 		where, flash, to = "al enviarla al tronco, donde espera la aprobación de una zona protegida", "sugerencias-espera", change
 	}

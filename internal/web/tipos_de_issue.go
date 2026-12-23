@@ -11,17 +11,13 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // Tipos de issue de una organización (`/orgs/{org}/tipos-de-issue`): los administra quien administra la organización, también
 // en un espacio personal. Para los demás la página no existe: los nombres sin usar no se ven desde fuera.
 // docs/diseno/TIPOS-DE-ISSUE.md.
-
-// OrgTypesVM es el dato de la página.
-type OrgTypesVM struct {
-	OrgVM
-	IssueTypes []issues.Type
-}
 
 func (s *Server) routesIssueTypes(g *http.ServeMux) {
 	const b = "/orgs/{org}/tipos-de-issue"
@@ -51,7 +47,7 @@ func (s *Server) orgTypes(w http.ResponseWriter, r *http.Request, u store.User, 
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los tipos de issue", "Vuelve a intentarlo.")
 		return
 	}
-	s.render(w, r, http.StatusOK, orgTypesPage(OrgTypesVM{OrgVM: s.orgBase(w, r, u, c, org, role, "tipos", "Tipos de issue"), IssueTypes: list}))
+	s.render(w, r, http.StatusOK, vtrabajo.OrgTypesPage(vtrabajo.OrgTypesVM{OrgVM: s.orgBase(w, r, u, c, org, role, "tipos", "Tipos de issue"), IssueTypes: list}))
 }
 
 func (s *Server) typeAudit(r *http.Request, c accounts.Caller, org store.Organization, action, id string) {
@@ -63,7 +59,7 @@ func (s *Server) typeDone(w http.ResponseWriter, r *http.Request, org store.Orga
 	to := "/orgs/" + org.Slug + "/tipos-de-issue"
 	for _, e := range []error{issues.ErrTypeName, issues.ErrTypeReserved, issues.ErrTypeColor, issues.ErrTypeTaken, issues.ErrTypeLimit, issues.ErrType} {
 		if errors.Is(err, e) {
-			s.avisoSet(w, "aviso", capitalize(e.Error())+".")
+			s.avisoSet(w, "aviso", vbase.Capitalize(e.Error())+".")
 			http.Redirect(w, r, to, http.StatusSeeOther)
 			return
 		}

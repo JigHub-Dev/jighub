@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 	"strings"
 	"testing"
 )
@@ -25,15 +27,15 @@ func TestSaltosDeLinea(t *testing.T) {
 			t.Errorf("eolOf(%q) = %s, %v; quería %s, %v", c.in, eol, mixed, c.eol, c.mixed)
 		}
 	}
-	if got := toLF("a\r\nb\rc\nd"); got != "a\nb\nc\nd" {
+	if got := vbase.ToLF("a\r\nb\rc\nd"); got != "a\nb\nc\nd" {
 		t.Errorf("toLF: %q", got)
 	}
 	// Ida y vuelta: lo que el navegador manda (siempre CRLF) vuelve a como estaba el archivo.
 	orig := "uno\r\ndos\r\n"
-	if got := withEOL(toLF(orig), "crlf"); got != orig {
+	if got := withEOL(vbase.ToLF(orig), "crlf"); got != orig {
 		t.Errorf("CRLF no se conserva: %q", got)
 	}
-	if got := withEOL(toLF("uno\r\ndos\r\n"), "lf"); got != "uno\ndos\n" {
+	if got := withEOL(vbase.ToLF("uno\r\ndos\r\n"), "lf"); got != "uno\ndos\n" {
 		t.Errorf("LF: %q", got)
 	}
 }
@@ -41,11 +43,11 @@ func TestSaltosDeLinea(t *testing.T) {
 func TestCheckEditPath(t *testing.T) {
 	ok := []string{"a.go", "docs/guia.md", "src/a b/c.txt", ".github/workflows/ci.yml", "ñandú/ø.md", ".jighub/ISSUE_TEMPLATE/bug.md"}
 	for _, p := range ok {
-		if got, err := checkEditPath(p); err != nil || got != p {
+		if got, err := vcodigo.CheckEditPath(p); err != nil || got != p {
 			t.Errorf("%q debería valer: %q, %v", p, got, err)
 		}
 	}
-	if got, err := checkEditPath("  docs/a.md \n"); err != nil || got != "docs/a.md" {
+	if got, err := vcodigo.CheckEditPath("  docs/a.md \n"); err != nil || got != "docs/a.md" {
 		t.Errorf("los espacios de los bordes se quitan: %q, %v", got, err)
 	}
 	bad := map[string]string{
@@ -68,7 +70,7 @@ func TestCheckEditPath(t *testing.T) {
 		"a/\xff":                         "UTF-8",
 	}
 	for p, want := range bad {
-		_, err := checkEditPath(p)
+		_, err := vcodigo.CheckEditPath(p)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q debería fallar con %q, dio %v", p, want, err)
 		}
@@ -76,16 +78,16 @@ func TestCheckEditPath(t *testing.T) {
 }
 
 func TestEditableText(t *testing.T) {
-	if editableText([]byte("hola\n")) != "" || editableText(nil) != "" {
+	if vcodigo.EditableText([]byte("hola\n")) != "" || vcodigo.EditableText(nil) != "" {
 		t.Error("el texto normal y el vacío se editan")
 	}
-	if !strings.Contains(editableText([]byte("a\x00b")), "binario") || !strings.Contains(editableText([]byte{0xff, 0xfe}), "UTF-8") {
+	if !strings.Contains(vcodigo.EditableText([]byte("a\x00b")), "binario") || !strings.Contains(vcodigo.EditableText([]byte{0xff, 0xfe}), "UTF-8") {
 		t.Error("un binario o un UTF-8 roto no se edita")
 	}
-	if !strings.Contains(editableText(make([]byte, maxEditBytes+1)), "1 MiB") {
+	if !strings.Contains(vcodigo.EditableText(make([]byte, vcodigo.MaxEditBytes+1)), "1 MiB") {
 		t.Error("más de 1 MiB no se edita")
 	}
-	if editableText([]byte(strings.Repeat("a", maxEditBytes))) != "" {
+	if vcodigo.EditableText([]byte(strings.Repeat("a", vcodigo.MaxEditBytes))) != "" {
 		t.Error("exactamente 1 MiB sí")
 	}
 }
@@ -103,7 +105,7 @@ func TestValidHashYModo(t *testing.T) {
 		}
 	}
 	for m, want := range map[string]bool{"0755": true, "0644": false, "0700": true, "0600": false, "": false, "x": false, "100755": true} {
-		if modeExec(m) != want {
+		if vcodigo.ModeExec(m) != want {
 			t.Errorf("modeExec(%q) debería ser %v", m, want)
 		}
 	}
@@ -127,7 +129,7 @@ func TestCheckEditForm(t *testing.T) {
 		"ruta original mala":       {Base: 3, Hash: h, Orig: "../a.md", Path: "a.md", Content: "x"},
 		"ruta nueva mala":          {Base: 3, Hash: h, Orig: "a.md", Path: "a/../../b", Content: "x"},
 		"contenido binario":        {Base: 3, Hash: h, Orig: "a.md", Path: "a.md", Content: "a\x00b"},
-		"contenido enorme":         {Base: 3, Hash: h, Orig: "a.md", Path: "a.md", Content: strings.Repeat("x", maxEditBytes+1)},
+		"contenido enorme":         {Base: 3, Hash: h, Orig: "a.md", Path: "a.md", Content: strings.Repeat("x", vcodigo.MaxEditBytes+1)},
 	} {
 		if _, msg := checkEditForm(f); msg == "" {
 			t.Errorf("%s: debería fallar", name)
@@ -145,7 +147,7 @@ func TestCheckEditMotive(t *testing.T) {
 	if checkEditMotive(editForm{Motive: strings.Repeat("a", 201)}, false) == "" || checkEditMotive(editForm{Motive: "a\nb"}, false) == "" {
 		t.Error("el motivo es una línea de hasta 200 caracteres")
 	}
-	if checkEditMotive(editForm{Motive: "ok", Notes: strings.Repeat("n", maxEditNotes+1)}, false) == "" {
+	if checkEditMotive(editForm{Motive: "ok", Notes: strings.Repeat("n", vcodigo.MaxEditNotes+1)}, false) == "" {
 		t.Error("las notas tienen tope")
 	}
 }
@@ -184,7 +186,7 @@ func TestDiffLines(t *testing.T) {
 	if lines[0].Kind != 'h' {
 		t.Errorf("la primera línea es el encabezado del tramo: %q", kinds)
 	}
-	var del, add DiffLine
+	var del, add vbase.DiffLine
 	for _, l := range lines {
 		switch {
 		case l.Kind == '-':

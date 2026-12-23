@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/gallery"
 	"jighub/internal/issueimport"
 	"jighub/internal/quota"
@@ -35,8 +37,8 @@ func (r *runner) noteLeft(ctx context.Context, piece string, left []issueimport.
 	}
 }
 
-// wikiAssets prepara el texto de una página de la wiki: le pone la dirección del origen a sus archivos y copia sus imágenes
-// a las de la wiki de aquí. Los demás archivos siguen apuntando allí.
+// wikiAssets prepara el texto de una página de la wiki: le pone la dirección del origen a sus archivos y copia las imágenes
+// y los demás archivos a la wiki de aquí, con los topes de los issues. Lo que no entra sigue apuntando allí.
 func (r *runner) wikiAssets(ctx context.Context, who wiki.Who, ref, body string) string {
 	client, ok := r.assetClient()
 	if !ok || r.s.Wiki == nil {
@@ -61,11 +63,11 @@ func (r *runner) wikiAssets(ctx context.Context, who wiki.Who, ref, body string)
 				return "", err
 			}
 			id, _, err := r.s.Wiki.ImportImage(ctx, r.proj, who, "imagen", pic)
-			var over *quota.Exceeded
-			if errors.As(err, &over) || errors.Is(err, wiki.ErrImagesFull) {
-				return "", issueimport.ErrPictureRoom
-			}
-			return wiki.ImagePath(id), err
+			return wikiStored(id, err)
+		},
+		File: func(ctx context.Context, name string, data []byte) (string, error) {
+			id, _, err := r.s.Wiki.ImportFile(ctx, r.proj, who, name, data)
+			return wikiStored(id, err)
 		},
 		Room: -1,
 	}, full)
@@ -76,6 +78,15 @@ func (r *runner) wikiAssets(ctx context.Context, who wiki.Who, ref, body string)
 		return full
 	}
 	return out
+}
+
+// wikiStored es cómo se escribe en una página lo recién guardado en la wiki, o por qué no cupo.
+func wikiStored(id uuid.UUID, err error) (string, error) {
+	var over *quota.Exceeded
+	if errors.As(err, &over) || errors.Is(err, wiki.ErrImagesFull) {
+		return "", issueimport.ErrPictureRoom
+	}
+	return wiki.ImagePath(id), err
 }
 
 // assetClient es el cliente con el que pedir los archivos del origen; false donde no se sabe (Bitbucket).

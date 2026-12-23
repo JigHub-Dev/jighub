@@ -15,6 +15,15 @@ import (
 )
 
 type troncoJSON struct {
+	// Grafts son los injertos que salieron de él y los que entraron (to_trunk es él).
+	Grafts []struct {
+		FromTrunk string `json:"from_trunk"`
+		FromTx    uint64 `json:"from_tx"`
+		FromTo    uint64 `json:"from_to"`
+		ToTrunk   string `json:"to_trunk"`
+		ToTx      uint64 `json:"to_tx"`
+		Exact     bool   `json:"exact"`
+	} `json:"grafts"`
 	Name      string `json:"name"`
 	Principal bool   `json:"principal"`
 	Purpose   string `json:"purpose"`
@@ -27,6 +36,7 @@ type troncoJSON struct {
 		Tx    uint64 `json:"tx"`
 	} `json:"origin"`
 	Ahead     uint64    `json:"ahead"`
+	Unknown   bool      `json:"ahead_unknown"`
 	Behind    uint64    `json:"behind"`
 	Owner     string    `json:"owner"`
 	Proposal  int       `json:"proposal"`
@@ -50,7 +60,10 @@ func (t troncoJSON) linea() string {
 	if t.Origin != nil {
 		s = append(s, "de "+linea(t.Origin.Trunk)+"@"+n10(t.Origin.Tx))
 	}
-	if t.Ahead > 0 {
+	switch {
+	case t.Unknown:
+		s = append(s, "no se sabe qué falta por llevar (su origen falta o está roto)")
+	case t.Ahead > 0:
 		s = append(s, "faltan por llevar "+n10(t.Ahead))
 	}
 	if t.Proposal > 0 {
@@ -104,6 +117,9 @@ func (p *peticion) troncoRuta() (string, error) {
 	return base + "/trunks/" + url.PathEscape(n), nil
 }
 
+// injertosVistos son los injertos que «tronco ver» nombra.
+const injertosVistos = 20
+
 func (p *peticion) troncoVer() error {
 	ruta, err := p.troncoRuta()
 	if err != nil {
@@ -122,9 +138,17 @@ func (p *peticion) troncoVer() error {
 			Agent  string `json:"agent"`
 			Motive string `json:"motive"`
 		} `json:"changes"`
-		Truncated bool `json:"truncated"`
+		Truncated   bool `json:"truncated"`
+		LastRelease *struct {
+			Tag        string `json:"tag"`
+			Tx         uint64 `json:"tx"`
+			Unreleased uint64 `json:"unreleased"`
+		} `json:"last_release"`
 	}) {
 		p.di("%s", x.Trunk.linea())
+		if v := x.LastRelease; v != nil {
+			p.di("Última versión: %s (%s@%s); cambios después sin publicar: %s", linea(v.Tag), linea(x.Trunk.Name), n10(v.Tx), n10(v.Unreleased))
+		}
 		if x.Trunk.State == "closed" {
 			p.di("%s", partes(linea(x.Trunk.CloseWhy), linea(x.Trunk.GraftedTo)))
 		}
@@ -138,6 +162,31 @@ func (p *peticion) troncoVer() error {
 		}
 		if len(faltan) > 0 {
 			p.di("Sin llevar a %s: %s", linea(x.PendingTo), strings.Join(faltan, ", "))
+		}
+		llevados := 0
+		for _, g := range x.Trunk.Grafts {
+			if g.ToTrunk != x.Trunk.Name {
+				continue
+			}
+			if llevados == 0 {
+				p.di("Llevado aquí:")
+			}
+			if llevados++; llevados > injertosVistos {
+				p.di("  y más (salen los %d últimos)", injertosVistos)
+				break
+			}
+			de := linea(g.FromTrunk) + "@" + n10(g.FromTx)
+			if g.FromTo > g.FromTx {
+				de += "..@" + n10(g.FromTo)
+			}
+			con := ""
+			if !g.Exact {
+				con = "con ediciones"
+			}
+			p.di("  %s", partes(de+" → @"+n10(g.ToTx), con))
+		}
+		if !x.Trunk.Principal && x.Trunk.State != "closed" && x.Trunk.Origin != nil && x.Trunk.Origin.Trunk == "principal" {
+			p.di("Lo de principal que no tiene: %s cambios %s --sin-llevar %s [--area program]", terminalid.Nombre, linea(p.args[0]), linea(x.Trunk.Name))
 		}
 		for _, c := range x.Changes {
 			p.di("%s", partes(linea(x.Trunk.Name)+"@"+n10(c.Tx), linea(c.Agent), linea(c.Motive)))

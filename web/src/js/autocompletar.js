@@ -203,7 +203,7 @@ function arranca() {
   document.addEventListener(
     'keydown',
     (e) => {
-      if (!caja || e.target !== caja || e.isComposing) return
+      if (!caja || e.target !== caja || e.isComposing || e.keyCode === 229) return
       if (e.ctrlKey || e.metaKey || e.altKey) {
         if (e.key === 'Enter') cierra()
         return

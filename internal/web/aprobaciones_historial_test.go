@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"jighub/internal/jigd"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 func u64(n uint64) *uint64 { return &n }
@@ -24,7 +25,7 @@ func aprob(n int, state, agent, zone, motive, by, reason string, created, decide
 	return a
 }
 
-func ids(rows []AprobHistRow) string {
+func ids(rows []vrevision.AprobHistRow) string {
 	var out []string
 	for _, r := range rows {
 		out = append(out, r.ID)
@@ -57,29 +58,29 @@ func TestHistPagePagesByCursorNewestFirst(t *testing.T) {
 	list := fixture()
 	// El orden de entrada da igual: jighub ordena por número.
 	list[0], list[6] = list[6], list[0]
-	p1 := histPage(list, AprobHistQuery{}, 3)
+	p1 := histPage(list, vrevision.AprobHistQuery{}, 3)
 	if ids(p1.Rows) != "A7,A6,A5" || p1.Next != "A5" || p1.Matching != 7 || p1.Total != 7 {
 		t.Fatalf("página 1: %s next=%q matching=%d total=%d", ids(p1.Rows), p1.Next, p1.Matching, p1.Total)
 	}
-	p2 := histPage(list, AprobHistQuery{Antes: approvalNumber(p1.Next)}, 3)
+	p2 := histPage(list, vrevision.AprobHistQuery{Antes: approvalNumber(p1.Next)}, 3)
 	if ids(p2.Rows) != "A4,A3,A2" || p2.Next != "A2" || p2.Matching != 7 {
 		t.Fatalf("página 2: %s next=%q matching=%d", ids(p2.Rows), p2.Next, p2.Matching)
 	}
-	p3 := histPage(list, AprobHistQuery{Antes: approvalNumber(p2.Next)}, 3)
+	p3 := histPage(list, vrevision.AprobHistQuery{Antes: approvalNumber(p2.Next)}, 3)
 	if ids(p3.Rows) != "A1" || p3.Next != "" {
 		t.Fatalf("página 3: %s next=%q", ids(p3.Rows), p3.Next)
 	}
 	// El cursor sigue valiendo si llegan aprobaciones nuevas mientras se lee.
 	nueva := append([]jigd.Approval{aprob(8, "pending", "bea", "pagos", "otra", "", "", 8000, 0, nil)}, list...)
-	if p := histPage(nueva, AprobHistQuery{Antes: 5}, 3); ids(p.Rows) != "A4,A3,A2" {
+	if p := histPage(nueva, vrevision.AprobHistQuery{Antes: 5}, 3); ids(p.Rows) != "A4,A3,A2" {
 		t.Fatalf("una aprobación nueva no mueve la página siguiente: %s", ids(p.Rows))
 	}
 	// Una página exacta no inventa «más antiguas».
-	if p := histPage(list, AprobHistQuery{}, 7); p.Next != "" || len(p.Rows) != 7 {
+	if p := histPage(list, vrevision.AprobHistQuery{}, 7); p.Next != "" || len(p.Rows) != 7 {
 		t.Fatalf("página completa: next=%q rows=%d", p.Next, len(p.Rows))
 	}
 	// Un cursor pasado del final da una página vacía, no un error.
-	if p := histPage(list, AprobHistQuery{Antes: 1}, 3); len(p.Rows) != 0 || p.Next != "" || p.Matching != 7 {
+	if p := histPage(list, vrevision.AprobHistQuery{Antes: 1}, 3); len(p.Rows) != 0 || p.Next != "" || p.Matching != 7 {
 		t.Fatalf("cursor al final: %+v", p)
 	}
 }
@@ -88,24 +89,24 @@ func TestHistPageFilters(t *testing.T) {
 	list := fixture()
 	cases := []struct {
 		name string
-		q    AprobHistQuery
+		q    vrevision.AprobHistQuery
 		want string
 	}{
-		{"pendiente", AprobHistQuery{Estado: "pendiente"}, "A7"},
-		{"aprobada junta approved y landed", AprobHistQuery{Estado: "aprobada"}, "A6,A5,A2"},
-		{"rechazada", AprobHistQuery{Estado: "rechazada"}, "A3,A1"},
-		{"bloqueada", AprobHistQuery{Estado: "bloqueada"}, "A4"},
-		{"zona", AprobHistQuery{Zona: "pagos"}, "A7,A5,A3"},
-		{"zona que no existe", AprobHistQuery{Zona: "nada"}, ""},
-		{"agente sin distinguir mayúsculas", AprobHistQuery{Agente: "ROBOT"}, "A4,A3"},
-		{"quien decidió", AprobHistQuery{Decidio: "ana"}, "A4,A3"},
-		{"quien decidió no incluye pendientes", AprobHistQuery{Decidio: "carmen"}, "A6,A5,A2,A1"},
-		{"texto en el motivo", AprobHistQuery{Q: "REDONDEO"}, "A5"},
-		{"texto en la tarea", AprobHistQuery{Q: "tarea 6"}, "A6"},
-		{"texto en el motivo de la decisión", AprobHistQuery{Q: "prueba del cobro"}, "A3"},
-		{"texto es el número", AprobHistQuery{Q: "a2"}, "A2"},
-		{"combinados", AprobHistQuery{Estado: "aprobada", Zona: "pagos", Decidio: "carmen"}, "A5"},
-		{"combinados sin coincidencia", AprobHistQuery{Estado: "pendiente", Decidio: "ana"}, ""},
+		{"pendiente", vrevision.AprobHistQuery{Estado: "pendiente"}, "A7"},
+		{"aprobada junta approved y landed", vrevision.AprobHistQuery{Estado: "aprobada"}, "A6,A5,A2"},
+		{"rechazada", vrevision.AprobHistQuery{Estado: "rechazada"}, "A3,A1"},
+		{"bloqueada", vrevision.AprobHistQuery{Estado: "bloqueada"}, "A4"},
+		{"zona", vrevision.AprobHistQuery{Zona: "pagos"}, "A7,A5,A3"},
+		{"zona que no existe", vrevision.AprobHistQuery{Zona: "nada"}, ""},
+		{"agente sin distinguir mayúsculas", vrevision.AprobHistQuery{Agente: "ROBOT"}, "A4,A3"},
+		{"quien decidió", vrevision.AprobHistQuery{Decidio: "ana"}, "A4,A3"},
+		{"quien decidió no incluye pendientes", vrevision.AprobHistQuery{Decidio: "carmen"}, "A6,A5,A2,A1"},
+		{"texto en el motivo", vrevision.AprobHistQuery{Q: "REDONDEO"}, "A5"},
+		{"texto en la tarea", vrevision.AprobHistQuery{Q: "tarea 6"}, "A6"},
+		{"texto en el motivo de la decisión", vrevision.AprobHistQuery{Q: "prueba del cobro"}, "A3"},
+		{"texto es el número", vrevision.AprobHistQuery{Q: "a2"}, "A2"},
+		{"combinados", vrevision.AprobHistQuery{Estado: "aprobada", Zona: "pagos", Decidio: "carmen"}, "A5"},
+		{"combinados sin coincidencia", vrevision.AprobHistQuery{Estado: "pendiente", Decidio: "ana"}, ""},
 	}
 	for _, c := range cases {
 		got := histPage(list, c.q, 25)
@@ -117,20 +118,20 @@ func TestHistPageFilters(t *testing.T) {
 		}
 	}
 	// Los selectores ofrecen lo que hay en todo el historial, no solo lo filtrado, sin repetir y en orden.
-	got := histPage(list, AprobHistQuery{Estado: "pendiente"}, 25)
+	got := histPage(list, vrevision.AprobHistQuery{Estado: "pendiente"}, 25)
 	if strings.Join(got.Zonas, ",") != "auth,ci,pagos" || strings.Join(got.Agentes, ",") != "ana,bea,robot" || strings.Join(got.Decididores, ",") != "ana,carmen" {
 		t.Errorf("opciones: zonas=%v agentes=%v decidieron=%v", got.Zonas, got.Agentes, got.Decididores)
 	}
 	// Con filtro y cursor, Matching cuenta todas las que cumplen (no solo las de después del cursor).
-	got = histPage(list, AprobHistQuery{Zona: "pagos", Antes: 5}, 25)
+	got = histPage(list, vrevision.AprobHistQuery{Zona: "pagos", Antes: 5}, 25)
 	if ids(got.Rows) != "A3" || got.Matching != 3 {
 		t.Errorf("filtro con cursor: %s matching=%d", ids(got.Rows), got.Matching)
 	}
 }
 
 func TestHistRowTellsWhoWhenWhyAndHowLong(t *testing.T) {
-	byID := map[string]AprobHistRow{}
-	for _, r := range histPage(fixture(), AprobHistQuery{}, 25).Rows {
+	byID := map[string]vrevision.AprobHistRow{}
+	for _, r := range histPage(fixture(), vrevision.AprobHistQuery{}, 25).Rows {
 		byID[r.ID] = r
 	}
 	if r := byID["A7"]; r.Decided || r.WaitTxt != "" || r.Entered != "" || len(r.ZoneNames) != 1 || len(r.Matched) != 1 {
@@ -174,7 +175,7 @@ func TestWaitTxt(t *testing.T) {
 func TestHistQueryFromURL(t *testing.T) {
 	r := httptest.NewRequest("GET", "/equipo/jig/aprobaciones/historial?estado=aprobada&zona=+pagos+&agente=bea&decidio=ana&q=cobro&antes=A31", nil)
 	q := histQueryOf(r)
-	if q != (AprobHistQuery{Estado: "aprobada", Zona: "pagos", Agente: "bea", Decidio: "ana", Q: "cobro", Antes: 31}) || !q.Active() {
+	if q != (vrevision.AprobHistQuery{Estado: "aprobada", Zona: "pagos", Agente: "bea", Decidio: "ana", Q: "cobro", Antes: 31}) || !q.Active() {
 		t.Fatalf("%+v", q)
 	}
 	// Un estado inventado o un cursor roto se ignoran en lugar de dar un error.
@@ -183,26 +184,26 @@ func TestHistQueryFromURL(t *testing.T) {
 		t.Fatalf("%+v", q)
 	}
 	// El cursor no es un filtro; los enlaces de paginación conservan los filtros y cambian el cursor.
-	if (AprobHistQuery{Antes: 5}).Active() {
+	if (vrevision.AprobHistQuery{Antes: 5}).Active() {
 		t.Error("el cursor no cuenta como filtro")
 	}
-	if got := (AprobHistQuery{Estado: "aprobada", Q: "a b"}).Values(5).Encode(); got != "antes=A5&estado=aprobada&q=a+b" {
+	if got := (vrevision.AprobHistQuery{Estado: "aprobada", Q: "a b"}).Values(5).Encode(); got != "antes=A5&estado=aprobada&q=a+b" {
 		t.Errorf("enlace: %q", got)
 	}
-	if got := (AprobHistQuery{Estado: "aprobada"}).Values(0).Encode(); got != "estado=aprobada" {
+	if got := (vrevision.AprobHistQuery{Estado: "aprobada"}).Values(0).Encode(); got != "estado=aprobada" {
 		t.Errorf("sin cursor: %q", got)
 	}
 }
 
 func TestHistOptionsKeepAValueFromTheURL(t *testing.T) {
-	got := histOptions("Todas", "vieja", []string{"auth", "pagos"})
+	got := vrevision.HistOptions("Todas", "vieja", []string{"auth", "pagos"})
 	if len(got) != 4 || got[0].Value != "" || got[0].Label != "Todas" || got[3].Value != "vieja" {
 		t.Fatalf("%+v", got)
 	}
-	if got := histOptions("Todas", "pagos", []string{"auth", "pagos"}); len(got) != 3 {
+	if got := vrevision.HistOptions("Todas", "pagos", []string{"auth", "pagos"}); len(got) != 3 {
 		t.Fatalf("un valor que existe no se repite: %+v", got)
 	}
-	if got := histOptions("Todas", "", nil); len(got) != 1 {
+	if got := vrevision.HistOptions("Todas", "", nil); len(got) != 1 {
 		t.Fatalf("%+v", got)
 	}
 }

@@ -27,6 +27,7 @@ type orgEditInput struct {
 	Pins         *[]string       `json:"pins,omitempty" jsonschema:"la lista entera de proyectos fijados, org/proyecto, hasta 6; [] los quita"`
 	Location     *string         `json:"location,omitempty" jsonschema:"lugar; vacío lo quita"`
 	ContactEmail *string         `json:"contact_email,omitempty" jsonschema:"correo que se publica en la página; vacío lo quita"`
+	ETag         string          `json:"etag,omitempty" jsonschema:"el etag que dio org_page: si la página cambió desde entonces, no se escribe"`
 }
 
 func registerOrgEdit(srv *mcp.Server, s *session) {
@@ -53,8 +54,8 @@ func (s *session) editOrgPage(ctx context.Context, in orgEditInput) (string, err
 	if len(body) == 0 {
 		return "", errors.New("di qué cambiar: name, description, website, location, contact_email, links, readme, member_readme o pins")
 	}
-	if err := s.call(ctx, http.MethodPatch, base+"/profile", body, nil); err != nil {
-		return "", err
+	if err := s.call(ifMatch(ctx, in.ETag), http.MethodPatch, base+"/profile", body, nil); err != nil {
+		return "", staleError(err, "org_page")
 	}
 	return "Guardada la página de " + in.Org + ".", nil
 }

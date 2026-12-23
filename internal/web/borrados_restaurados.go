@@ -20,59 +20,20 @@ import (
 	"jighub/internal/purgados"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
-
-const restoredPath = "/admin/borrados-restaurados"
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
-		g.HandleFunc("GET "+restoredPath, s.adminOnly(s.adminRestored))
-		g.HandleFunc("POST "+restoredPath+"/borrar", s.adminOnly(s.adminRestoredDelete))
-		g.HandleFunc("POST "+restoredPath+"/salvar", s.adminOnly(s.adminRestoredKeep))
+		g.HandleFunc("GET "+vbase.RestoredPath, s.adminOnly(s.adminRestored))
+		g.HandleFunc("POST "+vbase.RestoredPath+"/borrar", s.adminOnly(s.adminRestoredDelete))
+		g.HandleFunc("POST "+vbase.RestoredPath+"/salvar", s.adminOnly(s.adminRestoredKeep))
 	})
 }
 
-// restoredProject es un proyecto borrado del todo del que hoy queda algo.
-type restoredProject struct {
-	Gone    purgados.GoneProject
-	Row     *store.ListRestoreClosedProjectsRow // nil: en la base no está
-	JigName string                              // «»: jig no tiene nada con ese identificador
-}
-
-// Name es cómo se le enseña a quien administra.
-func (p restoredProject) Name() string {
-	switch {
-	case p.Row != nil:
-		return p.Row.OrgSlug + "/" + p.Row.Slug
-	case p.JigName != "":
-		return p.JigName
-	}
-	return p.Gone.Project.String()
-}
-
-// Where dice qué volvió.
-func (p restoredProject) Where() string {
-	var out []string
-	if p.Row != nil {
-		out = append(out, "en jighub")
-	}
-	if p.JigName != "" {
-		out = append(out, "en jig como «"+p.JigName+"»")
-	}
-	return strings.Join(out, " y ")
-}
-
-// AdminRestoredVM es la lista y, con Confirm, la confirmación de borrar los marcados.
-type AdminRestoredVM struct {
-	Page
-	Rows       []restoredProject
-	Confirm    bool
-	JigDown    bool
-	Quarantine []QuarantineRow // lo demás que ha vuelto y está apartado (cuarentena.go)
-}
-
 // restoredDeleted es lo que está por decidir: borrado, sin salvar y con su fila o su proyecto de jig presentes.
-func (s *Server) restoredDeleted(ctx context.Context) (out []restoredProject, jigDown bool, err error) {
+func (s *Server) restoredDeleted(ctx context.Context) (out []vcuentas.RestoredProject, jigDown bool, err error) {
 	if s.conv.Purged == nil {
 		return nil, false, nil
 	}
@@ -107,7 +68,7 @@ func (s *Server) restoredDeleted(ctx context.Context) (out []restoredProject, ji
 		if g.KeptBy != "" {
 			continue
 		}
-		p := restoredProject{Gone: g}
+		p := vcuentas.RestoredProject{Gone: g}
 		if i := slices.IndexFunc(closed, func(r store.ListRestoreClosedProjectsRow) bool { return r.ID == g.Project }); i >= 0 {
 			p.Row = &closed[i]
 		}
@@ -130,9 +91,9 @@ func (s *Server) restoredDeleted(ctx context.Context) (out []restoredProject, ji
 	return out, jigDown, nil
 }
 
-func (s *Server) renderRestored(w http.ResponseWriter, r *http.Request, u store.User, vm AdminRestoredVM) {
+func (s *Server) renderRestored(w http.ResponseWriter, r *http.Request, u store.User, vm vcuentas.AdminRestoredVM) {
 	vm.Page = s.adminPage(w, r, u, "Borrados restaurados", "Borrados restaurados")
-	s.render(w, r, http.StatusOK, adminRestoredPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.AdminRestoredPage(vm))
 }
 
 func restoredContext(ctx context.Context) context.Context {
@@ -151,7 +112,7 @@ func (s *Server) adminRestored(w http.ResponseWriter, r *http.Request, u store.U
 		s.adminFail(w, r, err)
 		return
 	}
-	s.renderRestored(w, r, u, AdminRestoredVM{Rows: rows, JigDown: jigDown, Quarantine: apart})
+	s.renderRestored(w, r, u, vcuentas.AdminRestoredVM{Rows: rows, JigDown: jigDown, Quarantine: apart})
 }
 
 // adminRestoredDelete borra los marcados. La primera vez enseña cuáles son y pide confirmarlo.
@@ -165,13 +126,15 @@ func (s *Server) adminRestoredDelete(w http.ResponseWriter, r *http.Request, u s
 		s.adminFail(w, r, err)
 		return
 	}
-	rows = slices.DeleteFunc(rows, func(p restoredProject) bool { return !slices.Contains(r.PostForm["id"], p.Gone.Project.String()) })
+	rows = slices.DeleteFunc(rows, func(p vcuentas.RestoredProject) bool {
+		return !slices.Contains(r.PostForm["id"], p.Gone.Project.String())
+	})
 	if len(rows) == 0 {
-		s.finish(w, r, restoredPath, errString("Marca qué proyectos borrar."), "")
+		s.finish(w, r, vbase.RestoredPath, errString("Marca qué proyectos borrar."), "")
 		return
 	}
 	if formVal(r, "confirmar") != "si" {
-		s.renderRestored(w, r, u, AdminRestoredVM{Rows: rows, JigDown: jigDown, Confirm: true})
+		s.renderRestored(w, r, u, vcuentas.AdminRestoredVM{Rows: rows, JigDown: jigDown, Confirm: true})
 		return
 	}
 	if !s.requireConfirmed(w, r, u) {
@@ -216,7 +179,7 @@ func (s *Server) adminRestoredDelete(w http.ResponseWriter, r *http.Request, u s
 	} else if jigDown {
 		err = errString("Borrado en jighub. jig no contestaba: vuelve a mirar esta lista cuando conteste.")
 	}
-	s.finish(w, r, restoredPath, err, "Borrado otra vez.")
+	s.finish(w, r, vbase.RestoredPath, err, "Borrado otra vez.")
 }
 
 // adminRestoredKeep salva uno: queda en la lista y en la auditoría quién fue, y el proyecto sigue privado.
@@ -230,7 +193,7 @@ func (s *Server) adminRestoredKeep(w http.ResponseWriter, r *http.Request, u sto
 		s.adminFail(w, r, err)
 		return
 	}
-	i := slices.IndexFunc(rows, func(p restoredProject) bool { return p.Gone.Project.String() == formVal(r, "id") })
+	i := slices.IndexFunc(rows, func(p vcuentas.RestoredProject) bool { return p.Gone.Project.String() == formVal(r, "id") })
 	if i < 0 {
 		s.notFound(w, r)
 		return
@@ -264,5 +227,5 @@ func (s *Server) adminRestoredKeep(w http.ResponseWriter, r *http.Request, u sto
 	}
 	s.accounts.RefreshHeld(context.WithoutCancel(ctx))
 	s.forgetJig()
-	s.finish(w, r, restoredPath, nil, "Salvado: "+p.Name()+" sigue, privado.")
+	s.finish(w, r, vbase.RestoredPath, nil, "Salvado: "+p.Name()+" sigue, privado.")
 }

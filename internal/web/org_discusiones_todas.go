@@ -8,10 +8,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -20,34 +18,14 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 const (
 	orgAllDiscPage = 25
 	orgAllDiscText = 300 // letras de ?q=
 )
-
-// OrgAllDiscVM es la lista de las discusiones de una organización.
-type OrgAllDiscVM struct {
-	Page       Page
-	Org        store.Organization
-	Base       string // /orgs/{org}/todas-las-discusiones
-	View       string // "" todas, "anuncios", "sin-responder"
-	Text       string
-	Total      int // -1 si la página pedida cae pasado el final
-	Rows       []OrgAllDiscRow
-	Prev, Next string
-	Problem    string // por qué no se pudo buscar
-	Saved      SavedSearchesVM
-}
-
-// OrgAllDiscRow es una discusión de la lista.
-type OrgAllDiscRow struct {
-	Title, Href, Project, Category, Author, Snippet string
-	Closed                                          bool
-	Answered                                        *bool // nil si no es una pregunta
-	At                                              time.Time
-}
 
 // orgAllDiscussionsHref es la dirección de la lista, o vacío si ninguno de los proyectos que quien mira puede leer tiene
 // discusiones. projects son los visibles para él, de cualquier organización.
@@ -79,7 +57,7 @@ func (s *Server) orgAllDiscussions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := r.URL.Query()
-	vm := OrgAllDiscVM{Org: org, Base: "/orgs/" + org.Slug + "/todas-las-discusiones", Text: strings.TrimSpace(query.Get("q"))}
+	vm := vtrabajo.OrgAllDiscVM{Org: org, Base: "/orgs/" + org.Slug + "/todas-las-discusiones", Text: strings.TrimSpace(query.Get("q"))}
 	if utf8.RuneCountInString(vm.Text) > orgAllDiscText {
 		vm.Text = string([]rune(vm.Text)[:orgAllDiscText])
 	}
@@ -135,18 +113,18 @@ func (s *Server) orgAllDiscussions(w http.ResponseWriter, r *http.Request) {
 	}
 	vm.Total = total
 	for _, h := range hits {
-		ref := ProjectRef{Org: org, Project: byID[h.Project]}
-		vm.Rows = append(vm.Rows, OrgAllDiscRow{Title: h.Title, Href: ref.Base() + "/discusiones/" + strconv.Itoa(h.Number),
+		ref := vbase.ProjectRef{Org: org, Project: byID[h.Project]}
+		vm.Rows = append(vm.Rows, vtrabajo.OrgAllDiscRow{Title: h.Title, Href: ref.Base() + "/discusiones/" + strconv.Itoa(h.Number),
 			Project: ref.Project.Slug, Category: h.Category, Author: h.Author, Snippet: h.Snippet,
 			Closed: h.State == "cerrada", Answered: h.Answered, At: h.LastActivityAt})
 	}
 	if page > 1 {
-		vm.Prev = orgAllDiscHref(vm, vm.View, page-1)
+		vm.Prev = vtrabajo.OrgAllDiscHref(vm, vm.View, page-1)
 	}
 	if more && page < codesearch.MaxTicketDepth/orgAllDiscPage {
-		vm.Next = orgAllDiscHref(vm, vm.View, page+1)
+		vm.Next = vtrabajo.OrgAllDiscHref(vm, vm.View, page+1)
 	}
-	vm.Page = s.liteUser(w, r, up, "", "Discusiones de "+org.Name, Crumb{Label: org.Name, Href: "/" + org.Slug}, Crumb{Label: "Discusiones"})
+	vm.Page = s.liteUser(w, r, up, "", "Discusiones de "+org.Name, vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: "Discusiones"})
 	current := ""
 	if parseErr == nil {
 		current = orgAllDiscSaved(vm.Text, vm.View, org.Slug, filter.Org)
@@ -155,7 +133,7 @@ func (s *Server) orgAllDiscussions(w http.ResponseWriter, r *http.Request) {
 	if kind, text := s.takeFlash(w, r); text != "" {
 		vm.Page.Flash, vm.Page.FlashKind = text, kind
 	}
-	s.render(w, r, http.StatusOK, orgAllDiscussionsPage(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.OrgAllDiscussionsPage(vm))
 }
 
 // orgAllDiscSaved es la búsqueda que se guardaría: lo escrito, la pestaña como filtros y la organización, para que dé lo
@@ -178,22 +156,4 @@ func orgAllDiscSaved(text, view, slug, filterOrg string) string {
 		terms = append(terms, "org:"+slug)
 	}
 	return strings.Join(terms, " ")
-}
-
-// orgAllDiscHref es la dirección de una vista y una página, con lo escrito en el buscador.
-func orgAllDiscHref(vm OrgAllDiscVM, view string, page int) string {
-	q := url.Values{}
-	if view != "" {
-		q.Set("ver", view)
-	}
-	if vm.Text != "" {
-		q.Set("q", vm.Text)
-	}
-	if page > 1 {
-		q.Set("pagina", strconv.Itoa(page))
-	}
-	if len(q) == 0 {
-		return vm.Base
-	}
-	return vm.Base + "?" + q.Encode()
 }

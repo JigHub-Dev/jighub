@@ -145,11 +145,11 @@ templ route(p ShellProps, cur navCurrent) {
 				<li class="miga-org"><a href={ templ.SafeURL("/" + p.Project.OwnerRef) }>{ p.Project.Owner }</a></li>
 				<li class="miga-proy">
 					<a href={ templ.SafeURL(p.Project.Base + "/") }>{ p.Project.Name }</a>
-					@switcher(p.Project.Name)
+					@switcher(p, p.Project.Name)
 				</li>
 			} else {
 				<li class="miga-proy">
-					@switcher("")
+					@switcher(p, "")
 				</li>
 			}
 			for i, c := range cur.tail {
@@ -166,7 +166,7 @@ templ route(p ShellProps, cur navCurrent) {
 }
 
 // switcher cambia de proyecto. La lista se pide al abrirlo.
-templ switcher(current string) {
+templ switcher(p ShellProps, current string) {
 	<details class="menu-mas cab-menu cab-conmutador">
 		if current == "" {
 			<summary class="conm-boton conm-vacio">
@@ -185,7 +185,7 @@ templ switcher(current string) {
 				<p class="conm-nota">Cargando proyectos…</p>
 			</div>
 			<p class="conm-titulo">Navegar</p>
-			for _, it := range ExploreNav() {
+			for _, it := range p.ofrece(ExploreNav()) {
 				@menuItem(it, "")
 			}
 		</div>
@@ -301,7 +301,7 @@ templ tabs(p ShellProps, cur navCurrent) {
 					}
 				</ul>
 				<ul class="cab-fin">
-					for _, it := range ExploreNav() {
+					for _, it := range p.ofrece(ExploreNav()) {
 						@personalTab(it, p.Active, cur.secValue)
 					}
 				</ul>

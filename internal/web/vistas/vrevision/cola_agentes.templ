@@ -1,0 +1,416 @@
+package vrevision
+
+import (
+	"strconv"
+	"strings"
+
+	"jighub/internal/issues"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// La página «Cola» y el panel de la ficha de un issue.
+
+templ IssueQueueView(vm AgentQueueVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Cola de agentes</h1>
+					<p>
+						Issues que una persona puso para los agentes. Un agente pide el siguiente y lo tiene { vbase.Nstr(vm.Hours) } horas, que puede renovar. Cada agente recibe solo lo que encaja con lo que dijo saber y con sus reglas. Sale primero la prioridad alta; entre iguales, lo que alguien ordenó a mano, luego lo más exigente (nivel, lo que pide saber y talla) y después lo que lleva más tiempo. Lo que comparte carpetas con alguien que está ahí ahora sale después de lo demás, como mucho { vbase.Nstr(vm.Hours) } horas.
+						<a href={ templ.SafeURL(vm.Proj.Base() + "/programado") }>Trabajo programado</a>.
+						if vm.CanLimits {
+							<a href={ templ.SafeURL(vm.Proj.Base() + "/ajustes/cola") }>Plazo y topes</a>.
+						}
+					</p>
+				</div>
+				if vm.Triage {
+					<div class="pagina-acciones">
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Nuevo plan", Icon: "plus", Href: vm.Base + "/plan"})
+					</div>
+				}
+			</header>
+			if vm.Pause.On() {
+				<div class="aviso-zonas" role="status">
+					@ui.Icon("triangle-alert")
+					<div>
+						<b>Reparto pausado.</b> Ningún agente toma más; lo que ya tienen se termina y se entra.
+						if vm.Pause.By != "" {
+							{ "Lo pausó " + vm.Pause.By + " el " + ui.FechaHora(vm.Pause.At.Local()) + "." }
+						}
+						if vm.Pause.Reason != "" {
+							<p>{ "Motivo: " + vm.Pause.Reason }</p>
+						}
+					</div>
+				</div>
+			}
+			for _, x := range vm.Stopped {
+				<div class="aviso-zonas" role="status">
+					@ui.Icon("triangle-alert")
+					<div>
+						<b>{ x.Agent } no recibe tareas nuevas.</b>
+						{ "Tiene " + x.Changes() + ". Frenado el " + ui.FechaHora(x.At.Local()) + "; lo que ya tenía sigue siendo suyo." }
+						if vm.CanLimits {
+							<form method="post" action={ templ.SafeURL(vm.Base + "/cola/habilitar") }>
+								<input type="hidden" name="agente" value={ x.Agent }/>
+								<button class="btn btn-secundario btn-pequeno" type="submit">Volver a habilitar</button>
+							</form>
+						} else {
+							<p>Lo vuelve a habilitar una persona con los ajustes del proyecto.</p>
+						}
+					</div>
+				</div>
+			}
+			if vm.Triage {
+				<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base + "/cola/reparto") }>
+					if vm.Pause.On() {
+						<input type="hidden" name="accion" value="reanudar"/>
+						<button class="btn btn-secundario btn-pequeno" type="submit">Reanudar el reparto</button>
+					} else {
+						<input class="entrada" name="motivo" type="text" maxlength="200" placeholder="Motivo (opcional)" aria-label="Motivo para pausar el reparto"/>
+						<button class="btn btn-secundario btn-pequeno" type="submit">Pausar el reparto</button>
+					}
+				</form>
+			}
+			if len(vm.Exhausted) > 0 {
+				@queueExhausted(vm)
+			}
+			if len(vm.Items) == 0 {
+				@ui.EmptyState("La cola está vacía", "Para poner un issue, ábrelo y usa «Poner en la cola». Hace falta poder gestionar issues.", nil)
+			} else {
+				<div class="tabla-envoltura">
+					<table class="tabla">
+						<thead>
+							<tr>
+								<th scope="col">Issue</th>
+								<th scope="col">Prioridad</th>
+								<th scope="col">Quién lo tiene</th>
+								<th scope="col">Desde</th>
+								<th scope="col">Caduca</th>
+								<th scope="col">Acciones</th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, i := range vm.Items {
+								<tr>
+									<th scope="row">
+										<a href={ templ.SafeURL(vbase.RowHref(vm.Base, i.Number)) }>{ "#" + vbase.Nstr(i.Number) + " " + i.Title }</a>
+										if fit := queueFitText(i); fit != "" {
+											<p class="mut">{ fit }</p>
+										}
+										if i.Tries > 0 {
+											<p class="mut">{ "Intentos sin éxito: " + vbase.Nstr(i.Tries) + " de " + vbase.Nstr(i.MaxTries) }</p>
+										}
+										if i.Cap.Set() {
+											<p class="mut">
+												{ "Tope: " + i.Cap.Text() + "." }
+												if i.Cap.Over() {
+													<b>Pasado.</b>
+												}
+											</p>
+										}
+									</th>
+									<td>{ issues.PriorityLabel(i.Priority) }</td>
+									<td>
+										if i.Holder != "" {
+											@ui.Agent(i.Holder)
+										} else {
+											<span class="mut">Libre</span>
+											if i.Waiting() != "" {
+												<span class="mut">{ " · " + i.Waiting() }</span>
+											}
+											for _, why := range vm.Why[i.Number] {
+												<p class="mut">{ why }</p>
+											}
+											if len(i.Clashes) > 0 && !i.Hold {
+												<p class="mut">
+													{ "En sus carpetas: " + issues.ClashLine(i.Clashes) + "." }
+													if i.Defer {
+														Sale después de lo que no choca.
+													}
+												</p>
+											}
+										}
+										if vm.Triage && len(i.NoAccess) > 0 {
+											<p class="mut">{ "Asignado sin acceso al proyecto (no frena la cola): " + strings.Join(i.NoAccess, ", ") }</p>
+										}
+										if i.ReleaseReason != "" && i.Holder == "" {
+											<p class="mut">Volvió a la cola: { i.ReleaseReason }</p>
+										}
+									</td>
+									<td>
+										if i.Holder != "" {
+											@ui.TimeEl(i.TakenAt)
+										} else {
+											<span class="mut">en la cola </span>
+											@ui.TimeEl(i.AddedAt)
+										}
+									</td>
+									<td>
+										if i.Awaiting {
+											<span class="mut">no caduca: espera las pruebas</span>
+										} else if i.Holder != "" {
+											{ ui.FechaHora(i.ExpiresAt.Local()) }
+										}
+									</td>
+									<td>
+										if vm.CanRelease(i) {
+											<form class="etq-poner" method="post" action={ templ.SafeURL(vbase.RowHref(vm.Base, i.Number) + "/soltar") }>
+												<input type="hidden" name="volver" value={ vm.Base + "/cola" }/>
+												<input class="entrada" name="motivo" type="text" required maxlength="200" placeholder="Motivo" aria-label={ "Motivo para soltar #" + vbase.Nstr(i.Number) }/>
+												<button class="btn btn-secundario btn-pequeno" type="submit">Soltar</button>
+											</form>
+										}
+										if vm.Triage {
+											if i.Holder == "" {
+												<form class="etq-poner" method="post" action={ templ.SafeURL(vbase.RowHref(vm.Base, i.Number) + "/cola") }>
+													<input type="hidden" name="volver" value={ vm.Base + "/cola" }/>
+													<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="primero" aria-label={ "Poner #" + vbase.Nstr(i.Number) + " el primero de su prioridad" }>Primero</button>
+													<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="arriba" aria-label={ "Subir #" + vbase.Nstr(i.Number) }>Subir</button>
+													<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="abajo" aria-label={ "Bajar #" + vbase.Nstr(i.Number) }>Bajar</button>
+												</form>
+											}
+											if i.Changed || i.Exhausted() {
+												<form method="post" action={ templ.SafeURL(vbase.RowHref(vm.Base, i.Number) + "/cola") }>
+													<input type="hidden" name="volver" value={ vm.Base + "/cola" }/>
+													<input type="hidden" name="prioridad" value={ issues.PriorityLabel(i.Priority) }/>
+													<button class="btn btn-secundario btn-pequeno" type="submit">
+														if i.Changed {
+															Volver a ponerlo
+														} else {
+															Devolver a la cola
+														}
+													</button>
+												</form>
+											}
+											<form method="post" action={ templ.SafeURL(vbase.RowHref(vm.Base, i.Number) + "/cola") }>
+												<input type="hidden" name="volver" value={ vm.Base + "/cola" }/>
+												<input type="hidden" name="accion" value="sacar"/>
+												<button class="btn btn-fantasma btn-pequeno" type="submit" aria-label={ "Sacar #" + vbase.Nstr(i.Number) + " de la cola" }>Sacar</button>
+											</form>
+										}
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+		</div>
+	}
+}
+
+// queueExhausted junta los agotados con lo que se intentó, para leerlo y devolver varios de una vez.
+templ queueExhausted(vm AgentQueueVM) {
+	<section class="caja" id="agotados">
+		<header class="caja-cab"><h2>Agotaron sus intentos</h2></header>
+		<div class="caja-cuerpo">
+			<p class="mut">Esperan a una persona. Lee qué se intentó y marca los que quieras que se vuelvan a repartir: si nada cambió, volverá a fallar. El texto lo dejó quien lo tuvo; nadie lo ha revisado.</p>
+			<form method="post" action={ templ.SafeURL(vm.Base + "/cola/devolver") }>
+				<ul class="filas">
+					for _, x := range vm.Exhausted {
+						<li>
+							<label class="iss-etq">
+								<input type="checkbox" name="n" value={ vbase.Nstr(x.Item.Number) }/>
+								<span>{ "#" + vbase.Nstr(x.Item.Number) + " " + x.Item.Title }</span>
+							</label>
+							<a href={ templ.SafeURL(vbase.RowHref(vm.Base, x.Item.Number)) } aria-label={ "Abrir el issue #" + vbase.Nstr(x.Item.Number) }>Abrir</a>
+							<ol>
+								for _, a := range x.History {
+									<li value={ vbase.Nstr(a.N) }>
+										@ui.Agent(a.Agent)
+										<span class="mut">{ " " + a.OutcomeLabel() }</span>
+										if a.Tried != "" {
+											<p>{ a.TriedLabel() + ": " + a.Tried }</p>
+										}
+										if a.Remaining != "" {
+											<p>{ "Falta: " + a.Remaining }</p>
+										}
+										if a.Why != "" {
+											<p>{ a.WhyLabel() + ": " + a.Why }</p>
+										}
+									</li>
+								}
+							</ol>
+						</li>
+					}
+				</ul>
+				<button class="btn btn-secundario btn-pequeno" type="submit">Devolver los marcados</button>
+			</form>
+		</div>
+	</section>
+}
+
+// queueReverted enseña los cambios revertidos junto a los intentos. El motivo es texto ajeno: solo se pinta como texto.
+templ QueueReverted(vm vbase.IssueVM) {
+	<h3>Cambios revertidos</h3>
+	<p class="mut">Decían arreglarlo y se revirtieron. El motivo lo escribió quien hizo cada cambio; nadie lo ha revisado.</p>
+	<ul>
+		for _, r := range vm.Queue.Reverted {
+			<li>
+				<p>
+					<a class="mono" href={ templ.SafeURL(vbase.LandHref(vm.Proj, "", r.Tx)) }>{ vbase.LandLabel("", r.Tx) }</a>
+					if r.Agent != "" {
+						<span class="mut">{ " de " }</span>
+						@ui.Agent(r.Agent)
+					}
+					<span class="mut">{ " revertido en " }</span>
+					<a class="mono" href={ templ.SafeURL(vbase.LandHref(vm.Proj, "", r.RevertTx)) }>{ vbase.LandLabel("", r.RevertTx) }</a>
+				</p>
+				if r.Motive != "" {
+					<p>Motivo del cambio: { r.Motive }</p>
+				}
+				if r.Why != "" {
+					<p>Por qué se revirtió: { r.Why }</p>
+				}
+			</li>
+		}
+	</ul>
+	if vm.Queue.RevertedTotal > len(vm.Queue.Reverted) {
+		<p class="mut">{ "Hay " + vbase.Nstr(vm.Queue.RevertedTotal-len(vm.Queue.Reverted)) + " más antiguos." }</p>
+	}
+}
+
+templ IssueQueuePanel(vm vbase.IssueVM) {
+	<section class="caja" id="cola">
+		<header class="caja-cab"><h2>Cola de agentes</h2></header>
+		<div class="caja-cuerpo">
+			if vm.Issue.Open() {
+				if !vm.Queue.In {
+					<p class="mut">No está en la cola: ningún agente lo toma por su cuenta. Si lo pones, el título y la descripción llegarán a un agente; léelos antes.</p>
+				} else if vm.Queue.Holder != "" {
+					<p>Lo tiene { ui.NombreVisible(vm.Queue.Holder) }.</p>
+				} else if vm.Queue.Exhausted() {
+					<p>{ vbase.Nstr(vm.Queue.Tries) + " intentos sin éxito: ningún agente lo toma hasta que alguien lo devuelva a la cola. Léelos antes." }</p>
+				} else {
+					<p>En la cola, prioridad { issues.PriorityLabel(vm.Queue.Priority) }.</p>
+				}
+				if vm.Queue.Waiting != "" {
+					<p class="mut">{ "En espera: " + vm.Queue.Waiting + "." }</p>
+				}
+				for _, why := range vm.Queue.Why {
+					<p class="mut">{ why }</p>
+				}
+				if vm.Queue.In && vm.Queue.Holder == "" && vm.Queue.Reason != "" {
+					<p class="mut">Volvió a la cola: { vm.Queue.Reason }</p>
+				}
+				<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base + "/cola") }>
+					<input type="hidden" name="volver" value={ vm.Base }/>
+					<label class="sr" for="cola-prioridad">Prioridad</label>
+					<select class="entrada" id="cola-prioridad" name="prioridad">
+						for _, p := range []string{"alta", "normal", "baja"} {
+							<option value={ p } selected?={ p == issues.PriorityLabel(vm.Queue.Priority) }>{ "Prioridad " + p }</option>
+						}
+					</select>
+					<label class="sr" for="cola-necesita">Pide saber</label>
+					<input class="entrada" id="cola-necesita" name="necesita" type="text" maxlength="320" value={ strings.Join(vm.Queue.Needs, ", ") } placeholder="Pide saber: go, css"/>
+					<label class="sr" for="cola-carpetas">Carpetas que toca</label>
+					<input class="entrada" id="cola-carpetas" name="carpetas" type="text" maxlength="2000" value={ strings.Join(vm.Queue.Folders, ", ") } placeholder="Carpetas: internal/web, docs"/>
+					<label class="sr" for="cola-talla">Talla</label>
+					<select class="entrada" id="cola-talla" name="talla">
+						<option value="">Sin talla</option>
+						for _, t := range []string{"pequeña", "mediana", "grande"} {
+							<option value={ t } selected?={ t == issues.SizeLabel(vm.Queue.Size) }>{ "Talla " + t }</option>
+						}
+					</select>
+					<label class="sr" for="cola-nivel">Nivel mínimo</label>
+					<select class="entrada" id="cola-nivel" name="nivel">
+						<option value="">Cualquier nivel</option>
+						for _, n := range []string{"bajo", "medio", "alto"} {
+							<option value={ n } selected?={ n == issues.LevelLabel(vm.Queue.Level) }>{ "Nivel " + n + " o más" }</option>
+						}
+					</select>
+					<button class="btn btn-secundario btn-pequeno" type="submit">
+						if vm.Queue.Exhausted() {
+							Devolver a la cola
+						} else if vm.Queue.In {
+							Guardar
+						} else {
+							Poner en la cola
+						}
+					</button>
+				</form>
+				if vm.Queue.In {
+					<form method="post" action={ templ.SafeURL(vm.Base + "/cola") }>
+						<input type="hidden" name="volver" value={ vm.Base }/>
+						<input type="hidden" name="accion" value="sacar"/>
+						<button class="btn btn-fantasma btn-pequeno" type="submit">Sacar de la cola</button>
+					</form>
+				}
+				if vm.Queue.Cap.Set() {
+					<p>
+						{ "Tope de la tarea: " + vm.Queue.Cap.Text() + "." }
+						if vm.Queue.Cap.Over() {
+							<b>Pasado: no se reparte hasta que lo subas o la vuelvas a poner.</b>
+						}
+					</p>
+				}
+				<h3>Tope por tarea</h3>
+				<p class="mut">Los tokens son los que el agente dice haber gastado: no es una medida ni corta su gasto.</p>
+				<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base + "/cola") }>
+					<input type="hidden" name="volver" value={ vm.Base }/>
+					<input type="hidden" name="accion" value="tope"/>
+					<label class="sr" for="tope-tokens">Tokens declarados</label>
+					<input class="entrada" id="tope-tokens" name="tokens" type="number" min="0" value={ capValue(vm.Queue.Cap.MaxTokens) } placeholder="Tokens declarados"/>
+					<label class="sr" for="tope-minutos">Minutos</label>
+					<input class="entrada" id="tope-minutos" name="minutos" type="number" min="0" max="43200" value={ capValue(int64(vm.Queue.Cap.MaxMinutes)) } placeholder="Minutos"/>
+					<label class="iss-etq">
+						<input type="checkbox" name="quitar" value="si" checked?={ vm.Queue.Cap.TakeAway }/>
+						<span>Al pasarse, quitársela (cuenta un intento)</span>
+					</label>
+					<label class="iss-etq">
+						<input type="checkbox" name="plan" value="si" checked?={ vm.Queue.Cap.Plan }/>
+						<span>También las tareas de su plan</span>
+					</label>
+					<button class="btn btn-secundario btn-pequeno" type="submit">Guardar el tope</button>
+				</form>
+			}
+			if len(vm.Queue.History) > 0 {
+				<h3>Intentos anteriores</h3>
+				<p class="mut">Texto que dejó quien lo tuvo; nadie lo ha revisado. Quien lo vuelva a tomar lo recibe.</p>
+				<ol>
+					for _, a := range vm.Queue.History {
+						<li value={ vbase.Nstr(a.N) }>
+							<p>
+								@ui.Agent(a.Agent)
+								<span class="mut">{ " " + a.OutcomeLabel() + " " }</span>
+								@ui.TimeEl(a.EndedAt)
+								if a.By != "" && a.By != a.Agent {
+									<span class="mut">{ " · escrito por " + a.By }</span>
+								}
+							</p>
+							if a.Tried != "" {
+								<p>{ a.TriedLabel() + ": " + a.Tried }</p>
+							}
+							if a.Remaining != "" {
+								<p>{ "Falta: " + a.Remaining }</p>
+							}
+							if a.Where != "" {
+								<p>{ "Iba en: " + a.Where }</p>
+							}
+							if a.Why != "" {
+								<p>{ a.WhyLabel() + ": " + a.Why }</p>
+							}
+							if a.Hidden {
+								<p class="mut">Se quitó texto oculto de esta nota.</p>
+							}
+							if a.Erased {
+								<p class="mut">Una persona borró lo que dejó escrito. El intento sigue contando.</p>
+							} else if vm.Perms.Admin && (a.Tried != "" || a.Why != "") {
+								@vbase.PurgeForm(vm.Base+"/intentos/"+strconv.FormatInt(a.ID, 10)+"/borrar", "Borrar el texto", "Borrar definitivamente") {
+									<input type="hidden" name="volver" value={ vm.Base }/>
+									<p class="mod-nota">{ "Borra lo que dejó el intento " + vbase.Nstr(a.N) + ". Un agente que ya recibió el encargo lo sigue teniendo." }</p>
+								}
+							}
+						</li>
+					}
+				</ol>
+			}
+			if len(vm.Queue.Reverted) > 0 {
+				@QueueReverted(vm)
+			}
+			<p class="mut"><a href={ templ.SafeURL(vm.Proj.Base() + "/issues/cola") }>Ver la cola de agentes</a></p>
+		</div>
+	</section>
+}

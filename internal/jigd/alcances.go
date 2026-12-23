@@ -32,6 +32,7 @@ type opScope struct {
 var opScopes = map[string]opScope{}
 
 func init() {
+	writeOps["token_revoke"] = true
 	rows := []struct {
 		scope opScope
 		ops   []string
@@ -58,6 +59,8 @@ func init() {
 		// (qué runners lo prueban), también: jig se lo pide a quien administra el servidor.
 		{opScope{class: scope.Admin, also: scope.Admin}, []string{"project_quota", "project_group"}},
 		{opScope{class: scope.Runners}, []string{"runner_revoke"}},
+		// Cortar los tokens de una cuenta: solo lo pide el servicio, y solo quita.
+		{opScope{class: scope.Tokens}, []string{"token_revoke"}},
 		// La cola de tareas: una clase estrecha que no deja hacer nada más (tareas.go). La firma el servicio: también hay disparadores.
 		{opScope{class: scope.Jobs}, []string{"job_submit", "job_status", "job_cancel"}},
 	}
@@ -81,6 +84,8 @@ func scopeFor(op, project string) (want string, person bool, err error) {
 			return "", false, &Error{Op: op, Code: CodeOutdated, Message: "jig no tiene todavía un alcance propio para «" + op + "» y jighub no pide `all:admin` para esto"}
 		}
 		return runnerRevokeScope, person, nil
+	case e.class == scope.Tokens:
+		want = scope.All(scope.Tokens)
 	case e.class == scope.Read:
 		want = scope.All(scope.Read)
 	case !scope.ValidProject(project):

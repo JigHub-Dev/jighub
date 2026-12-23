@@ -9,6 +9,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/historiaprueba"
+	"jighub/internal/mensaje"
 	"jighub/internal/rls"
 )
 
@@ -88,7 +89,7 @@ func (a *API) pathFailures(w http.ResponseWriter, r *http.Request, c caller) {
 		out.Tests = append(out.Tests, pathFailureTestJSON{Test: t.Test, Changes: t.Cambios, LastAt: t.Ultima})
 	}
 	for _, x := range changes {
-		out.Changes = append(out.Changes, pathFailureChangeJSON{Tx: x.Tx, RevertTx: x.RevertTx, Reverted: x.Revertido, Agent: x.Agent, Motive: x.Motive,
+		out.Changes = append(out.Changes, pathFailureChangeJSON{Tx: x.Tx, RevertTx: x.RevertTx, Reverted: x.Revertido, Agent: x.Agent, Motive: mensaje.Titulo(x.Motive),
 			Tests: x.Tests, At: x.At})
 	}
 	ok(w, out)

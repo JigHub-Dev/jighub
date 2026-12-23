@@ -5,6 +5,7 @@ import (
 
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // Baja del correo de avisos sin iniciar sesión (docs/NOTIFICACIONES.md, «Baja»). El enlace lleva un token firmado que dice
@@ -24,16 +25,8 @@ func (s *Server) UnsubscribeKey() []byte { return s.unsubDerived }
 // SetUnsubscribe da la clave con la que se firman los enlaces de baja; sin ella ningún enlace vale.
 func (s *Server) SetUnsubscribe(key []byte) { s.unsubKey = key }
 
-// UnsubscribeVM es la página de la baja.
-type UnsubscribeVM struct {
-	Token  string
-	Handle string
-	Label  string // «respuestas», «todos los avisos»…
-	Done   bool
-}
-
 // unsubscribeTarget valida el enlace; si no vale, ya respondió.
-func (s *Server) unsubscribeTarget(w http.ResponseWriter, r *http.Request) (store.User, string, UnsubscribeVM, bool) {
+func (s *Server) unsubscribeTarget(w http.ResponseWriter, r *http.Request) (store.User, string, vcuentas.UnsubscribeVM, bool) {
 	noStore(w)
 	token := r.URL.Query().Get("t")
 	id, category, ok := notify.ParseUnsubscribeToken(s.unsubKey, token)
@@ -45,14 +38,14 @@ func (s *Server) unsubscribeTarget(w http.ResponseWriter, r *http.Request) (stor
 	}
 	if !ok {
 		s.fail(w, r, http.StatusNotFound, "Este enlace de baja no vale", "Puede estar cortado. Lo que llega por correo se elige en Ajustes, Avisos.")
-		return u, "", UnsubscribeVM{}, false
+		return u, "", vcuentas.UnsubscribeVM{}, false
 	}
-	return u, category, UnsubscribeVM{Token: token, Handle: u.Handle, Label: notify.CategoryLabel(category)}, true
+	return u, category, vcuentas.UnsubscribeVM{Token: token, Handle: u.Handle, Label: notify.CategoryLabel(category)}, true
 }
 
 func (s *Server) unsubscribeForm(w http.ResponseWriter, r *http.Request) {
 	if _, _, vm, ok := s.unsubscribeTarget(w, r); ok {
-		s.render(w, r, http.StatusOK, unsubscribePage(vm))
+		s.render(w, r, http.StatusOK, vcuentas.UnsubscribePage(vm))
 	}
 }
 
@@ -66,5 +59,5 @@ func (s *Server) unsubscribeApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vm.Done = true
-	s.render(w, r, http.StatusOK, unsubscribePage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.UnsubscribePage(vm))
 }

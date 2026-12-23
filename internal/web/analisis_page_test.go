@@ -10,6 +10,7 @@ import (
 	"jighub/internal/analysis"
 	"jighub/internal/store"
 	"jighub/internal/web"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Ni en un proyecto público ve los resultados quien no puede entrar cambios; el texto del informe se pinta como texto.
@@ -89,7 +90,7 @@ func TestAjustesDeAnalisis(t *testing.T) {
 // El filtro de la dirección solo acota con valores conocidos.
 func TestFiltroDeAnalisis(t *testing.T) {
 	got := web.AnalysisPickFor(url.Values{"herramienta": {"vet"}, "gravedad": {"high"}, "nivel": {"inventado"}, "seguridad": {"1"}})
-	if (got != web.AnalysisPick{Tool: "vet", Severity: "high", Security: true}) || !got.Any() {
+	if (got != vcodigo.AnalysisPick{Tool: "vet", Severity: "high", Security: true}) || !got.Any() {
 		t.Errorf("filtro: %+v", got)
 	}
 	if web.AnalysisPickFor(url.Values{"gravedad": {"todo"}}).Any() {

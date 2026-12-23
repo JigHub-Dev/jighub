@@ -9,14 +9,9 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
-
-// AvisosKind es un tipo de aviso inmediato con su interruptor de correo.
-type AvisosKind struct {
-	Kind  string
-	Label string
-	On    bool
-}
 
 // mailKindLabels dice cada tipo con la frase de los ajustes, en el orden de notify.MailKinds.
 var mailKindLabels = map[notify.Kind]string{
@@ -57,46 +52,21 @@ var personalLabels = map[string]string{
 	notify.CatFollow:  "Hay novedades en algo que sigo",
 }
 
-// AvisosRow es un proyecto con el nivel de suscripción de la persona.
-type AvisosRow struct {
-	ID    string
-	Name  string
-	Level string
-}
-
-// AvisosVM es el dato de la pantalla de ajustes de avisos.
-type AvisosVM struct {
-	Page
-	Email         string
-	Immediate     bool
-	Digest        string
-	Projects      []AvisosRow
-	Muted         []string
-	MailOn        bool
-	MailKinds     []AvisosKind
-	Personal      []AvisosKind // lo dirigido a la persona: llega salvo que lo apague
-	Pending       string       // dirección pedida y sin confirmar
-	InstanceAdmin bool         // puede cambiar direcciones desde Administración, haya o no correo saliente
-	Rejected      []string     // direcciones suyas que el servidor de correo rechaza: solo reciben los códigos de acceso
-	QueueNew      bool         // avisar de trabajo nuevo en la cola de agentes
-	Affected      bool         // avisar de propuestas que afectan a lo que mantiene
-}
-
 func (s *Server) avisosForm(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
-	vm := AvisosVM{Page: s.pageFor(w, r, u, "Avisos", "ajustes", Crumb{Label: "Ajustes"}, Crumb{Label: "Avisos"}), Digest: "nunca", Affected: true} // el correo de actividad nace apagado; los avisos de seguridad no se apagan
+	vm := vcuentas.AvisosVM{Page: s.pageFor(w, r, u, "Avisos", "ajustes", vbase.Crumb{Label: "Ajustes"}, vbase.Crumb{Label: "Avisos"}), Digest: "nunca", Affected: true} // el correo de actividad nace apagado; los avisos de seguridad no se apagan
 	var off []string
 	if pr, err := s.q.GetPrefs(ctx, u.ID); err == nil {
 		vm.Email, vm.Immediate, vm.Digest, off, vm.QueueNew = pr.Email, pr.EmailImmediate, pr.Digest, pr.EmailOffKinds, pr.QueueNew
 		vm.Affected = pr.AffectsOutside
 	}
 	for _, k := range notify.MailKinds {
-		vm.MailKinds = append(vm.MailKinds, AvisosKind{Kind: string(k), Label: mailKindLabels[k], On: !slices.Contains(off, string(k))})
+		vm.MailKinds = append(vm.MailKinds, vcuentas.AvisosKind{Kind: string(k), Label: mailKindLabels[k], On: !slices.Contains(off, string(k))})
 	}
 	for _, c := range notify.PersonalCategories {
-		vm.Personal = append(vm.Personal, AvisosKind{Kind: c, Label: personalLabels[c], On: !slices.Contains(off, c)})
+		vm.Personal = append(vm.Personal, vcuentas.AvisosKind{Kind: c, Label: personalLabels[c], On: !slices.Contains(off, c)})
 	}
-	vm.MailOn = s.vivo.mail
+	vm.MailOn = s.vivo.Mail
 	pending, err := s.accounts.PendingNoticeEmail(ctx, c)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus ajustes", err.Error())
@@ -131,10 +101,10 @@ func (s *Server) avisosForm(w http.ResponseWriter, r *http.Request, u store.User
 		if lv == "" {
 			lv = "excepciones"
 		}
-		vm.Projects = append(vm.Projects, AvisosRow{ID: p.ID.String(), Name: names[p.ID], Level: lv})
+		vm.Projects = append(vm.Projects, vcuentas.AvisosRow{ID: p.ID.String(), Name: names[p.ID], Level: lv})
 	}
 	vm.Muted, _ = s.q.ListMutedAgents(ctx, u.ID)
-	s.render(w, r, http.StatusOK, avisosPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.AvisosPage(vm))
 }
 
 func (s *Server) avisosSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -206,7 +176,7 @@ func (s *Server) avisosSave(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	msg := "Guardado."
 	if !strings.EqualFold(email, current) {
-		res, err := s.accounts.ChangeNoticeEmail(ctx, c, email, s.vivo.mail)
+		res, err := s.accounts.ChangeNoticeEmail(ctx, c, email, s.vivo.Mail)
 		if err != nil {
 			s.finish(w, r, "/ajustes/avisos", err, "")
 			return

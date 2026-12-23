@@ -7,6 +7,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Archivos vistos en la pestaña Archivos de una propuesta: la misma casilla que la de un @N (vistos.go), pero lo guardado es
@@ -18,7 +19,7 @@ func versionQuery(r *http.Request) int {
 }
 
 // propViewed entrega lo que quien mira tiene visto (ruta → huella) y si puede marcar.
-func (s *Server) propViewed(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) propViewed(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return
@@ -48,7 +49,7 @@ func (s *Server) propViewed(w http.ResponseWriter, r *http.Request, ref ProjectR
 }
 
 // propPostViewed marca o desmarca un archivo: {path, seen}. La huella la calcula el servidor.
-func (s *Server) propPostViewed(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propPostViewed(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return

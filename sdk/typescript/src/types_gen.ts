@@ -77,6 +77,7 @@ export interface AccessRequest {
   role: string;
   note?: string;
   created_at: string;
+  renews_until?: string | null;
 }
 
 /** Esquema `AccessRequestInput` de la API. */
@@ -884,6 +885,17 @@ export interface AreaOwner {
   has_profile: boolean;
 }
 
+/** Esquema `Asking` de la API. */
+export interface Asking {
+  org: string;
+  project: string;
+  description?: string;
+  languages: string[];
+  tasks: number;
+  offered: boolean;
+  url: string;
+}
+
 /** Esquema `Asset` de la API. */
 export interface Asset {
   name: string;
@@ -1040,6 +1052,7 @@ export interface Automation {
   waiting_reason?: string;
   add_label?: string;
   url?: string;
+  priority?: string;
 }
 
 /** Esquema `AutomationInput` de la API. */
@@ -1053,6 +1066,7 @@ export interface AutomationInput {
   field?: string;
   option?: string;
   add_label?: string;
+  priority?: string;
 }
 
 /** Esquema `AutomationMatch` de la API. */
@@ -1110,6 +1124,7 @@ export interface AwaitingItem {
   author?: string;
   since: string;
   url: string;
+  project?: string;
 }
 
 /** Esquema `BackupState` de la API. */
@@ -1528,11 +1543,19 @@ export interface BoardStatusInput {
 export interface BoardStatusList {
   data: BoardStatus[];
   truncated?: boolean;
+  next_cursor?: string | null;
 }
 
 /** Esquema `BoardValueInput` de la API. */
 export interface BoardValueInput {
   value: unknown;
+}
+
+/** Esquema `Breaking` de la API. */
+export interface Breaking {
+  tx: number;
+  trunk?: string;
+  motive: string;
 }
 
 /** Esquema `BudgetForecast` de la API. */
@@ -1643,6 +1666,7 @@ export interface Change {
   checks: CheckSummary;
   paths?: TouchedPath[];
   paths_total?: number;
+  area?: string;
 }
 
 /** Esquema `ChangeApplied` de la API. */
@@ -1688,6 +1712,7 @@ export interface ChangeDetail {
   checks: CheckSummary;
   paths?: TouchedPath[];
   paths_total?: number;
+  area?: string;
   trunk?: string;
   agent_says: { motive: string; task?: string; notes?: string };
   server_saw: { check?: ServerCheck | null; batch_size?: number; verified?: unknown; reverted_by?: unknown; approved_by?: unknown; zones?: unknown };
@@ -2148,6 +2173,9 @@ export interface CommitInput {
   files: CommitFileInput[];
   allow_secrets?: string[];
   allow_mass_delete?: boolean;
+  replace?: string[];
+  patch?: string;
+  dry_run?: boolean;
 }
 
 /** Esquema `CommitOut` de la API. */
@@ -2167,6 +2195,29 @@ export interface CommitOut {
   more_notes?: number;
   intents?: PathIntent[];
   trunk_red?: TrunkRed | null;
+  dry_run?: boolean;
+  via?: string;
+  preview?: CommitPreview[];
+  conflicts?: PropClash[];
+}
+
+/** Esquema `CommitPreview` de la API. */
+export interface CommitPreview {
+  path: string;
+  old_path?: string;
+  op: string;
+  added: number;
+  removed: number;
+  binary?: boolean;
+  diff?: string;
+}
+
+/** Esquema `CommonMissing` de la API. */
+export interface CommonMissing {
+  key: string;
+  label: string;
+  projects: number;
+  shared: boolean;
 }
 
 /** Esquema `CommunityHealth` de la API. */
@@ -2321,6 +2372,15 @@ export interface Contributing {
   route?: string;
 }
 
+/** Esquema `ContributionAccount` de la API. */
+export interface ContributionAccount {
+  account: string;
+  kind: string;
+  responsible?: string;
+  totals: ContributionCounts;
+  projects: ContributionProject[];
+}
+
 /** Esquema `ContributionCounts` de la API. */
 export interface ContributionCounts {
   lands: number;
@@ -2348,6 +2408,18 @@ export interface ContributionProject {
   reviewed: number;
   last_at: string;
   url: string;
+}
+
+/** Esquema `ContributionReport` de la API. */
+export interface ContributionReport {
+  org: string;
+  from: string;
+  to: string;
+  project?: string;
+  totals: ContributionCounts;
+  accounts: ContributionAccount[];
+  projects: ContributionProject[];
+  visible: number;
 }
 
 /** Esquema `ContributionWeek` de la API. */
@@ -2455,6 +2527,22 @@ export interface Coverage {
   over: number;
   skipped: number;
   truncated: number;
+}
+
+/** Esquema `CredentialUse` de la API. */
+export interface CredentialUse {
+  id: string;
+  kind: string;
+  name: string;
+  organization?: string;
+  created_at: string;
+  last_used_at?: string | null;
+  last_ip?: string;
+}
+
+/** Esquema `CredentialUseList` de la API. */
+export interface CredentialUseList {
+  credentials: CredentialUse[];
 }
 
 /** Esquema `CsvPerson` de la API. */
@@ -2596,6 +2684,8 @@ export interface Delivery {
   payload?: unknown;
   response_excerpt?: string;
   attempt_log?: Attempt[];
+  request_headers?: Record<string, string>;
+  response_headers?: Record<string, string>;
 }
 
 /** Esquema `DepAlert` de la API. */
@@ -3011,6 +3101,7 @@ export interface DisableInactiveInput {
 export interface DiscTemplate {
   category: string;
   path: string;
+  from?: string;
   body: string;
 }
 
@@ -3090,6 +3181,22 @@ export interface DiscussionFound {
   author: Assignee;
   url: string;
   last_activity_at: string;
+}
+
+/** Esquema `DiscussionImport` de la API. */
+export interface DiscussionImport {
+  created: number;
+  existing: number;
+  comments: number;
+  hidden: number;
+  skipped: DiscussionImportSkipped[];
+  more?: number;
+}
+
+/** Esquema `DiscussionImportSkipped` de la API. */
+export interface DiscussionImportSkipped {
+  title: string;
+  why: string;
 }
 
 /** Esquema `DiscussionInput` de la API. */
@@ -3388,6 +3495,22 @@ export interface ExploreProject {
   url: string;
   week?: Week | null;
   help_wanted?: number;
+  reasons?: string[];
+}
+
+/** Esquema `Exposed` de la API. */
+export interface Exposed {
+  id: string;
+  kind: string;
+  name: string;
+  account?: string;
+  where: string;
+  found_at: string;
+}
+
+/** Esquema `ExposedList` de la API. */
+export interface ExposedList {
+  exposed: Exposed[];
 }
 
 /** Esquema `ExternalDefinition` de la API. */
@@ -3585,6 +3708,8 @@ export interface FollowedItem {
   topic?: string;
   title?: string;
   number?: number;
+  tag?: string;
+  prerelease?: boolean;
   actor?: string;
   responsible?: string;
   stars?: number;
@@ -3627,6 +3752,7 @@ export interface ForkList {
   up_to_date: number;
   data: ForkRow[];
   truncated?: boolean;
+  next_cursor?: string | null;
 }
 
 /** Esquema `ForkRow` de la API. */
@@ -3879,6 +4005,32 @@ export interface GlobalProp {
   project: string;
 }
 
+/** Esquema `GlobalSymbol` de la API. */
+export interface GlobalSymbol {
+  org: string;
+  project: string;
+  tx: number;
+  name: string;
+  kind: string;
+  lang: string;
+  path: string;
+  line: number;
+  col: number;
+  scope?: string;
+  sig?: string;
+}
+
+/** Esquema `GlobalSymbols` de la API. */
+export interface GlobalSymbols {
+  query: string;
+  symbols: GlobalSymbol[];
+  more: boolean;
+  searched: number;
+  unsearched: CodeSearchSkip[];
+  stopped?: string;
+  next?: string;
+}
+
 /** Esquema `Graft` de la API. */
 export interface Graft {
   from_trunk: string;
@@ -3982,6 +4134,15 @@ export interface HeldApproved {
   url: string;
 }
 
+/** Esquema `HeldChange` de la API. */
+export interface HeldChange {
+  path: string;
+  old_path?: string;
+  op: string;
+  diff?: string;
+  binary?: boolean;
+}
+
 /** Esquema `HeldDiff` de la API. */
 export interface HeldDiff {
   trunk?: string;
@@ -4026,6 +4187,7 @@ export interface HeldItem {
   url?: string;
   created_at: string;
   decided_by?: string;
+  changes?: HeldChange[];
 }
 
 /** Esquema `HeldList` de la API. */
@@ -4255,6 +4417,13 @@ export interface IdentityFailure {
   hint?: string;
 }
 
+/** Esquema `IdentityRule` de la API. */
+export interface IdentityRule {
+  group: string;
+  role?: string;
+  team?: string;
+}
+
 /** Esquema `IdentitySCIM` de la API. */
 export interface IdentitySCIM {
   state: string;
@@ -4276,6 +4445,7 @@ export interface IdentitySSO {
   default_role: string;
   verified_domains: string[];
   group_rules: number;
+  rules: IdentityRule[];
   expiries: IdentityExpiry[];
   rejected_logins: IdentityFailure[];
 }
@@ -5014,7 +5184,8 @@ export interface IssueBulkFailure {
 
 /** Esquema `IssueBulkInput` de la API. */
 export interface IssueBulkInput {
-  numbers: number[];
+  numbers?: number[];
+  plan?: number;
   action: string;
   value?: string;
   dry_run?: boolean;
@@ -5095,6 +5266,7 @@ export interface IssueCatalog {
   blank_enabled: boolean;
   templates: IssueTemplate[];
   contact_links: IssueContactLink[];
+  inherited_from?: string;
 }
 
 /** Esquema `IssueContactLink` de la API. */
@@ -5182,6 +5354,63 @@ export interface IssueFilterPatch {
   name?: string | null;
   query?: string | null;
   pinned?: boolean | null;
+}
+
+/** Esquema `IssueFlow` de la API. */
+export interface IssueFlow {
+  days: number;
+  opened: number;
+  closed: IssueFlowClosed;
+  reopened: number;
+  unanswered: number;
+  open: IssueFlowOpen;
+  time_to_close: IssueFlowTime;
+  time_to_first_response: IssueFlowTime;
+  closers: IssueFlowCloser[];
+  weeks: IssueFlowWeek[];
+}
+
+/** Esquema `IssueFlowClosed` de la API. */
+export interface IssueFlowClosed {
+  total: number;
+  resolved: number;
+  not_planned: number;
+  duplicate: number;
+  by_change: number;
+  by_people: number;
+  by_agents: number;
+}
+
+/** Esquema `IssueFlowCloser` de la API. */
+export interface IssueFlowCloser {
+  name: string;
+  agent: boolean;
+  closed: number;
+  resolved: number;
+}
+
+/** Esquema `IssueFlowOpen` de la API. */
+export interface IssueFlowOpen {
+  total: number;
+  unassigned: number;
+  under_7_days: number;
+  from_7_to_30_days: number;
+  from_30_to_90_days: number;
+  over_90_days: number;
+}
+
+/** Esquema `IssueFlowTime` de la API. */
+export interface IssueFlowTime {
+  count: number;
+  median_seconds: number | null;
+  p90_seconds: number | null;
+}
+
+/** Esquema `IssueFlowWeek` de la API. */
+export interface IssueFlowWeek {
+  week: string;
+  opened: number;
+  closed: number;
 }
 
 /** Esquema `IssueImage` de la API. */
@@ -5307,6 +5536,7 @@ export interface IssuePlanProgress {
   discarded: number;
   tasks: PlanStep[];
   truncated?: boolean;
+  paused?: PlanPause | null;
 }
 
 /** Esquema `IssueSource` de la API. */
@@ -5701,6 +5931,16 @@ export interface LargeFile {
   path: string;
   bytes: number;
   last_tx: number;
+}
+
+/** Esquema `LastDelivery` de la API. */
+export interface LastDelivery {
+  id: string;
+  event: string;
+  state: string;
+  status_code?: number;
+  error?: string;
+  created_at: string;
 }
 
 /** Esquema `LimitImpact` de la API. */
@@ -6192,6 +6432,12 @@ export interface MissingEnv {
   has: boolean;
 }
 
+/** Esquema `MissingStandard` de la API. */
+export interface MissingStandard {
+  key: string;
+  label: string;
+}
+
 /** Esquema `MovableMarker` de la API. */
 export interface MovableMarker {
   name: string;
@@ -6210,6 +6456,7 @@ export interface MoveInput {
   motive?: string;
   notes?: string;
   allow_mass_delete?: boolean;
+  replace?: string[];
   dry_run?: boolean;
 }
 
@@ -6231,6 +6478,9 @@ export interface MoveOut {
   intents?: PathIntent[];
   trunk_red?: TrunkRed | null;
   dry_run?: boolean;
+  via?: string;
+  preview?: CommitPreview[];
+  conflicts?: PropClash[];
   changes?: MoveStep[];
 }
 
@@ -6355,6 +6605,16 @@ export interface NoteSection {
   labels: string[];
 }
 
+/** Esquema `Notes` de la API. */
+export interface Notes {
+  migrations: Migration[];
+  settings: Setting[];
+  run_files: string[];
+  breaking: Breaking[];
+  partial?: boolean;
+  text?: string;
+}
+
 /** Esquema `Notification` de la API. */
 export interface Notification {
   id: string;
@@ -6468,6 +6728,20 @@ export interface OrgAccess {
   agent_max_role?: string;
 }
 
+/** Esquema `OrgAccessRequest` de la API. */
+export interface OrgAccessRequest {
+  id: string;
+  account: string;
+  display_name: string;
+  note?: string;
+  created_at: string;
+}
+
+/** Esquema `OrgAccessRequestInput` de la API. */
+export interface OrgAccessRequestInput {
+  note?: string;
+}
+
 /** Esquema `OrgAccessToken` de la API. */
 export interface OrgAccessToken {
   id: string;
@@ -6486,6 +6760,14 @@ export interface OrgAccessToken {
   pending_approval: boolean;
 }
 
+/** Esquema `OrgAgent` de la API. */
+export interface OrgAgent {
+  agent: string;
+  stuck?: boolean;
+  says?: OrgSays[];
+  doing: OrgWork[];
+}
+
 /** Esquema `OrgAnnouncement` de la API. */
 export interface OrgAnnouncement {
   text: string;
@@ -6497,6 +6779,13 @@ export interface OrgAnnouncement {
 export interface OrgAnnouncementInput {
   text: string;
   days?: number;
+}
+
+/** Esquema `OrgCause` de la API. */
+export interface OrgCause {
+  cause: string;
+  label: string;
+  count: number;
 }
 
 /** Esquema `OrgCreateInput` de la API. */
@@ -6569,6 +6858,13 @@ export interface OrgFreeze {
   created_by?: string;
   exempt?: string[];
   url?: string;
+}
+
+/** Esquema `OrgHealth` de la API. */
+export interface OrgHealth {
+  projects: ProjectHealth[];
+  missing: CommonMissing[];
+  more?: boolean;
 }
 
 /** Esquema `OrgHeld` de la API. */
@@ -6754,6 +7050,7 @@ export interface OrgProfile {
   following?: boolean | null;
   announcement_notices?: boolean | null;
   projects: number;
+  languages?: string[];
   help_wanted?: HelpWanted[];
   url: string;
   discussions_project?: string;
@@ -6769,6 +7066,18 @@ export interface OrgProfile {
   image_url?: string;
   location?: string;
   contact_email?: string;
+}
+
+/** Esquema `OrgProjectWork` de la API. */
+export interface OrgProjectWork {
+  project: string;
+  url: string;
+  halted?: boolean;
+  halt_reason?: string;
+  queue_paused?: QueuePause | null;
+  taken: number;
+  ready: number;
+  stopped: number;
 }
 
 /** Esquema `OrgRate` de la API. */
@@ -6806,6 +7115,25 @@ export interface OrgRules {
   require_resolved: boolean;
   session_max_hours: number;
   verified_domain_email_only: boolean;
+}
+
+/** Esquema `OrgSays` de la API. */
+export interface OrgSays {
+  project: string;
+  line?: string;
+  stuck?: boolean;
+  at: string;
+}
+
+/** Esquema `OrgStopped` de la API. */
+export interface OrgStopped {
+  project: string;
+  number: number;
+  title: string;
+  hidden_text?: boolean;
+  priority: string;
+  cause: string;
+  reason: string;
 }
 
 /** Esquema `OrgSwarm` de la API. */
@@ -6870,6 +7198,30 @@ export interface OrgVisibility {
 /** Esquema `OrgVisibilityInput` de la API. */
 export interface OrgVisibilityInput {
   private: boolean | null;
+}
+
+/** Esquema `OrgWork` de la API. */
+export interface OrgWork {
+  project: string;
+  number?: number;
+  title?: string;
+  hidden_text?: boolean;
+  folder?: string;
+  task?: string;
+  since?: string | null;
+  until?: string | null;
+  stalled?: boolean;
+  no_signal?: boolean;
+}
+
+/** Esquema `OrgWorkReport` de la API. */
+export interface OrgWorkReport {
+  org: string;
+  agents: OrgAgent[];
+  stopped: OrgStopped[];
+  causes: OrgCause[];
+  projects: OrgProjectWork[];
+  incomplete?: string[];
 }
 
 /** Esquema `Origin` de la API. */
@@ -7458,6 +7810,14 @@ export interface Plan {
   enforced: boolean;
 }
 
+/** Esquema `PlanPause` de la API. */
+export interface PlanPause {
+  number: number;
+  at: string;
+  by?: string;
+  reason?: string;
+}
+
 /** Esquema `PlanStep` de la API. */
 export interface PlanStep {
   number: number;
@@ -7587,6 +7947,7 @@ export interface Profile {
   followers: number;
   following_count: number;
   following?: boolean | null;
+  follows_you?: boolean | null;
   stats: ProfileStats;
   url: string;
   status?: OwnStatus | null;
@@ -7740,6 +8101,14 @@ export interface ProjectFeed {
   key: string;
   title: string;
   url: string;
+}
+
+/** Esquema `ProjectHealth` de la API. */
+export interface ProjectHealth {
+  project: string;
+  met: number;
+  total: number;
+  missing: MissingStandard[];
 }
 
 /** Esquema `ProjectImage` de la API. */
@@ -8244,6 +8613,20 @@ export interface PublicAgent {
   url: string;
 }
 
+/** Esquema `PublicList` de la API. */
+export interface PublicList {
+  slug: string;
+  name: string;
+  description: string;
+  projects: string[];
+  url: string;
+}
+
+/** Esquema `PublicLists` de la API. */
+export interface PublicLists {
+  data: PublicList[];
+}
+
 /** Esquema `PublishedBadge` de la API. */
 export interface PublishedBadge {
   badge: string;
@@ -8257,6 +8640,7 @@ export interface PublishedBadge {
 export interface PullInput {
   from: number;
   to: number;
+  allow_secrets?: string[];
 }
 
 /** Esquema `Pulled` de la API. */
@@ -8527,11 +8911,26 @@ export interface QueueLimits {
   max_tries: number;
   on_clash: string;
   paused?: QueuePause | null;
+  paused_plans?: PlanPause[];
 }
 
 /** Esquema `QueueMoveInput` de la API. */
 export interface QueueMoveInput {
   to: string;
+}
+
+/** Esquema `QueueOrderInput` de la API. */
+export interface QueueOrderInput {
+  numbers?: number[];
+  plan?: number;
+  priority?: string;
+}
+
+/** Esquema `QueueOrderOut` de la API. */
+export interface QueueOrderOut {
+  done: number[];
+  not_queued: number[];
+  mixed?: boolean;
 }
 
 /** Esquema `QueuePause` de la API. */
@@ -8544,6 +8943,7 @@ export interface QueuePause {
 /** Esquema `QueuePauseInput` de la API. */
 export interface QueuePauseInput {
   reason?: string;
+  plan?: number;
 }
 
 /** Esquema `QueuePutInput` de la API. */
@@ -8585,6 +8985,7 @@ export interface QueueRenewed {
   text_changed?: boolean;
   blocked?: boolean;
   queue_paused?: boolean;
+  plan_paused?: number;
   progress_note?: string;
   brief?: string;
   cap?: QueueCap | null;
@@ -8868,6 +9269,23 @@ export interface RedProject {
   url: string;
 }
 
+/** Esquema `RedeliverFailed` de la API. */
+export interface RedeliverFailed {
+  since: string;
+  dry_run?: boolean;
+  data: Delivery[];
+  remaining: number;
+  more?: boolean;
+  stopped?: string;
+  retry_after_seconds?: number;
+}
+
+/** Esquema `RedeliverFailedInput` de la API. */
+export interface RedeliverFailedInput {
+  since?: string;
+  dry_run?: boolean;
+}
+
 /** Esquema `Ref` de la API. */
 export interface Ref {
   number: number;
@@ -9045,6 +9463,7 @@ export interface ReleaseBrings {
   people: ReleaseContributor[];
   url: string;
   undone?: ReleaseBringsChange[];
+  upgrade: Notes;
 }
 
 /** Esquema `ReleaseBringsChange` de la API. */
@@ -9296,6 +9715,15 @@ export interface ReplyTemplate {
   url?: string;
 }
 
+/** Esquema `Report` de la API. */
+export interface Report {
+  from: string;
+  to: string;
+  changes: Change[];
+  only_in_target: string[];
+  teams_in_both: string[];
+}
+
 /** Esquema `ReportAttempt` de la API. */
 export interface ReportAttempt {
   number: number;
@@ -9498,6 +9926,7 @@ export interface RestoreInput {
   notes?: string;
   allow_secrets?: string[];
   allow_mass_delete?: boolean;
+  replace?: string[];
   dry_run?: boolean;
 }
 
@@ -9519,6 +9948,9 @@ export interface RestoreOut {
   intents?: PathIntent[];
   trunk_red?: TrunkRed | null;
   dry_run?: boolean;
+  via?: string;
+  preview?: CommitPreview[];
+  conflicts?: PropClash[];
   changes?: FolderStep[];
 }
 
@@ -10107,6 +10539,16 @@ export interface Reviewers {
   asked_again?: string[];
 }
 
+/** Esquema `RevokeHeldInput` de la API. */
+export interface RevokeHeldInput {
+  token: string;
+}
+
+/** Esquema `RevokeHeldOut` de la API. */
+export interface RevokeHeldOut {
+  message: string;
+}
+
 /** Esquema `Roadmap` de la API. */
 export interface Roadmap {
   overdue: RoadmapMilestone[];
@@ -10405,6 +10847,7 @@ export interface Secret {
   path: string;
   line: number;
   tx?: number;
+  trunk?: string;
   hint?: string;
   agent?: string;
   human?: string;
@@ -10518,10 +10961,39 @@ export interface SecurityStateInput {
   spam?: boolean;
 }
 
+/** Esquema `Sent` de la API. */
+export interface Sent {
+  yours: number;
+  theirs: number;
+  done: number;
+  items: SentItem[];
+}
+
+/** Esquema `SentItem` de la API. */
+export interface SentItem {
+  org: string;
+  project: string;
+  kind: string;
+  number?: number;
+  title: string;
+  by: string;
+  turn: string;
+  summary: string;
+  updated_at: string;
+  url: string;
+}
+
 /** Esquema `ServerCheck` de la API. */
 export interface ServerCheck {
   command: string;
   duration_ms: number;
+}
+
+/** Esquema `Setting` de la API. */
+export interface Setting {
+  path: string;
+  added?: string[];
+  removed?: string[];
 }
 
 /** Esquema `SettingsCopy` de la API. */
@@ -10606,6 +11078,7 @@ export interface Shipment {
   removed: ShipChange[];
   restored: ShipChange[];
   text: string;
+  before: Notes;
 }
 
 /** Esquema `Shipped` de la API. */
@@ -10830,11 +11303,62 @@ export interface StallThresholds {
   defaults: boolean;
 }
 
+/** Esquema `Standing` de la API. */
+export interface Standing {
+  conduct_steps: StandingStep[];
+  conduct_note?: string;
+  sanctions: StandingSanction[];
+  org_block?: StandingOrgBlock | null;
+  url: string;
+}
+
+/** Esquema `StandingAppeal` de la API. */
+export interface StandingAppeal {
+  state: string;
+  text: string;
+  response?: string;
+  resolved_by?: string;
+}
+
+/** Esquema `StandingOrgBlock` de la API. */
+export interface StandingOrgBlock {
+  reason: string;
+  by?: string;
+  at: string;
+}
+
+/** Esquema `StandingSanction` de la API. */
+export interface StandingSanction {
+  step: string;
+  note?: string;
+  by?: string;
+  at: string;
+  expires_at?: string | null;
+  state: string;
+  lift_reason?: string;
+  can_appeal: boolean;
+  appeal?: StandingAppeal | null;
+}
+
+/** Esquema `StandingStep` de la API. */
+export interface StandingStep {
+  step: string;
+  label: string;
+}
+
 /** Esquema `Star` de la API. */
 export interface Star {
   project: string;
   starred: boolean;
   stars: number;
+}
+
+/** Esquema `StarredRef` de la API. */
+export interface StarredRef {
+  project: string;
+  description?: string;
+  stars: number;
+  url: string;
 }
 
 /** Esquema `Starter` de la API. */
@@ -12148,6 +12672,7 @@ export interface TrunkDetail {
   pending_to?: string;
   changes: TrunkChange[];
   truncated?: boolean;
+  last_release?: TrunkRelease | null;
 }
 
 /** Esquema `TrunkInput` de la API. */
@@ -12171,6 +12696,7 @@ export interface TrunkItem {
   origin?: Origin | null;
   ahead: number;
   behind: number;
+  ahead_unknown?: boolean;
   owner: string;
   owner_kind: string;
   keep: boolean;
@@ -12201,6 +12727,13 @@ export interface TrunkRed {
   suspects: number[];
   overlap?: string[];
   advice: string;
+}
+
+/** Esquema `TrunkRelease` de la API. */
+export interface TrunkRelease {
+  tag: string;
+  tx: number;
+  unreleased: number;
 }
 
 /** Esquema `TrunkRule` de la API. */
@@ -12315,6 +12848,7 @@ export interface UploadInfo {
   max_commits: number;
   leaves_out: boolean;
   new_projects_left?: number | null;
+  jig_agent?: boolean;
 }
 
 /** Esquema `Upstream` de la API. */
@@ -12648,6 +13182,7 @@ export interface ViewedFilesInput {
 /** Esquema `VisibilityInput` de la API. */
 export interface VisibilityInput {
   visibility: string;
+  allow_secrets?: string[];
 }
 
 /** Esquema `Visit` de la API. */
@@ -12695,6 +13230,7 @@ export interface Webhook {
   events: string[];
   labels: string[];
   paths: string[];
+  trunks: string[];
   active: boolean;
   paused: boolean;
   paused_at?: string | null;
@@ -12706,6 +13242,7 @@ export interface Webhook {
   secret?: string;
   web_url?: string;
   daily_report?: WebhookDaily | null;
+  last_delivery?: LastDelivery | null;
 }
 
 /** Esquema `WebhookDaily` de la API. */
@@ -12729,6 +13266,7 @@ export interface WebhookInput {
   events?: string[] | null;
   labels?: string[] | null;
   paths?: string[] | null;
+  trunks?: string[] | null;
   active?: boolean | null;
   body_template?: string | null;
   chat_id?: string | null;

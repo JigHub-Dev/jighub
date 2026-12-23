@@ -132,11 +132,24 @@ func (s *Service) SetProjectRoleExpiry(ctx context.Context, c Caller, p store.Pr
 			return conflict("El rol cambió mientras tanto. Recarga la página y vuelve a intentarlo.")
 		}
 		by := c.Actor.ID
+		was, err := q.GetProjectRoleChain(ctx, store.GetProjectRoleChainParams{Project: p.ID, Member: target.ID})
+		if err != nil {
+			return err
+		}
 		if err := giveRole(ctx, q, s.now(), p, target.ID, &by, &by, redated(until)); err != nil {
 			return err
 		}
+		detail := map[string]any{"usuario": target.Handle, "rol": role}
+		// Alargar la fecha contesta la petición de renovarlo.
+		if was.ExpiresAt.Valid && (until == nil || until.After(was.ExpiresAt.Time)) {
+			if asked, err := q.AcceptRenewalRequest(ctx, store.AcceptRenewalRequestParams{DecidedBy: &by, ProjectID: p.ID, UserID: target.ID, Role: string(role)}); err != nil {
+				return err
+			} else if asked > 0 {
+				detail["por_peticion"] = true
+			}
+		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectRoleExpiry, ResourceKind: "project", ResourceID: p.Slug, IP: c.IP,
-			Detail: withDate(map[string]any{"usuario": target.Handle, "rol": role}, until)}.By(c.Actor))
+			Detail: withDate(detail, until)}.By(c.Actor))
 	})
 	if err == nil {
 		s.NotifyRevokedRunners(ctx, runners, accessExpiredReason)

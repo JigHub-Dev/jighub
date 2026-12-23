@@ -9,6 +9,8 @@ import (
 	hoja "jighub/internal/roadmap"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // La hoja de ruta de un proyecto y la de una organización (docs/diseno/HOJA-DE-RUTA.md). La ve quien puede leer el proyecto;
@@ -22,20 +24,6 @@ func (s *Server) registerOrgHojaDeRuta(g *http.ServeMux) {
 	g.HandleFunc("GET /orgs/{org}/hoja-de-ruta", s.orgRoadmapPage)
 }
 
-// RoadmapVM es el dato de las dos páginas.
-type RoadmapVM struct {
-	Page
-	Road hoja.Roadmap
-	// Org dice que junta varios proyectos: cada fila nombra el suyo.
-	Org bool
-	// Base es la del proyecto; vacía en la de la organización.
-	Base string
-	// Slug es la organización, en la suya.
-	Slug string
-	// IssuesOff: el proyecto tiene los issues apagados y la hoja solo lleva versiones.
-	IssuesOff bool
-}
-
 func (s *Server) roadmapSource() hoja.Source {
 	src := hoja.Source{Milestones: s.issues}
 	if s.rels != nil {
@@ -44,9 +32,9 @@ func (s *Server) roadmapSource() hoja.Source {
 	return src
 }
 
-func (s *Server) roadmapPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) roadmapPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.dbPage(ctx, ref, u, "hoja-de-ruta", "Hoja de ruta", Crumb{Label: "Hoja de ruta"})
+	pg, err := s.dbPage(ctx, ref, u, "hoja-de-ruta", "Hoja de ruta", vbase.Crumb{Label: "Hoja de ruta"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -56,7 +44,7 @@ func (s *Server) roadmapPage(w http.ResponseWriter, r *http.Request, ref Project
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la hoja de ruta", err.Error())
 		return
 	}
-	s.render(w, r, http.StatusOK, roadmapView(RoadmapVM{Page: pg, Road: road, Base: ref.Base(), IssuesOff: secciones.Off(ref.Project, secciones.Issues)}))
+	s.render(w, r, http.StatusOK, vtrabajo.RoadmapView(vtrabajo.RoadmapVM{Page: pg, Road: road, Base: ref.Base(), IssuesOff: secciones.Off(ref.Project, secciones.Issues)}))
 }
 
 func (s *Server) orgRoadmapPage(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +68,7 @@ func (s *Server) orgRoadmapPage(w http.ResponseWriter, r *http.Request) {
 		if p.OrgID != org.ID || p.ArchivedAt.Valid || p.JigdDoubtMs != nil {
 			continue
 		}
-		refs = append(refs, hoja.Ref{Org: org.Slug, Project: p, Base: ProjectRef{Org: org, Project: p}.Base()})
+		refs = append(refs, hoja.Ref{Org: org.Slug, Project: p, Base: vbase.ProjectRef{Org: org, Project: p}.Base()})
 	}
 	// Sin nada que leer, a quien tampoco puede leer la organización le responde como lo que no existe.
 	if len(refs) == 0 && !s.authz.Can(ctx, actor, authz.OrgRead, authz.OrgRes(org.ID)) {
@@ -92,6 +80,6 @@ func (s *Server) orgRoadmapPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la hoja de ruta", err.Error())
 		return
 	}
-	pg := s.liteUser(w, r, up, "", "Hoja de ruta de "+org.Name, Crumb{Label: org.Name, Href: "/" + org.Slug}, Crumb{Label: "Hoja de ruta"})
-	s.render(w, r, http.StatusOK, roadmapView(RoadmapVM{Page: pg, Road: road, Org: true, Slug: org.Slug}))
+	pg := s.liteUser(w, r, up, "", "Hoja de ruta de "+org.Name, vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: "Hoja de ruta"})
+	s.render(w, r, http.StatusOK, vtrabajo.RoadmapView(vtrabajo.RoadmapVM{Page: pg, Road: road, Org: true, Slug: org.Slug}))
 }

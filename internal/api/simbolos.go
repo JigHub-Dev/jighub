@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/codesearch"
 	"jighub/internal/index"
+	"jighub/internal/mensaje"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
 	"jighub/internal/tope"
@@ -306,7 +307,7 @@ func symbolChange(c *symbols.Change) *symbolChangeJSON {
 	if c == nil {
 		return nil
 	}
-	return &symbolChangeJSON{Tx: c.Tx, Agent: c.Agent, Human: c.Human, Motive: c.Motive, At: c.At.UTC(), WholeFile: c.WholeFile}
+	return &symbolChangeJSON{Tx: c.Tx, Agent: c.Agent, Human: mensaje.SinCorreos(c.Human), Motive: mensaje.Titulo(c.Motive), At: c.At.UTC(), WholeFile: c.WholeFile}
 }
 
 func (a *API) symbolSearch(w http.ResponseWriter, r *http.Request, c caller) {

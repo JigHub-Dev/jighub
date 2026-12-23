@@ -23,6 +23,8 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // Importar issues desde un archivo CSV (docs/diseno/importar-issues-csv.md): subir, elegir columnas, ver la vista previa e
@@ -48,52 +50,17 @@ func init() {
 	})
 }
 
-// IssueCSVFormVM es el dato del formulario de subida.
-type IssueCSVFormVM struct {
-	Page
-	Base string // /org/proyecto/issues
-}
-
-// IssueCSVPreviewVM es el dato de la elección de columnas y la vista previa.
-type IssueCSVPreviewVM struct {
-	Page
-	Base    string
-	ID      string
-	File    *issueimport.CSVFile
-	Map     issueimport.CSVMapping
-	Preview issueimport.CSVPreview
-	Problem string // por qué no hay vista previa
-	// Types dice qué pasará con cada tipo del archivo en la organización del proyecto.
-	Types []CSVTypeFate
-	// People son los asignados del archivo, para emparejarlos; Refused, por qué no arrancó lo que se pidió.
-	People  []CSVPersonPick
-	Refused string
-}
-
-// CSVPersonPick es un asignado del archivo y lo que sale escrito en su campo: el handle del miembro que se llama igual, o lo
-// que ya había tecleado quien importa.
-type CSVPersonPick struct {
-	issueimport.CSVPerson
-	Handle string
-}
-
-// CSVTypeFate es un tipo del archivo: con qué tipo de aquí entra (vacío: no existe y esas filas entran sin tipo).
-type CSVTypeFate struct {
-	issueimport.CSVType
-	Here string
-}
-
-func (s *Server) issueCSVForm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) issueCSVForm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.importGate(w, r, ref, u) {
 		return
 	}
-	pg, err := s.issuePage0(r.Context(), ref, u, "Importar un CSV", Crumb{Label: "Importar", Href: ref.Base() + "/issues/importar"}, Crumb{Label: "CSV"})
+	pg, err := s.issuePage0(r.Context(), ref, u, "Importar un CSV", vbase.Crumb{Label: "Importar", Href: ref.Base() + "/issues/importar"}, vbase.Crumb{Label: "CSV"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	pg.FlashKind, pg.Flash = s.avisoTake(w, r)
-	s.render(w, r, http.StatusOK, issueCSVForm(IssueCSVFormVM{Page: pg, Base: ref.Base() + "/issues"}))
+	s.render(w, r, http.StatusOK, vtrabajo.IssueCSVForm(vtrabajo.IssueCSVFormVM{Page: pg, Base: ref.Base() + "/issues"}))
 }
 
 // csvMemory aparta lo que cuesta partir un archivo.
@@ -130,7 +97,7 @@ func readCSVPart(body io.Reader, boundary string) (name string, data []byte, err
 	return "", nil, errString("El formulario no trae un archivo.")
 }
 
-func (s *Server) issueCSVUpload(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) issueCSVUpload(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	noStore(w)
 	if s.refuseFull(w, r, &u) {
 		return
@@ -175,7 +142,7 @@ func (s *Server) issueCSVUpload(w http.ResponseWriter, r *http.Request, ref Proj
 }
 
 // keepCSV lee el archivo, lo comprueba y lo deja a la espera.
-func (s *Server) keepCSV(ctx context.Context, body io.Reader, boundary string, ref ProjectRef, u store.User) (string, error) {
+func (s *Server) keepCSV(ctx context.Context, body io.Reader, boundary string, ref vbase.ProjectRef, u store.User) (string, error) {
 	name, data, err := readCSVPart(body, boundary)
 	if err != nil {
 		return "", err
@@ -243,7 +210,7 @@ func csvQuery(m issueimport.CSVMapping) string {
 }
 
 // csvUploaded devuelve el archivo que subió u en este proyecto, o manda a subirlo otra vez.
-func (s *Server) csvUploaded(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) (*issueimport.CSVFile, bool) {
+func (s *Server) csvUploaded(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) (*issueimport.CSVFile, bool) {
 	file, ok := s.importManager().CSVUpload(r.PathValue("id"), ref.Project.ID, u.ID)
 	if !ok {
 		s.finish(w, r, ref.Base()+issueCSVPath, errString("Ese archivo ya no está: vuelve a subirlo."), "")
@@ -251,7 +218,7 @@ func (s *Server) csvUploaded(w http.ResponseWriter, r *http.Request, ref Project
 	return file, ok
 }
 
-func (s *Server) issueCSVPreview(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) issueCSVPreview(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.importGate(w, r, ref, u) {
 		return
 	}
@@ -268,14 +235,14 @@ func (s *Server) issueCSVPreview(w http.ResponseWriter, r *http.Request, ref Pro
 
 // renderCSVPreview pinta las columnas elegidas, los asignados y lo que pasaría. typed es lo ya tecleado al emparejar y
 // refused, por qué no arrancó.
-func (s *Server) renderCSVPreview(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, file *issueimport.CSVFile, mapping issueimport.CSVMapping, typed map[string]string, refused string) {
-	pg, err := s.issuePage0(r.Context(), ref, u, "Elegir columnas", Crumb{Label: "Importar", Href: ref.Base() + "/issues/importar"}, Crumb{Label: "CSV", Href: ref.Base() + issueCSVPath})
+func (s *Server) renderCSVPreview(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, file *issueimport.CSVFile, mapping issueimport.CSVMapping, typed map[string]string, refused string) {
+	pg, err := s.issuePage0(r.Context(), ref, u, "Elegir columnas", vbase.Crumb{Label: "Importar", Href: ref.Base() + "/issues/importar"}, vbase.Crumb{Label: "CSV", Href: ref.Base() + issueCSVPath})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	pg.FlashKind, pg.Flash = s.avisoTake(w, r)
-	vm := IssueCSVPreviewVM{Page: pg, Base: ref.Base() + "/issues", ID: file.ID, File: file, Map: mapping, Refused: refused}
+	vm := vtrabajo.IssueCSVPreviewVM{Page: pg, Base: ref.Base() + "/issues", ID: file.ID, File: file, Map: mapping, Refused: refused}
 	release, err := csvMemory(r.Context())
 	if err == nil {
 		vm.Preview, err = file.Preview(vm.Map, s.importManager().Now())
@@ -291,7 +258,7 @@ func (s *Server) renderCSVPreview(w http.ResponseWriter, r *http.Request, ref Pr
 			return
 		}
 		for _, t := range vm.Preview.Types {
-			fate := CSVTypeFate{CSVType: t}
+			fate := vtrabajo.CSVTypeFate{CSVType: t}
 			if here, ok := issues.MatchType(have, t.Name); ok {
 				fate.Here = here.Name
 			}
@@ -299,7 +266,7 @@ func (s *Server) renderCSVPreview(w http.ResponseWriter, r *http.Request, ref Pr
 		}
 	}
 	for _, person := range vm.Preview.People {
-		pick := CSVPersonPick{CSVPerson: person}
+		pick := vtrabajo.CSVPersonPick{CSVPerson: person}
 		if v, ok := typed[person.Name]; ok {
 			pick.Handle = v
 		} else {
@@ -318,10 +285,10 @@ func (s *Server) renderCSVPreview(w http.ResponseWriter, r *http.Request, ref Pr
 	if refused != "" {
 		status = http.StatusUnprocessableEntity
 	}
-	s.render(w, r, status, issueCSVPreview(vm))
+	s.render(w, r, status, vtrabajo.IssueCSVPreview(vm))
 }
 
-func (s *Server) issueCSVStart(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) issueCSVStart(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	noStore(w)
 	if s.refuseFull(w, r, &u) || !s.formOrFail(w, r) {
 		return

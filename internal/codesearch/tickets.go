@@ -39,6 +39,7 @@ type TicketFilter struct {
 	Draft                  string // "" | borrador | lista (solo propuestas)
 	Review                 string // "" | sin-revisar | cambios-pedidos | aprobada (solo propuestas)
 	Stale, Waiting         bool   // no entran limpias; se unen solas al pasar (solo propuestas)
+	Blocked                bool   // esperan a otra que no ha entrado (solo propuestas)
 	Kind, TypeName, Reason string // solo issues
 	Accepted               bool   // solo issues: los aceptados para contribuir
 	Author, AuthorKind     string
@@ -60,7 +61,7 @@ var ticketDates = map[string]string{
 
 // ParseTickets lee la consulta: la sintaxis de la lista de issues más `is:issue`, `is:propuesta`, `is:unida`, `is:borrador`,
 // `is:lista`, los de revisión de las propuestas (`is:cambios-pedidos`, `is:aprobada`, `is:sin-revisar`, `is:desactualizada`,
-// `is:esperando`), `is:aceptado` y las fechas. me es quien busca, para `yo`. La issues.Query que devuelve sirve para estrechar los proyectos con
+// `is:esperando`, `is:bloqueada`), `is:aceptado` y las fechas. me es quien busca, para `yo`. La issues.Query que devuelve sirve para estrechar los proyectos con
 // `org:` y `proyecto:` (issues.Scope). Los errores son *QueryError.
 func ParseTickets(raw, me string) (TicketFilter, issues.Query, error) {
 	f := TicketFilter{Issues: true, Proposals: true}
@@ -112,6 +113,8 @@ func ParseTickets(raw, me string) (TicketFilter, issues.Query, error) {
 				f.Stale, openOnly, onlyProposals = true, "is:"+low, true
 			case "esperando", "waiting", "auto-merge", "unir-cuando-pase":
 				f.Waiting, openOnly, onlyProposals = true, "is:"+low, true
+			case "bloqueada", "bloqueadas", "blocked":
+				f.Blocked, openOnly, onlyProposals = true, "is:"+low, true
 			case "abierta", "abiertas":
 				rest = append(rest, "is:open")
 			case "cerrada", "cerradas":
@@ -274,6 +277,8 @@ WHERE $3::boolean AND p.project_id = ANY($1::uuid[])
                     AND n.verdict <> 'comment' AND (n.created_at, n.id) > (v.created_at, v.id)))))
   AND (NOT $24::boolean OR EXISTS (SELECT 1 FROM proposal_checks k WHERE k.proposal_id = p.id AND k.rev = p.rev AND k.name = 'aplica' AND k.state = 'fail'))
   AND (NOT $25::boolean OR EXISTS (SELECT 1 FROM proposal_auto_merges am WHERE am.project_id = p.project_id AND am.proposal_id = p.id))
+  AND (NOT $27::boolean OR EXISTS (SELECT 1 FROM proposals x
+        WHERE x.project_id = p.project_id AND (x.number = ANY(p.depends_on) OR x.number = p.below_number) AND x.state <> 'merged'))
   AND (NOT $8::boolean OR NOT EXISTS (SELECT 1 FROM label_applications la
         WHERE la.project_id = p.project_id AND la.subject_kind = 'proposal' AND la.subject_key = (SELECT p.number::text)))
   AND (cardinality($7::text[]) = 0 OR NOT EXISTS (
@@ -322,7 +327,7 @@ func Tickets(ctx context.Context, db DB, projects []uuid.UUID, f TicketFilter, s
 	}
 	rows, err := db.Query(wall, ticketsSQL, projects, f.Issues, f.Proposals, f.State, f.Author, f.AuthorKind, append([]string{}, f.Labels...),
 		f.NoLabel, f.Text, when(f.Since), when(f.Until), when(f.UpdatedSince), when(f.UpdatedUntil), f.Draft, f.Kind, f.TypeName, f.Reason,
-		f.Assignee, f.AssigneeKind, f.Sort, limit, skip, f.Review, f.Stale, f.Waiting, f.Accepted)
+		f.Assignee, f.AssigneeKind, f.Sort, limit, skip, f.Review, f.Stale, f.Waiting, f.Accepted, f.Blocked)
 	if err != nil {
 		return failed(err)
 	}

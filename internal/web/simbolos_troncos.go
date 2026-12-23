@@ -17,9 +17,11 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/symbols"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
-func (s *Server) symbolsTrunkPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, name string) {
+func (s *Server) symbolsTrunkPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, name string) {
 	ctx := r.Context()
 	info, found, err := s.trunkInfo(ctx, ref.Project, name)
 	if err != nil {
@@ -47,27 +49,27 @@ func (s *Server) symbolsTrunkPage(w http.ResponseWriter, r *http.Request, ref Pr
 		}
 	}
 	ctx, ref = inTrunk(ctx, ref, name)
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Símbolos", Crumb{Label: "Símbolos"})
+	pg, err := s.projectPage(ctx, ref, u, "codigo", "Símbolos", vbase.Crumb{Label: "Símbolos"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
-	e := symEnv{ref: ref, tip: info.Tip, tx: tx, atTip: tx == info.Tip, links: codeLinks{Base: ref.Base(), Trunk: name, Tx: tx}}
+	e := symEnv{ref: ref, tip: info.Tip, tx: tx, atTip: tx == info.Tip, links: vbase.CodeLinks{Base: ref.Base(), Trunk: name, Tx: tx}}
 	text := strings.TrimPrefix(strings.TrimSpace(q.Get("q")), "#")
 	if utf8.RuneCountInString(text) > 100 {
 		text = string([]rune(text)[:100])
 	}
-	vm := SymbolsVM{Page: pg, Trunk: name, Base: ref.Base(), Q: text, Contains: q.Get("coincide") != "empieza", Tx: tx, Tip: e.tip, AtTip: e.atTip}
+	vm := vcodigo.SymbolsVM{Page: pg, Trunk: name, Base: ref.Base(), Q: text, Contains: q.Get("coincide") != "empieza", Tx: tx, Tip: e.tip, AtTip: e.atTip}
 	query := symbols.Query{Text: text, Contains: vm.Contains, Limit: symSearchLimit + 1}
 	kind, lang := q.Get("tipo"), q.Get("lenguaje")
 	for _, k := range symbols.Kinds {
-		vm.Kinds = append(vm.Kinds, SymOpt{Value: k, Label: symKindLabel(k), On: k == kind})
+		vm.Kinds = append(vm.Kinds, vcodigo.SymOpt{Value: k, Label: symKindLabel(k), On: k == kind})
 		if k == kind {
 			query.Kinds = []string{k}
 		}
 	}
 	for _, l := range symbols.Langs {
-		vm.Langs = append(vm.Langs, SymOpt{Value: l, Label: symbols.LangLabel(l), On: l == lang})
+		vm.Langs = append(vm.Langs, vcodigo.SymOpt{Value: l, Label: symbols.LangLabel(l), On: l == lang})
 		if l == lang {
 			query.Langs = []string{l}
 		}
@@ -111,23 +113,14 @@ func (s *Server) symbolsTrunkPage(w http.ResponseWriter, r *http.Request, ref Pr
 	if text != "" {
 		vm.Title = text + " · " + vm.Title
 	}
-	s.render(w, r, http.StatusOK, symbolsPageView(vm))
-}
-
-// symOutlineURL es de dónde pide el panel el esquema del archivo que se mira.
-func symOutlineURL(vm FileVM) string {
-	u := vm.Proj.Base() + "/simbolos/archivo/@" + strconv.FormatUint(vm.Ref.Tx, 10) + "/" + escPath(vm.Path)
-	if vm.L.Trunk != "" {
-		u += "?tronco=" + escQuery(vm.L.Trunk)
-	}
-	return u
+	s.render(w, r, http.StatusOK, vcodigo.SymbolsPageView(vm))
 }
 
 // symTrunkLinkBudget es lo que la vista de un archivo espera por el índice de su tronco: si no llega, sale sin enlaces.
 const symTrunkLinkBudget = 500 * time.Millisecond
 
 // linkTrunkSymbols es linkSymbols en otro tronco. Indexar gasta lecturas de jig y memoria compartida: solo con sesión.
-func (s *Server) linkTrunkSymbols(ctx context.Context, p store.Project, vm *FileVM, lines []string) []string {
+func (s *Server) linkTrunkSymbols(ctx context.Context, p store.Project, vm *vbase.FileVM, lines []string) []string {
 	names := highlight.NameTokens(lines)
 	if _, _, anon := tope.Who(ctx); anon || len(names) == 0 {
 		vm.Syms = !anon
@@ -136,7 +129,7 @@ func (s *Server) linkTrunkSymbols(ctx context.Context, p store.Project, vm *File
 	trunk := vm.L.Trunk
 	ictx, cancel := context.WithTimeout(ctx, 3*symTrunkLinkBudget)
 	defer cancel()
-	if vm.Kind == KindText {
+	if vm.Kind == vbase.KindText {
 		if f, err := s.symService().FileAt(ictx, p, trunk, vm.Path, vm.Ref.Tx, vm.Size); err == nil {
 			vm.Ambitos = scopeLines(f.Symbols)
 		}
@@ -152,13 +145,13 @@ func (s *Server) linkTrunkSymbols(ctx context.Context, p store.Project, vm *File
 		return lines
 	}
 	base := vm.L.Base
-	tail := "&tronco=" + escQuery(trunk) + "&en=" + escQuery(refSeg(trunk, vm.Ref.Tx))
-	out, _ := highlight.LinkNames(lines, known, func(name string) string { return base + "/simbolos?q=" + escQuery(name) + tail })
+	tail := "&tronco=" + vcodigo.EscQuery(trunk) + "&en=" + vcodigo.EscQuery(vbase.RefSeg(trunk, vm.Ref.Tx))
+	out, _ := highlight.LinkNames(lines, known, func(name string) string { return base + "/simbolos?q=" + vcodigo.EscQuery(name) + tail })
 	return out
 }
 
 // symTrunkPanel resuelve el `en` del panel («v1@12» o la punta) y su índice. Si algo falta responde y devuelve false.
-func (s *Server) symTrunkPanel(w http.ResponseWriter, r *http.Request, ref ProjectRef, name string) (context.Context, symEnv, *symbols.TrunkIndex, bool) {
+func (s *Server) symTrunkPanel(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, name string) (context.Context, symEnv, *symbols.TrunkIndex, bool) {
 	ctx := r.Context()
 	info, found, err := s.trunkInfo(ctx, ref.Project, name)
 	if err != nil {
@@ -181,7 +174,7 @@ func (s *Server) symTrunkPanel(w http.ResponseWriter, r *http.Request, ref Proje
 		}
 	}
 	ctx, ref = inTrunk(ctx, ref, name)
-	e := symEnv{ref: ref, tip: info.Tip, tx: tx, atTip: tx == info.Tip, links: codeLinks{Base: ref.Base(), Trunk: name, Tx: tx}}
+	e := symEnv{ref: ref, tip: info.Tip, tx: tx, atTip: tx == info.Tip, links: vbase.CodeLinks{Base: ref.Base(), Trunk: name, Tx: tx}}
 	budget := symEnsureBudget
 	if _, _, anon := tope.Who(ctx); anon {
 		budget = min(budget, codesearch.VisitorSearchTime)
@@ -202,7 +195,7 @@ func (s *Server) symTrunkPanel(w http.ResponseWriter, r *http.Request, ref Proje
 }
 
 // symbolsTrunkDefs es «Definiciones de X» en otro tronco.
-func (s *Server) symbolsTrunkDefs(w http.ResponseWriter, r *http.Request, ref ProjectRef, trunk string) {
+func (s *Server) symbolsTrunkDefs(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, trunk string) {
 	name := r.URL.Query().Get("nombre")
 	if !symbols.ValidName(name) {
 		s.fail(w, r, http.StatusBadRequest, "Ese nombre no es un identificador", "Los símbolos son nombres de programa: letras, dígitos y guion bajo.")
@@ -214,7 +207,7 @@ func (s *Server) symbolsTrunkDefs(w http.ResponseWriter, r *http.Request, ref Pr
 	}
 	here, _ := cleanPath(r.URL.Query().Get("desde"))
 	defs := ix.Defs(name, symMaxDefs+1)
-	vm := SymDefsVM{Name: name, Left: ix.Cover.Missing, At: e.tx, Base: ref.Base(), AtTip: e.atTip}
+	vm := vcodigo.SymDefsVM{Name: name, Left: ix.Cover.Missing, At: e.tx, Base: ref.Base(), AtTip: e.atTip}
 	if len(defs) > symMaxDefs {
 		vm.More, defs = true, defs[:symMaxDefs]
 	}
@@ -236,17 +229,17 @@ func (s *Server) symbolsTrunkDefs(w http.ResponseWriter, r *http.Request, ref Pr
 			vm.Rows[i].Why = e.why(c)
 		}
 	}
-	q := "nombre=" + escQuery(name) + "&en=" + escQuery(refSeg(trunk, e.tx))
+	q := "nombre=" + vcodigo.EscQuery(name) + "&en=" + vcodigo.EscQuery(vbase.RefSeg(trunk, e.tx))
 	if here != "" {
-		q += "&desde=" + escQuery(here)
+		q += "&desde=" + vcodigo.EscQuery(here)
 	}
 	vm.RefsURL = ref.Base() + "/simbolos/referencias?" + q
-	vm.SymURL = ref.Base() + "/simbolos?q=" + escQuery(name) + "&tronco=" + escQuery(trunk) + "&en=" + escQuery(refSeg(trunk, e.tx))
-	s.render(w, r, http.StatusOK, symDefsFragment(vm))
+	vm.SymURL = ref.Base() + "/simbolos?q=" + vcodigo.EscQuery(name) + "&tronco=" + vcodigo.EscQuery(trunk) + "&en=" + vcodigo.EscQuery(vbase.RefSeg(trunk, e.tx))
+	s.render(w, r, http.StatusOK, vcodigo.SymDefsFragment(vm))
 }
 
 // symbolsTrunkRefsPanel es «Referencias» del panel en otro tronco.
-func (s *Server) symbolsTrunkRefsPanel(w http.ResponseWriter, r *http.Request, ref ProjectRef, trunk string) {
+func (s *Server) symbolsTrunkRefsPanel(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, trunk string) {
 	name := r.URL.Query().Get("nombre")
 	if !symbols.ValidName(name) {
 		s.fail(w, r, http.StatusBadRequest, "Ese nombre no es un identificador", "Los símbolos son nombres de programa: letras, dígitos y guion bajo.")
@@ -256,11 +249,11 @@ func (s *Server) symbolsTrunkRefsPanel(w http.ResponseWriter, r *http.Request, r
 	if !ok {
 		return
 	}
-	s.render(w, r, http.StatusOK, symRefsFragment(s.symTrunkRefs(ctx, e, ix, name)))
+	s.render(w, r, http.StatusOK, vcodigo.SymRefsFragment(s.symTrunkRefs(ctx, e, ix, name)))
 }
 
 // symbolsTrunkOutline es el esquema de un archivo en otro tronco: se lee solo ese archivo.
-func (s *Server) symbolsTrunkOutline(w http.ResponseWriter, r *http.Request, ref ProjectRef, trunk, rel string, tx uint64, hasRef bool) {
+func (s *Server) symbolsTrunkOutline(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, trunk, rel string, tx uint64, hasRef bool) {
 	info, found, err := s.trunkInfo(r.Context(), ref.Project, trunk)
 	if err != nil {
 		s.jigdFail(w, r, err)
@@ -274,7 +267,7 @@ func (s *Server) symbolsTrunkOutline(w http.ResponseWriter, r *http.Request, ref
 		tx = info.Tip
 	}
 	ctx, ref := inTrunk(r.Context(), ref, trunk)
-	vm := SymOutlineVM{Path: rel, Lang: symbols.LangOf(rel)}
+	vm := vcodigo.SymOutlineVM{Path: rel, Lang: symbols.LangOf(rel)}
 	vm.Known = vm.Lang != ""
 	if vm.Known {
 		file, err := s.catMemo(ctx, ref.Project, tx, rel)
@@ -286,19 +279,19 @@ func (s *Server) symbolsTrunkOutline(w http.ResponseWriter, r *http.Request, ref
 			vm.Err = "No pudimos leer los símbolos de este archivo."
 		}
 		vm.Skip = syms.Skip
-		vm.Imports = s.outlineImports(ctx, ref.Project, codeLinks{Base: ref.Base(), Trunk: trunk, Tx: tx}, rel)
+		vm.Imports = s.outlineImports(ctx, ref.Project, vbase.CodeLinks{Base: ref.Base(), Trunk: trunk, Tx: tx}, rel)
 		for _, sy := range syms.Symbols {
-			vm.Rows = append(vm.Rows, SymOutlineRow{Name: sy.Name, Kind: sy.Kind, KindLabel: symKindLabel(sy.Kind), Line: sy.Line, Scope: sy.Scope, Sig: sy.Sig,
+			vm.Rows = append(vm.Rows, vcodigo.SymOutlineRow{Name: sy.Name, Kind: sy.Kind, KindLabel: symKindLabel(sy.Kind), Line: sy.Line, Scope: sy.Scope, Sig: sy.Sig,
 				CallsURL: symCallsURL(ref.Base(), trunk, tx, sy.Name, sy.Kind, rel, sy.Line)})
 		}
 	}
-	s.render(w, r, http.StatusOK, symOutlineFragment(vm))
+	s.render(w, r, http.StatusOK, vcodigo.SymOutlineFragment(vm))
 }
 
 // symTrunkRefs es symRefs en un tronco de versión: la ficha de cada cambio la da jig.
-func (s *Server) symTrunkRefs(ctx context.Context, e symEnv, ix *symbols.TrunkIndex, name string) SymRefsVM {
+func (s *Server) symTrunkRefs(ctx context.Context, e symEnv, ix *symbols.TrunkIndex, name string) vcodigo.SymRefsVM {
 	p := e.ref.Project
-	vm := SymRefsVM{Name: name, At: e.tx, TextURL: e.ref.Base() + "/buscar?modo=texto&pal=1&q=" + escQuery(name) + "&en=" + escQuery(refSeg(ix.Trunk, e.tx))}
+	vm := vcodigo.SymRefsVM{Name: name, At: e.tx, TextURL: e.ref.Base() + "/buscar?modo=texto&pal=1&q=" + vcodigo.EscQuery(name) + "&en=" + vcodigo.EscQuery(vbase.RefSeg(ix.Trunk, e.tx))}
 	svc := s.symService()
 	dctx, cancel := symDeadline(ctx)
 	defer cancel()
@@ -314,12 +307,12 @@ func (s *Server) symTrunkRefs(ctx context.Context, e symEnv, ix *symbols.TrunkIn
 	}
 	changes := svc.TrunkChanges(ctx, p, ix.Trunk, txs)
 	for _, f := range refs.Files {
-		fv := SymRefFileVM{Path: f.Path, Href: e.links.PermaFile(f.Path), Count: f.Count, More: f.More}
+		fv := vcodigo.SymRefFileVM{Path: f.Path, Href: e.links.PermaFile(f.Path), Count: f.Count, More: f.More}
 		if c, ok := changes[f.Tx]; ok {
 			fv.Why = e.why(c)
 		}
 		for _, o := range f.Lines {
-			fv.Occ = append(fv.Occ, SymOccVM{Line: o.Line, Text: o.Text, Href: fv.Href + "#L" + strconv.Itoa(o.Line), IsDef: o.IsDef})
+			fv.Occ = append(fv.Occ, vbase.SymOccVM{Line: o.Line, Text: o.Text, Href: fv.Href + "#L" + strconv.Itoa(o.Line), IsDef: o.IsDef})
 		}
 		vm.Files = append(vm.Files, fv)
 	}

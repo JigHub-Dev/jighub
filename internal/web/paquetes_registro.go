@@ -208,7 +208,7 @@ func badNPMPut(rest string, segs []string) error {
 
 // pkgFound es un paquete que quien pide puede leer.
 type pkgFound struct {
-	org store.Organization
+	Org store.Organization `json:"-"`
 	p   store.Project
 	pkg packages.Package
 }
@@ -218,21 +218,21 @@ type pkgFound struct {
 func (s *Server) visiblePackage(ctx context.Context, actor authz.Actor, orgSlug, format, name string) (pkgFound, error) {
 	var out pkgFound
 	var err error
-	if out.org, err = s.q.GetOrgBySlug(ctx, orgSlug); err != nil {
+	if out.Org, err = s.q.GetOrgBySlug(ctx, orgSlug); err != nil {
 		return out, packages.ErrNotFound
 	}
 	// Sin autorizar con SSO, lo que no se ve contesta lo mismo exista o no: se decide por la organización.
-	shut, err := s.authz.SSOShutsToken(ctx, actor, out.org.ID)
+	shut, err := s.authz.SSOShutsToken(ctx, actor, out.Org.ID)
 	if err != nil {
 		return out, err
 	}
 	missing := func(err error) error {
 		if shut && errors.Is(err, packages.ErrNotFound) {
-			return s.registrySSOError(out.org.Slug)
+			return s.registrySSOError(out.Org.Slug)
 		}
 		return err
 	}
-	if out.pkg, err = s.pkgs.Get(ctx, out.org.ID, format, name); err != nil {
+	if out.pkg, err = s.pkgs.Get(ctx, out.Org.ID, format, name); err != nil {
 		return out, missing(err)
 	}
 	if out.p, err = s.q.GetProjectByID(ctx, out.pkg.ProjectID); err != nil {
@@ -547,7 +547,7 @@ func (s *Server) packument(ctx context.Context, found pkgFound) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	full := "@" + found.org.Slug + "/" + found.pkg.Name
+	full := "@" + found.Org.Slug + "/" + found.pkg.Name
 	versions, times, tags := map[string]json.RawMessage{}, map[string]string{}, map[string]string{}
 	for _, v := range vs {
 		if !v.Retracted.IsZero() || v.File == nil {
@@ -556,10 +556,10 @@ func (s *Server) packument(ctx context.Context, found pkgFound) ([]byte, error) 
 		m := map[string]any{
 			"name": full, "version": v.Version, "_id": full + "@" + v.Version,
 			"dist": map[string]string{
-				"tarball": s.npmURL(found.org.Slug, found.pkg.Name) + "/-/" + url.PathEscape(v.File.Name),
+				"tarball": s.npmURL(found.Org.Slug, found.pkg.Name) + "/-/" + url.PathEscape(v.File.Name),
 				"shasum":  v.File.SHA1, "integrity": "sha512-" + v.File.SHA512,
 			},
-			"jighub": map[string]any{"project": found.org.Slug + "/" + found.p.Slug, "tx": v.Tx},
+			"jighub": map[string]any{"project": found.Org.Slug + "/" + found.p.Slug, "tx": v.Tx},
 		}
 		if !v.Trashed.IsZero() { // npm no la elige de nuevas si hay otra, y quien ya la usa la sigue instalando
 			m["deprecated"] = "Esta versión está en la papelera del proyecto."

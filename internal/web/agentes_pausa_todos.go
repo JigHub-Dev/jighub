@@ -35,23 +35,3 @@ func (s *Server) agentPauseAll(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	s.finish(w, r, back, err, msg+" La pausa se quita en la página de cada uno.")
 }
-
-// anyManaged dice si en la lista hay algún agente que quien mira gestiona y que siga activo.
-func anyManaged(rows []AgentRow) bool {
-	for _, a := range rows {
-		if a.Href != "" && !a.User.DisabledAt.Valid {
-			return true
-		}
-	}
-	return false
-}
-
-// anyStoppable dice si en la lista hay algún agente que quien mira gestiona y que todavía no esté frenado.
-func anyStoppable(rows []AgentRow) bool {
-	for _, a := range rows {
-		if a.Href != "" && !a.User.DisabledAt.Valid && !a.User.PausedAt.Valid {
-			return true
-		}
-	}
-	return false
-}

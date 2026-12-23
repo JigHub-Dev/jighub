@@ -4,12 +4,14 @@ package api
 // conducta, seguridad…), con dónde poner lo que falta. Sirve a un agente para saber qué añadir.
 
 import (
+	"context"
 	"net/http"
 	"time"
 
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/onboarding"
+	"jighub/internal/store"
 )
 
 type healthItemJSON struct {
@@ -43,6 +45,26 @@ func init() {
 		Desc:  "Qué tiene y qué le falta a un proyecto para quien llega: descripción, Léame, licencia, código de conducta, guía para contribuir, política de seguridad, soporte, plantillas, temas y discusiones. Lo heredado del proyecto `perfil` cuenta si quien llama puede leerlo. `add_at` es la ruta con la que se añade lo que falta y `template`, un texto de partida para ese archivo; el de la licencia solo sale si se elige una con `license`, con el nombre de la organización como titular. El resumen `met` de `total` solo lo recibe quien tiene `project.settings`."}
 }
 
+// standardsOf evalúa los estándares de comunidad de p para quien llama: lo que hereda de `perfil` cuenta si lo puede leer.
+func (a *API) standardsOf(ctx context.Context, c caller, com *community.Service, org store.Organization, p store.Project) ([]community.Standard, error) {
+	root, err := com.RootFiles(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	files, profile := a.communityFiles(ctx, c, org, p, root)
+	in := community.StandardInput{Description: p.Description, Files: files, Root: root, Topics: p.Topics, DiscussionsOn: p.DiscussionsOn}
+	if profile != nil {
+		in.ProfileName = org.Slug + "/" + profile.Slug
+		if in.ProfileRoot, err = com.RootFiles(ctx, profile.ID); err != nil {
+			return nil, err
+		}
+	}
+	if f, err := a.d.Q.GetProjectFacets(ctx, p.ID); err == nil {
+		in.License = f.License
+	}
+	return community.StandardsOf(in), nil
+}
+
 func (a *API) communityHealth(w http.ResponseWriter, r *http.Request, c caller) {
 	com, good := a.community(w)
 	if !good {
@@ -58,21 +80,12 @@ func (a *API) communityHealth(w http.ResponseWriter, r *http.Request, c caller) 
 		return
 	}
 	ctx := r.Context()
-	root, err := com.RootFiles(ctx, p.ID)
+	list, err := a.standardsOf(ctx, c, com, org, p)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los archivos del proyecto.")
 		return
 	}
-	files, profile := a.communityFiles(ctx, c, org, p, root)
-	in := community.StandardInput{Description: p.Description, Files: files, Root: root, Topics: p.Topics, DiscussionsOn: p.DiscussionsOn}
-	if profile != nil {
-		in.ProfileName = org.Slug + "/" + profile.Slug
-	}
-	if f, err := a.d.Q.GetProjectFacets(ctx, p.ID); err == nil {
-		in.License = f.License
-	}
 	out := communityHealthJSON{Standards: []healthItemJSON{}}
-	list := community.StandardsOf(in)
 	for _, s := range list {
 		item := healthItemJSON{Key: s.Key, Label: s.Label, Help: s.Help, Done: s.Done, Inherited: s.Inherited, Detail: s.Detail}
 		if !s.Done {

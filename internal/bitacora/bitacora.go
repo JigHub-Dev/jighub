@@ -30,6 +30,7 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 )
 
 // Los tipos de acción.
@@ -440,14 +441,11 @@ const events = `WITH ev AS (
 	UNION ALL
 	SELECT a.at, 'auditoria', x.id, a.org_id, a.id::text, a.action, CASE a.result WHEN 'ok' THEN '' ELSE a.result END, ''::text
 	FROM audit_events a
-	LEFT JOIN LATERAL (
-		SELECT pj.id FROM projects pj JOIN organizations o ON o.id = pj.org_id
-		WHERE pj.org_id = a.org_id AND (
-			(a.resource_kind = 'project' AND (pj.id::text = a.resource_id OR pj.slug = a.resource_id OR o.slug || '/' || pj.slug = a.resource_id))
-			OR (a.resource_kind <> 'project' AND (o.slug || '/' || pj.slug = split_part(split_part(a.resource_id, '#', 1), '@', 1)
-				OR pj.id::text = a.detail->>'project_id' OR pj.slug = a.detail->>'project' OR pj.slug = a.detail->>'proyecto')))
-		LIMIT 1) x ON true
-	WHERE a.actor_id = $3 AND a.at >= $4 AND a.at < $5 AND ($12::uuid IS NULL OR a.org_id = $12::uuid)
+	-- El proyecto es el de su identificador; las líneas sin él, solo si son de cuando el actual ya se llamaba así.
+	CROSS JOIN LATERAL (SELECT jighub_audit_proyecto_de(a.org_id, a.at, a.project_id, a.resource_kind, a.resource_id, a.detail) AS id OFFSET 0) d
+	LEFT JOIN projects x ON x.id = d.id
+	-- Ceñido a una organización, lo de un proyecto va con quien lo tiene hoy (la lista ya es solo lo suyo), también lo de antes de traspasarlo.
+	WHERE a.actor_id = $3 AND a.at >= $4 AND a.at < $5 AND ($12::uuid IS NULL OR a.org_id = $12::uuid OR x.id IS NOT NULL)
 	  -- De un proyecto, solo si se lee; lo que nombra un proyecto que ya no se encuentra no sale.
 	  AND CASE WHEN x.id IS NOT NULL THEN x.id = ANY($2::uuid[])
 	           WHEN a.resource_kind = 'project' THEN false
@@ -505,6 +503,7 @@ func (s *Service) Read(ctx context.Context, actor authz.Actor, handle string, f 
 	if _, err := pgx.ForEachRow(rows, []any{&at, &e.Kind, &project, &org, &e.Ref, &e.Title, &e.State, &e.Path}, func() error {
 		x := e
 		x.At, x.Org, x.Project, x.seq = at.Time.UTC(), "", "", ""
+		x.Title = tapado.Texto(x.Title) // lleva motivos y tareas
 		switch x.Kind {
 		case Audit:
 			x.seq, x.Ref = x.Ref, ""

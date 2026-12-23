@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/sobrecarga"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const (
@@ -27,63 +27,7 @@ const (
 	signalTTL   = 10 * time.Minute
 )
 
-// UnderVM es la página de lo que cambió debajo.
-type UnderVM struct {
-	Page
-	L     codeLinks
-	Since string // lo escrito en «desde»
-	Paths string // una ruta por línea
-	// Prop: la pregunta sale de esa propuesta (0: de lo escrito).
-	Prop      int
-	PropHref  string
-	PropTitle string
-	Under     *debajo.Under
-	Why       string // por qué no se pudo mirar
-	Pending   bool
-}
-
-func underHref(base string, since uint64, paths ...string) string {
-	q := url.Values{}
-	if since > 0 {
-		q.Set("desde", strconv.FormatUint(since, 10))
-	}
-	for _, p := range paths {
-		if p != "" {
-			q.Add("ruta", p)
-		}
-	}
-	if len(q) == 0 {
-		return base + "/debajo"
-	}
-	return base + "/debajo?" + q.Encode()
-}
-
 func underPropHref(base string, n int) string { return base + "/debajo?propuesta=" + strconv.Itoa(n) }
-
-// underDir es la ruta tal como se escribe en la página: una carpeta, con «/».
-func underDir(rel string, dir bool) string {
-	if rel != "" && dir {
-		return rel + "/"
-	}
-	return rel
-}
-
-// underTrigger: en la propuesta se pide al cargar; en la cola, al ver la fila.
-func underTrigger(short bool) string {
-	if short {
-		return "revealed"
-	}
-	return "load"
-}
-
-// underSlotURL es el trozo con la señal de la propuesta n.
-func underSlotURL(base string, n int, short bool) string {
-	u := base + "/propuestas/" + strconv.Itoa(n) + "/debajo"
-	if short {
-		u += "?corto=1"
-	}
-	return u
-}
 
 func webCleanPath(p string) (string, bool) {
 	rel, err := cleanPath(p)
@@ -96,7 +40,7 @@ func (s *Server) underLooker(p store.Project) debajo.Looker {
 	}}
 }
 
-func (s *Server) codeUnder(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) codeUnder(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	pg, err := s.projectPage(ctx, ref, u, "codigo", "Qué cambió debajo")
 	if err != nil {
@@ -105,9 +49,9 @@ func (s *Server) codeUnder(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	}
 	p := ref.Project
 	q := r.URL.Query()
-	vm := UnderVM{Page: pg, L: codeLinks{Base: ref.Base(), AtTip: true}, Since: strings.TrimSpace(q.Get("desde"))}
+	vm := vbase.UnderVM{Page: pg, L: vbase.CodeLinks{Base: ref.Base(), AtTip: true}, Since: strings.TrimSpace(q.Get("desde"))}
 	vm.Title = "Qué cambió debajo · " + p.Name
-	vm.Crumbs = append(vm.Crumbs, Crumb{Label: "qué cambió debajo"})
+	vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: "qué cambió debajo"})
 	var lines []string
 	for _, v := range q["ruta"] {
 		for _, line := range strings.Split(v, "\n") {
@@ -117,7 +61,7 @@ func (s *Server) codeUnder(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		}
 	}
 	vm.Paths = strings.Join(lines, "\n")
-	show := func() { s.render(w, r, http.StatusOK, underPageView(vm)) }
+	show := func() { s.render(w, r, http.StatusOK, vbase.UnderPageView(vm)) }
 	if pg.Status == nil {
 		vm.Why = "Este proyecto no tiene ahora tronco que mirar."
 		show()
@@ -179,7 +123,7 @@ func (s *Server) codeUnder(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		}
 	}
 	if watch.Since > tip {
-		s.fail(w, r, http.StatusBadRequest, "Ese @N todavía no existe", "La punta es "+at(tip)+".")
+		s.fail(w, r, http.StatusBadRequest, "Ese @N todavía no existe", "La punta es "+vbase.At(tip)+".")
 		return
 	}
 	if !s.ensurePaths(ctx, p, tip) {
@@ -209,7 +153,7 @@ func (s *Server) underSignal(ctx context.Context, p store.Project, pr proposals.
 	if err != nil || res.Tip <= pr.BaseTx {
 		return none, false
 	}
-	key := "debajo:" + jigKey(p) + ":" + pr.ID.String() + ":" + strconv.Itoa(pr.Rev) + ":" + strconv.FormatUint(res.Tip, 10)
+	key := "debajo:" + s.llave(ctx, p) + ":" + pr.ID.String() + ":" + strconv.Itoa(pr.Rev) + ":" + strconv.FormatUint(res.Tip, 10)
 	got, err := memo(s.cache, key, signalTTL, func() (debajo.Signal, error) {
 		watch, ok, err := s.props.UnderWatch(ctx, pr)
 		if err != nil || !ok || watch.Nothing() || watch.Since > res.Tip {
@@ -228,7 +172,7 @@ func (s *Server) underSignal(ctx context.Context, p store.Project, pr proposals.
 
 // propUnder es el trozo que piden la propuesta y «Me toca revisar» después de pintarse. Con ?corto=1, solo si hay cambios en
 // las mismas líneas.
-func (s *Server) propUnder(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) propUnder(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	n, ok := s.propNumber(r)
 	if !ok || u == nil { // los diffs no los provoca una visita anónima
 		w.WriteHeader(http.StatusNoContent)
@@ -245,45 +189,5 @@ func (s *Server) propUnder(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		w.WriteHeader(http.StatusOK) // vacío: quita el hueco
 		return
 	}
-	s.render(w, r, http.StatusOK, underSignalView(underPropHref(ref.Base(), n), sig, short))
-}
-
-// underVerdictText dice en una frase lo que entró.
-func underVerdictText(x debajo.Under) string {
-	since := at(x.Since)
-	switch x.Verdict {
-	case "clear":
-		return "No entró nada en lo que miras desde " + since + "."
-	case "other_lines":
-		return "Entraron cambios en esos archivos desde " + since + ", en otras líneas."
-	case "near_lines":
-		return "Entraron cambios pegados a esas líneas desde " + since + ": al unir suele chocar."
-	case "same_lines":
-		return "Entraron cambios en las mismas líneas desde " + since + "."
-	case "unknown":
-		return "No se pudo mirar todo lo que entró desde " + since + ": puede haber cambios en las mismas líneas."
-	}
-	return "Entraron cambios en lo que miras desde " + since + "."
-}
-
-// underLinesText marca un archivo según cuánto se acercó a las líneas miradas.
-func underLinesText(lines string) string {
-	switch lines {
-	case debajo.LinesSame:
-		return "mismas líneas"
-	case debajo.LinesNear:
-		return "líneas pegadas"
-	case debajo.LinesApart:
-		return "otras líneas"
-	case debajo.LinesUnknown:
-		return "líneas sin comprobar"
-	}
-	return ""
-}
-
-func underSignalText(sig debajo.Signal) string {
-	if sig.Lines > 0 {
-		return "Hay cambios debajo en las mismas líneas (" + plural(sig.Lines, "cambio", "cambios") + ")"
-	}
-	return "Cambió debajo desde que se propuso (" + plural(sig.Changes, "cambio", "cambios") + " en sus archivos)"
+	s.render(w, r, http.StatusOK, vbase.UnderSignalView(underPropHref(ref.Base(), n), sig, short))
 }

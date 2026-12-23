@@ -1,0 +1,255 @@
+package vcomunidad
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+func activityTabs(vm ActivityVM) []ui.TabItem {
+	mk := func(key, label string) ui.TabItem {
+		v := vm
+		v.Source = key
+		return ui.TabItem{Key: key, Label: label, Href: ActivityHref(v, "")}
+	}
+	return []ui.TabItem{mk("", "Todo"), mk("seguidos", "Seguidos"), mk("observados", "Observados")}
+}
+
+// activityKinds son las clases de renglón por las que se filtra: el valor es el de community.ActivityType.
+var activityKinds = []struct{ Value, Label string }{
+	{"trabajo", "Cambios"},
+	{"version", "Versiones"},
+	{"anuncio", "Anuncios"},
+	{"proyecto", "Proyectos nuevos"},
+	{"destaco", "Estrellas"},
+	{"hecho", "Fuera del código"},
+}
+
+// viaLabel dice por qué aparece un renglón cuando no es lo normal (lo seguido): lo observado, o ambas cosas.
+func viaLabel(via string) string {
+	switch via {
+	case "observados":
+		return "Observado"
+	case "ambos":
+		return "Seguido y observado"
+	}
+	return ""
+}
+
+templ ActivityPageT(vm ActivityVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Actividad</h1>
+					<p>Lo que hicieron las cuentas y organizaciones que sigues y los proyectos que observas, de los últimos { vbase.ItoaC(vm.Window) } días. Un renglón por tarea, no uno por land, y solo lo que puedes ver. En los proyectos de los que eres miembro sale también lo hecho fuera del código, como cambiar quién lo ve, archivarlo o encender su sitio.</p>
+					<p><a href="/actividad/para-ti">Proyectos para ti</a></p>
+					@vbase.ScreenHelp("actividad")
+				</div>
+			</header>
+			if vm.NFollow == 0 && vm.NWatch == 0 {
+				@ui.EmptyState("Todavía no sigues a nadie ni observas proyectos", "Sigue a una persona, a un agente o a una organización desde su perfil, u observa un proyecto desde su portada. Lo que hagan aparece aquí agrupado por tarea, y de lo que sigues llega además un resumen cada semana a Para mirar. Una estrella o un seguidor nuevo no avisan: solo suman al contador.", vbase.ExploreAction())
+			} else {
+				@ui.Tabs(activityTabs(vm), vm.Source)
+				<form class="actividad-filtros" method="get" action="/actividad">
+					if vm.Source != "" {
+						<input type="hidden" name="fuente" value={ vm.Source }/>
+					}
+					<label class="campo-fila">
+						<span>Cuenta</span>
+						<select name="quien">
+							<option value="">Todas las que sigo</option>
+							for _, a := range vm.Accounts {
+								<option value={ a.Handle } selected?={ a.Chosen }>{ a.Label }</option>
+							}
+						</select>
+					</label>
+					<label class="campo-fila">
+						<span>Quién lo hizo</span>
+						<select name="tipo">
+							<option value="">Personas y agentes</option>
+							<option value="persona" selected?={ vm.Kind == "persona" }>Solo personas</option>
+							<option value="agente" selected?={ vm.Kind == "agente" }>Solo agentes</option>
+						</select>
+					</label>
+					<label class="campo-fila">
+						<span>Qué</span>
+						<select name="que">
+							<option value="">Todo</option>
+							for _, o := range activityKinds {
+								<option value={ o.Value } selected?={ vm.Only == o.Value }>{ o.Label }</option>
+							}
+						</select>
+					</label>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Filtrar", Icon: "funnel", Type: "submit", Small: true})
+					if vm.Filtered {
+						<a class="actividad-quitar" href={ templ.SafeURL(ActivityHref(ActivityVM{Source: vm.Source}, "")) }>Quitar filtros</a>
+					}
+				</form>
+				if len(vm.Items) == 0 {
+					if vm.First != "" {
+						@ui.EmptyState("No hay nada más antiguo", "Esto es todo lo de los últimos "+vbase.ItoaC(vm.Window)+" días.", nil)
+					} else {
+						@ui.EmptyState("Sin actividad que mostrar", ActivityEmptyHelp(vm), nil)
+					}
+				} else {
+					<ul class="filas actividad" role="list" aria-label="Actividad">
+						for _, it := range vm.Items {
+							@activityRow(it)
+						}
+					</ul>
+				}
+				if vm.Next != "" || vm.First != "" {
+					<nav class="mas-viejos actividad-paginas" aria-label="Páginas">
+						if vm.First != "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Lo más reciente", Href: vm.First, Icon: "arrow-left"})
+						}
+						if vm.Next != "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Más antiguas", Href: vm.Next, Icon: "arrow-right"})
+						}
+					</nav>
+				}
+			}
+		</div>
+	}
+}
+
+func ActivityEmptyHelp(vm ActivityVM) string {
+	switch {
+	case vm.Only != "":
+		return "No hay nada de esa clase en los últimos 60 días en lo que sigues u observas. Quita los filtros para ver el resto."
+	case vm.Filtered && vm.Who == "":
+		return "Nadie de ese tipo hizo nada en los últimos 60 días en lo que sigues u observas. Quita los filtros para ver el resto."
+	case vm.Filtered:
+		return "Esa cuenta no hizo nada en los últimos 60 días en proyectos que puedas ver. Quita los filtros para ver el resto."
+	case vm.Source == "observados":
+		return "Los proyectos que observas no tuvieron actividad en los últimos 60 días. Observa otros desde su portada."
+	case vm.Source == "seguidos":
+		return "Las cuentas y organizaciones que sigues no hicieron nada en los últimos 60 días en proyectos que puedas ver."
+	}
+	return "Nada de lo que sigues u observas se movió en los últimos 60 días en proyectos que puedas ver."
+}
+
+templ viaTag(via string) {
+	if viaLabel(via) != "" {
+		<span class="mut">{ viaLabel(via) }</span>
+	}
+}
+
+templ activityRow(it ActivityItemVM) {
+	<li class="fila trabajo actividad-fila">
+		switch it.Kind {
+			case "trabajo":
+				<div class="fila-id">
+					<div>
+						<b>
+							if it.Task != "" {
+								{ it.Task }
+							} else {
+								<span class="mut">Sin tarea</span>
+							}
+						</b>
+						<small><a href={ templ.SafeURL(it.Href) }>{ it.Project }</a> · { it.Motive }</small>
+					</div>
+				</div>
+				<div class="fila-datos">
+					<span>{ vbase.CountLabel(it.Lands, "land", "lands") }</span>
+					if it.Reverted > 0 {
+						@ui.PillIcon("aviso", "undo-2", vbase.CountLabel(it.Reverted, "revertido", "revertidos"))
+					}
+					if len(it.Agents) == 1 {
+						<span class="mono">{ it.Agents[0] }</span>
+					} else if len(it.Agents) > 1 {
+						<span>{ vbase.CountLabel(len(it.Agents), "agente", "agentes") }</span>
+					}
+					@viaTag(it.Via)
+					<a href={ templ.SafeURL(it.TxHref) }>@ui.TimeEl(it.At)</a>
+				</div>
+			case "proyecto":
+				<div class="fila-id">
+					@ui.Icon("folders")
+					<div>
+						<b>Proyecto nuevo: <a href={ templ.SafeURL(it.Href) }>{ it.Project }</a></b>
+						if it.Topic != "" {
+							<small>Del tema <a href={ templ.SafeURL("/?tema=" + it.Topic) }>{ it.Topic }</a>, que sigues</small>
+						}
+						if it.Who != "" {
+							<small>Lo creó <a href={ templ.SafeURL("/u/" + it.Who) }>{ "@" + it.Who }</a>, a quien sigues</small>
+						}
+						if it.Desc != "" {
+							<small>{ it.Desc }</small>
+						}
+					</div>
+				</div>
+				<div class="fila-datos">
+					@viaTag(it.Via)
+					@ui.TimeEl(it.At)
+				</div>
+			case "anuncio":
+				<div class="fila-id">
+					@ui.Icon("messages-square")
+					<div>
+						<b>Anuncio: <a href={ templ.SafeURL(it.Href) }>{ it.Title }</a></b>
+						<small class="mono">{ it.Project }</small>
+					</div>
+				</div>
+				<div class="fila-datos">
+					@viaTag(it.Via)
+					@ui.TimeEl(it.At)
+				</div>
+			case "version":
+				<div class="fila-id">
+					@ui.Icon("tag")
+					<div>
+						<b>Versión <a href={ templ.SafeURL(it.Href + "/versiones/" + it.Tag) }>{ it.Tag }</a></b>
+						<small><a href={ templ.SafeURL(it.Href) }>{ it.Project }</a> · { it.Title }</small>
+					</div>
+				</div>
+				<div class="fila-datos">
+					if it.Pre {
+						<span class="mut">Preliminar</span>
+					}
+					@viaTag(it.Via)
+					@ui.TimeEl(it.At)
+				</div>
+			case "destaco":
+				<div class="fila-id">
+					@ui.Icon("star")
+					<div>
+						<b><a href={ templ.SafeURL("/u/" + it.Who) }>{ it.WhoName }</a> destacó <a href={ templ.SafeURL(it.Href) }>{ it.Project }</a></b>
+						if it.Desc != "" {
+							<small>{ it.Desc }</small>
+						}
+					</div>
+				</div>
+				<div class="fila-datos">
+					@viaTag(it.Via)
+					@ui.TimeEl(it.At)
+				</div>
+			case "hecho":
+				<div class="fila-id">
+					@ui.Icon("activity")
+					<div>
+						<b>{ it.Fact.Title }</b>
+						<small><a href={ templ.SafeURL(it.Href) }>{ it.Project }</a></small>
+					</div>
+				</div>
+				<div class="fila-datos">
+					@vbase.FactWho(it.Fact)
+					@viaTag(it.Via)
+					@ui.TimeEl(it.At)
+				</div>
+			case "estrellas":
+				<div class="fila-id">
+					@ui.Icon("star")
+					<div>
+						<b>{ vbase.CountLabel(it.Stars, "estrella nueva", "estrellas nuevas") } en <a href={ templ.SafeURL(it.Href) }>{ it.Project }</a></b>
+						<small>Solo la cuenta: una estrella no avisa a nadie.</small>
+					</div>
+				</div>
+				<div class="fila-datos">
+					@viaTag(it.Via)
+					@ui.TimeEl(it.At)
+				</div>
+		}
+	</li>
+}

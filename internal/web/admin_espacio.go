@@ -10,6 +10,7 @@ import (
 	"jighub/internal/espacio"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
 )
 
 func init() {
@@ -19,25 +20,13 @@ func init() {
 	})
 }
 
-// AdminStorageVM es la página. Confirm no vacío: se está confirmando ese cambio.
-type AdminStorageVM struct {
-	Page
-	Handle             string
-	Used, Base, Limit  string
-	Granted, Unlimited bool
-	Error              string
-	Value              string // lo escrito, en GB
-	Confirm            string // la frase del cambio que se va a hacer
-	ConfirmGB          string // "0": volver al de la instalación
-}
-
-func (s *Server) adminStorageVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) (AdminStorageVM, store.User, int64, int64, bool) {
+func (s *Server) adminStorageVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) (vadmin.AdminStorageVM, store.User, int64, int64, bool) {
 	who, base, grant, err := s.accounts.AdminStorageLimit(r.Context(), c, r.PathValue("handle"))
 	if err != nil {
 		s.adminFail(w, r, err)
-		return AdminStorageVM{}, who, 0, 0, false
+		return vadmin.AdminStorageVM{}, who, 0, 0, false
 	}
-	vm := AdminStorageVM{Page: s.adminPage(w, r, u, "Espacio de @"+who.Handle, "Espacio"), Handle: who.Handle,
+	vm := vadmin.AdminStorageVM{Page: s.adminPage(w, r, u, "Espacio de @"+who.Handle, "Espacio"), Handle: who.Handle,
 		Base: quota.Size(base << 20), Limit: quota.Size(max(grant, base) << 20), Granted: grant > 0, Unlimited: base <= 0}
 	ov, err := s.space.Overview(r.Context(), espacio.Person(who.ID))
 	if err != nil {
@@ -54,7 +43,7 @@ func (s *Server) adminStorage(w http.ResponseWriter, r *http.Request, u store.Us
 	if !ok {
 		return
 	}
-	s.render(w, r, http.StatusOK, adminStoragePage(vm))
+	s.render(w, r, http.StatusOK, vadmin.AdminStoragePage(vm))
 }
 
 func (s *Server) adminStorageSet(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -69,13 +58,13 @@ func (s *Server) adminStorageSet(w http.ResponseWriter, r *http.Request, u store
 	gb, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || gb < 0 || gb > accounts.MaxStorageLimitMB>>10 {
 		vm.Value, vm.Error = raw, "Escribe el tope en GB, un número entero."
-		s.render(w, r, http.StatusUnprocessableEntity, adminStoragePage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vadmin.AdminStoragePage(vm))
 		return
 	}
 	mb := gb << 10
 	if err := accounts.CheckStorageLimit(base, grant, mb); err != nil {
 		vm.Value, vm.Error = raw, err.Error()
-		s.render(w, r, http.StatusUnprocessableEntity, adminStoragePage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vadmin.AdminStoragePage(vm))
 		return
 	}
 	if formVal(r, "confirmar") != "si" {
@@ -85,7 +74,7 @@ func (s *Server) adminStorageSet(w http.ResponseWriter, r *http.Request, u store
 			to = base
 		}
 		vm.Confirm = "@" + who.Handle + " pasa de un tope de " + vm.Limit + " a " + quota.Size(to<<20) + ". Ahora ocupa " + vm.Used + "."
-		s.render(w, r, http.StatusOK, adminStoragePage(vm))
+		s.render(w, r, http.StatusOK, vadmin.AdminStoragePage(vm))
 		return
 	}
 	done := "Tope de @" + who.Handle + " cambiado."

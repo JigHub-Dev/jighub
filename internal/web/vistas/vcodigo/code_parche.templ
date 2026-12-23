@@ -1,0 +1,132 @@
+package vcodigo
+
+import (
+	"slices"
+	"strconv"
+
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// «Aplicar un parche» (code_parche.go). Las rutas y las líneas son texto ajeno: van siempre escapadas.
+templ PatchPage(vm PatchVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-edicion" hx-boost="false">
+			<header class="pagina-cab">
+				<div>
+					<h1>Aplicar un parche</h1>
+					<p>
+						if vm.Direct {
+							Un diff unificado, como el de git diff. Primero ves qué cambiaría; después entra al tronco como un solo cambio o queda como propuesta.
+						} else {
+							Un diff unificado, como el de git diff. Primero ves qué cambiaría; aquí no entras directo al tronco, así que queda como propuesta.
+						}
+					</p>
+				</div>
+			</header>
+			if vm.Alert != "" {
+				<div class="prop-alerta" role="alert">
+					<p>{ vm.Alert }</p>
+					if len(vm.Problems) > 0 {
+						<ul>
+							for _, p := range vm.Problems {
+								<li class="mono">{ p }</li>
+							}
+						</ul>
+					}
+				</div>
+			}
+			if vm.Previewed {
+				@ZoneNoteView(vm.Zone)
+				@ZoneUnsureView(vm.ZoneUnsure)
+				<p>
+					{ vbase.Plural(len(vm.Files), "archivo", "archivos") } sobre <span class="mono">{ vbase.At(vm.Base) }</span>. Todavía no se escribió nada.
+				</p>
+				for _, f := range vm.Files {
+					<section class="caja">
+						<header class="caja-cab">
+							<h2 class="mono">{ f.Label() }</h2>
+							<span>
+								{ f.Verb() }
+								<span class="ed-mas">+{ vbase.CifraEs(f.Added) }</span>
+								<span class="ed-menos">−{ vbase.CifraEs(f.Removed) }</span>
+							</span>
+						</header>
+						if len(f.Diff) > 0 {
+							@vbase.DiffView(f.Diff, "Cambios de "+f.Path)
+						}
+						if f.Omitted {
+							<p class="ed-vacio">El diff no cabe en esta página.</p>
+						}
+						if f.Hidden > 0 {
+							<p class="ed-vacio">Y { vbase.Plural(f.Hidden, "línea más", "líneas más") } que no caben aquí.</p>
+						}
+					</section>
+				}
+			}
+			<form method="post" action={ templ.SafeURL(vm.Action) } enctype="multipart/form-data">
+				if vm.Packed != "" {
+					<input type="hidden" name="parche64" value={ vm.Packed }/>
+					<p><a href={ templ.SafeURL(vm.Action) }>Empezar con otro parche</a></p>
+				} else {
+					<div class="campo">
+						<label for="pa-archivo">Archivo del parche</label>
+						<input class="entrada" id="pa-archivo" type="file" name="archivo" accept=".patch,.diff,text/x-diff,text/x-patch,text/plain"/>
+					</div>
+					<div class="campo">
+						<label for="pa-texto">O pégalo aquí</label>
+						<textarea class="entrada mono ed-texto" id="pa-texto" name="parche" rows="14" spellcheck="false" autocapitalize="off">{ vm.Text }</textarea>
+						<p class="campo-ayuda">Hasta 4 MiB. Si el parche viene de un archivo con saltos CRLF, súbelo en vez de pegarlo.</p>
+					</div>
+				}
+				if len(vm.Secrets) > 0 {
+					<div class="campo">
+						<p>Estos archivos parecen guardar claves. Márcalos solo si de verdad deben entrar.</p>
+						for _, p := range vm.Secrets {
+							<label><input type="checkbox" name="secreto" value={ p } checked?={ slices.Contains(vm.Allowed, p) }/> <span class="mono">{ p }</span></label>
+						}
+					</div>
+				}
+				for _, p := range vm.Allowed {
+					if !slices.Contains(vm.Secrets, p) {
+						<input type="hidden" name="secreto" value={ p }/>
+					}
+				}
+				if vm.Previewed {
+					<fieldset class="ed-guardar">
+						<legend>Aplicar el parche</legend>
+						<input type="hidden" name="base" value={ strconv.FormatUint(vm.Base, 10) }/>
+						<div class="campo">
+							<label for="pa-motivo">
+								if vm.Direct {
+									Motivo del cambio
+								} else {
+									Título de la propuesta
+								}
+							</label>
+							<input class="entrada" id="pa-motivo" type="text" name="motivo" value={ vm.Motive } required maxlength="200" autocomplete="off" placeholder="Qué cambia y por qué, en una frase"/>
+						</div>
+						<div class="campo">
+							<label for="pa-notas">Notas <span class="opcional">(opcional, markdown)</span></label>
+							<textarea class="entrada" id="pa-notas" name="notas" rows="3" maxlength="20000">{ vm.Notes }</textarea>
+						</div>
+						<div class="form-acciones">
+							if vm.Direct {
+								<button class="btn btn-primario" type="submit" name="accion" value="aplicar">Aplicar en el tronco</button>
+								<button class="btn" type="submit" name="accion" value="proponer">Proponer para revisión</button>
+							} else {
+								<button class="btn btn-primario" type="submit" name="accion" value="proponer">Proponer el cambio</button>
+							}
+						</div>
+					</fieldset>
+				} else {
+					<input type="hidden" name="motivo" value={ vm.Motive }/>
+					<input type="hidden" name="notas" value={ vm.Notes }/>
+					<div class="form-acciones">
+						<button class="btn btn-primario" type="submit" name="accion" value="ver">Ver qué cambia</button>
+					</div>
+				}
+			</form>
+		</div>
+	}
+}

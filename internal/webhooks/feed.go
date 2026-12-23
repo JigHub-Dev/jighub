@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"jighub/internal/hechos"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/web/ui"
 )
 
 // Los eventos que se recogen con GET …/projects/{o}/{p}/events (para quien no puede recibir un webhook: un bot en la máquina de
@@ -26,20 +28,22 @@ import (
 
 // feedTypes son los tipos que el Bridge anota; su clase en `events` es el propio nombre del tipo.
 var feedTypes = []string{VerifyGreen, VerifyRed, IssueOpened, IssueClosed, IssueReopened, CommentCreated, CommentEdited, CommentDeleted,
-	DiscussionCreated, DiscussionAnswered, DiscussionClosed, DiscussionReopened,
+	DiscussionCreated, DiscussionAnswered, DiscussionUnanswered, DiscussionClosed, DiscussionReopened,
 	ConversationLocked, ConversationUnlocked, InteractionLimited, InteractionLifted,
 	ContributorNew,
 	ReviewRequested, ReviewRequestRemoved, ReviewSubmitted, ReviewDismissed, ConcernResolved,
 	AssigneeAdded, AssigneeRemoved, LabelAdded, LabelRemoved,
 	PackagePublished, PackageRetracted,
 	FreezeCreated, FreezeEnded, FreezePassRequested, FreezePassDecided, ReleaseWithdrawn, ReleaseRestored, ReleaseEdited,
+	TrunkCreated, TrunkClosed, TrunkLand, TrunkGreen, TrunkRed, MarkerCreated, MarkerMoved, MarkerDeleted,
 	IssueTransferred, MilestoneClosed, MilestoneReopened, PlanCreated, PlanCompleted,
 	ProposalOpened, ProposalUpdated, ProposalMerged, ProposalClosed, ProposalReopened, ProposalAutoMergeCanceled, ReleasePublished, CheckReported, Deployment, EnvironmentLocked, EnvironmentUnlocked}
 
 // swarmFeed es lo del enjambre que anota el Bridge: solo lo recogen los miembros. Un orquestador que no puede recibir un webhook
-// lo aguarda con ?wait= en vez de mirar la cola una y otra vez.
+// lo aguarda con ?wait= en vez de mirar la cola una y otra vez. Con él van las integraciones que se pararon solas (pausas.go).
 var swarmFeed = []string{QueueAdded, QueueExhausted, QueueTaken, QueueReleased, QueueRelayed, QueueFailed, QueueRemoved, QueueUnmatched, QueueCapped,
-	QueueDrained, AgentStopped, AgentResumed, AgentContained, AgentStuck, QuestionAsked, QuestionAnswered, TaskFinished, TaskHeld}
+	QueueDrained, AgentStopped, AgentResumed, AgentContained, AgentStuck, QuestionAsked, QuestionAnswered, TaskFinished, TaskHeld,
+	WebhookPaused, PushMirrorPaused}
 
 // hubKinds son las clases del Hub que tienen un tipo público (TypeOfHubKind).
 var hubKinds = []notify.Kind{notify.KindLand, notify.KindIncident, notify.KindIncidentClosed, notify.KindRevert, notify.KindConcern, notify.KindApproval, notify.KindDecision, notify.KindHistory,
@@ -124,6 +128,13 @@ func feedData(typ string, d map[string]any) map[string]any {
 			}
 		}
 	}
+	if typ == TrunkCreated || typ == TrunkClosed { // nombres de troncos; el motivo es texto y se pide por el tronco
+		for _, k := range []string{"origin", "grafted_to"} {
+			if v, ok := d[k]; ok {
+				out[k] = v
+			}
+		}
+	}
 	if typ == MilestoneClosed || typ == MilestoneReopened {
 		if v, ok := d["id"]; ok {
 			out["id"] = v
@@ -141,6 +152,28 @@ func feedData(typ string, d map[string]any) map[string]any {
 	return out
 }
 
+// trunkFields son los campos de un incidente o de una reversión de un tronco que no es el principal (data["trunk"]): el
+// tronco, el enlace a ese tronco y el identificador sin el nombre del tronco. nil en el principal y en lo demás.
+func trunkFields(kind notify.Kind, subject string, data map[string]any, base string) map[string]any {
+	trunk, _ := data["trunk"].(string)
+	if trunk == "" {
+		return nil
+	}
+	switch kind {
+	case notify.KindIncident, notify.KindIncidentClosed:
+		id := strings.TrimSuffix(subject, " en "+trunk)
+		return map[string]any{"trunk": trunk, "id": id,
+			"url": base + "/troncos?tronco=" + url.QueryEscape(trunk) + "#incidente-" + strings.TrimPrefix(id, "incidente ")}
+	case notify.KindRevert:
+		n, _ := data["revert_tx"].(float64)
+		if n <= 0 {
+			return nil
+		}
+		return map[string]any{"trunk": trunk, "revert_tx": uint64(n), "url": ui.TrunkChangeHref(base, trunk, uint64(n))}
+	}
+	return nil
+}
+
 // CompleteHubData añade a los datos de un evento del Hub lo que su webhook trae y allí no está con ese nombre: sin eso, quien
 // recoge eventos no sabe de qué incidente, aprobación o reversión se habla ni dónde mirarlo. subject es el asunto del evento y
 // base, la dirección del proyecto. No quita nada de lo que había.
@@ -153,6 +186,9 @@ func CompleteHubData(kind, subject string, tx *int64, data map[string]any, base 
 		if _, has := data[k]; !has {
 			data[k] = v
 		}
+	}
+	for k, v := range trunkFields(notify.Kind(kind), subject, data, base) {
+		data[k] = v
 	}
 	switch notify.Kind(kind) {
 	case notify.KindLand, notify.KindConcern:

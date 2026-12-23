@@ -13,7 +13,8 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
-	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // Issues entre proyectos: `/issues` busca en todos los proyectos que la persona puede leer (authz.VisibleProjects); un anónimo ve
@@ -42,30 +43,12 @@ var globalTabs = []globalTab{
 	{Key: "todos", Label: "Todos", Q: "is:open"},
 }
 
-// GlobalTabVM es una pestaña ya resuelta.
-type GlobalTabVM struct {
-	Key, Label, Href, Count string
-}
-
-// IssueGlobalVM es el dato de `/issues`. Reutiliza IssueListVM para el orden, los estados y la paginación.
-type IssueGlobalVM struct {
-	IssueListVM
-	Tabs      []GlobalTabVM
-	Active    string
-	Projects  map[uuid.UUID]ProjectRef
-	NeedLogin bool          // la búsqueda usa `yo` y quien mira no ha entrado
-	NoProject bool          // no puede leer ningún proyecto
-	Views     []issues.View // sus búsquedas guardadas (vistas_globales.go)
-	More      bool          // hay otra tanda detrás de esta
-	CountsURL string        // de dónde pide la página los recuentos; vacía si ya vienen puestos
-}
-
 // globalTabList son las pestañas de quien mira, todavía sin número.
-func globalTabList(u *store.User) []GlobalTabVM {
-	out := make([]GlobalTabVM, 0, len(globalTabs))
+func globalTabList(u *store.User) []vbase.GlobalTabVM {
+	out := make([]vbase.GlobalTabVM, 0, len(globalTabs))
 	for _, t := range globalTabs {
 		if !t.Login || u != nil {
-			out = append(out, GlobalTabVM{Key: t.Key, Label: t.Label, Href: issuesHref("/issues", t.Q)})
+			out = append(out, vbase.GlobalTabVM{Key: t.Key, Label: t.Label, Href: vbase.IssuesHref("/issues", t.Q)})
 		}
 	}
 	return out
@@ -105,14 +88,14 @@ func (s *Server) issuesGlobal(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus proyectos", err.Error())
 		return
 	}
-	refs := map[uuid.UUID]ProjectRef{}
+	refs := map[uuid.UUID]vbase.ProjectRef{}
 	cps := make([]conv.Project, 0, len(visible))
 	for _, p := range visible {
 		org, ok := orgs[p.OrgID]
 		if !ok {
 			continue
 		}
-		ref := ProjectRef{Org: org, Project: p}
+		ref := vbase.ProjectRef{Org: org, Project: p}
 		refs[p.ID] = ref
 		cps = append(cps, convProject(ref))
 	}
@@ -134,8 +117,8 @@ func (s *Server) issuesGlobal(w http.ResponseWriter, r *http.Request) {
 		s.issuesGlobalCounts(w, r, u, cps, q)
 		return
 	}
-	vm := IssueGlobalVM{Projects: refs, Active: tabKey(q), Tabs: globalTabList(u)}
-	vm.IssueListVM = IssueListVM{Page: s.liteUser(w, r, u, "mis-issues", "Issues", Crumb{Label: "Issues"}), Q: q, QText: q.String(), Base: "/issues"}
+	vm := vbase.IssueGlobalVM{Projects: refs, Active: tabKey(q), Tabs: globalTabList(u)}
+	vm.IssueListVM = vbase.IssueListVM{Page: s.liteUser(w, r, u, "mis-issues", "Issues", vbase.Crumb{Label: "Issues"}), Q: q, QText: q.String(), Base: "/issues"}
 	vm.NoProject = len(cps) == 0
 	if q.TooBig {
 		vm.Page.Flash, vm.Page.FlashKind = issues.ErrFilterTerms.Error(), "error"
@@ -169,7 +152,7 @@ func (s *Server) issuesGlobal(w http.ResponseWriter, r *http.Request) {
 	if kind, text := s.takeFlash(w, r); text != "" && !q.TooBig {
 		vm.Page.Flash, vm.Page.FlashKind = text, kind
 	}
-	s.render(w, r, http.StatusOK, issueGlobalView(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.IssueGlobalView(vm))
 }
 
 // issuesGlobalBatch lee la tanda pedida sin contar: pide una fila de más, que dice si hay otra.
@@ -200,8 +183,8 @@ func (s *Server) issuesGlobalCounts(w http.ResponseWriter, r *http.Request, u *s
 	if u != nil {
 		me = u.Handle
 	}
-	vm := IssueGlobalVM{Active: tabKey(q), Tabs: globalTabList(u)}
-	vm.IssueListVM = IssueListVM{Q: q, QText: q.String(), Base: "/issues"}
+	vm := vbase.IssueGlobalVM{Active: tabKey(q), Tabs: globalTabList(u)}
+	vm.IssueListVM = vbase.IssueListVM{Q: q, QText: q.String(), Base: "/issues"}
 	counted := len(cps) > 0 && !(q.UsesMe() && u == nil)
 	if counted {
 		var err error
@@ -234,20 +217,20 @@ func (s *Server) issuesGlobalCounts(w http.ResponseWriter, r *http.Request, u *s
 			tab.Count = strconv.Itoa(n)
 		}
 	}
-	s.render(w, r, http.StatusOK, issueGlobalCounts(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.IssueGlobalCounts(vm))
 }
 
 // workingAcross marca «trabajando» en las filas abiertas: lee las carpetas de cada proyecto de la página (jigd, memorizadas unos segundos).
-func (s *Server) workingAcross(r *http.Request, refs map[uuid.UUID]ProjectRef, items []issues.Issue) map[string]bool {
+func (s *Server) workingAcross(r *http.Request, refs map[uuid.UUID]vbase.ProjectRef, items []issues.Issue) map[string]bool {
 	type folders struct {
 		f    jigd.Folders
-		slug string
+		Slug string `json:"-"`
 		ok   bool
 	}
 	seen := map[uuid.UUID]folders{}
 	return issues.WorkingSet(func(id uuid.UUID) (jigd.Folders, string, bool) {
 		if x, done := seen[id]; done {
-			return x.f, x.slug, x.ok
+			return x.f, x.Slug, x.ok
 		}
 		ref, known := refs[id]
 		if !known || len(seen) >= issuesGlobalPerPageProjects {
@@ -255,31 +238,14 @@ func (s *Server) workingAcross(r *http.Request, refs map[uuid.UUID]ProjectRef, i
 		}
 		// Las carpetas de un proyecto del que no se es miembro no se leen (misma regla que el enjambre).
 		if u, ok := s.currentUser(r); !ok || !s.isMember(r.Context(), ref.Project, &u) {
-			seen[id] = folders{slug: ref.Project.Slug}
+			seen[id] = folders{Slug: ref.Project.Slug}
 			return jigd.Folders{}, ref.Project.Slug, false
 		}
-		x := folders{slug: ref.Project.Slug}
+		x := folders{Slug: ref.Project.Slug}
 		if st, err := s.loadStatus(r.Context(), ref.Project); err == nil {
 			x.f, x.ok = jigd.Folders{Folders: st.Folders}, true
 		}
 		seen[id] = x
-		return x.f, x.slug, x.ok
+		return x.f, x.Slug, x.ok
 	}, items)
-}
-
-// rowCtx arma la fila de un issue de /issues: su proyecto escrito como org/proyecto y su ruta de issues.
-func (vm IssueGlobalVM) rowCtx(i issues.Issue) issueRowCtx {
-	ref, ok := vm.Projects[i.ProjectID]
-	if !ok {
-		return issueRowCtx{Base: "/issues"}
-	}
-	return issueRowCtx{Base: ref.Base() + "/issues", Project: ui.FullName(ref.Org.Slug, ref.Project.Slug), Working: vm.Working[issues.WorkingKey(i)], Refs: vm.Refs[i.ID]}
-}
-
-func (vm IssueGlobalVM) tabItems() []ui.TabItem {
-	out := make([]ui.TabItem, 0, len(vm.Tabs))
-	for _, t := range vm.Tabs {
-		out = append(out, ui.TabItem{Key: t.Key, Label: t.Label, Href: t.Href, Count: t.Count})
-	}
-	return out
 }

@@ -16,6 +16,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -42,7 +43,7 @@ func crossIssueRef(v string) (slug string, n int, ok bool) {
 
 // issueCross pone o quita la relación `rel` con un issue de otro proyecto y vuelve a `anchor`. Que se puede escribir en este ya
 // lo miró s.writer; el otro, aquí, con el acceso de la petición.
-func (s *Server) issueCross(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, i issues.Issue, rel, slug string, n int, remove bool, anchor string) {
+func (s *Server) issueCross(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, i issues.Issue, rel, slug string, n int, remove bool, anchor string) {
 	ctx := r.Context()
 	back := func(err error, code string) { s.issueBack(w, r, ref, i, err, code, anchor) }
 	if slug == ref.Project.Slug { // `este#12` es un issue de aquí
@@ -50,7 +51,7 @@ func (s *Server) issueCross(w http.ResponseWriter, r *http.Request, ref ProjectR
 		return
 	}
 	dest, err := s.q.GetProject(ctx, store.GetProjectParams{OrgID: ref.Org.ID, Slug: slug})
-	destRef := ProjectRef{Org: ref.Org, Project: dest}
+	destRef := vbase.ProjectRef{Org: ref.Org, Project: dest}
 	if err != nil || !s.can(ctx, &u, authz.ProjectRead, destRef) {
 		back(nil, "rel-otro-inexistente") // un proyecto que no se puede leer es como uno que no existe
 		return
@@ -119,14 +120,14 @@ func (s *Server) issueSameProject(ctx context.Context, p conv.Project, number in
 }
 
 // crossManage dice en cuáles de los proyectos relacionados puede escribir quien mira: solo ahí se ofrece quitar la relación.
-func (s *Server) crossManage(ctx context.Context, ref ProjectRef, u *store.User, l issues.CrossList) map[uuid.UUID]bool {
+func (s *Server) crossManage(ctx context.Context, ref vbase.ProjectRef, u *store.User, l issues.CrossList) map[uuid.UUID]bool {
 	out := map[uuid.UUID]bool{}
 	for _, r := range l {
 		if _, seen := out[r.ProjectID]; seen {
 			continue
 		}
 		p, err := s.q.ProjectByID(ctx, r.ProjectID)
-		out[r.ProjectID] = err == nil && s.can(ctx, u, authz.ProjectLand, ProjectRef{Org: ref.Org, Project: p})
+		out[r.ProjectID] = err == nil && s.can(ctx, u, authz.ProjectLand, vbase.ProjectRef{Org: ref.Org, Project: p})
 	}
 	return out
 }

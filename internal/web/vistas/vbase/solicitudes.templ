@@ -1,0 +1,210 @@
+package vbase
+
+import (
+	"jighub/internal/review"
+	"jighub/internal/web/ui"
+	"strconv"
+)
+
+// Solicitudes de revisión y revisores sugeridos por CODEOWNERS en la página de un cambio (solicitudes.go).
+
+func personLabel(p review.Person) string {
+	if p.Kind == "agent" && p.Responsible != "" {
+		return p.Name + " (agente de " + p.Responsible + ")"
+	}
+	if p.Kind == "agent" {
+		return p.Name + " (agente)"
+	}
+	return p.Name
+}
+
+func restLabel(n int) string { return "y " + strconv.Itoa(n) + " más" }
+
+// pendingLine es «Pendiente de: ana, robot-x»; no pinta nada si nadie tiene una revisión pedida.
+templ PendingLine(vm ChangeVM) {
+	if len(vm.X.Solic.Pending) > 0 {
+		<p class="solic-pend">
+			@ui.PillIcon("info", "eye", "Pendiente de")
+			for _, r := range vm.X.Solic.Pending {
+				@ui.Cuenta(r.Name, r.Kind == "agent")
+			}
+		</p>
+	}
+}
+
+templ SolicitudesPanel(vm ChangeVM) {
+	<section class="caja" id="solicitudes">
+		<header class="caja-cab"><h2>Pedir revisión</h2></header>
+		<div class="caja-cuerpo">
+			if len(vm.X.Solic.Pending) == 0 {
+				<p class="mut solic-vacia">Nadie tiene una revisión pedida en este cambio.</p>
+			} else {
+				<ul class="solic-lista" role="list">
+					for _, r := range vm.X.Solic.Pending {
+						<li>
+							<div class="solic-fila">
+								@ui.Cuenta(r.Name, r.Kind == "agent")
+								<span class="mut">
+									pedida por { r.By }
+									@ui.TimeEl(r.At)
+								</span>
+							</div>
+							if r.Note != "" {
+								<p class="solic-nota">{ r.Note }</p>
+							}
+							if vm.X.CanWrite {
+								<form method="post" action={ templ.SafeURL(LandURL(vm, "solicitudes/"+r.ID.String()+"/retirar")) }>
+									<input type="hidden" name="volver" value={ ReturnTo(vm) }/>
+									<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("x")<span>Retirar<span class="sr"> la solicitud a { r.Name }</span></span></button>
+								</form>
+							}
+						</li>
+					}
+				</ul>
+			}
+			if vm.X.Solic.NoOne {
+				<p class="mut revision-nota">No hay a quién pedírsela: quienes quedan tienen parte en este cambio.</p>
+			}
+			if vm.X.Solic.CanAsk && len(vm.X.Solic.People) > 0 {
+				<form class="solic-nueva" method="post" action={ templ.SafeURL(LandURL(vm, "solicitudes")) }>
+					<input type="hidden" name="volver" value={ ReturnTo(vm) }/>
+					<label class="sr" for="solic-quien">A quién pedírsela</label>
+					<select class="entrada" id="solic-quien" name="quien" required>
+						<option value="">Elige una persona o un agente</option>
+						for _, p := range vm.X.Solic.People {
+							<option value={ p.Name }>{ personLabel(p) }</option>
+						}
+					</select>
+					<label class="sr" for="solic-nota">Nota para quien revisa (opcional)</label>
+					<input class="entrada" id="solic-nota" name="nota" type="text" maxlength="500" autocomplete="off" placeholder="Nota opcional: qué mirar primero"/>
+					<button class="btn btn-secundario btn-pequeno" type="submit">@ui.Icon("eye")<span>Pedir revisión</span></button>
+				</form>
+			}
+			if vm.X.Solic.CanAsk {
+				<form class="solic-nueva" method="post" action={ templ.SafeURL(LandURL(vm, "solicitudes")) }>
+					<input type="hidden" name="volver" value={ ReturnTo(vm) }/>
+					<label class="sr" for="solic-equipo">Equipo a quien pedírsela</label>
+					<input class="entrada" id="solic-equipo" name="equipo" type="text" required maxlength="100" autocomplete="off" placeholder="organización/equipo"/>
+					<label class="solic-uno"><input type="checkbox" name="uno" value="1" checked/> Solo a una persona del equipo</label>
+					<button class="btn btn-secundario btn-pequeno" type="submit">@ui.Icon("eye")<span>Pedir al equipo</span></button>
+				</form>
+				@suggestedOwners(vm)
+			}
+		</div>
+	</section>
+}
+
+templ suggestedOwners(vm ChangeVM) {
+	<div class="solic-sug" id="revisores-sugeridos">
+		<h3 class="solic-sub">Revisores sugeridos</h3>
+		if vm.X.Solic.LeftCut != nil {
+			<p class="revision-nota">Este cambio deja <code>CODEOWNERS</code> sin poder leerse entero: { cutText(vm.X.Solic.LeftCut.CutLine, vm.X.Solic.LeftCut.CutWhy) }. Mientras siga así no se sugieren revisores.</p>
+		}
+		if vm.X.Solic.Partial {
+			<p class="mut revision-nota">Este cambio pasa de los topes: lo de aquí sale solo de una parte.</p>
+		}
+		if vm.X.Solic.CutWhy != "" {
+			<p class="revision-nota">No se sugieren revisores porque <code>CODEOWNERS</code> no se leyó entero: { cutText(vm.X.Solic.CutLine, vm.X.Solic.CutWhy) }. Una regla que falta podría cambiar quién responde. Pide la revisión a la administración del proyecto.</p>
+		} else if !vm.X.Solic.HasFile {
+			<p class="mut revision-nota">Este proyecto no tiene un archivo <code>CODEOWNERS</code> en la raíz del tronco. Con uno, aquí aparecen los responsables de las rutas que toca el cambio.</p>
+		} else if len(vm.X.Solic.Suggested) == 0 {
+			if !vm.X.Solic.Partial {
+				<p class="mut revision-nota">Ninguna ruta de este cambio tiene responsable en <code>CODEOWNERS</code>.</p>
+			}
+		} else {
+			<ul class="solic-duenos" role="list">
+				for _, o := range vm.X.Solic.Suggested {
+					<li class="solic-dueno">
+						<div class="solic-fila">
+							@ui.Cuenta(o.Name, o.Kind == "agent")
+							switch o.Status {
+								case "pendiente":
+									@ui.PillIcon("info", "clock", "Pedida")
+								case "revisó":
+									@ui.PillIcon("ok", "clipboard-check", "Ya revisó")
+								case "tu":
+									@ui.PillIcon("neutro", "circle-dashed", "Eres tú")
+								case "parte":
+									@ui.PillIcon("neutro", "circle-dashed", "Tiene parte en el cambio")
+								case "sin-cuenta":
+									@ui.PillIcon("neutro", "circle-help", "Sin cuenta en el proyecto")
+								default:
+									<form method="post" action={ templ.SafeURL(LandURL(vm, "solicitudes")) }>
+										<input type="hidden" name="volver" value={ ReturnTo(vm) }/>
+										<input type="hidden" name="quien" value={ o.Name }/>
+										<button class="btn btn-secundario btn-pequeno" type="submit">@ui.Icon("eye")<span>Pedir revisión<span class="sr"> a { o.Name }</span></span></button>
+									</form>
+							}
+						</div>
+						<ul class="solic-rutas" role="list">
+							for _, p := range o.Shown() {
+								@ownerPath(p)
+							}
+						</ul>
+						if rest := o.Rest(); len(rest) > 0 {
+							<details class="solic-mas">
+								<summary>{ restLabel(len(rest)) }</summary>
+								<ul class="solic-rutas" role="list">
+									for _, p := range rest {
+										@ownerPath(p)
+									}
+								</ul>
+							</details>
+						}
+					</li>
+				}
+			</ul>
+			if vm.X.Solic.Unowned > 0 {
+				<p class="mut revision-nota">
+					if vm.X.Solic.Unowned == 1 {
+						1 ruta de este cambio no tiene responsable en CODEOWNERS.
+					} else {
+						{ strconv.Itoa(vm.X.Solic.Unowned) } rutas de este cambio no tienen responsable en CODEOWNERS.
+					}
+				</p>
+			}
+		}
+		if vm.X.Solic.ZonesUnknown > 0 {
+			@ui.Flash("aviso", unknownZonedText(vm.X.Solic.ZonesUnknown, vm.X.Solic.ZonesWhy))
+		}
+		if len(vm.X.Solic.Zoned) > 0 {
+			<div class="solic-zonas">
+				<p class="solic-zonas-t">
+					@ui.PillIcon("aviso", "shield-check", zonedLabel(len(vm.X.Solic.Zoned)))
+				</p>
+				<ul class="solic-rutas" role="list">
+					for _, p := range vm.X.Solic.Zoned {
+						@ownerPath(p)
+					}
+				</ul>
+			</div>
+		}
+	</div>
+}
+
+func zonedLabel(n int) string {
+	if n == 1 {
+		return "1 ruta en zona delicada"
+	}
+	return strconv.Itoa(n) + " rutas en zona delicada"
+}
+
+func unknownZonedText(n int, why string) string {
+	rutas := "si 1 ruta de este cambio cae en una zona delicada"
+	if n != 1 {
+		rutas = "si " + strconv.Itoa(n) + " rutas de este cambio caen en una zona delicada"
+	}
+	return "No se pudo saber " + rutas + " (" + why + "): revísalas como si cayeran en una."
+}
+
+templ ownerPath(p OwnerPath) {
+	<li>
+		<span class="mono">{ p.Path }</span>
+		if p.Unknown {
+			<span class="solic-zona">@ui.Icon("triangle-alert")<span>zona sin comprobar</span></span>
+		}
+		if p.Zone != "" {
+			<span class="solic-zona">@ui.Icon("shield-check")<span>zona { p.Zone }</span></span>
+		}
+	</li>
+}

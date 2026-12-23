@@ -51,6 +51,8 @@ Si hay una página titulada «Barra lateral», las demás la enseñan arriba com
 
 Al migrar de GitHub, GitLab, Gitea o Forgejo llegan las páginas en Markdown y las imágenes (PNG, JPEG, WebP o GIF) que están dentro de la propia wiki y que alguna página muestra, con los mismos topes que una subida. Las imágenes de otras webs no se descargan: la página sigue apuntando a ellas. Los enlaces `[[texto|Página]]` se reescriben como los de aquí, `[[Página|texto]]`; lo que va en bloques de código no se toca. El resumen de la migración dice qué archivos no entraron y por qué (los SVG no se admiten). Se traen como mucho 300 imágenes o 100 MiB.
 
+Al migrar de GitLab, Gitea o Forgejo se copian también los demás archivos subidos allí que las páginas enlazan (PDF, zip…), como en los issues: hasta 25 MB cada uno y 30 por página. Se bajan, no se abren, y cuentan en el espacio y en el tope de imágenes de la wiki (500 o 200 MiB). Si la migración se cortó, volver a traer completa las páginas que sigan como vinieron; las editadas aquí no se tocan.
+
 ## Buscar
 
 El cuadro del índice busca en los títulos y en el texto, sin distinguir mayúsculas ni tildes. Con varias palabras salen las páginas que las tienen todas, en cualquier orden; una frase exacta va entre comillas: `"copia de seguridad"`. Primero salen las que coinciden en el título, hasta 50. La búsqueda de todo jighub lee las wikis igual.
@@ -119,6 +121,7 @@ Quien mantiene el proyecto puede **Fijar** hasta 10 páginas en el índice: sale
 
 En el índice, **Importar** admite un zip de hasta 16 MiB con páginas en Markdown (`.md`) y sus imágenes: el que se baja de aquí, o la carpeta de una wiki de GitHub. La de GitHub es un repositorio aparte: clónala (`git clone https://github.com/dueño/repo.wiki.git`) y comprime la carpeta, o dale la carpeta a `jh pagina importar equipo/proyecto repo.wiki`. Por MCP es `wiki_import`, y por la API, `POST …/wiki/import` con el zip como cuerpo.
 
+- Del zip que se baja de aquí entran también los archivos que no son imagen (PDF, zip…) que alguna página enlaza, con su nombre: hasta 25 MiB cada uno, cuentan en los mismos topes que las imágenes y se bajan, no se abren. De otro zip no entran.
 - El nombre del archivo pasa a ser el título (`Primeros-Pasos.md` es «Primeros Pasos») y la carpeta va delante: `guias / Instalar`.
 - Los enlaces entre páginas (`[[texto|Página]]`, `[x](Otra-Pagina)`) pasan a las direcciones de aquí.
 - Entran las imágenes PNG, JPEG, WebP o GIF que alguna página enseña, recodificadas. Lo demás no entra, y el resultado dice qué.
@@ -126,7 +129,7 @@ En el índice, **Importar** admite un zip de hasta 16 MiB con páginas en Markdo
 
 ## Llevártela
 
-Quien puede leer la wiki la baja entera con **Descargar zip**, en su índice (`jh pagina descargar equipo/proyecto`, `wiki_export` por MCP o `GET …/wiki/zip` por la API): cada página como `dirección.md` y las imágenes en la misma ruta que usan las páginas, así los enlaces siguen funcionando. Van las páginas como están ahora, sin su historia; las ocultas por moderación no van. La historia de cada página va en la exportación del proyecto entero, que pide su dueño (`jh proyecto exportar org/proyecto`, carpeta `wiki/historial/`).
+Quien puede leer la wiki la baja entera con **Descargar zip**, en su índice (`jh pagina descargar equipo/proyecto`, `wiki_export` por MCP o `GET …/wiki/zip` por la API): cada página como `dirección.md` y las imágenes y los demás archivos en la misma ruta que usan las páginas, así los enlaces siguen funcionando. Van las páginas como están ahora, sin su historia; lo oculto por moderación no va. La historia de cada página va en la exportación del proyecto entero, que pide su dueño (`jh proyecto exportar org/proyecto`, carpeta `wiki/historial/`).
 
 ## Topes
 

@@ -176,7 +176,7 @@ func (s *session) contributing(ctx context.Context, in contribInput) (string, er
 			Template, Name, About, Path, From, Body string
 		} `json:"templates"`
 		DiscussionTemplates []struct {
-			Category, Path, Body string
+			Category, Path, From, Body string
 		} `json:"discussion_templates"`
 		FirstTime     bool         `json:"first_time"`
 		Route         string       `json:"route"`
@@ -304,6 +304,9 @@ func (s *session) contributing(ctx context.Context, in contribInput) (string, er
 		t.line("\nPlantilla de discusión, category=%s:", oneLine(t.path(tpl.Category), 100))
 		t.open()
 		t.line("archivo: %s", t.inline(tpl.Path, 200))
+		if tpl.From != "" {
+			t.line("heredada de %s", oneLine(t.path(tpl.From), 100))
+		}
 		t.longMarkdown(tpl.Body, 0, limit, "discussion"+strconv.Itoa(i))
 		t.close()
 	}

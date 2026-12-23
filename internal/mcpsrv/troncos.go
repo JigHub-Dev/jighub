@@ -38,13 +38,26 @@ type trunkSheet struct {
 	Tip     uint64 `json:"tip"`
 	Green   uint64 `json:"green"`
 	Ahead   uint64 `json:"ahead"`
+	Unknown bool   `json:"ahead_unknown"`
 	Owner   string `json:"owner"`
+	// Grafts son los injertos que salieron de él y los que entraron (to_trunk es él).
+	Grafts []struct {
+		FromTrunk string `json:"from_trunk"`
+		FromTx    uint64 `json:"from_tx"`
+		FromTo    uint64 `json:"from_to"`
+		ToTrunk   string `json:"to_trunk"`
+		ToTx      uint64 `json:"to_tx"`
+		Exact     bool   `json:"exact"`
+	} `json:"grafts"`
 }
 
 func registerTrunks(srv *mcp.Server, s *session) {
 	add(srv, "list_trunks", "Ver los troncos", "Los troncos de un proyecto (principal, los de versiones y los de propuestas). Con trunk, ese por dentro: lo que falta por llevar de él y sus últimos cambios.", true, s.listTrunks)
 	addCreate(srv, "manage_trunk", "Crear o cerrar un tronco", "Con action: «create» (name y purpose; son pocos por proyecto) o «close» (name; queda de solo lectura y no se reabre). Hazlo solo si te lo pidieron. Pide project.land y project.trunks, que la persona marca.", s.manageTrunk)
 }
+
+// shownGrafts son los injertos que se nombran de un tronco.
+const shownGrafts = 20
 
 func (s *session) trunkLine(t *text, v trunkSheet) string {
 	state := "abierto"
@@ -55,7 +68,10 @@ func (s *session) trunkLine(t *text, v trunkSheet) string {
 	if v.Green > 0 {
 		line += ", verde @" + strconv.FormatUint(v.Green, 10)
 	}
-	if v.Ahead > 0 {
+	switch {
+	case v.Unknown:
+		line += ", no se sabe qué falta por llevar (su origen falta o está roto)"
+	case v.Ahead > 0:
 		line += ", faltan por llevar " + strconv.FormatUint(v.Ahead, 10)
 	}
 	if v.Owner != "" {
@@ -110,13 +126,21 @@ func (s *session) listTrunks(ctx context.Context, in trunkListInput) (string, er
 			Agent  string `json:"agent"`
 			Motive string `json:"motive"`
 		} `json:"changes"`
-		Truncated bool `json:"truncated"`
+		Truncated   bool `json:"truncated"`
+		LastRelease *struct {
+			Tag        string `json:"tag"`
+			Tx         uint64 `json:"tx"`
+			Unreleased uint64 `json:"unreleased"`
+		} `json:"last_release"`
 	}
 	if err := s.get(ctx, base+"/trunks/"+url.PathEscape(name), &d); err != nil {
 		return "", err
 	}
 	t.open()
 	t.line("%s", s.trunkLine(t, d.Trunk))
+	if v := d.LastRelease; v != nil {
+		t.line("Última versión: %s en @%d; cambios después sin publicar: %d.", t.inline(v.Tag, 80), v.Tx, v.Unreleased)
+	}
 	var missing []string
 	for _, g := range d.Pending {
 		r := "@" + strconv.FormatUint(g.From, 10)
@@ -127,6 +151,22 @@ func (s *session) listTrunks(ctx context.Context, in trunkListInput) (string, er
 	}
 	if len(missing) > 0 {
 		t.line("Sin llevar a %s: %s", t.path(d.PendingTo), strings.Join(missing, ", "))
+	}
+	carried := 0
+	for _, g := range d.Trunk.Grafts {
+		if g.ToTrunk != d.Trunk.Name || carried == shownGrafts {
+			continue
+		}
+		carried++
+		from := "@" + strconv.FormatUint(g.FromTx, 10)
+		if g.FromTo > g.FromTx {
+			from += "..@" + strconv.FormatUint(g.FromTo, 10)
+		}
+		edited := ""
+		if !g.Exact {
+			edited = " (con ediciones)"
+		}
+		t.line("Llevado aquí: %s%s → @%d%s", t.path(g.FromTrunk), from, g.ToTx, edited)
 	}
 	for _, c := range d.Changes {
 		t.line("@%d %s: %s", c.Tx, t.inline(c.Agent, 80), t.inline(c.Motive, 200))

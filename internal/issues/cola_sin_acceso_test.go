@@ -2,11 +2,14 @@ package issues_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
+	"jighub/internal/authz"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/store"
@@ -68,5 +71,87 @@ func TestQueueIgnoresTheQuestionOfSomeoneWhoCannotWorkThere(t *testing.T) {
 	works = false
 	if got := e.take(t, "dos"); got == nil || got.Issue.Number != 1 {
 		t.Fatalf("no se dio: %+v", got)
+	}
+}
+
+// Un agente sin acceso, desactivado o sin responsable no cuenta como quien puede tomar una tarea: sale «Sin agente» y se avisa.
+func TestQueueUnmatchedIgnoresWhoCannotWorkThere(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	start := time.Now()
+	now := start
+	e.svc.Now = func() time.Time { return now }
+	var told []string
+	e.svc.OnQueueMove = func(_ context.Context, _ conv.Project, m issues.QueueMove) {
+		if m.Kind == issues.MoveUnmatched {
+			told = append(told, fmt.Sprintf("%d %s", m.Number, m.Reason))
+		}
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := e.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	role := func(user uuid.UUID) {
+		t.Helper()
+		exec(`INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, 'reader')`, e.cp.OrgID, user)
+		if err := e.q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: e.cp.OrgID, ProjectID: e.cp.ID, UserID: &user, Role: "contributor"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	role(e.ana.ID)
+	role(e.bot.ID)
+	e.queued(t, 1)
+	robot := e.taker(t, "robot")
+	robot.Actor.UserID = &e.bot.ID // pide con su propia cuenta
+	robot, err := e.svc.Declared(ctx, robot)
+	if err == nil {
+		err = e.svc.QueueAsked(ctx, e.cp, robot)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = start.Add(2 * time.Hour)
+	access := issues.QueueAccessFrom(e.q, authz.New(e.q))
+	e.svc.QueueAccess = access
+	unmatched := func() bool {
+		t.Helper()
+		items, err := e.svc.Queue(ctx, e.cp)
+		if err != nil || len(items) != 1 {
+			t.Fatalf("cola = %+v %v", items, err)
+		}
+		only, err := issues.QueueUnmatched(ctx, e.q, e.svc.QueueAccess, e.cp.ID, now)
+		if err != nil || (len(only) == 1) != (items[0].Unmatched != "") {
+			t.Fatalf("la cola y «me toca revisar» no dicen lo mismo: %+v %v", only, err)
+		}
+		return len(only) == 1
+	}
+	if unmatched() {
+		t.Fatal("con acceso puede tomarla")
+	}
+
+	exec(`UPDATE users SET disabled_at = now() WHERE id = $1`, e.ana.ID)
+	if !unmatched() {
+		t.Fatal("su responsable ya no está")
+	}
+	if err := e.svc.SweepQueue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(told, []string{"1 none_can"}) {
+		t.Fatalf("avisado: %v", told)
+	}
+	exec(`UPDATE users SET disabled_at = NULL WHERE id = $1`, e.ana.ID)
+
+	exec(`DELETE FROM project_roles WHERE user_id = $1`, e.bot.ID)
+	if !unmatched() {
+		t.Fatal("perdió el acceso")
+	}
+
+	// La cuenta desactivada no depende de la comprobación de acceso.
+	e.svc.QueueAccess = nil
+	exec(`UPDATE users SET disabled_at = now() WHERE id = $1`, e.bot.ID)
+	if !unmatched() {
+		t.Fatal("cuenta desactivada")
 	}
 }

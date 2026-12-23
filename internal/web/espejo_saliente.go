@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"time"
 
 	"jighub/internal/accounts"
@@ -12,7 +11,8 @@ import (
 	"jighub/internal/motivo"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
-	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Espejo saliente (docs/diseno/ESPEJO-SALIENTE.md): Ajustes del proyecto → Envío a git. El servicio está en internal/onboarding; aquí
@@ -27,7 +27,7 @@ func (s *Server) registerEnvio(p *http.ServeMux) {
 
 // pushOffered dice si los ajustes del proyecto enseñan el envío: donde no se puede enviar, la opción no aparece, salvo que haya un
 // destino guardado que apagar.
-func (s *Server) pushOffered(ctx context.Context, ref ProjectRef) bool {
+func (s *Server) pushOffered(ctx context.Context, ref vbase.ProjectRef) bool {
 	if s.onb == nil {
 		return false
 	}
@@ -36,38 +36,6 @@ func (s *Server) pushOffered(ctx context.Context, ref ProjectRef) bool {
 	}
 	_, ok, err := s.onb.PushMirrorOf(ctx, ref.Project.ID)
 	return ok && err == nil
-}
-
-// withPushTab añade la pestaña «Envío a git» detrás de «Entornos» donde hay envío.
-func withPushTab(vm ProjectSettingsVM, tabs []ui.TabItem) []ui.TabItem {
-	if !vm.CanPush {
-		return tabs
-	}
-	at := len(tabs)
-	for i, t := range tabs {
-		if t.Key == "entornos" {
-			at = i + 1
-		}
-	}
-	return slices.Insert(tabs, at, ui.TabItem{Key: "envio", Label: "Envío a git", Href: vm.Ref.Base() + "/ajustes/envio"})
-}
-
-// PushMirrorVM es la pestaña «Envío a git».
-type PushMirrorVM struct {
-	ProjectSettingsVM
-	Off       string // por qué no se puede enviar (instalación o regla de la organización); vacío si se puede
-	Private   bool   // el proyecto no es público
-	Enabled   bool
-	M         store.ProjectPushMirror
-	Paused    bool
-	Running   bool
-	Pill      string
-	PillLabel string
-	LastSent  time.Time
-	BySSH     bool
-	PublicKey string // la clave de despliegue, si el envío va por ssh
-	KeyPlace  string
-	KeyHref   string
 }
 
 func pushPill(m store.ProjectPushMirror, running bool) (kind, label string) {
@@ -82,9 +50,9 @@ func pushPill(m store.ProjectPushMirror, running bool) (kind, label string) {
 	return "ok", "Activo"
 }
 
-func (s *Server) pushVM(r *http.Request, base ProjectSettingsVM, ref ProjectRef) (PushMirrorVM, error) {
+func (s *Server) pushVM(r *http.Request, base vbase.ProjectSettingsVM, ref vbase.ProjectRef) (vcodigo.PushMirrorVM, error) {
 	ctx := r.Context()
-	vm := PushMirrorVM{ProjectSettingsVM: base, Private: ref.Project.Visibility != authz.VisPublic}
+	vm := vcodigo.PushMirrorVM{ProjectSettingsVM: base, Private: ref.Project.Visibility != authz.VisPublic}
 	no, err := s.onb.PushMirrorForbidden(ctx, ref.Project.OrgID)
 	if err != nil {
 		return vm, err
@@ -119,7 +87,7 @@ func (s *Server) pushVM(r *http.Request, base ProjectSettingsVM, ref ProjectRef)
 	return vm, nil
 }
 
-func (s *Server) pushPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) pushPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.onbReady(w, r) {
 		return
 	}
@@ -136,16 +104,19 @@ func (s *Server) pushPage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		s.fail(w, r, http.StatusInternalServerError, "No se pudo leer el envío", "Es un fallo nuestro; inténtalo de nuevo.")
 		return
 	}
-	s.render(w, r, http.StatusOK, pushMirrorPage(vm))
+	s.render(w, r, http.StatusOK, vcodigo.PushMirrorPage(vm))
 }
 
-func (s *Server) pushEnable(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) pushEnable(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.onbReady(w, r) || !s.formOrFail(w, r) {
 		return
 	}
 	m, err := s.onb.EnablePushMirror(r.Context(), c, onboarding.PushMirrorRequest{Project: ref.Project, URL: formVal(r, "url"), Branch: formVal(r, "rama"),
-		Token: formVal(r, "token")})
+		Token: formVal(r, "token"), AllowSecrets: allowedSecrets(r)})
+	if s.claveStop(w, r, ref, u, err, "Envío a git", ref.Base()+"/ajustes/envio") {
+		return
+	}
 	enabled := "Envío configurado: el primero ya está en la cola."
 	if m.PauseReason == onboarding.PauseKey {
 		enabled = "Envío guardado. Añade la clave pública al destino, con permiso de escritura, y pulsa «Reintentar»."
@@ -153,16 +124,19 @@ func (s *Server) pushEnable(w http.ResponseWriter, r *http.Request, ref ProjectR
 	s.finish(w, r, ref.Base()+"/ajustes/envio", err, enabled)
 }
 
-func (s *Server) pushRetry(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) pushRetry(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.onbReady(w, r) || !s.formOrFail(w, r) {
 		return
 	}
-	err := s.onb.RetryPushMirror(r.Context(), c, ref.Project, formVal(r, "token"))
+	err := s.onb.RetryPushMirror(r.Context(), c, ref.Project, formVal(r, "token"), allowedSecrets(r)...)
+	if s.claveStop(w, r, ref, u, err, "Envío a git", ref.Base()+"/ajustes/envio") {
+		return
+	}
 	s.finish(w, r, ref.Base()+"/ajustes/envio", err, "Envío pedido.")
 }
 
-func (s *Server) pushDisable(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) pushDisable(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.onbReady(w, r) || !s.formOrFail(w, r) {
 		return
@@ -183,6 +157,6 @@ func init() {
 		onboarding.ActPushPaused:   "Se paró el envío a un repositorio externo",
 		onboarding.ActPushDisabled: "Apagó el envío a un repositorio externo",
 	} {
-		auditLabels[k] = v
+		vbase.AuditLabels[k] = v
 	}
 }

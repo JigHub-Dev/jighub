@@ -15,8 +15,10 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/config"
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Moderación avanzada de un proyecto (COMUNIDAD §6.8 a §6.10): límites de interacción, interruptor general, ocultar y bloquear
@@ -25,7 +27,7 @@ import (
 
 func (s *Server) registerModeracionAvanzada(p *http.ServeMux) {
 	s.com.SetAccess(s.comAccess)
-	s.api.SetCommunity(api.CommunityTools{Com: s.com, Access: s.comAccess, Pool: s.pool, Jig: s.jd}) // la API pasa por la misma puerta que la web (internal/api/comunidad.go)
+	s.api.SetCommunity(api.CommunityTools{Com: s.com, Access: s.comAccess, Pool: s.pool, Jig: s.jd, Cloud: s.cfg.Mode == config.ModeCloud}) // la API pasa por la misma puerta que la web (internal/api/comunidad.go)
 	s.registerSanciones(p)
 	s.registerPrimeras(p) // primeras.go
 	s.registerApartar(p)  // apartar.go
@@ -55,7 +57,7 @@ func (s *Server) comAccess(ctx context.Context, u store.User, p store.Project) (
 
 // gated aplica los límites de interacción y el interruptor del proyecto a una escritura. Si algo la frena, ya respondió y devuelve
 // true. Quien modera el proyecto no pasa por los límites y su petición lleva la marca para comentar en hilos bloqueados.
-func (s *Server) gated(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, act community.Action) (*http.Request, bool) {
+func (s *Server) gated(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, act community.Action) (*http.Request, bool) {
 	member, maintainer := s.comAccess(r.Context(), u, ref.Project)
 	if maintainer {
 		return r.WithContext(conv.WithModerator(r.Context())), false
@@ -69,7 +71,7 @@ func (s *Server) gated(w http.ResponseWriter, r *http.Request, ref ProjectRef, u
 }
 
 // refuseGate responde a una escritura que las reglas de participación frenaron (o que no se pudieron comprobar).
-func (s *Server) refuseGate(w http.ResponseWriter, r *http.Request, ref ProjectRef, err error) {
+func (s *Server) refuseGate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, err error) {
 	msg := err.Error()
 	code := http.StatusForbidden
 	if !community.IsUser(err) {
@@ -86,46 +88,8 @@ func (s *Server) refuseGate(w http.ResponseWriter, r *http.Request, ref ProjectR
 
 // ---------- datos de la pestaña ----------
 
-// LimitRow es un límite de interacción listo para pintar.
-type LimitRow struct {
-	Kind, Label string
-	NewDays     int
-	Reason      string
-	By          string
-	At, Until   time.Time
-	Lifted      string // «quitado por @x», si se quitó antes de vencer
-	Expired     bool
-}
-
-// AdvVM reúne lo de la moderación avanzada que se pinta en la cola del proyecto.
-type AdvVM struct {
-	Action         string
-	ForOrg         bool      // el panel de límites es el de una organización
-	Limit          *LimitRow // el vigente
-	LimitHistory   []LimitRow
-	LimitKinds     []community.LimitKind
-	LimitDurations []community.LimitDuration
-	DefaultNewDays int
-	Policy         community.Policy // el interruptor general
-	Caps           community.OpenCaps
-	Claims         community.ClaimSettings // apartar tareas para empezar (apartar.go)
-	ClaimList      []community.TaskClaim
-	Outside        community.OutsideQueue // lo abierto por cuentas sin rol
-	ProjectBase    string
-	WhoOptions     []community.WhoOption
-	Conduct        community.Conduct // los pasos de sanción que usa el proyecto y su nota
-	Steps          []community.Step
-	Sanctions      []SanctionRowVM
-	Appeals        []AppealRowVM
-	OpenAppeals    int
-	HoldOn         bool // retener primeras contribuciones (primeras.go)
-	HoldOrg        bool // la organización lo tiene puesto: el proyecto no puede quitarlo
-	HeldWaiting    int
-	HeldHref       string
-}
-
-func limitRow(l community.Limit) LimitRow {
-	r := LimitRow{Kind: l.Kind, Label: community.LimitKindLabel(l.Kind), NewDays: l.NewDays, Reason: l.Reason, By: l.By, At: l.CreatedAt, Until: l.ExpiresAt}
+func limitRow(l community.Limit) vbase.LimitRow {
+	r := vbase.LimitRow{Kind: l.Kind, Label: community.LimitKindLabel(l.Kind), NewDays: l.NewDays, Reason: l.Reason, By: l.By, At: l.CreatedAt, Until: l.ExpiresAt}
 	if l.LiftedAt != nil {
 		r.Lifted = "quitado"
 		if l.LiftedBy != "" {
@@ -137,8 +101,8 @@ func limitRow(l community.Limit) LimitRow {
 	return r
 }
 
-func (s *Server) loadAdv(ctx context.Context, ref ProjectRef, u *store.User) (*AdvVM, error) {
-	vm := &AdvVM{Action: ref.Base() + "/moderacion", LimitKinds: community.LimitKinds, LimitDurations: community.LimitDurations, DefaultNewDays: community.DefaultNewDays, WhoOptions: community.WhoOptions}
+func (s *Server) loadAdv(ctx context.Context, ref vbase.ProjectRef, u *store.User) (*vbase.AdvVM, error) {
+	vm := &vbase.AdvVM{Action: ref.Base() + "/moderacion", LimitKinds: community.LimitKinds, LimitDurations: community.LimitDurations, DefaultNewDays: community.DefaultNewDays, WhoOptions: community.WhoOptions}
 	var err error
 	if vm.Policy, err = s.com.PolicyOf(ctx, ref.Project.ID); err != nil {
 		return nil, err
@@ -188,7 +152,7 @@ func (s *Server) loadAdv(ctx context.Context, ref ProjectRef, u *store.User) (*A
 
 // ---------- límites de interacción ----------
 
-func (s *Server) limitSet(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) limitSet(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	to := ref.Base() + "/moderacion"
 	if !s.modOnly(w, r, ref, u) || !s.formOrFail(w, r) {
@@ -204,7 +168,7 @@ func (s *Server) limitSet(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	s.finish(w, r, to, comErr(err), "Límite puesto: "+community.LimitKindLabel(l.Kind)+" hasta "+community.UntilText(l.ExpiresAt)+".")
 }
 
-func (s *Server) limitLift(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) limitLift(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	to := ref.Base() + "/moderacion"
 	if !s.modOnly(w, r, ref, u) || !s.formOrFail(w, r) {
@@ -223,7 +187,7 @@ func (s *Server) limitLift(w http.ResponseWriter, r *http.Request, ref ProjectRe
 // ---------- interruptor general ----------
 
 // policySet mueve el interruptor: apagar lo de fuera de un clic, restaurar lo normal, o guardar el ajuste fino.
-func (s *Server) policySet(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) policySet(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	to := ref.Base() + "/moderacion"
 	if !s.modOnly(w, r, ref, u) || !s.formOrFail(w, r) {
@@ -270,7 +234,7 @@ func hiddenNoticeHTML(c conv.Comment, base string) string {
 }
 
 // commentHide oculta un comentario con su motivo. Con el motivo «spam» cuenta contra la reputación de quien lo escribió.
-func (s *Server) commentHide(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) commentHide(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	c, ok := s.commentOf(r, ref)
 	if !ok || c.Role != "comment" {
@@ -303,7 +267,7 @@ func (s *Server) commentHide(w http.ResponseWriter, r *http.Request, ref Project
 }
 
 // markSpam anota en la reputación de quien responde del comentario que lo marcaron como spam.
-func (s *Server) markSpam(ctx context.Context, ref ProjectRef, c store.ConvComment, by store.User) {
+func (s *Server) markSpam(ctx context.Context, ref vbase.ProjectRef, c store.ConvComment, by store.User) {
 	author := c.AuthorID
 	if author == nil && c.AuthorKind == "agent" { // un agente comenta por su nombre de jig: se busca su cuenta
 		if a, err := antes.User(ctx, s.q, c.AuthorName); err == nil {
@@ -323,7 +287,7 @@ func (s *Server) markSpam(ctx context.Context, ref ProjectRef, c store.ConvComme
 }
 
 // commentShow restaura un comentario oculto. Si estaba marcado como spam, devuelve los puntos.
-func (s *Server) commentShow(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) commentShow(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	c, ok := s.commentOf(r, ref)
 	if !ok {
@@ -360,7 +324,7 @@ func (s *Server) commentShow(w http.ResponseWriter, r *http.Request, ref Project
 	s.done(w, r, ref, "", "c-"+c.ID.String())
 }
 
-func (s *Server) unmarkSpam(ctx context.Context, ref ProjectRef, c store.ConvComment, by store.User) {
+func (s *Server) unmarkSpam(ctx context.Context, ref vbase.ProjectRef, c store.ConvComment, by store.User) {
 	author := c.AuthorID
 	if author == nil && c.AuthorKind == "agent" {
 		if a, err := antes.User(ctx, s.q, c.AuthorName); err == nil {
@@ -376,7 +340,7 @@ func (s *Server) unmarkSpam(ctx context.Context, ref ProjectRef, c store.ConvCom
 }
 
 // convLock bloquea o desbloquea el hilo de un cambio o de una propuesta. Los issues y las discusiones tienen su propio bloqueo.
-func (s *Server) convLock(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) convLock(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	if !s.canModerate(ctx, &u, ref) {
 		s.deny(w, r, ref)

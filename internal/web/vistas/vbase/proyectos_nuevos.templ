@@ -1,0 +1,90 @@
+package vbase
+
+import (
+	"jighub/internal/onboarding"
+	"jighub/internal/web/ui"
+)
+
+func ProjectNameHint(folders bool) string {
+	const rules = "Letras, números, punto, guion y guion bajo; sin «:»."
+	if !folders {
+		return rules + " Va en la dirección del proyecto."
+	}
+	return rules + " Es el nombre que usa la CLI: jig start --project nombre."
+}
+
+templ cmdBlock(cmd string) {
+	<div class="bloque-codigo">
+		<code>{ cmd }</code>
+		<button type="button" class="btn btn-pequeno" data-copiar={ cmd } data-copiado="Comando copiado">
+			@ui.Icon("copy")
+			<span>Copiar</span>
+		</button>
+	</div>
+}
+
+templ StepList(steps []onboarding.Step) {
+	<ol class="pasos">
+		for _, st := range steps {
+			<li>
+				<b>{ st.Title }</b>
+				if st.Command != "" {
+					@cmdBlock(st.Command)
+				}
+				if st.Note != "" {
+					<span class="mut">{ st.Note }</span>
+				}
+			</li>
+		}
+	</ol>
+}
+
+templ OrgSelect(orgs []OrgChoice) {
+	@ui.Field(ui.FieldProps{ID: "n-org", Label: "Dueño", Hint: "A tu nombre o al de una organización, que sirve para trabajar en equipo."}) {
+		<select class="entrada" id="n-org" name="org">
+			for _, o := range orgs {
+				<option value={ o.Slug } selected?={ o.Selected }>{ o.Name }</option>
+			}
+		</select>
+	}
+}
+
+templ VisFieldset(vis []VisOpt) {
+	<fieldset class="opciones">
+		<legend>Quién puede leerlo</legend>
+		for _, v := range vis {
+			<label class="opcion">
+				<input type="radio" name="visibilidad" value={ v.Value } checked?={ v.Checked } disabled?={ v.Disabled }/>
+				<span>{ v.Label }<small>{ v.Hint }</small></span>
+			</label>
+			@VisLink(v)
+		}
+	</fieldset>
+}
+
+// visLink lleva al interruptor de la organización cuando es lo que impide elegir «Público».
+templ VisLink(v VisOpt) {
+	if v.Link != "" {
+		<p class="campo-ayuda"><a href={ templ.SafeURL(v.Link) }>{ v.LinkText }</a></p>
+	}
+}
+
+// nameStatus es el fragmento que se actualiza mientras se escribe el nombre.
+templ NameStatus(kind, text string) {
+	<p id="n-nombre-estado" class="campo-estado" aria-live="polite">
+		if kind == "ok" {
+			@ui.Icon("circle-check")
+			<span class="estado-ok">{ text }</span>
+		} else if kind == "peligro" {
+			@ui.Icon("circle-x")
+			<span class="estado-mal">{ text }</span>
+		}
+	</p>
+}
+
+templ NameField(id, value, hint string) {
+	@ui.Field(ui.FieldProps{ID: id, Label: "Nombre", Hint: hint, Required: true}) {
+		<input class="entrada mono" id={ id } name="nombre" type="text" value={ value } required autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="61" aria-describedby={ id + "-ayuda " + id + "-estado" } hx-get="/nuevo/nombre" hx-trigger="input changed delay:400ms, change" hx-target="#n-nombre-estado" hx-swap="outerHTML" hx-include="[name='org']"/>
+		@NameStatus("", "")
+	}
+}

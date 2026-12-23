@@ -45,6 +45,21 @@ export function devuelveFoco(e, doc) {
   doc.getElementById('contenido')?.focus({ preventScroll: true })
 }
 
+// Tras un formulario rechazado el foco va al primer campo con error, o al resumen, para que el lector de pantalla lo diga.
+// Quien ya está en un campo con error se queda.
+export function enfocaError(doc) {
+  if (doc.activeElement?.getAttribute?.('aria-invalid') === 'true') return
+  const el = doc.querySelector('[aria-invalid="true"]') || doc.querySelector('.form-errores')
+  if (!el) return
+  if (el.tabIndex < 0) el.tabIndex = -1
+  el.focus()
+}
+
+// Solo el 422 de un envío: las vistas previas salen de un botón y los sondeos no nacen de un formulario.
+export function errorTrasEnvio(e, doc) {
+  if (e.detail?.xhr?.status === 422 && e.detail.requestConfig?.triggeringEvent?.type === 'submit') enfocaError(doc)
+}
+
 if (typeof document !== 'undefined') {
   document.addEventListener('htmx:afterSettle', (e) => devuelveFoco(e, document))
   const n = creaNavegacion(document)

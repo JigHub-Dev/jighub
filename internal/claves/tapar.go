@@ -3,6 +3,8 @@ package claves
 import (
 	"slices"
 	"strings"
+
+	"jighub/internal/secretos"
 )
 
 // Mask es lo que se pinta donde había una clave.
@@ -25,8 +27,8 @@ func Redact(line string) string {
 	}
 	var spans [][2]int
 	lower := ""
-	for _, r := range rules {
-		r.each("", line, &lower, func(at, end int) bool {
+	for _, f := range secretos.Formatos {
+		f.Buscar("", line, maxRaw, &lower, func(at, end int) bool {
 			spans = append(spans, [2]int{at, end})
 			return true
 		})
@@ -57,8 +59,8 @@ func Redact(line string) string {
 func cutSpans(body string) (spans [][2]int) {
 	for _, tail := range cutTails {
 		text, lower := body+tail, ""
-		for _, r := range rules {
-			r.each("", text, &lower, func(at, end int) bool {
+		for _, f := range secretos.Formatos {
+			f.Buscar("", text, maxRaw, &lower, func(at, end int) bool {
 				if at < len(body) {
 					spans = append(spans, [2]int{at, min(end, len(body))})
 				}
@@ -67,8 +69,8 @@ func cutSpans(body string) (spans [][2]int) {
 		}
 	}
 	// Un token a medias no tiene el largo que piden las reglas: basta su prefijo público seguido de caracteres de token.
-	for _, r := range rules {
-		for _, pre := range r.prefixes {
+	for _, f := range secretos.Formatos {
+		for _, pre := range f.Prefijos {
 			i := strings.LastIndex(body, pre)
 			if i < 0 {
 				continue

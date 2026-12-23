@@ -111,6 +111,20 @@ type Catalog struct {
 	Links        []ContactLink
 	Warnings     []Warning
 	Unread       []string // plantillas que están y esta vez no se pudieron leer: que falten no es que no existan
+	// Own: el proyecto trae archivos en `.jighub/ISSUE_TEMPLATE/`; con uno solo ya no hereda nada.
+	Own bool
+	// From es «org/perfil» cuando lo que se ofrece es del proyecto `perfil` de la organización.
+	From string
+}
+
+// Inherited es el catálogo de un proyecto que no trae el suyo: el del proyecto `perfil` (from) de su organización, si ese sí
+// lo trae. Quien llama comprueba antes que se pueda leer `perfil`. Los avisos de sus archivos son de quien lo mantiene.
+func Inherited(own, profile Catalog, from string) Catalog {
+	if own.Own || !profile.Own {
+		return own
+	}
+	profile.From, profile.Own, profile.Warnings = from, false, nil
+	return profile
 }
 
 // DefaultCatalog es el de un proyecto sin `.jighub/ISSUE_TEMPLATE/`.
@@ -230,6 +244,7 @@ func readCatalog(ctx context.Context, jd *jigd.Client, jigdProject string) (Cata
 		return paths[i] < paths[j]
 	})
 	build := newCatalogBuilder()
+	build.cat.Own = len(paths) > 0
 	total, left := 0, false
 	for i, p := range paths {
 		if i == maxTemplateFiles {

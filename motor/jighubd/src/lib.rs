@@ -61,14 +61,14 @@ pub fn abrir(a: &Ajustes) -> Result<Arc<Server>, JigError> {
         host_only: true,
         projects_widen_filter: false,
         intake: jig_server::load_intake(&a.home, file)?,
-        delegates: net::load_delegates(&a.home, file)?,
-        trust_own_org_runners: net::load_trust_own_org_runners(&a.home, file)?,
+        delegates: jig_server::load_delegates(&a.home, file)?,
+        trust_own_org_runners: jig_server::load_trust_own_org_runners(&a.home, file)?,
         unconfined: Default::default(),
     };
     let mut cfg = EngineConfig::new(a.home.clone(), a.work.clone());
     cfg.policy = policy;
     cfg.auto_gc = jig_server::load_auto_gc(&a.home, file)?;
-    cfg.delete_backups = net::load_delete_backups(&a.home, file)?;
+    cfg.delete_backups = jig_server::load_delete_backups(&a.home, file)?;
     cfg.read_timeout = a.read_timeout;
     cfg.max_connections = a.max_connections;
     cfg.replan_limit = a.replan_limit;
@@ -128,7 +128,11 @@ mod writer {
 }
 
 mod markers_ops {
-    pub(crate) use jig_server::REF_KEYS;
+    pub(crate) use jig_server::{REF_KEYS, is_ref_key};
+}
+
+mod redact {
+    pub(crate) use jig_server::redact::{root_agent, value};
 }
 
 mod autogc {
@@ -137,10 +141,6 @@ mod autogc {
 
 mod usage {
     pub(crate) use jig_server::Intake;
-}
-
-mod lifecycle {
-    pub(crate) use jig_server::DeleteBackups;
 }
 
 mod copy_slots {

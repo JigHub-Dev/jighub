@@ -41,15 +41,23 @@ func (RefreshTrunkArgs) Kind() string { return "refresh_trunk_index" }
 // QueueRefresh es la cola de los refrescos, para que no retrasen el correo ni lo demás de la cola general.
 const QueueRefresh = "refrescar"
 
-// Colas con sitio propio: el correo no espera detrás de nada; el rescate y la reposición de lo perdido, tampoco; y la
-// autoría y los símbolos, que piden memoria y pueden esperar minutos, no ocupan los puestos de la cola general.
+// Cuándo un trabajo merece cola propia y cuándo va a la común (QueueCommon). Cada puesto de una cola es una conexión a la base
+// que la web deja de tener: lo normal es la común.
 //
-// Un tipo de trabajo nuevo va en una cola que la versión anterior no atienda (o se despliega en dos pasos: primero quien lo
+//   - Cola propia solo si alguien espera delante (una persona o un agente mirando: correo de la cuenta, avisos, autoría,
+//     refresco, índice, copiar, unir), si no puede esperar detrás de nada (revocar accesos) o si dura horas o frena a los
+//     demás de forma que ni un turno lo arregla (migrar, webhooks, auditoría).
+//   - A la de largos (QueueLong), los envíos a git y lo de fondo que puede pasar de diez minutos; va también en tiposLargos.
+//   - A la común, lo del reloj, los repasos y lo que se pide de vez en cuando y puede tardar unos segundos más. Lo largo que
+//     alguien espera (preparar o meter un archivo) va en ella y toma el turnoLargo, para dejar un puesto a los cortos.
+//   - Al juntar o quitar una cola, su nombre va a colasJuntadas, o lo que quede encolado no lo hace nadie.
+//
+// Un tipo de trabajo nuevo va en una cola que la versión anterior no atienda, o se despliega en dos pasos (primero quien lo
 // trabaja, después quien lo encola): durante una subida la versión vieja comparte las colas, gasta un intento en un tipo que no
-// conoce y su rescate lo descarta.
+// conoce y su rescate lo descarta. La común la atienden todas: en ella, un tipo nuevo sin dos pasos solo vale si un periódico
+// o un repaso lo vuelve a pedir.
 const (
 	QueueMail = "correo"
-	QueueCare = "cuidado"
 	QueueCode = "codigo"
 	// QueueNotices reparte los eventos a avisos y webhooks.
 	QueueNotices = "avisos"
@@ -58,12 +66,12 @@ const (
 // Puestos de cada cola. Cada puesto usa como mucho una conexión a la base a la vez: TestLasColasCabenEnElPool vigila que todas
 // menos las de webhooks y de auditoría (que envían sin conexión tomada) dejen conexiones del pool libres para la web.
 const (
-	defaultWorkers = 1 // solo quedan los del reloj, y lo que deje encolado la versión anterior
+	commonWorkers  = 2 // uno puede estar en un trabajo largo (turnoLargo); el otro queda para los cortos
 	noticeWorkers  = 2
 	mailWorkers    = 2
-	careWorkers    = 1
 	codeWorkers    = 2
 	refreshWorkers = 1
+	longWorkers    = 1
 	// refreshSlots son los minutos que tarda el repaso de todos los proyectos, hayan cambiado o no.
 	refreshSlots = 15
 )
@@ -183,6 +191,8 @@ type options struct {
 	freezes        FreezeSyncer
 	deployTick     DeploymentTicker
 	inactive       InactiveRetirer
+	cuts           CutSender
+	scimGroups     ScimGroupCompleter
 }
 
 // WithWebhooks activa la entrega de webhooks y la depuración de su historial.
@@ -210,6 +220,7 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 	}
 	workers := river.NewWorkers()
 	periodic := []*river.PeriodicJob{}
+	largo := &turnoLargo{}
 	if o.mailer != nil && o.mailer.Cfg.Enabled() {
 		river.AddWorker(workers, &flushMailWorker{m: o.mailer, pool: pool})
 		periodic = append(periodic, river.NewPeriodicJob(
@@ -253,7 +264,11 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 	if o.inactive != nil {
 		periodic = append(periodic, registerInactiveAccountsJob(workers, o.inactive))
 	}
+	if o.scimGroups != nil {
+		periodic = append(periodic, registerScimGroups(workers, o.scimGroups))
+	}
 	registerBusqueda(workers, indexQ, pool, jd)
+	registerRevocation(workers, pool, jd, o.cuts) // revocar_jigd.go
 	periodic = append(periodic, registerDeps(workers, indexQ, pool, jd, o.hub))
 	if o.issuer != "" {
 		periodic = append(periodic, registerProjectOrgs(workers, q, jd, o.issuer))
@@ -279,7 +294,7 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 	}
 	queues := map[string]river.QueueConfig{}
 	maxImports := max(o.maxImports, 1)
-	for _, l := range QueueLimits(o.onboarding != nil, o.maxIndexing) {
+	for _, l := range QueueLimits(o.maxIndexing) {
 		queues[l.Name] = river.QueueConfig{MaxWorkers: l.MaxWorkers}
 	}
 	if o.migrations != nil {
@@ -299,7 +314,6 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 	}
 	if o.restacker != nil {
 		periodic = append(periodic, registerRestacks(workers, o.restacker))
-		queues[QueueRestack] = river.QueueConfig{MaxWorkers: RestackQueueLimit().MaxWorkers}
 	}
 	if o.backporter != nil { // comparte la cola de «unir cuando pase» (llevar_al_unir.go)
 		periodic = append(periodic, registerBackports(workers, o.backporter))
@@ -307,16 +321,12 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 	}
 	if o.tasks != nil {
 		periodic = append(periodic, registerTasks(workers, o.tasks)...)
-		queues[QueueTasks] = river.QueueConfig{MaxWorkers: TaskQueueLimit().MaxWorkers}
 	}
-	turns := &orgTurns{}
 	if o.exports != nil {
-		periodic = append(periodic, registerExports(workers, o.exports, turns))
-		queues[QueueExport] = river.QueueConfig{MaxWorkers: ExportQueueLimit().MaxWorkers}
+		periodic = append(periodic, registerExports(workers, o.exports, largo))
 	}
 	if o.projectExports != nil {
-		periodic = append(periodic, registerProjectExports(workers, o.projectExports, turns))
-		queues[QueueExport] = river.QueueConfig{MaxWorkers: ExportQueueLimit().MaxWorkers}
+		periodic = append(periodic, registerProjectExports(workers, o.projectExports, largo))
 	}
 	if o.deletions != nil {
 		periodic = append(periodic, registerScheduledDeletions(workers, o.deletions))
@@ -325,8 +335,7 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 		periodic = append(periodic, registerScheduledReleases(workers, o.publishes))
 	}
 	if o.loads != nil {
-		periodic = append(periodic, registerLoads(workers, o.loads, turns))
-		queues[QueueExport] = river.QueueConfig{MaxWorkers: ExportQueueLimit().MaxWorkers}
+		periodic = append(periodic, registerLoads(workers, o.loads, largo))
 	}
 	if o.push != nil {
 		periodic = append(periodic, registerPush(workers, o.push, pool))
@@ -338,7 +347,8 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 		periodic = append(periodic, registerUpdateCheck(workers, pool, o.updateURL))
 	}
 	periodic = append(periodic, registerOrphans(workers, pool, o.webhooks != nil, o.migrations != nil))
-	periodic = append(periodic, registerUsageMeter(workers, pool)) // medicion_de_uso.go
+	periodic = append(periodic, registerUsageMeter(workers, pool))       // medicion_de_uso.go
+	periodic = append(periodic, registerPurgeIdempotency(workers, pool)) // idempotencia.go
 	river.AddWorker(workers, &rescueSilentWorker{pool: pool})
 	periodic = append(periodic, river.NewPeriodicJob(river.PeriodicInterval(revisarCada),
 		func() (river.JobArgs, *river.InsertOpts) { return RescueSilentArgs{}, nil },
@@ -383,21 +393,18 @@ func WithMaxImports(n int) Option { return func(o *options) { o.maxImports = n }
 // tope a lo que indexan las páginas.
 func WithMaxIndexing(n int) Option { return func(o *options) { o.maxIndexing = n } }
 
-// QueueLimits son las colas de jighub. push añade la de envíos a repositorios externos (la usa el servicio de onboarding).
-func QueueLimits(push bool, maxIndexing int) []QueueLimit {
-	l := []QueueLimit{
-		{Name: river.QueueDefault, MaxWorkers: defaultWorkers, RunningWindow: 15 * time.Minute},
+// QueueLimits son las colas de jighub que están siempre (copiar, unir y migrar solo con su opción).
+func QueueLimits(maxIndexing int) []QueueLimit {
+	return []QueueLimit{
+		{Name: QueueCommon, MaxWorkers: commonWorkers, RunningWindow: time.Hour}, // preparar un archivo tarda hasta exportTimeout
 		{Name: QueueIndex, MaxWorkers: max(maxIndexing, 1), RunningWindow: 15 * time.Minute},
 		{Name: QueueWebhooks, MaxWorkers: webhookWorkers, RunningWindow: 15 * time.Minute, ByAttempts: true},
 		{Name: QueueRefresh, MaxWorkers: refreshWorkers, RunningWindow: 15 * time.Minute},
 		{Name: QueueMail, MaxWorkers: mailWorkers, RunningWindow: 15 * time.Minute},
-		{Name: QueueCare, MaxWorkers: careWorkers, RunningWindow: 15 * time.Minute},
 		{Name: QueueCode, MaxWorkers: codeWorkers, RunningWindow: time.Hour}, // la descarga de OSV tarda hasta osvTimeout (osv.go)
 		{Name: QueueNotices, MaxWorkers: noticeWorkers, RunningWindow: 15 * time.Minute},
 		{Name: QueueAudit, MaxWorkers: auditWorkers, RunningWindow: 15 * time.Minute},
+		{Name: QueueRevoke, MaxWorkers: revokeWorkers, RunningWindow: 15 * time.Minute},
+		{Name: QueueLong, MaxWorkers: longWorkers, RunningWindow: time.Hour}, // un envío a git tarda hasta 45 min
 	}
-	if push {
-		l = append(l, QueueLimit{Name: QueuePush, MaxWorkers: pushWorkers, RunningWindow: time.Hour})
-	}
-	return l
 }

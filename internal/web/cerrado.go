@@ -1,34 +1,23 @@
 package web
 
 import (
-	"context"
 	"net/http"
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Con JIGHUB_PROJECT_CREATION=admin (internal/authz/codigo.go) crear proyectos y escribir en ellos está cerrado a todos menos a la
 // administración de la instalación. Quien rechaza es el servicio; aquí solo se dice con una frase donde iría cada botón.
 
-const closedPhrase = "Crear proyectos se abrirá pronto."
-
-// codeClosed dice si para quien hace esta petición está cerrado. ctx es el de la petición (lleva al actor, ver withActor).
-func codeClosed(ctx context.Context) bool {
-	if !authz.CodeRestricted() {
-		return false
-	}
-	who, ok := authz.ActorFrom(ctx)
-	return !ok || !authz.MayReachJigd(ctx, who)
-}
-
 // refuseClosed responde la página con la frase y dice si lo hizo: 200 al mirar, 403 al enviar.
 func (s *Server) refuseClosed(w http.ResponseWriter, r *http.Request, up *store.User) bool {
-	if !codeClosed(r.Context()) {
+	if !vbase.CodeClosed(r.Context()) {
 		return false
 	}
-	pg := Page{Title: "Pronto"}
+	pg := vbase.Page{Title: "Pronto"}
 	if up != nil {
 		pg = s.pageFor(w, r, *up, "Pronto", "proyectos")
 	}
@@ -36,7 +25,7 @@ func (s *Server) refuseClosed(w http.ResponseWriter, r *http.Request, up *store.
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		status = http.StatusForbidden
 	}
-	s.render(w, r, status, closedPage(pg))
+	s.render(w, r, status, vbase.ClosedPage(pg))
 	return true
 }
 
@@ -45,7 +34,7 @@ func (s *Server) refuseFull(w http.ResponseWriter, r *http.Request, up *store.Us
 	if !authz.DiskFull() {
 		return false
 	}
-	pg := Page{Title: "Disco casi lleno"}
+	pg := vbase.Page{Title: "Disco casi lleno"}
 	if up != nil {
 		pg = s.pageFor(w, r, *up, pg.Title, "proyectos")
 	}
@@ -53,13 +42,13 @@ func (s *Server) refuseFull(w http.ResponseWriter, r *http.Request, up *store.Us
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		status = http.StatusServiceUnavailable
 	}
-	s.render(w, r, status, fullPage(pg))
+	s.render(w, r, status, vbase.FullPage(pg))
 	return true
 }
 
 // growing envuelve las pantallas de un proyecto que ocupan disco (derivar).
-func (s *Server) growing(h func(http.ResponseWriter, *http.Request, ProjectRef, *store.User)) func(http.ResponseWriter, *http.Request, ProjectRef, *store.User) {
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, up *store.User) {
+func (s *Server) growing(h func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User)) func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User) {
 		if !s.refuseFull(w, r, up) {
 			h(w, r, ref, up)
 		}
@@ -76,8 +65,8 @@ func (s *Server) opening(h acctFn) acctFn {
 }
 
 // openingProject es opening para las pantallas de un proyecto que derivan o editan.
-func (s *Server) openingProject(h func(http.ResponseWriter, *http.Request, ProjectRef, *store.User)) func(http.ResponseWriter, *http.Request, ProjectRef, *store.User) {
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, up *store.User) {
+func (s *Server) openingProject(h func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User)) func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User) {
 		if !s.refuseClosed(w, r, up) {
 			h(w, r, ref, up)
 		}

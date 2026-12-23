@@ -546,7 +546,7 @@ func (a *boardAPI) boardDraftConvert(w http.ResponseWriter, r *http.Request, c c
 	if r, good = a.gateWrite(w, r, c, p, community.ActComment); !good {
 		return
 	}
-	if !a.catalog(r.Context(), p).BlankEnabled {
+	if !a.catalog(r.Context(), c, p).BlankEnabled {
 		fail(w, http.StatusUnprocessableEntity, "template_required", "Este proyecto exige una plantilla para abrir issues: ábrelo desde el proyecto.")
 		return
 	}

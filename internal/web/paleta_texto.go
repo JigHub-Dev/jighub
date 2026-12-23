@@ -1,6 +1,7 @@
 package web
 
 import (
+	"jighub/internal/web/vistas/vcomunidad"
 	"regexp"
 	"strconv"
 	"strings"
@@ -22,7 +23,7 @@ func nameScore(needle, name string) int {
 	if needle == "" || name == "" {
 		return 0
 	}
-	name = fold(name)
+	name = vcomunidad.Fold(name)
 	switch {
 	case name == needle:
 		return matchExact
@@ -57,7 +58,7 @@ func phraseScore(needle, title string) int {
 	if len(words) < 2 {
 		return 0
 	}
-	low := fold(title)
+	low := vcomunidad.Fold(title)
 	for _, w := range words {
 		if !strings.Contains(low, w) {
 			return 0
@@ -93,12 +94,12 @@ func subsequencePattern(needle string) string {
 
 // paletteQuery es lo escrito en la paleta, ya separado en sus atajos.
 type paletteQuery struct {
-	text    string // lo que se busca por nombre, pasado por fold y sin prefijos
-	tx      uint64 // @N
-	issue   uint64 // #N
-	project string // «proyecto» u «org/proyecto» escrito delante de @N o #N
-	people  bool   // «@nombre»
-	symbols bool   // «#nombre»
+	text     string // lo que se busca por nombre, pasado por fold y sin prefijos
+	tx       uint64 // @N
+	issue    uint64 // #N
+	ProjectV string `json:"-"` // «proyecto» u «org/proyecto» escrito delante de @N o #N
+	people   bool   // «@nombre»
+	symbols  bool   // «#nombre»
 }
 
 var paletteNumberRe = regexp.MustCompile(`^([a-z0-9][a-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?|[A-Za-z0-9][A-Za-z0-9._-]*)?([@#])([0-9]{1,9})$`)
@@ -106,10 +107,10 @@ var paletteNumberRe = regexp.MustCompile(`^([a-z0-9][a-z0-9._-]*(?:/[A-Za-z0-9][
 // parsePaletteQuery reconoce los atajos: `@123` (cambio), `#45` (issue), `123` (los dos), `proyecto#45`, `org/proyecto@123`,
 // `@nombre` (persona) y `#nombre` (símbolo). Lo demás es texto.
 func parsePaletteQuery(raw string) paletteQuery {
-	low := fold(strings.TrimSpace(raw))
+	low := vcomunidad.Fold(strings.TrimSpace(raw))
 	if m := paletteNumberRe.FindStringSubmatch(low); m != nil {
 		n, _ := strconv.ParseUint(m[3], 10, 64)
-		q := paletteQuery{project: m[1]}
+		q := paletteQuery{ProjectV: m[1]}
 		if m[2] == "@" {
 			q.tx = n
 		} else {

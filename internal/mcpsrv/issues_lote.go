@@ -13,14 +13,15 @@ import (
 
 type bulkIssuesInput struct {
 	Project string `json:"project" jsonschema:"org/proyecto"`
-	Numbers []int  `json:"numbers" jsonschema:"hasta 100 números de issue"`
-	Action  string `json:"action" jsonschema:"close, reopen, label, unlabel, assign, unassign, milestone, status, type, estimate, due_on, parent, blocked_by, queue (solo token de persona) o transfer"`
+	Numbers []int  `json:"numbers,omitempty" jsonschema:"hasta 100 números de issue; o plan"`
+	Plan    int    `json:"plan,omitempty" jsonschema:"en vez de numbers: lo que cuelga de este issue (todo un plan). queue toma lo abierto sin sub-issues abiertos"`
+	Action  string `json:"action" jsonschema:"close, reopen, label, unlabel, assign, unassign, milestone, status, type, estimate, due_on, parent, blocked_by, queue o dequeue (solo token de persona) o transfer"`
 	Value   string `json:"value,omitempty" jsonschema:"close: resolved o not_planned; label: nombre; assign: handle; milestone: título; status: todo, doing o review; type; estimate: puntos o talla; due_on: AAAA-MM-DD; parent, blocked_by: número; queue: alta, normal o baja; transfer: proyecto. Vacío quita"`
-	DryRun  bool   `json:"dry_run,omitempty" jsonschema:"solo decir qué cambiaría y qué fallaría, sin escribir (no vale con parent, blocked_by ni queue)"`
+	DryRun  bool   `json:"dry_run,omitempty" jsonschema:"solo decir qué cambiaría y qué fallaría, sin escribir (no vale con parent, blocked_by, queue ni dequeue)"`
 }
 
 func registerIssueBulk(srv *mcp.Server, s *session) {
-	add(srv, "bulk_issues", "Cambiar varios issues", "El mismo cambio en hasta 100 issues, o transferirlos (si el destino es público, lo serán). Pide project.land (también en el destino); la cola, además una persona. Antes de un cambio grande o de transferir, llámala con dry_run.", false, s.bulkIssues)
+	add(srv, "bulk_issues", "Cambiar varios issues", "El mismo cambio en hasta 100 issues (por sus números, o con plan en todo lo que cuelga de uno), o transferirlos (si el destino es público, lo serán). Pide project.land (también en el destino); la cola, además una persona. Antes de un cambio grande o de transferir, llámala con dry_run.", false, s.bulkIssues)
 }
 
 func (s *session) bulkIssues(ctx context.Context, in bulkIssuesInput) (string, error) {
@@ -49,6 +50,9 @@ func (s *session) bulkIssues(ctx context.Context, in bulkIssuesInput) (string, e
 		} `json:"transfers"`
 	}
 	body := map[string]any{"numbers": in.Numbers, "action": in.Action, "value": in.Value}
+	if in.Plan != 0 {
+		body["plan"] = in.Plan
+	}
 	if in.DryRun {
 		body["dry_run"] = true
 	}

@@ -1,13 +1,19 @@
 package proposals
 
-// El freno de claves de las sugerencias: lo que aplicarlas traería de nuevo al archivo pide la misma confirmación que escribirlo.
+// El freno de claves de las sugerencias, los parches y lo que se propone desde un derivado: lo que traerían de nuevo al archivo
+// pide la misma confirmación que escribirlo.
 
-import "context"
+import (
+	"context"
+
+	"jighub/internal/udiff"
+)
 
 // SecretEdit es un archivo como está y como quedaría.
 type SecretEdit struct {
 	Path     string
 	Old, New []byte
+	Named    bool // llega con un nombre nuevo, que entonces también cuenta
 }
 
 // SecretsBrake es el freno, con la regla y la negativa de internal/escritura, que importa este paquete y lo pone al cargarse:
@@ -16,7 +22,7 @@ var SecretsBrake func(edits []SecretEdit, allowed []string) error
 
 type allowedKey struct{}
 
-// WithSecretsAllowed lleva hasta ApplySuggestion y ApplySuggestionToChange las rutas que quien aplica confirmó sin claves.
+// WithSecretsAllowed lleva hasta el freno las rutas que quien aplica o propone confirmó sin claves.
 func WithSecretsAllowed(ctx context.Context, paths []string) context.Context {
 	return context.WithValue(ctx, allowedKey{}, paths)
 }
@@ -27,4 +33,16 @@ func brakeSecrets(ctx context.Context, edits []SecretEdit) error {
 	}
 	allowed, _ := ctx.Value(allowedKey{}).([]string)
 	return SecretsBrake(edits, allowed)
+}
+
+// sourceEdits es lo que se traería de un derivado, para el freno: ya entró allí sin que jighub lo mirara. Los nombres que jig no
+// deja entrar de ninguna forma los rechaza checkPaths, con su porqué.
+func sourceEdits(ts []target) []SecretEdit {
+	var out []SecretEdit
+	for _, t := range ts {
+		if t.op != "delete" && !udiff.BlockedName(t.path) {
+			out = append(out, SecretEdit{Path: t.path, Old: t.base, New: t.next, Named: !t.baseExists})
+		}
+	}
+	return out
 }

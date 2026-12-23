@@ -20,6 +20,7 @@ Pulsa `?` en cualquier pantalla para ver los atajos de ese momento.
 | `y` | En un archivo | Fija la dirección a la de este `@N` |
 | `r` | En una conversación, con texto de un comentario seleccionado | Lo [cita](/ayuda/cambios) en tu respuesta |
 | `j` y `k` | En un diff | Archivo siguiente o anterior |
+| `J` y `K` | En un diff donde marcas archivos como vistos | Archivo sin ver siguiente o anterior |
 | `n` y `p` | En un diff | Cambio siguiente o anterior, pasando de archivo al acabar |
 | `h` y `H` | En un diff | Comentario sin resolver siguiente o anterior |
 | `/` | En un diff | Busca dentro del archivo (haz clic antes en el diff), también lo plegado |

@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -16,7 +15,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/parte"
 	"jighub/internal/store"
-	"jighub/internal/vistazo"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const swarmReportAllPath = "/hoy/enjambre"
@@ -32,17 +31,6 @@ func init() {
 	})
 }
 
-// SwarmReportVM es el dato de la página del parte.
-type SwarmReportVM struct {
-	Page
-	R            parte.Report
-	All          bool   // el de todos los proyectos
-	Base         string // la dirección de esta pantalla, sin consulta
-	Since, Hours string // lo pedido
-	Error        string // el periodo estaba mal: se enseña el de siempre
-	NoMark       bool   // el informe de un agente no se marca como visto
-}
-
 func (s *Server) swarmReportSources() parte.Sources {
 	return parte.Sources{Sources: s.swarmVistaSources()}
 }
@@ -56,7 +44,7 @@ func swarmReportActor(r *http.Request, u store.User) authz.Actor {
 }
 
 // swarmReportPeriod lee `desde` y `horas` con la marca de lo visto. Mal pedidos, vale el periodo de siempre y vm lo dice.
-func (s *Server) swarmReportPeriod(r *http.Request, user uuid.UUID, project *uuid.UUID, vm *SwarmReportVM) (parte.Period, error) {
+func (s *Server) swarmReportPeriod(r *http.Request, user uuid.UUID, project *uuid.UUID, vm *vbase.SwarmReportVM) (parte.Period, error) {
 	seen, err := parte.Seen(r.Context(), s.q, user, project)
 	if err != nil {
 		return parte.Period{}, err
@@ -78,8 +66,8 @@ func (s *Server) swarmReportBroken(w http.ResponseWriter, r *http.Request, err e
 }
 
 // swarmReportLoadAll arma el parte de todos los proyectos de u.
-func (s *Server) swarmReportLoadAll(w http.ResponseWriter, r *http.Request, u store.User) (SwarmReportVM, bool) {
-	vm := SwarmReportVM{All: true, Base: swarmReportAllPath}
+func (s *Server) swarmReportLoadAll(w http.ResponseWriter, r *http.Request, u store.User) (vbase.SwarmReportVM, bool) {
+	vm := vbase.SwarmReportVM{All: true, Base: swarmReportAllPath}
 	per, err := s.swarmReportPeriod(r, u.ID, nil, &vm)
 	if err == nil {
 		vm.R, err = s.swarmReportSources().All(r.Context(), swarmReportActor(r, u), per)
@@ -92,8 +80,8 @@ func (s *Server) swarmReportLoadAll(w http.ResponseWriter, r *http.Request, u st
 }
 
 // swarmReportLoadOne arma el de un proyecto, que es de sus miembros.
-func (s *Server) swarmReportLoadOne(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (SwarmReportVM, bool) {
-	vm := SwarmReportVM{Base: ref.Base() + "/enjambre/parte"}
+func (s *Server) swarmReportLoadOne(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vbase.SwarmReportVM, bool) {
+	vm := vbase.SwarmReportVM{Base: ref.Base() + "/enjambre/parte"}
 	if u == nil {
 		s.toLogin(w, r)
 		return vm, false
@@ -121,24 +109,24 @@ func (s *Server) swarmReportAll(w http.ResponseWriter, r *http.Request, u store.
 	if !good {
 		return
 	}
-	vm.Page = s.pageFor(w, r, u, "Mientras no mirabas", "", Crumb{Label: "Hoy", Href: "/hoy"}, Crumb{Label: "Mientras no mirabas"})
+	vm.Page = s.pageFor(w, r, u, "Mientras no mirabas", "", vbase.Crumb{Label: "Hoy", Href: "/hoy"}, vbase.Crumb{Label: "Mientras no mirabas"})
 	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, r, http.StatusOK, swarmReportPage(vm))
+	s.render(w, r, http.StatusOK, vbase.SwarmReportPage(vm))
 }
 
-func (s *Server) swarmReportOne(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) swarmReportOne(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	vm, good := s.swarmReportLoadOne(w, r, ref, u)
 	if !good {
 		return
 	}
-	page, err := s.dbPage(r.Context(), ref, u, "enjambre", "Mientras no mirabas", Crumb{Label: "Enjambre", Href: ref.Base() + "/enjambre"}, Crumb{Label: "Mientras no mirabas"})
+	page, err := s.dbPage(r.Context(), ref, u, "enjambre", "Mientras no mirabas", vbase.Crumb{Label: "Enjambre", Href: ref.Base() + "/enjambre"}, vbase.Crumb{Label: "Mientras no mirabas"})
 	if err != nil {
 		s.swarmReportBroken(w, r, err)
 		return
 	}
 	vm.Page = page
 	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, r, http.StatusOK, swarmReportPage(vm))
+	s.render(w, r, http.StatusOK, vbase.SwarmReportPage(vm))
 }
 
 func (s *Server) swarmReportAllDownload(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -147,7 +135,7 @@ func (s *Server) swarmReportAllDownload(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
-func (s *Server) swarmReportOneDownload(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) swarmReportOneDownload(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if vm, good := s.swarmReportLoadOne(w, r, ref, u); good {
 		name := "Mientras no mirabas: " + ref.Org.Slug + "/" + ref.Project.Slug
 		s.swarmReportSend(w, parte.FileName(ref.Project.Slug, vm.R.Period), vm.R.Markdown(name, strings.TrimRight(s.cfg.BaseURL, "/"), time.Now()))
@@ -160,21 +148,6 @@ func (s *Server) swarmReportSend(w http.ResponseWriter, name, body string) {
 	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	h.Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte(body))
-}
-
-// Download es la dirección del mismo parte en Markdown, con el periodo pedido.
-func (vm SwarmReportVM) Download() string {
-	q := url.Values{}
-	if vm.Error == "" && vm.Since != "" {
-		q.Set("desde", vm.Since)
-	}
-	if vm.Error == "" && vm.Hours != "" {
-		q.Set("horas", vm.Hours)
-	}
-	if len(q) == 0 {
-		return vm.Base + "/markdown"
-	}
-	return vm.Base + "/markdown?" + q.Encode()
 }
 
 // swarmReportMark anota hasta dónde miró u (el `hasta` del parte que tenía delante) y vuelve a la pantalla.
@@ -191,7 +164,7 @@ func (s *Server) swarmReportAllSeen(w http.ResponseWriter, r *http.Request, u st
 	s.swarmReportMark(w, r, u, nil, swarmReportAllPath)
 }
 
-func (s *Server) swarmReportOneSeen(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) swarmReportOneSeen(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -201,15 +174,4 @@ func (s *Server) swarmReportOneSeen(w http.ResponseWriter, r *http.Request, ref 
 		return
 	}
 	s.swarmReportMark(w, r, *u, &ref.Project.ID, ref.Base()+"/enjambre/parte")
-}
-
-// swarmReportPill es el color y el icono de la marca de cada clase.
-func swarmReportPill(k vistazo.Kind) (kind, icon string) {
-	switch k {
-	case parte.Halted, parte.AgentStopped:
-		return "accion", "circle-pause"
-	case parte.QueueNeedsYou:
-		return "accion", "clipboard-check"
-	}
-	return vistaPill(k)
 }

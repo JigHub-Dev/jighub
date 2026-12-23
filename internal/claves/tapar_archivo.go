@@ -3,6 +3,8 @@ package claves
 import (
 	"slices"
 	"strings"
+
+	"jighub/internal/secretos"
 )
 
 // RedactFile tapa en el texto de un archivo entero lo que las reglas reconocen como clave, sin cambiar el número de líneas: una
@@ -11,8 +13,8 @@ import (
 func RedactFile(text string) (out string, ok bool) {
 	var spans [][2]int
 	lower := ""
-	for _, r := range rules {
-		if r.each("", text, &lower, func(at, end int) bool {
+	for _, f := range secretos.Formatos {
+		if f.Buscar("", text, maxRaw, &lower, func(at, end int) bool {
 			spans = append(spans, [2]int{at, end})
 			return true
 		}) {

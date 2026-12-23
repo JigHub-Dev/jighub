@@ -10,11 +10,12 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/hechos"
+	"jighub/internal/tapado"
 )
 
 // Actividad (docs/COMUNIDAD-WEB.md): lo que hicieron las cuentas y organizaciones que sigues y los proyectos que observas.
-// Sale de trunk_index, projects y stars (lo que jig sabe, agrupado por tarea: un renglón por tarea, no uno por land) y de
-// events (lo hecho fuera del código, internal/hechos). Este paquete no decide qué ve quien mira: la capa web le pasa ya
+// Sale de trunk_index, projects, releases y stars (lo que jig sabe, agrupado por tarea: un renglón por tarea, no uno por
+// land) y de events (lo hecho fuera del código, internal/hechos). Este paquete no decide qué ve quien mira: la capa web le pasa ya
 // resueltos los proyectos visibles, aquellos de los que es miembro, las cuentas cuyo perfil puede ver y lo que observa.
 
 // Fuentes de la actividad.
@@ -38,7 +39,18 @@ const (
 	ItemStars    = "estrellas" // estrellas nuevas (solo cuenta) en un proyecto observado
 	ItemFact     = "hecho"     // algo hecho con el proyecto fuera del código (internal/hechos); solo para miembros
 	ItemAnnounce = "anuncio"   // anuncio de una organización seguida (del proyecto de sus discusiones)
+	ItemRelease  = "version"   // versión publicada en lo seguido u observado
 )
+
+// ActivityType dice si kind es un tipo por el que se puede filtrar la actividad (FeedInput.Only). ItemStarred vale por las
+// dos clases de renglón de estrellas.
+func ActivityType(kind string) bool {
+	switch kind {
+	case ItemWork, ItemProject, ItemStarred, ItemFact, ItemAnnounce, ItemRelease:
+		return true
+	}
+	return false
+}
 
 // FeedAccount es una cuenta seguida cuyo perfil puede ver quien mira.
 type FeedAccount struct {
@@ -62,6 +74,8 @@ type FeedInput struct {
 	Source      string        // FeedAll | FeedFollowed | FeedWatched
 	Who         string        // handle de una cuenta seguida: solo lo suyo
 	Kind        string        // AuthorPerson | AuthorAgent: solo lands de ese tipo de autor
+	Only        string        // un ActivityType: solo renglones de esa clase; vacío, todos
+	NoReleases  bool          // quien llama pone las versiones por su cuenta
 	Before      time.Time     // paginación: solo renglones anteriores a este instante (cero: desde ahora)
 	Days        int           // ventana hacia atrás
 	Limit       int
@@ -94,6 +108,10 @@ type FeedItem struct {
 	// ItemAnnounce: el número de la discusión; el título va en Title
 	Number int
 
+	// ItemRelease: la versión; su título va en Title y quién la creó en ActorID
+	Tag        string
+	Prerelease bool
+
 	// ItemStars: cuántas estrellas nuevas; ItemStarred: quién destacó
 	Stars int
 	Who   string
@@ -115,6 +133,7 @@ func (s *Service) Feed(ctx context.Context, in FeedInput) ([]FeedItem, time.Time
 	useFollowed := in.Source != FeedWatched
 	useWatched := in.Source != FeedFollowed
 	filtered := in.Who != "" || in.Kind != ""
+	wants := func(kind string) bool { return in.Only == "" || in.Only == kind }
 
 	var who []string // lands solo de esta cuenta
 	selected := in.Accounts
@@ -133,11 +152,13 @@ func (s *Service) Feed(ctx context.Context, in FeedInput) ([]FeedItem, time.Time
 	var acctHandles []string
 	var acctUsers []uuid.UUID
 	var acctActors []string
+	var acctIDs []uuid.UUID
 	var whoActors []string // hechos solo de esta cuenta
 	for _, a := range selected {
 		acctHandles = append(acctHandles, a.Handles...)
 		for _, id := range a.UserIDs {
 			acctActors = append(acctActors, id.String())
+			acctIDs = append(acctIDs, id)
 		}
 		if in.Who != "" {
 			whoActors = append([]string{}, acctActors...)
@@ -149,7 +170,7 @@ func (s *Service) Feed(ctx context.Context, in FeedInput) ([]FeedItem, time.Time
 
 	var out []FeedItem
 	// Trabajo agrupado por tarea.
-	if len(in.Visible) > 0 {
+	if len(in.Visible) > 0 && wants(ItemWork) {
 		var orgProjects, watched []uuid.UUID
 		if useFollowed {
 			orgProjects = in.OrgProjects
@@ -166,7 +187,7 @@ func (s *Service) Feed(ctx context.Context, in FeedInput) ([]FeedItem, time.Time
 		}
 	}
 	// Lo hecho con el proyecto fuera del código, solo donde quien mira es miembro.
-	if len(in.Member) > 0 {
+	if len(in.Member) > 0 && wants(ItemFact) {
 		var actors []string
 		var orgProjects, watched []uuid.UUID
 		if useFollowed {
@@ -184,7 +205,7 @@ func (s *Service) Feed(ctx context.Context, in FeedInput) ([]FeedItem, time.Time
 		}
 	}
 	// Proyectos nuevos de organizaciones seguidas: no los hace una cuenta, así que no entran con filtros de cuenta.
-	if useFollowed && !filtered && len(in.OrgIDs) > 0 && len(in.Visible) > 0 {
+	if useFollowed && !filtered && len(in.OrgIDs) > 0 && len(in.Visible) > 0 && wants(ItemProject) {
 		rows, err := s.pool.Query(ctx, `
 			SELECT id, created_at FROM projects
 			WHERE org_id = ANY($1) AND id = ANY($2) AND created_at > now() - make_interval(days => $3) AND created_at < $4
@@ -207,7 +228,7 @@ func (s *Service) Feed(ctx context.Context, in FeedInput) ([]FeedItem, time.Time
 	}
 	// Proyectos nuevos de temas seguidos: solo públicos, listados y que quien mira puede leer. Los de organizaciones que sigue ya
 	// salieron arriba.
-	if useFollowed && !filtered && len(in.Visible) > 0 {
+	if useFollowed && !filtered && len(in.Visible) > 0 && wants(ItemProject) {
 		rows, err := s.pool.Query(ctx, `
 			SELECT p.id, p.created_at, min(f.topic) FROM projects p
 			JOIN topic_follows f ON f.user_id = $1 AND f.topic = ANY(p.topics)
@@ -231,16 +252,59 @@ func (s *Service) Feed(ctx context.Context, in FeedInput) ([]FeedItem, time.Time
 			return nil, time.Time{}, err
 		}
 	}
+	// Proyectos nuevos de cuentas seguidas, los que quien mira puede leer. Los de organizaciones o temas que sigue ya salieron.
+	if useFollowed && !filtered && len(acctIDs) > 0 && len(in.Visible) > 0 && wants(ItemProject) {
+		rows, err := s.pool.Query(ctx, `
+			SELECT p.id, p.created_at, u.id, u.handle, u.display_name FROM projects p
+			JOIN users u ON u.id = p.created_by
+			WHERE p.created_by = ANY($1) AND p.id = ANY($2) AND p.archived_at IS NULL AND NOT (p.org_id = ANY($6))
+			  AND NOT (p.visibility = 'public' AND p.listed AND EXISTS (SELECT 1 FROM topic_follows f WHERE f.user_id = $7 AND f.topic = ANY(p.topics)))
+			  AND p.created_at > now() - make_interval(days => $3) AND p.created_at < $4
+			ORDER BY p.created_at DESC LIMIT $5`,
+			acctIDs, in.Visible, in.Days, before, in.Limit+1, append([]uuid.UUID{}, in.OrgIDs...), in.Viewer)
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		for rows.Next() {
+			it := FeedItem{Kind: ItemProject, Via: FeedFollowed}
+			if err := rows.Scan(&it.ProjectID, &it.At, &it.ActorID, &it.Who, &it.Name); err != nil {
+				rows.Close()
+				return nil, time.Time{}, err
+			}
+			out = append(out, it)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, time.Time{}, err
+		}
+	}
 	// Anuncios de las organizaciones seguidas: los del proyecto del que salen sus discusiones, si quien mira lo puede leer.
-	if useFollowed && !filtered && len(in.OrgIDs) > 0 && len(in.Visible) > 0 {
+	if useFollowed && !filtered && len(in.OrgIDs) > 0 && len(in.Visible) > 0 && wants(ItemAnnounce) {
 		items, err := s.feedAnnouncements(ctx, in, before)
 		if err != nil {
 			return nil, time.Time{}, err
 		}
 		out = append(out, items...)
 	}
+	// Versiones publicadas: las de los proyectos de organizaciones seguidas u observados y las que creó una cuenta seguida.
+	if !in.NoReleases && len(in.Visible) > 0 && wants(ItemRelease) {
+		var creators, orgProjects, watched []uuid.UUID
+		if useFollowed {
+			creators, orgProjects = acctIDs, in.OrgProjects
+		}
+		if useWatched {
+			watched = in.Watched
+		}
+		if len(creators) > 0 || len(orgProjects) > 0 || len(watched) > 0 {
+			items, err := s.feedReleases(ctx, in, creators, orgProjects, watched, before)
+			if err != nil {
+				return nil, time.Time{}, err
+			}
+			out = append(out, items...)
+		}
+	}
 	// Proyectos que una cuenta seguida destacó.
-	if useFollowed && len(acctUsers) > 0 && len(in.Visible) > 0 {
+	if useFollowed && len(acctUsers) > 0 && len(in.Visible) > 0 && wants(ItemStarred) {
 		rows, err := s.pool.Query(ctx, `
 			SELECT s.project_id, s.created_at, u.handle, u.display_name
 			FROM stars s JOIN users u ON u.id = s.user_id
@@ -263,7 +327,7 @@ func (s *Service) Feed(ctx context.Context, in FeedInput) ([]FeedItem, time.Time
 		}
 	}
 	// Estrellas nuevas de lo que observa: solo la cuenta, nunca quién (una estrella no avisa a nadie).
-	if useWatched && !filtered && len(in.Watched) > 0 {
+	if useWatched && !filtered && len(in.Watched) > 0 && wants(ItemStarred) {
 		rows, err := s.pool.Query(ctx, `
 			SELECT project_id, count(*), max(created_at) FROM stars
 			WHERE project_id = ANY($1) AND user_id <> $2 AND created_at > now() - make_interval(days => $3)
@@ -293,6 +357,48 @@ func (s *Service) Feed(ctx context.Context, in FeedInput) ([]FeedItem, time.Time
 		next = out[len(out)-1].At
 	}
 	return out, next, nil
+}
+
+// feedReleases son las versiones publicadas y no retiradas. Con filtro de cuenta, solo las que creó ella; con filtro de tipo
+// de autor, según quién las creó. Quien pasa los proyectos y las cuentas ya recortó la fuente.
+func (s *Service) feedReleases(ctx context.Context, in FeedInput, creators, orgProjects, watched []uuid.UUID, before time.Time) ([]FeedItem, error) {
+	rows, err := s.pool.Query(ctx, `
+		WITH mine AS (
+		    SELECT r.project_id, r.tag, r.title, r.prerelease, r.published_at, r.created_by_id,
+		           coalesce(r.created_by_id = ANY($1), false) AS by_acct,
+		           coalesce(r.project_id = ANY($2), false) AS in_org,
+		           coalesce(r.project_id = ANY($3), false) AS watched
+		    FROM releases r
+		    WHERE r.state = 'published' AND r.withdrawn_at IS NULL AND r.project_id = ANY($4)
+		      AND r.published_at > now() - make_interval(days => $5) AND r.published_at < $6
+		      AND (NOT $7::boolean OR coalesce(r.created_by_id = ANY($1), false))
+		      AND ($8::text = '' OR EXISTS (SELECT 1 FROM users u
+		           WHERE u.id = r.created_by_id AND (u.kind = 'agent') = ($8::text = 'agente')))
+		)
+		SELECT project_id, tag, title, prerelease, published_at, created_by_id, by_acct OR in_org, watched
+		FROM mine
+		WHERE by_acct OR in_org OR watched
+		ORDER BY published_at DESC, tag LIMIT $9`,
+		creators, orgProjects, watched, in.Visible, in.Days, before, in.Who != "", in.Kind, in.Limit+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []FeedItem
+	for rows.Next() {
+		it := FeedItem{Kind: ItemRelease}
+		var creator *uuid.UUID
+		var seg, obs bool
+		if err := rows.Scan(&it.ProjectID, &it.Tag, &it.Title, &it.Prerelease, &it.At, &creator, &seg, &obs); err != nil {
+			return nil, err
+		}
+		if creator != nil {
+			it.ActorID = *creator
+		}
+		it.Via = viaOf(seg, obs)
+		out = append(out, it)
+	}
+	return out, rows.Err()
 }
 
 // feedAnnouncements son los anuncios a la vista de las organizaciones seguidas, sin los de cuentas que quien mira bloqueó
@@ -362,6 +468,7 @@ func (s *Service) feedWork(ctx context.Context, in FeedInput, acct []string, org
 		if err := rows.Scan(&it.ProjectID, &it.Task, &it.Lands, &it.Kept, &it.Reverted, &it.At, &it.Agents, &it.LastTx, &it.Motive, &seg, &obs); err != nil {
 			return nil, err
 		}
+		it.Task, it.Motive = tapado.Texto(it.Task), tapado.Texto(it.Motive)
 		it.Via = viaOf(seg, obs)
 		out = append(out, it)
 	}

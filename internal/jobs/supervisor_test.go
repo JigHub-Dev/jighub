@@ -346,10 +346,12 @@ func TestStalledQueueRule(t *testing.T) {
 }
 
 func TestQueueLimits(t *testing.T) {
-	if l := QueueLimits(false, 0); len(l) != 9 || l[8].Name != QueueAudit || l[3].Name != QueueRefresh || l[0].MaxWorkers != defaultWorkers || l[1].Name != QueueIndex || l[1].MaxWorkers != 1 || l[2].Name != QueueWebhooks || l[2].MaxWorkers != webhookWorkers {
-		t.Errorf("sin envíos a git: %+v", l)
+	l := QueueLimits(0)
+	if len(l) != 10 || l[9].Name != QueueLong || l[9].MaxWorkers != 1 || l[0].Name != QueueCommon || l[0].MaxWorkers != commonWorkers || l[1].Name != QueueIndex || l[1].MaxWorkers != 1 ||
+		l[2].Name != QueueWebhooks || l[2].MaxWorkers != webhookWorkers || l[3].Name != QueueRefresh || l[8].Name != QueueRevoke {
+		t.Errorf("colas: %+v", l)
 	}
-	if l := QueueLimits(true, 2); len(l) != 10 || l[9].Name != QueuePush || l[1].MaxWorkers != 2 || l[9].MaxWorkers != pushWorkers {
-		t.Errorf("con envíos a git: %+v", l)
+	if l := QueueLimits(2); l[1].MaxWorkers != 2 {
+		t.Errorf("indexando dos a la vez: %+v", l)
 	}
 }

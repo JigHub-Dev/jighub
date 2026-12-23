@@ -1,0 +1,252 @@
+package vbase
+
+import (
+	"jighub/internal/marca"
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"jighub/internal/authz"
+	"jighub/internal/mensaje"
+	"jighub/internal/web/static"
+	"jighub/internal/web/ui"
+)
+
+// shellProps arma las propiedades del shell a partir del Page de cada pantalla.
+func ShellProps(ctx context.Context, p Page, island string) ui.ShellProps {
+	sp := ui.ShellProps{Title: p.Title, Active: p.Active, Island: island, Flash: p.Flash, FlashKind: p.FlashKind, Visitante: p.Visitante, SesionSinLeer: p.SesionSinLeer}
+	sp.Aviso, _ = ctx.Value(CtxNotice{}).(string)
+	if p.User != nil {
+		sp.Banner = loginBanner(ctx)
+	} else if !p.SesionSinLeer {
+		sp.Cerrado, _ = ctx.Value(KeyCerrado).(func(string) bool)
+	}
+	if !p.NoFreezeBanner {
+		sp.Frozen = freezeBanner(ctx, p.Active)
+	}
+	for _, c := range p.Crumbs {
+		sp.Crumbs = append(sp.Crumbs, ui.Crumb{Label: c.Label, Href: c.Href, Mono: strings.HasPrefix(c.Label, "@")})
+	}
+	// SEO: solo con sesión ausente y, si hay proyecto, que sea público. Cualquier otra cosa se queda en noindex.
+	if p.Meta != nil && p.User == nil && (p.Proj == nil || p.Proj.Project.Visibility == authz.VisPublic) {
+		sp.Meta = p.Meta
+	}
+	if t, ok := ctx.Value(KeyTema).(string); ok {
+		sp.Tema = t
+	}
+	if p.User != nil {
+		sp.User = &ui.UserChip{Name: p.User.DisplayName, Handle: p.User.Handle}
+		sp.Inbox = badgeOf(ctx)
+		sp.News = newsOf(ctx)
+		if p.User.IsInstanceAdmin { // la cola de moderación de la instalación, solo para quien la administra
+			sp.Admin, sp.ModBadge = true, modBadgeOf(ctx)
+		}
+	}
+	if p.Proj != nil && p.Proj.Project.ArchivedAt.Valid && sp.Flash == "" {
+		sp.Flash, sp.FlashKind, sp.FlashFijo = deletionBanner(ctx), "aviso", true
+	}
+	if p.Proj != nil && sp.Flash == "" {
+		if notice := readOnlyNotice(p.Proj.Project, p.Active); notice != "" {
+			sp.Flash, sp.FlashKind, sp.FlashFijo = notice, "aviso", true
+		}
+	}
+	if p.Proj != nil {
+		sp.Privado = p.Proj.Project.Visibility != authz.VisPublic
+		data := navDataOf(ctx)
+		sections := ui.WithoutSections(ui.ProjectSections(p.Proj.Base()), p.Proj.Project.IssuesOff, p.Proj.Project.WikiOff, !p.Proj.Project.DiscussionsOn)
+		if data["portada"] == "codigo" {
+			sections = ui.CodeFirst(sections)
+		}
+		if p.CanSettings || p.Active == "claves" {
+			sections = navSecrets(sections, p.Proj.Base())
+		}
+		if p.CanSettings || p.Active == "analisis" {
+			sections = navAnalysis(sections, p.Proj.Base())
+		}
+		if p.CanSettings {
+			sections = navTraffic(sections, p.Proj.Base())
+		}
+		if n := projModBadgeOf(ctx); n > 0 && p.CanSettings { // reportes y apelaciones abiertos, solo para quien los atiende
+			for i := range sections {
+				if sections[i].Key == "comunidad" {
+					sections[i].Badge = strconv.Itoa(n)
+				}
+			}
+		}
+		sp.Project = &ui.ProjectNav{Owner: p.Proj.Org.Name, OwnerRef: p.Proj.Org.Slug, Name: p.Proj.Project.Name, Base: p.Proj.Base(), Sections: sections, Settings: p.CanSettings, Data: data}
+	}
+	return sp
+}
+
+func StatusProps(ref ProjectRef, st Status) ui.StatusProps {
+	sp := ui.StatusProps{
+		Tip: int(st.Tip), Green: int(st.Green), Unverified: st.Unverified, Verifying: st.Verifying, Working: st.Busy,
+		SinRunner: st.SinRunner() && !st.SinConexion, SinMaquinas: st.SinConexion && st.PendienteSinRunner(),
+		PollURL: ref.Base() + "/estado", Events: ref.Base() + "/eventos",
+	}
+	if st.Held > 0 {
+		sp.Held, sp.HeldHref = Plural(st.Held, "cambio sin revertir", "cambios sin revertir"), ref.Base()+"/verificacion"
+	}
+	if st.Incident {
+		sp.Incident = "El tronco está roto: hay un incidente abierto."
+	}
+	return sp
+}
+
+templ AuthLayout(title string) {
+	<!DOCTYPE html>
+	<html lang="es">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="color-scheme" content="light dark"/>
+			<title>{ title } | jighub</title>
+			@ui.Iconos()
+			<script nonce={ templ.GetNonce(ctx) }>
+				(function(){try{var t=localStorage.getItem('jighub_tema');if(t==='claro'||t==='oscuro')document.documentElement.dataset.tema=t}catch(e){}})()
+			</script>
+			<link rel="stylesheet" href={ static.URL("app.css") }/>
+			<meta name="jighub-islas" content={ static.Islands() }/>
+			<script defer src={ static.URL("app.js") }></script>
+		</head>
+		<body>
+			<a class="salto" href="#contenido">Saltar al contenido</a>
+			<main class="acceso" id="contenido" tabindex="-1">
+				@ui.AnnouncementBar()
+				<p class="acceso-marca">
+					@ui.Dibujo(marca.Logo, "logo", 40, "jighub")
+				</p>
+				{ children... }
+			</main>
+		</body>
+	</html>
+}
+
+// providerButton empieza la entrada con un proveedor: es un formulario porque un enlace no puede hacerlo.
+templ ProviderButton(p ProviderLink, verb, variant string) {
+	@ui.Form(ui.FormProps{Action: p.Href, Attrs: templ.Attributes{"hx-boost": "false"}}) {
+		@ui.Button(ui.ButtonProps{Variant: variant, Label: verb + p.Label, Type: "submit"})
+	}
+}
+
+func Plural(n int, uno, varios string) string {
+	if n == 1 {
+		return "1 " + uno
+	}
+	return CifraEs(n) + " " + varios
+}
+
+// cifraEs escribe un entero como el español y como las islas (toLocaleString('es')): punto de millar solo desde 10 000.
+func CifraEs(n int) string {
+	if n > -10000 && n < 10000 {
+		return strconv.Itoa(n)
+	}
+	return Miles(n)
+}
+
+func ToUICrumbs(cs []Crumb) []ui.Crumb {
+	out := make([]ui.Crumb, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, ui.Crumb{Label: c.Label, Href: c.Href})
+	}
+	return out
+}
+
+func HumanSize(n int64) string {
+	switch {
+	case n < 1024:
+		return strconv.FormatInt(n, 10) + " B"
+	case n < 1<<20:
+		return strings.Replace(fmt.Sprintf("%.1f KB", float64(n)/1024), ".", ",", 1)
+	default:
+		return strings.Replace(fmt.Sprintf("%.1f MB", float64(n)/(1<<20)), ".", ",", 1)
+	}
+}
+
+func TrunkRows(base string, rows []TrunkRow, x TrunkExtra) []ui.TrunkRowProps {
+	out := make([]ui.TrunkRowProps, 0, len(rows))
+	for _, r := range rows {
+		p := ui.TrunkRowProps{
+			Tx: int(r.Tx), Agent: r.Agent, Motive: r.Motive, Href: base + "/cambio/" + strconv.FormatUint(r.Tx, 10),
+			When: r.At, Files: r.Files, State: r.State.Kind, RevertOf: int(r.RevertOf), Green: r.IsGreen,
+			Labels: labelPropsList(x.Labels[r.Tx]), Comments: x.Comments[r.Tx], Task: mensaje.SinCorreos(r.Task), Chain: r.Chain, Markers: x.Markers[r.Tx],
+		}
+		if len(x.Refs) > 0 {
+			p.MotiveRich = Autolinked(r.Motive, x.Refs)
+		}
+		if s := x.Review[r.Tx].State(); s == "revisado" || s == "con-reparos" {
+			p.Review = s
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func PillKind(state string) string {
+	switch state {
+	case "probado":
+		return "ok"
+	case "revertido":
+		return "peligro"
+	}
+	return "neutro"
+}
+
+func Txs(n uint64) string { return "@" + strconv.FormatUint(n, 10) }
+
+func Island(tab string) string {
+	if tab == "archivos" {
+		return "diff"
+	}
+	return ""
+}
+
+func StateIcon(kind string) string {
+	switch kind {
+	case "probado":
+		return "circle-check"
+	case "revertido", "reversion":
+		return "undo-2"
+	}
+	return "circle-dashed"
+}
+
+func OpLabel(op string) string {
+	switch op {
+	case "add":
+		return "nuevo"
+	case "modify":
+		return "editado"
+	case "delete":
+		return "borrado"
+	case "rename":
+		return "renombrado"
+	}
+	return op
+}
+
+func LinkVerb(kind string, out bool) string {
+	m := map[string][2]string{
+		"follows": {"Sigue a", "Lo sigue"}, "fixes": {"Arregla", "Lo arregla"}, "relates": {"Relacionado con", "Relacionado con"},
+		"reverts": {"Revierte", "Revertido por"}, "reapplies": {"Reaplica", "Reaplicado por"}, "repairs": {"Repara", "Reparado por"},
+		"batch-with": {"Entró con", "Entró con"},
+	}
+	if v, ok := m[kind]; ok {
+		if out {
+			return v[0]
+		}
+		return v[1]
+	}
+	return kind
+}
+
+// missingPanel avisa de lo que suele ir con estos archivos y no está: una pista, no una comprobación.
+templ MissingPanel(vm ChangeVM) {
+	if len(vm.Missing) > 0 {
+		@ui.Panel(ui.PanelProps{Title: "Suele ir con esto y no está"}) {
+			for _, f := range vm.Missing {
+				<p class="caja-nota"><a class="mono" href={ templ.SafeURL(f.Href) }>{ f.Path }</a> <span class="mut">con <span class="mono">{ f.With }</span>, { f.Note }</span></p>
+			}
+		}
+	}
+}

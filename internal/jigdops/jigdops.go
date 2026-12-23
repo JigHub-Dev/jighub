@@ -21,7 +21,7 @@ func init() {
 		{"git_import"},
 		// Solo del servidor: red, tokens, cuotas y runners.
 		{"project_access", "project_group", "project_quota", "usage", "trunk_tree", "trunk_records", "trunk_blobs",
-			"runner_list", "runner_allow", "runner_revoke", "runner_claim", "runner_heartbeat", "job_tree", "blob_get", "runner_result"},
+			"runner_list", "runner_allow", "runner_revoke", "token_revoke", "runner_claim", "runner_heartbeat", "job_tree", "blob_get", "runner_result"},
 		// Tareas en runners: pedidas a jig, que todavía no las tiene.
 		{"task_list", "job_submit", "job_status", "job_cancel"},
 	} {

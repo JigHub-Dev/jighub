@@ -19,7 +19,9 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/candado"
+	"jighub/internal/claves"
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tope"
@@ -345,6 +347,9 @@ func (s *Service) planPull(ctx context.Context, derived, origin store.Project, u
 		return out, nil, err
 	}
 	out.Changes = changes.Records
+	for i := range out.Changes { // lo que se lista de cada uno; recién leídos, no hay caché que tocar
+		out.Changes[i].Motive = mensaje.Titulo(out.Changes[i].Motive)
+	}
 	out.Omitted = max(int(out.To-out.From)-len(out.Changes), 0)
 	mine, err := s.logAside(ctx, derived.JigdProject, 0, 0, 1)
 	if err != nil {
@@ -459,6 +464,8 @@ type PullRequest struct {
 	// Allowed vuelve a mirar, con los datos de ese momento, que quien pide escribe en el derivado y lee el original. Se llama
 	// justo antes de entrar; su error corta sin entrar nada.
 	Allowed func(context.Context) error
+	// AllowSecrets son las rutas confirmadas en el aviso de claves (claves.Stop).
+	AllowSecrets []string
 	// WithConfig: quien pide quiere también los jig.toml de un original de otra organización (Pull.Config).
 	WithConfig bool
 	// Hold aparta el sitio que va a ocupar en el espacio del derivado; done dice si al final entró.
@@ -471,6 +478,8 @@ type Pulled struct {
 	Approval string   // retenido por una zona protegida
 	Excluded []string // jig.toml del original que no entraron
 	Nothing  bool     // no entra ningún cambio: solo queda al día
+	// Confirmed es lo que hubo que confirmar porque aquí lo ve gente que no ve el original; nil: nada.
+	Confirmed *claves.Stop
 }
 
 var errPullOnlyConfig = &Error{Msg: "En este tramo solo cambia jig.toml, que no se trae sin marcar la casilla. No entró nada ni se da por traído."}
@@ -529,6 +538,22 @@ func (s *Service) ApplyPull(ctx context.Context, derived, origin store.Project, 
 			return none, err
 		}
 		return Pulled{Nothing: true}, nil
+	}
+	// Si el derivado lo lee alguien que no lee el original, las claves nuevas se confirman antes de que entren.
+	var confirmed *claves.Stop
+	switch more, err := claves.MoreReaders(ctx, s.q, origin, derived); {
+	case err != nil:
+		return none, err
+	case more:
+		var incoming []claves.Incoming
+		for _, t := range ts {
+			if t.op != "delete" {
+				incoming = append(incoming, claves.Incoming{Path: t.path, Old: t.base, New: t.next})
+			}
+		}
+		if confirmed, err = claves.ReviewIncoming(jigd.Ref("", plan.To), incoming, in.AllowSecrets); err != nil {
+			return none, err
+		}
 	}
 	files := make([]jigd.LandFile, len(ts))
 	var bytes int
@@ -610,5 +635,6 @@ func (s *Service) ApplyPull(ctx context.Context, derived, origin store.Project, 
 	if err != nil { // lo que haya entrado, entró: no se le pide repetir
 		slog.ErrorContext(work, "no se pudo apuntar lo traído del original", "proyecto", derived.ID, "hasta", plan.To, "error", err)
 	}
+	out.Confirmed = confirmed
 	return out, nil
 }

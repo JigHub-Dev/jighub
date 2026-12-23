@@ -148,7 +148,7 @@ func TestCompararTopeDeArchivosSeDice(t *testing.T) {
 
 func TestCompararArchivoTapaClaves(t *testing.T) {
 	// Se arma en partes para que el propio archivo no lleve nada con forma de clave.
-	key := "ghp_" + strings.Repeat("a1B2", 9)
+	key := "ghp_" + strings.Repeat("a1B2c3", 6)
 	r := &repos{files: map[string]map[string]file{
 		"base": {"c.env": {"x=1\n", 1}, "bin": {"a\x00", 1}},
 		"head": {"c.env": {"x=1\nTOKEN=" + key + "\n", 2}, "bin": {"b\x00", 2}},

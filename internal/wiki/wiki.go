@@ -64,7 +64,7 @@ var (
 	ErrStale       = &Error{http.StatusConflict, "Otra persona guardó esta página mientras la editabas. No se guardó nada."}
 	ErrTaken       = &Error{http.StatusConflict, "Ya hay una página con esa dirección. Elige otro título."}
 	ErrTooMany     = &Error{http.StatusConflict, "La wiki llegó a " + strconv.Itoa(MaxPages) + " páginas. Las borradas cuentan hasta que se elimina su texto (Ajustes → Borrado)."}
-	ErrImagesFull  = &Error{http.StatusConflict, "La wiki llegó a su tope de imágenes (500 o 200 MiB). Borra alguna antes de subir otra."}
+	ErrImagesFull  = &Error{http.StatusConflict, "La wiki llegó a su tope de imágenes y archivos (500 o 200 MiB). Borra alguno antes de subir otro."}
 	ErrTitle       = &Error{http.StatusUnprocessableEntity, "El título necesita alguna letra (de la a a la z) o número, en una línea de hasta 120 caracteres («Nueva» está reservado)."}
 	ErrEmpty       = &Error{http.StatusUnprocessableEntity, "Escribe el texto de la página."}
 	ErrTooLong     = &Error{http.StatusUnprocessableEntity, "La página pasa de 256 KiB. Divídela en varias."}

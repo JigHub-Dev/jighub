@@ -4,11 +4,12 @@ import (
 	"testing"
 
 	"jighub/internal/jigd"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // jig responde `after_green` para todo cuando no conserva corridas (PETICIONES-A-JIG J5): el verde manda.
 func TestCoveredByGreen(t *testing.T) {
-	st := &Status{Tip: 50, Green: 48}
+	st := &vbase.Status{Tip: 50, Green: 48}
 	for _, c := range []struct {
 		in   jigd.Coverage
 		want string

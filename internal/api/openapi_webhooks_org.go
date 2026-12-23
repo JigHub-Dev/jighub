@@ -20,6 +20,7 @@ func init() {
 		{"GET ", "/{id}/deliveries", "Historial de entregas de la organización"},
 		{"GET ", "/{id}/deliveries/{delivery}", "Una entrega de la organización"},
 		{"POST ", "/{id}/deliveries/{delivery}/redeliver", "Reenviar una entrega de la organización"},
+		{"POST ", "/{id}/redeliver-failed", "Reenviar las entregas fallidas de un webhook de la organización"},
 	} {
 		d := docs[r.method+from+r.tail]
 		d.Summary, d.Perm = r.summary, authz.OrgWebhooks

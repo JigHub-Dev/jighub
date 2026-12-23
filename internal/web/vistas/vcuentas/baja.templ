@@ -1,0 +1,177 @@
+package vcuentas
+
+import (
+	"strings"
+
+	"github.com/google/uuid"
+	"jighub/internal/accounts"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ CloseAccountPage(vm ClosingVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Borrar la cuenta</h1>
+					<p>{ "@" + vm.Plan.Handle }. No se puede deshacer. Después no podrás descargar nada: <a href="/ayuda/llevarse-todo">llévate todo</a> y <a href="/ajustes/datos">descarga antes tus datos</a>.</p>
+				</div>
+			</header>
+			@vbase.SettingsTabs("datos")
+			if len(vm.Plan.Blockers) > 0 {
+				<section class="seccion" aria-labelledby="antes-t">
+					<h2 id="antes-t">Antes tienes que resolver esto</h2>
+					<ul>
+						for _, b := range vm.Plan.Blockers {
+							<li>
+								{ b.Msg }
+								if b.Href != "" {
+									<a href={ templ.SafeURL(b.Href) }>{ b.Label }</a>
+								}
+							</li>
+						}
+					</ul>
+				</section>
+			}
+			@closingEffects(vm.Plan)
+			if len(vm.Plan.Blockers) == 0 {
+				@closingForm(vm.Plan, vm.JigIDs)
+			}
+		</div>
+	}
+}
+
+templ ClosingOffPage(page vbase.Page, contact string) {
+	@ui.Shell(vbase.ShellProps(ctx, page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Borrar la cuenta</h1>
+				</div>
+			</header>
+			@vbase.SettingsTabs("datos")
+			@closingOffNotice(contact)
+		</div>
+	}
+}
+
+templ closingOffNotice(contact string) {
+	if contact == "" {
+		<p>Borrar la cuenta todavía no está disponible.</p>
+	} else {
+		<p>Todavía no puedes borrar tu cuenta aquí; escríbenos. { "Contacto: " + contact + "." }</p>
+	}
+	<p>Mientras tanto puedes <a href="/ayuda/llevarse-todo">llevarte todo</a> y salir de los proyectos y organizaciones donde participas.</p>
+}
+
+templ closingEffects(p accounts.ClosingPlan) {
+	<section class="seccion" aria-labelledby="borra-t">
+		<h2 id="borra-t">Qué se borra o se revoca en el acto</h2>
+		<ul>
+			<li>Tu perfil, tu nombre y tus correos.</li>
+			<li>
+				Tus formas de entrar y lo abierto: { vbase.Plural(int(p.Counts.Passkeys), "passkey", "passkeys") },
+				{ " " + vbase.Plural(int(p.Counts.Entradas), "cuenta externa", "cuentas externas") },
+				{ " " + vbase.Plural(int(p.Counts.Sesiones), "sesión", "sesiones") },
+				{ " " + vbase.Plural(int(p.Counts.Tokens), "token", "tokens") },
+				{ " " + vbase.Plural(int(p.Counts.Aplicaciones), "aplicación", "aplicaciones") } y
+				{ " " + vbase.Plural(int(p.Counts.Runners), "runner", "runners") }. Un permiso ya entregado a jig caduca en 5 minutos como mucho.
+			</li>
+			<li>
+				Las máquinas conectadas con <code>jig login</code>, las sesiones de la terminal, los tokens (tuyos y de tus agentes) y las aplicaciones que autorizaste se revocan siempre. La CI, los scripts y las máquinas que los usen dejarán de funcionar.
+			</li>
+			if len(p.Agents) > 0 {
+				<li>
+					{ "Tus agentes: " + mentions(p.Agents) + "." }
+				</li>
+			}
+			<li>Tus preferencias, avisos, estrellas, listas y respuestas guardadas.</li>
+			<li>Tus fragmentos, con sus comentarios, y tu página de patrocinio.</li>
+			<li>Tus reacciones y tus votos.</li>
+			<li>Lo que dejaste esperando se anula: uniones automáticas, traspasos pedidos, invitaciones sin contestar, turnos en la cola, preguntas de tus agentes, exportaciones e importaciones de archivos.</li>
+			if len(p.Leaves) > 0 {
+				<li>
+					{ "Sales de: " + strings.Join(p.Leaves, ", ") + "." }
+				</li>
+			}
+			if len(p.Orgs) > 0 {
+				<li>
+					{ "Se quedan vacías y ocultas, porque solo tú las administras: " + strings.Join(slugs(p.Orgs), ", ") + "." }
+				</li>
+			}
+		</ul>
+	</section>
+	<section class="seccion" aria-labelledby="queda-t">
+		<h2 id="queda-t">Qué se conserva</h2>
+		<ul>
+			<li>Lo que escribiste en proyectos de otros (issues, comentarios, propuestas, revisiones), firmado como «cuenta borrada». El texto no cambia: si nombra a alguien, sigue ahí. El de los comentarios que habías borrado sigue en su historial, donde solo lo puede leer quien modera el proyecto. Tus propuestas sin unir se cierran y sus archivos se borran.</li>
+			<li>La historia de jig, con el nombre con el que firmaste cada cambio y cada nota de revisión: borrar la cuenta no lo cambia.</li>
+			<li>Tu nombre de usuario donde solo quedó escrito como texto, como quién cerró o resolvió algo en la actividad.</li>
+			<li>El registro de auditoría, que no se puede editar, y las copias de seguridad. Estas no caducan por tiempo: en el servidor se guarda un número de copias, y las que se copian fuera no se borran solas.</li>
+			<li>Nadie podrá volver a usar el nombre { p.Handle }.</li>
+		</ul>
+	</section>
+}
+
+templ closingForm(p accounts.ClosingPlan, jigIDs map[uuid.UUID]string) {
+	<section class="seccion zona-peligro" aria-labelledby="confirmar-t">
+		<h2 id="confirmar-t">Borrar</h2>
+		@ui.Form(ui.FormProps{Action: "/ajustes/borrar", Attrs: templ.Attributes{"hx-boost": "false"}}) {
+			if len(p.Projects) > 0 {
+				<p>
+					Estos proyectos se borran con todo: código, historia, issues, propuestas, wiki, versiones, paquetes y sitio.
+					Para guardar una copia, <a href="/ayuda/llevarse-todo">expórtalos antes</a>. Si quieres que alguno siga, para aquí: invita a otra
+					persona a su organización, hazla dueña cuando acepte y vuelve. Se quedará con la organización entera.
+				</p>
+				<fieldset class="opciones">
+					<legend>Proyectos que se borran (márcalos todos)</legend>
+					for _, pr := range p.Projects {
+						<label class="opcion">
+							<input type="checkbox" name="proyecto" value={ pr.Project.ID.String() }/>
+							<input type="hidden" name={ "jig_" + pr.Project.ID.String() } value={ jigIDs[pr.Project.ID] }/>
+							<span>
+								Borrar { pr.Name }
+								if pr.Others > 0 {
+									<small>{ vbase.Plural(pr.Others, "persona más tiene acceso y lo pierde", "personas más tienen acceso y lo pierden") }</small>
+								}
+								if len(pr.Also) > 0 {
+									<small>También desaparece de { strings.Join(pr.Also, ", ") }: es el mismo proyecto de jig.</small>
+								}
+							</span>
+						</label>
+					}
+				</fieldset>
+				<p class="mut">
+					Organizaciones:
+					for i, o := range p.Orgs {
+						if i > 0 {
+							{ "," }
+						}
+						{ " " }
+						<a href={ templ.SafeURL("/orgs/" + o.Slug + "/miembros") }>miembros de { o.Slug }</a>
+					}
+				</p>
+			}
+			@ui.TextInput(ui.FieldProps{ID: "nombre", Name: "nombre", Label: "Escribe " + p.Handle + " para confirmar", Autocomplete: "off", Required: true})
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar mi cuenta", Type: "submit"})
+			</div>
+		}
+	</section>
+}
+
+templ AccountClosedPage(handle string, deleted []string) {
+	@vbase.AuthLayout("Cuenta borrada") {
+		<h1>Cuenta borrada</h1>
+		<p>Tus sesiones y tokens ya no sirven. Lo que escribiste en proyectos de otros queda firmado como { handle }.</p>
+		if len(deleted) > 0 {
+			<ul>
+				for _, d := range deleted {
+					<li>{ d }</li>
+				}
+			</ul>
+		}
+		<p><a href="/">Ir al inicio</a></p>
+	}
+}

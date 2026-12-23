@@ -60,6 +60,9 @@ func TestParaEmpezarPorEtiquetaYLenguaje(t *testing.T) {
 		t.Error("el filtro de lenguaje deja fuera los demás proyectos")
 	}
 	expect(t, anon.get(t, "/para-empezar?lenguaje=COBOL"), 200, "Ninguna issue en COBOL")
+	// De una organización: las mismas, y los enlaces no se salen de ella.
+	expect(t, anon.get(t, "/para-empezar?organizacion=equipo"), 200, "Corregir una tilde", `href="/para-empezar?lenguaje=Go&amp;organizacion=equipo"`)
+	expect(t, anon.get(t, "/para-empezar?organizacion=no-existe"), 404)
 
 	// Bloqueado en el proyecto: lo que esa cuenta abrió deja de ofrecerse allí.
 	if _, err := e.pool(t).Exec(ctx, `INSERT INTO project_blocks (project_id, user_id) SELECT p.id, u.id FROM projects p, users u WHERE p.slug = 'otro' AND u.handle = 'ana'`); err != nil {

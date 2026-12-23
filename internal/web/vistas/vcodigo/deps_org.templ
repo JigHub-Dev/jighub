@@ -1,0 +1,122 @@
+package vcodigo
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// Avisos de fallos de los proyectos de una organización (deps_org.go).
+templ OrgDepsView(vm OrgDepsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-ancha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Avisos de dependencias de { vm.Name }</h1>
+					<p>Los fallos conocidos sin atender en los proyectos en los que puedes entrar cambios. <a href="/ayuda/dependencias">Qué se lee y qué no</a></p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Mapa entre proyectos", Icon: "package", Href: "/orgs/" + vm.Slug + "/dependencias/mapa"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Estado de seguridad", Icon: "shield-check", Href: "/orgs/" + vm.Slug + "/seguridad-de-proyectos"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Dónde se usa un paquete", Icon: "package", Href: "/orgs/" + vm.Slug + "/dependencias/uso"})
+				</div>
+			</header>
+			if vm.Allowed == 0 {
+				@ui.EmptyState("No hay avisos que puedas ver", "Los avisos de fallos los ve quien puede entrar cambios en el proyecto.", nil)
+			} else if len(vm.Projects) == 0 {
+				@ui.EmptyState("Ningún aviso abierto", "No hay fallos conocidos sin atender en lo que está calculado.", nil)
+			} else {
+				<section class="seccion" aria-labelledby="org-deps-proyectos">
+					<h2 id="org-deps-proyectos">Por proyecto</h2>
+					<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Avisos por proyecto">
+						<table class="tabla tabla-apilable">
+							<thead>
+								<tr>
+									<th scope="col">Proyecto</th>
+									<th scope="col">Críticos</th>
+									<th scope="col">Altos</th>
+									<th scope="col">Medios</th>
+									<th scope="col">Bajos</th>
+									<th scope="col">Sin clasificar</th>
+								</tr>
+							</thead>
+							<tbody>
+								for _, p := range vm.Projects {
+									<tr>
+										<th scope="row"><a href={ templ.SafeURL(p.Href) }>{ p.Name }</a></th>
+										<td class="num col-media" data-label="Críticos">{ strconv.Itoa(p.Count.Critical) }</td>
+										<td class="num col-media" data-label="Altos">{ strconv.Itoa(p.Count.High) }</td>
+										<td class="num col-media" data-label="Medios">{ strconv.Itoa(p.Count.Medium) }</td>
+										<td class="num col-media" data-label="Bajos">{ strconv.Itoa(p.Count.Low) }</td>
+										<td class="num col-media" data-label="Sin clasificar">{ strconv.Itoa(p.Count.Unknown) }</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				</section>
+				<section class="seccion" aria-labelledby="org-deps-avisos">
+					<h2 id="org-deps-avisos">Avisos</h2>
+					<nav class="pagina-acciones" aria-label="Filtrar por gravedad">
+						for _, f := range orgDepsFilters {
+							<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL("/orgs/" + vm.Slug + "/dependencias" + f.Query) } if vm.Severity == f.Value {
+								aria-current="true"
+							}>{ f.Label }</a>
+						}
+					</nav>
+					if len(vm.Alerts) == 0 {
+						<p class="mut">Ninguno de esa gravedad.</p>
+					} else {
+						<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Avisos abiertos">
+							<table class="tabla tabla-apilable">
+								<thead>
+									<tr>
+										<th scope="col">Gravedad</th>
+										<th scope="col">Proyecto</th>
+										<th scope="col">Paquete</th>
+										<th scope="col">Fallo</th>
+										<th scope="col">Arreglado en</th>
+										<th scope="col">Desde</th>
+									</tr>
+								</thead>
+								<tbody>
+									for _, a := range vm.Alerts {
+										<tr>
+											<td>
+												{{ kind, label := depsSeverity(a.Severity) }}
+												@ui.Pill(kind, label)
+											</td>
+											<td data-label="Proyecto"><a href={ templ.SafeURL(a.Href) }>{ a.In }</a></td>
+											<th scope="row" class="mono">{ a.Name } { a.Version }</th>
+											<td data-label="Fallo">
+												<span class="mono">{ a.VulnID }</span>
+												if a.Summary != "" {
+													<div class="mut">{ a.Summary }</div>
+												}
+											</td>
+											<td class="mono" data-label="Arreglado en">
+												if a.FixedIn != "" {
+													{ a.FixedIn }
+												} else {
+													<span class="mut">sin arreglo</span>
+												}
+											</td>
+											<td class="mono" data-label="Desde">{ "@" + depsTx(a.SinceTx) }</td>
+										</tr>
+									}
+								</tbody>
+							</table>
+						</div>
+					}
+					if vm.More {
+						<p class="mut">Se muestran los { strconv.Itoa(OrgDepsShown) } más graves. El resto, filtrando por gravedad o por la API.</p>
+					}
+				</section>
+			}
+			if vm.Omitted {
+				<p class="mut">Hay más proyectos de los que caben aquí.</p>
+			}
+		</div>
+	}
+}

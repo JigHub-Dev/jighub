@@ -1,0 +1,52 @@
+package vbase
+
+import (
+	"jighub/internal/web/ui"
+)
+
+func watchLabel(level string) string {
+	switch level {
+	case "todo":
+		return "Observando todo"
+	case "excepciones":
+		return "Observando lo importante"
+	case "silencio":
+		return "Sin avisos"
+	}
+	return "Observar"
+}
+
+// originTail cierra la frase «derivado de …»: el corte, si lo hay, y el punto.
+func OriginTail(o *OriginVM) string {
+	if o.Tx > 0 {
+		return ", cortado en " + AtTx(o.Tx) + "."
+	}
+	return "."
+}
+
+func AtTx(n int64) string { return "@" + ItoaC(int(n)) }
+
+func BoolStr(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}
+
+templ watchOption(v SocialVM, level, label, help string) {
+	<form method="post" action={ templ.SafeURL(v.Ref.Base() + "/observar") }>
+		<input type="hidden" name="nivel" value={ level }/>
+		<input type="hidden" name="volver" value={ v.Back }/>
+		<button type="submit" class="opcion-menu" aria-pressed={ BoolStr(v.Watch == level) }>
+			<span class="opcion-menu-t">
+				if v.Watch == level {
+					@ui.Icon("check")
+				}
+				{ label }
+			</span>
+			if help != "" {
+				<small>{ help }</small>
+			}
+		</button>
+	</form>
+}

@@ -14,6 +14,8 @@ import (
 	"jighub/internal/codesearch"
 	"jighub/internal/searchwatch"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 func init() {
@@ -28,23 +30,13 @@ func init() {
 	})
 }
 
-type savedSearchesVM struct {
-	Page
-	Rows []savedSearchRow
-	Max  int
-}
-
-type savedSearchRow struct {
-	ID, Title, Href, Note, Warning string
-}
-
 func (s *Server) searchWatches() *searchwatch.Service { return searchwatch.New(s.pool, s.q, s.jd) }
 
-func savedSearchRows(list []searchwatch.Search, crowded map[uuid.UUID][]string) []savedSearchRow {
-	out := make([]savedSearchRow, 0, len(list))
+func savedSearchRows(list []searchwatch.Search, crowded map[uuid.UUID][]string) []vbase.SavedSearchRow {
+	out := make([]vbase.SavedSearchRow, 0, len(list))
 	for _, x := range list {
-		vm := GlobalCodeVM{Regex: x.Regex, Case: x.Case, Word: x.Word}
-		row := savedSearchRow{ID: x.ID.String(), Title: x.Title(), Href: "/buscar/codigo?" + vm.params(x.Query).Encode()}
+		vm := vcodigo.GlobalCodeVM{Regex: x.Regex, Case: x.Case, Word: x.Word}
+		row := vbase.SavedSearchRow{ID: x.ID.String(), Title: x.Title(), Href: "/buscar/codigo?" + vm.Params(x.Query).Encode()}
 		if href := trunkSearchHref(vm, x.Query); href != "" { // la búsqueda global solo mira principal
 			row.Href = href
 		}
@@ -90,9 +82,9 @@ func (s *Server) savedSearches(w http.ResponseWriter, r *http.Request, u store.U
 		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer tus búsquedas", "Vuelve a cargar en unos segundos.")
 		return
 	}
-	vm := savedSearchesVM{Rows: savedSearchRows(list, crowded), Max: searchwatch.MaxPerUser,
-		Page: s.liteUser(w, r, &u, "inicio", "Búsquedas guardadas", Crumb{Label: "Buscar", Href: "/buscar"}, Crumb{Label: "Guardadas"})}
-	s.render(w, r, http.StatusOK, savedSearchesView(vm))
+	vm := vbase.SavedSearchesVMV{Rows: savedSearchRows(list, crowded), Max: searchwatch.MaxPerUser,
+		Page: s.liteUser(w, r, &u, "inicio", "Búsquedas guardadas", vbase.Crumb{Label: "Buscar", Href: "/buscar"}, vbase.Crumb{Label: "Guardadas"})}
+	s.render(w, r, http.StatusOK, vbase.SavedSearchesView(vm))
 }
 
 func (s *Server) savedSearchAdd(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {

@@ -19,6 +19,8 @@ import (
 	"jighub/internal/congelacion"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 func init() {
@@ -31,70 +33,15 @@ func init() {
 		p.HandleFunc("POST /{org}/{proj}/congelacion/peticiones/{id}/aprobar", s.project(s.freezeApprove))
 		p.HandleFunc("POST /{org}/{proj}/congelacion/peticiones/{id}/rechazar", s.project(s.freezeReject))
 	})
-	auditLabels[audit.FreezeCreated] = "Puso una ventana de congelación"
-	auditLabels[audit.FreezeEnded] = "Quitó una ventana de congelación"
-	auditLabels[audit.FreezePass] = "Abrió un pase para saltarse una congelación"
-	auditLabels[audit.FreezeEntered] = "Entró un cambio durante una congelación, con pase"
-	auditLabels[audit.FreezeBlocked] = "Una congelación frenó una entrada o un pase"
-	auditLabels[audit.FreezeSkipped] = "Entró un cambio durante una congelación"
-	auditLabels[audit.FreezePassRequested] = "Pidió un pase para saltarse una congelación"
-	auditLabels[audit.FreezePassRejected] = "Descartó una petición de pase"
+	vbase.AuditLabels[audit.FreezeCreated] = "Puso una ventana de congelación"
+	vbase.AuditLabels[audit.FreezeEnded] = "Quitó una ventana de congelación"
+	vbase.AuditLabels[audit.FreezePass] = "Abrió un pase para saltarse una congelación"
+	vbase.AuditLabels[audit.FreezeEntered] = "Entró un cambio durante una congelación, con pase"
+	vbase.AuditLabels[audit.FreezeBlocked] = "Una congelación frenó una entrada o un pase"
+	vbase.AuditLabels[audit.FreezeSkipped] = "Entró un cambio durante una congelación"
+	vbase.AuditLabels[audit.FreezePassRequested] = "Pidió un pase para saltarse una congelación"
+	vbase.AuditLabels[audit.FreezePassRejected] = "Descartó una petición de pase"
 }
-
-// FreezeVM es la página «Congelación» de un proyecto.
-type FreezeVM struct {
-	Page
-	Ref    ProjectRef
-	Rows   []FreezeRow
-	Manage bool
-	// Trunks son los troncos abiertos además del principal, para elegir cuál congelar.
-	Trunks []string
-	// ByNetwork: jighub habla con jig por red, así que una ventana de todo el proyecto también frena a `jig`.
-	ByNetwork bool
-	// ByTrunk: además jig entiende el permiso por tronco, así que la de un solo tronco también le frena.
-	ByTrunk bool
-	// Enforced: jig aplica las ventanas, así que frena todo, también por su socket. NoPasses: y ahí un pase no sirve.
-	Enforced, NoPasses bool
-	// ProposalsOpen: la de todo el proyecto deja subir versiones de propuestas, porque jig las deja fuera.
-	ProposalsOpen bool
-	// Removing son las quitadas que jig aún puede estar aplicando.
-	Removing []FreezeRow
-	// Requests son los pases pedidos sin decidir: todos para quien administra; los suyos para los demás.
-	Requests []FreezeRequestRow
-	Form     FreezeForm
-	Error    string
-}
-
-// FreezeForm es lo escrito al poner una ventana, para no perderlo si se rechaza.
-type FreezeForm struct {
-	Trunk, From, Until, Reason, Exempt string
-	Weekly                             bool
-}
-
-// FreezeRow es una ventana en la página.
-type FreezeRow struct {
-	ID, Scope, From, Until, Reason, By string
-	Active, Network                    bool
-	Weekly                             bool // se repite cada semana
-	FromOrg                            bool // la puso la organización: aquí no se quita
-	// Jig: jig la aplica. Pending: tiene que aplicarla y aún no la tiene; JigError dice por qué, si no la aceptó.
-	Jig, Pending bool
-	JigError     string
-	CanPass      bool
-	CanAsk       bool   // puede pedir un pase
-	MyPass       string // hasta cuándo vale el pase abierto de quien mira
-	Exempt       []string
-	Passes       []FreezePassRow
-}
-
-// FreezeRequestRow es un pase pedido.
-type FreezeRequestRow struct {
-	ID, Handle, Reason, Scope, Until string
-	Mine, CanDecide                  bool
-}
-
-// FreezePassRow es un pase abierto.
-type FreezePassRow struct{ Handle, Reason, Until string }
 
 // freezeInputLayouts son las formas en que un navegador manda un campo de fecha y hora.
 var freezeInputLayouts = []string{"2006-01-02T15:04", "2006-01-02T15:04:05"}
@@ -119,20 +66,20 @@ func freezeScope(trunk string) string {
 	return "Tronco «" + trunk + "»"
 }
 
-func (s *Server) freezeVM(ctx context.Context, ref ProjectRef, u *store.User) (FreezeVM, error) {
-	pg, err := s.dbPage(ctx, ref, u, "tronco", "Congelación", Crumb{Label: "Congelación"})
+func (s *Server) freezeVM(ctx context.Context, ref vbase.ProjectRef, u *store.User) (vcodigo.FreezeVM, error) {
+	pg, err := s.dbPage(ctx, ref, u, "tronco", "Congelación", vbase.Crumb{Label: "Congelación"})
 	if err != nil {
-		return FreezeVM{}, err
+		return vcodigo.FreezeVM{}, err
 	}
 	pg.NoFreezeBanner = true
-	vm := FreezeVM{Page: pg, Ref: ref, ByNetwork: s.freeze.ByNetwork, ByTrunk: s.freeze.BlocksJig(ctx, congelacion.Principal)}
+	vm := vcodigo.FreezeVM{Page: pg, Ref: ref, ByNetwork: s.freeze.ByNetwork, ByTrunk: s.freeze.BlocksJig(ctx, congelacion.Principal)}
 	actor := actorOf(u)
 	res := authz.ProjectRes(ref.Project)
 	member := u != nil && s.authz.Can(ctx, actor, authz.ProjectLand, res)
 	vm.Manage = u != nil && actor.IsHuman() && s.authz.Can(ctx, actor, authz.ProjectSettings, res) && !ref.Project.ArchivedAt.Valid
 	windows, err := s.freeze.List(ctx, ref.Project.ID)
 	if err != nil {
-		return FreezeVM{}, err
+		return vcodigo.FreezeVM{}, err
 	}
 	vm.Enforced = s.freeze.Enforcement(ctx) == congelacion.ByJig
 	vm.NoPasses = s.freeze.PassUseless(ctx)
@@ -140,20 +87,20 @@ func (s *Server) freezeVM(ctx context.Context, ref ProjectRef, u *store.User) (F
 	now := s.freeze.Now()
 	removing, err := s.freeze.Removing(ctx, ref.Project.ID)
 	if err != nil {
-		return FreezeVM{}, err
+		return vcodigo.FreezeVM{}, err
 	}
 	for _, w := range removing {
-		vm.Removing = append(vm.Removing, FreezeRow{ID: w.ID.String(), Scope: freezeScope(w.Trunk), From: congelacion.When(w.Starts),
+		vm.Removing = append(vm.Removing, vcodigo.FreezeRow{ID: w.ID.String(), Scope: freezeScope(w.Trunk), From: congelacion.When(w.Starts),
 			Until: congelacion.When(w.Ends), Reason: w.Reason, Pending: true})
 	}
 	for _, w := range windows {
-		row := FreezeRow{ID: w.ID.String(), Scope: freezeScope(w.Trunk), From: congelacion.When(w.Starts), Until: congelacion.When(w.Ends),
+		row := vcodigo.FreezeRow{ID: w.ID.String(), Scope: freezeScope(w.Trunk), From: congelacion.When(w.Starts), Until: congelacion.When(w.Ends),
 			Reason: w.Reason, Active: w.Active(now), Network: s.freeze.BlocksJig(ctx, w.Trunk), Weekly: w.Weekly, FromOrg: w.FromOrg}
 		row.Jig, row.Pending, row.JigError = w.Jig, w.Pending, w.JigError
 		if member { // quién puede saltársela y por qué lo hizo es de quienes meten cambios aquí
 			row.By, row.Exempt = w.CreatedBy, w.ExemptHandles
 			for _, p := range w.Passes {
-				row.Passes = append(row.Passes, FreezePassRow{Handle: p.Handle, Reason: p.Reason, Until: congelacion.When(p.Expires)})
+				row.Passes = append(row.Passes, vcodigo.FreezePassRow{Handle: p.Handle, Reason: p.Reason, Until: congelacion.When(p.Expires)})
 				if p.Handle == u.Handle {
 					row.MyPass = congelacion.When(p.Expires)
 				}
@@ -166,7 +113,7 @@ func (s *Server) freezeVM(ctx context.Context, ref ProjectRef, u *store.User) (F
 	if member {
 		asked, err := s.freeze.Requests(ctx, ref.Project.ID)
 		if err != nil {
-			return FreezeVM{}, err
+			return vcodigo.FreezeVM{}, err
 		}
 		owner := s.freeze.ManagesOrg(ctx, actor, ref.Project.OrgID)
 		for _, x := range asked {
@@ -181,7 +128,7 @@ func (s *Server) freezeVM(ctx context.Context, ref ProjectRef, u *store.User) (F
 			if !mine && !vm.Manage {
 				continue
 			}
-			req := FreezeRequestRow{ID: x.ID.String(), Handle: x.Handle, Reason: x.Reason, Mine: mine, CanDecide: vm.Manage && !mine && (!x.FromOrg || owner)}
+			req := vcodigo.FreezeRequestRow{ID: x.ID.String(), Handle: x.Handle, Reason: x.Reason, Mine: mine, CanDecide: vm.Manage && !mine && (!x.FromOrg || owner)}
 			for _, w := range windows {
 				if w.ID == x.Window {
 					req.Scope, req.Until = freezeScope(w.Trunk), congelacion.When(w.Ends)
@@ -202,7 +149,7 @@ func (s *Server) freezeVM(ctx context.Context, ref ProjectRef, u *store.User) (F
 	return vm, nil
 }
 
-func (s *Server) freezeShow(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, status int, form FreezeForm, problem string) {
+func (s *Server) freezeShow(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, status int, form vcodigo.FreezeForm, problem string) {
 	vm, err := s.freezeVM(r.Context(), ref, u)
 	if err != nil {
 		s.logErr(r, err)
@@ -213,19 +160,19 @@ func (s *Server) freezeShow(w http.ResponseWriter, r *http.Request, ref ProjectR
 		vm.FlashKind, vm.Flash = kind, msg
 	}
 	vm.Form, vm.Error = form, problem
-	s.render(w, r, status, freezePageView(vm))
+	s.render(w, r, status, vcodigo.FreezePageView(vm))
 }
 
-func (s *Server) freezePage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
-	s.freezeShow(w, r, ref, u, http.StatusOK, FreezeForm{}, "")
+func (s *Server) freezePage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
+	s.freezeShow(w, r, ref, u, http.StatusOK, vcodigo.FreezeForm{}, "")
 }
 
-func (s *Server) freezeAdd(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) freezeAdd(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	f := FreezeForm{Trunk: formVal(r, "tronco"), From: formVal(r, "desde"), Until: formVal(r, "hasta"), Reason: formVal(r, "motivo"), Exempt: formVal(r, "excepciones"), Weekly: formVal(r, "semanal") != ""}
+	f := vcodigo.FreezeForm{Trunk: formVal(r, "tronco"), From: formVal(r, "desde"), Until: formVal(r, "hasta"), Reason: formVal(r, "motivo"), Exempt: formVal(r, "excepciones"), Weekly: formVal(r, "semanal") != ""}
 	from, good := freezeTime(f.From)
 	until, good2 := freezeTime(f.Until)
 	if !good || !good2 {
@@ -258,7 +205,7 @@ func (s *Server) freezeAdd(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	s.finish(w, r, ref.Base()+"/congelacion", nil, msg)
 }
 
-func (s *Server) freezeEnd(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) freezeEnd(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return
@@ -278,7 +225,7 @@ func (s *Server) freezeEnd(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	s.finish(w, r, ref.Base()+"/congelacion", err, done)
 }
 
-func (s *Server) freezePass(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) freezePass(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return
@@ -300,7 +247,7 @@ func (s *Server) freezePass(w http.ResponseWriter, r *http.Request, ref ProjectR
 }
 
 // freezeAct es un formulario sobre una ventana o una petición: quién, cuál y adónde vuelve.
-func (s *Server) freezeAct(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, act func(accounts.Caller, uuid.UUID) (string, error)) {
+func (s *Server) freezeAct(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, act func(accounts.Caller, uuid.UUID) (string, error)) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return
@@ -314,14 +261,14 @@ func (s *Server) freezeAct(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	s.finish(w, r, ref.Base()+"/congelacion", err, done)
 }
 
-func (s *Server) freezeAsk(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) freezeAsk(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	s.freezeAct(w, r, ref, u, func(c accounts.Caller, window uuid.UUID) (string, error) {
 		_, err := s.freeze.RequestPass(r.Context(), c, ref.Project, window, formVal(r, "motivo"))
 		return "Pase pedido. Quien administra el proyecto lo decide; te llega un aviso.", err
 	})
 }
 
-func (s *Server) freezeApprove(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) freezeApprove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	s.freezeAct(w, r, ref, u, func(c accounts.Caller, request uuid.UUID) (string, error) {
 		pass, err := s.freeze.ApprovePass(r.Context(), c, ref.Project, request)
 		if err != nil {
@@ -331,7 +278,7 @@ func (s *Server) freezeApprove(w http.ResponseWriter, r *http.Request, ref Proje
 	})
 }
 
-func (s *Server) freezeReject(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) freezeReject(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	s.freezeAct(w, r, ref, u, func(c accounts.Caller, request uuid.UUID) (string, error) {
 		return "Petición descartada.", s.freeze.RejectPass(r.Context(), c, ref.Project, request)
 	})
@@ -339,13 +286,8 @@ func (s *Server) freezeReject(w http.ResponseWriter, r *http.Request, ref Projec
 
 // ---------- el aviso ----------
 
-type ctxFreeze struct{}
-
-// freezeNav son las pantallas donde se avisa: las del código, el tronco y las propuestas.
-var freezeNav = []string{"inicio", "codigo", "tronco", "troncos", "versiones", "cola", "propuestas", "aprobaciones"}
-
 // withFreeze deja en el contexto cómo saber si hay que avisar; solo se lee si la página pinta el aviso.
-func (s *Server) withFreeze(r *http.Request, ref ProjectRef) *http.Request {
+func (s *Server) withFreeze(r *http.Request, ref vbase.ProjectRef) *http.Request {
 	if s.freeze == nil {
 		return r
 	}
@@ -375,13 +317,5 @@ func (s *Server) withFreeze(r *http.Request, ref ProjectRef) *http.Request {
 		}
 		return &ui.Banner{Kind: "aviso", Text: text, Href: ref.Base() + "/congelacion", Link: "Ver la ventana"}
 	}
-	return r.WithContext(context.WithValue(r.Context(), ctxFreeze{}, read))
-}
-
-func freezeBanner(ctx context.Context, active string) *ui.Banner {
-	read, ok := ctx.Value(ctxFreeze{}).(func(context.Context) *ui.Banner)
-	if !ok || !slices.Contains(freezeNav, active) {
-		return nil
-	}
-	return read(ctx)
+	return r.WithContext(context.WithValue(r.Context(), vbase.CtxFreeze{}, read))
 }

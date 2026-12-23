@@ -1,0 +1,149 @@
+package vadmin
+
+import (
+	"github.com/google/uuid"
+	"jighub/internal/jigd"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"strconv"
+	"time"
+)
+
+// IncidentRow es una fila de la lista: un incidente abierto o cerrado.
+type IncidentRow struct {
+	ID        int64
+	Open      bool
+	Reason    string
+	Opened    time.Time
+	Closed    time.Time // cero si sigue abierto o si jig no guardó la hora del cierre
+	Ms        int64     // tiempo roto en ms; -1 si jig no guardó cuándo se cerró
+	Length    string
+	ClosedBy  uint64 // @N que lo cerró
+	Dismissed *jigd.Dismissal
+	Culprit   *jigd.Responsible
+	Revert    *jigd.Revert
+	Data      jigd.Incident `json:"-"` // lo que jig sabe del incidente, abierto o cerrado
+	Owner     string
+	Notes     int
+	Href      string
+}
+
+// IncidentSummary es el resumen de arriba de la lista.
+type IncidentSummary struct {
+	Total, Open, Closed, Reverted int
+	MTTR                          string // tiempo medio de recuperación entre los cerrados con hora; "" si no hay
+	Longest                       string
+	NoClose                       int // cerrados sin hora de cierre: no cuentan en el tiempo medio
+}
+
+// IncidentsVM es el dato de la lista de incidentes.
+type IncidentsVM struct {
+	vbase.Page
+	Enabled   bool
+	Anonymous bool
+	// NotesHidden: quien mira no es miembro del proyecto ni de su organización (con o sin sesión): las notas de postmortem son de los miembros.
+	NotesHidden bool
+	Rows        []IncidentRow
+	Sum         IncidentSummary
+	Hidden      int // incidentes que jig cuenta en sus estadísticas pero ya no guarda en la historia
+	Weeks       []IncidentWeek
+	// AutoOn: los incidentes van solos a la cola al abrirse; CanAuto: quien mira puede encenderlo o apagarlo.
+	AutoOn  bool
+	CanAuto bool
+}
+
+// TimelineEvt es un hito de la línea de tiempo.
+type TimelineEvt struct {
+	Icon   string
+	Tone   string // peligro | ok | aviso | info | neutro
+	At     time.Time
+	NoTime bool // jig no da la hora de este hito: se coloca por orden
+	Title  string
+	Detail string
+	Links  []TimelineLink
+	Key    int64 `json:"-"`
+}
+
+// TimelineLink es un enlace a un cambio dentro de un hito.
+type TimelineLink struct {
+	Label string
+	Href  string
+}
+
+// NoteVM es una nota de postmortem ya renderizada.
+type NoteVM struct {
+	ID     int64
+	Author string // nombre visible; «persona eliminada» si la cuenta ya no existe
+	Handle string
+	At     time.Time
+	HTML   string
+	Mine   bool // la escribió quien mira: puede borrarla
+
+	AuthorID uuid.UUID `json:"-"`
+}
+
+// IncidentPageVM es el dato de la página de un incidente.
+type IncidentPageVM struct {
+	vbase.Page
+	Row         IncidentRow
+	Gone        bool   // jig ya no guarda el incidente (solo quedan las notas de jighub)
+	Summary     string // salida del verificador, solo del abierto
+	Suspects    []vbase.Suspect
+	Culprit     *vbase.Suspect
+	Failures    []jigd.TestFailure
+	FailuresOf  uint64 // @N cuyos fallos se listan
+	FailedTests []string
+	Revert      *vbase.RevertVM
+	FixTx       uint64
+	Timeline    []TimelineEvt
+	Gaps        []string
+	OwnerName   string
+	Claimed     bool
+	CanClaim    bool
+	CanRelease  bool
+	Stale       bool // quien lo tiene lleva el plazo sin señales y se puede relevar
+	Anonymous   bool
+	NotesHidden bool // no es miembro: ve el incidente, no las notas
+	CanWrite    bool
+	Notes       []NoteVM
+	NotePage    int // página de notas que se ve, desde 1
+	NotePages   int
+	Draft       string
+	DraftErr    string
+	Base        string
+	// Issue es el issue con el que se mandó a la cola (0: no se mandó); CanQueue, que quien mira puede mandarlo ahora.
+	Issue    int
+	CanQueue bool
+}
+
+// notePageHref es la dirección de una página de notas.
+func NotePageHref(base string, page int) string {
+	if page <= 1 {
+		return base
+	}
+	return base + "?notas=" + strconv.Itoa(page)
+}
+
+// horaAbs y isoUTC pintan la hora de un hito: la línea de tiempo enseña la hora exacta y deja la relativa en el título.
+func horaAbs(t time.Time) string { return ui.FechaHora(t.Local()) }
+
+func isoUTC(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+
+func rotoTxt(r IncidentRow) string {
+	switch {
+	case r.Open:
+		return "Roto desde hace " + r.Length + "."
+	case r.Dismissed != nil:
+		return "Lo descartó " + r.Dismissed.Agent + ": " + r.Dismissed.Reason + "."
+	case r.Ms >= 0:
+		return "Estuvo roto " + r.Length + "."
+	}
+	return "jig no guardó cuándo se cerró."
+}
+
+func notesLabel(n int) string {
+	if n == 0 {
+		return "sin notas"
+	}
+	return vbase.Plural(n, "nota", "notas")
+}

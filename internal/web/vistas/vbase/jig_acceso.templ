@@ -1,0 +1,21 @@
+package vbase
+
+import "jighub/internal/onboarding"
+
+// fromYourMachine es lo que la nube dice sobre trabajar fuera de la web: una línea mientras jigd no está expuesto y, cuando lo está,
+// las órdenes para trabajar desde otra máquina. En la instalación propia no pinta nada.
+templ FromYourMachine(page, jigdProject string) {
+	if !JigFolders(ctx) {
+		if jigRemote(ctx) == "" {
+			<p class="mut desde-maquina">Trabajar desde tu máquina con <span class="mono">jig</span> llegará pronto.</p>
+		} else {
+			<section class="seccion desde-maquina" aria-labelledby="maquina-t">
+				<h2 id="maquina-t">Desde tu máquina</h2>
+				<p class="mut">
+					<span class="mono">jig</span> es el programa para trabajar desde tu equipo: lo que entras con él llega al tronco, la historia del proyecto.
+				</p>
+				@StepList(onboarding.RemoteSteps(jigSite(ctx), jigRemote(ctx), page, jigdProject))
+			</section>
+		}
+	}
+}

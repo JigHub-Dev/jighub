@@ -111,7 +111,7 @@ var fieldRules = []struct {
 	{boards.ErrBulkValue, campoerr.Dato{Field: "value", Expected: "la etiqueta, el hito, la columna o a quién asignar"}},
 	// automatizaciones e issues que se repiten
 	{automations.ErrDays, campoerr.Dato{Field: "days", Min: 1, Max: automations.MaxStaleDays}},
-	{automations.ErrPair, campoerr.Dato{Field: "action", Expected: "con labeled, opened o fixed: assign, move o label; con closed, además archive; con stale, notify"}},
+	{automations.ErrPair, campoerr.Dato{Field: "action", Expected: "con opened, labeled o fixed: assign, move o label; con labeled, además queue; con opened o labeled, además due; con closed, assign, move, label o archive; con stale, notify o unassign"}},
 	{automations.ErrBoard, campoerr.Dato{Field: "board", Expected: "el número de un tablero abierto de la organización"}},
 	{automations.ErrColumn, campoerr.Dato{Field: "field", Expected: "un campo de selección del tablero y una de sus opciones (option)"}},
 	{automations.ErrTemplate, campoerr.Dato{Field: "template", Expected: "el nombre de archivo de una plantilla de issue, sin extensión"}},
@@ -152,6 +152,7 @@ var fieldRules = []struct {
 	{webhooks.ErrEvents, campoerr.Dato{Field: "events", Expected: "al menos un evento, o «*»", Min: 1}},
 	{webhooks.ErrLabels, campoerr.Dato{Field: "labels", Expected: "de 1 a 50 caracteres, sin comillas, comas ni saltos de línea", Max: webhooks.MaxLabels}},
 	{webhooks.ErrPaths, campoerr.Dato{Field: "paths", Expected: "un archivo, una carpeta/ o un patrón con *, ? o **, sin barra inicial", Max: webhooks.MaxPathFilters}},
+	{webhooks.ErrTrunks, campoerr.Dato{Field: "trunks", Expected: "un nombre de tronco (principal, v1) o un patrón con * o ?", Max: webhooks.MaxTrunkFilters}},
 	{webhooks.ErrTelegramToken, campoerr.Dato{Field: "token", Expected: "el token del bot entero, como lo da @BotFather"}},
 	{webhooks.ErrTelegramChat, campoerr.Dato{Field: "chat_id", Expected: "un número o el @nombre de un canal"}},
 	{webhooks.ErrTelegramURL, campoerr.Dato{Field: "url", Expected: "vacía con el formato telegram"}},

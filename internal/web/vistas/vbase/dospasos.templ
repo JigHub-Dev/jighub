@@ -1,0 +1,24 @@
+package vbase
+
+import (
+	"jighub/internal/web/ui"
+)
+
+// strongAuthNotice dice al entrar por qué no llega nada de las organizaciones que exigen un factor que la cuenta no tiene.
+templ StrongAuthNotice(orgs []string) {
+	if len(orgs) > 0 {
+		<div class="flash aviso" role="status">
+			@ui.Icon("shield-check")
+			<p>
+				{ JoinList(orgs) }
+				if len(orgs) == 1 {
+					exige
+				} else {
+					exigen
+				}
+				verificación en dos pasos o una passkey. Mientras tanto no recibes avisos ni correos de sus proyectos.
+				<a href="/ajustes/dos-pasos">Activar dos pasos</a> o <a href="/ajustes/seguridad">registrar una passkey</a>.
+			</p>
+		</div>
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
+	"jighub/internal/proposals"
 	"jighub/internal/store"
 )
 
@@ -359,5 +360,72 @@ func TestAPIPrimeraContribucionDiscusionEnEspera(t *testing.T) {
 	}
 	if code, obj, _ := f.send("POST", base+"/held/"+id+"/approve", maint, ""); code != 409 {
 		t.Fatalf("no se publica dos veces: %d %v", code, obj)
+	}
+}
+
+// La propuesta de quien nunca participó no se crea: espera con su diff, y al aprobarla se abre firmada por quien la mandó.
+func TestAPIPrimeraContribucionPropuestaEnEspera(t *testing.T) {
+	f := setup(t)
+	c := f.withHeld(t)
+	svc := proposals.New(f.pool, f.q, &apiJig{}, c, nil)
+	c.Register(svc.Kind())
+	svc.SetAccess(authz.New(f.q))
+	f.a.SetProposals(api.ProposalTools{Props: svc})
+	ctx := context.Background()
+	base := "/api/v1/projects/acme/abierto"
+	carla, err := f.q.CreateUser(ctx, store.CreateUserParams{Handle: "carla", DisplayName: "carla"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	maint := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectComment, authz.ProjectSettings)
+	nueva := f.token(t, carla, carla, authz.ProjectRead, authz.ProjectComment, authz.ProjectPropose)
+	count := func(sql string) (n int) {
+		t.Helper()
+		if err := f.pool.QueryRow(ctx, sql).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if code, obj, _ := f.send("PUT", base+"/held/settings", maint, `{"enabled":true}`); code != 204 {
+		t.Fatalf("poner: %d %v", code, obj)
+	}
+	body := `{"title":"zzsecreto titulo","body":"zzsecreto cuerpo","files":[{"path":"a.txt","content":"zzsecreto linea\n"}]}`
+	for range 2 { // repetir no duplica
+		if code, obj, _ := f.send("POST", base+"/proposals", nueva, body); code != 409 || errCode(obj) != "held_for_review" {
+			t.Fatalf("debe quedar en espera: %d %v", code, obj)
+		}
+	}
+	if n := count(`SELECT count(*) FROM proposals`); n != 0 {
+		t.Fatalf("la propuesta no se crea: %d", n)
+	}
+	if n := count(`SELECT count(*) FROM held_contributions WHERE kind = 'proposal'`); n != 1 {
+		t.Fatalf("una fila en la cola: %d", n)
+	}
+	if strings.Contains(f.raw(base+"/proposals", ""), "zzsecreto") {
+		t.Error("la lista de propuestas enseña lo retenido")
+	}
+	if got := f.raw(base+"/held", maint); !strings.Contains(got, "zzsecreto linea") || !strings.Contains(got, `"a.txt"`) {
+		t.Errorf("quien mantiene no ve lo que va a aprobar: %s", got)
+	}
+	big := `{"title":"grande","files":[{"path":"b.txt","content":"` + strings.Repeat("x", conv.MaxHeldProposal) + `"}]}`
+	if code, obj, _ := f.send("POST", base+"/proposals", nueva, big); code != 422 || errCode(obj) != "held_not_accepted" {
+		t.Fatalf("una primera propuesta enorme no cabe: %d %v", code, obj)
+	}
+	var id string
+	if err := f.pool.QueryRow(ctx, `SELECT id::text FROM held_contributions WHERE kind = 'proposal'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	code, obj, _ := f.send("POST", base+"/held/"+id+"/approve", maint, "")
+	if code != 200 || !strings.Contains(obj["url"].(string), "/propuestas/") {
+		t.Fatalf("aprobar: %d %v", code, obj)
+	}
+	if n := count(`SELECT count(*) FROM proposals p JOIN users u ON u.id = p.author_id WHERE u.handle = 'carla' AND p.title = 'zzsecreto titulo'`); n != 1 {
+		t.Fatalf("abierta con su autora: %d", n)
+	}
+	if n := count(`SELECT count(*) FROM held_contributions WHERE state = 'approved' AND title = '' AND body = '' AND extra = '{}'`); n != 1 {
+		t.Fatalf("la fila se vacía: %d", n)
+	}
+	if code, obj, _ := f.send("POST", base+"/held/"+id+"/approve", maint, ""); code != 409 {
+		t.Fatalf("no se abre dos veces: %d %v", code, obj)
 	}
 }

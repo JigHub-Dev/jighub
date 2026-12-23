@@ -77,6 +77,13 @@ WHERE fl.issue_project_id = $1 AND fl.rel = 'fixes' AND fl.state NOT IN ('revert
 		sql += ` AND NOT EXISTS (SELECT 1 FROM board_items bi JOIN board_values v ON v.item_id = bi.id AND v.field_id = ` + arg(r.FieldID) + `
     WHERE bi.board_id = ` + arg(r.BoardID) + ` AND bi.project_id = i.project_id AND bi.issue_number = i.number AND bi.archived_at IS NULL
       AND v.option_id = ` + arg(r.OptionID) + `)`
+	case ActionUnassign: // lo que alguien tiene tomado de la cola lo vigila su plazo, no esta regla
+		sql += ` AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.kind = 'agent')
+    AND NOT EXISTS (SELECT 1 FROM issue_queue iq WHERE iq.issue_id = i.id AND iq.holder <> '')`
+	case ActionDue: // una fecha que alguien puso manda
+		sql += ` AND i.due_on IS NULL`
+	case ActionQueue: // lo que ya está en la cola no se toca: volver a ponerlo borraría sus intentos
+		sql += ` AND NOT EXISTS (SELECT 1 FROM issue_queue iq WHERE iq.issue_id = i.id)`
 	case ActionArchive:
 		sql += ` AND EXISTS (SELECT 1 FROM board_items bi WHERE bi.board_id = ` + arg(r.BoardID) + ` AND bi.project_id = i.project_id
     AND bi.issue_number = i.number AND bi.archived_at IS NULL)`
@@ -215,8 +222,10 @@ VALUES ($1, $2, $3, $4, 'pending', $5, $6) ON CONFLICT ON CONSTRAINT automation_
 		case acted == nil:
 			_, err = s.pool.Exec(keep, `UPDATE automation_runs SET result = 'done' WHERE id = $1`, run)
 			done++
-		case errors.Is(acted, issues.ErrNotFound) || errors.Is(acted, boards.ErrIssue):
+		case errors.Is(acted, issues.ErrNotFound) || errors.Is(acted, issues.ErrState) || errors.Is(acted, boards.ErrIssue):
 			err = s.failRun(keep, run, "issue")
+		case errors.Is(acted, errLabeler):
+			err = s.failRun(keep, run, ReasonLabeler)
 		case permanent(acted) != "":
 			stop = true
 			err = errors.Join(s.failRun(keep, run, permanent(acted)), s.disable(keep, r, p, cp, permanent(acted)))
@@ -326,6 +335,12 @@ func permanent(err error) string {
 
 func (s *Service) act(ctx context.Context, r Rule, b boards.Board, cp conv.Project, number int) error {
 	switch r.Action {
+	case ActionQueue:
+		return s.enqueue(ctx, r, cp, number)
+	case ActionUnassign:
+		return s.release(ctx, cp, number)
+	case ActionDue:
+		return s.issues.SetDue(ctx, cp, number, bot, s.now().UTC().AddDate(0, 0, r.Days).Format(time.DateOnly))
 	case ActionLabel:
 		_, err := s.labels.ApplyMissing(ctx, issues.Subject(cp, number), *r.AddLabelID, bot)
 		return err
@@ -337,6 +352,23 @@ func (s *Service) act(ctx context.Context, r Rule, b boards.Board, cp conv.Proje
 		return s.boards.Archive(ctx, b, cp.ID, number)
 	}
 	return s.notify(ctx, r, cp, number)
+}
+
+// release quita a los agentes asignados; las personas se quedan.
+func (s *Service) release(ctx context.Context, cp conv.Project, number int) error {
+	i, err := s.issues.Load(ctx, cp, number)
+	if err != nil {
+		return err
+	}
+	for _, a := range i.Assignees {
+		if a.Kind != "agent" {
+			continue
+		}
+		if err := s.issues.Unassign(ctx, cp, number, bot, a.Name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // notify avisa a los asignados; si el issue no tiene, a quien responde por la regla. Notify no avisa a quien ya no lo lee.

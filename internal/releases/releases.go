@@ -664,7 +664,7 @@ func (s *Service) Publish(ctx context.Context, p store.Project, cp conv.Project,
 	if !rel.Draft {
 		return Release{}, fail("«%s» ya está publicada.", tag)
 	}
-	return s.publish(ctx, p, cp, who, rel)
+	return s.publish(ctx, p, cp, who, rel, nil)
 }
 
 // guardWithdrawn niega a un agente publicar otra versión en un @N que tiene una retirada: sería volver a ofrecerla.
@@ -682,8 +682,9 @@ func (s *Service) guardWithdrawn(ctx context.Context, p store.Project, who trunk
 	return &Error{Msg: fmt.Sprintf("@%d es la versión «%s», que está retirada: un agente no la vuelve a ofrecer con otra etiqueta. Si el fallo está arreglado, publica desde el @N del arreglo; si no, pídeselo a una persona. No se publicó nada.", tx, tag), Forbidden: true}
 }
 
-// publish publica el borrador rel, con el candado de su etiqueta puesto.
-func (s *Service) publish(ctx context.Context, p store.Project, cp conv.Project, who trunks.Actor, rel Release) (Release, error) {
+// publish publica el borrador rel, con el candado de su etiqueta puesto. Con origin ya estaba publicado en otro sitio y no se
+// avisa (importada.go).
+func (s *Service) publish(ctx context.Context, p store.Project, cp conv.Project, who trunks.Actor, rel Release, origin *Origin) (Release, error) {
 	l, err := s.lineOf(ctx, p, rel.Trunk, rel.Tx, rel.Tx, false)
 	if err != nil {
 		return Release{}, err
@@ -720,6 +721,9 @@ func (s *Service) publish(ctx context.Context, p store.Project, cp conv.Project,
 		return Release{}, err
 	}
 	out := fromRow(row)
+	if origin != nil {
+		return s.settleOrigin(ctx, p, out, *origin)
+	}
 	if err := s.settleLatest(ctx, p, out, false); err != nil {
 		return Release{}, err
 	}

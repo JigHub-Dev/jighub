@@ -9,11 +9,11 @@ import (
 
 type cuentaConsultas struct {
 	store.Querier
-	n int
+	N int `json:"-"`
 }
 
 func (q *cuentaConsultas) GetUserByHandle(context.Context, string) (store.User, error) {
-	q.n++
+	q.N++
 	return store.User{Kind: "agent"}, nil
 }
 
@@ -26,7 +26,7 @@ func TestResponsableUnaVezPorAgente(t *testing.T) {
 	for range 3 {
 		s.conResponsablesJSON(ctx, de, jsonThread{Comments: []jsonComment{{Author: "bot", Agent: true}, {Author: "bot", Agent: true}, {Author: "ana"}}})
 	}
-	if q.n != 1 {
-		t.Errorf("consultas por el mismo agente: %d, se esperaba 1", q.n)
+	if q.N != 1 {
+		t.Errorf("consultas por el mismo agente: %d, se esperaba 1", q.N)
 	}
 }

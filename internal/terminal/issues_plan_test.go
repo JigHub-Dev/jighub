@@ -20,17 +20,17 @@ func TestIssuePlanEnTexto(t *testing.T) {
 	}))
 	defer srv.Close()
 	dir := conSesion(t, srv.URL)
-	texto := "# Exportar\n[api] Generar | talla: mediana\nBotón | tras: api\n"
+	texto := "# Exportar\n[api] Generar | talla: mediana | prioridad: alta\nBotón | tras: api\n"
 
 	code, _, errs := correrCon(dir, texto, false, "issue", "plan", "o/p", "-")
-	if code != salidaUso || !strings.Contains(errs, "Línea 2: talla solo vale en la cola") || len(vistas) != 0 {
+	if code != salidaUso || !strings.Contains(errs, "Línea 2: prioridad solo vale en la cola") || len(vistas) != 0 {
 		t.Fatalf("sin --cola: %d %s %v", code, errs, vistas)
 	}
 	code, out, errs := correrCon(dir, texto, false, "issue", "plan", "o/p", "-", "--cola")
 	if code != salidaBien || !strings.Contains(out, "api → #8 (en la cola)") {
 		t.Fatalf("con --cola: %d %q %s", code, out, errs)
 	}
-	want := `POST /api/v1/projects/o/p/issues/plan {"title":"Exportar","tasks":[{"id":"api","title":"Generar","queue":true,"size":"mediana"},{"id":"2","title":"Botón","blocked_by":["api"],"queue":true}]}`
+	want := `POST /api/v1/projects/o/p/issues/plan {"title":"Exportar","tasks":[{"id":"api","title":"Generar","queue":true,"priority":"alta","size":"mediana"},{"id":"2","title":"Botón","blocked_by":["api"],"queue":true}]}`
 	if len(vistas) != 1 || vistas[0] != want {
 		t.Errorf("pidió: %v", vistas)
 	}

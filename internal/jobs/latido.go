@@ -23,7 +23,7 @@ var latidoKinds = []string{MigrateArgs{}.Kind(), CopyArgs{}.Kind(), ScanSecretsA
 	ExpiryNoticesArgs{}.Kind(), RetireAccessArgs{}.Kind(), RetireInactiveArgs{}.Kind(), UpdateCheckArgs{}.Kind(), FreezeSyncArgs{}.Kind(),
 	RestackArgs{}.Kind(), RestackSweepArgs{}.Kind(), ReviewRemindersArgs{}.Kind(), PublishReleasesArgs{}.Kind(),
 	MeterUsageArgs{}.Kind(), DeploymentTickArgs{}.Kind(), BackportArgs{}.Kind(), BackportSweepArgs{}.Kind(),
-	CodeWatchArgs{}.Kind(), DailyReportArgs{}.Kind()}
+	CodeWatchArgs{}.Kind(), DailyReportArgs{}.Kind(), PurgeIdempotencyArgs{}.Kind(), CompleteScimGroupsArgs{}.Kind()}
 
 // latidoNuevos son los que la versión anterior trabaja sin latir: durante una subida, sin latido anotado no se rescatan.
 var latidoNuevos = []string{
@@ -113,7 +113,7 @@ func (RescueSilentArgs) Kind() string { return "rescue_silent" }
 
 // InsertOpts: sin unicidad, para que uno huérfano no impida el siguiente.
 func (RescueSilentArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: QueueCare, MaxAttempts: 1}
+	return river.InsertOpts{Queue: QueueCommon, MaxAttempts: 1}
 }
 
 type rescueSilentWorker struct {
@@ -123,7 +123,8 @@ type rescueSilentWorker struct {
 
 func (w *rescueSilentWorker) Work(ctx context.Context, _ *river.Job[RescueSilentArgs]) error {
 	_, err := rescueSilent(ctx, w.pool, latidoMudo)
-	return err
+	_, terr := traerJuntadas(ctx, w.pool) // después: lo recién rescatado de una cola juntada pasa ya
+	return errors.Join(err, terr)
 }
 
 // rescueSilent marca como reintentables los trabajos en curso sin latido desde hace más de mudo (o descarta los que ya van por

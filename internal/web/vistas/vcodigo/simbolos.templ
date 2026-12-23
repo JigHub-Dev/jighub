@@ -1,0 +1,413 @@
+package vcodigo
+
+import (
+	"strconv"
+
+	"jighub/internal/mensaje"
+	"jighub/internal/symbols"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// symPanel es el diálogo no modal donde se muestran el esquema del archivo y las definiciones y referencias de un nombre. Vive fuera de
+// #vista-codigo para sobrevivir al sondeo de la autoría. Su contenido llega de los fragmentos de abajo (web/src/js/simbolos.js).
+templ symPanel(vm vbase.FileVM) {
+	@symDialogEn(vm.Proj.Base(), vbase.RefSeg(vm.L.Trunk, vm.Ref.Tx), vm.Path, symOutlineURL(vm))
+}
+
+// symDialog es el panel. En el diff de un @N no hay un archivo fijo: path y outline van vacíos.
+templ SymDialog(base string, tx uint64, path, outline string) {
+	@symDialogEn(base, vbase.At(tx), path, outline)
+}
+
+// symDialogEn es symDialog con el @N ya escrito: en otro tronco, `tronco@N`.
+templ symDialogEn(base, en, path, outline string) {
+	<dialog id="panel-sim" class="panel-sim" aria-labelledby="panel-sim-t" data-base={ base } data-en={ en } data-ruta={ path } data-esquema={ outline }>
+		<header class="panel-sim-cab">
+			<h2 id="panel-sim-t" tabindex="-1">Símbolos</h2>
+			<button type="button" class="btn btn-pequeno btn-fantasma" data-sim-cerrar aria-label="Cerrar el panel de símbolos">
+				@ui.Icon("x")
+			</button>
+		</header>
+		<div class="panel-sim-cuerpo" data-sim-cuerpo></div>
+		<footer class="panel-sim-pie"><kbd>Esc</kbd> cierra. En una línea elegida, <kbd>.</kbd> muestra sus nombres.</footer>
+	</dialog>
+	<div data-island="simbolos" hidden></div>
+}
+
+// ---------- fragmentos del panel (se piden con fetch y se meten en el diálogo de la vista de archivo) ----------
+
+// symOutlineFragment es el esquema de un archivo: lo que se ve en el panel «Símbolos».
+templ SymOutlineFragment(vm SymOutlineVM) {
+	<div data-titulo={ "Símbolos de " + vm.Path } data-sim-esquema>
+		if !vm.Known {
+			<p class="sim-nota">Todavía no entendemos el lenguaje de este archivo. Se indexan Go, Python, JavaScript, TypeScript, Rust, C, C#, C++, Java, Ruby, PHP, shell, Kotlin, Swift y templ.</p>
+		} else if vm.Err != "" {
+			<p class="sim-nota" role="alert">{ vm.Err }</p>
+		} else if vm.Skip != "" && vm.Skip != symbols.SkipCut {
+			<p class="sim-nota">Este archivo no se indexa: { symSkipText(vm.Skip) }.</p>
+		} else if len(vm.Rows) == 0 {
+			<p class="sim-nota">No hay definiciones en este archivo (funciones, tipos, constantes…).</p>
+			if vm.Skip == symbols.SkipCut {
+				@symCutNote()
+			}
+		} else {
+			<div class="sim-filtro">
+				<label class="sr" for="sim-filtro">Filtrar los símbolos de este archivo</label>
+				@ui.Icon("search")
+				<input id="sim-filtro" class="entrada" type="search" placeholder="Filtrar por nombre, tipo o ámbito…" autocomplete="off" spellcheck="false" data-sim-filtro/>
+			</div>
+			<p class="sim-estado" role="status" aria-live="polite" data-sim-estado data-total={ strconv.Itoa(len(vm.Rows)) }>{ vbase.Plural(len(vm.Rows), "símbolo", "símbolos") }</p>
+			if vm.Skip == symbols.SkipCut {
+				@symCutNote()
+			}
+			<ul class="sim-lista" data-sim-lista>
+				for _, r := range vm.Rows {
+					<li data-buscar={ symFilterKey(r) }>
+						<a class="sim-fila" href={ templ.SafeURL("#L" + strconv.Itoa(r.Line)) } data-linea={ strconv.Itoa(r.Line) } title={ r.Sig }>
+							<span class={ "sim-tipo", "sim-tipo-" + r.Kind }>{ r.KindLabel }</span>
+							<span class="sim-nombre mono">{ r.Name }</span>
+							if r.Scope != "" {
+								<span class="sim-ambito mut">{ r.Scope }</span>
+							}
+							<span class="sim-linea mut">L{ strconv.Itoa(r.Line) }</span>
+						</a>
+						if r.CallsURL != "" {
+							<a class="sim-llamar" href={ templ.SafeURL(r.CallsURL) } aria-label={ "Llamadas de " + r.Name }>Llamadas</a>
+						}
+					</li>
+				}
+			</ul>
+			<p class="sim-nota sim-sin" hidden data-sim-sin>Ningún símbolo coincide con el filtro.</p>
+		}
+		if len(vm.Imports) > 0 {
+			<section aria-labelledby="sim-imp-t">
+				<h3 id="sim-imp-t" class="sim-sub">Importa de este proyecto <span class="cuenta">{ strconv.Itoa(len(vm.Imports)) }</span></h3>
+				<ul class="sim-defs">
+					for _, im := range vm.Imports {
+						<li class="sim-def">
+							<a class="sim-def-ruta mono" href={ templ.SafeURL(im.Href) }>{ im.Name }</a>
+							<span class="sim-ambito mut">
+								if im.Dir {
+									carpeta
+								} else {
+									archivo
+								}
+							</span>
+							<a class="sim-linea mut" href={ templ.SafeURL("#L" + strconv.Itoa(im.Line)) }>L{ strconv.Itoa(im.Line) }</a>
+						</li>
+					}
+				</ul>
+			</section>
+		}
+	</div>
+}
+
+func symSkipText(why string) string {
+	switch why {
+	case "grande":
+		return "pesa más de 1 MiB"
+	case "minificado":
+		return "parece minificado"
+	case "generado":
+		return "es código generado o de dependencias"
+	case "binario":
+		return "no es texto"
+	}
+	return "no se pudo leer"
+}
+
+func symFilterKey(r SymOutlineRow) string {
+	return r.Name + " " + r.KindLabel + " " + r.Scope
+}
+
+// symDefsFragment es «Definiciones de X» y, debajo, el hueco donde el panel carga las referencias.
+templ SymDefsFragment(vm SymDefsVM) {
+	<div data-titulo={ "Definiciones de " + vm.Name } data-sim-nombre={ vm.Name }>
+		<section aria-labelledby="sim-def-t">
+			<h3 id="sim-def-t" class="sim-sub">
+				if len(vm.Rows) > 1 {
+					Candidatas
+				} else {
+					Definición
+				}
+				<span class="cuenta">{ strconv.Itoa(len(vm.Rows)) }{ symMore(vm.More) }</span>
+			</h3>
+			if vm.Recv.Type != "" {
+				<p class="sim-nota"><code>{ vm.Recv.Value }</code> es de tipo <code>{ vm.Recv.Type }</code>: sus definiciones van primero.</p>
+			} else if len(vm.Rows) > 1 {
+				<p class="sim-nota">Se compara el nombre, no los tipos: puede ser cualquiera de estas. Van primero las más cercanas al archivo que miras.</p>
+			}
+			if len(vm.Rows) == 0 && vm.OutURL != "" {
+				<p class="sim-nota"><code>{ vm.Name }</code> no se define en este proyecto: este archivo lo importa de fuera.</p>
+			} else if len(vm.Rows) == 0 && !vm.Paths {
+				<p class="sim-nota">No hay ninguna definición de <code>{ vm.Name }</code> en <span class="mono">{ vbase.At(vm.At) }</span>. Puede venir de una biblioteca externa, de un lenguaje que todavía no indexamos o de un archivo que aún se está indexando.</p>
+			} else if len(vm.Rows) > 0 {
+				<ul class="sim-defs">
+					for _, r := range vm.Rows {
+						<li class="sim-def">
+							<a class="sim-def-ruta mono" href={ templ.SafeURL(r.Href) } data-sim-def>{ r.Path }<span class="mut">:{ strconv.Itoa(r.Line) }</span></a>
+							<span class={ "sim-tipo", "sim-tipo-" + r.Kind }>{ r.KindLabel }</span>
+							if r.Scope != "" {
+								<span class="sim-ambito mut">en { r.Scope }</span>
+							}
+							if r.Match == symbols.MatchSure {
+								<span class="sim-ambito">por el tipo de { vm.Recv.Value }</span>
+							} else if r.Match == symbols.MatchPossible {
+								<span class="sim-ambito mut">posible, por el tipo de { vm.Recv.Value }</span>
+							}
+							if r.Sig != "" {
+								<code class="sim-sig">{ r.Sig }</code>
+							}
+							if r.Why != nil {
+								@symWhy(r.Why, "Última vez cambiada", "Último cambio del archivo")
+							}
+							if r.UsesURL != "" {
+								<a class="sim-otros" href={ templ.SafeURL(r.UsesURL) } data-sim-otros>Usos en otros proyectos</a>
+							}
+							if r.CallsURL != "" {
+								<a class="sim-otros" href={ templ.SafeURL(r.CallsURL) }>Quién la llama y a qué llama</a>
+							}
+						</li>
+					}
+				</ul>
+			}
+			@symIndexNote(vm.Left, vm.Paths)
+		</section>
+		if vm.OutURL != "" {
+			<div class="sim-refs" data-sim-fuera={ vm.OutURL } aria-live="polite">
+				<p class="sim-nota"><a href={ templ.SafeURL(vm.OutURL) }>Ir a la definición en otros proyectos</a></p>
+			</div>
+		}
+		<div class="sim-refs" data-sim-refs={ vm.RefsURL } aria-live="polite">
+			<p class="sim-nota">@ui.Icon("loader") Buscando referencias…</p>
+		</div>
+		<p class="sim-pie"><a href={ templ.SafeURL(vm.SymURL) }>Abrir en la página de símbolos</a></p>
+	</div>
+}
+
+// symCutNote avisa de un archivo indexado solo en parte.
+templ symCutNote() {
+	<p class="sim-nota" role="note">@ui.Icon("info") Este archivo se indexó en parte: tiene más símbolos o nombres de los que se guardan, así que puede faltar alguno.</p>
+}
+
+// symWhy es quién cambió algo por última vez y por qué. exact es la frase cuando se miraron las líneas de la definición.
+templ symWhy(w *SymWhy, exact, whole string) {
+	<p class="sim-porque">
+		<span class="mut">
+			if w.WholeFile {
+				{ whole }
+			} else {
+				{ exact }
+			}
+			en
+		</span>
+		<a class="mono" href={ templ.SafeURL(w.Href) }>{ vbase.At(w.Tx) }</a>
+		<span class="mut">por { w.Agent }
+			if w.Human != "" {
+				, de { mensaje.SinCorreos(w.Human) }
+			}
+		</span>
+		if !w.At.IsZero() {
+			<span class="mut">· @ui.TimeEl(w.At)</span>
+		}
+		if w.Motive != "" {
+			<span class="sim-motivo" title={ w.Motive }>{ w.Motive }</span>
+		}
+	</p>
+}
+
+// symCoverage dice lo que no está en el índice y por qué.
+templ symCoverage(c symbols.Coverage) {
+	if c.Skipped > 0 || c.Cut > 0 || c.Over > 0 {
+		<p class="sim-nota" role="note">
+			@ui.Icon("info")
+			if c.Skipped > 0 {
+				{ vbase.Plural(c.Skipped, "archivo no se indexa (es grande, generado, minificado o ilegible)", "archivos no se indexan (grandes, generados, minificados o ilegibles)") }.
+			}
+			if c.Cut > 0 {
+				{ vbase.Plural(c.Cut, "archivo indexado solo en parte", "archivos indexados solo en parte") }.
+			}
+			if c.Over > 0 {
+				{ vbase.Plural(c.Over, "archivo queda fuera", "archivos quedan fuera") } por el tope de este proyecto.
+			}
+		</p>
+	}
+}
+
+templ symIndexNote(left int, paths bool) {
+	if paths {
+		<p class="sim-nota" role="note">@ui.Icon("info") El índice de rutas todavía no llega a este { "@N" }: el resultado puede estar incompleto.</p>
+	} else if left > 0 {
+		<p class="sim-nota" role="note">@ui.Icon("info") Faltan { vbase.Plural(left, "archivo", "archivos") } de este { "@N" } por indexar: el resultado puede estar incompleto. Vuelve a intentarlo en unos segundos.</p>
+	}
+}
+
+func symMore(more bool) string {
+	if more {
+		return "+"
+	}
+	return ""
+}
+
+// symRefsFragment son las referencias de un nombre agrupadas por archivo.
+templ SymRefsFragment(vm SymRefsVM) {
+	<section aria-labelledby="sim-ref-t">
+		<h3 id="sim-ref-t" class="sim-sub">
+			Referencias
+			if vm.Total > 0 {
+				<span class="cuenta">{ vbase.Plural(vm.Total, "aparición", "apariciones") } en { vbase.Plural(len(vm.Files), "archivo", "archivos") }{ symMore(vm.MoreFiles || vm.Capped) }</span>
+			}
+		</h3>
+		if vm.Err != "" {
+			<p class="sim-nota" role="alert">{ vm.Err }</p>
+		} else if len(vm.Files) == 0 && !vm.Paths {
+			<p class="sim-nota">No encontramos otras apariciones de <code>{ vm.Name }</code> como palabra completa fuera de comentarios y cadenas.</p>
+		} else {
+			<ul class="sim-ref-archivos">
+				for _, f := range vm.Files {
+					<li>
+						<p class="sim-ref-ruta"><a class="mono" href={ templ.SafeURL(f.Href) }>{ f.Path }</a> <span class="mut">{ strconv.Itoa(f.Count) }</span></p>
+						if f.Why != nil {
+							@symWhy(f.Why, "Archivo cambiado", "Archivo cambiado")
+						}
+						<ul class="sim-ref-lineas">
+							for _, o := range f.Occ {
+								<li>
+									<a href={ templ.SafeURL(o.Href) }>
+										<span class="sim-n mut">{ strconv.Itoa(o.Line) }</span>
+										<code>{ o.Text }</code>
+										if o.IsDef {
+											<span class="sim-tipo sim-tipo-def">definición</span>
+										}
+									</a>
+								</li>
+							}
+							if f.More > 0 {
+								<li class="mut sim-mas">y { vbase.Plural(f.More, "aparición más", "apariciones más") } en este archivo</li>
+							}
+						</ul>
+					</li>
+				}
+			</ul>
+			if vm.MoreFiles || vm.Capped {
+				<p class="sim-nota">Hay más resultados de los que se muestran.</p>
+			}
+		}
+		@symIndexNote(0, vm.Paths)
+		<p class="sim-nota">Solo cuenta el código: comentarios y cadenas quedan fuera. <a href={ templ.SafeURL(vm.TextURL) }>Buscar «{ vm.Name }» como texto</a>.</p>
+	</section>
+}
+
+// ---------- página /simbolos ----------
+
+templ SymbolsPageView(vm SymbolsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Símbolos</h1>
+					<p>
+						Funciones, tipos y constantes de { vm.Proj.Project.Name } en <span class="mono">{ vbase.RefSeg(vm.Trunk, vm.Tx) }</span>
+						if vm.Totals.Symbols > 0 {
+							· { vbase.Plural(vm.Totals.Symbols, "definición", "definiciones") } en { vbase.Plural(vm.Totals.Files, "archivo", "archivos") }
+						}
+					</p>
+				</div>
+			</header>
+			<form class="sim-form" action={ templ.SafeURL(vm.Base + "/simbolos") } method="get" role="search">
+				if vm.Trunk != "" {
+					<input type="hidden" name="tronco" value={ vm.Trunk }/>
+				}
+				<div class="buscador buscador-grande">
+					<label class="sr" for="sim-q">Nombre del símbolo</label>
+					@ui.Icon("search")
+					<input id="sim-q" class="entrada" type="search" name="q" value={ vm.Q } placeholder="Nombre de una función, tipo o constante…" autocomplete="off" spellcheck="false" autofocus?={ vm.Q == "" }/>
+					<button type="submit" class="btn btn-primario">Buscar</button>
+				</div>
+				<div class="sim-filtros">
+					<label for="sim-tipo">Tipo</label>
+					<select id="sim-tipo" class="entrada" name="tipo">
+						<option value="">Todos</option>
+						for _, o := range vm.Kinds {
+							<option value={ o.Value } selected?={ o.On }>{ o.Label }</option>
+						}
+					</select>
+					<label for="sim-leng">Lenguaje</label>
+					<select id="sim-leng" class="entrada" name="lenguaje">
+						<option value="">Todos</option>
+						for _, o := range vm.Langs {
+							<option value={ o.Value } selected?={ o.On }>{ o.Label }</option>
+						}
+					</select>
+					<label for="sim-coincide">Coincide</label>
+					<select id="sim-coincide" class="entrada" name="coincide">
+						<option value="contiene" selected?={ vm.Contains }>Contiene</option>
+						<option value="empieza" selected?={ !vm.Contains }>Empieza por</option>
+					</select>
+					<label for="sim-en">En</label>
+					<input id="sim-en" class="entrada ref-campo" name="en" value={ symEnValue(vm) } size="7" autocomplete="off" spellcheck="false" placeholder="@N"/>
+				</div>
+			</form>
+			@symIndexNote(vm.Left, vm.Paths)
+			@symCoverage(vm.Cover)
+			if vm.Partial {
+				<p class="mut">El árbol de este tronco es muy grande: quedaron carpetas sin mirar y puede faltar algo.</p>
+			}
+			if vm.Q == "" {
+				if vm.Totals.Symbols == 0 && vm.Left == 0 && !vm.Paths {
+					@ui.EmptyState("Todavía no hay símbolos indexados", "Aparecen cuando el proyecto tiene archivos de código en un lenguaje que entendemos y el índice termina de leerlos.", nil)
+				} else {
+					@ui.EmptyState("Escribe el nombre que buscas", "Busca por parte del nombre de una función, un tipo o una constante. Con ⌘K también: escribe # y el nombre.", nil)
+				}
+			} else if len(vm.Rows) == 0 && !vm.Paths {
+				@ui.EmptyState("No encontramos ese símbolo", symEmptyHelp(vm), nil)
+			} else if len(vm.Rows) > 0 {
+				<section class="seccion" aria-label="Resultados">
+					<h2>Definiciones <span class="cuenta">{ strconv.Itoa(len(vm.Rows)) }{ symMore(vm.More) }</span></h2>
+					<ul class="sim-resultados">
+						for _, r := range vm.Rows {
+							<li class="sim-res">
+								<a class="sim-res-nombre mono" href={ templ.SafeURL(r.Href) }>{ r.Name }</a>
+								<span class={ "sim-tipo", "sim-tipo-" + r.Kind }>{ r.KindLabel }</span>
+								<span class="sim-lang mut">{ r.LangLabel }</span>
+								<span class="sim-res-donde mono mut">{ r.Path }:{ strconv.Itoa(r.Line) }</span>
+								if r.UsesURL != "" {
+									<a class="sim-otros" href={ templ.SafeURL(r.UsesURL) }>Usos en otros proyectos</a>
+								}
+								if r.CallsURL != "" {
+									<a class="sim-otros" href={ templ.SafeURL(r.CallsURL) }>Llamadas</a>
+								}
+								if r.Sig != "" {
+									<code class="sim-sig">{ r.Sig }</code>
+								}
+							</li>
+						}
+					</ul>
+				</section>
+			}
+			if vm.Refs != nil {
+				<div class="sim-refs-pagina">
+					@SymRefsFragment(*vm.Refs)
+				</div>
+			}
+		</div>
+	}
+}
+
+func symEnValue(vm SymbolsVM) string {
+	if vm.AtTip {
+		return ""
+	}
+	return vbase.At(vm.Tx)
+}
+
+func symEmptyHelp(vm SymbolsVM) string {
+	if vm.Left > 0 {
+		return "Todavía faltan archivos por indexar en este @N; prueba de nuevo en unos segundos."
+	}
+	if vm.Filtered {
+		return "Quita el filtro de tipo o de lenguaje, o prueba con «Contiene» en lugar de «Empieza por»."
+	}
+	return "Prueba con menos letras o con «Contiene». Los símbolos de código generado y de dependencias no se indexan."
+}

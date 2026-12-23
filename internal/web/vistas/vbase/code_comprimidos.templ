@@ -1,0 +1,58 @@
+package vbase
+
+import "jighub/internal/web/ui"
+
+// Contenido de un comprimido (ver code_comprimidos.go).
+templ archiveView(vm FileVM) {
+	{{ a := vm.V.Archive }}
+	<div id={ vm.viewID() } class="tabla-vista">
+		if a.Cut {
+			<p class="aviso-autoria" role="note">
+				@ui.Icon("info")
+				Solo se enseña una parte de lo que lleva. Para verlo entero, <a href={ templ.SafeURL(vm.L.Raw(vm.Path) + "?descargar=1") } hx-boost="false">descárgalo</a>.
+			</p>
+		}
+		if len(a.Entries) == 0 {
+			<div class="cuerpo-aviso">
+				@ui.Icon("file")
+				<div>
+					<p><b>El comprimido está vacío.</b></p>
+				</div>
+			</div>
+		} else {
+			@ArchiveTable(vm.Name, a)
+		}
+		<p class="mut">No se saca ni se abre nada de lo que lleva dentro.</p>
+	</div>
+}
+
+templ ArchiveTable(name string, a *ArchiveVM) {
+	<div class="tabla-marco" role="region" aria-label={ "Contenido de " + name } tabindex="0">
+		<table class="tabla-datos" hx-disable>
+			<caption class="sr">{ name }: { Plural(len(a.Entries), "entrada", "entradas") }</caption>
+			<thead>
+				<tr>
+					<th scope="col">Nombre</th>
+					<th scope="col" class="num">Tamaño sin comprimir</th>
+				</tr>
+			</thead>
+			<tbody>
+				for _, e := range a.Entries {
+					<tr>
+						<td>
+							@templ.Raw(e.Name)
+							if e.Link {
+								<span class="mut"> (enlace)</span>
+							}
+						</td>
+						<td class="num">
+							if !e.Dir && !e.Link {
+								{ HumanSize(e.Size) }
+							}
+						</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	</div>
+}

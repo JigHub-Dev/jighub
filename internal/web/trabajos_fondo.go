@@ -13,6 +13,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/jobs"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const (
@@ -25,7 +26,7 @@ func init() {
 		g.HandleFunc("GET "+jobsPath, s.adminOnly(s.adminJobsView))
 		g.HandleFunc("POST "+jobsPath+"/reintentar", s.adminOnly(s.adminJobsRetry))
 	})
-	auditLabels[audit.JobsRetried] = "Reintentó trabajos de fondo"
+	vbase.AuditLabels[audit.JobsRetried] = "Reintentó trabajos de fondo"
 }
 
 // SetJobsControl conecta las colas: las usan /admin y la API.

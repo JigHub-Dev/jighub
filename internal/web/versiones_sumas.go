@@ -7,11 +7,8 @@ import (
 
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vcodigo"
 )
-
-// relSumsName es el archivo que no existe en disco: las sumas de todo lo que se puede bajar de una versión, para
-// `sha256sum -c SHA256SUMS`. Un adjunto con ese nombre gana: quien lo sube quiere que se baje el suyo.
-const relSumsName = "SHA256SUMS"
 
 // relSums escribe las sumas. Devuelve false, sin escribir nada, si la versión trae un adjunto con ese nombre.
 func (s *Server) relSums(w http.ResponseWriter, r *http.Request, p store.Project, rel releases.Release) bool {
@@ -22,7 +19,7 @@ func (s *Server) relSums(w http.ResponseWriter, r *http.Request, p store.Project
 		if attached, err = s.rels.Attachments(ctx, rel.ID); err == nil {
 			sums := map[string]string{} // nombre → suma; lo generado gana, como al bajarlo por su nombre
 			for _, a := range attached {
-				if strings.EqualFold(a.Name, relSumsName) {
+				if strings.EqualFold(a.Name, vcodigo.RelSumsName) {
 					return false
 				}
 				sums[a.Name] = a.SHA256
@@ -49,7 +46,7 @@ func (s *Server) relSums(w http.ResponseWriter, r *http.Request, p store.Project
 			h.Set("X-Content-Type-Options", "nosniff")
 			relCache(h, p, rel.Draft)
 			h.Set("Content-Type", "text/plain; charset=utf-8")
-			h.Set("Content-Disposition", `attachment; filename="`+relSumsName+`"`)
+			h.Set("Content-Disposition", `attachment; filename="`+vcodigo.RelSumsName+`"`)
 			_, _ = w.Write([]byte(b.String()))
 			return true
 		}

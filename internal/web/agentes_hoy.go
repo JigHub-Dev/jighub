@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,6 +17,7 @@ import (
 	"jighub/internal/horario"
 	"jighub/internal/presupuesto"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const (
@@ -25,27 +25,8 @@ const (
 	agentBudgetsAt = 30                 // proyectos cuyos presupuestos se miran
 )
 
-// AgentDay es lo de hoy de un agente en la lista.
-type AgentDay struct {
-	Stops       []string // topes y presupuestos que lo tienen frenado
-	OffHours    bool
-	LastTx      int64
-	LastAt      time.Time
-	LastProject string // «organización/proyecto»
-	Changes     int
-	Reverted    int
-	Tokens      int64
-	TokenWarn   string // sus tokens vencen pronto o no le queda ninguno
-	Questions   int
-}
-
-// Needs dice si hay algo que una persona tiene que mirar. La pausa y la parada las puso alguien: no cuentan.
-func (d AgentDay) Needs() bool {
-	return len(d.Stops) > 0 || d.Reverted > 0 || d.Questions > 0 || d.TokenWarn != ""
-}
-
 // agentsDay pone lo de hoy en las filas que quien mira gestiona, ordena primero las que piden atención y cuenta cuántas son.
-func (s *Server) agentsDay(r *http.Request, u store.User, rows []AgentRow) int {
+func (s *Server) agentsDay(r *http.Request, u store.User, rows []vbase.AgentRow) int {
 	ctx, now := r.Context(), time.Now()
 	var ids []uuid.UUID
 	at := map[uuid.UUID]int{}
@@ -76,12 +57,12 @@ func (s *Server) agentsDay(r *http.Request, u store.User, rows []AgentRow) int {
 		slog.WarnContext(ctx, "agentes: no se pudo leer lo de hoy", "error", err)
 		return 0
 	}
-	days := make(map[uuid.UUID]*AgentDay, len(ids))
+	days := make(map[uuid.UUID]*vbase.AgentDay, len(ids))
 	orgs := map[uuid.UUID]string{}
 	for _, id := range ids {
 		row := rows[at[id]]
 		x := recent[id]
-		d := &AgentDay{LastTx: x.LastTx, LastAt: x.LastAt, Changes: x.Changes, Reverted: x.Reverted, Tokens: x.Tokens}
+		d := &vbase.AgentDay{LastTx: x.LastTx, LastAt: x.LastAt, Changes: x.Changes, Reverted: x.Reverted, Tokens: x.Tokens}
 		if p, ok := byID[x.LastProject]; ok {
 			d.LastProject = s.projectFullName(ctx, p, orgs)
 		}
@@ -97,7 +78,7 @@ func (s *Server) agentsDay(r *http.Request, u store.User, rows []AgentRow) int {
 			case sum.Credentials == 0:
 				d.TokenWarn = "No le queda ninguna credencial vigente."
 			case !sum.ExpiresNext.IsZero() && sum.ExpiresNext.Sub(now) < agentTokenSoon:
-				d.TokenWarn = "Un token vence el " + fecha(sum.ExpiresNext) + "."
+				d.TokenWarn = "Un token vence el " + vbase.Fecha(sum.ExpiresNext) + "."
 			}
 		}
 		days[id] = d
@@ -123,17 +104,10 @@ func (s *Server) agentsDay(r *http.Request, u store.User, rows []AgentRow) int {
 			n++
 		}
 	}
-	slices.SortStableFunc(rows, func(a, b AgentRow) int {
-		return needsRank(a) - needsRank(b)
+	slices.SortStableFunc(rows, func(a, b vbase.AgentRow) int {
+		return vbase.NeedsRank(a) - vbase.NeedsRank(b)
 	})
 	return n
-}
-
-func needsRank(a AgentRow) int {
-	if a.Day != nil && a.Day.Needs() {
-		return 0
-	}
-	return 1
 }
 
 // projectFullName es «organización/proyecto»; orgs recuerda los nombres ya leídos.
@@ -147,23 +121,4 @@ func (s *Server) projectFullName(ctx context.Context, p store.Project, orgs map[
 		slug, orgs[p.OrgID] = o.Slug, o.Slug
 	}
 	return slug + "/" + p.Slug
-}
-
-// Shown son las filas que se enseñan: todas, o solo las que piden atención (?ver=atencion).
-func (vm AgentsVM) Shown() []AgentRow {
-	if !vm.OnlyNeeds {
-		return vm.Agents
-	}
-	return slices.DeleteFunc(slices.Clone(vm.Agents), func(a AgentRow) bool { return needsRank(a) != 0 })
-}
-
-func agentDayLine(d *AgentDay) string {
-	out := strconv.Itoa(d.Changes) + " en 24 h"
-	if d.Reverted > 0 {
-		out += " · " + plural(d.Reverted, "revertido", "revertidos")
-	}
-	if d.Tokens > 0 {
-		out += " · " + presupuesto.Count(d.Tokens) + " tokens hoy"
-	}
-	return out
 }

@@ -1,15 +1,24 @@
 package terminal
 
-// Corregir un comentario propio, y poner el hito, el tipo y el estado de un issue.
+// Leer y corregir un comentario, y poner el hito, el tipo y el estado de un issue.
 
 import (
 	"net/http"
 	"strings"
 )
 
-// editarComentario cambia el texto del comentario del tercer argumento; ruta es la del issue, la propuesta o el cambio. Que sea
-// tuyo lo comprueba el servidor.
-func (p *peticion) editarComentario(ruta string) error {
+// verComentario enseña el comentario del tercer argumento y su marca, la que pide --visto al editarlo.
+func (p *peticion) verComentario(ruta string) error {
+	id, err := p.idArg(2)
+	if err != nil {
+		return err
+	}
+	return leerConMarca(p, ruta+"/comments/"+id, p.comentario)
+}
+
+// editarComentario cambia el texto del comentario del tercer argumento; ruta es la del issue, la propuesta, el cambio o la
+// discusión y releer, la orden que lo vuelve a leer. Que sea tuyo lo comprueba el servidor.
+func (p *peticion) editarComentario(ruta, releer string) error {
 	id, err := p.idArg(2)
 	if err != nil {
 		return err
@@ -18,7 +27,15 @@ func (p *peticion) editarComentario(ruta string) error {
 	if err != nil {
 		return err
 	}
-	return hecho(p, http.MethodPatch, ruta+"/comments/"+id, nil, map[string]string{"body": texto}, func(struct{}) { p.di("Comentario guardado.") })
+	return cambiarSiVisto(p, ruta+"/comments/"+id, map[string]string{"body": texto}, releer, func(struct{}) { p.di("Comentario guardado.") })
+}
+
+func (p *peticion) issueComentarioVer() error {
+	ruta, err := p.issueRuta()
+	if err != nil {
+		return err
+	}
+	return p.verComentario(ruta)
 }
 
 func (p *peticion) issueComentarioEditar() error {
@@ -26,7 +43,15 @@ func (p *peticion) issueComentarioEditar() error {
 	if err != nil {
 		return err
 	}
-	return p.editarComentario(ruta)
+	return p.editarComentario(ruta, "issue comentario ver")
+}
+
+func (p *peticion) propuestaComentarioVer() error {
+	ruta, err := p.propuestaRuta()
+	if err != nil {
+		return err
+	}
+	return p.verComentario(ruta)
 }
 
 func (p *peticion) propuestaComentarioEditar() error {
@@ -34,7 +59,15 @@ func (p *peticion) propuestaComentarioEditar() error {
 	if err != nil {
 		return err
 	}
-	return p.editarComentario(ruta)
+	return p.editarComentario(ruta, "propuesta comentario ver")
+}
+
+func (p *peticion) cambioComentarioVer() error {
+	ruta, err := p.cambioRuta()
+	if err != nil {
+		return err
+	}
+	return p.verComentario(ruta)
 }
 
 func (p *peticion) cambioComentarioEditar() error {
@@ -42,7 +75,7 @@ func (p *peticion) cambioComentarioEditar() error {
 	if err != nil {
 		return err
 	}
-	return p.editarComentario(ruta)
+	return p.editarComentario(ruta, "cambio comentario ver")
 }
 
 func (p *peticion) issueClasificar() error {

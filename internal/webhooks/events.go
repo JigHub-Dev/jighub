@@ -16,6 +16,7 @@ import (
 	"jighub/internal/congelacion"
 	"jighub/internal/hechos"
 	"jighub/internal/issues"
+	"jighub/internal/trunks"
 )
 
 // Tipos de evento. Los nombres son estables: son parte de la API pública.
@@ -43,6 +44,12 @@ const (
 	ReleaseRestored  = "release.restored"
 	// Cambia el título, las notas o la marca de preliminar de una versión publicada.
 	ReleaseEdited = "release.edited"
+	// Troncos y marcadores que cambian desde jighub (web, API, MCP o `jh`); lo de `jig` directo no sale.
+	TrunkCreated  = trunks.TrunkCreated
+	TrunkClosed   = trunks.TrunkClosed
+	MarkerCreated = trunks.MarkerCreated
+	MarkerMoved   = trunks.MarkerMoved
+	MarkerDeleted = trunks.MarkerDeleted
 	// Un issue se va a otro proyecto (allí sale como issue.opened).
 	IssueTransferred = "issue.transferred"
 	// Un hito se cierra o se reabre.
@@ -68,11 +75,12 @@ const (
 	AssigneeRemoved = "assignee.removed"
 	LabelAdded      = "label.added"
 	LabelRemoved    = "label.removed"
-	// Discusiones: se abre una, o una pregunta recibe respuesta aceptada.
-	DiscussionCreated  = "discussion.created"
-	DiscussionAnswered = "discussion.answered"
-	DiscussionClosed   = "discussion.closed"
-	DiscussionReopened = "discussion.reopened"
+	// Discusiones: se abre una, o una pregunta recibe respuesta aceptada o se queda sin ella.
+	DiscussionCreated    = "discussion.created"
+	DiscussionAnswered   = "discussion.answered"
+	DiscussionUnanswered = "discussion.unanswered"
+	DiscussionClosed     = "discussion.closed"
+	DiscussionReopened   = "discussion.reopened"
 	// Una conversación (issue, propuesta, discusión o cambio) se bloquea o se vuelve a abrir.
 	ConversationLocked   = "conversation.locked"
 	ConversationUnlocked = "conversation.unlocked"
@@ -136,6 +144,9 @@ const (
 	// Alertas de atasco (internal/atasco): solo quien las marca.
 	SwarmStalled   = "swarm.stalled"
 	SwarmRecovered = "swarm.recovered"
+	// Algo conectado se paró solo (pausas.go): solo quien lo marca.
+	WebhookPaused    = "webhook.paused"
+	PushMirrorPaused = "push_mirror.paused"
 	// Lo hecho con el proyecto fuera del código: los nombres son los de internal/hechos (hecho.go).
 	ProjectVisibility = hechos.Visibility
 	ProjectArchived   = hechos.Archived
@@ -158,6 +169,11 @@ const (
 	ProjectCited       = "project.cited" // citas.go
 	TokenUsageReported = "token_usage.reported"
 	TokenUsageDeleted  = "token_usage.deleted"
+	// Lo que pasa en un tronco de versión (troncos_version.go). Van aparte de `land.created` y `verify.*`, que son del principal:
+	// quien despliega con ellos no debe recibir un arreglo de otra línea.
+	TrunkLand  = "trunk.land"
+	TrunkGreen = "trunk.green"
+	TrunkRed   = "trunk.red"
 )
 
 // Wildcard en la lista de eventos de un webhook: todos los tipos, también los que se añadan, menos los que hay que marcar
@@ -178,13 +194,18 @@ type Type struct {
 var Types = []Type{
 	{LandCreated, "Entró un land", false, "tx, agent, motive, task, url"},
 	{HistoryUploaded, "Se subió historia de git", false, "from, to, url"},
+	{TrunkLand, "Entró un cambio en un tronco de versión", false, "trunk, tx, agent, motive, task, url"},
+	{TrunkGreen, "Un tronco de versión está en verde", false, "trunk, tip, scope, duration_ms, url"},
+	{TrunkRed, "Un tronco de versión quedó en rojo", true, "trunk, tip, scope, duration_ms, url"},
 	{VerifyGreen, "El tronco volvió a verde", false, "tip, scope, duration_ms, url"},
 	{VerifyRed, "El tronco quedó en rojo", true, "tip, scope, duration_ms, url"},
-	{IncidentOpened, "Se abrió un incidente", true, "id, summary, tests, suspects, url"},
-	{IncidentClosed, "Se cerró el incidente", true, "id, url"},
+	{IncidentOpened, "Se abrió un incidente", true, "id, trunk, summary, tests, suspects, url"},
+	{IncidentClosed, "Se cerró el incidente", true, "id, trunk, url"},
 	{IncidentNoteAdded, "Se anotó algo en un incidente", false, "id, note_id, trunk, agent, responsible, url"},
 	{IncidentNoteDeleted, "Se borró una nota de un incidente", false, "id, note_id, trunk, agent, responsible, url"},
-	{Revert, "El servidor revirtió un cambio", true, "tx, revert_tx, agent, motive, summary, url"},
+	{WebhookPaused, "Un webhook se pausó por fallos", false, "id, reason, failures, url"},
+	{PushMirrorPaused, "Se pausó el envío a un git externo", false, "reason, url"},
+	{Revert, "El servidor revirtió un cambio", true, "tx, revert_tx, trunk, agent, motive, summary, url"},
 	{ReviewConcern, "Reparos de revisión", true, "tx, by, text, url"},
 	{ApprovalPending, "Aprobación de zona pendiente", true, "id, agent, motive, trunk, url"},
 	{ApprovalDecided, "Una aprobación tiene resultado", false, "id, state, agent, motive, by, tx, trunk, url"},
@@ -214,6 +235,7 @@ var Types = []Type{
 	{CommentDeleted, "Se borró un comentario", false, "subject.kind, subject.key, comment_id, url"},
 	{DiscussionCreated, "Se abrió una discusión", false, "number, title, category, question, release, subject.kind, subject.key, url"},
 	{DiscussionAnswered, "Se marcó la respuesta de una pregunta", false, "number, title, comment_id, subject.kind, subject.key, url"},
+	{DiscussionUnanswered, "Se quitó la respuesta de una pregunta", false, "number, title, subject.kind, subject.key, url"},
 	{DiscussionClosed, "Se cerró una discusión", false, "number, title, reason, subject.kind, subject.key, url"},
 	{DiscussionReopened, "Se reabrió una discusión", false, "number, title, subject.kind, subject.key, url"},
 	{ConversationLocked, "Se bloqueó una conversación", false, "subject.kind, subject.key, reason, url"},
@@ -231,6 +253,11 @@ var Types = []Type{
 	{ReleaseEdited, "Se editó una versión", false, "name, tx, trunk, title, prerelease, changed, url"},
 	{ReleaseWithdrawn, "Se retiró una versión", false, "name, tx, trunk, reason, url"},
 	{ReleaseRestored, "Se volvió a ofrecer una versión", false, "name, tx, trunk, url"},
+	{TrunkCreated, "Se creó un tronco", false, "name, origin, url"},
+	{TrunkClosed, "Se cerró un tronco", false, "name, grafted_to, reason, url"},
+	{MarkerCreated, "Se creó un marcador", false, "name, kind, tx, trunk, reason, url"},
+	{MarkerMoved, "Se movió un marcador", false, "name, tx, trunk, reason, url"},
+	{MarkerDeleted, "Se borró un marcador", false, "name, trunk, reason, url"},
 	{CheckReported, "Una CI reportó un check", false, "tx, name, state, summary, url"},
 	{PackagePublished, "Se publicó un paquete", false, "name, format, version, tx, url"},
 	{PackageRetracted, "Se retiró una versión de un paquete", false, "name, format, version, url"},
@@ -286,7 +313,7 @@ func Explicit(name string) bool {
 	switch name {
 	case AnalysisSecurity, AnalysisRegression, QuestionAsked, QuestionAnswered, QueueAdded, QueueExhausted, AgentStopped, SwarmStalled, SwarmRecovered, TokenUsageReported, TokenUsageDeleted,
 		QueueTaken, QueueReleased, QueueRelayed, QueueFailed, QueueRemoved, QueueUnmatched, QueueCapped, QueueDrained, AgentResumed, AgentContained,
-		TaskFinished, TaskHeld, AgentErrandRead, AgentStuck:
+		TaskFinished, TaskHeld, AgentErrandRead, AgentStuck, WebhookPaused, PushMirrorPaused:
 		return true
 	}
 	return false
@@ -345,6 +372,12 @@ func ExplicitNote(name string) string {
 	}
 	if name == AgentStuck {
 		return only + "Lleva qué agente y el enlace; no lo que dijo."
+	}
+	if name == WebhookPaused {
+		return only + "Para que otro canal se entere de que un webhook dejó de entregar. Lleva su identificador, el motivo y el enlace; no su nombre ni su dirección."
+	}
+	if name == PushMirrorPaused {
+		return only + "Lleva el motivo y el enlace a los ajustes; no el repositorio de destino ni su credencial."
 	}
 	return only + "Lleva qué agente, el issue si lo hay y el enlace, que pide ser miembro; no lo que se preguntó ni lo que se respondió."
 }
@@ -482,10 +515,16 @@ func Summarize(e Envelope) Summary {
 		s.Severity = "warn"
 	case IncidentOpened:
 		s.Title = "Incidente abierto en " + where
+		if trunk := str(d, "trunk"); trunk != "" {
+			s.Title += " (tronco " + trunk + ")"
+		}
 		s.Detail = cut(str(d, "summary"), 400)
 		s.Severity = "warn"
 	case IncidentClosed:
 		s.Title = "Incidente cerrado en " + where
+		if trunk := str(d, "trunk"); trunk != "" {
+			s.Title += " (tronco " + trunk + ")"
+		}
 		s.Severity = "ok"
 	case IncidentNoteAdded:
 		s.Title = where + ": se anotó algo en el incidente " + str(d, "id")
@@ -495,6 +534,9 @@ func Summarize(e Envelope) Summary {
 		s.Detail = whoDid(e)
 	case Revert:
 		s.Title = fmt.Sprintf("El servidor revirtió @%s en %s", str(d, "tx"), where)
+		if trunk := str(d, "trunk"); trunk != "" {
+			s.Title += " (tronco " + trunk + ")"
+		}
 		s.Detail = cut(str(d, "motive")+"\n"+str(d, "summary"), 400)
 		s.Severity = "warn"
 	case ReviewConcern:
@@ -582,6 +624,8 @@ func Summarize(e Envelope) Summary {
 	case DiscussionAnswered:
 		s.Title = fmt.Sprintf("Discusión #%s respondida: %s", str(d, "number"), str(d, "title"))
 		s.Severity = "ok"
+	case DiscussionUnanswered:
+		s.Title = fmt.Sprintf("Discusión #%s sin respuesta aceptada otra vez: %s", str(d, "number"), str(d, "title"))
 	case DiscussionClosed:
 		s.Title = fmt.Sprintf("Discusión #%s cerrada: %s", str(d, "number"), str(d, "title"))
 	case DiscussionReopened:
@@ -677,6 +721,33 @@ func Summarize(e Envelope) Summary {
 	case ReleaseRestored:
 		s.Title = fmt.Sprintf("La versión %s de %s vuelve a ofrecerse", str(d, "name"), where)
 		s.Severity = "ok"
+	case TrunkLand:
+		s.Title = fmt.Sprintf("%s@%s entró en %s", str(d, "trunk"), str(d, "tx"), where)
+		s.Detail = cut(str(d, "motive"), 300)
+		if a := str(d, "agent"); a != "" {
+			s.Detail = a + ": " + s.Detail
+		}
+	case TrunkGreen:
+		s.Title = fmt.Sprintf("%s está en verde en %s@%s", where, str(d, "trunk"), str(d, "tip"))
+		s.Severity = "ok"
+	case TrunkRed:
+		s.Title = fmt.Sprintf("%s quedó en rojo en %s@%s", where, str(d, "trunk"), str(d, "tip"))
+		s.Severity = "warn"
+	case TrunkCreated:
+		s.Title = fmt.Sprintf("Tronco %s creado en %s", str(d, "name"), where)
+	case TrunkClosed:
+		s.Title = fmt.Sprintf("Tronco %s cerrado en %s", str(d, "name"), where)
+		s.Detail = cut(str(d, "reason"), 300)
+	case MarkerCreated, MarkerMoved, MarkerDeleted:
+		verb := map[string]string{MarkerCreated: "creado", MarkerMoved: "movido", MarkerDeleted: "borrado"}[e.Type]
+		s.Title = fmt.Sprintf("Marcador @%s %s en %s", str(d, "name"), verb, where)
+		if e.Type != MarkerDeleted {
+			s.Title += ": apunta a @" + str(d, "tx")
+			if t := str(d, "trunk"); t != "" {
+				s.Title += " de " + t
+			}
+		}
+		s.Detail = cut(str(d, "reason"), 300)
 	case PackagePublished:
 		s.Title = fmt.Sprintf("Paquete %s@%s publicado desde %s", str(d, "name"), str(d, "version"), where)
 		s.Severity = "ok"
@@ -785,6 +856,22 @@ func Summarize(e Envelope) Summary {
 	case SwarmStalled:
 		s.Title = where + ": " + str(d, "title")
 		s.Detail = cut(str(d, "detail"), 400)
+		s.Severity = "warn"
+	case WebhookPaused:
+		s.Title = where + ": un webhook se pausó y ya no entrega"
+		switch str(d, "reason") {
+		case PausedGone:
+			s.Detail = "El destino respondió que ya no existe (410)."
+		case PausedAddress:
+			s.Detail = "Su dirección ya no vale en esta instalación."
+		default:
+			s.Detail = str(d, "failures") + " entregas seguidas fallaron."
+		}
+		s.Detail += " Se vuelve a encender en sus ajustes."
+		s.Severity = "warn"
+	case PushMirrorPaused:
+		s.Title = where + ": se dejó de enviar al git externo"
+		s.Detail = "El motivo está en los ajustes del envío."
 		s.Severity = "warn"
 	case SwarmRecovered:
 		s.Title = where + ": se destrabó (" + str(d, "title") + ")"

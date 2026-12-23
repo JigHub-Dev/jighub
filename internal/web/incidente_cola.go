@@ -19,6 +19,7 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // mayCommandQueue: una persona que hoy puede ordenar la cola del proyecto y no está bloqueada.
@@ -40,6 +41,15 @@ func (s *Server) onTrunkVerify(ctx context.Context, p store.Project, trunk strin
 		return
 	}
 	s.incidentQueue(jigd.WithTrunk(ctx, trunk), p, conv.Project{ID: p.ID, OrgID: p.OrgID, OrgSlug: org.Slug, Slug: p.Slug}, v)
+}
+
+// onTrunkClosed lo llama el vigilante con cada tronco de versión cerrado: sus incidentes ya no tienen quien los ponga en verde.
+func (s *Server) onTrunkClosed(ctx context.Context, p store.Project, trunk string) error {
+	org, err := s.q.GetOrg(ctx, p.OrgID)
+	if err != nil {
+		return err
+	}
+	return s.issues.CloseIncidentsOfClosedTrunk(ctx, conv.Project{ID: p.ID, OrgID: p.OrgID, OrgSlug: org.Slug, Slug: p.Slug}, trunk)
 }
 
 // incidentQueue es lo que hace cada lectura del verificador con los incidentes y la cola. El tronco es el de ctx.
@@ -95,7 +105,7 @@ func (s *Server) incidentQueue(ctx context.Context, p store.Project, cp conv.Pro
 }
 
 // queueIncident manda el incidente abierto a la cola con prioridad alta.
-func (s *Server) queueIncident(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) queueIncident(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	p := ref.Project
 	if u == nil || !s.mayCommandQueue(ctx, p, *u) {
@@ -150,7 +160,7 @@ func (s *Server) queueIncident(w http.ResponseWriter, r *http.Request, ref Proje
 }
 
 // incidentAutoSave enciende o apaga que los incidentes vayan solos a la cola.
-func (s *Server) incidentAutoSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) incidentAutoSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	p := ref.Project
 	if u == nil || !s.mayCommandQueue(ctx, p, *u) || !s.authz.Can(ctx, actorOf(u), authz.ProjectSettings, authz.ProjectRes(p)) {

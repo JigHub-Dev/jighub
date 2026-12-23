@@ -2,22 +2,17 @@ package jobs
 
 import (
 	"context"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
-
-	"jighub/internal/rls"
 )
 
-// QueueExport es la cola de las exportaciones e importaciones de issues (internal/issueexport e internal/issueload): leen o
-// escriben un proyecto entero. Dos a la vez y como mucho una por organización (orgTurns).
+// Las exportaciones e importaciones de issues (internal/issueexport e internal/issueload) leen o escriben un proyecto entero:
+// van en la cola común y, como las de proyecto, de una en una (turnoLargo).
 const (
-	QueueExport   = "exportar"
-	exportWorkers = 2
 	exportTimeout = 30 * time.Minute
 	exportSweep   = 5 * time.Minute
 )
@@ -30,10 +25,10 @@ type ExportIssuesArgs struct {
 // Kind identifica el trabajo en la cola.
 func (ExportIssuesArgs) Kind() string { return "export_issues" }
 
-// InsertOpts: cola propia, 3 intentos y uno solo vivo por pedido.
+// InsertOpts: cola común, 3 intentos y uno solo vivo por pedido.
 func (ExportIssuesArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
-		Queue: QueueExport, MaxAttempts: 3,
+		Queue: QueueCommon, MaxAttempts: 3,
 		UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
 			rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateRetryable, rivertype.JobStateScheduled}},
 	}
@@ -46,7 +41,7 @@ type SweepExportsArgs struct{}
 func (SweepExportsArgs) Kind() string { return "sweep_issue_exports" }
 
 // InsertOpts implementa river.JobArgsWithInsertOpts.
-func (SweepExportsArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueExport) }
+func (SweepExportsArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCommon) }
 
 // IssueExporter prepara y barre las exportaciones (lo cumple issueexport.Service).
 type IssueExporter interface {
@@ -55,34 +50,19 @@ type IssueExporter interface {
 	Sweep(ctx context.Context) error
 }
 
-// orgTurns deja correr a la vez un solo trabajo de esta cola por organización: la que pide muchos no se queda los dos puestos.
-// Por proceso, como los demás topes de la cola.
-type orgTurns struct{ busy sync.Map }
-
-// orgWait es cuánto se aplaza el que no tiene turno.
-const orgWait = 30 * time.Second
-
-func (t *orgTurns) take(ctx context.Context) (release func(), ok bool) {
-	org := rls.From(ctx).Org // la del dato del trabajo (alcance.go)
-	if _, taken := t.busy.LoadOrStore(org, true); taken {
-		return nil, false
-	}
-	return func() { t.busy.Delete(org) }, true
-}
-
 type exportIssuesWorker struct {
 	river.WorkerDefaults[ExportIssuesArgs]
 	e     IssueExporter
-	turns *orgTurns
+	largo *turnoLargo
 }
 
 // Timeout da margen a un proyecto grande.
 func (*exportIssuesWorker) Timeout(*river.Job[ExportIssuesArgs]) time.Duration { return exportTimeout }
 
 func (w *exportIssuesWorker) Work(ctx context.Context, job *river.Job[ExportIssuesArgs]) error {
-	release, ok := w.turns.take(ctx)
+	release, ok := w.largo.take()
 	if !ok {
-		return river.JobSnooze(orgWait)
+		return river.JobSnooze(turnoEspera)
 	}
 	defer release()
 	err := w.e.Run(ctx, job.Args.ExportID)
@@ -102,20 +82,15 @@ func (w *sweepExportsWorker) Work(ctx context.Context, _ *river.Job[SweepExports
 	return w.e.Sweep(ctx)
 }
 
-func registerExports(workers *river.Workers, e IssueExporter, turns *orgTurns) *river.PeriodicJob {
-	river.AddWorker(workers, &exportIssuesWorker{e: e, turns: turns})
+func registerExports(workers *river.Workers, e IssueExporter, largo *turnoLargo) *river.PeriodicJob {
+	river.AddWorker(workers, &exportIssuesWorker{e: e, largo: largo})
 	river.AddWorker(workers, &sweepExportsWorker{e: e})
 	return river.NewPeriodicJob(river.PeriodicInterval(exportSweep),
 		func() (river.JobArgs, *river.InsertOpts) { return SweepExportsArgs{}, nil },
 		&river.PeriodicJobOpts{RunOnStart: true})
 }
 
-// ExportQueueLimit es la cola de exportaciones para la sonda de atasco: como CopyQueueLimit, solo existe con su opción.
-func ExportQueueLimit() QueueLimit {
-	return QueueLimit{Name: QueueExport, MaxWorkers: exportWorkers, RunningWindow: exportTimeout + 15*time.Minute}
-}
-
-// WithIssueExports activa la cola de exportaciones de issues.
+// WithIssueExports activa las exportaciones de issues.
 func WithIssueExports(e IssueExporter) Option { return func(o *options) { o.exports = e } }
 
 // EnqueueIssueExport encola la preparación del pedido id.

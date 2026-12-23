@@ -22,25 +22,32 @@ VALUES (sqlc.arg(project_id), sqlc.arg(jig_project), sqlc.arg(scanned_tip), sqlc
     sqlc.arg(history_path), sqlc.arg(skipped_binary), sqlc.arg(skipped_large), sqlc.arg(skipped_deps), sqlc.arg(fail_at),
     sqlc.arg(fail_count), sqlc.arg(unchecked), sqlc.arg(unchecked_count))
 ON CONFLICT (project_id) DO UPDATE SET jig_project = EXCLUDED.jig_project, scanned_tip = EXCLUDED.scanned_tip,
-    scanned_path = EXCLUDED.scanned_path, history_next = EXCLUDED.history_next, history_path = EXCLUDED.history_path,
+    scanned_path = EXCLUDED.scanned_path,
+    trunk_scans = CASE WHEN secret_scan_state.jig_project = EXCLUDED.jig_project THEN secret_scan_state.trunk_scans ELSE '{}'::jsonb END,
+    history_next = EXCLUDED.history_next, history_path = EXCLUDED.history_path,
     skipped_binary = EXCLUDED.skipped_binary, skipped_large = EXCLUDED.skipped_large, skipped_deps = EXCLUDED.skipped_deps,
     fail_at = EXCLUDED.fail_at, fail_count = EXCLUDED.fail_count, unchecked = EXCLUDED.unchecked,
     unchecked_count = EXCLUDED.unchecked_count, updated_at = now();
 
+-- name: SetSecretTrunkScans :exec
+-- Hasta dónde se miró cada tronco que no es `principal`.
+UPDATE secret_scan_state SET trunk_scans = sqlc.arg(trunk_scans) WHERE project_id = sqlc.arg(project_id);
+
 -- name: InsertLeakedSecret :one
 -- Sin fila de vuelta: ese valor ya estaba anotado.
-INSERT INTO leaked_secrets (project_id, fingerprint, rule, path, line, tx, agent, human, hint)
+INSERT INTO leaked_secrets (project_id, fingerprint, rule, path, line, tx, agent, human, hint, trunk)
 VALUES (sqlc.arg(project_id), sqlc.arg(fingerprint), sqlc.arg(rule), sqlc.arg(path), sqlc.arg(line), sqlc.arg(tx), sqlc.arg(agent),
-    sqlc.arg(human), sqlc.arg(hint))
+    sqlc.arg(human), sqlc.arg(hint), sqlc.arg(trunk))
 ON CONFLICT (project_id, fingerprint) DO NOTHING
 RETURNING *;
 
 -- name: MoveLeakedSecretEarlier :execrows
--- La historia se revisa de lo nuevo a lo viejo: un valor ya anotado se mueve al @N más antiguo que lo metió. También pasa de
--- retenido (tx 0) a entrado.
+-- La historia se revisa de lo nuevo a lo viejo: un valor ya anotado se mueve al @N más antiguo que lo metió, sin cambiar de
+-- tronco (cada uno numera lo suyo). También pasa de retenido (tx 0) a entrado.
 UPDATE leaked_secrets SET rule = sqlc.arg(rule), path = sqlc.arg(path), line = sqlc.arg(line), tx = sqlc.arg(tx),
-    agent = sqlc.arg(agent), human = sqlc.arg(human), hint = sqlc.arg(hint)
-WHERE project_id = sqlc.arg(project_id) AND fingerprint = sqlc.arg(fingerprint) AND (tx = 0 OR tx > sqlc.arg(tx));
+    agent = sqlc.arg(agent), human = sqlc.arg(human), hint = sqlc.arg(hint), trunk = sqlc.arg(trunk)
+WHERE project_id = sqlc.arg(project_id) AND fingerprint = sqlc.arg(fingerprint)
+    AND (tx = 0 OR (trunk = sqlc.arg(trunk) AND tx > sqlc.arg(tx)) OR (sqlc.arg(trunk)::text = '' AND trunk <> ''));
 
 -- name: GetLeakedSecretByFingerprint :one
 SELECT * FROM leaked_secrets WHERE project_id = sqlc.arg(project_id) AND fingerprint = sqlc.arg(fingerprint);

@@ -94,8 +94,8 @@ type Closer struct {
 
 // writer es lo que decide de quién es un hallazgo.
 type writer struct {
-	tx           int64
-	agent, human string
+	tx                  int64
+	agent, human, trunk string
 }
 
 // Closer arma la regla para by en el proyecto.
@@ -105,7 +105,7 @@ func (s *Service) Closer(p store.Project, by uuid.UUID) *Closer {
 
 // Check da ErrOwn si el hallazgo es de quien pregunta y hay otra persona que mantiene el proyecto.
 func (c *Closer) Check(ctx context.Context, f store.LeakedSecret) error {
-	k := writer{f.Tx, f.Agent, f.Human}
+	k := writer{f.Tx, f.Agent, f.Human, f.Trunk}
 	own, known := c.wrote[k]
 	if !known {
 		var err error
@@ -149,7 +149,7 @@ func (s *Service) wrote(ctx context.Context, p store.Project, f store.LeakedSecr
 		}
 		ids = append(ids, w.ID)
 	}
-	if f.Tx > 0 {
+	if f.Tx > 0 && f.Trunk == "" {
 		c, err := autoria.DeCambio(ctx, s.Q, p.ID, uint64(f.Tx))
 		if err != nil {
 			return false, err

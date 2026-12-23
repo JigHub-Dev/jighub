@@ -38,6 +38,18 @@ func TestAPIActividadDeLoQueSigues(t *testing.T) {
 	if row["type"] != "new_project" || row["project"] != "acme/abierto" || row["topic"] != "agentes" || row["via"] != "followed" {
 		t.Fatalf("renglón: %v", row)
 	}
+	exec(`INSERT INTO follows (follower_id, followee_org_id) VALUES ($1, $2)`, f.beto.ID, f.pub.OrgID)
+	exec(`INSERT INTO releases (project_id, tag, tx, title, state, created_by, created_by_id, published_at)
+		VALUES ($1, 'v1', 1, 'Primera', 'published', 'beto', $2, now())`, f.pub.ID, f.beto.ID)
+	if code, obj, rows, _ := f.get("/api/v1/user/activity?type=release", beto); code != http.StatusOK || len(rows) != 1 {
+		t.Fatalf("la versión de la organización seguida: %d %v", code, obj)
+	} else if row := rows[0].(map[string]any); row["type"] != "release" || row["tag"] != "v1" || row["title"] != "Primera" {
+		t.Fatalf("renglón de versión: %v", row)
+	}
+	if code, obj, _, _ := f.get("/api/v1/user/activity?type=otra", beto); code != http.StatusBadRequest {
+		t.Fatalf("type desconocido: %d %v", code, obj)
+	}
+	exec(`DELETE FROM follows WHERE follower_id = $1`, f.beto.ID)
 	// Lo que pasa a privado deja de salir en la siguiente petición.
 	exec(`UPDATE projects SET visibility = 'private' WHERE id = $1`, f.pub.ID)
 	if code, obj, rows, _ := f.get("/api/v1/user/activity", beto); code != http.StatusOK || len(rows) != 0 {

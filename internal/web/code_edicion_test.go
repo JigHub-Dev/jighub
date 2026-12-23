@@ -46,6 +46,7 @@ type edToy struct {
 	exec     map[string]bool  // rutas con el bit de ejecución (modo 0755)
 	links    map[string]bool  // rutas que son enlaces simbólicos
 	brake    int              // si > 0, `land` frena quitar más de brake archivos sin `allow_mass_delete`
+	clobber  bool             // `land` frena reemplazar un archivo que ya existía si su ruta no va en `replace`
 	reverts  []map[string]any // los `revert` recibidos, sin contar ensayos (revertir_test.go)
 	noRevert bool             // un jigd sin la operación `revert`
 	hold     bool             // `land` retiene el cambio en una zona protegida (retener)
@@ -444,6 +445,14 @@ func (j *edToy) land(args map[string]any) (any, *jigd.Error) {
 	if j.brake > 0 && deletes > j.brake && args["allow_mass_delete"] != true {
 		return nil, &jigd.Error{Code: "InvalidArgument", Message: "borrado masivo", Details: json.RawMessage(fmt.Sprintf(`{"reason":"mass_delete","deleted":%d,"lost":%d,"base_files":%d}`, deletes, deletes, len(cur)))}
 	}
+	replaced, _ := args["replace"].([]any)
+	for _, one := range files {
+		file := one.(map[string]any)
+		p, _ := file["path"].(string)
+		if _, had := baseTree[p]; j.clobber && args["clobber_guard"] == true && had && file["delete"] != true && !slices.Contains(replaced, any(p)) {
+			return nil, &jigd.Error{Code: "Clobber", Message: "parece una pisada", Details: json.RawMessage(fmt.Sprintf(`{"reason":"likely_clobber","files":[{"path":%q,"removed":120,"total":130,"kept_percent":7}]}`, p))}
+		}
+	}
 	for _, one := range files {
 		file := one.(map[string]any)
 		p, _ := file["path"].(string)
@@ -571,6 +580,12 @@ func edNoCambio(t *testing.T, toy *edToy, tip int) {
 	if got := toy.tipN(); got != tip {
 		t.Errorf("el tronco debía seguir en @%d y va en @%d", tip, got)
 	}
+}
+
+// El editor sabe qué carpetas no tienen `.editorconfig` y la isla no las pide.
+func TestEdicionNoPideEditorconfigQueNoExiste(t *testing.T) {
+	e, _ := newEdEnv(t)
+	expect(t, e.get(t, "/equipo/jig/editar/a.go"), 200, `data-sin-editorconfig="[&#34;&#34;]"`)
 }
 
 func TestEdicionGuardaEnElTronco(t *testing.T) {
@@ -901,4 +916,15 @@ func TestEdicionBotonesEnLaVistaDeCodigo(t *testing.T) {
 	if strings.Contains(b, `href="/equipo/jig/editar/a.go"`) {
 		t.Error("en @1 no debe haber botón de editar")
 	}
+}
+
+// jig frena una probable pisada: el editor pide marcar la casilla y solo entonces entra.
+func TestEdicionPisadaPideConfirmar(t *testing.T) {
+	e, toy := newEdEnv(t)
+	toy.clobber = true
+	f := edForm("guardar", 2, edHash(edA2), "a.go", "a.go", "package a\n", "vaciar")
+	expect(t, e.postForm(t, "/equipo/jig/editar", f), 409, `name="reemplazar" value="a.go"`, "quita 120 de 130 líneas")
+	edNoCambio(t, toy, 2)
+	f.Set("reemplazar", "a.go")
+	edRedirect(t, e.postForm(t, "/equipo/jig/editar", f), "/equipo/jig/cambio/3")
 }

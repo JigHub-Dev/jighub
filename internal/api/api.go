@@ -34,6 +34,7 @@ import (
 	"jighub/internal/cuentas"
 	"jighub/internal/estadisticas"
 	"jighub/internal/fragmentos"
+	"jighub/internal/idempotencia"
 	"jighub/internal/informeuso"
 	"jighub/internal/integridad"
 	"jighub/internal/jobs"
@@ -73,6 +74,9 @@ type Deps struct {
 	Sessions *aparatos.Service
 	// Activity dice qué hizo un agente (agente_actividad.go). nil: esas rutas contestan 503.
 	Activity *bitacora.Service
+	// DB y SecretKey (la clave maestra) guardan las `Idempotency-Key` (idempotencia.go, commits.go).
+	DB        store.DBTX
+	SecretKey []byte
 }
 
 // API es el manejador de /api/v1.
@@ -132,12 +136,11 @@ type API struct {
 	snippets         *fragmentos.Service
 	snippetCommented func(context.Context, fragmentos.Fragment, fragmentos.Comment)
 	lim              *limiter
-	// commits.go: ritmo de `POST …/commits` y envíos ya atendidos por `Idempotency-Key`.
+	// commits.go: ritmo de `POST …/commits`.
 	commitLim   *limiter
 	usage       *apiusage.Recorder // uso.go; nil: no se cuenta
-	commitKeys  commitKeys
-	idem        idemStore // idempotencia.go: `Idempotency-Key` en los demás POST
-	analysisLim *limiter  // envíos de informes por proyecto (analisis.go)
+	idem        idempotencia.Store // `Idempotency-Key` (idempotencia.go, commits.go)
+	analysisLim *limiter           // envíos de informes por proyecto (analisis.go)
 	routes      []string
 
 	// orgPerMinute es el tope por organización del modo cloud (limite_org.go).
@@ -215,13 +218,15 @@ func New(d Deps) *API {
 	if d.AnonPerMinute <= 0 {
 		d.AnonPerMinute = defaultAnonPerMinute
 	}
-	a := &API{d: d, au: audit.New(d.Q), mux: http.NewServeMux(), lim: newLimiter(time.Minute), orgAgentsPerMinute: d.TokenPerMinute}
+	a := &API{d: d, au: audit.New(d.Q), mux: http.NewServeMux(), lim: newLimiter(time.Minute), orgAgentsPerMinute: d.TokenPerMinute,
+		idem: idempotencia.Store{DB: d.DB, Master: d.SecretKey}}
 	a.handle("GET /api/v1/user", a.need(a.user))
 	a.handle("GET /api/v1/instance/health", a.need(a.instanceHealth)) // salud.go
 	a.handle(uploadInfoRoute, a.need(a.uploadInfo))                   // subida.go
 	a.handle("GET /api/v1/orgs", a.need(a.orgs))
 	a.handle("GET /api/v1/orgs/{org}", a.need(a.org))
 	a.handle("GET /api/v1/orgs/{org}/members", a.need(a.members))
+	a.handle("GET /api/v1/orgs/{org}/swarm/work", a.need(a.orgWork))
 	a.registerTeams()               // equipos.go
 	a.registerTeamWrites()          // equipos_gestion.go
 	a.registerTeamJoins()           // equipos_peticiones.go
@@ -230,11 +235,12 @@ func New(d Deps) *API {
 	a.registerPendingInvites()      // invitaciones_pendientes.go
 	a.handle(customRolesRoute, a.need(a.customRoles))
 	a.handle("GET /api/v1/orgs/{org}/outside-collaborators", a.need(a.outsideCollaborators))
-	a.registerOutsideRemove()  // externos_quitar.go
-	a.registerIssueTypes()     // tipos_de_issue.go
-	a.registerOrgVisibility()  // visibilidad_org.go
-	a.registerProjectLeave()   // proyecto_salir.go
-	a.registerAccessRequests() // accesos_peticiones.go
+	a.registerOutsideRemove()     // externos_quitar.go
+	a.registerIssueTypes()        // tipos_de_issue.go
+	a.registerOrgVisibility()     // visibilidad_org.go
+	a.registerProjectLeave()      // proyecto_salir.go
+	a.registerAccessRequests()    // accesos_peticiones.go
+	a.registerOrgAccessRequests() // org_peticiones.go
 	a.handle("GET /api/v1/orgs/{org}/projects", a.any(a.orgProjects))
 	a.handle("GET /api/v1/projects", a.any(a.projects))
 	a.handle("GET /api/v1/projects/{org}/{project}", a.any(a.project))
@@ -253,6 +259,7 @@ func New(d Deps) *API {
 	a.registerCodeSearch()
 	a.registerSymbolUses()
 	a.registerExternalDefinitions()
+	a.registerGlobalSymbols()
 	a.registerImpact()
 	a.registerChangeSearch()
 	a.registerTicketSearch()
@@ -305,6 +312,8 @@ func New(d Deps) *API {
 	a.registerInstanceQuotas() // cuotas_instalacion.go
 	a.registerAccountSessions()
 	a.registerOwnToken()       // token_propio.go
+	a.registerHeldRevoke()     // credenciales_filtradas.go
+	a.registerCredentialUses() // usos_credenciales.go
 	a.registerUserBlocks()     // bloqueos_personas.go
 	a.registerNotifySettings() // ajustes_avisos.go
 	a.registerAgentControl()

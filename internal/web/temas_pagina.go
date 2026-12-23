@@ -5,28 +5,12 @@ package web
 import (
 	"net/http"
 
-	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 const topicsPageMax = 200
-
-// TopicsVM es el dato de /temas.
-type TopicsVM struct {
-	Page
-	Topics    []community.TopicInfo
-	CanFollow bool
-	Followed  map[string]bool
-}
-
-// topicFacts es la línea de un tema.
-func topicFacts(t community.TopicInfo) string {
-	out := plural(t.Projects, "proyecto", "proyectos") + " de " + plural(t.Organizations, "organización", "organizaciones")
-	if t.Moving > 0 {
-		out += ", " + plural(t.Moving, "se mueve", "se mueven") + " esta semana"
-	}
-	return out
-}
 
 func (s *Server) topicsPage(w http.ResponseWriter, r *http.Request) {
 	u, logged := s.currentUser(r)
@@ -39,7 +23,7 @@ func (s *Server) topicsPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los temas", err.Error())
 		return
 	}
-	vm := TopicsVM{Topics: found, CanFollow: logged, Followed: map[string]bool{}}
+	vm := vcomunidad.TopicsVM{Topics: found, CanFollow: logged, Followed: map[string]bool{}}
 	if logged {
 		followed, err := s.com.FollowedTopics(r.Context(), u.ID)
 		if err != nil {
@@ -50,8 +34,8 @@ func (s *Server) topicsPage(w http.ResponseWriter, r *http.Request) {
 			vm.Followed[t] = true
 		}
 	}
-	vm.Page = s.liteUser(w, r, up, "inicio", "Temas", Crumb{Label: "Temas"})
+	vm.Page = s.liteUser(w, r, up, "inicio", "Temas", vbase.Crumb{Label: "Temas"})
 	vm.Page.Visitante = !logged
 	vm.Meta = s.metaSite(up, "Temas en jighub", "Los temas de los proyectos públicos y cuáles se mueven esta semana.", "/temas", false)
-	s.render(w, r, http.StatusOK, topicsPageView(vm))
+	s.render(w, r, http.StatusOK, vcomunidad.TopicsPageView(vm))
 }

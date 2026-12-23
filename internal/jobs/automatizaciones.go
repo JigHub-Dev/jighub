@@ -18,7 +18,7 @@ type RunAutomationsArgs struct{}
 func (RunAutomationsArgs) Kind() string { return "run_automations" }
 
 // InsertOpts implementa river.JobArgsWithInsertOpts.
-func (RunAutomationsArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCare) }
+func (RunAutomationsArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCommon) }
 
 type runAutomationsWorker struct {
 	periodicDefaults[RunAutomationsArgs]

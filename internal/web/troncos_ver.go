@@ -9,8 +9,12 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/jigd"
+	"jighub/internal/resumenrev"
+	"jighub/internal/resumenrev/cargar"
 	"jighub/internal/store"
 	"jighub/internal/trunks"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // La página de un tronco que no es `principal`: resumen, cambios recientes, marcadores e injertos. Lee de jig con `trunk`
@@ -31,47 +35,16 @@ func trunkParam(v string) string {
 	return v
 }
 
-// trunkHref es el enlace al resumen de un tronco (o a la portada del proyecto, si es principal).
-func trunkHref(base, name string) string {
-	if name == "" || name == trunks.Principal {
-		return base + "/"
-	}
-	return base + "/troncos/ver?tronco=" + qs(name)
-}
-
-// TrunkViewVM es la página de un tronco.
-type TrunkViewVM struct {
-	Page
-	Base    string
-	T       trunks.Trunk
-	Ov      trunks.Overview
-	Changes []jigd.Record
-	Markers []MarkerRow
-	CanLand bool
-	Alert   string
-	// Aviso de lectura: lo que no se pudo leer de jig sin que la página deje de servir.
-	Notes []string
-	// Missing son los @N de principal más nuevos que el tronco no tiene, y MissingTotal cuántos faltan en total.
-	Missing      []store.TrunkIndex
-	MissingTotal int
-}
-
-// Lo que se mira y lo que se enseña de «qué le falta» a un tronco, como en `changes?missing_in`.
-const (
-	trunkMissingWindow = 5000
-	trunkMissingRows   = 30
-)
-
 // trunkMissing rellena qué cambios de principal no tiene un tronco que nació de él, o de otro que nació de él; ts es la lista
 // de List, por la que se siguen los injertos en cadena.
-func (s *Server) trunkMissing(ctx context.Context, p store.Project, ts []trunks.Trunk, vm *TrunkViewVM, tip uint64) {
+func (s *Server) trunkMissing(ctx context.Context, p store.Project, ts []trunks.Trunk, vm *vcodigo.TrunkViewVM, tip uint64) {
 	origin, ok := trunks.FromPrincipal(ts, vm.T.Name)
 	if !ok || vm.T.State == "closed" {
 		return
 	}
 	from := origin + 1
-	if tip >= trunkMissingWindow {
-		from = max(from, tip-trunkMissingWindow+1)
+	if tip >= vcodigo.TrunkMissingWindow {
+		from = max(from, tip-vcodigo.TrunkMissingWindow+1)
 	}
 	if from > tip {
 		return
@@ -90,13 +63,26 @@ func (s *Server) trunkMissing(ctx context.Context, p store.Project, ts []trunks.
 		missing[tx] = true
 	}
 	vm.MissingTotal = len(missing)
+	s.pathsReady(ctx, p) // si el índice de rutas no llega, lo que no se sabe cuenta como programa
+	areas, err := cargar.ChangeAreas(ctx, s.pool, p.ID, txs)
+	if err != nil {
+		vm.Notes = append(vm.Notes, ownFault(ctx, "No pudimos ver qué archivos tocó cada cambio. Recarga en un momento.", err))
+	}
+	vm.MissingAreas = areas
 	for _, r := range rows {
-		if missing[r.Tx] {
+		if !missing[r.Tx] {
+			continue
+		}
+		area := areas[uint64(r.Tx)]
+		if resumenrev.InArea(area, resumenrev.AreaProgram) {
+			vm.MissingProgram++
+		}
+		if vm.MissingArea == "" || resumenrev.InArea(area, vm.MissingArea) {
 			vm.Missing = append(vm.Missing, r)
 		}
 	}
 	slices.SortFunc(vm.Missing, func(a, b store.TrunkIndex) int { return int(b.Tx - a.Tx) })
-	vm.Missing = vm.Missing[:min(len(vm.Missing), trunkMissingRows)]
+	vm.Missing = vm.Missing[:min(len(vm.Missing), vcodigo.TrunkMissingRows)]
 	motives := make([]*string, len(vm.Missing))
 	for i := range vm.Missing {
 		motives[i] = &vm.Missing[i].Motive
@@ -104,14 +90,14 @@ func (s *Server) trunkMissing(ctx context.Context, p store.Project, ts []trunks.
 	s.titleMotives(ctx, p.ID, motives...)
 }
 
-func (s *Server) trunkView(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) trunkView(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	name := trunkParam(r.URL.Query().Get("tronco"))
 	if name == "" { // `principal` se mira con las pantallas de siempre
-		http.Redirect(w, r, trunkHref(ref.Base(), ""), http.StatusSeeOther)
+		http.Redirect(w, r, vcodigo.TrunkHref(ref.Base(), ""), http.StatusSeeOther)
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "troncos", name, Crumb{Label: "Troncos", Href: ref.Base() + "/troncos"}, Crumb{Label: name})
+	pg, err := s.projectPage(ctx, ref, u, "troncos", name, vbase.Crumb{Label: "Troncos", Href: ref.Base() + "/troncos"}, vbase.Crumb{Label: name})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -121,7 +107,10 @@ func (s *Server) trunkView(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		s.jigdFail(w, r, err)
 		return
 	}
-	vm := TrunkViewVM{Page: pg, Base: ref.Base(), Ov: ov, CanLand: s.can(ctx, u, authz.ProjectLand, ref)}
+	vm := vcodigo.TrunkViewVM{Page: pg, Base: ref.Base(), Ov: ov, CanLand: s.can(ctx, u, authz.ProjectLand, ref)}
+	if area := r.URL.Query().Get("area"); slices.Contains(resumenrev.Areas, area) {
+		vm.MissingArea = area
+	}
 	found := false
 	for _, t := range ts {
 		if t.Name == name {
@@ -150,5 +139,12 @@ func (s *Server) trunkView(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		}
 	}
 	s.trunkMissing(ctx, ref.Project, ts, &vm, pg.Status.Tip)
-	s.render(w, r, http.StatusOK, trunkViewPage(vm))
+	if s.rels != nil {
+		tag, tx, err := s.rels.LatestOnTrunk(ctx, ref.Project, name)
+		if err != nil {
+			vm.Notes = append(vm.Notes, ownFault(ctx, "No pudimos leer las versiones de este tronco. Recarga en un momento.", err))
+		}
+		vm.LastTag, vm.LastTx, vm.Unreleased = tag, tx, vm.T.Tip-min(vm.T.Tip, tx)
+	}
+	s.render(w, r, http.StatusOK, vcodigo.TrunkViewPage(vm))
 }

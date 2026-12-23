@@ -16,7 +16,8 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/store"
-	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // Discusiones avanzadas: votos a favor, encuestas, convertir en issue, categorías editables (docs/COMUNIDAD-WEB.md). El canal Atom está en canales.go.
@@ -38,47 +39,8 @@ func (s *Server) registerDiscusionesAvanzadas(p *http.ServeMux) {
 
 // ---------- lo que se añade a la vista de una discusión ----------
 
-// PollVM es una encuesta lista para pintar.
-type PollVM struct {
-	community.Poll
-	Base     string
-	CanVote  bool // persona con permiso, encuesta abierta y discusión sin bloquear
-	CanClose bool // quien mantiene el proyecto
-	LoggedIn bool
-	Agent    bool // un agente no vota
-	Locked   bool
-}
-
-// pollInput es la casilla con que se vota: una opción o varias.
-func pollInput(multiple bool) string {
-	if multiple {
-		return "checkbox"
-	}
-	return "radio"
-}
-
-// Summary es la línea bajo la encuesta.
-func (p PollVM) Summary() string {
-	st := "abierta"
-	if p.Closed {
-		st = "cerrada"
-	}
-	out := countLabel(p.Total, "voto", "votos") + " · encuesta " + st
-	if p.Multiple {
-		out = countLabel(p.Voters, "persona", "personas") + " · " + out + " · varias respuestas, porcentajes sobre personas"
-	}
-	if p.ClosesAt != nil && !p.Closed {
-		out += " · cierra el " + p.ClosesAt.Format("2006-01-02 15:04") + " UTC"
-	}
-	return out
-}
-
-// CommentVotes y CommentVoted leen los votos de una respuesta por el id de su comentario.
-func (vm DiscussionVM) CommentVotes(id string) int  { return vm.VoteCounts[id] }
-func (vm DiscussionVM) CommentVoted(id string) bool { return vm.VoteMine[id] }
-
 // loadDiscussionExtras completa la vista con los votos, la encuesta y el issue en que se convirtió.
-func (s *Server) loadDiscussionExtras(ctx context.Context, vm *DiscussionVM, u *store.User) error {
+func (s *Server) loadDiscussionExtras(ctx context.Context, vm *vbase.DiscussionVM, u *store.User) error {
 	var viewer *uuid.UUID
 	if u != nil {
 		viewer = &u.ID
@@ -101,7 +63,7 @@ func (s *Server) loadDiscussionExtras(ctx context.Context, vm *DiscussionVM, u *
 		if err != nil {
 			return err
 		}
-		vm.Poll = &PollVM{Poll: p, Base: vm.Base, CanVote: vm.CanVote && !p.Closed, CanClose: vm.CanModerate, LoggedIn: u != nil, Agent: u != nil && u.Kind == "agent", Locked: vm.D.Locked}
+		vm.Poll = &vbase.PollVM{Poll: p, Base: vm.Base, CanVote: vm.CanVote && !p.Closed, CanClose: vm.CanModerate, LoggedIn: u != nil, Agent: u != nil && u.Kind == "agent", Locked: vm.D.Locked}
 	}
 	if vm.D.ConvertedIssue != nil {
 		vm.Converted = int(*vm.D.ConvertedIssue)
@@ -113,7 +75,7 @@ func (s *Server) loadDiscussionExtras(ctx context.Context, vm *DiscussionVM, u *
 
 // ---------- votos ----------
 
-func (s *Server) discussionVote(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) discussionVote(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	d, _, ok := s.discussionOf(w, r, ref, u)
 	if !ok || !s.formOrFail(w, r) {
@@ -139,7 +101,7 @@ func (s *Server) discussionVote(w http.ResponseWriter, r *http.Request, ref Proj
 
 // ---------- encuestas ----------
 
-func (s *Server) discussionPoll(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) discussionPoll(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	d, _, ok := s.discussionOf(w, r, ref, u)
 	if !ok || !s.formOrFail(w, r) {
@@ -185,7 +147,7 @@ func (s *Server) discussionPoll(w http.ResponseWriter, r *http.Request, ref Proj
 
 // ---------- convertir en issue ----------
 
-func (s *Server) discussionConvert(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) discussionConvert(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	d, cat, ok := s.discussionOf(w, r, ref, u)
 	if !ok || !s.formOrFail(w, r) {
@@ -245,26 +207,7 @@ func (s *Server) discussionConvert(w http.ResponseWriter, r *http.Request, ref P
 
 // ---------- categorías editables ----------
 
-// CatAdminRow es una categoría en la pantalla de ajustes.
-type CatAdminRow struct {
-	Slug, Name, Help, Kind, KindLabel string
-	Default, Archived, First, Last    bool
-	Discussions                       int
-}
-
-// DiscussionCategoriesVM es la pantalla «Discusiones» de los ajustes del proyecto.
-type DiscussionCategoriesVM struct {
-	ProjectSettingsVM
-	Rows  []CatAdminRow
-	Max   int
-	Kinds []CatKindOpt
-	Quiet community.Inactivity // cierre por falta de actividad; Days 0: apagado
-}
-
-// CatKindOpt es un tipo de categoría que se puede elegir al crear.
-type CatKindOpt struct{ Value, Label string }
-
-func (s *Server) discussionCategories(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) discussionCategories(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	base, _, ok := s.settingsBase(w, r, ref, u, "discusiones", "Discusiones")
 	if !ok {
 		return
@@ -280,23 +223,23 @@ func (s *Server) discussionCategories(w http.ResponseWriter, r *http.Request, re
 	for _, p := range per {
 		n[p.CategoryID] = int(p.N)
 	}
-	vm := DiscussionCategoriesVM{ProjectSettingsVM: base, Max: community.MaxCategories}
+	vm := vtrabajo.DiscussionCategoriesVM{ProjectSettingsVM: base, Max: community.MaxCategories}
 	for _, k := range []string{community.CatGeneral, community.CatQuestion, community.CatAnnouncement, community.CatPoll} {
-		vm.Kinds = append(vm.Kinds, CatKindOpt{Value: k, Label: community.CategoryKindLabel(k)})
+		vm.Kinds = append(vm.Kinds, vtrabajo.CatKindOpt{Value: k, Label: community.CategoryKindLabel(k)})
 	}
 	for i, c := range cats {
-		vm.Rows = append(vm.Rows, CatAdminRow{Slug: c.Slug, Name: c.Name, Help: c.Description, Kind: c.Kind, KindLabel: community.CategoryKindLabel(c.Kind),
+		vm.Rows = append(vm.Rows, vtrabajo.CatAdminRow{Slug: c.Slug, Name: c.Name, Help: c.Description, Kind: c.Kind, KindLabel: community.CategoryKindLabel(c.Kind),
 			Default: community.IsDefaultCategory(c.Slug), Archived: c.Archived, First: i == 0, Last: i == len(cats)-1, Discussions: n[c.ID]})
 	}
 	if vm.Quiet, err = s.com.Inactivity(ctx, ref.Project.ID); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los plazos", err.Error())
 		return
 	}
-	s.render(w, r, http.StatusOK, discussionCategoriesPage(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.DiscussionCategoriesPage(vm))
 }
 
 // categoryAdmin comprueba que quien pide es una persona que mantiene el proyecto y lee el formulario.
-func (s *Server) categoryAdmin(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (store.User, bool) {
+func (s *Server) categoryAdmin(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (store.User, bool) {
 	if u == nil {
 		s.toLogin(w, r)
 		return store.User{}, false
@@ -311,11 +254,11 @@ func (s *Server) categoryAdmin(w http.ResponseWriter, r *http.Request, ref Proje
 	return *u, true
 }
 
-func (s *Server) auditCategory(r *http.Request, ref ProjectRef, u store.User, slug string) {
+func (s *Server) auditCategory(r *http.Request, ref vbase.ProjectRef, u store.User, slug string) {
 	s.audit.Log(r.Context(), audit.Event{OrgID: &ref.Org.ID, Action: "project.discussion.category", ResourceKind: "project", ResourceID: ref.Project.ID.String(), IP: clientIP(r), Detail: map[string]any{"categoria": slug}}.By(authz.ActorOf(u)))
 }
 
-func (s *Server) discussionCategoryCreate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) discussionCategoryCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	me, ok := s.categoryAdmin(w, r, ref, u)
 	if !ok {
 		return
@@ -327,7 +270,7 @@ func (s *Server) discussionCategoryCreate(w http.ResponseWriter, r *http.Request
 	s.finish(w, r, ref.Base()+"/ajustes/discusiones", comErr(err), "Categoría creada.")
 }
 
-func (s *Server) discussionCategoryAct(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) discussionCategoryAct(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	me, ok := s.categoryAdmin(w, r, ref, u)
 	if !ok {
 		return
@@ -356,13 +299,4 @@ func (s *Server) discussionCategoryAct(w http.ResponseWriter, r *http.Request, r
 		s.auditCategory(r, ref, me, slug)
 	}
 	s.finish(w, r, ref.Base()+"/ajustes/discusiones", comErr(err), msg)
-}
-
-// discussionShell es el shell de la lista: en un proyecto público enlaza el feed Atom para los lectores de feeds.
-func discussionShell(ctx context.Context, vm DiscussionsVM) ui.ShellProps {
-	sp := shellProps(ctx, vm.Page, "")
-	if vm.FeedHref != "" {
-		sp = withFeed(sp, vm.FeedHref, "Discusiones de "+vm.Ref.Org.Slug+"/"+vm.Ref.Project.Slug)
-	}
-	return sp
 }

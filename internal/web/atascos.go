@@ -13,6 +13,8 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 func init() {
@@ -21,33 +23,18 @@ func init() {
 		p.HandleFunc("GET "+b, s.project(s.stallPage))
 		p.HandleFunc("POST "+b, s.project(s.writer(authz.ProjectSettings, s.stallSave)))
 	})
-	auditLabels[audit.StallSettings] = "Cambió los umbrales de las alertas de atasco"
+	vbase.AuditLabels[audit.StallSettings] = "Cambió los umbrales de las alertas de atasco"
 }
 
 // stallShown es cuántas alertas enseña la pantalla, las abiertas primero.
 const stallShown = 30
 
-// StallVM es la pantalla.
-type StallVM struct {
-	PS      ProjectSettingsVM
-	Fields  []StallField
-	Alerts  []store.StallAlert
-	Checked string // cuándo se miró por última vez; vacío: todavía no
-	Alert   string
-}
-
-// StallField es un umbral: lo guardado (o lo escrito), su margen y el de fábrica.
-type StallField struct {
-	Name, Label, Value, Help string
-	Max                      int
-}
-
-func stallFields(set atasco.Settings) []StallField {
+func stallFields(set atasco.Settings) []vrevision.StallField {
 	d := atasco.Defaults()
 	help := func(lo, hi, def int) string {
 		return "De " + strconv.Itoa(lo) + " a " + strconv.Itoa(hi) + "; 0 la apaga. De fábrica, " + strconv.Itoa(def) + "."
 	}
-	return []StallField{
+	return []vrevision.StallField{
 		{Name: "sin_entrar", Label: "Minutos sin que entre nada, habiendo trabajo en la cola y agentes activos", Value: strconv.Itoa(set.NoLandMinutes),
 			Max: atasco.MaxMinutes, Help: help(atasco.MinMinutes, atasco.MaxMinutes, d.NoLandMinutes)},
 		{Name: "rojo", Label: "Minutos con el tronco en rojo", Value: strconv.Itoa(set.RedMinutes),
@@ -62,13 +49,13 @@ func stallFields(set atasco.Settings) []StallField {
 }
 
 // stallVM arma la pantalla con lo guardado. ok=false: ya respondió.
-func (s *Server) stallVM(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (StallVM, bool) {
+func (s *Server) stallVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vrevision.StallVM, bool) {
 	base, _, ok := s.settingsBase(w, r, ref, u, "alertas", "Alertas de atasco")
 	if !ok {
-		return StallVM{}, false
+		return vrevision.StallVM{}, false
 	}
 	ctx := r.Context()
-	vm := StallVM{PS: base}
+	vm := vrevision.StallVM{PS: base}
 	set, _, err := atasco.SettingsOf(ctx, s.q, ref.Project.ID)
 	if err == nil {
 		vm.Alerts, err = atasco.List(ctx, s.q, ref.Project.ID, stallShown)
@@ -76,7 +63,7 @@ func (s *Server) stallVM(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 	if err == nil {
 		at, e := atasco.CheckedAt(ctx, s.q, ref.Project.ID)
 		if err = e; e == nil && !at.IsZero() {
-			vm.Checked = fechaHora(at)
+			vm.Checked = vbase.FechaHora(at)
 		}
 	}
 	if err != nil {
@@ -88,13 +75,13 @@ func (s *Server) stallVM(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 	return vm, true
 }
 
-func (s *Server) stallPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) stallPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if vm, ok := s.stallVM(w, r, ref, u); ok {
-		s.render(w, r, http.StatusOK, stallView(vm))
+		s.render(w, r, http.StatusOK, vrevision.StallView(vm))
 	}
 }
 
-func (s *Server) stallSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) stallSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !personHere(r, u) {
 		s.fail(w, r, http.StatusForbidden, "Los umbrales los cambia una persona", "Ni los agentes ni los tokens los editan.")
 		return
@@ -134,9 +121,9 @@ func (s *Server) stallSave(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	}
 	status := http.StatusUnprocessableEntity
 	if errors.Is(err, atasco.ErrSettings) {
-		vm.Alert = capitalize(err.Error()) + "."
+		vm.Alert = vbase.Capitalize(err.Error()) + "."
 	} else {
 		status, vm.Alert = http.StatusInternalServerError, ownFault(r.Context(), "No se guardó. Prueba otra vez en un momento.", err)
 	}
-	s.render(w, r, status, stallView(vm))
+	s.render(w, r, status, vrevision.StallView(vm))
 }

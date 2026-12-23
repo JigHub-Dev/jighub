@@ -29,6 +29,8 @@ try {
   `next` en las búsquedas entre proyectos.
 - **Límites**: un 429 se reintenta hasta 3 veces respetando `Retry-After` (`maxRetries`, `maxRetryWaitMs`). `onResponse` de
   cada llamada da `rateLimit`.
+- **Sin duplicados**: los POST que crean algo llevan solos una `Idempotency-Key` (la tuya, con `headers` en la llamada) y
+  también se repiten una vez tras un corte de red.
 - **Errores**: `JighubError` con `status`, `code`, `detail`, `requestId`, `details` y `retryAfter`.
 - **ETag**: `ifNoneMatch` en una llamada lanza `NotModifiedError` si no cambió; `etagCache: true` lo hace solo.
 - **Archivos**: `client.code.fileRaw(...)` da los bytes. Las rutas que suben o bajan archivos adjuntos no están en el SDK.

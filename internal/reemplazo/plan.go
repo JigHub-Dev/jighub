@@ -228,7 +228,7 @@ func Build(ctx context.Context, src Source, project string, tx uint64, files []c
 			file.Diff = d.Text
 			diffs += int64(len(d.Text))
 		}
-		if line, kind := escritura.SecretLine(file.Content); line > 0 {
+		if line, kind := escritura.SecretLine(f.Path, file.Content); line > 0 {
 			file.Secret = "línea " + strconv.Itoa(line) + ": parece " + kind
 		} else if escritura.SecretName(f.Path) {
 			file.Secret = "por su nombre"

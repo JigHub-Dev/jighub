@@ -26,14 +26,16 @@ import (
 	"jighub/internal/quota"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 	"jighub/internal/wiki"
 )
 
 func init() {
-	auditLabels[audit.WikiPageDelete] = "Borró una página de la wiki"
-	auditLabels[audit.WikiPageRestore] = "Restauró una página borrada de la wiki"
-	auditLabels[audit.WikiImageDelete] = "Borró una imagen de la wiki"
-	auditLabels[audit.WikiSettings] = "Cambió los ajustes de la wiki"
+	vbase.AuditLabels[audit.WikiPageDelete] = "Borró una página de la wiki"
+	vbase.AuditLabels[audit.WikiPageRestore] = "Restauró una página borrada de la wiki"
+	vbase.AuditLabels[audit.WikiImageDelete] = "Borró una imagen de la wiki"
+	vbase.AuditLabels[audit.WikiSettings] = "Cambió los ajustes de la wiki"
 }
 
 // wikiBodyLimit deja pasar una página de 256 KiB codificada en un formulario (hasta tres bytes por byte), con su título.
@@ -90,7 +92,7 @@ func wikiWho(u *store.User) wiki.Who {
 	return wiki.Who{User: *u, Actor: authz.ActorOf(*u)}
 }
 
-func wikiBase(ref ProjectRef) string { return ref.Base() + "/wiki" }
+func wikiBase(ref vbase.ProjectRef) string { return ref.Base() + "/wiki" }
 
 // wikiProblem traduce un rechazo al código y el texto que se enseñan; ok false: fue un fallo nuestro.
 func wikiProblem(w http.ResponseWriter, err error) (status int, msg string, ok bool) {
@@ -131,7 +133,7 @@ func (s *Server) wikiFail(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // wikiRender pinta el texto de una página; create hace que un enlace a la que falta lleve a escribirla.
-func (s *Server) wikiRender(ctx context.Context, ref ProjectRef, who wiki.Who, body, prefix string, create bool) (string, error) {
+func (s *Server) wikiRender(ctx context.Context, ref vbase.ProjectRef, who wiki.Who, body, prefix string, create bool) (string, error) {
 	slugs, err := s.wiki.Slugs(ctx, ref.Project, who)
 	if err != nil {
 		return "", err
@@ -142,31 +144,16 @@ func (s *Server) wikiRender(ctx context.Context, ref ProjectRef, who wiki.Who, b
 	return html, nil
 }
 
-func (s *Server) wikiPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, title string, crumbs ...Crumb) Page {
-	all := append([]Crumb{{Label: "Wiki", Href: wikiBase(ref)}}, crumbs...)
+func (s *Server) wikiPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, title string, crumbs ...vbase.Crumb) vbase.Page {
+	all := append([]vbase.Crumb{{Label: "Wiki", Href: wikiBase(ref)}}, crumbs...)
 	return s.lite(w, r, ref, u, "wiki", title, all...)
 }
 
 // ---------- índice y lectura ----------
 
-type wikiIndexVM struct {
-	Page            Page
-	Base            string
-	Pages           []wiki.Item
-	Hits            []wiki.Hit
-	Query           string
-	Access          wiki.Access
-	Why             string // por qué quien mira, con cuenta, no edita
-	MaintainersOnly bool
-	Suggest         bool // puede sugerir
-	SuggestionsOn   bool
-	OpenSuggestions int    // las abiertas que puede ver
-	Feed            string // canal de cambios para el autodescubrimiento; vacío si no lo hay (wiki_feed.go)
-}
-
-func (s *Server) wikiIndex(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiIndex(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, who := r.Context(), wikiWho(u)
-	vm := wikiIndexVM{Base: wikiBase(ref), Query: strings.TrimSpace(r.URL.Query().Get("q"))}
+	vm := vtrabajo.WikiIndexVM{Base: wikiBase(ref), Query: strings.TrimSpace(r.URL.Query().Get("q"))}
 	if s.announceFeeds(ctx) {
 		vm.Feed = wikiFeedHref(ref)
 	}
@@ -205,30 +192,10 @@ func (s *Server) wikiIndex(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	if vm.Query == "" {
 		vm.Page.Meta = s.metaWikiIndex(ref, u, vm.Pages) // al compartir el enlace (seo_compartir.go)
 	}
-	s.render(w, r, http.StatusOK, wikiIndexView(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.WikiIndexView(vm))
 }
 
-type wikiShowVM struct {
-	Page     Page
-	Base     string
-	Doc      wiki.Page
-	HTML     string
-	Index    []wikiHeading // solo en páginas con varios apartados
-	Menu     wikiExtra     // la «Barra lateral» y el «Pie de página» de la wiki (wiki_menu.go)
-	Footer   wikiExtra
-	Access   wiki.Access
-	LoggedIn bool
-	Suggest  bool // puede sugerir un cambio
-	Saved    bool // quien mira la tiene guardada para después (para_despues.go)
-}
-
-type wikiMissingVM struct {
-	Page    Page
-	Base    string
-	NewHref string
-}
-
-func (s *Server) wikiShow(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiShow(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, who, slug := r.Context(), wikiWho(u), r.PathValue("slug")
 	access, err := s.wiki.Access(ctx, ref.Project, who)
 	if err != nil {
@@ -238,9 +205,9 @@ func (s *Server) wikiShow(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	doc, moved, err := s.wiki.Get(ctx, ref.Project, who, slug)
 	switch {
 	case errors.Is(err, wiki.ErrNotFound) && access.Edit && md.WikiSlug(slug) == slug && slug != "":
-		vm := wikiMissingVM{Base: wikiBase(ref), NewHref: wikiBase(ref) + "/nueva?titulo=" + url.QueryEscape(strings.ReplaceAll(slug, "-", " "))}
-		vm.Page = s.wikiPage(w, r, ref, u, "Página sin escribir", Crumb{Label: slug})
-		s.render(w, r, http.StatusNotFound, wikiMissingView(vm))
+		vm := vtrabajo.WikiMissingVM{Base: wikiBase(ref), NewHref: wikiBase(ref) + "/nueva?titulo=" + url.QueryEscape(strings.ReplaceAll(slug, "-", " "))}
+		vm.Page = s.wikiPage(w, r, ref, u, "Página sin escribir", vbase.Crumb{Label: slug})
+		s.render(w, r, http.StatusNotFound, vtrabajo.WikiMissingView(vm))
 		return
 	case err != nil:
 		s.wikiFail(w, r, err)
@@ -254,17 +221,17 @@ func (s *Server) wikiShow(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		s.wikiFail(w, r, err)
 		return
 	}
-	vm := wikiShowVM{Base: wikiBase(ref), Doc: doc, HTML: html, Index: wikiIndexOf(html), Access: access, LoggedIn: u != nil}
+	vm := vtrabajo.WikiShowVM{Base: wikiBase(ref), Doc: doc, HTML: html, Index: wikiIndexOf(html), Access: access, LoggedIn: u != nil}
 	vm.Saved = s.savedLater(ctx, ref, u, conv.SavedWikiPage, doc.Slug)
 	vm.Menu = s.wikiExtraOf(ctx, ref, who, slug, "wiki-menu-", wikiMenuSlugs)
 	vm.Footer = s.wikiExtraOf(ctx, ref, who, slug, "wiki-pie-", wikiFooterSlugs)
 	vm.Suggest = !doc.Hidden && s.wikiMaySuggest(ctx, ref, u, access)
-	vm.Page = s.wikiPage(w, r, ref, u, doc.Title, Crumb{Label: doc.Title})
+	vm.Page = s.wikiPage(w, r, ref, u, doc.Title, vbase.Crumb{Label: doc.Title})
 	vm.Page.Meta = s.metaWiki(ref, u, doc) // al compartir el enlace (seo_compartir.go)
-	s.render(w, r, http.StatusOK, wikiShowView(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.WikiShowView(vm))
 }
 
-func (s *Server) wikiByNumber(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiByNumber(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	n, err := strconv.ParseInt(r.PathValue("number"), 10, 32)
 	if err != nil {
 		s.notFound(w, r)
@@ -285,40 +252,19 @@ func (s *Server) wikiByNumber(w http.ResponseWriter, r *http.Request, ref Projec
 
 // ---------- escribir ----------
 
-type wikiEditVM struct {
-	Page   Page
-	Base   string
-	Slug   string // vacía: página nueva
-	Action string
-	Title  string
-	Body   string
-	Note   string
-	PageID uuid.UUID // la página que se edita; la dirección puede pasar a ser de otra
-	Rev    int32     // versión de la que se partió
-	// TitleBase es el título que la persona vio al abrir o en el último choque: si no lo tocó, no lo está cambiando.
-	TitleBase string
-	Problem   string
-	Preview   string
-	// Si otra persona guardó entretanto: la versión vigente y lo que va de ella a lo escrito.
-	Theirs  *wiki.Page
-	Lines   []DiffLine
-	Added   int
-	Removed int
-}
-
-func (s *Server) wikiEditPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, status int, vm wikiEditVM) {
+func (s *Server) wikiEditPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, status int, vm vtrabajo.WikiEditVM) {
 	vm.Base = wikiBase(ref)
 	vm.Action = vm.Base
-	title, crumbs := "Página nueva", []Crumb{{Label: "Página nueva"}}
+	title, crumbs := "Página nueva", []vbase.Crumb{{Label: "Página nueva"}}
 	if vm.Slug != "" {
 		vm.Action = vm.Base + "/" + vm.Slug
-		title, crumbs = "Editar "+vm.Title, []Crumb{{Label: vm.Title, Href: vm.Action}, {Label: "Editar"}}
+		title, crumbs = "Editar "+vm.Title, []vbase.Crumb{{Label: vm.Title, Href: vm.Action}, {Label: "Editar"}}
 	}
 	vm.Page = s.wikiPage(w, r, ref, u, title, crumbs...)
-	s.render(w, r, status, wikiEditView(vm))
+	s.render(w, r, status, vtrabajo.WikiEditView(vm))
 }
 
-func (s *Server) wikiNew(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiNew(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, who := r.Context(), wikiWho(u)
 	access, err := s.wiki.Access(ctx, ref.Project, who)
 	if err == nil && !access.Edit {
@@ -342,10 +288,10 @@ func (s *Server) wikiNew(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 			return
 		}
 	}
-	s.wikiEditPage(w, r, ref, u, http.StatusOK, wikiEditVM{Title: title})
+	s.wikiEditPage(w, r, ref, u, http.StatusOK, vtrabajo.WikiEditVM{Title: title})
 }
 
-func (s *Server) wikiEdit(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiEdit(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, who := r.Context(), wikiWho(u)
 	access, err := s.wiki.Access(ctx, ref.Project, who)
 	if err == nil && !access.Edit {
@@ -364,7 +310,7 @@ func (s *Server) wikiEdit(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		http.Redirect(w, r, wikiBase(ref)+"/"+moved+"/editar", http.StatusFound)
 		return
 	}
-	s.wikiEditPage(w, r, ref, u, http.StatusOK, wikiEditVM{Slug: doc.Slug, PageID: doc.ID, Title: doc.Title, TitleBase: doc.Title, Body: doc.Body, Rev: doc.Rev})
+	s.wikiEditPage(w, r, ref, u, http.StatusOK, vtrabajo.WikiEditVM{Slug: doc.Slug, PageID: doc.ID, Title: doc.Title, TitleBase: doc.Title, Body: doc.Body, Rev: doc.Rev})
 }
 
 // wikiForm lee un formulario de la wiki; el cuerpo ya viene acotado (bodyLimit).
@@ -401,7 +347,7 @@ func wikiDraft(r *http.Request) wiki.Draft {
 }
 
 // wikiPreview devuelve el formulario con la vista previa. Pinta solo para quien puede editar.
-func (s *Server) wikiPreview(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, vm wikiEditVM) {
+func (s *Server) wikiPreview(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, vm vtrabajo.WikiEditVM) {
 	ctx, who := r.Context(), wikiWho(u)
 	access, err := s.wiki.Access(ctx, ref.Project, who)
 	if err == nil && !access.Edit {
@@ -424,7 +370,7 @@ func (s *Server) wikiPreview(w http.ResponseWriter, r *http.Request, ref Project
 }
 
 // wikiRefused devuelve el formulario con lo escrito y el porqué.
-func (s *Server) wikiRefused(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, err error, vm wikiEditVM) {
+func (s *Server) wikiRefused(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, err error, vm vtrabajo.WikiEditVM) {
 	status, msg, ok := wikiProblem(w, err)
 	if !ok {
 		s.logErr(r, err)
@@ -444,12 +390,12 @@ func (s *Server) wikiSigned(r *http.Request) (wiki.Who, bool) {
 
 const wikiSessionGone = "Tu sesión se cerró. No se guardó nada: entra en otra pestaña y vuelve a enviar este formulario."
 
-func (s *Server) wikiCreate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.wikiForm(w, r) {
 		return
 	}
 	d := wikiDraft(r)
-	vm := wikiEditVM{Title: d.Title, Body: d.Body, Note: d.Note}
+	vm := vtrabajo.WikiEditVM{Title: d.Title, Body: d.Body, Note: d.Note}
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -473,7 +419,7 @@ func (s *Server) wikiCreate(w http.ResponseWriter, r *http.Request, ref ProjectR
 	http.Redirect(w, r, wikiBase(ref)+"/"+slug, http.StatusSeeOther)
 }
 
-func (s *Server) wikiSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.wikiForm(w, r) {
 		return
 	}
@@ -483,7 +429,7 @@ func (s *Server) wikiSave(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		return
 	}
 	d, seen := wikiDraft(r), wikiSeen(r)
-	vm := wikiEditVM{Slug: slug, PageID: seen.Page, Title: d.Title, TitleBase: seen.Title, Body: d.Body, Note: d.Note, Rev: seen.Rev}
+	vm := vtrabajo.WikiEditVM{Slug: slug, PageID: seen.Page, Title: d.Title, TitleBase: seen.Title, Body: d.Body, Note: d.Note, Rev: seen.Rev}
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -520,7 +466,7 @@ func (s *Server) wikiSave(w http.ResponseWriter, r *http.Request, ref ProjectRef
 }
 
 // wikiConflict enseña, sin guardar nada, lo que hay ahora frente a lo que se escribió.
-func (s *Server) wikiConflict(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, who wiki.Who, vm wikiEditVM, cause error) {
+func (s *Server) wikiConflict(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, who wiki.Who, vm vtrabajo.WikiEditVM, cause error) {
 	ctx := r.Context()
 	// Se busca la página que la persona editaba, esté donde esté: la dirección enviada puede ser ya de otra.
 	var doc wiki.Page
@@ -552,11 +498,11 @@ func (s *Server) wikiConflict(w http.ResponseWriter, r *http.Request, ref Projec
 		vm.Title = doc.Title
 	}
 	vm.TitleBase = doc.Title
-	vm.Lines, vm.Added, vm.Removed, _ = diffOf(ctx, doc.Body, toLF(vm.Body))
+	vm.Lines, vm.Added, vm.Removed, _ = diffOf(ctx, doc.Body, vbase.ToLF(vm.Body))
 	s.wikiEditPage(w, r, ref, u, http.StatusConflict, vm)
 }
 
-func (s *Server) wikiDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.wikiForm(w, r) {
 		return
 	}
@@ -589,18 +535,7 @@ func (s *Server) wikiDelete(w http.ResponseWriter, r *http.Request, ref ProjectR
 
 // ---------- historia ----------
 
-type wikiHistoryVM struct {
-	Page     Page
-	Base     string
-	Doc      wiki.Page
-	Versions []wiki.Version
-	Next     int32
-	Before   int32
-	Access   wiki.Access
-	LoggedIn bool
-}
-
-func (s *Server) wikiHistory(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiHistory(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, who, slug := r.Context(), wikiWho(u), r.PathValue("slug")
 	access, err := s.wiki.Access(ctx, ref.Project, who)
 	if err != nil {
@@ -613,21 +548,12 @@ func (s *Server) wikiHistory(w http.ResponseWriter, r *http.Request, ref Project
 		s.wikiFail(w, r, err)
 		return
 	}
-	vm := wikiHistoryVM{Base: wikiBase(ref), Doc: doc, Versions: versions, Next: next, Before: int32(max(before, 0)), Access: access, LoggedIn: u != nil}
-	vm.Page = s.wikiPage(w, r, ref, u, "Historia de "+doc.Title, Crumb{Label: doc.Title, Href: vm.Base + "/" + doc.Slug}, Crumb{Label: "Historia"})
-	s.render(w, r, http.StatusOK, wikiHistoryView(vm))
+	vm := vtrabajo.WikiHistoryVM{Base: wikiBase(ref), Doc: doc, Versions: versions, Next: next, Before: int32(max(before, 0)), Access: access, LoggedIn: u != nil}
+	vm.Page = s.wikiPage(w, r, ref, u, "Historia de "+doc.Title, vbase.Crumb{Label: doc.Title, Href: vm.Base + "/" + doc.Slug}, vbase.Crumb{Label: "Historia"})
+	s.render(w, r, http.StatusOK, vtrabajo.WikiHistoryView(vm))
 }
 
-type wikiVersionVM struct {
-	Page    Page
-	Base    string
-	Doc     wiki.Page
-	Version wiki.Version
-	HTML    string
-	Access  wiki.Access
-}
-
-func (s *Server) wikiVersion(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiVersion(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, who := r.Context(), wikiWho(u)
 	rev, err := strconv.ParseInt(r.PathValue("rev"), 10, 32)
 	if err != nil {
@@ -644,30 +570,19 @@ func (s *Server) wikiVersion(w http.ResponseWriter, r *http.Request, ref Project
 		s.wikiFail(w, r, err)
 		return
 	}
-	vm := wikiVersionVM{Base: wikiBase(ref), Doc: doc, Version: v, Access: access}
+	vm := vtrabajo.WikiVersionVM{Base: wikiBase(ref), Doc: doc, Version: v, Access: access}
 	if v.Kept {
 		if vm.HTML, err = s.wikiRender(ctx, ref, who, v.Body, "wiki-", false); err != nil {
 			s.wikiFail(w, r, err)
 			return
 		}
 	}
-	vm.Page = s.wikiPage(w, r, ref, u, "Versión de "+doc.Title, Crumb{Label: doc.Title, Href: vm.Base + "/" + doc.Slug},
-		Crumb{Label: "Historia", Href: vm.Base + "/" + doc.Slug + "/historia"}, Crumb{Label: "Versión"})
-	s.render(w, r, http.StatusOK, wikiVersionView(vm))
+	vm.Page = s.wikiPage(w, r, ref, u, "Versión de "+doc.Title, vbase.Crumb{Label: doc.Title, Href: vm.Base + "/" + doc.Slug},
+		vbase.Crumb{Label: "Historia", Href: vm.Base + "/" + doc.Slug + "/historia"}, vbase.Crumb{Label: "Versión"})
+	s.render(w, r, http.StatusOK, vtrabajo.WikiVersionView(vm))
 }
 
-type wikiCompareVM struct {
-	Page     Page
-	Base     string
-	Doc      wiki.Page
-	From, To wiki.Version
-	Lines    []DiffLine
-	Added    int
-	Removed  int
-	Missing  bool // alguna de las dos ya no conserva su texto
-}
-
-func (s *Server) wikiCompare(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiCompare(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, who, slug := r.Context(), wikiWho(u), r.PathValue("slug")
 	q := r.URL.Query()
 	// Sin «a», la vigente; sin «de», la anterior a «a».
@@ -693,16 +608,16 @@ func (s *Server) wikiCompare(w http.ResponseWriter, r *http.Request, ref Project
 		return
 	}
 	doc := c.Page
-	vm := wikiCompareVM{Base: wikiBase(ref), Doc: doc, From: c.From, To: c.To, Missing: err != nil}
+	vm := vtrabajo.WikiCompareVM{Base: wikiBase(ref), Doc: doc, From: c.From, To: c.To, Missing: err != nil}
 	if !vm.Missing {
 		vm.Lines, vm.Added, vm.Removed, _ = diffOf(ctx, c.From.Body, c.To.Body)
 	}
-	vm.Page = s.wikiPage(w, r, ref, u, "Comparar versiones de "+doc.Title, Crumb{Label: doc.Title, Href: vm.Base + "/" + doc.Slug},
-		Crumb{Label: "Historia", Href: vm.Base + "/" + doc.Slug + "/historia"}, Crumb{Label: "Comparar"})
-	s.render(w, r, http.StatusOK, wikiCompareView(vm))
+	vm.Page = s.wikiPage(w, r, ref, u, "Comparar versiones de "+doc.Title, vbase.Crumb{Label: doc.Title, Href: vm.Base + "/" + doc.Slug},
+		vbase.Crumb{Label: "Historia", Href: vm.Base + "/" + doc.Slug + "/historia"}, vbase.Crumb{Label: "Comparar"})
+	s.render(w, r, http.StatusOK, vtrabajo.WikiCompareView(vm))
 }
 
-func (s *Server) wikiRestore(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiRestore(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.wikiForm(w, r) {
 		return
 	}
@@ -726,7 +641,7 @@ func (s *Server) wikiRestore(w http.ResponseWriter, r *http.Request, ref Project
 
 // ---------- ajuste e imágenes ----------
 
-func (s *Server) wikiSettings(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiSettings(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}
@@ -743,24 +658,7 @@ func (s *Server) wikiSettings(w http.ResponseWriter, r *http.Request, ref Projec
 	http.Redirect(w, r, wikiBase(ref), http.StatusSeeOther)
 }
 
-type wikiImageRow struct {
-	wiki.Image
-	Src     string
-	Snippet string // lo que se pega en una página
-	Delete  bool
-	Hide    bool // quien modera la puede ocultar
-	Report  bool
-}
-
-type wikiImagesVM struct {
-	Page   Page
-	Base   string
-	Images []wikiImageRow
-	Hidden []wiki.HiddenImageInfo // solo para quien modera
-	Upload bool
-}
-
-func (s *Server) wikiImages(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiImages(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, who := r.Context(), wikiWho(u)
 	access, err := s.wiki.Access(ctx, ref.Project, who)
 	if err != nil {
@@ -772,7 +670,7 @@ func (s *Server) wikiImages(w http.ResponseWriter, r *http.Request, ref ProjectR
 		s.wikiFail(w, r, err)
 		return
 	}
-	vm := wikiImagesVM{Base: wikiBase(ref), Upload: access.Edit}
+	vm := vtrabajo.WikiImagesVM{Base: wikiBase(ref), Upload: access.Edit}
 	if s.canModerate(ctx, u, ref) {
 		if vm.Hidden, err = s.wiki.HiddenImages(ctx, ref.Project, who); err != nil {
 			s.wikiFail(w, r, err)
@@ -781,14 +679,14 @@ func (s *Server) wikiImages(w http.ResponseWriter, r *http.Request, ref ProjectR
 	}
 	for _, i := range list {
 		mine := u != nil && i.ByID != nil && *i.ByID == u.ID
-		vm.Images = append(vm.Images, wikiImageRow{Image: i, Src: vm.Base + "/" + wiki.ImagePath(i.ID),
-			Snippet: "![" + i.Name + "](" + wiki.ImagePath(i.ID) + ")", Delete: !ref.Project.ArchivedAt.Valid && (mine && access.Edit || access.Moderator), Hide: s.canModerate(ctx, u, ref), Report: !mine})
+		vm.Images = append(vm.Images, vtrabajo.WikiImageRow{Image: i, Src: vm.Base + "/" + wiki.ImagePath(i.ID),
+			Snippet: i.Markdown(), Delete: !ref.Project.ArchivedAt.Valid && (mine && access.Edit || access.Moderator), Hide: s.canModerate(ctx, u, ref), Report: !mine})
 	}
-	vm.Page = s.wikiPage(w, r, ref, u, "Imágenes de la wiki", Crumb{Label: "Imágenes"})
-	s.render(w, r, http.StatusOK, wikiImagesView(vm))
+	vm.Page = s.wikiPage(w, r, ref, u, "Imágenes de la wiki", vbase.Crumb{Label: "Imágenes"})
+	s.render(w, r, http.StatusOK, vtrabajo.WikiImagesView(vm))
 }
 
-func (s *Server) wikiImageUpload(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiImageUpload(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, to := r.Context(), wikiBase(ref)+"/-/imagenes"
 	if u == nil {
 		s.toLogin(w, r)
@@ -855,7 +753,7 @@ func (s *Server) wikiImageUpload(w http.ResponseWriter, r *http.Request, ref Pro
 	s.finish(w, r, to, nil, "Imagen subida. Copia su línea en la página donde la quieras.")
 }
 
-func (s *Server) wikiImage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiImage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		s.notFound(w, r)
@@ -876,10 +774,15 @@ func (s *Server) wikiImage(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	h.Set("Content-Disposition", `inline; filename="imagen"`)
 	h.Set("Cache-Control", coverCache) // cada vista vuelve a pasar por el permiso
 	h.Set("ETag", `"`+id.String()+`"`)
+	if d := s.wiki.Attachment(r.Context(), ref.Project, id, mime); d != "" { // como un adjunto de issue: nunca para verlo
+		h.Set("Content-Disposition", d)
+		h.Set("Cache-Control", "private, no-store")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	}
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
-func (s *Server) wikiImageDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiImageDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		s.notFound(w, r)

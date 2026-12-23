@@ -70,3 +70,28 @@ func TestOcultarUnaImagenDeLaWiki(t *testing.T) {
 		t.Errorf("auditoría: %d anotaciones", audited)
 	}
 }
+
+// Un archivo de la wiki (lo que una migración copia y no es imagen) sale como descarga, con su nombre, y nunca para verlo.
+func TestArchivoDeLaWikiSoloSeDescarga(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	ctx := context.Background()
+	org, err := e.q.GetOrgBySlug(ctx, "equipo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id uuid.UUID
+	if err := e.pl.QueryRow(ctx, `INSERT INTO wiki_images (project_id, name, mime, data, uploaded_by_name, file_name)
+		VALUES ($1, 'a.html', 'application/octet-stream', '<script></script>', 'ana', 'a.html') RETURNING id`, p.ID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	w := e.get(t, "/equipo/jig/wiki/-/imagen/"+id.String())
+	h := w.Header()
+	if w.Code != http.StatusOK || h.Get("Content-Type") != "application/octet-stream" || h.Get("Content-Disposition") != "attachment; filename=a.html" {
+		t.Errorf("%d, %q, %q", w.Code, h.Get("Content-Type"), h.Get("Content-Disposition"))
+	}
+}

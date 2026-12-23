@@ -12,6 +12,8 @@ func ordenesEstadisticas() []orden {
 			ayuda: "Los diez issues con más tokens declarados y cuánto del gasto no se puede atribuir a ninguno. Sin --dias, los últimos 30. Solo miembros."},
 		{ruta: "estadisticas csv", args: "<org/proyecto>", opts: "[--dias 7|30|90] [--tronco T]", n: 1, valores: []string{"dias", "tronco"}, sinJSON: true, hacer: (*peticion).estadisticasCSV,
 			ayuda: "Las estadísticas de los cambios de un proyecto en CSV: total, lands por día y por agente, carpeta y (si eres miembro)\npersona. Sin --dias, los últimos 30; sin --tronco, principal. Se guarda redirigiendo: jh estadisticas csv org/proyecto > cifras.csv"},
+		{ruta: "estadisticas issues", args: "<org/proyecto>", opts: "[--dias 7|30|90]", n: 1, valores: []string{"dias"}, hacer: (*peticion).estadisticasIssues,
+			ayuda: "Cuánto se abre y se cierra, cuánto se tarda en resolver y en contestar, quién cierra y qué se acumula abierto.\nSin --dias, los últimos 30. Solo miembros."},
 		{ruta: "estadisticas revision", args: "<org/proyecto>", opts: "[--dias 7|30|90] [--csv]", n: 1, valores: []string{"dias"}, marcas: []string{"csv"}, hacer: (*peticion).estadisticasRevision,
 			ayuda: "Cuánto de lo que entra lo mira una persona, cuánto tardan la primera revisión, la aprobación y la unión (mediana y p90,\ntambién por semanas), qué propuestas llevan más esperando y a quién, y cuántas veces se entró sin check o en congelación.\nSin --dias, los últimos 30. Con --csv, el archivo. Con --json, todo tal cual. Solo miembros."},
 		{ruta: "estadisticas verde", args: "<org/proyecto>", opts: "[--dias 7|30|90]", n: 1, valores: []string{"dias"}, hacer: (*peticion).estadisticasVerde,

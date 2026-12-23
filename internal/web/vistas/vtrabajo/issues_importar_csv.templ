@@ -1,0 +1,268 @@
+package vtrabajo
+
+import (
+	"slices"
+
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// ---------- subir ----------
+
+templ IssueCSVForm(vm IssueCSVFormVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina imp-pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Importar issues de un CSV</h1>
+					<p>Para lo que sale de Jira, Linear, GitHub o una hoja de cálculo. La primera fila lleva los nombres de las columnas. Después eliges qué es cada una y ves cómo quedará antes de importar.</p>
+				</div>
+			</header>
+			<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/importar/csv") } enctype="multipart/form-data" hx-boost="false">
+				<div class="campo">
+					<label for="csv-archivo">Archivo .csv</label>
+					<input class="entrada" id="csv-archivo" type="file" name="archivo" accept=".csv,.tsv,text/csv" required/>
+					<p class="campo-ayuda">Hasta 5 MiB, 5.000 filas y 200 columnas. Separado por comas, punto y coma o tabulador. No entra nada hasta que lo confirmes.</p>
+				</div>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Subir", Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: vm.Base})
+				</div>
+			</form>
+		</div>
+	}
+}
+
+// ---------- columnas y vista previa ----------
+
+templ csvColumn(label, name string, columns []string, chosen int) {
+	<div class="campo">
+		<label for={ "csv-" + name }>{ label }</label>
+		<select class="entrada" id={ "csv-" + name } name={ name }>
+			<option value="-1">Ninguna</option>
+			for i, c := range columns {
+				<option value={ vbase.Nstr(i) } selected?={ i == chosen }>{ c }</option>
+			}
+		</select>
+	</div>
+}
+
+templ csvColumns(label, name string, columns []string, chosen []int) {
+	<div class="campo">
+		<label for={ "csv-" + name }>{ label }</label>
+		<select class="entrada" id={ "csv-" + name } name={ name } multiple size="4">
+			for i, c := range columns {
+				<option value={ vbase.Nstr(i) } selected?={ slices.Contains(chosen, i) }>{ c }</option>
+			}
+		</select>
+	</div>
+}
+
+templ csvHidden(name string, columns []int) {
+	for _, n := range columns {
+		<input type="hidden" name={ name } value={ vbase.Nstr(n) }/>
+	}
+}
+
+templ IssueCSVPreview(vm IssueCSVPreviewVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina imp-pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ vm.File.Name }</h1>
+					<p>{ vbase.Nstr(vm.File.Rows) } filas y { vbase.Nstr(len(vm.File.Header)) } columnas, leído como { vm.File.Encoding } y separado por { vm.File.Separator() }.</p>
+				</div>
+			</header>
+			<form class="form" method="get" action={ templ.SafeURL(vm.Base + "/importar/csv/" + vm.ID) }>
+				<input type="hidden" name="v" value="1"/>
+				@csvColumn("Título", "t", vm.File.Header, vm.Map.Title)
+				@csvColumn("Cuerpo", "b", vm.File.Header, vm.Map.Body)
+				@csvColumn("Estado", "s", vm.File.Header, vm.Map.Status)
+				@csvColumn("Tipo de issue", "y", vm.File.Header, vm.Map.Type)
+				@csvColumns("Etiquetas (puedes elegir varias columnas)", "l", vm.File.Header, vm.Map.Labels)
+				@csvColumn("Hito", "h", vm.File.Header, vm.Map.Milestone)
+				@csvColumn("Fecha de creación", "f", vm.File.Header, vm.Map.Date)
+				@csvColumns("Fecha de cierre (vale la primera con dato)", "z", vm.File.Header, vm.Map.Closed)
+				@csvColumns("Asignados", "g", vm.File.Header, vm.Map.Assignees)
+				@csvColumns("Estimación (puntos o talla; vale la primera con dato)", "e", vm.File.Header, vm.Map.Estimates)
+				@csvColumns("Fecha límite (vale la primera con dato)", "u", vm.File.Header, vm.Map.Dues)
+				@csvColumns("Padre (el identificador de otra fila)", "p", vm.File.Header, vm.Map.Parents)
+				@csvColumns("Bloqueado por (identificadores de otras filas)", "q", vm.File.Header, vm.Map.Blockers)
+				@csvColumns("Bloquea a (identificadores de otras filas)", "k", vm.File.Header, vm.Map.Blocks)
+				@csvColumns("Comentarios (una columna por comentario)", "c", vm.File.Header, vm.Map.Comments)
+				@csvColumn("Autor en el origen", "a", vm.File.Header, vm.Map.Author)
+				@csvColumn("Identificador en el origen", "i", vm.File.Header, vm.Map.ID)
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Actualizar vista previa", Type: "submit"})
+				</div>
+			</form>
+			if vm.Refused != "" {
+				@ui.Flash("aviso", vm.Refused)
+			}
+			if vm.Problem != "" {
+				@ui.Flash("aviso", vm.Problem)
+			} else {
+				@issueCSVSummary(vm)
+			}
+		</div>
+	}
+}
+
+templ issueCSVSummary(vm IssueCSVPreviewVM) {
+	<section class="imp" aria-labelledby="csv-vista">
+		<h2 id="csv-vista">Vista previa</h2>
+		<p>
+			Se importarán { vbase.Nstr(vm.Preview.Ready) } issues, { vbase.Nstr(vm.Preview.Closed) } de ellos cerrados.
+			if vm.Preview.Comments > 0 {
+				Comentarios: { vbase.Nstr(vm.Preview.Comments) }.
+			}
+			if vm.Preview.Relations > 0 {
+				Relaciones entre filas (padre y bloqueos): { vbase.Nstr(vm.Preview.Relations) }.
+			}
+			if len(vm.Preview.Failed) > 0 {
+				{ vbase.Nstr(len(vm.Preview.Failed)) } filas no entrarán.
+			}
+			if vm.File.Empty > 0 {
+				Filas vacías: { vbase.Nstr(vm.File.Empty) }.
+			}
+		</p>
+		<p>Tú quedas como quien los importó, también de los comentarios; el autor, el estado, los asignados y el identificador del origen van escritos en el texto. No se avisa ni se menciona a nadie. Lo que ya se importó antes no se duplica ni se vuelve a escribir.</p>
+		if vm.Preview.DateNote != "" {
+			<p>{ vm.Preview.DateNote }</p>
+		}
+		if len(vm.Preview.UnknownStates) > 0 {
+			<p>Estos estados no los conocemos y entran como abiertos:</p>
+			<ul>
+				for _, x := range vm.Preview.UnknownStates {
+					<li>{ x }</li>
+				}
+			</ul>
+		}
+		if len(vm.Types) > 0 {
+			<p>Tipos de issue del archivo. No se crean tipos: los define la organización.</p>
+			<ul>
+				for _, t := range vm.Types {
+					<li>
+						«{ t.Name }» ({ vbase.Nstr(t.Rows) } filas):
+						if t.Here != "" {
+							entra como { t.Here }.
+						} else {
+							aquí no existe, entran sin tipo.
+						}
+					</li>
+				}
+			</ul>
+			if vm.Preview.OtherTyped > 0 {
+				<p class="mut">{ "Otras " + vbase.Nstr(vm.Preview.OtherTyped) + " filas llevan más tipos; se dice al terminar cuáles no existen." }</p>
+			}
+		}
+		if vm.Preview.NotesTotal > 0 {
+			<div class="imp-errores">
+				<h2>Lo que no entrará de filas que sí entran</h2>
+				<ul>
+					for _, x := range vm.Preview.Notes {
+						<li>Fila { vbase.Nstr(x.Row) }, { x.Reason }</li>
+					}
+				</ul>
+				if vm.Preview.NotesTotal > len(vm.Preview.Notes) {
+					<p class="mut">{ "Y " + vbase.Nstr(vm.Preview.NotesTotal-len(vm.Preview.Notes)) + " más." }</p>
+				}
+			</div>
+		}
+		if len(vm.Preview.Failed) > 0 {
+			<div class="imp-errores">
+				<h2>Filas que no entrarán</h2>
+				<ul>
+					for _, x := range vm.Preview.Failed {
+						<li>Fila { vbase.Nstr(x.Row) }: { x.Reason }</li>
+					}
+				</ul>
+			</div>
+		}
+		for _, x := range vm.Preview.Sample {
+			<article>
+				<h3>{ x.Title }</h3>
+				<p class="mut">
+					Fila { vbase.Nstr(x.Row) } ·
+					if x.Open {
+						abierto
+					} else {
+						cerrado
+					}
+					if x.Labels != "" {
+						· etiquetas: { x.Labels }
+					}
+					if x.Milestone != "" {
+						· hito: { x.Milestone }
+					}
+					if x.Date != "" {
+						· { x.Date }
+					}
+					if x.Closed != "" {
+						· cerrado el { x.Closed }
+					}
+					if x.Assignees != "" {
+						· asignado en el origen: { x.Assignees }
+					}
+					if x.Estimate != "" {
+						· estimación: { x.Estimate }
+					}
+					if x.Due != "" {
+						· vence: { x.Due }
+					}
+					if x.Comments > 0 {
+						· comentarios: { vbase.Nstr(x.Comments) }
+					}
+					if x.Author != "" {
+						· autor en el origen: { x.Author }
+					}
+					if x.Origin != "" {
+						· { x.Origin }
+					}
+				</p>
+				<p>{ x.Body }</p>
+			</article>
+		}
+		if vm.Preview.Ready > len(vm.Preview.Sample) {
+			<p class="mut">{ "Y " + vbase.Nstr(vm.Preview.Ready-len(vm.Preview.Sample)) + " más." }</p>
+		}
+		if vm.Preview.Ready > 0 {
+			<form class="form-acciones" method="post" action={ templ.SafeURL(vm.Base + "/importar/csv/" + vm.ID + "/importar") }>
+				<input type="hidden" name="t" value={ vbase.Nstr(vm.Map.Title) }/>
+				<input type="hidden" name="b" value={ vbase.Nstr(vm.Map.Body) }/>
+				<input type="hidden" name="s" value={ vbase.Nstr(vm.Map.Status) }/>
+				<input type="hidden" name="h" value={ vbase.Nstr(vm.Map.Milestone) }/>
+				<input type="hidden" name="f" value={ vbase.Nstr(vm.Map.Date) }/>
+				<input type="hidden" name="a" value={ vbase.Nstr(vm.Map.Author) }/>
+				<input type="hidden" name="i" value={ vbase.Nstr(vm.Map.ID) }/>
+				<input type="hidden" name="y" value={ vbase.Nstr(vm.Map.Type) }/>
+				@csvHidden("l", vm.Map.Labels)
+				@csvHidden("z", vm.Map.Closed)
+				@csvHidden("g", vm.Map.Assignees)
+				@csvHidden("e", vm.Map.Estimates)
+				@csvHidden("u", vm.Map.Dues)
+				@csvHidden("p", vm.Map.Parents)
+				@csvHidden("q", vm.Map.Blockers)
+				@csvHidden("k", vm.Map.Blocks)
+				@csvHidden("c", vm.Map.Comments)
+				if len(vm.People) > 0 {
+					<fieldset class="campo">
+						<legend>Asignados del archivo</legend>
+						<p class="campo-ayuda">Escribe el nombre de usuario de quien tiene que quedar asignado. Solo vale un miembro que pueda leer el proyecto. Vacío: queda como texto. No se le avisa.</p>
+						for n, p := range vm.People {
+							<div class="campo">
+								<label for={ "csv-pv" + vbase.Nstr(n) }>{ p.Name } ({ vbase.Nstr(p.Rows) } filas)</label>
+								<input type="hidden" name={ "pn" + vbase.Nstr(n) } value={ p.Name }/>
+								<input class="entrada" id={ "csv-pv" + vbase.Nstr(n) } type="text" name={ "pv" + vbase.Nstr(n) } value={ p.Handle } maxlength="200" autocomplete="off"/>
+							</div>
+						}
+						if vm.Preview.OtherPeople > 0 {
+							<p class="campo-ayuda">Hay más asignados de los que caben aquí: se asignan solo si el nombre del archivo es el de usuario de un miembro.</p>
+						}
+					</fieldset>
+				}
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Importar " + vbase.Nstr(vm.Preview.Ready) + " issues", Type: "submit"})
+			</form>
+		}
+	</section>
+}

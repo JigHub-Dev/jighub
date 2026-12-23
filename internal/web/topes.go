@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // wait es cuánto falta para que vuelva a caber un intento de key; 0 si ya cabe.
@@ -58,7 +59,7 @@ func limitStatus(w http.ResponseWriter, r *http.Request, err error, status int) 
 	if d <= 0 {
 		return status
 	}
-	rateReply(w, r, d, capitalize(err.Error()))
+	rateReply(w, r, d, vbase.Capitalize(err.Error()))
 	return http.StatusTooManyRequests
 }
 

@@ -12,14 +12,14 @@ import (
 	"jighub/internal/terminalid"
 )
 
-const optRegla = "--cuando abierto|etiquetado|arreglado|cerrado|parado --hacer asignar|mover|etiquetar|archivar|avisar [--etiqueta E] [--poner-etiqueta E] [--a QUIEN] [--tablero N] [--campo C] [--columna O] [--dias N]"
+const optRegla = "--cuando abierto|etiquetado|arreglado|cerrado|parado --hacer asignar|mover|etiquetar|archivar|avisar|encolar|vencer|soltar [--prioridad alta|normal|baja] [--etiqueta E] [--poner-etiqueta E] [--a QUIEN] [--tablero N] [--campo C] [--columna O] [--dias N]"
 
 func ordenesProyectoMas() []orden {
 	return []orden{
 		{ruta: "proyecto propiedades", args: argsProyecto, opts: "[--poner NOMBRE=VALOR,...]", n: 1, valores: []string{"poner"}, hacer: (*peticion).proyectoPropiedades,
 			ayuda: "Las propiedades de un proyecto y las obligatorias que le faltan. Con --poner las cambia (NOMBRE= quita el valor) y deja las demás."},
 		{ruta: "regla probar", args: argsProyecto, opts: optRegla, n: 1,
-			valores: []string{"cuando", "hacer", "etiqueta", "poner-etiqueta", "a", "tablero", "campo", "columna", "dias"}, hacer: (*peticion).reglaProbar,
+			valores: []string{"cuando", "hacer", "etiqueta", "poner-etiqueta", "a", "tablero", "campo", "columna", "dias", "prioridad"}, hacer: (*peticion).reglaProbar,
 			ayuda: "Enseña sobre qué issues actuaría hoy una regla, sin crearla ni cambiar nada. Las mismas opciones que «regla crear»."},
 	}
 }

@@ -42,7 +42,12 @@ func (s *Service) canDo(ctx context.Context, actor authz.Actor, p store.Project,
 	}
 	needs := []need{{authz.ProjectRead, authz.ProjectRes(p)}} // también para la vista previa, que enseña títulos
 	switch action {
-	case ActionAssign, ActionLabel:
+	case ActionQueue: // meter trabajo en la cola lo manda una persona, como a mano
+		if !actor.IsHuman() {
+			return ErrPersonQueue
+		}
+		needs = append(needs, need{authz.ProjectLand, authz.ProjectRes(p)})
+	case ActionAssign, ActionLabel, ActionDue, ActionUnassign:
 		needs = append(needs, need{authz.ProjectLand, authz.ProjectRes(p)}) // asignar y etiquetar es ordenar el trabajo, como en la API
 	case ActionMove, ActionArchive:
 		needs = append(needs, need{authz.OrgProjectCreate, authz.OrgRes(p.OrgID)}) // editar tableros (boards.Access)

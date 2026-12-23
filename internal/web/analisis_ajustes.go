@@ -13,6 +13,8 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 func init() {
@@ -23,29 +25,17 @@ func init() {
 		p.HandleFunc("POST "+b+"/umbrales", s.project(s.writer(authz.ProjectSettings, s.analysisThresholdSave)))
 		p.HandleFunc("POST "+b+"/umbrales/quitar", s.project(s.writer(authz.ProjectSettings, s.analysisThresholdRemove)))
 	})
-	auditLabels[audit.AnalysisSettings] = "Cambió los ajustes de los informes de análisis"
-	auditLabels[audit.AnalysisResultsGone] = "Envió un informe de análisis que quitó resultados abiertos"
-}
-
-// AnalysisSettingsVM es la pantalla.
-type AnalysisSettingsVM struct {
-	PS       ProjectSettingsVM
-	Severity string
-	Coverage string // lo escrito en el campo
-	Notify   bool
-	All      bool // contar todo lo abierto, no solo lo nuevo
-	Alert    string
-	// Thresholds son los umbrales de las propuestas.
-	Thresholds []analysis.Threshold
+	vbase.AuditLabels[audit.AnalysisSettings] = "Cambió los ajustes de los informes de análisis"
+	vbase.AuditLabels[audit.AnalysisResultsGone] = "Envió un informe de análisis que quitó resultados abiertos"
 }
 
 // analysisSettingsVM arma la pantalla con lo guardado. ok=false: ya respondió.
-func (s *Server) analysisSettingsVM(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (AnalysisSettingsVM, bool) {
+func (s *Server) analysisSettingsVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vcodigo.AnalysisSettingsVM, bool) {
 	base, _, ok := s.settingsBase(w, r, ref, u, "analisis", "Análisis")
 	if !ok {
-		return AnalysisSettingsVM{}, false
+		return vcodigo.AnalysisSettingsVM{}, false
 	}
-	vm := AnalysisSettingsVM{PS: base}
+	vm := vcodigo.AnalysisSettingsVM{PS: base}
 	set, err := s.analysis.Settings(r.Context(), ref.Project.ID)
 	if err != nil {
 		s.logErr(r, err)
@@ -62,7 +52,7 @@ func (s *Server) analysisSettingsVM(w http.ResponseWriter, r *http.Request, ref 
 }
 
 // analysisThresholdSave pone o cambia un umbral de las propuestas.
-func (s *Server) analysisThresholdSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) analysisThresholdSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}
@@ -81,7 +71,7 @@ func (s *Server) analysisThresholdSave(w http.ResponseWriter, r *http.Request, r
 	s.analysisThresholdDone(w, r, ref, u, err)
 }
 
-func (s *Server) analysisThresholdRemove(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) analysisThresholdRemove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}
@@ -89,7 +79,7 @@ func (s *Server) analysisThresholdRemove(w http.ResponseWriter, r *http.Request,
 		s.analysis.RemoveThreshold(r.Context(), ref.Project, r.PostFormValue("clase"), r.PostFormValue("herramienta"), authz.ActorOf(u), clientIP(r)))
 }
 
-func (s *Server) analysisThresholdDone(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, err error) {
+func (s *Server) analysisThresholdDone(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, err error) {
 	if err == nil {
 		s.finish(w, r, ref.Base()+"/ajustes/analisis", nil, "Guardado.")
 		return
@@ -110,16 +100,16 @@ func (s *Server) analysisThresholdDone(w http.ResponseWriter, r *http.Request, r
 	default:
 		status, vm.Alert = http.StatusInternalServerError, ownFault(r.Context(), "No se guardó. Prueba otra vez en un momento.", err)
 	}
-	s.render(w, r, status, analysisSettingsView(vm))
+	s.render(w, r, status, vcodigo.AnalysisSettingsView(vm))
 }
 
-func (s *Server) analysisSettingsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) analysisSettingsPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if vm, ok := s.analysisSettingsVM(w, r, ref, u); ok {
-		s.render(w, r, http.StatusOK, analysisSettingsView(vm))
+		s.render(w, r, http.StatusOK, vcodigo.AnalysisSettingsView(vm))
 	}
 }
 
-func (s *Server) analysisSettingsSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) analysisSettingsSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}
@@ -150,5 +140,5 @@ func (s *Server) analysisSettingsSave(w http.ResponseWriter, r *http.Request, re
 	} else {
 		status, vm.Alert = http.StatusInternalServerError, ownFault(r.Context(), "No se guardó. Prueba otra vez en un momento.", err)
 	}
-	s.render(w, r, status, analysisSettingsView(vm))
+	s.render(w, r, status, vcodigo.AnalysisSettingsView(vm))
 }

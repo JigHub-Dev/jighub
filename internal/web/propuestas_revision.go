@@ -9,17 +9,17 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/antes"
 	"jighub/internal/authz"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // loadAssignees pone en la vista los responsables y, para quien puede asignar (como en un issue), a quién.
-func (s *Server) loadAssignees(ctx context.Context, ref ProjectRef, u *store.User, vm *PropVM) (err error) {
+func (s *Server) loadAssignees(ctx context.Context, ref vbase.ProjectRef, u *store.User, vm *vbase.PropVM) (err error) {
 	p := convProject(ref)
 	if vm.Assignees, err = s.issues.ProposalAssignees(ctx, p, vm.P.Number); err != nil {
 		return err
@@ -43,7 +43,7 @@ func (s *Server) loadAssignees(ctx context.Context, ref ProjectRef, u *store.Use
 }
 
 // propAssign asigna o quita un responsable, con el mismo formulario y permiso que issueAssign.
-func (s *Server) propAssign(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propAssign(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return
@@ -79,12 +79,12 @@ func (s *Server) propAssign(w http.ResponseWriter, r *http.Request, ref ProjectR
 // el proyecto: la respuesta es la misma para una cuenta que no existe y para una que no puede, para no decir quién hay.
 
 // Quien la propuso sin ser miembro no puede: la respuesta le diría quién une en el proyecto.
-func (s *Server) mayAskReview(r *http.Request, ref ProjectRef, u store.User, pr proposals.Proposal) bool {
+func (s *Server) mayAskReview(r *http.Request, ref vbase.ProjectRef, u store.User, pr proposals.Proposal) bool {
 	return s.can(r.Context(), &u, authz.ProjectLand, ref) || pr.Author.ID == u.ID && s.isMember(r.Context(), ref.Project, &u)
 }
 
 // loadReviewers pone en la vista a quién se le pidió, si quien mira puede saberlo.
-func (s *Server) loadReviewers(ctx context.Context, ref ProjectRef, u *store.User, vm *PropVM, member bool) error {
+func (s *Server) loadReviewers(ctx context.Context, ref vbase.ProjectRef, u *store.User, vm *vbase.PropVM, member bool) error {
 	all, err := s.props.ReviewRequests(ctx, ref.Project, vm.P.Number)
 	if err != nil {
 		return err
@@ -112,17 +112,12 @@ func (s *Server) loadReviewers(ctx context.Context, ref ProjectRef, u *store.Use
 	return nil
 }
 
-// askedAndPending dice si a esa cuenta se le pidió revisar y todavía no contestó.
-func (vm PropVM) askedAndPending(id uuid.UUID) bool {
-	return slices.ContainsFunc(vm.Reviewers, func(q proposals.ReviewRequest) bool { return q.UserID == id && !q.Answered })
-}
-
 // suggestedMax son los responsables sugeridos que caben en el panel.
 const suggestedMax = 5
 
 // loadSuggestedOwners pone a quién pedírselo según CODEOWNERS y, después, la autoría. Si no se puede leer ahora, la página sale
 // sin esas sugerencias.
-func (s *Server) loadSuggestedOwners(ctx context.Context, ref ProjectRef, vm *PropVM) {
+func (s *Server) loadSuggestedOwners(ctx context.Context, ref vbase.ProjectRef, vm *vbase.PropVM) {
 	found, err := s.props.SuggestedOwners(ctx, ref.Project, vm.P)
 	if err != nil {
 		slog.WarnContext(ctx, "web: responsables sugeridos", "proyecto", ref.Project.Slug, "propuesta", vm.P.Number, "error", err)
@@ -153,7 +148,7 @@ func (s *Server) reviewAccount(r *http.Request) (store.User, bool, error) {
 	return u, err == nil, err
 }
 
-func (s *Server) propAskReview(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propAskReview(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return
@@ -192,7 +187,7 @@ func (s *Server) propAskReview(w http.ResponseWriter, r *http.Request, ref Proje
 }
 
 // propAskTeam pide la revisión a las personas de un equipo que pueden unir aquí.
-func (s *Server) propAskTeam(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, pr proposals.Proposal, name string) {
+func (s *Server) propAskTeam(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, pr proposals.Proposal, name string) {
 	org, team, _ := strings.Cut(name, "/")
 	asked, found, err := s.props.AskTeamReview(r.Context(), ref.Project, pr, u, org, team, r.FormValue("uno") != "", func(t store.User) bool {
 		return s.authz.Can(r.Context(), actorOf(&t), authz.ProjectLand, authz.ProjectRes(ref.Project))
@@ -217,7 +212,7 @@ func (s *Server) propAskTeam(w http.ResponseWriter, r *http.Request, ref Project
 	}
 }
 
-func (s *Server) propDropReview(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propDropReview(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return

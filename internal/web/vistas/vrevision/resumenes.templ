@@ -1,0 +1,62 @@
+package vrevision
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// summaryCard es el resumen fijado arriba de la conversación: quién lo hizo, hasta dónde llega y lo que llegó después.
+templ SummaryCard(vm *vbase.SummaryVM) {
+	if vm != nil {
+		<section class="caja" id="resumen">
+			<header class="caja-cab"><h2>Resumen</h2></header>
+			<div class="caja-cuerpo">
+				if x := vm.Summary; x != nil {
+					<p class="mut">
+						Hecho por el agente <b>{ x.Agent }</b>
+						if x.Responsible != "" {
+							, de <b>{ "@" + x.Responsible }</b>
+						}
+						, con lo que había
+						@ui.TimeEl(x.UpTo)
+					</p>
+					if x.New > 0 {
+						<p><a href="#conv-titulo">{ "Hay " + vbase.Plural(x.New, "comentario nuevo", "comentarios nuevos") + " desde el resumen" }</a></p>
+					}
+					if x.Edited {
+						<p class="mut">Algo de lo resumido se editó después.</p>
+					}
+					if x.Withdrawn {
+						<p class="mut">Se quitó el texto porque se borró u ocultó algo de lo que resumía. Hay que pedir otro.</p>
+					} else {
+						@ui.Prose(vm.HTML)
+					}
+				}
+				if vm.Requested {
+					<p class="mut">Pediste un resumen. Falta que tu agente lo publique.</p>
+				}
+				if vm.Requested || vm.CanAsk || vm.CanDelete {
+					<form method="post" action={ templ.SafeURL(vm.Base + "/resumen") }>
+						<input type="hidden" name="volver" value={ vm.Base }/>
+						<div class="form-acciones">
+							if vm.Requested {
+								<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="retirar">Retirar la petición</button>
+							} else if vm.CanAsk {
+								<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="pedir">
+									if vm.Summary == nil {
+										Pedir un resumen a tu agente
+									} else {
+										Pedir que lo rehaga
+									}
+								</button>
+							}
+							if vm.CanDelete {
+								<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="borrar">Borrar el resumen</button>
+							}
+						</div>
+					</form>
+				}
+			</div>
+		</section>
+	}
+}

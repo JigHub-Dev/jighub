@@ -27,6 +27,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/db"
 	"jighub/internal/horario"
+	"jighub/internal/mensaje"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 )
@@ -1442,7 +1443,7 @@ func (s *Service) Changes(ctx context.Context, p store.Project, from, to uint64)
 	}
 	reverted := undone(reverts, math.MaxInt64)
 	for _, r := range rows {
-		out = append(out, Change{Tx: uint64(r.Tx), Motive: r.Motive, Agent: r.Agent, Revert: r.Kind == "revert", RevertedBy: reverted[uint64(r.Tx)]})
+		out = append(out, Change{Tx: uint64(r.Tx), Motive: mensaje.Titulo(r.Motive), Agent: r.Agent, Revert: r.Kind == "revert", RevertedBy: reverted[uint64(r.Tx)]})
 	}
 	return out, total, nil
 }

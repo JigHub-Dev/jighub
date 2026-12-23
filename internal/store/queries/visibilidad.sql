@@ -7,6 +7,10 @@ SELECT * FROM projects WHERE id = $1 FOR NO KEY UPDATE;
 -- fila que manda en él. No cuenta la que la sincronización con jigd duplicó en la organización principal cuando el proyecto ya
 -- estaba registrado en otra: privada, sin autor y sin que nadie le haya puesto nunca la visibilidad. Se queda como está; solo
 -- deja de mandar en jig.
+-- Que alguien se la puso lo dice una línea de la auditoría con su identificador o, para las de antes de llevarlo, con
+-- cualquiera de los nombres que ha tenido, en las organizaciones donde ha estado. En la duda cuenta, y manda lo privado: un
+-- nombre que antes fue de otro, o una línea que por el nombre también podría ser de otro, no la sacan. Apartada en cuarentena
+-- o cerrada al restaurar cuenta siempre.
 -- En modo privado (internal/politica) jig no tiene nada público: todas cuentan como privadas.
 -- Lo que jighub tiene cerrado a todos (authz.Resource.Closed: en cuarentena o borrado que un respaldo trajo de vuelta) es privado
 -- en jig. Lo que retiran la moderación y las suspensiones ya se guarda como privado.
@@ -15,10 +19,14 @@ SELECT (CASE WHEN p.quarantined_at IS NOT NULL OR p.restore_closed_at IS NOT NUL
     OR EXISTS (SELECT 1 FROM instance_settings WHERE key = 'modo_privado' AND value = 'true') THEN 'private' ELSE p.visibility END)::text AS visibility FROM projects p
 WHERE p.jigd_project = $1
   AND NOT p.jigd_doubt_taken -- en duda y el nombre ya es de otra fila: no cuenta
-  AND NOT (p.visibility = 'private' AND p.created_by IS NULL
+  AND NOT (p.visibility = 'private' AND p.created_by IS NULL AND p.quarantined_at IS NULL AND p.restore_closed_at IS NULL
     AND EXISTS (SELECT 1 FROM projects o WHERE o.jigd_project = p.jigd_project AND o.org_id <> p.org_id AND o.created_at < p.created_at)
-    AND NOT EXISTS (SELECT 1 FROM audit_events a WHERE a.org_id = p.org_id AND a.action = 'project.visibility'
-        AND a.resource_kind = 'project' AND a.resource_id = p.slug));
+    AND NOT EXISTS (SELECT 1 FROM audit_events a WHERE a.action = 'project.visibility' AND a.project_id = p.id)
+    AND NOT EXISTS (SELECT 1 FROM audit_events a WHERE a.action = 'project.visibility' AND a.resource_kind = 'project'
+        AND (a.org_id = p.org_id OR a.org_id IN (SELECT d.org_id FROM project_redirects d WHERE d.project_id = p.id))
+        AND (jighub_clave(a.resource_id) = jighub_clave(p.slug)
+            OR jighub_clave(a.resource_id) IN (SELECT jighub_clave(n.slug) FROM renamed_names n WHERE n.kind = 'project' AND n.subject = p.id)
+            OR jighub_clave(a.resource_id) IN (SELECT jighub_clave(d.slug) FROM project_redirects d WHERE d.project_id = p.id))));
 
 -- El proyecto de jig que registró la fila (identidad.go).
 -- name: SetProjectJigdCreated :exec

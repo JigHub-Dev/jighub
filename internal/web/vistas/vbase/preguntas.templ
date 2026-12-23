@@ -1,0 +1,118 @@
+package vbase
+
+import (
+	"strings"
+	"jighub/internal/web/ui"
+)
+
+// questionWaiting pinta una pregunta que espera: lo que dijo el agente y, a quien puede, el formulario. base es el proyecto y
+// back la página a la que se vuelve.
+templ QuestionWaiting(base, back string, q QuestionRow) {
+	@QuestionBody(base, q)
+	<p class="mut">
+		Preguntó
+		@ui.TimeEl(q.CreatedAt)
+		{ " · caduca " + ui.FechaHora(q.ExpiresAt.Local()) }
+	</p>
+	if q.IfNoAnswer != "" {
+		<p><strong>Si nadie contesta antes, dice que hará esto:</strong></p>
+		@QuestionLinesOf(q.IfNoAnswer)
+	}
+	if q.CanAnswer {
+		@questionForm(base, back, q)
+	} else {
+		if len(q.Options) > 0 {
+			<ul>
+				for _, o := range q.Options {
+					<li>{ o }</li>
+				}
+			</ul>
+		}
+		<p class="mut">Responde quien responde por este agente o quien gestiona issues.</p>
+	}
+}
+
+// questionProceeded pinta una que venció con algo anunciado: nadie la contestó a tiempo y el agente siguió. Lo que se conteste
+// ahora es una corrección.
+templ QuestionProceeded(base, back string, q QuestionRow) {
+	@QuestionBody(base, q)
+	<p><strong>Sin respuesta, siguió con lo anunciado:</strong></p>
+	@QuestionLinesOf(q.IfNoAnswer)
+	<p class="mut">
+		Venció
+		@ui.TimeEl(q.ClosedAt)
+	</p>
+	<p class="mut">Nadie lo aprobó: lo que pida a una persona la sigue pidiendo.</p>
+	if q.Answer != "" {
+		<p>
+			<strong>
+				if q.AnsweredBy != "" {
+					{ "Corregido después por " + ui.NombreVisible(q.AnsweredBy) + ":" }
+				} else {
+					Corrección:
+				}
+			</strong>
+		</p>
+		@QuestionLinesOf(q.Answer)
+	} else if q.CanAnswer {
+		if q.ReviewedAt.IsZero() {
+			<form method="post" action={ templ.SafeURL(base + "/preguntas/" + q.ID.String()) }>
+				<input type="hidden" name="volver" value={ back }/>
+				<input type="hidden" name="visto" value="si"/>
+				<p><button class="btn btn-pequeno" type="submit">Está bien así</button></p>
+			</form>
+		}
+		<p>Corregirlo:</p>
+		@questionForm(base, back, q)
+	}
+}
+
+templ QuestionLinesOf(text string) {
+	for _, line := range strings.Split(text, "\n") {
+		<p>{ line }</p>
+	}
+}
+
+// questionForm contesta de un toque: cada opción es un botón que envía, con el comentario si lo hay. Lo envía solo una persona
+// con sesión desde la web (questionAnswer).
+templ questionForm(base, back string, q QuestionRow) {
+	<form method="post" action={ templ.SafeURL(base + "/preguntas/" + q.ID.String()) } data-responder>
+		<input type="hidden" name="volver" value={ back }/>
+		<label for={ "r-" + q.ID.String() }>
+			if len(q.Options) > 0 {
+				Comentario u otra respuesta
+			} else {
+				Tu respuesta
+			}
+		</label>
+		<textarea class="entrada" id={ "r-" + q.ID.String() } name="respuesta" rows="3" maxlength="2000" placeholder=" " required?={ len(q.Options) == 0 }></textarea>
+		if len(q.Options) > 0 {
+			if q.Chosen > 0 {
+				<p role="status">{ "Elegiste «" + q.Options[q.Chosen-1] + "» desde el correo. Toca ese botón para enviarlo." }</p>
+			}
+			<p class="opciones-un-toque">
+				for k, o := range q.Options {
+					<button class={ "btn", "btn-pequeno", "btn-opcion", templ.KV("btn-primario", q.Chosen == k+1) } type="submit" name="opcion" value={ Nstr(k + 1) }>{ o }</button>
+				}
+			</p>
+			<p><button class="btn btn-fantasma btn-pequeno" type="submit">Responder solo con el texto</button></p>
+		} else {
+			<p><button class="btn btn-primario btn-pequeno" type="submit">Responder</button></p>
+		}
+	</form>
+}
+
+templ QuestionBody(base string, q QuestionRow) {
+	for _, line := range strings.Split(q.Text, "\n") {
+		<p>{ line }</p>
+	}
+	if q.Issue > 0 {
+		<p class="mut">Sobre el <a href={ templ.SafeURL(RowHref(base+"/issues", q.Issue)) }>{ "issue #" + Nstr(q.Issue) }</a></p>
+	}
+	if q.Path != "" {
+		<p class="mut">Archivo: <code>{ q.Path }</code></p>
+	}
+	if q.Hidden {
+		<p class="mut">Se quitó texto oculto de lo que escribió el agente.</p>
+	}
+}

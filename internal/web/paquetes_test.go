@@ -472,8 +472,8 @@ func TestPaquetesLoDeUnAgenteVaALaPapelera(t *testing.T) {
 	a.count(4, 4)
 }
 
-// Con el número que fijó una persona publicar borra lo que sobra, así que un agente no deja sin etiqueta a una versión que
-// por eso se borraría.
+// Con el número que fijó una persona, guardarlo borra lo que sobre, así que un agente no deja sin etiqueta a una versión que
+// entonces se borraría. Publicar no borra: lo que sobra va a la papelera.
 func TestPaquetesAgenteNoQuitaElAmarre(t *testing.T) {
 	a := newAgentPkg(t)
 	tag := func(token, version string) *httptest.ResponseRecorder {
@@ -491,7 +491,7 @@ func TestPaquetesAgenteNoQuitaElAmarre(t *testing.T) {
 	a.count(3, 1)
 	// Publicar aplica la regla que eligió la persona.
 	expect(t, a.put(a.agent, "1.3.0", "latest"), 201)
-	a.count(3, 1) // entra 1.3.0 y se borra 1.1.0
+	a.count(4, 2) // entra 1.3.0 y 1.1.0 va a la papelera
 }
 
 // Al borrar una cuenta, su nombre no queda junto a lo que publicó o retiró.

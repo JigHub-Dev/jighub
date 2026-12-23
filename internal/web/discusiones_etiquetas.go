@@ -12,6 +12,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/labels"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Etiquetas en las discusiones (docs/COMUNIDAD-WEB.md): las mismas del proyecto que llevan los issues. Las pone y quita quien
@@ -34,7 +35,7 @@ func currentLabelName(all []labels.Label, name string) string {
 }
 
 // loadDiscussionLabels completa la ficha con las etiquetas puestas y, para quien puede etiquetar, las que faltan por poner.
-func (s *Server) loadDiscussionLabels(ctx context.Context, vm *DiscussionVM, u *store.User) error {
+func (s *Server) loadDiscussionLabels(ctx context.Context, vm *vbase.DiscussionVM, u *store.User) error {
 	p := convProject(vm.Ref)
 	key := strconv.Itoa(int(vm.D.Number))
 	applied, err := s.labels.ForSubjects(ctx, p, "discussion", []string{key})
@@ -64,7 +65,7 @@ func (s *Server) loadDiscussionLabels(ctx context.Context, vm *DiscussionVM, u *
 
 // usableDiscussionLabels son las etiquetas puestas a la discusión que el proyecto puede poner hoy: las que se le pasan al
 // issue al convertirla. Una de la organización tapada por otra del proyecto no se puede volver a poner.
-func (s *Server) usableDiscussionLabels(ctx context.Context, ref ProjectRef, number int32) ([]uuid.UUID, error) {
+func (s *Server) usableDiscussionLabels(ctx context.Context, ref vbase.ProjectRef, number int32) ([]uuid.UUID, error) {
 	p := convProject(ref)
 	key := strconv.Itoa(int(number))
 	applied, err := s.labels.ForSubjects(ctx, p, "discussion", []string{key})
@@ -88,7 +89,7 @@ func (s *Server) usableDiscussionLabels(ctx context.Context, ref ProjectRef, num
 	return out, nil
 }
 
-func (s *Server) discussionLabel(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) discussionLabel(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	d, _, ok := s.discussionOf(w, r, ref, u)
 	if !ok || !s.formOrFail(w, r) {
 		return
@@ -109,7 +110,7 @@ func (s *Server) discussionLabel(w http.ResponseWriter, r *http.Request, ref Pro
 		return
 	}
 	if errors.Is(err, labels.ErrNotFound) {
-		err = errString(capitalize(err.Error()) + ".")
+		err = errString(vbase.Capitalize(err.Error()) + ".")
 	}
 	s.finish(w, r, to, err, "")
 }

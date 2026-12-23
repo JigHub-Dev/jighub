@@ -33,7 +33,7 @@ func TestRechazosDeSubidaConSusArreglos(t *testing.T) {
 	}
 	todo := texto(uploadTopes{SubidaMB: 99, ArchivoMB: 7, Archivos: 2500, Confirmaciones: 3000, DejaFuera: true})
 	for _, want := range []string{"de más de 7 MB", "--strip-blobs-bigger-than 7M", "Más de 2 500 archivos", "pasa de 99 MB", "Más de 3 000 confirmaciones", "sed -n 3000p",
-		"git fetch --unshallow", "blocked by security rules", ".gitignore se quedan fuera", "no es un avance directo", "el token no tiene el alcance"} {
+		"git fetch --unshallow", "Archivos de claves", "No hace fallar la subida: esos archivos no entran", "cambia esa clave", "no es un avance directo", "el token no tiene el alcance"} {
 		if !strings.Contains(todo, want) {
 			t.Errorf("falta %q en:\n%s", want, todo)
 		}

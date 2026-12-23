@@ -17,34 +17,22 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 	"jighub/internal/trunks"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
-
-// PropForkTrunk es un tronco de un derivado, aparte de `principal`.
-type PropForkTrunk struct {
-	Name string
-	Tip  uint64
-}
-
-// propForkValue es lo que manda el desplegable: el derivado y, si no es `principal`, su tronco (un nombre de tronco no lleva «:»).
-func propForkValue(fork, trunk string) string {
-	if trunk == "" {
-		return fork
-	}
-	return fork + ":" + trunk
-}
 
 // forkTrunks son los troncos abiertos de un derivado desde los que se puede proponer. Los `propuesta/N` son de las propuestas
 // que ese derivado recibió, no trabajo de quien propone. Si jig no contesta queda `principal`.
-func (s *Server) forkTrunks(ctx context.Context, jigdProject string) []PropForkTrunk {
+func (s *Server) forkTrunks(ctx context.Context, jigdProject string) []vbase.PropForkTrunk {
 	res, err := s.jd.Trunks(jigd.WithTrunk(ctx, ""), jigdProject)
 	if err != nil {
 		slog.WarnContext(ctx, "propuestas: no se pudieron leer los troncos de un derivado", "proyecto", jigdProject, "error", err)
 		return nil
 	}
-	var out []PropForkTrunk
+	var out []vbase.PropForkTrunk
 	for _, t := range res.Trunks {
 		if t.Name != trunks.Principal && !t.IsClosed() && trunks.ProposalOf(t.Name) == 0 {
-			out = append(out, PropForkTrunk{Name: t.Name, Tip: t.Tip})
+			out = append(out, vbase.PropForkTrunk{Name: t.Name, Tip: t.Tip})
 		}
 	}
 	return out
@@ -52,7 +40,7 @@ func (s *Server) forkTrunks(ctx context.Context, jigdProject string) []PropForkT
 
 // derivedSource arma el origen de lo que se eligió. El derivado tiene que serlo de este proyecto y quien propone, poder entrar
 // cambios en él: con otro identificador, o sin ese permiso, se contesta igual que si no existiera.
-func (s *Server) derivedSource(ctx context.Context, ref ProjectRef, u *store.User, vm *PropFormVM) (*proposals.SourceInput, error) {
+func (s *Server) derivedSource(ctx context.Context, ref vbase.ProjectRef, u *store.User, vm *vbase.PropFormVM) (*proposals.SourceInput, error) {
 	text, trunk, _ := strings.Cut(vm.Fork, ":")
 	id, err := uuid.Parse(text)
 	if err != nil {
@@ -88,18 +76,18 @@ func (s *Server) derivedSource(ctx context.Context, ref ProjectRef, u *store.Use
 
 // propDerivadoUpdate deja elegidos el derivado y el tronco de la versión anterior, si quien mira puede proponer desde él. Un
 // tronco ya cerrado se sigue leyendo, así que se ofrece aunque no salga en la lista de abiertos.
-func (s *Server) propDerivadoUpdate(vm *PropFormVM, pr proposals.Proposal) {
+func (s *Server) propDerivadoUpdate(vm *vbase.PropFormVM, pr proposals.Proposal) {
 	if pr.Source == nil {
 		return
 	}
 	id := pr.Source.ProjectID.String()
-	i := slices.IndexFunc(vm.Forks, func(f PropFork) bool { return f.ID == id })
+	i := slices.IndexFunc(vm.Forks, func(f vbase.PropFork) bool { return f.ID == id })
 	if i < 0 {
 		return
 	}
 	trunk := pr.Source.Trunk
-	if trunk != "" && !slices.ContainsFunc(vm.Forks[i].Trunks, func(t PropForkTrunk) bool { return t.Name == trunk }) {
-		vm.Forks[i].Trunks = append(vm.Forks[i].Trunks, PropForkTrunk{Name: trunk, Tip: pr.Source.To})
+	if trunk != "" && !slices.ContainsFunc(vm.Forks[i].Trunks, func(t vbase.PropForkTrunk) bool { return t.Name == trunk }) {
+		vm.Forks[i].Trunks = append(vm.Forks[i].Trunks, vbase.PropForkTrunk{Name: trunk, Tip: pr.Source.To})
 	}
-	vm.Mode, vm.Fork = "derivado", propForkValue(id, trunk)
+	vm.Mode, vm.Fork = "derivado", vrevision.PropForkValue(id, trunk)
 }

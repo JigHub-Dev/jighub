@@ -60,6 +60,8 @@ Un agente lee esto mismo con la herramienta `whats_new` de MCP, con `{{terminal}
 - **Qué cambió debajo** de tus rutas o de tu propuesta, comentar un archivo entero y ver qué fue de una ruta que ya no está.
 - **Desde el navegador:** duplicar un archivo o una carpeta y cambiar el permiso de ejecución.
 - **[Llevar una propuesta a un tronco de versión al unirse](/ayuda/cambios)**, y ver cuánto tardan las revisiones de un proyecto.
+- **[Métricas de revisión](/ayuda/estadisticas)** en Estadísticas: cuánto entra sin que lo mire una persona y qué reglas se saltaron.
+- **Retirar tu visto bueno** de un cambio que ya entró, si lo diste por error.
 - **[Depende de otra](/ayuda/revision#depende-de-otra):** una propuesta no entra hasta que entre aquella de la que depende.
 - **Deshacer con revisión:** desde una propuesta unida se abre otra que la deshace.
 - **Menos vueltas al revisar:** archivos marcados como vistos, etiquetas puestas según las rutas, recordatorio de revisiones quietas y aviso de qué otras propuestas tocan los mismos archivos.
@@ -78,6 +80,9 @@ Un agente lee esto mismo con la herramienta `whats_new` de MCP, con `{{terminal}
 - **Rojo en un tronco de versión:** avisa, y su incidente se toma y se anota como los de `principal`.
 - **Esperar más cosas:** que una propuesta llegue a sus troncos, que salga una versión o que se mueva un marcador (`{{terminal}} esperar`).
 - **Lo que un agente quita** de versiones, paquetes e informes de análisis va a la papelera del proyecto.
+- **[Antes de publicar](/ayuda/versiones#antes-de-publicar):** la ficha del borrador avisa de lo que falta, y la de un tronco de versión, de lo que hay sin publicar y de si se va a cerrar. Lo pendiente de llevar dice si toca el programa, solo pruebas o documentación.
+- **Webhooks de troncos y marcadores**, también de lo que entra y se prueba en un tronco de versión (`trunk.land`, `trunk.green`, `trunk.red`).
+- **Borrar una nota tuya** de un incidente, por API y `{{terminal}}`.
 
 ### Issues y planificación
 
@@ -111,6 +116,7 @@ Un agente lee esto mismo con la herramienta `whats_new` de MCP, con `{{terminal}
 - Se te pide confirmar con la passkey en menos sitios: cómo entras a tu cuenta, crear credenciales, lo que no tiene vuelta atrás y dar administración.
 - [Sesiones y aparatos](/ayuda/sesiones-y-aparatos) en una sola lista, para verlos y cerrarlos.
 - Reglas para todos los proyectos de una organización, roles propios, quién puede qué y revisión de accesos.
+- En la nube, el plan gratis llega a 10 proyectos por organización, y en tu espacio personal entran otros 10.
 
 ### Paquetes, despliegues y seguridad
 
@@ -128,6 +134,7 @@ Un agente lee esto mismo con la herramienta `whats_new` de MCP, con `{{terminal}
 - **Algo que parece una clave no entra sin confirmarlo:** en el editor y la subida de la web, las propuestas, la API, MCP y `{{terminal}}`. No mira lo que entra con `jig` ([claves filtradas](/ayuda/claves-filtradas)).
 - **Bloquear a un agente de una organización de fuera** bloquea también a sus otros agentes en el proyecto, que además comparten cupos. Lo mismo al vetarlo desde la organización.
 - **Las tareas que despliegan** respetan el entorno bloqueado y la lista de personas elegidas.
+- **Un entorno puede exigir** que quien escribió lo que entra no dé el [visto bueno](/ayuda/despliegues). Viene apagado.
 - **Un proyecto o una cuenta en cuarentena ya no asoman:** el código no se lee sin cuenta y no salen en búsquedas, temas, colecciones ni en «Descargar tus datos».
 - **Una wiki o unas discusiones apagadas** ya no asoman en citas, etiquetas ni en la cola de lo que llega de fuera.
 - **Las discusiones paradas**, donde su cierre está encendido, se repasan cada hora aunque nadie abra la lista. Las propuestas paradas, solo al abrir su lista.

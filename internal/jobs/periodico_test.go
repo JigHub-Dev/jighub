@@ -18,10 +18,8 @@ import (
 // Todas las colas menos las de webhooks y auditoría (envían sin conexión tomada), con la configuración por omisión, dejan conexiones del pool para la web.
 func TestLasColasCabenEnElPool(t *testing.T) {
 	const webReserve = 3
-	sum := CopyQueueLimit().MaxWorkers + ExportQueueLimit().MaxWorkers + AutoMergeQueueLimit().MaxWorkers +
-		RestackQueueLimit().MaxWorkers +
-		TaskQueueLimit().MaxWorkers + 1 // y migraciones
-	for _, l := range QueueLimits(true, 1) {
+	sum := CopyQueueLimit().MaxWorkers + AutoMergeQueueLimit().MaxWorkers + 1 // y migraciones
+	for _, l := range QueueLimits(1) {
 		if l.Name != QueueWebhooks && l.Name != QueueAudit {
 			sum += l.MaxWorkers
 		}
@@ -41,7 +39,7 @@ func TestLosDelRelojNoSeAcumulan(t *testing.T) {
 		PurgeTrashArgs{}, SweepOrphansArgs{}, SendPushArgs{}, RunAutomationsArgs{}, SweepExportsArgs{}, SweepLoadsArgs{},
 		TickTasksArgs{}, CleanTasksArgs{}, AuditTickArgs{}, AuditSendArgs{}, ExpiryNoticesArgs{}, RetireAccessArgs{}, RetireInactiveArgs{},
 		UpdateCheckArgs{}, FreezeSyncArgs{}, RestackSweepArgs{}, ReviewRemindersArgs{}, DeploymentTickArgs{}, PublishReleasesArgs{},
-		MeterUsageArgs{}, StallAlertArgs{}} {
+		MeterUsageArgs{}, StallAlertArgs{}, PurgeIdempotencyArgs{}} {
 		o := a.InsertOpts()
 		if o.MaxAttempts != periodicAttempts || len(o.UniqueOpts.ByState) != 5 || !late(a.Kind()) {
 			t.Errorf("%s: %+v", a.Kind(), o)

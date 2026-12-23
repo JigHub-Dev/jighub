@@ -1,0 +1,80 @@
+package vcodigo
+
+import (
+	"jighub/internal/trunks"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ CrossComparePage(vm CrossCompareVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "diff")) {
+		<div class="pagina">
+			<header class="pagina-cab cambio-cab">
+				<div>
+					<p class="cambio-id">
+						<a class="via-n" href={ templ.SafeURL(vm.FromHref) }>{ vm.From }</a>
+						<span aria-hidden="true">..</span>
+						<a class="via-n" href={ templ.SafeURL(vm.ToHref) }>{ vm.To }</a>
+					</p>
+					<h1>Qué cambia de { vm.From } a { vm.To }</h1>
+					<p class="cambio-meta">
+						<span>{ vbase.Plural(vm.NFiles, "archivo", "archivos") }</span>
+						<span class="delta"><span class="mas">+{ vbase.CifraEs(vm.Added) }</span><span class="menos">−{ vbase.CifraEs(vm.Removed) }</span></span>
+					</p>
+				</div>
+				<div class="pagina-acciones">
+					@vbase.CopiarOrden(vbase.OrdenDe("comparar", vm.Base, vbase.ConTronco(vm.From), vbase.ConTronco(vm.To)))
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Código en " + vm.To, Href: vm.ToHref, Icon: "code", Small: true})
+				</div>
+			</header>
+			<p class="mut">
+				Se comparan los archivos tal como quedan en cada punto.
+				if vm.History != nil {
+					Las dos líneas se separan en <span class="mono">{ vm.History.Base.Ref() }</span>: debajo, lo que tiene cada una desde ahí.
+				}
+			</p>
+			if vm.NFiles == 0 {
+				@ui.EmptyState("Los mismos archivos", "En esos dos puntos el código es igual.", nil)
+			} else {
+				<p class="mut">
+					Descargar la comparación: <a href={ templ.SafeURL(vm.Patch) } download hx-boost="false">como .patch</a> o <a href={ templ.SafeURL(vm.Diff) } download hx-boost="false">como .diff</a>.
+				</p>
+				<div class="diff-marco">
+					@ui.DiffIsland(ui.DiffIslandProps{Src: vm.Src, Whole: vm.Whole, View: vm.View, ViewBefore: vm.ViewBefore})
+				</div>
+			}
+			if vm.History != nil {
+				@crossList(vm, "cmp-solo-to", vm.To, vm.History.OnlyTo, vm.History.OnlyToTotal)
+				@crossList(vm, "cmp-solo-from", vm.From, vm.History.OnlyFrom, vm.History.OnlyFromTotal)
+			}
+		</div>
+	}
+}
+
+// crossList son los cambios que solo tiene un lado.
+templ crossList(vm CrossCompareVM, id, side string, changes []trunks.LineChange, total int) {
+	if total > 0 {
+		<section class="seccion" aria-labelledby={ id }>
+			<h2 id={ id }>Solo en { side }</h2>
+			<ul class="lista-simple" role="list">
+				for _, c := range changes {
+					<li>
+						<a class="mono" href={ templ.SafeURL(vm.changeHref(c)) }>{ c.Trunk }{ vbase.Txs(c.Tx) }</a>
+						<span>
+							@vbase.Autolinked(c.Motive, vm.MotiveRefs)
+						</span>
+						<span class="mut">
+							{ ui.NombreVisible(c.Agent) }
+							if c.SameAs != "" {
+								· lo mismo que <span class="mono">{ c.SameAs }</span> al otro lado
+							}
+						</span>
+					</li>
+				}
+			</ul>
+			if total > len(changes) {
+				<p class="mut">y { vbase.Plural(total-len(changes), "cambio más", "cambios más") }.</p>
+			}
+		</section>
+	}
+}

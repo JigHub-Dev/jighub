@@ -12,40 +12,34 @@ import (
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
 	"jighub/internal/terminalid"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // «Traer un repositorio que tienes en tu computadora»: `jig git upload` (jig @299) contra un proyecto recién creado. jig solo admite
 // una historia entera con el tronco en @1 y sin archivos: con un README, un jig.toml o una licencia contesta non_fast_forward.
 
-// repoUpload es ese apartado de los primeros pasos. Sin Steps no se ofrece; Blocked dice por qué a quien venía a subir.
-type repoUpload struct {
-	Steps    []onboarding.Step
-	Caps     string          // los topes (uploadCaps)
-	Troubles []uploadTrouble // lo que puede salir mal y cómo se arregla
-	Blocked  string
-}
-
 // repoUploadOf decide si a quien mira se le ofrece subir un repositorio a este proyecto. Solo con jig abierto por red, con el
 // proyecto sin nada y a quien puede entrar cambios en él ahora mismo.
-func (s *Server) repoUploadOf(ctx context.Context, ref ProjectRef, u *store.User, tip uint64) repoUpload {
+func (s *Server) repoUploadOf(ctx context.Context, ref vbase.ProjectRef, u *store.User, tip uint64) vcodigo.RepoUpload {
 	remote, p := s.cfg.JigdRemoteURL(), ref.Project
 	if remote == "" || u == nil || ref.Trunk != "" || tip != 1 || !s.can(ctx, u, authz.ProjectLand, ref) {
-		return repoUpload{}
+		return vcodigo.RepoUpload{}
 	}
 	if entries, err := s.treeMemo(ctx, p, tip, ""); err != nil || len(entries) > 0 {
-		return repoUpload{}
+		return vcodigo.RepoUpload{}
 	}
 	const no = "Ahora no se puede subir un repositorio a este proyecto: "
 	switch {
 	case p.ArchivedAt.Valid:
-		return repoUpload{Blocked: no + "está archivado."}
-	case codeClosed(ctx) || p.JigdDoubtMs != nil:
-		return repoUpload{Blocked: no + "no admite cambios desde tu cuenta."}
+		return vcodigo.RepoUpload{Blocked: no + "está archivado."}
+	case vbase.CodeClosed(ctx) || p.JigdDoubtMs != nil:
+		return vcodigo.RepoUpload{Blocked: no + "no admite cambios desde tu cuenta."}
 	case s.reviewHeld(ctx, ref):
-		return repoUpload{Blocked: no + "exige revisión, y una subida de historia entra sin ella."}
+		return vcodigo.RepoUpload{Blocked: no + "exige revisión, y una subida de historia entra sin ella."}
 	}
 	if v := s.exch.PuedeEntrar(ctx, actorOf(u), p); v != nil {
-		return repoUpload{Blocked: no + v.Motivo}
+		return vcodigo.RepoUpload{Blocked: no + v.Motivo}
 	}
 	// En una instalación propia no se promete /install.sh: no la sirven todas.
 	steps := onboarding.RemoteSteps(s.cfg.BaseURL, remote, "", "")
@@ -62,7 +56,7 @@ func (s *Server) repoUploadOf(ctx context.Context, ref ProjectRef, u *store.User
 	if migrate.Offered() { // con git solo sube el código: lo demás se dice aquí o no se descubre
 		upload.Note += " Cuando esté arriba, sus issues, versiones y pull requests cerrados se traen desde /migrar/github (o /migrar/gitlab, /migrar/gitea y, solo los pull requests, /migrar/bitbucket)."
 	}
-	return repoUpload{Steps: append(steps, upload), Caps: uploadCaps(topes), Troubles: uploadTroubles(topes)}
+	return vcodigo.RepoUpload{Steps: append(steps, upload), Caps: uploadCaps(topes), Troubles: uploadTroubles(topes)}
 }
 
 // reCloneAddress es lo único que entra en la orden `git clone`: https sin usuario, «?» ni «#», y sin nada que una consola

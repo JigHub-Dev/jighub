@@ -1,0 +1,142 @@
+package vtrabajo
+
+import (
+	hoja "jighub/internal/roadmap"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// Hitos de una organización (docs/diseno/HITOS-DE-ORGANIZACION.md): los de sus proyectos juntos por título.
+templ OrgMilestonesView(vm OrgMilestonesVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Hitos de { vm.Name }</h1>
+					<p>Los hitos de sus proyectos que se llaman igual, juntos. Solo salen los proyectos que puedes leer.</p>
+				</div>
+				<div class="pagina-acciones">
+					if vm.Closed {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver los abiertos", Href: "/orgs/" + vm.Slug + "/hitos"})
+					} else {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver los cerrados", Href: "/orgs/" + vm.Slug + "/hitos?estado=cerrados"})
+					}
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Hoja de ruta", Href: "/orgs/" + vm.Slug + "/hoja-de-ruta", Icon: "clock"})
+				</div>
+			</header>
+			if len(vm.List.Milestones) == 0 {
+				if vm.Closed {
+					@ui.EmptyState("No hay hitos cerrados", "Aquí aparecen cuando se cierran en todos los proyectos que los tienen.", nil)
+				} else {
+					@ui.EmptyState("No hay hitos abiertos", "Un hito con el mismo título en varios proyectos se ve aquí como uno.", nil)
+				}
+			} else {
+				<ul class="hitos" role="list">
+					for _, m := range vm.List.Milestones {
+						@orgMilestoneRow(vm, m)
+					}
+				</ul>
+			}
+			if vm.List.Truncated {
+				<p class="mut">Hay más proyectos de los que caben aquí.</p>
+			}
+			if len(vm.Writable) > 0 {
+				<section class="caja hito-nuevo">
+					<header class="caja-cab"><h2>Nuevo hito en varios proyectos</h2></header>
+					<div class="caja-cuerpo">
+						<form class="form" method="post" action={ templ.SafeURL("/orgs/" + vm.Slug + "/hitos") }>
+							<input type="hidden" name="accion" value="create"/>
+							<div class="campo">
+								<label for="hito-titulo">Título</label>
+								<input class="entrada" id="hito-titulo" name="titulo" type="text" required maxlength="80" autocomplete="off"/>
+							</div>
+							<div class="campo">
+								<label for="hito-fecha">Fecha <span class="opcional">(opcional)</span></label>
+								<input class="entrada" id="hito-fecha" name="fecha" type="date"/>
+							</div>
+							<div class="campo">
+								<label for="hito-desc">Descripción <span class="opcional">(opcional)</span></label>
+								<textarea class="entrada" id="hito-desc" name="descripcion" rows="3" maxlength="40000"></textarea>
+							</div>
+							<fieldset class="campo">
+								<legend>Proyectos</legend>
+								for _, p := range vm.Writable {
+									<label class="marca-fila"><input type="checkbox" name="proyecto" value={ p }/> <span>{ p }</span></label>
+								}
+							</fieldset>
+							<div class="form-acciones">
+								<button class="btn btn-primario" type="submit">Crear en los marcados</button>
+							</div>
+						</form>
+					</div>
+				</section>
+			}
+		</div>
+	}
+}
+
+templ orgMilestoneRow(vm OrgMilestonesVM, m hoja.OrgMilestone) {
+	<li class={ "hito", templ.KV("hito-cerrado", m.State == "closed") }>
+		<div class="hito-cab">
+			<h2>{ m.Title }</h2>
+			if m.State == "closed" {
+				@ui.PillIcon("", "circle-check", "cerrado")
+			} else if m.Overdue {
+				@ui.PillIcon("peligro", "clock", "vencido")
+			}
+			if m.DueOn != nil {
+				<span class="mut">vence el { *m.DueOn }</span>
+			}
+			if m.DueDiffers {
+				<span class="mut">con fechas distintas</span>
+			}
+		</div>
+		<div class="hito-barra" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={ vbase.Nstr(m.Percent) } aria-label={ "Avance de " + m.Title }>
+			<svg viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="hito-fondo" width="100" height="4"></rect><rect class="hito-avance" width={ vbase.Nstr(m.Percent) } height="4"></rect></svg>
+		</div>
+		<p class="hito-cifras num">
+			<b>{ vbase.Nstr(m.Percent) } %</b>
+			<span>{ vbase.Plural(m.Closed, "cerrado", "cerrados") }</span>
+			<span>{ vbase.Plural(m.Open, "abierto", "abiertos") }</span>
+		</p>
+		<ul role="list">
+			for _, p := range m.Projects {
+				<li class="num">
+					<a href={ templ.SafeURL(p.URL) }>{ p.Project }</a>
+					<span class="mut">
+						{ vbase.Nstr(p.Closed) } de { vbase.Nstr(p.Closed + p.Open) }
+						if p.DueOn != nil && m.DueDiffers {
+							· vence el { *p.DueOn }
+						}
+						if p.State == "closed" && m.State == "open" {
+							· cerrado
+						}
+					</span>
+				</li>
+			}
+		</ul>
+		if vm.canAny(m) {
+			<div class="hito-acciones">
+				<form method="post" action={ templ.SafeURL("/orgs/" + vm.Slug + "/hitos") }>
+					<input type="hidden" name="titulo" value={ m.Title }/>
+					if m.State == "closed" {
+						<input type="hidden" name="accion" value="reopen"/>
+						<button class="btn btn-fantasma btn-pequeno" type="submit">Reabrir en todos</button>
+					} else {
+						<input type="hidden" name="accion" value="close"/>
+						<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ "¿Cerrar «" + m.Title + "» en todos los proyectos que puedes cambiar?" }>Cerrar en todos</button>
+					}
+				</form>
+				if m.State == "open" {
+					<form method="post" action={ templ.SafeURL("/orgs/" + vm.Slug + "/hitos") }>
+						<input type="hidden" name="titulo" value={ m.Title }/>
+						<input type="hidden" name="accion" value="edit"/>
+						<label class="sr" for={ "fecha-" + m.Projects[0].ID }>Fecha de { m.Title }</label>
+						<input class="entrada" id={ "fecha-" + m.Projects[0].ID } name="fecha" type="date" value={ orgDue(m.DueOn) }/>
+						<button class="btn btn-fantasma btn-pequeno" type="submit">Poner la fecha en todos</button>
+					</form>
+				}
+			</div>
+		}
+	</li>
+}

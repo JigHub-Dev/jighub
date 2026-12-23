@@ -9,22 +9,8 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
-
-// AwaitingReplyVM es la página «Esperan respuesta».
-type AwaitingReplyVM struct {
-	Page
-	Ref  ProjectRef
-	Days int
-	Rows []AwaitingReplyRow
-	More bool
-}
-
-// AwaitingReplyRow es una cosa que espera.
-type AwaitingReplyRow struct {
-	community.Awaiting
-	Href, Meta string // Meta: qué es, por qué espera y de quién
-}
 
 var awaitingLabels = map[string]string{
 	"discussion":                 "Discusión",
@@ -49,7 +35,7 @@ func awaitingMeta(x community.Awaiting) string {
 	return meta
 }
 
-func (s *Server) awaitingReplyPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) awaitingReplyPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	if u == nil {
 		s.toLogin(w, r)
@@ -81,10 +67,10 @@ func (s *Server) awaitingReplyPage(w http.ResponseWriter, r *http.Request, ref P
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo que espera respuesta", err.Error())
 		return
 	}
-	vm := AwaitingReplyVM{Ref: ref, Days: days, More: more}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Esperan respuesta", Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, Crumb{Label: "Esperan respuesta"})
+	vm := vbase.AwaitingReplyVM{Ref: ref, Days: days, More: more}
+	vm.Page = s.lite(w, r, ref, u, "comunidad", "Esperan respuesta", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "Esperan respuesta"})
 	for _, x := range list {
-		vm.Rows = append(vm.Rows, AwaitingReplyRow{Awaiting: x, Href: ref.Base() + x.Path, Meta: awaitingMeta(x)})
+		vm.Rows = append(vm.Rows, vbase.AwaitingReplyRow{Awaiting: x, Href: ref.Base() + x.Path, Meta: awaitingMeta(x)})
 	}
-	s.render(w, r, http.StatusOK, awaitingReplyView(vm))
+	s.render(w, r, http.StatusOK, vbase.AwaitingReplyView(vm))
 }

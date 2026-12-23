@@ -10,10 +10,12 @@ import (
 	"strings"
 
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 	"jighub/internal/udiff"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // cutPatch separa «.patch» o «.diff» del final de una dirección.
@@ -42,7 +44,7 @@ func (s *Server) writePatch(ctx context.Context, w http.ResponseWriter, r *http.
 	_, _ = w.Write(body)
 }
 
-func (s *Server) changePatch(w http.ResponseWriter, r *http.Request, ref ProjectRef, ext string) {
+func (s *Server) changePatch(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, ext string) {
 	tx, ok := parseTx(r)
 	if !ok {
 		s.notFound(w, r)
@@ -60,7 +62,7 @@ func (s *Server) changePatch(w http.ResponseWriter, r *http.Request, ref Project
 		if ref.Trunk == "" { // el índice de cambios es el de principal
 			rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: ref.Project.ID, Tx: int64(tx)})
 			if err == nil {
-				pr.Title, pr.CreatedAt, pr.Author.Handle = rec.Motive, rec.LandedAt.Time, rec.Agent
+				pr.Title, pr.CreatedAt, pr.Author.Handle = mensaje.Titulo(rec.Motive), rec.LandedAt.Time, rec.Agent
 				if rec.Human != nil && *rec.Human != "" {
 					pr.Author.Handle = *rec.Human
 				}
@@ -77,7 +79,7 @@ func (s *Server) changePatch(w http.ResponseWriter, r *http.Request, ref Project
 }
 
 // comparePatch es el parche de un rango: `rango.patch` o `rango.diff`, con `ruta` para un solo archivo o carpeta.
-func (s *Server) comparePatch(w http.ResponseWriter, r *http.Request, ref ProjectRef, spec, ext string) {
+func (s *Server) comparePatch(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, spec, ext string) {
 	if from, to, ok := parseCrossRange(spec); ok { // comparar_troncos.go
 		s.comparePatchCross(w, r, ref, from, to, ext)
 		return
@@ -102,13 +104,4 @@ func (s *Server) comparePatch(w http.ResponseWriter, r *http.Request, ref Projec
 		mail = proposals.PatchMail(proposals.Proposal{Title: "Cambios de @" + strconv.FormatUint(a, 10) + " a @" + strconv.FormatUint(b, 10)})
 	}
 	s.writePatch(ctx, w, r, ref.Project, jigd.RangeSpec(a, b), rel, mail, name+"."+ext)
-}
-
-// patchHref es la descarga de lo que compara la página.
-func patchHref(vm CompareVM, ext string) string {
-	href := vm.Base + "/comparar/" + rangeSeg(vm.Proj.Trunk, vm.A, vm.B) + "." + ext
-	if vm.Path != "" {
-		href += "?ruta=" + escQuery(vm.Path)
-	}
-	return href
 }

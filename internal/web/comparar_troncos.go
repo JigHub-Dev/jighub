@@ -20,7 +20,8 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/tope"
 	"jighub/internal/trunks"
-	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // crossChanges es cuántos cambios de cada línea lista la página.
@@ -65,31 +66,9 @@ func parseCrossRange(s string) (a, b crossPoint, ok bool) {
 // crossSeg es el segmento de dirección de un rango entre troncos.
 func crossSeg(a, b crossPoint) string {
 	if b.Trunk == "" {
-		return refSeg(a.Trunk, a.Tx) + ".." + jigd.Principal + "@" + strconv.FormatUint(b.Tx, 10)
+		return vbase.RefSeg(a.Trunk, a.Tx) + ".." + jigd.Principal + "@" + strconv.FormatUint(b.Tx, 10)
 	}
-	return refSeg(a.Trunk, a.Tx) + ".." + refSeg(b.Trunk, b.Tx)
-}
-
-// CrossCompareVM es la página de comparar entre troncos.
-type CrossCompareVM struct {
-	Page
-	Base                   string
-	From, To               string // «v1@3», «@70»
-	FromHref, ToHref       string // el código en cada punto
-	NFiles, Added, Removed int
-	Src, Whole             string
-	View, ViewBefore       string // la página de cada archivo en el segundo punto y en el primero
-	Patch, Diff            string // las descargas
-	// History son los cambios de cada lado desde el punto común; nil si no se pudieron leer.
-	History *trunks.Divergence
-}
-
-// changeHref abre un cambio de la lista: el de principal en su página; el de otro tronco, como comparación.
-func (vm CrossCompareVM) changeHref(c trunks.LineChange) string {
-	if c.Trunk == trunks.Principal {
-		return txHref(vm.Base, c.Tx)
-	}
-	return ui.TrunkChangeHref(vm.Base, c.Trunk, c.Tx)
+	return vbase.RefSeg(a.Trunk, a.Tx) + ".." + vbase.RefSeg(b.Trunk, b.Tx)
 }
 
 // crossHistory lee los cambios intermedios. Si no se puede, la página sale sin ellos: el diff no depende de la lista.
@@ -100,7 +79,7 @@ func (s *Server) crossHistory(ctx context.Context, p store.Project, a, b crossPo
 		}
 		return trunks.Point{Trunk: x.Trunk, Tx: x.Tx}
 	}
-	kept, err := memo(s.cache, "cmpcrosslog:"+scopeKey(ctx, p)+":"+a.jigRef()+".."+b.jigRef(), time.Hour, func() (*trunks.Divergence, error) {
+	kept, err := memo(s.cache, "cmpcrosslog:"+s.ambito(ctx, p)+":"+a.jigRef()+".."+b.jigRef(), time.Hour, func() (*trunks.Divergence, error) {
 		list, err := s.jd.Trunks(jigd.WithTrunk(ctx, ""), p.JigdProject)
 		if err != nil {
 			return nil, err
@@ -122,7 +101,7 @@ func (s *Server) crossHistory(ctx context.Context, p store.Project, a, b crossPo
 }
 
 // comparePatchCross es el parche de un rango entre troncos.
-func (s *Server) comparePatchCross(w http.ResponseWriter, r *http.Request, ref ProjectRef, a, b crossPoint, ext string) {
+func (s *Server) comparePatchCross(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, a, b crossPoint, ext string) {
 	why, err := s.crossCheck(r.Context(), ref.Project, a, b)
 	if err != nil {
 		s.jigdFail(w, r, err)
@@ -175,7 +154,7 @@ func (s *Server) crossCheck(ctx context.Context, p store.Project, points ...cros
 	return "", nil
 }
 
-func (s *Server) codeCompareCross(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, a, b crossPoint) {
+func (s *Server) codeCompareCross(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, a, b crossPoint) {
 	ctx := r.Context()
 	p := ref.Project
 	why, err := s.crossCheck(ctx, p, a, b)
@@ -187,15 +166,15 @@ func (s *Server) codeCompareCross(w http.ResponseWriter, r *http.Request, ref Pr
 		s.fail(w, r, http.StatusNotFound, "Ese punto no existe", why)
 		return
 	}
-	from, to := refSeg(a.Trunk, a.Tx), refSeg(b.Trunk, b.Tx)
+	from, to := vbase.RefSeg(a.Trunk, a.Tx), vbase.RefSeg(b.Trunk, b.Tx)
 	pg, err := s.projectPage(ctx, ref, u, "tronco", "Comparar "+from+".."+to,
-		Crumb{Label: "Troncos", Href: ref.Base() + "/troncos"}, Crumb{Label: from + ".." + to})
+		vbase.Crumb{Label: "Troncos", Href: ref.Base() + "/troncos"}, vbase.Crumb{Label: from + ".." + to})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	spec := a.jigRef() + ".." + b.jigRef()
-	d, err := memo(s.cache, "cmpcross:"+scopeKey(ctx, p)+":"+spec, forever, func() (jigd.Diff, error) {
+	d, err := memo(s.cache, "cmpcross:"+s.ambito(ctx, p)+":"+spec, forever, func() (jigd.Diff, error) {
 		return s.jd.StatHead(jigd.WithTrunk(ctx, ""), p.JigdProject, spec, "", 1)
 	})
 	if err != nil {
@@ -205,20 +184,20 @@ func (s *Server) codeCompareCross(w http.ResponseWriter, r *http.Request, ref Pr
 	_, at := inTrunk(ctx, ref, b.Trunk)
 	_, before := inTrunk(ctx, ref, a.Trunk)
 	pg.MotiveRefs = s.conv.Autolinks(ctx, p.ID)
-	s.render(w, r, http.StatusOK, crossComparePage(CrossCompareVM{
+	s.render(w, r, http.StatusOK, vcodigo.CrossComparePage(vcodigo.CrossCompareVM{
 		Page: pg, Base: ref.Base(), From: from, To: to,
-		FromHref: codeLinks{Base: ref.Base(), Trunk: a.Trunk, Tx: a.Tx}.Tree(""),
-		ToHref:   codeLinks{Base: ref.Base(), Trunk: b.Trunk, Tx: b.Tx}.Tree(""),
+		FromHref: vbase.CodeLinks{Base: ref.Base(), Trunk: a.Trunk, Tx: a.Tx}.Tree(""),
+		ToHref:   vbase.CodeLinks{Base: ref.Base(), Trunk: b.Trunk, Tx: b.Tx}.Tree(""),
 		NFiles:   d.Matching, Added: d.Added, Removed: d.Removed,
 		Src:   ref.Base() + "/diff-rango/" + crossSeg(a, b),
-		Whole: wholeAt(&at, b.Tx), View: viewAt(&at, b.Tx), ViewBefore: viewAt(&before, a.Tx),
+		Whole: vbase.WholeAt(&at, b.Tx), View: vbase.ViewAt(&at, b.Tx), ViewBefore: vbase.ViewAt(&before, a.Tx),
 		Patch: ref.Base() + "/comparar/" + crossSeg(a, b) + ".patch", Diff: ref.Base() + "/comparar/" + crossSeg(a, b) + ".diff",
 		History: s.crossHistory(ctx, p, a, b),
 	}))
 }
 
 // codeCompareCrossJSON es el diff de la isla entre dos troncos.
-func (s *Server) codeCompareCrossJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, a, b crossPoint) {
+func (s *Server) codeCompareCrossJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, a, b crossPoint) {
 	ctx := r.Context()
 	p := ref.Project
 	if s.colourOff(w, r) {
@@ -244,7 +223,7 @@ func (s *Server) codeCompareCrossJSON(w http.ResponseWriter, r *http.Request, re
 		return
 	}
 	spec := a.jigRef() + ".." + b.jigRef()
-	d, err := memo(s.cache, "cmpcrossdiff:"+scopeKey(ctx, p)+":"+spec+":"+rel+":"+file, forever, func() (jigd.Diff, error) {
+	d, err := memo(s.cache, "cmpcrossdiff:"+s.ambito(ctx, p)+":"+spec+":"+rel+":"+file, forever, func() (jigd.Diff, error) {
 		if file != "" {
 			return s.jd.DiffPath(jigd.WithTrunk(ctx, ""), p.JigdProject, spec, file)
 		}

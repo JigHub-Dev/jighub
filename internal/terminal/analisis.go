@@ -465,6 +465,12 @@ func (p *peticion) analisisCubierto() error {
 	if err != nil {
 		return err
 	}
+	if p.marcas["cambiadas"] {
+		if q.Get("tx") == "" {
+			return uso("--cambiadas va con --cambio")
+		}
+		q.Set("changed", "true")
+	}
 	return lista(p, ruta+"/coverage", q, "No hay cobertura de eso.", func(x cubierto) {
 		p.di("%s", partes(linea(x.Path), porciento(int64(x.LinesCovered), int64(x.LinesTotal)), "@"+n10(x.Tx), linea(x.Format), linea(x.Category)))
 		if s := sinCubrir(x.Uncovered); s != "" {

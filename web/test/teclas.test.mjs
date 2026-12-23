@@ -1,7 +1,7 @@
 // Las teclas de escribir código en el editor. Se corre con: node --test web/test/
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { alternaComentario, coincidencias, columnaDeNumeros, inicioDeLinea, marcaDe, posicion, reemplazaTodo, saltoDeLinea, unidadDe } from '../src/islands/teclas.js'
+import { alternaComentario, coincidencias, columnaDeNumeros, inicioDeLinea, marcaDe, posicion, reemplazaTodo, saltoDeLinea, teclas, unidadDe } from '../src/islands/teclas.js'
 
 test('la sangría es la del archivo y, si no se nota, la de su tipo', () => {
   assert.equal(unidadDe('a:\n  b:\n    c: 1\n  d: 2\n', 'x.yml'), '  ')
@@ -55,4 +55,14 @@ test('línea y columna', () => {
 test('la columna de números tiene uno por línea', () => {
   assert.equal(columnaDeNumeros(''), '1')
   assert.equal(columnaDeNumeros('a\nb\n'), '1\n2\n3')
+})
+
+test('el Intro que confirma una composición (IME) no toca el texto', () => {
+  let pulsa
+  teclas({ value: '  x', selectionStart: 3, addEventListener: (t, f) => t === 'keydown' && (pulsa = f) }, () => 'a.js')
+  for (const mas of [{ isComposing: true }, { keyCode: 229 }]) {
+    let frenado = false
+    pulsa({ key: 'Enter', preventDefault: () => (frenado = true), ...mas })
+    assert.equal(frenado, false)
+  }
 })

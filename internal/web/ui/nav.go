@@ -2,6 +2,7 @@ package ui
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/a-h/templ"
@@ -170,6 +171,14 @@ func ExploreNav() []NavItem {
 	}
 }
 
+// ofrece deja solo los destinos que quien mira puede abrir (ShellProps.Cerrado).
+func (p ShellProps) ofrece(items []NavItem) []NavItem {
+	if p.Cerrado == nil {
+		return items
+	}
+	return slices.DeleteFunc(items, func(it NavItem) bool { return p.Cerrado(it.Href) })
+}
+
 // accountNav son los destinos del menú de la cuenta; la moderación y la administración de la instalación, solo para quien la administra.
 func accountNav(p ShellProps) []NavItem {
 	out := []NavItem{
@@ -311,7 +320,7 @@ func destinations(p ShellProps) string {
 	seen := map[string]bool{}
 	add := func(group string, items ...NavItem) {
 		for _, it := range items {
-			if k := it.Href + "|" + it.Label; !seen[k] {
+			if k := it.Href + "|" + it.Label; !seen[k] && (p.Cerrado == nil || !p.Cerrado(it.Href)) {
 				seen[k] = true
 				out = append(out, destination{T: it.Label, S: group, H: it.Href, I: it.Icon})
 			}

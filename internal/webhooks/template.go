@@ -46,8 +46,8 @@ var TemplateFields = []string{
 	"project.slug", "project.name", "project.url",
 	"summary.title", "summary.detail", "summary.severity",
 	"data.action", "data.after", "data.agent", "data.alert", "data.answered_by", "data.before", "data.blocked", "data.body", "data.by", "data.category", "data.changed", "data.comment_id", "data.count", "data.critical", "data.declared_tokens", "data.derived_project", "data.derived_url", "data.detail", "data.discussion", "data.done", "data.duration_ms", "data.ends_at",
-	"data.entries", "data.environment", "data.exhausted", "data.expires_at", "data.format", "data.freeze_id", "data.from", "data.high",
-	"data.hidden_text", "data.hook_id", "data.id", "data.issue", "data.key", "data.kind", "data.label", "data.limit", "data.max_minutes", "data.max_tokens", "data.max_tries", "data.message", "data.minutes", "data.motive", "data.moved_number", "data.moved_to", "data.name", "data.note_id", "data.number", "data.needs", "data.outcome", "data.page", "data.period",
+	"data.entries", "data.environment", "data.exhausted", "data.expires_at", "data.format", "data.freeze_id", "data.from", "data.grafted_to", "data.high",
+	"data.failures", "data.hidden_text", "data.hook_id", "data.id", "data.issue", "data.key", "data.kind", "data.label", "data.limit", "data.max_minutes", "data.max_tokens", "data.max_tries", "data.message", "data.minutes", "data.motive", "data.moved_number", "data.moved_to", "data.name", "data.note_id", "data.number", "data.needs", "data.origin", "data.outcome", "data.page", "data.period",
 	"data.prerelease", "data.priority", "data.question", "data.reason", "data.release", "data.released", "data.responsible", "data.revert_tx", "data.rollback", "data.scope", "data.since", "data.slug", "data.source_key", "data.source_kind", "data.source_project", "data.source_url", "data.starts_at", "data.state", "data.subject.key",
 	"data.subject.kind", "data.subject.title", "data.summary", "data.suspects", "data.task", "data.tasks", "data.tests", "data.text", "data.tip",
 	"data.title", "data.to", "data.tool", "data.total", "data.total_tokens", "data.tries", "data.trunk", "data.tx", "data.until", "data.url", "data.used", "data.verdict", "data.version", "data.what", "data.who", "data.who_kind",
@@ -298,11 +298,14 @@ var sampleKeys = map[string]string{
 	Ping:                 "hook_id message",
 	LandCreated:          "tx agent motive task url",
 	HistoryUploaded:      "from to url",
+	TrunkLand:            "trunk tx agent motive task url",
+	TrunkGreen:           "trunk tip scope duration_ms url",
+	TrunkRed:             "trunk tip scope duration_ms url",
 	VerifyGreen:          "tip scope duration_ms url",
 	VerifyRed:            "tip scope duration_ms url",
-	IncidentOpened:       "id summary tests suspects url",
-	IncidentClosed:       "id url",
-	Revert:               "tx revert_tx agent motive summary url",
+	IncidentOpened:       "id trunk summary tests suspects url",
+	IncidentClosed:       "id trunk url",
+	Revert:               "tx revert_tx trunk agent motive summary url",
 	ReviewConcern:        "tx by text url",
 	ApprovalPending:      "id agent motive url",
 	ApprovalDecided:      "id state agent motive by tx url",
@@ -331,8 +334,10 @@ var sampleKeys = map[string]string{
 
 	DiscussionCreated:  "number title category question release url",
 	DiscussionAnswered: "number title comment_id url",
-	DiscussionClosed:   "number title reason subject url",
-	DiscussionReopened: "number title subject url",
+
+	DiscussionUnanswered: "number title subject url",
+	DiscussionClosed:     "number title reason subject url",
+	DiscussionReopened:   "number title subject url",
 
 	ConversationLocked:   "subject reason url",
 	ConversationUnlocked: "subject url",
@@ -352,6 +357,11 @@ var sampleKeys = map[string]string{
 	ReleaseWithdrawn:          "name tx trunk reason url",
 	ReleaseRestored:           "name tx trunk url",
 	ReleaseEdited:             "name title tx prerelease changed url",
+	TrunkCreated:              "name origin url",
+	TrunkClosed:               "name grafted_to reason url",
+	MarkerCreated:             "name kind tx trunk reason url",
+	MarkerMoved:               "name tx trunk reason url",
+	MarkerDeleted:             "name trunk reason url",
 	CheckReported:             "tx name state summary url",
 	PackagePublished:          "name format version tx url",
 	PackageRetracted:          "name format version url",
@@ -409,6 +419,9 @@ var sampleKeys = map[string]string{
 	QueueCapped:    "number agent declared_tokens max_tokens minutes max_minutes released url",
 	AgentResumed:   "agent reason url",
 	AgentContained: "agent url",
+
+	WebhookPaused:    "id reason failures url",
+	PushMirrorPaused: "reason url",
 }
 
 // sample arma el evento de muestra de un tipo.
@@ -435,13 +448,26 @@ func (s *Service) sample(event string) Envelope {
 	values["tasks"], values["total"], values["outcome"], values["until"] = 4, 4, "soltado", "2026-01-02T15:00:00Z"
 	values["moved_to"], values["moved_number"] = "tu-org/destino", 12
 	values["done"], values["exhausted"] = 12, 1
+	values["failures"] = 5
 	values["declared_tokens"], values["max_tokens"], values["minutes"], values["max_minutes"], values["released"] = 52000, 50000, 34, 60, false
 	values["starts_at"], values["ends_at"] = "2026-01-02T18:00:00Z", "2026-01-05T08:00:00Z"
 	switch event {
+	case WebhookPaused:
+		values["reason"] = PausedFailures
+	case PushMirrorPaused:
+		values["reason"] = "auth"
+	case IncidentOpened, IncidentClosed, Revert:
+		values["trunk"] = ""
+	case TrunkLand, TrunkGreen, TrunkRed:
+		values["trunk"] = "v1"
 	case ApprovalDecided:
 		values["state"] = "landed"
 	case ReleaseWithdrawn:
 		values["reason"] = "Pierde datos al actualizar"
+	case TrunkCreated, TrunkClosed:
+		values["name"], values["origin"], values["grafted_to"], values["reason"] = "v1", "principal@142", "principal", "Se publicó la 1.0"
+	case MarkerCreated, MarkerMoved, MarkerDeleted:
+		values["name"], values["kind"], values["trunk"], values["reason"] = "estable", "moving", "", "Probado en preproducción"
 	case FreezeCreated, FreezeEnded:
 		values["trunk"], values["reason"] = "", "Fin de semana largo"
 	case FreezePassRequested:

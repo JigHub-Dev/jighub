@@ -1,0 +1,665 @@
+package vtrabajo
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+	"jighub/internal/wiki"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// Las pantallas de la wiki del proyecto (wiki.go, docs/diseno/WIKI.md).
+
+func WikiPageHref(base, slug string) string { return base + "/" + slug }
+
+func revStr(n int32) string { return strconv.FormatInt(int64(n), 10) }
+
+func wikiCompareHref(base, slug string, from, to int32) string {
+	return WikiPageHref(base, slug) + "/comparar?de=" + revStr(from) + "&a=" + revStr(to)
+}
+
+// wikiVersionLabel nombra una versión en los desplegables de la historia: cuándo, quién y por qué.
+func wikiVersionLabel(v wiki.Version) string {
+	out := v.At.UTC().Format("2006-01-02 15:04") + " UTC, " + v.By
+	if v.Note != "" {
+		out += ": " + v.Note
+	}
+	if v.Current {
+		out += " (vigente)"
+	}
+	return out
+}
+
+// wikiComparable son las versiones de esta tanda que conservan su texto.
+func wikiComparable(all []wiki.Version) []wiki.Version {
+	out := make([]wiki.Version, 0, len(all))
+	for _, v := range all {
+		if v.Kept {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+templ WikiIndexView(vm WikiIndexVM) {
+	@ui.Shell(vbase.WithFeed(vbase.ShellProps(ctx, vm.Page, ""), vm.Feed, "Cambios de la wiki")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Wiki</h1>
+					<p>Cómo se opera el proyecto, sus decisiones y sus guías.</p>
+					@vbase.ScreenHelp("wiki")
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Imágenes", Href: vm.Base + "/-/imagenes", Icon: "file"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Cambios recientes", Href: vm.Base + "/-/cambios", Icon: "history"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Enlaces rotos", Href: vm.Base + "/-/enlaces", Icon: "link"})
+					if len(vm.Pages) > 0 {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Descargar zip", Href: vm.Base + "/-/descargar", Icon: "arrow-down", Attrs: templ.Attributes{"hx-boost": "false"}})
+					}
+					if vm.Access.Edit {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Importar", Href: vm.Base + "/-/importar", Icon: "upload"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Borradas", Href: vm.Base + "/-/borradas", Icon: "trash-2"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nueva página", Href: vm.Base + "/nueva", Icon: "plus"})
+					}
+					if vm.Page.User != nil && (vm.SuggestionsOn || vm.OpenSuggestions > 0) {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: wikiSuggestionsLabel(vm.OpenSuggestions), Href: vm.Base + "/-/sugerencias", Icon: "git-compare"})
+					}
+					if vm.Suggest {
+						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Sugerir una página", Href: vm.Base + "/-/sugerir", Icon: "plus"})
+					}
+				</div>
+			</header>
+			if vm.Why != "" {
+				<p class="mut">{ vm.Why }</p>
+			}
+			<form class="wiki-buscar" method="get" action={ templ.SafeURL(vm.Base) } role="search">
+				<label class="sr" for="wiki-q">Buscar en la wiki</label>
+				<input class="entrada" id="wiki-q" type="search" name="q" value={ vm.Query } minlength="2" maxlength="100" placeholder="Buscar en la wiki"/>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Buscar", Type: "submit", Icon: "search"})
+			</form>
+			if vm.Query != "" {
+				if len(vm.Hits) == 0 {
+					<p class="mut">Ninguna página contiene «{ vm.Query }». <a href={ templ.SafeURL(vm.Base) }>Ver todas</a></p>
+				} else {
+					<ul class="filas" role="list">
+						for _, h := range vm.Hits {
+							<li class="fila">
+								<div class="fila-id">
+									<div>
+										<a href={ templ.SafeURL(WikiPageHref(vm.Base, h.Slug)) }>{ h.Title }</a>
+										<div class="fila-datos">
+											<span>{ h.Snippet }</span>
+										</div>
+									</div>
+								</div>
+							</li>
+						}
+					</ul>
+				}
+			} else if len(vm.Pages) == 0 {
+				@ui.EmptyState("Todavía no hay páginas", "Aquí va lo que cambia sin tocar el código, como la forma de operar y las guías; lo que describe el código va en su carpeta docs/, y lo que aún hay que hablar, en una discusión.", nil)
+			} else {
+				for _, g := range wiki.ByFolder(vm.Pages) {
+					if g.Folder != "" {
+						<h2>{ g.Folder }</h2>
+					}
+					<ul class="filas" role="list">
+						for _, p := range g.Pages {
+							<li class="fila">
+								<div class="fila-id">
+									<div>
+										<a href={ templ.SafeURL(WikiPageHref(vm.Base, p.Slug)) }>
+											if g.Folder == "" {
+												{ p.Title }
+											} else {
+												{ wiki.PageName(p.Title) }
+											}
+										</a>
+										<div class="fila-datos">
+											@ui.CuentaFirmada(p.By, p.ByKind == "agent", p.ByID)
+											@ui.TimeEl(p.UpdatedAt)
+											if p.Hidden {
+												@ui.PillIcon("aviso", "triangle-alert", "Oculta")
+											}
+											if p.Pinned {
+												@ui.PillIcon("info", "pin", "Fijada")
+											}
+										</div>
+									</div>
+								</div>
+								if vm.Access.Maintainer {
+									<form method="post" action={ templ.SafeURL(WikiPageHref(vm.Base, p.Slug) + "/fijar") } hx-boost="false">
+										if p.Pinned {
+											<input type="hidden" name="soltar" value="1"/>
+											@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Soltar", Type: "submit"})
+										} else {
+											@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Fijar", Type: "submit"})
+										}
+									</form>
+								}
+							</li>
+						}
+					</ul>
+				}
+			}
+			if vm.Access.Maintainer {
+				<section class="caja">
+					<header class="caja-cab"><h2>Quién edita</h2></header>
+					<div class="caja-cuerpo">
+						<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/-/ajustes") } hx-boost="false">
+							<label class="wiki-casilla">
+								<input type="checkbox" name="solo" value="1" checked?={ vm.MaintainersOnly }/>
+								<span>Solo quien mantiene el proyecto. Sin marcar, edita cualquiera con rol de escritura.</span>
+							</label>
+							<div class="form-acciones">
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar", Type: "submit"})
+							</div>
+						</form>
+					</div>
+				</section>
+				<section class="caja">
+					<header class="caja-cab"><h2>Sugerencias</h2></header>
+					<div class="caja-cuerpo">
+						<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/-/ajustes-sugerencias") } hx-boost="false">
+							<label class="wiki-casilla">
+								<input type="checkbox" name="sugerencias" value="1" checked?={ vm.SuggestionsOn }/>
+								<span>Quien lee la wiki y no puede editarla puede sugerir cambios y páginas. No se publica nada sin que lo aceptes.</span>
+							</label>
+							<div class="form-acciones">
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar", Type: "submit"})
+							</div>
+						</form>
+					</div>
+				</section>
+			}
+		</div>
+	}
+}
+
+templ WikiShowView(vm WikiShowVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ vm.Doc.Title }</h1>
+					<p class="wiki-firma">
+						@ui.CuentaFirmada(vm.Doc.By, vm.Doc.ByKind == "agent", vm.Doc.ByID)
+						@ui.TimeEl(vm.Doc.UpdatedAt)
+						if vm.Doc.Note != "" {
+							<span>{ vm.Doc.Note }</span>
+						}
+					</p>
+				</div>
+				<div class="pagina-acciones">
+					@vbase.CopiarOrden(vbase.OrdenDe("pagina ver", vm.Page.Proj.Base(), vm.Doc.Slug))
+					if vm.LoggedIn && !vm.Doc.Hidden {
+						@vbase.SavedLaterButton(vm.Page.Proj.Base(), "pagina", vm.Doc.Slug, vm.Saved)
+					}
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Qué enlaza aquí", Href: WikiPageHref(vm.Base, vm.Doc.Slug) + "/enlazan", Icon: "link"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Historia", Href: WikiPageHref(vm.Base, vm.Doc.Slug) + "/historia", Icon: "history"})
+					if vm.Access.Edit {
+						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Editar", Href: WikiPageHref(vm.Base, vm.Doc.Slug) + "/editar", Icon: "pencil"})
+					}
+					if vm.Suggest {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Sugerir un cambio", Href: vm.Base + "/-/sugerir?pagina=" + vm.Doc.Slug, Icon: "pencil"})
+					}
+				</div>
+			</header>
+			if vm.Doc.Hidden {
+				@ui.Flash("aviso", "Esta página está oculta por moderación: solo la ve quien modera.")
+				if vm.Access.Maintainer {
+					<form method="post" action={ templ.SafeURL(vm.Page.Proj.Base() + "/comentarios/" + vm.Doc.CommentID.String() + "/mostrar") }>
+						<input type="hidden" name="volver" value={ WikiPageHref(vm.Base, vm.Doc.Slug) }/>
+						<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("eye")<span>Restaurar</span></button>
+					</form>
+				}
+			}
+			@wikiMenuView(vm.Base, vm.Menu)
+			if len(vm.Index) > 0 {
+				<details class="wiki-indice">
+					<summary>En esta página</summary>
+					<ul>
+						for _, h := range vm.Index {
+							<li class={ templ.KV("wiki-indice-sub", h.Sub) }><a href={ templ.SafeURL("#" + h.ID) }>{ h.Text }</a></li>
+						}
+					</ul>
+				</details>
+			}
+			@ui.Prose(vm.HTML)
+			if vm.Footer.Slug != "" {
+				<footer class="wiki-pie">
+					@ui.Prose(vm.Footer.HTML)
+				</footer>
+			}
+			if vm.LoggedIn {
+				<p class="wiki-pie">
+					<a href={ templ.SafeURL(vm.Page.Proj.Base() + "/comentarios/" + vm.Doc.CommentID.String() + "/reportar") }>Reportar esta página</a>
+				</p>
+			}
+		</div>
+	}
+}
+
+// wikiMenuView es el menú propio de la wiki, plegado como el índice de la página.
+templ wikiMenuView(base string, menu WikiExtra) {
+	if menu.Slug != "" {
+		<details class="wiki-indice">
+			<summary>Menú de la wiki</summary>
+			@ui.Prose(menu.HTML)
+			<p><a href={ templ.SafeURL(WikiPageHref(base, menu.Slug)) }>Ver o cambiar el menú</a></p>
+		</details>
+	}
+}
+
+templ WikiMissingView(vm WikiMissingVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			@ui.EmptyState("Esa página todavía no existe", "Puedes escribirla ahora.", ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Crear la página", Href: vm.NewHref, Icon: "plus"}))
+		</div>
+	}
+}
+
+templ WikiEditView(vm WikiEditVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					if vm.Slug == "" {
+						<h1>Página nueva</h1>
+					} else {
+						<h1>Editar página</h1>
+					}
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Imágenes (en otra pestaña)", Href: vm.Base + "/-/imagenes", Icon: "upload", Attrs: templ.Attributes{"target": "_blank", "rel": "noopener"}})
+				</div>
+			</header>
+			if vm.Problem != "" {
+				@ui.Flash("peligro", vm.Problem)
+			}
+			if vm.Theirs != nil {
+				<section class="caja" aria-labelledby="wiki-choque">
+					<header class="caja-cab"><h2 id="wiki-choque">Lo que cambiaría si guardas tu texto</h2></header>
+					<div class="caja-cuerpo">
+						<p>
+							La versión vigente es de
+							@ui.CuentaFirmada(vm.Theirs.By, vm.Theirs.ByKind == "agent", vm.Theirs.ByID)
+							@ui.TimeEl(vm.Theirs.UpdatedAt)
+							{ " " }
+							con el título «{ vm.Theirs.Title }».
+							<a href={ templ.SafeURL(WikiPageHref(vm.Base, vm.Theirs.Slug)) } target="_blank" rel="noopener">Leerla en otra pestaña</a>
+						</p>
+						<p class="ed-cuenta"><span class="ed-mas">+{ strconv.Itoa(vm.Added) }</span> <span class="ed-menos">−{ strconv.Itoa(vm.Removed) }</span></p>
+					</div>
+					@vbase.DiffView(vm.Lines, "De la versión vigente a tu texto")
+				</section>
+			}
+			if vm.Preview != "" {
+				<section class="caja" aria-labelledby="wiki-vista">
+					<header class="caja-cab"><h2 id="wiki-vista">Vista previa</h2></header>
+					<div class="caja-cuerpo">
+						@ui.Prose(vm.Preview)
+					</div>
+				</section>
+			}
+			<form class="form" method="post" action={ templ.SafeURL(vm.Action) } hx-boost="false" novalidate>
+				if vm.Slug != "" {
+					<input type="hidden" name="pagina" value={ vm.PageID.String() }/>
+					<input type="hidden" name="base" value={ revStr(vm.Rev) }/>
+					<input type="hidden" name="titulo_base" value={ vm.TitleBase }/>
+				}
+				@ui.TextInput(ui.FieldProps{ID: "titulo", Label: "Título", Value: vm.Title, Required: true})
+				@ui.TextArea(ui.FieldProps{ID: "texto", Label: "Texto", Value: vm.Body, Rows: 22, Required: true, Hint: "Markdown. Otra página se enlaza con [[Título]]."})
+				@ui.TextInput(ui.FieldProps{ID: "motivo", Label: "Por qué este cambio (opcional)", Value: vm.Note})
+				if vm.Theirs != nil {
+					<label class="wiki-casilla">
+						<input type="checkbox" name="revisada" value={ revStr(vm.Theirs.Rev) }/>
+						<span>Revisé ese cambio: guardar mi texto en su lugar.</span>
+					</label>
+				}
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Vista previa", Type: "submit", Attrs: templ.Attributes{"name": "accion", "value": "vista"}})
+					if vm.Slug != "" {
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: WikiPageHref(vm.Base, vm.Slug)})
+					} else {
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: vm.Base})
+					}
+				</div>
+			</form>
+			if vm.Slug != "" && vm.Theirs == nil {
+				<details class="wiki-borrar">
+					<summary>Borrar la página</summary>
+					<p>
+						Deja de verse en la wiki. La puede restaurar, desde Borradas, quien la borró o quien mantiene el proyecto, mientras
+						su texto no se elimine para siempre en Ajustes → Borrado.
+					</p>
+					<form class="form" method="post" action={ templ.SafeURL(vm.Action + "/borrar") } hx-boost="false">
+						<input type="hidden" name="pagina" value={ vm.PageID.String() }/>
+						<input type="hidden" name="base" value={ revStr(vm.Rev) }/>
+						<input type="hidden" name="titulo_base" value={ vm.TitleBase }/>
+						<label class="wiki-casilla">
+							<input type="checkbox" name="confirmo" value="si" required/>
+							<span>Quiero borrar esta página.</span>
+						</label>
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar", Type: "submit", Icon: "trash-2"})
+						</div>
+					</form>
+				</details>
+			}
+		</div>
+	}
+}
+
+templ WikiHistoryView(vm WikiHistoryVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Historia de { vm.Doc.Title }</h1>
+					<p>Cada guardado, del más nuevo al más viejo.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver a la página", Href: WikiPageHref(vm.Base, vm.Doc.Slug), Icon: "arrow-left"})
+				</div>
+			</header>
+			if opts := wikiComparable(vm.Versions); len(opts) > 1 {
+				<form class="wiki-comparar" method="get" action={ templ.SafeURL(WikiPageHref(vm.Base, vm.Doc.Slug) + "/comparar") }>
+					<label for="wiki-de">Comparar</label>
+					<select class="entrada" id="wiki-de" name="de">
+						for i, v := range opts {
+							<option value={ revStr(v.Rev) } selected?={ i == 1 }>{ wikiVersionLabel(v) }</option>
+						}
+					</select>
+					<label for="wiki-a">con</label>
+					<select class="entrada" id="wiki-a" name="a">
+						for i, v := range opts {
+							<option value={ revStr(v.Rev) } selected?={ i == 0 }>{ wikiVersionLabel(v) }</option>
+						}
+					</select>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Comparar", Type: "submit"})
+				</form>
+			}
+			<ul class="filas" role="list">
+				for _, v := range vm.Versions {
+					<li class="fila">
+						<div class="fila-id">
+							<div>
+								<a href={ templ.SafeURL(WikiPageHref(vm.Base, vm.Doc.Slug) + "/version/" + revStr(v.Rev)) }>
+									if v.Note != "" {
+										{ v.Note }
+									} else if v.Title != "" {
+										{ v.Title }
+									} else {
+										Versión sin motivo
+									}
+								</a>
+								<div class="fila-datos">
+									@ui.CuentaFirmada(v.By, v.ByKind == "agent", v.ByID)
+									@ui.TimeEl(v.At)
+									if v.Current {
+										@ui.PillIcon("ok", "check", "Vigente")
+									}
+									if !v.Kept {
+										<span class="mut">texto no conservado</span>
+									}
+									if v.Kept && v.Prev > 0 {
+										<a href={ templ.SafeURL(wikiCompareHref(vm.Base, vm.Doc.Slug, v.Prev, v.Rev)) }>Ver qué cambió</a>
+									}
+									if !v.Current && v.Kept {
+										<a href={ templ.SafeURL(wikiCompareHref(vm.Base, vm.Doc.Slug, v.Rev, vm.Doc.Rev)) }>Comparar con la vigente</a>
+									}
+								</div>
+							</div>
+						</div>
+					</li>
+				}
+			</ul>
+			if vm.Next > 0 {
+				<nav class="mas-viejos" aria-label="Páginas">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Más viejas", Href: WikiPageHref(vm.Base, vm.Doc.Slug) + "/historia?antes=" + revStr(vm.Next)})
+				</nav>
+			}
+			if vm.LoggedIn {
+				<p class="wiki-pie">
+					¿Se guardó algo que no debía, como una clave? Quítalo de la página, guarda y
+					<a href={ templ.SafeURL(vm.Page.Proj.Base() + "/comentarios/" + vm.Doc.CommentID.String() + "/historial") }>elimina para siempre las versiones que lo tienen</a>.
+				</p>
+			}
+		</div>
+	}
+}
+
+templ WikiVersionView(vm WikiVersionVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					if vm.Version.Title != "" {
+						<h1>{ vm.Version.Title }</h1>
+					} else {
+						<h1>{ vm.Doc.Title }</h1>
+					}
+					<p class="wiki-firma">
+						if vm.Version.Current {
+							<span>Versión vigente, de</span>
+						} else {
+							<span>Versión anterior, de</span>
+						}
+						@ui.CuentaFirmada(vm.Version.By, vm.Version.ByKind == "agent", vm.Version.ByID)
+						@ui.TimeEl(vm.Version.At)
+						if vm.Version.Note != "" {
+							<span>{ vm.Version.Note }</span>
+						}
+					</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Historia", Href: WikiPageHref(vm.Base, vm.Doc.Slug) + "/historia", Icon: "arrow-left"})
+				</div>
+			</header>
+			if !vm.Version.Current && vm.Version.Kept {
+				<p><a href={ templ.SafeURL(wikiCompareHref(vm.Base, vm.Doc.Slug, vm.Version.Rev, vm.Doc.Rev)) }>Comparar con la vigente</a></p>
+			}
+			if !vm.Version.Current && vm.Version.Kept && vm.Access.Edit {
+				<form class="form" method="post" action={ templ.SafeURL(WikiPageHref(vm.Base, vm.Doc.Slug) + "/volver") } hx-boost="false">
+					<input type="hidden" name="pagina" value={ vm.Doc.ID.String() }/>
+					<input type="hidden" name="base" value={ revStr(vm.Doc.Rev) }/>
+					<input type="hidden" name="titulo_base" value={ vm.Doc.Title }/>
+					<input type="hidden" name="rev" value={ revStr(vm.Version.Rev) }/>
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Volver a esta versión", Type: "submit", Icon: "undo-2"})
+						<span class="mut">Se guarda como una versión nueva: no se pierde nada.</span>
+					</div>
+				</form>
+			}
+			if vm.Version.Kept {
+				@ui.Prose(vm.HTML)
+			} else {
+				<p class="mut">{ wiki.ErrGone.Msg }</p>
+			}
+		</div>
+	}
+}
+
+templ WikiCompareView(vm WikiCompareVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Comparar versiones de { vm.Doc.Title }</h1>
+					<p class="wiki-firma">
+						<a href={ templ.SafeURL(WikiPageHref(vm.Base, vm.Doc.Slug) + "/version/" + revStr(vm.From.Rev)) }>De</a>
+						@ui.CuentaFirmada(vm.From.By, vm.From.ByKind == "agent", vm.From.ByID)
+						@ui.TimeEl(vm.From.At)
+						<a href={ templ.SafeURL(WikiPageHref(vm.Base, vm.Doc.Slug) + "/version/" + revStr(vm.To.Rev)) }>a</a>
+						@ui.CuentaFirmada(vm.To.By, vm.To.ByKind == "agent", vm.To.ByID)
+						@ui.TimeEl(vm.To.At)
+						if vm.To.Note != "" {
+							<span>{ vm.To.Note }</span>
+						}
+					</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Historia", Href: WikiPageHref(vm.Base, vm.Doc.Slug) + "/historia", Icon: "arrow-left"})
+				</div>
+			</header>
+			if vm.Missing {
+				<p class="mut">{ wiki.ErrGone.Msg }</p>
+			} else {
+				if vm.From.Title != vm.To.Title && vm.From.Title != "" && vm.To.Title != "" {
+					<p>El título pasó de «{ vm.From.Title }» a «{ vm.To.Title }».</p>
+				}
+				<section class="caja">
+					<header class="caja-cab">
+						<h2>Texto</h2>
+						<p class="ed-cuenta"><span class="ed-mas">+{ strconv.Itoa(vm.Added) }</span> <span class="ed-menos">−{ strconv.Itoa(vm.Removed) }</span></p>
+					</header>
+					if vm.Added == 0 && vm.Removed == 0 {
+						<div class="caja-cuerpo"><p class="mut">El texto es el mismo.</p></div>
+					} else {
+						@vbase.DiffView(vm.Lines, "Cambios entre las dos versiones")
+					}
+				</section>
+			}
+		</div>
+	}
+}
+
+templ WikiImagesView(vm WikiImagesVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Imágenes de la wiki</h1>
+					<p>Las ve quien lee el proyecto. Cada una tiene su línea para pegarla en una página.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver a la wiki", Href: vm.Base, Icon: "arrow-left"})
+				</div>
+			</header>
+			if vm.Upload {
+				<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/-/imagenes") } enctype="multipart/form-data" hx-boost="false">
+					@ui.Field(ui.FieldProps{ID: "imagen", Label: "Imagen (PNG, JPEG, WebP o GIF, hasta 4 MB)"}) {
+						<input class="entrada" type="file" id="imagen" name="imagen" accept="image/png,image/jpeg,image/webp,image/gif" required/>
+					}
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Subir", Type: "submit", Icon: "upload"})
+					</div>
+				</form>
+			}
+			if len(vm.Images) == 0 {
+				<p class="mut">Todavía no hay imágenes.</p>
+			} else {
+				<ul class="filas" role="list">
+					for _, i := range vm.Images {
+						<li class="fila wiki-imagen">
+							if !i.IsFile() {
+								<img src={ i.Src } alt="" loading="lazy" width="96" height="72"/>
+							}
+							<div class="fila-id">
+								<div>
+									<a href={ templ.SafeURL(i.Src) } target="_blank" rel="noopener">{ i.Name }</a>
+									<code class="wiki-linea">{ i.Snippet }</code>
+									<div class="fila-datos">
+										<span>{ i.By }</span>
+										@ui.TimeEl(i.At)
+									</div>
+								</div>
+							</div>
+							if i.Report {
+								@vbase.ReportLink(i.Src)
+							}
+							if i.Hide {
+								<form method="post" action={ templ.SafeURL(vm.Base + "/-/imagen/" + i.ID.String() + "/ocultar") } hx-boost="false">
+									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Ocultar", Type: "submit", Icon: "eye-off", Small: true})
+								</form>
+							}
+							if i.Delete {
+								<form method="post" action={ templ.SafeURL(vm.Base + "/-/imagen/" + i.ID.String() + "/borrar") } hx-boost="false">
+									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Borrar", Type: "submit", Icon: "trash-2", Small: true})
+								</form>
+							}
+						</li>
+					}
+				</ul>
+			}
+			if len(vm.Hidden) > 0 {
+				<section class="seccion" aria-labelledby="wo-t">
+					<h2 id="wo-t">Ocultas por moderación</h2>
+					<p class="mut">Solo las ve quien modera. No se ha borrado nada.</p>
+					<ul class="filas" role="list">
+						for _, h := range vm.Hidden {
+							<li class="fila">
+								<div class="fila-id">
+									<div>
+										<a href={ templ.SafeURL(vm.Base + "/-/imagen/" + h.ID.String()) } target="_blank" rel="noopener">{ h.Name }</a>
+										<div class="fila-datos">
+											<span>{ h.By }</span>
+										</div>
+									</div>
+								</div>
+								<form method="post" action={ templ.SafeURL(vm.Base + "/-/imagen/" + h.ID.String() + "/mostrar") } hx-boost="false">
+									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Restaurar", Type: "submit", Small: true})
+								</form>
+							</li>
+						}
+					</ul>
+				</section>
+			}
+		</div>
+	}
+}
+
+templ WikiTrashView(vm WikiTrashVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Páginas borradas</h1>
+					<p>Las que puedes restaurar: las que borraste y, si mantienes el proyecto, todas.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver a la wiki", Href: vm.Base, Icon: "arrow-left"})
+				</div>
+			</header>
+			if len(vm.Pages) == 0 {
+				<p class="mut">No hay páginas borradas que puedas restaurar.</p>
+			} else {
+				<ul class="filas" role="list">
+					for _, p := range vm.Pages {
+						<li class="fila">
+							<div class="fila-id">
+								<div>
+									<strong>{ p.Title }</strong>
+									<div class="fila-datos">
+										if p.DeletedBy != "" {
+											<span>Borrada por { p.DeletedBy }</span>
+										}
+										@ui.TimeEl(p.DeletedAt)
+										if p.Hidden {
+											@ui.PillIcon("aviso", "triangle-alert", "Oculta")
+										}
+									</div>
+									<details class="wiki-restaurar">
+										<summary>Restaurar<span class="sr">{ " " + p.Title }</span></summary>
+										<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/-/borradas/" + p.ID.String() + "/restaurar") } hx-boost="false">
+											<label class="wiki-casilla">
+												<input type="checkbox" name="confirmo" value="si" required/>
+												<span>Quiero que vuelva a verse en la wiki.</span>
+											</label>
+											<div class="form-acciones">
+												@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Restaurar la página", Type: "submit", Icon: "undo-2"})
+											</div>
+										</form>
+									</details>
+								</div>
+							</div>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}

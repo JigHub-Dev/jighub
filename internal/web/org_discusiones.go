@@ -10,7 +10,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -20,40 +19,17 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	auditLabels[audit.OrgDiscussionsChanged] = "Cambió de dónde salen las discusiones de la organización"
+	vbase.AuditLabels[audit.OrgDiscussionsChanged] = "Cambió de dónde salen las discusiones de la organización"
 }
 
 func (s *Server) registerOrgDiscusiones(g *http.ServeMux) {
 	g.HandleFunc("GET /orgs/{org}/discusiones", s.orgDiscussionsGo)
 	g.HandleFunc("GET /orgs/{org}/todas-las-discusiones", s.textGate(s.orgAllDiscussions))
 	g.HandleFunc("POST /orgs/{org}/presentacion/discusiones", s.acct(s.orgDiscussionsSave))
-}
-
-// OrgDiscussionsVM es lo que la página de una organización enseña de sus discusiones.
-type OrgDiscussionsVM struct {
-	Href        string // /orgs/{org}/discusiones
-	Project     string // org/proyecto de donde salen
-	ProjectHref string
-	Rows        []OrgDiscussionRow // fijadas y anuncios recientes
-}
-
-// OrgDiscussionRow es una discusión fijada o un anuncio.
-type OrgDiscussionRow struct {
-	Title    string
-	Href     string
-	Category string
-	Pinned   bool
-	At       time.Time
-}
-
-// OrgDiscChoiceVM es la elección del proyecto de origen, en la presentación de la organización.
-type OrgDiscChoiceVM struct {
-	Action  string
-	Current string // id del elegido; vacío si ninguno
-	Options []PinOption
 }
 
 // orgWalled es strongAuthWall sin responder: la política de la organización no deja pasar a esta persona.
@@ -80,7 +56,7 @@ func (s *Server) orgWalled(ctx context.Context, org store.Organization, actor au
 }
 
 // orgDiscussions es nil cuando quien mira no tiene nada que ver aquí.
-func (s *Server) orgDiscussions(ctx context.Context, org store.Organization, viewer *store.User) *OrgDiscussionsVM {
+func (s *Server) orgDiscussions(ctx context.Context, org store.Organization, viewer *store.User) *vbase.OrgDiscussionsVM {
 	actor := actorOf(viewer)
 	if s.orgWalled(ctx, org, actor) {
 		return nil
@@ -89,15 +65,15 @@ func (s *Server) orgDiscussions(ctx context.Context, org store.Organization, vie
 	if !ok {
 		return nil
 	}
-	ref := ProjectRef{Org: org, Project: p}
-	vm := &OrgDiscussionsVM{Href: "/orgs/" + org.Slug + "/discusiones", Project: ui.FullName(org.Slug, p.Slug), ProjectHref: ref.Base()}
+	ref := vbase.ProjectRef{Org: org, Project: p}
+	vm := &vbase.OrgDiscussionsVM{Href: "/orgs/" + org.Slug + "/discusiones", Project: ui.FullName(org.Slug, p.Slug), ProjectHref: ref.Base()}
 	rows, err := s.q.ListOrgDiscussionHighlights(rls.WithOrg(ctx, org.ID), p.ID)
 	if err != nil {
 		slog.ErrorContext(ctx, "discusiones de la organización: no se pudieron leer las fijadas", "error", err)
 		return vm
 	}
 	for _, d := range rows {
-		vm.Rows = append(vm.Rows, OrgDiscussionRow{Title: d.Title, Href: ref.Base() + "/discusiones/" + itoaC(int(d.Number)),
+		vm.Rows = append(vm.Rows, vbase.OrgDiscussionRow{Title: d.Title, Href: ref.Base() + "/discusiones/" + vbase.ItoaC(int(d.Number)),
 			Category: d.CategoryName, Pinned: d.Pinned, At: d.CreatedAt.Time})
 	}
 	return vm
@@ -122,7 +98,7 @@ func (s *Server) orgDiscussionsGo(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
-	to := ProjectRef{Org: org, Project: p}.Base() + "/discusiones"
+	to := vbase.ProjectRef{Org: org, Project: p}.Base() + "/discusiones"
 	if r.URL.RawQuery != "" {
 		to += "?" + r.URL.RawQuery
 	}
@@ -130,7 +106,7 @@ func (s *Server) orgDiscussionsGo(w http.ResponseWriter, r *http.Request) {
 }
 
 // orgDiscussionsChoice arma la elección; nil para quien no es dueño.
-func (s *Server) orgDiscussionsChoice(r *http.Request, org store.Organization) *OrgDiscChoiceVM {
+func (s *Server) orgDiscussionsChoice(r *http.Request, org store.Organization) *vbase.OrgDiscChoiceVM {
 	u, logged := s.currentUser(r)
 	if !logged {
 		return nil
@@ -140,7 +116,7 @@ func (s *Server) orgDiscussionsChoice(r *http.Request, org store.Organization) *
 	if !s.authz.Can(ctx, actor, authz.OrgSettings, authz.OrgRes(org.ID)) || s.orgWalled(ctx, org, actor) {
 		return nil
 	}
-	vm := &OrgDiscChoiceVM{Action: "/orgs/" + org.Slug + "/presentacion/discusiones"}
+	vm := &vbase.OrgDiscChoiceVM{Action: "/orgs/" + org.Slug + "/presentacion/discusiones"}
 	if row, err := s.q.GetOrgDiscussions(ctx, org.ID); err == nil {
 		vm.Current = row.ProjectID.String()
 	}
@@ -158,7 +134,7 @@ func (s *Server) orgDiscussionsChoice(r *http.Request, org store.Organization) *
 		if !p.DiscussionsOn {
 			title += " (discusiones apagadas)"
 		}
-		vm.Options = append(vm.Options, PinOption{ID: p.ID.String(), Title: title})
+		vm.Options = append(vm.Options, vbase.PinOption{ID: p.ID.String(), Title: title})
 	}
 	return vm
 }

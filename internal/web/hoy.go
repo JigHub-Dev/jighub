@@ -19,6 +19,8 @@ import (
 	"jighub/internal/parte"
 	"jighub/internal/porrevisar"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 // «Hoy» (/hoy): qué hicieron tus agentes en las últimas 24 horas, qué se revirtió y qué te espera; y su correo, diario o
@@ -35,24 +37,6 @@ func init() {
 		g.HandleFunc("GET /hoy", s.needUser(s.todayPage))
 		g.HandleFunc("POST /hoy/correo", s.needUser(s.todayEmail))
 	})
-}
-
-// TodayVM es el dato de la página «Hoy».
-type TodayVM struct {
-	Page
-	S     hoy.Summary
-	Every string // cada cuánto llega el correo (notify.EveryNever…)
-	Mail  bool   // la instalación envía correo
-	// A qué hora y en qué zona, y de qué proyectos: ninguno marcado son todos.
-	Hour    int
-	Zone    string
-	Choices []TodayChoice
-}
-
-// TodayChoice es un proyecto del que se puede pedir el correo.
-type TodayChoice struct {
-	ID, Name string
-	On       bool
 }
 
 // todaySummary es el resumen de u con lo que puede ver ahora. inMail: solo lo que un correo puede nombrar, lo de proyectos.
@@ -88,13 +72,13 @@ func (s *Server) todayAccess(ctx context.Context, u store.User, window time.Dura
 
 func (s *Server) todayPage(w http.ResponseWriter, r *http.Request, u store.User) {
 	ctx := r.Context()
-	vm := TodayVM{Page: s.pageFor(w, r, u, "Hoy", "hoy", Crumb{Label: "Hoy"})}
+	vm := vrevision.TodayVM{Page: s.pageFor(w, r, u, "Hoy", "hoy", vbase.Crumb{Label: "Hoy"})}
 	var err error
 	if vm.S, err = s.todaySummary(ctx, u, time.Now(), hoy.Window, false); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos armar tu resumen", err.Error())
 		return
 	}
-	vm.Mail = s.vivo.mail
+	vm.Mail = s.vivo.Mail
 	every, sched, err := notify.DaySettings(ctx, s.q, u.ID)
 	if err != nil {
 		slog.WarnContext(ctx, "resumen del día: preferencias", "error", err)
@@ -103,14 +87,14 @@ func (s *Server) todayPage(w http.ResponseWriter, r *http.Request, u store.User)
 	if vm.Mail {
 		vm.Choices = s.todayChoices(ctx, u, sched.Projects)
 	}
-	s.render(w, r, http.StatusOK, todayView(vm))
+	s.render(w, r, http.StatusOK, vrevision.TodayView(vm))
 }
 
 // todayChoices son los proyectos de los que u es miembro, con los ya elegidos marcados.
-func (s *Server) todayChoices(ctx context.Context, u store.User, chosen []uuid.UUID) []TodayChoice {
+func (s *Server) todayChoices(ctx context.Context, u store.User, chosen []uuid.UUID) []vrevision.TodayChoice {
 	projects, _ := s.visibleProjects(ctx, &u)
 	orgs := map[uuid.UUID]string{}
-	var out []TodayChoice
+	var out []vrevision.TodayChoice
 	for _, p := range projects {
 		on := slices.Contains(chosen, p.ID)
 		if len(out) >= dayChoicesLimit && !on || !s.isMember(ctx, p, &u) {
@@ -124,16 +108,16 @@ func (s *Server) todayChoices(ctx context.Context, u store.User, chosen []uuid.U
 			}
 			slug, orgs[p.OrgID] = org.Slug, org.Slug
 		}
-		out = append(out, TodayChoice{ID: p.ID.String(), Name: slug + "/" + p.Slug, On: on})
+		out = append(out, vrevision.TodayChoice{ID: p.ID.String(), Name: slug + "/" + p.Slug, On: on})
 	}
-	slices.SortFunc(out, func(a, b TodayChoice) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(out, func(a, b vrevision.TodayChoice) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }
 
 func (s *Server) todayEmail(w http.ResponseWriter, r *http.Request, u store.User) {
 	ctx := r.Context()
 	every := r.PostFormValue("frecuencia")
-	if every != notify.EveryNever && !s.vivo.mail {
+	if every != notify.EveryNever && !s.vivo.Mail {
 		s.finish(w, r, "/hoy", errString("Este servidor no envía correo."), "")
 		return
 	}
@@ -170,7 +154,7 @@ func (s *Server) todayEmail(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	// Check va aparte para decirle qué está mal: finish daría su error por un fallo nuestro.
 	if err := sched.Check(); err != nil {
-		s.finish(w, r, "/hoy", errString(capitalize(err.Error())+"."), "")
+		s.finish(w, r, "/hoy", errString(vbase.Capitalize(err.Error())+"."), "")
 		return
 	}
 	if err := notify.SetDaySchedule(ctx, s.q, u.ID, sched); err != nil {

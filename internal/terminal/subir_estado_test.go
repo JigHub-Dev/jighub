@@ -126,7 +126,7 @@ func (j *jighubDePrueba) jig(_ context.Context, _ string, a ...string) ([]byte, 
 			rama = a[i+1]
 		}
 		return j.recibir(a[slices.Index(a, "upload")+1], rama)
-	case slices.Contains(a, "projects") && j.subidas == 0: // cuenta recién hecha: no impide la primera subida
+	case slices.Contains(a, proyectoSonda) && j.subidas == 0: // cuenta recién hecha: no impide la primera subida
 		return []byte(sinProyectos), errors.New("exit 3")
 	case slices.Contains(a, "log"):
 		return []byte(`{"ok":true,"result":{"records":[{"tx":9,"origin_commit":"` + j.origen + `"}]}}`), nil

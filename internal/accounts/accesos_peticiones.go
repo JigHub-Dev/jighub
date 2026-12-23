@@ -52,10 +52,15 @@ func (s *Service) RequestProjectAccess(ctx context.Context, c Caller, p store.Pr
 	if err != nil {
 		return err
 	}
-	if have.AtLeast(role) {
-		return conflict("Ya tienes ese rol o uno mayor en este proyecto.")
-	}
 	me := c.Actor.ID
+	if have.AtLeast(role) {
+		// Lo que ya se tiene solo se vuelve a pedir para renovarlo, cuando está por caducar (accesos_renovar.go).
+		if renew, _, ok, err := s.RenewableAccess(ctx, p, me); err != nil {
+			return err
+		} else if !ok || renew != role {
+			return conflict("Ya tienes ese rol o uno mayor en este proyecto. La renovación se pide cuando a tu acceso le faltan menos de 30 días.")
+		}
+	}
 	err = s.txIn(ctx, &p.OrgID, func(ctx context.Context, q *store.Queries) error {
 		blocked, err := q.IsBlockedInProject(ctx, store.IsBlockedInProjectParams{ProjectID: p.ID, Roots: []uuid.UUID{me}})
 		if err != nil {
@@ -181,6 +186,19 @@ func (s *Service) ApproveAccessRequest(ctx context.Context, c Caller, p store.Pr
 	}
 	if role == authz.RoleOwner {
 		return u, invalid("Aceptar una petición no nombra dueños: hazlo en Acceso.")
+	}
+	// Renovar solo cambia la fecha: el rol propio que acompañe al acceso se queda.
+	if string(role) == req.Role {
+		held, dated, err := s.datedRole(ctx, p, u.ID)
+		if err != nil {
+			return u, err
+		}
+		if dated && held.Role == req.Role {
+			if until == nil || !until.After(held.ExpiresAt.Time) {
+				return u, invalid("Es una renovación: pon una fecha posterior a la que tiene. Para quitar la fecha, hazlo en Acceso.")
+			}
+			return u, s.SetProjectRoleExpiry(ctx, c, p, held.ID, until)
+		}
 	}
 	return u, s.SetProjectUserRoleUntil(ctx, c, p, u.Handle, role, until)
 }

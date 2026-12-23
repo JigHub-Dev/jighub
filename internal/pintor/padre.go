@@ -27,6 +27,9 @@ const (
 	anonCPU   = time.Second      // procesador de una pintada con fórmulas pedida sin sesión
 	visitKept = time.Minute      // cuánto se recuerda que las fórmulas de un texto no le caben a una visita sin sesión
 
+	anonPaint  = 10 * time.Second // lo que una visita sin sesión ocupa los pintores en cada anonWindow; lo ya pintado no cuenta
+	anonWindow = time.Minute
+
 	exitRuntime = 2 // con este sale Go sin pila o sin memoria
 )
 
@@ -54,6 +57,7 @@ type Pool struct {
 	wall  time.Duration
 	cpu   time.Duration // procesador que puede gastar una pintada
 	now   func() time.Time
+	anons *tope.Allowance // rato de pintor de cada visitante sin sesión
 
 	mu    sync.Mutex
 	items map[[32]byte]*list.Element
@@ -92,6 +96,7 @@ func StartFor(limit int64, path string, args ...string) *Pool {
 
 func start(n int, cpu time.Duration, path string, args ...string) *Pool {
 	p := &Pool{path: path, args: args, gate: tope.New(n, perHead, wait), math: tope.AccountsFirst(n-1, perHead, wait), slots: make(chan *worker, n), wall: wall, cpu: cpu, now: time.Now, items: map[[32]byte]*list.Element{}, order: list.New()}
+	p.anons = tope.NewAllowance(anonPaint, anonWindow, func() time.Time { return p.now() })
 	for range n {
 		w, err := p.spawn()
 		if err != nil {
@@ -250,6 +255,10 @@ func (p *Pool) once(ctx context.Context, req request) ([]byte, error) {
 	if cut() {
 		return nil, errCut
 	}
+	// Gastado lo suyo, como sin hueco: no se recuerda, y lo ya pintado se le sigue sirviendo arriba.
+	if p.anons.Spent(ctx) {
+		return nil, ErrBusy
+	}
 	release, ok := p.turn(ctx, math)
 	if !ok {
 		return nil, ErrBusy
@@ -263,6 +272,11 @@ func (p *Pool) once(ctx context.Context, req request) ([]byte, error) {
 	if cut() {
 		return nil, errCut
 	}
+	if p.anons.Spent(ctx) { // lo gastó otra petición suya mientras esta esperaba
+		return nil, ErrBusy
+	}
+	start := time.Now()
+	defer func() { p.anons.Charge(ctx, time.Since(start)) }() // antes de soltar el turno
 	for attempt := 0; ; attempt++ {
 		if w == nil {
 			var err error

@@ -10,7 +10,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -19,21 +18,11 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
-// OrgAboutVM son los campos del editor.
-type OrgAboutVM struct {
-	Name        string
-	Description string
-	Website     string
-	Links       [community.MaxProfileLinks]LinkSlot
-	ForMembers  string // texto en markdown que solo ven los miembros
-	Location    string // org_contacto.go de community
-	Email       string
-}
-
 // orgAboutForm arma los campos con la organización recién leída: el `org` de la petición puede ser el de antes de guardar.
-func (s *Server) orgAboutForm(ctx context.Context, orgID uuid.UUID) *OrgAboutVM {
+func (s *Server) orgAboutForm(ctx context.Context, orgID uuid.UUID) *vbase.OrgAboutVM {
 	org, err := s.q.GetOrg(ctx, orgID)
 	if err != nil {
 		return nil
@@ -50,17 +39,17 @@ func (s *Server) orgAboutForm(ctx context.Context, orgID uuid.UUID) *OrgAboutVM 
 	if err != nil {
 		return nil // lo mismo
 	}
-	vm := &OrgAboutVM{Name: org.Name, Description: org.Description, Website: org.Website, ForMembers: members, Location: contact.Location, Email: contact.Email}
+	vm := &vbase.OrgAboutVM{Name: org.Name, Description: org.Description, Website: org.Website, ForMembers: members, Location: contact.Location, Email: contact.Email}
 	for i, l := range links {
 		if i < len(vm.Links) {
-			vm.Links[i] = LinkSlot{Label: l.Label, URL: l.URL}
+			vm.Links[i] = vbase.LinkSlot{Label: l.Label, URL: l.URL}
 		}
 	}
 	return vm
 }
 
 // keepOrgAbout pone sobre el formulario lo enviado, para que un rechazo no devuelva lo guardado.
-func keepOrgAbout(vm *OrgAboutVM, f url.Values) {
+func keepOrgAbout(vm *vbase.OrgAboutVM, f url.Values) {
 	if vm == nil || !f.Has("descripcion") {
 		return
 	}
@@ -79,7 +68,7 @@ func keepOrgAbout(vm *OrgAboutVM, f url.Values) {
 	}
 	labels, urls := f["enlace_etiqueta"], f["enlace_url"]
 	for i := range vm.Links {
-		vm.Links[i] = LinkSlot{}
+		vm.Links[i] = vbase.LinkSlot{}
 		if i < len(labels) {
 			vm.Links[i].Label = labels[i]
 		}
@@ -169,32 +158,20 @@ func (s *Server) orgAboutParse(r *http.Request, org store.Organization) (func(co
 	}, nil
 }
 
-// OrgSearchVM es la búsqueda entre los proyectos de la página: `buscar` y `orden` en la dirección.
-type OrgSearchVM struct {
-	On    bool // se ofrece: hay bastantes proyectos o ya se está buscando
-	Query string
-	Order string // "" (el de siempre) | nombre | estrellas | actividad
-}
-
 // orgSearchFrom es a partir de cuántos proyectos se ofrece buscar: con menos se ven todos de un vistazo.
 const orgSearchFrom = 7
 
-func orgOrderOptions() []AuditOption {
-	return []AuditOption{{Value: "", Label: "Habitual"}, {Value: "nombre", Label: "Por nombre"},
-		{Value: "estrellas", Label: "Más estrellas"}, {Value: "actividad", Label: "Más lands en 14 días"}}
-}
-
 // searchOrgCards filtra y ordena las tarjetas que quien mira ya ve: no añade ninguna.
-func searchOrgCards(cards []CardVM, q url.Values) ([]CardVM, OrgSearchVM) {
-	vm := OrgSearchVM{Query: strings.TrimSpace(q.Get("buscar")), Order: q.Get("orden")}
-	if !slices.ContainsFunc(orgOrderOptions(), func(o AuditOption) bool { return o.Value == vm.Order }) {
+func searchOrgCards(cards []vbase.CardVM, q url.Values) ([]vbase.CardVM, vbase.OrgSearchVM) {
+	vm := vbase.OrgSearchVM{Query: strings.TrimSpace(q.Get("buscar")), Order: q.Get("orden")}
+	if !slices.ContainsFunc(vbase.OrgOrderOptions(), func(o vbase.AuditOption) bool { return o.Value == vm.Order }) {
 		vm.Order = ""
 	}
 	vm.On = len(cards) >= orgSearchFrom || vm.Query != "" || vm.Order != ""
-	name := func(c CardVM) string { return strings.ToLower(c.Href[strings.LastIndex(c.Href, "/")+1:]) }
+	name := func(c vbase.CardVM) string { return strings.ToLower(c.Href[strings.LastIndex(c.Href, "/")+1:]) }
 	out := cards
 	if want := strings.ToLower(vm.Query); want != "" {
-		out = []CardVM{}
+		out = []vbase.CardVM{}
 		for _, c := range cards {
 			// Sin la organización del título: buscar su nombre los devolvería todos.
 			if strings.Contains(name(c)+"\n"+strings.ToLower(c.Description)+"\n"+strings.ToLower(strings.Join(c.Topics, " ")), want) {
@@ -217,17 +194,11 @@ func searchOrgCards(cards []CardVM, q url.Values) ([]CardVM, OrgSearchVM) {
 	return out, vm
 }
 
-// OrgReleaseVM es una versión publicada en uno de sus proyectos.
-type OrgReleaseVM struct {
-	Project, Href, Tag, Title string
-	At                        time.Time
-}
-
 // orgReleasesMax es cuántas versiones enseña la página.
 const orgReleasesMax = 5
 
 // orgReleases son las últimas versiones de las tarjetas que quien mira ya ve.
-func (s *Server) orgReleases(ctx context.Context, cards []community.Card) []OrgReleaseVM {
+func (s *Server) orgReleases(ctx context.Context, cards []community.Card) []vbase.OrgReleaseVM {
 	ids := make([]uuid.UUID, len(cards))
 	byID := make(map[uuid.UUID]community.Card, len(cards))
 	for i, c := range cards {
@@ -237,10 +208,10 @@ func (s *Server) orgReleases(ctx context.Context, cards []community.Card) []OrgR
 	if err != nil {
 		return nil // la sección sobra antes que la página
 	}
-	var out []OrgReleaseVM
+	var out []vbase.OrgReleaseVM
 	for _, v := range rows {
 		c := byID[v.ProjectID]
-		out = append(out, OrgReleaseVM{Project: c.Project.Slug, Href: c.Base() + "/versiones/" + v.Tag, Tag: v.Tag, Title: v.Title, At: v.At})
+		out = append(out, vbase.OrgReleaseVM{Project: c.Project.Slug, Href: c.Base() + "/versiones/" + v.Tag, Tag: v.Tag, Title: v.Title, At: v.At})
 	}
 	return out
 }
@@ -258,15 +229,8 @@ func (s *Server) orgMemberIntro(ctx context.Context, viewer *store.User, org sto
 	return html
 }
 
-// OrgListingVM es lo que ve un miembro sobre sí mismo junto a la lista: si sale y cómo cambiarlo.
-type OrgListingVM struct {
-	Action        string
-	Listed        bool
-	ProfileHidden bool // con el perfil oculto no sale en ningún caso
-}
-
 // orgListing es nil para quien no es miembro.
-func (s *Server) orgListing(ctx context.Context, viewer *store.User, org store.Organization) *OrgListingVM {
+func (s *Server) orgListing(ctx context.Context, viewer *store.User, org store.Organization) *vbase.OrgListingVM {
 	if viewer == nil {
 		return nil
 	}
@@ -274,7 +238,7 @@ func (s *Server) orgListing(ctx context.Context, viewer *store.User, org store.O
 	if err != nil || !member {
 		return nil
 	}
-	return &OrgListingVM{Action: "/orgs/" + org.Slug + "/mostrarme", Listed: listed, ProfileHidden: viewer.ProfileHidden}
+	return &vbase.OrgListingVM{Action: "/orgs/" + org.Slug + "/mostrarme", Listed: listed, ProfileHidden: viewer.ProfileHidden}
 }
 
 // orgListingSave pone o quita a quien lo pide de la página de su organización.
@@ -339,7 +303,7 @@ func (s *Server) orgReleasesAtom(w http.ResponseWriter, r *http.Request) {
 const orgTopicsMax = 8
 
 // orgTopics son los temas más repetidos en las tarjetas que quien mira ve; a igualdad, por orden alfabético.
-func orgTopics(cards []CardVM) []string {
+func orgTopics(cards []vbase.CardVM) []string {
 	n := map[string]int{}
 	for _, c := range cards {
 		for _, t := range c.Topics {

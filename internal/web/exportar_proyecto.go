@@ -20,6 +20,8 @@ import (
 	"jighub/internal/jobs"
 	"jighub/internal/projectexport"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
@@ -30,10 +32,10 @@ func init() {
 		p.HandleFunc("POST "+b, s.project(s.projectExportRequest))
 		p.HandleFunc("GET "+b+"/run/{id}", s.project(s.projectExportDownload))
 	})
-	auditLabels[audit.ProjectExportRequested] = "Pidió exportar el proyecto"
-	auditLabels[audit.ProjectExportReady] = "Se preparó una exportación del proyecto"
-	auditLabels[audit.ProjectExportFailed] = "No se preparó una exportación del proyecto"
-	auditLabels[audit.ProjectExportDownloaded] = "Descargó una exportación del proyecto"
+	vbase.AuditLabels[audit.ProjectExportRequested] = "Pidió exportar el proyecto"
+	vbase.AuditLabels[audit.ProjectExportReady] = "Se preparó una exportación del proyecto"
+	vbase.AuditLabels[audit.ProjectExportFailed] = "No se preparó una exportación del proyecto"
+	vbase.AuditLabels[audit.ProjectExportDownloaded] = "Descargó una exportación del proyecto"
 }
 
 // ProjectExports es el servicio de exportaciones de proyecto de este servidor (lo usan las páginas y la cola).
@@ -69,8 +71,8 @@ func (s *Server) exportCode(ctx context.Context, p store.Project, prefix string,
 		return 0, err
 	}
 	maxBytes, maxFiles, _ := s.descargas.topes()
-	big := &projectexport.Skipped{Why: fmt.Sprintf("pasa del tope de %d archivos o %s.", maxFiles, humanSize(maxBytes))}
-	walk := &descargaCaminante{jd: s.jd, project: p.JigdProject, tx: root.Tx, sem: make(chan struct{}, descargaListaPar), maxFiles: int64(maxFiles), maxBytes: maxBytes}
+	big := &projectexport.Skipped{Why: fmt.Sprintf("pasa del tope de %d archivos o %s.", maxFiles, vbase.HumanSize(maxBytes))}
+	walk := &descargaCaminante{jd: s.jd, ProjectV: p.JigdProject, tx: root.Tx, sem: make(chan struct{}, descargaListaPar), maxFiles: int64(maxFiles), maxBytes: maxBytes}
 	items, err := walk.recorre(ctx, "", "", root.Entries)
 	var tooBig *errDescargaGrande
 	if errors.As(err, &tooBig) {
@@ -125,7 +127,7 @@ func (s *Server) exportHistory(ctx context.Context, p store.Project, path string
 	}
 	switch {
 	case errors.Is(err, jigd.ErrBundleTooLarge):
-		return 0, &projectexport.Skipped{Why: fmt.Sprintf("pasa de %s, lo más que cabe en este archivo.", humanSize(max))}
+		return 0, &projectexport.Skipped{Why: fmt.Sprintf("pasa de %s, lo más que cabe en este archivo.", vbase.HumanSize(max))}
 	case d.Reason == "private_paths":
 		return 0, &projectexport.Skipped{Why: "algún cambio llevó una ruta que jig.toml marca [export] private, y jig no deja salir esa historia así."}
 	case d.Reason == "private_content":
@@ -139,7 +141,7 @@ func (s *Server) exportHistory(ctx context.Context, p store.Project, path string
 }
 
 // projectExportGate es la puerta de las páginas: el dueño del proyecto, y una persona.
-func (s *Server) projectExportGate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) bool {
+func (s *Server) projectExportGate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) bool {
 	if u == nil {
 		s.toLogin(w, r)
 		return false
@@ -152,49 +154,20 @@ func (s *Server) projectExportGate(w http.ResponseWriter, r *http.Request, ref P
 	return true
 }
 
-// ProjectExportVM es la página de exportar el proyecto.
-type ProjectExportVM struct {
-	ProjectSettingsVM
-	Runs        []ProjectExportRow
-	HistoryGoes bool // jigd sabe entregar la historia (puede negarse al preparar el archivo)
-}
-
-// ProjectExportRow es una exportación pedida por quien mira.
-type ProjectExportRow struct {
-	ID      string
-	State   string
-	Error   string
-	Notes   []string // lo que se recortó
-	History bool     // se pidió con la historia del código
-	Bytes   int64
-	Asked   time.Time
-	Expires time.Time
-}
-
-// Pending dice si hay alguna preparándose: la página se vuelve a pedir mientras tanto.
-func (vm ProjectExportVM) Pending() bool {
-	for _, x := range vm.Runs {
-		if x.State == "queued" || x.State == "running" {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *Server) projectExportRows(ctx context.Context, p store.Project, u store.User) ([]ProjectExportRow, error) {
+func (s *Server) projectExportRows(ctx context.Context, p store.Project, u store.User) ([]vcuentas.ProjectExportRow, error) {
 	rows, err := s.q.ListProjectExports(ctx, store.ListProjectExportsParams{ProjectID: p.ID, RequestedBy: u.ID})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]ProjectExportRow, len(rows))
+	out := make([]vcuentas.ProjectExportRow, len(rows))
 	for i, x := range rows {
-		out[i] = ProjectExportRow{ID: x.ID.String(), State: projectexport.ShownState(x, time.Now()), Error: x.Error, Notes: x.Notes, History: x.WithHistory,
+		out[i] = vcuentas.ProjectExportRow{ID: x.ID.String(), State: projectexport.ShownState(x, time.Now()), Error: x.Error, Notes: x.Notes, History: x.WithHistory,
 			Bytes: x.Bytes, Asked: x.CreatedAt.Time, Expires: x.ExpiresAt.Time}
 	}
 	return out, nil
 }
 
-func (s *Server) projectExportPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projectExportPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.projectExportGate(w, r, ref, u) {
 		return
 	}
@@ -209,10 +182,10 @@ func (s *Server) projectExportPage(w http.ResponseWriter, r *http.Request, ref P
 	}
 	// Si no se puede preguntar, se anuncia: al preparar el archivo se dice si faltó.
 	takes, err := s.jd.AcceptsGitBundle(r.Context())
-	s.render(w, r, http.StatusOK, projectExportView(ProjectExportVM{ProjectSettingsVM: base, Runs: runs, HistoryGoes: err != nil || takes}))
+	s.render(w, r, http.StatusOK, vcuentas.ProjectExportView(vcuentas.ProjectExportVM{ProjectSettingsVM: base, Runs: runs, HistoryGoes: err != nil || takes}))
 }
 
-func (s *Server) projectExportStatus(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projectExportStatus(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.projectExportGate(w, r, ref, u) {
 		return
 	}
@@ -221,10 +194,10 @@ func (s *Server) projectExportStatus(w http.ResponseWriter, r *http.Request, ref
 		http.Error(w, "No pudimos leer las exportaciones.", http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, http.StatusOK, projectExportList(ProjectExportVM{ProjectSettingsVM: ProjectSettingsVM{Ref: ref}, Runs: runs}))
+	s.render(w, r, http.StatusOK, vcuentas.ProjectExportList(vcuentas.ProjectExportVM{ProjectSettingsVM: vbase.ProjectSettingsVM{Ref: ref}, Runs: runs}))
 }
 
-func (s *Server) projectExportRequest(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projectExportRequest(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	back := ref.Base() + "/ajustes/exportar"
 	if !s.projectExportGate(w, r, ref, u) {
 		return
@@ -244,7 +217,7 @@ func (s *Server) projectExportRequest(w http.ResponseWriter, r *http.Request, re
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
-func (s *Server) projectExportDownload(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projectExportDownload(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	back := ref.Base() + "/ajustes/exportar"
 	if !s.projectExportGate(w, r, ref, u) {
 		return

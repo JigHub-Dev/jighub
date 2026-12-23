@@ -5,6 +5,7 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Seguir o silenciar una propuesta desde su ficha. Pide project.read y cuenta.
@@ -20,7 +21,7 @@ func init() {
 }
 
 // propSubscription: el panel «Avisos». Campo: accion = seguir | silenciar | silenciar-todo.
-func (s *Server) propSubscription(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propSubscription(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return

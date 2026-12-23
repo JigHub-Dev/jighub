@@ -44,7 +44,9 @@ func ordenesDiscusiones() []orden {
 			ayuda: "Abre una discusión (una pregunta o una idea; para un fallo, «issue abrir»). --categoria es una de «discusion categorias»; mira\nantes «discusiones --buscar» por si ya se preguntó, y «discusion plantilla» por si la categoría pide un texto. --opciones son las de una encuesta y --cierra, opcional, su último\ndía para votar (AAAA-MM-DD, UTC). Con --varias, cada persona puede elegir más de una."},
 		{ruta: "discusion responder", args: "<org/proyecto> <número>", opts: optTexto + " [--hilo ID]", n: 2, valores: append([]string{"hilo"}, conTexto...), hacer: (*peticion).discusionResponder,
 			ayuda: "Responde en una discusión. Para enlazar líneas, escribe /org/proyecto/archivo/ruta#L3-L9: queda fijado al @N de ahora.\n--hilo es el id de un comentario sin ↳ en «discusion ver»."},
-		{ruta: "discusion comentario editar", args: "<org/proyecto> <número> <id>", opts: optTexto, n: 3, valores: conTexto, hacer: (*peticion).discusionComentarioEditar,
+		{ruta: "discusion comentario ver", args: "<org/proyecto> <número> <id>", n: 3, hacer: (*peticion).discusionComentarioVer,
+			ayuda: "El texto de un comentario y su marca, la que pide --visto en «discusion comentario editar»."},
+		{ruta: "discusion comentario editar", args: "<org/proyecto> <número> <id>", opts: "[--visto M] " + optTexto, n: 3, valores: append([]string{"visto"}, conTexto...), hacer: (*peticion).discusionComentarioEditar,
 			ayuda: "Cambia el texto de una respuesta tuya. El id lo enseña «discusion ver»."},
 		{ruta: "discusion editar", args: "<org/proyecto> <número>", opts: "--visto M [--titulo T] [" + optTexto + "]", n: 2, valores: append([]string{"visto", "titulo"}, conTexto...), hacer: (*peticion).discusionEditar,
 			ayuda: "Cambia el título o el texto de una discusión tuya. --visto es la marca que enseña «discusion ver»."},
@@ -55,6 +57,7 @@ func ordenesDiscusiones() []orden {
 		ordenDiscusionDesfijar,
 		ordenDiscusionTrasladar,   // discusiones_trasladar.go
 		ordenDiscusionPlantilla,   // discusiones_plantilla.go
+		ordenDiscusionImportar,    // discusiones_importar.go
 		ordenDiscusionInactividad, // inactivas.go
 		{ruta: "discusion respuesta", args: "<org/proyecto> <número> <id>", n: 3, hacer: (*peticion).discusionRespuesta, ayuda: "Marca qué comentario responde tu pregunta (uno directo, no dentro de un hilo)."},
 		{ruta: "discusion quitar-respuesta", args: "<org/proyecto> <número>", n: 2, hacer: (*peticion).discusionQuitarRespuesta, ayuda: "Quita la respuesta marcada."},
@@ -354,20 +357,20 @@ func (p *peticion) discusionResponder() error {
 	})
 }
 
+func (p *peticion) discusionComentarioVer() error {
+	ruta, err := p.discusionRuta()
+	if err != nil {
+		return err
+	}
+	return p.verComentario(ruta)
+}
+
 func (p *peticion) discusionComentarioEditar() error {
 	ruta, err := p.discusionRuta()
 	if err != nil {
 		return err
 	}
-	id, err := p.idArg(2)
-	if err != nil {
-		return err
-	}
-	texto, err := p.texto("texto", true)
-	if err != nil {
-		return err
-	}
-	return hecho(p, http.MethodPatch, ruta+"/comments/"+id, nil, map[string]string{"body": texto}, func(struct{}) { p.di("Comentario guardado.") })
+	return p.editarComentario(ruta, "discusion comentario ver")
 }
 
 // discusionCambio manda un PATCH de la discusión y dice cómo quedó.

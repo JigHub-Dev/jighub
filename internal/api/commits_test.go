@@ -171,6 +171,11 @@ func TestCommitsAPIIdempotency(t *testing.T) {
 	if len(sent) != 1 {
 		t.Fatalf("debía entrar una vez: %v", sent)
 	}
+	f.restart() // tampoco después de un reinicio
+	f.a.SetTools(api.Tools{JD: commitJig(t, &sent)})
+	if code, again := f.commit(tok, "envio-1", body); code != 201 || again != first || len(sent) != 1 {
+		t.Fatalf("tras reiniciar: %d %s %v", code, again, sent)
+	}
 	if code, o := f.commit(tok, "envio-1", `{"base_tx":5,"motive":"otra","files":[{"path":"b.txt","content":"b"}]}`); code != 422 || !strings.Contains(o, "idempotency_key_reused") {
 		t.Fatalf("otra cosa con la misma clave: %d %s", code, o)
 	}

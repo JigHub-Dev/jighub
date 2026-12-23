@@ -16,9 +16,11 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/gitsandbox"
 	"jighub/internal/jigd"
 	"jighub/internal/motivo"
+	"jighub/internal/notify"
 	"jighub/internal/store"
 )
 
@@ -83,6 +85,7 @@ const (
 type PushMirrorRequest struct {
 	Project            store.Project
 	URL, Branch, Token string
+	AllowSecrets       []string // rutas confirmadas en el aviso de claves (claves.Stop)
 }
 
 // PushMirrorsHere dice si en esta instalación se puede enviar: el interruptor (JIGHUB_GIT_PUSH_MIRROR), un git utilizable y un jigd
@@ -223,6 +226,11 @@ func (s *Service) EnablePushMirror(ctx context.Context, c accounts.Caller, in Pu
 	if s.EnqueuePushMirror == nil {
 		return none, errors.New("la cola de trabajos no está conectada")
 	}
+	// Lo que se envía ya no se puede recoger: antes se mira la historia.
+	confirmed, err := s.reviewPush(ctx, p, in.AllowSecrets)
+	if err != nil {
+		return none, err
+	}
 	id := uuid.New()
 	var sealed []byte
 	if token != "" {
@@ -285,7 +293,9 @@ func (s *Service) EnablePushMirror(ctx context.Context, c accounts.Caller, in Pu
 	if err != nil {
 		return none, err
 	}
-	if err := s.mirrorAudit(ctx, q, &c, p, ActPushEnabled, map[string]any{"destino": Remote(u), "rama": branch, "con_token": token != "", "con_llave": bySSH}); err != nil {
+	detail := map[string]any{"destino": Remote(u), "rama": branch, "con_token": token != "", "con_llave": bySSH}
+	confirmed.Audit(detail)
+	if err := s.mirrorAudit(ctx, q, &c, p, ActPushEnabled, detail); err != nil {
 		return none, err
 	}
 	if status == MirrorActive {
@@ -300,8 +310,17 @@ func (s *Service) EnablePushMirror(ctx context.Context, c accounts.Caller, in Pu
 	return m, nil
 }
 
-// RetryPushMirror envía ya, también lo que estaba pausado. `token`, si no está vacío, reemplaza al guardado.
-func (s *Service) RetryPushMirror(ctx context.Context, c accounts.Caller, p store.Project, token string) error {
+// reviewPush mira la historia antes de que el envío la saque de aquí (claves.Service.Review).
+func (s *Service) reviewPush(ctx context.Context, p store.Project, allow []string) (*claves.Stop, error) {
+	if s.Secrets == nil {
+		return nil, nil
+	}
+	return s.Secrets.ReviewMirror(ctx, p, allow)
+}
+
+// RetryPushMirror envía ya, también lo que estaba pausado. `token`, si no está vacío, reemplaza al guardado. allow son las rutas
+// confirmadas en el aviso de claves, que sale al volver a encender un envío parado.
+func (s *Service) RetryPushMirror(ctx context.Context, c accounts.Caller, p store.Project, token string, allow ...string) error {
 	if err := s.PushMirrorsHere(ctx); err != nil {
 		return err
 	}
@@ -342,6 +361,12 @@ func (s *Service) RetryPushMirror(ctx context.Context, c accounts.Caller, p stor
 			return err
 		}
 	}
+	var confirmed *claves.Stop
+	if m.Status == MirrorPaused {
+		if confirmed, err = s.reviewPush(ctx, p, allow); err != nil {
+			return err
+		}
+	}
 	by := c.Actor.ID
 	keep, back, err := s.spendDaily(ctx, by)
 	if err != nil {
@@ -360,7 +385,9 @@ func (s *Service) RetryPushMirror(ctx context.Context, c accounts.Caller, p stor
 	if _, err := q.RetryPushMirror(ctx, store.RetryPushMirrorParams{ID: m.ID, TokenSealed: sealed, CreatedBy: &by}); err != nil {
 		return err
 	}
-	if err := s.mirrorAudit(ctx, q, &c, p, ActPushRetried, map[string]any{"destino": m.Url, "token_nuevo": token != ""}); err != nil {
+	detail := map[string]any{"destino": m.Url, "token_nuevo": token != ""}
+	confirmed.Audit(detail)
+	if err := s.mirrorAudit(ctx, q, &c, p, ActPushRetried, detail); err != nil {
 		return err
 	}
 	if err := s.EnqueuePushMirror(ctx, tx, m.ID); err != nil {
@@ -520,7 +547,10 @@ func (s *Service) RunPushMirror(ctx context.Context, id uuid.UUID, manual bool) 
 			return err
 		}
 		settled = true
-		s.tellPush(ctx, m, "Se pausó el envío a un repositorio de un proyecto tuyo", msg)
+		s.tellPush(ctx, m, project, "Se pausó el envío a un repositorio", msg)
+		if s.OnPushPaused != nil {
+			s.OnPushPaused(ctx, project, reason)
+		}
 		s.pushAudit(ctx, project, ActPushPaused, map[string]any{"motivo": reason, "destino": m.Url})
 		return nil
 	}
@@ -538,7 +568,7 @@ func (s *Service) RunPushMirror(ctx context.Context, id uuid.UUID, manual bool) 
 	}
 	info, err := s.JD.ProjectInfo(ctx, project.JigdProject)
 	if err != nil && !jigd.IsNotFound(err) { // sin saber cuál es, no se envía
-		return s.pushFailed(ctx, m, pushJigd(err), &settled)
+		return s.pushFailed(ctx, m, project, pushJigd(err), &settled)
 	}
 	if err == nil && !accounts.SameJigPrint(project, accounts.JigPrint{ID: info.ProjectID, CreatedMs: info.CreatedUnixMs}) {
 		return pause(ctx, PauseLink, "En jig ese nombre es ahora otro proyecto: no se envió nada.")
@@ -571,11 +601,11 @@ func (s *Service) RunPushMirror(ctx context.Context, id uuid.UUID, manual bool) 
 	case errors.As(err, &f) && f.Permanent:
 		return pause(wctx, f.Code, motivo.Limpio(f.Msg))
 	}
-	return s.pushFailed(wctx, m, err, &settled)
+	return s.pushFailed(wctx, m, project, err, &settled)
 }
 
 // pushFailed anota un fallo pasajero; el reloj lo vuelve a intentar cada vez más tarde.
-func (s *Service) pushFailed(ctx context.Context, m store.ProjectPushMirror, err error, settled *bool) error {
+func (s *Service) pushFailed(ctx context.Context, m store.ProjectPushMirror, p store.Project, err error, settled *bool) error {
 	const failed = "No se pudo enviar. Se vuelve a probar solo."
 	var f *Failure
 	var msg string
@@ -594,7 +624,7 @@ func (s *Service) pushFailed(ctx context.Context, m store.ProjectPushMirror, err
 	}
 	*settled = true
 	if row.Failures == pushNotifyStreak {
-		s.tellPush(ctx, m, "Falla el envío a un repositorio de un proyecto tuyo", msg)
+		s.tellPush(ctx, m, p, "Falla el envío a un repositorio", msg)
 	}
 	return nil
 }
@@ -651,14 +681,21 @@ func classifyPush(out string, u *url.URL) *Failure {
 	return &Failure{Code: CodeGit, Msg: oculto("git no pudo enviar al destino. Revisa la dirección y la rama.", lastLine(out))}
 }
 
-// tellPush deja un aviso en la bandeja de quien configuró el envío.
-func (s *Service) tellPush(ctx context.Context, m store.ProjectPushMirror, title, why string) {
-	if m.CreatedBy == nil {
-		return
+// tellPush deja un aviso en la bandeja de quien puede arreglar el envío (notify.IntegrationOwners).
+func (s *Service) tellPush(ctx context.Context, m store.ProjectPushMirror, p store.Project, title, why string) {
+	href := "/avisos"
+	if org, err := s.Q.OrgByID(ctx, p.OrgID); err == nil {
+		href = "/" + org.Slug + "/" + p.Slug + "/ajustes/envio"
 	}
-	if _, err := s.Q.InsertNotification(ctx, store.InsertNotificationParams{UserID: *m.CreatedBy, ProjectID: &m.ProjectID, Kind: "espejo-fallido", Urgency: "inmediata",
-		Subject: "envio:" + m.ID.String(), Title: title, Body: why, Href: "/avisos", Detail: []byte("{}")}); err != nil {
-		slog.Warn("envío: no se pudo avisar", "envío", m.ID, "error", err)
+	to, err := notify.IntegrationOwners(ctx, s.Q, s.Authz, p.OrgID, &p, m.CreatedBy)
+	if err != nil {
+		slog.Warn("envío: no se pudo saber a quién avisar", "envío", m.ID, "error", err)
+	}
+	for _, user := range to {
+		if _, err := s.Q.InsertNotification(ctx, store.InsertNotificationParams{UserID: user, ProjectID: &m.ProjectID, Kind: "espejo-fallido", Urgency: "inmediata",
+			Subject: "envio:" + m.ID.String(), Title: title + " de " + p.Slug, Body: why, Href: href, Detail: []byte("{}")}); err != nil {
+			slog.Warn("envío: no se pudo avisar", "envío", m.ID, "error", err)
+		}
 	}
 }
 

@@ -35,6 +35,14 @@ Si el proveedor de identidad llena un equipo o uno de sus subequipos (por SCIM o
 
 Si eres miembro de la organización y no estás en un equipo, su ficha tiene **Pedir entrar**. Contesta quien administra los equipos o un mantenedor de ese equipo. Para aceptarte tiene que tener ya, en cada proyecto al que el equipo llega, al menos el rol que da; quien administra los equipos puede rechazar aunque no lo tenga. Te avisamos con la respuesta. Mientras no la haya puedes **Anular la petición**.
 
+Una dueña puede **hacer externo** a un miembro desde Miembros, sin sacarlo de sus proyectos: deja de ser de la organización y conserva en cada proyecto el rol que tenía dado, suyo o por sus equipos (los roles propios que le llegaban por un equipo quedan en su rol base). Pierde los equipos, el rol de la organización, sus tokens y autorizaciones de aquí y lo de sus agentes, igual que al quitarlo. No vale para dueñas, agentes, uno mismo ni quien gestiona el directorio, y se hace solo en la web con tu sesión.
+
+Si quitas a alguien, durante 90 días una dueña puede **devolverle el acceso que tenía** desde Miembros, **Quitados hace poco**: el rol, sus equipos (y si los mantenía) y los accesos a proyectos sin caducidad. No vuelven sus tokens, sus agentes, los roles propios ni los accesos con fecha; lo que ya no existe o ahora llena el proveedor de identidad se salta. En la nube le llega una invitación y lo recupera al aceptarla. Quien se va por su cuenta no sale en la lista. Solo en la web, con tu sesión.
+
+Para irte de un equipo en el que estás, **Salir del equipo** en su ficha, o `jh equipo salir organización equipo` (con el permiso de salir de organizaciones marcado al aprobar `jh`). Dejas de tener lo que daba y para volver hay que pedirlo. Lo hace cada persona con su sesión; de un equipo que llena el proveedor de identidad no se sale a mano.
+
+Te avisamos también si otra persona te suma a un equipo, te quita de él o te saca de la organización, lo haga por la web, la API o `jh`; queda en tu [registro de seguridad](/ayuda/registro-de-seguridad). Si al salir perdiste algún token, máquina o autorización, el aviso es el de seguridad.
+
 - Hay como mucho una petición sin contestar por equipo, cinco sin contestar en la organización y diez al día.
 - A un equipo que llena el proveedor de identidad (SCIM) no se pide: el alta se hace en el directorio.
 
@@ -75,6 +83,14 @@ Dar acceso, cambiar la visibilidad, borrar, gestionar miembros, equipos, agentes
 Si puedes ver un proyecto y necesitas más, **Pedir acceso** (en la portada, o en `/{organización}/{proyecto}/pedir-acceso`): eliges lector, contribuidor o mantenedor y puedes dejar una nota. Lo pide una persona para sí; un agente no. Un proyecto que no ves no se puede pedir. Sin navegador: `jh proyecto pedir-acceso <org/proyecto> <rol>`, `jh proyecto pedir-acceso-retirar`, la herramienta MCP `manage_access_request` o `POST /api/v1/projects/{org}/{proyecto}/access-requests`.
 
 Contesta **quien es dueño del proyecto**, en la web: al aceptar elige el rol (el pedido, si no cambia nada) y, si quiere, la fecha en que caduca. Quien mantiene ve la lista (`jh proyecto peticiones-de-acceso`). Una petición sin contestar vale 30 días. Caben 5 pendientes y 10 al día por persona y organización.
+
+**Renovar un acceso que caduca.** Cuando a tu acceso con fecha le faltan menos de 30 días, en la misma página (o con `jh proyecto pedir-acceso` y el rol que ya tienes) pides que te lo renueven. Aceptarlo solo alarga la fecha; el rol y lo que lo acompaña se quedan. Siete días antes de caducar avisamos a quien tiene el acceso y a quien puso la fecha.
+
+## Pedir entrar en una organización
+
+Si ves una organización y no eres de ella, **Pedir entrar** (en su página, o en `/orgs/{organización}/pedir-entrar`), con una nota si quieres. Lo pide una persona para sí; un agente no. Una organización que no ves no se distingue de una que no existe. Sin navegador: `jh organizacion pedir-entrar <organización>`, `jh organizacion pedir-entrar-retirar`, la herramienta MCP `manage_access_request` con `org` o `POST /api/v1/orgs/{org}/access-requests`.
+
+Contesta **un dueño**, en la web, y al aceptar elige el rol (lector, contribuidor o mantenedor). Los dueños ven la lista también con `jh organizacion peticiones-de-entrada`. Una petición sin contestar vale 30 días. Caben 5 pendientes y 10 al día por persona.
 
 ## Salir de un proyecto
 

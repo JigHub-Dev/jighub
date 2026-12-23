@@ -13,6 +13,8 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/citrust"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Identidad de CI (docs/CUENTAS-Y-PERMISOS.md, «Identidad de CI»): políticas de confianza que dejan a un trabajo de CI cambiar su
@@ -44,7 +46,7 @@ func init() {
 		audit.CITrustTested:    "Probó las políticas de identidad de CI con un token de muestra",
 		audit.CIExchange:       "Un trabajo de CI cambió su token OIDC por uno de jighub",
 	} {
-		auditLabels[k] = v
+		vbase.AuditLabels[k] = v
 	}
 }
 
@@ -55,88 +57,9 @@ func (s *Server) wireCI() {
 	}
 }
 
-// CIVM es el cuerpo de las dos pantallas de identidad de CI.
-type CIVM struct {
-	Base      string // dirección de la pantalla, sin barra final
-	Project   *store.Project
-	Org       store.Organization
-	Policies  []CIPolicyRow
-	Agents    []string
-	Events    []CIEventRow
-	Issuers   []citrust.Issuer
-	Perms     []CIPermOpt
-	Val       map[string]string // lo escrito en el formulario de alta si falló
-	ValPerms  map[string]bool
-	Test      *accounts.CITestResult
-	HubURL    string // dirección pública de esta instalación: la audiencia sugerida
-	Audience  string
-	TokenURL  string
-	DPoP      bool
-	GitHubYML string
-	GitLabYML string
-	TTLMax    int
-	HasOrgTab bool // quien mira es dueño de la organización: enlace a la pantalla de la organización
-	// AccessHref es Ajustes → Acceso del proyecto (donde se le da un rol al agente); vacío en la pantalla de la organización.
-	AccessHref string
-}
-
-// ciVal es lo escrito en el formulario o, si no hay nada, el valor por defecto.
-func ciVal(vm CIVM, key, def string) string {
-	if v, ok := vm.Val[key]; ok && v != "" {
-		return v
-	}
-	return def
-}
-
-// ciSecs dice si la opción de m minutos es la elegida: la escrita, o la máxima por defecto.
-func ciSecs(vm CIVM, m int) bool {
-	if v := vm.Val["segundos"]; v != "" {
-		return v == strconv.Itoa(m*60)
-	}
-	return m*60 == vm.TTLMax
-}
-
-// CIPolicyRow es una política de la lista.
-type CIPolicyRow struct {
-	ID        uuid.UUID
-	Name      string
-	Issuer    string
-	Kind      string
-	KindLabel string
-	Audience  string
-	Agent     string
-	Scope     string // «Todos los proyectos» o «proyecto»
-	ScopeHref string
-	Subjects  []string
-	Extra     []string
-	Perms     []string
-	TTL       int
-	Enabled   bool
-	Inherited bool
-	LastUsed  time.Time
-	Expires   time.Time
-	Stale     string // por qué no vale hasta confirmarla; vacío si vale
-}
-
-// CIPermOpt es un permiso que la política puede dar.
-type CIPermOpt struct {
-	Action  string
-	Label   string
-	Checked bool
-}
-
-// CIEventRow es un evento reciente.
-type CIEventRow struct {
-	At      time.Time
-	Label   string
-	Policy  string
-	Subject string
-	Denied  bool
-}
-
-func (s *Server) ciVM(r *http.Request, c accounts.Caller, t accounts.CITarget, base string) (CIVM, error) {
+func (s *Server) ciVM(r *http.Request, c accounts.Caller, t accounts.CITarget, base string) (vcodigo.CIVM, error) {
 	ctx := r.Context()
-	vm := CIVM{Base: base, Project: t.Project, Org: t.Org, Issuers: citrust.Known, Val: map[string]string{}, ValPerms: map[string]bool{},
+	vm := vcodigo.CIVM{Base: base, Project: t.Project, Org: t.Org, Issuers: citrust.Known, Val: map[string]string{}, ValPerms: map[string]bool{},
 		HubURL: strings.TrimRight(s.cfg.BaseURL, "/"), TokenURL: strings.TrimRight(s.cfg.BaseURL, "/") + "/oauth/token", DPoP: s.exch.RequireDPoP,
 		TTLMax: int(citrust.MaxTTL / time.Second)}
 	vm.Audience = vm.HubURL
@@ -148,7 +71,7 @@ func (s *Server) ciVM(r *http.Request, c accounts.Caller, t accounts.CITarget, b
 		return vm, err
 	}
 	for _, p := range pols {
-		row := CIPolicyRow{ID: p.ID, Name: p.Name, Issuer: p.Issuer, Kind: p.IssuerKind, KindLabel: ciKindLabel(p.IssuerKind), Audience: p.Audience, Agent: p.AgentHandle,
+		row := vcodigo.CIPolicyRow{ID: p.ID, Name: p.Name, Issuer: p.Issuer, Kind: p.IssuerKind, KindLabel: ciKindLabel(p.IssuerKind), Audience: p.Audience, Agent: p.AgentHandle,
 			Perms: p.Permissions, TTL: int(p.TtlSeconds), Enabled: p.Enabled, Inherited: p.Inherited, Scope: "Todos los proyectos de la organización"}
 		row.Subjects = p.Conditions["sub"]
 		_, extra := p.Conditions.Lines()
@@ -186,14 +109,14 @@ func (s *Server) ciVM(r *http.Request, c accounts.Caller, t accounts.CITarget, b
 		names[p.ID.String()] = p.Name
 	}
 	for _, e := range evs {
-		row := CIEventRow{At: e.At, Label: auditLabel(e.Action), Policy: e.Policy, Subject: e.Subject, Denied: e.Result == audit.Denied}
+		row := vcodigo.CIEventRow{At: e.At, Label: vbase.AuditLabel(e.Action), Policy: e.Policy, Subject: e.Subject, Denied: e.Result == audit.Denied}
 		if row.Policy == "" {
 			row.Policy = names[e.Resource]
 		}
 		vm.Events = append(vm.Events, row)
 	}
 	for _, a := range citrust.Offered {
-		vm.Perms = append(vm.Perms, CIPermOpt{Action: string(a), Label: authz.ActionLabel(a), Checked: a == authz.ProjectRead})
+		vm.Perms = append(vm.Perms, vcodigo.CIPermOpt{Action: string(a), Label: authz.ActionLabel(a), Checked: a == authz.ProjectRead})
 	}
 	project := ""
 	if t.Project != nil {
@@ -256,7 +179,7 @@ jobs:
 }
 
 // ciFormValues recuerda lo escrito para no perderlo si el alta falla.
-func ciFormValues(r *http.Request, vm *CIVM) {
+func ciFormValues(r *http.Request, vm *vcodigo.CIVM) {
 	for _, k := range []string{"nombre", "emisor", "emisor_url", "audiencia", "sub", "extra", "agente", "segundos"} {
 		vm.Val[k] = formVal(r, k)
 	}
@@ -286,7 +209,7 @@ type ciShared struct {
 	target accounts.CITarget
 	base   string
 	caller accounts.Caller
-	render func(vm CIVM, flashKind, flash string, status int)
+	render func(vm vcodigo.CIVM, flashKind, flash string, status int)
 	w      http.ResponseWriter
 	r      *http.Request
 }
@@ -373,48 +296,48 @@ func (s *Server) ciDelete(sh ciShared) {
 
 // ---- proyecto ----
 
-func (s *Server) ciProject(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (ciShared, ProjectSettingsVM, bool) {
+func (s *Server) ciProject(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (ciShared, vbase.ProjectSettingsVM, bool) {
 	ps, c, ok := s.settingsBase(w, r, ref, u, "ci", "Identidad de CI")
 	if !ok {
 		return ciShared{}, ps, false
 	}
 	base := ref.Base() + "/ajustes/ci"
 	sh := ciShared{target: accounts.CITarget{Org: ref.Org, Project: &ref.Project}, base: base, caller: c, w: w, r: r}
-	sh.render = func(vm CIVM, kind, flash string, status int) {
+	sh.render = func(vm vcodigo.CIVM, kind, flash string, status int) {
 		vm.HasOrgTab = s.authz.Can(r.Context(), c.Actor, authz.OrgSettings, authz.OrgRes(ref.Org.ID))
 		if flash != "" {
 			ps.FlashKind, ps.Flash = kind, flash
 		}
-		s.render(w, r, status, ciProjectView(ciProjectVM{PS: ps, CI: vm}))
+		s.render(w, r, status, vcodigo.CiProjectView(vcodigo.CiProjectVM{PS: ps, CI: vm}))
 	}
 	return sh, ps, true
 }
 
-func (s *Server) ciProjectPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) ciProjectPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if sh, _, ok := s.ciProject(w, r, ref, u); ok {
 		s.ciGet(sh)
 	}
 }
 
-func (s *Server) ciProjectCreate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) ciProjectCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if sh, _, ok := s.ciProject(w, r, ref, u); ok {
 		s.ciCreate(sh)
 	}
 }
 
-func (s *Server) ciProjectTest(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) ciProjectTest(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if sh, _, ok := s.ciProject(w, r, ref, u); ok {
 		s.ciTest(sh)
 	}
 }
 
-func (s *Server) ciProjectState(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) ciProjectState(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if sh, _, ok := s.ciProject(w, r, ref, u); ok {
 		s.ciState(sh)
 	}
 }
 
-func (s *Server) ciProjectDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) ciProjectDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if sh, _, ok := s.ciProject(w, r, ref, u); ok {
 		s.ciDelete(sh)
 	}
@@ -432,7 +355,7 @@ func (s *Server) ciConfirm(sh ciShared) {
 	s.finish(sh.w, sh.r, sh.base, s.accounts.ConfirmCITrust(sh.r.Context(), sh.caller, sh.target, id), "Política confirmada: ahora respondes tú por ella, durante 90 días.")
 }
 
-func (s *Server) ciProjectConfirm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) ciProjectConfirm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if sh, _, ok := s.ciProject(w, r, ref, u); ok {
 		s.ciConfirm(sh)
 	}
@@ -453,14 +376,14 @@ func (s *Server) ciOrg(w http.ResponseWriter, r *http.Request, u store.User, c a
 	}
 	base := "/orgs/" + org.Slug + "/identidad-ci"
 	sh := ciShared{target: accounts.CITarget{Org: org}, base: base, caller: c, w: w, r: r}
-	sh.render = func(vm CIVM, kind, flash string, status int) {
+	sh.render = func(vm vcodigo.CIVM, kind, flash string, status int) {
 		role, _ := s.authz.OrgRole(r.Context(), c.Actor, org.ID)
 		ov := s.orgBase(w, r, u, c, org, role, "agentes", "Identidad de CI")
-		ov.Crumbs = []Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: "Agentes", Href: "/orgs/" + org.Slug + "/agentes"}, {Label: "Identidad de CI"}}
+		ov.Crumbs = []vbase.Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: "Agentes", Href: "/orgs/" + org.Slug + "/agentes"}, {Label: "Identidad de CI"}}
 		if flash != "" {
 			ov.FlashKind, ov.Flash = kind, flash
 		}
-		s.render(w, r, status, ciOrgView(ciOrgVM{OrgVM: ov, CI: vm}))
+		s.render(w, r, status, vcodigo.CiOrgView(vcodigo.CiOrgVM{OrgVM: ov, CI: vm}))
 	}
 	return sh, true
 }
@@ -499,14 +422,4 @@ func (s *Server) ciOrgConfirm(w http.ResponseWriter, r *http.Request, u store.Us
 	if sh, ok := s.ciOrg(w, r, u, c); ok {
 		s.ciConfirm(sh)
 	}
-}
-
-type ciProjectVM struct {
-	PS ProjectSettingsVM
-	CI CIVM
-}
-
-type ciOrgVM struct {
-	OrgVM
-	CI CIVM
 }

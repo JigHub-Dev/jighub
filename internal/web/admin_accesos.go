@@ -16,47 +16,27 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/cuentas"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
-
-const accessAdminPath = "/admin/accesos"
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
-		g.HandleFunc("GET "+accessAdminPath, s.adminOnly(s.adminAccess))
+		g.HandleFunc("GET "+vbase.AccessAdminPath, s.adminOnly(s.adminAccess))
 	})
-}
-
-// AdminAccessVM es la página.
-type AdminAccessVM struct {
-	Page
-	Rows          []AdminAccessRow
-	Total         int
-	Admins, No2FA bool
-	Days          string // días sin actividad; vacío: sin filtrar
-	Prev, Next    string
-	CSV           string // la misma selección, para bajarla
-	Filtered      bool
-}
-
-// AdminAccessRow es una cuenta.
-type AdminAccessRow struct {
-	Handle, Way, Seen      string
-	Agent, Admin, Disabled bool
-	NoSecondStep           bool
-	Sessions, Tokens       int
 }
 
 // signInWays dice con qué puede entrar una cuenta.
 func signInWays(c cuentas.Cuenta) string {
 	var out []string
 	if c.Passkeys > 0 {
-		out = append(out, plural(int(c.Passkeys), "passkey", "passkeys"))
+		out = append(out, vbase.Plural(int(c.Passkeys), "passkey", "passkeys"))
 	}
 	if c.Totp {
 		out = append(out, "código de verificación")
 	}
 	if c.Entradas > 0 {
-		out = append(out, plural(int(c.Entradas), "identidad externa", "identidades externas"))
+		out = append(out, vbase.Plural(int(c.Entradas), "identidad externa", "identidades externas"))
 	}
 	if len(out) == 0 {
 		if c.Tipo == "agent" {
@@ -67,12 +47,12 @@ func signInWays(c cuentas.Cuenta) string {
 	return strings.Join(out, ", ")
 }
 
-func accessRow(c cuentas.Cuenta) AdminAccessRow {
+func accessRow(c cuentas.Cuenta) vadmin.AdminAccessRow {
 	seen := "sin actividad anotada"
 	if c.Actividad != nil {
 		seen = "última actividad " + c.Actividad.UTC().Format(time.DateOnly)
 	}
-	return AdminAccessRow{Handle: c.Usuario, Way: signInWays(c), Seen: seen, Agent: c.Tipo == "agent", Admin: c.Administra,
+	return vadmin.AdminAccessRow{Handle: c.Usuario, Way: signInWays(c), Seen: seen, Agent: c.Tipo == "agent", Admin: c.Administra,
 		Disabled: c.Desactivada, NoSecondStep: c.Tipo != "agent" && !c.Totp && c.Passkeys == 0,
 		Sessions: int(c.Sesiones), Tokens: int(c.Keys)}
 }
@@ -103,7 +83,7 @@ func (s *Server) adminAccess(w http.ResponseWriter, r *http.Request, u store.Use
 	if f.SinSegundoPaso {
 		q.Set("sin-segundo-paso", "1")
 	}
-	vm := AdminAccessVM{Page: s.adminPage(w, r, u, "Accesos", "Accesos"), Total: len(list), Admins: f.Administran, No2FA: f.SinSegundoPaso}
+	vm := vadmin.AdminAccessVM{Page: s.adminPage(w, r, u, "Accesos", "Accesos"), Total: len(list), Admins: f.Administran, No2FA: f.SinSegundoPaso}
 	if f.SinActividad > 0 {
 		vm.Days = strconv.Itoa(f.SinActividad)
 		q.Set("sin-actividad", vm.Days)
@@ -118,7 +98,7 @@ func (s *Server) adminAccess(w http.ResponseWriter, r *http.Request, u store.Use
 		if n > 0 {
 			v.Set("p", strconv.Itoa(n))
 		}
-		return withQuery(accessAdminPath, v)
+		return withQuery(vbase.AccessAdminPath, v)
 	}
 	from := page * accounts.AdminPageSize
 	to := min(from+accounts.AdminPageSize, len(list))
@@ -132,7 +112,7 @@ func (s *Server) adminAccess(w http.ResponseWriter, r *http.Request, u store.Use
 		vm.Next = at(page + 1)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, r, http.StatusOK, adminAccessPage(vm))
+	s.render(w, r, http.StatusOK, vadmin.AdminAccessPage(vm))
 }
 
 func withQuery(path string, q url.Values) string {

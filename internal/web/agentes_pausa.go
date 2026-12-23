@@ -8,11 +8,12 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	auditLabels[audit.AgentPaused] = "Puso en pausa a un agente"
-	auditLabels[audit.AgentUnpaused] = "Quitó la pausa a un agente"
+	vbase.AuditLabels[audit.AgentPaused] = "Puso en pausa a un agente"
+	vbase.AuditLabels[audit.AgentUnpaused] = "Quitó la pausa a un agente"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		for _, base := range []string{"/ajustes/agentes/{handle}", "/orgs/{org}/agentes/{handle}"} {
 			g.HandleFunc("POST "+base+"/pausa", s.acct(s.agentPause))

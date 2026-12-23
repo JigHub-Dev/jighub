@@ -1,12 +1,10 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
-	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,9 +12,13 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/claves"
+	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/tokens"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Claves filtradas (internal/claves): la página del proyecto, marcar un hallazgo y los ajustes. Ver pide poder entrar cambios
@@ -31,15 +33,21 @@ func init() {
 		p.HandleFunc("POST /{org}/{proj}/claves/ajustes", s.project(s.writer(authz.ProjectSettings, s.secretsSettings)))
 		p.HandleFunc("POST /{org}/{proj}/claves/{id}", s.project(s.writer(authz.ProjectSettings, s.secretsMark)))
 	})
-	auditLabels[audit.SecretMarked] = "Marcó una clave filtrada"
-	auditLabels[audit.SecretSettings] = "Cambió los ajustes de claves filtradas"
+	vbase.AuditLabels[audit.SecretMarked] = "Marcó una clave filtrada"
+	vbase.AuditLabels[audit.SecretSettings] = "Cambió los ajustes de claves filtradas"
 }
 
 // wireClaves arma el servicio, le deja revisar lo que jighub hace entrar y conecta la API.
 func (s *Server) wireClaves(huellas []byte) {
 	s.claves = &claves.Service{Q: s.q, JD: s.jd, Key: huellas, Dir: notify.AuthzDirectory{Q: s.q, A: s.authz}}
+	if s.pool != nil {
+		s.claves.Own = func(ctx context.Context, raw string, project uuid.UUID, path string) error {
+			return tokens.NotePublished(ctx, s.pool, raw, project, path)
+		}
+	}
 	if s.jd != nil {
 		s.jd.Guard = s.claves
+		s.accounts.Secrets = s.claves
 	}
 	s.api.SetSecrets(s.claves)
 }
@@ -47,111 +55,18 @@ func (s *Server) wireClaves(huellas []byte) {
 // Secrets es el servicio de claves filtradas, para su trabajo en segundo plano.
 func (s *Server) Secrets() *claves.Service { return s.claves }
 
-// navSecrets añade «Claves» bajo Seguridad: a quien mantiene el proyecto y a quien ya está en la página.
-func navSecrets(sections []ui.NavSection, base string) []ui.NavSection {
-	for i := range sections {
-		if sections[i].Key == "seguridad" {
-			sections[i].Sub = append(slices.Clone(sections[i].Sub), ui.NavItem{Key: "claves", Label: "Claves", Icon: "key-round", Href: base + "/claves"})
-		}
-	}
-	return sections
-}
-
-// SecretAction es un botón de una fila.
-type SecretAction struct{ State, Label string }
-
-// SecretRow es un hallazgo en la página.
-type SecretRow struct {
-	ID, Label, Hint, Where, FileHref, TxLabel, TxHref, Author, Note, MarkedBy string
-	PillKind, PillIcon, PillText                                              string
-	Found, MarkedAt                                                           time.Time
-	Held                                                                      bool // retenida: no entró
-	Actions                                                                   []SecretAction
-	Blocked                                                                   string // por qué quien mira no tiene botones
-}
-
-// block quita los botones de una clave abierta que quien mira escribió y no puede cerrar.
-func (row *SecretRow) block() {
-	if row.Held {
-		row.Note = "El proyecto retuvo el cambio. Si es una falsa alarma, cuando la marquen repítelo."
-	}
-	row.Actions = nil
-	row.Blocked = "La escribiste tú: la marca otra persona que mantenga el proyecto."
-}
-
-// SecretsVM es el dato de la página.
-type SecretsVM struct {
-	Page
-	Rows                              []SecretRow
-	Open, Hidden                      int64
-	CanManage, Detect, Hold, Full     bool
-	Scanned                           bool
-	ScannedTip, HistoryLeft           int64
-	SkippedBinary, SkippedLarge, Deps int32
-	Unchecked                         []string
-	UncheckedCount                    int32
-}
-
-// Unread dice qué se saltó porque el proyecto no lo entregó o no cabía revisarlo entero; vacío si nada.
-func (vm SecretsVM) Unread() string {
-	if vm.UncheckedCount == 0 {
-		return ""
-	}
-	list := strings.Join(vm.Unchecked, "; ")
-	if more := int(vm.UncheckedCount) - len(vm.Unchecked); more > 0 {
-		list += "; y " + strconv.Itoa(more) + " más"
-	}
-	return "Quedó sin revisar entero, porque el proyecto no lo entregó o trae demasiadas coincidencias: " + list + ". No lo des por revisado: míralo a mano."
-}
-
-// Progress dice hasta dónde se revisó.
-func (vm SecretsVM) Progress() string {
-	switch {
-	case !vm.Detect:
-		return "La búsqueda está apagada: lo que se vea aquí es de cuando estaba encendida."
-	case !vm.Scanned:
-		return "Todavía no se revisó este proyecto. Empieza solo en unos minutos."
-	}
-	// Con sitios saltados no se dice «revisado»: se recorrió, y el aviso de abajo nombra lo que falta.
-	verb, gap := "Revisado", ""
-	if vm.UncheckedCount > 0 {
-		verb, gap = "Recorrido", " Hay partes sin revisar."
-	}
-	tip := strconv.FormatInt(vm.ScannedTip, 10)
-	if vm.HistoryLeft > 0 {
-		return verb + " lo que entró hasta @" + tip + ". De la historia anterior queda por mirar desde @" +
-			strconv.FormatInt(vm.HistoryLeft, 10) + " hacia atrás." + gap
-	}
-	return verb + " hasta @" + tip + ", historia incluida." + gap
-}
-
-// Skipped dice qué no se miró; vacío si se miró todo.
-func (vm SecretsVM) Skipped() string {
-	var parts []string
-	if n := int(vm.SkippedBinary); n > 0 {
-		parts = append(parts, plural(n, "binario", "binarios"))
-	}
-	if n := int(vm.SkippedLarge); n > 0 {
-		parts = append(parts, plural(n, "de más de 1 MiB", "de más de 1 MiB"))
-	}
-	if n := int(vm.Deps); n > 0 {
-		parts = append(parts, plural(n, "de dependencias o generado", "de dependencias o generados"))
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return "Archivos que no se miraron, contados por versión: " + strings.Join(parts, ", ") + "."
-}
-
-func secretRowOf(base string, f store.ListLeakedSecretsRow) SecretRow {
+func secretRowOf(base string, f store.ListLeakedSecretsRow) vcodigo.SecretRow {
 	id := f.ID.String()
 	line := strconv.Itoa(int(f.Line))
-	row := SecretRow{ID: id, Label: claves.Label(f.Rule), Hint: f.Hint, Where: f.Path + ", línea " + line,
+	row := vcodigo.SecretRow{ID: id, Label: claves.Label(f.Rule), Hint: f.Hint, Where: f.Path + ", línea " + line,
 		MarkedBy: f.StateByHandle, Found: f.FoundAt.Time, MarkedAt: f.StateAt.Time, Held: f.Tx == 0}
-	if f.Tx > 0 {
+	switch {
+	case f.Tx > 0 && f.Trunk != "": // en otro tronco: su @N no es el de estas páginas
+		row.Where += " (" + jigd.Ref(f.Trunk, uint64(f.Tx)) + ")"
+	case f.Tx > 0:
 		tx := strconv.FormatInt(f.Tx, 10)
 		row.TxLabel, row.TxHref = "@"+tx, base+"/cambio/"+tx
-		row.FileHref = base + "/archivo/@" + tx + "/" + escPath(f.Path) + "#L" + line
+		row.FileHref = base + "/archivo/@" + tx + "/" + vbase.EscPath(f.Path) + "#L" + line
 	}
 	if f.Agent != "" {
 		row.Author = ui.NombreVisible(f.Agent)
@@ -163,7 +78,7 @@ func secretRowOf(base string, f store.ListLeakedSecretsRow) SecretRow {
 			row.Author = f.Human
 		}
 	}
-	reopen := []SecretAction{{claves.StateOpen, "Volver a abrir"}}
+	reopen := []vcodigo.SecretAction{{State: claves.StateOpen, Label: "Volver a abrir"}}
 	switch {
 	case f.State == claves.StateFalse:
 		row.PillKind, row.PillIcon, row.PillText, row.Actions = "neutro", "x", "Falsa alarma", reopen
@@ -172,16 +87,16 @@ func secretRowOf(base string, f store.ListLeakedSecretsRow) SecretRow {
 	case f.Tx == 0:
 		row.PillKind, row.PillIcon, row.PillText = "aviso", "shield-check", "Retenida, no entró"
 		row.Note = "El proyecto retuvo el cambio. Si es una falsa alarma, márcala y que lo repitan."
-		row.Actions = []SecretAction{{claves.StateFalse, "Es falsa alarma"}}
+		row.Actions = []vcodigo.SecretAction{{State: claves.StateFalse, Label: "Es falsa alarma"}}
 	default:
 		row.PillKind, row.PillIcon, row.PillText = "peligro", "triangle-alert", "Abierta"
 		row.Note = claves.Advice(f.Rule)
-		row.Actions = []SecretAction{{claves.StateRotated, "Ya la cambié"}, {claves.StateFalse, "Es falsa alarma"}}
+		row.Actions = []vcodigo.SecretAction{{State: claves.StateRotated, Label: "Ya la cambié"}, {State: claves.StateFalse, Label: "Es falsa alarma"}}
 	}
 	return row
 }
 
-func (s *Server) secretsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) secretsPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	if u == nil {
 		s.toLogin(w, r)
@@ -192,7 +107,7 @@ func (s *Server) secretsPage(w http.ResponseWriter, r *http.Request, ref Project
 			"La ven quienes pueden entrar cambios en este proyecto. Pídele acceso a quien lo mantiene.")
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "claves", "Claves", Crumb{Label: "Claves"})
+	pg, err := s.dbPage(ctx, ref, u, "claves", "Claves", vbase.Crumb{Label: "Claves"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -200,17 +115,17 @@ func (s *Server) secretsPage(w http.ResponseWriter, r *http.Request, ref Project
 	if kind, msg := s.avisoTake(w, r); msg != "" {
 		pg.FlashKind, pg.Flash = kind, msg
 	}
-	vm := SecretsVM{Page: pg, CanManage: pg.CanSettings}
+	vm := vcodigo.SecretsVM{Page: pg, CanManage: pg.CanSettings}
 	if err := s.loadSecrets(r, ref, u.ID, &vm); err != nil {
 		s.logErr(r, err)
 		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer los hallazgos", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store") // dice dónde hay claves: que no quede guardado
-	s.render(w, r, http.StatusOK, secretsView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.SecretsView(vm))
 }
 
-func (s *Server) loadSecrets(r *http.Request, ref ProjectRef, viewer uuid.UUID, vm *SecretsVM) error {
+func (s *Server) loadSecrets(r *http.Request, ref vbase.ProjectRef, viewer uuid.UUID, vm *vcodigo.SecretsVM) error {
 	ctx, id := r.Context(), ref.Project.ID
 	var err error
 	if vm.Detect, vm.Hold, err = s.claves.Settings(ctx, id); err != nil {
@@ -237,10 +152,10 @@ func (s *Server) loadSecrets(r *http.Request, ref ProjectRef, viewer uuid.UUID, 
 	for _, f := range rows {
 		row := secretRowOf(ref.Base(), f)
 		if vm.CanManage && f.State == claves.StateOpen {
-			err := closer.Check(ctx, store.LeakedSecret{Tx: f.Tx, Agent: f.Agent, Human: f.Human})
+			err := closer.Check(ctx, store.LeakedSecret{Tx: f.Tx, Trunk: f.Trunk, Agent: f.Agent, Human: f.Human})
 			switch {
 			case errors.Is(err, claves.ErrOwn):
-				row.block()
+				row.Block()
 			case err != nil:
 				return err
 			}
@@ -252,7 +167,7 @@ func (s *Server) loadSecrets(r *http.Request, ref ProjectRef, viewer uuid.UUID, 
 	return nil
 }
 
-func (s *Server) secretsMark(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) secretsMark(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		s.notFound(w, r)
@@ -281,7 +196,7 @@ func (s *Server) secretsMark(w http.ResponseWriter, r *http.Request, ref Project
 	http.Redirect(w, r, ref.Base()+"/claves#c-"+id.String(), http.StatusSeeOther)
 }
 
-func (s *Server) secretsSettings(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) secretsSettings(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}

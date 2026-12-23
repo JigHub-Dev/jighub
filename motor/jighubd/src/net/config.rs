@@ -1,7 +1,7 @@
-// Copiado de jig 303, crates/jig-server/src/net/config.rs (Apache-2.0).
-// Cambios: sin `host_only`, `agent_reads`, `[resolver]`, `unconfined` ni `load_memory` (se usa el del motor); los
-// tipos de los topes son los del motor. El archivo se acepta entero, como en `jigd`, aunque aquí esas claves no
-// hagan nada.
+// Copiado de jig 305, crates/jig-server/src/net/config.rs (Apache-2.0).
+// Cambios: sin `host_only`, `agent_reads`, `[resolver]`, `unconfined` ni los cargadores que jig publica
+// (`load_memory`, `load_delegates`…); los tipos de los topes son los del motor. El archivo se acepta entero, como en `jigd`, aunque aquí
+// esas claves no hagan nada. `public_reads` va apagado por omisión.
 
 //! The network section of the server's configuration: `<home>/jigd.toml` (or `--net-config <file>`).
 //!
@@ -138,6 +138,8 @@ struct ServerSection {
     delete_backups_keep_days: Option<u64>,
     delete_backups_max: Option<u64>,
     delete_backups_max_mb: Option<u64>,
+    /// How long a server told to stop lets what it is serving finish (default 30).
+    shutdown_grace_s: Option<u64>,
 }
 
 /// Who may declare the author of a change on someone else's behalf (P3 §3.1) on the local socket;
@@ -197,6 +199,15 @@ struct NetSection {
     tls_key: Option<PathBuf>,
     /// The URL clients use; `htu` of DPoP proofs is checked against it, not against `Host`.
     public_url: Option<String>,
+    /// Whether projects declared public are read by those outside them: without a token (P11) or
+    /// with one that has no permission on the project. `false` answers them as for a private one.
+    // En jighubd, apagado si no se enciende a propósito (en jig, encendido). Sin la clave, se avisa al arrancar.
+    public_reads: Option<bool>,
+    /// `true` publishes the `[export] private` paths of public projects: whoever reads one without
+    /// a permission on it gets the whole project, history included. `[export] private` still keeps
+    /// them out of `jig export` and the Git mirror.
+    #[serde(default)]
+    public_reads_include_private: bool,
     /// Which `[auth.issuers.<name>]` `jig runner login` uses; needed only with several.
     login_issuer: Option<String>,
     /// A plain HTTP listener for a TLS-terminating proxy: loopback only unless `behind_proxy`.
@@ -247,6 +258,7 @@ struct LimitsSection {
     /// `project_copy` at once, in total and per person, and how long one waits for a place.
     copies: Option<usize>,
     copies_per_identity: Option<usize>,
+    copy_reads_per_identity: Option<usize>,
     copy_wait_s: Option<u64>,
     /// Open connections from one address (IPv6: one /64); trusted proxies are not counted.
     per_ip_connections: Option<usize>,
@@ -266,6 +278,18 @@ struct LimitsSection {
     /// The same two for the whole server, whoever owns the projects.
     projects_total: Option<u64>,
     projects_total_quota_gb: Option<u64>,
+    /// Jobs of `[tasks]` waiting for a runner: of one identity in one project, of one project, and
+    /// of the whole server.
+    jobs_waiting_per_identity: Option<usize>,
+    jobs_waiting_per_project: Option<usize>,
+    jobs_waiting_total: Option<usize>,
+    /// Bytes of `env`, outbox address and token the waiting jobs of the whole server may hold.
+    jobs_waiting_bytes_total: Option<usize>,
+    /// Reads at once from one address of public projects by tokens without a scope on them (and the
+    /// anonymous ones of that address, counted together).
+    per_ip_outsider_reads: Option<usize>,
+    /// Units a minute that all those tokens spend from one address, whoever they belong to.
+    per_ip_outsider_units: Option<u32>,
     #[serde(default)]
     identity: Vec<IdentitySection>,
 }
@@ -463,6 +487,8 @@ pub struct NetConfig {
     pub tls: Option<(PathBuf, PathBuf)>,
     pub listen_http: Option<SocketAddr>,
     pub public_url: String,
+    pub public_reads: bool,
+    pub public_reads_include_private: bool,
     pub max_connections: usize,
     pub max_in_flight: usize,
     pub max_sse_streams: usize,
@@ -530,67 +556,12 @@ pub fn load(home: &Path, explicit: Option<&Path>) -> Result<Option<NetConfig>> {
     parse(&text, base)
 }
 
-/// The system users `[delegates] allow` lists in `<home>/jigd.toml` (or `explicit`); none when there is
-/// no file.
-pub fn load_delegates(home: &Path, explicit: Option<&Path>) -> Result<Vec<String>> {
-    let path = explicit.map_or_else(|| home.join(NET_CONFIG_FILE), Path::to_path_buf);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && explicit.is_none() => {
-            return Ok(Vec::new());
-        }
-        Err(e) => return Err(bad(format!("no se pudo leer {}: {e}", path.display()))),
-    };
-    let file: FileConfig = toml::from_str(&text).map_err(|e| bad(e.message()))?;
-    Ok(file.delegates.allow)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum AgentReads {
     /// `"all"` or `"own"`.
     Word(String),
     Projects(Vec<String>),
-}
-
-/// `[server] trust_own_org_runners` of `jigd.toml`; `false` without it.
-pub(crate) fn load_trust_own_org_runners(home: &Path, explicit: Option<&Path>) -> Result<bool> {
-    Ok(load_server_section(home, explicit)?.trust_own_org_runners)
-}
-
-/// `[server] projects_widen_filter` of `jigd.toml`; `true` without it.
-pub(crate) fn load_projects_widen_filter(home: &Path, explicit: Option<&Path>) -> Result<bool> {
-    let server = load_server_section(home, explicit)?;
-    Ok(server.projects_widen_filter.unwrap_or(true))
-}
-
-/// `[server] delete_backups_*` of `jigd.toml`; the defaults without them.
-pub(crate) fn load_delete_backups(
-    home: &Path,
-    explicit: Option<&Path>,
-) -> Result<crate::lifecycle::DeleteBackups> {
-    let server = load_server_section(home, explicit)?;
-    let default = crate::lifecycle::DeleteBackups::default();
-    Ok(crate::lifecycle::DeleteBackups {
-        keep_days: server.delete_backups_keep_days.unwrap_or(default.keep_days),
-        max: server.delete_backups_max.unwrap_or(default.max),
-        max_mb: server.delete_backups_max_mb.unwrap_or(default.max_mb),
-    })
-}
-
-fn load_server_section(home: &Path, explicit: Option<&Path>) -> Result<ServerSection> {
-    Ok(load_file(home, explicit)?.server)
-}
-
-/// The whole file; an empty one when there is none and none was named.
-fn load_file(home: &Path, explicit: Option<&Path>) -> Result<FileConfig> {
-    let path = explicit.map_or_else(|| home.join(NET_CONFIG_FILE), Path::to_path_buf);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && explicit.is_none() => String::new(),
-        Err(e) => return Err(bad(format!("no se pudo leer {}: {e}", path.display()))),
-    };
-    toml::from_str(&text).map_err(|e| bad(e.message()))
 }
 
 pub(crate) fn parse(text: &str, base: &Path) -> Result<Option<NetConfig>> {
@@ -786,6 +757,14 @@ pub(crate) fn parse(text: &str, base: &Path) -> Result<Option<NetConfig>> {
         max_connections,
     )?;
     Ok(Some(NetConfig {
+        public_reads: net.public_reads.unwrap_or_else(|| {
+            eprintln!(
+                "jighubd: [net] no trae public_reads; los proyectos públicos no se leen sin alcance \
+                 (public_reads = true lo enciende)"
+            );
+            false
+        }),
+        public_reads_include_private: net.public_reads_include_private,
         login_issuer,
         listen,
         tls,
@@ -928,8 +907,13 @@ fn limits_of(
         }
         (requests, streams)
     };
-    Ok(Limits {
+    if section.copy_reads_per_identity == Some(0) {
+        return Err(bad("[net.limits] copy_reads_per_identity no puede ser 0"));
+    }
+    let copy_reads_per_identity = section.copy_reads_per_identity;
+    let mut limits = Limits {
         copies,
+        copy_reads_per_identity,
         requests,
         streams,
         per_identity_requests,
@@ -950,6 +934,65 @@ fn limits_of(
         projects_per_org_quota_gb: section.projects_per_org_quota_gb.unwrap_or(500),
         projects_total: section.projects_total.unwrap_or(500),
         projects_total_quota_gb: section.projects_total_quota_gb.unwrap_or(2000),
+        jobs: Default::default(),
+        // A clone asks one thing at a time: 16 is an office cloning together, and far from the places
+        // of the heavy reads.
+        per_ip_outsider_reads: section
+            .per_ip_outsider_reads
+            .unwrap_or_else(|| quarter(requests).min(16))
+            .max(1),
+        // Eight people at the full rate of one (1000): a clone of 200 MiB is about 400 units.
+        per_ip_outsider_units: section.per_ip_outsider_units.unwrap_or(8000).max(1),
         exempt,
-    })
+    };
+    // Los topes de la cola de `[tasks]`: los de `JobCaps` de jig salvo lo que diga el archivo.
+    let jobs = &mut limits.jobs;
+    for (said, cap) in [
+        (section.jobs_waiting_per_identity, &mut jobs.per_identity),
+        (section.jobs_waiting_per_project, &mut jobs.per_project),
+        (section.jobs_waiting_total, &mut jobs.total),
+        (section.jobs_waiting_bytes_total, &mut jobs.bytes_total),
+    ] {
+        if let Some(said) = said {
+            *cap = said;
+        }
+    }
+    Ok(limits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn limits(extra: &str) -> Result<Limits> {
+        let text = format!(
+            "[net]\nlisten_http = \"127.0.0.1:0\"\npublic_url = \"https://motor.test\"\n\
+                            [auth.issuers.a]\niss = \"https://emisor.test\"\naudience = \"https://motor.test\"\n\
+                            jwks = \"file:///no/se/lee\"\n[net.limits]\n{extra}"
+        );
+        Ok(parse(&text, Path::new("."))?.unwrap().limits)
+    }
+
+    #[test]
+    fn the_keys_of_the_queue_and_of_the_outsiders_reach_the_limits() {
+        let l = limits(
+            "jobs_waiting_per_identity = 1\njobs_waiting_per_project = 2\njobs_waiting_total = 3\n\
+             jobs_waiting_bytes_total = 4\nper_ip_outsider_reads = 5\nper_ip_outsider_units = 6\n",
+        )
+        .unwrap();
+        let j = l.jobs;
+        assert_eq!(
+            (j.per_identity, j.per_project, j.total, j.bytes_total),
+            (1, 2, 3, 4)
+        );
+        assert_eq!((l.per_ip_outsider_reads, l.per_ip_outsider_units), (5, 6));
+        assert_eq!(limits("").unwrap().per_ip_outsider_units, 8000);
+    }
+
+    #[test]
+    fn the_cap_of_the_reads_of_a_copy_reaches_the_limits() {
+        let l = limits("copy_reads_per_identity = 2\n").unwrap();
+        assert_eq!(l.copy_reads_per_identity, Some(2));
+        assert!(limits("copy_reads_per_identity = 0\n").is_err());
+    }
 }

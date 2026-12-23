@@ -40,7 +40,7 @@ func setup(t *testing.T) *fixture {
 	q := store.New(pool)
 	az := authz.New(q)
 	f := &fixture{q: q, tok: tokens.New(pool, az), acc: accounts.New(pool, az)}
-	f.a = api.New(api.Deps{Q: q, Authz: az, Tokens: f.tok, BaseURL: "https://hub.example.com"})
+	f.a = api.New(api.Deps{Q: q, Authz: az, Tokens: f.tok, BaseURL: "https://hub.example.com", DB: pool, SecretKey: testSecretKey})
 	f.h, f.pool = f.a, pool
 	mk := func(h string) store.User {
 		u, err := q.CreateUser(ctx, store.CreateUserParams{Handle: h, DisplayName: strings.ToUpper(h)})

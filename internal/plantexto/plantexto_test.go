@@ -20,7 +20,7 @@ func TestParse(t *testing.T) {
 	if !reflect.DeepEqual(plan, want) {
 		t.Errorf("leído:\n%+v\nse esperaba:\n%+v", plan, want)
 	}
-	if got := strings.Join(plan.Tasks[2].QueueKeys(), " "); got != "prioridad necesita nivel" {
+	if got := strings.Join(plan.Tasks[2].QueueKeys(), " "); got != "prioridad" {
 		t.Errorf("datos de cola: %q", got)
 	}
 }

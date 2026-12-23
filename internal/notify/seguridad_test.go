@@ -56,7 +56,7 @@ func TestSecurityNoticesComeFromTheAuditOnceAndReachTheAccountAddress(t *testing
 	if n, err := m.Flush(ctx); err != nil || n != 1 {
 		t.Fatalf("correos: %d (%v)", n, err)
 	}
-	if to[0] != email || !strings.Contains(sent[0], "no se pueden apagar") || !strings.Contains(sent[0], "https://hub.test/ajustes/seguridad") {
+	if to[0] != email || !strings.Contains(sent[0], "no se pueden apagar") || !strings.Contains(sent[0], "https://hub.test/ajustes/seguridad?de_aviso=1") {
 		t.Fatalf("correo a %v: %s", to, sent[0])
 	}
 }

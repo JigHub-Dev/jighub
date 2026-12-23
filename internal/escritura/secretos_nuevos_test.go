@@ -6,7 +6,7 @@ import (
 )
 
 func TestAddedSecret(t *testing.T) {
-	key := "AKIA" + "IOSFODNN7EXAMPLE"
+	key := "AKIA" + "Q7RXM2PL9KD4WZTN"
 	if got := AddedSecret("a.go", []byte("x\n"), []byte("x\nk = "+key+"\n"), false); !strings.HasPrefix(got, "a.go, línea 2") || strings.Contains(got, key) {
 		t.Fatalf("nueva: %q", got)
 	}
@@ -70,7 +70,7 @@ func TestEnvExample(t *testing.T) {
 		if no := ProposalSecrets([]Change{{Path: p, Content: []byte("CLAVE=\n")}}, "", nil); no != nil {
 			t.Errorf("%s: %+v", p, no)
 		}
-		key := []byte("CLAVE=" + "AKIA" + "IOSFODNN7EXAMPLE" + "\n")
+		key := []byte("CLAVE=" + "AKIA" + "Q7RXM2PL9KD4WZTN" + "\n")
 		if ProposalSecrets([]Change{{Path: p, Content: key}}, "", nil) == nil || AddedSecret(p, nil, key, true) == "" {
 			t.Errorf("%s: una clave dentro entró sin confirmar", p)
 		}

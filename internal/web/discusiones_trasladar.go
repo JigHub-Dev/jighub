@@ -12,26 +12,23 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // Trasladar una discusión a otro proyecto de la organización (internal/issues/traslado_discusion.go). Es de quien mantiene
 // los dos proyectos (project.settings).
 
 func init() {
-	auditLabels[audit.DiscussionTransferred] = "Trasladó una discusión a otro proyecto"
+	vbase.AuditLabels[audit.DiscussionTransferred] = "Trasladó una discusión a otro proyecto"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, _, p *http.ServeMux) {
 		p.HandleFunc("POST /{org}/{proj}/discusiones/{n}/trasladar", s.project(s.writer(authz.ProjectSettings, s.discussionTransfer)))
 	})
 }
 
-// discussionMovedHref es la dirección de una discusión de otro proyecto de la misma organización.
-func discussionMovedHref(ref ProjectRef, slug string, n int) string {
-	return "/" + ref.Org.Slug + "/" + slug + "/discusiones/" + strconv.Itoa(n)
-}
-
 // redirectMovedDiscussion lleva la dirección de una discusión trasladada a la de hoy, salvo que se pida el original
 // (`?original`) o quien mira no pueda leer el destino. true: ya respondió.
-func (s *Server) redirectMovedDiscussion(w http.ResponseWriter, r *http.Request, ref ProjectRef, n int32) bool {
+func (s *Server) redirectMovedDiscussion(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, n int32) bool {
 	if _, original := r.URL.Query()["original"]; original {
 		return false
 	}
@@ -40,12 +37,12 @@ func (s *Server) redirectMovedDiscussion(w http.ResponseWriter, r *http.Request,
 	if err != nil || !moved || !conv.CanRead(ctx, ref.Project.ID, m.ToProjectID) {
 		return false
 	}
-	http.Redirect(w, r, discussionMovedHref(ref, m.ToProject, m.ToNumber), http.StatusPermanentRedirect)
+	http.Redirect(w, r, vtrabajo.DiscussionMovedHref(ref, m.ToProject, m.ToNumber), http.StatusPermanentRedirect)
 	return true
 }
 
 // loadDiscussionTransfer pone en la página de dónde vino y a dónde fue, y los destinos para quien puede trasladarla.
-func (s *Server) loadDiscussionTransfer(ctx context.Context, vm *DiscussionVM, u *store.User) error {
+func (s *Server) loadDiscussionTransfer(ctx context.Context, vm *vbase.DiscussionVM, u *store.User) error {
 	info, err := s.issues.DiscussionTransferInfo(ctx, convProject(vm.Ref), int(vm.D.Number))
 	if err != nil {
 		return err
@@ -66,15 +63,15 @@ func (s *Server) loadDiscussionTransfer(ctx context.Context, vm *DiscussionVM, u
 		if p.OrgID != vm.Ref.Org.ID || p.ID == vm.Ref.Project.ID || p.ArchivedAt.Valid || !p.DiscussionsOn || p.DiscussionsReadOnly {
 			continue
 		}
-		if s.can(ctx, u, authz.ProjectSettings, ProjectRef{Org: vm.Ref.Org, Project: p}) {
-			vm.Targets = append(vm.Targets, TransferTarget{Slug: p.Slug, Name: p.Name, Visibility: p.Visibility, JigdProject: p.JigdProject})
+		if s.can(ctx, u, authz.ProjectSettings, vbase.ProjectRef{Org: vm.Ref.Org, Project: p}) {
+			vm.Targets = append(vm.Targets, vbase.TransferTarget{Slug: p.Slug, Name: p.Name, Visibility: p.Visibility, JigdProject: p.JigdProject})
 		}
 	}
 	return nil
 }
 
 // discussionTransfer: POST discusiones/{n}/trasladar.
-func (s *Server) discussionTransfer(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) discussionTransfer(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	d, _, ok := s.discussionOf(w, r, ref, u)
 	if !ok {
@@ -95,7 +92,7 @@ func (s *Server) discussionTransfer(w http.ResponseWriter, r *http.Request, ref 
 		no("Ese proyecto no existe en la organización.")
 		return
 	}
-	destRef := ProjectRef{Org: ref.Org, Project: dest}
+	destRef := vbase.ProjectRef{Org: ref.Org, Project: dest}
 	if !s.can(ctx, &u, authz.ProjectSettings, destRef) {
 		no("Para trasladar una discusión tienes que mantener los dos proyectos.")
 		return
@@ -113,7 +110,7 @@ func (s *Server) discussionTransfer(w http.ResponseWriter, r *http.Request, ref 
 		for _, known := range []error{issues.ErrDiscussionNotFound, issues.ErrDiscussionSame, issues.ErrDiscussionProject, issues.ErrDiscussionMoved,
 			issues.ErrDiscussionHidden, issues.ErrDiscussionReported, issues.ErrDiscussionCategory, issues.ErrDiscussionWider, issues.ErrDiscussionChanged} {
 			if errors.Is(err, known) {
-				no(capitalize(known.Error()) + ".")
+				no(vbase.Capitalize(known.Error()) + ".")
 				return
 			}
 		}
@@ -122,5 +119,5 @@ func (s *Server) discussionTransfer(w http.ResponseWriter, r *http.Request, ref 
 	}
 	s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: audit.DiscussionTransferred, ResourceKind: "discussion", ResourceID: discussionReportID(ref, d.Number), IP: clientIP(r),
 		Detail: map[string]any{"destino": ref.Org.Slug + "/" + dest.Slug + "#" + strconv.Itoa(res.Number)}}.By(authz.ActorOf(u)))
-	s.finish(w, r, discussionMovedHref(ref, dest.Slug, res.Number), nil, "Discusión trasladada. La dirección anterior lleva aquí.")
+	s.finish(w, r, vtrabajo.DiscussionMovedHref(ref, dest.Slug, res.Number), nil, "Discusión trasladada. La dirección anterior lleva aquí.")
 }

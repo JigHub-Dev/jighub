@@ -7,44 +7,30 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/antesdesubir"
 	"jighub/internal/deployments"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Qué sale en una subida (/{org}/{proj}/entornos/{name}/subida): por omisión, de lo que tiene el entorno a la punta; con
 // ?desde= y ?hasta=, entre dos @N; con ?despliegue=, lo que cambió aquel despliegue. Solo para quien ve los despliegues.
 
-// EnvShipVM es la página de una subida.
-type EnvShipVM struct {
-	Page
-	Base, Env        string
-	FromText, ToText string // lo que queda escrito en el formulario
-	Back             bool   // va de un @N nuevo a uno más viejo: lo que se cuenta es lo que se retira
-	Heading          string
-	Sh               deployments.Shipment
-	Text             string
-	Others           int // cambios que cuentan pero no se listan
-	Prev             string
-	PrevTx           uint64
-	Alert            string
-	Warning          string // lo que sube no está verificado
-	Ready            bool   // hay algo que enseñar
-}
-
-func (s *Server) envShip(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) envShip(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, p := r.Context(), ref.Project
 	name := r.PathValue("name")
 	if !s.deploys.CanView(ctx, s.depWho(r, u).Actor, p) {
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "entornos", "Qué sale en "+name, Crumb{Label: "Entornos", Href: ref.Base() + "/entornos"},
-		Crumb{Label: name, Href: ref.Base() + "/entornos/" + name}, Crumb{Label: "Qué sale"})
+	pg, err := s.dbPage(ctx, ref, u, "entornos", "Qué sale en "+name, vbase.Crumb{Label: "Entornos", Href: ref.Base() + "/entornos"},
+		vbase.Crumb{Label: name, Href: ref.Base() + "/entornos/" + name}, vbase.Crumb{Label: "Qué sale"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
-	vm := EnvShipVM{Page: pg, Base: ref.Base(), Env: name}
+	vm := vcodigo.EnvShipVM{Page: pg, Base: ref.Base(), Env: name}
 	tip := s.depTip(ctx, p, vm.Page)
 	list, err := s.deploys.Overview(ctx, p, tip)
 	if err != nil {
@@ -96,19 +82,19 @@ func (s *Server) envShip(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 		if !ok {
 			vm.Alert = "Escribe los dos puntos como número de cambio, por ejemplo @35 y @42."
 			vm.FromText, vm.ToText = q.Get("desde"), q.Get("hasta")
-			s.render(w, r, http.StatusBadRequest, envShipView(vm))
+			s.render(w, r, http.StatusBadRequest, vcodigo.EnvShipView(vm))
 			return
 		}
 	}
-	vm.FromText, vm.ToText = txs(from), txs(to)
+	vm.FromText, vm.ToText = vbase.Txs(from), vbase.Txs(to)
 	status := http.StatusOK
 	switch {
 	case from > tip || to > tip:
-		vm.Alert, status = "El tronco va en "+txs(tip)+": ese cambio todavía no existe.", http.StatusBadRequest
+		vm.Alert, status = "El tronco va en "+vbase.Txs(tip)+": ese cambio todavía no existe.", http.StatusBadRequest
 	case to == 0:
 		vm.Alert = "No hay nada que subir: el tronco todavía no tiene cambios."
 	case from == to:
-		vm.Alert = "Los dos puntos son el mismo cambio, " + txs(to) + ": no sale nada."
+		vm.Alert = "Los dos puntos son el mismo cambio, " + vbase.Txs(to) + ": no sale nada."
 	default:
 		lo, hi := from, to
 		if from > to {
@@ -133,7 +119,7 @@ func (s *Server) envShip(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 		s.titleMotives(ctx, p.ID, motives...)
 		switch {
 		case vm.Back:
-			vm.Heading = "Qué se retira de " + name + " al volver de " + txs(from) + " a " + txs(to)
+			vm.Heading = "Qué se retira de " + name + " al volver de " + vbase.Txs(from) + " a " + vbase.Txs(to)
 		case past:
 			vm.Heading = "Qué subió a " + name
 		default:
@@ -147,21 +133,26 @@ func (s *Server) envShip(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 			vm.Others = max(vm.Sh.Summary.Total-listed, 0)
 		}
 		vm.Ready = true
-		vm.Text = vm.Sh.Text(vm.Heading)
+		var jig antesdesubir.Jig
+		if s.jd != nil { // un *jigd.Client nil dentro de la interfaz no es nil
+			jig = s.jd
+		}
+		vm.Before = antesdesubir.Look(ctx, jig, p.JigdProject, vm.Sh.From, vm.Sh.To, vm.Sh.Summary.Tasks)
+		vm.Text = vm.Sh.Text(vm.Heading) + vm.Before.Markdown(vm.Back)
 		if !past && !vm.Back && pg.Status != nil && pg.Status.VerifyOn {
 			if green := max(pg.Status.Green, pg.Status.GreenFull); to > green {
-				vm.Warning = txs(to) + " todavía no pasó la verificación."
+				vm.Warning = vbase.Txs(to) + " todavía no pasó la verificación."
 				if green > 0 {
-					vm.Warning += " El último verificado es " + txs(green) + "."
+					vm.Warning += " El último verificado es " + vbase.Txs(green) + "."
 				}
 			} else if change, revert, err := s.deploys.Broken(ctx, p, to); err != nil {
 				s.logErr(r, err)
 			} else if change != 0 {
-				vm.Warning = txs(to) + " todavía incluye " + txs(change) + ", que el verificador revirtió en " + txs(revert) + "."
+				vm.Warning = vbase.Txs(to) + " todavía incluye " + vbase.Txs(change) + ", que el verificador revirtió en " + vbase.Txs(revert) + "."
 			}
 		}
 	}
-	s.render(w, r, status, envShipView(vm))
+	s.render(w, r, status, vcodigo.EnvShipView(vm))
 }
 
 // parseShipTx admite @0, que es «desde el principio».

@@ -7,34 +7,14 @@ import (
 	"strings"
 
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Inicio (`/{org}/{proj}/`) es la portada del proyecto y está hecha para leer: el README como protagonista y «Acerca de» al lado.
 // Los archivos viven en Código (`/arbol/`).
 
-// HomeVM es el dato de Inicio.
-type HomeVM struct {
-	Page
-	Social     *SocialVM
-	Health     CodeHealth
-	Acerca     *AcercaVM
-	Home       *HomeExtra
-	Readme     string        // HTML seguro; vacío si no hay README
-	Index      []HomeHeading // solo si el README es largo
-	EditHref   string        // «Editar», para quien puede
-	Write      string        // «Añade un README», para quien puede y el proyecto no tiene
-	ReadmeHref string        // el archivo, por si el README no se puede pintar
-	Image      string        // la imagen propia del proyecto, para la cabecera; vacía si no subieron ninguna
-	Talk       []HomeTalk    // discusiones fijadas y anuncios recientes (inicio_discusiones.go)
-}
-
-// HomeHeading es una entrada del índice del README.
-type HomeHeading struct {
-	ID, Text string
-	Level    int // sangría en el índice de un archivo (code_indice.go)
-}
-
-func (s *Server) homePage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) homePage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	pg, err := s.projectPage(ctx, ref, u, "inicio", "Inicio")
 	if err != nil {
@@ -46,8 +26,8 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		pg.Flash, pg.FlashKind = text, kind
 	}
 	p := ref.Project
-	rf := RefInfo{Tx: pg.Status.Tip, Tip: pg.Status.Tip, AtTip: true}
-	var entries []Entry
+	rf := vbase.RefInfo{Tx: pg.Status.Tip, Tip: pg.Status.Tip, AtTip: true}
+	var entries []vcodigo.Entry
 	if rf.Tx > 0 {
 		if entries, err = s.treeMemo(ctx, p, rf.Tx, ""); err != nil {
 			s.jigdFail(w, r, err)
@@ -70,18 +50,18 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		pg.Flash, pg.FlashKind = text, kind
 	}
 	_ = s.refreshInline(ctx, p, rf.Tx)
-	vm := HomeVM{Page: pg, Social: s.socialFor(ctx, ref, u, rf.Tx), Home: s.homeExtra(ctx, ref, u, *pg.Status), Acerca: s.acercaFor(ctx, ref, rf, entries),
-		Image: s.ownImageSrc(ctx, ref), Talk: s.homeTalk(r, ref)}
+	vm := vbase.HomeVM{Page: pg, Social: s.socialFor(ctx, ref, u, rf.Tx), Home: s.homeExtra(ctx, ref, u, *pg.Status), Acerca: s.acercaFor(ctx, ref, rf, entries),
+		Image: s.ownImageSrc(ctx, ref), Talk: s.homeTalk(r, ref), Clone: s.cloneWithoutAccount(ctx, ref)}
 	vm.Title = p.Name
 	vm.Health = s.codeHealth(ctx, ref, *pg.Status)
 	vm.Health.Personas = true
-	l := codeLinks{Base: ref.Base(), Tx: rf.Tx, AtTip: true}
+	l := vbase.CodeLinks{Base: ref.Base(), Tx: rf.Tx, AtTip: true}
 	vm.ReadmeHref = l.File(name)
 	vm.Readme = hideRepeatedTitle(s.readme(ctx, p, rf.Tx, name, "", l), p.Name)
 	vm.Index = readmeIndex(vm.Readme)
-	vm.EditHref = s.editAccess(ctx, ref, u, rf, name, KindMarkdown, false).EditHref
+	vm.EditHref = s.editAccess(ctx, ref, u, rf, name, vbase.KindMarkdown, false).EditHref
 	vm.Meta = s.metaCode(ref, u, "", rf.Tx, vm.Social, r)
-	s.render(w, r, http.StatusOK, homeView(vm))
+	s.render(w, r, http.StatusOK, vbase.HomeView(vm))
 }
 
 var reFirstHeading = regexp.MustCompile(`(?s)<h([2-6])\b([^>]*)>(.*?)</h[2-6]>`)
@@ -104,14 +84,14 @@ func hideRepeatedTitle(doc, name string) string {
 var reHeading = regexp.MustCompile(`(?s)<h3\b[^>]*\sid="([^"]+)"[^>]*>(.*?)</h3>`)
 
 // readmeIndex da el índice (los apartados `##`) cuando el documento es largo; en uno corto estorba.
-func readmeIndex(doc string) []HomeHeading {
+func readmeIndex(doc string) []vbase.HomeHeading {
 	found := reHeading.FindAllStringSubmatch(doc, -1)
 	if len(found) < 4 || len(doc) < 4000 {
 		return nil
 	}
-	out := make([]HomeHeading, 0, len(found))
+	out := make([]vbase.HomeHeading, 0, len(found))
 	for _, m := range found {
-		out = append(out, HomeHeading{ID: m[1], Text: strings.TrimSpace(html.UnescapeString(reTag.ReplaceAllString(m[2], "")))})
+		out = append(out, vbase.HomeHeading{ID: m[1], Text: strings.TrimSpace(html.UnescapeString(reTag.ReplaceAllString(m[2], "")))})
 	}
 	return out
 }

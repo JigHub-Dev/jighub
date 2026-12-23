@@ -38,6 +38,8 @@ func TestTitleMotives(t *testing.T) {
 		// Los anteriores ya llevan el título escrito.
 		{"Saludo [jh-0123456789ab] (propuesta #2 de @ana)", "Saludo [jh-0123456789ab] (propuesta #2 de @ana)"},
 		{"arregla lo de la propuesta #2", "arregla lo de la propuesta #2"},
+		// En los listados sale la primera línea útil, sin avales ni correos.
+		{"jig 300\n\nCo-Authored-By: Claude <noreply@ejemplo.test>", "jig 300"},
 		// Sin una marca de este proyecto que ate el cambio a esa propuesta no hay título: un derivado trae los motivos de su
 		// original y un motivo de unión se puede escribir a mano.
 		{"Unir [jh-0123456789ab] (propuesta #3 de @ana)", "Unir [jh-0123456789ab] (propuesta #3 de @ana)"},

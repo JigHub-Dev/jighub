@@ -11,7 +11,6 @@ import (
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/tokens"
-	"jighub/internal/web/ui"
 )
 
 // vivoDeps reúne lo de la capa en vivo y las notificaciones: el Hub que reparte avisos, el Bus que avisa a la web y el
@@ -21,7 +20,7 @@ type vivoDeps struct {
 	hub   *notify.Hub
 	bus   *live.Bus
 	watch *live.Watcher
-	mail  bool // el correo saliente está configurado
+	Mail  bool `json:"-"` // el correo saliente está configurado
 
 	inboxBeat time.Duration // latido del flujo de «Para mirar»; 0 es inboxBeatDefault (lo acortan las pruebas)
 
@@ -34,7 +33,7 @@ func (s *Server) Keyring() *tokens.Keyring { return s.keys }
 
 // SetMail dice si el correo saliente está configurado (la pantalla de avisos lo explica).
 func (s *Server) SetMail(on bool) {
-	s.vivo.mail = on
+	s.vivo.Mail = on
 	s.api.SetMail(on)
 }
 
@@ -60,11 +59,14 @@ func (s *Server) SetVivo(h *notify.Hub, b *live.Bus, w *live.Watcher) {
 	if w != nil {
 		w.OnVerify = s.onVerify // issues: cerrar los `fixes` y reabrir al revertir
 		w.OnTrunkVerify = s.onTrunkVerify
+		w.OnTrunkClosed = s.onTrunkClosed
 		if s.freeze != nil {
 			w.OnTrunkLand = s.freeze.Landed // congelaciones: avisar de lo que entró con una en vigor
 			w.OtherTrunksFrozen, w.OnOtherTrunkLand = s.freeze.OtherTrunksSince, s.freeze.LandedOn
 		}
 		w.OnRun = s.bridge.VerifyRun
+		// Los webhooks de los troncos de versión.
+		w.OnVersionLand, w.OnVersionRun = s.bridge.VersionLand, s.bridge.VersionRun
 		w.OnNow = s.recordNow   // enjambre_org.go
 		w.OnState = s.propWatch // propuestas: aprobaciones de zona resueltas y comprobaciones al día
 	}
@@ -146,11 +148,4 @@ func (s *Server) routesVivoProject(p *http.ServeMux) {
 	p.HandleFunc("POST /{org}/{proj}/aprobaciones/{id}/rechazar", s.project(s.decideApproval(false)))
 	p.HandleFunc("POST /{org}/{proj}/aprobaciones/{id}/retirar", s.project(s.withdrawApproval))
 	p.HandleFunc("POST /{org}/{proj}/propuestas/{n}/retirar", s.project(s.withdrawProposal))
-}
-
-// statusStaticProps es la franja de estado sin sondeo propio: las pantallas vivas ya se sondean enteras.
-func statusStaticProps(ref ProjectRef, st Status) ui.StatusProps {
-	sp := statusProps(ref, st)
-	sp.PollURL = ""
-	return sp
 }

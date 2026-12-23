@@ -1,0 +1,27 @@
+package vtrabajo
+
+import "strconv"
+
+// duplicatesSlot es el hueco bajo el título: se llena al dejar de escribir.
+templ duplicatesSlot(url, input string) {
+	<div hx-get={ url } hx-trigger={ "input changed delay:600ms from:" + input } hx-include={ input } hx-target="this" hx-swap="innerHTML" hx-push-url="false" hx-select="unset" hx-sync="this:replace" aria-live="polite"></div>
+}
+
+templ DuplicatesList(vm DuplicatesVM) {
+	if len(vm.Items) > 0 {
+		<div class="campo-ayuda">
+			<p>Ya hay títulos parecidos. Mira si es lo mismo antes de abrir otro:</p>
+			<ul>
+				for _, c := range vm.Items {
+					<li>
+						<a href={ templ.SafeURL(vm.Base + strconv.Itoa(c.Number)) } target="_blank" rel="noopener">{ "#" + strconv.Itoa(c.Number) + " " + c.Title }</a>
+						if !c.Open {
+							<span class="mut">(cerrado)</span>
+						}
+						<span class="sr">(se abre en otra pestaña)</span>
+					</li>
+				}
+			</ul>
+		</div>
+	}
+}

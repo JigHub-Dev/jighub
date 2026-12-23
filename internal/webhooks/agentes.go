@@ -140,7 +140,7 @@ func loosens(old, next []string, same func(string, string) bool) bool {
 	})
 }
 
-// widens dice si la edición hace salir más, u otra cosa, que antes: formato, plantilla, eventos o filtros de etiqueta y ruta.
+// widens dice si la edición hace salir más, u otra cosa, que antes: formato, plantilla, eventos o filtros de etiqueta, ruta y tronco.
 func widens(old store.Webhook, in Input) bool {
 	if in.Format != old.Format || in.Template != old.BodyTemplate {
 		return true
@@ -150,7 +150,8 @@ func widens(old store.Webhook, in Input) bool {
 			return true
 		}
 	}
-	return loosens(old.Labels, in.Labels, strings.EqualFold) || loosens(old.Paths, in.Paths, func(a, b string) bool { return a == b })
+	same := func(a, b string) bool { return a == b }
+	return loosens(old.Labels, in.Labels, strings.EqualFold) || loosens(old.Paths, in.Paths, same) || loosens(old.Trunks, in.Trunks, same)
 }
 
 // redirects dice si el cambio manda a otro destino. old va abierto y rawToken es el de Telegram tal como llegó.

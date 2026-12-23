@@ -1,0 +1,183 @@
+package vbase
+
+import (
+	"strconv"
+	"time"
+	"jighub/internal/licencia"
+	"jighub/internal/web/ui"
+)
+
+func fechaISO(t time.Time) string    { return t.UTC().Format(time.RFC3339) }
+
+// textoLenguajes es lo que lee un lector de pantalla en lugar de la barra: todos los lenguajes con su porcentaje.
+func textoLenguajes(v LenguajesVM) string {
+	s := "Lenguajes: "
+	for i, p := range v.Partes {
+		if i > 0 {
+			s += ", "
+		}
+		s += p.Texto
+	}
+	return s
+}
+
+func xTexto(f float64) string { return strconv.FormatFloat(f, 'f', 2, 64) }
+
+func detalleLicencia(l LicenciaVM) string {
+	switch l.Nivel {
+	case licencia.Exacta:
+		return l.Nombre
+	case licencia.Parecida:
+		return "Se parece un " + strconv.Itoa(l.Parecido) + " % al texto de la " + l.Nombre + ", pero tiene cambios."
+	case licencia.Personalizada:
+		return "No coincide con ninguna licencia conocida. Lee el archivo para ver sus condiciones."
+	case licencia.Vacia:
+		return "El archivo no tiene texto."
+	}
+	return ""
+}
+
+// acercaPanel es la columna «Acerca de» de la portada: a la derecha del listado en pantallas anchas y debajo del README en móvil.
+templ AcercaPanel(a AcercaVM) {
+	<aside class="acerca" aria-labelledby="acerca-t">
+		<h2 id="acerca-t" class="acerca-t">Acerca de</h2>
+		{ children... }
+		<section class="acerca-b" aria-labelledby="acerca-lic">
+			<h3 id="acerca-lic">Licencia</h3>
+			if a.Licencia.Hay {
+				<p>
+					<a class="acerca-chip" href={ templ.SafeURL(a.Licencia.Href) } title={ "Abre " + a.Licencia.Archivo }>
+						@ui.Icon("file")
+						<span>{ a.Licencia.Etiqueta }</span>
+					</a>
+				</p>
+				if d := detalleLicencia(a.Licencia); d != "" {
+					<p class="acerca-nota">{ d }</p>
+				}
+			} else {
+				<p><b>Sin licencia</b></p>
+				<p class="acerca-nota">No hay un archivo de licencia en la raíz del proyecto. Sin una licencia declarada, el uso del código lo deciden sus autores.</p>
+			}
+		</section>
+		if len(a.Guias) > 0 {
+			<section class="acerca-b" aria-labelledby="acerca-guias">
+				<h3 id="acerca-guias">Guía para agentes</h3>
+				for _, g := range a.Guias {
+					<p>
+						<a class="acerca-chip" href={ templ.SafeURL(g.Href) }>
+							@ui.Icon("file")
+							<span>{ g.Nombre }</span>
+						</a>
+					</p>
+				}
+				<p class="acerca-nota">Cómo quiere este proyecto que trabajen los agentes. La escribe quien lo mantiene.</p>
+			</section>
+		}
+		<section class="acerca-b" aria-labelledby="acerca-act">
+			<h3 id="acerca-act">Actividad</h3>
+			if a.Cambios == 0 {
+				<p class="acerca-nota">Todavía no hay cambios en el tronco.</p>
+			} else {
+				<dl class="acerca-dl">
+					<div>
+						<dt>Cambios</dt>
+						<dd><a href={ templ.SafeURL(a.TroncoHref) }>{ strconv.FormatInt(a.Cambios, 10) }</a></dd>
+					</div>
+					<div>
+						<dt>Desde</dt>
+						<dd>
+							<time datetime={ fechaISO(a.Desde) } title={ ui.FechaHora(a.Desde.Local()) }>{ ui.Fecha(a.Desde.Local()) }</time>
+							<a class="mono" href={ templ.SafeURL(a.HrefPrimero) }>{ At(a.Primero) }</a>
+						</dd>
+					</div>
+					<div>
+						<dt>Hasta</dt>
+						<dd>
+							<time datetime={ fechaISO(a.Hasta) } title={ ui.FechaHora(a.Hasta.Local()) }>{ ui.Fecha(a.Hasta.Local()) }</time>
+							<a class="mono" href={ templ.SafeURL(a.HrefUltimo) }>{ At(a.Ultimo) }</a>
+						</dd>
+					</div>
+				</dl>
+			}
+		</section>
+		<section class="acerca-b" aria-labelledby="acerca-len">
+			<h3 id="acerca-len">Lenguajes</h3>
+			@LenguajesBloque(a.Lenguajes)
+		</section>
+		if len(a.Agentes) > 0 {
+			<section class="acerca-b" aria-labelledby="acerca-ag">
+				<h3 id="acerca-ag">Quién más aportó</h3>
+				if a.Contados > 0 {
+					<p class="acerca-nota">En los últimos { strconv.FormatInt(a.Contados, 10) } cambios del tronco.</p>
+				}
+				<ul class="acerca-ag" role="list">
+					for _, g := range a.Agentes {
+						<li>
+							<a class="acerca-ag-nombre" href={ templ.SafeURL(g.Href) } title={ "Ver el trabajo de " + g.Agent + " en el tronco" }>
+								@ui.Agent(g.Agent)
+							</a>
+							<span class="acerca-ag-datos">
+								{ Plural(int(g.Cambios), "cambio", "cambios") }
+								<a class="mono" href={ templ.SafeURL(g.HrefTx) } title="Su último cambio">{ At(g.Ultimo) }</a>
+							</span>
+						</li>
+					}
+				</ul>
+				if a.MasAgentes > 0 {
+					<p class="acerca-nota">y { Plural(int(a.MasAgentes), "agente más", "agentes más") }. <a href={ templ.SafeURL(a.TroncoHref) }>Ver el tronco</a></p>
+				}
+			</section>
+		}
+	</aside>
+}
+
+// lenguajesBloque es la barra apilada y la lista de lenguajes. Mientras se calcula se vuelve a pedir sola (htmx) hasta que está.
+templ LenguajesBloque(v LenguajesVM) {
+	switch v.Estado {
+		case "lista":
+			<div id="acerca-lenguajes">
+				<svg class="lg-barra" viewBox={ "0 0 " + strconv.Itoa(v.Ancho) + " 8" } role="img" aria-label={ textoLenguajes(v) }>
+					<defs>
+						<pattern id="lg-rayas" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.6" height="4" class="lg-trama"></rect></pattern>
+						<pattern id="lg-puntos" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="0.9" class="lg-trama"></circle></pattern>
+					</defs>
+					for _, p := range v.Partes {
+						<rect class={ "lg-seg", p.Clase } x={ xTexto(p.X) } y="0" width={ xTexto(max(p.Ancho-1, 0.6)) } height="8" rx="1"></rect>
+						if p.Trama != "" {
+							<rect class="lg-sobre" x={ xTexto(p.X) } y="0" width={ xTexto(max(p.Ancho-1, 0.6)) } height="8" rx="1" fill={ p.Trama }></rect>
+						}
+					}
+				</svg>
+				<ul class="lg-lista" role="list">
+					for _, p := range v.Partes {
+						<li>
+							<svg class={ "lg-marca", p.Clase } viewBox="0 0 10 10" aria-hidden="true">
+								<rect class="lg-seg" width="10" height="10" rx="2"></rect>
+								if p.Trama != "" {
+									<rect class="lg-sobre" width="10" height="10" rx="2" fill={ p.Trama }></rect>
+								}
+							</svg>
+							<span class="lg-nombre">{ p.Nombre }</span>
+							<span class="lg-pct" title={ HumanSize(p.Bytes) + " en " + Plural(p.Archivos, "archivo", "archivos") }>{ PorcentajeTexto(p.Porcentaje) }</span>
+						</li>
+					}
+				</ul>
+				if v.Nota != "" {
+					<p class="acerca-nota">{ v.Nota }</p>
+				}
+			</div>
+		case "calculando":
+			<div id="acerca-lenguajes" class="lg-espera" hx-get={ v.Poll } hx-trigger="load delay:1s" hx-swap="outerHTML" aria-live="polite" aria-busy="true">
+				<span class="lg-barra-vacia" aria-hidden="true"></span>
+				<p class="acerca-nota">Calculando los lenguajes del proyecto…</p>
+			</div>
+		case "vacia":
+			<div id="acerca-lenguajes">
+				<p class="acerca-nota">No hay código para contar: solo binarios, dependencias, código generado o documentación.</p>
+			</div>
+		default:
+			<div id="acerca-lenguajes">
+				<p class="acerca-nota">{ v.Nota }</p>
+			</div>
+	}
+}

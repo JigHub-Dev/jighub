@@ -1,8 +1,11 @@
 package web
 
-import "jighub/internal/audit"
+import (
+	"jighub/internal/audit"
+	"jighub/internal/web/vistas/vbase"
+)
 
 func init() {
-	auditLabels[audit.MarkersProtected] = "Cambió los marcadores protegidos"
-	auditLabels[audit.MarkerRefused] = "Se le negó tocar un marcador protegido"
+	vbase.AuditLabels[audit.MarkersProtected] = "Cambió los marcadores protegidos"
+	vbase.AuditLabels[audit.MarkerRefused] = "Se le negó tocar un marcador protegido"
 }

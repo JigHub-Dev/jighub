@@ -25,7 +25,8 @@ type secretJSON struct {
 	Label    string     `json:"label"`
 	Path     string     `json:"path"`
 	Line     int        `json:"line"`
-	Tx       uint64     `json:"tx,omitempty"` // sin él: el proyecto retuvo el cambio y no entró
+	Tx       uint64     `json:"tx,omitempty"`    // sin él: el proyecto retuvo el cambio y no entró
+	Trunk    string     `json:"trunk,omitempty"` // el tronco de ese tx; sin él, `principal`
 	Hint     string     `json:"hint,omitempty"`
 	Agent    string     `json:"agent,omitempty"`
 	Human    string     `json:"human,omitempty"`
@@ -88,7 +89,7 @@ func (a *API) secretWriter(w http.ResponseWriter, r *http.Request, c caller) (st
 
 func secretView(base string, f store.LeakedSecret, markedBy string) secretJSON {
 	j := secretJSON{ID: f.ID.String(), Type: f.Rule, Label: claves.Label(f.Rule), Path: f.Path, Line: int(f.Line), Tx: uint64(max(f.Tx, 0)),
-		Hint: f.Hint, Agent: f.Agent, Human: f.Human, State: f.State, Held: f.Tx == 0, Advice: claves.Advice(f.Rule), MarkedBy: markedBy,
+		Trunk: f.Trunk, Hint: f.Hint, Agent: f.Agent, Human: f.Human, State: f.State, Held: f.Tx == 0, Advice: claves.Advice(f.Rule), MarkedBy: markedBy,
 		FoundAt: f.FoundAt.Time, URL: base + "/claves#c-" + f.ID.String()}
 	if f.StateAt.Valid {
 		t := f.StateAt.Time
@@ -123,10 +124,10 @@ func (a *API) secretList(w http.ResponseWriter, r *http.Request, c caller) {
 	base := a.d.BaseURL + "/" + org.Slug + "/" + p.Slug
 	out := make([]secretJSON, 0, len(rows))
 	for _, f := range rows {
-		if state != "" && f.State != state || path != "" && f.Path != path || tx != 0 && uint64(max(f.Tx, 0)) != tx {
+		if state != "" && f.State != state || path != "" && f.Path != path || tx != 0 && (f.Trunk != "" || uint64(max(f.Tx, 0)) != tx) {
 			continue
 		}
-		out = append(out, secretView(base, store.LeakedSecret{ID: f.ID, Rule: f.Rule, Path: f.Path, Line: f.Line, Tx: f.Tx, Agent: f.Agent,
+		out = append(out, secretView(base, store.LeakedSecret{ID: f.ID, Rule: f.Rule, Path: f.Path, Line: f.Line, Tx: f.Tx, Trunk: f.Trunk, Agent: f.Agent,
 			Human: f.Human, Hint: f.Hint, State: f.State, StateAt: f.StateAt, FoundAt: f.FoundAt}, f.StateByHandle))
 	}
 	if pg, good := paginate(w, r, out, func(s secretJSON) string { return s.ID }, seqKey); good {

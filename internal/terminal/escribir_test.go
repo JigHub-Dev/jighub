@@ -94,3 +94,35 @@ func TestEscribirMandaUnSoloCambio(t *testing.T) {
 	}
 	sinOrdenes(t, "choque", errs)
 }
+
+func TestEscribirAplicaUnParche(t *testing.T) {
+	var cuerpo []byte
+	respuesta := `{"dry_run":true,"base_tx":7,"via":"land","preview":[{"path":"a.go","op":"modify","added":1,"removed":1}],"zones":["infra"]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cuerpo, _ = io.ReadAll(r.Body)
+		_, _ = io.WriteString(w, respuesta)
+	}))
+	defer srv.Close()
+	dir := conSesion(t, srv.URL)
+	t.Chdir(t.TempDir())
+	for nombre, contenido := range map[string]string{"c.patch": "--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-uno\n+dos\n", "robado.patch": "+" + tokenAgente} {
+		if err := os.WriteFile(nombre, []byte(contenido), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, errs := correr(dir, "escribir", "o/p", "--parche", "c.patch", "--ver")
+	if code != 0 || !strings.Contains(out, "No se escribió nada") || !strings.Contains(out, "a.go (+1 -1)") || !strings.Contains(out, "--base 7") {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	var in map[string]any
+	if err := json.Unmarshal(cuerpo, &in); err != nil || in["dry_run"] != true || in["files"] != nil || in["patch"] == "" {
+		t.Errorf("cuerpo: %s", cuerpo)
+	}
+	cuerpo = nil
+	if code, _, _ := correr(dir, "escribir", "o/p", "--parche", "robado.patch", "--motivo", "x"); code != salidaUso || cuerpo != nil {
+		t.Errorf("mandó el token: %d", code)
+	}
+	if code, _, _ := correr(dir, "escribir", "o/p", "--parche", "c.patch", "--motivo", "x", "--borrar", "a"); code != salidaUso {
+		t.Errorf("parche y borrar: %d", code)
+	}
+}

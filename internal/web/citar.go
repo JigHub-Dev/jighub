@@ -7,19 +7,10 @@ import (
 
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
-// CitationVM es el dato de la página.
-type CitationVM struct {
-	Page
-	Ref    ProjectRef
-	Path   string
-	Text   string
-	BibTeX string
-	Error  string
-}
-
-func (s *Server) citePage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) citePage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	root, err := s.com.RootFiles(ctx, ref.Project.ID)
 	if err != nil {
@@ -31,7 +22,7 @@ func (s *Server) citePage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "comunidad", "Cómo citar", Crumb{Label: "Cómo citar"})
+	pg, err := s.projectPage(ctx, ref, u, "comunidad", "Cómo citar", vbase.Crumb{Label: "Cómo citar"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -41,11 +32,11 @@ func (s *Server) citePage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		s.jigdFail(w, r, err)
 		return
 	}
-	vm := CitationVM{Page: pg, Ref: ref, Path: file}
+	vm := vbase.CitationVM{Page: pg, Ref: ref, Path: file}
 	if c, err := community.ParseCitation(data); err != nil {
 		vm.Error = err.Error()
 	} else {
 		vm.Text, vm.BibTeX = c.Text(), c.BibTeX()
 	}
-	s.render(w, r, http.StatusOK, citePageView(vm))
+	s.render(w, r, http.StatusOK, vbase.CitePageView(vm))
 }

@@ -317,7 +317,7 @@ func (s *Service) UndoModeration(ctx context.Context, c Caller, id uuid.UUID) er
 		if tag.RowsAffected() > 0 {
 			continue
 		}
-		if _, err := s.SetVisibility(ctx, c, p, was); err != nil {
+		if _, err := s.restore(ctx, c, p, was); err != nil {
 			if i == 0 {
 				return invalid("Se quitó la ocultación, pero el proyecto sigue en privado: %v", err)
 			}

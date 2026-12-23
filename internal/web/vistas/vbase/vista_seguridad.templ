@@ -1,0 +1,160 @@
+package vbase
+
+import (
+	"strings"
+
+	"jighub/internal/web/ui"
+)
+
+// Estado de seguridad (vista_seguridad.go).
+templ SecurityOverviewView(vm SecurityOverviewVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Estado de seguridad</h1>
+					<p>Lo que está sin atender en este proyecto. <a href="/ayuda/estado-de-seguridad">Qué cuenta cada cifra</a></p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Reportes privados", Icon: "shield-check", Href: vm.Proj.Base() + "/reportes-de-seguridad"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "CSV", Icon: "download", Href: vm.Proj.Base() + "/seguridad?format=csv", Attrs: templ.Attributes{"download": true, "hx-boost": "false"}})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "JSON", Icon: "download", Href: vm.Proj.Base() + "/seguridad?format=json", Attrs: templ.Attributes{"download": true, "hx-boost": "false"}})
+				</div>
+			</header>
+			<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Estado de seguridad">
+				<table class="tabla tabla-apilable">
+					<thead>
+						<tr>
+							<th scope="col">Qué</th>
+							<th scope="col">Sin atender</th>
+						</tr>
+					</thead>
+					<tbody>
+						if vm.State.Dependencies != nil {
+							<tr>
+								<th scope="row"><a href={ templ.SafeURL(vm.Proj.Base() + "/dependencias") }>Avisos de dependencias</a></th>
+								<td data-label="Sin atender">{ securityDepsText(vm.State) }</td>
+							</tr>
+						}
+						if h := vm.State.Findings; h != nil {
+							<tr>
+								<th scope="row"><a href={ templ.SafeURL(vm.Proj.Base() + "/analisis?seguridad=1") }>Hallazgos de seguridad</a></th>
+								<td data-label="Sin atender">
+									if vm.State.Analyzed != nil && !*vm.State.Analyzed {
+										<span class="mut">Nadie envió ningún análisis</span>
+									} else {
+										{ securityCountText(*h) }
+									}
+								</td>
+							</tr>
+						}
+						if n := vm.State.Secrets; n != nil {
+							<tr>
+								<th scope="row"><a href={ templ.SafeURL(vm.Proj.Base() + "/claves") }>Claves filtradas</a></th>
+								<td data-label="Sin atender">{ securitySecretsText(*n) }</td>
+							</tr>
+						}
+						if p := vm.State.Policy; p != nil {
+							<tr>
+								<th scope="row">Política de seguridad</th>
+								<td data-label="Sin atender">
+									if p.Present {
+										<a class="mono" href={ templ.SafeURL(securityPolicyHref(vm.State.Project, *p)) }>{ p.Path }</a>
+										if p.From != "" {
+											<span class="mut">{ " de " + p.From }</span>
+										}
+									} else {
+										<span class="mut">No hay SECURITY.md</span>
+									}
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+			if !vm.State.Detail {
+				<p class="mut">Los avisos, los hallazgos y las claves los ve quien puede entrar cambios en este proyecto.</p>
+			}
+		</div>
+	}
+}
+
+// El de todos los proyectos de una organización en los que quien mira puede entrar cambios.
+templ OrgSecurityOverviewView(vm OrgSecurityOverviewVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-ancha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Estado de seguridad de { vm.Name }</h1>
+					<p>Los proyectos en los que puedes entrar cambios, lo más grave primero. <a href="/ayuda/estado-de-seguridad">Qué cuenta cada cifra</a></p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Avisos de dependencias", Icon: "package", Href: "/orgs/" + vm.Slug + "/dependencias"})
+					if len(vm.Rows) > 0 {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "CSV", Icon: "download", Href: "/orgs/" + vm.Slug + "/seguridad-de-proyectos?format=csv", Attrs: templ.Attributes{"download": true, "hx-boost": "false"}})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "JSON", Icon: "download", Href: "/orgs/" + vm.Slug + "/seguridad-de-proyectos?format=json", Attrs: templ.Attributes{"download": true, "hx-boost": "false"}})
+					}
+				</div>
+			</header>
+			if len(vm.Rows) == 0 {
+				@ui.EmptyState("No hay nada que puedas ver", "El estado de seguridad lo ve quien puede entrar cambios en el proyecto.", nil)
+			} else {
+				<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Estado de seguridad por proyecto">
+					<table class="tabla tabla-apilable">
+						<thead>
+							<tr>
+								<th scope="col">Proyecto</th>
+								<th scope="col">Dependencias</th>
+								<th scope="col">Hallazgos</th>
+								<th scope="col">Claves</th>
+								<th scope="col">SECURITY.md</th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, p := range vm.Rows {
+								<tr>
+									<th scope="row"><a href={ templ.SafeURL("/" + p.Project + "/seguridad") }>{ strings.TrimPrefix(p.Project, vm.Slug + "/") }</a></th>
+									<td data-label="Dependencias">
+										if p.Dependencies != nil {
+											{ securityDepsText(p) }
+										} else {
+											<span class="mut">sin dato</span>
+										}
+									</td>
+									<td data-label="Hallazgos">
+										if p.Findings == nil {
+											<span class="mut">sin dato</span>
+										} else if p.Analyzed != nil && !*p.Analyzed {
+											<span class="mut">sin análisis</span>
+										} else {
+											{ securityCountText(*p.Findings) }
+										}
+									</td>
+									<td data-label="Claves">
+										if p.Secrets != nil {
+											{ securitySecretsText(*p.Secrets) }
+										} else {
+											<span class="mut">sin dato</span>
+										}
+									</td>
+									<td data-label="SECURITY.md">
+										if p.Policy == nil {
+											<span class="mut">sin dato</span>
+										} else if p.Policy.Present {
+											Sí
+										} else {
+											<span class="mut">No</span>
+										}
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+			if vm.Omitted {
+				<p class="mut">Hay más proyectos de los que caben aquí. El CSV y el JSON los llevan todos.</p>
+			}
+		</div>
+	}
+}

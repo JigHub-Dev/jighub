@@ -128,7 +128,11 @@ WHERE p.origin_project_id = sqlc.arg(origin_id)::uuid
        OR p.id IN (SELECT r.project_id FROM project_roles_live r WHERE r.user_id = sqlc.narg(viewer)::uuid))
   -- En cuarentena o cerrado al restaurar no lo ve nadie, aunque la fila siga diciendo «public».
   AND p.quarantined_at IS NULL AND p.restore_closed_at IS NULL
-ORDER BY p.created_at DESC
+  -- Para seguir: los que van detrás del último de la página anterior.
+  AND (sqlc.narg(before_at)::timestamptz IS NULL
+       OR p.created_at < sqlc.narg(before_at)::timestamptz
+       OR (p.created_at = sqlc.narg(before_at)::timestamptz AND p.id < sqlc.narg(before_id)::uuid))
+ORDER BY p.created_at DESC, p.id DESC
 LIMIT 200;
 
 -- name: CountPublicForksOf :one

@@ -30,6 +30,7 @@ import (
 	"jighub/internal/sites"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const (
@@ -107,8 +108,8 @@ func (s *Server) siteURL(label string) string {
 // siteTarget es el sitio que pide un host.
 type siteTarget struct {
 	row     store.ProjectSite
-	ref     ProjectRef
-	preview uint64 // la vista previa de un @N; 0, lo publicado
+	ref     vbase.ProjectRef
+	Preview uint64 `json:"-"` // la vista previa de un @N; 0, lo publicado
 }
 
 // resolveSite lee el sitio de un host. false: no hay nada que servir (no existe, apagado o retirado).
@@ -144,7 +145,7 @@ func (s *Server) resolveSite(ctx context.Context, host string) (siteTarget, bool
 	if err != nil || gone {
 		return none, false, err
 	}
-	return siteTarget{row: row, ref: ProjectRef{Org: org, Project: p}, preview: preview}, true, nil
+	return siteTarget{row: row, ref: vbase.ProjectRef{Org: org, Project: p}, Preview: preview}, true, nil
 }
 
 // siteWithdrawn dice si el proyecto está retirado: desligado o en duda con jig, oculto por moderación o cerrado por una
@@ -380,7 +381,7 @@ func (s *Server) serveSiteFile(w http.ResponseWriter, r *http.Request, t siteTar
 		siteUnavailable(w, r, err)
 		return
 	}
-	tx := t.preview
+	tx := t.Preview
 	switch {
 	case tx > st.Tip:
 		siteNotFound(w)
@@ -471,8 +472,8 @@ func (s *Server) sendSiteFile(w http.ResponseWriter, r *http.Request, t siteTarg
 	}
 	out := &siteWriter{ResponseWriter: w, send: tope.NewSender(w, false)}
 	defer func() {
-		ipDone(out.n)
-		siteDone(out.n)
+		ipDone(out.N)
+		siteDone(out.N)
 	}()
 	f, _, release, err := s.openRaw(r.Context(), r, t.ref.Project, tx, file, status == http.StatusOK)
 	if err != nil {
@@ -496,12 +497,12 @@ func (s *Server) sendSiteFile(w http.ResponseWriter, r *http.Request, t siteTarg
 type siteWriter struct {
 	http.ResponseWriter
 	send *tope.Sender
-	n    int64
+	N    int64 `json:"-"`
 }
 
 func (w *siteWriter) Write(b []byte) (int, error) {
 	n, err := w.send.Write(b)
-	w.n += int64(n)
+	w.N += int64(n)
 	return n, err
 }
 

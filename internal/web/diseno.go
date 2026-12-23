@@ -30,6 +30,7 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/tope"
 	"jighub/internal/web/static"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // El diseño propio de un perfil (HTML y CSS de la persona, o temas y bloques que se mueven).
@@ -39,37 +40,12 @@ import (
 // sin formularios y de origen opaco, con una CSP que solo deja pedir sus imágenes y las tipografías de jighub. Se pinta
 // siempre como para alguien sin cuenta: nada de lo que solo ve quien mira puede acabar dentro.
 
-const (
-	designSandbox  = "allow-top-navigation-by-user-activation"
-	designCacheTTL = 15 * time.Second
-	designMemory   = 8 << 20
-)
-
-// savedDesign es lo que se guarda: con «bloques», el HTML y el CSS salen de tema y bloques al pintar.
-type savedDesign struct {
-	Mode   string         `json:"modo"` // bloques | codigo
-	HTML   string         `json:"html,omitempty"`
-	CSS    string         `json:"css,omitempty"`
-	Theme  diseno.Theme   `json:"tema"`
-	Blocks []diseno.Block `json:"bloques,omitempty"`
-}
-
-func defaultDesign() savedDesign {
-	return savedDesign{Mode: "bloques", Theme: diseno.Presets[0].Theme, Blocks: diseno.DefaultBlocks()}
-}
-
-func (d savedDesign) source() (string, string) { return d.sourceFor(diseno.Blocks) }
-
-// sourceFor es el HTML y el CSS que se pintan, con los bloques que admite el diseño.
-func (d savedDesign) sourceFor(allowed []string) (string, string) {
-	if d.Mode == "codigo" {
-		return d.HTML, d.CSS
-	}
-	return diseno.GenerateFor(d.Theme, d.Blocks, allowed)
+func defaultDesign() vbase.SavedDesign {
+	return vbase.SavedDesign{Mode: "bloques", Theme: diseno.Presets[0].Theme, Blocks: diseno.DefaultBlocks()}
 }
 
 // profileDesign lee borrador, publicado y anterior; sin fila devuelve pgx.ErrNoRows.
-func (s *Server) profileDesign(ctx context.Context, who store.User) (draft, published *savedDesign, canUndo bool, updated time.Time, err error) {
+func (s *Server) profileDesign(ctx context.Context, who store.User) (draft, published *vbase.SavedDesign, canUndo bool, updated time.Time, err error) {
 	row, err := s.q.GetProfileDesign(ctx, who.ID)
 	if err != nil {
 		return nil, nil, false, time.Time{}, err
@@ -78,8 +54,8 @@ func (s *Server) profileDesign(ctx context.Context, who store.User) (draft, publ
 }
 
 // readDesign lee un diseño guardado; nil si no hay.
-func readDesign(b []byte) *savedDesign {
-	var d savedDesign
+func readDesign(b []byte) *vbase.SavedDesign {
+	var d vbase.SavedDesign
 	if len(b) == 0 || json.Unmarshal(b, &d) != nil {
 		return nil
 	}
@@ -143,8 +119,8 @@ var designReserved = sync.OnceValue(func() []string {
 })
 
 // anonProfile es lo que alguien sin cuenta ve del perfil de who.
-func (s *Server) anonProfile(ctx context.Context, who store.User) (PublicProfileVM, error) {
-	vm := PublicProfileVM{Who: who, IsAgent: who.Kind == "agent", Tab: "resumen"}
+func (s *Server) anonProfile(ctx context.Context, who store.User) (vbase.PublicProfileVM, error) {
+	vm := vbase.PublicProfileVM{Who: who, IsAgent: who.Kind == "agent", Tab: "resumen"}
 	projects, ids := s.visibleProjects(ctx, nil)
 	byID := map[uuid.UUID]store.Project{}
 	for _, p := range projects {
@@ -167,21 +143,21 @@ func (s *Server) anonProfile(ctx context.Context, who store.User) (PublicProfile
 	vm.Intro = s.accountIntro(ctx, nil, who)
 	s.profileSummary(ctx, &vm, who, fam, s.com.JigNames(ctx, fam), ids, byID)
 	vm.Logros = s.logrosOf(ctx, who, fam, projects, ids)
-	vm.Logros = slices.DeleteFunc(vm.Logros, func(l LogroVM) bool { return l.Key == "cuenta-desde" })
+	vm.Logros = slices.DeleteFunc(vm.Logros, func(l vbase.LogroVM) bool { return l.Key == "cuenta-desde" })
 	vm.Agents = s.withStatus(ctx, vm.Agents)
 	return vm, nil
 }
 
 // designDocument arma el documento del marco.
-func (s *Server) designDocument(ctx context.Context, who store.User, d savedDesign, draft bool) ([]byte, error) {
+func (s *Server) designDocument(ctx context.Context, who store.User, d vbase.SavedDesign, draft bool) ([]byte, error) {
 	// Como para alguien sin cuenta, también lo que mira el actor del contexto.
 	ctx = authz.WithActor(ctx, authz.Anonymous)
-	ctx, release, err := tope.Heavy.Reserve(ctx, designMemory)
+	ctx, release, err := tope.Heavy.Reserve(ctx, vbase.DesignMemory)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	body, css := d.source()
+	body, css := d.Source()
 	rules := s.designRules()
 	page, err := diseno.Clean(ctx, body, css, rules)
 	if err != nil {
@@ -199,7 +175,7 @@ func (s *Server) designDocument(ctx context.Context, who store.User, d savedDesi
 	out := page.Body
 	for _, name := range page.Blocks {
 		var b strings.Builder
-		if err := designBlock(name, vm).Render(ctx, &b); err != nil {
+		if err := vbase.DesignBlock(name, vm).Render(ctx, &b); err != nil {
 			return nil, err
 		}
 		out = strings.Replace(out, diseno.Marker(name), diseno.Relink(b.String(), rules, moves...), 1)
@@ -268,13 +244,13 @@ type designCache struct {
 
 type designCached struct {
 	body  []byte
-	until time.Time
+	Until time.Time `json:"-"`
 }
 
 func (c *designCache) get(key string) []byte {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e, ok := c.items[key]; ok && time.Now().Before(e.until) {
+	if e, ok := c.items[key]; ok && time.Now().Before(e.Until) {
 		return e.body
 	}
 	return nil
@@ -287,7 +263,7 @@ func (c *designCache) put(key string, body []byte) {
 		c.items, c.size = map[string]designCached{}, 0
 	}
 	c.size += len(body) - len(c.items[key].body)
-	c.items[key] = designCached{body, time.Now().Add(designCacheTTL)}
+	c.items[key] = designCached{body, time.Now().Add(vbase.DesignCacheTTL)}
 }
 
 var designCacheSize = int(tope.OwnCaches.Designs)
@@ -311,7 +287,7 @@ func (s *Server) designDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	viewer, logged := s.currentUser(r)
 	draft := r.URL.Query().Get("borrador") == "1"
-	var d *savedDesign
+	var d *vbase.SavedDesign
 	var updated time.Time
 	if draft {
 		if !logged || viewer.ID != who.ID {
@@ -365,7 +341,7 @@ func (s *Server) designDoc(w http.ResponseWriter, r *http.Request) {
 // designCSP: nada salvo estilos en línea, las imágenes de este perfil u organización (images, su carpeta) y las tipografías
 // propias. «sandbox» también aquí, para quien abra la dirección a mano.
 func (s *Server) designCSP(images string) string {
-	return "sandbox " + designSandbox + "; default-src 'none'; style-src 'unsafe-inline'; img-src " + s.origin + images + "; font-src " +
+	return "sandbox " + vbase.DesignSandbox + "; default-src 'none'; style-src 'unsafe-inline'; img-src " + s.origin + images + "; font-src " +
 		s.origin + static.URL("fonts/geist.woff2") + " " + s.origin + static.URL("fonts/geist-mono.woff2") + " " + s.origin + static.URL("fonts/bricolage.woff2") +
 		"; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 }
@@ -504,23 +480,6 @@ func (s *Server) designReadmeFile(w http.ResponseWriter, r *http.Request, org st
 
 // ---------- editor ----------
 
-// DesignVM es la pantalla donde se diseña el perfil propio.
-type DesignVM struct {
-	Page      Page
-	Handle    string
-	Org       string // la organización que se diseña (diseno_org.go); vacío: el perfil propio
-	OrgHidden bool   // esa organización es privada
-	Design    savedDesign
-	Published bool
-	Changed   bool // el borrador no es lo publicado
-	CanUndo   bool
-	Public    bool // el perfil se ve sin cuenta: sin eso el diseño no se enseña
-	Withdrawn bool // la instalación lo retiró por moderación: se puede editar el borrador, pero no se ve
-	Notes     []string
-	Hidden    []string // bloques sin colocar
-	Focus     string   // el botón que recibe el foco: «subir:fijados»
-}
-
 // designNote es el porqué de un diseño que no se pudo revisar o guardar; `ours` si el fallo es nuestro.
 func designNote(ctx context.Context, err error, ours string) string {
 	var mem *tope.MemoryError
@@ -538,9 +497,9 @@ func (s *Server) designEditor(w http.ResponseWriter, r *http.Request, u store.Us
 }
 
 // designRender pinta el editor; con typed, el formulario vuelve con lo enviado y el aviso de por qué no se hizo.
-func (s *Server) designRender(w http.ResponseWriter, r *http.Request, u store.User, typed *savedDesign, alert string) {
+func (s *Server) designRender(w http.ResponseWriter, r *http.Request, u store.User, typed *vbase.SavedDesign, alert string) {
 	ctx := r.Context()
-	vm := DesignVM{Page: s.pageFor(w, r, u, "Diseño del perfil", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Diseño del perfil"}),
+	vm := vbase.DesignVM{Page: s.pageFor(w, r, u, "Diseño del perfil", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Diseño del perfil"}),
 		Handle: u.Handle, Focus: r.URL.Query().Get("foco"), Design: defaultDesign(), Public: s.com.CanSeeProfile(ctx, authz.Anonymous(), u)}
 	draft, pub, undo, _, err := s.profileDesign(ctx, u)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -555,7 +514,7 @@ func (s *Server) designRender(w http.ResponseWriter, r *http.Request, u store.Us
 }
 
 // designScreen completa y pinta el editor, igual para un perfil que para una organización.
-func (s *Server) designScreen(w http.ResponseWriter, r *http.Request, vm DesignVM, rules diseno.Rules, draft, pub *savedDesign, undo bool, typed *savedDesign, alert string) {
+func (s *Server) designScreen(w http.ResponseWriter, r *http.Request, vm vbase.DesignVM, rules diseno.Rules, draft, pub *vbase.SavedDesign, undo bool, typed *vbase.SavedDesign, alert string) {
 	ctx := r.Context()
 	if draft != nil {
 		vm.Design = *draft
@@ -575,22 +534,22 @@ func (s *Server) designScreen(w http.ResponseWriter, r *http.Request, vm DesignV
 	for _, b := range vm.Design.Blocks {
 		placed[b.ID] = true
 	}
-	for _, id := range vm.allowed() {
+	for _, id := range vm.Allowed() {
 		if !placed[id] {
 			vm.Hidden = append(vm.Hidden, id)
 		}
 	}
-	body, css := vm.Design.sourceFor(vm.allowed())
+	body, css := vm.Design.SourceFor(vm.Allowed())
 	if page, err := diseno.Clean(ctx, body, css, rules); err != nil {
 		vm.Notes = []string{designNote(ctx, err, "No pudimos revisar tu diseño. Recarga la página.")}
 	} else {
 		vm.Notes = page.Removed
 	}
-	s.render(w, r, status, designPage(vm))
+	s.render(w, r, status, vbase.DesignPage(vm))
 }
 
 // designForm lee el formulario sobre el borrador que había; allowed son los bloques del perfil o de la organización.
-func designForm(r *http.Request, d savedDesign, allowed []string) savedDesign {
+func designForm(r *http.Request, d vbase.SavedDesign, allowed []string) vbase.SavedDesign {
 	if m := r.PostFormValue("modo"); m == "codigo" || m == "bloques" {
 		d.Mode = m
 	}
@@ -661,19 +620,19 @@ func moveBlock(blocks []diseno.Block, verb, id string, allowed []string) []disen
 // designTarget es lo que cambia entre diseñar un perfil y la página de una organización: dónde se guarda y qué admite.
 type designTarget struct {
 	back      string
-	allowed   []string
-	start     savedDesign // de dónde se parte si no hay borrador
-	presets   []diseno.Preset
-	examples  []diseno.Example
-	draft     func() (*savedDesign, error) // nil sin error: todavía no hay
+	Allowed   []string                           `json:"-"`
+	start     vbase.SavedDesign                  // de dónde se parte si no hay borrador
+	Presets   []diseno.Preset                    `json:"-"`
+	Examples  []diseno.Example                   `json:"-"`
+	draft     func() (*vbase.SavedDesign, error) // nil sin error: todavía no hay
 	undo      func() error
 	unpublish func() error
 	save      func(raw []byte) error
-	fetch     func(d savedDesign) (failed []string, err error) // trae las imágenes que faltan
-	publish   func(d savedDesign) error
+	fetch     func(d vbase.SavedDesign) (failed []string, err error) // trae las imágenes que faltan
+	publish   func(d vbase.SavedDesign) error
 	prune     func() error
 	files     func() (html, css string, err error)
-	render    func(typed *savedDesign, alert string)
+	render    func(typed *vbase.SavedDesign, alert string)
 
 	held func() (bool, error) // si la instalación lo retiró por moderación
 
@@ -682,15 +641,15 @@ type designTarget struct {
 
 func (s *Server) designPost(w http.ResponseWriter, r *http.Request, u store.User) {
 	t := s.profileDesignTarget(r.Context(), u)
-	t.render = func(typed *savedDesign, alert string) { s.designRender(w, r, u, typed, alert) }
+	t.render = func(typed *vbase.SavedDesign, alert string) { s.designRender(w, r, u, typed, alert) }
 	s.designSubmit(w, r, t)
 }
 
 // profileDesignTarget es lo que se le puede hacer al diseño del perfil de u (el formulario y la API: diseno_api.go).
 func (s *Server) profileDesignTarget(ctx context.Context, u store.User) designTarget {
 	return designTarget{
-		back: "/ajustes/perfil/diseno", allowed: diseno.Blocks, start: defaultDesign(), presets: diseno.Presets, examples: diseno.Examples(),
-		draft: func() (*savedDesign, error) {
+		back: "/ajustes/perfil/diseno", Allowed: diseno.Blocks, start: defaultDesign(), Presets: diseno.Presets, Examples: diseno.Examples(),
+		draft: func() (*vbase.SavedDesign, error) {
 			d, _, _, _, err := s.profileDesign(ctx, u)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, nil
@@ -705,11 +664,11 @@ func (s *Server) profileDesignTarget(ctx context.Context, u store.User) designTa
 		save: func(raw []byte) error {
 			return s.q.SaveProfileDraft(ctx, store.SaveProfileDraftParams{UserID: u.ID, Draft: raw})
 		},
-		fetch: func(d savedDesign) ([]string, error) {
+		fetch: func(d vbase.SavedDesign) ([]string, error) {
 			_, failed, err := s.fetchDesignImages(ctx, u, d)
 			return failed, err
 		},
-		publish:   func(d savedDesign) error { return s.publishDesign(ctx, u, d) },
+		publish:   func(d vbase.SavedDesign) error { return s.publishDesign(ctx, u, d) },
 		prune:     func() error { return s.pruneDesignImages(ctx, u) },
 		files:     func() (string, string, error) { return s.designFromProject(ctx, u) },
 		imported:  "Traídos perfil.html y perfil.css de tu proyecto «perfil».",
@@ -746,25 +705,25 @@ func (s *Server) designSubmit(w http.ResponseWriter, r *http.Request, t designTa
 		s.finish(w, r, back, t.unpublish(), t.normal)
 		return
 	}
-	d = designForm(r, d, t.allowed)
+	d = designForm(r, d, t.Allowed)
 	ok, held := "Borrador guardado. Así se ve abajo.", false
 	switch verb {
 	case "subir", "bajar", "pasar", "quitar", "poner":
-		d.Blocks = moveBlock(d.Blocks, verb, arg, t.allowed)
+		d.Blocks = moveBlock(d.Blocks, verb, arg, t.Allowed)
 	case "tema":
-		for _, p := range t.presets {
+		for _, p := range t.Presets {
 			if p.ID == arg {
 				d.Mode, d.Theme, d.Blocks = "bloques", p.Theme, slices.Clone(p.Blocks)
 			}
 		}
 	case "ejemplo":
-		for _, e := range t.examples {
+		for _, e := range t.Examples {
 			if e.ID == arg {
 				d.Mode, d.HTML, d.CSS = "codigo", e.HTML, e.CSS
 			}
 		}
 	case "partir": // del modo sin código al código que genera, para seguir a mano
-		d.HTML, d.CSS = diseno.GenerateFor(d.Theme, d.Blocks, t.allowed)
+		d.HTML, d.CSS = diseno.GenerateFor(d.Theme, d.Blocks, t.Allowed)
 		d.Mode = "codigo"
 	case "importar":
 		h, c, err := t.files()
@@ -849,11 +808,11 @@ func (s *Server) pruneDesignImages(ctx context.Context, who store.User) error {
 func usedImages(ctx context.Context, rules diseno.Rules, allowed []string, saved ...[]byte) ([]string, error) {
 	keep := []string{}
 	for _, raw := range saved {
-		var d savedDesign
+		var d vbase.SavedDesign
 		if len(raw) == 0 || json.Unmarshal(raw, &d) != nil {
 			continue
 		}
-		body, css := d.sourceFor(allowed)
+		body, css := d.SourceFor(allowed)
 		page, err := diseno.Clean(ctx, body, css, rules)
 		if err != nil {
 			return nil, err
@@ -908,13 +867,6 @@ func (s *Server) designFiles(ctx context.Context, u store.User, org store.Organi
 	return h, css, nil
 }
 
-func orValue(v, d string) string {
-	if v == "" {
-		return d
-	}
-	return v
-}
-
 // ---------- salida a otro sitio ----------
 
 // outLink enseña adónde lleva un enlace de fuera antes de ir: no redirige solo.
@@ -942,7 +894,7 @@ func (s *Server) outLink(w http.ResponseWriter, r *http.Request) {
 	if err != nil || read == u.Hostname() {
 		read = ""
 	}
-	s.render(w, r, http.StatusOK, outLinkPage(s.liteUser(w, r, up, "", "Vas a salir de jighub"), u.String(), u.Host, read))
+	s.render(w, r, http.StatusOK, vbase.OutLinkPage(s.liteUser(w, r, up, "", "Vas a salir de jighub"), u.String(), u.Host, read))
 }
 
 // asciiOnly escapa los espacios y los bytes fuera de ASCII de una consulta; lo demás queda como venía.

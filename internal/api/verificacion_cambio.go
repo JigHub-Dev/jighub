@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/campoerr"
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 	"jighub/internal/store"
 )
 
@@ -49,11 +50,11 @@ func (a *API) whyFate(w http.ResponseWriter, r *http.Request, c caller, org stor
 		return
 	}
 	member := !out.MembersOnlyHidden
-	fate := &whyFateJSON{Tx: tx, Agent: show.Agent, Motive: show.Motive, State: "unverified", Followups: []whyChangeJSON{}}
+	fate := &whyFateJSON{Tx: tx, Agent: show.Agent, Motive: mensaje.Titulo(show.Motive), State: "unverified", Followups: []whyChangeJSON{}}
 	out.Change = fate
 	for _, l := range show.LinkSet.In {
 		if (l.Kind == "fixes" || l.Kind == "reapplies" || l.Kind == "repairs") && len(fate.Followups) < whyFollowupsMax {
-			fate.Followups = append(fate.Followups, whyChangeJSON{Tx: l.Tx, Agent: l.Agent, Motive: l.Motive})
+			fate.Followups = append(fate.Followups, whyChangeJSON{Tx: l.Tx, Agent: l.Agent, Motive: mensaje.Titulo(l.Motive)})
 		}
 	}
 

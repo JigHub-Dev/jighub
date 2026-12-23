@@ -16,7 +16,7 @@ func TestElBotonDeSugerenciaDetieneUnaClave(t *testing.T) {
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("crear: %d", w.Code)
 	}
-	key := "AKIA" + "IOSFODNN7EXAMPLE"
+	key := "AKIA" + "Q7RXM2PL9KD4WZTN"
 	w = e.postForm(t, "/equipo/jig/propuestas/1/comentarios", url.Values{"body": {"```suggestion\nclave = " + key + "\n```\n"}, "path": {"docs/guia.md"}, "side": {"new"}, "line": {"1"}})
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("comentar: %d %s", w.Code, body(w))

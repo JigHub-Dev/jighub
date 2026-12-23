@@ -191,7 +191,7 @@ export function montar(el) {
     montaNumeros(texto, signal)
     if (ruta) montaPlantillas(texto, ruta, signal)
     if (ruta) montaImagenes(form, texto, ruta, signal)
-    if (ruta) montaEditorconfig(texto, ruta, form.getAttribute('action').replace(/\/editar$/, ''), repinta, signal)
+    if (ruta) montaEditorconfig(texto, ruta, form.getAttribute('action').replace(/\/editar$/, ''), repinta, signal, null, JSON.parse(form.dataset.sinEditorconfig || 'null'))
     if (ruta) montaColor(texto, ruta, form.getAttribute('action').replace(/\/editar$/, '/color-archivo'), signal)
     const linea = /^#L(\d+)/.exec(location.hash)
     if (linea && !texto.closest('.campo').hidden) irALinea(texto, Number(linea[1]))

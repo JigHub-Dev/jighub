@@ -1,0 +1,273 @@
+package vadmin
+
+import (
+	"jighub/internal/community"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ ReportPage(vm ReportFormVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Reportar</h1>
+					<p>Vas a reportar <b>{ vm.What }</b>. { vm.Notice } Un reporte falso o repetido le resta a quien lo hace.</p>
+					@vbase.ScreenHelp("moderacion")
+				</div>
+			</header>
+			<form class="form" method="post" action={ templ.SafeURL(vm.Action) }>
+				<fieldset class="opciones">
+					<legend>Motivo</legend>
+					for _, rs := range vm.Reasons {
+						<label class="opcion">
+							<input type="radio" name="motivo" value={ rs.Key } checked?={ rs.Key == vm.Reason }/>
+							<span>{ rs.Label }<small>{ rs.Help }</small></span>
+						</label>
+					}
+				</fieldset>
+				@ui.TextArea(ui.FieldProps{ID: "detalle", Name: "detalle", Label: "Qué pasó", Optional: true, Rows: 5, Hint: "Una frase basta. Si es un secreto, no lo pegues aquí: di dónde está."})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Enviar el reporte", Icon: "flag", Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: vm.Back})
+				</div>
+			</form>
+		</div>
+	}
+}
+
+templ reportCard(vm vbase.ModerationVM, r vbase.ReportRow) {
+	<li class="fila" id={ "r-" + r.ID }>
+		<div class="fila-id">
+			<div>
+				<div class="reporte-cab">
+					@ui.PillIcon(reasonKind(r.ReasonKey), "flag", r.Reason)
+					<b>
+						if r.Href != "" {
+							<a href={ templ.SafeURL(r.Href) }>{ r.Label }</a>
+						} else {
+							{ r.Label }
+						}
+					</b>
+				</div>
+				<small class="datos-linea">
+					if r.Reporter != "" {
+						<span>{ "reportó @" + r.Reporter }</span>
+					} else {
+						<span>reportado</span>
+					}
+					if r.Target != "" {
+						<span>{ "de @" + r.Target }</span>
+						if vm.Scope == "instalacion" {
+							<span><a href={ templ.SafeURL("/moderacion?suspender=" + r.Target + "#suspender") }>Suspender a { "@" + r.Target }</a></span>
+							<span><a href={ templ.SafeURL("/moderacion?vaciar=" + r.Target + "#acciones") }>Vaciar su perfil</a></span>
+						}
+					}
+					if r.Kind == "org" && r.Href != "" && vm.Scope == "instalacion" {
+						<span><a href={ templ.SafeURL("/moderacion?vaciarorg=" + r.Href[1:] + "#acciones") }>Retirar su diseño</a></span>
+						<span><a href={ templ.SafeURL("/moderacion?vaciarpagina=" + r.Href[1:] + "#acciones") }>Retirar imagen y textos</a></span>
+					}
+					if r.Kind == "project" && len(r.Href) > 1 && vm.Scope == "instalacion" {
+						<span><a href={ templ.SafeURL("/moderacion?textos=" + r.Href[1:] + "#acciones") }>Retirar descripción y temas</a></span>
+					}
+					if (r.Kind == "list" || r.Kind == "collection") && r.Href != "" && vm.Scope == "instalacion" {
+						<span><a href={ templ.SafeURL("/moderacion?lista=" + r.Href + "#acciones") }>Retirar su nombre y descripción</a></span>
+					}
+					if r.Project != "" {
+						<span>{ "en " + r.Project }</span>
+					}
+					@ui.TimeEl(r.At)
+				</small>
+				if r.Detail != "" {
+					<p class="reporte-detalle">{ r.Detail }</p>
+				}
+				if !r.Open {
+					<p class="mut">
+						Cerrado: { resolutionLabel(r.Resolution) }.
+						if r.Note != "" {
+							Nota: { r.Note }
+						}
+					</p>
+				}
+			</div>
+		</div>
+		if r.Open {
+			<form class="reporte-resolver" method="post" action={ templ.SafeURL(vm.Action + "/" + r.ID + "/resolver") }>
+				<label class="campo">
+					<span class="campo-etiqueta">Qué haces</span>
+					<select class="entrada" name="resolucion">
+						for _, o := range r.Options {
+							<option value={ o.Key }>{ o.Label }</option>
+						}
+					</select>
+				</label>
+				if vm.Scope == "proyecto" {
+					@durationSelect("plazo", "pl-"+r.ID, community.LimitDurations)
+				}
+				<label class="campo">
+					<span class="campo-etiqueta">
+						if vm.Scope == "proyecto" {
+							Nota (la lee la persona si la sancionas)
+						} else {
+							Nota (opcional)
+						}
+					</span>
+					<input class="entrada" type="text" name="nota" maxlength="1000"/>
+				</label>
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Cerrar", Small: true, Type: "submit"})
+			</form>
+		}
+	</li>
+}
+
+func reasonKind(k string) string {
+	switch k {
+	case "abuso", "seguridad":
+		return "peligro"
+	case "derechos":
+		return "aviso"
+	}
+	return "neutro"
+}
+
+func resolutionLabel(r string) string {
+	switch r {
+	case "ocultado":
+		return "se ocultó el contenido"
+	case "aviso":
+		return "se avisó a la cuenta"
+	case "bloqueo":
+		return "se bloqueó o sancionó a la cuenta"
+	}
+	return "no hacía falta actuar"
+}
+
+templ ModerationPage(vm vbase.ModerationVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>
+						if vm.Scope == "proyecto" {
+							Moderación de { vm.Ref.Project.Name }
+						} else {
+							Moderación de la instalación
+						}
+					</h1>
+					<p>
+						if vm.Scope == "proyecto" {
+							Lo reportado dentro de este proyecto y las herramientas para actuar: sanciones con apelación, apelaciones, interruptor general y límites de interacción. Una sanción recae en la persona responsable y en todos sus agentes, y le resta reputación.
+						} else {
+							Reportes de cuentas y proyectos, y los de seguridad o derechos de cualquier proyecto. La reputación solo se usa para cupos; nunca se muestra en público.
+						}
+					</p>
+				</div>
+				if vm.Scope == "instalacion" {
+					<div class="pagina-acciones">
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: appealsLinkLabel(vm.OpenAppeals), Icon: "gavel", Href: "/moderacion/apelaciones"})
+					</div>
+				}
+			</header>
+			if vm.Scope == "instalacion" {
+				<p class="mut">
+					if vm.Recent {
+						Solo los reportes de las últimas 24 horas. <a href="/moderacion">Ver todos</a>
+					} else {
+						<a href="/moderacion?desde=24h">Ver solo los de las últimas 24 horas</a>
+					}
+				</p>
+			}
+			@vbase.TakedownAppeals(vm)
+			<section class="seccion" aria-labelledby="ab-t">
+				<h2 id="ab-t">Abiertos <span class="mut">{ vbase.ItoaC(len(vm.Open)) }</span></h2>
+				if len(vm.Open) == 0 {
+					<p class="mut">No hay reportes abiertos.</p>
+				} else {
+					<ul class="filas" role="list">
+						for _, r := range vm.Open {
+							@reportCard(vm, r)
+						}
+					</ul>
+				}
+			</section>
+			if vm.Scope == "proyecto" {
+				<section class="seccion" aria-labelledby="bl-t">
+					<h2 id="bl-t">Sin poder participar <span class="mut">{ vbase.ItoaC(len(vm.Blocks)) }</span></h2>
+					<p class="mut">No pueden participar, abrir discusiones ni destacar el proyecto. Sancionar a un agente sanciona a su responsable y a todos sus agentes.</p>
+					if len(vm.Blocks) > 0 {
+						<ul class="filas" role="list">
+							for _, b := range vm.Blocks {
+								<li class="fila">
+									<div class="fila-id">
+										@ui.Avatar(b.Handle)
+										<div>
+											<b><a href={ templ.SafeURL("/u/" + b.Handle) }>{ b.Name }</a></b>
+											<small class="datos-linea">
+												<span>{ "@" + b.Handle }</span>
+												if b.Reason != "" {
+													<span>{ ClipStr(b.Reason, 90) }</span>
+												}
+												if b.Until != nil {
+													<span>{ "hasta " + untilLabel(b.Until) }</span>
+												} else {
+													<span>sin fecha de fin</span>
+												}
+												@ui.TimeEl(b.At)
+											</small>
+										</div>
+									</div>
+									<div class="fila-acciones">
+										<form method="post" action={ templ.SafeURL(vm.Action + "/bloqueos/" + b.ID + "/quitar") }>
+											<input type="hidden" name="nota" value="Levantada por quien modera"/>
+											@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar", Small: true, Type: "submit"})
+										</form>
+									</div>
+								</li>
+							}
+						</ul>
+					}
+					<details class="editor">
+						<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("gavel")<span>Sancionar a una cuenta</span></summary>
+						<form class="mod-form" method="post" action={ templ.SafeURL(vm.Action + "/bloqueos") }>
+							@ui.TextInput(ui.FieldProps{ID: "bl-cuenta", Name: "cuenta", Label: "Cuenta", Placeholder: "nombre de usuario", Required: true})
+							<div class="en-linea">
+								<label class="campo campo-corto">
+									<span class="campo-etiqueta">Paso de la escala</span>
+									<select class="entrada" name="nivel">
+										for _, st := range vm.Adv.Steps {
+											if vm.Adv.Conduct.Has(st.Key) {
+												<option value={ st.Key } selected?={ st.Key == "bloqueo" }>{ st.Label }</option>
+											}
+										}
+									</select>
+								</label>
+								@durationSelect("plazo", "bl-plazo", community.LimitDurations)
+							</div>
+							@ui.TextArea(ui.FieldProps{ID: "bl-nota", Name: "nota", Label: "Nota para la persona", Rows: 3, Required: true, Hint: "Qué pasó y qué se espera de ahora en adelante. La lee la persona y puede apelar. El plazo solo vale para el límite."})
+							<div class="form-acciones">
+								@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Aplicar la sanción", Icon: "gavel", Type: "submit"})
+							</div>
+						</form>
+					</details>
+				</section>
+			}
+			if vm.Adv != nil {
+				@advancedPanels(vm)
+			}
+			if vm.Scope == "instalacion" {
+				@moderationActionsSection(vm)
+				@suspensionSection(vm)
+			}
+			if len(vm.Closed) > 0 {
+				<section class="seccion" aria-labelledby="ce-t">
+					<h2 id="ce-t">Cerrados</h2>
+					<ul class="filas" role="list">
+						for _, r := range vm.Closed {
+							@reportCard(vm, r)
+						}
+					</ul>
+				</section>
+			}
+		</div>
+	}
+}

@@ -2,11 +2,10 @@ package web
 
 import (
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 
 	"jighub/docs"
+	"jighub/internal/web/vistas/vcomunidad"
 )
 
 // La ayuda no ofrece lo que esta instalación tiene apagado: migrar, la foto de perfil, subir un repositorio (sin jigd publicado), y en la nube
@@ -16,8 +15,8 @@ import (
 // helpState es lo que cambia la ayuda de una instalación a otra. upload son las órdenes para subir un repositorio
 // (ayuda/traer-repositorio.md) y caps sus topes.
 type helpState struct {
-	cloud, remote, migrateOpen, photo bool
-	upload, caps                      string
+	Cloud, Remote, migrateOpen, photo bool
+	Upload, caps                      string
 }
 
 // uploadFromHere es lo que dicen las páginas sobre traer código; noRemote va en su lugar con jig cerrado por red.
@@ -31,7 +30,7 @@ const uploadWithout = " Mientras tanto, crea el proyecto y sube tu carpeta con �
 // testsElsewhere vale con runner y sin él: cómo quedan los cambios lo cuenta la página de pruebas.
 const testsElsewhere = "En esta instalación el servidor no ejecuta las pruebas de tu proyecto. Cómo quedan los cambios, en [Pruebas de tu proyecto](/ayuda/pruebas-propias)."
 
-type helpSwap struct{ old, new string }
+type helpSwap struct{ Old, new string }
 
 // helpNoRemote son los trozos que cambian con jig cerrado por red: no se puede subir un repositorio.
 var helpNoRemote = map[string][]helpSwap{
@@ -45,23 +44,23 @@ var helpNoRemote = map[string][]helpSwap{
 
 func swapHelp(slug, raw string) (string, error) {
 	for _, w := range helpNoRemote[slug] {
-		if !strings.Contains(raw, w.old) {
-			return "", fmt.Errorf("ayuda/%s: ya no tiene «%s»", slug, w.old)
+		if !strings.Contains(raw, w.Old) {
+			return "", fmt.Errorf("ayuda/%s: ya no tiene «%s»", slug, w.Old)
 		}
-		raw = strings.Replace(raw, w.old, w.new, 1)
+		raw = strings.Replace(raw, w.Old, w.new, 1)
 	}
 	return raw, nil
 }
 
 // installHelp adapta la ayuda ya montada a la instalación. maquina rellena la página de la nube.
-func installHelp(base *Help, st helpState, maquina string) (*Help, error) {
+func installHelp(base *vcomunidad.Help, st helpState, maquina string) (*vcomunidad.Help, error) {
 	out := base
 	edited := map[string]string{} // página → su texto ya cambiado
-	if !st.remote {
+	if !st.Remote {
 		for slug := range helpNoRemote {
 			name := slug + ".md"
 			if slug == "conectar-jig" {
-				if !st.cloud {
+				if !st.Cloud {
 					continue
 				}
 				name = slug + ".nube.md"
@@ -90,20 +89,20 @@ func installHelp(base *Help, st helpState, maquina string) (*Help, error) {
 		_, rest, _ := strings.Cut(after, "\n") // el párrafo es una línea
 		edited["crear-proyecto"] = before + "\n" + rest
 	}
-	if st.remote { // «Primeros pasos» enlaza la página de subir: en la instalación propia no viene montada
+	if st.Remote { // «Primeros pasos» enlaza la página de subir: en la instalación propia no viene montada
 		raw, err := helpRaw("traer-repositorio.md")
 		if err != nil {
 			return nil, err
 		}
 		edited["traer-repositorio"] = raw
 	}
-	fill := strings.NewReplacer("{{maquina}}", maquina, "{{subir}}", st.upload, "{{topes}}", st.caps)
+	fill := strings.NewReplacer("{{maquina}}", maquina, "{{subir}}", st.Upload, "{{topes}}", st.caps)
 	for slug, text := range edited {
 		page, err := parseHelp(slug, fill.Replace(text))
 		if err != nil {
 			return nil, err
 		}
-		out = out.withPage(page)
+		out = out.WithPage(page)
 	}
 	if !st.migrateOpen {
 		raw, err := helpRaw("discusiones.md")
@@ -119,14 +118,14 @@ func installHelp(base *Help, st helpState, maquina string) (*Help, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = out.withPage(page)
+		out = out.WithPage(page)
 	}
-	if !st.remote { // el código y la ayuda la enlazan (un puntero de Git LFS): dice qué falta en vez de dar 404
+	if !st.Remote { // el código y la ayuda la enlazan (un puntero de Git LFS): dice qué falta en vez de dar 404
 		page, err := parseHelp("traer-repositorio", "---\ntitulo: Traer un repositorio de tu computadora\nresumen: Lo que falta en esta instalación para subir un repositorio con su historia.\ngrupo: Empezar\norden: 5\n---\n\n"+noRemote+uploadWithout+"\n")
 		if err != nil {
 			return nil, err
 		}
-		out = out.adding(page)
+		out = out.Adding(page)
 	}
 	if !st.photo {
 		raw, err := helpRaw("comunidad.md")
@@ -141,12 +140,12 @@ func installHelp(base *Help, st helpState, maquina string) (*Help, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = out.withPage(page)
+		out = out.WithPage(page)
 	}
 	// En la nube no se ejecutan pruebas, y sin jigd publicado tampoco se trabaja desde la máquina: se avisa donde se cuenta.
-	if st.cloud {
+	if st.Cloud {
 		notice := "> " + testsElsewhere + "\n"
-		if !st.remote {
+		if !st.Remote {
 			notice = "> " + testsElsewhere + " Trabajar desde tu máquina con `jig` llegará pronto.\n"
 		}
 		for _, slug := range []string{"tronco", "enjambre", "enjambre-de-noche", "orquestar-un-enjambre", "issues"} {
@@ -162,11 +161,11 @@ func installHelp(base *Help, st helpState, maquina string) (*Help, error) {
 			if err != nil {
 				return nil, err
 			}
-			out = out.withPage(page)
+			out = out.WithPage(page)
 		}
 	}
 	const guide = "de-github-a-jighub"
-	old := out.bySlug[guide]
+	old := out.BySlug[guide]
 	if old == nil {
 		return out, nil
 	}
@@ -178,15 +177,7 @@ func installHelp(base *Help, st helpState, maquina string) (*Help, error) {
 	if err != nil {
 		return nil, err
 	}
-	return out.withPage(page), nil
-}
-
-// adding devuelve una copia de la documentación con una página más; h no tiene ninguna con su dirección.
-func (h *Help) adding(page *HelpPage) *Help {
-	out := &Help{Pages: append(slices.Clone(h.Pages), page), bySlug: maps.Clone(h.bySlug), only: h.only}
-	out.bySlug[page.Slug] = page
-	out.arrange()
-	return out
+	return out.WithPage(page), nil
 }
 
 func helpRaw(name string) (string, error) {
@@ -235,30 +226,30 @@ func guideFor(guide string, st helpState) (string, error) {
 		section("Migración asistida", "")
 		line("**Lo demás**", "**Issues.** Se importan desde `/{org}/{proyecto}/issues/importar`; los pull requests no.") // apuntaba al apartado quitado
 	}
-	if !st.remote {
+	if !st.Remote {
 		section("Traer el código", "## Traer el código\n\n"+noRemote+uploadWithout+"\n")
 		phrase(" Al subir tu repositorio, las fusiones de git se aplanan en un solo cambio.", "")
 		if st.migrateOpen {
 			phrase(" Sube antes el código, para que las versiones y los pull requests cuelguen de su `@N`.", "")
 		}
 	}
-	if st.cloud {
+	if st.Cloud {
 		line("- **«Unir primero, probar después».**", "- **«Unir primero, probar después».** "+testsElsewhere)
 		line("| GitHub Actions |", "| GitHub Actions | `check`, `[verify]` y `@verde` | El servidor no ejecuta las pruebas. Ver [Pruebas de tu proyecto](/ayuda/pruebas-propias). |")
 		machine := "## Trabajar desde tu máquina\n\nTrabajar desde tu máquina con `jig` llegará pronto. Hoy los cambios entran desde la web: sube archivos o usa el editor.\n"
-		if st.remote {
+		if st.Remote {
 			machine = "## Trabajar desde tu máquina\n\nSigue [Trabajar desde tu máquina, con tus agentes](/ayuda/tu-maquina): instala `jig`, entra con tu cuenta y haz el primer cambio.\n"
 		}
 		section("Seguir usando git mientras tanto", machine+"\n")
 		section("Migrar un equipo con agentes, paso a paso", "")
 		phrase(" (abajo)", "")                                                                                                 // apuntaba al apartado que se acaba de quitar
 		phrase("[Conectar jig con esta instalación](/ayuda/conectar-jig)", "[Trabajar en tus proyectos](/ayuda/conectar-jig)") // su título en la nube
-		if st.remote {
+		if st.Remote {
 			line("| `git remote add` y `git clone url` |", "") // el puente git-remote-jig no se ofrece aquí
 		} else {
 			section("De git a jig: tabla de comandos", "")
 		}
-	} else if !st.remote {
+	} else if !st.Remote {
 		line("2. **Sube el proyecto**", "2. **Crea el proyecto** en [Nuevo proyecto](/nuevo), sube tu carpeta con «Subir archivos» y abre su «Primeros pasos». La historia de git no viene.")
 	}
 	return body, missing

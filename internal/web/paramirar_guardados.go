@@ -10,13 +10,14 @@ import (
 
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 const savedPerPage = 50
 
 // loadSaved trae todo lo guardado que la persona todavía puede ver, sin los títulos de los motivos: los pone quien enseña la
 // página (inboxTitles).
-func (s *Server) loadSaved(ctx context.Context, u store.User) ([]InboxItem, error) {
+func (s *Server) loadSaved(ctx context.Context, u store.User) ([]vrevision.InboxItem, error) {
 	rows, err := s.q.ListSavedInbox(ctx, u.ID)
 	if err != nil {
 		return nil, err
@@ -26,7 +27,7 @@ func (s *Server) loadSaved(ctx context.Context, u store.User) ([]InboxItem, erro
 		return nil, err
 	}
 	readers, me := notify.NewReader(s.q), actorOf(&u)
-	var items []InboxItem
+	var items []vrevision.InboxItem
 	for _, row := range rows {
 		n := store.ListInboxRow(row)
 		if readers.Shows(ctx, me, n.Kind, n.ProjectID, n.Detail) {
@@ -46,17 +47,19 @@ func (s *Server) loadSaved(ctx context.Context, u store.User) ([]InboxItem, erro
 
 // savedPage da la página de «Guardados» que se enseña y los enlaces a las de al lado. Sin ?pag es la del aviso elegido (sel),
 // para que abrir una fila o refrescar la lista no vuelva a la primera.
-func savedPage(items []InboxItem, proyecto, pag, sel string) (page []InboxItem, prev, next string) {
+func savedPage(items []vrevision.InboxItem, proyecto, pag, sel string) (page []vrevision.InboxItem, prev, next string) {
 	last := max(1, (len(items)+savedPerPage-1)/savedPerPage)
 	n, err := strconv.Atoi(pag)
 	if err != nil || n < 1 {
 		n = 1
-		if i := slices.IndexFunc(items, func(it InboxItem) bool { return it.Key == sel }); i >= 0 {
+		if i := slices.IndexFunc(items, func(it vrevision.InboxItem) bool { return it.Key == sel }); i >= 0 {
 			n = i/savedPerPage + 1
 		}
 	}
 	n = min(n, last)
-	href := func(n int) string { return inboxQuery(inboxSaved, proyecto, "") + "&pag=" + strconv.Itoa(n) }
+	href := func(n int) string {
+		return vrevision.InboxQuery(vrevision.InboxSaved, proyecto, "") + "&pag=" + strconv.Itoa(n)
+	}
 	if n > 1 {
 		prev = href(n - 1)
 	}

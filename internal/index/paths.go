@@ -13,6 +13,7 @@ import (
 
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 )
 
 // pathBatch es cuántos archivos de un @N van en cada INSERT (un @N importado puede tocar decenas de miles).
@@ -41,6 +42,7 @@ type pathRow struct {
 // Solo una llamada a la vez por proyecto. Si otra ya está en ello, esta la espera y sigue desde donde quedó; salvo la de una
 // página (max de hasta pageBatch) cuando queda más de lo que haría, que vuelve enseguida sin hacer nada.
 func RefreshPaths(ctx context.Context, q store.Querier, jd *jigd.Client, project store.Project, max int) (done int, upTo uint64, err error) {
+	ctx = tapado.ComoSistema(ctx) // lo que se guarda es de todos; se tapa al enseñarlo
 	read := func() (store.TrunkIndexState, error) {
 		state, err := q.GetIndexState(ctx, project.ID)
 		if err != nil {
@@ -108,6 +110,7 @@ func RefreshPaths(ctx context.Context, q store.Querier, jd *jigd.Client, project
 // vuelve a encontrar nada. Se mira en cada vuelta y no una sola vez porque la versión anterior puede seguir indexando mientras entra
 // la nueva.
 func RepairPaths(ctx context.Context, q store.Querier, jd *jigd.Client, project store.Project) (int, error) {
+	ctx = tapado.ComoSistema(ctx) // lo que se guarda es de todos; se tapa al enseñarlo
 	txs, err := q.CutPathTouchTxs(ctx, project.ID)
 	if err != nil {
 		return 0, err

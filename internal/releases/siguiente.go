@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"jighub/internal/issues"
+	"jighub/internal/mensaje"
 	"jighub/internal/store"
 	"jighub/internal/trunks"
 )
@@ -214,7 +215,7 @@ func (s *Service) weigh(n noted, out *NextVersion) int {
 			w.level = max(w.level, by[name])
 		}
 		w.change.Tx, w.change.Trunk = where(r.Tx)
-		title := r.Motive
+		title := mensaje.Titulo(r.Motive)
 		if pr, ok := proposals[r.Tx]; ok {
 			title, w.change.Proposal = pr.Title, int(pr.Number)
 		}

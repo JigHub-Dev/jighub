@@ -1,0 +1,9 @@
+package vbase
+
+templ AuditSelect(id, name, selected string, opts []AuditOption) {
+	<select class="entrada" id={ id } name={ name }>
+		for _, o := range opts {
+			<option value={ o.Value } selected?={ o.Value == selected }>{ o.Label }</option>
+		}
+	</select>
+}

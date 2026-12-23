@@ -11,6 +11,8 @@ import (
 	"jighub/internal/highlight"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // symModuleBudget acota lo que se pregunta a jig para enlazar las importaciones de un archivo.
@@ -27,7 +29,7 @@ func (s *Server) fileImports(ctx context.Context, p store.Project, tx uint64, re
 		out, _ := resolve()
 		return out
 	}
-	out, err := memo(s.cache, "symmods:"+scopeKey(ctx, p)+":"+strconv.FormatUint(tx, 10)+":"+rel, forever, resolve)
+	out, err := memo(s.cache, "symmods:"+s.ambito(ctx, p)+":"+strconv.FormatUint(tx, 10)+":"+rel, forever, resolve)
 	if err != nil {
 		return nil
 	}
@@ -35,7 +37,7 @@ func (s *Server) fileImports(ctx context.Context, p store.Project, tx uint64, re
 }
 
 // linkModules convierte en enlace la ruta escrita en cada importación que lleva a algo del proyecto.
-func (s *Server) linkModules(ctx context.Context, p store.Project, vm *FileVM, data []byte, lines []string) []string {
+func (s *Server) linkModules(ctx context.Context, p store.Project, vm *vbase.FileVM, data []byte, lines []string) []string {
 	var out []string
 	for _, im := range s.fileImports(ctx, p, vm.Ref.Tx, vm.Path, data) {
 		if im.Path == "" || im.Line < 1 || im.Line > len(lines) {
@@ -60,7 +62,7 @@ func (s *Server) linkModules(ctx context.Context, p store.Project, vm *FileVM, d
 	return out
 }
 
-func moduleHref(l codeLinks, im symbols.Import) string {
+func moduleHref(l vbase.CodeLinks, im symbols.Import) string {
 	at := im.Path
 	if at == "." {
 		at = ""
@@ -71,16 +73,8 @@ func moduleHref(l codeLinks, im symbols.Import) string {
 	return l.File(at)
 }
 
-// SymImportRow es una importación del panel «Símbolos» que lleva a algo del proyecto.
-type SymImportRow struct {
-	Name string
-	Line int
-	Href string
-	Dir  bool
-}
-
 // outlineImports son las de un archivo, para el panel. Si no se puede leer, el panel sale sin ellas.
-func (s *Server) outlineImports(ctx context.Context, p store.Project, links codeLinks, rel string) []SymImportRow {
+func (s *Server) outlineImports(ctx context.Context, p store.Project, links vbase.CodeLinks, rel string) []vcodigo.SymImportRow {
 	info, err := s.catMemo(ctx, p, links.Tx, rel)
 	if err != nil || info.Kind == "dir" || info.Size > symbols.MaxBytes {
 		return nil
@@ -89,10 +83,10 @@ func (s *Server) outlineImports(ctx context.Context, p store.Project, links code
 	if err != nil {
 		return nil
 	}
-	var out []SymImportRow
+	var out []vcodigo.SymImportRow
 	for _, im := range s.fileImports(ctx, p, links.Tx, rel, data) {
 		if im.Path != "" {
-			out = append(out, SymImportRow{Name: im.Name, Line: im.Line, Href: moduleHref(links, im), Dir: im.Dir})
+			out = append(out, vcodigo.SymImportRow{Name: im.Name, Line: im.Line, Href: moduleHref(links, im), Dir: im.Dir})
 		}
 	}
 	return out

@@ -38,8 +38,8 @@ func TestComunidadAnonimoYPerfiles(t *testing.T) {
 	if w := e.get(t, "/moderacion"); w.Code != http.StatusSeeOther {
 		t.Errorf("la cola de la instalación pide entrar: %d", w.Code)
 	}
-	// La portada social se ve sin cuenta.
-	expect(t, e.get(t, "/equipo/jig/"), 200, "Portada del proyecto", "Destacar", "Derivar")
+	// Sin cuenta, la portada no ofrece lo que pide una (visitante_test.go).
+	nada(t, "/equipo/jig/ sin cuenta", expect(t, e.get(t, "/equipo/jig/"), 200), ">Destacar<", ">Observar<", `/derivar"`)
 
 	e.login(t) // ana, dueña
 	ana, _ := e.q.GetUserByHandle(ctx, "ana")

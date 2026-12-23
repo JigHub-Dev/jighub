@@ -155,7 +155,7 @@ func (p *peticion) paqueteVer() error {
 	}) {
 		conservar := "conserva todas las versiones"
 		if x.Keep > 0 {
-			conservar = "conserva " + strconv.Itoa(x.Keep) + " versiones"
+			conservar = "conserva " + strconv.Itoa(x.Keep) + " versiones (las que sobren al publicar van a «quitado»)"
 		}
 		p.di("%s", partes(linea(x.Format), linea(x.Name), conservar))
 		for _, v := range x.Versions {

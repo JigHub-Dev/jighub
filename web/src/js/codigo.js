@@ -310,7 +310,7 @@ const tabuladores = () => {
   c.dataset.ec = ''
   const ts = new URLSearchParams(location.search).get('ts')
   if (/^[1-8]$/.test(ts || '')) c.style.tabSize = ts
-  else if (c.textContent.includes('\t')) montaEditorconfig(c, { value: c.dataset.ruta, addEventListener() {} }, c.dataset.base, () => {}, new AbortController().signal)
+  else if (c.dataset.editorconfig && c.textContent.includes('\t')) montaEditorconfig(c, { value: c.dataset.ruta, addEventListener() {} }, c.dataset.base, () => {}, new AbortController().signal, JSON.parse(c.dataset.editorconfig))
 }
 // aCodigo lleva a la vista de código cuando la dirección pide una línea que la vista de ahora no tiene (a-codigo.js).
 const aCodigo = () => {

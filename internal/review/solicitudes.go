@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/mensaje"
 	"jighub/internal/store"
 )
 
@@ -175,7 +176,7 @@ func (s *Service) Request(ctx context.Context, p conv.Project, tx uint64, actor 
 	}
 	text := note
 	if text == "" {
-		text = rec.Motive
+		text = mensaje.Titulo(rec.Motive)
 	}
 	notice := func(user *uuid.UUID, agent, excerpt string) error {
 		return s.conv.NotifyReviewRequest(ctx, subj, user, agent, actor, excerpt, req.ID)

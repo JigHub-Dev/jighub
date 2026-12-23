@@ -17,6 +17,8 @@ import (
 	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Moderación de la instalación (docs/COMUNIDAD-WEB.md): las apelaciones de toda la instalación, para quien la administra, y el bloqueo
@@ -39,47 +41,21 @@ func init() {
 
 // ---------- apelaciones de la instalación ----------
 
-// InstanceAppealsVM es la lista de apelaciones de toda la instalación.
-type InstanceAppealsVM struct {
-	Page
-	Appeals []AppealRowVM
-	Open    int
-}
-
-// appealsLinkLabel es el texto del enlace desde la cola de la instalación.
-func appealsLinkLabel(open int) string {
-	switch open {
-	case 0:
-		return "Apelaciones"
-	case 1:
-		return "Apelaciones: 1 abierta"
-	}
-	return "Apelaciones: " + strconv.Itoa(open) + " abiertas"
-}
-
-// openCount es «1 abierta» o «3 abiertas».
-func openCount(n int) string {
-	if n == 1 {
-		return "1 abierta"
-	}
-	return strconv.Itoa(n) + " abiertas"
-}
-
 func (s *Server) instanceAppeals(w http.ResponseWriter, r *http.Request, u store.User) {
 	if !u.IsInstanceAdmin {
 		s.fail(w, r, http.StatusForbidden, "Las apelaciones de la instalación son de quien la administra", "Las de un proyecto las resuelve quien lo mantiene, en su cola de moderación.")
 		return
 	}
 	ctx := r.Context()
-	vm := InstanceAppealsVM{}
-	vm.Page = s.liteUser(w, r, &u, "", "Apelaciones", Crumb{Label: "Moderación", Href: "/moderacion"}, Crumb{Label: "Apelaciones"})
+	vm := vadmin.InstanceAppealsVM{}
+	vm.Page = s.liteUser(w, r, &u, "", "Apelaciones", vbase.Crumb{Label: "Moderación", Href: "/moderacion"}, vbase.Crumb{Label: "Apelaciones"})
 	rows, err := s.q.ListAppealsOfInstance(ctx, 100)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las apelaciones", err.Error())
 		return
 	}
 	for _, a := range rows {
-		row := AppealRowVM{ID: a.ID.String(), Handle: a.UserHandle, Name: a.UserName, Body: a.Body, State: a.State, Note: a.ResolutionNote, ResolvedBy: a.ResolvedByHandle, At: a.CreatedAt.Time,
+		row := vbase.AppealRowVM{ID: a.ID.String(), Handle: a.UserHandle, Name: a.UserName, Body: a.Body, State: a.State, Note: a.ResolutionNote, ResolvedBy: a.ResolvedByHandle, At: a.CreatedAt.Time,
 			Level: a.SanctionLevel, LevelLabel: community.StepLabel(a.SanctionLevel), SanctionNote: a.SanctionNote, SanctionBy: a.SanctionByHandle, SanctionAt: a.SanctionAt.Time,
 			Project: ui.FullName(a.OrgSlug, a.ProjectSlug), ProjectHref: "/" + a.OrgSlug + "/" + a.ProjectSlug + "/moderacion"}
 		if a.State == "abierta" {
@@ -102,7 +78,7 @@ func (s *Server) instanceAppeals(w http.ResponseWriter, r *http.Request, u store
 		}
 		vm.Appeals = append(vm.Appeals, row)
 	}
-	s.render(w, r, http.StatusOK, instanceAppealsPage(vm))
+	s.render(w, r, http.StatusOK, vadmin.InstanceAppealsPage(vm))
 }
 
 func (s *Server) instanceAppealResolve(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -138,25 +114,6 @@ func (s *Server) instanceAppealResolve(w http.ResponseWriter, r *http.Request, u
 
 // ---------- bloqueo por organización ----------
 
-// OrgBlockRow es una cuenta bloqueada en una organización.
-type OrgBlockRow struct {
-	ID, Handle, Name, Kind, Reason, By string
-	At                                 time.Time
-}
-
-// OrgModerationVM es la pestaña de moderación de una organización.
-type OrgModerationVM struct {
-	OrgVM
-	Blocks         []OrgBlockRow
-	Limit          *LimitRow // el vigente de la organización
-	LimitHistory   []LimitRow
-	LimitKinds     []community.LimitKind
-	LimitDurations []community.LimitDuration
-	DefaultNewDays int
-	HoldOn         bool               // retener primeras contribuciones en todos sus proyectos (primeras.go)
-	Caps           community.OpenCaps // topes de abiertos de toda la organización (moderacion_topes_org.go)
-}
-
 // orgModerator dice si quien pide dirige la organización: el permiso de ajustes de la organización, solo para personas. Si no, responde 403.
 func (s *Server) orgModerator(w http.ResponseWriter, r *http.Request, c accounts.Caller, org store.Organization) bool {
 	if s.authz.Can(r.Context(), c.Actor, authz.OrgSettings, authz.OrgRes(org.ID)) {
@@ -176,9 +133,9 @@ func (s *Server) orgModeration(w http.ResponseWriter, r *http.Request, u store.U
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los bloqueos", err.Error())
 		return
 	}
-	vm := OrgModerationVM{OrgVM: s.orgBase(w, r, u, c, org, role, "moderacion", "Moderación")}
+	vm := vbase.OrgModerationVM{OrgVM: s.orgBase(w, r, u, c, org, role, "moderacion", "Moderación")}
 	for _, b := range blocks {
-		vm.Blocks = append(vm.Blocks, OrgBlockRow{ID: b.UserID.String(), Handle: b.Handle, Name: b.Name, Kind: b.Kind, Reason: b.Reason, By: b.By, At: b.At})
+		vm.Blocks = append(vm.Blocks, vbase.OrgBlockRow{ID: b.UserID.String(), Handle: b.Handle, Name: b.Name, Kind: b.Kind, Reason: b.Reason, By: b.By, At: b.At, Until: b.Until})
 	}
 	hist, err := s.com.OrgLimitHistory(r.Context(), org.ID, 8)
 	if err != nil {
@@ -202,7 +159,7 @@ func (s *Server) orgModeration(w http.ResponseWriter, r *http.Request, u store.U
 		}
 		vm.LimitHistory = append(vm.LimitHistory, row)
 	}
-	s.render(w, r, http.StatusOK, orgModerationPage(vm))
+	s.render(w, r, http.StatusOK, vadmin.OrgModerationPage(vm))
 }
 
 func (s *Server) orgLimitSet(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -249,10 +206,11 @@ func (s *Server) orgBlockPost(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	reason := formVal(r, "motivo")
-	err = s.com.BlockInOrg(ctx, u, org, target, reason)
+	days, _ := strconv.Atoi(formVal(r, "dias")) // sin elegir: sin fin
+	err = s.com.BlockInOrgFor(ctx, u, org, target, reason, days)
 	if err == nil {
 		s.evOrgBlock(ctx, org, target)
-		s.audit.Log(ctx, audit.Event{OrgID: &org.ID, Action: "moderation.org.block", ResourceKind: "user", ResourceID: target.ID.String(), Detail: map[string]any{"motivo": clipStr(reason, 200)}, IP: clientIP(r)}.By(authz.ActorOf(u)))
+		s.audit.Log(ctx, audit.Event{OrgID: &org.ID, Action: "moderation.org.block", ResourceKind: "user", ResourceID: target.ID.String(), Detail: map[string]any{"motivo": vadmin.ClipStr(reason, 200)}, IP: clientIP(r)}.By(authz.ActorOf(u)))
 	}
 	s.finish(w, r, to, comErr(err), "Bloqueaste a @"+target.Handle+" y a todo lo que responde por ella en los proyectos de "+org.Name+". Lee tu motivo cuando lo intente.")
 }
@@ -312,7 +270,7 @@ func (s *Server) vetoMember(w http.ResponseWriter, r *http.Request, u store.User
 	err = s.accounts.VetoMember(ctx, c, org, uid, reason)
 	if err == nil {
 		s.evOrgBlock(ctx, org, target)
-		s.audit.Log(ctx, audit.Event{OrgID: &org.ID, Action: "moderation.org.block", ResourceKind: "user", ResourceID: target.ID.String(), Detail: map[string]any{"motivo": clipStr(reason, 200)}, IP: clientIP(r)}.By(authz.ActorOf(u)))
+		s.audit.Log(ctx, audit.Event{OrgID: &org.ID, Action: "moderation.org.block", ResourceKind: "user", ResourceID: target.ID.String(), Detail: map[string]any{"motivo": vadmin.ClipStr(reason, 200)}, IP: clientIP(r)}.By(authz.ActorOf(u)))
 	}
 	s.finish(w, r, to, err, "Vetaste a @"+target.Handle+": salió de "+org.Name+" y no vuelve hasta que quites el veto en Moderación.")
 }

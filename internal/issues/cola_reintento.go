@@ -13,6 +13,7 @@ import (
 	"jighub/internal/ansi"
 	"jighub/internal/conv"
 	"jighub/internal/md"
+	"jighub/internal/mensaje"
 	"jighub/internal/store"
 )
 
@@ -51,7 +52,7 @@ func revertedFixesOf(ctx context.Context, q store.Querier, project uuid.UUID, nu
 	}
 	out := make([]RevertedTry, len(rows))
 	for k, r := range rows {
-		out[k] = RevertedTry{Tx: uint64(r.Tx), RevertTx: uint64(r.RevertTx), Agent: r.Agent, Motive: r.Motive, Why: r.RevertMotive, At: r.RevertedAt.Time}
+		out[k] = RevertedTry{Tx: uint64(r.Tx), RevertTx: uint64(r.RevertTx), Agent: r.Agent, Motive: mensaje.Titulo(r.Motive), Why: mensaje.Titulo(r.RevertMotive), At: r.RevertedAt.Time}
 	}
 	return out, int(rows[0].Total), nil
 }

@@ -17,6 +17,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/store"
@@ -108,6 +109,24 @@ func TransferVisibility(v string) string {
 	return v
 }
 
+// reviewMove mira la historia si al pasar p a `dest` lo vería alguien que ahora no (extra: cuentas que ganan acceso).
+func (s *Service) reviewMove(ctx context.Context, p store.Project, dest uuid.UUID, allow []string, extra ...uuid.UUID) (*claves.Stop, error) {
+	if s.Secrets == nil {
+		return nil, nil
+	}
+	cur, err := s.q.GetProjectByID(rls.WithOrg(ctx, p.OrgID), p.ID)
+	if err != nil {
+		return nil, err
+	}
+	moved := cur
+	moved.OrgID, moved.Visibility = dest, TransferVisibility(cur.Visibility)
+	more, err := claves.MoreReaders(ctx, s.q, cur, moved, extra...)
+	if err != nil || !more {
+		return nil, err
+	}
+	return s.Secrets.Review(ctx, cur, allow)
+}
+
 // transferable son las negativas que se leen en la fila del proyecto.
 func transferable(p store.Project) error {
 	switch {
@@ -125,7 +144,10 @@ func transferable(p store.Project) error {
 
 // TransferProject pasa el proyecto a dest. typed es el nombre corto que la persona escribió; la web pide además confirmar
 // quién es.
-func (s *Service) TransferProject(ctx context.Context, c Caller, p store.Project, dest store.Organization, typed string) (store.Project, error) {
+//
+// Si allí lo ve alguien que ahora no, antes se mira la historia: con claves sin resolver no se mueve (*claves.Stop) salvo que
+// allow confirme sus rutas.
+func (s *Service) TransferProject(ctx context.Context, c Caller, p store.Project, dest store.Organization, typed string, allow ...string) (store.Project, error) {
 	if err := s.mayTransfer(ctx, c, p); err != nil {
 		return p, err
 	}
@@ -141,7 +163,14 @@ func (s *Service) TransferProject(ctx context.Context, c Caller, p store.Project
 	if strings.TrimSpace(typed) != p.Slug {
 		return p, invalid("Para traspasarlo, escribe el nombre del proyecto exactamente: «%s».", p.Slug)
 	}
+	confirmed, err := s.reviewMove(ctx, p, dest.ID, allow, c.Actor.ID)
+	if err != nil {
+		return p, err
+	}
+	detail := map[string]any{}
+	confirmed.Audit(detail)
 	return s.moveProject(ctx, c, p, dest, move{
+		detail: detail,
 		check: func(in context.Context, _ *store.Queries, az *authz.Authorizer) error {
 			if !az.Can(in, c.Actor, authz.ProjectDelete, authz.ProjectRes(p)) || !az.Can(in, c.Actor, authz.OrgProjectCreate, authz.OrgRes(dest.ID)) {
 				return errStale
@@ -255,6 +284,12 @@ func (s *Service) moveProject(ctx context.Context, c Caller, p store.Project, de
 			return err
 		}
 		if err := q.TransferProject(in, store.TransferProjectParams{ProjectID: cur.ID, Origin: from.ID, Destination: to.ID, Actor: c.Actor.ID}); err != nil {
+			return err
+		}
+		if err := q.CopyDiscussionLabelFollows(in, store.CopyDiscussionLabelFollowsParams{ProjectID: cur.ID, Origin: from.ID}); err != nil {
+			return err
+		}
+		if err := q.DropOriginDiscussionLabelFollows(in, store.DropOriginDiscussionLabelFollowsParams{ProjectID: cur.ID, Origin: from.ID}); err != nil {
 			return err
 		}
 		for _, d := range dated {

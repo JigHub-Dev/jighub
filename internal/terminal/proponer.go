@@ -207,6 +207,9 @@ func (p *peticion) proponer() error {
 	in := map[string]any{"title": titulo, "body": texto, "source": map[string]any{
 		"project": o.Source, "trunk": o.Trunk, "from": o.From, "to": o.To, "confirm_private": confirma,
 	}}
+	if v := comas(p.valores["permitir-secretos"]); len(v) > 0 {
+		in["allow_secrets"] = v
+	}
 	org, nombre, _ := strings.Cut(o.Destination, "/")
 	ruta := "/api/v1/projects/" + url.PathEscape(org) + "/" + url.PathEscape(nombre) + "/proposals"
 	if propuestaN > 0 {

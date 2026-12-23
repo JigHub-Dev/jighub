@@ -19,6 +19,7 @@ import (
 	"jighub/internal/nombres"
 	"jighub/internal/rls"
 	"jighub/internal/scope"
+	"jighub/internal/secret"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 )
@@ -106,6 +107,8 @@ type Exchanger struct {
 	TrunkScope func(ctx context.Context) (bool, error)
 	// JigTrunks son los troncos abiertos de un proyecto de jig; hace falta para congelar uno sin cerrar los demás.
 	JigTrunks func(ctx context.Context, jigdProject string) ([]string, error)
+	// Emitidos apunta qué alcanza cada token hacia jigd antes de entregarlo (registro.go). nil: no se apunta.
+	Emitidos Registro
 	// Outside dice si un agente está fuera de donde puede actuar (el de una organización privada, en otra): allí solo recibe
 	// alcance de lectura. nil: nadie.
 	Outside func(ctx context.Context, actor authz.Actor, org uuid.UUID) bool
@@ -168,13 +171,13 @@ func scopeProject(s string) (string, bool) {
 	return name, ok
 }
 
-// mint firma c. Si no le cabe a jigd, deja fuera proyectos enteros hasta que quepa. Delante de todo, lo que la cuenta creó en el
+// mintFitting firma c. Si no le cabe a jigd, deja fuera proyectos enteros hasta que quepa. Delante de todo, lo que la cuenta creó en el
 // último día (`created_by`, que nadie puede ponerle a otra): quien acaba de crear un proyecto lo usa ya. Del resto, primero los que `user` no tiene por un rol
 // propio, después aquellos donde solo lo sumaron, luego los que eligió (invitación, SSO, directorio, alta de la
 // administración o estrella) y al final los de las organizaciones que creó; dentro de cada grupo, los que tiene desde hace
 // menos (ProjectsOfOwn). Así quien meta a otra persona en cientos de proyectos suyos no le desplaza los propios, ni los viejos
 // ni los nuevos.
-func (e *Exchanger) mint(ctx context.Context, c Claims, backer uuid.UUID, now time.Time) (string, Claims, error) {
+func (e *Exchanger) mintFitting(ctx context.Context, c Claims, backer uuid.UUID, now time.Time) (string, Claims, error) {
 	tok, out, err := e.keys.Mint(ctx, c, backer, now)
 	if err != nil || len(tok) <= MaxTokenBytes {
 		return tok, out, err
@@ -525,6 +528,12 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	if r.SubjectToken == "" {
 		return zero, oerr(400, "invalid_request", "falta subject_token")
 	}
+	// La foto va antes de mirar nada: lo que se cierre desde aquí no sale en el token.
+	ctx, errAntes := e.Antes(ctx)
+	if errAntes != nil {
+		slog.ErrorContext(ctx, "canje: no se pudo preparar el registro", "error", errAntes)
+		return zero, oerr(500, "server_error", "no se pudo firmar el token")
+	}
 	if r.SubjectTokenType == TypeJWT { // el token OIDC de un trabajo de CI (ci.go)
 		return e.exchangeCI(ctx, r)
 	}
@@ -544,12 +553,28 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	if oe := e.refusedByMaintenance(ctx, r.Scope); oe != nil {
 		return zero, oe
 	}
+	// El iat es el de antes de mirar el token: un corte hecho mientras se canjea (token_revoke, «iat anterior a») también lo alcanza.
+	now := e.now()
 	pr, err := e.tokens.Authenticate(ctx, r.SubjectToken, r.IP)
 	if err != nil {
+		if errors.Is(err, ErrAgentPaused) {
+			// El token es bueno, así que se sabe quién pide: la negativa queda a su nombre.
+			ev := audit.Event{Action: audit.TokenRejected, ResourceKind: "token", Result: audit.Denied, IP: r.IP, Detail: map[string]any{"motivo": "agente en pausa"}}
+			if row, errFila := e.q.GetTokenByHash(ctx, secret.Hash(r.SubjectToken)); errFila == nil {
+				ev.ActorID, ev.ActorKind, ev.TokenID = row.UserID, row.OwnerKind, &row.ID
+			}
+			e.au.Log(ctx, ev)
+			return zero, oerr(400, "invalid_grant", PausedMessage)
+		}
 		if errors.Is(err, ErrInvalidToken) {
 			return reject(oerr(400, "invalid_grant", "el token no es válido, venció o se revocó"), "token inválido")
 		}
 		return zero, oerr(500, "server_error", "no se pudo validar el token")
+	}
+	// Desde aquí se sabe quién pide: sus negativas quedan a su nombre.
+	reject = func(oe *OAuthError, why string) (ExchangeResponse, *OAuthError) {
+		e.au.Log(ctx, audit.Event{ActorID: pr.Actor.ID, ActorKind: pr.Actor.Kind, TokenID: &pr.Token.ID, Action: audit.TokenRejected, ResourceKind: "token", Result: audit.Denied, IP: r.IP, Detail: map[string]any{"motivo": why}})
+		return zero, oe
 	}
 	var jkt string
 	switch {
@@ -592,7 +617,6 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	if err != nil {
 		return zero, oerr(500, "server_error", "no se pudo leer la cuenta")
 	}
-	now := e.now()
 	claims := e.accountClaims(ctx, owner)
 	claims.Aud, claims.ClientID, claims.Scope, claims.Nbf = aud, "pat:"+pr.Token.ID.String(), strings.Join(scopes, " "), now.Unix()
 	if jkt != "" {

@@ -1,0 +1,79 @@
+package vbase
+
+import (
+	"strconv"
+	"strings"
+
+	"jighub/internal/web/ui"
+)
+
+templ SavedSearchEvolutionView(vm EvolutionVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Evolución de <span class="mono">{ vm.Title }</span></h1>
+					<p>{ vm.Summary }</p>
+				</div>
+				<a class="btn btn-pequeno" href={ templ.SafeURL("/ajustes/busquedas/" + vm.ID + "/evolucion.csv") } download>Descargar CSV</a>
+			</header>
+			<form method="post" action={ templ.SafeURL("/ajustes/busquedas/" + vm.ID + "/meta") }>
+				<label for="meta">Meta (líneas; vacío para no tener)</label>
+				<input id="meta" name="meta" type="number" min="0" max="1000000" value={ vm.Goal }/>
+				<button class="btn btn-pequeno" type="submit">Guardar meta</button>
+				<p class="mut">Con meta, por ejemplo 0, te avisamos cuando las coincidencias de un proyecto suben.</p>
+			</form>
+			if vm.Sampling > 0 {
+				<p class="mut">Contando cambios anteriores: faltan { strconv.Itoa(vm.Sampling) }. Recarga en unos minutos.</p>
+			} else if vm.Sampleable {
+				<form method="post" action={ templ.SafeURL("/ajustes/busquedas/" + vm.ID + "/muestra") }>
+					<label for="desde">Contar cambios anteriores desde el número (vacío: los últimos 200)</label>
+					<input id="desde" name="desde" inputmode="numeric"/>
+					<button class="btn btn-pequeno" type="submit">Contar</button>
+				</form>
+			}
+			for _, x := range vm.Series {
+				<section>
+					<h2><a href={ templ.SafeURL(x.Href) }>{ x.Project }</a></h2>
+					<p>{ x.Now }</p>
+					@templ.Raw(x.SVG)
+					<table>
+						<caption class="mut">Cambios en los que la cifra se anotó, del más nuevo al más viejo.</caption>
+						<thead>
+							<tr>
+								<th scope="col">Cambio</th>
+								<th scope="col">Anotado</th>
+								<th scope="col">Líneas</th>
+								<th scope="col">Archivos</th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, c := range x.Rows {
+								<tr>
+									<td class="mono">{ "@" + strconv.FormatUint(c.Tx, 10) }</td>
+									<td>{ c.At.UTC().Format("2006-01-02") }</td>
+									<td>
+										if c.Partial {
+											{ "≥ " }
+										}
+										{ strconv.Itoa(c.Lines) }
+									</td>
+									<td>{ strconv.Itoa(c.Files) }</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+					if x.Older > 0 {
+						<p class="mut">Hay { strconv.Itoa(x.Older) } anteriores en el CSV.</p>
+					}
+				</section>
+			}
+			if vm.More > 0 {
+				<p class="mut">Hay { strconv.Itoa(vm.More) } proyectos más con coincidencias: van en el CSV.</p>
+			}
+			if len(vm.Zero) > 0 {
+				<p class="mut">Sin coincidencias: { strings.Join(vm.Zero, ", ") }.</p>
+			}
+		</div>
+	}
+}

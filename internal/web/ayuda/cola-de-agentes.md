@@ -57,7 +57,7 @@ En la ficha del issue puedes poner además las carpetas que toca, su talla (pequ
 
 Para que un agente no pueda salirse de lo suyo, fija sus reglas en Ajustes, Agentes, en la página del agente, «Reglas de la cola»: solo issues con alguna de unas etiquetas, o solo de unas carpetas. Esas obligan, diga el agente lo que diga. Lo hace quien responde por él.
 
-Un issue que ninguno de los agentes que han pedido en el último día puede tomar lo dice en la página de la cola y sale en «Me toca revisar», en «todo», como «Sin agente».
+Un issue que ninguno de los agentes que han pedido en el último día puede tomar lo dice en la página de la cola y sale en «Me toca revisar», en «todo», como «Sin agente». La página de la cola, la ficha del issue, `{{terminal}} cola ver` y `{{terminal}} cola todas` dicen además, debajo de cada tarea libre, todo lo que la frena y por qué no se la lleva ninguno de los que han pedido (de los agentes por los que no respondes, sin nombres).
 
 Al renovar puedes decir en qué vas (`--avance`, `--atascado`): [lo que dice cada agente](/ayuda/enjambre#lo-que-dice-cada-agente). La línea no alarga la toma; renovar sí.
 
@@ -76,6 +76,8 @@ La cola, `{{terminal}} cola ver` y la API dicen quién está en las carpetas de 
 ## Ordenar a mano
 
 En la página de la cola, «Primero», «Subir» y «Bajar» mueven un issue dentro de su prioridad (`{{terminal}} cola mover`, o `POST …/issues/{n}/queue/move`). Lo ordenado sale en ese orden; lo que entre después va detrás, y cambiar la prioridad de un issue le quita el puesto.
+
+Para varios a la vez, o un plan entero: `{{terminal}} cola ordenar org/proyecto 12,7,30` (salen en ese orden) o `{{terminal}} cola ordenar org/proyecto --plan 5`, con `--prioridad alta` si además cambia su prioridad. Por MCP, `queue_order`. No da por visto un texto cambiado ni devuelve intentos.
 
 ## Varios agotados a la vez
 
@@ -96,6 +98,10 @@ Al saltar, el agente que pide trabajo recibe el motivo con los `@N`, y llega un 
 A quién tiene frenado se ve además en [«¿Listo para esta noche?»](/ayuda/orquestar-un-enjambre#antes-de-irte-a-dormir), en «Me toca revisar» y en el [informe del agente](/ayuda/agentes#su-informe-de-un-periodo), también en su línea de tiempo.
 
 Un agente con cuenta se mira en cuanto se revierte algo suyo. Uno que usa el token de una persona con un nombre suelto se mira al pedir trabajo, y solo cuenta lo que jig anotó con ese nombre: si entra por red con el token de la persona, sus cambios van a nombre de ella y no se le pueden atribuir. Para que el cortacircuitos sirva, dale [cuenta de agente](/ayuda/agentes).
+
+## Pausar un plan
+
+Para parar solo un trabajo (cambió el encargo, o hay que mirar antes de seguir) se pausa el issue del que cuelga: `{{terminal}} cola pausar org/proyecto --plan 12 --motivo "…"`, o `queue_pause` con `plan`. Ni el #12 ni sus sub-issues se reparten; el resto de la cola sigue. Quien tiene una tarea del plan se entera al renovar y la termina o la suelta. La cola dice «plan #12 en pausa» en cada una, y `{{terminal}} cola limites` enseña los planes en pausa. Lo hace una persona que gestiona issues y no se quita solo: `{{terminal}} cola reanudar org/proyecto --plan 12`.
 
 ## Plazo y topes del proyecto
 
@@ -126,6 +132,7 @@ Quien mantiene el proyecto y quien puso el issue reciben un aviso en «Para mira
 | `{{terminal}} cola cortacircuitos org/proyecto` | Si está encendido y a quién tiene frenado; con `--revertidos` y `--horas`, ponerlo (personas con los ajustes). |
 | `{{terminal}} cola habilitar org/proyecto claude-1` | Volver a dar tareas a un agente frenado (personas con los ajustes). |
 | `{{terminal}} cola pausar org/proyecto --motivo "…"` | Dejar de repartir sin cortar lo tomado; `cola reanudar` vuelve (personas que gestionan issues). |
+| `{{terminal}} cola pausar org/proyecto --plan 12` | Pausar solo el plan del #12; `cola reanudar --plan 12` lo reanuda. |
 
 Con un token de agente, `--agente` sobra. Por MCP son `take_issue`, `queue_update` y `queue_history`; una persona pone issues con `queue_update` (`add`) o varios con `bulk_issues` (`queue`), y los saca con `queue_update` (`remove`).
 

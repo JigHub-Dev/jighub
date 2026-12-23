@@ -110,6 +110,7 @@ func (a *API) registerDiscussionReading() {
 	a.handle("GET /api/v1/projects/{org}/{project}/discussion-categories", a.any(a.discussionCategories))
 	a.handle("GET "+discussionsBase+"/{number}", a.any(a.discussionGet))
 	a.handle("POST "+discussionsBase, a.need(a.discussionOpen))
+	a.handle("GET "+discussionCommentPath, a.any(a.discussionCommentGet)) // comentarios_leer.go
 	a.handle("POST "+discussionsBase+"/{number}/comments", a.need(a.discussionReply))
 	a.handle("DELETE "+discussionsBase+"/{number}/comments/{id}", a.need(a.discussionCommentDelete)) // comentarios_borrar.go
 	a.handle("PATCH "+discussionsBase+"/{number}", a.need(a.discussionEdit))

@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 	"jighub/internal/wiki"
 )
 
@@ -26,51 +28,8 @@ func (s *Server) registerWikiSuggestions(p *http.ServeMux) {
 	p.HandleFunc("POST /{org}/{proj}/wiki/-/ajustes-sugerencias", s.project(s.wikiSuggestSettings))
 }
 
-type wikiSuggestionsVM struct {
-	Page      Page
-	Base      string
-	Rows      []wiki.Suggestion
-	Maintains bool
-	Suggest   bool
-}
-
-type wikiSuggestVM struct {
-	Page      Page
-	Base      string
-	Slug      string // vacía: página nueva
-	PageTitle string
-	Rev       int32
-	Title     string
-	Body      string
-	Note      string
-	Problem   string
-	Preview   string
-}
-
-type wikiSuggestionVM struct {
-	Page      Page
-	Base      string
-	S         wiki.Suggestion
-	Maintains bool
-	Lines     []DiffLine
-	Added     int
-	Removed   int
-	HTML      string
-}
-
-// wikiSuggestionErasable dice si quien mira puede retirar la sugerencia o borrar su texto.
-func wikiSuggestionErasable(vm wikiSuggestionVM) bool {
-	switch vm.S.State {
-	case wiki.SuggestionOpen:
-		return vm.S.Mine
-	case wiki.SuggestionRejected:
-		return (vm.S.Mine || vm.Maintains) && (vm.S.Body != "" || vm.S.Withheld)
-	}
-	return false
-}
-
 // wikiMaySuggest dice si se le ofrece sugerir a quien mira.
-func (s *Server) wikiMaySuggest(ctx context.Context, ref ProjectRef, u *store.User, access wiki.Access) bool {
+func (s *Server) wikiMaySuggest(ctx context.Context, ref vbase.ProjectRef, u *store.User, access wiki.Access) bool {
 	return u != nil && !access.Edit && s.wiki.CanSuggest(ctx, ref.Project, wikiWho(u)) == nil
 }
 
@@ -86,13 +45,13 @@ func (s *Server) wikiSuggestionFail(w http.ResponseWriter, r *http.Request, err 
 	s.wikiFail(w, r, err)
 }
 
-func (s *Server) wikiSuggestions(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiSuggestions(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, who := r.Context(), wikiWho(u)
 	if u == nil {
 		s.toLogin(w, r)
 		return
 	}
-	vm := wikiSuggestionsVM{Base: wikiBase(ref)}
+	vm := vtrabajo.WikiSuggestionsVM{Base: wikiBase(ref)}
 	access, err := s.wiki.Access(ctx, ref.Project, who)
 	if err == nil {
 		vm.Maintains, err = s.wiki.Maintains(ctx, ref.Project, who)
@@ -105,17 +64,17 @@ func (s *Server) wikiSuggestions(w http.ResponseWriter, r *http.Request, ref Pro
 		return
 	}
 	vm.Suggest = s.wikiMaySuggest(ctx, ref, u, access)
-	vm.Page = s.wikiPage(w, r, ref, u, "Sugerencias a la wiki", Crumb{Label: "Sugerencias"})
-	s.render(w, r, http.StatusOK, wikiSuggestionsView(vm))
+	vm.Page = s.wikiPage(w, r, ref, u, "Sugerencias a la wiki", vbase.Crumb{Label: "Sugerencias"})
+	s.render(w, r, http.StatusOK, vtrabajo.WikiSuggestionsView(vm))
 }
 
-func (s *Server) wikiSuggestPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, status int, vm wikiSuggestVM) {
+func (s *Server) wikiSuggestPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, status int, vm vtrabajo.WikiSuggestVM) {
 	vm.Base = wikiBase(ref)
-	vm.Page = s.wikiPage(w, r, ref, u, "Sugerir un cambio", Crumb{Label: "Sugerir"})
-	s.render(w, r, status, wikiSuggestView(vm))
+	vm.Page = s.wikiPage(w, r, ref, u, "Sugerir un cambio", vbase.Crumb{Label: "Sugerir"})
+	s.render(w, r, status, vtrabajo.WikiSuggestView(vm))
 }
 
-func (s *Server) wikiSuggestForm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiSuggestForm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, who := r.Context(), wikiWho(u)
 	if u == nil {
 		s.toLogin(w, r)
@@ -138,7 +97,7 @@ func (s *Server) wikiSuggestForm(w http.ResponseWriter, r *http.Request, ref Pro
 		s.wikiSuggestionFail(w, r, err)
 		return
 	}
-	var vm wikiSuggestVM
+	var vm vtrabajo.WikiSuggestVM
 	if slug != "" {
 		doc, moved, err := s.wiki.Get(ctx, ref.Project, who, slug)
 		if err == nil && moved != "" {
@@ -148,12 +107,12 @@ func (s *Server) wikiSuggestForm(w http.ResponseWriter, r *http.Request, ref Pro
 			s.wikiSuggestionFail(w, r, err)
 			return
 		}
-		vm = wikiSuggestVM{Slug: doc.Slug, PageTitle: doc.Title, Rev: doc.Rev, Title: doc.Title, Body: doc.Body}
+		vm = vtrabajo.WikiSuggestVM{Slug: doc.Slug, PageTitle: doc.Title, Rev: doc.Rev, Title: doc.Title, Body: doc.Body}
 	}
 	s.wikiSuggestPage(w, r, ref, u, http.StatusOK, vm)
 }
 
-func (s *Server) wikiSuggestPost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiSuggestPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.wikiForm(w, r) {
 		return
 	}
@@ -163,7 +122,7 @@ func (s *Server) wikiSuggestPost(w http.ResponseWriter, r *http.Request, ref Pro
 	}
 	ctx := r.Context()
 	d := wikiDraft(r)
-	vm := wikiSuggestVM{Slug: r.PostFormValue("pagina"), Rev: formRev(r, "base"), Title: d.Title, Body: d.Body, Note: d.Note}
+	vm := vtrabajo.WikiSuggestVM{Slug: r.PostFormValue("pagina"), Rev: formRev(r, "base"), Title: d.Title, Body: d.Body, Note: d.Note}
 	vm.PageTitle = vm.Title
 	who, ok := s.wikiSigned(r)
 	if !ok {
@@ -206,7 +165,7 @@ func (s *Server) wikiSuggestPost(w http.ResponseWriter, r *http.Request, ref Pro
 		return
 	}
 	s.avisoSet(w, "ok", "Sugerencia enviada. Quien mantiene el proyecto la mirará.")
-	http.Redirect(w, r, wikiSuggestionHref(wikiBase(ref), n), http.StatusSeeOther)
+	http.Redirect(w, r, vtrabajo.WikiSuggestionHref(wikiBase(ref), n), http.StatusSeeOther)
 }
 
 // wikiSuggestionNumber lee el número de la dirección.
@@ -215,7 +174,7 @@ func wikiSuggestionNumber(r *http.Request) (int32, bool) {
 	return int32(n), err == nil && n > 0
 }
 
-func (s *Server) wikiSuggestionShow(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiSuggestionShow(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, who := r.Context(), wikiWho(u)
 	if u == nil {
 		s.toLogin(w, r)
@@ -231,7 +190,7 @@ func (s *Server) wikiSuggestionShow(w http.ResponseWriter, r *http.Request, ref 
 		s.wikiSuggestionFail(w, r, err)
 		return
 	}
-	vm := wikiSuggestionVM{Base: wikiBase(ref), S: v}
+	vm := vtrabajo.WikiSuggestionVM{Base: wikiBase(ref), S: v}
 	if vm.Maintains, err = s.wiki.Maintains(ctx, ref.Project, who); err != nil {
 		s.wikiSuggestionFail(w, r, err)
 		return
@@ -247,8 +206,8 @@ func (s *Server) wikiSuggestionShow(w http.ResponseWriter, r *http.Request, ref 
 		}
 	}
 	title := "Sugerencia " + strconv.Itoa(int(n))
-	vm.Page = s.wikiPage(w, r, ref, u, title, Crumb{Label: "Sugerencias", Href: vm.Base + "/-/sugerencias"}, Crumb{Label: title})
-	s.render(w, r, http.StatusOK, wikiSuggestionView(vm))
+	vm.Page = s.wikiPage(w, r, ref, u, title, vbase.Crumb{Label: "Sugerencias", Href: vm.Base + "/-/sugerencias"}, vbase.Crumb{Label: title})
+	s.render(w, r, http.StatusOK, vtrabajo.WikiSuggestionView(vm))
 }
 
 // wikiSuggestionPost es lo común a resolver y retirar: formulario, sesión y número.
@@ -269,7 +228,7 @@ func (s *Server) wikiSuggestionPost(w http.ResponseWriter, r *http.Request, u *s
 	return who, n, true
 }
 
-func (s *Server) wikiSuggestionAccept(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiSuggestionAccept(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	who, n, ok := s.wikiSuggestionPost(w, r, u)
 	if !ok {
 		return
@@ -283,7 +242,7 @@ func (s *Server) wikiSuggestionAccept(w http.ResponseWriter, r *http.Request, re
 	http.Redirect(w, r, wikiBase(ref)+"/"+to, http.StatusSeeOther)
 }
 
-func (s *Server) wikiSuggestionReject(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiSuggestionReject(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	who, n, ok := s.wikiSuggestionPost(w, r, u)
 	if !ok {
 		return
@@ -296,7 +255,7 @@ func (s *Server) wikiSuggestionReject(w http.ResponseWriter, r *http.Request, re
 	http.Redirect(w, r, wikiBase(ref)+"/-/sugerencias", http.StatusSeeOther)
 }
 
-func (s *Server) wikiSuggestionWithdraw(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiSuggestionWithdraw(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	who, n, ok := s.wikiSuggestionPost(w, r, u)
 	if !ok {
 		return
@@ -306,10 +265,10 @@ func (s *Server) wikiSuggestionWithdraw(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	s.avisoSet(w, "ok", "Texto borrado.")
-	http.Redirect(w, r, wikiSuggestionHref(wikiBase(ref), n), http.StatusSeeOther)
+	http.Redirect(w, r, vtrabajo.WikiSuggestionHref(wikiBase(ref), n), http.StatusSeeOther)
 }
 
-func (s *Server) wikiSuggestSettings(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiSuggestSettings(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.formOrFail(w, r) {
 		return
 	}

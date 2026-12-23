@@ -121,6 +121,7 @@ type escrito struct {
 	CheckSkipped string   `json:"check_skipped"`
 	Warnings     []string `json:"warnings"`
 	alEscribir
+	ensayoParche
 }
 
 // alEscribir es lo que la respuesta de una escritura trae sobre las rutas que tocó (solo a miembros).
@@ -160,15 +161,24 @@ func (p *peticion) escribir() error {
 	if err != nil {
 		return err
 	}
-	if p.valores["base"] == "" {
+	parche, conParche := p.valores["parche"]
+	ver := p.marcas["ver"]
+	switch {
+	case ver && !conParche:
+		return uso("--ver va con --parche.")
+	case conParche && (p.valores["poner"] != "" || p.valores["borrar"] != ""):
+		return uso("Usa --parche o --poner y --borrar, no los dos.")
+	case p.valores["base"] == "" && !conParche:
 		return uso("Falta --base: el @N en el que leíste los archivos. Lo dicen «archivo ver», «archivos» y «proyecto descargar».")
 	}
-	n, err := numero(strings.TrimPrefix(p.valores["base"], "@"), "--base")
-	if err != nil {
-		return err
+	var n uint64
+	if v := p.valores["base"]; v != "" {
+		if n, err = numero(strings.TrimPrefix(v, "@"), "--base"); err != nil {
+			return err
+		}
 	}
 	motivo := p.valores["motivo"]
-	if strings.TrimSpace(motivo) == "" {
+	if strings.TrimSpace(motivo) == "" && !ver {
 		return uso("Falta --motivo.")
 	}
 	notas := p.valores["notas"]
@@ -197,15 +207,27 @@ func (p *peticion) escribir() error {
 	if err != nil {
 		return err
 	}
-	archivos, err := p.archivosDeEscribir([]string{s.Token, s.Refresco})
-	if err != nil {
-		return err
+	in := map[string]any{"base_tx": n, "motive": motivo}
+	var archivos []archivoSubido
+	if conParche {
+		texto, err := p.parcheParaEnviar(parche, []string{s.Token, s.Refresco})
+		if err != nil {
+			return err
+		}
+		in["patch"] = texto
+		if ver {
+			in["dry_run"] = true
+		}
+	} else {
+		if archivos, err = p.archivosDeEscribir([]string{s.Token, s.Refresco}); err != nil {
+			return err
+		}
+		envio := make([]envioArchivo, len(archivos))
+		for i, a := range archivos {
+			envio[i] = envioArchivo(a)
+		}
+		in["files"] = envio
 	}
-	envio := make([]envioArchivo, len(archivos))
-	for i, a := range archivos {
-		envio[i] = envioArchivo(a)
-	}
-	in := map[string]any{"base_tx": n, "motive": motivo, "files": envio}
 	if notas != "" {
 		in["notes"] = notas
 	}
@@ -214,6 +236,9 @@ func (p *peticion) escribir() error {
 	}
 	if p.marcas["borrado-masivo"] {
 		in["allow_mass_delete"] = true
+	}
+	if v := comas(p.valores["reemplazar"]); len(v) > 0 {
+		in["replace"] = v
 	}
 	cuerpo, err := json.Marshal(in)
 	if err != nil {
@@ -239,6 +264,10 @@ func (p *peticion) escribir() error {
 		return conDetalle(err)
 	}
 	return pintarRespuesta(p, datos, func(x escrito) {
+		if x.DryRun {
+			p.ensayoDeParche(x)
+			return
+		}
 		switch {
 		case x.Proposal > 0:
 			p.di("No entró directo: quedó como propuesta #%d. %s", x.Proposal, linea(x.URL))

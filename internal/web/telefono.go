@@ -17,6 +17,8 @@ import (
 	"jighub/internal/marca"
 	"jighub/internal/push"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // jighub en el teléfono (docs/diseno/telefono.md): lo que pide el navegador para instalarse, el alta del dispositivo y
@@ -135,29 +137,8 @@ func (s *Server) pushRegister(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// PhoneDevice es un dispositivo en la pantalla.
-type PhoneDevice struct {
-	ID, Name, Print          string
-	Created                  time.Time
-	Broken, Review, Mentions bool
-	Questions, AgentStuck    bool
-	SwarmStall, Limits       bool
-	AgentIdle, QueueDrained  bool
-	ShowText                 bool
-	QuietFrom, QuietTo, TZ   string
-	// NoSession: sin sesión viva en ese navegador no recibe.
-	NoSession bool
-}
-
-// PhoneVM es la pantalla Ajustes → Teléfono. Sin Key los avisos están apagados.
-type PhoneVM struct {
-	Page
-	Key     string
-	Devices []PhoneDevice
-}
-
 func (s *Server) phoneView(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
-	vm := PhoneVM{Page: s.pageFor(w, r, u, "Teléfono", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Teléfono"})}
+	vm := vcuentas.PhoneVM{Page: s.pageFor(w, r, u, "Teléfono", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Teléfono"})}
 	if s.push != nil {
 		vm.Key = s.push.PublicKey()
 		list, err := s.push.Devices(r.Context(), u.ID)
@@ -167,7 +148,7 @@ func (s *Server) phoneView(w http.ResponseWriter, r *http.Request, u store.User,
 		}
 		for _, row := range list {
 			d := row.PushDevice
-			vm.Devices = append(vm.Devices, PhoneDevice{ID: d.ID.String(), Name: d.Name, Print: push.Fingerprint(d.Endpoint),
+			vm.Devices = append(vm.Devices, vcuentas.PhoneDevice{ID: d.ID.String(), Name: d.Name, Print: push.Fingerprint(d.Endpoint),
 				Created: d.CreatedAt.Time, Broken: d.Broken, Review: d.Review, Mentions: d.Mentions, ShowText: d.ShowText,
 				Questions: d.Questions, AgentStuck: d.AgentStuck, SwarmStall: d.SwarmStall, Limits: d.Limits, AgentIdle: d.AgentIdle,
 				QueueDrained: d.QueueDrained,
@@ -175,7 +156,7 @@ func (s *Server) phoneView(w http.ResponseWriter, r *http.Request, u store.User,
 		}
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, phonePage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.PhonePage(vm))
 }
 
 // clockText pasa minutos desde las 00:00 a «HH:MM», lo que pide un <input type="time">.

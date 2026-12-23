@@ -1,0 +1,27 @@
+package vcuentas
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// ---------- Organización → Seguridad → Levantar una baja SCIM ----------
+
+templ ScimMarksPage(vm ScimMarksVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@vbase.OrgHeader(vm.OrgVM, "Levantar una baja SCIM", "Quita la marca que impide volver a una dirección que tu proveedor de identidad dio de baja.")
+			<section class="seccion" aria-labelledby="scim-baja-t">
+				<h2 id="scim-baja-t">Correo con la marca</h2>
+				<p class="mut">La marca sigue aunque se borre la cuenta dada de baja. Levántala si esa dirección vuelve a ser de alguien que debe poder entrar.</p>
+				<p class="mut">Con un token SCIM vigente no se levanta lo que el proveedor tenga desactivado: reactívalo allí. Si ya no usas SCIM, revoca antes sus tokens.</p>
+				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Action) } aria-labelledby="scim-baja-t" novalidate>
+					@ui.TextInput(ui.FieldProps{ID: "scim-baja-correo", Name: "correo", Label: "Correo", Type: "email", Required: true, Autocomplete: "off", Hint: "El de la cuenta con la que va a entrar."})
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Levantar la marca", Type: "submit"})
+					</div>
+				</form>
+			</section>
+		</div>
+	}
+}

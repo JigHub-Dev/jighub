@@ -42,13 +42,15 @@ Vale en los dos sentidos, de la nube a una instalación propia y al revés.
 3. `jh org importar mudanza mi-organizacion` dice qué haría. Con `--si` lo hace.
 
 Monta la página de la organización, propiedades, referencias automáticas, equipos, ajustes de los proyectos nuevos y el
-anuncio; y de cada proyecto, creado privado, el código, los issues con su conversación, la wiki con sus imágenes, los temas,
+anuncio; y de cada proyecto, creado privado, el código, los issues con su conversación, la wiki con sus imágenes, las discusiones (con el autor como texto), los temas,
 las propiedades y las secciones. Del `ajustes.json` de cada proyecto monta además la revisión de propuestas, los ajustes de troncos, los marcadores protegidos y las referencias automáticas: nunca afloja ni pisa lo que ya haya en el destino, y lo que no monta lo lista para hacerlo a mano. Los proyectos que ya existan no se tocan sin `--completar`, que sirve para seguir una
 importación que quedó a medias.
+
+Las versiones se montan si el zip del proyecto lleva la historia del código: cada una en el `@N` de aquí que guarda lo mismo, con sus notas, adjuntos (se comprueba su suma), la marca de preliminar y, si estaba retirada, su motivo. No salen webhooks ni avisos, no se pisa la que ya exista y una programada queda en borrador. Publicar así pide, además de poder entrar cambios, poder cambiar los ajustes del proyecto; sin eso quedan en borrador. Las de un tronco de versión y las que no cuadren con la historia se listan para hacerlas a mano.
 
 El reparto de revisiones de cada equipo se pone solo donde no haya ninguno; si allí ya reparte de otra forma, se deja y se dice. No cambia quién puede revisar, aprobar ni unir.
 
 No rehace miembros ni accesos (invita a la gente; con `--cuentas archivo`, una línea `origen=destino` por persona, las suma a
 sus equipos), webhooks, secretos, etiquetas y tipos de la organización, roles propios, tableros, colecciones, dominios,
-propuestas, discusiones ni versiones: al terminar lista lo que queda a mano y todo sigue en los archivos que bajaste. Los
+ni propuestas: al terminar lista lo que queda a mano y todo sigue en los archivos que bajaste. Los
 issues entran como de la instalación de origen, sin firmar con cuentas de aquí.

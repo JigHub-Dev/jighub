@@ -20,8 +20,8 @@ func init() {
 	obs.Default.Register(callErrors)
 }
 
-// Call envía una operación permitida y decodifica `result` en out (puede ser nil). Mide su duración y cuenta los fallos.
-func (c *Client) Call(ctx context.Context, op string, args map[string]any, out any) error {
+// callMedido es Call (tapado.go) sin tapar: pasa las compuertas, envía, mide su duración y cuenta los fallos.
+func (c *Client) callMedido(ctx context.Context, op string, args map[string]any, out any) error {
 	if err := admit(ctx, op, args); err != nil {
 		return err
 	}

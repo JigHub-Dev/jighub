@@ -1,0 +1,79 @@
+package vrevision
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
+)
+
+templ PublicAgentsPage(vm PublicAgentsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Agentes públicos</h1>
+					<p>Agentes con perfil público y cambios en verde en proyectos públicos en los últimos 90 días. Primero los que más personas ajenas revisaron o unieron; cuántos cambios hicieron no cuenta.</p>
+					@vbase.ScreenHelp("agentes-publicos")
+				</div>
+			</header>
+			<form class="gal-busca" method="get" action="/agentes" role="search">
+				<label class="sr" for="ag-q">Buscar agentes</label>
+				@ui.Icon("search")
+				<input id="ag-q" type="search" name="q" value={ vm.Text } placeholder="Buscar agentes" autocomplete="off" maxlength="40"/>
+				<button type="submit" class="sr" tabindex="-1">Buscar</button>
+			</form>
+			if len(vm.Agents) == 0 && vm.Prev != "" {
+				@vcomunidad.PastLastPage("No hay más agentes", PublicAgentsHref(vm.Text, 1))
+			} else if len(vm.Agents) == 0 && vm.Text != "" {
+				@ui.EmptyState("Ningún agente con «"+vm.Text+"»", "Prueba con otra palabra.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver todos", Href: "/agentes"}))
+			} else if len(vm.Agents) == 0 {
+				@ui.EmptyState("Todavía no hay agentes aquí", "Un agente aparece cuando quien responde por él publica su perfil y tiene un cambio en verde en un proyecto público.", nil)
+			} else {
+				<ul class="filas" role="list">
+					for _, a := range vm.Agents {
+						<li class="fila">
+							<div class="fila-id">
+								@ui.AvatarCuenta(a.Handle, true)
+								<div>
+									<b><a href={ templ.SafeURL("/u/" + a.Handle) }>{ a.DisplayName }</a></b>
+									<small class="datos-linea">
+										<span>{ "@" + a.Handle }</span>
+										if a.Responsible != "" {
+											<span>
+												responde
+												if a.ResponsibleIsOrg {
+													<a href={ templ.SafeURL("/" + a.Responsible) }>{ a.Responsible }</a>
+												} else {
+													<a href={ templ.SafeURL("/u/" + a.Responsible) }>{ "@" + a.Responsible }</a>
+												}
+											</span>
+										}
+										<span>{ publicAgentFacts(a) }</span>
+									</small>
+									if a.Bio != "" {
+										<p>{ a.Bio }</p>
+									}
+									<small class="datos-linea">
+										for _, p := range a.In {
+											<span><a href={ templ.SafeURL("/" + p) }>{ p }</a></span>
+										}
+									</small>
+								</div>
+							</div>
+						</li>
+					}
+				</ul>
+				if vm.Prev != "" || vm.Next != "" {
+					<nav class="mas-viejos" aria-label="Páginas">
+						if vm.Prev != "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Href: vm.Prev, Icon: "arrow-left"})
+						}
+						if vm.Next != "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Href: vm.Next, Icon: "arrow-right"})
+						}
+					</nav>
+				}
+			}
+		</div>
+	}
+}

@@ -12,6 +12,8 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
@@ -20,17 +22,9 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/accesos/revision", s.acct(s.accessReviewRemove))
 		g.HandleFunc("POST /orgs/{org}/accesos/recordatorio", s.acct(s.accessReviewReminder))
 	})
-	auditLabels[audit.AccessReviewApplied] = "Retiró accesos sin usar desde la revisión"
-	auditLabels[audit.AccessReminderToggle] = "Cambió el recordatorio de revisión de accesos"
+	vbase.AuditLabels[audit.AccessReviewApplied] = "Retiró accesos sin usar desde la revisión"
+	vbase.AuditLabels[audit.AccessReminderToggle] = "Cambió el recordatorio de revisión de accesos"
 	machinePermLabel["org.access.review"] = "retirar accesos sin usar"
-}
-
-// AccessReviewVM es la página de revisión. Selected son los elegidos, a falta de confirmar; Results, lo que pasó.
-type AccessReviewVM struct {
-	OrgVM
-	Review   accounts.AccessReview
-	Selected []accounts.ReviewItem
-	Results  []accounts.ReviewResult
 }
 
 func (s *Server) reviewTools() accounts.ReviewTools {
@@ -55,10 +49,10 @@ func (s *Server) reviewTools() accounts.ReviewTools {
 }
 
 // loadAccessReview arma la página; ok falso: ya se contestó.
-func (s *Server) loadAccessReview(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, days string) (AccessReviewVM, bool) {
+func (s *Server) loadAccessReview(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, days string) (vcuentas.AccessReviewVM, bool) {
 	org, role, ok := s.loadOrg(w, r, c)
 	if !ok {
-		return AccessReviewVM{}, false
+		return vcuentas.AccessReviewVM{}, false
 	}
 	n, _ := strconv.Atoi(days)
 	review, err := s.accounts.Review(r.Context(), c, org, n, s.reviewTools())
@@ -66,9 +60,9 @@ func (s *Server) loadAccessReview(w http.ResponseWriter, r *http.Request, u stor
 		if msg, shown := s.accessPageError(w, r, err); shown {
 			s.fail(w, r, http.StatusBadRequest, "No pudimos armar la revisión", msg)
 		}
-		return AccessReviewVM{}, false
+		return vcuentas.AccessReviewVM{}, false
 	}
-	return AccessReviewVM{OrgVM: s.orgBase(w, r, u, c, org, role, "accesos", "Revisión de accesos"), Review: review}, true
+	return vcuentas.AccessReviewVM{OrgVM: s.orgBase(w, r, u, c, org, role, "accesos", "Revisión de accesos"), Review: review}, true
 }
 
 func (s *Server) accessReviewPage(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -77,7 +71,7 @@ func (s *Server) accessReviewPage(w http.ResponseWriter, r *http.Request, u stor
 		return
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, accessReviewView(vm))
+	s.render(w, r, http.StatusOK, vcuentas.AccessReviewView(vm))
 }
 
 // accessReviewRemove pide primero confirmación, enseñando lo elegido, y con confirmar=si retira.
@@ -111,7 +105,7 @@ func (s *Server) accessReviewRemove(w http.ResponseWriter, r *http.Request, u st
 			s.finish(w, r, back, &accounts.Error{Kind: accounts.KindInvalid, Msg: "Nada de lo elegido se puede retirar ya."}, "")
 			return
 		}
-		s.render(w, r, http.StatusOK, accessReviewConfirmView(vm))
+		s.render(w, r, http.StatusOK, vcuentas.AccessReviewConfirmView(vm))
 		return
 	}
 	results, err := s.accounts.RemoveUnused(r.Context(), c, vm.Org, vm.Review.Days, keys, true, s.reviewTools())
@@ -125,7 +119,7 @@ func (s *Server) accessReviewRemove(w http.ResponseWriter, r *http.Request, u st
 		return
 	}
 	vm.Results = results
-	s.render(w, r, http.StatusOK, accessReviewView(vm))
+	s.render(w, r, http.StatusOK, vcuentas.AccessReviewView(vm))
 }
 
 func (s *Server) accessReviewReminder(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -139,38 +133,4 @@ func (s *Server) accessReviewReminder(w http.ResponseWriter, r *http.Request, _ 
 		msg = "Recordatorio encendido."
 	}
 	s.finish(w, r, "/orgs/"+org.Slug+"/accesos/revision", s.accounts.SetAccessReminder(r.Context(), c, org, on), msg)
-}
-
-func reviewLastUse(it accounts.ReviewItem) string {
-	if it.LastUsed == nil {
-		return "Sin uso anotado"
-	}
-	return it.LastUsed.UTC().Format(accounts.AccessDateLayout)
-}
-
-func reviewGiven(it accounts.ReviewItem) string {
-	if it.Since == nil {
-		return ""
-	}
-	return it.Since.UTC().Format(accounts.AccessDateLayout)
-}
-
-func reviewWhat(it accounts.ReviewItem) string {
-	if l, ok := credentialLabels[it.Kind]; ok {
-		return l
-	}
-	if it.Agent {
-		return "Agente, " + it.Role
-	}
-	return "Persona, " + it.Role
-}
-
-func reviewName(it accounts.ReviewItem) string {
-	if _, credential := credentialLabels[it.Kind]; !credential {
-		return "@" + it.Account
-	}
-	if it.Account != "" {
-		return it.Name + " (@" + it.Account + ")"
-	}
-	return it.Name
 }

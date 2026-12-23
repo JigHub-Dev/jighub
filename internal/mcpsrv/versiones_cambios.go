@@ -38,6 +38,9 @@ func (s *session) releaseBrings(ctx context.Context, in releaseGetInput, path st
 		Proposals []ref  `json:"proposals"`
 		Issues    []ref  `json:"issues"`
 		URL       string `json:"url"`
+		Upgrade   struct {
+			Text string `json:"text"`
+		} `json:"upgrade"`
 	}
 	if err := s.get(ctx, path+"/changes"+q, &v); err != nil {
 		return "", err
@@ -89,6 +92,9 @@ func (s *session) releaseBrings(ctx context.Context, in releaseGetInput, path st
 			break
 		}
 		t.line("  %s %s (deshecho en %s)", t.inline(versionAt(c.Trunk, c.Tx), 90), t.inline(c.Motive, 200), t.inline(versionAt(c.UndoneByTrunk, c.UndoneBy), 90))
+	}
+	if v.Upgrade.Text != "" {
+		t.code(v.Upgrade.Text, 8000)
 	}
 	t.close()
 	if v.Truncated {

@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"jighub/internal/tapado"
 )
 
 // Cómo se escribe un correo: texto plano y una parte HTML con lo mismo, las dos en quoted-printable (ninguna línea pasa de 76
@@ -54,7 +56,10 @@ func cuerpoHTML(body, base string) string {
 
 // sinEnlaces deja como texto las direcciones que escribió otra persona: en la parte de texto plano cualquier cliente las
 // enlazaría junto al enlace bueno.
-var sinEnlaces = strings.NewReplacer("://", "[://]", "www.", "www[.]").Replace
+// Todo título y cuerpo de un aviso entra al correo por aquí: antes se tapa lo que parezca una clave.
+func sinEnlaces(s string) string { return enlaces.Replace(tapado.Texto(s)) }
+
+var enlaces = strings.NewReplacer("://", "[://]", "www.", "www[.]")
 
 // mensaje arma el correo entero. `from` es la dirección del sobre y `header` la de la cabecera (con nombre). Con `hilo`, los
 // correos de una misma cosa llevan la misma referencia y el cliente los junta.

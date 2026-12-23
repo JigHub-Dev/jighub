@@ -37,18 +37,13 @@ type Task struct {
 	Priority  string
 }
 
-// QueueKeys son los datos de la tarea que solo valen si entra en la cola de agentes.
+// QueueKeys son los datos de la tarea que solo valen si entra en la cola de agentes. Los demás (necesita, carpetas, talla y
+// nivel) quedan apuntados para cuando entre.
 func (t Task) QueueKeys() []string {
-	var out []string
-	for _, k := range []struct {
-		name string
-		set  bool
-	}{{"prioridad", t.Priority != ""}, {"necesita", len(t.Needs) > 0}, {"carpetas", len(t.Folders) > 0}, {"talla", t.Size != ""}, {"nivel", t.Level != ""}} {
-		if k.set {
-			out = append(out, k.name)
-		}
+	if t.Priority == "" {
+		return nil
 	}
-	return out
+	return []string{"prioridad"}
 }
 
 // Plan es lo leído. Title y Body van vacíos si el texto no los dice.

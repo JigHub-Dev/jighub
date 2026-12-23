@@ -9,28 +9,23 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/store"
-	"jighub/internal/wiki"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
-type wikiTrashVM struct {
-	Page  Page
-	Base  string
-	Pages []wiki.Trashed
-}
-
 // wikiTrash pide lo mismo que escribir: solo quien puede restaurar ve qué se borró.
-func (s *Server) wikiTrash(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiTrash(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	list, err := s.wiki.Deleted(r.Context(), ref.Project, wikiWho(u))
 	if err != nil {
 		s.wikiFail(w, r, err)
 		return
 	}
-	vm := wikiTrashVM{Base: wikiBase(ref), Pages: list}
-	vm.Page = s.wikiPage(w, r, ref, u, "Páginas borradas de la wiki", Crumb{Label: "Borradas"})
-	s.render(w, r, http.StatusOK, wikiTrashView(vm))
+	vm := vtrabajo.WikiTrashVM{Base: wikiBase(ref), Pages: list}
+	vm.Page = s.wikiPage(w, r, ref, u, "Páginas borradas de la wiki", vbase.Crumb{Label: "Borradas"})
+	s.render(w, r, http.StatusOK, vtrabajo.WikiTrashView(vm))
 }
 
-func (s *Server) wikiUndelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) wikiUndelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		s.notFound(w, r)

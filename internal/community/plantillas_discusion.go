@@ -10,7 +10,8 @@ import (
 
 // Plantillas de discusión. Viven en el proyecto, como las de issue: un archivo `.jighub/DISCUSSION_TEMPLATE/<categoría>.md`,
 // donde <categoría> es la dirección de la categoría (`preguntas`, `ideas`…). El encabezado `---` de las plantillas de issue se
-// admite y no forma parte del texto. Como las de issue, no se heredan del proyecto `perfil`.
+// admite y no forma parte del texto. Como las de issue, un proyecto que no trae ninguna usa las del proyecto `perfil` de su
+// organización.
 
 // DiscussionTemplateDir es la carpeta, en minúsculas.
 const DiscussionTemplateDir = ".jighub/discussion_template/"
@@ -20,6 +21,27 @@ type DiscussionTemplate struct {
 	Category string // dirección de la categoría: el nombre del archivo sin extensión, en minúsculas
 	Path     string // ruta en el proyecto
 	Body     string
+	From     string // «org/perfil» si es heredada; Path es de ese proyecto
+}
+
+// HasDiscussionTemplates dice si la raíz trae algún archivo en la carpeta: entonces no se heredan.
+func HasDiscussionTemplates(root map[string]string) bool {
+	for path := range root {
+		if strings.HasPrefix(path, DiscussionTemplateDir) {
+			return true
+		}
+	}
+	return false
+}
+
+// InheritedDiscussionTemplates son las del proyecto `perfil` (from) vistas desde un proyecto que no trae ninguna. No toca list.
+func InheritedDiscussionTemplates(list []DiscussionTemplate, from string) []DiscussionTemplate {
+	out := make([]DiscussionTemplate, len(list))
+	for i, t := range list {
+		t.From = from
+		out[i] = t
+	}
+	return out
 }
 
 // DiscussionTemplates arma las plantillas de un proyecto con sus rutas (RootFiles), con los topes de las de issue. `read`

@@ -1,7 +1,7 @@
 // Al navegar con hx-boost, lo de la página anterior no puede pisar la nueva. Se corre con: node --test web/test/
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { conservaIsla, creaNavegacion, devuelveFoco } from '../src/js/navegacion.js'
+import { conservaIsla, creaNavegacion, devuelveFoco, enfocaError, errorTrasEnvio } from '../src/js/navegacion.js'
 
 const nodo = (dataset, hxGet = null) => ({ dataset, getAttribute: (a) => (a === 'hx-get' ? hxGet : null) })
 const sondeo = (proyecto, montada) =>
@@ -74,4 +74,39 @@ test('si el envío quitó el botón pulsado, el foco va al contenido; una lectur
   assert.equal(prueba('post', false), 1)
   assert.equal(prueba('get', false), 0)
   assert.equal(prueba('post', true), 0)
+})
+
+function conErrores({ campo, resumen, activo = null } = {}) {
+  const enfocados = []
+  const control = (nombre, tabIndex) => tabIndex === undefined ? null : { nombre, tabIndex, focus() { enfocados.push(this) } }
+  const c = control('campo', campo)
+  const r = control('resumen', resumen)
+  return { enfocados, campo: c, resumen: r, doc: { activeElement: activo, querySelector: (s) => (s === '.form-errores' ? r : c) } }
+}
+
+test('tras un envío rechazado el foco va al campo con error o, sin él, al resumen', () => {
+  const a = conErrores({ campo: 0, resumen: -1 })
+  enfocaError(a.doc)
+  assert.deepEqual(a.enfocados, [a.campo])
+  assert.equal(a.campo.tabIndex, 0, 'un campo ya enfocable no cambia')
+  const b = conErrores({ resumen: -1 })
+  enfocaError(b.doc)
+  assert.deepEqual(b.enfocados, [b.resumen])
+  assert.equal(b.resumen.tabIndex, -1)
+  const c = conErrores({ campo: 0, activo: { getAttribute: () => 'true' } })
+  enfocaError(c.doc)
+  assert.deepEqual(c.enfocados, [], 'quien ya está en un campo con error se queda')
+  enfocaError(conErrores().doc)
+})
+
+test('solo el 422 de un formulario enviado mueve el foco, no una vista previa ni un sondeo', () => {
+  const de = (status, type) => ({ detail: { xhr: { status }, requestConfig: { triggeringEvent: type && { type } } } })
+  for (const e of [de(200, 'submit'), de(422, 'click'), de(422, 'load'), de(422), { detail: {} }]) {
+    const a = conErrores({ campo: 0 })
+    errorTrasEnvio(e, a.doc)
+    assert.deepEqual(a.enfocados, [])
+  }
+  const a = conErrores({ campo: 0 })
+  errorTrasEnvio(de(422, 'submit'), a.doc)
+  assert.deepEqual(a.enfocados, [a.campo])
 })

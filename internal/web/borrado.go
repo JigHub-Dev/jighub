@@ -18,15 +18,16 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
-	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
-	auditLabels[audit.ConversationVersionPurge] = "Eliminó una versión de un texto"
-	auditLabels[audit.ConversationPurge] = "Eliminó lo borrado de un proyecto"
-	auditLabels[audit.ConversationPurgeRequest] = "Pidió eliminar un texto de otra persona"
-	auditLabels[audit.ConversationPurgeCancel] = "Descartó una petición de eliminar"
+	vbase.AuditLabels[audit.ConversationVersionPurge] = "Eliminó una versión de un texto"
+	vbase.AuditLabels[audit.ConversationPurge] = "Eliminó lo borrado de un proyecto"
+	vbase.AuditLabels[audit.ConversationPurgeRequest] = "Pidió eliminar un texto de otra persona"
+	vbase.AuditLabels[audit.ConversationPurgeCancel] = "Descartó una petición de eliminar"
 }
 
 func (s *Server) registerBorrado(p *http.ServeMux) {
@@ -45,7 +46,7 @@ func (s *Server) registerBorrado(p *http.ServeMux) {
 }
 
 // purgerOf es quien puede pedir una eliminación: una persona que entró con su sesión.
-func (s *Server) purgerOf(ctx context.Context, r *http.Request, ref ProjectRef, u *store.User) (conv.Purger, bool) {
+func (s *Server) purgerOf(ctx context.Context, r *http.Request, ref vbase.ProjectRef, u *store.User) (conv.Purger, bool) {
 	bearer := strings.HasPrefix(strings.ToLower(r.Header.Get("Authorization")), "bearer ")
 	if _, token := ctxActor(ctx); token || bearer || u == nil || u.Kind == "agent" {
 		return conv.Purger{}, false
@@ -54,7 +55,7 @@ func (s *Server) purgerOf(ctx context.Context, r *http.Request, ref ProjectRef, 
 }
 
 // purgerOrFail responde si quien lo pide no puede: sin sesión, a entrar; con token o agente, 403.
-func (s *Server) purgerOrFail(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (conv.Purger, bool) {
+func (s *Server) purgerOrFail(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (conv.Purger, bool) {
 	if u == nil {
 		s.toLogin(w, r)
 		return conv.Purger{}, false
@@ -106,7 +107,7 @@ func firstUpper(s string) string {
 const purgedDone = "Eliminado. Si era una contraseña o una clave, cámbiala: borrarla aquí no la hace segura."
 
 // auditPurge anota quién eliminó qué versión y, si el texto era de un agente, de cuál. Nunca el texto.
-func (s *Server) auditPurge(r *http.Request, ref ProjectRef, u *store.User, kind, id, subject string, got conv.PurgedVersion, title bool) {
+func (s *Server) auditPurge(r *http.Request, ref vbase.ProjectRef, u *store.User, kind, id, subject string, got conv.PurgedVersion, title bool) {
 	detail := map[string]any{"proyecto": ref.Project.Slug, "sujeto": subject, "version": got.Rev, "bytes": got.Bytes}
 	if got.Agent != "" {
 		detail["agente"] = got.Agent
@@ -129,7 +130,7 @@ func (s *Server) auditPurge(r *http.Request, ref ProjectRef, u *store.User, kind
 
 // ---------- una versión ----------
 
-func (s *Server) versionDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) versionDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	who, ok := s.purgerOrFail(w, r, ref, u)
 	if !ok {
@@ -187,25 +188,6 @@ func (s *Server) versionDelete(w http.ResponseWriter, r *http.Request, ref Proje
 
 // ---------- títulos anteriores de un issue ----------
 
-// OldTitlesVM es la página de títulos anteriores de un issue o de una propuesta.
-type OldTitlesVM struct {
-	Page
-	Ref     ProjectRef
-	Kind    string // «issue» o «proposal» (conv.TitleTarget)
-	Number  int
-	Current string
-	Titles  []issues.OldTitle
-	Arrived bool                    // llegó de otro proyecto: los títulos que solo tuvo allí están en el issue de origen
-	Kept    map[string]bool         // los que quien mira no puede eliminar por ahora (issues.KeptTitles)
-	Second  bool                    // el texto es de otra persona: eliminar pide una segunda
-	Pending map[string]PendingPurge // por objetivo (conv.TitleTarget)
-	Ask     string                  // a dónde preguntar por ellos (askAbout)
-
-	// Href es la página del issue o de la propuesta, y BackLabel el botón que vuelve a ella.
-	Href, BackLabel string
-	InJig           proposals.InJig // de una propuesta: lo que jig guarda y eliminar aquí no quita
-}
-
 // askAbout es la página de contacto de la instalación, o nada si no se configuró.
 func (s *Server) askAbout() string {
 	if s.cfg.AbuseContact == "" {
@@ -214,7 +196,7 @@ func (s *Server) askAbout() string {
 	return "/legal/abuso"
 }
 
-func (s *Server) oldTitlesPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) oldTitlesPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	who, ok := s.purgerOrFail(w, r, ref, u)
 	if !ok {
@@ -267,11 +249,11 @@ func (s *Server) oldTitlesPage(w http.ResponseWriter, r *http.Request, ref Proje
 		return
 	}
 	href := ref.Base() + "/issues/" + strconv.Itoa(n)
-	pg := s.lite(w, r, ref, u, "issues", "Títulos anteriores", Crumb{Label: "Issues", Href: ref.Base() + "/issues"}, Crumb{Label: "#" + strconv.Itoa(n), Href: href}, Crumb{Label: "Títulos anteriores"})
-	s.render(w, r, http.StatusOK, oldTitlesView(OldTitlesVM{Page: pg, Ref: ref, Kind: "issue", Number: n, Current: i.Title, Titles: titles, Arrived: moved.From != nil, Kept: kept, Second: !opened, Pending: pending, Ask: s.askAbout(), Href: href, BackLabel: "Volver al issue"}))
+	pg := s.lite(w, r, ref, u, "issues", "Títulos anteriores", vbase.Crumb{Label: "Issues", Href: ref.Base() + "/issues"}, vbase.Crumb{Label: "#" + strconv.Itoa(n), Href: href}, vbase.Crumb{Label: "Títulos anteriores"})
+	s.render(w, r, http.StatusOK, vcuentas.OldTitlesView(vcuentas.OldTitlesVM{Page: pg, Ref: ref, Kind: "issue", Number: n, Current: i.Title, Titles: titles, Arrived: moved.From != nil, Kept: kept, Second: !opened, Pending: pending, Ask: s.askAbout(), Href: href, BackLabel: "Volver al issue"}))
 }
 
-func (s *Server) oldTitleDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) oldTitleDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	who, ok := s.purgerOrFail(w, r, ref, u)
 	if !ok {
@@ -318,7 +300,7 @@ func (s *Server) oldTitleDelete(w http.ResponseWriter, r *http.Request, ref Proj
 // ---------- títulos anteriores de una propuesta ----------
 
 // propTitlesRight es quien pide eliminar títulos de la propuesta n de la URL: responde si no puede.
-func (s *Server) propTitlesRight(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (who conv.Purger, n int, ok bool) {
+func (s *Server) propTitlesRight(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (who conv.Purger, n int, ok bool) {
 	if who, ok = s.purgerOrFail(w, r, ref, u); !ok {
 		return who, 0, false
 	}
@@ -329,7 +311,7 @@ func (s *Server) propTitlesRight(w http.ResponseWriter, r *http.Request, ref Pro
 	return who, n, true
 }
 
-func (s *Server) propTitlesPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) propTitlesPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	who, n, ok := s.propTitlesRight(w, r, ref, u)
 	if !ok {
@@ -375,11 +357,11 @@ func (s *Server) propTitlesPage(w http.ResponseWriter, r *http.Request, ref Proj
 		return
 	}
 	href := list + "/" + strconv.Itoa(n)
-	pg := s.lite(w, r, ref, u, "propuestas", "Títulos anteriores", Crumb{Label: "Propuestas", Href: list}, Crumb{Label: "#" + strconv.Itoa(n), Href: href}, Crumb{Label: "Títulos anteriores"})
-	s.render(w, r, http.StatusOK, oldTitlesView(OldTitlesVM{Page: pg, Ref: ref, Kind: "proposal", Number: n, Current: pr.Title, Titles: titles, Kept: kept, Second: !opened, Pending: pending, Ask: s.askAbout(), Href: href, BackLabel: "Volver a la propuesta", InJig: inJig}))
+	pg := s.lite(w, r, ref, u, "propuestas", "Títulos anteriores", vbase.Crumb{Label: "Propuestas", Href: list}, vbase.Crumb{Label: "#" + strconv.Itoa(n), Href: href}, vbase.Crumb{Label: "Títulos anteriores"})
+	s.render(w, r, http.StatusOK, vcuentas.OldTitlesView(vcuentas.OldTitlesVM{Page: pg, Ref: ref, Kind: "proposal", Number: n, Current: pr.Title, Titles: titles, Kept: kept, Second: !opened, Pending: pending, Ask: s.askAbout(), Href: href, BackLabel: "Volver a la propuesta", InJig: inJig}))
 }
 
-func (s *Server) propTitleDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) propTitleDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	who, n, ok := s.propTitlesRight(w, r, ref, u)
 	if !ok {
@@ -424,10 +406,10 @@ func (s *Server) propTitleDelete(w http.ResponseWriter, r *http.Request, ref Pro
 }
 
 // propTitlesHref es el enlace a los títulos anteriores de pr, si hay uno a la vista y quien mira puede eliminarlo; si no, "".
-func (s *Server) propTitlesHref(ctx context.Context, r *http.Request, ref ProjectRef, u *store.User, number int, entries []conv.Entry) (string, error) {
+func (s *Server) propTitlesHref(ctx context.Context, r *http.Request, ref vbase.ProjectRef, u *store.User, number int, entries []conv.Entry) (string, error) {
 	who, ok := s.purgerOf(ctx, r, ref, u)
 	if !ok || !slices.ContainsFunc(entries, func(e conv.Entry) bool {
-		return e.Event != nil && e.Event.Kind == "renamed" && str(e.Event.Data["from"]) != ""
+		return e.Event != nil && e.Event.Kind == "renamed" && vbase.Str(e.Event.Data["from"]) != ""
 	}) {
 		return "", nil
 	}
@@ -440,36 +422,7 @@ func (s *Server) propTitlesHref(ctx context.Context, r *http.Request, ref Projec
 
 // ---------- lo borrado del proyecto ----------
 
-// TrashRow es un comentario borrado sin eliminar, para la lista (sin su texto).
-type TrashRow struct {
-	conv.TrashItem
-	Where, Href string
-	// Own: es de quien mira, o escribió en él, y está guardado: no puede eliminarlo. No se dice por qué.
-	Own bool
-	// Second: es de otra persona; eliminarlo pide una segunda. Pending: ya está pedido.
-	Second  bool
-	Pending *PendingPurge
-}
-
-// TrashVM es «Ajustes → Borrado».
-type TrashVM struct {
-	ProjectSettingsVM
-	Enabled bool
-	Rows    []TrashRow
-	Bytes   int64
-	Full    bool   // hay más de las que se listan
-	Ask     string // a dónde preguntar por lo que no se puede eliminar (askAbout)
-}
-
-// byHand dice si la fila se puede eliminar aquí: con la eliminación apagada, solo las páginas de la wiki.
-func (vm TrashVM) byHand(r TrashRow) bool { return vm.Enabled || r.SubjectKind == conv.WikiKind }
-
-// canEmpty dice si vaciar la lista eliminaría algo: si no, no se ofrece.
-func (vm TrashVM) canEmpty() bool {
-	return vm.Enabled && slices.ContainsFunc(vm.Rows, func(r TrashRow) bool { return !r.Reported && !r.Own })
-}
-
-func (s *Server) trashPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) trashPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	base, _, ok := s.settingsBase(w, r, ref, u, "borrado", "Texto eliminado")
 	if !ok {
 		return
@@ -483,14 +436,14 @@ func (s *Server) trashPage(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo borrado", err.Error())
 		return
 	}
-	vm := TrashVM{ProjectSettingsVM: base, Enabled: s.conv.PurgeEnabled, Full: len(items) == conv.MaxTrash, Ask: s.askAbout()}
+	vm := vcuentas.TrashVM{ProjectSettingsVM: base, Enabled: s.conv.PurgeEnabled, Full: len(items) == conv.MaxTrash, Ask: s.askAbout()}
 	pending, err := s.pendingPurges(r.Context(), ref, who.UserID, func(t conv.Target) bool { return t.Kind == "comment" })
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo borrado", err.Error())
 		return
 	}
 	for _, it := range items {
-		row := TrashRow{TrashItem: it, Where: it.SubjectKind + " " + it.SubjectKey}
+		row := vcuentas.TrashRow{TrashItem: it, Where: it.SubjectKind + " " + it.SubjectKey}
 		if p, ok := pending[conv.CommentTarget(it.ID)]; ok {
 			row.Pending = &p
 		}
@@ -516,12 +469,12 @@ func (s *Server) trashPage(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		vm.Rows = append(vm.Rows, row)
 		vm.Bytes += it.Bytes
 	}
-	s.render(w, r, http.StatusOK, trashView(vm))
+	s.render(w, r, http.StatusOK, vcuentas.TrashView(vm))
 }
 
 // trashKept marca en row lo que el servidor no le dejaría a user eliminar. Solo se pregunta por lo que puede estar guardado:
 // lo suyo, lo reportado, oculto o borrado por otra persona, y lo que tiene traslados (cuenta lo de toda la cadena).
-func (s *Server) trashKept(ctx context.Context, row *TrashRow, user uuid.UUID) error {
+func (s *Server) trashKept(ctx context.Context, row *vcuentas.TrashRow, user uuid.UUID) error {
 	it := row.TrashItem
 	if !it.Reported && !it.Hidden && it.DeletedBy == it.Author && (it.AuthorID == nil || *it.AuthorID != user) {
 		chain, err := s.conv.Chain(ctx, store.ConvComment{ID: it.ID})
@@ -545,7 +498,7 @@ func (s *Server) trashKept(ctx context.Context, row *TrashRow, user uuid.UUID) e
 }
 
 // trashPurge elimina ya un comentario borrado (campo «id») o todos los listados.
-func (s *Server) trashPurge(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) trashPurge(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	who, ok := s.purgerOrFail(w, r, ref, u)
 	if !ok {

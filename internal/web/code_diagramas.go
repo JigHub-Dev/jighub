@@ -9,6 +9,7 @@ import (
 	"jighub/internal/md"
 	"jighub/internal/ocultos"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Un archivo `.mmd` o `.mermaid` se ve dibujado, por la misma vía que el bloque ```mermaid de un README: sale su texto y la web
@@ -36,15 +37,15 @@ func diagramMarkdown(src []byte) []byte {
 	return b.Bytes()
 }
 
-func (s *Server) visorDiagram(ctx context.Context, vm *FileVM, p store.Project, rel string) bool {
+func (s *Server) visorDiagram(ctx context.Context, vm *vbase.FileVM, p store.Project, rel string) bool {
 	if vm.Source {
 		vm.V.Alt = true
 		return false
 	}
 	if vm.Info.Size > maxDiagramBytes {
-		return vm.fall("El archivo pesa %s: es demasiado grande para dibujarlo. Se muestra el código.", humanSize(vm.Size))
+		return vm.Fall("El archivo pesa %s: es demasiado grande para dibujarlo. Se muestra el código.", vbase.HumanSize(vm.Size))
 	}
-	data, _, err := s.readMemo(ctx, p, vm.Ref.Tx, rel, maxViewBytes, vm.Info.Hash, vm.Info.Size)
+	data, _, err := s.readMemo(ctx, p, vm.Ref.Tx, rel, vbase.MaxViewBytes, vm.Info.Hash, vm.Info.Size)
 	if err != nil {
 		slog.Warn("visor: no se pudo leer el diagrama", "error", err)
 		return false
@@ -54,9 +55,9 @@ func (s *Server) visorDiagram(ctx context.Context, vm *FileVM, p store.Project, 
 	}
 	out, err := md.RenderReadme(diagramMarkdown(data), md.HTMLOptions{Ctx: ctx})
 	if err != nil {
-		return vm.fall("No se pudo preparar el diagrama ahora. Se muestra el código.")
+		return vm.Fall("No se pudo preparar el diagrama ahora. Se muestra el código.")
 	}
-	vm.Kind, vm.BState = KindMarkdown, BlameNone
+	vm.Kind, vm.BState = vbase.KindMarkdown, vbase.BlameNone
 	vm.Rendered, vm.V.Alt = md.CopyButtons(out), true
 	vm.V.Meta = "Diagrama (mermaid)"
 	vm.Ocultos = ocultos.Find(data)

@@ -17,6 +17,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/bitacora"
 	"jighub/internal/deployments"
+	"jighub/internal/mensaje"
 	"jighub/internal/revert"
 	"jighub/internal/store"
 )
@@ -160,7 +161,7 @@ func (s Sources) standingProject(ctx context.Context, agent store.User, p store.
 		if deployments.Undone(reverts, uint64(c.Tx), math.MaxInt64) {
 			continue
 		}
-		out.Changes = append(out.Changes, Change{Tx: uint64(c.Tx), Agent: agent.Handle, Motive: Line(c.Motive), At: c.LandedAt.Time})
+		out.Changes = append(out.Changes, Change{Tx: uint64(c.Tx), Agent: agent.Handle, Motive: Line(mensaje.Titulo(c.Motive)), At: c.LandedAt.Time})
 	}
 	slices.SortFunc(out.Changes, func(a, b Change) int { return cmp.Compare(b.Tx, a.Tx) })
 	if n := len(out.Changes); n > MaxStanding {

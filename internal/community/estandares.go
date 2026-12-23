@@ -120,14 +120,12 @@ func StandardsOf(in StandardInput) []Standard {
 		file("soporte", "Soporte", "Dónde pedir ayuda."),
 	)
 	tpl := Standard{Key: "plantillas-issue", Label: "Plantillas de issue", Help: "Formularios para que un issue llegue con lo necesario. Sin ellas se ofrecen las de fábrica."}
-	for path := range in.Root {
-		if strings.HasPrefix(path, issueTemplateDir) && isIssueTemplateFile(path[len(issueTemplateDir):]) {
-			tpl.Done = true
-			break
-		}
-	}
-	if tpl.Done {
-		tpl.Detail = ".jighub/ISSUE_TEMPLATE"
+	own, hasOwnFolder := issueTemplatesIn(in.Root)
+	switch inherited, _ := issueTemplatesIn(in.ProfileRoot); {
+	case own:
+		tpl.Done, tpl.Detail = true, ".jighub/ISSUE_TEMPLATE"
+	case inherited && !hasOwnFolder:
+		tpl.Done, tpl.Inherited, tpl.Detail, tpl.InheritedPath = true, true, "heredado de "+in.ProfileName, ".jighub/ISSUE_TEMPLATE"
 	}
 	prop := Standard{Key: "plantilla-propuesta", Label: "Plantilla de propuesta", Help: "El texto con que arranca la descripción de una propuesta nueva."}
 	for _, n := range ProposalTemplateNames {
@@ -187,6 +185,20 @@ func licenseDetail(spdx, path string) string {
 		return "licencia propia o con cambios"
 	}
 	return spdx
+}
+
+// issueTemplatesIn dice si la raíz trae plantillas de issue y si trae la carpeta: con cualquier archivo en ella (también
+// solo config.yml) no se hereda la del proyecto `perfil`.
+func issueTemplatesIn(root map[string]string) (templates, folder bool) {
+	for path := range root {
+		name, ok := strings.CutPrefix(path, issueTemplateDir)
+		if !ok || strings.Contains(name, "/") {
+			continue
+		}
+		folder = folder || strings.HasSuffix(name, ".md") || strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".yaml")
+		templates = templates || isIssueTemplateFile(name)
+	}
+	return templates, folder
 }
 
 // isIssueTemplateFile dice si un archivo de .jighub/ISSUE_TEMPLATE/ es una plantilla (md, yml o yaml) y no el config.yml.

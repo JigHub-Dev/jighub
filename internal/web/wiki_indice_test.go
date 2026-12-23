@@ -1,11 +1,14 @@
 package web
 
-import "testing"
+import (
+	"jighub/internal/web/vistas/vtrabajo"
+	"testing"
+)
 
 func TestIndiceDeUnaPaginaDeLaWiki(t *testing.T) {
 	doc := `<h2 id="wiki-uno">Uno</h2><p>a</p><h3 class="x" id="wiki-dos"><code>a &amp; b</code></h3><h2 id="wiki-tres">Tres</h2>`
 	got := wikiIndexOf(doc)
-	want := []wikiHeading{{ID: "wiki-uno", Text: "Uno"}, {ID: "wiki-dos", Text: "a & b", Sub: true}, {ID: "wiki-tres", Text: "Tres"}}
+	want := []vtrabajo.WikiHeading{{ID: "wiki-uno", Text: "Uno"}, {ID: "wiki-dos", Text: "a & b", Sub: true}, {ID: "wiki-tres", Text: "Tres"}}
 	if len(got) != len(want) {
 		t.Fatalf("índice: %+v", got)
 	}

@@ -1,0 +1,193 @@
+package vrevision
+
+import (
+	"jighub/internal/web/ui"
+	"strconv"
+	"strings"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// Tareas en runners (docs/diseno/TAREAS-EN-RUNNERS.md): la pestaña «Tareas».
+
+const tareasSinEjecutar = "Todavía no se ejecuta nada: el jig de esta instalación no sabe correr tareas. Puedes declararlas en jig.toml y aparecerán aquí cuando se actualice."
+
+templ TareasPagina(vm TareasVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Tareas</h1>
+					<p>Órdenes que declara jig.toml y que corren en las máquinas del proyecto, nunca en el servidor.</p>
+				</div>
+				if vm.CanAdmin {
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Secretos y máquinas", Icon: "key-round", Href: vm.Ref.Base() + "/tareas/secretos"})
+				}
+			</header>
+			if vm.NoSupport {
+				@ui.Flash("aviso", tareasSinEjecutar)
+			} else if vm.Problem != "" {
+				@ui.Flash("aviso", vm.Problem)
+			} else if len(vm.Rows) == 0 {
+				@ui.EmptyState("Este proyecto no declara tareas", "Añade una tabla [tasks.nombre] a jig.toml. La ayuda de Tareas trae un ejemplo.",
+					ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver la ayuda", Href: "/ayuda/tareas"}))
+			} else {
+				<p class="mut">
+					{ "Como están en la punta del tronco, @" + strconv.FormatUint(vm.Tx, 10) + ". " }
+					<a href="/ayuda/tareas">Cómo se declaran</a>
+					if vm.Member {
+						{ " · " }
+						<a href={ templ.SafeURL(vm.Ref.Base() + "/tareas/ejecuciones") }>Todas las ejecuciones</a>
+					}
+				</p>
+				for _, row := range vm.Rows {
+					@tareaFicha(vm, row)
+				}
+			}
+		</div>
+	}
+}
+
+templ tareaFicha(vm TareasVM, row TareaRow) {
+	<section class="seccion imp" aria-labelledby={ "tarea-" + row.Def.Name }>
+		<h2 id={ "tarea-" + row.Def.Name }>{ row.Def.Name }</h2>
+		if row.Def.Problem != "" {
+			@ui.Flash("aviso", "No se puede ejecutar: "+row.Def.Problem+".")
+		}
+		if row.Def.DeployWarning() != "" {
+			@ui.Flash("aviso", row.Def.DeployWarning())
+		}
+		if row.Def.Run != "" {
+			<pre tabindex="0" role="region" aria-label={ "Orden de " + row.Def.Name }><code>{ row.Def.Run }</code></pre>
+		}
+		<dl class="datos">
+			<div><dt>Cuándo corre</dt><dd>{ row.When }</dd></div>
+			if len(row.Def.RunsOn) > 0 {
+				<div><dt>Máquinas</dt><dd>{ strings.Join(row.Def.RunsOn, ", ") }</dd></div>
+			}
+			<div><dt>Tiempo máximo</dt><dd>{ strconv.Itoa(row.Def.TimeoutS) + " s" }</dd></div>
+			if len(row.Def.Files) > 0 {
+				<div><dt>Archivos que guarda</dt><dd class="mono">{ strings.Join(row.Def.Files, ", ") }</dd></div>
+			}
+			if row.Def.Environment != "" {
+				<div><dt>Despliega en</dt><dd class="mono">{ row.Def.Environment }</dd></div>
+			}
+			if len(row.Def.Needs) > 0 {
+				<div><dt>Antes tiene que salir bien</dt><dd class="mono">{ strings.Join(row.Def.Needs, ", ") }</dd></div>
+			}
+			if row.Def.Group() != "" {
+				<div><dt>Una a la vez</dt><dd>{ groupText(row.Def) }</dd></div>
+			}
+			if row.Def.HasSecrets() {
+				<div><dt>Secretos</dt><dd class="mono">{ strings.Join(row.Def.Secrets, ", ") }</dd></div>
+			}
+			if row.Last != nil {
+				<div>
+					<dt>Última ejecución</dt>
+					<dd>
+						<a href={ templ.SafeURL(row.Last.URL) }>{ row.Last.Label }</a>
+						{ " en @" + strconv.FormatUint(row.Last.Tx, 10) + ", " }
+						@ui.TimeEl(row.Last.At)
+					</dd>
+				</div>
+			}
+		</dl>
+		if vm.Member {
+			<p><a href={ templ.SafeURL(vm.Ref.Base() + "/tareas/ejecuciones?tarea=" + row.Def.Name) }>{ "Ejecuciones de " + row.Def.Name }</a></p>
+		}
+		if row.Badge != "" {
+			<div class="insignia-md">
+				<p class="insignia-vista">
+					<img src={ vm.Ref.Base() + "/insignia/tarea/" + row.Def.Name + ".svg" } alt={ "Insignia de " + row.Def.Name } height="20"/>
+				</p>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Copiar el Markdown de la insignia", Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar": row.Badge, "data-copiado": "Markdown copiado"}})
+			</div>
+		}
+		@tareaAceptacion(vm, row)
+		if row.CanRun {
+			@tareaEjecutar(vm, row)
+		}
+	</section>
+}
+
+templ tareaAceptacion(vm TareasVM, row TareaRow) {
+	switch row.Accept {
+		case AcceptCurrent:
+			<p class="mut">
+				if row.Accepted.By != "" {
+					{ "La aceptó " + row.Accepted.By + " " }
+				} else {
+					{ "Aceptada " }
+				}
+				@ui.TimeEl(row.Accepted.At)
+				{ ". Si cambia la orden, los secretos, cuándo corre, las máquinas o los parámetros, se vuelve a pedir." }
+			</p>
+			if gatedTask(row) {
+				<p class="mut">{ watchText(row.Def) }</p>
+			} else {
+				<p class="mut">{ acceptScripts }</p>
+			}
+			if vm.CanAdmin {
+				<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/tareas/retirar") }>
+					<input type="hidden" name="tarea" value={ row.Def.Name }/>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Retirar la aceptación", Type: "submit"})
+				</form>
+			}
+		case AcceptNone, AcceptChanged, AcceptStale:
+			if row.Hold.Waiting() {
+				@ui.Flash("aviso", "Espera aprobación. "+row.Hold.Why)
+				if len(row.Hold.Changed) > 0 {
+					<p class="mut">
+						{ "Cambió desde lo aprobado: " }
+						<span class="mono">{ strings.Join(row.Hold.Changed, ", ") }</span>
+						{ ". " }
+						<a href={ templ.SafeURL(holdDiff(vm, row)) }>Ver los cambios</a>
+					</p>
+				}
+			}
+			if row.Accept == AcceptStale {
+				<p class="mut">No corre hasta que una persona que administra apruebe el código de ahora.</p>
+			} else if row.Accept == AcceptChanged {
+				@ui.Flash("aviso", "La tarea cambió desde que se aceptó. "+acceptMissing(row.Def))
+			} else {
+				<p class="mut">{ acceptMissing(row.Def) }</p>
+			}
+			if vm.CanAdmin && row.Def.Problem == "" {
+				<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/tareas/aceptar") }>
+					<input type="hidden" name="tarea" value={ row.Def.Name }/>
+					<input type="hidden" name="huella" value={ row.Fingerprint }/>
+					<input type="hidden" name="tx" value={ strconv.FormatUint(vm.Tx, 10) }/>
+					<p class="mut">{ acceptGrants(row.Def) }</p>
+					if gatedTask(row) {
+						<p class="mut">{ "Apruebas el código de @" + strconv.FormatUint(vm.Tx, 10) + ". " + watchText(row.Def) }</p>
+					} else {
+						<p class="mut">{ acceptScripts }</p>
+					}
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aceptar esta definición", Icon: "shield-check", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Las tareas de esta definición podrán ejecutarse en tus máquinas. ¿Aceptarla?"}})
+				</form>
+			}
+	}
+}
+
+// El formulario de ejecutar lo atiende ejecuciones.go.
+templ tareaEjecutar(vm TareasVM, row TareaRow) {
+	<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/tareas/ejecutar") }>
+		<input type="hidden" name="task" value={ row.Def.Name }/>
+		<input type="hidden" name="tx" value={ strconv.FormatUint(vm.Tx, 10) }/>
+		for _, p := range row.Def.Params {
+			if len(p.Options) > 0 {
+				@ui.Field(ui.FieldProps{ID: "p-" + row.Def.Name + "-" + p.Name, Label: p.Name}) {
+					<select class="entrada" id={ "p-" + row.Def.Name + "-" + p.Name } name={ "param." + p.Name }>
+						for _, o := range p.Options {
+							<option value={ o } selected?={ o == p.Default }>{ o }</option>
+						}
+					</select>
+				}
+			} else {
+				@ui.TextInput(ui.FieldProps{ID: "p-" + row.Def.Name + "-" + p.Name, Name: "param." + p.Name, Label: p.Name, Value: p.Default})
+			}
+		}
+		<div class="form-acciones">
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Ejecutar " + row.Def.Name, Type: "submit"})
+		</div>
+	</form>
+}

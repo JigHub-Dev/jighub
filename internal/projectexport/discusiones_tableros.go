@@ -4,8 +4,10 @@ package projectexport
 // tarjetas de este proyecto, y solo de los tableros que quien exporta puede ver.
 
 import (
+	"archive/zip"
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strconv"
 	"time"
@@ -131,11 +133,15 @@ func (w *writing) discussions(ctx context.Context) error {
 			if err := w.b.json(dir+"/discusion.json", doc); err != nil {
 				return err
 			}
+			w.talk = w.talk[:0]
 			n, err := w.comments(ctx, q, dir, "discussion", key)
 			if err != nil {
 				return err
 			}
 			hidden += n
+			if err := w.discussionFiles(ctx, q); err != nil {
+				return err
+			}
 			w.idx.Discussions = append(w.idx.Discussions, indexEntry{Name: "#" + key, Title: r.Title, Path: dir + "/"})
 		}
 		if len(rows) < discussionsPage {
@@ -143,6 +149,9 @@ func (w *writing) discussions(ctx context.Context) error {
 		}
 	}
 done:
+	if w.talkLeft > 0 {
+		w.note("Imágenes y archivos de discusiones que no van porque entre todos pasan de %d MiB: %d.", w.max.DiscussionFilesBytes>>20, w.talkLeft)
+	}
 	left, err := q.CountHiddenDiscussions(ctx, w.p.ID)
 	if err != nil {
 		return err
@@ -152,6 +161,54 @@ done:
 	}
 	if hidden > 0 {
 		w.note("Comentarios de discusiones ocultos por moderación, que van sin texto: %d.", hidden)
+	}
+	return nil
+}
+
+type talkText struct {
+	comment uuid.UUID
+	body    string
+}
+
+var talkRef = regexp.MustCompile(`-/(imagen|archivo)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
+
+// discussionFiles copia en `discusiones/-/` lo que enlazan los textos recién escritos, en la misma ruta relativa que usan.
+// Solo lo que publicó ese mismo comentario: un texto que nombra algo de otro sitio no lo saca. Lo oculto y lo borrado van
+// sin texto, así que tampoco sus archivos.
+func (w *writing) discussionFiles(ctx context.Context, q *store.Queries) error {
+	for _, t := range w.talk {
+		for _, m := range talkRef.FindAllStringSubmatch(t.body, -1) {
+			id, err := uuid.Parse(m[2])
+			if err != nil {
+				continue
+			}
+			f, err := q.GetIssueImage(ctx, store.GetIssueImageParams{ProjectID: w.p.ID, ID: id})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			path := "discusiones/-/" + m[1] + "/" + m[2]
+			if f.CommentID == nil || *f.CommentID != t.comment || w.b.used[path] {
+				continue
+			}
+			if w.talkBytes+int64(len(f.Data)) > w.max.DiscussionFilesBytes {
+				w.talkLeft++
+				continue
+			}
+			out, _, ok, err := w.b.create(path, zip.Store, false)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+			if _, err := out.Write(f.Data); err != nil {
+				return err
+			}
+			w.talkBytes += int64(len(f.Data))
+		}
 	}
 	return nil
 }

@@ -119,6 +119,14 @@ fn main() -> ExitCode {
             limit.soft, limit.before
         );
     }
+    let grace =
+        match jig_server::load_shutdown_grace(&ajustes.home, ajustes.net_config.as_deref()) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("jighubd: {e}");
+                return ExitCode::from(1);
+            }
+        };
     eprintln!("jighubd: solo aloja ({MARCA})");
     let server = match abrir(&ajustes) {
         Ok(s) => s,
@@ -134,15 +142,10 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    // Un socket fuera del hogar no se queda en `/tmp` al parar el servicio.
     let socket = server.socket_path();
-    if jig_fs::is_short_socket(&socket)
-        && let Err(e) = jig_fs::remove_on_termination(&socket)
-    {
-        eprintln!(
-            "jighubd: el socket {} no se borrará al parar: {e}",
-            socket.display()
-        );
+    // `SIGTERM` deja acabar lo que se está sirviendo; el socket se borra al salir.
+    if let Err(e) = server.drain_on_termination(grace) {
+        eprintln!("jighubd: no habrá parada ordenada: {e}");
     }
     eprintln!("jighubd: escuchando en {}", socket.display());
     match servir_red(&server, &ajustes.home, ajustes.net_config.as_deref()) {

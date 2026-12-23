@@ -25,6 +25,7 @@ type Query struct {
 	Review     string   // sin-revisar (solo comentó la autora) | comentada | cambios-pedidos | aprobada (de la versión actual)
 	Stale      bool     // la comprobación «aplica» falla: necesita ponerse al día
 	Waiting    bool     // abierta con la unión pedida: se une sola cuando pase la verificación
+	Blocked    bool     // is:bloqueada
 	Labels     []string // todas deben estar puestas
 	NotLabels  []string // ninguna puede estarlo (`-etiqueta:`)
 	Reviewer   string   // revisor:<nombre>: se le pidió revisar y no ha comentado desde entonces
@@ -143,6 +144,8 @@ func (q *Query) applyIs(v string) bool {
 		q.State, q.Stale = StateOpen, true
 	case "waiting", "auto-merge", "esperando", "unir-cuando-pase":
 		q.State, q.Waiting = StateOpen, true
+	case "blocked", "bloqueada", "bloqueadas": // depende de otra, o va encima de una, que no ha entrado
+		q.State, q.Blocked = StateOpen, true
 	case "agent", "agente":
 		q.AuthorKind = "agent"
 	case "person", "persona", "humano":
@@ -173,6 +176,9 @@ func (q Query) String() string {
 	}
 	if q.Waiting {
 		p = append(p, "is:esperando")
+	}
+	if q.Blocked {
+		p = append(p, "is:bloqueada")
 	}
 	switch q.Review {
 	case "sin-revisar":
@@ -283,7 +289,7 @@ func (s *Service) params(ctx context.Context, p store.Project, q Query) (store.S
 	}
 	pr := store.SearchProposalsParams{
 		ProjectID: p.ID, State: q.State, Draft: q.Draft, Author: self(q.Author), Reviewer: self(q.Reviewer), Assignee: self(q.Assignee), ReviewedBy: self(q.ReviewedBy), Commenter: self(q.Commenter), Involves: self(q.Involves),
-		NotLabelIds: []uuid.UUID{}, AuthorKind: q.AuthorKind, Review: q.Review, Stale: q.Stale, Waiting: q.Waiting,
+		NotLabelIds: []uuid.UUID{}, AuthorKind: q.AuthorKind, Review: q.Review, Stale: q.Stale, Waiting: q.Waiting, Blocked: q.Blocked,
 		NoLabel: q.NoLabel, Milestone: q.Milestone, NoMilestone: q.NoHito, Path: q.Path, Text: q.Text, Sort: q.Sort, LabelIds: []uuid.UUID{}, MaxRows: int32(per),
 	}
 	if pr.Involves != "" { // sin cuenta con ese nombre (un agente) quedan la autoría, los comentarios y las menciones por nombre

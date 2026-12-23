@@ -1,0 +1,517 @@
+package vcuentas
+
+import (
+	"strconv"
+
+	"jighub/internal/oauthsrv"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// ---------- piezas ----------
+
+templ appScopeList(scopes []ScopeWhy) {
+	<ul class="consent-permisos" role="list">
+		for _, sc := range scopes {
+			<li>
+				<div>
+					<span>{ sc.Label }</span>
+					if sc.Why != "" {
+						<small class="app-motivo">Para qué, según la aplicación: { sc.Why }</small>
+					}
+				</div>
+				if sc.Risk {
+					@ui.PillIcon("aviso", "triangle-alert", "Cambia cosas")
+				}
+			</li>
+		}
+	</ul>
+}
+
+templ appShots(clientID string, shots []oauthsrv.Shot) {
+	<ul class="app-capturas" role="list">
+		for _, x := range shots {
+			<li>
+				<img src={ "/aplicaciones/" + clientID + "/capturas/" + x.ID.String() + "?v=" + x.Version } alt={ x.Alt } loading="lazy"/>
+			</li>
+		}
+	</ul>
+}
+
+// appLink es un enlace que escribió quien hizo la aplicación.
+templ appLink(label, href string) {
+	if href != "" {
+		<a href={ templ.SafeURL(href) } rel="nofollow noopener noreferrer ugc">{ label }</a>
+	}
+}
+
+// ---------- directorio ----------
+
+templ AppsDirectoryPage(vm DirectoryVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Aplicaciones</h1>
+					<p>Programas que funcionan con jighub y que quien administra esta instalación revisó.</p>
+				</div>
+			</header>
+			<form class="app-filtros" method="get" action="/aplicaciones" role="search">
+				<label class="sr" for="app-q">Buscar aplicaciones</label>
+				<input class="entrada" id="app-q" type="search" name="q" value={ vm.Query } maxlength="80" placeholder="Buscar"/>
+				<label class="sr" for="app-cat">Categoría</label>
+				<select class="entrada" id="app-cat" name="categoria">
+					<option value="">Todas las categorías</option>
+					for _, c := range vm.Categories {
+						<option value={ c.Key } selected?={ c.Key == vm.Category }>{ c.Label }</option>
+					}
+				</select>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Buscar", Type: "submit"})
+			</form>
+			if len(vm.Rows) == 0 {
+				if vm.Query != "" || vm.Category != "" {
+					@ui.EmptyState("Nada coincide", "Prueba con otra palabra o quita la categoría.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver todas", Href: "/aplicaciones"}))
+				} else {
+					@ui.EmptyState("Todavía no hay aplicaciones publicadas", "Las que se revisen y publiquen saldrán aquí. Para presentar la tuya, créala en Ajustes de la cuenta, Desarrollador.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Cómo publicar una", Href: "/ayuda/aplicaciones"}))
+				}
+			} else {
+				<ul class="filas app-lista" role="list">
+					for _, a := range vm.Rows {
+						<li class="fila">
+							<div class="fila-id">
+								@appLogo(a.Name, a.ClientID, a.HasLogo, false)
+								<div>
+									<b><a href={ templ.SafeURL("/aplicaciones/" + a.ClientID) }>{ a.Name }</a></b>
+									<small>{ a.Summary }</small>
+									if a.Owner != "" {
+										<small>{ a.Owner }</small>
+									}
+								</div>
+							</div>
+							<div class="fila-datos"><span>{ a.Category }</span></div>
+						</li>
+					}
+				</ul>
+				<p class="form-acciones">
+					if vm.Prev != "" {
+						<a href={ templ.SafeURL(vm.Prev) }>Anteriores</a>
+					}
+					if vm.Next != "" {
+						<a href={ templ.SafeURL(vm.Next) }>Siguientes</a>
+					}
+				</p>
+			}
+		</div>
+	}
+}
+
+// ---------- ficha ----------
+
+templ AppCardPage(vm AppCardVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha app-ficha">
+			<header class="consent-cab">
+				@appLogo(vm.Card.Name, vm.Card.ClientID, vm.Card.HasLogo, true)
+				<div>
+					<h1>{ vm.Card.Name }</h1>
+					<p>{ vm.Card.Summary }</p>
+					<p>
+						{ vm.Line.Owner } · { vm.Line.Category }
+					</p>
+					if vm.Line.Third {
+						<p>
+							@ui.PillIcon("aviso", "triangle-alert", "No es de jighub")
+						</p>
+					}
+				</div>
+			</header>
+			<p class="form-acciones app-enlaces">
+				if vm.Page.User != nil {
+					@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Instalar", Href: "/aplicaciones/" + vm.Card.ClientID + "/instalar"})
+				} else {
+					<a href="/entrar">Entra para instalarla</a>
+				}
+				@appLink("Abrir la aplicación", vm.Card.HomepageURL)
+				@appLink("Ayuda", vm.Card.HelpURL)
+				@appLink("Privacidad", vm.Card.PrivacyURL)
+			</p>
+			<section class="seccion" aria-labelledby="ficha-que-t">
+				<h2 id="ficha-que-t">Qué hace</h2>
+				for _, p := range paragraphs(vm.Card.Details) {
+					<p>{ p }</p>
+				}
+			</section>
+			if len(vm.Card.Shots) > 0 {
+				<section class="seccion" aria-labelledby="ficha-capturas-t">
+					<h2 id="ficha-capturas-t">Capturas</h2>
+					@appShots(vm.Card.ClientID, vm.Card.Shots)
+				</section>
+			}
+			<section class="seccion" aria-labelledby="ficha-permisos-t">
+				<h2 id="ficha-permisos-t">Lo que puede pedir</h2>
+				@appScopeList(vm.Scopes)
+				<p class="mut">Actúa en tu nombre y nunca puede más que tú. Los motivos los escribe quien hizo la aplicación.</p>
+			</section>
+			if len(vm.Blocked) > 0 {
+				<section class="seccion" aria-labelledby="ficha-pedir-t">
+					<h2 id="ficha-pedir-t">Pedir que la aprueben</h2>
+					<p class="mut">En estas organizaciones una dueña decide si se puede usar.</p>
+					<ul class="filas" role="list">
+						for _, o := range vm.Blocked {
+							<li class="fila">
+								<div class="fila-id"><b>{ o.Name }</b></div>
+								<div class="fila-acciones">
+									if vm.Requested[o.ID] {
+										<span class="mut">Ya la pediste</span>
+									} else {
+										<form method="post" action={ templ.SafeURL("/aplicaciones/" + vm.Card.ClientID + "/pedir") } hx-boost="false">
+											<input type="hidden" name="organizacion" value={ o.ID.String() }/>
+											@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Pedir aprobación", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Pedir aprobación a " + o.Name}})
+										</form>
+									}
+								</div>
+							</li>
+						}
+					</ul>
+				</section>
+			}
+			@vbase.ReportLink("/oauth/apps/" + vm.Card.ClientID)
+		</div>
+	}
+}
+
+// ---------- instalar ----------
+
+templ AppInstallPage(vm InstallVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha consentimiento">
+			<header class="consent-cab">
+				@appLogo(vm.Card.Name, vm.Card.ClientID, vm.Card.HasLogo, true)
+				<div>
+					<h1>Instalar «{ vm.Card.Name }»</h1>
+					<p>{ vm.Line.Owner }</p>
+				</div>
+			</header>
+			if vm.Err != "" {
+				@ui.Flash("peligro", vm.Err)
+			}
+			if len(vm.Orgs) > 0 {
+				<nav class="app-destinos" aria-label="Dónde instalar">
+					<a href={ templ.SafeURL("/aplicaciones/" + vm.Card.ClientID + "/instalar") } 
+						if vm.Org == nil {
+							aria-current="page"
+						}
+					>En mi cuenta</a>
+					for _, o := range vm.Orgs {
+						<a href={ templ.SafeURL("/aplicaciones/" + vm.Card.ClientID + "/instalar?org=" + o.Slug) } 
+							if vm.Org != nil && vm.Org.ID == o.ID {
+								aria-current="page"
+							}
+						>{ o.Name }</a>
+					}
+				</nav>
+			}
+			<section class="seccion" aria-labelledby="inst-permisos-t">
+				<h2 id="inst-permisos-t">Lo que podrá hacer</h2>
+				@appScopeList(vm.Scopes)
+				if vm.Org != nil {
+					<p class="mut">Instalarla no le da acceso a nadie: pone el máximo. Cada miembro la autoriza con su cuenta, y en { vm.Org.Name } nunca podrá más que esto ni más que esa persona.</p>
+				} else {
+					<p class="mut">Instalarla no le da acceso: pone el máximo. Luego la autorizas desde la propia aplicación.</p>
+				}
+			</section>
+			<form class="form" method="post" action={ templ.SafeURL("/aplicaciones/" + vm.Card.ClientID + "/instalar") } hx-boost="false" novalidate>
+				if vm.Org != nil {
+					<input type="hidden" name="org" value={ vm.Org.Slug }/>
+				}
+				<input type="hidden" name="revision" value={ strconv.Itoa(vm.Card.Revision) }/>
+				<fieldset class="opciones">
+					<legend>En qué proyectos</legend>
+					<label class="opcion">
+						<input type="radio" name="alcance" value="todos" checked?={ !vm.Some }/>
+						<span>
+							if vm.Org != nil {
+								Todos los de la organización
+							} else {
+								Todos a los que tengo acceso
+							}
+							<small>También los que se creen después.</small>
+						</span>
+					</label>
+					<label class="opcion">
+						<input type="radio" name="alcance" value="algunos" checked?={ vm.Some }/>
+						<span>Solo los que marque</span>
+					</label>
+				</fieldset>
+				if len(vm.Projects) > 0 {
+					<fieldset class="opciones consent-lista">
+						<legend>Proyectos</legend>
+						<div class="opciones-lista">
+							for _, p := range vm.Projects {
+								<label class="opcion">
+									<input type="checkbox" name="proyecto" value={ p.ID.String() } checked?={ p.Checked }/>
+									<span class="mono">{ p.Label }</span>
+								</label>
+							}
+						</div>
+					</fieldset>
+				}
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Instalar " + vm.Card.Name, Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Cancelar", Href: "/aplicaciones/" + vm.Card.ClientID})
+				</div>
+			</form>
+		</div>
+	}
+}
+
+// ---------- lo instalado ----------
+
+templ installedList(rows []InstalledRow, action string, org bool) {
+	<ul class="filas" role="list">
+		for _, a := range rows {
+			<li class="fila">
+				<div class="fila-id">
+					@appLogo(a.Name, a.ClientID, a.HasLogo, false)
+					<div>
+						<b>{ a.Name }</b>
+						if a.Withdrawn {
+							@ui.PillIcon("peligro", "ban", "Retirada de la instalación")
+						} else if a.Removed {
+							@ui.PillIcon("neutro", "ban", "Quitada")
+						} else if org && !a.Active {
+							@ui.PillIcon("neutro", "users", "Autorizada por miembros")
+						}
+						<small>
+							for i, sc := range a.Scopes {
+								if i > 0 {
+									{ " · " }
+								}
+								{ sc.Label }
+							}
+						</small>
+						if a.Active {
+							<small>{ a.Reach }</small>
+						}
+					</div>
+				</div>
+				<div class="fila-datos">
+					if org {
+						<span>{ vbase.Plural(a.Members, "miembro la usa", "miembros la usan") }</span>
+					}
+					<span>
+						if a.LastUsed.IsZero() {
+							Sin usar
+						} else {
+							Usada
+							@ui.TimeEl(a.LastUsed)
+						}
+					</span>
+				</div>
+				<div class="fila-acciones">
+					if !a.Removed {
+						<form method="post" action={ templ.SafeURL(action + "/" + a.AppID.String() + "/quitar") }>
+							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Quitar " + a.Name, "hx-confirm": "¿Quitar «" + a.Name + "»? Deja de tener acceso al instante."}})
+						</form>
+					} else {
+						<span class="mut">Para volver a permitirla, apruébala con su identificador: <code class="mono">{ a.ClientID }</code></span>
+					}
+				</div>
+			</li>
+		}
+	</ul>
+}
+
+// ---------- la ficha de quien la hizo ----------
+
+templ ListingPage(vm ListingVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ficha de { vm.App.Name }</h1>
+					<p>Lo que se ve en el directorio de aplicaciones.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver a la aplicación", Href: vm.Base, Icon: "arrow-left"})
+				</div>
+			</header>
+			if vm.Card.Withdrawn != "" {
+				@ui.Flash("peligro", "La administración retiró esta aplicación: "+vm.Card.Withdrawn)
+			} else if vm.Card.Status == oauthsrv.ListingApproved {
+				@ui.Flash("ok", "Publicada en el directorio.")
+			} else if vm.Card.Status == oauthsrv.ListingPending {
+				@ui.Flash("info", "Esperando que la apruebe quien administra la instalación. Mientras tanto no se ve en el directorio.")
+			} else if vm.Card.Status == oauthsrv.ListingRejected {
+				@ui.Flash("aviso", "No se aprobó: "+vm.Card.ReviewNote)
+			} else {
+				@ui.Flash("info", "Borrador: solo la ves tú.")
+			}
+			if vm.Err != "" {
+				@ui.Flash("peligro", vm.Err)
+			}
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/ficha") } hx-boost="false" novalidate>
+				@ui.TextInput(ui.FieldProps{ID: "f-resumen", Name: "resumen", Label: "Qué hace, en una frase", Value: vm.Card.Summary, Required: true, Hint: "Entre 10 y 140 caracteres."})
+				@ui.TextArea(ui.FieldProps{ID: "f-explicacion", Name: "explicacion", Label: "Explicación", Value: vm.Card.Details, Required: true, Rows: 8, Hint: "Texto corriente; una línea en blanco separa párrafos."})
+				@ui.Field(ui.FieldProps{ID: "f-categoria", Label: "Categoría"}) {
+					<select class="entrada" id="f-categoria" name="categoria">
+						for _, c := range vm.Categories {
+							<option value={ c.Key } selected?={ c.Key == vm.Card.Category }>{ c.Label }</option>
+						}
+					</select>
+				}
+				@ui.TextInput(ui.FieldProps{ID: "f-ayuda", Name: "ayuda", Label: "Enlace de ayuda", Type: "url", Value: vm.Card.HelpURL, Required: true, Placeholder: "https://…"})
+				@ui.TextInput(ui.FieldProps{ID: "f-privacidad", Name: "privacidad", Label: "Enlace de privacidad", Type: "url", Value: vm.Card.PrivacyURL, Required: true, Placeholder: "https://…", Hint: "Qué hace la aplicación con los datos que lee."})
+				for _, sc := range vm.Scopes {
+					@ui.TextInput(ui.FieldProps{ID: "f-motivo-" + sc.Scope, Name: "motivo-" + sc.Scope, Label: "Por qué pide: " + sc.Label, Value: sc.Why, Required: true})
+				}
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar ficha", Type: "submit"})
+				</div>
+			</form>
+			<section class="seccion" aria-labelledby="f-capturas-t">
+				<h2 id="f-capturas-t">Capturas</h2>
+				<p class="mut">Hasta { strconv.Itoa(oauthsrv.MaxShots) }, en JPG, PNG, WebP o GIF de hasta 4 MB. Cuidado con lo que se vea en ellas: serán públicas.</p>
+				<ul class="app-capturas" role="list">
+					for _, x := range vm.Card.Shots {
+						<li>
+							<img src={ "/aplicaciones/" + vm.App.ClientID + "/capturas/" + x.ID.String() + "?v=" + x.Version } alt={ x.Alt } loading="lazy"/>
+							<form method="post" action={ templ.SafeURL(vm.Base + "/capturas/" + x.ID.String() + "/borrar") } hx-boost="false">
+								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Borrar captura", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Borrar la captura: " + x.Alt}})
+							</form>
+						</li>
+					}
+				</ul>
+				if len(vm.Card.Shots) < oauthsrv.MaxShots {
+					<form class="form form-ancho" method="post" enctype="multipart/form-data" action={ templ.SafeURL(vm.Base + "/capturas") } hx-boost="false">
+						@ui.Field(ui.FieldProps{ID: "f-captura", Label: "Imagen"}) {
+							<input class="entrada" type="file" id="f-captura" name="captura" accept="image/png,image/jpeg,image/webp,image/gif"/>
+						}
+						@ui.TextInput(ui.FieldProps{ID: "f-texto", Name: "texto", Label: "Qué se ve", Required: true})
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Subir captura", Type: "submit"})
+						</div>
+					</form>
+				}
+			</section>
+			<section class="seccion" aria-labelledby="f-publicar-t">
+				<h2 id="f-publicar-t">Publicación</h2>
+				<p class="mut">Cambiar la ficha, el nombre, el logo, las direcciones o los permisos saca la aplicación del directorio hasta que la aprueben otra vez.</p>
+				if vm.Card.Status == oauthsrv.ListingDraft || vm.Card.Status == oauthsrv.ListingRejected {
+					<form method="post" action={ templ.SafeURL(vm.Base + "/ficha/enviar") } hx-boost="false">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Pedir que se publique", Type: "submit"})
+					</form>
+				} else {
+					<form method="post" action={ templ.SafeURL(vm.Base + "/ficha/retirar") } hx-boost="false">
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Sacar del directorio", Type: "submit"})
+					</form>
+				}
+			</section>
+		</div>
+	}
+}
+
+// ---------- administración ----------
+
+templ AdminAppsPage(vm AdminAppsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-ancha admin">
+			@vbase.AdminHeader("aplicaciones", "Aplicaciones", "Fichas que esperan visto bueno y aplicaciones retiradas de la instalación.")
+			<section class="seccion" aria-labelledby="ap-cola-t">
+				<h2 id="ap-cola-t">Por revisar</h2>
+				if len(vm.Queue) == 0 {
+					<p class="mut">No hay fichas esperando.</p>
+				}
+				for _, it := range vm.Queue {
+					<article class="app-revision app-ficha">
+						<header class="consent-cab">
+							@appLogo(it.Card.Name, it.Card.ClientID, it.Card.HasLogo, true)
+							<div>
+								<h3>{ it.Card.Name }</h3>
+								<p>{ it.Card.Summary }</p>
+								<p>{ it.Owner } · { oauthsrv.CategoryLabel(it.Card.Category) } · <span class="mono">{ it.Card.ClientID }</span></p>
+							</div>
+						</header>
+						if it.Card.Description != "" {
+							<p>{ it.Card.Description }</p>
+						}
+						for _, p := range paragraphs(it.Card.Details) {
+							<p>{ p }</p>
+						}
+						if len(it.Card.Shots) > 0 {
+							@appShots(it.Card.ClientID, it.Card.Shots)
+						}
+						<h4>Permisos</h4>
+						@appScopeList(it.Scopes)
+						<dl class="oauth-datos">
+							<dt>Página</dt>
+							<dd>
+								@appLink(it.Card.HomepageURL, it.Card.HomepageURL)
+							</dd>
+							<dt>Ayuda</dt>
+							<dd>
+								@appLink(it.Card.HelpURL, it.Card.HelpURL)
+							</dd>
+							<dt>Privacidad</dt>
+							<dd>
+								@appLink(it.Card.PrivacyURL, it.Card.PrivacyURL)
+							</dd>
+							<dt>Direcciones de retorno</dt>
+							<dd>
+								for _, u := range it.Card.Redirects {
+									<div class="mono">{ u }</div>
+								}
+							</dd>
+						</dl>
+						<form method="post" action={ templ.SafeURL("/admin/aplicaciones/" + it.Card.AppID.String() + "/aprobar") } hx-boost="false">
+							<input type="hidden" name="revision" value={ strconv.Itoa(it.Card.Revision) }/>
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Publicar " + it.Card.Name, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Cualquiera podrá verla en el directorio. ¿Publicarla?"}})
+						</form>
+						<form class="form form-ancho" method="post" action={ templ.SafeURL("/admin/aplicaciones/" + it.Card.AppID.String() + "/rechazar") } hx-boost="false" novalidate>
+							<input type="hidden" name="revision" value={ strconv.Itoa(it.Card.Revision) }/>
+							@ui.TextInput(ui.FieldProps{ID: "r-" + it.Card.ClientID, Name: "motivo", Label: "Qué tiene que cambiar", Required: true})
+							<div class="form-acciones">
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "No publicar", Type: "submit"})
+							</div>
+						</form>
+					</article>
+				}
+			</section>
+			<section class="seccion" aria-labelledby="ap-retirar-t">
+				<h2 id="ap-retirar-t">Retirar una aplicación</h2>
+				<p class="mut">Corta al instante todas sus autorizaciones y tokens en toda la instalación, esté o no en el directorio.</p>
+				<form class="form form-ancho" method="post" action="/admin/aplicaciones/retirar" novalidate>
+					@ui.TextInput(ui.FieldProps{ID: "ap-cliente", Name: "cliente", Label: "Identificador de cliente", Required: true, Placeholder: "jhc_…"})
+					@ui.TextInput(ui.FieldProps{ID: "ap-motivo", Name: "motivo", Label: "Motivo", Required: true, Hint: "Lo verá quien la hizo."})
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Retirar y cortar accesos", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Retirar la aplicación? Todas sus autorizaciones se revocan y no vuelven solas."}})
+					</div>
+				</form>
+			</section>
+			if len(vm.Withdrawn) > 0 {
+				<section class="seccion" aria-labelledby="ap-retiradas-t">
+					<h2 id="ap-retiradas-t">Retiradas</h2>
+					<ul class="filas" role="list">
+						for _, x := range vm.Withdrawn {
+							<li class="fila">
+								<div class="fila-id">
+									<div>
+										<b>{ x.Name }</b>
+										<small class="mono">{ x.ClientID }</small>
+										<small>{ x.Reason }</small>
+									</div>
+								</div>
+								<div class="fila-datos"><span>{ vbase.Fecha(x.At) }</span></div>
+								<div class="fila-acciones">
+									<form method="post" action={ templ.SafeURL("/admin/aplicaciones/" + x.AppID.String() + "/restaurar") } hx-boost="false">
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Levantar retirada", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "La aplicación volverá a poder usarse. ¿Levantar la retirada?", "aria-label": "Levantar la retirada de " + x.Name}})
+									</form>
+								</div>
+							</li>
+						}
+					</ul>
+				</section>
+			}
+		</div>
+	}
+}

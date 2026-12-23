@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/parte"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -21,20 +22,9 @@ func init() {
 	})
 }
 
-// AgentReportVM es la página del informe de un agente. Form lleva el periodo pedido, como en el parte del enjambre.
-type AgentReportVM struct {
-	Page Page
-	Form SwarmReportVM
-	R    parte.AgentReport
-	// Contain es la dirección de «contener», con el mismo periodo; vacía para quien no puede pararlo (contener.go).
-	Contain string
-	// Revert es la de «revertir lo suyo»; vacía si quien mira no puede revertir nada de lo que entró (revertir_agente.go).
-	Revert string
-}
-
-func (s *Server) agentReportLoad(w http.ResponseWriter, r *http.Request, u store.User) (AgentReportVM, bool) {
+func (s *Server) agentReportLoad(w http.ResponseWriter, r *http.Request, u store.User) (vbase.AgentReportVM, bool) {
 	q := r.URL.Query()
-	vm := AgentReportVM{Form: SwarmReportVM{Base: "/agentes/" + url.PathEscape(r.PathValue("handle")) + "/informe", NoMark: true,
+	vm := vbase.AgentReportVM{Form: vbase.SwarmReportVM{Base: "/agentes/" + url.PathEscape(r.PathValue("handle")) + "/informe", NoMark: true,
 		Since: q.Get("desde"), Hours: q.Get("horas")}}
 	now := time.Now()
 	per, err := parte.Parse(vm.Form.Since, vm.Form.Hours, time.Time{}, now)
@@ -63,9 +53,9 @@ func (s *Server) agentReportView(w http.ResponseWriter, r *http.Request, u store
 	}
 	vm.Contain = s.containHref(r, u, vm)
 	vm.Revert = s.agentRevertHref(r, u, vm)
-	vm.Page = s.pageFor(w, r, u, "Informe de "+vm.R.Agent, "", Crumb{Label: "Agente " + vm.R.Agent}, Crumb{Label: "Informe"})
+	vm.Page = s.pageFor(w, r, u, "Informe de "+vm.R.Agent, "", vbase.Crumb{Label: "Agente " + vm.R.Agent}, vbase.Crumb{Label: "Informe"})
 	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, r, http.StatusOK, agentReportPage(vm))
+	s.render(w, r, http.StatusOK, vbase.AgentReportPage(vm))
 }
 
 func (s *Server) agentReportDownload(w http.ResponseWriter, r *http.Request, u store.User) {

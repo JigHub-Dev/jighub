@@ -42,15 +42,16 @@ var orgRuleActions = []string{audit.OrgRulesChanged, audit.OrgTokensCut, audit.F
 
 // RuleHistory son los hechos sobre las reglas de p, el más reciente primero. Quién puede verlos lo decide quien llama.
 func (s *Service) RuleHistory(ctx context.Context, org store.Organization, p store.Project) ([]RuleEvent, error) {
-	ctx = rls.WithOrg(ctx, p.OrgID)
-	// La auditoría nombra el proyecto por su identificador o por el nombre que tenía entonces.
+	// Una dirección vieja puede ser de otra organización: se mira en mantenimiento y la consulta filtra por sus ids.
+	ctx = rls.Maintenance(ctx, "historial de reglas: atribuye la auditoría por el identificador del proyecto")
+	// De qué proyecto es cada línea lo dice jighub_audit_proyecto_de: nunca solo el nombre, que otro pudo tener antes.
 	rows, err := s.pool.Query(ctx, `SELECT a.id, a.at, a.action, a.result, COALESCE(u.handle, ''), a.resource_kind = 'org', a.detail
 FROM audit_events a LEFT JOIN users u ON u.id = a.actor_id
 WHERE a.org_id = $1 AND (
-    a.resource_kind = 'project' AND a.action = ANY($2::text[]) AND (a.resource_id = $3 OR a.at >= $4 AND (a.resource_id = $5
-      OR a.resource_id IN (SELECT r.slug FROM project_redirects r WHERE r.org_id = $1 AND r.project_id = $6)))
-  OR a.resource_kind = 'org' AND a.action = ANY($7::text[]) AND a.resource_id IN ($8, $1::text))
-ORDER BY a.at DESC, a.id DESC LIMIT $9`, p.OrgID, projectRuleActions, p.ID.String(), p.CreatedAt, p.Slug, p.ID, orgRuleActions, org.Slug, MaxRuleHistory)
+    a.resource_kind = 'project' AND a.action = ANY($2::text[])
+      AND jighub_audit_proyecto_de(a.org_id, a.at, a.project_id, a.resource_kind, a.resource_id, a.detail) = $3
+  OR a.resource_kind = 'org' AND a.action = ANY($4::text[]) AND a.resource_id IN ($5, $1::text))
+ORDER BY a.at DESC, a.id DESC LIMIT $6`, p.OrgID, projectRuleActions, p.ID, orgRuleActions, org.Slug, MaxRuleHistory)
 	if err != nil {
 		return nil, err
 	}

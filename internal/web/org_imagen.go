@@ -14,6 +14,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/avatar"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -102,7 +103,7 @@ func (s *Server) orgImageSave(w http.ResponseWriter, r *http.Request, u store.Us
 	msg := "Imagen quitada."
 	if r.PostFormValue("accion") != "quitar" {
 		if !s.cfg.PhotoUpload {
-			s.finish(w, r, back, errString(photoUploadOff), "")
+			s.finish(w, r, back, errString(vbase.PhotoUploadOff), "")
 			return
 		}
 		f, _, err := r.FormFile("imagen")

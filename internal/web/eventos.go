@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/webhooks"
 )
 
@@ -26,7 +27,7 @@ var memberKinds = []notify.Kind{notify.KindApproval, notify.KindDecision, notify
 //   - Los cambios de estado (verde, carpetas, incidente) salen como `event: estado` sin `id`: no se repiten al reconectar,
 //     la página vuelve a pedir su franja.
 //   - No lleva títulos ni cuerpos (el enjambre de un proyecto público es privado para un anónimo): solo `tipo` y `tx` (@N).
-func (s *Server) eventsSSE(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) eventsSSE(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if s.vivo.bus == nil {
 		http.Error(w, "la capa en vivo no está conectada", http.StatusServiceUnavailable)
 		return
@@ -49,7 +50,7 @@ func (s *Server) eventsSSE(w http.ResponseWriter, r *http.Request, ref ProjectRe
 
 	ch, cancel := s.vivo.bus.Subscribe(p.ID)
 	defer cancel()
-	last, _ := strconv.ParseInt(firstNonEmpty(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("cursor")), 10, 64)
+	last, _ := strconv.ParseInt(vbase.FirstNonEmpty(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("cursor")), 10, 64)
 	if last == 0 {
 		// Sin cursor: empieza desde ahora (no reenvía la historia entera).
 		last, _ = s.q.MaxEventID(ctx, &p.ID)
@@ -62,7 +63,7 @@ func (s *Server) eventsSSE(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	fl.Flush()
 	view := s.liveView(r, p)
 	replay := func() {
-		if !view.allowed() {
+		if !view.Allowed() {
 			return
 		}
 		// Lo que solo anota el feed es para quien sondea la API: la web en vivo no lo anuncia. El aviso de un filtro guardado es
@@ -98,17 +99,17 @@ func (s *Server) eventsSSE(w http.ResponseWriter, r *http.Request, ref ProjectRe
 			s.bye(w, fl.Flush)
 			return
 		case <-check.C:
-			if !view.allowed() {
+			if !view.Allowed() {
 				return
 			}
 		case <-beat.C:
-			if !view.allowed() {
+			if !view.Allowed() {
 				return
 			}
 			fmt.Fprint(w, ": latido\n\n")
 			fl.Flush()
 		case sg := <-ch:
-			if !view.allowed() {
+			if !view.Allowed() {
 				return
 			}
 			if sg.Cursor == 0 {
@@ -141,11 +142,4 @@ func writeSSE(w http.ResponseWriter, id int64, kind string, tx uint64) {
 		fmt.Fprint(w, "event: estado\n")
 	}
 	fmt.Fprintf(w, "data: %s\n\n", data)
-}
-
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }

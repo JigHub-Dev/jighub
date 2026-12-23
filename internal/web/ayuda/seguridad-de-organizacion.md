@@ -18,7 +18,7 @@ Un cargo no da miembros, accesos ni proyectos, y se va al salir de la organizaci
 
 Cada cambio de miembros, roles, tokens, aplicaciones y reglas queda anotado: quién, qué, sobre qué, desde qué dirección y con qué resultado. No se puede editar ni borrar.
 
-La leen los dueños de la organización y quien lleve la seguridad. En la web está en la organización, **Auditoría**, con búsqueda, filtros y descarga en CSV o JSON Lines. Para mandarla a tu sistema de seguridad según pasa, ver [envío continuo](/ayuda/auditoria-continua).
+La leen los dueños de la organización y quien lleve la seguridad. En la web está en la organización, **Auditoría**, con búsqueda, filtros y descarga en CSV o JSON Lines. Para mandarla a tu sistema de seguridad según pasa, ver [envío continuo](/ayuda/auditoria-continua). Para ver cuánto hizo cada miembro y cada agente en un periodo, ver [contribuciones](/ayuda/contribuciones-de-la-organizacion).
 
 ## Desde la terminal, la API y un agente
 

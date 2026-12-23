@@ -6,6 +6,8 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // Confirmación de la dirección de correo de avisos (docs/CUENTAS-Y-PERMISOS.md, «Cambiar la dirección de correo»).
@@ -21,15 +23,8 @@ func init() {
 		audit.AccountEmailChanged:         "Cambió la dirección de correo",
 		audit.AccountEmailChangeCancelled: "Canceló el cambio de dirección de correo",
 	} {
-		auditLabels[k] = v
+		vbase.AuditLabels[k] = v
 	}
-}
-
-// EmailConfirmVM es la pantalla a la que lleva el enlace de confirmación.
-type EmailConfirmVM struct {
-	Page
-	Email string
-	Token string
 }
 
 // El GET no gasta el enlace (los filtros de correo abren los enlaces antes que la persona): confirma el botón.
@@ -41,8 +36,8 @@ func (s *Server) emailConfirmForm(w http.ResponseWriter, r *http.Request, u stor
 		s.finish(w, r, "/ajustes/avisos", err, "")
 		return
 	}
-	s.render(w, r, http.StatusOK, emailConfirmPage(EmailConfirmVM{
-		Page:  s.pageFor(w, r, u, "Confirmar dirección", "ajustes", Crumb{Label: "Ajustes"}, Crumb{Label: "Avisos", Href: "/ajustes/avisos"}),
+	s.render(w, r, http.StatusOK, vcuentas.EmailConfirmPage(vcuentas.EmailConfirmVM{
+		Page:  s.pageFor(w, r, u, "Confirmar dirección", "ajustes", vbase.Crumb{Label: "Ajustes"}, vbase.Crumb{Label: "Avisos", Href: "/ajustes/avisos"}),
 		Email: email, Token: token,
 	}))
 }

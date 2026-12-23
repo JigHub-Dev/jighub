@@ -1,0 +1,67 @@
+package vrevision
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// agentHoursSection es la línea de la página del agente.
+templ AgentHoursSection(base, status string) {
+	<section class="seccion" aria-labelledby="horario-t">
+		<h2 id="horario-t">Horario</h2>
+		<p>{ status }</p>
+		<p><a href={ templ.SafeURL(base + "/horario") }>Cambiar el horario</a></p>
+	</section>
+}
+
+templ AgentHoursPage(vm AgentHoursVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Horario de { vm.Handle }</h1>
+					<p>En qué días y horas puede trabajar. Sin horario, siempre.</p>
+				</div>
+			</header>
+			if vm.Error != "" {
+				@ui.Flash("peligro", vm.Error)
+			}
+			<p><b>{ vm.Status }</b></p>
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/horario") } novalidate>
+				@ui.TextInput(ui.FieldProps{ID: "zona", Name: "zona", Label: "Zona horaria", Value: vm.Zone, Hint: "Un nombre como America/Bogota, Europe/Madrid o Etc/UTC. El cambio de hora de verano se tiene en cuenta."})
+				<fieldset class="opciones">
+					<legend>Días</legend>
+					for _, d := range vm.Days {
+						<label class="marca-fila"><input type="checkbox" name="dia" value={ d.Value } checked?={ d.Checked }/> <span>{ d.Label }</span></label>
+					}
+				</fieldset>
+				@ui.TextInput(ui.FieldProps{ID: "desde", Name: "desde", Type: "time", Label: "Desde", Value: vm.From})
+				@ui.TextInput(ui.FieldProps{ID: "hasta", Name: "hasta", Type: "time", Label: "Hasta", Value: vm.To, Hint: "Si es anterior a «Desde», la franja sigue hasta el día siguiente. Si son iguales, el día entero."})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar horario", Type: "submit"})
+				</div>
+			</form>
+			if vm.Set {
+				<form method="post" action={ templ.SafeURL(vm.Base + "/horario") }>
+					<input type="hidden" name="quitar" value="si"/>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar el horario", Type: "submit"})
+				</form>
+			}
+			<section class="seccion" aria-labelledby="frena-t">
+				<h2 id="frena-t">Fuera de horario se frena</h2>
+				<ul>
+					<li>Entrar cambios con jig por la red: su token no lleva ese permiso. Un token dado justo antes del cierre vale hasta que vence, como mucho 5 minutos.</li>
+					<li>Entrar cambios por jighub (web, API y MCP): escribir en el tronco, revertir y unir propuestas.</li>
+					<li>La cola de agentes no le da más issues.</li>
+				</ul>
+				<h2>No se frena</h2>
+				<ul>
+					<li>Leer, comentar, preguntar y proponer por la API o MCP.</li>
+					<li>Lo que haga con jig por el socket local de una persona, en su máquina: no pasa por jighub.</li>
+					<li>Lo que haga con el token de una persona cuenta como esa persona. Solo la cola mira el nombre del agente.</li>
+					<li>Un «unir cuando pase» pedido dentro del horario puede unirse después.</li>
+				</ul>
+			</section>
+		</div>
+	}
+}

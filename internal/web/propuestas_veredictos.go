@@ -13,31 +13,13 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Revisar una propuesta (docs/diseno/REVISAR-PROPUESTAS.md). Quién puede opinar, retirar y descartar lo decide internal/proposals.
 
-// PropRevision es la revisión de una propuesta en su página.
-type PropRevision struct {
-	State       proposals.ReviewState
-	CanReview   bool // puede dejar un veredicto
-	OnlyComment bool // es suya: solo comentar
-	NoApprove   bool // puso algo en ella: sin visto bueno
-	CanDismiss  bool
-	Pending     int // comentarios pendientes de quien mira: salen con su revisión
-	// Lo que se acaba de intentar enviar y no se guardó, para no perderlo.
-	Verdict, Body string
-}
-
-func approvalsText(n int) string {
-	if n == 1 {
-		return "Visto bueno"
-	}
-	return strconv.Itoa(n) + " vistos buenos"
-}
-
 // propReviewVM carga la revisión para quien mira.
-func (s *Server) propReviewVM(ctx context.Context, ref ProjectRef, u *store.User, vm *PropVM, member bool) error {
+func (s *Server) propReviewVM(ctx context.Context, ref vbase.ProjectRef, u *store.User, vm *vbase.PropVM, member bool) error {
 	st, err := s.props.ReviewState(ctx, ref.Project, vm.P)
 	if err != nil {
 		return err
@@ -63,11 +45,11 @@ func (s *Server) propReviewVM(ctx context.Context, ref ProjectRef, u *store.User
 	return err
 }
 
-func propReviewHref(ref ProjectRef, number int) string {
+func propReviewHref(ref vbase.ProjectRef, number int) string {
 	return ref.Base() + "/propuestas/" + strconv.Itoa(number) + "#revision"
 }
 
-func (s *Server) propVerdict(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propVerdict(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return
@@ -77,7 +59,7 @@ func (s *Server) propVerdict(w http.ResponseWriter, r *http.Request, ref Project
 	_, err := s.props.SubmitVerdict(audit.WithIP(r.Context(), clientIP(r)), ref.Project, u, pr.Number,
 		proposals.VerdictInput{Version: version, Verdict: verdict, Body: body, Actor: reopenActor(r.Context(), &u)})
 	if err != nil {
-		keep := func(vm *PropVM) { vm.Rev.Verdict, vm.Rev.Body = verdict, body }
+		keep := func(vm *vbase.PropVM) { vm.Rev.Verdict, vm.Rev.Body = verdict, body }
 		var moved *proposals.ErrVersionChanged
 		switch {
 		case errors.As(err, &moved), proposals.IsUserError(err), community.IsUser(err),
@@ -101,7 +83,7 @@ func (s *Server) propVerdict(w http.ResponseWriter, r *http.Request, ref Project
 	http.Redirect(w, r, propReviewHref(ref, pr.Number), http.StatusSeeOther)
 }
 
-func (s *Server) propVerdictWithdraw(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propVerdictWithdraw(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return
@@ -114,7 +96,7 @@ func (s *Server) propVerdictWithdraw(w http.ResponseWriter, r *http.Request, ref
 	http.Redirect(w, r, propReviewHref(ref, pr.Number), http.StatusSeeOther)
 }
 
-func (s *Server) propVerdictDismiss(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) propVerdictDismiss(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return
@@ -138,7 +120,7 @@ func (s *Server) propVerdictDismiss(w http.ResponseWriter, r *http.Request, ref 
 }
 
 // saveReviewSettings guarda las casillas de revisión de «Antes de unir», si cambiaron.
-func (s *Server) saveReviewSettings(r *http.Request, ref ProjectRef, u store.User) error {
+func (s *Server) saveReviewSettings(r *http.Request, ref vbase.ProjectRef, u store.User) error {
 	before, err := s.props.ProjectReviewSettings(r.Context(), ref.Project)
 	if err != nil {
 		return err

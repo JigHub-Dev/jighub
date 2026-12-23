@@ -14,6 +14,7 @@ import (
 	"jighub/internal/automations"
 	"jighub/internal/campoerr"
 	"jighub/internal/conv"
+	"jighub/internal/issues"
 	"jighub/internal/store"
 )
 
@@ -48,7 +49,7 @@ func (a *API) SetAutomations(t AutomationTools) {
 type automationJSON struct {
 	ID             string     `json:"id"`
 	Trigger        string     `json:"trigger"` // labeled | opened | fixed | closed | stale
-	Action         string     `json:"action"`  // assign | move | label | archive | notify
+	Action         string     `json:"action"`  // assign | move | label | archive | notify | queue | due | unassign
 	Label          string     `json:"label,omitempty"`
 	Days           int        `json:"days,omitempty"`
 	Assignee       string     `json:"assignee,omitempty"`
@@ -69,6 +70,7 @@ type automationJSON struct {
 	WaitingReason      string `json:"waiting_reason,omitempty"`
 	AddLabel           string `json:"add_label,omitempty"` // action = label: la etiqueta que pone
 	URL                string `json:"url,omitempty"`       // la página web; va al crearla
+	Priority           string `json:"priority,omitempty"`  // action = queue: alta, normal o baja
 }
 
 type automationIn struct {
@@ -81,6 +83,7 @@ type automationIn struct {
 	Field    string `json:"field,omitempty"`
 	Option   string `json:"option,omitempty"`
 	AddLabel string `json:"add_label,omitempty"`
+	Priority string `json:"priority,omitempty"` // queue: alta, normal o baja
 }
 
 type automationPatchIn struct {
@@ -117,7 +120,11 @@ func runCodeText(code string) string {
 }
 
 func automationView(r automations.Rule) automationJSON {
-	return automationJSON{ID: r.ID.String(), Trigger: r.Trigger, Action: r.Action, Label: r.Label, Days: r.Days, Assignee: r.Assignee,
+	priority := ""
+	if r.Action == automations.ActionQueue {
+		priority = issues.PriorityLabel(r.Priority)
+	}
+	return automationJSON{Priority: priority, ID: r.ID.String(), Trigger: r.Trigger, Action: r.Action, Label: r.Label, Days: r.Days, Assignee: r.Assignee,
 		Board: r.Board, Field: r.Field, Option: r.Option, Description: "Cuando " + r.When() + ", " + r.Then() + ".", Enabled: r.Enabled,
 		DisabledReason: r.Reason, Owner: r.Owner, TokenLimited: r.TokenLimited(), CreatedAt: r.CreatedAt, ThrottledAt: r.ThrottledAt, AddLabel: r.AddLabel,
 		DisabledReasonText: automations.ReasonText(r.Reason), Waiting: r.Hold, WaitingReason: automations.HoldText(r.Hold)}
@@ -137,6 +144,8 @@ func (a *automationAPI) gate(w http.ResponseWriter, r *http.Request, c caller) (
 
 func (a *automationAPI) failAutomation(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, automations.ErrPersonQueue): // antes que ErrForbidden, que la envuelve
+		fail(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, automations.ErrNotFound):
 		fail(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, automations.ErrForbidden):
@@ -200,7 +209,7 @@ func (a *automationAPI) automationPreview(w http.ResponseWriter, r *http.Request
 	board, _ := strconv.Atoi(v.Get("board"))
 	p, err := a.Automations.Preview(r.Context(), c.actor, cp, automations.Input{Trigger: v.Get("trigger"), Action: v.Get("action"),
 		Label: v.Get("label"), Days: days, Assignee: v.Get("assignee"), Board: board, Field: v.Get("field"), Option: v.Get("option"),
-		AddLabel: v.Get("add_label")})
+		AddLabel: v.Get("add_label"), Priority: v.Get("priority")})
 	if err != nil {
 		a.failAutomation(w, err)
 		return

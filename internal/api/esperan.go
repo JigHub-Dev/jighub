@@ -22,6 +22,8 @@ type awaitingItemJSON struct {
 	Author string    `json:"author,omitempty"`
 	Since  time.Time `json:"since"`
 	URL    string    `json:"url"`
+	// Project (org/proyecto) solo va en la lista de una organización.
+	Project string `json:"project,omitempty"`
 }
 
 type awaitingJSON struct {

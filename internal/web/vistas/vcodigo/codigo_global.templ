@@ -1,0 +1,117 @@
+package vcodigo
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ GlobalCodePage(vm GlobalCodeVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-busqueda">
+			<header class="pagina-cab">
+				<div>
+					<h1>Buscar código</h1>
+					<p>Texto exacto y expresiones regulares en el código de todos los proyectos que puedes ver.</p>
+				</div>
+			</header>
+			<form class="busq-form" action="/buscar/codigo" method="get" role="search" data-busqueda>
+				<div class="buscador buscador-grande">
+					<label class="sr" for="buscar-q">Texto o expresión regular</label>
+					@ui.Icon("search")
+					<input id="buscar-q" class="entrada mono" type="search" name="q" value={ vm.Q } placeholder="Texto, «frase exacta» o expresión regular…" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"/>
+					<button type="submit" class="btn btn-primario">Buscar</button>
+				</div>
+				<div class="busq-opciones">
+					<label class="marca-fila"><input type="checkbox" name="re" value="1" checked?={ vm.Regex }/> <span>Expresión regular</span></label>
+					<label class="marca-fila"><input type="checkbox" name="may" value="1" checked?={ vm.Case }/> <span>Distinguir mayúsculas</span></label>
+					<label class="marca-fila"><input type="checkbox" name="pal" value="1" checked?={ vm.Word }/> <span>Palabra completa</span></label>
+					<label class="marca-fila"><input type="checkbox" name="nombres" value="1" checked?={ vm.Names }/> <span>Solo nombres de archivo</span></label>
+				</div>
+				<p class="mut">Filtros: <code>org:acme</code> <code>proyecto:acme/web</code> <code>ruta:src</code> <code>-ruta:vendor</code> <code>archivo:server.go</code> <code>lenguaje:go</code> <code>-lenguaje:markdown</code> <code>agente:ana</code> <code>contiene:ctx</code> <code>-contiene:"nolint"</code>. <a href="/ayuda/buscar-codigo">Cómo funciona</a> · <a href="/buscar/simbolos">Buscar definiciones por nombre</a></p>
+			</form>
+			if vm.ErrReason != "" {
+				<div class="busq-error" role="alert">
+					@ui.Icon("triangle-alert")
+					<div>
+						<p class="busq-error-t">{ vm.ErrReason }</p>
+						if vm.ErrHint != "" {
+							<p class="mut">{ vm.ErrHint }</p>
+						}
+					</div>
+				</div>
+			}
+			if vm.Done {
+				<div class="busq-resumen" role="status">
+					<p><strong>{ vm.Headline }</strong> <span class="mut">{ vm.Summary }</span></p>
+					if !vm.Names {
+						@globalCodeSave(vm)
+					}
+					if vm.Stopped != "" {
+						<p class="busq-nota busq-parcial">{ vm.Stopped }</p>
+					}
+					if vm.Short {
+						<p class="busq-nota">Para que la página no pese demasiado, de algunos archivos se ven solo las primeras líneas.</p>
+					}
+				</div>
+				for _, p := range vm.Projects {
+					<section>
+						<h2><a href={ templ.SafeURL(p.Href) }>{ p.Name }</a> <span class="mut mono">{ vbase.At(p.Tx) }</span></h2>
+						<p class="mut">
+							if p.Note != "" {
+								{ p.Note + " · " }
+							}
+							<a href={ templ.SafeURL(p.SearchURL) }>Ver todo en este proyecto</a>
+						</p>
+						for _, f := range p.Named {
+							<p class="busq-nota"><a class="mono" href={ templ.SafeURL(f.Href) }>{ f.Path }</a></p>
+						}
+						if len(p.Files) > 0 {
+							<ul class="res-codigo busq-lista">
+								for _, f := range p.Files {
+									@textFile(f)
+								}
+							</ul>
+						}
+					</section>
+				}
+				if len(vm.Unsearched) > 0 {
+					<section>
+						<h2>Sin mirar</h2>
+						<ul>
+							for _, x := range vm.Unsearched {
+								<li><a href={ templ.SafeURL(x.SearchURL) }>{ x.Name }</a>: { x.Why }</li>
+							}
+						</ul>
+					</section>
+				}
+				if vm.NextURL != "" || vm.FirstURL != "" {
+					<nav class="busq-pagina" aria-label="Más proyectos">
+						if vm.FirstURL != "" {
+							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.FirstURL) }>Desde el principio</a>
+						}
+						if vm.NextURL != "" {
+							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) } rel="next">Seguir en los siguientes proyectos</a>
+						}
+					</nav>
+				}
+			}
+		</div>
+	}
+}
+
+templ globalCodeSave(vm GlobalCodeVM) {
+	<form method="post" action="/ajustes/busquedas">
+		<input type="hidden" name="q" value={ vm.Q }/>
+		if vm.Regex {
+			<input type="hidden" name="re" value="1"/>
+		}
+		if vm.Case {
+			<input type="hidden" name="may" value="1"/>
+		}
+		if vm.Word {
+			<input type="hidden" name="pal" value="1"/>
+		}
+		@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Avisarme si aparece algo nuevo", Icon: "bell", Type: "submit"})
+		<a href="/ajustes/busquedas">Búsquedas guardadas</a>
+	</form>
+}

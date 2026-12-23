@@ -18,6 +18,8 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Auditoría: búsqueda, filtros y exportación. La de una organización (`/orgs/{org}/auditoria`) la leen sus dueños; la de toda la
@@ -34,97 +36,19 @@ func init() {
 	})
 }
 
-var auditLabels = map[string]string{
-	"incident.claim": "Tomó un incidente", "incident.release": "Soltó un incidente", "incident.note": "Escribió una nota de incidente", "incident.note.delete": "Borró una nota de incidente",
-	"incident.queue": "Mandó un incidente a la cola", "incident.queue_auto": "Cambió que los incidentes vayan solos a la cola",
-	"auth.login.passkey": "Entró con passkey", "auth.login.github": "Entró con GitHub", "auth.login.google": "Entró con Google",
-	"auth.login.recovery": "Entró con enlace de recuperación", "auth.login.failed": "Entrada fallida", "auth.logout": "Salió",
-	"auth.login.new_device": "Entró desde un dispositivo nuevo", "auth.session.revoked": "Cerró una sesión", "auth.session.revoked_others": "Cerró las demás sesiones",
-	"auth.access.closed":        "Cerró sesiones y accesos desde el servidor",
-	"instance.import.forgotten": "Cerró lo que dejó una importación sin terminar",
-	"project.restore.closed":    "Cerró un proyecto borrado que volvió con un respaldo",
-	"project.restore.kept":      "Se salvó un proyecto borrado al restaurar un respaldo",
-	"instance.restore.purged":   "Volvió a eliminar lo que un respaldo había traído de vuelta",
-	"instance.notice.set":       "Puso un aviso en la instalación", "instance.notice.cleared": "Quitó el aviso de la instalación",
-	"instance.alerts.changed": "Cambió los avisos de la instalación",
-	"instance.limits.changed": "Cambió un límite de peticiones", "instance.usage.read": "Sacó el informe de uso de la instalación",
-	"instance.signin_notice.updated": "Cambió el aviso de la pantalla de entrada",
-	"instance.inactive.policy":       "Cambió la desactivación de cuentas inactivas", "instance.inactive.disabled": "Desactivó cuentas inactivas",
-	"instance.maintenance.on": "Puso la instalación en solo lectura", "instance.maintenance.off": "Quitó el modo de solo lectura",
-	"auth.signup": "Creó su cuenta", "auth.passkey.added": "Añadió una passkey", "auth.passkey.removed": "Quitó una passkey",
-	"auth.identity.linked": "Vinculó una forma de entrada", "auth.identity.unlinked": "Desvinculó una forma de entrada",
-	"token.created": "Creó un token", "token.revoked": "Revocó un token", "token.rotated": "Rotó un token",
-	"token.exchanged": "Cambió un token por uno de jigd", "token.rejected": "Token rechazado", "signing_key.rotated": "Rotó la clave de firma",
-	"org.created": "Creó la organización", "org.member.added": "Añadió un miembro", "org.member.role": "Cambió el rol de un miembro",
-	"org.member.removed": "Quitó a un miembro", "account.access.cut": "Cortó lo guardado de una cuenta que salió", "org.invitation.created": "Creó una invitación", "org.invitation.used": "Se usó una invitación", "org.invitation.claimed": "Creó su cuenta con una invitación",
-	"org.invitation.revoked": "Anuló una invitación", "org.invitation.rejected": "Rechazó una invitación", "team.created": "Creó un equipo", "team.deleted": "Borró un equipo",
-	"team.member.added": "Añadió a un equipo", "team.member.removed": "Quitó de un equipo", "team.parent.set": "Cambió el equipo padre", "team.updated": "Cambió un equipo (nombre, descripción o reparto de revisiones)", "team.provider.allow": "Permitió que el proveedor de identidad llene un equipo",
-	audit.TeamJoined: "Entró en un equipo", "team.join.requested": "Pidió entrar a un equipo", "team.join.cancelled": "Anuló su petición de entrar a un equipo", "team.join.rejected": "Rechazó una petición de entrar a un equipo",
-	"team.maintainer.added": "Nombró un mantenedor de equipo", "team.maintainer.removed": "Quitó un mantenedor de equipo", "project.created": "Registró un proyecto",
-	"project.role.set": "Dio acceso a un proyecto", "project.role.removed": "Quitó un acceso", audit.ProjectRoleExpiry: "Cambió la caducidad de un acceso", audit.ProjectRoleExpired: "Retiró un acceso que caducó", "project.visibility": "Cambió la visibilidad",
-	"project.jig.doubt": "El proyecto de jig se volvió a crear por fuera: quedó en duda", "project.jig.relinked": "Volvió a enlazar el proyecto de jig", "project.jig.unlinked": "Desligó el proyecto de jig: era otro",
-	"project.updated": "Cambió el proyecto", audit.ProjectSections: "Encendió o apagó secciones del proyecto", "project.dependency.dismissed": "Descartó un aviso de dependencia", "project.dependency.reopened": "Reabrió un aviso de dependencia", "project.deleted": "Borró un proyecto", audit.ProjectTransferred: "Traspasó un proyecto", "proposal.merged": "Unió una propuesta", audit.ProposalLandedUnmarked: "Entró en el tronco una propuesta que no quedó marcada como unida", audit.ProposalAutoMergeOn: "Dejó pedido unir una propuesta cuando pase", audit.ProposalAutoMergeOff: "Se quitó la unión automática de una propuesta", audit.ProposalVerdict: "Revisó una propuesta", audit.ProposalVerdictWithdrawn: "Retiró su veredicto de una propuesta", audit.ReviewWithdrawn: "Retiró su visto bueno de un cambio", audit.ProposalVerdictDismissed: "Descartó un veredicto de una propuesta", audit.ProposalReviewSettings: "Cambió los ajustes de revisión de un proyecto", "code.revert": "Revirtió un cambio", audit.ProjectRenamed: "Cambió la dirección de un proyecto", audit.OrgRenamed: "Cambió el nombre de la organización", audit.AccountRenamed: "Cambió su nombre de usuario", "code.graft": "Llevó un cambio a una versión", "agent.created": "Creó un agente", "agent.updated": "Cambió el perfil de un agente",
-	"agent.disabled": "Cambió el estado de un agente", "access.denied": "Acceso denegado",
-	"project.visibility.sync": "Sincronizó la visibilidad con jig", "project.derive": "Derivó un proyecto", "project.pull_upstream": "Trajo lo nuevo del original", "project.presentation": "Cambió la presentación del proyecto", "project.cover.set": "Subió la imagen del proyecto", "project.cover.remove": "Quitó la imagen del proyecto", "project.discussion.category": "Cambió las categorías de discusiones", "project.discussion.inactivity": "Cambió el cierre de discusiones sin actividad",
-	"approval.approve": "Aprobó un cambio", "approval.reject": "Rechazó un cambio", "approval.withdraw": "Retiró un cambio retenido", "tropiezo.resolve": "Marcó un tropiezo como resuelto", "moderation.resolve": "Resolvió un reporte", "moderation.block": "Bloqueó una cuenta",
-	"moderation.appeal.resolve": "Resolvió una apelación", "moderation.org.block": "Bloqueó una cuenta en la organización", "moderation.org.unblock": "Quitó un bloqueo de la organización",
-	"moderation.account.hide": "Ocultó en bloque lo de una cuenta", "moderation.account.show": "Restauró en bloque lo de una cuenta",
-	"moderation.org.held.setting": "Cambió la retención de primeras contribuciones en la organización",
-	"moderation.org.limit.set":    "Limitó la interacción en la organización", "moderation.org.limit.lift": "Quitó el límite de interacción de la organización",
-	"org.list.create": "Creó una lista de la organización", "org.list.update": "Cambió una lista de la organización", "org.list.delete": "Borró una lista de la organización",
-	"audit.exported": "Exportó la auditoría", "user.disabled": "Desactivó una cuenta", "user.enabled": "Reactivó una cuenta",
-	"instance.admin.granted": "Dio el rol de administración", "instance.admin.revoked": "Quitó el rol de administración",
-	"storage.limit.set": "Cambió el tope de espacio de una persona", "storage.limit.cleared": "Devolvió una persona al tope de espacio de la instalación",
-	"automation.created": "Creó una automatización", "automation.paused": "Pausó una automatización", "automation.enabled": "Encendió una automatización", "automation.updated": "Cambió una automatización",
-	"automation.deleted": "Borró una automatización", "automation.disabled": "jighub apagó una automatización",
-	"agent.limit.set": "Cambió el tope de agentes de una persona", "agent.limit.cleared": "Devolvió una persona al tope de agentes de la instalación",
-}
-
-// AuditVM es la pantalla de auditoría de una organización (Org) o de toda la instalación (Org nil).
-type AuditVM struct {
-	Page
-	Org       *OrgVM
-	Base      string // «/orgs/acme/auditoria» o «/admin/auditoria»
-	Rows      []AuditRow
-	Form      AuditForm
-	Actions   []AuditOption
-	Active    bool   // hay algún filtro puesto
-	MoreOpen  bool   // algún filtro de «Más filtros» está puesto
-	Next      string // enlace a la página siguiente
-	CSV       string
-	JSONL     string
-	ExportCap int
-	Window    string
-}
-
-// AuditOption es una opción de un desplegable.
-type AuditOption struct{ Value, Label string }
-
-// AuditForm son los valores del formulario de filtros tal como se muestran.
-type AuditForm struct{ Text, Action, Result, From, To, Actor, Kind, ID string }
-
-var auditResults = []AuditOption{{"", "Cualquiera"}, {"ok", "Correcto"}, {"denegado", "Denegado"}, {"error", "Con error"}}
-
-func auditActionOptions() []AuditOption {
-	out := make([]AuditOption, 0, len(auditLabels)+1)
-	for k, v := range auditLabels {
-		out = append(out, AuditOption{k, v})
+func auditActionOptions() []vbase.AuditOption {
+	out := make([]vbase.AuditOption, 0, len(vbase.AuditLabels)+1)
+	for k, v := range vbase.AuditLabels {
+		out = append(out, vbase.AuditOption{Value: k, Label: v})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })
-	return append([]AuditOption{{"", "Cualquiera"}}, out...)
-}
-
-func auditLabel(action string) string {
-	if l := auditLabels[action]; l != "" {
-		return l
-	}
-	return action
+	return append([]vbase.AuditOption{{Value: "", Label: "Cualquiera"}}, out...)
 }
 
 // auditFilterOf lee los filtros de la URL. Una fecha mal escrita se ignora y se avisa.
-func auditFilterOf(r *http.Request, now time.Time) (accounts.AuditFilter, AuditForm, string) {
+func auditFilterOf(r *http.Request, now time.Time) (accounts.AuditFilter, vadmin.AuditForm, string) {
 	q := r.URL.Query()
-	form := AuditForm{
+	form := vadmin.AuditForm{
 		Text: strings.TrimSpace(q.Get("q")), Action: strings.TrimSpace(q.Get("accion")), Result: q.Get("resultado"),
 		From: q.Get("desde"), To: q.Get("hasta"), Actor: strings.TrimSpace(q.Get("actor")), Kind: strings.TrimSpace(q.Get("tipo")), ID: strings.TrimSpace(q.Get("id")),
 	}
@@ -163,43 +87,22 @@ func auditFilterOf(r *http.Request, now time.Time) (accounts.AuditFilter, AuditF
 	return f, form, warn
 }
 
-// query devuelve los filtros puestos como parámetros de URL, en orden fijo (sin la fecha inicial por defecto).
-func (a AuditForm) query(defaultFrom string) url.Values {
-	v := url.Values{}
-	put := func(k, val string) {
-		if val != "" {
-			v.Set(k, val)
-		}
-	}
-	put("q", a.Text)
-	put("accion", a.Action)
-	put("resultado", a.Result)
-	put("actor", a.Actor)
-	put("tipo", a.Kind)
-	put("id", a.ID)
-	if a.From != defaultFrom {
-		put("desde", a.From)
-	}
-	put("hasta", a.To)
-	return v
-}
-
 func (s *Server) orgAudit(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	org, role, ok := s.loadOrg(w, r, c)
 	if !ok {
 		return
 	}
 	ovm := s.orgBase(w, r, u, c, org, role, "auditoria", "Auditoría")
-	vm := AuditVM{Page: ovm.Page, Org: &ovm, Base: "/orgs/" + org.Slug + "/auditoria"}
+	vm := vadmin.AuditVM{Page: ovm.Page, Org: &ovm, Base: "/orgs/" + org.Slug + "/auditoria"}
 	s.auditPage(w, r, c, &org, vm)
 }
 
 func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	vm := AuditVM{Page: s.pageFor(w, r, u, "Auditoría de la instalación", "admin", Crumb{Label: "Administración", Href: "/admin"}, Crumb{Label: "Auditoría"}), Base: "/admin/auditoria"}
+	vm := vadmin.AuditVM{Page: s.pageFor(w, r, u, "Auditoría de la instalación", "admin", vbase.Crumb{Label: "Administración", Href: "/admin"}, vbase.Crumb{Label: "Auditoría"}), Base: "/admin/auditoria"}
 	s.auditPage(w, r, c, nil, vm)
 }
 
-func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, c accounts.Caller, org *store.Organization, vm AuditVM) {
+func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, c accounts.Caller, org *store.Organization, vm vadmin.AuditVM) {
 	now := time.Now()
 	f, form, warn := auditFilterOf(r, now)
 	if warn != "" && vm.Flash == "" {
@@ -213,7 +116,7 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, c accounts.Ca
 		return
 	}
 	defFrom := now.UTC().AddDate(0, 0, -accounts.AuditDefaultDays).Format("2006-01-02")
-	qs := form.query(defFrom)
+	qs := form.Query(defFrom)
 	vm.Form, vm.Actions, vm.ExportCap = form, auditActionOptions(), accounts.AuditExportCap
 	vm.Active = len(qs) > 0
 	vm.MoreOpen = form.Actor != "" || form.Kind != "" || form.ID != "" || form.To != "" || form.From != defFrom
@@ -248,11 +151,11 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, c accounts.Ca
 			vm.Next = withQ(vm.Base, "antes", strconv.FormatInt(rows[page-1].ID, 10))
 			break
 		}
-		vm.Rows = append(vm.Rows, AuditRow{At: a.At.Time, Actor: a.ActorHandle, Kind: a.ActorKind, Action: auditLabel(a.Action), Resource: auditResource(a.ResourceKind, a.ResourceID),
+		vm.Rows = append(vm.Rows, vbase.AuditRow{At: a.At.Time, Actor: a.ActorHandle, Kind: a.ActorKind, Action: vbase.AuditLabel(a.Action), Resource: auditResource(a.ResourceKind, a.ResourceID),
 			Result: a.Result, IP: a.Ip, Detail: auditDetail(a.Detail), OrgSlug: a.OrgSlug,
 			Href: auditHref(a.OrgSlug, a.Action, a.ResourceKind, a.ResourceID, a.Detail)})
 	}
-	s.render(w, r, http.StatusOK, auditPage(vm))
+	s.render(w, r, http.StatusOK, vadmin.AuditPage(vm))
 }
 
 func (s *Server) auditFail(w http.ResponseWriter, r *http.Request, err error) {
@@ -326,7 +229,7 @@ func auditValue(key, v string) string {
 		return "app de autenticación"
 	}
 	if t, err := time.Parse(time.RFC3339, v); err == nil {
-		return fecha(t)
+		return vbase.Fecha(t)
 	}
 	return v
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -14,6 +13,8 @@ import (
 	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Sanciones, apelaciones y avisos de moderación (COMUNIDAD §6.10 y §8). Lo de aplicar y apelar vive en internal/community/sanctions.go;
@@ -91,7 +92,7 @@ func (s *Server) evReport(ctx context.Context, r store.Report) {
 	}
 	// El título va al asunto del correo: nada de lo reportado, que lo escribió un tercero.
 	title := "Reporte nuevo: " + community.ReasonLabel(r.Reason)
-	s.publishMod(ctx, *r.ProjectID, notify.Event{Kind: notify.KindReport, Targets: targets, Subject: "reporte " + short(r.ID), Title: title, Body: clipStr(r.TargetLabel+"\n"+r.Detail, 300), Key: "reporte:" + r.ID.String()}, "/moderacion#r-"+r.ID.String())
+	s.publishMod(ctx, *r.ProjectID, notify.Event{Kind: notify.KindReport, Targets: targets, Subject: "reporte " + short(r.ID), Title: title, Body: vadmin.ClipStr(r.TargetLabel+"\n"+r.Detail, 300), Key: "reporte:" + r.ID.String()}, "/moderacion#r-"+r.ID.String())
 }
 
 func (s *Server) evSanction(ctx context.Context, sn store.Sanction) {
@@ -104,7 +105,7 @@ func (s *Server) evSanction(ctx context.Context, sn store.Sanction) {
 		return
 	}
 	s.publishMod(ctx, sn.ProjectID, notify.Event{Kind: notify.KindSanction, Targets: []uuid.UUID{sn.UserID}, Subject: "sanción " + short(sn.ID),
-		Title: "Sanción en " + ui.FullName(org.Slug, p.Slug) + ": " + strings.ToLower(community.StepLabel(sn.Level)), Body: clipStr(sn.Note, 200), Key: "sancion:" + sn.ID.String()}, "/sancion")
+		Title: "Sanción en " + ui.FullName(org.Slug, p.Slug) + ": " + strings.ToLower(community.StepLabel(sn.Level)), Body: vadmin.ClipStr(sn.Note, 200), Key: "sancion:" + sn.ID.String()}, "/sancion")
 }
 
 func (s *Server) evAppeal(ctx context.Context, a store.Appeal, sn store.Sanction) {
@@ -113,7 +114,7 @@ func (s *Server) evAppeal(ctx context.Context, a store.Appeal, sn store.Sanction
 		who = "@" + u.Handle
 	}
 	s.publishMod(ctx, a.ProjectID, notify.Event{Kind: notify.KindAppeal, Targets: s.reviewersOf(ctx, sn), Subject: "apelación " + short(a.ID), Title: who + " apela una sanción (" + strings.ToLower(community.StepLabel(sn.Level)) + ")",
-		Body: clipStr(a.Body, 200), Key: "apelacion:" + a.ID.String()}, "/moderacion#a-"+a.ID.String())
+		Body: vadmin.ClipStr(a.Body, 200), Key: "apelacion:" + a.ID.String()}, "/moderacion#a-"+a.ID.String())
 }
 
 func (s *Server) evAppealResolved(ctx context.Context, a store.Appeal, sn store.Sanction) {
@@ -122,7 +123,7 @@ func (s *Server) evAppealResolved(ctx context.Context, a store.Appeal, sn store.
 	if a.State == "aceptada" {
 		verdict = "aceptada"
 	}
-	s.publishMod(ctx, a.ProjectID, notify.Event{Kind: notify.KindAppealResult, Targets: []uuid.UUID{a.UserID}, Subject: "apelación " + short(a.ID), Title: "Tu apelación fue " + verdict, Body: clipStr(a.ResolutionNote, 200), Key: "apelacion-resuelta:" + a.ID.String()}, "/sancion")
+	s.publishMod(ctx, a.ProjectID, notify.Event{Kind: notify.KindAppealResult, Targets: []uuid.UUID{a.UserID}, Subject: "apelación " + short(a.ID), Title: "Tu apelación fue " + verdict, Body: vadmin.ClipStr(a.ResolutionNote, 200), Key: "apelacion-resuelta:" + a.ID.String()}, "/sancion")
 }
 
 // reviewersOf son quienes pueden resolver la apelación de una sanción (nunca quien la puso, salvo que no haya nadie más).
@@ -157,17 +158,7 @@ func without(ids []uuid.UUID, x uuid.UUID) []uuid.UUID {
 	return out
 }
 
-func clipStr(s string, n int) string {
-	r := []rune(strings.TrimSpace(s))
-	if len(r) <= n {
-		return string(r)
-	}
-	return string(r[:n]) + "…"
-}
-
 // ---------- contador en el menú del proyecto ----------
-
-type ctxProjMod struct{}
 
 // withProjectModBadge pone en el contexto cuántos reportes y apelaciones esperan a quien modera este proyecto, para el contador de
 // «Comunidad» en su menú. Solo lo calcula para una persona que puede moderar.
@@ -176,67 +167,20 @@ func (s *Server) withProjectModBadge(r *http.Request, p store.Project, u *store.
 		return r
 	}
 	ctx := r.Context()
-	if !s.can(ctx, u, authz.ProjectSettings, ProjectRef{Project: p}) {
+	if !s.can(ctx, u, authz.ProjectSettings, vbase.ProjectRef{Project: p}) {
 		return r
 	}
 	n, err := s.q.CountOpenModerationOfProject(ctx, &p.ID)
 	if err != nil || n == 0 {
 		return r
 	}
-	return r.WithContext(context.WithValue(ctx, ctxProjMod{}, int(n)))
-}
-
-func projModBadgeOf(ctx context.Context) int {
-	n, _ := ctx.Value(ctxProjMod{}).(int)
-	return n
+	return r.WithContext(context.WithValue(ctx, vbase.CtxProjMod{}, int(n)))
 }
 
 // ---------- lo que ve la persona sancionada ----------
 
-// SanctionVM es la página «Tu situación en el proyecto».
-type SanctionVM struct {
-	Page
-	Ref       ProjectRef
-	Rows      []SanctionView
-	Conduct   community.Conduct
-	Steps     []community.Step
-	IsAgent   bool
-	Root      string // @responsable, si quien mira es un agente
-	CanAppeal bool
-	OrgBlock  *OrgBlockView // la organización bloqueó a esta cuenta en todos sus proyectos (community/org_blocks.go)
-}
-
-// OrgBlockView es el aviso de un bloqueo de la organización para quien lo sufre.
-type OrgBlockView struct {
-	Org, Reason, By string
-	At              time.Time
-}
-
-// SanctionView es una sanción lista para pintar.
-type SanctionView struct {
-	ID        string
-	Level     string
-	Label     string
-	Note      string
-	By        string
-	At        time.Time
-	Until     *time.Time
-	State     string // vigente | vencida | levantada | aviso
-	Why       string // por qué se levantó
-	Appeal    *AppealView
-	CanAppeal bool
-}
-
-// AppealView es una apelación en una página.
-type AppealView struct {
-	State      string
-	Body       string
-	Note       string
-	ResolvedBy string
-}
-
-func sanctionView(r community.SanctionRow, canAppeal bool) SanctionView {
-	v := SanctionView{ID: r.ID.String(), Level: r.Level, Label: community.StepLabel(r.Level), Note: r.Note, By: r.By, At: r.At, Until: r.Expires, Why: r.LiftReason}
+func sanctionView(r community.SanctionRow, canAppeal bool) vbase.SanctionView {
+	v := vbase.SanctionView{ID: r.ID.String(), Level: r.Level, Label: community.StepLabel(r.Level), Note: r.Note, By: r.By, At: r.At, Until: r.Expires, Why: r.LiftReason}
 	switch {
 	case r.Lifted:
 		v.State = "levantada"
@@ -248,20 +192,20 @@ func sanctionView(r community.SanctionRow, canAppeal bool) SanctionView {
 		v.State = "vencida"
 	}
 	if r.Appeal != nil {
-		v.Appeal = &AppealView{State: r.Appeal.State, Body: r.Appeal.Body, Note: r.Appeal.Note, ResolvedBy: r.Appeal.ResolvedBy}
+		v.Appeal = &vbase.AppealView{State: r.Appeal.State, Body: r.Appeal.Body, Note: r.Appeal.Note, ResolvedBy: r.Appeal.ResolvedBy}
 	}
 	v.CanAppeal = canAppeal && !r.Lifted && r.Appeal == nil
 	return v
 }
 
-func (s *Server) sanctionPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) sanctionPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
 	}
 	ctx := r.Context()
-	vm := SanctionVM{Ref: ref, Steps: community.Steps, IsAgent: u.Kind == "agent"}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Tu situación", Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, Crumb{Label: "Tu situación"})
+	vm := vadmin.SanctionVM{Ref: ref, Steps: community.Steps, IsAgent: u.Kind == "agent"}
+	vm.Page = s.lite(w, r, ref, u, "comunidad", "Tu situación", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "Tu situación"})
 	var err error
 	if vm.Conduct, err = s.com.ConductOf(ctx, ref.Project.ID); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el código de conducta", err.Error())
@@ -284,12 +228,12 @@ func (s *Server) sanctionPage(w http.ResponseWriter, r *http.Request, ref Projec
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el bloqueo de la organización", err.Error())
 		return
 	} else if blocked {
-		vm.OrgBlock = &OrgBlockView{Org: ref.Org.Name, Reason: b.Reason, By: b.By, At: b.At}
+		vm.OrgBlock = &vadmin.OrgBlockView{Org: ref.Org.Name, Reason: b.Reason, By: b.By, At: b.At}
 	}
-	s.render(w, r, http.StatusOK, sanctionPageView(vm))
+	s.render(w, r, http.StatusOK, vadmin.SanctionPageView(vm))
 }
 
-func (s *Server) appealPost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) appealPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -318,7 +262,7 @@ func (s *Server) appealPost(w http.ResponseWriter, r *http.Request, ref ProjectR
 
 // ---------- lo que hace quien modera ----------
 
-func (s *Server) conductSet(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) conductSet(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	to := ref.Base() + "/moderacion"
 	if !s.modOnly(w, r, ref, u) || !s.formOrFail(w, r) {
@@ -331,7 +275,7 @@ func (s *Server) conductSet(w http.ResponseWriter, r *http.Request, ref ProjectR
 	s.finish(w, r, to, comErr(err), "Escala de sanciones guardada.")
 }
 
-func (s *Server) sanctionLift(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) sanctionLift(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	to := ref.Base() + "/moderacion"
 	if !s.modOnly(w, r, ref, u) || !s.formOrFail(w, r) {
@@ -350,7 +294,7 @@ func (s *Server) sanctionLift(w http.ResponseWriter, r *http.Request, ref Projec
 	s.finish(w, r, to, comErr(err), "Sanción levantada.")
 }
 
-func (s *Server) appealResolve(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) appealResolve(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	to := ref.Base() + "/moderacion"
 	if !s.modOnly(w, r, ref, u) || !s.formOrFail(w, r) {
@@ -376,27 +320,7 @@ func (s *Server) appealResolve(w http.ResponseWriter, r *http.Request, ref Proje
 
 // ---------- datos para la cola ----------
 
-// SanctionRowVM es una sanción en la cola del proyecto.
-type SanctionRowVM struct {
-	SanctionView
-	Target, TargetName string
-	AppealState        string
-	Active             bool
-}
-
-// AppealRowVM es una apelación en la cola del proyecto.
-type AppealRowVM struct {
-	ID, Handle, Name, Body, State, Note, ResolvedBy string
-	At                                              time.Time
-	Level, LevelLabel, SanctionNote, SanctionBy     string
-	SanctionAt                                      time.Time
-	CanResolve                                      bool
-	OwnSanction                                     bool   // la puso quien mira: la resuelve otra persona
-	Alone                                           bool   // no hay nadie más: la resuelve quien la puso
-	Project, ProjectHref                            string // en la cola de la instalación: de qué proyecto es
-}
-
-func (s *Server) loadSanctions(ctx context.Context, ref ProjectRef, u *store.User, adv *AdvVM) error {
+func (s *Server) loadSanctions(ctx context.Context, ref vbase.ProjectRef, u *store.User, adv *vbase.AdvVM) error {
 	var err error
 	if adv.Conduct, err = s.com.ConductOf(ctx, ref.Project.ID); err != nil {
 		return err
@@ -407,7 +331,7 @@ func (s *Server) loadSanctions(ctx context.Context, ref ProjectRef, u *store.Use
 		return err
 	}
 	for _, r := range rows {
-		v := SanctionRowVM{SanctionView: sanctionView(r, false), Target: r.Target, TargetName: r.TargetName, Active: r.Active}
+		v := vbase.SanctionRowVM{SanctionView: sanctionView(r, false), Target: r.Target, TargetName: r.TargetName, Active: r.Active}
 		if r.Appeal != nil {
 			v.AppealState = r.Appeal.State
 		}
@@ -418,7 +342,7 @@ func (s *Server) loadSanctions(ctx context.Context, ref ProjectRef, u *store.Use
 		return err
 	}
 	for _, a := range aps {
-		row := AppealRowVM{ID: a.ID.String(), Handle: a.UserHandle, Name: a.UserName, Body: a.Body, State: a.State, Note: a.ResolutionNote, ResolvedBy: a.ResolvedByHandle, At: a.CreatedAt.Time,
+		row := vbase.AppealRowVM{ID: a.ID.String(), Handle: a.UserHandle, Name: a.UserName, Body: a.Body, State: a.State, Note: a.ResolutionNote, ResolvedBy: a.ResolvedByHandle, At: a.CreatedAt.Time,
 			Level: a.SanctionLevel, LevelLabel: community.StepLabel(a.SanctionLevel), SanctionNote: a.SanctionNote, SanctionBy: a.SanctionByHandle, SanctionAt: a.SanctionAt.Time}
 		if a.State == "abierta" && u != nil {
 			sn := store.Sanction{ID: a.SanctionID, ProjectID: a.ProjectID, CreatedBy: a.SanctionBy}
@@ -440,15 +364,8 @@ func (s *Server) loadSanctions(ctx context.Context, ref ProjectRef, u *store.Use
 	return nil
 }
 
-func untilLabel(t *time.Time) string {
-	if t == nil {
-		return ""
-	}
-	return community.UntilText(*t)
-}
-
 // modOnly responde 403 si quien pide no es una persona que modera el proyecto.
-func (s *Server) modOnly(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) bool {
+func (s *Server) modOnly(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) bool {
 	if s.canModerate(r.Context(), u, ref) {
 		return true
 	}

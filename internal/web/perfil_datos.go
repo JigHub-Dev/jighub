@@ -11,6 +11,8 @@ import (
 
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Lo que la página de perfil calcula además de las cifras: el calendario del año, los proyectos y lo que le falta a una cuenta
@@ -27,29 +29,6 @@ const (
 	calWeeks = 53
 )
 
-// CalDayVM es un cuadro del calendario.
-type CalDayVM struct {
-	X, Y  string
-	Level string // 0 a 4
-	Title string
-}
-
-// CalTextVM es un rótulo (mes o día de la semana).
-type CalTextVM struct {
-	X, Y, Text string
-}
-
-// CalendarVM es el año de actividad, por día.
-type CalendarVM struct {
-	Days                     []CalDayVM
-	Months, Weekdays         []CalTextVM
-	Active                   []string // los días con algo, en texto: lo que no se saca de un dibujo
-	Total                    int
-	Lands, Issues, Proposals int
-	Reviews, Reverted        int
-	Width, Height, ViewBox   string
-}
-
 func fechaLarga(t time.Time) string {
 	return strconv.Itoa(t.Day()) + " de " + mesesLargos[t.Month()-1] + " de " + strconv.Itoa(t.Year())
 }
@@ -59,19 +38,19 @@ func desde(t time.Time) string { return mesesLargos[t.Month()-1] + " de " + strc
 func activityText(a community.Activity) string {
 	var parts []string
 	if a.Lands > 0 {
-		parts = append(parts, countLabel(a.Lands, "cambio", "cambios"))
+		parts = append(parts, vbase.CountLabel(a.Lands, "cambio", "cambios"))
 	}
 	if a.Issues > 0 {
-		parts = append(parts, countLabel(a.Issues, "issue resuelto", "issues resueltos"))
+		parts = append(parts, vbase.CountLabel(a.Issues, "issue resuelto", "issues resueltos"))
 	}
 	if a.Proposals > 0 {
-		parts = append(parts, countLabel(a.Proposals, "propuesta unida", "propuestas unidas"))
+		parts = append(parts, vbase.CountLabel(a.Proposals, "propuesta unida", "propuestas unidas"))
 	}
 	if a.Reviews > 0 {
-		parts = append(parts, countLabel(a.Reviews, "revisión", "revisiones"))
+		parts = append(parts, vbase.CountLabel(a.Reviews, "revisión", "revisiones"))
 	}
 	if a.Reverted > 0 {
-		parts = append(parts, countLabel(a.Reverted, "revertido", "revertidos"))
+		parts = append(parts, vbase.CountLabel(a.Reverted, "revertido", "revertidos"))
 	}
 	if len(parts) == 0 {
 		return "Sin actividad"
@@ -80,7 +59,7 @@ func activityText(a community.Activity) string {
 }
 
 // calendar arma el año que termina hoy, en columnas de semanas de lunes a domingo.
-func calendar(days map[string]community.Activity, now time.Time) *CalendarVM {
+func calendar(days map[string]community.Activity, now time.Time) *vbase.CalendarVM {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	start := today.AddDate(0, 0, -int((today.Weekday()+6)%7)-7*(calWeeks-1))
 	peak := 0
@@ -88,9 +67,9 @@ func calendar(days map[string]community.Activity, now time.Time) *CalendarVM {
 		peak = max(peak, days[d.Format(time.DateOnly)].Total())
 	}
 	w, h := calLeft+calWeeks*calStep, calTop+7*calStep
-	vm := &CalendarVM{Width: strconv.Itoa(w), Height: strconv.Itoa(h), ViewBox: "0 0 " + strconv.Itoa(w) + " " + strconv.Itoa(h)}
+	vm := &vbase.CalendarVM{Width: strconv.Itoa(w), Height: strconv.Itoa(h), ViewBox: "0 0 " + strconv.Itoa(w) + " " + strconv.Itoa(h)}
 	for i, name := range []string{"lun", "mié", "vie"} {
-		vm.Weekdays = append(vm.Weekdays, CalTextVM{X: "0", Y: strconv.Itoa(calTop + i*2*calStep + calCell - 1), Text: name})
+		vm.Weekdays = append(vm.Weekdays, vbase.CalTextVM{X: "0", Y: strconv.Itoa(calTop + i*2*calStep + calCell - 1), Text: name})
 	}
 	lastLabel := -3
 	for week, i := 0, 0; ; i++ {
@@ -102,7 +81,7 @@ func calendar(days map[string]community.Activity, now time.Time) *CalendarVM {
 		x := calLeft + week*calStep
 		// El mes se rotula en la primera semana que empieza en él; dos rótulos no pueden pisarse.
 		if i%7 == 0 && d.Day() <= 7 && week-lastLabel >= 3 && week < calWeeks-1 {
-			vm.Months = append(vm.Months, CalTextVM{X: strconv.Itoa(x), Y: "10", Text: mesesCortos[d.Month()-1]})
+			vm.Months = append(vm.Months, vbase.CalTextVM{X: strconv.Itoa(x), Y: "10", Text: vadmin.MesesCortos[d.Month()-1]})
 			lastLabel = week
 		}
 		a := days[d.Format(time.DateOnly)]
@@ -112,7 +91,7 @@ func calendar(days map[string]community.Activity, now time.Time) *CalendarVM {
 			level = min(4, (n*4+peak-1)/peak)
 		}
 		title := activityText(a) + " · " + fechaLarga(d)
-		vm.Days = append(vm.Days, CalDayVM{X: strconv.Itoa(x), Y: strconv.Itoa(calTop + (i%7)*calStep), Level: strconv.Itoa(level), Title: title})
+		vm.Days = append(vm.Days, vbase.CalDayVM{X: strconv.Itoa(x), Y: strconv.Itoa(calTop + (i%7)*calStep), Level: strconv.Itoa(level), Title: title})
 		if n > 0 || a.Reverted > 0 {
 			vm.Active = append([]string{title}, vm.Active...)
 			vm.Total += n
@@ -126,7 +105,7 @@ func calendar(days map[string]community.Activity, now time.Time) *CalendarVM {
 	return vm
 }
 
-func (s *Server) profileCalendar(ctx context.Context, fam []store.User, handles []string, projects []uuid.UUID) *CalendarVM {
+func (s *Server) profileCalendar(ctx context.Context, fam []store.User, handles []string, projects []uuid.UUID) *vbase.CalendarVM {
 	ids := make([]uuid.UUID, len(fam))
 	for i, u := range fam {
 		ids[i] = u.ID
@@ -162,17 +141,12 @@ func (s *Server) profileProjects(ctx context.Context, who store.User, handles []
 	return out
 }
 
-// TodoVM es algo que le falta al perfil propio.
-type TodoVM struct {
-	Icon, Title, Detail, Label, Href string
-}
-
 // profileTodo propone lo siguiente a quien mira su propio perfil: solo lo que todavía no hizo.
-func profileTodo(vm *PublicProfileVM) []TodoVM {
-	var out []TodoVM
+func profileTodo(vm *vbase.PublicProfileVM) []vbase.TodoVM {
+	var out []vbase.TodoVM
 	add := func(done bool, icon, title, detail, label, href string) {
 		if !done {
-			out = append(out, TodoVM{icon, title, detail, label, href})
+			out = append(out, vbase.TodoVM{Icon: icon, Title: title, Detail: detail, Label: label, Href: href})
 		}
 	}
 	add(vm.PhotoHash != "" || !vm.CanUploadPhoto, "smile-plus", "Pon tu foto", "Así se te reconoce en cambios, conversaciones y listas.", "Subir foto", "/ajustes/perfil#foto")
@@ -190,20 +164,4 @@ func (s *Server) agentHref(ctx context.Context, a store.User) string {
 		}
 	}
 	return "/ajustes/agentes/" + a.Handle
-}
-
-// palabra es la forma que acompaña a una cifra escrita aparte.
-func palabra(n int, una, varias string) string {
-	if n == 1 {
-		return una
-	}
-	return varias
-}
-
-// cifra es el contador de una pestaña; sin nada no se escribe un cero.
-func cifra(n int) string {
-	if n == 0 {
-		return ""
-	}
-	return itoaC(n)
 }

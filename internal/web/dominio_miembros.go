@@ -8,14 +8,15 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		g.HandleFunc("POST /orgs/{org}/seguridad/dominio-miembros", s.acct(s.memberDomainSave))
 	})
-	auditLabels[audit.OrgMemberDomainOn] = "Limitó los miembros a sus dominios verificados"
-	auditLabels[audit.OrgMemberDomainOff] = "Dejó de limitar los miembros por dominio"
+	vbase.AuditLabels[audit.OrgMemberDomainOn] = "Limitó los miembros a sus dominios verificados"
+	vbase.AuditLabels[audit.OrgMemberDomainOff] = "Dejó de limitar los miembros por dominio"
 }
 
 func (s *Server) memberDomainSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

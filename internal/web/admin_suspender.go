@@ -13,21 +13,13 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
 )
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("POST /admin/cuentas/suspender", s.adminOnly(s.adminSuspendMany))
 	})
-}
-
-// AdminSuspendVM es la página de confirmación.
-type AdminSuspendVM struct {
-	Page
-	Handles []string
-	Reason  string
-	Error   string
-	Return  string
 }
 
 func (s *Server) adminSuspendMany(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -51,12 +43,12 @@ func (s *Server) adminSuspendMany(w http.ResponseWriter, r *http.Request, u stor
 	}
 	reason := formVal(r, "motivo")
 	if formVal(r, "confirmar") != "si" || reason == "" {
-		vm := AdminSuspendVM{Page: s.adminPage(w, r, u, "Suspender cuentas", "Cuentas"), Handles: handles, Return: back}
+		vm := vadmin.AdminSuspendVM{Page: s.adminPage(w, r, u, "Suspender cuentas", "Cuentas"), Handles: handles, Return: back}
 		status := http.StatusOK
 		if formVal(r, "confirmar") == "si" {
 			vm.Error, status = "Escribe el motivo.", http.StatusUnprocessableEntity
 		}
-		s.render(w, r, status, adminSuspendPage(vm))
+		s.render(w, r, status, vadmin.AdminSuspendPage(vm))
 		return
 	}
 	ctx := context.WithoutCancel(r.Context()) // cerrar la pestaña no deja el lote a medias
@@ -78,9 +70,9 @@ func (s *Server) adminSuspendMany(w http.ResponseWriter, r *http.Request, u stor
 	ok := "Cuentas suspendidas: " + strconv.Itoa(done) + "."
 	if len(failed) > 0 {
 		// En la misma página y no en el aviso flotante, que recorta: quedan solo las que fallaron, para repetirlas.
-		vm := AdminSuspendVM{Page: s.adminPage(w, r, u, "Suspender cuentas", "Cuentas"), Handles: left, Reason: reason, Return: back,
+		vm := vadmin.AdminSuspendVM{Page: s.adminPage(w, r, u, "Suspender cuentas", "Cuentas"), Handles: left, Reason: reason, Return: back,
 			Error: ok + " Sin suspender o a medias: " + strings.Join(failed, " · ")}
-		s.render(w, r, http.StatusUnprocessableEntity, adminSuspendPage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vadmin.AdminSuspendPage(vm))
 		return
 	}
 	s.finish(w, r, back, nil, ok)

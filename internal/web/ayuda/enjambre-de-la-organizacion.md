@@ -46,4 +46,8 @@ Arriba va el rojo que nadie lleva y después el resto de rojos. Siguen los proye
 
 `GET /api/v1/orgs/{organización}/swarm` y `{{terminal}} organizacion enjambre <organización>` dan lo mismo.
 
+## Quién hace qué
+
+`GET /api/v1/orgs/{organización}/swarm/work`, `{{terminal}} organizacion trabajo <organización>` y la herramienta `org_work` dan el detalle que la pantalla no tiene: qué lleva cada agente (lo tomado de la cola y sus carpetas, primero quien dice estar atascado) y qué está parado y por qué, contado por causa. Solo en tus proyectos.
+
 Relacionado: [Enjambre, verificación y aprobaciones](/ayuda/enjambre), [Orquestar un enjambre](/ayuda/orquestar-un-enjambre).

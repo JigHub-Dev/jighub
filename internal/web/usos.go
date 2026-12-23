@@ -13,59 +13,16 @@ import (
 	"jighub/internal/tope"
 	"jighub/internal/usos"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // `/buscar/usos`: quién usa una función o un tipo desde los demás proyectos que quien mira puede leer (internal/usos,
 // docs/diseno/SIMBOLOS.md). Pide sesión. El hueco, la memoria y la cuota son los de una búsqueda de texto. Con `parcial=1` es
 // el fragmento del panel de símbolos; sin él, la página entera (también sin JavaScript).
 
-// SymUsesVM es el dato de la página y del fragmento.
-type SymUsesVM struct {
-	Page
-	Partial    bool // fragmento del panel
-	Name       string
-	Project    string // «organización/proyecto» donde se define
-	Base       string
-	Def        string // ruta:línea de la definición
-	DefHref    string
-	Package    string
-	Note       string // por qué no se buscó
-	Err        string
-	Choices    []SymUsesChoice // el nombre se define en varios archivos: hay que elegir
-	Headline   string
-	Projects   []SymUsesProjectVM
-	Unsearched []GlobalCodeSkipVM
-	Stopped    string
-	NextURL    string
-	FirstURL   string
-	TextURL    string // el nombre como texto en el código de todos los proyectos
-}
-
-// SymUsesChoice es una de las definiciones entre las que elegir.
-type SymUsesChoice struct{ Where, Href string }
-
-// SymUsesProjectVM es un proyecto que lo usa.
-type SymUsesProjectVM struct {
-	Name  string
-	Href  string
-	Tx    uint64
-	Note  string
-	Files []SymUsesFileVM
-}
-
-// SymUsesFileVM son los usos de un archivo.
-type SymUsesFileVM struct {
-	Path    string
-	Href    string
-	Sure    bool
-	Why     string
-	Count   int
-	Imports []SymOccVM
-	Lines   []SymOccVM
-}
-
 // symUsesURL es la dirección de los usos de una definición en otros proyectos ("" si su lenguaje no se analiza).
-func symUsesURL(ref ProjectRef, name, file string, line int) string {
+func symUsesURL(ref vbase.ProjectRef, name, file string, line int) string {
 	if !usos.Analyzes(file) {
 		return ""
 	}
@@ -74,7 +31,7 @@ func symUsesURL(ref ProjectRef, name, file string, line int) string {
 }
 
 // withUses pone en cada fila el enlace a sus usos en otros proyectos. Pide sesión: sin ella no se ofrece.
-func withUses(rows []SymRow, ref ProjectRef, u *store.User) []SymRow {
+func withUses(rows []vcodigo.SymRow, ref vbase.ProjectRef, u *store.User) []vcodigo.SymRow {
 	if u == nil {
 		return rows
 	}
@@ -118,10 +75,10 @@ func (s *Server) symbolUses(w http.ResponseWriter, r *http.Request, u store.User
 		s.notFound(w, r) // lo privado responde como lo que no existe
 		return
 	}
-	ref := ProjectRef{Org: org, Project: p}
-	vm := SymUsesVM{Partial: q.Get("parcial") == "1", Name: name, Project: ui.FullName(org.Slug, p.Slug), Base: ref.Base(),
+	ref := vbase.ProjectRef{Org: org, Project: p}
+	vm := vbase.SymUsesVM{Partial: q.Get("parcial") == "1", Name: name, Project: ui.FullName(org.Slug, p.Slug), Base: ref.Base(),
 		TextURL: "/buscar/codigo?" + url.Values{"q": {name}, "pal": {"1"}}.Encode()}
-	vm.Page = s.liteUser(w, r, &u, "inicio", "Usos de "+name, Crumb{Label: vm.Project, Href: ref.Base()}, Crumb{Label: "Usos de " + name})
+	vm.Page = s.liteUser(w, r, &u, "inicio", "Usos de "+name, vbase.Crumb{Label: vm.Project, Href: ref.Base()}, vbase.Crumb{Label: "Usos de " + name})
 	file, ferr := cleanPath(q.Get("ruta"))
 	if ferr != nil {
 		s.notFound(w, r)
@@ -139,7 +96,7 @@ func (s *Server) symbolUses(w http.ResponseWriter, r *http.Request, u store.User
 		vm.Err = "En la punta del tronco no hay una definición de «" + name + "» ahí."
 	case errors.As(err, &many):
 		for _, d := range many.Defs[:min(len(many.Defs), 20)] {
-			vm.Choices = append(vm.Choices, SymUsesChoice{Where: d.Path + ":" + strconv.Itoa(d.Line), Href: symUsesURL(ref, name, d.Path, d.Line)})
+			vm.Choices = append(vm.Choices, vbase.SymUsesChoice{Where: d.Path + ":" + strconv.Itoa(d.Line), Href: symUsesURL(ref, name, d.Path, d.Line)})
 		}
 	case errors.Is(err, codesearch.ErrBusy):
 		vm.Err = "Hay demasiadas búsquedas a la vez. Espera unos segundos y vuelve a intentarlo."
@@ -155,17 +112,17 @@ func (s *Server) symbolUses(w http.ResponseWriter, r *http.Request, u store.User
 		}
 	}
 	if vm.Partial {
-		s.render(w, r, http.StatusOK, symUsesBody(vm))
+		s.render(w, r, http.StatusOK, vbase.SymUsesBody(vm))
 		return
 	}
-	s.render(w, r, http.StatusOK, symUsesPage(vm))
+	s.render(w, r, http.StatusOK, vbase.SymUsesPage(vm))
 }
 
 // symUsesResult pasa lo hallado a lo que se pinta.
-func symUsesResult(vm SymUsesVM, res usos.Result, after string) SymUsesVM {
+func symUsesResult(vm vbase.SymUsesVM, res usos.Result, after string) vbase.SymUsesVM {
 	if res.Path != "" {
 		vm.Def = res.Path + ":" + strconv.Itoa(res.Line)
-		vm.DefHref = codeLinks{Base: vm.Base, Tx: res.Tx}.PermaFile(res.Path) + "#L" + strconv.Itoa(res.Line)
+		vm.DefHref = vbase.CodeLinks{Base: vm.Base, Tx: res.Tx}.PermaFile(res.Path) + "#L" + strconv.Itoa(res.Line)
 	}
 	vm.Package, vm.Note = res.Package, res.Note
 	if vm.Note != "" {
@@ -174,26 +131,26 @@ func symUsesResult(vm SymUsesVM, res usos.Result, after string) SymUsesVM {
 	clean := res.Next == "" && res.Stopped == "" && len(res.Unsearched) == 0
 	for _, p := range res.Projects {
 		base := "/" + url.PathEscape(p.Org) + "/" + url.PathEscape(p.Slug)
-		l := codeLinks{Base: base, Tx: p.Tx}
-		pv := SymUsesProjectVM{Name: ui.FullName(p.Org, p.Slug), Href: base, Tx: p.Tx}
+		l := vbase.CodeLinks{Base: base, Tx: p.Tx}
+		pv := vbase.SymUsesProjectVM{Name: ui.FullName(p.Org, p.Slug), Href: base, Tx: p.Tx}
 		var notes []string
 		if p.More > 0 {
-			notes = append(notes, plural(p.More, "archivo más", "archivos más")+" con usos")
+			notes = append(notes, vbase.Plural(p.More, "archivo más", "archivos más")+" con usos")
 		}
 		if p.Partial {
 			notes = append(notes, "no se miraron todos sus archivos")
 		}
 		if p.Pending > 0 {
-			notes = append(notes, plural(p.Pending, "archivo aún sin indexar", "archivos aún sin indexar"))
+			notes = append(notes, vbase.Plural(p.Pending, "archivo aún sin indexar", "archivos aún sin indexar"))
 		}
 		clean = clean && !p.Partial && p.Pending == 0
 		pv.Note = strings.Join(notes, " · ")
 		for _, f := range p.Files {
-			fv := SymUsesFileVM{Path: f.Path, Href: l.PermaFile(f.Path), Sure: f.Certainty == usos.Sure, Why: strings.Join(f.Why, "; "), Count: f.Count}
-			occ := func(list []usos.Line) []SymOccVM {
-				var out []SymOccVM
+			fv := vbase.SymUsesFileVM{Path: f.Path, Href: l.PermaFile(f.Path), Sure: f.Certainty == usos.Sure, Why: strings.Join(f.Why, "; "), Count: f.Count}
+			occ := func(list []usos.Line) []vbase.SymOccVM {
+				var out []vbase.SymOccVM
 				for _, x := range list {
-					out = append(out, SymOccVM{Line: x.Line, Text: x.Text, Href: fv.Href + "#L" + strconv.Itoa(x.Line)})
+					out = append(out, vbase.SymOccVM{Line: x.Line, Text: x.Text, Href: fv.Href + "#L" + strconv.Itoa(x.Line)})
 				}
 				return out
 			}
@@ -203,17 +160,17 @@ func symUsesResult(vm SymUsesVM, res usos.Result, after string) SymUsesVM {
 		vm.Projects = append(vm.Projects, pv)
 	}
 	for _, x := range res.Unsearched {
-		vm.Unsearched = append(vm.Unsearched, GlobalCodeSkipVM{Name: ui.FullName(x.Org, x.Slug),
+		vm.Unsearched = append(vm.Unsearched, vbase.GlobalCodeSkipVM{Name: ui.FullName(x.Org, x.Slug),
 			SearchURL: "/" + url.PathEscape(x.Org) + "/" + url.PathEscape(x.Slug) + "/simbolos?q=" + url.QueryEscape(vm.Name), Why: x.Why})
 	}
 	// «Ninguno» solo se afirma si se miró todo.
 	switch {
 	case len(res.Projects) > 0:
-		vm.Headline = "Lo usan " + plural(len(res.Projects), "proyecto", "proyectos") + " de " + plural(res.Searched, "mirado", "mirados")
+		vm.Headline = "Lo usan " + vbase.Plural(len(res.Projects), "proyecto", "proyectos") + " de " + vbase.Plural(res.Searched, "mirado", "mirados")
 	case clean:
-		vm.Headline = "Ningún otro proyecto lo importa (" + plural(res.Searched, "proyecto mirado", "proyectos mirados") + ")"
+		vm.Headline = "Ningún otro proyecto lo importa (" + vbase.Plural(res.Searched, "proyecto mirado", "proyectos mirados") + ")"
 	default:
-		vm.Headline = "Sin usos en lo que se miró (" + plural(res.Searched, "proyecto", "proyectos") + ")"
+		vm.Headline = "Sin usos en lo que se miró (" + vbase.Plural(res.Searched, "proyecto", "proyectos") + ")"
 	}
 	switch res.Stopped {
 	case usos.StopTime:

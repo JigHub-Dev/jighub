@@ -12,7 +12,7 @@ func TestEnlacesDeLasOpcionesDeUnaPregunta(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("enlaces: %q", got)
 	}
-	if want := "https://jh.example/o/p/preguntas?contestar=abc&opcion=1#p-abc"; !strings.HasSuffix(got[0], want) {
+	if want := "https://jh.example/o/p/preguntas?contestar=abc&opcion=1&de_aviso=p-abc#p-abc"; !strings.HasSuffix(got[0], want) {
 		t.Errorf("primero: %q", got[0])
 	}
 	if strings.Contains(got[1], "https://malo.example") {

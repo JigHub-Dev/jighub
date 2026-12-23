@@ -1,0 +1,105 @@
+package vbase
+
+import (
+	"strconv"
+
+	"jighub/internal/accounts"
+	"jighub/internal/web/ui"
+)
+
+templ OrgContributionsView(vm OrgContributionsVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-ancha">
+			@OrgHeader(vm.OrgVM, "Contribuciones", "Cuánto hizo cada miembro y cada agente dentro de la organización.")
+			<p class="mut"><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/auditoria") }>Volver a Auditoría</a> · <a href="/ayuda/contribuciones-de-la-organizacion">Qué se cuenta</a></p>
+			<nav class="rango" aria-label="Periodo">
+				for _, d := range periodRanges {
+					<a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/contribuciones?dias=" + strconv.Itoa(d)) } { ActualRango(d == vm.Days)... }>{ strconv.Itoa(d) } días</a>
+				}
+			</nav>
+			<form class="filtros" method="get" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/contribuciones") } aria-label="Elegir fechas y proyecto">
+				<label>Desde <input type="date" name="desde" value={ vm.Since }/></label>
+				<label>Hasta <input type="date" name="hasta" value={ vm.Until }/></label>
+				<label>Proyecto <input type="text" name="proyecto" value={ vm.Project }/></label>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Ver", Type: "submit", Small: true})
+			</form>
+			if vm.Problem != "" {
+				@ui.Flash("aviso", vm.Problem)
+			} else {
+				@orgContributionsBody(vm)
+			}
+		</div>
+	}
+}
+
+templ orgContributionsBody(vm OrgContributionsVM) {
+	<p class="mut">{ contributionSpan(vm.Report) } <a href={ templ.SafeURL(vm.Href(vm.Project, "csv")) }>Bajar en CSV</a></p>
+	<section class="seccion" aria-labelledby="contrib-quien">
+		<h2 id="contrib-quien">Por persona y agente</h2>
+		<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Contribuciones por persona y agente">
+			<table class="tabla tabla-apilable">
+				<thead>
+					<tr>
+						<th scope="col">Cuenta</th>
+						<th scope="col">Cambios</th>
+						<th scope="col">Propuestas abiertas</th>
+						<th scope="col">Propuestas unidas</th>
+						<th scope="col">Revisiones</th>
+						<th scope="col">Issues abiertos</th>
+						<th scope="col">Issues cerrados</th>
+						<th scope="col">Comentarios</th>
+						<th scope="col">Ejecuciones</th>
+						<th scope="col">Tokens</th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, a := range vm.Report.Accounts {
+						<tr>
+							<th scope="row"><span class="mono">{ "@" + a.Account }</span> <small class="mut">{ contributionWho(a) }</small></th>
+							@orgContributionCells(a.Totals)
+						</tr>
+					}
+					<tr>
+						<th scope="row">Total</th>
+						@orgContributionCells(vm.Report.Totals)
+					</tr>
+				</tbody>
+			</table>
+		</div>
+		<p class="mut">Van por orden alfabético, primero las personas. Los revertidos no suman en «Cambios».</p>
+	</section>
+	<section class="seccion" aria-labelledby="contrib-proyecto">
+		<h2 id="contrib-proyecto">Por proyecto</h2>
+		if len(vm.Report.Projects) == 0 {
+			<p>En este periodo no hay nada que contar.</p>
+		} else {
+			<ul class="filas" role="list">
+				for _, p := range vm.Report.Projects {
+					<li class="fila">
+						<div class="fila-id">
+							<div>
+								<b><a href={ templ.SafeURL(vm.Href(p.Project, "")) }>{ p.Project }</a></b>
+								<small>{ contributionLine(p.Counts) }</small>
+							</div>
+						</div>
+					</li>
+				}
+			</ul>
+		}
+		if vm.Project != "" {
+			<p><a href={ templ.SafeURL(vm.Href("", "")) }>Ver todos los proyectos</a></p>
+		}
+	</section>
+}
+
+templ orgContributionCells(n accounts.ContributionCounts) {
+	<td data-label="Cambios">{ strconv.Itoa(n.Changes) }</td>
+	<td data-label="Propuestas abiertas">{ strconv.Itoa(n.ProposalsOpened) }</td>
+	<td data-label="Propuestas unidas">{ strconv.Itoa(n.ProposalsMerged) }</td>
+	<td data-label="Revisiones">{ strconv.Itoa(n.Reviews) }</td>
+	<td data-label="Issues abiertos">{ strconv.Itoa(n.IssuesOpened) }</td>
+	<td data-label="Issues cerrados">{ strconv.Itoa(n.IssuesClosed) }</td>
+	<td data-label="Comentarios">{ strconv.Itoa(n.Comments) }</td>
+	<td data-label="Ejecuciones">{ strconv.Itoa(n.Runs) }</td>
+	<td data-label="Tokens">{ strconv.FormatInt(n.Tokens, 10) }</td>
+}

@@ -384,6 +384,9 @@ func (s *Service) AnswerInvite(ctx context.Context, c Caller, org store.Organiza
 			if err := miembros.Poner(ctx, q, store.UpsertOrgMemberParams{OrgID: org.ID, UserID: u.ID, Role: inv.Role}); err != nil {
 				return err
 			}
+			if err := s.restoreOnAccept(ctx, q, c.IP, org, u, inv.InvitedBy); err != nil {
+				return err
+			}
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.InvitationUsed, ResourceKind: "invitation", ResourceID: id.String(), IP: c.IP,
 			Detail: detail}.By(c.Actor))

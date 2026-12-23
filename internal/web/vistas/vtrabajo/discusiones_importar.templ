@@ -1,0 +1,60 @@
+package vtrabajo
+
+import (
+	"fmt"
+
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ DiscussionImportView(vm DiscussionImportVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Traer discusiones</h1>
+					<p>Un zip con la carpeta «discusiones» de la exportación de un proyecto.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver a las discusiones", Href: vm.Base, Icon: "arrow-left"})
+				</div>
+			</header>
+			if vm.Problem != "" {
+				@ui.Flash("peligro", vm.Problem)
+			}
+			if vm.Result != nil {
+				@ui.Flash("ok", fmt.Sprintf("Discusiones nuevas: %d. Ya estaban (no se tocaron): %d. Comentarios nuevos: %d.", vm.Result.Created, vm.Result.Existing, vm.Result.Comments))
+				if vm.Result.Hidden > 0 {
+					<p class="mut">{ fmt.Sprintf("Comentarios ocultos o borrados en el origen, que no vienen: %d.", vm.Result.Hidden) }</p>
+				}
+				if len(vm.Result.Skipped) > 0 {
+					<section class="caja">
+						<header class="caja-cab"><h2>Discusiones que no entraron</h2></header>
+						<div class="caja-cuerpo">
+							<ul>
+								for _, x := range vm.Result.Skipped {
+									<li>{ x.Title }: { x.Why }</li>
+								}
+							</ul>
+							if vm.Result.More > 0 {
+								<p class="mut">{ fmt.Sprintf("Y %d más.", vm.Result.More) }</p>
+							}
+						</div>
+					</section>
+				}
+			}
+			<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/-/importar") } enctype="multipart/form-data" hx-boost="false">
+				@ui.Field(ui.FieldProps{ID: "zip", Label: "Archivo zip (hasta 16 MiB)"}) {
+					<input class="entrada" type="file" id="zip" name="zip" accept=".zip,application/zip" required/>
+				}
+				<p class="mut">
+					Entran la categoría, el título, el texto, los comentarios con sus hilos, la respuesta marcada y el estado. El autor queda como texto, sin cuenta,
+					y nadie recibe avisos. Las encuestas llegan como texto con sus cifras; no vienen los votos, las reacciones ni las imágenes. Lo que ya está no se duplica.
+				</p>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Traer", Type: "submit", Icon: "upload"})
+				</div>
+			</form>
+		</div>
+	}
+}

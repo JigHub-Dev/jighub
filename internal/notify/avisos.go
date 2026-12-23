@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/avisoref"
 	"jighub/internal/store"
 )
 
@@ -150,7 +151,7 @@ func answerLinks(base, href string, detail []byte) []string {
 	}
 	out := make([]string, len(d.Opciones))
 	for k, o := range d.Opciones {
-		out[k] = "Contestar «" + sinEnlaces(o) + "»: " + base + path + "?contestar=" + id + "&opcion=" + strconv.Itoa(k+1) + "#p-" + id
+		out[k] = "Contestar «" + sinEnlaces(o) + "»: " + avisoref.Marked(base+path+"?contestar="+id+"&opcion="+strconv.Itoa(k+1)+"#p-"+id)
 	}
 	return out
 }
@@ -435,7 +436,7 @@ func writeEntry(b *strings.Builder, project, title, body, link string, actions .
 		b.WriteString("  " + strings.ReplaceAll(body, "\n", "\n  ") + "\n")
 	}
 	if link != "" {
-		b.WriteString("  " + link + "\n")
+		b.WriteString("  " + avisoref.Marked(link) + "\n")
 	}
 	for _, a := range actions {
 		b.WriteString("  " + a + "\n")

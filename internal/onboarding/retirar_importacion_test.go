@@ -167,3 +167,57 @@ func TestArrancarBorraLosSecretosDeEntradaYNoLosDelEnvio(t *testing.T) {
 		}
 	}
 }
+
+// Un nombre que antes fue de otro no vacía la llave de quien lo tiene ahora, y renombrar no le quita la suya a un envío.
+func TestArrancarNoVaciaLlavesPorElNombre(t *testing.T) {
+	e := newRLSEnv(t)
+	e.limit(t, 10)
+	ctx := context.Background()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := e.admin.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := func(name string) uuid.UUID {
+		t.Helper()
+		p, err := e.create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(`INSERT INTO project_deploy_keys (project_id, org_id, public_key, key_sealed) VALUES ($1, $2, 'ssh-ed25519 AAAA', 'x')`, p.ID, e.org.ID)
+		return p.ID
+	}
+	heredado, propio, renombrado := project("heredado"), project("propio"), project("renombrado")
+	// days: con dos días la línea es anterior a los proyectos y no lleva identificador, como las de antes.
+	alta := func(action, slug string, days int) {
+		t.Helper()
+		exec(`INSERT INTO audit_events (org_id, at, action, resource_kind, resource_id, detail)
+			VALUES ($1, now() - make_interval(days => $2), $3, 'project', $4, '{"con_llave": true}')`, e.org.ID, days, action, slug)
+	}
+	alta("project.mirror.enabled", "heredado", 2) // la de otro que se llamaba así
+	alta("project.mirror.enabled", "propio", 0)
+	// «renombrado» trajo el código con su llave y después la usó para un envío que se apagó, con el nombre de entonces.
+	exec(`INSERT INTO project_imports (org_id, project_id, source_url, slug, name, visibility, jigd_project, state, ssh_public_key)
+		VALUES ($1, $2, 'git@git.example.com:a/z.git', 'renombrado', 'renombrado', 'private', 'acme.renombrado', 'done', 'ssh-ed25519 AAAA')`, e.org.ID, renombrado)
+	alta("project.push_mirror.enabled", "renombrado", 2)
+	exec(`INSERT INTO renamed_names (kind, slug, subject) VALUES ('project', 'renombrado', $1)`, renombrado)
+	exec(`UPDATE projects SET slug = 'otro-nombre' WHERE id = $1`, renombrado)
+
+	if err := e.svc.RetireImports(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	for what, c := range map[string]struct {
+		id   uuid.UUID
+		want string
+	}{"heredado": {heredado, "x"}, "propio": {propio, ""}, "renombrado": {renombrado, "x"}} {
+		var got []byte
+		if err := e.admin.QueryRow(ctx, `SELECT key_sealed FROM project_deploy_keys WHERE project_id = $1`, c.id).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != c.want {
+			t.Errorf("llave de «%s»: %q, se esperaba %q", what, got, c.want)
+		}
+	}
+}

@@ -11,6 +11,7 @@ import (
 
 	"jighub/internal/notify"
 	"jighub/internal/politica"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // privateOpen son las direcciones que se atienden sin sesión también en modo privado: entrar y registrarse, lo que autentica
@@ -22,7 +23,7 @@ func privateOpen(p string) bool {
 	}
 	switch p {
 	case "/salud", "/listo", "/metrics", "/favicon.ico", "/robots.txt", "/sw.js", "/manifest.webmanifest", "/jwks", "/mcp",
-		"/entrar", "/registro", "/recuperar", "/salir", announceDismissPath, notify.UnsubscribePath, statusUnsubPath:
+		"/entrar", "/registro", "/recuperar", "/salir", vbase.AnnounceDismissPath, notify.UnsubscribePath, vbase.StatusUnsubPath:
 		return true
 	}
 	for _, prefix := range []string{"/static/", "/pwa/", "/entrar/", "/registro/", "/recuperar/", "/sso/", "/oauth/", "/oidc/",

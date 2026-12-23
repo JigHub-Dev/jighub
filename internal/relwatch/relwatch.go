@@ -21,6 +21,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 )
 
 // Topes por persona.
@@ -425,7 +426,7 @@ func (s *Service) changes(ctx context.Context, p store.Project, c markerChange) 
 	}
 	var list []string
 	for _, r := range res.Records[:min(len(res.Records), maxChanges)] {
-		motive, _, _ := strings.Cut(r.Motive, "\n")
+		motive, _, _ := strings.Cut(tapado.Texto(r.Motive), "\n") // antes de recortar
 		if short := []rune(motive); len(short) > 80 {
 			motive = string(short[:79]) + "…"
 		}

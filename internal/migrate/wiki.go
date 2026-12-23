@@ -417,9 +417,9 @@ func (r *runner) wikiPiece(ctx context.Context, pr *progress) error {
 		return nil
 	}
 	if err == nil {
-		pr.detail = "Las imágenes de sus páginas se copian; otros archivos subidos a la wiki del origen siguen allí"
+		pr.detail = "Las imágenes y los archivos que enlazan sus páginas se copian; lo que no entra sigue en el origen y queda anotado"
 		if completed > 0 {
-			pr.detail += fmt.Sprintf(". Se completaron imágenes que faltaban en %d %s", completed, pluralWord(completed, "página que ya estaba", "páginas que ya estaban"))
+			pr.detail += fmt.Sprintf(". Se completaron copias que faltaban en %d %s", completed, pluralWord(completed, "página que ya estaba", "páginas que ya estaban"))
 		}
 	}
 	return err

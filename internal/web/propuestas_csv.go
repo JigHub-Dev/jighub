@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const proposalCSVChunk = 100
@@ -22,13 +23,13 @@ var proposalCSVHeader = []string{"numero", "titulo", "estado", "borrador", "auto
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, _, p *http.ServeMux) {
-		p.HandleFunc("GET /{org}/{proj}/propuestas/csv", s.project(s.proposalCSV(newWindowLimiter(csvPerMinute, time.Minute))))
+		p.HandleFunc("GET /{org}/{proj}/propuestas/csv", s.project(s.proposalCSV(newWindowLimiter(vbase.CsvPerMinute, time.Minute))))
 	})
 }
 
 var proposalStateEs = map[string]string{proposals.StateOpen: "abierta", proposals.StateMerged: "unida", proposals.StateClosed: "cerrada"}
 
-func (s *Server) proposalCSVRow(ref ProjectRef, x proposals.Proposal) []string {
+func (s *Server) proposalCSVRow(ref vbase.ProjectRef, x proposals.Proposal) []string {
 	yes := func(b bool) string {
 		if b {
 			return "sí"
@@ -53,8 +54,8 @@ func (s *Server) proposalCSVRow(ref ProjectRef, x proposals.Proposal) []string {
 }
 
 // proposalCSV es la descarga. El proyecto ya lo abrió s.project; además pide sesión, como la de issues.
-func (s *Server) proposalCSV(lim *windowLimiter) func(http.ResponseWriter, *http.Request, ProjectRef, *store.User) {
-	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) proposalCSV(lim *windowLimiter) func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 		if u == nil {
 			s.toLogin(w, r)
 			return
@@ -80,7 +81,7 @@ func (s *Server) proposalCSV(lim *windowLimiter) func(http.ResponseWriter, *http
 					out.write(s.proposalCSVRow(ref, x))
 				}
 			}
-			if written += len(res.Items); q.Page >= res.Pages || written >= csvRowCap {
+			if written += len(res.Items); q.Page >= res.Pages || written >= vbase.CsvRowCap {
 				break
 			}
 			q.Page++

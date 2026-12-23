@@ -122,6 +122,8 @@ var nameOverrides = map[string]string{
 	"post_projects_org_project_proposals_number_links":          "AddLink",
 	"post_projects_org_project_proposals_number_backports":      "RequestBackports",
 	"post_projects_org_project_issues_number_plan":              "SplitIssue",
+	// Sin esto, pedir entrar (204) se llamaría igual que la lista de peticiones.
+	"post_orgs_org_access_requests": "CreateAccessRequest",
 }
 
 // skipParams son parámetros de consulta que el SDK no expone en las opciones porque cambian la forma de la respuesta: `format=raw`

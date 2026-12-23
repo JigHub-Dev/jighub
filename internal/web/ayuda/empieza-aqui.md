@@ -6,7 +6,7 @@ orden: 0
 solo: remoto
 ---
 
-Sigue los pasos en orden. Necesitas macOS o Linux y `git`; para subir algo tuyo, un repositorio de git.
+Sigue los pasos en orden. Necesitas un Mac con Apple Silicon (no con Intel) o Linux x86_64 con Ubuntu 24.04 o igual de nuevo, y `git`; para subir algo tuyo, un repositorio de git.
 
 En Windows, todo se hace dentro de WSL2: abre PowerShell como administrador, ejecuta `wsl --install`, reinicia, abre «Ubuntu» y sigue allí. Instala lo que falte con `sudo apt install git curl` y ten tu repositorio dentro de Ubuntu (en `/mnt/c` va mucho más lento).
 
@@ -126,7 +126,8 @@ Con los planes de fábrica, la cuenta gratis admite 10 proyectos en tu espacio p
 - **Ya tenías jig:** el instalador no lo cambia. Actualízalo con `{{actualizar}}`.
 - **El token no tiene el alcance:** revisa que el nombre esté en minúsculas y ejecuta `jig login` otra vez.
 - **`non_fast_forward` al subir:** el proyecto ya tiene algo. Crea otro con la casilla del paso 2 marcada.
-- **No sube nada:** un solo archivo demasiado grande o un `.env`, en cualquier punto de la historia, rechaza la subida entera. Un clon superficial (`--depth`) tampoco sirve.
-- **La subida se corta:** repite la misma orden.
+- **Faltan archivos:** los de claves (`.env`, `*.pem`…), los demasiado grandes y lo generado no entran. La subida sigue sin ellos y la orden los nombra; si una clave estuvo en git, cámbiala.
+- **No sube nada:** un clon superficial (`--depth`) no sirve.
+- **La subida se corta:** repite la misma orden; lo ya enviado se guarda 24 horas.
 
 Hay más errores en [Traer un repositorio](/ayuda/traer-repositorio).

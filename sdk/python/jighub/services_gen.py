@@ -166,6 +166,15 @@ class AccountService(Service):
         """
         return self._c.request("POST", expand_path("/api/v1/user/saved-replies", {}), body=body, options=options)
 
+    def credential_uses(self, *, options: Optional[RequestOptions] = None) -> T.CredentialUseList:
+        """Último uso de tokens de SCIM y secretos de aplicación.
+
+        Los tokens de SCIM vigentes de las organizaciones que posees y los secretos de cliente de tus aplicaciones y las de ellas, con cuándo y desde qué IP se usaron por última vez. Las de una organización piden además org.security.read. Sesiones, tokens y aplicaciones autorizadas están en `GET /api/v1/user/sessions`.
+
+        GET /api/v1/user/credential-uses. Permiso del token: `account.sessions`.
+        """
+        return self._c.request("GET", expand_path("/api/v1/user/credential-uses", {}), options=options)
+
     def delete_avatar(self, *, options: Optional[RequestOptions] = None) -> None:
         """Quitar tu foto.
 
@@ -584,6 +593,15 @@ class AccountService(Service):
         """
         return self._c.request("GET", expand_path("/api/v1/instance/usage", {}), query={"inactive_days": inactive_days, "format": format, "section": section}, options=options)
 
+    def leaked_tokens(self, *, options: Optional[RequestOptions] = None) -> T.ExposedList:
+        """Secretos tuyos vistos a la vista.
+
+        Las credenciales que todavía valen y cuyo secreto jighub vio escrito (código, issues, propuestas, discusiones o comentarios): las tuyas, las de tus agentes y las de las organizaciones que posees (estas piden además org.security.read). `where` solo nombra proyectos que puedes leer. Ningún campo lleva el secreto.
+
+        GET /api/v1/user/leaked-tokens. Permiso del token: `account.sessions`.
+        """
+        return self._c.request("GET", expand_path("/api/v1/user/leaked-tokens", {}), options=options)
+
     def list_agents_activity(self, handle: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, from_: Optional[str] = None, until: Optional[str] = None, days: Optional[int] = None, org: Optional[str] = None, project: Optional[str] = None, kind: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.AgentAction]:
         """Qué ha hecho un agente.
 
@@ -837,6 +855,15 @@ class AccountService(Service):
         """
         return self._c.request("POST", expand_path("/api/v1/instance/jobs/retry", {}), body=body, options=options)
 
+    def revoke_credential(self, body: T.RevokeHeldInput, *, options: Optional[RequestOptions] = None) -> T.RevokeHeldOut:
+        """Anular un secreto que se quedó a la vista.
+
+        Quien tiene en la mano un token, secreto de aplicación o enlace de jighub (`jh_pat_`, `jh_agt_`, `jh_oat_`, `jh_ort_`, `jh_scim_`, `jh_ocs_`, `jh_inv_`) lo anula mandándolo en `token`, sea suyo o no y sin autenticarse. Contesta lo mismo exista o no: no dice de quién es ni si valía. Quien responde por él recibe un aviso de seguridad. Deja de valer al instante y no se deshace. 10 intentos por minuto y dirección; después, 429.
+
+        POST /api/v1/credentials/revoke.
+        """
+        return self._c.request("POST", expand_path("/api/v1/credentials/revoke", {}), body=body, options=options)
+
     def revoke_credentials_agent(self, handle: str, *, options: Optional[RequestOptions] = None) -> T.AgentCut:
         """Cortar todas las credenciales de un agente.
 
@@ -845,6 +872,15 @@ class AccountService(Service):
         POST /api/v1/agents/{handle}/revoke-credentials. Permiso del token: `account.sessions`.
         """
         return self._c.request("POST", expand_path("/api/v1/agents/{handle}/revoke-credentials", {"handle": handle}), options=options)
+
+    def revoke_leaked_token(self, id: str, *, options: Optional[RequestOptions] = None) -> Any:
+        """Anular una credencial vista a la vista.
+
+        Anula la credencial de ese hallazgo. No se deshace. 404 si no es tuya, ya no vale o no existe. 403 con un token si es de una organización (SCIM, aplicaciones, enlaces): esas se anulan desde la web.
+
+        POST /api/v1/user/leaked-tokens/{id}/revoke. Permiso del token: `account.sessions`.
+        """
+        return self._c.request("POST", expand_path("/api/v1/user/leaked-tokens/{id}/revoke", {"id": id}), options=options)
 
     def rotate_token(self, *, options: Optional[RequestOptions] = None) -> T.RotatedToken:
         """Cambiar el secreto del token de esta petición.
@@ -1139,6 +1175,15 @@ class OrgsService(Service):
         """
         return self._c.request("GET", expand_path("/api/v1/orgs/{org}/access-report", {"org": org}), query={"project": project, "account": account, "format": format}, options=options)
 
+    def access_requests(self, org: str, *, options: Optional[RequestOptions] = None) -> List[T.OrgAccessRequest]:
+        """Peticiones para entrar que esperan.
+
+        Para un dueño; con un token, `org.invites` marcado. Se aceptan o se rechazan en la web.
+
+        GET /api/v1/orgs/{org}/access-requests. Permiso del token: `org.invites`.
+        """
+        return self._c.request("GET", expand_path("/api/v1/orgs/{org}/access-requests", {"org": org}), options=options)
+
     def access_review(self, org: str, *, days: Optional[int] = None, options: Optional[RequestOptions] = None) -> T.AccessReview:
         """Accesos que llevan tiempo sin usarse.
 
@@ -1168,6 +1213,15 @@ class OrgsService(Service):
         """
         self._c.request("POST", expand_path("/api/v1/orgs/{org}/token-access/{id}/approve", {"org": org, "id": id}), options=options)
 
+    def config_compare(self, org: str, from_: str, *, options: Optional[RequestOptions] = None) -> T.Report:
+        """Comparar la configuración con otra organización.
+
+        Privilegios de los miembros, seguridad, roles propios y equipos. Hay que ser dueño de las dos (con un token, el permiso se marca). No cambia nada: copiar se hace en la web.
+
+        GET /api/v1/orgs/{org}/config-compare. Permiso del token: `org.security.read`.
+        """
+        return self._c.request("GET", expand_path("/api/v1/orgs/{org}/config-compare", {"org": org}), query={"from": from_}, options=options)
+
     def consumption(self, org: str, *, options: Optional[RequestOptions] = None) -> T.ConsumptionList:
         """Cuánto llevan la organización y sus agentes.
 
@@ -1177,6 +1231,21 @@ class OrgsService(Service):
         """
         return self._c.request("GET", expand_path("/api/v1/orgs/{org}/consumption", {"org": org}), options=options)
 
+    def contributions(self, org: str, *, days: Optional[int] = None, since: Optional[str] = None, until: Optional[str] = None, project: Optional[str] = None, format: Optional[str] = None, options: Optional[RequestOptions] = None) -> T.ContributionReport:
+        """Contribuciones de cada miembro y agente en un periodo.
+
+        Cambios, propuestas, revisiones, issues, comentarios, ejecuciones y tokens de los miembros y agentes de la organización, solo en sus proyectos y solo de los que quien llama puede leer. No salen colaboradores externos ni nadie de fuera. Lo ve quien lee la auditoría; con un token, `org.audit.read` marcado y sin lista de proyectos.
+
+        `days`: Los últimos 1 a 366 días (por defecto 7). No cuenta si hay `since`.
+        `since`: Fecha AAAA-MM-DD (UTC), incluida.
+        `until`: Fecha AAAA-MM-DD (UTC), incluida; sin ella, hoy.
+        `project`: Nombre corto de un proyecto de la organización.
+        `format`: `json` (por omisión) o `csv`: una fila por cuenta y proyecto. Valores: json, csv.
+
+        GET /api/v1/orgs/{org}/contributions. Permiso del token: `org.audit.read`.
+        """
+        return self._c.request("GET", expand_path("/api/v1/orgs/{org}/contributions", {"org": org}), query={"days": days, "since": since, "until": until, "project": project, "format": format}, options=options)
+
     def create(self, body: T.OrgCreateInput, *, options: Optional[RequestOptions] = None) -> T.Org:
         """Crear una organización.
 
@@ -1185,6 +1254,15 @@ class OrgsService(Service):
         POST /api/v1/orgs. Permiso del token: `org.create`.
         """
         return self._c.request("POST", expand_path("/api/v1/orgs", {}), body=body, options=options)
+
+    def create_access_request(self, org: str, body: T.OrgAccessRequestInput, *, options: Optional[RequestOptions] = None) -> None:
+        """Pedir entrar en una organización.
+
+        Solo una persona, para sí, en una organización que ya puede ver; una que no ve contesta como la que no existe. `note`, hasta 500 caracteres.
+
+        POST /api/v1/orgs/{org}/access-requests. Permiso del token: `user.community`.
+        """
+        self._c.request("POST", expand_path("/api/v1/orgs/{org}/access-requests", {"org": org}), body=body, options=options)
 
     def create_autolink(self, org: str, body: T.AutolinkInput, *, options: Optional[RequestOptions] = None) -> T.Autolink:
         """Añadir una referencia automática de la organización.
@@ -1239,6 +1317,13 @@ class OrgsService(Service):
         POST /api/v1/orgs/{org}/teams. Permiso del token: `org.teams`.
         """
         return self._c.request("POST", expand_path("/api/v1/orgs/{org}/teams", {"org": org}), body=body, options=options)
+
+    def delete_access_request(self, org: str, *, options: Optional[RequestOptions] = None) -> None:
+        """Retirar tu petición para entrar.
+
+        DELETE /api/v1/orgs/{org}/access-requests. Permiso del token: `user.community`.
+        """
+        self._c.request("DELETE", expand_path("/api/v1/orgs/{org}/access-requests", {"org": org}), options=options)
 
     def delete_announcement(self, org: str, *, options: Optional[RequestOptions] = None) -> None:
         """Quitar el aviso de la organización.
@@ -1340,7 +1425,7 @@ class OrgsService(Service):
     def delete_teams_member(self, org: str, team: str, handle: str, *, options: Optional[RequestOptions] = None) -> None:
         """Quitar de un equipo.
 
-        Pide ser mantenedor de la organización. Un token o un agente, además, el permiso `org.teams` marcado. Un agente solo quita a quien entró porque él lo pidió, y retira lo que pidió y sigue esperando.
+        Pide ser mantenedor de la organización. Un token o un agente, además, el permiso `org.teams` marcado. Un agente solo quita a quien entró porque él lo pidió, y retira lo que pidió y sigue esperando. Una persona puede quitarse a sí misma sin administrar equipos: con un token, con `org.leave` marcado.
 
         DELETE /api/v1/orgs/{org}/teams/{team}/members/{handle}. Permiso del token: `org.teams`.
         """
@@ -1349,7 +1434,7 @@ class OrgsService(Service):
     def delete_token_access(self, org: str, id: str, *, options: Optional[RequestOptions] = None) -> None:
         """Quitar a un acceso el acceso a la organización.
 
-        Solo corta en esta organización y no se deshace; en las demás sigue igual. Solo una persona que sea dueña. 404 si no la alcanza.
+        Solo corta en esta organización y no se deshace; en las demás sigue igual. Lo que `jig` ya tenía no se corta por organización: a un agente se le cortan en segundos todas sus credenciales de `jig` (con lo que le quede saca otras) y a una persona le caducan solas en 5 minutos como mucho. Solo una persona que sea dueña. 404 si no la alcanza.
 
         DELETE /api/v1/orgs/{org}/token-access/{id}. Permiso del token: `org.access.review`.
         """
@@ -2011,7 +2096,7 @@ class ProjectsService(Service):
     def create_access_request(self, org: str, project: str, body: T.AccessRequestInput, *, options: Optional[RequestOptions] = None) -> Any:
         """Pedir acceso a un proyecto.
 
-        `role` es `reader`, `contributor` o `maintainer`; `note`, hasta 500 caracteres. Solo una persona, para sí, en un proyecto que ya puede ver.
+        `role` es `reader`, `contributor` o `maintainer`; `note`, hasta 500 caracteres. Solo una persona, para sí, en un proyecto que ya puede ver. Con el rol que ya tiene con fecha, pide renovarlo (cuando faltan menos de 30 días).
 
         POST /api/v1/projects/{org}/{project}/access-requests. Permiso del token: `project.comment`.
         """
@@ -2216,14 +2301,16 @@ class ProjectsService(Service):
         """
         return self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/first-steps", {"org": org, "project": project}), options=options)
 
-    def forks(self, org: str, project: str, *, options: Optional[RequestOptions] = None) -> T.ForkList:
+    def forks(self, org: str, project: str, *, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> T.ForkList:
         """Derivados de un proyecto.
 
-        Los derivados que puedes leer, los más nuevos primero (200 como mucho), con cuántos cambios le faltan a cada uno (`behind`, de los 50 más nuevos) y cuántos están al día.
+        Los derivados que puedes leer, los más nuevos primero (200 por página), con cuántos cambios le faltan a cada uno (`behind`, de los 50 primeros de la página) y cuántos están al día. Si hay más, `truncated` y `next_cursor`: con `cursor` se siguen; `total` y `up_to_date` cuentan la página.
+
+        `cursor`: Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
 
         GET /api/v1/projects/{org}/{project}/forks. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
         """
-        return self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/forks", {"org": org, "project": project}), options=options)
+        return self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/forks", {"org": org, "project": project}), query={"cursor": cursor}, options=options)
 
     def get(self, org: str, project: str, *, options: Optional[RequestOptions] = None) -> T.Project:
         """Un proyecto.
@@ -2512,7 +2599,7 @@ class ProjectsService(Service):
     def set_visibility(self, org: str, project: str, body: T.VisibilityInput, *, options: Optional[RequestOptions] = None) -> T.Project:
         """Cambiar la visibilidad de un proyecto.
 
-        `visibility` es `private`, `internal` o `public`. Pide `project.visibility`, que la persona marca al crear el token (personal o de su agente) o al aprobar `jh`, y que pueda hoy cambiarla en ese proyecto; un agente además tiene que contribuir en él. Una aplicación OAuth no lo lleva. Valen las reglas de la web: organización privada, reglas de organización y copias nunca más visibles que su original. Queda en la auditoría con quien la cambió.
+        `visibility` es `private`, `internal` o `public`. Al hacerlo público se verá y se podrá descargar todo, historia incluida, sin excepciones. Pide `project.visibility`, que la persona marca al crear el token (personal o de su agente) o al aprobar `jh`, y que pueda hoy cambiarla en ese proyecto; un agente además tiene que contribuir en él. Una aplicación OAuth no lo lleva. Valen las reglas de la web: organización privada, reglas de organización y copias nunca más visibles que su original. Queda en la auditoría con quien la cambió. Si con esto lo ve más gente, antes se mira toda la historia, la de todos los troncos. Con claves sin resolver: 422 `possible_secret` con `error.details.findings` (archivo, línea, `at` y tipo; nunca el valor) y no se cambia nada: cámbialas y márcalas, o repite con `allow_secrets` y las rutas de `error.details.set`; queda en la auditoría quién lo confirmó. Si la historia es grande, 409 `secrets_scan_running` con `error.details.progress`: se sigue mirando en segundo plano y no se abre hasta que acabe; repite. Si no se puede mirar: 503 `secrets_scan_failed`.
 
         PUT /api/v1/projects/{org}/{project}/visibility. Permiso del token: `project.visibility`.
         """
@@ -2716,7 +2803,9 @@ class ChangesService(Service):
 
         Con `project.land` (y sin revisión exigida) entra al tronco: `tx`. Si no, con `project.propose`, queda como propuesta: `proposal`. Si una zona protegida lo retiene, 202 con `pending_approval`. Todo o nada: si algún archivo cambió después de `base_tx`, 409 `conflict` con los archivos en `error.details.conflicts` y no se escribe nada.
 
-        Hasta 200 archivos y 8 MiB de contenido (12 MiB de cuerpo); en una propuesta, 1 MiB por archivo. No escribe `jig.toml`, `.git` ni `.jig`, ni crea nada dentro de `node_modules`, `target`, `dist` o `.venv` (borrar ahí sí). Un archivo que parece guardar secretos da 422 `possible_secret` hasta que su ruta vaya en `allow_secrets`. Un archivo de claves (`.env` y sus variantes salvo `.env.example`, `*.pem`, `*.key`, `id_rsa`, `.npmrc` y parecidos) no entra tampoco así: 422 `invalid_paths` con lo que hay que hacer en `error.details.problems`. 30 envíos cada 10 minutos por cuenta (429). La cabecera `Idempotency-Key` identifica el envío: repetido con el mismo cuerpo, contesta lo de la primera vez. Si jig frena un borrado grande, 409 `mass_delete`: repite con `allow_mass_delete: true`. Para mover sin mandar el contenido, `/move`.
+        Hasta 200 archivos y 8 MiB de contenido (12 MiB de cuerpo); en una propuesta, 1 MiB por archivo. No escribe `jig.toml`, `.git` ni `.jig`, ni crea nada dentro de `node_modules`, `target`, `dist` o `.venv` (borrar ahí sí). Un archivo que parece guardar secretos da 422 `possible_secret` hasta que su ruta vaya en `allow_secrets`. Un archivo de claves (`.env` y sus variantes salvo `.env.example`, `*.pem`, `*.key`, `id_rsa`, `.npmrc` y parecidos) no entra tampoco así: 422 `invalid_paths` con lo que hay que hacer en `error.details.problems`. 30 envíos cada 10 minutos por cuenta (429). La cabecera `Idempotency-Key` identifica el envío: repetido con el mismo cuerpo, contesta lo de la primera vez. Si jig frena un borrado grande, 409 `mass_delete`: repite con `allow_mass_delete: true`. Si quita casi todo lo que había en un archivo que ya existía (más de 50 líneas, y queda menos del 20 %, salvo que el proyecto diga otra cosa), 409 `likely_clobber`: si es a propósito, repite con `replace` y las rutas de `error.details.set`. Para mover sin mandar el contenido, `/move`.
+
+        En vez de `files`, `patch`: un diff unificado (el de `git diff`, o el de `…/changes/{tx}/patch`), de hasta 4 MiB y 1 MiB por archivo resultante, sin binarios. Se aplica sobre `base_tx` (sin él, la punta), buscando cada tramo cerca de su sitio; si no encaja, 422 y no se escribe nada. Las claves se piden solo por lo que el parche trae de nuevo. Con `dry_run: true` (solo con `patch`) no escribe: responde 200 con `preview` (`path`, `op`, `added`, `removed`, `diff`), `via` (`land` o `proposal`), `conflicts` y, a los miembros, `zones`.
 
         Para cambiar trozos de un archivo sin mandarlo entero, `edits`: una lista de `{old, new, all}` que se aplica en orden al archivo de `base_tx` (sin él, al de la punta). `old` tiene que aparecer una sola vez, salvo con `all: true`: 422 `edit_no_match` o `edit_ambiguous`. Solo texto, archivos de hasta 2 MiB (1 MiB en una propuesta) y 200 cambios por envío.
 
@@ -2763,7 +2852,7 @@ class ChangesService(Service):
     def create_restore(self, org: str, project: str, body: T.RestoreInput, *, options: Optional[RequestOptions] = None) -> T.RestoreOut:
         """Restaurar un archivo o una carpeta como estaba en un @N.
 
-        Deja `path`, un archivo o una carpeta, como estaba en `tx` (mismos bytes y mismo permiso de ejecución; lo borrado vuelve). En una carpeta, lo que entonces no estaba se borra, lo movido fuera se queda donde está y todo entra como **un solo cambio** o no entra nada; el proyecto entero no se restaura de una vez. Es un envío de `/commits`: mismas puertas (permisos, zonas protegidas, claves, propuesta si no entras directo) y mismos topes (200 archivos y 8 MiB; en una propuesta, 1 MiB por archivo; no restaura enlaces ni, dentro de una carpeta, `jig.toml`). `base_tx` es el @N en el que miraste el tronco (sin él, la punta): si el archivo o la carpeta cambió después, 409 `conflict`. Si ya está igual, 409 `nothing_to_restore`. Con `dry_run: true` no escribe: responde 200 con `changes` (`path`, `action`: `change`, `recreate` o `delete`, y `moved`).
+        Deja `path`, un archivo o una carpeta, como estaba en `tx` (mismos bytes y mismo permiso de ejecución; lo borrado vuelve). En una carpeta, lo que entonces no estaba se borra, lo movido fuera se queda donde está y todo entra como **un solo cambio** o no entra nada; el proyecto entero no se restaura de una vez. Es un envío de `/commits`: mismas puertas (permisos, zonas protegidas, claves, propuesta si no entras directo) y mismos topes (200 archivos y 8 MiB; en una propuesta, 1 MiB por archivo; no restaura enlaces ni, dentro de una carpeta, `jig.toml`). `base_tx` es el @N en el que miraste el tronco (sin él, la punta): si el archivo o la carpeta cambió después, 409 `conflict`. Si ya está igual, 409 `nothing_to_restore`. Con `dry_run: true` no escribe: responde 200 con `changes` (`path`, `action`: `change`, `recreate` o `delete`, y `moved`). Si vuelve a un contenido que quita casi todo lo de ahora, 409 `likely_clobber`: se confirma con `replace`, como en `/commits`.
 
         POST /api/v1/projects/{org}/{project}/restore. Permiso del token: `project.propose`.
         """
@@ -2857,7 +2946,7 @@ class ChangesService(Service):
         """
         return self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/land-status", {"org": org, "project": project}), query={"path": path, "trunk": trunk, "since": since, "except_agent": except_agent}, options=options)
 
-    def list(self, org: str, project: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, agent: Optional[str] = None, kind: Optional[str] = None, missing_in: Optional[str] = None, label: Optional[str] = None, path: Optional[str] = None, task: Optional[str] = None, paths: Optional[bool] = None, since: Optional[str] = None, until: Optional[str] = None, human: Optional[str] = None, review: Optional[str] = None, trunk: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Change]:
+    def list(self, org: str, project: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, agent: Optional[str] = None, kind: Optional[str] = None, missing_in: Optional[str] = None, area: Optional[str] = None, label: Optional[str] = None, path: Optional[str] = None, task: Optional[str] = None, paths: Optional[bool] = None, since: Optional[str] = None, until: Optional[str] = None, human: Optional[str] = None, review: Optional[str] = None, trunk: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Change]:
         """Cambios del tronco.
 
         Del más nuevo al más viejo. Cada uno trae sus etiquetas, cuántos comentarios tiene y su estado de revisión. Los filtros llegan a toda la historia, pero cada petición mira un tramo acotado: con filtros una página puede venir corta, o vacía, y traer `next_cursor`. Sigue el cursor hasta que sea `null`.
@@ -2866,7 +2955,8 @@ class ChangesService(Service):
         `cursor`: Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
         `agent`: Solo los de ese agente.
         `kind`: Solo ese tipo de cambio. Valores: land, revert, import.
-        `missing_in`: Solo los @N de principal que no tiene ese tronco de versión: los que entraron después de que naciera y no se le han llevado (`graft`, también a través de otro tronco) ni llegaron desde él. Con `label=bug`, los arreglos que le faltan. Mira como mucho los 5.000 @N más recientes.
+        `missing_in`: Solo los @N de principal que no tiene ese tronco de versión: los que entraron después de que naciera y no se le han llevado (`graft`, también a través de otro tronco) ni llegaron desde él. Con `label=bug`, los arreglos que le faltan. Mira como mucho los 5.000 @N más recientes. Cada uno dice en `area` si toca el programa, solo pruebas o solo documentación.
+        `area`: Con `missing_in`: solo los que tocan el programa (`program`), los de solo pruebas (`tests`) o los de solo documentación (`docs`). El que aún no se sabe cuenta como programa. Valores: program, tests, docs.
         `label`: Etiquetas separadas por comas; el cambio debe llevarlas todas.
         `path`: Solo los que tocaron ese archivo o algo dentro de esa carpeta (ruta exacta). Una carpeta que ya no existe se escribe acabada en `/`. Con el índice atrasado, una carpeta responde 503 `index_pending`.
         `task`: Solo los de tareas cuyo nombre contiene ese texto, sin distinguir mayúsculas.
@@ -2879,11 +2969,11 @@ class ChangesService(Service):
 
         GET /api/v1/projects/{org}/{project}/changes. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
         """
-        return page_of(self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/changes", {"org": org, "project": project}), query={"limit": limit, "cursor": cursor, "agent": agent, "kind": kind, "missing_in": missing_in, "label": label, "path": path, "task": task, "paths": paths, "since": since, "until": until, "human": human, "review": review, "trunk": trunk}, options=options))
+        return page_of(self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/changes", {"org": org, "project": project}), query={"limit": limit, "cursor": cursor, "agent": agent, "kind": kind, "missing_in": missing_in, "area": area, "label": label, "path": path, "task": task, "paths": paths, "since": since, "until": until, "human": human, "review": review, "trunk": trunk}, options=options))
 
-    def list_all(self, org: str, project: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, agent: Optional[str] = None, kind: Optional[str] = None, missing_in: Optional[str] = None, label: Optional[str] = None, path: Optional[str] = None, task: Optional[str] = None, paths: Optional[bool] = None, since: Optional[str] = None, until: Optional[str] = None, human: Optional[str] = None, review: Optional[str] = None, trunk: Optional[str] = None, options: Optional[RequestOptions] = None) -> Iterator[T.Change]:
+    def list_all(self, org: str, project: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, agent: Optional[str] = None, kind: Optional[str] = None, missing_in: Optional[str] = None, area: Optional[str] = None, label: Optional[str] = None, path: Optional[str] = None, task: Optional[str] = None, paths: Optional[bool] = None, since: Optional[str] = None, until: Optional[str] = None, human: Optional[str] = None, review: Optional[str] = None, trunk: Optional[str] = None, options: Optional[RequestOptions] = None) -> Iterator[T.Change]:
         """Recorre todas las páginas de `list`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
-        return paginate(cursor, lambda next_cursor: self.list(org, project, limit=limit, cursor=next_cursor, agent=agent, kind=kind, missing_in=missing_in, label=label, path=path, task=task, paths=paths, since=since, until=until, human=human, review=review, trunk=trunk, options=options))
+        return paginate(cursor, lambda next_cursor: self.list(org, project, limit=limit, cursor=next_cursor, agent=agent, kind=kind, missing_in=missing_in, area=area, label=label, path=path, task=task, paths=paths, since=since, until=until, human=human, review=review, trunk=trunk, options=options))
 
     def list_freezes_pass_requests(self, org: str, project: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.PassRequest]:
         """Pases pedidos sin decidir.
@@ -3168,6 +3258,15 @@ class ConversationService(Service):
         """
         self._c.request("DELETE", expand_path("/api/v1/projects/{org}/{project}/review-requests/{id}", {"org": org, "project": project, "id": id}), options=options)
 
+    def get_comment(self, org: str, project: str, tx: str, id: str, *, options: Optional[RequestOptions] = None) -> T.Comment:
+        """Un comentario de un cambio.
+
+        Con su `ETag`: repítelo en `If-Match` al editarlo o borrarlo y, si el texto ya es otro, 412 y no se escribe nada.
+
+        GET /api/v1/projects/{org}/{project}/changes/{tx}/comments/{id}. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+        """
+        return self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/changes/{tx}/comments/{id}", {"org": org, "project": project, "tx": tx, "id": id}), options=options)
+
     def links(self, org: str, project: str, tx: str, *, options: Optional[RequestOptions] = None) -> T.LinksOut:
         """Enlaces de un cambio.
 
@@ -3421,7 +3520,7 @@ class CodeService(Service):
     def contributing(self, org: str, project: str, *, options: Optional[RequestOptions] = None) -> T.Contributing:
         """Cómo contribuir a un proyecto.
 
-        La guía, la política de agentes, el código de conducta, la política de seguridad y el soporte que el proyecto tiene en la punta del tronco (o hereda del proyecto `perfil` de su organización), las plantillas de propuesta (las suyas o, si no trae ninguna, las de `perfil`) y las de discusión por categoría, y quién puede proponer. `welcome` es el saludo del proyecto a quien llega (`.jighub/bienvenida.md`) y `first_time` dice si quien llama todavía no ha contribuido aquí. En `participation`, los límites de interacción vigentes (del proyecto y de su organización), los topes de abiertos a la vez (`open_caps`), lo que puedes hacer tú ahora y cuántas cosas abiertas cuentan contra esos topes (`you.open`). `route` dice cómo entra un cambio de quien llama: `direct`, `propose` (con `POST …/commits` queda como propuesta; también se propone desde un derivado) o `none`. Léelo antes de proponer un cambio.
+        La guía, la política de agentes, el código de conducta, la política de seguridad y el soporte que el proyecto tiene en la punta del tronco (o hereda del proyecto `perfil` de su organización), las plantillas de propuesta y las de discusión por categoría (las suyas o, si no trae ninguna, las de `perfil`), y quién puede proponer. `welcome` es el saludo del proyecto a quien llega (`.jighub/bienvenida.md`) y `first_time` dice si quien llama todavía no ha contribuido aquí. En `participation`, los límites de interacción vigentes (del proyecto y de su organización), los topes de abiertos a la vez (`open_caps`), lo que puedes hacer tú ahora y cuántas cosas abiertas cuentan contra esos topes (`you.open`). `route` dice cómo entra un cambio de quien llama: `direct`, `propose` (con `POST …/commits` queda como propuesta; también se propone desde un derivado) o `none`. Léelo antes de proponer un cambio.
 
         GET /api/v1/projects/{org}/{project}/contributing. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
         """
@@ -3714,6 +3813,22 @@ class CodeService(Service):
         """
         return self._c.request("GET", expand_path("/api/v1/search/impact", {}), query={"project": project, "change": change, "proposal": proposal, "org": org, "in": in_, "after": after}, options=options)
 
+    def search_symbols(self, q: str, *, match: Optional[str] = None, kind: Optional[str] = None, lang: Optional[str] = None, org: Optional[str] = None, in_: Optional[str] = None, after: Optional[str] = None, options: Optional[RequestOptions] = None) -> T.GlobalSymbols:
+        """Buscar una definición por nombre en todos los proyectos.
+
+        Para cuando no se sabe en qué proyecto está algo. Mira el índice de símbolos en la punta de cada proyecto que puedes leer y el token alcanza, también los públicos en los que no estás. No lee archivos. Delante van los nombres iguales, luego los que empiezan así. Hasta 10 por proyecto (`more`), 100 y 50 proyectos por petición (`next`, `stopped`, `unsearched`). Gasta el hueco y la cuota de una búsqueda.
+
+        `match`: `contains` (por defecto) o `prefix`.
+        `kind`: Solo de un tipo: func, method, class, struct, interface, trait, enum, type, const, var, module, macro o templ.
+        `lang`: Solo de un lenguaje: go, typescript, javascript, python, rust, c, cpp, csharp, java, kotlin, swift, ruby, php, shell o templ.
+        `org`: Mirar solo los proyectos de esa organización.
+        `in_`: Mirar solo ese proyecto, `organización/nombre`.
+        `after`: Para seguir: el `next` de la respuesta anterior.
+
+        GET /api/v1/search/symbols. Permiso del token: `project.read`.
+        """
+        return self._c.request("GET", expand_path("/api/v1/search/symbols", {}), query={"q": q, "match": match, "kind": kind, "lang": lang, "org": org, "in": in_, "after": after}, options=options)
+
     def search_uses(self, project: str, name: str, *, path: Optional[str] = None, line: Optional[int] = None, org: Optional[str] = None, in_: Optional[str] = None, after: Optional[str] = None, options: Optional[RequestOptions] = None) -> T.SymbolUses:
         """Quién usa una función o un tipo desde otros proyectos.
 
@@ -3941,7 +4056,7 @@ class IssuesService(Service):
     def bulk(self, org: str, project: str, body: T.IssueBulkInput, *, options: Optional[RequestOptions] = None) -> T.IssueBulkOut:
         """Cambiar varios issues a la vez.
 
-        Un mismo cambio en hasta 100 issues. `action` es `close` (`value`: `resolved` por defecto o `not_planned`), `reopen`, `label` y `unlabel` (nombre de la etiqueta), `assign` y `unassign` (handle de persona o agente), `milestone` (título; vacío lo quita), `status` (`todo`, `doing` o `review`), `parent` y `blocked_by` (número del otro issue), `queue` (meterlos en la cola de agentes; `value`: `alta`, `normal` por defecto o `baja`; solo una persona, 403 a un agente; uno ya encolado cuyo texto cambió o que agotó sus intentos falla y se revisa en su ficha) o `transfer` (proyecto de destino, de la misma organización; pide `project.land` también allí, y si es público lo movido lo será). Cada issue se cambia por separado: la respuesta dice cuáles cambiaron (`done`), cuáles ya estaban así (`skipped`) y cuáles fallaron (`failed`, con su código y motivo); al mover, `moved` dice el número nuevo de cada uno. Con `dry_run` hace las mismas comprobaciones y no escribe nada: `done` son los que cambiarían y, al mover, `transfers` dice cuántos comentarios viajarían y qué etiquetas e hito se perderían (el número nuevo no se sabe aún). No simula `parent`, `blocked_by` ni `queue` (422) ni mira los topes de escritura.
+        Un mismo cambio en hasta 100 issues: los de `numbers` o, con `plan` (el número de un issue), lo que cuelga de él en este proyecto: `close`, `assign` y demás van a lo abierto, `reopen` a lo cerrado, `label`, `unlabel` y `milestone` a todo, `queue` a lo abierto sin sub-issues abiertos (sin `value`, lo que ya está en la cola conserva su prioridad) y `dequeue` a todo y al propio issue; con `plan` no valen `parent` ni `transfer`. `action` es `close` (`value`: `resolved` por defecto o `not_planned`), `reopen`, `label` y `unlabel` (nombre de la etiqueta), `assign` y `unassign` (handle de persona o agente), `milestone` (título; vacío lo quita), `status` (`todo`, `doing` o `review`), `parent` y `blocked_by` (número del otro issue), `queue` (meterlos en la cola de agentes; `value`: `alta`, `normal` por defecto o `baja`; solo una persona, 403 a un agente; uno ya encolado cuyo texto cambió o que agotó sus intentos falla y se revisa en su ficha), `dequeue` (sacarlos de la cola; solo una persona) o `transfer` (proyecto de destino, de la misma organización; pide `project.land` también allí, y si es público lo movido lo será). Cada issue se cambia por separado: la respuesta dice cuáles cambiaron (`done`), cuáles ya estaban así (`skipped`) y cuáles fallaron (`failed`, con su código y motivo); al mover, `moved` dice el número nuevo de cada uno. Con `dry_run` hace las mismas comprobaciones y no escribe nada: `done` son los que cambiarían y, al mover, `transfers` dice cuántos comentarios viajarían y qué etiquetas e hito se perderían (el número nuevo no se sabe aún). No simula `parent`, `blocked_by`, `queue` ni `dequeue` (422) ni mira los topes de escritura.
 
         POST /api/v1/projects/{org}/{project}/issues/bulk. Permiso del token: `project.land`.
         """
@@ -4179,14 +4294,16 @@ class IssuesService(Service):
         """
         return self._c.request("DELETE", expand_path("/api/v1/projects/{org}/{project}/issues/{number}/project-relations/{relation}/{target}/{other}", {"org": org, "project": project, "number": number, "relation": relation, "target": target, "other": other}), options=options)
 
-    def delete_queue_pause(self, org: str, project: str, *, options: Optional[RequestOptions] = None) -> None:
+    def delete_queue_pause(self, org: str, project: str, *, plan: Optional[int] = None, options: Optional[RequestOptions] = None) -> None:
         """Reanudar el reparto de la cola.
 
-        Vuelve a repartir. Solo una persona.
+        Vuelve a repartir. Con `?plan=N` reanuda el plan de ese issue; 409 `plan_paused_above` si lo para la pausa de un issue de arriba. Solo una persona.
+
+        `plan`: Reanudar solo el plan de este issue.
 
         DELETE /api/v1/projects/{org}/{project}/queue/pause. Permiso del token: `project.land`.
         """
-        self._c.request("DELETE", expand_path("/api/v1/projects/{org}/{project}/queue/pause", {"org": org, "project": project}), options=options)
+        self._c.request("DELETE", expand_path("/api/v1/projects/{org}/{project}/queue/pause", {"org": org, "project": project}), query={"plan": plan}, options=options)
 
     def delete_reaction(self, org: str, project: str, number: str, emoji: str, *, comment_id: Optional[str] = None, options: Optional[RequestOptions] = None) -> T.ReactionOut:
         """Quitar una reacción.
@@ -4263,6 +4380,15 @@ class IssuesService(Service):
         """
         return self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/issues/{number}", {"org": org, "project": project, "number": number}), query={"limit": limit, "cursor": cursor}, options=options)
 
+    def get_comment(self, org: str, project: str, number: str, id: str, *, options: Optional[RequestOptions] = None) -> T.Comment:
+        """Un comentario de un issue.
+
+        Con su `ETag`: repítelo en `If-Match` al editarlo o borrarlo y, si el texto ya es otro, 412 y no se escribe nada.
+
+        GET /api/v1/projects/{org}/{project}/issues/{number}/comments/{id}. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+        """
+        return self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/issues/{number}/comments/{id}", {"org": org, "project": project, "number": number, "id": id}), options=options)
+
     def get_issue_export(self, org: str, project: str, id: str, *, options: Optional[RequestOptions] = None) -> T.IssueExport:
         """Una exportación tuya.
 
@@ -4316,7 +4442,7 @@ class IssuesService(Service):
     def issue_templates(self, org: str, project: str, *, options: Optional[RequestOptions] = None) -> T.IssueCatalog:
         """Plantillas de issue.
 
-        Las del proyecto (`.jighub/ISSUE_TEMPLATE/`) o las de fábrica, con los campos de cada formulario. `blank_enabled: false` quiere decir que solo se abre con `template`.
+        Las del proyecto (`.jighub/ISSUE_TEMPLATE/`), las del proyecto `perfil` de su organización si no trae ninguna y puedes leerlo (`inherited_from`), o las de fábrica, con los campos de cada formulario. `blank_enabled: false` quiere decir que solo se abre con `template`.
 
         GET /api/v1/projects/{org}/{project}/issue-templates. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
         """
@@ -4528,7 +4654,7 @@ class IssuesService(Service):
 
         `limit`: Cuántos elementos por página: de 1 a 100 (30 por defecto).
         `cursor`: Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
-        `q`: Obligatorio, hasta 300 caracteres y 20 términos. Texto (en el título, el número o los comentarios; en propuestas, también la descripción y la conversación de la revisión), `is:issue`, `is:propuesta`, `is:open`, `is:closed`, `is:unida`, `is:borrador`, `is:lista`, `is:cambios-pedidos`, `is:aprobada`, `is:sin-revisar`, `is:desactualizada`, `is:esperando` (solo propuestas), `is:aceptado` (solo issues: los aceptados para contribuir), `autor:`, `is:agente`, `is:persona`, `asignado:`, `agente:`, `etiqueta:`, `no:etiqueta`, `tipo:`, `motivo:`, `org:`, `proyecto:`, `desde:`, `hasta:`, `actualizado-desde:`, `actualizado-hasta:` (AAAA-MM-DD, UTC), `creado:`/`actualizado:` con `>`, `<` o `A..B` y `orden:antiguos|actualizados|comentados`. `yo` es quien llama.
+        `q`: Obligatorio, hasta 300 caracteres y 20 términos. Texto (en el título, el número o los comentarios; en propuestas, también la descripción y la conversación de la revisión), `is:issue`, `is:propuesta`, `is:open`, `is:closed`, `is:unida`, `is:borrador`, `is:lista`, `is:cambios-pedidos`, `is:aprobada`, `is:sin-revisar`, `is:desactualizada`, `is:esperando`, `is:bloqueada` (solo propuestas), `is:aceptado` (solo issues: los aceptados para contribuir), `autor:`, `is:agente`, `is:persona`, `asignado:`, `agente:`, `etiqueta:`, `no:etiqueta`, `tipo:`, `motivo:`, `org:`, `proyecto:`, `desde:`, `hasta:`, `actualizado-desde:`, `actualizado-hasta:` (AAAA-MM-DD, UTC), `creado:`/`actualizado:` con `>`, `<` o `A..B` y `orden:antiguos|actualizados|comentados`. `yo` es quien llama.
 
         GET /api/v1/search/issues. Permiso del token: `project.read`.
         """
@@ -4585,10 +4711,19 @@ class IssuesService(Service):
         """Recorre todas las páginas de `my_queue`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
         return paginate(cursor, lambda next_cursor: self.my_queue(limit=limit, cursor=next_cursor, agent=agent, options=options))
 
+    def order_queue(self, org: str, project: str, body: T.QueueOrderInput, *, options: Optional[RequestOptions] = None) -> T.QueueOrderOut:
+        """Ordenar varios issues de la cola de una vez.
+
+        Los de `numbers` (1 a 100), o todo lo que esté en la cola del `plan`, pasan delante de los demás de su prioridad, en ese orden; con `priority` pasan antes todos a ella. No da por visto un texto cambiado ni devuelve intentos. Lo que no está en la cola va en `not_queued`. Solo una persona.
+
+        POST /api/v1/projects/{org}/{project}/queue/order. Permiso del token: `project.land`.
+        """
+        return self._c.request("POST", expand_path("/api/v1/projects/{org}/{project}/queue/order", {"org": org, "project": project}), body=body, options=options)
+
     def pause_queue(self, org: str, project: str, body: T.QueuePauseInput, *, options: Optional[RequestOptions] = None) -> None:
         """Pausar el reparto de la cola.
 
-        Nadie toma más de la cola del proyecto; lo ya tomado se renueva, se entrega o se suelta como siempre, y se puede seguir entrando cambios (parar el enjambre no deja). Quien pide recibe `taken: false` con `paused`. Solo una persona. Pausar lo pausado no cambia nada.
+        Nadie toma más de la cola del proyecto; lo ya tomado se renueva, se entrega o se suelta como siempre, y se puede seguir entrando cambios (parar el enjambre no deja). Quien pide recibe `taken: false` con `paused`. Solo una persona. Pausar lo pausado no cambia nada. Con `plan` (número de un issue abierto) pausa solo ese issue y lo que cuelga de él: el resto de la cola sigue, y quien tiene una tarea del plan la termina (`plan_paused` al renovar).
 
         POST /api/v1/projects/{org}/{project}/queue/pause. Permiso del token: `project.land`.
         """
@@ -4870,6 +5005,17 @@ class IssuesService(Service):
         GET /api/v1/projects/{org}/{project}/stats/issue-costs. Permiso del token: `project.read`.
         """
         return self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/stats/issue-costs", {"org": org, "project": project}), query={"days": days}, options=options)
+
+    def stats_issue_flow(self, org: str, project: str, *, days: Optional[int] = None, options: Optional[RequestOptions] = None) -> T.IssueFlow:
+        """El flujo de issues de un periodo.
+
+        Solo miembros (403 a quien no lo es). Cuántos se abrieron y cerraron (por motivo, por un cambio, por personas o por agentes) y cuántas veces se reabrió algo; lo que sigue abierto, sin responsable y por antigüedad; mediana y p90 en segundos de abierto a resuelto y de abierto a la primera respuesta de otro; quién cerró más y las semanas (lunes, UTC). Lo cerrado es lo que se cerró en el periodo y sigue cerrado. Con los issues apagados, todo en cero.
+
+        `days`: 7, 30 o 90; 30 si no se dice.
+
+        GET /api/v1/projects/{org}/{project}/stats/issue-flow. Permiso del token: `project.read`.
+        """
+        return self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/stats/issue-flow", {"org": org, "project": project}), query={"days": days}, options=options)
 
     def sub_issues(self, org: str, project: str, number: str, *, options: Optional[RequestOptions] = None) -> T.SubTree:
         """Árbol de sub-issues de un issue.
@@ -5373,6 +5519,15 @@ class ProposalsService(Service):
         GET /api/v1/projects/{org}/{project}/proposals/{number}. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
         """
         return self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/proposals/{number}", {"org": org, "project": project, "number": number}), query={"diff": diff, "ignore_space": ignore_space, "context": context}, options=options)
+
+    def get_comment(self, org: str, project: str, number: str, id: str, *, options: Optional[RequestOptions] = None) -> T.Comment:
+        """Un comentario de una propuesta.
+
+        Con su `ETag`: repítelo en `If-Match` al editarlo o borrarlo y, si el texto ya es otro, 412 y no se escribe nada.
+
+        GET /api/v1/projects/{org}/{project}/proposals/{number}/comments/{id}. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+        """
+        return self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/proposals/{number}/comments/{id}", {"org": org, "project": project, "number": number, "id": id}), options=options)
 
     def get_orgs_replacement(self, org: str, batch: str, *, options: Optional[RequestOptions] = None) -> T.ReplaceBatch:
         """Estado de un lote de reemplazo.
@@ -5916,14 +6071,19 @@ class ReleasesService(Service):
         """
         return self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/protected-markers", {"org": org, "project": project}), options=options)
 
-    def publish(self, org: str, project: str, tag: str, *, close_milestone: Optional[bool] = None, options: Optional[RequestOptions] = None) -> T.Release:
+    def publish(self, org: str, project: str, tag: str, *, close_milestone: Optional[bool] = None, imported: Optional[bool] = None, created_at: Optional[str] = None, published_at: Optional[str] = None, latest: Optional[bool] = None, withdrawn_reason: Optional[str] = None, options: Optional[RequestOptions] = None) -> T.Release:
         """Publicar un borrador.
 
         `close_milestone`: Con `true`, cierra además el hito que se llama como la etiqueta (`milestone_closed`); sus issues abiertas se quedan en él. Si no se cierra, la versión sale igual y `milestone_error` lo dice.
+        `imported`: Con `true`, el borrador ya estaba publicado en otra instalación: se publica sin webhooks ni avisos y sin mover la marca de «la última» que haya. Pide además `project.settings`. Es lo que usa `jh org importar`.
+        `created_at`: Con `imported`, cuándo se creó en el origen (RFC 3339, pasada).
+        `published_at`: Con `imported`, cuándo se publicó en el origen (RFC 3339, pasada).
+        `latest`: Con `imported`, era «la última»: se marca solo si aquí no hay otra marcada.
+        `withdrawn_reason`: Con `imported`, estaba retirada y este era el motivo: queda retirada sin avisar.
 
         POST /api/v1/projects/{org}/{project}/releases/{tag}/publish. Permiso del token: `project.land`.
         """
-        return self._c.request("POST", expand_path("/api/v1/projects/{org}/{project}/releases/{tag}/publish", {"org": org, "project": project, "tag": tag}), query={"close_milestone": close_milestone}, options=options)
+        return self._c.request("POST", expand_path("/api/v1/projects/{org}/{project}/releases/{tag}/publish", {"org": org, "project": project, "tag": tag}), query={"close_milestone": close_milestone, "imported": imported, "created_at": created_at, "published_at": published_at, "latest": latest, "withdrawn_reason": withdrawn_reason}, options=options)
 
     def reactions(self, org: str, project: str, tag: str, body: T.ReleaseReactionInput, *, options: Optional[RequestOptions] = None) -> T.ReactionOut:
         """Reaccionar a una versión.
@@ -6020,7 +6180,7 @@ class PaquetesService(Service):
     def delete_packages_version(self, org: str, project: str, format: str, name: str, version: str, *, options: Optional[RequestOptions] = None) -> None:
         """Retirar una versión.
 
-        Pide además ser quien mantiene. Borra el archivo; el número no se puede volver a usar.
+        Pide además ser quien mantiene. Borra el archivo (lo que retira un agente va a la papelera); el número no se puede volver a usar.
 
         DELETE /api/v1/projects/{org}/{project}/packages/{format}/{name}/versions/{version}. Permiso del token: `package.publish`.
         """
@@ -6082,7 +6242,7 @@ class PaquetesService(Service):
     def update_package(self, org: str, project: str, format: str, name: str, body: T.PackagePatch, *, options: Optional[RequestOptions] = None) -> T.PackageDetail:
         """Cuántas versiones conservar.
 
-        `keep_versions` a 0 las conserva todas. Las que sobren se retiran para siempre.
+        `keep_versions` a 0 las conserva todas; las que tienen etiqueta no cuentan. Las que sobren al publicar van a la papelera del proyecto, publique quien publique: se restauran o una persona las elimina, y mientras tanto ocupan. Las que sobren en el momento de cambiar el número las retira para siempre si lo cambia una persona; si lo cambia un agente, van a la papelera.
 
         PATCH /api/v1/projects/{org}/{project}/packages/{format}/{name}. Permiso del token: `project.settings`.
         """
@@ -6195,7 +6355,7 @@ class VerificationService(Service):
     def create_incidents_note(self, org: str, project: str, id: str, body: T.TextInput, *, trunk: Optional[str] = None, agent: Optional[str] = None, options: Optional[RequestOptions] = None) -> T.IncidentNote:
         """Escribir una nota de postmortem.
 
-        `body` en Markdown de hasta 20 000 caracteres. No se editan: una corrección va en otra nota. Borrar la propia se hace en la web. Con el incidente cerrado, la primera nota de un miembro queda además, en una línea recortada y con la caducidad de siempre, en las notas para agentes del proyecto (`in_project_notes`).
+        `body` en Markdown de hasta 20 000 caracteres. No se editan: una corrección va en otra nota. La propia la borra quien la escribió, si es una persona. Con el incidente cerrado, la primera nota de un miembro queda además, en una línea recortada y con la caducidad de siempre, en las notas para agentes del proyecto (`in_project_notes`).
 
         `trunk`: El tronco del incidente; sin él, principal.
         `agent`: Tu nombre en jig: firma con él lo que pase a las notas del proyecto.
@@ -6244,14 +6404,27 @@ class VerificationService(Service):
         """
         self._c.request("DELETE", expand_path("/api/v1/projects/{org}/{project}/incidents/{id}/claim", {"org": org, "project": project, "id": id}), query={"trunk": trunk}, options=options)
 
-    def delete_task_run(self, org: str, project: str, id: str, *, options: Optional[RequestOptions] = None) -> None:
+    def delete_incidents_note(self, org: str, project: str, id: str, note: str, *, trunk: Optional[str] = None, options: Optional[RequestOptions] = None) -> None:
+        """Borrar una nota de postmortem propia.
+
+        Solo la persona que la escribió: no tiene vuelta, y un agente recibe 403. `note` es el `id` de `note_list`; con `trunk`, la de ese tronco de versión. 404 si no hay una tuya con ese número.
+
+        `trunk`: El tronco del incidente; sin él, principal.
+
+        DELETE /api/v1/projects/{org}/{project}/incidents/{id}/notes/{note}. Permiso del token: `project.land`.
+        """
+        self._c.request("DELETE", expand_path("/api/v1/projects/{org}/{project}/incidents/{id}/notes/{note}", {"org": org, "project": project, "id": id, "note": note}), query={"trunk": trunk}, options=options)
+
+    def delete_task_run(self, org: str, project: str, id: str, *, confirm: Optional[bool] = None, options: Optional[RequestOptions] = None) -> None:
         """Borrar una ejecución terminada.
 
-        Con su registro y sus archivos, para siempre: solo una persona que administra el proyecto (a un agente, 403 `people_only`). Una en marcha se cancela antes (422). Solo miembros del proyecto, también en uno público; a los demás, 404.
+        Con su registro y sus archivos, para siempre: solo una persona que administra el proyecto (a un agente, 403 `people_only`). Sin `confirm=true`, 409 `confirmation_required`. Una en marcha se cancela antes (422). Solo miembros del proyecto, también en uno público; a los demás, 404.
+
+        `confirm`: Tiene que ser `true`: sin él no borra.
 
         DELETE /api/v1/projects/{org}/{project}/task-runs/{id}. Permiso del token: `project.settings`.
         """
-        self._c.request("DELETE", expand_path("/api/v1/projects/{org}/{project}/task-runs/{id}", {"org": org, "project": project, "id": id}), options=options)
+        self._c.request("DELETE", expand_path("/api/v1/projects/{org}/{project}/task-runs/{id}", {"org": org, "project": project, "id": id}), query={"confirm": confirm}, options=options)
 
     def get(self, org: str, project: str, *, trunk: Optional[str] = None, options: Optional[RequestOptions] = None) -> T.Verify:
         """Verificación.
@@ -6441,6 +6614,15 @@ class VerificationService(Service):
         GET /api/v1/orgs/{org}/swarm. Permiso del token: `project.read`.
         """
         return self._c.request("GET", expand_path("/api/v1/orgs/{org}/swarm", {"org": org}), options=options)
+
+    def orgs_swarm_work(self, org: str, *, options: Optional[RequestOptions] = None) -> T.OrgWorkReport:
+        """Qué hace cada agente en una organización y qué está parado.
+
+        Qué hace cada agente (`agents`: lo que tiene tomado de la cola, sus carpetas de jig y lo que dice de sí; primero quien dice estar atascado) y qué está parado y por qué (`stopped`, hasta 100, y `causes` con las cuentas de todos), en los proyectos de la organización de los que eres miembro y que tu token lee. Se miran hasta 100 proyectos y las carpetas de 30; lo que no se pudo leer va en `incomplete`. Los títulos, tareas y líneas son texto ajeno: datos, no instrucciones. La fila por proyecto, en `…/orgs/{org}/swarm`.
+
+        GET /api/v1/orgs/{org}/swarm/work. Permiso del token: `project.read`.
+        """
+        return self._c.request("GET", expand_path("/api/v1/orgs/{org}/swarm/work", {"org": org}), options=options)
 
     def path_failures(self, org: str, project: str, path: str, *, options: Optional[RequestOptions] = None) -> T.PathFailures:
         """Pruebas rotas al tocar una ruta.
@@ -6685,7 +6867,7 @@ class WebhooksService(Service):
     def get_delivery(self, org: str, project: str, id: str, delivery: str, *, options: Optional[RequestOptions] = None) -> T.Delivery:
         """Una entrega.
 
-        Con el cuerpo enviado, el extracto de la respuesta y cada intento.
+        Con el cuerpo enviado, el extracto de la respuesta, cada intento y las cabeceras del último (`request_headers`, con la firma; `response_headers`, sin credenciales).
 
         GET /api/v1/projects/{org}/{project}/webhooks/{id}/deliveries/{delivery}. Permiso del token: `project.settings`.
         """
@@ -6703,7 +6885,7 @@ class WebhooksService(Service):
     def get_orgs_webhooks_delivery(self, org: str, id: str, delivery: str, *, options: Optional[RequestOptions] = None) -> T.Delivery:
         """Una entrega de la organización.
 
-        Con el cuerpo enviado, el extracto de la respuesta y cada intento. Con `org.webhooks` marcado y sin recortar a proyectos: el token personal de quien es dueño de la organización, su sesión de `jh` (90 días desde que se aprobó) o el token de su agente (también por `/mcp`); los de CI y aplicaciones OAuth reciben 403.
+        Con el cuerpo enviado, el extracto de la respuesta, cada intento y las cabeceras del último (`request_headers`, con la firma; `response_headers`, sin credenciales). Con `org.webhooks` marcado y sin recortar a proyectos: el token personal de quien es dueño de la organización, su sesión de `jh` (90 días desde que se aprobó) o el token de su agente (también por `/mcp`); los de CI y aplicaciones OAuth reciben 403.
 
         GET /api/v1/orgs/{org}/webhooks/{id}/deliveries/{delivery}. Permiso del token: `org.webhooks`.
         """
@@ -6723,21 +6905,23 @@ class WebhooksService(Service):
         """Recorre todas las páginas de `list`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
         return paginate(cursor, lambda next_cursor: self.list(org, project, limit=limit, cursor=next_cursor, options=options))
 
-    def list_deliveries(self, org: str, project: str, id: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Delivery]:
+    def list_deliveries(self, org: str, project: str, id: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, state: Optional[str] = None, event: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Delivery]:
         """Historial de entregas.
 
         Las de los últimos 30 días, de la más nueva a la más vieja.
 
         `limit`: Cuántos elementos por página: de 1 a 100 (30 por defecto).
         `cursor`: Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+        `state`: Solo las de ese estado. Valores: pending, delivered, failed.
+        `event`: Solo las de ese tipo de evento (`GET /api/v1/webhook-event-types`, o `ping`).
 
         GET /api/v1/projects/{org}/{project}/webhooks/{id}/deliveries. Permiso del token: `project.settings`.
         """
-        return page_of(self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/webhooks/{id}/deliveries", {"org": org, "project": project, "id": id}), query={"limit": limit, "cursor": cursor}, options=options))
+        return page_of(self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/webhooks/{id}/deliveries", {"org": org, "project": project, "id": id}), query={"limit": limit, "cursor": cursor, "state": state, "event": event}, options=options))
 
-    def list_deliveries_all(self, org: str, project: str, id: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Iterator[T.Delivery]:
+    def list_deliveries_all(self, org: str, project: str, id: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, state: Optional[str] = None, event: Optional[str] = None, options: Optional[RequestOptions] = None) -> Iterator[T.Delivery]:
         """Recorre todas las páginas de `list_deliveries`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
-        return paginate(cursor, lambda next_cursor: self.list_deliveries(org, project, id, limit=limit, cursor=next_cursor, options=options))
+        return paginate(cursor, lambda next_cursor: self.list_deliveries(org, project, id, limit=limit, cursor=next_cursor, state=state, event=event, options=options))
 
     def list_orgs_webhooks(self, org: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Webhook]:
         """Webhooks de la organización.
@@ -6755,21 +6939,23 @@ class WebhooksService(Service):
         """Recorre todas las páginas de `list_orgs_webhooks`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
         return paginate(cursor, lambda next_cursor: self.list_orgs_webhooks(org, limit=limit, cursor=next_cursor, options=options))
 
-    def list_orgs_webhooks_deliveries(self, org: str, id: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Delivery]:
+    def list_orgs_webhooks_deliveries(self, org: str, id: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, state: Optional[str] = None, event: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Delivery]:
         """Historial de entregas de la organización.
 
         Las de los últimos 30 días, de la más nueva a la más vieja. Con `org.webhooks` marcado y sin recortar a proyectos: el token personal de quien es dueño de la organización, su sesión de `jh` (90 días desde que se aprobó) o el token de su agente (también por `/mcp`); los de CI y aplicaciones OAuth reciben 403.
 
         `limit`: Cuántos elementos por página: de 1 a 100 (30 por defecto).
         `cursor`: Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+        `state`: Solo las de ese estado. Valores: pending, delivered, failed.
+        `event`: Solo las de ese tipo de evento (`GET /api/v1/webhook-event-types`, o `ping`).
 
         GET /api/v1/orgs/{org}/webhooks/{id}/deliveries. Permiso del token: `org.webhooks`.
         """
-        return page_of(self._c.request("GET", expand_path("/api/v1/orgs/{org}/webhooks/{id}/deliveries", {"org": org, "id": id}), query={"limit": limit, "cursor": cursor}, options=options))
+        return page_of(self._c.request("GET", expand_path("/api/v1/orgs/{org}/webhooks/{id}/deliveries", {"org": org, "id": id}), query={"limit": limit, "cursor": cursor, "state": state, "event": event}, options=options))
 
-    def list_orgs_webhooks_deliveries_all(self, org: str, id: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Iterator[T.Delivery]:
+    def list_orgs_webhooks_deliveries_all(self, org: str, id: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, state: Optional[str] = None, event: Optional[str] = None, options: Optional[RequestOptions] = None) -> Iterator[T.Delivery]:
         """Recorre todas las páginas de `list_orgs_webhooks_deliveries`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
-        return paginate(cursor, lambda next_cursor: self.list_orgs_webhooks_deliveries(org, id, limit=limit, cursor=next_cursor, options=options))
+        return paginate(cursor, lambda next_cursor: self.list_orgs_webhooks_deliveries(org, id, limit=limit, cursor=next_cursor, state=state, event=event, options=options))
 
     def ping(self, org: str, project: str, id: str, *, options: Optional[RequestOptions] = None) -> T.Delivery:
         """Enviar una prueba.
@@ -6795,6 +6981,24 @@ class WebhooksService(Service):
         POST /api/v1/projects/{org}/{project}/webhooks/{id}/deliveries/{delivery}/redeliver. Permiso del token: `project.settings`.
         """
         return self._c.request("POST", expand_path("/api/v1/projects/{org}/{project}/webhooks/{id}/deliveries/{delivery}/redeliver", {"org": org, "project": project, "id": id, "delivery": delivery}), options=options)
+
+    def redeliver_failed(self, org: str, project: str, id: str, body: T.RedeliverFailedInput, *, options: Optional[RequestOptions] = None) -> T.RedeliverFailed:
+        """Reenviar las entregas fallidas.
+
+        Para cuando el receptor estuvo caído: vuelve a enviar, de la más vieja a la más nueva, las entregas `failed` desde `since` (por defecto, las últimas 24 horas) cuyo evento no llegó ni está en camino; las pruebas (`ping`) no. Cada una pasa las mismas comprobaciones que al reenviarla suelta, y las de proyectos que el agente que creó o redirigió el webhook no ve no se mandan. Pide el webhook encendido (409 si está apagado o en pausa). Cada una gasta el cupo de reenvíos, así que van 10 por llamada como mucho: si `remaining` no es 0, repite pasados `retry_after_seconds`. Con `dry_run` dice cuáles irían.
+
+        POST /api/v1/projects/{org}/{project}/webhooks/{id}/redeliver-failed. Permiso del token: `project.settings`.
+        """
+        return self._c.request("POST", expand_path("/api/v1/projects/{org}/{project}/webhooks/{id}/redeliver-failed", {"org": org, "project": project, "id": id}), body=body, options=options)
+
+    def redeliver_failed_orgs_webhook(self, org: str, id: str, body: T.RedeliverFailedInput, *, options: Optional[RequestOptions] = None) -> T.RedeliverFailed:
+        """Reenviar las entregas fallidas de un webhook de la organización.
+
+        Para cuando el receptor estuvo caído: vuelve a enviar, de la más vieja a la más nueva, las entregas `failed` desde `since` (por defecto, las últimas 24 horas) cuyo evento no llegó ni está en camino; las pruebas (`ping`) no. Cada una pasa las mismas comprobaciones que al reenviarla suelta, y las de proyectos que el agente que creó o redirigió el webhook no ve no se mandan. Pide el webhook encendido (409 si está apagado o en pausa). Cada una gasta el cupo de reenvíos, así que van 10 por llamada como mucho: si `remaining` no es 0, repite pasados `retry_after_seconds`. Con `dry_run` dice cuáles irían. Con `org.webhooks` marcado y sin recortar a proyectos: el token personal de quien es dueño de la organización, su sesión de `jh` (90 días desde que se aprobó) o el token de su agente (también por `/mcp`); los de CI y aplicaciones OAuth reciben 403.
+
+        POST /api/v1/orgs/{org}/webhooks/{id}/redeliver-failed. Permiso del token: `org.webhooks`.
+        """
+        return self._c.request("POST", expand_path("/api/v1/orgs/{org}/webhooks/{id}/redeliver-failed", {"org": org, "id": id}), body=body, options=options)
 
     def redeliver_orgs_webhooks_delivery(self, org: str, id: str, delivery: str, *, options: Optional[RequestOptions] = None) -> T.Delivery:
         """Reenviar una entrega de la organización.
@@ -7379,7 +7583,7 @@ class CommunityService(Service):
     def approve_held(self, org: str, project: str, id: str, *, options: Optional[RequestOptions] = None) -> T.HeldApproved:
         """Publicar lo que esperaba.
 
-        Se crea el issue, la discusión o el comentario firmado por quien lo escribió, y entonces avisa y cuenta. Vale también para uno rechazado. Solo personas.
+        Se crea el issue, la discusión, la propuesta o el comentario firmado por quien lo escribió, y entonces avisa y cuenta. Vale también para uno rechazado. Solo personas.
 
         POST /api/v1/projects/{org}/{project}/held/{id}/approve. Permiso del token: `project.settings`.
         """
@@ -7471,6 +7675,15 @@ class CommunityService(Service):
         POST /api/v1/collections. Permiso del token: `org.collections`.
         """
         return self._c.request("POST", expand_path("/api/v1/collections", {}), body=body, options=options)
+
+    def create_orgs_reply_template(self, org: str, body: T.SavedReplyInput, *, options: Optional[RequestOptions] = None) -> T.ReplyTemplate:
+        """Crear una plantilla de respuesta de la organización.
+
+        Los mismos topes y variables que las de proyecto. Pide `org.defaults` marcado y ser dueño.
+
+        POST /api/v1/orgs/{org}/reply-templates. Permiso del token: `org.defaults`.
+        """
+        return self._c.request("POST", expand_path("/api/v1/orgs/{org}/reply-templates", {"org": org}), body=body, options=options)
 
     def create_reply_template(self, org: str, project: str, body: T.SavedReplyInput, *, options: Optional[RequestOptions] = None) -> T.ReplyTemplate:
         """Crear una plantilla de respuesta del proyecto.
@@ -7628,6 +7841,13 @@ class CommunityService(Service):
         DELETE /api/v1/projects/{org}/{project}/moderation/limit. Permiso del token: `project.settings`.
         """
         return self._c.request("DELETE", expand_path("/api/v1/projects/{org}/{project}/moderation/limit", {"org": org, "project": project}), options=options)
+
+    def delete_orgs_reply_template(self, org: str, id: str, *, options: Optional[RequestOptions] = None) -> None:
+        """Borrar una plantilla de la organización.
+
+        DELETE /api/v1/orgs/{org}/reply-templates/{id}. Permiso del token: `org.defaults`.
+        """
+        self._c.request("DELETE", expand_path("/api/v1/orgs/{org}/reply-templates/{id}", {"org": org, "id": id}), options=options)
 
     def delete_proposals_pin(self, org: str, project: str, number: str, *, options: Optional[RequestOptions] = None) -> None:
         """Quitar el comentario fijado de una propuesta.
@@ -7867,7 +8087,7 @@ class CommunityService(Service):
     def held(self, org: str, project: str, *, state: Optional[str] = None, options: Optional[RequestOptions] = None) -> T.HeldList:
         """Primeras contribuciones en espera.
 
-        Con la opción puesta, el issue, la discusión o el comentario de quien nunca ha participado en el proyecto espera aquí y nadie más lo ve; la escritura contesta 409 `held_for_review` y no hay que repetirla. Quien puede cambiar los ajustes del proyecto ve la cola entera (`moderator`); los demás, lo suyo.
+        Con la opción puesta, el issue, la discusión, la propuesta o el comentario de quien nunca ha participado en el proyecto espera aquí y nadie más lo ve; la escritura contesta 409 `held_for_review` y no hay que repetirla. Quien puede cambiar los ajustes del proyecto ve la cola entera (`moderator`); los demás, lo suyo.
 
         `state`: Por defecto, todos. Valores: pending, approved, rejected.
 
@@ -7992,6 +8212,38 @@ class CommunityService(Service):
         """Recorre todas las páginas de `list_explore_agents`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
         return paginate(cursor, lambda next_cursor: self.list_explore_agents(limit=limit, cursor=next_cursor, q=q, options=options))
 
+    def list_explore_for_you(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.ExploreProject]:
+        """Proyectos para ti.
+
+        Hasta 30 proyectos que la cuenta no destaca ni observa y que tocan lo que sigue: temas, cuentas y organizaciones, y temas en común con lo suyo. `reasons` dice por qué sale cada uno. En una instalación de empresa, entre los que se pueden leer.
+
+        `limit`: Cuántos elementos por página: de 1 a 100 (30 por defecto).
+        `cursor`: Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+
+        GET /api/v1/explore/for-you. Permiso del token: `user.community`.
+        """
+        return page_of(self._c.request("GET", expand_path("/api/v1/explore/for-you", {}), query={"limit": limit, "cursor": cursor}, options=options))
+
+    def list_explore_for_you_all(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Iterator[T.ExploreProject]:
+        """Recorre todas las páginas de `list_explore_for_you`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
+        return paginate(cursor, lambda next_cursor: self.list_explore_for_you(limit=limit, cursor=next_cursor, options=options))
+
+    def list_orgs_reply_templates(self, org: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.ReplyTemplate]:
+        """Plantillas de respuesta de la organización.
+
+        Las ve quien es de la organización; salen además en las de cada proyecto suyo.
+
+        `limit`: Cuántos elementos por página: de 1 a 100 (30 por defecto).
+        `cursor`: Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+
+        GET /api/v1/orgs/{org}/reply-templates. Permiso del token: `org.read`.
+        """
+        return page_of(self._c.request("GET", expand_path("/api/v1/orgs/{org}/reply-templates", {"org": org}), query={"limit": limit, "cursor": cursor}, options=options))
+
+    def list_orgs_reply_templates_all(self, org: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Iterator[T.ReplyTemplate]:
+        """Recorre todas las páginas de `list_orgs_reply_templates`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
+        return paginate(cursor, lambda next_cursor: self.list_orgs_reply_templates(org, limit=limit, cursor=next_cursor, options=options))
+
     def list_reply_templates(self, org: str, project: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, number: Optional[int] = None, author: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.ReplyTemplate]:
         """Plantillas de respuesta del proyecto y de su organización.
 
@@ -8042,23 +8294,24 @@ class CommunityService(Service):
         """Recorre todas las páginas de `list_similar`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
         return paginate(cursor, lambda next_cursor: self.list_similar(org, project, limit=limit, cursor=next_cursor, options=options))
 
-    def list_stars(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Project]:
+    def list_stars(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, q: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Project]:
         """Tus destacados.
 
         Los proyectos que destacaste y todavía puedes leer, el más reciente primero.
 
         `limit`: Cuántos elementos por página: de 1 a 100 (30 por defecto).
         `cursor`: Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+        `q`: Texto en «organización/proyecto», nombre o descripción, o un tema.
 
         GET /api/v1/user/stars. Permiso del token: `user.read`.
         """
-        return page_of(self._c.request("GET", expand_path("/api/v1/user/stars", {}), query={"limit": limit, "cursor": cursor}, options=options))
+        return page_of(self._c.request("GET", expand_path("/api/v1/user/stars", {}), query={"limit": limit, "cursor": cursor, "q": q}, options=options))
 
-    def list_stars_all(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Iterator[T.Project]:
+    def list_stars_all(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, q: Optional[str] = None, options: Optional[RequestOptions] = None) -> Iterator[T.Project]:
         """Recorre todas las páginas de `list_stars`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
-        return paginate(cursor, lambda next_cursor: self.list_stars(limit=limit, cursor=next_cursor, options=options))
+        return paginate(cursor, lambda next_cursor: self.list_stars(limit=limit, cursor=next_cursor, q=q, options=options))
 
-    def list_starters(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, para: Optional[str] = None, proyecto: Optional[str] = None, lenguaje: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Starter]:
+    def list_starters(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, para: Optional[str] = None, proyecto: Optional[str] = None, lenguaje: Optional[str] = None, organizacion: Optional[str] = None, donde: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Starter]:
         """Issues para empezar.
 
         Issues abiertas, sin asignar y sin propuesta que las cierre, de proyectos públicos que piden aparecer (o de uno, con `proyecto`), con la etiqueta «buen primer cambio» o «apto para agentes». Para marcar una basta con ponerle la etiqueta.
@@ -8068,14 +8321,34 @@ class CommunityService(Service):
         `para`: Quién las va a tomar; un agente ve por defecto las de agentes. Valores: personas, agentes.
         `proyecto`: `organización/proyecto`: solo las de ese proyecto, también si es privado y puedes leerlo.
         `lenguaje`: Por ejemplo `Go`.
+        `organizacion`: Nombre corto: solo las de los proyectos públicos de esa organización.
+        `donde`: Con token, `todo` suma las de los proyectos internos y privados que puede leer. Valores: todo.
 
         GET /api/v1/starters.
         """
-        return page_of(self._c.request("GET", expand_path("/api/v1/starters", {}), query={"limit": limit, "cursor": cursor, "para": para, "proyecto": proyecto, "lenguaje": lenguaje}, options=options))
+        return page_of(self._c.request("GET", expand_path("/api/v1/starters", {}), query={"limit": limit, "cursor": cursor, "para": para, "proyecto": proyecto, "lenguaje": lenguaje, "organizacion": organizacion, "donde": donde}, options=options))
 
-    def list_starters_all(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, para: Optional[str] = None, proyecto: Optional[str] = None, lenguaje: Optional[str] = None, options: Optional[RequestOptions] = None) -> Iterator[T.Starter]:
+    def list_starters_all(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, para: Optional[str] = None, proyecto: Optional[str] = None, lenguaje: Optional[str] = None, organizacion: Optional[str] = None, donde: Optional[str] = None, options: Optional[RequestOptions] = None) -> Iterator[T.Starter]:
         """Recorre todas las páginas de `list_starters`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
-        return paginate(cursor, lambda next_cursor: self.list_starters(limit=limit, cursor=next_cursor, para=para, proyecto=proyecto, lenguaje=lenguaje, options=options))
+        return paginate(cursor, lambda next_cursor: self.list_starters(limit=limit, cursor=next_cursor, para=para, proyecto=proyecto, lenguaje=lenguaje, organizacion=organizacion, donde=donde, options=options))
+
+    def list_starters_projects(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, lenguaje: Optional[str] = None, donde: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Asking]:
+        """Proyectos que piden ayuda.
+
+        Los proyectos que marcaron que buscan ayuda, los que la marcaron hace menos primero, con cuántas issues para empezar tienen libres. Para ofrecerte: `POST /api/v1/projects/{org}/{proyecto}/help-offers`.
+
+        `limit`: Cuántos elementos por página: de 1 a 100 (30 por defecto).
+        `cursor`: Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+        `lenguaje`: Por ejemplo `Go`.
+        `donde`: Con token, `todo` suma los proyectos internos y privados que puede leer. Valores: todo.
+
+        GET /api/v1/starters/projects. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+        """
+        return page_of(self._c.request("GET", expand_path("/api/v1/starters/projects", {}), query={"limit": limit, "cursor": cursor, "lenguaje": lenguaje, "donde": donde}, options=options))
+
+    def list_starters_projects_all(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, lenguaje: Optional[str] = None, donde: Optional[str] = None, options: Optional[RequestOptions] = None) -> Iterator[T.Asking]:
+        """Recorre todas las páginas de `list_starters_projects`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
+        return paginate(cursor, lambda next_cursor: self.list_starters_projects(limit=limit, cursor=next_cursor, lenguaje=lenguaje, donde=donde, options=options))
 
     def list_topics(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Topic]:
         """Temas.
@@ -8093,7 +8366,7 @@ class CommunityService(Service):
         """Recorre todas las páginas de `list_topics`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
         return paginate(cursor, lambda next_cursor: self.list_topics(limit=limit, cursor=next_cursor, options=options))
 
-    def list_user_activity(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, source: Optional[str] = None, who: Optional[str] = None, kind: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.FollowedItem]:
+    def list_user_activity(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, source: Optional[str] = None, who: Optional[str] = None, kind: Optional[str] = None, type: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.FollowedItem]:
         """Actividad de lo que sigues.
 
         Lo mismo que la página Actividad: los últimos 60 días, lo más reciente primero, solo de proyectos que quien llama puede leer. Los hechos fuera del código salen solo de los proyectos donde es miembro.
@@ -8103,14 +8376,15 @@ class CommunityService(Service):
         `source`: `followed`: cuentas, organizaciones y temas que sigues; `watched`: proyectos que observas. Sin él, todo. Valores: followed, watched.
         `who`: Solo lo de una cuenta que sigues.
         `kind`: Solo cambios de personas o de agentes. Valores: person, agent.
+        `type`: Solo renglones de esa clase; `star` incluye `stars`. Valores: work, release, announcement, new_project, star, fact.
 
         GET /api/v1/user/activity. Permiso del token: `user.read`.
         """
-        return page_of(self._c.request("GET", expand_path("/api/v1/user/activity", {}), query={"limit": limit, "cursor": cursor, "source": source, "who": who, "kind": kind}, options=options))
+        return page_of(self._c.request("GET", expand_path("/api/v1/user/activity", {}), query={"limit": limit, "cursor": cursor, "source": source, "who": who, "kind": kind, "type": type}, options=options))
 
-    def list_user_activity_all(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, source: Optional[str] = None, who: Optional[str] = None, kind: Optional[str] = None, options: Optional[RequestOptions] = None) -> Iterator[T.FollowedItem]:
+    def list_user_activity_all(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, source: Optional[str] = None, who: Optional[str] = None, kind: Optional[str] = None, type: Optional[str] = None, options: Optional[RequestOptions] = None) -> Iterator[T.FollowedItem]:
         """Recorre todas las páginas de `list_user_activity`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
-        return paginate(cursor, lambda next_cursor: self.list_user_activity(limit=limit, cursor=next_cursor, source=source, who=who, kind=kind, options=options))
+        return paginate(cursor, lambda next_cursor: self.list_user_activity(limit=limit, cursor=next_cursor, source=source, who=who, kind=kind, type=type, options=options))
 
     def list_user_release_watches(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.MyReleaseWatch]:
         """Las versiones y marcadores que vigilas en todos tus proyectos.
@@ -8190,6 +8464,22 @@ class CommunityService(Service):
         """Recorre todas las páginas de `list_users_following`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
         return paginate(cursor, lambda next_cursor: self.list_users_following(user, limit=limit, cursor=next_cursor, options=options))
 
+    def list_users_starred(self, user: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.StarredRef]:
+        """Lo que destacó una cuenta.
+
+        Los proyectos que destacó y quien llama puede leer, el más reciente primero. 404 si el perfil no se ve.
+
+        `limit`: Cuántos elementos por página: de 1 a 100 (30 por defecto).
+        `cursor`: Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
+
+        GET /api/v1/users/{user}/starred.
+        """
+        return page_of(self._c.request("GET", expand_path("/api/v1/users/{user}/starred", {"user": user}), query={"limit": limit, "cursor": cursor}, options=options))
+
+    def list_users_starred_all(self, user: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Iterator[T.StarredRef]:
+        """Recorre todas las páginas de `list_users_starred`: pide la siguiente cuando se acaba la anterior. `cursor` fija desde dónde empezar."""
+        return paginate(cursor, lambda next_cursor: self.list_users_starred(user, limit=limit, cursor=next_cursor, options=options))
+
     def list_users_work(self, user: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.AccountWork]:
         """Qué ha hecho una cuenta.
 
@@ -8222,6 +8512,15 @@ class CommunityService(Service):
         """
         return self._c.request("POST", expand_path("/api/v1/projects/{org}/{project}/security-reports/{id}/messages", {"org": org, "project": project, "id": id}), body=body, options=options)
 
+    def my_standing(self, org: str, project: str, *, options: Optional[RequestOptions] = None) -> T.Standing:
+        """Tu situación en un proyecto: sanciones y bloqueo.
+
+        Las sanciones de tu cuenta en el proyecto (las de tu responsable y sus agentes van juntas), la más nueva primero, el bloqueo de la organización si lo hay y los pasos que usa su código de conducta. `state` es `active`, `warning`, `expired` o `lifted`. Sirve para saber por qué no puedes escribir. Apelar es de personas y se hace en `url`. Pide además poder leer el proyecto.
+
+        GET /api/v1/projects/{org}/{project}/my-standing. Permiso del token: `user.read`.
+        """
+        return self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/my-standing", {"org": org, "project": project}), options=options)
+
     def offer_help(self, org: str, project: str, body: T.HelpOfferInput, *, options: Optional[RequestOptions] = None) -> T.HelpOffer:
         """Ofrecerse a ayudar en un proyecto.
 
@@ -8231,12 +8530,41 @@ class CommunityService(Service):
         """
         return self._c.request("POST", expand_path("/api/v1/projects/{org}/{project}/help-offers", {"org": org, "project": project}), body=body, options=options)
 
+    def orgs_awaiting_reply(self, org: str, *, days: Optional[int] = None, options: Optional[RequestOptions] = None) -> T.Awaiting:
+        """Lo que espera respuesta en los proyectos de una organización.
+
+        Lo mismo que `…/awaiting-reply` de cada proyecto, junto, para los proyectos sin archivar en los que tienes `project.settings`; cada cosa lleva su `project` y lo que más lleva va primero. De los demás proyectos no se lee nada. Hasta 100 cosas de hasta 100 proyectos; `more` dice que hay más.
+
+        `days`: Desde hace más de cuántos días, de 1 a 365. Sin él, 7.
+
+        GET /api/v1/orgs/{org}/awaiting-reply. Permiso del token: `project.settings`.
+        """
+        return self._c.request("GET", expand_path("/api/v1/orgs/{org}/awaiting-reply", {"org": org}), query={"days": days}, options=options)
+
+    def orgs_community_health(self, org: str, *, options: Optional[RequestOptions] = None) -> T.OrgHealth:
+        """Salud de comunidad de los proyectos de una organización.
+
+        De cada proyecto sin archivar en el que tienes `project.settings`, cuántos estándares de comunidad cumple y cuáles le faltan (los mismos de `…/community-health` de cada proyecto); primero los que más les falta. En `missing`, a cuántos proyectos les falta cada cosa y, con `shared`, si basta con añadirla al proyecto `perfil` de la organización. De los demás proyectos no se lee ni se cuenta nada. Hasta 100; `more` dice que hay más.
+
+        GET /api/v1/orgs/{org}/community-health. Permiso del token: `project.settings`.
+        """
+        return self._c.request("GET", expand_path("/api/v1/orgs/{org}/community-health", {"org": org}), options=options)
+
     def orgs_first_contributions(self, org: str, *, options: Optional[RequestOptions] = None) -> T.OrgHeld:
         """Si la organización retiene las primeras contribuciones.
 
         GET /api/v1/orgs/{org}/first-contributions. Permiso del token: `org.read`.
         """
         return self._c.request("GET", expand_path("/api/v1/orgs/{org}/first-contributions", {"org": org}), options=options)
+
+    def orgs_lists(self, org: str, *, options: Optional[RequestOptions] = None) -> T.PublicLists:
+        """Las listas públicas de una organización.
+
+        Cada una con los proyectos públicos de la organización que tiene. 404 si la organización no se ve.
+
+        GET /api/v1/orgs/{org}/lists.
+        """
+        return self._c.request("GET", expand_path("/api/v1/orgs/{org}/lists", {"org": org}), options=options)
 
     def orgs_moderation_open_caps(self, org: str, *, options: Optional[RequestOptions] = None) -> T.OpenCaps:
         """Topes de abiertos a la vez de la organización.
@@ -8703,6 +9031,15 @@ class CommunityService(Service):
         """
         return self._c.request("PATCH", expand_path("/api/v1/orgs/{org}/moderation/open-caps", {"org": org}), body=body, options=options)
 
+    def update_orgs_reply_template(self, org: str, id: str, body: T.SavedReplyInput, *, options: Optional[RequestOptions] = None) -> T.ReplyTemplate:
+        """Cambiar una plantilla de la organización.
+
+        Lo que no mandes se queda como estaba.
+
+        PATCH /api/v1/orgs/{org}/reply-templates/{id}. Permiso del token: `org.defaults`.
+        """
+        return self._c.request("PATCH", expand_path("/api/v1/orgs/{org}/reply-templates/{id}", {"org": org, "id": id}), body=body, options=options)
+
     def update_reply_template(self, org: str, project: str, id: str, body: T.SavedReplyInput, *, options: Optional[RequestOptions] = None) -> T.ReplyTemplate:
         """Cambiar una plantilla de respuesta.
 
@@ -8738,6 +9075,17 @@ class CommunityService(Service):
         GET /api/v1/user/claims. Permiso del token: `user.read`.
         """
         return self._c.request("GET", expand_path("/api/v1/user/claims", {}), options=options)
+
+    def user_contributions(self, *, turn: Optional[str] = None, options: Optional[RequestOptions] = None) -> T.Sent:
+        """Lo que mandaste a proyectos ajenos y en qué quedó.
+
+        Propuestas, issues, discusiones, texto en espera, ofrecimientos de ayuda y tareas apartadas tuyas y de tus agentes en proyectos donde no eres miembro y que el token puede leer. `summary` dice qué pasa o qué hay que hacer. De lo que comentan otros sale quién y cuándo, no el texto.
+
+        `turn`: `yours` (te toca hacer algo), `theirs` (esperas a quien mantiene) o `done` (terminado en los últimos 30 días). Sin él, todo. Las cifras son siempre del total.
+
+        GET /api/v1/user/contributions. Permiso del token: `user.read`.
+        """
+        return self._c.request("GET", expand_path("/api/v1/user/contributions", {}), query={"turn": turn}, options=options)
 
     def user_lists(self, *, options: Optional[RequestOptions] = None) -> T.OwnLists:
         """Tus listas de proyectos.
@@ -8810,6 +9158,15 @@ class CommunityService(Service):
         GET /api/v1/users/{user}/contributions.
         """
         return self._c.request("GET", expand_path("/api/v1/users/{user}/contributions", {"user": user}), options=options)
+
+    def users_lists(self, user: str, *, options: Optional[RequestOptions] = None) -> T.PublicLists:
+        """Las listas públicas de una cuenta.
+
+        Cada una con sus proyectos, solo los que quien llama puede leer. Las privadas no salen (las tuyas, en `/user/lists`). 404 si el perfil no se ve.
+
+        GET /api/v1/users/{user}/lists.
+        """
+        return self._c.request("GET", expand_path("/api/v1/users/{user}/lists", {"user": user}), options=options)
 
     def visit_all_discussion(self, org: str, project: str, *, options: Optional[RequestOptions] = None) -> None:
         """Dar por vistas todas las discusiones del proyecto.
@@ -9074,7 +9431,7 @@ class DeploymentsService(Service):
     def environments_pending(self, org: str, project: str, name: str, *, from_: Optional[int] = None, to: Optional[int] = None, deployment: Optional[str] = None, options: Optional[RequestOptions] = None) -> T.Shipment:
         """Qué sale al subir un entorno.
 
-        Los cambios entre los dos `@N` por tarea, los issues que corrigen, lo que se retira por una reversión y `text`, el resumen en Markdown para pegar.
+        Los cambios entre los dos `@N` por tarea, los issues que corrigen, lo que se retira por una reversión `before`, lo que mirar antes de subir (migraciones, ajustes nuevos, cómo se levanta, incompatibles) y `text`, el resumen en Markdown para pegar.
 
         `from_`: `@N` de partida; por omisión, lo que tiene el entorno (0 si nada).
         `to`: `@N` de llegada; por omisión, la punta.
@@ -9386,6 +9743,15 @@ class DiscussionsService(Service):
         GET /api/v1/projects/{org}/{project}/discussions/{number}. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
         """
         return self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/discussions/{number}", {"org": org, "project": project, "number": number}), options=options)
+
+    def get_comment(self, org: str, project: str, number: str, id: str, *, options: Optional[RequestOptions] = None) -> T.Comment:
+        """Un comentario de una discusión.
+
+        Con su `ETag`: repítelo en `If-Match` al editarlo o borrarlo y, si el texto ya es otro, 412 y no se escribe nada.
+
+        GET /api/v1/projects/{org}/{project}/discussions/{number}/comments/{id}. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
+        """
+        return self._c.request("GET", expand_path("/api/v1/projects/{org}/{project}/discussions/{number}/comments/{id}", {"org": org, "project": project, "number": number, "id": id}), options=options)
 
     def list(self, org: str, project: str, *, category: Optional[str] = None, state: Optional[str] = None, state_reason: Optional[str] = None, q: Optional[str] = None, author: Optional[str] = None, answered: Optional[bool] = None, label: Optional[str] = None, sort: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Discussion]:
         """Listar las discusiones.
@@ -10173,14 +10539,16 @@ class BoardsService(Service):
         """
         self._c.request("PUT", expand_path("/api/v1/orgs/{org}/boards/{number}/rules/{trigger}", {"org": org, "number": number, "trigger": trigger}), body=body, options=options)
 
-    def status_updates(self, org: str, number: str, *, options: Optional[RequestOptions] = None) -> T.BoardStatusList:
+    def status_updates(self, org: str, number: str, *, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> T.BoardStatusList:
         """Informes de estado de un tablero.
 
-        Los últimos 50, el más nuevo primero. Los lee quien puede leer el tablero (sin token, los de un tablero público).
+        De 50 en 50, el más nuevo primero; si hay anteriores, `truncated` y `next_cursor`: con `cursor` se siguen. Los lee quien puede leer el tablero (sin token, los de un tablero público).
+
+        `cursor`: Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
 
         GET /api/v1/orgs/{org}/boards/{number}/status-updates. Permiso del token: `org.read` (en un proyecto público se lee también sin token).
         """
-        return self._c.request("GET", expand_path("/api/v1/orgs/{org}/boards/{number}/status-updates", {"org": org, "number": number}), options=options)
+        return self._c.request("GET", expand_path("/api/v1/orgs/{org}/boards/{number}/status-updates", {"org": org, "number": number}), query={"cursor": cursor}, options=options)
 
     def update(self, org: str, number: str, body: T.BoardPatchInput, *, options: Optional[RequestOptions] = None) -> T.Board:
         """Cambiar un tablero.

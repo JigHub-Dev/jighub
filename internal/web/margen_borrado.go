@@ -8,6 +8,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -15,13 +16,7 @@ func init() {
 		g.HandleFunc("GET /orgs/{org}/margen-de-borrado", s.acct(s.deletionGracePage))
 		g.HandleFunc("POST /orgs/{org}/margen-de-borrado", s.acct(s.deletionGracePost))
 	})
-	auditLabels[onboarding.ActDeletionGrace] = "Cambió el margen obligatorio al borrar proyectos"
-}
-
-// DeletionGraceVM es la página del margen obligatorio.
-type DeletionGraceVM struct {
-	OrgVM
-	On bool
+	vbase.AuditLabels[onboarding.ActDeletionGrace] = "Cambió el margen obligatorio al borrar proyectos"
 }
 
 func (s *Server) deletionGracePage(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -38,7 +33,7 @@ func (s *Server) deletionGracePage(w http.ResponseWriter, r *http.Request, u sto
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos cargar la página", "Es un fallo nuestro; mira el registro del servidor.")
 		return
 	}
-	s.render(w, r, http.StatusOK, deletionGraceView(DeletionGraceVM{OrgVM: s.orgBase(w, r, u, c, org, role, "nombre", "Margen al borrar"), On: on}))
+	s.render(w, r, http.StatusOK, vbase.DeletionGraceView(vbase.DeletionGraceVM{OrgVM: s.orgBase(w, r, u, c, org, role, "nombre", "Margen al borrar"), On: on}))
 }
 
 func (s *Server) deletionGracePost(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

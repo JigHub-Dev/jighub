@@ -87,6 +87,8 @@ const (
 	ProjectRoleExpired = "project.role.expired"
 	ProjectVisibility  = "project.visibility"
 	VisibilitySynced   = "project.visibility.sync"
+	// El interruptor «clonar sin cuenta» de la instalación (accounts/lecturas.go).
+	PublicReads = "instance.public_reads"
 	// El proyecto de jig se volvió a crear por fuera (accounts/identidad.go).
 	ProjectJigDoubt    = "project.jig.doubt"
 	ProjectJigRelinked = "project.jig.relinked"

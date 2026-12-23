@@ -37,6 +37,8 @@ func (x Queue) Where(h conv.Held) string {
 	switch {
 	case h.Kind == conv.HeldKindIssue:
 		return "issue nuevo"
+	case h.Kind == conv.HeldKindProposal:
+		return "propuesta nueva"
 	case h.Kind == conv.HeldKindDiscussion && h.Extra.Discussion != nil:
 		return "discusión nueva en " + h.Extra.Discussion.Category
 	case h.Kind == conv.HeldKindDiscussion: // aprobada: la fila ya no guarda la categoría
@@ -67,6 +69,17 @@ func (x Queue) Approve(ctx context.Context, p store.Project, orgSlug string, id,
 		}
 		x.Conv.HeldNotice(ctx, p.ID, false)
 		return "/issues/" + strconv.Itoa(i.Number), nil
+	}
+	if h.Kind == conv.HeldKindProposal {
+		if x.Props == nil {
+			return "", conv.ErrHeldDecided
+		}
+		pr, err := x.Props.ApproveHeld(ctx, p, h, by)
+		if err != nil {
+			return "", err
+		}
+		x.Conv.HeldNotice(ctx, p.ID, false)
+		return "/propuestas/" + strconv.Itoa(pr.Number), nil
 	}
 	if h.Kind == conv.HeldKindDiscussion {
 		n, err := x.approveDiscussion(ctx, p, cp, h, by)

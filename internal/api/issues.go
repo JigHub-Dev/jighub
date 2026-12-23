@@ -50,10 +50,12 @@ func (a *API) SetIssues(t IssueTools) {
 	a.handle("GET "+b+"/issues/{number}/plan", a.any(a.readable(a.issuePlanProgress)))
 	a.handle("GET "+b+"/issues/{number}/cost", a.need(a.readable(a.issueCost))) // coste.go
 	a.handle("GET "+b+"/stats/issue-costs", a.need(a.issueCostTop))             // coste.go
+	a.handle("GET "+b+"/stats/issue-flow", a.need(a.issueFlow))                 // flujo_issues.go
 	a.handle("GET "+b+"/issues/{number}", a.any(a.readable(a.issueGet)))
 	a.handle("POST "+b+"/issues/{number}/transfer", a.need(a.readable(a.issueTransfer)))
 	a.handle("PATCH "+b+"/issues/{number}", a.need(a.issuePatch))
 	a.handle("POST "+b+"/issues/{number}/comments", a.need(a.issueComment))
+	a.handle("GET "+b+"/issues/{number}/comments/{id}", a.any(a.readable(a.issueCommentGet)))     // comentarios_leer.go
 	a.handle("PATCH "+b+"/issues/{number}/comments/{id}", a.need(a.readable(a.issueCommentEdit))) // comentarios_editar.go
 	a.handle("DELETE "+b+"/issues/{number}/comments/{id}", a.need(a.issueCommentDelete))          // comentarios_borrar.go
 	a.handle("POST "+b+"/issues/{number}/tasks/{task}/sub-issue", a.need(a.issueTaskConvert))     // issues_casilla.go
@@ -601,7 +603,7 @@ func (a *API) issueCreate(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
-	if !a.useTemplate(w, r, p, cp, in, &ci, a.base(org, p)+"/issues/nuevo") {
+	if !a.useTemplate(w, r, c, p, cp, in, &ci, a.base(org, p)+"/issues/nuevo") {
 		return
 	}
 	// Un formulario compone la descripción desde `fields`: la nota de la copia se pone detrás.

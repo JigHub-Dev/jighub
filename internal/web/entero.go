@@ -8,29 +8,12 @@ import (
 
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
-
-// wholeAt es el crudo de un archivo en @tx, con {path} donde va la ruta.
-func wholeAt(ref *ProjectRef, tx uint64) string {
-	return codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: tx}.Raw("") + "{path}"
-}
-
-// viewAt es la página de un archivo en @tx, con {path} donde va la ruta: la isla enlaza cada archivo del diff.
-func viewAt(ref *ProjectRef, tx uint64) string {
-	return codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: tx}.File("") + "{path}"
-}
-
-// propWhole es lo mismo en una propuesta, cuyos archivos no están en ningún @N; pide sesión, como comparar por celdas.
-func propWhole(vm PropVM) string {
-	if vm.CV.User == nil {
-		return ""
-	}
-	return vm.Base() + "/diff.json?v=" + strconv.Itoa(vm.P.Rev) + "&entero=1&archivo={path}"
-}
 
 // propWholeFile es el archivo como lo deja la versión actual de la propuesta, en texto plano. Quien llama ya comprobó que se
 // ve la propuesta.
-func (s *Server) propWholeFile(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, pr proposals.Proposal) {
+func (s *Server) propWholeFile(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, pr proposals.Proposal) {
 	if u == nil {
 		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Entra para ver el archivo entero."})
 		return

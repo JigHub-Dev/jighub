@@ -110,3 +110,16 @@ func TestAuthorRelationIgnoresDisabledSections(t *testing.T) {
 		t.Error("la discusión de una sección apagada sigue contando")
 	}
 }
+
+// Paquetes no enlaza la lista de la organización a quien ella le daría 404.
+func TestPaquetesNoEnlazaLaListaQueDa404(t *testing.T) {
+	e := newEnv(t)
+	const enlace = `href="/orgs/equipo/paquetes"`
+	e.login(t)
+	// Sin cuenta solo se ve un proyecto público; el de las pruebas nace privado.
+	e.sql(t, `UPDATE projects SET visibility = 'public' WHERE slug = 'jig'`)
+	expect(t, e.get(t, "/equipo/jig/paquetes"), 200, enlace)
+	if strings.Contains(expect(t, e.anon(t, "/equipo/jig/paquetes"), 200), enlace) {
+		t.Error("sin cuenta y sin paquetes no hay lista de la organización que enlazar")
+	}
+}

@@ -12,19 +12,13 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
-
-// Welcome es el saludo listo para pintar.
-type Welcome struct {
-	HTML     string // markdown ya convertido a HTML seguro
-	From     string // org/perfil si se hereda; vacío si es del proyecto
-	FromHref string
-	Sent     bool // ya abrió algo: es un agradecimiento
-}
 
 // welcomeSource es el proyecto que tiene el saludo para quien mira (el propio o el `perfil` de la organización) y su ruta.
 // Ruta vacía: no hay saludo.
-func (s *Server) welcomeSource(ctx context.Context, ref ProjectRef, u *store.User) (ProjectRef, string) {
+func (s *Server) welcomeSource(ctx context.Context, ref vbase.ProjectRef, u *store.User) (vbase.ProjectRef, string) {
 	if info, err := s.rootInfoOf(ctx, ref.Project); err == nil && info.Root[community.WelcomeFile] != "" {
 		return ref, info.Root[community.WelcomeFile]
 	}
@@ -33,11 +27,11 @@ func (s *Server) welcomeSource(ctx context.Context, ref ProjectRef, u *store.Use
 			return profile, info.Root[community.WelcomeFile]
 		}
 	}
-	return ProjectRef{}, ""
+	return vbase.ProjectRef{}, ""
 }
 
 // welcomeSettings rellena la parte del saludo en la página Comunidad de quien mantiene.
-func (s *Server) welcomeSettings(ctx context.Context, ref ProjectRef, u *store.User, vm *CommunityVM) {
+func (s *Server) welcomeSettings(ctx context.Context, ref vbase.ProjectRef, u *store.User, vm *vcomunidad.CommunityVM) {
 	src, path := s.welcomeSource(ctx, ref, u)
 	if path != "" {
 		vm.WelcomeHref = src.Base() + "/archivo/" + path
@@ -45,7 +39,7 @@ func (s *Server) welcomeSettings(ctx context.Context, ref ProjectRef, u *store.U
 			vm.WelcomeFrom = src.Org.Slug + "/" + src.Project.Slug
 		}
 	}
-	if ref.Project.ArchivedAt.Valid || codeClosed(ctx) {
+	if ref.Project.ArchivedAt.Valid || vbase.CodeClosed(ctx) {
 		return
 	}
 	if path != "" && vm.WelcomeFrom == "" {
@@ -57,7 +51,7 @@ func (s *Server) welcomeSettings(ctx context.Context, ref ProjectRef, u *store.U
 
 // welcomeFor es el saludo para u, o nil si no hay, no se puede leer o u no es nuevo aquí. kind y key son la página de lo
 // que abrió (sent) y van vacíos en un formulario.
-func (s *Server) welcomeFor(ctx context.Context, ref ProjectRef, u *store.User, kind, key string, sent bool) *Welcome {
+func (s *Server) welcomeFor(ctx context.Context, ref vbase.ProjectRef, u *store.User, kind, key string, sent bool) *vbase.Welcome {
 	if u == nil {
 		return nil
 	}
@@ -81,7 +75,7 @@ func (s *Server) welcomeFor(ctx context.Context, ref ProjectRef, u *store.User, 
 	if err != nil || st.Tip == 0 {
 		return nil
 	}
-	out := &Welcome{HTML: s.readme(ctx, src.Project, st.Tip, path, dirOf(path), codeLinks{Base: src.Base(), Tx: st.Tip, AtTip: true}), Sent: sent}
+	out := &vbase.Welcome{HTML: s.readme(ctx, src.Project, st.Tip, path, dirOf(path), vbase.CodeLinks{Base: src.Base(), Tx: st.Tip, AtTip: true}), Sent: sent}
 	if out.HTML == "" {
 		return nil
 	}
@@ -98,7 +92,7 @@ func (s *Server) greet(ctx context.Context, org store.Organization, p store.Proj
 	if err != nil {
 		return
 	}
-	ref := ProjectRef{Org: org, Project: p}
+	ref := vbase.ProjectRef{Org: org, Project: p}
 	if _, path := s.welcomeSource(ctx, ref, &u); path == "" {
 		return
 	}

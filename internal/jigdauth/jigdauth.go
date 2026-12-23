@@ -38,6 +38,9 @@ import (
 // ServiceHandle es el nombre con el que jighub se presenta cuando actúa por su cuenta.
 const ServiceHandle = "jighub"
 
+// revokeTTL es lo que vive el token de `all:tokens`: se firma para una sola llamada y puede cortar el acceso de cualquiera.
+const revokeTTL = 15 * time.Second
+
 // Accounts es lo que el emisor lee para decidir (lo cumple *store.Queries).
 type Accounts interface {
 	GetUser(ctx context.Context, id uuid.UUID) (store.User, error)
@@ -115,6 +118,9 @@ func (i *Issuer) Token(ctx context.Context, r jigd.TokenRequest) (string, time.T
 		c = service
 	}
 	c.Iss, c.Aud, c.ClientID, c.Scope, c.Nbf = strings.TrimRight(i.Iss, "/"), i.Aud, "jighub-server", r.Scope, now.Unix()
+	if r.Scope == scope.All(scope.Tokens) {
+		c.Exp = now.Add(revokeTTL).Unix()
+	}
 	if r.JKT != "" {
 		c.Cnf = &tokens.Cnf{JKT: r.JKT}
 	}
@@ -239,7 +245,8 @@ func projectScope(s string) (name, class string, ok bool) {
 // serviceScope dice si s es uno de los alcances que la identidad de servicio puede pedir.
 func serviceScope(s string) bool {
 	switch s {
-	case scope.All(scope.Read), scope.All(scope.Read) + " " + scope.All(scope.Create): // leer y copiar un proyecto
+	case scope.All(scope.Read), scope.All(scope.Read) + " " + scope.All(scope.Create), // leer y copiar un proyecto
+		scope.All(scope.Tokens): // cortar lo ya firmado para una cuenta
 		return true
 	}
 	// Fijar la cuota de un proyecto pide además `all:admin` a jig (que quien administra un proyecto no suba su propio tope).
@@ -251,7 +258,7 @@ func serviceScope(s string) bool {
 // serviceMayAsk aplica a la identidad de servicio el cierre del código (authz/codigo.go): sus tokens no pasan por authz.Can, así
 // que uno que escriba solo sale para la administración o para una tarea de jighub. La cuota de disco la decide jighub.
 func serviceMayAsk(ctx context.Context, s string) (bool, error) {
-	if !authz.CodeRestricted() || authz.IsSystem(ctx) || s == scope.All(scope.Read) || strings.HasSuffix(s, " "+scope.All(scope.Admin)) {
+	if !authz.CodeRestricted() || authz.IsSystem(ctx) || s == scope.All(scope.Read) || s == scope.All(scope.Tokens) || strings.HasSuffix(s, " "+scope.All(scope.Admin)) {
 		return true, nil
 	}
 	who, ok := authz.ActorFrom(ctx)

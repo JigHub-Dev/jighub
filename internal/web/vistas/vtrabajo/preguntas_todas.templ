@@ -1,0 +1,130 @@
+package vtrabajo
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// La página «Preguntas» de todos los proyectos. Comparte con la de un proyecto cómo se pinta y se contesta una pregunta.
+
+templ AllQuestionsView(vm AllQuestionsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Preguntas</h1>
+					<p>Lo que los agentes esperan de una persona, en todos tus proyectos. Primero lo que tiene parado a un agente. Sin respuesta, cada pregunta caduca en el plazo de su proyecto (72 horas si no lo cambió).</p>
+				</div>
+			</header>
+			if len(vm.Proceeded) > 0 && !vm.Batch {
+				<h2>Siguieron sin tu respuesta</h2>
+				for _, q := range vm.Proceeded {
+					@allQuestionBox(q)
+				}
+			}
+			if len(vm.Mine) == 0 && len(vm.Others) == 0 {
+				@ui.EmptyState("Nadie espera respuesta", "Cuando un agente necesite una decisión que puedas tomar, aparecerá aquí.", nil)
+			}
+			if len(vm.Answerable()) > 1 {
+				<p>
+					if vm.Batch {
+						<a href="/preguntas">Contestar una a una</a>
+					} else {
+						<a href="/preguntas?varias=1">Contestar varias con un solo envío</a>
+					}
+				</p>
+			}
+			if vm.Batch {
+				@allQuestionsBatch(vm)
+			}
+			if len(vm.Mine) > 0 && !vm.Batch {
+				<h2>De tus agentes</h2>
+				for _, q := range vm.Mine {
+					@allQuestionBox(q)
+				}
+			}
+			if len(vm.Others) > 0 && !vm.Batch {
+				<h2>De otros agentes, donde gestionas issues</h2>
+				for _, q := range vm.Others {
+					@allQuestionBox(q)
+				}
+			}
+			if vm.More {
+				<p class="mut">Hay más: aparecen al contestar estas.</p>
+			}
+		</div>
+	}
+}
+
+templ allQuestionBox(q AllQuestionRow) {
+	<section class="caja" id={ "p-" + q.ID.String() }>
+		<header class="caja-cab">
+			<h3>
+				@ui.Agent(q.Agent)
+				if q.Proceeded() {
+					{ " siguió con lo anunciado" }
+				} else if q.Blocked {
+					{ " está parado esperando" }
+				} else {
+					{ " pregunta" }
+				}
+			</h3>
+			<a href={ templ.SafeURL("/" + q.Project + "/preguntas#p-" + q.ID.String()) }>{ q.Project }</a>
+		</header>
+		<div class="caja-cuerpo">
+			if q.Proceeded() {
+				@vbase.QuestionProceeded("/"+q.Project, AllQuestionsPath, q.QuestionRow)
+			} else {
+				@vbase.QuestionWaiting("/"+q.Project, AllQuestionsPath, q.QuestionRow)
+			}
+		</div>
+	</section>
+}
+
+// allQuestionsBatch es un solo formulario con todas las que puede contestar; la que se deja en blanco sigue esperando.
+templ allQuestionsBatch(vm AllQuestionsVM) {
+	<form method="post" action="/preguntas" data-responder>
+		for _, q := range vm.Answerable() {
+			<section class="caja" id={ "p-" + q.ID.String() }>
+				<header class="caja-cab">
+					<h3>
+						@ui.Agent(q.Agent)
+						if q.Blocked {
+							{ " está parado esperando" }
+						} else {
+							{ " pregunta" }
+						}
+					</h3>
+					<span>{ q.Project }</span>
+				</header>
+				<div class="caja-cuerpo">
+					@vbase.QuestionBody("/"+q.Project, q.QuestionRow)
+					if q.IfNoAnswer != "" {
+						<p><strong>Si nadie contesta antes, dice que hará esto:</strong></p>
+						@vbase.QuestionLinesOf(q.IfNoAnswer)
+					}
+					<input type="hidden" name="q" value={ q.ID.String() }/>
+					<input type="hidden" name={ "proyecto-" + q.ID.String() } value={ q.ProjectID.String() }/>
+					if len(q.Options) > 0 {
+						<fieldset>
+							<legend>Opciones</legend>
+							for k, o := range q.Options {
+								<p><label><input type="radio" name={ "opcion-" + q.ID.String() } value={ vbase.Nstr(k + 1) }/> { o }</label></p>
+							}
+						</fieldset>
+					}
+					<label for={ "r-" + q.ID.String() }>
+						if len(q.Options) > 0 {
+							Comentario u otra respuesta
+						} else {
+							Tu respuesta
+						}
+					</label>
+					<textarea class="entrada" id={ "r-" + q.ID.String() } name={ "respuesta-" + q.ID.String() } rows="2" maxlength="2000" placeholder=" "></textarea>
+				</div>
+			</section>
+		}
+		<p>Solo se envían las que contestes; las demás siguen esperando.</p>
+		<p><button class="btn btn-primario" type="submit">Enviar respuestas</button></p>
+	</form>
+}

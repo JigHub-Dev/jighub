@@ -1,0 +1,29 @@
+package vbase
+
+import "jighub/internal/web/ui"
+
+// reminderBox es «Recordármelo»: plegado si no hay ninguno puesto.
+templ ReminderBox(v *ReminderVM) {
+	if v != nil {
+		<form method="post" action={ templ.SafeURL(v.Base + "/recordatorio") } id="recordatorio">
+			<input type="hidden" name="volver" value={ v.Base }/>
+			if v.At.IsZero() {
+				<details>
+					<summary class="mut">Recordármelo</summary>
+					<div class="form-acciones">
+						<button class="btn btn-pequeno" type="submit" name="cuando" value="manana">Mañana</button>
+						<button class="btn btn-pequeno" type="submit" name="cuando" value="semana">La semana que viene</button>
+						<input class="campo" type="date" name="dia" aria-label="Otro día"/>
+						<button class="btn btn-fantasma btn-pequeno" type="submit">Ese día</button>
+					</div>
+				</details>
+			} else {
+				<p class="mut">
+					Te lo recordaremos
+					@ui.TimeEl(v.At)
+					<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="quitar">Quitar</button>
+				</p>
+			}
+		</form>
+	}
+}

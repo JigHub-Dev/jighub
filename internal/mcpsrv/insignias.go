@@ -11,7 +11,7 @@ import (
 
 type retireBadgeInput struct {
 	Project string `json:"project" jsonschema:"org/proyecto"`
-	Badge   string `json:"badge" jsonschema:"cobertura, propuestas o verde"`
+	Badge   string `json:"badge" jsonschema:"cobertura, propuestas o verde; clave anula la clave de insignias (deja de valer en las que la llevan)"`
 }
 
 func (s *session) publishedBadges(ctx context.Context, in outreachInput) (string, error) {
@@ -51,8 +51,15 @@ func (s *session) retireBadge(ctx context.Context, in retireBadgeInput) (string,
 	if err != nil {
 		return "", err
 	}
+	// La clave la crea una persona; anularla solo cierra.
+	if in.Badge == "clave" {
+		if err := s.call(ctx, http.MethodDelete, base+"/badges/key", nil, nil); err != nil {
+			return "", err
+		}
+		return "Clave de insignias anulada. Crear otra es de una persona.", nil
+	}
 	if in.Badge != "cobertura" && in.Badge != "propuestas" && in.Badge != "verde" {
-		return "", errors.New("«badge» es cobertura, propuestas o verde")
+		return "", errors.New("«badge» es cobertura, propuestas, verde o clave")
 	}
 	body := map[string]any{"badge": in.Badge, "published": false}
 	if err := s.call(ctx, http.MethodPut, base+"/badges/publication", body, nil); err != nil {

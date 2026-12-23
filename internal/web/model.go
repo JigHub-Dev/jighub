@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -15,40 +14,20 @@ import (
 	"jighub/internal/deployments"
 	"jighub/internal/jigd"
 	"jighub/internal/md"
+	"jighub/internal/mensaje"
 	"jighub/internal/runners"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
-// Status es el estado vivo del tronco de un proyecto, lo que enseña la franja de estado.
-type Status struct {
-	Tip        uint64
-	Green      uint64 // 0 si todavía no hay @verde
-	GreenFull  uint64
-	GreenScope string
-	Unverified int
-	Incident   bool
-	Held       int // cambios retenidos sin revertir (jigd.Held)
-	Verifying  bool
-	Busy       int
-	Folders    []jigd.Folder
-	Reverts    map[uint64]uint64 // @N revertido -> @N de su reversión en pie
-	Restored   map[uint64]bool   // @N cuya reversión se revirtió: están en pie aunque jig diga `reverted_by`
-	ByVerifier map[uint64]bool   // @N de las reversiones que se sabe que hizo el verificador (jigd.Show.ByVerifier)
-	VerifyOn   bool
-	VerifyMode string       // manual | idle | continuous
-	Prueba     jigd.Pruebas // quién prueba lo que entra; decide qué se puede prometer
-
-	SinConexion bool // desde esta instalación todavía no se puede conectar ninguna máquina de pruebas
-}
-
 // loadStatus pide `folders` y `verify_status` a jigd; se guarda unos segundos porque la franja se sondea.
-func (s *Server) loadStatus(ctx context.Context, p store.Project) (Status, error) {
-	return memo(s.cache, "status:"+scopeKey(ctx, p), 3*time.Second, func() (Status, error) {
+func (s *Server) loadStatus(ctx context.Context, p store.Project) (vbase.Status, error) {
+	return memo(s.cache, "status:"+s.ambito(ctx, p), 3*time.Second, func() (vbase.Status, error) {
 		f, err := s.jd.Folders(ctx, p.JigdProject)
 		if err != nil {
-			return Status{}, err
+			return vbase.Status{}, err
 		}
-		st := Status{SinConexion: s.jigAccess().unreachable(), Tip: f.Tip, Unverified: f.Trunk.Unverified, Verifying: f.Trunk.Verifying, Busy: f.Busy(), Folders: f.Folders, Reverts: map[uint64]uint64{}, ByVerifier: map[uint64]bool{}}
+		st := vbase.Status{SinConexion: s.jigAccess().Unreachable(), Tip: f.Tip, Unverified: f.Trunk.Unverified, Verifying: f.Trunk.Verifying, Busy: f.Busy(), Folders: f.Folders, Reverts: map[uint64]uint64{}, ByVerifier: map[uint64]bool{}}
 		if f.Trunk.Green != nil {
 			st.Green = *f.Trunk.Green
 		}
@@ -81,140 +60,30 @@ func (s *Server) loadStatus(ctx context.Context, p store.Project) (Status, error
 
 // effectiveReverts deja en st lo que hay revertido de verdad según el índice del tronco: también lo deshecho a mano, y sin lo
 // que volvió al revertirse su reversión.
-func (s *Server) effectiveReverts(ctx context.Context, p store.Project, st *Status) {
+func (s *Server) effectiveReverts(ctx context.Context, p store.Project, st *vbase.Status) {
 	s.refreshInline(ctx, p, st.Tip)
 	rows, err := s.q.RevertsFrom(ctx, store.RevertsFromParams{ProjectID: p.ID, Since: 1})
 	if err != nil {
 		slog.Warn("web: no se pudieron leer las reversiones del índice", "error", err)
 		return
 	}
-	st.apply(deployments.Effective(rows))
-}
-
-// apply pone sobre lo que dijo el verificador el estado efectivo de las reversiones (deployments.Effective).
-func (st *Status) apply(by map[uint64]uint64, restored map[uint64]bool) {
-	maps.Copy(st.Reverts, by)
-	for tx := range restored {
-		delete(st.Reverts, tx)
-	}
-	st.Restored = restored
+	st.Apply(deployments.Effective(rows))
 }
 
 // byVerifier pregunta por la ficha de una reversión, que no cambia. Si no se puede leer, no se atribuye a nadie.
 func (s *Server) byVerifier(ctx context.Context, p store.Project, revertTx uint64) bool {
-	ok, err := memo(s.cache, fmt.Sprintf("verificador:%s:%d", scopeKey(ctx, p), revertTx), forever, func() (bool, error) {
+	ok, err := memo(s.cache, fmt.Sprintf("verificador:%s:%d", s.ambito(ctx, p), revertTx), forever, func() (bool, error) {
 		show, err := s.jd.Show(ctx, p.JigdProject, revertTx)
 		return show.ByVerifier(), err
 	})
 	return err == nil && ok
 }
 
-// sinRunner: nadie va a probar lo que entra porque no hay ningún runner. Con la verificación apagada conectar uno no arregla nada.
-func (st Status) sinRunner() bool { return st.Prueba == jigd.PruebasNadie && st.VerifyOn }
-
-// pendienteSinRunner: además queda algo sin cubrir (o no hay @verde), así que el verde que haya no habla de la punta.
-func (st Status) pendienteSinRunner() bool {
-	return st.sinRunner() && (st.Green == 0 || st.Unverified > 0)
-}
-
-// avisoSinRunner es la frase de sinRunner: no habla de conectar un runner donde no se puede.
-func (st Status) avisoSinRunner() string {
-	if st.SinConexion {
-		return jigd.SinMaquinas
-	}
-	return jigd.SinRunner
-}
-
-// porQueSigueSinProbar explica un @N sin cubrir. Solo con PruebasSolas está en cola: en lo demás no hay turno que esperar.
-func (st Status) porQueSigueSinProbar() string {
-	switch {
-	case st.sinRunner():
-		return st.avisoSinRunner()
-	case st.Prueba == jigd.PruebasNadie:
-		return jigd.SinVerificacion
-	case st.Prueba == jigd.PruebasAlConectar:
-		return "Sin probar. " + jigd.ProbaraAlConectar
-	case st.Prueba == jigd.PruebasAMano:
-		return "Sin probar: se prueba cuando alguien lo pide."
-	case st.Prueba == jigd.PruebasSolas:
-		return "En cola: todavía no le ha tocado probarse."
-	}
-	return "Entró al tronco sin probar."
-}
-
-// TxState dice dónde está un @N respecto al verde.
-type TxState struct {
-	Kind   string // probado, sin-probar, revertido, reversion, importado
-	Label  string
-	Detail string
-}
-
-func (st Status) stateOf(r jigd.Record) TxState {
-	switch {
-	case r.Kind.Type == "revert" && r.Kind.Of != nil:
-		detail := "" // a mano, la etiqueta y el apartado «Deshace» ya lo dicen
-		if st.ByVerifier[r.Tx] {
-			detail = "El servidor revirtió ese cambio al buscar al culpable."
-		}
-		return TxState{Kind: "reversion", Label: fmt.Sprintf("reversión de @%d", *r.Kind.Of), Detail: detail}
-	case st.Reverts[r.Tx] != 0:
-		detail := fmt.Sprintf("Se deshizo con @%d.", st.Reverts[r.Tx])
-		if st.ByVerifier[st.Reverts[r.Tx]] {
-			detail = "Las pruebas fallaron y el servidor lo revirtió."
-		}
-		return TxState{Kind: "revertido", Label: fmt.Sprintf("revertido en @%d", st.Reverts[r.Tx]), Detail: detail}
-	case r.RevertedBy != nil && !st.Restored[r.Tx]:
-		return TxState{Kind: "revertido", Label: fmt.Sprintf("revertido en @%d", *r.RevertedBy), Detail: fmt.Sprintf("Se deshizo con @%d.", *r.RevertedBy)}
-	case st.GreenFull != 0 && r.Tx <= st.GreenFull:
-		return TxState{Kind: "probado", Label: "probado", Detail: fmt.Sprintf("Cubierto por @verde-completo en @%d.", st.GreenFull)}
-	case st.Green != 0 && r.Tx <= st.Green:
-		return TxState{Kind: "probado", Label: "probado", Detail: fmt.Sprintf("Cubierto por @verde en @%d.", st.Green)}
-	default:
-		return TxState{Kind: "sin-probar", Label: "sin probar", Detail: st.porQueSigueSinProbar()}
-	}
-}
-
-// TrunkRow es una fila de la lista del Tronco.
-type TrunkRow struct {
-	Tx       uint64
-	Agent    string
-	Model    string
-	Motive   string
-	Task     string
-	Files    int
-	At       time.Time
-	State    TxState
-	IsGreen  bool // @verde está aquí
-	IsTip    bool
-	RevertOf uint64
-	Chain    string // cadena de reversión: «@30 → revertido por @34 → arreglado por @42» (vivo.go)
-}
-
-// TrunkPage es una página de la lista del Tronco.
-type TrunkPage struct {
-	Rows   []TrunkRow
-	Total  int64
-	NextTo uint64 // 0 si no hay más
-	Agent  string
-	Agents []string
-	Stale  bool       // el índice va detrás de la punta
-	X      TrunkExtra // etiquetas, comentarios y revisión de cada fila (conversation.go)
-	// Vivo (tronco_vivo.go): páginas alineadas por rangos, banda del verde y filtros de tarea y ruta.
-	Marks map[int]string // índice de fila -> marca previa: «pendiente» (sin probar) o «verde» (probado hasta aquí)
-	Newer uint64         // @N final de la página más nueva (0 = la última); solo sin filtros
-	Block string         // «@41 a @80»
-	Tasks []Opt
-	Task  string
-	Path  string
-	// PathCut: la ruta tiene más cambios de los que mira el filtro (trunkPathLimit).
-	PathCut bool
-}
-
 const trunkPageSize = 40
 
 // loadTrunkOnly lista el tronco desde el índice de la base (se pone al día antes si va detrás) y le pone el estado vivo. only limita a
 // unos @N (el resultado de un filtro por etiqueta): nil no limita, vacío no deja pasar nada.
-func (s *Server) loadTrunkOnly(ctx context.Context, p store.Project, st Status, to uint64, agent string, only []int64) (TrunkPage, error) {
+func (s *Server) loadTrunkOnly(ctx context.Context, p store.Project, st vbase.Status, to uint64, agent string, only []int64) (vbase.TrunkPage, error) {
 	if s.refreshInline(ctx, p, st.Tip) {
 		// índice al día
 	}
@@ -236,9 +105,9 @@ func (s *Server) loadTrunkOnly(ctx context.Context, p store.Project, st Status, 
 		rows, err = s.q.ListTrunk(ctx, store.ListTrunkParams{ProjectID: p.ID, Tx: int64(to), Limit: trunkPageSize + 1})
 	}
 	if err != nil {
-		return TrunkPage{}, err
+		return vbase.TrunkPage{}, err
 	}
-	page := TrunkPage{Agent: agent}
+	page := vbase.TrunkPage{Agent: agent}
 	if len(rows) > trunkPageSize {
 		page.NextTo = uint64(rows[trunkPageSize-1].Tx) - 1
 		rows = rows[:trunkPageSize]
@@ -261,9 +130,9 @@ func (s *Server) loadTrunkOnly(ctx context.Context, p store.Project, st Status, 
 			of := uint64(*r.OfTx)
 			rec.Kind.Of = &of
 		}
-		row := TrunkRow{
+		row := vbase.TrunkRow{
 			Tx: rec.Tx, Agent: r.Agent, Motive: r.Motive, Task: r.Task, Files: int(r.Files), At: r.LandedAt.Time,
-			State: st.stateOf(rec), IsTip: rec.Tx == st.Tip, IsGreen: rec.Tx == st.Green,
+			State: st.StateOf(rec), IsTip: rec.Tx == st.Tip, IsGreen: rec.Tx == st.Green,
 		}
 		if r.Model != nil {
 			row.Model = *r.Model
@@ -287,39 +156,21 @@ func (s *Server) refreshInline(ctx context.Context, p store.Project, tip uint64)
 	return s.refresh(ctx, p) == nil
 }
 
-// Change es todo lo que enseña la página de un cambio @N.
-type Change struct {
-	Show       jigd.Show
-	State      TxState
-	Notes      string // HTML ya seguro (markdown de la nota del agente)
-	NotesRaw   string
-	Zones      []ZoneRow       // zonas protegidas que tocó o por las que esperó (zonas.go)
-	Approval   *ChangeApproval // la aprobación por la que entró, si la hubo
-	RevertedBy uint64
-	Verified   string
-	Files      []jigd.Change
-	Prev, Next uint64
-	Tip        uint64
-	LinksOut   []jigd.Link
-	LinksIn    []jigd.Link
-	// Autolinks son las referencias automáticas del proyecto (referencias.go).
-	Autolinks []md.Autolink
-}
-
-func (s *Server) loadChange(ctx context.Context, p store.Project, st Status, tx uint64) (Change, error) {
-	show, err := memo(s.cache, fmt.Sprintf("show:%s:%d", jigKey(p), tx), forever, func() (jigd.Show, error) {
+// loadChange carga lo de un @N para quien lo abre: a quien no es miembro no le llega ningún correo.
+func (s *Server) loadChange(ctx context.Context, p store.Project, st vbase.Status, tx uint64, member bool) (vbase.Change, error) {
+	show, err := memo(s.cache, fmt.Sprintf("show:%s:%d", s.llave(ctx, p), tx), forever, func() (jigd.Show, error) {
 		return s.jd.Show(ctx, p.JigdProject, tx)
 	})
 	if err != nil {
-		return Change{}, err
+		return vbase.Change{}, err
 	}
 	files := show.Changes
 	if show.Files > len(files) { // `show` corta la lista en 1000
-		files, err = memo(s.cache, fmt.Sprintf("changes:%s:%d", jigKey(p), tx), forever, func() ([]jigd.Change, error) {
+		files, err = memo(s.cache, fmt.Sprintf("changes:%s:%d", s.llave(ctx, p), tx), forever, func() ([]jigd.Change, error) {
 			return s.jd.AllChanges(ctx, p.JigdProject, show)
 		})
 		if err != nil {
-			return Change{}, err
+			return vbase.Change{}, err
 		}
 	}
 	show.ServerSaw.GraftedTo = s.graftedNow(ctx, p, tx, show.ServerSaw.GraftedTo)
@@ -329,13 +180,17 @@ func (s *Server) loadChange(ctx context.Context, p store.Project, st Status, tx 
 		delete(st.Reverts, tx)
 		st.Restored = map[uint64]bool{tx: true}
 	}
-	c := Change{Show: show, State: st.stateOf(show.Record), Files: files, Tip: st.Tip, LinksOut: show.LinkSet.Out, LinksIn: show.LinkSet.In}
+	c := vbase.Change{Show: show, State: st.StateOf(show.Record), Files: files, Tip: st.Tip, LinksOut: show.LinkSet.Out, LinksIn: show.LinkSet.In}
 	c.LinksOut, c.LinksIn = slices.Clone(c.LinksOut), slices.Clone(c.LinksIn) // lo de jig está en la caché
 	link := func(l *jigd.Link) *string { return &l.Motive }
+	c.Message = mensaje.Cuerpo(c.Show.Motive)
 	s.titleMotives(ctx, p.ID, append(append(motiveFields(c.LinksOut, link), motiveFields(c.LinksIn, link)...), &c.Show.Motive)...)
 	c.Autolinks = s.conv.Autolinks(ctx, p.ID)
 	if show.AgentSays.Notes != nil && show.AgentSays.Notes.Text != "" {
 		c.NotesRaw = show.AgentSays.Notes.Text
+		if !member {
+			c.NotesRaw = mensaje.SinCorreos(c.NotesRaw)
+		}
 		if html, err := md.RenderAutolinked(ctx, []byte(c.NotesRaw), c.Autolinks); err == nil || errors.Is(err, md.ErrBusy) { // sin hueco llega en texto plano
 			c.Notes = html
 		}
@@ -352,11 +207,15 @@ func (s *Server) loadChange(ctx context.Context, p store.Project, st Status, tx 
 		c.Next = tx + 1
 	}
 	var pol *jigd.ApprovalPolicy
-	if v, err := memo(s.cache, "policy:"+scopeKey(ctx, p), 30*time.Second, func() (jigd.ApprovalPolicy, error) { return s.jd.ApprovalPolicy(ctx, p.JigdProject) }); err == nil {
+	if v, err := memo(s.cache, "policy:"+s.ambito(ctx, p), 30*time.Second, func() (jigd.ApprovalPolicy, error) { return s.jd.ApprovalPolicy(ctx, p.JigdProject) }); err == nil {
 		pol = &v
 	}
 	c.Zones, c.Approval = zoneRows(show, pol)
 	c.Verified = compactJSON(show.ServerSaw.Verified)
+	if !member {
+		c.Message, c.Show.Task = mensaje.SinCorreos(c.Message), mensaje.SinCorreos(c.Show.Task)
+		c.Show.Human, c.Show.MergedBy = mensaje.SinCorreosP(c.Show.Human), mensaje.SinCorreosP(c.Show.MergedBy)
+	}
 	return c, nil
 }
 
@@ -381,17 +240,4 @@ func compactJSON(raw json.RawMessage) string {
 		return ""
 	}
 	return s
-}
-
-// ProjectRef agrupa lo que casi todas las páginas de un proyecto necesitan.
-type ProjectRef struct {
-	Org     store.Organization
-	Project store.Project
-	// Trunk es el tronco que se está mirando en Código, Tronco e Historia; "" es principal (code_troncos.go).
-	Trunk string
-}
-
-// Base es la ruta del proyecto: /equipo/jig.
-func (r ProjectRef) Base() string {
-	return "/" + url.PathEscape(r.Org.Slug) + "/" + url.PathEscape(r.Project.Slug)
 }

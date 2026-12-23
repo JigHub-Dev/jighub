@@ -143,7 +143,7 @@ func (p *peticion) pintaDebajo(d debajoResp) {
 
 // cambiosDebajo es «cambios <org/proyecto> <ruta>... --desde @N».
 func (p *peticion) cambiosDebajo(base string) error {
-	for _, otra := range []string{"agente", "persona", "tarea", "ruta", "hasta", "etiqueta", "sin-llevar", "tipo", "revision", "cursor"} {
+	for _, otra := range []string{"agente", "persona", "tarea", "ruta", "hasta", "etiqueta", "sin-llevar", "area", "tipo", "revision", "cursor"} {
 		if p.valores[otra] != "" {
 			return uso("Con rutas o --simbolo solo van --desde, --tronco, --limite, --sin-agente y --todo: --" + otra + " es de la lista del tronco.")
 		}

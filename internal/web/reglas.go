@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -19,6 +18,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -31,35 +31,14 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/reglas/revocar", s.acct(s.orgRulesRevoke))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/reglas/revocar", s.project(s.projRulesRevoke))
 	})
-	auditLabels[audit.OrgRulesChanged] = "Cambió las reglas de la organización"
-	auditLabels[audit.ProjectRulesChanged] = "Cambió las reglas del proyecto"
-	auditLabels[audit.OrgTokensCut] = "Revocó las credenciales que no cumplían la caducidad"
-	auditLabels[audit.ProjectTokensCut] = "Cortó en el proyecto las credenciales que no cumplían la caducidad"
-}
-
-// OrgRulesVM es la pestaña Reglas de la organización.
-type OrgRulesVM struct {
-	OrgVM
-	Rules      store.OrgRule
-	Report     accounts.RuleReport
-	StrongAuth bool
-	Privileges store.OrgMemberPrivilege
-	Floor      accounts.ReviewFloor // vistos buenos que pide la organización
-}
-
-// ProjectRulesVM es la pestaña Reglas de los ajustes de un proyecto.
-type ProjectRulesVM struct {
-	ProjectSettingsVM
-	OrgRules store.OrgRule
-	Own      store.ProjectRule
-	// Derived: es un derivado, y la revisión exigida detiene su «traer del original».
-	Derived bool
-	// Pending son las credenciales anteriores al tope del proyecto que siguen sirviendo en él.
-	Pending int
+	vbase.AuditLabels[audit.OrgRulesChanged] = "Cambió las reglas de la organización"
+	vbase.AuditLabels[audit.ProjectRulesChanged] = "Cambió las reglas del proyecto"
+	vbase.AuditLabels[audit.OrgTokensCut] = "Revocó las credenciales que no cumplían la caducidad"
+	vbase.AuditLabels[audit.ProjectTokensCut] = "Cortó en el proyecto las credenciales que no cumplían la caducidad"
 }
 
 // canDirect dice si u entra al tronco sin pasar por una propuesta: puede escribir y el proyecto no exige revisión.
-func (s *Server) canDirect(ctx context.Context, u *store.User, ref ProjectRef) bool {
+func (s *Server) canDirect(ctx context.Context, u *store.User, ref vbase.ProjectRef) bool {
 	if !s.can(ctx, u, authz.ProjectLand, ref) {
 		return false
 	}
@@ -67,20 +46,13 @@ func (s *Server) canDirect(ctx context.Context, u *store.User, ref ProjectRef) b
 }
 
 // reviewHeld dice si el proyecto exige revisión, para decirlo antes de ofrecer lo que la regla niega. Ante la duda, sí.
-func (s *Server) reviewHeld(ctx context.Context, ref ProjectRef) bool {
+func (s *Server) reviewHeld(ctx context.Context, ref vbase.ProjectRef) bool {
 	need, err := accounts.ReviewRequired(ctx, s.q, ref.Project.JigdProject)
 	if err != nil {
 		slog.ErrorContext(ctx, "reglas: no se pudo saber si el proyecto exige revisión", "proyecto", ref.Project.ID, "error", err)
 		return true
 	}
 	return need
-}
-
-func ruleDaysValue(days *int32) string {
-	if days == nil {
-		return ""
-	}
-	return strconv.Itoa(int(*days))
 }
 
 // formDays lee el campo de días: vacío es sin tope (0).
@@ -133,7 +105,7 @@ func (s *Server) orgRules(w http.ResponseWriter, r *http.Request, u store.User, 
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las reglas", "No se cambió nada. Vuelve a cargar la página.")
 		return
 	}
-	s.render(w, r, http.StatusOK, orgRulesPage(OrgRulesVM{OrgVM: base, Rules: rules, Report: rep, StrongAuth: org.RequireStrongAuth, Privileges: priv, Floor: floor}))
+	s.render(w, r, http.StatusOK, vbase.OrgRulesPage(vbase.OrgRulesVM{OrgVM: base, Rules: rules, Report: rep, StrongAuth: org.RequireStrongAuth, Privileges: priv, Floor: floor}))
 }
 
 func (s *Server) orgRulesSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -153,7 +125,7 @@ func (s *Server) orgRulesSave(w http.ResponseWriter, r *http.Request, u store.Us
 	s.finish(w, r, "/orgs/"+org.Slug+"/reglas", err, "Reglas guardadas. Nada de lo que ya existía cambió: mira abajo lo que no cumple.")
 }
 
-func (s *Server) projRules(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projRules(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	base, _, ok := s.settingsBase(w, r, ref, u, "reglas", "Reglas")
 	if !ok {
 		return
@@ -169,7 +141,7 @@ func (s *Server) projRules(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las reglas", "No se cambió nada. Vuelve a cargar la página.")
 		return
 	}
-	vm := ProjectRulesVM{ProjectSettingsVM: base, OrgRules: org, Own: own}
+	vm := vbase.ProjectRulesVM{ProjectSettingsVM: base, OrgRules: org, Own: own}
 	stopped, err := s.q.ListStoppedByReview(ctx, store.ListStoppedByReviewParams{OrgID: ref.Project.OrgID, ProjectID: &ref.Project.ID})
 	if err == nil && own.MaxTokenDays != nil {
 		var n int64
@@ -184,10 +156,10 @@ func (s *Server) projRules(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		return
 	}
 	vm.Derived = len(stopped) > 0
-	s.render(w, r, http.StatusOK, projRulesPage(vm))
+	s.render(w, r, http.StatusOK, vbase.ProjRulesPage(vm))
 }
 
-func (s *Server) projRulesSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projRulesSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return
@@ -209,7 +181,7 @@ func (s *Server) orgRulesRevoke(w http.ResponseWriter, r *http.Request, u store.
 	s.finish(w, r, "/orgs/"+org.Slug+"/reglas", err, done)
 }
 
-func (s *Server) projRulesRevoke(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projRulesRevoke(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return
@@ -217,18 +189,3 @@ func (s *Server) projRulesRevoke(w http.ResponseWriter, r *http.Request, ref Pro
 	err := s.accounts.CutProjectTokens(r.Context(), c, ref.Project)
 	s.finish(w, r, ref.Base()+"/ajustes/reglas", err, "Listo: lo que no cumplía ya no sirve en este proyecto.")
 }
-
-func visibilityCapText(v string) string {
-	switch v {
-	case authz.VisInternal:
-		return "Ningún proyecto puede ser público."
-	case authz.VisPrivate:
-		return "Todos los proyectos son privados."
-	}
-	return ""
-}
-
-func projectsHref(org, slug, rest string) string { return "/" + org + "/" + slug + rest }
-
-// grantEnded dice si el permiso ya dejó de servir en la organización.
-func grantEnded(at time.Time) bool { return !at.After(time.Now()) }

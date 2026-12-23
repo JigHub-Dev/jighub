@@ -39,9 +39,14 @@ func (p *peticion) primeras() error {
 			Author struct {
 				Handle string `json:"handle"`
 			} `json:"author"`
-			Where string `json:"where"`
-			Title string `json:"title"`
-			Body  string `json:"body"`
+			Where   string `json:"where"`
+			Title   string `json:"title"`
+			Body    string `json:"body"`
+			Changes []struct {
+				Path string `json:"path"`
+				Op   string `json:"op"`
+				Diff string `json:"diff"`
+			} `json:"changes"`
 		} `json:"items"`
 	}) {
 		if !l.Enabled {
@@ -60,6 +65,14 @@ func (p *peticion) primeras() error {
 			}
 			for _, t := range strings.Split(strings.TrimSpace(x.Body), "\n") {
 				p.di("  | %s", linea(t))
+			}
+			for _, c := range x.Changes {
+				p.di("  %s %s", linea(c.Op), linea(c.Path))
+				for _, t := range strings.Split(strings.TrimRight(c.Diff, "\n"), "\n") {
+					if t != "" {
+						p.di("    %s", linea(t))
+					}
+				}
 			}
 		}
 	})

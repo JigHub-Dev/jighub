@@ -1,0 +1,10 @@
+package vbase
+
+import (
+	"jighub/internal/md"
+)
+
+// batchForm recoge las sugerencias marcadas «al lote» en el diff o en la conversación (md.LoteForm) y lleva a la lista con ellas.
+templ BatchForm(back string) {
+	<form id={ md.LoteForm } method="get" action={ templ.SafeURL(back + "/sugerencias") } hx-boost="false" hidden></form>
+}

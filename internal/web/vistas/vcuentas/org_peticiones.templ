@@ -1,0 +1,74 @@
+package vcuentas
+
+import (
+	"jighub/internal/authz"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ OrgJoinPage(vm OrgJoinVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Entrar en { vm.Org.Name }</h1>
+					<p>Pedir ser de la organización. Lo contesta un dueño. <a href="/ayuda/permisos">Cómo funcionan los permisos</a>.</p>
+				</div>
+			</header>
+			if vm.CanDecide {
+				<section class="seccion" aria-labelledby="org-pet-t">
+					<h2 id="org-pet-t">Peticiones que esperan</h2>
+					<ul class="filas" role="list">
+						for _, x := range vm.Requests {
+							<li class="fila">
+								<div class="fila-id">
+									@ui.AvatarCuenta(x.Handle, false)
+									<div>
+										<b>{ x.DisplayName }</b>
+										<small class="mono">{ "@" + x.Handle }</small>
+										<small>Pidió el { x.CreatedAt.Time.UTC().Format("2006-01-02") }</small>
+										if x.Note != "" {
+											<small>{ x.Note }</small>
+										}
+									</div>
+								</div>
+								<form class="en-linea" method="post" action={ templ.SafeURL(OrgJoinPath(vm.Org) + "/" + x.ID.String() + "/aceptar") } novalidate>
+									@ui.Field(ui.FieldProps{ID: "org-pet-rol-" + x.ID.String(), Label: "Rol"}) {
+										@vbase.RoleSelect("org-pet-rol-"+x.ID.String(), "rol", authz.RoleReader, []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer})
+									}
+									@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aceptar", Small: true, Type: "submit"})
+								</form>
+								<form method="post" action={ templ.SafeURL(OrgJoinPath(vm.Org) + "/" + x.ID.String() + "/rechazar") }>
+									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Rechazar", Small: true, Type: "submit"})
+								</form>
+							</li>
+						}
+						if len(vm.Requests) == 0 {
+							<li class="fila-vacia">No hay peticiones esperando.</li>
+						}
+					</ul>
+				</section>
+			}
+			if vm.Mine != nil {
+				<section class="seccion" aria-labelledby="org-mia-t">
+					<h2 id="org-mia-t">Tu petición</h2>
+					<p>Pediste entrar el { vm.Mine.CreatedAt.Time.UTC().Format("2006-01-02") }.</p>
+					<form method="post" action={ templ.SafeURL(OrgJoinPath(vm.Org) + "/retirar") }>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Retirar petición", Small: true, Type: "submit"})
+					</form>
+				</section>
+			} else if !vm.Member {
+				<section class="seccion" aria-labelledby="org-nueva-t">
+					<h2 id="org-nueva-t">Pedir entrar</h2>
+					<p class="mut">Si te aceptan, el dueño elige tu rol. Caben 5 peticiones sin contestar.</p>
+					<form class="en-linea" method="post" action={ templ.SafeURL(OrgJoinPath(vm.Org)) } novalidate>
+						@ui.TextInput(ui.FieldProps{ID: "org-nota", Name: "nota", Label: "Para qué quieres entrar", Optional: true})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Pedir entrar", Type: "submit"})
+					</form>
+				</section>
+			} else if !vm.CanDecide {
+				<p class="mut">Ya eres de la organización.</p>
+			}
+		</div>
+	}
+}

@@ -99,11 +99,15 @@ SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
 -- name: MisDatosAccesos :one
 SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     SELECT r.project_id AS proyecto_id, r.role AS rol, r.created_at AS desde, r.expires_at AS caduca,
-           (SELECT c.name FROM org_custom_roles c WHERE c.id = r.custom_role_id) AS rol_propio, NULL::text AS peticion, NULL::text AS nota
+           (SELECT c.name FROM org_custom_roles c WHERE c.id = r.custom_role_id) AS rol_propio, NULL::text AS peticion, NULL::text AS nota,
+           NULL::text AS organizacion
     FROM project_roles r WHERE r.user_id = sqlc.arg(user_id)::uuid
     UNION ALL
-    SELECT a.project_id, a.role, a.created_at, NULL, NULL, a.status, a.note
+    SELECT a.project_id, a.role, a.created_at, NULL, NULL, a.status, a.note, NULL
     FROM project_access_requests a WHERE a.user_id = sqlc.arg(user_id)::uuid
+    UNION ALL
+    SELECT NULL, NULL, q.created_at, NULL, NULL, q.status, q.note, o.slug
+    FROM org_access_requests q JOIN organizations o ON o.id = q.org_id WHERE q.user_id = sqlc.arg(user_id)::uuid
     ORDER BY desde
 ) t;
 

@@ -13,7 +13,9 @@ import (
 func ordenesCompletar() []orden {
 	return []orden{
 		{ruta: "completar", args: "<bash|zsh|fish>", n: 1, sinJSON: true, hacer: (*peticion).completar,
-			ayuda: "El guion que completa las órdenes y opciones con el tabulador. Añade a ~/.bashrc: source <(" + terminalid.Nombre + " completar bash)\ny a ~/.zshrc: source <(" + terminalid.Nombre + " completar zsh)\nEn fish: " + terminalid.Nombre + " completar fish > ~/.config/fish/completions/" + terminalid.Nombre + ".fish"},
+			ayuda: "El guion que completa las órdenes y opciones con el tabulador. Añade a ~/.bashrc: source <(" + terminalid.Nombre + " completar bash)\n" +
+				"Con el bash 3.2 que trae macOS esa forma no carga nada, y no avisa: pon en ~/.bash_profile eval \"$(" + terminalid.Nombre + " completar bash)\"\n" +
+				"En zsh, a ~/.zshrc: source <(" + terminalid.Nombre + " completar zsh)\nEn fish: " + terminalid.Nombre + " completar fish > ~/.config/fish/completions/" + terminalid.Nombre + ".fish"},
 	}
 }
 

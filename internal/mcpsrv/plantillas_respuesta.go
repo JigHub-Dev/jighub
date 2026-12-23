@@ -1,7 +1,7 @@
 package mcpsrv
 
-// Respuestas guardadas y plantillas de respuesta en MCP: con project, las del proyecto y su organización; sin él, las propias
-// de la persona del token.
+// Respuestas guardadas y plantillas de respuesta en MCP: con project, las del proyecto y su organización; con org, las de la
+// organización; sin ninguno, las propias de la persona del token.
 
 import (
 	"context"
@@ -32,6 +32,7 @@ func (x replyTemplate) shown() string {
 
 type replyTemplatesInput struct {
 	Project string `json:"project,omitempty" jsonschema:"org/proyecto; vacío: las respuestas guardadas de la persona del token"`
+	Org     string `json:"org,omitempty" jsonschema:"organización: solo sus plantillas, sin project"`
 	Number  int    `json:"number,omitempty" jsonschema:"número de la conversación, para {numero}"`
 	Author  string `json:"author,omitempty" jsonschema:"quién la abrió, para {autor}"`
 	textFromInput
@@ -40,6 +41,7 @@ type replyTemplatesInput struct {
 
 type saveReplyInput struct {
 	Project string `json:"project,omitempty" jsonschema:"org/proyecto: plantilla del proyecto; vacío: respuesta propia"`
+	Org     string `json:"org,omitempty" jsonschema:"organización: plantilla de todos sus proyectos, sin project"`
 	ID      string `json:"id,omitempty" jsonschema:"el id de la que cambias; vacío crea una"`
 	Title   string `json:"title,omitempty" jsonschema:"título, hasta 60 caracteres"`
 	Body    string `json:"body,omitempty" jsonschema:"texto en Markdown; admite {autor}, {yo}, {proyecto} y {numero}"`
@@ -48,16 +50,27 @@ type saveReplyInput struct {
 
 type replyRefInput struct {
 	Project string `json:"project,omitempty" jsonschema:"org/proyecto si es una plantilla del proyecto"`
+	Org     string `json:"org,omitempty" jsonschema:"organización si es una plantilla suya"`
 	ID      string `json:"id" jsonschema:"el id que da reply_templates"`
 }
 
 func registerReplyTemplates(srv *mcp.Server, s *session) {
-	add(srv, "reply_templates", "Plantillas de respuesta", "Plantillas de respuesta del proyecto o, sin él, las tuyas. Míralas antes de comentar.", true, s.replyTemplates)
-	addCreate(srv, "save_reply_template", "Guardar una plantilla de respuesta", "Crea o cambia (con id) una plantilla del proyecto (project.settings) o una respuesta guardada de la persona.", s.saveReplyTemplate)
-	add(srv, "delete_reply_template", "Borrar una plantilla de respuesta", "Borra una plantilla del proyecto o una respuesta guardada. No se puede deshacer.", false, s.deleteReplyTemplate)
+	add(srv, "reply_templates", "Plantillas de respuesta", "Plantillas de respuesta del proyecto o de la organización o, sin ninguno, las tuyas. Míralas antes de comentar.", true, s.replyTemplates)
+	addCreate(srv, "save_reply_template", "Guardar una plantilla de respuesta", "Crea o cambia (con id) una plantilla del proyecto (project.settings), de la organización (org.defaults) o una respuesta guardada de la persona.", s.saveReplyTemplate)
+	add(srv, "delete_reply_template", "Borrar una plantilla de respuesta", "Borra una plantilla del proyecto o de la organización, o una respuesta guardada. No se puede deshacer.", false, s.deleteReplyTemplate)
 }
 
-func replyTemplatesPath(project string) (string, error) {
+func replyTemplatesPath(project, org string) (string, error) {
+	if org != "" {
+		if project != "" {
+			return "", errors.New("«project» u «org», no los dos")
+		}
+		base, err := orgPath(org)
+		if err != nil {
+			return "", err
+		}
+		return base + "/reply-templates", nil
+	}
 	if project == "" {
 		return "/api/v1/user/saved-replies", nil
 	}
@@ -69,7 +82,7 @@ func replyTemplatesPath(project string) (string, error) {
 }
 
 func (s *session) replyTemplates(ctx context.Context, in replyTemplatesInput) (string, error) {
-	path, err := replyTemplatesPath(in.Project)
+	path, err := replyTemplatesPath(in.Project, in.Org)
 	if err != nil {
 		return "", err
 	}
@@ -117,7 +130,7 @@ func (s *session) replyTemplates(ctx context.Context, in replyTemplatesInput) (s
 }
 
 func (s *session) saveReplyTemplate(ctx context.Context, in saveReplyInput) (string, error) {
-	path, err := replyTemplatesPath(in.Project)
+	path, err := replyTemplatesPath(in.Project, in.Org)
 	if err != nil {
 		return "", err
 	}
@@ -150,7 +163,7 @@ func (s *session) saveReplyTemplate(ctx context.Context, in saveReplyInput) (str
 }
 
 func (s *session) deleteReplyTemplate(ctx context.Context, in replyRefInput) (string, error) {
-	path, err := replyTemplatesPath(in.Project)
+	path, err := replyTemplatesPath(in.Project, in.Org)
 	if err != nil {
 		return "", err
 	}

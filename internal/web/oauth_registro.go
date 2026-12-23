@@ -6,6 +6,7 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Interruptor del registro dinámico de clientes OAuth en el panel de la instalación.
@@ -16,15 +17,8 @@ func init() {
 	})
 }
 
-// OAuthRegVM es el estado del registro dinámico en el panel.
-type OAuthRegVM struct {
-	Open    bool
-	Forced  bool // lo fija JIGHUB_OAUTH_DYNAMIC_REGISTRATION: el interruptor no manda
-	Clients int
-}
-
-func (s *Server) oauthRegistrationVM(ctx context.Context) OAuthRegVM {
-	vm := OAuthRegVM{Open: s.oauth.DynamicRegistrationOpen(ctx), Forced: s.cfg.OAuthDynamic != nil}
+func (s *Server) oauthRegistrationVM(ctx context.Context) vbase.OAuthRegVM {
+	vm := vbase.OAuthRegVM{Open: s.oauth.DynamicRegistrationOpen(ctx), Forced: s.cfg.OAuthDynamic != nil}
 	if n, err := s.q.CountDynamicOAuthApps(ctx); err == nil {
 		vm.Clients = int(n)
 	}

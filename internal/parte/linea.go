@@ -18,6 +18,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/horario"
+	"jighub/internal/mensaje"
 	"jighub/internal/rls"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
@@ -365,7 +366,7 @@ func (s Sources) tlProject(ctx context.Context, t *tlBuild, actor authz.Actor, a
 		return err
 	}
 	for _, c := range lands {
-		t.add(Moment{At: c.LandedAt.Time, Kind: MomentLanded, Project: name, Text: "entró " + change(int64(c.Tx)) + ": " + Line(c.Motive),
+		t.add(Moment{At: c.LandedAt.Time, Kind: MomentLanded, Project: name, Text: "entró " + change(int64(c.Tx)) + ": " + Line(mensaje.Titulo(c.Motive)),
 			Path: base + "/cambio/" + strconv.FormatInt(int64(c.Tx), 10)})
 		t.signal(c.LandedAt.Time)
 	}

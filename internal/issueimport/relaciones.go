@@ -37,7 +37,7 @@ type originLink struct {
 type linkHint struct {
 	children, blockers bool  // GitHub: el resumen dice que hay
 	project            int64 // GitLab: el id del proyecto del issue
-	duplicate          bool  // GitLab: se cerró como duplicado de otro
+	duplicate          bool  // se cerró como duplicado de otro (GitHub y GitLab)
 }
 
 // issueLinks es lo que se ha leído de las relaciones de un issue.
@@ -45,6 +45,8 @@ type issueLinks struct {
 	list    []originLink
 	outside int  // apuntan a otro repositorio
 	lost    bool // no se pudieron leer
+	unknown int  // duplicados de los que no se sabe de cuál
+	retry   bool // con un token se podrá saber: se vuelve a preguntar la próxima vez
 }
 
 // linker es el origen que sabe decir las relaciones de sus issues.
@@ -65,7 +67,9 @@ func blocks(source string, blocker, blocked int) originLink {
 
 // ---- GitHub ----
 
-func (g *GitHub) hasLinks(i Issue) bool { return i.rel.children || i.rel.blockers }
+func (g *GitHub) hasLinks(i Issue) bool {
+	return i.rel.children || i.rel.blockers || i.rel.duplicate
+}
 
 func (g *GitHub) links(ctx context.Context, i Issue) (issueLinks, error) {
 	var out issueLinks
@@ -95,6 +99,11 @@ func (g *GitHub) links(ctx context.Context, i Issue) (issueLinks, error) {
 	}
 	if i.rel.blockers {
 		if err := read("/dependencies/blocked_by", func(n int) { out.list = append(out.list, blocks(source, n, i.Number)) }); err != nil {
+			return out, err
+		}
+	}
+	if i.rel.duplicate {
+		if err := g.duplicateOf(ctx, i, source, &out); err != nil {
 			return out, err
 		}
 	}
@@ -221,6 +230,7 @@ func (x *run) readLinks(ctx context.Context, prov Provider, i Issue) (issueLinks
 // keepLinks guarda las de un issue que ya entró.
 func (x *run) keepLinks(l issueLinks) {
 	x.linksOutside += l.outside
+	x.dupUnknown += l.unknown
 	for _, e := range l.list {
 		if x.seenLinks[e] { // GitLab la dice desde los dos lados
 			continue
@@ -298,6 +308,9 @@ func (m *Manager) applyLinks(ctx context.Context, x *run, p conv.Project, by str
 func (x *run) linkOmissions() {
 	if x.linksOutside > 0 {
 		x.omit(fmt.Sprintf("%d relaciones con issues de otros repositorios", x.linksOutside))
+	}
+	if x.dupUnknown > 0 {
+		x.omit(fmt.Sprintf("el original de %d issues cerrados como duplicados, que quedan como «no se hará» (GitHub lo dice con un token o en un comentario «Duplicate of #N»)", x.dupUnknown))
 	}
 	if x.linksLost > 0 {
 		x.omit(fmt.Sprintf("las relaciones de %d issues, que no se pudieron leer", x.linksLost))

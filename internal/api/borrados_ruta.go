@@ -16,6 +16,7 @@ import (
 	"jighub/internal/autoria"
 	"jighub/internal/claves"
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 )
 
 // movedBudget es lo que se gasta en preguntar a jig si lo borrado se movió.
@@ -106,7 +107,7 @@ func (a *API) deletedFiles(w http.ResponseWriter, r *http.Request, c caller) {
 	})
 	out := deletedFilesJSON{Data: []deletedFileJSON{}}
 	for _, f := range files {
-		j := deletedFileJSON{Path: f.Path, Tx: f.Tx, LastRef: f.Tx - 1, Agent: f.Agent, Human: f.Human, Motive: claves.Redact(f.Motive), MovedTo: f.MovedTo}
+		j := deletedFileJSON{Path: f.Path, Tx: f.Tx, LastRef: f.Tx - 1, Agent: f.Agent, Human: mensaje.SinCorreos(f.Human), Motive: claves.Redact(mensaje.Titulo(f.Motive)), MovedTo: f.MovedTo}
 		if !f.At.IsZero() {
 			t := f.At.UTC()
 			j.At = &t

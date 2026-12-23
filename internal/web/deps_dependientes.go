@@ -12,24 +12,11 @@ import (
 	"jighub/internal/codesearch"
 	"jighub/internal/deps"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
-// DepsDependentsVM es el dato de la página.
-type DepsDependentsVM struct {
-	Page
-	Base          string
-	Published     []deps.Published
-	Dependents    []DepsDependent
-	Partial, More bool
-}
-
-// DepsDependent es una fila: un proyecto que tiene uno de los paquetes.
-type DepsDependent struct {
-	deps.Dependent
-	Of string // organización/proyecto
-}
-
-func (s *Server) depsDependentsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) depsDependentsPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		http.Redirect(w, r, "/entrar", http.StatusSeeOther)
 		return
@@ -44,7 +31,7 @@ func (s *Server) depsDependentsPage(w http.ResponseWriter, r *http.Request, ref 
 		slog.ErrorContext(ctx, "dependientes", "proyecto", ref.Project.Slug, "error", err)
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos mirar quién depende", "Vuelve a intentarlo en un momento.")
 	}
-	vm := DepsDependentsVM{Base: ref.Base()}
+	vm := vcodigo.DepsDependentsVM{Base: ref.Base()}
 	if s.jd != nil {
 		var err error
 		if vm.Published, vm.Partial, err = s.deps.Published(ctx, s.jd, ref.Project); err != nil {
@@ -73,14 +60,14 @@ func (s *Server) depsDependentsPage(w http.ResponseWriter, r *http.Request, ref 
 		}
 		vm.More = more || cut
 		for _, d := range list {
-			vm.Dependents = append(vm.Dependents, DepsDependent{Dependent: d, Of: names[d.Project]})
+			vm.Dependents = append(vm.Dependents, vcodigo.DepsDependent{Dependent: d, Of: names[d.Project]})
 		}
 	}
-	pg, err := s.dbPage(ctx, ref, u, "dependencias", "Quién depende de este proyecto", Crumb{Label: "Dependencias", Href: ref.Base() + "/dependencias"}, Crumb{Label: "Dependientes"})
+	pg, err := s.dbPage(ctx, ref, u, "dependencias", "Quién depende de este proyecto", vbase.Crumb{Label: "Dependencias", Href: ref.Base() + "/dependencias"}, vbase.Crumb{Label: "Dependientes"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	vm.Page = pg
-	s.render(w, r, http.StatusOK, depsDependentsView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.DepsDependentsView(vm))
 }

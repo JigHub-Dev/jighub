@@ -226,3 +226,14 @@ func TestHistoriaDejaElegirDosVersiones(t *testing.T) {
 		t.Errorf("lo que manda el formulario: %d %q", w.Code, w.Header().Get("Location"))
 	}
 }
+
+// Si jig frena la restauración por quitar casi todo lo de ahora, pide marcarlo; nada se confirma solo.
+func TestRestaurarPisadaPideConfirmar(t *testing.T) {
+	e, toy := newEdEnv(t)
+	toy.clobber = true
+	form := restForm(1, edHash(edA2), "vuelve a.go")
+	expect(t, e.postForm(t, restaurarA, form), http.StatusConflict, `name="reemplazar" value="a.go"`)
+	edNoCambio(t, toy, 2)
+	form.Set("reemplazar", "a.go")
+	edRedirect(t, e.postForm(t, restaurarA, form), "/equipo/jig/cambio/3")
+}

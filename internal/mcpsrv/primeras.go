@@ -15,7 +15,7 @@ type firstContributionsInput struct {
 }
 
 func registerFirstContributions(srv *mcp.Server, s *session) {
-	add(srv, "list_held_posts", "Primeras contribuciones en espera", "Issues, discusiones y comentarios en espera por ser de alguien nuevo. Aprueba una persona. Si escribiste algo y salió held_for_review, no lo repitas.", true, s.listFirstContributions)
+	add(srv, "list_held_posts", "Primeras contribuciones en espera", "Issues, discusiones, propuestas y comentarios en espera por ser de alguien nuevo. Aprueba una persona. Si escribiste algo y salió held_for_review, no lo repitas.", true, s.listFirstContributions)
 }
 
 func (s *session) listFirstContributions(ctx context.Context, in firstContributionsInput) (string, error) {
@@ -31,9 +31,14 @@ func (s *session) listFirstContributions(ctx context.Context, in firstContributi
 			Author struct {
 				Handle string `json:"handle"`
 			} `json:"author"`
-			Where string `json:"where"`
-			Title string `json:"title"`
-			Body  string `json:"body"`
+			Where   string `json:"where"`
+			Title   string `json:"title"`
+			Body    string `json:"body"`
+			Changes []struct {
+				Path string `json:"path"`
+				Op   string `json:"op"`
+				Diff string `json:"diff"`
+			} `json:"changes"`
 		} `json:"items"`
 	}
 	if err := s.get(ctx, base+"/held?state=pending", &list); err != nil {
@@ -57,6 +62,9 @@ func (s *session) listFirstContributions(ctx context.Context, in firstContributi
 			t.line("  %s", t.inline(x.Title, 200))
 		}
 		t.line("  %s", t.inline(x.Body, 600))
+		for _, c := range x.Changes {
+			t.line("  %s %s: %s", t.inline(c.Op, 20), t.inline(c.Path, 200), t.inline(c.Diff, 600))
+		}
 	}
 	t.close()
 	return t.finish(), nil

@@ -227,7 +227,7 @@ func expel(ctx context.Context, q *store.Queries, c Cut) (CutDone, error) {
 		if _, err := miembros.Quitar(ctx, q, store.RemoveOrgMemberParams{OrgID: *c.Org, UserID: c.User}); err != nil {
 			return done, err
 		}
-		left, err := q.CountAccessLeft(ctx, store.CountAccessLeftParams{OrgID: *c.Org, UserID: c.User, Ids: ids})
+		left, err := q.CountAccessLeft(ctx, store.CountAccessLeftParams{OrgID: *c.Org, UserID: c.User, Ids: ids, KeepRoles: c.KeepDirectRoles})
 		if err != nil || left == 0 {
 			return done, err
 		}

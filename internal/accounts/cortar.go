@@ -2,6 +2,7 @@ package accounts
 
 import (
 	"context"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -21,6 +22,8 @@ type Cut struct {
 	// Org es la organización de la que sale. nil: en toda la instalación (desactivar, suspender, borrar).
 	Org    *uuid.UUID
 	Reason string
+	// KeepDirectRoles: con Org, la cuenta conserva sus accesos directos a proyectos (pasa a colaboradora externa); sus agentes no.
+	KeepDirectRoles bool
 }
 
 // CutDone es lo que se cortó.
@@ -31,8 +34,8 @@ type CutDone struct {
 	// que algo siga valiendo en otra parte no es asunto suyo.
 	TokensRevoked, TokensTrimmed []string
 	GrantsTrimmed                int64
-	// scoped: el corte fue en una sola organización.
-	scoped bool
+	// scoped: el corte fue en una sola organización. kept: la cuenta sigue en sus proyectos como colaboradora externa.
+	scoped, kept bool
 	// Runners revocados: hay que avisar a jigd (Service.NotifyRevokedRunners) cuando la transacción esté hecha.
 	Runners []uuid.UUID
 }
@@ -97,7 +100,12 @@ func RevokeAccess(ctx context.Context, q *store.Queries, c Cut) (CutDone, error)
 		if err = q.CortarEquiposEnOrg(ctx, store.CortarEquiposEnOrgParams{OrgID: org, Ids: ids}); err != nil {
 			return d, err
 		}
-		if d.ProjectRoles, err = q.CortarRolesEnOrg(ctx, store.CortarRolesEnOrgParams{OrgID: org, Ids: ids}); err != nil {
+		roles := ids
+		if c.KeepDirectRoles {
+			d.kept = true
+			roles = slices.DeleteFunc(slices.Clone(ids), func(id uuid.UUID) bool { return id == c.User })
+		}
+		if d.ProjectRoles, err = q.CortarRolesEnOrg(ctx, store.CortarRolesEnOrgParams{OrgID: org, Ids: roles}); err != nil {
 			return d, err
 		}
 		if err = q.CortarAgentesDeOrg(ctx, store.CortarAgentesDeOrgParams{OrgID: org, Ids: ids, UserID: c.User}); err != nil {
@@ -169,7 +177,7 @@ func noticeCut(ctx context.Context, q *store.Queries, org store.Organization, ha
 		return nil
 	}
 	return audit.Write(ctx, q, audit.Event{Action: audit.AccessCut, ResourceKind: "user", ResourceID: handle, Detail: map[string]any{
-		"organización": org.Slug, "propia": selfLeave, "tokens_revocados": d.TokensRevoked, "tokens_recortados": d.TokensTrimmed,
+		"organización": org.Slug, "propia": selfLeave, "externo": d.kept, "tokens_revocados": d.TokensRevoked, "tokens_recortados": d.TokensTrimmed,
 		"autorizaciones_revocadas": d.Grants - d.GrantsTrimmed, "autorizaciones_recortadas": d.GrantsTrimmed, "runners_revocados": len(d.Runners),
 		"scim_revocados": d.ScimTokens}})
 }

@@ -1,0 +1,213 @@
+package vcomunidad
+
+import (
+	"jighub/internal/community"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// Listas de proyectos de una cuenta o de una organización (perfil_completo.go): el índice y cada lista. Las de organización son
+// siempre públicas y se llenan con sus proyectos públicos.
+
+// listRowsList son las filas de un índice de listas (también en el perfil de una organización).
+templ listRowsList(rows []vbase.ListRowVM) {
+	<ul class="filas" role="list">
+		for _, row := range rows {
+			<li class="fila">
+				<div class="fila-id">
+					<div>
+						<b><a href={ templ.SafeURL(row.Href) }>{ row.Name }</a></b>
+						if row.Description != "" {
+							<small>{ row.Description }</small>
+						}
+					</div>
+				</div>
+				<div class="fila-datos">
+					<span>{ vbase.CountLabel(row.N, "proyecto", "proyectos") }</span>
+					if row.Private {
+						@ui.PillIcon("neutro", "lock", "Privada")
+					}
+				</div>
+			</li>
+		}
+	</ul>
+}
+
+// listFields son los campos de una lista: sirven para crear y para editar. prefix evita ids repetidos en la página.
+templ listFields(prefix, name, desc string, private, org bool) {
+	@ui.TextInput(ui.FieldProps{ID: prefix + "-nombre", Name: "nombre", Label: "Nombre", Value: name, Required: true, Hint: "Hasta 60 caracteres.", Autocomplete: "off"})
+	@ui.TextArea(ui.FieldProps{ID: prefix + "-desc", Name: "descripcion", Label: "Descripción", Value: desc, Optional: true, Rows: 3, Hint: "Hasta 280 caracteres."})
+	if !org {
+		<label class="marca-fila"><input type="checkbox" name="privada" checked?={ private }/> <span>Privada: solo la ve esta cuenta</span></label>
+	}
+}
+
+templ ProfileListsPage(vm ProfileListsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Listas de { vm.OwnerName }</h1>
+					if vm.Org {
+						<p>Proyectos de la organización, agrupados por quien la dirige. Cada lista muestra solo proyectos públicos.</p>
+					} else {
+						<p>Proyectos que destacó, agrupados a su manera. Cada lista solo muestra los proyectos que quien mira puede ver.</p>
+					}
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver el perfil", Href: vm.Home, Icon: "arrow-left"})
+				</div>
+			</header>
+			<section class="seccion" aria-labelledby="ls-t">
+				<h2 id="ls-t">Listas</h2>
+				if len(vm.Rows) == 0 {
+					if vm.Manage && vm.Org {
+						<p class="mut">Todavía no hay listas. Crea una abajo y añade proyectos públicos de la organización.</p>
+					} else if vm.Manage {
+						<p class="mut">Todavía no hay listas. Crea una abajo y añade proyectos que ya destacaste.</p>
+					} else {
+						<p class="mut">No tiene listas públicas.</p>
+					}
+				} else {
+					@listRowsList(vm.Rows)
+				}
+			</section>
+			if vm.CanCreate {
+				<section class="seccion" aria-labelledby="nl-t">
+					<h2 id="nl-t">Nueva lista</h2>
+					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) } novalidate>
+						@listFields("nueva", "", "", false, vm.Org)
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear lista", Type: "submit"})
+						</div>
+					</form>
+				</section>
+			} else if vm.Manage {
+				<p class="mut">Llegaste al tope de { vbase.ItoaC(community.MaxProjectLists) } listas. Borra una para crear otra.</p>
+			}
+		</div>
+	}
+}
+
+templ ProfileListPage(vm ProfileListVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ vm.List.Name }</h1>
+					<p class="perfil-sub">
+						<span>Lista de <a href={ templ.SafeURL(vm.Home) }>{ vm.OwnerName }</a></span>
+						if !vm.List.Public {
+							@ui.PillIcon("neutro", "lock", "Privada")
+						}
+					</p>
+					if vm.List.Description != "" {
+						<p class="perfil-bio">{ vm.List.Description }</p>
+					}
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Todas las listas", Href: vm.Base, Icon: "arrow-left"})
+					if !vm.Manage && vm.List.Public {
+						@vbase.ReportLink(vm.Action)
+					}
+				</div>
+			</header>
+			<section class="seccion" aria-labelledby="lp-t">
+				<h2 id="lp-t">Proyectos</h2>
+				@vbase.ProjectCards(vm.Cards, "Esta lista no tiene proyectos que puedas ver.")
+				if vm.Manage && vm.Hidden > 0 {
+					<p class="mut">
+						{ vbase.CountLabel(vm.Hidden, "proyecto de la lista no se muestra", "proyectos de la lista no se muestran") }:
+						if vm.Org {
+							dejaron de ser públicos.
+						} else {
+							ya no tienes acceso a ellos.
+						}
+					</p>
+				}
+			</section>
+			if vm.Manage {
+				<section class="seccion" aria-labelledby="la-t">
+					<h2 id="la-t">Añadir un proyecto</h2>
+					if vm.AtMax {
+						<p class="mut">La lista llegó al tope de { vbase.ItoaC(community.MaxListItems) } proyectos.</p>
+					} else if len(vm.Options) == 0 {
+						if vm.Available == 0 && vm.Org {
+							<p class="mut">A una lista de la organización solo se añaden sus proyectos públicos, y todavía no tiene ninguno.</p>
+						} else if vm.Available == 0 {
+							<p class="mut">A una lista solo se añaden proyectos que ya destacaste, y todavía no destacaste ninguno.</p>
+						} else {
+							if vm.Org {
+								<p class="mut">Todos los proyectos públicos de la organización ya están en esta lista.</p>
+							} else {
+								<p class="mut">Todos los proyectos que destacaste y puedes ver ya están en esta lista.</p>
+							}
+						}
+					} else {
+						<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Action + "/proyectos") } novalidate>
+							<div class="campo">
+								<label for="lista-proyecto">
+									if vm.Org {
+										Proyecto público
+									} else {
+										Proyecto destacado
+									}
+								</label>
+								<select class="entrada" id="lista-proyecto" name="proyecto">
+									for _, o := range vm.Options {
+										<option value={ o.ID }>{ o.Title }</option>
+									}
+								</select>
+							</div>
+							<div class="form-acciones">
+								@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Añadir a la lista", Icon: "plus", Type: "submit"})
+							</div>
+						</form>
+					}
+				</section>
+				if len(vm.Items) > 0 {
+					<section class="seccion" aria-labelledby="lq-t">
+						<h2 id="lq-t">Ordenar y quitar</h2>
+						<ol class="filas">
+							for _, it := range vm.Items {
+								<li class="fila">
+									<div class="fila-id">
+										<div><b><a href={ templ.SafeURL(it.Href) }>{ it.Title }</a></b></div>
+									</div>
+									<form class="fila-acciones" method="post" action={ templ.SafeURL(vm.Action + "/proyectos") }>
+										<input type="hidden" name="proyecto" value={ it.ID }/>
+										@ui.Button(ui.ButtonProps{Small: true, Label: "Subir", Icon: "chevron-up", Type: "submit", Disabled: it.First, Attrs: templ.Attributes{"name": "accion", "value": "subir", "aria-label": "Subir " + it.Title}})
+										@ui.Button(ui.ButtonProps{Small: true, Label: "Bajar", Icon: "chevron-down", Type: "submit", Disabled: it.Last, Attrs: templ.Attributes{"name": "accion", "value": "bajar", "aria-label": "Bajar " + it.Title}})
+										@ui.Button(ui.ButtonProps{Small: true, Label: "Quitar", Type: "submit", Attrs: templ.Attributes{"name": "accion", "value": "quitar", "aria-label": "Quitar " + it.Title + " de la lista"}})
+									</form>
+								</li>
+							}
+						</ol>
+					</section>
+				}
+				<section class="seccion" aria-labelledby="le-t">
+					<h2 id="le-t">Editar la lista</h2>
+					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Action) } novalidate>
+						@listFields("editar", vm.List.Name, vm.List.Description, !vm.List.Public, vm.Org)
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar lista", Type: "submit"})
+						</div>
+					</form>
+				</section>
+				<section class="seccion" aria-labelledby="lb-t">
+					<h2 id="lb-t">Borrar la lista</h2>
+					<p class="mut">
+						if vm.Org {
+							Se borra la lista, no los proyectos.
+						} else {
+							Se borra la lista, no los proyectos: siguen destacados.
+						}
+					</p>
+					<form method="post" action={ templ.SafeURL(vm.Action + "/borrar") }>
+						@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar la lista", Icon: "trash-2", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Borrar la lista «" + vm.List.Name + "»? Los proyectos no se borran."}})
+					</form>
+				</section>
+			}
+		</div>
+	}
+}

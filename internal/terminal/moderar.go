@@ -25,6 +25,8 @@ func ordenesModeracion() []orden {
 			ayuda: "En qué quedó lo que reportaste: sin revisar, se actuó o no se actuó. No lleva datos de la otra parte."},
 		{ruta: "moderar retiradas", hacer: (*peticion).moderarRetiradas,
 			ayuda: "Lo que quien modera ocultó o retiró de tu cuenta, con el motivo y en qué quedó una apelación. Apelar lo hace una persona en la web."},
+		{ruta: "moderar situacion", args: "<org/proyecto>", n: 1, hacer: (*peticion).moderarSituacion, // situacion.go
+			ayuda: "Tus sanciones en un proyecto y el bloqueo de su organización, con la nota que te dejaron: sirve para saber por qué no puedes\nescribir. Apelar lo hace una persona en la web."},
 	}
 }
 

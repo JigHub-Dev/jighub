@@ -1,7 +1,8 @@
 package releases
 
 // Antes de publicar: lo que conviene mirar de un borrador (verde, incidente, lo revertido que lleva, el hito de la versión y
-// las notas) y, de una publicada, si su hito sigue abierto. Solo avisa: nada de esto impide publicar. El hito de una versión es
+// las notas) y, de una publicada, si su hito sigue abierto; de las dos, si salen del tronco de una versión, lo que hace falta
+// para seguir arreglándolas (mantener.go). Solo avisa: nada de esto impide publicar. El hito de una versión es
 // el que se llama como su etiqueta, con o sin la «v».
 
 import (
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -30,7 +32,7 @@ const maxReverted = 5
 
 // ReadyCheck es un punto de la lista.
 type ReadyCheck struct {
-	Code  string `json:"code"`  // green | incident | reverted | milestone | proposals | notes
+	Code  string `json:"code"`  // green | incident | reverted | milestone | proposals | notes | trunk | unreleased | pending
 	State string `json:"state"` // ok | warn | info
 	Text  string `json:"text"`
 }
@@ -58,11 +60,26 @@ type ReadyLine struct {
 	GreenFull uint64
 	Incident  bool
 	Reverts   map[uint64]uint64 // @N revertido -> @N de la reversión (solo principal)
+	// Solo de un tronco de versión: su punta, si está cerrado, cuándo lo cerrará jig si no entra nada (cero: nunca o no se sabe)
+	// y si después de la versión salió otra publicada de él.
+	Tip      uint64
+	Closed   bool
+	ClosesAt time.Time
+	Newer    bool
+	// Pending son los tramos del tronco que aún no se han llevado a PendingTo, el tronco del que nació.
+	Pending   []jigd.GraftRange
+	PendingTo string
 }
 
 // LineOfTrunk es la ReadyLine de un tronco de versión.
 func LineOfTrunk(t jigd.TrunkInfo) ReadyLine {
-	l := ReadyLine{Known: true, Incident: t.Incident != nil}
+	l := ReadyLine{Known: true, Incident: t.Incident != nil, Tip: t.Tip, Closed: t.IsClosed()}
+	if t.ClosesAtMs != nil && !l.Closed {
+		l.ClosesAt = time.UnixMilli(*t.ClosesAtMs)
+	}
+	if g := t.PendingGraft; g != nil {
+		l.Pending, l.PendingTo = g.Ranges, g.To
+	}
 	if t.Green != nil {
 		l.Green = *t.Green
 	}
@@ -123,6 +140,7 @@ func readiness(rel Release, line ReadyLine, ms *ReadyMilestone) Readiness {
 		out.Checks = append(out.Checks, ReadyCheck{Code: code, State: state, Text: fmt.Sprintf(format, a...)})
 	}
 	if !rel.Draft {
+		maintenance(add, rel, line)
 		if ms != nil && ms.State == "open" {
 			add("milestone", CheckWarn, "El hito «%s» sigue abierto (%s).", ms.Title, countText(ms.Open, "issue abierta", "issues abiertas"))
 		}
@@ -158,6 +176,7 @@ func readiness(rel Release, line ReadyLine, ms *ReadyMilestone) Readiness {
 		}
 		add("reverted", CheckWarn, "Lleva %s que se revirtió después de %s: %s.", countText(len(bad), "cambio", "cambios"), ref, strings.Join(names, ", "))
 	}
+	maintenance(add, rel, line)
 	if ms != nil {
 		switch {
 		case ms.Open > 0:

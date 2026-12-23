@@ -16,54 +16,14 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 const (
 	restoreDiffFiles = 20      // archivos cuyo diff se enseña
 	restoreDiffBytes = 2 << 20 // lo que se lee para enseñarlos
 )
-
-// RestoreFolderVM es la confirmación de la restauración de una carpeta.
-type RestoreFolderVM struct {
-	Page
-	Action, Path, CancelHref string
-	At, Tip                  uint64
-	From                     string // tronco del que se toma @At; "" es principal
-	Direct                   bool   // confirmar entra al tronco; si no, crea una propuesta
-	Motive, Notes, Alert     string
-	Zone                     *ZoneNote
-	ZoneUnsure               string
-	Files                    []RestoreFolderFile
-	Problems                 []escritura.Problem
-	Secrets                  []string // parecen guardar secretos: hay que confirmarlo
-	MaxFiles                 int
-	MaxBytes                 int64
-	Blocked                  bool // no se puede restaurar entera: no hay formulario
-}
-
-// RestoreFolderFile es lo que le pasa a un archivo. Diff va vacío si no se enseña (Note dice por qué).
-type RestoreFolderFile struct {
-	Path, Verb, Moved, Note string
-	Diff                    []DiffLine
-	Added, Removed, Hidden  int
-}
-
-func (vm RestoreFolderVM) SaveLabel() string {
-	if vm.Direct {
-		return "Restaurar en el tronco"
-	}
-	return "Proponer la restauración"
-}
-
-func (vm RestoreFolderVM) MotiveLabel() string {
-	if vm.Direct {
-		return "Motivo del cambio"
-	}
-	return "Título de la propuesta"
-}
-
-// Source escribe de dónde sale la carpeta: `@12`, o `v1@3` si es de otro tronco.
-func (vm RestoreFolderVM) Source() string { return escritura.Point(vm.From, vm.At) }
 
 func restoreVerb(action string) string {
 	switch action {
@@ -97,9 +57,9 @@ func (s *Server) restoreLimits(ctx context.Context, direct bool) (escritura.Limi
 }
 
 // restoreFolderView arma la confirmación. Si ya respondió (nada que restaurar, o jig falló), ok es false.
-func (s *Server) restoreFolderView(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, rel, from string, de, tip uint64) (vm RestoreFolderVM, plan escritura.FolderPlan, lim escritura.Limits, ok bool) {
+func (s *Server) restoreFolderView(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, rel, from string, de, tip uint64) (vm vcodigo.RestoreFolderVM, plan escritura.FolderPlan, lim escritura.Limits, ok bool) {
 	ctx := r.Context()
-	broken := func(err error) (RestoreFolderVM, escritura.FolderPlan, escritura.Limits, bool) {
+	broken := func(err error) (vcodigo.RestoreFolderVM, escritura.FolderPlan, escritura.Limits, bool) {
 		s.jigdFail(w, r, err)
 		return vm, plan, lim, false
 	}
@@ -113,7 +73,7 @@ func (s *Server) restoreFolderView(w http.ResponseWriter, r *http.Request, ref P
 		return broken(err)
 	}
 	point := escritura.Point(from, de)
-	vm = RestoreFolderVM{Page: pg, Action: ref.Base() + "/restaurar/" + escPath(rel), Path: rel, CancelHref: restoreCancelHref(ref.Base(), from, rel),
+	vm = vcodigo.RestoreFolderVM{Page: pg, Action: ref.Base() + "/restaurar/" + vbase.EscPath(rel), Path: rel, CancelHref: restoreCancelHref(ref.Base(), from, rel),
 		From: from, At: de, Tip: tip, Direct: direct, Motive: restoreMotive(rel, point), MaxFiles: lim.Files, MaxBytes: lim.Bytes}
 	plan, err = escritura.PlanFolderFrom(ctx, s.jd, ref.Project.JigdProject, rel, from, de, tip, 0, lim)
 	var no *escritura.Refusal
@@ -134,10 +94,10 @@ func (s *Server) restoreFolderView(w http.ResponseWriter, r *http.Request, ref P
 }
 
 // restoreFolderFiles pone en vm la lista de archivos, con el diff de los primeros, y las zonas protegidas que toca.
-func (s *Server) restoreFolderFiles(ctx context.Context, ref ProjectRef, vm *RestoreFolderVM, plan escritura.FolderPlan) error {
+func (s *Server) restoreFolderFiles(ctx context.Context, ref vbase.ProjectRef, vm *vcodigo.RestoreFolderVM, plan escritura.FolderPlan) error {
 	var read int64
 	paths := make([]string, 0, len(plan.Steps))
-	vm.Files = make([]RestoreFolderFile, len(plan.Steps))
+	vm.Files = make([]vcodigo.RestoreFolderFile, len(plan.Steps))
 	for i, st := range plan.Steps {
 		paths = append(paths, st.Path)
 		f := &vm.Files[i]
@@ -145,7 +105,7 @@ func (s *Server) restoreFolderFiles(ctx context.Context, ref ProjectRef, vm *Res
 		if i >= restoreDiffFiles || read >= restoreDiffBytes {
 			continue
 		}
-		var old, cur editSnap
+		var old, cur vcodigo.EditSnap
 		var err error
 		if st.Action != escritura.FolderDelete {
 			if old, err = s.editSnapshot(jigd.WithTrunk(ctx, plan.From), ref.Project.JigdProject, plan.At, st.Path); err != nil {
@@ -162,7 +122,7 @@ func (s *Server) restoreFolderFiles(ctx context.Context, ref ProjectRef, vm *Res
 			f.Note = "Binario o de más de 1 MiB: no se enseña el diff."
 			continue
 		}
-		f.Diff, f.Added, f.Removed, f.Hidden = diffOf(ctx, toLF(string(cur.Content)), toLF(string(old.Content)))
+		f.Diff, f.Added, f.Removed, f.Hidden = diffOf(ctx, vbase.ToLF(string(cur.Content)), vbase.ToLF(string(old.Content)))
 		if len(f.Diff) == 0 {
 			f.Note = "El texto es el mismo: solo cambian los saltos de línea o el permiso de ejecución."
 		}
@@ -172,14 +132,14 @@ func (s *Server) restoreFolderFiles(ctx context.Context, ref ProjectRef, vm *Res
 	return nil
 }
 
-func (s *Server) restoreFolderOpen(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, rel, from string, de, tip uint64) {
+func (s *Server) restoreFolderOpen(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, rel, from string, de, tip uint64) {
 	if vm, _, _, ok := s.restoreFolderView(w, r, ref, *u, rel, from, de, tip); ok {
-		s.render(w, r, http.StatusOK, restoreFolderPage(vm))
+		s.render(w, r, http.StatusOK, vcodigo.RestoreFolderPage(vm))
 	}
 }
 
 // restoreFolderPost confirma la restauración de una carpeta.
-func (s *Server) restoreFolderPost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, rel, from string, de, tip uint64) {
+func (s *Server) restoreFolderPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, rel, from string, de, tip uint64) {
 	ctx := r.Context()
 	vm, plan, lim, ok := s.restoreFolderView(w, r, ref, u, rel, from, de, tip)
 	if !ok {
@@ -187,15 +147,15 @@ func (s *Server) restoreFolderPost(w http.ResponseWriter, r *http.Request, ref P
 	}
 	again := func(status int, msg string) {
 		vm.Alert = msg
-		s.render(w, r, status, restoreFolderPage(vm))
+		s.render(w, r, status, vcodigo.RestoreFolderPage(vm))
 	}
-	f := editForm{Motive: strings.TrimSpace(r.PostFormValue("motivo")), Notes: strings.TrimSpace(toLF(r.PostFormValue("notas")))}
+	f := editForm{Motive: strings.TrimSpace(r.PostFormValue("motivo")), Notes: strings.TrimSpace(vbase.ToLF(r.PostFormValue("notas")))}
 	if f.Motive != "" {
 		vm.Motive = f.Motive
 	}
 	vm.Notes = f.Notes
 	if vm.Blocked {
-		s.render(w, r, http.StatusUnprocessableEntity, restoreFolderPage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vcodigo.RestoreFolderPage(vm))
 		return
 	}
 	// Lo que se confirma es lo que se vio: si la carpeta cambió después, no se escribe.
@@ -238,6 +198,7 @@ func (s *Server) restoreFolderPost(w http.ResponseWriter, r *http.Request, ref P
 	}
 	// Las confirmadas llegan una a una: una ruta que aparezca después no queda confirmada.
 	req.AllowSecrets = r.PostForm["secreto"]
+	req.Replace = r.PostForm["reemplazar"]
 	res, err := s.saveRequest(ctx, ref, u, req, lim, direct)
 	if err != nil {
 		var no *escritura.Refusal
@@ -245,6 +206,9 @@ func (s *Server) restoreFolderPost(w http.ResponseWriter, r *http.Request, ref P
 		switch {
 		case errors.As(err, &no):
 			vm.Problems = no.Problems
+			if no.Code == "likely_clobber" { // lo ya marcado de claves se conserva para el paso siguiente
+				vm.Clobber, vm.Secrets = no.Paths, req.AllowSecrets
+			}
 			if no.Code == "possible_secret" {
 				vm.Secrets = no.Paths
 			}
@@ -263,5 +227,5 @@ func (s *Server) restoreFolderPost(w http.ResponseWriter, r *http.Request, ref P
 	}
 	out := editOutcome{Tx: res.Tx, Pending: res.Pending, Approval: res.Approval, Proposal: res.Proposal, SinCheck: res.CheckSkipped}
 	s.webChangeDone(w, r, ref, u, out, webChange{Action: "code.restore", What: "Restaurar " + rel,
-		Detail: map[string]any{"path": rel, "de": escritura.Point(from, de), "files": len(changes)}, Flash: "edit-entro", Back: parentDir(rel)})
+		Detail: map[string]any{"path": rel, "de": escritura.Point(from, de), "files": len(changes)}, Flash: "edit-entro", Back: vcodigo.ParentDir(rel)})
 }

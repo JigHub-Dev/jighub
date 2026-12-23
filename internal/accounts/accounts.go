@@ -23,6 +23,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/avatar"
 	"jighub/internal/campoerr"
+	"jighub/internal/claves"
 	"jighub/internal/db"
 	"jighub/internal/hechos"
 	"jighub/internal/miembros"
@@ -173,6 +174,8 @@ type Service struct {
 	FreeOrgs int
 	// Sink recibe lo que de la visibilidad de un proyecto también vive en jig (si es público). nil: nadie más lo guarda.
 	Sink VisibilitySink
+	// Secrets mira la historia antes de que un proyecto lo vea más gente. nil: no se mira (sin jig no hay historia).
+	Secrets *claves.Service
 	// OnDoubt avisa a la administración de que una fila quedó en duda (identidad.go). nil: queda solo en la auditoría.
 	OnDoubt func(ctx context.Context, p store.Project, createdMs int64, taken bool)
 	// AgentsPerPerson es cuántos agentes activos propios puede tener cada persona (0: sin tope; ver agentes_tope.go). Los de
@@ -198,6 +201,8 @@ type Service struct {
 	RunnerRevoked func(ctx context.Context, runner uuid.UUID, reason string)
 	// OnAccessAsked se llama tras pedir alguien acceso a un proyecto (accesos_peticiones.go), para avisar. nil: no se avisa.
 	OnAccessAsked func(ctx context.Context, p store.Project, by uuid.UUID)
+	// OnOrgAccessAsked es lo mismo al pedir entrar en una organización (org_peticiones.go).
+	OnOrgAccessAsked func(ctx context.Context, org store.Organization, by uuid.UUID)
 	// OnTeamAnswered se llama tras contestar una petición de entrar a un equipo (equipos_peticiones.go), sea por la web o por la
 	// API, para avisar a quien la hizo. nil: no se avisa.
 	OnTeamAnswered func(ctx context.Context, n TeamAnswer)
@@ -244,7 +249,7 @@ var Reserved = map[string]bool{
 	"legal": true, "reportar": true, "aplicaciones": true,
 	"static": true, "assets": true, "sso": true, "enlace": true, "entrar": true, "registro": true, "recuperar": true, "salir": true, "salud": true,
 	"proyectos": true, "ajustes": true, "api": true, "orgs": true, "oauth": true, "invitacion": true, "admin": true, "mcp": true,
-	"jighub": true, "well-known": true, "agentes": true, "equipos": true, "colecciones": true, "fragmentos": true, "para-empezar": true, "buscar": true, "actividad": true, "insignias": true, "hoy": true, "preguntas": true,
+	"jighub": true, "well-known": true, "agentes": true, "equipos": true, "colecciones": true, "fragmentos": true, "para-empezar": true, "enviado": true, "buscar": true, "actividad": true, "insignias": true, "hoy": true, "preguntas": true,
 	"scim": true, "para-mirar": true, "avisos": true, "issues": true, "propuestas": true, "por-revisar": true, "tableros": true, "nuevo": true, "importar": true,
 	"importaciones": true, "moderacion": true, "migrar": true, "migraciones": true, "traer": true, "hooks": true, "dispositivo": true, "listo": true, "metrics": true, "sitemap": true, "paleta": true,
 	"bienvenida": true, "ayuda": true, "avatar": true, "push": true, "pwa": true,
@@ -430,9 +435,16 @@ func (s *Service) AddMember(ctx context.Context, c Caller, org store.Organizatio
 		if err := s.Quota.Check(ctx, q, org.ID, res, 1); err != nil {
 			return AsQuotaError(err)
 		}
+		asked, err := askedToJoin(ctx, q, org.ID, u.ID)
+		if err != nil {
+			return err
+		}
 		if ask, err := s.mustAccept(ctx, q, c, org.ID, u); err != nil {
 			return err
-		} else if ask { // nombrar dueña así es la misma propuesta: aceptar la invitación es consentir
+		} else if ask && !asked { // nombrar dueña así es la misma propuesta: aceptar la invitación es consentir
+			if err := q.DeleteFormerMember(ctx, store.DeleteFormerMemberParams{OrgID: org.ID, UserID: u.ID}); err != nil {
+				return err
+			}
 			inv, _, err := s.invite(ctx, q, newInvite{org: org.ID, user: u, role: role, by: &c.Actor.ID, unlimited: c.Actor.Admin})
 			if err != nil {
 				return err
@@ -445,6 +457,9 @@ func (s *Service) AddMember(ctx context.Context, c Caller, org store.Organizatio
 			granted = authz.RoleMaintainer
 		}
 		if err := miembros.Poner(ctx, q, store.UpsertOrgMemberParams{OrgID: org.ID, UserID: u.ID, Role: string(granted)}); err != nil {
+			return err
+		}
+		if err := q.DeleteFormerMember(ctx, store.DeleteFormerMemberParams{OrgID: org.ID, UserID: u.ID}); err != nil {
 			return err
 		}
 		if c.Actor.Admin {
@@ -557,6 +572,14 @@ func (s *Service) removeMember(ctx context.Context, c Caller, org store.Organiza
 			}
 		}
 		by := c.Actor.ID
+		// Lo que tenía se guarda si la quita otra persona, para poder devolverlo (reincorporar.go).
+		if !selfLeave && u.Kind == "person" {
+			if err := s.rememberMember(ctx, q, org, userID, old, by); err != nil {
+				return err
+			}
+		} else if err := q.DeleteFormerMember(ctx, store.DeleteFormerMemberParams{OrgID: org.ID, UserID: userID}); err != nil {
+			return err
+		}
 		if cut, err = expel(ctx, q, Cut{User: userID, By: &by, Org: &org.ID, Reason: reason}); err != nil {
 			return err
 		}
@@ -572,6 +595,11 @@ func (s *Service) removeMember(ctx context.Context, c Caller, org store.Organiza
 		}
 		if err := noticeCut(ctx, q, org, u.Handle, selfLeave, old == string(authz.RoleOwner), cut); err != nil {
 			return err
+		}
+		if !selfLeave && !cut.tells(selfLeave, old == string(authz.RoleOwner)) { // si no, ya lo dice el aviso de seguridad
+			if err := tellOrgRemoved(ctx, q, c, org, u, false); err != nil {
+				return err
+			}
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.MemberRemoved, ResourceKind: "user", ResourceID: u.Handle, IP: c.IP,
 			Detail: cut.detail(map[string]any{"rol": old})}.By(c.Actor))
@@ -711,9 +739,17 @@ func (s *Service) AddTeamMember(ctx context.Context, c Caller, org store.Organiz
 	return err
 }
 
-// RemoveTeamMember saca a alguien de un equipo, y con ello deja de mantenerlo.
+// RemoveTeamMember saca a alguien de un equipo, y con ello deja de mantenerlo. Irse es cosa de cada persona (salir_equipo.go).
 func (s *Service) RemoveTeamMember(ctx context.Context, c Caller, org store.Organization, teamID, userID uuid.UUID) error {
-	can, byMaintainer, err := s.teamMembersPermit(ctx, c, org, teamID)
+	leaving := s.leavesTeam(ctx, c, org, userID)
+	var can permit
+	var byMaintainer bool
+	var err error
+	if leaving {
+		can, err = s.leaveTeamPermit(ctx, c, org)
+	} else {
+		can, byMaintainer, err = s.teamMembersPermit(ctx, c, org, teamID)
+	}
 	if err != nil {
 		return err
 	}
@@ -727,7 +763,7 @@ func (s *Service) RemoveTeamMember(ctx context.Context, c Caller, org store.Orga
 		if err != nil {
 			return err
 		}
-		if byMaintainer {
+		if byMaintainer || leaving {
 			if fed, err := providerFills(ctx, q, org.ID, teamID); err != nil {
 				return err
 			} else if fed {
@@ -746,6 +782,11 @@ func (s *Service) RemoveTeamMember(ctx context.Context, c Caller, org store.Orga
 			return err
 		} else if n == 0 {
 			return notFound("Esa persona no estaba en el equipo.")
+		}
+		if userID != c.Actor.ID {
+			if err := tellTeamLeft(ctx, q, c, org, t, userID); err != nil {
+				return err
+			}
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.TeamMemberRemoved, ResourceKind: "team", ResourceID: t.Slug, IP: c.IP,
 			Detail: map[string]any{"usuario_id": userID}}.By(c.Actor))
@@ -865,14 +906,48 @@ var errAboveOrigin = campoerr.Con(invalid("Una copia no puede ser más visible q
 
 // SetVisibility cambia quién puede ver el proyecto. Sus copias nunca quedan por encima de él (docs/DECISIONES.md «Copias y
 // visibilidad»). El orden con jig está en visibilidad.go.
-func (s *Service) SetVisibility(ctx context.Context, c Caller, p store.Project, visibility string) (store.Project, error) {
+//
+// Antes de que lo vea más gente se mira toda su historia: con claves sin resolver no se cambia nada (*claves.Stop) salvo que
+// allow confirme sus rutas.
+func (s *Service) SetVisibility(ctx context.Context, c Caller, p store.Project, visibility string, allow ...string) (store.Project, error) {
 	var hung bool
-	return s.setVisibility(ctx, c, p, visibility, &hung)
+	return s.setVisibility(ctx, c, p, visibility, &hung, &reveal{allow: allow})
+}
+
+// reveal es lo que confirma quien abre un proyecto. nil en setVisibility: no se mira (se cierra, o se devuelve lo que ya era).
+type reveal struct{ allow []string }
+
+// restore devuelve un proyecto a la visibilidad que tenía antes de cerrarlo una suspensión o la moderación.
+func (s *Service) restore(ctx context.Context, c Caller, p store.Project, visibility string) (store.Project, error) {
+	var hung bool
+	return s.setVisibility(ctx, c, p, visibility, &hung, nil)
+}
+
+// reviewReveal mira la historia si `visibility` abre más que la de ahora. looked dice que ya no hace falta volver a mirar.
+func (s *Service) reviewReveal(ctx context.Context, p store.Project, visibility string, r *reveal) (confirmed *claves.Stop, looked bool, err error) {
+	if r == nil || s.Secrets == nil {
+		return nil, true, nil
+	}
+	cur, err := s.q.GetProjectByID(rls.WithOrg(ctx, p.OrgID), p.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	if visibilityRank(visibility) <= visibilityRank(cur.Visibility) {
+		return nil, false, nil
+	}
+	if confirmed, err = s.Secrets.Review(ctx, cur, r.allow); err != nil {
+		var stop *claves.Stop
+		if errors.As(err, &stop) {
+			stop.Public = visibility == authz.VisPublic
+		}
+		return nil, false, err
+	}
+	return confirmed, true, nil
 }
 
 // setVisibility es SetVisibility para quien cierra varios seguidos: con jigHung no se llama a jig para cerrar (ya quedó apuntado
 // en la base y se reintenta solo), y se enciende cuando jig tarda en fallar.
-func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, visibility string, jigHung *bool) (store.Project, error) {
+func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, visibility string, jigHung *bool, r *reveal) (store.Project, error) {
 	if err := s.must(ctx, c, authz.ProjectVisibility, authz.ProjectRes(p), &p.OrgID, "project", p.Slug); err != nil {
 		return p, err
 	}
@@ -880,6 +955,10 @@ func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, 
 		return p, err
 	}
 	if err := CheckInstanceVisibility(ctx, s.q, visibility); err != nil { // antes de abrir el espacio
+		return p, err
+	}
+	confirmed, looked, err := s.reviewReveal(ctx, p, visibility, r)
+	if err != nil {
 		return p, err
 	}
 	if visibility == authz.VisPublic {
@@ -901,7 +980,7 @@ func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, 
 	}
 	var out store.Project
 	var before string // la de ahora, con la fila bloqueada: la de `p` puede ser vieja
-	err := s.tx(ctx, &p.OrgID, func(q *store.Queries) (err error) {
+	err = s.tx(ctx, &p.OrgID, func(q *store.Queries) (err error) {
 		if visibility != authz.VisPrivate { // contra un cambio de las reglas de la organización (reglas.go)
 			if _, err := q.LockOrgForQuota(ctx, p.OrgID); err != nil {
 				return err
@@ -925,6 +1004,9 @@ func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, 
 			return errInDoubt
 		}
 		before = cur.Visibility
+		if !looked && visibilityRank(visibility) > visibilityRank(before) { // cambió entre medias: no se abre sin mirar
+			return conflict("La visibilidad del proyecto cambió mientras tanto. Repite.")
+		}
 		if visibilityRank(visibility) > visibilityRank(before) { // privilegios de los miembros (privilegios.go)
 			if err := CheckMemberVisibility(ctx, q, c.Actor, p.OrgID, visibility); err != nil {
 				return err
@@ -949,8 +1031,10 @@ func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, 
 			}
 			return err
 		}
+		detail := map[string]any{"antes": before, "después": visibility}
+		confirmed.Audit(detail)
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectVisibility, ResourceKind: "project", ResourceID: p.Slug, IP: c.IP,
-			Detail: map[string]any{"antes": before, "después": visibility}}.By(c.Actor))
+			Detail: detail}.By(c.Actor))
 	})
 	if err != nil {
 		return p, err
@@ -978,6 +1062,12 @@ func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, 
 	case before == authz.VisInternal && visibility == authz.VisPrivate:
 		if !*jigHung {
 			*jigHung = s.confirmClosed(ctx, out.JigdProject)
+		}
+	case before == authz.VisPrivate && visibility == authz.VisPrivate && out.CreatedBy == nil:
+		// La fila que dejó la sincronización puede no haber mandado en jig hasta esta línea: se cierra ya, sin esperar al
+		// mantenimiento (ListJigdProjectVisibility).
+		if !*jigHung {
+			*jigHung = s.closeInJig(context.WithoutCancel(ctx), c.Actor.Handle, p.ID, out.JigdProject)
 		}
 	}
 	if out.Visibility != before {

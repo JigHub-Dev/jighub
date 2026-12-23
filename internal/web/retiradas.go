@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -21,6 +20,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const takedownsPath = "/moderacion/retiradas"
@@ -30,41 +30,6 @@ func (s *Server) registerRetiradas(g *http.ServeMux) {
 	g.HandleFunc("POST /moderacion/retiradas/{id}/apelar", s.needUser(s.appealTakedown))
 	g.HandleFunc("POST /moderacion/retiradas/{id}/resolver", s.needUser(s.resolveTakedown))
 	g.HandleFunc("GET /moderacion/mis-reportes", s.needUser(s.myReports))
-}
-
-// TakedownRow es una retirada en pantalla.
-type TakedownRow struct {
-	ID        string
-	What      string
-	Href      string
-	Reason    string
-	At        time.Time
-	State     string
-	Note      string // el motivo de la decisión sobre la apelación
-	Appeal    string
-	Appellant string // solo en la cola
-	CanAppeal bool
-}
-
-// MyTakedownsVM es la lista de lo oculto o retirado de quien mira.
-type MyTakedownsVM struct {
-	Page
-	Rows []TakedownRow
-}
-
-// OwnReportRow es un reporte visto por quien lo puso.
-type OwnReportRow struct {
-	What   string
-	Href   string
-	Reason string
-	State  string
-	At     time.Time
-}
-
-// MyReportsVM es la lista de reportes de quien mira.
-type MyReportsVM struct {
-	Page
-	Rows []OwnReportRow
 }
 
 // takedownReason traduce el motivo guardado. Las acciones de la instalación lo guardan escrito a mano.
@@ -123,7 +88,7 @@ func (s *Server) takedownWhat(t community.Takedown, p community.TakedownPlace) (
 			what = "Un comentario en un fragmento"
 		}
 		if p.Snippet != "" {
-			href = fragmentHref(p.Snippet)
+			href = vbase.FragmentHref(p.Snippet)
 		}
 	case "project":
 		what = "El proyecto " + full
@@ -147,7 +112,7 @@ func (s *Server) takedownWhat(t community.Takedown, p community.TakedownPlace) (
 }
 
 // takedownRows prepara las filas. u es quien mira: de ella depende si puede apelar.
-func (s *Server) takedownRows(ctx context.Context, list []community.Takedown, u store.User) ([]TakedownRow, error) {
+func (s *Server) takedownRows(ctx context.Context, list []community.Takedown, u store.User) ([]vbase.TakedownRow, error) {
 	ids := make([]uuid.UUID, len(list))
 	for i, t := range list {
 		ids[i] = t.ID
@@ -156,10 +121,10 @@ func (s *Server) takedownRows(ctx context.Context, list []community.Takedown, u 
 	if err != nil {
 		return nil, err
 	}
-	out := make([]TakedownRow, len(list))
+	out := make([]vbase.TakedownRow, len(list))
 	for i, t := range list {
 		p := places[t.ID]
-		row := TakedownRow{ID: t.ID.String(), Reason: takedownReason(t.Reason), At: t.CreatedAt, Note: t.OutcomeNote, Appeal: t.Appeal, Appellant: p.Appellant}
+		row := vbase.TakedownRow{ID: t.ID.String(), Reason: takedownReason(t.Reason), At: t.CreatedAt, Note: t.OutcomeNote, Appeal: t.Appeal, Appellant: p.Appellant}
 		row.What, row.Href = s.takedownWhat(t, p)
 		switch {
 		case t.Outcome == "restaurada":
@@ -185,9 +150,9 @@ func (s *Server) takedownRows(ctx context.Context, list []community.Takedown, u 
 }
 
 // appealRows es la cola de apelaciones de lo oculto. Si no se puede leer, el resto de la cola se enseña igual.
-func (s *Server) appealRows(ctx context.Context, u store.User, projectID *uuid.UUID) []TakedownRow {
+func (s *Server) appealRows(ctx context.Context, u store.User, projectID *uuid.UUID) []vbase.TakedownRow {
 	list, err := s.com.PendingAppeals(ctx, u, projectID)
-	var rows []TakedownRow
+	var rows []vbase.TakedownRow
 	if err == nil {
 		rows, err = s.takedownRows(ctx, list, u)
 	}
@@ -199,7 +164,7 @@ func (s *Server) appealRows(ctx context.Context, u store.User, projectID *uuid.U
 
 func (s *Server) myTakedowns(w http.ResponseWriter, r *http.Request, u store.User) {
 	ctx := r.Context()
-	vm := MyTakedownsVM{Page: s.liteUser(w, r, &u, "", "Lo oculto o retirado", Crumb{Label: "Lo oculto o retirado"})}
+	vm := vbase.MyTakedownsVM{Page: s.liteUser(w, r, &u, "", "Lo oculto o retirado", vbase.Crumb{Label: "Lo oculto o retirado"})}
 	list, err := s.com.TakedownsOf(ctx, u)
 	if err == nil {
 		vm.Rows, err = s.takedownRows(ctx, list, u)
@@ -208,18 +173,18 @@ func (s *Server) myTakedowns(w http.ResponseWriter, r *http.Request, u store.Use
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo oculto o retirado", err.Error())
 		return
 	}
-	s.render(w, r, http.StatusOK, takedownsPage(vm))
+	s.render(w, r, http.StatusOK, vbase.TakedownsPage(vm))
 }
 
 func (s *Server) myReports(w http.ResponseWriter, r *http.Request, u store.User) {
-	vm := MyReportsVM{Page: s.liteUser(w, r, &u, "", "Mis reportes", Crumb{Label: "Mis reportes"})}
+	vm := vbase.MyReportsVM{Page: s.liteUser(w, r, &u, "", "Mis reportes", vbase.Crumb{Label: "Mis reportes"})}
 	list, err := s.com.ReportsOf(r.Context(), u.ID)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus reportes", err.Error())
 		return
 	}
 	for _, x := range list {
-		row := OwnReportRow{What: ownReportWhat(x.Kind), Href: x.Href, Reason: community.ReasonLabel(x.Reason), At: x.CreatedAt, State: "Sin revisar todavía"}
+		row := vbase.OwnReportRow{What: ownReportWhat(x.Kind), Href: x.Href, Reason: community.ReasonLabel(x.Reason), At: x.CreatedAt, State: "Sin revisar todavía"}
 		switch x.State {
 		case "resuelto":
 			row.State = "Revisado: se actuó"
@@ -228,7 +193,7 @@ func (s *Server) myReports(w http.ResponseWriter, r *http.Request, u store.User)
 		}
 		vm.Rows = append(vm.Rows, row)
 	}
-	s.render(w, r, http.StatusOK, myReportsPage(vm))
+	s.render(w, r, http.StatusOK, vbase.MyReportsPage(vm))
 }
 
 // ownReportWhat nombra la clase de lo reportado. No se usa la etiqueta guardada: puede llevar el título de algo ya oculto.
@@ -401,7 +366,7 @@ func (s *Server) restoreTakedown(r *http.Request, t community.Takedown, u store.
 	if err != nil {
 		return err
 	}
-	proj := ProjectRef{Org: org, Project: p}
+	proj := vbase.ProjectRef{Org: org, Project: p}
 	switch t.Kind {
 	case "help-offer":
 		_, err = s.com.SetHelpOfferHidden(ctx, p, ref, u.ID, false)
@@ -429,7 +394,7 @@ func (s *Server) restoreTakedown(r *http.Request, t community.Takedown, u store.
 	return s.restoreDiscussion(r, proj, t, u)
 }
 
-func (s *Server) restoreDiscussion(r *http.Request, ref ProjectRef, t community.Takedown, u store.User) error {
+func (s *Server) restoreDiscussion(r *http.Request, ref vbase.ProjectRef, t community.Takedown, u store.User) error {
 	ctx := r.Context()
 	places, err := s.com.TakedownPlaces(ctx, []uuid.UUID{t.ID})
 	if err != nil {

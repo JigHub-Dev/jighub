@@ -1,0 +1,71 @@
+package vadmin
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ AdminBackupsPage(vm AdminBackupsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina admin">
+			@vbase.AdminHeader("respaldos", "Respaldos", "El último respaldo de esta instalación y cómo salió.")
+			if !vm.Known {
+				<p>Esta instalación no informa de sus respaldos (<code>JIGHUB_BACKUP_STATUS_DIR</code>).</p>
+			} else {
+				for _, n := range vm.Notes {
+					<p><b>{ n }</b></p>
+				}
+				if vm.Last.IsZero() {
+					<p>No consta ningún respaldo completo.</p>
+				}
+				<dl class="datos">
+					if !vm.Last.IsZero() {
+						<div><dt>Último respaldo completo</dt><dd>{ vbase.FechaHora(vm.Last) }</dd></div>
+						<div>
+							<dt>Ocupa</dt>
+							<dd>
+								if vm.Size != "" {
+									{ vm.Size }
+								} else {
+									Sin dato
+								}
+							</dd>
+						</div>
+						<div>
+							<dt>Comprobado</dt>
+							<dd>
+								if vm.Checked {
+									Sí: sus archivos coinciden con sus sumas
+								} else {
+									Sin dato
+								}
+							</dd>
+						</div>
+					}
+					if !vm.RestoreOK.IsZero() {
+						<div><dt>Última restauración de prueba buena</dt><dd>{ vbase.FechaHora(vm.RestoreOK) }</dd></div>
+					}
+					if !vm.VerifiedAt.IsZero() {
+						<div>
+							<dt>Última verificación</dt>
+							<dd>
+								if vm.VerifiedOK {
+									{ vbase.FechaHora(vm.VerifiedAt) }: salió bien
+								} else {
+									{ vbase.FechaHora(vm.VerifiedAt) }: no salió bien ({ vm.VerifyReason })
+								}
+							</dd>
+						</div>
+					}
+				</dl>
+				if vm.CanAsk {
+					<form method="post" action="/admin/respaldos">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Pedir uno ahora", Type: "submit"})
+					</form>
+				} else if vm.NoAsk {
+					<p class="mut">Aquí no se puede pedir un respaldo desde la web: se hacen a su horario.</p>
+				}
+			}
+		</div>
+	}
+}

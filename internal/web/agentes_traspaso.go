@@ -16,9 +16,9 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
-
-const incomingAgentsPath = "/ajustes/traspasos-agentes"
 
 func init() {
 	for k, v := range map[string]string{
@@ -27,12 +27,12 @@ func init() {
 		audit.AgentTransferRejected:  "Rechazó responder por un agente",
 		audit.AgentTransferred:       "Pasó a responder por un agente",
 	} {
-		auditLabels[k] = v
+		vbase.AuditLabels[k] = v
 	}
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("POST /ajustes/agentes/{handle}/traspaso", s.acct(s.agentTransferAsk))
-		g.HandleFunc("POST "+incomingAgentsPath+"/{id}/aceptar", s.acct(s.fresh(s.agentTransferAccept)))
-		g.HandleFunc("POST "+incomingAgentsPath+"/{id}/rechazar", s.acct(s.agentTransferReject))
+		g.HandleFunc("POST "+vrevision.IncomingAgentsPath+"/{id}/aceptar", s.acct(s.fresh(s.agentTransferAccept)))
+		g.HandleFunc("POST "+vrevision.IncomingAgentsPath+"/{id}/rechazar", s.acct(s.agentTransferReject))
 	})
 }
 
@@ -87,7 +87,7 @@ func (s *Server) agentTransferReject(w http.ResponseWriter, r *http.Request, u s
 }
 
 // agentTransferState llena lo que la página del agente dice del traspaso.
-func (s *Server) agentTransferState(ctx context.Context, u store.User, vm *AgentVM) {
+func (s *Server) agentTransferState(ctx context.Context, u store.User, vm *vbase.AgentVM) {
 	a := vm.Agent
 	if a.DisabledAt.Valid || a.ResponsibleUserID == nil || *a.ResponsibleUserID != u.ID {
 		return

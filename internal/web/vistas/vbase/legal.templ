@@ -1,0 +1,29 @@
+package vbase
+
+// termsNote va junto a todo botón que puede crear una cuenta: crearla es aceptar, y la versión queda registrada.
+templ TermsNote(version string) {
+	if version != "" {
+		<p class="mut legal-nota">
+			Al crear una cuenta aceptas las <a href="/legal/condiciones">condiciones de uso</a> y la <a href="/legal/privacidad">política de privacidad</a> (versión { version }).
+		</p>
+	}
+}
+
+// legalLinks es el pie de las pantallas de entrada: solo lo que hay.
+templ LegalLinks(version string, abuse bool) {
+	if version != "" || abuse {
+		<p class="mut acceso-pie">
+			if version != "" {
+				<a href="/legal/condiciones">Condiciones</a>
+				<span aria-hidden="true">·</span>
+				<a href="/legal/privacidad">Privacidad</a>
+			}
+			if version != "" && abuse {
+				<span aria-hidden="true">·</span>
+			}
+			if abuse {
+				<a href="/legal/abuso">Denunciar un abuso</a>
+			}
+		</p>
+	}
+}

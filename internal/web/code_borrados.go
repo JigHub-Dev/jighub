@@ -16,6 +16,8 @@ import (
 	"jighub/internal/claves"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 const (
@@ -24,28 +26,7 @@ const (
 	deletedMovedBudget = 2 * time.Second
 )
 
-// DeletedVM es la página de archivos borrados de una carpeta.
-type DeletedVM struct {
-	// Find es lo que se busca en las rutas (?q=).
-	Find string
-	Page
-	L     codeLinks
-	Path  string
-	Rows  []autoria.DeletedFile
-	Older string // dirección de la página siguiente
-	// CanRestore: quien mira puede dejar el archivo como estaba (code_restaurar.go).
-	CanRestore bool
-	Pending    bool
-}
-
-func deletedHref(base, rel string) string {
-	if rel == "" {
-		return base + "/borrados"
-	}
-	return base + "/borrados/" + escPath(rel)
-}
-
-func (s *Server) codeDeleted(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) codeDeleted(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	rel, err := cleanPath(r.PathValue("path"))
 	if err != nil {
 		s.notFound(w, r)
@@ -71,16 +52,16 @@ func (s *Server) codeDeleted(w http.ResponseWriter, r *http.Request, ref Project
 	}
 	upTo := pg.Status.Tip
 	p := ref.Project
-	vm := DeletedVM{Page: pg, L: codeLinks{Base: ref.Base(), Tx: upTo, AtTip: true}, Path: rel, Find: find}
+	vm := vcodigo.DeletedVM{Page: pg, L: vbase.CodeLinks{Base: ref.Base(), Tx: upTo, AtTip: true}, Path: rel, Find: find}
 	vm.Title = "Archivos borrados · " + p.Name
 	if rel != "" {
 		vm.Title = "Borrados de " + rel + " · " + p.Name
 		vm.Crumbs = append(vm.Crumbs, s.pathCrumbs(vm.L, rel, true)...)
 	}
-	vm.Crumbs = append(vm.Crumbs, Crumb{Label: "borrados"})
+	vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: "borrados"})
 	if !s.ensurePaths(ctx, p, upTo) {
 		vm.Pending = true
-		s.render(w, r, http.StatusOK, deletedPageView(vm))
+		s.render(w, r, http.StatusOK, vcodigo.DeletedPageView(vm))
 		return
 	}
 	files, more, err := autoria.DeletedFiles(ctx, s.pool, p.ID, rel, vm.Find, int64(upTo), skip, deletedPageSize)
@@ -100,11 +81,11 @@ func (s *Server) codeDeleted(w http.ResponseWriter, r *http.Request, ref Project
 	}
 	vm.Rows = files
 	if more && skip+len(files) <= autoria.MaxDeletedSkip {
-		vm.Older = deletedHref(ref.Base(), rel) + "?desde=" + strconv.Itoa(skip+len(files))
+		vm.Older = vcodigo.DeletedHref(ref.Base(), rel) + "?desde=" + strconv.Itoa(skip+len(files))
 		if vm.Find != "" {
-			vm.Older += "&q=" + escQuery(vm.Find)
+			vm.Older += "&q=" + vcodigo.EscQuery(vm.Find)
 		}
 	}
-	vm.CanRestore = u != nil && !p.ArchivedAt.Valid && !codeClosed(ctx) && s.can(ctx, u, authz.ProjectPropose, ref)
-	s.render(w, r, http.StatusOK, deletedPageView(vm))
+	vm.CanRestore = u != nil && !p.ArchivedAt.Valid && !vbase.CodeClosed(ctx) && s.can(ctx, u, authz.ProjectPropose, ref)
+	s.render(w, r, http.StatusOK, vcodigo.DeletedPageView(vm))
 }

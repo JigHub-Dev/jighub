@@ -1,0 +1,38 @@
+package vcodigo
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// movieron concuerda el verbo con los cambios que movieron código.
+func movieron(txs []uint64) string {
+	if len(txs) == 1 {
+		return "movió"
+	}
+	return "movieron"
+}
+
+templ movidasNote(vm vbase.FileVM) {
+	if vm.Movidas.Note != "" {
+		<p class="aviso-autoria" role="note">
+			@ui.Icon("info")
+			{ vm.Movidas.Note }
+		</p>
+	}
+	if len(vm.Movidas.Txs) > 0 {
+		<p class="aviso-autoria" role="note">
+			@ui.Icon("info")
+			<span>
+				{ txList(vm.Movidas.Txs) + " " + movieron(vm.Movidas.Txs) } código: las líneas con «↷» siguen a nombre de quien las escribió.
+				<a href={ templ.SafeURL(vm.MovidasHref(true)) }>Ver sin seguirlas</a>
+			</span>
+		</p>
+	}
+	if vm.Movidas.Off && vm.BState == vbase.BlameReady {
+		<p class="aviso-autoria" role="note">
+			@ui.Icon("info")
+			<span>Sin seguir el código movido: cada línea es de quien la puso aquí. <a href={ templ.SafeURL(vm.MovidasHref(false)) }>Seguirlo</a></span>
+		</p>
+	}
+}

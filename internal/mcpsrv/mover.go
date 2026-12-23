@@ -22,6 +22,8 @@ type moveFilesInput struct {
 	Motive          string `json:"motive,omitempty" jsonschema:"por qué, en una línea"`
 	DryRun          bool   `json:"dry_run,omitempty" jsonschema:"solo decir qué cambiaría, sin escribir"`
 	AllowMassDelete bool   `json:"allow_mass_delete,omitempty" jsonschema:"confirma un borrado que jig frenó por grande (mass_delete)"`
+	// Replace: ver write_files.
+	Replace []string `json:"replace,omitempty" jsonschema:"rutas donde confirmas reemplazar casi todo lo que había (likely_clobber)"`
 }
 
 func registerMove(srv *mcp.Server, s *session) {
@@ -61,6 +63,9 @@ func (s *session) moveFiles(ctx context.Context, in moveFilesInput) (string, err
 	}
 	if in.AllowMassDelete {
 		body["allow_mass_delete"] = true
+	}
+	if len(in.Replace) > 0 {
+		body["replace"] = in.Replace
 	}
 	var out struct {
 		BaseTx   uint64 `json:"base_tx"`

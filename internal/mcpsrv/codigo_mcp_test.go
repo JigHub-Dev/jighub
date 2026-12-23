@@ -191,3 +191,24 @@ func TestReadFileConPropuesta(t *testing.T) {
 		t.Fatal("proposal con ref debería fallar")
 	}
 }
+
+func TestWriteFilesAplicaUnParche(t *testing.T) {
+	var seen string
+	ctx, s := codeSession(http.StatusOK, `{"dry_run":true,"base_tx":7,"via":"land","preview":[{"path":"a.go","op":"modify","added":1,"removed":1,"diff":"@@ -1 +1 @@\n-uno\n+dos\n"}],"zones":["infra"]}`, &seen)
+	got, err := s.writeFiles(ctx, writeFilesInput{Project: "a/b", Motive: "m", Patch: "P", DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"no se escribió nada", "base=7", "a.go (+1 -1)", "+dos", "infra"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("falta %q en %q", want, got)
+		}
+	}
+	if want := `POST /api/v1/projects/a/b/commits {"base_tx":0,"dry_run":true,"motive":"m","patch":"P"}`; seen != want {
+		t.Errorf("pidió %q", seen)
+	}
+	content := ""
+	if _, err := s.writeFiles(ctx, writeFilesInput{Project: "a/b", Motive: "m", Patch: "P", Files: []writeFileIn{{Path: "x", Content: &content}}}); err == nil {
+		t.Error("patch y files a la vez")
+	}
+}

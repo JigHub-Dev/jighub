@@ -1,0 +1,85 @@
+package vbase
+
+import (
+	"strconv"
+
+	"jighub/internal/community"
+	"jighub/internal/web/ui"
+)
+
+templ areaOwner(o community.AreaOwner) {
+	if o.Profile {
+		<a href={ templ.SafeURL("/" + o.User) }>{ "@" + o.User }</a>
+	} else {
+		<span>{ "@" + o.User }</span>
+	}
+}
+
+templ AreasPageView(vm AreasVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>A quién preguntar</h1>
+					<p>Quién mantiene cada parte, según <code>CODEOWNERS</code>. De las reglas que alcanzan un archivo, manda la de más abajo; en la cabecera de cada archivo sale la suya.</p>
+					@ScreenHelp("pulso")
+				</div>
+			</header>
+			if vm.Data.Unread != "" {
+				@ui.Flash("aviso", "CODEOWNERS no se leyó entero ("+vm.Data.Unread+"), así que no se dice de quién es cada parte.")
+			} else if len(vm.Data.Areas) == 0 {
+				@ui.EmptyState("Este proyecto no reparte sus partes", "Con un archivo CODEOWNERS en la raíz se dice quién responde por cada carpeta. Mientras, pregunta en las discusiones.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ir a la comunidad", Href: vm.Ref.Base() + "/comunidad"}))
+			} else {
+				<section class="seccion" aria-labelledby="am-p">
+					<h2 id="am-p">Por partes <span class="mut">{ strconv.Itoa(len(vm.Data.Areas)) }</span></h2>
+					<ul class="filas" role="list">
+						for _, a := range vm.Data.Areas {
+							<li class="fila">
+								<div class="fila-id">
+									@ui.Icon("folder")
+									<div>
+										<b><code>{ a.Pattern }</code></b>
+										<small>
+											if len(a.Owners) == 0 {
+												Sin responsable
+											} else {
+												for _, o := range a.Owners {
+													@areaOwner(o)
+													{ " " }
+												}
+											}
+										</small>
+									</div>
+								</div>
+							</li>
+						}
+					</ul>
+					if vm.Data.Truncated {
+						<p class="mut">Hay más reglas; el resto está en el archivo CODEOWNERS.</p>
+					}
+				</section>
+			}
+			if len(vm.Data.Maintainers) > 0 {
+				<section class="seccion" aria-labelledby="am-m">
+					<h2 id="am-m">Mantienen el proyecto <span class="mut">{ strconv.Itoa(len(vm.Data.Maintainers)) }</span></h2>
+					<p class="mut">Esta lista solo la ve quien tiene permiso en el proyecto.</p>
+					<ul class="filas" role="list">
+						for _, m := range vm.Data.Maintainers {
+							<li class="fila">
+								<div class="fila-id">
+									@ui.AvatarCuenta(m.Handle, false)
+									<div>
+										<b>
+											@areaOwner(community.AreaOwner{User: m.Handle, Profile: m.Profile})
+										</b>
+										<small>{ m.DisplayName }</small>
+									</div>
+								</div>
+							</li>
+						}
+					</ul>
+				</section>
+			}
+		</div>
+	}
+}

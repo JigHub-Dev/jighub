@@ -1,0 +1,57 @@
+package vbase
+
+import "jighub/internal/web/ui"
+
+templ AskingPageView(vm AskingVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Proyectos que piden ayuda</h1>
+					<p>Quien los mantiene marcó que busca ayuda: ofrécete y di en qué quieres ayudar.</p>
+					<p><a href="/para-empezar">Ver las issues para empezar</a></p>
+				</div>
+			</header>
+			if vm.Logged {
+				<p>
+					if vm.Everywhere {
+						Salen también los internos y privados que puedes leer.
+						<a href="/para-empezar/proyectos">Ver solo lo público</a>
+					} else {
+						<a href="/para-empezar/proyectos?donde=todo">Ver también los internos y privados que puedes leer</a>
+					}
+				</p>
+			}
+			if len(vm.Rows) == 0 {
+				@ui.EmptyState("Ningún proyecto pide ayuda ahora", "Aparecen aquí cuando quien los mantiene lo marca en la página de ofrecimientos.", nil)
+			} else {
+				<ul class="filas trabajo" role="list">
+					for _, p := range vm.Rows {
+						<li class="fila">
+							<div class="fila-id">
+								<div>
+									<a class="disc-titulo" href={ templ.SafeURL("/" + p.OrgSlug + "/" + p.Slug) }>{ askingName(p) }</a>
+									if p.Description != "" {
+										<p>{ p.Description }</p>
+									}
+									<small class="datos-linea">
+										<span>{ CountLabel(p.Tasks, "tarea para empezar libre", "tareas para empezar libres") }</span>
+										<span>
+											<a href={ templ.SafeURL("/" + p.OrgSlug + "/" + p.Slug + "/ofrecimientos") }>
+												if p.Offered {
+													Ya te ofreciste
+												} else {
+													Ofrecerme
+												}
+											</a>
+										</span>
+									</small>
+								</div>
+							</div>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}

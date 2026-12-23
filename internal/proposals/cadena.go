@@ -412,5 +412,15 @@ func (s *Service) tellAbove(ctx context.Context, p store.Project, number int, by
 // Unstack quita de la cadena una abierta cuya de abajo se cerró sin entrar (o entró y se revirtió): sus cambios pasan a ir sobre
 // el tronco, en una versión nueva, si entran limpios. Con la de abajo abierta no se puede: sería colarse.
 func (s *Service) Unstack(ctx context.Context, p store.Project, u store.User, number, version int) (Proposal, error) {
+	// La cadena la puso quien propuso: como con las dependencias, lo que puso una persona no lo quita un agente.
+	if agentID(ctx, u) != uuid.Nil {
+		pr, err := s.Get(ctx, p, number)
+		if err != nil {
+			return Proposal{}, err
+		}
+		if pr.Author.Kind != "agent" {
+			return Proposal{}, forbid("#%d la propuso una persona: quitarla de la cadena le toca a una persona. Pídeselo. No se cambió nada.", number)
+		}
+	}
 	return s.rebase(ctx, p, u, number, version, rebaseOpts{unstack: true})
 }

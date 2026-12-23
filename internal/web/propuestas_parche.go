@@ -8,6 +8,7 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Descargar una propuesta: su dirección acabada en .diff (solo el diff) o en .patch (además, la cabecera para `git am`). Las ve
@@ -19,7 +20,7 @@ func parcheDe(last string) (n, ext string, ok bool) {
 	return n, ext, ok && (ext == "patch" || ext == "diff")
 }
 
-func (s *Server) propPatch(w http.ResponseWriter, r *http.Request, ref ProjectRef, ext string) {
+func (s *Server) propPatch(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, ext string) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
 		return
@@ -53,7 +54,7 @@ func (s *Server) propPatch(w http.ResponseWriter, r *http.Request, ref ProjectRe
 }
 
 // propSummaryOrPatch es la dirección de una propuesta: su página o, con extensión, el archivo que se descarga.
-func (s *Server) propSummaryOrPatch(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) propSummaryOrPatch(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if n, ext, ok := parcheDe(r.PathValue("n")); ok {
 		r.SetPathValue("n", n)
 		s.propPatch(w, r, ref, ext)

@@ -25,7 +25,7 @@ var securityActions = []string{
 	audit.TokenRotated, audit.OAuthGrantCreated, audit.AccountEmailChangeRequested, audit.AccountEmailChanged, audit.LoginEmailRecovery,
 	audit.DeviceApproved, audit.DeviceReuse, audit.AccessCut, audit.InstanceAdminGranted, audit.UserDisabled, audit.ProjectTransferNotice,
 	audit.SSOTokenRequired, audit.AccountRenamed, audit.OrgWebhookNotice, audit.OrgWebhookReview, audit.ScimMarkNotice,
-	audit.RecoveryLinkCreated,
+	audit.RecoveryLinkCreated, audit.CredentialRevokedByHolder, audit.CredentialExposed,
 }
 
 // Quién cambió la dirección, cuando no fue la propia persona desde sus ajustes (detalle «origen» de la auditoría).
@@ -45,6 +45,10 @@ func SecurityText(action, resourceID, ip string, detail map[string]any) (title, 
 	text := func(k string) string { s, _ := detail[k].(string); return s }
 	var what []string
 	switch action {
+	case audit.CredentialRevokedByHolder:
+		return heldRevokedText(ip, detail) // credenciales_filtradas.go
+	case audit.CredentialExposed:
+		return exposedText(detail)
 	case audit.LoginNewDevice:
 		title, href = "Acceso a tu cuenta desde un dispositivo nuevo", "/ajustes/sesiones"
 		what = append(what, "Dispositivo: "+text("dispositivo")+".")
@@ -221,6 +225,10 @@ func accessCutText(detail map[string]any) (title, body, href string) {
 	}
 	what := []string{"Organización: " + org + ". Ya no tienes en ella rol, equipo ni credencial; lo público lo sigues viendo como cualquiera. " +
 		"Lo que tienes en otras organizaciones sigue como estaba."}
+	if ext, _ := detail["externo"].(bool); ext {
+		title = "Ahora eres colaborador externo de una organización"
+		what = []string{"Organización: " + org + ". Ya no eres miembro: conservas el acceso que tenías a sus proyectos, pero se cortaron tus credenciales de ella."}
+	}
 	for _, l := range []struct{ key, label string }{{"tokens_revocados", "Tokens revocados"}, {"tokens_recortados", "Tokens que siguen sin sus proyectos"}} {
 		list, _ := detail[l.key].([]any)
 		var names []string

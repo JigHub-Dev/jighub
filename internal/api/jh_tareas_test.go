@@ -250,22 +250,35 @@ func TestJhTareaBorrar(t *testing.T) {
 	todo := []authz.Action{authz.ProjectRead, authz.ProjectSettings, authz.UserRead}
 
 	bot := jhDe(t, base, f.token(t, f.bot, f.ana, todo...))
-	if code, out := bot("tarea", "borrar", "acme/cerrado", id); code != 4 {
+	if code, out := bot("tarea", "borrar", "acme/cerrado", id, "--confirmar"); code != 4 {
 		t.Errorf("un agente: %d %s", code, out)
 	}
 	soloLee := jhDe(t, base, f.token(t, f.ana, f.ana, authz.ProjectRead, authz.UserRead))
-	if code, out := soloLee("tarea", "borrar", "acme/cerrado", id); code != 4 {
+	if code, out := soloLee("tarea", "borrar", "acme/cerrado", id, "--confirmar"); code != 4 {
 		t.Errorf("sin project.settings: %d %s", code, out)
 	}
 	ajeno := jhDe(t, base, f.token(t, f.beto, f.beto, todo...))
-	if code, out := ajeno("tarea", "borrar", "acme/cerrado", id); code != 5 {
+	if code, out := ajeno("tarea", "borrar", "acme/cerrado", id, "--confirmar"); code != 5 {
 		t.Errorf("sin acceso: %d %s", code, out)
 	}
 	if _, err := runs.Get(context.Background(), f.priv, run.ID); err != nil {
 		t.Fatalf("ninguno de esos la borra: %v", err)
 	}
 	ana := jhDe(t, base, f.token(t, f.ana, f.ana, todo...))
-	if code, out := ana("tarea", "borrar", "acme/cerrado", id); code != 0 || !strings.Contains(out, "Borrada.") {
+	// Quien administra los dos proyectos tampoco la borra a través del que no es el suyo.
+	if err := f.q.SetProjectUserRole(context.Background(), store.SetProjectUserRoleParams{OrgID: f.org.ID, ProjectID: f.pub.ID, UserID: &f.ana.ID, Role: "maintainer"}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := ana("tarea", "borrar", "acme/abierto", id, "--confirmar"); code != 5 {
+		t.Errorf("de otro proyecto: %d %s", code, out)
+	}
+	if code, out := ana("tarea", "borrar", "acme/cerrado", id); code == 0 || !strings.Contains(out, "--confirmar") {
+		t.Errorf("sin confirmar: %d %s", code, out)
+	}
+	if _, err := runs.Get(context.Background(), f.priv, run.ID); err != nil {
+		t.Fatalf("sin confirmar o por otro proyecto no se borra: %v", err)
+	}
+	if code, out := ana("tarea", "borrar", "acme/cerrado", id, "--confirmar"); code != 0 || !strings.Contains(out, "Borrada.") {
 		t.Fatalf("la dueña: %d %s", code, out)
 	}
 	if code, out := ana("tarea", "ver", "acme/cerrado", id); code != 5 {

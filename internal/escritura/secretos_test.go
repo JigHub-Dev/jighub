@@ -7,7 +7,7 @@ import (
 )
 
 func TestProposalSecrets(t *testing.T) {
-	const key = "AKIA" + "IOSFODNN7EXAMPLE"
+	const key = "AKIA" + "Q7RXM2PL9KD4WZTN"
 	w := func(p, c string) Change { return Change{Path: p, Content: []byte(c)} }
 
 	no := ProposalSecrets([]Change{w("a.go", "x\nclave = "+key+"\n"), w("secrets.json", "{}"), {Path: "id_rsa", Delete: true}, w(".env", "A=1")}, "", nil)
@@ -30,5 +30,23 @@ func TestProposalSecrets(t *testing.T) {
 	gone := "--- a/a.go\n+++ b/a.go\n@@ -1,2 +1,2 @@\n " + key + "\n-" + key + "\n+limpio\n"
 	if no := ProposalSecrets(nil, gone, nil); no != nil {
 		t.Fatalf("solo quita: %+v", no)
+	}
+}
+
+// El freno reconoce lo mismo que la revisión de claves (internal/secretos).
+func TestElFrenoReconoceLoQueElEscaner(t *testing.T) {
+	token := "glp" + "at-" + "a1B2c3D4e5F6g7H8i9J0k1L2"
+	if ProposalSecrets([]Change{{Path: "a.go", Content: []byte("t = " + token)}}, "", nil) == nil {
+		t.Error("un token de GitLab entró sin confirmar")
+	}
+	head := "-----BEGIN RSA " + "PRIVATE KEY-----"
+	if no := ProposalSecrets([]Change{{Path: "a.go", Content: []byte(`h := "` + head + `"`)}}, "", nil); no != nil {
+		t.Errorf("la cabecera sola: %+v", no)
+	}
+	// La cabecera está en el contexto del parche y lo que se añade es el cuerpo.
+	patch := "--- a/llave.yaml\n+++ b/llave.yaml\n@@ -1,3 +1,3 @@\n nombre: x\n " + head + "\n-viejo\n+" + strings.Repeat("Cd2/", 16) + "\n"
+	no := ProposalSecrets(nil, patch, nil)
+	if no == nil || !strings.Contains(no.Msg, "llave.yaml, línea 2") {
+		t.Errorf("cuerpo añadido: %+v", no)
 	}
 }

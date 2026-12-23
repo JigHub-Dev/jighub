@@ -35,6 +35,7 @@ var cortables = map[string]bool{
 	ProjectOrgsArgs{}.Kind():         true,
 	FreezeSyncArgs{}.Kind():          true,
 	MeterUsageArgs{}.Kind():          true,
+	PurgeIdempotencyArgs{}.Kind():    true,
 	ExpireCIArgs{}.Kind():            true,
 	RetireAccessArgs{}.Kind():        true,
 	MarkerWatchArgs{}.Kind():         true,

@@ -11,11 +11,12 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // issueBulkMove mueve los marcados a otro proyecto de la organización. En el de origen project.land lo comprobó s.writer; el
 // destino, aquí, como en la transferencia de uno (issues_entre_proyectos.go). Los que no se puedan mover vuelven marcados.
-func (s *Server) issueBulkMove(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, nums []int, back string) {
+func (s *Server) issueBulkMove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, nums []int, back string) {
 	ctx := r.Context()
 	refuse := func(code string) {
 		s.setFlash(w, code)
@@ -30,7 +31,7 @@ func (s *Server) issueBulkMove(w http.ResponseWriter, r *http.Request, ref Proje
 		refuse("lote-mover-destino") // un proyecto que no se puede leer es como uno que no existe
 		return
 	}
-	destRef := ProjectRef{Org: ref.Org, Project: dest}
+	destRef := vbase.ProjectRef{Org: ref.Org, Project: dest}
 	if !s.can(ctx, &u, authz.ProjectLand, destRef) {
 		refuse("issue-transfer-permiso")
 		return
@@ -57,14 +58,6 @@ func (s *Server) issueBulkMove(w http.ResponseWriter, r *http.Request, ref Proje
 
 // bulkMaxMove es cuántos se mueven de una vez: cada uno es una transferencia entera.
 const bulkMaxMove = 100
-
-// bulkTargetLabel avisa en la propia opción de que lo que se mueva allí se verá en público.
-func bulkTargetLabel(t TransferTarget) string {
-	if t.Visibility == "public" {
-		return t.Slug + " (público)"
-	}
-	return t.Slug
-}
 
 // Resultado del lote «Padre…» y «Bloqueado por…» de la lista de issues (docs/ISSUES.md, «Lote de relaciones»).
 //
@@ -233,20 +226,6 @@ func bulkBack(back string, r bulkReport) string {
 	return u.String()
 }
 
-// BulkRejection es un issue que el lote no pudo tocar y por qué.
-type BulkRejection struct {
-	Number int
-	Why    string
-}
-
-// BulkReportVM es el resultado del último lote de relaciones, listo para pintar.
-type BulkReportVM struct {
-	Action   string // «Padre #7» o «Bloqueado por #7»
-	Applied  []int
-	Same     []int
-	Rejected []BulkRejection
-}
-
 const bulkMaxItems = 200 // lo que una persona puede marcar en una página es mucho menos; esto solo acota una dirección inventada
 
 func parseNumList(v string) []int {
@@ -261,7 +240,7 @@ func parseNumList(v string) []int {
 
 // parseBulkReport lee el resultado de la dirección. Todo se valida: los motivos salen de bulkReasons y lo demás son números, así que
 // una dirección escrita a mano no puede poner texto en la página.
-func parseBulkReport(q url.Values) (*BulkReportVM, map[int]bool) {
+func parseBulkReport(q url.Values) (*vbase.BulkReportVM, map[int]bool) {
 	marked := map[int]bool{}
 	for _, n := range parseNumList(q.Get("marcados")) {
 		marked[n] = true
@@ -279,7 +258,7 @@ func parseBulkReport(q url.Values) (*BulkReportVM, map[int]bool) {
 	if err != nil || target <= 0 {
 		return nil, marked
 	}
-	rep := &BulkReportVM{Action: label + " #" + strconv.Itoa(target), Applied: parseNumList(q.Get("ok")), Same: parseNumList(q.Get("igual"))}
+	rep := &vbase.BulkReportVM{Action: label + " #" + strconv.Itoa(target), Applied: parseNumList(q.Get("ok")), Same: parseNumList(q.Get("igual"))}
 	for _, f := range strings.Split(q.Get("no"), ",") {
 		numText, code, found := strings.Cut(f, ":")
 		n, err := strconv.Atoi(numText)
@@ -290,40 +269,10 @@ func parseBulkReport(q url.Values) (*BulkReportVM, map[int]bool) {
 		if !known {
 			why = bulkReasons["otro"]
 		}
-		rep.Rejected = append(rep.Rejected, BulkRejection{Number: n, Why: why})
+		rep.Rejected = append(rep.Rejected, vbase.BulkRejection{Number: n, Why: why})
 	}
 	if len(rep.Applied)+len(rep.Same)+len(rep.Rejected) == 0 {
 		return nil, marked
 	}
 	return rep, marked
-}
-
-// bulkSummary es el título del resultado: cuántos se aplicaron y cuántos se rechazaron.
-func bulkSummary(r *BulkReportVM) string {
-	parts := []string{}
-	if n := len(r.Applied); n > 0 {
-		parts = append(parts, plural(n, "issue aplicado", "issues aplicados"))
-	}
-	if n := len(r.Same); n > 0 {
-		parts = append(parts, plural(n, "ya estaba así", "ya estaban así"))
-	}
-	if n := len(r.Rejected); n > 0 {
-		parts = append(parts, plural(n, "rechazado", "rechazados"))
-	}
-	return r.Action + ": " + strings.Join(parts, ", ")
-}
-
-// issueNumbers escribe «#3, #4 y #9».
-func issueNumbers(ns []int) string {
-	parts := make([]string, len(ns))
-	for i, n := range ns {
-		parts[i] = "#" + strconv.Itoa(n)
-	}
-	switch len(parts) {
-	case 0:
-		return ""
-	case 1:
-		return parts[0]
-	}
-	return strings.Join(parts[:len(parts)-1], ", ") + " y " + parts[len(parts)-1]
 }

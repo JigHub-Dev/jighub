@@ -13,7 +13,10 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/card"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Tarjetas sociales (PNG 1200x630) e insignia de verde (SVG) de lo público. Solo existen para proyectos públicos y para perfiles que
@@ -22,21 +25,21 @@ import (
 // cada petición, y solo el PNG ya dibujado se guarda, con esa misma clave.
 
 // publicProject resuelve {org}/{proj} y exige que sea público; cualquier otra cosa es un 404 sin pistas.
-func (s *Server) publicProject(w http.ResponseWriter, r *http.Request) (ProjectRef, bool) {
+func (s *Server) publicProject(w http.ResponseWriter, r *http.Request) (vbase.ProjectRef, bool) {
 	org, err := s.q.GetOrgBySlug(r.Context(), r.PathValue("org"))
 	if err != nil {
 		s.notFound(w, r)
-		return ProjectRef{}, false
+		return vbase.ProjectRef{}, false
 	}
 	p, err := s.q.GetProject(r.Context(), store.GetProjectParams{OrgID: org.ID, Slug: r.PathValue("proj")})
 	if err != nil && s.movedProject(w, r, org, actorOf(nil)) { // la dirección de antes de uno público sigue dando su tarjeta
-		return ProjectRef{}, false
+		return vbase.ProjectRef{}, false
 	}
 	if err != nil || p.Visibility != authz.VisPublic || !s.canView(r.Context(), p, nil) {
 		s.notFound(w, r)
-		return ProjectRef{}, false
+		return vbase.ProjectRef{}, false
 	}
-	return ProjectRef{Org: org, Project: p}, true
+	return vbase.ProjectRef{Org: org, Project: p}, true
 }
 
 // shortHost es la dirección sin esquema: «jighub.dev», para el pie de la tarjeta.
@@ -54,15 +57,8 @@ func when(t time.Time) string {
 	return "el " + r
 }
 
-func numPlural(n int, one, many string) string {
-	if n == 1 {
-		return "1 " + one
-	}
-	return strconv.Itoa(n) + " " + many
-}
-
 // projectCardData arma lo que se dibuja de un proyecto: nombre, descripción, temas y el estado del tronco (verde, agentes, lands).
-func (s *Server) projectCardData(ctx context.Context, ref ProjectRef) (card.Data, error) {
+func (s *Server) projectCardData(ctx context.Context, ref vbase.ProjectRef) (card.Data, error) {
 	cs, err := s.com.CardsOf(ctx, []uuid.UUID{ref.Project.ID})
 	if err != nil {
 		return card.Data{}, err
@@ -89,7 +85,7 @@ func (s *Server) projectCardData(ctx context.Context, ref ProjectRef) (card.Data
 		}
 	}
 	if d.Kind == card.KindOK {
-		if st, err := s.loadStatus(ctx, p); err == nil && st.pendienteSinRunner() {
+		if st, err := s.loadStatus(ctx, p); err == nil && st.PendienteSinRunner() {
 			d.Kind, d.Headline = card.KindNeutro, "Sin probar, sin runner"
 			if st.SinConexion {
 				d.Headline = "Sin probar"
@@ -101,19 +97,21 @@ func (s *Server) projectCardData(ctx context.Context, ref ProjectRef) (card.Data
 		d.Facts = append(d.Facts, "último verde "+when(*c.LastOKAt))
 	}
 	if c.Agents24h > 0 {
-		d.Facts = append(d.Facts, numPlural(c.Agents24h, "agente trabajando", "agentes trabajando"))
+		d.Facts = append(d.Facts, vbase.NumPlural(c.Agents24h, "agente trabajando", "agentes trabajando"))
 	}
 	if kept := max(c.Lands-c.Reverts, 0); kept > 0 {
-		d.Facts = append(d.Facts, numPlural(kept, "land sigue", "lands siguen"))
+		d.Facts = append(d.Facts, vbase.NumPlural(kept, "land sigue", "lands siguen"))
 	}
 	if c.Stars > 0 {
-		d.Facts = append(d.Facts, numPlural(c.Stars, "estrella", "estrellas"))
+		d.Facts = append(d.Facts, vbase.NumPlural(c.Stars, "estrella", "estrellas"))
 	}
 	return d, nil
 }
 
 // sendCard responde con la tarjeta: 304 si el ETag coincide; si no, el PNG (dibujado una vez por estado y guardado en memoria).
 func (s *Server) sendCard(w http.ResponseWriter, r *http.Request, d card.Data) {
+	// La imagen sale fuera con lo que la gente escribió.
+	d.Title, d.Description, d.Headline = tapado.Texto(d.Title), tapado.Texto(d.Description), tapado.Texto(d.Headline)
 	key := d.Key()
 	etag := `"` + key + `"`
 	h := w.Header()
@@ -180,7 +178,7 @@ func (s *Server) profileCardData(ctx context.Context, who store.User) (card.Data
 	if d.Description == "" {
 		d.Description = "@" + who.Handle + " en jighub: lands que siguen en el tronco y proyectos donde trabaja."
 	}
-	d.Headline = numPlural(st.Kept, "land sigue en el tronco", "lands siguen en el tronco")
+	d.Headline = vbase.NumPlural(st.Kept, "land sigue en el tronco", "lands siguen en el tronco")
 	if pct, ok := st.GreenPct(); ok {
 		d.Facts = append(d.Facts, strconv.Itoa(pct)+" % en verde")
 		if pct >= 80 {
@@ -188,10 +186,10 @@ func (s *Server) profileCardData(ctx context.Context, who store.User) (card.Data
 		}
 	}
 	if st.Reverted > 0 {
-		d.Facts = append(d.Facts, numPlural(st.Reverted, "revertido", "revertidos"))
+		d.Facts = append(d.Facts, vbase.NumPlural(st.Reverted, "revertido", "revertidos"))
 	}
 	if st.Projects > 0 {
-		d.Facts = append(d.Facts, numPlural(st.Projects, "proyecto", "proyectos"))
+		d.Facts = append(d.Facts, vbase.NumPlural(st.Projects, "proyecto", "proyectos"))
 	}
 	return d, nil
 }
@@ -242,7 +240,7 @@ func (s *Server) orgCardData(ctx context.Context, org store.Organization, pub []
 		kept += max(c.Lands-c.Reverts, 0)
 		stars += c.Stars
 	}
-	total := numPlural(len(pub), "tronco", "troncos")
+	total := vbase.NumPlural(len(pub), "tronco", "troncos")
 	switch {
 	case len(pub) == 0:
 		d.Headline = "Todavía sin proyectos públicos"
@@ -252,16 +250,16 @@ func (s *Server) orgCardData(ctx context.Context, org store.Organization, pub []
 		d.Kind, d.Headline = card.KindOK, strconv.Itoa(green)+" de "+total+" en verde"
 	}
 	if len(pub) > 0 {
-		d.Facts = append(d.Facts, numPlural(len(pub), "proyecto público", "proyectos públicos"))
+		d.Facts = append(d.Facts, vbase.NumPlural(len(pub), "proyecto público", "proyectos públicos"))
 	}
 	if agents > 0 {
-		d.Facts = append(d.Facts, numPlural(agents, "agente trabajando", "agentes trabajando"))
+		d.Facts = append(d.Facts, vbase.NumPlural(agents, "agente trabajando", "agentes trabajando"))
 	}
 	if kept > 0 {
-		d.Facts = append(d.Facts, numPlural(kept, "land sigue", "lands siguen"))
+		d.Facts = append(d.Facts, vbase.NumPlural(kept, "land sigue", "lands siguen"))
 	}
 	if stars > 0 {
-		d.Facts = append(d.Facts, numPlural(stars, "estrella", "estrellas"))
+		d.Facts = append(d.Facts, vbase.NumPlural(stars, "estrella", "estrellas"))
 	}
 	return d, nil
 }
@@ -291,9 +289,9 @@ func (s *Server) orgCard(w http.ResponseWriter, r *http.Request) {
 // siteCard es la tarjeta de todo lo que no es un proyecto, una cuenta ni una organización: la portada y Explorar. La marca ya
 // dice «jighub», así que el título es el titular de la portada, una frase por renglón.
 func (s *Server) siteCard(w http.ResponseWriter, r *http.Request) {
-	first, second, _ := strings.Cut(portadaTitular, ". ")
+	first, second, _ := strings.Cut(vcodigo.PortadaTitular, ". ")
 	s.sendCard(w, r, card.Data{
-		Title: first + ".", Title2: second, Description: portadaOrden,
+		Title: first + ".", Title2: second, Description: vcodigo.PortadaOrden,
 		Footer: s.shortHost(""),
 	})
 }

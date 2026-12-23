@@ -1,0 +1,180 @@
+package vbase
+
+import (
+	"strconv"
+
+	"jighub/internal/authz"
+	"jighub/internal/web/ui"
+)
+
+templ OutsidePageView(vm OutsideVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@OrgHeader(vm.OrgVM, "Colaboradores externos", "Cuentas que no son de la organización y tienen un rol a su nombre en alguno de sus proyectos.")
+			<p class="mut">
+				«Quitar todo el acceso» retira sus proyectos y los de sus agentes, lo de esta organización en sus tokens, sus runners de aquí y las invitaciones pendientes. Si alguno de sus agentes es miembro, también sale de la organización. Si es una persona, se anulan además los enlaces de invitación que nadie haya usado.
+				if vm.ByInvite {
+					Al pasar a miembro recibe una invitación y entra cuando la acepta. Sus accesos a proyectos se conservan.
+				} else {
+					Al pasar a miembro conserva sus accesos a proyectos.
+				}
+				<a href="/ayuda/permisos">Cómo funcionan los permisos</a>.
+			</p>
+			if len(vm.Rows) == 0 {
+				if vm.PageNum > 1 {
+					@ui.EmptyState("No hay más colaboradores externos", "La lista terminó en una página anterior.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ir a la primera página", Href: "/orgs/" + vm.Org.Slug + "/externos"}))
+				} else {
+					@ui.EmptyState("No hay colaboradores externos", "Nadie de fuera tiene un rol en sus proyectos. Se da desde los ajustes de cada proyecto, en Acceso.", nil)
+				}
+			} else {
+				<section class="seccion" aria-label="Colaboradores externos">
+					<div class="fila-acciones">
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Descargar CSV", Icon: "arrow-down", Small: true, Href: "/orgs/" + vm.Org.Slug + "/externos.csv", Attrs: templ.Attributes{"hx-boost": "false"}})
+					</div>
+					<div class="filas equipos-arbol">
+						<ul role="list">
+							for _, o := range vm.Rows {
+								@outsideAccount(vm.Org.Slug, o, vm.Roles)
+							}
+						</ul>
+					</div>
+					if vm.PageNum > 1 || vm.More {
+						<p class="aviso-bloque">
+							if vm.PageNum > 1 {
+								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Icon: "arrow-left", Small: true, Href: "/orgs/" + vm.Org.Slug + "/externos?pagina=" + strconv.Itoa(vm.PageNum-1)})
+							}
+							if vm.More {
+								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Icon: "arrow-right", Small: true, Href: "/orgs/" + vm.Org.Slug + "/externos?pagina=" + strconv.Itoa(vm.PageNum+1)})
+							}
+						</p>
+					}
+				</section>
+			}
+			@outsideInvites(vm.Org.Slug, vm.Invites)
+		</div>
+	}
+}
+
+templ outsideAccount(org string, o OutsideRow, roles []authz.Role) {
+	<li>
+		<div class="fila">
+			<div class="fila-id">
+				@ui.AvatarCuenta(o.Handle, o.Agent)
+				<div>
+					<b>{ o.Name }</b>
+					<small>
+						<span class="mono">{ "@" + o.Handle }</span>
+						if o.Note != "" {
+							· { o.Note }
+						}
+					</small>
+				</div>
+			</div>
+			<div class="fila-acciones">
+				if o.Disabled {
+					@ui.Pill("aviso", "Desactivada")
+				} else {
+					<form method="post" action={ templ.SafeURL("/orgs/" + org + "/externos/" + o.UserID.String() + "/miembro") }>
+						<label class="sr" for={ "rol-" + o.Handle }>Rol de { o.Handle } como miembro</label>
+						@RoleSelect("rol-"+o.Handle, "rol", authz.RoleContributor, roles[:3])
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Pasar a miembro", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Verá lo que ve cualquier miembro de la organización. ¿Pasarlo a miembro?"}})
+					</form>
+				}
+				<form method="post" action={ templ.SafeURL("/orgs/" + org + "/externos/" + o.UserID.String() + "/quitar") }>
+					@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar todo el acceso", Small: true, Type: "submit",
+						Attrs: templ.Attributes{"hx-confirm": "¿Quitar a @" + o.Handle + " todo su acceso a esta organización, incluido el de sus agentes? Los agentes suyos que sean miembros también salen. Los enlaces de invitación sin usar se anulan."}})
+				</form>
+			</div>
+		</div>
+		<ul role="list">
+			for _, a := range o.Access {
+				<li>
+					<div class="fila">
+						<div class="fila-id">
+							<div>
+								<b><a href={ templ.SafeURL(a.Href) }>{ a.Project }</a></b>
+								<small>
+									Desde { Fecha(a.Since) }
+									if a.By != "" {
+										· dado por { "@" + a.By }
+									}
+									if a.Expires != "" {
+										· caduca el { a.Expires }
+									}
+								</small>
+							</div>
+						</div>
+						<div class="fila-acciones">
+							@RolePill(a.Role)
+							<form method="post" action={ templ.SafeURL("/orgs/" + org + "/externos/" + o.UserID.String() + "/acceso/" + a.RoleID.String() + "/quitar") }>
+								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar", Small: true, Type: "submit",
+									Attrs: templ.Attributes{"aria-label": "Quitar a @" + o.Handle + " de " + a.Project, "hx-confirm": "¿Quitar a @" + o.Handle + " de " + a.Project + "? Los enlaces sin usar a ese proyecto se anulan."}})
+							</form>
+						</div>
+					</div>
+				</li>
+			}
+		</ul>
+	</li>
+}
+
+// outsideInvites son las invitaciones a proyectos que todavía no dieron acceso: enlaces sin usar e invitaciones sin contestar.
+templ outsideInvites(org string, rows []OutsideInvite) {
+	if len(rows) > 0 {
+		<section class="seccion" aria-labelledby="ext-inv-t">
+			<h2 id="ext-inv-t">Invitaciones a proyectos sin usar</h2>
+			<p class="mut">Todavía no dan acceso.</p>
+			<ul class="filas" role="list">
+				for _, i := range rows {
+					<li class="fila">
+						<div class="fila-id">
+							<div>
+								if i.ByName {
+									<b><span class="mono">{ "@" + i.Handle }</span> en { i.Project }</b>
+									<small>
+										Vence { Fecha(i.Expires) }
+										if i.AccessUntil != "" {
+											· el acceso caducará el { i.AccessUntil }
+										}
+									</small>
+								} else {
+									<b>Enlace para { i.Project }</b>
+									<small>
+										if i.Note != "" {
+											{ i.Note } ·
+										}
+										if i.CreatedBy != "" {
+											creado por { "@" + i.CreatedBy } ·
+										}
+										if i.Claimed != "" {
+											{ "@" + i.Claimed } creó su cuenta y no ha aceptado ·
+										}
+										vence { Fecha(i.Expires) }
+										if i.AccessUntil != "" {
+											· el acceso caducará el { i.AccessUntil }
+										}
+									</small>
+								}
+							</div>
+						</div>
+						<div class="fila-acciones">
+							@RolePill(i.Role)
+							<form method="post" action={ templ.SafeURL("/orgs/" + org + "/externos/invitaciones/" + i.ID.String() + "/retirar") }>
+								<input type="hidden" name="proyecto" value={ i.ProjectID.String() }/>
+								if i.ByName {
+									<input type="hidden" name="tipo" value="nombre"/>
+									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Retirar", Small: true, Type: "submit",
+										Attrs: templ.Attributes{"aria-label": "Retirar la invitación de @" + i.Handle + " a " + i.Project}})
+								} else {
+									<input type="hidden" name="tipo" value="enlace"/>
+									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Anular", Small: true, Type: "submit",
+										Attrs: templ.Attributes{"aria-label": "Anular el enlace para " + i.Project}})
+								}
+							</form>
+						</div>
+					</li>
+				}
+			</ul>
+		</section>
+	}
+}

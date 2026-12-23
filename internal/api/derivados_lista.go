@@ -30,18 +30,24 @@ type forkListJSON struct {
 	Total    int           `json:"total"`
 	UpToDate int           `json:"up_to_date"` // de los que se sabe, cuántos están al día
 	Data     []forkRowJSON `json:"data"`
-	// Truncated: se llegó al tope (los 200 más nuevos) y puede haber más.
+	// Truncated: se llegó al tope de la página (200) y puede haber más.
 	Truncated bool `json:"truncated,omitempty"`
+	// NextCursor va solo cuando truncated: con `cursor` se leen los siguientes.
+	NextCursor *string `json:"next_cursor,omitempty"`
 }
 
 func init() {
-	docs["GET "+projectGroup+"/forks"] = opDoc{Tag: tProys, Summary: "Derivados de un proyecto", Public: true, Perm: authz.ProjectRead, Resp: forkListJSON{},
-		Desc: "Los derivados que puedes leer, los más nuevos primero (200 como mucho), con cuántos cambios le faltan a cada uno (`behind`, de los 50 más nuevos) y cuántos están al día."}
+	docs["GET "+projectGroup+"/forks"] = opDoc{Tag: tProys, Summary: "Derivados de un proyecto", Public: true, Perm: authz.ProjectRead, Resp: forkListJSON{}, Query: []Param{pCursor},
+		Desc: "Los derivados que puedes leer, los más nuevos primero (200 por página), con cuántos cambios le faltan a cada uno (`behind`, de los 50 primeros de la página) y cuántos están al día. Si hay más, `truncated` y `next_cursor`: con `cursor` se siguen; `total` y `up_to_date` cuentan la página."}
 }
 
 func (a *API) forkList(w http.ResponseWriter, r *http.Request, c caller) {
 	_, p, _, good := a.projectFor(w, r, c)
 	if !good || !a.forksReady(w) {
+		return
+	}
+	at, after, good := dateCursorOf(w, r)
+	if !good {
 		return
 	}
 	ctx := r.Context()
@@ -54,7 +60,7 @@ func (a *API) forkList(w http.ResponseWriter, r *http.Request, c caller) {
 	if !c.actor.IsAnonymous() {
 		viewer = c.actor.ID
 	}
-	rows, err := a.com.Com.ForksAcross(ctx, p.ID, viewer)
+	rows, err := a.com.Com.ForksBefore(ctx, p.ID, viewer, at, after)
 	if err != nil {
 		a.failCommunity(w, err)
 		return
@@ -90,6 +96,13 @@ func (a *API) forkList(w http.ResponseWriter, r *http.Request, c caller) {
 		out.Data = append(out.Data, row)
 	}
 	out.Total = len(out.Data)
+	if out.Truncated {
+		// El cursor sale de la última fila leída, aunque no se enseñe: si no, una página entera oculta no avanzaría.
+		last := rows[len(rows)-1]
+		next := dateCursor(last.CreatedAt.Time, last.ID)
+		out.NextCursor = &next
+		setNextLink(w, r, next)
+	}
 	ok(w, out)
 }
 

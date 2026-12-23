@@ -37,6 +37,8 @@ func Plain(err error) string {
 		return "Otro cambio entró antes y no se pueden unir solos. Vuelve a abrirlo y repite tu cambio."
 	case CodeSecretHeld:
 		return je.Message
+	case CodeClobber:
+		return "No entró nada: el cambio quita casi todo lo que había en un archivo que ya existía. Revisa que de verdad quieres reemplazarlo."
 	case "CheckFailed":
 		return "La comprobación del proyecto falló con este cambio, así que no entró. Esto es lo que dijo: " + je.Message
 	case "Busy":

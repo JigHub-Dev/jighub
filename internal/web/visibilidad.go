@@ -12,6 +12,7 @@ import (
 	"jighub/internal/backoff"
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
+	"jighub/internal/politica"
 )
 
 // jigdVisibility refleja en jig (`project_access`, P11) la visibilidad de un proyecto: público en jighub es público en jig;
@@ -143,6 +144,11 @@ func (s *Server) syncVisibility(ctx context.Context) {
 		slog.Error("visibilidad: no se pudieron leer los proyectos", "error", err)
 		return
 	}
+	reads, err := politica.PublicReads(ctx, s.q)
+	if err != nil {
+		slog.Error("visibilidad: no se pudo leer el interruptor de lecturas sin cuenta", "error", err)
+		return
+	}
 	for _, p := range projects {
 		if ctx.Err() != nil {
 			return
@@ -151,7 +157,7 @@ func (s *Server) syncVisibility(ctx context.Context) {
 			continue
 		}
 		// En cuarentena o cerrado al restaurar es privado en jig aunque la fila diga otra cosa (ListJigdProjectVisibility).
-		want := p.Visibility == authz.VisPublic && !authz.ProjectRes(p).Closed
+		want := reads && p.Visibility == authz.VisPublic && !authz.ProjectRes(p).Closed
 		got, err := s.jd.ProjectPublic(ctx, p.JigdProject)
 		if err != nil {
 			slog.Warn("visibilidad: no se pudo leer project_access", "proyecto", p.JigdProject, "error", err)

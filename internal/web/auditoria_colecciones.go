@@ -1,9 +1,12 @@
 package web
 
-import "jighub/internal/audit"
+import (
+	"jighub/internal/audit"
+	"jighub/internal/web/vistas/vbase"
+)
 
 func init() {
-	auditLabels[audit.CollectionCreated] = "Creó una colección"
-	auditLabels[audit.CollectionUpdated] = "Cambió una colección"
-	auditLabels[audit.CollectionDeleted] = "Borró una colección"
+	vbase.AuditLabels[audit.CollectionCreated] = "Creó una colección"
+	vbase.AuditLabels[audit.CollectionUpdated] = "Cambió una colección"
+	vbase.AuditLabels[audit.CollectionDeleted] = "Borró una colección"
 }

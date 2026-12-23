@@ -22,6 +22,8 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/tokens"
 	"jighub/internal/topesagente"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 // maxBatchAgents son los agentes de un envío.
@@ -34,40 +36,6 @@ func init() {
 			g.HandleFunc("POST "+path, s.acct(s.fresh(s.agentBatchRun)))
 		}
 	})
-}
-
-// AgentBatchVM es la pantalla: el formulario y, tras enviarlo, lo que se hizo con cada nombre.
-type AgentBatchVM struct {
-	Page
-	Base, List   string // la ruta del formulario y la lista de agentes a la que se vuelve
-	Org          *store.Organization
-	Orgs         []store.Organization
-	Roles        []authz.Role // en la organización y en los proyectos
-	Perms        []PermOpt
-	Projects     []ProjectOpt
-	TTLDays      []int
-	Form         AgentBatchForm
-	Error        string
-	Done         []AgentBatchRow
-	Secrets      string // una línea «agente<tabulador>token» por cada token creado; solo se ve en esta respuesta
-	SecretsCount int
-}
-
-// AgentBatchForm es lo escrito, para no perderlo si algo no vale.
-type AgentBatchForm struct {
-	Names, Bio, Resp  string
-	Role, ProjectRole authz.Role
-	PerHour, MaxFiles string
-	Token, OnlyThese  bool
-	TokenName         string
-	Days              int
-}
-
-// AgentBatchRow es un nombre del envío.
-type AgentBatchRow struct {
-	Handle, Href string // Href: vacío si no se creó
-	Secret       string
-	Problems     []string
 }
 
 var agentNameRange = regexp.MustCompile(`^(.*[^0-9])?([0-9]{1,4})\.\.([0-9]{1,4})$`)
@@ -121,11 +89,11 @@ func parseAgentNames(text string) ([]string, error) {
 }
 
 // agentBatchVM arma el formulario. Con {org} en la ruta, solo quien crea agentes en ella.
-func (s *Server) agentBatchVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) (AgentBatchVM, bool) {
+func (s *Server) agentBatchVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) (vrevision.AgentBatchVM, bool) {
 	ctx := r.Context()
-	vm := AgentBatchVM{Base: "/ajustes/agentes-lote", List: "/ajustes/agentes", TTLDays: ttlChoices,
+	vm := vrevision.AgentBatchVM{Base: "/ajustes/agentes-lote", List: "/ajustes/agentes", TTLDays: ttlChoices,
 		Roles: []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer},
-		Form:  AgentBatchForm{Resp: "yo", Role: authz.RoleContributor, ProjectRole: authz.RoleContributor, Token: true, OnlyThese: true, TokenName: "principal", Days: 30}}
+		Form:  vrevision.AgentBatchForm{Resp: "yo", Role: authz.RoleContributor, ProjectRole: authz.RoleContributor, Token: true, OnlyThese: true, TokenName: "principal", Days: 30}}
 	if r.PathValue("org") != "" {
 		org, _, ok := s.loadOrg(w, r, c)
 		if !ok {
@@ -150,13 +118,13 @@ func (s *Server) agentBatchVM(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	vm.Perms = permOpts(map[string]bool{string(authz.ProjectRead): true, string(authz.ProjectPropose): true}, false)
 	vm.Projects, _ = s.projectOpts(r, u)
-	vm.Page = s.pageFor(w, r, u, "Crear varios agentes", "ajustes", Crumb{Label: "Agentes", Href: vm.List}, Crumb{Label: "Crear varios"})
+	vm.Page = s.pageFor(w, r, u, "Crear varios agentes", "ajustes", vbase.Crumb{Label: "Agentes", Href: vm.List}, vbase.Crumb{Label: "Crear varios"})
 	return vm, true
 }
 
 func (s *Server) agentBatchView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	if vm, ok := s.agentBatchVM(w, r, u, c); ok {
-		s.render(w, r, http.StatusOK, agentBatchPage(vm))
+		s.render(w, r, http.StatusOK, vrevision.AgentBatchPage(vm))
 	}
 }
 
@@ -235,19 +203,19 @@ func (s *Server) agentBatchRun(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	refuse := func(why string) {
 		vm.Error = why
-		s.render(w, r, http.StatusUnprocessableEntity, agentBatchPage(vm))
+		s.render(w, r, http.StatusUnprocessableEntity, vrevision.AgentBatchPage(vm))
 	}
 
 	// Todo lo que se puede saber antes de crear se mira antes: un envío que no vale no deja nada a medias.
 	names, err := parseAgentNames(f.Names)
 	if err != nil {
-		refuse(capitalize(err.Error()) + ".")
+		refuse(vbase.Capitalize(err.Error()) + ".")
 		return
 	}
 	perHour, errHour := limitField(r, "por_hora")
 	maxFiles, errFiles := limitField(r, "archivos")
 	if errors.Join(errHour, errFiles) != nil || perHour > topesagente.MaxPerHour || maxFiles > topesagente.MaxFiles {
-		refuse(capitalize(topesagente.ErrRange.Error()) + ".")
+		refuse(vbase.Capitalize(topesagente.ErrRange.Error()) + ".")
 		return
 	}
 	org := vm.Org
@@ -303,7 +271,7 @@ func (s *Server) agentBatchRun(w http.ResponseWriter, r *http.Request, u store.U
 	var lines []string
 	stopped := ""
 	for _, name := range names {
-		row := AgentBatchRow{Handle: name}
+		row := vrevision.AgentBatchRow{Handle: name}
 		if stopped != "" {
 			row.Problems = []string{"No se intentó: " + stopped}
 			vm.Done = append(vm.Done, row)
@@ -355,7 +323,7 @@ func (s *Server) agentBatchRun(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	vm.Secrets, vm.SecretsCount = strings.Join(lines, "\n"), len(lines)
 	noStore(w)
-	s.render(w, r, http.StatusOK, agentBatchPage(vm))
+	s.render(w, r, http.StatusOK, vrevision.AgentBatchPage(vm))
 }
 
 // saveAgentLimits pone los topes de un agente que c gestiona y lo apunta, como la página del agente.

@@ -1,0 +1,70 @@
+package vcuentas
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ DeletionView(vm DeletionVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina imp-pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Borrado programado</h1>
+					<p>El proyecto queda archivado (solo lectura) y se borra pasados { strconv.Itoa(vm.Days) } días. Hasta entonces se puede cancelar y sigue todo.</p>
+				</div>
+			</header>
+			@vbase.ProjSettingsTabs(vm.ProjectSettingsVM)
+			if vm.Pending != nil {
+				<section class="seccion" aria-labelledby="bp-t">
+					<h2 id="bp-t">Se borra el { vbase.FechaHora(vm.Pending.DeleteAt) }</h2>
+					<p>
+						Lo pidió { "@" + vm.Pending.By } el { vbase.FechaHora(vm.Pending.RequestedAt) }. Al borrarse se pierde lo mismo que al borrar en el momento, y no se
+						puede deshacer.
+					</p>
+					if vm.CanCancel {
+						<p>
+							Si quieres llevártelo antes, <a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/exportar") }>exporta el proyecto</a> y descarga el archivo: al borrarse se van también
+							sus exportaciones.
+						</p>
+					}
+					if vm.Pending.Error != "" {
+						<p>Último intento: { vm.Pending.Error }</p>
+					}
+					if vm.CanCancel {
+						<p>
+							if vm.Pending.WasArchived {
+								Al cancelar, el proyecto sigue archivado, como estaba.
+							} else {
+								Al cancelar, el proyecto vuelve a admitir cambios. También lo cancela reabrirlo o traspasarlo.
+							}
+						</p>
+						@ui.Form(ui.FormProps{Action: vm.Ref.Base() + "/ajustes/borrado-programado"}) {
+							<input type="hidden" name="accion" value="cancelar"/>
+							<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Cancelar el borrado", Type: "submit"})</div>
+						}
+					}
+				</section>
+			} else if vm.CanSchedule {
+				<section class="seccion" aria-labelledby="bp-p">
+					<h2 id="bp-p">Programar el borrado</h2>
+					<p>
+						Si quieres llevártelo, <a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/exportar") }>exporta el proyecto</a> y descarga el archivo antes de que se borre.
+						Archivado también se puede exportar.
+					</p>
+					@ui.Form(ui.FormProps{Action: vm.Ref.Base() + "/ajustes/borrado-programado"}) {
+						<input type="hidden" name="jig_id" value={ vm.JigID }/>
+						@ui.Field(ui.FieldProps{ID: "bp-conf", Label: "Escribe " + vm.Ref.Project.Slug + " para confirmar"}) {
+							<input class="entrada mono" id="bp-conf" name="confirmar" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required/>
+						}
+						<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Programar el borrado", Icon: "trash-2", Type: "submit"})</div>
+					}
+				</section>
+			} else {
+				<p class="mut">No hay ningún borrado programado. Solo un dueño de la organización lo programa, y tiene que ser una persona.</p>
+			}
+		</div>
+	}
+}

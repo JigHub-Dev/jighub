@@ -12,6 +12,8 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
@@ -23,44 +25,7 @@ func init() {
 		g.HandleFunc("GET /ajustes/accesos", s.acct(s.ownAccessPage))
 		g.HandleFunc("GET /ajustes/accesos/{formato}", s.acct(s.ownAccessPage))
 	})
-	auditLabels[audit.AccessReportExported] = "Descargó el informe de quién puede qué"
-}
-
-// AccessReportVM es el informe en pantalla. Base es la ruta de la que cuelgan las descargas; Query, sus filtros.
-type AccessReportVM struct {
-	Report accounts.AccessReport
-	Base   string
-	Query  string
-	// Error dice por qué el filtro no dio nada.
-	Error string
-}
-
-// OrgAccessVM es la pestaña «Quién puede qué» de la organización.
-type OrgAccessVM struct {
-	OrgVM
-	AccessReportVM
-}
-
-// ProjectAccessReportVM es la misma página para un proyecto.
-type ProjectAccessReportVM struct {
-	ProjectSettingsVM
-	AccessReportVM
-}
-
-// OwnAccessVM es «Mis accesos». Agents son los agentes propios que se pueden mirar.
-type OwnAccessVM struct {
-	Page
-	AccessReportVM
-	Agent  string
-	Agents []string
-}
-
-func (vm AccessReportVM) file(format string) string {
-	href := vm.Base + "/" + format
-	if vm.Query != "" {
-		href += "?" + vm.Query
-	}
-	return href
+	vbase.AuditLabels[audit.AccessReportExported] = "Descargó el informe de quién puede qué"
 }
 
 func accessFilter(r *http.Request) accounts.ReportFilter {
@@ -125,10 +90,10 @@ func (s *Server) orgAccessPage(w http.ResponseWriter, r *http.Request, u store.U
 	if !ok {
 		return
 	}
-	vm := OrgAccessVM{OrgVM: s.orgBase(w, r, u, c, org, role, "accesos", "Quién puede qué"),
-		AccessReportVM: AccessReportVM{Report: rep, Base: "/orgs/" + org.Slug + "/accesos", Query: r.URL.RawQuery, Error: msg}}
+	vm := vcuentas.OrgAccessVM{OrgVM: s.orgBase(w, r, u, c, org, role, "accesos", "Quién puede qué"),
+		AccessReportVM: vcuentas.AccessReportVM{Report: rep, Base: "/orgs/" + org.Slug + "/accesos", Query: r.URL.RawQuery, Error: msg}}
 	noStore(w)
-	s.render(w, r, http.StatusOK, orgAccessPageView(vm))
+	s.render(w, r, http.StatusOK, vcuentas.OrgAccessPageView(vm))
 }
 
 func (s *Server) orgAccessFile(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -147,7 +112,7 @@ func (s *Server) orgAccessFile(w http.ResponseWriter, r *http.Request, _ store.U
 	s.accessFile(w, r, rep, "accesos-"+org.Slug)
 }
 
-func (s *Server) projectAccessReportPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projectAccessReportPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	base, c, ok := s.settingsBase(w, r, ref, u, "acceso", "Quién puede qué")
 	if !ok {
 		return
@@ -168,8 +133,8 @@ func (s *Server) projectAccessReportPage(w http.ResponseWriter, r *http.Request,
 		s.accessFile(w, r, rep, "accesos-"+ref.Org.Slug+"-"+ref.Project.Slug)
 		return
 	}
-	s.render(w, r, http.StatusOK, projectAccessReportView(ProjectAccessReportVM{ProjectSettingsVM: base,
-		AccessReportVM: AccessReportVM{Report: rep, Base: ref.Base() + "/ajustes/quien-puede"}}))
+	s.render(w, r, http.StatusOK, vcuentas.ProjectAccessReportView(vcuentas.ProjectAccessReportVM{ProjectSettingsVM: base,
+		AccessReportVM: vcuentas.AccessReportVM{Report: rep, Base: ref.Base() + "/ajustes/quien-puede"}}))
 }
 
 func (s *Server) ownAccessPage(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -194,8 +159,8 @@ func (s *Server) ownAccessPage(w http.ResponseWriter, r *http.Request, u store.U
 		s.accessFile(w, r, rep, "accesos-"+target.Handle)
 		return
 	}
-	vm := OwnAccessVM{Page: s.pageFor(w, r, u, "Mis accesos", "ajustes", Crumb{Label: "Ajustes"}, Crumb{Label: "Mis accesos"}),
-		AccessReportVM: AccessReportVM{Report: rep, Base: "/ajustes/accesos", Query: r.URL.RawQuery}, Agent: handle}
+	vm := vcuentas.OwnAccessVM{Page: s.pageFor(w, r, u, "Mis accesos", "ajustes", vbase.Crumb{Label: "Ajustes"}, vbase.Crumb{Label: "Mis accesos"}),
+		AccessReportVM: vcuentas.AccessReportVM{Report: rep, Base: "/ajustes/accesos", Query: r.URL.RawQuery}, Agent: handle}
 	agents, err := s.q.ListAgentsOfUser(ctx, &u.ID)
 	if err != nil {
 		slog.WarnContext(ctx, "no se pudieron leer los agentes propios", "error", err)
@@ -204,34 +169,7 @@ func (s *Server) ownAccessPage(w http.ResponseWriter, r *http.Request, u store.U
 		vm.Agents = append(vm.Agents, a.Handle)
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, ownAccessPageView(vm))
-}
-
-// accessRole es el rol de hoy escrito.
-func accessRole(role string) string {
-	if role == "" {
-		return "Hoy nada"
-	}
-	return authz.Role(role).Label()
-}
-
-func accessWhere(x accounts.AccessRow) string {
-	if x.Project == "" {
-		return x.Org
-	}
-	return x.Org + "/" + x.Project
-}
-
-func accessUsed(c accounts.AccessCredential) string {
-	if c.LastUsed == nil {
-		return "Sin uso anotado"
-	}
-	return c.LastUsed.UTC().Format(accounts.AccessDateLayout)
-}
-
-var credentialLabels = map[string]string{
-	accounts.CredentialToken: "Token de agente", accounts.CredentialSession: "Sesión de agente", accounts.CredentialCI: "Política de CI",
-	accounts.CredentialApp: "Aplicación instalada", accounts.CredentialRunner: "Runner", accounts.CredentialSCIM: "Token de SCIM",
+	s.render(w, r, http.StatusOK, vcuentas.OwnAccessPageView(vm))
 }
 
 func init() {

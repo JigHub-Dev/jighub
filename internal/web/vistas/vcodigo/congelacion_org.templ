@@ -1,0 +1,78 @@
+package vcodigo
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// ---------- Congelación de una organización ----------
+
+templ OrgFreezePageView(vm OrgFreezeVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@vbase.OrgHeader(vm.OrgVM, "Congelación", "Fechas en que ningún proyecto de la organización admite cambios. Todas las horas son UTC.")
+			<section class="seccion" aria-labelledby="ocg-t">
+				<h2 id="ocg-t">Ventanas</h2>
+				if len(vm.Rows) == 0 {
+					<p class="mut">No hay ninguna puesta ni programada para toda la organización.</p>
+				} else {
+					<ul class="filas" role="list">
+						for _, row := range vm.Rows {
+							<li class="fila">
+								<div class="fila-id">
+									<p>
+										<strong>{ row.Scope }</strong>
+										if row.Active {
+											@ui.Pill("aviso", "Rige ahora")
+										} else {
+											@ui.Pill("neutro", "Programada")
+										}
+									</p>
+									<p>Del { row.From } al { row.Until }, en { row.Projects }.</p>
+									if row.Weekly {
+										<p class="mut">Se repite cada semana a la misma hora; quitarla acaba la serie.</p>
+									}
+									<p>Motivo: { row.Reason }</p>
+									<p class="mut">
+										if row.By != "" {
+											La puso { "@" + row.By }.
+										}
+										if row.Exempt != "" {
+											Pueden saltársela: { row.Exempt }.
+										}
+									</p>
+								</div>
+								<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/congelacion/" + row.ID + "/quitar") }>
+									@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Quitar", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": "Quitar la congelación que acaba el " + row.Until}})
+								</form>
+							</li>
+						}
+					</ul>
+				}
+				<p class="mut"><a href="/ayuda/congelacion">Cómo funcionan las ventanas</a></p>
+			</section>
+			<section class="seccion" aria-labelledby="ocg-nueva-t">
+				<h2 id="ocg-nueva-t">Congelar toda la organización</h2>
+				if vm.Error != "" {
+					@ui.Flash("peligro", vm.Error)
+				}
+				<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/congelacion") }>
+					@ui.Field(ui.FieldProps{ID: "ocg-tronco", Label: "Qué se congela"}) {
+						<select class="entrada" id="ocg-tronco" name="tronco">
+							<option value="">Cada proyecto entero</option>
+							<option value="principal" selected?={ vm.Form.Trunk == "principal" }>Solo el tronco principal de cada proyecto</option>
+						</select>
+					}
+					@ui.TextInput(ui.FieldProps{ID: "ocg-desde", Name: "desde", Type: "datetime-local", Label: "Desde (UTC)", Value: vm.Form.From, Optional: true, Hint: "Vacío: desde ahora."})
+					@ui.TextInput(ui.FieldProps{ID: "ocg-hasta", Name: "hasta", Type: "datetime-local", Label: "Hasta (UTC)", Value: vm.Form.Until, Required: true, Hint: "Como mucho 92 días después del principio."})
+					@ui.TextInput(ui.FieldProps{ID: "ocg-motivo", Name: "motivo", Label: "Motivo", Value: vm.Form.Reason, Required: true, Autocomplete: "off", Hint: "Lo ve quien se encuentre la puerta cerrada. Hasta 500 caracteres."})
+					@ui.TextInput(ui.FieldProps{ID: "ocg-excepciones", Name: "excepciones", Label: "Quién puede saltársela", Value: vm.Form.Exempt, Optional: true, Autocomplete: "off", Placeholder: "@ana, @beto", Hint: "Personas de la organización. Abren el pase en cada proyecto y escriben por qué."})
+					<label class="marca-fila"><input type="checkbox" name="semanal" value="1" checked?={ vm.Form.Weekly }/> <span>Repetir cada semana (dura como mucho 6 días)</span></label>
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Poner la congelación", Type: "submit"})
+					</div>
+				</form>
+			</section>
+		</div>
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"jighub/internal/md"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -31,41 +32,12 @@ func init() {
 		g.HandleFunc("POST "+b+"/{id}/editar", s.acct(s.orgAutolinkEdit))
 		g.HandleFunc("POST "+b+"/{id}/quitar", s.acct(s.orgAutolinkRemove))
 	})
-	auditLabels[audit.ProjectAutolinkAdded] = "Añadió una referencia automática"
-	auditLabels[audit.ProjectAutolinkRemoved] = "Quitó una referencia automática"
-	auditLabels[audit.ProjectAutolinkChanged] = "Cambió una referencia automática"
-	auditLabels[audit.OrgAutolinkAdded] = "Añadió una referencia automática de la organización"
-	auditLabels[audit.OrgAutolinkChanged] = "Cambió una referencia automática de la organización"
-	auditLabels[audit.OrgAutolinkRemoved] = "Quitó una referencia automática de la organización"
-}
-
-// AutolinkRow es una regla en una pantalla.
-type AutolinkRow struct {
-	ID, Prefix, URL string
-	// Hidden: es de la organización y el proyecto tiene una con el mismo prefijo, que es la que rige.
-	Hidden bool
-}
-
-// AutolinksVM es la pestaña Referencias de los ajustes de un proyecto.
-type AutolinksVM struct {
-	ProjectSettingsVM
-	Items []AutolinkRow
-	Max   int
-	// Inherited son las de la organización; solo se llenan para quien es de ella.
-	Inherited []AutolinkRow
-	CanOrg    bool // puede cambiar las de la organización
-}
-
-// OrgAutolinksVM es la pestaña Referencias de la organización.
-type OrgAutolinksVM struct {
-	OrgVM
-	Items []AutolinkRow
-	Max   int
-}
-
-// autolinked es un motivo o un título con sus referencias automáticas. No va dentro de un enlace.
-func autolinked(text string, rules []md.Autolink) templ.Component {
-	return templ.Raw(md.AutolinkText(text, rules))
+	vbase.AuditLabels[audit.ProjectAutolinkAdded] = "Añadió una referencia automática"
+	vbase.AuditLabels[audit.ProjectAutolinkRemoved] = "Quitó una referencia automática"
+	vbase.AuditLabels[audit.ProjectAutolinkChanged] = "Cambió una referencia automática"
+	vbase.AuditLabels[audit.OrgAutolinkAdded] = "Añadió una referencia automática de la organización"
+	vbase.AuditLabels[audit.OrgAutolinkChanged] = "Cambió una referencia automática de la organización"
+	vbase.AuditLabels[audit.OrgAutolinkRemoved] = "Quitó una referencia automática de la organización"
 }
 
 // refsBeside son las referencias de un título o motivo que ya es un enlace, para ponerlas junto a él (nunca dentro); nil si no
@@ -102,7 +74,7 @@ func (l *listRefs) beside(p store.Project, text string) templ.Component {
 	return refsBeside(text, rules)
 }
 
-func (s *Server) autolinksPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) autolinksPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	base, c, ok := s.settingsBase(w, r, ref, u, "referencias", "Referencias")
 	if !ok {
 		return
@@ -117,20 +89,20 @@ func (s *Server) autolinksPage(w http.ResponseWriter, r *http.Request, ref Proje
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las referencias", "No se cambió nada. Vuelve a cargar la página.")
 		return
 	}
-	vm := AutolinksVM{ProjectSettingsVM: base, Max: md.MaxAutolinks,
+	vm := vbase.AutolinksVM{ProjectSettingsVM: base, Max: md.MaxAutolinks,
 		CanOrg: s.authz.Can(r.Context(), c.Actor, authz.OrgSettings, authz.OrgRes(ref.Project.OrgID))}
 	own := map[string]bool{}
 	for _, l := range items {
 		own[l.Prefix] = true
-		vm.Items = append(vm.Items, AutolinkRow{ID: l.ID.String(), Prefix: l.Prefix, URL: l.UrlTemplate})
+		vm.Items = append(vm.Items, vbase.AutolinkRow{ID: l.ID.String(), Prefix: l.Prefix, URL: l.UrlTemplate})
 	}
 	for _, l := range inherited {
-		vm.Inherited = append(vm.Inherited, AutolinkRow{ID: l.ID.String(), Prefix: l.Prefix, URL: l.UrlTemplate, Hidden: own[l.Prefix]})
+		vm.Inherited = append(vm.Inherited, vbase.AutolinkRow{ID: l.ID.String(), Prefix: l.Prefix, URL: l.UrlTemplate, Hidden: own[l.Prefix]})
 	}
-	s.render(w, r, http.StatusOK, autolinksSettingsPage(vm))
+	s.render(w, r, http.StatusOK, vbase.AutolinksSettingsPage(vm))
 }
 
-func (s *Server) autolinkAdd(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) autolinkAdd(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return
@@ -139,7 +111,7 @@ func (s *Server) autolinkAdd(w http.ResponseWriter, r *http.Request, ref Project
 	s.finish(w, r, ref.Base()+"/ajustes/referencias", err, "Referencia añadida.")
 }
 
-func (s *Server) autolinkRemove(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) autolinkRemove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return
@@ -152,7 +124,7 @@ func (s *Server) autolinkRemove(w http.ResponseWriter, r *http.Request, ref Proj
 	s.finish(w, r, ref.Base()+"/ajustes/referencias", s.accounts.RemoveProjectAutolink(r.Context(), c, ref.Project, id), "Referencia quitada.")
 }
 
-func (s *Server) autolinkEdit(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) autolinkEdit(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return
@@ -178,11 +150,11 @@ func (s *Server) orgAutolinks(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	role, _ := s.authz.OrgRole(r.Context(), c.Actor, org.ID)
-	vm := OrgAutolinksVM{OrgVM: s.orgBase(w, r, u, c, org, role, "referencias", "Referencias"), Max: md.MaxOrgAutolinks}
+	vm := vbase.OrgAutolinksVM{OrgVM: s.orgBase(w, r, u, c, org, role, "referencias", "Referencias"), Max: md.MaxOrgAutolinks}
 	for _, l := range items {
-		vm.Items = append(vm.Items, AutolinkRow{ID: l.ID.String(), Prefix: l.Prefix, URL: l.UrlTemplate})
+		vm.Items = append(vm.Items, vbase.AutolinkRow{ID: l.ID.String(), Prefix: l.Prefix, URL: l.UrlTemplate})
 	}
-	s.render(w, r, http.StatusOK, orgAutolinksPage(vm))
+	s.render(w, r, http.StatusOK, vbase.OrgAutolinksPage(vm))
 }
 
 // orgAutolinkPost es lo común de los tres cambios: la organización de quien la administra y el formulario.

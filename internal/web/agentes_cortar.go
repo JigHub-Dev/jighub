@@ -8,10 +8,11 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	auditLabels[audit.AgentCredentialsCut] = "Cortó todas las credenciales de un agente"
+	vbase.AuditLabels[audit.AgentCredentialsCut] = "Cortó todas las credenciales de un agente"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		for _, base := range []string{"/ajustes/agentes/{handle}", "/orgs/{org}/agentes/{handle}"} {
 			g.HandleFunc("POST "+base+"/cortar", s.acct(s.agentCut))

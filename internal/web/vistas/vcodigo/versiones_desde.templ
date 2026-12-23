@@ -1,0 +1,22 @@
+package vcodigo
+
+import (
+	"jighub/internal/releases"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// relSince es el aviso de la página de una versión cuando principal ya va por delante: verlo y, quien puede, publicar la siguiente.
+templ relSince(base, projBase string, r releases.Release, st *vbase.Status, canLand bool) {
+	if RelSinceCount(r, st) > 0 {
+		<p class="prop-aviso">
+			@ui.Icon("git-compare")
+			<span>
+				<a href={ templ.SafeURL(RelSinceHref(projBase, r, st)) }>{ relSinceText(RelSinceCount(r, st)) }</a>
+				if canLand {
+					· <a href={ templ.SafeURL(base + "/nueva?cambio=" + vbase.Qs(vbase.Txs(st.Tip))) }>Publicar la siguiente versión</a>
+				}
+			</span>
+		</p>
+	}
+}

@@ -13,39 +13,32 @@ import (
 	"jighub/internal/sobrecarga"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
-// ErrVM es el dato de la página de error: qué pasó, qué hacer y por dónde salir.
-type ErrVM struct {
-	Page
-	Code      int
-	Head      string
-	Detail    string
-	Back      string // sin sesión en un 404: la dirección a la que «Entrar» vuelve (volver.go); con SesionSinLeer, la de «Volver»
-	ProjHref  string // el proyecto visible dentro del que está la ruta, para volver a él
-	ProjName  string
-	RequestID string // en un 5xx: el identificador con que el fallo sale en el registro del servidor
-	Tech      string // detalle técnico, solo para quien administra la instalación
-	Retry     bool   // la página se vuelve a pedir sola (shell.js, data-recargar)
-	// Links son los sitios a los que seguir desde un «no está» (ruta_perdida.go).
-	Links []ErrLink
+// statusClientGone es el 499 de nginx: quien pidió se fue antes de la respuesta. No es un fallo nuestro ni se registra como tal.
+const statusClientGone = 499
+
+// clientGone dice si la petición la canceló quien pedía (no el plazo del freno).
+func clientGone(ctx context.Context) bool {
+	return errors.Is(ctx.Err(), context.Canceled) && !sobrecarga.TimedOut(ctx)
 }
 
 // unreadSessionError es la página de un rechazo que sale sin leer la sesión: sus salidas valen con y sin ella.
-func unreadSessionError(r *http.Request, code int, head, detail string) ErrVM {
+func unreadSessionError(r *http.Request, code int, head, detail string) vbase.ErrVM {
 	back := "/"
-	if ref, err := url.Parse(r.Referer()); err == nil && ref.Host == r.Host && safeReturn(ref.RequestURI()) {
+	if ref, err := url.Parse(r.Referer()); err == nil && ref.Host == r.Host && vbase.SafeReturn(ref.RequestURI()) {
 		back = ref.RequestURI()
 	}
-	return ErrVM{Page: Page{Title: head, SesionSinLeer: true}, Code: code, Head: head, Detail: detail, Back: back}
+	return vbase.ErrVM{Page: vbase.Page{Title: head, SesionSinLeer: true}, Code: code, Head: head, Detail: detail, Back: back}
 }
 
 // failGeneric es lo que lee cualquiera cuando el fallo es nuestro: el detalle del error no le sirve y puede contar de más.
 const failGeneric = "Es un fallo de jighub, no tuyo. Recarga la página; si vuelve a pasar, avisa a quien administra esta instalación y dale el identificador del fallo."
 
 // errorVM arma la página de error. tech solo llega a quien administra la instalación.
-func (s *Server) errorVM(r *http.Request, code int, head, detail, tech string) ErrVM {
-	vm := ErrVM{Page: Page{Title: head}, Code: code, Head: head, Detail: detail}
+func (s *Server) errorVM(r *http.Request, code int, head, detail, tech string) vbase.ErrVM {
+	vm := vbase.ErrVM{Page: vbase.Page{Title: head}, Code: code, Head: head, Detail: detail}
 	u, ok := s.currentUser(r)
 	if ok {
 		vm.User = &u
@@ -133,6 +126,10 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, code int, head, de
 		tope.SetRetryAfter(w.Header(), sobrecarga.RetryAfter)
 		r = afterTimeout(r)
 	}
+	if code >= http.StatusInternalServerError && clientGone(r.Context()) {
+		w.WriteHeader(statusClientGone)
+		return
+	}
 	tech := ""
 	if code == http.StatusInternalServerError || code == http.StatusBadGateway {
 		slog.ErrorContext(r.Context(), "página de error", "código", code, "titular", head, "detalle", detail)
@@ -156,5 +153,5 @@ func (s *Server) errorProject(r *http.Request, u *store.User) (href, name string
 	if err != nil || !s.canView(r.Context(), p, u) {
 		return "", ""
 	}
-	return ProjectRef{Org: org, Project: p}.Base() + "/", p.Name
+	return vbase.ProjectRef{Org: org, Project: p}.Base() + "/", p.Name
 }

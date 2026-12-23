@@ -130,7 +130,7 @@ export function teclas(ta, ruta, signal) {
   ta.addEventListener(
     'keydown',
     (e) => {
-      if (MODIFICADORES.has(e.key) || e.isComposing) return
+      if (MODIFICADORES.has(e.key) || e.isComposing || e.keyCode === 229) return
       if (e.key === 'Escape') {
         escapo = true
         return
@@ -397,16 +397,18 @@ export function montaBarra(ta, ruta, signal) {
   ir.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return
     e.preventDefault() // si no, el navegador envía el formulario
+    if (e.isComposing || e.keyCode === 229) return
     irALinea(ta, Number(ir.value) || 1)
     situa()
   })
   panel.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
+    const compone = e.isComposing || e.keyCode === 229
+    if (e.key === 'Escape' && !compone) {
       e.preventDefault()
       cierra()
     } else if (e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.ctrlKey && !e.metaKey) {
       e.preventDefault()
-      busca(e.shiftKey)
+      if (!compone) busca(e.shiftKey)
     }
   })
   ta.addEventListener(

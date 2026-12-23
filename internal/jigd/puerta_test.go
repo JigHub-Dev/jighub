@@ -77,7 +77,7 @@ func TestLaPuertaCubreTodaOperacionConocida(t *testing.T) {
 	// De la cola de tareas, preguntar (`job_status`, que se firma con la clase `jobs`) y cortar (`job_cancel`) no ejecutan nada;
 	// encolar (`job_submit`) sí queda detrás de la puerta.
 	passes := map[string]bool{"runner_revoke": true, "project_quota": true, "project_access": true,
-		"job_status": true, "job_cancel": true}
+		"job_status": true, "job_cancel": true, "token_revoke": true}
 	for op, s := range opScopes {
 		if !readOnlyOps[op] && !writeOps[op] {
 			continue // jighub todavía no la envía; el día que se registre entra en esta comprobación

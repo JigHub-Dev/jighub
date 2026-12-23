@@ -37,6 +37,11 @@ func nuevaVigia(t *testing.T) (*Vigia, *buzon, *time.Time) {
 	if _, err := pool.Exec(ctx, `UPDATE users SET is_instance_admin = true, email = 'ana@ejemplo.test' WHERE handle = 'ana'`); err != nil {
 		t.Fatal(err)
 	}
+	// Dar la administración encola un corte en jigd (disparador de users). En jighub lo hace al momento la cola de cortes, que
+	// está siempre; aquí no corre ninguna y, al adelantar el reloj, contaría como atascado. Solo ese y solo en esa cola.
+	if _, err := pool.Exec(ctx, `DELETE FROM river_job WHERE kind = $1 AND queue = $2`, jobs.RevokeJigdArgs{}.Kind(), jobs.QueueRevoke); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now()
 	mail := &buzon{}
 	v := &Vigia{Pool: pool, Q: q, Mail: mail, BaseURL: "https://hub.test"}
@@ -250,7 +255,7 @@ func TestAvisaDeUnPeriodicoParado(t *testing.T) {
 	}
 	kind := jobs.StallAlertArgs{}.Kind()
 	if _, err := v.Pool.Exec(ctx, `INSERT INTO river_job (kind, state, attempt, max_attempts, attempted_at, args, queue)
-		VALUES ($1, 'running', 1, 3, now(), '{}', $2)`, kind, jobs.QueueCare); err != nil {
+		VALUES ($1, 'running', 1, 3, now(), '{}', $2)`, kind, jobs.QueueCommon); err != nil {
 		t.Fatal(err)
 	}
 	if s := cola(); s.Estado != Bien {

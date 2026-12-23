@@ -13,100 +13,20 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/boards"
 	"jighub/internal/issues"
-	"jighub/internal/store"
-	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
-
-// ColDef es una columna de la tabla: una integrada (Field nil) o un campo propio.
-type ColDef struct {
-	Key   string
-	Label string
-	Field *boards.Field
-}
-
-// RoadRow es una iteración del cronograma (o «sin iteración») con su avance.
-type RoadRow struct {
-	Title   string
-	Start   time.Time
-	End     time.Time
-	Current bool
-	Total   int
-	Closed  int
-}
-
-// BoardVM es el dato de la página de un tablero con una vista elegida.
-type BoardVM struct {
-	Page
-	Org  store.Organization
-	Base string
-	Data *boards.Data
-	View boards.View
-	Cfg  boards.ViewConfig
-	// Dirty dice que la pantalla muestra algo que la vista guardada no tiene (se ofrece «Guardar en la vista»).
-	Dirty bool
-	Edit  bool
-	Q     string
-	// Mine dice que la pantalla muestra solo los ítems de quien mira («Mis ítems»); Me es su nombre. No se guarda en la vista.
-	Mine bool
-	Me   string
-	// LastStatus es el último informe de estado, si lo hay (tableros_informes.go).
-	LastStatus *boards.StatusUpdate
-
-	Items  []boards.Item // los que pasan el filtro, ya ordenados
-	Total  int
-	Closed int
-	Capped bool
-
-	Cols    []ColDef // visibles, en orden
-	AllCols []ColDef // todas las posibles, para el selector de columnas
-	Groups  []boards.Group
-
-	// Vista tablero.
-	ColField *boards.Field
-	Island   BoardData
-	Fields   []boards.Field // campos de selección o iteración (para elegir columnas)
-
-	// Cronograma: el avance por iteración, la línea de tiempo, los ítems por fecha y sin ella (topados) y los hitos.
-	Road       []RoadRow
-	More       string // «Mostrar más» del cronograma; vacío en el máximo
-	TL         boards.Timeline
-	Slots      []boards.Slot
-	Clashes    int // ítems cuyas fechas contradicen una dependencia
-	SlotsAll   int // ítems con fecha antes del tope
-	Undated    []boards.Slot
-	UndatedAll int
-	Miles      []boards.DueMilestone
-	MilesAll   int
-	StartField *boards.Field  // campo de fecha de inicio de cada ítem; nil si no se eligió
-	DateField  *boards.Field  // campo de fecha (fin) de cada ítem; nil si no hay o se quitó
-	DateFields []boards.Field // los campos de fecha del tablero
-	Scale      string         // weeks | months
-
-	Commentable []store.Project
-	// AddFrom son los proyectos de los que se puede añadir por búsqueda (los que se leen y tienen issues).
-	AddFrom []store.Project
-	Now     time.Time
-
-	// Reorder deja mover las filas de la tabla: se puede cambiar el tablero y la tabla está en el orden manual.
-	Reorder bool
-
-	// Bulk es la barra para cambiar varios ítems marcados; nil si no se puede marcar.
-	Bulk *tbBulkVM
-
-	// CanKeep dice que quien mira guarda vistas suyas en este tablero (boards.Access.CanKeepViews).
-	CanKeep bool
-}
 
 const tableCap = 500
 
-func allCols(d *boards.Data) []ColDef {
-	var out []ColDef
+func allCols(d *boards.Data) []vtrabajo.ColDef {
+	var out []vtrabajo.ColDef
 	for _, b := range boards.Builtins {
-		out = append(out, ColDef{Key: b.Key, Label: b.Label})
+		out = append(out, vtrabajo.ColDef{Key: b.Key, Label: b.Label})
 	}
 	for i := range d.Fields {
 		f := d.Fields[i]
-		out = append(out, ColDef{Key: f.ID.String(), Label: f.Name, Field: &f})
+		out = append(out, vtrabajo.ColDef{Key: f.ID.String(), Label: f.Name, Field: &f})
 	}
 	return out
 }
@@ -188,23 +108,23 @@ func boardSelect(svc *boards.Service, r *http.Request, c *boardCtx, d *boards.Da
 }
 
 // tableCols son las columnas visibles de una tabla, en orden y con el título primero.
-func tableCols(d *boards.Data, cfg boards.ViewConfig) []ColDef {
+func tableCols(d *boards.Data, cfg boards.ViewConfig) []vtrabajo.ColDef {
 	keys := cfg.Columns
 	if len(keys) == 0 {
 		keys = defaultColumns(d)
 	}
-	byKey := map[string]ColDef{}
+	byKey := map[string]vtrabajo.ColDef{}
 	for _, cd := range allCols(d) {
 		byKey[cd.Key] = cd
 	}
-	var cols []ColDef
+	var cols []vtrabajo.ColDef
 	for _, k := range keys {
 		if cd, ok := byKey[k]; ok {
 			cols = append(cols, cd)
 		}
 	}
 	if len(cols) == 0 || cols[0].Key != boards.ColTitle {
-		cols = append([]ColDef{byKey[boards.ColTitle]}, withoutCol(cols, boards.ColTitle)...)
+		cols = append([]vtrabajo.ColDef{byKey[boards.ColTitle]}, withoutCol(cols, boards.ColTitle)...)
 	}
 	return cols
 }
@@ -228,7 +148,7 @@ func (s *Server) boardPage(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 	now := today(s)
 	sel := boardSelect(s.boards.svc, r, c, d, now)
 	view, cfg := sel.View, sel.Cfg
-	vm := BoardVM{Org: c.Org, Base: c.base(), Data: d, View: view, Cfg: cfg, Dirty: sel.Dirty, Edit: c.Edit, AllCols: allCols(d), Now: now,
+	vm := vtrabajo.BoardVM{Org: c.Org, Base: c.base(), Data: d, View: view, Cfg: cfg, Dirty: sel.Dirty, Edit: c.Edit, AllCols: allCols(d), Now: now,
 		Q: sel.Q, Me: sel.Me, Mine: sel.Mine, Items: sel.Items, CanKeep: keep}
 	vm.Total, vm.Closed = boards.Totals(vm.Items)
 	if list, err := s.boards.svc.StatusUpdates(ctx, c.Board, 1); err == nil && len(list) > 0 {
@@ -305,12 +225,12 @@ func (s *Server) boardPage(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 		vm.TL = boards.BuildTimeline(timelineInput(vm.Road, vm.Miles, vm.Slots, vm.Scale, now))
 	}
 	vm.Bulk = s.boardBulk(ctx, c, view.Layout, vm.Items, r.URL.RequestURI())
-	pg := s.liteUser(w, r, c.User, "tableros", c.Board.Title, Crumb{Label: c.Org.Name, Href: "/" + c.Org.Slug}, Crumb{Label: "Tableros", Href: "/" + c.Org.Slug + "/tableros"}, Crumb{Label: c.Board.Title})
+	pg := s.liteUser(w, r, c.User, "tableros", c.Board.Title, vbase.Crumb{Label: c.Org.Name, Href: "/" + c.Org.Slug}, vbase.Crumb{Label: "Tableros", Href: "/" + c.Org.Slug + "/tableros"}, vbase.Crumb{Label: c.Board.Title})
 	vm.Page = pg
-	s.render(w, r, http.StatusOK, boardView(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.BoardView(vm))
 }
 
-func withoutCol(cols []ColDef, key string) []ColDef {
+func withoutCol(cols []vtrabajo.ColDef, key string) []vtrabajo.ColDef {
 	out := cols[:0:0]
 	for _, c := range cols {
 		if c.Key != key {
@@ -335,49 +255,18 @@ func pickField(fs []boards.Field, id, kind string) *boards.Field {
 	return nil
 }
 
-// showValue es el valor de un campo propio escrito en palabras.
-func showValue(f boards.Field, v boards.Value) string {
-	switch f.Kind {
-	case boards.KindText:
-		return v.Text
-	case boards.KindNumber:
-		return strconv.FormatFloat(v.Number, 'f', -1, 64)
-	case boards.KindDate:
-		return ui.Fecha(v.Date)
-	case boards.KindSelect:
-		if o, ok := f.Option(v.OptionID); ok {
-			return o.Name
-		}
-	case boards.KindIteration:
-		if i, ok := f.Iteration(v.IterationID); ok {
-			return i.Title
-		}
-	}
-	return ""
-}
-
 // cardValue es un campo propio en el pie de una tarjeta: «Prioridad: Alta», pero «Iteración 2» sin repetir el nombre del campo.
 func cardValue(f boards.Field, v boards.Value) string {
-	t := showValue(f, v)
+	t := vtrabajo.ShowValue(f, v)
 	if t == "" || strings.HasPrefix(t, f.Name+" ") {
 		return t
 	}
 	return f.Name + ": " + t
 }
 
-func dayRange(a, b time.Time) string {
-	m := func(t time.Time) string {
-		return strconv.Itoa(t.Day()) + " " + []string{"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"}[t.Month()-1]
-	}
-	if a.Year() != b.Year() {
-		return m(a) + " " + strconv.Itoa(a.Year()) + " – " + m(b) + " " + strconv.Itoa(b.Year())
-	}
-	return m(a) + " – " + m(b) + " " + strconv.Itoa(b.Year())
-}
-
 // boardIsland arma lo que lee la isla del tablero: una columna por opción (o iteración) y una última «sin valor».
-func (s *Server) boardIsland(c *boardCtx, d *boards.Data, f *boards.Field, items []boards.Item) BoardData {
-	data := BoardData{Mode: "campo", Move: c.base() + "/items", Can: c.Edit, Order: true}
+func (s *Server) boardIsland(c *boardCtx, d *boards.Data, f *boards.Field, items []boards.Item) vtrabajo.BoardData {
+	data := vtrabajo.BoardData{Mode: "campo", Move: c.base() + "/items", Can: c.Edit, Order: true}
 	if f == nil {
 		return data
 	}
@@ -386,22 +275,22 @@ func (s *Server) boardIsland(c *boardCtx, d *boards.Data, f *boards.Field, items
 	switch f.Kind {
 	case boards.KindSelect:
 		for _, o := range f.Options {
-			data.Cols = append(data.Cols, BoardCol{ID: o.ID.String(), Title: o.Name, Hint: o.Description})
+			data.Cols = append(data.Cols, vtrabajo.BoardCol{ID: o.ID.String(), Title: o.Name, Hint: o.Description})
 		}
 	case boards.KindIteration:
 		for _, it := range f.Iterations {
-			data.Cols = append(data.Cols, BoardCol{ID: it.ID.String(), Title: it.Title, Hint: dayRange(it.Start, it.End())})
+			data.Cols = append(data.Cols, vtrabajo.BoardCol{ID: it.ID.String(), Title: it.Title, Hint: vtrabajo.DayRange(it.Start, it.End())})
 		}
 	}
-	data.Cols = append(data.Cols, BoardCol{ID: "", Title: "Sin " + strings.ToLower(f.Name)})
+	data.Cols = append(data.Cols, vtrabajo.BoardCol{ID: "", Title: "Sin " + strings.ToLower(f.Name)})
 	for _, it := range items {
-		k := BoardCard{ID: it.ID.String(), Ref: it.Ref(), Title: it.Title, Kind: it.Kind, Href: it.Path(c.Org.Slug), Closed: !it.Open(), Milestone: it.Milestone,
+		k := vtrabajo.BoardCard{ID: it.ID.String(), Ref: it.Ref(), Title: it.Title, Kind: it.Kind, Href: it.Path(c.Org.Slug), Closed: !it.Open(), Milestone: it.Milestone,
 			Labels: []string{}, Colors: []string{}, Assignees: []string{}, Agents: []bool{}, Extras: []string{}}
 		if it.Draft {
 			k.Kind = "borrador"
 		}
 		if !it.Open() {
-			k.Reason = reasonText(it.CloseReason)
+			k.Reason = vtrabajo.ReasonText(it.CloseReason)
 		}
 		if it.Type != "" {
 			k.Extras = append(k.Extras, it.Type)
@@ -443,7 +332,7 @@ func (s *Server) boardIsland(c *boardCtx, d *boards.Data, f *boards.Field, items
 }
 
 // capColumns deja en cada columna las primeras limit tarjetas (en el orden de la vista) y anota en la columna cuántas faltan.
-func capColumns(data *BoardData, limit int, more string) {
+func capColumns(data *vtrabajo.BoardData, limit int, more string) {
 	shown := map[string]int{}
 	rest := map[string]int{}
 	restPoints := map[string]float64{}
@@ -466,28 +355,16 @@ func capColumns(data *BoardData, limit int, more string) {
 	}
 }
 
-func reasonText(r string) string {
-	switch r {
-	case "not_planned":
-		return "no se hará"
-	case "duplicate":
-		return "duplicado"
-	case "resolved":
-		return "resuelto"
-	}
-	return ""
-}
-
-func roadmap(f boards.Field, items []boards.Item, now time.Time) []RoadRow {
+func roadmap(f boards.Field, items []boards.Item, now time.Time) []vtrabajo.RoadRow {
 	its := append([]boards.Iteration(nil), f.Iterations...)
 	sort.Slice(its, func(a, b int) bool { return its[a].Start.Before(its[b].Start) })
 	idx := map[uuid.UUID]int{}
-	var rows []RoadRow
+	var rows []vtrabajo.RoadRow
 	for _, it := range its {
 		idx[it.ID] = len(rows)
-		rows = append(rows, RoadRow{Title: it.Title, Start: it.Start, End: it.End(), Current: it.Contains(now)})
+		rows = append(rows, vtrabajo.RoadRow{Title: it.Title, Start: it.Start, End: it.End(), Current: it.Contains(now)})
 	}
-	none := RoadRow{Title: "Sin " + strings.ToLower(f.Name)}
+	none := vtrabajo.RoadRow{Title: "Sin " + strings.ToLower(f.Name)}
 	for _, it := range items {
 		row := &none
 		if v, ok := it.Values[f.ID]; ok {
@@ -504,14 +381,6 @@ func roadmap(f boards.Field, items []boards.Item, now time.Time) []RoadRow {
 		rows = append(rows, none)
 	}
 	return rows
-}
-
-// markTitle es cómo se nombra un ítem en una fila de la línea de tiempo: «acuario#12 Título», o el título de un borrador.
-func markTitle(it boards.Item) string {
-	if it.Draft {
-		return it.Title
-	}
-	return it.Ref() + " " + it.Title
 }
 
 // slotNote es lo que se avisa de un ítem, en una línea: si está vencido y a qué espera.
@@ -546,7 +415,7 @@ func slotNote(sl boards.Slot) string {
 	return strings.Join(parts, "; ")
 }
 
-func timelineInput(road []RoadRow, miles []boards.DueMilestone, slots []boards.Slot, scale string, now time.Time) boards.TimelineInput {
+func timelineInput(road []vtrabajo.RoadRow, miles []boards.DueMilestone, slots []boards.Slot, scale string, now time.Time) boards.TimelineInput {
 	in := boards.TimelineInput{Scale: scale, Today: now}
 	for _, r := range road {
 		if !r.Start.IsZero() {
@@ -557,7 +426,7 @@ func timelineInput(road []RoadRow, miles []boards.DueMilestone, slots []boards.S
 		in.Marks = append(in.Marks, boards.TLPoint{Title: m.ProjectSlug + " · " + m.Title, Date: m.Due})
 	}
 	for _, sl := range slots {
-		it := boards.TLItem{Title: markTitle(sl.Item), Note: slotNote(sl), BarStart: sl.BarStart, BarEnd: sl.BarEnd, Mark: sl.Mark}
+		it := boards.TLItem{Title: vtrabajo.MarkTitle(sl.Item), Note: slotNote(sl), BarStart: sl.BarStart, BarEnd: sl.BarEnd, Mark: sl.Mark}
 		if !sl.Item.Draft {
 			// Un issue solo espera a otros de su proyecto, así que quien ve una punta de la flecha puede leer la otra.
 			key := func(n int) string { return sl.Item.ProjectID.String() + "/" + strconv.Itoa(n) }
@@ -573,18 +442,10 @@ func timelineInput(road []RoadRow, miles []boards.DueMilestone, slots []boards.S
 
 // ---------- búsqueda para añadir ----------
 
-// BoardSearchVM es el fragmento de resultados de «Añadir ítems».
-type BoardSearchVM struct {
-	Base    string
-	Q       string
-	Results []boards.Match
-	OnBoard map[string]bool
-}
-
 func (s *Server) boardSearch(w http.ResponseWriter, r *http.Request, c *boardCtx) {
 	ctx := r.Context()
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	vm := BoardSearchVM{Base: c.base(), Q: q, OnBoard: map[string]bool{}}
+	vm := vtrabajo.BoardSearchVM{Base: c.base(), Q: q, OnBoard: map[string]bool{}}
 	if q != "" {
 		ms, err := s.boards.svc.SearchIssues(ctx, s.readableProjects(ctx, c), q, 15)
 		if err != nil {
@@ -601,24 +462,10 @@ func (s *Server) boardSearch(w http.ResponseWriter, r *http.Request, c *boardCtx
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, r, http.StatusOK, boardSearchResults(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.BoardSearchResults(vm))
 }
 
 // ---------- ajustes ----------
-
-// BoardSettingsVM es el dato de la página de ajustes del tablero.
-type BoardSettingsVM struct {
-	Page
-	Org   store.Organization
-	Base  string
-	Data  *boards.Data
-	Board boards.Board
-	// SelectFields son los campos de selección (los únicos que una regla puede cambiar).
-	SelectFields []boards.Field
-	CanPublish   bool
-	// Archived son los últimos issues archivados que quien mira puede leer.
-	Archived []boards.Archived
-}
 
 func (s *Server) boardSettings(w http.ResponseWriter, r *http.Request, c *boardCtx) {
 	d, err := s.boards.svc.Load(r.Context(), c.Board, nil)
@@ -626,7 +473,7 @@ func (s *Server) boardSettings(w http.ResponseWriter, r *http.Request, c *boardC
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el tablero", err.Error())
 		return
 	}
-	vm := BoardSettingsVM{Org: c.Org, Base: c.base(), Data: d, Board: c.Board, CanPublish: s.mayPublishBoard(r.Context(), c.User, c.Org.ID)}
+	vm := vtrabajo.BoardSettingsVM{Org: c.Org, Base: c.base(), Data: d, Board: c.Board, CanPublish: s.mayPublishBoard(r.Context(), c.User, c.Org.ID)}
 	for _, f := range d.Fields {
 		if f.Kind == boards.KindSelect {
 			vm.SelectFields = append(vm.SelectFields, f)
@@ -636,9 +483,9 @@ func (s *Server) boardSettings(w http.ResponseWriter, r *http.Request, c *boardC
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el tablero", "Es un fallo nuestro; inténtalo de nuevo.")
 		return
 	}
-	vm.Page = s.liteUser(w, r, c.User, "tableros", "Ajustes de "+c.Board.Title, Crumb{Label: c.Org.Name, Href: "/" + c.Org.Slug}, Crumb{Label: "Tableros", Href: "/" + c.Org.Slug + "/tableros"},
-		Crumb{Label: c.Board.Title, Href: c.base()}, Crumb{Label: "Ajustes"})
-	s.render(w, r, http.StatusOK, boardSettingsView(vm))
+	vm.Page = s.liteUser(w, r, c.User, "tableros", "Ajustes de "+c.Board.Title, vbase.Crumb{Label: c.Org.Name, Href: "/" + c.Org.Slug}, vbase.Crumb{Label: "Tableros", Href: "/" + c.Org.Slug + "/tableros"},
+		vbase.Crumb{Label: c.Board.Title, Href: c.base()}, vbase.Crumb{Label: "Ajustes"})
+	s.render(w, r, http.StatusOK, vtrabajo.BoardSettingsView(vm))
 }
 
 // itemUnarchive devuelve a las vistas un issue archivado, si quien lo pide puede leer su proyecto.

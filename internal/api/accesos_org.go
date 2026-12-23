@@ -46,7 +46,7 @@ func init() {
 	docs["POST "+orgAccessRoute+"/{id}/approve"] = opDoc{Tag: tOrgs, Summary: "Aprobar un acceso que espera", Perm: authz.OrgAccessReview, NoContent: true, Status: http.StatusNoContent,
 		Desc: "Deja entrar en la organización a un token, autorización, sesión o política de CI que esperaba aprobación. Solo una persona que sea dueña. Para rechazarlo, quítale el acceso. 404 si no espera."}
 	docs["DELETE "+orgAccessRoute+"/{id}"] = opDoc{Tag: tOrgs, Summary: "Quitar a un acceso el acceso a la organización", Perm: authz.OrgAccessReview, NoContent: true, Status: http.StatusNoContent,
-		Desc: "Solo corta en esta organización y no se deshace; en las demás sigue igual. Solo una persona que sea dueña. 404 si no la alcanza."}
+		Desc: "Solo corta en esta organización y no se deshace; en las demás sigue igual. Lo que `jig` ya tenía no se corta por organización: a un agente se le cortan en segundos todas sus credenciales de `jig` (con lo que le quede saca otras) y a una persona le caducan solas en 5 minutos como mucho. Solo una persona que sea dueña. 404 si no la alcanza."}
 }
 
 func (a *API) orgTokenAccess(w http.ResponseWriter, r *http.Request, c caller) {

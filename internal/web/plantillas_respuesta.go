@@ -11,6 +11,8 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/replies"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 // Plantillas de respuesta de un proyecto (/{org}/{proj}/ajustes/plantillas-de-respuesta) y de una organización
@@ -32,32 +34,15 @@ func init() {
 	})
 }
 
-// ReplyTemplatesVM es la pantalla de plantillas de un proyecto o de una organización.
-type ReplyTemplatesVM struct {
-	Page
-	Of        string // el nombre del proyecto o de la organización
-	Org       bool
-	Base      string // la dirección de la pantalla, sin barra final
-	CanManage bool
-	Rows      []ReplyRow
-	Max       int
-	MaxTitle  int
-	MaxBody   int
-	NewTitle  string
-	NewBody   string
-	NewError  string
-	EditError map[string]string
-}
-
 // replyTemplatesAt es de dónde son las plantillas de una petición y quién la hace.
 type replyTemplatesAt struct {
 	scope replies.Scope
-	vm    ReplyTemplatesVM
+	vm    vtrabajo.ReplyTemplatesVM
 	actor authz.Actor
-	org   uuid.UUID
+	Org   uuid.UUID `json:"-"`
 }
 
-func (s *Server) projReplyTemplatesAt(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, write bool) (replyTemplatesAt, bool) {
+func (s *Server) projReplyTemplatesAt(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, write bool) (replyTemplatesAt, bool) {
 	var at replyTemplatesAt
 	if u == nil {
 		s.toLogin(w, r)
@@ -74,11 +59,11 @@ func (s *Server) projReplyTemplatesAt(w http.ResponseWriter, r *http.Request, re
 		s.fail(w, r, http.StatusForbidden, "Las plantillas del proyecto las escriben sus mantenedores", "Pídele el rol de mantenedor a quien es dueño del proyecto.")
 		return at, false
 	}
-	at.org = ref.Org.ID
+	at.Org = ref.Org.ID
 	at.scope = replies.Scope{Org: ref.Project.OrgID, Project: &ref.Project.ID}
 	name := ref.Org.Slug + "/" + ref.Project.Slug
-	at.vm = ReplyTemplatesVM{Page: s.pageFor(w, r, *u, "Plantillas de respuesta · "+name, "ajustes",
-		Crumb{Label: ref.Project.Name, Href: ref.Base()}, Crumb{Label: "Plantillas de respuesta"}),
+	at.vm = vtrabajo.ReplyTemplatesVM{Page: s.pageFor(w, r, *u, "Plantillas de respuesta · "+name, "ajustes",
+		vbase.Crumb{Label: ref.Project.Name, Href: ref.Base()}, vbase.Crumb{Label: "Plantillas de respuesta"}),
 		Of: name, Base: ref.Base() + "/ajustes" + replyTemplatesPath, CanManage: manage}
 	return at, true
 }
@@ -98,15 +83,15 @@ func (s *Server) orgReplyTemplatesAt(w http.ResponseWriter, r *http.Request, u s
 		s.fail(w, r, http.StatusForbidden, "Las plantillas de la organización las escriben sus dueños", "Pídesela a quien es dueño de la organización.")
 		return at, false
 	}
-	at.actor, at.org = c.Actor, org.ID
+	at.actor, at.Org = c.Actor, org.ID
 	at.scope = replies.Scope{Org: org.ID}
-	at.vm = ReplyTemplatesVM{Page: s.pageFor(w, r, u, "Plantillas de respuesta · "+org.Name, "orgs",
-		Crumb{Label: "Organizaciones", Href: "/orgs"}, Crumb{Label: org.Name, Href: "/orgs/" + org.Slug}, Crumb{Label: "Plantillas de respuesta"}),
+	at.vm = vtrabajo.ReplyTemplatesVM{Page: s.pageFor(w, r, u, "Plantillas de respuesta · "+org.Name, "orgs",
+		vbase.Crumb{Label: "Organizaciones", Href: "/orgs"}, vbase.Crumb{Label: org.Name, Href: "/orgs/" + org.Slug}, vbase.Crumb{Label: "Plantillas de respuesta"}),
 		Of: org.Name, Org: true, Base: "/orgs/" + org.Slug + replyTemplatesPath, CanManage: manage}
 	return at, true
 }
 
-func (s *Server) renderReplyTemplates(w http.ResponseWriter, r *http.Request, at replyTemplatesAt, status int, edit func(*ReplyTemplatesVM)) {
+func (s *Server) renderReplyTemplates(w http.ResponseWriter, r *http.Request, at replyTemplatesAt, status int, edit func(*vtrabajo.ReplyTemplatesVM)) {
 	list, err := replies.New(s.q).ListScope(r.Context(), at.scope)
 	if err != nil {
 		s.logErr(r, err)
@@ -122,7 +107,7 @@ func (s *Server) renderReplyTemplates(w http.ResponseWriter, r *http.Request, at
 		edit(&vm)
 	}
 	noStore(w)
-	s.render(w, r, status, replyTemplatesPage(vm))
+	s.render(w, r, status, vtrabajo.ReplyTemplatesPage(vm))
 }
 
 func replyTemplateMessage(err error) string {
@@ -135,7 +120,7 @@ func replyTemplateMessage(err error) string {
 }
 
 func (s *Server) auditReplyTemplate(r *http.Request, at replyTemplatesAt, action, id string) {
-	s.audit.Log(r.Context(), audit.Event{OrgID: &at.org, Action: action, ResourceKind: "reply_template", ResourceID: id, IP: clientIP(r)}.By(at.actor))
+	s.audit.Log(r.Context(), audit.Event{OrgID: &at.Org, Action: action, ResourceKind: "reply_template", ResourceID: id, IP: clientIP(r)}.By(at.actor))
 }
 
 func (s *Server) replyTemplateCreate(w http.ResponseWriter, r *http.Request, at replyTemplatesAt) {
@@ -149,7 +134,7 @@ func (s *Server) replyTemplateCreate(w http.ResponseWriter, r *http.Request, at 
 		s.auditReplyTemplate(r, at, audit.ReplyTemplateCreated, x.ID.String())
 		s.finish(w, r, at.vm.Base, nil, "Plantilla guardada.")
 	case msg != "":
-		s.renderReplyTemplates(w, r, at, http.StatusUnprocessableEntity, func(vm *ReplyTemplatesVM) {
+		s.renderReplyTemplates(w, r, at, http.StatusUnprocessableEntity, func(vm *vtrabajo.ReplyTemplatesVM) {
 			vm.NewTitle, vm.NewBody, vm.NewError = title, body, msg
 		})
 	default:
@@ -176,7 +161,7 @@ func (s *Server) replyTemplateEdit(w http.ResponseWriter, r *http.Request, at re
 		s.avisoSet(w, "aviso", "Esa plantilla ya no existe.")
 		http.Redirect(w, r, at.vm.Base, http.StatusSeeOther)
 	case msg != "":
-		s.renderReplyTemplates(w, r, at, http.StatusUnprocessableEntity, func(vm *ReplyTemplatesVM) {
+		s.renderReplyTemplates(w, r, at, http.StatusUnprocessableEntity, func(vm *vtrabajo.ReplyTemplatesVM) {
 			vm.EditError = map[string]string{id.String(): msg}
 			for i := range vm.Rows { // lo escrito se queda en el formulario de esa fila
 				if vm.Rows[i].ID == id.String() {
@@ -207,25 +192,25 @@ func (s *Server) replyTemplateDelete(w http.ResponseWriter, r *http.Request, at 
 	}
 }
 
-func (s *Server) projReplyTemplates(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projReplyTemplates(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if at, ok := s.projReplyTemplatesAt(w, r, ref, u, false); ok {
 		s.renderReplyTemplates(w, r, at, http.StatusOK, nil)
 	}
 }
 
-func (s *Server) projReplyTemplateCreate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projReplyTemplateCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if at, ok := s.projReplyTemplatesAt(w, r, ref, u, true); ok {
 		s.replyTemplateCreate(w, r, at)
 	}
 }
 
-func (s *Server) projReplyTemplateEdit(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projReplyTemplateEdit(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if at, ok := s.projReplyTemplatesAt(w, r, ref, u, true); ok {
 		s.replyTemplateEdit(w, r, at)
 	}
 }
 
-func (s *Server) projReplyTemplateDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projReplyTemplateDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if at, ok := s.projReplyTemplatesAt(w, r, ref, u, true); ok {
 		s.replyTemplateDelete(w, r, at)
 	}

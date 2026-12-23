@@ -7,7 +7,7 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/rls"
 	"jighub/internal/store"
-	"jighub/internal/web"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Quien solo es de un proyecto no sabe desde cuándo no se conecta la máquina que prueba otro, aunque pueda cerrar el issue.
@@ -35,7 +35,7 @@ func TestLastSeenRunnerIsForMembersOfThatProject(t *testing.T) {
 	if err := e.q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: org.ID, ProjectID: jig.ID, UserID: &carla.ID, Role: "maintainer"}); err != nil {
 		t.Fatal(err)
 	}
-	ref := web.ProjectRef{Org: org, Project: jig}
+	ref := vbase.ProjectRef{Org: org, Project: jig}
 	aqui := issues.LandLink{ProjectID: jig.ID}
 	fuera := issues.LandLink{ProjectID: otro.ID, Project: "otro"}
 	if !e.srv.VeMaquinaForTest(ctx, ref, &carla, aqui, false) {

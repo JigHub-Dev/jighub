@@ -2,9 +2,7 @@ package web
 
 import (
 	"context"
-	"net/url"
 	"slices"
-	"strings"
 
 	"jighub/internal/store"
 )
@@ -37,12 +35,4 @@ func (s *Server) pathTxs(ctx context.Context, p store.Project, rel string, tip u
 	txs = slices.Compact(txs)
 	slices.Reverse(txs)
 	return txs[:min(len(txs), atomEntries)], nil
-}
-
-// feedHref es el feed del tronco de una ruta ("" es todo).
-func feedHref(base, rel string) string {
-	if rel = strings.Trim(rel, "/"); rel == "" {
-		return base + "/tronco.atom"
-	}
-	return base + "/tronco.atom?ruta=" + url.QueryEscape(rel)
 }

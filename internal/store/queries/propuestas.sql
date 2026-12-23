@@ -119,6 +119,9 @@ FROM (
                     AND c.deleted_at IS NULL AND c.pending_by IS NULL AND strpos(lower(c.body), lower(sqlc.arg(text))) > 0
                     AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden'))
          OR p.number::text = ltrim(sqlc.arg(text), '#'))
+    -- `is:bloqueada`: abierta y con algo delante sin entrar, sea una dependencia o la de debajo en la cadena.
+    AND (sqlc.arg(blocked)::boolean = false OR (p.state = 'open' AND EXISTS (
+          SELECT 1 FROM proposals x WHERE x.project_id = p.project_id AND (x.number = ANY(p.depends_on) OR x.number = p.below_number) AND x.state <> 'merged')))
   ORDER BY pos
   LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip_rows)
 ) s

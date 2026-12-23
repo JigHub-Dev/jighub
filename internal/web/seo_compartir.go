@@ -11,6 +11,7 @@ import (
 	"jighub/internal/releases"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/wiki"
 )
 
@@ -26,7 +27,7 @@ func shareText(src, fallback string) string {
 }
 
 // metaShared es metaProject para compartir sin indexar.
-func (s *Server) metaShared(ref ProjectRef, u *store.User, title, desc, pathq string) *ui.Meta {
+func (s *Server) metaShared(ref vbase.ProjectRef, u *store.User, title, desc, pathq string) *ui.Meta {
 	m := s.metaProject(ref, u, "article", title, desc, pathq)
 	if m != nil {
 		m.NoIndex = true
@@ -35,7 +36,7 @@ func (s *Server) metaShared(ref ProjectRef, u *store.User, title, desc, pathq st
 }
 
 // metaIssue son los de un issue. Una descripción oculta por moderación no sale.
-func (s *Server) metaIssue(ref ProjectRef, u *store.User, vm IssueVM) *ui.Meta {
+func (s *Server) metaIssue(ref vbase.ProjectRef, u *store.User, vm vbase.IssueVM) *ui.Meta {
 	full := ui.FullName(ref.Org.Slug, ref.Project.Slug)
 	n := strconv.Itoa(vm.Issue.Number)
 	raw := vm.X.Conv.Description.Raw
@@ -46,7 +47,7 @@ func (s *Server) metaIssue(ref ProjectRef, u *store.User, vm IssueVM) *ui.Meta {
 }
 
 // metaRelease son los de una versión publicada; un borrador no tiene.
-func (s *Server) metaRelease(ref ProjectRef, u *store.User, rel releases.Release) *ui.Meta {
+func (s *Server) metaRelease(ref vbase.ProjectRef, u *store.User, rel releases.Release) *ui.Meta {
 	if rel.Draft {
 		return nil
 	}
@@ -59,7 +60,7 @@ func (s *Server) metaRelease(ref ProjectRef, u *store.User, rel releases.Release
 var shareLinks = regexp.MustCompile(`!?\[([^\[\]]*)\]\([^()\s]*(?:\s+"[^"]*")?\)|\[\[([^\[\]]*)\]\]`)
 
 // metaWiki son los de una página de la wiki. Una oculta por moderación no pone nada propio, mire quien mire.
-func (s *Server) metaWiki(ref ProjectRef, u *store.User, doc wiki.Page) *ui.Meta {
+func (s *Server) metaWiki(ref vbase.ProjectRef, u *store.User, doc wiki.Page) *ui.Meta {
 	if doc.Hidden {
 		return nil
 	}
@@ -70,7 +71,7 @@ func (s *Server) metaWiki(ref ProjectRef, u *store.User, doc wiki.Page) *ui.Meta
 }
 
 // metaWikiIndex es el índice de la wiki. Sin páginas a la vista no hay nada que compartir.
-func (s *Server) metaWikiIndex(ref ProjectRef, u *store.User, pages []wiki.Item) *ui.Meta {
+func (s *Server) metaWikiIndex(ref vbase.ProjectRef, u *store.User, pages []wiki.Item) *ui.Meta {
 	for _, p := range pages {
 		if !p.Hidden {
 			full := ui.FullName(ref.Org.Slug, ref.Project.Slug)

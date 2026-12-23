@@ -19,7 +19,8 @@ func init() {
 	docs["GET "+b+"/{id}"] = opDoc{Tag: tVivo, Summary: "Una ejecución de una tarea", Perm: authz.ProjectRead, Resp: taskRunDetailJSON{},
 		Desc: "Su estado, el final del registro y sus archivos. " + members}
 	docs["DELETE "+b+"/{id}"] = opDoc{Tag: tVivo, Summary: "Borrar una ejecución terminada", Perm: authz.ProjectSettings, NoContent: true,
-		Desc: "Con su registro y sus archivos, para siempre: solo una persona que administra el proyecto (a un agente, 403 `people_only`). Una en marcha se cancela antes (422). " + members}
+		Query: []Param{{Name: "confirm", In: "query", Type: "boolean", Desc: "Tiene que ser `true`: sin él no borra."}},
+		Desc:  "Con su registro y sus archivos, para siempre: solo una persona que administra el proyecto (a un agente, 403 `people_only`). Sin `confirm=true`, 409 `confirmation_required`. Una en marcha se cancela antes (422). " + members}
 	docs["GET "+b+"/{id}/log"] = opDoc{Tag: tVivo, Summary: "El registro entero de una ejecución", Perm: authz.ProjectRead, Download: "text/plain",
 		Desc: "Con los secretos tapados. " + members}
 	docs["GET "+b+"/{id}/files/{file}"] = opDoc{Tag: tVivo, Summary: "Bajar un archivo de una ejecución", Perm: authz.ProjectRead, Download: "application/octet-stream",

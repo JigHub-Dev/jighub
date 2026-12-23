@@ -14,7 +14,7 @@ class ResponseInfo:
     headers: Mapping[str, str]
     etag: str
     request_id: str
-    attempts: int  # peticiones hechas: más de una si hubo reintentos por 429
+    attempts: int  # peticiones hechas: más de una si hubo reintentos
     # X-RateLimit-*: tope por minuto, lo que queda y cuándo se renueva (segundos desde 1970); None si no vienen
     rate_limit: Optional[int] = None
     rate_remaining: Optional[int] = None

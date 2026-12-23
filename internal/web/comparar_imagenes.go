@@ -13,6 +13,8 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Comparar imágenes (docs/diseno/COMPARAR-IMAGENES.md): diff.json?imagen=1 dice cómo son las dos versiones de una imagen de un
@@ -51,9 +53,9 @@ func (out *imagePair) setDelta() {
 	out.Same = x.hash != "" && x.hash == y.hash
 	switch d := y.Bytes - x.Bytes; {
 	case d > 0:
-		out.Delta = "+" + humanSize(d)
+		out.Delta = "+" + vbase.HumanSize(d)
 	case d < 0:
-		out.Delta = "−" + humanSize(-d)
+		out.Delta = "−" + vbase.HumanSize(-d)
 	}
 }
 
@@ -82,9 +84,9 @@ func imageFormat(ext string, head []byte) (w, h int, raster, ok bool) {
 
 // describeImage decide qué se enseña de una versión: la imagen o por qué no.
 func describeImage(rel string, head []byte, info jigd.CatInfo) imageSide {
-	side := imageSide{Bytes: info.Size, Size: humanSize(info.Size), hash: info.Hash}
-	if info.Size > maxImageBytes {
-		side.Note = "Pesa " + side.Size + ": pasa del tope de " + humanSize(maxImageBytes) + " y no se carga aquí."
+	side := imageSide{Bytes: info.Size, Size: vbase.HumanSize(info.Size), hash: info.Hash}
+	if info.Size > vbase.MaxImageBytes {
+		side.Note = "Pesa " + side.Size + ": pasa del tope de " + vbase.HumanSize(vbase.MaxImageBytes) + " y no se carga aquí."
 		return side
 	}
 	w, h, raster, ok := imageFormat(strings.ToLower(path.Ext(rel)), head)
@@ -93,7 +95,7 @@ func describeImage(rel string, head []byte, info jigd.CatInfo) imageSide {
 	case !ok:
 		side.Note = "El contenido no es una imagen que el navegador sepa mostrar. No se carga."
 	case raster && int64(w)*int64(h) > maxImagePixels:
-		side.Note = "Mide " + thousands(w) + " × " + thousands(h) + " px: es demasiado grande para mostrarla aquí."
+		side.Note = "Mide " + vbase.Thousands(w) + " × " + vbase.Thousands(h) + " px: es demasiado grande para mostrarla aquí."
 	default:
 		side.shown = true
 	}
@@ -101,15 +103,15 @@ func describeImage(rel string, head []byte, info jigd.CatInfo) imageSide {
 }
 
 // imageSideOf mira la versión de rel en @tx; nil si allí no está. @0 es el árbol vacío (para jig, tx 0 sería la punta).
-func (s *Server) imageSideOf(ctx context.Context, ref ProjectRef, tx uint64, rel string) (*imageSide, error) {
+func (s *Server) imageSideOf(ctx context.Context, ref vbase.ProjectRef, tx uint64, rel string) (*imageSide, error) {
 	if tx == 0 {
 		return nil, nil
 	}
 	p := ref.Project
-	side, err := memo(s.cache, "img:"+scopeKey(ctx, p)+":"+strconv.FormatUint(tx, 10)+":"+rel, forever, func() (imageSide, error) {
-		head, info, err := s.jd.ReadHead(ctx, p.JigdProject, tx, rel, imageHeadBytes)
+	side, err := memo(s.cache, "img:"+s.ambito(ctx, p)+":"+strconv.FormatUint(tx, 10)+":"+rel, forever, func() (imageSide, error) {
+		head, info, err := s.jd.ReadHead(ctx, p.JigdProject, tx, rel, vcodigo.ImageHeadBytes)
 		if info.Kind != "" && info.Kind != "file" {
-			return imageSide{Size: humanSize(info.Size), Bytes: info.Size, Note: "No es un archivo, así que no hay imagen que mostrar."}, nil
+			return imageSide{Size: vbase.HumanSize(info.Size), Bytes: info.Size, Note: "No es un archivo, así que no hay imagen que mostrar."}, nil
 		}
 		if err != nil {
 			return imageSide{}, err
@@ -122,7 +124,7 @@ func (s *Server) imageSideOf(ctx context.Context, ref ProjectRef, tx uint64, rel
 	if err != nil {
 		return nil, err
 	}
-	raw := codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: tx}.Raw(rel)
+	raw := vbase.CodeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: tx}.Raw(rel)
 	side.Download = raw + "?descargar=1"
 	if side.shown {
 		side.Src = raw
@@ -132,7 +134,7 @@ func (s *Server) imageSideOf(ctx context.Context, ref ProjectRef, tx uint64, rel
 
 // imageDiffJSON contesta diff.json?imagen=1 de un cambio o un rango. a es el @N de antes y b el de después; «antes» es la ruta
 // que tenía el archivo si se renombró. Quien llama ya comprobó que se ve el proyecto, que es el permiso de /crudo.
-func (s *Server) imageDiffJSON(ctx context.Context, w http.ResponseWriter, r *http.Request, ref ProjectRef, a, b uint64, file string) {
+func (s *Server) imageDiffJSON(ctx context.Context, w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, a, b uint64, file string) {
 	old, err := cleanPath(r.URL.Query().Get("antes"))
 	if err != nil || file == "" {
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ruta inválida"})
@@ -172,7 +174,7 @@ func inlineImage(rel string, data []byte) *imageSide {
 	if data == nil {
 		return nil
 	}
-	side := describeImage(rel, data[:min(len(data), imageHeadBytes)], jigd.CatInfo{Size: int64(len(data)), Hash: proposals.ContentHash(data)})
+	side := describeImage(rel, data[:min(len(data), vcodigo.ImageHeadBytes)], jigd.CatInfo{Size: int64(len(data)), Hash: proposals.ContentHash(data)})
 	if side.shown {
 		side.Src = "data:" + imageExt[strings.ToLower(path.Ext(rel))] + ";base64," + base64.StdEncoding.EncodeToString(data)
 	}
@@ -181,7 +183,7 @@ func inlineImage(rel string, data []byte) *imageSide {
 
 // propImageJSON es diff.json?imagen=1 de una propuesta. Como comparar por celdas, pide sesión porque lee la base de jig; quien
 // llama ya comprobó que se ve la propuesta.
-func (s *Server) propImageJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, pr proposals.Proposal) {
+func (s *Server) propImageJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, pr proposals.Proposal) {
 	if u == nil {
 		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Entra para comparar las imágenes."})
 		return

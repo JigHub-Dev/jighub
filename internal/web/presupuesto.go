@@ -20,6 +20,7 @@ import (
 	"jighub/internal/parada"
 	"jighub/internal/presupuesto"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/webhooks"
 )
 
@@ -30,9 +31,9 @@ func init() {
 		p.HandleFunc("POST "+b+"/{id}/quitar", s.project(s.writer(authz.ProjectSettings, s.budgetRemove)))
 		p.HandleFunc("POST "+b+"/{id}/levantar", s.project(s.writer(authz.ProjectSettings, s.budgetLift)))
 	})
-	auditLabels[audit.TokenBudgetSet] = "Puso o cambió un presupuesto de tokens"
-	auditLabels[audit.TokenBudgetRemoved] = "Quitó un presupuesto de tokens"
-	auditLabels[audit.TokenBudgetLifted] = "Levantó el freno de un presupuesto de tokens"
+	vbase.AuditLabels[audit.TokenBudgetSet] = "Puso o cambió un presupuesto de tokens"
+	vbase.AuditLabels[audit.TokenBudgetRemoved] = "Quitó un presupuesto de tokens"
+	vbase.AuditLabels[audit.TokenBudgetLifted] = "Levantó el freno de un presupuesto de tokens"
 }
 
 // wireBudgets arma el servicio y lo pone donde frena: la puerta de entrada (entrar y lanzar tareas), las propuestas y la cola.
@@ -58,7 +59,7 @@ func (s *Server) wireBudgets() {
 }
 
 // budgetsVM pone en la página los presupuestos y si quien mira puede cambiarlos.
-func (s *Server) budgetsVM(ctx context.Context, ref ProjectRef, u *store.User, vm *TokenUsageVM) error {
+func (s *Server) budgetsVM(ctx context.Context, ref vbase.ProjectRef, u *store.User, vm *vbase.TokenUsageVM) error {
 	var err error
 	vm.Budgets, err = s.budgets.List(ctx, ref.Project)
 	vm.BudgetsFailed = err != nil
@@ -67,13 +68,13 @@ func (s *Server) budgetsVM(ctx context.Context, ref ProjectRef, u *store.User, v
 }
 
 // budgetAnswer vuelve a la sección con un aviso.
-func (s *Server) budgetAnswer(w http.ResponseWriter, r *http.Request, ref ProjectRef, kind, msg string) {
+func (s *Server) budgetAnswer(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, kind, msg string) {
 	s.avisoSet(w, kind, msg)
 	http.Redirect(w, r, ref.Base()+"/gasto#presupuesto", http.StatusSeeOther)
 }
 
 // budgetPerson corta a lo que no sea una persona: un freno no lo pone ni lo levanta un agente.
-func (s *Server) budgetPerson(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) bool {
+func (s *Server) budgetPerson(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) bool {
 	if authz.ActorOf(u).IsHuman() {
 		return true
 	}
@@ -86,7 +87,7 @@ func (s *Server) budgetFailed(w http.ResponseWriter, r *http.Request, err error)
 	s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar el presupuesto", "Falló la base de datos. Vuelve a intentarlo.")
 }
 
-func (s *Server) budgetAudit(r *http.Request, ref ProjectRef, u store.User, action string, detail map[string]any) {
+func (s *Server) budgetAudit(r *http.Request, ref vbase.ProjectRef, u store.User, action string, detail map[string]any) {
 	s.audit.Log(r.Context(), audit.Event{OrgID: &ref.Project.OrgID, Action: action, ResourceKind: "project", ResourceID: ref.Project.Slug,
 		Detail: detail, IP: clientIP(r)}.By(authz.ActorOf(u)))
 }
@@ -96,12 +97,12 @@ func budgetNumber(raw string) (int64, error) {
 	return strconv.ParseInt(strings.NewReplacer(".", "", ",", "", " ", "", "_", "").Replace(strings.TrimSpace(raw)), 10, 64)
 }
 
-func (s *Server) budgetSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) budgetSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !s.budgetPerson(w, r, ref, u) {
 		return
 	}
 	ctx := r.Context()
-	bad := func() { s.budgetAnswer(w, r, ref, "peligro", capitalize(presupuesto.ErrRange.Error())+".") }
+	bad := func() { s.budgetAnswer(w, r, ref, "peligro", vbase.Capitalize(presupuesto.ErrRange.Error())+".") }
 	in := presupuesto.Input{Period: r.PostFormValue("periodo")}
 	var err error
 	if in.Tokens, err = budgetNumber(r.PostFormValue("tokens")); err != nil {
@@ -137,7 +138,7 @@ func (s *Server) budgetSave(w http.ResponseWriter, r *http.Request, ref ProjectR
 	s.budgetAnswer(w, r, ref, "ok", "Presupuesto guardado.")
 }
 
-func (s *Server) budgetRemove(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) budgetRemove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		s.notFound(w, r)
@@ -159,7 +160,7 @@ func (s *Server) budgetRemove(w http.ResponseWriter, r *http.Request, ref Projec
 	s.budgetAnswer(w, r, ref, "ok", "Presupuesto quitado, y su freno si lo tenía.")
 }
 
-func (s *Server) budgetLift(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) budgetLift(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		s.notFound(w, r)

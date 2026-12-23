@@ -1,0 +1,105 @@
+package vcuentas
+
+import (
+	"jighub/internal/authz"
+	fechas "jighub/internal/fecha"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+templ AccessRequestsPage(vm AccessRequestsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Acceso a { vm.Ref.Project.Name }</h1>
+					<p>Pedir un rol en este proyecto. Lo contesta quien es dueño. <a href="/ayuda/permisos">Cómo funcionan los permisos</a>.</p>
+				</div>
+			</header>
+			if vm.CanList {
+				<section class="seccion" aria-labelledby="pet-lista-t">
+					<h2 id="pet-lista-t">Peticiones que esperan</h2>
+					<ul class="filas" role="list">
+						for _, x := range vm.Requests {
+							<li class="fila">
+								<div class="fila-id">
+									@ui.AvatarCuenta(x.Handle, false)
+									<div>
+										<b>{ x.DisplayName }</b>
+										<small class="mono">{ "@" + x.Handle }</small>
+										<small>Pidió el { x.CreatedAt.Time.UTC().Format("2006-01-02") }</small>
+										if until, renews := vm.Renews[x.ID]; renews {
+											<small>Renovación: su acceso caduca el { fechas.Limite(until) }</small>
+										}
+										if x.Note != "" {
+											<small>{ x.Note }</small>
+										}
+									</div>
+								</div>
+								<div class="fila-acciones">
+									@vbase.RolePill(authz.Role(x.Role))
+								</div>
+								if vm.CanDecide {
+									<form class="en-linea" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/pedir-acceso/" + x.ID.String() + "/aceptar") } novalidate>
+										@ui.Field(ui.FieldProps{ID: "pet-rol-" + x.ID.String(), Label: "Rol"}) {
+											@vbase.RoleSelect("pet-rol-"+x.ID.String(), "rol", authz.Role(x.Role), []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer})
+										}
+										@ui.TextInput(ui.FieldProps{ID: "pet-caduca-" + x.ID.String(), Name: "caduca", Type: "date", Label: "Caduca el", Optional: true})
+										@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Dar acceso", Small: true, Type: "submit"})
+									</form>
+									<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/pedir-acceso/" + x.ID.String() + "/rechazar") }>
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Rechazar", Small: true, Type: "submit"})
+									</form>
+								}
+							</li>
+						}
+						if len(vm.Requests) == 0 {
+							<li class="fila-vacia">No hay peticiones esperando.</li>
+						}
+					</ul>
+				</section>
+			}
+			if vm.Mine != nil {
+				<section class="seccion" aria-labelledby="pet-mia-t">
+					<h2 id="pet-mia-t">Tu petición</h2>
+					<p>
+						Pediste el { vm.Mine.CreatedAt.Time.UTC().Format("2006-01-02") }:
+						@vbase.RolePill(authz.Role(vm.Mine.Role))
+					</p>
+					<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/pedir-acceso/retirar") }>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Retirar petición", Small: true, Type: "submit"})
+					</form>
+				</section>
+			}
+			if vm.Mine == nil && vm.Renew != "" {
+				<section class="seccion" aria-labelledby="pet-renovar-t">
+					<h2 id="pet-renovar-t">Renovar tu acceso</h2>
+					<p>
+						Caduca el { fechas.Limite(vm.RenewUntil) }:
+						@vbase.RolePill(vm.Renew)
+					</p>
+					<form class="en-linea" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/pedir-acceso") } novalidate>
+						<input type="hidden" name="rol" value={ string(vm.Renew) }/>
+						@ui.TextInput(ui.FieldProps{ID: "pet-renovar-nota", Name: "nota", Label: "Para qué lo necesitas", Optional: true})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Pedir renovación", Type: "submit"})
+					</form>
+				</section>
+			}
+			if vm.Mine == nil && len(vm.Askable) > 0 {
+				<section class="seccion" aria-labelledby="pet-nueva-t">
+					<h2 id="pet-nueva-t">Pedir acceso</h2>
+					<p class="mut">Con <b>Lector</b> lees, comentas y propones cambios. Con <b>Contribuidor</b>, además entras cambios. <b>Mantenedor</b> aprueba lo protegido y cambia los ajustes.</p>
+					<form class="en-linea" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/pedir-acceso") } novalidate>
+						@ui.Field(ui.FieldProps{ID: "pet-pide-rol", Label: "Rol"}) {
+							@vbase.RoleSelect("pet-pide-rol", "rol", vm.Askable[0], vm.Askable)
+						}
+						@ui.TextInput(ui.FieldProps{ID: "pet-nota", Name: "nota", Label: "Para qué lo quieres", Optional: true})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Pedir acceso", Type: "submit"})
+					</form>
+				</section>
+			} else if vm.Mine == nil && !vm.CanList && vm.Renew == "" {
+				<p class="mut">No hay nada más que pedir: ya tienes el acceso que se puede pedir aquí.</p>
+			}
+		</div>
+	}
+}

@@ -1,0 +1,19 @@
+package vbase
+
+// invitedNotice avisa, donde se aterriza, de las invitaciones por contestar.
+templ InvitedNotice(n int) {
+	if n > 0 {
+		<div class="flash info" role="status">
+			<p>Tienes { Plural(n, "invitación", "invitaciones") } por contestar. <a href="/orgs#invitaciones">Verlas en Organizaciones</a></p>
+		</div>
+	}
+}
+
+// noProjectAccess dice por qué alguien de una organización no ve sus proyectos y a quién pedirlos.
+templ NoProjectAccess(orgs []string) {
+	for _, name := range orgs {
+		<div class="flash info" role="status">
+			<p>Todavía no ves ningún proyecto de { name }. El rol en la organización no abre sus proyectos privados: pide a quien te invitó, o a un dueño de la organización, que te dé acceso.</p>
+		</div>
+	}
+}

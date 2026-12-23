@@ -12,6 +12,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/copiarajustes"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -22,44 +23,35 @@ func init() {
 	})
 }
 
-// SwarmCopyVM es la pantalla.
-type SwarmCopyVM struct {
-	PS      ProjectSettingsVM
-	Sources []CopyChoice
-	Kinds   []CopyChoice
-	Report  *copiarajustes.Report // nil: todavía no se pidió nada; si no, con un solo resultado
-	Problem string
-}
-
 // swarmCopyVM arma el formulario. ok=false: ya respondió.
-func (s *Server) swarmCopyVM(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, from string, kinds []copiarajustes.Kind) (SwarmCopyVM, accounts.Caller, bool) {
+func (s *Server) swarmCopyVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, from string, kinds []copiarajustes.Kind) (vbase.SwarmCopyVM, accounts.Caller, bool) {
 	base, c, ok := s.settingsBase(w, r, ref, u, "copiar-enjambre", "Copiar ajustes del enjambre")
 	if !ok {
-		return SwarmCopyVM{}, c, false
+		return vbase.SwarmCopyVM{}, c, false
 	}
 	sources, err := s.copier().SwarmSources(r.Context(), c, ref.Org, ref.Project)
 	if err != nil {
 		s.logErr(r, err)
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los proyectos", "No se cambió nada. Vuelve a cargar la página.")
-		return SwarmCopyVM{}, c, false
+		return vbase.SwarmCopyVM{}, c, false
 	}
-	vm := SwarmCopyVM{PS: base}
+	vm := vbase.SwarmCopyVM{PS: base}
 	for _, p := range sources {
-		vm.Sources = append(vm.Sources, CopyChoice{Value: p.Slug, Label: p.Name + " (" + p.Slug + ")", Checked: p.Slug == from})
+		vm.Sources = append(vm.Sources, vbase.CopyChoice{Value: p.Slug, Label: p.Name + " (" + p.Slug + ")", Checked: p.Slug == from})
 	}
 	for _, k := range copiarajustes.SwarmKinds {
-		vm.Kinds = append(vm.Kinds, CopyChoice{Value: string(k), Label: k.Name(), Checked: slices.Contains(kinds, k)})
+		vm.Kinds = append(vm.Kinds, vbase.CopyChoice{Value: string(k), Label: k.Name(), Checked: slices.Contains(kinds, k)})
 	}
 	return vm, c, true
 }
 
-func (s *Server) swarmCopyPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) swarmCopyPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if vm, _, ok := s.swarmCopyVM(w, r, ref, u, r.URL.Query().Get("origen"), copiarajustes.SwarmKinds); ok {
-		s.render(w, r, http.StatusOK, swarmCopyView(vm))
+		s.render(w, r, http.StatusOK, vbase.SwarmCopyView(vm))
 	}
 }
 
-func (s *Server) swarmCopyRun(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) swarmCopyRun(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !personHere(r, u) {
 		s.fail(w, r, http.StatusForbidden, "Los ajustes del enjambre los copia una persona", "Ni los agentes ni los tokens los editan.")
 		return
@@ -87,5 +79,5 @@ func (s *Server) swarmCopyRun(w http.ResponseWriter, r *http.Request, ref Projec
 		s.logErr(r, err)
 		vm.Problem, status = "No pudimos leer los ajustes. No se cambió nada: vuelve a intentarlo.", http.StatusInternalServerError
 	}
-	s.render(w, r, status, swarmCopyView(vm))
+	s.render(w, r, status, vbase.SwarmCopyView(vm))
 }

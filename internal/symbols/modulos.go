@@ -1,7 +1,7 @@
 package symbols
 
 // «Ir al paquete o módulo» desde una importación (docs/diseno/SIMBOLOS.md): qué carpeta o archivo del propio proyecto trae cada
-// una. Se lee el texto del archivo (y el go.mod de encima, en Go) y se pregunta si las rutas candidatas existen. No compila ni
+// una. Se lee el texto del archivo (y el go.mod o el tsconfig de encima) y se pregunta si las rutas candidatas existen. No compila ni
 // ejecuta nada, y ante la duda no se enlaza: lo que no se encuentra en el proyecto se deja sin destino.
 
 import (
@@ -113,22 +113,30 @@ func resolveImportsHere(from string, src []byte, tree Tree) []Import {
 		seen[p] = tree.Stat(p)
 		return seen[p]
 	}
-	if lang == Go || lang == Templ {
+	switch lang {
+	case Go, Templ:
 		goTargets(refs, from, stat, tree.Read)
+	case JavaScript, TypeScript:
+		aliasTargets(refs, from, stat, tree.Read) // alias.go
 	}
-	out := make([]Import, len(refs))
-	for i, r := range refs {
-		out[i] = r.Import
+	out := make([]Import, 0, len(refs))
+	for _, r := range refs {
+		im := r.Import
 		for _, c := range r.candidates {
 			want := StatFile
 			if c.dir {
 				want = StatDir
 			}
 			if c.path != "" && c.path != from && stat(c.path) == want {
-				out[i].Path, out[i].Dir = c.path, c.dir
+				im.Path, im.Dir = c.path, c.dir
 				break
 			}
 		}
+		// De los paquetes de JavaScript solo se dice lo que un alias trae del propio proyecto.
+		if im.Path == "" && (lang == JavaScript || lang == TypeScript) && !strings.HasPrefix(im.Name, ".") {
+			continue
+		}
+		out = append(out, im)
 	}
 	return out
 }
@@ -201,10 +209,14 @@ func moduleRefs(lang, from, text string) []moduleRef {
 		case JavaScript, TypeScript:
 			for _, g := range jsModuleRE.FindAllStringSubmatchIndex(l, 10) {
 				spec := l[g[4]:g[5]]
-				if !code(g[2]) || !strings.HasPrefix(spec, ".") {
+				if !code(g[2]) {
 					continue
 				}
-				add(spec, n, jsTargets(dir, spec)...)
+				if strings.HasPrefix(spec, ".") {
+					add(spec, n, jsTargets(dir, spec)...)
+				} else { // un paquete o un alias del tsconfig: sus candidatas las pone aliasTargets
+					add(spec, n)
+				}
 			}
 		case Python:
 			if g := pyFromLineRE.FindStringSubmatch(m); g != nil {

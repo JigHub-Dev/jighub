@@ -142,6 +142,10 @@ func TestPerfilListasDeProyectos(t *testing.T) {
 	expect(t, e.get(t, "/u/ana/listas"), 200, "2 proyectos")
 	expect(t, e.get(t, "/u/ana/listas/para-estudiar"), 200, "equipo/jig", "equipo/secreto", "Ordenar y quitar", "Quitar equipo/secreto de la lista", "Editar la lista", "Borrar la lista", `hx-confirm="¿Borrar la lista «Para estudiar»?`)
 	expect(t, anon.get(t, "/u/ana?pestana=destacados"), 200, `href="/u/ana/listas"`, "Para estudiar")
+	expect(t, anon.get(t, "/u/ana?pestana=destacados&q=jig"), 200, "Buscar entre los destacados", `href="/equipo/jig"`)
+	if b := expect(t, anon.get(t, "/u/ana?pestana=destacados&q=secreto"), 200, "Ningún destacado casa"); strings.Contains(b, `href="/equipo/secreto`) {
+		t.Errorf("buscar no puede sacar un destacado privado: %.600s", b)
+	}
 
 	// Solo lo que ya destacó: un proyecto sin estrella no entra.
 	extra, err := e.q.EnsureProject(ctx, store.EnsureProjectParams{OrgID: eq.ID, Slug: "sinestrella", Name: "sinestrella", JigdProject: "sinestrella", Visibility: "public"})

@@ -1,0 +1,52 @@
+package vbase
+
+import "jighub/internal/web/ui"
+
+// OrgImageVM es la imagen de una organización en el editor de su página.
+type OrgImageVM struct {
+	Action string
+	Name   string
+	URL    string // vacía: se ven las iniciales
+}
+
+templ OrgImageSection(vm OrgImageVM) {
+	<section class="seccion" id="imagen" aria-labelledby="img-t">
+		<h2 id="img-t">Imagen</h2>
+		<div class="foto-fila">
+			@OrgFace(vm.Name, vm.URL)
+			<div class="foto-controles">
+				if !photoUploadOn(ctx) {
+					<p class="mut">{ PhotoUploadOff }</p>
+				} else {
+					<form class="form" method="post" action={ templ.SafeURL(vm.Action) } enctype="multipart/form-data" hx-boost="false">
+						<div class="campo">
+							<label class="campo-etiqueta" for="imagen-archivo">Archivo</label>
+							<input type="file" id="imagen-archivo" name="imagen" accept="image/jpeg,image/png,image/webp,image/gif" aria-describedby="imagen-ayuda" required/>
+							<p class="campo-ayuda" id="imagen-ayuda">JPG, PNG, WebP o GIF, hasta 5 MB. Se recorta al centro en cuadrado y se guarda sin los datos de la cámara ni la ubicación.</p>
+						</div>
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar imagen", Type: "submit"})
+						</div>
+					</form>
+				}
+				if vm.URL != "" {
+					<form method="post" action={ templ.SafeURL(vm.Action) } enctype="multipart/form-data" hx-boost="false">
+						<input type="hidden" name="accion" value="quitar"/>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar imagen", Type: "submit", Small: true})
+					</form>
+				}
+			</div>
+		</div>
+	</section>
+}
+
+// orgFace es la imagen de la organización o, sin ella, sus iniciales.
+templ OrgFace(nombre, url string) {
+	<span class="avatar-org-xl">
+		if url == "" {
+			@ui.AvatarOrg(nombre)
+		} else {
+			<span class="avatar"><img class="avatar-foto" src={ url } alt="" decoding="async"/></span>
+		}
+	</span>
+}

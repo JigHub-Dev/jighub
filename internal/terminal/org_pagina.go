@@ -8,19 +8,20 @@ import (
 // ---- la página de una organización ----
 
 type paginaOrg struct {
-	Slug          string `json:"slug"`
-	Name          string `json:"name"`
-	Description   string `json:"description"`
-	URL           string `json:"url"`
-	Website       string `json:"website"`
-	Location      string `json:"location"`
-	ContactEmail  string `json:"contact_email"`
-	Verified      string `json:"verified_domain"`
-	Readme        string `json:"readme"`
-	MemberReadme  string `json:"member_readme"`
-	ReadmeProject string `json:"readme_project"`
-	Followers     int    `json:"followers"`
-	Projects      int    `json:"projects"`
+	Slug          string   `json:"slug"`
+	Name          string   `json:"name"`
+	Description   string   `json:"description"`
+	URL           string   `json:"url"`
+	Website       string   `json:"website"`
+	Location      string   `json:"location"`
+	ContactEmail  string   `json:"contact_email"`
+	Verified      string   `json:"verified_domain"`
+	Readme        string   `json:"readme"`
+	MemberReadme  string   `json:"member_readme"`
+	ReadmeProject string   `json:"readme_project"`
+	Followers     int      `json:"followers"`
+	Projects      int      `json:"projects"`
+	Languages     []string `json:"languages"`
 	Links         []struct {
 		Label string `json:"label"`
 		URL   string `json:"url"`
@@ -52,12 +53,16 @@ func ordenesOrgPagina() []orden {
 		ordenPedirAcceso,    // peticiones_acceso.go
 		ordenPedirAccesoRetirar,
 		ordenPeticionesDeAcceso,
+		ordenPedirEntrar, // org_peticiones.go
+		ordenPedirEntrarRetirar,
+		ordenPeticionesDeEntrada,
 		ordenOrgCrear,  // org_crear.go
 		ordenOrgImagen, // org_imagen.go
 		ordenOrgImagenQuitar,
 		ordenOrgCargos, // org_cargos.go
 		{ruta: "organizacion pagina", args: "<organización>", n: 1, hacer: (*peticion).organizacionPagina,
-			ayuda: "Lo que enseña la página de una organización: qué hace, enlaces, presentación, fijados, gente y agentes. Se cambia con «organizacion editar» o en la web."},
+			ayuda: "Lo que enseña la página de una organización: qué hace, enlaces, presentación, fijados, gente y agentes. Se cambia con «organizacion editar» o en la web." +
+				" La marca que da al final es la de su --visto."},
 		{ruta: "organizacion mostrarme", args: "<organización>", n: 1, hacer: (*peticion).organizacionMostrarme,
 			ayuda: "Sales tú en la página de una organización de la que eres miembro."},
 		{ruta: "organizacion ocultarme", args: "<organización>", n: 1, hacer: (*peticion).organizacionOcultarme,
@@ -74,7 +79,7 @@ func (p *peticion) organizacionPagina() error {
 	if err != nil {
 		return err
 	}
-	return leer(p, ruta, nil, p.pintaOrg)
+	return leerConMarca(p, ruta, p.pintaOrg)
 }
 
 func (p *peticion) organizacionMostrarme() error { return p.salirEnOrg(true) }
@@ -126,6 +131,9 @@ func (p *peticion) pintaOrg(v paginaOrg) {
 		p.di("%s", linea(v.Description))
 	}
 	p.di("%d proyectos, %d seguidores", v.Projects, v.Followers)
+	if len(v.Languages) > 0 {
+		p.di("Lenguajes: %s", linea(strings.Join(v.Languages, ", ")))
+	}
 	if v.Website != "" {
 		p.di("Sitio: %s", linea(v.Website))
 	}

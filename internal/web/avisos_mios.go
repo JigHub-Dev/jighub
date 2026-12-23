@@ -13,6 +13,8 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/pathwatch"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 const myCodePath = "/avisos/vigilados"
@@ -22,16 +24,6 @@ func init() {
 		g.HandleFunc("GET "+myCodePath, s.acct(s.myCodePage))
 		g.HandleFunc("POST "+myCodePath, s.acct(s.myCodeForget))
 	})
-}
-
-type myCodeVM struct {
-	Page Page
-	Rows []myCodeRow
-}
-
-type myCodeRow struct {
-	ID, Project, Href, Path, What string
-	Hidden                        bool
 }
 
 func (s *Server) myCodePage(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
@@ -72,9 +64,9 @@ func (s *Server) myCodePage(w http.ResponseWriter, r *http.Request, u store.User
 			names[p.ID] = orgs[p.ID] + "/" + p.Slug
 		}
 	}
-	vm := myCodeVM{Page: s.pageFor(w, r, u, "Lo que sigues en el código", "avisos", Crumb{Label: "Lo que sigues en el código"})}
+	vm := vcuentas.MyCodeVM{Page: s.pageFor(w, r, u, "Lo que sigues en el código", "avisos", vbase.Crumb{Label: "Lo que sigues en el código"})}
 	for _, x := range pathwatch.Named(items, names) {
-		row := myCodeRow{ID: x.ID, Project: x.Name, Path: x.Path, Hidden: x.Hidden}
+		row := vcuentas.MyCodeRow{ID: x.ID, Project: x.Name, Path: x.Path, Hidden: x.Hidden}
 		switch x.Kind {
 		case pathwatch.ItemSymbol:
 			row.What = x.Symbol
@@ -86,7 +78,7 @@ func (s *Server) myCodePage(w http.ResponseWriter, r *http.Request, u store.User
 		}
 		vm.Rows = append(vm.Rows, row)
 	}
-	s.render(w, r, http.StatusOK, myCodeView(vm))
+	s.render(w, r, http.StatusOK, vcuentas.MyCodeView(vm))
 }
 
 func (s *Server) myCodeForget(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {

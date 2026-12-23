@@ -22,6 +22,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 	"jighub/internal/web"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // ---------- generador ----------
@@ -51,14 +52,14 @@ func contrast(a, b string) float64 {
 func TestBadgeForPicksTheStateTheStatusStripShows(t *testing.T) {
 	cases := []struct {
 		name string
-		st   web.Status
+		st   vbase.Status
 		want string
 	}{
-		{"verde al día", web.Status{Tip: 9, Green: 9, VerifyOn: true}, "verde @9"},
-		{"con pendientes no es verde", web.Status{Tip: 9, Green: 7, Unverified: 2, VerifyOn: true}, "sin probar (2)"},
-		{"sin @verde todavía", web.Status{Tip: 4, VerifyOn: true}, "sin probar (4)"},
-		{"incidente manda sobre lo demás", web.Status{Tip: 9, Green: 9, Incident: true, VerifyOn: true}, "incidente"},
-		{"sin verificador", web.Status{Tip: 9, Green: 0}, "sin verificador"},
+		{"verde al día", vbase.Status{Tip: 9, Green: 9, VerifyOn: true}, "verde @9"},
+		{"con pendientes no es verde", vbase.Status{Tip: 9, Green: 7, Unverified: 2, VerifyOn: true}, "sin probar (2)"},
+		{"sin @verde todavía", vbase.Status{Tip: 4, VerifyOn: true}, "sin probar (4)"},
+		{"incidente manda sobre lo demás", vbase.Status{Tip: 9, Green: 9, Incident: true, VerifyOn: true}, "incidente"},
+		{"sin verificador", vbase.Status{Tip: 9, Green: 0}, "sin verificador"},
 	}
 	for _, c := range cases {
 		if got := web.BadgeFor(c.st).Value; got != c.want {
@@ -68,7 +69,7 @@ func TestBadgeForPicksTheStateTheStatusStripShows(t *testing.T) {
 }
 
 func TestRenderBadgeIsInertAccessibleAndReadableOnLightAndDark(t *testing.T) {
-	sts := []web.Status{
+	sts := []vbase.Status{
 		{Tip: 142, Green: 142, VerifyOn: true},
 		{Tip: 142, Green: 100, Unverified: 42, VerifyOn: true},
 		{Tip: 142, Green: 142, Incident: true, VerifyOn: true},

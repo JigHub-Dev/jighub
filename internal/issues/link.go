@@ -19,6 +19,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/jigd"
 	"jighub/internal/md"
+	"jighub/internal/mensaje"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -665,7 +666,7 @@ func (s *Service) Lands(ctx context.Context, p conv.Project, number int) ([]Land
 			l.Agent = *r.Agent
 		}
 		if r.Motive != nil {
-			l.Motive = *r.Motive
+			l.Motive = mensaje.Titulo(*r.Motive)
 		}
 		if r.Task != nil {
 			l.Task = *r.Task

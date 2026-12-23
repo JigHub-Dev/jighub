@@ -10,24 +10,7 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/onboarding"
 	"jighub/internal/web/ui"
-)
-
-// PortadaVM es la portada de la nube para quien llega sin sesión: solo ofrece lo que esta instalación hace hoy.
-type PortadaVM struct {
-	Meta      ui.Meta
-	Signup    string            // auth.SignupOpen, SignupInvite o SignupClosed
-	Jig       []onboarding.Step // órdenes para usar jig desde la propia máquina; vacío si hoy no funcionan aquí
-	CanCreate bool              // cualquiera con cuenta puede abrir proyectos
-	Projects  bool              // hay proyectos públicos que explorar
-	Terms     string
-	Abuse     bool
-}
-
-// Los textos de la portada que también salen en sus metadatos y en la tarjeta para compartir (siteCard).
-const (
-	portadaTitular = "Muchos programan a la vez. El código sigue siendo uno."
-	portadaQueEs   = "En jighub, personas y agentes de IA cambian el mismo código al mismo tiempo sin pisarse."
-	portadaOrden   = "Cada cambio entra en orden, con su número, su autor y su motivo."
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 func (s *Server) landing(w http.ResponseWriter, r *http.Request) {
@@ -39,8 +22,8 @@ func (s *Server) landing(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	const desc = portadaQueEs + " " + portadaOrden
-	vm := PortadaVM{
+	const desc = vcodigo.PortadaQueEs + " " + vcodigo.PortadaOrden
+	vm := vcodigo.PortadaVM{
 		Meta: ui.Meta{Title: "jighub: muchos programan a la vez, el código sigue siendo uno", Description: desc, URL: s.abs("/"), Type: "website",
 			Image: s.abs("/tarjeta.png"), ImageAlt: "jighub"},
 		Signup: s.signupPolicy(r.Context()), CanCreate: s.cfg.ProjectCreation != "admin", Terms: s.terms(), Abuse: s.cfg.AbuseContact != "",
@@ -48,7 +31,7 @@ func (s *Server) landing(w http.ResponseWriter, r *http.Request) {
 	if vm.Signup != auth.SignupOpen && vm.Signup != auth.SignupClosed {
 		vm.Signup = auth.SignupInvite
 	}
-	if remote := s.jigAccess().remote; s.cfg.LandingJig && remote != "" {
+	if remote := s.jigAccess().Remote; s.cfg.LandingJig && remote != "" {
 		st := onboarding.RemoteSteps(s.abs(""), remote, "/mi-organizacion/mi-proyecto", "mi-organizacion.mi-proyecto")
 		vm.Jig = append(st[:5:5], st[6]) // instalar, PATH, entrar, traer, carpeta y «land»
 	}
@@ -59,5 +42,5 @@ func (s *Server) landing(w http.ResponseWriter, r *http.Request) {
 	} else {
 		vm.Projects = total > 0
 	}
-	s.render(w, r, http.StatusOK, landingPage(vm))
+	s.render(w, r, http.StatusOK, vcodigo.LandingPage(vm))
 }

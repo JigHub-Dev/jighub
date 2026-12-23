@@ -22,6 +22,7 @@ import (
 	"jighub/internal/md"
 	"jighub/internal/politica"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // orgActivityDays es hasta dónde mira el canal de actividad de una organización.
@@ -121,7 +122,7 @@ func newestPost(posts []community.FeedPost, since time.Time) time.Time {
 
 // discussionsAtom es el canal de las discusiones nuevas de un proyecto público; con `?categoria=`, las de una. Un proyecto que
 // no ve cualquiera, uno sin discusiones encendidas o una discusión oculta no dejan rastro.
-func (s *Server) discussionsAtom(w http.ResponseWriter, r *http.Request, ref ProjectRef, _ *store.User) {
+func (s *Server) discussionsAtom(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, _ *store.User) {
 	if !ref.Project.DiscussionsOn {
 		s.notFound(w, r)
 		return
@@ -253,7 +254,7 @@ func (s *Server) orgActivityAtom(w http.ResponseWriter, r *http.Request) {
 	name := func(id uuid.UUID) string { return org.Slug + "/" + byID[id].Slug }
 
 	type item struct {
-		at    time.Time
+		At    time.Time `json:"-"`
 		entry atomEntry
 	}
 	var items []item
@@ -264,7 +265,7 @@ func (s *Server) orgActivityAtom(w http.ResponseWriter, r *http.Request) {
 	}
 
 	feed, _, err := s.com.Feed(ctx, community.FeedInput{Visible: ids, OrgIDs: []uuid.UUID{org.ID}, OrgProjects: ids,
-		Source: community.FeedFollowed, Days: orgActivityDays, Limit: atomEntries})
+		Source: community.FeedFollowed, Days: orgActivityDays, Limit: atomEntries, NoReleases: true})
 	if err != nil {
 		fail(err)
 		return
@@ -286,7 +287,7 @@ func (s *Server) orgActivityAtom(w http.ResponseWriter, r *http.Request) {
 			if what == "" {
 				what = "Cambios"
 			}
-			summary := countLabel(it.Kept, "land sigue", "lands siguen") + " en el tronco de " + name(it.ProjectID)
+			summary := vbase.CountLabel(it.Kept, "land sigue", "lands siguen") + " en el tronco de " + name(it.ProjectID)
 			if it.Motive != "" {
 				summary += ". " + it.Motive
 			}
@@ -320,13 +321,13 @@ func (s *Server) orgActivityAtom(w http.ResponseWriter, r *http.Request) {
 		add(p.CreatedAt, href, kind, what+name(p.ProjectID)+": "+p.Title, what+name(p.ProjectID)+": "+p.Title+".")
 	}
 
-	sort.SliceStable(items, func(i, j int) bool { return items[i].at.After(items[j].at) })
+	sort.SliceStable(items, func(i, j int) bool { return items[i].At.After(items[j].At) })
 	if len(items) > atomEntries {
 		items = items[:atomEntries]
 	}
 	newest := org.CreatedAt.Time
 	if len(items) > 0 {
-		newest = items[0].at
+		newest = items[0].At
 	}
 	self := s.abs("/orgs/" + org.Slug + "/actividad.atom")
 	out := atomFeed{Lang: "es", ID: self, Title: "Actividad pública de " + org.Name,

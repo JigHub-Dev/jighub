@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -20,16 +19,13 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // depsSnapshotMemory: los archivos leídos (deps.MaxSnapshotBytes), sus paquetes y el documento.
 const depsSnapshotMemory = 96 << 20
 
-func relSBOMHref(projBase, tag, format string) string {
-	return projBase + "/dependencias/sbom?version=" + url.QueryEscape(tag) + "&formato=" + format
-}
-
-func (s *Server) depsSBOM(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) depsSBOM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	q := r.URL.Query()
 	format := q.Get("formato")
 	if format != deps.SPDX && format != deps.CycloneDX {
@@ -111,7 +107,7 @@ func (s *Server) depsSBOM(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	depsSendSBOM(w, deps.SBOMFile(ref.Project.Slug+"-"+suffix, format), out.Bytes())
 }
 
-func (s *Server) depsSBOMFail(w http.ResponseWriter, r *http.Request, ref ProjectRef, err error) {
+func (s *Server) depsSBOMFail(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, err error) {
 	slog.ErrorContext(r.Context(), "dependencias: no se pudo armar el SBOM", "proyecto", ref.Project.Slug, "error", err)
 	s.fail(w, r, http.StatusInternalServerError, "No pudimos armar el SBOM", "No se pudieron leer las dependencias. Vuelve a intentarlo en unos segundos.")
 }

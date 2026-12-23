@@ -14,17 +14,18 @@ type followedActivityInput struct {
 	Source string `json:"source,omitempty" jsonschema:"followed: cuentas, organizaciones y temas que sigues; watched: proyectos que observas; vacío: todo"`
 	Who    string `json:"who,omitempty" jsonschema:"solo lo de una cuenta que sigues, sin @"`
 	Kind   string `json:"kind,omitempty" jsonschema:"person o agent: solo cambios de ese tipo de autor"`
+	Type   string `json:"type,omitempty" jsonschema:"work, release, announcement, new_project, star o fact: solo esa clase"`
 	Cursor string `json:"cursor,omitempty" jsonschema:"cursor de la respuesta anterior"`
 	textInput
 }
 
 func registerFollowedActivity(srv *mcp.Server, s *session) {
-	add(srv, "followed_activity", "Actividad de lo que sigues", "Lo que pasó en los últimos 60 días en lo que sigues (cuentas, organizaciones y temas) y en los proyectos que observas, lo más reciente primero. Solo lo que puedes leer.", true, s.followedActivity)
+	add(srv, "followed_activity", "Actividad de lo que sigues", "Lo que pasó en los últimos 60 días en lo que sigues (cuentas, organizaciones y temas) y en los proyectos que observas, versiones publicadas incluidas, lo más reciente primero. Solo lo que puedes leer.", true, s.followedActivity)
 }
 
 func (s *session) followedActivity(ctx context.Context, in followedActivityInput) (string, error) {
 	q := url.Values{"limit": {"30"}}
-	for k, v := range map[string]string{"source": in.Source, "who": in.Who, "kind": in.Kind, "cursor": in.Cursor} {
+	for k, v := range map[string]string{"source": in.Source, "who": in.Who, "kind": in.Kind, "type": in.Type, "cursor": in.Cursor} {
 		if v != "" {
 			q.Set(k, v)
 		}
@@ -44,6 +45,7 @@ func (s *session) followedActivity(ctx context.Context, in followedActivityInput
 		Number   int      `json:"number"`
 		Actor    string   `json:"actor"`
 		Stars    int      `json:"stars"`
+		Tag      string   `json:"tag"`
 	}]
 	if err := s.get(ctx, "/api/v1/user/activity?"+q.Encode(), &list); err != nil {
 		return "", err
@@ -69,10 +71,15 @@ func (s *session) followedActivity(ctx context.Context, in followedActivityInput
 			if x.Topic != "" {
 				what += " del tema " + t.inline(x.Topic, 60)
 			}
+			if x.Actor != "" {
+				what += ", creado por @" + t.inline(x.Actor, 60)
+			}
 		case "star":
 			what = "@" + t.inline(x.Actor, 60) + " lo destacó"
 		case "stars":
 			what = "estrellas nuevas: " + strconv.Itoa(x.Stars)
+		case "release":
+			what = "versión " + t.inline(x.Tag, 80) + ": " + t.inline(x.Title, 160)
 		case "announcement":
 			what = "anuncio " + strconv.Itoa(x.Number) + ": " + t.inline(x.Title, 160)
 		default:

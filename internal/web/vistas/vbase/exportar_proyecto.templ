@@ -1,0 +1,10 @@
+package vbase
+
+// projectExportLink es la sección de «Avanzado» que lleva aquí; la ve el dueño.
+templ ProjectExportLink(ref ProjectRef) {
+	<section class="seccion" aria-labelledby="exp-t">
+		<h2 id="exp-t">Exportar el proyecto</h2>
+		<p class="mut">Llevarte el código, los issues, las propuestas, las discusiones, las versiones y la wiki en un archivo.</p>
+		<p><a href={ templ.SafeURL(ref.Base() + "/ajustes/exportar") }>Preparar un archivo</a></p>
+	</section>
+}

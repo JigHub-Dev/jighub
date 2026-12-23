@@ -78,3 +78,43 @@ func TestResolveImportsLimits(t *testing.T) {
 		t.Errorf("%d importaciones y %d preguntas", len(got), asked)
 	}
 }
+
+// Los alias del tsconfig más cercano llevan a su archivo: paths (también heredado y por references) y baseUrl.
+func TestResolveImportsAlias(t *testing.T) {
+	files := map[string]string{
+		"web/tsconfig.json": `{
+			// alias de siempre
+			"extends": "./tsconfig.base",
+			"compilerOptions": {"strict": true},
+		}`,
+		"web/tsconfig.base.json":  `{"compilerOptions": {"paths": {"@/*": ["./src/*"], "react": ["./node_modules/preact/compat"], "fuera/*": ["../../../*"]}}}`,
+		"web/src/comp/Boton.tsx":  "",
+		"web/src/util/index.ts":   "",
+		"vite/tsconfig.json":      `{"files": [], "references": [{"path": "./tsconfig.app.json"}]}`,
+		"vite/tsconfig.app.json":  `{"compilerOptions": {"baseUrl": ".", "paths": {"~/*": ["src/*"]}}}`,
+		"vite/src/a.ts":           "",
+		"base/jsconfig.json":      `{"compilerOptions": {"baseUrl": "src"}}`,
+		"base/src/lib/dos.js":     "",
+		"base/src/config.js":      "",
+		"solo/src/comp/Boton.tsx": "",
+	}
+	for _, c := range []struct {
+		from, src string
+		want      []string
+	}{
+		{"web/src/app.tsx", "import B from '@/comp/Boton'\nimport u from \"@/util\"\nimport 'react'\nimport x from 'fuera/etc/passwd'\nimport n from '@/no/esta'\n",
+			[]string{"@/comp/Boton=web/src/comp/Boton.tsx", "@/util=web/src/util/index.ts"}},
+		{"vite/src/main.ts", "import a from '~/a'\nimport z from 'zod'\n", []string{"~/a=vite/src/a.ts"}},
+		{"base/src/main.js", "import d from 'lib/dos'\nimport c from 'config'\nimport r from 'react-dom/client'\n",
+			[]string{"lib/dos=base/src/lib/dos.js", "config=base/src/config.js"}},
+		{"solo/src/app.tsx", "import B from '@/comp/Boton'\n", nil}, // sin tsconfig no se adivina
+	} {
+		var got []string
+		for _, im := range ResolveImports(c.from, []byte(c.src), arbolDePrueba(files)) {
+			got = append(got, im.Name+"="+im.Path)
+		}
+		if strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("%s: %v, quería %v", c.from, got, c.want)
+		}
+	}
+}

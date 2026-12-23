@@ -21,6 +21,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/rls"
+	"jighub/internal/secretos"
 	"jighub/internal/store"
 	"jighub/internal/webhooks"
 )
@@ -454,6 +455,8 @@ func (s *Service) deliver(ctx context.Context, r store.AuditStream, out outgoing
 	if err != nil {
 		return delivery{err: "No se pudo leer la clave guardada: vuelve a escribirla.", fatal: true}
 	}
+	// El detalle lleva nombres y títulos que escribió la gente. Antes de firmar.
+	out.body = []byte(secretos.TaparPropios(string(out.body)))
 	var req *http.Request
 	if r.Kind == KindS3 {
 		req, err = s3Request(ctx, s3Target{endpoint: r.Url, region: r.Region, bucket: r.Bucket, accessKey: r.AccessKeyID, secretKey: key}, out.key, out.body, out.contentType, s.Now())

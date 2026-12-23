@@ -1,0 +1,33 @@
+package vbase
+
+import "jighub/internal/web/ui"
+
+// pinnedCard enseña el comentario fijado, con quién lo escribió y el enlace a su sitio en la conversación.
+templ PinnedCard(v *PinVM, canPin bool) {
+	if v != nil {
+		<section class="caja" id="fijado" aria-label="Comentario fijado">
+			<header class="caja-cab">
+				<h2>Fijado</h2>
+			</header>
+			<div class="caja-cuerpo">
+				<p class="mut">
+					<b>{ ui.NombreVisible(v.Pin.Author) }</b>
+					@ui.TimeEl(v.Pin.CreatedAt)
+					if v.Pin.PinnedBy != "" {
+						{ ", fijado por @" + v.Pin.PinnedBy }
+					}
+				</p>
+				@ui.Prose(v.HTML)
+				<div class="form-acciones">
+					<a href={ templ.SafeURL("#c-" + v.Pin.CommentID.String()) }>Ver en la conversación</a>
+					if canPin {
+						<form method="post" action={ templ.SafeURL(v.Base + "/fijado") }>
+							<input type="hidden" name="volver" value={ v.Base }/>
+							<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="quitar">Quitar</button>
+						</form>
+					}
+				</div>
+			</div>
+		</section>
+	}
+}

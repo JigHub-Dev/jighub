@@ -1,9 +1,9 @@
 package packages
 
-// Lo que un agente quita de un paquete va a la papelera del proyecto (internal/papelera), porque borrar un archivo no tiene
-// vuelta. La versión conserva su fila y su archivo: quien la nombra por su número o por su etiqueta la sigue bajando, el índice
+// Lo que un agente quita de un paquete, y lo que sobra de «conservar las últimas» al publicar, va a la papelera del proyecto
+// (internal/papelera), porque borrar un archivo no tiene vuelta. La versión conserva su fila y su archivo: quien la nombra por su número o por su etiqueta la sigue bajando, el índice
 // de npm la marca como `deprecated` para que no se elija de nuevas y `latest` pasa a otra. El número sigue gastado. No cuenta
-// para «conservar las últimas», así que nada la borra sola.
+// para «conservar las últimas», así que nada la borra sola; restaurada y sin etiqueta, vuelve a contar.
 
 import (
 	"context"

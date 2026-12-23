@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/tokens"
 )
 
 // SecurityNoticesArgs avisa de los hechos de seguridad de cuentas anotados en la auditoría y de las solicitudes de
@@ -41,7 +42,16 @@ type QueueSweeper interface {
 func WithQueueSweep(q QueueSweeper) Option { return func(o *options) { o.queueSweep = q } }
 
 func (w *securityNoticesWorker) Work(ctx context.Context, _ *river.Job[SecurityNoticesArgs]) error {
+	// Antes de avisar: lo anotado de secretos a la vista deja su línea en la auditoría (internal/tokens/hallados.go).
+	if db, ok := w.pool.(tokens.Beginner); ok {
+		if _, err := tokens.SweepSightings(ctx, db); err != nil {
+			slog.WarnContext(ctx, "secretos a la vista: no se pudieron revisar", "error", err)
+		}
+	}
 	if _, err := w.hub.PublishSecurity(ctx); err != nil {
+		return err
+	}
+	if _, err := w.hub.PublishMembership(ctx); err != nil {
 		return err
 	}
 	if _, err := w.hub.PublishAppRequests(ctx); err != nil {

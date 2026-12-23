@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"jighub/internal/jigd"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func pngDe(t *testing.T, w, h int) []byte {
@@ -41,7 +42,7 @@ func TestImagenQueSeCargaYLaQueNo(t *testing.T) {
 		{"texto con extensión de imagen", "a.png", []byte("hola"), 4, false, 0, "no es una imagen"},
 		{"html con extensión svg", "a.svg", []byte(`<html><script>x</script></html>`), 31, false, 0, "no es una imagen"},
 		{"otra extensión", "a.txt", pngDe(t, 1, 1), 70, false, 0, "no es una imagen"},
-		{"pesa demasiado", "a.png", pngDe(t, 1, 1), maxImageBytes + 1, false, 0, "pasa del tope"},
+		{"pesa demasiado", "a.png", pngDe(t, 1, 1), vbase.MaxImageBytes + 1, false, 0, "pasa del tope"},
 		{"demasiados píxeles", "a.png", enorme, 100, false, 50000, "demasiado grande"},
 	} {
 		side := describeImage(c.path, c.head, jigd.CatInfo{Size: c.size})

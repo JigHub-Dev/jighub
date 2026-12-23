@@ -101,7 +101,7 @@ func FuzzImports(f *testing.F) {
 		parseGoMod("go.mod", src)
 		parsePackageJSON("package.json", src)
 		packageAliases(map[string][]string{src: {"./node_modules/" + src}})
-		jsonc(src)
+		symbols.JSONC(src)
 		pieces(file, []byte(src))
 		jvmImports(src)
 		phpUseStatements(src)

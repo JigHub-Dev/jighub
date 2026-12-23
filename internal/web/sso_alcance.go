@@ -16,6 +16,7 @@ import (
 	"jighub/internal/config"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Una sesión que nace del SSO de una organización vale solo para ella (docs/CUENTAS-Y-PERMISOS.md, «Hasta dónde llega una
@@ -31,7 +32,7 @@ import (
 func ssoOwnPath(path, slug, ref string) bool {
 	seg := strings.Split(strings.TrimPrefix(path, "/"), "/")
 	switch {
-	case path == "/salir" || path == "/ajustes/sesion" || path == confirmPath || strings.HasPrefix(path, confirmPath+"/"):
+	case path == "/salir" || path == "/ajustes/sesion" || path == vbase.ConfirmPath || strings.HasPrefix(path, vbase.ConfirmPath+"/"):
 		return true
 	case seg[0] == "sso":
 		return len(seg) >= 3 && ref != "" && seg[1] == ref
@@ -94,7 +95,7 @@ func (s *Server) ssoScoped(next http.Handler) http.Handler {
 				// La portada y «Proyectos» (adonde llevan el logo y el final del segundo paso) son, para esta sesión, los de su
 				// organización: mandarla a /entrar sería echarla.
 				if !ss.Open && r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/proyectos") {
-					http.Redirect(w, r, "/orgs/"+escape(row.Slug)+"/proyectos", http.StatusSeeOther)
+					http.Redirect(w, r, "/orgs/"+vbase.Escape(row.Slug)+"/proyectos", http.StatusSeeOther)
 					return
 				}
 				r = r.WithContext(authz.WithSSOSession(r.Context(), ss))

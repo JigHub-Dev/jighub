@@ -47,6 +47,11 @@ type LandInput struct {
 	IfUnchangedSince uint64
 	// AllowMassDelete salta el freno de borrado masivo: solo cuando la persona lo confirmó.
 	AllowMassDelete bool
+	// ClobberGuard pide a jig (v304) frenar un cambio que quita casi todo lo de un archivo: se pone donde la persona puede
+	// confirmarlo. Sin él, o en un jig anterior, entra como siempre.
+	ClobberGuard bool
+	// Replace son las rutas donde se confirmó reemplazar casi todo lo que había (ver ClobberOf).
+	Replace []string
 	// Gate, si no es nil, se consulta antes de cada trozo de `blob_put`: un error corta el envío sin entrar nada.
 	Gate func() error
 }
@@ -138,6 +143,12 @@ func (c *Client) Land(ctx context.Context, in LandInput) (Landed, error) {
 	}
 	if in.AllowMassDelete {
 		args["allow_mass_delete"] = true
+	}
+	if in.ClobberGuard {
+		args["clobber_guard"] = true
+	}
+	if len(in.Replace) > 0 {
+		args["replace"] = in.Replace
 	}
 	var out Landed
 	err = c.Call(ctx, "land", args, &out)

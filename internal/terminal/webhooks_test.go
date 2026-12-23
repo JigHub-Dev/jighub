@@ -13,7 +13,7 @@ func TestWebhooks(t *testing.T) {
 	var vista, cuerpo string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
-		vista, cuerpo = r.Method+" "+r.URL.Path, string(b)
+		vista, cuerpo = r.Method+" "+r.URL.RequestURI(), string(b)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.Contains(r.URL.Path, "/orgs/ajena/"):
@@ -44,6 +44,8 @@ func TestWebhooks(t *testing.T) {
 		{[]string{"webhook", "entregas", "o/p", "ab-1"}, "GET /api/v1/projects/o/p/webhooks/ab-1/deliveries"},
 		{[]string{"webhook", "entrega", "o/p", "ab-1", "d-1"}, "GET /api/v1/projects/o/p/webhooks/ab-1/deliveries/d-1"},
 		{[]string{"webhook", "reenviar", "o", "ab-1", "d-1"}, "POST /api/v1/orgs/o/webhooks/ab-1/deliveries/d-1/redeliver"},
+		{[]string{"webhook", "reenviar-fallidas", "o", "ab-1", "--simular"}, "POST /api/v1/orgs/o/webhooks/ab-1/redeliver-failed"},
+		{[]string{"webhook", "entregas", "o/p", "ab-1", "--estado", "failed"}, "GET /api/v1/projects/o/p/webhooks/ab-1/deliveries?state=failed"},
 	} {
 		code, out, errs := correr(dir, c.orden...)
 		if code != salidaBien || vista != c.pide || strings.Contains(out, "\x1b") {

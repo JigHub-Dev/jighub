@@ -25,6 +25,7 @@ import (
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 	"jighub/internal/tokens"
 	"jighub/internal/tope"
 	"jighub/internal/udiff"
@@ -962,6 +963,7 @@ func (s *Service) clearPending(ctx context.Context, p store.Project, row store.P
 // devuelve los números de las que cambiaron de resultado. Así los filtros «necesitan ponerse al día» y la franja de comprobaciones
 // de cada página siguen al tronco sin que alguien abra la propuesta.
 func (s *Service) RefreshChecks(ctx context.Context, p store.Project) ([]int, error) {
+	ctx = tapado.ComoSistema(ctx) // lo que se guarda es de todos; se tapa al enseñarlo
 	rows, err := s.q.ListOpenProposalsForChecks(ctx, store.ListOpenProposalsForChecksParams{ProjectID: p.ID, Limit: 100})
 	if err != nil {
 		return nil, err

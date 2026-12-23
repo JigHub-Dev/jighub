@@ -6,7 +6,7 @@ orden: 4
 solo: remoto
 ---
 
-Funciona en macOS (Apple e Intel), en Linux de 64 bits Intel o AMD (x86_64) y en Windows con WSL2 sobre esos mismos procesadores. Todavía no hay instalador de `jig` para Linux en ARM. Cambia `mi-organizacion/mi-proyecto` por los de tu proyecto. Los primeros pasos de cada proyecto traen estas órdenes ya con su nombre.
+Funciona en Mac con Apple Silicon (no hay `jig` para Mac con Intel), en Linux de 64 bits Intel o AMD (x86_64) con Ubuntu 24.04 o igual de nuevo (glibc 2.39 o posterior) y en Windows con WSL2 sobre esos mismos procesadores. Todavía no hay instalador de `jig` para Linux en ARM. Cambia `mi-organizacion/mi-proyecto` por los de tu proyecto. Los primeros pasos de cada proyecto traen estas órdenes ya con su nombre.
 
 {{ordenes}}
 

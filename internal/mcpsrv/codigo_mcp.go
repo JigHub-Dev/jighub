@@ -30,7 +30,7 @@ func registerCodeTools(srv *mcp.Server, s *session) {
 	add(srv, "read_many", "Varias lecturas a la vez", "Hasta 10 lecturas de la API en una llamada (ficha, archivos, issues, cambios, símbolos…), cada una con sus permisos. Gasta menos que pedirlas de una en una.", true, s.readMany)
 	add(srv, "related_tests", "Pruebas de unos archivos", "Las pruebas que van con lo que vas a tocar, por nombre e importaciones. No ejecuta nada.", true, s.relatedTests)
 	add(srv, "list_files", "Listar archivos", "Contenido de una carpeta en la punta o en un @N; con changes, quién y por qué.", true, s.listFiles)
-	addCreate(srv, "write_files", "Escribir archivos", "Crea, cambia o borra varios archivos como un solo cambio, sin carpeta de jig. base es el @N en que los leíste. Para cambiar unas líneas usa edits, que gasta mucho menos que content. Sin permiso de entrar queda como propuesta. No escribas claves; borra solo lo que te pidieron.", s.writeFiles)
+	addCreate(srv, "write_files", "Escribir archivos", "Crea, cambia o borra varios archivos como un solo cambio, sin carpeta de jig. base es el @N en que los leíste. Para cambiar unas líneas usa edits, que gasta mucho menos que content; un diff va en patch. Sin permiso de entrar queda como propuesta. No escribas claves; borra solo lo que te pidieron.", s.writeFiles)
 	add(srv, "manual_links", "Enlaces puestos a mano", "Enlaces puestos a mano de un @N, issue o propuesta (di solo uno); target añade, remove quita. Para cambio e issue, link_issue. Añadir pide project.land.", false, s.manageLinks)
 }
 
@@ -563,14 +563,18 @@ type writeEdit struct {
 
 type writeFilesInput struct {
 	idemInput
-	Project      string        `json:"project" jsonschema:"org/proyecto"`
-	Base         uint64        `json:"base,omitempty" jsonschema:"el @N en el que leíste los archivos (lo da read_file); se puede omitir si todos van con edits"`
-	Motive       string        `json:"motive" jsonschema:"por qué, en una línea: queda en la historia"`
-	Notes        string        `json:"notes,omitempty" jsonschema:"notas largas del cambio, en Markdown"`
-	Files        []writeFileIn `json:"files"`
-	AllowSecrets []string      `json:"allow_secrets,omitempty" jsonschema:"rutas tomadas por claves que no lo son; .env, .pem, .key y similares no entran"`
+	Project string        `json:"project" jsonschema:"org/proyecto"`
+	Base    uint64        `json:"base,omitempty" jsonschema:"el @N en el que leíste los archivos (lo da read_file); se puede omitir si todos van con edits"`
+	Motive  string        `json:"motive" jsonschema:"por qué, en una línea: queda en la historia"`
+	Notes   string        `json:"notes,omitempty" jsonschema:"notas largas del cambio, en Markdown"`
+	Files   []writeFileIn `json:"files,omitempty"`
+	// Patch y DryRun: ver parche_aplicar.go de la API.
+	Patch        string   `json:"patch,omitempty" jsonschema:"un diff unificado que aplicar en vez de files"`
+	DryRun       bool     `json:"dry_run,omitempty" jsonschema:"con patch: solo dice qué cambiaría, sin escribir"`
+	AllowSecrets []string `json:"allow_secrets,omitempty" jsonschema:"rutas tomadas por claves que no lo son; .env, .pem, .key y similares no entran"`
 	// AllowMassDelete: ver move_files.
-	AllowMassDelete bool `json:"allow_mass_delete,omitempty" jsonschema:"confirma un borrado que jig frenó por grande (mass_delete)"`
+	AllowMassDelete bool     `json:"allow_mass_delete,omitempty" jsonschema:"confirma un borrado que jig frenó por grande (mass_delete)"`
+	Replace         []string `json:"replace,omitempty" jsonschema:"rutas donde confirmas reemplazar casi todo lo que había (likely_clobber)"`
 }
 
 func (s *session) writeFiles(ctx context.Context, in writeFilesInput) (string, error) {
@@ -578,10 +582,21 @@ func (s *session) writeFiles(ctx context.Context, in writeFilesInput) (string, e
 	if err != nil {
 		return "", err
 	}
-	if len(in.Files) == 0 {
-		return "", errors.New("di en «files» qué escribir o borrar")
+	if len(in.Files) == 0 && in.Patch == "" {
+		return "", errors.New("di en «files» qué escribir o borrar, o da un «patch»")
 	}
-	body := map[string]any{"base_tx": in.Base, "motive": in.Motive, "files": in.Files}
+	if len(in.Files) > 0 && in.Patch != "" {
+		return "", errors.New("«patch» o «files», no los dos")
+	}
+	body := map[string]any{"base_tx": in.Base, "motive": in.Motive}
+	if in.Patch == "" {
+		body["files"] = in.Files
+	} else {
+		body["patch"] = in.Patch
+	}
+	if in.DryRun {
+		body["dry_run"] = true
+	}
 	if in.Notes != "" {
 		body["notes"] = in.Notes
 	}
@@ -590,6 +605,9 @@ func (s *session) writeFiles(ctx context.Context, in writeFilesInput) (string, e
 	}
 	if in.AllowMassDelete {
 		body["allow_mass_delete"] = true
+	}
+	if len(in.Replace) > 0 {
+		body["replace"] = in.Replace
 	}
 	var out struct {
 		Tx           uint64   `json:"tx"`
@@ -601,11 +619,16 @@ func (s *session) writeFiles(ctx context.Context, in writeFilesInput) (string, e
 		CheckSkipped string   `json:"check_skipped"`
 		Warnings     []string `json:"warnings"`
 		writeNotices
+		patchPreviewOut
 	}
 	if err := s.post(ctx, base+"/commits", body, &out); err != nil {
 		return "", writeFailure(ctx, err)
 	}
 	t := newText(ctx, textInput{})
+	if out.DryRun {
+		t.patchPreview(out.patchPreviewOut)
+		return t.finish(), nil
+	}
 	switch {
 	case out.Proposal > 0:
 		t.line("No entró al tronco: quedó como propuesta #%d. %s", out.Proposal, out.URL)
@@ -686,7 +709,11 @@ func writeFailure(ctx context.Context, err error) error {
 		}
 		t.close()
 	}
-	if len(d.Paths) > 0 {
+	switch {
+	case len(d.Paths) == 0:
+	case refused.Code == "likely_clobber":
+		t.line("Si de verdad las reemplazas, repite con replace y esas rutas.")
+	default:
 		t.line("Si esas rutas no llevan claves, repite con allow_secrets y esas rutas; si las llevan, quítalas.")
 	}
 	if d.Tip > 0 {

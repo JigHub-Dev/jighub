@@ -1,6 +1,8 @@
 package web
 
 import (
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 	"reflect"
 	"testing"
 )
@@ -30,8 +32,8 @@ func TestSplitRef(t *testing.T) {
 }
 
 func TestCodeLinks(t *testing.T) {
-	tip := codeLinks{Base: "/e/p", Tx: 70, AtTip: true}
-	old := codeLinks{Base: "/e/p", Tx: 35}
+	tip := vbase.CodeLinks{Base: "/e/p", Tx: 70, AtTip: true}
+	old := vbase.CodeLinks{Base: "/e/p", Tx: 35}
 	if got := tip.Tree(""); got != "/e/p/arbol/" {
 		t.Errorf("raíz en la punta = %q", got)
 	}
@@ -93,16 +95,16 @@ func TestPathMatchAndFuzzy(t *testing.T) {
 }
 
 func TestMarkSegments(t *testing.T) {
-	got := markSegments("Func Foo() { foo }", []string{"foo"})
-	want := []markSeg{{"Func ", false}, {"Foo", true}, {"() { ", false}, {"foo", true}, {" }", false}}
+	got := vcodigo.MarkSegments("Func Foo() { foo }", []string{"foo"})
+	want := []vcodigo.MarkSeg{{Text: "Func ", Hit: false}, {Text: "Foo", Hit: true}, {Text: "() { ", Hit: false}, {Text: "foo", Hit: true}, {Text: " }", Hit: false}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("segmentos = %+v", got)
 	}
-	if got := markSegments("sin nada", nil); len(got) != 1 || got[0].Hit {
+	if got := vcodigo.MarkSegments("sin nada", nil); len(got) != 1 || got[0].Hit {
 		t.Errorf("sin términos = %+v", got)
 	}
 	// no parte caracteres de varios bytes
-	for _, s := range markSegments("ñandú foo ñ", []string{"foo"}) {
+	for _, s := range vcodigo.MarkSegments("ñandú foo ñ", []string{"foo"}) {
 		if s.Text == "" {
 			t.Errorf("tramo vacío")
 		}

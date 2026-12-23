@@ -12,9 +12,9 @@ import (
 
 func ordenesAnalisisAjustes() []orden {
 	return []orden{{ruta: "analisis ajustes", args: argsProyecto,
-		opts: "[--gravedad critical|high|medium|low|ninguna] [--cobertura N] [--notificar si|no] [--todo-lo-abierto si|no]", n: 1,
-		valores: []string{"gravedad", "cobertura", "notificar", "todo-lo-abierto"}, hacer: (*peticion).analisisAjustes,
-		ayuda: "Sin opciones, enseña lo que el análisis pide a las propuestas y si sigues sus avisos (se siguen con «analisis avisar»).\nCon opciones cambia solo lo que digas: --gravedad (desde cuál un resultado nuevo impide entrar; ninguna lo quita), --cobertura (mínimo\nde las líneas tocadas; 0 lo quita), --notificar (avisar a quien mantiene de un resultado de seguridad grave) y --todo-lo-abierto\n(contar todo, no solo lo nuevo). Cambiar pide administrar el proyecto; un agente solo puede apretar."}}
+		opts: "[--gravedad critical|high|medium|low|ninguna] [--cobertura N] [--notificar si|no] [--todo-lo-abierto si|no] [--visto M]", n: 1,
+		valores: []string{"gravedad", "cobertura", "notificar", "todo-lo-abierto", "visto"}, hacer: (*peticion).analisisAjustes,
+		ayuda: "Sin opciones, enseña lo que el análisis pide a las propuestas y si sigues sus avisos (se siguen con «analisis avisar»).\nCon opciones cambia solo lo que digas: --gravedad (desde cuál un resultado nuevo impide entrar; ninguna lo quita), --cobertura (mínimo\nde las líneas tocadas; 0 lo quita), --notificar (avisar a quien mantiene de un resultado de seguridad grave) y --todo-lo-abierto\n(contar todo, no solo lo nuevo). Cambiar pide administrar el proyecto; un agente solo puede apretar.\nCon --visto (la marca que enseña al leerlos) no pisa lo que otro cambió desde entonces."}}
 }
 
 type ajustesAnalisis struct {
@@ -89,7 +89,8 @@ func (p *peticion) analisisAjustes() error {
 		return err
 	}
 	ruta := base + "/analysis/settings"
-	datos, err := p.api(http.MethodGet, ruta, nil, nil)
+	var datos json.RawMessage
+	leida, err := p.leerParaCambiar(ruta, &datos)
 	if err != nil {
 		return err
 	}
@@ -102,7 +103,10 @@ func (p *peticion) analisisAjustes() error {
 		for _, cambiar := range cambios {
 			cambiar(&actual)
 		}
-		return hecho(p, http.MethodPut, ruta, nil, actual, p.pintaAjustesAnalisis)
+		return escribirSiSigue(p, http.MethodPut, ruta, actual, leida, "analisis ajustes", p.pintaAjustesAnalisis)
+	}
+	if _, hay := p.valores["visto"]; hay {
+		return uso("--visto va con lo que cambias: --gravedad, --cobertura, --notificar o --todo-lo-abierto.")
 	}
 	seguidos, err := p.api(http.MethodGet, base+"/analysis/follow", nil, nil)
 	if err != nil {
@@ -119,12 +123,16 @@ func (p *peticion) analisisAjustes() error {
 	if err != nil {
 		return err
 	}
-	return pintarRespuesta(p, junto, func(a ajustesAnalisis) {
+	if err := pintarRespuesta(p, junto, func(a ajustesAnalisis) {
 		p.pintaAjustesAnalisis(a)
 		if x.Follow {
 			p.di("Sigues sus avisos.")
 		} else {
 			p.di("No sigues sus avisos.")
 		}
-	})
+	}); err != nil {
+		return err
+	}
+	p.decirMarca(leida)
+	return nil
 }

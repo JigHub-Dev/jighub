@@ -9,6 +9,8 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 // Ajustes → Tus datos: descargar lo que jighub guarda de la persona (internal/accounts/mis_datos.go).
@@ -16,7 +18,7 @@ import (
 const myDataPath = "/ajustes/datos"
 
 func init() {
-	auditLabels[audit.AccountExported] = "Descargó sus datos"
+	vbase.AuditLabels[audit.AccountExported] = "Descargó sus datos"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET "+myDataPath, s.acct(s.myDataPage))
 		g.HandleFunc("GET "+myDataPath+"/descargar", s.heavy(fixed(exportMemory), s.acct(s.myDataDownload)))
@@ -24,11 +26,11 @@ func init() {
 }
 
 func (s *Server) myDataPage(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
-	s.render(w, r, http.StatusOK, myDataPage(s.pageFor(w, r, u, "Tus datos", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Tus datos"}), closingOpen, s.cfg.AbuseContact))
+	s.render(w, r, http.StatusOK, vcuentas.MyDataPage(s.pageFor(w, r, u, "Tus datos", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Tus datos"}), vbase.ClosingOpen, s.cfg.AbuseContact))
 }
 
-// myDataDownload pide confirmar antes: el archivo lleva correos, direcciones IP y todo lo escrito. Tras confirmar vuelve a la
-// página, y desde ahí se descarga.
+// myDataDownload entrega el archivo con la sesión web, sin «Confirma que eres tú»: las descargas no la piden (docs/DECISIONES.md,
+// 2026-12-23), sabiendo que lleva correos, direcciones IP y todo lo escrito. No hay ruta de API: es de la persona.
 func (s *Server) myDataDownload(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	data, err := s.accounts.Export(r.Context(), c, strings.TrimSuffix(s.cfg.BaseURL, "/"))
 	if err != nil {

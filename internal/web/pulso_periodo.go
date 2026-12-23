@@ -11,23 +11,12 @@ import (
 
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
-// PeriodVM es la pantalla «Resumen del periodo».
-type PeriodVM struct {
-	Page         Page
-	Ref          ProjectRef
-	Days         int // 7, 30 o 90; 0 con fechas
-	Since, Until string
-	Problem      string
-	Data         community.Period
-}
-
-var periodRanges = []int{7, 30, 90}
-
-func (s *Server) periodPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) periodPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, q := r.Context(), r.URL.Query()
-	vm := PeriodVM{Ref: ref, Since: q.Get("desde"), Until: q.Get("hasta")}
+	vm := vbase.PeriodVM{Ref: ref, Since: q.Get("desde"), Until: q.Get("hasta")}
 	from, to, err := community.PeriodWindow(q.Get("dias"), vm.Since, vm.Until, time.Now())
 	switch {
 	case errors.Is(err, community.ErrPeriod):
@@ -38,9 +27,9 @@ func (s *Server) periodPage(w http.ResponseWriter, r *http.Request, ref ProjectR
 			vm.Days = n
 		}
 	}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Resumen del periodo", Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, Crumb{Label: "Resumen del periodo"})
+	vm.Page = s.lite(w, r, ref, u, "comunidad", "Resumen del periodo", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "Resumen del periodo"})
 	if vm.Problem != "" {
-		s.render(w, r, http.StatusBadRequest, periodPageView(vm))
+		s.render(w, r, http.StatusBadRequest, vbase.PeriodPageView(vm))
 		return
 	}
 	if vm.Data, err = s.com.PeriodSummary(ctx, actorOf(u), ref.Project, from, to); err != nil {
@@ -51,21 +40,5 @@ func (s *Server) periodPage(w http.ResponseWriter, r *http.Request, ref ProjectR
 	if serveResponseDownload(w, r, q.Get("formato"), ref.Org.Slug+"/"+ref.Project.Slug, vm.Data.Responses) {
 		return
 	}
-	s.render(w, r, http.StatusOK, periodPageView(vm))
-}
-
-func periodSpan(p community.Period) string {
-	return "Del " + p.From.Format(time.DateOnly) + " al " + p.To.Add(-time.Second).Format(time.DateOnly) + " (UTC)."
-}
-
-func closeReasonLabel(k string) string {
-	switch k {
-	case "resolved":
-		return "resuelto"
-	case "not_planned":
-		return "no se hará"
-	case "duplicate":
-		return "duplicado"
-	}
-	return ""
+	s.render(w, r, http.StatusOK, vbase.PeriodPageView(vm))
 }

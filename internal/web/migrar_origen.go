@@ -1,30 +1,20 @@
 package web
 
 import (
-	"slices"
-
 	"jighub/internal/migrate"
 	"jighub/internal/onboarding"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Lo que cambia de un origen a otro en el asistente «Migrar desde …»: el vocabulario (pull request o merge request), el texto del token y,
 // si el origen admite una instalación propia (GitLab), el campo de su dirección. El resto de la pantalla es el mismo para todos.
 
-// migrateTerms son los textos propios de un origen.
-type migrateTerms struct {
-	Pulls       string // «pull requests» | «merge requests»
-	RepoHint    string
-	RepoExample string
-	TokenHint   string
-	ServerHint  string
-}
-
 const tokenKept = " Se guarda cifrado, se borra al terminar la migración y nunca se vuelve a mostrar."
 
-func termsFor(origin, label string) migrateTerms {
+func termsFor(origin, label string) vcodigo.MigrateTerms {
 	switch origin {
 	case "gitlab":
-		return migrateTerms{
+		return vcodigo.MigrateTerms{
 			Pulls:       "merge requests",
 			RepoExample: "grupo/proyecto",
 			RepoHint:    "Como grupo/proyecto o grupo/subgrupo/proyecto, o con la dirección completa.",
@@ -33,7 +23,7 @@ func termsFor(origin, label string) migrateTerms {
 			ServerHint: "Vacío es gitlab.com. Para una instalación propia, su dirección https, como https://git.empresa.com o, si está bajo una subruta, https://empresa.com/gitlab. Solo se conecta a direcciones públicas.",
 		}
 	case "gitea":
-		return migrateTerms{
+		return vcodigo.MigrateTerms{
 			Pulls:       "pull requests",
 			RepoExample: "https://codeberg.org/organizacion/proyecto",
 			RepoHint:    "La dirección completa del repositorio, o dueño/repo si escribes el servidor abajo.",
@@ -42,7 +32,7 @@ func termsFor(origin, label string) migrateTerms {
 			ServerHint: "La dirección https de la instalación, como https://codeberg.org o, si está bajo una subruta, https://empresa.com/gitea. No hace falta si arriba pegaste la dirección completa. Solo se conecta a direcciones públicas.",
 		}
 	case "bitbucket":
-		return migrateTerms{
+		return vcodigo.MigrateTerms{
 			Pulls:       "pull requests",
 			RepoExample: "workspace/repositorio",
 			RepoHint: "Como workspace/repositorio o con la dirección de bitbucket.org. Bitbucket Cloud no tiene etiquetas ni versiones, y retiró sus issues y sus wikis " +
@@ -51,7 +41,7 @@ func termsFor(origin, label string) migrateTerms {
 				"(repositorios y pull requests) trae los privados; las app passwords ya no sirven." + tokenKept,
 		}
 	}
-	return migrateTerms{
+	return vcodigo.MigrateTerms{
 		Pulls:       "pull requests",
 		RepoExample: "organizacion/proyecto",
 		RepoHint:    "Como dueño/repo o con la dirección completa.",
@@ -68,11 +58,6 @@ func (s *Server) onboardingPolicy() onboarding.Policy {
 		return onboarding.Policy{}
 	}
 	return s.onb.Policy
-}
-
-// offersIssues dice si entre las piezas están los issues: sin ellos no se pregunta por los cerrados.
-func offersIssues(pieces []PieceOpt) bool {
-	return slices.ContainsFunc(pieces, func(p PieceOpt) bool { return p.Key == migrate.PieceIssues })
 }
 
 // pullHint es lo que se explica de la pieza de pull requests en el formulario de cada origen.

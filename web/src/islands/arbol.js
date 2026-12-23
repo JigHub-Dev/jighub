@@ -289,6 +289,7 @@ const alClic = (e) => {
   if (esCarpeta(li)) alterna(li)
 }
 const alTecla = (e) => {
+  if (e.isComposing || e.keyCode === 229) return
   const t = e.target
   const p = panel()
   if (!t || !p || !p.contains(t)) {

@@ -61,18 +61,21 @@ type ShellProps struct {
 	Visitante bool        // inicio sin cuenta: la cabecera es solo marca, Documentación y Entrar
 	// SesionSinLeer: no se sabe si hay sesión (User va nil): la cabecera no ofrece «Entrar».
 	SesionSinLeer bool
-	News          bool    // hay novedades de la versión sin leer: marca en el menú de la cuenta
-	Island        string  // "diff" o "": precarga el JS y CSS de la isla de esta página
-	Aviso         string  // aviso del mantenimiento, encima del contenido (vacío: ninguno)
-	Banner        *Banner // aviso con enlace, encima del Flash (nil: ninguno)
-	Frozen        *Banner // ventana de congelación que rige o empieza pronto (nil: ninguna)
-	Flash         string  // aviso de la sesión (se muestra arriba del contenido)
-	FlashKind     string  // ok | aviso | peligro | info (por defecto info)
-	FlashFijo     bool    // Flash es un estado de la página, no el resultado de una acción
-	FeedHref      string  // feed Atom de la página (<link rel="alternate">); vacío no pone ninguno
-	FeedTitle     string  // título del feed
-	Tema          string  // "claro" | "oscuro" | "" (lo que diga la cookie jighub_tema); evita el parpadeo del primer pintado
-	Meta          *Meta   // SEO y tarjeta social; nil = la página no se indexa (noindex y nada más)
+	// Cerrado dice si quien mira no puede abrir href (sin cuenta, lo que manda a entrar): lo que no se puede abrir no se
+	// ofrece. nil: se ofrece todo.
+	Cerrado   func(href string) bool
+	News      bool    // hay novedades de la versión sin leer: marca en el menú de la cuenta
+	Island    string  // "diff" o "": precarga el JS y CSS de la isla de esta página
+	Aviso     string  // aviso del mantenimiento, encima del contenido (vacío: ninguno)
+	Banner    *Banner // aviso con enlace, encima del Flash (nil: ninguno)
+	Frozen    *Banner // ventana de congelación que rige o empieza pronto (nil: ninguna)
+	Flash     string  // aviso de la sesión (se muestra arriba del contenido)
+	FlashKind string  // ok | aviso | peligro | info (por defecto info)
+	FlashFijo bool    // Flash es un estado de la página, no el resultado de una acción
+	FeedHref  string  // feed Atom de la página (<link rel="alternate">); vacío no pone ninguno
+	FeedTitle string  // título del feed
+	Tema      string  // "claro" | "oscuro" | "" (lo que diga la cookie jighub_tema); evita el parpadeo del primer pintado
+	Meta      *Meta   // SEO y tarjeta social; nil = la página no se indexa (noindex y nada más)
 }
 
 // Meta son los metadatos de una página que puede ver cualquiera (internal/web/seo.go decide cuándo existe). Las URL van absolutas:
@@ -90,6 +93,18 @@ type Meta struct {
 // ---------- auxiliares ----------
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// cifra es cifraEs de web: punto de millar solo desde 10 000.
+func cifra(n int) string {
+	s := strconv.Itoa(n)
+	if n < 10000 {
+		return s
+	}
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "." + s[i:]
+	}
+	return s
+}
 
 func tituloPagina(t string) string {
 	if t == "" {

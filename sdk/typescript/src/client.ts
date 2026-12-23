@@ -1,6 +1,7 @@
-// Cliente de jighub sobre `fetch`, sin dependencias: token, reintento de los 429, errores, ETag.
+// Cliente de jighub sobre `fetch`, sin dependencias: token, reintentos, Idempotency-Key, errores, ETag.
 
 import { JighubError, NotModifiedError } from "./errors.ts";
+import { isCreation, newIdempotencyKey } from "./idempotency.ts";
 import { expandPath, follow } from "./page.ts";
 import { ChangesService, CodeService, GeneratedClient, IssuesService } from "./services_gen.ts";
 import type { ChangesSearchChangesParams, CodeSearchCodeParams, CodeSearchUsesParams } from "./services_gen.ts";
@@ -19,7 +20,10 @@ export interface ClientOptions {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   /** Nombre de tu aplicación, delante del User-Agent del SDK. */
   userAgent?: string;
-  /** Reintentos de una petición que recibió 429 (3 por defecto; 0 no reintenta). */
+  /**
+   * Reintentos de una petición que recibió 429 (3 por defecto; 0 no reintenta). Las creaciones se repiten además una vez tras
+   * un corte de red y ante un 409 `request_in_progress`, con la misma Idempotency-Key.
+   */
   maxRetries?: number;
   /** Lo más que se espera en un reintento (60 000). Si Retry-After pide más, no se espera y se lanza el 429. */
   maxRetryWaitMs?: number;
@@ -116,16 +120,33 @@ export class Client extends GeneratedClient {
     const ifNoneMatch = options.ifNoneMatch ?? hit?.etag;
     if (ifNoneMatch) headers["If-None-Match"] = ifNoneMatch;
     Object.assign(headers, options.headers);
+    // Una clave por llamada, la misma en sus reintentos; la de quien llama manda.
+    const creation = isCreation(method, path);
+    if (creation && !Object.keys(headers).some((name) => name.toLowerCase() === "idempotency-key")) {
+      headers["Idempotency-Key"] = newIdempotencyKey();
+    }
 
     const maxRetries = this.options.maxRetries ?? 3;
     const maxWait = this.options.maxRetryWaitMs ?? 60_000;
     const send = this.options.fetch ?? ((u: string, init: RequestInit) => fetch(u, init));
 
+    let cut = false;
     for (let attempt = 1; ; attempt++) {
-      const res = await send(url, { method, headers, body, signal: this.signal(options.signal) });
+      let res: Response;
+      let received: string | undefined;
+      try {
+        res = await send(url, { method, headers, body, signal: this.signal(options.signal) });
+        // Se lee aquí para que un corte a media respuesta también se repita.
+        if (creation && res.ok) received = await res.text();
+      } catch (error) {
+        if (!creation || cut || attempt > maxRetries || options.signal?.aborted) throw error;
+        cut = true;
+        await (this.options.sleep ?? sleep)(1000, options.signal);
+        continue;
+      }
       options.onResponse?.(responseInfo(res, attempt));
 
-      if (res.status === 429) {
+      if (res.status === 429 || (creation && res.status === 409 && (await errorFrom(res.clone())).code === "request_in_progress")) {
         const wait = retryAfterMs(res.headers, attempt);
         if (attempt <= maxRetries && wait !== undefined && wait <= maxWait) {
           await res.body?.cancel();
@@ -141,7 +162,7 @@ export class Client extends GeneratedClient {
       if (!res.ok) throw await errorFrom(res);
       if (input.raw) return new Uint8Array(await res.arrayBuffer()) as R;
 
-      const text = await res.text();
+      const text = received ?? (await res.text());
       const etag = res.headers.get("ETag");
       if (useCache && etag) this.remember(url, { etag, body: text });
       return decode(text) as R;

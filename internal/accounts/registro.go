@@ -35,7 +35,8 @@ var securityLogKinds = []SecurityLogKind{
 	}},
 	{Key: "tokens", Label: "Tokens", actions: []string{
 		audit.TokenCreated, audit.TokenRevoked, audit.TokenRotated, audit.SSOTokenAuthorized, audit.SSOTokenWithdrawn,
-		audit.SSOTokenAnnulled, audit.SSOTokenRequired,
+		audit.SSOTokenAnnulled, audit.SSOTokenRequired, audit.CredentialRevokedByHolder,
+		audit.CredentialExposed, audit.CredentialRevokedExposed,
 	}},
 	{Key: "aplicaciones", Label: "Aplicaciones y máquinas", actions: []string{
 		audit.OAuthGrantCreated, audit.OAuthGrantDenied, audit.OAuthGrantRevoked, audit.OAuthTokenRevoked, audit.OAuthTokenReuse,
@@ -43,7 +44,7 @@ var securityLogKinds = []SecurityLogKind{
 	}},
 	{Key: "organizaciones", Label: "Organizaciones", actions: []string{
 		audit.OrgCreated, audit.MemberAdded, audit.MemberRole, audit.MemberRemoved, audit.AccessCut, audit.InvitationUsed,
-		audit.InvitationClaimed, audit.InvitationRefused, audit.SSOJIT, audit.TeamJoined, "moderation.org.design.blank", audit.OrgWebhookNotice, audit.OrgWebhookReview, audit.ScimMarkLifted, audit.ScimMarkNotice,
+		audit.InvitationClaimed, audit.InvitationRefused, audit.SSOJIT, audit.TeamJoined, audit.TeamLeft, audit.OrgRemoved, "moderation.org.design.blank", audit.OrgWebhookNotice, audit.OrgWebhookReview, audit.ScimMarkLifted, audit.ScimMarkNotice,
 	}},
 	{Key: "cuenta", Label: "Cambios en la cuenta", actions: []string{
 		audit.UserDisabled, audit.UserEnabled, audit.UserSuspended, audit.UserUnsuspended, audit.InstanceAdminGranted,

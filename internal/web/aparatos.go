@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/google/uuid"
 
@@ -16,6 +15,8 @@ import (
 	"jighub/internal/aparatos"
 	"jighub/internal/auth"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
@@ -23,13 +24,6 @@ func init() {
 		g.HandleFunc("POST /ajustes/sesiones/aparatos/{kind}/{id}/cerrar", s.acct(s.deviceClose))
 		g.HandleFunc("POST /ajustes/sesiones/aparatos/cerrar-cuenta", s.acct(s.deviceCloseAccount))
 	})
-}
-
-// DeviceGroup es lo de una cuenta: la propia o la de un agente a cargo.
-type DeviceGroup struct {
-	Handle string
-	Own    bool
-	Items  []aparatos.Item
 }
 
 func (s *Server) devicesViewer(r *http.Request, c accounts.Caller) aparatos.Viewer {
@@ -41,7 +35,7 @@ func (s *Server) devicesViewer(r *http.Request, c accounts.Caller) aparatos.View
 }
 
 // deviceGroups agrupa por cuenta lo que no está ya en la lista de sesiones propias del navegador.
-func (s *Server) deviceGroups(ctx context.Context, v aparatos.Viewer) ([]DeviceGroup, error) {
+func (s *Server) deviceGroups(ctx context.Context, v aparatos.Viewer) ([]vcuentas.DeviceGroup, error) {
 	items, err := aparatos.New(s.pool, s.authz).List(ctx, v)
 	if errors.Is(err, aparatos.ErrForbidden) { // una cuenta que ya no puede mirarlo se queda con sus sesiones
 		return nil, nil
@@ -49,37 +43,18 @@ func (s *Server) deviceGroups(ctx context.Context, v aparatos.Viewer) ([]DeviceG
 	if err != nil {
 		return nil, err
 	}
-	var out []DeviceGroup
+	var out []vcuentas.DeviceGroup
 	for _, x := range items {
 		own := x.Account == v.Actor.ID
 		if own && x.Kind == aparatos.Web {
 			continue
 		}
 		if len(out) == 0 || out[len(out)-1].Handle != x.Handle {
-			out = append(out, DeviceGroup{Handle: x.Handle, Own: own})
+			out = append(out, vcuentas.DeviceGroup{Handle: x.Handle, Own: own})
 		}
 		out[len(out)-1].Items = append(out[len(out)-1].Items, x)
 	}
 	return out, nil
-}
-
-// deviceDetail dice de dónde viene y desde dónde se usó, con lo que haya.
-func deviceDetail(x aparatos.Item) string {
-	parts := []string{x.Kind.Label()}
-	if x.System != "" {
-		parts = append(parts, x.System)
-	}
-	if x.ApprovedBy != "" {
-		parts = append(parts, "aprobada por @"+x.ApprovedBy)
-	}
-	if ips := sessionIPs(x.IP, x.LastIP); ips != "" {
-		parts = append(parts, ips)
-	}
-	return strings.Join(parts, " · ")
-}
-
-func deviceItemPath(x aparatos.Item) string {
-	return "/ajustes/sesiones/aparatos/" + string(x.Kind) + "/" + x.ID.String() + "/cerrar"
 }
 
 func (s *Server) deviceClose(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -107,5 +82,5 @@ func (s *Server) deviceCloseAccount(w http.ResponseWriter, r *http.Request, _ st
 		return
 	}
 	n, err := aparatos.New(s.pool, s.authz).CloseAll(r.Context(), s.devicesViewer(r, c), handle)
-	s.finish(w, r, "/ajustes/sesiones", err, "Cerrado lo de @"+handle+": "+plural(n, "acceso", "accesos")+".")
+	s.finish(w, r, "/ajustes/sesiones", err, "Cerrado lo de @"+handle+": "+vbase.Plural(n, "acceso", "accesos")+".")
 }

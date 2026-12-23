@@ -8,26 +8,21 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
-// DuplicatesVM son los parecidos que se ofrecen bajo el título.
-type DuplicatesVM struct {
-	Base  string // …/issues/ o …/discusiones/
-	Items []community.DuplicateCandidate
-}
-
-func (s *Server) duplicateIssues(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) duplicateIssues(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	s.duplicates(w, r, ref, u, false)
 }
 
-func (s *Server) duplicateDiscussions(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) duplicateDiscussions(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	s.duplicates(w, r, ref, u, true)
 }
 
-func (s *Server) duplicates(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, discussions bool) {
-	vm := DuplicatesVM{Base: ref.Base() + "/issues/"}
+func (s *Server) duplicates(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, discussions bool) {
+	vm := vtrabajo.DuplicatesVM{Base: ref.Base() + "/issues/"}
 	if discussions {
 		vm.Base = ref.Base() + "/discusiones/"
 	}
@@ -40,5 +35,5 @@ func (s *Server) duplicates(w http.ResponseWriter, r *http.Request, ref ProjectR
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, r, http.StatusOK, duplicatesList(vm))
+	s.render(w, r, http.StatusOK, vtrabajo.DuplicatesList(vm))
 }

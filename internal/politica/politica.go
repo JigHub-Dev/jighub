@@ -26,6 +26,10 @@ const (
 	SettingPrivateMode   = "modo_privado"          // «true»
 	SettingTokenDays     = "tope_dias_token"       // 1..MaxTokenDays
 	SettingTokenSince    = "tope_dias_token_desde" // RFC 3339 con fracción: lo emitido antes no se corta de golpe
+	SettingPublicReads   = "lecturas_publicas"     // «true»: clonar sin cuenta los proyectos públicos; sin fila, apagado
+	// SettingReadsApplied lo escribe «lecturas aplicar» en el servidor: «true» cuando jigd y su proxy ya dejan leer sin cuenta.
+	// Sin fila (nunca se aplicó, o un despliegue que no las abre) no se ofrece.
+	SettingReadsApplied = "lecturas_aplicadas"
 )
 
 // Las visibilidades, de menos a más.
@@ -74,6 +78,31 @@ func MaxVisibility(ctx context.Context, r Reader) (string, error) {
 		return Public, nil
 	}
 	return v, nil
+}
+
+// PublicReads dice si jig deja leer sin cuenta los proyectos públicos: el interruptor de la instalación, sin modo privado ni
+// tope de visibilidad.
+func PublicReads(ctx context.Context, r Reader) (bool, error) {
+	v, err := setting(ctx, r, SettingPublicReads)
+	if err != nil || v != "true" {
+		return false, err
+	}
+	private, err := PrivateMode(ctx, r)
+	if err != nil || private {
+		return false, err
+	}
+	most, err := MaxVisibility(ctx, r)
+	return err == nil && most == Public, err
+}
+
+// ReadsApplied dice si leer sin cuenta funciona de verdad: encendido en jighub y aplicado en el servidor.
+func ReadsApplied(ctx context.Context, r Reader) (bool, error) {
+	on, err := PublicReads(ctx, r)
+	if err != nil || !on {
+		return false, err
+	}
+	v, err := setting(ctx, r, SettingReadsApplied)
+	return v == "true", err
 }
 
 // Read lee los tres topes.

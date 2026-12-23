@@ -1,0 +1,63 @@
+package vbase
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+templ OrgHealthView(vm OrgHealthVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ "Comunidad de " + vm.Org.Name }</h1>
+					<p>Lo que tiene y lo que le falta a cada proyecto que mantienes, para quien llega.</p>
+				</div>
+			</header>
+			if len(vm.H.Projects) == 0 {
+				<p>No hay proyectos sin archivar en los que tengas permiso de ajustes.</p>
+			} else {
+				if len(vm.H.Missing) > 0 {
+					<section class="seccion" aria-labelledby="so-f">
+						<h2 id="so-f">Lo que más falta</h2>
+						<ul class="filas" role="list">
+							for _, m := range vm.H.Missing {
+								<li class="fila">
+									<div class="fila-id">
+										<div>
+											<b>{ m.Label }</b>
+											if m.Shared {
+												<small>Añadirlo al proyecto <span class="mono">perfil</span> lo arregla en todos.</small>
+											}
+										</div>
+									</div>
+									<div class="fila-datos">{ Plural(m.Projects, "proyecto", "proyectos") }</div>
+								</li>
+							}
+						</ul>
+					</section>
+				}
+				<section class="seccion" aria-labelledby="so-p">
+					<h2 id="so-p">Por proyecto</h2>
+					<ul class="filas" role="list">
+						for _, p := range vm.H.Projects {
+							<li class="fila">
+								<div class="fila-id">
+									<div>
+										<b><a href={ templ.SafeURL("/" + p.Project + "/comunidad") }>{ p.Project }</a></b>
+										<small>{ orgHealthMissing(p) }</small>
+									</div>
+								</div>
+								<div class="fila-datos">{ strconv.Itoa(p.Met) } de { strconv.Itoa(p.Total) }</div>
+							</li>
+						}
+					</ul>
+					if vm.H.More {
+						<p class="mut">{ "Se miran " + strconv.Itoa(len(vm.H.Projects)) + " proyectos de una vez." }</p>
+					}
+				</section>
+			}
+		</div>
+	}
+}

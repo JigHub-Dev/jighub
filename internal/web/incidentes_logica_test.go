@@ -47,7 +47,7 @@ func TestIncidentRowsAndSummary(t *testing.T) {
 			t.Fatalf("orden: fila %d es #%d, quiero #%d", i, rows[i].ID, id)
 		}
 	}
-	if !rows[0].Open || len(rows[0].data.Suspects) != 2 || rows[0].Length != "5 min" {
+	if !rows[0].Open || len(rows[0].Data.Suspects) != 2 || rows[0].Length != "5 min" {
 		t.Errorf("abierto: %+v", rows[0])
 	}
 	if rows[1].Revert == nil || rows[1].Revert.Tx != 6 || rows[1].Culprit == nil || rows[1].ClosedBy != 7 || rows[1].Length != "30 min" {

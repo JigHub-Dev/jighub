@@ -13,6 +13,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/licencia"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 )
 
 // Valores de Facets.License que no son un identificador SPDX.
@@ -86,6 +87,7 @@ func ComputeFacets(files []community.FileSize, read func(name string) ([]byte, e
 // último cálculo). Devuelve si calculó. Si no se puede leer el archivo de licencia, no escribe nada y devuelve el error: se
 // reintenta en la próxima vuelta, sin dejar una licencia a medias.
 func RefreshFacets(ctx context.Context, q store.Querier, jd *jigd.Client, project store.Project) (bool, error) {
+	ctx = tapado.ComoSistema(ctx) // lo que se guarda es de todos; se tapa al enseñarlo
 	state, err := q.GetIndexState(ctx, project.ID)
 	if err != nil {
 		return false, nil // aún sin índice: no hay nada que calcular

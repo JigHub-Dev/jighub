@@ -244,6 +244,10 @@ func (s *Service) ApproveDevice(ctx context.Context, c accounts.Caller, in Devic
 		if err := s.pickProjects(ctx, c.Actor, in, &grant, orgs); err != nil {
 			return zero, err
 		}
+		ctx, errAntes := s.Devices.Antes(ctx) // se firma abajo para ver qué cabe (tokens/registro.go)
+		if errAntes != nil {
+			return zero, errAntes
+		}
 		account, effective, err := s.machineScopes(ctx, uuid.Nil, grant.UserID, c.Actor.ID, grant.Scopes, grant.ProjectIds, time.Now())
 		if err != nil {
 			return zero, badInput(err.Error())

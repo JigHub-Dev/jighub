@@ -1,0 +1,11 @@
+package vbase
+
+// discussionFilterHelp dice con qué se filtra, al lado de la caja.
+templ DiscussionFilterHelp() {
+	<p class="mut">
+		Filtra con <span class="mono">categoria:preguntas</span>, <span class="mono">is:sin-responder</span>,
+		<span class="mono">respuesta:agente</span>, <span class="mono">etiqueta:error</span> u
+		<span class="mono">orden:votos</span>.
+	</p>
+	@ScreenHelp("filtros-discusiones")
+}

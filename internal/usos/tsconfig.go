@@ -27,50 +27,6 @@ const (
 // tsAlias es una entrada de paths que apunta a un paquete: from y to llevan como mucho un «*».
 type tsAlias struct{ from, to string }
 
-// jsonc quita los comentarios y las comas sobrantes de un JSON «con comentarios», como el de un tsconfig.
-func jsonc(src string) []byte {
-	out := make([]byte, 0, len(src))
-	comma := -1 // dónde quedó una coma que sobra si lo siguiente cierra
-	for i := 0; i < len(src); i++ {
-		c := src[i]
-		switch {
-		case c == '"':
-			j := i + 1
-			for j < len(src) && src[j] != '"' {
-				if src[j] == '\\' {
-					j++
-				}
-				j++
-			}
-			j = min(j+1, len(src))
-			out, comma, i = append(out, src[i:j]...), -1, j-1
-		case strings.HasPrefix(src[i:], "//"):
-			for i+1 < len(src) && src[i+1] != '\n' {
-				i++
-			}
-		case strings.HasPrefix(src[i:], "/*"):
-			end := strings.Index(src[i+2:], "*/")
-			if end < 0 {
-				return out
-			}
-			i += end + 3
-			out = append(out, ' ')
-		case c == ',':
-			comma = len(out)
-			out = append(out, c)
-		default:
-			if (c == '}' || c == ']') && comma >= 0 {
-				out[comma] = ' '
-			}
-			if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
-				comma = -1
-			}
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
 // tsPaths lee paths del tsconfig at, siguiendo extends. Como en TypeScript, quien declara paths sustituye a los de su base y
 // en una lista de extends gana el último. ok dice si algún archivo de la cadena los declara.
 func tsPaths(at string, read func(string) (string, bool), left *int) (paths map[string][]string, ok bool) {
@@ -88,7 +44,7 @@ func tsPaths(at string, read func(string) (string, bool), left *int) (paths map[
 			Paths map[string][]string `json:"paths"`
 		} `json:"compilerOptions"`
 	}
-	if json.Unmarshal(jsonc(src), &d) != nil {
+	if json.Unmarshal(symbols.JSONC(src), &d) != nil {
 		return nil, false
 	}
 	if d.Options.Paths != nil {

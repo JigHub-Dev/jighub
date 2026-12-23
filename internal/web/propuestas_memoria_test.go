@@ -11,6 +11,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // writes avisa de cada escritura: es el momento en que un cliente lento la retendría.
@@ -53,7 +54,7 @@ func TestBuiltJSONYieldsBeforeWriting(t *testing.T) {
 func TestFormFailBusyKeepsWhatWasWritten(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/equipo/jig/propuestas", nil)
-	vm := PropFormVM{Title: "Una guía", Body: "la descripción", Patch: "el parche pegado"}
+	vm := vbase.PropFormVM{Title: "Una guía", Body: "la descripción", Patch: "el parche pegado"}
 	(&Server{}).formFail(w, r, vm, &tope.MemoryError{})
 	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" {
 		t.Fatalf("%d %v", w.Code, w.Header())

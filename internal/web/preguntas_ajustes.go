@@ -12,6 +12,8 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vtrabajo"
 )
 
 func init() {
@@ -20,26 +22,13 @@ func init() {
 		p.HandleFunc("GET "+b, s.project(s.questionLimitsPage))
 		p.HandleFunc("POST "+b, s.project(s.writer(authz.ProjectSettings, s.questionLimitsSave)))
 	})
-	auditLabels[audit.QuestionSettings] = "Cambió el plazo y los topes de las preguntas de los agentes"
-	auditLabels[audit.QuestionErased] = "Borró para siempre una pregunta de un agente"
+	vbase.AuditLabels[audit.QuestionSettings] = "Cambió el plazo y los topes de las preguntas de los agentes"
+	vbase.AuditLabels[audit.QuestionErased] = "Borró para siempre una pregunta de un agente"
 }
 
-// QuestionLimitsVM es la pantalla.
-type QuestionLimitsVM struct {
-	PS     ProjectSettingsVM
-	Fields []QuestionLimitField
-	Alert  string
-}
-
-// QuestionLimitField es una de las cifras: lo guardado (o lo escrito), su margen y la de fábrica.
-type QuestionLimitField struct {
-	Name, Label, Value string
-	Max, Default       int
-}
-
-func questionLimitFields(l issues.QuestionLimits) []QuestionLimitField {
+func questionLimitFields(l issues.QuestionLimits) []vtrabajo.QuestionLimitField {
 	d := issues.DefaultQuestionLimits()
-	return []QuestionLimitField{
+	return []vtrabajo.QuestionLimitField{
 		{Name: "horas", Label: "Horas que espera una pregunta antes de caducar", Value: strconv.Itoa(l.Hours), Max: issues.QuestionMaxHours, Default: d.Hours},
 		{Name: "por_agente", Label: "Esperando a la vez, de un agente", Value: strconv.Itoa(l.PerAgent), Max: issues.QuestionMaxPerAgent, Default: d.PerAgent},
 		{Name: "por_responsable", Label: "Esperando a la vez, de los agentes de un mismo responsable", Value: strconv.Itoa(l.PerOwner), Max: issues.QuestionMaxWaiting, Default: d.PerOwner},
@@ -49,12 +38,12 @@ func questionLimitFields(l issues.QuestionLimits) []QuestionLimitField {
 }
 
 // questionLimitsVM arma la pantalla con lo guardado. ok=false: ya respondió.
-func (s *Server) questionLimitsVM(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (QuestionLimitsVM, bool) {
+func (s *Server) questionLimitsVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vtrabajo.QuestionLimitsVM, bool) {
 	base, _, ok := s.settingsBase(w, r, ref, u, "preguntas", "Preguntas")
 	if !ok {
-		return QuestionLimitsVM{}, false
+		return vtrabajo.QuestionLimitsVM{}, false
 	}
-	vm := QuestionLimitsVM{PS: base}
+	vm := vtrabajo.QuestionLimitsVM{PS: base}
 	limits, err := s.issues.QuestionLimits(r.Context(), convProject(ref))
 	if err != nil {
 		s.logErr(r, err)
@@ -65,9 +54,9 @@ func (s *Server) questionLimitsVM(w http.ResponseWriter, r *http.Request, ref Pr
 	return vm, true
 }
 
-func (s *Server) questionLimitsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) questionLimitsPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if vm, ok := s.questionLimitsVM(w, r, ref, u); ok {
-		s.render(w, r, http.StatusOK, questionLimitsView(vm))
+		s.render(w, r, http.StatusOK, vtrabajo.QuestionLimitsView(vm))
 	}
 }
 
@@ -77,7 +66,7 @@ func personHere(r *http.Request, u store.User) bool {
 	return u.Kind != "agent" && (!has || a.Token == nil)
 }
 
-func (s *Server) questionLimitsSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) questionLimitsSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !personHere(r, u) {
 		s.fail(w, r, http.StatusForbidden, "El plazo y los topes los cambia una persona", "Ni los agentes ni los tokens los editan.")
 		return
@@ -117,9 +106,9 @@ func (s *Server) questionLimitsSave(w http.ResponseWriter, r *http.Request, ref 
 	}
 	status := http.StatusUnprocessableEntity
 	if errors.Is(err, issues.ErrQuestionSettings) {
-		vm.Alert = capitalize(err.Error()) + "."
+		vm.Alert = vbase.Capitalize(err.Error()) + "."
 	} else {
 		status, vm.Alert = http.StatusInternalServerError, ownFault(r.Context(), "No se guardó. Prueba otra vez en un momento.", err)
 	}
-	s.render(w, r, status, questionLimitsView(vm))
+	s.render(w, r, status, vtrabajo.QuestionLimitsView(vm))
 }

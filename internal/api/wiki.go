@@ -805,7 +805,7 @@ func wikiSeenOf(pg wiki.Page) wiki.Seen {
 func (a *API) wikiImageView(wc wikiCtx, i wiki.Image) wikiImageJSON {
 	path := wiki.ImagePath(i.ID)
 	return wikiImageJSON{ID: i.ID.String(), Name: i.Name, MIME: i.MIME, Bytes: i.Bytes, By: i.By, UploadedAt: i.At,
-		Markdown: "![" + i.Name + "](" + path + ")", URL: a.webURL(wc.base + "/wiki/" + path)}
+		Markdown: i.Markdown(), URL: a.webURL(wc.base + "/wiki/" + path)}
 }
 
 func (a *API) wikiImages(w http.ResponseWriter, r *http.Request, c caller) {
@@ -853,7 +853,11 @@ func (a *API) wikiImageGet(w http.ResponseWriter, r *http.Request, c caller) {
 	h.Set("Cache-Control", "private, no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
-	h.Set("Content-Disposition", "inline")
+	disposition := a.wiki.Attachment(r.Context(), wc.p, id, mime)
+	if disposition == "" {
+		disposition = "inline"
+	}
+	h.Set("Content-Disposition", disposition)
 	_, _ = w.Write(data)
 }
 

@@ -98,6 +98,7 @@ type PullOrder struct {
 	Agent, Human string      // quién firma en jig
 	From, To     uint64
 	WithConfig   bool
+	AllowSecrets []string // rutas confirmadas en el aviso de claves
 	IP           string
 	Allowed      func(context.Context) error
 	Hold         func(ctx context.Context, bytes int64) (func(entered bool), error)
@@ -108,12 +109,14 @@ func (s *Service) BringUpstream(ctx context.Context, derived, origin store.Proje
 	motive, notes := PullHistory(origin, originName, in.From, in.To)
 	ctx = jigd.WithIdentity(ctx, jigd.Identity{Handle: in.By.Handle})
 	out, err := s.ApplyPull(ctx, derived, origin, PullRequest{From: in.From, To: in.To, Agent: in.Agent, Human: in.Human,
-		Motive: motive, Notes: notes, Allowed: in.Allowed, WithConfig: in.WithConfig, Hold: in.Hold})
+		Motive: motive, Notes: notes, Allowed: in.Allowed, AllowSecrets: in.AllowSecrets, WithConfig: in.WithConfig, Hold: in.Hold})
 	if err != nil {
 		return out, err
 	}
+	detail := map[string]any{"origin": origin.ID.String(), "desde": in.From, "hasta": in.To, "tx": out.Tx, "aprobacion": out.Approval, "excluidos": out.Excluded, "con_jig": in.WithConfig}
+	out.Confirmed.Audit(detail)
 	audit.New(s.q).Log(context.WithoutCancel(ctx), audit.Event{OrgID: &derived.OrgID, Action: "project.pull_upstream", ResourceKind: "project", ResourceID: derived.ID.String(),
-		Detail: map[string]any{"origin": origin.ID.String(), "desde": in.From, "hasta": in.To, "tx": out.Tx, "aprobacion": out.Approval, "excluidos": out.Excluded, "con_jig": in.WithConfig}, IP: in.IP}.By(in.Actor))
+		Detail: detail, IP: in.IP}.By(in.Actor))
 	if !out.Nothing && out.Approval == "" {
 		// El cambio ya está en el tronco: un fallo aquí no lo deshace.
 		if err := autoria.Registrar(context.WithoutCancel(ctx), s.q, derived.ID, out.Tx, in.By.ID, in.By.ID); err != nil {

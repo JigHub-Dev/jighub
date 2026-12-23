@@ -8,18 +8,11 @@ import (
 
 	"jighub/internal/deployments"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
-// DeploymentPageVM es la página de un despliegue.
-type DeploymentPageVM struct {
-	Page
-	Base   string
-	D      deployments.Deployment
-	Open   *DeployRow // si sigue abierto, con lo que quien mira puede hacer
-	Events []deployments.Event
-}
-
-func (s *Server) deploymentPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) deploymentPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, p := r.Context(), ref.Project
 	who := s.depWho(r, u)
 	if !s.deploys.CanView(ctx, who.Actor, p) {
@@ -39,14 +32,14 @@ func (s *Server) deploymentPage(w http.ResponseWriter, r *http.Request, ref Proj
 		s.depBroken(w, r, err)
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "entornos", "Despliegue de "+txs(d.Tx)+" en "+d.Environment, Crumb{Label: "Entornos", Href: ref.Base() + "/entornos"},
-		Crumb{Label: d.Environment, Href: ref.Base() + "/entornos/" + d.Environment}, Crumb{Label: txs(d.Tx)})
+	pg, err := s.dbPage(ctx, ref, u, "entornos", "Despliegue de "+vbase.Txs(d.Tx)+" en "+d.Environment, vbase.Crumb{Label: "Entornos", Href: ref.Base() + "/entornos"},
+		vbase.Crumb{Label: d.Environment, Href: ref.Base() + "/entornos/" + d.Environment}, vbase.Crumb{Label: vbase.Txs(d.Tx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	pg.FlashKind, pg.Flash = s.avisoTake(w, r)
-	vm := DeploymentPageVM{Page: pg, Base: ref.Base(), D: d}
+	vm := vcodigo.DeploymentPageVM{Page: pg, Base: ref.Base(), D: d}
 	if vm.Events, err = s.deploys.Events(ctx, p, id); err != nil {
 		s.depBroken(w, r, err)
 		return
@@ -66,5 +59,5 @@ func (s *Server) deploymentPage(w http.ResponseWriter, r *http.Request, ref Proj
 			}
 		}
 	}
-	s.render(w, r, http.StatusOK, deploymentPageView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.DeploymentPageView(vm))
 }

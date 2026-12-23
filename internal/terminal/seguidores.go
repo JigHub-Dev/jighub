@@ -12,8 +12,8 @@ import (
 
 func ordenesSeguidores() []orden {
 	return []orden{
-		{ruta: "seguidos", opts: "[--de seguidos|observados] [--quien N] [--tipo persona|agente] " + optPagina, valores: append([]string{"de", "quien", "tipo"}, paginadas...), hacer: (*peticion).seguidosActividad,
-			ayuda: "Lo que pasó en lo que sigues (cuentas, organizaciones y temas) y en los proyectos que observas."},
+		{ruta: "seguidos", opts: "[--de seguidos|observados] [--quien N] [--tipo persona|agente] [--que cambios|versiones|anuncios|proyectos|estrellas|hechos] " + optPagina, valores: append([]string{"de", "quien", "tipo", "que"}, paginadas...), hacer: (*peticion).seguidosActividad,
+			ayuda: "Lo que pasó en lo que sigues (cuentas, organizaciones y temas) y en los proyectos que observas, versiones publicadas\nincluidas. Con --que, solo una clase."},
 		{ruta: "cuenta trabajo", args: "<nombre|yo>", opts: optPagina, n: 1, valores: paginadas, hacer: (*peticion).cuentaTrabajo, ayuda: "Qué ha hecho una persona o un agente en los proyectos que puedes leer."},
 		{ruta: "cuenta seguidores", args: "<nombre|yo>", opts: optPagina, n: 1, valores: paginadas, hacer: (*peticion).cuentaSeguidores, ayuda: "Quién sigue a una persona o a un agente."},
 		{ruta: "cuenta siguiendo", args: "<nombre|yo>", opts: optPagina, n: 1, valores: paginadas, hacer: (*peticion).cuentaSiguiendo, ayuda: "A quién sigue: personas, agentes y organizaciones."},
@@ -98,7 +98,13 @@ func (p *peticion) seguidosActividad() error {
 	if !knownSource || !knownKind {
 		return uso("--de es «seguidos» u «observados»; --tipo es «persona» o «agente».")
 	}
-	for k, v := range map[string]string{"source": source, "kind": kind, "who": p.valores["quien"]} {
+	classes := map[string]string{"": "", "cambios": "work", "versiones": "release", "anuncios": "announcement", "proyectos": "new_project",
+		"estrellas": "star", "hechos": "fact"}
+	class, knownClass := classes[p.valores["que"]]
+	if !knownClass {
+		return uso("--que es «cambios», «versiones», «anuncios», «proyectos», «estrellas» o «hechos».")
+	}
+	for k, v := range map[string]string{"source": source, "kind": kind, "type": class, "who": p.valores["quien"]} {
 		if v != "" {
 			q.Set(k, v)
 		}
@@ -117,6 +123,7 @@ func (p *peticion) seguidosActividad() error {
 		Number   int       `json:"number"`
 		Actor    string    `json:"actor"`
 		Stars    int       `json:"stars"`
+		Tag      string    `json:"tag"`
 	}) {
 		var what string
 		switch x.Type {
@@ -135,10 +142,15 @@ func (p *peticion) seguidosActividad() error {
 			if x.Topic != "" {
 				what += " del tema " + linea(x.Topic)
 			}
+			if x.Actor != "" {
+				what += ", creado por @" + linea(x.Actor)
+			}
 		case "star":
 			what = arroba(x.Actor) + " lo destacó"
 		case "stars":
 			what = "estrellas nuevas: " + strconv.Itoa(x.Stars)
+		case "release":
+			what = "versión " + linea(x.Tag) + ": " + linea(x.Title)
 		case "announcement":
 			what = "anuncio " + strconv.Itoa(x.Number) + ": " + linea(x.Title)
 		default:

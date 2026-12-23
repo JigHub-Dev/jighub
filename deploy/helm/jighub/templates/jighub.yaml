@@ -187,7 +187,7 @@ spec:
         # las demás no llegan a jigd (administrar, crear y borrar proyectos, carpetas de trabajo). Es la lista de
         # deploy/linux/jighub-servidor.sh (JIGD_OPS), más health, auth-info y el flujo de eventos.
         paths:
-          {{- range list "health" "auth-info" "trunk_tree" "trunk_records" "trunk_blobs" "blob_missing" "blob_put" "land" "log" "show" "diff" "cat" "tree" "blame" "why" "ping" "git_mirror" "git_bundle" "git_bundle_put" "git_bundle_apply" "tip" "events" "runner_claim" "runner_heartbeat" "job_tree" "blob_get" "runner_result" }}
+          {{- range list "health" "auth-info" "trunk_tree" "trunk_records" "trunk_blobs" "blob_missing" "blob_put" "land" "log" "show" "diff" "cat" "tree" "blame" "why" "ping" "git_mirror" "git_bundle" "git_bundle_put" "git_bundle_apply" "history_base" "history_missing" "history_put" "history_apply" "tip" "events" "runner_claim" "runner_heartbeat" "job_tree" "blob_get" "runner_result" }}
           - { path: /v1/{{ . }}, pathType: Exact, backend: { service: { name: {{ $.Release.Name }}, port: { name: jigd } } } }
           {{- end }}
           - { path: /, pathType: Prefix, backend: { service: { name: {{ .Release.Name }}, port: { name: http } } } }

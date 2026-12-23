@@ -1,0 +1,75 @@
+package vcodigo
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// codeBar es la segunda fila, pegada a la lista: qué se mira y cómo va a la izquierda; las acciones a la derecha.
+templ codeBar(vm CodeVM) {
+	<div class="cod-barra">
+		@codeSelector(vm.Proj.Base(), vm.Proj.Trunk, vm.Ref, vm.Path)
+		if vm.Path != "" {
+			<div class="cod-ruta">
+				@ui.Breadcrumb(vbase.ToUICrumbs(vm.Segments))
+				@zonaInsignia(vm.Zone, true, true)
+			</div>
+		}
+		if !vm.Ref.AtTip {
+			<p class="cod-estado cod-estado-viejo">
+				@ui.Icon("history")
+				<span>Miras <span class="mono">{ vbase.At(vm.Ref.Tx) }</span>; la punta es <span class="mono">{ vbase.At(vm.Ref.Tip) }</span></span>
+				<a href={ templ.SafeURL(vbase.CodeLinks{Base: vm.Proj.Base(), Trunk: vm.Proj.Trunk, AtTip: true}.PathHref(vm.Path)) }>Ver la punta</a>
+			</p>
+		} else if vm.Tronco == nil {
+			@vbase.CodeStatus(vm.Health)
+		}
+		<div class="cod-acciones">
+			if vm.Clone != "" {
+				@vbase.CloneMenu(vm.Clone)
+			}
+			<details class="menu-mas">
+				<summary class="btn">
+					<span>Más</span>
+					@ui.Icon("chevron-down")
+				</summary>
+				<div class="menu-mas-cuerpo">
+					<a href={ templ.SafeURL(vm.L.History(vm.Path)) }>Historia</a>
+					if vm.Path != "" && vm.Proj.Trunk == "" {
+						<a href={ templ.SafeURL(folderSearchHref(vm.Proj.Base(), vm.Path, vm.Ref)) }>Buscar en esta carpeta</a>
+						<a href={ templ.SafeURL(pathProposalsHref(vm.Proj.Base(), vm.Path)) }>Propuestas que la tocan</a>
+					}
+					if vm.Proj.Trunk == "" {
+						<a href={ templ.SafeURL(hotHref(vm.Proj.Base(), vm.Path)) }>Lo que más cambia</a>
+						<a href={ templ.SafeURL(weightHref(vm.Proj.Base(), vm.Path)) }>Peso y archivos grandes</a>
+						<a href={ templ.SafeURL(DeletedHref(vm.Proj.Base(), vm.Path)) }>Archivos borrados</a>
+					}
+					<button type="button" class="opcion-menu" data-copiar={ vm.Perma } data-copiado="Enlace permanente copiado">Enlace permanente</button>
+					<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Markdown } data-copiado="Enlace en Markdown copiado">Enlace en Markdown</button>
+					if vm.Path != "" {
+						<button type="button" class="opcion-menu" data-copiar={ vm.Path } data-copiado="Ruta copiada">Ruta de la carpeta</button>
+					}
+					if vm.Copias.Ver != "" {
+						<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Ver } data-copiado="Orden copiada">Orden jh para listarla</button>
+					}
+					if vm.Copias.Bajar != "" {
+						<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Bajar } data-copiado="Orden copiada">Orden jh para bajarla</button>
+					}
+					if vm.Path == "" {
+						<a href={ templ.SafeURL(vm.Proj.Base() + "/contribuir") }>Cómo contribuir</a>
+					}
+				</div>
+			</details>
+			if vm.Proj.Trunk != "" && (vm.Path != "" || len(vm.Rows) > 0) {
+				@descargaMenu(vm.Proj.Base(), vm.Proj.Trunk, vm.Ref, vm.Path)
+			}
+			if vm.Proj.Trunk == "" && (vm.Path != "" || len(vm.Rows) > 0) {
+				<button type="button" class="btn" data-ir-archivo aria-haspopup="dialog" aria-keyshortcuts="t" title="Buscar un archivo por su nombre o su ruta ( t )">
+					@ui.Icon("search")
+					<span>Ir a un archivo</span>
+				</button>
+				@descargaMenu(vm.Proj.Base(), "", vm.Ref, vm.Path)
+			}
+		</div>
+	</div>
+}

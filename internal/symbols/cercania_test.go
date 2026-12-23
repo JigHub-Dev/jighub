@@ -5,6 +5,25 @@ import (
 	"testing"
 )
 
+// Lo importado por un alias del tsconfig cuenta como lo relativo; el punto de `usuario.service` es parte del nombre.
+func TestRankAliasImports(t *testing.T) {
+	tree := arbolDePrueba(map[string]string{"web/tsconfig.json": `{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}`})
+	for _, c := range []struct{ src, want string }{
+		{"import { New } from '@/comp/boton'\n", "web/src/comp/boton.ts"},
+		{"import { New } from '@/usuario.service'\n", "web/src/usuario.service.ts"},
+		{"import { New } from './usuario.service'\n", "web/src/usuario.service.ts"},
+		{"import New from '@/comp'\n", "web/src/comp/index.ts"},
+	} {
+		defs := []Def{{Path: "web/a.ts", Lang: TypeScript, Name: "New"}, {Path: c.want, Lang: TypeScript, Name: "New"}}
+		from := "web/src/app.ts"
+		imports := append(fromImports(from, []byte(c.src)), aliasImports(from, []byte(c.src), tree.Stat, tree.Read)...)
+		rankImports(defs, from, imports)
+		if defs[0].Path != c.want {
+			t.Errorf("%q: primero %s, quería %s", c.src, defs[0].Path, c.want)
+		}
+	}
+}
+
 func TestRankImports(t *testing.T) {
 	for _, c := range []struct {
 		from, src string

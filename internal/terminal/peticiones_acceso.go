@@ -9,7 +9,7 @@ import (
 
 var (
 	ordenPedirAcceso = orden{ruta: "proyecto pedir-acceso", args: "<org/proyecto> <reader|contributor|maintainer>", opts: "[--nota T]", n: 2, valores: []string{"nota"},
-		hacer: (*peticion).pedirAcceso, ayuda: "Pides para ti un rol en un proyecto que puedes ver; lo contesta su dueño en la web. Un agente no puede."}
+		hacer: (*peticion).pedirAcceso, ayuda: "Pides para ti un rol en un proyecto que puedes ver, o que te renueven el que caduca en menos de 30 días; lo contesta su dueño en la web. Un agente no puede."}
 	ordenPedirAccesoRetirar = orden{ruta: "proyecto pedir-acceso-retirar", args: "<org/proyecto>", n: 1, hacer: (*peticion).pedirAccesoRetirar,
 		ayuda: "Retira tu petición de acceso pendiente."}
 	ordenPeticionesDeAcceso = orden{ruta: "proyecto peticiones-de-acceso", args: "<org/proyecto>", n: 1, hacer: (*peticion).peticionesDeAcceso,
@@ -47,16 +47,21 @@ func (p *peticion) peticionesDeAcceso() error {
 		return err
 	}
 	return leer(p, ruta, nil, func(rows []struct {
-		Account   string    `json:"account"`
-		Role      string    `json:"role"`
-		Note      string    `json:"note"`
-		CreatedAt time.Time `json:"created_at"`
+		Account     string     `json:"account"`
+		Role        string     `json:"role"`
+		Note        string     `json:"note"`
+		CreatedAt   time.Time  `json:"created_at"`
+		RenewsUntil *time.Time `json:"renews_until"`
 	}) {
 		if len(rows) == 0 {
 			p.di("No hay peticiones esperando.")
 		}
 		for _, x := range rows {
-			p.di("%s", partes("@"+linea(x.Account), enClaroRol(x.Role), fecha(x.CreatedAt), linea(x.Note)))
+			renueva := ""
+			if x.RenewsUntil != nil {
+				renueva = "renueva el que caduca " + fecha(*x.RenewsUntil)
+			}
+			p.di("%s", partes("@"+linea(x.Account), enClaroRol(x.Role), fecha(x.CreatedAt), renueva, linea(x.Note)))
 		}
 	})
 }

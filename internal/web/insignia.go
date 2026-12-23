@@ -21,6 +21,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 	"jighub/internal/tasks"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Insignia del estado del tronco para pegar en un README, al estilo de las de GitHub Actions.
@@ -54,7 +55,7 @@ type Badge struct {
 }
 
 // BadgeFor elige el estado de la insignia con lo mismo que lee la franja de estado.
-func BadgeFor(st Status) Badge {
+func BadgeFor(st vbase.Status) Badge {
 	b := Badge{Label: "tronco"}
 	switch {
 	case st.Incident:
@@ -69,7 +70,7 @@ func BadgeFor(st Status) Badge {
 			n = int(st.Tip)
 		}
 		b.Kind, b.Value = badgeSinProbar, "sin probar ("+strconv.Itoa(n)+")"
-		if st.sinRunner() { // sin número: no hay cola que vaya a bajar
+		if st.SinRunner() { // sin número: no hay cola que vaya a bajar
 			b.Value = "sin probar, sin runner"
 			if st.SinConexion {
 				b.Value = "sin probar"
@@ -177,26 +178,8 @@ func RenderBadge(b Badge, estilo string) []byte {
 	return []byte(sb.String())
 }
 
-// BadgeVM es lo que enseña Ajustes del proyecto sobre la insignia.
-type BadgeVM struct {
-	Public   bool   // solo un proyecto público la sirve
-	Markdown string // lo que se pega en el README
-	Preview  string // ruta de la imagen (la del propio sitio)
-	Visib    string // «Privado», «Interno»…, para decir por qué no se ve
-	More     []BadgeSnippet
-	Manual   ManualBadgesVM // las que se publican a mano (insignia_publicada.go)
-}
-
-// BadgeSnippet es otra insignia para el README, con su vista previa y el texto para copiar.
-type BadgeSnippet struct {
-	ID       string // para el id del campo en la página
-	Title    string
-	Preview  string // ruta de la imagen en el propio sitio
-	Markdown string
-}
-
-func (s *Server) badgeVM(ctx context.Context, ref ProjectRef, visLabel string) BadgeVM {
-	vm := BadgeVM{Public: s.canView(ctx, ref.Project, nil), Visib: visLabel}
+func (s *Server) badgeVM(ctx context.Context, ref vbase.ProjectRef, visLabel string) vbase.BadgeVM {
+	vm := vbase.BadgeVM{Public: s.canView(ctx, ref.Project, nil), Visib: visLabel}
 	vm.Manual = s.manualBadges(ctx, ref, vm.Public)
 	base := s.abs(ref.Base())
 	for i, sh := range community.ReadmeShields(base, ref.Project.Name, !ref.Project.IssuesOff) {
@@ -205,7 +188,7 @@ func (s *Server) badgeVM(ctx context.Context, ref ProjectRef, visLabel string) B
 			vm.Markdown, vm.Preview = sh.Markdown, preview
 			continue
 		}
-		vm.More = append(vm.More, BadgeSnippet{ID: "ins-" + sh.Key, Title: sh.Title, Preview: preview, Markdown: sh.Markdown})
+		vm.More = append(vm.More, vbase.BadgeSnippet{ID: "ins-" + sh.Key, Title: sh.Title, Preview: preview, Markdown: sh.Markdown})
 	}
 	return vm
 }
@@ -277,7 +260,7 @@ func (s *Server) statusBadge(w http.ResponseWriter, r *http.Request) {
 		// ?agentes=1 suma cuántos agentes trabajan, en el valor y, como sale del mismo texto, también en el título accesible.
 		if r.URL.Query().Get("agentes") == "1" {
 			if n, err := s.com.ActiveAgents(ctx, []uuid.UUID{p.ID}); err == nil && n > 0 { // solo la cuenta: la tarjeta entera cuesta diez veces más
-				b.Value += " · " + numPlural(n, "agente trabajando", "agentes trabajando")
+				b.Value += " · " + vbase.NumPlural(n, "agente trabajando", "agentes trabajando")
 			}
 		}
 	}

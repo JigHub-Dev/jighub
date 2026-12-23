@@ -1,0 +1,127 @@
+package vbase
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+// Usos de un símbolo en otros proyectos (usos.go). El cuerpo vale para la página y para el panel de símbolos.
+
+templ SymUsesPage(vm SymUsesVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Usos de <span class="mono">{ vm.Name }</span> en otros proyectos</h1>
+					<p>Definido en <a href={ templ.SafeURL(vm.Base) }>{ vm.Project }</a>. Solo se miran los proyectos que puedes ver.</p>
+				</div>
+			</header>
+			@SymUsesBody(vm)
+		</div>
+	}
+}
+
+templ SymUsesBody(vm SymUsesVM) {
+	<div data-titulo={ "Usos de " + vm.Name + " en otros proyectos" }>
+		if vm.Partial {
+			<p><button type="button" class="btn btn-pequeno" data-sim-nombre={ vm.Name }>Volver a las definiciones</button></p>
+		}
+		if vm.Def != "" {
+			<p class="sim-nota">
+				<a class="mono" href={ templ.SafeURL(vm.DefHref) }>{ vm.Def }</a>
+				if vm.Package != "" {
+					· se importa como <code>{ vm.Package }</code>
+				}
+			</p>
+		}
+		if vm.Err != "" {
+			<p class="sim-nota" role="alert">{ vm.Err }</p>
+		} else if vm.Note != "" {
+			<p class="sim-nota">{ vm.Note }</p>
+		} else if len(vm.Choices) > 0 {
+			<p class="sim-nota">Hay varias definiciones de <code>{ vm.Name }</code>. Elige una:</p>
+			<ul class="sim-ref-archivos">
+				for _, c := range vm.Choices {
+					<li><a class="mono" href={ templ.SafeURL(c.Href) }>{ c.Where }</a></li>
+				}
+			</ul>
+		} else {
+			<p class="sim-estado" role="status">{ vm.Headline }</p>
+			for _, p := range vm.Projects {
+				@SymUsesProject(p)
+			}
+			if vm.Stopped != "" {
+				<p class="sim-nota" role="note">@ui.Icon("info") { vm.Stopped }</p>
+			}
+			if len(vm.Unsearched) > 0 {
+				<h3 class="sim-sub">Sin mirar</h3>
+				<ul class="sim-ref-archivos">
+					for _, x := range vm.Unsearched {
+						<li><a href={ templ.SafeURL(x.SearchURL) }>{ x.Name }</a> <span class="mut">{ x.Why }</span></li>
+					}
+				</ul>
+			}
+			if vm.NextURL != "" {
+				<p><a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) }>Seguir en los siguientes proyectos</a></p>
+			}
+			if vm.FirstURL != "" {
+				<p><a href={ templ.SafeURL(vm.FirstURL) }>Volver a los primeros</a></p>
+			}
+		}
+		<p class="sim-nota">
+			Seguro: declara la dependencia e importa el módulo que publica el nombre. Posible: falta algo de eso o no se puede saber
+			sin compilar. <a href={ templ.SafeURL(vm.TextURL) }>Buscar «{ vm.Name }» como texto en todos los proyectos</a>.
+		</p>
+	</div>
+}
+
+templ SymUsesProject(p SymUsesProjectVM) {
+	<section aria-label={ p.Name }>
+		<h3 class="sim-sub">
+			<a href={ templ.SafeURL(p.Href) }>{ p.Name }</a>
+			<span class="cuenta mono">{ At(p.Tx) }</span>
+		</h3>
+		<ul class="sim-ref-archivos">
+			for _, f := range p.Files {
+				<li>
+					<p class="sim-ref-ruta">
+						<a class="mono" href={ templ.SafeURL(f.Href) }>{ f.Path }</a>
+						<span class="mut">{ strconv.Itoa(f.Count) }</span>
+						if f.Sure {
+							<span class="sim-tipo sim-tipo-def">seguro</span>
+						} else {
+							<span class="sim-tipo">posible</span>
+						}
+					</p>
+					if f.Why != "" {
+						<p class="sim-nota">Posible porque { f.Why }.</p>
+					}
+					<ul class="sim-ref-lineas">
+						for _, o := range f.Imports {
+							@SymUseLine(o, true)
+						}
+						for _, o := range f.Lines {
+							@SymUseLine(o, false)
+						}
+					</ul>
+				</li>
+			}
+		</ul>
+		if p.Note != "" {
+			<p class="sim-nota">{ p.Note }.</p>
+		}
+	</section>
+}
+
+templ SymUseLine(o SymOccVM, isImport bool) {
+	<li>
+		<a href={ templ.SafeURL(o.Href) }>
+			<span class="sim-n mut">{ strconv.Itoa(o.Line) }</span>
+			<code>{ o.Text }</code>
+			if isImport {
+				<span class="sim-tipo">importación</span>
+			}
+		</a>
+	</li>
+}

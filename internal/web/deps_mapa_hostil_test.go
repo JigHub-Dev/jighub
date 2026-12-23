@@ -17,7 +17,7 @@ func TestDibujoDelMapaConNombresHostiles(t *testing.T) {
 	tags := []string{"svg", "g", "title", "path", "rect", "text"}
 	attrs := []string{"xmlns", "viewBox", "width", "height", "role", "aria-label", "d", "fill", "stroke", "stroke-opacity",
 		"stroke-width", "stroke-dasharray", "fill-opacity", "x", "y", "rx", "font-size"}
-	for _, c := range []struct{ title, hostile string }{
+	for _, c := range []struct{ Title, hostile string }{
 		{"cierra la etiqueta", `</title></g></svg><script>alert(1)</script>`},
 		{"cierra un atributo", `" onload="alert(1)`},
 		{"comillas sueltas", `' onclick='alert(1)`},
@@ -40,20 +40,20 @@ func TestDibujoDelMapaConNombresHostiles(t *testing.T) {
 				break
 			}
 			if err != nil {
-				t.Fatalf("%s: mal formado: %v en %q", c.title, err, svg)
+				t.Fatalf("%s: mal formado: %v en %q", c.Title, err, svg)
 			}
 			switch e := tok.(type) {
 			case xml.StartElement:
 				if !slices.Contains(tags, e.Name.Local) {
-					t.Errorf("%s: etiqueta %q", c.title, e.Name.Local)
+					t.Errorf("%s: etiqueta %q", c.Title, e.Name.Local)
 				}
 				for _, a := range e.Attr {
 					if !slices.Contains(attrs, a.Name.Local) {
-						t.Errorf("%s: atributo %q", c.title, a.Name.Local)
+						t.Errorf("%s: atributo %q", c.Title, a.Name.Local)
 					}
 				}
 			case xml.Directive, xml.ProcInst, xml.Comment:
-				t.Errorf("%s: sobra %T", c.title, e)
+				t.Errorf("%s: sobra %T", c.Title, e)
 			}
 		}
 	}

@@ -22,7 +22,7 @@ func TestPantallasConElIndiceDeRutasVacio(t *testing.T) {
 		{"/equipo/jig/historia/a.go", []string{"El índice de rutas todavía se está armando"}, []string{"Ningún cambio tocó esa ruta"}},
 		{"/equipo/jig/comparar/@1..@3?ruta=a.go", []string{"la lista de cambios que tocaron esta ruta aparece"}, []string{"en medio", "Cambios incluidos"}},
 		{"/equipo/jig/archivo/src/a.go", []string{"quién escribió esta versión y su historia aparecen"}, nil},
-		{"/equipo/jig/buscar?modo=significado&q=a.go", []string{"El índice de archivos todavía se está armando"}, []string{"No encontramos nada"}},
+		{"/equipo/jig/buscar?modo=cambios&q=a.go", []string{"El índice de archivos todavía se está armando"}, []string{"No encontramos nada"}},
 		{"/paleta?en=equipo/jig&q=a.go", []string{"Los archivos todavía se están indexando"}, nil},
 		{"/equipo/jig/simbolos?q=zzz", []string{"El índice de rutas todavía no llega"}, []string{"No encontramos ese símbolo"}},
 		{"/equipo/jig/simbolos/archivo/src/a.go", []string{"El índice de rutas todavía no llega"}, []string{"No hay definiciones"}},

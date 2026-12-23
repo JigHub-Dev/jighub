@@ -21,6 +21,7 @@ import (
 	"jighub/internal/bitacora"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
+	"jighub/internal/mensaje"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/tasks"
@@ -340,14 +341,14 @@ func (s Sources) agentProject(ctx context.Context, agent store.User, p store.Pro
 		return out, err
 	}
 	for _, c := range changes {
-		out.Landed = append(out.Landed, Change{Tx: uint64(c.Tx), Agent: agent.Handle, Motive: Line(c.Motive), At: c.LandedAt.Time})
+		out.Landed = append(out.Landed, Change{Tx: uint64(c.Tx), Agent: agent.Handle, Motive: Line(mensaje.Titulo(c.Motive)), At: c.LandedAt.Time})
 	}
 	reverts, err := s.Q.ReportAgentReverts(ctx, store.ReportAgentRevertsParams{ProjectID: p.ID, Agent: agent.ID, Since: since, Until: until, MaxRows: maxReverts})
 	if err != nil {
 		return out, err
 	}
 	for _, x := range reverts {
-		rv := Revert{Tx: uint64(x.Tx), OfTx: uint64(x.OfTx), Agent: agent.Handle, Motive: Line(x.Motive), Why: Line(x.Why), At: x.LandedAt.Time}
+		rv := Revert{Tx: uint64(x.Tx), OfTx: uint64(x.OfTx), Agent: agent.Handle, Motive: Line(mensaje.Titulo(x.Motive)), Why: Line(mensaje.Titulo(x.Why)), At: x.LandedAt.Time}
 		for _, t := range g.reverts[rv.Tx] { // las pruebas que fallaron solo se saben siendo miembro
 			rv.Tests = append(rv.Tests, Line(t))
 		}
@@ -431,7 +432,7 @@ func (g *one) agentJig(out *AgentProject, mine func(string) bool) {
 			default:
 				continue
 			}
-			out.Held = append(out.Held, HeldWork{Ref: approvals.Subject(h.Trunk, a.ID), Title: Line(a.Motive), State: state, Since: time.UnixMilli(a.CreatedMs).UTC()})
+			out.Held = append(out.Held, HeldWork{Ref: approvals.Subject(h.Trunk, a.ID), Title: Line(mensaje.Titulo(a.Motive)), State: state, Since: time.UnixMilli(a.CreatedMs).UTC()})
 		}
 	}
 

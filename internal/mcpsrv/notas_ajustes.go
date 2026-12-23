@@ -3,6 +3,7 @@ package mcpsrv
 // Cómo se agrupan las notas generadas de las versiones: GET y PUT …/release-note-settings. Quién puede lo decide la API.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -22,6 +23,7 @@ type noteSettingsInput struct {
 	Sections []noteSection `json:"sections,omitempty" jsonschema:"todas las secciones, en orden: sustituyen las que hay"`
 	Exclude  []string      `json:"exclude,omitempty" jsonschema:"etiquetas que dejan un cambio fuera de las notas; una lista vacía, ninguna"`
 	Reset    bool          `json:"reset,omitempty" jsonschema:"volver a los ajustes de fábrica"`
+	ETag     string        `json:"etag,omitempty" jsonschema:"al cambiar: el etag que dio al leer; si los ajustes ya son otros, no se escribe"`
 }
 
 type noteSettingsOut struct {
@@ -45,13 +47,16 @@ func (s *session) releaseNoteSettings(ctx context.Context, in noteSettingsInput)
 		return "", errors.New("«reset» va solo")
 	}
 	var d noteSettingsOut
+	read, reread := "", "release_note_settings sin cambios"
 	switch {
 	case in.Reset:
-		err = s.call(ctx, http.MethodPut, path, map[string]any{"sections": []noteSection{}, "exclude": []string{}}, &d)
+		err = staleError(s.call(ifMatch(ctx, in.ETag), http.MethodPut, path, map[string]any{"sections": []noteSection{}, "exclude": []string{}}, &d), reread)
 	case change:
 		// La API cambia las dos listas a la vez: lo que no se manda se lee y se deja como está.
 		var now noteSettingsOut
-		if err := s.get(ctx, path, &now); err != nil {
+		// Lo que se manda sale de esta lectura: sin etag de quien llama, la condición es la de ella.
+		mark, err := s.getTagged(ctx, path, &now)
+		if err != nil {
 			return "", err
 		}
 		sections, exclude := in.Sections, in.Exclude
@@ -67,14 +72,20 @@ func (s *session) releaseNoteSettings(ctx context.Context, in noteSettingsInput)
 		if exclude == nil {
 			exclude = []string{}
 		}
-		err = s.call(ctx, http.MethodPut, path, map[string]any{"sections": sections, "exclude": exclude}, &d)
+		err = staleError(s.call(ifMatch(ctx, cmp.Or(in.ETag, mark)), http.MethodPut, path, map[string]any{"sections": sections, "exclude": exclude}, &d), reread)
+		if err != nil {
+			return "", err
+		}
 	default:
-		err = s.get(ctx, path, &d)
+		read, err = s.getTagged(ctx, path, &d)
 	}
 	if err != nil {
 		return "", err
 	}
 	t := newText(ctx, in.textInput)
+	if read != "" {
+		t.line("etag: %s", read)
+	}
 	if d.Default {
 		t.line("Secciones de fábrica:")
 	} else {

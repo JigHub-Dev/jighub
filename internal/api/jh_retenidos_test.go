@@ -12,7 +12,7 @@ import (
 // token lleve project.approve; un agente de otro dueño no lee nada.
 func TestJhAprobacionVer(t *testing.T) {
 	f := setup(t)
-	clave := "ghp_" + strings.Repeat("a1B2", 9) // inventada; se arma aquí para no dejarla escrita
+	clave := "ghp_" + strings.Repeat("a1B2c3", 6) // inventada; se arma aquí para no dejarla escrita
 	var decididas int
 	f.a.SetTools(api.Tools{JD: fakeJigd(t, func(op string, args map[string]any) (any, string) {
 		switch op {

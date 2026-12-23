@@ -14,13 +14,7 @@ import (
 	"jighub/internal/onboarding"
 )
 
-// Espejo saliente (docs/diseno/ESPEJO-SALIENTE.md). Cola propia: un envío lento no retrasa al espejo entrante.
-
-// QueuePush es la cola de los envíos a repositorios externos; pushWorkers, cuántos a la vez por proceso.
-const (
-	QueuePush   = "envio"
-	pushWorkers = 1 // no caben más en el pool (TestLasColasCabenEnElPool)
-)
+// Espejo saliente (docs/diseno/ESPEJO-SALIENTE.md). Va en la cola de largos (QueueLong): un envío lento no retrasa a la común.
 
 // PushMirrorArgs pide un envío. El argumento se llama como en el espejo entrante para que el latido lo libere igual.
 // `Manual`: lo pidió una persona.
@@ -35,7 +29,7 @@ func (PushMirrorArgs) Kind() string { return "push_mirror" }
 // InsertOpts: un solo intento (la espera entre fallos la lleva la fila) y sin duplicar mientras haya uno vivo para ese destino.
 func (PushMirrorArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
-		Queue: QueuePush, MaxAttempts: 1,
+		Queue: QueueLong, MaxAttempts: 1,
 		UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
 			rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateRetryable, rivertype.JobStateScheduled}},
 	}

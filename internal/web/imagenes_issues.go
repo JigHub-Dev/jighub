@@ -27,17 +27,10 @@ import (
 	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func isIssueImageUpload(path string) bool { return strings.HasSuffix(path, "/issues/-/imagenes") }
-
-type issueImagesKey struct{}
-
-// issueImagesOn dice a las plantillas si se pueden subir imágenes a los issues (JIGHUB_ISSUE_IMAGES).
-func issueImagesOn(ctx context.Context) bool {
-	on, _ := ctx.Value(issueImagesKey{}).(bool)
-	return on
-}
 
 // routesIssueImages: apagado el interruptor no hay ruta de subida. Lo que ya se subió se sigue viendo con sus permisos.
 func (s *Server) routesIssueImages(p *http.ServeMux) {
@@ -61,7 +54,7 @@ func (s *Server) issueImageTools() api.IssueImageTools {
 }
 
 // issueImage sirve una imagen a quien puede leer el comentario que la lleva; a los demás, como si no existiera.
-func (s *Server) issueImage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) issueImage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
@@ -93,7 +86,7 @@ func (s *Server) issueImage(w http.ResponseWriter, r *http.Request, ref ProjectR
 
 // issueFile entrega un adjunto copiado del origen, con la regla de issueImage. Venga como venga, es una descarga: nada de lo
 // que se copia de fuera se interpreta en este dominio.
-func (s *Server) issueFile(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) issueFile(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
@@ -129,7 +122,7 @@ func (s *Server) issueFile(w http.ResponseWriter, r *http.Request, ref ProjectRe
 
 // issueImageUpload recibe una imagen, la recodifica y la guarda sin publicar. Responde en JSON con lo que hay que escribir en
 // el texto.
-func (s *Server) issueImageUpload(w http.ResponseWriter, r *http.Request, ref ProjectRef, up *store.User) {
+func (s *Server) issueImageUpload(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User) {
 	r, ok := s.mayWrite(w, r, ref, up, authz.ProjectComment)
 	if !ok {
 		return
@@ -193,9 +186,9 @@ func (s *Server) issueImageUpload(w http.ResponseWriter, r *http.Request, ref Pr
 	switch {
 	case errors.Is(err, conv.ErrImageRate):
 		w.Header().Set("Retry-After", "600")
-		refuse(http.StatusTooManyRequests, capitalize(err.Error())+".")
+		refuse(http.StatusTooManyRequests, vbase.Capitalize(err.Error())+".")
 	case errors.As(err, &full) && full.Installation:
-		refuse(http.StatusPaymentRequired, capitalize(full.Error())+".")
+		refuse(http.StatusPaymentRequired, vbase.Capitalize(full.Error())+".")
 	case errors.As(err, &full):
 		refuse(http.StatusPaymentRequired, "No queda espacio para la imagen. Libera sitio en Ajustes → Espacio.")
 	case err != nil:
@@ -242,7 +235,7 @@ func (s *Server) payerOf(ctx context.Context, who store.User) (espacio.Owner, er
 }
 
 // commentDropImages: quien modera quita para siempre las imágenes de un comentario o de una descripción de issue.
-func (s *Server) commentDropImages(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) commentDropImages(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	c, ok := s.commentOf(r, ref)
 	if !ok || c.SubjectKind != "issue" {

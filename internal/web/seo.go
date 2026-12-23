@@ -16,6 +16,8 @@ import (
 	"jighub/internal/politica"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // SEO y tarjetas sociales de lo público (COMUNIDAD.md §5). La regla de fondo: una página solo lleva metadatos de buscador si la ve
@@ -43,7 +45,7 @@ func clipTitle(s string, n int) string {
 
 // metaProject son los metadatos de una página pública de un proyecto. Devuelve nil (solo noindex) si quien mira tiene sesión o si
 // el proyecto no es público. pathq es la ruta canónica con su consulta, si la lleva.
-func (s *Server) metaProject(ref ProjectRef, u *store.User, typ, title, desc, pathq string) *ui.Meta {
+func (s *Server) metaProject(ref vbase.ProjectRef, u *store.User, typ, title, desc, pathq string) *ui.Meta {
 	p := ref.Project
 	if u != nil || p.Visibility != authz.VisPublic {
 		return nil
@@ -57,7 +59,7 @@ func (s *Server) metaProject(ref ProjectRef, u *store.User, typ, title, desc, pa
 }
 
 // projectDesc es la descripción de un proyecto, o una por defecto.
-func projectDesc(ref ProjectRef) string {
+func projectDesc(ref vbase.ProjectRef) string {
 	if d := strings.TrimSpace(ref.Project.Description); d != "" {
 		return d
 	}
@@ -65,7 +67,7 @@ func projectDesc(ref ProjectRef) string {
 }
 
 // metaCode son los de la portada de un proyecto (rel vacío) o de una carpeta de su tronco.
-func (s *Server) metaCode(ref ProjectRef, u *store.User, rel string, tx uint64, social *SocialVM, r *http.Request) *ui.Meta {
+func (s *Server) metaCode(ref vbase.ProjectRef, u *store.User, rel string, tx uint64, social *vbase.SocialVM, r *http.Request) *ui.Meta {
 	full := ui.FullName(ref.Org.Slug, ref.Project.Slug)
 	if rel == "" {
 		desc := strings.TrimRight(projectDesc(ref), ". ") + "."
@@ -81,13 +83,13 @@ func (s *Server) metaCode(ref ProjectRef, u *store.User, rel string, tx uint64, 
 }
 
 // metaFile son los de un archivo del tronco.
-func (s *Server) metaFile(ref ProjectRef, u *store.User, rel string, tx uint64, r *http.Request) *ui.Meta {
+func (s *Server) metaFile(ref vbase.ProjectRef, u *store.User, rel string, tx uint64, r *http.Request) *ui.Meta {
 	full := ui.FullName(ref.Org.Slug, ref.Project.Slug)
 	return s.metaProject(ref, u, "article", path.Base(rel)+" · "+full, "Archivo "+rel+" de "+full+" en @"+strconv.FormatUint(tx, 10)+". "+projectDesc(ref), r.URL.Path)
 }
 
 // metaChange son los de un cambio @N: su motivo y su nota.
-func (s *Server) metaChange(ref ProjectRef, u *store.User, tx uint64, c Change) *ui.Meta {
+func (s *Server) metaChange(ref vbase.ProjectRef, u *store.User, tx uint64, c vbase.Change) *ui.Meta {
 	full := ui.FullName(ref.Org.Slug, ref.Project.Slug)
 	n := "@" + strconv.FormatUint(tx, 10)
 	desc := c.NotesRaw
@@ -107,7 +109,7 @@ func (s *Server) metaSite(u *store.User, title, desc, pathq string, noindex bool
 	}
 	return &ui.Meta{
 		Title: title, Description: clip(desc, 200), URL: s.abs(pathq), Type: "website",
-		Image: s.abs("/tarjeta.png"), ImageAlt: "jighub: " + portadaTitular, NoIndex: noindex,
+		Image: s.abs("/tarjeta.png"), ImageAlt: "jighub: " + vcodigo.PortadaTitular, NoIndex: noindex,
 	}
 }
 

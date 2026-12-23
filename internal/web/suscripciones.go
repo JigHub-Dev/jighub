@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -17,6 +16,7 @@ import (
 	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // «Mis suscripciones» (docs/diseno/mis-suscripciones.md): lo que la persona sigue o silencia, de todos sus proyectos. Solo sus
@@ -25,59 +25,8 @@ import (
 
 const mySubsPath = "/avisos/suscripciones"
 
-// MySubsVM es el dato de la pantalla.
-type MySubsVM struct {
-	Page                   Page
-	Rows                   []MySubRow
-	Projects               []string // org/proyecto de lo que puede leer, para filtrar
-	Project, State, Reason string
-	Total, PageNum         int
-	Prev, Next             string
-	Back                   string // esta misma vista, para volver tras un envío
-	Hidden                 int    // filas de proyectos que ahora no puede leer
-	CanClean               bool
-	Topics                 []MySubTopic // categorías y etiquetas de discusión que sigue
-}
-
-// MySubTopic es una categoría o una etiqueta de discusiones que la persona sigue.
-type MySubTopic struct {
-	Value, What, Href, Project, Missing string
-}
-
-// MySubRow es una fila.
-type MySubRow struct {
-	Value                                              string
-	What, Title, Href, Project, State, Reason, Missing string
-	At                                                 time.Time
-}
-
-func (vm MySubsVM) filtered() bool { return vm.Project != "" || vm.State != "" || vm.Reason != "" }
-
-func (vm MySubsVM) totalLine() string {
-	if vm.Total == 1 {
-		return "1 en la lista"
-	}
-	return fmt.Sprintf("%d en la lista", vm.Total)
-}
-
-func (vm MySubsVM) hiddenLine() string {
-	if vm.Hidden == 1 {
-		return "Hay 1 suscripción en un proyecto que ahora no puedes leer."
-	}
-	return fmt.Sprintf("Hay %d suscripciones en proyectos que ahora no puedes leer.", vm.Hidden)
-}
-
-// mySubReasons son los motivos, en el orden del filtro.
-var mySubReasons = []struct{ Key, Label string }{
-	{conv.ReasonManual, "A mano"},
-	{conv.ReasonAuthor, "Lo abriste"},
-	{conv.ReasonComment, "Comentaste"},
-	{conv.ReasonAssigned, "Te lo asignaron"},
-	{conv.ReasonMention, "Te mencionaron"},
-}
-
 func mySubReason(key string) string {
-	for _, m := range mySubReasons {
+	for _, m := range vbase.MySubReasons {
 		if m.Key == key {
 			return m.Label
 		}
@@ -97,7 +46,7 @@ func mySubState(state string) string {
 
 // mySubProjects dice cuántas suscripciones tiene la persona en cada proyecto (issues, propuestas, discusiones y lo que sigue
 // de sus categorías y etiquetas, que también devuelve) y cuáles de esos proyectos puede leer.
-func (s *Server) mySubProjects(ctx context.Context, u store.User) (map[uuid.UUID]int, map[uuid.UUID]ProjectRef, []conv.MyTopicFollow, error) {
+func (s *Server) mySubProjects(ctx context.Context, u store.User) (map[uuid.UUID]int, map[uuid.UUID]vbase.ProjectRef, []conv.MyTopicFollow, error) {
 	counts, err := s.conv.MySubscriptionProjects(ctx, u.ID)
 	if err != nil {
 		return nil, nil, nil, err
@@ -121,10 +70,10 @@ func (s *Server) mySubProjects(ctx context.Context, u store.User) (map[uuid.UUID
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	refs := map[uuid.UUID]ProjectRef{}
+	refs := map[uuid.UUID]vbase.ProjectRef{}
 	for _, p := range visible {
 		if org, ok := orgs[p.OrgID]; ok {
-			refs[p.ID] = ProjectRef{Org: org, Project: p}
+			refs[p.ID] = vbase.ProjectRef{Org: org, Project: p}
 		}
 	}
 	return counts, refs, topics, nil
@@ -154,11 +103,11 @@ func (s *Server) mySubsPage(w http.ResponseWriter, r *http.Request, u store.User
 		return
 	}
 	q := r.URL.Query()
-	vm := MySubsVM{Project: q.Get("proyecto"), State: q.Get("estado"), Reason: q.Get("motivo")}
+	vm := vbase.MySubsVM{Project: q.Get("proyecto"), State: q.Get("estado"), Reason: q.Get("motivo")}
 	if vm.State != conv.SubSubscribed && vm.State != conv.SubMuted {
 		vm.State = ""
 	}
-	if !slices.ContainsFunc(mySubReasons, func(m struct{ Key, Label string }) bool { return m.Key == vm.Reason }) {
+	if !slices.ContainsFunc(vbase.MySubReasons, func(m struct{ Key, Label string }) bool { return m.Key == vm.Reason }) {
 		vm.Reason = ""
 	}
 	vm.PageNum, _ = strconv.Atoi(q.Get("pagina"))
@@ -200,7 +149,7 @@ func (s *Server) mySubsPage(w http.ResponseWriter, r *http.Request, u store.User
 		if m.Kind == "discussion" {
 			what = short // su referencia ya dice «discusión»
 		}
-		row := MySubRow{
+		row := vbase.MySubRow{
 			Value: m.Project.String() + "|" + m.Kind + "|" + m.Key,
 			What:  what, Title: title, Project: ui.FullName(ref.Org.Slug, ref.Project.Slug),
 			State: mySubState(m.State), Reason: mySubReason(m.Reason), At: m.UpdatedAt,
@@ -226,7 +175,7 @@ func (s *Server) mySubsPage(w http.ResponseWriter, r *http.Request, u store.User
 			if vm.Project != "" && vm.Project != name {
 				continue
 			}
-			row := MySubTopic{Value: t.Project.String() + "|" + t.Kind + "|" + t.ID.String(), What: "Categoría «" + t.Name + "»", Project: name}
+			row := vbase.MySubTopic{Value: t.Project.String() + "|" + t.Kind + "|" + t.ID.String(), What: "Categoría «" + t.Name + "»", Project: name}
 			query := "?categoria="
 			if t.Kind == "label" {
 				row.What, query = "Etiqueta «"+t.Name+"»", "?etiqueta="
@@ -246,8 +195,8 @@ func (s *Server) mySubsPage(w http.ResponseWriter, r *http.Request, u store.User
 	if vm.PageNum < conv.MySubsMaxPage && vm.PageNum*conv.MySubsPageSize < total {
 		vm.Next = mySubsHref(vm.Project, vm.State, vm.Reason, vm.PageNum+1)
 	}
-	vm.Page = s.liteUser(w, r, &u, "avisos", "Mis suscripciones", Crumb{Label: "Avisos", Href: "/avisos"}, Crumb{Label: "Mis suscripciones"})
-	s.render(w, r, http.StatusOK, mySubsView(vm))
+	vm.Page = s.liteUser(w, r, &u, "avisos", "Mis suscripciones", vbase.Crumb{Label: "Avisos", Href: "/avisos"}, vbase.Crumb{Label: "Mis suscripciones"})
+	s.render(w, r, http.StatusOK, vbase.MySubsView(vm))
 }
 
 // mySubRefs lee las casillas marcadas; false: el envío no es de este formulario.

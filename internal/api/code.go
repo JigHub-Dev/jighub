@@ -17,6 +17,7 @@ import (
 	"jighub/internal/blame"
 	"jighub/internal/histlineas"
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 	"jighub/internal/store"
 )
 
@@ -362,7 +363,7 @@ func (a *API) blame(w http.ResponseWriter, r *http.Request, c caller) {
 }
 
 func blameRange(rg jigd.BlameRange) blameRangeJSON {
-	j := blameRangeJSON{From: rg.From, To: rg.To, Tx: rg.Tx, Agent: rg.Agent, Model: rg.Model, Human: rg.Human, Task: rg.Task, Motive: rg.Motive}
+	j := blameRangeJSON{From: rg.From, To: rg.To, Tx: rg.Tx, Agent: rg.Agent, Model: rg.Model, Human: mensaje.SinCorreosP(rg.Human), Task: rg.Task, Motive: mensaje.Titulo(rg.Motive)}
 	if rg.TimeUnixMs > 0 {
 		t := time.UnixMilli(rg.TimeUnixMs).UTC()
 		j.CreatedAt = &t

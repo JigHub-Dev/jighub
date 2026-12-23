@@ -144,10 +144,20 @@ func (s *Service) PostStatus(ctx context.Context, b Board, actor conv.Actor, in 
 // StatusUpdates son los informes de un tablero, el más nuevo primero. n de 1 a MaxStatusList+1 (con uno de más se sabe si quedan). Quien llama ya comprobó que
 // puede leer el tablero.
 func (s *Service) StatusUpdates(ctx context.Context, b Board, n int) ([]StatusUpdate, error) {
+	return s.StatusUpdatesBefore(ctx, b, n, time.Time{}, uuid.Nil)
+}
+
+// StatusUpdatesBefore es StatusUpdates desde donde se quedó la página anterior: los que van detrás de (at, id). Con at cero,
+// desde el más nuevo.
+func (s *Service) StatusUpdatesBefore(ctx context.Context, b Board, n int, at time.Time, id uuid.UUID) ([]StatusUpdate, error) {
 	if n < 1 || n > MaxStatusList+1 { // uno de más dice si quedan
 		n = MaxStatusList
 	}
-	rows, err := s.q.ListBoardStatusUpdates(ctx, store.ListBoardStatusUpdatesParams{BoardID: b.ID, MaxRows: int32(n)})
+	arg := store.ListBoardStatusUpdatesParams{BoardID: b.ID, MaxRows: int32(n)}
+	if !at.IsZero() {
+		arg.BeforeAt, arg.BeforeID = pgtype.Timestamptz{Time: at, Valid: true}, &id
+	}
+	rows, err := s.q.ListBoardStatusUpdates(ctx, arg)
 	if err != nil {
 		return nil, err
 	}

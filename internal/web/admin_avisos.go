@@ -13,6 +13,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/salud"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
 )
 
 func init() {
@@ -20,38 +21,6 @@ func init() {
 		g.HandleFunc("GET /admin/avisos", s.adminOnly(s.adminAlerts))
 		g.HandleFunc("POST /admin/avisos/{key}", s.adminOnly(s.adminAlertSave))
 	})
-}
-
-// AdminAlertsVM es la página de avisos de la instalación.
-type AdminAlertsVM struct {
-	Page
-	Alerts   []salud.Aviso
-	Channels []string
-	Failed   string // la clave cuyo cambio no se guardó
-	Error    string // y por qué
-}
-
-// alertSummary dice en una línea cómo avisa una comprobación.
-func alertSummary(a salud.Aviso) string {
-	var by []string
-	if a.Correo {
-		to := "quien administra"
-		if len(a.Para) > 0 {
-			to = strings.Join(a.Para, ", ")
-		}
-		by = append(by, "correo a "+to)
-	}
-	if a.Webhook {
-		by = append(by, "webhook")
-	}
-	out := "no avisa"
-	if len(by) > 0 {
-		out = strings.Join(by, " y ")
-	}
-	if a.Hasta != nil {
-		out += ", silenciada hasta el " + a.Hasta.Format("2006-01-02 15:04") + " UTC"
-	}
-	return out
 }
 
 func (s *Server) adminAlerts(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
@@ -68,7 +37,7 @@ func (s *Server) renderAdminAlerts(w http.ResponseWriter, r *http.Request, u sto
 		s.adminFail(w, r, err)
 		return
 	}
-	s.render(w, r, status, adminAlertsPage(AdminAlertsVM{Page: s.adminPage(w, r, u, "Avisos", "Avisos"), Alerts: list,
+	s.render(w, r, status, vadmin.AdminAlertsPage(vadmin.AdminAlertsVM{Page: s.adminPage(w, r, u, "Avisos", "Avisos"), Alerts: list,
 		Channels: s.vigia.Canales(), Failed: failed, Error: why}))
 }
 

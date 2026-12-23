@@ -12,25 +12,11 @@ import (
 
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
-// PropDesde es el aviso: la propuesta cambió desde la versión K.
-type PropDesde struct {
-	K     int
-	Sight bool // K sale del diff que se le pintó en este navegador, no de un comentario suyo
-	Gone  bool // la copia de la versión K ya no está: no hay comparación
-}
-
-// PropCompara es la pestaña Archivos con solo lo que cambió desde la versión From.
-type PropCompara struct {
-	From             int
-	Why              string // por qué no se puede comparar
-	Same             bool   // las dos versiones dejan los archivos igual
-	BaseFrom, BaseTo uint64 // distintos: la comparación puede traer cambios del tronco
-}
-
 // propDesdeVM llena el aviso y, con ?desde= en Archivos, la comparación. Si algo no se puede leer, la página sale sin ellos.
-func (s *Server) propDesdeVM(r *http.Request, ref ProjectRef, u *store.User, vm *PropVM) {
+func (s *Server) propDesdeVM(r *http.Request, ref vbase.ProjectRef, u *store.User, vm *vbase.PropVM) {
 	if u == nil || vm.P.Rev < 2 {
 		return
 	}
@@ -66,18 +52,18 @@ func (s *Server) propDesdeVM(r *http.Request, ref ProjectRef, u *store.User, vm 
 		return revs[i], true
 	}
 	if old, ok := rev(k); ok {
-		vm.Desde = &PropDesde{K: k, Sight: sight, Gone: old.Files == 0}
+		vm.Desde = &vbase.PropDesde{K: k, Sight: sight, Gone: old.Files == 0}
 	}
 	old, okOld := rev(from)
 	cur, okCur := rev(vm.P.Rev)
 	if !okOld || !okCur {
 		return
 	}
-	vm.Compara = &PropCompara{From: from, BaseFrom: old.BaseTx, BaseTo: cur.BaseTx}
+	vm.Compara = &vbase.PropCompara{From: from, BaseFrom: old.BaseTx, BaseTo: cur.BaseTx}
 	switch {
 	case old.Files == 0: // liberar.go vacía las versiones anteriores
 		vm.Compara.Why = "La copia de la versión " + strconv.Itoa(from) + " se borró para liberar espacio: no se puede comparar con la actual."
-	case vm.purged():
+	case vm.Purged():
 		vm.Compara.Why = "La copia de los archivos se borró para liberar espacio: no se puede comparar."
 	case old.BaseTx == cur.BaseTx:
 		vm.Compara.Same = s.props.SameFiles(ctx, vm.P, from, vm.P.Rev)
@@ -86,7 +72,7 @@ func (s *Server) propDesdeVM(r *http.Request, ref ProjectRef, u *store.User, vm 
 
 // propCompareJSON es diff.json?desde=K: el mismo contrato de la isla, con lo que cambió entre la versión K y la actual. Sin
 // comentarios ni «visto»: una comparación no es haber visto la versión.
-func (s *Server) propCompareJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, pr proposals.Proposal) {
+func (s *Server) propCompareJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, pr proposals.Proposal) {
 	if u == nil {
 		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Entra para comparar versiones."})
 		return

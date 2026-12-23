@@ -1,11 +1,11 @@
 package conv
 
 // Cola de primera contribución retenida (/ayuda/comunidad). Con la opción puesta en un proyecto o en su organización (apagada
-// por omisión), el comentario, el issue o la discusión de quien nunca ha participado en él no se guarda en conv_comments, issues ni
-// discussions: espera en
+// por omisión), el comentario, el issue, la discusión o la propuesta de quien nunca ha participado en él no se guarda en
+// conv_comments, issues, discussions ni proposals: espera en
 // held_contributions hasta que una persona que mantiene lo aprueba. Así ninguna lectura tiene que saber de la cola: lo retenido
 // no se lista, no se busca, no se cuenta, no avisa, no sale en webhooks ni exportaciones y no cierra nada. Al aprobarlo se crea
-// por el camino de siempre (AddComment, issues.Create, community.OpenDiscussion), firmado por su autor, y es entonces cuando pasa todo lo demás.
+// por el camino de siempre (AddComment, issues.Create, community.OpenDiscussion, proposals.Create), firmado por su autor, y es entonces cuando pasa todo lo demás.
 
 import (
 	"context"
@@ -50,6 +50,8 @@ var (
 	ErrHeldFull = errors.New("no caben más textos tuyos en espera en este proyecto: aguarda a que revisen los que hay")
 	// ErrHeldConversion: quien todavía no ha participado no puede abrir un issue a partir de otra cosa (no sabría volver).
 	ErrHeldConversion = errors.New("es tu primera contribución a este proyecto: abre el issue desde la lista de issues para que lo revise quien lo mantiene")
+	// ErrHeldBig: la primera propuesta es demasiado grande para esperar en la cola.
+	ErrHeldBig = errors.New("es tu primera contribución a este proyecto y la revisa quien lo mantiene antes de publicarse: la propuesta no puede pasar de 256 KiB entre lo que cambia y su diff. Manda antes un cambio más pequeño o un issue")
 	// ErrHeldDecided: otra persona ya decidió, o no existe.
 	ErrHeldDecided = errors.New("ese texto ya no está en la cola: recarga la página")
 )
@@ -58,7 +60,7 @@ var (
 func IsHeld(err error) bool {
 	var h *HeldError
 	return errors.As(err, &h) || errors.Is(err, ErrHeldImages) || errors.Is(err, ErrHeldReview) || errors.Is(err, ErrHeldFull) ||
-		errors.Is(err, ErrHeldDecided) || errors.Is(err, ErrHeldConversion)
+		errors.Is(err, ErrHeldDecided) || errors.Is(err, ErrHeldConversion) || errors.Is(err, ErrHeldBig)
 }
 
 // HeldExtra es lo que hace falta, además del texto, para crear lo aprobado.
@@ -68,6 +70,53 @@ type HeldExtra struct {
 	Issue  *HeldIssue `json:"issue,omitempty"`
 	// Discussion son los datos de una discusión en espera.
 	Discussion *HeldDiscussion `json:"discussion,omitempty"`
+	// Proposal son los datos de una propuesta en espera.
+	Proposal *HeldProposal `json:"proposal,omitempty"`
+}
+
+// MaxHeldProposal es lo que puede pesar una propuesta en espera: lo que manda más el diff que se revisa. La cola se lee
+// entera (MaxHeldListed filas), así que cada una es pequeña.
+const MaxHeldProposal = 256 << 10
+
+// HeldProposal es lo que hace falta, además del título y la descripción, para abrir lo aprobado (proposals.Input), y el
+// diff que ve quien revisa (Changes).
+type HeldProposal struct {
+	BaseTx       uint64       `json:"base_tx"`
+	On           int          `json:"on,omitempty"`
+	Draft        bool         `json:"draft,omitempty"`
+	Patch        string       `json:"patch,omitempty"`
+	Files        []HeldFile   `json:"files,omitempty"`
+	AllowSecrets []string     `json:"allow_secrets,omitempty"`
+	Source       *HeldSource  `json:"source,omitempty"`
+	Changes      []HeldChange `json:"changes,omitempty"`
+}
+
+// HeldFile es un archivo de la propuesta, como proposals.FileInput.
+type HeldFile struct {
+	Path       string `json:"path"`
+	Content    []byte `json:"content,omitempty"`
+	Delete     bool   `json:"delete,omitempty"`
+	Executable bool   `json:"executable,omitempty"`
+	SetMode    bool   `json:"set_mode,omitempty"`
+}
+
+// HeldSource es el origen de una propuesta desde un derivado, como proposals.SourceInput.
+type HeldSource struct {
+	Project uuid.UUID `json:"project"`
+	Org     uuid.UUID `json:"org"`
+	Trunk   string    `json:"trunk,omitempty"`
+	From    uint64    `json:"from"`
+	To      uint64    `json:"to"`
+	Consent bool      `json:"consent,omitempty"`
+}
+
+// HeldChange es un archivo tal como lo ve quien revisa.
+type HeldChange struct {
+	Path    string `json:"path"`
+	OldPath string `json:"old_path,omitempty"`
+	Op      string `json:"op"`
+	Diff    string `json:"diff,omitempty"`
+	Binary  bool   `json:"binary,omitempty"`
 }
 
 // HeldDiscussion son los campos de una discusión en espera, además del título y el texto (community.NewDiscussion).
@@ -94,6 +143,7 @@ const (
 	HeldKindIssue      = "issue"
 	HeldKindComment    = "comment"
 	HeldKindDiscussion = "discussion"
+	HeldKindProposal   = "proposal"
 
 	HeldPending  = "pending"
 	HeldApproved = "approved"
@@ -107,7 +157,7 @@ type Held struct {
 	AuthorID    uuid.UUID
 	Author      string
 	AuthorKind  string // users.kind: person | agent
-	Kind        string // issue | comment | discussion
+	Kind        string // issue | comment | discussion | proposal
 	SubjectKind string
 	SubjectKey  string
 	Title       string

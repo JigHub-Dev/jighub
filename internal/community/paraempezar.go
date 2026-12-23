@@ -29,10 +29,13 @@ type StarterQuery struct {
 	// AlsoLabel: otra etiqueta que también vale (busca_ayuda.go mira las dos a la vez). Vacía: solo Label.
 	AlsoLabel string
 	// Among, si no es nil, deja solo esos proyectos (siempre con la regla de Project: sin él, los públicos y listados).
-	Among  []uuid.UUID
-	Viewer *uuid.UUID // raíz de quien mira (Root), para no mostrarle lo de cuentas que bloqueó; nil sin cuenta
-	Limit  int
-	Offset int
+	Among []uuid.UUID
+	// Readable: además de los públicos y listados, estos proyectos, que quien llama ya comprobó que se pueden leer (lo interno
+	// de la instalación). Solo cuando quien mira lo pide: de fábrica la lista es la pública.
+	Readable []uuid.UUID
+	Viewer   *uuid.UUID // raíz de quien mira (Root), para no mostrarle lo de cuentas que bloqueó; nil sin cuenta
+	Limit    int
+	Offset   int
 }
 
 // StarterIssue es una issue lista para que alguien nuevo la tome.
@@ -85,7 +88,7 @@ func (s *Service) Starters(ctx context.Context, q StarterQuery) (StarterResult, 
 		LEFT JOIN project_facets f ON f.project_id = p.id
 		LEFT JOIN users a ON a.id = i.author_id
 		WHERE i.state = 'open' AND NOT i.locked
-		  AND (p.id = $4 OR ($4::uuid IS NULL AND p.visibility = 'public' AND p.listed)) AND p.quarantined_at IS NULL AND p.jigd_doubt_ms IS NULL AND p.archived_at IS NULL AND NOT p.issues_off
+		  AND (p.id = $4 OR ($4::uuid IS NULL AND (p.visibility = 'public' AND p.listed OR p.id = ANY($7)))) AND p.quarantined_at IS NULL AND p.jigd_doubt_ms IS NULL AND p.archived_at IS NULL AND NOT p.issues_off
 		  AND ($6::uuid[] IS NULL OR p.id = ANY($6))
 		  AND EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
 		              WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text) AND (lower(l.name) = lower($1) OR lower(l.name) = lower($5)) OFFSET 0)
@@ -100,7 +103,7 @@ func (s *Service) Starters(ctx context.Context, q StarterQuery) (StarterResult, 
 		       AND NOT EXISTS (SELECT 1 FROM org_blocks ob WHERE ob.org_id = p.org_id AND (ob.user_id = a.id OR ob.user_id = a.responsible_user_id))
 		       AND NOT EXISTS (SELECT 1 FROM user_blocks ub WHERE ub.blocker_id = $2 AND (ub.blocked_id = a.id OR ub.blocked_id = a.responsible_user_id))))
 		ORDER BY i.created_at DESC, o.slug, p.slug, i.number DESC
-		LIMIT $3`, q.Label, viewer, starterScan, q.Project, q.AlsoLabel, q.Among)
+		LIMIT $3`, q.Label, viewer, starterScan, q.Project, q.AlsoLabel, q.Among, q.Readable)
 	if err != nil {
 		return out, err
 	}

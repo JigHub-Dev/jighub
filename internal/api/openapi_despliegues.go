@@ -18,7 +18,7 @@ func init() {
 		"GET " + g + "/environments/{name}/pending": {Tag: tDeployments, Summary: "Qué sale al subir un entorno", Perm: authz.ProjectRead, Resp: shipmentJSON{},
 			Query: []Param{{Name: "from", In: "query", Type: "integer", Desc: "`@N` de partida; por omisión, lo que tiene el entorno (0 si nada)."}, {Name: "to", In: "query", Type: "integer", Desc: "`@N` de llegada; por omisión, la punta."},
 				{Name: "deployment", In: "query", Type: "string", Desc: "Identificador de un despliegue del entorno: lo que subió con él (manda sobre `from` y `to`)."}},
-			Desc: "Los cambios entre los dos `@N` por tarea, los issues que corrigen, lo que se retira por una reversión y `text`, el resumen en Markdown para pegar."},
+			Desc: "Los cambios entre los dos `@N` por tarea, los issues que corrigen, lo que se retira por una reversión `before`, lo que mirar antes de subir (migraciones, ajustes nuevos, cómo se levanta, incompatibles) y `text`, el resumen en Markdown para pegar."},
 		"GET /api/v1/orgs/{org}/environments": {Tag: tDeployments, Summary: "Entornos de una organización", Perm: authz.ProjectRead, List: true, Resp: orgEnvironmentJSON{},
 			Query: paged(),
 			Desc:  "Qué `@N` hay en cada entorno de los proyectos que puedes ver, con lo que espera visto bueno, lo que está en curso y los bloqueos; `deployed_at` dice cuándo se puso y `trunk_tip` la punta del tronco principal, para ver lo atrasado."},

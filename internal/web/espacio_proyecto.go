@@ -11,6 +11,8 @@ import (
 	"jighub/internal/quota"
 	"jighub/internal/store"
 	"jighub/internal/tasks"
+	"jighub/internal/web/vistas/vadmin"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // freeDefaultDays es la antigüedad que se propone al abrir la página.
@@ -21,24 +23,6 @@ func init() {
 		p.HandleFunc("GET /{org}/{proj}/ajustes/espacio", s.project(s.projectSpacePage))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/espacio/liberar", s.project(s.projectSpaceFree))
 	})
-}
-
-// ProjectSpaceVM es la pantalla.
-type ProjectSpaceVM struct {
-	PS                ProjectSettingsVM
-	Total             string
-	Filas             []EspacioFila
-	Stale, Unmeasured bool
-	// Free es el apartado «Liberar»; nil si quien mira no puede borrar ejecuciones.
-	Free *ProjectFreeVM
-}
-
-// ProjectFreeVM es lo que se borraría con lo elegido.
-type ProjectFreeVM struct {
-	Days      int
-	FilesOnly bool
-	Summary   string
-	Any       bool
 }
 
 // freeChoice lee la antigüedad y qué se borra; ok en falso si los días no son un número de 0 a 365.
@@ -60,9 +44,9 @@ func freeSummary(c tasks.Cleanup) string {
 	}
 	var out string
 	if c.FilesOnly {
-		out = "Se borrarían " + plural(c.Files, "archivo", "archivos") + " de " + plural(c.Runs, "ejecución", "ejecuciones") + ": " + quota.Size(c.Bytes()) + "."
+		out = "Se borrarían " + vbase.Plural(c.Files, "archivo", "archivos") + " de " + vbase.Plural(c.Runs, "ejecución", "ejecuciones") + ": " + quota.Size(c.Bytes()) + "."
 	} else {
-		out = "Se borrarían " + plural(c.Runs, "ejecución", "ejecuciones") + " con sus registros y " + plural(c.Files, "archivo", "archivos") + ": " + quota.Size(c.Bytes()) + "."
+		out = "Se borrarían " + vbase.Plural(c.Runs, "ejecución", "ejecuciones") + " con sus registros y " + vbase.Plural(c.Files, "archivo", "archivos") + ": " + quota.Size(c.Bytes()) + "."
 	}
 	if c.Runs > c.Batch() {
 		out += " De una vez se llevan " + strconv.Itoa(c.Batch()) + ", las más viejas primero."
@@ -70,7 +54,7 @@ func freeSummary(c tasks.Cleanup) string {
 	return out
 }
 
-func (s *Server) projectSpacePage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projectSpacePage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	base, _, ok := s.settingsBase(w, r, ref, u, "espacio", "Espacio")
 	if !ok {
 		return
@@ -81,9 +65,9 @@ func (s *Server) projectSpacePage(w http.ResponseWriter, r *http.Request, ref Pr
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos medir el espacio", "Es un fallo nuestro; inténtalo de nuevo.")
 		return
 	}
-	vm := ProjectSpaceVM{PS: base, Total: quota.Size(b.Total), Stale: b.Stale, Unmeasured: b.Unmeasured}
+	vm := vadmin.ProjectSpaceVM{PS: base, Total: quota.Size(b.Total), Stale: b.Stale, Unmeasured: b.Unmeasured}
 	for _, x := range b.Parts {
-		vm.Filas = append(vm.Filas, EspacioFila{Name: x.Name, Detail: x.Note, Bytes: x.Bytes})
+		vm.Filas = append(vm.Filas, vadmin.EspacioFila{Name: x.Name, Detail: x.Note, Bytes: x.Bytes})
 	}
 	if runs := s.TaskRuns(); runs != nil && runs.Secrets.CanAdmin(r.Context(), authz.ActorOf(*u), ref.Project) {
 		days, filesOnly, _ := freeChoice(r.URL.Query().Get("dias"), r.URL.Query().Get("que"))
@@ -93,13 +77,13 @@ func (s *Server) projectSpacePage(w http.ResponseWriter, r *http.Request, ref Pr
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos mirar las ejecuciones", "Es un fallo nuestro; inténtalo de nuevo.")
 			return
 		}
-		vm.Free = &ProjectFreeVM{Days: days, FilesOnly: filesOnly, Summary: freeSummary(c), Any: c.Runs > 0}
+		vm.Free = &vadmin.ProjectFreeVM{Days: days, FilesOnly: filesOnly, Summary: freeSummary(c), Any: c.Runs > 0}
 	}
-	s.render(w, r, http.StatusOK, projectSpaceView(vm))
+	s.render(w, r, http.StatusOK, vadmin.ProjectSpaceView(vm))
 }
 
 // projectSpaceFree borra para siempre lo antiguo de las ejecuciones. Solo una persona que administra (tasks.Free lo comprueba).
-func (s *Server) projectSpaceFree(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projectSpaceFree(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
 		s.toLogin(w, r)
 		return
@@ -129,9 +113,9 @@ func (s *Server) projectSpaceFree(w http.ResponseWriter, r *http.Request, ref Pr
 		return
 	}
 	s.space.Rebalance(r.Context(), ref.Project.OrgID) // lo liberado vuelve a los topes de jig
-	done := "Borradas " + plural(c.Runs, "ejecución", "ejecuciones") + ": " + quota.Size(c.Bytes()) + " libres."
+	done := "Borradas " + vbase.Plural(c.Runs, "ejecución", "ejecuciones") + ": " + quota.Size(c.Bytes()) + " libres."
 	if filesOnly {
-		done = "Borrados " + plural(c.Files, "archivo", "archivos") + ": " + quota.Size(c.Bytes()) + " libres."
+		done = "Borrados " + vbase.Plural(c.Files, "archivo", "archivos") + ": " + quota.Size(c.Bytes()) + " libres."
 	}
 	s.finish(w, r, page, nil, done)
 }

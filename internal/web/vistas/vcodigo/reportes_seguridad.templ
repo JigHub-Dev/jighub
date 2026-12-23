@@ -1,0 +1,259 @@
+package vcodigo
+
+import (
+	"strconv"
+
+	"jighub/internal/secreports"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// Reportes de seguridad privados. El texto de un desconocido se enseña tal cual, sin Markdown ni imágenes.
+
+templ secStatePill(state string) {
+	{{ kind, icon, text := secState(state) }}
+	@ui.PillIcon(kind, icon, text)
+}
+
+templ SecListView(vm SecListVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina reportes">
+			<header class="pagina-cab">
+				<div>
+					<h1>Reportes de seguridad</h1>
+					<p>Para contar un fallo sin que se sepa antes de arreglarlo. Cada reporte lo ven solo quien lo envía y quien mantiene el proyecto, hasta que se publica un aviso.</p>
+				</div>
+				if vm.CanReport {
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Reportar un fallo", Href: vm.Base + "/nuevo"})
+				}
+			</header>
+			if len(vm.Rows) == 0 {
+				if vm.Maintainer {
+					@ui.EmptyState("No hay reportes", "Cuando alguien reporte un fallo aparecerá aquí y en «Para mirar».", nil)
+				} else {
+					@ui.EmptyState("Nada publicado", "Aquí salen los avisos que publique este proyecto y los reportes que envíes.", nil)
+				}
+			} else {
+				<ul class="filas" role="list" aria-label="Reportes">
+					for _, row := range vm.Rows {
+						<li class="fila">
+							<div class="fila-id">
+								@ui.Icon("shield-check")
+								<div>
+									if row.Private {
+										<b><a href={ templ.SafeURL(vm.Base + "/" + row.ID.String()) }>{ row.Title }</a></b>
+										<small>De { "@" + row.Reporter } @ui.TimeEl(row.Created)</small>
+									} else {
+										<b><a href={ templ.SafeURL(vm.Base + "/" + row.ID.String()) }>{ row.Advisory.Title }</a></b>
+										<small>Publicado @ui.TimeEl(row.Published)</small>
+									}
+								</div>
+							</div>
+							<div class="fila-datos">
+								@secStatePill(row.State)
+							</div>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}
+
+templ SecNewView(vm SecNewVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina reportes">
+			<header class="pagina-cab">
+				<div>
+					<h1>Reportar un fallo</h1>
+					<p>Lo verás tú y quien mantiene el proyecto. No pegues contraseñas ni datos de otras personas.</p>
+				</div>
+			</header>
+			if vm.Error != "" {
+				@ui.Flash("peligro", vm.Error)
+			}
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) }>
+				<div class="campo">
+					<label for="rep-titulo">Título</label>
+					<input id="rep-titulo" name="titulo" type="text" required maxlength={ strconv.Itoa(secreports.MaxTitle) } value={ vm.In.Title }/>
+				</div>
+				<div class="campo">
+					<label for="rep-texto">Qué pasa y cómo reproducirlo</label>
+					<textarea id="rep-texto" name="texto" required rows="12" maxlength={ strconv.Itoa(secreports.MaxBody) }>{ vm.In.Body }</textarea>
+				</div>
+				<div class="campo">
+					<label for="rep-afectadas">Versiones o cambios afectados (opcional)</label>
+					<input id="rep-afectadas" name="afectadas" type="text" maxlength={ strconv.Itoa(secreports.MaxTitle) } value={ vm.In.Affected }/>
+				</div>
+				<label class="marca-fila"><input type="checkbox" name="nombrar" value="1" checked?={ vm.In.Credit }/> <span>Si se publica un aviso, pueden nombrarme</span></label>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Enviar en privado", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: vm.Base})
+				</div>
+			</form>
+		</div>
+	}
+}
+
+templ SecShowView(vm SecShowVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina reportes">
+			<header class="pagina-cab">
+				<div>
+					if vm.Report.Private {
+						<h1>{ vm.Report.Title }</h1>
+						<p>Privado. De { "@" + vm.Report.Reporter } @ui.TimeEl(vm.Report.Created)</p>
+					} else {
+						<h1>{ vm.Report.Advisory.Title }</h1>
+						<p>Aviso publicado @ui.TimeEl(vm.Report.Published)</p>
+					}
+				</div>
+				@secStatePill(vm.Report.State)
+			</header>
+			if vm.Report.State == secreports.Published {
+				@secAdvisory(vm)
+			}
+			if vm.Report.Private {
+				@secPrivate(vm)
+			}
+			if vm.Maintainer {
+				@secManage(vm)
+			}
+		</div>
+	}
+}
+
+templ secAdvisory(vm SecShowVM) {
+	<section class="seccion" aria-labelledby="rep-aviso-t">
+		<h2 id="rep-aviso-t">Aviso público</h2>
+		if vm.Report.Private {
+			<p><b>{ vm.Report.Advisory.Title }</b></p>
+		}
+		<p class="reporte-texto">{ vm.Report.Advisory.Body }</p>
+		if vm.Report.Advisory.Affected != "" {
+			<p>Afectadas: { vm.Report.Advisory.Affected }</p>
+		}
+		if href := vm.TxHref(); href != "" {
+			<p>Arreglado en <a class="mono" href={ templ.SafeURL(href) }>{ "@" + strconv.FormatInt(vm.Report.Advisory.FixedTx, 10) }</a></p>
+		}
+		if vm.Report.Advisory.Credit != "" {
+			<p>Reportado por { "@" + vm.Report.Advisory.Credit }</p>
+		}
+	</section>
+}
+
+templ secPrivate(vm SecShowVM) {
+	<section class="seccion" aria-labelledby="rep-t">
+		<h2 id="rep-t">Lo reportado</h2>
+		<p class="reporte-texto">{ vm.Report.Body }</p>
+		if vm.Report.Affected != "" {
+			<p>Afectadas: { vm.Report.Affected }</p>
+		}
+		if vm.Report.StateNote != "" {
+			<p>Motivo del estado: { vm.Report.StateNote }</p>
+		}
+	</section>
+	<section class="seccion" aria-labelledby="rep-conv-t">
+		<h2 id="rep-conv-t">Conversación privada</h2>
+		if len(vm.Messages) == 0 {
+			<p class="mut">Todavía no hay mensajes.</p>
+		}
+		for _, m := range vm.Messages {
+			<article class="reporte-mensaje">
+				<small>
+					{ "@" + m.Author }
+					if m.Maintainer {
+						(mantiene el proyecto)
+					}
+					@ui.TimeEl(m.Created)
+				</small>
+				<p class="reporte-texto">{ m.Body }</p>
+			</article>
+		}
+		<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Report.ID.String() + "/mensaje") }>
+			<div class="campo">
+				<label for="rep-mensaje">Mensaje</label>
+				<textarea id="rep-mensaje" name="texto" required rows="4" maxlength={ strconv.Itoa(secreports.MaxMessage) }></textarea>
+			</div>
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Enviar mensaje", Type: "submit"})
+			</div>
+		</form>
+	</section>
+}
+
+templ secStateButton(vm SecShowVM, state, label string) {
+	<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Report.ID.String() + "/estado") }>
+		<input type="hidden" name="estado" value={ state }/>
+		@ui.Button(ui.ButtonProps{Variant: "secundario", Label: label, Type: "submit"})
+	</form>
+}
+
+templ secManage(vm SecShowVM) {
+	{{ action := vm.Base + "/" + vm.Report.ID.String() }}
+	<section class="seccion" aria-labelledby="rep-gestion-t">
+		<h2 id="rep-gestion-t">Qué hacer con él</h2>
+		if vm.Report.State == secreports.Open {
+			@secStateButton(vm, secreports.Accepted, "Aceptar como fallo")
+		}
+		if vm.Report.State == secreports.Dismissed {
+			@secStateButton(vm, secreports.Open, "Volver a abrir")
+		}
+		if vm.Report.State == secreports.Accepted || vm.Report.State == secreports.Published {
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(action + "/publicar") }>
+				<h3>Aviso público</h3>
+				<p class="campo-ayuda">Lo leerá cualquiera que lea el proyecto. La conversación privada no se publica.</p>
+				<div class="campo">
+					<label for="av-titulo">Título del aviso</label>
+					<input id="av-titulo" name="titulo" type="text" required maxlength={ strconv.Itoa(secreports.MaxTitle) } value={ vm.Report.Advisory.Title }/>
+				</div>
+				<div class="campo">
+					<label for="av-texto">Texto del aviso</label>
+					<textarea id="av-texto" name="texto" required rows="8" maxlength={ strconv.Itoa(secreports.MaxBody) }>{ vm.Report.Advisory.Body }</textarea>
+				</div>
+				<div class="campo">
+					<label for="av-afectadas">Versiones afectadas (opcional)</label>
+					<input id="av-afectadas" name="afectadas" type="text" maxlength={ strconv.Itoa(secreports.MaxTitle) } value={ vm.Report.Advisory.Affected }/>
+				</div>
+				<div class="campo">
+					<label for="av-arreglo">Cambio que lo arregla (opcional)</label>
+					<input id="av-arreglo" name="arreglo" type="text" inputmode="numeric" placeholder="@42" value={ secTxValue(vm.Report.Advisory.FixedTx) }/>
+				</div>
+				if vm.Report.Credit {
+					<label class="marca-fila"><input type="checkbox" name="nombrar" value="1" checked?={ vm.Report.State == secreports.Accepted || vm.Report.Advisory.Credit != "" }/> <span>Nombrar a quien lo reportó</span></label>
+				}
+				<div class="form-acciones">
+					if vm.Report.State == secreports.Published {
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar el aviso", Type: "submit"})
+					} else {
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Publicar el aviso", Type: "submit"})
+					}
+				</div>
+			</form>
+		}
+		if vm.Report.State == secreports.Published {
+			<form method="post" action={ templ.SafeURL(action + "/retirar") }>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Retirar el aviso", Type: "submit"})
+			</form>
+		}
+		if vm.Report.State == secreports.Open || vm.Report.State == secreports.Accepted {
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(action + "/estado") }>
+				<input type="hidden" name="estado" value={ secreports.Dismissed }/>
+				<div class="campo">
+					<label for="rep-motivo">Motivo para descartarlo</label>
+					<textarea id="rep-motivo" name="motivo" required rows="2" maxlength="1000"></textarea>
+				</div>
+				<label class="marca-fila"><input type="checkbox" name="spam" value="1"/> <span>Es spam: baja los cupos de quien lo envió</span></label>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Descartar", Type: "submit"})
+				</div>
+			</form>
+		}
+		<form class="form form-ancho" method="post" action={ templ.SafeURL(action + "/borrar") }>
+			<label class="marca-fila"><input type="checkbox" name="confirmar" value="1" required/> <span>Borrar el reporte y su conversación para siempre</span></label>
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar", Type: "submit"})
+			</div>
+		</form>
+	</section>
+}

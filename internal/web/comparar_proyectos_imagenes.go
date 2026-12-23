@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/comparar"
 	"jighub/internal/rls"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // comparedImagePath es la ruta que file tenía en Base: la de antes si la lista lo dio como movido, con o sin cambios.
@@ -32,7 +33,7 @@ func (s *Server) compareImageJSON(ctx context.Context, w http.ResponseWriter, pa
 		old = comparedImagePath(res.Files, file)
 	}
 	side := func(of comparar.Side, rel string) (*imageSide, error) {
-		sctx, ref := inTrunk(rls.WithOrg(ctx, of.Org.ID), ProjectRef{Org: of.Org, Project: of.Project}, of.Trunk)
+		sctx, ref := inTrunk(rls.WithOrg(ctx, of.Org.ID), vbase.ProjectRef{Org: of.Org, Project: of.Project}, of.Trunk)
 		return s.imageSideOf(sctx, ref, of.Tx, rel)
 	}
 	var out imagePair

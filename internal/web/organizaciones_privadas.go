@@ -12,30 +12,17 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Organización pública o privada (docs/DECISIONES.md, 2026-12-21). Se elige al crearla y se cambia en su página de presentación;
 // si va a ser privada y todavía tiene algo público, se muestra la lista de lo que hay que resolver antes.
 
-// Las dos frases que dicen qué implica cada una, las mismas al crear y al cambiar.
-const (
-	orgPrivateHint = "Solo la ven sus miembros. No puede tener nada público (proyectos, tableros, patrocinio ni colecciones) y sus agentes solo actúan dentro de ella."
-	orgPublicHint  = "Cualquiera ve su página, también sin cuenta. Puede tener proyectos y tableros públicos y patrocinio, y sus agentes pueden participar fuera."
-)
-
 // orgPrivateChoice lee la elección de un formulario: privada salvo que se pida «publica».
 func orgPrivateChoice(r *http.Request) bool { return r.PostFormValue("visibilidad") != "publica" }
 
-// OrgVisibilityVM es el control de la página de presentación.
-type OrgVisibilityVM struct {
-	Action   string
-	Private  bool
-	Blockers []OrgBlockerGroup // lo que impide hacerla privada
-	Back     string            // adónde volver al hacerla pública
-}
-
 // visSwitchLink pone en la opción el enlace al interruptor, solo a quien puede cambiarlo.
-func (s *Server) visSwitchLink(ctx context.Context, v *VisOpt, u store.User, org store.Organization, back string) {
+func (s *Server) visSwitchLink(ctx context.Context, v *vbase.VisOpt, u store.User, org store.Organization, back string) {
 	if s.authz.Can(ctx, authz.ActorOf(u), authz.OrgSettings, authz.OrgRes(org.ID)) {
 		v.Link = "/orgs/" + org.Slug + "/presentacion?volver=" + url.QueryEscape(back) + "#ov-t"
 		v.LinkText = "Hacer pública " + org.Name
@@ -50,38 +37,29 @@ func visBack(raw, org string) string {
 	return ""
 }
 
-// OrgBlockerGroup es una clase de cosas públicas que hay que resolver antes.
-type OrgBlockerGroup struct {
-	Title string
-	Items []OrgBlockerVM
-}
-
-// OrgBlockerVM es una cosa pública que hay que resolver antes.
-type OrgBlockerVM struct{ Label, Href string }
-
-func orgVisibility(org store.Organization, left accounts.PublicThings) *OrgVisibilityVM {
-	v := &OrgVisibilityVM{Action: "/orgs/" + org.Slug + "/visibilidad", Private: org.Private}
-	group := func(title string, items []OrgBlockerVM) {
+func orgVisibility(org store.Organization, left accounts.PublicThings) *vbase.OrgVisibilityVM {
+	v := &vbase.OrgVisibilityVM{Action: "/orgs/" + org.Slug + "/visibilidad", Private: org.Private}
+	group := func(title string, items []vbase.OrgBlockerVM) {
 		if len(items) > 0 {
-			v.Blockers = append(v.Blockers, OrgBlockerGroup{Title: title, Items: items})
+			v.Blockers = append(v.Blockers, vbase.OrgBlockerGroup{Title: title, Items: items})
 		}
 	}
-	var projects, boards, sponsor, collections, agents []OrgBlockerVM
+	var projects, boards, sponsor, collections, agents []vbase.OrgBlockerVM
 	for _, p := range left.Projects {
-		projects = append(projects, OrgBlockerVM{Label: org.Slug + "/" + p.Slug, Href: "/" + org.Slug + "/" + p.Slug + "/ajustes"})
+		projects = append(projects, vbase.OrgBlockerVM{Label: org.Slug + "/" + p.Slug, Href: "/" + org.Slug + "/" + p.Slug + "/ajustes"})
 	}
 	for _, b := range left.Boards {
 		n := strconv.Itoa(int(b.Number))
-		boards = append(boards, OrgBlockerVM{Label: "#" + n + " " + b.Title, Href: "/" + org.Slug + "/tableros/" + n + "/ajustes"})
+		boards = append(boards, vbase.OrgBlockerVM{Label: "#" + n + " " + b.Title, Href: "/" + org.Slug + "/tableros/" + n + "/ajustes"})
 	}
 	if left.Sponsor {
-		sponsor = []OrgBlockerVM{{Label: "Desactivar la página de patrocinio", Href: "/orgs/" + org.Slug + "/patrocinio"}}
+		sponsor = []vbase.OrgBlockerVM{{Label: "Desactivar la página de patrocinio", Href: "/orgs/" + org.Slug + "/patrocinio"}}
 	}
 	for _, c := range left.Collections {
-		collections = append(collections, OrgBlockerVM{Label: c.Title, Href: "/colecciones/" + c.Slug + "/editar"})
+		collections = append(collections, vbase.OrgBlockerVM{Label: c.Title, Href: "/colecciones/" + c.Slug + "/editar"})
 	}
 	for _, a := range left.Agents {
-		agents = append(agents, OrgBlockerVM{Label: "@" + a.Handle, Href: "/u/" + a.Handle})
+		agents = append(agents, vbase.OrgBlockerVM{Label: "@" + a.Handle, Href: "/u/" + a.Handle})
 	}
 	group("Proyectos públicos", projects)
 	group("Tableros públicos", boards)
@@ -121,7 +99,7 @@ func (s *Server) orgVisibilityPost(w http.ResponseWriter, r *http.Request, u sto
 }
 
 // orgVisibilityOf arma el control con la organización recién leída.
-func (s *Server) orgVisibilityOf(r *http.Request, orgID uuid.UUID, left accounts.PublicThings) *OrgVisibilityVM {
+func (s *Server) orgVisibilityOf(r *http.Request, orgID uuid.UUID, left accounts.PublicThings) *vbase.OrgVisibilityVM {
 	org, err := s.q.GetOrg(r.Context(), orgID)
 	if err != nil {
 		return nil

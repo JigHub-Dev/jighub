@@ -2,6 +2,7 @@
 // proyecto con parejas cerradas de disparo y acción, y los issues que se repiten (repetidos.go). No ejecuta código de nadie: cada acción es una llamada fija de jighub.
 // Lo que hace una regla no dispara ninguna regla: la etiqueta que pone va firmada como `bot` y «al etiquetar» no la cuenta, y
 // las reglas propias del tablero no se aplican a lo que hace (boards.WithoutRules). Ninguna acción abre ni cierra issues.
+// Poner en la cola de agentes (cola.go) pide además que la etiqueta la haya puesto una persona que pueda ordenar la cola.
 package automations
 
 import (
@@ -39,6 +40,10 @@ const (
 	ActionArchive = "archive"
 	ActionNotify  = "notify"
 	ActionLabel   = "label"
+	ActionQueue   = "queue"
+	ActionDue     = "due"
+	// ActionUnassign suelta lo parado: quita a los agentes asignados (a las personas no).
+	ActionUnassign = "unassign"
 )
 
 // Topes.
@@ -85,7 +90,7 @@ var (
 // UserError dice si err es algo que puede leer quien pidió la regla.
 func UserError(err error) bool {
 	for _, e := range []error{ErrNotFound, ErrForbidden, ErrPair, ErrDays, ErrLabel, ErrBoard, ErrColumn, ErrTooMany, issues.ErrAssignee,
-		ErrRecurringNotFound, ErrSchedule, ErrTemplate, ErrTemplateRequired, ErrTemplateBody, ErrTooManyRecurring, ErrTooManyPicked,
+		ErrPersonQueue, ErrRecurringNotFound, ErrSchedule, ErrTemplate, ErrTemplateRequired, ErrTemplateBody, ErrTooManyRecurring, ErrTooManyPicked,
 		ErrPlanExtras, ErrQueueFields, ErrMaxOpen, ErrPlanSize, ErrNotNow, issues.ErrPlan, issues.ErrPriority, issues.ErrQueueSkill,
 		issues.ErrQueueSize, issues.ErrQueueLevel, issues.ErrQueueFolder, issues.ErrQueueFolders,
 		issues.ErrTitle, issues.ErrType, issues.ErrSectionOff, issues.ErrAgentName, conv.ErrTooLong} {
@@ -113,6 +118,8 @@ func ReasonText(code string) string {
 		return "La plantilla ya no está en el proyecto."
 	case ReasonContent:
 		return "El título o el texto ya no caben en un issue."
+	case ReasonLabeler:
+		return "La etiqueta no la puso una persona que pueda ordenar la cola: ponlo en la cola a mano."
 	case ReasonBlank:
 		return "El proyecto exige ahora una plantilla para abrir issues, y un plan no la lleva."
 	}
@@ -124,12 +131,13 @@ type Input struct {
 	Trigger  string
 	Action   string
 	Label    string // labeled
-	Days     int    // stale
+	Days     int    // stale y due
 	Assignee string // assign
 	Board    int    // move, archive: número del tablero
 	Field    string // move: nombre o id del campo
 	Option   string // move: nombre o id de la opción
 	AddLabel string // label: la etiqueta que pone
+	Priority string // queue: alta, normal (por omisión) o baja
 }
 
 // Rule es una regla guardada, con los nombres de lo que señala.
@@ -167,6 +175,8 @@ type Rule struct {
 
 	AddLabelID *uuid.UUID
 	AddLabel   string
+
+	Priority int // queue: -1, 0 o 1
 }
 
 // TokenLimited dice si la regla actúa con los límites del token con el que se creó o se encendió.
@@ -217,6 +227,15 @@ func (r Rule) Then() string {
 			return "ponerle una etiqueta que ya no existe"
 		}
 		return "ponerle la etiqueta «" + r.AddLabel + "»"
+	case ActionQueue:
+		return "ponerlo en la cola de agentes con prioridad " + issues.PriorityLabel(r.Priority)
+	case ActionDue:
+		if r.Days == 1 {
+			return "ponerle fecha límite para el día siguiente, si no tiene"
+		}
+		return fmt.Sprintf("ponerle fecha límite a %d días, si no tiene", r.Days)
+	case ActionUnassign:
+		return "quitar a los agentes asignados"
 	}
 	return "avisar a sus asignados"
 }
@@ -296,7 +315,7 @@ const ruleSelect = `SELECT r.id, r.project_id, r.trigger, r.action, r.label_id, 
     r.assignee_user_id, coalesce(u.handle, r.assignee_agent), r.board_id, coalesce(b.number, 0), coalesce(b.title, ''),
     coalesce(b.visibility, ''), b.created_by, r.field_id, coalesce(f.name, ''), r.option_id, coalesce(o.name, ''),
     r.created_by, coalesce(c.handle, ''), r.created_at, r.enabled, r.disabled_reason, r.since, r.seen_until, r.throttled_at,
-    r.token_kind, r.token_ref, r.token_perms, r.token_projects, r.token_orgs, r.add_label_id, coalesce(al.name, '')
+    r.token_kind, r.token_ref, r.token_perms, r.token_projects, r.token_orgs, r.add_label_id, coalesce(al.name, ''), r.queue_priority
 FROM automation_rules r
 LEFT JOIN labels al ON al.id = r.add_label_id
 LEFT JOIN labels l ON l.id = r.label_id
@@ -312,7 +331,7 @@ func scanRule(row pgx.Row) (Rule, error) {
 		&r.AssigneeUserID, &r.Assignee, &r.BoardID, &r.Board, &r.BoardTitle,
 		&r.boardVis, &r.boardBy, &r.FieldID, &r.Field, &r.OptionID, &r.Option,
 		&r.CreatedBy, &r.Owner, &r.CreatedAt, &r.Enabled, &r.Reason, &r.Since, &r.SeenUntil, &r.ThrottledAt,
-		&r.limit.Kind, &r.limit.Ref, &r.limit.Perms, &r.limit.Projects, &r.limit.Orgs, &r.AddLabelID, &r.AddLabel)
+		&r.limit.Kind, &r.limit.Ref, &r.limit.Perms, &r.limit.Projects, &r.limit.Orgs, &r.AddLabelID, &r.AddLabel, &r.Priority)
 	return r, err
 }
 
@@ -396,6 +415,16 @@ func (s *Service) resolve(ctx context.Context, actor authz.Actor, p store.Projec
 		r.Days = in.Days
 	}
 	switch in.Action {
+	case ActionDue:
+		if in.Days < 1 || in.Days > MaxStaleDays {
+			return r, ErrDays
+		}
+		r.Days = in.Days
+	case ActionQueue:
+		var err error
+		if r.Priority, err = issues.ParsePriority(in.Priority); err != nil {
+			return r, err
+		}
 	case ActionLabel:
 		var err error
 		if r.AddLabelID, r.AddLabel, err = s.labelNamed(ctx, cp, in.AddLabel); err != nil {
@@ -460,11 +489,12 @@ func (s *Service) resolve(ctx context.Context, actor authz.Actor, p store.Projec
 func pair(trigger, action string) bool {
 	switch trigger {
 	case TriggerLabeled, TriggerOpened, TriggerFixed:
-		return action == ActionAssign || action == ActionMove || action == ActionLabel
+		return action == ActionAssign || action == ActionMove || action == ActionLabel || action == ActionQueue && trigger == TriggerLabeled ||
+			action == ActionDue && trigger != TriggerFixed
 	case TriggerClosed:
 		return action == ActionAssign || action == ActionMove || action == ActionLabel || action == ActionArchive
 	case TriggerStale:
-		return action == ActionNotify
+		return action == ActionNotify || action == ActionUnassign
 	}
 	return false
 }
@@ -526,10 +556,10 @@ func (s *Service) Create(ctx context.Context, actor authz.Actor, cp conv.Project
 			return ErrTooMany
 		}
 		return tx.QueryRow(ctx, `INSERT INTO automation_rules (project_id, trigger, action, label_id, stale_days, assignee_user_id,
-    assignee_agent, board_id, field_id, option_id, created_by, since, seen_until, token_kind, token_ref, token_perms, token_projects, token_orgs, add_label_id)
-VALUES ($1, $2, $3, $4, nullif($5::int, 0), $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+    assignee_agent, board_id, field_id, option_id, created_by, since, seen_until, token_kind, token_ref, token_perms, token_projects, token_orgs, add_label_id, queue_priority)
+VALUES ($1, $2, $3, $4, nullif($5::int, 0), $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 RETURNING id`, p.ID, r.Trigger, r.Action, r.LabelID, r.Days, r.AssigneeUserID, agent, r.BoardID, r.FieldID, r.OptionID,
-			actor.ID, now, start(r.Trigger, now), limit.Kind, limit.Ref, limit.Perms, limit.Projects, limit.Orgs, r.AddLabelID).Scan(&r.ID)
+			actor.ID, now, start(r.Trigger, now), limit.Kind, limit.Ref, limit.Perms, limit.Projects, limit.Orgs, r.AddLabelID, r.Priority).Scan(&r.ID)
 	})
 	if err != nil {
 		return r, err
@@ -562,6 +592,9 @@ func (s *Service) SetEnabled(ctx context.Context, actor authz.Actor, cp conv.Pro
 		return true, nil
 	}
 	in := Input{Trigger: r.Trigger, Action: r.Action, Label: r.Label, Days: r.Days, Assignee: r.Assignee, Board: r.Board, AddLabel: r.AddLabel}
+	if r.Action == ActionQueue {
+		in.Priority = issues.PriorityLabel(r.Priority)
+	}
 	if r.FieldID != nil && r.OptionID != nil {
 		in.Field, in.Option = r.FieldID.String(), r.OptionID.String()
 	}

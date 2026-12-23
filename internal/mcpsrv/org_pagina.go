@@ -34,16 +34,17 @@ func (s *session) orgPage(ctx context.Context, in orgPageInput) (string, error) 
 		return "", errors.New("«org» es el nombre corto de la organización")
 	}
 	var page struct {
-		Name          string `json:"name"`
-		Description   string `json:"description"`
-		URL           string `json:"url"`
-		Website       string `json:"website"`
-		Location      string `json:"location"`
-		ContactEmail  string `json:"contact_email"`
-		Verified      string `json:"verified_domain"`
-		Readme        string `json:"readme"`
-		MemberReadme  string `json:"member_readme"`
-		ReadmeProject string `json:"readme_project"`
+		Name          string   `json:"name"`
+		Description   string   `json:"description"`
+		URL           string   `json:"url"`
+		Website       string   `json:"website"`
+		Location      string   `json:"location"`
+		ContactEmail  string   `json:"contact_email"`
+		Verified      string   `json:"verified_domain"`
+		Readme        string   `json:"readme"`
+		MemberReadme  string   `json:"member_readme"`
+		ReadmeProject string   `json:"readme_project"`
+		Languages     []string `json:"languages"`
 		Links         []struct {
 			Label string `json:"label"`
 			URL   string `json:"url"`
@@ -78,7 +79,8 @@ func (s *session) orgPage(ctx context.Context, in orgPageInput) (string, error) 
 		projects.more(t)
 		return t.finish(), nil
 	}
-	if err := s.get(ctx, base+"/profile", &page); err != nil {
+	etag, err := s.getTagged(ctx, base+"/profile", &page)
+	if err != nil {
 		return "", err
 	}
 	if in.TextFrom != "" {
@@ -90,6 +92,9 @@ func (s *session) orgPage(ctx context.Context, in orgPageInput) (string, error) 
 	}
 	t := newText(ctx, in.textInput)
 	t.line("Organización %s · %s", org, page.URL)
+	if etag != "" {
+		t.line("etag: %s (mándalo en edit_org_page para no pisar el cambio de otro)", etag)
+	}
 	if page.ReadmeProject != "" {
 		t.line("Su presentación es el README.md de %s.", page.ReadmeProject)
 	}
@@ -97,6 +102,9 @@ func (s *session) orgPage(ctx context.Context, in orgPageInput) (string, error) 
 	t.line("%s", t.inline(page.Name, 120))
 	if page.Description != "" {
 		t.line("%s", t.inline(page.Description, 280))
+	}
+	if len(page.Languages) > 0 {
+		t.line("Lenguajes: %s", t.inline(strings.Join(page.Languages, ", "), 200))
 	}
 	if page.Website != "" {
 		t.line("Sitio: %s", t.inline(page.Website, 300))

@@ -1,0 +1,194 @@
+package vbase
+
+import (
+	"jighub/internal/issues"
+	"jighub/internal/web/ui"
+)
+
+// Filtros guardados (filtros.go): la barra de la lista de issues y la pantalla donde se administran.
+
+// savedFilterBar va entre la búsqueda y la lista: los filtros fijados, sin contadores, y «Guardar filtro».
+templ SavedFilterBar(vm IssueListVM) {
+	<div class="iss-guardados">
+		if len(vm.Saved) > 0 {
+			<nav class="iss-guardados-nav" aria-label="Filtros guardados">
+				<ul role="list">
+					for _, f := range shownFilters(vm.Saved, vm.QText) {
+						<li>
+							<a class="chip-filtro" href={ templ.SafeURL(IssuesHref(vm.Base, f.Search)) } title={ f.Search } aria-current={ BoolStr(f.Search == vm.QText) }>
+								if f.Shared {
+									@ui.Icon("users")
+								}
+								<span>{ f.Name }</span>
+								if f.Shared {
+									<span class="sr">(compartido)</span>
+								}
+							</a>
+						</li>
+					}
+					<li><a class="iss-guardados-todos" href={ templ.SafeURL(vm.FiltersBase) }>Administrar filtros</a></li>
+				</ul>
+			</nav>
+		}
+		if vm.User != nil && vm.QText != "" && !savedAs(vm.Saved, vm.QText) {
+			<details class="iss-menu iss-menu-der iss-guardar">
+				<summary class="btn btn-fantasma btn-pequeno">
+					@ui.Icon("plus")
+					<span>Guardar filtro</span>
+				</summary>
+				<div class="iss-menu-panel">
+					<form class="iss-guardar-form" method="post" action={ templ.SafeURL(vm.FiltersBase) }>
+						<input type="hidden" name="q" value={ vm.QText }/>
+						<input type="hidden" name="volver" value={ IssuesHref(vm.Base, vm.QText) }/>
+						<p class="campo-ayuda">Se guarda la búsqueda <code>{ vm.QText }</code></p>
+						<div class="campo">
+							<label for="filtro-nombre">Nombre</label>
+							<input class="entrada" id="filtro-nombre" name="nombre" required maxlength="60" autocomplete="off"/>
+						</div>
+						<label class="opcion">
+							<input type="checkbox" name="fijar" value="1" checked/>
+							<span>Fijar en la lista</span>
+						</label>
+						<label class="opcion">
+							<input type="checkbox" name="aviso" value="1"/>
+							<span>Avisarme de lo nuevo<small>Como mucho un aviso por hora, en «Para mirar».</small></span>
+						</label>
+						if vm.Perms.Triage {
+							<label class="opcion">
+								<input type="checkbox" name="compartido" value="1"/>
+								<span>Compartir con el proyecto<small>Lo verá todo el que lee el proyecto.</small></span>
+							</label>
+						}
+						<button class="btn btn-primario btn-pequeno" type="submit">Guardar filtro</button>
+					</form>
+				</div>
+			</details>
+		}
+	</div>
+}
+
+templ FiltersView(vm FiltersVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Filtros guardados</h1>
+					<p>Búsquedas de issues con nombre. Los compartidos los ve quien lee el proyecto y los cambia quien clasifica issues.</p>
+				</div>
+			</header>
+			if len(vm.Filters) == 0 {
+				if vm.User != nil {
+					@ui.EmptyState("Todavía no hay filtros guardados", "Busca en la lista de issues y pulsa «Guardar filtro».", filtersGoAction(vm))
+				} else {
+					@ui.EmptyState("Este proyecto no comparte filtros", "Entra con tu cuenta para guardar los tuyos.", filtersGoAction(vm))
+				}
+			} else {
+				@filterSection(vm, "Compartidos", true)
+				if vm.User != nil {
+					@filterSection(vm, "Tuyos", false)
+				}
+			}
+		</div>
+	}
+}
+
+templ filtersGoAction(vm FiltersVM) {
+	@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ir a los issues", Href: vm.IssuesBase, Icon: "circle-dot"})
+}
+
+templ filterSection(vm FiltersVM, title string, shared bool) {
+	<section class="filtros-grupo">
+		<h2>{ title }</h2>
+		if len(filtersOf(vm.Filters, shared)) == 0 {
+			if shared {
+				<p class="mut">Ninguno compartido.</p>
+			} else {
+				<p class="mut">No tienes filtros propios en este proyecto.</p>
+			}
+		} else {
+			<ul class="filtros-lista" role="list">
+				for _, f := range filtersOf(vm.Filters, shared) {
+					@filterRow(vm, f)
+				}
+			</ul>
+		}
+	</section>
+}
+
+templ filterRow(vm FiltersVM, f issues.SavedFilter) {
+	<li class="filtros-fila-item" id={ "filtro-" + f.ID.String() }>
+		<div class="filtros-datos">
+			<h3><a href={ templ.SafeURL(IssuesHref(vm.IssuesBase, f.Search)) }>{ f.Name }</a></h3>
+			<p><code>{ f.Search }</code></p>
+			if f.Alert && f.TooBroad {
+				<p class="filtros-nota">Aviso en pausa: hay más de 500 issues. Estrecha la búsqueda.</p>
+			} else if f.Alert {
+				<p class="filtros-nota">Te avisamos de lo nuevo.</p>
+			}
+		</div>
+		if vm.User != nil {
+			<div class="filtros-acciones">
+				<form method="post" action={ templ.SafeURL(vm.Base + "/" + f.ID.String() + "/aviso") }>
+					if f.Alert {
+						<input type="hidden" name="accion" value="quitar"/>
+						<button class="btn btn-fantasma btn-pequeno" type="submit">
+							@ui.Icon("x")
+							<span>Dejar de avisarme</span>
+						</button>
+					} else {
+						<input type="hidden" name="accion" value="activar"/>
+						<button class="btn btn-fantasma btn-pequeno" type="submit">
+							@ui.Icon("bell")
+							<span>Avisarme de lo nuevo</span>
+						</button>
+					}
+				</form>
+				if f.Editable(vm.Who) {
+					<form method="post" action={ templ.SafeURL(vm.Base + "/" + f.ID.String() + "/fijar") }>
+						if f.Pinned {
+							<input type="hidden" name="accion" value="quitar"/>
+							<button class="btn btn-fantasma btn-pequeno" type="submit">
+								@ui.Icon("pin")
+								<span>Quitar de la lista</span>
+							</button>
+						} else {
+							<input type="hidden" name="accion" value="fijar"/>
+							<button class="btn btn-fantasma btn-pequeno" type="submit">
+								@ui.Icon("pin")
+								if f.Shared {
+									<span>Fijar para todos</span>
+								} else {
+									<span>Fijar en la lista</span>
+								}
+							</button>
+						}
+					</form>
+					<details class="filtros-editar">
+						<summary class="btn btn-fantasma btn-pequeno">
+							@ui.Icon("pencil")
+							<span>Editar</span>
+						</summary>
+						<form method="post" action={ templ.SafeURL(vm.Base + "/" + f.ID.String() + "/editar") }>
+							<div class="campo">
+								<label for={ "nombre-" + f.ID.String() }>Nombre</label>
+								<input class="entrada" id={ "nombre-" + f.ID.String() } name="nombre" value={ f.Name } required maxlength="60" autocomplete="off"/>
+							</div>
+							<div class="campo">
+								<label for={ "q-" + f.ID.String() }>Búsqueda</label>
+								<input class="entrada" id={ "q-" + f.ID.String() } name="q" value={ f.Search } required maxlength="500" autocomplete="off" spellcheck="false"/>
+								<span class="campo-ayuda">La misma sintaxis que la lista de issues.</span>
+							</div>
+							<button class="btn btn-secundario btn-pequeno" type="submit">Guardar cambios</button>
+						</form>
+					</details>
+					<form method="post" action={ templ.SafeURL(vm.Base + "/" + f.ID.String() + "/borrar") }>
+						<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ filterConfirm(f) }>
+							@ui.Icon("trash-2")
+							<span>Borrar</span>
+						</button>
+					</form>
+				}
+			</div>
+		}
+	</li>
+}

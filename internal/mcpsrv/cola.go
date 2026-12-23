@@ -239,6 +239,7 @@ func (s *session) queueUpdate(ctx context.Context, in queueUpdateInput) (string,
 			TextChanged        bool         `json:"text_changed"`
 			Blocked            bool         `json:"blocked"`
 			QueuePaused        bool         `json:"queue_paused"`
+			PlanPaused         int          `json:"plan_paused"`
 			ProgressNote       string       `json:"progress_note"`
 			Brief              string       `json:"brief"`
 			Cap                *queueCapOut `json:"cap"`
@@ -273,6 +274,9 @@ func (s *session) queueUpdate(ctx context.Context, in queueUpdateInput) (string,
 		}
 		if got.QueuePaused {
 			saved += " El reparto de la cola está pausado: termina o suelta lo que tienes y no pidas más."
+		}
+		if got.PlanPaused > 0 {
+			saved += fmt.Sprintf(" El plan #%d está en pausa: termina o suelta esto; de ese plan no habrá más.", got.PlanPaused)
 		}
 		if note, _ := issues.VisibleLine(got.ProgressNote); note != "" {
 			saved += " " + note

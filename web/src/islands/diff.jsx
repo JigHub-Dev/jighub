@@ -594,7 +594,7 @@ function Lista({ files, vis, sel, onSel, filtro, setFiltro, resumen, uid, iconos
     onSel(x.fi)
   }
   return (
-    <aside class="dl" aria-label="Archivos del cambio" onKeyDown={(e) => e.key === 'Escape' && cierra()}>
+    <aside class="dl" aria-label="Archivos del cambio" onKeyDown={(e) => e.key === 'Escape' && !(e.isComposing || e.keyCode === 229) && cierra()}>
       <div class="dl-cab">
         <div class="dl-titulo">{resumen}{vv.puede && <span class="dl-vistos">{vv.n} de {files.length} vistos</span>}<button type="button" class="boton-icono dl-cerrar" aria-label="Cerrar la lista de archivos" onClick={cierra}><I n="x" iconos={iconos} /></button></div>
         <div class="dl-filtro">
@@ -670,7 +670,7 @@ function Lista({ files, vis, sel, onSel, filtro, setFiltro, resumen, uid, iconos
 const sinTextoPlano = (f) => !!f.binary || !f.diff
 
 // ---------- vista del archivo ----------
-function Vista({ ver, verAntes, file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, iconos, muestraLista, recuerdoSrc, uid, com, base, tx, vv, simbolos, modo, ponModo, ocultar, ponOcultar, todo, enlace, enlaceHecho, analisis, irA, otroArchivo, resumen, aHilo, hilos }) {
+function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, iconos, muestraLista, recuerdoSrc, uid, com, base, tx, vv, simbolos, modo, ponModo, ocultar, ponOcultar, todo, enlace, enlaceHecho, analisis, irA, otroArchivo, resumen, aHilo, hilos }) {
   const ancha = useAncha()
   const informe = useAnalisis(analisis, file)
   const an = informe && informe.lines
@@ -1036,6 +1036,8 @@ function Vista({ ver, verAntes, file, fi, analizado, color, reintenta, abiertos,
     const n = col === 'o' ? r[1] : r[2]
     return n ? { lado: col, desde: n, hasta: n } : null
   }
+  // La página que arma el parche de este archivo, o del tramo de la línea elegida (code_parche.go).
+  const hrefParche = (rg) => `${deshacer || traer}&archivo=${encodeURIComponent(file.path)}${rg ? `&linea=${rg.desde}${rg.lado === 'o' ? '&lado=antes' : ''}` : ''}`
   const ponEnlace = (rg) => {
     window.history.replaceState(window.history.state, '', hashDeEnlace(file.path, rg))
     recuerdoSrc.hecho = window.location.hash // ya estamos ahí: al repintarse la página no vuelve a saltar
@@ -1328,6 +1330,7 @@ function Vista({ ver, verAntes, file, fi, analizado, color, reintenta, abiertos,
   }, [rows])
 
   const teclaBusca = (e) => {
+    if (e.isComposing || e.keyCode === 229) return // Intro y Escape son del teclado que compone
     if (e.key === 'Enter') {
       e.preventDefault()
       if (coincidencias.length) setMi((m) => (m + (e.shiftKey ? -1 : 1) + coincidencias.length) % coincidencias.length)
@@ -1416,83 +1419,95 @@ function Vista({ ver, verAntes, file, fi, analizado, color, reintenta, abiertos,
           {file.old_path ? <span>{file.old_path} →</span> : dir && <span>{dir}</span>}
           <b>{nom}</b>
         </div>
-        <button type="button" class="boton-icono" aria-label="Copiar la ruta" title="Copiar la ruta" data-copiar={file.path} data-copiado="Ruta copiada">
-          <I n="copy" iconos={iconos} />
-        </button>
-        <Delta a={file.added || 0} r={file.removed || 0} />
-        {com.puede && (
-          <button type="button" ref={botonArchivo} class="boton-icono" aria-label="Comentar el archivo entero" title="Comentar el archivo entero, sin línea" aria-expanded={!!escribeArchivo}
-            onClick={() => (escribeArchivo ? cajaArchivo.current?.querySelector('textarea')?.focus() : setEscribeArchivo('abre'))}>
-            <I n="message-square-plus" iconos={iconos} />
+        <div class="dv-acciones">
+          <button type="button" class="boton-icono" aria-label="Copiar la ruta" title="Copiar la ruta" data-copiar={file.path} data-copiado="Ruta copiada">
+            <I n="copy" iconos={iconos} />
           </button>
-        )}
-        {ver && file.op !== 'delete' && (
-          <a class="btn btn-pequeno btn-fantasma" href={ver.replace('{path}', file.path.split('/').map(encodeURIComponent).join('/'))} title="El archivo como queda">
-            <I n="file" iconos={iconos} />Ver archivo
-          </a>
-        )}
-        {verAntes && file.op === 'delete' && (
-          <a class="btn btn-pequeno btn-fantasma" href={verAntes.replace('{path}', file.path.split('/').map(encodeURIComponent).join('/'))} title="El archivo como era antes de borrarlo">
-            <I n="file" iconos={iconos} />Ver antes de borrarlo
-          </a>
-        )}
-        {!sinTexto && !plegado && !sinLineas && rangoDeEnlace() && (
-          <button type="button" class="btn btn-pequeno btn-fantasma" title="Copiar el enlace a las líneas elegidas (y)" onClick={copiaEnlace}>
-            <I n="link" iconos={iconos} />Copiar enlace
-          </button>
-        )}
-        {conCodigo && !plegado && (
-          <div class="conmutador" role="group" aria-label="Cómo ver el SVG">
-            <button type="button" aria-pressed={!verCodigo} onClick={() => setEligeCodigo(false)}>Imagen</button>
-            <button type="button" aria-pressed={verCodigo} onClick={() => setEligeCodigo(true)}>Código</button>
-          </div>
-        )}
-        {conCeldas && conTexto && !plegado && (
-          <div class="conmutador" role="group" aria-label="Cómo comparar este archivo">
-            <button type="button" aria-pressed={comoCeldas} onClick={() => setEligeLineas(false)}>{documento ? 'Vista' : 'Celdas'}</button>
-            <button type="button" aria-pressed={!comoCeldas} onClick={() => setEligeLineas(true)}>Líneas</button>
-          </div>
-        )}
-        {conSaltos && (
-          <span role="group" aria-label="Saltar entre cambios">
-            <button type="button" class="boton-icono" title="Cambio anterior (p)" aria-label="Cambio anterior" onClick={() => saltaCambio(-1)}><I n="chevron-up" iconos={iconos} /></button>
-            <button type="button" class="boton-icono" title="Cambio siguiente (n)" aria-label="Cambio siguiente" onClick={() => saltaCambio(1)}><I n="chevron-down" iconos={iconos} /></button>
-          </span>
-        )}
-        {hilos && hilos.n > 0 && (
-          <button type="button" class="btn btn-fantasma btn-pequeno" title="Ir al comentario sin resolver que sigue (h; H, al anterior)" onClick={() => hilos.salta(1)}>{hilos.n} sin resolver</button>
-        )}
-        {ofreceDos && (
-          <div class="conmutador dv-modo" role="group" aria-label="Diseño del diff">
-            <button type="button" aria-pressed={!dos} title="Unificado (d)" onClick={() => cambiaModo('uni')}>Unificado</button>
-            <button type="button" aria-pressed={dos} title="Dos columnas: antes y después (d)" onClick={() => cambiaModo('dos')}>Dos columnas</button>
-          </div>
-        )}
-        {conLineas && !plegado && !sinLineas && admiteDos(file) && (
-          <label class="dv-esp" title="Lo que solo cambió en espacios o sangría se ve como sin cambios">
-            <input type="checkbox" checked={ocultar} onChange={(e) => { setCur(-1); limpia(); ocultaWhy(); ponOcultar(e.currentTarget.checked) }} />
-            <span>Ocultar espacios</span>
-          </label>
-        )}
-        {todo && conLineas && !plegado && !sinLineas && (
-          <label class="dv-esp" title="Trae el resto del archivo: cada tramo sin cambios se despliega donde está">
-            {/* sin «disabled»: la casilla perdería el foco del teclado mientras llega el archivo */}
-            <input type="checkbox" checked={todo.puesto} aria-busy={todo.pidiendo} onChange={(e) => { if (todo.pidiendo) { e.currentTarget.checked = false; return } setCur(-1); limpia(); ocultaWhy(); todo.pon(e.currentTarget.checked) }} />
-            <span aria-live="polite">{todo.fallo || 'Archivo entero'}</span>
-          </label>
-        )}
-        {resumen && (
-          <label class="dv-esp" title="Funciones y tipos tocados en el archivo, y señales de riesgo">
-            <input type="checkbox" checked={resumen.puesto} onChange={(e) => resumen.pon(e.currentTarget.checked)} />
-            <span>Resumen</span>
-          </label>
-        )}
-        {vv.puede && (
-          <label class="dv-visto" title="Marcar como visto (v)">
-            <input type="checkbox" checked={visto} onChange={(e) => vv.marca(file, e.currentTarget.checked)} />
-            <span>Visto</span>
-          </label>
-        )}
+          <Delta a={file.added || 0} r={file.removed || 0} />
+          {com.puede && (
+            <button type="button" ref={botonArchivo} class="boton-icono" aria-label="Comentar el archivo entero" title="Comentar el archivo entero, sin línea" aria-expanded={!!escribeArchivo}
+              onClick={() => (escribeArchivo ? cajaArchivo.current?.querySelector('textarea')?.focus() : setEscribeArchivo('abre'))}>
+              <I n="message-square-plus" iconos={iconos} />
+            </button>
+          )}
+          {ver && file.op !== 'delete' && (
+            <a class="btn btn-pequeno btn-fantasma" href={ver.replace('{path}', file.path.split('/').map(encodeURIComponent).join('/'))} title="El archivo como queda">
+              <I n="file" iconos={iconos} />Ver archivo
+            </a>
+          )}
+          {verAntes && file.op === 'delete' && (
+            <a class="btn btn-pequeno btn-fantasma" href={verAntes.replace('{path}', file.path.split('/').map(encodeURIComponent).join('/'))} title="El archivo como era antes de borrarlo">
+              <I n="file" iconos={iconos} />Ver antes de borrarlo
+            </a>
+          )}
+          {!sinTexto && !plegado && !sinLineas && rangoDeEnlace() && (
+            <button type="button" class="btn btn-pequeno btn-fantasma" title="Copiar el enlace a las líneas elegidas (y)" onClick={copiaEnlace}>
+              <I n="link" iconos={iconos} />Copiar enlace
+            </button>
+          )}
+          {(deshacer || traer) && conLineas && (
+            <a class="btn btn-pequeno btn-fantasma" href={hrefParche()} title={deshacer ? 'Ver el cambio que devuelve este archivo a como estaba' : 'Ver qué cambiaría en principal al traer este archivo'}>
+              <I n="corner-down-right" iconos={iconos} />{deshacer ? 'Deshacer archivo' : 'Traer archivo a principal'}
+            </a>
+          )}
+          {(deshacer || traer) && conLineas && !plegado && !sinLineas && (file.op === 'modify' || file.op === 'rename') && rangoDeEnlace() && (
+            <a class="btn btn-pequeno btn-fantasma" href={hrefParche(rangoDeEnlace())} title="Solo el tramo de la línea elegida">
+              {deshacer ? 'Deshacer tramo' : 'Traer tramo'}
+            </a>
+          )}
+          {conCodigo && !plegado && (
+            <div class="conmutador" role="group" aria-label="Cómo ver el SVG">
+              <button type="button" aria-pressed={!verCodigo} onClick={() => setEligeCodigo(false)}>Imagen</button>
+              <button type="button" aria-pressed={verCodigo} onClick={() => setEligeCodigo(true)}>Código</button>
+            </div>
+          )}
+          {conCeldas && conTexto && !plegado && (
+            <div class="conmutador" role="group" aria-label="Cómo comparar este archivo">
+              <button type="button" aria-pressed={comoCeldas} onClick={() => setEligeLineas(false)}>{documento ? 'Vista' : 'Celdas'}</button>
+              <button type="button" aria-pressed={!comoCeldas} onClick={() => setEligeLineas(true)}>Líneas</button>
+            </div>
+          )}
+          {conSaltos && (
+            <span role="group" aria-label="Saltar entre cambios">
+              <button type="button" class="boton-icono" title="Cambio anterior (p)" aria-label="Cambio anterior" onClick={() => saltaCambio(-1)}><I n="chevron-up" iconos={iconos} /></button>
+              <button type="button" class="boton-icono" title="Cambio siguiente (n)" aria-label="Cambio siguiente" onClick={() => saltaCambio(1)}><I n="chevron-down" iconos={iconos} /></button>
+            </span>
+          )}
+          {hilos && hilos.n > 0 && (
+            <button type="button" class="btn btn-fantasma btn-pequeno" title="Ir al comentario sin resolver que sigue (h; H, al anterior)" onClick={() => hilos.salta(1)}>{hilos.n} sin resolver</button>
+          )}
+          {ofreceDos && (
+            <div class="conmutador dv-modo" role="group" aria-label="Diseño del diff">
+              <button type="button" aria-pressed={!dos} title="Unificado (d)" onClick={() => cambiaModo('uni')}>Unificado</button>
+              <button type="button" aria-pressed={dos} title="Dos columnas: antes y después (d)" onClick={() => cambiaModo('dos')}>Dos columnas</button>
+            </div>
+          )}
+          {conLineas && !plegado && !sinLineas && admiteDos(file) && (
+            <label class="dv-esp" title="Lo que solo cambió en espacios o sangría se ve como sin cambios">
+              <input type="checkbox" checked={ocultar} onChange={(e) => { setCur(-1); limpia(); ocultaWhy(); ponOcultar(e.currentTarget.checked) }} />
+              <span>Ocultar espacios</span>
+            </label>
+          )}
+          {todo && conLineas && !plegado && !sinLineas && (
+            <label class="dv-esp" title="Trae el resto del archivo: cada tramo sin cambios se despliega donde está">
+              {/* sin «disabled»: la casilla perdería el foco del teclado mientras llega el archivo */}
+              <input type="checkbox" checked={todo.puesto} aria-busy={todo.pidiendo} onChange={(e) => { if (todo.pidiendo) { e.currentTarget.checked = false; return } setCur(-1); limpia(); ocultaWhy(); todo.pon(e.currentTarget.checked) }} />
+              <span aria-live="polite">{todo.fallo || 'Archivo entero'}</span>
+            </label>
+          )}
+          {resumen && (
+            <label class="dv-esp" title="Funciones y tipos tocados en el archivo, y señales de riesgo">
+              <input type="checkbox" checked={resumen.puesto} onChange={(e) => resumen.pon(e.currentTarget.checked)} />
+              <span>Resumen</span>
+            </label>
+          )}
+          {vv.puede && (
+            <label class="dv-visto" title="Marcar como visto (v)">
+              <input type="checkbox" checked={visto} onChange={(e) => vv.marca(file, e.currentTarget.checked)} />
+              <span>Visto</span>
+            </label>
+          )}
+        </div>
         {!sinTexto && !plegado && !sinLineas && (
           <div class="dv-busca" role="search">
             <I n="search" iconos={iconos} />
@@ -1884,13 +1899,24 @@ function Isla({ el }) {
     n.textContent = textoVistos(files.length, nVistos) + (i < 0 ? '' : n.textContent.slice(i))
   }, [vs.puede, nVistos, files.length])
   // v: marca o desmarca el archivo elegido; al marcarlo pasa al siguiente sin ver, salvo que tenga comentarios sin resolver.
+  // J y K: el archivo sin ver que sigue o precede, sin marcar nada.
   const ultimo = useRef(null)
   ultimo.current = { vis, sel, files, vv, elige }
   useEffect(() => {
     const f = (e) => {
-      if (e.key !== 'v' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !atajosOn()) return
+      const salto = e.key === 'J' ? 1 : e.key === 'K' ? -1 : 0
+      if ((!salto && (e.key !== 'v' || e.shiftKey)) || e.ctrlKey || e.metaKey || e.altKey || !atajosOn()) return
       if (e.target.closest && e.target.closest('input,textarea,select,[contenteditable],dialog')) return
       const { vis, sel, files, vv, elige } = ultimo.current
+      if (salto) {
+        if (!vv.puede) return
+        e.preventDefault()
+        const pos = Math.max(0, vis.indexOf(sel))
+        const vuelta = [...vis.slice(pos + 1), ...vis.slice(0, pos)]
+        const sig = (salto > 0 ? vuelta : vuelta.reverse()).find((i) => !vv.es(files[i]))
+        if (sig !== undefined) elige(sig)
+        return
+      }
       const fl = files[sel]
       if (!vv.puede || !fl || !fl.hash) return
       e.preventDefault()
@@ -1993,7 +2019,7 @@ function Isla({ el }) {
         orden={urlRes ? { puesto: urgentes, pon: setUrgentes, fallo: res.fallo } : null}
         carpetas={{ puesto: carpetas, pon: ponCarpetas, plegadas, alterna: alternaCarpeta }}
         mios={nMios > 0 && nMios < files.length ? { n: nMios, solo: soloMios, pon: setSoloMios } : null} />
-      <Vista key={sel} ver={el.dataset.verArchivo || ''} verAntes={el.dataset.verAntes || ''} file={file} fi={sel} analizado={aLaVista} ocultar={ocultar} ponOcultar={ponOcultar} todo={todo} color={color} reintenta={() => setPideOtra((n) => n + 1)} abiertos={abiertos[sel] || []} whyTpl={whyTpl} iconos={iconos} uid={uid} com={com} base={base} tx={tx} simbolos={el.dataset.simbolos || ''} analisis={el.dataset.analisis || ''}
+      <Vista key={sel} ver={el.dataset.verArchivo || ''} verAntes={el.dataset.verAntes || ''} deshacer={el.dataset.deshacer || ''} traer={el.dataset.traer || ''} file={file} fi={sel} analizado={aLaVista} ocultar={ocultar} ponOcultar={ponOcultar} todo={todo} color={color} reintenta={() => setPideOtra((n) => n + 1)} abiertos={abiertos[sel] || []} whyTpl={whyTpl} iconos={iconos} uid={uid} com={com} base={base} tx={tx} simbolos={el.dataset.simbolos || ''} analisis={el.dataset.analisis || ''}
         irA={irA} otroArchivo={otroArchivo}
         aHilo={aHilo} hilos={{ n: hilosAbiertos(com.hilos, orden).length, pedido, salta: (d) => saltaHilo.current?.(d) }}
         resumen={urlRes ? { puesto: conResumen, pon: ponResumen, datos: res.datos, fallo: res.fallo, filtra: (t) => { setFiltro(t); setLista(true) } } : null}

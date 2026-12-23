@@ -1,0 +1,27 @@
+package vcomunidad
+
+import (
+	"jighub/internal/participantes"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// participantsBox enseña quién está en la conversación, como la columna «Participants» de GitHub.
+templ ParticipantsBox(list []participantes.Participant) {
+	if len(list) > 0 {
+		<section class="caja" id="participantes" aria-label="Participantes">
+			<header class="caja-cab">
+				<h2>Participantes <span class="tab-n">{ vbase.Nstr(len(list)) }</span></h2>
+			</header>
+			<div class="caja-cuerpo">
+				<ul class="iss-asig" role="list">
+					for _, p := range list {
+						<li>
+							@ui.Cuenta(p.Name, p.Agent)
+						</li>
+					}
+				</ul>
+			</div>
+		</section>
+	}
+}

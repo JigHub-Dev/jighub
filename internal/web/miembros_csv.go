@@ -5,18 +5,18 @@ package web
 import (
 	"log/slog"
 	"net/http"
-	"net/url"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET /orgs/{org}/miembros.csv", s.acct(s.orgMembersCSV))
 	})
-	auditLabels[audit.MembersExported] = "Descargó la lista de miembros"
+	vbase.AuditLabels[audit.MembersExported] = "Descargó la lista de miembros"
 }
 
 func (s *Server) orgMembersCSV(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -43,27 +43,4 @@ func (s *Server) orgMembersCSV(w http.ResponseWriter, r *http.Request, _ store.U
 	if err := accounts.WriteMembersCSV(w, rows); err != nil {
 		slog.ErrorContext(r.Context(), "descarga de miembros interrumpida", "error", err)
 	}
-}
-
-func membersCSVHref(vm OrgVM) string {
-	return membersHref(vm, "/miembros.csv", url.Values{})
-}
-
-// membersMarkAllHref es la misma lista, con el mismo filtro y todos marcados.
-func membersMarkAllHref(vm OrgVM) string {
-	return membersHref(vm, "/miembros", url.Values{"marcar": {"todos"}})
-}
-
-// membersHref añade a la ruta el filtro puesto.
-func membersHref(vm OrgVM, path string, q url.Values) string {
-	href := "/orgs/" + vm.Org.Slug + path
-	for k, v := range map[string]string{"q": vm.MemberFilter.Text, "rol": vm.MemberFilter.Role, "tipo": vm.MemberFilter.Kind} {
-		if v != "" {
-			q.Set(k, v)
-		}
-	}
-	if len(q) > 0 {
-		href += "?" + q.Encode()
-	}
-	return href
 }

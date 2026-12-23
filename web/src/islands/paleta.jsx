@@ -220,7 +220,7 @@ function Paleta({ el }) {
   }
 
   const teclas = (e) => {
-    if (e.isComposing) return
+    if (e.isComposing || e.keyCode === 229) return
     const n = items.length
     if (e.key === 'ArrowDown') (e.preventDefault(), n && mueve((elegida + 1) % n))
     else if (e.key === 'ArrowUp') (e.preventDefault(), n && mueve((elegida - 1 + n) % n))

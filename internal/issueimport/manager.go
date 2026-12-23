@@ -134,6 +134,7 @@ type run struct {
 	seenLinks    map[originLink]bool
 	linksOutside int
 	linksLost    int
+	dupUnknown   int // duplicados sin original conocido
 	linkFails    int // seguidos
 	linksOver    bool
 	pics         Tally             // copiar.go
@@ -854,7 +855,7 @@ func (m *Manager) importOne(ctx context.Context, x *run, prov Provider, p conv.P
 		in.Estimate = board.Estimate
 	}
 	escaped := strings.Contains(in.Body, `\#`) || slices.ContainsFunc(in.Comments, func(c issues.ImportComment) bool { return strings.Contains(c.Body, `\#`) })
-	in.Pending = escaped || links.lost || len(links.list) > 0
+	in.Pending = escaped || links.lost || links.retry || len(links.list) > 0
 	res, err = m.svc.Import(ctx, p, in)
 	if err != nil {
 		return res, false, 0, err
@@ -866,7 +867,7 @@ func (m *Manager) importOne(ctx context.Context, x *run, prov Provider, p conv.P
 			x.withRefs = append(x.withRefs, res.Number)
 		}
 	}
-	if (in.Pending || st.Pending) && !links.lost {
+	if (in.Pending || st.Pending) && !links.lost && !links.retry {
 		x.pending = append(x.pending, pendingIssue{source: in.Source, number: in.SourceNumber, others: escaped || len(links.list) > 0})
 	}
 	return res, false, res.NewComments, nil

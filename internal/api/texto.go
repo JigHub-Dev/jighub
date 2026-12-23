@@ -11,6 +11,7 @@ import (
 	"jighub/internal/codesearch"
 	"jighub/internal/histtexto"
 	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 )
 
 // GET …/text-history: en qué cambios se añadió o se quitó un texto (internal/histtexto; docs/diseno/QUIEN-PUSO-UN-TEXTO.md). Es lo
@@ -181,7 +182,7 @@ func (a *API) textHistory(w http.ResponseWriter, r *http.Request, c caller) {
 		Stop: string(res.Stop), Why: res.Why(), Unread: append([]uint64{}, res.Unread...), UnreadMore: res.UnreadMore}
 	for _, h := range res.Hits {
 		rec := h.Record
-		j := textChangeJSON{Tx: rec.Tx, Agent: rec.Agent, Model: rec.Model, Human: rec.Human, Task: rec.Task, Motive: rec.Motive,
+		j := textChangeJSON{Tx: rec.Tx, Agent: rec.Agent, Model: rec.Model, Human: mensaje.SinCorreosP(rec.Human), Task: rec.Task, Motive: mensaje.Titulo(rec.Motive),
 			Effect: string(h.Kind()), Added: h.Added, Removed: h.Removed, Files: make([]textFileJSON, 0, len(h.Files)), MoreFiles: h.MoreFiles}
 		if rec.TimeUnixMs > 0 {
 			t := rec.Time().UTC()

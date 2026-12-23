@@ -1,0 +1,27 @@
+package vbase
+
+import (
+	"jighub/internal/web/ui"
+)
+
+templ OrgPropertyFilterForm(org string, f *PropertyFilterVM) {
+	if f != nil {
+		<form class="en-linea" method="get" action={ templ.SafeURL("/orgs/" + org + "/proyectos") } aria-label="Filtrar por propiedades">
+			for _, p := range f.Fields {
+				@ui.Field(ui.FieldProps{ID: PropertyParam + p.ID, Label: p.Name}) {
+					<select class="entrada entrada-corta" id={ PropertyParam + p.ID } name={ PropertyParam + p.ID }>
+						<option value="">Cualquiera</option>
+						<option value={ UnsetProperty } selected?={ p.Value == UnsetProperty }>Sin valor</option>
+						for _, o := range p.Options {
+							<option value={ o } selected?={ o == p.Value }>{ o }</option>
+						}
+					</select>
+				}
+			}
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Filtrar", Type: "submit"})
+			if f.Active {
+				<a href={ templ.SafeURL("/orgs/" + org + "/proyectos") }>Quitar filtros</a>
+			}
+		</form>
+	}
+}

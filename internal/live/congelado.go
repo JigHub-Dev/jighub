@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
@@ -76,6 +77,20 @@ func (w *Watcher) trunkEvents(ctx context.Context, p store.Project, st *projStat
 	if st.trunkIncident == nil {
 		st.trunkIncident = map[string]int64{}
 	}
+	if st.trunkClosed == nil {
+		st.trunkClosed = map[string]bool{}
+	}
+	for _, t := range trunks.Trunks {
+		// Los de propuesta no mandan incidentes a la cola.
+		if w.OnTrunkClosed == nil || t.Name == jigd.Principal || !t.IsClosed() || st.trunkClosed[t.Name] || strings.HasPrefix(t.Name, "propuesta/") {
+			continue
+		}
+		if err := w.OnTrunkClosed(ctx, p, t.Name); err != nil {
+			slog.Warn("vivo: tronco cerrado sin recoger", "proyecto", p.Slug, "tronco", t.Name, "error", err)
+			continue
+		}
+		st.trunkClosed[t.Name] = true
+	}
 	for trunk, id := range st.trunkIncident {
 		if in := open[trunk]; in != nil && in.ID == id {
 			continue
@@ -83,7 +98,8 @@ func (w *Watcher) trunkEvents(ctx context.Context, p store.Project, st *projStat
 		if _, err := w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindIncidentClosed, Subject: trunkSubject(trunk, id), Resolves: notify.KindIncident,
 			Title: "Incidente cerrado en " + w.fullName(p) + " (tronco " + trunk + ")", Href: trunkIncidentHref(w.base(p), trunk, id),
-			Key: fmt.Sprintf("incidente-cerrado:%s:%s:%d", p.ID, trunk, id),
+			Key:  fmt.Sprintf("incidente-cerrado:%s:%s:%d", p.ID, trunk, id),
+			Data: map[string]any{"trunk": trunk},
 		}); err != nil {
 			slog.Warn("vivo: incidente cerrado sin publicar", "proyecto", p.Slug, "tronco", trunk, "incidente", id, "error", err)
 		} else {
@@ -115,6 +131,7 @@ func (w *Watcher) trunkEvents(ctx context.Context, p store.Project, st *projStat
 		w.revertNotices(ctx, p, st, trunk, list)
 	}
 	st.trunksRead = true
+	w.versionRuns(ctx, p, st, read)
 	// Después de los avisos, como OnVerify.
 	if w.OnTrunkVerify != nil {
 		for trunk, v := range read {
@@ -126,4 +143,22 @@ func (w *Watcher) trunkEvents(ctx context.Context, p store.Project, st *projStat
 
 func frozenTitle(where string) string {
 	return "Una congelación frena la reversión en " + where + ": espera a una persona"
+}
+
+// versionRuns avisa de las corridas nuevas del verificador en los troncos de versión que se conservan.
+func (w *Watcher) versionRuns(ctx context.Context, p store.Project, st *projState, read map[string]jigd.VerifyFull) {
+	if w.OnVersionRun == nil {
+		return
+	}
+	if st.trunkRuns == nil {
+		st.trunkRuns, st.runsSince = map[string]int64{}, time.Now().UnixMilli()
+	}
+	for trunk, v := range read {
+		run := v.LastRun
+		if run == nil || run.TimeMs <= max(st.runsSince, st.trunkRuns[trunk]) {
+			continue
+		}
+		st.trunkRuns[trunk] = run.TimeMs
+		w.OnVersionRun(ctx, p, trunk, run.OK, run.Scope, run.Tip, run.DurationMs)
+	}
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/secretos"
 	"jighub/internal/store"
 )
 
@@ -91,7 +92,8 @@ func (m *Mailer) enEspera(ctx context.Context, class Class, to string) error {
 // transmit entrega el mensaje al servidor, suprime la dirección que rechaza para siempre y lleva la cuenta de sus fallos
 // pasajeros. Si el servidor acepta una suprimida (un código de acceso o una confirmación pedida), deja de estarlo.
 func (m *Mailer) transmit(ctx context.Context, class Class, to, subject, body, unsubscribe, hilo string) error {
-	err := m.Transport(to, subject, body, unsubscribe, hilo)
+	// Todo correo pasa por aquí (o por DeliverWithoutDatabase): ninguno lleva un secreto de jighub.
+	err := m.Transport(to, secretos.TaparPropios(subject), secretos.TaparPropios(body), unsubscribe, hilo)
 	m.anotarSalida(err)
 	mark, cancel := anotar(ctx)
 	defer cancel()

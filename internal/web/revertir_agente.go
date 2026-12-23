@@ -17,6 +17,8 @@ import (
 	"jighub/internal/parte"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 func init() {
@@ -25,31 +27,8 @@ func init() {
 	})
 }
 
-// AgentRevertBatch es una tanda: el enlace a su vista previa y de qué @N a qué @N va.
-type AgentRevertBatch struct {
-	Href           string
-	Count          int
-	Newest, Oldest uint64
-}
-
-// AgentRevertProject es lo de un proyecto.
-type AgentRevertProject struct {
-	parte.StandingProject
-	Parts []AgentRevertBatch
-}
-
-// AgentRevertVM es la página.
-type AgentRevertVM struct {
-	Page
-	Form            SwarmReportVM
-	Agent, Report   string
-	Period          parte.Period
-	Projects        []AgentRevertProject
-	Closed, Omitted int
-}
-
 // periodQuery es el periodo pedido, para seguir con él en otra pantalla del agente; vacío si no se pidió o no valía.
-func periodQuery(form SwarmReportVM) string {
+func periodQuery(form vbase.SwarmReportVM) string {
 	keep := url.Values{}
 	if form.Since != "" {
 		keep.Set("desde", form.Since)
@@ -64,7 +43,7 @@ func periodQuery(form SwarmReportVM) string {
 }
 
 // agentRevertHref es el enlace del informe a esta página; vacío si nada de lo que enseña lo puede revertir quien mira.
-func (s *Server) agentRevertHref(r *http.Request, u store.User, vm AgentReportVM) string {
+func (s *Server) agentRevertHref(r *http.Request, u store.User, vm vbase.AgentReportVM) string {
 	ctx := r.Context()
 	if _, token := ctxActor(ctx); token || u.Kind == "agent" {
 		return ""
@@ -86,7 +65,7 @@ func (s *Server) agentRevertView(w http.ResponseWriter, r *http.Request, u store
 	}
 	q := r.URL.Query()
 	base := "/agentes/" + url.PathEscape(strings.ToLower(r.PathValue("handle")))
-	vm := AgentRevertVM{Form: SwarmReportVM{Base: base + "/revertir", NoMark: true, Since: q.Get("desde"), Hours: q.Get("horas")}}
+	vm := vrevision.AgentRevertVM{Form: vbase.SwarmReportVM{Base: base + "/revertir", NoMark: true, Since: q.Get("desde"), Hours: q.Get("horas")}}
 	now := time.Now()
 	per, err := parte.Parse(vm.Form.Since, vm.Form.Hours, time.Time{}, now)
 	if err != nil {
@@ -109,18 +88,18 @@ func (s *Server) agentRevertView(w http.ResponseWriter, r *http.Request, u store
 	vm.Agent, vm.Period, vm.Closed, vm.Omitted = list.Agent, list.Period, list.Closed, list.Omitted
 	vm.Report = base + "/informe" + periodQuery(vm.Form)
 	for _, p := range list.Projects {
-		x := AgentRevertProject{StandingProject: p}
+		x := vrevision.AgentRevertProject{StandingProject: p}
 		motives := make([]*string, len(x.Changes))
 		for i := range x.Changes {
 			motives[i] = &x.Changes[i].Motive
 		}
 		s.titleMotives(rls.WithOrg(ctx, p.Row.OrgID), p.Row.ID, motives...)
 		for _, part := range p.Batches() {
-			x.Parts = append(x.Parts, AgentRevertBatch{Href: revertManyLink(p.Path, part), Count: len(part), Newest: part[0], Oldest: part[len(part)-1]})
+			x.Parts = append(x.Parts, vrevision.AgentRevertBatch{Href: vrevision.RevertManyLink(p.Path, part), Count: len(part), Newest: part[0], Oldest: part[len(part)-1]})
 		}
 		vm.Projects = append(vm.Projects, x)
 	}
-	vm.Page = s.pageFor(w, r, u, "Revertir lo de "+vm.Agent, "", Crumb{Label: "Agente " + vm.Agent}, Crumb{Label: "Informe", Href: vm.Report}, Crumb{Label: "Revertir"})
+	vm.Page = s.pageFor(w, r, u, "Revertir lo de "+vm.Agent, "", vbase.Crumb{Label: "Agente " + vm.Agent}, vbase.Crumb{Label: "Informe", Href: vm.Report}, vbase.Crumb{Label: "Revertir"})
 	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, r, http.StatusOK, agentRevertPage(vm))
+	s.render(w, r, http.StatusOK, vrevision.AgentRevertPage(vm))
 }

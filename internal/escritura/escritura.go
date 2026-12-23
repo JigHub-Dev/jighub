@@ -55,9 +55,13 @@ type Request struct {
 	AllowSecrets []string
 	// AllowMassDelete salta el freno de jig al borrado masivo: solo cuando quien escribe lo confirmó.
 	AllowMassDelete bool
-	Changes         []Change
+	// Replace son las rutas donde quien escribe confirmó reemplazar casi todo lo que había (jigd.ClobberOf).
+	Replace []string
+	Changes []Change
 	// Task y Origin son la tarea y la última línea de las notas en la ficha de jig; vacíos, los de la API.
 	Task, Origin string
+	// Patch es el parche del que salieron Changes (parche.go): una propuesta se crea de él, para conservar sus renombres.
+	Patch string
 }
 
 // Limits es cuánto admite un envío.
@@ -204,7 +208,7 @@ func secretsMessage(seenAt []string) string {
 	return "Hay archivos que parecen guardar secretos: " + list + ". No se escribió nada. Si es un secreto de verdad, sácalo del archivo " +
 		"y guárdalo fuera del código (una variable de entorno o los secretos del proyecto); si ya estuvo en la historia o en otro sitio " +
 		"compartido, revócalo y crea otro: borrarlo no basta. Si no lo es, repite con allow_secrets y esas rutas (en «jh escribir», " +
-		"--permitir-secretos; en «jh propuesta» y «jh cambio aplicar», --permitir-secretos; en «jh restaurar», --con-secretos)."
+		"--permitir-secretos; en «jh propuesta», «jh proponer» y «jh cambio aplicar», --permitir-secretos; en «jh restaurar», --con-secretos)."
 }
 
 // protected dice si la ruta es o está dentro de algo llamado jig.toml.
@@ -404,13 +408,16 @@ func (s Service) Land(ctx context.Context, p store.Project, u store.User, req Re
 		notes = req.Notes + "\n\n" + notes
 	}
 	landed, err := s.JD.Land(ctx, jigd.LandInput{Project: p.JigdProject, Base: req.Base, IfUnchangedSince: req.Base, Files: files,
-		Task: task, Agent: agent, Human: human, Motive: req.Motive, Notes: notes, AllowMassDelete: req.AllowMassDelete,
+		Task: task, Agent: agent, Human: human, Motive: req.Motive, Notes: notes, AllowMassDelete: req.AllowMassDelete, Replace: req.Replace, ClobberGuard: true,
 		Gate: func() error {
 			if authz.DiskFull() {
 				return authz.ErrDiskFull
 			}
 			return nil
 		}})
+	if files, ok := jigd.ClobberOf(err); ok {
+		return Result{}, clobbered(files, req.Replace)
+	}
 	if err != nil {
 		return Result{}, explain(err, tip)
 	}
@@ -444,11 +451,30 @@ func (s Service) Propose(ctx context.Context, p store.Project, u store.User, req
 	for i, c := range req.Changes {
 		in.Files[i] = proposals.FileInput{Path: c.Path, Content: c.Content, Delete: c.Delete, Executable: c.Executable, SetMode: c.ExactMode}
 	}
+	if req.Patch != "" {
+		in.Files, in.Patch, in.AllowSecrets = nil, req.Patch, req.AllowSecrets
+	}
 	pr, err := s.Props.Create(ctx, p, u, in)
 	if err != nil {
 		return Result{}, err
 	}
 	return Result{Proposal: pr.Number}, nil
+}
+
+// clobbered es el «no» ante una probable pisada. Paths es el `replace` con el que repetir: lo ya confirmado y lo que jig nombra
+// ahora (nombra como mucho 20 cada vez).
+func clobbered(files []jigd.Clobbered, confirmed []string) *Refusal {
+	paths := slices.Clone(confirmed)
+	named := make([]string, 0, len(files))
+	for _, f := range files {
+		named = append(named, fmt.Sprintf("%s (quita %d de %d líneas)", f.Path, f.Removed, f.Total))
+		if !slices.Contains(paths, f.Path) {
+			paths = append(paths, f.Path)
+		}
+	}
+	no := refuse(http.StatusConflict, "likely_clobber", "No se escribió nada: se quita casi todo lo que había en %s. Si no sabías que ya existía, usa otro nombre. Si lo reemplazas a propósito, repite con replace y esas rutas (en `jh`, --reemplazar).", strings.Join(named, ", "))
+	no.Paths = paths
+	return no
 }
 
 // explain traduce lo que contesta jig a un `land`. Lo que no es un caso conocido se devuelve como está.

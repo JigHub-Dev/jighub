@@ -13,6 +13,7 @@ import (
 
 	"jighub/internal/pathwatch"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
@@ -23,11 +24,6 @@ func init() {
 
 func (s *Server) codeWatches() *pathwatch.CodeService {
 	return pathwatch.NewCode(s.pool, s.q, s.jd)
-}
-
-type codeWatchRow struct {
-	ID, Path, What, History string
-	Lost, Users             bool
 }
 
 // codeWhat dice qué se sigue: la función, o las líneas donde van.
@@ -41,7 +37,7 @@ func codeWhat(c pathwatch.Code) string {
 	return "líneas " + strconv.Itoa(c.From) + "-" + strconv.Itoa(c.To)
 }
 
-func (s *Server) codeWatchSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) codeWatchSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.relWatchGate(w, r, u) {
 		return
 	}

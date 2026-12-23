@@ -23,6 +23,7 @@ var codeRoutes = map[string]bool{
 	"GET /api/v1/search/code":                    true,
 	"GET /api/v1/search/files":                   true,
 	"GET /api/v1/search/definition":              true,
+	"GET /api/v1/search/symbols":                 true,
 	"GET /api/v1/search/uses":                    true,
 	"GET /api/v1/search/impact":                  true,
 	"GET /api/v1/search/changes":                 true,

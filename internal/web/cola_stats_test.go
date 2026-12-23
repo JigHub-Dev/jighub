@@ -5,6 +5,7 @@ import (
 
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 func batch(id int64, took int64, outcome string, members ...jigd.BatchMember) jigd.QueueBatch {
@@ -64,8 +65,8 @@ func TestQueueViewOrdersWaitersMarksStuckAndKeepsFifty(t *testing.T) {
 	if b.Clean || len(b.Problems) != 1 || b.Problems[0].Outcome != "conflict" || b.Problems[0].Why == "" || b.Problems[0].Task != "tarea de a" {
 		t.Errorf("lote con choque: %+v", b)
 	}
-	if fmtMs(-5) != "0 ms" || fmtMs(999) != "999 ms" || fmtMs(1000) != "1,0 s" || fmtMs(61000) != "1 min" {
-		t.Errorf("fmtMs: %q %q %q %q", fmtMs(-5), fmtMs(999), fmtMs(1000), fmtMs(61000))
+	if vrevision.FmtMs(-5) != "0 ms" || vrevision.FmtMs(999) != "999 ms" || vrevision.FmtMs(1000) != "1,0 s" || vrevision.FmtMs(61000) != "1 min" {
+		t.Errorf("fmtMs: %q %q %q %q", vrevision.FmtMs(-5), vrevision.FmtMs(999), vrevision.FmtMs(1000), vrevision.FmtMs(61000))
 	}
 }
 

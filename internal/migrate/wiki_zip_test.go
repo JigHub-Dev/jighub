@@ -60,6 +60,42 @@ func TestZipDeUnaWiki(t *testing.T) {
 	}
 }
 
+// Solo el zip de aquí dice qué entrada de -/imagen/ es un archivo (su comentario), y una ruta que se sale lo tumba entero.
+func TestZipConArchivos(t *testing.T) {
+	read := func(mark string) *wikiArchive {
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		_ = zw.SetComment(mark)
+		for _, h := range []zip.FileHeader{{Name: "a.md"}, {Name: "-/imagen/1", Comment: "guia.pdf"}, {Name: "-/imagen/2"}, {Name: "img/c.png", Comment: "c.exe"}} {
+			f, err := zw.CreateHeader(&h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = f.Write([]byte("x"))
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		a, err := readWikiArchive(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	a := read(wiki.ZipMark)
+	if len(a.asFile) != 1 || a.asFile["-/imagen/1"] != "guia.pdf" || a.image("a", "-/imagen/1") == "" || a.image("a", "../-/imagen/1") != "" {
+		t.Errorf("de aquí: %v", a.asFile)
+	}
+	if a := read(""); len(a.asFile) != 0 {
+		t.Errorf("de fuera: %v", a.asFile)
+	}
+	z := wikiZipOf(t, wiki.ZipMark, [2]string{"a.md", "[x](-/imagen/1)"}, [2]string{"-/imagen/../../etc/passwd", "x"})
+	var we *wiki.Error
+	if _, err := readWikiArchive(z, z.Size()); !errors.As(err, &we) {
+		t.Errorf("entró una ruta que se sale: %v", err)
+	}
+}
+
 func TestZipQueSeSaleDeSuSitio(t *testing.T) {
 	for _, name := range []string{"../a.md", "/a.md", "a/../../b.md", `a\b.md`, "C:/a.md", "./a.md"} {
 		z := wikiZipOf(t, "", [2]string{"bien.md", "x"}, [2]string{name, "x"})

@@ -5,8 +5,9 @@
 # la feature `person` o si Cargo.lock no fija esa etiqueta. También si la capa de red de esa etiqueta no es la que
 # dice red-de-jig.tsv (lee el código de jig que descargó cargo; si no está, lo descarga).
 # Mientras jighubd use algo de jig que aún no tiene etiqueta pública, red-de-jig.tsv lo declara en una línea
-# «# exportacion: v<C>@<K>» y la red se compara con esa exportación (JIG_EXPORT=<carpeta> si ya está hecha; si no,
-# se exporta con JIG_BIN). La línea sobra, y se rechaza, cuando la etiqueta fijada llega a <C>.
+# «# exportacion: v<C>@<K>» (o «@<N>» del tronco principal, mientras no haya tronco de versión) y la red se compara
+# con esa exportación (JIG_EXPORT=<carpeta> si ya está hecha; si no, se exporta con JIG_BIN). La línea sobra, y se
+# rechaza, cuando la etiqueta fijada llega a <C> (o a <N>).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 fallo() { echo "motor/comprobar: $*" >&2; exit 1; }
@@ -31,10 +32,13 @@ fi
 grep -Fq "git+https://github.com/commonriskpro/jig?tag=$etiquetas#" Cargo.lock ||
   fallo "Cargo.lock no fija la etiqueta $etiquetas de jig (¿se generó con un [patch]?)"
 # jighubd/src/net es una copia de la red de jig: que no se separen sin que se note.
-exportacion="$(sed -n 's/^# exportacion: \(v[0-9]*@[0-9]*\)$/\1/p' red-de-jig.tsv)"
+exportacion="$(sed -nE 's/^# exportacion: ((v[0-9]+)?@[0-9]+)$/\1/p' red-de-jig.tsv)"
+! grep -q '^# exportacion:' red-de-jig.tsv || [ -n "$exportacion" ] ||
+  fallo "la línea «# exportacion» de red-de-jig.tsv no es v<C>@<K> ni @<N>"
 if [ -n "$exportacion" ]; then
-  version="${exportacion%@*}"
-  [ "${version#v}" -gt "$etiquetas" ] ||
+  # v<C>@<K> ya está en la etiqueta C; @<N> de principal, en la etiqueta N.
+  if [[ $exportacion == v* ]]; then version="${exportacion%@*}" version="${version#v}"; else version="${exportacion#@}"; fi
+  [ "$version" -gt "$etiquetas" ] ||
     fallo "la etiqueta $etiquetas ya alcanza a $exportacion: quita la línea «# exportacion» y compara con la etiqueta"
   que_red="jig $exportacion (exportación)"
   if [ -n "${JIG_EXPORT:-}" ]; then

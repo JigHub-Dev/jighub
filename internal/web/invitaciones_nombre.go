@@ -20,6 +20,8 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
@@ -31,24 +33,11 @@ func init() {
 	})
 }
 
-// NamedInvite es una invitación pendiente, para quien la contesta o para quien la mandó.
-type NamedInvite struct {
-	ID      uuid.UUID
-	Handle  string // a quién
-	Agent   bool
-	Role    authz.Role
-	Expires time.Time
-	// AccessUntil es el día en que caducará el acceso al proyecto, ya escrito; vacío si no caduca.
-	AccessUntil string
-	// Solo para quien la contesta.
-	OrgSlug, OrgName, Project, By string
-}
-
 // invitesAccepted dice si aquí entrar en algo ajeno se acepta (la nube): cambia lo que dicen los formularios.
 func (s *Server) invitesAccepted() bool { return s.cfg.Mode == config.ModeCloud }
 
 // myInvites son las invitaciones que la persona puede contestar, de todas las organizaciones.
-func (s *Server) myInvites(ctx context.Context, user uuid.UUID) ([]NamedInvite, error) {
+func (s *Server) myInvites(ctx context.Context, user uuid.UUID) ([]vbase.NamedInvite, error) {
 	if !s.invitesAccepted() {
 		return nil, nil
 	}
@@ -56,9 +45,9 @@ func (s *Server) myInvites(ctx context.Context, user uuid.UUID) ([]NamedInvite, 
 	if err != nil {
 		return nil, err
 	}
-	out := make([]NamedInvite, len(rows))
+	out := make([]vbase.NamedInvite, len(rows))
 	for i, r := range rows {
-		out[i] = NamedInvite{ID: r.ID, Role: authz.Role(r.Role), Expires: expiry(r.ExpiresAt.Time), OrgSlug: r.OrgSlug, OrgName: r.OrgName, By: r.InvitedBy}
+		out[i] = vbase.NamedInvite{ID: r.ID, Role: authz.Role(r.Role), Expires: expiry(r.ExpiresAt.Time), OrgSlug: r.OrgSlug, OrgName: r.OrgName, By: r.InvitedBy}
 		out[i].AccessUntil, _ = accessDay(r.AccessExpiresAt)
 		if r.ForAgent {
 			out[i].Handle, out[i].Agent = r.Invitee, true
@@ -70,8 +59,8 @@ func (s *Server) myInvites(ctx context.Context, user uuid.UUID) ([]NamedInvite, 
 	return out, nil
 }
 
-func sentInvite(id uuid.UUID, handle, kind, role string, expires time.Time) NamedInvite {
-	return NamedInvite{ID: id, Handle: handle, Agent: kind == "agent", Role: authz.Role(role), Expires: expiry(expires)}
+func sentInvite(id uuid.UUID, handle, kind, role string, expires time.Time) vbase.NamedInvite {
+	return vbase.NamedInvite{ID: id, Handle: handle, Agent: kind == "agent", Role: authz.Role(role), Expires: expiry(expires)}
 }
 
 // expiry deja en cero el vencimiento de las que no vencen (las del directorio).
@@ -163,22 +152,9 @@ func (s *Server) pendingNotice(ctx context.Context, by store.User, org store.Org
 	return n, true
 }
 
-// JoinAskVM es la pantalla de quien entró por SSO en una organización de la que no es: entrar no acepta nada.
-type JoinAskVM struct {
-	AuthPage
-	Org store.Organization
-	// Invite es lo que puede aceptar; nil si rechazó una hace poco.
-	Invite *store.OrgMemberInvite
-	// Mine: la sesión abierta es la de la cuenta invitada y el botón acepta aquí mismo. Other es otra cuenta con sesión.
-	Mine  bool
-	Other string
-	// Handle es la cuenta invitada y Contact, a quién escribir: quien solo entraba por SSO pide el acceso a la administración.
-	Handle, Contact string
-}
-
 // askToJoin no suma ni abre sesión: la invitación queda pendiente hasta que la persona la acepte con su cuenta.
 func (s *Server) askToJoin(w http.ResponseWriter, r *http.Request, org store.Organization, current store.User, out auth.SSOOutcome) {
-	vm := JoinAskVM{AuthPage: AuthPage{Title: "Entrar en " + org.Name, Origin: s.origin}, Org: org, Invite: out.Invite,
+	vm := vcuentas.JoinAskVM{AuthPage: vbase.AuthPage{Title: "Entrar en " + org.Name, Origin: s.origin}, Org: org, Invite: out.Invite,
 		Handle: out.User.Handle, Contact: s.cfg.AbuseContact}
 	switch current.ID {
 	case uuid.Nil:
@@ -188,7 +164,7 @@ func (s *Server) askToJoin(w http.ResponseWriter, r *http.Request, org store.Org
 		vm.Other = current.Handle
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, joinAskPage(vm))
+	s.render(w, r, http.StatusOK, vcuentas.JoinAskPage(vm))
 }
 
 func (s *Server) orgAnswerInvite(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -244,7 +220,7 @@ func (s *Server) orgInviteWithdraw(w http.ResponseWriter, r *http.Request, _ sto
 	s.finish(w, r, "/orgs/"+org.Slug+"/miembros", err, "Invitación retirada.")
 }
 
-func (s *Server) projInviteWithdraw(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) projInviteWithdraw(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
 	if !ok || !s.formOrFail(w, r) {
 		return

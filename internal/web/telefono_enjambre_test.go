@@ -58,7 +58,7 @@ func TestTelefonoAvisaDelEnjambre(t *testing.T) {
 		notice(&p.ID, "pregunta", "pregunta "+q.String(), "robot pregunta: SECRETO pregunta", "SECRETO cuerpo", "/equipo/tel/preguntas#p-"+q.String())
 	}
 	ask()
-	sent("robot pregunta (está parado)", "Vence el ", "respuesta por defecto", "/equipo/tel/preguntas#p-"+q.String())
+	sent("robot pregunta (está parado)", "Vence el ", "respuesta por defecto", "/equipo/tel/preguntas?de_aviso=p-"+q.String()+"#p-"+q.String())
 	if _, err := e.pl.Exec(ctx, `UPDATE agent_questions SET state = 'answered' WHERE id = $1`, q); err != nil {
 		t.Fatal(err)
 	}
@@ -68,15 +68,15 @@ func TestTelefonoAvisaDelEnjambre(t *testing.T) {
 	}
 
 	notice(&p.ID, "agente-atascado", "atascado robot", "equipo/tel: @robot dice que está atascado", "", "/equipo/tel/enjambre")
-	sent("@robot dice que está atascado", `"u":"/equipo/tel/enjambre"`)
+	sent("@robot dice que está atascado", `"u":"/equipo/tel/enjambre?de_aviso=1"`)
 	notice(&p.ID, "parado", "parado:jig-01", "robot lleva más de 30 min sin actividad en jig-01", "Tarea: SECRETO tarea.", "/equipo/tel/enjambre")
-	sent("robot lleva más de 30 min sin actividad en jig-01", `"u":"/equipo/tel/enjambre"`)
+	sent("robot lleva más de 30 min sin actividad en jig-01", `"u":"/equipo/tel/enjambre?de_aviso=1"`)
 	notice(&p.ID, "enjambre-atascado", "atasco:1", "No entra nada desde hace 2 h", "Mira la cola de land.", "/equipo/tel/cola")
-	sent("No entra nada desde hace 2 h", `"u":"/equipo/tel/cola"`)
+	sent("No entra nada desde hace 2 h", `"u":"/equipo/tel/cola?de_aviso=1"`)
 	notice(nil, "tope-agente", "robot", "robot se puso en pausa", "Motivo: SECRETO.", "/ajustes/agentes/robot")
-	sent("robot se puso en pausa", `"u":"/ajustes/agentes/robot"`)
+	sent("robot se puso en pausa", `"u":"/ajustes/agentes/robot?de_aviso=1"`)
 	notice(nil, "presupuesto", "equipo/tel", "Presupuesto de tokens de equipo/tel: frenado", "Lo levanta una persona.", "/equipo/tel/gasto")
-	sent("frenado", "Lo levanta una persona.", `"u":"/equipo/tel/gasto"`)
+	sent("frenado", "Lo levanta una persona.", `"u":"/equipo/tel/gasto?de_aviso=1"`)
 
 	var device uuid.UUID
 	if err := e.pl.QueryRow(ctx, `SELECT id FROM push_devices`).Scan(&device); err != nil {

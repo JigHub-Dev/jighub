@@ -13,6 +13,7 @@ import (
 
 	"jighub/internal/diseno"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Las imágenes de un diseño son privadas mientras no estén en lo publicado: la ruta solo las sirve a su dueña. El marco no
@@ -59,8 +60,8 @@ func (s *Server) designPassOK(user uuid.UUID, hash, pass string, now time.Time) 
 }
 
 // publishDesign publica el borrador y deja a la vista solo sus imágenes. Si algo falla a medias, quedan privadas.
-func (s *Server) publishDesign(ctx context.Context, who store.User, d savedDesign) error {
-	body, css := d.source()
+func (s *Server) publishDesign(ctx context.Context, who store.User, d vbase.SavedDesign) error {
+	body, css := d.Source()
 	page, err := diseno.Clean(ctx, body, css, s.designRules())
 	if err != nil {
 		return err

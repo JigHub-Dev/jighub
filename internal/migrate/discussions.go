@@ -32,6 +32,8 @@ import (
 type DiscussionCategory struct {
 	ID, Name, Slug, Description string
 	Answerable                  bool // se marca una respuesta
+	// Kind es el tipo de categoría si el origen es otro jighub (un archivo); vacío, se deduce.
+	Kind string
 }
 
 // DiscussionPoll es la encuesta de una discusión: entra como texto, porque los votos son de cuentas del origen.
@@ -174,7 +176,11 @@ func (r *runner) discussionBody(ctx context.Context, d Discussion) (text string,
 	}
 	var poll strings.Builder
 	if p := d.Poll; p != nil {
-		fmt.Fprintf(&poll, "Encuesta de GitHub (%d %s; los votos no se traen como votos): %s\n", p.Votes, pluralWord(p.Votes, "voto", "votos"), escMD(plainLine(p.Question, 300)))
+		from := "de GitHub"
+		if r.m.Provider == ProviderFile {
+			from = "original"
+		}
+		fmt.Fprintf(&poll, "Encuesta %s (%d %s; los votos no se traen como votos): %s\n", from, p.Votes, pluralWord(p.Votes, "voto", "votos"), escMD(plainLine(p.Question, 300)))
 		for _, o := range p.Options {
 			fmt.Fprintf(&poll, "\n- %s: %d", escMD(plainLine(o.Text, 200)), o.Votes)
 		}
@@ -184,6 +190,9 @@ func (r *runner) discussionBody(ctx context.Context, d Discussion) (text string,
 		return "", false, err
 	}
 	link := escMD(r.m.Source + "#" + itoa(d.Number))
+	if r.m.Provider == ProviderFile {
+		link = "un archivo (allí #" + itoa(d.Number) + ")"
+	}
 	foot := "Importada de " + link
 	if u := originLink(d.URL); u != "" {
 		foot = "Importada de [" + link + "](" + u + ")"
@@ -246,9 +255,9 @@ const originSuffix = " (GitHub)"
 
 // matchCategory busca en el proyecto la categoría del origen: por dirección o por nombre. Una con respuesta marcada solo vale
 // si la del proyecto también la admite.
-func matchCategory(have []store.DiscussionCategory, c DiscussionCategory) (uuid.UUID, bool) {
+func matchCategory(have []store.DiscussionCategory, c DiscussionCategory, suffix string) (uuid.UUID, bool) {
 	name := plainLine(c.Name, community.MaxCategoryName)
-	suffixed := plainLine(c.Name, community.MaxCategoryName-utf8.RuneCountInString(originSuffix)) + originSuffix
+	suffixed := plainLine(c.Name, community.MaxCategoryName-utf8.RuneCountInString(suffix)) + suffix
 	alias := githubCategories[c.Slug]
 	for _, h := range have {
 		if c.Answerable && h.Kind != community.CatQuestion {
@@ -279,7 +288,11 @@ func (r *runner) discussionCategory(ctx context.Context, q *store.Queries, c Dis
 			return uuid.Nil, "", err
 		}
 	}
-	if id, ok := matchCategory(have, c); ok {
+	suffix := originSuffix
+	if r.m.Provider == ProviderFile {
+		suffix = " (traída)"
+	}
+	if id, ok := matchCategory(have, c, suffix); ok {
 		return id, "", nil
 	}
 	taken := func(name, slug string) (bool, bool) {
@@ -295,7 +308,7 @@ func (r *runner) discussionCategory(ctx context.Context, q *store.Queries, c Dis
 		name = r.label()
 	}
 	if used, _ := taken(name, ""); used {
-		name = plainLine(c.Name, community.MaxCategoryName-utf8.RuneCountInString(originSuffix)) + originSuffix
+		name = plainLine(c.Name, community.MaxCategoryName-utf8.RuneCountInString(suffix)) + suffix
 	}
 	usedName, _ := taken(name, "")
 	if len(have) >= community.MaxCategories || usedName {
@@ -315,6 +328,8 @@ func (r *runner) discussionCategory(ctx context.Context, q *store.Queries, c Dis
 	}
 	kind := community.CatGeneral
 	switch {
+	case c.Kind == community.CatAnnouncement || c.Kind == community.CatPoll:
+		kind = c.Kind
 	case c.Answerable:
 		kind = community.CatQuestion
 	case c.Slug == "announcements":

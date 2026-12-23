@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"maps"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"jighub/internal/notify"
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/trunks"
 )
 
 // Bridge convierte lo que ya ocurre en jighub en eventos de webhook. Se conecta en tres sitios:
@@ -210,6 +212,9 @@ func (b Bridge) convert(ctx context.Context, ev store.Event) (Event, bool) {
 	default:
 		return Event{}, false // menciones, propuestas (van por conv) y resúmenes no son eventos públicos
 	}
+	for k, v := range trunkFields(notify.Kind(ev.Kind), ev.Subject, data, u("")) {
+		out.Data[k] = v
+	}
 	return out, true
 }
 
@@ -380,7 +385,7 @@ func (b Bridge) Hook(ctx context.Context, o conv.Occurrence) {
 			extra["reason"] = r
 		}
 		ev.Data = issueData(extra)
-	case o.Subject.Kind == "discussion" && (o.Kind == conv.OccurredDiscussionOpened || o.Kind == "answer_marked"):
+	case o.Subject.Kind == "discussion" && (o.Kind == conv.OccurredDiscussionOpened || o.Kind == "answer_marked" || o.Kind == "answer_unmarked"):
 		n, err := strconv.Atoi(o.Subject.Key)
 		if err != nil || !p.DiscussionsOn {
 			return
@@ -394,6 +399,11 @@ func (b Bridge) Hook(ctx context.Context, o conv.Occurrence) {
 		if o.Kind == "answer_marked" {
 			ev.Type = DiscussionAnswered
 			ev.Data = issueData(map[string]any{"comment_id": o.Data["comment_id"], "subject": about})
+			break
+		}
+		if o.Kind == "answer_unmarked" {
+			ev.Type = DiscussionUnanswered
+			ev.Data = issueData(map[string]any{"subject": about})
 			break
 		}
 		cat, err := b.S.q.GetDiscussionCategoryByID(ctx, d.CategoryID)
@@ -644,6 +654,54 @@ func (b Bridge) ReleaseEdited(ctx context.Context, p store.Project, rel releases
 	} else {
 		ev.Data["trunk"] = rel.Trunk
 	}
+	var actor *uuid.UUID
+	if u, err := b.S.q.GetUserByHandleLower(ctx, strings.ToLower(by)); err == nil {
+		actor = &u.ID
+	}
+	b.record(ctx, ev, actor, tx)
+	b.S.Emit(ctx, ev)
+}
+
+// TrunkChanged avisa de un tronco creado o cerrado, o de un marcador creado, movido o borrado (trunks.Service.OnChange). El
+// motivo solo va en el webhook.
+func (b Bridge) TrunkChanged(ctx context.Context, p store.Project, by string, c trunks.Change) {
+	ctx, cancel := detached(ctx)
+	defer cancel()
+	org, err := b.S.q.OrgByID(ctx, p.OrgID)
+	if err != nil {
+		return
+	}
+	data := map[string]any{"name": c.Name}
+	var tx uint64
+	switch c.Type {
+	case TrunkCreated, TrunkClosed:
+		data["url"] = b.S.ProjectURL(org, p, "/troncos/ver?tronco="+url.QueryEscape(c.Name))
+		if c.Origin != "" {
+			data["origin"] = c.Origin
+		}
+		if c.GraftedTo != "" {
+			data["grafted_to"] = c.GraftedTo
+		}
+	default:
+		path := "/troncos"
+		if c.Trunk != "" { // su @N no es uno de principal: el evento no queda colgado de ningún cambio
+			path += "?tronco=" + url.QueryEscape(c.Trunk)
+			data["trunk"] = c.Trunk
+		} else {
+			tx = c.Tx
+		}
+		data["url"] = b.S.ProjectURL(org, p, path)
+		if c.Kind != "" {
+			data["kind"] = c.Kind
+		}
+		if c.Tx > 0 {
+			data["tx"] = c.Tx
+		}
+	}
+	if c.Reason != "" {
+		data["reason"] = c.Reason
+	}
+	ev := Event{Org: org, Project: p, Type: c.Type, Actor: by, Data: data}
 	var actor *uuid.UUID
 	if u, err := b.S.q.GetUserByHandleLower(ctx, strings.ToLower(by)); err == nil {
 		actor = &u.ID

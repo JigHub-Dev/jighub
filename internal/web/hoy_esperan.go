@@ -14,6 +14,7 @@ import (
 	"jighub/internal/hoy"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const (
@@ -36,7 +37,7 @@ func (s *Server) weeklyAwaiting(ctx context.Context, u store.User, a hoy.Access)
 			continue
 		}
 		looked++
-		if !s.canModerate(ctx, &u, ProjectRef{Project: p}) {
+		if !s.canModerate(ctx, &u, vbase.ProjectRef{Project: p}) {
 			continue
 		}
 		mine++

@@ -282,3 +282,31 @@ func TestOrgInteractionLimitAppliesToEveryProject(t *testing.T) {
 		t.Errorf("historial: %v %v", hist, err)
 	}
 }
+
+// El bloqueo por un tiempo frena mientras dura y, al vencer, se quita solo.
+func TestOrgBlockTemporal(t *testing.T) {
+	e := newEnv(t)
+	e.maintainAccess()
+	if err := e.svc.BlockInOrgFor(e.ctx, e.ana, e.org, e.beto, "spam", 2); err == nil {
+		t.Error("solo valen las duraciones que se ofrecen")
+	}
+	if err := e.svc.BlockInOrgFor(e.ctx, e.ana, e.org, e.beto, "spam", 7); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Gate(e.ctx, e.proj, e.beto, community.ActComment); err == nil || !strings.Contains(err.Error(), "hasta el ") {
+		t.Fatalf("frena y dice hasta cuándo: %v", err)
+	}
+	if lifted, err := e.svc.LiftExpiredOrgBlocks(e.ctx); err != nil || len(lifted) != 0 {
+		t.Fatalf("lo que no venció se queda: %v %v", lifted, err)
+	}
+	if _, err := e.pool.Exec(e.ctx, `UPDATE org_blocks SET expires_at = now() - interval '1 minute'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Gate(e.ctx, e.proj, e.beto, community.ActComment); err != nil {
+		t.Fatalf("vencido ya no frena: %v", err)
+	}
+	lifted, err := e.svc.LiftExpiredOrgBlocks(e.ctx)
+	if err != nil || len(lifted) != 1 || lifted[0].UserID != e.beto.ID {
+		t.Fatalf("al vencer se quita: %v %v", lifted, err)
+	}
+}

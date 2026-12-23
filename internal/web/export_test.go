@@ -21,6 +21,8 @@ import (
 	"jighub/internal/sites"
 	"jighub/internal/social"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // ShortenUploadsForTest acorta lo que se espera a quien sube y fija cuántas subidas de adjuntos admiten una dirección y una
@@ -93,7 +95,7 @@ func (s *Server) APIRoutesForTest() []string { return s.api.Routes() }
 func (s *Server) AttachingForTest() int {
 	s.attaching.mu.Lock()
 	defer s.attaching.mu.Unlock()
-	return s.attaching.all
+	return s.attaching.All
 }
 
 // SetBillingProviderForTest pone un proveedor de pagos; en el servidor solo existe `sim`, que no cobra.
@@ -106,9 +108,9 @@ func (s *Server) SetSocialForTest(p ...social.Provider) { s.social = social.NewR
 
 // OpenAccountClosingForTest enciende el borrado de cuentas; devuelve cómo dejarlo.
 func OpenAccountClosingForTest() (restore func()) {
-	old := closingOpen
-	closingOpen = true
-	return func() { closingOpen = old }
+	old := vbase.ClosingOpen
+	vbase.ClosingOpen = true
+	return func() { vbase.ClosingOpen = old }
 }
 
 // SetSitemapMax baja el tope de direcciones por archivo del mapa del sitio para probar la paginación; devuelve cómo dejarlo.
@@ -149,7 +151,7 @@ func (s *Server) TakeCopySlot(by uuid.UUID) func() {
 }
 
 // VeMaquinaForTest es la regla de quién ve desde cuándo no se conecta la máquina que prueba un land.
-func (s *Server) VeMaquinaForTest(ctx context.Context, ref ProjectRef, u *store.User, l issues.LandLink, puedeAqui bool) bool {
+func (s *Server) VeMaquinaForTest(ctx context.Context, ref vbase.ProjectRef, u *store.User, l issues.LandLink, puedeAqui bool) bool {
 	return s.veMaquina(ctx, ref, u, l, puedeAqui)
 }
 
@@ -170,7 +172,7 @@ func (s *Server) ImportCheck(user, project uuid.UUID) func(context.Context) erro
 }
 
 // BlockSpan es el tramo de un bloque de la autoría.
-var BlockSpan = blockSpan
+var BlockSpan = vcodigo.BlockSpanV
 
 // SetVisibilityWithToken cambia la visibilidad como lo haría la API con ese token de aplicación.
 func (s *Server) SetVisibilityWithToken(ctx context.Context, raw string, p store.Project, visibility string) error {
@@ -205,4 +207,4 @@ func (s *Server) RenameWithToken(ctx context.Context, raw string, p store.Projec
 var AnalysisPickFor = analysisPick
 
 // AnalysisIssueHref es la dirección de «Abrir un issue» de un resultado.
-var AnalysisIssueHref = analysisIssueHref
+var AnalysisIssueHref = vcodigo.AnalysisIssueHrefV

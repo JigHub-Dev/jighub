@@ -11,12 +11,12 @@ import (
 // Rutas de página completa que un usuario con sesión puede abrir en el entorno de prueba (proyecto equipo/jig con 3 cambios,
 // un issue, una discusión y una propuesta sembrados por siembraA11y). Cada una pasa por checkA11y.
 var paginasA11y = []string{
-	"/proyectos", "/", "/colecciones", "/para-empezar", "/buscar?q=jig", "/para-mirar", "/avisos", "/u/ana", "/equipo",
+	"/proyectos", "/", "/colecciones", "/para-empezar", "/para-empezar/proyectos", "/enviado", "/buscar?q=jig", "/para-mirar", "/avisos", "/u/ana", "/equipo",
 	"/ajustes/perfil", "/ajustes/seguridad", "/ajustes/registro", "/ajustes/tokens", "/ajustes/agentes", "/ajustes/conectar", "/ajustes/avisos", "/ajustes/bloqueados", "/ajustes/datos", "/ajustes/borrar",
 	"/orgs", "/orgs/equipo/proyectos", "/orgs/equipo/miembros", "/orgs/equipo/equipos", "/orgs/equipo/agentes", "/orgs/equipo/auditoria", "/orgs/equipo/seguridad/scim", "/orgs/equipo/reglas", "/orgs/equipo/proyectos-nuevos", "/orgs/equipo/redes", "/orgs/equipo/referencias", "/orgs/equipo/roles",
 	"/u/ana/reportar", "/u/ana/listas",
-	"/equipo/jig/", "/equipo/jig/arbol/", "/equipo/jig/arbol/src", "/equipo/jig/archivo/README.md", "/equipo/jig/historia", "/equipo/jig/debajo?desde=1", "/equipo/jig/borrados", "/equipo/jig/peso", "/equipo/jig/mas-cambiados", "/equipo/jig/buscar?q=hola",
-	"/equipo/jig/editar/README.md", "/equipo/jig/crear/", "/equipo/jig/eliminar/README.md", "/equipo/jig/mover/README.md", "/equipo/jig/nueva-carpeta/", "/equipo/jig/subir/", "/equipo/jig/varios",
+	"/equipo/jig/", "/equipo/jig/arbol/", "/equipo/jig/arbol/src", "/equipo/jig/archivo/README.md", "/equipo/jig/historia", "/equipo/jig/debajo?desde=1", "/equipo/jig/borrados", "/equipo/jig/peso", "/equipo/jig/mas-cambiados", "/equipo/jig/buscar?modo=cambios&q=hola",
+	"/equipo/jig/editar/README.md", "/equipo/jig/crear/", "/equipo/jig/eliminar/README.md", "/equipo/jig/mover/README.md", "/equipo/jig/nueva-carpeta/", "/equipo/jig/subir/", "/equipo/jig/varios", "/equipo/jig/parche",
 	"/equipo/jig/comparar/1..3", "/equipo/jig/tronco", "/equipo/jig/troncos",
 	"/equipo/jig/cambio/2", "/equipo/jig/cambio/2/archivos", "/equipo/jig/cambio/2/revision",
 	"/equipo/jig/issues", "/equipo/jig/issues/nuevo", "/equipo/jig/issues/plan", "/equipo/jig/issues/tablero", "/equipo/jig/issues/1", "/equipo/jig/hitos", "/equipo/jig/filtros", "/equipo/jig/etiquetas",

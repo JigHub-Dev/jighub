@@ -21,6 +21,8 @@ import (
 	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Entornos y despliegues (docs/diseno/despliegues.md): /{org}/{proj}/entornos y sus ajustes. Las reglas están en
@@ -34,15 +36,15 @@ func init() {
 		g.HandleFunc("GET /orgs/{org}/entornos", s.acct(s.orgEnvironments)) // despliegues_org.go
 		s.routesDeployments(p)
 	})
-	auditLabels[audit.EnvironmentSaved] = "Guardó un entorno de despliegue"
-	auditLabels[audit.EnvironmentRemoved] = "Quitó un entorno de despliegue"
-	auditLabels[audit.DeploymentApproved] = "Dio el visto bueno a un despliegue"
-	auditLabels[audit.DeploymentRejected] = "Rechazó un despliegue"
-	auditLabels[audit.DeploymentRequested] = "Pidió o apuntó un despliegue"
-	auditLabels[audit.DeploymentStatus] = "Cambió el estado de un despliegue"
-	auditLabels[audit.DeploymentWaitSkipped] = "Saltó la espera de un despliegue"
-	auditLabels[audit.EnvironmentLocked] = "Bloqueó un entorno de despliegue"
-	auditLabels[audit.EnvironmentUnlocked] = "Desbloqueó un entorno de despliegue"
+	vbase.AuditLabels[audit.EnvironmentSaved] = "Guardó un entorno de despliegue"
+	vbase.AuditLabels[audit.EnvironmentRemoved] = "Quitó un entorno de despliegue"
+	vbase.AuditLabels[audit.DeploymentApproved] = "Dio el visto bueno a un despliegue"
+	vbase.AuditLabels[audit.DeploymentRejected] = "Rechazó un despliegue"
+	vbase.AuditLabels[audit.DeploymentRequested] = "Pidió o apuntó un despliegue"
+	vbase.AuditLabels[audit.DeploymentStatus] = "Cambió el estado de un despliegue"
+	vbase.AuditLabels[audit.DeploymentWaitSkipped] = "Saltó la espera de un despliegue"
+	vbase.AuditLabels[audit.EnvironmentLocked] = "Bloqueó un entorno de despliegue"
+	vbase.AuditLabels[audit.EnvironmentUnlocked] = "Desbloqueó un entorno de despliegue"
 }
 
 // wireDeployments crea el servicio y lo engancha a los webhooks, los avisos y la API.
@@ -268,78 +270,12 @@ func (s *Server) deploymentNotice(ctx context.Context, p store.Project, d deploy
 
 // ---------- lo que se pinta ----------
 
-// DeployRow es un despliegue abierto con lo que puede hacer con él quien mira.
-type DeployRow struct {
-	Retreat *deployments.Retreat // lo que retiraría, si es anterior a lo puesto
-	D       deployments.Deployment
-	Approve bool // puede dar o negar el visto bueno
-	Run     bool // puede decir que empezó o cómo terminó
-	Cancel  bool
-	Hold    *deployments.Hold // por qué todavía no puede empezar
-	Skip    bool              // puede saltar la espera
-	// NoApprover: por qué no queda nadie que pueda dar el visto bueno; vacío si queda.
-	NoApprover string
-}
-
-// EnvCard es un entorno con lo que tiene y lo que quien mira puede hacer en él.
-type EnvCard struct {
-	S      deployments.EnvStatus
-	Can    bool // puede desplegar aquí
-	Unlock bool // puede quitar el bloqueo
-	Open   []DeployRow
-}
-
-// DeployHistory es una página del historial.
-type DeployHistory struct {
-	Rows  []deployments.Deployment
-	Next  string // identificador para ?antes=; vacío si no hay más
-	Later bool   // se está viendo una página que no es la primera
-	Path  string // página que pagina
-}
-
-// EnvOverviewVM es /entornos.
-type EnvOverviewVM struct {
-	Page
-	Base      string
-	Member    bool
-	OrgHref   string // la vista de toda la organización, para quien es de ella
-	Configure bool
-	Guarded   bool // hay entornos con condiciones
-	Tip       uint64
-	Envs      []EnvCard
-	History   DeployHistory
-}
-
-// EnvPageVM es la página de un entorno.
-type EnvPageVM struct {
-	Page
-	Base          string
-	Tip           uint64
-	E             EnvCard
-	Missing       []deployments.Change // lo que falta hasta la punta
-	MissingTotal  int64
-	FromPrev      []deployments.Change // lo que el anterior tiene y este no
-	FromPrevTotal int64
-	History       DeployHistory
-	// Lo escrito en «Apuntar un despliegue».
-	FormTx string
-	Green  uint64 // último @N verificado; 0 si no hay o no se sabe
-	Stats  deployments.Stats
-	Badge  string // markdown de la insignia; vacío si el entorno no la publica
-}
-
-// EnvSettingsVM son los ajustes de entornos.
-type EnvSettingsVM struct {
-	ProjectSettingsVM
-	Envs []deployments.Environment
-}
-
 func (s *Server) depWho(r *http.Request, u *store.User) deployments.Who {
 	return deployments.Who{Actor: actorOf(u), IP: clientIP(r)}
 }
 
 // depTip es la punta del tronco con el índice al día; si jig no responde, hasta donde llegó el índice.
-func (s *Server) depTip(ctx context.Context, p store.Project, pg Page) uint64 {
+func (s *Server) depTip(ctx context.Context, p store.Project, pg vbase.Page) uint64 {
 	if pg.Status != nil {
 		s.refreshInline(ctx, p, pg.Status.Tip)
 		return pg.Status.Tip
@@ -351,19 +287,19 @@ func (s *Server) depTip(ctx context.Context, p store.Project, pg Page) uint64 {
 	return uint64(state.IndexedTip)
 }
 
-func (s *Server) envCards(ctx context.Context, p store.Project, who deployments.Who, list []deployments.EnvStatus) []EnvCard {
+func (s *Server) envCards(ctx context.Context, p store.Project, who deployments.Who, list []deployments.EnvStatus) []vcodigo.EnvCard {
 	envs := make([]deployments.Environment, len(list))
 	for i, st := range list {
 		envs[i] = st.Environment
 	}
 	can := s.deploys.Deploys(ctx, p, envs, who)
 	configure := s.deploys.CanConfigure(ctx, who.Actor, p)
-	out := make([]EnvCard, 0, len(list))
+	out := make([]vcodigo.EnvCard, 0, len(list))
 	for _, st := range list {
-		c := EnvCard{S: st, Can: can[st.Name]}
+		c := vcodigo.EnvCard{S: st, Can: can[st.Name]}
 		c.Unlock = st.Locked() && s.deploys.MayUnlock(ctx, p, who, st.Environment)
 		for _, d := range st.Open {
-			row := DeployRow{D: d, Cancel: !p.ArchivedAt.Valid && (c.Can || configure)}
+			row := vcodigo.DeployRow{D: d, Cancel: !p.ArchivedAt.Valid && (c.Can || configure)}
 			if d.State == deployments.StateRequested {
 				row.Approve = s.deploys.MayApprove(ctx, p, who, d) == nil
 				var err error
@@ -397,8 +333,8 @@ func (s *Server) envCards(ctx context.Context, p store.Project, who deployments.
 	return out
 }
 
-func (s *Server) depHistory(ctx context.Context, r *http.Request, p store.Project, env *uuid.UUID, path string) (DeployHistory, error) {
-	h := DeployHistory{Path: path}
+func (s *Server) depHistory(ctx context.Context, r *http.Request, p store.Project, env *uuid.UUID, path string) (vcodigo.DeployHistory, error) {
+	h := vcodigo.DeployHistory{Path: path}
 	var before *uuid.UUID
 	if raw := r.URL.Query().Get("antes"); raw != "" {
 		if id, err := uuid.Parse(raw); err == nil {
@@ -429,18 +365,18 @@ func (s *Server) depBroken(w http.ResponseWriter, r *http.Request, err error) {
 	s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los despliegues", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
 }
 
-func (s *Server) envOverview(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) envOverview(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, p := r.Context(), ref.Project
-	pg, err := s.dbPage(ctx, ref, u, "entornos", "Entornos", Crumb{Label: "Entornos"})
+	pg, err := s.dbPage(ctx, ref, u, "entornos", "Entornos", vbase.Crumb{Label: "Entornos"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	pg.FlashKind, pg.Flash = s.avisoTake(w, r)
 	who := s.depWho(r, u)
-	vm := EnvOverviewVM{Page: pg, Base: ref.Base(), Member: s.deploys.CanView(ctx, who.Actor, p)}
+	vm := vcodigo.EnvOverviewVM{Page: pg, Base: ref.Base(), Member: s.deploys.CanView(ctx, who.Actor, p)}
 	if !vm.Member {
-		s.render(w, r, http.StatusOK, envOverviewView(vm))
+		s.render(w, r, http.StatusOK, vcodigo.EnvOverviewView(vm))
 		return
 	}
 	if s.authz.Can(ctx, who.Actor, authz.OrgRead, authz.OrgRes(p.OrgID)) {
@@ -460,10 +396,10 @@ func (s *Server) envOverview(w http.ResponseWriter, r *http.Request, ref Project
 		s.depBroken(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, envOverviewView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.EnvOverviewView(vm))
 }
 
-func (s *Server) envPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) envPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, p := r.Context(), ref.Project
 	who := s.depWho(r, u)
 	name := r.PathValue("name")
@@ -471,13 +407,13 @@ func (s *Server) envPage(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "entornos", name, Crumb{Label: "Entornos", Href: ref.Base() + "/entornos"}, Crumb{Label: name})
+	pg, err := s.dbPage(ctx, ref, u, "entornos", name, vbase.Crumb{Label: "Entornos", Href: ref.Base() + "/entornos"}, vbase.Crumb{Label: name})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	pg.FlashKind, pg.Flash = s.avisoTake(w, r)
-	vm := EnvPageVM{Page: pg, Base: ref.Base()}
+	vm := vcodigo.EnvPageVM{Page: pg, Base: ref.Base()}
 	vm.Tip = s.depTip(ctx, p, vm.Page)
 	list, err := s.deploys.Overview(ctx, p, vm.Tip)
 	if err != nil {
@@ -527,11 +463,11 @@ func (s *Server) envPage(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 	case vm.Tip > 0 && !vm.E.S.VerifiedOnly:
 		vm.FormTx = strconv.FormatUint(vm.Tip, 10)
 	}
-	s.render(w, r, http.StatusOK, envPageView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.EnvPageView(vm))
 }
 
 // envDecisionsCSV descarga el historial de decisiones sobre despliegues.
-func (s *Server) envDecisionsCSV(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) envDecisionsCSV(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, p := r.Context(), ref.Project
 	if !s.deploys.CanView(ctx, s.depWho(r, u).Actor, p) {
 		s.notFound(w, r)
@@ -550,17 +486,8 @@ func (s *Server) envDecisionsCSV(w http.ResponseWriter, r *http.Request, ref Pro
 
 // ---------- a la vista fuera de Entornos ----------
 
-// HomeEnv es un entorno en «Acerca de» de la portada.
-type HomeEnv struct {
-	Name   string
-	Tx     uint64 // 0: todavía sin ningún despliegue correcto
-	At     time.Time
-	Behind int64
-	Failed bool // el último intento falló
-}
-
 // homeEnvs son los entornos para la portada; nil para quien no ve los despliegues. Un fallo aquí no tumba la portada.
-func (s *Server) homeEnvs(ctx context.Context, ref ProjectRef, u *store.User, st Status) []HomeEnv {
+func (s *Server) homeEnvs(ctx context.Context, ref vbase.ProjectRef, u *store.User, st vbase.Status) []vbase.HomeEnv {
 	if s.deploys == nil || u == nil || !s.deploys.CanView(ctx, actorOf(u), ref.Project) {
 		return nil
 	}
@@ -569,9 +496,9 @@ func (s *Server) homeEnvs(ctx context.Context, ref ProjectRef, u *store.User, st
 		slog.WarnContext(ctx, "despliegues: no se pudo leer para la portada", "error", err)
 		return nil
 	}
-	out := make([]HomeEnv, 0, len(list))
+	out := make([]vbase.HomeEnv, 0, len(list))
 	for _, e := range list {
-		h := HomeEnv{Name: e.Name, Behind: e.Behind, Failed: e.Failed != nil}
+		h := vbase.HomeEnv{Name: e.Name, Behind: e.Behind, Failed: e.Failed != nil}
 		if e.Current != nil {
 			h.Tx, h.At = e.Current.Tx, e.Current.FinishedAt
 		}
@@ -581,7 +508,7 @@ func (s *Server) homeEnvs(ctx context.Context, ref ProjectRef, u *store.User, st
 }
 
 // envChips pone junto a su @N, en el Tronco, los entornos que están exactamente ahí. Solo para quien ve los despliegues.
-func (s *Server) envChips(ctx context.Context, ref ProjectRef, u *store.User, marks map[uint64][]ui.MarkerChip) {
+func (s *Server) envChips(ctx context.Context, ref vbase.ProjectRef, u *store.User, marks map[uint64][]ui.MarkerChip) {
 	if s.deploys == nil || u == nil || !s.deploys.CanView(ctx, actorOf(u), ref.Project) {
 		return
 	}
@@ -616,7 +543,7 @@ func (s *Server) depDone(w http.ResponseWriter, r *http.Request, to string, err 
 }
 
 // envBack es la página desde la que se envió el formulario, si es de los entornos de este proyecto.
-func envBack(r *http.Request, ref ProjectRef) string {
+func envBack(r *http.Request, ref vbase.ProjectRef) string {
 	all := ref.Base() + "/entornos"
 	if v := r.FormValue("volver"); v == all || strings.HasPrefix(v, all+"/") && !strings.ContainsAny(v, "\r\n?#\\") {
 		return v
@@ -624,7 +551,7 @@ func envBack(r *http.Request, ref ProjectRef) string {
 	return all
 }
 
-func (s *Server) envDeploy(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) envDeploy(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	to := ref.Base() + "/entornos/" + r.PathValue("name")
 	raw := strings.TrimSpace(r.FormValue("cambio"))
@@ -667,7 +594,7 @@ func (s *Server) envDeploy(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	s.depDone(w, r, to, err, msg)
 }
 
-func (s *Server) envRollback(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) envRollback(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	d, err := s.deploys.Rollback(r.Context(), ref.Project, s.depWho(r, &u), r.PathValue("name"))
 	msg := "Pedida la vuelta a @" + strconv.FormatUint(d.Tx, 10) + ". La aplica el guion de despliegue."
 	if d.State == deployments.StateRequested {
@@ -686,7 +613,7 @@ func (s *Server) deploymentID(w http.ResponseWriter, r *http.Request) (uuid.UUID
 	return id, true
 }
 
-func (s *Server) deploymentState(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) deploymentState(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	id, ok := s.deploymentID(w, r)
 	if !ok {
 		return
@@ -696,7 +623,7 @@ func (s *Server) deploymentState(w http.ResponseWriter, r *http.Request, ref Pro
 	s.depDone(w, r, envBack(r, ref), err, "Despliegue marcado como "+strings.ReplaceAll(to, "_", " ")+".")
 }
 
-func (s *Server) deploymentCancel(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) deploymentCancel(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	id, ok := s.deploymentID(w, r)
 	if !ok {
 		return
@@ -705,7 +632,7 @@ func (s *Server) deploymentCancel(w http.ResponseWriter, r *http.Request, ref Pr
 	s.depDone(w, r, envBack(r, ref), err, "Despliegue cancelado.")
 }
 
-func (s *Server) deploymentDecide(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) deploymentDecide(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	id, ok := s.deploymentID(w, r)
 	if !ok {
 		return
@@ -731,7 +658,7 @@ func (s *Server) deploymentDecide(w http.ResponseWriter, r *http.Request, ref Pr
 	s.depDone(w, r, envBack(r, ref), err, msg)
 }
 
-func (s *Server) deploymentSkip(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) deploymentSkip(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	id, ok := s.deploymentID(w, r)
 	if !ok {
 		return
@@ -742,7 +669,7 @@ func (s *Server) deploymentSkip(w http.ResponseWriter, r *http.Request, ref Proj
 
 // ---------- ajustes ----------
 
-func (s *Server) envSettings(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) envSettings(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	base, _, ok := s.settingsBase(w, r, ref, u, "entornos", "Entornos")
 	if !ok {
 		return
@@ -752,10 +679,10 @@ func (s *Server) envSettings(w http.ResponseWriter, r *http.Request, ref Project
 		s.depBroken(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, envSettingsView(EnvSettingsVM{ProjectSettingsVM: base, Envs: envs}))
+	s.render(w, r, http.StatusOK, vcodigo.EnvSettingsView(vcodigo.EnvSettingsVM{ProjectSettingsVM: base, Envs: envs}))
 }
 
-func (s *Server) envSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) envSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	to := ref.Base() + "/ajustes/entornos"
 	position := 0
 	if raw := strings.TrimSpace(r.FormValue("orden")); raw != "" {
@@ -814,7 +741,7 @@ func (s *Server) envSave(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 	s.depDone(w, r, to, err, msg)
 }
 
-func (s *Server) envRemove(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) envRemove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	name := r.PathValue("name")
 	err := s.deploys.RemoveEnvironment(r.Context(), ref.Project, s.depWho(r, &u), name)
 	s.depDone(w, r, ref.Base()+"/ajustes/entornos", err, "Entorno "+name+" quitado. Su historial se conserva.")

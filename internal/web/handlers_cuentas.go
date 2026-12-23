@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"jighub/internal/accounts"
@@ -16,6 +15,7 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/tope"
 	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Aviso de una sola vez tras un formulario: viaja en una cookie corta (kind|texto en base64) y se borra al leerlo.
@@ -65,8 +65,8 @@ func (s *Server) acct(h acctFn) http.HandlerFunc {
 }
 
 // pageFor arma el Page de una pantalla de cuenta y recoge el aviso pendiente.
-func (s *Server) pageFor(w http.ResponseWriter, r *http.Request, u store.User, title, active string, crumbs ...Crumb) Page {
-	pg := Page{Title: title, User: &u, Active: active, Crumbs: crumbs}
+func (s *Server) pageFor(w http.ResponseWriter, r *http.Request, u store.User, title, active string, crumbs ...vbase.Crumb) vbase.Page {
+	pg := vbase.Page{Title: title, User: &u, Active: active, Crumbs: crumbs}
 	pg.FlashKind, pg.Flash = s.avisoTake(w, r)
 	return pg
 }
@@ -85,7 +85,7 @@ func (s *Server) finish(w http.ResponseWriter, r *http.Request, to string, err e
 		link := "/orgs"
 		var ae *accounts.Error
 		if errors.As(err, &ae) && ae.Quota != nil && ae.Quota.Installation { // sin enlace: en su cuenta no hay nada que arreglar
-			s.avisoSet(w, "aviso", capitalize(err.Error()))
+			s.avisoSet(w, "aviso", vbase.Capitalize(err.Error()))
 			break
 		}
 		if errors.As(err, &ae) && ae.Quota != nil && ae.Quota.OrgSlug != "" {
@@ -98,7 +98,7 @@ func (s *Server) finish(w http.ResponseWriter, r *http.Request, to string, err e
 		if conservado(r) {
 			entered(w, "no")
 		}
-		s.fail(w, r, http.StatusTooManyRequests, "Llegaste a un límite", capitalize(err.Error()))
+		s.fail(w, r, http.StatusTooManyRequests, "Llegaste a un límite", vbase.Capitalize(err.Error()))
 		return
 	case isUserFacing(err):
 		s.avisoSet(w, "peligro", err.Error())
@@ -145,8 +145,6 @@ func (s *Server) formOrFail(w http.ResponseWriter, r *http.Request) bool {
 	}
 	return true
 }
-
-func escape(s string) string { return url.PathEscape(s) }
 
 // cuentasRoutes son las rutas que añaden otros archivos del área de identidad, empresa y nube: cada uno registra la suya con
 // init() (cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) { ... })) y así no se toca esta lista.
@@ -212,6 +210,7 @@ func (s *Server) registerCuentas(g, p *http.ServeMux) {
 	g.HandleFunc("POST /orgs/{org}/miembros", s.acct(s.orgMemberAdd))
 	g.HandleFunc("POST /orgs/{org}/miembros/{uid}/rol", s.acct(s.orgMemberRole))
 	g.HandleFunc("POST /orgs/{org}/miembros/{uid}/quitar", s.acct(s.orgMemberRemove))
+	g.HandleFunc("POST /orgs/{org}/miembros/{uid}/externo", s.acct(s.orgMemberToOutside))
 	g.HandleFunc("POST /orgs/{org}/miembros/{uid}/vetar", s.acct(s.orgMemberVeto))
 	g.HandleFunc("POST /orgs/{org}/invitaciones", s.acct(s.orgInviteCreate))
 	g.HandleFunc("POST /orgs/{org}/invitaciones/{id}/revocar", s.acct(s.orgInviteRevoke))
@@ -220,6 +219,7 @@ func (s *Server) registerCuentas(g, p *http.ServeMux) {
 	g.HandleFunc("GET /orgs/{org}/equipos/{team}", s.acct(s.orgTeam))
 	g.HandleFunc("POST /orgs/{org}/equipos/{team}/miembros", s.acct(s.orgTeamMemberAdd))
 	g.HandleFunc("POST /orgs/{org}/equipos/{team}/miembros/{uid}/quitar", s.acct(s.orgTeamMemberRemove))
+	g.HandleFunc("POST /orgs/{org}/equipos/{team}/salir", s.acct(s.orgTeamLeave))
 	g.HandleFunc("POST /orgs/{org}/equipos/{team}/miembros/{uid}/vetar", s.acct(s.orgTeamMemberVeto))
 	g.HandleFunc("POST /orgs/{org}/equipos/{team}/miembros/{uid}/mantenedor", s.acct(s.orgTeamMaintainer))
 	g.HandleFunc("POST /orgs/{org}/equipos/{team}/peticiones", s.acct(s.orgTeamAsk))

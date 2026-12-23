@@ -1,0 +1,39 @@
+package vbase
+
+import "jighub/internal/web/ui"
+
+// homeView es Inicio: la fila del proyecto, el README sin caja y «Acerca de».
+templ HomeView(vm HomeVM) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-inicio">
+			@ProjectHead(vm)
+			<div class="portada-cols">
+				<div class={ "portada-grid", templ.KV("con-acerca", vm.Acerca != nil) }>
+					<div class="portada-main">
+						@HomeTalkView(vm.Talk)
+						<p class="portada-archivos"><a href={ templ.SafeURL(vm.Proj.Base() + "/arbol/") }>Ver los archivos del proyecto</a></p>
+						@homeReadmeView(vm)
+					</div>
+					if vm.Acerca != nil {
+						@AcercaPanel(*vm.Acerca) {
+							<div class="acerca-b acerca-estado">
+								@CodeStatus(vm.Health)
+							</div>
+							@AcercaExtra(vm.Social, vm.Home)
+						}
+					}
+				</div>
+			</div>
+		</div>
+	}
+}
+
+templ homeReadmeView(vm HomeVM) {
+	<article class="inicio-readme" aria-label="README">
+		if vm.Readme != "" {
+			@ui.Readme(vm.Readme)
+		} else {
+			<p>No se pudo mostrar el README aquí. <a href={ templ.SafeURL(vm.ReadmeHref) }>Abrir el archivo</a></p>
+		}
+	</article>
+}

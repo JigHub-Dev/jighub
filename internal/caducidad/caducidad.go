@@ -200,7 +200,12 @@ func text(c credential) (title, body, href string) {
 		if c.next != "" {
 			after = "A esa hora queda el rol de " + authz.Role(c.next).Label() + ", que ya estaba."
 		}
-		soon = after + " Si hace falta más tiempo, pide a quien administra el proyecto que cambie la fecha."
+		if c.agent == "" {
+			href += "/pedir-acceso"
+			soon = after + " Si hace falta más tiempo, pide desde ahí que te lo renueven."
+		} else {
+			soon = after + " Si hace falta más tiempo, pide a quien administra el proyecto que cambie la fecha."
+		}
 	case "scim":
 		what = "El token SCIM «" + c.name + "» de " + c.org
 		href = "/orgs/" + c.org + "/seguridad/scim"

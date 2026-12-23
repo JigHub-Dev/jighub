@@ -25,7 +25,7 @@ func (LoadIssuesArgs) Kind() string { return "load_issue_file" }
 // InsertOpts: cola de las exportaciones, 3 intentos y uno solo vivo por archivo y fase.
 func (LoadIssuesArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
-		Queue: QueueExport, MaxAttempts: 3,
+		Queue: QueueCommon, MaxAttempts: 3,
 		UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
 			rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateRetryable, rivertype.JobStateScheduled}},
 	}
@@ -38,7 +38,7 @@ type SweepLoadsArgs struct{}
 func (SweepLoadsArgs) Kind() string { return "sweep_issue_loads" }
 
 // InsertOpts implementa river.JobArgsWithInsertOpts.
-func (SweepLoadsArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueExport) }
+func (SweepLoadsArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCommon) }
 
 // IssueLoader comprueba, mete y barre los archivos (lo cumple issueload.Service).
 type IssueLoader interface {
@@ -50,16 +50,16 @@ type IssueLoader interface {
 type loadIssuesWorker struct {
 	river.WorkerDefaults[LoadIssuesArgs]
 	l     IssueLoader
-	turns *orgTurns
+	largo *turnoLargo
 }
 
 // Timeout da margen a un archivo grande.
 func (*loadIssuesWorker) Timeout(*river.Job[LoadIssuesArgs]) time.Duration { return exportTimeout }
 
 func (w *loadIssuesWorker) Work(ctx context.Context, job *river.Job[LoadIssuesArgs]) error {
-	release, ok := w.turns.take(ctx)
+	release, ok := w.largo.take()
 	if !ok {
-		return river.JobSnooze(orgWait)
+		return river.JobSnooze(turnoEspera)
 	}
 	defer release()
 	err := w.l.Run(ctx, job.Args.ImportID)
@@ -79,8 +79,8 @@ func (w *sweepLoadsWorker) Work(ctx context.Context, _ *river.Job[SweepLoadsArgs
 	return w.l.Sweep(ctx)
 }
 
-func registerLoads(workers *river.Workers, l IssueLoader, turns *orgTurns) *river.PeriodicJob {
-	river.AddWorker(workers, &loadIssuesWorker{l: l, turns: turns})
+func registerLoads(workers *river.Workers, l IssueLoader, largo *turnoLargo) *river.PeriodicJob {
+	river.AddWorker(workers, &loadIssuesWorker{l: l, largo: largo})
 	river.AddWorker(workers, &sweepLoadsWorker{l: l})
 	return river.NewPeriodicJob(river.PeriodicInterval(exportSweep),
 		func() (river.JobArgs, *river.InsertOpts) { return SweepLoadsArgs{}, nil },

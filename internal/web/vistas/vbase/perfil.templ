@@ -1,0 +1,70 @@
+package vbase
+
+import (
+	"jighub/internal/accounts"
+	"jighub/internal/web/ui"
+)
+
+// profileTabs son las pestañas de un perfil. Seguidores y siguiendo se abren desde la columna de identidad.
+func ProfileTabs(vm PublicProfileVM) []ui.TabItem {
+	base := "/u/" + vm.Who.Handle
+	return []ui.TabItem{
+		{Key: "resumen", Label: "Resumen", Href: TabHref(base, "resumen")},
+		{Key: "proyectos", Label: "Proyectos", Href: TabHref(base, "proyectos"), Count: cifra(len(vm.ProjectCards))},
+		{Key: "destacados", Label: "Destacados", Href: TabHref(base, "destacados"), Count: cifra(vm.StarsCount)},
+	}
+}
+
+templ ProfileActions(vm PublicProfileVM) {
+	if vm.FollowsMe {
+		<p class="mut">Te sigue</p>
+	}
+	if vm.EditHref != "" || vm.CanFollow || vm.Sponsor != nil {
+		<div class="perfil-acciones">
+			if vm.EditHref != "" {
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Editar perfil", Href: vm.EditHref, Icon: "pencil"})
+			}
+			if vm.Self && !vm.IsAgent {
+				@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Diseñar", Href: "/ajustes/perfil/diseno", Icon: "pencil"})
+			}
+			if vm.CanFollow {
+				<form method="post" action={ templ.SafeURL("/u/" + vm.Who.Handle + "/seguir") }>
+					if vm.Follows {
+						<input type="hidden" name="accion" value="quitar"/>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Siguiendo", Icon: "check", Type: "submit", Attrs: templ.Attributes{"aria-label": "Siguiendo, dejar de seguir"}})
+					} else {
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Seguir", Icon: "plus", Type: "submit"})
+					}
+				</form>
+			}
+			if vm.Sponsor != nil {
+				@sponsorButton(vm.Sponsor.Href, vm.Sponsor.Label)
+			}
+			if vm.CanBlock {
+				<details class="menu-mas">
+					<summary class="btn btn-fantasma" aria-label="Más acciones">
+						@ui.Icon("ellipsis")
+					</summary>
+					<div class="menu-mas-cuerpo">
+						<a href={ templ.SafeURL("/u/" + vm.Who.Handle + "/reportar") }>Reportar esta cuenta</a>
+						<form method="post" action={ templ.SafeURL("/u/" + vm.Who.Handle + "/bloquear") }>
+							if vm.BlockedByMe {
+								<input type="hidden" name="accion" value="quitar"/>
+								<button type="submit" class="btn-texto">Desbloquear</button>
+							} else {
+								<button type="submit" class="btn-texto btn-texto-peligro">Bloquear</button>
+							}
+						</form>
+					</div>
+				</details>
+			}
+		</div>
+	}
+}
+
+// nameMark señala un nombre visible que puede pasar por otro (D56): no se cambia, se avisa.
+templ NameMark(name string) {
+	if why := accounts.Dubious(name); why != "" {
+		<small class="mut">Ojo: este nombre { why }.</small>
+	}
+}

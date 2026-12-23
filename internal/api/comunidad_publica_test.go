@@ -24,6 +24,11 @@ func TestAPIDestacarYObservar(t *testing.T) {
 	if code, _, arr, _ := f.get("/api/v1/user/stars", ana); code != 200 || len(arr) != 1 {
 		t.Fatalf("lista de destacados: %d %v", code, arr)
 	}
+	for q, want := range map[string]int{"ABIER": 1, "acme/abi": 1, "nada-parecido": 0, "%25": 0} {
+		if code, _, arr, _ := f.get("/api/v1/user/stars?q="+q, ana); code != 200 || len(arr) != want {
+			t.Fatalf("buscar %q entre los destacados: %d %v", q, code, arr)
+		}
+	}
 	if code, obj, _ := f.send("PUT", "/api/v1/projects/acme/cerrado/star", sinPermiso, ""); code != 404 {
 		t.Fatalf("lo que no se puede leer no existe: %d %v", code, obj)
 	}
@@ -107,6 +112,28 @@ func TestAPISeguirPerfilesExplorarYTemas(t *testing.T) {
 	for _, path := range []string{"/api/v1/explore", "/api/v1/explore?orden=nuevos&lenguaje=Go&verde=1", "/api/v1/explore?orden=semana", "/api/v1/topics"} {
 		if code, obj, _, _ := f.get(path, ""); code != 200 {
 			t.Fatalf("%s: %d %v", path, code, obj)
+		}
+	}
+}
+
+func TestAPIPerfilDiceSiTeSigue(t *testing.T) {
+	f := setup(t)
+	f.withCommunity()
+	ana := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.UserRead, authz.UserCommunity)
+	beto := f.token(t, f.beto, f.beto, authz.ProjectRead, authz.UserRead, authz.UserCommunity)
+	if code, obj, _, _ := f.get("/api/v1/users/beto", ana); code != 200 || obj["follows_you"] != false {
+		t.Fatalf("sin seguir: %d %v", code, obj)
+	}
+	if code, obj, _ := f.send("PUT", "/api/v1/users/ana/follow", beto, ""); code != 200 {
+		t.Fatalf("seguir: %d %v", code, obj)
+	}
+	if code, obj, _, _ := f.get("/api/v1/users/beto", ana); code != 200 || obj["follows_you"] != true || obj["following"] != false {
+		t.Fatalf("te sigue: %d %v", code, obj)
+	}
+	for who, token := range map[string]string{"en el propio perfil": beto, "sin token": ""} {
+		code, obj, _, _ := f.get("/api/v1/users/beto", token)
+		if _, has := obj["follows_you"]; has || code != 200 {
+			t.Errorf("%s no viene follows_you: %d %v", who, code, obj)
 		}
 	}
 }

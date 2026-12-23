@@ -19,16 +19,18 @@ import (
 	"jighub/internal/md"
 	"jighub/internal/packages"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
 )
 
 func init() {
 	flashTexts["paquete-retirado"] = [2]string{"ok", "Versión retirada. Su número queda gastado."}
 	flashTexts["paquete-ajustes"] = [2]string{"ok", "Ajuste guardado."}
-	auditLabels["package.published"] = "Publicó un paquete"
-	auditLabels["package.retracted"] = "Retiró una versión de un paquete"
-	auditLabels["package.restored"] = "Sacó de la papelera una versión de un paquete"
-	auditLabels["package.tagged"] = "Cambió las etiquetas de un paquete"
-	auditLabels["package.settings"] = "Cambió cuántas versiones conserva un paquete"
+	vbase.AuditLabels["package.published"] = "Publicó un paquete"
+	vbase.AuditLabels["package.retracted"] = "Retiró una versión de un paquete"
+	vbase.AuditLabels["package.restored"] = "Sacó de la papelera una versión de un paquete"
+	vbase.AuditLabels["package.tagged"] = "Cambió las etiquetas de un paquete"
+	vbase.AuditLabels["package.settings"] = "Cambió cuántas versiones conserva un paquete"
 }
 
 // wirePaquetes crea el servicio y lo conecta con la auditoría y los webhooks. Va después de wireWebhooks.
@@ -90,22 +92,9 @@ func (s *Server) registerPaquetes(g, p *http.ServeMux) {
 	s.registerRegistro(g)
 }
 
-// PkgRow es un paquete en una lista.
-type PkgRow struct {
-	Name, Format, Latest, Project, Href string
-	Downloads                           int64
-}
-
-// PkgListVM es la lista de paquetes de un proyecto.
-type PkgListVM struct {
-	Page
-	Org, Project, Registry, Generic string
-	Items                           []PkgRow
-}
-
-func (s *Server) pkgList(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) pkgList(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.dbPage(ctx, ref, u, "paquetes", "Paquetes", Crumb{Label: "Paquetes"})
+	pg, err := s.dbPage(ctx, ref, u, "paquetes", "Paquetes", vbase.Crumb{Label: "Paquetes"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -120,19 +109,17 @@ func (s *Server) pkgList(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 		return
 	}
 	base := strings.TrimRight(s.cfg.BaseURL, "/")
-	vm := PkgListVM{Page: pg, Org: ref.Org.Slug, Project: ref.Project.Slug, Registry: base + npmRegistryPath, Generic: base + genericPrefix}
+	vm := vcodigo.PkgListVM{Page: pg, Org: ref.Org.Slug, Project: ref.Project.Slug, Registry: base + npmRegistryPath, Generic: base + genericPrefix}
 	for _, x := range list {
-		vm.Items = append(vm.Items, PkgRow{Name: "@" + ref.Org.Slug + "/" + x.Name, Format: x.Format, Latest: x.Latest, Downloads: x.Downloads,
+		vm.Items = append(vm.Items, vcodigo.PkgRow{Name: "@" + ref.Org.Slug + "/" + x.Name, Format: x.Format, Latest: x.Latest, Downloads: x.Downloads,
 			Href: ref.Base() + "/paquetes/" + x.Format + "/" + url.PathEscape(x.Name)})
 	}
-	s.render(w, r, http.StatusOK, pkgListView(vm))
-}
-
-// OrgPkgVM es la lista de paquetes de una organización: solo los que quien mira puede leer.
-type OrgPkgVM struct {
-	Page
-	Org   string
-	Items []PkgRow
+	vm.OrgList = len(vm.Items) > 0
+	if !vm.OrgList {
+		role, err := s.authz.OrgRole(ctx, actorOf(u), ref.Org.ID)
+		vm.OrgList = err == nil && role != authz.RoleNone
+	}
+	s.render(w, r, http.StatusOK, vcodigo.PkgListView(vm))
 }
 
 func (s *Server) orgPackages(w http.ResponseWriter, r *http.Request) {
@@ -152,7 +139,7 @@ func (s *Server) orgPackages(w http.ResponseWriter, r *http.Request) {
 		s.pkgFail(w, r, err)
 		return
 	}
-	vm := OrgPkgVM{Org: org.Slug}
+	vm := vcodigo.OrgPkgVM{Org: org.Slug}
 	readable := map[uuid.UUID]*store.Project{}
 	for _, x := range list {
 		p, seen := readable[x.ProjectID]
@@ -172,7 +159,7 @@ func (s *Server) orgPackages(w http.ResponseWriter, r *http.Request) {
 		if p == nil {
 			continue
 		}
-		vm.Items = append(vm.Items, PkgRow{Name: "@" + org.Slug + "/" + x.Name, Format: x.Format, Latest: x.Latest, Downloads: x.Downloads, Project: p.Slug,
+		vm.Items = append(vm.Items, vcodigo.PkgRow{Name: "@" + org.Slug + "/" + x.Name, Format: x.Format, Latest: x.Latest, Downloads: x.Downloads, Project: p.Slug,
 			Href: "/" + org.Slug + "/" + p.Slug + "/paquetes/" + x.Format + "/" + url.PathEscape(x.Name)})
 	}
 	// Sin nada que enseñar, a quien no es de la organización se le responde como si no existiera.
@@ -183,21 +170,8 @@ func (s *Server) orgPackages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	vm.Page = s.liteUser(w, r, u, "orgs", "Paquetes de "+org.Name, Crumb{Label: org.Name, Href: "/orgs/" + org.Slug}, Crumb{Label: "Paquetes"})
-	s.render(w, r, http.StatusOK, orgPkgView(vm))
-}
-
-// PkgVM es la ficha de un paquete.
-type PkgVM struct {
-	Page
-	Base, Org, Full, Format, Name string
-	Versions                      []packages.Version
-	Selected                      packages.Version
-	Readme                        string // HTML saneado
-	Keep                          int
-	Downloads                     int64
-	CanRetract, CanSettings       bool
-	Setup, Install                string
+	vm.Page = s.liteUser(w, r, u, "orgs", "Paquetes de "+org.Name, vbase.Crumb{Label: org.Name, Href: "/orgs/" + org.Slug}, vbase.Crumb{Label: "Paquetes"})
+	s.render(w, r, http.StatusOK, vcodigo.OrgPkgView(vm))
 }
 
 func (s *Server) pkgFail(w http.ResponseWriter, r *http.Request, err error) {
@@ -213,7 +187,7 @@ func (s *Server) pkgFail(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // pkgOf lee el paquete de la dirección, que tiene que ser de ese proyecto.
-func (s *Server) pkgOf(w http.ResponseWriter, r *http.Request, ref ProjectRef) (packages.Package, bool) {
+func (s *Server) pkgOf(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef) (packages.Package, bool) {
 	pkg, err := s.pkgs.Get(r.Context(), ref.Org.ID, r.PathValue("format"), r.PathValue("name"))
 	if err == nil && pkg.ProjectID != ref.Project.ID {
 		err = packages.ErrNotFound
@@ -225,7 +199,7 @@ func (s *Server) pkgOf(w http.ResponseWriter, r *http.Request, ref ProjectRef) (
 	return pkg, true
 }
 
-func (s *Server) pkgPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) pkgPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	pkg, ok := s.pkgOf(w, r, ref)
 	if !ok {
@@ -237,12 +211,12 @@ func (s *Server) pkgPage(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 		return
 	}
 	full := "@" + ref.Org.Slug + "/" + pkg.Name
-	pg, err := s.dbPage(ctx, ref, u, "paquetes", full, Crumb{Label: "Paquetes", Href: ref.Base() + "/paquetes"}, Crumb{Label: pkg.Name})
+	pg, err := s.dbPage(ctx, ref, u, "paquetes", full, vbase.Crumb{Label: "Paquetes", Href: ref.Base() + "/paquetes"}, vbase.Crumb{Label: pkg.Name})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
-	vm := PkgVM{Page: pg, Base: ref.Base() + "/paquetes/" + pkg.Format + "/" + url.PathEscape(pkg.Name), Org: ref.Org.Slug, Full: full,
+	vm := vcodigo.PkgVM{Page: pg, Base: ref.Base() + "/paquetes/" + pkg.Format + "/" + url.PathEscape(pkg.Name), Org: ref.Org.Slug, Full: full,
 		Format: pkg.Format, Name: pkg.Name, Versions: vs, Keep: pkg.Keep, CanSettings: s.can(ctx, u, authz.ProjectSettings, ref)}
 	vm.CanRetract = u != nil && s.mayRetract(ctx, actorOf(u), ref.Project) == nil
 	// La que se enseña: la pedida, la de latest o la vigente más nueva.
@@ -279,11 +253,11 @@ func (s *Server) pkgPage(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 	if kind, text := s.takeFlash(w, r); text != "" {
 		vm.Flash, vm.FlashKind = text, kind
 	}
-	s.render(w, r, http.StatusOK, pkgView(vm))
+	s.render(w, r, http.StatusOK, vcodigo.PkgView(vm))
 }
 
 // pkgHelp es lo que se copia para instalar una versión.
-func (s *Server) pkgHelp(ref ProjectRef, pkg packages.Package, v packages.Version) (setup, install string) {
+func (s *Server) pkgHelp(ref vbase.ProjectRef, pkg packages.Package, v packages.Version) (setup, install string) {
 	base := strings.TrimRight(s.cfg.BaseURL, "/")
 	private := ref.Project.Visibility != authz.VisPublic
 	if pkg.Format == packages.NPM {
@@ -300,10 +274,7 @@ func (s *Server) pkgHelp(ref ProjectRef, pkg packages.Package, v packages.Versio
 	return "", install
 }
 
-// shellQuote deja un texto ajeno (un nombre de archivo) como una sola palabra del shell.
-func shellQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'" }
-
-func (s *Server) pkgDownload(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+func (s *Server) pkgDownload(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.can(r.Context(), u, authz.PackageRead, ref) {
 		s.notFound(w, r)
 		return
@@ -329,7 +300,7 @@ func (s *Server) pkgDownload(w http.ResponseWriter, r *http.Request, ref Project
 	s.serveFile(w, r, v)
 }
 
-func (s *Server) pkgRetract(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) pkgRetract(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	pkg, ok := s.pkgOf(w, r, ref)
 	if !ok {
 		return
@@ -346,7 +317,7 @@ func (s *Server) pkgRetract(w http.ResponseWriter, r *http.Request, ref ProjectR
 	http.Redirect(w, r, ref.Base()+"/paquetes/"+pkg.Format+"/"+url.PathEscape(pkg.Name), http.StatusSeeOther)
 }
 
-func (s *Server) pkgKeep(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+func (s *Server) pkgKeep(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	pkg, ok := s.pkgOf(w, r, ref)
 	if !ok {
 		return
@@ -359,7 +330,7 @@ func (s *Server) pkgKeep(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 		}
 	}
 	if err == nil {
-		// Conservar menos versiones borra para siempre: exige lo mismo que retirar.
+		// Bajar el número borra para siempre lo que sobre en ese momento: exige lo mismo que retirar.
 		err = s.mayRetract(r.Context(), actorOf(&u), ref.Project)
 	}
 	if err == nil {

@@ -476,6 +476,12 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 	}
 	reason := s.CloseReasonFor(ctx, u.ID, cur)
 	cp, by := s.cp(ctx, p), convActor(u)
+	held, heldBy := false, "" // las partes de un borrador que puso una persona no las suelta el agente que reparte
+	if cur.Draft {
+		if heldBy, held, err = s.draftByPerson(ctx, p, number); err != nil {
+			return none, err
+		}
+	}
 
 	all := []Change{}
 	for _, part := range parts {
@@ -656,7 +662,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 			slog.Warn("propuestas: repartida sin su descripción", "proyecto", p.Slug, "propuesta", n, "error", err)
 		}
 		if made.Draft {
-			_ = s.conv.RecordEvent(ctx, sub, by, "proposal_drafted", map[string]any{"base_tx": made.BaseTx, "files": len(parts[i]), "created": true})
+			_ = s.conv.RecordEvent(ctx, sub, by, "proposal_drafted", map[string]any{"base_tx": made.BaseTx, "files": len(parts[i]), "created": true, "by_person": held, "held_by": heldBy})
 			continue
 		}
 		_ = s.conv.RecordEvent(ctx, sub, by, "proposal_opened", map[string]any{"base_tx": made.BaseTx, "files": len(parts[i])})

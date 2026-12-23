@@ -69,10 +69,11 @@ La historia subida no manda avisos ni webhooks por cada confirmación, ni cierra
 ## Límites
 
 - {{topes}}
-- Todo se comprueba antes de que entre nada. Si un solo cambio toca algo que pide la aprobación de una persona, o una ruta bloqueada como `.env`, se rechaza la subida entera.
+- Todo se comprueba antes de que entre nada, y una subida entra entera o no entra. Si un solo cambio toca algo que pide la aprobación de una persona, se rechaza la subida entera.
+- Los archivos de claves (`.env` y sus variantes, `*.pem`, `*.key`, `id_rsa`, `.npmrc` y parecidos) no entran, pero no paran la subida: se quedan fuera y la orden los nombra. `.env.example` sí entra. Si alguna clave estuvo en git, cámbiala: dejarla fuera de jighub no la vuelve secreta.
 - No vale un clon superficial: trae antes su historia con `git fetch --unshallow`.
 
-Si la subida se corta cuando ya están entrando cambios, repite la misma orden: sigue desde donde quedó.
+Si la subida se corta, repite la misma orden: lo que ya enviaste se guarda 24 horas y solo va lo que falta.
 
 ## Si sale un error
 
@@ -84,8 +85,8 @@ jighub no se entera de una subida rechazada: no entra nada y el motivo sale en t
 - **«un proyecto no admite más»**: demasiados archivos. Cuenta cualquier confirmación de la historia, no solo la última; los de ahora se cuentan con `git ls-files | wc -l`. Quita carpetas (`git filter-repo --invert-paths --path CARPETA`) o repártelo en varios proyectos.
 - **«entran como mucho»**: demasiadas confirmaciones de una vez. Sube primero una rama que apunte a una confirmación antigua y después la tuya, que manda solo lo que falta.
 - **«es un clon superficial»**: `git fetch --unshallow` y repite.
-- **«blocked by security rules»**: hay archivos de claves o contraseñas en la historia (`.env`, `*.pem`, `*.key`, `id_rsa`, `.npmrc` y parecidos). Bórralos de toda la historia (`git filter-repo --invert-paths --path ARCHIVO`) y cambia las claves que llevaran.
-- **«no es un avance directo del tronco»**: el proyecto ya tiene algo (un README, un `jig.toml`, una licencia o algún cambio) y tu repositorio no parte de ahí. Si nació con archivos, crea otro marcando **Voy a subir un repositorio que ya tengo** y súbelo a ese.
+- **Archivos de claves que «quedaron fuera»** (no es un fallo): la subida entra sin ellos. Cambia las claves que hayan estado en git. Para sacarlos también de tu historia de git: `git filter-repo --invert-paths --path ARCHIVO`.
+- **«no es un avance directo del tronco»**: el proyecto ya tiene algo (un README, un `jig.toml`, una licencia o algún cambio) y tu repositorio no parte de ahí. Si nació con archivos, crea otro marcando **Voy a subir un repositorio que ya tengo** y súbelo a ese. Si es tu repositorio, ya subido, y en jighub entraron cambios después, no repitas `jig git upload`: ejecuta `{{terminal}} bajar .` y luego `{{terminal}} subir .` ([Usar jighub sin dejar git](/ayuda/usar-sin-dejar-git)).
 - **«el token no tiene el alcance»** (error 403), si acabas de crear el proyecto: ejecuta `jig login` otra vez y repite la subida. El permiso que tu computadora tenía guardado es de antes del proyecto y tarda hasta unos 5 minutos en renovarse solo.
 - **El mismo error con un proyecto que no es nuevo**: ese nombre no existe en jighub o no tienes permiso en él. [Créalo primero en jighub](/nuevo) o copia la orden de sus primeros pasos. `jig git upload` no crea proyectos.
 - **«pide la aprobación de una persona»**: sácalo de la historia y entra ese cambio después con `jig land`.

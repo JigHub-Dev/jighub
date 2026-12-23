@@ -36,7 +36,7 @@ func TestPaletaCambiosRecientes(t *testing.T) {
 			t.Errorf("en %q: no dice que quedaron cambios sin mirar", en)
 		}
 	}
-	mustContain(t, "dentro del proyecto", strings.Join(paleta(t, e, "reliquia", "equipo/qx-vitrina", "").hrefs(), " "), "/equipo/qx-vitrina/buscar?q=reliquia")
+	mustContain(t, "dentro del proyecto", strings.Join(paleta(t, e, "reliquia", "equipo/qx-vitrina", "").hrefs(), " "), "/equipo/qx-vitrina/buscar?modo=cambios&q=reliquia")
 	// El @N escrito se abre aunque sea antiguo.
 	mustContain(t, "@1", strings.Join(paleta(t, e, "qx-vitrina@1", "", "").hrefs(), " "), "/equipo/qx-vitrina/cambio/1")
 }

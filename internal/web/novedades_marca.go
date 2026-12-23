@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const (
@@ -29,13 +30,6 @@ var newsSince = time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
 
 // newsReadBy recuerda quién ya leyó la versión de este binario, para no preguntarlo en cada página.
 var newsReadBy sync.Map
-
-type ctxNews struct{}
-
-func newsOf(ctx context.Context) bool {
-	unread, _ := ctx.Value(ctxNews{}).(bool)
-	return unread
-}
 
 func newsMark() string { return newsSince.Format(time.DateOnly) }
 
@@ -60,7 +54,7 @@ func (s *Server) withNews(r *http.Request) *http.Request {
 		newsReadBy.Store(u.ID, true)
 		return r
 	}
-	return r.WithContext(context.WithValue(r.Context(), ctxNews{}, true))
+	return r.WithContext(context.WithValue(r.Context(), vbase.CtxNews{}, true))
 }
 
 // markNewsRead apunta que la persona abrió las novedades.

@@ -48,7 +48,7 @@ Un entorno protegido solo frena de verdad si el guion de despliegue pregunta ant
 
 ## Toda la organización
 
-`/orgs/{organización}/entornos` (enlazada desde los entornos de cada proyecto), `GET /api/v1/orgs/{organización}/environments`, `list_org_environments` y `jh org entornos` enseñan qué `@N` hay en cada sitio de todos los proyectos que puedes ver, con lo que espera visto bueno, lo que está en curso y lo bloqueado.
+`/orgs/{organización}/entornos` (enlazada desde los entornos de cada proyecto), `GET /api/v1/orgs/{organización}/environments`, `list_org_environments` y `jh org entornos` enseñan qué `@N` hay en cada sitio de todos los proyectos que puedes ver, con lo que espera visto bueno, lo que está en curso y lo bloqueado. Por API, MCP y `jh` dicen además desde cuándo está cada uno y por dónde va la punta, para ver lo atrasado.
 
 ## Preguntar antes de pedir
 
@@ -95,6 +95,8 @@ Un entorno puede apuntar el pedido sin que nadie lo haga: con **cada `@N` verifi
 
 Lleva el entorno, el `@N`, una nota y un enlace al registro. En vez del `@N` se puede dar la etiqueta de una versión publicada, sin retirar y del tronco principal: en el campo de la web, en `release` en la API y en `record_deployment` (vale `latest` en las dos), y con `jh despliegue anotar org/proyecto produccion v1.2.0`. Pasa por estos estados: `pedido` (si el entorno pide visto bueno), `autorizado`, `en_curso`, y termina en `correcto`, `fallido`, `rechazado` o `cancelado`. Lo apuntado no se edita ni se borra.
 
+Un pedido sin decidir dice quién puede dar el visto bueno (si el entorno elige personas o equipos) y cuándo caduca: en la API (`approvers`, `expires_at`), `get_deployment`, `record_deployment` y `jh despliegue ver` o `anotar`.
+
 La página dice cuántos cambios faltan hasta la punta y frente al entorno anterior, con la lista. En la página de un cambio se ve en qué entornos está. Un cambio está en un entorno cuando el `@N` desplegado es igual o mayor; si entre medias se revirtió, se marca.
 
 ## Dónde se ve
@@ -106,6 +108,8 @@ A quien forma parte del proyecto, la portada le enseña en **Entornos** el `@N` 
 Desde la página de un entorno, **Qué sale** reúne los cambios entre lo que tiene y la punta, agrupados por tarea, con los issues que corrigen (`fixes #12`) y un texto en Markdown para pegar en un aviso. Se puede comparar cualquier par de `@N` (`@0` es el principio), y en el historial **Qué subió** enseña lo que cambió cada despliegue correcto respecto al anterior.
 
 Lo que ya estaba revertido al llegar no se cuenta como que sale. Si una reversión quita algo que estaba puesto, aparece en **Se retira**.
+
+**Antes de subir** reúne lo que conviene mirar antes de poner ese tramo: las migraciones nuevas, cambiadas o borradas (de las SQL nuevas, lo que la versión puesta puede no soportar, como borrar una columna), las variables que entran o salen de los `.env.example` (solo los nombres), otros ejemplos de configuración que cambian, los archivos que dicen cómo se levanta (Dockerfile, compose, valores de Helm) y los cambios marcados como incompatibles (etiqueta `incompatible` o `breaking`, o un motivo con `BREAKING CHANGE` o `feat!:`). Se mira por nombres de archivo y por el texto del SQL: que no salga nada no demuestra que no haya nada. Sale en la página, al final del texto para pegar, en `before` de la API, en `pending_deploy` y en `jh entorno pendiente`; en el primer despliegue de un entorno no se miran archivos.
 
 Por API, `GET …/environments/{nombre}/pending` devuelve lo mismo, con el texto en `text`, para que el guion lo publique donde quiera.
 
@@ -121,7 +125,7 @@ En la página de un entorno, «Subir lo de pruebas (@N)» apunta aquí el mismo 
 
 ## Volver a intentar un despliegue
 
-Si el último intento en un entorno falló, su página ofrece «Volver a intentar», que apunta otra vez el mismo @N con las mismas condiciones de siempre (permisos y visto bueno).
+Si el último intento en un entorno falló, su página ofrece «Volver a intentar», que apunta otra vez el mismo @N con las mismas condiciones de siempre (permisos y visto bueno). La lista de entornos (API, `list_environments` y `jh entornos`) también lo dice, con el `@N` al que llevaría la vuelta atrás. Ojo: tras un `fallido` lo puesto sigue siendo el último correcto, así que la vuelta atrás va al anterior a ese.
 
 ## Métricas de despliegue
 

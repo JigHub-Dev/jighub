@@ -128,15 +128,18 @@ export function carpetas(ruta) {
 }
 
 // montaEditorconfig deja en el cuadro (data-ec-estilo, data-ec-ancho y el ancho del tabulador) lo que pide el proyecto, y lo
-// vuelve a mirar si cambia la ruta. base es «/organización/proyecto»; alCambiar repinta la barra.
-export function montaEditorconfig(ta, ruta, base, alCambiar, signal) {
+// vuelve a mirar si cambia la ruta. base es «/organización/proyecto»; alCambiar repinta la barra. Con hay (carpeta → dirección,
+// lo que manda la vista de un archivo) no se pide ninguno que no exista. sin son las carpetas que el servidor ya sabe que no
+// lo tienen (el editor, donde la ruta puede cambiar y las demás sí se piden).
+export function montaEditorconfig(ta, ruta, base, alCambiar, signal, hay, sin) {
   const vistos = new Map()
   const pide = (dir) => {
+    if (sin?.includes(dir) || (hay && !Object.hasOwn(hay, dir))) return ''
     if (!vistos.has(dir)) {
       const donde = [...(dir ? dir.split('/') : []), '.editorconfig'].map(encodeURIComponent).join('/')
       vistos.set(
         dir,
-        fetch(`${base}/crudo/${donde}`, { redirect: 'error', signal })
+        fetch(hay ? hay[dir] : `${base}/crudo/${donde}`, { redirect: 'error', signal })
           .then((r) => (r.ok && !(Number(r.headers.get('content-length')) > TOPE_TEXTO) ? r.text() : ''))
           .catch(() => ''),
       )

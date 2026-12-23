@@ -1,0 +1,96 @@
+package vcodigo
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// Definiciones en todos los proyectos (simbolos_global.go).
+
+templ GlobalSymbolsPage(vm GlobalSymbolsVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-busqueda">
+			<header class="pagina-cab">
+				<div>
+					<h1>Buscar definiciones</h1>
+					<p>Dónde está definida una función o un tipo, en los proyectos que puedes leer.</p>
+				</div>
+			</header>
+			<form class="busq-form" action="/buscar/simbolos" method="get" role="search">
+				<div class="buscador buscador-grande">
+					<label class="sr" for="simbolo-q">Nombre de la definición</label>
+					@ui.Icon("search")
+					<input id="simbolo-q" class="entrada mono" type="search" name="q" value={ vm.Q } placeholder="Nombre de una función o un tipo…" minlength="2" maxlength="100" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"/>
+					<button type="submit" class="btn btn-primario">Buscar</button>
+				</div>
+				<div class="busq-opciones">
+					<label class="marca-fila"><input type="checkbox" name="prefijo" value="1" checked?={ vm.Prefix }/> <span>Solo los que empiezan así</span></label>
+					<label class="marca-fila">
+						<span>Tipo</span>
+						<select class="entrada" name="tipo">
+							<option value="">Cualquiera</option>
+							for _, k := range vm.Kinds {
+								<option value={ k.Value } selected?={ k.Selected }>{ k.Label }</option>
+							}
+						</select>
+					</label>
+				</div>
+				<p class="mut">¿Buscas texto? <a href="/buscar/codigo">Buscar código</a>.</p>
+			</form>
+			if vm.Err != "" {
+				<div class="busq-error" role="alert">
+					@ui.Icon("triangle-alert")
+					<div>
+						<p class="busq-error-t">{ vm.Err }</p>
+					</div>
+				</div>
+			}
+			if vm.Done {
+				<div class="busq-resumen" role="status">
+					<p><strong>{ vm.Headline }</strong></p>
+					for _, n := range vm.Notes {
+						<p class="busq-nota">{ n }</p>
+					}
+				</div>
+				<ul class="sim-defs">
+					for _, d := range vm.Found {
+						<li class="sim-def">
+							<a class="sim-def-ruta mono" href={ templ.SafeURL(d.Href) }>{ d.Path }<span class="mut">:{ strconv.Itoa(d.Line) }</span></a>
+							<span class={ "sim-tipo", "sim-tipo-" + d.Kind }>{ d.KindLabel }</span>
+							<strong class="mono">{ d.Name }</strong>
+							if d.Scope != "" {
+								<span class="sim-ambito mut">en { d.Scope }</span>
+							}
+							<a class="mut" href={ templ.SafeURL(d.ProjectHref) }>{ d.Project }</a>
+							if d.Sig != "" {
+								<code class="sim-sig">{ d.Sig }</code>
+							}
+						</li>
+					}
+				</ul>
+				if len(vm.Skipped) > 0 {
+					<section>
+						<h2>Sin mirar</h2>
+						<ul>
+							for _, x := range vm.Skipped {
+								<li><a href={ templ.SafeURL(x.SearchURL) }>{ x.Name }</a>: { x.Why }</li>
+							}
+						</ul>
+					</section>
+				}
+				if vm.NextURL != "" || vm.FirstURL != "" {
+					<nav class="busq-pagina" aria-label="Más proyectos">
+						if vm.FirstURL != "" {
+							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.FirstURL) }>Desde el principio</a>
+						}
+						if vm.NextURL != "" {
+							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) } rel="next">Seguir en los siguientes proyectos</a>
+						}
+					</nav>
+				}
+			}
+		</div>
+	}
+}

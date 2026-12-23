@@ -15,6 +15,7 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/web/vistas/vadmin"
 )
 
 func init() {
@@ -26,17 +27,17 @@ func init() {
 
 // proposalRows son las filas de lo que paga esa persona (nil: ninguna) o esas organizaciones. El título solo lo ve quien puede
 // abrir el proyecto. exempt es lo que no cuenta de lo unido: se descuenta de las unidas, de la más antigua en adelante.
-func (s *Server) proposalRows(ctx context.Context, u store.User, person *uuid.UUID, orgs []uuid.UUID, exempt int64) ([]EspacioFila, error) {
+func (s *Server) proposalRows(ctx context.Context, u store.User, person *uuid.UUID, orgs []uuid.UUID, exempt int64) ([]vadmin.EspacioFila, error) {
 	rows, err := s.props.Charged(ctx, person, orgs)
 	if err != nil {
 		return nil, err
 	}
 	slices.SortStableFunc(rows, func(a, b store.ListChargedProposalsRow) int { return a.MergedAt.Time.Compare(b.MergedAt.Time) })
-	out := make([]EspacioFila, 0, len(rows))
+	out := make([]vadmin.EspacioFila, 0, len(rows))
 	for _, r := range rows {
 		free := min(r.Entered, exempt)
 		exempt -= free
-		f := EspacioFila{Name: "Propuesta en un proyecto que no puedes abrir", Detail: "Su contenido", Bytes: r.Bytes - free}
+		f := vadmin.EspacioFila{Name: "Propuesta en un proyecto que no puedes abrir", Detail: "Su contenido", Bytes: r.Bytes - free}
 		if p, err := s.q.GetProjectByID(ctx, r.ProjectID); err == nil && s.authz.Can(ctx, authz.ActorOf(u), authz.ProjectRead, authz.ProjectRes(p)) {
 			org, err := s.q.GetOrg(ctx, p.OrgID)
 			if err != nil {
