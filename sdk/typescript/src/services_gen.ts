@@ -4171,7 +4171,7 @@ export class AccountService {
   /**
    * Lo que hace falta para subir un repositorio.
    *
-   * La dirección de jig para `jig git upload`, tu espacio personal y los topes de una subida (0: no se sabe o sin tope). Con `leaves_out`, los archivos que no entran se quedan fuera en lugar de rechazar la subida a un proyecto vacío. `new_projects_left` son los proyectos que aún puedes crear en 24 horas (no sale si no hay tope).
+   * La dirección de jig para `jig push` (o `jig git upload`, si vienes de Git), tu espacio personal y los topes de una subida (0: no se sabe o sin tope). Con `leaves_out`, los archivos que no entran se quedan fuera en lugar de rechazar la subida a un proyecto vacío. `new_projects_left` son los proyectos que aún puedes crear en 24 horas (no sale si no hay tope).
    *
    * GET /api/v1/user/upload.
    */
@@ -5305,7 +5305,7 @@ export class ProjectsService {
   /**
    * Migrar etiquetas, hitos, issues, versiones y pull requests desde otro sitio.
    *
-   * Trae a un proyecto que ya existe lo que un repositorio de GitHub, GitLab, Gitea, Forgejo o Bitbucket Cloud tiene además del código (el código se sube con `jh subir` o `git push`). Corre en segundo plano y no duplica al repetirlo. Sin `pieces`, todas las que el origen tiene. Solo orígenes públicos: no admite token (400 `token_not_accepted`); las discusiones y los repositorios privados se migran desde la web. Una a la vez por persona (409 `conflict`). La cuenta tiene que poder cambiar los ajustes del proyecto (`project.settings`). La pide una persona: a un agente se le contesta 403 `needs_person`.
+   * Trae a un proyecto que ya existe lo que un repositorio de GitHub, GitLab, Gitea, Forgejo o Bitbucket Cloud tiene además del código (el código se sube antes, con `jig push` o `jh subir`). Corre en segundo plano y no duplica al repetirlo. Sin `pieces`, todas las que el origen tiene. Solo orígenes públicos: no admite token (400 `token_not_accepted`); las discusiones y los repositorios privados se migran desde la web. Una a la vez por persona (409 `conflict`). La cuenta tiene que poder cambiar los ajustes del proyecto (`project.settings`). La pide una persona: a un agente se le contesta 403 `needs_person`.
    *
    * POST /api/v1/projects/{org}/{project}/migrations. Permiso del token: `project.settings`.
    */
@@ -5316,7 +5316,7 @@ export class ProjectsService {
   /**
    * Crear un proyecto, vacío o con sus primeros archivos.
    *
-   * Crea en jig un proyecto sin archivos, listo para subirle un repositorio con `upload_command`. `slug` es el nombre del proyecto; `name`, el que se muestra. Con `language` (`go`, `rust`, `node`, `python`) nace con código mínimo que compila y se prueba, README, .gitignore y jig.toml; `readme` y `license` (`mit`, `apache-2.0`, `bsd-3-clause`, `isc`, con `license_holder`) añaden solo eso. Con archivos no hay `upload_command`. Pide `project.create` en un token sin límite de proyectos y ser mantenedor de la organización; un agente crea donde puede quien responde por él, sin ser de ella, cuenta en su cupo, y el proyecto queda a nombre de esa persona (el agente, como contribuidor de ese proyecto y de nada más). Nace privado si no se manda `visibility` (private, internal o public); `public` pide además `project.visibility`, marcado al crear el token o al aprobar `jh` (un agente de organización, además, que quien emitió el token sea su dueño). Para subirle la historia con el mismo token hacen falta además `project.read` y `project.land`.
+   * Crea en jig un proyecto sin archivos, listo para subirle tu proyecto de jig con `upload_command` (`jig push`; `upload_note` dice cómo seguir, también si vienes de Git). `slug` es el nombre del proyecto; `name`, el que se muestra. Con `language` (`go`, `rust`, `node`, `python`) nace con código mínimo que compila y se prueba, README, .gitignore y jig.toml; `readme` y `license` (`mit`, `apache-2.0`, `bsd-3-clause`, `isc`, con `license_holder`) añaden solo eso. Con archivos no hay `upload_command`. Pide `project.create` en un token sin límite de proyectos y ser mantenedor de la organización; un agente crea donde puede quien responde por él, sin ser de ella, cuenta en su cupo, y el proyecto queda a nombre de esa persona (el agente, como contribuidor de ese proyecto y de nada más). Nace privado si no se manda `visibility` (private, internal o public); `public` pide además `project.visibility`, marcado al crear el token o al aprobar `jh` (un agente de organización, además, que quien emitió el token sea su dueño). Para subirle la historia con el mismo token hacen falta además `project.read` y `project.land`.
    *
    * POST /api/v1/orgs/{org}/projects/empty. Permiso del token: `project.create`.
    */

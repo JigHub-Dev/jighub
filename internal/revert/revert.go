@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strings"
 
+	"jighub/internal/authz"
 	"jighub/internal/autoria"
 	"jighub/internal/jigd"
 	"jighub/internal/motivo"
@@ -254,6 +255,9 @@ func Explain(err error) *Error {
 	}
 	var shut *jigd.ClosedGate
 	if errors.As(err, &shut) {
+		if shut.Motivo == authz.ReceiveOnlyPhrase { // proyecto enlazado: no es un freno que se levante solo
+			return failf(http.StatusForbidden, authz.ReceiveOnlyCode, "%s", shut.Motivo)
+		}
 		return failf(http.StatusForbidden, "cannot_land_now", "%s", shut.Motivo)
 	}
 	var je *jigd.Error

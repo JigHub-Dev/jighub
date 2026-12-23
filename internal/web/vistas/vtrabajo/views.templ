@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"jighub/internal/filtro"
+	"jighub/internal/jigd"
 	"jighub/internal/authz"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vadmin"
@@ -184,7 +185,7 @@ templ ProjectsPage(vm vcuentas.ProjectsVM) {
 			} else if len(vm.Items) == 0 && vm.NeedsOrg {
 				@ui.EmptyState("Primero crea tu organización", "Los proyectos viven dentro de una organización. La tuya empieza en el plan Gratis.", ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Crear organización", Href: "/orgs", Icon: "plus"}))
 			} else if len(vm.Items) == 0 {
-				@ui.EmptyState("Todavía no hay proyectos", vcodigo.NewProjectHint(ctx, "Crea uno desde cero o trae un repositorio de git con toda su historia."), ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nuevo proyecto", Href: "/nuevo", Icon: "plus"}))
+				@ui.EmptyState("Todavía no hay proyectos", vcodigo.NewProjectHint(ctx, "Crea uno desde cero o trae uno que ya tengas, con toda su historia."), ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nuevo proyecto", Href: "/nuevo", Icon: "plus"}))
 				<p class="mut"><a href="/ayuda/crear-proyecto">Cómo crear o traer un proyecto</a></p>
 			} else {
 				<ul class="proyectos" role="list">
@@ -458,7 +459,11 @@ templ ChangePageView(vm vbase.ChangeVM) {
 				<div>
 					<p class="cambio-id"><span class="mono">{ vbase.Txs(vm.Show.Tx) }</span> @ui.PillIcon(vbase.PillKind(vm.State.Kind), vbase.StateIcon(vm.State.Kind), vm.State.Label)</p>
 					<h1>
-						@vbase.Autolinked(vm.Show.Motive, vm.Autolinks)
+						if vm.Show.Motive == "" && vm.Show.Omits(jigd.OmittedMotive) {
+							<span class="mut">motivo no publicado</span>
+						} else {
+							@vbase.Autolinked(vm.Show.Motive, vm.Autolinks)
+						}
 					</h1>
 					if vm.Message != "" {
 						<div class="cambio-mensaje">
@@ -477,6 +482,8 @@ templ ChangePageView(vm vbase.ChangeVM) {
 						@ui.TimeEl(vm.Show.Time())
 						if vm.Show.Task != "" {
 							<span>tarea: { vm.Show.Task }</span>
+						} else if vm.Show.Omits(jigd.OmittedTask) {
+							<span class="mut">tarea no publicada</span>
 						}
 						if len(vm.Envs) > 0 {
 							@vcodigo.ChangeEnvs(vm.Proj.Base(), vm.Envs)
@@ -536,6 +543,7 @@ templ ChangePageView(vm vbase.ChangeVM) {
 					@vrevision.ReviewTab(vm)
 				case "pruebas":
 					@vcodigo.TestsTab(vm)
+					@declaredPanel(vm.Origin)
 				default:
 					@changeSummaryView(vm)
 			}
@@ -560,6 +568,8 @@ templ changeSummaryView(vm vbase.ChangeVM) {
 				<p class="caja-nota">Tal como se escribieron al entrar el cambio; jighub no las edita.</p>
 				if vm.Notes != "" {
 					@ui.Prose(vm.Notes)
+				} else if vm.Show.Omits(jigd.OmittedNotes) {
+					<p class="mut">nota no publicada</p>
 				} else {
 					<p class="mut">No hay más notas que el motivo de arriba.</p>
 				}
@@ -615,7 +625,9 @@ templ changeSummaryView(vm vbase.ChangeVM) {
 						<div>
 							<dt>Deshace</dt>
 							<dd>Esta entrada es la reversión de <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(*vm.Show.Kind.Of, 10)) }>{ vbase.Txs(*vm.Show.Kind.Of) }</a>.
-								if vbase.JigFolders(ctx) {
+								if vm.Show.Declared() {
+									Lo declara el origen; aquí no se comprobó.
+								} else if vbase.JigFolders(ctx) {
 									Para traerlo de vuelta: <code>jig reapply { vbase.Txs(*vm.Show.Kind.Of) }</code>
 								}
 							</dd>
@@ -665,9 +677,12 @@ templ changeSummaryView(vm vbase.ChangeVM) {
 					}
 				</dl>
 			}
+			@declaredPanel(vm.Origin)
 			@vcodigo.ZonesPanel(vm)
 			@ui.Panel(ui.PanelProps{Title: "Archivos tocados", Actions: filesAction(vm)}) {
-				if len(vm.Files) == 0 {
+				if vm.Show.Unpublished() {
+					<p class="mut">sin archivos publicados</p>
+				} else if len(vm.Files) == 0 {
 					<p class="mut">Este cambio no tocó archivos.</p>
 				} else {
 					<ul class="tocados" role="list">
@@ -692,6 +707,9 @@ templ changeSummaryView(vm vbase.ChangeVM) {
 					if len(vm.Files) > len(vm.Listed) {
 						<p class="caja-nota tocados-mas">{ vbase.Miles(len(vm.Listed)) } de { vbase.Miles(len(vm.Files)) } archivos. <a href={ templ.SafeURL(vm.Base + "/archivos") }>Ver todos</a></p>
 					}
+				}
+				if vm.Show.Omits(jigd.OmittedFiles) && !vm.Show.Unpublished() {
+					<p class="mut">El origen no publicó algunas versiones de archivos.</p>
 				}
 			}
 		</div>

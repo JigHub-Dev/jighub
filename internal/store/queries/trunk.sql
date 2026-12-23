@@ -1,10 +1,15 @@
 -- name: UpsertTrunkRecord :exec
-INSERT INTO trunk_index (project_id, tx, parent, kind, of_tx, agent, model, human, motive, task, folder, files, has_notes, landed_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+INSERT INTO trunk_index (project_id, tx, parent, kind, of_tx, agent, model, human, motive, task, folder, files, has_notes, landed_at, declared_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 ON CONFLICT (project_id, tx) DO UPDATE SET
     parent = EXCLUDED.parent, kind = EXCLUDED.kind, of_tx = EXCLUDED.of_tx, agent = EXCLUDED.agent, model = EXCLUDED.model,
     human = EXCLUDED.human, motive = EXCLUDED.motive, task = EXCLUDED.task, folder = EXCLUDED.folder, files = EXCLUDED.files,
-    has_notes = EXCLUDED.has_notes, landed_at = EXCLUDED.landed_at;
+    has_notes = EXCLUDED.has_notes, landed_at = EXCLUDED.landed_at,
+    declared_at = CASE WHEN EXCLUDED.declared_at IS NULL THEN NULL ELSE COALESCE(trunk_index.declared_at, EXCLUDED.declared_at) END;
+
+-- name: CountDeclaredAfter :one
+-- Cuántos cambios declarados (subidos con jig) hay por encima de un @N.
+SELECT count(*) FROM trunk_index WHERE project_id = $1 AND tx > $2 AND declared_at IS NOT NULL;
 
 -- name: ListTrunk :many
 SELECT * FROM trunk_index WHERE project_id = $1 AND tx <= $2 ORDER BY tx DESC LIMIT $3;

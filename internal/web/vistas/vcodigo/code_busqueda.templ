@@ -31,7 +31,7 @@ templ TextSearchPage(vm TextVM) {
 						<span class="mono">{ vm.point(vm.Tx) }</span>{ textTipNote(vm) }.
 						if vm.Trunk == "" {
 							<a href={ templ.SafeURL(vm.Base + "/por-hacer") }>TODO y FIXME del código</a>
-							if vm.User != nil {
+							if vm.User != nil && !vbase.ReceiveOnly(ctx) {
 								<a href={ templ.SafeURL(vm.Base + "/reemplazar") }>Buscar y reemplazar</a>
 							}
 						} else {

@@ -124,8 +124,10 @@ func (c *Client) Blame(ctx context.Context, project, path string, tx uint64) (Bl
 		args["tx"] = tx
 	}
 	var out BlameResult
-	err := c.Call(ctx, "blame", args, &out)
-	return out, err
+	if err := c.Call(ctx, "blame", args, &out); err != nil {
+		return out, err
+	}
+	return out, c.dropBlameFiller(ctx, project, &out)
 }
 
 // GitCommit es lo que el espejo Git dice de un @N: su confirmación, o ninguna si todavía no la exportó.

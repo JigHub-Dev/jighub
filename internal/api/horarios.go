@@ -20,6 +20,7 @@ import (
 type entryGate interface {
 	PuedeEntrar(ctx context.Context, actor authz.Actor, p store.Project) *tokens.Veto
 	Vetos(ctx context.Context, actor authz.Actor, p store.Project) []tokens.Veto
+	SoloRecibeVeto(ctx context.Context, p store.Project) *tokens.Veto
 	ReglasDeTroncos(ctx context.Context, actor authz.Actor, p store.Project) ([]tokens.Troncos, error)
 }
 
@@ -45,7 +46,11 @@ func (a *API) canEnter(w http.ResponseWriter, r *http.Request, c caller, p store
 	if !v.Hasta.IsZero() {
 		details = map[string]any{"until": v.Hasta.Format(time.RFC3339)}
 	}
-	failDetails(w, http.StatusForbidden, "cannot_land_now", v.Motivo, details)
+	status, code := http.StatusForbidden, "cannot_land_now"
+	if v.Codigo != "" {
+		status, code = http.StatusConflict, v.Codigo
+	}
+	failDetails(w, status, code, v.Motivo, details)
 	return false
 }
 
@@ -113,6 +118,11 @@ func (a *API) landStatus(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	if p.ArchivedAt.Valid {
 		no("El proyecto está archivado.")
+	}
+	if a.gate != nil {
+		if v := a.gate.SoloRecibeVeto(ctx, p); v != nil {
+			no(v.Motivo)
+		}
 	}
 	out.WaitingWontHelp = len(out.Reasons) > 0 // hasta aquí, solo lo que el tiempo no arregla
 	if a.gate != nil {

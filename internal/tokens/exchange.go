@@ -99,6 +99,8 @@ type Exchanger struct {
 	Allow func(ip string) (over string, retry time.Duration, ok bool)
 	// Frenos pueden cerrar la entrada de cambios (PuedeEntrar): quien los tiene no recibe `land`.
 	Frenos []Freno
+	// SoloRecibe dice si el proyecto de jig está enlazado (SoloRecibeVeto). nil: ninguno.
+	SoloRecibe func(ctx context.Context, jigdProject string) bool
 	// ReadOnly dice si la instalación está en solo lectura y con qué aviso (solo_lectura.go). nil: nunca.
 	ReadOnly ReadOnlyState
 	// Troncos son las reglas que no cierran el proyecto sino unos troncos (troncos.go): quien las tiene recibe `land:<tronco>`.

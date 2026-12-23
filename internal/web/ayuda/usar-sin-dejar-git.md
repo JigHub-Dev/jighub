@@ -28,10 +28,12 @@ Si tienes varios repositorios en una carpeta, `{{terminal}} subir-varios ~/code`
 ## Bajar lo que se hizo en jighub
 
 ```sh
-{{terminal}} bajar .
+{{terminal}} bajar . --git
 ```
 
-Alguien, o un agente, puede haber entrado cambios en jighub. `{{terminal}} bajar` los pone como confirmaciones nuevas encima de tu rama, con su autor y su mensaje. No reescribe ninguna confirmación tuya, así que después puedes hacer `git push` a tu GitHub o GitLab como siempre.
+Sin `--git`, `{{terminal}} bajar CARPETA` no toca git: baja el proyecto a una carpeta de jig, o la pone al día si ya lo es.
+
+Alguien, o un agente, puede haber entrado cambios en jighub. `{{terminal}} bajar --git` los pone como confirmaciones nuevas encima de tu rama, con su autor y su mensaje. No reescribe ninguna confirmación tuya, así que después puedes hacer `git push` a tu GitHub o GitLab como siempre.
 
 No toca nada, y te dice qué hacer, en estos casos:
 
@@ -39,14 +41,14 @@ No toca nada, y te dice qué hacer, en estos casos:
 - **Los dos cambiasteis las mismas líneas.** Dice en qué archivos y da el `git cherry-pick -x` para juntarlo a mano. Deja la opción `-x`: con ella `{{terminal}}` sabe que ese cambio ya está en jighub.
 - **Estás en otra rama** que la que subiste.
 
-`{{terminal}} bajar . --estado` solo dice qué hay nuevo en cada lado. Para hacerlo, deja la historia de jighub en `jighub/main` (`git log jighub/main`) sin mover tus ramas. Hace falta git 2.38 o posterior.
+`{{terminal}} bajar . --git --estado` solo dice qué hay nuevo en cada lado. Para hacerlo, deja la historia de jighub en `jighub/main` (`git log jighub/main`) sin mover tus ramas. Hace falta git 2.38 o posterior.
 
 ## Si los dos lados avanzaron
 
 `{{terminal}} subir` no fuerza nada: enseña qué hay nuevo en cada lado. Primero se baja y después se sube:
 
 ```sh
-{{terminal}} bajar .
+{{terminal}} bajar . --git
 {{terminal}} subir .
 ```
 
@@ -61,11 +63,11 @@ Si prefieres que el proyecto lo envíe solo, mira [Enviar el código a otro git]
 ## Lo que no se puede
 
 - jighub no es un servidor git: no puedes hacer `git push` ni `git clone` contra su dirección.
-- Nada es automático desde tu lado: lo que envíes a GitHub no llega a jighub hasta que repitas `{{terminal}} subir`, y lo de jighub no llega a tu git hasta que hagas `{{terminal}} bajar`.
+- Nada es automático desde tu lado: lo que envíes a GitHub no llega a jighub hasta que repitas `{{terminal}} subir`, y lo de jighub no llega a tu git hasta que hagas `{{terminal}} bajar --git`.
 - No se sobrescribe historia. Si rehaces confirmaciones que ya subiste, la subida se rechaza.
 - Sube una rama, al tronco principal. Las etiquetas de git no viajan.
 - Cada fusión entra como un solo cambio.
-- Los identificadores de `git export` no son los tuyos: en jighub la historia empieza en el proyecto vacío. Por eso se usa `{{terminal}} bajar` y no `git pull` ni `git merge` con esa historia.
+- Los identificadores de `git export` no son los tuyos: en jighub la historia empieza en el proyecto vacío. Por eso se usa `{{terminal}} bajar --git` y no `git pull` ni `git merge` con esa historia.
 - Los submódulos se omiten (al bajar, los tuyos no se tocan). De Git LFS solo llegan los punteros.
 - Un proyecto que exige revisión no admite subidas de historia.
 - Las pull requests y los issues no vienen con el código. Más en [De GitHub a jighub](/ayuda/de-github-a-jighub).

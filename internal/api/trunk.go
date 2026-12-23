@@ -256,6 +256,11 @@ type changeJSON struct {
 	PathsTotal int               `json:"paths_total,omitempty"`
 	// Area solo va con ?missing_in: program | tests | docs (cambios_sin_llevar.go). Sin ella, todavía no se sabe.
 	Area string `json:"area,omitempty"`
+	// De aquí abajo van solo en un cambio subido con jig desde otro jig (origen.go).
+	State          string              `json:"state,omitempty"` // declared
+	DeclaredOrigin *declaredOriginJSON `json:"declared_origin,omitempty"`
+	Omitted        []string            `json:"omitted,omitempty"`     // lo que el origen no publicó
+	Unpublished    bool                `json:"unpublished,omitempty"` // llegó sin archivos publicados
 }
 
 func (a *API) changeView(base string, r store.TrunkIndex) changeJSON {
@@ -575,6 +580,7 @@ func (a *API) changeList(w http.ResponseWriter, r *http.Request, c caller) {
 		pg.NextCursor = &enc
 		setNextLink(w, r, enc)
 	}
+	a.markDeclared(ctx, p, pg.Data)
 	a.enrich(ctx, cp, pg.Data, a.checkSight(ctx, c, p))
 	if q.Get("paths") == "true" {
 		if _, ready := a.pathIndexReady(w, ctx, p); !ready {
@@ -769,6 +775,10 @@ func (a *API) changeGet(w http.ResponseWriter, r *http.Request, c caller) {
 		out.Motive, out.Task = mensaje.SinCorreos(out.Motive), mensaje.SinCorreos(out.Task)
 		out.AgentSays.Motive, out.AgentSays.Task = mensaje.SinCorreos(out.AgentSays.Motive), mensaje.SinCorreos(out.AgentSays.Task)
 		out.AgentSays.Notes = mensaje.SinCorreos(out.AgentSays.Notes)
+	}
+	if show.Declared() { // de un cambio subido con jig este servidor no vio comprobar nada: lo del origen va en declared_origin
+		out.declare(show.Record)
+		out.ServerSaw.Check, out.ServerSaw.BatchSize, out.ServerSaw.Verified, out.ServerSaw.ApprovedBy, out.ServerSaw.Zones = nil, 0, nil, nil, nil
 	}
 	// `show` lista como mucho 1000 archivos: pasado eso hay que pedirlos todos.
 	files, total := show.Changes, max(show.Files, len(show.Changes))

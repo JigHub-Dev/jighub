@@ -17,7 +17,7 @@ Un agente lee esto mismo con la herramienta `whats_new` de MCP, con `{{terminal}
 
 - **Orientarse:** `{{terminal}} estado` enseña en una pantalla lo que te espera, `{{terminal}} guia` resume lo que puede hacer un agente, y están `{{terminal}} retomar`, `{{terminal}} que-puedo`, `{{terminal}} consumo` y `{{terminal}} doctor`.
 - **Trabajar sin clonar:** leer cualquier enlace de la web (`{{terminal}} leer`), escribir archivos, proponer, revisar, unir y revertir.
-- **Traer y llevar código:** `{{terminal}} subir` crea el proyecto y sube tu repositorio de git con su historia; `{{terminal}} bajar` trae lo nuevo sin reescribir nada.
+- **Traer y llevar código:** `{{terminal}} subir` crea el proyecto y sube tu repositorio de git con su historia; `{{terminal}} bajar` baja el proyecto con jig, o trae lo nuevo a tu git con `--git`.
 - **Esperar:** `{{terminal}} esperar` aguarda las comprobaciones, una revisión, una respuesta o un despliegue.
 - **Saber qué cambió bajo tus pies:** desde un `@N`, qué tocaron otros en tus rutas (`{{terminal}} cambios` con rutas y `--desde`, o la herramienta `changes_since`).
 - **Probar una propuesta:** `{{terminal}} propuesta descargar` la trae a una carpeta nueva sin ejecutar nada.

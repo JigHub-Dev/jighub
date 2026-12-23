@@ -29,6 +29,7 @@ import (
 	"syscall"
 	"time"
 
+	"jighub/internal/authz"
 	"jighub/internal/terminalid"
 )
 
@@ -447,26 +448,23 @@ func (d *diagnostico) salidaDePrograma(ruta string, args ...string) (string, err
 
 var reVersionGit = regexp.MustCompile(`git version (\d+)\.(\d+)`)
 
+// git es opcional: su falta, o una versión que no sirva, se cuenta sin aviso ni fallo.
 func (d *diagnostico) git() {
-	instalar := "sudo apt install git"
-	if strings.Contains(strings.ToLower(d.p.e.Sistema), "darwin") {
-		instalar = "xcode-select --install"
-	}
 	ruta := d.enPath("git")
 	if ruta == "" {
-		d.aviso("git", "", "No está git (solo hace falta para «"+terminalid.Nombre+" subir» y «bajar»).", instalar)
+		d.salta("git", "", "Sin git: no hace falta, salvo que quieras usar «"+terminalid.Nombre+" subir» o «bajar --git» con un repositorio de git.")
 		return
 	}
 	out, err := d.salidaDePrograma(ruta, "--version")
 	m := reVersionGit.FindStringSubmatch(out)
 	if err != nil || m == nil {
-		d.aviso("git", "", "git está en "+linea(ruta)+" pero no arranca.", instalar)
+		d.salta("git", "", "git está en "+linea(ruta)+" pero no arranca; solo importa si quieres usar git.")
 		return
 	}
 	mayor, _ := strconv.Atoi(m[1])
 	menor, _ := strconv.Atoi(m[2])
 	if mayor < 2 || mayor == 2 && menor < 31 {
-		d.aviso("git", "", fmt.Sprintf("git %d.%d es demasiado viejo para «"+terminalid.Nombre+" subir»: hace falta 2.31 o posterior.", mayor, menor), instalar)
+		d.salta("git", "", fmt.Sprintf("git %d.%d: «"+terminalid.Nombre+" subir» pide 2.31 o posterior; solo importa si quieres usar git.", mayor, menor))
 		return
 	}
 	d.bien("git", "", fmt.Sprintf("git %d.%d.", mayor, menor))
@@ -943,7 +941,8 @@ func (d *diagnostico) proyecto(nombre string, servidores []*servidorMirado) {
 		return
 	}
 	var ver struct {
-		JigProject string `json:"jig_project"`
+		JigProject  string `json:"jig_project"`
+		ReceiveOnly bool   `json:"receive_only"`
 	}
 	if datos, err := p.api(http.MethodGet, ruta, nil, nil); err == nil && json.Unmarshal(datos, &ver) != nil {
 		ver.JigProject = ""
@@ -969,6 +968,9 @@ func (d *diagnostico) proyecto(nombre string, servidores []*servidorMirado) {
 	switch {
 	case x.Archived:
 		d.aviso("escribir", s.base, nombre+" está archivado: es de solo lectura.")
+		return
+	case ver.ReceiveOnly:
+		d.bien("escribir", s.base, nombre+" solo recibe. "+authz.ReceiveOnlyPhrase)
 		return
 	case puede["project.land"]:
 		d.bien("escribir", s.base, "Puedes escribir (entrar cambios) en "+nombre+".")
@@ -1049,15 +1051,15 @@ func (d *diagnostico) carpeta(carpeta string, servidores []*servidorMirado) {
 		d.falla(salidaUso, "carpeta", "", "«"+linea(carpeta)+"» no es una carpeta.")
 		return
 	}
-	for a := dir; ; a = filepath.Dir(a) {
-		if _, err := os.Stat(filepath.Join(a, ".jig", "folder.json")); err == nil {
-			d.inf.Carpeta.Estado = "jig"
-			d.bien("carpeta", "", "Es una carpeta de trabajo de jig: lo que hagas en ella entra con «jig land \"por qué\"», no con git ni con «"+terminalid.Nombre+" subir».")
-			return
+	// Lo mismo que mira «jh subir»: en la misma carpeta, jig gana a git.
+	if hay := p.mirarCarpeta(dir); hay.clase == hayJig {
+		d.inf.Carpeta.Estado = "jig"
+		es := "Va con jig (gana a git, si también lo tiene): sus cambios entran desde una carpeta de «jig start»."
+		if hay.trabajo {
+			es = "Es una carpeta de trabajo de jig: lo que hagas en ella entra con «jig land \"por qué\"», no con git."
 		}
-		if filepath.Dir(a) == a {
-			break
-		}
+		d.bien("carpeta", "", es+" Para llevarlo a jighub: «"+terminalid.Nombre+" subir "+x+"».")
+		return
 	}
 	repo, err := abrirRepo(p.ctx, dir, p.valores["rama"])
 	if err != nil {

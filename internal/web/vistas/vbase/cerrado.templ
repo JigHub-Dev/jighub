@@ -1,10 +1,17 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/authz"
+	"jighub/internal/web/ui"
+)
 
 // closedNote va donde iría el botón que hoy no se puede usar.
 templ ClosedNote() {
 	<span class="mut">{ ClosedPhrase }</span>
+}
+
+templ ReceiveOnlyNote() {
+	<p class="mut">{ authz.ReceiveOnlyPhrase }</p>
 }
 
 templ FullPage(pg Page) {

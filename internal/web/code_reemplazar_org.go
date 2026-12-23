@@ -45,6 +45,9 @@ func (s *Server) mayReplaceIn(ctx context.Context, u store.User, ref vbase.Proje
 	if p.ArchivedAt.Valid || p.JigdDoubtMs != nil || !s.can(ctx, &u, authz.ProjectLand, ref) {
 		return false
 	}
+	if s.jd.ReceiveOnly(ctx, p.JigdProject) { // enlazado: su código no se cambia aquí
+		return false
+	}
 	if blocked, err := s.com.BlockedInProject(ctx, p.ID, u); err != nil || blocked {
 		return false
 	}

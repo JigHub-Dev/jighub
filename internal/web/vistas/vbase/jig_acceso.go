@@ -12,7 +12,7 @@ type JigAccess struct {
 	NoFolders bool   `json:"-"` // nube: quien lee no trabaja en la máquina de jigd
 	Remote    string `json:"-"` // dirección de jigd para `jig login`; vacía si no está expuesto
 	Site      string `json:"-"` // dirección de jighub, que sirve el instalador de jig
-	Upload    bool   `json:"-"` // jig está abierto por red: se puede traer código con `jig git upload`, que es la única vía
+	Upload    bool   `json:"-"` // jig está abierto por red: se puede traer código con `jig push` o, desde Git, con `jig git upload`
 }
 
 // unreachable: desde fuera todavía no hay forma de conectar jig, ni por tanto una máquina de pruebas.

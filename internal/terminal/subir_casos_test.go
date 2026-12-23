@@ -63,7 +63,7 @@ func TestAbrirRepoDiceQueHacer(t *testing.T) {
 		}
 	}
 	quiere(filepath.Join(dir, "no"), "", "no es una carpeta")
-	quiere(t.TempDir(), "", "no es un repositorio", "init", "jh subir")
+	quiere(t.TempDir(), "", "no es un repositorio", "jh subir")
 	quiere(dir, "", "está vacío", "commit -m")
 
 	git("commit", "-q", "--allow-empty", "-m", "uno")

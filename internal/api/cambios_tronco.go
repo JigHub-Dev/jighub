@@ -64,6 +64,7 @@ func (a *API) trunkChanges(w http.ResponseWriter, r *http.Request, org store.Org
 		j.URL = base + "/comparar/" + slug + "@" + strconv.FormatInt(max(rec.Tx, 1)-1, 10) + ".." + strconv.FormatInt(rec.Tx, 10)
 		pg.Data = append(pg.Data, j)
 	}
+	a.markDeclared(r.Context(), p, pg.Data)
 	if resume > 0 {
 		enc := encodeCursor(strconv.FormatInt(resume, 10))
 		pg.NextCursor = &enc

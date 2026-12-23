@@ -366,6 +366,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	exch.Troncos = append(exch.Troncos, tokens.ReglaAgente(q))
 	if jd != nil {
 		exch.TrunkScope = jd.LandTrunkScope
+		exch.SoloRecibe = jd.ReceiveOnly
 		exch.JigTrunks = func(ctx context.Context, project string) ([]string, error) {
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
@@ -1104,6 +1105,12 @@ func (s *Server) project(h func(http.ResponseWriter, *http.Request, vbase.Projec
 		if p.ArchivedAt.Valid && archivedRefuses(r) {
 			s.fail(w, r, http.StatusForbidden, "Este proyecto está archivado", "Un proyecto archivado es de solo lectura. Quien es dueño puede reabrirlo en Ajustes → Avanzado.")
 			return
+		}
+		if p.JigdUnlinkedName == nil && s.jd.ReceiveOnly(r.Context(), p.JigdProject) { // enlazado por jig push (solo_recibe.go)
+			r = r.WithContext(vbase.WithReceiveOnly(r.Context()))
+			if s.refuseReceiveOnly(w, r) {
+				return
+			}
 		}
 		r = s.withProjectModBadge(r, p, up)                         // contador de reportes y apelaciones en el menú de quien modera (moderacion_sanciones.go)
 		r = s.withNav(r, p)                                         // cifras de las pestañas (navegacion.go)

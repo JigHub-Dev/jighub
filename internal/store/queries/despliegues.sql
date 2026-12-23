@@ -193,8 +193,12 @@ SELECT * FROM deployment_events WHERE project_id = $1 AND deployment_id = $2 ORD
 
 -- name: RevertsFrom :many
 -- Las reversiones de ese cambio en adelante, la más nueva primero: también las reversiones de reversiones y las propuestas
--- «Deshacer #N» unidas (proposal_undos), que jig guarda como un `land` cualquiera.
+-- «Deshacer #N» unidas (proposal_undos), que jig guarda como un `land` cualquiera. Y las reversiones
+-- declaradas, que el índice guarda como `import` con su of_tx: dicen qué está revertido, y lo que cuenta actividad o incidentes
+-- sigue mirando solo `revert`.
 SELECT t.tx, t.of_tx FROM trunk_index t WHERE t.project_id = $1 AND t.kind = 'revert' AND t.of_tx >= sqlc.arg(since)::bigint
+UNION ALL
+SELECT d.tx, d.of_tx FROM trunk_index d WHERE d.project_id = $1 AND d.kind = 'import' AND d.of_tx >= sqlc.arg(since)::bigint
 UNION ALL
 SELECT u.tx, u.of_tx FROM proposal_undos u WHERE u.project_id = $1 AND u.of_tx >= sqlc.arg(since)::bigint
 ORDER BY 1 DESC;

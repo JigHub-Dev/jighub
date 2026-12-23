@@ -49,6 +49,7 @@ func (a *API) trunkVisitGet(w http.ResponseWriter, r *http.Request, c caller) {
 	for _, rec := range got.Rows[:min(len(got.Rows), trunkVisitMax)] {
 		out.Changes = append(out.Changes, a.changeView(base, rec))
 	}
+	a.markDeclared(r.Context(), p, out.Changes)
 	ok(w, out)
 }
 

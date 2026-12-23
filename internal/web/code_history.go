@@ -71,7 +71,7 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 		vm.Marked = n
 	}
 	// Restaurar escribe en principal, también cuando la versión se toma de otro tronco.
-	vm.CanRestore = rel != "" && u != nil && !ref.Project.ArchivedAt.Valid && !vbase.CodeClosed(ctx) && s.can(ctx, u, authz.ProjectPropose, ref)
+	vm.CanRestore = rel != "" && u != nil && !ref.Project.ArchivedAt.Valid && !vbase.CodeClosed(ctx) && !vbase.ReceiveOnly(ctx) && s.can(ctx, u, authz.ProjectPropose, ref)
 	if ref.Trunk != "" { // el índice de rutas es el de principal: otro tronco se lee de jig
 		s.historyTrunk(ctx, w, r, &vm, st, rel, upTo)
 		return
@@ -107,7 +107,7 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 		for i, f := range files {
 			row := vcodigo.HistRow{
 				Tx: uint64(f.Tx), Op: f.Op, Agent: f.Agent, Motive: f.Motive, Task: f.Task, At: f.LandedAt.Time, Size: f.Size,
-				State: st.StateOf(jigd.Record{Tx: uint64(f.Tx), Kind: jigd.Kind{Type: f.Kind, Of: ofPtr(f.OfTx)}}),
+				State: st.StateOf(indexRecord(f.Tx, f.Kind, f.OfTx, f.DeclaredAt)),
 			}
 			if f.OfTx != nil {
 				row.RevertOf = uint64(*f.OfTx)
@@ -155,7 +155,7 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 		for _, d := range dirs {
 			row := vcodigo.HistRow{
 				Tx: uint64(d.Tx), Agent: d.Agent, Motive: d.Motive, Task: d.Task, At: d.LandedAt.Time, Files: int(d.Files),
-				State: st.StateOf(jigd.Record{Tx: uint64(d.Tx), Kind: jigd.Kind{Type: d.Kind, Of: ofPtr(d.OfTx)}}),
+				State: st.StateOf(indexRecord(d.Tx, d.Kind, d.OfTx, d.DeclaredAt)),
 			}
 			if d.OfTx != nil {
 				row.RevertOf = uint64(*d.OfTx)
@@ -507,7 +507,7 @@ func (s *Server) rangeChanges(ctx context.Context, p store.Project, st vbase.Sta
 	}
 	out := make([]vbase.TrunkRow, 0, len(rows))
 	for _, r := range rows {
-		rec := jigd.Record{Tx: uint64(r.Tx), Kind: jigd.Kind{Type: r.Kind, Of: ofPtr(r.OfTx)}}
+		rec := indexRecord(r.Tx, r.Kind, r.OfTx, r.DeclaredAt)
 		row := vbase.TrunkRow{Tx: rec.Tx, Agent: r.Agent, Motive: r.Motive, Task: r.Task, Files: int(r.Files), At: r.LandedAt.Time,
 			State: st.StateOf(rec), IsTip: rec.Tx == st.Tip, IsGreen: rec.Tx == st.Green}
 		if r.OfTx != nil {

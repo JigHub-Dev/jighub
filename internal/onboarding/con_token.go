@@ -59,8 +59,8 @@ func (s *Service) publishWithToken(ctx context.Context, c accounts.Caller, org s
 		"y, si es un agente, que quien responde por él pueda publicarlo. Créalo privado o publícalo desde la web.")
 }
 
-// Upload es la orden que sube el repositorio de una carpeta a p, recién creado, y lo que hay que saber de ella. Sin orden, note
-// dice por qué no se puede.
+// Upload es la orden que sube un proyecto de jig a p, recién creado, y lo que hay que saber de ella, con la de quien viene de
+// Git. Sin orden, note dice por qué no se puede.
 func (s *Service) Upload(ctx context.Context, actor authz.Actor, p store.Project) (command, note string) {
 	if s.Remote == "" {
 		return "", "Esta instalación no recibe repositorios por red."
@@ -68,10 +68,10 @@ func (s *Service) Upload(ctx context.Context, actor authz.Actor, p store.Project
 	if need, err := accounts.ReviewRequired(ctx, s.Q, p.JigdProject); err != nil || need {
 		return "", "Ahora no se puede subir un repositorio a este proyecto: exige revisión, y una subida de historia entra sin ella."
 	}
-	step := UploadStep(s.Remote, p.JigdProject)
-	note = step.Note
+	note = "Esa orden solo mira qué subiría tu proyecto de jig. Para subirlo, repítela con --confirm ID en lugar de --dry-run, con el ID del informe. " +
+		"¿Vienes de Git? Dentro de la carpeta de tu repositorio, la orden es «" + UploadStep(s.Remote, p.JigdProject).Command + "»."
 	if actor.Token != nil && !s.Authz.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p)) {
 		note += " El token con el que lo creaste no puede subir (no incluye «" + authz.ActionLabel(authz.ProjectLand) + "»): súbelo con la sesión de jig login."
 	}
-	return step.Command, note
+	return PushSteps(s.Remote, p.JigdProject)[0].Command, note
 }

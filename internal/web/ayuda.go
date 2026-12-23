@@ -343,7 +343,7 @@ func (s *Server) registerAyuda(g *http.ServeMux) {
 	adapt := func(migrateOpen bool) func() *vcomunidad.Help {
 		return sync.OnceValue(func() *vcomunidad.Help {
 			st := helpState{Cloud: !s.jigFolders(), Remote: s.cfg.JigdRemoteURL() != "", migrateOpen: migrateOpen, photo: s.cfg.PhotoUpload,
-				Upload: helpUpload(s.cfg.BaseURL, s.cfg.JigdRemoteURL()), caps: uploadCaps(configTopes(s.cfg.LandMaxMB, s.cfg.MaxFiles))}
+				Upload: helpUpload(s.cfg.BaseURL, s.cfg.JigdRemoteURL()), UploadGit: helpGitUpload(s.cfg.JigdRemoteURL()), caps: uploadCaps(configTopes(s.cfg.LandMaxMB, s.cfg.MaxFiles))}
 			out, err := installHelp(h, st, helpFromYourMachine(s.cfg.BaseURL, s.cfg.JigdRemoteURL()))
 			if err != nil {
 				slog.Error("ayuda: no se pudo adaptar a la instalación", "error", err)

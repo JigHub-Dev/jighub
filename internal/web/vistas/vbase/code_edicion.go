@@ -20,4 +20,5 @@ type EditAccess struct {
 	Folder      bool // lo que se restaura es una carpeta
 	Closed      bool // editar está cerrado para quien mira (cerrado.go): en vez de botones va la frase
 	Proposes    bool // quien mira no puede entrar al tronco: guardar crea una propuesta
+	ReceiveOnly bool // proyecto enlazado (solo_recibe.go): en vez de botones va la frase
 }

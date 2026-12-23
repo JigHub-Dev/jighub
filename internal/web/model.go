@@ -53,6 +53,7 @@ func (s *Server) loadStatus(ctx context.Context, p store.Project) (vbase.Status,
 		}
 		if jigd.TrunkOf(ctx) == "" {
 			s.effectiveReverts(ctx, p, &st)
+			st.Unverified, st.Declared = s.undeclaredPending(ctx, p.ID, st.Tip, max(st.Green, st.GreenFull), st.Unverified)
 		}
 		return st, nil
 	})
@@ -125,11 +126,7 @@ func (s *Server) loadTrunkOnly(ctx context.Context, p store.Project, st vbase.St
 		}
 	}
 	for _, r := range rows {
-		rec := jigd.Record{Tx: uint64(r.Tx), Kind: jigd.Kind{Type: r.Kind}}
-		if r.OfTx != nil {
-			of := uint64(*r.OfTx)
-			rec.Kind.Of = &of
-		}
+		rec := indexRecord(r.Tx, r.Kind, r.OfTx, r.DeclaredAt)
 		row := vbase.TrunkRow{
 			Tx: rec.Tx, Agent: r.Agent, Motive: r.Motive, Task: r.Task, Files: int(r.Files), At: r.LandedAt.Time,
 			State: st.StateOf(rec), IsTip: rec.Tx == st.Tip, IsGreen: rec.Tx == st.Green,

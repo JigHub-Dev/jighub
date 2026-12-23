@@ -28,6 +28,9 @@ templ DeletedPageView(vm DeletedVM) {
 				<input id="borrados-q" class="entrada" type="search" name="q" value={ vm.Find } maxlength="200" placeholder="Parte del nombre o de la ruta"/>
 				<button type="submit" class="btn btn-secundario">Buscar</button>
 			</form>
+			if vbase.ReceiveOnly(ctx) {
+				@vbase.ReceiveOnlyNote()
+			}
 			if vm.Pending {
 				<p class="mut">El índice de rutas todavía se está armando. Recarga en unos segundos.</p>
 			} else if len(vm.Rows) == 0 && vm.Find != "" {

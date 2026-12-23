@@ -177,6 +177,8 @@ func (s *Server) codeHealth(ctx context.Context, ref vbase.ProjectRef, st vbase.
 		}
 	case st.Green > 0:
 		h.Kind, h.Head = "ok", "Verde"
+	case st.Declared > 0 && st.Unverified == 0:
+		h.Head = "Historia declarada por su origen"
 	}
 	return h
 }

@@ -59,7 +59,8 @@ func TestTraerRepositorioSoloEnProyectoVacioYConJigPorRed(t *testing.T) {
 
 			b := expect(t, e.get(t, "/equipo/vacio/"), 200, "Primeros pasos en vacio")
 			command := "jig --server " + remote + " git upload . --project vacio"
-			if got := strings.Contains(b, title) && strings.Contains(b, command); got != c.offered {
+			push := "jig push " + remote + " vacio --dry-run"
+			if got := strings.Contains(b, title) && strings.Contains(b, command) && strings.Contains(b, push); got != c.offered {
 				t.Errorf("proyecto vacío: ofrecido=%v", got)
 			}
 			if b := expect(t, e.get(t, "/equipo/demo/primeros-pasos"), 200, "Primeros pasos en demo"); strings.Contains(b, title) {
@@ -175,8 +176,8 @@ func uploadForm(address, name string) url.Values {
 	return url.Values{"org": {"equipo"}, "subir_repo": {"1"}, "url": {address}, "nombre": {name}, "visibilidad": {"private"}}
 }
 
-// Con jig abierto por red, «Nuevo proyecto» crea el proyecto vacío y los primeros pasos enseñan el clone y la
-// subida. El servidor no se conecta a la dirección ni la guarda.
+// Con jig abierto por red, «Nuevo proyecto» crea el proyecto vacío y los primeros pasos enseñan `jig push` y, plegados,
+// el clone y la subida de Git. El servidor no se conecta a la dirección ni la guarda.
 func TestSubirRepoCreaVacioYEnsenaLosPasos(t *testing.T) {
 	var hits atomic.Int32
 	remote := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
@@ -203,8 +204,12 @@ func TestSubirRepoCreaVacioYEnsenaLosPasos(t *testing.T) {
 	cookies := w.Result().Cookies()
 	page := expect(t, e.getWith(t, "/equipo/tienda/primeros-pasos?nuevo=1&subir=1", cookies), 200,
 		"git clone "+address, "jig login "+jigdOpen, "git upload . --project tienda", "se traen desde /migrar/github")
-	if strings.Index(page, "git clone "+address) > strings.Index(page, "jig login "+jigdOpen) {
-		t.Error("el clone va delante de los demás pasos")
+	push, folded := strings.Index(page, "jig push "+jigdOpen+" tienda --dry-run"), strings.Index(page, "<summary>¿Vienes de Git?</summary>")
+	if push < 0 || folded < push {
+		t.Error("jig push va primero y lo de Git, plegado debajo")
+	}
+	if clone := strings.Index(page, "git clone "+address); clone < folded || clone > strings.Index(page, "git upload . --project tienda") {
+		t.Error("el clone va dentro de «¿Vienes de Git?», delante de la subida")
 	}
 	if strings.Contains(page, "jh subir .") {
 		t.Error("sin JIGHUB_JH no se ofrece jh")

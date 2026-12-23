@@ -58,6 +58,7 @@ type Client struct {
 	review    atomic.Pointer[ReviewRequired] // qué proyectos exigen revisión (revision.go)
 	frozen    atomic.Pointer[Frozen]         // ventanas de congelación (congelacion.go)
 	freezeCap freezeCap                      // si jigd aplica él las ventanas (congelacion_jigd.go)
+	linked    linkedCache                    // qué proyectos solo reciben (solo_recibe.go)
 	// fuera: quién lee sin ser miembro (tapado.go).
 	fuera atomic.Pointer[func(context.Context, string) bool]
 
@@ -223,7 +224,7 @@ func (c *Client) sendOnce(ctx context.Context, op string, args map[string]any, o
 	if out == nil {
 		return nil
 	}
-	if err := json.Unmarshal(resp.Result, out); err != nil {
+	if err := unmarshalResult(resp.Result, out); err != nil {
 		return fmt.Errorf("jigd %s: resultado inesperado: %w", op, err)
 	}
 	return nil

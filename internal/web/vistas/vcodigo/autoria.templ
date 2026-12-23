@@ -43,6 +43,8 @@ templ FirmasDeCambio(r jigd.Record, a vbase.AutoriaCambio) {
 				@cuentaDeCambio(a.Unio)
 			</span>
 		}
+	} else if r.Declared() && r.MergedBy != nil && *r.MergedBy != "" {
+		<span title="Declarado por el origen, no comprobado aquí">unido por { mensaje.SinCorreos(*r.MergedBy) }</span>
 	} else if r.MergedBy != nil && *r.MergedBy != "" {
 		<span title="Autoría delegada: el autor lo declaró quien unió el cambio, con el permiso act_as; jig comprobó quién lo unió">
 			if a.Autor.Handle == "" && r.Human != nil {

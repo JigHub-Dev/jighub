@@ -27,7 +27,7 @@ const (
 	refTronco      = "refs/jighub/main"
 	archivoMemoria = "subida.json"
 
-	marcaTraida = "(cherry picked from commit " // la que escribe «git cherry-pick -x», y «jh bajar»
+	marcaTraida = "(cherry picked from commit " // la que escribe «git cherry-pick -x», y «jh bajar --git»
 	marcaOrigen = "Jighub-Origen: "             // en jig: la confirmación tuya hasta la que llega un cambio que junta varias
 )
 

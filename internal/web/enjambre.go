@@ -111,11 +111,7 @@ func (s *Server) swarmVM(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 			order = append(order, row.Agent)
 		}
 		if len(byAgent[row.Agent]) < 3 {
-			rec := jigd.Record{Tx: uint64(row.Tx), Kind: jigd.Kind{Type: row.Kind}}
-			if row.OfTx != nil {
-				of := uint64(*row.OfTx)
-				rec.Kind.Of = &of
-			}
+			rec := indexRecord(row.Tx, row.Kind, row.OfTx, row.DeclaredAt)
 			byAgent[row.Agent] = append(byAgent[row.Agent], vrevision.LandRef{Tx: rec.Tx, Motive: row.Motive, At: row.LandedAt.Time, State: st.StateOf(rec)})
 		}
 	}

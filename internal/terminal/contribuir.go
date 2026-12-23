@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"time"
 
+	"jighub/internal/authz"
 	"jighub/internal/terminalid"
 )
 
@@ -175,7 +176,11 @@ func (p *peticion) contribuir() error {
 			p.di("Una propuesta necesita un issue aceptado.")
 		}
 		if c.Route == "propose" {
-			p.comoProponer(linea(p.args[0]))
+			if p.soloRecibe(base) {
+				p.di("Solo recibe. %s", authz.ReceiveOnlyPhrase)
+			} else {
+				p.comoProponer(linea(p.args[0]))
+			}
 		}
 		if c.FirstTime {
 			p.di("Es tu primera contribución a este proyecto.")

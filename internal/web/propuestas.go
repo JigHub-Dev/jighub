@@ -796,7 +796,7 @@ func (s *Server) propPage(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 			s.logErr(r, err)
 		}
 	}
-	vm.CanMerge = open && x.CanWrite && !waiting && pg.Status != nil
+	vm.CanMerge = open && x.CanWrite && !waiting && pg.Status != nil && !vbase.ReceiveOnly(ctx)
 	if vm.CanMerge && u != nil { // no se ofrece lo que la revisión exigida negaría
 		veto, err := s.props.ReviewVeto(ctx, ref.Project, *u, pr)
 		if err != nil {
@@ -827,7 +827,7 @@ func (s *Server) propPage(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 			vm.ReopenWhy = re.Why
 		}
 	}
-	vm.CanUpdate = open && !waiting && (x.CanWrite || vm.IsAuthor)
+	vm.CanUpdate = open && !waiting && !vbase.ReceiveOnly(ctx) && (x.CanWrite || vm.IsAuthor)
 	vm.CanDepend = open && !waiting && (x.CanWrite || own)
 	vm.CanLandDeps = x.CanWrite
 	if err := s.loadPropDependencies(ctx, pr, &vm); err != nil {

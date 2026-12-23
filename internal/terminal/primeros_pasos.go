@@ -2,6 +2,8 @@ package terminal
 
 // Cómo trabajar en un proyecto con jig: las órdenes de «Primeros pasos» de la web, en la terminal. jh solo las enseña, no las corre.
 
+import "jighub/internal/authz"
+
 func ordenesPrimerosPasos() []orden {
 	return []orden{
 		{ruta: "proyecto primeros-pasos", args: "<org/proyecto>", n: 1, hacer: (*peticion).proyectoPrimerosPasos,
@@ -13,6 +15,10 @@ func (p *peticion) proyectoPrimerosPasos() error {
 	ruta, err := p.proyecto(0)
 	if err != nil {
 		return err
+	}
+	if !p.json() && p.soloRecibe(ruta) {
+		p.di("Solo recibe. %s", authz.ReceiveOnlyPhrase)
+		return nil
 	}
 	return leer(p, ruta+"/first-steps", nil, func(x struct {
 		Where string `json:"where"`

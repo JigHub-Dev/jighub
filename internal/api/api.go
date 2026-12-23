@@ -705,7 +705,9 @@ type projectJSON struct {
 	ClosingInJig bool `json:"closing_in_jig,omitempty"`
 	// ClosedInJig: aquí es público pero en jig no se abre, porque otra organización de la instalación registró el mismo proyecto
 	// de jig y no lo tiene público. Solo lo ve quien puede cambiar el proyecto.
-	ClosedInJig bool     `json:"closed_in_jig,omitempty"`
+	ClosedInJig bool `json:"closed_in_jig,omitempty"`
+	// ReceiveOnly: proyecto enlazado (recibe `jig push`): aquí su código no se cambia. Solo en el detalle de un proyecto.
+	ReceiveOnly bool     `json:"receive_only,omitempty"`
 	JigProject  string   `json:"jig_project"`
 	URL         string   `json:"url"`
 	Role        string   `json:"role,omitempty"`
@@ -765,6 +767,7 @@ func (a *API) projectView(ctx context.Context, c caller, org store.Organization,
 		j.ClosedInJig = err == nil && !public
 	}
 	if detail {
+		j.ReceiveOnly = p.JigdUnlinkedName == nil && a.t.JD.ReceiveOnly(ctx, p.JigdProject)
 		j.Sections = &sectionsJSON{Issues: !p.IssuesOff, Wiki: !p.WikiOff, Discussions: p.DiscussionsOn,
 			WikiReadOnly: secciones.ReadOnly(p, secciones.Wiki), DiscussionsReadOnly: secciones.ReadOnly(p, secciones.Discussions)}
 		if role, err := a.d.Authz.ProjectRole(ctx, c.actor, authz.ProjectRes(p)); err == nil {

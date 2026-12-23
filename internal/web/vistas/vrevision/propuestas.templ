@@ -1181,6 +1181,9 @@ templ PropMergeBox(vm vbase.PropVM) {
 							</form>
 						}
 					</div>
+					if vbase.ReceiveOnly(ctx) {
+						@vbase.ReceiveOnlyNote()
+					}
 					if vm.SinProbar != "" {
 						<p class="prop-aviso" role="status">@ui.Icon("circle-dashed")<span>{ vm.SinProbar }</span></p>
 					}

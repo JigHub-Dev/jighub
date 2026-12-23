@@ -243,6 +243,9 @@ func (s *Server) editAccess(ctx context.Context, ref vbase.ProjectRef, u *store.
 	if u == nil || ref.Project.ArchivedAt.Valid || !s.can(ctx, u, authz.ProjectPropose, ref) {
 		return vbase.EditAccess{}
 	}
+	if vbase.ReceiveOnly(ctx) {
+		return vbase.EditAccess{ReceiveOnly: true}
+	}
 	l := vbase.CodeLinks{Base: ref.Base(), Tx: rf.Tip, AtTip: true}
 	if rf.Tx != rf.Tip {
 		if folder {

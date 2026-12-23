@@ -67,7 +67,7 @@ const desfase = 5 * time.Minute
 // La hora del land no sirve para elegir entre dos cuentas que tuvieron el mismo nombre: el token lo lleva desde que se pidió, y un
 // cambio que espera aprobación entra días después con la identidad de entonces. Con más de una posible no se enlaza.
 func Observar(ctx context.Context, q store.Querier, project uuid.UUID, r jigd.Record) error {
-	if r.Kind.Type != "land" || r.Responsible == nil || !r.Responsible.Verified || r.MergedBy != nil && *r.MergedBy != "" || r.Agent == "git" {
+	if r.Kind.Type != "land" || r.Declared() || r.Responsible == nil || !r.Responsible.Verified || r.MergedBy != nil && *r.MergedBy != "" || r.Agent == "git" {
 		return nil
 	}
 	kind, raw, _ := strings.Cut(r.Responsible.ID, ":")

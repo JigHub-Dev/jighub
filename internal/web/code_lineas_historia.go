@@ -128,7 +128,7 @@ func (s *Server) codeLineHistory(w http.ResponseWriter, r *http.Request, ref vba
 	}
 	vm.Ran, vm.Note = true, res.Why()
 	for _, step := range res.Steps {
-		vm.Steps = append(vm.Steps, vcodigo.LineStepRow{Step: step, Motive: step.Record.Motive, State: pg.Status.StateOf(step.Record)})
+		vm.Steps = append(vm.Steps, vcodigo.LineStepRow{Step: step, Motive: step.Record.ListedMotive(), State: pg.Status.StateOf(step.Record)})
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(vm.Steps, stepMotive)...)
 	if len(vm.Steps) > 0 { // sin la lista no se marca nada

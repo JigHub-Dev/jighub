@@ -55,10 +55,10 @@ Desde tu computadora (así se usa jighub.dev, y cualquier jighub que reciba a `j
 
 ```sh
 jh subir .
-jh bajar .
+jh bajar . --git
 ```
 
-`jh subir` lleva tus confirmaciones nuevas a jighub y `jh bajar` trae a tu rama lo que entró allí. Si los dos lados avanzaron, `jh subir` no fuerza nada: primero `jh bajar .` y después `jh subir .`. jighub no es un servidor git: no hagas `git push` ni `git clone` contra su dirección. Lo cuenta entero [Usar jighub sin dejar git](/ayuda/usar-sin-dejar-git).
+`jh subir` lleva tus confirmaciones nuevas a jighub y `jh bajar --git` trae a tu rama lo que entró allí. Si los dos lados avanzaron, `jh subir` no fuerza nada: primero `jh bajar . --git` y después `jh subir .`. jighub no es un servidor git: no hagas `git push` ni `git clone` contra su dirección. Lo cuenta entero [Usar jighub sin dejar git](/ayuda/usar-sin-dejar-git).
 
 **Solo en la máquina del servidor.** Si trabajas en la misma máquina donde corre `jigd` (un servidor tuyo), jig además habla con git por el puente `git-remote-jig`, que viene en `~/.jig/bin`. No sirve contra un servidor remoto:
 
@@ -115,7 +115,7 @@ git push origin main
    jig release
    ```
 
-9. **Convive un tiempo.** Quien siga con git usa `jh subir` y `jh bajar` (arriba). Cuando todos estén en jig, archiva el repositorio de GitHub para que nadie empuje allí por costumbre.
+9. **Convive un tiempo.** Quien siga con git usa `jh subir` y `jh bajar --git` (arriba). Cuando todos estén en jig, archiva el repositorio de GitHub para que nadie empuje allí por costumbre.
 10. **Revisa el flujo nuevo.** Mira el [Tronco](/ayuda/tronco) y el [Enjambre](/ayuda/enjambre) del proyecto: quién trabaja, qué entró, qué está en verde y qué se revirtió.
 
 ## De git a jig: tabla de comandos
@@ -141,7 +141,7 @@ Todos están en la CLI de jig (`jig help` los lista). Los que preguntan por el h
 | `git stash` y `git reset` | `jig photos` y `jig undo <foto>` | jig toma fotos de tu carpeta; `undo` vuelve a una. |
 | `git revert` | Lo hace el servidor | Si un cambio rompe el verde, el servidor lo revierte. `jig reapply @N` lo trae de vuelta a tu carpeta. |
 | `git branch -d` | `jig release` | Libera tu carpeta cuando terminas. `jig land` no la libera. |
-| `git remote add` y `git clone url` | `jh subir .` y `jh bajar .` | Tu repositorio de git sigue como está. `git clone jig::p` solo en la máquina del servidor; ver arriba. |
+| `git remote add` y `git clone url` | `jh subir .` y `jh bajar . --git` | Tu repositorio de git sigue como está. `git clone jig::p` solo en la máquina del servidor; ver arriba. |
 | Esperar la aprobación de un revisor obligatorio | `jig approvals` | Solo para zonas protegidas: el `land` sale pendiente (código 6) y `jig approvals` dice cuándo hubo decisión. |
 
 ## Migración asistida

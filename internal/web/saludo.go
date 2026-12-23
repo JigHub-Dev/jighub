@@ -39,7 +39,7 @@ func (s *Server) welcomeSettings(ctx context.Context, ref vbase.ProjectRef, u *s
 			vm.WelcomeFrom = src.Org.Slug + "/" + src.Project.Slug
 		}
 	}
-	if ref.Project.ArchivedAt.Valid || vbase.CodeClosed(ctx) {
+	if ref.Project.ArchivedAt.Valid || vbase.CodeClosed(ctx) || vbase.ReceiveOnly(ctx) {
 		return
 	}
 	if path != "" && vm.WelcomeFrom == "" {

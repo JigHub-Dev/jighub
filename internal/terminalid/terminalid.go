@@ -8,3 +8,10 @@ const Nombre = "jh"
 
 // ClientID es el cliente OAuth propio del programa (fila de oauth_apps con `builtin`). No depende del nombre.
 const ClientID = "jighub-terminal"
+
+// JigPush son los argumentos de la orden de jig que sube un proyecto de jig a jighub: `jig push <url> <destino>`
+// (contrato de la 307, §8). Es la única definición: de aquí la toman la web, la ayuda, la API, MCP y jh. Con --dry-run solo
+// mira, y la primera subida entra con --confirm <id>.
+func JigPush(url, destino string, opciones ...string) []string {
+	return append([]string{"push", url, destino}, opciones...)
+}

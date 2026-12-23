@@ -284,7 +284,7 @@ func TestDiagnosticoDeUnaCarpetaSinRepositorioDaLasOrdenes(t *testing.T) {
 	m.conJig(t, "300", true, true)
 	srv, _ := jighubSano(t, "300")
 	_, out, _ := m.correr(conSesion(t, srv.URL), "doctor", t.TempDir(), "--json")
-	if estado, arreglo := arregloDe(leerInforme(t, out), "carpeta"); estado != diagFalla || !strings.Contains(arreglo, " init") || !strings.Contains(arreglo, "jh subir ") {
+	if estado, arreglo := arregloDe(leerInforme(t, out), "carpeta"); estado != diagFalla || !strings.Contains(arreglo, "jh subir ") {
 		t.Errorf("%q %q %s", estado, arreglo, out)
 	}
 	limites := fallo(salidaRechazo, "No cabe.\n- Archivos grandes: a.bin. Para quitarlos: git filter-repo --strip-blobs-bigger-than 10M\n- Claves: .env. Quítalos con «git filter-repo --invert-paths --path ARCHIVO».")

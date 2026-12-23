@@ -129,6 +129,9 @@ func (s *Server) trunkView(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	tctx := jigd.WithTrunk(ctx, name)
 	if recs, err := s.jd.Log(tctx, ref.Project.JigdProject, 0, 0, trunkLogRows); err == nil {
 		vm.Changes = recs.Records
+		for i := range vm.Changes {
+			vm.Changes[i].Motive = vm.Changes[i].ListedMotive()
+		}
 		s.titleMotives(ctx, ref.Project.ID, motiveFields(vm.Changes, func(r *jigd.Record) *string { return &r.Motive })...)
 	} else {
 		vm.Notes = append(vm.Notes, ownFault(ctx, "No pudimos leer los cambios del tronco. Recarga en un momento.", err))

@@ -94,7 +94,8 @@ type Service struct {
 	DiskPolicy func(ctx context.Context) (only []uuid.UUID, mail, muted bool, err error)
 	// MaxProjects es cuántos proyectos admite jigd a la identidad de jighub. 0: no se avisa.
 	MaxProjects int
-	floors      map[uuid.UUID]int64 // con mu: hasta dónde llega cada proyecto sin sitio
+	floors      map[uuid.UUID]int64   // con mu: hasta dónde llega cada proyecto sin sitio
+	uploading   map[uuid.UUID]*upload // con mu: las subidas en marcha (en_marcha.go)
 	diskWasFull atomic.Bool
 }
 
@@ -693,7 +694,29 @@ func commit(quotaBytes, used int64) int64 {
 //
 // Primero baja los que sobran y vuelve a medirlos, y solo entonces sube los demás con lo que de verdad queda: en ningún momento
 // intermedio la suma de los topes puestos en jig pasa del tope del dueño.
-func (s *Service) share(ctx context.Context, st *State, reserve int64, to uuid.UUID) (int64, error) {
+func (s *Service) share(ctx context.Context, st *State, reserve int64, to uuid.UUID) (_ int64, err error) {
+	// Quien tiene una subida en marcha (en_marcha.go) recibe el hueco; también cuenta como activo para la instalación.
+	uploading := make([]bool, len(st.Projects))
+	var uploads, rest int
+	for i := range st.Projects {
+		p := &st.Projects[i]
+		if p.gone {
+			continue
+		}
+		if uploading[i] = s.track(p.ID, p.Uploads(), p.Bytes); uploading[i] {
+			uploads++
+			p.changedAt = pgtype.Timestamptz{Time: s.now(), Valid: true}
+		} else {
+			rest++
+		}
+	}
+	defer func() {
+		if err == nil || errors.Is(err, errNoQuotas) {
+			for i, p := range st.Projects {
+				s.gave(p.ID, uploading[i])
+			}
+		}
+	}()
 	// Con el disco casi lleno no se le deja crecer a nadie: cada tope baja a lo que ya ocupa (más SmallRoom). jig sigue
 	// admitiendo lo que solo borra, también de quien entra directo con `jig`.
 	diskFull := authz.DiskFull()
@@ -727,7 +750,12 @@ func (s *Service) share(ctx context.Context, st *State, reserve int64, to uuid.U
 			}
 		}
 		weight[i] = 1
-		if p.changedAt.Valid && s.now().Sub(p.changedAt.Time) < activeFor {
+		switch {
+		case uploads > 0:
+			if !uploading[i] {
+				weight[i] = 0
+			}
+		case p.changedAt.Valid && s.now().Sub(p.changedAt.Time) < activeFor:
 			weight[i] = activeWeight
 		}
 		if !p.gone { // uno que jig ya no tiene no se lleva parte del hueco
@@ -766,6 +794,12 @@ func (s *Service) share(ctx context.Context, st *State, reserve int64, to uuid.U
 			return 0, err
 		}
 	}
+	// Con una subida en marcha los demás no se reparten el hueco: solo conservan la holgura de un arreglo pequeño.
+	var spare int64
+	if uploads > 0 && rest > 0 {
+		spare = min(s.SmallRoom, free/2/int64(rest))
+		free -= spare * int64(rest)
+	}
 	target := make([]int64, n)
 	committed := make([]int64, n)
 	floor := make([]int64, n) // la holgura de quien no tiene sitio; no cuenta en lo comprometido
@@ -796,7 +830,11 @@ func (s *Service) share(ctx context.Context, st *State, reserve int64, to uuid.U
 			continue
 		}
 		// En dos pasos para no desbordar con topes grandes.
-		target[i] = max(p.occupied()+grant[i]+free/weights*weight[i]+free%weights*weight[i]/weights, 1)
+		target[i] = p.occupied() + grant[i] + free/weights*weight[i] + free%weights*weight[i]/weights
+		if uploads > 0 && !uploading[i] {
+			target[i] += spare
+		}
+		target[i] = max(target[i], 1)
 		floor[i] = s.slackFloor(p.ID, p.occupied(), target[i]-p.occupied())
 		if p.Quota != 0 && p.Quota <= max(target[i], floor[i]) {
 			p.saved = p.Quota

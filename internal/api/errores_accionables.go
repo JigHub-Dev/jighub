@@ -303,6 +303,8 @@ func whatNow(w http.ResponseWriter, code, msg string) string {
 	switch code {
 	case parada.Code, "budget_exhausted", "reverted_too_often":
 		return msg + " No reintentes: hasta que lo levanten no cambia." + held
+	case authz.ReceiveOnlyCode:
+		return msg + " No reintentes: este proyecto solo recibe." + held
 	case "outside_hours", "cannot_land_now":
 		return msg + " No reintentes en bucle: si es cuestión de tiempo, «jh esperar turno <org/proyecto>» (en MCP, wait_for con for=turn) aguarda a que puedas entrar." + held
 	}

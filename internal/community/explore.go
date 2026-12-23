@@ -132,6 +132,8 @@ SELECT p.id, p.org_id, p.slug, p.name, p.description, p.jigd_project, p.visibili
            (SELECT max(v.run_ms + v.duration_ms) FROM verify_runs v WHERE v.project_id = p.id AND v.ok) END,
        coalesce(coalesce(k.tip, (SELECT s.indexed_tip FROM trunk_index_state s WHERE s.project_id = p.id))
            > (SELECT v.tip FROM verify_runs v WHERE v.project_id = p.id AND v.ok ORDER BY v.run_ms DESC LIMIT 1), false)
+       AND EXISTS (SELECT 1 FROM trunk_index u WHERE u.project_id = p.id AND u.declared_at IS NULL -- lo declarado no está pendiente
+           AND u.tx > (SELECT v.tip FROM verify_runs v WHERE v.project_id = p.id AND v.ok ORDER BY v.run_ms DESC LIMIT 1))
 FROM projects p JOIN organizations o ON o.id = p.org_id
 LEFT JOIN project_figures k ON k.project_id = p.id AND k.computed_at > now() - interval '2 hours'
      AND k.tip = (SELECT s.indexed_tip FROM trunk_index_state s WHERE s.project_id = p.id)`

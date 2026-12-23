@@ -486,6 +486,9 @@ func explain(err error, tip uint64) error {
 	case errors.As(err, &mem):
 		return err
 	case errors.As(err, &shut): // congelación, tope de agente u otro freno: no entró nada
+		if shut.Motivo == authz.ReceiveOnlyPhrase { // proyecto enlazado: no es un freno que se levante solo
+			return refuse(http.StatusForbidden, authz.ReceiveOnlyCode, "%s", shut.Motivo)
+		}
 		return refuse(http.StatusForbidden, "cannot_land_now", "%s", shut.Motivo)
 	case errors.As(err, &review):
 		return refuse(http.StatusForbidden, "review_required", "%s", review.UserMessage())

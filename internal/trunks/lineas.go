@@ -162,7 +162,7 @@ func Diverge(ctx context.Context, lg lineReader, project string, list []Trunk, f
 				if rec.Tx < first || rec.Tx > seg.to {
 					continue
 				}
-				c := LineChange{Trunk: seg.trunk, Tx: rec.Tx, Kind: rec.IndexKind(), Agent: rec.Agent, Motive: rec.Motive,
+				c := LineChange{Trunk: seg.trunk, Tx: rec.Tx, Kind: rec.IndexKind(), Agent: rec.Agent, Motive: rec.ListedMotive(),
 					SameAs: sameIn(list, other, seg.trunk, rec.Tx)}
 				if rec.Kind.Of != nil {
 					c.Reverts = *rec.Kind.Of

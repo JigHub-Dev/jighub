@@ -272,7 +272,8 @@ El parche de una propuesta es un diff unificado hecho sobre el cambio que digas 
 
 ```sh
 {{terminal}} subir .                                        # crea el proyecto con el repositorio de git de la carpeta
-{{terminal}} bajar .
+{{terminal}} bajar proyecto                                # lo baja a una carpeta de jig, o la pone al día
+{{terminal}} bajar . --git                                 # trae lo nuevo a tu repositorio de git
 {{terminal}} migrar equipo/proyecto github dueno/repositorio
 {{terminal}} webhooks equipo/proyecto
 {{terminal}} organizacion miembros equipo

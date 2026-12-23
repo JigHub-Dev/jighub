@@ -39,7 +39,7 @@ WHERE project_id = @project_id AND path = ANY(@paths::text[]) AND tx <= @tx
 ORDER BY path, tx DESC;
 
 -- name: FileHistory :many
-SELECT t.tx, t.op, t.size, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, i.has_notes, i.landed_at, i.human
+SELECT t.tx, t.op, t.size, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, i.has_notes, i.landed_at, i.human, i.declared_at
 FROM path_touch t
 JOIN trunk_index i ON i.project_id = t.project_id AND i.tx = t.tx
 WHERE t.project_id = $1 AND t.path = $2 AND t.tx <= $3
@@ -99,7 +99,7 @@ WHERE project_id = @project_id AND tx > @after_tx::bigint
   AND (@agent::text = '' OR lower(agent) = lower(@agent))
   AND (@task::text = '' OR task ILIKE '%' || @task || '%')
   AND (NOT @restrict::boolean OR tx = ANY(@txs::bigint[]))
-  AND (@q::text = '' OR motive ILIKE '%' || @q || '%' OR task ILIKE '%' || @q || '%' OR agent ILIKE '%' || @q || '%')
+  AND (@q::text = '' OR (motive ILIKE '%' || @q || '%' AND (declared_at IS NULL OR motive <> 'motivo no publicado')) OR task ILIKE '%' || @q || '%' OR agent ILIKE '%' || @q || '%')
 ORDER BY tx DESC
 LIMIT @lim;
 
@@ -121,7 +121,7 @@ SELECT i.tx, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, i.has_notes, i
         SELECT count(*) FROM path_touch c
         WHERE c.project_id = i.project_id AND c.tx = i.tx AND c.path ~>=~ $2::text AND c.path ~<~ (left($2::text, -1) || '0')
     ) END)::int AS files,
-    i.human
+    i.human, i.declared_at
 FROM trunk_index i
 WHERE i.project_id = $1 AND i.tx <= $3
   AND ($2::text = '' OR EXISTS (
@@ -133,7 +133,7 @@ LIMIT $4;
 -- name: FileHistoryFiltered :many
 -- FileHistory con los filtros de la historia: agente y persona sin distinguir mayúsculas («» no filtra) y landed_at en [since, until). Las mismas
 -- columnas y en el mismo orden, que Go convierte una fila en la otra.
-SELECT t.tx, t.op, t.size, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, i.has_notes, i.landed_at, i.human
+SELECT t.tx, t.op, t.size, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, i.has_notes, i.landed_at, i.human, i.declared_at
 FROM path_touch t
 JOIN trunk_index i ON i.project_id = t.project_id AND i.tx = t.tx
 WHERE t.project_id = sqlc.arg(project_id) AND t.path = sqlc.arg(path) AND t.tx <= sqlc.arg(tx)
@@ -150,7 +150,7 @@ SELECT i.tx, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, i.has_notes, i
         SELECT count(*) FROM path_touch c
         WHERE c.project_id = i.project_id AND c.tx = i.tx AND c.path ~>=~ sqlc.arg(prefix)::text AND c.path ~<~ (left(sqlc.arg(prefix)::text, -1) || '0')
     ) END)::int AS files,
-    i.human
+    i.human, i.declared_at
 FROM trunk_index i
 WHERE i.project_id = sqlc.arg(project_id) AND i.tx <= sqlc.arg(tx)
   AND (sqlc.arg(agent)::text = '' OR lower(i.agent) = lower(sqlc.arg(agent)::text))

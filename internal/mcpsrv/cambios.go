@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"jighub/internal/declarado"
 )
 
 // list_changes: los cambios de un proyecto, o los que tocaron un archivo o carpeta, filtrados por agente, persona y fechas. Es GET
@@ -50,14 +52,15 @@ func (s *session) listChanges(ctx context.Context, in listChangesInput) (string,
 			Path string `json:"path"`
 			Op   string `json:"op"`
 		} `json:"paths"`
-		PathsTotal int        `json:"paths_total"`
-		Area       string     `json:"area"`
-		Tx         uint64     `json:"tx"`
-		Kind       string     `json:"kind"`
-		Agent      string     `json:"agent"`
-		Human      string     `json:"human"`
-		Motive     string     `json:"motive"`
-		CreatedAt  *time.Time `json:"created_at"`
+		PathsTotal       int        `json:"paths_total"`
+		Area             string     `json:"area"`
+		Tx               uint64     `json:"tx"`
+		Kind             string     `json:"kind"`
+		Agent            string     `json:"agent"`
+		Human            string     `json:"human"`
+		Motive           string     `json:"motive"`
+		CreatedAt        *time.Time `json:"created_at"`
+		declarado.Campos            // solo en un cambio subido con jig
 	}]
 	if err := s.get(ctx, base+"/changes?"+q.Encode(), &d); err != nil {
 		return "", err
@@ -90,6 +93,7 @@ func (s *session) listChanges(ctx context.Context, in listChangesInput) (string,
 			if c.Kind == "revert" {
 				kind = " [reversión]"
 			}
+			kind += c.Marcas()
 			switch c.Area {
 			case "program":
 				kind += " [toca el programa]"

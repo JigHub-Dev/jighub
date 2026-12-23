@@ -5,6 +5,7 @@ package terminal
 import (
 	"strings"
 
+	"jighub/internal/authz"
 	"jighub/internal/terminalid"
 )
 
@@ -88,6 +89,8 @@ func (p *peticion) quePuedo() error {
 		c := x.Contribute
 		p.di("\nCómo se contribuye:")
 		switch {
+		case (puede["project.land"] || puede["project.propose"]) && p.soloRecibe(base):
+			p.di("  Solo recibe. %s", authz.ReceiveOnlyPhrase)
 		case puede["project.land"] && c.Jig != "none":
 			p.di("  Puedes entrar cambios. Antes: %s puedo-entrar %s. Las órdenes de jig: %s proyecto primeros-pasos %s.", yo, proyecto, yo, proyecto)
 		case puede["project.land"]:

@@ -14,7 +14,7 @@ import (
 // withGuide añade a la documentación de la nube las páginas con «solo:», con sus huecos rellenos.
 // start son los huecos de «Empieza aquí» (helpStart).
 func withGuide(cloud *vcomunidad.Help, only []vcomunidad.HelpFile, site, remote, caps string, start []string) (*vcomunidad.Help, error) {
-	fill := strings.NewReplacer(append([]string{"{{ordenes}}", helpCycle(site, remote), "{{runner}}", helpRunner(remote), "{{subir}}", helpUpload(site, remote), "{{topes}}", caps}, start...)...)
+	fill := strings.NewReplacer(append([]string{"{{ordenes}}", helpCycle(site, remote), "{{runner}}", helpRunner(remote), "{{subir}}", helpUpload(site, remote), "{{subir_git}}", helpGitUpload(remote), "{{topes}}", caps}, start...)...)
 	out := &vcomunidad.Help{BySlug: map[string]*vcomunidad.HelpPage{}}
 	add := func(p *vcomunidad.HelpPage) {
 		out.Pages = append(out.Pages, p)

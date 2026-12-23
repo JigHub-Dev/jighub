@@ -2100,6 +2100,10 @@ class Change(_ChangeRequired, total=False):
     paths: List[TouchedPath]
     paths_total: int
     area: str
+    state: str
+    declared_origin: Optional[DeclaredOrigin]
+    omitted: List[str]
+    unpublished: bool
 
 
 class _ChangeAppliedRequired(TypedDict):
@@ -2160,6 +2164,10 @@ class ChangeDetail(_ChangeDetailRequired, total=False):
     paths: List[TouchedPath]
     paths_total: int
     area: str
+    state: str
+    declared_origin: Optional[DeclaredOrigin]
+    omitted: List[str]
+    unpublished: bool
     trunk: str
     description: Optional[str]
     jig_notes: List[JigNote]
@@ -3316,6 +3324,26 @@ class Decision(_DecisionRequired, total=False):
 
     trunk: str
     tx: Optional[int]
+
+
+class DeclaredCheck(TypedDict):
+    """Esquema `DeclaredCheck` de la API."""
+
+    command: str
+    duration_ms: int
+
+
+class _DeclaredOriginRequired(TypedDict):
+    project_id: str
+
+
+class DeclaredOrigin(_DeclaredOriginRequired, total=False):
+    """Esquema `DeclaredOrigin` de la API."""
+
+    check: Optional[DeclaredCheck]
+    zones: List[DeclaredCheck]
+    agent_test: Optional[bool]
+    green: str
 
 
 class _DefRequired(TypedDict):
@@ -9891,6 +9919,7 @@ class Project(_ProjectRequired, total=False):
 
     closing_in_jig: bool
     closed_in_jig: bool
+    receive_only: bool
     role: str
     can: List[str]
     sections: Optional[Sections]

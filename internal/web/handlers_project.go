@@ -199,6 +199,7 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	vm := vbase.ChangeVM{Page: pg, Change: c, Tab: tab, Base: ref.Base() + "/cambio/" + strconv.FormatUint(tx, 10), X: x}
 	vm.Autoria = s.autoriaDeCambio(ctx, ref, u, c.Show.Record)
+	vm.Origin = declaredOrigin(c.Show.Record, member)
 	if member { // quién gastó qué es de los miembros (gasto.go)
 		vm.Gasto = s.changeTokenUsage(r, ref, tx)
 	}

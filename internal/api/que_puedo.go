@@ -66,7 +66,7 @@ type hereActionJSON struct {
 type hereDeniedJSON struct {
 	Permission string `json:"permission"`
 	Label      string `json:"label"`
-	// Reason: account (sin token), archived, moderation, person_only, token_permission, token_scope, role, blocked (una
+	// Reason: account (sin token), archived, moderation, linked_receive_only (enlazado por jig push), person_only, token_permission, token_scope, role, blocked (una
 	// política o un freno) o instance_admin.
 	Reason string `json:"reason"`
 	How    string `json:"how,omitempty"`
@@ -173,8 +173,9 @@ func (a *API) whatCanIDo(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 	}
 
+	recibe := p.JigdUnlinkedName == nil && a.t.JD.ReceiveOnly(ctx, p.JigdProject) // enlazado: su código solo entra desde el origen
 	for _, act := range hereActions {
-		if denied, no := a.hereDenial(ctx, c, p, act, moderated.You); no {
+		if denied, no := a.hereDenial(ctx, c, p, act, moderated.You, recibe); no {
 			out.Cannot = append(out.Cannot, denied)
 			continue
 		}
@@ -208,10 +209,12 @@ func (a *API) whatCanIDo(w http.ResponseWriter, r *http.Request, c caller) {
 
 // hereDenial dice si la acción se le niega a quien llama y por qué. Lo que se apagó o se frenó en el proyecto va antes que el
 // permiso: con archivado o un límite de interacción, tener el rol no basta.
-func (a *API) hereDenial(ctx context.Context, c caller, p store.Project, act authz.Action, moderated *participationYouJSON) (hereDeniedJSON, bool) {
+func (a *API) hereDenial(ctx context.Context, c caller, p store.Project, act authz.Action, moderated *participationYouJSON, recibe bool) (hereDeniedJSON, bool) {
 	d := hereDeniedJSON{Permission: string(act), Label: authz.ActionLabel(act)}
 	allowed := a.can(ctx, c, act, p)
 	switch {
+	case recibe && act == authz.ProjectLand: // proyecto enlazado: el cambio llega con la subida desde el origen
+		d.Reason, d.How = authz.ReceiveOnlyCode, authz.ReceiveOnlyPhrase
 	case c.actor.IsAnonymous() && (!allowed || act != authz.ProjectRead):
 		d.Reason, d.How = "account", "Sin cuenta solo se lee. Entra con un token."
 	case allowed && p.ArchivedAt.Valid && act != authz.ProjectRead:

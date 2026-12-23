@@ -12,6 +12,9 @@ templ folderActions(a vbase.EditAccess) {
 	if a.Closed {
 		@vbase.ClosedNote()
 	}
+	if a.ReceiveOnly {
+		@vbase.ReceiveOnlyNote()
+	}
 	if a.Show && a.Folder && a.RestoreHref != "" {
 		<div class="cod-gestion" role="group" aria-label="Restaurar esta carpeta">
 			<span class="ed-aviso-punta">Para editar, <a href={ templ.SafeURL(a.TipHref) }>abre la punta</a>.</span>

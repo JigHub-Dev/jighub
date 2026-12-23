@@ -86,6 +86,6 @@ func (s *Server) codeDeleted(w http.ResponseWriter, r *http.Request, ref vbase.P
 			vm.Older += "&q=" + vcodigo.EscQuery(vm.Find)
 		}
 	}
-	vm.CanRestore = u != nil && !p.ArchivedAt.Valid && !vbase.CodeClosed(ctx) && s.can(ctx, u, authz.ProjectPropose, ref)
+	vm.CanRestore = u != nil && !p.ArchivedAt.Valid && !vbase.CodeClosed(ctx) && !vbase.ReceiveOnly(ctx) && s.can(ctx, u, authz.ProjectPropose, ref)
 	s.render(w, r, http.StatusOK, vcodigo.DeletedPageView(vm))
 }

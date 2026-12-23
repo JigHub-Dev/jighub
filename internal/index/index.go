@@ -128,7 +128,7 @@ func indexRange(ctx context.Context, q store.Querier, jd *jigd.Client, project s
 func markUploaded(ctx context.Context, q store.Querier, project uuid.UUID, records []jigd.Record) error {
 	p := store.AddSourceCommitsParams{ProjectID: project}
 	for _, r := range records {
-		if r.Uploaded() {
+		if r.Uploaded() && r.OriginCommit != nil { // lo subido con jig no trae confirmación de git
 			p.Shas, p.Txs, p.Exacts = append(p.Shas, *r.OriginCommit), append(p.Txs, int64(r.Tx)), append(p.Exacts, true)
 		}
 	}
@@ -144,10 +144,15 @@ func upsert(ctx context.Context, q store.Querier, project uuid.UUID, r jigd.Reco
 		v := int64(*r.Kind.Of)
 		of = &v
 	}
+	var declared pgtype.Timestamptz
+	if r.Declared() { // cuándo se indexó aquí: la hora del registro es la del origen. Al volver a indexar se queda la primera
+		declared = pgtype.Timestamptz{Time: time.Now(), Valid: true}
+	}
 	return q.UpsertTrunkRecord(ctx, store.UpsertTrunkRecordParams{
 		ProjectID: project, Tx: int64(r.Tx), Parent: int64(r.Parent), Kind: r.IndexKind(), OfTx: of,
-		Agent: r.Agent, Model: r.Model, Human: r.Human, Motive: r.Motive, Task: r.Task, Folder: r.Folder,
+		Agent: r.Agent, Model: r.Model, Human: r.Human, Motive: r.ListedMotive(), Task: r.Task, Folder: r.Folder,
 		Files: int32(r.Files), HasNotes: r.HasNotes,
-		LandedAt: pgtype.Timestamptz{Time: time.UnixMilli(r.TimeUnixMs), Valid: true},
+		LandedAt:   pgtype.Timestamptz{Time: time.UnixMilli(r.TimeUnixMs), Valid: true},
+		DeclaredAt: declared,
 	})
 }

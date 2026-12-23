@@ -22,7 +22,7 @@ func TestAyudaEmpiezaAqui(t *testing.T) {
 	}
 	e := newCloudEnv(t, open, func(c *config.Config) { c.GitHub = config.OAuthApp{ClientID: "id", ClientSecret: "secreto"} })
 	b := expect(t, e.get(t, page), 200, "Empieza aquí", "Si te invitaron a un proyecto que ya existe", "Me encargo", "Continuar con GitHub", "Mandarme un código", "Voy a subir un repositorio que ya tengo",
-		"jig login https://jigd.ejemplo.com", "git upload . --project mi-usuario.mi-proyecto", "export JIG_AGENT=mi-agente",
+		"jig login https://jigd.ejemplo.com", "jig push https://jigd.ejemplo.com mi-usuario.mi-proyecto --dry-run", "git upload . --project mi-usuario.mi-proyecto", "export JIG_AGENT=mi-agente",
 		"128 MB por subida", "20 000 archivos por proyecto", "5 GB en total")
 	if strings.Contains(b, "{{") || strings.ContainsAny(reKbd.ReplaceAllString(b, ""), "—→⟶➜") || strings.Contains(b, "Continuar con Google") {
 		t.Errorf("la guía tiene huecos sin rellenar, flechas o rayas, u ofrece Google sin tenerlo")

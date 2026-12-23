@@ -43,7 +43,7 @@ func (c *Client) callMedido(ctx context.Context, op string, args map[string]any,
 		return c.call(ctx, op, args, out) // la rechaza sin tocar la red; no se mide
 	}
 	start := time.Now()
-	err := frozenRefusal(c.call(ctx, op, args, out))
+	err := linkedRefusal(frozenRefusal(c.call(ctx, op, args, out)))
 	if op == "project_delete" && err == nil {
 		c.Forget()
 	}

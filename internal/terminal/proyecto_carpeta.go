@@ -336,7 +336,12 @@ func (p *peticion) proyectoDeLaCarpeta(dir string) (string, error) {
 	if estado.Project == "" {
 		return "", uso("jig no dijo de qué proyecto es la carpeta.")
 	}
-	de := "«" + linea(estado.Project) + "»"
+	return p.proyectoDelDeJig(estado.Project)
+}
+
+// proyectoDelDeJig es el único proyecto a la vista vinculado a ese proyecto de jig.
+func (p *peticion) proyectoDelDeJig(deJig string) (string, error) {
+	de := "«" + linea(deJig) + "»"
 	q := url.Values{"limit": {"100"}}
 	var hay []string
 	for vuelta := 0; ; vuelta++ {
@@ -352,7 +357,7 @@ func (p *peticion) proyectoDeLaCarpeta(dir string) (string, error) {
 			return "", fallo(salidaServidor, ilegibleRespuesta)
 		}
 		for _, x := range pg.Data {
-			if x.JigProject == estado.Project && reProyecto.MatchString(x.Org+"/"+x.Slug) {
+			if x.JigProject == deJig && reProyecto.MatchString(x.Org+"/"+x.Slug) {
 				hay = append(hay, x.Org+"/"+x.Slug)
 			}
 		}

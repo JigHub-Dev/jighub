@@ -38,11 +38,14 @@ templ NewProjectPage(vm NewProjectVM) {
 							<legend>Código que ya tienes</legend>
 							<label class="opcion">
 								<input type="checkbox" name="subir_repo" value="1" checked?={ vm.Checked["subir_repo"] }/>
-								<span>Voy a subir un repositorio que ya tengo<small>El proyecto nace sin archivos: sin plantilla, README, .gitignore, jig.toml ni licencia. Al crearlo verás la orden para subirlo desde tu computadora con su historia. Desmárcalo para empezar un proyecto nuevo.</small></span>
+								<span>Voy a subir un repositorio que ya tengo<small>El proyecto nace sin archivos: sin plantilla, README, .gitignore, jig.toml ni licencia. Al crearlo verás cómo subirlo desde tu computadora, con su historia, con jig push. Desmárcalo para empezar un proyecto nuevo.</small></span>
 							</label>
 						</fieldset>
 						<div class="con-direccion">
-							@ui.TextInput(ui.FieldProps{ID: "n-url", Name: "url", Label: "Dirección del repositorio", Value: vm.Val["url"], Optional: true, Placeholder: "https://github.com/organizacion/proyecto", Hint: "https sin usuario ni clave. Solo sirve para poner delante la orden git clone: el servidor no se conecta a ella ni la guarda. Si ya tienes la carpeta, déjalo vacío."})
+							<details open?={ vm.Val["url"] != "" }>
+								<summary>¿Vienes de Git?</summary>
+								@ui.TextInput(ui.FieldProps{ID: "n-url", Name: "url", Label: "Dirección del repositorio", Value: vm.Val["url"], Optional: true, Placeholder: "https://github.com/organizacion/proyecto", Hint: "https sin usuario ni clave. Solo sirve para poner delante la orden git clone: el servidor no se conecta a ella ni la guarda. Si ya tienes la carpeta, déjalo vacío."})
+							</details>
 						</div>
 					}
 					@vbase.OrgSelect(vm.Orgs)
@@ -124,7 +127,7 @@ templ NewProjectPage(vm NewProjectVM) {
 	}
 }
 
-// newProjectHint es el texto de una lista sin proyectos: solo nombra git si se puede traer un repositorio.
+// newProjectHint es el texto de una lista sin proyectos: solo nombra lo que ya tengas si se puede subir.
 func NewProjectHint(ctx context.Context, withGit string) string {
 	if vbase.CanBringGit(ctx) {
 		return withGit
@@ -215,16 +218,18 @@ templ FirstStepsPage(vm FirstStepsVM) {
 						@vbase.StepList(vm.Guide.Config.Steps)
 					</section>
 				}
-				<section class="seccion" aria-labelledby="fp-git">
-					<h2 id="fp-git">Si prefieres git</h2>
-					if vm.GitByNet {
-						<p class="mut">
-							Desde tu máquina sigues en git y subes y bajas con <a href="/ayuda/terminal"><span class="mono">jh</span></a>. No hagas git push ni git clone contra jighub. <a href="/ayuda/usar-sin-dejar-git">Usar jighub sin dejar git</a>.
-						</p>
-					} else {
-						<p class="mut">Solo en la máquina donde corre el servidor: el puente <span class="mono">git-remote-jig</span> deja usar git sin salir de jig, y cada confirmación que empujas entra como su propio land.</p>
-					}
-					@vbase.StepList(vm.Guide.Git)
+				<section class="seccion">
+					<details>
+						<summary>¿Vienes de Git?</summary>
+						if vm.GitByNet {
+							<p class="mut">
+								Desde tu máquina sigues en git y subes y bajas con <a href="/ayuda/terminal"><span class="mono">jh</span></a>. No hagas git push ni git clone contra jighub. <a href="/ayuda/usar-sin-dejar-git">Usar jighub sin dejar git</a>.
+							</p>
+						} else {
+							<p class="mut">Solo en la máquina donde corre el servidor: el puente <span class="mono">git-remote-jig</span> deja usar git sin salir de jig, y cada confirmación que empujas entra como su propio land.</p>
+						}
+						@vbase.StepList(vm.Guide.Git)
+					</details>
 				</section>
 				if vm.User != nil {
 					<section class="seccion" aria-labelledby="fp-agentes">
@@ -250,16 +255,24 @@ templ repoUploadSection(repo RepoUpload) {
 	<section class="seccion" id="traer-repo" aria-labelledby="fp-repo">
 		<h2 id="fp-repo">Traer un repositorio que tienes en tu computadora</h2>
 		<p class="mut">
-			Se sube con su historia, que queda desde &#64;2. Hazlo antes que nada: en cuanto el proyecto tenga un archivo o un cambio, ya no se puede.
-			{ repo.Caps } Si la subida se rechaza, no entra nada y el motivo sale en tu terminal.
+			Se sube con su historia. Hazlo antes que nada: en cuanto el proyecto tenga un archivo o un cambio, ya no se puede.
 			if vbase.JigFolders(ctx) {
 				Necesitas jig instalado en tu computadora.
-			} else {
-				<a href="/ayuda/traer-repositorio">Límites y errores.</a>
 			}
 		</p>
 		@vbase.StepList(repo.Steps)
-		@repoTroubles(repo.Troubles)
+		<details>
+			<summary>¿Vienes de Git?</summary>
+			<p class="mut">
+				Con jig instalado y dentro, sube tu repositorio: su historia queda desde &#64;2.
+				{ repo.Caps } Si la subida se rechaza, no entra nada y el motivo sale en tu terminal.
+				if !vbase.JigFolders(ctx) {
+					<a href="/ayuda/traer-repositorio">Límites y errores.</a>
+				}
+			</p>
+			@vbase.StepList(repo.Git)
+			@repoTroubles(repo.Troubles)
+		</details>
 	</section>
 }
 

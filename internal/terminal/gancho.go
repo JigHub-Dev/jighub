@@ -134,6 +134,9 @@ func (p *peticion) ganchoInstalar() error {
 	if err != nil {
 		return err
 	}
+	if p.mirarCarpeta(s.repo.raiz).clase == hayJig {
+		return uso("Esta carpeta va con jig, que gana a git: el gancho de git no sirve aquí. Sube con: " + terminalid.Nombre + " subir " + citar(carpeta))
+	}
 	// Solo para un repositorio que ya se subió: un «git push» no crea proyectos.
 	primero := fallo(salidaNoExiste, "Este repositorio todavía no se ha subido a este jighub. Primero:\n  "+terminalid.Nombre+" subir "+citar(carpeta))
 	recuerdos := leerRecuerdos(s.repo)
@@ -235,6 +238,10 @@ func (p *peticion) ganchoCorrer() error {
 // error, si no había forma de saber que el push llegó.
 func (p *peticion) subeTrasElPush(s sitioGancho, remoto string) (subido bool, err error) {
 	raiz := s.repo.raiz
+	if p.mirarCarpeta(raiz).clase == hayJig {
+		p.di("Esta carpeta va con jig, que gana a git: el push de git no sube nada. Sube con: %s subir .", terminalid.Nombre)
+		return false, nil
+	}
 	if _, errURL := salidaGit(p.ctx, raiz, "config", "--get", "remote."+remoto+".url"); errURL != nil {
 		p.di("El push no fue a un remoto con nombre, así que no se sabe si llegó. Sube con: %s subir .", terminalid.Nombre)
 		return false, nil

@@ -121,8 +121,7 @@ func noEsRepo(abs, x string, err error) error {
 	if errors.As(err, &sale) && strings.Contains(string(sale.Stderr), "dubious ownership") {
 		return uso("git no se fía de esta carpeta porque es de otro usuario. Si es tuya:\n  git config --global --add safe.directory " + citar(abs))
 	}
-	return uso("La carpeta no es un repositorio de git. Para subirla, hazla uno (antes pon en .gitignore las claves y lo que se genera):\n  " +
-		pasosDeRepoNuevo(x))
+	return uso("La carpeta no es un repositorio de git. Para subirla no hace falta:\n  jh subir " + x)
 }
 
 func pasosDeRepoNuevo(x string) string {

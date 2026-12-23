@@ -724,7 +724,7 @@ templ OrgProjectsPage(vm vbase.OrgVM) {
 				} else if vbase.CodeClosed(ctx) {
 					@ui.EmptyState("No hay proyectos que ver", vbase.ClosedPhrase, nil)
 				} else if vm.CanNewProject {
-					@ui.EmptyState("No hay proyectos que ver", vcodigo.NewProjectHint(ctx, "Crea uno desde cero o trae un repositorio de git con su historia."), ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nuevo proyecto", Href: "/nuevo?org=" + vm.Org.Slug, Icon: "plus"}))
+					@ui.EmptyState("No hay proyectos que ver", vcodigo.NewProjectHint(ctx, "Crea uno desde cero o trae uno que ya tengas, con su historia."), ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nuevo proyecto", Href: "/nuevo?org=" + vm.Org.Slug, Icon: "plus"}))
 					<p class="mut"><a href="/ayuda/crear-proyecto">Cómo crear o traer un proyecto</a></p>
 				} else {
 					@ui.EmptyState("No ves ningún proyecto aquí", "Los proyectos privados solo los ven quienes tienen acceso. Pide acceso al dueño del proyecto.", nil)

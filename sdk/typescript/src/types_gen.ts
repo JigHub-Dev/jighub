@@ -1667,6 +1667,10 @@ export interface Change {
   paths?: TouchedPath[];
   paths_total?: number;
   area?: string;
+  state?: string;
+  declared_origin?: DeclaredOrigin | null;
+  omitted?: string[];
+  unpublished?: boolean;
 }
 
 /** Esquema `ChangeApplied` de la API. */
@@ -1713,6 +1717,10 @@ export interface ChangeDetail {
   paths?: TouchedPath[];
   paths_total?: number;
   area?: string;
+  state?: string;
+  declared_origin?: DeclaredOrigin | null;
+  omitted?: string[];
+  unpublished?: boolean;
   trunk?: string;
   agent_says: { motive: string; task?: string; notes?: string };
   server_saw: { check?: ServerCheck | null; batch_size?: number; verified?: unknown; reverted_by?: unknown; approved_by?: unknown; zones?: unknown };
@@ -2636,6 +2644,21 @@ export interface Decision {
   decided_by: string;
   tx?: number | null;
   already: boolean;
+}
+
+/** Esquema `DeclaredCheck` de la API. */
+export interface DeclaredCheck {
+  command: string;
+  duration_ms: number;
+}
+
+/** Esquema `DeclaredOrigin` de la API. */
+export interface DeclaredOrigin {
+  project_id: string;
+  check?: DeclaredCheck | null;
+  zones?: DeclaredCheck[];
+  agent_test?: boolean | null;
+  green?: string;
 }
 
 /** Esquema `Def` de la API. */
@@ -8000,6 +8023,7 @@ export interface Project {
   visibility: string;
   closing_in_jig?: boolean;
   closed_in_jig?: boolean;
+  receive_only?: boolean;
   jig_project: string;
   url: string;
   role?: string;

@@ -237,16 +237,16 @@ func TestBajarSinReescribirYVolverASubir(t *testing.T) {
 	antes := j.ok(j.repo, "rev-parse", "HEAD")
 	j.cambioEnJighub("web.txt", "hecho en la web\n", "cambio de la web")
 	contiene(t, j.corre(0, "subir", j.repo), "jighub avanzó 1", "jh bajar ")
-	contiene(t, j.corre(0, "bajar", j.repo, "--estado"), "cambio de la web")
+	contiene(t, j.corre(0, "bajar", j.repo, "--git", "--estado"), "cambio de la web")
 	if j.ok(j.repo, "rev-parse", "HEAD") != antes {
 		t.Fatal("--estado movió la rama")
 	}
-	contiene(t, j.corre(0, "bajar", j.repo), "Bajados 1 cambios", "@9 web: cambio de la web")
+	contiene(t, j.corre(0, "bajar", j.repo, "--git"), "Bajados 1 cambios", "@9 web: cambio de la web")
 	if j.ok(j.repo, "rev-parse", "HEAD^") != antes || j.ok(j.repo, "status", "--porcelain") != "" {
 		t.Fatal("la rama solo debía avanzar una confirmación, limpia")
 	}
 	j.mismoContenido()
-	contiene(t, j.corre(0, "bajar", j.repo), "al día")
+	contiene(t, j.corre(0, "bajar", j.repo, "--git"), "al día")
 	contiene(t, j.corre(0, "subir", j.repo), "al día")
 	j.confirma("c.txt", "c\n", "después de bajar")
 	contiene(t, j.corre(0, "subir", j.repo), "1 confirmaciones nuevas")
@@ -260,7 +260,7 @@ func TestLosDosAvanzaron(t *testing.T) {
 	j.confirma("c.txt", "c\n", "la mía")
 	contiene(t, j.corre(salidaChoque, "subir", j.repo), "los dos lados avanzaron", "la mía", "cambio de la web", "jh bajar ")
 	mia := j.ok(j.repo, "rev-parse", "HEAD")
-	contiene(t, j.corre(0, "bajar", j.repo), "1 confirmaciones sin subir")
+	contiene(t, j.corre(0, "bajar", j.repo, "--git"), "1 confirmaciones sin subir")
 	if j.ok(j.repo, "rev-parse", "HEAD^") != mia {
 		t.Fatal("lo mío no se reescribe")
 	}
@@ -279,7 +279,7 @@ func TestBajarNoPisaLoSinGuardarNiLoQueChoca(t *testing.T) {
 
 	j.escribe("b.txt", "sin guardar\n")
 	antes := j.ok(j.repo, "rev-parse", "HEAD")
-	contiene(t, j.corre(salidaChoque, "bajar", j.repo), "sin confirmar", "stash push")
+	contiene(t, j.corre(salidaChoque, "bajar", j.repo, "--git"), "sin confirmar", "stash push")
 	if j.ok(j.repo, "rev-parse", "HEAD") != antes {
 		t.Fatal("movió la rama con cambios sin guardar")
 	}
@@ -287,7 +287,7 @@ func TestBajarNoPisaLoSinGuardarNiLoQueChoca(t *testing.T) {
 
 	j.confirma("a.txt", "uno\ndos\ntres mío\n", "yo también cambio a")
 	antes = j.ok(j.repo, "rev-parse", "HEAD")
-	dicho := j.corre(salidaChoque, "bajar", j.repo)
+	dicho := j.corre(salidaChoque, "bajar", j.repo, "--git")
 	contiene(t, dicho, "cambiasteis lo mismo en a.txt", "cherry-pick -x")
 	if j.ok(j.repo, "rev-parse", "HEAD") != antes || j.ok(j.repo, "status", "--porcelain") != "" {
 		t.Fatal("un choque no debe tocar nada")
@@ -326,7 +326,7 @@ func TestOtraRamaNoSeSubeSinDecirlo(t *testing.T) {
 	j.ok(j.repo, "switch", "-q", "-c", "idea")
 	j.confirma("c.txt", "c\n", "a medias")
 	contiene(t, j.corre(salidaChoque, "subir", j.repo), "lo que subiste salió de main", "--rama idea")
-	contiene(t, j.corre(salidaChoque, "bajar", j.repo), "switch main")
+	contiene(t, j.corre(salidaChoque, "bajar", j.repo, "--git"), "switch main")
 	if j.subidas != 1 {
 		t.Fatal("subió la rama sin decirlo")
 	}
@@ -345,7 +345,7 @@ func TestPasosEnCINoMandanRepetirSinSesion(t *testing.T) {
 		t.Errorf("por subir: %q", pasos)
 	}
 	rotulo, pasos := p.pasosParaJuntar(r, situacionGit{Estado: estadoDivergido})
-	if !strings.Contains(rotulo, "en tu máquina") || !slices.Equal(pasos, []string{"git pull", "jh bajar . --dueno acme --nombre tienda", "git push"}) {
+	if !strings.Contains(rotulo, "en tu máquina") || !slices.Equal(pasos, []string{"git pull", "jh bajar . --git --dueno acme --nombre tienda", "git push"}) {
 		t.Errorf("los dos lados: %q %q", rotulo, pasos)
 	}
 }

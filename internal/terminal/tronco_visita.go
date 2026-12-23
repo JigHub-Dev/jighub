@@ -11,14 +11,16 @@ import (
 	"strings"
 	"time"
 
+	"jighub/internal/declarado"
 	"jighub/internal/espera"
 )
 
 type cambioBreve struct {
-	Tx     uint64 `json:"tx"`
-	Kind   string `json:"kind"`
-	Agent  string `json:"agent"`
-	Motive string `json:"motive"`
+	Tx               uint64 `json:"tx"`
+	Kind             string `json:"kind"`
+	Agent            string `json:"agent"`
+	Motive           string `json:"motive"`
+	declarado.Campos        // solo en un cambio subido con jig
 }
 
 func (p *peticion) diCambioBreve(c cambioBreve) {
@@ -26,7 +28,7 @@ func (p *peticion) diCambioBreve(c cambioBreve) {
 	if c.Kind == "revert" {
 		marca = " [reversión]"
 	}
-	p.di("@%s%s %s: %s", n10(c.Tx), marca, linea(c.Agent), linea(c.Motive))
+	p.di("@%s%s%s %s: %s", n10(c.Tx), marca, c.Marcas(), linea(c.Agent), linea(c.Motive))
 }
 
 func (p *peticion) troncoNovedades() error {

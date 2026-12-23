@@ -11,6 +11,9 @@ templ fileEditActions(a vbase.EditAccess) {
 	if a.Closed {
 		@vbase.ClosedNote()
 	}
+	if a.ReceiveOnly {
+		@vbase.ReceiveOnlyNote()
+	}
 	if a.Show {
 		if a.Editable {
 			if a.EditHref != "" {

@@ -8,7 +8,7 @@ import (
 	"jighub/internal/rls"
 )
 
-// Lo que hace falta saber antes de un «jig git upload» (`jh subir`): la dirección de jig, el espacio personal de quien llama y
+// Lo que hace falta saber antes de subir código (`jig push`, `jh subir`): la dirección de jig, el espacio personal de quien llama y
 // los topes. Los topes son los que anuncia jigd y, con uno que no los anuncia, los de la configuración de la instalación.
 
 type uploadInfoJSON struct {
@@ -35,7 +35,7 @@ const uploadInfoRoute = "GET /api/v1/user/upload"
 
 func init() {
 	docs[uploadInfoRoute] = opDoc{Tag: tCuenta, Summary: "Lo que hace falta para subir un repositorio", Resp: uploadInfoJSON{},
-		Desc: "La dirección de jig para `jig git upload`, tu espacio personal y los topes de una subida (0: no se sabe o sin tope). " +
+		Desc: "La dirección de jig para `jig push` (o `jig git upload`, si vienes de Git), tu espacio personal y los topes de una subida (0: no se sabe o sin tope). " +
 			"Con `leaves_out`, los archivos que no entran se quedan fuera en lugar de rechazar la subida a un proyecto vacío. " +
 			"`new_projects_left` son los proyectos que aún puedes crear en 24 horas (no sale si no hay tope)."}
 }

@@ -411,7 +411,7 @@ func decodeResponse(op string, status int, raw []byte, out any) error {
 	if out == nil {
 		return nil
 	}
-	if err := json.Unmarshal(resp.Result, out); err != nil {
+	if err := unmarshalResult(resp.Result, out); err != nil {
 		return fmt.Errorf("jigd %s: resultado inesperado: %w", op, err)
 	}
 	return nil

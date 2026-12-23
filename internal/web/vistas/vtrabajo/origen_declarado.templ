@@ -1,0 +1,32 @@
+package vtrabajo
+
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// declaredPanel enseña lo que el jig de origen dice de un cambio subido. Va sin píldoras ni iconos de estado: nada de esto lo
+// comprobó este servidor y no puede parecer aprobado.
+templ declaredPanel(o *vbase.DeclaredOrigin) {
+	if o != nil {
+		@ui.Panel(ui.PanelProps{Title: "Declarado por el origen, no comprobado aquí"}) {
+			<p class="caja-nota">El cambio se subió con jig. Su agente, fecha, tarea, motivo y notas, y lo que sigue, son lo que declara el jig de origen.</p>
+			<dl class="comprobado">
+				for _, s := range o.Sections {
+					<div>
+						<dt>{ s.Title }</dt>
+						for _, l := range s.Lines {
+							<dd>{ l }</dd>
+						}
+					</div>
+				}
+				if o.Project != "" {
+					<div>
+						<dt>Proyecto de origen</dt>
+						<dd class="mono">{ o.Project }</dd>
+					</div>
+				}
+			</dl>
+		}
+	}
+}

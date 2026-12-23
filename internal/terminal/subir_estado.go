@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Qué tiene cada lado: lo de jighub que tu copia no tiene (lo baja «jh bajar») y lo tuyo que jighub no tiene (lo sube «jh
+// Qué tiene cada lado: lo de jighub que tu copia no tiene (lo baja «jh bajar --git») y lo tuyo que jighub no tiene (lo sube «jh
 // subir»). No se fuerza nada: si jighub avanzó, primero se baja.
 
 const (
@@ -212,7 +212,7 @@ func (p *peticion) pasosParaJuntar(r repoLocal, s situacionGit) (string, []strin
 		case estadoPorSubir:
 			return rotulo, []string{"jh subir " + citar(r.raiz) + " --ci" + destino}
 		case estadoJigAvanzo, estadoDivergido:
-			return "Para seguir, en tu máquina y no en el CI:", []string{"git pull", "jh bajar ." + destino, "git push"}
+			return "Para seguir, en tu máquina y no en el CI:", []string{"git pull", "jh bajar . --git" + destino, "git push"}
 		}
 		return rotulo, nil
 	}
@@ -220,9 +220,9 @@ func (p *peticion) pasosParaJuntar(r repoLocal, s situacionGit) (string, []strin
 	case estadoPorSubir:
 		return rotulo, []string{"jh subir " + citar(r.raiz)}
 	case estadoJigAvanzo:
-		return rotulo, []string{"jh bajar " + citar(r.raiz)}
+		return rotulo, []string{"jh bajar " + citar(r.raiz) + " --git"}
 	case estadoDivergido:
-		return rotulo, []string{"jh bajar " + citar(r.raiz), "jh subir " + citar(r.raiz)}
+		return rotulo, []string{"jh bajar " + citar(r.raiz) + " --git", "jh subir " + citar(r.raiz)}
 	}
 	return rotulo, nil
 }

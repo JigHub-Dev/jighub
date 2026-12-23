@@ -50,7 +50,7 @@ func (s *Server) carrier() llevar.Service {
 // ni otro tronco abierto. released dice que la página ya sabe de alguna versión.
 func (s *Server) carryHref(r *http.Request, ref vbase.ProjectRef, u *store.User, tx uint64, released bool) string {
 	ctx := r.Context()
-	if u == nil || tx <= 1 || ref.Project.ArchivedAt.Valid || !s.can(ctx, u, authz.ProjectLand, ref) || s.otroTronco(r, ref.Project) != "" {
+	if u == nil || tx <= 1 || ref.Project.ArchivedAt.Valid || vbase.ReceiveOnly(ctx) || !s.can(ctx, u, authz.ProjectLand, ref) || s.otroTronco(r, ref.Project) != "" {
 		return ""
 	}
 	if !released && len(s.openBranches(ctx, ref.Project)) == 0 {

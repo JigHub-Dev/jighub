@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"jighub/internal/authz"
 	"jighub/internal/terminalid"
 )
 
@@ -58,6 +59,7 @@ func (p *peticion) proyectoVer() error {
 		Role        string   `json:"role"`
 		Can         []string `json:"can"`
 		URL         string   `json:"url"`
+		ReceiveOnly bool     `json:"receive_only"`
 		Sections    *struct {
 			Issues      bool `json:"issues"`
 			Wiki        bool `json:"wiki"`
@@ -315,6 +317,8 @@ func (p *peticion) proyectoVer() error {
 	proyecto := linea(x.Org) + "/" + linea(x.Slug)
 	p.di("\nLeer: %s archivos %s y %s archivo ver %s <ruta>.", terminalid.Nombre, proyecto, terminalid.Nombre, proyecto)
 	switch {
+	case x.ReceiveOnly:
+		p.di("Cambiar: solo recibe. %s", authz.ReceiveOnlyPhrase)
 	case slices.Contains(x.Can, "project.land"):
 		p.di("Cambiar: %s puedo-entrar %s y después %s escribir %s.", terminalid.Nombre, proyecto, terminalid.Nombre, proyecto)
 	case slices.Contains(x.Can, "project.propose"):

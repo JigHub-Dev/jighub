@@ -45,6 +45,9 @@ func (s *Server) propViewer(ctx context.Context, ref vbase.ProjectRef, u *store.
 // suggestionBlocked dice por qué en esta instalación no se puede aplicar una sugerencia sobre un cambio del tronco: con jigd por
 // red jighub no escribe, y sin `act_as` no puede entrar la de otra persona. Solo pregunta a jig si hay alguna que pintar.
 func (s *Server) suggestionBlocked(ctx context.Context, ref vbase.ProjectRef, u *store.User) func(own bool) string {
+	if vbase.ReceiveOnly(ctx) { // enlazado: la frase va en el sitio del botón
+		return func(bool) string { return authz.ReceiveOnlyPhrase }
+	}
 	why := sync.OnceValues(func() (string, string) {
 		if s.props.DelegatesAuthor(ctx, ref.Project) {
 			return "", ""

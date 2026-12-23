@@ -54,6 +54,7 @@ type JigFreeze struct {
 type freezeCap struct {
 	mu                sync.Mutex
 	known, on, except bool
+	push              bool // `history_push` (solo_recibe.go)
 	askAgain          time.Time
 }
 
@@ -90,6 +91,7 @@ func (c *Client) freezeCaps(ctx context.Context) (on, except bool, err error) {
 	}
 	s.known, s.on, s.askAgain = true, slices.Contains(caps, CapFreezeWindows), time.Now().Add(freezeCapTTL)
 	s.except = s.on && slices.Contains(caps, CapFreezeExcept)
+	s.push = slices.Contains(caps, CapHistoryPush)
 	return s.on, s.except, nil
 }
 

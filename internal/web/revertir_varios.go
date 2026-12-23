@@ -32,7 +32,7 @@ func (s *Server) registerRevertirVarios(p *http.ServeMux) {
 
 // revertManyHref es el botón «Revertir varios» del tronco; vacío para quien no puede.
 func (s *Server) revertManyHref(r *http.Request, ref vbase.ProjectRef, u *store.User) string {
-	if u == nil || ref.Project.ArchivedAt.Valid || !s.can(r.Context(), u, authz.ProjectLand, ref) || s.otroTronco(r, ref.Project) != "" {
+	if u == nil || ref.Project.ArchivedAt.Valid || vbase.ReceiveOnly(r.Context()) || !s.can(r.Context(), u, authz.ProjectLand, ref) || s.otroTronco(r, ref.Project) != "" {
 		return ""
 	}
 	return ref.Base() + "/revertir-varios"
@@ -78,7 +78,7 @@ func (s *Server) revertManyRecentList(ctx context.Context, ref vbase.ProjectRef,
 	}
 	listed := map[uint64]bool{}
 	for _, rec := range log.Records {
-		row := vrevision.VariosRecent{Tx: rec.Tx, Agent: rec.Agent, Motive: rec.Motive, Checked: slices.Contains(chosen, rec.Tx),
+		row := vrevision.VariosRecent{Tx: rec.Tx, Agent: rec.Agent, Motive: rec.ListedMotive(), Checked: slices.Contains(chosen, rec.Tx),
 			First: rec.Parent == 0 || rec.Kind.Type == "import" || rec.Kind.Type == "origin"}
 		switch {
 		case rec.RevertedBy != nil:

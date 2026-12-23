@@ -1,15 +1,15 @@
 package vbase
 
 import (
-	"jighub/internal/marca"
 	"context"
 	"fmt"
-	"strconv"
-	"strings"
 	"jighub/internal/authz"
+	"jighub/internal/marca"
 	"jighub/internal/mensaje"
 	"jighub/internal/web/static"
 	"jighub/internal/web/ui"
+	"strconv"
+	"strings"
 )
 
 // shellProps arma las propiedades del shell a partir del Page de cada pantalla.
@@ -80,7 +80,7 @@ func ShellProps(ctx context.Context, p Page, island string) ui.ShellProps {
 
 func StatusProps(ref ProjectRef, st Status) ui.StatusProps {
 	sp := ui.StatusProps{
-		Tip: int(st.Tip), Green: int(st.Green), Unverified: st.Unverified, Verifying: st.Verifying, Working: st.Busy,
+		Tip: int(st.Tip), Green: int(st.Green), Declared: st.Declared, Unverified: st.Unverified, Verifying: st.Verifying, Working: st.Busy,
 		SinRunner: st.SinRunner() && !st.SinConexion, SinMaquinas: st.SinConexion && st.PendienteSinRunner(),
 		PollURL: ref.Base() + "/estado", Events: ref.Base() + "/eventos",
 	}
@@ -168,7 +168,7 @@ func TrunkRows(base string, rows []TrunkRow, x TrunkExtra) []ui.TrunkRowProps {
 	for _, r := range rows {
 		p := ui.TrunkRowProps{
 			Tx: int(r.Tx), Agent: r.Agent, Motive: r.Motive, Href: base + "/cambio/" + strconv.FormatUint(r.Tx, 10),
-			When: r.At, Files: r.Files, State: r.State.Kind, RevertOf: int(r.RevertOf), Green: r.IsGreen,
+			When: r.At, Files: r.Files, Declared: r.State.Declared, State: r.State.Kind, RevertOf: int(r.RevertOf), Green: r.IsGreen,
 			Labels: labelPropsList(x.Labels[r.Tx]), Comments: x.Comments[r.Tx], Task: mensaje.SinCorreos(r.Task), Chain: r.Chain, Markers: x.Markers[r.Tx],
 		}
 		if len(x.Refs) > 0 {

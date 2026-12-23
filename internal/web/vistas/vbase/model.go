@@ -17,6 +17,7 @@ type Status struct {
 	GreenFull  uint64
 	GreenScope string
 	Unverified int
+	Declared   int // cambios subidos con jig por encima del verde: ni probados aquí ni pendientes
 	Incident   bool
 	Held       int // cambios retenidos sin revertir (jigd.Held)
 	Verifying  bool
@@ -46,7 +47,7 @@ func (st Status) SinRunner() bool { return st.Prueba == jigd.PruebasNadie && st.
 
 // pendienteSinRunner: además queda algo sin cubrir (o no hay @verde), así que el verde que haya no habla de la punta.
 func (st Status) PendienteSinRunner() bool {
-	return st.SinRunner() && (st.Green == 0 || st.Unverified > 0)
+	return st.SinRunner() && (st.Green == 0 && st.Declared == 0 || st.Unverified > 0)
 }
 
 // avisoSinRunner es la frase de sinRunner: no habla de conectar un runner donde no se puede.
@@ -76,12 +77,20 @@ func (st Status) porQueSigueSinProbar() string {
 
 // TxState dice dónde está un @N respecto al verde.
 type TxState struct {
-	Kind   string // probado, sin-probar, revertido, reversion, importado
+	Kind   string // probado, sin-probar, declarado, revertido, reversion, importado
 	Label  string
 	Detail string
+	// Declared: subido con jig, sea cual sea su estado; uno sin archivos se dice «sin archivos publicados».
+	Declared bool
 }
 
 func (st Status) StateOf(r jigd.Record) TxState {
+	s := st.stateOf(r)
+	s.Declared = r.Declared()
+	return s
+}
+
+func (st Status) stateOf(r jigd.Record) TxState {
 	switch {
 	case r.Kind.Type == "revert" && r.Kind.Of != nil:
 		detail := "" // a mano, la etiqueta y el apartado «Deshace» ya lo dicen
@@ -97,6 +106,8 @@ func (st Status) StateOf(r jigd.Record) TxState {
 		return TxState{Kind: "revertido", Label: fmt.Sprintf("revertido en @%d", st.Reverts[r.Tx]), Detail: detail}
 	case r.RevertedBy != nil && !st.Restored[r.Tx]:
 		return TxState{Kind: "revertido", Label: fmt.Sprintf("revertido en @%d", *r.RevertedBy), Detail: fmt.Sprintf("Se deshizo con @%d.", *r.RevertedBy)}
+	case r.Declared(): // antes que el verde: lo declarado nunca sale como probado
+		return TxState{Kind: "declarado", Label: "declarado", Detail: "Subido con jig: es lo que declara el origen. Este servidor no lo ha probado."}
 	case st.GreenFull != 0 && r.Tx <= st.GreenFull:
 		return TxState{Kind: "probado", Label: "probado", Detail: fmt.Sprintf("Cubierto por @verde-completo en @%d.", st.GreenFull)}
 	case st.Green != 0 && r.Tx <= st.Green:

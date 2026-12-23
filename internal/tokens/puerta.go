@@ -20,6 +20,7 @@ type Veto struct {
 	Hasta  time.Time // cuándo vuelve a poder; cero si no se sabe
 	// DejaPropuestas: no cierra los troncos `propuesta/...`, así que el token lleva el `land` de esos (puertaDelToken).
 	DejaPropuestas bool
+	Codigo         string // código propio de la API; vacío, `cannot_land_now`
 }
 
 // Freno es una regla que puede cerrar la entrada. Devuelve nil si no se opone. No escribe: se llama en cada token.
@@ -28,6 +29,9 @@ type Freno func(ctx context.Context, actor authz.Actor, p store.Project, ahora t
 // PuedeEntrar pregunta a todos los frenos y devuelve el primer veto, o nil. Si un freno no se puede comprobar, se frena.
 // No mira permisos: eso es authz.Can. Quien entre cambios por jighub (web o API) la llama también.
 func (e *Exchanger) PuedeEntrar(ctx context.Context, actor authz.Actor, p store.Project) *Veto {
+	if v := e.SoloRecibeVeto(ctx, p); v != nil {
+		return v
+	}
 	ahora := e.now()
 	for _, f := range e.Frenos {
 		v, err := f(ctx, actor, p, ahora)
@@ -40,6 +44,14 @@ func (e *Exchanger) PuedeEntrar(ctx context.Context, actor authz.Actor, p store.
 		}
 	}
 	return nil
+}
+
+// SoloRecibeVeto es el veto de un proyecto enlazado (`jig push`). No va en Frenos: la subida pide `land` en su token.
+func (e *Exchanger) SoloRecibeVeto(ctx context.Context, p store.Project) *Veto {
+	if e.SoloRecibe == nil || !e.SoloRecibe(ctx, p.JigdProject) {
+		return nil
+	}
+	return &Veto{Motivo: authz.ReceiveOnlyPhrase, Codigo: authz.ReceiveOnlyCode}
 }
 
 // puertaDelToken es PuedeEntrar para firmar un token. cerrada: no va ningún `land`. propuestas no es nil si hay quien se opone

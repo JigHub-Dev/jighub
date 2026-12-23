@@ -27,7 +27,7 @@ import (
 )
 
 // Contra un jigd real y por la red: el token con el que un agente creó el proyecto, canjeado como lo canjea cualquiera, le sube su
-// repositorio con la orden exacta de la respuesta. jigd va con `dpop = "optional"` porque la prueba no firma con la llave que
+// repositorio con la orden de Git exacta que trae la nota de la respuesta. jigd va con `dpop = "optional"` porque la prueba no firma con la llave que
 // jig guarda en su carpeta; alcances y reclamaciones del token se miran igual.
 func TestElAgenteSubeSuRepositorioAlProyectoQueCreo(t *testing.T) {
 	cli := jigdtest.CLI(t)
@@ -119,6 +119,7 @@ require_client_id = true
 	srv.Handler().ServeHTTP(w, req)
 	var created struct {
 		UploadCommand string `json:"upload_command"`
+		UploadNote    string `json:"upload_note"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || w.Code != 201 || created.UploadCommand == "" {
 		t.Fatalf("crear: %d %s", w.Code, w.Body)
@@ -151,7 +152,11 @@ require_client_id = true
 		return string(out)
 	}
 	sh("git init -q -b main . && echo hola > leeme.txt && git add leeme.txt && git -c user.name=Ana -c user.email=ana@example.com commit -q -m uno")
-	t.Log(sh(created.UploadCommand))
+	gitUpload := onboarding.UploadStep(public, "nuevo").Command
+	if !strings.Contains(created.UploadNote, gitUpload) {
+		t.Fatalf("la nota no trae la orden de Git: %s", created.UploadNote)
+	}
+	t.Log(sh(gitUpload))
 	if got := string(jd.Call("log", map[string]any{"project": "nuevo"})); !strings.Contains(got, "uno") || !strings.Contains(got, "claude-ana") {
 		t.Errorf("la historia no llegó firmada por el agente: %s", got)
 	}

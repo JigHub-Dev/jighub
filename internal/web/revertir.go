@@ -48,7 +48,7 @@ func (s *Server) reverter() revert.Service { return revert.Service{JD: s.jd, Q: 
 
 // revertHref es el botón «Revertir» de la página de @tx; vacío para quien no puede.
 func (s *Server) revertHref(r *http.Request, ref vbase.ProjectRef, u *store.User, tx uint64) string {
-	if u == nil || tx <= 1 || ref.Project.ArchivedAt.Valid || !s.can(r.Context(), u, authz.ProjectLand, ref) || s.otroTronco(r, ref.Project) != "" {
+	if u == nil || tx <= 1 || ref.Project.ArchivedAt.Valid || vbase.ReceiveOnly(r.Context()) || !s.can(r.Context(), u, authz.ProjectLand, ref) || s.otroTronco(r, ref.Project) != "" {
 		return ""
 	}
 	return vbase.TxHref(ref.Base(), tx) + "/revertir"

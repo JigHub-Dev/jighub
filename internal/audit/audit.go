@@ -93,6 +93,7 @@ const (
 	ProjectJigDoubt    = "project.jig.doubt"
 	ProjectJigRelinked = "project.jig.relinked"
 	ProjectJigUnlinked = "project.jig.unlinked"
+	ProjectJigReplaced = "project.jig.replaced" // la administración puso otro proyecto de jig (internal/cambiomotor)
 	ProjectUpdated     = "project.updated"
 	// Alguien pidió al restaurar un respaldo que un proyecto borrado no se volviera a borrar (web/purgados.go).
 	ProjectRestoreKept   = "project.restore.kept"

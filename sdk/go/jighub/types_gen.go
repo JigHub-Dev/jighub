@@ -1651,26 +1651,30 @@ type ChainLink struct {
 
 // Change es el esquema `Change` de la API.
 type Change struct {
-	Tx         int64         `json:"tx"`
-	Parent     int64         `json:"parent"`
-	Kind       string        `json:"kind"`
-	Reverts    *int64        `json:"reverts,omitempty"`
-	Agent      string        `json:"agent"`
-	Model      *string       `json:"model,omitempty"`
-	Human      *string       `json:"human,omitempty"`
-	Motive     string        `json:"motive"`
-	Task       string        `json:"task,omitempty"`
-	Files      int64         `json:"files"`
-	HasNotes   bool          `json:"has_notes"`
-	CreatedAt  *time.Time    `json:"created_at,omitempty"`
-	URL        string        `json:"url"`
-	Labels     []Label       `json:"labels"`
-	Comments   int64         `json:"comments"`
-	Review     string        `json:"review"`
-	Checks     CheckSummary  `json:"checks"`
-	Paths      []TouchedPath `json:"paths,omitempty"`
-	PathsTotal int64         `json:"paths_total,omitempty"`
-	Area       string        `json:"area,omitempty"`
+	Tx             int64           `json:"tx"`
+	Parent         int64           `json:"parent"`
+	Kind           string          `json:"kind"`
+	Reverts        *int64          `json:"reverts,omitempty"`
+	Agent          string          `json:"agent"`
+	Model          *string         `json:"model,omitempty"`
+	Human          *string         `json:"human,omitempty"`
+	Motive         string          `json:"motive"`
+	Task           string          `json:"task,omitempty"`
+	Files          int64           `json:"files"`
+	HasNotes       bool            `json:"has_notes"`
+	CreatedAt      *time.Time      `json:"created_at,omitempty"`
+	URL            string          `json:"url"`
+	Labels         []Label         `json:"labels"`
+	Comments       int64           `json:"comments"`
+	Review         string          `json:"review"`
+	Checks         CheckSummary    `json:"checks"`
+	Paths          []TouchedPath   `json:"paths,omitempty"`
+	PathsTotal     int64           `json:"paths_total,omitempty"`
+	Area           string          `json:"area,omitempty"`
+	State          string          `json:"state,omitempty"`
+	DeclaredOrigin *DeclaredOrigin `json:"declared_origin,omitempty"`
+	Omitted        []string        `json:"omitted,omitempty"`
+	Unpublished    bool            `json:"unpublished,omitempty"`
 }
 
 // ChangeApplied es el esquema `ChangeApplied` de la API.
@@ -1697,28 +1701,32 @@ type ChangeCommentFound struct {
 
 // ChangeDetail es el esquema `ChangeDetail` de la API.
 type ChangeDetail struct {
-	Tx         int64         `json:"tx"`
-	Parent     int64         `json:"parent"`
-	Kind       string        `json:"kind"`
-	Reverts    *int64        `json:"reverts,omitempty"`
-	Agent      string        `json:"agent"`
-	Model      *string       `json:"model,omitempty"`
-	Human      *string       `json:"human,omitempty"`
-	Motive     string        `json:"motive"`
-	Task       string        `json:"task,omitempty"`
-	Files      int64         `json:"files"`
-	HasNotes   bool          `json:"has_notes"`
-	CreatedAt  *time.Time    `json:"created_at,omitempty"`
-	URL        string        `json:"url"`
-	Labels     []Label       `json:"labels"`
-	Comments   int64         `json:"comments"`
-	Review     string        `json:"review"`
-	Checks     CheckSummary  `json:"checks"`
-	Paths      []TouchedPath `json:"paths,omitempty"`
-	PathsTotal int64         `json:"paths_total,omitempty"`
-	Area       string        `json:"area,omitempty"`
-	Trunk      string        `json:"trunk,omitempty"`
-	AgentSays  struct {
+	Tx             int64           `json:"tx"`
+	Parent         int64           `json:"parent"`
+	Kind           string          `json:"kind"`
+	Reverts        *int64          `json:"reverts,omitempty"`
+	Agent          string          `json:"agent"`
+	Model          *string         `json:"model,omitempty"`
+	Human          *string         `json:"human,omitempty"`
+	Motive         string          `json:"motive"`
+	Task           string          `json:"task,omitempty"`
+	Files          int64           `json:"files"`
+	HasNotes       bool            `json:"has_notes"`
+	CreatedAt      *time.Time      `json:"created_at,omitempty"`
+	URL            string          `json:"url"`
+	Labels         []Label         `json:"labels"`
+	Comments       int64           `json:"comments"`
+	Review         string          `json:"review"`
+	Checks         CheckSummary    `json:"checks"`
+	Paths          []TouchedPath   `json:"paths,omitempty"`
+	PathsTotal     int64           `json:"paths_total,omitempty"`
+	Area           string          `json:"area,omitempty"`
+	State          string          `json:"state,omitempty"`
+	DeclaredOrigin *DeclaredOrigin `json:"declared_origin,omitempty"`
+	Omitted        []string        `json:"omitted,omitempty"`
+	Unpublished    bool            `json:"unpublished,omitempty"`
+	Trunk          string          `json:"trunk,omitempty"`
+	AgentSays      struct {
 		Motive string `json:"motive"`
 		Task   string `json:"task,omitempty"`
 		Notes  string `json:"notes,omitempty"`
@@ -2654,6 +2662,21 @@ type Decision struct {
 	DecidedBy string `json:"decided_by"`
 	Tx        *int64 `json:"tx,omitempty"`
 	Already   bool   `json:"already"`
+}
+
+// DeclaredCheck es el esquema `DeclaredCheck` de la API.
+type DeclaredCheck struct {
+	Command    string `json:"command"`
+	DurationMs int64  `json:"duration_ms"`
+}
+
+// DeclaredOrigin es el esquema `DeclaredOrigin` de la API.
+type DeclaredOrigin struct {
+	ProjectID string          `json:"project_id"`
+	Check     *DeclaredCheck  `json:"check,omitempty"`
+	Zones     []DeclaredCheck `json:"zones,omitempty"`
+	AgentTest *bool           `json:"agent_test,omitempty"`
+	Green     string          `json:"green,omitempty"`
 }
 
 // Def es el esquema `Def` de la API.
@@ -8018,6 +8041,7 @@ type Project struct {
 	Visibility   string    `json:"visibility"`
 	ClosingInJig bool      `json:"closing_in_jig,omitempty"`
 	ClosedInJig  bool      `json:"closed_in_jig,omitempty"`
+	ReceiveOnly  bool      `json:"receive_only,omitempty"`
 	JigProject   string    `json:"jig_project"`
 	URL          string    `json:"url"`
 	Role         string    `json:"role,omitempty"`

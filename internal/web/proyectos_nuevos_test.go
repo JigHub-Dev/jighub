@@ -145,13 +145,13 @@ func TestPrimerosPasosConGitPorRed(t *testing.T) {
 		t.Fatalf("crear: %d %s", w.Code, body(w))
 	}
 	const page = "/equipo/por-red/primeros-pasos"
-	b := expect(t, e.get(t, page), 200, "Si prefieres git", "/ayuda/usar-sin-dejar-git")
+	b := expect(t, e.get(t, page), 200, "¿Vienes de Git?", "/ayuda/usar-sin-dejar-git")
 	if strings.Contains(b, "jig::") || strings.Contains(b, "jh subir .") {
 		t.Error("sin JIGHUB_JH no se ofrece jh, y por red nunca jig::")
 	}
 	t.Setenv("JIGHUB_JH", "true")
 	b = expect(t, e.get(t, page), 200, "/jh/install.sh", "jh entrar http://localhost:8080", "jig login "+jigdOpen,
-		"jh subir . --dueno equipo --nombre por-red --visibilidad internal", "jh bajar . --dueno equipo --nombre por-red")
+		"jh subir . --dueno equipo --nombre por-red --visibilidad internal", "jh bajar . --git --dueno equipo --nombre por-red")
 	if strings.Contains(b, "jig::") {
 		t.Error("por red nunca jig::")
 	}

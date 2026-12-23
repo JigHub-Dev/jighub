@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"jighub/internal/avisoref"
+	"jighub/internal/declarado"
 	"jighub/internal/enclaro"
 )
 
@@ -428,13 +429,14 @@ type thread struct {
 }
 
 type change struct {
-	Tx        uint64     `json:"tx"`
-	Kind      string     `json:"kind"`
-	Agent     string     `json:"agent"`
-	Motive    string     `json:"motive"`
-	Files     int        `json:"files"`
-	Review    string     `json:"review"`
-	CreatedAt *time.Time `json:"created_at"`
+	Tx               uint64     `json:"tx"`
+	Kind             string     `json:"kind"`
+	Agent            string     `json:"agent"`
+	Motive           string     `json:"motive"`
+	Files            int        `json:"files"`
+	Review           string     `json:"review"`
+	CreatedAt        *time.Time `json:"created_at"`
+	declarado.Campos            // solo en un cambio subido con jig
 }
 
 // ---- herramientas ----
@@ -1150,7 +1152,7 @@ func (s *session) trunkStatus(ctx context.Context, in trunkInput) (string, error
 		t.line("\nÚltimos cambios:")
 		t.open()
 		for _, c := range cs.Data {
-			t.line("- @%d %s: %s (%d arch.)", c.Tx, t.inline(c.Agent, 80), t.inline(c.Motive, 140), c.Files)
+			t.line("- @%d%s %s: %s (%d arch.)", c.Tx, c.Marcas(), t.inline(c.Agent, 80), t.inline(c.Motive, 140), c.Files)
 		}
 		t.close()
 	}
@@ -1196,8 +1198,20 @@ func (s *session) changeSheet(ctx context.Context, t *text, base string, tx uint
 	}
 	t.inProject(c.URL)
 	t.line("@%d %s · revisión: %s", c.Tx, c.Kind, enClaraF(c.Review))
+	if c.Origen != nil {
+		t.line("Estado: declarado. Agente, tarea, motivo, fecha y notas: %s.", declarado.Aviso)
+		for _, f := range c.Faltan() {
+			t.line("%s", f)
+		}
+	}
 	t.open()
 	t.line("Agente: %s", t.inline(c.Agent, 80))
+	if c.CreatedAt != nil {
+		t.line("Fecha: %s", day(*c.CreatedAt))
+	}
+	for _, d := range c.Datos() {
+		t.line("Declara el origen, %s", t.inline(d, 600))
+	}
 	t.line("Motivo: %s", t.inline(c.Motive, 500))
 	if c.Says.Task != "" {
 		t.line("Tarea: %s", t.inline(c.Says.Task, 200))

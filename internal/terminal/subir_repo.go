@@ -19,11 +19,13 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/authz"
 	"jighub/internal/terminalid"
 )
 
-// `jh subir <carpeta>`: crea el proyecto y le sube el repositorio de git de esa carpeta con «jig git upload»; si ya se subió,
-// manda solo lo nuevo (subir_estado.go; lo contrario es «jh bajar», bajar_repo.go). Antes mira los
+// `jh subir <carpeta>`: con jig o sin historia va por «jig push» (subir_jig.go). Con git, lo de aquí:
+// crea el proyecto y le sube el repositorio de git de esa carpeta con «jig git upload»; si ya se subió,
+// manda solo lo nuevo (subir_estado.go; lo contrario es «jh bajar --git», bajar_repo.go). Antes mira los
 // topes en la historia que se sube (leyéndola a medida, sin guardarla) y si algo no cabe no crea nada. jig corre aparte, sin
 // shell y con su propia sesión: la de jh no sale de este programa.
 
@@ -305,7 +307,10 @@ var errSinJig = errors.New("falta jig")
 var ordenesPorRed = map[string][]string{
 	"log":        {"log"},
 	"git export": {"git_bundle"},
+	"clone":      {"trunk_tree", "trunk_records", "trunk_blobs"}, // «bajar» (bajar_jig.go)
+	"sync":       {"trunk_tree", "trunk_records", "trunk_blobs"},
 	"git upload": {"ping", "git_mirror", "history_base", "history_missing", "history_put", "history_pack", "history_apply", "git_bundle_put", "git_bundle_apply"},
+	"push":       {"ping", "push_state", "history_missing", "history_put", "history_pack", "push_apply"},
 }
 
 // ordenPorRed es qué orden de jig son esos argumentos, sin --server ni --project.
@@ -332,13 +337,17 @@ func (p *peticion) jigNeutro(args ...string) (json.RawMessage, error) {
 	if orden := ordenPorRed(args); ordenesPorRed[orden] == nil {
 		return nil, errors.New("jh no corre «jig " + orden + "» por la red: el proxy no la deja pasar")
 	}
-	correr := p.e.Jig
-	if correr == nil {
-		correr = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
-			return ejecutarJig(ctx, p.e.Var, dir, args...)
-		}
-	}
-	salida, errJig := correr(p.ctx, os.TempDir(), append(args, "--json")...)
+	return p.jigEn(os.TempDir(), args...)
+}
+
+// errorDeJig es un «no» de jig con su código y su motivo, para decirlo en claro.
+type errorDeJig struct{ msg, codigo, motivo string }
+
+func (e *errorDeJig) Error() string { return e.msg }
+
+// jigEn corre jig en dir y devuelve el resultado de --json.
+func (p *peticion) jigEn(dir string, args ...string) (json.RawMessage, error) {
+	salida, errJig := p.correrJig()(p.ctx, dir, append(args, "--json")...)
 	if errors.Is(errJig, exec.ErrNotFound) || errors.Is(errJig, fs.ErrNotExist) {
 		return nil, errSinJig
 	}
@@ -346,7 +355,9 @@ func (p *peticion) jigNeutro(args ...string) (json.RawMessage, error) {
 		OK     bool            `json:"ok"`
 		Result json.RawMessage `json:"result"`
 		Error  struct {
-			Message string `json:"message"`
+			Code    string          `json:"code"`
+			Message string          `json:"message"`
+			Details json.RawMessage `json:"details"`
 		} `json:"error"`
 	}
 	if json.Unmarshal(salida, &r) == nil && r.OK {
@@ -363,7 +374,11 @@ func (p *peticion) jigNeutro(args ...string) (json.RawMessage, error) {
 			msg = errJig.Error()
 		}
 	}
-	return nil, errors.New(linea(msg))
+	var detalles struct {
+		Reason string `json:"reason"`
+	}
+	_ = json.Unmarshal(r.Error.Details, &detalles) // sin detalles no hay motivo
+	return nil, &errorDeJig{linea(msg), r.Error.Code, detalles.Reason}
 }
 
 // archivoFuera es un archivo de la historia que jig no dejó entrar. Commit falta cuando la subida creó el proyecto. Exposed: es
@@ -419,6 +434,8 @@ type proyectoSubido struct {
 	JigProject string `json:"jig_project"`
 	Visibility string `json:"visibility"`
 	URL        string `json:"url"`
+	// ReceiveOnly: enlazado (`jig push`). Solo lo trae el detalle del proyecto.
+	ReceiveOnly bool `json:"receive_only,omitempty"`
 }
 
 const ilegibleRespuesta = "El servidor contestó algo que no se entiende."
@@ -541,6 +558,26 @@ func (p *peticion) proyectoVacio(x proyectoSubido) (bool, error) {
 	return arbol.Tx <= 1 && len(arbol.Entries) == 0, nil
 }
 
+// mirarDestino es el proyecto que ya está, si está, y si está vacío.
+func (p *peticion) mirarDestino(ya *proyectoSubido, visibilidad string, pedida bool) (destino proyectoSubido, vacio bool, err error) {
+	if ya == nil {
+		return destino, true, nil
+	}
+	destino = *ya
+	if !reProyectoJig.MatchString(destino.JigProject) {
+		return destino, false, fallo(salidaServidor, "El servidor dio un nombre de proyecto de jig que no se entiende.")
+	}
+	if vacio, err = p.proyectoVacio(destino); err != nil {
+		return destino, false, err
+	}
+	// La primera subida no puede acabar en un sitio más visible del que se pidió; las siguientes van donde ya está.
+	if (vacio || pedida) && destino.Visibility != visibilidad {
+		return destino, false, fallo(salidaChoque, fmt.Sprintf("%s/%s ya existe y es %s, no %s. Si quieres subir ahí, repite con --visibilidad %s.",
+			linea(destino.Org), linea(destino.Slug), linea(destino.Visibility), visibilidad, linea(destino.Visibility)))
+	}
+	return destino, vacio, nil
+}
+
 // comoPoderCrear completa el «no» de crear a quien le falta marcarlo: la sesión de «jh» no lo lleva de fábrica, y en la
 // pantalla de aprobar son dos casillas que no se adivinan.
 func (p *peticion) comoPoderCrear(err error) error {
@@ -585,6 +622,12 @@ func (p *peticion) subirRepo() error {
 	default:
 		return uso("--visibilidad es private, internal o public.")
 	}
+	if hay := p.mirarCarpeta(p.args[0]); hay.clase != hayGit {
+		return p.subirConJig(hay, visibilidad, pedida)
+	}
+	if p.valores["confirmar"] != "" {
+		return uso("--confirmar es para un proyecto de jig: un repositorio de git no lo lleva.")
+	}
 	if p.marcas["ci"] { // antes de arrancar git o jig: el token sale del entorno (subir_ci.go)
 		recoger, err := p.prepararCI()
 		if err != nil {
@@ -613,21 +656,12 @@ func (p *peticion) subirRepo() error {
 	if err != nil {
 		return err
 	}
-	var destino proyectoSubido
-	vacio := true
-	if ya != nil {
-		destino = *ya
-		if !reProyectoJig.MatchString(destino.JigProject) {
-			return fallo(salidaServidor, "El servidor dio un nombre de proyecto de jig que no se entiende.")
-		}
-		if vacio, err = p.proyectoVacio(destino); err != nil {
-			return err
-		}
-		// La primera subida no puede acabar en un sitio más visible del que se pidió; las siguientes van donde ya está.
-		if (vacio || pedida) && destino.Visibility != visibilidad {
-			return fallo(salidaChoque, fmt.Sprintf("%s/%s ya existe y es %s, no %s. Si quieres subir ahí, repite con --visibilidad %s.",
-				linea(destino.Org), linea(destino.Slug), linea(destino.Visibility), visibilidad, linea(destino.Visibility)))
-		}
+	destino, vacio, err := p.mirarDestino(ya, visibilidad, pedida)
+	if err != nil {
+		return err
+	}
+	if destino.ReceiveOnly && !p.marcas["estado"] {
+		return fallo(salidaRechazo, "No se subió nada: "+linea(destino.Org+"/"+destino.Slug)+" solo recibe. "+authz.ReceiveOnlyPhrase)
 	}
 	arbol, err := mirarArbol(p.ctx, repo)
 	if err != nil {
@@ -728,6 +762,10 @@ func (p *peticion) subirRepo() error {
 		args = append(args, "--branch", deRama)
 	}
 	resultado, err := p.jigConAvance("subiendo la historia", args...)
+	var no *errorDeJig
+	if errors.As(err, &no) && no.motivo == "linked_receive_only" {
+		return fallo(salidaRechazo, "No se subió: "+pushEnClaro[no.motivo])
+	}
 	if err != nil {
 		return fallo(salidaRechazo, "No se subió: "+err.Error()+"\nEl proyecto "+linea(destino.Org+"/"+destino.Slug)+
 			" existe y nada entra a medias; lo ya enviado se guarda 24 h. Corrige y repite la misma orden (--estado dice cómo quedó). Si jig dice que el token no tiene el alcance, antes (al aprobar, «Todos en los que tengas un rol»):\n  "+entra)

@@ -2,6 +2,7 @@ package jigd
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -33,7 +34,48 @@ type Record struct {
 	// RevertedBy es el @N que deshizo este cambio, si lo hay.
 	RevertedBy *uint64 `json:"reverted_by,omitempty"`
 	TimeUnixMs int64   `json:"time_unix_ms"`
+	// DeclaredOrigin: el cambio llegó subido con jig desde otro jig (jig 307). Agente, tarea, motivo, fecha y notas son los
+	// del origen, y lo que dice de sus comprobaciones no lo comprobó este servidor.
+	DeclaredOrigin *DeclaredOrigin `json:"declared_origin,omitempty"`
+	// Omitted: lo que el origen no publicó de un cambio declarado (Omitted*).
+	Omitted []string `json:"omitted,omitempty"`
 }
+
+// DeclaredOrigin es lo que el jig de origen declara de un cambio. Ninguno de sus datos está comprobado aquí.
+type DeclaredOrigin struct {
+	ProjectID string          `json:"project_id"`
+	Check     *DeclaredCheck  `json:"check"` // nil: no dice ninguna
+	Zones     []DeclaredCheck `json:"zones"`
+	AgentTest *bool           `json:"agent_test"` // si pasó la prueba del agente; nil: no lo dice
+	Green     string          `json:"green"`      // "fast", "full" o vacío si no lo dice
+}
+
+// DeclaredCheck es una orden que el origen dice haber corrido. La duración es la suya, sin tope de signo.
+type DeclaredCheck struct {
+	Command    string `json:"command"`
+	DurationMs uint64 `json:"duration_ms"`
+}
+
+// Lo que puede venir en `omitted`; el motivo se llama `reason` en la ficha que sube jig.
+const (
+	OmittedAgent  = "agent"
+	OmittedModel  = "model"
+	OmittedTask   = "task"
+	OmittedMotive = "reason"
+	OmittedNotes  = "notes"
+	OmittedCheck  = "check"
+	OmittedZones  = "zones"
+	OmittedFiles  = "files" // faltan versiones de archivos
+)
+
+// Declared dice si el cambio se subió con jig y su historia es la que declara el origen.
+func (r Record) Declared() bool { return r.DeclaredOrigin != nil }
+
+// Omits dice si el origen dejó sin publicar ese dato.
+func (r Record) Omits(what string) bool { return slices.Contains(r.Omitted, what) }
+
+// Unpublished es un cambio declarado que llega sin archivos publicados. Su ficha llega igual: no hay huecos en la numeración.
+func (r Record) Unpublished() bool { return r.Declared() && r.Files == 0 }
 
 // UploadTask es la tarea con la que jig anota cada @N de `jig git upload` sobre un proyecto que ya existía (operación
 // `git_bundle_apply`, jig @298). La pone el servidor, y el SHA de origen que la acompaña no lo puede declarar nadie por la red:
@@ -43,7 +85,7 @@ const UploadTask = "subida desde git"
 // Uploaded dice si el registro es historia que alguien trajo de su máquina y no un cambio nuevo: no avisa, no cierra issues, no
 // suma actividad a nadie (docs/WEBHOOKS.md, «Historia subida desde git»). Lo que entra por `git push` al espejo trae SHA de origen pero no esta tarea.
 func (r Record) Uploaded() bool {
-	return r.Kind.Type == "land" && r.OriginCommit != nil && r.Task == UploadTask
+	return r.Declared() || r.Kind.Type == "land" && r.OriginCommit != nil && r.Task == UploadTask
 }
 
 // IndexKind es la clase con la que el índice de jighub guarda el registro: la historia traída es `import`, igual que el @1 de

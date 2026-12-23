@@ -9,7 +9,7 @@ import (
 	"jighub/internal/terminalid"
 )
 
-// proyectoCrear crea un proyecto y, si nace vacío, enseña la orden que le sube un repositorio, tal como la da el servidor.
+// proyectoCrear crea un proyecto y, si nace vacío, enseña la orden que le sube código, tal como la da el servidor.
 func (p *peticion) proyectoCrear() error {
 	if !reProyecto.MatchString(p.args[0]) {
 		return uso("El proyecto se escribe organización/nombre; el nombre usa letras sin acentos, números, punto, guion y guion bajo, y empieza por letra o número.")
@@ -47,7 +47,7 @@ func (p *peticion) proyectoCrear() error {
 		}) {
 			p.di("Creado %s/%s (%s) %s", linea(r.Project.Org), linea(r.Project.Slug), enClaroVisibilidad(r.Project.Visibility), linea(r.Project.URL))
 			if r.UploadCommand != "" {
-				p.di("Para subirle un repositorio, dentro de su carpeta:\n  %s", limpiar(r.UploadCommand))
+				p.di("Para subirle tu proyecto de jig:\n  %s", limpiar(r.UploadCommand))
 			}
 			p.di("%s", linea(r.UploadNote))
 			if r.UploadCommand != "" {

@@ -125,7 +125,7 @@ func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref vba
 	}
 	vm.Ran, vm.Looked, vm.Note, vm.Unread, vm.MoreSkip = true, res.Looked, res.Why(), res.Unread, res.UnreadMore
 	for _, h := range res.Hits {
-		vm.Hits = append(vm.Hits, vcodigo.TextHitRow{Hit: h, Motive: h.Record.Motive, State: pg.Status.StateOf(h.Record)})
+		vm.Hits = append(vm.Hits, vcodigo.TextHitRow{Hit: h, Motive: h.Record.ListedMotive(), State: pg.Status.StateOf(h.Record)})
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(vm.Hits, textHitMotive)...)
 	if res.Stop == histtexto.StopMore {

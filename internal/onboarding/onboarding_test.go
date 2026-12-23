@@ -415,6 +415,16 @@ func TestFirstSteps(t *testing.T) {
 	}
 }
 
+func TestPushSteps(t *testing.T) {
+	steps := onboarding.PushSteps("https://jigd.ejemplo.com", "luz.web")
+	if got, want := steps[0].Command, "jig push https://jigd.ejemplo.com luz.web --dry-run"; got != want {
+		t.Errorf("ensayo: %q", got)
+	}
+	if got, want := steps[1].Command, "jig push https://jigd.ejemplo.com luz.web --confirm ID"; got != want {
+		t.Errorf("subida: %q", got)
+	}
+}
+
 func TestDetectLangAndLicenses(t *testing.T) {
 	if onboarding.DetectLang([]string{"README.md", "Cargo.toml"}) != onboarding.LangRust || onboarding.DetectLang([]string{"x"}) != onboarding.LangOther {
 		t.Error("DetectLang")

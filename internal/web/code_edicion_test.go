@@ -49,6 +49,7 @@ type edToy struct {
 	clobber  bool             // `land` frena reemplazar un archivo que ya existía si su ruta no va en `replace`
 	reverts  []map[string]any // los `revert` recibidos, sin contar ensayos (revertir_test.go)
 	noRevert bool             // un jigd sin la operación `revert`
+	linked   bool             // enlazado por `jig push`: `push_state` da su origen
 	hold     bool             // `land` retiene el cambio en una zona protegida (retener)
 	used     int64            // bytes que `usage` dice que ocupa el proyecto (code_subir_test.go)
 	quota    int64            // el tope que puso `project_quota`
@@ -236,13 +237,18 @@ func (j *edToy) handle(op string, args map[string]any) (any, *jigd.Error) {
 	txArg := int(num(args["tx"]))
 	switch op {
 	case "ping":
-		caps := []string{jigd.CapLandFilesBase}
+		caps := []string{jigd.CapLandFilesBase, jigd.CapHistoryPush}
 		if !j.noRevert {
 			caps = append(caps, jigd.CapRevert)
 		}
 		return map[string]any{"ok": true, "capabilities": caps}, nil
 	case "projects":
 		return map[string]any{"projects": []string{"jig"}}, nil
+	case "push_state":
+		if j.linked {
+			return map[string]any{"linked_origin": "otro"}, nil
+		}
+		return map[string]any{"linked_origin": nil}, nil
 	case "approval_policy": // sin zonas: nada que avisar
 		return map[string]any{"project": "jig", "enabled": false, "zones": []any{}}, nil
 	case "usage":

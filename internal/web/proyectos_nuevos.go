@@ -376,8 +376,8 @@ func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	if err == nil {
 		vm.Repo = s.repoUploadOf(ctx, ref, u, st.Tip)
 	}
-	if st, ok := cloneStep(r); ok && len(vm.Repo.Steps) > 0 {
-		vm.Repo.Steps = append([]onboarding.Step{st}, vm.Repo.Steps...)
+	if st, ok := cloneStep(r); ok && len(vm.Repo.Git) > 0 {
+		vm.Repo.Git = append([]onboarding.Step{st}, vm.Repo.Git...)
 	}
 	if r.URL.Query().Get("subir") != "1" {
 		vm.Repo.Blocked = "" // solo se le explica a quien venía a subir

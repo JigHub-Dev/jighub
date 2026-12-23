@@ -6,7 +6,7 @@ orden: 0
 solo: remoto
 ---
 
-Sigue los pasos en orden. Necesitas un Mac con Apple Silicon (no con Intel) o Linux x86_64 con Ubuntu 24.04 o igual de nuevo, y `git`; para subir algo tuyo, un repositorio de git.
+Sigue los pasos en orden. Necesitas un Mac con Apple Silicon (no con Intel) o Linux x86_64 con Ubuntu 24.04 o igual de nuevo; para subir algo tuyo, un proyecto de jig o, si vienes de Git, un repositorio y `git`.
 
 En Windows, todo se hace dentro de WSL2: abre PowerShell como administrador, ejecuta `wsl --install`, reinicia, abre «Ubuntu» y sigue allí. Instala lo que falte con `sudo apt install git curl` y ten tu repositorio dentro de Ubuntu (en `/mnt/c` va mucho más lento).
 
@@ -55,7 +55,23 @@ Añade esa segunda línea a `~/.zshrc` o `~/.bashrc` para no repetirla. Después
 
 Te da un código. Apruébalo en [Conectar una máquina](/dispositivo): elige **Todos en los que tengas un rol**, deja marcado **Entrar cambios al tronco** y pulsa **Aprobar**. Puede pedirte antes que confirmes que eres tú.
 
-## 4. Sube tu repositorio
+## 4. Sube tu proyecto
+
+Desde tu proyecto de jig, mira primero qué va a subir:
+
+```sh
+{{orden_ensayo}}
+```
+
+El informe da un id. Con él, súbelo, cambiando `ID` por ese:
+
+```sh
+{{orden_push}}
+```
+
+Sube todo, con su historia y los filtros fijos de claves. Hazlo antes de entrar ningún cambio: un proyecto que ya tiene archivos no admite la subida. Después, ese proyecto solo recibe lo que subas con `jig push`: sigue trabajando en tu jig y salta los pasos 5 y 6.
+
+:::details ¿Vienes de Git?
 
 Ejecuta esto dentro de la carpeta de tu repositorio:
 
@@ -63,7 +79,9 @@ Ejecuta esto dentro de la carpeta de tu repositorio:
 {{orden_subir}}
 ```
 
-Sube la rama en la que estás, con su historia. Hazlo antes de entrar ningún cambio: un proyecto que ya tiene archivos no admite la subida. Conserva tu repositorio de git, no lo borres.
+Sube la rama en la que estás, con su historia. Conserva tu repositorio de git, no lo borres.
+
+:::
 
 ## 5. Trae el proyecto
 

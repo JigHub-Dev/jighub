@@ -75,7 +75,7 @@ func (j *JigIndex) TouchesSince(ctx context.Context, q store.TouchesSinceParams)
 			return nil, err
 		}
 		slices.SortFunc(changes, func(a, b jigd.Change) int { return strings.Compare(a.Path, b.Path) })
-		row := store.TrunkIndex{Tx: int64(rec.Tx), Kind: rec.IndexKind(), Agent: rec.Agent, Human: rec.Human, Motive: rec.Motive, Task: rec.Task}
+		row := store.TrunkIndex{Tx: int64(rec.Tx), Kind: rec.IndexKind(), Agent: rec.Agent, Human: rec.Human, Motive: rec.ListedMotive(), Task: rec.Task}
 		if rec.Kind.Of != nil {
 			v := int64(*rec.Kind.Of)
 			row.OfTx = &v

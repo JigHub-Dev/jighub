@@ -371,7 +371,9 @@ templ TrunksPageView(vm TrunksVM) {
 					</table>
 				</div>
 			</section>
-			if vm.CanLand {
+			if vm.CanLand && vbase.ReceiveOnly(ctx) {
+				@vbase.ReceiveOnlyNote()
+			} else if vm.CanLand {
 				<section class="caja" aria-labelledby="nuevo-tronco-t">
 					<header class="caja-cab"><h2 id="nuevo-tronco-t">Crear un tronco</h2></header>
 					<div class="caja-cuerpo">

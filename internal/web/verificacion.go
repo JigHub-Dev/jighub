@@ -74,6 +74,17 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		s.jigdFail(w, r, err)
 		return vcuentas.VerifyVM{}, false
 	}
+	if jigd.TrunkOf(ctx) == "" {
+		var green, full uint64
+		if v.Green != nil {
+			green = v.Green.Tx
+		}
+		if v.GreenFull != nil {
+			full = v.GreenFull.Tx
+		}
+		v.Unverified, _ = s.undeclaredPending(ctx, p.ID, v.Tip, max(green, full), v.Unverified)
+		v.Unfull, _ = s.undeclaredPending(ctx, p.ID, v.Tip, full, v.Unfull)
+	}
 	vm := vcuentas.VerifyVM{Page: pg, Verify: v, Mode: v.Mode}
 	if on, since, _ := v.Running(); on {
 		vm.Running = true

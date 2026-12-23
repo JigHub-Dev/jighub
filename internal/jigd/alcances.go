@@ -41,7 +41,7 @@ func init() {
 			"ping", "projects", "log", "show", "diff", "cat", "tree", "blame", "why", "search", "events", "board", "queue",
 			"runs", "tests", "folders", "concerns", "verify_status", "approvals", "approval", "approval_policy", "zone_for",
 			"git_mirror", "git_index", "git_bundle", "markers", "trunks", "derivatives", "project_info", "stats", "cuts",
-			"notices", "usage", "freezes",
+			"notices", "usage", "freezes", "push_state",
 		}},
 		{opScope{class: scope.Read, also: scope.Create}, []string{"project_copy"}},
 		{opScope{class: scope.Land, by: byPerson}, []string{"land", "blob_missing", "blob_put", "cuts_resolve"}},

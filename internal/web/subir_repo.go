@@ -16,7 +16,8 @@ import (
 	"jighub/internal/web/vistas/vcodigo"
 )
 
-// «Traer un repositorio que tienes en tu computadora»: `jig git upload` (jig @299) contra un proyecto recién creado. jig solo admite
+// «Traer un repositorio que tienes en tu computadora»: `jig push` contra un proyecto recién creado y, plegado para quien viene
+// de Git, `jig git upload` (jig @299). jig solo admite
 // una historia entera con el tronco en @1 y sin archivos: con un README, un jig.toml o una licencia contesta non_fast_forward.
 
 // repoUploadOf decide si a quien mira se le ofrece subir un repositorio a este proyecto. Solo con jig abierto por red, con el
@@ -47,7 +48,8 @@ func (s *Server) repoUploadOf(ctx context.Context, ref vbase.ProjectRef, u *stor
 		steps = steps[2:]
 	}
 	topes := s.gitUploadTopes(ctx)
-	upload := onboarding.UploadStep(remote, p.JigdProject)
+	upload := onboarding.UploadStep(remote, p.JigdProject) // lo de quien viene de Git
+
 	if jhDir() != "" { // donde se reparte jh, lo mismo es una orden que además prueba antes que todo cabe
 		site := strings.TrimRight(s.cfg.BaseURL, "/")
 		upload.Note += " También con jh, desde esa carpeta: " + onboarding.JHUpload(ref.Org.Slug, p.Slug, p.Visibility) +
@@ -56,7 +58,8 @@ func (s *Server) repoUploadOf(ctx context.Context, ref vbase.ProjectRef, u *stor
 	if migrate.Offered() { // con git solo sube el código: lo demás se dice aquí o no se descubre
 		upload.Note += " Cuando esté arriba, sus issues, versiones y pull requests cerrados se traen desde /migrar/github (o /migrar/gitlab, /migrar/gitea y, solo los pull requests, /migrar/bitbucket)."
 	}
-	return vcodigo.RepoUpload{Steps: append(steps, upload), Caps: uploadCaps(topes), Troubles: uploadTroubles(topes)}
+	return vcodigo.RepoUpload{Steps: append(steps, onboarding.PushSteps(remote, p.JigdProject)...), Git: []onboarding.Step{upload},
+		Caps: uploadCaps(topes), Troubles: uploadTroubles(topes)}
 }
 
 // reCloneAddress es lo único que entra en la orden `git clone`: https sin usuario, «?» ni «#», y sin nada que una consola
@@ -94,12 +97,27 @@ func cloneStep(r *http.Request) (onboarding.Step, bool) {
 		Note: "Si ya tienes la carpeta, sáltalo. Antes de «Sube tu repositorio», entra con cd en la carpeta del repositorio."}, true
 }
 
-// helpUpload son las órdenes de la ayuda (ayuda/traer-repositorio.md), con un nombre de proyecto de ejemplo.
+// helpUpload son las órdenes de la ayuda (ayuda/traer-repositorio.md) para un proyecto de jig, y helpGitUpload la de quien
+// viene de Git, con un nombre de proyecto de ejemplo.
 func helpUpload(site, remote string) string {
 	if remote == "" {
 		return ""
 	}
-	steps := append(onboarding.RemoteSteps(site, remote, "", ""), onboarding.UploadStep(remote, "mi-organizacion.mi-proyecto"))
+	push := onboarding.PushSteps(remote, helpProject)
+	return helpBlock(append(onboarding.RemoteSteps(site, remote, "", ""), push[0])) +
+		"\n\nEl informe da un id. Con él, súbelo:\n\n" + helpBlock(push[1:])
+}
+
+func helpGitUpload(remote string) string {
+	if remote == "" {
+		return ""
+	}
+	return helpBlock([]onboarding.Step{onboarding.UploadStep(remote, helpProject)})
+}
+
+const helpProject = "mi-organizacion.mi-proyecto"
+
+func helpBlock(steps []onboarding.Step) string {
 	out := "```sh\n"
 	for _, st := range steps {
 		out += st.Command + "\n"

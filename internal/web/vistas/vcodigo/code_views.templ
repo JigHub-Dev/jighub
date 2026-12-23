@@ -720,6 +720,9 @@ templ HistoryPageView(vm CodeHistoryVM) {
 				} else if len(vm.Rows) == 0 {
 					@ui.EmptyState("Ningún cambio tocó esa ruta", "Revisa que esté bien escrita: la ruta se compara tal cual está en el tronco.", nil)
 				} else {
+					if vm.Path != "" && vbase.ReceiveOnly(ctx) {
+						<p class="mut">El proyecto se actualiza desde su origen.</p>
+					}
 					if vm.pickable() {
 						<form id="hist-comparar" class="hist-comparar" method="get" action={ templ.SafeURL(vm.Proj.Base() + "/comparar") } hx-boost="false">
 							<input type="hidden" name="ruta" value={ vm.Path }/>
@@ -764,6 +767,8 @@ templ HistoryPageView(vm CodeHistoryVM) {
 										}
 										if vm.IsDir && row.Files > 0 {
 											<span>{ vbase.Plural(row.Files, "archivo suyo", "archivos suyos") }</span>
+										} else if vm.IsDir && row.State.Declared {
+											<span class="mut">sin archivos publicados</span>
 										}
 										if row.RevertOf > 0 {
 											<span>revierte { vbase.At(row.RevertOf) }</span>
@@ -1263,7 +1268,7 @@ templ markedLine(line string, terms []string) {
 func emptyProjectHint(folders, canCreate, canBring bool) string {
 	switch {
 	case canCreate && canBring:
-		return "Sube tu carpeta desde aquí, sin instalar nada. Traer un repositorio de git crea otro proyecto con su historia."
+		return "Sube tu carpeta desde aquí, sin instalar nada. Para traer su historia, crea otro proyecto."
 	case canCreate:
 		return "Sube tu carpeta desde aquí, sin instalar nada."
 	case folders:

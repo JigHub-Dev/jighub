@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"jighub/internal/declarado"
 	"jighub/internal/terminalid"
 )
 
@@ -55,7 +56,8 @@ type cambioDetalle struct {
 		Text     string `json:"text"`
 		Resolved bool   `json:"resolved"`
 	} `json:"jig_notes"`
-	Next *string `json:"next_cursor"`
+	Next             *string `json:"next_cursor"`
+	declarado.Campos         // solo en un cambio subido con jig
 }
 
 // paginasDeArchivos son las páginas de archivos que sigue «cambio ver»: 2000 archivos.
@@ -98,6 +100,15 @@ func (p *peticion) cambioFicha(c cambioDetalle) {
 		cuando = fecha(*c.CreatedAt)
 	}
 	p.di("%s", partes("@"+n10(c.Tx), linea(c.Kind), quien, cuando, enClaraF(c.Review)))
+	if c.Origen != nil {
+		p.di("Estado: declarado. Agente, tarea, motivo, fecha y notas: %s.", declarado.Aviso)
+		for _, f := range c.Faltan() {
+			p.di("%s", f)
+		}
+		for _, d := range c.Datos() {
+			p.cuerpo("Declara el origen, " + d)
+		}
+	}
 	p.di("El agente dice: %s", linea(c.Says.Motive))
 	if c.Says.Task != "" {
 		p.di("Tarea: %s", linea(c.Says.Task))
@@ -122,7 +133,7 @@ func (p *peticion) cambioFicha(c cambioDetalle) {
 	}
 	if v := strings.TrimSpace(string(c.Saw.Verified)); v != "" && v != "null" {
 		p.di("Verificado por el servidor.")
-	} else {
+	} else if c.Origen == nil { // de lo declarado no se dice ni verde ni «sin verificar»
 		p.di("Sin verificar todavía.")
 	}
 	var aprobo string

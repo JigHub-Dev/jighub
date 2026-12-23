@@ -129,7 +129,7 @@ func (s *Server) standardVMs(ctx context.Context, ref vbase.ProjectRef, set vbas
 				}
 			default:
 				vm.FixLabel, vm.FixHref = "Cómo añadirlo", standardsHelp
-				if path := community.StandardPath(st.Key); path != "" && maintainer && !p.ArchivedAt.Valid && !vbase.CodeClosed(ctx) {
+				if path := community.StandardPath(st.Key); path != "" && maintainer && !p.ArchivedAt.Valid && !vbase.CodeClosed(ctx) && !vbase.ReceiveOnly(ctx) {
 					vm.CreateHref = createCommunityHref(ref, path, st.Key)
 				}
 			}

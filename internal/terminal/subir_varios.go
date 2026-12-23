@@ -325,7 +325,7 @@ func (p *peticion) mirarRepoDeLote(r *repoDeLote) {
 		}
 	case estadoJigAvanzo:
 		r.Estado = loteAlDia
-		r.Porque = "jighub tiene cambios que tu copia no: jh bajar " + citar(r.Carpeta)
+		r.Porque = "jighub tiene cambios que tu copia no: jh bajar " + citar(r.Carpeta) + " --git"
 	default:
 		r.Estado = loteAlDia
 	}

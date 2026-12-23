@@ -258,6 +258,11 @@ func purge(ctx context.Context, q *store.Queries, project uuid.UUID, since int64
 	return q.PurgeJigEventsSince(ctx, store.PurgeJigEventsSinceParams{ProjectID: project, Kinds: jigEvents, SinceMs: since})
 }
 
+// PurgeReplaced quita todo lo leído de jig para una fila que pasa a otro proyecto de jig (internal/cambiomotor).
+func PurgeReplaced(ctx context.Context, q *store.Queries, project uuid.UUID) error {
+	return purge(ctx, q, project, 0)
+}
+
 // hold deja una fila en duda: privada, con sus copias por debajo y recordando cómo estaba.
 func (s *Service) hold(ctx context.Context, p store.Project, created int64, taken bool) error {
 	var copies []store.ListPublicCopiesRow

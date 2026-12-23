@@ -267,6 +267,7 @@ type StatusProps struct {
 	Tip        int
 	Green      int
 	Unverified int
+	Declared   int // cambios declarados por su origen encima del verde
 	Verifying  bool
 	Incident   string
 	Held       string // cambios retenidos sin revertir; HeldHref lleva a donde se deciden
@@ -275,9 +276,9 @@ type StatusProps struct {
 	SinRunner  bool // no hay ningún runner: lo que falta por probar no está en cola
 	// SinMaquinas: falta por probar y desde esta instalación no se puede conectar ninguna máquina; se explica bajo la franja.
 	SinMaquinas bool
-	PollURL    string
-	Every      string
-	Events     string
+	PollURL     string
+	Every       string
+	Events      string
 }
 
 func LiveAttrs(p StatusProps) templ.Attributes {
@@ -333,6 +334,8 @@ templ StatusStrip(p StatusProps) {
 							<small>probando ahora</small>
 						} else if p.Unverified > 0 {
 							<small class="fr-sinprobar">{ itoa(p.Unverified) } sin probar{ sufijoSinRunner(p.SinRunner) }</small>
+						} else if p.Declared > 0 {
+							<small>encima, historia declarada</small>
 						} else {
 							<small>al día</small>
 						}
@@ -386,21 +389,22 @@ templ LiveState() {
 // TrunkRowProps es una fila del tronco. State: probado | sin-probar | revertido | reversion (la propia entrada de
 // reversión; RevertOf es el @N que revierte). Green marca el @verde. Href lleva al cambio @N.
 type TrunkRowProps struct {
-	Tx       int
-	Agent    string
-	Motive   string
+	Tx     int
+	Agent  string
+	Motive string
 	// MotiveRich, si no es nil, pinta el motivo en lugar de Motive (con sus referencias automáticas).
 	MotiveRich templ.Component
-	Href     string
-	When     time.Time
-	Files    int
-	Added    int
-	Removed  int
-	State    string
-	RevertOf int
-	Green    bool
-	Task     string // tarea del land; se muestra si no está vacía
-	Chain    string // cadena de reversión: «revertido por @34 → arregla @42»
+	Href       string
+	When       time.Time
+	Files      int
+	Declared   bool // subido con jig: sin archivos, se dice que no se publicaron
+	Added      int
+	Removed    int
+	State      string
+	RevertOf   int
+	Green      bool
+	Task       string // tarea del land; se muestra si no está vacía
+	Chain      string // cadena de reversión: «revertido por @34 → arregla @42»
 	// Lo que jighub añade: etiquetas, comentarios y revisión posterior (todo opcional).
 	Labels   []LabelProps
 	Comments int
@@ -483,6 +487,8 @@ templ TrunkRow(r TrunkRowProps) {
 				}
 				if r.Files > 0 {
 					<span>{ pluralN(r.Files, "archivo", "archivos") }</span>
+				} else if r.Declared {
+					<span class="mut">sin archivos publicados</span>
 				}
 				if r.Comments > 0 {
 					<span class="via-com" title={ pluralN(r.Comments, "comentario", "comentarios") }>@Icon("message-square")<span>{ itoa(r.Comments) }</span></span>
@@ -500,6 +506,8 @@ templ TrunkRow(r TrunkRowProps) {
 						@Pill("peligro", "revertido")
 					case "reversion":
 						@PillIcon("neutro", "undo-2", "reversión de @"+itoa(r.RevertOf))
+					case "declarado":
+						@PillIcon("neutro", "circle-dashed", "declarado")
 					default:
 						@PillIcon("neutro", "circle-dashed", "sin probar")
 				}
@@ -665,7 +673,7 @@ type FieldProps struct {
 	Error        string
 	Autocomplete string
 	List         string // id del <datalist> con sugerencias
-	Rows         int // solo TextArea
+	Rows         int    // solo TextArea
 	Required     bool
 	Optional     bool
 	Disabled     bool

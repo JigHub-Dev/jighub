@@ -16,7 +16,7 @@ import (
 // (ayuda/traer-repositorio.md) y caps sus topes.
 type helpState struct {
 	Cloud, Remote, migrateOpen, photo bool
-	Upload, caps                      string
+	Upload, UploadGit, caps           string
 }
 
 // uploadFromHere es lo que dicen las páginas sobre traer código; noRemote va en su lugar con jig cerrado por red.
@@ -96,7 +96,7 @@ func installHelp(base *vcomunidad.Help, st helpState, maquina string) (*vcomunid
 		}
 		edited["traer-repositorio"] = raw
 	}
-	fill := strings.NewReplacer("{{maquina}}", maquina, "{{subir}}", st.Upload, "{{topes}}", st.caps)
+	fill := strings.NewReplacer("{{maquina}}", maquina, "{{subir}}", st.Upload, "{{subir_git}}", st.UploadGit, "{{topes}}", st.caps)
 	for slug, text := range edited {
 		page, err := parseHelp(slug, fill.Replace(text))
 		if err != nil {

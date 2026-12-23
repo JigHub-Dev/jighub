@@ -23,6 +23,8 @@ func helpStart(cfg config.Config) []string {
 		"{{entrar}}", steps[2].Command,
 		"{{clonar}}", steps[3].Command,
 		"{{orden_carpeta}}", steps[4].Command,
+		"{{orden_ensayo}}", onboarding.PushSteps(remote, "mi-usuario.mi-proyecto")[0].Command,
+		"{{orden_push}}", onboarding.PushSteps(remote, "mi-usuario.mi-proyecto")[1].Command,
 		"{{orden_subir}}", onboarding.UploadStep(remote, "mi-usuario.mi-proyecto").Command,
 		"{{actualizar}}", steps[0].Command + " -s -- --update",
 		"{{sitio}}", strings.TrimRight(cfg.BaseURL, "/"),
@@ -99,17 +101,17 @@ func helpAccount(cfg config.Config) string {
 // helpNewProject son los pasos de «Nuevo proyecto»: quién puede crear y a nombre de quién depende de la instalación.
 func helpNewProject(cfg config.Config) string {
 	if cfg.ProjectCreation == "admin" {
-		return "En esta instalación los proyectos los crea quien la administra. Pídele uno sin archivos, para subir tu repositorio, en el que puedas entrar cambios."
+		return "En esta instalación los proyectos los crea quien la administra. Pídele uno sin archivos, para subir tu proyecto, en el que puedas entrar cambios."
 	}
 	owner := "En **Dueño** deja tu nombre. Las organizaciones son para trabajar en equipo."
 	if !cfg.OpenOrgs {
 		owner = "En **Dueño** elige la organización que te invitó. Para crear un proyecto hay que ser mantenedor de ella."
 	}
 	return "1. Abre [Nuevo proyecto](/nuevo).\n" +
-		"2. Deja marcada **Voy a subir un repositorio que ya tengo**. Deja vacía la **Dirección del repositorio**.\n" +
+		"2. Deja marcada **Voy a subir un repositorio que ya tengo**.\n" +
 		"3. " + owner + "\n" +
 		"4. Escribe el nombre, elige quién puede leerlo y pulsa **Crear proyecto**.\n\n" +
-		"¿No tienes un repositorio? Desmarca la casilla para empezar un proyecto nuevo y salta el paso 4 de esta guía."
+		"¿No tienes nada que subir? Desmarca la casilla para empezar un proyecto nuevo y salta el paso 4 de esta guía."
 }
 
 // helpSpace es el espacio por persona de la instalación (JIGHUB_OWNER_STORAGE_MB); sin tope no se dice nada.

@@ -13,7 +13,7 @@ type Step struct {
 	Note    string
 }
 
-// Guide son los primeros pasos de un proyecto: cómo trabajar con jig, cómo usar el puente con git y, si el proyecto no tiene `jig.toml`,
+// Guide son los primeros pasos de un proyecto: cómo trabajar con jig, cómo usar el puente con git (plegado en «¿Vienes de Git?») y, si el proyecto no tiene `jig.toml`,
 // el que se sugiere. Los comandos llevan el nombre real del proyecto en jig.
 type Guide struct {
 	Work   []Step
@@ -29,7 +29,7 @@ type Config struct {
 }
 
 // FirstSteps arma la guía de un proyecto de jigd. `lang` y `hasJigToml` salen de lo que se detectó al importar (o de lo elegido al crear).
-// Los comandos asumen la máquina del servidor; con jig abierto por red, «Si prefieres git» es GitNetSteps.
+// Los comandos asumen la máquina del servidor; con jig abierto por red, «¿Vienes de Git?» es GitNetSteps.
 func FirstSteps(jigdProject string, lang Lang, hasJigToml bool) Guide {
 	g := Guide{
 		Work: []Step{
@@ -74,7 +74,7 @@ func JHUpload(org, slug, visibility string) string {
 	return cmd
 }
 
-// GitNetSteps es «Si prefieres git» para quien trabaja en otra máquina, donde `git clone jig::` no sirve. Solo vale donde la
+// GitNetSteps es «¿Vienes de Git?» para quien trabaja en otra máquina, donde `git clone jig::` no sirve. Solo vale donde la
 // instalación reparte jh.
 func GitNetSteps(site, remote, org, slug, visibility string) []Step {
 	site, jh := strings.TrimRight(site, "/"), terminalid.Nombre
@@ -87,7 +87,7 @@ func GitNetSteps(site, remote, org, slug, visibility string) []Step {
 			Note: "Necesita jig en tu PATH; " + jh + " lo usa para subir y bajar. Deja marcado «Entrar cambios al tronco»."},
 		{Title: "Sube tus confirmaciones", Command: JHUpload(org, slug, visibility),
 			Note: "Dentro de la carpeta de tu repositorio. Sube la rama en la que estás y, al repetirla, solo lo nuevo. Vale para el repositorio que subiste aquí, o para el primero que subas a un proyecto vacío."},
-		{Title: "Baja lo que entró en jighub", Command: jh + " bajar . --dueno " + ShellWord(org) + " --nombre " + ShellWord(slug),
+		{Title: "Baja lo que entró en jighub", Command: jh + " bajar . --git --dueno " + ShellWord(org) + " --nombre " + ShellWord(slug),
 			Note: "Pone lo nuevo encima de tu rama. Si los dos lados avanzaron, primero baja y después sube."},
 	}
 }

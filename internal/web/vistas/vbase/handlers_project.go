@@ -73,14 +73,28 @@ type TrunkVM struct {
 	News *TrunkNewsVM
 }
 
+// DeclaredOrigin es lo que el jig de origen dice de un cambio subido, ya en texto y recortado; nada lo comprobó este servidor.
+type DeclaredOrigin struct {
+	Project  string
+	Sections []DeclaredSection
+}
+
+// DeclaredSection es uno de los datos declarados, línea a línea.
+type DeclaredSection struct {
+	Title string
+	Lines []string
+}
+
 // ChangeVM es el dato de la página de un cambio.
 type ChangeVM struct {
 	Page
 	Change
 	Tab  string // resumen | archivos | revision
 	Base string
-	X    ChangeConv     // lo de jighub: conversación, etiquetas y revisión
-	Cov  *jigd.Coverage // pestaña Pruebas: cómo lo cubrió el verificador (P4.5)
+	// Origin es lo declarado por el jig de origen (origen_declarado.go); nil si el cambio no se subió con jig.
+	Origin *DeclaredOrigin
+	X      ChangeConv     // lo de jighub: conversación, etiquetas y revisión
+	Cov    *jigd.Coverage // pestaña Pruebas: cómo lo cubrió el verificador (P4.5)
 	// Missing es lo que suele entrar con estos archivos y no entró (code_history.go); solo principal y con sesión.
 	Missing []MissingVM
 	// Listed es la parte de Files que pinta el resumen (touchedListed como mucho); la lista entera está en la pestaña Archivos.

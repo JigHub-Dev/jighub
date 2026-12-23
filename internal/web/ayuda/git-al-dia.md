@@ -110,6 +110,6 @@ Cambia `jighub.ejemplo.com`, la organización y el proyecto por los tuyos. Los d
 | 8 | El servidor o la red |
 | 1 | Otro fallo, como que falte `jig` |
 
-Con un 6, alguien tiene que juntar las dos historias desde su máquina: `{{terminal}} bajar .`, `git push` y la siguiente corrida sube. No se fuerza nada.
+Con un 6, alguien tiene que juntar las dos historias desde su máquina: `{{terminal}} bajar . --git`, `git push` y la siguiente corrida sube. No se fuerza nada.
 
 Mientras el proyecto está vacío, si es interno o público hay que decirlo: `--visibilidad internal` o `--visibilidad public`.

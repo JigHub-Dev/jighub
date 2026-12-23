@@ -1,0 +1,84 @@
+{
+  "agent": "ana",
+  "agent_says": {
+    "agent": "ana",
+    "author": null,
+    "claimed": null,
+    "links": [],
+    "motive": "motivo no publicado",
+    "notes": {
+      "bytes": 17,
+      "hash": "d5d153472b58cf8b96e6b4aef442645b7641ef71dcace7d9c1d7455a555ca914",
+      "text": "nota no publicada"
+    },
+    "notes_redacted": null,
+    "responsible": null,
+    "task": "tarea"
+  },
+  "batch_id": null,
+  "changes": [
+    {
+      "op": "add",
+      "path": "a.txt",
+      "size": 4
+    }
+  ],
+  "claimed": null,
+  "declared_origin": {
+    "agent_test": true,
+    "check": null,
+    "green": "full",
+    "project_id": "11111111-1111-4111-8111-111111111111",
+    "zones": []
+  },
+  "files": 1,
+  "folder": null,
+  "git_commit": null,
+  "git_exported": false,
+  "has_notes": true,
+  "human": null,
+  "kind": {
+    "type": "import"
+  },
+  "links": {
+    "in": [],
+    "out": []
+  },
+  "manifest": "50dc0947d0e5fb170c5b94c99d23530cc8eedae512d46b3eb77056fcc73155b0",
+  "markers": [],
+  "merged_by": null,
+  "model": "m",
+  "motive": "motivo no publicado",
+  "omitted": [
+    "reason",
+    "notes"
+  ],
+  "parent": 0,
+  "post_notes": [],
+  "responsible": null,
+  "server_saw": {
+    "agent_test": null,
+    "approval": null,
+    "approved_by": null,
+    "batch_id": null,
+    "batch_size": 0,
+    "born_from": null,
+    "check": null,
+    "grafted_from": null,
+    "grafted_to": [],
+    "merged_by": null,
+    "origin": null,
+    "repair": null,
+    "resolver": null,
+    "reverted_by": null,
+    "truncated": null,
+    "verified": null,
+    "warnings": [],
+    "zones": []
+  },
+  "task": "tarea",
+  "time_unix_ms": 1700000000000,
+  "trunk": "principal",
+  "tx": 1,
+  "verification": null
+}

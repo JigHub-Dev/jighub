@@ -312,7 +312,7 @@ func (s *Server) fillAuthorTrunk(ctx context.Context, vm *vbase.FileVM, p store.
 	}
 	recs := pg.Records
 	vm.Version = recs[0].Tx
-	vm.Author = &vbase.LastChange{Tx: recs[0].Tx, Agent: recs[0].Agent, Motive: recs[0].Motive, At: recs[0].Time()}
+	vm.Author = &vbase.LastChange{Tx: recs[0].Tx, Agent: recs[0].Agent, Motive: recs[0].ListedMotive(), At: recs[0].Time()}
 	s.titleMotives(ctx, p.ID, &vm.Author.Motive)
 	vm.Touches = len(recs)
 	vm.Hist = make([]vbase.PriorTouch, len(recs))
@@ -467,7 +467,7 @@ func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *htt
 		if i >= historyPage {
 			break
 		}
-		row := vcodigo.HistRow{Tx: rec.Tx, Agent: rec.Agent, Motive: rec.Motive, Task: rec.Task, At: rec.Time(), Files: rec.Files, State: st.StateOf(rec)}
+		row := vcodigo.HistRow{Tx: rec.Tx, Agent: rec.Agent, Motive: rec.ListedMotive(), Task: rec.Task, At: rec.Time(), Files: rec.Files, State: st.StateOf(rec)}
 		if rec.Kind.Of != nil {
 			row.RevertOf = *rec.Kind.Of
 		}
@@ -542,7 +542,7 @@ func (s *Server) rangeChangesTrunk(ctx context.Context, p store.Project, st vbas
 func rowsOfRecords(st vbase.Status, recs []jigd.Record) []vbase.TrunkRow {
 	out := make([]vbase.TrunkRow, 0, len(recs))
 	for _, rec := range recs {
-		row := vbase.TrunkRow{Tx: rec.Tx, Agent: rec.Agent, Motive: rec.Motive, Task: rec.Task, Files: rec.Files, At: rec.Time(),
+		row := vbase.TrunkRow{Tx: rec.Tx, Agent: rec.Agent, Motive: rec.ListedMotive(), Task: rec.Task, Files: rec.Files, At: rec.Time(),
 			State: st.StateOf(rec), IsTip: rec.Tx == st.Tip, IsGreen: st.Green != 0 && rec.Tx == st.Green}
 		if rec.Model != nil {
 			row.Model = *rec.Model

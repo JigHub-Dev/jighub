@@ -1,9 +1,30 @@
 package onboarding
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
 
-// UploadStep es la orden que sube el repositorio de la carpeta donde se ejecuta al proyecto jigdProject. `remote` es la
-// dirección de jigd.
+	"jighub/internal/terminalid"
+)
+
+// PushSteps son las órdenes que suben un proyecto de jig, con su historia, al proyecto vacío jigdProject: primero el ensayo y
+// después la subida. `remote` es la dirección de jigd.
+func PushSteps(remote, jigdProject string) []Step {
+	return []Step{
+		{Title: "Mira qué va a subir", Command: pushCommand(remote, jigdProject, "--dry-run"),
+			Note: "Desde tu proyecto de jig. No sube nada: da un informe y su id. Se sube todo, con los filtros fijos de claves."},
+		{Title: "Súbelo", Command: pushCommand(remote, jigdProject, "--confirm", "ID"),
+			Note: "Cambia ID por el del informe. Para subir cambios nuevos, la misma orden sin --confirm. El proyecto de jighub queda enlazado: " +
+				"solo recibe lo que subas así. Si contesta que el token no tiene el alcance, ejecuta jig login otra vez."},
+	}
+}
+
+func pushCommand(remote, jigdProject string, opciones ...string) string {
+	return "jig " + strings.Join(terminalid.JigPush(ShellWord(remote), ShellWord(jigdProject), opciones...), " ")
+}
+
+// UploadStep es, para quien viene de Git, la orden que sube el repositorio de la carpeta donde se ejecuta al proyecto
+// jigdProject. `remote` es la dirección de jigd.
 func UploadStep(remote, jigdProject string) Step {
 	return Step{Title: "Sube tu repositorio",
 		Command: "jig --server " + ShellWord(remote) + " git upload . --project " + ShellWord(jigdProject),

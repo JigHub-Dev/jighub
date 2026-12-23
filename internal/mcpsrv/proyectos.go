@@ -26,7 +26,7 @@ type createProjectInput struct {
 }
 
 func registerProjectCreate(srv *mcp.Server, s *session) {
-	addCreate(srv, "create_project", "Crear un proyecto", "Crea un proyecto. Sin language, readme ni license nace vacío y da la orden para subir una carpeta. Úsala solo si te lo pidieron. Pide project.create.", s.createProject)
+	addCreate(srv, "create_project", "Crear un proyecto", "Crea un proyecto. Sin language, readme ni license nace vacío y da la orden para subirle tu proyecto de jig (jig push). Úsala solo si te lo pidieron. Pide project.create.", s.createProject)
 	registerProjectFromTemplate(srv, s) // proyecto_desde_plantilla.go
 }
 
@@ -90,14 +90,16 @@ func (s *session) createProject(ctx context.Context, in createProjectInput) (str
 	t := &text{}
 	t.line("Creado %s/%s (%s) %s", out.Project.Org, out.Project.Slug, enclaro.Visibilidad(out.Project.Visibility), out.Project.URL)
 	if out.UploadCommand != "" {
-		t.line("Para subirle un repositorio, dentro de su carpeta:")
+		t.line("Para subirle tu proyecto de jig:")
 		t.line("%s", out.UploadCommand)
-		// Por aquí no viaja historia de git: quien trae un proyecto de otra forja se entera de cómo llega cada cosa.
-		t.line("O con «jh subir . --dueno %s --nombre %s», en la máquina que tiene el repositorio: antes mira nombres, tamaños y archivos de claves. "+
+	}
+	t.line("%s", out.UploadNote)
+	if out.UploadCommand != "" {
+		// Por aquí no viaja historia: quien trae un proyecto de otra forja se entera de cómo llega cada cosa.
+		t.line("O con «jh subir . --dueno %s --nombre %s», en la máquina que tiene el código: antes mira nombres, tamaños y archivos de claves. "+
 			"Si viene de otra forja: issues con import_issues; etiquetas, hitos, versiones y pull requests cerrados con migrate_project (lo pide una persona). "+
 			"Ninguna credencial del otro sitio va en una herramienta.", out.Project.Org, out.Project.Slug)
 	}
-	t.line("%s", out.UploadNote)
 	t.ownRole(out.Project.Role)
 	t.nextSetup(out.Project.Can)
 	return t.finish(), nil

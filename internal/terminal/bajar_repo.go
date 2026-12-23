@@ -1,6 +1,6 @@
 package terminal
 
-// `jh bajar <carpeta>`: trae a tu git lo nuevo de jighub. Las confirmaciones nuevas se ponen encima de tu rama sin reescribir
+// `jh bajar <carpeta> --git`: trae a tu git lo nuevo de jighub. Las confirmaciones nuevas se ponen encima de tu rama sin reescribir
 // ninguna (como «git cherry-pick -x»), y la rama solo avanza: con cambios sin confirmar, o si algo choca, no se toca nada.
 
 import (
@@ -18,11 +18,15 @@ import (
 )
 
 func (p *peticion) bajarRepo() error {
+	if real, err := filepath.EvalSymlinks(p.args[0]); err == nil && esRaizDeJig(real) && !esRepoDeGit(real) {
+		return uso("«" + linea(p.args[0]) + "» es una carpeta de jig, no un repositorio de git. Para ponerla al día:\n  jh bajar " + citar(p.args[0]) + p.banderasDeDestino())
+	}
 	repo, err := abrirRepo(p.ctx, p.args[0], "")
 	if err != nil {
 		return err
 	}
 	x := citar(repo.raiz)
+	vuelve := "jh bajar " + x + " --git"
 	if repo.desnudo {
 		return uso("Es un repositorio sin archivos de trabajo: ejecútalo en una copia con ellos.")
 	}
@@ -67,14 +71,14 @@ func (p *peticion) bajarRepo() error {
 			"Para tenerlo aparte: jig --server "+t.Remoto+" --project "+ya.JigProject+" git export "+citar(nombre))
 	}
 	if rec.Rama != "" && rec.Rama != repo.rama {
-		return fallo(salidaChoque, "Estás en la rama "+linea(repo.rama)+" y lo que subiste salió de "+linea(rec.Rama)+":\n  git -C "+x+" switch "+citar(rec.Rama)+"\n  jh bajar "+x)
+		return fallo(salidaChoque, "Estás en la rama "+linea(repo.rama)+" y lo que subiste salió de "+linea(rec.Rama)+":\n  git -C "+x+" switch "+citar(rec.Rama)+"\n  "+vuelve)
 	}
 	if s.Suyas == 0 {
 		return p.diEstado(repo, ya, s, nil)
 	}
 	if cambiados, _ := sinConfirmar(p.ctx, repo.raiz); cambiados > 0 {
 		return fallo(salidaChoque, informeDeSubida(ya.Org+"/"+ya.Slug, s)+"\nTienes cambios sin confirmar y no se toca nada. Confírmalos, o apártalos:\n"+
-			"  git -C "+x+" stash push\n  jh bajar "+x+"\n  git -C "+x+" stash pop")
+			"  git -C "+x+" stash push\n  "+vuelve+"\n  git -C "+x+" stash pop")
 	}
 	punta, chocan, err := apilar(p.ctx, repo, s.suyas)
 	if err != nil {

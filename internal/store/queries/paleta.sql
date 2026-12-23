@@ -29,7 +29,7 @@ LIMIT sqlc.arg(max_rows);
 -- se recorre la historia entera. El orden por tx recorre la clave primaria desde la punta y para en el tope.
 SELECT project_id, tx, agent, motive, landed_at FROM trunk_index
 WHERE project_id = sqlc.arg(project_id)::uuid AND tx > sqlc.arg(after_tx)::bigint
-  AND translate(lower(motive || ' ' || agent || ' ' || task), 'áàäéèëíìïóòöúùüñ', 'aaaeeeiiiooouuun') LIKE ALL(sqlc.arg(patterns)::text[])
+  AND translate(lower(CASE WHEN declared_at IS NOT NULL AND motive = 'motivo no publicado' THEN '' ELSE motive END || ' ' || agent || ' ' || task), 'áàäéèëíìïóòöúùüñ', 'aaaeeeiiiooouuun') LIKE ALL(sqlc.arg(patterns)::text[])
 ORDER BY tx DESC
 LIMIT sqlc.arg(max_rows);
 

@@ -152,6 +152,11 @@ func (a *avanceJig) latir(haciendo string) func() {
 
 // jigConAvance es jigNeutro para lo que tarda: enseña por los errores cómo va.
 func (p *peticion) jigConAvance(haciendo string, args ...string) (json.RawMessage, error) {
+	return p.conAvance(haciendo, func(q *peticion) (json.RawMessage, error) { return q.jigNeutro(args...) })
+}
+
+// conAvance corre una llamada a jig enseñando cómo va.
+func (p *peticion) conAvance(haciendo string, llamada func(*peticion) (json.RawMessage, error)) (json.RawMessage, error) {
 	a := &avanceJig{w: p.err}
 	q, e := *p, *p.e
 	if e.Jig == nil {
@@ -175,5 +180,5 @@ func (p *peticion) jigConAvance(haciendo string, args ...string) (json.RawMessag
 	}
 	q.e = &e
 	defer a.latir(haciendo)()
-	return q.jigNeutro(args...)
+	return llamada(&q)
 }

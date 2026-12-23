@@ -9,7 +9,7 @@ import (
 	"jighub/internal/onboarding"
 )
 
-// Crear un proyecto vacío, listo para `jig git upload`, o con sus primeros archivos (README, licencia y código de un lenguaje).
+// Crear un proyecto vacío, listo para `jig push`, o con sus primeros archivos (README, licencia y código de un lenguaje).
 // El trabajo, con sus nombres, cupos, auditoría y dueños, es onboarding.Create: el mismo de la web.
 
 type emptyProjectIn struct {
@@ -47,7 +47,7 @@ func (in emptyProjectIn) initial(w http.ResponseWriter) (onboarding.Initial, boo
 
 type emptyProjectJSON struct {
 	Project projectJSON `json:"project"`
-	// UploadCommand es la orden que sube el repositorio de la carpeta donde se ejecuta; no sale si ahora no se puede.
+	// UploadCommand es la orden que mira qué subiría `jig push`; no sale si ahora no se puede.
 	UploadCommand string `json:"upload_command,omitempty"`
 	UploadNote    string `json:"upload_note"`
 }
@@ -56,7 +56,7 @@ const emptyProjectRoute = "POST /api/v1/orgs/{org}/projects/empty"
 
 func init() {
 	docs[emptyProjectRoute] = opDoc{Tag: tProys, Summary: "Crear un proyecto, vacío o con sus primeros archivos", Perm: authz.ProjectCreate, Body: emptyProjectIn{}, Resp: emptyProjectJSON{}, Status: 201,
-		Desc: "Crea en jig un proyecto sin archivos, listo para subirle un repositorio con `upload_command`. `slug` es el nombre del proyecto; `name`, el que se muestra. " +
+		Desc: "Crea en jig un proyecto sin archivos, listo para subirle tu proyecto de jig con `upload_command` (`jig push`; `upload_note` dice cómo seguir, también si vienes de Git). `slug` es el nombre del proyecto; `name`, el que se muestra. " +
 			"Con `language` (`go`, `rust`, `node`, `python`) nace con código mínimo que compila y se prueba, README, .gitignore y jig.toml; `readme` y `license` (`mit`, `apache-2.0`, `bsd-3-clause`, `isc`, con `license_holder`) añaden solo eso. Con archivos no hay `upload_command`. " +
 			"Pide `project.create` en un token sin límite de proyectos y ser mantenedor de la organización; un agente crea donde puede quien responde por él, sin ser de ella, " +
 			"cuenta en su cupo, y el proyecto queda a nombre de esa persona (el agente, como contribuidor de ese proyecto y de nada más). " +

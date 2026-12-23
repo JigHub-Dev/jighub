@@ -137,7 +137,8 @@ func TestAgenteNoCreaDondeSuResponsableNoPuedeNiGanaOtroAcceso(t *testing.T) {
 		t.Fatalf("crear: %d %v", code, obj)
 	}
 	p := obj["project"].(map[string]any)
-	if p["visibility"] != "private" || obj["upload_command"] != "jig --server https://jig.example.com git upload . --project "+p["jig_project"].(string) {
+	if p["visibility"] != "private" || obj["upload_command"] != "jig push https://jig.example.com "+p["jig_project"].(string)+" --dry-run" ||
+		!strings.Contains(obj["upload_note"].(string), "jig --server https://jig.example.com git upload . --project "+p["jig_project"].(string)) {
 		t.Fatalf("respuesta: %v", obj)
 	}
 	// La responsable queda de dueña, el agente de contribuidor de ese proyecto, y no entra en la organización.

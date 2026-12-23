@@ -47,6 +47,8 @@ func (c *Client) Search(ctx context.Context, project, query, mode string, n int)
 		args["mode"] = mode
 	}
 	var out SearchResult
-	err := c.Call(ctx, "search", args, &out)
-	return out, err
+	if err := c.Call(ctx, "search", args, &out); err != nil {
+		return out, err
+	}
+	return out, c.dropSearchFiller(ctx, project, &out)
 }

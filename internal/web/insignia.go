@@ -64,6 +64,8 @@ func BadgeFor(st vbase.Status) Badge {
 		b.Kind, b.Value = badgeSinVerifica, "sin verificador"
 	case st.Green > 0 && st.Unverified == 0:
 		b.Kind, b.Value = badgeVerde, "verde @"+strconv.FormatUint(st.Green, 10)
+	case st.Declared > 0 && st.Unverified == 0:
+		b.Kind, b.Value = badgeSinVerifica, "declarado"
 	default:
 		n := st.Unverified
 		if n == 0 { // sin @verde y sin contador: todo el tronco está por probar
