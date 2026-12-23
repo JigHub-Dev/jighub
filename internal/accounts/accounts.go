@@ -305,7 +305,11 @@ func isUnique(err error) bool {
 func (s *Service) denied(ctx context.Context, c Caller, org *uuid.UUID, act authz.Action, kind, id string) error {
 	s.au.Log(ctx, audit.Event{OrgID: org, Action: audit.AccessDenied, ResourceKind: kind, ResourceID: id, Result: audit.Denied, IP: c.IP,
 		Detail: map[string]any{"acción": string(act)}}.By(c.Actor))
-	return forbidden(authz.DeniedText(act, c.Actor.Kind == "agent"))
+	msg := authz.DeniedText(act, c.Actor.Kind == "agent")
+	if c.Actor.Unmarked {
+		msg += " " + authz.NeedsAdminMark
+	}
+	return forbidden(msg)
 }
 
 func (s *Service) must(ctx context.Context, c Caller, act authz.Action, res authz.Resource, org *uuid.UUID, kind, id string) error {

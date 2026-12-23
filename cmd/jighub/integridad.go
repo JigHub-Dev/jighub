@@ -14,7 +14,10 @@ import (
 	"jighub/internal/integridad"
 	"jighub/internal/jigd"
 	"jighub/internal/jigdauth"
+	"jighub/internal/rls"
+	"jighub/internal/secretbox"
 	"jighub/internal/store"
+	"jighub/internal/tokens"
 )
 
 const usoIntegridad = "uso: jighub admin integridad [--sumas]"
@@ -60,5 +63,15 @@ func jigdDeOrden(cfg config.Config, pool *pgxpool.Pool) (*jigd.Client, error) {
 	}
 	q := store.New(db.Joined{Pool: pool})
 	issuer := &jigdauth.Issuer{Iss: cfg.BaseURL, Aud: cfg.JigdAudiences[0], Accounts: q, Authz: authz.New(q)}
+	master, err := secretbox.LoadMasterKey(cfg.SecretKey, cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	// Las mismas claves de firma que el servidor: sin ellas el emisor no da ningún token y jigd no se entera de nada.
+	keys, err := tokens.NewKeyring(rls.Maintenance(context.Background(), "órdenes de administración en la terminal"), q, master)
+	if err != nil {
+		return nil, err
+	}
+	issuer.SetKeys(keys)
 	return jigd.NewNet(jigd.NetConfig{URL: cfg.JigdURL, PublicURL: cfg.JigdPublicURL, CAFile: cfg.JigdCAFile, Auth: issuer})
 }

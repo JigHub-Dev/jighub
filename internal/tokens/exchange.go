@@ -611,6 +611,9 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 					strings.TrimRight(e.Issuer, "/") + "/orgs/" + org.Slug + "/autorizaciones"
 			}
 		}
+		if pr.Actor.Unmarked {
+			why += ". " + authz.NeedsAdminMark
+		}
 		return reject(oerr(400, "invalid_scope", why), "alcance")
 	}
 	owner, err := e.q.GetUser(ctx, pr.Actor.ID)

@@ -1,4 +1,4 @@
-// Copiado de jig 305, crates/jig-server/src/net/scope.rs (Apache-2.0).
+// Copiado de jig 306, crates/jig-server/src/net/scope.rs (Apache-2.0).
 // Cambios: ninguno.
 
 //! What a token may do: every operation belongs to a class, and a scope grants a class (or one
@@ -98,7 +98,7 @@ pub(crate) fn class_of(op: &str) -> Option<Class> {
         "runner_allow" | "project_group" => Class::Admin,
         "project_create" | "import" | "git_import" => Class::Create,
         // To a project that exists; with `new` they make it (`class_of_request`).
-        "git_bundle_put" | "git_bundle_apply" | "history_missing" | "history_put"
+        "git_bundle_put" | "git_bundle_apply" | "history_missing" | "history_put" | "history_pack"
         | "history_apply" => Class::Land,
         "mark_create" | "mark_move" | "mark_delete" | "trunk_create" | "trunk_close" | "graft" => {
             Class::Trunk
@@ -144,7 +144,7 @@ pub(crate) fn class_of_request(op: &str, args: &serde_json::Value) -> Option<Cla
         ("child", Some("list" | "find")) => Some(Class::Read),
         (
             "git_bundle_put" | "git_bundle_apply" | "history_missing" | "history_put"
-            | "history_apply",
+            | "history_pack" | "history_apply",
             _,
         )
             if args.get("new").and_then(serde_json::Value::as_bool) == Some(true) =>

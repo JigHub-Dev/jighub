@@ -268,6 +268,7 @@ func (s *Server) tokensVM(w http.ResponseWriter, r *http.Request, u store.User, 
 		for _, p := range t.Permissions {
 			have[p] = true
 		}
+		row.Admin = have[string(authz.InstanceManage)]
 		for _, a := range slices.Concat(authz.TokenGrantable, authz.TokenMarked, authz.PersonalOnly) { // en el orden del formulario, no el alfabético
 			if have[string(a)] {
 				row.Perms = append(row.Perms, authz.ActionLabel(a))

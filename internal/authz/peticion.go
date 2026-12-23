@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/store"
 )
 
@@ -22,6 +24,13 @@ func ActorIn(ctx context.Context, u store.User) Actor {
 		return who
 	}
 	return ActorOf(u)
+}
+
+// UnmarkedAdmin dice si quien pide es account, administra la instalación y su credencial no lo lleva: lo que exime a la
+// administración leyendo la cuenta (cupos) no le vale en esta petición.
+func UnmarkedAdmin(ctx context.Context, account uuid.UUID) bool {
+	who, ok := ActorFrom(ctx)
+	return ok && who.ID == account && who.Unmarked
 }
 
 // ActorFrom devuelve ese actor. false dice que el contexto no viene de nadie; una petición sin sesión devuelve el anónimo y true.

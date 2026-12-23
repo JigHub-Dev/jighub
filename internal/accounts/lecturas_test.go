@@ -2,6 +2,7 @@ package accounts_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"jighub/internal/accounts"
@@ -49,6 +50,13 @@ func TestInterruptorDeLecturasSinCuenta(t *testing.T) {
 		if got, err := politica.PublicReads(ctx, e.q); err != nil || got != on {
 			t.Fatalf("el ajuste: %v %v, quería %v", got, err, on)
 		}
+	}
+	// Por orden del servidor no hay cuenta que comprobar y en jig escribe la identidad de servicio (actor «»).
+	for _, on := range []bool{true, false} {
+		if pending, err := e.svc.SetPublicReadsFromServer(ctx, on); err != nil || pending != 0 {
+			t.Fatal(pending, err)
+		}
+		last(fmt.Sprintf(":web:%v", on))
 	}
 	set(politica.SettingPrivateMode, "true")
 	if _, err := e.svc.SetPublicReads(ctx, e.caller(e.admin), true); accounts.KindOf(err) != accounts.KindInvalid {

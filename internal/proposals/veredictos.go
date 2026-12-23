@@ -615,7 +615,9 @@ func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.Us
 		if t.PerProject != nil {
 			perms = t.PerProject[p.ID]
 		}
-		arg.Limited = !perms[authz.ProjectLand]
+		// Después se pesa la cuenta entera: si quien administra opina con una credencial que no lleva el cargo, se mira ahora.
+		arg.Limited = !perms[authz.ProjectLand] ||
+			actor.Unmarked && s.access != nil && !s.access.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p))
 	}
 	// Repetir el mismo visto bueno sobre la misma versión, sin nada que decir, no añade nada. Salvo que el anterior no pesara por
 	// la credencial con la que se dio (sin permiso de unir, o revocada) y la de ahora sí: entonces el nuevo lo sustituye.

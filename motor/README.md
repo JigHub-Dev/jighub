@@ -1,6 +1,6 @@
 # motor: `jighubd`
 
-El servidor que guarda los proyectos de jighub. El motor del tronco es la biblioteca de [jig](https://github.com/commonriskpro/jig), abierta solo para alojar: no crea carpetas de trabajo ni ejecuta comandos de ningún proyecto, que se prueban en runners. La red (personas, tokens, cuotas y avisos) está en `jighubd/src/net`. Licencia Apache-2.0, como el resto de jighub.
+El servidor que guarda los proyectos de jighub. El motor del tronco es la biblioteca de [jig](https://github.com/jighub-dev/jig), abierta solo para alojar: no crea carpetas de trabajo ni ejecuta comandos de ningún proyecto, que se prueban en runners. La red (personas, tokens, cuotas y avisos) está en `jighubd/src/net`. Licencia Apache-2.0, como el resto de jighub.
 
 Ocupa el sitio de `jigd`: mismo hogar, socket, `jigd.toml` y argumentos (salvo `--dash`). `jighubd --version` imprime `jig @N`.
 

@@ -56,7 +56,11 @@ func lookHint(c caller, org bool) string {
 	case c.actor.Token.ListsProjects():
 		return "Tu token solo llega a lo que se le marcó al crearlo; " + list + " y para lo demás hace falta un token que lo incluya."
 	}
-	return list + "; si debería estar, pide acceso a quien lo administra (o que lo renueve, si tenía fecha de caducidad)."
+	hint := list + "; si debería estar, pide acceso a quien lo administra (o que lo renueve, si tenía fecha de caducidad)."
+	if c.actor.Unmarked {
+		hint += " " + authz.NeedsAdminMark
+	}
+	return hint
 }
 
 // hinted añade a un 404 de proyecto u organización dónde mirar. Está en el único sitio que escribe los errores para que

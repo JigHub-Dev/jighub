@@ -23,7 +23,7 @@ restaurar() {
 trap restaurar EXIT
 
 {
-  echo '[patch."https://github.com/commonriskpro/jig"]'
+  echo '[patch."https://github.com/jighub-dev/jig"]'
   for c in jig-server jig-net jig-types jig-fs; do
     printf '%s = { path = "%s/crates/%s" }\n' "$c" "$jig" "$c"
   done

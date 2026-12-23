@@ -239,7 +239,9 @@ templ tokenList(vm vbase.TokensVM) {
 								</small>
 								<small>{ vbase.JoinList(t.Perms) }</small>
 								<small>
-									if len(t.Projects) == 0 {
+									if len(t.Projects) == 0 && t.Admin && vm.Owner.IsInstanceAdmin {
+										Toda la instalación
+									} else if len(t.Projects) == 0 {
 										Todos tus proyectos
 									} else {
 										{ vbase.JoinList(t.Projects) }
@@ -303,7 +305,15 @@ templ tokenForm(vm vbase.TokensVM, title string) {
 				<legend>Proyectos</legend>
 				<label class="opcion">
 					<input type="radio" name="alcance" value="todos" checked?={ !vm.Some }/>
-					<span>Todos los proyectos a los que tiene acceso<small>El token sigue las altas y bajas de acceso de su titular.</small></span>
+					<span>
+						Todos los proyectos a los que tiene acceso
+						<small>
+							El token sigue las altas y bajas de acceso de su titular.
+							if vm.Owner.IsInstanceAdmin {
+								Administrar la instalación no cuenta como acceso, salvo que marques «Administrar la instalación».
+							}
+						</small>
+					</span>
 				</label>
 				<label class="opcion">
 					<input type="radio" name="alcance" value="algunos" checked?={ vm.Some }/>

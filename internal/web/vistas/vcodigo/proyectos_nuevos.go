@@ -29,6 +29,8 @@ type FirstStepsVM struct {
 	Talk    []vbase.HomeTalk // como en el inicio, solo si el proyecto no tiene archivos (inicio_discusiones.go)
 	WebOnly bool             // nube: no hay carpetas de jig para quien lee, así que van los pasos desde la web
 	Prueba  jigd.Pruebas
+	// GitByNet: jig está abierto por red, así que «Si prefieres git» va con jh y no con git-remote-jig.
+	GitByNet bool
 	// Lo que quien mira puede hacer: los pasos solo ofrecen eso.
 	CanLand, CanAccess bool
 	Repo               RepoUpload // «Traer un repositorio que tienes en tu computadora» (subir_repo.go)

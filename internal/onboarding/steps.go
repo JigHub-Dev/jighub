@@ -1,5 +1,11 @@
 package onboarding
 
+import (
+	"strings"
+
+	"jighub/internal/terminalid"
+)
+
 // Step es un paso de «Primeros pasos»: un comando que se copia tal cual.
 type Step struct {
 	Title   string
@@ -23,7 +29,7 @@ type Config struct {
 }
 
 // FirstSteps arma la guía de un proyecto de jigd. `lang` y `hasJigToml` salen de lo que se detectó al importar (o de lo elegido al crear).
-// Todo lo que dice existe hoy en jig; el acceso remoto de la CLI (jigd por red) todavía no, así que los comandos asumen la misma máquina.
+// Los comandos asumen la máquina del servidor; con jig abierto por red, «Si prefieres git» es GitNetSteps.
 func FirstSteps(jigdProject string, lang Lang, hasJigToml bool) Guide {
 	g := Guide{
 		Work: []Step{
@@ -57,4 +63,31 @@ func FirstSteps(jigdProject string, lang Lang, hasJigToml bool) Guide {
 		g.Config = c
 	}
 	return g
+}
+
+// JHUpload es `jh subir` a un proyecto que ya existe. Sin --visibilidad, jh no hace la primera subida a uno que no es privado.
+func JHUpload(org, slug, visibility string) string {
+	cmd := terminalid.Nombre + " subir . --dueno " + ShellWord(org) + " --nombre " + ShellWord(slug)
+	if visibility != "private" {
+		cmd += " --visibilidad " + ShellWord(visibility)
+	}
+	return cmd
+}
+
+// GitNetSteps es «Si prefieres git» para quien trabaja en otra máquina, donde `git clone jig::` no sirve. Solo vale donde la
+// instalación reparte jh.
+func GitNetSteps(site, remote, org, slug, visibility string) []Step {
+	site, jh := strings.TrimRight(site, "/"), terminalid.Nombre
+	return []Step{
+		{Title: "Instala " + jh + " (una vez por máquina)", Command: "curl -fsSL " + site + "/jh/install.sh | sh",
+			Note: "Si después «" + jh + "» no se encuentra, el instalador dejó escrita la línea que falta."},
+		{Title: "Entra con " + jh, Command: jh + " entrar " + site,
+			Note: "Al aprobar, marca este proyecto o «Todos los que puedes ver»."},
+		{Title: "Entra con jig", Command: "jig login " + ShellWord(remote),
+			Note: "Necesita jig en tu PATH; " + jh + " lo usa para subir y bajar. Deja marcado «Entrar cambios al tronco»."},
+		{Title: "Sube tus confirmaciones", Command: JHUpload(org, slug, visibility),
+			Note: "Dentro de la carpeta de tu repositorio. Sube la rama en la que estás y, al repetirla, solo lo nuevo. Vale para el repositorio que subiste aquí, o para el primero que subas a un proyecto vacío."},
+		{Title: "Baja lo que entró en jighub", Command: jh + " bajar . --dueno " + ShellWord(org) + " --nombre " + ShellWord(slug),
+			Note: "Pone lo nuevo encima de tu rama. Si los dos lados avanzaron, primero baja y después sube."},
+	}
 }

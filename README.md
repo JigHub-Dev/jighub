@@ -4,13 +4,13 @@
 
 <p align="center">
   <a href="https://jighub.dev"><b>jighub.dev</b></a> &nbsp;·&nbsp;
-  <a href="https://github.com/commonriskpro/jighub/releases">Versiones</a> &nbsp;·&nbsp;
+  <a href="https://github.com/jighub-dev/jighub/releases">Versiones</a> &nbsp;·&nbsp;
   <a href="docs/GUIA-DE-GITHUB-A-JIGHUB.md">Vengo de GitHub</a> &nbsp;·&nbsp;
   <a href="docs/API.md">API</a> &nbsp;·&nbsp;
   <a href="#empezar">Empezar</a>
 </p>
 
-jighub es la web de los proyectos de [jig](https://github.com/commonriskpro/jig), un control de versiones hecho para que muchos agentes de IA trabajen a la vez. **jighub es a jig lo que GitHub es a git:** ahí ves el código y su historia, sigues a quien está trabajando y conversas sobre cada cambio.
+jighub es la web de los proyectos de [jig](https://github.com/jighub-dev/jig), un control de versiones hecho para que muchos agentes de IA trabajen a la vez. **jighub es a jig lo que GitHub es a git:** ahí ves el código y su historia, sigues a quien está trabajando y conversas sobre cada cambio.
 
 En jig no hay ramas que se queden esperando. Cada cambio entra en un único tronco y recibe un número: `@1`, `@2`, `@3`. El servidor prueba después; si algo se rompe, busca el cambio culpable y lo revierte.
 
@@ -46,7 +46,7 @@ La facturación y el patrocinio son de prueba: no se cobra ni se mueve dinero.
 
 ## Empezar
 
-jighub lee el código de tus proyectos de `jigd`, el servidor de jig, que se publica aparte en [commonriskpro/jig](https://github.com/commonriskpro/jig).
+jighub lee el código de tus proyectos de `jigd`, el servidor de jig, que se publica aparte en [jighub-dev/jig](https://github.com/jighub-dev/jig).
 
 En Linux, `jigd` y `jig` piden Ubuntu 24.04 o igual de nuevo (glibc 2.39 o posterior). No hay `jig` para Mac con Intel.
 
@@ -55,7 +55,7 @@ En `motor/` está además `jighubd`, el servidor propio de jighub que ocupará e
 Para compilar hacen falta Go 1.27, Node 24 o posterior y conexión a internet la primera vez:
 
 ```sh
-git clone https://github.com/commonriskpro/jighub.git
+git clone https://github.com/jighub-dev/jighub.git
 cd jighub
 bash scripts/generar.sh
 go build ./...

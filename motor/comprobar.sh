@@ -19,7 +19,7 @@ manifiestos=(Cargo.toml jighubd/Cargo.toml)
 ! grep -En '^[^#]*["/]person"' "${manifiestos[@]}" || fallo "la feature person no se activa nunca en motor/"
 grep -Eq '^jig-server[[:space:]]*=.*default-features[[:space:]]*=[[:space:]]*false' Cargo.toml ||
   fallo "jig-server va con default-features = false"
-etiquetas="$(sed -n 's/^jig-[a-z-]*[[:space:]]*=.*commonriskpro\/jig".*tag[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml | sort -u)"
+etiquetas="$(sed -n 's/^jig-[a-z-]*[[:space:]]*=.*jighub-dev\/jig".*tag[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml | sort -u)"
 [ "$(printf '%s\n' "$etiquetas" | grep -c .)" = 1 ] || fallo "las dependencias de jig no llevan una sola etiqueta: $etiquetas"
 [ "$(grep -Ec '^jig-[a-z-]*[[:space:]]*=' Cargo.toml)" = "$(grep -Ec '^jig-[a-z-]*[[:space:]]*=.*tag[[:space:]]*=' Cargo.toml)" ] ||
   fallo "alguna dependencia de jig no lleva etiqueta"
@@ -29,7 +29,7 @@ if [ ! -f Cargo.lock ]; then
   echo "motor/comprobar: aviso: no hay Cargo.lock, así que jighubd aún no puede ir en una versión (README.md)" >&2
   exit 0
 fi
-grep -Fq "git+https://github.com/commonriskpro/jig?tag=$etiquetas#" Cargo.lock ||
+grep -Fq "git+https://github.com/jighub-dev/jig?tag=$etiquetas#" Cargo.lock ||
   fallo "Cargo.lock no fija la etiqueta $etiquetas de jig (¿se generó con un [patch]?)"
 # jighubd/src/net es una copia de la red de jig: que no se separen sin que se note.
 exportacion="$(sed -nE 's/^# exportacion: ((v[0-9]+)?@[0-9]+)$/\1/p' red-de-jig.tsv)"
@@ -56,7 +56,7 @@ if [ -n "$exportacion" ]; then
     "contra la exportación $exportacion (README.md) y su red se compara con ella" >&2
 else
 que_red="jig $etiquetas"
-rev="$(sed -n "s|.*commonriskpro/jig?tag=$etiquetas#\([0-9a-f]\{7\}\).*|\1|p" Cargo.lock | head -n 1)"
+rev="$(sed -n "s|.*jighub-dev/jig?tag=$etiquetas#\([0-9a-f]\{7\}\).*|\1|p" Cargo.lock | head -n 1)"
 red_de_jig() { ls -d "${CARGO_HOME:-$HOME/.cargo}"/git/checkouts/jig-*/"$rev"/crates/jig-server/src/net 2>/dev/null | head -n 1; }
 red="$(red_de_jig)" || true
 if [ -z "$red" ]; then

@@ -1,4 +1,4 @@
-// Copiado de jig 305, crates/jig-server/src/net/policy.rs (Apache-2.0).
+// Copiado de jig 306, crates/jig-server/src/net/policy.rs (Apache-2.0).
 // Cambios: ninguno.
 
 //! What the network layer does to a request before the server sees it, and to the answer after: the
@@ -433,7 +433,7 @@ pub(crate) fn prepare(
         map.insert("server_admin".into(), json!(whole));
     }
     // What brings content in and is not above: the disk's cap asks who came by the network.
-    if matches!(op.as_str(), "land" | "blob_put" | "git_bundle_put" | "git_bundle_apply" | "history_put" | "history_apply")
+    if matches!(op.as_str(), "land" | "blob_put" | "git_bundle_put" | "git_bundle_apply" | "history_put" | "history_pack" | "history_apply")
     {
         map.insert("over_network".into(), json!(true));
     }

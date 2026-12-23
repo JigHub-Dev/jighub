@@ -217,7 +217,13 @@ templ FirstStepsPage(vm FirstStepsVM) {
 				}
 				<section class="seccion" aria-labelledby="fp-git">
 					<h2 id="fp-git">Si prefieres git</h2>
-					<p class="mut">El puente <span class="mono">git-remote-jig</span> deja usar git sin salir de jig: cada confirmación que empujas entra como su propio land.</p>
+					if vm.GitByNet {
+						<p class="mut">
+							Desde tu máquina sigues en git y subes y bajas con <a href="/ayuda/terminal"><span class="mono">jh</span></a>. No hagas git push ni git clone contra jighub. <a href="/ayuda/usar-sin-dejar-git">Usar jighub sin dejar git</a>.
+						</p>
+					} else {
+						<p class="mut">Solo en la máquina donde corre el servidor: el puente <span class="mono">git-remote-jig</span> deja usar git sin salir de jig, y cada confirmación que empujas entra como su propio land.</p>
+					}
 					@vbase.StepList(vm.Guide.Git)
 				</section>
 				if vm.User != nil {

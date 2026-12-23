@@ -1,4 +1,5 @@
-package vcomunidad
+// La referencia de la API va aparte: solo la usa web, y así un cambio en internal/api no recompila las demás vistas.
+package vapi
 
 import (
 	"context"

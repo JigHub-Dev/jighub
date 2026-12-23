@@ -550,7 +550,12 @@ type Actor struct {
 	Admin    bool // administrador de la instalación
 	Disabled bool
 	Token    *TokenScope
+	// Unmarked: la cuenta administra la instalación y esta credencial no lo lleva. Aquí actúa como cualquiera.
+	Unmarked bool
 }
+
+// NeedsAdminMark se añade a un «no» cuando quien pide tiene Actor.Unmarked.
+const NeedsAdminMark = "Si llegabas a esto por administrar la instalación: a tu credencial le falta «Administrar la instalación». Crea otro token y márcalo (en la web, Ajustes → Tokens); con «jh», entra otra vez y márcalo."
 
 // Anonymous es quien no ha entrado.
 func Anonymous() Actor { return Actor{} }
@@ -566,8 +571,15 @@ func (a Actor) IsAnonymous() bool { return a.ID == uuid.Nil }
 // IsHuman dice si es una persona (no un agente).
 func (a Actor) IsHuman() bool { return !a.IsAnonymous() && a.Kind != "agent" }
 
-// WithToken devuelve el actor limitado por el alcance de un token.
-func (a Actor) WithToken(t TokenScope) Actor { a.Token = &t; return a }
+// WithToken devuelve el actor limitado por el alcance de un token. El cargo de quien administra la instalación solo pasa si
+// el token lleva instance.manage, que se marca a propósito.
+func (a Actor) WithToken(t TokenScope) Actor {
+	if a.Admin && !t.Permissions[InstanceManage] {
+		a.Admin, a.Unmarked = false, true
+	}
+	a.Token = &t
+	return a
+}
 
 // Kind de recurso.
 type Kind string

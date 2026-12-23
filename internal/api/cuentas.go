@@ -132,7 +132,11 @@ func (a *API) projectCreate(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	if !c.actor.Admin { // antes de preguntar a jig: ni siquiera se dice qué nombres existen
-		fail(w, http.StatusForbidden, "forbidden", accounts.RegisterOnlyAdmin)
+		msg := accounts.RegisterOnlyAdmin
+		if c.actor.Unmarked {
+			msg += " " + authz.NeedsAdminMark
+		}
+		fail(w, http.StatusForbidden, "forbidden", msg)
 		return
 	}
 	jig := strings.TrimSpace(in.JigProject)

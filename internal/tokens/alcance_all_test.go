@@ -48,6 +48,9 @@ func TestAllSoloParaQuienAdministra(t *testing.T) {
 
 	// Quien administra, sí.
 	must(x.q.SetInstanceAdmin(ctx, store.SetInstanceAdminParams{ID: x.other.ID, IsInstanceAdmin: true}))
-	check("Beto administrando", beto, "", "all:read project:abierto:read")
-	check("Beto administrando", beto, "all:read", "all:read")
+	check("Beto administrando, token sin la casilla", beto, "", "project:abierto:read")
+	check("Beto administrando, token sin la casilla", beto, "all:read", "project:abierto:read")
+	marked := x.pat(t, x.other, x.other, []authz.Action{authz.ProjectRead, authz.InstanceManage})
+	check("Beto administrando", marked, "", "all:read project:abierto:read")
+	check("Beto administrando", marked, "all:read", "all:read")
 }

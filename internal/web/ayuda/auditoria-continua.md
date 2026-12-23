@@ -13,7 +13,7 @@ Se envía lo que pase **desde que creas el destino**. Lo anterior se descarga en
 
 La de toda la instalación la lee y la descarga quien la administra también sin entrar en la web: `jh instalacion auditoria` y
 `jh instalacion auditoria exportar --csv`, la herramienta MCP `instance_audit_log` o `GET /api/v1/instance/audit-log`, con un
-token sin recortar que lleve marcado `org.audit.read`.
+token sin recortar que lleve marcados `instance.manage` y `org.audit.read`.
 
 ## Qué llega
 

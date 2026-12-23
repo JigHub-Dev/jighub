@@ -305,7 +305,7 @@ var errSinJig = errors.New("falta jig")
 var ordenesPorRed = map[string][]string{
 	"log":        {"log"},
 	"git export": {"git_bundle"},
-	"git upload": {"ping", "git_mirror", "history_base", "history_missing", "history_put", "history_apply", "git_bundle_put", "git_bundle_apply"},
+	"git upload": {"ping", "git_mirror", "history_base", "history_missing", "history_put", "history_pack", "history_apply", "git_bundle_put", "git_bundle_apply"},
 }
 
 // ordenPorRed es qué orden de jig son esos argumentos, sin --server ni --project.
@@ -496,7 +496,7 @@ func (p *peticion) entraJig(t topesSubida) error {
 		if errS != nil {
 			return errS
 		}
-		return fallo(salidaOtro, "Falta jig. Instálalo, ponlo en tu PATH y entra:\n  curl -fsSL "+s.Servidor+"/install.sh | sh\n  export PATH=\"$HOME/.jig/bin:$PATH\"\n  "+entra+"   (al aprobar, «Todos en los que tengas un rol»)\n(si tu jighub no sirve el instalador, jig está en https://github.com/commonriskpro/jig)")
+		return fallo(salidaOtro, "Falta jig. Instálalo, ponlo en tu PATH y entra:\n  curl -fsSL "+s.Servidor+"/install.sh | sh\n  export PATH=\"$HOME/.jig/bin:$PATH\"\n  "+entra+"   (al aprobar, «Todos en los que tengas un rol»)\n(si tu jighub no sirve el instalador, jig está en https://github.com/jighub-dev/jig)")
 	} else if err != nil && p.sinCrear {
 		return fallo(salidaSesion, "jig no pudo hablar con "+t.Remoto+": "+err.Error())
 	} else if err != nil {
@@ -727,7 +727,7 @@ func (p *peticion) subirRepo() error {
 	if deRama != "" {
 		args = append(args, "--branch", deRama)
 	}
-	resultado, err := p.jigNeutro(args...)
+	resultado, err := p.jigConAvance("subiendo la historia", args...)
 	if err != nil {
 		return fallo(salidaRechazo, "No se subió: "+err.Error()+"\nEl proyecto "+linea(destino.Org+"/"+destino.Slug)+
 			" existe y nada entra a medias; lo ya enviado se guarda 24 h. Corrige y repite la misma orden (--estado dice cómo quedó). Si jig dice que el token no tiene el alcance, antes (al aprobar, «Todos en los que tengas un rol»):\n  "+entra)

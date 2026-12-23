@@ -189,7 +189,7 @@ func (p *peticion) traerTronco(r repoLocal, remoto, proyecto string) (string, er
 				return err
 			}
 		}
-		_, err := p.jigNeutro("--server", remoto, "--project", proyecto, "git", "export", espejo)
+		_, err := p.jigConAvance("trayendo la historia de jighub", "--server", remoto, "--project", proyecto, "git", "export", espejo)
 		return err
 	}
 	err := exportar()

@@ -22,7 +22,7 @@ Tres permisos se marcan aparte en un token personal o de agente: `issues.export`
 
 También se marca aparte `project.trunks` (**Crear, cerrar y ajustar troncos** por la API, `jh` o MCP): no va incluido en `project.land` ni en `project.settings`, y hace falta además el permiso de siempre.
 
-Quien administra la instalación y quiere hacerlo por la API, `jh` o MCP marca `instance.manage` (**Administrar la instalación**). `user.read` y `user.notifications` ya no bastan, y un agente no la administra.
+Quien administra la instalación y quiere hacerlo por la API, `jh` o MCP marca `instance.manage` (**Administrar la instalación**). Sin esa casilla, su token o aplicación llega solo a lo que alcanza por sus roles y a lo público, con los mismos cupos y límites que cualquiera, tampoco para registrar proyectos de jig. `user.read` y `user.notifications` ya no bastan, y un agente no la administra.
 
 Un **token de propuesta** lleva solo leer y proponer.
 

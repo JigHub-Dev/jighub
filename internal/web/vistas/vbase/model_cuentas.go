@@ -40,6 +40,7 @@ type TokenRow struct {
 	Prefix   string
 	Perms    []string
 	Projects []string // vacío: todos los del titular
+	Admin    bool     // lleva instance.manage
 	// Environments son los únicos en los que puede desplegar; vacío: en todos.
 	Environments []string
 	Created      time.Time

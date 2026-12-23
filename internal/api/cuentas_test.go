@@ -123,7 +123,11 @@ func TestCrearProyectoPorAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.mara.IsInstanceAdmin = true
-	tMara = m.token(t, m.mara, m.mara, create, authz.OrgRead)
+	unmarked := m.token(t, m.mara, m.mara, create, authz.OrgRead)
+	if code, obj, _ := m.send("POST", url, unmarked, `{"slug":"fantasma"}`); code != 403 || !strings.Contains(obj["error"].(map[string]any)["message"].(string), "Administrar la instalación") {
+		t.Fatalf("administrador con un token sin la casilla: %d %v", code, obj)
+	}
+	tMara = m.token(t, m.mara, m.mara, create, authz.OrgRead, authz.InstanceManage)
 	if code, obj, _ := m.send("POST", url, tMara, `{"slug":"fantasma"}`); code != 400 || !strings.Contains(obj["error"].(map[string]any)["message"].(string), "jigd") {
 		t.Fatalf("proyecto de jig inexistente: %d %v", code, obj)
 	}

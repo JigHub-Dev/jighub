@@ -533,7 +533,7 @@ func instalarJig(servidores []*servidorMirado, actualizar bool) []string {
 // sinInstalador es lo que se dice cuando no hay de dónde bajar jig.
 func sinInstalador(servidores []*servidorMirado) string {
 	if slices.ContainsFunc(servidores, func(s *servidorMirado) bool { return s.llega }) {
-		return " Tu jighub no reparte jig: está en https://github.com/commonriskpro/jig (o pídelo a quien administra la instalación)."
+		return " Tu jighub no reparte jig: está en https://github.com/jighub-dev/jig (o pídelo a quien administra la instalación)."
 	}
 	return " Se instala desde tu jighub: curl -fsSL https://jighub.tu-empresa.com/install.sh | sh"
 }

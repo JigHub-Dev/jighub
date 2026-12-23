@@ -1,4 +1,4 @@
-// Copiado de jig 305, crates/jig-server/src/net/http.rs (Apache-2.0).
+// Copiado de jig 306, crates/jig-server/src/net/http.rs (Apache-2.0).
 // Cambios: sin `hold`, y `project_server_exec` se rechaza antes de llegar al motor.
 
 //! The HTTPS/HTTP2 transport: the same JSON messages as the socket, one per `POST /v1/<op>`, and the
@@ -874,7 +874,7 @@ async fn api(
     // what applies a write needs a token that is still good.
     let uploads = matches!(
         prepared.op.as_str(),
-        "blob_put" | "git_bundle_put" | "history_put"
+        "blob_put" | "git_bundle_put" | "history_put" | "history_pack"
     );
     if class != Some(Class::Read)
         && !uploads
@@ -928,6 +928,7 @@ async fn api(
             | "git_bundle_apply"
             | "history_missing"
             | "history_put"
+            | "history_pack"
             | "history_apply"
     ) {
         request["caller"]["upload"] = serde_json::json!(person_of(&who));

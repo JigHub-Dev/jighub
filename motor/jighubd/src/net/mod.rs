@@ -2,7 +2,7 @@
 //! cuotas, los avisos y el diario de acceso. Los oyentes, la validación de tokens y las rutas de los runners son de
 //! `jig-net`; aquí va lo que se monta a su lado.
 //!
-//! Salvo este archivo, es una copia de `crates/jig-server/src/net` de jig 305: cada archivo dice qué cambia. No
+//! Salvo este archivo, es una copia de `crates/jig-server/src/net` de jig 306: cada archivo dice qué cambia. No
 //! vinieron las pruebas de integración de jig (usan piezas privadas del motor).
 
 mod all_events;

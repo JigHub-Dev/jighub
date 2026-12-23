@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/authz"
 	"jighub/internal/store"
 )
 
@@ -60,7 +61,7 @@ func quotaSubject(ctx context.Context, q store.Querier, by uuid.UUID) (uuid.UUID
 			return *u.ResponsibleOrgID, true, nil
 		}
 	}
-	return u.ID, !u.IsInstanceAdmin, nil
+	return u.ID, !u.IsInstanceAdmin || authz.UnmarkedAdmin(ctx, u.ID), nil
 }
 
 // Check dice, sin gastar nada, si by ya llegó a su cupo. Es el aviso temprano: quien decide es Spend.

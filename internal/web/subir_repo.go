@@ -50,8 +50,8 @@ func (s *Server) repoUploadOf(ctx context.Context, ref vbase.ProjectRef, u *stor
 	upload := onboarding.UploadStep(remote, p.JigdProject)
 	if jhDir() != "" { // donde se reparte jh, lo mismo es una orden que además prueba antes que todo cabe
 		site := strings.TrimRight(s.cfg.BaseURL, "/")
-		upload.Note += " También con jh, desde esa carpeta: " + terminalid.Nombre + " subir . --dueno " + onboarding.ShellWord(ref.Org.Slug) +
-			" --nombre " + onboarding.ShellWord(p.Slug) + " (antes, una vez: curl -fsSL " + site + "/jh/install.sh | sh y " + terminalid.Nombre + " entrar " + site + ")."
+		upload.Note += " También con jh, desde esa carpeta: " + onboarding.JHUpload(ref.Org.Slug, p.Slug, p.Visibility) +
+			" (antes, una vez: curl -fsSL " + site + "/jh/install.sh | sh y " + terminalid.Nombre + " entrar " + site + ")."
 	}
 	if migrate.Offered() { // con git solo sube el código: lo demás se dice aquí o no se descubre
 		upload.Note += " Cuando esté arriba, sus issues, versiones y pull requests cerrados se traen desde /migrar/github (o /migrar/gitlab, /migrar/gitea y, solo los pull requests, /migrar/bitbucket)."

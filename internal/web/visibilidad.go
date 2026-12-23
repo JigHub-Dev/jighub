@@ -22,6 +22,10 @@ type jigdVisibility struct {
 	forget func() // olvida las cachés de la web (Server.forgetJig)
 }
 
+// JigdSink es con qué escribe en jig una orden suelta del servidor (cmd/jighub): lo mismo que el servidor, sin cachés que
+// olvidar.
+func JigdSink(jd *jigd.Client) accounts.VisibilitySink { return jigdVisibility{jd: jd} }
+
 func (v jigdVisibility) SetPublic(ctx context.Context, actor, jigdProject string, public bool) error {
 	if actor != "" {
 		ctx = jigd.WithIdentity(ctx, jigd.Identity{Handle: actor})

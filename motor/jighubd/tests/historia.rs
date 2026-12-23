@@ -13,7 +13,12 @@ fn subir_una_historia_nueva_pide_create() {
     let red = casa.servir(&server);
     let entra = casa.token("entra", "project:nuevo:land project:nuevo:read");
     let crea = casa.token("crea", "project:nuevo:create");
-    for op in ["history_missing", "history_put", "history_apply"] {
+    for op in [
+        "history_missing",
+        "history_put",
+        "history_pack",
+        "history_apply",
+    ] {
         let pedir = |token: &str, nuevo: bool| {
             let args = json!({"project": "nuevo", "new": nuevo});
             let r = post(red, op, args, Some(token));

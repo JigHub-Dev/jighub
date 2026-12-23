@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/authz"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 )
@@ -16,7 +17,7 @@ import (
 // AccountUsage es lo que u lleva gastado sin mirar un proyecto: aparte lo de donde puede entrar cambios y lo de donde no, que
 // se cuentan por separado. Vacío para la administración de la instalación, que está exenta.
 func (s *Service) AccountUsage(ctx context.Context, u store.User) ([]tope.Consumo, error) {
-	if u.IsInstanceAdmin {
+	if u.IsInstanceAdmin && !authz.UnmarkedAdmin(ctx, u.ID) {
 		return nil, nil
 	}
 	pay := payerOf(store.Project{}, u)

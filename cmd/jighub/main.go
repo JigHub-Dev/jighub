@@ -8,6 +8,7 @@
 //	jighub admin migraciones-pendientes   qué le falta a la base para este binario y si obliga a cortar (sale con 0 o 3)
 //	jighub admin migrar   aplica lo que falta antes de arrancar la versión nueva, sin el plazo de arranque
 //	jighub admin cuotas [<organización> …]   las cuotas de cada organización y sus excepciones (modo cloud)
+//	jighub admin lecturas encender|apagar   «Clonar sin cuenta», como el botón de /admin
 //	jighub healthcheck     pregunta a /salud del propio proceso (para HEALTHCHECK del contenedor; sale con 1 si no responde)
 //	jighub git-runner      atiende una orden de git por el socket de la entrada estándar (lo arranca systemd como otro usuario)
 //	jighub git-probar      comprueba desde dentro de ese servicio que no llega a lo que no debe
@@ -389,9 +390,9 @@ func admin(args []string) error {
 	if len(args) > 0 && args[0] == "integridad" {
 		return adminIntegridad(args[1:], os.Stdout)
 	}
-	if len(args) == 0 || !slices.Contains([]string{"crear-dueno", "reparar-dueno", "enlace", "rotar-claves", "dos-pasos-quitar", "redes-quitar", "cerrar-sesiones", "colas", "mantenimiento", "aviso", "registro", "cuentas", "inactivas", "aviso-entrada", "limites", "alertas", "uso", "importaciones", "migraciones-pendientes", "migrar", "purgados-rehacer", "rotar-secreto", "claves", "retencion", "topes", "cuotas", "medicion"}, args[0]) ||
+	if len(args) == 0 || !slices.Contains([]string{"crear-dueno", "reparar-dueno", "enlace", "rotar-claves", "dos-pasos-quitar", "redes-quitar", "cerrar-sesiones", "colas", "mantenimiento", "aviso", "registro", "cuentas", "inactivas", "aviso-entrada", "limites", "alertas", "uso", "importaciones", "migraciones-pendientes", "migrar", "purgados-rehacer", "rotar-secreto", "claves", "retencion", "topes", "cuotas", "medicion", "lecturas"}, args[0]) ||
 		(args[0] == "crear-dueno" && len(args) < 2) {
-		return errors.New("uso: jighub admin crear-dueno <usuario> [nombre] | reparar-dueno [usuario] | enlace [usuario] | rotar-claves [--ya] | dos-pasos-quitar <usuario> | redes-quitar <organización> | cerrar-sesiones <usuario>|--todas [--con-tokens] | colas [reintentar] | mantenimiento [activar|quitar] | aviso [poner|quitar] | aviso-entrada [poner <texto>|- | quitar] | registro [cerrar|invitacion|como-config|dominios …|bloqueados …] | cuentas | limites [poner <límite> <n> | quitar <límite>] | alertas [poner <comprobación> … | quitar <comprobación>] | uso [--dias <n>] [--json | --csv organizaciones|cuentas] | inactivas [--dias <n> | automatico <días|apagado>] | importaciones [olvidar <id>] | migraciones-pendientes | migrar | purgados-rehacer | rotar-secreto [--probar] | claves [renovar <nombre>] | retencion [<registro> <número>] | topes [visibilidad|privado|dias-token <valor>] | cuotas [<organización> [fijar|quitar|plan …]] | medicion [--mes AAAA-MM] [--json | --csv] | comprobar [--correo destino] | diagnostico | integridad [--sumas]")
+		return errors.New("uso: jighub admin crear-dueno <usuario> [nombre] | reparar-dueno [usuario] | enlace [usuario] | rotar-claves [--ya] | dos-pasos-quitar <usuario> | redes-quitar <organización> | cerrar-sesiones <usuario>|--todas [--con-tokens] | colas [reintentar] | mantenimiento [activar|quitar] | aviso [poner|quitar] | aviso-entrada [poner <texto>|- | quitar] | registro [cerrar|invitacion|como-config|dominios …|bloqueados …] | cuentas | limites [poner <límite> <n> | quitar <límite>] | alertas [poner <comprobación> … | quitar <comprobación>] | uso [--dias <n>] [--json | --csv organizaciones|cuentas] | inactivas [--dias <n> | automatico <días|apagado>] | importaciones [olvidar <id>] | migraciones-pendientes | migrar | purgados-rehacer | rotar-secreto [--probar] | claves [renovar <nombre>] | retencion [<registro> <número>] | topes [visibilidad|privado|dias-token <valor>] | cuotas [<organización> [fijar|quitar|plan …]] | lecturas encender|apagar | medicion [--mes AAAA-MM] [--json | --csv] | comprobar [--correo destino] | diagnostico | integridad [--sumas]")
 	}
 	cfg, err := config.FromEnv()
 	if err != nil {
@@ -444,6 +445,9 @@ func admin(args []string) error {
 	}
 	if args[0] == "cuotas" {
 		return adminCuotas(ctx, cfg, pool, args[1:], os.Stdout)
+	}
+	if args[0] == "lecturas" {
+		return adminLecturas(ctx, cfg, pool, args[1:], os.Stdout)
 	}
 	if args[0] == "claves" {
 		return adminClaves(ctx, cfg, pool, args[1:], os.Stdout)

@@ -206,7 +206,9 @@ func (i *Issuer) personClaims(ctx context.Context, r jigd.TokenRequest) (tokens.
 	}
 	// Quien pide puede llevar minutos en marcha (una cola, un cerrojo): decide la cuenta de ahora, no la de cuando entró.
 	now := authz.ActorOf(u)
-	now.Token = actor.Token
+	if actor.Token != nil {
+		now = now.WithToken(*actor.Token)
+	}
 	for _, p := range projects {
 		if p.JigdDoubtMs != nil { // nadie escribe en jig, tampoco su dueño, hasta que se diga si es el mismo proyecto
 			return none, refuse(r, "el proyecto está en espera de que alguien diga si es el mismo")

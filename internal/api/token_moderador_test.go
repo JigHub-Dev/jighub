@@ -61,5 +61,6 @@ func TestTokenDeSoloComentarNoHeredaLaModeracion(t *testing.T) {
 	}
 	send("miembro con token corto bajo límite", "POST", base+"/1/comments", only, `{"body":"sigo"}`, 201)
 	send("administración sin rol, solo comentar", "POST", base+"/1/comments", f.token(t, root, root, authz.ProjectRead, authz.ProjectComment), `{"body":"x"}`, 403)
-	send("administración sin rol, con ajustes", "POST", base+"/1/comments", f.token(t, root, root, authz.ProjectRead, authz.ProjectComment, authz.ProjectSettings), `{"body":"y"}`, 201)
+	send("administración sin rol, sin la casilla", "POST", base+"/1/comments", f.token(t, root, root, authz.ProjectRead, authz.ProjectComment, authz.ProjectSettings), `{"body":"y"}`, 403)
+	send("administración sin rol, con ajustes", "POST", base+"/1/comments", f.token(t, root, root, authz.ProjectRead, authz.ProjectComment, authz.ProjectSettings, authz.InstanceManage), `{"body":"y"}`, 201)
 }

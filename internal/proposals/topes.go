@@ -52,7 +52,7 @@ func (s *Service) uploaderOf(ctx context.Context, p store.Project, u store.User)
 	if pay.user != nil {
 		id = pay.user
 	}
-	w := uploader{account: *id, admin: u.IsInstanceAdmin, proposalsDay: MemberProposalsPerDay, revisionsDay: MemberRevisionsPerDay}
+	w := uploader{account: *id, admin: u.IsInstanceAdmin && !authz.UnmarkedAdmin(ctx, u.ID), proposalsDay: MemberProposalsPerDay, revisionsDay: MemberRevisionsPerDay}
 	w.member = w.admin || s.access != nil && s.access.Can(ctx, authz.ActorOf(u), authz.ProjectLand, authz.ProjectRes(p))
 	if !w.member && s.community != nil {
 		q, _, err := s.community.QuotasOf(ctx, u)

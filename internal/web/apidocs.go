@@ -5,14 +5,14 @@ import (
 	"sort"
 	"strings"
 
+	"jighub/internal/web/vistas/vapi"
 	"jighub/internal/web/vistas/vbase"
-	"jighub/internal/web/vistas/vcomunidad"
 	"jighub/internal/webhooks"
 )
 
 func (s *Server) apiDocs(w http.ResponseWriter, r *http.Request) {
 	spec := s.api.Build()
-	vm := vcomunidad.APIDocsVM{Page: vbase.Page{Title: "Referencia de la API", Active: "api", Crumbs: []vbase.Crumb{{Label: "Referencia de la API"}}}, Spec: spec, BaseURL: strings.TrimRight(s.cfg.BaseURL, "/"),
+	vm := vapi.APIDocsVM{Page: vbase.Page{Title: "Referencia de la API", Active: "api", Crumbs: []vbase.Crumb{{Label: "Referencia de la API"}}}, Spec: spec, BaseURL: strings.TrimRight(s.cfg.BaseURL, "/"),
 		Types: webhooks.Types, Samples: apiSamples(strings.TrimRight(s.cfg.BaseURL, "/"))}
 	if u, ok := s.currentUser(r); ok {
 		vm.User = &u
@@ -33,7 +33,7 @@ func (s *Server) apiDocs(w http.ResponseWriter, r *http.Request) {
 		vm.Retries = append(vm.Retries, webhooks.Backoff(i+1).String())
 	}
 	w.Header().Set("Cache-Control", "private, no-cache")
-	s.render(w, r, http.StatusOK, vcomunidad.ApiDocsPage(vm))
+	s.render(w, r, http.StatusOK, vapi.ApiDocsPage(vm))
 }
 
 func apiSamples(base string) map[string]string {

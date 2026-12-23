@@ -366,6 +366,13 @@ func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	vm.Guide = onboarding.FirstSteps(ref.Project.JigdProject, lang, hasToml)
 	vm.WebOnly = !s.jigFolders()
+	// Con jig abierto por red se trabaja desde otra máquina: ahí `git clone jig::` no sirve, y jh solo donde se reparte.
+	if remote := s.cfg.JigdRemoteURL(); remote != "" {
+		vm.GitByNet, vm.Guide.Git = true, nil
+		if jhDir() != "" {
+			vm.Guide.Git = onboarding.GitNetSteps(s.cfg.BaseURL, remote, ref.Org.Slug, ref.Project.Slug, ref.Project.Visibility)
+		}
+	}
 	if err == nil {
 		vm.Repo = s.repoUploadOf(ctx, ref, u, st.Tip)
 	}

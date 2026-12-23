@@ -59,7 +59,7 @@ func TestSoloLaAdministracionLlegaAJig(t *testing.T) {
 	// El token de bob se crea cuando todavía administraba: uno emitido antes tampoco sirve para escribir.
 	admin(bob.ID, true)
 	raw, _, err := tokens.New(e.pl, authz.New(e.q)).Create(ctx, accounts.Caller{Actor: authz.ActorOf(mustUser(t, e, "bob")), IP: "203.0.113.1"},
-		tokens.CreateInput{Owner: mustUser(t, e, "bob"), Name: "api", Permissions: []authz.Action{authz.ProjectRead, authz.OrgRead, authz.OrgProjectCreate, authz.ProjectPropose, authz.ProjectLand, authz.ProjectSettings, authz.ProjectApprove}})
+		tokens.CreateInput{Owner: mustUser(t, e, "bob"), Name: "api", Permissions: []authz.Action{authz.ProjectRead, authz.OrgRead, authz.OrgProjectCreate, authz.ProjectPropose, authz.ProjectLand, authz.ProjectSettings, authz.ProjectApprove, authz.InstanceManage}})
 	if err != nil {
 		t.Fatal(err)
 	}

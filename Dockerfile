@@ -42,7 +42,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && mkdir -p /data /importaciones && chown 10001:10001 /data /importaciones
 LABEL org.opencontainers.image.title="jighub" \
       org.opencontainers.image.description="Plataforma web para proyectos de jig" \
-      org.opencontainers.image.source="https://github.com/commonriskpro/jighub"
+      org.opencontainers.image.source="https://github.com/jighub-dev/jighub"
 COPY --from=build /out/jighub /usr/local/bin/jighub
 COPY --from=build /out/jh /usr/local/share/jh
 # /data: caché de árboles y secret.key; /importaciones: el repositorio temporal de cada envío a git.

@@ -29,8 +29,8 @@ func TestAllNoParaUnTokenAcotado(t *testing.T) {
 			t.Errorf("pide %q: %q", asked, got)
 		}
 	}
-	// Sin límite, quien administra lo sigue recibiendo.
-	whole := x.pat(t, x.person, x.person, []authz.Action{authz.ProjectRead})
+	// Sin límite y con la casilla, quien administra lo sigue recibiendo.
+	whole := x.pat(t, x.person, x.person, []authz.Action{authz.ProjectRead, authz.InstanceManage})
 	resp, oe := x.exchange(whole, func(r *tokens.ExchangeRequest) { r.Scope = "all:read" })
 	if oe != nil {
 		t.Fatal(oe)
