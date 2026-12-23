@@ -98,7 +98,10 @@ type ImportFormVM struct {
 	Error   string
 	GitOK   bool
 	Soon    bool // importar desde una dirección está apagado
+	Upload  bool // apagado y con jig abierto por red: se crea vacío y se sube desde la computadora (subir_repo.go)
 }
+
+const uploadTitle = "Traer tu repositorio"
 
 func visOptions(selected string) []VisOpt {
 	out := []VisOpt{
@@ -285,14 +288,23 @@ func (s *Server) importForm(w http.ResponseWriter, r *http.Request, u store.User
 	if !s.onbReady(w, r) || s.sentToCreateOrg(w, r, u) {
 		return
 	}
-	vm := ImportFormVM{Orgs: s.orgChoices(r.Context(), u, r.URL.Query().Get("org")), Val: map[string]string{"visibilidad": authz.VisPrivate}, History: true, GitOK: onboarding.GitAvailable(), Soon: s.onb.GitImportOff}
+	upload := s.uploadOnly()
+	vm := ImportFormVM{Orgs: s.orgChoices(r.Context(), u, r.URL.Query().Get("org")), Val: map[string]string{"visibilidad": authz.VisPrivate}, History: true, GitOK: onboarding.GitAvailable(), Soon: s.onb.GitImportOff && !upload, Upload: upload}
 	vm.Vis = visOptions(authz.VisPrivate)
-	vm.Page = s.pageFor(w, r, u, "Importar desde git", "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Importar desde git"})
+	title := "Importar desde git"
+	if upload {
+		title = uploadTitle
+	}
+	vm.Page = s.pageFor(w, r, u, title, "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: title})
 	s.render(w, r, http.StatusOK, importFormPage(vm))
 }
 
 func (s *Server) importPost(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	if !s.onbReady(w, r) || !s.formOrFail(w, r) {
+		return
+	}
+	if s.uploadOnly() {
+		s.importEmptyPost(w, r, u, c)
 		return
 	}
 	ctx := r.Context()
@@ -639,6 +651,9 @@ func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref ProjectR
 	vm.WebOnly = !s.jigFolders()
 	if err == nil {
 		vm.Repo = s.repoUploadOf(ctx, ref, u, st.Tip)
+	}
+	if st, ok := cloneStep(r); ok && len(vm.Repo.Steps) > 0 {
+		vm.Repo.Steps = append([]onboarding.Step{st}, vm.Repo.Steps...)
 	}
 	if r.URL.Query().Get("subir") != "1" {
 		vm.Repo.Blocked = "" // solo se le explica a quien venía a subir

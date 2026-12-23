@@ -125,6 +125,7 @@ type MigrateFormVM struct {
 	Vis    []VisOpt
 	Closed bool
 	Error  string
+	Upload bool // sin importar y con jig abierto por red: el código se sube desde la computadora, por /importar
 }
 
 func (s *Server) migrateForm(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -146,7 +147,7 @@ func (s *Server) migrateForm(w http.ResponseWriter, r *http.Request, u store.Use
 	if ex := strings.TrimSpace(q.Get("proyecto")); ex != "" {
 		target, val["existente"] = migrate.TargetExisting, ex
 	}
-	vm := MigrateFormVM{Origin: origin, Label: label, Terms: termsFor(origin, label), Server: migrate.AcceptsServer(origin), Orgs: s.orgChoices(r.Context(), u, q.Get("org")), Val: val, Target: target, Closed: true,
+	vm := MigrateFormVM{Origin: origin, Label: label, Terms: termsFor(origin, label), Server: migrate.AcceptsServer(origin), Orgs: s.orgChoices(r.Context(), u, q.Get("org")), Val: val, Target: target, Closed: true, Upload: s.cfg.JigdRemoteURL() != "",
 		Pieces: pieceOptions(origin, map[string]bool{migrate.PieceLabels: true, migrate.PieceMilestones: true, migrate.PieceIssues: true, migrate.PieceReleases: true, migrate.PiecePulls: true, migrate.PieceWiki: true, migrate.PieceDiscussions: true}, target)}
 	vm.Vis = visOptions(authz.VisPrivate)
 	vm.Page = s.pageFor(w, r, u, "Migrar desde "+label, "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Migrar desde " + label})
@@ -181,7 +182,7 @@ func (s *Server) migratePost(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	closed := r.PostFormValue("cerrados") != ""
 	redo := func(msg string, status int) { // el token nunca vuelve a la página
-		vm := MigrateFormVM{Origin: origin, Label: label, Terms: termsFor(origin, label), Server: migrate.AcceptsServer(origin), Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Target: target, Pieces: pieceOptions(origin, checked, target),
+		vm := MigrateFormVM{Origin: origin, Label: label, Terms: termsFor(origin, label), Server: migrate.AcceptsServer(origin), Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Target: target, Upload: s.cfg.JigdRemoteURL() != "", Pieces: pieceOptions(origin, checked, target),
 			Vis: visOptions(val["visibilidad"]), Closed: closed, Error: msg}
 		vm.Page = s.pageFor(w, r, u, "Migrar desde "+label, "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Migrar desde " + label})
 		s.render(w, r, status, migrateFormPage(vm))

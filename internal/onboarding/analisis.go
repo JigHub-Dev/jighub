@@ -70,8 +70,10 @@ func analyzeHere(ctx context.Context, dir, rev string, inspect, history bool) (a
 		}
 		rev = a.Info.Branch
 	}
-	a.Bytes, err = EstimateStored(ctx, dir, rev, history)
-	return a, err
+	if a.Bytes, err = EstimateStored(ctx, dir, rev, history); err != nil { // primero los topes: cortan un árbol hecho para agotar
+		return a, err
+	}
+	return a, checkNames(ctx, dir, rev, history)
 }
 
 // analysisReply es lo que contesta `jighub git-analizar`.

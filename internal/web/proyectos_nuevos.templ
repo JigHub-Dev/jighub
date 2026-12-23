@@ -208,6 +208,27 @@ templ newProjectPage(vm NewProjectVM) {
 
 // ---------- Importar desde git ----------
 
+// uploadRepoForm es /importar cuando el servidor no importa y jig está abierto por red.
+templ uploadRepoForm(vm ImportFormVM) {
+	if len(vm.Orgs) == 0 {
+		@ui.EmptyState("No tienes dónde crearlo", "Un proyecto vive en una organización donde seas mantenedor. Crea la tuya o pide que te hagan mantenedor de una.", ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Organizaciones", Href: "/orgs"}))
+	} else {
+		if vm.Error != "" {
+			@ui.Flash("peligro", vm.Error)
+		}
+		<form class="form form-ancho" method="post" action="/importar" novalidate autocomplete="off">
+			@ui.TextInput(ui.FieldProps{ID: "i-url", Name: "url", Label: "Dirección del repositorio", Value: vm.Val["url"], Optional: true, Placeholder: "https://github.com/organizacion/proyecto", Hint: "https sin usuario ni clave. Solo sirve para poner delante la orden git clone: el servidor no se conecta a ella ni la guarda. Si ya tienes la carpeta, déjalo vacío."})
+			@orgSelect(vm.Orgs)
+			@nameField("i-nombre", vm.Val["nombre"], projectNameHint(jigFolders(ctx)))
+			@visFieldset(vm.Vis)
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear proyecto", Icon: "plus", Type: "submit"})
+				@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: "/proyectos"})
+			</div>
+		</form>
+	}
+}
+
 // importMeanwhile no nombra jig mientras no se pueda conectar una máquina.
 func importMeanwhile(unreachable bool) string {
 	if unreachable {
@@ -229,6 +250,14 @@ templ importFormPage(vm ImportFormVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
+					if vm.Upload {
+						<h1>{ uploadTitle }</h1>
+						<p>
+							El servidor no descarga tu repositorio: lo subes tú desde tu computadora, con su historia. Aquí creas el proyecto vacío y después salen las órdenes.
+							¿Empiezas de cero? <a href="/nuevo">Crea un proyecto nuevo.</a>
+							<a href="/ayuda/de-github-a-jighub">Lee qué cambia y cómo migrar un equipo.</a>
+						</p>
+					} else {
 					<h1>Importar desde git</h1>
 					<p>
 						Trae un repositorio de GitHub, GitLab o cualquier servidor git, por https o ssh, con su historia: un &#64;N por confirmación, con su autor y su motivo.
@@ -239,9 +268,12 @@ templ importFormPage(vm ImportFormVM) {
 						}
 						<a href="/ayuda/de-github-a-jighub">Lee qué cambia y cómo migrar un equipo.</a>
 					</p>
+					}
 				</div>
 			</header>
-			if vm.Soon {
+			if vm.Upload {
+				@uploadRepoForm(vm)
+			} else if vm.Soon {
 				@ui.EmptyState(onboarding.GitImportSoon, importMeanwhile(jigUnreachable(ctx)), ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Crear un proyecto", Href: "/nuevo"}))
 			} else if len(vm.Orgs) == 0 {
 				@ui.EmptyState("No tienes dónde importarlo", "Un proyecto vive en una organización donde seas mantenedor. Crea la tuya o pide que te hagan mantenedor de una.", ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Organizaciones", Href: "/orgs"}))

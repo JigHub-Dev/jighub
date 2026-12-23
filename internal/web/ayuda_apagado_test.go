@@ -17,6 +17,8 @@ func TestAyudaPorInstalacion(t *testing.T) {
 		{cloud: true, remote: true},
 		{cloud: true, remote: true, importOpen: true, migrateOpen: true},
 		{cloud: true, remote: true, importOpen: true},
+		{remote: true},
+		{remote: true, migrateOpen: true},
 	} {
 		h, err := installHelp(helpDocs(), st, maquina)
 		if err != nil {
@@ -30,7 +32,8 @@ func TestAyudaPorInstalacion(t *testing.T) {
 			if strings.Contains(p.HTML, "docs/INSTALACION") || strings.Contains(p.HTML, "docs/PETICIONES") || strings.Contains(p.HTML, "JIGHUB_FOTO") || strings.Contains(p.HTML, "La fuente de esta guía") {
 				t.Errorf("%+v: %s enseña una nota interna", st, p.Slug)
 			}
-			if !st.importOpen && (strings.Contains(p.HTML, `href="/importar"`) || strings.Contains(p.HTML, "nuevo-proyecto.jpg")) {
+			// con jig abierto por red /importar sirve sin importar: crea vacío y da las órdenes
+			if !st.importOpen && (!st.remote && strings.Contains(p.HTML, `href="/importar"`) || strings.Contains(p.HTML, "nuevo-proyecto.jpg")) {
 				t.Errorf("%+v: %s sigue ofreciendo importar", st, p.Slug)
 			}
 			if !st.migrateOpen && strings.Contains(p.HTML, `href="/migrar/`) {
@@ -50,8 +53,16 @@ func TestAyudaPorInstalacion(t *testing.T) {
 		if st.cloud && (strings.Contains(g.HTML, "git-remote-jig") || strings.Contains(g.HTML, "agent-kit")) {
 			t.Errorf("%+v: la guía cuenta en la nube lo que no hay", st)
 		}
-		if !st.importOpen && !strings.Contains(g.HTML, "llegará más adelante") {
+		if !st.importOpen && !st.remote && !strings.Contains(g.HTML, "llegará más adelante") {
 			t.Errorf("%+v: la guía no dice que importar llegará", st)
+		}
+		if !st.importOpen && st.remote {
+			if strings.Contains(g.HTML, "llegará más adelante") || !strings.Contains(g.HTML, `href="/importar"`) {
+				t.Errorf("%+v: la guía no dice cómo subir el código", st)
+			}
+			if c := h.bySlug["crear-proyecto"]; !strings.Contains(c.HTML, `href="/importar"`) || strings.Contains(c.HTML, "llegará más adelante") {
+				t.Errorf("%+v: crear-proyecto no dice cómo subir el código", st)
+			}
 		}
 	}
 }

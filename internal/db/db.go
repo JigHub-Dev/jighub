@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/rls"
@@ -38,6 +39,7 @@ func connect(ctx context.Context, url string, cloud bool) (*pgxpool.Pool, error)
 		return nil, fmt.Errorf("base de datos: %w", err)
 	}
 	tunePool(cfg, url, os.Getenv("JIGHUB_DB_MAX_CONNS"))
+	sinJIT(cfg)
 	cfg.ConnConfig.Tracer = queryTracer{} // métricas de duración de consultas (trace.go)
 	if cloud {
 		rls.Install(cfg)
@@ -100,5 +102,19 @@ func tunePool(cfg *pgxpool.Config, url, maxEnv string) {
 	}
 	if cfg.ConnConfig.ConnectTimeout == 0 {
 		cfg.ConnConfig.ConnectTimeout = 10 * time.Second // sin esto, una base que no contesta deja colgado cada intento de conexión
+	}
+}
+
+// sinJIT apaga el JIT de PostgreSQL en cada conexión de jighub: sus consultas duran milisegundos y compilar una que el
+// planificador estima cara añade entre 100 y 200 ms. Se hace al conectar y no como parámetro de arranque, que un agrupador en
+// modo sesión (PgBouncer) rechaza; el gancho va en ConnConfig, así que lo heredan las conexiones que se abren fuera del pool
+// copiando su configuración (package candado). Si la URL ya dice algo de jit, manda la URL.
+func sinJIT(cfg *pgxpool.Config) {
+	params := cfg.ConnConfig.RuntimeParams
+	if _, ok := params["jit"]; ok || strings.Contains(params["options"], "jit") {
+		return
+	}
+	cfg.ConnConfig.AfterConnect = func(ctx context.Context, conn *pgconn.PgConn) error {
+		return conn.Exec(ctx, "SET jit = off").Close()
 	}
 }

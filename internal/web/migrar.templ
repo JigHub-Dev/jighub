@@ -29,7 +29,11 @@ templ migrateFormPage(vm MigrateFormVM) {
 							} else {
 								Trae a un proyecto que ya está en jighub sus { vm.Terms.Pulls } cerrados.
 							}
-							{ onboarding.GitImportSoon } Por ahora el código no se trae.
+							if vm.Upload {
+								El código no lo descarga el servidor: <a href="/importar">súbelo desde tu computadora</a>.
+							} else {
+								{ onboarding.GitImportSoon } Por ahora el código no se trae.
+							}
 						}
 					</p>
 				</div>

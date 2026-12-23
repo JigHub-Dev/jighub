@@ -200,9 +200,9 @@ func (s *Service) finishFail(ctx context.Context, imp store.ProjectImport, f *Fa
 	_ = audit.Record(ctx, s.Q, audit.Event{OrgID: &done.OrgID, Action: act, ResourceKind: "import", ResourceID: imp.ID.String(), Result: audit.Failed,
 		Detail: map[string]any{"código": f.Code}})
 	// El clon se conserva un día, para reanudar sin volver a bajarlo, si cabe en el espacio del dueño; lo que la persona canceló o
-	// el repositorio que no sirve se borra ya.
+	// el repositorio que no sirve se borra ya (con nombres que chocan, reanudar tiene que volver a bajarlo ya corregido).
 	// Salvo que jig pueda tener algo sin identificar: para demostrar que es de esta importación hace falta el clon.
-	if (f.Code == CodeCanceled || f.Code == CodeTooBig || f.Code == CodeEmpty) && !s.unproven(ctx, imp.ID) {
+	if (f.Code == CodeCanceled || f.Code == CodeTooBig || f.Code == CodeEmpty || f.Code == CodeNames) && !s.unproven(ctx, imp.ID) {
 		s.dropClone(ctx, imp.ID)
 	} else {
 		s.holdClone(ctx, imp)

@@ -2,8 +2,11 @@ package web
 
 import (
 	"context"
+	"encoding/base64"
+	"net/http"
 	"regexp"
 
+	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
@@ -65,6 +68,92 @@ func shellWord(v string) string {
 		return v
 	}
 	return shellQuote(v)
+}
+
+// Con importar apagado y jig abierto por red, /importar no trae nada: crea el proyecto vacío por el camino de siempre y los
+// primeros pasos enseñan cómo subirlo. El servidor no se conecta a la dirección que se pegue ni la guarda: solo viaja en una cookie
+// de ese navegador hasta esos pasos, para poner delante el `git clone`.
+func (s *Server) uploadOnly() bool { return s.onb.GitImportOff && s.cfg.JigdRemoteURL() != "" }
+
+// reCloneAddress es lo único que entra en la orden `git clone`: https sin usuario, «?» ni «#», y sin nada que una consola
+// interprete. Lo que shellWord no toma tal cual («~», «+», «%20») va entre comillas.
+var reCloneAddress = regexp.MustCompile(`^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/([A-Za-z0-9._~+-]|%[0-9A-Fa-f]{2})+)+/?$`)
+
+func validCloneAddress(v string) bool { return len(v) <= 400 && reCloneAddress.MatchString(v) }
+
+// badCloneAddress no repite lo que se pegó: puede llevar una clave.
+const badCloneAddress = "La dirección tiene que ser https, sin usuario, clave, «?» ni «#», como https://github.com/organizacion/proyecto. " +
+	"No la guardamos ni la repetimos: escríbela otra vez así, o deja el campo vacío."
+
+const cloneCookie = "jighub_clonar"
+
+// setCloneAddress deja la dirección en el navegador, solo para las páginas de ese proyecto. Vacía borra la que hubiera.
+func (s *Server) setCloneAddress(w http.ResponseWriter, base, address string) {
+	c := &http.Cookie{Name: cloneCookie, Path: base, MaxAge: -1, HttpOnly: true, Secure: s.cfg.Secure(), SameSite: http.SameSiteLaxMode}
+	if address != "" {
+		c.Value, c.MaxAge = base64.RawURLEncoding.EncodeToString([]byte(address)), 3600
+	}
+	http.SetCookie(w, c)
+}
+
+// cloneStep es el paso de clonar. Lo que trae la cookie se comprueba otra vez: viene del navegador.
+func cloneStep(r *http.Request) (onboarding.Step, bool) {
+	c, err := r.Cookie(cloneCookie)
+	if err != nil {
+		return onboarding.Step{}, false
+	}
+	v, err := base64.RawURLEncoding.DecodeString(c.Value)
+	if err != nil || !validCloneAddress(string(v)) {
+		return onboarding.Step{}, false
+	}
+	return onboarding.Step{Title: "Clona tu repositorio", Command: "git clone " + shellWord(string(v)),
+		Note: "Si ya tienes la carpeta, sáltalo. Antes de «Sube tu repositorio», entra con cd en la carpeta del repositorio."}, true
+}
+
+// importEmptyPost es el POST de /importar cuando el servidor no importa.
+func (s *Server) importEmptyPost(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	ctx := r.Context()
+	noStore(w)
+	address := formVal(r, "url")
+	bad := address != "" && !validCloneAddress(address)
+	// La pantalla de confirmación copia el formulario entero: lo que no se puede repetir sale antes. El token solo llega de una
+	// página abierta cuando importar estaba encendido.
+	r.PostForm.Del("token")
+	if bad {
+		address = ""
+		r.PostForm.Del("url")
+	}
+	val := map[string]string{"org": formVal(r, "org"), "url": address, "nombre": formVal(r, "nombre"), "visibilidad": formVal(r, "visibilidad")}
+	if val["visibilidad"] == "" {
+		val["visibilidad"] = authz.VisPrivate
+	}
+	redo := func(msg string, status int) {
+		vm := ImportFormVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Vis: visOptions(val["visibilidad"]), Error: msg, Upload: true}
+		vm.Page = s.pageFor(w, r, u, uploadTitle, "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: uploadTitle})
+		s.render(w, r, status, importFormPage(vm))
+	}
+	if bad {
+		redo(badCloneAddress, http.StatusUnprocessableEntity)
+		return
+	}
+	org, err := s.q.GetOrgBySlug(ctx, val["org"])
+	if err != nil {
+		redo("Elige la organización donde se crea el proyecto.", http.StatusUnprocessableEntity)
+		return
+	}
+	if val["visibilidad"] == authz.VisPublic && !s.requireConfirmed(w, r, u) {
+		return
+	}
+	p, err := s.onb.Create(ctx, c, onboarding.NewProject{Org: org, Name: val["nombre"], Visibility: val["visibilidad"],
+		Initial: onboarding.Initial{Template: onboarding.TemplateEmpty}}) // jig solo admite una historia en un proyecto sin archivos
+	if err != nil {
+		msg, status := s.userMessage(err)
+		redo(msg, limitStatus(w, r, err, status))
+		return
+	}
+	base := "/" + org.Slug + "/" + p.Slug
+	s.setCloneAddress(w, base, address)
+	http.Redirect(w, r, base+"/primeros-pasos?nuevo=1&subir=1#traer-repo", http.StatusSeeOther)
 }
 
 // helpUpload son las órdenes de la ayuda (ayuda/traer-repositorio.md), con un nombre de proyecto de ejemplo.

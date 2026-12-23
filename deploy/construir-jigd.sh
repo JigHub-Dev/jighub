@@ -26,7 +26,7 @@ if [ -z "$(ls -A "$SRC" 2>/dev/null)" ]; then
   if [ -z "${JIG_REF:-}" ] && [ -f "$ROOT/scripts/jig/JIG_VERSION" ]; then
     JIG_REF=$(tr -d '[:space:]' <"$ROOT/scripts/jig/JIG_VERSION")
   fi
-  "$JIG_BIN" export --project "${JIG_PROJECT:-jig}" ${JIG_REF:+"$JIG_REF"} "$SRC" >/dev/null
+  "$JIG_BIN" export --skip-export-scan --project "${JIG_PROJECT:-jig}" ${JIG_REF:+"$JIG_REF"} "$SRC" >/dev/null
 fi
 
 args=(-f deploy/jigd/Dockerfile --build-context "deploy=deploy/jigd" -t "$TAG")

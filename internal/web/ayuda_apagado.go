@@ -11,10 +11,18 @@ import (
 // publicado) trabajar con jig desde la máquina de la persona. Se cambian esos trozos de las páginas que lo cuentan. Cada trozo tiene
 // que seguir en su archivo; TestAyudaPorInstalacion falla si alguien lo reescribe y aquí no.
 
-// helpState es lo que cambia la ayuda de una instalación a otra.
-type helpState struct{ cloud, remote, importOpen, migrateOpen, photo bool }
+// helpState es lo que cambia la ayuda de una instalación a otra. upload son las órdenes para subir un repositorio
+// (ayuda/traer-repositorio.md).
+type helpState struct {
+	cloud, remote, importOpen, migrateOpen, photo bool
+	upload                                        string
+}
 
 const importLater = "Importar desde git con su historia llegará más adelante."
+
+// uploadFromHere va en vez de importLater con jig abierto por red: el código lo sube la persona.
+const uploadFromHere = "El servidor no descarga repositorios de otro sitio: el código lo subes tú desde tu computadora, con su historia. " +
+	"Abre [Traer tu repositorio](/importar): crea el proyecto vacío y te da las órdenes."
 
 // testsElsewhere vale con runner y sin él: cómo quedan los cambios lo cuenta la página de pruebas.
 const testsElsewhere = "En esta instalación el servidor no ejecuta las pruebas de tu proyecto. Cómo quedan los cambios, en [Pruebas de tu proyecto](/ayuda/pruebas-propias)."
@@ -32,15 +40,28 @@ var helpImportOff = map[string][]helpSwap{
 	"conectar-jig": {{"- [Crea un proyecto](/nuevo) o [impórtalo desde git](/importar) con su historia.", "- [Crea un proyecto](/nuevo)."}},
 }
 
+// helpImportUpload son los trozos sin importar y con jig abierto por red: lo apagado es que el servidor descargue, no traer código.
+var helpImportUpload = map[string][]helpSwap{
+	"crear-proyecto": {
+		{"resumen: Empieza uno vacío o impórtalo desde GitHub con su historia.", "resumen: Empieza un proyecto vacío, desde una plantilla o con el repositorio que ya tienes."},
+		{"[![Formulario de proyecto nuevo](/ayuda/img/nuevo-proyecto.jpg)](/ayuda/img/nuevo-proyecto.jpg)\n", ""},
+		{"## Traerlo de GitHub\n", "## Si ya tienes el código\n\n" + uploadFromHere + "\n"},
+	},
+	"conectar-jig": {{"- [Crea un proyecto](/nuevo) o [impórtalo desde git](/importar) con su historia.", "- [Crea un proyecto](/nuevo) o [trae el repositorio que ya tienes](/importar) con su historia."}},
+	// solo existe en la nube (cabecera «solo: remoto»)
+	"traer-repositorio": {{"## Las órdenes\n", "## Si tienes su dirección\n\nEn vez de los pasos de arriba puedes abrir [Traer tu repositorio](/importar) y pegarla: crea el proyecto vacío y pone delante el `git clone`. " +
+		"Tiene que ser https, sin usuario ni clave. El servidor no se conecta a ella ni la guarda.\n\n## Las órdenes\n"}},
+}
+
 // cutAfter son los apartados que, sin importar, sobran enteros desde su título: su trozo de arriba los sustituye.
 var cutAfter = map[string]bool{"crear-proyecto": true}
 
-func withoutImport(slug, raw string) (string, error) {
-	for i, w := range helpImportOff[slug] {
+func withoutImport(swaps map[string][]helpSwap, slug, raw string) (string, error) {
+	for i, w := range swaps[slug] {
 		if !strings.Contains(raw, w.old) {
 			return "", fmt.Errorf("ayuda/%s: ya no tiene «%s»", slug, w.old)
 		}
-		if cutAfter[slug] && i == len(helpImportOff[slug])-1 {
+		if cutAfter[slug] && i == len(swaps[slug])-1 {
 			before, _, _ := strings.Cut(raw, w.old)
 			return before + w.new, nil
 		}
@@ -90,7 +111,11 @@ func installHelp(base *Help, st helpState, maquina string) (*Help, error) {
 		out = out.withPage(page)
 	}
 	if !st.importOpen {
-		for slug := range helpImportOff {
+		swaps := helpImportOff
+		if st.remote {
+			swaps = helpImportUpload
+		}
+		for slug := range swaps {
 			name := slug + ".md"
 			if slug == "conectar-jig" {
 				if !st.cloud {
@@ -102,11 +127,11 @@ func installHelp(base *Help, st helpState, maquina string) (*Help, error) {
 			if err != nil {
 				return nil, err
 			}
-			text, err := withoutImport(slug, raw)
+			text, err := withoutImport(swaps, slug, raw)
 			if err != nil {
 				return nil, err
 			}
-			page, err := parseHelp(slug, strings.Replace(text, "{{maquina}}", maquina, 1))
+			page, err := parseHelp(slug, strings.NewReplacer("{{maquina}}", maquina, "{{subir}}", st.upload).Replace(text))
 			if err != nil {
 				return nil, err
 			}
@@ -208,10 +233,15 @@ func guideFor(guide string, st helpState) (string, error) {
 		body = strings.Replace(body, old, repl, 1)
 	}
 	if !st.importOpen {
-		section("Traer el código con Importar", "## Traer el código\n\n"+importLater+" Hoy, [crea un proyecto](/nuevo) y sube tu carpeta con «Subir archivos»: entra sin su historia.\n")
+		code := importLater + " Hoy, [crea un proyecto](/nuevo) y sube tu carpeta con «Subir archivos»: entra sin su historia."
+		rest := "El código todavía no se trae."
+		if st.remote {
+			code, rest = uploadFromHere, "El código lo subes tú desde tu computadora."
+		}
+		section("Traer el código con Importar", "## Traer el código\n\n"+code+"\n")
 		assisted := "" // sin importar, migrar sigue sirviendo para un proyecto que ya existe
 		if st.migrateOpen {
-			assisted = "## Issues y versiones\n\n[Migrar desde GitHub](/migrar/github), [desde GitLab](/migrar/gitlab) o [desde Gitea o Forgejo](/migrar/gitea) trae a un proyecto que ya existe sus etiquetas, hitos, issues, versiones y pull requests cerrados. El código todavía no se trae.\n"
+			assisted = "## Issues y versiones\n\n[Migrar desde GitHub](/migrar/github), [desde GitLab](/migrar/gitlab) o [desde Gitea o Forgejo](/migrar/gitea) trae a un proyecto que ya existe sus etiquetas, hitos, issues, versiones y pull requests cerrados. " + rest + "\n"
 		}
 		section("Migración asistida", assisted)
 		phrase(" Al importar, las fusiones de git se aplanan en un solo cambio.", "")
@@ -235,7 +265,11 @@ func guideFor(guide string, st helpState) (string, error) {
 			section("De git a jig: tabla de comandos", "")
 		}
 	} else if !st.importOpen {
-		line("2. **Importa el proyecto**", "2. **Crea el proyecto** en [Nuevo proyecto](/nuevo), sube tu carpeta con «Subir archivos» y abre su «Primeros pasos». La historia de git no viene.")
+		step := "2. **Crea el proyecto** en [Nuevo proyecto](/nuevo), sube tu carpeta con «Subir archivos» y abre su «Primeros pasos». La historia de git no viene."
+		if st.remote {
+			step = "2. **Sube el proyecto** desde [Traer tu repositorio](/importar): crea el proyecto vacío y da las órdenes para subirlo con su historia."
+		}
+		line("2. **Importa el proyecto**", step)
 	}
 	return body, missing
 }
